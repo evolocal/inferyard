@@ -3,9 +3,11 @@
 package proctree
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"time"
 	"unsafe"
@@ -51,6 +53,35 @@ func ConfigureSubprocessGroup(cmd *exec.Cmd) {
 	InvalidateTableCache()
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.WaitDelay = 3 * time.Second
+}
+
+// ConfigureGroup places cmd into a detached console-less Windows process group.
+func ConfigureGroup(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= WindowsDetachedFlags
+}
+
+// ApplyNoWindow suppresses console window flashing for Windows child processes.
+func ApplyNoWindow(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= windowsCreateNoWindow
+}
+
+// TerminateGroup forcibly stops the Windows process tree rooted at cmd.
+func TerminateGroup(cmd *exec.Cmd, _ int) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tk := exec.CommandContext(ctx, "taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+	ApplyNoWindow(tk)
+	_ = tk.Run()
+	_ = cmd.Process.Kill()
 }
 
 // tableRaw snapshots running Windows processes using CreateToolhelp32Snapshot.

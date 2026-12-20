@@ -12,6 +12,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
 )
 
 const (
@@ -24,78 +25,55 @@ const (
 // StartupValidationInput holds expected local-engine configuration and observed
 // live process state for ValidateLocalStartup.
 type StartupValidationInput struct {
-	// Expected local-engine configuration and installation declaration.
-	Family               string
-	ExpectedExecutable   string
-	ExpectedCWD          string
-	DeclarationCWD       string
-	StartupArgs          []string
-	ModelPath            string
-	ContextSize          int
-	PolystrataConfigPath string
-	BootstrapPath        string
-
-	// Observed live process state.
-	Executable string
-	Argv       []string
-	CWD        string
-
-	// Optional Go-materialized MLX script layout for cross-version/legacy remapping.
-	MaterializedMLX *embedded.MLXMaterialized
-
-	// RejectOMLXRewrittenArgv rejects setproctitle("omlx-server") live argv.
-	// Set true during `config create --service-pid` candidate adoption; keep
-	// false during `config bind` so verified oMLX rewritten argv is accepted.
+	Family                  string
+	ExpectedExecutable      string
+	ExpectedCWD             string
+	DeclarationCWD          string
+	StartupArgs             []string
+	ModelPath               string
+	ContextSize             int
+	PolystrataConfigPath    string
+	BootstrapPath           string
+	Executable              string
+	Argv                    []string
+	CWD                     string
+	MaterializedMLX         *embedded.MLXMaterialized
 	RejectOMLXRewrittenArgv bool
-
-	// PlatformSystem optionally overrides runtime.GOOS ("Darwin", "Linux", "Windows")
-	// for venv base Python resolution.
-	PlatformSystem string
+	PlatformSystem          string
 }
 
-// ValidateLocalStartup mirrors platforms/local_engines/startup.py:validate_startup.
+// ValidateLocalStartup checks live process CWD, executable, argv, and startup flags.
 func ValidateLocalStartup(in StartupValidationInput) error {
+	mismatch := &evidence.PreflightError{Code: "local_engine_startup_mismatch"}
 	if in.ExpectedCWD == "" || in.CWD == "" {
-		return &evidence.PreflightError{Code: "local_engine_startup_mismatch"}
+		return mismatch
 	}
 	if !isStrataFamily(in.Family) && in.DeclarationCWD != "" && in.ExpectedCWD != in.DeclarationCWD {
-		return &evidence.PreflightError{Code: "local_engine_startup_mismatch"}
+		return mismatch
 	}
-	expCWD, err := evidence.ResolvePath(in.ExpectedCWD)
-	if err != nil {
-		return &evidence.PreflightError{Code: "local_engine_startup_mismatch"}
-	}
-	obsCWD, err := evidence.ResolvePath(in.CWD)
-	if err != nil || !sameResolvedPath(obsCWD, expCWD) {
-		return &evidence.PreflightError{Code: "local_engine_startup_mismatch"}
+	expCWD, err1 := evidence.ResolvePath(in.ExpectedCWD)
+	obsCWD, err2 := evidence.ResolvePath(in.CWD)
+	if err1 != nil || err2 != nil || !sameResolvedPath(obsCWD, expCWD) {
+		return mismatch
 	}
 	if !executableMatches(in.Family, in.Executable, in.ExpectedExecutable, in.PlatformSystem) {
 		return &evidence.PreflightError{Code: "local_engine_executable_mismatch"}
 	}
 	if len(in.Argv) == 0 {
-		return &evidence.PreflightError{Code: "local_engine_startup_mismatch"}
+		return mismatch
 	}
 	if in.Family == "omlx" && IsOMLXRewrittenArgv(in.Argv) {
 		if in.RejectOMLXRewrittenArgv {
-			return &evidence.PreflightError{Code: "local_engine_startup_mismatch"}
+			return mismatch
 		}
 	} else {
 		liveComp := comparableStartupArgs(in.Family, in.Argv[1:], in.MaterializedMLX, in.BootstrapPath)
 		declComp := comparableStartupArgs(in.Family, in.StartupArgs, in.MaterializedMLX, in.BootstrapPath)
 		if !slices.Equal(liveComp, declComp) {
-			return &evidence.PreflightError{Code: "local_engine_startup_mismatch"}
+			return mismatch
 		}
 	}
-	return validateLocalArguments(
-		in.Family,
-		in.StartupArgs,
-		in.ModelPath,
-		in.ContextSize,
-		in.PolystrataConfigPath,
-		in.ExpectedCWD,
-		in.BootstrapPath,
-		true,
-	)
+	return validateLocalArguments(in.Family, in.StartupArgs, in.ModelPath, in.ContextSize, in.PolystrataConfigPath, in.ExpectedCWD, in.BootstrapPath, true)
 }
 
 // IsOMLXRewrittenArgv reports whether argv was overwritten by oMLX's
@@ -112,7 +90,7 @@ func IsOMLXRewrittenArgv(argv []string) bool {
 	return true
 }
 
-// ExecutableMatches mirrors startup.py:_executable_matches, including venv base Python resolution.
+// ExecutableMatches reports whether actual matches declared (including venv base Python).
 func ExecutableMatches(family, actual, declared string) bool {
 	return executableMatches(family, actual, declared, "")
 }
@@ -121,12 +99,9 @@ func executableMatches(family, actual, declared, system string) bool {
 	if actual == "" || declared == "" {
 		return false
 	}
-	actualRes, err := evidence.ResolvePath(actual)
-	if err != nil {
-		return false
-	}
-	declaredRes, err := evidence.ResolvePath(declared)
-	if err != nil {
+	actualRes, err1 := evidence.ResolvePath(actual)
+	declaredRes, err2 := evidence.ResolvePath(declared)
+	if err1 != nil || err2 != nil {
 		return false
 	}
 	if sameResolvedPath(actualRes, declaredRes) {
@@ -147,19 +122,12 @@ func venvBasePython(declared, system string) string {
 		system, _ = currentPlatform()
 	}
 	parentRaw, _ := splitParentBaseRaw(declared)
-	if parentRaw == "" {
-		return ""
-	}
 	grandParentRaw, _ := splitParentBaseRaw(parentRaw)
 	if grandParentRaw == "" {
 		return ""
 	}
 	cfg := readPyvenvCfg(evidence.JoinRaw(grandParentRaw, "pyvenv.cfg"), false)
-	if cfg == nil {
-		return ""
-	}
-	homeDir := cfg["home"]
-	if homeDir == "" || !isDir(homeDir) {
+	if cfg == nil || cfg["home"] == "" || !fileio.IsDir(cfg["home"]) {
 		return ""
 	}
 	names := []string{"python3", "python"}
@@ -167,8 +135,7 @@ func venvBasePython(declared, system string) string {
 		names = []string{"python.exe", "python"}
 	}
 	for _, name := range names {
-		cand := evidence.JoinRaw(homeDir, name)
-		if isRegularFile(cand) {
+		if cand := evidence.JoinRaw(cfg["home"], name); fileio.IsRegularFile(cand) {
 			if res, ok := safeResolve(cand); ok {
 				return res
 			}
@@ -177,72 +144,37 @@ func venvBasePython(declared, system string) string {
 	return ""
 }
 
-// NormalizeLegacyStartupArgs mirrors startup.py:normalize_legacy_startup_args and
-// remaps managed Python/Go MLX script paths via embedded.RemapManagedMLXScript.
-func NormalizeLegacyStartupArgs(
-	family string,
-	args []string,
-	materialized *embedded.MLXMaterialized,
-) []string {
-	return normalizeLegacyStartupArgs(family, args, materialized, "")
-}
-
-func comparableStartupArgs(
-	family string,
-	args []string,
-	materialized *embedded.MLXMaterialized,
-	bootstrapPath string,
-) []string {
+func comparableStartupArgs(family string, args []string, materialized *embedded.MLXMaterialized, bootstrapPath string) []string {
 	if family == "omlx" {
-		rest := args[skipPythonFlags(args):]
-		if stripped, ok := stripOMLXEntrypoint(rest); ok {
-			out := make([]string, 0, 1+len(stripped))
-			out = append(out, "serve")
-			return append(out, stripped...)
+		if stripped, ok := stripOMLXEntrypoint(args[skipPythonFlags(args):]); ok {
+			return append([]string{"serve"}, stripped...)
 		}
-		return append([]string(nil), args...)
+		return slices.Clone(args)
 	}
-	return normalizeLegacyStartupArgs(family, args, materialized, bootstrapPath)
-}
-
-func normalizeLegacyStartupArgs(
-	family string,
-	args []string,
-	materialized *embedded.MLXMaterialized,
-	bootstrapPath string,
-) []string {
 	if family != "mlx-lm" && family != "vllm" {
-		return append([]string(nil), args...)
+		return slices.Clone(args)
 	}
 	start := skipPythonFlags(args)
 	rest := args[start:]
 	if len(rest) >= 2 && isLegacyBootstrapPath(rest[0], bootstrapPath) && rest[1] == family {
 		tail := rest[2:]
 		if family == "mlx-lm" {
-			eff := effectiveMLXMaterialized(materialized)
-			out := make([]string, 0, 1+len(tail))
-			out = append(out, eff.FormalPath)
-			return append(out, tail...)
+			return append([]string{effectiveMLXMaterialized(materialized).FormalPath}, tail...)
 		}
-		out := make([]string, 0, 2+len(tail))
-		out = append(out, "-m", "vllm.entrypoints.openai.api_server")
-		return append(out, tail...)
+		return append([]string{"-m", "vllm.entrypoints.openai.api_server"}, tail...)
 	}
 	if family == "mlx-lm" && len(rest) >= 1 {
 		if remapped, ok := remapMLXScriptArg(rest[0], materialized); ok {
-			out := append([]string(nil), args...)
+			out := slices.Clone(args)
 			out[start] = remapped
 			return out
 		}
 	}
-	return append([]string(nil), args...)
+	return slices.Clone(args)
 }
 
 func effectiveMLXMaterialized(mat *embedded.MLXMaterialized) embedded.MLXMaterialized {
-	eff := embedded.MLXMaterialized{
-		FormalPath:     managedMLXFormalCanonical,
-		DiagnosticPath: managedMLXDiagCanonical,
-	}
+	eff := embedded.MLXMaterialized{FormalPath: managedMLXFormalCanonical, DiagnosticPath: managedMLXDiagCanonical}
 	if mat != nil {
 		if mat.FormalPath != "" {
 			eff.FormalPath = mat.FormalPath
@@ -266,31 +198,24 @@ func remapMLXScriptArg(raw string, mat *embedded.MLXMaterialized) (string, bool)
 	if err != nil {
 		return raw, false
 	}
-	if mat.FormalPath != "" && filepath.IsAbs(mat.FormalPath) {
-		if formalRes, fErr := evidence.ResolvePath(mat.FormalPath); fErr == nil && sameResolvedPath(rawRes, formalRes) {
-			return eff.FormalPath, true
-		}
-	}
-	if mat.DiagnosticPath != "" && filepath.IsAbs(mat.DiagnosticPath) {
-		if diagRes, dErr := evidence.ResolvePath(mat.DiagnosticPath); dErr == nil && sameResolvedPath(rawRes, diagRes) {
-			return eff.DiagnosticPath, true
+	for _, pair := range [][2]string{{mat.FormalPath, eff.FormalPath}, {mat.DiagnosticPath, eff.DiagnosticPath}} {
+		if pair[0] != "" && filepath.IsAbs(pair[0]) {
+			if targetRes, err := evidence.ResolvePath(pair[0]); err == nil && sameResolvedPath(rawRes, targetRes) {
+				return pair[1], true
+			}
 		}
 	}
 	return raw, false
 }
 
-// ValidateOfflineEndpoint mirrors contracts/endpoint.py and offline.py loopback policy checks.
-func ValidateOfflineEndpoint(endpoint string) error {
-	return config.ValidateEndpoint(endpoint)
-}
+// ValidateOfflineEndpoint enforces the offline loopback origin contract.
+func ValidateOfflineEndpoint(endpoint string) error { return config.ValidateEndpoint(endpoint) }
 
 // IsLoopbackEndpoint reports whether endpoint satisfies the offline loopback origin contract.
-func IsLoopbackEndpoint(endpoint string) bool {
-	return ValidateOfflineEndpoint(endpoint) == nil
-}
+func IsLoopbackEndpoint(endpoint string) bool { return config.ValidateEndpoint(endpoint) == nil }
 
-// MatchLegacyStartupArgs mirrors config/service_binding.py: replaces existing
-// --host/--port values on expectedArgs and compares against sanitized liveCommand[1:].
+// MatchLegacyStartupArgs replaces existing --host/--port values on expectedArgs
+// and compares against sanitized liveCommand[1:].
 func MatchLegacyStartupArgs(expectedArgs, liveCommand []string, host string, port int) error {
 	if len(liveCommand) == 0 {
 		return &config.PreparationError{Code: 2, Reason: legacyArgMismatchReasonCode}
@@ -302,15 +227,13 @@ func MatchLegacyStartupArgs(expectedArgs, liveCommand []string, host string, por
 	if port > 0 {
 		replacements["--port"] = strconv.Itoa(port)
 	}
-	expected := ReplaceStartupArguments(expectedArgs, replacements)
-	if !slices.Equal(SanitizedStartupArguments(liveCommand[1:]), expected) {
+	if !slices.Equal(SanitizedStartupArguments(liveCommand[1:]), ReplaceStartupArguments(expectedArgs, replacements)) {
 		return &config.PreparationError{Code: 2, Reason: legacyArgMismatchReasonCode}
 	}
 	return nil
 }
 
-// CanonicalArgvSHA256 computes SHA-256 over NUL-delimited, NUL-terminated argv bytes,
-// matching service.py / offline.py: hashlib.sha256(b"\0".join(os.fsencode(a)...) + b"\0").
+// CanonicalArgvSHA256 computes SHA-256 over NUL-delimited, NUL-terminated argv bytes.
 func CanonicalArgvSHA256(argv []string) string {
 	var buf bytes.Buffer
 	for i, arg := range argv {
@@ -323,21 +246,11 @@ func CanonicalArgvSHA256(argv []string) string {
 	return sha256Hex(buf.Bytes())
 }
 
-// CanonicalPathSHA256 computes SHA-256 over the raw path string bytes,
-// matching service.py / offline.py: hashlib.sha256(os.fsencode(path)).
-func CanonicalPathSHA256(path string) string {
-	return sha256Hex([]byte(path))
-}
+// CanonicalPathSHA256 computes SHA-256 over the raw path string bytes.
+func CanonicalPathSHA256(path string) string { return sha256Hex([]byte(path)) }
 
-// ReconcilePolystrataSiblingConfig mirrors config/local_engines/binding.py's
-// _reconcile_polystrata_sibling_config for hash-verified sibling --config paths.
-func ReconcilePolystrataSiblingConfig(
-	family string,
-	startupArgs []string,
-	configPath string,
-	configSHA256 string,
-	liveArgv []string,
-) ([]string, string, bool) {
+// ReconcilePolystrataSiblingConfig accepts a hash-verified sibling --config path.
+func ReconcilePolystrataSiblingConfig(family string, startupArgs []string, configPath, configSHA256 string, liveArgv []string) ([]string, string, bool) {
 	if !isStrataFamily(family) || len(liveArgv) < 2 {
 		return startupArgs, configPath, false
 	}
@@ -345,10 +258,7 @@ func ReconcilePolystrataSiblingConfig(
 	if err != nil || !found || liveCfgRaw == "" || liveCfgRaw == configPath {
 		return startupArgs, configPath, false
 	}
-	if _, _, absOK := parseAbsPathStrict(liveCfgRaw); !absOK {
-		return startupArgs, configPath, false
-	}
-	if isSymlink(liveCfgRaw) || !isRegularFile(liveCfgRaw) {
+	if _, _, absOK := parseAbsPathStrict(liveCfgRaw); !absOK || fileio.IsLinkedPath(liveCfgRaw) || !fileio.IsRegularFile(liveCfgRaw) {
 		return startupArgs, configPath, false
 	}
 	if _, err := config.HashFile(context.Background(), liveCfgRaw, configSHA256); err != nil {

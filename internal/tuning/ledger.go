@@ -1,12 +1,10 @@
 package tuning
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,13 +55,28 @@ func AppendLedger(path string, entries []LedgerEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
-
 	now := time.Now().UTC().Format(time.RFC3339)
 	var buf bytes.Buffer
-	for i, orig := range entries {
-		entry := normalizeLedgerEntry(orig, now)
+	for i, entry := range entries {
+		if strings.TrimSpace(entry.Definition) == "" {
+			entry.Definition = LedgerDefinition
+		}
 		if entry.Definition != LedgerDefinition {
 			return fmt.Errorf("tuning ledger entry %d: unsupported definition %q", i, entry.Definition)
+		}
+		if strings.TrimSpace(entry.RecordedAt) == "" {
+			entry.RecordedAt = now
+		}
+		entry.LossyReasons = sortedUniqueStrings(entry.LossyReasons)
+		entry.NoiseReasons = sortedUniqueStrings(entry.NoiseReasons)
+		entry.VerdictReasons = sortedUniqueStrings(entry.VerdictReasons)
+		if entry.PairedFlips != nil {
+			pf := *entry.PairedFlips
+			if len(pf.NewFailCases) > 0 {
+				pf.NewFailCases = slices.Clone(pf.NewFailCases)
+				sort.Strings(pf.NewFailCases)
+			}
+			entry.PairedFlips = &pf
 		}
 		raw, err := json.Marshal(entry)
 		if err != nil {
@@ -72,13 +85,11 @@ func AppendLedger(path string, entries []LedgerEntry) error {
 		buf.Write(raw)
 		buf.WriteByte('\n')
 	}
-
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("tuning ledger mkdir %q: %w", dir, err)
 		}
 	}
-
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return fmt.Errorf("tuning ledger open %q: %w", path, err)
@@ -100,81 +111,38 @@ func ReadLedger(path string) ([]LedgerEntry, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("tuning ledger path is empty")
 	}
-	f, err := os.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("tuning ledger open %q: %w", path, err)
 	}
-	defer func() { _ = f.Close() }()
-
-	reader := bufio.NewReader(f)
 	entries := make([]LedgerEntry, 0)
-	lineNo := 0
-	for {
-		line, readErr := reader.ReadString('\n')
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return nil, fmt.Errorf("tuning ledger read %q line %d: %w", path, lineNo+1, readErr)
+	for i, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
 		}
-		if len(line) > 0 {
-			lineNo++
-			trimmed := strings.TrimSpace(line)
-			if trimmed != "" {
-				var entry LedgerEntry
-				if err := json.Unmarshal([]byte(trimmed), &entry); err != nil {
-					return nil, fmt.Errorf("tuning ledger %q line %d: decode: %w", path, lineNo, err)
-				}
-				if entry.Definition != LedgerDefinition {
-					return nil, fmt.Errorf("tuning ledger %q line %d: unexpected definition %q (want %q)", path, lineNo, entry.Definition, LedgerDefinition)
-				}
-				entries = append(entries, entry)
-			}
+		var entry LedgerEntry
+		if err := json.Unmarshal([]byte(trimmed), &entry); err != nil {
+			return nil, fmt.Errorf("tuning ledger %q line %d: decode: %w", path, i+1, err)
 		}
-		if errors.Is(readErr, io.EOF) {
-			break
+		if entry.Definition != LedgerDefinition {
+			return nil, fmt.Errorf("tuning ledger %q line %d: unexpected definition %q (want %q)", path, i+1, entry.Definition, LedgerDefinition)
 		}
+		entries = append(entries, entry)
 	}
 	return entries, nil
 }
 
-func normalizeLedgerEntry(entry LedgerEntry, defaultRecordedAt string) LedgerEntry {
-	if strings.TrimSpace(entry.Definition) == "" {
-		entry.Definition = LedgerDefinition
-	}
-	if strings.TrimSpace(entry.RecordedAt) == "" {
-		entry.RecordedAt = defaultRecordedAt
-	}
-	entry.LossyReasons = sortedUniqueStrings(entry.LossyReasons)
-	entry.NoiseReasons = sortedUniqueStrings(entry.NoiseReasons)
-	entry.VerdictReasons = sortedUniqueStrings(entry.VerdictReasons)
-	if entry.PairedFlips != nil {
-		pf := *entry.PairedFlips
-		if len(pf.NewFailCases) > 0 {
-			pf.NewFailCases = slices.Clone(pf.NewFailCases)
-			sort.Strings(pf.NewFailCases)
-		}
-		entry.PairedFlips = &pf
-	}
-	return entry
-}
-
 func sortedUniqueStrings(in []string) []string {
-	if len(in) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))
 	for _, s := range in {
-		if s == "" {
-			continue
+		if s != "" {
+			out = append(out, s)
 		}
-		if _, exists := seen[s]; exists {
-			continue
-		}
-		seen[s] = struct{}{}
-		out = append(out, s)
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	sort.Strings(out)
-	return out
+	return slices.Compact(out)
 }

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"inferyard/internal/config"
-	"inferyard/internal/enginekit/fsutil"
 	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
 )
 
 // Engine-agnostic managed installation filenames and reserved staging names.
@@ -66,7 +66,7 @@ func managedResolveArchiveSource(source, defaultURL string, strictKind bool) (*E
 		return &parsed, "", kind, err
 	}
 	expanded, err := expandUserPath(raw)
-	if err != nil || !fsutil.IsRegularFile(expanded) {
+	if err != nil || !fileio.IsRegularFile(expanded) {
 		return nil, "", "", NewPrepError("invalid_engine_source", 2, nil)
 	}
 	resolved, err := evidence.ResolvePathStrict(expanded)
@@ -157,7 +157,7 @@ func managedWriteInstallationFile(target string, payload map[string]any, resume 
 	if err != nil {
 		return "", diskErr(err)
 	}
-	if fsutil.ExistsLstat(absTarget) && (!resume || !fsutil.IsRegularNonSymlink(absTarget)) {
+	if fileio.ExistsLstat(absTarget) && (!resume || !fileio.IsRegularNonSymlink(absTarget)) {
 		return "", NewPrepError("output_exists", 2, nil)
 	}
 	parent, err := evidence.ResolvePath(filepath.Dir(absTarget))
@@ -177,7 +177,7 @@ func managedWriteInstallationFile(target string, payload map[string]any, resume 
 		return "", diskErr(err)
 	}
 	if err := evidence.AtomicBytesWithOverwrite(finalPath, raw, resume); err != nil {
-		if !resume && fsutil.ExistsLstat(finalPath) {
+		if !resume && fileio.ExistsLstat(finalPath) {
 			return "", NewPrepError("output_exists", 2, nil)
 		}
 		return "", diskErr(err)
@@ -236,7 +236,7 @@ func managedBuildInstallationDecl(family, executable, workingDir, dataDir string
 	if !filepath.IsAbs(executable) || !filepath.IsAbs(workingDir) {
 		return nil, &evidence.PreflightError{Code: "local_engine_absolute_path_required"}
 	}
-	if !fsutil.IsRegularFile(executable) {
+	if !fileio.IsRegularFile(executable) {
 		return nil, &evidence.PreflightError{Code: "local_engine_executable_invalid"}
 	}
 	parentRes, err := evidence.ResolvePathStrict(filepath.Dir(executable))
@@ -244,7 +244,7 @@ func managedBuildInstallationDecl(family, executable, workingDir, dataDir string
 		return nil, &evidence.PreflightError{Code: "local_engine_locator_missing"}
 	}
 	cwdRes, err := evidence.ResolvePathStrict(workingDir)
-	if err != nil || !fsutil.IsDir(cwdRes) {
+	if err != nil || !fileio.IsDir(cwdRes) {
 		return nil, &evidence.PreflightError{Code: "local_engine_cwd_invalid"}
 	}
 	rootsAny := make([]any, len(runtimeRoots))
@@ -264,7 +264,7 @@ func managedBuildInstallationDecl(family, executable, workingDir, dataDir string
 		if !filepath.IsAbs(dataDir) {
 			return nil, &evidence.PreflightError{Code: "local_engine_absolute_path_required"}
 		}
-		if !fsutil.IsDir(dataDir) {
+		if !fileio.IsDir(dataDir) {
 			return nil, &evidence.PreflightError{Code: "local_engine_data_dir_invalid"}
 		}
 		payload["data_dir"] = filepath.Clean(dataDir)
@@ -275,11 +275,11 @@ func managedBuildInstallationDecl(family, executable, workingDir, dataDir string
 // Legacy ps* forwarding shims for PolyStrata files still using historical names.
 var psPolystrataReservedNames = managedReservedNames
 
-func psExistsLstat(p string) bool          { return fsutil.ExistsLstat(p) }
-func psIsRegularFilePath(p string) bool    { return fsutil.IsRegularFile(p) }
-func psIsDirPath(p string) bool            { return fsutil.IsDir(p) }
-func psIsRegularNonSymlink(p string) bool  { return fsutil.IsRegularNonSymlink(p) }
-func psIsWithinRoot(target, root string) bool { return fsutil.IsWithinRoot(target, root) }
+func psExistsLstat(p string) bool          { return fileio.ExistsLstat(p) }
+func psIsRegularFilePath(p string) bool    { return fileio.IsRegularFile(p) }
+func psIsDirPath(p string) bool            { return fileio.IsDir(p) }
+func psIsRegularNonSymlink(p string) bool  { return fileio.IsRegularNonSymlink(p) }
+func psIsWithinRoot(target, root string) bool { return fileio.IsWithinRoot(target, root) }
 func psDefaultDataPath(explicit, fallback string) string {
 	return managedDefaultDataPath(explicit, fallback)
 }

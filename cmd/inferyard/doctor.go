@@ -73,34 +73,21 @@ func runDoctor(args []string) int {
 	const cmd = "doctor"
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	jsonFlag := fs.Bool("json", false, "emit machine-readable JSON output")
-	if code, ok := parseFlagSet(fs, cmd, args); !ok {
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{noFalse: []string{"json"}}); !ok {
 		return code
 	}
-	if fs.NArg() > 0 {
-		return emitArgumentError(cmd, "unexpected positional arguments")
-	}
-	if code, ok := rejectExplicitFalseFlags(fs, cmd, boolFlagCheck{"json", jsonFlag}); !ok {
-		return code
-	}
-
 	homeDir, _ := os.UserHomeDir()
 	var extraStudio []string
 	if envStudio := strings.TrimSpace(os.Getenv("INFERYARD_STUDIO_CLI")); envStudio != "" {
 		extraStudio = append(extraStudio, envStudio)
 	}
 	report := runDoctorScan(context.Background(), doctorScanConfig{
-		GOOS:               runtime.GOOS,
-		PathEnv:            os.Getenv("PATH"),
-		HomeDir:            homeDir,
-		LocalAppData:       os.Getenv("LOCALAPPDATA"),
-		ProgramFiles:       os.Getenv("ProgramFiles"),
-		ActiveInfo:         detectCurrentInstallInfo(),
-		ActiveVersion:      effectiveVersion(),
-		ExtraStudioPaths:   extraStudio,
-		IgnoreSystemStudio: strings.TrimSpace(os.Getenv("INFERYARD_IGNORE_SYSTEM_STUDIO")) == "1",
-		Probe:              probeCLIExecutable,
+		GOOS: runtime.GOOS, PathEnv: os.Getenv("PATH"), HomeDir: homeDir,
+		LocalAppData: os.Getenv("LOCALAPPDATA"), ProgramFiles: os.Getenv("ProgramFiles"),
+		ActiveInfo: detectCurrentInstallInfo(), ActiveVersion: effectiveVersion(),
+		ExtraStudioPaths: extraStudio, IgnoreSystemStudio: strings.TrimSpace(os.Getenv("INFERYARD_IGNORE_SYSTEM_STUDIO")) == "1",
+		Probe: probeCLIExecutable,
 	})
-
 	if *jsonFlag {
 		if err := writeJSONLine(os.Stdout, report); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "encode doctor report: %v\n", err)
@@ -120,20 +107,14 @@ func runDoctorScan(ctx context.Context, cfg doctorScanConfig) doctorReport {
 	if cfg.Probe == nil {
 		cfg.Probe = probeCLIExecutable
 	}
-
 	report := doctorReport{
 		Status: doctorStatusOK,
 		Active: doctorActiveInfo{
-			ExecutablePath: cfg.ActiveInfo.ExecutablePath,
-			ResolvedPath:   cfg.ActiveInfo.ResolvedPath,
-			Version:        cfg.ActiveVersion,
-			ManagedBy:      cfg.ActiveInfo.ManagedBy,
+			ExecutablePath: cfg.ActiveInfo.ExecutablePath, ResolvedPath: cfg.ActiveInfo.ResolvedPath,
+			Version: cfg.ActiveVersion, ManagedBy: cfg.ActiveInfo.ManagedBy,
 		},
-		PathEntries:         []doctorEntry{},
-		StudioInstallations: []doctorEntry{},
-		Installations:       []doctorEntry{},
-		Issues:              []doctorIssue{},
-		Remediations:        []string{},
+		PathEntries: []doctorEntry{}, StudioInstallations: []doctorEntry{},
+		Installations: []doctorEntry{}, Issues: []doctorIssue{}, Remediations: []string{},
 	}
 
 	type cachedProbe struct {
@@ -142,7 +123,6 @@ func runDoctorScan(ctx context.Context, cfg doctorScanConfig) doctorReport {
 	}
 	probeCache := map[string]cachedProbe{}
 	activeKey := canonicalCompareKey(cfg.ActiveInfo.ResolvedPath, cfg.GOOS)
-
 	probeEntry := func(entry *doctorEntry) {
 		if entry.DanglingSymlink {
 			return
@@ -158,7 +138,7 @@ func runDoctorScan(ctx context.Context, cfg doctorScanConfig) doctorReport {
 			pCtx, cancel := context.WithTimeout(ctx, doctorProbeTimeout)
 			res, err := cfg.Probe(pCtx, target)
 			cancel()
-			cached = cachedProbe{res: res, err: err}
+			cached = cachedProbe{res, err}
 			probeCache[key] = cached
 		}
 		if cached.err != nil {
@@ -171,10 +151,16 @@ func runDoctorScan(ctx context.Context, cfg doctorScanConfig) doctorReport {
 		}
 	}
 
-	binName := cliBinaryNameForOS(cfg.GOOS)
+	binName, pathSep := "inferyard", ":"
+	if cfg.GOOS == "windows" {
+		binName, pathSep = "inferyard.exe", ";"
+	}
 	seenPathClean := map[string]bool{}
 	var firstRunnable *doctorEntry
-	for _, dir := range splitPathListForOS(cfg.PathEnv, cfg.GOOS) {
+	for _, dir := range strings.Split(cfg.PathEnv, pathSep) {
+		if dir = strings.TrimSpace(dir); dir == "" {
+			continue
+		}
 		cand := filepath.Join(dir, binName)
 		cleanKey := canonicalCompareKey(filepath.Clean(cand), cfg.GOOS)
 		if seenPathClean[cleanKey] {
@@ -198,9 +184,8 @@ func runDoctorScan(ctx context.Context, cfg doctorScanConfig) doctorReport {
 		report.PathEntries = append(report.PathEntries, entry)
 	}
 
-	studioCandidates := knownStudioPathsForOS(cfg.GOOS, cfg.HomeDir, cfg.LocalAppData, cfg.ProgramFiles, cfg.ExtraStudioPaths, cfg.IgnoreSystemStudio)
-	seenStudioResolved := map[string]bool{}
-	for _, cand := range studioCandidates {
+	seenStudio := map[string]bool{}
+	for _, cand := range knownStudioPathsForOS(cfg.GOOS, cfg.HomeDir, cfg.LocalAppData, cfg.ProgramFiles, cfg.ExtraStudioPaths, cfg.IgnoreSystemStudio) {
 		entry, ok := inspectCandidateBinary(cand, "studio", cfg.GOOS)
 		if !ok {
 			continue
@@ -216,27 +201,23 @@ func runDoctorScan(ctx context.Context, cfg doctorScanConfig) doctorReport {
 			continue
 		}
 		rKey := canonicalCompareKey(entry.ResolvedPath, cfg.GOOS)
-		if seenStudioResolved[rKey] {
-			continue
+		if !seenStudio[rKey] {
+			seenStudio[rKey] = true
+			report.StudioInstallations = append(report.StudioInstallations, entry)
 		}
-		seenStudioResolved[rKey] = true
-		report.StudioInstallations = append(report.StudioInstallations, entry)
 	}
 
-	distinctResolved := map[string]doctorEntry{}
-	distinctOrder := []string{}
+	distinctResolved, distinctOrder := map[string]doctorEntry{}, []string{}
 	addDistinct := func(e doctorEntry) {
 		if e.DanglingSymlink {
 			report.Installations = append(report.Installations, e)
 			return
 		}
-		rKey := canonicalCompareKey(e.ResolvedPath, cfg.GOOS)
-		if rKey == "" {
-			return
-		}
-		if _, exists := distinctResolved[rKey]; !exists {
-			distinctResolved[rKey] = e
-			distinctOrder = append(distinctOrder, rKey)
+		if rKey := canonicalCompareKey(e.ResolvedPath, cfg.GOOS); rKey != "" {
+			if _, exists := distinctResolved[rKey]; !exists {
+				distinctResolved[rKey] = e
+				distinctOrder = append(distinctOrder, rKey)
+			}
 		}
 	}
 	for _, e := range report.PathEntries {
@@ -247,52 +228,56 @@ func runDoctorScan(ctx context.Context, cfg doctorScanConfig) doctorReport {
 	}
 	if activeKey != "" {
 		addDistinct(doctorEntry{
-			Path:         cfg.ActiveInfo.ExecutablePath,
-			ResolvedPath: cfg.ActiveInfo.ResolvedPath,
-			Version:      cfg.ActiveVersion,
-			ManagedBy:    cfg.ActiveInfo.ManagedBy,
-			Source:       "active",
+			Path: cfg.ActiveInfo.ExecutablePath, ResolvedPath: cfg.ActiveInfo.ResolvedPath,
+			Version: cfg.ActiveVersion, ManagedBy: cfg.ActiveInfo.ManagedBy, Source: "active",
 		})
 	}
 	for _, k := range distinctOrder {
 		report.Installations = append(report.Installations, distinctResolved[k])
 	}
-
 	evaluateDoctorFindings(&report, cfg.GOOS, firstRunnable, distinctOrder, distinctResolved)
 	return report
 }
 
 func evaluateDoctorFindings(report *doctorReport, goos string, firstRunnable *doctorEntry, distinctOrder []string, distinctResolved map[string]doctorEntry) {
-	remediationSeen := map[string]bool{}
-	addRemediation := func(msg string) {
-		if msg = strings.TrimSpace(msg); msg != "" && !remediationSeen[msg] {
-			remediationSeen[msg] = true
+	remSeen := map[string]bool{}
+	addRem := func(msg string) {
+		if msg = strings.TrimSpace(msg); msg != "" && !remSeen[msg] {
+			remSeen[msg] = true
 			report.Remediations = append(report.Remediations, msg)
 		}
 	}
 	addIssue := func(code, msg string, paths ...string) {
 		report.Issues = append(report.Issues, doctorIssue{Code: code, Message: msg, Paths: paths})
 	}
+	rmHint := func(p string) string {
+		if goos == "windows" {
+			return fmt.Sprintf(`Remove-Item -LiteralPath "%s"`, p)
+		}
+		return fmt.Sprintf(`rm "%s"`, p)
+	}
+	relinkHint := func(standalone, studio string) string {
+		if goos == "windows" {
+			return fmt.Sprintf(`Remove "%s" and ensure "%s" is on your user PATH (or enable CLI in InferYard Studio Settings -> CLI).`, standalone, osDirName(studio, goos))
+		}
+		return fmt.Sprintf(`rm "%s" && ln -sf "%s" "%s" (or enable CLI in InferYard Studio Settings -> CLI).`, standalone, studio, standalone)
+	}
 
 	for _, e := range report.Installations {
 		if e.DanglingSymlink {
 			addIssue("dangling_symlink", fmt.Sprintf("Dangling symlink at %s -> %s", e.Path, e.SymlinkTarget), e.Path)
-			addRemediation(removeFileHint(e.Path, goos) + " to clear the stale symlink, then link InferYard Studio or reinstall standalone CLI.")
+			addRem(rmHint(e.Path) + " to clear the stale symlink, then link InferYard Studio or reinstall standalone CLI.")
 		}
 	}
-
 	if firstRunnable != nil && len(report.StudioInstallations) > 0 && firstRunnable.ManagedBy != installOwnershipStudio {
 		studio := report.StudioInstallations[0]
-		addIssue(
-			"standalone_shadows_studio",
+		addIssue("standalone_shadows_studio",
 			fmt.Sprintf("PATH resolves inferyard to %s (%s, %s), shadowing InferYard Studio CLI at %s (%s).",
 				firstRunnable.Path, firstRunnable.ManagedBy, formatDoctorVersion(firstRunnable.Version),
 				studio.ResolvedPath, formatDoctorVersion(studio.Version)),
-			firstRunnable.Path, studio.ResolvedPath,
-		)
-		addRemediation(relinkStudioHint(firstRunnable.Path, studio.ResolvedPath, goos))
+			firstRunnable.Path, studio.ResolvedPath)
+		addRem(relinkHint(firstRunnable.Path, studio.ResolvedPath))
 	}
-
 	var shadowed []doctorEntry
 	for _, e := range report.PathEntries {
 		if e.Shadowed {
@@ -304,41 +289,36 @@ func evaluateDoctorFindings(report *doctorReport, goos string, firstRunnable *do
 		for _, s := range shadowed {
 			paths = append(paths, s.Path)
 			if s.ManagedBy != installOwnershipStudio {
-				addRemediation(fmt.Sprintf("Remove shadowed CLI copy: %s", removeFileHint(s.Path, goos)))
+				addRem("Remove shadowed CLI copy: " + rmHint(s.Path))
 			} else if firstRunnable.ManagedBy != installOwnershipStudio {
-				addRemediation(relinkStudioHint(firstRunnable.Path, s.ResolvedPath, goos))
+				addRem(relinkHint(firstRunnable.Path, s.ResolvedPath))
 			}
 		}
 		addIssue("path_shadowing", fmt.Sprintf("Multiple inferyard binaries found on PATH (%d shadowed behind %s).", len(shadowed), firstRunnable.Path), paths...)
 	}
-
-	activeKey := canonicalCompareKey(report.Active.ResolvedPath, goos)
-	if firstRunnable != nil && activeKey != "" && activeKey != canonicalCompareKey(firstRunnable.ResolvedPath, goos) {
+	if activeKey := canonicalCompareKey(report.Active.ResolvedPath, goos); firstRunnable != nil && activeKey != "" && activeKey != canonicalCompareKey(firstRunnable.ResolvedPath, goos) {
 		addIssue("active_differs_from_path", fmt.Sprintf("Running binary (%s) differs from first inferyard on PATH (%s).", report.Active.ResolvedPath, firstRunnable.Path), report.Active.ResolvedPath, firstRunnable.Path)
 	}
-
-	versions := map[string]bool{}
-	var versionPaths []string
+	versions, verPaths := map[string]bool{}, []string{}
 	for _, k := range distinctOrder {
 		if v := strings.TrimSpace(distinctResolved[k].Version); v != "" {
 			versions[v] = true
-			versionPaths = append(versionPaths, distinctResolved[k].ResolvedPath)
+			verPaths = append(verPaths, distinctResolved[k].ResolvedPath)
 		}
 	}
 	if len(versions) > 1 {
-		addIssue("version_mismatch", fmt.Sprintf("Multiple inferyard versions detected (%d distinct versions).", len(versions)), versionPaths...)
+		addIssue("version_mismatch", fmt.Sprintf("Multiple inferyard versions detected (%d distinct versions).", len(versions)), verPaths...)
 	}
-
 	if len(distinctOrder) > 1 && len(report.Issues) == 0 {
-		paths := make([]string, 0, len(distinctOrder))
-		for _, k := range distinctOrder {
-			paths = append(paths, distinctResolved[k].ResolvedPath)
+		paths := make([]string, len(distinctOrder))
+		for i, k := range distinctOrder {
+			paths[i] = distinctResolved[k].ResolvedPath
 		}
 		addIssue("multiple_installations", fmt.Sprintf("Detected %d distinct inferyard installations.", len(distinctOrder)), paths...)
 		if len(report.StudioInstallations) > 0 {
-			addRemediation("Use InferYard Studio's bundled CLI (Settings -> CLI) and remove extra standalone copies.")
+			addRem("Use InferYard Studio's bundled CLI (Settings -> CLI) and remove extra standalone copies.")
 		} else {
-			addRemediation("Keep a single inferyard installation and remove extra copies.")
+			addRem("Keep a single inferyard installation and remove extra copies.")
 		}
 	}
 	if len(report.Issues) > 0 {
@@ -346,8 +326,8 @@ func evaluateDoctorFindings(report *doctorReport, goos string, firstRunnable *do
 	}
 }
 
-func inspectCandidateBinary(path, source, goos string) (doctorEntry, bool) {
-	clean := filepath.Clean(path)
+func inspectCandidateBinary(p, source, goos string) (doctorEntry, bool) {
+	clean := filepath.Clean(p)
 	linfo, err := os.Lstat(clean)
 	if err != nil {
 		return doctorEntry{}, false
@@ -355,9 +335,7 @@ func inspectCandidateBinary(path, source, goos string) (doctorEntry, bool) {
 	entry := doctorEntry{Path: clean, Source: source}
 	st := linfo
 	if linfo.Mode()&os.ModeSymlink != 0 {
-		if target, rErr := os.Readlink(clean); rErr == nil {
-			entry.SymlinkTarget = target
-		}
+		entry.SymlinkTarget, _ = os.Readlink(clean)
 		statInfo, sErr := os.Stat(clean)
 		if sErr != nil {
 			entry.DanglingSymlink = true
@@ -384,9 +362,11 @@ func probeCLIExecutable(ctx context.Context, binPath string) (doctorProbeResult,
 			ManagedBy   string `json:"managed_by"`
 			Source      string `json:"source"`
 		}
-		if jErr := json.Unmarshal(out, &payload); jErr == nil && strings.TrimSpace(payload.ToolVersion) != "" {
-			mb := cmp.Or(strings.TrimSpace(payload.ManagedBy), strings.TrimSpace(payload.Source))
-			return doctorProbeResult{Version: strings.TrimPrefix(strings.TrimSpace(payload.ToolVersion), "v"), ManagedBy: mb}, nil
+		if json.Unmarshal(out, &payload) == nil && strings.TrimSpace(payload.ToolVersion) != "" {
+			return doctorProbeResult{
+				Version:   strings.TrimPrefix(strings.TrimSpace(payload.ToolVersion), "v"),
+				ManagedBy: cmp.Or(strings.TrimSpace(payload.ManagedBy), strings.TrimSpace(payload.Source)),
+			}, nil
 		}
 	}
 	outV, errV := exec.CommandContext(ctx, binPath, "--version").Output()
@@ -406,44 +386,38 @@ func probeCLIExecutable(ctx context.Context, binPath string) (doctorProbeResult,
 	return doctorProbeResult{}, fmt.Errorf("unrecognized version output")
 }
 
-func doctorEntryTag(e doctorEntry) string {
-	switch {
-	case e.DanglingSymlink:
-		return "dangling symlink"
-	case e.ActiveOnPath:
-		return "active on PATH"
-	case e.Shadowed:
-		return "shadowed"
-	default:
-		return "same target"
-	}
-}
-
 func writeDoctorTextReport(w io.Writer, report doctorReport) {
 	statusLabel := "OK"
 	if report.Status != doctorStatusOK {
 		statusLabel = "CONFLICT"
 	}
-	_, _ = fmt.Fprintf(w, "InferYard CLI Doctor: %s\n", statusLabel)
-	_, _ = fmt.Fprintf(w, "Active CLI: %s (v%s, managed_by=%s)\n", report.Active.ExecutablePath, report.Active.Version, report.Active.ManagedBy)
+	_, _ = fmt.Fprintf(w, "InferYard CLI Doctor: %s\nActive CLI: %s (v%s, managed_by=%s)\n", statusLabel, report.Active.ExecutablePath, report.Active.Version, report.Active.ManagedBy)
 	if report.Active.ResolvedPath != "" && report.Active.ResolvedPath != report.Active.ExecutablePath {
 		_, _ = fmt.Fprintf(w, "  Resolved: %s\n", report.Active.ResolvedPath)
 	}
 	if len(report.PathEntries) > 0 {
 		_, _ = fmt.Fprintln(w, "\nPATH entries (in precedence order):")
 		for i, e := range report.PathEntries {
-			meta := doctorEntryTag(e)
+			tag := "same target"
+			switch {
+			case e.DanglingSymlink:
+				tag = "dangling symlink"
+			case e.ActiveOnPath:
+				tag = "active on PATH"
+			case e.Shadowed:
+				tag = "shadowed"
+			}
 			if e.Version != "" {
-				meta += ", v" + e.Version
+				tag += ", v" + e.Version
 			}
 			if e.ManagedBy != "" {
-				meta += ", " + e.ManagedBy
+				tag += ", " + e.ManagedBy
 			}
 			suffix := ""
 			if e.SymlinkTarget != "" {
 				suffix = " -> " + e.SymlinkTarget
 			}
-			_, _ = fmt.Fprintf(w, "  %d. %s [%s]%s\n", i+1, e.Path, meta, suffix)
+			_, _ = fmt.Fprintf(w, "  %d. %s [%s]%s\n", i+1, e.Path, tag, suffix)
 		}
 	}
 	if len(report.StudioInstallations) > 0 {
@@ -464,20 +438,6 @@ func writeDoctorTextReport(w io.Writer, report doctorReport) {
 			_, _ = fmt.Fprintf(w, "  - %s\n", rem)
 		}
 	}
-}
-
-func removeFileHint(path, goos string) string {
-	if goos == "windows" {
-		return fmt.Sprintf(`Remove-Item -LiteralPath "%s"`, path)
-	}
-	return fmt.Sprintf(`rm "%s"`, path)
-}
-
-func relinkStudioHint(standalonePath, studioPath, goos string) string {
-	if goos == "windows" {
-		return fmt.Sprintf(`Remove "%s" and ensure "%s" is on your user PATH (or enable CLI in InferYard Studio Settings -> CLI).`, standalonePath, osDirName(studioPath, goos))
-	}
-	return fmt.Sprintf(`rm "%s" && ln -sf "%s" "%s" (or enable CLI in InferYard Studio Settings -> CLI).`, standalonePath, studioPath, standalonePath)
 }
 
 func formatDoctorVersion(v string) string {

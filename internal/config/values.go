@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -9,11 +10,85 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
+
+const (
+	MaxDocumentBytes            = 16 * 1024 * 1024
+	SchemaVersion               = evidence.SchemaVersion
+	LocalAdapter                = evidence.LocalAdapter
+	LocalConfigDefinition       = evidence.LocalConfigDefinition
+	LocalObservationDefinition  = evidence.LocalObservationDefinition
+	LocalRuntimeDefinition      = "local-engine-runtime.v1"
+	LocalInstallationDefinition = "local-engine-installation.v1"
+	LocalDescriptionDefinition  = "local-engine-description.v2"
+	LegacyDescriptionDefinition = "engine-description.v1"
+	FixedOutputMode             = "strict_fixed_length"
+	UpstreamDefaultContext      = 4096
+)
+
+type PreparationError struct {
+	Code   int
+	Reason string
+}
+
+func (e *PreparationError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Reason != "" {
+		return e.Reason
+	}
+	return fmt.Sprintf("preparation_error (code %d)", e.Code)
+}
+
+func newPreparationError(reason string) *PreparationError { return &PreparationError{Code: 2, Reason: reason} }
+
+type LoadedConfig struct {
+	Source              string
+	Config              map[string]any
+	Bundle              map[string]any
+	SourceData          []byte
+	SourceMediaType     string
+	SourceMissingReason string
+}
+
+type FrozenPlan struct {
+	Plan      map[string]any
+	Workloads map[string]*LoadedConfig
+	Artifacts map[string][]byte
+}
+
+func requireInput(value any, artifact string) error {
+	err := evidence.RequireCore(value, artifact)
+	var ev *evidence.EvidenceError
+	if errors.As(err, &ev) {
+		return planContractErr(artifact, "invalid schema version")
+	}
+	return err
+}
+
+func isStrataFamily(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.RequiresRuntimeConfig
+	}
+	return family == "polystrata" || family == "strata"
+}
+
+func isDirectoryFamily(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.DirectoryModel
+	}
+	return family == "mlx-lm" || family == "vllm" || family == "omlx"
+}
+
+func isLabAdapter(adapter string) bool     { return adapter == "kvmem" || adapter == "ninfer" }
+func IsLocalConfig(cfg map[string]any) bool { return evidence.IsLocalConfig(cfg) }
 
 var (
 	hex64Re        = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -25,6 +100,10 @@ var (
 	stateDirEnvVar = "INFERYARD_NODE_STATE_DIR"
 )
 
+func stringVal(v any) string             { s, _ := v.(string); return s }
+func isHex64(v any) bool                 { s, ok := v.(string); return ok && hex64Re.MatchString(s) }
+func asMap(v any) (map[string]any, bool) { m, ok := v.(map[string]any); return m, ok && m != nil }
+
 func isStrictInt(v any) bool {
 	switch n := v.(type) {
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
@@ -32,15 +111,12 @@ func isStrictInt(v any) bool {
 	case *big.Int:
 		return n != nil
 	case json.Number:
-		s := string(n)
-		if strings.ContainsAny(s, ".eE") {
-			return false
+		if s := string(n); !strings.ContainsAny(s, ".eE") {
+			_, ok := new(big.Int).SetString(s, 10)
+			return ok
 		}
-		_, ok := new(big.Int).SetString(s, 10)
-		return ok
-	default:
-		return false
 	}
+	return false
 }
 
 func asInt64(v any) (int64, bool) {
@@ -56,10 +132,7 @@ func asInt64(v any) (int64, bool) {
 	case int64:
 		return n, true
 	case uint:
-		if uint64(n) > math.MaxInt64 {
-			return 0, false
-		}
-		return int64(n), true
+		return int64(n), uint64(n) <= math.MaxInt64
 	case uint8:
 		return int64(n), true
 	case uint16:
@@ -67,57 +140,44 @@ func asInt64(v any) (int64, bool) {
 	case uint32:
 		return int64(n), true
 	case uint64:
-		if n > math.MaxInt64 {
-			return 0, false
-		}
-		return int64(n), true
+		return int64(n), n <= math.MaxInt64
 	case *big.Int:
-		if n == nil || !n.IsInt64() {
-			return 0, false
+		if n != nil && n.IsInt64() {
+			return n.Int64(), true
 		}
-		return n.Int64(), true
 	case json.Number:
-		if strings.ContainsAny(string(n), ".eE") {
-			return 0, false
+		if !strings.ContainsAny(string(n), ".eE") {
+			i, err := strconv.ParseInt(string(n), 10, 64)
+			return i, err == nil
 		}
-		i, err := strconv.ParseInt(string(n), 10, 64)
-		return i, err == nil
-	default:
-		return 0, false
 	}
+	return 0, false
 }
 
 func asFloat64(v any) (float64, bool) {
+	var f float64
 	switch n := v.(type) {
 	case int:
-		return float64(n), true
+		f = float64(n)
 	case int64:
-		return float64(n), true
+		f = float64(n)
 	case int32:
-		return float64(n), true
+		f = float64(n)
 	case uint64:
-		return float64(n), true
+		f = float64(n)
 	case float64:
-		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+		f = n
 	case float32:
-		f := float64(n)
-		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+		f = float64(n)
 	case json.Number:
-		f, err := strconv.ParseFloat(string(n), 64)
-		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+		var err error
+		if f, err = strconv.ParseFloat(string(n), 64); err != nil {
+			return 0, false
+		}
 	default:
 		return 0, false
 	}
-}
-
-func isFiniteNumber(v any) bool {
-	_, ok := asFloat64(v)
-	return ok
-}
-
-func asMap(v any) (map[string]any, bool) {
-	m, ok := v.(map[string]any)
-	return m, ok && m != nil
+	return f, !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
 func asSlice(v any) ([]any, bool) {
@@ -125,25 +185,20 @@ func asSlice(v any) ([]any, bool) {
 	case []any:
 		return s, s != nil
 	case []string:
-		out := make([]any, len(s))
-		for i, item := range s {
-			out[i] = item
-		}
-		return out, true
+		return stringSliceToAny(s), true
 	case []map[string]any:
 		out := make([]any, len(s))
 		for i, item := range s {
 			out[i] = item
 		}
 		return out, true
-	default:
-		return nil, false
 	}
+	return nil, false
 }
 
 func stringSlice(v any) ([]string, bool) {
 	if ss, ok := v.([]string); ok && ss != nil {
-		return append([]string(nil), ss...), true
+		return slices.Clone(ss), true
 	}
 	sl, ok := v.([]any)
 	if !ok || sl == nil {
@@ -158,11 +213,6 @@ func stringSlice(v any) ([]string, bool) {
 		out[i] = s
 	}
 	return out, true
-}
-
-func isHex64(v any) bool {
-	s, ok := v.(string)
-	return ok && hex64Re.MatchString(s)
 }
 
 func hasExactKeys(m map[string]any, keys []string) bool {
@@ -191,10 +241,7 @@ func deepCopyValue(v any) any {
 		}
 		return out
 	case []string:
-		if val == nil {
-			return nil
-		}
-		return append([]string(nil), val...)
+		return slices.Clone(val)
 	case []map[string]any:
 		if val == nil {
 			return nil
@@ -204,9 +251,8 @@ func deepCopyValue(v any) any {
 			out[i] = deepCopyMap(item)
 		}
 		return out
-	default:
-		return v
 	}
+	return v
 }
 
 func deepCopyMap(m map[string]any) map[string]any {
@@ -220,8 +266,6 @@ func deepCopyMap(m map[string]any) map[string]any {
 	return out
 }
 
-// pyNum preserves Python int vs float semantics during plan budget arithmetic so
-// canonical JSON and plan_sha256 match Python byte-for-byte.
 type pyNum struct {
 	isFloat bool
 	i       int64
@@ -230,7 +274,7 @@ type pyNum struct {
 
 func toPyNum(v any) (pyNum, bool) {
 	if iv, ok := asInt64(v); ok {
-		return pyNum{isFloat: false, i: iv, f: float64(iv)}, true
+		return pyNum{i: iv, f: float64(iv)}, true
 	}
 	if fv, ok := asFloat64(v); ok {
 		return pyNum{isFloat: true, f: fv}, true
@@ -247,168 +291,96 @@ func (n pyNum) toAny() any {
 
 func addPyNum(a, b pyNum) pyNum {
 	if !a.isFloat && !b.isFloat {
-		s := a.i + b.i
-		return pyNum{isFloat: false, i: s, f: float64(s)}
+		return pyNum{i: a.i + b.i, f: float64(a.i + b.i)}
 	}
 	return pyNum{isFloat: true, f: a.f + b.f}
 }
 
 func mulPyNum(a, b pyNum) pyNum {
 	if !a.isFloat && !b.isFloat {
-		p := a.i * b.i
-		return pyNum{isFloat: false, i: p, f: float64(p)}
+		return pyNum{i: a.i * b.i, f: float64(a.i * b.i)}
 	}
 	return pyNum{isFloat: true, f: a.f * b.f}
 }
 
 func mathIsClose(a, b float64) bool {
-	if a == b {
-		return true
-	}
-	if math.IsNaN(a) || math.IsNaN(b) || math.IsInf(a, 0) || math.IsInf(b, 0) {
-		return false
-	}
-	return math.Abs(a-b) <= 1e-9*math.Max(math.Abs(a), math.Abs(b))
+	return a == b || (!math.IsNaN(a) && !math.IsNaN(b) && !math.IsInf(a, 0) && !math.IsInf(b, 0) && math.Abs(a-b) <= 1e-9*max(math.Abs(a), math.Abs(b)))
 }
 
-// isWindowsAbsPath matches Python PureWindowsPath(s).is_absolute().
 func isWindowsAbsPath(raw string) bool {
-	if raw == "" {
-		return false
-	}
-	return winDriveAbsRe.MatchString(raw) || winUNCAbsRe.MatchString(raw)
+	return raw != "" && (winDriveAbsRe.MatchString(raw) || winUNCAbsRe.MatchString(raw))
 }
 
-// normalizeWindowsPath matches str(PureWindowsPath(raw)) for equality/casefold checks.
 func normalizeWindowsPath(raw string) string {
 	s := strings.ReplaceAll(raw, "/", `\`)
-	prefix := ""
-	rest := s
+	prefix, rest := "", s
 	if strings.HasPrefix(s, `\\`) {
-		trimmed := strings.TrimLeft(s, `\`)
-		parts := strings.Split(trimmed, `\`)
-		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
-			prefix = `\\` + parts[0] + `\` + parts[1] + `\`
-			rest = strings.Join(parts[2:], `\`)
+		if parts := strings.Split(strings.TrimLeft(s, `\`), `\`); len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
+			prefix, rest = `\\`+parts[0]+`\`+parts[1]+`\`, strings.Join(parts[2:], `\`)
 		}
 	} else if len(s) >= 3 && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':' && s[2] == '\\' {
-		prefix = s[:3]
-		rest = s[3:]
+		prefix, rest = s[:3], s[3:]
 	}
 	var segs []string
 	for _, seg := range strings.Split(rest, `\`) {
-		if seg == "" || seg == "." {
-			continue
+		if seg != "" && seg != "." {
+			segs = append(segs, seg)
 		}
-		segs = append(segs, seg)
-	}
-	if prefix == "" {
-		return strings.Join(segs, `\`)
 	}
 	return prefix + strings.Join(segs, `\`)
 }
 
-// parseAbsolutePath mirrors contracts/local_engines.py:parse_absolute_path.
-func parseAbsolutePath(raw string) (string, bool, bool) {
-	if raw == "" {
-		return "", false, false
-	}
-	if strings.HasPrefix(raw, "/") {
-		cleaned := path.Clean(raw)
-		if cleaned != raw {
-			return "", false, false
-		}
-		for _, seg := range strings.Split(raw, "/") {
-			if seg == ".." {
-				return "", false, false
-			}
-		}
-		return cleaned, false, true
-	}
-	if !isWindowsAbsPath(raw) {
-		return "", false, false
-	}
-	norm := strings.ReplaceAll(raw, "/", `\`)
-	for _, seg := range strings.Split(norm, `\`) {
-		if seg == ".." {
-			return "", true, false
-		}
-	}
-	return strings.ToLower(normalizeWindowsPath(raw)), true, true
-}
-
 func isAbsolutePath(raw string) bool {
-	_, _, ok := parseAbsolutePath(raw)
-	return ok
+	if strings.HasPrefix(raw, "/") {
+		return path.Clean(raw) == raw && !slices.Contains(strings.Split(raw, "/"), "..")
+	}
+	return isWindowsAbsPath(raw) && !slices.Contains(strings.Split(strings.ReplaceAll(raw, "/", `\`), `\`), "..")
 }
 
-// pathSuffixLower mirrors Python Path(raw).suffix.lower() / PureWindowsPath(raw).suffix.lower().
 func pathSuffixLower(raw string, windows bool) string {
 	s := raw
 	if windows {
 		s = strings.ReplaceAll(s, `\`, "/")
 	}
-	s = strings.TrimRight(s, "/")
-	base := path.Base(s)
-	if base == "" || base == "." || base == ".." {
-		return ""
+	base := path.Base(strings.TrimRight(s, "/"))
+	if idx := strings.LastIndexByte(base, '.'); idx > 0 && base != ".." && strings.Trim(base[:idx], ".") != "" {
+		return strings.ToLower(base[idx:])
 	}
-	idx := strings.LastIndexByte(base, '.')
-	if idx <= 0 {
-		return ""
-	}
-	if strings.Trim(base[:idx], ".") == "" {
-		return ""
-	}
-	return strings.ToLower(base[idx:])
+	return ""
 }
 
-// resolvePath matches Python Path(p).resolve(): resolves symlinks left-to-right
-// before applying ".." and tolerates non-existent trailing path components.
-func resolvePath(p string) (string, error) {
-	return evidence.ResolvePath(p)
-}
-
-func resolveFrom(baseDir, raw string) (string, error) {
-	return evidence.ResolvePath(evidence.JoinRaw(baseDir, raw))
-}
+func resolvePath(p string) (string, error)            { return evidence.ResolvePath(p) }
+func resolveFrom(baseDir, raw string) (string, error) { return evidence.ResolvePath(evidence.JoinRaw(baseDir, raw)) }
 
 func isWithinRoot(target, root string) bool {
 	rel, err := filepath.Rel(root, target)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return true
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func resolveDefaultStateDir() (string, error) {
-	if configured := strings.TrimSpace(os.Getenv(stateDirEnvVar)); configured != "" {
-		return expandUserPath(configured)
+func expandHomePath(raw string) (string, error) {
+	if raw != "~" && !strings.HasPrefix(raw, "~/") && !strings.HasPrefix(raw, `~\`) {
+		return raw, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve user home dir: %w", err)
+		return "", err
 	}
-	return expandUserPath(filepath.Join(home, ".inferyard", "node"))
+	if raw == "~" {
+		return home, nil
+	}
+	return evidence.JoinRaw(home, raw[2:]), nil
 }
 
-func expandUserPath(raw string) (string, error) {
-	p := strings.TrimSpace(raw)
-	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve user home dir: %w", err)
-		}
-		if p == "~" {
-			p = home
-		} else {
-			p = filepath.Join(home, p[2:])
-		}
+func resolveDefaultStateDir() (string, error) {
+	raw := strings.TrimSpace(os.Getenv(stateDirEnvVar))
+	if raw == "" {
+		raw = "~/.inferyard/node"
 	}
-	abs, err := filepath.Abs(p)
+	expanded, err := expandHomePath(raw)
+	if err != nil {
+		return "", fmt.Errorf("resolve user home dir: %w", err)
+	}
+	abs, err := filepath.Abs(expanded)
 	if err != nil {
 		return "", fmt.Errorf("resolve absolute state dir: %w", err)
 	}

@@ -4,24 +4,51 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
+	"fmt"
 	"math/big"
 	"os"
 	"sort"
 	"strings"
 
 	"inferyard/internal/analysis"
+	"inferyard/internal/bundles"
+	"inferyard/internal/config"
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	"inferyard/internal/reporting"
 )
 
-var verifyMarkers = map[string][]string{
-	"comparison":        {"comparison.json"},
-	"engine-comparison": {"engine-comparison.json"},
-}
-
-var primaryVerifyMarker = map[string]string{
+var verifyMarkerFile = map[string]string{
 	"comparison":        "comparison.json",
 	"engine-comparison": "engine-comparison.json",
+}
+
+func runSpeedResults(args []string) int {
+	const cmd = "speed-results"
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	batchFlag := fs.String("batch", "", "batch directory containing frozen-plan and runs (required)")
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{}); !ok {
+		return code
+	}
+	batchPath := canonicalPath(*batchFlag)
+	if batchPath == "" {
+		return emitArgumentError(cmd, "--batch is required")
+	}
+	execRes, err := analysis.ExecuteContextSpeed(context.Background(), batchPath)
+	if err != nil {
+		return emitFailure(cmd, exitError, "error", "tool_internal_error", fmt.Sprintf("internal tool error: %v", err), map[string]any{"detail": err.Error()})
+	}
+	raw, err := canonicaljson.MarshalCompact(execRes.CommandPayload())
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "encode result: %v\n", err)
+		return exitError
+	}
+	if _, err := os.Stdout.Write(raw); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "write result: %v\n", err)
+		return exitError
+	}
+	return execRes.ExitCode
 }
 
 func readMarkerObject(root, name string) (map[string]any, error) {
@@ -69,12 +96,9 @@ func identifyVerifyArtifact(target string) (map[string]bool, bool, error) {
 		return map[string]bool{"studio-report": true}, false, nil
 	}
 	found := map[string]bool{}
-	for kind, markers := range verifyMarkers {
-		for _, m := range markers {
-			if names[m] {
-				found[kind] = true
-				break
-			}
+	for kind, file := range verifyMarkerFile {
+		if names[file] {
+			found[kind] = true
 		}
 	}
 	if names["manifest.json"] {
@@ -109,103 +133,137 @@ func identifyVerifyArtifact(target string) (map[string]bool, bool, error) {
 	return found, false, nil
 }
 
-func strictIntAny(v any) (any, bool) {
+func isStrictInt(v any) bool {
 	switch n := v.(type) {
-	case int:
-		return int64(n), true
-	case int32:
-		return int64(n), true
-	case int64:
-		return n, true
+	case int, int32, int64:
+		return true
 	case json.Number:
 		s := string(n)
 		if strings.ContainsAny(s, ".eE") {
-			return nil, false
+			return false
 		}
-		bi, ok := new(big.Int).SetString(s, 10)
-		if !ok {
-			return nil, false
-		}
-		if bi.IsInt64() {
-			return bi.Int64(), true
-		}
-		return n, true
-	default:
-		return nil, false
+		_, ok := new(big.Int).SetString(s, 10)
+		return ok
 	}
+	return false
 }
 
 func checkVerifyMarkers(target string, kinds map[string]bool) error {
-	sortedKinds := make([]string, 0, len(kinds))
-	for k := range kinds {
-		if k != "studio-report" {
-			sortedKinds = append(sortedKinds, k)
+	for kind, file := range verifyMarkerFile {
+		if !kinds[kind] {
+			continue
 		}
-	}
-	sort.Strings(sortedKinds)
-	for _, kind := range sortedKinds {
-		primary := primaryVerifyMarker[kind]
-		marker, err := readMarkerObject(target, primary)
+		marker, err := readMarkerObject(target, file)
 		if err != nil {
 			return err
 		}
 		for _, verKey := range []string{"schema_version", "format_version", "report_format_version"} {
-			if val, exists := marker[verKey]; exists {
-				if _, ok := strictIntAny(val); !ok {
-					return evidence.NewEvidenceError("invalid_artifact_version:" + primary)
-				}
+			if val, exists := marker[verKey]; exists && !isStrictInt(val) {
+				return evidence.NewEvidenceError("invalid_artifact_version:" + file)
 			}
 		}
 	}
 	return nil
 }
 
+func emitVerifyError(err error, hasSourceRoots bool) int {
+	var (
+		uf  *evidence.UnsupportedFormatError
+		auf *analysis.UnsupportedFormatError
+		ee  *evidence.EvidenceError
+		aee *analysis.EvidenceError
+		ce  *bundles.ContractError
+	)
+	cfg := cmdErrCfg{rawIOStderr: true, unknownBlocked: true}
+	switch {
+	case errors.As(err, &uf), errors.As(err, &auf), errors.As(err, &ee), errors.As(err, &aee):
+		return emitCmdError("verify", err, cfg)
+	case errors.As(err, &ce):
+		if hasSourceRoots && ce.Field == "source_root" {
+			return emitCmdError("verify", err, cfg)
+		}
+		return emitCmdError("verify", evidence.NewEvidenceError("invalid_verify_artifact"), cfg)
+	case isOSError(err):
+		return emitCmdError("verify", evidence.NewEvidenceError("unreadable_verify_artifact"), cfg)
+	default:
+		return emitCmdError("verify", evidence.NewEvidenceError("invalid_verify_artifact"), cfg)
+	}
+}
+
 func emitVerifiedArtifact(kind string, details map[string]any, err error, hasRoots bool) int {
 	if err != nil {
-		return handleVerifyError(err, hasRoots)
+		return emitVerifyError(err, hasRoots)
 	}
-	out := cloneTopMap(details)
+	out := make(map[string]any, len(details)+1)
+	for k, v := range details {
+		out[k] = v
+	}
 	out["artifact_type"] = kind
-	return emitResult(exitOK, commandResult{
-		Command: "verify", Status: "verified", Completeness: "complete",
-		Limitations: []string{}, Details: out,
-	})
+	return emitOK("verify", "verified", out)
 }
 
 func dispatchVerify(target string, rawSourceRoots []string) int {
 	kinds, isFile, err := identifyVerifyArtifact(target)
 	if err != nil {
-		return handleVerifyError(err, false)
+		return emitVerifyError(err, false)
 	}
 	if len(rawSourceRoots) > 0 && !acceptsSourceRoots(kinds) {
 		return emitBlocked("verify", "verify.source_root", "only comparison/engine-comparison accept source roots")
 	}
 	remaps, err := parseVerifySourceRoots(rawSourceRoots)
 	if err != nil {
-		return handleContractOrIOError("verify", err)
+		return emitCmdError("verify", err, cmdErrCfg{rawIOStderr: true, unknownBlocked: true})
 	}
 	hasRoots, ctx := len(remaps) > 0, context.Background()
 
 	switch {
 	case kinds["plan"]:
-		return verifyPlanTarget(target, isFile)
+		planPath := target
+		if !isFile {
+			if planPath, err = evidence.LocalFile(target, "plan.json"); err != nil {
+				return emitVerifyError(err, false)
+			}
+		}
+		if _, err := evidence.ReadJSON(planPath); err != nil {
+			return emitVerifyError(err, false)
+		}
+		frozen, err := config.ReadFrozenPlan(planPath)
+		if err != nil {
+			return emitVerifyError(err, false)
+		}
+		identity, _ := frozen.Plan["plan_sha256"].(string)
+		return emitOK("verify", "validated", map[string]any{
+			"integrity": "frozen_document", "semantic_validation": true, "plan": identity, "artifact_type": "plan",
+		})
 	case kinds["batch"]:
-		return verifyBatchTarget(target)
+		details, complete, err := analysis.VerifyBatch(ctx, target)
+		if err != nil {
+			return emitVerifyError(err, false)
+		}
+		code, status := exitIncomplete, "partial"
+		if complete {
+			code, status = exitOK, "verified"
+		}
+		completeness, _ := details["execution_completeness"].(string)
+		details["artifact_type"] = "batch"
+		return emitResult(code, commandResult{
+			Command: "verify", Status: status, Completeness: completeness, Limitations: []string{}, Details: details,
+		})
 	case kinds["run"]:
 		res, vErr := analysis.VerifyRun(target)
 		if vErr != nil {
-			return handleVerifyError(vErr, hasRoots)
+			return emitVerifyError(vErr, hasRoots)
 		}
 		return emitResult(res.ExitCode, commandResult{
 			Command: "verify", Status: res.Status, Completeness: res.Completeness,
 			Limitations: res.Limitations, Details: res.Details,
 		})
 	case kinds["studio-report"]:
-		return handleVerifyError(evidence.NewEvidenceError("studio_report_not_verifiable"), hasRoots)
+		return emitVerifyError(evidence.NewEvidenceError("studio_report_not_verifiable"), hasRoots)
 	}
 
 	if err := checkVerifyMarkers(target, kinds); err != nil {
-		return handleVerifyError(err, hasRoots)
+		return emitVerifyError(err, hasRoots)
 	}
 	switch {
 	case kinds["comparison"]:
@@ -215,6 +273,6 @@ func dispatchVerify(target string, rawSourceRoots []string) int {
 		details, vErr := reporting.VerifyEngineComparisonV2(ctx, target, remaps)
 		return emitVerifiedArtifact("engine-comparison", details, vErr, hasRoots)
 	default:
-		return handleVerifyError(evidence.NewEvidenceError("unsupported_verify_artifact"), hasRoots)
+		return emitVerifyError(evidence.NewEvidenceError("unsupported_verify_artifact"), hasRoots)
 	}
 }

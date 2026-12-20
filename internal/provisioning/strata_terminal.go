@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"inferyard/internal/config"
-	"inferyard/internal/enginekit/fsutil"
-	"inferyard/internal/enginekit/proc"
 	"inferyard/internal/engines"
+	"inferyard/internal/fileio"
 	"inferyard/internal/platforms"
+	"inferyard/internal/supervisor/proctree"
 )
 
 // StrataTerminalSpec describes one pinned official Strata Terminal archive.
@@ -166,12 +166,12 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 		sourceID = remote.URL
 	}
 	var receipt map[string]any
-	if opts.Resume && fsutil.ExistsLstat(outPath) {
+	if opts.Resume && fileio.ExistsLstat(outPath) {
 		receipt = strataReadReceipt(outPath)
 	}
 	terminalPath := filepath.Join(outPath, "terminal", termVer)
 	canReuse := receipt != nil && receipt["source"] == sourceID && receipt["terminal_version"] == termVer &&
-		fsutil.IsDir(terminalPath) && fsutil.IsRegularFile(filepath.Join(terminalPath, "serve", "server.py"))
+		fileio.IsDir(terminalPath) && fileio.IsRegularFile(filepath.Join(terminalPath, "serve", "server.py"))
 	localDigest := ""
 	var localSize int64
 	if canReuse && localArchive != "" && expectedSHA == "" {
@@ -213,7 +213,7 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 			return nil, err
 		}
 	}
-	if fsutil.ExistsLstat(dataPath) && (fsutil.IsLinkedPath(dataPath) || !fsutil.IsDir(dataPath)) {
+	if fileio.ExistsLstat(dataPath) && (fileio.IsLinkedPath(dataPath) || !fileio.IsDir(dataPath)) {
 		return nil, NewPrepError("invalid_input", 2, nil)
 	}
 	if err := os.MkdirAll(dataPath, 0o755); err != nil {
@@ -261,7 +261,7 @@ func strataAcquireTerminal(
 		opts.Emitter.Emit("downloading_runtime", archiveBytes, &archiveBytes, &s2, &st, &pct, "unpacking Strata Terminal", true)
 	}
 	final := filepath.Join(outPath, "terminal", termVer)
-	if fsutil.ExistsLstat(final) {
+	if fileio.ExistsLstat(final) {
 		return "", NewPrepError("output_exists", 2, nil)
 	}
 	if err := os.MkdirAll(filepath.Join(outPath, "terminal"), 0o755); err != nil {
@@ -292,7 +292,7 @@ func strataAcquireTerminal(
 	if err := strataCheckFeed(ctx, extracted, feedURL, timeout, opts.ProxyOrigin, opts.SignRunner); err != nil {
 		return "", err
 	}
-	if err := proc.ContextErr(ctx); err != nil {
+	if err := proctree.ContextErr(ctx); err != nil {
 		return "", err
 	}
 	if err := PublishStagedDirectory(extracted, final); err != nil {

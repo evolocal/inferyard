@@ -14,7 +14,7 @@ import (
 )
 
 // RequireGone verifies that a previously admitted local service process and every tracked worker
-// are no longer alive, matching runtime/local_host.py:require_gone.
+// are no longer alive.
 func RequireGone(svc hostlock.ServiceProcess, processStart func(int) (int64, error)) error {
 	if processStart == nil {
 		processStart = platforms.ProcessStartTicks
@@ -41,7 +41,7 @@ func RequireGone(svc hostlock.ServiceProcess, processStart func(int) (int64, err
 }
 
 // AdmitLocalHost computes scope_sha256 for cfg (+ preflight.Bundle or cfg["bundle"]) and persists
-// local_service to host-state.json via lock.AdmitLocalService, matching runtime/local_host.py:admit.
+// local_service to host-state.json via lock.AdmitLocalService.
 func AdmitLocalHost(lock *hostlock.Lock, cfg map[string]any, preflight PreflightResult) error {
 	bundle := preflight.Bundle
 	if bundle == nil && cfg != nil {
@@ -58,14 +58,10 @@ func AdmitLocalHostWithBundle(lock *hostlock.Lock, cfg, bundle map[string]any, p
 	if cfg == nil {
 		return &evidence.PreflightError{Code: "local_engine_binding_invalid"}
 	}
-	scope := map[string]any{
-		"model":      cfg["model"],
-		"engine":     cfg["engine"],
-		"generation": cfg["generation"],
-		"conditions": cfg["conditions"],
-		"bundle":     bundle,
-	}
-	scopeSHA, err := canonicaljson.Digest(scope, true)
+	scopeSHA, err := canonicaljson.Digest(map[string]any{
+		"model": cfg["model"], "engine": cfg["engine"], "generation": cfg["generation"],
+		"conditions": cfg["conditions"], "bundle": bundle,
+	}, true)
 	if err != nil {
 		return &evidence.PreflightError{Code: "local_engine_binding_invalid"}
 	}
@@ -77,24 +73,14 @@ func AdmitLocalHostWithBundle(lock *hostlock.Lock, cfg, bundle map[string]any, p
 	return lock.AdmitLocalService(scopeSHA, svc)
 }
 
-func extractLocalServiceMap(preflight PreflightResult) map[string]any {
-	if preflight.LocalEngine != nil {
-		if b := asMap(preflight.LocalEngine["binding"]); b != nil {
-			if s := asMap(b["service"]); s != nil {
-				return s
-			}
-		}
+func extractLocalServiceMap(p PreflightResult) map[string]any {
+	if s := asMap(asMap(p.LocalEngine["binding"])["service"]); s != nil {
+		return s
 	}
-	if preflight.Identity != nil {
-		if le := asMap(preflight.Identity["local_engine"]); le != nil {
-			if b := asMap(le["binding"]); b != nil {
-				if s := asMap(b["service"]); s != nil {
-					return s
-				}
-			}
-		}
+	if s := asMap(asMap(asMap(p.Identity["local_engine"])["binding"])["service"]); s != nil {
+		return s
 	}
-	return preflight.Process
+	return p.Process
 }
 
 func toHostLockServiceProcess(svcMap map[string]any) (hostlock.ServiceProcess, error) {
@@ -120,24 +106,21 @@ func toHostLockServiceProcess(svcMap map[string]any) (hostlock.ServiceProcess, e
 }
 
 // LocalSafetyPolicy validates that plan["experiment"]["safety"] satisfies the local-engine config's
-// required safety profile and fixed-protocol constraints, matching runtime/local_host.py:safety_policy.
+// required safety profile and fixed-protocol constraints.
 func LocalSafetyPolicy(plan, cfg map[string]any) (map[string]any, error) {
 	exp := asMap(plan["experiment"])
-	policy := asMap(exp["safety"])
-	required := asMap(cfg["safety"])
+	policy, required := asMap(exp["safety"]), asMap(cfg["safety"])
 	if policy == nil || required == nil {
 		return nil, &evidence.PreflightError{Code: "local_engine_safety_policy_required"}
 	}
-	polInterval, polOK := asFloat64(policy["interval_seconds"])
-	reqInterval, reqOK := asFloat64(required["interval_seconds"])
-	if !polOK || !reqOK || polInterval > reqInterval || (asBool(required["check_environment"]) && !asBool(policy["check_environment"])) {
+	polInt, polOK := asFloat64(policy["interval_seconds"])
+	reqInt, reqOK := asFloat64(required["interval_seconds"])
+	if !polOK || !reqOK || polInt > reqInt || (asBool(required["check_environment"]) && !asBool(policy["check_environment"])) {
 		return nil, &evidence.PreflightError{Code: "local_engine_safety_policy_required"}
 	}
 	for _, w := range asMapSlice(exp["workloads"]) {
-		proto := asMap(w["protocol"])
-		if asString(proto["kind"]) != "fixed" ||
-			w["input_target_tokens"] != nil ||
-			w["cache_protocol"] != nil ||
+		if asString(asMap(w["protocol"])["kind"]) != "fixed" ||
+			w["input_target_tokens"] != nil || w["cache_protocol"] != nil ||
 			asString(w["output_mode"]) == config.FixedOutputMode {
 			return nil, &evidence.PreflightError{Code: "local_engine_protocol_not_supported"}
 		}
@@ -150,20 +133,18 @@ func SameProcess(oldEndpoint, newEndpoint map[string]any) bool {
 	if oldEndpoint == nil || newEndpoint == nil {
 		return false
 	}
-	oldPID, ok1 := strictInt64(oldEndpoint["server_pid"])
-	newPID, ok2 := strictInt64(newEndpoint["server_pid"])
-	oldTicks, ok3 := strictInt64(oldEndpoint["process_start_ticks"])
-	newTicks, ok4 := strictInt64(newEndpoint["process_start_ticks"])
-	return ok1 && ok2 && ok3 && ok4 && oldPID == newPID && oldTicks == newTicks
+	p1, ok1 := strictInt64(oldEndpoint["server_pid"])
+	p2, ok2 := strictInt64(newEndpoint["server_pid"])
+	t1, ok3 := strictInt64(oldEndpoint["process_start_ticks"])
+	t2, ok4 := strictInt64(newEndpoint["process_start_ticks"])
+	return ok1 && ok2 && ok3 && ok4 && p1 == p2 && t1 == t2
 }
 
-// ReuseAllowed reports whether cfg may reuse the same live service process as previousCfg,
-// matching runtime/local_host.py:reuse_allowed.
+// ReuseAllowed reports whether cfg may reuse the same live service process as previousCfg.
 func ReuseAllowed(previousCfg, cfg map[string]any) bool {
-	if previousCfg == nil || cfg == nil {
-		return false
-	}
-	if asBool(asMap(cfg["execution"])["require_fresh_process"]) || asBool(asMap(previousCfg["execution"])["require_fresh_process"]) {
+	if previousCfg == nil || cfg == nil ||
+		asBool(asMap(cfg["execution"])["require_fresh_process"]) ||
+		asBool(asMap(previousCfg["execution"])["require_fresh_process"]) {
 		return false
 	}
 	for _, section := range []string{"model", "engine", "generation"} {
@@ -181,7 +162,7 @@ func ReuseAllowed(previousCfg, cfg map[string]any) bool {
 }
 
 // ValidateServiceTransition checks whether transitioning from previous to newCfg is a valid
-// "same_process" reuse or a clean "replaced_process" transition, matching local_host.py:require_transition.
+// "same_process" reuse or a clean "replaced_process" transition.
 func ValidateServiceTransition(
 	previous *analysis.TrialData,
 	newCfg map[string]any,
@@ -195,8 +176,7 @@ func ValidateServiceTransition(
 	if processStart == nil {
 		processStart = platforms.ProcessStartTicks
 	}
-	oldEP := asMap(previous.Config["endpoint"])
-	newEP := asMap(newCfg["endpoint"])
+	oldEP, newEP := asMap(previous.Config["endpoint"]), asMap(newCfg["endpoint"])
 	if SameProcess(oldEP, newEP) {
 		if !ReuseAllowed(previous.Config, newCfg) {
 			return "", &evidence.PreflightError{Code: reason}
@@ -208,11 +188,9 @@ func ValidateServiceTransition(
 	}
 	oldPID, _ := strictInt64(oldEP["server_pid"])
 	oldTicks, _ := strictInt64(oldEP["process_start_ticks"])
-	alive, err := isProcessAlive(processStart, int(oldPID), oldTicks)
-	if err != nil {
+	if alive, err := isProcessAlive(processStart, int(oldPID), oldTicks); err != nil {
 		return "", err
-	}
-	if alive {
+	} else if alive {
 		return "", &evidence.PreflightError{Code: "previous_service_still_alive"}
 	}
 	if evidence.IsLocalConfig(previous.Config) {
@@ -223,11 +201,9 @@ func ValidateServiceTransition(
 		for _, w := range workers {
 			wpid, _ := strictInt64(w["pid"])
 			wticks, _ := strictInt64(w["start_ticks"])
-			wAlive, wErr := isProcessAlive(processStart, int(wpid), wticks)
-			if wErr != nil {
-				return "", wErr
-			}
-			if wAlive {
+			if alive, err := isProcessAlive(processStart, int(wpid), wticks); err != nil {
+				return "", err
+			} else if alive {
 				return "", &evidence.PreflightError{Code: "previous_service_worker_still_alive"}
 			}
 		}
@@ -235,52 +211,45 @@ func ValidateServiceTransition(
 	return "replaced_process", nil
 }
 
-// RequireTransition validates a sealed single-run parent for `run --rerun-from` and its service
-// replacement transition (runner.py:143-178 + local_host.py:92-125), returning the exact `parent`
-// observation payload for TrialJournal.Observe("parent", "prepare", "", payload).
-func RequireTransition(parentRunDir string, newCfg map[string]any, preflight PreflightResult) (map[string]any, error) {
+func validateRerunParent(parentRunDir string) (string, *analysis.TrialData, error) {
 	if parentRunDir == "" {
-		return nil, &evidence.PreflightError{Code: "rerun_requires_sealed_source"}
+		return "", nil, &evidence.PreflightError{Code: "rerun_requires_sealed_source"}
 	}
 	resolvedRoot, err := evidence.ResolvePath(parentRunDir)
 	if err != nil {
-		return nil, &evidence.PreflightError{Code: "rerun_requires_sealed_source"}
+		return "", nil, &evidence.PreflightError{Code: "rerun_requires_sealed_source"}
 	}
 	reasons, err := evidence.VerifyManifest(resolvedRoot)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	for _, r := range reasons {
 		if strings.Contains(r, "manifest_missing") {
-			return nil, &evidence.PreflightError{Code: "rerun_requires_sealed_source"}
+			return "", nil, &evidence.PreflightError{Code: "rerun_requires_sealed_source"}
 		}
 	}
 	parent, err := analysis.ReadTrial(resolvedRoot, analysis.ReadTrialOptions{AllowUnsealed: false})
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	cls, err := config.ClassifyVerifiedInputs(parent.Plan, parent.Config, parent.Bundle)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	if cls != "" {
-		return nil, &evidence.PreflightError{Code: "context_speed_requires_new_plan_and_batch"}
+		return "", nil, &evidence.PreflightError{Code: "context_speed_requires_new_plan_and_batch"}
 	}
 	if asString(parent.Run["execution_mode"]) != "single" || asString(parent.Run["kind"]) != "run" {
-		return nil, &evidence.PreflightError{Code: "rerun_requires_single_run_source"}
+		return "", nil, &evidence.PreflightError{Code: "rerun_requires_single_run_source"}
 	}
-	effectiveCfg := newCfg
-	if effectiveCfg == nil {
+	return resolvedRoot, parent, nil
+}
+
+func buildRerunParentObservation(resolvedRoot, parentRunDir string, parent *analysis.TrialData, newCfg map[string]any, ticksFn func(int) (int64, error)) (map[string]any, error) {
+	if newCfg == nil || SameProcess(asMap(parent.Config["endpoint"]), asMap(newCfg["endpoint"])) {
 		return nil, &evidence.PreflightError{Code: "rerun_requires_new_service"}
 	}
-	if SameProcess(asMap(parent.Config["endpoint"]), asMap(effectiveCfg["endpoint"])) {
-		return nil, &evidence.PreflightError{Code: "rerun_requires_new_service"}
-	}
-	ticksFn := preflight.ProcessStartTicksFn
-	if ticksFn == nil {
-		ticksFn = platforms.ProcessStartTicks
-	}
-	if _, err := ValidateServiceTransition(parent, effectiveCfg, ticksFn, "rerun_requires_new_service", false); err != nil {
+	if _, err := ValidateServiceTransition(parent, newCfg, ticksFn, "rerun_requires_new_service", false); err != nil {
 		return nil, err
 	}
 	manifestPath, err := evidence.LocalFile(resolvedRoot, "manifest.json")
@@ -292,14 +261,22 @@ func RequireTransition(parentRunDir string, newCfg map[string]any, preflight Pre
 		return nil, err
 	}
 	return map[string]any{
-		"run_id":          parent.Run["run_id"],
-		"path":            parentRunDir,
-		"manifest_sha256": manifestSHA,
-		"events_sha256":   parent.EventsSHA256,
+		"run_id": parent.Run["run_id"], "path": parentRunDir,
+		"manifest_sha256": manifestSHA, "events_sha256": parent.EventsSHA256,
 	}, nil
 }
 
-// RecordServiceReuse records the service_reuse prepare observation, matching local_host.py:record_reuse.
+// RequireTransition validates a sealed single-run parent for `run --rerun-from` and its service
+// replacement transition, returning the `parent` observation payload.
+func RequireTransition(parentRunDir string, newCfg map[string]any, preflight PreflightResult) (map[string]any, error) {
+	resolvedRoot, parent, err := validateRerunParent(parentRunDir)
+	if err != nil {
+		return nil, err
+	}
+	return buildRerunParentObservation(resolvedRoot, parentRunDir, parent, newCfg, preflight.ProcessStartTicksFn)
+}
+
+// RecordServiceReuse records the service_reuse prepare observation.
 func RecordServiceReuse(
 	journal *evidence.TrialJournal,
 	previous *analysis.TrialData,
@@ -327,36 +304,22 @@ func RecordServiceReuse(
 	}
 	warmup, _ := strictInt64(asMap(cfg["execution"])["warmup_count"])
 	return journal.Observe("service_reuse", "prepare", "", map[string]any{
-		"definition":           "service-reuse.v1",
-		"previous_run_id":      previous.Run["run_id"],
-		"transition":           transition,
-		"serial_continuation":  serialContinuation,
-		"cache_state":          "unknown",
-		"warmup_count":         warmup,
-		"fresh_probe_required": true,
-		"previous_drain":       prevDrain,
+		"definition": "service-reuse.v1", "previous_run_id": previous.Run["run_id"],
+		"transition": transition, "serial_continuation": serialContinuation,
+		"cache_state": "unknown", "warmup_count": warmup,
+		"fresh_probe_required": true, "previous_drain": prevDrain,
 	})
 }
 
 func localWorkersFromIdentity(identity map[string]any) []map[string]any {
-	if identity == nil {
+	svc := asMap(asMap(asMap(identity["local_engine"])["binding"])["service"])
+	if svc == nil || svc["workers"] == nil {
 		return nil
 	}
-	le := asMap(identity["local_engine"])
-	binding := asMap(le["binding"])
-	svc := asMap(binding["service"])
-	if svc == nil {
-		return nil
+	if workers := asMapSlice(svc["workers"]); workers != nil {
+		return workers
 	}
-	raw, exists := svc["workers"]
-	if !exists || raw == nil {
-		return nil
-	}
-	workers := asMapSlice(raw)
-	if workers == nil {
-		return []map[string]any{}
-	}
-	return workers
+	return []map[string]any{}
 }
 
 func isProcessAlive(processStart func(int) (int64, error), pid int, expectedTicks int64) (bool, error) {

@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"inferyard/internal/config"
-	"inferyard/internal/enginekit/logutil"
+	"inferyard/internal/redaction"
 )
 
 var (
@@ -22,9 +22,19 @@ var (
 	psUnitMultipliers = map[string]float64{"kb": 1e3, "kib": 1024, "mb": 1e6, "mib": 1024 * 1024, "gb": 1e9, "gib": 1024 * 1024 * 1024}
 )
 
+var psAnsiRE = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
+
 // SanitizePolystrataLogLine strips ANSI escapes, control chars, and credentials.
 func SanitizePolystrataLogLine(line string) string {
-	return logutil.SanitizeLine(line)
+	cleaned := redaction.RedactSensitiveText(psAnsiRE.ReplaceAllString(line, ""))
+	var b strings.Builder
+	b.Grow(len(cleaned))
+	for _, r := range cleaned {
+		if r == '\t' || (r >= 32 && r != 127) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // PolystrataJSONLParseResult holds the parsed result of one `setup.py --output jsonl` line.

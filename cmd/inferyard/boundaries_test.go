@@ -36,8 +36,6 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 		"./internal/contracts/...",
 		"./internal/evidence",
 		"./internal/engine",
-		"./internal/engine/drivers/...",
-		"./internal/enginekit/...",
 		"./internal/engines",
 		"./internal/hostlock",
 		"./internal/matrix",
@@ -97,54 +95,12 @@ func TestRootInternalAndCLIDoNotDependOnStudio(t *testing.T) {
 	}
 }
 
-func TestEngineDriversAreMutuallyIsolated(t *testing.T) {
-	root := repoRoot(t)
-	driversDir := filepath.Join(root, "internal", "engine", "drivers")
-	entries, err := os.ReadDir(driversDir)
-	if err != nil {
-		t.Fatalf("read drivers dir: %v", err)
-	}
-	var driverNames []string
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == "all" {
-			continue
-		}
-		driverNames = append(driverNames, entry.Name())
-	}
-	if len(driverNames) == 0 {
-		t.Fatal("expected at least one engine driver under internal/engine/drivers")
-	}
-
-	const driverPrefix = "inferyard/internal/engine/drivers/"
-	for _, self := range driverNames {
-		target := "./internal/engine/drivers/" + self + "/..."
-		cmd := exec.Command("go", "list", "-deps", target)
-		cmd.Dir = root
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("go list -deps %s failed: %v\n%s", target, err, out)
-		}
-		selfPrefix := driverPrefix + self
-		for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if !strings.HasPrefix(dep, driverPrefix) {
-				continue
-			}
-			if dep == selfPrefix || strings.HasPrefix(dep, selfPrefix+"/") {
-				continue
-			}
-			t.Errorf("engine driver %q transitively imports sibling/aggregator driver package %s", self, dep)
-		}
-	}
-}
-
-func TestEngineContractDoesNotImportDriversOrHighLevel(t *testing.T) {
+func TestEngineContractDoesNotImportHighLevel(t *testing.T) {
 	root := repoRoot(t)
 	targets := []string{
 		"./internal/engine",
-		"./internal/enginekit/...",
 	}
 	forbidden := []string{
-		"inferyard/internal/engine/drivers",
 		"inferyard/internal/engines",
 		"inferyard/internal/config",
 		"inferyard/internal/evidence",

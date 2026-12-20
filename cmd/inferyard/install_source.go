@@ -21,16 +21,6 @@ type installInfo struct {
 }
 
 func detectCurrentInstallInfo() installInfo {
-	exePath, resolvedPath := resolveCurrentExecutable()
-	managedBy := detectInstallOwnership(resolvedPath, runtime.GOOS, effectiveVersion(), installSource, pathIsNonDir)
-	return installInfo{
-		ExecutablePath: exePath,
-		ResolvedPath:   resolvedPath,
-		ManagedBy:      managedBy,
-	}
-}
-
-func resolveCurrentExecutable() (string, string) {
 	exePath, err := os.Executable()
 	if err != nil || strings.TrimSpace(exePath) == "" {
 		exePath = os.Args[0]
@@ -45,7 +35,11 @@ func resolveCurrentExecutable() (string, string) {
 	} else {
 		resolvedPath = filepath.Clean(resolvedPath)
 	}
-	return exePath, resolvedPath
+	return installInfo{
+		ExecutablePath: exePath,
+		ResolvedPath:   resolvedPath,
+		ManagedBy:      detectInstallOwnership(resolvedPath, runtime.GOOS, effectiveVersion(), installSource, pathIsNonDir),
+	}
 }
 
 func pathIsNonDir(p string) bool {
@@ -77,30 +71,45 @@ func detectInstallOwnership(resolvedPath, goos, ver, buildSource string, exists 
 }
 
 func isDevBuildPath(resolvedPath, goos string, exists func(string) bool) bool {
-	norm := normalizeSlashPath(resolvedPath)
+	norm := strings.ReplaceAll(strings.TrimSpace(resolvedPath), `\`, "/")
 	if norm == "" {
 		return false
 	}
 	if strings.Contains(strings.ToLower(norm), "/inferyard studio dev.app/") {
 		return true
 	}
-	segments := splitSlashSegments(norm)
-	for i, seg := range segments {
-		segLower := strings.ToLower(seg)
-		if strings.HasPrefix(segLower, "go-build") {
+	prefix := ""
+	switch {
+	case strings.HasPrefix(norm, "//"):
+		prefix = "//"
+	case strings.HasPrefix(norm, "/"):
+		prefix = "/"
+	}
+	var segs []string
+	for _, part := range strings.Split(norm, "/") {
+		if part != "" {
+			segs = append(segs, part)
+		}
+	}
+	joinPrefix := func(n int) string {
+		p := prefix + strings.Join(segs[:n], "/")
+		if goos == "windows" {
+			return strings.ReplaceAll(p, "/", `\`)
+		}
+		return p
+	}
+	for i, seg := range segs {
+		low := strings.ToLower(seg)
+		if strings.HasPrefix(low, "go-build") {
 			return true
 		}
-		if segLower == "build" && i > 0 {
-			parent := joinSlashPrefix(resolvedPath, segments[:i], goos)
-			if exists(joinOSPath(parent, "go.mod", goos)) ||
-				exists(joinOSPath(joinOSPath(parent, "studio", goos), "VERSION", goos)) {
+		if low == "build" && i > 0 {
+			parent := joinPrefix(i)
+			if exists(joinOSPath(parent, "go.mod", goos)) || exists(joinOSPath(joinOSPath(parent, "studio", goos), "VERSION", goos)) {
 				return true
 			}
-			if i > 1 && strings.EqualFold(segments[i-1], "studio") {
-				grandparent := joinSlashPrefix(resolvedPath, segments[:i-1], goos)
-				if exists(joinOSPath(grandparent, "go.mod", goos)) {
-					return true
-				}
+			if i > 1 && strings.EqualFold(segs[i-1], "studio") && exists(joinOSPath(joinPrefix(i-1), "go.mod", goos)) {
+				return true
 			}
 		}
 	}
@@ -114,13 +123,10 @@ func isStudioBundledPath(resolvedPath, goos string, exists func(string) bool) bo
 	dir := osDirName(resolvedPath, goos)
 	switch goos {
 	case "darwin":
-		lower := strings.ToLower(normalizeSlashPath(resolvedPath))
-		if strings.Contains(lower, "/inferyard studio.app/contents/macos/") ||
-			strings.Contains(lower, "/inferyard studio.app/contents/resources/bin/") {
+		low := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(resolvedPath), `\`, "/"))
+		if strings.Contains(low, "/inferyard studio.app/contents/macos/") || strings.Contains(low, "/inferyard studio.app/contents/resources/bin/") {
 			return true
 		}
-		return exists(joinOSPath(dir, "inferyard-studio", goos))
-	case "linux":
 		return exists(joinOSPath(dir, "inferyard-studio", goos))
 	case "windows":
 		if exists(joinOSPath(dir, "inferyard-studio.exe", goos)) {
@@ -168,20 +174,6 @@ func knownStudioPathsForOS(goos, homeDir, localAppData, programFiles string, ext
 	return out
 }
 
-func splitPathListForOS(pathEnv, goos string) []string {
-	sep := ":"
-	if goos == "windows" {
-		sep = ";"
-	}
-	var out []string
-	for _, d := range strings.Split(pathEnv, sep) {
-		if d = strings.TrimSpace(d); d != "" {
-			out = append(out, d)
-		}
-	}
-	return out
-}
-
 func canonicalCompareKey(p, goos string) string {
 	clean := filepath.Clean(strings.TrimSpace(p))
 	if clean == "." || clean == "" {
@@ -191,39 +183,6 @@ func canonicalCompareKey(p, goos string) string {
 		return strings.ToLower(clean)
 	}
 	return clean
-}
-
-func normalizeSlashPath(p string) string {
-	return strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
-}
-
-func splitSlashSegments(norm string) []string {
-	var out []string
-	for _, part := range strings.Split(norm, "/") {
-		if part != "" {
-			out = append(out, part)
-		}
-	}
-	return out
-}
-
-func joinSlashPrefix(orig string, segments []string, goos string) string {
-	if len(segments) == 0 {
-		return ""
-	}
-	sep := "/"
-	if goos == "windows" {
-		sep = `\`
-	}
-	norm := normalizeSlashPath(orig)
-	switch {
-	case strings.HasPrefix(norm, "//"):
-		return sep + sep + strings.Join(segments, sep)
-	case strings.HasPrefix(norm, "/"):
-		return sep + strings.Join(segments, sep)
-	default:
-		return strings.Join(segments, sep)
-	}
 }
 
 func osDirName(p, goos string) string {

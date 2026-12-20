@@ -4,45 +4,35 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engine"
+	"inferyard/internal/evidence"
 )
-
-// LocalVersionPaths maps each local engine family to its version/status discovery endpoint.
-var LocalVersionPaths = map[string]string{
-	"llama-cpp":  "/props",
-	"mlx-lm":     "/version",
-	"vllm":       "/version",
-	"omlx":       "/api/status",
-	"polystrata": "/v1/status",
-	"strata":     "/v1/status",
-}
 
 var (
-	llamaBuildRe  = regexp.MustCompile(`^b[0-9]{1,12}-(?:[a-fA-F0-9]{7,40}|unknown)$`)
-	semverRe      = regexp.MustCompile(`^[0-9][A-Za-z0-9.+_-]{0,127}$`)
-	omlxVerRe     = regexp.MustCompile(`^v?[0-9][A-Za-z0-9.+_-]{0,127}$`)
-	strataVerRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_/\- ]{0,127}$`)
-	winAbsDriveRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	llamaBuildRe   = regexp.MustCompile(`^b[0-9]{1,12}-(?:[a-fA-F0-9]{7,40}|unknown)$`)
+	semverRe       = regexp.MustCompile(`^[0-9][A-Za-z0-9.+_-]{0,127}$`)
+	omlxVerRe      = regexp.MustCompile(`^v?[0-9][A-Za-z0-9.+_-]{0,127}$`)
+	strataVerRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_/\- ]{0,127}$`)
+	winAbsDriveRe  = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	strataLoadedRe = regexp.MustCompile(`^strata:model_loaded(?:\{[^}]*\})?\s+(\S+)(?:\s+\S+)?$`)
 )
 
-// IsStrataFamily reports whether family declares a Strata-style runtime-config
-// server contract via its registered engine driver.
+// IsStrataFamily reports whether family declares a Strata-style runtime-config server contract.
 func IsStrataFamily(family string) bool {
-	if caps, ok := engine.CapabilitiesOf(family); ok {
-		return caps.RequiresRuntimeConfig
-	}
-	return family == "polystrata" || family == "strata"
+	caps, ok := engine.CapabilitiesOf(family)
+	return ok && caps.RequiresRuntimeConfig
 }
 
-func usesReasoningEffort(family string) bool {
+func localVersionPath(family string) string {
 	if proto, ok := engine.ProtocolOf(family); ok {
-		return proto.Reasoning == engine.ReasoningStyleReasoningEffort
+		return proto.VersionPath
 	}
-	return IsStrataFamily(family)
+	return ""
 }
 
 // ParseLocalJSONBody parses strict UTF-8 JSON object text and rejects any object with an "error" key.
@@ -95,8 +85,7 @@ func ValidateLocalModels(raw, servedModel, family string) error {
 			return &FitTransportError{Reason: "served_model_unverified"}
 		}
 		for _, a := range aliases {
-			id, idOK := a["id"].(string)
-			if !idOK || strings.TrimSpace(id) == "" || a["alias_of"] != servedModel {
+			if id, ok := a["id"].(string); !ok || strings.TrimSpace(id) == "" || a["alias_of"] != servedModel {
 				return &FitTransportError{Reason: "served_model_unverified"}
 			}
 		}
@@ -108,7 +97,6 @@ func ValidateLocalModels(raw, servedModel, family string) error {
 	return nil
 }
 
-// SanitizePolystrataStatus validates and keeps only typed queue-admission fields from /status.
 func SanitizePolystrataStatus(rawBody string) (map[string]any, error) {
 	payload, err := ParseLocalJSONBody(rawBody)
 	if err != nil {
@@ -130,7 +118,6 @@ func SanitizePolystrataStatus(rawBody string) (map[string]any, error) {
 	return out, nil
 }
 
-// SanitizeOMLXStatus validates and keeps only typed status/queue fields from oMLX /api/status.
 func SanitizeOMLXStatus(rawBody string) (map[string]any, error) {
 	payload, err := ParseLocalJSONBody(rawBody)
 	if err != nil {
@@ -142,12 +129,7 @@ func SanitizeOMLXStatus(rawBody string) (map[string]any, error) {
 	if payload["status"] != "ok" || !aOK || !wOK || !lOK {
 		return nil, &FitTransportError{Reason: "omlx_status_invalid"}
 	}
-	out := map[string]any{
-		"status":           "ok",
-		"active_requests":  active,
-		"waiting_requests": waiting,
-		"models_loading":   loading,
-	}
+	out := map[string]any{"status": "ok", "active_requests": active, "waiting_requests": waiting, "models_loading": loading}
 	if rawVer, hasVer := payload["version"]; hasVer {
 		ver, vOK := rawVer.(string)
 		if !vOK || strings.TrimSpace(ver) == "" {
@@ -158,7 +140,6 @@ func SanitizeOMLXStatus(rawBody string) (map[string]any, error) {
 	return out, nil
 }
 
-// ValidateOMLXModelsStatus validates oMLX /v1/models/status exposes the single expected model id and path.
 func ValidateOMLXModelsStatus(raw, servedModel, expectedModelPath string, resolveLocal bool) error {
 	body, err := ParseLocalJSONBody(raw)
 	if err != nil {
@@ -184,16 +165,17 @@ func ValidateOMLXModelsStatus(raw, servedModel, expectedModelPath string, resolv
 	if na == nb {
 		return nil
 	}
-	if !resolveLocal || !sameResolvedLocalPath(modelPath, expectedModelPath) {
-		return &FitTransportError{Reason: "served_model_unverified"}
+	if resolveLocal && filepath.IsAbs(modelPath) && filepath.IsAbs(expectedModelPath) {
+		if ra, eA := filepath.EvalSymlinks(modelPath); eA == nil {
+			if rb, eB := filepath.EvalSymlinks(expectedModelPath); eB == nil && filepath.Clean(ra) == filepath.Clean(rb) {
+				return nil
+			}
+		}
 	}
-	return nil
+	return &FitTransportError{Reason: "served_model_unverified"}
 }
 
 func parsePureAbsPath(raw string) (string, bool, bool) {
-	if raw == "" {
-		return "", false, false
-	}
 	if strings.HasPrefix(raw, "/") {
 		cleaned := path.Clean(raw)
 		if cleaned != raw || strings.Contains("/"+raw+"/", "/../") {
@@ -208,156 +190,146 @@ func parsePureAbsPath(raw string) (string, bool, bool) {
 				return "", true, false
 			}
 		}
-		drive := strings.ToLower(norm[:2])
 		tail := strings.TrimRight(norm[2:], `\`)
 		if tail == "" {
 			tail = `\`
 		}
-		return drive + strings.ToLower(tail), true, true
+		return strings.ToLower(norm[:2] + tail), true, true
 	}
 	return "", false, false
 }
 
-func sameResolvedLocalPath(a, b string) bool {
-	if !filepath.IsAbs(a) || !filepath.IsAbs(b) {
-		return false
-	}
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	if errA != nil || errB != nil {
-		return false
-	}
-	return filepath.Clean(ra) == filepath.Clean(rb)
-}
-
-// ValidateLocalService validates the version/status/health payloads for any local engine family.
-func ValidateLocalService(
-	family string,
-	payload, cfg, health map[string]any,
-	expectedPID *int64,
-) (map[string]any, error) {
+// ValidateLocalService validates version/status/health payloads for any local engine family.
+func ValidateLocalService(family string, payload, cfg, health map[string]any, expectedPID *int64) (map[string]any, error) {
 	eng, _ := asMap(cfg["engine"])
 	cond, _ := asMap(cfg["conditions"])
 	served := stringVal(eng["served_model"])
 	expectedCtx, _ := asStrictInt64(cond["context_size"])
-	if IsStrataFamily(family) {
-		return validateStrataService(family, payload, served, expectedCtx, health)
-	}
-	if family == "omlx" {
-		return validateOMLXService(payload, served, health, expectedPID)
-	}
-	if family == "llama-cpp" {
+	verPath := localVersionPath(family)
+	switch {
+	case IsStrataFamily(family):
+		if health == nil || health["service"] != "strata" || payload["service"] != "strata" {
+			return nil, &FitTransportError{Reason: "polystrata_service_unverified"}
+		}
+		if health["loaded"] != true || (payload["loaded"] != nil && payload["loaded"] != true) {
+			return nil, &FitTransportError{Reason: "polystrata_model_not_loaded"}
+		}
+		if (health["model"] != nil && health["model"] != served) || payload["model"] != served {
+			return nil, &FitTransportError{Reason: "served_model_unverified"}
+		}
+		if hc := health["max_context"]; hc != nil {
+			if n, ok := asStrictInt64(hc); !ok || n != expectedCtx {
+				return nil, &FitTransportError{Reason: "polystrata_context_mismatch"}
+			}
+		}
+		ctxMap, _ := asMap(payload["context"])
+		var reportedCtx int64
+		var ctxOK bool
+		for _, c := range []any{payload["max_context"], payload["cache_max_tokens"], ctxMap["max_positions"], ctxMap["native"]} {
+			if n, ok := asPosInt(c); ok {
+				reportedCtx, ctxOK = n, true
+				break
+			}
+		}
+		if !ctxOK || reportedCtx != expectedCtx {
+			return nil, &FitTransportError{Reason: "polystrata_context_mismatch"}
+		}
+		ver, ok := payload["engine"].(string)
+		if !ok || !strataVerRe.MatchString(strings.TrimSpace(ver)) {
+			return nil, &FitTransportError{Reason: "engine_version_unverified"}
+		}
+		return map[string]any{"engine": family, "version": strings.TrimSpace(ver), "served_model": served, "max_context": reportedCtx, "version_source": verPath}, nil
+	case family == "omlx":
+		if health == nil || health["status"] != "healthy" || payload["status"] != "ok" {
+			return nil, &FitTransportError{Reason: "omlx_service_unverified"}
+		}
+		if expectedPID != nil {
+			if pid, ok := asStrictInt64(health["pid"]); !ok || pid != *expectedPID {
+				return nil, &FitTransportError{Reason: "omlx_service_unverified"}
+			}
+		}
+		ver, ok := payload["version"].(string)
+		if !ok || !omlxVerRe.MatchString(strings.TrimSpace(ver)) {
+			return nil, &FitTransportError{Reason: "engine_version_unverified"}
+		}
+		return map[string]any{"engine": "omlx", "version": strings.TrimSpace(ver), "served_model": served, "version_source": verPath}, nil
+	case family == "llama-cpp":
 		ver, ok := payload["build_info"].(string)
 		if !ok || !llamaBuildRe.MatchString(ver) {
 			return nil, &FitTransportError{Reason: "engine_version_unverified"}
 		}
-		return map[string]any{"engine": family, "version": ver, "served_model": served, "version_source": "/props"}, nil
-	}
-	if family == "mlx-lm" {
-		// MLX /version contract (protocol.py:209-221): verify protocol, synthetic=false,
-		// max_model_len==context_size, and semver on version only (no source hashes).
-		ml, mlOK := asStrictInt64(payload["max_model_len"])
-		if payload["local_engine_protocol"] != "mlx-lm-formal.v1" ||
-			payload["synthetic"] != false ||
-			!mlOK || ml != expectedCtx {
-			return nil, &FitTransportError{Reason: "mlx_service_protocol_unverified"}
+		return map[string]any{"engine": family, "version": ver, "served_model": served, "version_source": verPath}, nil
+	default:
+		if family == "mlx-lm" {
+			ml, mlOK := asStrictInt64(payload["max_model_len"])
+			if payload["local_engine_protocol"] != "mlx-lm-formal.v1" || payload["synthetic"] != false || !mlOK || ml != expectedCtx {
+				return nil, &FitTransportError{Reason: "mlx_service_protocol_unverified"}
+			}
 		}
+		ver, ok := payload["version"].(string)
+		if !ok || !semverRe.MatchString(ver) {
+			return nil, &FitTransportError{Reason: "engine_version_unverified"}
+		}
+		return map[string]any{"engine": family, "version": ver, "served_model": served, "version_source": verPath}, nil
 	}
-	ver, ok := payload["version"].(string)
-	if !ok || !semverRe.MatchString(ver) {
-		return nil, &FitTransportError{Reason: "engine_version_unverified"}
-	}
-	return map[string]any{
-		"engine":         family,
-		"version":        ver,
-		"served_model":   served,
-		"version_source": LocalVersionPaths[family],
-	}, nil
 }
 
-func validateStrataService(
-	family string,
-	payload map[string]any,
-	served string,
-	expectedCtx int64,
-	health map[string]any,
-) (map[string]any, error) {
-	if health == nil || health["service"] != "strata" {
-		return nil, &FitTransportError{Reason: "polystrata_service_unverified"}
-	}
-	if health["loaded"] != true {
-		return nil, &FitTransportError{Reason: "polystrata_model_not_loaded"}
-	}
-	if hm, has := health["model"]; has && hm != served {
-		return nil, &FitTransportError{Reason: "served_model_unverified"}
-	}
-	if hc, has := health["max_context"]; has && hc != nil {
-		if n, ok := asStrictInt64(hc); !ok || n != expectedCtx {
-			return nil, &FitTransportError{Reason: "polystrata_context_mismatch"}
+// ValidateLocalQueue validates a queue sample and computes idle status for any local engine family.
+func ValidateLocalQueue(family, _ string, rawMetrics *string, observation map[string]any) (map[string]any, error) {
+	if family == "omlx" {
+		if rawMetrics != nil || observation == nil {
+			return nil, &FitTransportError{Reason: "omlx_status_invalid"}
 		}
+		active, aOK := asNonNegInt(observation["active_requests"])
+		waiting, wOK := asNonNegInt(observation["waiting_requests"])
+		loading, lOK := asNonNegInt(observation["models_loading"])
+		if observation["status"] != "ok" || !aOK || !wOK || !lOK {
+			return nil, &FitTransportError{Reason: "omlx_status_invalid"}
+		}
+		return map[string]any{"idle": active == 0 && waiting == 0 && loading == 0, "active_requests": active, "waiting_requests": waiting, "models_loading": loading}, nil
 	}
-	if payload["service"] != "strata" {
-		return nil, &FitTransportError{Reason: "polystrata_service_unverified"}
+	if IsStrataFamily(family) {
+		if rawMetrics != nil {
+			for _, line := range strings.Split(*rawMetrics, "\n") {
+				s := strings.TrimSpace(line)
+				if m := strataLoadedRe.FindStringSubmatch(s); m != nil {
+					v, err := strconv.ParseFloat(m[1], 64)
+					if err != nil {
+						return nil, &FitTransportError{Reason: "invalid_metrics_value"}
+					}
+					if v != 1.0 {
+						return nil, &FitTransportError{Reason: "polystrata_model_not_loaded"}
+					}
+				}
+			}
+			return parseIdleMetrics("llama-cpp", *rawMetrics)
+		}
+		if observation == nil {
+			return nil, &FitTransportError{Reason: "polystrata_status_invalid"}
+		}
+		busy, bOK := observation["busy"].(bool)
+		if !bOK {
+			return nil, &FitTransportError{Reason: "polystrata_status_invalid"}
+		}
+		if loaded, has := observation["loaded"]; has && loaded != true {
+			return nil, &FitTransportError{Reason: "polystrata_model_not_loaded"}
+		}
+		queued, qOK := asNonNegInt(observation["queued"])
+		if !qOK {
+			return nil, &FitTransportError{Reason: "polystrata_status_invalid"}
+		}
+		return map[string]any{"idle": !busy && queued == 0, "busy": busy, "queued": queued}, nil
 	}
-	if loaded, has := payload["loaded"]; has && loaded != true {
-		return nil, &FitTransportError{Reason: "polystrata_model_not_loaded"}
+	if rawMetrics == nil {
+		return nil, &FitTransportError{Reason: "missing_idle_metrics"}
 	}
-	if payload["model"] != served {
-		return nil, &FitTransportError{Reason: "served_model_unverified"}
-	}
-	reportedCtx, ctxOK := strataContext(payload)
-	if !ctxOK || reportedCtx != expectedCtx {
-		return nil, &FitTransportError{Reason: "polystrata_context_mismatch"}
-	}
-	ver, verOK := payload["engine"].(string)
-	if !verOK || !strataVerRe.MatchString(strings.TrimSpace(ver)) {
-		return nil, &FitTransportError{Reason: "engine_version_unverified"}
-	}
-	return map[string]any{
-		"engine":         family,
-		"version":        strings.TrimSpace(ver),
-		"served_model":   served,
-		"max_context":    reportedCtx,
-		"version_source": LocalVersionPaths[family],
-	}, nil
+	return parseIdleMetrics(family, *rawMetrics)
 }
 
-func strataContext(payload map[string]any) (int64, bool) {
-	ctxMap, _ := asMap(payload["context"])
-	for _, c := range []any{payload["max_context"], payload["cache_max_tokens"], ctxMap["max_positions"], ctxMap["native"]} {
-		if n, ok := asPosInt(c); ok {
-			return n, true
-		}
+func parseIdleMetrics(family, text string) (map[string]any, error) {
+	parsed, err := evidence.ParseLocalIdleMetrics(family, text)
+	if err != nil {
+		return nil, &FitTransportError{Reason: "invalid_idle_metrics"}
 	}
-	return 0, false
-}
-
-func validateOMLXService(
-	payload map[string]any,
-	served string,
-	health map[string]any,
-	expectedPID *int64,
-) (map[string]any, error) {
-	if health == nil || health["status"] != "healthy" {
-		return nil, &FitTransportError{Reason: "omlx_service_unverified"}
-	}
-	if expectedPID != nil {
-		pid, ok := asStrictInt64(health["pid"])
-		if !ok || pid != *expectedPID {
-			return nil, &FitTransportError{Reason: "omlx_service_unverified"}
-		}
-	}
-	if payload["status"] != "ok" {
-		return nil, &FitTransportError{Reason: "omlx_service_unverified"}
-	}
-	ver, ok := payload["version"].(string)
-	if !ok || !omlxVerRe.MatchString(strings.TrimSpace(ver)) {
-		return nil, &FitTransportError{Reason: "engine_version_unverified"}
-	}
-	return map[string]any{
-		"engine":         "omlx",
-		"version":        strings.TrimSpace(ver),
-		"served_model":   served,
-		"version_source": LocalVersionPaths["omlx"],
-	}, nil
+	return parsed, nil
 }

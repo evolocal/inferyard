@@ -17,7 +17,7 @@ import (
 func FastStartEnvDefaults(family string) map[string]string {
 	if drv, ok := engine.Lookup(family); ok {
 		if hook, ok := engine.As[engine.EnvHookProvider](drv); ok {
-			if env := hook.DefaultLaunchEnv(engine.InstallationSpec{Family: drv.ID()}); len(env) > 0 {
+			if env := hook.DefaultLaunchEnv(); len(env) > 0 {
 				return maps.Clone(env)
 			}
 		}

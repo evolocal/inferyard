@@ -16,11 +16,8 @@ type ToolCall struct {
 }
 
 // ToolCallAccumulator incrementally assembles OpenAI tool_calls by index.
-type ToolCallAccumulator struct {
-	slots map[int]*ToolCall
-}
+type ToolCallAccumulator struct{ slots map[int]*ToolCall }
 
-// AcceptDelta ingests one delta["tool_calls"] array from a streaming SSE chunk.
 func (a *ToolCallAccumulator) AcceptDelta(raw any) error {
 	if raw == nil {
 		return nil
@@ -50,46 +47,28 @@ func (a *ToolCallAccumulator) AcceptDelta(raw any) error {
 			slot = &ToolCall{Type: "function"}
 			a.slots[idx] = slot
 		}
-		if err := mergeToolCallEntry(slot, m); err != nil {
-			return err
+		if id, ok := m["id"].(string); ok && id != "" {
+			slot.ID = id
+		}
+		if typ, ok := m["type"].(string); ok && typ != "" {
+			slot.Type = typ
+		}
+		if rawFn, exists := m["function"]; exists && rawFn != nil {
+			fn, ok := asMap(rawFn)
+			if !ok {
+				return fmt.Errorf("tool_call function field must be an object")
+			}
+			if name, ok := fn["name"].(string); ok && name != "" {
+				slot.Name += name
+			}
+			if args, ok := fn["arguments"].(string); ok && args != "" {
+				slot.Arguments += args
+			}
 		}
 	}
 	return nil
 }
 
-// AcceptMessage ingests one non-streaming message["tool_calls"] array.
-func (a *ToolCallAccumulator) AcceptMessage(raw any) error {
-	return a.AcceptDelta(raw)
-}
-
-func mergeToolCallEntry(slot *ToolCall, m map[string]any) error {
-	if id, ok := m["id"].(string); ok && id != "" {
-		slot.ID = id
-	}
-	if typ, ok := m["type"].(string); ok && typ != "" {
-		slot.Type = typ
-	}
-	if rawFn, exists := m["function"]; exists && rawFn != nil {
-		fn, ok := asMap(rawFn)
-		if !ok {
-			return fmt.Errorf("tool_call function field must be an object")
-		}
-		if name, ok := fn["name"].(string); ok && name != "" {
-			slot.Name += name
-		}
-		if args, ok := fn["arguments"].(string); ok && args != "" {
-			slot.Arguments += args
-		}
-	}
-	return nil
-}
-
-// HasCalls reports whether at least one tool call has been received.
-func (a *ToolCallAccumulator) HasCalls() bool {
-	return a != nil && len(a.slots) > 0
-}
-
-// Calls returns assembled tool calls ordered by index.
 func (a *ToolCallAccumulator) Calls() []ToolCall {
 	if a == nil || len(a.slots) == 0 {
 		return nil
@@ -113,7 +92,6 @@ func (a *ToolCallAccumulator) Calls() []ToolCall {
 	return out
 }
 
-// ToolCallsToOpenAIMaps converts ToolCalls to standard OpenAI assistant message wire maps.
 func ToolCallsToOpenAIMaps(calls []ToolCall) []map[string]any {
 	if len(calls) == 0 {
 		return nil
@@ -129,27 +107,18 @@ func ToolCallsToOpenAIMaps(calls []ToolCall) []map[string]any {
 			typ = "function"
 		}
 		out = append(out, map[string]any{
-			"id":   id,
-			"type": typ,
-			"function": map[string]any{
-				"name":      c.Name,
-				"arguments": c.Arguments,
-			},
+			"id": id, "type": typ,
+			"function": map[string]any{"name": c.Name, "arguments": c.Arguments},
 		})
 	}
 	return out
 }
 
-// BodyHasTools reports whether a chat completion request body declares any tools.
 func BodyHasTools(body map[string]any) bool {
 	if body == nil {
 		return false
 	}
-	raw, exists := body["tools"]
-	if !exists || raw == nil {
-		return false
-	}
-	switch s := raw.(type) {
+	switch s := body["tools"].(type) {
 	case []any:
 		return len(s) > 0
 	case []map[string]any:
@@ -159,23 +128,11 @@ func BodyHasTools(body map[string]any) bool {
 	}
 }
 
-// AllowedFinishReason checks whether finishReason is a valid completion sentinel.
 func AllowedFinishReason(finishReason string, allowTools bool) bool {
-	if finishReason == "stop" || finishReason == "length" {
-		return true
-	}
-	return allowTools && finishReason == "tool_calls"
+	return finishReason == "stop" || finishReason == "length" || (allowTools && finishReason == "tool_calls")
 }
 
-// BuildToolRequestBody constructs a multi-turn OpenAI chat request body while preserving
-// all adapter- and engine-family-specific parameters from Adapter.RequestBody.
-func BuildToolRequestBody(
-	adapter Adapter,
-	cfg map[string]any,
-	messages []any,
-	tools []map[string]any,
-	stream bool,
-) map[string]any {
+func BuildToolRequestBody(adapter Adapter, cfg map[string]any, messages []any, tools []map[string]any, stream bool) map[string]any {
 	body := adapter.RequestBody(cfg, "", stream)
 	body["messages"] = messages
 	if len(tools) > 0 {
@@ -189,23 +146,16 @@ func BuildToolRequestBody(
 	return body
 }
 
-// ParseToolCallMaps extracts ToolCall values from a terminal summary's "tool_calls" field.
 func ParseToolCallMaps(raw any) []ToolCall {
 	if raw == nil {
 		return nil
 	}
-	var acc ToolCallAccumulator
-	switch s := raw.(type) {
-	case []ToolCall:
+	if s, ok := raw.([]ToolCall); ok {
 		return append([]ToolCall(nil), s...)
-	case []map[string]any:
-		anySlice := make([]any, len(s))
-		for i, m := range s {
-			anySlice[i] = m
-		}
-		_ = acc.AcceptMessage(anySlice)
-	case []any:
-		_ = acc.AcceptMessage(s)
+	}
+	var acc ToolCallAccumulator
+	if s, ok := asSlice(raw); ok {
+		_ = acc.AcceptDelta(s)
 	}
 	calls := acc.Calls()
 	for i := range calls {

@@ -15,79 +15,56 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func repoRoot(t *testing.T) string {
+func validFixturePath(t *testing.T) string {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("cannot resolve caller path")
 	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
-}
-
-// validFixturePath stages internal/config/testdata/valid.toml alongside a matching
-// ../contracts/bundle.valid.json in t.TempDir() so relative bundle paths resolve cleanly.
-func validFixturePath(t *testing.T) string {
-	t.Helper()
 	base := t.TempDir()
-	cfgDir := filepath.Join(base, "config")
-	contractsDir := filepath.Join(base, "contracts")
-	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(contractsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	cfgDir, contractsDir := filepath.Join(base, "config"), filepath.Join(base, "contracts")
+	_ = os.MkdirAll(cfgDir, 0o755)
+	_ = os.MkdirAll(contractsDir, 0o755)
 	_, bndRaw := writeTestBundle(t, contractsDir)
-	if err := os.WriteFile(filepath.Join(contractsDir, "bundle.valid.json"), bndRaw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	srcTOML := filepath.Join(repoRoot(t), "internal", "config", "testdata", "valid.toml")
-	rawTOML, err := os.ReadFile(srcTOML)
+	_ = os.WriteFile(filepath.Join(contractsDir, "bundle.valid.json"), bndRaw, 0o644)
+	rawTOML, err := os.ReadFile(filepath.Join(filepath.Dir(file), "testdata", "valid.toml"))
 	if err != nil {
-		t.Fatalf("read testdata valid.toml: %v", err)
+		t.Fatalf("read valid.toml: %v", err)
 	}
-	dstTOML := filepath.Join(cfgDir, "valid.toml")
-	if err := os.WriteFile(dstTOML, rawTOML, 0o644); err != nil {
+	dst := filepath.Join(cfgDir, "valid.toml")
+	if err := os.WriteFile(dst, rawTOML, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return dstTOML
+	return dst
 }
 
 func writeTestBundle(t *testing.T, dir string) (string, []byte) {
 	t.Helper()
 	smokeBytes, err := bundles.BundleBytes("zh-smoke")
 	if err != nil {
-		t.Fatalf("BundleBytes(zh-smoke): %v", err)
+		t.Fatal(err)
 	}
 	doc, err := bundles.ValidateBundleBytes(smokeBytes)
 	if err != nil {
-		t.Fatalf("ValidateBundleBytes(zh-smoke): %v", err)
+		t.Fatal(err)
 	}
-	doc["bundle_id"] = "fixture-bundle-v1"
-	doc["version"] = "fixture-v1"
+	doc["bundle_id"], doc["version"] = "fixture-bundle-v1", "fixture-v1"
 	delete(doc, "review_records")
 	if cases, ok := doc["cases"].([]any); ok && len(cases) > 4 {
 		doc["cases"] = cases[:4]
 	}
 	h, err := bundles.ContentHash(doc)
 	if err != nil {
-		t.Fatalf("ContentHash: %v", err)
+		t.Fatal(err)
 	}
-	doc["review_records"] = []any{
-		map[string]any{
-			"reviewer":       "fixture",
-			"reviewed_at":    "2026-12-08",
-			"content_sha256": h,
-			"conclusion":     "approved",
-		},
-	}
+	doc["review_records"] = []any{map[string]any{"reviewer": "fixture", "reviewed_at": "2026-12-08", "content_sha256": h, "conclusion": "approved"}}
 	raw, err := canonicaljson.MarshalCompact(doc)
 	if err != nil {
-		t.Fatalf("marshal fixture bundle: %v", err)
+		t.Fatal(err)
 	}
 	dst := filepath.Join(dir, "bundle.json")
 	if err := os.WriteFile(dst, raw, 0o644); err != nil {
-		t.Fatalf("write bundle: %v", err)
+		t.Fatal(err)
 	}
 	return dst, raw
 }
@@ -98,9 +75,7 @@ func writeCanonicalJSONFile(t *testing.T, dst string, val any) (string, string) 
 	if err != nil {
 		t.Fatalf("marshal %s: %v", dst, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", dst, err)
-	}
+	_ = os.MkdirAll(filepath.Dir(dst), 0o755)
 	if err := os.WriteFile(dst, raw, 0o644); err != nil {
 		t.Fatalf("write %s: %v", dst, err)
 	}
@@ -147,32 +122,40 @@ func buildSyntheticGGUF(t *testing.T, version uint32, tensors uint64, kvs []gguf
 		case 8:
 			writeStr(kv.val.(string))
 		case 9:
-			items := kv.val.([]string)
-			_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
-			_ = binary.Write(&buf, binary.LittleEndian, uint64(len(items)))
-			for _, item := range items {
-				writeStr(item)
+			switch arr := kv.val.(type) {
+			case []string:
+				_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
+				_ = binary.Write(&buf, binary.LittleEndian, uint64(len(arr)))
+				for _, item := range arr {
+					writeStr(item)
+				}
+			case []uint32:
+				_ = binary.Write(&buf, binary.LittleEndian, uint32(4))
+				_ = binary.Write(&buf, binary.LittleEndian, uint64(len(arr)))
+				for _, x := range arr {
+					_ = binary.Write(&buf, binary.LittleEndian, x)
+				}
+			default:
+				t.Fatalf("unsupported array %T", kv.val)
 			}
 		case 10:
 			_ = binary.Write(&buf, binary.LittleEndian, kv.val.(uint64))
 		default:
-			t.Fatalf("unsupported test gguf kind %d", kv.kind)
+			t.Fatalf("unsupported gguf kind %d", kv.kind)
 		}
 	}
 	return buf.Bytes()
 }
 
-func makeExecutable(t *testing.T, p string, content string) string {
+func makeExecutable(t *testing.T, p, content string) string {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", p, err)
-	}
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
 	if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
-		t.Fatalf("write exe %s: %v", p, err)
+		t.Fatal(err)
 	}
 	res, err := resolvePath(p)
 	if err != nil {
-		t.Fatalf("resolve %s: %v", p, err)
+		t.Fatal(err)
 	}
 	return res
 }
@@ -184,11 +167,7 @@ func requireDarwinArm64(t *testing.T) {
 	}
 }
 
-func quoteTOML(s string) string {
-	b, _ := json.Marshal(s)
-	return string(b)
-}
-
+func quoteTOML(s string) string { b, _ := json.Marshal(s); return string(b) }
 func stringsJoinTOML(items []string) string {
 	parts := make([]string, len(items))
 	for i, s := range items {

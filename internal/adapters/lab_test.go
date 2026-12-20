@@ -170,7 +170,7 @@ func TestLabAdapterFullLabModeFlowAndNonWhitespaceTTFT(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	adapter, err := NewKVMemAdapter(srv.URL, Options{Secret: secret, Clock: clock})
+	adapter, err := NewLabAdapter(KVMemAdapterID, srv.URL, Options{Secret: secret, Clock: clock})
 	if err != nil {
 		t.Fatalf("new kvmem: %v", err)
 	}

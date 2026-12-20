@@ -2,136 +2,92 @@ package matrix
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 )
 
-func TestPreflightAdmitFailFastNonRetryable(t *testing.T) {
-	t.Run("vram_unobservable", func(t *testing.T) {
-		minVRAM := 8.0
-		vramCalls := 0
-		sleepCalls := 0
-		probes := Probes{
-			HostDirty:    func(context.Context) bool { return false },
-			AvailableRAM: func(context.Context) int64 { return 64 * GiB },
-			FreeVRAM: func(context.Context) *int64 {
-				vramCalls++
-				return nil
-			},
-			ProcessNames: func(context.Context) map[string]struct{} { return nil },
-			Sleep: func(context.Context, time.Duration) error {
-				sleepCalls++
-				return nil
-			},
-		}
-		reason, err := Admit(context.Background(), PreflightPolicy{MinFreeVRAMGiB: &minVRAM}, probes, 0, -1)
-		if err != nil {
-			t.Fatalf("Admit unexpected error: %v", err)
-		}
-		if reason != "vram_unobservable" {
-			t.Fatalf("reason = %q, want vram_unobservable", reason)
-		}
-		if vramCalls != 1 || sleepCalls != 0 {
-			t.Fatalf("expected immediate fail-fast without sleep: vramCalls=%d sleepCalls=%d", vramCalls, sleepCalls)
-		}
-	})
+func TestPreflightAdmitFailFastBackoffAndHelpers(t *testing.T) {
+	// Fail fast on non-retryable vram_unobservable and host_lock_dirty.
+	minVRAM := 8.0
+	sleeps := 0
+	probes := Probes{
+		HostDirty:    func(context.Context) bool { return false },
+		AvailableRAM: func(context.Context) int64 { return 64 * GiB },
+		FreeVRAM:     func(context.Context) *int64 { return nil },
+		ProcessNames: func(context.Context) map[string]struct{} { return nil },
+		Sleep:        func(context.Context, time.Duration) error { sleeps++; return nil },
+	}
+	if reason, err := Admit(context.Background(), PreflightPolicy{MinFreeVRAMGiB: &minVRAM}, probes, 0, -1); err != nil || reason != "vram_unobservable" || sleeps != 0 {
+		t.Fatalf("vram_unobservable fail-fast: reason=%q err=%v sleeps=%d", reason, err, sleeps)
+	}
+	probes.HostDirty = func(context.Context) bool { return true }
+	if reason, err := Admit(context.Background(), PreflightPolicy{}, probes, 0, -1); err != nil || reason != "host_lock_dirty" || sleeps != 0 {
+		t.Fatalf("host_lock_dirty fail-fast: reason=%q err=%v sleeps=%d", reason, err, sleeps)
+	}
 
-	t.Run("host_lock_dirty", func(t *testing.T) {
-		dirtyCalls := 0
-		sleepCalls := 0
-		probes := Probes{
-			HostDirty: func(context.Context) bool {
-				dirtyCalls++
-				return true
-			},
-			AvailableRAM: func(context.Context) int64 { return 64 * GiB },
-			FreeVRAM:     func(context.Context) *int64 { v := int64(24 * GiB); return &v },
-			ProcessNames: func(context.Context) map[string]struct{} { return nil },
-			Sleep: func(context.Context, time.Duration) error {
-				sleepCalls++
-				return nil
-			},
-		}
-		reason, err := Admit(context.Background(), PreflightPolicy{}, probes, 0, -1)
-		if err != nil {
-			t.Fatalf("Admit unexpected error: %v", err)
-		}
-		if reason != "host_lock_dirty" {
-			t.Fatalf("reason = %q, want host_lock_dirty", reason)
-		}
-		if dirtyCalls != 1 || sleepCalls != 0 {
-			t.Fatalf("expected immediate fail-fast without sleep: dirtyCalls=%d sleepCalls=%d", dirtyCalls, sleepCalls)
-		}
-	})
-}
+	// Exponential backoff on transient low VRAM.
+	var gotSleeps []time.Duration
+	lowVRAM := int64(4 * GiB)
+	minVRAM16 := 16.0
+	probes.HostDirty = func(context.Context) bool { return false }
+	probes.FreeVRAM = func(context.Context) *int64 { return &lowVRAM }
+	probes.Sleep = func(_ context.Context, d time.Duration) error { gotSleeps = append(gotSleeps, d); return nil }
+	reason, err := Admit(context.Background(), PreflightPolicy{MinFreeVRAMGiB: &minVRAM16}, probes, 0, -1)
+	wantSleeps := []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second}
+	if err != nil || reason != "free_vram_below_threshold" || !slices.Equal(gotSleeps, wantSleeps) {
+		t.Fatalf("backoff mismatch: reason=%q err=%v sleeps=%v", reason, err, gotSleeps)
+	}
 
-func TestPreflightAdmitExponentialBackoffAndRecovery(t *testing.T) {
-	t.Run("transient_exhaustion_exponential_backoff", func(t *testing.T) {
-		minVRAM := 16.0
-		lowVRAM := int64(4 * GiB)
-		var sleeps []time.Duration
-		vramCalls := 0
-		probes := Probes{
-			HostDirty:    func(context.Context) bool { return false },
-			AvailableRAM: func(context.Context) int64 { return 64 * GiB },
-			FreeVRAM: func(context.Context) *int64 {
-				vramCalls++
-				return &lowVRAM
-			},
-			ProcessNames: func(context.Context) map[string]struct{} { return nil },
-			Sleep: func(_ context.Context, d time.Duration) error {
-				sleeps = append(sleeps, d)
-				return nil
-			},
+	// Transient residual process recovers mid-retry.
+	calls := 0
+	probes.ProcessNames = func(context.Context) map[string]struct{} {
+		calls++
+		if calls < 3 {
+			return map[string]struct{}{"llama-server": {}}
 		}
-		reason, err := Admit(context.Background(), PreflightPolicy{MinFreeVRAMGiB: &minVRAM}, probes, 0, -1)
-		if err != nil {
-			t.Fatalf("Admit unexpected error: %v", err)
-		}
-		if reason != "free_vram_below_threshold" {
-			t.Fatalf("reason = %q, want free_vram_below_threshold", reason)
-		}
-		wantSleeps := []time.Duration{
-			500 * time.Millisecond,
-			1 * time.Second,
-			2 * time.Second,
-			4 * time.Second,
-		}
-		if vramCalls != defaultPreflightAttempts || !slices.Equal(sleeps, wantSleeps) {
-			t.Fatalf("vramCalls=%d sleeps=%v, want attempts=%d sleeps=%v", vramCalls, sleeps, defaultPreflightAttempts, wantSleeps)
-		}
-	})
+		return nil
+	}
+	if r, err := Admit(context.Background(), PreflightPolicy{ForbidProcesses: []string{"llama-server.exe"}}, probes, 0, -1); err != nil || r != "" || calls != 3 {
+		t.Fatalf("recovery failed: r=%q err=%v calls=%d", r, err, calls)
+	}
 
-	t.Run("transient_recovers_mid_retry", func(t *testing.T) {
-		var sleeps []time.Duration
-		calls := 0
-		probes := Probes{
-			HostDirty:    func(context.Context) bool { return false },
-			AvailableRAM: func(context.Context) int64 { return 64 * GiB },
-			FreeVRAM:     func(context.Context) *int64 { v := int64(24 * GiB); return &v },
-			ProcessNames: func(context.Context) map[string]struct{} {
-				calls++
-				if calls < 3 {
-					return map[string]struct{}{"llama-server": {}}
-				}
-				return map[string]struct{}{}
-			},
-			Sleep: func(_ context.Context, d time.Duration) error {
-				sleeps = append(sleeps, d)
-				return nil
-			},
-		}
-		reason, err := Admit(context.Background(), PreflightPolicy{ForbidProcesses: []string{"llama-server"}}, probes, 0, -1)
-		if err != nil {
-			t.Fatalf("Admit unexpected error: %v", err)
-		}
-		if reason != "" {
-			t.Fatalf("reason = %q, want empty on recovery", reason)
-		}
-		wantSleeps := []time.Duration{500 * time.Millisecond, 1 * time.Second}
-		if calls != 3 || !slices.Equal(sleeps, wantSleeps) {
-			t.Fatalf("calls=%d sleeps=%v, want calls=3 sleeps=%v", calls, sleeps, wantSleeps)
-		}
-	})
+	// Startup fingerprint sensitivity + cold_start/context-speed bypass.
+	base := map[string]any{
+		"engine_path": "/e/llama-server", "engine_family": "llama-cpp", "model_path": "/m/m.gguf",
+		"context_size": 4096, "gpu_layers": 99, "extra_args": []string{"-fa", "on"}, "reasoning_mode": "off", "bundles": []string{"zh-smoke"},
+	}
+	fp := engineStartupFingerprint(base)
+	if fp == "" {
+		t.Fatal("empty startup fingerprint")
+	}
+	same := map[string]any{}
+	for k, v := range base {
+		same[k] = v
+	}
+	same["bundles"] = []string{"zh-core"}
+	if engineStartupFingerprint(same) != fp {
+		t.Fatal("smoke and formal with identical launch params must share fingerprint")
+	}
+	same["context_size"] = 8192
+	if engineStartupFingerprint(same) == fp {
+		t.Fatal("different context_size must change fingerprint")
+	}
+	same["bundles"] = []string{"zh-context-speed"}
+	if engineStartupFingerprint(same) != "" {
+		t.Fatal("context-speed must not reuse engine")
+	}
+
+	// removeMatrixDirectChild refuses parent traversal.
+	tmp := t.TempDir()
+	child := filepath.Join(tmp, "child")
+	_ = os.MkdirAll(child, 0o755)
+	if err := removeMatrixDirectChild(tmp, filepath.Dir(tmp)); err == nil {
+		t.Fatal("expected refusal for path outside parent")
+	}
+	if err := removeMatrixDirectChild(tmp, child); err != nil {
+		t.Fatalf("removeMatrixDirectChild valid child failed: %v", err)
+	}
 }

@@ -16,9 +16,6 @@ import (
 type intSliceFlag []int
 
 func (s *intSliceFlag) String() string {
-	if len(*s) == 0 {
-		return ""
-	}
 	parts := make([]string, len(*s))
 	for i, n := range *s {
 		parts[i] = strconv.Itoa(n)
@@ -43,69 +40,45 @@ func resolveExplicitPath(raw string) string {
 }
 
 func runMemoryCheck(args []string) int {
-	fs := flag.NewFlagSet("memory-check", flag.ContinueOnError)
+	const cmd = "memory-check"
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	var protectPIDs intSliceFlag
 	fs.Var(&protectPIDs, "protect-pid", "process ID to mark as protected (repeatable positive integer)")
 	outFlag := fs.String("out", "", "save diagnostic JSON to a new directory")
-
-	if code, ok := parseFlagSet(fs, "memory-check", args); !ok {
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{}); !ok {
 		return code
-	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("memory-check", "unexpected positional arguments")
 	}
 	for _, pid := range protectPIDs {
 		if pid <= 0 {
-			return emitArgumentError("memory-check", "protected PID must be positive")
+			return emitArgumentError(cmd, "protected PID must be positive")
 		}
 	}
-
 	outDir := ""
 	if flagWasSet(fs, "out") {
 		outDir = resolveExplicitPath(*outFlag)
 	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-
-	exec, err := platforms.RunMemoryCheck(ctx, platforms.MemoryCheckOptions{
-		ProtectPIDs: []int(protectPIDs),
-		OutDir:      outDir,
-	})
+	exec, err := platforms.RunMemoryCheck(ctx, platforms.MemoryCheckOptions{ProtectPIDs: []int(protectPIDs), OutDir: outDir})
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		_, _ = fmt.Fprintln(os.Stderr, "cancelled")
-		return emitResult(exitInterrupted, commandResult{
-			Command:      "memory-check",
-			Status:       "interrupted",
-			Completeness: "incomplete",
-			Limitations:  []string{"cancelled"},
-		})
+		return emitCancelled(cmd)
 	}
 	if err != nil {
-		return handleContractOrIOError("memory-check", err)
+		return emitCmdError(cmd, err, cmdErrCfg{rawIOStderr: true, unknownBlocked: true})
 	}
 	if exec == nil {
-		return emitIOError("memory-check", errors.New("empty memory-check result"))
+		return emitIOError(cmd, errors.New("empty memory-check result"))
 	}
 	if exec.ExitCode == exitError {
 		_, _ = fmt.Fprintln(os.Stderr, "local input/output error; check file accessibility")
 	}
-
 	var evDir *string
 	if exec.EvidenceDir != "" {
 		dir := exec.EvidenceDir
 		evDir = &dir
 	}
-	limits := exec.Limitations
-	if limits == nil {
-		limits = []string{}
-	}
 	return emitResult(exec.ExitCode, commandResult{
-		Command:      "memory-check",
-		Status:       exec.Status,
-		Completeness: exec.Completeness,
-		EvidenceDir:  evDir,
-		Limitations:  limits,
-		Details:      exec.Details,
+		Command: cmd, Status: exec.Status, Completeness: exec.Completeness,
+		EvidenceDir: evDir, Limitations: exec.Limitations, Details: exec.Details,
 	})
 }

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"inferyard/internal/engine"
-	"inferyard/internal/enginekit/flagparse"
 )
 
 // StartupParametersDefinition identifies the structured startup parameter verification payload.
@@ -18,7 +17,7 @@ const StartupParametersDefinition = "startup-parameters.v1"
 const (
 	startupLogHeadBytes    = 64 * 1024
 	startupLogTailBytes    = 16 * 1024
-	startupLogTruncatedSep = flagparse.StartupLogTruncatedSep
+	startupLogTruncatedSep = engine.StartupLogTruncatedSep
 )
 
 type observedStartupParam struct {
@@ -146,15 +145,15 @@ func VerifyStartupParameters(cfg map[string]any, capabilities map[string]any, ra
 
 func startupParamMatches(family, key, req string, obs observedStartupParam) bool {
 	if key == "flash_attention" {
-		rn := flagparse.NormalizeBoolToggle(req)
-		on := flagparse.NormalizeBoolToggle(obs.value)
+		rn := engine.NormalizeBoolToggle(req)
+		on := engine.NormalizeBoolToggle(obs.value)
 		if rn == "auto" {
 			return on == "on" || on == "off" || on == "auto"
 		}
 		return rn == on
 	}
 	if key == "no_cache" || key == "vision" {
-		return flagparse.NormalizeBoolToggle(req) == flagparse.NormalizeBoolToggle(obs.value)
+		return engine.NormalizeBoolToggle(req) == engine.NormalizeBoolToggle(obs.value)
 	}
 	if drv, ok := engine.Lookup(family); ok {
 		if matcher, ok := drv.(engine.StartupParamMatcher); ok {

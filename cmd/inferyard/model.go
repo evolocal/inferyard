@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -12,66 +11,36 @@ import (
 )
 
 var (
-	validModelKinds = map[string]bool{
-		"auto": true, "gguf": true, "ninfer": true, "directory": true,
-	}
-	validModelMirrors = map[string]bool{
-		"huggingface": true, "modelscope": true,
-	}
-	validPolystrataBackends = map[string]bool{
-		"auto": true, "cuda": true, "hip": true, "metal": true,
-	}
-	validPolystrataModelSources = map[string]bool{
-		"auto": true, "huggingface": true, "modelscope": true,
-	}
+	validModelKinds             = map[string]bool{"auto": true, "gguf": true, "ninfer": true, "directory": true}
+	validModelMirrors           = map[string]bool{"huggingface": true, "modelscope": true}
+	validPolystrataBackends     = map[string]bool{"auto": true, "cuda": true, "hip": true, "metal": true}
+	validPolystrataModelSources = map[string]bool{"auto": true, "huggingface": true, "modelscope": true}
 )
 
 func runModel(args []string) int {
-	if len(args) == 0 {
-		return emitArgumentError("model", "expected subcommand: resolve | acquire | acquire-polystrata")
-	}
-	if isHelpArg(args[0]) {
-		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard model <resolve | acquire | acquire-polystrata> [options]")
-		return exitOK
-	}
-	switch args[0] {
-	case "resolve":
-		return runModelResolve(args[1:])
-	case "acquire":
-		return runModelAcquire(args[1:])
-	case "acquire-polystrata":
-		return runModelAcquirePolystrata(args[1:])
-	default:
-		return emitArgumentError("model", "unknown subcommand: "+args[0])
-	}
+	return dispatchSubcommand("model", args, "resolve | acquire | acquire-polystrata", map[string]func([]string) int{
+		"resolve": runModelResolve, "acquire": runModelAcquire, "acquire-polystrata": runModelAcquirePolystrata,
+	})
 }
 
 func runModelResolve(args []string) int {
-	fs := flag.NewFlagSet("model resolve", flag.ContinueOnError)
+	const cmd = "model resolve"
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	sourceFlag := fs.String("source", "", "HF or ModelScope GGUF, .ninfer, or directory URL (required)")
 	tokenEnvFlag := fs.String("token-env", "", "environment variable name only")
 	kindFlag := fs.String("kind", "auto", "model format to resolve: auto | gguf | ninfer | directory")
 	proxyFlag := fs.String("proxy-origin", "", "explicit http(s) proxy origin (scheme://host[:port])")
 	timeoutFlag := fs.Float64("timeout-seconds", 30, "positive finite seconds per network operation (default: 30)")
-	if code, ok := parseFlagSet(fs, "model resolve", args); !ok {
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{required: []string{"source"}}); !ok {
 		return code
 	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("model resolve", "unexpected positional arguments")
-	}
-	if !flagWasSet(fs, "source") {
-		return emitArgumentError("model resolve", "--source is required")
-	}
 	if !validModelKinds[*kindFlag] {
-		return emitArgumentError("model resolve", "invalid --kind: "+*kindFlag)
+		return emitArgumentError(cmd, "invalid --kind: "+*kindFlag)
 	}
-	cfg := provisionedRunConfig{
-		label: "model resolve failed", successStatus: "resolved", includeCause: true,
-	}
-	return runProvisioned("model resolve", cfg, func(ctx context.Context) (map[string]any, error) {
+	cfg := cmdErrCfg{label: "model resolve failed", successStatus: "resolved", includeCause: true}
+	return runProvisioned(cmd, cfg, func(ctx context.Context) (map[string]any, error) {
 		return provisioning.ResolveModelURL(ctx, provisioning.ModelResolveOptions{
-			URL:         *sourceFlag,
-			Kind:        *kindFlag,
+			URL: *sourceFlag, Kind: *kindFlag,
 			TokenEnv:    explicitFlagString(fs, "token-env", *tokenEnvFlag),
 			ProxyOrigin: explicitFlagString(fs, "proxy-origin", *proxyFlag),
 			Timeout:     parseTransferTimeout(*timeoutFlag),
@@ -79,16 +48,9 @@ func runModelResolve(args []string) int {
 	})
 }
 
-type modelAcquireFlags struct {
-	source, out, mirror, tokenEnv, kind, proxy string
-	engineOut                                  string
-	engineOutSet                               bool
-	resume, progress, withEngine, yes          bool
-	timeout                                    float64
-}
-
-func parseModelAcquireFlags(args []string) (modelAcquireFlags, int, bool) {
-	fs := flag.NewFlagSet("model acquire", flag.ContinueOnError)
+func runModelAcquire(args []string) int {
+	const cmd = "model acquire"
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	sourceFlag := fs.String("source", "", "pinned HF/ModelScope URL or catalog artifact id (required)")
 	outFlag := fs.String("out", "", "new output directory path (required)")
 	mirrorFlag := fs.String("mirror", "", "preferred mirror when --source is a catalog artifact id: huggingface | modelscope")
@@ -103,93 +65,46 @@ func parseModelAcquireFlags(args []string) (modelAcquireFlags, int, bool) {
 	var yesFlag bool
 	fs.BoolVar(&yesFlag, "yes", false, "confirm automatic engine installation or repair without prompting")
 	fs.BoolVar(&yesFlag, "y", false, "shorthand for --yes")
-	if code, ok := parseFlagSet(fs, "model acquire", args); !ok {
-		return modelAcquireFlags{}, code, false
-	}
-	if fs.NArg() > 0 {
-		return modelAcquireFlags{}, emitArgumentError("model acquire", "unexpected positional arguments"), false
-	}
-	if code, ok := rejectExplicitFalseFlags(fs, "model acquire",
-		boolFlagCheck{"resume", resumeFlag},
-		boolFlagCheck{"progress-stream", progressFlag},
-	); !ok {
-		return modelAcquireFlags{}, code, false
-	}
-	if !flagWasSet(fs, "source") {
-		return modelAcquireFlags{}, emitArgumentError("model acquire", "--source is required"), false
-	}
-	if !flagWasSet(fs, "out") {
-		return modelAcquireFlags{}, emitArgumentError("model acquire", "--out is required"), false
-	}
-	if flagWasSet(fs, "mirror") && !validModelMirrors[*mirrorFlag] {
-		return modelAcquireFlags{}, emitArgumentError("model acquire", "invalid --mirror: "+*mirrorFlag), false
-	}
-	if !validModelKinds[*kindFlag] {
-		return modelAcquireFlags{}, emitArgumentError("model acquire", "invalid --kind: "+*kindFlag), false
-	}
-	return modelAcquireFlags{
-		source: *sourceFlag, out: *outFlag, mirror: *mirrorFlag,
-		tokenEnv: explicitFlagString(fs, "token-env", *tokenEnvFlag),
-		kind:     *kindFlag, proxy: explicitFlagString(fs, "proxy-origin", *proxyFlag),
-		engineOut: *engineOutFlag, engineOutSet: flagWasSet(fs, "engine-out"),
-		resume: *resumeFlag, progress: *progressFlag, withEngine: *withEngineFlag, yes: yesFlag,
-		timeout: *timeoutFlag,
-	}, exitOK, true
-}
-
-func resolveModelAcquirePaths(parsed modelAcquireFlags) (string, string, error) {
-	absOut, err := preserveLinkPath(parsed.out)
-	if err != nil {
-		return "", "", err
-	}
-	if !parsed.engineOutSet || strings.TrimSpace(parsed.engineOut) == "" {
-		return absOut, "", nil
-	}
-	absEngineOut, err := preserveLinkPath(parsed.engineOut)
-	if err != nil {
-		return "", "", err
-	}
-	return absOut, absEngineOut, nil
-}
-
-func runModelAcquire(args []string) int {
-	parsed, code, ok := parseModelAcquireFlags(args)
-	if !ok {
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{required: []string{"source", "out"}, noFalse: []string{"resume", "progress-stream"}}); !ok {
 		return code
 	}
-	cfg := provisionedRunConfig{
-		label: "model acquisition failed", successStatus: "prepared", includeCause: true,
+	if flagWasSet(fs, "mirror") && !validModelMirrors[*mirrorFlag] {
+		return emitArgumentError(cmd, "invalid --mirror: "+*mirrorFlag)
 	}
-	absOut, absEngineOut, err := resolveModelAcquirePaths(parsed)
+	if !validModelKinds[*kindFlag] {
+		return emitArgumentError(cmd, "invalid --kind: "+*kindFlag)
+	}
+	cfg := cmdErrCfg{label: "model acquisition failed", successStatus: "prepared", includeCause: true}
+	absOut, err := preserveLinkPath(*outFlag)
 	if err != nil {
-		return emitProvisioningIOError("model acquire", cfg)
+		return emitProvisionedIOError(cmd, cfg)
+	}
+	absEngineOut := ""
+	if flagWasSet(fs, "engine-out") && strings.TrimSpace(*engineOutFlag) != "" {
+		if absEngineOut, err = preserveLinkPath(*engineOutFlag); err != nil {
+			return emitProvisionedIOError(cmd, cfg)
+		}
 	}
 	var progressStream io.Writer
-	if parsed.progress {
+	if *progressFlag {
 		progressStream = os.Stderr
 	}
 	opts := provisioning.ModelAcquireOptions{
-		Source:         parsed.source,
-		OutDir:         absOut,
-		Kind:           parsed.kind,
-		Mirror:         parsed.mirror,
-		TokenEnv:       parsed.tokenEnv,
-		ProxyOrigin:    parsed.proxy,
-		Resume:         parsed.resume,
-		RequirePinned:  true,
-		Timeout:        parseTransferTimeout(parsed.timeout),
-		ProgressStream: progressStream,
+		Source: *sourceFlag, OutDir: absOut, Kind: *kindFlag, Mirror: *mirrorFlag,
+		TokenEnv: explicitFlagString(fs, "token-env", *tokenEnvFlag), ProxyOrigin: explicitFlagString(fs, "proxy-origin", *proxyFlag),
+		Resume: *resumeFlag, RequirePinned: true, Timeout: parseTransferTimeout(*timeoutFlag), ProgressStream: progressStream,
 	}
-	return runProvisioned("model acquire", cfg, func(ctx context.Context) (map[string]any, error) {
-		if !parsed.withEngine {
+	return runProvisioned(cmd, cfg, func(ctx context.Context) (map[string]any, error) {
+		if !*withEngineFlag {
 			return modelAcquireFn(ctx, opts)
 		}
-		return acquireModelWithEngine(ctx, opts, absEngineOut, parsed.yes, parsed.progress)
+		return acquireModelWithEngine(ctx, opts, absEngineOut, yesFlag, *progressFlag)
 	})
 }
 
 func runModelAcquirePolystrata(args []string) int {
-	fs := flag.NewFlagSet("model acquire-polystrata", flag.ContinueOnError)
+	const cmd = "model acquire-polystrata"
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	instFlag := fs.String("installation", "", "PolyStrata installation.json path (required)")
 	familyFlag := fs.String("family", "", "PolyStrata model family (required)")
 	modelFlag := fs.String("model", "", "PolyStrata model size (required)")
@@ -201,53 +116,28 @@ func runModelAcquirePolystrata(args []string) int {
 	proxyFlag := fs.String("proxy-origin", "", "explicit http(s) proxy origin (scheme://host[:port])")
 	progressFlag := fs.Bool("progress-stream", false, "emit single-line JSON transfer progress events on stderr")
 	timeoutFlag := fs.Float64("timeout-seconds", 3600, "positive finite timeout in seconds (default: 3600)")
-	if code, ok := parseFlagSet(fs, "model acquire-polystrata", args); !ok {
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{required: []string{"installation", "family", "model"}, noFalse: []string{"progress-stream"}}); !ok {
 		return code
-	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("model acquire-polystrata", "unexpected positional arguments")
-	}
-	if code, ok := rejectExplicitFalseFlags(fs, "model acquire-polystrata",
-		boolFlagCheck{"progress-stream", progressFlag},
-	); !ok {
-		return code
-	}
-	if !flagWasSet(fs, "installation") {
-		return emitArgumentError("model acquire-polystrata", "--installation is required")
-	}
-	if !flagWasSet(fs, "family") {
-		return emitArgumentError("model acquire-polystrata", "--family is required")
-	}
-	if !flagWasSet(fs, "model") {
-		return emitArgumentError("model acquire-polystrata", "--model is required")
 	}
 	if flagWasSet(fs, "backend") && !validPolystrataBackends[*backendFlag] {
-		return emitArgumentError("model acquire-polystrata", "invalid --backend: "+*backendFlag)
+		return emitArgumentError(cmd, "invalid --backend: "+*backendFlag)
 	}
 	if flagWasSet(fs, "model-source") && !validPolystrataModelSources[*modelSourceFlag] {
-		return emitArgumentError("model acquire-polystrata", "invalid --model-source: "+*modelSourceFlag)
+		return emitArgumentError(cmd, "invalid --model-source: "+*modelSourceFlag)
 	}
-	cfg := provisionedRunConfig{
-		label: "PolyStrata model acquisition failed", successStatus: "acquired",
-		includeCause: true, dedupeCause: true,
-	}
+	cfg := cmdErrCfg{label: "PolyStrata model acquisition failed", successStatus: "acquired", includeCause: true, dedupeCause: true}
 	absInst, err := preserveLinkPath(*instFlag)
 	if err != nil {
-		return emitProvisioningIOError("model acquire-polystrata", cfg)
+		return emitProvisionedIOError(cmd, cfg)
 	}
 	opts := provisioning.PolystrataModelAcquireOptions{
-		InstallationPath: absInst,
-		Family:           *familyFlag,
-		ModelSize:        *modelFlag,
-		Backend:          *backendFlag,
-		ModelSource:      *modelSourceFlag,
-		ProxyOrigin:      explicitFlagString(fs, "proxy-origin", *proxyFlag),
-		Timeout:          parseTransferTimeout(*timeoutFlag),
-		Emitter:          progressEmitterIfEnabled(*progressFlag),
+		InstallationPath: absInst, Family: *familyFlag, ModelSize: *modelFlag, Backend: *backendFlag, ModelSource: *modelSourceFlag,
+		ProxyOrigin: explicitFlagString(fs, "proxy-origin", *proxyFlag), Timeout: parseTransferTimeout(*timeoutFlag),
+		Emitter: progressEmitterIfEnabled(*progressFlag),
 	}
 	if flagWasSet(fs, "data-dir") {
 		if opts.DataDir, err = preserveLinkPath(*dataDirFlag); err != nil {
-			return emitProvisioningIOError("model acquire-polystrata", cfg)
+			return emitProvisionedIOError(cmd, cfg)
 		}
 	}
 	if flagWasSet(fs, "context") {
@@ -256,10 +146,10 @@ func runModelAcquirePolystrata(args []string) int {
 	}
 	if flagWasSet(fs, "gguf-path") {
 		if opts.GGUFPath, err = preserveLinkPath(*ggufFlag); err != nil {
-			return emitProvisioningIOError("model acquire-polystrata", cfg)
+			return emitProvisionedIOError(cmd, cfg)
 		}
 	}
-	return runProvisioned("model acquire-polystrata", cfg, func(ctx context.Context) (map[string]any, error) {
+	return runProvisioned(cmd, cfg, func(ctx context.Context) (map[string]any, error) {
 		return provisioning.AcquirePolystrataModel(ctx, opts)
 	})
 }

@@ -11,23 +11,12 @@ import (
 	"strings"
 	"syscall"
 
+	"inferyard/internal/evidence"
 	"inferyard/internal/matrix"
 )
 
 func runMatrix(args []string) int {
-	if len(args) == 0 {
-		return emitArgumentError("matrix", "expected subcommand: run")
-	}
-	if isHelpArg(args[0]) {
-		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard matrix <run> [options]")
-		return exitOK
-	}
-	switch args[0] {
-	case "run":
-		return runMatrixRun(args[1:])
-	default:
-		return emitArgumentError("matrix", "unknown subcommand: "+args[0])
-	}
+	return dispatchSubcommand("matrix", args, "run", map[string]func([]string) int{"run": runMatrixRun})
 }
 
 func runMatrixRun(args []string) int {
@@ -37,40 +26,24 @@ func runMatrixRun(args []string) int {
 	outFlag := fs.String("out", "", "new directory, or the same one to resume (required)")
 	reportsRootFlag := fs.String("reports-root", "", "optional Studio shared reports root to mirror report/studio.json into")
 	pruneRawFlag := fs.Bool("prune-raw", false, "prune raw smoke/, trials/, and .node-state/ after a complete matrix run")
-	jsonFlag := fs.Bool("json", false, "emit JSON result")
-	if code, ok := parseFlagSet(fs, cmd, args); !ok {
+	fs.Bool("json", false, "emit JSON result")
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{required: []string{"plan", "out"}, noFalse: []string{"json", "prune-raw"}}); !ok {
 		return code
 	}
-	if fs.NArg() > 0 {
-		return emitArgumentError(cmd, "unexpected positional arguments")
-	}
-	if code, ok := rejectExplicitFalseFlags(fs, cmd, boolFlagCheck{"json", jsonFlag}, boolFlagCheck{"prune-raw", pruneRawFlag}); !ok {
-		return code
-	}
-	if !flagWasSet(fs, "plan") {
-		return emitArgumentError(cmd, "--plan is required")
-	}
-	if !flagWasSet(fs, "out") {
-		return emitArgumentError(cmd, "--out is required")
-	}
-
-	resolvedPlan, err := resolveExecPath(*planFlag)
+	resolvedPlan, err := evidence.ResolvePath(*planFlag)
 	if err != nil {
-		return emitExecIOError(cmd)
+		return emitIOFailure(cmd, "")
 	}
-	resolvedOut, err := resolveExecPath(*outFlag)
+	resolvedOut, err := evidence.ResolvePath(*outFlag)
 	if err != nil {
-		return emitExecIOError(cmd)
+		return emitIOFailure(cmd, "")
 	}
-
 	publishReportsRoot := ""
 	if flagWasSet(fs, "reports-root") {
 		if trimmed := strings.TrimSpace(*reportsRootFlag); trimmed != "" {
-			resolvedReports, rErr := resolveExecPath(trimmed)
-			if rErr != nil {
-				return emitExecIOError(cmd)
+			if publishReportsRoot, err = evidence.ResolvePath(trimmed); err != nil {
+				return emitIOFailure(cmd, "")
 			}
-			publishReportsRoot = resolvedReports
 		}
 	} else if !isUnderTempDir(resolvedOut) {
 		publishReportsRoot = defaultStudioReportsRoot()
@@ -78,41 +51,44 @@ func runMatrixRun(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	ver := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	code, env, err := matrix.ExecuteMatrixRun(ctx, matrix.ExecuteOptions{
-		PlanPath:           resolvedPlan,
-		OutDir:             resolvedOut,
-		Version:            ver,
-		Stderr:             os.Stderr,
-		PublishReportsRoot: publishReportsRoot,
-		PruneRaw:           *pruneRawFlag,
+		PlanPath: resolvedPlan, OutDir: resolvedOut, Version: effectiveVersion(),
+		Stderr: os.Stderr, PublishReportsRoot: publishReportsRoot, PruneRaw: *pruneRawFlag,
 	})
 	if err != nil {
-		return handleExecutionError(cmd, err)
+		return emitCmdError(cmd, err, cmdErrCfg{})
 	}
 	var det any
 	if len(env.Details) > 0 {
 		det = env.Details
 	}
 	return emitResult(code, commandResult{
-		Command:      env.Command,
-		Status:       env.Status,
-		Completeness: env.Completeness,
-		EvidenceDir:  env.EvidenceDir,
-		Limitations:  env.Limitations,
-		Details:      det,
+		Command: env.Command, Status: env.Status, Completeness: env.Completeness,
+		EvidenceDir: env.EvidenceDir, Limitations: env.Limitations, Details: det,
 	})
+}
+
+func runMCP(args []string) int {
+	const cmd = "mcp"
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{}); !ok {
+		return code
+	}
+	if err := matrix.NewMCPServer(effectiveVersion()).Serve(os.Stdin, os.Stdout); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "mcp server error: %v\n", err)
+		return exitError
+	}
+	return exitOK
 }
 
 func isUnderTempDir(p string) bool {
 	tmpDir := filepath.Clean(os.TempDir())
-	if resolved, err := filepath.EvalSymlinks(tmpDir); err == nil {
-		tmpDir = filepath.Clean(resolved)
+	if r, err := filepath.EvalSymlinks(tmpDir); err == nil {
+		tmpDir = filepath.Clean(r)
 	}
 	clean := filepath.Clean(p)
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		clean = filepath.Clean(resolved)
+	if r, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = filepath.Clean(r)
 	}
 	rel, err := filepath.Rel(tmpDir, clean)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -120,8 +96,7 @@ func isUnderTempDir(p string) bool {
 
 func defaultStudioReportsRoot() string {
 	if cfgDir, err := os.UserConfigDir(); err == nil && strings.TrimSpace(cfgDir) != "" {
-		settingsPath := filepath.Join(cfgDir, "InferYard Studio", "settings.json")
-		if raw, rErr := os.ReadFile(settingsPath); rErr == nil {
+		if raw, rErr := os.ReadFile(filepath.Join(cfgDir, "InferYard Studio", "settings.json")); rErr == nil {
 			var settings struct {
 				WorkspaceRoot string `json:"workspace_root"`
 				ReportsRoot   string `json:"reports_root"`

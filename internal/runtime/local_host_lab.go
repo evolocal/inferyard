@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -33,16 +32,13 @@ var (
 		"components": true, "objects": true, "bindings": true, "uses": true, "files": true,
 		"metadata": true, "provenance": true,
 	}
-	labRoleOrder = map[string]int{
-		"model": 0, "engine": 1, "template": 2, "component_ledger": 3, "library": 4,
-	}
+	labRoleOrder = map[string]int{"model": 0, "engine": 1, "template": 2, "component_ledger": 3, "library": 4}
 )
 
 func inspectLabAsset(ctx context.Context, cfg map[string]any) (map[string]any, error) {
 	model := asMap(cfg["model"])
-	kind := asString(model["kind"])
 	localPath := asString(model["local_path"])
-	if kind == "gguf" {
+	if asString(model["kind"]) == "gguf" {
 		md, err := config.ReadGGUFMetadataContext(ctx, localPath, "split.count")
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -86,8 +82,8 @@ func inspectLabAsset(ctx context.Context, cfg map[string]any) (map[string]any, e
 }
 
 func inspectLabNative(parsed any, artifactID string, dirLen, fileSize int64, model map[string]any) (map[string]any, error) {
-	dir, ok := parsed.(map[string]any)
-	if !ok || dir == nil {
+	dir := asMap(parsed)
+	if dir == nil {
 		return nil, &evidence.PreflightError{Code: "lab_native_directory_invalid"}
 	}
 	for _, req := range labRequiredKeys {
@@ -100,19 +96,15 @@ func inspectLabNative(parsed any, artifactID string, dirLen, fileSize int64, mod
 			return nil, &evidence.PreflightError{Code: "lab_native_directory_invalid"}
 		}
 	}
-	components, ok := dir["components"].(map[string]any)
-	if !ok || components == nil {
+	components := asMap(dir["components"])
+	if components == nil {
 		return nil, &evidence.PreflightError{Code: "lab_native_components_invalid"}
 	}
 	if _, hasText := components["text"]; !hasText {
 		return nil, &evidence.PreflightError{Code: "lab_native_components_invalid"}
 	}
 	for _, rawComp := range components {
-		comp, cOK := rawComp.(map[string]any)
-		if !cOK || comp == nil {
-			return nil, &evidence.PreflightError{Code: "lab_native_components_invalid"}
-		}
-		if cfgVal, cfgOK := comp["config"].(map[string]any); !cfgOK || cfgVal == nil {
+		if comp := asMap(rawComp); comp == nil || asMap(comp["config"]) == nil {
 			return nil, &evidence.PreflightError{Code: "lab_native_components_invalid"}
 		}
 	}
@@ -120,24 +112,20 @@ func inspectLabNative(parsed any, artifactID string, dirLen, fileSize int64, mod
 	if !ok || len(files) != 1 {
 		return nil, &evidence.PreflightError{Code: "lab_split_model_unsupported"}
 	}
-	entry, ok := files[0].(map[string]any)
-	if !ok || len(entry) != 2 {
-		return nil, &evidence.PreflightError{Code: "lab_native_directory_invalid"}
-	}
+	entry := asMap(files[0])
 	pathVal, hasPath := entry["path"]
 	payloadBytes, payloadOK := strictInt64(entry["payload_bytes"])
-	if !hasPath || pathVal != nil || !payloadOK || payloadBytes <= 0 {
+	if entry == nil || len(entry) != 2 || !hasPath || pathVal != nil || !payloadOK || payloadBytes <= 0 {
 		return nil, &evidence.PreflightError{Code: "lab_native_directory_invalid"}
 	}
 	expectedSize := ((32 + dirLen + 4095) / 4096 * 4096) + payloadBytes
-	modelBytes, modelBytesOK := strictInt64(model["bytes"])
-	if fileSize != expectedSize || !modelBytesOK || fileSize != modelBytes {
+	if modelBytes, ok := strictInt64(model["bytes"]); fileSize != expectedSize || !ok || fileSize != modelBytes {
 		return nil, &evidence.PreflightError{Code: "lab_native_directory_bounds"}
 	}
 	if err := validateLabNativeObjects(dir["objects"], payloadBytes); err != nil {
 		return nil, err
 	}
-	if _, bOK := dir["bindings"].(map[string]any); !bOK {
+	if asMap(dir["bindings"]) == nil {
 		return nil, &evidence.PreflightError{Code: "lab_native_directory_invalid"}
 	}
 	if _, uOK := dir["uses"].([]any); !uOK {
@@ -166,18 +154,14 @@ func validateLabNativeObjects(raw any, payloadBytes int64) error {
 	var prevEnd int64
 	seen := make(map[string]bool, len(objects))
 	for _, rawObj := range objects {
-		obj, oOK := rawObj.(map[string]any)
-		if !oOK || obj == nil {
-			return &evidence.PreflightError{Code: "lab_native_objects_invalid"}
-		}
+		obj := asMap(rawObj)
 		offset, offOK := strictInt64(obj["offset"])
 		count, cntOK := strictInt64(obj["bytes"])
 		id, idOK := obj["id"].(string)
-		if !offOK || !cntOK || count <= 0 || offset < prevEnd || offset > payloadBytes-count || !idOK || id == "" || seen[id] {
+		if obj == nil || !offOK || !cntOK || count <= 0 || offset < prevEnd || offset > payloadBytes-count || !idOK || id == "" || seen[id] {
 			return &evidence.PreflightError{Code: "lab_native_objects_invalid"}
 		}
-		prevEnd = offset + count
-		seen[id] = true
+		prevEnd, seen[id] = offset+count, true
 	}
 	return nil
 }
@@ -202,61 +186,35 @@ func verifyLabComponentLedger(ledgerPath, artifactID, modelSHA string, component
 	if err != nil {
 		return nil, &evidence.PreflightError{Code: "lab_asset_invalid"}
 	}
-	ledger, ok := parsed.(map[string]any)
-	if !ok || ledger == nil {
-		return nil, &evidence.PreflightError{Code: "lab_component_ledger_mismatch"}
-	}
+	ledger := asMap(parsed)
 	compBytes, err := canonicaljson.MarshalCompact(components)
 	if err != nil {
 		return nil, &evidence.PreflightError{Code: "lab_asset_invalid"}
 	}
 	expected := map[string]any{
-		"artifact_id":       artifactID,
-		"model_sha256":      modelSHA,
-		"components_sha256": evidence.SHA256Bytes(compBytes),
+		"artifact_id": artifactID, "model_sha256": modelSHA, "components_sha256": evidence.SHA256Bytes(compBytes),
 	}
-	if !evidence.ValuesEqual(ledger, expected) {
+	if ledger == nil || !evidence.ValuesEqual(ledger, expected) {
 		return nil, &evidence.PreflightError{Code: "lab_component_ledger_mismatch"}
 	}
 	return ledger, nil
 }
 
-type labBoundFile struct {
-	role string
-	id   config.FileIdentity
-}
-
-func labManifestEntries(raw any) []map[string]any {
-	switch list := raw.(type) {
-	case []any:
-		out := make([]map[string]any, 0, len(list))
-		for _, item := range list {
-			if m := asMap(item); m != nil {
-				out = append(out, m)
-			}
-		}
-		return out
-	case []map[string]any:
-		return list
-	default:
-		return nil
-	}
-}
-
 func bindLabFiles(ctx context.Context, cfg map[string]any) (config.FileIdentity, config.FileIdentity, []config.FileIdentity, map[string]any, error) {
-	eng := asMap(cfg["engine"])
-	entries := labManifestEntries(eng["asset_manifest"])
+	entries := asMapSlice(asMap(cfg["engine"])["asset_manifest"])
 	if len(entries) == 0 {
 		return config.FileIdentity{}, config.FileIdentity{}, nil, nil, &evidence.PreflightError{Code: "lab_asset_invalid"}
 	}
-	bound := make([]labBoundFile, 0, len(entries))
+	type boundFile struct {
+		role string
+		id   config.FileIdentity
+	}
+	bound := make([]boundFile, 0, len(entries))
 	manifestLibs := map[string]any{}
 	var modelID, engineID config.FileIdentity
-	hasModel, hasEngine := false, false
+	var hasModel, hasEngine bool
 	for _, row := range entries {
-		role := asString(row["role"])
-		pathStr := asString(row["path"])
-		sha := asString(row["sha256"])
+		role, pathStr, sha := asString(row["role"]), asString(row["path"]), asString(row["sha256"])
 		wantBytes, bytesOK := strictInt64(row["bytes"])
 		if _, roleOK := labRoleOrder[role]; !roleOK || pathStr == "" || !isHex64String(sha) || !bytesOK || wantBytes <= 0 {
 			return config.FileIdentity{}, config.FileIdentity{}, nil, nil, &evidence.PreflightError{Code: "lab_asset_invalid"}
@@ -268,7 +226,7 @@ func bindLabFiles(ctx context.Context, cfg map[string]any) (config.FileIdentity,
 		if fid.Size != wantBytes {
 			return config.FileIdentity{}, config.FileIdentity{}, nil, nil, &evidence.PreflightError{Code: "identity_file_changed"}
 		}
-		bound = append(bound, labBoundFile{role: role, id: fid})
+		bound = append(bound, boundFile{role: role, id: fid})
 		switch role {
 		case "model":
 			if hasModel {
@@ -287,9 +245,7 @@ func bindLabFiles(ctx context.Context, cfg map[string]any) (config.FileIdentity,
 	if !hasModel || !hasEngine {
 		return config.FileIdentity{}, config.FileIdentity{}, nil, nil, &evidence.PreflightError{Code: "lab_asset_invalid"}
 	}
-	sort.SliceStable(bound, func(i, j int) bool {
-		return labRoleOrder[bound[i].role] < labRoleOrder[bound[j].role]
-	})
+	sort.SliceStable(bound, func(i, j int) bool { return labRoleOrder[bound[i].role] < labRoleOrder[bound[j].role] })
 	libHashes, err := parseLibraryManifest(cfg)
 	if err != nil {
 		return config.FileIdentity{}, config.FileIdentity{}, nil, nil, err
@@ -317,17 +273,13 @@ func verifyLabModelArgument(adapter string, args []string, workingDir string, mo
 	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "-m" || arg == "--model" {
-			if i+1 < len(args) {
-				models = append(models, args[i+1])
-				i++
-			}
-			continue
-		}
-		if strings.HasPrefix(arg, "--model=") {
-			models = append(models, strings.TrimPrefix(arg, "--model="))
-		} else if strings.HasPrefix(arg, "-m=") {
-			models = append(models, strings.TrimPrefix(arg, "-m="))
+		if (arg == "-m" || arg == "--model") && i+1 < len(args) {
+			models = append(models, args[i+1])
+			i++
+		} else if v, ok := strings.CutPrefix(arg, "--model="); ok {
+			models = append(models, v)
+		} else if v, ok := strings.CutPrefix(arg, "-m="); ok {
+			models = append(models, v)
 		}
 	}
 	if len(models) != 1 {
@@ -363,100 +315,35 @@ func verifyLabProcess(
 	port int,
 	opts PreflightOptions,
 ) (map[string]any, error) {
-	ep := asMap(cfg["endpoint"])
 	eng := asMap(cfg["engine"])
-	pid64, _ := strictInt64(ep["server_pid"])
-	expectedTicks, _ := strictInt64(ep["process_start_ticks"])
-	pid := int(pid64)
-
-	ticksFn := opts.ProcessStartTicks
-	if ticksFn == nil {
-		ticksFn = platforms.ProcessStartTicks
-	}
-	inspectFn := opts.InspectLiveProcess
-	if inspectFn == nil {
-		inspectFn = platforms.InspectLiveProcess
-	}
-	listenerFn := opts.VerifyListener
-	if listenerFn == nil {
-		listenerFn = platforms.VerifyTCPListenerOwner
-	}
-
-	curTicks, err := mapProcessStartTicks(ticksFn, pid)
-	if err != nil {
-		return nil, err
-	}
-	if curTicks != expectedTicks {
-		return nil, &evidence.PreflightError{Code: "service_process_identity_changed"}
-	}
-	snap, err := inspectFn(pid)
-	if err != nil {
-		return nil, mapLiveIdentityErr(err)
-	}
-	if !snap.SameUser {
-		return nil, &evidence.PreflightError{Code: "lab_windows_account_mismatch"}
-	}
-	if !executableMatchesIdentity(snap.Executable, engineID) {
-		return nil, &evidence.PreflightError{Code: "service_binary_mismatch"}
-	}
-	if len(snap.Argv) == 0 {
-		return nil, &evidence.PreflightError{Code: "service_identity_unreadable"}
-	}
-	args := snap.Argv[1:]
-	sanitized := engines.SanitizedStartupArguments(args)
-	if !slices.Equal(sanitized, toStringSlice(eng["startup_args"])) {
-		return nil, &evidence.PreflightError{Code: "service_startup_arguments_mismatch"}
-	}
 	workDir := asString(eng["working_directory"])
-	if workDir != "" && snap.CWD != "" && !sameLabPath(workDir, snap.CWD) {
-		return nil, &evidence.PreflightError{Code: "lab_windows_hash_mismatch"}
-	}
-	if workDir == "" {
-		workDir = snap.CWD
-	}
-	if err := verifyLabModelArgument(asString(eng["adapter"]), args, workDir, modelID); err != nil {
-		return nil, err
-	}
-	ownerPID, rawListenerID, lErr := listenerFn(address, port, pid, false)
-	if lErr != nil {
-		var pe *evidence.PreflightError
-		if errors.As(lErr, &pe) && pe.Code == "local_engine_listener_mismatch" {
-			return nil, &evidence.PreflightError{Code: "endpoint_pid_mismatch"}
+	vp, err := verifyLiveServiceProcess(cfg, modelID, engineID, address, port, opts, func(_ int, snap platforms.LiveProcessSnapshot, args []string) error {
+		if args == nil {
+			if !snap.SameUser {
+				return &evidence.PreflightError{Code: "lab_windows_account_mismatch"}
+			}
+			return nil
 		}
-		if errors.As(lErr, &pe) && pe.Code == "service_process_identity_changed" {
-			return nil, lErr
+		if workDir != "" && snap.CWD != "" && !sameLabPath(workDir, snap.CWD) {
+			return &evidence.PreflightError{Code: "lab_windows_hash_mismatch"}
 		}
-		return nil, &evidence.PreflightError{Code: "listener_identity_unavailable", Message: lErr.Error()}
-	}
-	if ownerPID != pid {
-		return nil, &evidence.PreflightError{Code: "endpoint_pid_mismatch"}
-	}
-	afterTicks, err := mapProcessStartTicks(ticksFn, pid)
+		if workDir == "" {
+			workDir = snap.CWD
+		}
+		return verifyLabModelArgument(asString(eng["adapter"]), args, workDir, modelID)
+	})
 	if err != nil {
 		return nil, err
-	}
-	if afterTicks != expectedTicks {
-		return nil, &evidence.PreflightError{Code: "service_process_identity_changed"}
-	}
-	if !engineID.Unchanged() || !modelID.Unchanged() {
-		return nil, &evidence.PreflightError{Code: "identity_file_changed"}
 	}
 	out := map[string]any{
-		"pid":                pid64,
-		"start_ticks":        expectedTicks,
-		"creation_filetime":  expectedTicks,
-		"origin":             origin,
-		"executable_path":    engineID.Path,
-		"executable_sha256":  engineID.SHA256,
-		"binary":             "verified",
-		"model_mapping":      "not_observed",
-		"model_binding":      "verified_startup_native_file_identity",
-		"endpoint":           "verified",
-		"startup_args":       sanitized,
-		"engine_environment": "verified_cuda_device_cache_overrides",
-		"argv_sha256":        engines.CanonicalArgvSHA256(append([]string{engineID.Path}, toStringSlice(eng["startup_args"])...)),
-		"cwd_sha256":         engines.CanonicalPathSHA256(workDir),
+		"pid": vp.pid64, "start_ticks": vp.expectedTicks, "creation_filetime": vp.expectedTicks,
+		"origin": origin, "executable_path": engineID.Path, "executable_sha256": engineID.SHA256,
+		"binary": "verified", "model_mapping": "not_observed",
+		"model_binding": "verified_startup_native_file_identity", "endpoint": "verified",
+		"startup_args": vp.sanitized, "engine_environment": "verified_cuda_device_cache_overrides",
+		"argv_sha256": engines.CanonicalArgvSHA256(append([]string{engineID.Path}, toStringSlice(eng["startup_args"])...)),
+		"cwd_sha256":  engines.CanonicalPathSHA256(workDir),
 	}
-	attachPlatformProcessFields(out, "Windows", address, port, pid, rawListenerID)
+	attachPlatformProcessFields(out, "Windows", address, port, vp.pid, vp.rawListenerID)
 	return out, nil
 }

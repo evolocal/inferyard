@@ -1,28 +1,42 @@
 package catalog
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"inferyard/internal/bundles"
 	"inferyard/internal/evidence"
 )
 
 const defaultEvidenceScorerVersion = "phase2.v3"
 
+var (
+	validEvidenceBackends = map[string]bool{"metal": true, "cuda": true, "hip": true, "cpu": true}
+	validEvidenceEngines  = map[string]bool{
+		"llama-cpp": true, "mlx-lm": true, "vllm": true, "omlx": true,
+		"ninfer": true, "strata": true, "strata-poly": true,
+	}
+	evidenceEngineAliases = map[string]string{
+		"llama-cpp": "llama-cpp", "llama.cpp": "llama-cpp", "llama_cpp": "llama-cpp",
+		"llama_server_v1": "llama-cpp", "prism_llama_server_v1": "llama-cpp",
+		"llama_cpp_b11146_v1": "llama-cpp", "ik-llama": "llama-cpp",
+		"mlx-lm": "mlx-lm", "mlx_lm": "mlx-lm", "mlx_lm_v1": "mlx-lm",
+		"vllm": "vllm", "vllm-metal": "vllm", "vllm_v1": "vllm",
+		"omlx": "omlx", "omlx_v1": "omlx",
+		"ninfer": "ninfer", "strata": "strata",
+		"polystrata": "strata-poly", "strata-poly": "strata-poly",
+	}
+)
+
 // ImportEvidenceOptions configures ImportEvidence.
 type ImportEvidenceOptions struct {
-	// ModelsDir overrides the target models/ directory (default: FindRepoModelsDir).
-	ModelsDir string
-	// ArtifactID optionally overrides artifact_id for matrix trials or single-run Studio reports.
+	ModelsDir  string
 	ArtifactID string
-	// Now overrides the UTC timestamp generator for measured_at (defaults to time.Now).
-	Now func() time.Time
+	Now        func() time.Time
 }
 
 // EvidenceRejection describes one skipped or rejected trial/run during evidence import.
@@ -31,7 +45,7 @@ type EvidenceRejection struct {
 	Reason     string `json:"reason"`
 }
 
-// ImportEvidenceResult mirrors the return payload of catalog/evidence_import.py:import_evidence.
+// ImportEvidenceResult mirrors the return payload of ImportEvidence.
 type ImportEvidenceResult struct {
 	Imported    []string            `json:"imported"`
 	Rejected    []EvidenceRejection `json:"rejected"`
@@ -43,38 +57,147 @@ type extractedEvidenceRecord struct {
 	entry      map[string]any
 }
 
-var errNotJSONObject = errors.New("expected JSON object")
-
-func decodeJSONObjectUseNumber(raw []byte) (map[string]any, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var val any
-	if err := dec.Decode(&val); err != nil {
-		return nil, err
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return nil, fmt.Errorf("extra data after JSON object")
-		}
-		return nil, err
-	}
-	doc, ok := val.(map[string]any)
-	if !ok || doc == nil {
-		return nil, errNotJSONObject
-	}
-	return doc, nil
+// EvidenceSuiteVersion resolves the bundle name or ID in a Studio report label.
+func EvidenceSuiteVersion(label string) (string, string) {
+	base, version, _ := strings.Cut(label, "·")
+	entry := bundles.CatalogEntry(strings.TrimSpace(base))
+	return strings.TrimSpace(asString(entry["name"])), strings.TrimSpace(version)
 }
 
-func marshalIndentedJSON(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		return nil, err
+func defaultBundleVersion(suite string) string {
+	_, _, doc, err := bundles.ResolveSpec(suite)
+	if err != nil || doc == nil {
+		return ""
 	}
-	return buf.Bytes(), nil
+	return firstTrimmedStr(doc["version"])
+}
+
+func firstTrimmedStr(values ...any) string {
+	for _, v := range values {
+		if s, ok := v.(string); ok {
+			if t := strings.TrimSpace(s); t != "" {
+				return t
+			}
+		}
+	}
+	return ""
+}
+
+func normalizeEvidenceEngine(candidates ...any) string {
+	for _, raw := range candidates {
+		if raw == nil {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(fmt.Sprint(raw)))
+		if mapped, ok := evidenceEngineAliases[key]; ok {
+			return mapped
+		}
+		if validEvidenceEngines[key] {
+			return key
+		}
+	}
+	return ""
+}
+
+func resolveEvidenceBackend(raw any, engine string) string {
+	text := ""
+	if raw != nil {
+		text = strings.ToLower(strings.TrimSpace(fmt.Sprint(raw)))
+	}
+	if text == "rocm" {
+		text = "hip"
+	}
+	if validEvidenceBackends[text] {
+		return text
+	}
+	if engine == "mlx-lm" || engine == "omlx" {
+		return "metal"
+	}
+	return ""
+}
+
+func normalizeReasoningMode(candidates ...any) string {
+	for _, raw := range candidates {
+		if raw == nil {
+			continue
+		}
+		if t := strings.ToLower(strings.TrimSpace(fmt.Sprint(raw))); t == "off" || t == "on" {
+			return t
+		}
+	}
+	return ""
+}
+
+func optPosFloat64(v any) *float64 {
+	if f, ok := optFloat64(v); ok && f > 0 {
+		return &f
+	}
+	return nil
+}
+
+func optNonNegFloat64(v any) *float64 {
+	if f, ok := optFloat64(v); ok && f >= 0 {
+		return &f
+	}
+	return nil
+}
+
+func round2(v float64) float64 { return math.RoundToEven(v*100) / 100 }
+
+func extractEvidenceSpeed(record map[string]any) (*float64, string) {
+	custom := firstNonEmpty(firstTrimmedStr(record["speed_metric"]), "output_tps")
+	for _, c := range []struct{ key, metric string }{
+		{"decode_tokens_per_second", "decode_tps"}, {"decode_tps", "decode_tps"},
+		{"output_tokens_per_second", "output_tps"}, {"output_tps", "output_tps"},
+		{"speed_tps", custom}, {"tokens_per_second", "output_tps"},
+	} {
+		if val := optPosFloat64(record[c.key]); val != nil {
+			if c.metric == "decode_tps" {
+				return val, "decode_tps"
+			}
+			return val, "output_tps"
+		}
+	}
+	return nil, "output_tps"
+}
+
+type reportMetricCandidates struct {
+	gpuBytes, decodeTPS, outputTPS, latencyP50, latencyP95, contextSize []any
+}
+
+func firstValid[T any](candidates []any, parse func(any) *T) *T {
+	for _, c := range candidates {
+		if v := parse(c); v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
+func addReportMetricFields(fields map[string]any, c reportMetricCandidates) {
+	if v := firstValid(c.gpuBytes, optNonNegFloat64); v != nil && *v < math.MaxInt64 {
+		fields["peak_gpu_mem_bytes"] = int64(*v)
+	}
+	if v := firstValid(c.decodeTPS, optPosFloat64); v != nil {
+		fields["decode_tps"] = round2(*v)
+	}
+	if v := firstValid(c.outputTPS, optPosFloat64); v != nil {
+		fields["output_tps"] = round2(*v)
+	}
+	if v := firstValid(c.latencyP50, optNonNegFloat64); v != nil {
+		fields["latency_p50_ms"] = round2(*v)
+	}
+	if v := firstValid(c.latencyP95, optNonNegFloat64); v != nil {
+		fields["latency_p95_ms"] = round2(*v)
+	}
+	if v := firstValid(c.contextSize, func(raw any) *int64 {
+		if n := optInt64(raw); n != nil && *n >= 1 {
+			return n
+		}
+		return nil
+	}); v != nil {
+		fields["context_size"] = *v
+	}
 }
 
 func catalogHasArtifact(catalogDoc map[string]any, artifactID string) bool {
@@ -103,9 +226,8 @@ func anyStringSliceEqual(a, b any) bool {
 				out[i] = s
 			}
 			return out, true
-		default:
-			return nil, false
 		}
+		return nil, false
 	}
 	sa, okA := toStrings(a)
 	sb, okB := toStrings(b)
@@ -121,35 +243,27 @@ func anyStringSliceEqual(a, b any) bool {
 }
 
 func upsertEvidenceEntry(entries []map[string]any, newEntry map[string]any) []map[string]any {
-	for idx, existing := range entries {
+	for i, existing := range entries {
 		if asString(existing["engine"]) == asString(newEntry["engine"]) &&
 			anyStringSliceEqual(existing["backends"], newEntry["backends"]) &&
 			asString(existing["suite"]) == asString(newEntry["suite"]) &&
 			asString(existing["reasoning_mode"]) == asString(newEntry["reasoning_mode"]) {
-			entries[idx] = newEntry
+			entries[i] = newEntry
 			return entries
 		}
 	}
 	return append(entries, newEntry)
 }
 
-// ImportEvidence verifies and imports benchmark evidence from matrix-summary.json or studio.json
-// into <modelsDir>/evidence/<artifact_id>.json, matching catalog/evidence_import.py:import_evidence.
+// ImportEvidence verifies and imports benchmark evidence from matrix-summary.json or studio.json.
 func ImportEvidence(reportPath string, opts ImportEvidenceOptions) (ImportEvidenceResult, error) {
 	if reportPath == "" {
-		return ImportEvidenceResult{}, &evidence.ContractError{
-			Field:  "report",
-			Reason: "import-evidence requires --report",
-		}
+		return ImportEvidenceResult{}, &evidence.ContractError{Field: "report", Reason: "import-evidence requires --report"}
 	}
-	modelsDir := opts.ModelsDir
-	if modelsDir == "" {
-		modelsDir = FindRepoModelsDir()
-	}
+	modelsDir := firstNonEmpty(opts.ModelsDir, FindRepoModelsDir())
 	if modelsDir == "" {
 		return ImportEvidenceResult{}, fmt.Errorf("model catalog directory not found")
 	}
-
 	reportBytes, err := os.ReadFile(reportPath)
 	if err != nil {
 		return ImportEvidenceResult{}, err
@@ -166,13 +280,11 @@ func ImportEvidence(reportPath string, opts ImportEvidenceOptions) (ImportEviden
 	if err != nil {
 		return ImportEvidenceResult{}, fmt.Errorf("parse catalog.json: %w", err)
 	}
-
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	accepted, rejected := extractTrialsFromReport(reportDoc, filepath.Dir(reportPath), opts.ArtifactID, nowFn)
-
 	evDir := filepath.Join(modelsDir, "evidence")
 	if err := os.MkdirAll(evDir, 0o755); err != nil {
 		return ImportEvidenceResult{}, err
@@ -181,7 +293,6 @@ func ImportEvidence(reportPath string, opts ImportEvidenceOptions) (ImportEviden
 	if err != nil {
 		return ImportEvidenceResult{}, err
 	}
-
 	imported := []string{}
 	if rejected == nil {
 		rejected = []EvidenceRejection{}
@@ -194,41 +305,33 @@ func ImportEvidence(reportPath string, opts ImportEvidenceOptions) (ImportEviden
 		}
 		evFile := filepath.Join(evDir, aid+".json")
 		entries := []map[string]any{}
-		if info, statErr := os.Stat(evFile); statErr == nil && info.Mode().IsRegular() {
-			rawEv, readErr := os.ReadFile(evFile)
-			if readErr != nil {
-				return ImportEvidenceResult{}, readErr
+		if isRegularFile(evFile) {
+			rawEv, err := os.ReadFile(evFile)
+			if err != nil {
+				return ImportEvidenceResult{}, err
 			}
-			existingDoc, parseErr := decodeJSONObjectUseNumber(rawEv)
-			if parseErr != nil {
-				return ImportEvidenceResult{}, parseErr
+			existingDoc, err := decodeJSONObjectUseNumber(rawEv)
+			if err != nil {
+				return ImportEvidenceResult{}, err
 			}
 			entries = mapSlice(existingDoc["entries"])
 		}
-		entries = upsertEvidenceEntry(entries, item.entry)
 		evDoc := map[string]any{
-			"schema_version": 1,
-			"definition":     "model-evidence.v1",
-			"artifact_id":    aid,
-			"entries":        entries,
+			"schema_version": 1, "definition": "model-evidence.v1",
+			"artifact_id": aid, "entries": upsertEvidenceEntry(entries, item.entry),
 		}
-		normDoc, normErr := normalizeJSONValue(evDoc)
-		if normErr != nil || evSchema.Validate(normDoc) != nil {
+		if normDoc, err := normalizeJSONValue(evDoc); err != nil || evSchema.Validate(normDoc) != nil {
 			rejected = append(rejected, EvidenceRejection{ArtifactID: aid, Reason: "invalid_evidence_schema"})
 			continue
 		}
-		encoded, encErr := marshalIndentedJSON(evDoc)
-		if encErr != nil {
-			return ImportEvidenceResult{}, encErr
+		encoded, err := marshalIndentedJSON(evDoc)
+		if err != nil {
+			return ImportEvidenceResult{}, err
 		}
 		if err := writeFileAtomic(evFile, encoded); err != nil {
 			return ImportEvidenceResult{}, err
 		}
 		imported = append(imported, aid)
 	}
-	return ImportEvidenceResult{
-		Imported:    imported,
-		Rejected:    rejected,
-		EvidenceDir: evDir,
-	}, nil
+	return ImportEvidenceResult{Imported: imported, Rejected: rejected, EvidenceDir: evDir}, nil
 }

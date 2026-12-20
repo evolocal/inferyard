@@ -11,24 +11,13 @@ import (
 	"inferyard/internal/reporting"
 )
 
-type stringSliceFlag []string
-
-func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
-func (s *stringSliceFlag) Set(v string) error {
-	*s = append(*s, v)
-	return nil
-}
-
 func runVerify(args []string) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	targetPath := fs.String("path", "", "artifact directory or file to verify (required)")
 	var sourceRoots stringSliceFlag
 	fs.Var(&sourceRoots, "source-root", "remap source path OLD=NEW (repeatable)")
-	if code, ok := parseFlagSet(fs, "verify", args); !ok {
+	if code, ok := parseFlags(fs, "verify", args, flagSpec{}); !ok {
 		return code
-	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("verify", "unexpected positional arguments")
 	}
 	target := canonicalPath(*targetPath)
 	if target == "" {
@@ -48,10 +37,7 @@ func acceptsSourceRoots(kinds map[string]bool) bool {
 
 func isRelativeTo(path, base string) bool {
 	rel, err := filepath.Rel(base, path)
-	if err != nil {
-		return false
-	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 }
 
 func parseVerifySourceRoots(values []string) ([][2]string, error) {
@@ -82,14 +68,6 @@ func parseVerifySourceRoots(values []string) ([][2]string, error) {
 	return roots, nil
 }
 
-func cloneTopMap(m map[string]any) map[string]any {
-	out := make(map[string]any, len(m)+1)
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
-}
-
 func runReport(args []string) int {
 	if hasHelpFlag(args) {
 		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard report --runs <path...> --out <dir>")
@@ -100,13 +78,11 @@ func runReport(args []string) int {
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--runs":
-			i++
 			start := len(runs)
-			for i < len(args) && !strings.HasPrefix(args[i], "--") {
-				runs = append(runs, args[i])
+			for i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
 				i++
+				runs = append(runs, args[i])
 			}
-			i--
 			if len(runs) == start {
 				return emitArgumentError("report", "--runs requires at least one path")
 			}
@@ -141,31 +117,10 @@ func runReport(args []string) int {
 	}
 	res, err := reporting.WriteStudioReport(resolvedRuns, outPath)
 	if err != nil {
-		return handleContractOrIOError("report", err)
+		return emitCmdError("report", err, cmdErrCfg{rawIOStderr: true, unknownBlocked: true})
 	}
 	return emitResult(exitOK, commandResult{
-		Command:      "report",
-		Status:       "generated",
-		Completeness: "complete",
-		EvidenceDir:  &outPath,
-		Limitations:  res.Limitations,
-		Details:      res.Details,
+		Command: "report", Status: "generated", Completeness: "complete",
+		EvidenceDir: &outPath, Limitations: res.Limitations, Details: res.Details,
 	})
-}
-
-func stringSliceFromAny(v any) []string {
-	raw, ok := v.([]any)
-	if !ok {
-		if ss, ok := v.([]string); ok && ss != nil {
-			return ss
-		}
-		return []string{}
-	}
-	out := make([]string, 0, len(raw))
-	for _, item := range raw {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
-		}
-	}
-	return out
 }

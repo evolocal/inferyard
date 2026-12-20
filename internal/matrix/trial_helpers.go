@@ -29,27 +29,22 @@ func MetricsFromReport(document map[string]any) map[string]any {
 	if !ok || len(runs) != 1 {
 		return map[string]any{}
 	}
-	dashboard := asMap(runs[0]["dashboard"])
-	quality := asMap(dashboard["quality"])
-	throughput := asMap(dashboard["throughput"])
-	denom, denomOK := strictInt64(quality["denominator"])
+	dash := asMap(runs[0]["dashboard"])
+	quality, tp := asMap(dash["quality"]), asMap(dash["throughput"])
 	var passedVal, totalVal any
-	if denomOK && denom > 0 {
-		passedVal = quality["numerator"]
-		totalVal = denom
+	if denom, ok := strictInt64(quality["denominator"]); ok && denom > 0 {
+		passedVal, totalVal = quality["numerator"], denom
 	}
 	return map[string]any{
-		"passed":                   passedVal,
-		"total":                    totalVal,
-		"decode_tokens_per_second": throughput["decode_tokens_per_second"],
-		"output_tokens_per_second": throughput["output_tokens_per_second"],
-		"peak_rss_bytes":           dashboard["sampled_peak_rss_bytes"],
+		"passed": passedVal, "total": totalVal,
+		"decode_tokens_per_second": tp["decode_tokens_per_second"],
+		"output_tokens_per_second": tp["output_tokens_per_second"],
+		"peak_rss_bytes":           dash["sampled_peak_rss_bytes"],
 	}
 }
 
 func resolveEngineFamily(params map[string]any) string {
-	family := strings.ToLower(strings.TrimSpace(asString(params["engine_family"])))
-	if family != "" {
+	if family := strings.ToLower(strings.TrimSpace(asString(params["engine_family"]))); family != "" {
 		return family
 	}
 	rawPath := strings.TrimSpace(asString(params["engine_path"]))
@@ -68,7 +63,7 @@ func resolveEngineFamily(params map[string]any) string {
 		return ""
 	}
 	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+	if json.Unmarshal(raw, &doc) != nil {
 		return ""
 	}
 	return strings.ToLower(strings.TrimSpace(asString(doc["family"])))
@@ -79,7 +74,7 @@ func UnsupportedTrialReason(params map[string]any) string {
 	fam := resolveEngineFamily(params)
 	if args, ok := asStringSlice(params["extra_args"]); ok && len(args) > 0 {
 		if fam == "mlx-lm" {
-			if err := engines.ValidateFormalMLXExtraArgs(args); err != nil {
+			if err := evidence.ValidateFormalMLXExtraArgs(args); err != nil {
 				return "mlx_lm_extra_args_unsupported"
 			}
 		}
@@ -90,15 +85,9 @@ func UnsupportedTrialReason(params map[string]any) string {
 	return ""
 }
 
-// RecoveryFields mirrors node/dirty_recovery.py:recovery_fields.
-// It confirms recovery of a dirty host lock only when the previously recorded server
-// process (and any local_service workers) are confirmed gone, and the run targets a
-// different process identity.
-func RecoveryFields(
-	statePath string,
-	endpoint map[string]any,
-	ticksFn func(int) (int64, error),
-) (string, string) {
+// RecoveryFields confirms recovery of a dirty host lock only when the previously recorded
+// server process (and any local_service workers) are confirmed gone.
+func RecoveryFields(statePath string, endpoint map[string]any, ticksFn func(int) (int64, error)) (string, string) {
 	if ticksFn == nil {
 		ticksFn = platforms.ProcessStartTicks
 	}
@@ -106,8 +95,7 @@ func RecoveryFields(
 	if err != nil {
 		return "", ""
 	}
-	statePath = resolved
-	st, err := hostlock.ReadStateFile(statePath)
+	st, err := hostlock.ReadStateFile(resolved)
 	if err != nil || st == nil || !st.Dirty || st.DirtyToken == "" {
 		return "", ""
 	}
@@ -118,59 +106,49 @@ func RecoveryFields(
 			return "", ""
 		}
 	}
-	curTicks, tErr := ticksFn(int(st.ServerPID))
-	if tErr == nil {
+	if curTicks, tErr := ticksFn(int(st.ServerPID)); tErr == nil {
 		if curTicks == st.ProcessStartTicks {
 			return "", ""
 		}
-	} else if !isProcessGoneError(tErr) {
-		return "", ""
-	}
-	if st.LocalService != nil {
-		if err := rt.RequireGone(st.LocalService.Service, ticksFn); err != nil {
+	} else if !errors.Is(tErr, os.ErrNotExist) {
+		var pe *evidence.PreflightError
+		if !errors.As(tErr, &pe) || pe.Code != "service_process_unavailable" {
 			return "", ""
 		}
+	}
+	if st.LocalService != nil && rt.RequireGone(st.LocalService.Service, ticksFn) != nil {
+		return "", ""
 	}
 	return st.DirtyToken, dirtyRecoveryNote
 }
 
-func isProcessGoneError(err error) bool {
-	if errors.Is(err, os.ErrNotExist) {
-		return true
-	}
-	var pe *evidence.PreflightError
-	return errors.As(err, &pe) && pe.Code == "service_process_unavailable"
-}
-
-// BuildVerifiedReport verifies raw run evidence manifests and builds the studio.json v3
-// document strictly in memory without writing temporary report files to disk.
-func BuildVerifiedReport(ctx context.Context, runPaths []string) (map[string]any, error) {
+func verifyManifestPaths(runPaths []string) error {
 	for _, runPath := range runPaths {
 		lims, err := evidence.VerifyManifest(runPath)
 		if err != nil {
-			return nil, fmt.Errorf("raw evidence verification failed: %w", err)
+			return fmt.Errorf("raw evidence verification failed: %w", err)
 		}
 		for _, lim := range lims {
 			if lim == "manifest_missing_unsealed_run" {
-				return nil, errors.New("raw evidence verification failed")
+				return errors.New("raw evidence verification failed")
 			}
 		}
+	}
+	return nil
+}
+
+// BuildVerifiedReport verifies raw run evidence manifests and builds the studio.json v3 doc in memory.
+func BuildVerifiedReport(ctx context.Context, runPaths []string) (map[string]any, error) {
+	if err := verifyManifestPaths(runPaths); err != nil {
+		return nil, err
 	}
 	return reporting.BuildStudioReportContext(ctx, runPaths)
 }
 
 // ExportVerifiedReport verifies raw run evidence manifests and writes <outDir>/studio.json.
 func ExportVerifiedReport(ctx context.Context, runPaths []string, outDir string) (string, error) {
-	for _, runPath := range runPaths {
-		lims, err := evidence.VerifyManifest(runPath)
-		if err != nil {
-			return "", fmt.Errorf("raw evidence verification failed: %w", err)
-		}
-		for _, lim := range lims {
-			if lim == "manifest_missing_unsealed_run" {
-				return "", errors.New("raw evidence verification failed")
-			}
-		}
+	if err := verifyManifestPaths(runPaths); err != nil {
+		return "", err
 	}
 	res, err := reporting.WriteStudioReportContext(ctx, runPaths, outDir)
 	if err != nil {
@@ -180,12 +158,8 @@ func ExportVerifiedReport(ctx context.Context, runPaths []string, outDir string)
 }
 
 func extractServiceParams(params map[string]any) map[string]any {
-	keys := []string{
-		"model_path", "model_name", "engine_path", "engine_name",
-		"engine_family", "context_size", "gpu_layers", "extra_args",
-	}
-	out := make(map[string]any, len(keys))
-	for _, k := range keys {
+	out := make(map[string]any, 8)
+	for _, k := range []string{"model_path", "model_name", "engine_path", "engine_name", "engine_family", "context_size", "gpu_layers", "extra_args"} {
 		if v, exists := params[k]; exists {
 			out[k] = v
 		}
@@ -198,8 +172,9 @@ func resolveEndpointTarget(reusedEP *ServiceEndpoint) (int, *int, string, error)
 		port, err := allocateFreeLoopbackPort()
 		return port, nil, "", err
 	}
-	port, err := urlParsePort(reusedEP.URL)
-	if err != nil {
+	idx := strings.LastIndexByte(reusedEP.URL, ':')
+	var port int
+	if idx < 0 || func() bool { _, err := fmt.Sscanf(strings.TrimSuffix(reusedEP.URL[idx+1:], "/"), "%d", &port); return err != nil || port < 1 || port > 65535 }() {
 		return 0, nil, "", errors.New("invalid_reused_service_endpoint")
 	}
 	p := reusedEP.ServerPID
@@ -233,8 +208,7 @@ func resolveInstallationForCandidate(ctx context.Context, params map[string]any,
 		}
 	}
 
-	engPath := strings.TrimSpace(asString(params["engine_path"]))
-	receiptRaw := strings.TrimSpace(asString(params["runtime_receipt"]))
+	engPath, receiptRaw := strings.TrimSpace(asString(params["engine_path"])), strings.TrimSpace(asString(params["runtime_receipt"]))
 	var exePath string
 	var runtimeRoots []string
 	if receiptRaw != "" {
@@ -251,8 +225,7 @@ func resolveInstallationForCandidate(ctx context.Context, params map[string]any,
 			if parentInstallationMatchesVenv(parentInst, asString(params["engine_family"]), engPath) {
 				return parentInst, nil
 			}
-			exePath = filepath.Clean(engPath)
-			runtimeRoots = []string{venvRoot}
+			exePath, runtimeRoots = filepath.Clean(engPath), []string{venvRoot}
 		} else if resolved, rErr := evidence.ResolvePathStrict(engPath); rErr == nil {
 			exePath = resolved
 		}
@@ -266,10 +239,7 @@ func resolveInstallationForCandidate(ctx context.Context, params map[string]any,
 	}
 	instFile := filepath.Join(opsDir, "auto-installation", "installation.json")
 	execRes, err := engines.InitInstallation(ctx, engines.InitInstallationOptions{
-		Family:       family,
-		Executable:   exePath,
-		OutPath:      instFile,
-		RuntimeRoots: runtimeRoots,
+		Family: family, Executable: exePath, OutPath: instFile, RuntimeRoots: runtimeRoots,
 	})
 	if err != nil {
 		return "", err
@@ -285,27 +255,18 @@ func resolveInstallationForCandidate(ctx context.Context, params map[string]any,
 }
 
 func parentInstallationMatchesVenv(instPath, family, engPath string) bool {
-	info, err := os.Stat(instPath)
-	if err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(instPath); err != nil || !info.Mode().IsRegular() {
 		return false
 	}
 	doc, err := evidence.ReadJSONObject(instPath)
 	if err != nil {
 		return false
 	}
-	gotFam := strings.TrimSpace(asString(doc["family"]))
-	if gotFam == "" {
+	gotFam, declaredExe := strings.TrimSpace(asString(doc["family"])), strings.TrimSpace(asString(doc["executable"]))
+	if gotFam == "" || declaredExe == "" || (strings.TrimSpace(family) != "" && gotFam != strings.TrimSpace(family)) {
 		return false
 	}
-	if wantFam := strings.TrimSpace(family); wantFam != "" && gotFam != wantFam {
-		return false
-	}
-	declaredExe := strings.TrimSpace(asString(doc["executable"]))
-	if declaredExe == "" {
-		return false
-	}
-	a := canonicalPreserveLeaf(declaredExe)
-	b := canonicalPreserveLeaf(engPath)
+	a, b := canonicalPreserveLeaf(declaredExe), canonicalPreserveLeaf(engPath)
 	if runtime.GOOS == "windows" {
 		return strings.EqualFold(a, b)
 	}
@@ -317,8 +278,7 @@ func canonicalPreserveLeaf(raw string) string {
 	if abs, err := filepath.Abs(cleaned); err == nil {
 		cleaned = abs
 	}
-	dir := filepath.Dir(cleaned)
-	if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
+	if resolvedDir, err := filepath.EvalSymlinks(filepath.Dir(cleaned)); err == nil {
 		return filepath.Clean(filepath.Join(resolvedDir, filepath.Base(cleaned)))
 	}
 	return cleaned
@@ -333,8 +293,7 @@ func exeFromReceipt(recFile string) string {
 	if rel == "" {
 		return ""
 	}
-	cand := filepath.Join(filepath.Dir(recFile), filepath.FromSlash(rel))
-	resolved, err := evidence.ResolvePathStrict(cand)
+	resolved, err := evidence.ResolvePathStrict(filepath.Join(filepath.Dir(recFile), filepath.FromSlash(rel)))
 	if err != nil {
 		return ""
 	}
@@ -347,10 +306,6 @@ func buildTempServicePlan(ctx context.Context, candidateTOML string) (map[string
 		return nil, err
 	}
 	launch := asMap(desc["launch"])
-	ep := asMap(desc["endpoint"])
-	assets := asMap(desc["assets"])
-	model := asMap(assets["model"])
-	conds := asMap(desc["conditions"])
 	argv, ok := asStringSlice(launch["argv"])
 	if !ok || len(argv) == 0 {
 		return nil, errors.New("serve plan has invalid argv")
@@ -364,61 +319,36 @@ func buildTempServicePlan(ctx context.Context, candidateTOML string) (map[string
 		adapter = config.LocalAdapter
 	}
 	return map[string]any{
-		"argv":              argv,
-		"working_directory": asString(launch["working_directory"]),
-		"environment":       env,
-		"endpoint":          asString(ep["url"]),
-		"family":            asString(desc["family"]),
-		"adapter":           adapter,
-		"model_path":        asString(model["path"]),
-		"context_size":      conds["context_size"],
+		"argv": argv, "working_directory": asString(launch["working_directory"]), "environment": env,
+		"endpoint": asString(asMap(desc["endpoint"])["url"]), "family": asString(desc["family"]), "adapter": adapter,
+		"model_path": asString(asMap(asMap(desc["assets"])["model"])["path"]), "context_size": asMap(desc["conditions"])["context_size"],
 	}, nil
 }
 
-func urlParsePort(rawURL string) (int, error) {
-	idx := strings.LastIndexByte(rawURL, ':')
-	if idx < 0 {
-		return 0, errors.New("missing port")
-	}
-	portStr := strings.TrimSuffix(rawURL[idx+1:], "/")
-	var port int
-	_, err := fmt.Sscanf(portStr, "%d", &port)
-	if err != nil || port < 1 || port > 65535 {
-		return 0, errors.New("invalid port")
-	}
-	return port, nil
-}
-
 func removeMatrixDirectChild(parentDir, targetDir string) error {
-	parent := strings.TrimSpace(parentDir)
-	target := strings.TrimSpace(targetDir)
+	parent, target := strings.TrimSpace(parentDir), strings.TrimSpace(targetDir)
 	if parent == "" || target == "" {
 		return nil
 	}
-	cleanParent := filepath.Clean(parent)
-	cleanTarget := filepath.Clean(target)
+	cleanParent, cleanTarget := filepath.Clean(parent), filepath.Clean(target)
 	base := filepath.Base(cleanTarget)
 	if base == "" || base == "." || base == ".." || filepath.Dir(cleanTarget) != cleanParent {
 		return fmt.Errorf("refusing to remove path outside %s", cleanParent)
 	}
-	parentInfo, err := os.Lstat(cleanParent)
-	if err != nil {
+	if parentInfo, err := os.Lstat(cleanParent); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
-	}
-	if parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
+	} else if parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
 		return fmt.Errorf("refusing to remove child under invalid parent %s", cleanParent)
 	}
-	targetInfo, err := os.Lstat(cleanTarget)
-	if err != nil {
+	if targetInfo, err := os.Lstat(cleanTarget); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
-	}
-	if targetInfo.Mode()&os.ModeSymlink != 0 || !targetInfo.IsDir() {
+	} else if targetInfo.Mode()&os.ModeSymlink != 0 || !targetInfo.IsDir() {
 		return fmt.Errorf("refusing to remove non-directory or symlink %s", cleanTarget)
 	}
 	return os.RemoveAll(cleanTarget)

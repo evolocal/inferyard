@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"inferyard/internal/engine"
-	"inferyard/internal/enginekit/httpctl"
 )
 
 const (
@@ -55,7 +54,7 @@ func SupportsGracefulUnload(family string) bool {
 // LoopbackEndpoint rewrites wildcard bind hosts (0.0.0.0, ::) to 127.0.0.1 for
 // local HTTP health and control requests while preserving scheme, port, and path.
 func LoopbackEndpoint(endpoint string) string {
-	return httpctl.LoopbackEndpoint(endpoint)
+	return engine.LoopbackEndpoint(endpoint)
 }
 
 // HealthProbeOptions configures a single HTTP readiness probe via ProbeHealth.

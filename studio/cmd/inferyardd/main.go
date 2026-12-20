@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"inferyard/internal/embedded"
-	_ "inferyard/internal/engine/drivers/all"
 	"inferyard/internal/matrix"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"

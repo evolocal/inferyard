@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -16,10 +17,7 @@ import (
 	"inferyard/internal/platforms"
 )
 
-const (
-	deviceGiB = float64(1 << 30)
-	dcFB      = "，自动回退至 llama.cpp"
-)
+const deviceGiB = float64(1 << 30)
 
 var (
 	dcReasons = map[string]string{
@@ -42,20 +40,15 @@ var (
 		"benchmark_hardware_fit":           "按硬件实测表现匹配推荐组合",
 		"disk_space_unavailable":           "可用磁盘空间未检测到，无法生成默认推荐",
 		"insufficient_disk_space":          "可用磁盘空间不足",
-		"no_compatible_polystrata_gpu":     "当前显卡/系统不满足 PolyStrata 条件" + dcFB,
-		"insufficient_ram_for_polystrata":  "系统内存不足以运行 PolyStrata 模型" + dcFB,
-		"insufficient_disk_for_polystrata": "可用磁盘空间不足以安装 PolyStrata 模型" + dcFB,
-		"insufficient_vram_for_polystrata": "显存不足以运行 PolyStrata 模型" + dcFB,
+		"no_compatible_polystrata_gpu":     "当前显卡/系统不满足 PolyStrata 条件，自动回退至 llama.cpp",
+		"insufficient_ram_for_polystrata":  "系统内存不足以运行 PolyStrata 模型，自动回退至 llama.cpp",
+		"insufficient_disk_for_polystrata": "可用磁盘空间不足以安装 PolyStrata 模型，自动回退至 llama.cpp",
+		"insufficient_vram_for_polystrata": "显存不足以运行 PolyStrata 模型，自动回退至 llama.cpp",
 	}
-	dcStatusZH = map[string]string{"inspected": "完成", "recommended": "完成", "blocked": "阻断", "error": "错误", "interrupted": "已取消"}
-	dcEngines  = map[string]string{"polystrata": "PolyStrata", "vllm": "vLLM", "omlx": "oMLX", "ninfer": "NInfer", "llama-cpp": "llama.cpp"}
-	dcInterfReasons = map[string]string{
-		"ai_runtime":  "其他 AI/推理服务",
-		"gpu_memory":  "占用显存",
-		"high_memory": "高内存占用",
-		"high_cpu":    "高 CPU 占用",
-	}
-	dcBackends = [][2]string{
+	dcStatusZH      = map[string]string{"inspected": "完成", "recommended": "完成", "blocked": "阻断", "error": "错误", "interrupted": "已取消"}
+	dcEngines       = map[string]string{"polystrata": "PolyStrata", "vllm": "vLLM", "omlx": "oMLX", "ninfer": "NInfer", "llama-cpp": "llama.cpp"}
+	dcInterfReasons = map[string]string{"ai_runtime": "其他 AI/推理服务", "gpu_memory": "占用显存", "high_memory": "高内存占用", "high_cpu": "高 CPU 占用"}
+	dcBackends      = [][2]string{
 		{"cuda", "GPU · CUDA"}, {"rocm", "GPU · HIP"}, {"hip", "GPU · HIP"},
 		{"vulkan", "GPU · Vulkan"}, {"sycl", "GPU · SYCL"}, {"metal", "GPU · Metal"},
 		{"gpu", "GPU"}, {"cpu", "CPU"},
@@ -88,7 +81,7 @@ func deviceFormatHint(args []string) string {
 func runDeviceCheck(args []string) int {
 	outFmt := deviceFormatHint(args)
 	argErr := func(r string) int {
-		c := dcStr(strings.TrimSpace(r), "invalid arguments")
+		c := cmp.Or(strings.TrimSpace(r), "invalid arguments")
 		_, _ = fmt.Fprintf(os.Stderr, "invalid arguments: %s\n", c)
 		return emitDC(outFmt, exitBlocked, "blocked", "incomplete", nil, []string{"invalid_input"}, map[string]any{"reason": c})
 	}
@@ -134,7 +127,6 @@ func runDeviceCheck(args []string) int {
 	if jSet {
 		outFmt = "json"
 	}
-
 	for _, raw := range roots {
 		opts.ModelsRoots = append(opts.ModelsRoots, resolveExplicitPath(raw))
 	}
@@ -147,10 +139,7 @@ func runDeviceCheck(args []string) int {
 	if flagWasSet(fs, "out") {
 		opts.OutDir = resolveExplicitPath(opts.OutDir)
 	}
-	return execDeviceCheck(outFmt, opts)
-}
 
-func execDeviceCheck(outFmt string, opts platforms.InspectDeviceOptions) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	exec, err := platforms.InspectDevice(ctx, opts)
@@ -164,9 +153,9 @@ func execDeviceCheck(outFmt string, opts platforms.InspectDeviceOptions) int {
 			return emitDC(outFmt, exitError, "error", "incomplete", nil, []string{"io_error"}, nil)
 		}
 	}
-	ev := &exec.EvidenceDir
-	if exec.EvidenceDir == "" {
-		ev = nil
+	var ev *string
+	if exec.EvidenceDir != "" {
+		ev = &exec.EvidenceDir
 	}
 	return emitDC(outFmt, exec.ExitCode, exec.Status, exec.Completeness, ev, exec.Limitations, exec.Details)
 }
@@ -199,55 +188,36 @@ func (l *dcLines) add(f string, a ...any) {
 
 func formatDeviceHuman(res commandResult) string {
 	var out dcLines
-	out.add("设备检测：%s", dcStr(dcStatusZH[res.Status], res.Status))
-	report := dcMap(res.Details)
-	hw := dcMap(report["hardware"])
+	out.add("设备检测：%s", cmp.Or(dcStatusZH[res.Status], res.Status))
+	report, _ := res.Details.(map[string]any)
+	hw, _ := report["hardware"].(map[string]any)
 	if hw == nil {
 		for _, r := range res.Limitations {
 			out.add("%s", dcReason(r))
 		}
 		return strings.Join(out, "\n")
 	}
-	sys := dcS(hw, "platform", "未知")
+	sys := cmp.Or(stringField(hw, "platform"), "未知")
 	if sys == "Darwin" {
 		sys = "macOS"
 	}
-	appendHWLines(&out, hw, sys)
-	appendRecLines(&out, report)
-	if line := starterLine(dcMap(report["starter_recommendation"])); line != "" {
-		out.add("%s", line)
-	}
-	appendInterferenceLines(&out, dcMap(report["process_interference"]))
-	caps := dcMap(report["platform_capabilities"])
-	if !dcBool(caps["live_single_run"]) {
-		out.add("平台限制：%s 实时测评未支持；可使用离线报告流程", sys)
-	} else if !dcBool(caps["live_experiments"]) {
-		out.add("平台限制：批量实时测试仅支持指定引擎（KVMem、NInfer、llama.cpp（PrismML 分支））；以实际配置检查为准")
-	}
-	if res.EvidenceDir != nil && *res.EvidenceDir != "" {
-		out.add("保存：%s/device-preflight.json", *res.EvidenceDir)
-	}
-	out.add("本次未发送模型请求；检测结果不表示服务已就绪。")
-	return strings.Join(out, "\n")
-}
-
-func appendHWLines(out *dcLines, hw map[string]any, sys string) {
 	cpus := "缺测"
 	if n, ok := dcNum(hw["logical_cpus"]); ok && n > 0 {
 		cpus = fmt.Sprint(int64(n))
 	}
 	est := ""
-	if dcBool(hw["memory_available_is_estimate"]) {
+	if b, _ := hw["memory_available_is_estimate"].(bool); b {
 		est = "（可用量为估算）"
 	}
-	out.add("系统：%s / %s", sys, dcS(hw, "architecture", "未知"))
-	out.add("CPU：%s；逻辑核 %s", dcS(hw, "cpu_model", "缺测"), cpus)
+	out.add("系统：%s / %s", sys, cmp.Or(stringField(hw, "architecture"), "未知"))
+	out.add("CPU：%s；逻辑核 %s", cmp.Or(stringField(hw, "cpu_model"), "缺测"), cpus)
 	out.add("内存：总量 %s，可用 %s%s", dcCap(hw["memory_total_bytes"]), dcCap(hw["memory_available_bytes"]), est)
 	if hw["memory_available_bytes"] == nil {
-		out.add("  原因：%s", dcReason(dcS(dcMap(hw["missing"]), "memory_available_bytes", "")))
+		miss, _ := hw["missing"].(map[string]any)
+		out.add("  原因：%s", dcReason(stringField(miss, "memory_available_bytes")))
 	}
-	out.add("磁盘：可用 %s；%s", dcCap(hw["disk_free_bytes"]), dcS(hw, "disk_path", "当前目录"))
-	gpu := dcMap(hw["gpu"])
+	out.add("磁盘：可用 %s；%s", dcCap(hw["disk_free_bytes"]), cmp.Or(stringField(hw, "disk_path"), "当前目录"))
+	gpu, _ := hw["gpu"].(map[string]any)
 	devs, _ := gpu["devices"].([]map[string]any)
 	for _, d := range devs {
 		mem := fmt.Sprintf("显存 %s，可用 %s", dcCap(d["memory_total_bytes"]), dcCap(d["memory_free_bytes"]))
@@ -257,42 +227,57 @@ func appendHWLines(out *dcLines, hw map[string]any, sys string) {
 				mem = "统一内存"
 			}
 		}
-		if dcBool(d["metal_supported"]) {
+		if b, _ := d["metal_supported"].(bool); b {
 			mem += "；支持 Metal（运行时尚未验证）"
 		}
-		out.add("GPU：%s；%s", dcS(d, "name", "未知"), mem)
+		out.add("GPU：%s；%s", cmp.Or(stringField(d, "name"), "未知"), mem)
 	}
 	if len(devs) == 0 {
-		out.add("GPU：%s", dcReason(dcS(gpu, "reason", "")))
+		out.add("GPU：%s", dcReason(stringField(gpu, "reason")))
 	}
-}
-
-func appendRecLines(out *dcLines, report map[string]any) {
 	models, _ := report["models"].([]map[string]any)
 	out.add("本地模型：发现 %d 个", len(models))
-	rec := dcMap(report["recommendation"])
-	sel := dcMap(rec["selected"])
-	if sel == nil {
-		out.add("模型建议：%s", dcReason(dcS(rec, "reason", "")))
-		return
+	rec, _ := report["recommendation"].(map[string]any)
+	caps, _ := report["platform_capabilities"].(map[string]any)
+	liveSingle, _ := caps["live_single_run"].(bool)
+	liveExp, _ := caps["live_experiments"].(bool)
+	if sel, _ := rec["selected"].(map[string]any); sel == nil {
+		out.add("模型建议：%s", dcReason(stringField(rec, "reason")))
+	} else {
+		out.add("容量建议：%s；%s；上下文长度 %v；线程数 %v", cmp.Or(dcBackend(stringField(sel, "mode")), "CPU"), stringField(sel, "model_name"), sel["context_size"], sel["threads"])
+		out.add("模型：%s", stringField(sel, "model_path"))
+		if liveSingle {
+			out.add("下一步：创建测评配置并连接模型服务后开始运行（容量建议以实际加载为准）")
+		}
 	}
-	out.add("容量建议：%s；%s；上下文长度 %v；线程数 %v", dcStr(dcBackend(dcS(sel, "mode", "")), "CPU"), dcS(sel, "model_name", ""), sel["context_size"], sel["threads"])
-	out.add("模型：%s", dcS(sel, "model_path", ""))
-	if dcBool(dcMap(report["platform_capabilities"])["live_single_run"]) {
-		out.add("下一步：创建测评配置并连接模型服务后开始运行（容量建议以实际加载为准）")
+	if st, _ := report["starter_recommendation"].(map[string]any); st != nil {
+		if line := starterLine(st); line != "" {
+			out.add("%s", line)
+		}
 	}
+	appendInterferenceLines(&out, dcMap(report["process_interference"]))
+	if !liveSingle {
+		out.add("平台限制：%s 实时测评未支持；可使用离线报告流程", sys)
+	} else if !liveExp {
+		out.add("平台限制：批量实时测试仅支持指定引擎（KVMem、NInfer、llama.cpp（PrismML 分支））；以实际配置检查为准")
+	}
+	if res.EvidenceDir != nil && *res.EvidenceDir != "" {
+		out.add("保存：%s/device-preflight.json", *res.EvidenceDir)
+	}
+	out.add("本次未发送模型请求；检测结果不表示服务已就绪。")
+	return strings.Join(out, "\n")
 }
 
 func starterLine(st map[string]any) string {
-	status, reason := dcS(st, "status", ""), dcS(st, "reason", "")
+	status, reason := stringField(st, "status"), stringField(st, "reason")
 	if status == "blocked" {
 		return "默认推荐：阻断 — " + dcReason(reason)
 	}
 	if status != "recommended" {
 		return ""
 	}
-	eng, back := dcS(st, "engine", ""), dcS(st, "backend", "")
-	name := dcStr(dcEngines[eng], dcStr(eng, "未知引擎"))
+	eng, back := stringField(st, "engine"), stringField(st, "backend")
+	name := cmp.Or(dcEngines[eng], eng, "未知引擎")
 	if eng == "vllm" && back == "metal" {
 		name = "vllm-metal"
 	}
@@ -300,37 +285,77 @@ func starterLine(st map[string]any) string {
 	if ra := stringSliceFromAny(st["recommended_args"]); len(ra) > 0 {
 		args = "；推荐启动参数 " + strings.Join(ra, " ")
 	}
+	var bench []string
+	if b, _ := st["benchmark"].(map[string]any); b != nil {
+		if p, ok := dcNum(b["passed"]); ok {
+			if tot, ok := dcNum(b["total"]); ok && tot > 0 {
+				pct := ""
+				if r, ok := dcNum(b["pass_rate"]); ok {
+					pct = fmt.Sprintf("（%.1f%%）", r*100)
+				}
+				bench = append(bench, fmt.Sprintf("zh-core 得分 %.0f/%.0f%s", p, tot, pct))
+			}
+		}
+		if spd, ok := dcNum(b["speed_tps"]); ok && spd > 0 {
+			lbl := "输出吞吐"
+			if b["speed_metric"] == "decode_tps" {
+				lbl = "解码速度"
+			}
+			bench = append(bench, fmt.Sprintf("%s %.1f tok/s", lbl, spd))
+		}
+	}
+	benchStr := ""
+	if len(bench) > 0 {
+		benchStr = "；" + strings.Join(bench, "，")
+	}
 	return fmt.Sprintf("默认推荐：%s（%s）· %s；预计下载 %s%s%s；%s",
-		name, dcStr(dcBackend(back), "未知后端"), dcS(st, "model_title", "未知模型"),
-		dcCap(st["estimated_download_bytes"]), starterBench(dcMap(st["benchmark"])), args, dcReason(reason))
+		name, cmp.Or(dcBackend(back), "未知后端"), cmp.Or(stringField(st, "model_title"), "未知模型"),
+		dcCap(st["estimated_download_bytes"]), benchStr, args, dcReason(reason))
 }
 
-func starterBench(b map[string]any) string {
-	var parts []string
-	if p, ok := dcNum(b["passed"]); ok {
-		if tot, ok := dcNum(b["total"]); ok && tot > 0 {
-			pct := ""
-			if r, ok := dcNum(b["pass_rate"]); ok {
-				pct = fmt.Sprintf("（%.1f%%）", r*100)
+func appendInterferenceLines(out *dcLines, pi map[string]any) {
+	procs := dcMapSlice(pi["processes"])
+	if len(procs) == 0 {
+		return
+	}
+	total := len(procs)
+	if n, ok := dcNum(pi["total_matched"]); ok && int(n) > total {
+		total = int(n)
+	}
+	if trunc, _ := pi["truncated"].(bool); trunc {
+		out.add("干扰提示：发现 %d 个可能影响测评的本地进程（以下显示前 %d 项），建议测评前先关闭", total, len(procs))
+	} else {
+		out.add("干扰提示：发现 %d 个可能影响测评的本地进程，建议测评前先关闭", total)
+	}
+	for _, p := range procs {
+		var details []string
+		hasHighCPU := false
+		for _, r := range stringSliceFromAny(p["reasons"]) {
+			if r == "high_cpu" {
+				hasHighCPU = true
 			}
-			parts = append(parts, fmt.Sprintf("zh-core 得分 %.0f/%.0f%s", p, tot, pct))
+			details = append(details, cmp.Or(dcInterfReasons[r], r))
+		}
+		if g, ok := dcNum(p["gpu_memory_bytes"]); ok && g > 0 {
+			details = append(details, "显存 "+dcMemCompact(g))
+		}
+		if m, ok := dcNum(p["rss_bytes"]); ok && m > 0 {
+			details = append(details, "进程内存 "+dcMemCompact(m))
+		}
+		if cpu, ok := dcNum(p["cpu_percent"]); ok && (hasHighCPU || cpu >= 5) {
+			details = append(details, fmt.Sprintf("CPU %.0f%%", cpu))
+		}
+		name := cmp.Or(stringField(p, "name"), "未知进程")
+		if len(details) > 0 {
+			out.add("  - %s（%s）", name, strings.Join(details, "，"))
+		} else {
+			out.add("  - %s", name)
 		}
 	}
-	if spd, ok := dcNum(b["speed_tps"]); ok && spd > 0 {
-		lbl := "输出吞吐"
-		if b["speed_metric"] == "decode_tps" {
-			lbl = "解码速度"
-		}
-		parts = append(parts, fmt.Sprintf("%s %.1f tok/s", lbl, spd))
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "；" + strings.Join(parts, "，")
 }
 
 func dcReason(code string) string {
-	return dcStr(dcReasons[strings.TrimPrefix(code, "fallback_llama_cpp_")], dcStr(code, "缺测"))
+	return cmp.Or(dcReasons[strings.TrimPrefix(code, "fallback_llama_cpp_")], code, "缺测")
 }
 
 func dcBackend(raw string) string {
@@ -344,7 +369,7 @@ func dcBackend(raw string) string {
 			sub = b[1]
 		}
 	}
-	return dcStr(sub, s)
+	return cmp.Or(sub, s)
 }
 
 func dcCap(v any) string {
@@ -354,57 +379,14 @@ func dcCap(v any) string {
 	return "缺测"
 }
 
-func appendInterferenceLines(out *dcLines, pi map[string]any) {
-	if pi == nil {
-		return
+func dcMemCompact(b float64) string {
+	if b >= deviceGiB {
+		return fmt.Sprintf("%.2f GiB", b/deviceGiB)
 	}
-	procs := dcMapSlice(pi["processes"])
-	if len(procs) == 0 {
-		return
-	}
-	total := len(procs)
-	if n, ok := dcNum(pi["total_matched"]); ok && int(n) > total {
-		total = int(n)
-	}
-	if dcBool(pi["truncated"]) {
-		out.add("干扰提示：发现 %d 个可能影响测评的本地进程（以下显示前 %d 项），建议测评前先关闭", total, len(procs))
-	} else {
-		out.add("干扰提示：发现 %d 个可能影响测评的本地进程，建议测评前先关闭", total)
-	}
-	for _, p := range procs {
-		name := dcS(p, "name", "未知进程")
-		reasons := stringSliceFromAny(p["reasons"])
-		hasHighCPU := false
-		var details []string
-		for _, r := range reasons {
-			if r == "high_cpu" {
-				hasHighCPU = true
-			}
-			details = append(details, dcStr(dcInterfReasons[r], r))
-		}
-		if g, ok := dcNum(p["gpu_memory_bytes"]); ok && g > 0 {
-			details = append(details, "显存 "+dcMemCompact(g))
-		}
-		if m, ok := dcNum(p["rss_bytes"]); ok && m > 0 {
-			details = append(details, "进程内存 "+dcMemCompact(m))
-		}
-		if cpu, ok := dcNum(p["cpu_percent"]); ok && (hasHighCPU || cpu >= 5) {
-			details = append(details, fmt.Sprintf("CPU %.0f%%", cpu))
-		}
-		if len(details) > 0 {
-			out.add("  - %s（%s）", name, strings.Join(details, "，"))
-		} else {
-			out.add("  - %s", name)
-		}
-	}
+	return fmt.Sprintf("%.0f MiB", b/(1<<20))
 }
 
-func dcMemCompact(bytes float64) string {
-	if bytes >= deviceGiB {
-		return fmt.Sprintf("%.2f GiB", bytes/deviceGiB)
-	}
-	return fmt.Sprintf("%.0f MiB", bytes/(1<<20))
-}
+func dcMap(v any) map[string]any { m, _ := v.(map[string]any); return m }
 
 func dcMapSlice(v any) []map[string]any {
 	switch xs := v.(type) {
@@ -418,20 +400,10 @@ func dcMapSlice(v any) []map[string]any {
 			}
 		}
 		return out
-	default:
-		return nil
 	}
+	return nil
 }
 
-func dcMap(v any) map[string]any                { m, _ := v.(map[string]any); return m }
-func dcBool(v any) bool                         { b, _ := v.(bool); return b }
-func dcS(m map[string]any, k, fb string) string { return dcStr(m[k], fb) }
-func dcStr(v any, fb string) string {
-	if s, ok := v.(string); ok && s != "" {
-		return s
-	}
-	return fb
-}
 func dcNum(v any) (float64, bool) {
 	switch x := v.(type) {
 	case int:

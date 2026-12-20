@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
@@ -21,9 +23,10 @@ import (
 )
 
 const (
-	DefaultBundleURL = "https://updates.evolocal.ai/catalog/v1/catalog.bundle.json"
-	cacheMetaName    = "catalog.meta.json"
-	maxBundleBytes   = 16 << 20 // 16 MiB safety cap
+	DefaultBundleURL     = "https://updates.evolocal.ai/catalog/v1/catalog.bundle.json"
+	cacheMetaName        = "catalog.meta.json"
+	maxBundleBytes       = 16 << 20
+	maxBundleCacheLength = 8
 )
 
 type bundleEnvelope struct {
@@ -49,7 +52,7 @@ type RefreshOptions struct {
 
 // RefreshResult reports the outcome of a remote catalog refresh check.
 type RefreshResult struct {
-	Status      string   `json:"status"` // updated, not_modified, offline_fallback, rejected
+	Status      string   `json:"status"`
 	ETag        string   `json:"etag,omitempty"`
 	SHA256      string   `json:"sha256,omitempty"`
 	URL         string   `json:"url,omitempty"`
@@ -61,12 +64,20 @@ type RefreshResult struct {
 	Details     []string `json:"details,omitempty"`
 }
 
+type bundleFileCacheEntry struct {
+	size, modTimeNs int64
+	catalog         RawCatalog
+	evidence        map[string][]RawEvidence
+}
+
+var (
+	bundleFileCacheMu sync.RWMutex
+	bundleFileCache   = make(map[string]bundleFileCacheEntry, 4)
+)
+
 // BundleURL returns the configured catalog bundle URL (env override or default R2 URL).
 func BundleURL() string {
-	if envURL := strings.TrimSpace(os.Getenv("INFERYARD_CATALOG_URL")); envURL != "" {
-		return envURL
-	}
-	return DefaultBundleURL
+	return firstNonEmpty(strings.TrimSpace(os.Getenv("INFERYARD_CATALOG_URL")), DefaultBundleURL)
 }
 
 func sha256Hex(raw []byte) string {
@@ -74,8 +85,7 @@ func sha256Hex(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ParseBundle validates and decodes a catalog.bundle.json payload using full
-// Draft 2020-12 catalog + evidence validation.
+// ParseBundle validates and decodes a catalog.bundle.json payload.
 func ParseBundle(raw []byte) (*RawCatalog, map[string][]RawEvidence, error) {
 	val, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
@@ -89,13 +99,28 @@ func ParseBundle(raw []byte) (*RawCatalog, map[string][]RawEvidence, error) {
 	if !ok || rawCat == nil {
 		return nil, nil, fmt.Errorf("invalid catalog bundle: missing catalog envelope")
 	}
-	rawEvDocs, err := extractBundleEvidenceDocs(root["evidence"])
-	if err != nil {
-		return nil, nil, err
+	rawEvDocs := map[string]map[string]any{}
+	if root["evidence"] != nil {
+		evMap, ok := root["evidence"].(map[string]any)
+		if !ok {
+			return nil, nil, fmt.Errorf("invalid catalog bundle: evidence must be a JSON object")
+		}
+		for artID, rawEntries := range evMap {
+			if rawEntries == nil {
+				continue
+			}
+			entries, ok := rawEntries.([]any)
+			if !ok {
+				return nil, nil, fmt.Errorf("invalid catalog bundle: evidence[%s] must be an array", artID)
+			}
+			rawEvDocs[artID] = map[string]any{
+				"schema_version": json.Number("1"), "definition": "model-evidence.v1",
+				"artifact_id": artID, "entries": entries,
+			}
+		}
 	}
 	if errs := ValidateCatalogRaw(rawCat, rawEvDocs); len(errs) > 0 {
-		limit := min(len(errs), 5)
-		return nil, nil, fmt.Errorf("invalid catalog bundle: %s", strings.Join(errs[:limit], "; "))
+		return nil, nil, fmt.Errorf("invalid catalog bundle: %s", strings.Join(errs[:min(len(errs), 5)], "; "))
 	}
 	var env bundleEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil {
@@ -107,36 +132,39 @@ func ParseBundle(raw []byte) (*RawCatalog, map[string][]RawEvidence, error) {
 	return &env.Catalog, env.Evidence, nil
 }
 
-func extractBundleEvidenceDocs(rawEv any) (map[string]map[string]any, error) {
-	docs := map[string]map[string]any{}
-	if rawEv == nil {
-		return docs, nil
-	}
-	evMap, ok := rawEv.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("invalid catalog bundle: evidence must be a JSON object")
-	}
-	for artID, rawEntries := range evMap {
-		if rawEntries == nil {
-			continue
-		}
-		entries, ok := rawEntries.([]any)
-		if !ok {
-			return nil, fmt.Errorf("invalid catalog bundle: evidence[%s] must be an array", artID)
-		}
-		docs[artID] = map[string]any{
-			"schema_version": json.Number("1"),
-			"definition":     "model-evidence.v1",
-			"artifact_id":    artID,
-			"entries":        entries,
-		}
-	}
-	return docs, nil
-}
-
-// LoadBundleFile reads and validates a catalog.bundle.json file from disk.
+// LoadBundleFile reads, validates, and caches a catalog.bundle.json file from disk.
 func LoadBundleFile(path string) (*RawCatalog, map[string][]RawEvidence, error) {
-	return loadBundleFileCached(path)
+	info, statErr := os.Stat(path)
+	if statErr != nil || !info.Mode().IsRegular() {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		return ParseBundle(raw)
+	}
+	cleanPath, size, modNs := filepath.Clean(path), info.Size(), info.ModTime().UnixNano()
+	bundleFileCacheMu.RLock()
+	entry, hit := bundleFileCache[cleanPath]
+	bundleFileCacheMu.RUnlock()
+	if hit && entry.size == size && entry.modTimeNs == modNs {
+		catCopy := entry.catalog
+		return &catCopy, maps.Clone(entry.evidence), nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	doc, evMap, err := ParseBundle(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	bundleFileCacheMu.Lock()
+	if len(bundleFileCache) >= maxBundleCacheLength {
+		clear(bundleFileCache)
+	}
+	bundleFileCache[cleanPath] = bundleFileCacheEntry{size: size, modTimeNs: modNs, catalog: *doc, evidence: maps.Clone(evMap)}
+	bundleFileCacheMu.Unlock()
+	return doc, evMap, nil
 }
 
 func isRegularFile(path string) bool {
@@ -147,21 +175,14 @@ func isRegularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func findBundledBundleFrom(exePath string) string {
-	if exePath == "" {
-		return ""
+// FindBundledBundleFile locates a packaged catalog.bundle.json shipped beside the binary.
+func FindBundledBundleFile() string {
+	if envPath := strings.TrimSpace(os.Getenv("INFERYARD_BUNDLED_CATALOG_PATH")); isRegularFile(envPath) {
+		return envPath
 	}
-	exeDirs := []string{filepath.Dir(exePath)}
-	if resolved, err := filepath.EvalSymlinks(exePath); err == nil && resolved != "" {
-		if rDir := filepath.Dir(resolved); rDir != exeDirs[0] {
-			exeDirs = append([]string{rDir}, exeDirs...)
-		}
-	}
-	for _, exeDir := range exeDirs {
-		for _, cand := range []string{
-			filepath.Join(exeDir, "..", "Resources", cacheBundleName),
-			filepath.Join(exeDir, cacheBundleName),
-		} {
+	exe, _ := os.Executable()
+	for _, exeDir := range exeCandidateDirs(exe) {
+		for _, cand := range []string{filepath.Join(exeDir, "..", "Resources", cacheBundleName), filepath.Join(exeDir, cacheBundleName)} {
 			if clean := filepath.Clean(cand); isRegularFile(clean) {
 				return clean
 			}
@@ -170,34 +191,19 @@ func findBundledBundleFrom(exePath string) string {
 	return ""
 }
 
-// FindBundledBundleFile locates a packaged catalog.bundle.json shipped beside the binary.
-func FindBundledBundleFile() string {
-	if envPath := strings.TrimSpace(os.Getenv("INFERYARD_BUNDLED_CATALOG_PATH")); envPath != "" {
-		if isRegularFile(envPath) {
-			return envPath
-		}
-	}
-	exe, _ := os.Executable()
-	return findBundledBundleFrom(exe)
-}
-
 // LoadBestCatalog loads the highest-priority valid catalog source:
-// 1. Valid refreshed cache bundle in CacheDir
-// 2. Packaged catalog.bundle.json shipped beside executable
-// 3. Development repo models/ directory
-// 4. Compile-time embedded models/ filesystem
+// 1. Valid cache bundle  2. Packaged bundle  3. Repo models/  4. Embedded models/
 func LoadBestCatalog() (*RawCatalog, map[string][]RawEvidence, string, error) {
 	if dir := CacheDir(); dir != "" {
-		cachePath := filepath.Join(dir, cacheBundleName)
-		if isRegularFile(cachePath) {
-			if doc, evMap, err := LoadBundleFile(cachePath); err == nil {
+		if p := filepath.Join(dir, cacheBundleName); isRegularFile(p) {
+			if doc, evMap, err := LoadBundleFile(p); err == nil {
 				doc.SourceKind = "cache"
 				return doc, evMap, "cache", nil
 			}
 		}
 	}
-	if bundledPath := FindBundledBundleFile(); bundledPath != "" {
-		if doc, evMap, err := LoadBundleFile(bundledPath); err == nil {
+	if p := FindBundledBundleFile(); p != "" {
+		if doc, evMap, err := LoadBundleFile(p); err == nil {
 			doc.SourceKind = "bundled"
 			return doc, evMap, "bundled", nil
 		}
@@ -225,10 +231,7 @@ func readValidCachedETagWithSHA(cacheDir, targetURL, expectedSHA string) (string
 		return "", false
 	}
 	var meta cacheMeta
-	if err := json.Unmarshal(metaBytes, &meta); err != nil {
-		return "", false
-	}
-	if meta.URL != targetURL || meta.ETag == "" || meta.SHA256 == "" {
+	if json.Unmarshal(metaBytes, &meta) != nil || meta.URL != targetURL || meta.ETag == "" || meta.SHA256 == "" {
 		return "", false
 	}
 	raw, err := os.ReadFile(filepath.Join(cacheDir, cacheBundleName))
@@ -236,10 +239,7 @@ func readValidCachedETagWithSHA(cacheDir, targetURL, expectedSHA string) (string
 		return "", false
 	}
 	actualSHA := sha256Hex(raw)
-	if actualSHA != meta.SHA256 {
-		return "", false
-	}
-	if expectedSHA != "" && actualSHA != strings.ToLower(expectedSHA) {
+	if actualSHA != meta.SHA256 || (expectedSHA != "" && actualSHA != strings.ToLower(expectedSHA)) {
 		return "", false
 	}
 	if _, _, err := ParseBundle(raw); err != nil {
@@ -274,6 +274,16 @@ func writeFileAtomic(dest string, data []byte) error {
 	return nil
 }
 
+func cloneHTTPTransport(base http.RoundTripper) *http.Transport {
+	if tr, ok := base.(*http.Transport); ok && tr != nil {
+		return tr.Clone()
+	}
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok && tr != nil {
+		return tr.Clone()
+	}
+	return &http.Transport{}
+}
+
 func buildRefreshHTTPClient(opts RefreshOptions) (*http.Client, error) {
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -290,38 +300,75 @@ func buildRefreshHTTPClient(opts RefreshOptions) (*http.Client, error) {
 	if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
 		return nil, fmt.Errorf("invalid proxy_origin %q", proxyStr)
 	}
-	var baseTransport *http.Transport
+	var baseRT http.RoundTripper
 	if opts.Client != nil {
-		if t, ok := opts.Client.Transport.(*http.Transport); ok && t != nil {
-			baseTransport = t.Clone()
-		}
+		baseRT = opts.Client.Transport
 	}
-	if baseTransport == nil {
-		if t, ok := http.DefaultTransport.(*http.Transport); ok && t != nil {
-			baseTransport = t.Clone()
-		} else {
-			baseTransport = &http.Transport{}
-		}
-	}
-	baseTransport.Proxy = http.ProxyURL(proxyURL)
+	tr := cloneHTTPTransport(baseRT)
+	tr.Proxy = http.ProxyURL(proxyURL)
 	if opts.Client != nil {
 		cp := *opts.Client
-		cp.Transport = baseTransport
+		cp.Transport = tr
 		if opts.Timeout > 0 {
 			cp.Timeout = opts.Timeout
 		}
 		return &cp, nil
 	}
-	return &http.Client{Timeout: timeout, Transport: baseTransport}, nil
+	return &http.Client{Timeout: timeout, Transport: tr}, nil
 }
 
-func saveRemoteBundle(resp *http.Response, urlStr, bundlePath, metaPath, expectedSHA string) RefreshResult {
+// RefreshRemote fetches catalog.bundle.json with ETag validation and atomically updates CacheDir.
+func RefreshRemote(ctx context.Context, targetURL string, client *http.Client) RefreshResult {
+	return RefreshRemoteWithOptions(ctx, RefreshOptions{URL: targetURL, Client: client})
+}
+
+// RefreshRemoteWithOptions fetches catalog.bundle.json with ETag, optional SHA-256 pinning, and proxy support.
+func RefreshRemoteWithOptions(ctx context.Context, opts RefreshOptions) RefreshResult {
+	urlStr := firstNonEmpty(strings.TrimSpace(opts.URL), BundleURL())
+	dir := firstNonEmpty(strings.TrimSpace(opts.CacheDir), CacheDir())
+	if dir == "" {
+		return RefreshResult{Status: "offline_fallback", URL: urlStr, Error: "cache_dir_unavailable"}
+	}
+	expectedSHA := strings.TrimSpace(opts.ExpectedSHA256)
+	bundlePath, metaPath := filepath.Join(dir, cacheBundleName), filepath.Join(dir, cacheMetaName)
+	fail := func(status, msg string) RefreshResult {
+		return RefreshResult{Status: status, URL: urlStr, CachePath: bundlePath, Error: msg}
+	}
+	etag, validCache := readValidCachedETagWithSHA(dir, urlStr, expectedSHA)
+	client, err := buildRefreshHTTPClient(opts)
+	if err != nil {
+		return fail("offline_fallback", err.Error())
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
+	if err != nil {
+		return fail("offline_fallback", err.Error())
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "InferYard-Catalog/1")
+	if validCache && etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fail("offline_fallback", err.Error())
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotModified {
+		if validCache {
+			return RefreshResult{Status: "not_modified", ETag: etag, URL: urlStr, CachePath: bundlePath}
+		}
+		return fail("rejected", "unexpected_304_without_valid_cache")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fail("offline_fallback", fmt.Sprintf("http_%d", resp.StatusCode))
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBundleBytes+1))
 	if err != nil {
-		return RefreshResult{Status: "offline_fallback", URL: urlStr, CachePath: bundlePath, Error: err.Error()}
+		return fail("offline_fallback", err.Error())
 	}
 	if len(raw) > maxBundleBytes {
-		return RefreshResult{Status: "rejected", URL: urlStr, CachePath: bundlePath, Error: "bundle_too_large"}
+		return fail("rejected", "bundle_too_large")
 	}
 	actualSHA := sha256Hex(raw)
 	if expectedSHA != "" && actualSHA != strings.ToLower(expectedSHA) {
@@ -332,10 +379,10 @@ func saveRemoteBundle(resp *http.Response, urlStr, bundlePath, metaPath, expecte
 	}
 	doc, _, err := ParseBundle(raw)
 	if err != nil {
-		return RefreshResult{Status: "rejected", URL: urlStr, CachePath: bundlePath, Error: err.Error()}
+		return fail("rejected", err.Error())
 	}
 	if err := writeFileAtomic(bundlePath, raw); err != nil {
-		return RefreshResult{Status: "offline_fallback", URL: urlStr, CachePath: bundlePath, Error: err.Error()}
+		return fail("offline_fallback", err.Error())
 	}
 	newETag := strings.TrimSpace(resp.Header.Get("ETag"))
 	metaBytes, _ := json.MarshalIndent(cacheMeta{ETag: newETag, SHA256: actualSHA, URL: urlStr}, "", "  ")
@@ -344,57 +391,4 @@ func saveRemoteBundle(resp *http.Response, urlStr, bundlePath, metaPath, expecte
 		Status: "updated", ETag: newETag, SHA256: actualSHA,
 		URL: urlStr, CachePath: bundlePath, FamilyCount: len(doc.Models),
 	}
-}
-
-// RefreshRemote fetches catalog.bundle.json with ETag validation and atomically updates CacheDir.
-func RefreshRemote(ctx context.Context, targetURL string, client *http.Client) RefreshResult {
-	return RefreshRemoteWithOptions(ctx, RefreshOptions{URL: targetURL, Client: client})
-}
-
-// RefreshRemoteWithOptions fetches catalog.bundle.json with ETag, optional SHA-256 pinning,
-// and optional proxy support, then validates and atomically updates CacheDir.
-func RefreshRemoteWithOptions(ctx context.Context, opts RefreshOptions) RefreshResult {
-	urlStr := strings.TrimSpace(opts.URL)
-	if urlStr == "" {
-		urlStr = BundleURL()
-	}
-	dir := strings.TrimSpace(opts.CacheDir)
-	if dir == "" {
-		dir = CacheDir()
-	}
-	if dir == "" {
-		return RefreshResult{Status: "offline_fallback", URL: urlStr, Error: "cache_dir_unavailable"}
-	}
-	expectedSHA := strings.TrimSpace(opts.ExpectedSHA256)
-	bundlePath, metaPath := filepath.Join(dir, cacheBundleName), filepath.Join(dir, cacheMetaName)
-	etag, validCache := readValidCachedETagWithSHA(dir, urlStr, expectedSHA)
-	client, err := buildRefreshHTTPClient(opts)
-	if err != nil {
-		return RefreshResult{Status: "offline_fallback", URL: urlStr, CachePath: bundlePath, Error: err.Error()}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
-	if err != nil {
-		return RefreshResult{Status: "offline_fallback", URL: urlStr, CachePath: bundlePath, Error: err.Error()}
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "InferYard-Catalog/1")
-	if validCache && etag != "" {
-		req.Header.Set("If-None-Match", etag)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return RefreshResult{Status: "offline_fallback", URL: urlStr, CachePath: bundlePath, Error: err.Error()}
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotModified {
-		if validCache {
-			return RefreshResult{Status: "not_modified", ETag: etag, URL: urlStr, CachePath: bundlePath}
-		}
-		return RefreshResult{Status: "rejected", URL: urlStr, CachePath: bundlePath, Error: "unexpected_304_without_valid_cache"}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return RefreshResult{Status: "offline_fallback", URL: urlStr, CachePath: bundlePath, Error: fmt.Sprintf("http_%d", resp.StatusCode)}
-	}
-	return saveRemoteBundle(resp, urlStr, bundlePath, metaPath, expectedSHA)
 }

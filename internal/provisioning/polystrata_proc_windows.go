@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"inferyard/internal/enginekit/fsutil"
-	"inferyard/internal/enginekit/proc"
+	"inferyard/internal/fileio"
+	"inferyard/internal/supervisor/proctree"
 )
 
 type psFileFingerprint struct {
@@ -20,18 +20,18 @@ type psFileFingerprint struct {
 	size    int64
 }
 
-func psConfigureProcGroup(cmd *exec.Cmd) { proc.ConfigureGroup(cmd) }
+func psConfigureProcGroup(cmd *exec.Cmd) { proctree.ConfigureGroup(cmd) }
 
-func psApplyNoWindow(cmd *exec.Cmd) { proc.ApplyNoWindow(cmd) }
+func psApplyNoWindow(cmd *exec.Cmd) { proctree.ApplyNoWindow(cmd) }
 
 func psPGIDAlive(_ int) bool { return false }
 
 func psTerminateProcessGroup(cmd *exec.Cmd, pgid int) {
-	proc.TerminateGroup(cmd, pgid)
+	proctree.TerminateGroup(cmd, pgid)
 }
 
 func psIsLinkedPath(path string) bool {
-	return fsutil.IsLinkedPath(path)
+	return fileio.IsLinkedPath(path)
 }
 
 func psStatDeviceID(path string) (uint64, bool) {
@@ -71,4 +71,4 @@ func psFileExecutable(info os.FileInfo, _ string) bool {
 
 func psPIDAlive(_ int) bool { return false }
 
-func psIsWindowsRuntime() bool { return fsutil.IsWindowsRuntime() }
+func psIsWindowsRuntime() bool { return fileio.IsWindowsRuntime() }

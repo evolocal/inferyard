@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -40,6 +42,12 @@ var (
 	modelAcquirePromptReader       io.Reader = os.Stdin
 )
 
+func isTerminalFile(f *os.File) bool {
+	return f != nil && (isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd()))
+}
+
+func defaultModelAcquireIsTTY() bool { return isTerminalFile(os.Stdin) }
+
 func defaultModelAcquireHardware(diskPath string) modelAcquireHardware {
 	hw := catalog.DetectLocalHardware(diskPath)
 	return modelAcquireHardware{
@@ -47,18 +55,6 @@ func defaultModelAcquireHardware(diskPath string) modelAcquireHardware {
 		HasMetal: hw.Backend == "metal" || (runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"),
 		HasCUDA:  hw.Backend == "cuda", GPUName: hw.GPULabel,
 	}
-}
-
-func isTerminalFile(f *os.File) bool {
-	if f == nil {
-		return false
-	}
-	fd := f.Fd()
-	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
-}
-
-func defaultModelAcquireIsTTY() bool {
-	return isTerminalFile(os.Stdin)
 }
 
 func acquireAndAttachEngine(ctx context.Context, opts provisioning.ModelAcquireOptions, engInfo map[string]any) (map[string]any, error) {
@@ -70,22 +66,22 @@ func acquireAndAttachEngine(ctx context.Context, opts provisioning.ModelAcquireO
 	return details, nil
 }
 
-func acquireModelWithEngine(
-	ctx context.Context, opts provisioning.ModelAcquireOptions, engineOut string, yes, progress bool,
-) (map[string]any, error) {
+func acquireModelWithEngine(ctx context.Context, opts provisioning.ModelAcquireOptions, engineOut string, yes, progress bool) (map[string]any, error) {
 	if err := provisioning.PreflightModelAcquire(opts); err != nil {
 		return nil, err
 	}
-	hw := modelAcquireDetectHardware(opts.OutDir)
-	res := provisioning.ResolveAutoInstallEngine(buildAutoEngineRequest(opts.Source, opts.Kind, hw))
-
+	res := provisioning.ResolveAutoInstallEngine(buildAutoEngineRequest(opts.Source, opts.Kind, modelAcquireDetectHardware(opts.OutDir)))
 	enginesParent := filepath.Join(filepath.Dir(opts.OutDir), "engines")
 	cands, err := detectEnginesForAcquire(ctx, enginesParent, engineOut)
 	if err != nil {
 		return nil, err
 	}
-	if matched, ok := findSatisfiedEngine(res, cands); ok {
-		return acquireAndAttachEngine(ctx, opts, alreadyInstalledEngineInfo(res, matched.path, matched.vlmVer))
+	if path, vlmVer, ok := findSatisfiedEngine(res, cands); ok {
+		engInfo := map[string]any{"status": "already_installed", "family": res.Family, "path": path}
+		if res.RequiresMLXVLM && vlmVer != "" {
+			engInfo["mlx_vlm_version"] = vlmVer
+		}
+		return acquireAndAttachEngine(ctx, opts, engInfo)
 	}
 
 	action, targetDir, manualOnly := planAutoEngineAction(res, cands, enginesParent, engineOut)
@@ -93,12 +89,21 @@ func acquireModelWithEngine(
 		return acquireModelManualOnlyEngine(ctx, opts, res, yes)
 	}
 	if !yes {
-		skipInfo, err := confirmAutoEngineAction(action, res, targetDir)
-		if err != nil {
-			return nil, err
+		if !modelAcquireIsTTY() {
+			return nil, provisioning.NewPrepError("engine_install_confirmation_required", exitBlocked, map[string]any{
+				"reason": "engine_install_confirmation_required",
+				"hint":   "pass --yes to confirm automatic engine installation or repair, or omit --with-engine",
+				"engine": map[string]any{"action": action, "family": res.Family, "version": res.Build.Version, "out_dir": targetDir, "mode": string(res.Build.InstallMode)},
+			})
 		}
-		if skipInfo != nil {
-			return acquireAndAttachEngine(ctx, opts, skipInfo)
+		prompt := fmt.Sprintf("Install engine %s %s into %s? [y/N]: ", res.Family, res.Build.Version, targetDir)
+		if action == "repair_mlx_vlm" {
+			prompt = fmt.Sprintf("Install mlx-vlm %s into existing mlx-lm venv at %s? [y/N]: ", provisioning.MLXVLMVersion, targetDir)
+		}
+		if !promptConfirmStderr(prompt) {
+			return acquireAndAttachEngine(ctx, opts, map[string]any{
+				"status": "skipped_by_user", "action": action, "family": res.Family, "version": res.Build.Version, "out_dir": targetDir,
+			})
 		}
 	}
 
@@ -109,17 +114,7 @@ func acquireModelWithEngine(
 	return acquireAndAttachEngine(ctx, opts, engDetails)
 }
 
-func alreadyInstalledEngineInfo(res provisioning.AutoEngineResolution, path, vlmVer string) map[string]any {
-	engInfo := map[string]any{"status": "already_installed", "family": res.Family, "path": path}
-	if res.RequiresMLXVLM && vlmVer != "" {
-		engInfo["mlx_vlm_version"] = vlmVer
-	}
-	return engInfo
-}
-
-func planAutoEngineAction(
-	res provisioning.AutoEngineResolution, cands []detectedEngineCandidate, enginesParent, engineOut string,
-) (action, targetDir string, manualOnly bool) {
+func planAutoEngineAction(res provisioning.AutoEngineResolution, cands []detectedEngineCandidate, enginesParent, engineOut string) (string, string, bool) {
 	if res.Family == "mlx-lm" && res.RequiresMLXVLM {
 		if repairDir := findRepairableMLXLMDir(cands); repairDir != "" {
 			return "repair_mlx_vlm", repairDir, false
@@ -134,9 +129,7 @@ func planAutoEngineAction(
 	return "install", engineOut, false
 }
 
-func acquireModelManualOnlyEngine(
-	ctx context.Context, opts provisioning.ModelAcquireOptions, res provisioning.AutoEngineResolution, yes bool,
-) (map[string]any, error) {
+func acquireModelManualOnlyEngine(ctx context.Context, opts provisioning.ModelAcquireOptions, res provisioning.AutoEngineResolution, yes bool) (map[string]any, error) {
 	_, _ = fmt.Fprintf(os.Stderr, "note: manual engine setup required for %s on %s (%s)\n", res.Family, res.Build.Platform, res.Build.ManualReason)
 	if res.Build.ReleaseURL != "" {
 		_, _ = fmt.Fprintf(os.Stderr, "release: %s\n", res.Build.ReleaseURL)
@@ -171,49 +164,26 @@ func buildAutoEngineRequest(source, kind string, hw modelAcquireHardware) provis
 	if err != nil || doc == nil {
 		return req
 	}
-	if m, art := findCatalogArtifact(doc, source); art != nil {
-		applyCatalogArtifact(&req, m, art, kind, hw.GOOS)
-	}
-	return req
-}
-
-func findCatalogArtifact(doc *catalog.RawCatalog, source string) (*catalog.RawModel, *catalog.RawArtifact) {
 	for i := range doc.Models {
 		m := &doc.Models[i]
 		for j := range m.Artifacts {
-			if artifactMatchesSource(m.Artifacts[j], source) {
-				return m, &m.Artifacts[j]
+			art := &m.Artifacts[j]
+			hfURL, _, msURL, _ := catalog.ArtifactURLs(*art)
+			if art.ID != source && (source == "" || (source != hfURL && source != msURL)) {
+				continue
 			}
+			req.CatalogID, req.Architecture, req.Name = art.ID, m.Architecture, cmp.Or(art.Title.En, m.Title)
+			if kind == "" || kind == "auto" {
+				req.Format = art.Format
+			}
+			if art.Note != nil {
+				req.Note = art.Note.En
+			}
+			req.PreferredEngine = preferredCatalogEngineForOS(*art, hw.GOOS)
+			return req
 		}
 	}
-	return nil, nil
-}
-
-func artifactMatchesSource(art catalog.RawArtifact, source string) bool {
-	if art.ID == source {
-		return true
-	}
-	if source == "" {
-		return false
-	}
-	hfURL, _, msURL, _ := catalog.ArtifactURLs(art)
-	return source == hfURL || source == msURL
-}
-
-func applyCatalogArtifact(
-	req *provisioning.AutoEngineResolveRequest, m *catalog.RawModel, art *catalog.RawArtifact, kind, goos string,
-) {
-	req.CatalogID, req.Architecture, req.Name = art.ID, m.Architecture, art.Title.En
-	if req.Name == "" {
-		req.Name = m.Title
-	}
-	if kind == "" || kind == "auto" {
-		req.Format = art.Format
-	}
-	if art.Note != nil {
-		req.Note = art.Note.En
-	}
-	req.PreferredEngine = preferredCatalogEngineForOS(*art, goos)
+	return req
 }
 
 func preferredCatalogEngineForOS(art catalog.RawArtifact, goos string) string {
@@ -222,7 +192,7 @@ func preferredCatalogEngineForOS(art catalog.RawArtifact, goos string) string {
 	}
 	osKey := map[string]string{"darwin": "Darwin", "linux": "Linux", "windows": "Windows"}[goos]
 	for _, p := range art.Profiles {
-		if osKey != "" && len(p.Platforms) > 0 {
+		if osKey != "" {
 			if _, ok := p.Platforms[osKey]; ok && p.Engine != "" {
 				return p.Engine
 			}
@@ -255,36 +225,23 @@ func detectEnginesForAcquire(ctx context.Context, enginesParent, engineOut strin
 	if execRes != nil && execRes.Details != nil {
 		if rawList, ok := execRes.Details["candidates"].([]map[string]any); ok {
 			for _, item := range rawList {
-				out = append(out, candidateFromDetectMap(item))
+				c := detectedEngineCandidate{
+					family: strings.TrimSpace(stringField(item, "family")), executable: strings.TrimSpace(stringField(item, "executable")),
+					workingDir: strings.TrimSpace(stringField(item, "working_directory")),
+					label:      strings.TrimSpace(stringField(item, "label")), version: strings.TrimSpace(stringField(item, "version")),
+				}
+				roots, _ := item["runtime_roots"].([]string)
+				for _, h := range append(append([]string{}, roots...), c.executable, c.workingDir) {
+					if v := engines.VenvRootFromExecutable(h); v != "" {
+						c.venvRoot = v
+						break
+					}
+				}
+				c.packages, _ = item["packages"].(map[string]string)
+				out = append(out, c)
 			}
 		}
 	}
-	return append(out, scanInstallationCandidates(enginesParent, engineOut)...), nil
-}
-
-func candidateFromDetectMap(item map[string]any) detectedEngineCandidate {
-	c := detectedEngineCandidate{
-		family: strings.TrimSpace(stringField(item, "family")), executable: strings.TrimSpace(stringField(item, "executable")),
-		workingDir: strings.TrimSpace(stringField(item, "working_directory")),
-		label:      strings.TrimSpace(stringField(item, "label")), version: strings.TrimSpace(stringField(item, "version")),
-	}
-	var rootHints []string
-	if roots, ok := item["runtime_roots"].([]string); ok {
-		rootHints = append(rootHints, roots...)
-	}
-	for _, h := range append(rootHints, c.executable, c.workingDir) {
-		if v := engines.VenvRootFromExecutable(h); v != "" {
-			c.venvRoot = v
-			break
-		}
-	}
-	if pkgs, ok := item["packages"].(map[string]string); ok {
-		c.packages = pkgs
-	}
-	return c
-}
-
-func scanInstallationCandidates(enginesParent, engineOut string) []detectedEngineCandidate {
 	var instPaths []string
 	if engineOut != "" {
 		instPaths = append(instPaths, filepath.Join(engineOut, "installation.json"))
@@ -296,7 +253,6 @@ func scanInstallationCandidates(enginesParent, engineOut string) []detectedEngin
 			}
 		}
 	}
-	var out []detectedEngineCandidate
 	for _, p := range instPaths {
 		raw, err := os.ReadFile(p)
 		if err != nil {
@@ -307,19 +263,15 @@ func scanInstallationCandidates(enginesParent, engineOut string) []detectedEngin
 			continue
 		}
 		dir := filepath.Dir(p)
-		venvRoot := engines.VenvRootFromExecutable(doc.Executable)
-		if venvRoot == "" {
-			venvRoot = engines.VenvRootFromExecutable(dir)
-		}
 		out = append(out, detectedEngineCandidate{
-			family: strings.TrimSpace(doc.Family), executable: strings.TrimSpace(doc.Executable),
-			workingDir: dir, version: strings.TrimSpace(doc.Version), venvRoot: venvRoot,
+			family: strings.TrimSpace(doc.Family), executable: strings.TrimSpace(doc.Executable), workingDir: dir,
+			version: strings.TrimSpace(doc.Version), venvRoot: cmp.Or(engines.VenvRootFromExecutable(doc.Executable), engines.VenvRootFromExecutable(dir)),
 		})
 	}
-	return out
+	return out, nil
 }
 
-func findSatisfiedEngine(res provisioning.AutoEngineResolution, cands []detectedEngineCandidate) (struct{ path, vlmVer string }, bool) {
+func findSatisfiedEngine(res provisioning.AutoEngineResolution, cands []detectedEngineCandidate) (string, string, bool) {
 	for _, c := range cands {
 		if !strings.EqualFold(c.family, res.Family) {
 			continue
@@ -340,13 +292,9 @@ func findSatisfiedEngine(res provisioning.AutoEngineResolution, cands []detected
 				continue
 			}
 		}
-		p := c.executable
-		if p == "" {
-			p = c.workingDir
-		}
-		return struct{ path, vlmVer string }{path: p, vlmVer: vlmVer}, true
+		return cmp.Or(c.executable, c.workingDir), vlmVer, true
 	}
-	return struct{ path, vlmVer string }{}, false
+	return "", "", false
 }
 
 func collectLlamaCandidateHints(c detectedEngineCandidate) []string {
@@ -356,11 +304,10 @@ func collectLlamaCandidateHints(c detectedEngineCandidate) []string {
 			continue
 		}
 		if rcpt := provisioning.ReadManagedEngineReceipt(dir); rcpt != nil {
-			if v, _ := rcpt["version"].(string); v != "" {
-				hints = append(hints, v)
-			}
-			if u, _ := rcpt["source_url"].(string); u != "" {
-				hints = append(hints, u)
+			for _, k := range []string{"version", "source_url"} {
+				if v := stringField(rcpt, k); v != "" {
+					hints = append(hints, v)
+				}
 			}
 		}
 		if raw, err := os.ReadFile(filepath.Join(dir, "engine-prepare.json")); err == nil {
@@ -406,4 +353,113 @@ func findRepairableMLXLMDir(cands []detectedEngineCandidate) string {
 		}
 	}
 	return ""
+}
+
+func defaultAutoEngineDirName(b provisioning.AutoEngineBuildSpec) string {
+	raw := b.Family
+	if b.Version != "" {
+		raw += "-" + b.Version
+	}
+	var sb strings.Builder
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			sb.WriteRune(r)
+		} else {
+			sb.WriteByte('-')
+		}
+	}
+	return strings.Trim(sb.String(), "-._")
+}
+
+func promptConfirmStderr(prompt string) bool {
+	_, _ = fmt.Fprint(os.Stderr, prompt)
+	line, _ := bufio.NewReader(modelAcquirePromptReader).ReadString('\n')
+	ans := strings.ToLower(strings.TrimSpace(line))
+	return ans == "y" || ans == "yes"
+}
+
+func executeAutoEngineAction(
+	ctx context.Context, action string, res provisioning.AutoEngineResolution, targetDir string,
+	opts provisioning.ModelAcquireOptions, emitter *provisioning.ProgressEmitter,
+) (map[string]any, error) {
+	if action == "repair_mlx_vlm" {
+		out, err := modelAcquirePrepareManagedVenv(ctx, provisioning.ManagedVenvOptions{
+			OutDir: targetDir, Family: "mlx-lm", WheelURLs: provisioning.MLXVLMRepairWheelURLs(), Packages: provisioning.MLXVLMRepairPackages(),
+			ProxyOrigin: opts.ProxyOrigin, Upgrade: true, Emitter: emitter,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"status": "repaired", "action": "repair_mlx_vlm", "family": "mlx-lm", "out_dir": targetDir,
+			"mlx_vlm_version": provisioning.MLXVLMVersion, "installation_path": stringField(out, "installation_path"),
+		}, nil
+	}
+	b := res.Build
+	result := map[string]any{
+		"status": "installed", "action": "install", "family": b.Family,
+		"version": b.Version, "mode": string(b.InstallMode), "out_dir": targetDir,
+	}
+	switch b.InstallMode {
+	case provisioning.AutoEngineInstallDirect:
+		out, err := modelAcquirePrepareEngine(ctx, provisioning.EnginePrepareOptions{
+			Source: b.SourceURL, OutDir: targetDir, ExpectedSHA256: b.ExpectedSHA256, Profile: b.Profile,
+			RuntimeSources: b.RuntimeSources, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, Timeout: opts.Timeout, Emitter: emitter,
+		})
+		if err != nil {
+			return nil, err
+		}
+		engPath := stringField(out, "engine")
+		result["path"] = engPath
+		instPath := ""
+		if engPath != "" {
+			cand := filepath.Join(targetDir, "installation.json")
+			if _, err := os.Stat(cand); !os.IsNotExist(err) {
+				instPath = cand
+			} else if initRes, err := modelAcquireInitInstallation(ctx, engines.InitInstallationOptions{
+				Family: b.Family, Executable: engPath, OutPath: cand, WorkingDirectory: targetDir,
+			}); err == nil && initRes != nil && initRes.ExitCode == 0 {
+				instPath = cand
+			}
+		}
+		result["installation_path"] = instPath
+		return result, nil
+	case provisioning.AutoEngineInstallManagedVenv:
+		out, err := modelAcquirePrepareManagedVenv(ctx, provisioning.ManagedVenvOptions{
+			OutDir: targetDir, Family: b.Family, Python: b.Python, WheelURLs: b.WheelURLs, Packages: b.Packages,
+			Version: b.Version, ReleaseID: b.ReleaseID, BuildID: b.BuildID, ProxyOrigin: opts.ProxyOrigin, Emitter: emitter,
+		})
+		if err != nil {
+			return nil, err
+		}
+		result["installation_path"] = stringField(out, "installation_path")
+		return result, nil
+	case provisioning.AutoEngineInstallManagedSetup:
+		var out map[string]any
+		var err error
+		if b.Family == "strata" {
+			out, err = modelAcquirePrepareStrata(ctx, provisioning.StrataPrepareOptions{
+				OutDir: targetDir, TerminalSource: b.SourceURL, ExpectedSHA256: b.ExpectedSHA256, FeedURL: b.FeedURL,
+				ReleaseVersion: b.Version, ProxyOrigin: opts.ProxyOrigin, Timeout: opts.Timeout, Emitter: emitter,
+			})
+		} else {
+			out, err = modelAcquirePreparePolystrata(ctx, provisioning.PolystrataPrepareOptions{
+				OutDir: targetDir, Source: b.SourceURL, ExpectedSHA256: b.ExpectedSHA256, PrebuiltSource: b.PrebuiltURL,
+				PrebuiltExpectedSHA256: b.PrebuiltSHA256, Backend: b.Backend, EngineOnly: true,
+				ProxyOrigin: opts.ProxyOrigin, Timeout: opts.Timeout, Emitter: emitter,
+			})
+		}
+		if err != nil {
+			return nil, err
+		}
+		result["installation_path"] = stringField(out, "installation_path")
+		return result, nil
+	default:
+		return nil, provisioning.NewPrepError("engine_install_failed", exitBlocked, map[string]any{"failure_cause": "unsupported_auto_install_mode"})
+	}
+}
+
+func stringField(m map[string]any, key string) string {
+	v, _ := m[key].(string)
+	return v
 }

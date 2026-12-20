@@ -14,31 +14,17 @@ import (
 )
 
 type configCreateFlags struct {
-	profile        string
-	contextSize    int
-	workspace      string
-	preflight      string
-	bundles        stringSliceFlag
-	results        string
-	engine         string
-	runtimeReceipt string
-	installation   string
-	model          string
-	servedModel    string
-	maxTokens      int
-	timeoutSeconds float64
-	promptCache    string
-	reasoningMode  string
-	servicePID     int
-	outs           stringSliceFlag
-	port           int
-	modelRepo      string
-	modelRevision  string
-	modelSource    string
+	profile, workspace, preflight, results, engine, runtimeReceipt, installation string
+	model, servedModel, promptCache, reasoningMode                               string
+	modelRepo, modelRevision, modelSource                                        string
+	contextSize, maxTokens, servicePID, port                                     int
+	timeoutSeconds                                                               float64
+	bundles, outs                                                                stringSliceFlag
 }
 
 func runConfigCreate(args []string) int {
-	fs := flag.NewFlagSet("config create", flag.ContinueOnError)
+	const cmd = "config create"
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	var f configCreateFlags
 	fs.StringVar(&f.profile, "profile", "", "optional benchmark profile: context-speed")
 	fs.IntVar(&f.contextSize, "context-size", 0, "optional context window size")
@@ -61,22 +47,17 @@ func runConfigCreate(args []string) int {
 	fs.StringVar(&f.modelRepo, "model-repo", "", "repository declaration (default: local, or source record)")
 	fs.StringVar(&f.modelRevision, "model-revision", "", "model revision declaration")
 	fs.StringVar(&f.modelSource, "model-source", "", "explicit source.json; checked against the selected local file")
-	if code, ok := parseFlagSet(fs, "config create", args); !ok {
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{}); !ok {
 		return code
 	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("config create", "unexpected positional arguments")
-	}
 	if len(f.bundles) == 0 {
-		return emitArgumentError("config create", "--bundle is required")
+		return emitArgumentError(cmd, "--bundle is required")
 	}
 	if len(f.outs) == 0 {
-		return emitArgumentError("config create", "--out is required")
+		return emitArgumentError(cmd, "--out is required")
 	}
-	cfg := provisionedRunConfig{label: "preparation failed", successStatus: "prepared"}
-	enginePath, receiptPath, installPath, code, ok := resolveEngineSourceFlags(
-		fs, "config create", f.engine, f.runtimeReceipt, f.installation, cfg,
-	)
+	cfg := cmdErrCfg{label: "preparation failed", successStatus: "prepared"}
+	enginePath, receiptPath, installPath, code, ok := resolveEngineSourceFlags(fs, cmd, f.engine, f.runtimeReceipt, f.installation, cfg)
 	if !ok {
 		return code
 	}
@@ -87,133 +68,97 @@ func runConfigCreate(args []string) int {
 	if !ok {
 		return code
 	}
-	return runProvisioned("config create", cfg, func(ctx context.Context) (map[string]any, error) {
+	return runProvisioned(cmd, cfg, func(ctx context.Context) (map[string]any, error) {
 		return preparation.CreateCandidate(ctx, opts)
 	})
 }
 
 func validateConfigCreateArgs(fs *flag.FlagSet, f *configCreateFlags) (int, bool) {
 	const cmd = "config create"
-	hasProfile := flagWasSet(fs, "profile")
-	hasContextSize := flagWasSet(fs, "context-size")
-	hasWorkspace := flagWasSet(fs, "workspace")
-	hasPreflight := flagWasSet(fs, "preflight")
-	hasResults := flagWasSet(fs, "results")
-	hasInstall := flagWasSet(fs, "installation")
-	hasModel := flagWasSet(fs, "model")
-	hasServedModel := flagWasSet(fs, "served-model")
-	hasMaxTokens := flagWasSet(fs, "max-tokens")
-	hasTimeout := flagWasSet(fs, "timeout-seconds")
-	hasPromptCache := flagWasSet(fs, "prompt-cache")
-	hasReasoning := flagWasSet(fs, "reasoning-mode")
-	hasServicePID := flagWasSet(fs, "service-pid")
-	hasModelRepo := flagWasSet(fs, "model-repo")
-	hasModelRevision := flagWasSet(fs, "model-revision")
-	hasModelSource := flagWasSet(fs, "model-source")
-
-	if hasProfile && f.profile != "context-speed" {
+	set := func(name string) bool { return flagWasSet(fs, name) }
+	if set("profile") && f.profile != "context-speed" {
 		return emitArgumentError(cmd, "invalid --profile: "+f.profile), false
 	}
-	if hasPromptCache && f.promptCache != "disabled" {
+	if set("prompt-cache") && f.promptCache != "disabled" {
 		return emitArgumentError(cmd, "invalid --prompt-cache: "+f.promptCache), false
 	}
-	if hasReasoning && f.reasoningMode != "off" && f.reasoningMode != "on" {
+	if set("reasoning-mode") && f.reasoningMode != "off" && f.reasoningMode != "on" {
 		return emitArgumentError(cmd, "invalid --reasoning-mode: "+f.reasoningMode), false
 	}
 	if len(f.bundles) == 0 || len(f.bundles) != len(f.outs) {
 		return emitArgumentError(cmd, "each --bundle requires a matching --out"), false
 	}
-	isSpeed := hasProfile && f.profile == "context-speed"
-	if isSpeed && hasReasoning && f.reasoningMode == "on" {
+	isSpeed := set("profile") && f.profile == "context-speed"
+	if isSpeed && set("reasoning-mode") && f.reasoningMode == "on" {
 		return emitArgumentError(cmd, "context-speed profile requires reasoning off"), false
 	}
-	isLegacyWS := hasPreflight || hasWorkspace
-	local := hasInstall || (!isSpeed && !isLegacyWS && hasModel)
+	local := set("installation") || (!isSpeed && !(set("preflight") || set("workspace")) && set("model"))
 	if local {
-		if !hasModel || !hasResults {
+		if !set("model") || !set("results") {
 			return emitArgumentError(cmd, "--installation requires --model and --results"), false
 		}
-		if hasProfile || hasPreflight || hasModelSource {
+		if set("profile") || set("preflight") || set("model-source") {
 			return emitArgumentError(cmd, "local installations do not accept --profile, --preflight or --model-source"), false
 		}
-		if hasContextSize && (f.contextSize < 1 || f.contextSize > 524288) {
+		if set("context-size") && (f.contextSize < 1 || f.contextSize > 524288) {
 			return emitArgumentError(cmd, "--context-size must be in 1..524288"), false
 		}
-		if hasMaxTokens && (f.maxTokens < 1 || f.maxTokens > 32768) {
+		if set("max-tokens") && (f.maxTokens < 1 || f.maxTokens > 32768) {
 			return emitArgumentError(cmd, "--max-tokens must be in 1..32768"), false
 		}
-		if hasTimeout && (math.IsNaN(f.timeoutSeconds) || math.IsInf(f.timeoutSeconds, 0) || f.timeoutSeconds <= 0) {
+		if set("timeout-seconds") && (math.IsNaN(f.timeoutSeconds) || math.IsInf(f.timeoutSeconds, 0) || f.timeoutSeconds <= 0) {
 			return emitArgumentError(cmd, "--timeout-seconds must be positive and finite"), false
 		}
-		if hasServicePID && f.servicePID <= 0 {
+		if set("service-pid") && f.servicePID <= 0 {
 			return emitArgumentError(cmd, "--service-pid must be positive"), false
 		}
 	} else {
 		if len(f.bundles) != 1 {
 			return emitArgumentError(cmd, "multiple --bundle targets require --model and --results"), false
 		}
-		if hasServedModel || hasMaxTokens || hasTimeout || hasServicePID || (!isSpeed && hasModel) {
+		if set("served-model") || set("max-tokens") || set("timeout-seconds") || set("service-pid") || (!isSpeed && set("model")) {
 			return emitArgumentError(cmd, "local model options require --installation"), false
 		}
-		if hasProfile != (hasContextSize && f.contextSize != 0) {
+		if set("profile") != (set("context-size") && f.contextSize != 0) {
 			return emitArgumentError(cmd, "--profile and --context-size must be provided together"), false
 		}
-		if hasContextSize && f.contextSize != 65536 && f.contextSize != 131072 && f.contextSize != 262144 {
+		if set("context-size") && f.contextSize != 65536 && f.contextSize != 131072 && f.contextSize != 262144 {
 			return emitArgumentError(cmd, "unsupported context-speed context size"), false
 		}
-		if !hasWorkspace {
-			hasSource := hasPreflight || (isSpeed && hasModel)
-			if !hasSource || !hasResults {
-				return emitArgumentError(cmd, "--preflight and --results are required without --workspace"), false
-			}
+		if !set("workspace") && (!(set("preflight") || (isSpeed && set("model"))) || !set("results")) {
+			return emitArgumentError(cmd, "--preflight and --results are required without --workspace"), false
 		}
 	}
 	if f.port < 1 || f.port > 65535 {
 		return emitArgumentError(cmd, "invalid port"), false
 	}
-	if (hasModelRepo && strings.TrimSpace(f.modelRepo) == "") ||
-		(hasModelRevision && strings.TrimSpace(f.modelRevision) == "") {
+	if (set("model-repo") && strings.TrimSpace(f.modelRepo) == "") || (set("model-revision") && strings.TrimSpace(f.modelRevision) == "") {
 		return emitArgumentError(cmd, "model declaration must be nonempty"), false
 	}
 	return exitOK, true
 }
 
 func buildConfigCreateOptions(
-	fs *flag.FlagSet, f *configCreateFlags, enginePath, receiptPath, installPath string, cfg provisionedRunConfig,
+	fs *flag.FlagSet, f *configCreateFlags, enginePath, receiptPath, installPath string, cfg cmdErrCfg,
 ) (preparation.CreateCandidateOptions, int, bool) {
 	const cmd = "config create"
 	port := f.port
 	opts := preparation.CreateCandidateOptions{
-		Engine:         enginePath,
-		RuntimeReceipt: receiptPath,
-		Installation:   installPath,
-		Profile:        f.profile,
-		Port:           &port,
+		Engine: enginePath, RuntimeReceipt: receiptPath, Installation: installPath, Profile: f.profile, Port: &port,
 	}
-	var err error
-	if flagWasSet(fs, "workspace") {
-		if opts.Workspace, err = preserveLinkPath(f.workspace); err != nil {
-			return opts, emitProvisioningIOError(cmd, cfg), false
-		}
-	}
-	if flagWasSet(fs, "preflight") {
-		if opts.Preflight, err = preserveLinkPath(f.preflight); err != nil {
-			return opts, emitProvisioningIOError(cmd, cfg), false
-		}
-	}
-	if flagWasSet(fs, "results") {
-		if opts.Results, err = preserveLinkPath(f.results); err != nil {
-			return opts, emitProvisioningIOError(cmd, cfg), false
-		}
-	}
-	if flagWasSet(fs, "model") {
-		if opts.Model, err = preserveLinkPath(f.model); err != nil {
-			return opts, emitProvisioningIOError(cmd, cfg), false
-		}
-	}
-	if flagWasSet(fs, "model-source") {
-		if opts.ModelSourceRecord, err = preserveLinkPath(f.modelSource); err != nil {
-			return opts, emitProvisioningIOError(cmd, cfg), false
+	for _, p := range []struct {
+		name, raw string
+		dst       *string
+	}{
+		{"workspace", f.workspace, &opts.Workspace}, {"preflight", f.preflight, &opts.Preflight},
+		{"results", f.results, &opts.Results}, {"model", f.model, &opts.Model}, {"model-source", f.modelSource, &opts.ModelSourceRecord},
+	} {
+		if flagWasSet(fs, p.name) {
+			v, err := preserveLinkPath(p.raw)
+			if err != nil {
+				return opts, emitProvisionedIOError(cmd, cfg), false
+			}
+			*p.dst = v
 		}
 	}
 	if flagWasSet(fs, "context-size") {
@@ -249,7 +194,7 @@ func buildConfigCreateOptions(
 	}
 	absOuts, err := preserveLinkPaths([]string(f.outs))
 	if err != nil {
-		return opts, emitProvisioningIOError(cmd, cfg), false
+		return opts, emitProvisionedIOError(cmd, cfg), false
 	}
 	normBundles := make([]string, len(f.bundles))
 	for i, raw := range f.bundles {
@@ -257,15 +202,11 @@ func buildConfigCreateOptions(
 		if opts.Workspace != "" {
 			item = resolveWorkspaceBundle(opts.Workspace, item)
 		}
-		normBundles[i], err = normalizeBundleArg(item)
-		if err != nil {
-			return opts, emitProvisioningIOError(cmd, cfg), false
+		if normBundles[i], err = normalizeBundleArg(item); err != nil {
+			return opts, emitProvisionedIOError(cmd, cfg), false
 		}
 	}
-	opts.Bundles = normBundles
-	opts.Outs = absOuts
-	opts.Bundle = normBundles[0]
-	opts.Out = absOuts[0]
+	opts.Bundles, opts.Outs, opts.Bundle, opts.Out = normBundles, absOuts, normBundles[0], absOuts[0]
 	return opts, exitOK, true
 }
 
@@ -274,30 +215,15 @@ func bareBundleName(raw string) (string, bool) {
 		return "", false
 	}
 	trimmed := raw
-	for {
-		if strings.HasPrefix(trimmed, "./") {
-			trimmed = trimmed[2:]
-		} else if runtime.GOOS == "windows" && strings.HasPrefix(trimmed, `.\`) {
-			trimmed = trimmed[2:]
-		} else {
-			break
-		}
+	for strings.HasPrefix(trimmed, "./") || (runtime.GOOS == "windows" && strings.HasPrefix(trimmed, `.\`)) {
+		trimmed = trimmed[2:]
 	}
-	if trimmed == "" || trimmed == "." || trimmed == ".." {
-		return "", false
-	}
-	if strings.ContainsRune(trimmed, '/') || (runtime.GOOS == "windows" && strings.ContainsRune(trimmed, '\\')) {
-		return "", false
-	}
-	if filepath.VolumeName(trimmed) != "" {
+	if trimmed == "" || trimmed == "." || trimmed == ".." ||
+		strings.ContainsRune(trimmed, '/') || (runtime.GOOS == "windows" && strings.ContainsRune(trimmed, '\\')) ||
+		filepath.VolumeName(trimmed) != "" {
 		return "", false
 	}
 	return trimmed, true
-}
-
-func hasBundleSuffix(name string) bool {
-	idx := strings.LastIndexByte(name, '.')
-	return idx > 0 && strings.Trim(name[:idx], ".") != ""
 }
 
 func resolveWorkspaceBundle(absWS, raw string) string {
@@ -306,7 +232,8 @@ func resolveWorkspaceBundle(absWS, raw string) string {
 		return raw
 	}
 	cand := evidence.JoinRaw(evidence.JoinRaw(absWS, "bundles"), name+".json")
-	if !hasBundleSuffix(name) {
+	idx := strings.LastIndexByte(name, '.')
+	if !(idx > 0 && strings.Trim(name[:idx], ".") != "") {
 		return cand
 	}
 	if info, err := os.Stat(cand); err == nil && info.Mode().IsRegular() {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"inferyard/internal/enginekit/flagparse"
+	"inferyard/internal/engine"
 	"pgregory.net/rapid"
 )
 
@@ -27,7 +27,7 @@ func TestPropLlamaStartupLogIsolatesTargetFromDraftModel(t *testing.T) {
 		dBatch := tBatch + rapid.IntRange(1, 500).Draw(rt, "d_batch_delta")
 		dUbatch := tUbatch + rapid.IntRange(1, 200).Draw(rt, "d_ubatch_delta")
 		dFlash := "off"
-		if flagparse.NormalizeBoolToggle(tFlash) == "off" {
+		if engine.NormalizeBoolToggle(tFlash) == "off" {
 			dFlash = "on"
 		}
 		dTypeK := "q4_1"
@@ -74,7 +74,7 @@ func TestPropLlamaStartupLogIsolatesTargetFromDraftModel(t *testing.T) {
 			"context_size":    strconv.Itoa(tCtx),
 			"batch_size":      strconv.Itoa(tBatch),
 			"ubatch_size":     strconv.Itoa(tUbatch),
-			"flash_attention": flagparse.NormalizeBoolToggle(tFlash),
+			"flash_attention": engine.NormalizeBoolToggle(tFlash),
 			"kv_cache_type_k": tTypeK,
 			"kv_cache_type_v": tTypeV,
 			"gpu_layers":      fmt.Sprintf("%d/%d", tOff, tTotal),

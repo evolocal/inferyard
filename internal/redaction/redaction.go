@@ -3,6 +3,7 @@
 package redaction
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -31,65 +32,21 @@ var (
 	ansiEscapeRe = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
 
 	uvChatterPrefixes = []string{
-		"resolving",
-		"resolved ",
-		"using cpython ",
-		"using python ",
-		"creating virtual environment",
-		"prepared ",
-		"downloaded ",
-		"installed ",
-		"audited ",
+		"resolving", "resolved ", "using cpython ", "using python ",
+		"creating virtual environment", "prepared ", "downloaded ", "installed ", "audited ",
 	}
-
-	errorAnchors = []string{
-		"error:",
-		"× ",
-		"x ",
-		"traceback (most recent call last):",
-	}
+	errorAnchors = []string{"error:", "× ", "x ", "traceback (most recent call last):"}
 
 	redactRules = []redactRule{
-		{
-			re: regexp2.MustCompile(
-				`(?i)(?<![\w-])(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)`+
-					`[A-Za-z0-9_-]*|-hft|-k)(=|\s+)(?:"[^"\n]*"|'[^'\n]*'|[^\s'"]+)`,
-				regexp2.Unicode,
-			),
-			repl: "${1}${2}***",
-		},
-		{
-			re:   regexp2.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s?#'"]+@)`, regexp2.Unicode),
-			repl: "${1}***@",
-		},
-		{
-			re:   regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Digest|AWS4-HMAC-SHA256)[ \t]+)([^\r\n;]+)`, regexp2.Unicode),
-			repl: "${1}***",
-		},
-		{
-			re:   regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t]+)([^\s,'";]+)`, regexp2.Unicode),
-			repl: "${1}***",
-		},
-		{
-			re:   regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*)(?!(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t])(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;'"]+[^\r\n,;'"]*)`, regexp2.Unicode),
-			repl: "${1}***",
-		},
-		{
-			re:   regexp2.MustCompile(`(?i)(?<![\w-])(X-API-Key|apikey)([ \t]*:[ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,'";]+)`, regexp2.Unicode),
-			repl: "${1}${2}***",
-		},
-		{
-			re:   regexp2.MustCompile(`(?i)([?&](?:access_token|api_key|token)=)([^&#\s'",;)]+)`, regexp2.Unicode),
-			repl: "${1}***",
-		},
-		{
-			re:   regexp2.MustCompile(`(?i)\b(Bearer|Basic)(\s+)([^\s,'";]+)`, regexp2.Unicode),
-			repl: "${1}${2}***",
-		},
-		{
-			re:   regexp2.MustCompile(`(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|(?:hf_|gh[pousr]_|github_pat_)(?=[A-Za-z0-9_]*[0-9A-Z])[A-Za-z0-9_]{8,})(?![A-Za-z0-9])`, regexp2.Unicode),
-			repl: "***",
-		},
+		{regexp2.MustCompile(`(?i)(?<![\w-])(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft|-k)(=|\s+)(?:"[^"\n]*"|'[^'\n]*'|[^\s'"]+)`, regexp2.Unicode), "${1}${2}***"},
+		{regexp2.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s?#'"]+@)`, regexp2.Unicode), "${1}***@"},
+		{regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Digest|AWS4-HMAC-SHA256)[ \t]+)([^\r\n;]+)`, regexp2.Unicode), "${1}***"},
+		{regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t]+)([^\s,'";]+)`, regexp2.Unicode), "${1}***"},
+		{regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*)(?!(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t])(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;'"]+[^\r\n,;'"]*)`, regexp2.Unicode), "${1}***"},
+		{regexp2.MustCompile(`(?i)(?<![\w-])(X-API-Key|apikey)([ \t]*:[ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,'";]+)`, regexp2.Unicode), "${1}${2}***"},
+		{regexp2.MustCompile(`(?i)([?&](?:access_token|api_key|token)=)([^&#\s'",;)]+)`, regexp2.Unicode), "${1}***"},
+		{regexp2.MustCompile(`(?i)\b(Bearer|Basic)(\s+)([^\s,'";]+)`, regexp2.Unicode), "${1}${2}***"},
+		{regexp2.MustCompile(`(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|(?:hf_|gh[pousr]_|github_pat_)(?=[A-Za-z0-9_]*[0-9A-Z])[A-Za-z0-9_]{8,})(?![A-Za-z0-9])`, regexp2.Unicode), "***"},
 	}
 
 	secretFlagNameRe = regexp2.MustCompile(
@@ -104,26 +61,25 @@ func RedactSensitiveText(text string) string {
 	if text == "" {
 		return ""
 	}
-	out := text
 	for _, rule := range redactRules {
-		if replaced, err := rule.re.Replace(out, rule.repl, -1, -1); err == nil {
-			out = replaced
+		if replaced, err := rule.re.Replace(text, rule.repl, -1, -1); err == nil {
+			text = replaced
 		}
 	}
-	return out
+	return text
 }
 
-// SanitizeText normalizes line endings, strips ANSI escapes and Unicode Cc control
-// runes (except \n and \t), redacts sensitive patterns, and truncates to limit runes
-// (defaulting to 512 when limit <= 0).
+// SanitizeText normalizes line endings, strips ANSI/control runes, redacts sensitive
+// patterns, and truncates to limit runes (defaulting to 512 when limit <= 0).
 func SanitizeText(raw string, limit int, singleLine bool) string {
 	if limit <= 0 {
 		limit = defaultSanitizeLimit
 	}
-	text := strings.ReplaceAll(raw, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	text = ansiEscapeRe.ReplaceAllString(text, "")
+	return sanitizeWith(raw, limit, singleLine, RedactSensitiveText)
+}
 
+func sanitizeWith(raw string, limit int, singleLine bool, redact func(string) string) string {
+	text := ansiEscapeRe.ReplaceAllString(strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n"), "")
 	var b strings.Builder
 	b.Grow(len(text))
 	for _, r := range text {
@@ -131,17 +87,21 @@ func SanitizeText(raw string, limit int, singleLine bool) string {
 			b.WriteRune(r)
 		}
 	}
-	cleaned := RedactSensitiveText(b.String())
+	cleaned := redact(b.String())
 	if singleLine {
 		cleaned = strings.Join(strings.Fields(cleaned), " ")
-		if runes := []rune(cleaned); len(runes) > limit {
-			return string(runes[:limit])
+		if limit > 0 {
+			if runes := []rune(cleaned); len(runes) > limit {
+				return string(runes[:limit])
+			}
 		}
 		return cleaned
 	}
 	cleaned = strings.TrimSpace(cleaned)
-	if runes := []rune(cleaned); len(runes) > limit {
-		return string(runes[len(runes)-limit:])
+	if limit > 0 {
+		if runes := []rune(cleaned); len(runes) > limit {
+			return string(runes[len(runes)-limit:])
+		}
 	}
 	return cleaned
 }
@@ -165,9 +125,6 @@ func ExtractSubprocessError(stderr string, returncode int, maxLines, maxChars in
 		maxChars = defaultErrorMaxChars
 	}
 	cleaned := SanitizeText(stderr, extractSanitizeLimit, false)
-	if cleaned == "" {
-		return fmt.Sprintf("exit %d", returncode)
-	}
 	var rawLines []string
 	for _, line := range splitLines(cleaned) {
 		if strings.TrimSpace(line) != "" {
@@ -183,25 +140,22 @@ func ExtractSubprocessError(stderr string, returncode int, maxLines, maxChars in
 	for _, line := range rawLines {
 		stripped := strings.TrimLeftFunc(line, unicode.IsSpace)
 		lower := strings.ToLower(stripped)
-		indented := utf8.RuneCountInString(line)-utf8.RuneCountInString(stripped) >= 4
 		if strings.HasPrefix(lower, "help:") {
 			inHelp = true
 			continue
 		}
 		if inHelp {
-			if indented && !hasAnyPrefix(lower, errorAnchors) {
+			if utf8.RuneCountInString(line)-utf8.RuneCountInString(stripped) >= 4 && !hasAnyPrefix(lower, errorAnchors) {
 				continue
 			}
 			inHelp = false
 		}
 		kept = append(kept, stripped)
 	}
-
 	candidates := kept
 	if len(candidates) == 0 {
-		candidates = make([]string, len(rawLines))
-		for i, line := range rawLines {
-			candidates[i] = strings.TrimLeftFunc(line, unicode.IsSpace)
+		for _, line := range rawLines {
+			candidates = append(candidates, strings.TrimLeftFunc(line, unicode.IsSpace))
 		}
 	}
 
@@ -211,28 +165,21 @@ func ExtractSubprocessError(stderr string, returncode int, maxLines, maxChars in
 			anchorIdx = idx
 		}
 	}
-
 	var selected []string
 	if anchorIdx >= 0 {
 		selected = candidates[anchorIdx:min(anchorIdx+maxLines, len(candidates))]
 	} else {
-		var nonChatter []string
+		var pool []string
 		for _, line := range candidates {
 			if !hasAnyPrefix(strings.ToLower(line), uvChatterPrefixes) {
-				nonChatter = append(nonChatter, line)
+				pool = append(pool, line)
 			}
 		}
-		pool := nonChatter
 		if len(pool) == 0 {
 			pool = candidates
 		}
-		if len(pool) > maxLines {
-			selected = pool[len(pool)-maxLines:]
-		} else {
-			selected = pool
-		}
+		selected = pool[max(len(pool)-maxLines, 0):]
 	}
-
 	summary := strings.TrimSpace(strings.Join(selected, "\n"))
 	if summary == "" {
 		return fmt.Sprintf("exit %d", returncode)
@@ -243,51 +190,43 @@ func ExtractSubprocessError(stderr string, returncode int, maxLines, maxChars in
 	return summary
 }
 
-// RedactArgvSecrets redacts secret values observed in argv (including attached -hft/-k
-// forms, --flag=value, and --flag value pairs) and applies RedactSensitiveText.
+// RedactArgvSecrets redacts secret values observed in argv and applies RedactSensitiveText.
 func RedactArgvSecrets(text string, argv []string) string {
 	if text == "" {
 		return ""
 	}
-	secretSet := make(map[string]struct{})
-	attached := make(map[string]string)
+	secretSet := map[string]struct{}{}
+	attached := map[string]string{}
 	var attachedOrder []string
-
 	for idx, tok := range argv {
-		lowerTok := strings.ToLower(tok)
+		lower := strings.ToLower(tok)
 		switch {
-		case strings.HasPrefix(lowerTok, "-hft") && len(tok) > 4 && tok[4] != '=':
-			if _, seen := attached[tok]; !seen {
+		case strings.HasPrefix(lower, "-hft") && len(tok) > 4 && tok[4] != '=':
+			if _, ok := attached[tok]; !ok {
 				attachedOrder = append(attachedOrder, tok)
 			}
 			attached[tok] = tok[:4] + "***"
 			secretSet[tok[4:]] = struct{}{}
-		case strings.HasPrefix(lowerTok, "-k") && !strings.HasPrefix(lowerTok, "--") && len(tok) > 2 && tok[2] != '=':
-			if _, seen := attached[tok]; !seen {
+		case strings.HasPrefix(lower, "-k") && !strings.HasPrefix(lower, "--") && len(tok) > 2 && tok[2] != '=':
+			if _, ok := attached[tok]; !ok {
 				attachedOrder = append(attachedOrder, tok)
 			}
 			attached[tok] = tok[:2] + "***"
 			secretSet[tok[2:]] = struct{}{}
 		case strings.Contains(tok, "="):
-			flag, val, _ := strings.Cut(tok, "=")
-			if isSecretFlagName(flag) && val != "" {
+			if flag, val, _ := strings.Cut(tok, "="); val != "" && isSecretFlagName(flag) {
 				secretSet[val] = struct{}{}
 			}
-		case isSecretFlagName(tok) && idx+1 < len(argv):
-			val := argv[idx+1]
-			if val != "" {
-				secretSet[val] = struct{}{}
-			}
+		case isSecretFlagName(tok) && idx+1 < len(argv) && argv[idx+1] != "":
+			secretSet[argv[idx+1]] = struct{}{}
 		}
 	}
-
 	sort.SliceStable(attachedOrder, func(i, j int) bool {
 		return utf8.RuneCountInString(attachedOrder[i]) > utf8.RuneCountInString(attachedOrder[j])
 	})
 	for _, rawTok := range attachedOrder {
 		text = strings.ReplaceAll(text, rawTok, attached[rawTok])
 	}
-
 	secrets := make([]string, 0, len(secretSet))
 	for s := range secretSet {
 		secrets = append(secrets, s)
@@ -315,18 +254,11 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 
 func sortSecretsLongestFirst(secrets []string) {
 	slices.SortFunc(secrets, func(a, b string) int {
-		la, lb := utf8.RuneCountInString(a), utf8.RuneCountInString(b)
-		if la != lb {
-			if la > lb {
-				return -1
-			}
-			return 1
+		if c := cmp.Compare(utf8.RuneCountInString(b), utf8.RuneCountInString(a)); c != 0 {
+			return c
 		}
-		if len(a) != len(b) {
-			if len(a) > len(b) {
-				return -1
-			}
-			return 1
+		if c := cmp.Compare(len(b), len(a)); c != 0 {
+			return c
 		}
 		return strings.Compare(a, b)
 	})
@@ -375,16 +307,13 @@ func maximalUTF8Subpart(b []byte) int {
 	if len(b) < 2 {
 		return 1
 	}
-	b0, b1 := b[0], b[1]
-	isTrail := b1 >= 0x80 && b1 <= 0xBF
+	b0, b1, isTrail := b[0], b[1], b[1] >= 0x80 && b[1] <= 0xBF
 	switch {
 	case b0 == 0xE0 && b1 >= 0xA0 && b1 <= 0xBF,
 		((b0 >= 0xE1 && b0 <= 0xEC) || (b0 >= 0xEE && b0 <= 0xEF)) && isTrail,
 		b0 == 0xED && b1 >= 0x80 && b1 <= 0x9F:
 		return 2
-	case (b0 == 0xF0 && b1 >= 0x90 && b1 <= 0xBF) ||
-		(b0 >= 0xF1 && b0 <= 0xF3 && isTrail) ||
-		(b0 == 0xF4 && b1 >= 0x80 && b1 <= 0x8F):
+	case (b0 == 0xF0 && b1 >= 0x90 && b1 <= 0xBF) || (b0 >= 0xF1 && b0 <= 0xF3 && isTrail) || (b0 == 0xF4 && b1 >= 0x80 && b1 <= 0x8F):
 		if len(b) >= 3 && b[2] >= 0x80 && b[2] <= 0xBF {
 			return 3
 		}

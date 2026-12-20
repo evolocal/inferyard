@@ -3,10 +3,15 @@ package runtime
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"inferyard/internal/analysis"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 )
@@ -59,16 +64,6 @@ type SafetyOptions struct {
 	NowUTC               func() time.Time
 }
 
-type safetyReadings struct {
-	rows           []map[string]any
-	environment    map[string]any
-	hasExternal    bool
-	externalPct    float64
-	externalErr    error
-	hasPstate      bool
-	pstateObserved *int
-}
-
 // SafetyGuard enforces opt-in frozen runtime safety checks and records safety-checks.jsonl traces.
 type SafetyGuard struct {
 	policy          SafetyConfig
@@ -109,13 +104,9 @@ func NewSafetyGuard(cfg map[string]any, journal *evidence.TrialJournal, opts Saf
 		diskPath = journal.Dir()
 	}
 	if diskPath == "" {
-		if out := asMap(cfg["output"]); out != nil {
-			diskPath = asString(out["root"])
-		}
+		diskPath = asString(asMap(cfg["output"])["root"])
 	}
-	sensors := opts.Sensors
-	ownsSensors := false
-	skipBoundarySMC := false
+	sensors, ownsSensors, skipBoundarySMC := opts.Sensors, false, false
 	if sensors == nil {
 		sensors, skipBoundarySMC = newDefaultTempSensors(sysRoot)
 		ownsSensors = true
@@ -126,113 +117,80 @@ func NewSafetyGuard(cfg map[string]any, journal *evidence.TrialJournal, opts Saf
 		if baseEnvFn == nil {
 			baseEnvFn = platforms.EnvironmentSnapshot
 		}
-		var envConstsMu sync.Mutex
-		var envConsts map[string]any
+		var constsMu sync.Mutex
+		var consts map[string]any
 		if opts.EnvConstants != nil {
-			envConsts, _ = deepCopyAny(opts.EnvConstants).(map[string]any)
+			consts = compactCopyMap(opts.EnvConstants)
 		} else if opts.StartEnvironment != nil {
-			envConsts = platforms.CaptureEnvConstants(opts.StartEnvironment)
+			consts = platforms.CaptureEnvConstants(opts.StartEnvironment)
 		}
 		envFn = func(ctx context.Context) (map[string]any, error) {
-			envConstsMu.Lock()
-			consts := envConsts
-			envConstsMu.Unlock()
-			snap, err := baseEnvFn(ctx, consts)
+			constsMu.Lock()
+			c := consts
+			constsMu.Unlock()
+			snap, err := baseEnvFn(ctx, c)
 			if err != nil {
 				return nil, err
 			}
-			if consts == nil && len(snap) > 0 {
+			if c == nil && len(snap) > 0 {
 				captured := platforms.CaptureEnvConstants(snap)
-				envConstsMu.Lock()
-				if envConsts == nil {
-					envConsts = captured
+				constsMu.Lock()
+				if consts == nil {
+					consts = captured
 				}
-				envConstsMu.Unlock()
+				constsMu.Unlock()
 			}
 			return snap, nil
 		}
 	}
-	diskFreeFn := opts.DiskFreeFn
+	diskFreeFn, memAvailFn, clockNS, nowUTC := opts.DiskFreeFn, opts.MemAvailableFn, opts.ClockNS, opts.NowUTC
 	if diskFreeFn == nil {
 		diskFreeFn = platforms.DiskFreeBytes
 	}
-	memAvailFn := opts.MemAvailableFn
 	if memAvailFn == nil {
 		memAvailFn = defaultMemAvailableBytes
 	}
-	clockNS := opts.ClockNS
 	if clockNS == nil {
 		clockNS = evidence.MonotonicNS
 	}
-	nowUTC := opts.NowUTC
 	if nowUTC == nil {
 		nowUTC = func() time.Time { return time.Now().UTC() }
 	}
 	extFn := opts.ExternalCPUFn
 	if extFn == nil && sc.MaxExternalCPUPercent != nil {
-		var pid int
-		var ticks int64
-		if ep := asMap(cfg["endpoint"]); ep != nil {
-			if p, ok := strictInt64(ep["server_pid"]); ok {
-				pid = int(p)
-			}
-			if t, ok := strictInt64(ep["process_start_ticks"]); ok {
-				ticks = t
-			}
-		}
-		sampler := platforms.NewExternalCPUSampler(platforms.ExternalCPUSamplerOptions{
-			ServerPID:         pid,
-			ProcessStartTicks: ticks,
-			ProcRoot:          opts.ProcRoot,
-			ClockNS:           clockNS,
-		})
-		extFn = sampler.SamplePercent
+		ep := asMap(cfg["endpoint"])
+		pid, _ := strictInt64(ep["server_pid"])
+		ticks, _ := strictInt64(ep["process_start_ticks"])
+		extFn = platforms.NewExternalCPUSampler(platforms.ExternalCPUSamplerOptions{
+			ServerPID: int(pid), ProcessStartTicks: ticks, ProcRoot: opts.ProcRoot, ClockNS: clockNS,
+		}).SamplePercent
 	}
 	intervalS := sc.IntervalSeconds
 	if intervalS <= 0 {
 		intervalS = defaultSafetyIntervalS
 	}
 	return &SafetyGuard{
-		policy:          sc,
-		cfg:             cfg,
-		journal:         journal,
-		diskPath:        diskPath,
-		sysRoot:         sysRoot,
-		sensors:         sensors,
-		ownsSensors:     ownsSensors,
-		skipBoundarySMC: skipBoundarySMC,
-		envFn:           envFn,
-		diskFreeFn:      diskFreeFn,
-		memAvailFn:      memAvailFn,
-		extCPUFn:        extFn,
-		guardFn:         opts.GuardFn,
-		clockNS:         clockNS,
-		nowUTC:          nowUTC,
-		intervalNS:      int64(math.Round(intervalS * 1e9)),
+		policy: sc, cfg: cfg, journal: journal, diskPath: diskPath, sysRoot: sysRoot,
+		sensors: sensors, ownsSensors: ownsSensors, skipBoundarySMC: skipBoundarySMC,
+		envFn: envFn, diskFreeFn: diskFreeFn, memAvailFn: memAvailFn, extCPUFn: extFn,
+		guardFn: opts.GuardFn, clockNS: clockNS, nowUTC: nowUTC,
+		intervalNS: int64(math.Round(intervalS * 1e9)),
 	}
 }
 
-// Metadata returns the safety_policy prepare observation payload matching safety.py:metadata.
 func (g *SafetyGuard) Metadata() map[string]any {
-	return map[string]any{
-		"policy":  g.policyMap(),
-		"sensors": g.sensors.Metadata(),
-		"scope":   safetyMetadataScope,
-	}
+	return map[string]any{"policy": g.policyMap(), "sensors": g.sensors.Metadata(), "scope": safetyMetadataScope}
 }
 
-// Last returns a defensive copy of the most recent safety observation map, or nil.
 func (g *SafetyGuard) Last() map[string]any {
 	g.stateMu.Lock()
 	defer g.stateMu.Unlock()
 	if g.last == nil {
 		return nil
 	}
-	cp, _ := deepCopyAny(g.last).(map[string]any)
-	return cp
+	return compactCopyMap(g.last)
 }
 
-// Close stops any active monitor and closes owned sensor handles.
 func (g *SafetyGuard) Close() {
 	if g == nil {
 		return
@@ -243,7 +201,6 @@ func (g *SafetyGuard) Close() {
 	}
 }
 
-// StartMonitor starts an async periodic monitor goroutine at policy.IntervalSeconds.
 func (g *SafetyGuard) StartMonitor(ctx context.Context, onTrip func(error)) {
 	if g == nil {
 		return
@@ -252,11 +209,7 @@ func (g *SafetyGuard) StartMonitor(ctx context.Context, onTrip func(error)) {
 	if intervalS <= 0 {
 		intervalS = defaultSafetyIntervalS
 	}
-	mon := NewSafetyMonitor(
-		time.Duration(intervalS*float64(time.Second)),
-		func(runCtx context.Context) error { return g.Check(runCtx, "periodic") },
-		onTrip,
-	)
+	mon := NewSafetyMonitor(durationFromSeconds(intervalS), func(runCtx context.Context) error { return g.Check(runCtx, "periodic") }, onTrip)
 	g.stateMu.Lock()
 	prev := g.monitor
 	g.monitor = mon
@@ -267,7 +220,6 @@ func (g *SafetyGuard) StartMonitor(ctx context.Context, onTrip func(error)) {
 	mon.Start(ctx)
 }
 
-// Stop stops any running periodic monitor goroutine and waits for exit.
 func (g *SafetyGuard) Stop() {
 	if g == nil {
 		return
@@ -281,9 +233,6 @@ func (g *SafetyGuard) Stop() {
 	}
 }
 
-// Check runs one safety check pass (stage "periodic" for monitor ticks, "thermal"/"end" to force
-// thermal reads on macOS boundaries, or any other stage for standard boundary checks) and records
-// the trace row via journal.AppendSafetyCheck.
 func (g *SafetyGuard) Check(ctx context.Context, stage string) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -293,8 +242,19 @@ func (g *SafetyGuard) Check(ctx context.Context, stage string) error {
 	}
 	periodic := stage == "periodic"
 	includeThermal := stage == "thermal" || stage == "end" || stage == "boundary_thermal"
-
-	started, utc, gap := g.beginTrace(periodic)
+	started := g.clockNS()
+	utc := g.nowUTC().UTC().Format("2006-01-02T15:04:05.000000Z")
+	var gap *int64
+	if periodic {
+		g.stateMu.Lock()
+		if g.prevPeriodicNS != nil {
+			d := started - *g.prevPeriodicNS
+			gap = &d
+		}
+		v := started
+		g.prevPeriodicNS = &v
+		g.stateMu.Unlock()
+	}
 	var obs map[string]any
 	checkErr := g.runCheck(ctx, periodic, includeThermal, &obs)
 	if (errors.Is(checkErr, context.Canceled) || errors.Is(checkErr, context.DeadlineExceeded)) && ctx.Err() != nil {
@@ -303,7 +263,6 @@ func (g *SafetyGuard) Check(ctx context.Context, stage string) error {
 	g.stateMu.Lock()
 	g.last = obs
 	g.stateMu.Unlock()
-
 	if recErr := g.recordTrace(started, utc, gap, periodic, checkErr, obs); recErr != nil && checkErr == nil {
 		return recErr
 	}
@@ -338,34 +297,19 @@ func (g *SafetyGuard) runCheck(ctx context.Context, periodic, includeThermal boo
 			return err
 		}
 	}
-	readings, err := g.collectReadings(ctx, periodic, includeThermal)
-	if err != nil {
-		return err
-	}
-	obs, applyErr := g.applyReadings(readings)
-	*obsOut = obs
-	return applyErr
-}
-
-func (g *SafetyGuard) collectReadings(ctx context.Context, periodic, includeThermal bool) (safetyReadings, error) {
 	g.collectMu.Lock()
-	defer g.collectMu.Unlock()
-
-	var rows []map[string]any
-	if g.skipBoundarySMC && !periodic && !includeThermal {
-		rows = []map[string]any{}
-	} else {
-		rows = g.sensors.Collect("safety", nil)
-		if rows == nil {
-			rows = []map[string]any{}
+	rows := []map[string]any{}
+	if !g.skipBoundarySMC || periodic || includeThermal {
+		if r := g.sensors.Collect("safety", nil); r != nil {
+			rows = r
 		}
 	}
 	env := map[string]any{}
 	if g.policy.CheckEnvironment {
 		var err error
-		env, err = g.envFn(ctx)
-		if err != nil {
-			return safetyReadings{}, err
+		if env, err = g.envFn(ctx); err != nil {
+			g.collectMu.Unlock()
+			return err
 		}
 		if env == nil {
 			env = map[string]any{}
@@ -378,55 +322,326 @@ func (g *SafetyGuard) collectReadings(ctx context.Context, periodic, includeTher
 		g.extInitialized = true
 		extPct, hasExt, extErr = g.extCPUFn()
 	}
-	hasPstate := g.policy.IntelPstateNoTurbo != nil
 	var pstateObs *int
-	if hasPstate {
+	if g.policy.IntelPstateNoTurbo != nil {
 		pstateObs = readIntelPstateNoTurbo(g.sysRoot)
 	}
-	return safetyReadings{
-		rows: rows, environment: env,
-		hasExternal: hasExt, externalPct: extPct, externalErr: extErr,
-		hasPstate: hasPstate, pstateObserved: pstateObs,
-	}, nil
-}
+	g.collectMu.Unlock()
 
-func (g *SafetyGuard) applyReadings(r safetyReadings) (map[string]any, error) {
-	obs := map[string]any{
-		"temperature_samples":  r.rows,
-		"environment":          r.environment,
-		"external_cpu_percent": nil,
-	}
-	if r.externalErr != nil {
+	obs := map[string]any{"temperature_samples": rows, "environment": env, "external_cpu_percent": nil}
+	*obsOut = obs
+	if extErr != nil {
 		var pe *evidence.PreflightError
-		if errors.As(r.externalErr, &pe) {
-			return obs, r.externalErr
+		if errors.As(extErr, &pe) {
+			return extErr
 		}
-		return obs, &evidence.PreflightError{Code: "external_cpu_source_unavailable", Message: r.externalErr.Error()}
+		return &evidence.PreflightError{Code: "external_cpu_source_unavailable", Message: extErr.Error()}
 	}
-	if r.hasExternal {
-		obs["external_cpu_percent"] = r.externalPct
+	if hasExt {
+		obs["external_cpu_percent"] = extPct
 	}
-	if r.hasPstate {
+	if g.policy.IntelPstateNoTurbo != nil {
 		var val any
-		if r.pstateObserved != nil {
-			val = int64(*r.pstateObserved)
+		if pstateObs != nil {
+			val = int64(*pstateObs)
 		}
 		obs["intel_pstate_no_turbo"] = map[string]any{"source": pstateNoTurboRelPath, "value": val}
-		if r.pstateObserved == nil {
-			return obs, &evidence.PreflightError{Code: "intel_pstate_safety_source_unavailable"}
+		if pstateObs == nil {
+			return &evidence.PreflightError{Code: "intel_pstate_safety_source_unavailable"}
 		}
-		if *r.pstateObserved != *g.policy.IntelPstateNoTurbo {
-			return obs, &evidence.PreflightError{Code: "intel_pstate_safety_condition_changed"}
+		if *pstateObs != *g.policy.IntelPstateNoTurbo {
+			return &evidence.PreflightError{Code: "intel_pstate_safety_condition_changed"}
 		}
 	}
-	if r.hasExternal && g.policy.MaxExternalCPUPercent != nil && r.externalPct > *g.policy.MaxExternalCPUPercent {
-		return obs, &evidence.PreflightError{Code: "external_cpu_safety_threshold_reached"}
+	if hasExt && g.policy.MaxExternalCPUPercent != nil && extPct > *g.policy.MaxExternalCPUPercent {
+		return &evidence.PreflightError{Code: "external_cpu_safety_threshold_reached"}
 	}
 	if g.policy.CheckEnvironment {
-		adm := EnvironmentAdmission(asMap(g.cfg["conditions"]), r.environment, false, g.policy.EnvironmentAdmission)
+		adm := EnvironmentAdmission(asMap(g.cfg["conditions"]), env, false, g.policy.EnvironmentAdmission)
 		if blockers, _ := adm["blockers"].([]string); len(blockers) > 0 {
-			return obs, &evidence.PreflightError{Code: "environment_safety_condition_changed"}
+			return &evidence.PreflightError{Code: "environment_safety_condition_changed"}
 		}
 	}
-	return obs, nil
+	return nil
+}
+
+func (g *SafetyGuard) recordTrace(started int64, utc string, gap *int64, periodic bool, err error, obs map[string]any) error {
+	if g.journal == nil {
+		return nil
+	}
+	g.stateMu.Lock()
+	g.sequence++
+	seq := g.sequence
+	g.stateMu.Unlock()
+	trigger, outcome := "boundary", "passed"
+	if periodic {
+		trigger = "periodic"
+	}
+	var gapVal, errMap, obsVal any
+	if gap != nil {
+		gapVal = *gap
+	}
+	if err != nil {
+		outcome = "error"
+		var pe *evidence.PreflightError
+		if errors.As(err, &pe) {
+			errMap = map[string]any{"type": "PreflightError", "reason": pe.Code}
+		} else {
+			errMap = map[string]any{"type": "RuntimeError", "reason": nil}
+		}
+	}
+	if obs != nil {
+		obsVal = obs
+	}
+	return g.journal.AppendSafetyCheck(map[string]any{
+		"definition": safetyTraceDefinition, "run_id": g.journal.RunID(), "clock_id": g.journal.ClockID(),
+		"sequence": seq, "utc": utc, "check_started_ns": started, "check_finished_ns": g.clockNS(),
+		"trigger": trigger, "configured_interval_ns": g.intervalNS, "periodic_start_gap_ns": gapVal,
+		"outcome": outcome, "error": errMap, "observation": obsVal,
+	})
+}
+
+func (g *SafetyGuard) policyMap() map[string]any {
+	if g.policy.RawPolicy != nil {
+		return compactCopyMap(g.policy.RawPolicy)
+	}
+	var maxExt any
+	if g.policy.MaxExternalCPUPercent != nil {
+		maxExt = *g.policy.MaxExternalCPUPercent
+	}
+	out := map[string]any{
+		"interval_seconds": g.policy.IntervalSeconds, "check_environment": g.policy.CheckEnvironment,
+		"max_external_cpu_percent": maxExt,
+	}
+	if g.policy.IntelPstateNoTurbo != nil {
+		out["intel_pstate_no_turbo"] = int64(*g.policy.IntelPstateNoTurbo)
+	}
+	return out
+}
+
+// SafetyMonitor runs periodic safety checks in a single goroutine and invokes onTrip at most once.
+type SafetyMonitor struct {
+	interval time.Duration
+	check    func(context.Context) error
+	onTrip   func(error)
+	mu       sync.Mutex
+	started  bool
+	stopped  bool
+	stopCh   chan struct{}
+	doneCh   chan struct{}
+	cancel   context.CancelFunc
+}
+
+func NewSafetyMonitor(interval time.Duration, check func(context.Context) error, onTrip func(error)) *SafetyMonitor {
+	if interval <= 0 {
+		interval = durationFromSeconds(defaultSafetyIntervalS)
+	}
+	return &SafetyMonitor{interval: interval, check: check, onTrip: onTrip}
+}
+
+func (m *SafetyMonitor) Start(ctx context.Context) {
+	if m == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	m.mu.Lock()
+	if m.started {
+		m.mu.Unlock()
+		return
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	m.started, m.stopped = true, false
+	m.stopCh, m.doneCh, m.cancel = make(chan struct{}), make(chan struct{}), cancel
+	stopCh, doneCh := m.stopCh, m.doneCh
+	m.mu.Unlock()
+	go func() {
+		defer close(doneCh)
+		timer := time.NewTimer(m.interval)
+		defer timer.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-runCtx.Done():
+				return
+			case <-timer.C:
+			}
+			if err := m.check(runCtx); err != nil {
+				m.mu.Lock()
+				stopping := m.stopped || runCtx.Err() != nil
+				m.mu.Unlock()
+				if stopping && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+					return
+				}
+				if m.onTrip != nil {
+					var pe *evidence.PreflightError
+					if errors.As(err, &pe) {
+						m.onTrip(err)
+					} else {
+						m.onTrip(&evidence.PreflightError{Code: "runtime_safety_check_failed", Message: err.Error()})
+					}
+				}
+				return
+			}
+			timer.Reset(m.interval)
+		}
+	}()
+}
+
+func (m *SafetyMonitor) Stop() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if !m.started {
+		m.stopped = true
+		m.mu.Unlock()
+		return
+	}
+	if !m.stopped {
+		m.stopped = true
+		close(m.stopCh)
+	}
+	cancel, doneCh := m.cancel, m.doneCh
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if doneCh != nil {
+		<-doneCh
+	}
+}
+
+// EnvironmentAdmission evaluates frozen environment conditions against a live snapshot.
+func EnvironmentAdmission(conditions, environment map[string]any, diagnostic bool, policy map[string]any) map[string]any {
+	legacy := environmentMismatches(conditions, environment)
+	source := "plan"
+	if policy == nil {
+		source = "config"
+		policy = asMap(conditions["environment_admission"])
+	}
+	diffs := []string{}
+	for _, f := range []string{"ac_online", "profile", "governor", "epp", "macos_power_policy"} {
+		if condVal, exists := conditions[f]; exists {
+			if envVal := environment[f]; envVal == nil || !evidence.ValuesEqual(envVal, condVal) {
+				diffs = append(diffs, f)
+			}
+		}
+	}
+	var required, blockers []string
+	if policy == nil {
+		required, blockers = append([]string{}, legacy...), append([]string{}, legacy...)
+	} else {
+		required, blockers = toStringSlice(policy["required_fields"]), []string{}
+		for _, f := range required {
+			if envVal := environment[f]; envVal == nil || !evidence.ValuesEqual(envVal, conditions[f]) {
+				blockers = append(blockers, f)
+			}
+		}
+	}
+	policySource := "legacy"
+	if policy != nil {
+		policySource = source
+	}
+	if diagnostic {
+		blockers = []string{}
+	}
+	var policyVal any
+	if policy != nil {
+		policyVal = policy
+	}
+	return map[string]any{
+		"definition": "environment-admission.v2", "diagnostic": diagnostic,
+		"policy_source": policySource, "policy": policyVal,
+		"differences": diffs, "required_fields": required, "blockers": blockers,
+	}
+}
+
+func environmentMismatches(conditions, environment map[string]any) []string {
+	allowedUnknown := map[string]bool{}
+	if asBool(conditions["allow_unknown_environment"]) {
+		switch asString(environment["platform"]) {
+		case "Windows":
+			allowedUnknown = map[string]bool{"ac_online": true, "profile": true, "governor": true, "epp": true}
+		case "Darwin":
+			allowedUnknown = map[string]bool{"profile": true, "governor": true, "epp": true}
+		}
+	}
+	res := []string{}
+	for _, f := range []string{"ac_online", "profile", "governor", "epp"} {
+		if !analysis.RequiresEnvMatch(conditions, f) {
+			continue
+		}
+		if envVal := environment[f]; !(allowedUnknown[f] && envVal == nil) && (envVal == nil || !evidence.ValuesEqual(envVal, conditions[f])) {
+			res = append(res, f)
+		}
+	}
+	if condPP, exists := conditions["macos_power_policy"]; exists {
+		obs := environment["macos_power_policy"]
+		if asString(environment["platform"]) != "Darwin" || !analysis.ValidPowerPolicy(obs) || !evidence.ValuesEqual(obs, condPP) {
+			res = append(res, "macos_power_policy")
+		}
+	}
+	return res
+}
+
+func resolveSafetyConfig(cfg map[string]any, opts SafetyOptions) SafetyConfig {
+	if opts.Config != nil {
+		sc := *opts.Config
+		if sc.EnvironmentAdmission == nil {
+			sc.EnvironmentAdmission = opts.EnvironmentAdmission
+		}
+		return sc
+	}
+	raw := opts.Policy
+	if raw == nil && cfg != nil {
+		raw = asMap(cfg["safety"])
+	}
+	sc := SafetyConfig{IntervalSeconds: defaultSafetyIntervalS, EnvironmentAdmission: opts.EnvironmentAdmission}
+	if raw != nil {
+		sc.RawPolicy = compactCopyMap(raw)
+		if f, ok := asFloat64(raw["interval_seconds"]); ok && f > 0 {
+			sc.IntervalSeconds = f
+		}
+		sc.CheckEnvironment = asBool(raw["check_environment"])
+		if f, ok := asFloat64(raw["max_external_cpu_percent"]); ok {
+			sc.MaxExternalCPUPercent = &f
+		}
+		if v, ok := strictInt64(raw["intel_pstate_no_turbo"]); ok {
+			iv := int(v)
+			sc.IntelPstateNoTurbo = &iv
+		}
+	}
+	budget := opts.Budget
+	if budget == nil && cfg != nil {
+		budget = asMap(cfg["output"])
+	}
+	if v, ok := strictInt64(budget["min_disk_bytes"]); ok && v > 0 {
+		sc.MinDiskBytes = v
+	}
+	if v, ok := strictInt64(budget["min_available_memory_bytes"]); ok && v > 0 {
+		sc.MinAvailableMemoryBytes = v
+	}
+	return sc
+}
+
+func readIntelPstateNoTurbo(sysRoot string) *int {
+	f, err := os.Open(evidence.JoinRaw(sysRoot, pstateNoTurboRelPath))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	buf := make([]byte, 16)
+	n, _ := io.ReadFull(f, buf)
+	raw := strings.TrimSpace(string(buf[:n]))
+	if raw != "0" && raw != "1" {
+		return nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return nil
+	}
+	return &v
 }

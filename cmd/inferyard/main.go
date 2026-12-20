@@ -8,7 +8,6 @@ import (
 
 	"inferyard/internal/contracts/schemas"
 	"inferyard/internal/embedded"
-	_ "inferyard/internal/engine/drivers/all"
 )
 
 var (

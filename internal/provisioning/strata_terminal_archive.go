@@ -14,10 +14,9 @@ import (
 
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/enginekit/fsutil"
-	"inferyard/internal/enginekit/logutil"
-	"inferyard/internal/enginekit/proc"
 	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
+	"inferyard/internal/supervisor/proctree"
 )
 
 const (
@@ -32,7 +31,7 @@ const (
 
 func strataReadReceipt(outPath string) map[string]any {
 	p := filepath.Join(outPath, RuntimeReceiptName)
-	if !fsutil.IsRegularNonSymlink(p) {
+	if !fileio.IsRegularNonSymlink(p) {
 		return nil
 	}
 	raw, err := os.ReadFile(p)
@@ -51,7 +50,7 @@ func strataReadReceipt(outPath string) map[string]any {
 
 func strataErr(stage, reason, outputText string) *PreparationError {
 	details := FailureDetails(stage, reason)
-	if clean := logutil.SanitizeLine(strings.TrimSpace(outputText)); clean != "" {
+	if clean := SanitizePolystrataLogLine(strings.TrimSpace(outputText)); clean != "" {
 		if len(clean) > 300 {
 			clean = clean[len(clean)-300:]
 		}
@@ -62,12 +61,12 @@ func strataErr(stage, reason, outputText string) *PreparationError {
 
 func strataCheckFeed(ctx context.Context, terminalPath, feedURL string, timeout time.Duration, proxyOrigin string, runner func(context.Context, []string) (int, string, error)) error {
 	names := []string{"strata"}
-	if fsutil.IsWindowsRuntime() {
+	if fileio.IsWindowsRuntime() {
 		names = []string{"strata.cmd", "strata.exe", "strata"}
 	}
 	binary := ""
 	for _, n := range names {
-		if cand := filepath.Join(terminalPath, "bin", n); fsutil.IsRegularFile(cand) {
+		if cand := filepath.Join(terminalPath, "bin", n); fileio.IsRegularFile(cand) {
 			binary = cand
 			break
 		}
@@ -84,15 +83,15 @@ func strataCheckFeed(ctx context.Context, terminalPath, feedURL string, timeout 
 			return strataErr("verifying", "strata_feed_check_failed", "")
 		}
 	} else {
-		if err := proc.ContextErr(ctx); err != nil {
+		if err := proctree.ContextErr(ctx); err != nil {
 			return err
 		}
 		cCtx, cancel := context.WithTimeout(ctx, min(timeout, strataSignCheckTimeout))
 		defer cancel()
 		cmd := exec.CommandContext(cCtx, cmdArgs[0], cmdArgs[1:]...)
-		proc.ConfigureGroup(cmd)
+		proctree.ConfigureGroup(cmd)
 		cmd.Cancel = func() error {
-			proc.TerminateGroup(cmd, 0)
+			proctree.TerminateGroup(cmd, 0)
 			return nil
 		}
 		cmd.WaitDelay = 200 * time.Millisecond
@@ -123,7 +122,7 @@ func strataCheckFeed(ctx context.Context, terminalPath, feedURL string, timeout 
 }
 
 func strataInstallShapeEngine(ctx context.Context, outPath, terminalPath, pyExec, feedURL string, timeout time.Duration, proxyOrigin string) (string, error) {
-	if err := proc.ContextErr(ctx); err != nil {
+	if err := proctree.ContextErr(ctx); err != nil {
 		return "", err
 	}
 	components := filepath.Join(outPath, "components")
@@ -134,9 +133,9 @@ func strataInstallShapeEngine(ctx context.Context, outPath, terminalPath, pyExec
 	defer cancel()
 	cmd := exec.CommandContext(cCtx, pyExec, "-c", strataEnsureShapePy, "q4_lite", feedURL, components)
 	cmd.Dir = terminalPath
-	proc.ConfigureGroup(cmd)
+	proctree.ConfigureGroup(cmd)
 	cmd.Cancel = func() error {
-		proc.TerminateGroup(cmd, 0)
+		proctree.TerminateGroup(cmd, 0)
 		return nil
 	}
 	cmd.WaitDelay = 200 * time.Millisecond
@@ -170,7 +169,7 @@ func strataInstallShapeEngine(ctx context.Context, outPath, terminalPath, pyExec
 }
 
 func strataLinkCurrent(outPath, termVer, system string) {
-	if fsutil.IsWindowsRuntime() || system == "Windows" {
+	if fileio.IsWindowsRuntime() || system == "Windows" {
 		return
 	}
 	link := filepath.Join(outPath, "terminal", "current")
@@ -182,7 +181,7 @@ func strataLinkCurrent(outPath, termVer, system string) {
 }
 
 func strataWriteReceipt(path string, receipt map[string]any, overwrite bool) error {
-	if fsutil.ExistsLstat(path) && (fsutil.IsLinkedPath(path) || !overwrite) {
+	if fileio.ExistsLstat(path) && (fileio.IsLinkedPath(path) || !overwrite) {
 		return NewPrepError("output_exists", 2, nil)
 	}
 	raw, err := managedMarshalIndentedJSON(receipt)
@@ -208,7 +207,7 @@ func strataRuntimeRoots(root, exePath, system string) []string {
 	}
 	if exePath != "" {
 		venvCand := filepath.Dir(filepath.Dir(exePath))
-		if fsutil.IsRegularFile(filepath.Join(venvCand, "pyvenv.cfg")) {
+		if fileio.IsRegularFile(filepath.Join(venvCand, "pyvenv.cfg")) {
 			dirs = append(dirs, venvCand)
 		}
 	}
@@ -220,7 +219,7 @@ func strataRuntimeRoots(root, exePath, system string) []string {
 	dirs = append(dirs, config.Q4LiteEngineDirs(root, system)...)
 	seen, out := map[string]bool{}, []string{}
 	for _, d := range dirs {
-		if !fsutil.IsDir(d) || fsutil.IsLinkedPath(d) || fsutil.IsLinkedPath(filepath.Dir(d)) {
+		if !fileio.IsDir(d) || fileio.IsLinkedPath(d) || fileio.IsLinkedPath(filepath.Dir(d)) {
 			continue
 		}
 		if res, err := evidence.ResolvePathStrict(d); err == nil && !seen[res] {
@@ -239,7 +238,7 @@ func strataRuntimeRoots(root, exePath, system string) []string {
 
 func buildStrataInstallation(executable, workingDir, dataDir, system string) (map[string]any, error) {
 	cwdRes, err := evidence.ResolvePathStrict(workingDir)
-	if err != nil || !fsutil.IsDir(cwdRes) {
+	if err != nil || !fileio.IsDir(cwdRes) {
 		return nil, &evidence.PreflightError{Code: "local_engine_cwd_invalid"}
 	}
 	roots := strataRuntimeRoots(cwdRes, executable, system)

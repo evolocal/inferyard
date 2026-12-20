@@ -19,28 +19,32 @@ import (
 	"inferyard/internal/store"
 )
 
+var validBatchStates = map[string]bool{
+	"finished": true, "resumed_subset": true, "awaiting_handoff": true, "resume_required": true,
+	"duration_requires_new_window": true, "budget_exhausted": true, "capacity_scan_stopped": true,
+	"comparison_history_stopped": true, "interrupted": true, "blocked": true, "error": true,
+}
+
 // BatchRunOptions configures ExecuteBatchRun for both `run --plan` and `resume --from-run`.
 type BatchRunOptions struct {
-	PlanDir         string
-	OutputRoot      string
-	ResumeFrom      string
-	Workload        string
-	EndpointURL     string
-	ServerPID       *int
-	APIKeyEnv       string
-	ServiceBinding  string
-	HandoffNote     string
-	Diagnostic      bool
-	RecoveryConfirm bool
-	RecoveryToken   string
-	RecoveryNote    string
-	LiveEvents      *evidence.LiveEventEmitter
-	LockPath        string
-	StatePath       string
-	EngineLogPath   string
-	WorkspaceDB     *store.WorkspaceDB
-
-	// Optional test hooks / dependency injection.
+	PlanDir             string
+	OutputRoot          string
+	ResumeFrom          string
+	Workload            string
+	EndpointURL         string
+	ServerPID           *int
+	APIKeyEnv           string
+	ServiceBinding      string
+	HandoffNote         string
+	Diagnostic          bool
+	RecoveryConfirm     bool
+	RecoveryToken       string
+	RecoveryNote        string
+	LiveEvents          *evidence.LiveEventEmitter
+	LockPath            string
+	StatePath           string
+	EngineLogPath       string
+	WorkspaceDB         *store.WorkspaceDB
 	AdapterFactory      AdapterFactoryFunc
 	SamplerFactory      SamplerFactoryFunc
 	PreflightFn         PreflightFunc
@@ -52,7 +56,7 @@ type BatchRunOptions struct {
 	Stderr              io.Writer
 }
 
-// BatchOutcome holds the domain outcome of one fixed-plan batch step matching batch_runner.py.
+// BatchOutcome holds the domain outcome of one fixed-plan batch step.
 type BatchOutcome struct {
 	Code           int
 	Root           string
@@ -64,8 +68,7 @@ type BatchOutcome struct {
 	Stderr         string
 }
 
-// ExecuteBatchRun executes `inferyard run --plan` or `inferyard resume --from-run`,
-// holding hostlock.Lock across the batch step and looping consecutive trials of the active workload.
+// ExecuteBatchRun executes `inferyard run --plan` or `inferyard resume --from-run`.
 func ExecuteBatchRun(ctx context.Context, opts BatchRunOptions) RunResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -89,20 +92,19 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 	if stderrWriter == nil {
 		stderrWriter = &stderrBuf
 	}
-
 	lock, err := acquireHostLock(opts.LockPath, opts.StatePath)
 	if err != nil {
 		return BatchOutcome{}, err
 	}
 	defer func() { _ = lock.Release() }()
 
-	invocationSourceID := opts.SourceIdentity
-	if invocationSourceID == "" {
-		invocationSourceID = defaultToolSourceID()
+	sourceID := opts.SourceIdentity
+	if sourceID == "" {
+		sourceID = defaultToolSourceID()
 	}
 	state, err := OpenOrCreateBatchStateWithOptions(BatchOpenOptions{
 		PlanDir: opts.PlanDir, OutputRoot: opts.OutputRoot, ResumeFrom: opts.ResumeFrom,
-		Diagnostic: opts.Diagnostic, SourceIdentity: invocationSourceID,
+		Diagnostic: opts.Diagnostic, SourceIdentity: sourceID,
 	})
 	if err != nil {
 		return BatchOutcome{}, err
@@ -110,16 +112,13 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 	if err := requireExecutionSupport(state.Plan, state.Workloads); err != nil {
 		return BatchOutcome{}, err
 	}
-	hasCustomHooks := opts.AdapterFactory != nil || opts.PreflightFn != nil || opts.SamplerFactory != nil
-	if runtime.GOOS == "windows" && !hasCustomHooks {
+	if runtime.GOOS == "windows" && opts.AdapterFactory == nil && opts.PreflightFn == nil && opts.SamplerFactory == nil {
 		for _, item := range state.Workloads {
-			adapterID := asString(asMap(item.Config["engine"])["adapter"])
-			if !slices.Contains(adapters.WindowsBatchAdapters, adapterID) {
+			if !slices.Contains(adapters.WindowsBatchAdapters, asString(asMap(item.Config["engine"])["adapter"])) {
 				return BatchOutcome{}, &evidence.PreflightError{Code: "windows_phase2_live_not_supported"}
 			}
 		}
 	}
-
 	hist, err := LoadPlanHistory(state)
 	if err != nil {
 		return BatchOutcome{}, err
@@ -139,7 +138,6 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 			ComparisonStop: decision.ComparisonStop, Stderr: stderrBuf.String(),
 		}, nil
 	}
-
 	bound, binding, source, err := bindBatchWorkload(ctx, state, decision, opts, isResume)
 	if err != nil {
 		return BatchOutcome{}, err
@@ -155,58 +153,45 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 		live = evidence.NewLiveEventEmitter(nil)
 	}
 
-	batchID := filepath.Base(state.Root)
-	batchPath := state.Root
-	if resolvedRoot, rErr := filepath.EvalSymlinks(state.Root); rErr == nil {
-		batchPath = filepath.Clean(resolvedRoot)
-	}
-	planSHA := asString(state.Plan["plan_sha256"])
-	if planSHA == "" {
-		if rawPlan, mErr := canonicaljson.MarshalCompact(state.Plan); mErr == nil {
-			planSHA = evidence.SHA256Bytes(rawPlan)
-		}
-	}
-	batchKind := "benchmark"
-	if asString(asMap(state.Plan["experiment"])["profile"]) == "context-speed.v1" {
-		batchKind = "context_speed"
-	}
-	modelName := asString(asMap(bound.Config["model"])["display_name"])
-	engineName := asString(asMap(bound.Config["engine"])["adapter"])
-	batchStatus := "error"
-	updateBatch := func(status string) {
-		if opts.WorkspaceDB == nil {
-			return
-		}
-		finishedAt := ""
-		switch status {
-		case "finished", "error", "interrupted", "blocked", "budget_exhausted":
-			finishedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		}
-		bCtx, bCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		_ = opts.WorkspaceDB.UpsertBatch(bCtx, store.BatchRecord{
-			BatchID:    batchID,
-			BatchPath:  batchPath,
-			Kind:       batchKind,
-			PlanSHA256: planSHA,
-			ModelName:  modelName,
-			EngineName: engineName,
-			Status:     status,
-			FinishedAt: finishedAt,
-		})
-		bCancel()
-	}
+	batchID, batchStatus := filepath.Base(state.Root), "error"
 	if opts.WorkspaceDB != nil {
+		batchPath := state.Root
+		if resolvedRoot, rErr := filepath.EvalSymlinks(state.Root); rErr == nil {
+			batchPath = filepath.Clean(resolvedRoot)
+		}
+		planSHA := asString(state.Plan["plan_sha256"])
+		if planSHA == "" {
+			if rawPlan, mErr := canonicaljson.MarshalCompact(state.Plan); mErr == nil {
+				planSHA = evidence.SHA256Bytes(rawPlan)
+			}
+		}
+		batchKind := "benchmark"
+		if asString(asMap(state.Plan["experiment"])["profile"]) == "context-speed.v1" {
+			batchKind = "context_speed"
+		}
+		rec := store.BatchRecord{
+			BatchID: batchID, BatchPath: batchPath, Kind: batchKind, PlanSHA256: planSHA,
+			ModelName: asString(asMap(bound.Config["model"])["display_name"]),
+			EngineName: asString(asMap(bound.Config["engine"])["adapter"]),
+		}
+		updateBatch := func(status string) {
+			rec.Status = status
+			switch status {
+			case "finished", "error", "interrupted", "blocked", "budget_exhausted":
+				rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			}
+			bCtx, bCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = opts.WorkspaceDB.UpsertBatch(bCtx, rec)
+			bCancel()
+		}
 		updateBatch("running")
-		defer func() {
-			updateBatch(batchStatus)
-		}()
+		defer func() { updateBatch(batchStatus) }()
 	}
 
 	recConfirm, recToken, recNote := opts.RecoveryConfirm, opts.RecoveryToken, opts.RecoveryNote
 	for _, trial := range decision.SelectedTrials {
 		wall, bErr := RemainingBudget(state.Plan, hist)
 		if bErr != nil {
-			batchStatus = "error"
 			return BatchOutcome{}, bErr
 		}
 		if wall <= 0 {
@@ -231,42 +216,29 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 			Parent: parent, ResumeCaseIDs: decision.ResumeCaseIDs, Diagnostic: state.Diagnostic,
 			RecoveryConfirm: recConfirm, RecoveryToken: recToken, RecoveryNote: recNote,
 			Dependencies: deps, HostLock: lock, ServiceBinding: binding,
-			WallBudgetSeconds: &wall, ScoringContext: scoringCtx,
-			SourceIdentity: invocationSourceID, LiveEvents: live,
-			EngineLogPath: opts.EngineLogPath,
-			WorkspaceDB:   opts.WorkspaceDB,
-			BatchID:       batchID,
+			WallBudgetSeconds: &wall, ScoringContext: scoringCtx, SourceIdentity: sourceID,
+			LiveEvents: live, EngineLogPath: opts.EngineLogPath, WorkspaceDB: opts.WorkspaceDB, BatchID: batchID,
 		})
 		if runErr != nil {
-			batchStatus = "error"
 			return BatchOutcome{}, runErr
 		}
 		hist.Runs = append(hist.Runs, &analysis.BatchRun{Path: outcome.Path, Trial: outcome.Trial})
-		live.Emit("batch_trial_sealed", map[string]any{
-			"kind": "batch_trial_sealed", "trial_id": trialID, "completed": len(hist.Runs),
-		})
-		scoringPartial := outcome.Code == 3 &&
-			asBool(outcome.Summary["scope_complete"]) &&
+		live.Emit("batch_trial_sealed", map[string]any{"kind": "batch_trial_sealed", "trial_id": trialID, "completed": len(hist.Runs)})
+		scoringPartial := outcome.Code == 3 && asBool(outcome.Summary["scope_complete"]) &&
 			asString(outcome.Summary["stop_reason"]) == "plan_finished" &&
-			outcome.Trial != nil &&
-			hasUnscorableRequest(outcome.Trial.Requests)
+			outcome.Trial != nil && hasUnscorableRequest(outcome.Trial.Requests)
 		if outcome.Code != 0 && !scoringPartial {
 			st := "error"
-			switch outcome.Code {
-			case 130:
+			if outcome.Code == 130 {
 				st = "interrupted"
-			case 2:
+			} else if outcome.Code == 2 {
 				st = "blocked"
 			}
 			batchStatus = st
-			return BatchOutcome{
-				Code: outcome.Code, Root: state.Root, Plan: state.Plan, Runs: hist.Runs,
-				State: st, Stderr: stderrBuf.String(),
-			}, nil
+			return BatchOutcome{Code: outcome.Code, Root: state.Root, Plan: state.Plan, Runs: hist.Runs, State: st, Stderr: stderrBuf.String()}, nil
 		}
 		recConfirm, recToken, recNote = false, "", ""
 	}
-
 	pending, _ := nextPendingTrial(state.Plan, hist.Runs)
 	status, code := "awaiting_handoff", 3
 	if pending == nil {
@@ -275,19 +247,10 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 		status, code = "resumed_subset", 0
 	}
 	batchStatus = status
-	return BatchOutcome{
-		Code: code, Root: state.Root, Plan: state.Plan, Runs: hist.Runs,
-		State: status, NextTrial: pending, Stderr: stderrBuf.String(),
-	}, nil
+	return BatchOutcome{Code: code, Root: state.Root, Plan: state.Plan, Runs: hist.Runs, State: status, NextTrial: pending, Stderr: stderrBuf.String()}, nil
 }
 
-func bindBatchWorkload(
-	ctx context.Context,
-	state *BatchState,
-	decision NextTrialDecision,
-	opts BatchRunOptions,
-	isResume bool,
-) (*config.LoadedConfig, map[string]any, *analysis.BatchRun, error) {
+func bindBatchWorkload(ctx context.Context, state *BatchState, decision NextTrialDecision, opts BatchRunOptions, isResume bool) (*config.LoadedConfig, map[string]any, *analysis.BatchRun, error) {
 	workloadID := decision.WorkloadID
 	base := state.Workloads[workloadID]
 	var source *analysis.BatchRun
@@ -304,9 +267,9 @@ func bindBatchWorkload(
 		if err := config.ValidateRuntimeConfig(cfgCopy); err != nil {
 			return nil, nil, nil, err
 		}
-		copiedLoaded := *base
-		copiedLoaded.Config = cfgCopy
-		base = &copiedLoaded
+		copied := *base
+		copied.Config = cfgCopy
+		base = &copied
 	}
 	bound, binding, err := BindService(ctx, base, ServiceBindOptions{
 		EndpointURL: opts.EndpointURL, ServerPID: opts.ServerPID, APIKeyEnv: opts.APIKeyEnv,
@@ -316,10 +279,7 @@ func bindBatchWorkload(
 		return nil, nil, nil, err
 	}
 	if decision.PreviousRun != nil {
-		transition, tErr := ValidateServiceTransition(
-			decision.PreviousRun.Trial, bound.Config, opts.ProcessStartTicksFn,
-			"handoff_requires_new_service_process", decision.SameWorkload,
-		)
+		transition, tErr := ValidateServiceTransition(decision.PreviousRun.Trial, bound.Config, opts.ProcessStartTicksFn, "handoff_requires_new_service_process", decision.SameWorkload)
 		if tErr != nil {
 			return nil, nil, nil, tErr
 		}
@@ -328,10 +288,10 @@ func bindBatchWorkload(
 		if len(decision.PreviousRun.Trial.ServiceDrain) > 0 {
 			prevDrain = decision.PreviousRun.Trial.ServiceDrain
 		}
-		binding["transition"] = transition
-		binding["cache_state"] = "unknown"
-		binding["warmup_count"] = warmup
-		binding["previous_drain"] = prevDrain
+		binding["transition"], binding["cache_state"], binding["warmup_count"], binding["previous_drain"] = transition, "unknown", warmup, prevDrain
+		binding["previous_run_id"] = decision.PreviousRun.Trial.Run["run_id"]
+	} else {
+		binding["previous_run_id"] = nil
 	}
 	binding["workload_id"] = workloadID
 	if opts.HandoffNote != "" {
@@ -339,10 +299,103 @@ func bindBatchWorkload(
 	} else {
 		binding["note"] = nil
 	}
-	if decision.PreviousRun != nil {
-		binding["previous_run_id"] = decision.PreviousRun.Trial.Run["run_id"]
-	} else {
-		binding["previous_run_id"] = nil
-	}
 	return bound, binding, source, nil
+}
+
+func latestWorkloadTrial(plan map[string]any, runs []*analysis.BatchRun, workloadID string) *analysis.TrialData {
+	for i := len(runs) - 1; i >= 0; i-- {
+		if r := runs[i]; r != nil && r.Trial != nil {
+			tid := asString(r.Trial.Run["trial_id"])
+			for _, t := range asMapSlice(plan["trials"]) {
+				if asString(t["trial_id"]) == tid && asString(t["workload_id"]) == workloadID {
+					return r.Trial
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func hasUnscorableRequest(reqs []map[string]any) bool {
+	for _, req := range reqs {
+		if asString(req["quality_state"]) == "unscorable" || asString(asMap(req["score"])["quality_state"]) == "unscorable" {
+			return true
+		}
+	}
+	return false
+}
+
+func formatBatchRunResult(outcome BatchOutcome) (RunResult, error) {
+	if !validBatchStates[outcome.State] {
+		return RunResult{}, evidence.NewEvidenceError("invalid_batch_state")
+	}
+	trials := make([]*analysis.TrialData, 0, len(outcome.Runs))
+	runPaths := make([]string, 0, len(outcome.Runs))
+	for _, r := range outcome.Runs {
+		if r != nil && r.Trial != nil {
+			trials = append(trials, r.Trial)
+			runPaths = append(runPaths, r.Path)
+		}
+	}
+	progress, err := analysis.PlanProgress(outcome.Plan, trials)
+	if err != nil {
+		return RunResult{}, err
+	}
+	complete := len(progress) > 0
+	for _, t := range progress {
+		if asString(t["status"]) != "complete" {
+			complete = false
+			break
+		}
+	}
+	code := outcome.Code
+	if code == 0 {
+		for _, td := range trials {
+			if hasUnscorableRequest(td.Requests) {
+				code = 3
+				break
+			}
+		}
+	}
+	rem, err := RemainingBudget(outcome.Plan, PlanHistory{Root: outcome.Root, Runs: outcome.Runs})
+	if err != nil {
+		return RunResult{}, err
+	}
+	details := map[string]any{
+		"plan_sha256": outcome.Plan["plan_sha256"], "trials": progress,
+		"remaining_wall_budget_seconds": rem, "next_trial": outcome.NextTrial,
+		"runs": runPaths, "last_stop_reason": nil,
+	}
+	if asString(asMap(outcome.Plan["experiment"])["profile"]) == "context-speed.v1" {
+		details["next_results_command"] = []string{"inferyard", "speed-results", "--batch", outcome.Root}
+	} else {
+		rep, rErr := analysis.ComputeRepetitionMetrics(outcome.Plan, trials)
+		if rErr != nil {
+			return RunResult{}, rErr
+		}
+		details["repetition_metrics"] = rep
+	}
+	var runIDPtr *string
+	if len(outcome.Runs) > 0 {
+		if latest := outcome.Runs[len(outcome.Runs)-1]; latest != nil && latest.Trial != nil {
+			details["last_stop_reason"] = latest.Trial.Summary["stop_reason"]
+			for k, v := range backendDetailsFromRunDir(latest.Path) {
+				details[k] = v
+			}
+			if rid := asString(latest.Trial.Run["run_id"]); rid != "" {
+				runIDPtr = &rid
+			}
+		}
+	}
+	if outcome.ComparisonStop != nil {
+		details["comparison_stop"] = outcome.ComparisonStop
+	}
+	rootCopy, completeness, lims := outcome.Root, "incomplete", []string{"experiment_incomplete"}
+	if complete {
+		completeness, lims = "complete", []string{}
+	}
+	return RunResult{
+		ExitCode: code, Status: outcome.State, Completeness: completeness,
+		RunID: runIDPtr, EvidenceDir: &rootCopy, Limitations: lims, Details: details, Stderr: outcome.Stderr,
+	}, nil
 }

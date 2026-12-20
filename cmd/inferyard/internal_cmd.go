@@ -15,18 +15,6 @@ import (
 	"inferyard/internal/scoring"
 )
 
-type scoreJSONLInput struct {
-	CaseID       string  `json:"case_id"`
-	Answer       string  `json:"answer"`
-	FinishReason *string `json:"finish_reason"`
-}
-
-type scoreJSONLOutput struct {
-	CaseID       string `json:"case_id"`
-	QualityState string `json:"quality_state"`
-	RuleResults  any    `json:"rule_results"`
-}
-
 func runInternal(args []string) int {
 	return runInternalIO(args, os.Stdin, os.Stdout, os.Stderr)
 }
@@ -104,13 +92,11 @@ func runInternalScoreJSONL(args []string, stdin io.Reader, stdout, stderr io.Wri
 		_, _ = fmt.Fprintln(stderr, "_internal score-jsonl: --bundle is required")
 		return exitBlocked
 	}
-
 	raw, err := loadInternalBundleBytes(spec)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "_internal score-jsonl: load bundle %q: %v\n", spec, err)
 		return exitError
 	}
-
 	ctx := scoring.NewContext()
 	doc, err := ctx.PrepareBundleBytes(raw)
 	if err != nil {
@@ -118,68 +104,54 @@ func runInternalScoreJSONL(args []string, stdin io.Reader, stdout, stderr io.Wri
 		return exitError
 	}
 	policy, _ := doc["answer_policy"].(map[string]any)
-
 	reader := bufio.NewReader(stdin)
-	lineNo := 0
-	for {
+	for lineNo := 1; ; lineNo++ {
 		line, readErr := reader.ReadString('\n')
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			_, _ = fmt.Fprintf(stderr, "_internal score-jsonl: read stdin: %v\n", readErr)
 			return exitError
 		}
-		lineNo++
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" {
-			if code := scoreOneJSONLLine(ctx, policy, lineNo, trimmed, stdout, stderr); code != exitOK {
-				return code
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			var req struct {
+				CaseID       string  `json:"case_id"`
+				Answer       string  `json:"answer"`
+				FinishReason *string `json:"finish_reason"`
+			}
+			if err := json.Unmarshal([]byte(trimmed), &req); err != nil {
+				_, _ = fmt.Fprintf(stderr, "_internal score-jsonl: line %d: invalid JSON: %v\n", lineNo, err)
+				return exitBlocked
+			}
+			caseID := strings.TrimSpace(req.CaseID)
+			if caseID == "" {
+				_, _ = fmt.Fprintf(stderr, "_internal score-jsonl: line %d: missing case_id\n", lineNo)
+				return exitBlocked
+			}
+			finishReason := ""
+			if req.FinishReason != nil {
+				finishReason = *req.FinishReason
+			}
+			res, err := ctx.Score(caseID, req.Answer, policy, scoring.ScorerVersion, finishReason)
+			if err != nil {
+				_, _ = fmt.Fprintf(stderr, "_internal score-jsonl: line %d (%s): %v\n", lineNo, caseID, err)
+				return exitError
+			}
+			ruleResults := res["rule_results"]
+			if ruleResults == nil {
+				ruleResults = []any{}
+			}
+			out := struct {
+				CaseID       string `json:"case_id"`
+				QualityState string `json:"quality_state"`
+				RuleResults  any    `json:"rule_results"`
+			}{CaseID: caseID, QualityState: stringField(res, "quality_state"), RuleResults: ruleResults}
+			if err := writeJSONLine(stdout, out); err != nil {
+				_, _ = fmt.Fprintf(stderr, "_internal score-jsonl: write output: %v\n", err)
+				return exitError
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
-	}
-	return exitOK
-}
-
-func scoreOneJSONLLine(
-	ctx *scoring.Context,
-	policy map[string]any,
-	lineNo int,
-	trimmed string,
-	stdout, stderr io.Writer,
-) int {
-	var req scoreJSONLInput
-	if err := json.Unmarshal([]byte(trimmed), &req); err != nil {
-		_, _ = fmt.Fprintf(stderr, "_internal score-jsonl: line %d: invalid JSON: %v\n", lineNo, err)
-		return exitBlocked
-	}
-	caseID := strings.TrimSpace(req.CaseID)
-	if caseID == "" {
-		_, _ = fmt.Fprintf(stderr, "_internal score-jsonl: line %d: missing case_id\n", lineNo)
-		return exitBlocked
-	}
-	finishReason := ""
-	if req.FinishReason != nil {
-		finishReason = *req.FinishReason
-	}
-	res, err := ctx.Score(caseID, req.Answer, policy, scoring.ScorerVersion, finishReason)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "_internal score-jsonl: line %d (%s): %v\n", lineNo, caseID, err)
-		return exitError
-	}
-	qualityState, _ := res["quality_state"].(string)
-	ruleResults := res["rule_results"]
-	if ruleResults == nil {
-		ruleResults = []any{}
-	}
-	out := scoreJSONLOutput{
-		CaseID:       caseID,
-		QualityState: qualityState,
-		RuleResults:  ruleResults,
-	}
-	if err := writeJSONLine(stdout, out); err != nil {
-		_, _ = fmt.Fprintf(stderr, "_internal score-jsonl: write output: %v\n", err)
-		return exitError
 	}
 	return exitOK
 }

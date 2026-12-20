@@ -4,7 +4,10 @@ import (
 	"cmp"
 	"errors"
 	"os"
+	"path"
 	"regexp"
+	"sort"
+	"strings"
 	"time"
 
 	"inferyard/internal/embedded"
@@ -18,51 +21,123 @@ const (
 	defaultPlanMaxModels    = 8
 )
 
-var defaultPlanExpectedVersion = embedded.ToolVersion()
+var (
+	defaultPlanExpectedVersion = embedded.ToolVersion()
+	curationSlugRE             = regexp.MustCompile(`[^a-z0-9._-]+`)
+)
 
-var curationSlugRE = regexp.MustCompile(`[^a-z0-9._-]+`)
-
-// MatrixPlanOptions configures PlanPendingMatrix, matching catalog/curation.py:MatrixPlanOptions.
-type MatrixPlanOptions struct {
-	Suite            string
-	SmokeSuite       string
-	SmokeMinPassRate *float64
-	ReasoningMode    string
-	RunID            string
-	ExpectedVersion  string
-	DiskBudgetBytes  *int64
-	MaxModels        int
-	Now              func() time.Time
+// PendingCatalogItem describes one unmeasured active artifact in ListPending output.
+type PendingCatalogItem struct {
+	FamilyID      string `json:"family_id"`
+	FamilyTitle   string `json:"family_title"`
+	ArtifactID    string `json:"artifact_id"`
+	Format        string `json:"format"`
+	Quantization  string `json:"quantization"`
+	Engine        string `json:"engine"`
+	DownloadBytes int64  `json:"download_bytes"`
+	QualityRank   int    `json:"quality_rank"`
+	URL           string `json:"url"`
+	MirrorURL     string `json:"mirror_url"`
+	SHA256        string `json:"sha256"`
 }
 
-// MatrixPlanSmoke mirrors the smoke section of matrix_plan v3.
+// PendingReport mirrors the details payload of `inferyard catalog pending`.
+type PendingReport struct {
+	Suite   string               `json:"suite"`
+	Count   int                  `json:"count"`
+	Pending []PendingCatalogItem `json:"pending"`
+}
+
+// ListPending loads the catalog and lists active artifacts missing thinking-on evidence for suite.
+func ListPending(modelsDir, platform, suite string) (PendingReport, error) {
+	cat, evMap, err := loadCatalogSource(modelsDir)
+	if err != nil {
+		return PendingReport{}, err
+	}
+	return ListPendingFromCatalog(cat, evMap, platform, suite), nil
+}
+
+// ListPendingFromCatalog computes PendingReport from an already-loaded catalog and evidence map.
+func ListPendingFromCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, platform, suite string) PendingReport {
+	targetSuite := firstNonEmpty(strings.TrimSpace(suite), defaultPlanSuite)
+	targetPlatform := strings.TrimSpace(platform)
+	items := []PendingCatalogItem{}
+	if cat == nil {
+		return PendingReport{Suite: targetSuite, Pending: items}
+	}
+	for _, fam := range cat.Models {
+		if fam.Status != "" && fam.Status != "active" {
+			continue
+		}
+		for _, art := range fam.Artifacts {
+			if hasSuiteEvidence(evidence[art.ID], targetSuite, RecommendationReasoningMode) {
+				continue
+			}
+			var profile RawProfile
+			if len(art.Profiles) > 0 {
+				profile = art.Profiles[0]
+			}
+			if targetPlatform != "" {
+				plats := profile.Platforms
+				if len(plats) == 0 {
+					plats = inferDefaultPlatforms(art.Platform)
+				}
+				if len(plats) > 0 {
+					if _, ok := plats[targetPlatform]; !ok {
+						continue
+					}
+				}
+			}
+			urlStr, _, mirrorURL, _ := ArtifactURLs(art)
+			items = append(items, PendingCatalogItem{
+				FamilyID: fam.ID, FamilyTitle: fam.Title, ArtifactID: art.ID,
+				Format: art.Format, Quantization: art.Quantization, Engine: firstNonEmpty(profile.Engine, "llama-cpp"),
+				DownloadBytes: art.DownloadBytes, QualityRank: profile.QualityRank,
+				URL: urlStr, MirrorURL: mirrorURL, SHA256: art.SHA256,
+			})
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].QualityRank > items[j].QualityRank })
+	return PendingReport{Suite: targetSuite, Count: len(items), Pending: items}
+}
+
+func hasSuiteEvidence(entries []RawEvidence, suite, mode string) bool {
+	for _, ev := range entries {
+		if ev.Suite == suite && ev.ReasoningMode == mode && IsValidEvidenceEntry(ev) {
+			return true
+		}
+	}
+	return false
+}
+
+// MatrixPlanOptions configures PlanPendingMatrix.
+type MatrixPlanOptions struct {
+	Suite, SmokeSuite, ReasoningMode, RunID, ExpectedVersion string
+	SmokeMinPassRate                                         *float64
+	DiskBudgetBytes                                          *int64
+	MaxModels                                                int
+	Now                                                      func() time.Time
+}
+
 type MatrixPlanSmoke struct {
 	Suite       string  `json:"suite"`
 	MinPassRate float64 `json:"min_pass_rate"`
 }
-
-// MatrixPlanEngine mirrors one engine reference inside a matrix_plan group.
 type MatrixPlanEngine struct {
 	Name   string `json:"name"`
 	Path   string `json:"path"`
 	Family string `json:"family"`
 }
-
-// MatrixPlanModel mirrors one model reference inside a matrix_plan group.
 type MatrixPlanModel struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 }
-
-// MatrixPlanGroup mirrors one group entry in matrix_plan v3.
 type MatrixPlanGroup struct {
 	ID           string             `json:"id"`
 	Engines      []MatrixPlanEngine `json:"engines"`
 	Models       []MatrixPlanModel  `json:"models"`
 	ContextSizes []int64            `json:"context_sizes"`
 }
-
-// MatrixPlan mirrors the matrix_plan v3 schema document.
 type MatrixPlan struct {
 	SchemaVersion   int               `json:"schema_version"`
 	RunID           string            `json:"run_id"`
@@ -73,8 +148,6 @@ type MatrixPlan struct {
 	Smoke           MatrixPlanSmoke   `json:"smoke"`
 	Groups          []MatrixPlanGroup `json:"groups"`
 }
-
-// AcquireItem describes one uncached model artifact queued for download.
 type AcquireItem struct {
 	ArtifactID    string `json:"artifact_id"`
 	Format        string `json:"format"`
@@ -83,14 +156,10 @@ type AcquireItem struct {
 	MirrorURL     string `json:"mirror_url"`
 	SHA256        string `json:"sha256"`
 }
-
-// SkippedArtifact describes one pending artifact excluded from the generated matrix plan.
 type SkippedArtifact struct {
 	ArtifactID string `json:"artifact_id"`
 	Reason     string `json:"reason"`
 }
-
-// MatrixPlanBundle mirrors the return payload of catalog/curation.py:plan_pending_matrix.
 type MatrixPlanBundle struct {
 	MatrixPlan           MatrixPlan        `json:"matrix_plan"`
 	AcquireList          []AcquireItem     `json:"acquire_list"`
@@ -100,34 +169,31 @@ type MatrixPlanBundle struct {
 	WrittenPlanPath      string            `json:"written_plan_path,omitempty"`
 }
 
-// PlanMatrixCommandOptions configures the CLI-level PlanPendingMatrixCommand helper.
+// PlanMatrixCommandOptions configures PlanPendingMatrixCommand.
 type PlanMatrixCommandOptions struct {
-	ModelsDir       string
-	HardwareJSON    string
-	AssetsJSON      string
-	Node            string
-	Suite           string
-	ReasoningMode   string
-	ExpectedVersion string
-	OutPath         string
-	Now             func() time.Time
+	ModelsDir, HardwareJSON, AssetsJSON, Node, Suite, ReasoningMode, ExpectedVersion, OutPath string
+	Now                                                                                       func() time.Time
 }
 
-// PlanPendingMatrix builds a deterministic matrix_plan v3 bundle and acquire list
-// for compatible L1 pending artifacts, matching catalog/curation.py:plan_pending_matrix.
-func PlanPendingMatrix(
-	cat *RawCatalog,
-	evMap map[string][]RawEvidence,
-	hardware map[string]any,
-	nodeName string,
-	assetsScan map[string]any,
-	opts MatrixPlanOptions,
-) MatrixPlanBundle {
-	hw := ExtractHardwareProfileFromMap(hardware)
-	return PlanPendingMatrixFromProfile(cat, evMap, hw, nodeName, assetsScan, opts)
+// PlanPendingMatrix builds a deterministic matrix_plan v3 bundle and acquire list.
+func PlanPendingMatrix(cat *RawCatalog, evMap map[string][]RawEvidence, hardware map[string]any, nodeName string, assetsScan map[string]any, opts MatrixPlanOptions) MatrixPlanBundle {
+	return PlanPendingMatrixFromProfile(cat, evMap, ExtractHardwareProfileFromMap(hardware), nodeName, assetsScan, opts)
 }
 
-func (opts MatrixPlanOptions) newPlan(node string) MatrixPlan {
+// PlanPendingMatrixFromProfile builds a matrix_plan v3 bundle using a pre-extracted HardwareProfile.
+func PlanPendingMatrixFromProfile(cat *RawCatalog, evMap map[string][]RawEvidence, hw HardwareProfile, nodeName string, assetsScan map[string]any, opts MatrixPlanOptions) MatrixPlanBundle {
+	maxModels := opts.MaxModels
+	if maxModels <= 0 {
+		maxModels = defaultPlanMaxModels
+	}
+	var budget *int64
+	if opts.DiskBudgetBytes != nil {
+		b := max(int64(0), *opts.DiskBudgetBytes)
+		budget = &b
+	} else if hw.DiskFreeBytes != nil {
+		b := max(int64(0), *hw.DiskFreeBytes-10*GiB)
+		budget = &b
+	}
 	runID := opts.RunID
 	if runID == "" {
 		now := opts.Now
@@ -140,68 +206,135 @@ func (opts MatrixPlanOptions) newPlan(node string) MatrixPlan {
 	if opts.SmokeMinPassRate != nil {
 		smokeMin = *opts.SmokeMinPassRate
 	}
-	return MatrixPlan{
-		SchemaVersion: 3, RunID: runID, Node: node,
+	plan := MatrixPlan{
+		SchemaVersion: 3, RunID: runID, Node: nodeName,
 		ExpectedVersion: cmp.Or(opts.ExpectedVersion, defaultPlanExpectedVersion),
 		Suite:           cmp.Or(opts.Suite, defaultPlanSuite),
 		ReasoningMode:   cmp.Or(opts.ReasoningMode, RecommendationReasoningMode),
 		Smoke:           MatrixPlanSmoke{Suite: cmp.Or(opts.SmokeSuite, defaultPlanSmokeSuite), MinPassRate: smokeMin},
 		Groups:          []MatrixPlanGroup{},
 	}
-}
-
-// PlanPendingMatrixFromProfile builds a matrix_plan v3 bundle using a pre-extracted HardwareProfile.
-func PlanPendingMatrixFromProfile(
-	cat *RawCatalog,
-	evMap map[string][]RawEvidence,
-	hw HardwareProfile,
-	nodeName string,
-	assetsScan map[string]any,
-	opts MatrixPlanOptions,
-) MatrixPlanBundle {
-	maxModels := opts.MaxModels
-	if maxModels <= 0 {
-		maxModels = defaultPlanMaxModels
-	}
-
-	var budget *int64
-	if opts.DiskBudgetBytes != nil {
-		b := max(int64(0), *opts.DiskBudgetBytes)
-		budget = &b
-	} else if hw.DiskFreeBytes != nil {
-		b := max(int64(0), *hw.DiskFreeBytes-10*GiB)
-		budget = &b
-	}
-
-	state := matrixPlanState{
-		budget:      budget,
-		plan:        opts.newPlan(nodeName),
-		acquireList: []AcquireItem{},
-		skipped:     []SkippedArtifact{},
-	}
+	acquireList, skipped := []AcquireItem{}, []SkippedArtifact{}
+	var plannedBytes int64
 	if cat != nil {
 		for _, fam := range cat.Models {
 			if fam.Status != "" && fam.Status != "active" {
 				continue
 			}
 			for _, art := range fam.Artifacts {
-				if len(state.plan.Groups) >= maxModels {
+				if len(plan.Groups) >= maxModels {
 					break
 				}
-				planSingleArtifact(art, evMap[art.ID], hw, assetsScan, &state)
-			}
-			if len(state.plan.Groups) >= maxModels {
-				break
+				if hasSuiteEvidence(evMap[art.ID], plan.Suite, plan.ReasoningMode) {
+					continue
+				}
+				var profile RawProfile
+				if len(art.Profiles) > 0 {
+					profile = art.Profiles[0]
+				}
+				engineFamily := firstNonEmpty(profile.Engine, "llama-cpp")
+				if engineFamily == "strata-poly" {
+					engineFamily = "polystrata"
+				}
+				if fit := EvaluateArtifactFit(art, profile, hw); fit.Level == FitIncompatible {
+					skipped = append(skipped, SkippedArtifact{ArtifactID: art.ID, Reason: fit.ReasonCode})
+					continue
+				}
+				localPath := matchScannedModel(art, assetsScan)
+				if localPath == "" {
+					if budget != nil && plannedBytes+art.DownloadBytes > *budget {
+						skipped = append(skipped, SkippedArtifact{ArtifactID: art.ID, Reason: "disk_budget_exceeded"})
+						continue
+					}
+					plannedBytes += art.DownloadBytes
+					urlStr, _, mirrorURL, _ := ArtifactURLs(art)
+					acquireList = append(acquireList, AcquireItem{
+						ArtifactID: art.ID, Format: art.Format, DownloadBytes: art.DownloadBytes,
+						URL: urlStr, MirrorURL: mirrorURL, SHA256: art.SHA256,
+					})
+					localPath = "<acquire:" + art.ID + ">"
+				}
+				gid := curationSlugRE.ReplaceAllString(strings.ToLower(art.ID), "-")
+				if len(gid) > 64 {
+					gid = gid[:64]
+				}
+				ctxSize := profile.EffectiveRecommendedContext()
+				if ctxSize <= 0 {
+					ctxSize = defaultRecommendedContext
+				}
+				plan.Groups = append(plan.Groups, MatrixPlanGroup{
+					ID:           gid,
+					Engines:      []MatrixPlanEngine{matchScannedEngine(engineFamily, assetsScan)},
+					Models:       []MatrixPlanModel{{Name: art.ID, Path: localPath}},
+					ContextSizes: []int64{ctxSize},
+				})
 			}
 		}
 	}
 	return MatrixPlanBundle{
-		MatrixPlan:           state.plan,
-		AcquireList:          state.acquireList,
-		PlannedDownloadBytes: state.plannedDownloadBytes,
-		Skipped:              state.skipped,
-		Hardware:             hw,
+		MatrixPlan: plan, AcquireList: acquireList, PlannedDownloadBytes: plannedBytes, Skipped: skipped, Hardware: hw,
 	}
+}
+
+func baseNameCrossOS(raw string) string {
+	norm := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"), "/")
+	if norm == "" {
+		return ""
+	}
+	return strings.ToLower(path.Base(norm))
+}
+
+func matchScannedModel(art RawArtifact, assetsScan map[string]any) string {
+	if assetsScan == nil {
+		return ""
+	}
+	sha := strings.ToLower(art.SHA256)
+	urlStr, _, mirrorURL, _ := ArtifactURLs(art)
+	wantedNames := map[string]bool{}
+	for _, s := range []*RawSource{art.Sources.HF, art.Sources.ModelScope} {
+		if s != nil {
+			if b := baseNameCrossOS(s.Path); b != "" {
+				wantedNames[b] = true
+			}
+		}
+	}
+	if art.Sources.Polystrata != nil && art.Sources.Polystrata.GGUFSources != nil {
+		if b := baseNameCrossOS(art.Sources.Polystrata.GGUFSources.Filename); b != "" {
+			wantedNames[b] = true
+		}
+	}
+	for _, model := range mapSlice(assetsScan["models"]) {
+		if avail, ok := model["available"].(bool); ok && !avail {
+			continue
+		}
+		rawPath := asString(model["path"])
+		if rawPath == "" {
+			continue
+		}
+		if sha != "" && strings.ToLower(asString(model["sha256"])) == sha {
+			return rawPath
+		}
+		if srcURL := asString(model["source_url"]); srcURL != "" && (srcURL == urlStr || srcURL == mirrorURL) {
+			return rawPath
+		}
+		if art.DownloadBytes > 0 && (wantedNames[baseNameCrossOS(rawPath)] || wantedNames[baseNameCrossOS(asString(model["name"]))]) {
+			if sz := optInt64(model["size_bytes"]); sz != nil && *sz == art.DownloadBytes {
+				return rawPath
+			}
+		}
+	}
+	return ""
+}
+
+func matchScannedEngine(engineFamily string, assetsScan map[string]any) MatrixPlanEngine {
+	for _, eng := range mapSlice(assetsScan["engines"]) {
+		if asString(eng["family"]) == engineFamily {
+			if p := asString(eng["path"]); p != "" {
+				return MatrixPlanEngine{Name: firstNonEmpty(asString(eng["name"]), engineFamily), Path: p, Family: engineFamily}
+			}
+		}
+	}
+	return MatrixPlanEngine{Name: engineFamily, Path: "<install:" + engineFamily + ">", Family: engineFamily}
 }
 
 // WriteMatrixPlan atomically writes a matrix_plan JSON document with 2-space indentation.
@@ -213,59 +346,42 @@ func WriteMatrixPlan(outPath string, plan MatrixPlan) error {
 	return writeFileAtomic(outPath, raw)
 }
 
-// PlanPendingMatrixCommand implements the CLI handler semantics of `inferyard catalog plan-matrix`.
-// It returns (bundle, status, err) where status is "planned" when groups is non-empty or "empty".
+// PlanPendingMatrixCommand implements the CLI semantics of `inferyard catalog plan-matrix`.
 func PlanPendingMatrixCommand(opts PlanMatrixCommandOptions) (MatrixPlanBundle, string, error) {
-	var (
-		cat   *RawCatalog
-		evMap map[string][]RawEvidence
-		err   error
-	)
-	if opts.ModelsDir != "" {
-		cat, evMap, err = LoadFromDir(opts.ModelsDir)
-	} else {
-		cat, evMap, _, err = LoadBestCatalog()
-	}
+	cat, evMap, err := loadCatalogSource(opts.ModelsDir)
 	if err != nil {
 		return MatrixPlanBundle{}, "", err
 	}
-	var (
-		hw      HardwareProfile
-		rawPlat string
-	)
+	var hw HardwareProfile
+	var rawPlat string
 	if opts.HardwareJSON != "" {
-		rawHW, rErr := os.ReadFile(opts.HardwareJSON)
-		if rErr != nil {
-			return MatrixPlanBundle{}, "", rErr
+		rawHW, err := os.ReadFile(opts.HardwareJSON)
+		if err != nil {
+			return MatrixPlanBundle{}, "", err
 		}
-		hwDoc, pErr := decodeJSONObjectUseNumber(rawHW)
-		if pErr != nil {
-			if errors.Is(pErr, errNotJSONObject) {
-				return MatrixPlanBundle{}, "", &evidence.ContractError{
-					Field:  "hardware_json",
-					Reason: "expected a JSON object",
-				}
+		hwDoc, err := decodeJSONObjectUseNumber(rawHW)
+		if err != nil {
+			if errors.Is(err, errNotJSONObject) {
+				return MatrixPlanBundle{}, "", &evidence.ContractError{Field: "hardware_json", Reason: "expected a JSON object"}
 			}
-			return MatrixPlanBundle{}, "", pErr
+			return MatrixPlanBundle{}, "", err
 		}
-		unwrapped := unwrapHardwareDoc(hwDoc)
-		rawPlat = asString(unwrapped["platform"])
+		rawPlat = asString(unwrapHardwareDoc(hwDoc)["platform"])
 		hw = ExtractHardwareProfileFromMap(hwDoc)
 	} else {
 		cwd, _ := os.Getwd()
 		hw = DetectLocalHardware(cwd)
 		rawPlat = hw.Platform
 	}
-
 	var assetsScan map[string]any
 	if opts.AssetsJSON != "" {
-		rawAssets, rErr := os.ReadFile(opts.AssetsJSON)
-		if rErr != nil {
-			return MatrixPlanBundle{}, "", rErr
+		rawAssets, err := os.ReadFile(opts.AssetsJSON)
+		if err != nil {
+			return MatrixPlanBundle{}, "", err
 		}
-		doc, pErr := decodeJSONObjectUseNumber(rawAssets)
-		if pErr != nil {
-			return MatrixPlanBundle{}, "", pErr
+		doc, err := decodeJSONObjectUseNumber(rawAssets)
+		if err != nil {
+			return MatrixPlanBundle{}, "", err
 		}
 		if det := asMap(doc["details"]); len(det) > 0 {
 			assetsScan = det
@@ -273,31 +389,17 @@ func PlanPendingMatrixCommand(opts PlanMatrixCommandOptions) (MatrixPlanBundle, 
 			assetsScan = doc
 		}
 	}
-
-	nodeName := opts.Node
-	if nodeName == "" {
-		if rawPlat != "" {
-			nodeName = rawPlat
-		} else {
-			nodeName = "local"
-		}
-	}
-	bundle := PlanPendingMatrixFromProfile(cat, evMap, hw, nodeName, assetsScan, MatrixPlanOptions{
-		Suite:           opts.Suite,
-		ReasoningMode:   opts.ReasoningMode,
-		ExpectedVersion: opts.ExpectedVersion,
-		Now:             opts.Now,
+	bundle := PlanPendingMatrixFromProfile(cat, evMap, hw, firstNonEmpty(opts.Node, rawPlat, "local"), assetsScan, MatrixPlanOptions{
+		Suite: opts.Suite, ReasoningMode: opts.ReasoningMode, ExpectedVersion: opts.ExpectedVersion, Now: opts.Now,
 	})
-	hasGroups := len(bundle.MatrixPlan.Groups) > 0
-	if opts.OutPath != "" && hasGroups {
+	if len(bundle.MatrixPlan.Groups) == 0 {
+		return bundle, "empty", nil
+	}
+	if opts.OutPath != "" {
 		if err := WriteMatrixPlan(opts.OutPath, bundle.MatrixPlan); err != nil {
 			return MatrixPlanBundle{}, "", err
 		}
 		bundle.WrittenPlanPath = opts.OutPath
 	}
-	status := "empty"
-	if hasGroups {
-		status = "planned"
-	}
-	return bundle, status, nil
+	return bundle, "planned", nil
 }

@@ -6,6 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
@@ -13,10 +17,8 @@ import (
 )
 
 func readVerifiedJSON(ctx context.Context, targetPath string, id FileIdentity) ([]byte, any, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
 	}
 	raw, err := os.ReadFile(targetPath)
 	if err != nil {
@@ -59,9 +61,7 @@ func ReadBoundJSON(ctx context.Context, targetPath, expectedSHA string) (map[str
 func verifyPolystrataConfig(ctx context.Context, cfg, declaration map[string]any) (FileIdentity, error) {
 	eng, _ := asMap(cfg["engine"])
 	psPath := stringVal(eng["polystrata_config_path"])
-	psSHA := stringVal(eng["polystrata_config_sha256"])
-
-	psFile, err := HashFile(ctx, psPath, psSHA)
+	psFile, err := HashFile(ctx, psPath, stringVal(eng["polystrata_config_sha256"]))
 	if err != nil {
 		return FileIdentity{}, err
 	}
@@ -77,15 +77,11 @@ func verifyPolystrataConfig(ctx context.Context, cfg, declaration map[string]any
 	if dd := stringVal(declaration["data_dir"]); dd != "" {
 		bases = append(bases, dd)
 	}
-	var (
-		assetPath string
-		ctxPtr    *int64
-	)
+	inspect := InspectPolystrataPayload
 	if stringVal(eng["family"]) == "strata" {
-		assetPath, ctxPtr, _, _, err = InspectStrataPayload(payload, bases, true)
-	} else {
-		assetPath, ctxPtr, _, _, err = InspectPolystrataPayload(payload, bases, true)
+		inspect = InspectStrataPayload
 	}
+	assetPath, ctxPtr, _, _, err := inspect(payload, bases, true)
 	if err != nil {
 		var pe *PreparationError
 		if errors.As(err, &pe) {
@@ -99,12 +95,9 @@ func verifyPolystrataConfig(ctx context.Context, cfg, declaration map[string]any
 		return FileIdentity{}, &evidence.PreflightError{Code: "local_engine_model_unreadable"}
 	}
 	expectedModel = filepath.Clean(expectedModel)
-
 	if assetPath == "" {
 		parent := filepath.Dir(psPath)
-		tc, err1 := os.Stat(filepath.Join(parent, "tokenizer_config.json"))
-		ct, err2 := os.Stat(filepath.Join(parent, "chat_template.jinja"))
-		if (err1 == nil && tc.Mode().IsRegular()) || (err2 == nil && ct.Mode().IsRegular()) {
+		if isRegularFile(filepath.Join(parent, "tokenizer_config.json")) || isRegularFile(filepath.Join(parent, "chat_template.jinja")) {
 			if res, ok := safeResolveStrict(parent); ok {
 				assetPath = res
 			}
@@ -127,9 +120,13 @@ func verifyPolystrataConfig(ctx context.Context, cfg, declaration map[string]any
 	return psFile, nil
 }
 
-func verifyModelPath(model map[string]any) error {
-	p := stringVal(model["local_path"])
+func isRegularFile(p string) bool {
 	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func verifyModelPath(model map[string]any) error {
+	info, err := os.Stat(stringVal(model["local_path"]))
 	if err != nil {
 		return &evidence.PreflightError{Code: "local_engine_model_unreadable"}
 	}
@@ -147,14 +144,11 @@ func verifyModelPath(model map[string]any) error {
 
 // InspectLocalAssets mirrors platforms/local_engines/assets.py:assets / _inspect.
 func InspectLocalAssets(ctx context.Context, cfg map[string]any) (map[string]any, []FileIdentity, []FileIdentity, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, nil, err
-		}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, nil, ctx.Err()
 	}
 	eng, _ := asMap(cfg["engine"])
 	model, _ := asMap(cfg["model"])
-
 	runtimeDoc, runtimeFile, err := ReadBoundJSON(ctx, stringVal(eng["installation_path"]), stringVal(eng["installation_sha256"]))
 	if err != nil {
 		return nil, nil, nil, err
@@ -189,6 +183,180 @@ func InspectLocalAssets(ctx context.Context, cfg map[string]any) (map[string]any
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	files := append([]FileIdentity{runtimeFile, templateFile}, extraFiles...)
-	return runtimeDoc, runtimeFiles, files, nil
+	return runtimeDoc, runtimeFiles, append([]FileIdentity{runtimeFile, templateFile}, extraFiles...), nil
+}
+
+const localAssetCacheLimit = 8
+
+type localAssetStamp struct {
+	path    string
+	device  uint64
+	inode   uint64
+	size    int64
+	mtimeNS int64
+}
+
+type cachedLocalAssets struct {
+	runtime      map[string]any
+	runtimeFiles []FileIdentity
+	assetFiles   []FileIdentity
+	stamps       []localAssetStamp
+}
+
+var (
+	localAssetCacheMu    sync.Mutex
+	localAssetCacheOrder []string
+	localAssetCache      = map[string]cachedLocalAssets{}
+)
+
+func localAssetCacheKey(cfg map[string]any) (string, bool) {
+	eng, _ := asMap(cfg["engine"])
+	// Bypass whole-result cache for Strata/PolyStrata so indirect pack dependencies are always re-checked.
+	if isStrataFamily(stringVal(eng["family"])) {
+		return "", false
+	}
+	model, _ := asMap(cfg["model"])
+	cond, _ := asMap(cfg["conditions"])
+	var ctxVal string
+	hasCtx := false
+	if rawCtx, exists := cond["context_size"]; exists {
+		n, ok := asInt64(rawCtx)
+		if !isStrictInt(rawCtx) || !ok {
+			return "", false
+		}
+		hasCtx, ctxVal = true, strconv.FormatInt(n, 10)
+	}
+	hasEnv := false
+	var envKeys []string
+	var envMap map[string]any
+	if rawEnv, exists := eng["environment"]; exists {
+		m, ok := asMap(rawEnv)
+		if !ok {
+			return "", false
+		}
+		hasEnv, envMap = true, m
+		for k, v := range m {
+			if _, ok := v.(string); !ok {
+				return "", false
+			}
+			envKeys = append(envKeys, k)
+		}
+		sort.Strings(envKeys)
+	}
+	var b strings.Builder
+	for _, part := range []string{
+		stringVal(eng["family"]), stringVal(eng["installation_path"]), stringVal(eng["installation_sha256"]),
+		stringVal(eng["polystrata_config_path"]), stringVal(eng["polystrata_config_sha256"]),
+		stringVal(model["local_path"]), stringVal(model["kind"]),
+		stringVal(model["template_path"]), stringVal(model["template_sha256"]),
+		strconv.FormatBool(hasCtx), ctxVal, strconv.FormatBool(hasEnv),
+	} {
+		b.WriteString(part)
+		b.WriteByte(0)
+	}
+	for _, k := range envKeys {
+		b.WriteString(k + "=" + stringVal(envMap[k]) + "\x00")
+	}
+	return b.String(), true
+}
+
+func statLocalAssetStamp(p string) (localAssetStamp, bool) {
+	info, err := os.Stat(p)
+	if err != nil {
+		return localAssetStamp{}, false
+	}
+	dev, ino, ok := pathDevIno(p, info)
+	if !ok || ino == 0 {
+		return localAssetStamp{}, false
+	}
+	return localAssetStamp{path: p, device: dev, inode: ino, size: info.Size(), mtimeNS: info.ModTime().UnixNano()}, true
+}
+
+func buildLocalAssetStamps(ids []FileIdentity) ([]localAssetStamp, bool) {
+	stamps := make([]localAssetStamp, 0, len(ids)*2)
+	seen := map[string]bool{}
+	add := func(p string) bool {
+		if seen[p] {
+			return true
+		}
+		seen[p] = true
+		st, ok := statLocalAssetStamp(p)
+		if !ok {
+			return false
+		}
+		stamps = append(stamps, st)
+		return true
+	}
+	for _, item := range ids {
+		if !add(item.Path) || !add(filepath.Dir(item.Path)) {
+			return nil, false
+		}
+	}
+	return stamps, len(stamps) > 0
+}
+
+func localAssetStampsUnchanged(stamps []localAssetStamp) bool {
+	if len(stamps) == 0 {
+		return false
+	}
+	for _, st := range stamps {
+		if cur, ok := statLocalAssetStamp(st.path); !ok || cur != st {
+			return false
+		}
+	}
+	return true
+}
+
+// InspectLocalAssetsCached returns InspectLocalAssets results backed by a bounded, stat-validated cache.
+func InspectLocalAssetsCached(ctx context.Context, cfg map[string]any) (map[string]any, []FileIdentity, []FileIdentity, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, nil, ctx.Err()
+	}
+	eng, _ := asMap(cfg["engine"])
+	model, _ := asMap(cfg["model"])
+	key, cacheable := localAssetCacheKey(cfg)
+	if cacheable {
+		localAssetCacheMu.Lock()
+		cached, ok := localAssetCache[key]
+		localAssetCacheMu.Unlock()
+		if ok && localAssetStampsUnchanged(cached.stamps) {
+			if _, _, pErr := CheckFamilyPlatform(stringVal(eng["family"])); pErr == nil && verifyModelPath(model) == nil {
+				return deepCopyMap(cached.runtime), append([]FileIdentity(nil), cached.runtimeFiles...), append([]FileIdentity(nil), cached.assetFiles...), nil
+			}
+		}
+	}
+	runtimeDoc, runtimeFiles, assetFiles, err := InspectLocalAssets(ctx, cfg)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if cacheable {
+		allIDs := append(append([]FileIdentity(nil), runtimeFiles...), assetFiles...)
+		unchanged := true
+		for _, id := range allIDs {
+			if !id.Unchanged() {
+				unchanged = false
+				break
+			}
+		}
+		if unchanged {
+			if stamps, ok := buildLocalAssetStamps(allIDs); ok {
+				localAssetCacheMu.Lock()
+				if _, exists := localAssetCache[key]; !exists {
+					localAssetCacheOrder = append(localAssetCacheOrder, key)
+				}
+				localAssetCache[key] = cachedLocalAssets{
+					runtime:      deepCopyMap(runtimeDoc),
+					runtimeFiles: append([]FileIdentity(nil), runtimeFiles...),
+					assetFiles:   append([]FileIdentity(nil), assetFiles...),
+					stamps:       stamps,
+				}
+				for len(localAssetCacheOrder) > localAssetCacheLimit {
+					delete(localAssetCache, localAssetCacheOrder[0])
+					localAssetCacheOrder = localAssetCacheOrder[1:]
+				}
+				localAssetCacheMu.Unlock()
+			}
+		}
+	}
+	return runtimeDoc, runtimeFiles, assetFiles, nil
 }

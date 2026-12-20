@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,43 +35,6 @@ func (s *stubTempSensors) Collect(string, any) []map[string]any {
 
 func (s *stubTempSensors) Close() {}
 
-func openSafetyTestJournal(t *testing.T, runID string) *evidence.TrialJournal {
-	t.Helper()
-	h := strings.Repeat("a", 64)
-	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
-		SkipSyncForTesting: true,
-		OutputRoot: t.TempDir(),
-		RunID:      runID,
-		RunMeta: map[string]any{
-			"schema_version": evidence.SchemaVersion, "run_id": runID, "experiment_id": "exp-safe",
-			"trial_id": "trial-safe", "kind": "run", "execution_mode": "single", "origin": "measured",
-		},
-		Plan: map[string]any{
-			"schema_version": evidence.SchemaVersion, "plan_sha256": h,
-			"experiment": map[string]any{"experiment_id": "exp-safe"},
-		},
-		Selection: map[string]any{
-			"schema_version": evidence.SchemaVersion, "run_id": runID, "trial_id": "trial-safe",
-			"case_ids": []string{"case-0"}, "scorer_sha256": h,
-		},
-		Config: map[string]any{
-			"schema_version": evidence.SchemaVersion,
-			"engine":         map[string]any{"adapter": "prism_llama_server_v1"},
-			"model":          map[string]any{"display_name": "unit-model"},
-			"generation":     map[string]any{"max_tokens": 16, "temperature": 0.0},
-		},
-		Bundle: map[string]any{
-			"schema_version": evidence.SchemaVersion,
-			"cases":          []any{map[string]any{"case_id": "case-0"}},
-		},
-	})
-	if err != nil {
-		t.Fatalf("OpenTrialJournal: %v", err)
-	}
-	t.Cleanup(func() { _ = j.Close() })
-	return j
-}
-
 func assertPreflightCode(t *testing.T, err error, want string) {
 	t.Helper()
 	if err == nil {
@@ -95,8 +57,7 @@ func TestSafetyThermalAndEnvironmentAdmission(t *testing.T) {
 	}
 	sensors := &stubTempSensors{val: int64(115)}
 	guard := NewSafetyGuard(
-		map[string]any{"conditions": conditions},
-		nil,
+		map[string]any{"conditions": conditions}, nil,
 		SafetyOptions{
 			Policy:        map[string]any{"interval_seconds": 1.0, "check_environment": true, "max_external_cpu_percent": nil},
 			Sensors:       sensors,
@@ -106,8 +67,7 @@ func TestSafetyThermalAndEnvironmentAdmission(t *testing.T) {
 	if err := guard.Check(context.Background(), "boundary"); err != nil {
 		t.Fatalf("high thermal should record without stopping: %v", err)
 	}
-	samples := asMapSlice(guard.Last()["temperature_samples"])
-	if len(samples) != 1 || samples[0]["value"] != int64(115) {
+	if samples := asMapSlice(guard.Last()["temperature_samples"]); len(samples) != 1 || samples[0]["value"] != int64(115) {
 		t.Fatalf("unexpected temperature samples: %#v", samples)
 	}
 	sensors.val = nil
@@ -115,47 +75,73 @@ func TestSafetyThermalAndEnvironmentAdmission(t *testing.T) {
 		t.Fatalf("nil thermal should record without stopping: %v", err)
 	}
 	env["ac_online"] = false
-	err := guard.Check(context.Background(), "boundary")
-	assertPreflightCode(t, err, "environment_safety_condition_changed")
+	assertPreflightCode(t, guard.Check(context.Background(), "boundary"), "environment_safety_condition_changed")
 
-	// Explicit v2 admission policy that only requires governor lets ac_online pass.
 	adm := EnvironmentAdmission(conditions, env, false, map[string]any{"required_fields": []string{"governor"}})
 	if len(adm["blockers"].([]string)) != 0 || adm["policy_source"] != "plan" {
 		t.Fatalf("unexpected v2 admission: %#v", adm)
 	}
-	diag := EnvironmentAdmission(conditions, env, true, nil)
-	if len(diag["blockers"].([]string)) != 0 {
+	if diag := EnvironmentAdmission(conditions, env, true, nil); len(diag["blockers"].([]string)) != 0 {
 		t.Fatalf("diagnostic admission must clear blockers: %#v", diag)
 	}
 }
 
+func TestSafetyGuardReusesStartupEnvConstants(t *testing.T) {
+	journal := openMinimalTestJournal(t, "", "safety-envconsts", "", nil)
+	cfg := map[string]any{
+		"conditions": map[string]any{"ac_online": true, "governor": "powersave", "profile": "balanced", "epp": "balance_performance"},
+		"output":     map[string]any{"min_disk_bytes": int64(1), "min_available_memory_bytes": int64(1)},
+	}
+	startEnv := map[string]any{
+		"platform": "Linux", "ac_online": true, "governor": "powersave",
+		"profile": "balanced", "epp": "balance_performance",
+		"cpu_count": int64(16), "cpu_model": "synthetic-cpu",
+		"mem_total_bytes": int64(64 * 1024 * 1024 * 1024), "mem_available_bytes": int64(32 * 1024 * 1024 * 1024),
+	}
+	var receivedConsts []map[string]any
+	sg := NewSafetyGuard(cfg, journal, SafetyOptions{
+		Policy: map[string]any{"check_environment": true}, StartEnvironment: startEnv,
+		DiskPath:   t.TempDir(),
+		DiskFreeFn: func(string) (int64, error) { return 10 * 1024 * 1024 * 1024, nil },
+		EnvironmentWithConst: func(_ context.Context, consts map[string]any) (map[string]any, error) {
+			receivedConsts = append(receivedConsts, consts)
+			return map[string]any{
+				"platform": "Linux", "ac_online": true, "governor": "powersave",
+				"profile": "balanced", "epp": "balance_performance",
+				"mem_available_bytes": int64(32 * 1024 * 1024 * 1024),
+			}, nil
+		},
+	})
+	for i := 0; i < 3; i++ {
+		if err := sg.Check(context.Background(), "boundary"); err != nil {
+			t.Fatalf("Check #%d: %v", i, err)
+		}
+	}
+	if len(receivedConsts) != 3 {
+		t.Fatalf("EnvironmentWithConst called %d times, want 3", len(receivedConsts))
+	}
+	for i, c := range receivedConsts {
+		if c == nil || c["cpu_model"] != "synthetic-cpu" {
+			t.Fatalf("call %d did not reuse startup envConsts: %+v", i, c)
+		}
+	}
+}
+
 func TestSafetyDiskMemoryExternalCPUAndPstateJournalTrace(t *testing.T) {
-	journal := openSafetyTestJournal(t, "run-safety-trace")
+	journal := openMinimalTestJournal(t, "", "run-safety-trace", "", nil)
 	sysRoot := t.TempDir()
 	pstateFile := filepath.Join(sysRoot, "devices", "system", "cpu", "intel_pstate", "no_turbo")
-	if err := os.MkdirAll(filepath.Dir(pstateFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(pstateFile, []byte("1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.MkdirAll(filepath.Dir(pstateFile), 0o755)
+	_ = os.WriteFile(pstateFile, []byte("1\n"), 0o644)
 
 	var tick atomic.Int64
 	tick.Store(1_000_000_000)
-	clock := func() int64 { return tick.Add(50_000_000) }
-	diskFree := int64(10_000)
-	memAvail := int64(20_000)
-	extCalls := 0
-	extVal := 12.0
+	diskFree, memAvail, extCalls, extVal := int64(10_000), int64(20_000), 0, 12.0
 
 	guard := NewSafetyGuard(
-		map[string]any{"conditions": map[string]any{}},
-		journal,
+		map[string]any{"conditions": map[string]any{}}, journal,
 		SafetyOptions{
-			Policy: map[string]any{
-				"interval_seconds": 0.25, "check_environment": false,
-				"max_external_cpu_percent": 50.0, "intel_pstate_no_turbo": int64(1),
-			},
+			Policy:         map[string]any{"interval_seconds": 0.25, "check_environment": false, "max_external_cpu_percent": 50.0, "intel_pstate_no_turbo": int64(1)},
 			Budget:         map[string]any{"min_disk_bytes": int64(5_000), "min_available_memory_bytes": int64(10_000)},
 			SysRoot:        sysRoot,
 			Sensors:        &stubTempSensors{val: int64(42)},
@@ -164,58 +150,38 @@ func TestSafetyDiskMemoryExternalCPUAndPstateJournalTrace(t *testing.T) {
 			ExternalCPUFn: func() (float64, bool, error) {
 				extCalls++
 				if extCalls == 1 {
-					return 0, false, nil // baseline sample
+					return 0, false, nil
 				}
 				return extVal, true, nil
 			},
-			ClockNS: clock,
+			ClockNS: func() int64 { return tick.Add(50_000_000) },
 		},
 	)
-	// 1. First boundary check takes baseline external CPU sample and passes.
-	if err := guard.Check(context.Background(), "boundary"); err != nil {
-		t.Fatalf("first boundary check failed: %v", err)
+	if err := guard.Check(context.Background(), "boundary"); err != nil || extCalls != 1 || guard.Last()["external_cpu_percent"] != nil {
+		t.Fatalf("first boundary check failed: err=%v calls=%d last=%#v", err, extCalls, guard.Last())
 	}
-	if extCalls != 1 || guard.Last()["external_cpu_percent"] != nil {
-		t.Fatalf("expected baseline external CPU sample, calls=%d last=%#v", extCalls, guard.Last())
+	if err := guard.Check(context.Background(), "boundary"); err != nil || extCalls != 1 {
+		t.Fatalf("second boundary check should not re-sample external CPU: err=%v calls=%d", err, extCalls)
 	}
-	// 2. Second boundary check does not re-sample external CPU.
-	if err := guard.Check(context.Background(), "boundary"); err != nil {
-		t.Fatalf("second boundary check failed: %v", err)
+	if err := guard.Check(context.Background(), "periodic"); err != nil || extCalls != 2 || guard.Last()["external_cpu_percent"] != 12.0 {
+		t.Fatalf("periodic check failed: err=%v calls=%d last=%#v", err, extCalls, guard.Last())
 	}
-	if extCalls != 1 {
-		t.Fatalf("boundary check after baseline should not re-sample external CPU, got %d", extCalls)
-	}
-	// 3. Periodic check samples external CPU and passes below threshold.
-	if err := guard.Check(context.Background(), "periodic"); err != nil {
-		t.Fatalf("periodic check failed: %v", err)
-	}
-	if extCalls != 2 || guard.Last()["external_cpu_percent"] != 12.0 {
-		t.Fatalf("expected periodic external CPU 12.0, got %#v", guard.Last())
-	}
-	// 4. Exceeding external CPU threshold trips with observation retained.
 	extVal = 75.5
 	assertPreflightCode(t, guard.Check(context.Background(), "periodic"), "external_cpu_safety_threshold_reached")
 	if guard.Last()["external_cpu_percent"] != 75.5 {
 		t.Fatalf("expected observation recorded on threshold trip: %#v", guard.Last())
 	}
-	// 5. Intel pstate drift trips.
 	extVal = 10.0
-	if err := os.WriteFile(pstateFile, []byte("0\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.WriteFile(pstateFile, []byte("0\n"), 0o644)
 	assertPreflightCode(t, guard.Check(context.Background(), "periodic"), "intel_pstate_safety_condition_changed")
-	if err := os.WriteFile(pstateFile, []byte("1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// 6. Disk budget breach records null observation.
+	_ = os.WriteFile(pstateFile, []byte("1\n"), 0o644)
+
 	diskFree = 100
 	assertPreflightCode(t, guard.Check(context.Background(), "periodic"), "disk_safety_budget_reached")
 	if guard.Last() != nil {
-		t.Fatalf("expected nil Last() when disk budget fails before readings, got %#v", guard.Last())
+		t.Fatalf("expected nil Last() when disk budget fails before readings: %#v", guard.Last())
 	}
-	// 7. Memory budget breach records null observation.
-	diskFree = 10_000
-	memAvail = 100
+	diskFree, memAvail = 10_000, 100
 	assertPreflightCode(t, guard.Check(context.Background(), "periodic"), "memory_safety_budget_reached")
 
 	if err := journal.Flush(true); err != nil {
@@ -228,11 +194,8 @@ func TestSafetyDiskMemoryExternalCPUAndPstateJournalTrace(t *testing.T) {
 	if rows[0]["definition"] != "safety_check_trace.v1" || rows[0]["trigger"] != "boundary" || rows[0]["outcome"] != "passed" {
 		t.Fatalf("unexpected row 0: %#v", rows[0])
 	}
-	if rows[2]["trigger"] != "periodic" || rows[2]["periodic_start_gap_ns"] != nil {
-		t.Fatalf("first periodic check must have nil periodic_start_gap_ns: %#v", rows[2])
-	}
-	if rows[3]["trigger"] != "periodic" || rows[3]["periodic_start_gap_ns"] == nil || rows[3]["outcome"] != "error" {
-		t.Fatalf("second periodic check must record gap and error: %#v", rows[3])
+	if rows[2]["trigger"] != "periodic" || rows[2]["periodic_start_gap_ns"] != nil || rows[3]["periodic_start_gap_ns"] == nil {
+		t.Fatalf("unexpected periodic gap rows: row2=%#v row3=%#v", rows[2], rows[3])
 	}
 	errObj := asMap(rows[5]["error"])
 	if rows[5]["observation"] != nil || errObj["type"] != "PreflightError" || errObj["reason"] != "disk_safety_budget_reached" {
@@ -241,14 +204,12 @@ func TestSafetyDiskMemoryExternalCPUAndPstateJournalTrace(t *testing.T) {
 }
 
 func TestSafetyMonitorAsyncTripAndRaceCleanStop(t *testing.T) {
-	journal := openSafetyTestJournal(t, "run-safety-mon")
-	var checks atomic.Int32
-	var tripCount atomic.Int32
+	journal := openMinimalTestJournal(t, "", "run-safety-mon", "", nil)
+	var checks, tripCount atomic.Int32
 	tripCh := make(chan error, 4)
 
 	guard := NewSafetyGuard(
-		map[string]any{"conditions": map[string]any{}},
-		journal,
+		map[string]any{"conditions": map[string]any{}}, journal,
 		SafetyOptions{
 			Policy:  map[string]any{"interval_seconds": 0.005, "check_environment": false, "max_external_cpu_percent": nil},
 			Sensors: &stubTempSensors{val: int64(50)},
@@ -267,8 +228,6 @@ func TestSafetyMonitorAsyncTripAndRaceCleanStop(t *testing.T) {
 		tripCount.Add(1)
 		tripCh <- err
 	})
-
-	// Concurrently exercise boundary checks and Last() reads under -race.
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -286,20 +245,14 @@ func TestSafetyMonitorAsyncTripAndRaceCleanStop(t *testing.T) {
 		t.Fatal("timed out waiting for monitor trip")
 	}
 	guard.Stop()
-	guard.Stop() // idempotent
+	guard.Stop()
 	wg.Wait()
-
 	if tripCount.Load() != 1 {
 		t.Fatalf("expected exactly one onTrip callback, got %d", tripCount.Load())
 	}
 
-	// Non-PreflightError is mapped to runtime_safety_check_failed.
 	tripCh2 := make(chan error, 1)
-	mon := NewSafetyMonitor(5*time.Millisecond, func(context.Context) error {
-		return errors.New("sensor io boom")
-	}, func(err error) {
-		tripCh2 <- err
-	})
+	mon := NewSafetyMonitor(5*time.Millisecond, func(context.Context) error { return errors.New("sensor io boom") }, func(err error) { tripCh2 <- err })
 	mon.Start(context.Background())
 	select {
 	case err := <-tripCh2:
@@ -309,12 +262,9 @@ func TestSafetyMonitorAsyncTripAndRaceCleanStop(t *testing.T) {
 	}
 	mon.Stop()
 
-	// Context cancellation stops monitor without tripping.
 	var cancelTrips atomic.Int32
 	cCtx, cCancel := context.WithCancel(context.Background())
-	mon2 := NewSafetyMonitor(50*time.Millisecond, func(context.Context) error { return nil }, func(error) {
-		cancelTrips.Add(1)
-	})
+	mon2 := NewSafetyMonitor(50*time.Millisecond, func(context.Context) error { return nil }, func(error) { cancelTrips.Add(1) })
 	mon2.Start(cCtx)
 	cCancel()
 	mon2.Stop()

@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -11,34 +12,35 @@ import (
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/evidence"
 )
 
-// ConfigDefaults returns a fresh copy of CONFIG_DEFAULTS matching contracts/schemas_config.py
-// (preserving int64 values including execution.idle_wait_seconds = 5).
+var (
+	legacyPathFields = [][2]string{
+		{"model", "local_path"}, {"model", "template_path"}, {"engine", "binary_path"},
+		{"engine", "runtime_library_manifest"}, {"bundle", "path"}, {"output", "root"},
+	}
+	localPathFields = [][2]string{
+		{"model", "local_path"}, {"model", "template_path"}, {"engine", "installation_path"},
+		{"engine", "working_directory"}, {"engine", "polystrata_config_path"},
+		{"endpoint", "binding_path"}, {"bundle", "path"}, {"output", "root"},
+	}
+)
+
+// ConfigDefaults returns a fresh copy of CONFIG_DEFAULTS matching contracts/schemas_config.py.
 func ConfigDefaults() map[string]map[string]any {
 	return map[string]map[string]any{
 		"execution": {
-			"concurrency":       int64(1),
-			"repeats":           int64(1),
-			"order":             "fixed",
-			"timeout_seconds":   int64(180),
-			"warmup_count":      int64(0),
-			"warmup_prompt":     "请只回答：准备就绪",
-			"probe_prompt":      "请只用中文回答：中国的首都是哪里？只回答城市名。",
+			"concurrency": int64(1), "repeats": int64(1), "order": "fixed",
+			"timeout_seconds": int64(180), "warmup_count": int64(0),
+			"warmup_prompt": "请只回答：准备就绪",
+			"probe_prompt":  "请只用中文回答：中国的首都是哪里？只回答城市名。",
 			"idle_wait_seconds": int64(5),
 		},
 		"telemetry": {
-			"interval_ms":            int64(500),
-			"baseline_seconds":       int64(0),
-			"system_memory_required": true,
-			"service_rss_required":   false,
-			"window_definition":      "v1",
+			"interval_ms": int64(500), "baseline_seconds": int64(0),
+			"system_memory_required": true, "service_rss_required": false, "window_definition": "v1",
 		},
-		"evidence": {
-			"parameter_evidence": []any{},
-			"service_evidence":   []any{},
-		},
+		"evidence": {"parameter_evidence": []any{}, "service_evidence": []any{}},
 		"output": {
 			"min_disk_bytes":             int64(5 * 1024 * 1024 * 1024),
 			"min_available_memory_bytes": int64(8 * 1024 * 1024 * 1024),
@@ -46,7 +48,7 @@ func ConfigDefaults() map[string]map[string]any {
 	}
 }
 
-// ReadDocument reads at most MaxDocumentBytes from path, returning a ContractError if exceeded.
+// ReadDocument reads at most MaxDocumentBytes from path.
 func ReadDocument(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -58,20 +60,19 @@ func ReadDocument(path string) ([]byte, error) {
 		return nil, err
 	}
 	if len(raw) > MaxDocumentBytes {
-		return nil, &evidence.ContractError{Field: "document", Reason: "exceeds size limit"}
+		return nil, planContractErr("document", "exceeds size limit")
 	}
 	return raw, nil
 }
 
-// ParseTOML strictly validates UTF-8 and decodes a TOML document into map[string]any,
-// preserving int64 vs float64 distinctions.
+// ParseTOML strictly validates UTF-8 and decodes a TOML document into map[string]any.
 func ParseTOML(raw []byte, errField, errReason string) (map[string]any, error) {
 	if !utf8.Valid(raw) {
-		return nil, &evidence.ContractError{Field: errField, Reason: errReason}
+		return nil, planContractErr(errField, errReason)
 	}
 	var doc map[string]any
 	if _, err := toml.Decode(string(raw), &doc); err != nil {
-		return nil, &evidence.ContractError{Field: errField, Reason: errReason}
+		return nil, planContractErr(errField, errReason)
 	}
 	if doc == nil {
 		doc = map[string]any{}
@@ -79,8 +80,6 @@ func ParseTOML(raw []byte, errField, errReason string) (map[string]any, error) {
 	return normalizeTOMLValue(doc).(map[string]any), nil
 }
 
-// normalizeTOMLValue converts BurntSushi []map[string]any arrays of tables to []any
-// so downstream schema validation and canonical JSON see uniform map/slice types.
 func normalizeTOMLValue(v any) any {
 	switch val := v.(type) {
 	case map[string]any:
@@ -101,64 +100,122 @@ func normalizeTOMLValue(v any) any {
 			out[i] = normalizeTOMLValue(item)
 		}
 		return out
-	default:
-		return v
 	}
+	return v
 }
 
 // ParseJSONObject parses strict UTF-8 JSON and requires a top-level JSON object.
 func ParseJSONObject(raw []byte, errField string) (map[string]any, error) {
 	if !utf8.Valid(raw) {
-		return nil, &evidence.ContractError{Field: errField, Reason: "invalid UTF-8"}
+		return nil, planContractErr(errField, "invalid UTF-8")
 	}
 	parsed, err := canonicaljson.ParseStrict(raw)
 	if err != nil {
-		return nil, &evidence.ContractError{Field: errField, Reason: sanitizeJSONReason(err)}
+		return nil, planContractErr(errField, sanitizeJSONReason(err))
 	}
 	obj, ok := parsed.(map[string]any)
 	if !ok {
-		return nil, &evidence.ContractError{Field: errField, Reason: "invalid type or non-finite number"}
+		return nil, planContractErr(errField, "invalid type or non-finite number")
 	}
 	return obj, nil
 }
 
 func sanitizeJSONReason(err error) string {
 	msg := err.Error()
-	switch {
-	case strings.Contains(msg, "duplicate JSON object key"):
+	if strings.Contains(msg, "duplicate JSON object key") {
 		return "duplicate JSON key"
-	case strings.Contains(msg, "non-finite JSON"):
+	}
+	if strings.Contains(msg, "non-finite JSON") {
 		return "non-finite JSON number"
-	default:
-		return "invalid JSON syntax or nesting"
 	}
+	return "invalid JSON syntax or nesting"
 }
 
-func loadBundleDocument(bundlePath string) (string, map[string]any, error) {
-	raw, err := ReadDocument(bundlePath)
-	if err != nil {
-		return "", nil, err
-	}
-	if !utf8.Valid(raw) {
-		return "", nil, &evidence.ContractError{Field: "bundle", Reason: "invalid UTF-8"}
-	}
-	parsed, err := canonicaljson.ParseStrict(raw)
-	if err != nil {
-		return "", nil, &evidence.ContractError{Field: "bundle", Reason: sanitizeJSONReason(err)}
-	}
-	if err := requireInput(parsed, "bundle"); err != nil {
-		return "", nil, err
-	}
-	doc, err := bundles.ValidateBundleBytes(raw)
-	if err != nil {
-		return "", nil, err
-	}
-	ver, _ := doc["version"].(string)
-	return ver, doc, nil
+// NormalizeConfig applies CONFIG_DEFAULTS, validates runtime semantics, and resolves paths.
+func NormalizeConfig(raw map[string]any, baseDir string) (map[string]any, error) {
+	return normalizeConfigDict(raw, baseDir, true, false)
 }
 
-// LoadConfigWithBundle loads, normalizes, and validates a .toml or .json config file
-// along with its referenced bundle JSON document.
+func normalizeConfigDict(incoming map[string]any, baseDir string, applyDefaults, skipWinAbsOnWindows bool) (map[string]any, error) {
+	if incoming == nil {
+		return nil, planContractErr("config", "invalid schema version")
+	}
+	normalized := deepCopyMap(incoming)
+	if applyDefaults {
+		if err := requireInput(normalized, "config"); err != nil {
+			return nil, err
+		}
+		if err := validateConfigDocument("config_input", normalized); err != nil {
+			return nil, err
+		}
+		for section, defaults := range ConfigDefaults() {
+			target, ok := asMap(normalized[section])
+			if !ok {
+				target = map[string]any{}
+				normalized[section] = target
+			}
+			for key, val := range defaults {
+				if _, exists := target[key]; !exists {
+					target[key] = deepCopyValue(val)
+				}
+			}
+		}
+	}
+	if err := ValidateRuntimeConfig(normalized); err != nil {
+		return nil, err
+	}
+	isLab := isLabAdapter(stringVal(asMapOrEmpty(normalized["engine"])["adapter"]))
+	skipWinAbs := isLab && (skipWinAbsOnWindows || runtime.GOOS != "windows")
+
+	fields := legacyPathFields
+	if IsLocalConfig(normalized) {
+		fields = localPathFields
+	}
+	for _, pair := range fields {
+		sec, ok := asMap(normalized[pair[0]])
+		if !ok {
+			continue
+		}
+		rawPath, exists := sec[pair[1]]
+		if !exists {
+			continue
+		}
+		s := stringVal(rawPath)
+		if skipWinAbs && isWindowsAbsPath(s) {
+			continue
+		}
+		resolved, err := resolveFrom(baseDir, s)
+		if err != nil {
+			return nil, err
+		}
+		sec[pair[1]] = resolved
+	}
+	if modelCfg, ok := asMap(normalized["model"]); ok && !isLab {
+		if s, ok := modelCfg["component_ledger_path"].(string); ok {
+			resolved, err := resolveFrom(baseDir, s)
+			if err != nil {
+				return nil, err
+			}
+			modelCfg["component_ledger_path"] = resolved
+		}
+	}
+	evCfg := asMapOrEmpty(normalized["evidence"])
+	for _, key := range []string{"parameter_evidence", "service_evidence"} {
+		items, _ := stringSlice(evCfg[key])
+		resolved := make([]any, len(items))
+		for i, item := range items {
+			p, err := resolveFrom(baseDir, item)
+			if err != nil {
+				return nil, err
+			}
+			resolved[i] = p
+		}
+		evCfg[key] = resolved
+	}
+	return normalized, nil
+}
+
+// LoadConfigWithBundle loads, normalizes, and validates a .toml or .json config and its bundle.
 func LoadConfigWithBundle(configPath string) (*LoadedConfig, error) {
 	source, err := resolvePath(configPath)
 	if err != nil {
@@ -168,45 +225,44 @@ func LoadConfigWithBundle(configPath string) (*LoadedConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	isJSON := strings.EqualFold(filepath.Ext(source), ".json")
 	var incoming map[string]any
 	mediaType := "application/toml"
-	if isJSON {
+	if strings.EqualFold(filepath.Ext(source), ".json") {
 		mediaType = "application/json"
 		incoming, err = ParseJSONObject(raw, "config")
-		if err != nil {
-			return nil, err
-		}
 	} else {
 		incoming, err = ParseTOML(raw, "config", "invalid UTF-8 TOML syntax")
-		if err != nil {
-			return nil, err
-		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	normalized, err := NormalizeConfig(incoming, filepath.Dir(source))
 	if err != nil {
 		return nil, err
 	}
-	bundleCfg, _ := asMap(normalized["bundle"])
-	bundlePath, _ := bundleCfg["path"].(string)
-	expectedVersion, _ := bundleCfg["version"].(string)
-	bundleVersion, bundleDoc, err := loadBundleDocument(bundlePath)
+	bundleCfg := asMapOrEmpty(normalized["bundle"])
+	bndRaw, err := ReadDocument(stringVal(bundleCfg["path"]))
 	if err != nil {
 		return nil, err
 	}
-	if bundleVersion != expectedVersion {
-		return nil, &evidence.ContractError{Field: "config.bundle.version", Reason: "does not match corpus version"}
+	parsedBnd, err := ParseJSONObject(bndRaw, "bundle")
+	if err != nil {
+		return nil, err
 	}
-	return &LoadedConfig{
-		Source:          source,
-		Config:          normalized,
-		Bundle:          bundleDoc,
-		SourceData:      raw,
-		SourceMediaType: mediaType,
-	}, nil
+	if err := requireInput(parsedBnd, "bundle"); err != nil {
+		return nil, err
+	}
+	bundleDoc, err := bundles.ValidateBundleBytes(bndRaw)
+	if err != nil {
+		return nil, err
+	}
+	if stringVal(bundleDoc["version"]) != stringVal(bundleCfg["version"]) {
+		return nil, planContractErr("config.bundle.version", "does not match corpus version")
+	}
+	return &LoadedConfig{Source: source, Config: normalized, Bundle: bundleDoc, SourceData: raw, SourceMediaType: mediaType}, nil
 }
 
-// LoadConfig loads, normalizes, and validates a .toml or .json config file (including its bundle).
+// LoadConfig loads, normalizes, and validates a .toml or .json config file.
 func LoadConfig(path string) (map[string]any, error) {
 	loaded, err := LoadConfigWithBundle(path)
 	if err != nil {

@@ -13,23 +13,6 @@ import (
 	rt "inferyard/internal/runtime"
 )
 
-// resolveExecPath resolves raw paths without trimming whitespace,
-// expanding symlinks left-to-right before applying "..".
-func resolveExecPath(raw string) (string, error) {
-	return evidence.ResolvePath(raw)
-}
-
-func emitExecIOError(cmd string) int {
-	_, _ = fmt.Fprintln(os.Stderr, "local input/output error; check file accessibility")
-	return emitResult(exitError, commandResult{
-		Command:      cmd,
-		Status:       "error",
-		Completeness: "incomplete",
-		Limitations:  []string{"io_error"},
-		Details:      nil,
-	})
-}
-
 func emitRuntimeResult(cmd string, res rt.RunResult) int {
 	if res.Stderr != "" {
 		_, _ = fmt.Fprint(os.Stderr, res.Stderr)
@@ -39,22 +22,30 @@ func emitRuntimeResult(cmd string, res rt.RunResult) int {
 		det = res.Details
 	}
 	return emitResult(res.ExitCode, commandResult{
-		Command:      cmd,
-		Status:       res.Status,
-		Completeness: res.Completeness,
-		RunID:        res.RunID,
-		EvidenceDir:  res.EvidenceDir,
-		Limitations:  res.Limitations,
-		Details:      det,
+		Command: cmd, Status: res.Status, Completeness: res.Completeness,
+		RunID: res.RunID, EvidenceDir: res.EvidenceDir, Limitations: res.Limitations, Details: det,
 	})
 }
 
 func validateExecEndpointAndPID(cmd, endpointURL string, pid int) (int, bool) {
 	if err := config.ValidateEndpoint(endpointURL); err != nil {
-		return handleExecutionError(cmd, err), false
+		return emitCmdError(cmd, err, cmdErrCfg{}), false
 	}
 	if pid <= 0 {
 		return emitBlocked(cmd, "endpoint.server_pid", "must be positive"), false
+	}
+	return exitOK, true
+}
+
+func resolveOptionalExecPaths(cmd string, fs *flag.FlagSet, pairs ...struct{ name, raw string; dst *string }) (int, bool) {
+	for _, p := range pairs {
+		if flagWasSet(fs, p.name) {
+			resolved, err := evidence.ResolvePath(p.raw)
+			if err != nil {
+				return emitIOFailure(cmd, ""), false
+			}
+			*p.dst = resolved
+		}
 	}
 	return exitOK, true
 }
@@ -64,37 +55,27 @@ func runProbe(args []string) int {
 	configFlag := fs.String("config", "", "configuration TOML/JSON path (required)")
 	recoveryConfirmFlag := fs.String("recovery-confirm", "", "dirty host-state recovery token")
 	recoveryNoteFlag := fs.String("recovery-note", "", "operator recovery confirmation note")
-	if code, ok := parseFlagSet(fs, "probe", args); !ok {
+	if code, ok := parseFlags(fs, "probe", args, flagSpec{required: []string{"config"}}); !ok {
 		return code
-	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("probe", "unexpected positional arguments")
-	}
-	if !flagWasSet(fs, "config") {
-		return emitArgumentError("probe", "--config is required")
 	}
 	if (*recoveryConfirmFlag != "") != (*recoveryNoteFlag != "") {
 		return emitArgumentError("probe", "recovery confirmation and note must be provided together")
 	}
-	resolvedCfg, err := resolveExecPath(*configFlag)
+	resolvedCfg, err := evidence.ResolvePath(*configFlag)
 	if err != nil {
-		return emitExecIOError("probe")
+		return emitIOFailure("probe", "")
 	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	res := rt.ExecuteProbe(ctx, rt.SingleRunOptions{
-		ConfigPath:    resolvedCfg,
-		RecoveryToken: *recoveryConfirmFlag,
-		RecoveryNote:  *recoveryNoteFlag,
-		LiveEvents:    evidence.NewLiveEventEmitter(nil),
-	})
-	return emitRuntimeResult("probe", res)
+	return emitRuntimeResult("probe", rt.ExecuteProbe(ctx, rt.SingleRunOptions{
+		ConfigPath: resolvedCfg, RecoveryToken: *recoveryConfirmFlag, RecoveryNote: *recoveryNoteFlag,
+		LiveEvents: evidence.NewLiveEventEmitter(nil),
+	}))
 }
 
 func runExec(args []string) int {
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	const cmd = "run"
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	configFlag := fs.String("config", "", "single-service configuration TOML/JSON path")
 	rerunFromFlag := fs.String("rerun-from", "", "sealed single run directory to rerun on a fresh service")
 	planFlag := fs.String("plan", "", "frozen plan directory or plan.json path")
@@ -108,149 +89,95 @@ func runExec(args []string) int {
 	apiKeyEnvFlag := fs.String("api-key-env", "", "environment variable name holding optional bearer API key")
 	recoveryConfirmFlag := fs.String("recovery-confirm", "", "dirty host-state recovery token")
 	recoveryNoteFlag := fs.String("recovery-note", "", "operator recovery confirmation note")
-	if code, ok := parseFlagSet(fs, "run", args); !ok {
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{noFalse: []string{"diagnostic"}}); !ok {
 		return code
 	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("run", "unexpected positional arguments")
-	}
-	if code, ok := rejectExplicitFalseFlags(fs, "run", boolFlagCheck{"diagnostic", diagnosticFlag}); !ok {
-		return code
-	}
-
-	hasCfg := flagWasSet(fs, "config")
-	hasRerun := flagWasSet(fs, "rerun-from")
-	hasPlan := flagWasSet(fs, "plan")
+	hasCfg, hasRerun, hasPlan := flagWasSet(fs, "config"), flagWasSet(fs, "rerun-from"), flagWasSet(fs, "plan")
 	originCount := 0
-	for _, set := range []bool{hasCfg, hasRerun, hasPlan} {
-		if set {
+	for _, s := range []bool{hasCfg, hasRerun, hasPlan} {
+		if s {
 			originCount++
 		}
 	}
 	if originCount == 0 {
-		return emitArgumentError("run", "one of the arguments --config --rerun-from --plan is required")
+		return emitArgumentError(cmd, "one of the arguments --config --rerun-from --plan is required")
 	}
 	if originCount > 1 {
-		return emitArgumentError("run", "arguments --config, --rerun-from, and --plan are mutually exclusive")
+		return emitArgumentError(cmd, "arguments --config, --rerun-from, and --plan are mutually exclusive")
 	}
-
-	hasOutRoot := flagWasSet(fs, "output-root")
-	hasBinding := flagWasSet(fs, "service-binding")
-	hasEndpoint := flagWasSet(fs, "endpoint-url")
-	hasPID := flagWasSet(fs, "server-pid")
-	hasAPIKey := flagWasSet(fs, "api-key-env")
-
+	hasOutRoot, hasBinding := flagWasSet(fs, "output-root"), flagWasSet(fs, "service-binding")
+	hasEndpoint, hasPID, hasAPIKey := flagWasSet(fs, "endpoint-url"), flagWasSet(fs, "server-pid"), flagWasSet(fs, "api-key-env")
 	if hasPlan && !hasOutRoot {
-		return emitArgumentError("run", "--plan requires --output-root")
+		return emitArgumentError(cmd, "--plan requires --output-root")
 	}
 	if (*workloadFlag != "" || *handoffNoteFlag != "") && !hasPlan {
-		return emitArgumentError("run", "workload and handoff options require experiment execution")
+		return emitArgumentError(cmd, "workload and handoff options require experiment execution")
 	}
 	if hasBinding && (!(hasPlan || hasRerun) || !hasEndpoint || !hasPID) {
-		return emitArgumentError("run", "--service-binding requires an explicit rerun or experiment binding")
+		return emitArgumentError(cmd, "--service-binding requires an explicit rerun or experiment binding")
 	}
 	if (hasEndpoint || hasPID || hasOutRoot || hasAPIKey) && !(hasRerun || hasPlan) {
-		return emitArgumentError("run", "endpoint/PID overrides require rerun or experiment execution")
+		return emitArgumentError(cmd, "endpoint/PID overrides require rerun or experiment execution")
 	}
 	if hasRerun {
 		if !(hasEndpoint && hasPID) {
-			return emitArgumentError("run", "rerun requires --endpoint-url and --server-pid")
+			return emitArgumentError(cmd, "rerun requires --endpoint-url and --server-pid")
 		}
-		if code, ok := validateExecEndpointAndPID("run", *endpointURLFlag, *serverPIDFlag); !ok {
+		if code, ok := validateExecEndpointAndPID(cmd, *endpointURLFlag, *serverPIDFlag); !ok {
 			return code
 		}
 	}
 	if hasPlan {
 		if hasEndpoint != hasPID {
-			return emitArgumentError("run", "service binding requires both endpoint and PID")
+			return emitArgumentError(cmd, "service binding requires both endpoint and PID")
 		}
 		if hasEndpoint {
-			if code, ok := validateExecEndpointAndPID("run", *endpointURLFlag, *serverPIDFlag); !ok {
+			if code, ok := validateExecEndpointAndPID(cmd, *endpointURLFlag, *serverPIDFlag); !ok {
 				return code
 			}
 		}
 	}
 	if (*recoveryConfirmFlag != "") != (*recoveryNoteFlag != "") {
-		return emitArgumentError("run", "recovery confirmation and note must be provided together")
+		return emitArgumentError(cmd, "recovery confirmation and note must be provided together")
 	}
 
-	var (
-		resolvedCfg, resolvedRerun, resolvedPlan, resolvedOutRoot, resolvedBinding string
-		err                                                                        error
-	)
-	if hasCfg {
-		if resolvedCfg, err = resolveExecPath(*configFlag); err != nil {
-			return emitExecIOError("run")
-		}
+	var resolvedCfg, resolvedRerun, resolvedPlan, resolvedOutRoot, resolvedBinding string
+	if code, ok := resolveOptionalExecPaths(cmd, fs,
+		struct{ name, raw string; dst *string }{"config", *configFlag, &resolvedCfg},
+		struct{ name, raw string; dst *string }{"rerun-from", *rerunFromFlag, &resolvedRerun},
+		struct{ name, raw string; dst *string }{"plan", *planFlag, &resolvedPlan},
+		struct{ name, raw string; dst *string }{"output-root", *outputRootFlag, &resolvedOutRoot},
+		struct{ name, raw string; dst *string }{"service-binding", *serviceBindingFlag, &resolvedBinding},
+	); !ok {
+		return code
 	}
-	if hasRerun {
-		if resolvedRerun, err = resolveExecPath(*rerunFromFlag); err != nil {
-			return emitExecIOError("run")
-		}
-	}
-	if hasPlan {
-		if resolvedPlan, err = resolveExecPath(*planFlag); err != nil {
-			return emitExecIOError("run")
-		}
-	}
-	if hasOutRoot {
-		if resolvedOutRoot, err = resolveExecPath(*outputRootFlag); err != nil {
-			return emitExecIOError("run")
-		}
-	}
-	if hasBinding {
-		if resolvedBinding, err = resolveExecPath(*serviceBindingFlag); err != nil {
-			return emitExecIOError("run")
-		}
-	}
-
 	var pidPtr *int
 	if hasPID {
 		v := *serverPIDFlag
 		pidPtr = &v
 	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	emitter := evidence.NewLiveEventEmitter(nil)
-
 	if hasPlan {
-		res := rt.ExecuteBatchRun(ctx, rt.BatchRunOptions{
-			PlanDir:        resolvedPlan,
-			OutputRoot:     resolvedOutRoot,
-			Workload:       *workloadFlag,
-			EndpointURL:    *endpointURLFlag,
-			ServerPID:      pidPtr,
-			APIKeyEnv:      *apiKeyEnvFlag,
-			ServiceBinding: resolvedBinding,
-			HandoffNote:    *handoffNoteFlag,
-			Diagnostic:     *diagnosticFlag,
-			RecoveryToken:  *recoveryConfirmFlag,
-			RecoveryNote:   *recoveryNoteFlag,
-			LiveEvents:     emitter,
-			Stderr:         os.Stderr,
-		})
-		return emitRuntimeResult("run", res)
+		return emitRuntimeResult(cmd, rt.ExecuteBatchRun(ctx, rt.BatchRunOptions{
+			PlanDir: resolvedPlan, OutputRoot: resolvedOutRoot, Workload: *workloadFlag,
+			EndpointURL: *endpointURLFlag, ServerPID: pidPtr, APIKeyEnv: *apiKeyEnvFlag,
+			ServiceBinding: resolvedBinding, HandoffNote: *handoffNoteFlag, Diagnostic: *diagnosticFlag,
+			RecoveryToken: *recoveryConfirmFlag, RecoveryNote: *recoveryNoteFlag, LiveEvents: emitter, Stderr: os.Stderr,
+		}))
 	}
-	res := rt.ExecuteSingleRun(ctx, rt.SingleRunOptions{
-		ConfigPath:     resolvedCfg,
-		RerunFrom:      resolvedRerun,
-		OutputRoot:     resolvedOutRoot,
-		Diagnostic:     *diagnosticFlag,
-		EndpointURL:    *endpointURLFlag,
-		ServerPID:      pidPtr,
-		APIKeyEnv:      *apiKeyEnvFlag,
-		ServiceBinding: resolvedBinding,
-		HandoffNote:    *handoffNoteFlag,
-		RecoveryToken:  *recoveryConfirmFlag,
-		RecoveryNote:   *recoveryNoteFlag,
-		LiveEvents:     emitter,
-	})
-	return emitRuntimeResult("run", res)
+	return emitRuntimeResult(cmd, rt.ExecuteSingleRun(ctx, rt.SingleRunOptions{
+		ConfigPath: resolvedCfg, RerunFrom: resolvedRerun, OutputRoot: resolvedOutRoot, Diagnostic: *diagnosticFlag,
+		EndpointURL: *endpointURLFlag, ServerPID: pidPtr, APIKeyEnv: *apiKeyEnvFlag,
+		ServiceBinding: resolvedBinding, HandoffNote: *handoffNoteFlag,
+		RecoveryToken: *recoveryConfirmFlag, RecoveryNote: *recoveryNoteFlag, LiveEvents: emitter,
+	}))
 }
 
 func runResume(args []string) int {
-	fs := flag.NewFlagSet("resume", flag.ContinueOnError)
+	const cmd = "resume"
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fromRunFlag := fs.String("from-run", "", "unfinished batch trial run directory to resume (required)")
 	workloadFlag := fs.String("workload", "", "workload ID confirmation for resumed trial")
 	handoffNoteFlag := fs.String("handoff-note", "", "operator handoff note for replaced service")
@@ -260,67 +187,42 @@ func runResume(args []string) int {
 	apiKeyEnvFlag := fs.String("api-key-env", "", "environment variable name holding optional bearer API key")
 	recoveryConfirmFlag := fs.String("recovery-confirm", "", "dirty host-state recovery token")
 	recoveryNoteFlag := fs.String("recovery-note", "", "operator recovery confirmation note")
-	if code, ok := parseFlagSet(fs, "resume", args); !ok {
+	if code, ok := parseFlags(fs, cmd, args, flagSpec{required: []string{"from-run"}}); !ok {
 		return code
 	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("resume", "unexpected positional arguments")
-	}
-	if !flagWasSet(fs, "from-run") {
-		return emitArgumentError("resume", "--from-run is required")
-	}
-
-	hasBinding := flagWasSet(fs, "service-binding")
-	hasEndpoint := flagWasSet(fs, "endpoint-url")
-	hasPID := flagWasSet(fs, "server-pid")
-
+	hasBinding, hasEndpoint, hasPID := flagWasSet(fs, "service-binding"), flagWasSet(fs, "endpoint-url"), flagWasSet(fs, "server-pid")
 	if hasBinding && (!hasEndpoint || !hasPID) {
-		return emitArgumentError("resume", "--service-binding requires an explicit rerun or experiment binding")
+		return emitArgumentError(cmd, "--service-binding requires an explicit rerun or experiment binding")
 	}
 	if hasEndpoint != hasPID {
-		return emitArgumentError("resume", "service binding requires both endpoint and PID")
+		return emitArgumentError(cmd, "service binding requires both endpoint and PID")
 	}
 	if hasEndpoint {
-		if code, ok := validateExecEndpointAndPID("resume", *endpointURLFlag, *serverPIDFlag); !ok {
+		if code, ok := validateExecEndpointAndPID(cmd, *endpointURLFlag, *serverPIDFlag); !ok {
 			return code
 		}
 	}
 	if (*recoveryConfirmFlag != "") != (*recoveryNoteFlag != "") {
-		return emitArgumentError("resume", "recovery confirmation and note must be provided together")
+		return emitArgumentError(cmd, "recovery confirmation and note must be provided together")
 	}
-
-	resolvedFromRun, err := resolveExecPath(*fromRunFlag)
-	if err != nil {
-		return emitExecIOError("resume")
+	var resolvedFromRun, resolvedBinding string
+	if code, ok := resolveOptionalExecPaths(cmd, fs,
+		struct{ name, raw string; dst *string }{"from-run", *fromRunFlag, &resolvedFromRun},
+		struct{ name, raw string; dst *string }{"service-binding", *serviceBindingFlag, &resolvedBinding},
+	); !ok {
+		return code
 	}
-	resolvedBinding := ""
-	if hasBinding {
-		if resolvedBinding, err = resolveExecPath(*serviceBindingFlag); err != nil {
-			return emitExecIOError("resume")
-		}
-	}
-
 	var pidPtr *int
 	if hasPID {
 		v := *serverPIDFlag
 		pidPtr = &v
 	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	res := rt.ExecuteBatchRun(ctx, rt.BatchRunOptions{
-		ResumeFrom:     resolvedFromRun,
-		Workload:       *workloadFlag,
-		EndpointURL:    *endpointURLFlag,
-		ServerPID:      pidPtr,
-		APIKeyEnv:      *apiKeyEnvFlag,
-		ServiceBinding: resolvedBinding,
-		HandoffNote:    *handoffNoteFlag,
-		RecoveryToken:  *recoveryConfirmFlag,
-		RecoveryNote:   *recoveryNoteFlag,
-		LiveEvents:     evidence.NewLiveEventEmitter(nil),
-		Stderr:         os.Stderr,
-	})
-	return emitRuntimeResult("resume", res)
+	return emitRuntimeResult(cmd, rt.ExecuteBatchRun(ctx, rt.BatchRunOptions{
+		ResumeFrom: resolvedFromRun, Workload: *workloadFlag, EndpointURL: *endpointURLFlag, ServerPID: pidPtr,
+		APIKeyEnv: *apiKeyEnvFlag, ServiceBinding: resolvedBinding, HandoffNote: *handoffNoteFlag,
+		RecoveryToken: *recoveryConfirmFlag, RecoveryNote: *recoveryNoteFlag,
+		LiveEvents: evidence.NewLiveEventEmitter(nil), Stderr: os.Stderr,
+	}))
 }

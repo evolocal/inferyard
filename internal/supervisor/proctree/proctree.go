@@ -6,6 +6,7 @@ package proctree
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"math"
 	"os"
@@ -13,6 +14,14 @@ import (
 	"runtime"
 	"strings"
 )
+
+// ContextErr returns ctx.Err() safely when ctx may be nil.
+func ContextErr(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
 
 // Identity uniquely identifies an OS process instance by PID and monotonic start ticks.
 type Identity struct {

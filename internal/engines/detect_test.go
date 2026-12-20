@@ -38,12 +38,7 @@ func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 	omlxLibexec := filepath.Join(tmp, "brew", "opt", "omlx", "libexec")
 	omlxPy := makeTestVenv(t, omlxLibexec, "omlx")
 	omlxPyRes, _ := safeResolve(omlxPy)
-	brewOMLXScript := writeTestFile(
-		t,
-		filepath.Join(tmp, "brew", "bin", "omlx"),
-		[]byte("#!"+omlxPyRes+"\nfrom omlx.cli import main\n"),
-		0o755,
-	)
+	brewOMLXScript := writeTestFile(t, filepath.Join(tmp, "brew", "bin", "omlx"), []byte("#!"+omlxPyRes+"\nfrom omlx.cli import main\n"), 0o755)
 	homeShim := writeTestFile(t, filepath.Join(home, ".omlx", "bin", "omlx"), []byte("#!/bin/sh\n"), 0o755)
 	appCLI := writeTestFile(t, filepath.Join(tmp, "Applications", "oMLX.app", "Contents", "MacOS", "omlx-cli"), []byte("macho"), 0o755)
 
@@ -63,49 +58,33 @@ func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 
 	sys, _ := currentPlatform()
 	env := detectEnv{
-		home:     home,
-		cwd:      cwd,
-		system:   sys,
-		getenv:   func(string) string { return "" },
-		lookPath: func(string) string { return "" },
-		stdLlama: nil,
-		stdOMLX:  nil,
+		home: home, cwd: cwd, system: sys,
+		getenv: func(string) string { return "" }, lookPath: func(string) string { return "" },
 	}
-	details, err := detectLocalEngines(context.Background(), []string{
-		llamaLink,
-		mlxVenv,
-		brewOMLXScript,
-		filepath.Join(tmp, "Applications", "oMLX.app"),
-		deferredScript,
-		polyRoot,
-		strataRoot,
+	res, err := detectLocalEngines(context.Background(), []string{
+		llamaLink, mlxVenv, brewOMLXScript, filepath.Join(tmp, "Applications", "oMLX.app"),
+		deferredScript, polyRoot, strataRoot,
 	}, env)
 	if err != nil {
 		t.Fatalf("detectLocalEngines: %v", err)
 	}
-
-	if details["definition"] != detectDefinition {
-		t.Fatalf("unexpected definition: %v", details["definition"])
-	}
-	if details["model_requests_sent"] != 0 {
-		t.Fatalf("unexpected model_requests_sent: %v", details["model_requests_sent"])
+	details := res.toDetails()
+	if details["definition"] != detectDefinition || details["model_requests_sent"] != 0 {
+		t.Fatalf("unexpected details header: %v", details)
 	}
 	cands, ok := details["candidates"].([]map[string]any)
 	if !ok {
 		t.Fatalf("candidates has unexpected type %T", details["candidates"])
 	}
 
-	// Verify sorted by (family, executable) and extra keys strictly scoped to strata/polystrata.
 	byFamily := map[string][]map[string]any{}
 	for i, c := range cands {
 		fam := c["family"].(string)
 		byFamily[fam] = append(byFamily[fam], c)
 		if i > 0 {
-			pf := cands[i-1]["family"].(string)
-			pe := cands[i-1]["executable"].(string)
-			ce := c["executable"].(string)
+			pf, pe, ce := cands[i-1]["family"].(string), cands[i-1]["executable"].(string), c["executable"].(string)
 			if pf > fam || (pf == fam && pe > ce) {
-				t.Fatalf("candidates not sorted at %d: (%s,%s) before (%s,%s)", i, pf, pe, fam, ce)
+				t.Fatalf("candidates not sorted at %d", i)
 			}
 		}
 		_, hasDataDir := c["data_dir"]
@@ -123,19 +102,12 @@ func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 	if len(byFamily["llama-cpp"]) != 1 {
 		t.Fatalf("expected 1 llama-cpp candidate, got %d", len(byFamily["llama-cpp"]))
 	}
-	if runtime.GOOS != "windows" {
-		roots := byFamily["llama-cpp"][0]["runtime_roots"].([]string)
-		if len(roots) != 2 {
-			t.Fatalf("expected cellar bin+lib runtime_roots, got %v", roots)
-		}
+	if runtime.GOOS != "windows" && len(byFamily["llama-cpp"][0]["runtime_roots"].([]string)) != 2 {
+		t.Fatalf("expected cellar bin+lib runtime_roots, got %v", byFamily["llama-cpp"][0]["runtime_roots"])
 	}
-	if len(byFamily["mlx-lm"]) != 1 {
-		t.Fatalf("expected 1 mlx-lm candidate, got %d", len(byFamily["mlx-lm"]))
+	if len(byFamily["mlx-lm"]) != 1 || len(byFamily["vllm"]) != 1 {
+		t.Fatalf("expected 1 mlx-lm and 1 vllm candidate, got mlx=%d vllm=%d", len(byFamily["mlx-lm"]), len(byFamily["vllm"]))
 	}
-	if len(byFamily["vllm"]) != 1 {
-		t.Fatalf("expected 1 vllm candidate, got %d", len(byFamily["vllm"]))
-	}
-	// Expect 4 omlx: venv python (deduped from brew script), homeShim, appCLI, deferredScript fallback.
 	if len(byFamily["omlx"]) != 4 {
 		t.Fatalf("expected 4 omlx candidates, got %d: %v", len(byFamily["omlx"]), byFamily["omlx"])
 	}
@@ -155,8 +127,7 @@ func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 	if len(byFamily["strata"]) != 1 || byFamily["strata"][0]["version"] != "v0.2.26" {
 		t.Fatalf("unexpected strata candidate: %v", byFamily["strata"])
 	}
-	strataCfgs := byFamily["strata"][0]["model_configs"].([]string)
-	if len(strataCfgs) != 1 || strataCfgs[0] != cfgRes {
+	if strataCfgs := byFamily["strata"][0]["model_configs"].([]string); len(strataCfgs) != 1 || strataCfgs[0] != cfgRes {
 		t.Fatalf("unexpected strata model_configs: %v (want [%s])", strataCfgs, cfgRes)
 	}
 }

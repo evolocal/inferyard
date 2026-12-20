@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"inferyard/internal/engine"
-	"inferyard/internal/engine/drivers/all"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/version"
@@ -20,7 +19,7 @@ import (
 
 func TestEngineCatalogAndDriverUpgradeContractConsistency(t *testing.T) {
 	cat := DefaultEngineCatalog()
-	for _, drv := range all.Drivers() {
+	for _, drv := range engine.All() {
 		id := drv.ID()
 		t.Run(id, func(t *testing.T) {
 			fam, ok := cat.FamilyByID(id)
