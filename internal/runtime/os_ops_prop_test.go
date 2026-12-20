@@ -135,6 +135,7 @@ func openPropOSOpsJournal(t *testing.T, root, runID string, caseDoc map[string]a
 
 // INF-696-runtime-03: os_ops_episode_finish_reason_turn_http_usage_and_cancel_monotonicity
 func TestPropOSOpsEpisodeFinishReasonTurnHTTPUsageAndCancelMonotonicity(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	lock, err := acquireHostLock(filepath.Join(ws, "host.lock"), filepath.Join(ws, "host.json"))
 	if err != nil {

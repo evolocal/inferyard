@@ -38,6 +38,7 @@ func (f propRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { 
 
 // TestPropReceiptCachePrereadManifestGen covers INF-696-studio-core-08.
 func TestPropReceiptCachePrereadManifestGen(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		root := t.TempDir()
 		enginesRoot := filepath.Join(root, "engines")
@@ -436,6 +437,7 @@ func TestPropStudioParseSHA256SumsAndBodyLimit(t *testing.T) {
 
 // TestPropStudioUpdaterFallbackTimeoutStickyFlagAndMetaCleanup covers INF-696-studio-core-16.
 func TestPropStudioUpdaterFallbackTimeoutStickyFlagAndMetaCleanup(t *testing.T) {
+	t.Parallel()
 	t.Run("independent_fallback_timeout_on_primary_timeout", func(t *testing.T) {
 		var primaryMode atomic.Int32 // 0=timeout, 1=http500
 		var fallbackFail atomic.Bool
@@ -711,6 +713,7 @@ func writeSyntheticTarGzWithHeader(t *testing.T, path string, hdr *tar.Header, b
 
 // TestPropStudioUpdateTarOverflowAndLinuxRollback covers INF-696-studio-core-18.
 func TestPropStudioUpdateTarOverflowAndLinuxRollback(t *testing.T) {
+	t.Parallel()
 	t.Run("extract_tar_rejects_negative_oversize_and_overflow", func(t *testing.T) {
 		rapid.Check(t, func(rt *rapid.T) {
 			dir := t.TempDir()
@@ -1476,6 +1479,7 @@ func TestPropCatalogMultiRuntimeArchivesAndNodeFill(t *testing.T) {
 
 // TestPropPolystrataUpgradeCleanupOverlapAndDependents covers INF-SBE-155a471c-01.
 func TestPropPolystrataUpgradeCleanupOverlapAndDependents(t *testing.T) {
+	t.Parallel()
 	t.Run("cleanup_replaced_managed_install_overlap_guard", func(t *testing.T) {
 		rapid.Check(t, func(rt *rapid.T) {
 			root := t.TempDir()

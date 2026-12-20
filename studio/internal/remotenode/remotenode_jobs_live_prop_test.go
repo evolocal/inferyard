@@ -20,6 +20,7 @@ import (
 // UpsertRemoteJobsBatch, persistJobRecord, or finalizeCancelledRecord ever changes its persisted state/payload
 // or returns a reverted active state; and cancel_requested is strictly monotonic (false -> true only).
 func TestPropJobTerminalStatesImmutable(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	ref := newAgentDBRef(stateDir)
 	defer func() { _ = ref.Close() }()
@@ -187,6 +188,7 @@ func TestPropJobTerminalStatesImmutable(t *testing.T) {
 // the final state is always "cancelled" (never "done") in runStandardJob, finalizeSpeedResults,
 // and finalizeCandidateReport.
 func TestPropJobCancelPrecedesDone(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	ref := newAgentDBRef(stateDir)
 	defer func() { _ = ref.Close() }()
@@ -307,6 +309,7 @@ func TestPropJobCancelPrecedesDone(t *testing.T) {
 // persists all rows atomically via saveJobRecordsBatch, transitions queued jobs to running in runStandardJob,
 // and leaves zero job directories and zero DB rows behind on any item failure.
 func TestPropBatchJobsAtomicSaveAndQueuedStateTransition(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	ref := newAgentDBRef(stateDir)
 	defer func() { _ = ref.Close() }()
@@ -445,6 +448,7 @@ func TestPropBatchJobsAtomicSaveAndQueuedStateTransition(t *testing.T) {
 // strictly non-decreasing last_seq; late loadInputSelection merge preserving early rows and remapping
 // t.requests / t.scoreTargets indices; and readJSONLLinesOffset offset reset on negative offset or truncation.
 func TestPropLiveTailBoundsMonotonicSeqSelectionMergeAndTruncation(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 	seq := 0
 

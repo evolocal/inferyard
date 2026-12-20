@@ -17,6 +17,7 @@ import (
 
 // TestPropQueryJournalModeRestoresBusyTimeout covers INF-696-store-01.
 func TestPropQueryJournalModeRestoresBusyTimeout(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	dbPath := filepath.Join(ws, "busy-restore.db")
 	db, err := Open(dbPath, OpenOptions{RootDir: ws, BusyTimeoutMS: 2000})
@@ -53,6 +54,7 @@ func TestPropQueryJournalModeRestoresBusyTimeout(t *testing.T) {
 
 // TestPropSQLiteWALOpenBusyRetryAndDeadlineBound covers INF-CORE-ee762df8-01.
 func TestPropSQLiteWALOpenBusyRetryAndDeadlineBound(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 
 	t.Run("concurrent_fresh_opens_succeed_in_wal", func(t *testing.T) {

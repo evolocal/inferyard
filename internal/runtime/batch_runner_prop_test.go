@@ -114,6 +114,7 @@ func buildPrismFrozenPlanForProp(t *testing.T, env *prismTestEnv, repeats int64,
 
 // INF-696-runtime-01: run_batch_always_finalizes_db_batch_status_on_every_exit
 func TestPropRunBatchAlwaysFinalizesDBBatchStatusOnEveryExit(t *testing.T) {
+	t.Parallel()
 	env := setupPrismTestEnv(t, 0)
 	plan1 := buildPrismFrozenPlanForProp(t, env, 1, 200.0)
 	planBudget := buildPrismFrozenPlanForProp(t, env, 3, 200.0)
@@ -194,13 +195,13 @@ func TestPropRunBatchAlwaysFinalizesDBBatchStatusOnEveryExit(t *testing.T) {
 				rt.Fatalf("OpenOrCreateBatchState: %v", sErr)
 			}
 			firstTrial := asMapSlice(st.Plan["trials"])[0]
-			// Leave 0.80s wall budget so trial 1 finishes reliably even under heavy parallel load,
-			// then spend >0.80s inside finalizing SealTrial (after stopDeadline()) to exhaust budget before trial 2.
-			sealBatchRunFixture(t, st, firstTrial, fmt.Sprintf("20261220T000000Z-%032x", iter), 199.20, true)
+			// Leave 0.35s wall budget so trial 1 finishes reliably even under heavy parallel load,
+			// then spend >0.35s inside finalizing SealTrial (after stopDeadline()) to exhaust budget before trial 2.
+			sealBatchRunFixture(t, st, firstTrial, fmt.Sprintf("20261220T000000Z-%032x", iter), 199.65, true)
 			var envCalls atomic.Int32
 			envFn = func(context.Context) (map[string]any, error) {
 				if envCalls.Add(1) == 1 {
-					time.Sleep(830 * time.Millisecond)
+					time.Sleep(380 * time.Millisecond)
 				}
 				return mockEnvSnapshot(context.Background())
 			}

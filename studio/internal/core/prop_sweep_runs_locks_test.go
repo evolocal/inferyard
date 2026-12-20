@@ -651,6 +651,7 @@ func TestPropServiceDiscoveryExcludesMagpieVariants(t *testing.T) {
 
 // TestPropSweepFileIOAtomicityAndLoadInterleaved covers INF-SBE-adf27e8c-01 and INF-SBE-a1dad1b1-01.
 func TestPropSweepFileIOAtomicityAndLoadInterleaved(t *testing.T) {
+	t.Parallel()
 	t.Run("concurrent_write_read_atomicity", func(t *testing.T) {
 		rapid.Check(t, func(rt *rapid.T) {
 			ws := t.TempDir()
@@ -828,6 +829,7 @@ func TestPropRemoteDeviceSnapshotMonotonicSequence(t *testing.T) {
 
 // TestPropContinueSweepRejectionGuards covers INF-SBE-915ba42d-04.
 func TestPropContinueSweepRejectionGuards(t *testing.T) {
+	t.Parallel()
 	states := []string{SweepStateInterrupted, SweepStateRunning, SweepStateCompleted, SweepStateCancelled}
 
 	rapid.Check(t, func(rt *rapid.T) {
@@ -1083,6 +1085,7 @@ func TestPropProcessTreeZeroGroupAndExitedRootIsolation(t *testing.T) {
 
 // TestPropSweepDirtyHostLockPausesAndCancelWins covers INF-SBE-2cf36b47-01.
 func TestPropSweepDirtyHostLockPausesAndCancelWins(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		ws := t.TempDir()
 		nItems := rapid.IntRange(2, 6).Draw(rt, "nItems")

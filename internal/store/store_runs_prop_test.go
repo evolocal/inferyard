@@ -365,6 +365,7 @@ func (m *sealedRunStateMachine) Check(rt *rapid.T) {
 
 // TestPropSealedRunImmutabilityMonotonicTelemetryAndAtomicSeal covers INF-696-store-05.
 func TestPropSealedRunImmutabilityMonotonicTelemetryAndAtomicSeal(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	wdb, err := OpenWorkspaceDB(dir, OpenOptions{RootDir: dir})
 	if err != nil {
@@ -381,6 +382,7 @@ func TestPropSealedRunImmutabilityMonotonicTelemetryAndAtomicSeal(t *testing.T) 
 
 // TestPropUpdateRunScoresVerifiesCaseIDAndRollsBackAtomically covers INF-696-store-06.
 func TestPropUpdateRunScoresVerifiesCaseIDAndRollsBackAtomically(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ws := t.TempDir()
 	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws})

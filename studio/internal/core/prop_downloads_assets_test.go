@@ -1003,6 +1003,7 @@ func TestPropVenvEngineUpdateProgressMonotonic(t *testing.T) {
 
 // TestPropModelDeleteSymlinkGuardAndSplitGGUFBoundary covers INF-SBE-47d10575-01.
 func TestPropModelDeleteSymlinkGuardAndSplitGGUFBoundary(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		base := t.TempDir()
 		ws := filepath.Join(base, "ws")

@@ -23,6 +23,7 @@ import (
 // exclusive asset/workspace/replaced-engine cleanup operations never overlap with JobManager.Start
 // or ServiceManager.Start RLock holders and complete without deadlock or races under -race.
 func TestPropAssetOpsSerializedWithJobAndServiceStarts(t *testing.T) {
+	t.Parallel()
 	// 1. Verify NewAgent wires the exact shared assetOpMu pointer across all managers.
 	h := startPairedHubHarness(t)
 	wiredAgent, err := NewAgent(AgentOptions{StateDir: h.stateDir})
@@ -111,6 +112,7 @@ func TestPropAssetOpsSerializedWithJobAndServiceStarts(t *testing.T) {
 // listFinishedJobIDsWithRef refuses symlinked jobsDir, handleManagedWorkspaceCleanLocked blocks symlink escapes,
 // and activeWorkspaceOwnerLogs fails closed with RPCError on symlink, directory, or corrupt workspace.db.
 func TestPropCleanupBlocksSymlinkAncestorsAndCorruptOwnerDB(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 	seq := 0
 
@@ -248,6 +250,7 @@ func TestPropCleanupBlocksSymlinkAncestorsAndCorruptOwnerDB(t *testing.T) {
 // listFinishedJobCleanupTargets; every finished job with a valid ID emits exactly results, ops, and
 // report-<id> paths; any invalid/traversal job_id or symlinked jobs/ directory fails closed with invalid_params.
 func TestPropRemoteCleanupNeverTargetsActiveJobsOrInvalidJobIDs(t *testing.T) {
+	t.Parallel()
 	statePool := []string{
 		"queued", "starting", "running",
 		"done", "completed", "failed", "cancelled",
@@ -367,6 +370,7 @@ func TestPropRemoteCleanupNeverTargetsActiveJobsOrInvalidJobIDs(t *testing.T) {
 // handleReportList rejects symlink reportsRoot and skips corrupt/symlink entries while returning all valid reports;
 // handleServiceLogs and readLogTail enforce root confinement, reject symlinks/dirs, and redact embedded secrets.
 func TestPropReportAndServiceLogConfinementSymlinkAndRedaction(t *testing.T) {
+	t.Parallel()
 	// Pre-render one valid studio.json once so rapid draws copy it instantaneously.
 	seedDir := t.TempDir()
 	seedRun := writeMinimalSealedRunForExport(t, filepath.Join(seedDir, "runs"), "20261220T000020Z-seed")
