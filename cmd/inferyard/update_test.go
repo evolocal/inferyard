@@ -882,3 +882,80 @@ func TestUpdateURLValidationAndRedirectPolicy(t *testing.T) {
 		t.Fatalf("expected exitError when manifest redirects to untrusted host, got %d", code)
 	}
 }
+
+func TestUpdateResolvePlanFallbackOnDraftPrereleaseInvalidAndCurrentVersion(t *testing.T) {
+	const ver = "0.10.0"
+	asset := cliReleaseAssetName(ver, runtime.GOOS, runtime.GOARCH)
+	fbSrv, _ := newUpdateFixtureServer(t, ver, []byte("good-fb"), nil)
+
+	for _, tc := range []struct {
+		name     string
+		manifest updateManifest
+	}{
+		{name: "draft", manifest: updateManifest{TagName: "v" + ver, Draft: true}},
+		{name: "prerelease", manifest: updateManifest{TagName: "v" + ver, Prerelease: true}},
+		{name: "invalid_tag", manifest: updateManifest{TagName: "not-a-semver"}},
+	} {
+		t.Run("fallback_"+tc.name, func(t *testing.T) {
+			primarySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(tc.manifest)
+			}))
+			defer primarySrv.Close()
+
+			plan, err := resolveUpdatePlan(context.Background(), fbSrv.Client(), updateOptions{
+				ManifestURL: primarySrv.URL + "/latest.json",
+				FallbackURL: fbSrv.URL + "/latest.json",
+				GOOS:        runtime.GOOS,
+				GOARCH:      runtime.GOARCH,
+			})
+			if err != nil {
+				t.Fatalf("expected fallback for %s primary manifest, got err=%v", tc.name, err)
+			}
+			if plan.TargetVersion != ver || plan.AssetName != asset {
+				t.Fatalf("unexpected fallback plan: %+v", plan)
+			}
+		})
+	}
+
+	// Prerelease CurrentVersion must not silently downgrade to older stable release,
+	// while upgrading to the matching stable release is still offered.
+	olderSrv, _ := newUpdateFixtureServer(t, "0.9.9", []byte("older"), nil)
+	resOlder, codeOlder := executeUpdate(context.Background(), updateOptions{
+		Check:          true,
+		ManifestURL:    olderSrv.URL + "/latest.json",
+		GOOS:           runtime.GOOS,
+		GOARCH:         runtime.GOARCH,
+		CurrentVersion: "0.10.0-rc.1",
+		Info:           installInfo{ManagedBy: installOwnershipStandalone},
+		HTTPClient:     olderSrv.Client(),
+	})
+	if codeOlder != exitOK || resOlder.Status != "up_to_date" || resOlder.UpdateAvailable {
+		t.Fatalf("prerelease 0.10.0-rc.1 must not downgrade to 0.9.9: code=%d res=%+v", codeOlder, resOlder)
+	}
+
+	resSame, codeSame := executeUpdate(context.Background(), updateOptions{
+		Check:          true,
+		ManifestURL:    fbSrv.URL + "/latest.json",
+		GOOS:           runtime.GOOS,
+		GOARCH:         runtime.GOARCH,
+		CurrentVersion: "0.10.0-rc.1",
+		Info:           installInfo{ManagedBy: installOwnershipStandalone},
+		HTTPClient:     fbSrv.Client(),
+	})
+	if codeSame != exitOK || resSame.Status != "update_available" || !resSame.UpdateAvailable {
+		t.Fatalf("prerelease 0.10.0-rc.1 should upgrade to 0.10.0: code=%d res=%+v", codeSame, resSame)
+	}
+
+	resBad, codeBad := executeUpdate(context.Background(), updateOptions{
+		Check:          true,
+		ManifestURL:    fbSrv.URL + "/latest.json",
+		GOOS:           runtime.GOOS,
+		GOARCH:         runtime.GOARCH,
+		CurrentVersion: "dev",
+		Info:           installInfo{ManagedBy: installOwnershipStandalone},
+		HTTPClient:     fbSrv.Client(),
+	})
+	if codeBad != exitError || !strings.Contains(resBad.Error, "invalid current version") {
+		t.Fatalf("unparseable current version should fail cleanly: code=%d res=%+v", codeBad, resBad)
+	}
+}

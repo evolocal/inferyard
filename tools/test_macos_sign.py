@@ -285,10 +285,15 @@ class MacOSSignTests(unittest.TestCase):
         valid_app_dvv = (
             "Executable=/Volumes/InferYard Studio/InferYard Studio.app/Contents/MacOS/inferyard-studio\n"
             "CodeDirectory v=20500 size=123 flags=0x10000(runtime) hashes=1+2\n"
+            f"Authority=Developer ID Application: Example Corp ({SAMPLE_TEAM})\n"
             f"TeamIdentifier={SAMPLE_TEAM}\n"
             "Timestamp=Dec 13, 2026 at 19:30:00\n"
         )
-        valid_dmg_dvv = f"TeamIdentifier={SAMPLE_TEAM}\nTimestamp=Dec 13, 2026 at 19:30:00\n"
+        valid_dmg_dvv = (
+            f"Authority=Developer ID Application: Example Corp ({SAMPLE_TEAM})\n"
+            f"TeamIdentifier={SAMPLE_TEAM}\n"
+            "Timestamp=Dec 13, 2026 at 19:30:00\n"
+        )
 
         def fake_runner(
             cmd: list[str], *, capture_output: bool = False, text: bool = False
@@ -317,11 +322,54 @@ class MacOSSignTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(SystemExit, "Timestamp"):
             macos_sign.assert_codesign_metadata(
+                f"Authority=Developer ID Application: Example Corp ({SAMPLE_TEAM})\n"
                 f"CodeDirectory v=20500 flags=0x10000(runtime)\nTeamIdentifier={SAMPLE_TEAM}\n",
                 artifact_label="app",
                 team_id=SAMPLE_TEAM,
                 require_runtime=True,
             )
+        with self.assertRaisesRegex(SystemExit, "Developer ID Application Authority"):
+            macos_sign.assert_codesign_metadata(
+                f"Authority=Apple Development: Dev ({SAMPLE_TEAM})\n"
+                f"CodeDirectory v=20500 flags=0x10000(runtime)\nTeamIdentifier={SAMPLE_TEAM}\n"
+                "Timestamp=Dec 13, 2026 at 19:30:00\n",
+                artifact_label="app",
+                team_id=SAMPLE_TEAM,
+                require_runtime=True,
+            )
+
+    def test_write_private_file_rejects_symlink_and_notarize_rejects_duplicate_cli_basenames(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            if os.name == "posix" and hasattr(os, "O_NOFOLLOW"):
+                target = root / "victim.txt"
+                target.write_bytes(b"keep")
+                link = root / "link.p8"
+                link.symlink_to(target)
+                with self.assertRaises(OSError):
+                    macos_sign._write_private_file(link, b"overwrite")
+                self.assertEqual(target.read_bytes(), b"keep")
+
+            dmg = root / "studio.dmg"
+            dmg.write_bytes(b"dmg")
+            dir_a, dir_b = root / "a", root / "b"
+            dir_a.mkdir()
+            dir_b.mkdir()
+            cli_a, cli_b = dir_a / "inferyard", dir_b / "inferyard"
+            cli_a.write_bytes(b"a")
+            cli_b.write_bytes(b"b")
+            with self.assertRaisesRegex(SystemExit, "duplicate CLI binary basename"):
+                macos_sign.sign_and_notarize(
+                    dmg_path=dmg,
+                    cli_paths=[cli_a, cli_b],
+                    identity=SAMPLE_SHA1,
+                    keychain=root / "kc",
+                    p8_path=root / "key.p8",
+                    key_id=SAMPLE_KEY_ID,
+                    issuer_id=SAMPLE_ISSUER,
+                    state_dir=root,
+                    runner=lambda cmd, *, capture_output=False, text=False: _ok(),
+                )
 
     def test_cleanup_removes_temp_keychain_and_preserves_other_keychains(self) -> None:
         commands: list[list[str]] = []

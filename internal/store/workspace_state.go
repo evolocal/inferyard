@@ -243,8 +243,13 @@ func (w *WorkspaceDB) GetSweep(ctx context.Context, sweepID string) (SweepRow, [
 	if w == nil || w.db == nil {
 		return SweepRow{}, nil, false, ErrClosed
 	}
+	tx, err := w.db.Reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return SweepRow{}, nil, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
 	var hdr SweepRow
-	err := w.db.Reader.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT sweep_id, schema_version, node_id, state, mode, family, bundle, created_at, updated_at, header_json
 		FROM sweeps WHERE sweep_id = ?;
 	`, sweepID).Scan(&hdr.SweepID, &hdr.SchemaVersion, &hdr.NodeID, &hdr.State, &hdr.Mode, &hdr.Family, &hdr.Bundle, &hdr.CreatedAt, &hdr.UpdatedAt, &hdr.HeaderJSON)
@@ -254,15 +259,15 @@ func (w *WorkspaceDB) GetSweep(ctx context.Context, sweepID string) (SweepRow, [
 	if err != nil {
 		return SweepRow{}, nil, false, err
 	}
-	items, err := w.listSweepItems(ctx, sweepID)
+	items, err := listSweepItemsWithQuerier(ctx, tx, sweepID)
 	if err != nil {
 		return SweepRow{}, nil, false, err
 	}
 	return hdr, items, true, nil
 }
 
-func (w *WorkspaceDB) listSweepItems(ctx context.Context, sweepID string) ([]SweepItemRow, error) {
-	rows, err := w.db.Reader.QueryContext(ctx, `
+func listSweepItemsWithQuerier(ctx context.Context, q rowQuerier, sweepID string) ([]SweepItemRow, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT sweep_id, item_index, round, status, run_id, item_json, updated_at
 		FROM sweep_items WHERE sweep_id = ? ORDER BY item_index ASC;
 	`, sweepID)
@@ -292,34 +297,42 @@ func (w *WorkspaceDB) ListSweeps(ctx context.Context, budget Budget) ([]SweepWit
 	if w == nil || w.db == nil {
 		return nil, ErrClosed
 	}
-	rows, err := w.db.Reader.QueryContext(ctx, `
+	tx, err := w.db.Reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, `
 		SELECT sweep_id, schema_version, node_id, state, mode, family, bundle, created_at, updated_at, header_json
 		FROM sweeps ORDER BY created_at DESC, sweep_id ASC;
 	`)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
 
 	tracker := NewBudgetTracker(budget)
 	var headers []SweepRow
 	for rows.Next() {
 		var hdr SweepRow
 		if err := rows.Scan(&hdr.SweepID, &hdr.SchemaVersion, &hdr.NodeID, &hdr.State, &hdr.Mode, &hdr.Family, &hdr.Bundle, &hdr.CreatedAt, &hdr.UpdatedAt, &hdr.HeaderJSON); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		if err := tracker.AddRow(int64(len(hdr.HeaderJSON) + 128)); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		headers = append(headers, hdr)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	rowsErr := rows.Err()
+	_ = rows.Close()
+	if rowsErr != nil {
+		return nil, rowsErr
 	}
 
 	out := make([]SweepWithItems, len(headers))
 	for i, hdr := range headers {
-		items, err := w.listSweepItems(ctx, hdr.SweepID)
+		items, err := listSweepItemsWithQuerier(ctx, tx, hdr.SweepID)
 		if err != nil {
 			return nil, err
 		}

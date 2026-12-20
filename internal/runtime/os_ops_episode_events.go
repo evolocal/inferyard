@@ -24,6 +24,7 @@ type osOpsEpisodeEmitter struct {
 	emittedArrival bool
 	emittedHTTP    bool
 	httpStatusCode int64
+	turnHTTPStatus int64
 	blockIntervals *evidence.BlockIntervalCollector
 	firstContentNS any
 	firstAnswerNS  any
@@ -101,6 +102,7 @@ func (e *osOpsEpisodeEmitter) turnEmit(turn int) adapters.EmitFunc {
 	e.turnHasPrompt = false
 	e.turnPromptTokens = 0
 	e.turnCompTokens = 0
+	e.turnHTTPStatus = 0
 	e.turnLabUsage = nil
 	e.turnHasTimings = false
 	e.turnTimingsData = nil
@@ -122,11 +124,16 @@ func (e *osOpsEpisodeEmitter) turnEmit(turn int) adapters.EmitFunc {
 			}
 			return nil
 		case "http_response":
+			code, hasCode := strictInt64(data["status_code"])
 			if e.emittedHTTP {
+				if hasCode && code != 200 {
+					e.turnHTTPStatus = code
+					e.noteTS(ts)
+				}
 				return nil
 			}
 			e.emittedHTTP = true
-			if code, ok := strictInt64(data["status_code"]); ok {
+			if hasCode {
 				e.httpStatusCode = code
 			}
 			e.noteTS(ts)
@@ -166,6 +173,9 @@ func (e *osOpsEpisodeEmitter) observeUsage(data map[string]any) {
 	if pt, ok := strictInt64(data["prompt_tokens"]); ok {
 		e.turnPromptTokens = pt
 		e.turnHasPrompt = true
+	} else {
+		e.turnPromptTokens = 0
+		e.turnHasPrompt = false
 	}
 	if src := data["source"]; src != nil {
 		e.usageSource = src
@@ -432,32 +442,36 @@ func (e *osOpsEpisodeEmitter) clampTS(now, sendNS int64) int64 {
 }
 
 // emitCompletedClose writes aggregated usage, finish, aggregated final engine_timings
-// (after finish), and protocol_end events. Full content is recorded in request_finished.
-func (e *osOpsEpisodeEmitter) emitCompletedClose(now, sendNS int64, rawFinish string) (int64, error) {
+// (after finish), and protocol_end events (when finish reason is stop or length).
+// Full content is recorded in request_finished.
+func (e *osOpsEpisodeEmitter) emitCompletedClose(now, sendNS int64, rawFinish string) (int64, bool, error) {
 	ts := e.clampTS(now, sendNS)
 	if usage := e.buildUsagePayload(); usage != nil {
 		if err := appendJournalEvent(e.store, "usage", e.phase, e.key, usage, &ts); err != nil {
-			return ts, err
+			return ts, false, err
 		}
 	}
 	if lu := e.buildLabUsagePayload(); lu != nil {
 		if err := appendJournalEvent(e.store, "lab_usage", e.phase, e.key, lu, &ts); err != nil {
-			return ts, err
+			return ts, false, err
 		}
 	}
 	if err := appendJournalEvent(e.store, "finish", e.phase, e.key, map[string]any{"raw_finish_reason": rawFinish}, &ts); err != nil {
-		return ts, err
+		return ts, false, err
 	}
 	if rec := e.buildAggregatedTimings(); rec != nil {
 		if err := appendJournalEvent(e.store, "engine_timings", e.phase, e.key, rec, &ts); err != nil {
-			return ts, err
+			return ts, false, err
 		}
 	}
-	if err := appendJournalEvent(e.store, "protocol_end", e.phase, e.key, map[string]any{}, &ts); err != nil {
-		return ts, err
+	protoComplete := rawFinish == "stop" || rawFinish == "length"
+	if protoComplete {
+		if err := appendJournalEvent(e.store, "protocol_end", e.phase, e.key, map[string]any{}, &ts); err != nil {
+			return ts, false, err
+		}
 	}
 	e.noteTS(ts)
-	return ts, nil
+	return ts, protoComplete, nil
 }
 
 // emitFailedClose aligns protocol events for a failed episode while respecting

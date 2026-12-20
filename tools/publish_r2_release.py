@@ -4,11 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
+
+_SAFE_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 MUTABLE_CACHE_CONTROL = "public, max-age=300"
@@ -76,10 +81,10 @@ def build_upload_plan(
     install_sh: Path,
     install_ps1: Path,
 ) -> list[UploadSpec]:
-    """Build the ordered R2 upload plan: all versioned assets first, then latest.json and scripts."""
-    clean_tag = tag.strip()
-    if not clean_tag or "/" in clean_tag or "\\" in clean_tag or clean_tag in {".", ".."}:
+    """Build the ordered R2 upload plan: assets, install scripts, then latest.json last."""
+    if not tag or tag != tag.strip() or _SAFE_TAG_RE.fullmatch(tag) is None or ".." in tag:
         raise ValueError(f"invalid release tag: {tag!r}")
+    clean_tag = tag
 
     assets = collect_release_assets(assets_dir)
     for label, path in (
@@ -102,12 +107,6 @@ def build_upload_plan(
     plan.extend(
         [
             UploadSpec(
-                source=manifest_path,
-                key="latest.json",
-                content_type=JSON_CONTENT_TYPE,
-                cache_control=MUTABLE_CACHE_CONTROL,
-            ),
-            UploadSpec(
                 source=install_sh,
                 key="install.sh",
                 content_type=TEXT_CONTENT_TYPE,
@@ -117,6 +116,12 @@ def build_upload_plan(
                 source=install_ps1,
                 key="install.ps1",
                 content_type=TEXT_CONTENT_TYPE,
+                cache_control=MUTABLE_CACHE_CONTROL,
+            ),
+            UploadSpec(
+                source=manifest_path,
+                key="latest.json",
+                content_type=JSON_CONTENT_TYPE,
                 cache_control=MUTABLE_CACHE_CONTROL,
             ),
         ]
@@ -154,13 +159,23 @@ def publish_r2_release(
     dry_run: bool = False,
     runner: Runner = _default_runner,
 ) -> int:
-    """Upload all versioned release assets to R2 before updating latest.json and install scripts."""
+    """Upload versioned assets and install scripts to R2 before updating latest.json."""
     clean_bucket = bucket.strip().strip("/")
     if not clean_bucket or "/" in clean_bucket:
         raise ValueError(f"invalid R2 bucket: {bucket!r}")
     clean_endpoint = endpoint_url.strip()
     if not clean_endpoint:
         raise ValueError("endpoint_url must not be empty")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in clean_endpoint):
+        raise ValueError(f"invalid endpoint_url: {endpoint_url!r}")
+    parsed_endpoint = urlsplit(clean_endpoint)
+    host = (parsed_endpoint.hostname or "").lower()
+    if not host:
+        raise ValueError(f"invalid endpoint_url: {endpoint_url!r}")
+    if parsed_endpoint.scheme != "https" and not (
+        parsed_endpoint.scheme == "http" and host in _LOOPBACK_HOSTS
+    ):
+        raise ValueError(f"endpoint_url must use https:// (got {endpoint_url!r})")
 
     plan = build_upload_plan(
         tag=tag,

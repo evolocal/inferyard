@@ -68,6 +68,7 @@ func (s *viewState) bootstrap() {
 	}
 	settingsEpoch, envState := s.settingsSequence(), s.service.EnvironmentStatus()
 	ready, settings := s.service.Readiness(), s.service.Settings()
+	downloadGen := s.downloadEventGen.Load()
 	tasks, downloads := s.service.RunTasks(), s.service.Downloads()
 	updateState := s.service.UpdateStatus()
 	selNode, selGen := s.selectionForRead()
@@ -129,7 +130,10 @@ func (s *viewState) bootstrap() {
 		s.ensureNodeSwitchRuntimeHook()
 		s.applyRuntimeReadCommit(rtSync)
 		s.applySettings(settings)
-		s.device, s.tasks, s.downloads = device, tasks, downloads
+		s.device, s.tasks = device, tasks
+		if downloadGen == s.downloadEventGen.Load() {
+			s.downloads = downloads
+		}
 		s.sweepsError, s.sweepsPartial = sweepsErr, sweepsErr == nil && sweepsSkipped > 0
 		s.sweeps = pick[[]core.SweepRecord](sweepsErr == nil, sweeps, nil)
 		s.markSweepsChanged()
@@ -276,6 +280,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 
 	// Stage 1 (sync): settings/status, bgRefresh invalidation, live core & detail snapshots.
 	s.collectRefreshSettingsAndStatus(&batch)
+	batch.downloadGen = s.downloadEventGen.Load()
 	batch.tasks, batch.downloads = s.service.RunTasks(), s.service.Downloads()
 	s.detailMu.Lock()
 	batch.id, batch.openedSweepID = s.requestedDetail, s.requestedSweepID
@@ -357,6 +362,7 @@ type refreshBatch struct {
 	mask                       refreshMask
 	device                     core.DeviceResponse
 	tasks                      []core.RunTask
+	downloadGen                uint64
 	downloads                  []core.DownloadTask
 	sweeps                     []core.SweepRecord
 	sweepsPartial              bool

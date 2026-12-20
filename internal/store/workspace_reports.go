@@ -65,9 +65,11 @@ func (w *WorkspaceDB) UpsertReport(ctx context.Context, r ReportRecord) error {
 	}
 	if r.RunCount == 0 && len(r.RunIDs) > 0 {
 		r.RunCount = len(r.RunIDs)
+	} else if r.RunCount != 0 && r.RunCount != len(r.RunIDs) {
+		return fmt.Errorf("store: report %q run_count %d does not match len(run_ids) %d", r.ReportID, r.RunCount, len(r.RunIDs))
 	}
 	var payloadGZ []byte
-	payloadBytes := r.PayloadBytes
+	var payloadBytes int64
 	if len(r.PayloadJSON) > 0 {
 		var err error
 		payloadGZ, err = gzipBytes(r.PayloadJSON)
@@ -91,8 +93,8 @@ func (w *WorkspaceDB) UpsertReport(ctx context.Context, r ReportRecord) error {
 				modified_at = excluded.modified_at,
 				run_count = excluded.run_count,
 				summary_json = excluded.summary_json,
-				payload_gz = CASE WHEN excluded.payload_gz IS NOT NULL AND length(excluded.payload_gz) > 0 THEN excluded.payload_gz ELSE reports.payload_gz END,
-				payload_bytes = CASE WHEN excluded.payload_bytes > 0 THEN excluded.payload_bytes ELSE reports.payload_bytes END,
+				payload_gz = excluded.payload_gz,
+				payload_bytes = excluded.payload_bytes,
 				source_mtime_ns = excluded.source_mtime_ns,
 				source_size = excluded.source_size,
 				updated_at = excluded.updated_at;
@@ -123,9 +125,18 @@ func (w *WorkspaceDB) GetReport(ctx context.Context, reportID string) (ReportRec
 	if w == nil || w.db == nil {
 		return ReportRecord{}, false, ErrClosed
 	}
+	tx, err := w.db.Reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ReportRecord{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return getReportWithQuerier(ctx, tx, reportID)
+}
+
+func getReportWithQuerier(ctx context.Context, q rowQuerier, reportID string) (ReportRecord, bool, error) {
 	var r ReportRecord
 	var payloadGZ []byte
-	err := w.db.Reader.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `
 		SELECT report_id, report_path, schema_version, modified_at, run_count,
 		       summary_json, payload_gz, payload_bytes, source_mtime_ns, source_size, updated_at
 		FROM reports WHERE report_id = ?;
@@ -146,7 +157,7 @@ func (w *WorkspaceDB) GetReport(ctx context.Context, reportID string) (ReportRec
 		}
 		r.PayloadJSON = raw
 	}
-	runIDs, runPaths, err := w.loadReportRuns(ctx, r.ReportID)
+	runIDs, runPaths, err := loadReportRunsWithQuerier(ctx, q, r.ReportID)
 	if err != nil {
 		return ReportRecord{}, false, err
 	}
@@ -160,8 +171,13 @@ func (w *WorkspaceDB) GetReportSummary(ctx context.Context, reportID string) (Re
 	if w == nil || w.db == nil {
 		return ReportSummaryRow{}, false, ErrClosed
 	}
+	tx, err := w.db.Reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ReportSummaryRow{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
 	var r ReportSummaryRow
-	err := w.db.Reader.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT report_id, report_path, schema_version, modified_at, run_count,
 		       summary_json, payload_bytes, source_mtime_ns, source_size, updated_at
 		FROM reports WHERE report_id = ?;
@@ -175,7 +191,7 @@ func (w *WorkspaceDB) GetReportSummary(ctx context.Context, reportID string) (Re
 	if err != nil {
 		return ReportSummaryRow{}, false, err
 	}
-	runIDs, runPaths, err := w.loadReportRuns(ctx, r.ReportID)
+	runIDs, runPaths, err := loadReportRunsWithQuerier(ctx, tx, r.ReportID)
 	if err != nil {
 		return ReportSummaryRow{}, false, err
 	}
@@ -189,15 +205,20 @@ func (w *WorkspaceDB) GetReportByPath(ctx context.Context, reportPath string) (R
 	if w == nil || w.db == nil {
 		return ReportRecord{}, false, ErrClosed
 	}
+	tx, err := w.db.Reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ReportRecord{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
 	var id string
-	err := w.db.Reader.QueryRowContext(ctx, `SELECT report_id FROM reports WHERE report_path = ?;`, reportPath).Scan(&id)
+	err = tx.QueryRowContext(ctx, `SELECT report_id FROM reports WHERE report_path = ?;`, reportPath).Scan(&id)
 	if err == sql.ErrNoRows {
 		return ReportRecord{}, false, nil
 	}
 	if err != nil {
 		return ReportRecord{}, false, err
 	}
-	return w.GetReport(ctx, id)
+	return getReportWithQuerier(ctx, tx, id)
 }
 
 // ListReportSummaries returns lightweight report summary rows ordered by modified_at DESC.
@@ -206,7 +227,12 @@ func (w *WorkspaceDB) ListReportSummaries(ctx context.Context, budget Budget) ([
 	if w == nil || w.db == nil {
 		return nil, ErrClosed
 	}
-	rows, err := w.db.Reader.QueryContext(ctx, `
+	tx, err := w.db.Reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, `
 		SELECT report_id, report_path, schema_version, modified_at, run_count,
 		       summary_json, payload_bytes, source_mtime_ns, source_size, updated_at
 		FROM reports
@@ -215,7 +241,6 @@ func (w *WorkspaceDB) ListReportSummaries(ctx context.Context, budget Budget) ([
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
 
 	tracker := NewBudgetTracker(budget)
 	var out []ReportSummaryRow
@@ -226,21 +251,25 @@ func (w *WorkspaceDB) ListReportSummaries(ctx context.Context, budget Budget) ([
 			&r.ReportID, &r.ReportPath, &r.SchemaVersion, &r.ModifiedAt, &r.RunCount,
 			&r.SummaryJSON, &r.PayloadBytes, &r.SourceMTimeNS, &r.SourceSize, &r.UpdatedAt,
 		); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		if err := tracker.AddRow(int64(len(r.ReportID) + len(r.ReportPath) + len(r.SummaryJSON) + 128)); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		idxByID[r.ReportID] = len(out)
 		out = append(out, r)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	rowsErr := rows.Err()
+	_ = rows.Close()
+	if rowsErr != nil {
+		return nil, rowsErr
 	}
 	if len(out) == 0 {
 		return out, nil
 	}
-	rrRows, err := w.db.Reader.QueryContext(ctx, `
+	rrRows, err := tx.QueryContext(ctx, `
 		SELECT report_id, run_id, run_path FROM report_runs ORDER BY report_id ASC, ord ASC;
 	`)
 	if err != nil {
@@ -260,8 +289,8 @@ func (w *WorkspaceDB) ListReportSummaries(ctx context.Context, budget Budget) ([
 	return out, rrRows.Err()
 }
 
-func (w *WorkspaceDB) loadReportRuns(ctx context.Context, reportID string) ([]string, []string, error) {
-	rows, err := w.db.Reader.QueryContext(ctx, `
+func loadReportRunsWithQuerier(ctx context.Context, q rowQuerier, reportID string) ([]string, []string, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT run_id, run_path FROM report_runs WHERE report_id = ? ORDER BY ord ASC;
 	`, reportID)
 	if err != nil {

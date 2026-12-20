@@ -662,10 +662,14 @@ class TestInstallSh(unittest.TestCase):
                     },
                 )
                 self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
-                self.assertIn(
-                    "Primary download mirror unavailable; falling back to GitHub Releases...",
-                    res.stderr,
-                )
+                if label in {"r2_corrupt_binary", "r2_bad_sums"}:
+                    self.assertIn("SHA-256 checksum mismatch", res.stderr)
+                    self.assertIn("falling back to GitHub Releases...", res.stderr)
+                else:
+                    self.assertIn(
+                        "Primary download mirror unavailable; falling back to GitHub Releases...",
+                        res.stderr,
+                    )
                 self.assertEqual((bin_dir / "inferyard").read_bytes(), good_payload)
                 self.assertIn(f"/releases/v{version}/SHA256SUMS", r2_srv.requests)
                 self.assertEqual(
@@ -744,6 +748,39 @@ class TestInstallSh(unittest.TestCase):
             self.assertEqual(r2_srv.requests, [])
             self.assertIn("/other/fork/releases/latest", gh_srv.requests)
             self.assertIn(f"/other/fork/releases/download/v{version}/{asset}", gh_srv.requests)
+
+    def test_conflicting_sha256sums_and_non_loopback_http_rejected(self) -> None:
+        version = "0.0.49"
+        asset = _host_asset_name(version)
+        payload = b"#!/bin/sh\necho 'dup'\n"
+        good_digest = hashlib.sha256(payload).hexdigest()
+        bad_digest = "f" * 64
+        sums = f"{good_digest}  {asset}\n{bad_digest}  {asset}\n".encode()
+
+        with (
+            _FixtureServer({f"/{asset}": payload, "/SHA256SUMS": sums}) as srv,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            bin_dir = Path(tmp) / "bin"
+            res = _run_install_sh(
+                ["--version", version, "--dir", str(bin_dir)],
+                env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url},
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("conflicting sha-256", res.stderr.lower())
+            self.assertFalse((bin_dir / "inferyard").exists())
+
+        for bad_url in (
+            "http://example.com/releases",
+            "http://127.0.0.1@example.com/releases",
+            "http://localhost.evil.com/releases",
+        ):
+            with self.subTest(url=bad_url):
+                res = _run_install_sh(
+                    ["--version", version, "--download-base", bad_url],
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("invalid download base url", res.stderr.lower())
 
 
 if __name__ == "__main__":

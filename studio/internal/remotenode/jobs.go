@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ const (
 	cancelMarkerFileName    = "cancel.json"
 	speedResultFileName     = "context_speed_result.json"
 	defaultJobDrainTimeout  = 30 * time.Second
+	maxDrainTimeoutSeconds  = int64(math.MaxInt64 / time.Second)
 	forceCancelCleanupLimit = 5 * time.Second
 )
 
@@ -296,9 +298,7 @@ func (m *JobManager) Cancel(params map[string]any) (map[string]any, *remote.RPCE
 	force, _ := params["force"].(bool)
 	drainTimeout := defaultJobDrainTimeout
 	if rawDrain, exists := params["drain_timeout_seconds"]; exists && rawDrain != nil {
-		if f, okNum := jsonNumberFloat(rawDrain); okNum && f >= 0 {
-			drainTimeout = time.Duration(f * float64(time.Second))
-		}
+		drainTimeout = parseDrainTimeout(rawDrain)
 	}
 	_ = m.markJobCancelRequested(jobID)
 
@@ -458,25 +458,37 @@ func (m *JobManager) getJobRow(jobID string) (remoteJobRow, bool) {
 	return legacyRow, true
 }
 
-func (m *JobManager) hasJob(jobID string) bool {
+func parseDrainTimeout(raw any) time.Duration {
+	f, okNum := jsonNumberFloat(raw)
+	if !okNum || math.IsNaN(f) || f < 0 {
+		return defaultJobDrainTimeout
+	}
+	if math.IsInf(f, 1) || f >= float64(maxDrainTimeoutSeconds) {
+		return time.Duration(maxDrainTimeoutSeconds) * time.Second
+	}
+	return time.Duration(f * float64(time.Second))
+}
+
+func (m *JobManager) hasJob(jobID string) (bool, error) {
 	if !validServiceID(jobID) {
-		return false
+		return false, nil
 	}
 	exists := false
-	_ = withAgentDB(m.dbRef, m.stateDir, false, func(db *agentDB) error {
+	err := withAgentDB(m.dbRef, m.stateDir, false, func(db *agentDB) error {
 		if db == nil {
 			return nil
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
 		defer cancel()
 		ensureLegacyJobsMigrated(ctx, db, m.stateDir)
-		ok, err := db.HasRemoteJob(ctx, jobID)
-		if err == nil && ok {
-			exists = true
+		ok, qErr := db.HasRemoteJob(ctx, jobID)
+		if qErr != nil {
+			return qErr
 		}
+		exists = ok
 		return nil
 	})
-	return exists
+	return exists, err
 }
 
 func (m *JobManager) isJobCancelRequested(jobID string) bool {
@@ -561,6 +573,28 @@ func (m *JobManager) saveJobRecord(jobID string, rec map[string]any) error {
 		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
 		defer cancel()
 		return db.UpsertRemoteJob(ctx, jobID, st, cancelReq, string(raw))
+	})
+}
+
+func (m *JobManager) saveJobRecordsBatch(entries []preparedStandardJob) error {
+	rows := make([]remoteJobRow, 0, len(entries))
+	for _, entry := range entries {
+		raw, err := json.Marshal(entry.record)
+		if err != nil {
+			return err
+		}
+		cancelReq, _ := entry.record["cancel_requested"].(bool)
+		rows = append(rows, remoteJobRow{
+			JobID:           entry.jobID,
+			State:           normalizedJobState(entry.record),
+			CancelRequested: cancelReq,
+			JobJSON:         string(raw),
+		})
+	}
+	return withAgentDB(m.dbRef, m.stateDir, true, func(db *agentDB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.UpsertRemoteJobsBatch(ctx, rows)
 	})
 }
 

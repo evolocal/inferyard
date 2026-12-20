@@ -191,36 +191,39 @@ func finalizePlannedResult(mode, root, scope string, dryRun bool, planned []plan
 
 	removed := make([]string, 0, len(planned))
 	var reclaimed int64
+	buildResult := func() Result {
+		return Result{
+			Mode:           mode,
+			Root:           root,
+			Scope:          scope,
+			DryRun:         false,
+			Targets:        targets,
+			TargetCount:    len(targets),
+			Removed:        removed,
+			RemovedCount:   len(removed),
+			ReclaimedBytes: reclaimed,
+		}
+	}
 	for _, item := range planned {
 		if err := verifyNoSymlinkAncestors(root, item.path); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			return Result{}, err
+			return buildResult(), err
 		}
 		if item.isDir {
 			if err := os.RemoveAll(item.path); err != nil {
-				return Result{}, err
+				return buildResult(), err
 			}
 		} else {
 			if err := os.Remove(item.path); err != nil {
-				return Result{}, err
+				return buildResult(), err
 			}
 		}
 		removed = append(removed, item.path)
 		reclaimed += item.bytes
 	}
-	return Result{
-		Mode:           mode,
-		Root:           root,
-		Scope:          scope,
-		DryRun:         false,
-		Targets:        targets,
-		TargetCount:    len(targets),
-		Removed:        removed,
-		RemovedCount:   len(removed),
-		ReclaimedBytes: reclaimed,
-	}, nil
+	return buildResult(), nil
 }
 
 func verifyNoSymlinkAncestors(root, target string) error {

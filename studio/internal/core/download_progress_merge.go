@@ -17,6 +17,9 @@ type transferProgressLine struct {
 func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLine) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if d.Task.State != "downloading" {
+		return
+	}
 	prev := d.Task
 	if d.Task.Kind == "polystrata" || d.Task.Kind == ManagedStrataInstallMode {
 		resetStagedTransferProgress(&d.Task, ev)

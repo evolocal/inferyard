@@ -230,10 +230,16 @@ func (r *TrialRequests) runOSOpsEpisode(
 				return r.finalizeOSOpsFailed(ctx, phase, key, caseDoc, startedNS, episodeSendNS, emitter, turn,
 					"failed", contentText, rawFR, "empty_tool_calls", index)
 			}
-			stopReason = "completed"
-			if rawFR == "stop" {
-				lastFinishReason = rawFR
+			if rawFR != "stop" {
+				errCat := "unexpected_finish_reason"
+				if rawFR == "" {
+					errCat = "missing_or_unexpected_finish_reason"
+				}
+				return r.finalizeOSOpsFailed(ctx, phase, key, caseDoc, startedNS, episodeSendNS, emitter, turn,
+					"failed", contentText, rawFR, errCat, index)
 			}
+			stopReason = "completed"
+			lastFinishReason = rawFR
 			break
 		}
 
@@ -269,7 +275,7 @@ func (r *TrialRequests) runOSOpsEpisode(
 	if err != nil {
 		return nil, err
 	}
-	closeTS, err := emitter.emitCompletedClose(r.clockNS(), episodeSendNS, lastFinishReason)
+	closeTS, protoComplete, err := emitter.emitCompletedClose(r.clockNS(), episodeSendNS, lastFinishReason)
 	if err != nil {
 		emitter.blockIntervals.Reset()
 		return nil, err
@@ -279,7 +285,7 @@ func (r *TrialRequests) runOSOpsEpisode(
 		nil, episodeSendNS, emitter.firstContentNS, emitter.firstAnswerNS,
 		closeTS, compTokens, hasUsage, usageSource, usageScope,
 		emitter.reasoning.String(), snapJSON,
-		"completed", lastFinishReason, nil, true, emitter.blockIntervalsSummary(),
+		"completed", lastFinishReason, nil, protoComplete, emitter.blockIntervalsSummary(),
 	)
 	return r.finalizeTerminal(ctx, phase, key, caseDoc, finalTerm, emitter.blockIntervals, index, nil)
 }
@@ -299,7 +305,8 @@ func (r *TrialRequests) finalizeOSOpsFailed(
 	if episodeSendNS == 0 && startedNS != nil {
 		episodeSendNS = *startedNS
 	}
-	if turn > 1 && emitter.emittedHTTP && emitter.httpStatusCode == 200 && asString(errCat) == "http_error" {
+	if turn > 1 && emitter.emittedHTTP && emitter.httpStatusCode == 200 &&
+		(asString(errCat) == "http_error" || emitter.turnHTTPStatus != 0) {
 		errCat = "turn_http_error"
 	}
 	failTS, failContent, emitUsage, fErr := emitter.emitFailedClose(r.clockNS(), episodeSendNS, content, rawFinish)
@@ -307,7 +314,7 @@ func (r *TrialRequests) finalizeOSOpsFailed(
 		emitter.blockIntervals.Reset()
 		return nil, fErr
 	}
-	if emitter.emittedHTTP && emitter.httpStatusCode != 200 {
+	if (emitter.emittedHTTP && emitter.httpStatusCode != 200) || emitter.turnHTTPStatus != 0 {
 		rawFinish = nil
 	}
 	compTokens, _, usageSource, usageScope := emitter.effectiveUsage()
@@ -367,8 +374,12 @@ func (r *TrialRequests) handleOSOpsCancelled(
 			emitter.reasoning.String(), "",
 			"cancelled", nil, errCat, false, emitter.blockIntervalsSummary(),
 		)
+		eventTS := cancelTS
+		if v, ok := strictInt64(term["t_terminal_ns"]); ok {
+			eventTS = v
+		}
 		emitter.blockIntervals.Reset()
-		_ = appendJournalEvent(r.Store, "request_finished", phase, key, term, &cancelTS)
+		_ = appendJournalEvent(r.Store, "request_finished", phase, key, term, &eventTS)
 		r.boundary("request_end", key, phase)
 	} else {
 		emitter.blockIntervals.Reset()

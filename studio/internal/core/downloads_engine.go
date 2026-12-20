@@ -136,13 +136,24 @@ func (s *Service) downloadEngine(ctx context.Context, d *downloadEntry) {
 	})
 	var prepEng, prepSHA string
 	var prepBytes int64
+	sealed := false
 	if prepErr == nil && ctx.Err() == nil {
 		if eng, bytes, sha, ok := parsePreparedEngineDetailsMap(details, d.Task.OutDir, d.Task.SourceUrl); ok {
-			prepEng, prepBytes, prepSHA = eng, bytes, sha
-			s.cleanupReplacedManagedBinaryEngine(d.replacedEngine, d.Task.OutDir)
+			if !s.sealDownloadCommit(ctx, d) {
+				if ctx.Err() == nil {
+					return
+				}
+			} else {
+				sealed = true
+				prepEng, prepBytes, prepSHA = eng, bytes, sha
+				s.cleanupReplacedManagedBinaryEngine(d.replacedEngine, d.Task.OutDir)
+			}
 		}
 	}
 	s.mu.Lock()
+	if sealed {
+		d.commitSealed = false
+	}
 	doneOK := s.finishEngineDownloadLocked(ctx, d, prepErr, prepEng, prepBytes, prepSHA)
 	s.mu.Unlock()
 	if doneOK {

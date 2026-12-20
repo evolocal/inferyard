@@ -63,8 +63,8 @@ func dirtyStateFromHostlock(st *hostlock.State) *DirtyState {
 	return out
 }
 
-// readCompatDirtyState preserves forward-compat (schema_version > 1 -> nil, nil) and
-// legacy partial dirty-marker reads while still enforcing strict JSON and local_service checks.
+// readCompatDirtyState preserves legacy partial dirty-marker reads while failing closed on
+// unsupported future schema versions and still enforcing strict JSON and local_service checks.
 func readCompatDirtyState(raw []byte) (*DirtyState, error) {
 	obj, err := hostlock.DecodeRawState(raw)
 	if err != nil {
@@ -75,7 +75,7 @@ func readCompatDirtyState(raw []byte) (*DirtyState, error) {
 		return nil, errors.New("invalid host marker")
 	}
 	if ver > hostlock.SchemaVersion {
-		return nil, nil
+		return nil, errors.New("unsupported host marker schema_version")
 	}
 	dirty, ok := obj["dirty"].(bool)
 	if !ok {
@@ -158,11 +158,11 @@ func strictIntField(v any) (int64, bool) {
 }
 
 func RunStatus(sealed bool, completeness, stopReason string, dirty bool) string {
-	if stopReason == "user_cancelled" {
-		return "cancelled"
-	}
 	if dirty {
 		return "dirty"
+	}
+	if stopReason == "user_cancelled" {
+		return "cancelled"
 	}
 	if !sealed || completeness != "complete" {
 		return "partial"

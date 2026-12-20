@@ -253,35 +253,22 @@ func removeSplitPlanFiles(plan splitGGUFDeletePlan) ([]string, error) {
 	return removed, firstErr
 }
 
-func (s *Service) executeSplitGGUFDelete(plan splitGGUFDeletePlan) *ApiError {
-	s.mu.Lock()
-	if s.assetWorkspaceBusyLocked() {
-		s.mu.Unlock()
-		return workspaceBusyError()
-	}
-	s.deletingAssets++
-	s.mu.Unlock()
-
+func (s *Service) executeSplitGGUFDeleteHeld(plan splitGGUFDeletePlan) (refresh bool, apiErr *ApiError) {
 	removed, err := removeSplitPlanFiles(plan)
 
 	s.mu.Lock()
 	for _, p := range removed {
 		s.pruneAssetSnapshotLocked("model", p)
 	}
-	s.deletingAssets--
 	s.mu.Unlock()
 
 	if err != nil {
 		if os.IsNotExist(err) {
-			return Err("not_found")
+			return false, Err("not_found")
 		}
-		if len(removed) > 0 {
-			_ = s.RefreshAssets()
-		}
-		return Err("internal_error")
+		return len(removed) > 0, Err("internal_error")
 	}
-	_ = s.RefreshAssets()
-	return nil
+	return true, nil
 }
 
 type deleteVerifyTarget struct {
@@ -289,21 +276,22 @@ type deleteVerifyTarget struct {
 	expectedFingerprint string
 }
 
-func (s *Service) verifyAndExecuteStandardDelete(
+func (s *Service) verifyAndExecuteStandardDeleteHeld(
 	u UserSettings, paths *BoundPaths, kind, canonDelete string, isDir bool, expect deleteVerifyTarget,
-) *ApiError {
+) (pruneDefault, refresh bool, apiErr *ApiError) {
 	if kind == "model" && !isDir {
 		if plan, ok := planSplitGGUFDelete(u, paths, canonDelete); ok {
 			if expect.expectedTargetPath != "" && (!sameFileOrPath(canonDelete, expect.expectedTargetPath) ||
 				(expect.expectedFingerprint != "" && splitGGUFDeleteFingerprint(plan) != expect.expectedFingerprint)) {
-				return deleteTargetChangedError()
+				return false, false, deleteTargetChangedError()
 			}
-			return s.executeSplitGGUFDelete(plan)
+			refresh, apiErr = s.executeSplitGGUFDeleteHeld(plan)
+			return false, refresh, apiErr
 		}
 	}
 	if expect.expectedTargetPath != "" && (!sameFileOrPath(canonDelete, expect.expectedTargetPath) ||
 		(expect.expectedFingerprint != "" && standardAssetDeleteFingerprint(kind, canonDelete) != expect.expectedFingerprint)) {
-		return deleteTargetChangedError()
+		return false, false, deleteTargetChangedError()
 	}
-	return s.executeVerifiedAssetDelete(kind, canonDelete, isDir)
+	return s.executeVerifiedAssetDeleteHeld(kind, canonDelete, isDir)
 }

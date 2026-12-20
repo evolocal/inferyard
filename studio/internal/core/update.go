@@ -6,7 +6,9 @@ import (
 	"errors"
 	"inferyard/studio/internal/l10n"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -115,6 +117,7 @@ type UpdateOptions struct {
 type updateManager struct {
 	service                                 *Service
 	opts                                    UpdateOptions
+	allowedHosts                            map[string]bool
 	mu                                      sync.Mutex
 	state                                   UpdateState
 	opSeq, checkSeq                         uint64
@@ -150,7 +153,7 @@ func newUpdateManager(s *Service, opts UpdateOptions) *updateManager {
 			opts.FallbackAPIURL = cmp.Or(opts.FallbackAPIURL, defaultFallbackUpdateAPIURL)
 		}
 	}
-	if strings.HasPrefix(opts.APIURL, "http://127.0.0.1:") || strings.HasPrefix(opts.APIURL, "http://localhost:") {
+	if isLoopbackUpdateURL(opts.APIURL) {
 		opts.AllowInsecureHTTP = true
 	}
 	opts.GOOS = cmp.Or(opts.GOOS, runtime.GOOS)
@@ -165,9 +168,52 @@ func newUpdateManager(s *Service, opts UpdateOptions) *updateManager {
 		opts.ExecutablePath = os.Executable
 	}
 	return &updateManager{
-		service: s, opts: opts, requestQuit: opts.RequestQuit,
+		service: s, opts: opts, allowedHosts: buildUpdateAllowedHosts(opts.APIURL, opts.FallbackAPIURL), requestQuit: opts.RequestQuit,
 		state: UpdateState{State: UpdateIdle, CurrentVersion: cmp.Or(opts.CurrentVersion, Version), CanSelfUpdate: true},
 	}
+}
+
+var defaultTrustedUpdateHosts = map[string]bool{
+	"updates.evolocal.ai":                   true,
+	"api.github.com":                        true,
+	"github.com":                            true,
+	"objects.githubusercontent.com":         true,
+	"release-assets.githubusercontent.com":  true,
+	"github-releases.githubusercontent.com": true,
+}
+
+func isLoopbackUpdateHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isLoopbackUpdateURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, "http") && isLoopbackUpdateHost(u.Hostname())
+}
+
+func buildUpdateAllowedHosts(configuredURLs ...string) map[string]bool {
+	hosts := make(map[string]bool, len(defaultTrustedUpdateHosts)+len(configuredURLs))
+	for h := range defaultTrustedUpdateHosts {
+		hosts[h] = true
+	}
+	for _, raw := range configuredURLs {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || u.Host == "" || u.User != nil {
+			continue
+		}
+		if h := strings.ToLower(u.Hostname()); h != "" {
+			hosts[h] = true
+		}
+	}
+	return hosts
 }
 
 func (m *updateManager) defaultCtx(ctx context.Context) context.Context {

@@ -3,6 +3,7 @@ package community
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"inferyard/internal/analysis"
@@ -347,6 +348,10 @@ func reduceFallbackQuality(run layout2Run, requests []reducedRequest, stopped st
 	return &num, &den, complete, catScores
 }
 
+func isPositiveFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
+}
+
 func computeL07Rate(row reducedRequest, buildVerified bool) (float64, bool) {
 	if row.ExecutionState != "completed" || len(row.Timings) == 0 {
 		return 0, false
@@ -369,24 +374,28 @@ func computeL07Rate(row reducedRequest, buildVerified bool) (float64, bool) {
 		return 0, false
 	}
 	if rec.Definition == timing.StrataDefinition {
-		if rec.PredictedPerSecond == nil || *rec.PredictedPerSecond <= 0 {
+		if rec.PredictedPerSecond == nil || !isPositiveFinite(*rec.PredictedPerSecond) {
 			return 0, false
 		}
 		return *rec.PredictedPerSecond, true
 	}
 	if rec.Definition == timing.OMLXDefinition {
 		if rec.PredictedPerSecond != nil {
-			if *rec.PredictedPerSecond <= 0 {
+			if !isPositiveFinite(*rec.PredictedPerSecond) {
 				return 0, false
 			}
 			return *rec.PredictedPerSecond, true
 		}
-		if rec.PredictedN == nil || *rec.PredictedN <= 0 || rec.PredictedMS == nil || *rec.PredictedMS <= 0 {
+		if rec.PredictedN == nil || *rec.PredictedN <= 0 || rec.PredictedMS == nil || !isPositiveFinite(*rec.PredictedMS) {
 			return 0, false
 		}
-		return float64(*rec.PredictedN) / (*rec.PredictedMS / 1000.0), true
+		rate := float64(*rec.PredictedN) / (*rec.PredictedMS / 1000.0)
+		if !isPositiveFinite(rate) {
+			return 0, false
+		}
+		return rate, true
 	}
-	if rec.PredictedN == nil || rec.PredictedMS == nil || *rec.PredictedMS <= 0 {
+	if rec.PredictedN == nil || rec.PredictedMS == nil || !isPositiveFinite(*rec.PredictedMS) {
 		return 0, false
 	}
 	count := *rec.PredictedN - 1
@@ -396,7 +405,11 @@ func computeL07Rate(row reducedRequest, buildVerified bool) (float64, bool) {
 	if count <= 0 {
 		return 0, false
 	}
-	return float64(count) / (*rec.PredictedMS / 1000.0), true
+	rate := float64(count) / (*rec.PredictedMS / 1000.0)
+	if !isPositiveFinite(rate) {
+		return 0, false
+	}
+	return rate, true
 }
 
 func reduceFallbackDecodeTPS(requests []reducedRequest, buildVerified bool) *float64 {
@@ -419,11 +432,21 @@ func fallbackRequestSpan(requests []reducedRequest) (int64, int64, bool) {
 		if r.Terminal == nil {
 			continue
 		}
-		if r.Terminal.TSendNS != nil && (!hasSend || *r.Terminal.TSendNS < minSend) {
-			minSend, hasSend = *r.Terminal.TSendNS, true
+		if r.Terminal.TSendNS != nil {
+			if *r.Terminal.TSendNS < 0 {
+				return 0, 0, false
+			}
+			if !hasSend || *r.Terminal.TSendNS < minSend {
+				minSend, hasSend = *r.Terminal.TSendNS, true
+			}
 		}
-		if r.Terminal.TTerminalNS != nil && (!hasTerm || *r.Terminal.TTerminalNS > maxTerm) {
-			maxTerm, hasTerm = *r.Terminal.TTerminalNS, true
+		if r.Terminal.TTerminalNS != nil {
+			if *r.Terminal.TTerminalNS < 0 {
+				return 0, 0, false
+			}
+			if !hasTerm || *r.Terminal.TTerminalNS > maxTerm {
+				maxTerm, hasTerm = *r.Terminal.TTerminalNS, true
+			}
 		}
 	}
 	return minSend, maxTerm, hasSend && hasTerm && maxTerm > minSend
@@ -448,6 +471,9 @@ func fallbackCompletedTokens(requests []reducedRequest) (int64, int, bool) {
 		if !ok {
 			return 0, 0, false
 		}
+		if tokens > math.MaxInt64-total {
+			return 0, 0, false
+		}
 		completed++
 		total += tokens
 	}
@@ -464,5 +490,8 @@ func reduceFallbackOutputTPS(requests []reducedRequest) *float64 {
 		return nil
 	}
 	rate := float64(totalTokens) / (float64(maxTerm-minSend) / 1e9)
+	if math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return nil
+	}
 	return &rate
 }

@@ -111,7 +111,11 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 	}
 	const ellipsis = "..."
 	if maxBytes <= len(ellipsis) {
-		return s[:maxBytes]
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		return s[:cut]
 	}
 	cut := maxBytes - len(ellipsis)
 	for cut > 0 && !utf8.RuneStart(s[cut]) {

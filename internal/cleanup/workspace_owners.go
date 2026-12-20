@@ -2,11 +2,14 @@ package cleanup
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -85,29 +88,89 @@ func readWorkspaceDBOwners(wsDir string, inspectJSON func([]byte, string) error)
 	} else if statErr != nil {
 		return statErr
 	}
-	wdb, err := store.OpenWorkspaceDB(wsDir, store.OpenOptions{
-		RootDir:             wsDir,
-		AllowDeleteFallback: true,
-	})
+	// Open strictly read-only so DryRun and owner inspection never run migrations or write to workspace.db.
+	db, err := sql.Open("sqlite", readOnlySQLiteURI(dbPath))
 	if err != nil {
 		return fmt.Errorf("open workspace.db for active owner check: %w", err)
 	}
+	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	rows, lErr := wdb.ListServiceOwners(ctx)
-	cancel()
-	closeErr := wdb.Close()
+	var exists int
+	tableErr := db.QueryRowContext(ctx, `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'service_owners' LIMIT 1;`).Scan(&exists)
+	if errors.Is(tableErr, sql.ErrNoRows) {
+		cancel()
+		_ = db.Close()
+		return nil
+	}
+	if tableErr != nil {
+		cancel()
+		_ = db.Close()
+		return fmt.Errorf("open workspace.db for active owner check: %w", tableErr)
+	}
+	rows, lErr := db.QueryContext(ctx, `SELECT service_id, owner_json FROM service_owners ORDER BY is_primary DESC, service_id ASC;`)
 	if lErr != nil {
+		cancel()
+		_ = db.Close()
 		return fmt.Errorf("list service owners: %w", lErr)
+	}
+	var owners []struct {
+		serviceID string
+		ownerJSON string
+	}
+	for rows.Next() {
+		var serviceID, ownerJSON string
+		if err := rows.Scan(&serviceID, &ownerJSON); err != nil {
+			_ = rows.Close()
+			cancel()
+			_ = db.Close()
+			return fmt.Errorf("list service owners: %w", err)
+		}
+		owners = append(owners, struct {
+			serviceID string
+			ownerJSON string
+		}{serviceID: serviceID, ownerJSON: ownerJSON})
+	}
+	rowsErr := rows.Err()
+	_ = rows.Close()
+	cancel()
+	closeErr := db.Close()
+	if rowsErr != nil {
+		return fmt.Errorf("list service owners: %w", rowsErr)
 	}
 	if closeErr != nil {
 		return fmt.Errorf("close workspace.db: %w", closeErr)
 	}
-	for _, row := range rows {
-		if err := inspectJSON([]byte(row.OwnerJSON), "workspace.db/"+row.ServiceID); err != nil {
+	for _, row := range owners {
+		if err := inspectJSON([]byte(row.ownerJSON), "workspace.db/"+row.serviceID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func readOnlySQLiteURI(absPath string) string {
+	slash := filepath.ToSlash(absPath)
+	var prefix, rest string
+	if strings.HasPrefix(slash, "//") {
+		trimmed := strings.TrimPrefix(slash, "//")
+		host, pathPart, _ := strings.Cut(trimmed, "/")
+		prefix = "file://" + host + "/"
+		rest = pathPart
+	} else if runtime.GOOS == "windows" || (len(slash) >= 2 && slash[1] == ':' && ((slash[0] >= 'A' && slash[0] <= 'Z') || (slash[0] >= 'a' && slash[0] <= 'z'))) {
+		prefix = "file:///"
+		rest = strings.TrimPrefix(slash, "/")
+	} else {
+		prefix = "file://"
+		rest = slash
+	}
+	segs := strings.Split(rest, "/")
+	for i, seg := range segs {
+		if i == 0 && len(seg) == 2 && seg[1] == ':' {
+			continue
+		}
+		segs[i] = url.PathEscape(seg)
+	}
+	return prefix + strings.Join(segs, "/") + "?mode=ro&_busy_timeout=5000&_pragma=temp_store=FILE&_pragma=mmap_size=0&_pragma=cache_size=-1024&_query_only=on"
 }
 
 func inspectOwnerFile(ownerFile string, inspectJSON func([]byte, string) error) error {

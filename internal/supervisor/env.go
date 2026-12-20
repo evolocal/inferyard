@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -39,15 +40,35 @@ type EnvOptions struct {
 	ApplyFastStart bool
 }
 
-var forbiddenCredentialPrefixes = []string{
-	"sk-",
-	"hf_",
-	"ghp_",
-	"gho_",
-	"ghu_",
-	"ghs_",
-	"ghr_",
-}
+var (
+	forbiddenCredentialPrefixes = []string{
+		"sk-",
+		"hf_",
+		"ghp_",
+		"gho_",
+		"ghu_",
+		"ghs_",
+		"ghr_",
+		"github_pat_",
+	}
+	forbiddenSecretFlags = map[string]bool{
+		"--api-key":        true,
+		"--api-key-file":   true,
+		"--openai-api-key": true,
+		"--password":       true,
+		"--passwd":         true,
+		"--secret":         true,
+		"--client-secret":  true,
+		"--token":          true,
+		"--auth-token":     true,
+		"--access-token":   true,
+		"--hf-token":       true,
+		"--hf_token":       true,
+		"-hft":             true,
+		"-k":               true,
+	}
+	credentialHeaderRe = regexp.MustCompile(`(?i)(?:^|[\s"'=;,])(?:(?:proxy-)?authorization|x-api-key|apikey)[ \t]*:`)
+)
 
 // SanitizeProcessEnv constructs a sorted child process environment by stripping
 // blocked loader hooks, secrets, tokens, and embedded URL credentials, clamping
@@ -144,22 +165,53 @@ func parseSafeEnvPair(pair string) (string, string, bool) {
 }
 
 // ValidateCommandCredentials rejects commands or arguments carrying secret
-// flags, known token prefixes, or embedded URL userinfo credentials.
+// flags, known token prefixes, credential headers, or embedded URL userinfo credentials.
 func ValidateCommandCredentials(cmd string, args []string) error {
-	if proctree.HasEmbeddedURLCredentials(cmd) {
+	if proctree.HasEmbeddedURLCredentials(cmd) || hasCredentialToken(strings.ToLower(cmd)) || credentialHeaderRe.MatchString(cmd) {
 		return fmt.Errorf("%w: credential value in command", ErrCredentialArgumentForbidden)
 	}
+	prevIsEnv := false
 	for _, arg := range args {
-		option, val, _ := strings.Cut(strings.ToLower(strings.TrimSpace(arg)), "=")
-		switch option {
-		case "--api-key", "--api-key-file", "--password", "--token", "-hft", "--hf-token":
+		trimmed := strings.TrimSpace(arg)
+		lower := strings.ToLower(trimmed)
+		option, _, hasEq := strings.Cut(lower, "=")
+		_, rawAfterEq, _ := strings.Cut(trimmed, "=")
+		if forbiddenSecretFlags[option] {
 			return fmt.Errorf("%w: forbidden argument %q", ErrCredentialArgumentForbidden, option)
 		}
-		if hasCredentialPrefix(option) || hasCredentialPrefix(val) || proctree.HasEmbeddedURLCredentials(arg) {
+		if !hasEq && ((strings.HasPrefix(option, "-hft") && len(option) > 4) ||
+			(strings.HasPrefix(option, "-k") && !strings.HasPrefix(option, "--") && len(option) > 2)) {
+			return fmt.Errorf("%w: forbidden argument %q", ErrCredentialArgumentForbidden, option)
+		}
+		if (option == "--env" || option == "-e") && hasEq {
+			if k, v, ok := strings.Cut(rawAfterEq, "="); ok && proctree.IsBlockedEnv(k, v) {
+				return fmt.Errorf("%w: credential value in arguments", ErrCredentialArgumentForbidden)
+			}
+		}
+		if prevIsEnv {
+			if k, v, ok := strings.Cut(trimmed, "="); ok && proctree.IsBlockedEnv(k, v) {
+				return fmt.Errorf("%w: credential value in arguments", ErrCredentialArgumentForbidden)
+			}
+		}
+		if hasCredentialToken(lower) || credentialHeaderRe.MatchString(arg) || proctree.HasEmbeddedURLCredentials(arg) {
 			return fmt.Errorf("%w: credential value in arguments", ErrCredentialArgumentForbidden)
 		}
+		prevIsEnv = !hasEq && (option == "--env" || option == "-e")
 	}
 	return nil
+}
+
+func hasCredentialToken(lower string) bool {
+	tokens := strings.FieldsFunc(lower, func(r rune) bool {
+		return r == '=' || r == '"' || r == '\'' || r == ',' || r == ';' ||
+			r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	for _, tok := range tokens {
+		if hasCredentialPrefix(tok) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasCredentialPrefix(s string) bool {

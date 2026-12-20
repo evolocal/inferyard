@@ -66,7 +66,7 @@ func (st *notifOverlayState) ensurePressObserver(c *ui.Context) {
 			return
 		}
 		flush := func() {
-			if !st.pendingBump || (hub != nil && hub.pressHeld) {
+			if !st.pendingBump || hub.isPressHeld() {
 				return
 			}
 			st.bump()
@@ -96,7 +96,7 @@ func (st *notifOverlayState) bumpAsync(c *ui.Context) {
 		return
 	}
 	if c == nil {
-		if hub := activeWindowHub(); hub != nil && hub.pressHeld {
+		if activeWindowHub().isPressHeld() {
 			st.pendingBump = true
 			return
 		}
@@ -109,7 +109,7 @@ func (st *notifOverlayState) bumpAsync(c *ui.Context) {
 		if wp.Value() == nil {
 			return
 		}
-		if hub := activeWindowHub(); hub != nil && hub.pressHeld {
+		if activeWindowHub().isPressHeld() {
 			st.pendingBump = true
 			return
 		}

@@ -275,7 +275,7 @@ func (r *TrialRequests) persistCaseToWorkspaceDB(
 		}
 		rates := timing.EngineRates(map[string]any{
 			"engine_timings":        timings,
-			"engine_build_verified": true,
+			"engine_build_verified": false,
 			"execution_state":       execState,
 		})
 		if l07 := asMap(rates["L07"]); l07 != nil {
@@ -294,7 +294,7 @@ func (r *TrialRequests) persistCaseToWorkspaceDB(
 	if r.TelemetryBuffer != nil {
 		telRows = r.TelemetryBuffer.drain()
 	}
-	if err := r.WorkspaceDB.UpsertRunCaseWithTelemetry(bgCtx, rec, telRows); err != nil && len(telRows) > 0 && r.TelemetryBuffer != nil {
+	if err := r.WorkspaceDB.UpsertRunCaseWithTelemetry(bgCtx, rec, telRows); err != nil && r.TelemetryBuffer != nil {
 		r.TelemetryBuffer.markWriteFailed()
 	}
 }
@@ -363,6 +363,19 @@ func (tr *trialRun) syncMissingCasesFromTrialData(ctx context.Context, wdb *stor
 			if cur, has := payloadMap["engine_build_verified"].(bool); !has || cur != ebv {
 				payloadMap["engine_build_verified"] = ebv
 				needUpsert = true
+			}
+			if ebv && prev.DecodeTPS == nil && req["engine_timings"] != nil {
+				rates := timing.EngineRates(map[string]any{
+					"engine_timings":        req["engine_timings"],
+					"engine_build_verified": true,
+					"execution_state":       asString(req["execution_state"]),
+				})
+				if l07 := asMap(rates["L07"]); l07 != nil {
+					if v, ok := toFloat64(l07["value"]); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
+						prev.DecodeTPS = &v
+						needUpsert = true
+					}
+				}
 			}
 		}
 		if et := req["engine_timings"]; et != nil && (!exists || prev.TimingsJSON == "" || prev.TimingsJSON == "{}") {
@@ -460,7 +473,7 @@ func buildSealParamsFromTrial(tr *trialRun, td *analysis.TrialData) store.RunSea
 	}
 	if td == nil {
 		p.Completeness = "incomplete"
-		p.Status = evidence.RunStatus(true, p.Completeness, p.StopReason, false)
+		p.Status = evidence.RunStatus(false, p.Completeness, p.StopReason, false)
 		return p
 	}
 

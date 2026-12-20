@@ -93,8 +93,8 @@ func publishStateBytes(path string, content []byte, overwrite bool) error {
 		}
 		cleanup = false
 	}
-	if err := syncDirectory(dir); err != nil {
-		return newError(ErrCodeAtomicWriteFailed, "fsync host state directory failed", err)
+	if err := syncDirectoryFn(dir); err != nil {
+		return &Error{Code: ErrCodeAtomicWriteFailed, Message: "fsync host state directory failed", cause: err, published: true}
 	}
 	return nil
 }
@@ -157,6 +157,8 @@ func writeAll(file *os.File, content []byte) error {
 	}
 	return nil
 }
+
+var syncDirectoryFn = syncDirectory
 
 func syncDirectory(dir string) error {
 	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)

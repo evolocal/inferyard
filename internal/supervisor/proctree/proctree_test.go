@@ -116,6 +116,38 @@ func TestDiscoverWorkersByParentAndGroup(t *testing.T) {
 	}
 }
 
+func TestDiscoverWorkersSkipsRootAndDeduplicatesPrev(t *testing.T) {
+	ticks := map[int64]int64{100: 10, 200: 20}
+	ops := Ops{
+		Table: func() ([]Row, error) {
+			return []Row{{PID: 100, Parent: 1, Group: 100}, {PID: 200, Parent: 100, Group: 100}}, nil
+		},
+		ReadParent: func(pid int64) (int64, error) { return 100, nil },
+		ReadGroup:  func(pid int64) (int64, error) { return 100, nil },
+		ReadTicks: func(pid int64) (int64, error) {
+			if v, ok := ticks[pid]; ok {
+				return v, nil
+			}
+			return 0, os.ErrNotExist
+		},
+	}
+	prev := []Identity{
+		{PID: 100, StartTicks: 10},
+		{PID: 100, StartTicks: 999},
+		{PID: 200, StartTicks: 20},
+		{PID: 200, StartTicks: 20},
+		{PID: 200, StartTicks: 99},
+	}
+	workers, err := ops.DiscoverWorkers(Identity{PID: 100, StartTicks: 10}, 100, prev, false)
+	if err != nil {
+		t.Fatalf("DiscoverWorkers failed: %v", err)
+	}
+	want := []Identity{{PID: 200, StartTicks: 20}}
+	if !reflect.DeepEqual(workers, want) {
+		t.Fatalf("workers = %+v, want %+v", workers, want)
+	}
+}
+
 func TestTableAndReadParentGroupCurrentProcess(t *testing.T) {
 	selfPID := int64(os.Getpid())
 	wantPPID := int64(os.Getppid())

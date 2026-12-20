@@ -93,6 +93,9 @@ func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOption
 	if err := ctx.Err(); err != nil {
 		return PairingSession{}, err
 	}
+	if h.isClosed() {
+		return PairingSession{}, fmt.Errorf("remote hub is closed")
+	}
 	port := listenerPort(h.Addr())
 	if port == 0 {
 		return PairingSession{}, fmt.Errorf("remote hub is not started")
@@ -141,6 +144,10 @@ func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOption
 	session.WindowsCommand = session.Candidates[0].WindowsCommand
 
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return PairingSession{}, fmt.Errorf("remote hub is closed")
+	}
 	oldRequests := make([]*pendingPairing, 0)
 	if h.pairing != nil {
 		for id, request := range h.pairRequests {

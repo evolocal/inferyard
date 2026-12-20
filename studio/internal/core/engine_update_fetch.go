@@ -36,12 +36,13 @@ func (m *engineUpdateManager) cachePath() string {
 }
 
 func (m *engineUpdateManager) loadCacheOnce() {
+	m.cacheLoadMu.Lock()
+	defer m.cacheLoadMu.Unlock()
 	m.mu.Lock()
 	if m.cacheLoaded {
 		m.mu.Unlock()
 		return
 	}
-	m.cacheLoaded = true
 	explicitPath := strings.TrimSpace(m.opts.CachePath)
 	legacyPath := m.cachePath()
 	m.mu.Unlock()
@@ -61,24 +62,22 @@ func (m *engineUpdateManager) loadCacheOnce() {
 	} else if legacyPath != "" {
 		raw, _ = os.ReadFile(legacyPath)
 	}
-	if len(raw) == 0 {
-		return
-	}
 	var doc engineUpdateDiskCache
-	if json.Unmarshal(raw, &doc) != nil || doc.Version != 1 || len(doc.Entries) == 0 {
-		return
-	}
+	valid := len(raw) > 0 && json.Unmarshal(raw, &doc) == nil && doc.Version == 1 && len(doc.Entries) > 0
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for k, entry := range doc.Entries {
-		if strings.TrimSpace(entry.Version) == "" {
-			continue
-		}
-		if existing, ok := m.remote[k]; !ok || entry.FetchedAt.After(existing.FetchedAt) {
-			m.remote[k] = entry
-			m.remoteVersion.Add(1)
+	if valid {
+		for k, entry := range doc.Entries {
+			if strings.TrimSpace(entry.Version) == "" {
+				continue
+			}
+			if existing, ok := m.remote[k]; !ok || entry.FetchedAt.After(existing.FetchedAt) {
+				m.remote[k] = entry
+				m.remoteVersion.Add(1)
+			}
 		}
 	}
+	m.cacheLoaded = true
 }
 
 func (m *engineUpdateManager) saveCacheLocked() {
@@ -157,13 +156,13 @@ func (m *engineUpdateManager) resolveGitHubLatestTagViaWeb(ctx context.Context, 
 		if len(via) >= 5 {
 			return errors.New("too many redirects")
 		}
-		if !strings.EqualFold(req.URL.Hostname(), "github.com") {
-			return errors.New("unexpected redirect host")
+		if !strings.EqualFold(req.URL.Scheme, "https") || !strings.EqualFold(req.URL.Hostname(), "github.com") {
+			return errors.New("unexpected redirect URL")
 		}
 		const marker = "/releases/tag/"
 		if idx := strings.Index(req.URL.Path, marker); idx >= 0 {
 			if tag := strings.Trim(req.URL.Path[idx+len(marker):], "/"); tag != "" && !strings.Contains(tag, "/") {
-				resolvedTag, resolvedHTML = tag, "https://github.com/"+repo+"/releases/tag/"+tag
+				resolvedTag, resolvedHTML = tag, "https://github.com/"+repo+"/releases/tag/"+url.PathEscape(tag)
 				return errTagFound
 			}
 		}
@@ -187,10 +186,10 @@ func probeGitHubReleaseAssetHEAD(ctx context.Context, baseClient *http.Client, a
 			return errors.New("too many redirects")
 		}
 		host := strings.ToLower(req.URL.Hostname())
-		if host == "github.com" || strings.HasSuffix(host, ".githubusercontent.com") {
+		if strings.EqualFold(req.URL.Scheme, "https") && (host == "github.com" || strings.HasSuffix(host, ".githubusercontent.com")) {
 			return nil
 		}
-		return errors.New("disallowed redirect host")
+		return errors.New("disallowed redirect URL")
 	})
 	if err != nil {
 		return 0, false
@@ -269,7 +268,7 @@ func (m *engineUpdateManager) fallbackGitHubReleaseViaWeb(ctx context.Context, c
 	platform := cmp.Or(strings.TrimSpace(target.platform), strings.TrimSpace(m.opts.Platform), CurrentPlatform())
 	var assets []remoteReleaseAsset
 	for _, name := range candidateGitHubAssetNames(target.repo, tag, platform, minorStr) {
-		dlURL := "https://github.com/" + target.repo + "/releases/download/" + tag + "/" + (&url.URL{Path: name}).EscapedPath()
+		dlURL := "https://github.com/" + target.repo + "/releases/download/" + url.PathEscape(tag) + "/" + (&url.URL{Path: name}).EscapedPath()
 		if size, ok := probeGitHubReleaseAssetHEAD(ctx, client, dlURL); ok {
 			assets = append(assets, remoteReleaseAsset{Name: name, URL: dlURL, Bytes: size})
 			if strings.HasPrefix(target.repo, "vllm-project/") || target.repo == omlxGitHubRepo {

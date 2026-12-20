@@ -60,9 +60,10 @@ func rootIdentity(dir string) (fileIdentity, error) {
 }
 
 func openLockFileNoFollow(path string) (*os.File, error) {
-	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0o600)
+	created := err == nil
 	if errors.Is(err, unix.EEXIST) {
-		fd, err = unix.Open(path, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		fd, err = unix.Open(path, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	}
 	if err != nil {
 		if errors.Is(err, unix.ELOOP) {
@@ -70,7 +71,14 @@ func openLockFileNoFollow(path string) (*os.File, error) {
 		}
 		return nil, newError(ErrCodeLockUnavailable, "open host lock failed", err)
 	}
-	return os.NewFile(uintptr(fd), path), nil
+	file := os.NewFile(uintptr(fd), path)
+	if created {
+		if err := file.Chmod(0o600); err != nil {
+			_ = file.Close()
+			return nil, newError(ErrCodeLockUnavailable, "chmod host lock failed", err)
+		}
+	}
+	return file, nil
 }
 
 func acquireLockHandle(path string) (*osLockHandle, error) {
@@ -109,14 +117,19 @@ func acquireLockHandle(path string) (*osLockHandle, error) {
 }
 
 func flockExclusiveNB(file *os.File) error {
-	err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-	if err == nil {
-		return nil
+	for {
+		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
+			return newError(ErrCodeLockHeld, "host lock is held by another process", err)
+		}
+		return newError(ErrCodeLockUnavailable, "flock host lock failed", err)
 	}
-	if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
-		return newError(ErrCodeLockHeld, "host lock is held by another process", err)
-	}
-	return newError(ErrCodeLockUnavailable, "flock host lock failed", err)
 }
 
 func (h *osLockHandle) checkIdentity() error {
@@ -162,9 +175,15 @@ func (h *osLockHandle) release() error {
 }
 
 func probeLockFile(path string) (bool, error) {
-	fd, err := unix.Open(path, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if _, err := rootIdentity(filepath.Dir(path)); err != nil {
+		if IsCode(err, ErrCodeLockUnavailable) && errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
-		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
+		if errors.Is(err, unix.ENOENT) {
 			return false, nil
 		}
 		if errors.Is(err, unix.ELOOP) {
@@ -175,9 +194,6 @@ func probeLockFile(path string) (bool, error) {
 	file := os.NewFile(uintptr(fd), path)
 	defer func() { _ = file.Close() }()
 
-	if _, err := rootIdentity(filepath.Dir(path)); err != nil {
-		return false, err
-	}
 	info, err := file.Stat()
 	if err != nil {
 		return false, err

@@ -429,6 +429,14 @@ func (s *Service) CleanRemoteReportCache(nodeIDs ...string) (WorkspaceCleanupRes
 			return WorkspaceCleanupResult{}, Err("invalid_request")
 		}
 	}
+	if apiErr := s.acquireCleanupLock(); apiErr != nil {
+		return WorkspaceCleanupResult{}, apiErr
+	}
+	defer func() {
+		s.mu.Lock()
+		s.deletingAssets--
+		s.mu.Unlock()
+	}()
 	root, apiErr := s.remoteReportsRoot()
 	if apiErr != nil {
 		return WorkspaceCleanupResult{}, apiErr
@@ -437,9 +445,24 @@ func (s *Service) CleanRemoteReportCache(nodeIDs ...string) (WorkspaceCleanupRes
 	if nodeID != "" {
 		target = filepath.Join(root, nodeID)
 	}
+	info, err := os.Lstat(target)
+	targetExists := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return WorkspaceCleanupResult{}, Err("io_error")
+	}
+	if targetExists && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0 || (nodeID != "" && !isNonSymlinkDir(root))) {
+		return WorkspaceCleanupResult{}, Err("io_error")
+	}
+	if nodeID != "" && !targetExists && !isNonSymlinkDir(root) {
+		if _, rootErr := os.Lstat(root); rootErr == nil {
+			return WorkspaceCleanupResult{}, Err("io_error")
+		} else if !os.IsNotExist(rootErr) {
+			return WorkspaceCleanupResult{}, Err("io_error")
+		}
+	}
 	scopeKey := s.remoteReportsScopeKey()
 	removed := []string{}
-	if sdb, err := s.studioDB(false); err == nil && sdb != nil {
+	if sdb, dbErr := s.studioDB(false); dbErr == nil && sdb != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		deleted, delErr := sdb.deleteRemoteReports(ctx, scopeKey, nodeID)
 		cancel()
@@ -451,7 +474,10 @@ func (s *Service) CleanRemoteReportCache(nodeIDs ...string) (WorkspaceCleanupRes
 			removed = append(removed, target)
 		}
 	}
-	info, err := os.Lstat(target)
+	if !targetExists {
+		return WorkspaceCleanupResult{Removed: removed}, nil
+	}
+	info, err = os.Lstat(target)
 	if os.IsNotExist(err) {
 		return WorkspaceCleanupResult{Removed: removed}, nil
 	}

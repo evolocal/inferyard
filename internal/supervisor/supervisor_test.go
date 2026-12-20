@@ -152,6 +152,27 @@ func TestValidateCommandCredentials(t *testing.T) {
 		{cmd: "/usr/bin/server", args: []string{"ghs_abcdef123456"}},
 		{cmd: "/usr/bin/server", args: []string{"ghr_abcdef123456"}},
 		{cmd: "/usr/bin/server", args: []string{"--proxy=http://u:p@proxy.local:8080"}},
+		{cmd: "sk-live-12345678", args: nil},
+		{cmd: "hf_abcdef123456", args: nil},
+		{cmd: "/usr/bin/server", args: []string{"-hftsecret"}},
+		{cmd: "/usr/bin/server", args: []string{"-HFTsecret"}},
+		{cmd: "/usr/bin/server", args: []string{"-ksecret"}},
+		{cmd: "/usr/bin/server", args: []string{"-Ksecret"}},
+		{cmd: "/usr/bin/server", args: []string{"-k", "secret"}},
+		{cmd: "/usr/bin/server", args: []string{"--secret", "abc"}},
+		{cmd: "/usr/bin/server", args: []string{"--passwd=abc"}},
+		{cmd: "/usr/bin/server", args: []string{"--hf_token=abc"}},
+		{cmd: "/usr/bin/server", args: []string{"--auth-token", "abc"}},
+		{cmd: "/usr/bin/server", args: []string{"--access-token=abc"}},
+		{cmd: "/usr/bin/server", args: []string{"--openai-api-key=abc"}},
+		{cmd: "/usr/bin/server", args: []string{"--client-secret", "abc"}},
+		{cmd: "/usr/bin/server", args: []string{"--env=OPENAI_API_KEY=sk-12345678"}},
+		{cmd: "/usr/bin/server", args: []string{"--env=OPENAI_API_KEY=customval"}},
+		{cmd: "/usr/bin/server", args: []string{"--env", "HF_TOKEN=customval"}},
+		{cmd: "/usr/bin/server", args: []string{"--val= sk-12345678"}},
+		{cmd: "/usr/bin/server", args: []string{"--header", "Authorization: Bearer secret"}},
+		{cmd: "/usr/bin/server", args: []string{"--header=Proxy-Authorization: Basic abc"}},
+		{cmd: "/usr/bin/server", args: []string{"-H", "X-API-Key: abc"}},
 	}
 	for _, tc := range badCases {
 		err := ValidateCommandCredentials(tc.cmd, tc.args)
@@ -159,7 +180,7 @@ func TestValidateCommandCredentials(t *testing.T) {
 			t.Fatalf("ValidateCommandCredentials(%q, %v) = %v, want ErrCredentialArgumentForbidden", tc.cmd, tc.args, err)
 		}
 	}
-	if err := ValidateCommandCredentials("/usr/bin/llama-server", []string{"--host", "127.0.0.1", "--port", "8080", "--ctx-size", "4096"}); err != nil {
+	if err := ValidateCommandCredentials("/cache/hf_models/llama-server", []string{"--host", "127.0.0.1", "--port", "8080", "--ctx-size", "4096", "--draft-tokens", "4", "--cache-type-k", "q8_0", "-c", "8192"}); err != nil {
 		t.Fatalf("expected clean command to pass, got %v", err)
 	}
 }
@@ -415,5 +436,65 @@ func TestMemorySamplingCrossPlatformAndFailClosed(t *testing.T) {
 	rawMap := json.RawMessage(`{"model_b":{"error":"oom"},"model_a":"bad path"}`)
 	if got := FormatPreloadFailures(rawMap, 200); !slices.Equal(strings.Split(got, "; "), []string{"model_a: bad path", "model_b: oom"}) {
 		t.Fatalf("FormatPreloadFailures(map) = %q", got)
+	}
+}
+
+func TestInspectHealthAndTruncatedBodyFailClosed(t *testing.T) {
+	for _, raw := range []string{
+		`{"model_ready":true,"preload_in_progress":"yes"}`,
+		`{"model_ready":true,"preload_in_progress":1}`,
+		`{"model_ready":true,"preload_in_progress":null}`,
+	} {
+		handled, ready, _, preloadErr := InspectHealthPayload([]byte(raw))
+		if !handled || ready || preloadErr != "" {
+			t.Fatalf("InspectHealthPayload(%s) = (%v, %v, %q), want (true, false, \"\")", raw, handled, ready, preloadErr)
+		}
+	}
+
+	for _, raw := range []string{
+		`{"model_ready":true,"preload_failures":0}`,
+		`{"model_ready":true,"preload_failures":[null]}`,
+		`{"model_ready":true,"preload_failures":["", {}]}`,
+	} {
+		handled, ready, _, preloadErr := InspectHealthPayload([]byte(raw))
+		if !handled || !ready || preloadErr != "" {
+			t.Fatalf("InspectHealthPayload(%s) = (%v, %v, %q), want (true, true, \"\")", raw, handled, ready, preloadErr)
+		}
+	}
+
+	for _, raw := range []string{"0", "[null]", `[""]`, `[{}]`} {
+		if got := FormatPreloadFailures(json.RawMessage(raw), 200); got != "" {
+			t.Fatalf("FormatPreloadFailures(%s) = %q, want empty", raw, got)
+		}
+	}
+
+	truncatedJSON := `{"model_ready":false,"pad":"` + strings.Repeat("x", maxProbeBodyBytes+128) + `"}`
+	if handled, ready, _, _ := InspectHealthPayload([]byte(truncatedJSON[:maxProbeBodyBytes])); !handled || ready {
+		t.Fatalf("direct truncated specialized JSON got handled=%v ready=%v, want (true, false)", handled, ready)
+	}
+
+	var mode atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 0:
+			_, _ = w.Write([]byte(truncatedJSON))
+		case 1:
+			_, _ = w.Write([]byte("error: " + strings.Repeat("x", maxProbeBodyBytes+128)))
+		default:
+			_, _ = w.Write([]byte(strings.Repeat("k", maxProbeBodyBytes+128)))
+		}
+	}))
+	defer srv.Close()
+
+	if res := ProbeHealth(context.Background(), nil, HealthProbeOptions{Endpoint: srv.URL}); res.Ready {
+		t.Fatalf("truncated JSON /health must fail closed, got %+v", res)
+	}
+	mode.Store(1)
+	if res := ProbeHealth(context.Background(), nil, HealthProbeOptions{Endpoint: srv.URL}); res.Ready {
+		t.Fatalf("truncated error /health must fail closed, got %+v", res)
+	}
+	mode.Store(2)
+	if res := ProbeHealth(context.Background(), nil, HealthProbeOptions{Endpoint: srv.URL}); !res.Ready {
+		t.Fatalf("plain healthy text body should still be ready, got %+v", res)
 	}
 }

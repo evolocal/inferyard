@@ -22,6 +22,17 @@ func (m *JobManager) runStandardJob(
 		m.finalizeStandardJobError(jobID, record, err, ctx.Err() != nil || m.isJobCancelRequested(jobID))
 		return
 	}
+	if wasQueued, _ := record["queued"].(bool); wasQueued || normalizedJobState(record) == "queued" {
+		record["queued"] = false
+		record["state"] = "running"
+		record["status"] = "running"
+		snap := m.persistJobRecord(jobID, record)
+		replaceMapContents(record, snap)
+		if !isActiveJobState(normalizedJobState(snap)) {
+			return
+		}
+		m.emitJobEvent(remote.EventJobUpdated, snap)
+	}
 	var (
 		recordMu         sync.Mutex
 		seenRunDirs      = make(map[string]struct{})

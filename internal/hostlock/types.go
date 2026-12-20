@@ -37,9 +37,10 @@ const (
 
 // Error represents a structured host-lock or host-state error with a stable machine code.
 type Error struct {
-	Code    string
-	Message string
-	cause   error
+	Code      string
+	Message   string
+	cause     error
+	published bool
 }
 
 func (e *Error) Error() string {

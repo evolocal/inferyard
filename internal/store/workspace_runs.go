@@ -308,6 +308,26 @@ func ComputeRunDigest(run RunRecord, cases []RunCaseRecord) (string, error) {
 			"t_terminal_ns":     c.TTerminalNS,
 		}
 	}
+	startupJSON, err := canonicalJSONString(run.StartupParamsJSON, "{}")
+	if err != nil {
+		return "", fmt.Errorf("store: startup_params_json: %w", err)
+	}
+	configJSON, err := canonicalJSONString(run.ConfigSnapshotJSON, "{}")
+	if err != nil {
+		return "", fmt.Errorf("store: config_snapshot_json: %w", err)
+	}
+	envJSON, err := canonicalJSONString(run.EnvSnapshotJSON, "{}")
+	if err != nil {
+		return "", fmt.Errorf("store: env_snapshot_json: %w", err)
+	}
+	l05JSON, err := canonicalJSONString(run.L05StatsJSON, "{}")
+	if err != nil {
+		return "", fmt.Errorf("store: l05_stats_json: %w", err)
+	}
+	limitsJSON, err := canonicalJSONString(run.LimitationsJSON, "[]")
+	if err != nil {
+		return "", fmt.Errorf("store: limitations_json: %w", err)
+	}
 	doc := map[string]any{
 		"digest_version":       1,
 		"run_id":               run.RunID,
@@ -329,11 +349,11 @@ func ComputeRunDigest(run RunRecord, cases []RunCaseRecord) (string, error) {
 		"diagnostic":           run.Diagnostic,
 		"stop_reason":          run.StopReason,
 		"completeness":         run.Completeness,
-		"startup_params_json":  canonicalJSONString(run.StartupParamsJSON, "{}"),
-		"config_snapshot_json": canonicalJSONString(run.ConfigSnapshotJSON, "{}"),
-		"env_snapshot_json":    canonicalJSONString(run.EnvSnapshotJSON, "{}"),
-		"l05_stats_json":       canonicalJSONString(run.L05StatsJSON, "{}"),
-		"limitations_json":     canonicalJSONString(run.LimitationsJSON, "[]"),
+		"startup_params_json":  startupJSON,
+		"config_snapshot_json": configJSON,
+		"env_snapshot_json":    envJSON,
+		"l05_stats_json":       l05JSON,
+		"limitations_json":     limitsJSON,
 		"cases":                caseDocs,
 	}
 	raw, err := canonicaljson.MarshalCompact(doc)
@@ -344,20 +364,20 @@ func ComputeRunDigest(run RunRecord, cases []RunCaseRecord) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func canonicalJSONString(raw, fallback string) string {
+func canonicalJSONString(raw, fallback string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return fallback
+		trimmed = fallback
 	}
 	parsed, err := canonicaljson.ParseStrict([]byte(trimmed))
 	if err != nil {
-		return trimmed
+		return "", fmt.Errorf("invalid JSON: %w", err)
 	}
 	out, err := canonicaljson.MarshalCompact(parsed)
 	if err != nil {
-		return trimmed
+		return "", fmt.Errorf("marshal canonical JSON: %w", err)
 	}
-	return string(out)
+	return string(out), nil
 }
 
 // IsValidHexSHA256 reports whether s is a 64-character lowercase hexadecimal string.
@@ -1181,11 +1201,41 @@ func (w *WorkspaceDB) UpdateRunScores(
 	if w == nil || w.db == nil {
 		return ErrClosed
 	}
+	if strings.TrimSpace(runID) == "" {
+		return errors.New("store: run_id is required")
+	}
 	if categoryScoresJSON == "" {
 		categoryScoresJSON = "{}"
 	}
 	ts := nowUTC()
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		var res sql.Result
+		var err error
+		if summaryJSON != "" {
+			res, err = tx.ExecContext(ctx, `
+				UPDATE runs
+				SET scorer_version = ?, passed_cases = ?, valid_cases = ?, total_cases = ?,
+				    pass_rate = ?, category_scores_json = ?, summary_json = ?, updated_at = ?
+				WHERE run_id = ?;
+			`, scorerVersion, passed, valid, total, passRate, categoryScoresJSON, summaryJSON, ts, runID)
+		} else {
+			res, err = tx.ExecContext(ctx, `
+				UPDATE runs
+				SET scorer_version = ?, passed_cases = ?, valid_cases = ?, total_cases = ?,
+				    pass_rate = ?, category_scores_json = ?, updated_at = ?
+				WHERE run_id = ?;
+			`, scorerVersion, passed, valid, total, passRate, categoryScoresJSON, ts, runID)
+		}
+		if err != nil {
+			return err
+		}
+		runAffected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if runAffected == 0 {
+			return fmt.Errorf("store: run %q not found", runID)
+		}
 		for _, u := range updates {
 			var passedVal any
 			if u.Passed != nil {
@@ -1195,30 +1245,23 @@ func (w *WorkspaceDB) UpdateRunScores(
 			if detail == "" {
 				detail = "{}"
 			}
-			if _, err := tx.ExecContext(ctx, `
+			caseRes, err := tx.ExecContext(ctx, `
 				UPDATE run_cases
 				SET quality_state = ?, passed = ?, score_detail_json = ?
-				WHERE run_id = ? AND ord = ?;
-			`, u.QualityState, passedVal, detail, runID, u.Ord); err != nil {
+				WHERE run_id = ? AND ord = ? AND case_id = ?;
+			`, u.QualityState, passedVal, detail, runID, u.Ord, u.CaseID)
+			if err != nil {
 				return err
 			}
+			affected, err := caseRes.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if affected == 0 {
+				return fmt.Errorf("store: run_case not found for run_id=%q ord=%d case_id=%q", runID, u.Ord, u.CaseID)
+			}
 		}
-		if summaryJSON != "" {
-			_, err := tx.ExecContext(ctx, `
-				UPDATE runs
-				SET scorer_version = ?, passed_cases = ?, valid_cases = ?, total_cases = ?,
-				    pass_rate = ?, category_scores_json = ?, summary_json = ?, updated_at = ?
-				WHERE run_id = ?;
-			`, scorerVersion, passed, valid, total, passRate, categoryScoresJSON, summaryJSON, ts, runID)
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `
-			UPDATE runs
-			SET scorer_version = ?, passed_cases = ?, valid_cases = ?, total_cases = ?,
-			    pass_rate = ?, category_scores_json = ?, updated_at = ?
-			WHERE run_id = ?;
-		`, scorerVersion, passed, valid, total, passRate, categoryScoresJSON, ts, runID)
-		return err
+		return nil
 	})
 }
 

@@ -33,6 +33,7 @@ _IDENTITY_LINE_RE = re.compile(
     r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(Developer ID Application: [^"]+\(([A-Z0-9]{10})\))"\s*$'
 )
 _TEAM_LINE_RE = re.compile(r"^TeamIdentifier=([A-Z0-9]+)$", re.MULTILINE)
+_AUTHORITY_LINE_RE = re.compile(r"^Authority=Developer ID Application: .+$", re.MULTILINE)
 _FLAGS_LINE_RE = re.compile(r"^CodeDirectory\b.*\bflags=[^\n]*\(([^)]*)\)", re.MULTILINE)
 _TIMESTAMP_LINE_RE = re.compile(r"^Timestamp=.+$", re.MULTILINE)
 _XCODE_G2_REL = Path(
@@ -118,7 +119,8 @@ def _decode_base64_secret(name: str, encoded: str) -> bytes:
 
 
 def _write_private_file(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
@@ -347,9 +349,14 @@ def sign_and_notarize(
     """Sign standalone Darwin CLI binaries, notarize DMG + CLI bundle, and staple the DMG."""
     if not dmg_path.is_file():
         raise SystemExit(f"DMG not found for notarization: {dmg_path}")
+    seen_cli_names: set[str] = set()
     for cli in cli_paths:
         if not cli.is_file():
             raise SystemExit(f"CLI binary not found for signing: {cli}")
+        if cli.name in seen_cli_names:
+            raise SystemExit(f"duplicate CLI binary basename for notarization: {cli.name}")
+        seen_cli_names.add(cli.name)
+    for cli in cli_paths:
         _run(
             [
                 "codesign", "--force", "--options", "runtime", "--timestamp",
@@ -383,7 +390,9 @@ def sign_and_notarize(
 def assert_codesign_metadata(
     output: str, *, artifact_label: str, team_id: str, require_runtime: bool
 ) -> None:
-    """Verify TeamIdentifier, secure timestamp, and Hardened Runtime in codesign -dvv output."""
+    """Verify Developer ID Authority, TeamIdentifier, timestamp, and Hardened Runtime in codesign -dvv."""
+    if _AUTHORITY_LINE_RE.search(output) is None:
+        raise SystemExit(f"{artifact_label}: missing Developer ID Application Authority in signature")
     team_match = _TEAM_LINE_RE.search(output)
     if team_match is None or team_match.group(1) != team_id:
         got = team_match.group(1) if team_match else "<missing>"

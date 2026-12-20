@@ -11,6 +11,7 @@ TMP_DIR=""
 TMP_BIN=""
 TMP_LINK_DIR=""
 LAST_DL_ERR=""
+LAST_DL_KIND=""
 
 usage() {
   cat <<'EOF'
@@ -91,7 +92,10 @@ validate_url() {
   URL_TO_CHECK="$1" awk '
     BEGIN {
       u = ENVIRON["URL_TO_CHECK"]
-      exit !(u ~ /^https?:\/\/[^ \t\r\n\f\v]+$/ && u !~ /[\001-\037\177]/)
+      if (u ~ /[ \t\r\n\f\v\001-\037\177]/) exit 1
+      if (u ~ /^https:\/\/[^\/?#]+/) exit 0
+      if (u ~ /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?(\/.*)?$/) exit 0
+      exit 1
     }
   '
 }
@@ -439,15 +443,22 @@ download_and_verify_from_base() {
   _asset_file="$4"
   _quiet="$5"
 
-  rm -f "$_sums_file" "$_asset_file" 2>/dev/null || true
+  rm -f -- "$_sums_file" "$_asset_file" 2>/dev/null || true
+  LAST_DL_KIND="unavailable"
 
   if ! curl_download "${_base_url}/SHA256SUMS" "$_sums_file" "$_quiet"; then
     LAST_DL_ERR="Failed to download SHA256SUMS from ${_base_url}"
     return 1
   fi
 
-  EXPECTED_SHA=$(extract_expected_sha "$_asset" "$_sums_file") || true
-  if [ -z "$EXPECTED_SHA" ]; then
+  _sha_rc=0
+  EXPECTED_SHA=$(extract_expected_sha "$_asset" "$_sums_file") || _sha_rc=$?
+  if [ "$_sha_rc" -eq 2 ]; then
+    LAST_DL_KIND="checksum_mismatch"
+    LAST_DL_ERR="Conflicting SHA-256 entries for ${_asset} in SHA256SUMS"
+    return 1
+  fi
+  if [ "$_sha_rc" -ne 0 ] || [ -z "$EXPECTED_SHA" ]; then
     LAST_DL_ERR="Missing SHA-256 entry for ${_asset} in SHA256SUMS"
     return 1
   fi
@@ -462,6 +473,7 @@ download_and_verify_from_base() {
     return 1
   }
   if [ -z "$ACTUAL_SHA" ] || [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+    LAST_DL_KIND="checksum_mismatch"
     LAST_DL_ERR="SHA-256 checksum mismatch for ${_asset} (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA:-empty})"
     return 1
   fi
@@ -472,7 +484,7 @@ extract_expected_sha() {
   _asset="$1"
   _sums_file="$2"
   TARGET_ASSET="$_asset" awk '
-    BEGIN { target = ENVIRON["TARGET_ASSET"] }
+    BEGIN { target = ENVIRON["TARGET_ASSET"]; found = "" }
     {
       sub(/\r$/, "", $0)
       if (NF != 2) next
@@ -481,9 +493,16 @@ extract_expected_sha() {
       sub(/^\*/, "", name)
       sub(/^\.\//, "", name)
       if (name == target && length(hash) == 64 && hash ~ /^[0-9a-f]+$/) {
-        print hash
-        exit 0
+        if (found == "") {
+          found = hash
+        } else if (found != hash) {
+          exit 2
+        }
       }
+    }
+    END {
+      if (found == "") exit 1
+      print found
     }
   ' "$_sums_file"
 }
@@ -628,11 +647,11 @@ main() {
       if [ -z "$DETECTED_STUDIO_CLI" ]; then
         die "InferYard Studio CLI not found; install InferYard Studio or pass --studio-cli <path>"
       fi
-      mkdir -p "$INSTALL_DIR"
+      mkdir -p -- "$INSTALL_DIR"
       if [ -d "$TARGET_BIN" ]; then
         die "Install destination is an existing directory: $TARGET_BIN"
       fi
-      TARGET_DIR_PHYS=$(cd "$TARGET_DIR" 2>/dev/null && pwd -P) || TARGET_DIR_PHYS="$TARGET_DIR"
+      TARGET_DIR_PHYS=$(cd -- "$TARGET_DIR" 2>/dev/null && pwd -P) || TARGET_DIR_PHYS="$TARGET_DIR"
       if [ "$TARGET_DIR_PHYS" = "/" ]; then
         TARGET_BIN_PHYS="/inferyard"
       else
@@ -646,9 +665,9 @@ main() {
         exit 0
       fi
       TMP_LINK_DIR=$(mktemp -d "${TARGET_DIR}/.inferyard.link.XXXXXX")
-      ln -s "$DETECTED_STUDIO_CLI" "${TMP_LINK_DIR}/inferyard"
-      mv -f "${TMP_LINK_DIR}/inferyard" "$TARGET_BIN"
-      rmdir "$TMP_LINK_DIR"
+      ln -s -- "$DETECTED_STUDIO_CLI" "${TMP_LINK_DIR}/inferyard"
+      mv -f -- "${TMP_LINK_DIR}/inferyard" "$TARGET_BIN"
+      rmdir -- "$TMP_LINK_DIR"
       TMP_LINK_DIR=""
       printf 'Linked inferyard -> %s at %s\n' "$DETECTED_STUDIO_CLI" "$TARGET_BIN"
       print_path_hint "$TARGET_DIR"
@@ -703,7 +722,11 @@ main() {
   printf 'Downloading inferyard v%s (%s-%s)...\n' "$VER" "$OS" "$ARCH"
   if [ -n "$FALLBACK_BASE" ]; then
     if ! download_and_verify_from_base "$PRIMARY_BASE" "$ASSET" "$SUMS_FILE" "$ASSET_FILE" "1"; then
-      printf 'Primary download mirror unavailable; falling back to GitHub Releases...\n' >&2
+      if [ "$LAST_DL_KIND" = "checksum_mismatch" ]; then
+        printf 'Warning: %s from primary download mirror; falling back to GitHub Releases...\n' "$LAST_DL_ERR" >&2
+      else
+        printf 'Primary download mirror unavailable; falling back to GitHub Releases...\n' >&2
+      fi
       if ! download_and_verify_from_base "$FALLBACK_BASE" "$ASSET" "$SUMS_FILE" "$ASSET_FILE" "0"; then
         die "$LAST_DL_ERR"
       fi
@@ -714,15 +737,15 @@ main() {
     fi
   fi
 
-  mkdir -p "$INSTALL_DIR"
+  mkdir -p -- "$INSTALL_DIR"
   if [ -d "$TARGET_BIN" ]; then
     die "Install destination is an existing directory: $TARGET_BIN"
   fi
 
   TMP_BIN=$(mktemp "${TARGET_DIR}/.inferyard.tmp.XXXXXX")
-  cp "$ASSET_FILE" "$TMP_BIN"
-  chmod 0755 "$TMP_BIN"
-  mv -f "$TMP_BIN" "$TARGET_BIN"
+  cp -- "$ASSET_FILE" "$TMP_BIN"
+  chmod -- 0755 "$TMP_BIN"
+  mv -f -- "$TMP_BIN" "$TARGET_BIN"
   TMP_BIN=""
 
   cleanup

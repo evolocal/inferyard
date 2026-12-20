@@ -1,6 +1,7 @@
 package redaction
 
 import (
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -109,10 +110,13 @@ func TestSanitizeTextAndBytes(t *testing.T) {
 
 func TestRedactArgvSecrets(t *testing.T) {
 	got := RedactArgvSecrets(
-		"err: -kExampleValue42== -k=ExplicitEq88== --top-k 40 --password alpha bravo -hftTokenPad99==",
-		[]string{"-kExampleValue42==", "-k=ExplicitEq88==", "--top-k", "40", "--password", "alpha bravo", "-hftTokenPad99=="},
+		"err: -kExampleValue42== -k=ExplicitEq88== --top-k 40 --password alpha bravo -hftTokenPad99== -HFTUpperSecret99 -KUpperKey88 bare=UpperSecret99 bare2=TokenPad99== --api-key -dashsecret55 --token --double-dash-secret",
+		[]string{
+			"-kExampleValue42==", "-k=ExplicitEq88==", "--top-k", "40", "--password", "alpha bravo",
+			"-hftTokenPad99==", "-HFTUpperSecret99", "-KUpperKey88", "--api-key", "-dashsecret55", "--token", "--double-dash-secret",
+		},
 	)
-	want := "err: -k*** -k=*** --top-k 40 --password *** -hft***"
+	want := "err: -k*** -k=*** --top-k 40 --password *** -hft*** -HFT*** -K*** bare=*** bare2=*** --api-key *** --token ***"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -191,6 +195,41 @@ func TestRedactor(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("empty Redactor.Clean allocated %.1f allocs/op, want 0", allocs)
+	}
+
+	// Additional container types, NaN safety in ContainsSecret, and equal-rune byte-length ordering.
+	type namedStr string
+	ptrSecret := "val-mysecret"
+	complexIn := map[string]any{
+		"slice_map":  []map[string]string{{"k-mysecret": "v-mysecret"}},
+		"map_slice":  map[string][]string{"args": {"--ok", "mysecret"}},
+		"nested_2d":  [][]string{{"x-mysecret"}},
+		"named_str":  namedStr("n-mysecret"),
+		"ptr_str":    &ptrSecret,
+		"map_nested": map[string]map[string]any{"h": {"a": "mysecret"}},
+	}
+	r4 := NewRedactor("mysecret")
+	complexOut := r4.Clean(complexIn).(map[string]any)
+	if complexOut["slice_map"].([]map[string]string)[0]["k-[REDACTED]"] != "v-[REDACTED]" ||
+		complexOut["map_slice"].(map[string][]string)["args"][1] != "[REDACTED]" ||
+		complexOut["nested_2d"].([][]string)[0][0] != "x-[REDACTED]" ||
+		complexOut["named_str"].(namedStr) != "n-[REDACTED]" ||
+		*complexOut["ptr_str"].(*string) != "val-[REDACTED]" ||
+		complexOut["map_nested"].(map[string]map[string]any)["h"]["a"] != "[REDACTED]" {
+		t.Fatalf("unexpected cleaned complex container: %#v", complexOut)
+	}
+	if ptrSecret != "val-mysecret" {
+		t.Fatal("Clean mutated original *string target")
+	}
+
+	rNaN := NewRedactor("mysecret")
+	if rNaN.ContainsSecret(map[string]any{"score": math.NaN()}) || rNaN.Changed() {
+		t.Fatal("ContainsSecret false positive on math.NaN()")
+	}
+
+	rTie := NewRedactor("\xc3", "\xc3\xa9")
+	if got := rTie.Secrets(); !reflect.DeepEqual(got, []string{"\xc3\xa9", "\xc3"}) {
+		t.Fatalf("equal-rune byte-length ordering mismatch: %q", got)
 	}
 }
 

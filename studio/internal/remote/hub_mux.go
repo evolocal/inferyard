@@ -5,11 +5,14 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -165,10 +168,25 @@ func discoveryProbeMACWithKey(key []byte, nonce string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func discoveryOfferMACWithKey(key []byte, nonce, caSha256 string, hubAddrs []string) string {
+func writeLenPrefixedMACField(mac hash.Hash, s string) {
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(s)))
+	_, _ = mac.Write(lenBuf[:])
+	_, _ = mac.Write([]byte(s))
+}
+
+func discoveryOfferMACWithKey(key []byte, nonce, caSha256 string, hubPort int, hubAddrs []string) string {
 	mac := hmac.New(sha256.New, key)
-	msg := fmt.Sprintf("offer:%s:%s:%s", nonce, strings.ToLower(strings.TrimSpace(caSha256)), strings.Join(hubAddrs, ","))
-	_, _ = mac.Write([]byte(msg))
+	writeLenPrefixedMACField(mac, "offer:v2")
+	writeLenPrefixedMACField(mac, nonce)
+	writeLenPrefixedMACField(mac, strconv.Itoa(hubPort))
+	writeLenPrefixedMACField(mac, strings.ToLower(strings.TrimSpace(caSha256)))
+	var countBuf [4]byte
+	binary.BigEndian.PutUint32(countBuf[:], uint32(len(hubAddrs)))
+	_, _ = mac.Write(countBuf[:])
+	for _, addr := range hubAddrs {
+		writeLenPrefixedMACField(mac, addr)
+	}
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
@@ -180,12 +198,12 @@ func discoveryProbeMAC(code, nonce string) string {
 	return discoveryProbeMACWithKey(key, nonce)
 }
 
-func discoveryOfferMAC(code, nonce, caSha256 string, hubAddrs []string) string {
+func discoveryOfferMAC(code, nonce, caSha256 string, hubPort int, hubAddrs []string) string {
 	key, err := discoveryMACKey(code, nonce)
 	if err != nil {
 		return ""
 	}
-	return discoveryOfferMACWithKey(key, nonce, caSha256, hubAddrs)
+	return discoveryOfferMACWithKey(key, nonce, caSha256, hubPort, hubAddrs)
 }
 
 func validDiscoveryNonce(nonce string) bool {
@@ -205,9 +223,10 @@ func (h *hub) verifyAndBuildDiscoveryOffer(nonce, macHex string) (discoveryOffer
 		return discoveryOffer{}, false
 	}
 	macLower := strings.ToLower(strings.TrimSpace(macHex))
-	probeKey := ""
-	if len(macLower) <= 128 {
-		probeKey = nonce + ":" + macLower
+	probeKey := nonce + ":raw:" + macLower
+	if len(macLower) > 128 {
+		sum := sha256.Sum256([]byte(macLower))
+		probeKey = nonce + ":sha256:" + hex.EncodeToString(sum[:])
 	}
 	h.discoveryMu.Lock()
 	defer h.discoveryMu.Unlock()
@@ -242,7 +261,7 @@ func (h *hub) verifyAndBuildDiscoveryOffer(nonce, macHex string) (discoveryOffer
 		HubPort:  port,
 		HubAddrs: addrs,
 		CASha256: caSha,
-		MAC:      discoveryOfferMACWithKey(key, nonce, caSha, addrs),
+		MAC:      discoveryOfferMACWithKey(key, nonce, caSha, port, addrs),
 	}, true
 }
 

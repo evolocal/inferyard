@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"inferyard/internal/redaction"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 )
@@ -167,6 +168,16 @@ func (a *Agent) handleReportList(rawParams json.RawMessage) (any, *remote.RPCErr
 		return nil, rpcErr
 	}
 	reportsRoot := filepath.Join(a.creds.StateDir, "reports")
+	rootInfo, rootErr := os.Lstat(reportsRoot)
+	if errors.Is(rootErr, os.ErrNotExist) {
+		return map[string]any{"reports": []reportListEntry{}}, nil
+	}
+	if rootErr != nil {
+		return nil, &remote.RPCError{Code: "operation_failed", Message: rootErr.Error()}
+	}
+	if isLinkOrReparse(rootInfo) || !rootInfo.IsDir() {
+		return nil, &remote.RPCError{Code: "operation_failed", Message: "reports root must be a regular directory"}
+	}
 	dirEntries, err := os.ReadDir(reportsRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]any{"reports": []reportListEntry{}}, nil
@@ -182,7 +193,8 @@ func (a *Agent) handleReportList(rawParams json.RawMessage) (any, *remote.RPCErr
 	entries := make([]reportListEntry, 0, len(names))
 	for _, name := range names {
 		subDir := filepath.Join(reportsRoot, name)
-		if !isExistingDir(subDir) {
+		subInfo, statErr := os.Lstat(subDir)
+		if statErr != nil || isLinkOrReparse(subInfo) || !subInfo.IsDir() {
 			continue
 		}
 		marker := filepath.Join(subDir, "studio.json")
@@ -191,7 +203,7 @@ func (a *Agent) handleReportList(rawParams json.RawMessage) (any, *remote.RPCErr
 		}
 		entry, rpcErr := readReportListEntry(marker, subDir)
 		if rpcErr != nil {
-			return nil, rpcErr
+			continue
 		}
 		entries = append(entries, entry)
 	}
@@ -203,7 +215,7 @@ func readReportListEntry(markerPath, reportDir string) (reportListEntry, *remote
 	if err != nil {
 		return reportListEntry{}, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !isPathStrictlyWithin(resolvePathLikePython(markerPath), resolvePathLikePython(reportDir)) {
+	if isLinkOrReparse(info) || !info.Mode().IsRegular() || !isPathStrictlyWithin(resolvePathLikePython(markerPath), resolvePathLikePython(reportDir)) {
 		return reportListEntry{}, &remote.RPCError{Code: "operation_failed", Message: "report studio.json must be a regular file inside its report directory"}
 	}
 	raw, err := os.ReadFile(markerPath)
@@ -250,10 +262,24 @@ func (a *Agent) handleServiceLogs(rawParams json.RawMessage) (any, *remote.RPCEr
 		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
 	clamped := min(max(limitBytes, 1), maxServiceLogLimitBytes)
+	if strings.TrimSpace(rec.LogPath) != "" {
+		currentWS, _ := loadWorkspacesWithRef(a.dbRef, a.creds.StateDir)
+		allowedRoots := []string{
+			filepath.Join(a.creds.StateDir, servicesDirName),
+			filepath.Join(currentWS, "logs"),
+		}
+		if _, rpcErr := requireWithinAllowedRoots(rec.LogPath, allowedRoots, "log_path"); rpcErr != nil {
+			return nil, rpcErr
+		}
+		if isSymlinkPath(rec.LogPath) {
+			return nil, &remote.RPCError{Code: "operation_failed", Message: "service log path must not be a symlink"}
+		}
+	}
 	text, err := readLogTail(rec.LogPath, clamped)
 	if err != nil {
 		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
+	text = redaction.SanitizeText(text, clamped, false)
 	if maxLines > 0 {
 		text = tailLogLines(text, maxLines)
 	}
@@ -263,6 +289,16 @@ func (a *Agent) handleServiceLogs(rawParams json.RawMessage) (any, *remote.RPCEr
 func readLogTail(path string, limit int) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", nil
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if isLinkOrReparse(info) || !info.Mode().IsRegular() {
+		return "", errors.New("service log path must be a regular file")
 	}
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {

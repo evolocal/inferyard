@@ -163,7 +163,12 @@ class TestInstallPs1Contract(unittest.TestCase):
             "$GitHubBase/$Repo/releases/download/v$Ver",
             "Primary download mirror unavailable; falling back to GitHub Releases...",
             "[System.Console]::Error.WriteLine",
-            "UseBasicParsing = $true",
+            "AllowAutoRedirect = $false",
+            "Open-SafeHttpResponse",
+            "Test-ValidInstallerUrl",
+            "Refusing insecure redirect from HTTPS to",
+            "Conflicting SHA-256 entries for $AssetName in SHA256SUMS",
+            "SHA-256 checksum mismatch|Conflicting SHA-256 entries",
         ):
             self.assertIn(token, text, msg=f"install.ps1 missing expected token: {token}")
         # Keep Windows PowerShell 5.1 compatibility (no PS 7-only null-coalescing operator).
@@ -609,10 +614,14 @@ class TestInstallPs1WindowsExecution(unittest.TestCase):
                     local_app_data=Path(tmp) / "localappdata",
                 )
                 self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
-                self.assertIn(
-                    "Primary download mirror unavailable; falling back to GitHub Releases...",
-                    res.stderr,
-                )
+                if label in {"r2_corrupt_binary", "r2_bad_sums"}:
+                    self.assertIn("SHA-256 checksum mismatch", res.stderr)
+                    self.assertIn("falling back to GitHub Releases...", res.stderr)
+                else:
+                    self.assertIn(
+                        "Primary download mirror unavailable; falling back to GitHub Releases...",
+                        res.stderr,
+                    )
                 self.assertEqual((bin_dir / "inferyard.exe").read_bytes(), good_payload)
                 self.assertEqual(
                     gh_srv.requests,
@@ -691,6 +700,34 @@ class TestInstallPs1WindowsExecution(unittest.TestCase):
             self.assertEqual(r2_srv.requests, [])
             self.assertIn("/other/fork/releases/latest", gh_srv.requests)
             self.assertIn(f"/other/fork/releases/download/v{version}/{asset}", gh_srv.requests)
+
+    def test_conflicting_sha256sums_and_non_loopback_http_rejected(self) -> None:
+        version = "0.0.49"
+        asset = f"inferyard-v{version}-windows-amd64.exe"
+        payload = b"MZ-dup"
+        good_digest = hashlib.sha256(payload).hexdigest()
+        bad_digest = "f" * 64
+        sums = f"{good_digest}  {asset}\r\n{bad_digest}  {asset}\r\n".encode()
+        with (
+            _FixtureServer({f"/{asset}": payload, "/SHA256SUMS": sums}) as srv,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            bin_dir = Path(tmp) / "bin"
+            res = _run_install_ps1(
+                ["-Version", version, "-InstallDir", str(bin_dir), "-DownloadBase", srv.base_url],
+                local_app_data=Path(tmp) / "localappdata",
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("conflicting sha-256", (res.stdout + res.stderr).lower())
+            self.assertFalse((bin_dir / "inferyard.exe").exists())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = _run_install_ps1(
+                ["-Version", version, "-InstallDir", tmp, "-DownloadBase", "http://example.com/releases"],
+                local_app_data=Path(tmp) / "localappdata",
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("invalid download base url", (res.stdout + res.stderr).lower())
 
 
 if __name__ == "__main__":

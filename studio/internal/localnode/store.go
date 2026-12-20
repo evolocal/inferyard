@@ -283,10 +283,13 @@ func (s *Store) UpdateServiceStateIfMatch(
 	pid, startTicks int64,
 	state, updatedAt string,
 ) (bool, error) {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE services SET state = ?, updated_at = ? WHERE service_id = ? AND pid = ? AND start_ticks = ?;`,
-		state, updatedAt, serviceID, pid, startTicks,
-	)
+	query := `UPDATE services SET state = ?, updated_at = ? WHERE service_id = ? AND pid = ? AND start_ticks = ?;`
+	args := []any{state, updatedAt, serviceID, pid, startTicks}
+	if state == ServiceStateIdentityUnverified {
+		query = `UPDATE services SET state = ?, updated_at = ? WHERE service_id = ? AND pid = ? AND start_ticks = ? AND state NOT IN (?, ?, ?);`
+		args = append(args, ServiceStateExited, ServiceStateStopped, "failed")
+	}
+	res, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return false, err
 	}

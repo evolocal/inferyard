@@ -37,6 +37,7 @@ type updateDownloadSession struct {
 
 func parseSHA256Sums(content, targetName string) (string, bool) {
 	scanner := bufio.NewScanner(strings.NewReader(content))
+	found := ""
 	for scanner.Scan() {
 		line := strings.TrimSpace(strings.TrimSuffix(scanner.Text(), "\r"))
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -53,11 +54,18 @@ func parseSHA256Sums(content, targetName string) (string, bool) {
 		if _, err := hex.DecodeString(sum); err != nil {
 			continue
 		}
-		if strings.TrimPrefix(strings.TrimPrefix(fields[1], "*"), "./") == targetName {
-			return sum, true
+		if strings.TrimPrefix(strings.TrimPrefix(fields[1], "*"), "./") != targetName {
+			continue
 		}
+		if found != "" && found != sum {
+			return "", false
+		}
+		found = sum
 	}
-	return "", false
+	if scanner.Err() != nil || found == "" {
+		return "", false
+	}
+	return found, true
 }
 
 func (m *updateManager) downloadUpdate(ctx context.Context, manual bool) (UpdateState, error) {
@@ -158,11 +166,11 @@ func (m *updateManager) checkDownloadPreconditionsLocked(expectedSeq uint64) (Up
 }
 
 func (m *updateManager) validateReleaseURLsLocked(rel UpdateRelease) (UpdateState, error, bool) {
-	if rel.AssetName == "" || !validateUpdateURL(rel.AssetURL, m.opts.AllowInsecureHTTP) {
+	if rel.AssetName == "" || !m.validateURL(rel.AssetURL) {
 		snap, err := m.setErrorLocked("update_asset_missing", l10n.TR("core.update.err.asset_missing"))
 		return snap, err, true
 	}
-	if !validateUpdateURL(rel.ChecksumsURL, m.opts.AllowInsecureHTTP) {
+	if !m.validateURL(rel.ChecksumsURL) {
 		snap, err := m.setErrorLocked("update_checksums_missing", l10n.TR("core.update.err.checksums_missing"))
 		return snap, err, true
 	}
@@ -225,7 +233,7 @@ func (m *updateManager) prepareUpdateStagingDir(sess *updateDownloadSession) err
 }
 
 func (m *updateManager) validateDownloadURL(raw string) error {
-	if !validateUpdateURL(raw, m.opts.AllowInsecureHTTP) {
+	if !m.validateURL(raw) {
 		return fmt.Errorf("untrusted update url: %s", raw)
 	}
 	return nil
@@ -234,7 +242,7 @@ func (m *updateManager) validateDownloadURL(raw string) error {
 func (m *updateManager) fallbackChecksumsURL(rel UpdateRelease) string {
 	primary := strings.TrimSpace(rel.ChecksumsURL)
 	fallback := strings.TrimSpace(rel.FallbackChecksumsURL)
-	if fallback == "" || fallback == primary || !validateUpdateURL(fallback, m.opts.AllowInsecureHTTP) {
+	if fallback == "" || fallback == primary || !m.validateURL(fallback) {
 		return ""
 	}
 	return fallback
@@ -243,7 +251,7 @@ func (m *updateManager) fallbackChecksumsURL(rel UpdateRelease) string {
 func (m *updateManager) fallbackAssetURL(rel UpdateRelease) string {
 	primary := strings.TrimSpace(rel.AssetURL)
 	fallback := strings.TrimSpace(rel.FallbackAssetURL)
-	if fallback == "" || fallback == primary || !validateUpdateURL(fallback, m.opts.AllowInsecureHTTP) {
+	if fallback == "" || fallback == primary || !m.validateURL(fallback) {
 		return ""
 	}
 	return fallback
@@ -254,11 +262,13 @@ func (m *updateManager) fetchExpectedChecksum(ctx context.Context, rel UpdateRel
 	if err != nil {
 		return "", false, err
 	}
-	expectedHex, err := m.fetchExpectedChecksumFromURL(ctx, client, rel.ChecksumsURL, rel.AssetName, currentVer)
+	primaryCtx, primaryCancel := context.WithTimeout(ctx, updateVerifyTimeout)
+	expectedHex, err := m.fetchExpectedChecksumFromURL(primaryCtx, client, rel.ChecksumsURL, rel.AssetName, currentVer)
+	primaryCancel()
 	if err == nil {
 		return expectedHex, false, nil
 	}
-	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		return "", false, context.Canceled
 	}
 	fallbackURL := m.fallbackChecksumsURL(rel)
@@ -266,12 +276,14 @@ func (m *updateManager) fetchExpectedChecksum(ctx context.Context, rel UpdateRel
 		return "", false, err
 	}
 	log.Printf("update: primary SHA256SUMS fetch failed (%v); falling back to %s", err, fallbackURL)
-	fbHex, fbErr := m.fetchExpectedChecksumFromURL(ctx, client, fallbackURL, rel.AssetName, currentVer)
+	fbCtx, fbCancel := context.WithTimeout(ctx, updateVerifyTimeout)
+	fbHex, fbErr := m.fetchExpectedChecksumFromURL(fbCtx, client, fallbackURL, rel.AssetName, currentVer)
+	fbCancel()
 	if fbErr != nil {
-		if errors.Is(fbErr, context.Canceled) || ctx.Err() != nil {
-			return "", true, context.Canceled
+		if errors.Is(fbErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			return "", false, context.Canceled
 		}
-		return "", true, fbErr
+		return "", false, fbErr
 	}
 	return fbHex, true, nil
 }
@@ -296,12 +308,16 @@ func (m *updateManager) fetchExpectedChecksumFromURL(ctx context.Context, client
 	if resp.StatusCode != http.StatusOK {
 		return "", &updateCheckError{code: "update_verify_failed", message: l10n.TRf("core.update.err.verify_http_status", "status", strconv.Itoa(resp.StatusCode))}
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	const maxUpdateChecksumsBytes = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxUpdateChecksumsBytes+1))
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return "", context.Canceled
 		}
 		return "", newUpdateErr("update_verify_failed", "core.update.err.verify_read_failed", err)
+	}
+	if int64(len(raw)) > maxUpdateChecksumsBytes {
+		return "", newUpdateErr("update_verify_failed", "core.update.err.verify_read_failed", fmt.Errorf("SHA256SUMS exceeds %d bytes", maxUpdateChecksumsBytes))
 	}
 	expectedHex, ok := parseSHA256Sums(string(raw), assetName)
 	if !ok {
@@ -365,20 +381,22 @@ func (m *updateManager) refreshFallbackChecksum(sess updateDownloadSession, prox
 	if fbChecksumsURL == "" {
 		return currentHex, false, nil
 	}
-	*checksumsFromFallback = true
 	verifyClient, verifyErr := m.httpClient(proxy, updateVerifyTimeout)
 	if verifyErr != nil {
 		return currentHex, false, nil
 	}
 	log.Printf("update: %s; re-fetching SHA256SUMS from fallback %s", reason, fbChecksumsURL)
-	refreshedHex, refreshErr := m.fetchExpectedChecksumFromURL(sess.opCtx, verifyClient, fbChecksumsURL, sess.rel.AssetName, sess.currentVer)
+	fbCtx, fbCancel := context.WithTimeout(sess.opCtx, updateVerifyTimeout)
+	refreshedHex, refreshErr := m.fetchExpectedChecksumFromURL(fbCtx, verifyClient, fbChecksumsURL, sess.rel.AssetName, sess.currentVer)
+	fbCancel()
 	if refreshErr != nil {
-		if errors.Is(refreshErr, context.Canceled) || sess.opCtx.Err() != nil {
+		if errors.Is(refreshErr, context.Canceled) || errors.Is(sess.opCtx.Err(), context.Canceled) {
 			return currentHex, false, context.Canceled
 		}
 		log.Printf("update: fallback SHA256SUMS refresh failed (%v); keeping existing checksum", refreshErr)
 		return currentHex, false, nil
 	}
+	*checksumsFromFallback = true
 	return refreshedHex, refreshedHex != currentHex, nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type object map[string]any
@@ -140,22 +141,25 @@ func newAggregate(raw []byte) *aggregate {
 		a.resourceGap = time.Duration(*interval * 2 * float64(time.Millisecond))
 	}
 	if ids, ok := payload(raw, "selection")["case_ids"].([]any); ok {
-		a.Progress.Total = ptr(int64(len(ids)))
 		for _, id := range ids {
-			if cid, ok := id.(string); ok {
-				item := CaseProgress{CaseId: cid, State: "pending"}
-				if p := prompts[cid]; p != "" {
-					item.Prompt = ptr(p)
-				}
-				if ref := refAnswers[cid]; ref != "" {
-					item.ReferenceAnswer = ptr(ref)
-				}
-				if _, exists := a.caseIndex[cid]; !exists {
-					a.caseIndex[cid] = len(a.Progress.Cases)
-				}
-				a.Progress.Cases = append(a.Progress.Cases, item)
+			cid, ok := id.(string)
+			if !ok || cid == "" {
+				continue
 			}
+			if _, exists := a.caseIndex[cid]; exists {
+				continue
+			}
+			item := CaseProgress{CaseId: cid, State: "pending"}
+			if p := prompts[cid]; p != "" {
+				item.Prompt = ptr(p)
+			}
+			if ref := refAnswers[cid]; ref != "" {
+				item.ReferenceAnswer = ptr(ref)
+			}
+			a.caseIndex[cid] = len(a.Progress.Cases)
+			a.Progress.Cases = append(a.Progress.Cases, item)
 		}
+		a.Progress.Total = ptr(int64(len(a.Progress.Cases)))
 	}
 	return a
 }
@@ -211,7 +215,11 @@ func (a *aggregate) applyEventMap(seq int64, phase, eventType string, m object, 
 		}
 		if remain := maxLiveCaseResponseBytes - buf.Len(); remain > 0 {
 			if len(chunk) > remain {
-				chunk = chunk[:remain]
+				cut := remain
+				for cut > 0 && !utf8.RuneStart(chunk[cut]) {
+					cut--
+				}
+				chunk = chunk[:cut]
 			}
 			buf.WriteString(chunk)
 		}
@@ -264,6 +272,9 @@ func (a *aggregate) finalizeEventBatch(dirtyPartials map[string]int) {
 		case "completed", "failed", "cancelled", "invalid":
 			a.Progress.Done++
 		}
+	}
+	if a.Progress.Total != nil && *a.Progress.Total < a.Progress.Done {
+		a.Progress.Total = ptr(a.Progress.Done)
 	}
 }
 

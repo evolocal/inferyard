@@ -1,6 +1,8 @@
 package cleanup
 
 import (
+	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -261,5 +263,173 @@ func TestActiveWorkspaceEngineLogsFailClosedAndNonBarePaths(t *testing.T) {
 				t.Fatalf("expected symlink_refused on symlinked owner file, got %v", err)
 			}
 		})
+	}
+}
+
+func TestCleanMatrixMissingPIDOrStartTicksFailClosed(t *testing.T) {
+	mxDir := filepath.Join(t.TempDir(), "mx-missing-id")
+	seedMatrixDirFixture(t, mxDir, "partial", false)
+	for name, body := range map[string]string{
+		"svc-no-pid":        `{"status":"stopped","start_ticks":10}`,
+		"svc-zero-pid":      `{"status":"stopped","pid":0,"start_ticks":10}`,
+		"svc-no-ticks":      `{"status":"exited","pid":99104}`,
+		"svc-zero-ticks":    `{"status":"exited","pid":99105,"start_ticks":0}`,
+	} {
+		svcDir := filepath.Join(mxDir, ".node-state", "services", name)
+		writeCleanupFixture(t, filepath.Join(svcDir, "engine.log"), []byte("keep"))
+		writeCleanupFixture(t, filepath.Join(svcDir, "receipt.json"), []byte(body))
+	}
+	ticks := mockTicksFn(map[int]int64{7101: 9101})
+	if _, err := Run(Options{
+		MatrixDir:         mxDir,
+		Scope:             ScopeIntermediates,
+		ProcessStartTicks: ticks,
+	}); err != nil {
+		t.Fatalf("matrix intermediates: %v", err)
+	}
+	for _, kept := range []string{"svc-no-pid", "svc-zero-pid", "svc-no-ticks", "svc-zero-ticks"} {
+		if _, err := os.Stat(filepath.Join(mxDir, ".node-state", "services", kept, "engine.log")); err != nil {
+			t.Fatalf("expected %s preserved (fail closed): %v", kept, err)
+		}
+	}
+}
+
+func TestCleanWorkspaceDryRunOpensSQLiteReadOnly(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	lockPath := filepath.Join(root, hostlock.LockFileName)
+
+	// 1. Valid empty SQLite DB without service_owners table: dry-run must not migrate or create WAL/SHM.
+	wsEmpty := filepath.Join(root, "ws-empty")
+	writeCleanupFixture(t, filepath.Join(wsEmpty, "preparation.json"), []byte(`{"kind":"community_init.v1"}`))
+	writeCleanupFixture(t, filepath.Join(wsEmpty, "logs", "engine-old.log"), []byte("log"))
+	emptyDB := filepath.Join(wsEmpty, store.WorkspaceDBFileName)
+	rawDB, err := sql.Open("sqlite", emptyDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `CREATE TABLE unrelated (id INTEGER PRIMARY KEY);`); err != nil {
+		_ = rawDB.Close()
+		t.Fatal(err)
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, err := os.Stat(emptyDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(Options{
+		Workspace:         wsEmpty,
+		DryRun:            true,
+		HostLockPath:      lockPath,
+		ProcessStartTicks: mockTicksFn(nil),
+	}); err != nil {
+		t.Fatalf("dry-run on unmigrated db: %v", err)
+	}
+	afterInfo, err := os.Stat(emptyDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterInfo.Size() != beforeInfo.Size() || !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
+		t.Fatalf("dry-run modified workspace.db: before=(%d,%v) after=(%d,%v)", beforeInfo.Size(), beforeInfo.ModTime(), afterInfo.Size(), afterInfo.ModTime())
+	}
+	for _, sidecar := range []string{emptyDB + "-wal", emptyDB + "-shm"} {
+		if _, err := os.Lstat(sidecar); !os.IsNotExist(err) {
+			t.Fatalf("dry-run must not create %s, err=%v", sidecar, err)
+		}
+	}
+
+	// 2. Open WAL-mode workspace.db with active owner row: dry-run sees it and protects the log.
+	wsWAL := filepath.Join(root, "ws-wal")
+	writeCleanupFixture(t, filepath.Join(wsWAL, "preparation.json"), []byte(`{"kind":"community_init.v1"}`))
+	writeCleanupFixture(t, filepath.Join(wsWAL, "logs", "engine-active.log"), []byte("active"))
+	writeCleanupFixture(t, filepath.Join(wsWAL, "logs", "engine-dead.log"), []byte("dead"))
+	wdb, err := store.OpenWorkspaceDB(wsWAL, store.OpenOptions{RootDir: wsWAL})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+	if err := wdb.UpsertServiceOwner(ctx, store.ServiceOwnerRow{
+		ServiceID: "svc-wal",
+		OwnerJSON: `{"pid":8101,"start_ticks":9101,"log_file":"engine-active.log"}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(Options{
+		Workspace:         wsWAL,
+		DryRun:            true,
+		HostLockPath:      lockPath,
+		ProcessStartTicks: mockTicksFn(map[int]int64{8101: 9101}),
+	})
+	if err != nil {
+		t.Fatalf("dry-run on open WAL db: %v", err)
+	}
+	if res.TargetCount != 1 || filepath.Base(res.Targets[0]) != "engine-dead.log" {
+		t.Fatalf("expected only engine-dead.log targeted, got %+v", res)
+	}
+
+	// 3. Symlinked workspace.db-wal is refused.
+	if runtime.GOOS != "windows" {
+		wsSymWAL := filepath.Join(root, "ws-sym-wal")
+		writeCleanupFixture(t, filepath.Join(wsSymWAL, "preparation.json"), []byte(`{"kind":"community_init.v1"}`))
+		writeCleanupFixture(t, filepath.Join(wsSymWAL, "logs", "engine-a.log"), []byte("log"))
+		writeCleanupFixture(t, filepath.Join(wsSymWAL, store.WorkspaceDBFileName), []byte("placeholder"))
+		outside := filepath.Join(root, "outside-wal")
+		writeCleanupFixture(t, outside, []byte("wal"))
+		if err := os.Symlink(outside, filepath.Join(wsSymWAL, store.WorkspaceDBFileName+"-wal")); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Run(Options{
+			Workspace:    wsSymWAL,
+			DryRun:       true,
+			HostLockPath: lockPath,
+		})
+		if be, ok := IsBlocked(err); !ok || be.Code != "symlink_refused" {
+			t.Fatalf("expected symlink_refused for symlinked workspace.db-wal, got %v", err)
+		}
+	}
+}
+
+func TestCleanPartialResultPreservedOnFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink ancestor test requires Unix")
+	}
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws-partial")
+	first := filepath.Join(ws, "a-first.txt")
+	writeCleanupFixture(t, first, []byte("1234567"))
+	outside := filepath.Join(root, "outside")
+	writeCleanupFixture(t, filepath.Join(outside, "victim.txt"), []byte("keep-me"))
+	if err := os.Symlink(outside, filepath.Join(ws, "b-sym")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := finalizePlannedResult(ModeWorkspace, ws, ScopeIntermediates, false, []plannedTarget{
+		{path: first, isDir: false, bytes: 7},
+		{path: filepath.Join(ws, "b-sym", "victim.txt"), isDir: false, bytes: 7},
+	})
+	if be, ok := IsBlocked(err); !ok || be.Code != "symlink_refused" {
+		t.Fatalf("expected symlink_refused, got %v", err)
+	}
+	if res.TargetCount != 2 || res.RemovedCount != 1 || res.ReclaimedBytes != 7 || len(res.Removed) != 1 || res.Removed[0] != first {
+		t.Fatalf("expected partial removed state preserved, got %+v", res)
+	}
+
+	// ClearArtifacts failure after deleting workspace files still preserves removed/reclaimed_bytes.
+	wsDBErr := filepath.Join(root, "ws-db-fail")
+	writeCleanupFixture(t, filepath.Join(wsDBErr, "preparation.json"), []byte(`{"kind":"community_init.v1"}`))
+	writeCleanupFixture(t, filepath.Join(wsDBErr, "candidates", "c1", "prep.json"), []byte("0123456789"))
+	writeCleanupFixture(t, filepath.Join(wsDBErr, store.WorkspaceDBFileName), []byte("not-a-sqlite-db"))
+	resDB, err := Run(Options{
+		Workspace:    wsDBErr,
+		Scope:        ScopeAll,
+		Yes:          true,
+		HostLockPath: filepath.Join(root, hostlock.LockFileName),
+	})
+	if err == nil {
+		t.Fatal("expected error from corrupt workspace.db during ClearArtifacts")
+	}
+	if resDB.RemovedCount != 1 || resDB.ReclaimedBytes != 10 {
+		t.Fatalf("expected partial removed=1 reclaimed=10 on ClearArtifacts failure, got %+v", resDB)
 	}
 }

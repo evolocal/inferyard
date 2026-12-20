@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -225,7 +226,7 @@ func isSQLiteBusyError(err error) bool {
 // concurrent fresh WAL opens), while tightening PRAGMA busy_timeout to the remaining budget on
 // retries prevents SQLite's internal wait from stacking past BusyTimeoutMS while preserving
 // SQLITE_BUSY error identity.
-func queryJournalMode(ctx context.Context, writer *sql.DB, stmt string, busyMS int) (string, error) {
+func queryJournalMode(ctx context.Context, writer *sql.DB, stmt string, busyMS int) (mode string, retErr error) {
 	busyBudget := time.Duration(busyMS) * time.Millisecond
 	deadline := time.Now().Add(busyBudget)
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
@@ -240,8 +241,19 @@ func queryJournalMode(ctx context.Context, writer *sql.DB, stmt string, busyMS i
 	defer func() {
 		if adjustedTimeout {
 			restoreCtx, restoreCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-			_, _ = conn.ExecContext(restoreCtx, fmt.Sprintf("PRAGMA busy_timeout = %d;", busyMS))
+			_, restoreErr := conn.ExecContext(restoreCtx, fmt.Sprintf("PRAGMA busy_timeout = %d;", busyMS))
 			restoreCancel()
+			if restoreErr != nil {
+				// Discard the connection so a lowered busy_timeout never leaks back into the pool.
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+				wrapErr := fmt.Errorf("store: restore busy_timeout=%d: %w", busyMS, restoreErr)
+				if retErr == nil {
+					mode = ""
+					retErr = wrapErr
+				} else {
+					retErr = errors.Join(retErr, wrapErr)
+				}
+			}
 		}
 		_ = conn.Close()
 	}()

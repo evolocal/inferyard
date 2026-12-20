@@ -120,6 +120,27 @@ func parseStrictSemver(raw string) (cliSemver, bool) {
 	return cliSemver{Major: maj, Minor: min, Patch: pat}, true
 }
 
+func parseCurrentCLISemver(raw string) (ver cliSemver, prerelease bool, ok bool) {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+	if trimmed == "" {
+		return cliSemver{}, false, false
+	}
+	if base, build, hasBuild := strings.Cut(trimmed, "+"); hasBuild {
+		if build == "" || strings.ContainsAny(build, " \t\r\n") {
+			return cliSemver{}, false, false
+		}
+		trimmed = base
+	}
+	if base, pre, hasPre := strings.Cut(trimmed, "-"); hasPre {
+		if pre == "" || strings.ContainsAny(pre, " \t\r\n") {
+			return cliSemver{}, false, false
+		}
+		prerelease, trimmed = true, base
+	}
+	ver, ok = parseStrictSemver(trimmed)
+	return ver, prerelease, ok
+}
+
 func (v cliSemver) String() string { return fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch) }
 
 func compareCLISemver(a, b cliSemver) int {
@@ -286,12 +307,21 @@ func executeUpdate(ctx context.Context, opts updateOptions) (updateResult, int) 
 	if !okTarget {
 		return fail(fmt.Sprintf("invalid target release version %q", plan.TargetVersion))
 	}
-	currentSemver, okCurrent := parseStrictSemver(res.CurrentVersion)
+	currentSemver, currentPre, okCurrent := parseCurrentCLISemver(res.CurrentVersion)
 	explicitVersion := strings.TrimSpace(opts.TargetVersion) != ""
+	if !okCurrent && !explicitVersion {
+		return fail(fmt.Sprintf("invalid current version %q", res.CurrentVersion))
+	}
 	upToDate := false
 	if okCurrent {
 		c := compareCLISemver(targetSemver, currentSemver)
-		upToDate = (explicitVersion && c == 0) || (!explicitVersion && c <= 0)
+		if explicitVersion {
+			upToDate = c == 0 && !currentPre
+		} else if currentPre {
+			upToDate = c < 0
+		} else {
+			upToDate = c <= 0
+		}
 	}
 	if upToDate {
 		res.Status = "up_to_date"
@@ -490,12 +520,9 @@ func resolveUpdatePlan(ctx context.Context, client *http.Client, opts updateOpti
 	if err != nil {
 		return updatePlan{}, err
 	}
-	if manifest.Draft || manifest.Prerelease {
-		return updatePlan{}, fmt.Errorf("latest release %q is marked draft or prerelease", manifest.TagName)
-	}
-	sv, ok := parseStrictSemver(manifest.TagName)
-	if !ok {
-		return updatePlan{}, fmt.Errorf("invalid release tag %q in manifest", manifest.TagName)
+	sv, err := validateUpdateManifest(manifest)
+	if err != nil {
+		return updatePlan{}, err
 	}
 	ver := sv.String()
 	assetName := cliReleaseAssetName(ver, opts.GOOS, opts.GOARCH)
@@ -539,6 +566,17 @@ func resolveUpdatePlan(ctx context.Context, client *http.Client, opts updateOpti
 	return plan, nil
 }
 
+func validateUpdateManifest(m updateManifest) (cliSemver, error) {
+	if m.Draft || m.Prerelease {
+		return cliSemver{}, fmt.Errorf("latest release %q is marked draft or prerelease", m.TagName)
+	}
+	sv, ok := parseStrictSemver(m.TagName)
+	if !ok {
+		return cliSemver{}, fmt.Errorf("invalid release tag %q in manifest", m.TagName)
+	}
+	return sv, nil
+}
+
 func fetchUpdateManifest(ctx context.Context, client *http.Client, rawURL, curVer string, policy updateURLPolicy) (updateManifest, error) {
 	body, err := httpDownloadBytes(ctx, client, rawURL, maxUpdateMetaBytes, curVer, policy)
 	if err != nil {
@@ -547,6 +585,9 @@ func fetchUpdateManifest(ctx context.Context, client *http.Client, rawURL, curVe
 	var m updateManifest
 	if err := json.Unmarshal(body, &m); err != nil {
 		return updateManifest{}, fmt.Errorf("parse update manifest: %w", err)
+	}
+	if _, err := validateUpdateManifest(m); err != nil {
+		return updateManifest{}, err
 	}
 	return m, nil
 }

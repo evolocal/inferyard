@@ -34,7 +34,7 @@ func visibleRemoteDownloads(tasks []core.RemoteDownloadTask, targets map[string]
 	latest := map[string]core.RemoteDownloadTask{}
 	for _, task := range tasks {
 		key := remoteDownloadDedupKey(task, targets)
-		if prev, ok := latest[key]; !ok || prev.StartedAt <= task.StartedAt {
+		if prev, ok := latest[key]; !ok || compareFeedbackTimestamps(prev.StartedAt, task.StartedAt) <= 0 {
 			latest[key] = task
 		}
 	}

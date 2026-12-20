@@ -199,6 +199,9 @@ func (o Ops) DiscoverWorkers(root Identity, processGroup int64, prevWorkers []Id
 	}
 	known := map[int64]int64{root.PID: root.StartTicks}
 	for _, w := range prevWorkers {
+		if w.PID == root.PID {
+			continue
+		}
 		known[w.PID] = w.StartTicks
 	}
 	anchored := (rootErr == nil && rootTicks == root.StartTicks) ||
@@ -220,11 +223,20 @@ func (o Ops) DiscoverWorkers(root Identity, processGroup int64, prevWorkers []Id
 		liveParents[root.PID] = root.StartTicks
 	}
 	for _, w := range prevWorkers {
+		if w.PID == root.PID {
+			continue
+		}
+		if expected, exists := liveKnown[w.PID]; exists && expected == w.StartTicks {
+			continue
+		}
 		same, err := o.SameProcess(w)
 		if err != nil {
 			return nil, err
 		}
 		if same {
+			if _, exists := liveKnown[w.PID]; exists {
+				continue
+			}
 			liveWorkers = append(liveWorkers, w)
 			liveKnown[w.PID], liveParents[w.PID] = w.StartTicks, w.StartTicks
 		}

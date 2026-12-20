@@ -87,12 +87,7 @@ func FitFeedbackPayload(p *FeedbackPayload) {
 	}
 	target := max(len(diagRaw)-over-64, 512)
 	boundDiagnosticsBytes(p.Diagnostics, target)
-	if after, err := json.Marshal(p); err == nil && len(after) > MaxFeedbackBodyBytes {
-		p.Diagnostics.LogTail = ""
-		p.Diagnostics.RecentEvents = nil
-		p.Diagnostics.ErrorDetails = nil
-		p.Diagnostics.Context = nil
-	}
+	clearFeedbackOverflow(p, MaxFeedbackBodyBytes, p.Diagnostics)
 }
 
 // ExtractFeedbackHardware normalizes hardware fields from either a top-level
@@ -236,7 +231,17 @@ func sanitizeFeedbackValue(v any, depth int) (any, bool) {
 	switch x := v.(type) {
 	case string:
 		return redaction.SanitizeFeedbackText(x, maxFeedbackDetailString, !strings.Contains(x, "\n")), true
-	case bool, int, int32, int64, uint, uint32, uint64, float32, float64, json.Number:
+	case bool, int, int32, int64, uint, uint32, uint64, json.Number:
+		return x, true
+	case float32:
+		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
+			return nil, false
+		}
+		return x, true
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, false
+		}
 		return x, true
 	case map[string]any:
 		m := sanitizeFeedbackMap(x, depth)
@@ -320,8 +325,27 @@ func boundDiagnosticsBytes(diag *FeedbackDiagnostics, maxBytes int) {
 		return
 	}
 	trimDiagnosticsErrorDetails(diag, raw, maxBytes)
-	if after, err := json.Marshal(diag); err == nil && len(after) > maxBytes {
-		diag.Context = nil
+	clearFeedbackOverflow(diag, maxBytes, diag)
+}
+
+func clearFeedbackOverflow(root any, maxBytes int, diag *FeedbackDiagnostics) {
+	if diag == nil {
+		return
+	}
+	for _, clear := range []func(){
+		func() { diag.LogTail = "" },
+		func() { diag.RecentEvents = nil },
+		func() { diag.ErrorDetails = nil },
+		func() { diag.Context = nil },
+		func() { diag.Limitations = nil },
+		func() { diag.GPUs = nil },
+		func() { diag.ErrorHeadline = "" },
+	} {
+		after, err := json.Marshal(root)
+		if err != nil || len(after) <= maxBytes {
+			return
+		}
+		clear()
 	}
 }
 

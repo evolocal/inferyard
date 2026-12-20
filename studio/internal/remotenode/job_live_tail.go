@@ -3,6 +3,7 @@ package remotenode
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,27 +17,33 @@ import (
 )
 
 const (
-	maxLiveCaseResponseBytes = 512 * 1024
-	liveResourceWindow       = 600
-	liveTailInterval         = 250 * time.Millisecond
-	liveCoalesceInterval     = 100 * time.Millisecond
+	maxLiveCaseResponseBytes   = 512 * 1024
+	maxLiveTailReadBytes       = 4 * 1024 * 1024
+	maxLiveCoalesceQueue       = 4096
+	maxLivePendingScoreTargets = 64
+	liveResourceWindow         = 600
+	liveTailInterval           = 250 * time.Millisecond
+	liveCoalesceInterval       = 100 * time.Millisecond
 )
 
 type liveRunTailer struct {
-	runDir       string
-	runID        string
-	eventsOffset int64
-	memoryOffset int64
-	maxGapNS     int64
-	casePrompts  map[string]string
-	caseRefs     map[string]string
-	requests     map[string]int
-	partials     map[string][]string
-	partialBytes map[string]int
-	cpuPrevious  map[liveSourceKey]map[string]any
-	stopReason   string
-	progress     map[string]any
-	inputsLoaded bool
+	runDir         string
+	runID          string
+	eventsOffset   int64
+	memoryOffset   int64
+	maxGapNS       int64
+	casePrompts    map[string]string
+	caseRefs       map[string]string
+	requests       map[string]int
+	scoreTargets   map[string]int
+	scoreOrder     []string
+	partials       map[string][]string
+	partialBytes   map[string]int
+	cpuPrevious    map[liveSourceKey]map[string]any
+	cpuSourceOrder []liveSourceKey
+	stopReason     string
+	progress       map[string]any
+	inputsLoaded   bool
 }
 
 func newLiveRunTailer(runDir string) *liveRunTailer {
@@ -47,6 +54,7 @@ func newLiveRunTailer(runDir string) *liveRunTailer {
 		casePrompts:  make(map[string]string),
 		caseRefs:     make(map[string]string),
 		requests:     make(map[string]int),
+		scoreTargets: make(map[string]int),
 		partials:     make(map[string][]string),
 		partialBytes: make(map[string]int),
 		cpuPrevious:  make(map[liveSourceKey]map[string]any),
@@ -138,30 +146,82 @@ func (t *liveRunTailer) loadInputBundleCases(bundle map[string]any) {
 }
 
 func (t *liveRunTailer) loadInputSelection(sel map[string]any) {
-	cases, _ := t.progress["cases"].([]map[string]any)
-	if len(cases) > 0 {
-		return
-	}
 	ids, ok := extractStringSlice(sel["case_ids"])
 	if !ok {
 		return
 	}
-	rows := make([]map[string]any, 0, len(ids))
+	cases, _ := t.progress["cases"].([]map[string]any)
+	existingByID := make(map[string]map[string]any, len(cases))
+	for _, c := range cases {
+		if cid := stringField(c, "case_id"); cid != "" {
+			existingByID[cid] = c
+		}
+	}
+	rows := make([]map[string]any, 0, max(len(ids), len(cases)))
+	inSelection := make(map[string]struct{}, len(ids))
+	total := 0
 	for _, cid := range ids {
 		if cid == "" {
 			continue
 		}
+		if _, dup := inSelection[cid]; dup {
+			continue
+		}
+		inSelection[cid] = struct{}{}
+		total++
+		if existing, found := existingByID[cid]; found {
+			if _, hasPrompt := existing["prompt"]; !hasPrompt && t.casePrompts[cid] != "" {
+				existing["prompt"] = t.casePrompts[cid]
+			}
+			if _, hasRef := existing["reference_answer"]; !hasRef && t.caseRefs[cid] != "" {
+				existing["reference_answer"] = t.caseRefs[cid]
+			}
+			rows = append(rows, existing)
+			continue
+		}
 		rows = append(rows, newLiveCaseRow(cid, "pending", "", t.casePrompts[cid], t.caseRefs[cid]))
 	}
-	t.progress["total"] = len(rows)
+	// Preserve any case rows created by early events that are not listed in case_ids.
+	for _, c := range cases {
+		cid := stringField(c, "case_id")
+		if _, seen := inSelection[cid]; !seen {
+			rows = append(rows, c)
+		}
+	}
+	t.progress["total"] = total
 	t.progress["cases"] = rows
+	if len(t.requests) > 0 || len(t.scoreTargets) > 0 {
+		idxByID := make(map[string]int, len(rows))
+		for i, c := range rows {
+			if cid := stringField(c, "case_id"); cid != "" {
+				idxByID[cid] = i
+			}
+		}
+		for reqID, oldIdx := range t.requests {
+			if oldIdx >= 0 && oldIdx < len(cases) {
+				if newIdx, ok := idxByID[stringField(cases[oldIdx], "case_id")]; ok {
+					t.requests[reqID] = newIdx
+				}
+			}
+		}
+		for reqID, oldIdx := range t.scoreTargets {
+			if oldIdx >= 0 && oldIdx < len(cases) {
+				if newIdx, ok := idxByID[stringField(cases[oldIdx], "case_id")]; ok {
+					t.scoreTargets[reqID] = newIdx
+				}
+			}
+		}
+	}
 }
 
 func (t *liveRunTailer) applyEvents(rows []map[string]any) {
 	cases, _ := t.progress["cases"].([]map[string]any)
 	for _, row := range rows {
 		if seq, ok := jsonNumberInt(row["seq"]); ok && seq > 0 {
-			t.progress["last_seq"] = seq
+			cur, _ := t.progress["last_seq"].(int)
+			if seq > cur {
+				t.progress["last_seq"] = seq
+			}
 		}
 		if phase := stringField(row, "phase"); phase != "" {
 			t.progress["phase"] = phase
@@ -209,7 +269,10 @@ func (t *liveRunTailer) applyRequestStarted(cases []map[string]any, reqID, utc s
 		idx = len(cases)
 		cases = append(cases, newLiveCaseRow(cid, "running", utc, "", ""))
 	}
-	t.requests[reqID] = idx
+	if reqID != "" {
+		t.requests[reqID] = idx
+		delete(t.scoreTargets, reqID)
+	}
 	delete(t.partials, reqID)
 	delete(t.partialBytes, reqID)
 	item := cases[idx]
@@ -259,6 +322,8 @@ func (t *liveRunTailer) applyRequestFinished(cases []map[string]any, reqID, utc 
 	if !ok || idx < 0 || idx >= len(cases) {
 		return
 	}
+	delete(t.requests, reqID)
+	t.recordScoreTarget(reqID, idx)
 	item := cases[idx]
 	item["state"] = stringField(data, "execution_state")
 	item["finished_at"] = nullableString(utc)
@@ -281,8 +346,34 @@ func (t *liveRunTailer) applyRequestFinished(cases []map[string]any, reqID, utc 
 	t.progress["current_case_id"] = nil
 }
 
+func (t *liveRunTailer) recordScoreTarget(reqID string, idx int) {
+	if reqID == "" {
+		return
+	}
+	if _, exists := t.scoreTargets[reqID]; !exists {
+		if len(t.scoreTargets) >= maxLivePendingScoreTargets {
+			for len(t.scoreOrder) > 0 {
+				oldest := t.scoreOrder[0]
+				t.scoreOrder = t.scoreOrder[1:]
+				if _, ok := t.scoreTargets[oldest]; ok {
+					delete(t.scoreTargets, oldest)
+					break
+				}
+			}
+		}
+		t.scoreOrder = append(t.scoreOrder, reqID)
+	}
+	t.scoreTargets[reqID] = idx
+}
+
 func (t *liveRunTailer) applyScoreEvent(cases []map[string]any, reqID string, data map[string]any) {
 	idx, ok := t.requests[reqID]
+	if !ok {
+		idx, ok = t.scoreTargets[reqID]
+		if ok {
+			delete(t.scoreTargets, reqID)
+		}
+	}
 	if !ok || idx < 0 || idx >= len(cases) {
 		return
 	}
@@ -333,32 +424,26 @@ func inputsDocPayload(doc map[string]any, name string) map[string]any {
 }
 
 func readJSONLLinesOffset(dir, logicalName string, offset int64) ([]map[string]any, int64) {
+	if offset < 0 {
+		offset = 0
+	}
 	var chunk []byte
 	f, err := os.Open(filepath.Join(dir, logicalName))
 	if err == nil {
 		defer func() { _ = f.Close() }()
+		if info, statErr := f.Stat(); statErr == nil && info.Size() < offset {
+			offset = 0
+		}
 		if _, err := f.Seek(offset, io.SeekStart); err != nil {
 			return nil, offset
 		}
-		chunk, err = io.ReadAll(f)
+		chunk, err = io.ReadAll(io.LimitReader(f, maxLiveTailReadBytes))
 		if err != nil || len(chunk) == 0 {
 			return nil, offset
 		}
 	} else if os.IsNotExist(err) {
-		rc, _, oErr := evidence.OpenLog(dir, logicalName)
-		if oErr != nil {
-			return nil, offset
-		}
-		if offset > 0 {
-			if _, sErr := io.CopyN(io.Discard, rc, offset); sErr != nil {
-				_ = rc.Close()
-				return nil, offset
-			}
-		}
-		var rErr error
-		chunk, rErr = io.ReadAll(rc)
-		cErr := rc.Close()
-		if rErr != nil || cErr != nil || len(chunk) == 0 {
+		chunk, offset = readCompressedLogLinesOffset(dir, logicalName, offset)
+		if len(chunk) == 0 {
 			return nil, offset
 		}
 	} else {
@@ -366,6 +451,9 @@ func readJSONLLinesOffset(dir, logicalName string, offset int64) ([]map[string]a
 	}
 	lastNL := bytes.LastIndexByte(chunk, '\n')
 	if lastNL < 0 {
+		if len(chunk) >= maxLiveTailReadBytes {
+			return nil, offset + int64(len(chunk))
+		}
 		return nil, offset
 	}
 	complete := chunk[:lastNL+1]
@@ -384,6 +472,32 @@ func readJSONLLinesOffset(dir, logicalName string, offset int64) ([]map[string]a
 		}
 	}
 	return records, offset + int64(len(complete))
+}
+
+func readCompressedLogLinesOffset(dir, logicalName string, offset int64) ([]byte, int64) {
+	for range 2 {
+		rc, _, oErr := evidence.OpenLog(dir, logicalName)
+		if oErr != nil {
+			return nil, offset
+		}
+		if offset > 0 {
+			if _, sErr := io.CopyN(io.Discard, rc, offset); sErr != nil {
+				_ = rc.Close()
+				if errors.Is(sErr, io.EOF) || errors.Is(sErr, io.ErrUnexpectedEOF) {
+					offset = 0
+					continue
+				}
+				return nil, offset
+			}
+		}
+		chunk, rErr := io.ReadAll(io.LimitReader(rc, maxLiveTailReadBytes))
+		cErr := rc.Close()
+		if rErr != nil || cErr != nil || len(chunk) == 0 {
+			return nil, offset
+		}
+		return chunk, offset
+	}
+	return nil, offset
 }
 
 func trimInvalidUTF8Suffix(b []byte) []byte {
@@ -405,6 +519,36 @@ type jobLiveTrackerConfig struct {
 type queuedLiveEvent struct {
 	eventType string
 	payload   map[string]any
+}
+
+func appendBoundedLiveEvent(queue []queuedLiveEvent, item queuedLiveEvent) []queuedLiveEvent {
+	if len(queue) < maxLiveCoalesceQueue {
+		return append(queue, item)
+	}
+	if item.eventType == "memory_sample" {
+		return queue
+	}
+	dropIdx := -1
+	for i, existing := range queue {
+		if existing.eventType == "memory_sample" {
+			dropIdx = i
+			break
+		}
+	}
+	if dropIdx < 0 {
+		for i, existing := range queue {
+			if existing.eventType != "run_created" {
+				dropIdx = i
+				break
+			}
+		}
+	}
+	if dropIdx < 0 {
+		dropIdx = 0
+	}
+	copy(queue[dropIdx:], queue[dropIdx+1:])
+	queue[len(queue)-1] = item
+	return queue
 }
 
 // startJobLiveTracker wires an in-process LiveEventEmitter callback to live job progress
@@ -436,7 +580,7 @@ func (m *JobManager) startJobLiveTracker(cfg jobLiveTrackerConfig) (*evidence.Li
 		}
 		queueMu.Lock()
 		hasLive = true
-		queue = append(queue, queuedLiveEvent{eventType: eventType, payload: payload})
+		queue = appendBoundedLiveEvent(queue, queuedLiveEvent{eventType: eventType, payload: payload})
 		queueMu.Unlock()
 		signalNotify()
 	})
@@ -512,16 +656,19 @@ func (m *JobManager) startJobLiveTracker(cfg jobLiveTrackerConfig) (*evidence.Li
 				if !ok {
 					continue
 				}
+				if tailer == nil && cfg.resultsRoot != "" {
+					if found := discoverLatestRunDir(cfg.resultsRoot, cfg.seenRunDirs); found != "" {
+						switchTailer(found)
+					}
+				}
+				if tailer == nil {
+					continue
+				}
 				if seq, okSeq := jsonNumberInt(row["seq"]); okSeq && seq > 0 {
 					if seq <= lastEventSeq {
 						continue
 					}
 					lastEventSeq = seq
-				}
-				if tailer == nil && cfg.resultsRoot != "" {
-					if found := discoverLatestRunDir(cfg.resultsRoot, cfg.seenRunDirs); found != "" {
-						switchTailer(found)
-					}
 				}
 				evBatch = append(evBatch, row)
 			case "memory_sample":
@@ -529,16 +676,19 @@ func (m *JobManager) startJobLiveTracker(cfg jobLiveTrackerConfig) (*evidence.Li
 				if !ok {
 					continue
 				}
+				if tailer == nil && cfg.resultsRoot != "" {
+					if found := discoverLatestRunDir(cfg.resultsRoot, cfg.seenRunDirs); found != "" {
+						switchTailer(found)
+					}
+				}
+				if tailer == nil {
+					continue
+				}
 				if seq, okSeq := jsonNumberInt(row["seq"]); okSeq && seq > 0 {
 					if seq <= lastMemSeq {
 						continue
 					}
 					lastMemSeq = seq
-				}
-				if tailer == nil && cfg.resultsRoot != "" {
-					if found := discoverLatestRunDir(cfg.resultsRoot, cfg.seenRunDirs); found != "" {
-						switchTailer(found)
-					}
 				}
 				memBatch = append(memBatch, row)
 			}

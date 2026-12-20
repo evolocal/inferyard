@@ -305,12 +305,21 @@ func extractQuality(rawPassed, rawTotal *int64, complete bool) (*int, *int, *flo
 	if !complete {
 		return nil, nil, nil
 	}
+	if rawPassed != nil && (*rawPassed < 0 || *rawPassed > math.MaxInt) {
+		return nil, nil, nil
+	}
+	if rawTotal != nil && (*rawTotal <= 0 || *rawTotal > math.MaxInt) {
+		return nil, nil, nil
+	}
+	if rawPassed != nil && rawTotal != nil && *rawPassed > *rawTotal {
+		return nil, nil, nil
+	}
 	var passed, total *int
 	if rawPassed != nil {
 		p := int(*rawPassed)
 		passed = &p
 	}
-	if rawTotal != nil && *rawTotal > 0 {
+	if rawTotal != nil {
 		t := int(*rawTotal)
 		total = &t
 	}

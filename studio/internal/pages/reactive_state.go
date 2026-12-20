@@ -130,6 +130,16 @@ type windowSignalHub struct {
 	pendingFlushScheduled bool
 }
 
+func (h *windowSignalHub) isPressHeld() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	held := h.pressHeld
+	h.mu.Unlock()
+	return held
+}
+
 func (h *windowSignalHub) deferIfPressHeld() bool {
 	if h == nil {
 		return false

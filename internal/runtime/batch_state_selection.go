@@ -335,13 +335,28 @@ func selectWorkloadTrials(plan map[string]any, pending map[string]any, workloadI
 	if isResume {
 		return []map[string]any{pending}
 	}
-	pendingRep, _ := strictInt64(pending["repeat_index"])
-	selected := make([]map[string]any, 0)
-	for _, t := range asMapSlice(plan["trials"]) {
-		rep, _ := strictInt64(t["repeat_index"])
-		if asString(t["workload_id"]) == workloadID && rep >= pendingRep {
-			selected = append(selected, t)
+	pendingID := asString(pending["trial_id"])
+	trials := asMapSlice(plan["trials"])
+	start := -1
+	for i, t := range trials {
+		if asString(t["trial_id"]) == pendingID {
+			start = i
+			break
 		}
+	}
+	if start < 0 {
+		return []map[string]any{pending}
+	}
+	selected := make([]map[string]any, 0)
+	for i := start; i < len(trials); i++ {
+		t := trials[i]
+		if asString(t["workload_id"]) != workloadID {
+			break
+		}
+		selected = append(selected, t)
+	}
+	if len(selected) == 0 {
+		return []map[string]any{pending}
 	}
 	if freshProcess && len(selected) > 1 {
 		selected = selected[:1]

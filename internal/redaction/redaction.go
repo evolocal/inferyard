@@ -254,17 +254,20 @@ func RedactArgvSecrets(text string, argv []string) string {
 	var attachedOrder []string
 
 	for idx, tok := range argv {
+		lowerTok := strings.ToLower(tok)
 		switch {
-		case strings.HasPrefix(tok, "-hft") && len(tok) > 4 && tok[4] != '=':
+		case strings.HasPrefix(lowerTok, "-hft") && len(tok) > 4 && tok[4] != '=':
 			if _, seen := attached[tok]; !seen {
 				attachedOrder = append(attachedOrder, tok)
 			}
-			attached[tok] = "-hft***"
-		case strings.HasPrefix(tok, "-k") && !strings.HasPrefix(tok, "--") && len(tok) > 2 && tok[2] != '=':
+			attached[tok] = tok[:4] + "***"
+			secretSet[tok[4:]] = struct{}{}
+		case strings.HasPrefix(lowerTok, "-k") && !strings.HasPrefix(lowerTok, "--") && len(tok) > 2 && tok[2] != '=':
 			if _, seen := attached[tok]; !seen {
 				attachedOrder = append(attachedOrder, tok)
 			}
-			attached[tok] = "-k***"
+			attached[tok] = tok[:2] + "***"
+			secretSet[tok[2:]] = struct{}{}
 		case strings.Contains(tok, "="):
 			flag, val, _ := strings.Cut(tok, "=")
 			if isSecretFlagName(flag) && val != "" {
@@ -272,7 +275,7 @@ func RedactArgvSecrets(text string, argv []string) string {
 			}
 		case isSecretFlagName(tok) && idx+1 < len(argv):
 			val := argv[idx+1]
-			if val != "" && !strings.HasPrefix(val, "-") {
+			if val != "" {
 				secretSet[val] = struct{}{}
 			}
 		}
@@ -315,6 +318,12 @@ func sortSecretsLongestFirst(secrets []string) {
 		la, lb := utf8.RuneCountInString(a), utf8.RuneCountInString(b)
 		if la != lb {
 			if la > lb {
+				return -1
+			}
+			return 1
+		}
+		if len(a) != len(b) {
+			if len(a) > len(b) {
 				return -1
 			}
 			return 1

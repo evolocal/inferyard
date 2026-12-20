@@ -475,7 +475,7 @@ func readManagedEngineReceiptCached(installDir string) (managedEngineReceipt, bo
 	receipt, ok := readManagedEngineReceiptUncached(cleanDir)
 	if dErr == nil && dsig.exists {
 		entry := cachedManagedReceipt{
-			manifestGen: manifestCacheGen.Load(),
+			manifestGen: mgen,
 			manifestSig: msig,
 			dirSig:      dsig,
 			legacyPaths: legacyPaths,

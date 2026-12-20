@@ -146,7 +146,9 @@ func (s *viewState) stopManagedServiceOnPageThen(originPage, serviceID string, a
 		s.runOnUI(func() {
 			if apiErr != nil {
 				s.standalone.clearPreparingForNode(core.LocalNodeID, s.activeNodeID())
-				s.failure, s.failurePage = apiErr, originPage
+				if s.activeNodeID() == core.LocalNodeID {
+					s.failure, s.failurePage = apiErr, originPage
+				}
 				return
 			}
 			s.managedServices, s.engineState = s.service.ManagedServices(), s.service.Engine()

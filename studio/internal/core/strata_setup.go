@@ -104,7 +104,30 @@ func normalizeStrataSetupRequest(req StrataSetupRequest) (StrataSetupRequest, *A
 	return req, nil
 }
 
-func (s *Service) resolveStrataOutputLocked(root string, req StrataSetupRequest, resumeDir string) (string, string, bool, *ApiError) {
+func (s *Service) resolveStrataOutputLocked(root string, req StrataSetupRequest, retry *downloadRetrySpec) (string, string, bool, *ApiError) {
+	if retry != nil && strings.TrimSpace(retry.prevOutDir) != "" {
+		if resolvedPrev, err := Resolve(root, retry.prevOutDir); err == nil {
+			activeWriter, hasDone := false, false
+			for _, other := range s.downloads {
+				if !sameFileOrPath(other.Task.OutDir, resolvedPrev) {
+					continue
+				}
+				if other.Task.State == "downloading" {
+					activeWriter = true
+					break
+				}
+				if other.Task.State == "done" {
+					hasDone = true
+				}
+			}
+			if !activeWriter && !hasDone && !s.isEngineDirInUseLocked(resolvedPrev) {
+				if canReuse, _ := inspectResumeDirectory(resolvedPrev); canReuse &&
+					ValidDownloadName(retry.prevOutName) && retry.prevOutName == filepath.Base(resolvedPrev) {
+					return retry.prevOutName, resolvedPrev, true, nil
+				}
+			}
+		}
+	}
 	preferredBase := "strata"
 	if v := strings.TrimSpace(req.DisplayVersion); v != "" {
 		preferredBase = sanitizeEngineUpdateOutName("strata", v)
@@ -113,13 +136,7 @@ func (s *Service) resolveStrataOutputLocked(root string, req StrataSetupRequest,
 	if failure != nil {
 		return "", "", false, failure
 	}
-	resume := false
-	if strings.TrimSpace(resumeDir) != "" && isNonSymlinkDir(resumeDir) {
-		if _, err := Resolve(root, resumeDir); err == nil {
-			outDir, resume = resumeDir, true
-		}
-	}
-	return outName, outDir, resume, nil
+	return outName, outDir, false, nil
 }
 
 func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEngineTarget, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
@@ -147,11 +164,7 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 		}
 		return DownloadTask{}, Conflict("polystrata_setup_active")
 	}
-	var resumeDir string
-	if retry != nil {
-		resumeDir = retry.prevOutDir
-	}
-	outName, outDir, resume, outErr := s.resolveStrataOutputLocked(root, req, resumeDir)
+	outName, outDir, resume, outErr := s.resolveStrataOutputLocked(root, req, retry)
 	if outErr != nil {
 		return DownloadTask{}, outErr
 	}

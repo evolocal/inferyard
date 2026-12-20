@@ -428,8 +428,8 @@ func TestUpdateManifestFallbackURLResolutionAndSynthesis(t *testing.T) {
 	r2SumsURL := "https://updates.evolocal.ai/releases/v0.10.0/SHA256SUMS"
 	ghAssetURL := "https://github.com/evolocal/inferyard/releases/download/v0.10.0/" + assetName
 	ghSumsURL := "https://github.com/evolocal/inferyard/releases/download/v0.10.0/SHA256SUMS"
-	customFallbackAsset := "https://mirror.example.com/releases/v0.10.0/" + assetName
-	customFallbackSums := "https://mirror.example.com/releases/v0.10.0/SHA256SUMS"
+	customFallbackAsset := "https://release-assets.githubusercontent.com/releases/v0.10.0/" + assetName
+	customFallbackSums := "https://objects.githubusercontent.com/releases/v0.10.0/SHA256SUMS"
 
 	jsonResponse := func(status int, payload githubReleasePayload) *http.Response {
 		raw, err := json.Marshal(payload)

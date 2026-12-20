@@ -74,16 +74,38 @@ func expectedUpdateAssetName(version, goos, goarch string) (string, bool) {
 }
 
 func validateUpdateURL(raw string, allowInsecureHTTP bool) bool {
+	return validateUpdateURLWithHosts(raw, allowInsecureHTTP, defaultTrustedUpdateHosts)
+}
+
+func validateUpdateURLWithHosts(raw string, allowInsecureHTTP bool, allowedHosts map[string]bool) bool {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00") {
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n\x00") {
 		return false
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil || u.Host == "" || u.User != nil {
+	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil {
 		return false
 	}
 	scheme := strings.ToLower(u.Scheme)
-	return scheme == "https" || (allowInsecureHTTP && scheme == "http")
+	host := strings.ToLower(u.Hostname())
+	if scheme == "http" {
+		if !allowInsecureHTTP || !isLoopbackUpdateHost(host) {
+			return false
+		}
+	} else if scheme != "https" {
+		return false
+	}
+	if len(allowedHosts) > 0 && !allowedHosts[host] {
+		return false
+	}
+	return true
+}
+
+func (m *updateManager) validateURL(raw string) bool {
+	if m == nil {
+		return validateUpdateURL(raw, false)
+	}
+	return validateUpdateURLWithHosts(raw, m.opts.AllowInsecureHTTP, m.allowedHosts)
 }
 
 func newProxyHTTPClient(proxyRaw string, timeout time.Duration) (*http.Client, error) {
@@ -186,7 +208,7 @@ func (m *updateManager) checkForUpdate(ctx context.Context, manual bool) (Update
 	m.opSeq++
 	seq := m.opSeq
 	m.checkSeq = seq
-	opCtx, cancel := context.WithTimeout(ctx, m.opts.CheckTimeout)
+	opCtx, cancel := context.WithCancel(ctx)
 	m.cancel = cancel
 	currentVerStr := m.currentVersionLocked()
 	if manual || prevState == UpdateIdle {
@@ -278,8 +300,10 @@ func (m *updateManager) fetchLatestRelease(ctx context.Context, currentVerRaw, p
 		return UpdateRelease{}, false, err
 	}
 
-	rel, newer, notFound, err := m.fetchReleaseFromURL(ctx, client, m.opts.APIURL, currentVer)
-	if (err == nil && !notFound) || errors.Is(err, context.Canceled) {
+	primaryCtx, primaryCancel := context.WithTimeout(ctx, m.opts.CheckTimeout)
+	rel, newer, notFound, err := m.fetchReleaseFromURL(primaryCtx, client, m.opts.APIURL, currentVer)
+	primaryCancel()
+	if (err == nil && !notFound) || errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		return rel, newer, err
 	}
 	if strings.TrimSpace(m.opts.FallbackAPIURL) == "" {
@@ -288,7 +312,9 @@ func (m *updateManager) fetchLatestRelease(ctx context.Context, currentVerRaw, p
 		}
 		return UpdateRelease{}, false, err
 	}
-	fbRel, fbNewer, fbNotFound, fbErr := m.fetchReleaseFromURL(ctx, client, m.opts.FallbackAPIURL, currentVer)
+	fbCtx, fbCancel := context.WithTimeout(ctx, m.opts.CheckTimeout)
+	fbRel, fbNewer, fbNotFound, fbErr := m.fetchReleaseFromURL(fbCtx, client, m.opts.FallbackAPIURL, currentVer)
+	fbCancel()
 	if fbErr == nil {
 		if fbNotFound {
 			return UpdateRelease{}, false, nil
@@ -321,7 +347,7 @@ func (m *updateManager) resolveFallbackDownloadURL(targetURL, tag, assetName, pr
 	primary := strings.TrimSpace(primaryURL)
 	fallback := strings.TrimSpace(explicitFallback)
 	if fallback != "" {
-		if validateUpdateURL(fallback, m.opts.AllowInsecureHTTP) && fallback != primary {
+		if m.validateURL(fallback) && fallback != primary {
 			return fallback
 		}
 		return ""
@@ -337,7 +363,7 @@ func (m *updateManager) resolveFallbackDownloadURL(targetURL, tag, assetName, pr
 		return ""
 	}
 	synthesized := defaultGitHubReleaseDownloadURL(cleanTag, assetName)
-	if !validateUpdateURL(synthesized, m.opts.AllowInsecureHTTP) || synthesized == primary {
+	if !m.validateURL(synthesized) || synthesized == primary {
 		return ""
 	}
 	return synthesized
@@ -351,7 +377,7 @@ func acceptHeaderForUpdateURL(raw string) string {
 }
 
 func (m *updateManager) fetchReleaseFromURL(ctx context.Context, client *http.Client, targetURL string, currentVer version.Semver) (UpdateRelease, bool, bool, error) {
-	if !validateUpdateURL(targetURL, m.opts.AllowInsecureHTTP) {
+	if !m.validateURL(targetURL) {
 		return UpdateRelease{}, false, false, newUpdateErr("update_invalid_url", "core.update.err.invalid_url")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
@@ -361,7 +387,7 @@ func (m *updateManager) fetchReleaseFromURL(ctx context.Context, client *http.Cl
 	req.Header.Set("Accept", acceptHeaderForUpdateURL(targetURL))
 	req.Header.Set("User-Agent", "InferYard-Studio/"+currentVer.String())
 
-	resp, err := client.Do(req)
+	resp, err := m.wrapUpdateRedirectClient(client).Do(req)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return UpdateRelease{}, false, false, err
@@ -405,13 +431,13 @@ func (m *updateManager) fetchReleaseFromURL(ctx context.Context, client *http.Cl
 		Name:  cmp.Or(strings.TrimSpace(payload.Name), "v"+latestVer.String()),
 		Notes: strings.TrimSpace(payload.Body), PublishedAt: payload.PublishedAt,
 	}
-	if validateUpdateURL(payload.HTMLURL, m.opts.AllowInsecureHTTP) {
+	if m.validateURL(payload.HTMLURL) {
 		rel.ReleaseURL = payload.HTMLURL
 	}
 	wantAsset, hasAssetName := expectedUpdateAssetName(rel.Version, m.opts.GOOS, m.opts.GOARCH)
 	for _, asset := range payload.Assets {
 		primaryURL := strings.TrimSpace(asset.BrowserDownloadURL)
-		if !validateUpdateURL(primaryURL, m.opts.AllowInsecureHTTP) {
+		if !m.validateURL(primaryURL) {
 			continue
 		}
 		if hasAssetName && asset.Name == wantAsset {

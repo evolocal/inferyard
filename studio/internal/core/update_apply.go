@@ -201,7 +201,7 @@ func (m *updateManager) consumePendingApplyError() bool {
 		return false
 	}
 	ver := strings.TrimPrefix(strings.TrimSpace(rec.Version), "v")
-	urlOK := validateUpdateURL(rec.ReleaseURL, m.opts.AllowInsecureHTTP)
+	urlOK := m.validateURL(rec.ReleaseURL)
 	if ver != "" || urlOK {
 		rel := UpdateRelease{Version: ver}
 		if ver != "" {

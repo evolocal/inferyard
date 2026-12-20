@@ -246,7 +246,7 @@ func (s *viewState) downloadTaskInCurrentWorkspace(task core.DownloadTask) bool 
 		return true
 	}
 	root := emptyText(s.settings.Effective.ModelsRoot)
-	if task.Kind == "engine" {
+	if task.Kind == "engine" || task.Kind == core.ManagedStrataInstallMode {
 		if s.service != nil && s.service.BoundPaths() != nil {
 			root = s.service.BoundPaths().Engines
 		} else if ws := emptyText(s.settings.Effective.WorkspaceRoot); ws != "" {
@@ -266,12 +266,13 @@ func (s *viewState) downloadTaskInCurrentWorkspace(task core.DownloadTask) bool 
 }
 
 func (s *viewState) downloadRetryActive(task core.DownloadTask) bool {
-	isPoly := task.Kind == "polystrata" || task.Kind == "polystrata_model"
+	isPoly := task.Kind == "polystrata" || task.Kind == "polystrata_model" || task.Kind == core.ManagedStrataInstallMode
 	for _, other := range s.downloads {
 		if other.TaskId == task.TaskId || other.State != "downloading" {
 			continue
 		}
-		if (isPoly && (other.Kind == "polystrata" || other.Kind == "polystrata_model")) ||
+		otherPoly := other.Kind == "polystrata" || other.Kind == "polystrata_model" || other.Kind == core.ManagedStrataInstallMode
+		if (isPoly && otherPoly) ||
 			(downloadTaskSamePinnedSource(task, other) && s.downloadTaskInCurrentWorkspace(other)) {
 			return true
 		}

@@ -190,12 +190,10 @@ func (s *viewState) executeLocalModelDownload(intent modelDownloadIntent, plan m
 	trimmed := strings.TrimSpace(intent.SourceURL)
 	toastKey := pick(plan.Kind == modelDownloadRepairMLXVLM, "downloads.confirm.toast.repair_and_model_queued", "downloads.confirm.toast.both_queued")
 	s.workDownload(func() (string, *core.ApiError) {
-		engErr := s.executeLocalEnginePlanAction(plan)
-		_, modelErr := s.callCreateModelDownload(s.ctx, core.CreateDownloadRequest{SourceUrl: trimmed}, intent.TokenEnv)
-		if engErr != nil {
+		if engErr := s.executeLocalEnginePlanAction(plan); engErr != nil {
 			return "", engErr
 		}
-		if modelErr != nil {
+		if _, modelErr := s.callCreateModelDownload(s.ctx, core.CreateDownloadRequest{SourceUrl: trimmed}, intent.TokenEnv); modelErr != nil {
 			return "", modelErr
 		}
 		return l10n.TR(toastKey), nil
@@ -271,7 +269,11 @@ func (s *viewState) executeRemoteModelDownload(intent modelDownloadIntent, plan 
 	)
 	s.performRemoteAction("start-remote-download", func() (string, *core.ApiError) {
 		engTask, engErr := start(s.nodeContext(), nodeID, engReq)
-		modelTask, modelErr := start(s.nodeContext(), nodeID, intent.RemoteReq)
+		var modelTask core.RemoteDownloadTask
+		var modelErr *core.ApiError
+		if engErr == nil {
+			modelTask, modelErr = start(s.nodeContext(), nodeID, intent.RemoteReq)
+		}
 		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
 			s.recordRemoteBundleStart(remoteBundleStartResult{
@@ -320,11 +322,11 @@ func (s *viewState) runStarterManagedVenvBundle(
 	case managedReq != nil:
 		_, engErr = s.callCreateManagedEngine(s.ctx, *managedReq)
 	}
-	if modelURL != "" {
-		_, modelErr = s.callCreateModelDownload(s.ctx, core.CreateDownloadRequest{SourceUrl: modelURL}, "")
-	}
 	if engErr != nil {
 		return "", engErr
+	}
+	if modelURL != "" {
+		_, modelErr = s.callCreateModelDownload(s.ctx, core.CreateDownloadRequest{SourceUrl: modelURL}, "")
 	}
 	if modelErr != nil {
 		return "", modelErr

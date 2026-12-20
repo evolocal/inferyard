@@ -342,7 +342,8 @@ func isGroupComplete(group []runRecord) (bool, error) {
 			return false, err
 		}
 		for _, trial := range prog {
-			if status, _ := trial["status"].(string); status != "complete" {
+			runs, _ := trial["runs"].([]map[string]any)
+			if len(runs) == 0 || runs[len(runs)-1]["completeness"] != "complete" {
 				return false, nil
 			}
 		}
@@ -367,14 +368,8 @@ func isGroupComplete(group []runRecord) (bool, error) {
 		byTrial[rec.trialID] = append(byTrial[rec.trialID], rec)
 	}
 	for _, tid := range planTrials {
-		complete := false
-		for _, rec := range byTrial[tid] {
-			if rec.completeness == "complete" {
-				complete = true
-				break
-			}
-		}
-		if !complete {
+		attempts := byTrial[tid]
+		if len(attempts) == 0 || attempts[len(attempts)-1].completeness != "complete" {
 			return false, nil
 		}
 	}

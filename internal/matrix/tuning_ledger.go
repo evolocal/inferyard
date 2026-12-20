@@ -83,12 +83,19 @@ func loadExistingMatrixLedgerCounts(
 					}
 				}
 				if len(dbRows) > 0 {
-					_, _ = ms.db.AppendTuningLedgerRows(opCtx, dbRows)
+					if _, aErr := ms.db.AppendTuningLedgerRows(opCtx, dbRows); aErr != nil {
+						logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger sqlite migration failed: %v", aErr))
+						return nil, false, false
+					}
 				}
-				_ = ms.db.SetMeta(opCtx, matrixLedgerMigratedMetaKey, "1")
+				if sErr := ms.db.SetMeta(opCtx, matrixLedgerMigratedMetaKey, "1"); sErr != nil {
+					logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger migration marker failed: %v", sErr))
+				}
 				return existingCounts, len(existing) > 0, true
 			}
-			_ = ms.db.SetMeta(opCtx, matrixLedgerMigratedMetaKey, "1")
+			if sErr := ms.db.SetMeta(opCtx, matrixLedgerMigratedMetaKey, "1"); sErr != nil {
+				logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger migration marker failed: %v", sErr))
+			}
 			return existingCounts, false, true
 		}
 
@@ -198,7 +205,12 @@ func appendMatrixTuningLedger(
 			}
 			if len(dbRows) > 0 {
 				opCtx, cancel := withMatrixDBTimeout(ctx)
-				_, _ = ms.db.AppendTuningLedgerRows(opCtx, dbRows)
+				_, aErr := ms.db.AppendTuningLedgerRows(opCtx, dbRows)
+				if aErr != nil {
+					logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger sqlite append failed: %v", aErr))
+					// Clear the migration marker so the next run re-syncs from JSONL instead of duplicating entries.
+					_ = ms.db.SetMeta(opCtx, matrixLedgerMigratedMetaKey, "0")
+				}
 				cancel()
 			}
 		}

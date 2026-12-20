@@ -79,7 +79,7 @@ func (s *viewState) loadSpeedTaskAsync(selected *speedTask, fetch func() (infery
 
 func (s *viewState) startSpeed() {
 	w := s.speed
-	if w == nil || s.speedStartBlockReason() != "" || !inferyard.ValidContextSpeedContext(w.context) || !s.guardStandaloneForBenchmark(s.startSpeed) {
+	if s.remoteView() || w == nil || s.speedStartBlockReason() != "" || !inferyard.ValidContextSpeedContext(w.context) || !s.guardStandaloneForBenchmark(s.startSpeed) {
 		return
 	}
 	req := core.StartContextSpeedRequest{Model: s.model, Engine: s.engine, Context: w.context}

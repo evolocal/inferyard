@@ -216,11 +216,11 @@ func cleanWorkspace(opts Options) (Result, error) {
 
 	res, err := finalizePlannedResult(ModeWorkspace, canonWS, opts.Scope, opts.DryRun, planned)
 	if err != nil {
-		return Result{}, err
+		return res, err
 	}
 	if opts.Scope == ScopeAll && !opts.DryRun {
 		if err := clearWorkspaceDBArtifacts(canonWS); err != nil {
-			return Result{}, err
+			return res, err
 		}
 	}
 	return res, nil
@@ -228,23 +228,25 @@ func cleanWorkspace(opts Options) (Result, error) {
 
 func validateWorkspaceDBForCleanup(canonWS string) error {
 	dbPath := filepath.Join(canonWS, store.WorkspaceDBFileName)
-	sym, info, err := isSymlink(dbPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if sym {
-		return &BlockedError{
-			Code:    "symlink_refused",
-			Message: "workspace.db cannot be a symlink",
+	for _, candidate := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		sym, info, err := isSymlink(candidate)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
-	}
-	if !info.Mode().IsRegular() {
-		return &BlockedError{
-			Code:    "invalid_input",
-			Message: "workspace.db is not a regular file",
+		if err != nil {
+			return err
+		}
+		if sym {
+			return &BlockedError{
+				Code:    "symlink_refused",
+				Message: filepath.Base(candidate) + " cannot be a symlink",
+			}
+		}
+		if !info.Mode().IsRegular() {
+			return &BlockedError{
+				Code:    "invalid_input",
+				Message: filepath.Base(candidate) + " is not a regular file",
+			}
 		}
 	}
 	return nil

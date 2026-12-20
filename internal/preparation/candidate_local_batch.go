@@ -35,6 +35,8 @@ func candModelKind(modelPath string) (string, error) {
 			return "gguf", nil
 		case ".strata":
 			return "strata", nil
+		case ".ninfer":
+			return "ninfer", nil
 		}
 	}
 	return "", provisioning.NewPrepError("local_engine_model_unreadable", 2, nil)

@@ -7,18 +7,21 @@ import (
 	"inferyard/studio/internal/design"
 )
 
-func (h *windowSignalHub) updatePressHeld() {
-	if h == nil {
-		return
-	}
+func (h *windowSignalHub) updatePressHeldLocked() {
 	h.pressHeld = h.elPressCount > 0 || h.rootPressHeld
 }
 
 func (h *windowSignalHub) installPressGuard(c *ui.Context) {
-	if h == nil || c == nil || h.pressHooked {
+	if h == nil || c == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.pressHooked {
+		h.mu.Unlock()
 		return
 	}
 	h.pressHooked = true
+	h.mu.Unlock()
 	wp := weak.Make(c)
 	// Attach root observers from c.Post (no transient reactive owner) so
 	// root.ObserveInput's cleanup never binds to a collapsible child branch
@@ -45,66 +48,90 @@ func (h *windowSignalHub) beginRootPressHold() {
 	if h == nil {
 		return
 	}
+	h.mu.Lock()
 	h.rootPressGen++
 	h.rootPressHeld = true
-	h.updatePressHeld()
+	h.updatePressHeldLocked()
+	h.mu.Unlock()
 }
 
 func (h *windowSignalHub) beginElementPress() {
 	if h == nil {
 		return
 	}
+	h.mu.Lock()
 	h.elPressCount++
-	h.updatePressHeld()
+	h.updatePressHeldLocked()
+	h.mu.Unlock()
 }
 
 func (h *windowSignalHub) clearPressHold() {
 	if h == nil {
 		return
 	}
+	h.mu.Lock()
 	h.rootPressGen++
 	h.rootPressHeld = false
 	h.elPressCount = 0
 	h.pressHeld = false
 	h.pendingAsync = false
 	h.pendingFlushPending = false
+	h.mu.Unlock()
 }
 
 func (h *windowSignalHub) flushPendingAfterRelease() {
-	if h == nil || h.pressHeld || !h.pendingAsync {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.pressHeld || !h.pendingAsync {
+		h.mu.Unlock()
 		return
 	}
 	h.pendingAsync = false
 	if safeCurrentContext() == nil {
+		h.mu.Unlock()
 		h.bump()
 		return
 	}
 	h.pendingFlushPending = true
 	if h.pendingFlushScheduled {
+		h.mu.Unlock()
 		return
 	}
 	h.pendingFlushScheduled = true
+	h.mu.Unlock()
 	ui.OnFrame(func(ui.Frame) bool {
+		h.mu.Lock()
 		h.pendingFlushScheduled = false
 		if !h.pendingFlushPending {
+			h.mu.Unlock()
 			return false
 		}
 		h.pendingFlushPending = false
 		if h.pressHeld {
 			h.pendingAsync = true
+			h.mu.Unlock()
 			return false
 		}
+		h.mu.Unlock()
 		h.bump()
 		return false
 	})
 }
 
 func (h *windowSignalHub) endRootPressHoldGen(gen uint64) {
-	if h == nil || h.rootPressGen != gen {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.rootPressGen != gen {
+		h.mu.Unlock()
 		return
 	}
 	h.rootPressHeld = false
-	h.updatePressHeld()
+	h.updatePressHeldLocked()
+	h.mu.Unlock()
 	h.flushPendingAfterRelease()
 }
 
@@ -112,18 +139,26 @@ func (h *windowSignalHub) endElementPress() {
 	if h == nil {
 		return
 	}
+	h.mu.Lock()
 	if h.elPressCount > 0 {
 		h.elPressCount--
 	}
-	h.updatePressHeld()
+	h.updatePressHeldLocked()
+	h.mu.Unlock()
 	h.flushPendingAfterRelease()
 }
 
 func (h *windowSignalHub) scheduleEndRootPressHold(c *ui.Context) {
-	if h == nil || !h.rootPressHeld {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if !h.rootPressHeld {
+		h.mu.Unlock()
 		return
 	}
 	gen := h.rootPressGen
+	h.mu.Unlock()
 	if c == nil {
 		h.endRootPressHoldGen(gen)
 		return
@@ -134,7 +169,13 @@ func (h *windowSignalHub) scheduleEndRootPressHold(c *ui.Context) {
 }
 
 func (h *windowSignalHub) scheduleEndElementPress(c *ui.Context) {
-	if h == nil || h.elPressCount <= 0 {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	held := h.elPressCount > 0
+	h.mu.Unlock()
+	if !held {
 		return
 	}
 	if c == nil {

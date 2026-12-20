@@ -384,3 +384,16 @@ func TestSVGNamespacePrefixesAndQuotedTagExtraction(t *testing.T) {
 		}
 	}
 }
+
+func TestInstructionWhitespaceOnlyFailsNonEmptyInV3(t *testing.T) {
+	rules, err := scoreInstructionRules(map[string]any{}, "   \n\t  ", map[string]any{
+		"strip_line_edges":   false,
+		"ignore_empty_lines": false,
+	}, true, nil)
+	if err != nil {
+		t.Fatalf("scoreInstructionRules: %v", err)
+	}
+	if len(rules) == 0 || rules[0]["rule"] != "nonempty_final_answer" || rules[0]["passed"] != false {
+		t.Fatalf("expected nonempty_final_answer=false for whitespace-only answer in v3, got %+v", rules)
+	}
+}

@@ -161,7 +161,7 @@ func extractFromSummaryFile(runDir string) (projectedRunFields, error) {
 	}
 	cfg := readFrozenConfig(runDir)
 	speedMetric, speedTPS := extractSpeed(summary.Performance.DecodeTokensPerSecond, summary.Performance.OutputTokensPerSecond)
-	complete := summary.QualitySummary.Complete == nil || *summary.QualitySummary.Complete
+	complete := summary.QualitySummary.Complete != nil && *summary.QualitySummary.Complete
 	passed, total, passRate := extractQuality(summary.QualitySummary.Passed, summary.QualitySummary.Total, complete)
 	engine := strings.TrimSpace(cfg.Engine.Family)
 	if engine == "" {
@@ -246,18 +246,24 @@ func readJSONLLines(runDir, logicalName string) ([][]byte, bool, error) {
 }
 
 func manifestHasFile(runDir, name string) bool {
-	raw, err := os.ReadFile(filepath.Join(runDir, "manifest.json"))
+	_, raw, err := readSafeManifestBytes(runDir)
 	if err != nil {
 		return false
 	}
-	var m struct {
-		Files map[string]any `json:"files"`
-	}
-	if json.Unmarshal(raw, &m) != nil {
+	m, err := parseManifestDoc(raw)
+	if err != nil {
 		return false
 	}
-	_, ok := evidence.HasManifestFile(m.Files, name)
-	return ok
+	files := make(map[string]any, len(m.Files))
+	for k := range m.Files {
+		files[k] = struct{}{}
+	}
+	phys, ok := evidence.HasManifestFile(files, name)
+	if !ok {
+		return false
+	}
+	info, exists := m.Files[phys]
+	return exists && !info.Derived
 }
 
 func isPrismBuildMatch(adapter, release, buildInfo string) bool {
