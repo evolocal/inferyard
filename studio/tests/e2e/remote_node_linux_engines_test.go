@@ -194,7 +194,7 @@ func TestRemoteNodeVRAMGatingDecision(t *testing.T) {
 		t.Fatalf("unexpected 2 GiB GPU profile: %+v", gpu2G)
 	}
 	if !isLowVRAMGPU(gpu2G, defaultMinHeavyVRAMMiB) {
-		t.Fatalf("expected 2048 MiB GPU to trigger low-VRAM gating at 8192 MiB")
+		t.Fatalf("expected 2048 MiB GPU to trigger low-VRAM gating at %d MiB", defaultMinHeavyVRAMMiB)
 	}
 	if isLowVRAMGPU(gpu2G, 0) {
 		t.Fatalf("expected threshold=0 to disable VRAM gating")
@@ -237,8 +237,8 @@ func TestRemoteNodeVRAMGatingDecision(t *testing.T) {
 		t.Fatalf("parseMinHeavyVRAMMiB(4096) = %d, want 4096", got)
 	}
 	t.Setenv("INFERYARD_LINUX_MIN_HEAVY_VRAM_MIB", "not-a-number")
-	if got := parseMinHeavyVRAMMiB("INFERYARD_LINUX_MIN_HEAVY_VRAM_MIB", defaultMinHeavyVRAMMiB); got != 8192 {
-		t.Fatalf("parseMinHeavyVRAMMiB(invalid) = %d, want 8192", got)
+	if got := parseMinHeavyVRAMMiB("INFERYARD_LINUX_MIN_HEAVY_VRAM_MIB", defaultMinHeavyVRAMMiB); got != defaultMinHeavyVRAMMiB {
+		t.Fatalf("parseMinHeavyVRAMMiB(invalid) = %d, want %d", got, defaultMinHeavyVRAMMiB)
 	}
 
 	engs := []core.EngineAsset{

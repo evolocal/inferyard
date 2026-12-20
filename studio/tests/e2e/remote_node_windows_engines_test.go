@@ -191,6 +191,14 @@ func TestRemoteNodeWindowsEngineSelection(t *testing.T) {
 		t.Fatalf("RTX 4090 must skip non-matching rtx50 ninfer build, got %+v", d)
 	}
 
+	rtx4060Laptop := remoteGPUProfile{HasNvidiaGPU: true, NvidiaGPUName: "NVIDIA GeForce RTX 4060 Laptop GPU", ComputeCapability: "8.9", TotalVRAMMiB: 8188}
+	if isLowVRAMGPU(rtx4060Laptop, defaultMinHeavyVRAMMiB) {
+		t.Fatalf("nominal 8 GiB RTX 4060 Laptop (8188 MiB) must not trigger default %d MiB VRAM gate", defaultMinHeavyVRAMMiB)
+	}
+	if d := decideRemoteEngineInstall("ninfer", "ninfer-0.19.ninfer1", ninfer40, "windows/amd64", rtx4060Laptop, defaultMinHeavyVRAMMiB); !d.Install {
+		t.Fatalf("RTX 4060 Laptop (8188 MiB) must install matching rtx40 ninfer build at default threshold, got %+v", d)
+	}
+
 	rtx2060 := remoteGPUProfile{HasNvidiaGPU: true, NvidiaGPUName: "NVIDIA GeForce RTX 2060", ComputeCapability: "7.5", TotalVRAMMiB: 6144}
 	if d := decideRemoteEngineInstall("ninfer", "ninfer-0.19.ninfer1", ninfer20, "windows/amd64", rtx2060, 0); !d.Install {
 		t.Fatalf("threshold=0 must allow matching rtx20 ninfer build on 6 GiB RTX 2060, got %+v", d)

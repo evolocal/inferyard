@@ -12,7 +12,9 @@ import (
 )
 
 const (
-	defaultMinHeavyVRAMMiB       = int64(8192)
+	// 7680 MiB (7.5 GiB) avoids false low-VRAM trips on nominal 8 GiB NVIDIA cards
+	// whose driver reports slightly under 8192 MiB (e.g. RTX 4060 Laptop at 8188 MiB).
+	defaultMinHeavyVRAMMiB       = int64(7680)
 	defaultWindowsIsolatedPrefix = `%TEMP%\inferyard-e2e\`
 	bytesPerMiB                  = int64(1024 * 1024)
 )
