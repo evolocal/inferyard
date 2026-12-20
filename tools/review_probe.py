@@ -27,6 +27,7 @@ TMP_SUBDIR = ".tmp"
 class RepoSnapshot:
     head: str
     status: str
+    ignored_entries: tuple[tuple[str, int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,32 @@ def is_within(path: Path, parent: Path) -> bool:
     return resolved_path == resolved_parent or resolved_parent in resolved_path.parents
 
 
+def _snapshot_ignored_entries(repo: Path, status_text: str) -> tuple[tuple[str, int, int], ...]:
+    entries: list[tuple[str, int, int]] = []
+    for line in status_text.splitlines():
+        if not line.startswith("!! "):
+            continue
+        raw_rel = line[3:].strip()
+        if raw_rel.startswith('"') and raw_rel.endswith('"'):
+            raw_rel = raw_rel[1:-1]
+        target = repo / raw_rel.rstrip("/")
+        if target.is_symlink() or target.is_file():
+            st = target.lstat()
+            entries.append((raw_rel, st.st_size, st.st_mtime_ns))
+        elif target.is_dir():
+            for root_str, dirnames, filenames in os.walk(target):
+                dirnames.sort()
+                filenames.sort()
+                root_path = Path(root_str)
+                for fname in filenames:
+                    fpath = root_path / fname
+                    st = fpath.lstat()
+                    rel = fpath.relative_to(repo).as_posix()
+                    entries.append((rel, st.st_size, st.st_mtime_ns))
+    entries.sort()
+    return tuple(entries)
+
+
 def snapshot_repo(repo: Path) -> RepoSnapshot:
     head_proc = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "HEAD"],
@@ -57,14 +84,27 @@ def snapshot_repo(repo: Path) -> RepoSnapshot:
     if head_proc.returncode != 0:
         raise ValueError(f"not a valid git repository: {repo} ({head_proc.stderr.strip()})")
     status_proc = subprocess.run(
-        ["git", "-C", str(repo), "status", "--porcelain"],
+        [
+            "git",
+            "-C",
+            str(repo),
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--ignored=matching",
+        ],
         capture_output=True,
         text=True,
         check=False,
     )
     if status_proc.returncode != 0:
         raise ValueError(f"git status failed for {repo}: {status_proc.stderr.strip()}")
-    return RepoSnapshot(head=head_proc.stdout.strip(), status=status_proc.stdout)
+    status_text = status_proc.stdout
+    return RepoSnapshot(
+        head=head_proc.stdout.strip(),
+        status=status_text,
+        ignored_entries=_snapshot_ignored_entries(repo, status_text),
+    )
 
 
 def parse_mount_spec(spec: str) -> tuple[str, Path]:
@@ -260,12 +300,23 @@ def execute_probe(plan: ProbePlan) -> int:
 
     after = snapshot_repo(plan.repo)
     if after != before:
+        before_ignored = set(before.ignored_entries)
+        after_ignored = set(after.ignored_entries)
+        added_ignored = sorted(p for p, _, _ in (after_ignored - before_ignored))
+        removed_ignored = sorted(p for p, _, _ in (before_ignored - after_ignored))
+        ignored_note = ""
+        if added_ignored or removed_ignored:
+            ignored_note = (
+                f"  ignored added/modified: {', '.join(added_ignored) or '(none)'}\n"
+                f"  ignored removed/old   : {', '.join(removed_ignored) or '(none)'}\n"
+            )
         sys.stderr.write(
             "[review_probe] ERROR: repository working tree or HEAD changed during probe run!\n"
             f"  HEAD before: {before.head}\n"
             f"  HEAD after : {after.head}\n"
             f"  status before:\n{before.status or '  (clean)\n'}"
             f"  status after:\n{after.status or '  (clean)\n'}"
+            f"{ignored_note}"
         )
         return EXIT_REPO_DIRTY
 

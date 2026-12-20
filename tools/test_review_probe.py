@@ -19,6 +19,7 @@ def _init_go_repo(root: Path) -> Path:
     pkg = repo / "pkg"
     pkg.mkdir(parents=True)
     (repo / "go.mod").write_text("module example.com/probetest\n\ngo 1.22\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("dist/\n*.ignored\n", encoding="utf-8")
     (pkg / "math.go").write_text(
         "package pkg\n\nfunc Add(a, b int) int { return a + b }\n",
         encoding="utf-8",
@@ -157,6 +158,43 @@ class ReviewProbeTests(unittest.TestCase):
             self.assertEqual(rc, review_probe.EXIT_REPO_DIRTY)
             self.assertTrue(dirty_target.exists())
             os.unlink(dirty_target)
+
+    def test_ignored_path_write_returns_exit_code_3_even_in_existing_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = _init_go_repo(root)
+            dist_dir = repo / "dist"
+            dist_dir.mkdir()
+            (dist_dir / "keep.txt").write_text("preexisting", encoding="utf-8")
+
+            probes_dir = root / "probes-ignored"
+            probe_file = probes_dir / "pkg" / "ignored_probe_test.go"
+            probe_file.parent.mkdir(parents=True)
+            ignored_target = (dist_dir / "new-artifact.txt").resolve()
+            probe_file.write_text(
+                'package pkg\n\nimport (\n  "os"\n  "testing"\n)\n\n'
+                "func TestIgnoredWrite(t *testing.T) {\n"
+                f'  if err := os.WriteFile({json.dumps(str(ignored_target))}, []byte("oops"), 0o644); err != nil {{ t.Fatal(err) }}\n'
+                "}\n",
+                encoding="utf-8",
+            )
+
+            rc = review_probe.main(
+                [
+                    "--repo",
+                    str(repo),
+                    "--probes-dir",
+                    str(probes_dir),
+                    "--",
+                    "./pkg",
+                    "-run",
+                    "TestIgnoredWrite",
+                    "-count=1",
+                ]
+            )
+            self.assertEqual(rc, review_probe.EXIT_REPO_DIRTY)
+            self.assertTrue(ignored_target.exists())
+            os.unlink(ignored_target)
 
 
 if __name__ == "__main__":
