@@ -17,7 +17,9 @@ func assertConflictReason(t *testing.T, err *ApiError, wantReason string) {
 	}
 }
 
-func TestStrataAndPolystrataSetupAreIndependent(t *testing.T) {
+// TestStrataPolystrataMutualExclusion verifies that same-engine setup locks
+// remain mutually exclusive while Strata and PolyStrata setups run independently.
+func TestStrataPolystrataMutualExclusion(t *testing.T) {
 	const source = "https://example.org/runtime.zip"
 	shaA := strings.Repeat("a", 64)
 	shaB := strings.Repeat("b", 64)
