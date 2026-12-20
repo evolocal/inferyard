@@ -300,6 +300,8 @@ def _verify_engines(
                 for field, want, got in (("sha256", exp.sha256, actual.sha256), ("bytes", exp.size_bytes, actual.size_bytes), ("r2_key", exp.r2_key, actual.r2_key)):
                     if got != want:
                         errors.append(f"engine asset {field} mismatch ({exp_id}): expected={want!r} actual={got!r}")
+            for extra_id in sorted(asset_id for asset_id in r2_assets if asset_id not in exp_assets):
+                errors.append(f"engine manifest has unexpected extra asset: {extra_id}")
     for asset in r2_assets.values():
         checked_engine_assets.append(asset.asset_id)
         if not is_safe_url(asset.r2_url):

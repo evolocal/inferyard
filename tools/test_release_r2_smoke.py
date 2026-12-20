@@ -432,6 +432,28 @@ class ReleaseR2SmokeTest(unittest.TestCase):
         self.assertEqual(report["missing_assets"], ["polystrata-linux-amd64"])
         self.assertTrue(any("missing expected asset" in msg for msg in report["errors"]))
 
+    def test_engines_unexpected_extra_asset_fails(self) -> None:
+        with _FixtureServer({}) as srv:
+            routes, expected_bytes = _build_engine_routes(srv.base_url)
+            manifest = json.loads(routes["/engines/manifest.json"].decode("utf-8"))
+            extra = dict(manifest["assets"][0])
+            extra["id"] = "unexpected-extra"
+            extra["r2_key"] = f"engines/blobs/{extra['sha256']}/unexpected-extra.tar.gz"
+            extra["r2_url"] = f"{srv.base_url}/{extra['r2_key']}"
+            extra["bytes"] = 20
+            manifest["assets"].append(extra)
+            routes["/engines/manifest.json"] = json.dumps(manifest).encode("utf-8")
+            routes[f"/{extra['r2_key']}"] = b"extra-engine-payload"
+            srv.routes.update(routes)
+            with tempfile.TemporaryDirectory() as tmp:
+                exp_path, sum_path = Path(tmp) / "expected.json", Path(tmp) / "summary.json"
+                exp_path.write_bytes(expected_bytes)
+                rc = smoke.main(["--engines-only", "--engines-manifest-url", f"{srv.base_url}/engines/manifest.json", "--expected-engines-json", str(exp_path), "--summary-json", str(sum_path)])
+                report = json.loads(sum_path.read_text(encoding="utf-8"))
+        self.assertEqual(rc, smoke.EXIT_FAIL)
+        self.assertEqual(report["status"], "FAIL")
+        self.assertTrue(any("unexpected extra asset: unexpected-extra" in msg for msg in report["errors"]))
+
     def test_engines_truncated_blob_content_length_mismatch_fails(self) -> None:
         rc, _, _, report, _ = self._run_engines_only(truncate_blob_id="llama-cpp-darwin-arm64")
         self.assertEqual(rc, smoke.EXIT_FAIL)
