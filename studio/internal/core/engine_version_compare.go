@@ -210,7 +210,7 @@ type darwinVLLMTarget struct {
 }
 
 func normalizedTagVersion(tag string) string {
-	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(tag), "v"))
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(tag)), "v")
 }
 
 func alternateTagForm(tag string) string {

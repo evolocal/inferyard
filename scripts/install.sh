@@ -52,15 +52,15 @@ die() {
 
 cleanup() {
   if [ -n "${TMP_BIN:-}" ]; then
-    rm -f "$TMP_BIN" 2>/dev/null || true
+    rm -f -- "$TMP_BIN" 2>/dev/null || true
     TMP_BIN=""
   fi
   if [ -n "${TMP_LINK_DIR:-}" ]; then
-    rm -rf "$TMP_LINK_DIR" 2>/dev/null || true
+    rm -rf -- "$TMP_LINK_DIR" 2>/dev/null || true
     TMP_LINK_DIR=""
   fi
   if [ -n "${TMP_DIR:-}" ]; then
-    rm -rf "$TMP_DIR" 2>/dev/null || true
+    rm -rf -- "$TMP_DIR" 2>/dev/null || true
     TMP_DIR=""
   fi
 }
@@ -484,7 +484,7 @@ extract_expected_sha() {
   _asset="$1"
   _sums_file="$2"
   TARGET_ASSET="$_asset" awk '
-    BEGIN { target = ENVIRON["TARGET_ASSET"]; found = "" }
+    BEGIN { target = ENVIRON["TARGET_ASSET"]; found = ""; conflict = 0 }
     {
       sub(/\r$/, "", $0)
       if (NF != 2) next
@@ -496,11 +496,13 @@ extract_expected_sha() {
         if (found == "") {
           found = hash
         } else if (found != hash) {
+          conflict = 1
           exit 2
         }
       }
     }
     END {
+      if (conflict) exit 2
       if (found == "") exit 1
       print found
     }
@@ -664,7 +666,9 @@ main() {
         print_path_hint "$TARGET_DIR"
         exit 0
       fi
-      TMP_LINK_DIR=$(mktemp -d "${TARGET_DIR}/.inferyard.link.XXXXXX")
+      _mktemp_dir="$TARGET_DIR"
+      case "$_mktemp_dir" in -*) _mktemp_dir="./$_mktemp_dir" ;; esac
+      TMP_LINK_DIR=$(mktemp -d -- "${_mktemp_dir}/.inferyard.link.XXXXXX")
       ln -s -- "$DETECTED_STUDIO_CLI" "${TMP_LINK_DIR}/inferyard"
       mv -f -- "${TMP_LINK_DIR}/inferyard" "$TARGET_BIN"
       rmdir -- "$TMP_LINK_DIR"
@@ -742,7 +746,9 @@ main() {
     die "Install destination is an existing directory: $TARGET_BIN"
   fi
 
-  TMP_BIN=$(mktemp "${TARGET_DIR}/.inferyard.tmp.XXXXXX")
+  _mktemp_dir="$TARGET_DIR"
+  case "$_mktemp_dir" in -*) _mktemp_dir="./$_mktemp_dir" ;; esac
+  TMP_BIN=$(mktemp -- "${_mktemp_dir}/.inferyard.tmp.XXXXXX")
   cp -- "$ASSET_FILE" "$TMP_BIN"
   chmod -- 0755 "$TMP_BIN"
   mv -f -- "$TMP_BIN" "$TARGET_BIN"

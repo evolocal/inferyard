@@ -241,5 +241,5 @@ func isASCIIAlpha(b byte) bool {
 }
 
 func isPathNameChar(b byte) bool {
-	return isASCIIAlpha(b) || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-'
+	return isASCIIAlpha(b) || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-' || b == '~'
 }
