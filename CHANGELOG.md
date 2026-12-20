@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.66
+
+- fix(platforms,preparation,schemas): lower min available memory floor from 1 GiB to 256 MiB (#688)
+- feat(studio): attach scene context snapshot and sanitized breadcrumbs to feedback diagnostics (#687)
+- fix(platforms,studio): account for full_attention_interval in KV estimates and preserve failed context-speed stage (#686)
+- fix(provisioning,studio): isolate git env during managed venv uv/pip installs (#685)
+- fix(studio): wire feedback diagnostics into download, speed, and general error paths (#684)
+
 ## 0.0.65
 
 - fix(studio): eliminate UI rebuild flicker, localize live timers, and add stability guardrails (#682)
