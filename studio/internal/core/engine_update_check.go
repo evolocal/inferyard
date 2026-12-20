@@ -201,6 +201,8 @@ func addEngineUpstreamTarget(seen map[string]engineCheckUpstreamTarget, family, 
 	case "vllm":
 		key := version.VLLMCacheKey(platform, pyMinor)
 		seen[key] = engineCheckUpstreamTarget{key: key, family: "vllm", distribution: "PyPI", platform: platform, pyMinor: pyMinor}
+	case "ninfer":
+		seen["ninfer"] = engineCheckUpstreamTarget{key: "ninfer", family: "ninfer", distribution: "KVMem", platform: platform}
 	}
 }
 
@@ -272,7 +274,7 @@ func (s *Service) collectUpstreamTargetFromEntry(ctx context.Context, col *upstr
 	if fam == "llama-cpp" {
 		dist = detectLlamaDistribution(entry, installed, verifiedRelease)
 	}
-	pyMinor := col.defaultMinors["vllm"]
+	pyMinor := ""
 	if fam == "omlx" || fam == "vllm" {
 		pyMinor = cmp.Or(venvPythonMinorFromEntry(entry), col.defaultMinors[fam])
 	}
@@ -290,7 +292,7 @@ func collectUpstreamTargetFromCheck(col *upstreamTargetCollector, name string, e
 	if fam == "llama-cpp" && isPrism {
 		dist = "PrismML"
 	}
-	pyMinor := cmp.Or(col.defaultMinors[fam], col.defaultMinors["vllm"])
+	pyMinor := col.defaultMinors[fam]
 	addEngineUpstreamTarget(col.seen, fam, dist, col.platform, pyMinor)
 }
 

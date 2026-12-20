@@ -192,7 +192,12 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 	}
 	updates := evaluateEngineUpdates(engineUpdateEvalInput{
 		engines: regEngines, versionByName: versionByName, checks: checks, remote: remote,
-		platform: platform, defaultVLLMPyMinor: detectInstalledVenvPythonMinorFromEntries(regEngines, "vllm"),
+		platform:           platform,
+		defaultVLLMPyMinor: detectInstalledVenvPythonMinorFromEntries(regEngines, "vllm"),
+		defaultPyMinors: map[string]string{
+			"vllm": detectInstalledVenvPythonMinorFromEntries(regEngines, "vllm"),
+			"omlx": detectInstalledVenvPythonMinorFromEntries(regEngines, "omlx"),
+		},
 	})
 	if s.paths != nil && len(s.paths.ReadOnlyEngines) > 0 {
 		for _, entry := range regEngines {

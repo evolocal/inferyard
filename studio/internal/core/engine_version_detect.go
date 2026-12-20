@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"inferyard/internal/engines"
 	"inferyard/studio/internal/core/version"
+	"inferyard/studio/internal/inferyard"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +46,7 @@ func (s *Service) extractInstalledVersion(ctx context.Context, entry registryEnt
 	if familyID == "" {
 		familyID = version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
 	}
-	if familyID == "llama-cpp" {
+	if familyID == "llama-cpp" || familyID == "ninfer" {
 		if ver := readLlamaPrepareSourceVersion(entry); ver != "" {
 			return ver
 		}
@@ -113,6 +114,9 @@ func venvDistributionNames(familyID string) []string {
 }
 
 func venvPackageInstallName(familyID string) string {
+	if spec, ok := inferyard.UpdateSpecOf(familyID); ok {
+		return spec.VenvPackage
+	}
 	if familyID == "mlx-lm" || familyID == "omlx" || familyID == "vllm" {
 		return familyID
 	}

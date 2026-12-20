@@ -283,19 +283,6 @@ func (m *engineUpdateManager) resolveTargetPlatform(raw string) string {
 	return cmp.Or(strings.TrimSpace(raw), strings.TrimSpace(m.opts.Platform), CurrentPlatform())
 }
 
-func (m *engineUpdateManager) fetchPolystrataRelease(ctx context.Context, client *http.Client, target engineCheckUpstreamTarget) (remoteEngineRelease, error) {
-	rel, err := m.fetchGitHubRelease(ctx, client, githubReleaseTarget{
-		key: target.key, family: target.family, dist: "simplexai-labs", repo: "simplexai-labs/PolyStrata", platform: target.platform, pyMinor: target.pyMinor,
-	}, true)
-	if err != nil {
-		return remoteEngineRelease{}, err
-	}
-	if tag := strings.TrimSpace(rel.Version); tag != "" && !strings.ContainsAny(tag, "/\\ \t\r\n?#") && tag != "." && tag != ".." {
-		rel.DownloadURL = "https://github.com/simplexai-labs/PolyStrata/archive/refs/tags/" + tag + ".tar.gz"
-	}
-	return rel, nil
-}
-
 func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *http.Client, target engineCheckUpstreamTarget) (remoteEngineRelease, error) {
 	switch target.family {
 	case "llama-cpp":
@@ -307,11 +294,11 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 			key: target.key, family: target.family, dist: dist, repo: repo, platform: target.platform, pyMinor: target.pyMinor,
 		}, false)
 	case "strata":
-		return m.fetchGitHubRelease(ctx, client, githubReleaseTarget{
-			key: target.key, family: target.family, dist: "Niko1221", repo: "Niko1221/Strata", platform: target.platform, pyMinor: target.pyMinor,
-		}, true)
+		return m.fetchStrataRelease(ctx, client, target)
 	case "polystrata":
 		return m.fetchPolystrataRelease(ctx, client, target)
+	case "ninfer":
+		return m.fetchNinferRelease(ctx, client, target)
 	case "vllm":
 		if m.resolveTargetPlatform(target.platform) == "darwin/arm64" {
 			return m.fetchDarwinVLLMRelease(ctx, client, target.key, target.pyMinor)

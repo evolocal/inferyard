@@ -154,7 +154,7 @@ func assertFlagVal(t *testing.T, args []string, flag, want string) {
 
 func assertInspectDerived(t *testing.T, inst map[string]any, res PolystrataResolvedModel, wantCtx int64) {
 	t.Helper()
-	asset, ctxVal, _, tok, err := config.InspectPolystrataPayload(res.DerivedConfig, polystrataBases(inst, res.ConfigPath), true)
+	asset, ctxVal, _, tok, err := config.InspectStrataPayload(res.DerivedConfig, polystrataBases(inst, res.ConfigPath), true)
 	if err != nil {
 		t.Fatalf("InspectPolystrataPayload: %v", err)
 	}

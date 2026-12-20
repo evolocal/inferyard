@@ -159,16 +159,15 @@ func ExtractArgValue(args []any, flag string) (string, bool) {
 	return vals[0], true
 }
 
-// InspectPolystrataPayload mirrors config/local_engines/polystrata.py:inspect_polystrata_payload.
-func InspectPolystrataPayload(
+func inspectRuntimeConfigPayload(
 	payload map[string]any, bases []string, checkCredentials bool,
-) (modelAsset string, existingCtx *int64, modelFlag string, fallbackTokenizer string, err error) {
+) (modelAsset string, existingCtx *int64, modelFlag string, fallbackTokenizer string, baseList []string, err error) {
 	if checkCredentials {
 		if err := CheckNoPlaintextCredentials(payload); err != nil {
-			return "", nil, "", "", err
+			return "", nil, "", "", nil, err
 		}
 	}
-	baseList := OrderedBases(payload, bases, false)
+	baseList = OrderedBases(payload, bases, false)
 	args, _ := asSlice(payload["args"])
 
 	for _, flag := range []string{"--model", "--native", "--pack"} {
@@ -215,11 +214,34 @@ func InspectPolystrataPayload(
 			}
 		}
 	}
+	return modelAsset, existingCtx, modelFlag, fallbackTokenizer, baseList, nil
+}
 
+// InspectStrataPayload validates and extracts model/context references for
+// official Strata runtime JSON payloads, including Qwen4 pack validation.
+func InspectStrataPayload(
+	payload map[string]any, bases []string, checkCredentials bool,
+) (modelAsset string, existingCtx *int64, modelFlag string, fallbackTokenizer string, err error) {
+	modelAsset, existingCtx, modelFlag, fallbackTokenizer, baseList, err := inspectRuntimeConfigPayload(payload, bases, checkCredentials)
+	if err != nil {
+		return "", nil, "", "", err
+	}
 	if checkCredentials && modelAsset != "" {
 		if err := ValidateQwen4Assets(payload, modelAsset, baseList); err != nil {
 			return "", nil, "", "", err
 		}
+	}
+	return modelAsset, existingCtx, modelFlag, fallbackTokenizer, nil
+}
+
+// InspectPolystrataPayload validates and extracts model/context references for
+// PolyStrata runtime JSON payloads without coupling to Strata Qwen4 validation.
+func InspectPolystrataPayload(
+	payload map[string]any, bases []string, checkCredentials bool,
+) (modelAsset string, existingCtx *int64, modelFlag string, fallbackTokenizer string, err error) {
+	modelAsset, existingCtx, modelFlag, fallbackTokenizer, _, err = inspectRuntimeConfigPayload(payload, bases, checkCredentials)
+	if err != nil {
+		return "", nil, "", "", err
 	}
 	return modelAsset, existingCtx, modelFlag, fallbackTokenizer, nil
 }

@@ -172,7 +172,7 @@ func RunPolystrataPreflight(ctx context.Context, opts PolystrataPreflightOptions
 	if opts.EngineOnly {
 		var existingBins map[string]string
 		if opts.Resume && psIsDirPath(opts.OutDir) {
-			existingBins = config.FindPolystrataEngineBinaries(opts.OutDir, sys, "")
+			existingBins = config.FindPolystrataOnlyEngineBinaries(opts.OutDir, sys, "")
 		}
 		if opts.PrebuiltSource == "" && len(existingBins) == 0 {
 			blockers = append(blockers, psMakeBlocker("local_engine_polystrata_engine_missing",

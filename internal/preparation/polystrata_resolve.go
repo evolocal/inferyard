@@ -132,7 +132,12 @@ func polystrataDeclaredContext(installation map[string]any, modelInput string) (
 	if !ok || payload == nil {
 		return nil, nil
 	}
-	_, existingCtx, _, _, err := config.InspectPolystrataPayload(payload, polystrataBases(installation, cfgFile), true)
+	var existingCtx *int64
+	if strVal(installation["family"]) == "strata" {
+		_, existingCtx, _, _, err = config.InspectStrataPayload(payload, polystrataBases(installation, cfgFile), true)
+	} else {
+		_, existingCtx, _, _, err = config.InspectPolystrataPayload(payload, polystrataBases(installation, cfgFile), true)
+	}
 	if err != nil {
 		return nil, wrapPrepError(err)
 	}

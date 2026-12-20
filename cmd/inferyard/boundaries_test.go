@@ -180,11 +180,16 @@ func TestNoCrossEnginePredicatesInOrchestration(t *testing.T) {
 	scanRoots := []string{
 		filepath.Join(root, "studio", "internal"),
 		filepath.Join(root, "internal", "matrix"),
+		filepath.Join(root, "internal", "config"),
+		filepath.Join(root, "internal", "provisioning"),
+		filepath.Join(root, "internal", "preparation"),
 	}
 	forbiddenTokens := []string{
 		"IsStrataServerFamily",
 		"supervisor.IsStrataFamily",
 		"supervisor.UnloadStrata",
+		"FindPolystrataEngineBinaries",
+		"ValidatePolystrataLayout",
 	}
 	for _, dir := range scanRoots {
 		err := filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
@@ -202,7 +207,15 @@ func TestNoCrossEnginePredicatesInOrchestration(t *testing.T) {
 			for _, tok := range forbiddenTokens {
 				if strings.Contains(content, tok) {
 					rel, _ := filepath.Rel(root, path)
-					t.Errorf("orchestration file %s uses legacy cross-engine helper %q; use engine capability APIs instead", rel, tok)
+					t.Errorf("file %s uses removed legacy cross-engine helper %q; use engine driver/family-specific APIs instead", rel, tok)
+				}
+			}
+			if strings.HasPrefix(filepath.Base(path), "polystrata_") {
+				for _, strataTok := range []string{"strataTerminalArtifact", "matchStrataTerminalAsset", "newerStrataAsset"} {
+					if strings.Contains(content, strataTok) {
+						rel, _ := filepath.Rel(root, path)
+						t.Errorf("polystrata file %s must not contain Strata update helper %q", rel, strataTok)
+					}
 				}
 			}
 			return nil

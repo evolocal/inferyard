@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
 
@@ -38,7 +39,7 @@ func validateLocalArguments(family string, startupArgs []string, modelPath strin
 	case isDirectoryFamily(family):
 		observedModel, err = extractDirectoryModel(family, startupArgs, bootstrapPath)
 	case family == "llama-cpp":
-		observedModel, err = extractModelOption(startupArgs, map[string]bool{"-m": true, "--model": true}, true)
+		observedModel, err = extractModelOption(startupArgs, driverModelOptionSet(family, []string{"-m", "--model"}), true)
 	default:
 		return &evidence.PreflightError{Code: "local_engine_direct_family_invalid"}
 	}
@@ -90,24 +91,37 @@ func extractDirectoryModel(family string, args []string, bootstrapPath string) (
 		}
 		return tail[0], nil
 	}
-	modelOpts := map[string]bool{"--model": true}
-	if family == "omlx" {
-		modelOpts = map[string]bool{"--model-dir": true}
-	}
+	modelOpts := driverModelOptionSet(family, []string{"--model"})
 	return extractModelOption(tail, modelOpts, true)
 }
 
+func driverModelOptionSet(family string, fallback []string) map[string]bool {
+	flags := fallback
+	if drv, ok := engine.Lookup(family); ok {
+		if lb, ok := drv.(engine.LaunchArgBuilder); ok {
+			if declared := lb.ModelOptionFlags(); len(declared) > 0 {
+				flags = declared
+			}
+		}
+	}
+	out := make(map[string]bool, len(flags))
+	for _, f := range flags {
+		out[f] = true
+	}
+	return out
+}
+
 func validateLocalParameters(family string, args []string, contextSize int) error {
-	if isStrataFamily(family) || family == "omlx" {
+	if isStrataFamily(family) {
 		return nil
 	}
 	var ctxFlags []string
-	switch family {
-	case "llama-cpp":
-		ctxFlags = []string{"-c", "--ctx-size"}
-	case "mlx-lm", "vllm":
-		ctxFlags = []string{"--max-model-len"}
-	default:
+	if drv, ok := engine.Lookup(family); ok {
+		if lb, ok := drv.(engine.LaunchArgBuilder); ok {
+			ctxFlags = lb.ContextFlags()
+		}
+	}
+	if len(ctxFlags) == 0 {
 		return nil
 	}
 	obsCtx, found, err := OptionalStartupArgValue(args, ctxFlags)

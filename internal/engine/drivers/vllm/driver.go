@@ -67,6 +67,10 @@ func (*Driver) DefaultLaunchEnv(_ engine.InstallationSpec) map[string]string {
 }
 
 var (
-	_ engine.Driver          = (*Driver)(nil)
-	_ engine.EnvHookProvider = (*Driver)(nil)
+	_ engine.Driver                 = (*Driver)(nil)
+	_ engine.EnvHookProvider        = (*Driver)(nil)
+	_ engine.StartupEvidenceParser  = (*Driver)(nil)
+	_ engine.LaunchArgBuilder       = (*Driver)(nil)
+	_ engine.UpdateStrategyProvider = (*Driver)(nil)
+	_ engine.TuningSpecProvider     = (*Driver)(nil)
 )
