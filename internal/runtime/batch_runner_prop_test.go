@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -195,13 +196,32 @@ func TestPropRunBatchAlwaysFinalizesDBBatchStatusOnEveryExit(t *testing.T) {
 				rt.Fatalf("OpenOrCreateBatchState: %v", sErr)
 			}
 			firstTrial := asMapSlice(st.Plan["trials"])[0]
-			// Leave 0.35s wall budget so trial 1 finishes reliably even under heavy parallel load,
-			// then spend >0.35s inside finalizing SealTrial (after stopDeadline()) to exhaust budget before trial 2.
-			sealBatchRunFixture(t, st, firstTrial, fmt.Sprintf("20261220T000000Z-%032x", iter), 199.65, true)
+			// Leave enough wall budget for trial 1 to complete before stopDeadline() even under
+			// heavy Windows CI parallel load, then spend only the remaining delta inside finalizing
+			// SealTrial (after stopDeadline()) so RemainingBudget hits <= 0 before trial 2.
+			remainBudget := 0.75
+			if goruntime.GOOS == "windows" {
+				remainBudget = 2.5
+			}
+			sealBatchRunFixture(t, st, firstTrial, fmt.Sprintf("20261220T000000Z-%032x", iter), 200.0-remainBudget, true)
+			var preflightAt atomic.Pointer[time.Time]
+			basePreflight := preflight
+			preflight = func(pCtx context.Context, cfg map[string]any, pOpts PreflightOptions) (PreflightResult, error) {
+				now := time.Now()
+				preflightAt.CompareAndSwap(nil, &now)
+				return basePreflight(pCtx, cfg, pOpts)
+			}
 			var envCalls atomic.Int32
 			envFn = func(context.Context) (map[string]any, error) {
 				if envCalls.Add(1) == 1 {
-					time.Sleep(380 * time.Millisecond)
+					target := time.Duration((remainBudget + 0.1) * float64(time.Second))
+					if t1 := preflightAt.Load(); t1 != nil {
+						if rem := target - time.Since(*t1); rem > 0 {
+							time.Sleep(rem)
+						}
+					} else {
+						time.Sleep(target)
+					}
 				}
 				return mockEnvSnapshot(context.Background())
 			}
