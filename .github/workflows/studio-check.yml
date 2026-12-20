@@ -253,10 +253,19 @@ jobs:
           if [ "$FULL_CI" = "true" ]; then
             mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
           else
-            mise exec -- go test -short ./internal/... ./cmd/... ./studio/internal/mygol10n
             if [ -n "$CORE_L2_PKGS" ]; then
+              all_pkgs="$(mise exec -- go list ./internal/... ./cmd/... ./studio/internal/mygol10n | sort -u)"
               # shellcheck disable=SC2086
-              mise exec -- go test $CORE_L2_PKGS
+              l2_pkgs="$(mise exec -- go list $CORE_L2_PKGS | sort -u)"
+              short_pkgs="$(comm -23 <(printf '%s\n' "$all_pkgs") <(printf '%s\n' "$l2_pkgs"))"
+              if [ -n "$short_pkgs" ]; then
+                # shellcheck disable=SC2086
+                mise exec -- go test -short $short_pkgs
+              fi
+              # shellcheck disable=SC2086
+              mise exec -- go test $l2_pkgs
+            else
+              mise exec -- go test -short ./internal/... ./cmd/... ./studio/internal/mygol10n
             fi
           fi
       - name: Go vet and release boundary checks (Studio)
@@ -311,12 +320,20 @@ jobs:
               --also-test . \
               --also-test ./internal/...
           else
-            pkgs="$(mise exec -- go -C studio list . ./internal/... | grep -v '/internal/mygol10n$')"
-            # shellcheck disable=SC2086
-            mise exec -- go -C studio test -short $pkgs
+            all_pkgs="$(mise exec -- go -C studio list . ./internal/... | grep -v '/internal/mygol10n$' | sort -u)"
             if [ -n "$STUDIO_L2_PKGS" ]; then
               # shellcheck disable=SC2086
-              mise exec -- go -C studio test $STUDIO_L2_PKGS
+              l2_pkgs="$(mise exec -- go -C studio list $STUDIO_L2_PKGS | sort -u)"
+              short_pkgs="$(comm -23 <(printf '%s\n' "$all_pkgs") <(printf '%s\n' "$l2_pkgs"))"
+              if [ -n "$short_pkgs" ]; then
+                # shellcheck disable=SC2086
+                mise exec -- go -C studio test -short $short_pkgs
+              fi
+              # shellcheck disable=SC2086
+              mise exec -- go -C studio test $l2_pkgs
+            else
+              # shellcheck disable=SC2086
+              mise exec -- go -C studio test -short $all_pkgs
             fi
           fi
 
