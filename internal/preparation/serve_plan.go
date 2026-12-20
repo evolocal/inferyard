@@ -1,61 +1,121 @@
 package preparation
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-
+	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/contracts/schemas"
+	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
+	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
 )
 
-var (
-	ninferBinaryNames = map[string]bool{
-		"ninfer-kvmem-server":     true,
-		"ninfer-kvmem-server.exe": true,
-		"ninfer-serve":            true,
-		"ninfer-serve.exe":        true,
-	}
-
-	servePlanSchemaOnce sync.Once
-	servePlanSchema     *jsonschema.Schema
-	servePlanSchemaErr  error
-)
-
-func loadServePlanSchema() (*jsonschema.Schema, error) {
-	servePlanSchemaOnce.Do(func() {
-		servePlanSchema, servePlanSchemaErr = schemas.Compile("serve_plan")
-	})
-	return servePlanSchema, servePlanSchemaErr
+// ServePlan is the strongly typed representation of serve-plan.json (schema_version = 3).
+type ServePlan struct {
+	SchemaVersion    int               `json:"schema_version"`
+	Argv             []string          `json:"argv" strict:"nonempty"`
+	Environment      map[string]string `json:"environment" strict:"empty"`
+	WorkingDirectory string            `json:"working_directory"`
+	Endpoint         string            `json:"endpoint"`
+	ModelPath        string            `json:"model_path"`
+	ModelKind        string            `json:"model_kind"`
+	ContextSize      int64             `json:"context_size" strict:"pos"`
+	Family           string            `json:"family"`
+	Adapter          string            `json:"adapter"`
+	Local            bool              `json:"local"`
+	PlanPath         string            `json:"-"`
 }
 
-func validateServePlanSchema(plan map[string]any) error {
-	sch, err := loadServePlanSchema()
-	if err != nil {
-		return err
+var (
+	servePlanModelKinds = []string{"gguf", "ninfer", "directory", "strata_pack"}
+	servePlanFamilies   = []string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}
+	servePlanAdapters   = []string{"local_openai_v1", "prism_llama_server_v1"}
+	ninferBinaryNames   = map[string]bool{
+		"ninfer-kvmem-server": true, "ninfer-kvmem-server.exe": true, "ninfer-serve": true, "ninfer-serve.exe": true,
 	}
-	raw, err := canonicaljson.MarshalCompact(plan)
-	if err != nil {
-		return err
+)
+
+func newServePlan(
+	argv []string, env map[string]string, cwd string, port int,
+	model, kind string, ctxSize int, family, adapter string, local bool,
+) ServePlan {
+	envCopy := make(map[string]string, len(env))
+	maps.Copy(envCopy, env)
+	return ServePlan{
+		SchemaVersion: SchemaVersion, Argv: append([]string(nil), argv...), Environment: envCopy,
+		WorkingDirectory: cwd, Endpoint: fmt.Sprintf("http://127.0.0.1:%d", port),
+		ModelPath: model, ModelKind: kind, ContextSize: int64(ctxSize),
+		Family: family, Adapter: adapter, Local: local,
 	}
-	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-	if err != nil {
-		return &evidence.ContractError{Field: "serve_plan", Reason: err.Error()}
+}
+
+// Clone returns a deep copy of p.
+func (p ServePlan) Clone() ServePlan {
+	out := p
+	if p.Argv != nil {
+		out.Argv = append([]string(nil), p.Argv...)
 	}
-	if err := sch.Validate(inst); err != nil {
-		return &evidence.ContractError{Field: "serve_plan", Reason: err.Error()}
+	if p.Environment != nil {
+		out.Environment = maps.Clone(p.Environment)
+	}
+	return out
+}
+
+func (p ServePlan) toMap() map[string]any {
+	envCopy := make(map[string]any, len(p.Environment))
+	for k, v := range p.Environment {
+		envCopy[k] = v
+	}
+	doc := map[string]any{
+		"schema_version": p.SchemaVersion, "argv": append([]string(nil), p.Argv...), "environment": envCopy,
+		"working_directory": p.WorkingDirectory, "endpoint": p.Endpoint, "model_path": p.ModelPath,
+		"model_kind": p.ModelKind, "context_size": int(p.ContextSize), "family": p.Family, "adapter": p.Adapter, "local": p.Local,
+	}
+	if p.PlanPath != "" {
+		doc["plan_path"] = p.PlanPath
+	}
+	return doc
+}
+
+func isValidLoopbackEndpoint(raw string) bool {
+	if raw == "" || strings.ContainsRune(raw, 0) {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || raw != "http://"+u.Host {
+		return false
+	}
+	for _, pfx := range []string{"127.0.0.1:", "localhost:", "[::1]:"} {
+		if portStr, ok := strings.CutPrefix(u.Host, pfx); ok {
+			if portStr == "" || strings.HasPrefix(portStr, "0") {
+				return false
+			}
+			port, err := strconv.Atoi(portStr)
+			return err == nil && port >= 1 && port <= 65535 && strconv.Itoa(port) == portStr
+		}
+	}
+	return false
+}
+
+// Validate checks ServePlan semantic invariants against the serve_plan v3 contract.
+func (p ServePlan) Validate() error {
+	if p.SchemaVersion != SchemaVersion || len(p.Argv) == 0 || p.Environment == nil ||
+		p.WorkingDirectory == "" || p.ModelPath == "" || p.ContextSize <= 0 ||
+		!slices.Contains(servePlanModelKinds, p.ModelKind) || !slices.Contains(servePlanFamilies, p.Family) ||
+		!slices.Contains(servePlanAdapters, p.Adapter) || !isValidLoopbackEndpoint(p.Endpoint) || slices.Contains(p.Argv, "") {
+		return errors.New("invalid serve plan fields")
 	}
 	return nil
 }
@@ -72,103 +132,30 @@ func validatePort(port *int) (int, error) {
 }
 
 func resolveExistingFile(raw string) (string, error) {
-	if raw == "" {
-		return "", provisioning.NewPrepError("invalid_input", 2, nil)
+	if resolved, err := evidence.ResolvePathStrict(raw); raw != "" && err == nil && fileio.IsRegularFile(resolved) {
+		return resolved, nil
 	}
-	resolved, err := evidence.ResolvePathStrict(raw)
-	if err != nil || !isRegularFile(resolved) {
-		return "", provisioning.NewPrepError("invalid_input", 2, nil)
-	}
-	return resolved, nil
-}
-
-func writeAtomicJSON(ctx context.Context, dir, finalName string, value any) (string, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(value); err != nil {
-		return "", err
-	}
-	finalPath := filepath.Join(dir, finalName)
-	if info, lErr := os.Lstat(finalPath); lErr == nil {
-		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
-			return "", provisioning.NewPrepError("invalid_input", 2, nil)
-		}
-	}
-	tmp, err := os.CreateTemp(dir, "."+finalName+".*.tmp")
-	if err != nil {
-		return "", provisioning.NewPrepError("io_error", 4, nil)
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if runtime.GOOS != "windows" {
-		if err := tmp.Chmod(0o600); err != nil {
-			_ = tmp.Close()
-			return "", err
-		}
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-	}
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		return "", provisioning.NewPrepError("io_error", 4, nil)
-	}
-	_ = provisioning.SyncDirectory(dir)
-	cleanup = false
-	return finalPath, nil
+	return "", provisioning.NewPrepError("invalid_input", 2, nil)
 }
 
 func openServeOutDir(rawOut string) (string, error) {
-	if rawOut == "" {
+	absOut, err := evidence.AbsolutePreserveLinks(rawOut)
+	if rawOut == "" || err != nil {
 		return "", provisioning.NewPrepError("invalid_input", 2, nil)
 	}
-	absOut, err := evidence.AbsolutePreserveLinks(rawOut)
+	target := ""
+	if parent, base := splitRawParentBase(absOut); base == "" || base == "." || base == ".." {
+		target, err = evidence.ResolvePath(absOut)
+	} else if rp, rErr := evidence.ResolvePath(parent); rErr != nil {
+		err = rErr
+	} else {
+		target = filepath.Join(rp, base)
+	}
 	if err != nil {
 		return "", provisioning.NewPrepError("invalid_input", 2, nil)
 	}
-	parent, base := splitRawParentBase(absOut)
-	target := ""
-	if base == "" || base == "." || base == ".." {
-		resolved, rErr := evidence.ResolvePath(absOut)
-		if rErr != nil {
-			return "", provisioning.NewPrepError("invalid_input", 2, nil)
-		}
-		target = resolved
-	} else {
-		resolvedParent, rErr := evidence.ResolvePath(parent)
-		if rErr != nil {
-			return "", provisioning.NewPrepError("invalid_input", 2, nil)
-		}
-		target = filepath.Join(resolvedParent, base)
-	}
-	if info, lErr := os.Lstat(target); lErr == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return "", provisioning.NewPrepError("invalid_input", 2, nil)
-		}
+	if info, lErr := os.Lstat(target); lErr == nil && (info.Mode()&os.ModeSymlink != 0 || !info.IsDir()) {
+		return "", provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	if mkErr := os.MkdirAll(target, 0o755); mkErr != nil {
 		if errors.Is(mkErr, syscall.ENOTDIR) || errors.Is(mkErr, os.ErrExist) {
@@ -179,136 +166,23 @@ func openServeOutDir(rawOut string) (string, error) {
 	if info, lErr := os.Lstat(target); lErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return "", provisioning.NewPrepError("invalid_input", 2, nil)
 	}
-	resolved, err := evidence.ResolvePathStrict(target)
-	if err != nil {
-		return "", provisioning.NewPrepError("io_error", 4, nil)
+	if resolved, rErr := evidence.ResolvePathStrict(target); rErr == nil {
+		return resolved, nil
 	}
-	return resolved, nil
+	return "", provisioning.NewPrepError("io_error", 4, nil)
 }
 
-func prepareCommunityNinfer(opts ServePrepareOptions, model string, port int, system string) (ServePlan, error) {
-	executable, err := resolveExistingFile(opts.EnginePath)
-	if err != nil {
-		return ServePlan{}, err
-	}
-	if !ninferBinaryNames[strings.ToLower(pathBaseRaw(executable))] {
-		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
-	}
-	info, err := checkNinferContext(model, opts.ContextSize)
-	if err != nil {
-		return ServePlan{}, err
-	}
-	served := strVal(info["name"])
-	if served == "" {
-		served = pathStem(model)
-	}
-	exeDir, _ := splitRawParentBase(executable)
-	spec, err := BuildLocalLaunchSpec(LocalLaunchOptions{
-		Installation: map[string]any{
-			"family":            "ninfer",
-			"executable":        executable,
-			"working_directory": exeDir,
-		},
-		ModelPath:   model,
-		ServedModel: served,
-		ContextSize: opts.ContextSize,
-		Port:        port,
-		Standalone:  true,
-		System:      system,
-	})
-	if err != nil {
-		return ServePlan{}, err
-	}
-	return newServePlan(
-		spec.Argv, map[string]string{}, spec.WorkingDirectory, port,
-		model, "ninfer", opts.ContextSize, "ninfer", LocalAdapter, false,
-	), nil
-}
-
-func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model string, port int, system string) (ServePlan, error) {
-	if opts.RuntimeReceiptPath == "" && isRegularFile(model) && lowerSuffix(model) == ".ninfer" {
-		return prepareCommunityNinfer(opts, model, port, system)
-	}
-	if !isRegularFile(model) || lowerSuffix(model) != ".gguf" {
-		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
-	}
-	if err := rejectLogicalAuxiliaryGGUF(opts.ModelPath, model); err != nil {
-		return ServePlan{}, err
-	}
-	md, err := checkGGUFContext(ctx, model, opts.ContextSize, nil)
-	if err != nil {
-		return ServePlan{}, err
-	}
-	var (
-		executable string
-		ngl        string
-	)
-	if opts.RuntimeReceiptPath != "" {
-		var mode string
-		executable, mode, err = resolveReceiptEngine(opts.RuntimeReceiptPath)
-		if err != nil {
-			return ServePlan{}, err
-		}
-		if mode == "cuda" {
-			ngl = "auto"
-		} else {
-			ngl = "0"
-		}
-	} else {
-		executable, err = resolveExistingFile(opts.EnginePath)
-		if err != nil {
-			return ServePlan{}, err
-		}
-		backend := defaultLlamaCppBackend(ctx, executable, system, opts)
-		switch {
-		case backend == "cpu":
-			ngl = "0"
-		case system == "Darwin":
-			ngl = "99"
-		default:
-			ngl = "auto"
-		}
-	}
-	plePaths, err := resolveLlamaCppPLEPaths(model)
-	if err != nil {
-		return ServePlan{}, err
-	}
-	alias := strVal(md["general.name"])
-	if alias == "" {
-		alias = pathStem(model)
-	}
-	argv := []string{executable, "-m", model}
-	for _, p := range plePaths {
-		argv = append(argv, "--ple", p)
-	}
-	argv = append(argv,
-		"-ngl", ngl, "-c", strconv.Itoa(opts.ContextSize),
-		"--metrics", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--jinja", "--alias", alias,
-	)
-	exeDir, _ := splitRawParentBase(executable)
-	return newServePlan(
-		argv, map[string]string{}, exeDir, port,
-		model, "gguf", opts.ContextSize, "llama-cpp", PrismLlamaServerAdapter, false,
-	), nil
-}
-
-// PrepareServePlanTyped builds, schema-validates, and optionally writes <out>/serve-plan.json,
-// returning a strongly typed ServePlan directly without map/JSON round-trips.
+// PrepareServePlanTyped builds, validates, and optionally writes <out>/serve-plan.json.
 func PrepareServePlanTyped(ctx context.Context, opts ServePrepareOptions) (ServePlan, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return ServePlan{}, err
-		}
+	if err := checkCtx(ctx); err != nil {
+		return ServePlan{}, err
 	}
-	if opts.ContextSize <= 0 {
+	if opts.ContextSize <= 0 || opts.ModelPath == "" {
 		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	port, err := validatePort(opts.Port)
 	if err != nil {
 		return ServePlan{}, err
-	}
-	if opts.ModelPath == "" {
-		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	model, err := evidence.ResolvePathStrict(opts.ModelPath)
 	if err != nil {
@@ -316,8 +190,7 @@ func PrepareServePlanTyped(ctx context.Context, opts ServePrepareOptions) (Serve
 	}
 	var outDir string
 	if opts.OutDir != "" && (!opts.SkipWritePlan || opts.InstallationPath != "") {
-		outDir, err = openServeOutDir(opts.OutDir)
-		if err != nil {
+		if outDir, err = openServeOutDir(opts.OutDir); err != nil {
 			return ServePlan{}, err
 		}
 	}
@@ -331,35 +204,492 @@ func PrepareServePlanTyped(ctx context.Context, opts ServePrepareOptions) (Serve
 	if err != nil {
 		return ServePlan{}, err
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return ServePlan{}, err
-		}
-	}
-	schemaDoc := plan.toSchemaMap()
-	if err := validateServePlanSchema(schemaDoc); err != nil {
+	if err := checkCtx(ctx); err != nil {
 		return ServePlan{}, err
+	}
+	if err := plan.Validate(); err != nil {
+		return ServePlan{}, &evidence.ContractError{Field: "serve_plan", Reason: err.Error()}
 	}
 	if !opts.SkipWritePlan && outDir != "" {
 		planFile := "serve-plan.json"
 		if opts.Formal {
 			planFile = "serve-plan-formal.json"
 		}
-		planPath, err := writeAtomicJSON(ctx, outDir, planFile, schemaDoc)
-		if err != nil {
-			return ServePlan{}, err
-		}
-		plan.PlanPath = planPath
+		plan.PlanPath, err = writeAtomicJSON(ctx, outDir, planFile, plan)
 	}
-	return plan, nil
+	return plan, err
 }
 
-// PrepareServePlan builds, schema-validates, and atomically writes <out>/serve-plan.json,
-// matching config/serve_plan.py:prepare across community and all 7 local engine families.
+// PrepareServePlan builds, validates, and optionally writes <out>/serve-plan.json.
 func PrepareServePlan(ctx context.Context, opts ServePrepareOptions) (map[string]any, error) {
 	plan, err := PrepareServePlanTyped(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	return plan.ToMap(), nil
+	return plan.toMap(), nil
+}
+
+func contextUnsupportedErr(requested int, maximum *int) error {
+	if maximum != nil && *maximum > 0 {
+		return provisioning.NewPrepError("model_context_unsupported", 2, map[string]any{
+			"requested_context_size": requested, "max_context_size": *maximum,
+		})
+	}
+	return provisioning.NewPrepError("model_context_unsupported", 2, nil)
+}
+
+func resolveLlamaCppPLEPaths(modelPath string) ([]string, error) {
+	comp := config.ResolveModelCompanions(modelPath)
+	if comp.HasMissingPLE() {
+		return nil, provisioning.NewPrepError("ple_companion_missing", 2, nil)
+	}
+	return comp.PLEPaths, nil
+}
+
+func checkGGUFContext(ctx context.Context, model string, contextSize int, capLimit *int) (map[string]any, error) {
+	md, tc, hasTC, err := config.ReadGGUFMetadataWithTensorCount(ctx, model)
+	if err != nil {
+		if cerr, ok := unwrapContextErr(ctx, err); ok {
+			return nil, cerr
+		}
+		return nil, provisioning.NewPrepError("invalid_or_unreadable_gguf", 2, nil)
+	}
+	var tcPtr *int64
+	if hasTC {
+		tcPtr = &tc
+	}
+	if config.IsAuxiliaryGGUF(model, md, tcPtr) {
+		return nil, provisioning.NewPrepError("auxiliary_gguf_not_standalone", 2, nil)
+	}
+	if !platforms.HasCompleteGGUFShards(model, md) {
+		return nil, provisioning.NewPrepError("split_gguf_incomplete", 2, nil)
+	}
+	if _, err := resolveLlamaCppPLEPaths(model); err != nil {
+		return nil, err
+	}
+	maxVal := ggufMaxContext(md)
+	if maxVal <= 0 {
+		return nil, provisioning.NewPrepError("model_context_unsupported", 2, nil)
+	}
+	eff := int(maxVal)
+	if capLimit != nil && *capLimit > 0 && *capLimit < eff {
+		eff = *capLimit
+	}
+	if contextSize > eff {
+		return nil, contextUnsupportedErr(contextSize, &eff)
+	}
+	return md, nil
+}
+
+func validateGGUFServeModel(ctx context.Context, rawPath, model string, contextSize int) (string, []string, error) {
+	if !fileio.IsRegularFile(model) || lowerSuffix(model) != ".gguf" {
+		return "", nil, provisioning.NewPrepError("invalid_input", 2, nil)
+	}
+	if rawPath != "" {
+		absRaw, err := evidence.AbsolutePreserveLinks(rawPath)
+		if err != nil {
+			absRaw = rawPath
+		}
+		logical := absRaw
+		if parent, base := splitRawParentBase(absRaw); base != "" && base != "." && base != ".." {
+			if rp, rErr := evidence.ResolvePathStrict(parent); rErr == nil {
+				logical = filepath.Join(rp, base)
+			}
+		}
+		if logical != model && config.IsAuxiliaryGGUF(logical, nil, nil) {
+			return "", nil, provisioning.NewPrepError("auxiliary_gguf_not_standalone", 2, nil)
+		}
+	}
+	md, err := checkGGUFContext(ctx, model, contextSize, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	plePaths, err := resolveLlamaCppPLEPaths(model)
+	if err != nil {
+		return "", nil, err
+	}
+	return firstNonEmpty(strVal(md["general.name"]), pathStem(model)), plePaths, nil
+}
+
+func validateNinferServeModel(model string, contextSize int) (string, error) {
+	if !fileio.IsRegularFile(model) || lowerSuffix(model) != ".ninfer" {
+		return "", provisioning.NewPrepError("invalid_input", 2, nil)
+	}
+	info := platforms.InspectNinferFile(model, "")
+	if strVal(info["status"]) != "available" {
+		return "", provisioning.NewPrepError("invalid_or_unreadable_ninfer", 2, nil)
+	}
+	if maxVal, ok := strictInt(info["context_length"]); ok && maxVal > 0 && contextSize > int(maxVal) {
+		m := int(maxVal)
+		return "", contextUnsupportedErr(contextSize, &m)
+	}
+	return firstNonEmpty(strVal(info["name"]), pathStem(model)), nil
+}
+
+func directoryContextLimit(modelDir string) *int {
+	cfgPath := evidence.JoinRaw(modelDir, "config.json")
+	parsed, err := readStrictJSON(cfgPath, "invalid_input")
+	raw, ok := asMap(parsed)
+	if err != nil || !ok {
+		return nil
+	}
+	cands := []any{raw["max_position_embeddings"]}
+	if tc, ok := asMap(raw["text_config"]); ok {
+		cands = append(cands, tc["max_position_embeddings"], tc["model_max_length"])
+	}
+	for _, cand := range append(cands, raw["model_max_length"]) {
+		if v, ok := strictInt(cand); ok && v > 0 {
+			out := int(v)
+			return &out
+		}
+	}
+	return nil
+}
+
+func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model string, port int, system string) (ServePlan, error) {
+	if opts.RuntimeReceiptPath == "" && fileio.IsRegularFile(model) && lowerSuffix(model) == ".ninfer" {
+		exe, err := resolveExistingFile(opts.EnginePath)
+		if err != nil || !ninferBinaryNames[strings.ToLower(pathBaseRaw(exe))] {
+			return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
+		}
+		served, err := validateNinferServeModel(model, opts.ContextSize)
+		if err != nil {
+			return ServePlan{}, err
+		}
+		exeDir, _ := splitRawParentBase(exe)
+		spec, err := BuildLocalLaunchSpec(LocalLaunchOptions{
+			Installation: map[string]any{"family": "ninfer", "executable": exe, "working_directory": exeDir},
+			ModelPath:    model, ServedModel: served, ContextSize: opts.ContextSize, Port: port, Standalone: true, System: system,
+		})
+		if err != nil {
+			return ServePlan{}, err
+		}
+		return newServePlan(spec.Argv, nil, spec.WorkingDirectory, port, model, "ninfer", opts.ContextSize, "ninfer", LocalAdapter, false), nil
+	}
+	alias, plePaths, err := validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+	if err != nil {
+		return ServePlan{}, err
+	}
+	var exe, mode, ngl string
+	if opts.RuntimeReceiptPath != "" {
+		exe, mode, err = resolveReceiptEngine(opts.RuntimeReceiptPath)
+		if err != nil {
+			return ServePlan{}, err
+		}
+		ngl = "0"
+		if mode == "cuda" {
+			ngl = "auto"
+		}
+	} else {
+		if exe, err = resolveExistingFile(opts.EnginePath); err != nil {
+			return ServePlan{}, err
+		}
+		if backend := defaultLlamaCppBackend(ctx, exe, system, opts); backend == "cpu" {
+			ngl = "0"
+		} else if system == "Darwin" {
+			ngl = "99"
+		} else {
+			ngl = "auto"
+		}
+	}
+	argv := []string{exe, "-m", model}
+	for _, p := range plePaths {
+		argv = append(argv, "--ple", p)
+	}
+	argv = append(argv, "-ngl", ngl, "-c", strconv.Itoa(opts.ContextSize), "--metrics", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--jinja", "--alias", alias)
+	exeDir, _ := splitRawParentBase(exe)
+	return newServePlan(argv, nil, exeDir, port, model, "gguf", opts.ContextSize, "llama-cpp", PrismLlamaServerAdapter, false), nil
+}
+
+func prepareStrataModel(
+	ctx context.Context, installation map[string]any, model, outDir string, contextSize, port int, system string, opts ServePrepareOptions,
+) (asset, cfgPath, served, modelKind string, err error) {
+	if err := checkCtx(ctx); err != nil {
+		return "", "", "", "", err
+	}
+	resolved, err := ResolvePolystrataModel(PolystrataResolveOptions{
+		Ctx: ctx, Installation: installation, ModelInput: model, OutDir: outDir, ContextSize: &contextSize,
+		System: system, Port: port, IncludeVision: BoolPtr(true), ManagedLogPath: filepath.Join(outDir, "strata-engine.log"), GPUProbe: opts.GPUProbe,
+	})
+	if err != nil {
+		return "", "", "", "", err
+	}
+	declCtx, err := polystrataDeclaredContext(installation, model)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	if fileio.IsRegularFile(resolved.ModelAsset) && lowerSuffix(resolved.ModelAsset) == ".gguf" {
+		if _, err := checkGGUFContext(ctx, resolved.ModelAsset, contextSize, declCtx); err != nil {
+			return "", "", "", "", err
+		}
+		if declCtx != nil && contextSize > *declCtx {
+			return "", "", "", "", contextUnsupportedErr(contextSize, declCtx)
+		}
+	} else {
+		minCtx := 0
+		if declCtx != nil {
+			minCtx = *declCtx
+		}
+		if fileio.IsDir(resolved.ModelAsset) {
+			if dirLimit := directoryContextLimit(resolved.ModelAsset); dirLimit != nil && (minCtx == 0 || *dirLimit < minCtx) {
+				minCtx = *dirLimit
+			}
+		}
+		if minCtx > 0 && contextSize > minCtx {
+			return "", "", "", "", contextUnsupportedErr(contextSize, &minCtx)
+		}
+	}
+	modelKind = "strata_pack"
+	if fileio.IsRegularFile(model) && lowerSuffix(model) == ".gguf" {
+		modelKind = "gguf"
+	}
+	cfgPath = resolved.ConfigPath
+	if resolved.DerivedConfig != nil {
+		if outDir == "" {
+			return "", "", "", "", provisioning.NewPrepError("invalid_input", 2, nil)
+		}
+		digest, dErr := canonicaljson.Digest(resolved.DerivedConfig, true)
+		if dErr != nil {
+			return "", "", "", "", dErr
+		}
+		if cfgPath, err = writeAtomicJSON(ctx, outDir, fmt.Sprintf("strata-serve-%s.json", digest[:12]), resolved.DerivedConfig); err != nil {
+			return "", "", "", "", err
+		}
+	}
+	return resolved.ModelAsset, cfgPath, resolved.ServedModel, modelKind, nil
+}
+
+func ensureMLXHubCacheEnv(env map[string]string, outDir string) (map[string]string, error) {
+	cands := []string{env["HF_HUB_CACHE"], os.Getenv("HF_HUB_CACHE")}
+	for _, raw := range []string{env["HF_HOME"], os.Getenv("HF_HOME")} {
+		if raw != "" {
+			cands = append(cands, evidence.JoinRaw(raw, "hub"))
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		cands = append(cands, filepath.Join(home, ".cache", "huggingface", "hub"))
+	}
+	for _, cand := range cands {
+		if cand != "" && fileio.IsDir(cand) {
+			return env, nil
+		}
+	}
+	if outDir == "" {
+		return env, nil
+	}
+	cacheDir := filepath.Join(outDir, "hf-hub-cache")
+	if os.MkdirAll(cacheDir, 0o755) != nil {
+		return nil, provisioning.NewPrepError("io_error", 4, nil)
+	}
+	out := maps.Clone(env)
+	out["HF_HUB_CACHE"] = cacheDir
+	return out, nil
+}
+
+func vllmVenvSupportsMetal(executable string) string {
+	venvDir := engines.ResolveVenvDir(executable)
+	if venvDir == "" {
+		return ""
+	}
+	if engines.HasVenvPackage(venvDir, "vllm-metal") {
+		return "metal"
+	}
+	for _, lib := range []string{"lib", "lib64"} {
+		for _, ent := range readDirEntries(filepath.Join(venvDir, lib)) {
+			if strings.HasPrefix(strings.ToLower(ent.Name()), "python") && fileio.IsDir(filepath.Join(venvDir, lib, ent.Name(), "site-packages", "vllm_metal")) {
+				return "metal"
+			}
+		}
+	}
+	if engines.HasVenvPackage(venvDir, "vllm") {
+		return "cpu"
+	}
+	return ""
+}
+
+func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, outDir string, port int, system string) (ServePlan, error) {
+	instPath := opts.InstallationPath
+	if fileio.IsDir(instPath) {
+		instPath = evidence.JoinRaw(instPath, "installation.json")
+	}
+	installation, err := engines.ReadInstallation(instPath)
+	if err != nil {
+		return ServePlan{}, wrapPrepError(err)
+	}
+	family := strVal(installation["family"])
+	formalMLX := opts.Formal && family == "mlx-lm"
+	if formalMLX && opts.ContextSize > MaxGenerationTokens {
+		limit := MaxGenerationTokens
+		return ServePlan{}, contextUnsupportedErr(opts.ContextSize, &limit)
+	}
+	var formalExtra []string
+	if formalMLX && len(opts.ExtraArgs) > 0 {
+		sanitized, sErr := SanitizeExtraArgs(opts.ExtraArgs)
+		if sErr != nil {
+			return ServePlan{}, provisioning.NewPrepError(sErr.Error(), 2, nil)
+		}
+		if formalExtra, err = PrepareFormalMLXExtraArgs(sanitized); err != nil {
+			return ServePlan{}, err
+		}
+	}
+
+	resolvedModel, plePaths, polystrataCfg, served, modelKind, backend := model, []string(nil), "", "", "", ""
+	switch {
+	case isStrataFamily(family):
+		resolvedModel, polystrataCfg, served, modelKind, err = prepareStrataModel(ctx, installation, model, outDir, opts.ContextSize, port, system, opts)
+	case family == "llama-cpp":
+		served, plePaths, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+		modelKind = "gguf"
+		if err == nil && system == "Darwin" {
+			backend = defaultLlamaCppBackend(ctx, strVal(installation["executable"]), "Darwin", opts)
+		}
+	case family == "ninfer":
+		served, err = validateNinferServeModel(model, opts.ContextSize)
+		modelKind = "ninfer"
+	case isDirectoryFamily(family):
+		if !fileio.IsDir(model) {
+			err = provisioning.NewPrepError("invalid_input", 2, nil)
+		} else {
+			hasMetal := system == "Darwin" && (strVal(installation["executable"]) == "" || vllmVenvSupportsMetal(strVal(installation["executable"])) != "cpu")
+			if err = CheckDirectoryEngineCompat(family, model, system, hasMetal); err == nil {
+				if maximum := directoryContextLimit(model); maximum == nil || opts.ContextSize > *maximum {
+					err = contextUnsupportedErr(opts.ContextSize, maximum)
+				} else {
+					served, modelKind = pathBaseRaw(model), "directory"
+				}
+			}
+		}
+	default:
+		err = provisioning.NewPrepError("serve_family_unsupported", 2, nil)
+	}
+	if err != nil {
+		return ServePlan{}, err
+	}
+
+	var omlxBase string
+	if family == "omlx" {
+		if outDir == "" {
+			return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
+		}
+		if omlxBase = filepath.Join(outDir, "omlx-base"); os.MkdirAll(omlxBase, 0o755) != nil {
+			return ServePlan{}, provisioning.NewPrepError("io_error", 4, nil)
+		}
+	}
+	launchInst := installation
+	if family == "mlx-lm" {
+		if instDir := filepath.Dir(instPath); instDir != "" {
+			if roots, _ := stringSliceFromAny(installation["runtime_roots"]); !slices.Contains(roots, instDir) {
+				launchInst = maps.Clone(installation)
+				launchInst["runtime_roots"] = append(roots, instDir)
+			}
+		}
+	}
+	spec, err := BuildLocalLaunchSpec(LocalLaunchOptions{
+		Installation: launchInst, ModelPath: resolvedModel, PLEPaths: plePaths, ServedModel: served,
+		ContextSize: opts.ContextSize, Port: port, PolystrataConfig: polystrataCfg, OMLXBasePath: omlxBase,
+		Standalone: !formalMLX, Backend: backend, System: system, StateDir: opts.StateDir, DarwinNoMetal: opts.DarwinNoMetal,
+	})
+	if err != nil {
+		return ServePlan{}, err
+	}
+	argv, envMap := spec.Argv, envMapFromInstallation(installation)
+	if len(formalExtra) > 0 {
+		argv = MergeExtraServiceFlags(family, argv, formalExtra)
+	}
+	if family == "mlx-lm" || family == "omlx" {
+		if envMap, err = ensureMLXHubCacheEnv(envMap, outDir); err != nil {
+			return ServePlan{}, err
+		}
+	}
+	return newServePlan(argv, envMap, spec.WorkingDirectory, port, model, modelKind, opts.ContextSize, family, LocalAdapter, true), nil
+}
+
+func listMatchingDirNames(dir, pattern string, ci bool) []string {
+	if ci {
+		pattern = strings.ToLower(pattern)
+	}
+	var out []string
+	for _, entry := range readDirEntries(dir) {
+		cand := entry.Name()
+		if ci {
+			cand = strings.ToLower(cand)
+		}
+		if ok, mErr := filepath.Match(pattern, cand); mErr == nil && ok {
+			out = append(out, entry.Name())
+		}
+	}
+	return out
+}
+
+// LlamaCppBundledBackends inspects shared ggml backend libraries colocated with a llama-server binary.
+func LlamaCppBundledBackends(exePath, system string) map[string]bool {
+	if exePath == "" {
+		return nil
+	}
+	parent, _ := splitRawParentBase(exePath)
+	var libs []string
+	switch system {
+	case "Darwin":
+		libs = listMatchingDirNames(parent, "libggml*.dylib", false)
+	case "Windows":
+		libs = listMatchingDirNames(parent, "*ggml*.dll", true)
+	default:
+		dirs := []string{parent}
+		if gp, name := splitRawParentBase(parent); name == "bin" {
+			dirs = append(dirs, evidence.JoinRaw(gp, "lib"))
+		}
+		for _, d := range dirs {
+			if fileio.IsDir(d) {
+				libs = append(libs, listMatchingDirNames(d, "libggml*.so*", false)...)
+			}
+		}
+	}
+	if len(libs) == 0 {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, name := range libs {
+		low := strings.ToLower(name)
+		if system == "Darwin" {
+			if low == "libggml-metal.dylib" {
+				out["metal"] = true
+			}
+			continue
+		}
+		if strings.Contains(low, "cuda") {
+			out["cuda"] = true
+		}
+		if strings.Contains(low, "hip") || strings.Contains(low, "rocm") {
+			out["hip"] = true
+		}
+	}
+	return out
+}
+
+func defaultLlamaCppBackend(ctx context.Context, exePath, system string, opts ServePrepareOptions) string {
+	bundled := LlamaCppBundledBackends(exePath, system)
+	if system == "Darwin" {
+		if (bundled != nil && !bundled["metal"]) || (exePath != "" && darwinConfirmedNoMetal(ctx, system, opts.DarwinNoMetal)) {
+			return "cpu"
+		}
+		return "metal"
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	nvProbe := opts.NVIDIAProbe
+	if nvProbe == nil {
+		nvProbe = platforms.NVIDIASnapshot
+	}
+	if (bundled == nil || bundled["cuda"]) && strVal(nvProbe(ctx)["status"]) == "observed" {
+		return "cuda"
+	}
+	amdProbe := opts.AMDProbe
+	if amdProbe == nil {
+		amdProbe = amdSnapshotHost
+	}
+	if (bundled == nil || bundled["hip"]) && strVal(amdProbe(ctx, system)["status"]) == "observed" {
+		return "hip"
+	}
+	return "cpu"
 }

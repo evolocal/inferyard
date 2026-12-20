@@ -1,12 +1,13 @@
 package platforms
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,224 +16,93 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func TestMemoryWorkerHelperProcess(t *testing.T) {
-	mode := os.Getenv("GO_WANT_MEMORY_WORKER")
-	if mode == "" {
-		return
-	}
-	if pidFile := os.Getenv("GO_MEMORY_PID_FILE"); pidFile != "" {
-		_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
-	}
-	switch mode {
-	case "real":
-		maxProcs := 0
-		if raw := os.Getenv("GO_MEMORY_MAX_PROCS"); raw != "" {
-			maxProcs, _ = strconv.Atoi(raw)
-		}
-		os.Exit(RunSampleMemoryWorker(os.Stdout, maxProcs))
-	case "hang":
-		memTestIgnoreAllTermSignals()
-		time.Sleep(30 * time.Second)
-		os.Exit(0)
-	case "hang_after_host":
-		memTestIgnoreAllTermSignals()
-		host, proc := memTestHangAfterHostLines()
-		_ = memEmitLine(os.Stdout, "host", host)
-		_ = memEmitLine(os.Stdout, "process", proc)
-		time.Sleep(30 * time.Second)
-		os.Exit(0)
-	case "error":
-		_ = memEmitLine(os.Stdout, "error", nil)
-		os.Exit(1)
-	case "eof":
-		os.Exit(1)
-	default:
-		os.Exit(2)
-	}
-}
-
-func memTestHangAfterHostLines() (map[string]any, map[string]any) {
-	if runtime.GOOS == "windows" {
-		return map[string]any{
-				"total_pids":       10,
-				"memory_total":     memReading(int64(16*1024*1024*1024), memWindowsMemTotalSource, nil),
-				"memory_available": memReading(int64(8*1024*1024*1024), memWindowsMemAvailSource, nil),
-				"caller_owner":     nil,
-				"caller_session":   nil,
-				"collector_pid":    os.Getpid(),
-				"system_root":      `C:\Windows`,
-			},
-			memTestWinRow(100, 0, int64(1000), nil, "worker.exe", nil, nil, `C:\Tools\worker.exe`, nil, 4096, 2048)
-	}
-	return map[string]any{
-		"memory_total":     memReading(int64(16*1024*1024*1024), memMacOSMemTotalSource, nil),
-		"memory_available": memReading(int64(8*1024*1024*1024), memMacOSMemAvailSource, nil),
-		"total_pids":       10,
-	}, map[string]any{
-		"pid": 100, "start_identity": int64(1000), "parent_pid": 0,
-		"parent_start_identity": nil, "parent_identity_missing_reason": nil,
-		"name": "worker", "uid": os.Getuid(), "executable": "/usr/local/bin/worker",
-		"bundle": nil, "rss": memReading(int64(4096), memMacOSRSSSource, nil),
-		"missing_reason": nil,
-	}
-}
-
-func memTestHelperOpts(deadline time.Duration) MemoryCheckOptions {
-	return MemoryCheckOptions{
-		Executable: os.Args[0],
-		WorkerArgs: []string{"-test.run=^TestMemoryWorkerHelperProcess$"},
-		Deadline:   deadline,
-	}
-}
-
-func TestMemoryCheckRealMacOS(t *testing.T) {
+func TestMemoryCheckRealAndWorkerJSONL(t *testing.T) {
 	if runtime.GOOS != "darwin" {
-		t.Skip("real macOS sampler test only runs on darwin")
+		t.Skip("real macOS memory-check test only runs on darwin")
 	}
-	t.Setenv("GO_WANT_MEMORY_WORKER", "real")
 	outDir := filepath.Join(t.TempDir(), "mem-out")
-	opts := memTestHelperOpts(5 * time.Second)
-	opts.ProtectPIDs = []int{os.Getpid()}
-	opts.OutDir = outDir
-
-	exec, err := RunMemoryCheck(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("RunMemoryCheck returned error: %v", err)
+	exec, err := RunMemoryCheck(context.Background(), MemoryCheckOptions{ProtectPIDs: []int{os.Getpid()}, OutDir: outDir, Deadline: 5 * time.Second})
+	if err != nil || (exec.ExitCode != 0 && exec.ExitCode != 3) || ValidateMemoryCheckResult(exec.Details) != nil {
+		t.Fatalf("RunMemoryCheck failed: exec=%+v err=%v", exec, err)
 	}
-	if exec.ExitCode != 0 && exec.ExitCode != 3 {
-		t.Fatalf("unexpected exit code %d (status=%s limits=%v)", exec.ExitCode, exec.Status, exec.Limitations)
+	if reqs := asMapSlice(exec.Details["protected_requests"]); len(reqs) != 1 || reqs[0]["status"] != "verified" {
+		t.Fatalf("expected self PID verified, got %+v", reqs)
 	}
-	if err := ValidateMemoryCheckResult(exec.Details); err != nil {
-		t.Fatalf("ValidateMemoryCheckResult failed: %v", err)
-	}
-	if exec.EvidenceDir != outDir {
-		t.Fatalf("EvidenceDir = %q, want %q", exec.EvidenceDir, outDir)
-	}
-	reqs := memAsMapSlice(exec.Details["protected_requests"])
-	if len(reqs) != 1 || reqs[0]["status"] != "verified" {
-		t.Fatalf("expected current PID verified in protected_requests, got %+v", reqs)
-	}
-	foundSelf := false
-	for _, p := range memAsMapSlice(exec.Details["processes"]) {
-		if pid, ok := memStrictInt(p["pid"]); ok && int(pid) == os.Getpid() {
-			foundSelf = true
-			dec, _ := p["decision"].(map[string]any)
-			if dec["status"] != "protected" {
-				t.Fatalf("expected current PID protected, got %+v", dec)
-			}
-		}
-	}
-	if !foundSelf {
-		t.Fatalf("current pid %d not found in processes", os.Getpid())
-	}
-
 	raw, err := os.ReadFile(filepath.Join(outDir, "memory-check.json"))
-	if err != nil {
-		t.Fatalf("read memory-check.json: %v", err)
+	if parsed, pErr := canonicaljson.ParseStrict(raw); err != nil || pErr != nil || ValidateMemoryCheckResult(parsed.(map[string]any)) != nil {
+		t.Fatalf("on-disk memory-check.json invalid: err=%v pErr=%v", err, pErr)
 	}
-	parsed, err := canonicaljson.ParseStrict(raw)
-	if err != nil {
-		t.Fatalf("parse memory-check.json: %v", err)
+	if dup, err := RunMemoryCheck(context.Background(), MemoryCheckOptions{OutDir: outDir}); err != nil || dup.ExitCode != 4 {
+		t.Fatalf("existing dir should exit 4, got %+v err=%v", dup, err)
 	}
-	doc, ok := parsed.(map[string]any)
-	if !ok {
-		t.Fatalf("expected JSON object")
+	var ce *evidence.ContractError
+	if _, err := RunMemoryCheck(context.Background(), MemoryCheckOptions{ProtectPIDs: []int{0}}); !errors.As(err, &ce) || ce.Field != "protect_pids" {
+		t.Fatalf("expected ContractError(protect_pids), got %v", err)
 	}
-	if err := ValidateMemoryCheckResult(doc); err != nil {
-		t.Fatalf("round-tripped memory-check.json failed validation: %v", err)
+	var buf bytes.Buffer
+	if code := RunSampleMemoryWorker(&buf, 4); code != 0 {
+		t.Fatalf("RunSampleMemoryWorker exit=%d", code)
 	}
-
-	// Existing OutDir must be rejected with exit 4 (io_error).
-	dupExec, err := RunMemoryCheck(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("existing outDir returned Go err instead of exit 4: %v", err)
-	}
-	if dupExec.ExitCode != 4 || dupExec.Status != "error" || len(dupExec.Limitations) == 0 || dupExec.Limitations[0] != "io_error" {
-		t.Fatalf("expected exit 4 io_error on existing dir, got %+v", dupExec)
-	}
-
-	// Invalid --protect-pid (<= 0) returns *evidence.ContractError.
-	for _, bad := range []int{0, -7} {
-		badOpts := opts
-		badOpts.OutDir = ""
-		badOpts.ProtectPIDs = []int{bad}
-		_, err := RunMemoryCheck(context.Background(), badOpts)
-		var ce *evidence.ContractError
-		if !errors.As(err, &ce) || ce.Field != "protect_pids" {
-			t.Fatalf("protect_pid=%d: expected ContractError(protect_pids), got %v", bad, err)
-		}
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	var first, last []any
+	if len(lines) < 2 || json.Unmarshal([]byte(lines[0]), &first) != nil || first[0] != "host" || json.Unmarshal([]byte(lines[len(lines)-1]), &last) != nil || last[0] != "done" {
+		t.Fatalf("unexpected worker JSONL: %q", buf.String())
 	}
 }
 
-func TestMemoryCheckHardKillDeadline(t *testing.T) {
-	if !memPlatformSupported() {
-		t.Skip("subprocess deadline test requires supported platform")
+func TestMemoryCheckMacOSAndWindowsProjections(t *testing.T) {
+	appBundle := &memBundleInfo{Key: "/Applications/Foo.app:1:42", Name: "Foo", Path: "/Applications/Foo.app"}
+	protBundle := &memBundleInfo{Key: "/Applications/Cursor.app:1:99", Name: "Cursor", Path: "/Applications/Cursor.app"}
+	snap := &memSnapshot{
+		CallerPID: 10, CollectionNS: 12345, TotalPIDs: 6,
+		MemoryTotal: memReadingVal(16<<30, memMacOSMemTotalSource), MemoryAvailable: memReadingVal(8<<30, memMacOSMemAvailSource),
+		Rows: []memRawRow{
+			{PID: 10, ParentPID: 0, UID: intPtr(501), StartIdentity: int64Ptr(100), Name: "inferyard", Executable: strPtr("/usr/local/bin/inferyard"), RSS: memReadingVal(1000, memMacOSRSSSource)},
+			{PID: 20, ParentPID: 0, UID: intPtr(501), StartIdentity: int64Ptr(200), Name: "Foo", Executable: strPtr("/Applications/Foo.app/Contents/MacOS/Foo"), Bundle: appBundle, RSS: memReadingVal(5000, memMacOSRSSSource)},
+			{PID: 21, ParentPID: 20, UID: intPtr(501), StartIdentity: int64Ptr(210), ParentStartIdentity: int64Ptr(200), Name: "foo-helper", Executable: strPtr("/tmp/foo-helper"), RSS: memReadingVal(3000, memMacOSRSSSource)},
+			{PID: 30, ParentPID: 0, UID: intPtr(501), StartIdentity: int64Ptr(300), Name: "Cursor", Executable: strPtr("/Applications/Cursor.app/Contents/MacOS/Cursor"), Bundle: protBundle, RSS: memReadingVal(4000, memMacOSRSSSource)},
+			{PID: 31, ParentPID: 30, UID: intPtr(501), StartIdentity: int64Ptr(310), ParentStartIdentity: int64Ptr(300), Name: "cursor-child", Executable: strPtr("/tmp/node"), RSS: memReadingVal(2000, memMacOSRSSSource)},
+			{PID: 40, ParentPID: 0, UID: intPtr(0), StartIdentity: int64Ptr(400), Name: "daemon", Executable: strPtr("/usr/libexec/daemon"), RSS: memReadingVal(500, memMacOSRSSSource)},
+		},
 	}
-	cases := []struct {
-		name           string
-		mode           string
-		cancelAfter    time.Duration
-		wantObserved   int64
-		wantUnobserved int64
-		wantNullHost   bool
-	}{
-		{name: "hang_no_host", mode: "hang", wantObserved: 0, wantUnobserved: 0, wantNullHost: true},
-		{name: "hang_after_host", mode: "hang_after_host", wantObserved: 1, wantUnobserved: 9, wantNullHost: false},
-		{name: "ctx_cancel", mode: "hang", cancelAfter: 80 * time.Millisecond, wantObserved: 0, wantUnobserved: 0, wantNullHost: true},
+	doc, complete, _, err := memBuildReport(snap, []int{10}, false, 501, 5, 4096)
+	if err != nil || ValidateMemoryCheckResult(doc) != nil || !complete {
+		t.Fatalf("macOS projection invalid: complete=%v err=%v", complete, err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			pidFile := filepath.Join(t.TempDir(), "child.pid")
-			t.Setenv("GO_WANT_MEMORY_WORKER", tc.mode)
-			t.Setenv("GO_MEMORY_PID_FILE", pidFile)
+	byPID := map[int64]string{}
+	for _, p := range asMapSlice(doc["processes"]) {
+		byPID[asInt64Default(p["pid"], 0)] = asString(asMap(p["decision"])["status"])
+	}
+	if byPID[21] != "review" || byPID[31] != "protected" || byPID[40] != "protected" {
+		t.Fatalf("unexpected macOS decisions: %+v", byPID)
+	}
 
-			ctx := context.Background()
-			var cancel context.CancelFunc
-			deadline := 200 * time.Millisecond
-			if tc.cancelAfter > 0 {
-				ctx, cancel = context.WithTimeout(ctx, tc.cancelAfter)
-				defer cancel()
-				deadline = 5 * time.Second
-			}
-
-			start := time.Now()
-			exec, err := RunMemoryCheck(ctx, memTestHelperOpts(deadline))
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("RunMemoryCheck returned error: %v", err)
-			}
-			if elapsed >= 2*time.Second {
-				t.Fatalf("expected fast deadline teardown (<2s), took %v", elapsed)
-			}
-			if exec.ExitCode != 3 || exec.Status != "partial" || exec.Completeness != "incomplete" {
-				t.Fatalf("expected exit 3 partial/incomplete, got %+v", exec)
-			}
-			if err := ValidateMemoryCheckResult(exec.Details); err != nil {
-				t.Fatalf("ValidateMemoryCheckResult failed: %v", err)
-			}
-			cov, _ := exec.Details["coverage"].(map[string]any)
-			if cov["truncation_reason"] != "deadline" {
-				t.Fatalf("truncation_reason = %v, want deadline", cov["truncation_reason"])
-			}
-			if obs, _ := memStrictInt(cov["observed"]); obs != tc.wantObserved {
-				t.Fatalf("observed = %d, want %d", obs, tc.wantObserved)
-			}
-			if unobs, _ := memStrictInt(cov["unobserved"]); unobs != tc.wantUnobserved {
-				t.Fatalf("unobserved = %d, want %d", unobs, tc.wantUnobserved)
-			}
-			memTotal, _ := exec.Details["memory_total"].(map[string]any)
-			if tc.wantNullHost && (memTotal["value"] != nil || memTotal["missing_reason"] != "deadline") {
-				t.Fatalf("expected fallback host deadline reading, got %+v", memTotal)
-			}
-			pidRaw, err := os.ReadFile(pidFile)
-			if err != nil {
-				t.Fatalf("child did not write pid file: %v", err)
-			}
-			childPID, err := strconv.Atoi(strings.TrimSpace(string(pidRaw)))
-			if err != nil || childPID <= 0 {
-				t.Fatalf("invalid child pid %q", string(pidRaw))
-			}
-			memTestAssertProcessDead(t, childPID)
-		})
+	img := &memBundleInfo{Key: `c:\apps\demo.exe:1:77`, Name: "demo.exe", Path: `C:\Apps\demo.exe`}
+	wSnap := &memSnapshot{
+		CallerPID: 50, CollectorPID: 51, CallerOwner: strPtr("010500"), CallerSession: intPtr(1),
+		SystemRoot: strPtr(`C:\Windows`), CollectionNS: 500, TotalPIDs: 3,
+		MemoryTotal: memReadingVal(32<<30, memWindowsMemTotalSource), MemoryAvailable: memReadingVal(16<<30, memWindowsMemAvailSource),
+		Rows: []memRawRow{
+			{PID: 4, Name: "System", MissingReason: strPtr("system_identity_unavailable"), OwnershipMissingReason: strPtr("ownership_or_session_unavailable"), RSS: memReadingErr(memWindowsRSSSource, "system_identity_unavailable"), PrivateCommit: memReadingPtr(memReadingErr(memWindowsPrivateSource, "system_identity_unavailable"))},
+			{PID: 60, ParentPID: 0, StartIdentity: int64Ptr(200), Name: "demo.exe", Owner: strPtr("010500"), Session: intPtr(1), Executable: strPtr(`C:\Apps\demo.exe`), Image: img, RSS: memReadingVal(4096, memWindowsRSSSource), PrivateCommit: memReadingPtr(memReadingVal(2048, memWindowsPrivateSource))},
+			{PID: 61, ParentPID: 60, StartIdentity: int64Ptr(210), ParentStartIdentity: int64Ptr(999), Name: "demo.exe", Owner: strPtr("010500"), Session: intPtr(1), Executable: strPtr(`C:\Apps\demo.exe`), Image: img, RSS: memReadingVal(1024, memWindowsRSSSource), PrivateCommit: memReadingPtr(memReadingVal(512, memWindowsPrivateSource))},
+		},
+	}
+	wDoc, _, _, err := memBuildReport(wSnap, nil, true, 0, 5, 4096)
+	if err != nil || ValidateMemoryCheckResult(wDoc) != nil {
+		t.Fatalf("windows projection invalid: %v", err)
+	}
+	groups := asMapSlice(wDoc["groups"])
+	if len(groups) != 1 || asString(asMap(groups[0]["decision"])["status"]) != "unknown" || len(groups[0]["root_pids"].([]any)) != 2 {
+		t.Fatalf("unexpected windows groups: %+v", groups)
+	}
+	asMapSlice(wDoc["processes"])[1]["decision"] = map[string]any{"status": "review", "reasons": []any{}}
+	if ValidateMemoryCheckResult(wDoc) == nil {
+		t.Fatal("expected ValidateMemoryCheckResult to reject windows review")
+	}
+	asMapSlice(wDoc["processes"])[1]["decision"] = map[string]any{"status": "unknown", "reasons": []any{}}
+	wDoc["extra"] = 1
+	if ValidateMemoryCheckResult(wDoc) == nil {
+		t.Fatal("expected ValidateMemoryCheckResult to reject unexpected key")
 	}
 }

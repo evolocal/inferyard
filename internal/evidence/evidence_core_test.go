@@ -1,0 +1,488 @@
+package evidence
+
+import (
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/timing"
+)
+
+func repoRootDir(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot resolve caller path")
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+}
+
+type testRedactor struct {
+	mu      sync.Mutex
+	secrets []string
+	changed bool
+}
+
+func (r *testRedactor) HasSecrets() bool { return len(r.secrets) > 0 }
+func (r *testRedactor) Changed() bool    { r.mu.Lock(); defer r.mu.Unlock(); return r.changed }
+func (r *testRedactor) Text(s string) string {
+	out := s
+	for _, sec := range r.secrets {
+		if sec != "" && strings.Contains(out, sec) {
+			r.mu.Lock()
+			r.changed = true
+			r.mu.Unlock()
+			out = strings.ReplaceAll(out, sec, "[REDACTED]")
+		}
+	}
+	return out
+}
+func (r *testRedactor) Clean(v any) any {
+	switch val := v.(type) {
+	case string:
+		return r.Text(val)
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			out[r.Text(k)] = r.Clean(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = r.Clean(item)
+		}
+		return out
+	case []string:
+		out := make([]string, len(val))
+		for i, item := range val {
+			out[i] = r.Text(item)
+		}
+		return out
+	case []map[string]any:
+		out := make([]map[string]any, len(val))
+		for i, item := range val {
+			out[i] = r.Clean(item).(map[string]any)
+		}
+		return out
+	default:
+		return v
+	}
+}
+func (r *testRedactor) ContainsSecret(v any) bool {
+	if len(r.secrets) == 0 {
+		return false
+	}
+	probe := &testRedactor{secrets: r.secrets}
+	_ = probe.Clean(v)
+	return probe.changed
+}
+
+func minimalJournalOpts(root, runID string) TrialJournalOptions {
+	zeroHash := strings.Repeat("a", 64)
+	return TrialJournalOptions{
+		OutputRoot: root, RunID: runID, SkipSyncForTesting: true,
+		RunMeta: map[string]any{
+			"schema_version": SchemaVersion, "run_id": runID, "experiment_id": "exp-unit",
+			"trial_id": "trial-unit", "kind": "run", "execution_mode": "single", "origin": "measured",
+		},
+		Plan:      map[string]any{"schema_version": SchemaVersion, "plan_sha256": zeroHash, "experiment": map[string]any{"experiment_id": "exp-unit"}},
+		Selection: map[string]any{"schema_version": SchemaVersion, "run_id": runID, "trial_id": "trial-unit", "case_ids": []string{"case-0"}, "scorer_sha256": zeroHash},
+		Config: map[string]any{
+			"schema_version": SchemaVersion, "engine": map[string]any{"adapter": "prism_llama_server_v1"},
+			"model": map[string]any{"display_name": "unit-model"}, "generation": map[string]any{"max_tokens": int64(16), "temperature": 0.0},
+		},
+		Bundle: map[string]any{"schema_version": SchemaVersion, "cases": []any{map[string]any{"case_id": "case-0"}}},
+	}
+}
+
+func generateV2Run(t *testing.T, root, runID string, withDerived bool) string {
+	t.Helper()
+	zeroHash := strings.Repeat("0", 64)
+	rawTOML, err := os.ReadFile(filepath.Join(repoRootDir(t), "internal", "config", "testdata", "valid.toml"))
+	if err != nil {
+		t.Fatalf("read valid.toml: %v", err)
+	}
+	cfg := map[string]any{
+		"schema_version": SchemaVersion,
+		"device":         map[string]any{"id": "LAB-LOCAL-001", "client_position": "same_host_native"},
+		"model":          map[string]any{"display_name": "go-evidence-fixture", "repo": "fixture/local", "revision": "v1", "local_path": "fixture.gguf", "packing": "fixture", "template_path": "fixture.jinja", "template_sha256": zeroHash},
+		"engine":         map[string]any{"adapter": "prism_llama_server_v1", "release": "fixture", "binary_path": "fixture-server", "binary_sha256": zeroHash, "runtime_library_manifest": "fixture-libraries.json", "startup_args": []any{}, "backend": "cpu"},
+		"endpoint":       map[string]any{"url": "http://127.0.0.1:8080", "server_pid": int64(12345), "process_start_ticks": int64(67890), "api_key_env": "LAB_BENCH_FIXTURE_TOKEN"},
+		"bundle":         map[string]any{"path": "bundle.json", "version": "v1"},
+		"generation":     map[string]any{"temperature": 0.7, "top_p": 0.8, "top_k": int64(20), "min_p": 0.0, "presence_penalty": 1.5, "repeat_penalty": 1.0, "seed": int64(42), "seed_support": "supported", "max_tokens": int64(512), "reasoning_mode": "off", "stop": []any{}},
+		"conditions":     map[string]any{"context_size": int64(4096), "threads": int64(6), "threads_batch": int64(6), "slots": int64(1), "cache_policy": "disabled", "ac_online": true, "profile": "balanced", "governor": "powersave", "epp": "balance_performance", "model_loaded": true, "background_load": "fixture"},
+		"output":         map[string]any{"root": root},
+	}
+	bundle := map[string]any{
+		"schema_version": SchemaVersion, "bundle_id": "fixture-bundle-v1", "version": "v1", "language": "zh-CN",
+		"cases": []any{
+			map[string]any{"case_id": "case-0", "category": "instruction", "prompt": "prompt-0", "reference_answer": "ans-0"},
+			map[string]any{"case_id": "case-1", "category": "instruction", "prompt": "prompt-1", "reference_answer": "ans-1"},
+		},
+	}
+	expID, trialID := "single-"+strings.Repeat("a", 32), "trial-1"
+	plan := map[string]any{
+		"schema_version": SchemaVersion, "plan_sha256": strings.Repeat("b", 64),
+		"experiment": map[string]any{"experiment_id": expID, "definition_versions": map[string]any{"measurement": "phase2.v1", "scoring": "phase2.v3", "comparison": "phase2.v1"}},
+		"trials":     []any{map[string]any{"trial_id": trialID, "case_order": []any{"case-0", "case-1"}}},
+	}
+	runMeta := map[string]any{
+		"kind": "run", "execution_mode": "single", "origin": "measured", "schema_version": SchemaVersion,
+		"run_id": runID, "experiment_id": expID, "trial_id": trialID, "plan_sha256": plan["plan_sha256"],
+		"parent_run_id": nil, "relation": "initial", "tool_version": "0.1.0", "tool_source_sha256": strings.Repeat("c", 64),
+		"definition_versions": plan["experiment"].(map[string]any)["definition_versions"], "resumed_case_ids": []any{}, "diagnostic": false,
+	}
+	selection := map[string]any{"schema_version": SchemaVersion, "run_id": runID, "trial_id": trialID, "case_ids": []any{"case-0", "case-1"}, "scorer_sha256": strings.Repeat("d", 64), "parent_events_sha256": nil}
+	j, err := OpenTrialJournal(TrialJournalOptions{
+		SkipSyncForTesting: true, OutputRoot: root, RunID: runID,
+		RunMeta: runMeta, Plan: plan, Selection: selection, Config: cfg, Bundle: bundle,
+		ConfigSourceBytes: rawTOML, ConfigSourceMediaType: "application/toml",
+	})
+	if err != nil {
+		t.Fatalf("OpenTrialJournal(%s): %v", runID, err)
+	}
+	defer func() { _ = j.Close() }()
+
+	for _, o := range []struct {
+		kind, stage string
+		payload     map[string]any
+	}{
+		{"environment", "start", map[string]any{"platform": "Linux", "ac_online": true}},
+		{"environment", "end", map[string]any{"platform": "Linux", "ac_online": true}},
+		{"service_properties", "post_idle", map[string]any{"build_info": PrismBuild, "total_slots": 1}},
+		{"identity", "post_probe", map[string]any{"verification": "verified", "source": "fixture"}},
+		{"token_budgets", "prepare", map[string]any{
+			"definition": TokenBudgetDefinition,
+			"entries": []any{
+				map[string]any{"phase": "formal", "case_id": "case-0", "budget": map[string]any{"input_tokens": 12, "output_budget": 16}},
+				map[string]any{"phase": "formal", "case_id": "case-1", "budget": map[string]any{"input_tokens": 14, "output_budget": 16}},
+			},
+		}},
+	} {
+		if err := j.Observe(o.kind, o.stage, "", o.payload); err != nil {
+			t.Fatalf("Observe(%s/%s): %v", o.kind, o.stage, err)
+		}
+	}
+	var cursor int64 = 1_000_000_000
+	timings := timing.CaptureTimings(map[string]any{"cache_n": 0, "prompt_n": 12, "predicted_n": 3, "prompt_ms": 10.0, "predicted_ms": 20.0}, true)
+	for idx, rc := range bundle["cases"].([]any) {
+		c := rc.(map[string]any)
+		reqID := fmt.Sprintf("%s:formal:%d", runID, idx+1)
+		body := map[string]any{"model": "go-evidence-fixture", "messages": []any{map[string]any{"role": "user", "content": c["prompt"]}}, "stream": true, "generation": cfg["generation"]}
+		if err := j.PrepareRequest(map[string]any{"request_id": reqID, "phase": "formal", "ordinal": idx + 1, "body": body}); err != nil {
+			t.Fatalf("PrepareRequest: %v", err)
+		}
+		start, end := cursor, cursor+1_000_000_000
+		cursor = end + 1_000_000_000
+		ans := c["reference_answer"].(string)
+		scoreDoc := map[string]any{"schema_version": SchemaVersion, "category": "instruction", "quality_state": "pass", "passed": true, "scorer_version": "phase2.v3", "scorer_sha256": strings.Repeat("d", 64), "case_id": c["case_id"]}
+		for _, ev := range []map[string]any{
+			{"event_type": "request_started", "phase": "formal", "request_id": reqID, "monotonic_ns": start - 1, "data": map[string]any{"case_id": c["case_id"], "plan_index": idx, "attempt": 1, "body": body}},
+			{"event_type": "arrival_capture", "phase": "formal", "request_id": reqID, "monotonic_ns": start, "data": map[string]any{"streaming": true, "source": "decoded_delta"}},
+			{"event_type": "http_response", "phase": "formal", "request_id": reqID, "monotonic_ns": start + 1, "data": map[string]any{"status_code": 200}},
+			{"event_type": "block_arrived", "phase": "formal", "request_id": reqID, "monotonic_ns": start + 2, "data": map[string]any{"index": 1, "channel": "content"}},
+			{"event_type": "content", "phase": "formal", "request_id": reqID, "monotonic_ns": start + 2, "data": map[string]any{"text": ans}},
+			{"event_type": "usage", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 3, "data": map[string]any{"completion_tokens": 3, "prompt_tokens": 12, "source": "endpoint.usage", "scope": "completion_tokens"}},
+			{"event_type": "finish", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 2, "data": map[string]any{"raw_finish_reason": "stop"}},
+			{"event_type": "engine_timings", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 1, "data": timings},
+			{"event_type": "protocol_end", "phase": "formal", "request_id": reqID, "monotonic_ns": end, "data": map[string]any{}},
+			{"event_type": "request_finished", "phase": "formal", "request_id": reqID, "monotonic_ns": end, "data": map[string]any{
+				"execution_state": "completed", "raw_finish_reason": "stop", "budget_exhausted": false, "error_category": nil, "protocol_complete": true,
+				"t_send_ns": start, "t_first_content_ns": start + 2, "t_first_answer_ns": start + 2, "t_terminal_ns": end,
+				"content": ans, "reasoning": "", "completion_tokens": 3, "token_source": "endpoint.usage", "token_scope": "completion_tokens",
+			}},
+			{"event_type": "score", "phase": "scoring", "request_id": reqID, "monotonic_ns": end + 1, "data": scoreDoc},
+			{"event_type": "idle_observed", "phase": "formal", "request_id": reqID, "monotonic_ns": end + 2, "data": map[string]any{"state": "idle", "source": "/slots:is_processing"}},
+		} {
+			if err := j.AppendEvent(ev); err != nil {
+				t.Fatalf("AppendEvent(%s): %v", ev["event_type"], err)
+			}
+		}
+		if err := j.AppendMemory(map[string]any{
+			"phase": "formal", "request_id": reqID, "metric_name": "system_mem_available", "value": int64(8) << 30,
+			"unit": "bytes", "source": "fixture", "read_started_ns": start + 10, "read_finished_ns": start + 11,
+			"server_pid": nil, "process_start_ticks": nil, "missing_reason": nil,
+		}); err != nil {
+			t.Fatalf("AppendMemory: %v", err)
+		}
+	}
+	if err := j.AppendEvent(map[string]any{"event_type": "run_stopped", "phase": "finalizing", "request_id": nil, "monotonic_ns": cursor + 1_000_000_000, "data": map[string]any{"reason": "plan_finished"}}); err != nil {
+		t.Fatalf("run_stopped: %v", err)
+	}
+	if withDerived {
+		_ = os.WriteFile(filepath.Join(j.Dir(), "summary.json"), []byte("{\"derived\":true}\n"), 0o600)
+	}
+	if _, err := j.Seal(TrialSealOptions{}); err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	return j.Dir()
+}
+
+func TestV2TrialEvidenceEndToEndAndSinglePass(t *testing.T) {
+	tmp := t.TempDir()
+	runDir := generateV2Run(t, tmp, "v2-e2e", true)
+
+	if lims, err := VerifyManifest(runDir); err != nil || len(lims) != 0 {
+		t.Fatalf("VerifyManifest = (%v, %v)", lims, err)
+	}
+	ev, err := LoadTrialEvidence(runDir, LoadOptions{})
+	if err != nil || ev.LayoutVersion() != LayoutVersionV2 || !ev.Sealed() || ev.RunID() != "v2-e2e" {
+		t.Fatalf("LoadTrialEvidence = (%+v, %v)", ev, err)
+	}
+	runDoc, _ := ev.Input("run")
+	selDoc, _ := ev.Input("selection")
+	cfgDoc, _ := ev.Input("config")
+	bundleDoc, _ := ev.Input("bundle")
+	if src, err := ev.ConfigurationSource(); err != nil || src.MediaType != "application/toml" || len(src.Data) == 0 {
+		t.Fatalf("ConfigurationSource = (%+v, %v)", src, err)
+	}
+	events, _, err := ev.Events()
+	if err != nil || len(events) == 0 {
+		t.Fatalf("Events = (%d, %v)", len(events), err)
+	}
+	if _, _, err := ev.MemorySamples(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ev.CheckedJSONL("environment.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ev.CheckedJSONL("schedule.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyMessageSnapshotsWithEvents(ev, events); err != nil {
+		t.Fatalf("VerifyMessageSnapshotsWithEvents: %v", err)
+	}
+	if ids, err := ev.PreparedRequestIDs(); err != nil || len(ids) != 2 {
+		t.Fatalf("PreparedRequestIDs = (%v, %v)", ids, err)
+	}
+	if caps, err := ev.BoundCapabilities(); err != nil || !caps.Verified() {
+		t.Fatalf("BoundCapabilities = (%+v, %v)", caps, err)
+	}
+	if _, _, err := ReadTokenBudgets(ev, cfgDoc, []string{"case-0", "case-1"}, "run"); err != nil {
+		t.Fatalf("ReadTokenBudgets: %v", err)
+	}
+
+	// Verify references for input, observation, request, log, and standalone file.
+	inRef, _ := ev.InputDocumentRef("run")
+	obsRef, _ := ev.ObservationRef("service_properties", "", "")
+	logRef, _ := ev.LogRef("events.jsonl")
+	fileRef, _ := FileReference(runDir, "inputs.json")
+	var reqRef map[string]any
+	for _, e := range events {
+		if e["event_type"] == "request_started" {
+			reqRef, err = ev.RequestRef(e)
+			if err != nil {
+				t.Fatalf("RequestRef: %v", err)
+			}
+			break
+		}
+	}
+	for _, ref := range []map[string]any{inRef, obsRef, reqRef, logRef, fileRef} {
+		if err := VerifyReference(runDir, ref, ev); err != nil {
+			t.Fatalf("VerifyReference(%v): %v", ref, err)
+		}
+	}
+
+	// Single-pass guarantee: each original file read & hashed exactly once, rawCache drained.
+	reads := ev.Reads()
+	for name := range mapAt(ev.Manifest(), "files") {
+		if isDerivedManifestName(name) {
+			continue
+		}
+		if reads.diskReadCount[name] != 1 || reads.hashCount[name] != 1 {
+			t.Fatalf("file %s read=%d hash=%d, want 1/1", name, reads.diskReadCount[name], reads.hashCount[name])
+		}
+	}
+	if reads.rawCacheBytes != 0 || len(reads.rawCache) != 0 {
+		t.Fatalf("rawCache not drained: entries=%d bytes=%d", len(reads.rawCache), reads.rawCacheBytes)
+	}
+
+	// ReduceEvents + ServiceDrain
+	casesMap := map[string]map[string]any{}
+	for _, rc := range bundleDoc["cases"].([]any) {
+		m := rc.(map[string]any)
+		casesMap[strAt(m, "case_id")] = m
+	}
+	ledger, err := ReduceEvents(events, ReduceOptions{Run: runDoc, Selection: selDoc, Cases: casesMap})
+	if err != nil || len(ledger.Requests) != 2 || ledger.StopReason != "plan_finished" {
+		t.Fatalf("ReduceEvents = (%+v, %v)", ledger, err)
+	}
+	if proof := ServiceDrain(events, true, false, nil); proof == nil || proof["completion_scope"] != "engine_idle" {
+		t.Fatalf("ServiceDrain = %v", proof)
+	}
+
+	// Damaged derived summary.json tolerated; tampered original rejected.
+	_ = os.WriteFile(filepath.Join(runDir, "summary.json"), []byte(`{"tampered":true}`+"\n"), 0o600)
+	if lims, err := VerifyManifest(runDir); err != nil || len(lims) != 1 || lims[0] != "derived_evidence_damaged:summary.json" {
+		t.Fatalf("damaged summary = (%v, %v)", lims, err)
+	}
+	_ = os.WriteFile(filepath.Join(runDir, "memory.jsonl.gz"), []byte("tampered"), 0o600)
+	if _, err := LoadTrialEvidence(runDir, LoadOptions{}); !IsEvidenceCode(err, "original_evidence_hash_mismatch") {
+		t.Fatalf("tampered memory got %v", err)
+	}
+}
+
+func TestIntegrityLayoutSymlinkAndReferenceNegatives(t *testing.T) {
+	tmp := t.TempDir()
+
+	// Symlink escape & path traversal rejected.
+	outside := filepath.Join(t.TempDir(), "secret.json")
+	_ = os.WriteFile(outside, []byte(`{}`), 0o600)
+	linkDir := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(linkDir, "escape.json")); err == nil {
+		if _, err := LocalFile(linkDir, "escape.json"); !IsEvidenceCode(err, "unsafe_evidence_symlink") {
+			t.Fatalf("symlink escape got %v", err)
+		}
+	}
+	for _, bad := range []string{"", "../x", "a/../b", "/etc/passwd", `a\b`, "C:foo"} {
+		if _, err := LocalFile(linkDir, bad); !IsEvidenceCode(err, "unsafe_evidence_path") {
+			t.Fatalf("LocalFile(%q) got %v", bad, err)
+		}
+	}
+
+	// Legacy v1 run.json and requests.jsonl rejected with *UnsupportedFormatError; mixed layout rejected.
+	v1Dir := filepath.Join(tmp, "v1-only")
+	_ = os.MkdirAll(v1Dir, 0o700)
+	_ = os.WriteFile(filepath.Join(v1Dir, "run.json"), []byte(`{"schema_version":3}`+"\n"), 0o600)
+	var ufe *UnsupportedFormatError
+	if _, err := LoadTrialEvidence(v1Dir, LoadOptions{AllowUnsealed: true}); !errors.As(err, &ufe) {
+		t.Fatalf("v1 run.json got %v, want *UnsupportedFormatError", err)
+	}
+	_ = os.WriteFile(filepath.Join(v1Dir, "observations.jsonl"), nil, 0o600)
+	if _, err := LoadTrialEvidence(v1Dir, LoadOptions{AllowUnsealed: true}); !IsEvidenceCode(err, "mixed_evidence_layout") {
+		t.Fatalf("mixed v1+observations got %v", err)
+	}
+	mixV2 := generateV2Run(t, tmp, "mixed-v2", false)
+	_ = os.WriteFile(filepath.Join(mixV2, "run.json"), []byte(`{"schema_version":3}`+"\n"), 0o600)
+	if _, err := LoadTrialEvidence(mixV2, LoadOptions{}); !IsEvidenceCode(err, "mixed_evidence_layout") {
+		t.Fatalf("mixed v2+run.json got %v", err)
+	}
+	reqDir := generateV2Run(t, tmp, "legacy-req", false)
+	_ = os.WriteFile(filepath.Join(reqDir, "requests.jsonl"), []byte("{}\n"), 0o600)
+	if _, err := LoadTrialEvidence(reqDir, LoadOptions{}); !errors.As(err, &ufe) {
+		t.Fatalf("requests.jsonl got %v", err)
+	}
+
+	// Truncated sealed .jsonl.gz rejected.
+	truncDir := generateV2Run(t, tmp, "trunc-v2", false)
+	rc, _, _ := OpenLog(truncDir, "events.jsonl")
+	rawEv, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	var gzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&gzBuf)
+	_, _ = gzw.Write(append(rawEv, []byte(`{"partial":1`)...))
+	_ = gzw.Close()
+	_ = os.WriteFile(filepath.Join(truncDir, "events.jsonl.gz"), gzBuf.Bytes(), 0o600)
+	manObj, _ := ReadJSONObject(filepath.Join(truncDir, "manifest.json"))
+	manObj["files"].(map[string]any)["events.jsonl.gz"] = map[string]any{"sha256": SHA256Bytes(gzBuf.Bytes()), "bytes": int64(gzBuf.Len()), "derived": false}
+	newMan, _ := canonicaljson.MarshalCompact(manObj)
+	_ = os.WriteFile(filepath.Join(truncDir, "manifest.json"), newMan, 0o600)
+	if evTrunc, err := LoadTrialEvidence(truncDir, LoadOptions{}); err != nil {
+		t.Fatal(err)
+	} else if _, _, err := evTrunc.Events(); !IsEvidenceCode(err, "sealed_jsonl_truncated") {
+		t.Fatalf("truncated sealed events got %v", err)
+	}
+
+	// Manifest identity mismatch, bad VerifyReference cases, unsealed handling, presentation seal.
+	refDir := generateV2Run(t, tmp, "ref-neg", false)
+	ev, err := LoadTrialEvidence(refDir, LoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := ev.InputDocumentRef("run")
+	badC := deepCopyMap(ref)
+	badC["path"] = "events.jsonl"
+	if err := VerifyReference(refDir, badC, ev); !IsEvidenceCode(err, "evidence_reference_member_container_mismatch") {
+		t.Fatalf("bad container got %v", err)
+	}
+	badM := deepCopyMap(ref)
+	badM["member"].(map[string]any)["sha256"] = strings.Repeat("f", 64)
+	if err := VerifyReference(refDir, badM, ev); !IsEvidenceCode(err, "evidence_reference_member_mismatch") {
+		t.Fatalf("bad member got %v", err)
+	}
+	badH := deepCopyMap(ref)
+	badH["sha256"] = strings.Repeat("e", 64)
+	if err := VerifyReference(refDir, badH, ev); !IsEvidenceCode(err, "evidence_reference_hash_mismatch") {
+		t.Fatalf("bad hash got %v", err)
+	}
+	if evProj, _ := LoadTrialEvidence(refDir, LoadOptions{Projection: true}); !IsEvidenceCode(VerifyReference(refDir, ref, evProj), "invalid_evidence_reference") {
+		t.Fatal("expected projection rejected in VerifyReference")
+	}
+	manPath := filepath.Join(refDir, "manifest.json")
+	manObj, _ = ReadJSONObject(manPath)
+	manObj["trial_id"] = "tampered-trial"
+	newMan, _ = canonicaljson.MarshalCompact(manObj)
+	_ = os.WriteFile(manPath, newMan, 0o600)
+	if _, err := LoadTrialEvidence(refDir, LoadOptions{}); !IsEvidenceCode(err, "manifest_identity_mismatch") {
+		t.Fatalf("manifest identity mismatch got %v", err)
+	}
+	_ = os.Remove(manPath)
+	if _, err := LoadTrialEvidence(refDir, LoadOptions{}); !IsEvidenceCode(err, "manifest_missing_unsealed_run") {
+		t.Fatalf("unsealed strict got %v", err)
+	}
+	if evU, err := LoadTrialEvidence(refDir, LoadOptions{AllowUnsealed: true}); err != nil || evU.Sealed() {
+		t.Fatalf("unsealed allowed got (%+v, %v)", evU, err)
+	}
+
+	// Presentation seal valid & tampered.
+	presDir := filepath.Join(tmp, "pres")
+	_ = os.MkdirAll(presDir, 0o700)
+	_ = os.WriteFile(filepath.Join(presDir, "a.json"), []byte("{}\n"), 0o600)
+	seal, _ := canonicaljson.MarshalCompact(map[string]any{"definition": presentationSealDef, "files": map[string]any{"a.json": SHA256Bytes([]byte("{}\n"))}})
+	_ = os.WriteFile(filepath.Join(presDir, presentationSealFile), seal, 0o600)
+	if err := CheckPresentationSeal(presDir, []string{"a.json"}); err != nil {
+		t.Fatalf("CheckPresentationSeal valid: %v", err)
+	}
+	_ = os.WriteFile(filepath.Join(presDir, "a.json"), []byte("{\"x\":1}\n"), 0o600)
+	if !IsEvidenceCode(CheckPresentationSeal(presDir, []string{"a.json"}), "presentation_bytes_changed") {
+		t.Fatal("expected presentation_bytes_changed")
+	}
+
+	// Studio pinned fixture, ContextSpeedBatchPaths symlinked root, DirtyState future schema & RunStatus precedence.
+	fixtureRun := filepath.Join(repoRootDir(t), "internal", "evidence", "testdata", "run")
+	if _, err := LoadTrialEvidence(fixtureRun, LoadOptions{}); !IsEvidenceCode(err, "incomplete_layout_manifest") {
+		t.Fatalf("testdata/run strict got %v", err)
+	}
+	if sr, err := ReadRun(fixtureRun, ""); err != nil || sr.State != Sealed || sr.ID != "fixture-run" {
+		t.Fatalf("ReadRun(testdata/run) = (%+v, %v)", sr, err)
+	}
+	if idx := Index(filepath.Dir(fixtureRun)); idx.Error != nil || len(idx.Runs) != 1 {
+		t.Fatalf("Index(testdata) = %+v", idx)
+	}
+	if recs, cur, err := Tail(filepath.Join(fixtureRun, "events.jsonl"), Cursor{}); err != nil || len(recs) < 1 || cur.Seq < 1 {
+		t.Fatalf("Tail(testdata/run) = (%d, %+v, %v)", len(recs), cur, err)
+	}
+
+	realDir := t.TempDir()
+	h64 := strings.Repeat("a", 64)
+	for _, b := range []struct{ name, exp string }{{"batch-ord", `"workloads":[{}]`}, {"batch-spd", `"profile":"context-speed.v1","workloads":[{}]`}} {
+		d := filepath.Join(realDir, b.name)
+		_ = os.MkdirAll(filepath.Join(d, "frozen-plan"), 0o755)
+		_ = os.WriteFile(filepath.Join(d, "batch.json"), []byte(`{"schema_version":3}`), 0o600)
+		_ = os.WriteFile(filepath.Join(d, "frozen-plan", "plan.json"), []byte(`{"schema_version":3,"plan_sha256":"`+h64+`","experiment":{`+b.exp+`},"trials":[{}]}`), 0o600)
+	}
+	symRoot := filepath.Join(t.TempDir(), "res-link")
+	if err := os.Symlink(realDir, symRoot); err == nil {
+		if sp, err := ContextSpeedBatchPaths(symRoot); err != nil || len(sp) != 1 || filepath.Base(sp[0]) != "batch-spd" {
+			t.Fatalf("ContextSpeedBatchPaths = (%v, %v)", sp, err)
+		}
+	}
+	hostPath := filepath.Join(tmp, "host.json")
+	_ = os.WriteFile(hostPath, []byte(`{"schema_version":99,"dirty":true,"run_id":"r1","kind":"run"}`), 0o600)
+	if st, err := ReadDirtyState(hostPath); err == nil || st != nil {
+		t.Fatalf("future schema dirty state = (%+v, %v), want error", st, err)
+	}
+	if RunStatus(true, "complete", "user_cancelled", true) != "dirty" || RunStatus(false, "incomplete", "user_cancelled", false) != "cancelled" || RunStatus(true, "complete", "plan_finished", false) != "complete" {
+		t.Fatal("RunStatus precedence mismatch")
+	}
+}

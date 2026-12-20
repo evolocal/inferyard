@@ -8,9 +8,7 @@ import (
 	"inferyard/internal/platforms"
 )
 
-func darwinConfirmedNoMetalHost(_ context.Context) bool {
-	return false
-}
+func darwinConfirmedNoMetalHost(_ context.Context) bool { return false }
 
 func amdSnapshotHost(ctx context.Context, system string) map[string]any {
 	if system != "Windows" {

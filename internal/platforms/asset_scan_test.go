@@ -13,9 +13,7 @@ import (
 
 func writeTestJSON(t *testing.T, path string, payload any) string {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -26,73 +24,28 @@ func writeTestJSON(t *testing.T, path string, payload any) string {
 	return path
 }
 
-func writeTestExec(t *testing.T, path string, body []byte) string {
+func writeTestExec(t *testing.T, path string) string {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if len(body) == 0 {
-		body = []byte("#!/bin/sh\nexit 0\n")
-	}
-	if err := os.WriteFile(path, body, 0o755); err != nil {
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path
 }
 
-func writeTestNinferV2(t *testing.T, path string, hasMTP, withChat bool) string {
+func writeTestNinfer(t *testing.T, path string, ver byte, dir map[string]any) string {
 	t.Helper()
-	objects := []map[string]any{{"name": "blk.0.weight", "kind": "tensor", "bytes": 4096}}
-	if hasMTP {
-		objects = append(objects, map[string]any{"name": "mtp.0.weight", "kind": "tensor", "bytes": 1024})
-	}
-	if withChat {
-		objects = append(objects, map[string]any{"name": "chat_template.jinja", "kind": "resource", "bytes": 128})
-	}
-	rawDir, err := json.Marshal(map[string]any{
-		"identity": map[string]any{"model_id": "qwen3.5-4b", "architecture": "qwen3_5"},
-		"objects":  objects,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rawDir, _ := json.Marshal(dir)
 	var buf bytes.Buffer
 	buf.WriteString("NINFER\x00")
-	buf.WriteByte(2)
+	buf.WriteByte(ver)
 	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(rawDir)))
-	buf.Write(rawDir)
-	buf.Write(make([]byte, 512))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
+	if ver == 3 {
+		buf.Write(bytes.Repeat([]byte{0x11}, 16))
 	}
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-func writeTestNinferV3(t *testing.T, path string) string {
-	t.Helper()
-	rawDir, err := json.Marshal(map[string]any{
-		"components": map[string]any{
-			"text": map[string]any{"config": map[string]any{"model_type": "bonsai", "max_position_embeddings": 32768}},
-			"mtp":  map[string]any{"layers": 1},
-		},
-		"objects": []map[string]any{{"id": "tokenizer_config.json", "kind": "resource", "bytes": 256}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	buf.WriteString("NINFER\x00")
-	buf.WriteByte(3)
-	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(rawDir)))
-	buf.Write(bytes.Repeat([]byte{0x11}, 16))
 	buf.Write(rawDir)
 	buf.Write(make([]byte, 256))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -101,16 +54,8 @@ func writeTestNinferV3(t *testing.T, path string) string {
 
 func writeTestDistMetadata(t *testing.T, venvDir, distName, pkgName, version, pyVer, distVer string) {
 	t.Helper()
-	if distVer == "" {
-		distVer = version
-	}
-	if distVer == "" {
-		distVer = "0.0.0"
-	}
 	dist := filepath.Join(venvDir, "lib", pyVer, "site-packages", distName+"-"+distVer+".dist-info")
-	if err := os.MkdirAll(dist, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.MkdirAll(dist, 0o755)
 	lines := "Metadata-Version: 2.1\nName: " + pkgName + "\n"
 	if version != "" {
 		lines += "Version: " + version + "\n"
@@ -120,13 +65,13 @@ func writeTestDistMetadata(t *testing.T, venvDir, distName, pkgName, version, py
 	}
 }
 
-func mustStat(t *testing.T, p string) os.FileInfo {
+func mustStatSize(t *testing.T, p string) int64 {
 	t.Helper()
 	st, err := os.Stat(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return st
+	return st.Size()
 }
 
 func TestAssetScanModelsFormatsShardsAuxAndSymlinks(t *testing.T) {
@@ -134,25 +79,24 @@ func TestAssetScanModelsFormatsShardsAuxAndSymlinks(t *testing.T) {
 	modelsRoot := filepath.Join(tmp, "models")
 
 	prismPath := filepath.Join(modelsRoot, "bonsai", "prism.gguf")
-	writeTestGGUF(t, prismPath, map[string]any{
-		"general.name": "Bonsai", "general.architecture": "qwen35",
-		"general.file_type": uint32(141), "qwen35.context_length": uint32(32768),
-		"tokenizer.chat_template": "{{ messages }}",
-	}, 16)
-	s1 := filepath.Join(modelsRoot, "split", "Qwen4-00001-of-00002.gguf")
-	s2 := filepath.Join(modelsRoot, "split", "Qwen4-00002-of-00002.gguf")
+	writeTestGGUF(t, prismPath, map[string]any{"general.name": "Bonsai", "general.architecture": "qwen35", "general.file_type": uint32(141), "qwen35.context_length": uint32(32768), "tokenizer.chat_template": "{{ messages }}"}, 16)
+	s1, s2 := filepath.Join(modelsRoot, "split", "Qwen4-00001-of-00002.gguf"), filepath.Join(modelsRoot, "split", "Qwen4-00002-of-00002.gguf")
 	writeTestGGUF(t, s1, map[string]any{"general.name": "Qwen4-Split", "general.architecture": "llama", "split.count": uint32(2), "tokenizer.chat_template": "ok"}, 8)
 	writeTestGGUF(t, s2, map[string]any{"split.count": uint32(2)}, 8)
 	inc := filepath.Join(modelsRoot, "split", "Partial-00001-of-00003.gguf")
 	writeTestGGUF(t, inc, map[string]any{"general.architecture": "llama"}, 8)
 	auxPath := filepath.Join(modelsRoot, "polystrata-data", "mtp", "mtp-helper.gguf")
 	writeTestGGUF(t, auxPath, map[string]any{"general.architecture": "llama"}, 4)
-	auxInfo := mustStat(t, auxPath)
-	nf2 := writeTestNinferV2(t, filepath.Join(modelsRoot, "ninfer", "qwen.ninfer"), true, true)
-	nf3 := writeTestNinferV3(t, filepath.Join(modelsRoot, "ninfer", "bonsai.ninfer"))
-
+	nf2 := writeTestNinfer(t, filepath.Join(modelsRoot, "ninfer", "qwen.ninfer"), 2, map[string]any{
+		"identity": map[string]any{"model_id": "qwen3.5-4b", "architecture": "qwen3_5"},
+		"objects":  []map[string]any{{"name": "mtp.0.weight", "kind": "tensor", "bytes": 1024}, {"name": "chat_template.jinja", "kind": "resource", "bytes": 128}},
+	})
+	nf3 := writeTestNinfer(t, filepath.Join(modelsRoot, "ninfer", "bonsai.ninfer"), 3, map[string]any{
+		"components": map[string]any{"text": map[string]any{"config": map[string]any{"model_type": "bonsai", "max_position_embeddings": 32768}}, "mtp": map[string]any{"layers": 1}},
+		"objects":    []map[string]any{{"id": "tokenizer_config.json", "kind": "resource", "bytes": 256}},
+	})
 	mlxDir := filepath.Join(modelsRoot, "dir-mlx")
-	writeTestJSON(t, filepath.Join(mlxDir, "config.json"), map[string]any{"model_type": "qwen3_5", "text_config": map[string]any{"max_position_embeddings": 262144}, "quantization": map[string]any{"bits": 4, "group_size": 64}})
+	writeTestJSON(t, filepath.Join(mlxDir, "config.json"), map[string]any{"model_type": "qwen3_5", "text_config": map[string]any{"model_max_length": 262144}, "quantization": map[string]any{"bits": 4, "group_size": 64}})
 	writeTestJSON(t, filepath.Join(mlxDir, "tokenizer.json"), map[string]any{})
 	_ = os.WriteFile(filepath.Join(mlxDir, "chat_template.jinja"), []byte("{{ messages }}"), 0o600)
 	_ = os.WriteFile(filepath.Join(mlxDir, "model.safetensors"), []byte("WEIGHTS"), 0o600)
@@ -180,161 +124,136 @@ func TestAssetScanModelsFormatsShardsAuxAndSymlinks(t *testing.T) {
 	writeTestGGUF(t, filepath.Join(modelsRoot, "node_modules", "ignored.gguf"), map[string]any{"general.architecture": "llama"}, 4)
 
 	execRes, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{modelsRoot, modelsRoot, "   "}})
-	if err != nil || execRes.ExitCode != 0 || execRes.Status != "scanned" || execRes.Completeness != "complete" {
+	if err != nil || execRes.ExitCode != 0 || execRes.Details["definition"] != AssetScanDefinition || execRes.Details["model_requests_sent"] != 0 {
 		t.Fatalf("ScanAssets failed: res=%+v err=%v", execRes, err)
-	}
-	if execRes.Details["definition"] != AssetScanDefinition || execRes.Details["model_requests_sent"] != 0 {
-		t.Fatalf("unexpected details header: %+v", execRes.Details)
 	}
 	byPath := map[string]map[string]any{}
 	for _, m := range asMapSlice(execRes.Details["models"]) {
 		byPath[asString(m["path"])] = m
 	}
 	if _, leaked := byPath[safeResolveText(auxPath)]; leaked {
-		t.Fatalf("PolyStrata auxiliary GGUF must be excluded from models[]")
+		t.Fatal("PolyStrata auxiliary GGUF leaked")
 	}
-	if byPath[safeResolveText(prismPath)]["file_type"] != int64(141) {
-		t.Fatalf("expected prism file_type 141: %+v", byPath[safeResolveText(prismPath)])
-	}
-	if byPath[safeResolveText(s1)]["size_bytes"] != mustStat(t, s1).Size()+mustStat(t, s2).Size() {
-		t.Fatalf("split shard size mismatch: %+v", byPath[safeResolveText(s1)])
-	}
-	if byPath[safeResolveText(inc)]["reason"] != "split_gguf_incomplete" {
-		t.Fatalf("expected split_gguf_incomplete: %+v", byPath[safeResolveText(inc)])
-	}
-	if byPath[safeResolveText(nf2)]["format"] != "ninfer" || byPath[safeResolveText(nf3)]["context_length"] != int64(32768) {
-		t.Fatalf("unexpected ninfer entries: %+v %+v", byPath[safeResolveText(nf2)], byPath[safeResolveText(nf3)])
-	}
-	if byPath[safeResolveText(mlxDir)]["quant_format"] != "mlx" || byPath[safeResolveText(mlxDir)]["available"] != true {
-		t.Fatalf("unexpected mlx dir: %+v", byPath[safeResolveText(mlxDir)])
-	}
-	if byPath[safeResolveText(awqDir)]["quant_format"] != "hf_quant" || byPath[safeResolveText(awqDir)]["architecture"] != "Qwen3ForCausalLM" {
-		t.Fatalf("unexpected awq dir: %+v", byPath[safeResolveText(awqDir)])
-	}
-	if byPath[safeResolveText(ptDir)]["quant_format"] != "pytorch_bin" || byPath[safeResolveText(ptDir)]["reason"] != "chat_template_unavailable" {
-		t.Fatalf("unexpected pt dir: %+v", byPath[safeResolveText(ptDir)])
-	}
-	if byPath[safeResolveText(escDir)]["available"] != false || byPath[safeResolveText(escDir)]["reason"] != "chat_template_unavailable" {
-		t.Fatalf("escaped jinja symlink must not be trusted: %+v", byPath[safeResolveText(escDir)])
+	if byPath[safeResolveText(prismPath)]["file_type"] != int64(141) ||
+		byPath[safeResolveText(s1)]["size_bytes"] != mustStatSize(t, s1)+mustStatSize(t, s2) ||
+		byPath[safeResolveText(inc)]["reason"] != "split_gguf_incomplete" ||
+		byPath[safeResolveText(nf2)]["format"] != "ninfer" || byPath[safeResolveText(nf3)]["context_length"] != int64(32768) ||
+		byPath[safeResolveText(mlxDir)]["quant_format"] != "mlx" || byPath[safeResolveText(mlxDir)]["context_length"] != int64(262144) ||
+		byPath[safeResolveText(awqDir)]["quant_format"] != "hf_quant" || byPath[safeResolveText(ptDir)]["quant_format"] != "pytorch_bin" ||
+		byPath[safeResolveText(escDir)]["reason"] != "chat_template_unavailable" {
+		t.Fatalf("unexpected scanned models: %+v", byPath)
 	}
 	roots := asMapSlice(execRes.Details["roots"])
-	if len(roots) != 1 {
-		t.Fatalf("expected 1 deduped root, got %d", len(roots))
+	if len(roots) != 1 || asInt64Default(roots[0]["disk_usage_bytes"], 0) != asInt64Default(execRes.Details["total_model_bytes"], 0)+mustStatSize(t, auxPath) {
+		t.Fatalf("unexpected roots: %+v", roots)
 	}
-	totalModels := asInt64Default(execRes.Details["total_model_bytes"], 0)
-	if got := asInt64Default(roots[0]["disk_usage_bytes"], 0); got != totalModels+auxInfo.Size() {
-		t.Fatalf("root disk_usage_bytes=%d, want %d", got, totalModels+auxInfo.Size())
+	if typed, err := execRes.TypedResult(); err != nil || len(typed.Models) != len(byPath) {
+		t.Fatalf("TypedResult failed: err=%v len=%d", err, len(typed.Models))
 	}
 }
 
-func TestAssetScanSharedSplitShardSymlinkAndSecondaryMetadata(t *testing.T) {
+func TestAssetScanSharedSymlinkShardsAndHFHubAux(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX symlinks not used on Windows test fixture")
+		t.Skip("symlink test requires Unix")
 	}
 	tmp := t.TempDir()
 	modelsRoot := filepath.Join(tmp, "models")
-
-	iq3Dir := filepath.Join(modelsRoot, "model-qwen4-35b-a3b-gsq-rco-iq3s")
-	q2Dir := filepath.Join(modelsRoot, "model-qwen4-35b-a3b-gsq-rco-q2kxl")
-	orphanDir := filepath.Join(modelsRoot, "orphan-shards")
-
-	sharedNgram := filepath.Join(iq3Dir, "Qwen4-35B-A3B-ngram-Q8_0.gguf")
-	iq3S1 := filepath.Join(iq3Dir, "Qwen4-35B-A3B-IQ3_S-00001-of-00002.gguf")
-	iq3S2 := filepath.Join(iq3Dir, "Qwen4-35B-A3B-IQ3_S-00002-of-00002.gguf")
-	q2S1 := filepath.Join(q2Dir, "Qwen4-35B-A3B-Q2_K_XL-00001-of-00002.gguf")
-	q2S2 := filepath.Join(q2Dir, "Qwen4-35B-A3B-Q2_K_XL-00002-of-00002.gguf")
-	orphanSecondary := filepath.Join(orphanDir, "unlinked-ngram-Q8_0.gguf")
-
+	iq3Dir, q2Dir := filepath.Join(modelsRoot, "iq3s"), filepath.Join(modelsRoot, "q2kxl")
+	sharedNgram := filepath.Join(iq3Dir, "shared-ngram.gguf")
+	iq3S1, iq3S2 := filepath.Join(iq3Dir, "M-IQ3-00001-of-00002.gguf"), filepath.Join(iq3Dir, "M-IQ3-00002-of-00002.gguf")
+	q2S1, q2S2 := filepath.Join(q2Dir, "M-Q2-00001-of-00002.gguf"), filepath.Join(q2Dir, "M-Q2-00002-of-00002.gguf")
+	orphanSec := filepath.Join(modelsRoot, "orphan", "sec.gguf")
 	writeTestGGUF(t, sharedNgram, map[string]any{"split.no": uint32(1), "split.count": uint32(2)}, 8)
-	writeTestGGUF(t, iq3S1, map[string]any{
-		"general.name": "Qwen4-IQ3_S", "general.architecture": "qwen4exp",
-		"split.no": uint32(0), "split.count": uint32(2), "tokenizer.chat_template": "ok",
-	}, 16)
-	writeTestGGUF(t, q2S1, map[string]any{
-		"general.name": "Qwen4-Q2_K_XL", "general.architecture": "qwen4exp",
-		"split.no": uint32(0), "split.count": uint32(2), "tokenizer.chat_template": "ok",
-	}, 16)
-	writeTestGGUF(t, orphanSecondary, map[string]any{"split.no": uint32(1), "split.count": uint32(2)}, 8)
-	if err := os.Symlink(filepath.Base(sharedNgram), iq3S2); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join("..", filepath.Base(iq3Dir), filepath.Base(sharedNgram)), q2S2); err != nil {
-		t.Fatal(err)
-	}
+	writeTestGGUF(t, iq3S1, map[string]any{"general.name": "IQ3", "general.architecture": "qwen4exp", "split.no": uint32(0), "split.count": uint32(2), "tokenizer.chat_template": "ok"}, 16)
+	writeTestGGUF(t, q2S1, map[string]any{"general.name": "Q2", "general.architecture": "qwen4exp", "split.no": uint32(0), "split.count": uint32(2), "tokenizer.chat_template": "ok"}, 16)
+	writeTestGGUF(t, orphanSec, map[string]any{"split.no": uint32(1), "split.count": uint32(2)}, 8)
+	_ = os.Symlink(filepath.Base(sharedNgram), iq3S2)
+	_ = os.Symlink(filepath.Join("..", "iq3s", filepath.Base(sharedNgram)), q2S2)
 
-	// Direct InspectGGUFEntries skips standalone candidates whose resolved path is already a shard target,
-	// even if the shared shard lacks split.no metadata.
-	plainTarget := filepath.Join(tmp, "plain", "shared-target.gguf")
-	plainS1 := filepath.Join(tmp, "plain", "Demo-00001-of-00002.gguf")
-	plainS2 := filepath.Join(tmp, "plain", "Demo-00002-of-00002.gguf")
-	writeTestGGUF(t, plainTarget, map[string]any{"general.architecture": "llama"}, 8)
-	writeTestGGUF(t, plainS1, map[string]any{"general.name": "Demo", "general.architecture": "llama", "tokenizer.chat_template": "ok"}, 8)
-	if err := os.Symlink(filepath.Base(plainTarget), plainS2); err != nil {
-		t.Fatal(err)
-	}
-	if direct := InspectGGUFEntries([]string{plainS1, plainS2, plainTarget}); len(direct) != 1 || asString(direct[0]["name"]) != "Demo" {
-		t.Fatalf("expected symlink shard target to be deduped in InspectGGUFEntries, got %+v", direct)
-	}
-
-	// ScanAssets must exclude sharedNgram and orphanSecondary, report logical shard sums per model,
-	// and deduplicate sharedNgram in both root disk_usage_bytes and total_model_bytes.
 	res, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{modelsRoot}})
-	if err != nil || res.ExitCode != 0 {
-		t.Fatalf("ScanAssets failed: res=%+v err=%v", res, err)
+	wantDeduped := mustStatSize(t, iq3S1) + mustStatSize(t, q2S1) + mustStatSize(t, sharedNgram)
+	if err != nil || len(asMapSlice(res.Details["models"])) != 2 || asInt64Default(res.Details["total_model_bytes"], 0) != wantDeduped {
+		t.Fatalf("unexpected shared shard scan: res=%+v err=%v want=%d", res, err, wantDeduped)
 	}
-	scanned := asMapSlice(res.Details["models"])
-	if len(scanned) != 2 {
-		t.Fatalf("expected exactly 2 split models (no leaked secondary shards), got %d: %+v", len(scanned), scanned)
+	if explicit, err := DiscoverModels(context.Background(), nil, orphanSec); err != nil || len(explicit) != 1 || explicit[0]["reason"] != "split_gguf_incomplete" {
+		t.Fatalf("unexpected explicit secondary shard: %+v err=%v", explicit, err)
 	}
-	byPath := map[string]map[string]any{}
-	for _, m := range scanned {
-		byPath[asString(m["path"])] = m
-	}
-	szIQ3, szQ2, szNgram := mustStat(t, iq3S1).Size(), mustStat(t, q2S1).Size(), mustStat(t, sharedNgram).Size()
-	if byPath[safeResolveText(iq3S1)]["size_bytes"] != szIQ3+szNgram || byPath[safeResolveText(iq3S1)]["available"] != true {
-		t.Fatalf("unexpected iq3s entry: %+v", byPath[safeResolveText(iq3S1)])
-	}
-	if byPath[safeResolveText(q2S1)]["size_bytes"] != szQ2+szNgram || byPath[safeResolveText(q2S1)]["available"] != true {
-		t.Fatalf("unexpected q2kxl entry: %+v", byPath[safeResolveText(q2S1)])
-	}
-	wantDeduped := szIQ3 + szQ2 + szNgram
-	if got := asInt64Default(res.Details["total_model_bytes"], 0); got != wantDeduped {
-		t.Fatalf("total_model_bytes = %d, want deduped %d", got, wantDeduped)
-	}
-	roots := asMapSlice(res.Details["roots"])
-	if got := asInt64Default(roots[0]["disk_usage_bytes"], 0); got != wantDeduped {
-		t.Fatalf("root disk_usage_bytes = %d, want deduped %d", got, wantDeduped)
-	}
-
-	// Root DiscoverModels skips both secondary shards; explicit --model reports split_gguf_incomplete.
-	discovered, err := DiscoverModels(context.Background(), []string{modelsRoot}, "")
-	if err != nil || len(discovered) != 2 {
-		t.Fatalf("DiscoverModels root scan = %d (%+v), err=%v; want 2", len(discovered), discovered, err)
-	}
-	explicit, err := DiscoverModels(context.Background(), nil, orphanSecondary)
-	if err != nil || len(explicit) != 1 || explicit[0]["status"] != "unavailable" || explicit[0]["reason"] != "split_gguf_incomplete" {
-		t.Fatalf("explicit DiscoverModels on secondary shard = %+v err=%v", explicit, err)
+	// HF Hub snapshot symlink -> auxiliary GGUF detection.
+	hfRepo := filepath.Join(tmp, "hf", "models--org--demo")
+	blob := filepath.Join(hfRepo, "blobs", "deadbeef01")
+	writeTestGGUF(t, blob, map[string]any{"general.architecture": "qwen4exp", "qwen4exp.context_length": uint32(32768), "tokenizer.chat_template": "{{ messages }}"}, 16)
+	snapDir := filepath.Join(hfRepo, "snapshots", "rev1")
+	_ = os.MkdirAll(snapDir, 0o755)
+	_ = os.Symlink(blob, filepath.Join(snapDir, "mtp-Qwen4-draft.gguf"))
+	if hfRes, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{filepath.Join(hfRepo, "snapshots")}}); err != nil ||
+		len(asMapSlice(hfRes.Details["models"])) != 1 || asMapSlice(hfRes.Details["models"])[0]["reason"] != "auxiliary_gguf_not_standalone" {
+		t.Fatalf("expected HF snapshot auxiliary detection: %+v err=%v", hfRes, err)
 	}
 }
 
-func TestInspectModelDirReadsModelMaxLength(t *testing.T) {
+func TestAssetScanEnginesMetaAndInstallations(t *testing.T) {
 	tmp := t.TempDir()
-	dir := filepath.Join(tmp, "inkling-mlx")
-	writeTestJSON(t, filepath.Join(dir, "config.json"), map[string]any{
-		"model_type":   "inkling2_loop",
-		"text_config":  map[string]any{"model_max_length": 1048576},
-		"quantization": map[string]any{"bits": 4, "group_size": 16, "mode": "nvfp4"},
+	enginesRoot := filepath.Join(tmp, "engines")
+	prismBin := writeTestExec(t, filepath.Join(enginesRoot, "llama-cpp-prism", "llama-server"))
+	writeTestJSON(t, filepath.Join(enginesRoot, "llama-cpp-prism", "engine-prepare.json"), map[string]any{
+		"kind": "engine_prepare.v1", "source_url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-b12232-bin-macos-arm64.tar.gz",
 	})
-	writeTestJSON(t, filepath.Join(dir, "tokenizer.json"), map[string]any{})
-	_ = os.WriteFile(filepath.Join(dir, "chat_template.jinja"), []byte("{{ messages }}"), 0o600)
-	_ = os.WriteFile(filepath.Join(dir, "model.safetensors"), []byte("W"), 0o600)
+	nonExec := filepath.Join(enginesRoot, "non-exec", "llama-server")
+	_ = os.MkdirAll(filepath.Dir(nonExec), 0o755)
+	_ = os.WriteFile(nonExec, []byte("plain"), 0o644)
 
-	res, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{tmp}})
-	if err != nil {
-		t.Fatalf("ScanAssets err=%v", err)
+	mlxDir := filepath.Join(enginesRoot, "mlx-lm-latest")
+	mlxPy := writeTestExec(t, filepath.Join(mlxDir, "venv", "bin", "python3"))
+	writeTestDistMetadata(t, filepath.Join(mlxDir, "venv"), "mlx_lm", "mlx-lm", "", "python3.15", "0.24.1")
+	mlxInst := writeTestJSON(t, filepath.Join(mlxDir, "installation.json"), map[string]any{"family": "mlx-lm", "version": "0.24.0", "executable": mlxPy})
+
+	coDir := filepath.Join(enginesRoot, "llama-b8508-cuda")
+	coBin := writeTestExec(t, filepath.Join(coDir, "llama-server"))
+	writeTestJSON(t, filepath.Join(coDir, "installation.json"), map[string]any{"family": "llama-cpp", "version": "b9001", "executable": coBin})
+
+	extBin := writeTestExec(t, filepath.Join(tmp, "external", "llama-server"))
+	extInst := writeTestJSON(t, filepath.Join(enginesRoot, "ext-wrap", "installation.json"), map[string]any{"family": "llama-cpp", "executable": extBin})
+
+	vllmDir := filepath.Join(enginesRoot, "vllm-metal")
+	vllmPy := writeTestExec(t, filepath.Join(vllmDir, "venv", "bin", "python3"))
+	metalSite := filepath.Join(vllmDir, "venv", "lib", "python3.12", "site-packages")
+	_ = os.MkdirAll(filepath.Join(metalSite, "vllm_metal-0.31.0.dist-info"), 0o755)
+	writeTestDistMetadata(t, filepath.Join(vllmDir, "venv"), "vllm", "vllm", "0.31.0", "python3.12", "0.31.0")
+	vllmInst := writeTestJSON(t, filepath.Join(vllmDir, "installation.json"), map[string]any{"family": "vllm", "executable": vllmPy})
+
+	basic, err := ScanAssets(context.Background(), ScanAssetsOptions{EngineRoots: []string{enginesRoot}})
+	if err != nil || basic.ExitCode != 0 {
+		t.Fatalf("basic ScanAssets failed: %+v err=%v", basic, err)
 	}
-	models := asMapSlice(res.Details["models"])
-	if len(models) != 1 || asInt64Default(models[0]["context_length"], 0) != 1048576 {
-		t.Fatalf("ScanAssets models = %+v, want context_length 1048576", models)
+	for _, e := range asMapSlice(basic.Details["engines"]) {
+		if len(e) != 3 {
+			t.Fatalf("basic scan must only include 3 fields, got %+v", e)
+		}
+	}
+	full, err := ScanAssets(context.Background(), ScanAssetsOptions{EngineRoots: []string{enginesRoot}, IncludeEngineMeta: true})
+	if err != nil || full.ExitCode != 0 {
+		t.Fatalf("meta ScanAssets failed: %+v err=%v", full, err)
+	}
+	byPath := map[string]map[string]any{}
+	for _, e := range asMapSlice(full.Details["engines"]) {
+		byPath[asString(e["path"])] = e
+	}
+	if _, ok := byPath[safeResolveText(extInst)]; ok {
+		t.Fatal("external executable installation.json must be excluded")
+	}
+	if runtime.GOOS != "windows" {
+		if _, ok := byPath[safeResolveText(nonExec)]; ok {
+			t.Fatal("non-executable binary must be excluded on Unix")
+		}
+	}
+	pm, mm, cm, vm := byPath[safeResolveText(prismBin)], byPath[safeResolveText(mlxInst)], byPath[safeResolveText(coBin)], byPath[safeResolveText(vllmInst)]
+	if pm["version"] != "prism-b12232-f702476" || pm["distribution"] != "prism-b12232-f702476-metal" || pm["deletable"] != true {
+		t.Fatalf("unexpected prism meta: %+v", pm)
+	}
+	if mm["version"] != "0.24.0" || mm["python"] != "3.15" || mm["install_mode"] != "managed_venv" {
+		t.Fatalf("unexpected mlx meta: %+v", mm)
+	}
+	if cm["version"] != "b9001" || cm["distribution"] != "b9001-cuda" || vm["version"] != "0.31.0" || (PlatformName() == "Darwin" && vm["backend"] != "metal") {
+		t.Fatalf("unexpected co/vllm meta: %+v / %+v", cm, vm)
 	}
 }

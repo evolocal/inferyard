@@ -2,361 +2,194 @@
 
 from __future__ import annotations
 
-import ast
-import contextlib
-import inspect
-import json
-import os
-import re
-from collections.abc import Iterator, Mapping
+import ast, contextlib, inspect, json, os, re
+from collections.abc import Iterator
 from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 
-if TYPE_CHECKING:
-    from typing import TypeAlias
-
-    _ConfigScalar: TypeAlias = str | int | float | bool | None
-    _ConfigValue: TypeAlias = _ConfigScalar | list["_ConfigValue"] | dict[str, "_ConfigValue"]
-    _ConfigDict: TypeAlias = dict[str, _ConfigValue]
-
-_AUTO_MAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$")
-_TOKENIZER_CONFIG_FILES = (
-    "tokenizer_config.json",
-    "processor_config.json",
-    "preprocessor_config.json",
-    "video_preprocessor_config.json",
-)
-_MAX_LOCAL_MODULES = 32
-_KNOWN_VLM_MODEL_TYPES = frozenset({
-    "florence2",
-    "idefics2",
-    "idefics3",
-    "internvl_chat",
-    "llava",
-    "llava_next",
-    "mllama",
-    "molmo",
-    "paligemma",
-    "pixtral",
-    "qwen2_5_vl",
-    "qwen2_vl",
-    "qwen3_vl",
-    "qwen3_vl_moe",
-    "qwen4_moe",
-    "smolvlm",
-})
-_VALID_KV_BITS = frozenset({4, 8})
-_KV_QUANT_KEYS = frozenset({"kv_bits", "kv_group_size", "quantized_kv_start"})
+type _JsonScalar = str | int | float | bool | None
+type _JsonValue = _JsonScalar | list[_JsonValue] | dict[str, _JsonValue]
 
 
-def validate_tuning(
-    *,
-    kv_bits: int | None = None,
-    kv_group_size: int | None = None,
-    quantized_kv_start: int | None = None,
-    prefill_step_size: int | None = None,
-    max_kv_size: int | None = None,
-) -> dict[str, int | None]:
-    if kv_bits is not None and (type(kv_bits) is not int or kv_bits not in _VALID_KV_BITS):
-        raise ValueError("invalid_kv_bits")
-    if kv_group_size is not None and (type(kv_group_size) is not int or kv_group_size < 1):
-        raise ValueError("invalid_kv_group_size")
-    if quantized_kv_start is not None and (
-        type(quantized_kv_start) is not int or quantized_kv_start < 0
-    ):
-        raise ValueError("invalid_quantized_kv_start")
-    if prefill_step_size is not None and (
-        type(prefill_step_size) is not int or prefill_step_size < 1
-    ):
-        raise ValueError("invalid_prefill_step_size")
-    if max_kv_size is not None and (type(max_kv_size) is not int or max_kv_size < 1):
-        raise ValueError("invalid_max_kv_size")
-    if kv_bits is None and (kv_group_size is not None or quantized_kv_start is not None):
-        raise ValueError("kv_bits_required_for_kv_quantization_params")
-    if kv_bits is not None and max_kv_size is not None:
-        raise ValueError("kv_bits_incompatible_with_max_kv_size")
-    return {
-        "kv_bits": kv_bits,
-        "kv_group_size": kv_group_size,
-        "quantized_kv_start": quantized_kv_start,
-        "prefill_step_size": prefill_step_size,
-        "max_kv_size": max_kv_size,
-    }
-
-
-class _CacheModel(Protocol):
-    """Minimal structural contract for an MLX model inspected for custom cache hooks."""
-
-
-class _InspectableFn(Protocol):
-    """Minimal structural contract for a Python callable inspected via inspect.signature."""
-
-    __name__: str
-
-
-def _explicit_param_names(fn: _InspectableFn) -> tuple[set[str], bool]:
-    params = inspect.signature(fn).parameters
-    names = {
-        name
-        for name, param in params.items()
-        if param.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
-    }
-    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
-    return names, accepts_var_kw
-
-
-def _model_ignores_max_kv_size(model: _CacheModel) -> bool:
-    for target in (model, getattr(model, "language_model", None)):
-        make_cache = getattr(target, "make_cache", None)
-        if not callable(make_cache):
-            continue
-        names, accepts_var_kw = _explicit_param_names(make_cache)
-        if "max_kv_size" not in names and not accepts_var_kw:
-            return True
-    return False
-
-
-def _has_required_params(fn: _InspectableFn) -> bool:
-    for param in inspect.signature(fn).parameters.values():
-        if (
-            param.default is inspect.Parameter.empty
-            and param.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
-        ):
-            return True
-    return False
-
-
-def _check_kv_quantization_cache_support(
-    model: _CacheModel, kv_bits: int, kv_group_size: int | None
-) -> str:
-    group_size = 64 if kv_group_size is None else kv_group_size
-    for target in (model, getattr(model, "language_model", None)):
-        make_cache = getattr(target, "make_cache", None)
-        if not callable(make_cache):
-            continue
-        if _has_required_params(make_cache):
-            return "unknown"
-        raw_caches = make_cache()
-        if not isinstance(raw_caches, (list, tuple)) or not raw_caches:
-            return "unknown"
-        pending = list(raw_caches)
-        saw_quantizable = False
-        while pending:
-            entry = pending.pop()
-            nested = getattr(entry, "caches", None)
-            if isinstance(nested, (list, tuple)):
-                pending.extend(nested)
-                continue
-            to_quantized = getattr(entry, "to_quantized", None)
-            if not callable(to_quantized):
-                continue
-            try:
-                to_quantized(group_size=group_size, bits=kv_bits)
-            except NotImplementedError:
-                return "unsupported"
-            except (AttributeError, TypeError, ValueError):
-                return "unknown"
-            saw_quantizable = True
-        return "supported" if saw_quantizable else "unknown"
-    return "supported"
-
-
-def _resolve_tuning_support(
-    generate_fn: _InspectableFn,
-    model: _CacheModel,
-    tuning: Mapping[str, int | None],
-    *,
-    generate_step_fn: _InspectableFn | None = None,
-) -> tuple[dict[str, int], dict[str, int]]:
-    active: dict[str, int] = {k: v for k, v in tuning.items() if v is not None}
-    if not active:
-        return {}, {}
-    if "max_kv_size" in active and _model_ignores_max_kv_size(model):
-        raise ValueError("unsupported_mlx_tuning_param:max_kv_size")
-    kv_quant_status = "supported"
-    if "kv_bits" in active:
-        kv_quant_status = _check_kv_quantization_cache_support(
-            model, active["kv_bits"], active.get("kv_group_size")
-        )
-        if kv_quant_status == "unsupported":
-            raise ValueError("unsupported_mlx_tuning_param:kv_bits")
-    gen_names, gen_var_kw = _explicit_param_names(generate_fn)
-    if not gen_var_kw:
-        for key in active:
-            if key not in gen_names:
-                raise ValueError(f"unsupported_mlx_tuning_param:{key}")
-        verified = {
-            k: v for k, v in active.items() if kv_quant_status == "supported" or k not in _KV_QUANT_KEYS
-        }
-        return active, verified
-    step_fn = generate_step_fn
-    if step_fn is None:
-        mod = inspect.getmodule(inspect.unwrap(generate_fn))
-        step_fn = getattr(mod, "generate_step", None) if mod is not None else None
-    explicit = set(gen_names)
-    if callable(step_fn):
-        step_names, step_var_kw = _explicit_param_names(step_fn)
-        explicit |= step_names
-        if not step_var_kw:
-            for key in active:
-                if key not in explicit:
-                    raise ValueError(f"unsupported_mlx_tuning_param:{key}")
-    verified = {
-        k: v
-        for k, v in active.items()
-        if k in explicit and (kv_quant_status == "supported" or k not in _KV_QUANT_KEYS)
-    }
-    return active, verified
-
-
-class _Chunk(Protocol):
+class _ResponseLike(Protocol):
     text: str
     finish_reason: str | None
     generation_tokens: int
     prompt_tokens: int
 
 
-def _normalize_tokens(raw: list[int] | list[list[int]] | Mapping[str, list[int] | list[list[int]]]) -> list[int]:
+class _GenerateCallable(Protocol):
+    def __call__(self, *args: _JsonValue, **kwargs: _JsonValue) -> Iterator[_ResponseLike]: ...
+
+
+class _ModelLike(Protocol):
+    language_model: _ModelLike | None
+
+
+class _TokenizerLike(Protocol):
+    chat_template: str | None
+    has_thinking: bool
+    think_start: str | None
+    think_end: str | None
+    all_special_tokens: list[str] | tuple[str, ...] | set[str] | None
+    def decode(self, tokens: list[int], skip_special_tokens: bool = False) -> str: ...
+    def apply_chat_template(self, msgs: list[dict[str, str]], *, tokenize: bool = True, add_generation_prompt: bool = True, enable_thinking: bool = False) -> list[int]: ...
+
+
+class _TokenInputLike(Protocol):
+    input_ids: list[int] | list[list[int]]
+    def tolist(self) -> list[int] | list[list[int]]: ...
+
+_AUTO_MAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$")
+_TOKENIZER_CONFIG_FILES = ("tokenizer_config.json", "processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json")
+_KNOWN_VLM_MODEL_TYPES = frozenset({"florence2", "idefics2", "idefics3", "internvl_chat", "llava", "llava_next", "mllama", "molmo", "paligemma", "pixtral", "qwen2_5_vl", "qwen2_vl", "qwen3_vl", "qwen3_vl_moe", "qwen4_moe", "smolvlm"})
+_KV_QUANT_KEYS = frozenset({"kv_bits", "kv_group_size", "quantized_kv_start"})
+_THINK_TAG_PAIRS = (("<|channel>thought", "<channel|>"), ("<think>", "</think>"))
+
+def validate_tuning(*, kv_bits: int | None = None, kv_group_size: int | None = None, quantized_kv_start: int | None = None, prefill_step_size: int | None = None, max_kv_size: int | None = None) -> dict[str, int | None]:
+    if kv_bits is not None and (type(kv_bits) is not int or kv_bits not in (4, 8)):
+        raise ValueError("invalid_kv_bits")
+    for name, val, lo in (("kv_group_size", kv_group_size, 1), ("quantized_kv_start", quantized_kv_start, 0), ("prefill_step_size", prefill_step_size, 1), ("max_kv_size", max_kv_size, 1)):
+        if val is not None and (type(val) is not int or val < lo):
+            raise ValueError(f"invalid_{name}")
+    if kv_bits is None and (kv_group_size is not None or quantized_kv_start is not None):
+        raise ValueError("kv_bits_required_for_kv_quantization_params")
+    if kv_bits is not None and max_kv_size is not None:
+        raise ValueError("kv_bits_incompatible_with_max_kv_size")
+    return {"kv_bits": kv_bits, "kv_group_size": kv_group_size, "quantized_kv_start": quantized_kv_start, "prefill_step_size": prefill_step_size, "max_kv_size": max_kv_size}
+
+def _explicit_param_names(fn: _GenerateCallable) -> tuple[set[str], bool]:
+    params = inspect.signature(fn).parameters
+    return {n for n, p in params.items() if p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)}, any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+def _check_kv_quant(model: _ModelLike, kv_bits: int, kv_group_size: int | None) -> str:
+    gs = 64 if kv_group_size is None else kv_group_size
+    for target in (model, getattr(model, "language_model", None)):
+        if not callable(mc := getattr(target, "make_cache", None)):
+            continue
+        if any(p.default is inspect.Parameter.empty and p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD) for p in inspect.signature(mc).parameters.values()):
+            return "unknown"
+        if not isinstance(raw := mc(), (list, tuple)) or not raw:
+            return "unknown"
+        pending, saw = list(raw), False
+        while pending:
+            entry = pending.pop()
+            if isinstance(nested := getattr(entry, "caches", None), (list, tuple)):
+                pending.extend(nested)
+            elif callable(to_q := getattr(entry, "to_quantized", None)):
+                try:
+                    to_q(group_size=gs, bits=kv_bits)
+                except NotImplementedError:
+                    return "unsupported"
+                except (AttributeError, TypeError, ValueError):
+                    return "unknown"
+                saw = True
+        return "supported" if saw else "unknown"
+    return "supported"
+
+def _resolve_tuning_support(generate_fn: _GenerateCallable, model: _ModelLike, tuning: dict[str, int | None], *, generate_step_fn: _GenerateCallable | None = None) -> tuple[dict[str, int], dict[str, int]]:
+    active = {k: v for k, v in tuning.items() if v is not None}
+    if not active:
+        return {}, {}
+    if "max_kv_size" in active:
+        for target in (model, getattr(model, "language_model", None)):
+            if callable(mc := getattr(target, "make_cache", None)):
+                names, var_kw = _explicit_param_names(mc)
+                if "max_kv_size" not in names and not var_kw:
+                    raise ValueError("unsupported_mlx_tuning_param:max_kv_size")
+    kv_status = _check_kv_quant(model, active["kv_bits"], active.get("kv_group_size")) if "kv_bits" in active else "supported"
+    if kv_status == "unsupported":
+        raise ValueError("unsupported_mlx_tuning_param:kv_bits")
+    gen_names, gen_var_kw = _explicit_param_names(generate_fn)
+    explicit, strict_check = set(gen_names), not gen_var_kw
+    if gen_var_kw and callable(step_fn := generate_step_fn or getattr(inspect.getmodule(inspect.unwrap(generate_fn)), "generate_step", None)):
+        step_names, step_var_kw = _explicit_param_names(step_fn)
+        explicit, strict_check = explicit | step_names, not step_var_kw
+    if strict_check:
+        for key in active:
+            if key not in explicit:
+                raise ValueError(f"unsupported_mlx_tuning_param:{key}")
+    return active, {k: v for k, v in active.items() if k in explicit and (kv_status == "supported" or k not in _KV_QUANT_KEYS)}
+
+def _normalize_tokens(raw: list[int] | list[list[int]] | dict[str, list[int]] | _TokenInputLike) -> list[int]:
     if type(raw) is not list:
         raw = raw.get("input_ids") if callable(getattr(raw, "get", None)) else getattr(raw, "input_ids", raw)
         raw = raw.tolist() if callable(getattr(raw, "tolist", None)) else raw
     return raw[0] if type(raw) is list and len(raw) == 1 and type(raw[0]) is list else raw
 
-
-def _merge_vlm_final(pending: _Chunk | None, resp: _Chunk) -> _Chunk | None:
-    if (
-        pending is None or pending.finish_reason is not None or resp.finish_reason is None
-        or resp.generation_tokens != pending.generation_tokens or type(pending.text) is not str or type(resp.text) is not str
-    ):
+def _merge_vlm_final(pending: _ResponseLike | None, resp: _ResponseLike) -> SimpleNamespace | None:
+    if pending is None or pending.finish_reason is not None or resp.finish_reason is None or resp.generation_tokens != pending.generation_tokens or type(pending.text) is not str or type(resp.text) is not str:
         return None
-    return SimpleNamespace(
-        text=pending.text + resp.text,
-        finish_reason=resp.finish_reason,
-        generation_tokens=resp.generation_tokens,
-        prompt_tokens=resp.prompt_tokens,
-    )
+    return SimpleNamespace(text=pending.text + resp.text, finish_reason=resp.finish_reason, generation_tokens=resp.generation_tokens, prompt_tokens=resp.prompt_tokens)
 
-
-def _read_local_json_dict(path: Path, root: Path) -> _ConfigDict | None:
+def _read_local_json_dict(path: Path, root: Path) -> dict[str, _JsonValue] | None:
     try:
-        resolved = path.resolve(strict=True)
-        if not resolved.is_file() or not resolved.is_relative_to(root):
-            return None
-        data = json.loads(resolved.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
+        r = path.resolve(strict=True)
+        d = json.loads(r.read_text(encoding="utf-8")) if r.is_file() and r.is_relative_to(root) else None
+        return d if isinstance(d, dict) else None
     except (OSError, UnicodeError, ValueError):
         return None
 
-
-def _extract_auto_map_specs(auto_map: _ConfigValue) -> list[str] | None:
-    if auto_map is None:
-        return []
-    if isinstance(auto_map, dict):
-        raw_items = []
-        for value in auto_map.values():
-            raw_items.extend(value if isinstance(value, list) else [value])
-    elif isinstance(auto_map, list):
-        raw_items = list(auto_map)
-    else:
-        return None
-    specs: list[str] = []
-    for item in raw_items:
-        if item is None:
-            continue
-        if not isinstance(item, str) or not _AUTO_MAP_RE.fullmatch(item):
-            return None
-        specs.append(item)
-    return specs
-
-
 def _verify_local_module_tree(root: Path, entry_mod: str) -> bool:
-    visited: set[str] = set()
-    stack = [entry_mod]
+    visited, stack = set(), [entry_mod]
     while stack:
-        mod = stack.pop()
-        if mod in visited:
+        if (mod := stack.pop()) in visited:
             continue
-        if len(visited) >= _MAX_LOCAL_MODULES:
+        if len(visited) >= 32:
             return False
         visited.add(mod)
         try:
-            mod_real = (root / f"{mod}.py").resolve(strict=True)
-            if not mod_real.is_file() or not mod_real.is_relative_to(root):
+            real = (root / f"{mod}.py").resolve(strict=True)
+            if not real.is_file() or not real.is_relative_to(root):
                 return False
-            tree = ast.parse(mod_real.read_text(encoding="utf-8"))
+            tree = ast.parse(real.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, SyntaxError):
             return False
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.level > 0:
                 if node.level > 1:
                     return False
-                if node.module:
-                    rel_mod = node.module.split(".", 1)[0]
-                    if not rel_mod.isidentifier():
+                for rel_mod in ([node.module.split(".", 1)[0]] if node.module else [a.name for a in node.names]):
+                    if not rel_mod or not rel_mod.isidentifier():
                         return False
                     stack.append(rel_mod)
-                else:
-                    for alias in node.names:
-                        if not alias.name or not alias.name.isidentifier():
-                            return False
-                        stack.append(alias.name)
     return True
 
-
 def _is_vlm_config(root: Path) -> bool:
-    """Return True when root/config.json indicates a VLM model so mlx_vlm can be loaded directly."""
-    cfg_data = _read_local_json_dict(root / "config.json", root)
-    if cfg_data is None:
+    if (cfg := _read_local_json_dict(root / "config.json", root)) is None:
         return False
-    if isinstance(cfg_data.get("vision_config"), dict):
+    if isinstance(cfg.get("vision_config"), dict):
         return True
-    raw_mt = cfg_data.get("model_type")
+    raw_mt = cfg.get("model_type")
     if not isinstance(raw_mt, str) or not raw_mt.strip():
-        text_cfg = cfg_data.get("text_config")
-        raw_mt = text_cfg.get("model_type") if isinstance(text_cfg, dict) else None
-    if not isinstance(raw_mt, str):
-        return False
-    mt = raw_mt.strip().lower()
-    if not mt:
-        return False
-    if "qwen4" in mt or "qwen-4" in mt:
-        return True
-    return mt in _KNOWN_VLM_MODEL_TYPES or mt.endswith(("_vl", "-vl", "_vl_moe", "-vl-moe"))
-
+        raw_mt = cfg["text_config"].get("model_type") if isinstance(cfg.get("text_config"), dict) else None
+    mt = raw_mt.strip().lower() if isinstance(raw_mt, str) else ""
+    return bool(mt) and ("qwen4" in mt or "qwen-4" in mt or mt in _KNOWN_VLM_MODEL_TYPES or mt.endswith(("_vl", "-vl", "_vl_moe", "-vl-moe")))
 
 def _has_local_auto_map(root: Path) -> bool:
-    """Return True only when tokenizer/processor auto_map exists, all targets and relative
-    dependencies live strictly inside root, and config.json declares no custom architecture."""
-    cfg_path = root / "config.json"
-    if cfg_path.exists():
-        cfg_data = _read_local_json_dict(cfg_path, root)
-        if cfg_data is None or cfg_data.get("model_file") is not None or cfg_data.get("auto_map"):
+    if (cfg_path := root / "config.json").exists():
+        if (cfg := _read_local_json_dict(cfg_path, root)) is None or cfg.get("model_file") is not None or cfg.get("auto_map"):
             return False
     found = False
     for name in _TOKENIZER_CONFIG_FILES:
-        cfg_file = root / name
-        if not cfg_file.exists():
+        if not (cfg_file := root / name).exists():
             continue
         data = _read_local_json_dict(cfg_file, root)
-        if data is None:
+        am = data.get("auto_map") if data is not None else False
+        if data is None or (am is not None and not isinstance(am, (dict, list))):
             return False
-        specs = _extract_auto_map_specs(data.get("auto_map"))
-        if specs is None:
-            return False
-        for spec in specs:
-            if not _verify_local_module_tree(root, spec.split(".", 1)[0]):
-                return False
-            found = True
+        items = [x for v in am.values() for x in (v if isinstance(v, list) else [v])] if isinstance(am, dict) else (list(am) if isinstance(am, list) else [])
+        for item in items:
+            if item is not None:
+                if not isinstance(item, str) or not _AUTO_MAP_RE.fullmatch(item) or not _verify_local_module_tree(root, item.split(".", 1)[0]):
+                    return False
+                found = True
     return found
 
-
 def _module_level_imports(filename: str | os.PathLike[str]) -> list[str]:
-    """Return top-level external imports only, ignoring lazy method-local imports (e.g. init_xgrammar)."""
-    tree = ast.parse(Path(filename).read_text(encoding="utf-8"))
-    found: set[str] = set()
-    stack = list(tree.body)
+    found, stack = set(), list(ast.parse(Path(filename).read_text(encoding="utf-8")).body)
     while stack:
         node = stack.pop()
         if isinstance(node, ast.Import):
@@ -364,15 +197,12 @@ def _module_level_imports(filename: str | os.PathLike[str]) -> list[str]:
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             found.add(node.module.split(".", 1)[0])
         elif isinstance(node, ast.If):
-            test = node.test
-            is_tc = (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
-                isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
-            )
+            t = node.test
+            is_tc = (isinstance(t, ast.Name) and t.id == "TYPE_CHECKING") or (isinstance(t, ast.Attribute) and t.attr == "TYPE_CHECKING")
             stack.extend(node.orelse if is_tc else (*node.body, *node.orelse))
         elif isinstance(node, (ast.With, ast.AsyncWith)):
             stack.extend(node.body)
     return sorted(found)
-
 
 @contextlib.contextmanager
 def _scoped_local_imports(root: Path, enabled: bool) -> Iterator[None]:
@@ -385,47 +215,46 @@ def _scoped_local_imports(root: Path, enabled: bool) -> Iterator[None]:
         yield
         return
     orig = dmu.get_imports
-
     def patched(filename: str | os.PathLike[str]) -> list[str]:
         try:
-            resolved = Path(filename).resolve(strict=True)
-            return _module_level_imports(resolved) if resolved.is_relative_to(root) else orig(filename)
+            r = Path(filename).resolve(strict=True)
+            return _module_level_imports(r) if r.is_relative_to(root) else orig(filename)
         except OSError:
             return orig(filename)
-
     dmu.get_imports = patched
     try:
         yield
     finally:
         dmu.get_imports = orig
 
+def _detect_thinking_tags(tokenizer: _TokenizerLike, processor: _TokenizerLike | None, model_dir: Path) -> tuple[str, str] | None:
+    if getattr(tokenizer, "has_thinking", False):
+        s, e = getattr(tokenizer, "think_start", None), getattr(tokenizer, "think_end", None)
+        if isinstance(s, str) and s and isinstance(e, str) and e:
+            return s, e
+    jinja_text = None
+    if (jp := model_dir / "chat_template.jinja").is_file():
+        with contextlib.suppress(OSError):
+            jinja_text = jp.read_text(encoding="utf-8")
+    for tpl in (getattr(tokenizer, "chat_template", None), getattr(processor, "chat_template", None) if processor else None, jinja_text):
+        if isinstance(tpl, str):
+            for s, e in _THINK_TAG_PAIRS:
+                if s in tpl and e in tpl:
+                    return s, e
+    if isinstance(specials := getattr(tokenizer, "all_special_tokens", None), (list, tuple, set)):
+        toks = set(specials)
+        for s, e in _THINK_TAG_PAIRS:
+            if s in toks and e in toks:
+                return s, e
+    return None
 
 class MLXBackend:
-    """All model operations use public MLX APIs and one explicitly tracked stream."""
-
     synthetic = False
-
-    def __init__(
-        self,
-        model_path: str | Path,
-        max_model_len: int | None = None,
-        *,
-        kv_bits: int | None = None,
-        kv_group_size: int | None = None,
-        quantized_kv_start: int | None = None,
-        prefill_step_size: int | None = None,
-        max_kv_size: int | None = None,
-    ) -> None:
+    def __init__(self, model_path: str | Path, max_model_len: int | None = None, *, kv_bits: int | None = None, kv_group_size: int | None = None, quantized_kv_start: int | None = None, prefill_step_size: int | None = None, max_kv_size: int | None = None) -> None:
         if max_model_len is not None and (type(max_model_len) is not int or not 1 <= max_model_len <= 32768):
             raise ValueError("invalid_max_model_len")
         self.max_model_len = max_model_len
-        self.configured_tuning: dict[str, int | None] = validate_tuning(
-            kv_bits=kv_bits,
-            kv_group_size=kv_group_size,
-            quantized_kv_start=quantized_kv_start,
-            prefill_step_size=prefill_step_size,
-            max_kv_size=max_kv_size,
-        )
+        self.configured_tuning = validate_tuning(kv_bits=kv_bits, kv_group_size=kv_group_size, quantized_kv_start=quantized_kv_start, prefill_step_size=prefill_step_size, max_kv_size=max_kv_size)
         root = Path(model_path)
         if root.is_symlink() or not root.is_dir():
             raise ValueError("local_model_directory_required")
@@ -434,7 +263,6 @@ class MLXBackend:
         import mlx.core as mx
         from mlx_lm import load, stream_generate
         from mlx_lm.sample_utils import make_sampler
-
         self.mx, self.generate, self.version = mx, stream_generate, version("mlx-lm")
         self.stream = getattr(mx, "new_thread_unsafe_stream", mx.new_thread_local_stream)(mx.gpu)
         self._vlm_processor = self._vlm_stream = self.sampler = None
@@ -443,8 +271,7 @@ class MLXBackend:
         tok_cfg = {"trust_remote_code": trust_local, **({"local_files_only": True} if local_only else {})}
         prefer_vlm = _is_vlm_config(root)
         with mx.stream(self.stream), _scoped_local_imports(root, trust_local):
-            loaded = False
-            vlm_err: Exception | None = None
+            loaded, vlm_err = False, None
             if prefer_vlm:
                 try:
                     loaded = self._try_load_vlm(root, local_only, trust_local)
@@ -458,10 +285,9 @@ class MLXBackend:
                         raise vlm_err
                     if prefer_vlm or not self._try_load_vlm(root, local_only, trust_local):
                         raise
-        self.sampler = make_sampler(temp=0) if self.sampler is None else self.sampler
-        self._generate_tuning, self.verified_tuning = _resolve_tuning_support(
-            self.generate, self.model, self.configured_tuning
-        )
+        self.sampler = self.sampler or make_sampler(temp=0)
+        self._generate_tuning, self.verified_tuning = _resolve_tuning_support(self.generate, self.model, self.configured_tuning)
+        self._model_dir, self._thinking = root, _detect_thinking_tags(self.tokenizer, self._vlm_processor, root)
         self.synchronize()
 
     def _try_load_vlm(self, root: Path, local_only: bool, trust_local: bool = False) -> bool:
@@ -472,19 +298,35 @@ class MLXBackend:
         if os.name == "posix":
             from multiprocessing import resource_tracker
             resource_tracker.ensure_running()
-        kw = {"trust_remote_code": trust_local, **({"local_files_only": True} if local_only else {})}
-        self.model, self._vlm_processor = mlx_vlm.load(str(root), lazy=False, **kw)
+        self.model, self._vlm_processor = mlx_vlm.load(str(root), lazy=False, trust_remote_code=trust_local, **({"local_files_only": True} if local_only else {}))
         self.tokenizer, self.generate = getattr(self._vlm_processor, "tokenizer", self._vlm_processor), mlx_vlm.stream_generate
-        try:
+        with contextlib.suppress(ImportError):
             from mlx_vlm.generate.common import generation_stream
             from mlx_vlm.sample_utils import make_sampler as vlm_sampler
             self._vlm_stream, self.sampler = generation_stream, vlm_sampler(temp=0.0)
-        except ImportError:
-            pass
         return True
 
-    def prepare_prompt(self, prompt: str | list[int], max_tokens: int) -> list[int]:
-        raw = prompt if type(prompt) is list else self.tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=True, add_generation_prompt=True)
+    def thinking_spec(self, prompt: str | list[int]) -> tuple[str, str, bool] | None:
+        if self._thinking is None:
+            return None
+        start_tag, end_tag, initial = self._thinking[0], self._thinking[1], False
+        if isinstance(prompt, list) and prompt and callable(getattr(self.tokenizer, "decode", None)):
+            try:
+                tail = self.tokenizer.decode(prompt[-32:], skip_special_tokens=False)
+            except TypeError:
+                tail = self.tokenizer.decode(prompt[-32:])
+            initial = isinstance(tail, str) and tail.rstrip().endswith(start_tag)
+        return start_tag, end_tag, initial
+
+    def prepare_prompt(self, prompt: str | list[int], max_tokens: int, *, enable_thinking: bool | None = None) -> list[int]:
+        if type(prompt) is list:
+            raw = prompt
+        else:
+            msgs = [{"role": "user", "content": prompt}]
+            try:
+                raw = self.tokenizer.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, **({"enable_thinking": enable_thinking} if enable_thinking is not None else {}))
+            except TypeError:
+                raw = self.tokenizer.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True)
         tokens = _normalize_tokens(raw)
         if type(tokens) is not list or not 1 <= len(tokens) <= 32768:
             raise ValueError("prompt_tokens_out_of_bounds")
@@ -492,43 +334,24 @@ class MLXBackend:
             raise ValueError("context_length_exceeded")
         return tokens
 
-    def responses(self, prompt: str | list[int], max_tokens: int) -> Iterator[_Chunk]:
+    def responses(self, prompt: str | list[int], max_tokens: int) -> Iterator[_ResponseLike]:
         tokens = self.prepare_prompt(prompt, max_tokens)
-        if self._vlm_processor is not None:
-            return self._vlm_responses(tokens, max_tokens)
-        return self.generate(
-            self.model,
-            self.tokenizer,
-            prompt=tokens,
-            max_tokens=max_tokens,
-            sampler=self.sampler,
-            stream=self.stream,
-            **self._generate_tuning,
-        )
+        if self._vlm_processor is None:
+            return self.generate(self.model, self.tokenizer, prompt=tokens, max_tokens=max_tokens, sampler=self.sampler, stream=self.stream, **self._generate_tuning)
+        return self._vlm_responses(tokens, max_tokens)
 
-    def _vlm_responses(self, tokens: list[int], max_tokens: int) -> Iterator[_Chunk]:
-        input_ids = self.mx.array([tokens])
-        mask = self.mx.ones(input_ids.shape, dtype=self.mx.int32)
-        gen = self.generate(
-            self.model,
-            self._vlm_processor,
-            prompt="",
-            input_ids=input_ids,
-            mask=mask,
-            max_tokens=max_tokens,
-            temperature=0.0,
-            sampler=self.sampler,
-            **self._generate_tuning,
-        )
+    def _vlm_responses(self, tokens: list[int], max_tokens: int) -> Iterator[_ResponseLike]:
+        ids = self.mx.array([tokens])
+        gen = self.generate(self.model, self._vlm_processor, prompt="", input_ids=ids, mask=self.mx.ones(ids.shape, dtype=self.mx.int32), max_tokens=max_tokens, temperature=0.0, sampler=self.sampler, **self._generate_tuning)
         pending = None
         try:
             for resp in gen:
                 if (merged := _merge_vlm_final(pending, resp)) is not None:
                     pending = merged
-                    continue
-                if pending is not None:
-                    yield pending
-                pending = resp
+                else:
+                    if pending is not None:
+                        yield pending
+                    pending = resp
             if pending is not None:
                 yield pending
         finally:

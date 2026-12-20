@@ -34,8 +34,7 @@ var builtinCallbackStrings = map[string]map[string]string{
 	},
 }
 
-// SetCallbackTranslator installs an optional locale lookup hook (e.g. Studio l10n)
-// for OAuth callback HTML rendering. Pass nil to restore built-in strings.
+// SetCallbackTranslator installs an optional locale lookup hook for OAuth callback HTML rendering.
 func SetCallbackTranslator(fn func(locale, key string) string) {
 	callbackTranslatorMu.Lock()
 	callbackTranslator = fn
@@ -47,53 +46,41 @@ func translateCallback(locale, key string) string {
 	fn := callbackTranslator
 	callbackTranslatorMu.RUnlock()
 	if fn != nil {
-		if translated := fn(locale, key); translated != "" && translated != key {
-			return translated
+		if s := fn(locale, key); s != "" && s != key {
+			return s
 		}
 	}
-	if tbl, ok := builtinCallbackStrings[locale]; ok {
-		if val, found := tbl[key]; found {
-			return val
-		}
+	if val, ok := builtinCallbackStrings[locale][key]; ok {
+		return val
 	}
-	if val, found := builtinCallbackStrings["en"][key]; found {
+	if val, ok := builtinCallbackStrings["en"][key]; ok {
 		return val
 	}
 	return key
 }
 
-func parseAcceptLangEntry(part string) (string, float64) {
-	seg := strings.Split(strings.TrimSpace(part), ";")
-	tag := strings.ToLower(strings.TrimSpace(seg[0]))
-	q := 1.0
-	for _, p := range seg[1:] {
-		k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
-		if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
-			if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && parsed >= 0 && parsed <= 1 {
-				q = parsed
-			}
-		}
-	}
-	return tag, q
-}
-
 func callbackLocale(acceptLang string) string {
 	bestLoc, bestQ := "en", -1.0
 	for _, part := range strings.Split(acceptLang, ",") {
-		tag, q := parseAcceptLangEntry(part)
+		seg := strings.Split(strings.TrimSpace(part), ";")
+		tag, q := strings.ToLower(strings.TrimSpace(seg[0])), 1.0
+		for _, p := range seg[1:] {
+			if k, v, ok := strings.Cut(strings.TrimSpace(p), "="); ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+				if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && parsed >= 0 && parsed <= 1 {
+					q = parsed
+				}
+			}
+		}
 		if q <= 0 {
 			continue
 		}
-		var cand string
-		switch {
-		case tag == "zh" || strings.HasPrefix(tag, "zh-"):
+		cand := ""
+		if tag == "zh" || strings.HasPrefix(tag, "zh-") {
 			cand = "zh-Hans"
-		case tag == "en" || strings.HasPrefix(tag, "en-"):
+		} else if tag == "en" || strings.HasPrefix(tag, "en-") {
 			cand = "en"
-		default:
-			continue
 		}
-		if q > bestQ {
+		if cand != "" && q > bestQ {
 			bestLoc, bestQ = cand, q
 		}
 	}
@@ -101,39 +88,25 @@ func callbackLocale(acceptLang string) string {
 }
 
 func renderOAuthCallbackPage(acceptLang string, success bool, workspaceURL, errDetail string) string {
-	loc := callbackLocale(acceptLang)
-	htmlLang := "en"
+	loc, htmlLang := callbackLocale(acceptLang), "en"
 	if loc == "zh-Hans" {
 		htmlLang = "zh-CN"
 	}
-	title := html.EscapeString(translateCallback(loc, "settings.community.callback.success_title"))
-	heading := html.EscapeString(translateCallback(loc, "settings.community.callback.success_heading"))
-	body := html.EscapeString(translateCallback(loc, "settings.community.callback.success_body"))
-	sub := ""
-	accent := "#16a34a"
+	tr := func(k string) string {
+		return html.EscapeString(translateCallback(loc, "settings.community.callback."+k))
+	}
+	title, heading, body, sub, accent := tr("success_title"), tr("success_heading"), tr("success_body"), "", "#16a34a"
 	iconPath := `<path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`
-	actionHTML := fmt.Sprintf(
-		`<a class="btn" href="%s" rel="noopener noreferrer">%s</a>`,
-		html.EscapeString(workspaceURL),
-		html.EscapeString(translateCallback(loc, "settings.community.callback.open_workspace")),
-	)
+	actionHTML := fmt.Sprintf(`<a class="btn" href="%s" rel="noopener noreferrer">%s</a>`, html.EscapeString(workspaceURL), tr("open_workspace"))
 	if !success {
-		title = html.EscapeString(translateCallback(loc, "settings.community.callback.error_title"))
-		heading = html.EscapeString(translateCallback(loc, "settings.community.callback.error_heading"))
-		body = html.EscapeString(translateCallback(loc, "settings.community.callback.error_body"))
+		title, heading, body, accent, actionHTML = tr("error_title"), tr("error_heading"), tr("error_body"), "#dc2626", ""
+		iconPath = `<path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>`
 		if strings.TrimSpace(errDetail) != "" {
 			sub = fmt.Sprintf(`<p class="detail">%s</p>`, html.EscapeString(errDetail))
 		}
-		accent = "#dc2626"
-		iconPath = `<path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>`
-		actionHTML = ""
 	}
 	return fmt.Sprintf(`<!doctype html>
-<html lang="%s">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>%s</title>
+<html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -153,16 +126,8 @@ func renderOAuthCallbackPage(acceptLang string, success bool, workspaceURL, errD
   .detail { margin-top: var(--space-rel-group); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; opacity: .85; word-break: break-word; }
   .btn { display: inline-block; margin-top: var(--space-rel-chapter); padding: var(--space-inset-nested-y) var(--space-inset-control-large-x); border-radius: 8px; background: var(--btn-bg); color: var(--btn-fg); text-decoration: none; font-size: 13px; font-weight: 500; }
   .btn:hover { opacity: .88; }
-</style>
-</head>
-<body>
-  <main class="card">
-    <div class="badge"><svg width="24" height="24" viewBox="0 0 24 24">%s</svg></div>
-    <h1>%s</h1>
-    <p>%s</p>
-    %s
-    %s
-  </main>
-</body>
-</html>`, htmlLang, title, accent, accent, iconPath, heading, body, sub, actionHTML)
+</style></head><body><main class="card">
+  <div class="badge"><svg width="24" height="24" viewBox="0 0 24 24">%s</svg></div>
+  <h1>%s</h1><p>%s</p>%s%s
+</main></body></html>`, htmlLang, title, accent, accent, iconPath, heading, body, sub, actionHTML)
 }

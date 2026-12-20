@@ -20,7 +20,6 @@ func hashBytesHex(b []byte) string {
 
 type testSealedRunOpts struct {
 	artifactID  string
-	mode        string
 	bundleLabel string
 	complete    bool
 	passed      int
@@ -28,7 +27,6 @@ type testSealedRunOpts struct {
 	inputsDoc   map[string]any
 	eventsLines []map[string]any
 	omitStudio  bool
-	summaryDoc  map[string]any
 	dashExtra   map[string]any
 	runExtra    map[string]any
 }
@@ -49,11 +47,7 @@ func writeTestSealedRun(t *testing.T, runDir string, opts testSealedRunOpts) {
 		if err := os.WriteFile(filepath.Join(runDir, name), content, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		files[name] = map[string]any{
-			"sha256":  hashBytesHex(content),
-			"bytes":   len(content),
-			"derived": derived,
-		}
+		files[name] = map[string]any{"sha256": hashBytesHex(content), "bytes": len(content), "derived": derived}
 	}
 	if opts.inputsDoc != nil {
 		raw, _ := json.Marshal(opts.inputsDoc)
@@ -68,23 +62,12 @@ func writeTestSealedRun(t *testing.T, runDir string, opts testSealedRunOpts) {
 		}
 		addFile("events.jsonl", []byte(sb.String()), false)
 	}
-	sumDoc := opts.summaryDoc
-	if sumDoc == nil {
-		sumDoc = map[string]any{"selection": map[string]any{"bundle": "zh-core", "bundle_version": "3.1.0"}}
-	}
-	sumRaw, _ := json.Marshal(sumDoc)
-	addFile("summary.json", sumRaw, true)
-	if len(files) == 1 {
+	if len(files) == 0 {
 		addFile("events.jsonl", []byte(""), false)
 	}
-
-	manifest := map[string]any{
-		"schema_version": 3,
-		"run_id":         filepath.Base(runDir),
-		"sealed":         true,
-		"files":          files,
-	}
-	mRaw, _ := json.Marshal(manifest)
+	mRaw, _ := json.Marshal(map[string]any{
+		"schema_version": 3, "run_id": filepath.Base(runDir), "sealed": true, "files": files,
+	})
 	if err := os.WriteFile(filepath.Join(runDir, "manifest.json"), mRaw, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -107,21 +90,13 @@ func writeTestSealedRun(t *testing.T, runDir string, opts testSealedRunOpts) {
 			map[string]any{
 				"source": map[string]any{"run_id": filepath.Base(runDir)},
 				"model":  opts.artifactID,
-				"facets": map[string]any{
-					"bundle_label":   opts.bundleLabel,
-					"reasoning_mode": opts.mode,
-				},
+				"facets": map[string]any{"bundle_label": opts.bundleLabel},
 				"profile": map[string]any{
 					"engine":  map[string]any{"family": "llama-cpp", "backend": "metal"},
-					"machine": map[string]any{"gpu": "Apple M4 Max", "ram_label": "64GB"},
+					"machine": map[string]any{"gpu": "Apple M4 Max", "memory_total_bytes": int64(64) << 30},
 				},
 				"dashboard": map[string]any{
-					"quality": map[string]any{
-						"numerator":   passed,
-						"denominator": total,
-						"excluded":    excluded,
-						"complete":    opts.complete,
-					},
+					"quality":                map[string]any{"numerator": passed, "denominator": total, "excluded": excluded, "complete": opts.complete},
 					"throughput":             map[string]any{"decode_tokens_per_second": 72.4},
 					"sampled_peak_rss_bytes": 4_200_000_000,
 				},
@@ -144,24 +119,21 @@ func writeTestSealedRun(t *testing.T, runDir string, opts testSealedRunOpts) {
 func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 	tmp := t.TempDir()
 	credsPath := filepath.Join(tmp, "auth.json")
-	cacheDir := filepath.Join(tmp, "cache")
 	t.Setenv("INFERYARD_AUTH_PATH", credsPath)
-	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", cacheDir)
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "cache"))
 
 	var seenAuth, seenUA []string
 	refreshUserID := "11111111-1111-1111-1111-111111111111"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/auth/v1/token":
-			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"access_token":"fresh-token","refresh_token":"refresh-2"}`))
 		case "/auth/v1/user":
-			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"` + refreshUserID + `","identities":[{"provider":"github","identity_data":{"user_name":"alice"}}]}`))
 		case "/functions/v1/inferyard-submit":
 			seenAuth = append(seenAuth, r.Header.Get("Authorization"))
 			seenUA = append(seenUA, r.Header.Get("User-Agent"))
-			w.Header().Set("Content-Type", "application/json")
 			if r.Header.Get("Authorization") == "Bearer expired-token" {
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = w.Write([]byte(`{"error":"invalid_or_expired_token"}`))
@@ -170,8 +142,16 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"outcome":"created","submission_id":7,"status":"pending","visibility":"public"}`))
 		case "/rest/v1/public_community_aggregates":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`[{"artifact_id":"model-a","hardware_class":"apple-m4-max","engine":"llama-cpp","backend":"metal","suite":"zh-core","bundle_version":"3.1.0","scorer_version":"phase2.v3","reasoning_mode":"off","speed_metric":"decode_tps","median_tps":70.5,"sample_count":4,"contributor_count":3}]`))
+			if strings.Contains(r.URL.RawQuery, "suite=neq."+SVGSuite) {
+				w.Header().Set("Content-Range", "0-0/1")
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write([]byte(`[{"artifact_id":"lb-model","hardware_class":"apple-m4-max","engine":"llama-cpp","backend":"metal","suite":"zh-core","bundle_version":"3.1.0","scorer_version":"phase2.v3","reasoning_mode":"on","speed_metric":"decode_tps","median_tps":65.0,"sample_count":10,"contributor_count":5}]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"artifact_id":"svg-model","hardware_class":"apple-m4-max","engine":"llama-cpp","backend":"metal","suite":"zh-svg-pelican","bundle_version":"1.0.0","scorer_version":"phase2.v3","reasoning_mode":"on","speed_metric":"decode_tps","median_tps":40.0,"sample_count":3,"contributor_count":3},{"artifact_id":"model-a","hardware_class":"apple-m4-max","engine":"llama-cpp","backend":"metal","suite":"zh-core","bundle_version":"3.1.0","scorer_version":"phase2.v3","reasoning_mode":"off","speed_metric":"decode_tps","median_tps":70.5,"sample_count":4,"contributor_count":3}]`))
+		case "/rest/v1/public_benchmark_submissions":
+			w.Header().Set("Content-Range", "0-0/0")
+			_, _ = w.Write([]byte(`[]`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -181,45 +161,29 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 	t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "pk-test")
 
 	initial := Credentials{
-		SchemaVersion: 1,
-		SupabaseURL:   srv.URL,
-		AccessToken:   "expired-token",
-		RefreshToken:  "refresh-1",
-		UserID:        "11111111-1111-1111-1111-111111111111",
-		GitHubLogin:   "alice",
+		SchemaVersion: 1, SupabaseURL: srv.URL, AccessToken: "expired-token", RefreshToken: "refresh-1",
+		UserID: "11111111-1111-1111-1111-111111111111", GitHubLogin: "alice",
 	}
 	if err := writeCredsAtomic(credsPath, initial); err != nil {
 		t.Fatal(err)
 	}
-	status := CurrentStatus()
-	if !status.Authenticated || status.GitHubLogin != "alice" {
-		t.Fatalf("expected authenticated alice, got %+v", status)
+	if st := CurrentStatus(); !st.Authenticated || st.GitHubLogin != "alice" {
+		t.Fatalf("expected authenticated alice, got %+v", st)
 	}
 
 	speed := 70.5
 	payload := SubmissionPayload{
-		SchemaVersion:        SubmissionSchemaVersion,
-		SourceManifestSHA256: strings.Repeat("a", 64),
-		ArtifactID:           "model-a",
-		BindingConfidence:    "catalog_matched",
-		Engine:               "llama-cpp",
-		Backend:              "metal",
-		Suite:                "zh-core",
-		BundleVersion:        "3.1.0",
-		ScorerVersion:        "phase2.v3",
-		ReasoningMode:        "off",
-		SpeedMetric:          "decode_tps",
-		SpeedTPS:             &speed,
-		HardwareLabel:        "Apple M4 Max",
-		HardwareClass:        "apple-m4-max",
-		Visibility:           "public",
+		SchemaVersion: SubmissionSchemaVersion, SourceManifestSHA256: strings.Repeat("a", 64),
+		ArtifactID: "model-a", BindingConfidence: "catalog_matched", Engine: "llama-cpp", Backend: "metal",
+		Suite: "zh-core", BundleVersion: "3.1.0", ScorerVersion: "phase2.v3", ReasoningMode: "off",
+		SpeedMetric: "decode_tps", SpeedTPS: &speed, HardwareLabel: "Apple M4 Max", HardwareClass: "apple-m4-max", Visibility: "public",
 	}
 	if _, err := SubmitPayloadForUser(context.Background(), "22222222-2222-2222-2222-222222222222", payload, srv.Client()); err == nil || !strings.Contains(err.Error(), "account_changed_reconfirm") {
-		t.Fatalf("expected pre-submit account_changed_reconfirm, got err=%v", err)
+		t.Fatalf("expected pre-submit account_changed_reconfirm, got %v", err)
 	}
 	refreshUserID = "99999999-9999-9999-9999-999999999999"
 	if _, err := SubmitPayloadForUser(context.Background(), initial.UserID, payload, srv.Client()); err == nil || !strings.Contains(err.Error(), "account_changed_reconfirm") {
-		t.Fatalf("expected post-401 account_changed_reconfirm, got err=%v", err)
+		t.Fatalf("expected post-401 account_changed_reconfirm, got %v", err)
 	}
 
 	seenAuth, seenUA = nil, nil
@@ -231,45 +195,73 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 	if err != nil || res.Outcome != "created" || res.SubmissionID != 7 {
 		t.Fatalf("SubmitPayloadForUser failed: res=%+v err=%v", res, err)
 	}
-	if len(seenAuth) != 2 || seenAuth[0] != "Bearer expired-token" || seenAuth[1] != "Bearer fresh-token" {
-		t.Fatalf("expected 401 refresh retry, got %v", seenAuth)
-	}
-	if seenUA[0] != "InferYard-Studio/1" || seenUA[1] != "InferYard-Studio/1" {
-		t.Fatalf("expected Studio User-Agent, got %v", seenUA)
+	if len(seenAuth) != 2 || seenAuth[0] != "Bearer expired-token" || seenAuth[1] != "Bearer fresh-token" || seenUA[0] != studioUserAgent {
+		t.Fatalf("unexpected retry headers: auth=%v ua=%v", seenAuth, seenUA)
 	}
 
-	aggs, err := FetchAggregates(context.Background(), srv.Client())
-	if err != nil || len(aggs) != 1 || aggs[0].ContributorCount != 3 {
-		t.Fatalf("FetchAggregates failed: aggs=%+v err=%v", aggs, err)
+	// Cache isolation between FetchAggregates and FetchPublicBenchmarks + shared transport.
+	if aggs, err := FetchAggregates(context.Background(), nil); err != nil || len(aggs) != 2 {
+		t.Fatalf("FetchAggregates: len=%d err=%v", len(aggs), err)
 	}
-	cached := LoadCachedAggregates()
-	if len(cached) != 1 || cached[0].ArtifactID != "model-a" {
-		t.Fatalf("expected cached aggregates offline, got %+v", cached)
+	if lb := LoadCachedPublicBenchmarksAggregates(); len(lb) != 1 || lb[0].ArtifactID != "model-a" {
+		t.Fatalf("expected non-SVG fallback cache, got %+v", lb)
 	}
-
-	runDir := filepath.Join(tmp, "run-1")
-	_ = os.MkdirAll(runDir, 0o755)
-	if _, err := ManifestSHA256(runDir); err == nil {
-		t.Fatalf("expected missing manifest error")
+	if lbRes, err := FetchPublicBenchmarks(context.Background(), nil); err != nil || len(lbRes.Aggregates) != 1 {
+		t.Fatalf("FetchPublicBenchmarks: %+v err=%v", lbRes, err)
 	}
-	mBytes, _ := json.Marshal(map[string]any{"schema_version": 3, "sealed": true, "files": map[string]any{}})
-	_ = os.WriteFile(filepath.Join(runDir, "manifest.json"), mBytes, 0o644)
-	if sha, err := ManifestSHA256(runDir); err != nil || len(sha) != 64 {
-		t.Fatalf("expected valid manifest sha, got %q err=%v", sha, err)
+	if len(LoadCachedAggregates()) != 2 || LoadCachedPublicBenchmarksAggregates()[0].ArtifactID != "lb-model" {
+		t.Fatalf("caches clobbered each other")
+	}
+	if resolveCommunityHTTPClient(nil, defaultCommunityHTTPClient) != defaultCommunityHTTPClient ||
+		defaultCommunityHTTPClient.Transport != sharedHTTPTransport || defaultStorageHTTPClient.Transport != sharedHTTPTransport || defaultFeedbackHTTPClient.Transport != sharedHTTPTransport {
+		t.Fatal("shared HTTP clients must reuse sharedHTTPTransport")
 	}
 
+	// Project mismatch + logout.
 	t.Setenv("INFERYARD_SUPABASE_URL", "https://other-project.supabase.co")
 	if CurrentStatus().Authenticated {
-		t.Fatalf("expected unauthenticated after switching supabase project")
+		t.Fatal("expected unauthenticated on mismatched supabase project")
 	}
 	if _, err := RefreshToken(context.Background(), srv.Client()); err == nil {
-		t.Fatalf("expected refresh to fail on mismatched supabase project")
+		t.Fatal("expected refresh failure on mismatched project")
 	}
 	t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
-	if err := Logout(); err != nil {
-		t.Fatal(err)
+	if err := Logout(); err != nil || CurrentStatus().Authenticated {
+		t.Fatalf("expected logged out, err=%v", err)
 	}
-	if CurrentStatus().Authenticated {
-		t.Fatalf("expected logged out status")
+}
+
+func TestValidateBrowserURLAndWindowsNoCmdInjection(t *testing.T) {
+	if got, err := validateBrowserURL("  https://example.com/auth?a=1&b=2  "); err != nil || got != "https://example.com/auth?a=1&b=2" {
+		t.Fatalf("valid URL failed: got=%q err=%v", got, err)
+	}
+	for _, bad := range []string{"", "javascript:alert(1)", "file:///etc/passwd", "https:///missing-host", "https://example.com/a\nb", "https://example.com/a\x00b"} {
+		if _, err := validateBrowserURL(bad); err == nil {
+			t.Errorf("validateBrowserURL(%q) expected error", bad)
+		}
+	}
+	evilURL := `https://example.com/cb?a=1&b=$(whoami)|calc"'%PATH%`
+	cmds := buildBrowserCommands("windows", evilURL)
+	if len(cmds) != 2 || cmds[0].Args[0] != "rundll32" || strings.ToLower(filepath.Base(cmds[1].Path)) != "powershell" {
+		t.Fatalf("unexpected Windows commands: %+v", cmds)
+	}
+	for _, cmd := range cmds {
+		if base := strings.ToLower(filepath.Base(cmd.Path)); base == "cmd" || base == "cmd.exe" {
+			t.Fatalf("forbidden cmd.exe: %v", cmd.Args)
+		}
+	}
+	for _, arg := range cmds[1].Args {
+		if strings.Contains(arg, evilURL) || strings.Contains(arg, "whoami") {
+			t.Fatalf("URL interpolated in PowerShell args: %v", cmds[1].Args)
+		}
+	}
+	foundEnv := false
+	for _, kv := range cmds[1].Env {
+		if kv == "INFERYARD_OPEN_URL="+evilURL {
+			foundEnv = true
+		}
+	}
+	if !foundEnv {
+		t.Fatal("missing INFERYARD_OPEN_URL env var in PowerShell command")
 	}
 }

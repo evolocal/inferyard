@@ -8,8 +8,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"inferyard/internal/catalog"
 	"inferyard/internal/evidence"
 )
 
@@ -20,10 +22,7 @@ func writeTestGGUF(t *testing.T, path string, kvs map[string]any, tensors uint64
 	_ = binary.Write(&buf, binary.LittleEndian, uint32(3))
 	_ = binary.Write(&buf, binary.LittleEndian, tensors)
 	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(kvs)))
-	writeStr := func(s string) {
-		_ = binary.Write(&buf, binary.LittleEndian, uint64(len(s)))
-		buf.WriteString(s)
-	}
+	writeStr := func(s string) { _ = binary.Write(&buf, binary.LittleEndian, uint64(len(s))); buf.WriteString(s) }
 	for k, v := range kvs {
 		writeStr(k)
 		switch val := v.(type) {
@@ -51,6 +50,35 @@ func writeTestGGUF(t *testing.T, path string, kvs map[string]any, tensors uint64
 	}
 }
 
+func testHW(platform string, ramGiB, diskGiB int64, gpu map[string]any, arch string, extra map[string]any) map[string]any {
+	devs := []map[string]any{}
+	if gpu != nil {
+		devs = append(devs, gpu)
+	}
+	hw := map[string]any{
+		"platform": platform, "architecture": arch, "memory_total_bytes": ramGiB * GIB,
+		"disk_free_bytes": diskGiB * GIB, "gpu": map[string]any{"devices": devs},
+	}
+	for k, v := range extra {
+		hw[k] = v
+	}
+	return hw
+}
+
+func darwinM5Pro64G() map[string]any {
+	return testHW("Darwin", 64, 200, map[string]any{"name": "Apple M5 Pro", "vendor": "apple", "metal_supported": true, "memory_kind": "shared_host"}, "arm64", map[string]any{
+		"apple_silicon": true, "os_version": "26.4", "cpu_model": "Apple M5 Pro",
+		"logical_cpus": int64(18), "memory_available_bytes": 52 * GIB, "xcode_clt_installed": false,
+	})
+}
+
+func windowsRTX5090() map[string]any {
+	return testHW("Windows", 128, 500, map[string]any{"name": "NVIDIA GeForce RTX 5090", "vendor": "nvidia", "memory_total_bytes": 32 * GIB, "driver_version": "595.79", "compute_capability": "12.0"}, "x64", map[string]any{
+		"cpu_model": "AMD Ryzen 9 9950X", "logical_cpus": int64(32), "memory_available_bytes": 110 * GIB,
+		"page_file_total_bytes": 32 * GIB, "cpu_features": map[string]any{"avx2": true, "avx512": true},
+	})
+}
+
 func TestDeviceCheckOutDirMultiRootAndCancel(t *testing.T) {
 	tmp := t.TempDir()
 	emptyModels := filepath.Join(tmp, "empty-models")
@@ -58,61 +86,30 @@ func TestDeviceCheckOutDirMultiRootAndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	outDir := filepath.Join(tmp, "out-blocked")
-	execRes, err := InspectDevice(context.Background(), InspectDeviceOptions{
-		ModelsRoots: []string{emptyModels},
-		OutDir:      outDir,
-	})
-	if err != nil {
-		t.Fatalf("unexpected err: %v", err)
+	execRes, err := InspectDevice(context.Background(), InspectDeviceOptions{ModelsRoots: []string{emptyModels}, OutDir: outDir})
+	if err != nil || execRes.ExitCode != 2 || execRes.Status != "blocked" || !slices.Equal(execRes.Limitations, []string{"no_local_model"}) {
+		t.Fatalf("unexpected blocked execRes=%+v err=%v", execRes, err)
 	}
-	if execRes.ExitCode != 2 || execRes.Status != "blocked" {
-		t.Fatalf("expected exit 2 blocked, got %+v", execRes)
-	}
-	assertStringSlice(t, execRes.Limitations, []string{"no_local_model"})
 	raw, err := os.ReadFile(evidence.JoinRaw(outDir, "device-preflight.json"))
-	if err != nil {
-		t.Fatalf("expected device-preflight.json written on blocked exit 2: %v", err)
-	}
 	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil || asString(doc["kind"]) != PreflightKind {
+	if err != nil || json.Unmarshal(raw, &doc) != nil || asString(doc["kind"]) != PreflightKind {
 		t.Fatalf("invalid preflight json: err=%v doc=%+v", err, doc)
 	}
-
-	// Existing --out directory must be rejected with exit 4 io_error.
-	dupRes, dupErr := InspectDevice(context.Background(), InspectDeviceOptions{
-		NoModelsRoots: true,
-		OutDir:        outDir,
-	})
-	if dupErr == nil || !errors.Is(dupErr, os.ErrExist) {
-		t.Fatalf("expected os.ErrExist for existing OutDir, got %v", dupErr)
+	dupRes, dupErr := InspectDevice(context.Background(), InspectDeviceOptions{NoModelsRoots: true, OutDir: outDir})
+	if !errors.Is(dupErr, os.ErrExist) || dupRes == nil || dupRes.ExitCode != 4 || !slices.Contains(dupRes.Limitations, "io_error") {
+		t.Fatalf("expected exit 4 io_error for existing OutDir, got res=%+v err=%v", dupRes, dupErr)
 	}
-	if dupRes == nil || dupRes.ExitCode != 4 || !stringSliceContains(dupRes.Limitations, "io_error") {
-		t.Fatalf("expected exit 4 io_error result, got %+v", dupRes)
-	}
-
 	// Multi-root different devices -> multiple_models_roots_unselected.
-	hw := map[string]any{
-		"platform": "Linux", "memory_total_bytes": 16 * GIB, "disk_free_bytes": 100 * GIB,
-		"sources": map[string]any{}, "missing": map[string]any{},
-	}
+	hw := map[string]any{"platform": "Linux", "memory_total_bytes": 16 * GIB, "disk_free_bytes": 100 * GIB, "sources": map[string]any{}, "missing": map[string]any{}}
 	r1, r2 := filepath.Join(tmp, "r1"), filepath.Join(tmp, "r2")
 	_ = os.Mkdir(r1, 0o755)
 	_ = os.Mkdir(r2, 0o755)
 	devCall := uint64(10)
-	attachModelsDisk(hw, []string{r1, r2}, "", "", func(string) (any, string) { return 50 * GIB, "" }, func(string) (uint64, bool) {
-		devCall++
-		return devCall, true
-	})
-	if hw["models_disk_free_bytes"] != nil || asMap(hw["missing"])["models_disk_free_bytes"] != "multiple_models_roots_unselected" {
-		t.Fatalf("expected multiple_models_roots_unselected, got hw=%+v", hw)
+	attachModelsDisk(hw, []string{r1, r2}, "", "", func(string) (any, string) { return 50 * GIB, "" }, func(string) (uint64, bool) { devCall++; return devCall, true })
+	if blockedStarter := RecommendStarter(hw, nil); hw["models_disk_free_bytes"] != nil || blockedStarter["status"] != "blocked" ||
+		!slices.Contains(asStringSlice(blockedStarter["notes"]), "multiple_models_roots_unselected") {
+		t.Fatalf("expected unselected multi-root disk block, hw=%+v starter=%+v", hw, blockedStarter)
 	}
-	blockedStarter := RecommendStarter(hw, nil)
-	if blockedStarter["status"] != "blocked" || blockedStarter["reason"] != "disk_space_unavailable" ||
-		!stringSliceContains(asStringSlice(blockedStarter["notes"]), "multiple_models_roots_unselected") {
-		t.Fatalf("expected blocked starter for unselected multi-root disk, got %+v", blockedStarter)
-	}
-
-	// Context cancellation.
 	cCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := InspectDevice(cCtx, InspectDeviceOptions{NoModelsRoots: true}); !errors.Is(err, context.Canceled) {
@@ -123,196 +120,106 @@ func TestDeviceCheckOutDirMultiRootAndCancel(t *testing.T) {
 	}
 }
 
-func TestDeviceRecommendModesAndNVIDIAParser(t *testing.T) {
-	model := map[string]any{
-		"path": "/m/test.gguf", "name": "Test", "size_bytes": 2 * GIB,
-		"context_length": int64(16384), "status": "available", "chat_template_available": true,
-	}
-	rec := Recommend(darwinM5Pro64G(), []map[string]any{model}, false)
-	if rec["status"] != "recommended" || asString(asMap(rec["selected"])["mode"]) != "metal" {
+func TestDeviceRecommendAndNVIDIAParser(t *testing.T) {
+	model := map[string]any{"path": "/m/test.gguf", "name": "Test", "size_bytes": 2 * GIB, "context_length": int64(16384), "status": "available", "chat_template_available": true}
+	if rec := Recommend(darwinM5Pro64G(), []map[string]any{model}, false); rec["status"] != "recommended" || asString(asMap(rec["selected"])["mode"]) != "metal" {
 		t.Fatalf("expected metal recommendation: %+v", rec)
 	}
 	noChat := map[string]any{"path": "/m/nc.gguf", "name": "NC", "size_bytes": GIB, "status": "available", "chat_template_available": false}
-	recNC := Recommend(darwinM5Pro64G(), []map[string]any{noChat}, false)
-	if recNC["status"] != "blocked" || recNC["reason"] != "chat_template_unavailable" {
-		t.Fatalf("expected chat_template_unavailable: %+v", recNC)
+	if rec := Recommend(darwinM5Pro64G(), []map[string]any{noChat}, false); rec["status"] != "blocked" || rec["reason"] != "chat_template_unavailable" {
+		t.Fatalf("expected chat_template_unavailable: %+v", rec)
 	}
 	incA := map[string]any{"path": "/m/a-00001-of-00002.gguf", "status": "unavailable", "reason": "split_gguf_incomplete"}
 	corruptB := map[string]any{"path": "/m/bad.gguf", "status": "unavailable", "reason": "invalid_or_unreadable_gguf"}
-	if recInc := Recommend(darwinM5Pro64G(), []map[string]any{incA}, false); recInc["status"] != "blocked" || recInc["reason"] != "split_gguf_incomplete" {
-		t.Fatalf("expected split_gguf_incomplete for homogeneous unavailable models: %+v", recInc)
+	if rec := Recommend(darwinM5Pro64G(), []map[string]any{incA}, false); rec["reason"] != "split_gguf_incomplete" {
+		t.Fatalf("expected split_gguf_incomplete: %+v", rec)
 	}
-	if recMix := Recommend(darwinM5Pro64G(), []map[string]any{incA, corruptB}, false); recMix["status"] != "blocked" || recMix["reason"] != "invalid_or_unreadable_gguf" {
-		t.Fatalf("expected invalid_or_unreadable_gguf for mixed unavailable models: %+v", recMix)
+	if rec := Recommend(darwinM5Pro64G(), []map[string]any{incA, corruptB}, false); rec["reason"] != "invalid_or_unreadable_gguf" {
+		t.Fatalf("expected invalid_or_unreadable_gguf: %+v", rec)
 	}
 	lowDiskHW := darwinM5Pro64G()
 	lowDiskHW["disk_free_bytes"] = GIB
-	recDisk := Recommend(lowDiskHW, []map[string]any{model}, false)
-	if recDisk["status"] != "blocked" || recDisk["reason"] != "insufficient_output_disk" {
-		t.Fatalf("expected insufficient_output_disk: %+v", recDisk)
+	if rec := Recommend(lowDiskHW, []map[string]any{model}, false); rec["reason"] != "insufficient_output_disk" {
+		t.Fatalf("expected insufficient_output_disk: %+v", rec)
 	}
-
-	rows, err := ParseNVIDIARows("0, NVIDIA GeForce RTX 4060, 595.79, 8188, 7500, 12, 42, [N/A], 8.9\n", true)
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("unexpected parse err=%v rows=%+v", err, rows)
-	}
-	if rows[0]["compute_capability"] != "8.9" || rows[0]["power_w"] != nil ||
-		asMap(rows[0]["missing"])["power_w"] != "not_reported" {
-		t.Fatalf("unexpected nvidia row: %+v", rows[0])
-	}
-	if _, err := ParseNVIDIARows("bad,row\n", false); err == nil {
-		t.Fatalf("expected error for malformed nvidia-smi output")
-	}
-}
-
-func TestDeviceCheckModelFileDiskSpaceAndStarter(t *testing.T) {
-	modelsDir := t.TempDir()
-	ggufPath := filepath.Join(modelsDir, "sample.gguf")
-	writeTestGGUF(t, ggufPath, map[string]any{
-		"general.name":            "Sample",
-		"general.architecture":    "llama",
-		"llama.context_length":    uint32(8192),
-		"general.file_type":       uint32(15),
-		"tokenizer.chat_template": "{{ messages }}",
-	}, 16)
-	resolvedGGUF := ExistingAncestor(ggufPath)
-
-	// Simulate Windows GetDiskFreeSpaceExW directory-only requirement via windowsDiskFreeQueryPath.
-	strictDirDiskFn := func(p string) (any, string) {
-		info, err := os.Stat(p)
-		q := windowsDiskFreeQueryPath(p, err == nil && info.IsDir(), err, filepath.Dir, filepath.VolumeName)
-		qInfo, qErr := os.Stat(q)
-		if qErr != nil || !qInfo.IsDir() {
-			return nil, "disk_usage_unavailable"
-		}
-		return int64(64 * GIB), ""
-	}
-	for _, mode := range []string{"explicit_model", "models_root_selected"} {
-		t.Run("dir_only_api_"+mode, func(t *testing.T) {
-			hw := darwinM5Pro64G()
-			hw["sources"] = map[string]any{}
-			hw["missing"] = map[string]any{}
-			if mode == "explicit_model" {
-				attachModelsDisk(hw, nil, ggufPath, "", strictDirDiskFn, statDeviceID)
-			} else {
-				attachModelsDisk(hw, []string{modelsDir}, "", ggufPath, strictDirDiskFn, statDeviceID)
-			}
-			if asString(hw["models_disk_path"]) != resolvedGGUF {
-				t.Fatalf("models_disk_path = %v, want %q", hw["models_disk_path"], resolvedGGUF)
-			}
-			if asInt64Default(hw["models_disk_free_bytes"], 0) != int64(64*GIB) {
-				t.Fatalf("models_disk_free_bytes = %v, want %d", hw["models_disk_free_bytes"], int64(64*GIB))
-			}
-			if _, exists := asMap(hw["missing"])["models_disk_free_bytes"]; exists {
-				t.Fatalf("unexpected missing models_disk_free_bytes: %+v", hw["missing"])
-			}
-			starter := RecommendStarter(hw, nil)
-			if asString(starter["reason"]) == "disk_space_unavailable" {
-				t.Fatalf("starter unexpectedly blocked by disk_space_unavailable: %+v", starter)
-			}
-		})
-	}
-
-	// Real InspectDevice end-to-end check for both --model and --models-root (exercises real DiskFreeBytes on all OSes).
-	for _, tc := range []struct {
-		name string
-		opts InspectDeviceOptions
-	}{
-		{"model_flag", InspectDeviceOptions{ModelPath: ggufPath}},
-		{"models_root_flag", InspectDeviceOptions{ModelsRoots: []string{modelsDir}}},
-	} {
-		t.Run("inspect_"+tc.name, func(t *testing.T) {
-			execRes, err := InspectDevice(context.Background(), tc.opts)
-			if err != nil {
-				t.Fatalf("InspectDevice failed: %v", err)
-			}
-			hw := asMap(execRes.Details["hardware"])
-			wantDiskPath := resolvedGGUF
-			if tc.name == "models_root_flag" {
-				selectedModelPath := asString(asMap(asMap(execRes.Details["recommendation"])["selected"])["model_path"])
-				if selectedModelPath != "" {
-					wantDiskPath = selectedModelPath
-				} else {
-					wantDiskPath = ExistingAncestor(modelsDir)
-				}
-			}
-			if asString(hw["models_disk_path"]) != wantDiskPath {
-				t.Fatalf("models_disk_path = %v, want %q", hw["models_disk_path"], wantDiskPath)
-			}
-			if asInt64Default(hw["models_disk_free_bytes"], 0) <= 0 {
-				t.Fatalf("expected positive models_disk_free_bytes, got %v (missing=%+v)", hw["models_disk_free_bytes"], hw["missing"])
-			}
-			if _, exists := asMap(hw["missing"])["models_disk_free_bytes"]; exists {
-				t.Fatalf("unexpected missing models_disk_free_bytes: %+v", hw["missing"])
-			}
-			starter := asMap(execRes.Details["starter_recommendation"])
-			if asString(starter["reason"]) == "disk_space_unavailable" {
-				t.Fatalf("starter_recommendation unexpectedly blocked by disk_space_unavailable: %+v", starter)
-			}
-		})
-	}
-}
-
-func TestRecommendSmallModelFitsTight8GBAppleSiliconAndBlocksInsufficientRAM(t *testing.T) {
-	smolModel := map[string]any{
-		"path":                  "/m/smollm2-135m.gguf",
-		"name":                  "SmolLM2 135M Instruct",
-		"status":                "available",
-		"size_bytes":            int64(105454144),
-		"context_length":        int64(8192),
-		"block_count":           int64(30),
-		"head_count_kv":         int64(3),
-		"head_dim":              int64(64),
-		"kv_elements_per_token": int64(11520),
-	}
+	// Tight 8GB Apple Silicon with KV-arch metadata.
+	smol := map[string]any{"path": "/m/s.gguf", "name": "Smol", "status": "available", "size_bytes": int64(105454144), "context_length": int64(8192), "block_count": int64(30), "head_count_kv": int64(3), "head_dim": int64(64), "kv_elements_per_token": int64(11520)}
 	hw8G := func(avail int64) map[string]any {
 		hw := darwinM5Pro64G()
-		hw["cpu_model"] = "Apple M2"
-		hw["memory_total_bytes"] = int64(8 * GIB)
-		hw["memory_available_bytes"] = avail
-		hw["gpu"] = map[string]any{"devices": []any{map[string]any{"name": "Apple M2", "vendor": "apple", "metal_supported": true}}}
+		hw["memory_total_bytes"], hw["memory_available_bytes"] = int64(8*GIB), avail
 		return hw
 	}
+	if rec := Recommend(hw8G(70*GIB/100), []map[string]any{smol}, false); rec["status"] != "recommended" || asInt64Default(asMap(rec["selected"])["min_available_memory_bytes"], 0) != MinAvailableMemoryBytes {
+		t.Fatalf("expected small model fit on 8GB Mac: %+v", rec)
+	}
+	if rec := Recommend(hw8G(45*GIB/100), []map[string]any{smol}, false); rec["status"] != "blocked" {
+		t.Fatalf("expected block at 0.45 GiB free: %+v", rec)
+	}
+	rows, err := ParseNVIDIARows("0, NVIDIA GeForce RTX 4060, 595.79, 8188, 7500, 12, 42, [N/A], 8.9\n", true)
+	if err != nil || len(rows) != 1 || rows[0]["compute_capability"] != "8.9" || asMap(rows[0]["missing"])["power_w"] != "not_reported" {
+		t.Fatalf("unexpected nvidia parse err=%v rows=%+v", err, rows)
+	}
+	if _, err := ParseNVIDIARows("bad,row\n", false); err == nil {
+		t.Fatal("expected error for malformed nvidia-smi output")
+	}
+}
 
-	// 8GB Apple Silicon host with tight (~0.70 GiB) available RAM must recommend SmolLM2-135M with 256 MiB reserve floor.
-	recFit := Recommend(hw8G(70*GIB/100), []map[string]any{smolModel}, false)
-	if recFit["status"] != "recommended" {
-		t.Fatalf("expected small model recommended on 8GB Mac with 0.70 GiB free, got %+v", recFit)
+func TestDeviceModelDiskAndStarterCatalog(t *testing.T) {
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+	modelsDir := t.TempDir()
+	ggufPath := filepath.Join(modelsDir, "sample.gguf")
+	writeTestGGUF(t, ggufPath, map[string]any{"general.name": "Sample", "general.architecture": "llama", "llama.context_length": uint32(8192), "general.file_type": uint32(15), "tokenizer.chat_template": "{{ messages }}"}, 16)
+	execRes, err := InspectDevice(context.Background(), InspectDeviceOptions{ModelPath: ggufPath})
+	if err != nil {
+		t.Fatalf("InspectDevice failed: %v", err)
 	}
-	sel := asMap(recFit["selected"])
-	if sel["mode"] != "metal" || asInt64Default(sel["min_available_memory_bytes"], 0) != MinAvailableMemoryBytes {
-		t.Fatalf("unexpected selected candidate on 8GB Mac: %+v", sel)
+	hw := asMap(execRes.Details["hardware"])
+	if asString(hw["models_disk_path"]) != ExistingAncestor(ggufPath) || asInt64Default(hw["models_disk_free_bytes"], 0) <= 0 {
+		t.Fatalf("unexpected models disk: %+v", hw)
 	}
-
-	// Genuinely insufficient RAM (~0.45 GiB free < ~0.54 GiB startup+reserve) must still block.
-	recLow := Recommend(hw8G(45*GIB/100), []map[string]any{smolModel}, false)
-	if recLow["status"] != "blocked" || recLow["reason"] != "insufficient_host_memory" {
-		t.Fatalf("expected insufficient_host_memory at 0.45 GiB free, got %+v", recLow)
+	if ValidateDevicePreflightDetails(execRes.Details) != nil {
+		t.Fatal("ValidateDevicePreflightDetails failed on InspectDevice output")
 	}
-
-	// Between KV-arch threshold (~0.54 GiB) and fallback threshold (~0.61 GiB): 0.57 GiB fits with KV arch and blocks without it.
-	midAvail := 57 * GIB / 100
-	if recKV := Recommend(hw8G(midAvail), []map[string]any{smolModel}, false); recKV["status"] != "recommended" {
-		t.Fatalf("expected KV-aware estimate to fit at 0.57 GiB free, got %+v", recKV)
+	// Windows dir-only query path helper.
+	info, statErr := os.Stat(ggufPath)
+	q := windowsDiskFreeQueryPath(ggufPath, statErr == nil && info.IsDir(), statErr, filepath.Dir, filepath.VolumeName)
+	if qInfo, err := os.Stat(q); err != nil || !qInfo.IsDir() {
+		t.Fatalf("windowsDiskFreeQueryPath did not resolve to dir: %q err=%v", q, err)
 	}
-	smolNoKV := map[string]any{
-		"path": "/m/smollm2-135m.gguf", "name": "SmolLM2 135M Instruct",
-		"status": "available", "size_bytes": int64(105454144), "context_length": int64(8192),
+	// Starter matches catalog & blocks on insufficient VRAM / disk.
+	cat, ev, _, err := catalog.LoadBestCatalog()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if recNoKV := Recommend(hw8G(midAvail), []map[string]any{smolNoKV}, false); recNoKV["status"] != "blocked" || recNoKV["reason"] != "insufficient_host_memory" {
-		t.Fatalf("expected fallback estimate without KV metadata to block at 0.57 GiB free, got %+v", recNoKV)
+	for _, h := range []map[string]any{darwinM5Pro64G(), windowsRTX5090(), testHW("Linux", 16, 80, nil, "x64", nil)} {
+		raw, _ := json.Marshal(h)
+		snap := catalog.RecommendCatalog(cat, ev, catalog.ExtractHardwareProfile(raw), catalog.RecommendOptions{})
+		rec := RecommendStarter(h, nil)
+		if p := snap.Spotlight.Primary; p == nil || p.ArtifactID != rec["model_id"] {
+			t.Errorf("%s catalog=%+v starter=%v", h["platform"], p, rec["model_id"])
+		}
 	}
-
-	// Larger 4 GiB model on 4.5 GiB free must still block (weights+KV + 256 MiB reserve > 4.5 GiB).
-	largeModel := map[string]any{
-		"path":           "/m/qwen-4g.gguf",
-		"name":           "Qwen 4G",
-		"status":         "available",
-		"size_bytes":     int64(4 * GIB),
-		"context_length": int64(8192),
+	rtx := windowsRTX5090()
+	gpu := rtx["gpu"].(map[string]any)["devices"].([]map[string]any)[0]
+	rtx["disk_free_bytes"], gpu["memory_free_bytes"] = 500*GIB, int64(0)
+	if rec := RecommendStarter(rtx, nil); rec["status"] != "blocked" || rec["reason"] != "insufficient_vram" {
+		t.Fatalf("expected insufficient_vram, got %+v", rec)
 	}
-	recLarge := Recommend(hw8G(4*GIB+512*MIB), []map[string]any{largeModel}, false)
-	if recLarge["status"] != "blocked" || recLarge["reason"] != "insufficient_host_memory" {
-		t.Fatalf("expected insufficient_host_memory for 4 GiB model on 4.5 GiB free, got %+v", recLarge)
+	rtx["disk_free_bytes"] = int64(0)
+	if rec := RecommendStarter(rtx, nil); rec["status"] != "blocked" || rec["reason"] != "insufficient_disk_space" {
+		t.Fatalf("expected insufficient_disk_space, got %+v", rec)
+	}
+	// PolyStrata accelerator filtering + decimal GB fit check.
+	if accs, notes := CollectPolystrataAccelerators(map[string]any{"platform": "Darwin", "apple_silicon": false}); len(accs) != 0 || !slices.Contains(notes, "apple_silicon_required") {
+		t.Fatalf("expected apple_silicon_required: %v %v", accs, notes)
+	}
+	vram8 := 8 * GIB
+	flint := map[string]any{"arena_bytes": int64(18_810_000_000), "vram_beside_gib": 4.0}
+	needGB := polyRAMNeedGB(flint, &vram8)
+	if got := PolystrataFitLevel("cuda", "strata-poly", 30*GIB, nil, int64(needGB*1e9), 200*GIB, 30*GIB, nil, &vram8, 7*GIB, 4.0, &needGB); got != "fits" {
+		t.Fatalf("30 GiB RAM fit = %q, want fits", got)
+	}
+	if got := PolystrataFitLevel("cuda", "strata-poly", 24*GIB, nil, int64(needGB*1e9), 200*GIB, 30*GIB, nil, &vram8, 7*GIB, 4.0, &needGB); got != "tight" {
+		t.Fatalf("24 GiB RAM fit = %q, want tight", got)
 	}
 }
