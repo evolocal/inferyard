@@ -287,7 +287,7 @@ func AcquirePolystrataModel(ctx context.Context, opts PolystrataModelAcquireOpti
 			}
 		}
 		if isPack {
-			if _, hasStrata := config.FindPolystrataEngineBinaries(instRoot, sys, "")["strata"]; !hasStrata {
+			if _, hasStrata := config.FindPolystrataOnlyEngineBinaries(instRoot, sys, "")["strata"]; !hasStrata {
 				chk := opts.XcodeCLTCheck
 				if chk == nil {
 					chk = func() bool { return psDefaultXcodeCLTCheck(ctx) }

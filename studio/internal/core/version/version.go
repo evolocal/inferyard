@@ -14,6 +14,7 @@ import (
 var (
 	buildVersionPattern           = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{3,})(?:[^0-9]|$)`)
 	semverVersionPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+))?(?:\.post(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
+	ninferVersionPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)\.ninfer(\d+)$`)
 	llamaServerVersionLinePattern = regexp.MustCompile(`(?i)\bversion:\s*(\d{3,})\b`)
 	llamaServerBuildNumberPattern = regexp.MustCompile(`(?i)\bbuild\s+(\d{3,})\b`)
 	urlReleaseTagPattern          = regexp.MustCompile(`/releases/download/([^/]+)/`)
@@ -144,7 +145,16 @@ func ParseBuildVersion(raw string) (int, bool) {
 
 // ParseSemverVersion parses a flexible semver string (optional leading "v", optional patch, prerelease, .postN, +build).
 func ParseSemverVersion(raw string) (Semver, bool) {
-	m := semverVersionPattern.FindStringSubmatch(strings.TrimSpace(raw))
+	trimmed := strings.TrimSpace(raw)
+	if nm := ninferVersionPattern.FindStringSubmatch(trimmed); len(nm) == 4 {
+		major, err1 := strconv.Atoi(nm[1])
+		minor, err2 := strconv.Atoi(nm[2])
+		patch, err3 := strconv.Atoi(nm[3])
+		if err1 == nil && err2 == nil && err3 == nil && major >= 0 && minor >= 0 && patch >= 0 {
+			return Semver{Major: major, Minor: minor, Patch: patch}, true
+		}
+	}
+	m := semverVersionPattern.FindStringSubmatch(trimmed)
 	if len(m) < 3 {
 		return Semver{}, false
 	}
@@ -246,6 +256,8 @@ func NormalizeCatalogFamilyID(candidates ...string) string {
 			return "mlx-lm"
 		case strings.Contains(lower, "vllm"):
 			return "vllm"
+		case strings.Contains(lower, "ninfer"):
+			return "ninfer"
 		}
 	}
 	return ""

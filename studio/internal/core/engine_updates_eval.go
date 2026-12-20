@@ -17,6 +17,7 @@ type engineUpdateEvalInput struct {
 	platform           string
 	remoteNode         bool
 	defaultVLLMPyMinor string
+	defaultPyMinors    map[string]string
 }
 
 type engineUpdateEvalContext struct {
@@ -113,12 +114,16 @@ func (ec *engineUpdateEvalContext) buildCandidate(name, familyID string, family 
 	if !ec.input.remoteNode && hasEntry {
 		entryPyMinor = venvPythonMinorFromEntry(entry)
 	}
+	familyDefaultPyMinor := strings.TrimSpace(ec.input.defaultPyMinors[familyID])
+	if familyDefaultPyMinor == "" && (familyID == "vllm" || len(ec.input.defaultPyMinors) == 0) {
+		familyDefaultPyMinor = strings.TrimSpace(ec.input.defaultVLLMPyMinor)
+	}
 	return engineEvalCandidate{
 		name: name, familyID: familyID, family: family, entry: entry, hasEntry: hasEntry,
 		candidates: []string{strings.TrimSpace(elig.Version), strings.TrimSpace(ec.input.versionByName[name]), strings.TrimSpace(entry.engine.Version), verifiedRelease},
 		dist:       dist, remoteKey: remoteKey,
 		wantCUDA: detectEvalWantCUDA(entry, hasEntry, ec.input.remoteNode),
-		pyMinor:  cmp.Or(version.ParsePythonMinor(entry.engine.Python), entryPyMinor, strings.TrimSpace(ec.input.defaultVLLMPyMinor), "12"),
+		pyMinor:  cmp.Or(version.ParsePythonMinor(entry.engine.Python), entryPyMinor, familyDefaultPyMinor, "12"),
 	}
 }
 
@@ -221,8 +226,12 @@ func (ec *engineUpdateEvalContext) populateFamilySpecificBaseline(cand *engineEv
 		ec.populatePolystrataBaseline(cand, info, platform)
 	case "mlx-lm":
 		ec.populateMLXLMBaseline(cand, info)
-	case "vllm", "omlx":
+	case "vllm":
 		if info.HasUpdate && (platform != "darwin/arm64" || cand.pyMinor == "12") {
+			info.WheelURLs = catalogManagedWheelURLs(cand.family, info.ReleaseID, platform)
+		}
+	case "omlx":
+		if info.HasUpdate && platform == "darwin/arm64" && cand.pyMinor == "12" {
 			info.WheelURLs = catalogManagedWheelURLs(cand.family, info.ReleaseID, platform)
 		}
 	}
@@ -408,6 +417,8 @@ func resolveEngineUpdateAction(info EngineUpdateInfo, entry registryEntry, hasEn
 		return resolveOMLXUpdateAction(info, entry, hasEntry, platform, remoteNode)
 	case "strata":
 		return resolveManagedArchiveUpdateAction(remoteNode, info.DownloadURL, info.ArchiveSHA256)
+	case "ninfer":
+		return EngineUpdateActionDrawer, ""
 	}
 	return EngineUpdateActionDrawer, ""
 }

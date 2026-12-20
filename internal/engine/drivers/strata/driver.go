@@ -105,7 +105,11 @@ func (*Driver) UnloadBeforeStop(ctx context.Context, endpoint string) error {
 }
 
 var (
-	_ engine.Driver           = (*Driver)(nil)
-	_ engine.EnvHookProvider  = (*Driver)(nil)
-	_ engine.GracefulUnloader = (*Driver)(nil)
+	_ engine.Driver                 = (*Driver)(nil)
+	_ engine.EnvHookProvider        = (*Driver)(nil)
+	_ engine.GracefulUnloader       = (*Driver)(nil)
+	_ engine.StartupEvidenceParser  = (*Driver)(nil)
+	_ engine.LaunchArgBuilder       = (*Driver)(nil)
+	_ engine.UpdateStrategyProvider = (*Driver)(nil)
+	_ engine.TuningSpecProvider     = (*Driver)(nil)
 )

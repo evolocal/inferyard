@@ -1,10 +1,10 @@
 package inferyard
 
-import "inferyard/internal/engine"
-
 import (
 	"encoding/json"
 	"slices"
+
+	"inferyard/internal/engine"
 )
 
 type ExitStatus string
@@ -103,7 +103,30 @@ func SupportsParamTuning(family string) bool {
 	if caps, ok := engine.CapabilitiesOf(family); ok {
 		return caps.SupportsParamTuning
 	}
-	return family != PolystrataFamily && family != StrataFamily
+	return family != PolystrataFamily && family != StrataFamily && family != "ninfer"
+}
+
+// TuningSpecOf returns the driver-owned UI tuning metadata for family.
+func TuningSpecOf(family string) engine.TuningSpec {
+	if drv, ok := engine.Lookup(family); ok {
+		if provider, ok := drv.(engine.TuningSpecProvider); ok {
+			return provider.TuningSpec()
+		}
+	}
+	return engine.TuningSpec{
+		Supported:       SupportsParamTuning(family),
+		SectionTitleKey: "services.params.tuning.llama_title",
+	}
+}
+
+// UpdateSpecOf returns the driver-owned upgrade specification for family.
+func UpdateSpecOf(family string) (engine.UpdateSpec, bool) {
+	if drv, ok := engine.Lookup(family); ok {
+		if provider, ok := drv.(engine.UpdateStrategyProvider); ok {
+			return provider.UpdateSpec(), true
+		}
+	}
+	return engine.UpdateSpec{}, false
 }
 
 // UsesReasoningEffort reports whether family toggles thinking via reasoning_effort.

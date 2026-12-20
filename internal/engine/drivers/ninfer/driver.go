@@ -30,7 +30,7 @@ func (*Driver) Meta() engine.Metadata {
 func (*Driver) Capabilities() engine.Capabilities {
 	return engine.Capabilities{
 		SupportsExtraArgs:   true,
-		SupportsParamTuning: true,
+		SupportsParamTuning: false,
 	}
 }
 
@@ -48,4 +48,10 @@ func (*Driver) Protocol() engine.ProtocolSpec {
 	}
 }
 
-var _ engine.Driver = (*Driver)(nil)
+var (
+	_ engine.Driver                 = (*Driver)(nil)
+	_ engine.StartupEvidenceParser  = (*Driver)(nil)
+	_ engine.LaunchArgBuilder       = (*Driver)(nil)
+	_ engine.UpdateStrategyProvider = (*Driver)(nil)
+	_ engine.TuningSpecProvider     = (*Driver)(nil)
+)

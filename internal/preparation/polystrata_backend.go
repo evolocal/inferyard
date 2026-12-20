@@ -292,10 +292,19 @@ func selectPolystrataBackend(
 	}
 	root := strVal(installation["working_directory"])
 	if engineDir == "" {
-		bins := config.FindPolystrataEngineBinaries(root, system, "")
-		chosen := bins["poly"]
-		if chosen == "" {
+		var chosen string
+		if strVal(installation["family"]) == "strata" {
+			bins := config.FindStrataEngineBinaries(root, system, "")
 			chosen = bins["strata"]
+			if chosen == "" {
+				chosen = bins["strata_q4"]
+			}
+		} else {
+			bins := config.FindPolystrataOnlyEngineBinaries(root, system, "")
+			chosen = bins["poly"]
+			if chosen == "" {
+				chosen = bins["strata"]
+			}
 		}
 		if chosen != "" {
 			engineDir, _ = splitRawParentBase(chosen)

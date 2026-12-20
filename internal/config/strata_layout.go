@@ -8,8 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"inferyard/internal/evidence"
 )
 
 var (
@@ -281,74 +279,4 @@ func ResolvePolystrataServerScript(root string) string {
 // ResolvePolystrataSetupScript mirrors detect_polystrata.py:resolve_polystrata_setup_script.
 func ResolvePolystrataSetupScript(root string) string {
 	return resolvePolystrataScript(root, "setup.py")
-}
-
-// FindPolystrataEngineBinaries mirrors detect_polystrata.py:find_polystrata_engine_binaries.
-func FindPolystrataEngineBinaries(root, system, backend string) map[string]string {
-	if system == "" {
-		system = currentPlatformSystem()
-	}
-	suffix := ""
-	if system == "Windows" {
-		suffix = ".exe"
-	}
-	var polyCands, strataCands []string
-	for _, parts := range polyRelDirs {
-		segs := append([]string{root}, parts...)
-		segs = append(segs, "strata-poly"+suffix)
-		polyCands = append(polyCands, filepath.Join(segs...))
-	}
-	for _, parts := range strataRelPaths {
-		last := parts[len(parts)-1]
-		if system == "Windows" && last != "strata" {
-			continue
-		}
-		segs := append([]string{root}, parts[:len(parts)-1]...)
-		segs = append(segs, last+suffix)
-		strataCands = append(strataCands, filepath.Join(segs...))
-	}
-	found := map[string]string{}
-	for _, group := range []struct {
-		role  string
-		cands []string
-	}{{"poly", polyCands}, {"strata", strataCands}} {
-		for _, cand := range group.cands {
-			parent := filepath.Dir(cand)
-			if !isSymlinkPath(parent) && !isSymlinkPath(filepath.Dir(parent)) && isUsableBinary(cand, system) {
-				if res, ok := safeResolveStrict(cand); ok {
-					found[group.role] = res
-					break
-				}
-			}
-		}
-	}
-	for role, cand := range findQ4LiteBinaries(root, system, backend) {
-		if _, exists := found[role]; !exists {
-			found[role] = cand
-		}
-	}
-	return found
-}
-
-// ValidatePolystrataLayout mirrors detect_polystrata.py:validate_polystrata_layout.
-func ValidatePolystrataLayout(root, executable, system string) (map[string]string, error) {
-	if system == "" {
-		system = currentPlatformSystem()
-	}
-	if ResolvePolystrataServerScript(root) == "" {
-		return nil, &evidence.PreflightError{Code: "local_engine_polystrata_server_missing"}
-	}
-	polyPy := filepath.Join(root, "polystrata.py")
-	polyInfo, polyErr := os.Stat(polyPy)
-	if ResolvePolystrataSetupScript(root) == "" && (polyErr != nil || !polyInfo.Mode().IsRegular()) {
-		return nil, &evidence.PreflightError{Code: "local_engine_polystrata_layout_invalid"}
-	}
-	if !isUsableBinary(executable, system) {
-		return nil, &evidence.PreflightError{Code: "local_engine_executable_invalid"}
-	}
-	bins := FindPolystrataEngineBinaries(root, system, "")
-	if len(bins) == 0 {
-		return nil, &evidence.PreflightError{Code: "local_engine_polystrata_engine_missing"}
-	}
-	return bins, nil
 }

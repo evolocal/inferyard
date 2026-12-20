@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/version"
@@ -40,8 +41,13 @@ func sanitizeEngineUpdateOutName(prefix, version string) string {
 }
 
 func engineUpdateDisplayTitle(familyID, engineName string) string {
+	if drv, ok := engine.Lookup(familyID); ok {
+		if name := strings.TrimSpace(drv.Meta().DisplayName); name != "" {
+			return name
+		}
+	}
 	if title, ok := map[string]string{
-		"llama-cpp": "llama.cpp", "polystrata": "PolyStrata", "strata": "Strata", "mlx-lm": "mlx-lm", "omlx": "oMLX", "vllm": "vLLM",
+		"llama-cpp": "llama.cpp", "polystrata": "PolyStrata", "strata": "Strata", "mlx-lm": "mlx-lm", "omlx": "oMLX", "vllm": "vLLM", "ninfer": "NInfer",
 	}[familyID]; ok {
 		return title
 	}
@@ -213,9 +219,19 @@ func (s *Service) startDownloadEngineUpdate(
 func (s *Service) startManagedEngineUpdate(
 	name string, info EngineUpdateInfo, entry registryEntry, hasEntry bool,
 ) (DownloadTask, *ApiError) {
-	if info.Family == "strata" {
+	switch info.Family {
+	case "strata":
 		return s.startStrataEngineUpdate(name, info, entry, hasEntry)
+	case "polystrata":
+		return s.startPolystrataEngineUpdate(name, info, entry, hasEntry)
+	default:
+		return DownloadTask{}, engineUpdateManualRequiredErr()
 	}
+}
+
+func (s *Service) startPolystrataEngineUpdate(
+	name string, info EngineUpdateInfo, entry registryEntry, hasEntry bool,
+) (DownloadTask, *ApiError) {
 	if strings.TrimSpace(info.DownloadURL) == "" || strings.TrimSpace(info.PrebuiltURL) == "" {
 		return DownloadTask{}, engineUpdateManualRequiredErr()
 	}

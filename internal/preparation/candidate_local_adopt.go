@@ -75,9 +75,20 @@ func candAdoptStrataService(args []string, cwd string, target candAdoptTarget) (
 	if !ok || payload == nil {
 		return nil, provisioning.NewPrepError("polystrata_config_invalid", 2, nil)
 	}
-	runningAsset, existingCtx, _, runningTok, err := config.InspectPolystrataPayload(
-		payload, polystrataBases(target.installation, psCfgPath), true,
+	var (
+		runningAsset string
+		existingCtx  *int64
+		runningTok   string
 	)
+	if strVal(target.installation["family"]) == "strata" {
+		runningAsset, existingCtx, _, runningTok, err = config.InspectStrataPayload(
+			payload, polystrataBases(target.installation, psCfgPath), true,
+		)
+	} else {
+		runningAsset, existingCtx, _, runningTok, err = config.InspectPolystrataPayload(
+			payload, polystrataBases(target.installation, psCfgPath), true,
+		)
+	}
 	if err != nil {
 		return nil, wrapPrepError(err)
 	}

@@ -1,14 +1,15 @@
 package evidence
 
 import (
-	"encoding/json"
 	"io"
 	"math"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"inferyard/internal/engine"
+	"inferyard/internal/enginekit/flagparse"
 )
 
 // StartupParametersDefinition identifies the structured startup parameter verification payload.
@@ -17,7 +18,7 @@ const StartupParametersDefinition = "startup-parameters.v1"
 const (
 	startupLogHeadBytes    = 64 * 1024
 	startupLogTailBytes    = 16 * 1024
-	startupLogTruncatedSep = "\n...\n"
+	startupLogTruncatedSep = flagparse.StartupLogTruncatedSep
 )
 
 type observedStartupParam struct {
@@ -71,7 +72,8 @@ func VerifyStartupParameters(cfg map[string]any, capabilities map[string]any, ra
 
 	requested := extractRequestedStartupParams(family, eng, args, expectedCtx, hasCtx)
 	observed := map[string]observedStartupParam{}
-	extractLogObservedParams(family, rawLog, hasLlamaDraft(requested), observed)
+	hasDraft := requested["draft_model"] != "" || strings.Contains(strings.ToLower(requested["spec_type"]), "draft")
+	extractLogObservedParams(family, rawLog, hasDraft, observed)
 	extractHTTPObservedParams(family, eng, capabilities, observed)
 
 	allKeysSet := make(map[string]struct{}, len(requested)+len(observed))
@@ -142,173 +144,27 @@ func VerifyStartupParameters(cfg map[string]any, capabilities map[string]any, ra
 	}
 }
 
-func decodeEndpointJSON(raw any) map[string]any {
-	rec, ok := asMap(raw)
-	if !ok || rec["available"] != true {
-		return nil
-	}
-	bodyStr, ok := rec["body"].(string)
-	if !ok || strings.TrimSpace(bodyStr) == "" {
-		return nil
-	}
-	var parsed map[string]any
-	dec := json.NewDecoder(strings.NewReader(bodyStr))
-	dec.UseNumber()
-	if err := dec.Decode(&parsed); err != nil {
-		return nil
-	}
-	return parsed
-}
-
-func lastSubmatch(re *regexp.Regexp, s string) string {
-	all := re.FindAllStringSubmatch(s, -1)
-	if len(all) == 0 || len(all[len(all)-1]) < 2 {
-		return ""
-	}
-	return all[len(all)-1][1]
-}
-
-func normalizeBoolToggle(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "1", "true", "on", "enabled", "yes":
-		return "on"
-	case "0", "false", "off", "disabled", "no":
-		return "off"
-	case "auto":
-		return "auto"
-	default:
-		return strings.ToLower(strings.TrimSpace(raw))
-	}
-}
-
-func normalizeSpecTypeList(raw string) string {
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
-			out = append(out, t)
-		}
-	}
-	return strings.Join(out, ",")
-}
-
-func parseByteSize(raw string) (float64, bool) {
-	s := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
-	if s == "" {
-		return 0, false
-	}
-	units := []struct {
-		suffix string
-		mult   float64
-	}{
-		{"TIB", 1024 * 1024 * 1024 * 1024},
-		{"GIB", 1024 * 1024 * 1024},
-		{"MIB", 1024 * 1024},
-		{"KIB", 1024},
-		{"TB", 1024 * 1024 * 1024 * 1024},
-		{"GB", 1024 * 1024 * 1024},
-		{"MB", 1024 * 1024},
-		{"KB", 1024},
-		{"B", 1},
-	}
-	for _, u := range units {
-		if strings.HasSuffix(s, u.suffix) {
-			numStr := strings.TrimSpace(s[:len(s)-len(u.suffix)])
-			v, err := strconv.ParseFloat(numStr, 64)
-			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-				return 0, false
-			}
-			return v * u.mult, true
-		}
-	}
-	v, err := strconv.ParseFloat(s, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-		return 0, false
-	}
-	return v, true
-}
-
-func parseGigabytes(raw string) (float64, bool) {
-	s := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
-	if s == "" {
-		return 0, false
-	}
-	for _, suf := range []string{"GIB", "GB", "G"} {
-		if strings.HasSuffix(s, suf) {
-			s = strings.TrimSpace(s[:len(s)-len(suf)])
-			break
-		}
-	}
-	v, err := strconv.ParseFloat(s, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-		return 0, false
-	}
-	return v, true
-}
-
-func formatGiBFromBytes(b int64) string {
-	gb := float64(b) / (1024 * 1024 * 1024)
-	rounded := math.Round(gb*100) / 100
-	return strconv.FormatFloat(rounded, 'f', -1, 64)
-}
-
 func startupParamMatches(family, key, req string, obs observedStartupParam) bool {
 	if key == "flash_attention" {
-		rn := normalizeBoolToggle(req)
-		on := normalizeBoolToggle(obs.value)
+		rn := flagparse.NormalizeBoolToggle(req)
+		on := flagparse.NormalizeBoolToggle(obs.value)
 		if rn == "auto" {
 			return on == "on" || on == "off" || on == "auto"
 		}
 		return rn == on
 	}
 	if key == "no_cache" || key == "vision" {
-		return normalizeBoolToggle(req) == normalizeBoolToggle(obs.value)
+		return flagparse.NormalizeBoolToggle(req) == flagparse.NormalizeBoolToggle(obs.value)
 	}
-	if family == "llama-cpp" && key == "spec_type" {
-		return normalizeSpecTypeList(req) == normalizeSpecTypeList(obs.value)
-	}
-	if family == "llama-cpp" && key == "gpu_layers" {
-		reqLow := strings.ToLower(strings.TrimSpace(req))
-		if reqLow == "auto" || reqLow == "all" || reqLow == "-1" {
-			return obs.value != ""
-		}
-		if reqInt, err := strconv.Atoi(reqLow); err == nil {
-			if reqInt == 0 {
-				return strings.HasPrefix(obs.value, "0/")
+	if drv, ok := engine.Lookup(family); ok {
+		if matcher, ok := drv.(engine.StartupParamMatcher); ok {
+			if matched, handled := matcher.MatchStartupParam(key, req, engine.ObservedParam{
+				Value:  obs.value,
+				Source: obs.source,
+				Full:   obs.full,
+			}); handled {
+				return matched
 			}
-			if offStr, totalStr, ok := strings.Cut(obs.value, "/"); ok {
-				offInt, err2 := strconv.Atoi(offStr)
-				totalInt, err3 := strconv.Atoi(totalStr)
-				if err2 == nil && err3 == nil {
-					return offInt == reqInt || (obs.full && reqInt >= totalInt)
-				}
-			}
-		}
-	}
-	if family == "omlx" && key == "memory_guard_gb" {
-		rf, ok1 := parseGigabytes(req)
-		of, ok2 := parseGigabytes(obs.value)
-		if ok1 && ok2 {
-			tol := 0.01
-			if obs.source == "startup_log" {
-				// oMLX formats startup ceiling logs with Python ":.1f" GB precision.
-				tol = 0.06
-			}
-			return math.Abs(rf-of) <= tol
-		}
-	}
-	if family == "omlx" && (key == "hot_cache_max_size" || key == "paged_ssd_cache_max_size") {
-		rb, ok1 := parseByteSize(req)
-		ob, ok2 := parseByteSize(obs.value)
-		if ok1 && ok2 {
-			if rb == 0 || ob == 0 {
-				return rb == ob
-			}
-			if obs.source == "startup_log" {
-				// oMLX formats startup cache sizes with ":.1f" GiB precision.
-				return math.Abs(rb-ob) <= 0.06*1024*1024*1024
-			}
-			return math.Abs(rb-ob) <= 1e-6*math.Max(rb, ob)
 		}
 	}
 	if key == "gpu_memory_utilization" {

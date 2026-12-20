@@ -208,7 +208,12 @@ func discoverPolystrataTokenizerDir(installation map[string]any, modelInput stri
 		if !ok || payload == nil {
 			continue
 		}
-		asset, _, _, tok, err := config.InspectPolystrataPayload(payload, polystrataBases(installation, cfgFile), false)
+		var asset, tok string
+		if strVal(installation["family"]) == "strata" {
+			asset, _, _, tok, err = config.InspectStrataPayload(payload, polystrataBases(installation, cfgFile), false)
+		} else {
+			asset, _, _, tok, err = config.InspectPolystrataPayload(payload, polystrataBases(installation, cfgFile), false)
+		}
 		if err != nil {
 			continue
 		}

@@ -220,7 +220,7 @@ func psVerifyPolystrataInstallation(outPath, dataPath, system string, requireCon
 	if venvPy == "" {
 		return nil, nil, nil, mkErr("polystrata_venv_missing")
 	}
-	bins, err := config.ValidatePolystrataLayout(outPath, venvPy, system)
+	bins, err := config.ValidatePolystrataOnlyLayout(outPath, venvPy, system)
 	if err != nil {
 		return nil, nil, nil, mkErr(err.Error())
 	}

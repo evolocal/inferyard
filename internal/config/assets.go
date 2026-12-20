@@ -77,7 +77,15 @@ func verifyPolystrataConfig(ctx context.Context, cfg, declaration map[string]any
 	if dd := stringVal(declaration["data_dir"]); dd != "" {
 		bases = append(bases, dd)
 	}
-	assetPath, ctxPtr, _, _, err := InspectPolystrataPayload(payload, bases, true)
+	var (
+		assetPath string
+		ctxPtr    *int64
+	)
+	if stringVal(eng["family"]) == "strata" {
+		assetPath, ctxPtr, _, _, err = InspectStrataPayload(payload, bases, true)
+	} else {
+		assetPath, ctxPtr, _, _, err = InspectPolystrataPayload(payload, bases, true)
+	}
 	if err != nil {
 		var pe *PreparationError
 		if errors.As(err, &pe) {

@@ -16,6 +16,7 @@ import (
 
 	"inferyard/internal/config"
 	"inferyard/internal/embedded"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
@@ -198,86 +199,39 @@ func darwinConfirmedNoMetal(ctx context.Context, system string, override *bool) 
 	return darwinConfirmedNoMetalHost(ctx)
 }
 
-func startupStrata(cwd string, network []string, opts LocalLaunchOptions) ([]string, error) {
-	if opts.PolystrataConfig == "" {
-		return nil, provisioning.NewPrepError("polystrata_config_required", 2, nil)
+func prepareLaunchArgRequest(family, exe, cwd, system string, network []string, opts LocalLaunchOptions) (engine.LaunchArgRequest, error) {
+	req := engine.LaunchArgRequest{
+		Executable:         exe,
+		WorkingDirectory:   cwd,
+		ModelPath:          opts.ModelPath,
+		ServedModel:        opts.ServedModel,
+		ContextSize:        opts.ContextSize,
+		NetworkArgs:        network,
+		System:             system,
+		Backend:            opts.Backend,
+		Standalone:         opts.Standalone,
+		RuntimeConfig:      opts.PolystrataConfig,
+		PLEPaths:           opts.PLEPaths,
+		OMLXBasePath:       opts.OMLXBasePath,
+		ExecutableIsPython: isPythonBinaryName(strings.ToLower(pathBaseRaw(exe))),
+		VLLMEager:          opts.Backend == "cpu" || system == "Darwin",
 	}
-	serverPy := config.ResolveStrataServerScript(cwd)
-	if serverPy == "" {
-		serverPy = filepath.Join(cwd, "serve", "server.py")
-	}
-	args := []string{serverPy, "--engine", "strata", "--config", opts.PolystrataConfig}
-	return append(args, network...), nil
-}
-
-func startupPolystrata(cwd string, network []string, opts LocalLaunchOptions) ([]string, error) {
-	if opts.PolystrataConfig == "" {
-		return nil, provisioning.NewPrepError("polystrata_config_required", 2, nil)
-	}
-	serverPy := config.ResolvePolystrataServerScript(cwd)
-	if serverPy == "" {
-		serverPy = filepath.Join(cwd, "serve", "server.py")
-	}
-	args := []string{serverPy, "--engine", "strata", "--config", opts.PolystrataConfig}
-	return append(args, network...), nil
-}
-
-func startupOMLX(inst map[string]any, model string, network []string, opts LocalLaunchOptions) []string {
-	exeName := strings.ToLower(pathBaseRaw(strVal(inst["executable"])))
-	var args []string
-	if isPythonBinaryName(exeName) {
-		args = []string{"-m", "omlx.cli", "serve"}
-	} else {
-		args = []string{"serve"}
-	}
-	args = append(args, "--model-dir", model)
-	if strings.TrimSpace(model) != "" {
-		args = append(args, "--no-hf-cache")
-	}
-	args = append(args, network...)
-	if opts.OMLXBasePath != "" {
-		args = append(args, "--base-path", opts.OMLXBasePath)
-	}
-	if !opts.Standalone {
-		args = append(args, "--headless", "--max-concurrent-requests", "1", "--no-cache")
-	}
-	return args
-}
-
-func startupLlamaCpp(model, servedModel string, contextSize int, network []string, system string, opts LocalLaunchOptions) []string {
-	ngl := "99"
-	if opts.Backend == "cpu" {
-		ngl = "0"
-	} else if opts.Standalone && system != "Darwin" {
-		ngl = "auto"
-	}
-	args := []string{"-m", model}
-	for _, p := range opts.PLEPaths {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			args = append(args, "--ple", trimmed)
+	switch family {
+	case "strata":
+		req.ServerScriptPath = config.ResolveStrataServerScript(cwd)
+	case "polystrata":
+		req.ServerScriptPath = config.ResolvePolystrataServerScript(cwd)
+	case "ninfer":
+		if opts.Standalone {
+			info := platforms.InspectNinferFile(opts.ModelPath, "")
+			req.HasMTP, _ = info["has_mtp"].(bool)
+		}
+	case "mlx-lm":
+		if err := prepareMLXLaunchRequest(&req, exe, opts); err != nil {
+			return engine.LaunchArgRequest{}, err
 		}
 	}
-	args = append(args, "-ngl", ngl, "-c", strconv.Itoa(contextSize))
-	if opts.Standalone {
-		args = append(args, "--metrics")
-	} else {
-		args = append(args, "-np", "1", "--metrics", "--no-context-shift")
-	}
-	args = append(args, "--alias", servedModel)
-	return append(args, network...)
-}
-
-func startupNinfer(model, servedModel string, contextSize int, network []string, opts LocalLaunchOptions) ([]string, error) {
-	if !opts.Standalone {
-		return nil, provisioning.NewPrepError("local_engine_family_unsupported", 2, nil)
-	}
-	info := platforms.InspectNinferFile(model, "")
-	hasMTP, _ := info["has_mtp"].(bool)
-	args := []string{model, "--max-context", strconv.Itoa(contextSize), "--model-id", servedModel, "--kv-dtype", "int8"}
-	if hasMTP {
-		args = append(args, "--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp")
-	}
-	return append(args, network...), nil
+	return req, nil
 }
 
 func mlxRuntimeRoots(inst map[string]any) []string {
@@ -302,14 +256,13 @@ func mlxTiktokenRequiredErr(modelType string) error {
 	}
 }
 
-func startupMLXLM(network []string, opts LocalLaunchOptions) ([]string, error) {
-	exe := strings.TrimSpace(strVal(opts.Installation["executable"]))
+func prepareMLXLaunchRequest(req *engine.LaunchArgRequest, exe string, opts LocalLaunchOptions) error {
 	roots := mlxRuntimeRoots(opts.Installation)
 	if opts.Standalone {
-		plan := engines.ResolveMLXStandaloneServer(opts.ModelPath, exe, roots...)
+		plan := engines.ResolveMLXStandaloneServer(opts.ModelPath, strings.TrimSpace(exe), roots...)
 		if plan.NeedsVLM && !plan.HasVLM {
 			msg := fmt.Sprintf("model architecture %q requires mlx-vlm>=%s in the mlx-lm virtual environment", plan.ModelType, engines.MinMLXVLMVersion)
-			return nil, &provisioning.PreparationError{
+			return &provisioning.PreparationError{
 				Reason: "mlx_vlm_required",
 				Code:   2,
 				Details: map[string]any{
@@ -323,52 +276,27 @@ func startupMLXLM(network []string, opts LocalLaunchOptions) ([]string, error) {
 			}
 		}
 		if plan.NeedsTiktoken && plan.HasVenv && !plan.HasTiktoken {
-			return nil, mlxTiktokenRequiredErr(plan.ModelType)
+			return mlxTiktokenRequiredErr(plan.ModelType)
 		}
-		mod := "mlx_lm.server"
-		if plan.Module == "mlx_vlm.server" {
-			mod = "mlx_vlm.server"
-		}
-		args := []string{"-m", mod, "--model", opts.ModelPath}
-		return append(args, network...), nil
+		req.UseMLXVLM = plan.Module == "mlx_vlm.server"
+		return nil
 	}
 	if engines.ModelNeedsTiktoken(opts.ModelPath) {
-		if venvDir := engines.ResolveVenvDir(exe, roots...); venvDir != "" && !engines.HasVenvPackage(venvDir, "tiktoken") {
+		if venvDir := engines.ResolveVenvDir(strings.TrimSpace(exe), roots...); venvDir != "" && !engines.HasVenvPackage(venvDir, "tiktoken") {
 			modelType, _, _ := engines.ReadDirectoryModelType(opts.ModelPath)
-			return nil, mlxTiktokenRequiredErr(modelType)
+			return mlxTiktokenRequiredErr(modelType)
 		}
 	}
 	mat, err := MaterializeFormalMLXScript(opts.StateDir)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	args := []string{mat.FormalPath, "--model", opts.ModelPath, "--max-model-len", strconv.Itoa(opts.ContextSize), "--served-model-name", opts.ServedModel}
-	return append(args, network...), nil
-}
-
-func startupVLLM(network []string, system string, opts LocalLaunchOptions) []string {
-	useEager := opts.Backend == "cpu" || system == "Darwin"
-	args := []string{"-m", "vllm.entrypoints.openai.api_server", "--model", opts.ModelPath, "--max-model-len", strconv.Itoa(opts.ContextSize)}
-	if !opts.Standalone {
-		args = append(args, "--max-num-seqs", "1")
-	}
-	if useEager {
-		args = append(args, "--enforce-eager")
-	}
-	args = append(args, "--gpu-memory-utilization", "0.40", "--served-model-name", opts.ServedModel)
-	return append(args, network...)
-}
-
-func startupPythonOpenAI(family string, network []string, system string, opts LocalLaunchOptions) ([]string, error) {
-	if family == "mlx-lm" {
-		return startupMLXLM(network, opts)
-	}
-	return startupVLLM(network, system, opts), nil
+	req.ServerScriptPath = mat.FormalPath
+	return nil
 }
 
 // BuildLocalLaunchSpec constructs concrete startup arguments and argv for a local engine
-// installation, matching config/local_engines/launch.py:startup for both standalone serve
-// plans and non-standalone candidate configs.
+// installation, delegating family-specific argv assembly to the registered engine driver.
 func BuildLocalLaunchSpec(opts LocalLaunchOptions) (LocalLaunchSpec, error) {
 	family := strVal(opts.Installation["family"])
 	cwd := strVal(opts.Installation["working_directory"])
@@ -376,28 +304,25 @@ func BuildLocalLaunchSpec(opts LocalLaunchOptions) (LocalLaunchSpec, error) {
 	system := normalizeHostOS(opts.System)
 	network := []string{"--host", "127.0.0.1", "--port", strconv.Itoa(opts.Port)}
 
-	var (
-		args []string
-		err  error
-	)
-	switch family {
-	case "strata":
-		args, err = startupStrata(cwd, network, opts)
-	case "polystrata":
-		args, err = startupPolystrata(cwd, network, opts)
-	case "omlx":
-		args = startupOMLX(opts.Installation, opts.ModelPath, network, opts)
-	case "llama-cpp":
-		args = startupLlamaCpp(opts.ModelPath, opts.ServedModel, opts.ContextSize, network, system, opts)
-	case "ninfer":
-		args, err = startupNinfer(opts.ModelPath, opts.ServedModel, opts.ContextSize, network, opts)
-	case "mlx-lm", "vllm":
-		args, err = startupPythonOpenAI(family, network, system, opts)
-	default:
+	drv, ok := engine.Lookup(family)
+	if !ok {
 		return LocalLaunchSpec{}, provisioning.NewPrepError("local_engine_family_unsupported", 2, nil)
 	}
+	builder, ok := drv.(engine.LaunchArgBuilder)
+	if !ok {
+		return LocalLaunchSpec{}, provisioning.NewPrepError("local_engine_family_unsupported", 2, nil)
+	}
+	req, err := prepareLaunchArgRequest(drv.ID(), exe, cwd, system, network, opts)
 	if err != nil {
 		return LocalLaunchSpec{}, err
+	}
+	args, err := builder.BuildLaunchArgs(req)
+	if err != nil {
+		var prepErr *provisioning.PreparationError
+		if errors.As(err, &prepErr) {
+			return LocalLaunchSpec{}, err
+		}
+		return LocalLaunchSpec{}, provisioning.NewPrepError(err.Error(), 2, nil)
 	}
 	var argv []string
 	if exe != "" {
