@@ -293,6 +293,8 @@ jobs:
             CHANGELOG.md
             scripts/install.sh
             scripts/install.ps1
+            tools/ensure_r2_cors.py
+            tools/publish_r2_release.py
             tools/release_ci.py
             tools/release_manifest.py
             tools/release_notes.py
@@ -356,7 +358,7 @@ jobs:
           args=(release create "$TAG" release-assets/* --target "$SOURCE_COMMIT" --title "$TAG" --notes-file release-notes.md)
           if [ "$IS_DRAFT" = "true" ]; then args+=(--draft); fi
           gh "${args[@]}"
-      - name: Publish latest.json to Cloudflare R2
+      - name: Publish release assets and latest.json to Cloudflare R2
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.draft == true) }}
         shell: bash
         env:
@@ -373,6 +375,14 @@ jobs:
           done
           python3 tools/release_manifest.py --tag "$TAG" --repo "$GH_REPO" --notes-file release-notes.md --assets-dir release-assets --out latest.json
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          aws s3 cp latest.json "s3://${R2_BUCKET}/latest.json" --endpoint-url "$ENDPOINT" --content-type "application/json; charset=utf-8" --cache-control "public, max-age=300"
-          aws s3 cp scripts/install.sh "s3://${R2_BUCKET}/install.sh" --endpoint-url "$ENDPOINT" --content-type "text/plain; charset=utf-8" --cache-control "public, max-age=300"
-          aws s3 cp scripts/install.ps1 "s3://${R2_BUCKET}/install.ps1" --endpoint-url "$ENDPOINT" --content-type "text/plain; charset=utf-8" --cache-control "public, max-age=300"
+          python3 tools/publish_r2_release.py \
+            --tag "$TAG" \
+            --bucket "$R2_BUCKET" \
+            --endpoint-url "$ENDPOINT" \
+            --assets-dir release-assets \
+            --manifest latest.json \
+            --install-sh scripts/install.sh \
+            --install-ps1 scripts/install.ps1
+          python3 tools/ensure_r2_cors.py \
+            --bucket "$R2_BUCKET" \
+            --endpoint-url "$ENDPOINT"

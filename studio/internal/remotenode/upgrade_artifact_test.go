@@ -71,6 +71,9 @@ func TestNodeCLIUpgradeRejectsInvalidParams(t *testing.T) {
 func TestNodeCLIUpgradeUntrustedHostAndRedirectRejection(t *testing.T) {
 	badURLs := []string{
 		"",
+		"http://updates.evolocal.ai/releases/v1.2.4/SHA256SUMS",
+		"https://user:pass@updates.evolocal.ai/releases/v1.2.4/SHA256SUMS",
+		"https://updates.evolocal.ai.evil.com/SHA256SUMS",
 		"http://github.com/evolocal/inferyard/releases/download/v1.2.4/SHA256SUMS",
 		"https://user:pass@github.com/evolocal/inferyard/releases/download/v1.2.4/SHA256SUMS",
 		"https://evil.example.com/SHA256SUMS",
@@ -83,6 +86,7 @@ func TestNodeCLIUpgradeUntrustedHostAndRedirectRejection(t *testing.T) {
 		}
 	}
 	for _, host := range []string{
+		"updates.evolocal.ai",
 		"github.com",
 		"api.github.com",
 		"objects.githubusercontent.com",
@@ -119,15 +123,26 @@ func TestNodeCLIUpgradeUntrustedHostAndRedirectRejection(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, ts.Listener.Addr().String())
 	}
 
-	_, err := fetchTrustedUpgradeBytesWithTransport(context.Background(), "https://github.com/redirect-evil", "", baseTransport)
-	var rpcErr *remote.RPCError
-	if !errors.As(err, &rpcErr) || rpcErr.Code != "untrusted_download_host" {
-		t.Fatalf("expected untrusted_download_host on evil redirect, got %v", err)
+	for _, evilURL := range []string{
+		"https://github.com/redirect-evil",
+		"https://updates.evolocal.ai/redirect-evil",
+	} {
+		_, err := fetchTrustedUpgradeBytesWithTransport(context.Background(), evilURL, "", baseTransport)
+		var rpcErr *remote.RPCError
+		if !errors.As(err, &rpcErr) || rpcErr.Code != "untrusted_download_host" {
+			t.Fatalf("expected untrusted_download_host on evil redirect from %s, got %v", evilURL, err)
+		}
 	}
 
-	got, err := fetchTrustedUpgradeBytesWithTransport(context.Background(), "https://github.com/redirect-trusted", "", baseTransport)
-	if err != nil || string(got) != "trusted-payload" {
-		t.Fatalf("trusted redirect failed: got=%q err=%v", string(got), err)
+	for _, okURL := range []string{
+		"https://github.com/redirect-trusted",
+		"https://updates.evolocal.ai/redirect-trusted",
+		"https://updates.evolocal.ai/payload",
+	} {
+		got, err := fetchTrustedUpgradeBytesWithTransport(context.Background(), okURL, "", baseTransport)
+		if err != nil || string(got) != "trusted-payload" {
+			t.Fatalf("trusted fetch %s failed: got=%q err=%v", okURL, string(got), err)
+		}
 	}
 }
 
@@ -135,27 +150,30 @@ func TestNodeCLIUpgradeChecksumMismatchAndConflictingSumsFailClosed(t *testing.T
 	h := startPairedHubHarness(t)
 	const targetVer = "1.2.4"
 	asset := officialInferyarddAssetName(targetVer, runtime.GOOS, runtime.GOARCH)
-	sumsURL, binURL := officialInferyarddReleaseURLs(targetVer, asset)
+	candidates := officialInferyarddReleaseURLCandidates(targetVer, asset)
 
 	goodBytes := []byte("real-binary-payload")
 	goodSum := sha256.Sum256(goodBytes)
 	goodHex := hex.EncodeToString(goodSum[:])
 	badHex := strings.Repeat("a", 64)
 
-	// 1. Checksum mismatch must fail closed without creating staged binary.
+	// 1. Checksum mismatch across all sources must fail closed without creating staged binary.
+	var fetchedURLs []string
 	agentMismatch, err := NewAgent(AgentOptions{
-		StateDir:      h.stateDir,
+		StateDir:               h.stateDir,
 		CLIVersion:             "0.0.45",
 		UpgradeSkipHostRefresh: true,
 		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
-			switch rawURL {
-			case sumsURL:
-				return []byte(fmt.Sprintf("%s  ./%s\n", badHex, asset)), nil
-			case binURL:
-				return goodBytes, nil
-			default:
-				return nil, fmt.Errorf("unexpected url %s", rawURL)
+			fetchedURLs = append(fetchedURLs, rawURL)
+			for _, c := range candidates {
+				switch rawURL {
+				case c.sumsURL:
+					return []byte(fmt.Sprintf("%s  ./%s\n", badHex, asset)), nil
+				case c.binURL:
+					return goodBytes, nil
+				}
 			}
+			return nil, fmt.Errorf("unexpected url %s", rawURL)
 		},
 	})
 	if err != nil {
@@ -166,6 +184,9 @@ func TestNodeCLIUpgradeChecksumMismatchAndConflictingSumsFailClosed(t *testing.T
 	_, rpcErr := agentMismatch.handleNodeCLIUpgrade(context.Background(), raw)
 	if rpcErr == nil || rpcErr.Code != "runtime_checksum_mismatch" {
 		t.Fatalf("expected runtime_checksum_mismatch, got %+v", rpcErr)
+	}
+	if len(fetchedURLs) != len(candidates)*2 {
+		t.Fatalf("expected primary+fallback checksum attempts (%d calls), got %v", len(candidates)*2, fetchedURLs)
 	}
 	if _, statErr := os.Lstat(filepath.Join(h.stateDir, "runtime", targetVer)); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("staged dir must not be written on checksum mismatch, statErr=%v", statErr)

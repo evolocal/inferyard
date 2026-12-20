@@ -403,3 +403,87 @@ func TestNodeCLIUpgradeLaunchAgentHandoffOnSupersede(t *testing.T) {
 		t.Fatalf("systemd handoff calls = %#v, want [%#v, %#v]", systemdCalls, wantDaemonReload, wantRestart)
 	}
 }
+
+func TestNodeCLIUpgradePrimaryR2AndGitHubFallback(t *testing.T) {
+	const targetVer = "1.2.4"
+	asset := officialInferyarddAssetName(targetVer, runtime.GOOS, runtime.GOARCH)
+	cands := officialInferyarddReleaseURLCandidates(targetVer, asset)
+	if len(cands) != 2 || !strings.HasPrefix(cands[0].sumsURL, officialPrimaryReleaseBaseURL+"/") ||
+		!strings.HasPrefix(cands[1].sumsURL, officialReleaseBaseURL+"/") {
+		t.Fatalf("unexpected release URL candidates: %+v", cands)
+	}
+	r2, gh := cands[0], cands[1]
+	goodBin := []byte("verified-inferyardd-payload")
+	goodSum := sha256.Sum256(goodBin)
+	goodSums := []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(goodSum[:]), asset))
+	badSums := []byte(fmt.Sprintf("%s  %s\n", strings.Repeat("0", 64), asset))
+
+	cases := []struct {
+		name       string
+		r2SumsErr  error
+		r2BinErr   error
+		r2BadSums  bool
+		cancelOnR2 bool
+		failGH     bool
+		wantCode   string
+		wantURLs   []string
+	}{
+		{"primary_r2_succeeds_without_fallback", nil, nil, false, false, false, "", []string{r2.sumsURL, r2.binURL}},
+		{"r2_http_404_falls_back_to_github", &remote.RPCError{Code: "cli_upgrade_failed", Message: "download returned HTTP 404"}, nil, false, false, false, "", []string{r2.sumsURL, gh.sumsURL, gh.binURL}},
+		{"r2_binary_http_500_falls_back_to_github", nil, &remote.RPCError{Code: "cli_upgrade_failed", Message: "download returned HTTP 500"}, false, false, false, "", []string{r2.sumsURL, r2.binURL, gh.sumsURL, gh.binURL}},
+		{"r2_network_error_falls_back_to_github", errors.New("dial tcp: connection refused"), nil, false, false, false, "", []string{r2.sumsURL, gh.sumsURL, gh.binURL}},
+		{"r2_checksum_mismatch_falls_back_to_github", nil, nil, true, false, false, "", []string{r2.sumsURL, r2.binURL, gh.sumsURL, gh.binURL}},
+		{"both_fail_returns_fallback_error", errors.New("r2 offline"), nil, false, false, true, "cli_upgrade_failed", []string{r2.sumsURL, gh.sumsURL}},
+		{"context_cancelled_skips_fallback", context.Canceled, nil, false, true, false, "cancelled", []string{r2.sumsURL}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var gotURLs []string
+			agent := &Agent{opts: AgentOptions{UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
+				gotURLs = append(gotURLs, rawURL)
+				switch rawURL {
+				case r2.sumsURL:
+					if tc.cancelOnR2 {
+						cancel()
+					}
+					if tc.r2SumsErr != nil {
+						return nil, tc.r2SumsErr
+					}
+					if tc.r2BadSums {
+						return badSums, nil
+					}
+					return goodSums, nil
+				case r2.binURL:
+					if tc.r2BinErr != nil {
+						return nil, tc.r2BinErr
+					}
+					return goodBin, nil
+				case gh.sumsURL:
+					if tc.failGH {
+						return nil, &remote.RPCError{Code: "cli_upgrade_failed", Message: "github HTTP 503"}
+					}
+					return goodSums, nil
+				case gh.binURL:
+					return goodBin, nil
+				default:
+					return nil, fmt.Errorf("unexpected url %s", rawURL)
+				}
+			}}}
+			gotBin, rpcErr := agent.downloadVerifiedUpgradeBinary(ctx, targetVer, "")
+			if !slices.Equal(gotURLs, tc.wantURLs) {
+				t.Fatalf("fetched URLs = %v, want %v", gotURLs, tc.wantURLs)
+			}
+			if tc.wantCode != "" {
+				if rpcErr == nil || rpcErr.Code != tc.wantCode {
+					t.Fatalf("err = %+v, want code %q", rpcErr, tc.wantCode)
+				}
+				return
+			}
+			if rpcErr != nil || string(gotBin) != string(goodBin) {
+				t.Fatalf("downloadVerifiedUpgradeBinary = (%q, %+v), want good binary", string(gotBin), rpcErr)
+			}
+		})
+	}
+}

@@ -24,10 +24,11 @@ import (
 )
 
 const (
-	officialReleaseBaseURL       = "https://github.com/evolocal/inferyard/releases/download"
-	maxUpgradeBinaryBytes  int64 = 256 * 1024 * 1024
-	upgradeHTTPTimeout           = 120 * time.Second
-	maxUpgradeRedirects          = 10
+	officialPrimaryReleaseBaseURL       = "https://updates.evolocal.ai/releases"
+	officialReleaseBaseURL              = "https://github.com/evolocal/inferyard/releases/download"
+	maxUpgradeBinaryBytes         int64 = 256 * 1024 * 1024
+	upgradeHTTPTimeout                  = 120 * time.Second
+	maxUpgradeRedirects                 = 10
 )
 
 // SupportedInferyarddTargets lists all release (GOOS, GOARCH) pairs published for inferyardd.
@@ -38,6 +39,7 @@ var (
 	sha256LineRE    = regexp.MustCompile(`^([0-9a-fA-F]{64})\s+\*?(\S+)$`)
 
 	trustedUpgradeHosts = map[string]struct{}{
+		"updates.evolocal.ai":                   {},
 		"github.com":                            {},
 		"api.github.com":                        {},
 		"objects.githubusercontent.com":         {},
@@ -106,9 +108,29 @@ func officialInferyarddAssetName(ver, goos, goarch string) string {
 	return fmt.Sprintf("inferyardd-v%s-%s-%s", ver, goos, goarch)
 }
 
+type upgradeReleaseURLs struct {
+	sumsURL string
+	binURL  string
+}
+
+func officialInferyarddReleaseURLsForBase(baseURL, ver, assetName string) upgradeReleaseURLs {
+	base := fmt.Sprintf("%s/v%s", baseURL, ver)
+	return upgradeReleaseURLs{
+		sumsURL: base + "/SHA256SUMS",
+		binURL:  base + "/" + assetName,
+	}
+}
+
+func officialInferyarddReleaseURLCandidates(ver, assetName string) []upgradeReleaseURLs {
+	return []upgradeReleaseURLs{
+		officialInferyarddReleaseURLsForBase(officialPrimaryReleaseBaseURL, ver, assetName),
+		officialInferyarddReleaseURLsForBase(officialReleaseBaseURL, ver, assetName),
+	}
+}
+
 func officialInferyarddReleaseURLs(ver, assetName string) (string, string) {
-	base := fmt.Sprintf("%s/v%s", officialReleaseBaseURL, ver)
-	return base + "/SHA256SUMS", base + "/" + assetName
+	primary := officialInferyarddReleaseURLsForBase(officialPrimaryReleaseBaseURL, ver, assetName)
+	return primary.sumsURL, primary.binURL
 }
 
 func hasASCIIControlChars(s string) bool {

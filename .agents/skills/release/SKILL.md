@@ -11,7 +11,7 @@ description: "Run InferYard's fast PR-compliant release workflow (`mise run rele
 
 - **触发范围**：仅在用户明确要求发版、预演发版或提升版本时启用；普通提交、合并 PR 或单独修改文档不得触发。
 - **版本约束**：Studio、独立 `inferyard` CLI 与 `inferyardd` 必须保持同一严格数字版本 `X.Y.Z`（唯一版本真相源为 [studio/VERSION](../../../studio/VERSION)；Windows Inno Setup 要求，不支持 `v` 前缀或 `-rc` 后缀）。
-- **不可逆边界**：推送 `vX.Y.Z` tag 后，`.github/workflows/release.yml` 会直接发布正式 GitHub Release（含 Studio 安装包、5 目标 `inferyard` CLI 与 `inferyardd` 二进制及 `SHA256SUMS`）并更新 Cloudflare R2 `latest.json`。
+- **不可逆边界**：推送 `vX.Y.Z` tag 后，`.github/workflows/release.yml` 会直接发布正式 GitHub Release（含 Studio 安装包、5 目标 `inferyard` CLI 与 `inferyardd` 二进制及 `SHA256SUMS`），并将全量版本资产与 `latest.json` 同步发布至 Cloudflare R2。
 
 ## 标准执行步骤（直接执行发版）
 
@@ -55,4 +55,4 @@ mise run release <target>
   3. 切回并同步 `main`，删除本地与远端同名 `vX.Y.Z` tag（`git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`），在最新 `main` 上重新打 `vX.Y.Z` annotated tag 并推送，持续监听新的 `release.yml` 直到发布成功。
   4. 若仅为 CI 偶发抖动而非代码/测试问题，直接执行 `gh run rerun <run_id> --failed` 重跑并监听至成功。
 - **已发布边界与其他阶段失败**：一旦 GitHub Release **已经发布**，严禁覆盖已发布的 Release 或删除/强推重写已发布 tag；若在本地分支或发版 PR 阶段失败，按 `tools/release.py` 输出的 `Recovery:` 指引定位修复后继续完成发版。
-- **发布成功**：简明汇报版本号、合并 PR 链接（含任何自愈修复 PR）、tag、GitHub Release 链接、Cloudflare R2 `latest.json` 更新状态及 `release.yml` 运行结果。
+- **发布成功**：简明汇报版本号、合并 PR 链接（含任何自愈修复 PR）、tag、GitHub Release 链接、Cloudflare R2 版本资产与 `latest.json` 更新状态及 `release.yml` 运行结果。

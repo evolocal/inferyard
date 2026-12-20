@@ -38,7 +38,7 @@ Usage:
 
 Parameters:
   -Version <X.Y.Z>      Install a specific release version (leading 'v' optional).
-                        Defaults to the latest GitHub Release.
+                        Defaults to the latest release.
   -InstallDir <path>    Target binary directory (default: %LOCALAPPDATA%\inferyard\bin).
   -Repo <owner/repo>    GitHub repository (default: evolocal/inferyard).
   -DownloadBase <url>   Base URL hosting SHA256SUMS and release binaries
@@ -83,6 +83,7 @@ if ($Arch -notin @('X64', 'AMD64')) {
 }
 
 # Validate repository name.
+$DefaultRepo = 'evolocal/inferyard'
 $Repo = $Repo.Trim()
 if ($Repo -notmatch '\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z' -or $Repo.Contains('..')) {
   throw "Invalid repository name: $Repo (expected owner/repo)"
@@ -112,6 +113,27 @@ if (-not [string]::IsNullOrWhiteSpace($DownloadBase)) {
   }
   $BaseUrl = $TrimmedBase.TrimEnd('/')
 }
+
+# Validate optional UpdateBase and GitHubBase overrides.
+$UpdateBase = if (-not [string]::IsNullOrWhiteSpace($env:INFERYARD_UPDATE_BASE)) {
+  $env:INFERYARD_UPDATE_BASE.Trim()
+} else {
+  'https://updates.evolocal.ai'
+}
+if ($UpdateBase -notmatch '\Ahttps?://\S+\z' -or $UpdateBase -match '[\r\n\0]') {
+  throw "Invalid update base URL: $UpdateBase"
+}
+$UpdateBase = $UpdateBase.TrimEnd('/')
+
+$GitHubBase = if (-not [string]::IsNullOrWhiteSpace($env:INFERYARD_GITHUB_BASE)) {
+  $env:INFERYARD_GITHUB_BASE.Trim()
+} else {
+  'https://github.com'
+}
+if ($GitHubBase -notmatch '\Ahttps?://\S+\z' -or $GitHubBase -match '[\r\n\0]') {
+  throw "Invalid GitHub base URL: $GitHubBase"
+}
+$GitHubBase = $GitHubBase.TrimEnd('/')
 
 # Validate explicit Version before Studio detection or network calls.
 $Ver = $null
@@ -231,67 +253,51 @@ Choose one of:
   }
 }
 
-# Resolve latest release version if not pinned.
-if (-not $Ver) {
-  $LatestEndpoint = "https://github.com/$Repo/releases/latest"
-  $Req = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($LatestEndpoint)
-  $Req.AllowAutoRedirect = $true
-  $Req.MaximumAutomaticRedirections = 5
-  $Req.UserAgent = 'inferyard-installer'
+function New-IwrParams {
+  param([string]$TargetUrl)
+  $Params = @{ UseBasicParsing = $true }
   if ($env:HTTPS_PROXY) {
-    $Req.Proxy = New-Object System.Net.WebProxy($env:HTTPS_PROXY)
+    $Params.Proxy = $env:HTTPS_PROXY
+  } elseif ($TargetUrl.StartsWith('http://', [System.StringComparison]::OrdinalIgnoreCase) -and $env:HTTP_PROXY) {
+    $Params.Proxy = $env:HTTP_PROXY
   }
-  $Resp = $Req.GetResponse()
-  try {
-    $LatestUrl = $Resp.ResponseUri.AbsoluteUri
-  } finally {
-    $Resp.Close()
-  }
-  if (-not ($LatestUrl -match '/tag/v(\d+\.\d+\.\d+)(?:[/?#]|$)')) {
-    throw "Failed to resolve latest InferYard release tag from $LatestUrl"
-  }
-  $Ver = $Matches[1]
+  return $Params
 }
 
-$Asset = "inferyard-v$Ver-windows-amd64.exe"
-if (-not $BaseUrl) {
-  $BaseUrl = "https://github.com/$Repo/releases/download/v$Ver"
-}
-
-$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ('inferyard-install-' + [System.Guid]::NewGuid().ToString('N'))
-$StageBin = $null
-New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
-
-try {
-  $TmpSums = Join-Path $TmpDir 'SHA256SUMS'
-  $TmpBin = Join-Path $TmpDir $Asset
-
-  $IwrParams = @{ UseBasicParsing = $true }
-  if ($env:HTTPS_PROXY) {
-    $IwrParams.Proxy = $env:HTTPS_PROXY
-  } elseif ($BaseUrl.StartsWith('http://', [System.StringComparison]::OrdinalIgnoreCase) -and $env:HTTP_PROXY) {
-    $IwrParams.Proxy = $env:HTTP_PROXY
+function Invoke-DownloadAndVerify {
+  param(
+    [string]$DownloadBaseUrl,
+    [string]$AssetName,
+    [string]$SumsPath,
+    [string]$BinPath
+  )
+  if (Test-Path -LiteralPath $SumsPath) {
+    Remove-Item -LiteralPath $SumsPath -Force
+  }
+  if (Test-Path -LiteralPath $BinPath) {
+    Remove-Item -LiteralPath $BinPath -Force
   }
 
-  Write-Output "Downloading inferyard v$Ver (windows-amd64)..."
-  Invoke-WebRequest @IwrParams -Uri "$BaseUrl/SHA256SUMS" -OutFile $TmpSums
-  Invoke-WebRequest @IwrParams -Uri "$BaseUrl/$Asset" -OutFile $TmpBin
+  $IwrParams = New-IwrParams -TargetUrl $DownloadBaseUrl
+  Invoke-WebRequest @IwrParams -Uri "$DownloadBaseUrl/SHA256SUMS" -OutFile $SumsPath
 
   $ExpectedSha = $null
-  foreach ($Line in @(Get-Content -LiteralPath $TmpSums)) {
+  foreach ($Line in @(Get-Content -LiteralPath $SumsPath)) {
     if ($null -eq $Line) { continue }
     $Trimmed = $Line.Trim()
-    if ($Trimmed -match '^([0-9a-fA-F]{64})\s+\*?(?:\./)?(.+)$' -and $Matches[2].Trim() -eq $Asset) {
+    if ($Trimmed -match '^([0-9a-fA-F]{64})\s+\*?(?:\./)?(.+)$' -and $Matches[2].Trim() -eq $AssetName) {
       $ExpectedSha = $Matches[1].ToLowerInvariant()
       break
     }
   }
   if (-not $ExpectedSha) {
-    throw "Missing SHA-256 entry for $Asset in SHA256SUMS"
+    throw "Missing SHA-256 entry for $AssetName in SHA256SUMS"
   }
 
+  Invoke-WebRequest @IwrParams -Uri "$DownloadBaseUrl/$AssetName" -OutFile $BinPath
+
   $Sha256 = [System.Security.Cryptography.SHA256]::Create()
-  $BinStream = [System.IO.File]::OpenRead($TmpBin)
+  $BinStream = [System.IO.File]::OpenRead($BinPath)
   try {
     $ActualSha = ([System.BitConverter]::ToString($Sha256.ComputeHash($BinStream)) -replace '-', '').ToLowerInvariant()
   } finally {
@@ -299,7 +305,93 @@ try {
     $Sha256.Dispose()
   }
   if ($ActualSha -ne $ExpectedSha) {
-    throw "SHA-256 checksum mismatch for $Asset (expected $ExpectedSha, got $ActualSha)"
+    throw "SHA-256 checksum mismatch for $AssetName (expected $ExpectedSha, got $ActualSha)"
+  }
+}
+
+$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ('inferyard-install-' + [System.Guid]::NewGuid().ToString('N'))
+$StageBin = $null
+New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
+
+try {
+  # Resolve latest release version if not pinned.
+  if (-not $Ver) {
+    if ($Repo -ceq $DefaultRepo -and -not $BaseUrl) {
+      try {
+        $ManifestUrl = "$UpdateBase/latest.json"
+        $TmpManifest = Join-Path $TmpDir 'latest.json'
+        $ManifestIwr = New-IwrParams -TargetUrl $ManifestUrl
+        Invoke-WebRequest @ManifestIwr -Uri $ManifestUrl -OutFile $TmpManifest
+        $ManifestObj = [System.IO.File]::ReadAllText($TmpManifest, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($null -ne $ManifestObj) {
+          $IsDraft = $false
+          $IsPrerelease = $false
+          if ($ManifestObj.PSObject.Properties['draft']) { $IsDraft = ($ManifestObj.draft -eq $true) }
+          if ($ManifestObj.PSObject.Properties['prerelease']) { $IsPrerelease = ($ManifestObj.prerelease -eq $true) }
+          if (-not $IsDraft -and -not $IsPrerelease -and $ManifestObj.PSObject.Properties['tag_name'] -and ($ManifestObj.tag_name -is [string])) {
+            $TagName = $ManifestObj.tag_name.Trim()
+            if ($TagName -cmatch '\Av(\d+\.\d+\.\d+)\z') {
+              $Ver = $Matches[1]
+            }
+          }
+        }
+      } catch {
+        $Ver = $null
+      }
+    }
+
+    if (-not $Ver) {
+      $LatestEndpoint = "$GitHubBase/$Repo/releases/latest"
+      $Req = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($LatestEndpoint)
+      $Req.AllowAutoRedirect = $true
+      $Req.MaximumAutomaticRedirections = 5
+      $Req.UserAgent = 'inferyard-installer'
+      if ($env:HTTPS_PROXY) {
+        $Req.Proxy = New-Object System.Net.WebProxy($env:HTTPS_PROXY)
+      } elseif ($LatestEndpoint.StartsWith('http://', [System.StringComparison]::OrdinalIgnoreCase) -and $env:HTTP_PROXY) {
+        $Req.Proxy = New-Object System.Net.WebProxy($env:HTTP_PROXY)
+      }
+      $Resp = $Req.GetResponse()
+      try {
+        $LatestUrl = $Resp.ResponseUri.AbsoluteUri
+      } finally {
+        $Resp.Close()
+      }
+      if (-not ($LatestUrl -match '/tag/v(\d+\.\d+\.\d+)(?:[/?#]|$)')) {
+        throw "Failed to resolve latest InferYard release tag from $LatestUrl"
+      }
+      $Ver = $Matches[1]
+    }
+  }
+
+  $Asset = "inferyard-v$Ver-windows-amd64.exe"
+  $PrimaryBase = $null
+  $FallbackBase = $null
+  if ($BaseUrl) {
+    $PrimaryBase = $BaseUrl
+  } elseif ($Repo -ceq $DefaultRepo) {
+    $PrimaryBase = "$UpdateBase/releases/v$Ver"
+    $CandidateFallback = "$GitHubBase/$Repo/releases/download/v$Ver"
+    if ($CandidateFallback -ne $PrimaryBase) {
+      $FallbackBase = $CandidateFallback
+    }
+  } else {
+    $PrimaryBase = "$GitHubBase/$Repo/releases/download/v$Ver"
+  }
+
+  $TmpSums = Join-Path $TmpDir 'SHA256SUMS'
+  $TmpBin = Join-Path $TmpDir $Asset
+
+  Write-Output "Downloading inferyard v$Ver (windows-amd64)..."
+  if ($FallbackBase) {
+    try {
+      Invoke-DownloadAndVerify -DownloadBaseUrl $PrimaryBase -AssetName $Asset -SumsPath $TmpSums -BinPath $TmpBin
+    } catch {
+      [System.Console]::Error.WriteLine('Primary download mirror unavailable; falling back to GitHub Releases...')
+      Invoke-DownloadAndVerify -DownloadBaseUrl $FallbackBase -AssetName $Asset -SumsPath $TmpSums -BinPath $TmpBin
+    }
+  } else {
+    Invoke-DownloadAndVerify -DownloadBaseUrl $PrimaryBase -AssetName $Asset -SumsPath $TmpSums -BinPath $TmpBin
   }
 
   $InstallDirInfo = New-Item -ItemType Directory -Path $InstallDir -Force

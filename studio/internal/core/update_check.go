@@ -19,10 +19,11 @@ import (
 )
 
 type githubReleaseAsset struct {
-	Name               string `json:"name"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-	Size               int64  `json:"size"`
-	Digest             string `json:"digest,omitempty"`
+	Name                string `json:"name"`
+	BrowserDownloadURL  string `json:"browser_download_url"`
+	FallbackDownloadURL string `json:"fallback_download_url,omitempty"`
+	Size                int64  `json:"size"`
+	Digest              string `json:"digest,omitempty"`
 }
 
 type githubReleasePayload struct {
@@ -300,6 +301,48 @@ func (m *updateManager) fetchLatestRelease(ctx context.Context, currentVerRaw, p
 	return UpdateRelease{}, false, fbErr
 }
 
+func defaultGitHubReleaseDownloadURL(tag, assetName string) string {
+	return DefaultReleasesURL + "/download/" + url.PathEscape(tag) + "/" + url.PathEscape(assetName)
+}
+
+func isOfficialGitHubReleaseDownloadURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	port := u.Port()
+	return strings.EqualFold(u.Scheme, "https") &&
+		strings.EqualFold(u.Hostname(), "github.com") &&
+		(port == "" || port == "443") &&
+		strings.HasPrefix(strings.ToLower(u.Path), "/evolocal/inferyard/releases/download/")
+}
+
+func (m *updateManager) resolveFallbackDownloadURL(targetURL, tag, assetName, primaryURL, explicitFallback string) string {
+	primary := strings.TrimSpace(primaryURL)
+	fallback := strings.TrimSpace(explicitFallback)
+	if fallback != "" {
+		if validateUpdateURL(fallback, m.opts.AllowInsecureHTTP) && fallback != primary {
+			return fallback
+		}
+		return ""
+	}
+	if targetURL != defaultUpdateAPIURL || m.opts.APIURL != defaultUpdateAPIURL {
+		return ""
+	}
+	if isOfficialGitHubReleaseDownloadURL(primary) {
+		return ""
+	}
+	cleanTag := strings.TrimSpace(tag)
+	if cleanTag == "" || assetName == "" {
+		return ""
+	}
+	synthesized := defaultGitHubReleaseDownloadURL(cleanTag, assetName)
+	if !validateUpdateURL(synthesized, m.opts.AllowInsecureHTTP) || synthesized == primary {
+		return ""
+	}
+	return synthesized
+}
+
 func acceptHeaderForUpdateURL(raw string) string {
 	if u, err := url.Parse(strings.TrimSpace(raw)); err == nil && strings.EqualFold(u.Hostname(), "api.github.com") {
 		return "application/vnd.github+json"
@@ -367,13 +410,16 @@ func (m *updateManager) fetchReleaseFromURL(ctx context.Context, client *http.Cl
 	}
 	wantAsset, hasAssetName := expectedUpdateAssetName(rel.Version, m.opts.GOOS, m.opts.GOARCH)
 	for _, asset := range payload.Assets {
-		if !validateUpdateURL(asset.BrowserDownloadURL, m.opts.AllowInsecureHTTP) {
+		primaryURL := strings.TrimSpace(asset.BrowserDownloadURL)
+		if !validateUpdateURL(primaryURL, m.opts.AllowInsecureHTTP) {
 			continue
 		}
 		if hasAssetName && asset.Name == wantAsset {
-			rel.AssetName, rel.AssetURL, rel.AssetSize = asset.Name, asset.BrowserDownloadURL, asset.Size
+			rel.AssetName, rel.AssetURL, rel.AssetSize = asset.Name, primaryURL, asset.Size
+			rel.FallbackAssetURL = m.resolveFallbackDownloadURL(targetURL, rel.TagName, asset.Name, primaryURL, asset.FallbackDownloadURL)
 		} else if asset.Name == "SHA256SUMS" {
-			rel.ChecksumsURL = asset.BrowserDownloadURL
+			rel.ChecksumsURL = primaryURL
+			rel.FallbackChecksumsURL = m.resolveFallbackDownloadURL(targetURL, rel.TagName, asset.Name, primaryURL, asset.FallbackDownloadURL)
 		}
 	}
 	return rel, true, false, nil
