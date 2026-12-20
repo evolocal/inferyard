@@ -15,13 +15,13 @@ type studioSelectParts[T comparable] struct {
 	reopen   bool
 }
 
-func attachedExitTransition(el ui.Element, kind motionKind) {
+func attachedExitTransition(el ui.Element, kind design.MotionKind) {
 	if !el.Valid() {
 		return
 	}
-	side := attachedSide(el)
+	side := design.AttachedSide(el)
 	exitAttrs := []s.Attr{s.Opacity(0), s.Scale(0.96)}
-	if kind == motionSubmenu && side.DX != 0 {
+	if kind == design.MotionSubmenu && side.DX != 0 {
 		exitAttrs = append(exitAttrs, s.X(-side.DX*4))
 	} else {
 		dy := side.DY
@@ -30,11 +30,11 @@ func attachedExitTransition(el ui.Element, kind motionKind) {
 		}
 		exitAttrs = append(exitAttrs, s.Y(-dy*4))
 	}
-	el.Style(exitTransition(kind, exitAttrs...))
+	el.Style(design.ExitTransition(kind, exitAttrs...))
 }
 
 func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
-	t := tokens()
+	t := design.TokensOf()
 	var activePanel ui.Element
 	sel.SelectParts.Popup(func(panel ui.Element) {
 		activePanel = panel
@@ -52,14 +52,14 @@ func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
 			s.BorderColor(t.Color.BorderDefault),
 			s.TextColor(t.Color.FgPrimary),
 		)
-		panel = applyShadow(panel, t.Elevation.MD)
+		panel = design.ApplyShadow(panel, t.Elevation.MD)
 		if build != nil {
 			build(panel)
 		}
 		if sel.reopen {
-			attachedExitTransition(panel, motionMenu)
+			attachedExitTransition(panel, design.MotionMenu)
 		} else {
-			attachedEntrance(panel, motionMenu, 220)
+			design.AttachedEntrance(panel, design.MotionMenu, 220)
 		}
 	})
 	// Registered after SelectParts.Popup so outer Dynamic disposal strips the
@@ -85,7 +85,7 @@ func (sel *studioSelectParts[T]) SearchField(query *string) *ui.TextInputElement
 }
 
 func studioSelect[T comparable](selected *T) *studioSelectParts[T] {
-	t := tokens()
+	t := design.TokensOf()
 	sig := bindSignal(selected, true)
 	open, query, reopen := activeWindowHub().bindSelectState(safeCurrentContext(), selected)
 	sel := design.SelectOpen(sig, open)
@@ -147,7 +147,7 @@ func renderStudioSelect[T comparable](spec studioSelectSpec[T]) {
 }
 
 func renderStudioSelectTrigger[T comparable](sel *studioSelectParts[T], spec studioSelectSpec[T]) {
-	t := tokens()
+	t := design.TokensOf()
 	cur := resolveStudioSelectCurrent(spec.Options, sel.selected.Peek())
 	var triggerTxt ui.Element
 	sel.Trigger.Style(s.Width(s.Fill), s.MinWidth(0)).
@@ -173,7 +173,7 @@ func renderStudioSelectTrigger[T comparable](sel *studioSelectParts[T], spec stu
 }
 
 func renderStudioSelectRichTrigger[T comparable](selected T, cur studioSelectCurrent[T]) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	var triggerTxt ui.Element
 	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
 		if cur.opt != nil && cur.opt.Leading != nil {
@@ -239,12 +239,12 @@ func renderStudioSelectOption[T comparable](sel *studioSelectParts[T], spec stud
 		overflowed = renderStudioSelectRichOption(opt, display, active)
 	})
 	if overflowed {
-		studioTooltip(item, opt.Label)
+		design.Tooltip(item, opt.Label)
 	}
 }
 
 func renderStudioSelectRichOption[T comparable](opt richSelectOption[T], display string, active bool) bool {
-	t := tokens()
+	t := design.TokensOf()
 	var overflowed bool
 	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
 		if opt.Leading != nil {

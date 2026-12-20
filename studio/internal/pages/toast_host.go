@@ -116,7 +116,7 @@ func (s *viewState) failProgressToast(id, title string) {
 }
 
 type toastThemeKey struct {
-	tokensCacheKey
+	design.TokensCacheKey
 	reduced bool
 }
 
@@ -124,7 +124,7 @@ type toastRenderStore struct {
 	byID            map[string]toastRenderData
 	viewportMounted bool
 	theme           *ui.Signal[*ui.Theme]
-	tokens          *ui.Signal[designTokens]
+	tokens          *ui.Signal[design.Tokens]
 	themeKey        *ui.Signal[toastThemeKey]
 }
 
@@ -177,7 +177,7 @@ func (s *viewState) flushToasts() {
 	}
 	queue := s.pendingToasts
 	s.pendingToasts = nil
-	now := frameNow()
+	now := design.FrameNow()
 	for _, spec := range queue {
 		if spec.CloseOnly {
 			c.CloseToast(spec.ID)
@@ -217,17 +217,17 @@ func (s *viewState) flushToasts() {
 	}
 }
 
-func toastShadowAttr(s shadowSpec) style.Attr {
+func toastShadowAttr(s design.ShadowSpec) style.Attr {
 	if !s.Color.IsSet() || s.Color.A == 0 || (s.Blur == 0 && s.Spread == 0 && s.X == 0 && s.Y == 0) {
 		return style.Shadow(style.BoxShadow{})
 	}
 	return style.Shadow(style.BoxShadow{X: s.X, Y: s.Y, Blur: s.Blur, Spread: s.Spread, Color: s.Color})
 }
 
-func syncToastThemeStore(st *toastRenderStore) (*ui.Signal[*ui.Theme], *ui.Signal[designTokens], *ui.Signal[toastThemeKey]) {
-	curTheme, curTokens := currentTheme(), tokens()
-	baseKey, _ := currentTokensCacheKey()
-	curKey := toastThemeKey{tokensCacheKey: baseKey, reduced: currentPreferences().ReduceMotion}
+func syncToastThemeStore(st *toastRenderStore) (*ui.Signal[*ui.Theme], *ui.Signal[design.Tokens], *ui.Signal[toastThemeKey]) {
+	curTheme, curTokens := currentTheme(), design.TokensOf()
+	baseKey, _ := design.CurrentTokensCacheKey()
+	curKey := toastThemeKey{TokensCacheKey: baseKey, reduced: currentPreferences().ReduceMotion}
 	if st == nil {
 		return ui.NewSignal(curTheme).OwnedWrite(), ui.NewSignal(curTokens).OwnedWrite(), ui.NewSignal(curKey).OwnedWrite()
 	}
@@ -265,8 +265,8 @@ func studioToasts() {
 		reduced := themeKeySig.Peek().reduced
 		exitAttr := pick(reduced, style.Exit(style.Opacity(0)), style.Exit(style.Y(-6), style.Scale(0.96), style.Opacity(0)))
 		pillAnim := ui.Animate(&ui.Transition{
-			Animation:    ui.Animation{Duration: motionDuration(pick(reduced, toastReducedDuration, toastResizeDuration)), Ease: toastResizeEase},
-			ExitDuration: motionDuration(motionToast.Tokens().Exit), ExitEase: ui.EaseIn,
+			Animation:    ui.Animation{Duration: design.MotionDuration(pick(reduced, design.ToastReducedDuration, design.ToastResizeDuration)), Ease: toastResizeEase},
+			ExitDuration: design.MotionDuration(design.MotionToast.Tokens().Exit), ExitEase: ui.EaseIn,
 			Position: !reduced, Width: true, Height: true, Colors: reduced, Opacity: true, Pose: !reduced,
 		})
 		data := getToastRenderData(parts.Toast)
@@ -296,7 +296,7 @@ func studioToasts() {
 				)
 			}),
 		)
-		edgeEntrance(pill, -1)
+		design.EdgeEntrance(pill, -1)
 		ui.Themed(themeSig.Get).Style(style.Background(style.Transparent), style.MinWidth(0)).Children(func() {
 			ui.DynamicOn(themeKeySig.Get, func(k toastThemeKey) {
 				hCenter(tokensSig.Peek().Space.Rel.Tight, func() {
@@ -308,7 +308,7 @@ func studioToasts() {
 	})
 }
 
-func toastIconColorsAndGlyph(t designTokens, kind toastKind) (bg, fg style.Color, icon func() *ui.SVG) {
+func toastIconColorsAndGlyph(t design.Tokens, kind toastKind) (bg, fg style.Color, icon func() *ui.SVG) {
 	switch kind {
 	case toastKindDanger:
 		return t.Color.Danger.SubtleBg, t.Color.Danger.Fg, remixicon.CircleAlert
@@ -320,11 +320,11 @@ func toastIconColorsAndGlyph(t designTokens, kind toastKind) (bg, fg style.Color
 }
 
 func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool, countdown *toastCountdownState) {
-	t := tokens()
+	t := design.TokensOf()
 	iconTransition := style.Of(
 		ui.Animate(&ui.Transition{
-			Animation:    ui.Animation{Duration: motionDuration(toastContentDuration), Ease: toastResizeEase},
-			ExitDuration: motionDuration(toastIconExitDuration),
+			Animation:    ui.Animation{Duration: design.MotionDuration(design.ToastContentDuration), Ease: toastResizeEase},
+			ExitDuration: design.MotionDuration(design.ToastIconExitDuration),
 			ExitEase:     ui.EaseIn,
 			Opacity:      true,
 			Pose:         true,
@@ -335,8 +335,8 @@ func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool, c
 	if reduced {
 		iconTransition = style.Of(
 			ui.Animate(&ui.Transition{
-				Animation:    ui.Animation{Duration: motionDuration(toastReducedDuration), Ease: ui.EaseOut},
-				ExitDuration: motionDuration(toastReducedDuration),
+				Animation:    ui.Animation{Duration: design.MotionDuration(design.ToastReducedDuration), Ease: ui.EaseOut},
+				ExitDuration: design.MotionDuration(design.ToastReducedDuration),
 				Opacity:      true,
 			}),
 			style.Enter(style.Opacity(0)),
@@ -344,7 +344,7 @@ func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool, c
 		)
 	}
 
-	innerRadius := concentricRadius(t.Radius.Floating, t.Space.Rel.Tight)
+	innerRadius := design.ConcentricRadius(t.Radius.Floating, t.Space.Rel.Tight)
 	slotSize := max(float32(24), currentTheme().Rem(1.9))
 	ui.Box().Style(style.Width(slotSize), style.Height(slotSize), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		if data.Kind == toastKindProgress || ((data.Kind == toastKindStatus || data.Kind == toastKindDanger) && data.FromProgress) {
@@ -356,7 +356,7 @@ func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool, c
 				bg, fg, pat = t.Color.Danger.SubtleBg, t.Color.Danger.Fg, dots.PatternCross
 			}
 			ui.Box().Key("toast-dots-slot-"+data.ID).Style(style.Width(slotSize), style.Height(slotSize), style.Radius(innerRadius), style.Align(style.Center), style.Justify(style.Center), style.Background(bg)).Children(func() {
-				dotStatusMorph("toast-dots-"+data.ID, pat, 16, fg, "")
+				design.DotStatusMorph("toast-dots-"+data.ID, pat, 16, fg, "")
 			})
 			return
 		}
@@ -374,27 +374,27 @@ func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool, c
 }
 
 func studioToastBody(parts ui.ToastParts, data toastRenderData, reduced bool) {
-	t := tokens()
+	t := design.TokensOf()
 	exitAttr := style.Exit(style.Y(-5), style.Blur(4), style.Opacity(0))
 	if reduced {
 		exitAttr = style.Exit(style.Opacity(0))
 	}
 	contentTransition := style.Of(
 		ui.Animate(&ui.Transition{
-			Animation:    ui.Animation{Duration: motionDuration(toastContentDuration), Ease: toastResizeEase},
-			ExitDuration: motionDuration(motionToast.Tokens().Exit),
-			ExitEase:     motionEaseIn,
+			Animation:    ui.Animation{Duration: design.MotionDuration(design.ToastContentDuration), Ease: toastResizeEase},
+			ExitDuration: design.MotionDuration(design.MotionToast.Tokens().Exit),
+			ExitEase:     design.MotionEaseIn,
 			Opacity:      true,
 			Pose:         !reduced,
 		}),
 		exitAttr,
 	)
-	innerRadius := concentricRadius(t.Radius.Floating, t.Space.Rel.Tight)
+	innerRadius := design.ConcentricRadius(t.Radius.Floating, t.Space.Rel.Tight)
 	body := ui.Row().Key(fmt.Sprintf("toast-body-%d", data.Phase)).Style(style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.MinWidth(0), contentTransition)
-	contentEntrance(body, motionToast, 0, 6)
+	design.ContentEntrance(body, design.MotionToast, 0, 6)
 	body.Children(func() {
 		titleEl := ui.Text(parts.Title).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.MaxWidth(420), style.MinWidth(0), style.MaxLines(2))
-		studioTooltipIfTruncated(titleEl, parts.Title, parts.Title, t.Type.Body, false)
+		design.TooltipIfTruncated(titleEl, parts.Title, parts.Title, t.Type.Body, false)
 		if parts.Action != "" || data.ShowClose {
 			hShrink(t.Space.Rel.Atomic, func() {
 				if parts.Action != "" {
@@ -420,8 +420,10 @@ func studioToastBody(parts ui.ToastParts, data toastRenderData, reduced bool) {
 						style.Justify(style.Center),
 					).Label(closeLabel)
 					applyHoverPressBg(closeBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-					closeBtn.Children(func() { remixicon.Icon(remixicon.X, 14, t.Color.FgSecondary, closeBtn) })
-					studioTooltip(closeBtn, closeLabel)
+					closeBtn.Children(func() {
+						design.Icon(remixicon.X).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
+					})
+					design.Tooltip(closeBtn, closeLabel)
 				}
 			})
 		}

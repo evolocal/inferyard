@@ -22,10 +22,10 @@ func (s *viewState) renderChatMessage(msg *core.ChatMessage, idx int, isLast boo
 }
 
 func (s *viewState) renderChatUserMessage(msg *core.ChatMessage, idx int, target *ui.Element) {
-	t := tokens()
+	t := design.TokensOf()
 	topPad := pick(idx > 0, t.Space.Inset.Surface, float32(0))
 	var msgTr style.Attr
-	if motionAnimated() {
+	if design.MotionAnimated() {
 		k := design.MotionAccordion
 		tk := k.Tokens()
 		msgTr = ui.Animate(&ui.Transition{
@@ -46,7 +46,7 @@ func (s *viewState) renderChatUserMessage(msg *core.ChatMessage, idx int, target
 				style.Padding(t.Space.Inset.NestedX, t.Space.Inset.NestedX), style.Radius(16),
 				style.Background(t.Color.Surface), style.BorderWidth(1), style.BorderColor(t.Color.Accent.Alpha(.55)),
 			)
-			applyShadow(card, t.Elevation.XS)
+			design.ApplyShadow(card, t.Elevation.XS)
 			card.Children(func() {
 				studioTextBox(&s.chat.editingDraft, design.TextBoxOptions{Multiline: true}).
 					Key("chat-edit-input-"+msg.ID).
@@ -70,7 +70,7 @@ func (s *viewState) renderChatUserMessage(msg *core.ChatMessage, idx int, target
 
 		bubbleBg := pick(currentTheme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
 		row := ui.Row().Key("chat-user-row-"+msg.ID).Group().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Tight))
-		studioTooltipGroup(row, func() {
+		design.TooltipGroup(row, func() {
 			streaming := s.chatIsStreaming()
 			actions := ui.Row().Key("chat-user-actions-"+msg.ID).Style(style.Width(52), style.MinHeight(24), style.NoShrink(true), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Atomic))
 			if streaming {
@@ -99,21 +99,18 @@ func (s *viewState) renderChatUserMessage(msg *core.ChatMessage, idx int, target
 
 func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast bool, target *ui.Element) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	isThinking := msg.Status == core.ChatStatusThinking
 	isStreamingBody := msg.Status == core.ChatStatusStreaming
 	isActive := isThinking || isStreamingBody
-	reduced := !motionAnimated()
+	reduced := !design.MotionAnimated()
 
 	thinkText := strings.TrimLeft(msg.Thinking, " \t\r\n")
 	thinkKey := "chat-think-" + msg.ID
 	var thinkBuf *design.StreamBuffer
 	if isThinking || s.streams.Has(thinkKey) {
 		if thinkText != "" || isThinking {
-			thinkBuf = s.streams.Sync(thinkKey, design.StreamConfig{
-				Effect: design.StreamEffectDecode,
-				Unit:   design.StreamUnitLetter,
-			}, thinkText, isThinking)
+			thinkBuf = s.streams.Sync(thinkKey, thinkText, isThinking)
 		} else {
 			thinkBuf = s.streams.FinishIfExists(thinkKey)
 		}
@@ -124,10 +121,7 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 	var bodyBuf *design.StreamBuffer
 	if isStreamingBody || s.streams.Has(bodyKey) {
 		if bodyText != "" || isStreamingBody {
-			bodyBuf = s.streams.Sync(bodyKey, design.StreamConfig{
-				Effect: design.StreamEffectBlurIn,
-				Unit:   design.StreamUnitWord,
-			}, bodyText, isStreamingBody)
+			bodyBuf = s.streams.Sync(bodyKey, bodyText, isStreamingBody)
 		} else {
 			bodyBuf = s.streams.FinishIfExists(bodyKey)
 		}
@@ -161,7 +155,7 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 	col.Children(func() {
 		if msg.Status == core.ChatStatusStopped {
 			ui.Row().Style(style.Width(style.Fill), style.MinHeight(badgeRowMinHeight()), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-				smBadge(tr("chat.status.stopped"), stateNeutral, badgeSoft)
+				smBadge(tr("chat.status.stopped"), design.StateNeutral, badgeSoft)
 			})
 		}
 
@@ -204,7 +198,7 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 		}
 
 		collapseReveal("chat-err-reveal-"+msg.ID, msg.Status == core.ChatStatusError, 0, func() {
-			sc := stateScale(stateDanger)
+			sc := design.StateScale(design.StateDanger)
 			ui.Row().Key("chat-err-"+msg.ID).Style(
 				style.Width(style.Fill), style.Wrap(true), style.Align(style.Center),
 				style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX),
@@ -229,7 +223,7 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 }
 
 func (s *viewState) renderChatThinkingBlock(msg *core.ChatMessage, thinkBuf *design.StreamBuffer, reduced bool) {
-	t := tokens()
+	t := design.TokensOf()
 	isThinking := msg.Status == core.ChatStatusThinking
 	visibleThink := strings.TrimLeft(msg.Thinking, " \t\r\n")
 	settled := true
@@ -279,7 +273,7 @@ func (s *viewState) renderChatThinkingBlock(msg *core.ChatMessage, thinkBuf *des
 			})
 			ui.Text(title).Style(style.FontWeight(500), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), fgStyle, style.SingleLine(true))
 			if isThinking {
-				dotLoader(dots.PatternTyping, 12, t.Color.Accent, "")
+				design.DotLoader(dots.PatternTyping, 12, t.Color.Accent, "")
 			}
 		})
 
@@ -305,11 +299,11 @@ func (s *viewState) renderChatThinkingBlock(msg *core.ChatMessage, thinkBuf *des
 }
 
 func (s *viewState) renderChatCopyAction(copyKey, label, text string, compact bool) {
-	t := tokens()
+	t := design.TokensOf()
 	copied := s.chatIsCopied(copyKey)
 	icon := pick(copied, remixicon.Check, remixicon.Copy)
 	tip := pick(copied, tr("chat.action.copied"), label)
-	fg := pick(copied, stateScale(stateSuccess).Fg, t.Color.FgTertiary)
+	fg := pick(copied, design.StateScale(design.StateSuccess).Fg, t.Color.FgTertiary)
 	var btn ui.Element
 	if compact {
 		transparent := style.Transparent
@@ -332,7 +326,7 @@ func (s *viewState) renderChatCopyAction(copyKey, label, text string, compact bo
 }
 
 func (s *viewState) renderChatMessageFooter(msg *core.ChatMessage, isLast, isActive bool) {
-	t := tokens()
+	t := design.TokensOf()
 	parts := make([]string, 0, 3)
 	if msg.Metrics.TTFTMs != nil {
 		parts = append(parts, trf("chat.metric.ttft", "sec", fmt.Sprintf("%.2f", float64(*msg.Metrics.TTFTMs)/1000.0)))
@@ -346,11 +340,11 @@ func (s *viewState) renderChatMessageFooter(msg *core.ChatMessage, isLast, isAct
 		parts = append(parts, trf("chat.metric.tokens", "count", msg.Metrics.CompletionTokens))
 	}
 	footer := ui.Row().Key("chat-footer-"+msg.ID).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(26), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.ControlY, 0, 0, 0))
-	studioTooltipGroup(footer, func() {
+	design.TooltipGroup(footer, func() {
 		showActions := !isActive && !s.chatIsStreaming()
 		if showActions && (msg.Content != "" || isLast) {
 			actionAttrs := []style.Attr{style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)}
-			if motionAnimated() {
+			if design.MotionAnimated() {
 				actionAttrs = append(actionAttrs,
 					style.Enter(style.Opacity(0)),
 					ui.Animate(&ui.Transition{
@@ -382,7 +376,7 @@ func (s *viewState) renderChatMessageFooter(msg *core.ChatMessage, isLast, isAct
 		if len(parts) > 0 {
 			metricsText := strings.Join(parts, " · ")
 			mEl := ui.Text(metricsText).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgTertiary), style.Shrink(1), style.MinWidth(0), style.SingleLine(true))
-			studioTooltipIfTruncated(mEl, metricsText, metricsText, t.Type.ShellLabel, false)
+			design.TooltipIfTruncated(mEl, metricsText, metricsText, t.Type.ShellLabel, false)
 		}
 	})
 }

@@ -462,7 +462,6 @@ func (s *viewState) confirmRemoveNode(nodeID string, cleanCache bool) {
 				s.nodes.configOpen, s.nodes.configNodeID = false, ""
 			}
 			delete(s.nodes.downloadRequests, nodeID)
-			delete(s.nodes.remoteStarterSelected, nodeID)
 			s.nodes.remoteReportExclusivities = nil
 			if s.nodes.activeID == nodeID {
 				s.nodes.activeID = core.LocalNodeID

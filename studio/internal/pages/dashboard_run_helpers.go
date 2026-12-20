@@ -52,7 +52,7 @@ func bundleDescription(bundle inferyard.BundleProgress) string {
 }
 
 func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundles []inferyard.BundleProgress, showPhase bool, selectedCount int) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Field(tr("common.task_set"), func() {
 		gridHost := ui.Box().Style(style.Width(style.Fill), style.MinWidth(0))
 		cols := gridColumnsForWidth(containerWidth(gridHost, 0), 260, t.Space.Rel.Tight, min(3, max(1, len(bundles))))
@@ -103,7 +103,7 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 						})
 						if desc := bundleDescription(bundle); desc != "" {
 							descEl := prettyText(desc).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.MaxLines(2))
-							studioTooltipIfTruncated(descEl, desc, desc, t.Type.Caption, false)
+							design.TooltipIfTruncated(descEl, desc, desc, t.Type.Caption, false)
 						}
 					})
 				}
@@ -112,7 +112,7 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 	})
 	ui.Box().Key(requiredSlotKey).Style(style.Width(style.Fill), style.MinHeight(captionLineHeight())).Children(func() {
 		if selectedCount == 0 {
-			ui.Text(tr("dashboard.candidate.select_bundle_required")).Style(style.FontSize(t.Type.Caption), style.TextColor(stateColor(stateWarning)))
+			ui.Text(tr("dashboard.candidate.select_bundle_required")).Style(style.FontSize(t.Type.Caption), style.TextColor(design.TokensOf().State.ForKind(design.StateWarning)))
 		}
 	})
 }
@@ -124,7 +124,7 @@ func (s *viewState) bundleSelection() {
 }
 
 func bundleStatusBadgeMinWidth(bundle string) float32 {
-	t, loc := tokens(), contextLocale()
+	t, loc := design.TokensOf(), design.ContextLocale()
 	raw := dotBadgeMinWidth(t.Type.Caption, 14+t.Space.Rel.Atomic,
 		bundle+" · "+stateLabelFor(loc, "run_complete"), bundle+" · "+stateLabelFor(loc, "run_incomplete"),
 		bundle+" · "+stateLabelFor(loc, "bound_missing"), bundle+" · "+stateLabelFor(loc, "running"),

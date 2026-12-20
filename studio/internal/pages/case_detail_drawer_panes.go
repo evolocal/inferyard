@@ -42,20 +42,20 @@ type casePaneSpec struct {
 }
 
 func caseResponseStyle(item caseDetailItem) (func() *ui.SVG, style.Color, style.Color) {
-	accentKind, responseIcon := stateActive, remixicon.CircleCheck
+	accentKind, responseIcon := design.StateActive, remixicon.CircleCheck
 	if item.HasQualityBadge {
 		accentKind = item.QualityKind
-		if item.QualityKind == stateDanger {
+		if item.QualityKind == design.StateDanger {
 			responseIcon = remixicon.CircleAlert
 		}
 	}
-	expectedColor := semanticAccentColor(stateScale(stateSuccess))
-	responseColor := semanticAccentColor(stateScale(accentKind))
+	expectedColor := semanticAccentColor(design.StateScale(design.StateSuccess))
+	responseColor := semanticAccentColor(design.StateScale(accentKind))
 	return responseIcon, responseColor, expectedColor
 }
 
 func (s *viewState) caseModalBody(spec caseModalBodySpec) {
-	t := tokens()
+	t := design.TokensOf()
 	if !spec.hasPrompt && !spec.hasResponse && !spec.showExpected {
 		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(t.Space.Inset.Page)).Children(func() {
 			infoBanner(tr(casePromptMissingKey(spec.item.IsReport)))
@@ -70,7 +70,7 @@ func (s *viewState) caseModalBody(spec caseModalBodySpec) {
 }
 
 func (s *viewState) caseModalSplitBody(spec caseModalBodySpec) {
-	t := tokens()
+	t := design.TokensOf()
 	responseIcon, responseColor, expectedColor := caseResponseStyle(spec.item)
 	respBuf := spec.respBuf
 	bodyRow := ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Align(style.Stretch), style.Gap(0))
@@ -126,7 +126,7 @@ func (s *viewState) caseModalSplitBody(spec caseModalBodySpec) {
 }
 
 func (s *viewState) caseModalSingleBody(spec caseModalBodySpec) {
-	t := tokens()
+	t := design.TokensOf()
 	responseIcon, responseColor, expectedColor := caseResponseStyle(spec.item)
 	respBuf := spec.respBuf
 	body := func() {
@@ -187,7 +187,7 @@ func caseResponseDisplay(spec caseModalBodySpec, respBuf *design.StreamBuffer) (
 }
 
 func (s *viewState) renderCasePane(spec casePaneSpec) {
-	t := tokens()
+	t := design.TokensOf()
 	s.casePaneHeader(spec)
 	content := func() {
 		col := ui.Column().Style(style.Width(style.Fill), style.PaddingStart(spec.padStart), style.PaddingEnd(spec.padEnd), style.PaddingBottom(spec.padBottom))
@@ -228,7 +228,7 @@ func (s *viewState) renderCasePane(spec casePaneSpec) {
 }
 
 func (s *viewState) casePaneHeader(spec casePaneSpec) {
-	t := tokens()
+	t := design.TokensOf()
 	hRow(t.Space.Rel.Tight, func() {
 		design.Icon(spec.icon).Style(style.Width(13), style.Height(13), style.TextColor(spec.color), style.NoShrink(true)).Role(ui.RoleNone)
 		truncText(tr(spec.titleKey), t.Type.Caption, 700, t.Color.FgSecondary, false).Style(style.Grow(1))

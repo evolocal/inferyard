@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"net"
 	"path/filepath"
 	"strings"
@@ -55,7 +56,7 @@ func (s *viewState) guideWorkAsWithRefresh(action string, mask refreshMask, fn f
 }
 
 func (s *viewState) feedback() {
-	t := tokens()
+	t := design.TokensOf()
 	if s.failure != nil && s.failurePage != "" && s.failurePage != s.selected {
 		s.failure, s.failurePage = nil, ""
 		s.standalone.bannerRepairTarget = standaloneRepairTarget{}
@@ -404,12 +405,12 @@ func reasoningModeSummaryLabel(mode string) string {
 	return reasoningModeSummaryLabelFor(mode)
 }
 
-func taskThinkingBadge(task core.RunTask) (string, stateKind, bool) {
+func taskThinkingBadge(task core.RunTask) (string, design.StateKind, bool) {
 	if strings.TrimSpace(task.ReasoningMode) == "" {
-		return "", stateNeutral, false
+		return "", design.StateNeutral, false
 	}
 	mode := core.NormalizeReasoningMode(task.ReasoningMode)
-	kind := pick(mode == core.ReasoningModeOn, stateInfo, stateNeutral)
+	kind := pick(mode == core.ReasoningModeOn, design.StateInfo, design.StateNeutral)
 	return trf("dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(mode)), kind, true
 }
 
@@ -443,7 +444,7 @@ func (s *viewState) syncReasoningToggle(setting bool, prev string, onToggle func
 }
 
 func (s *viewState) benchmarkReasoningView() {
-	collapseReveal("benchmark-reasoning-mode", s.engine != "", tokens().Space.Rel.Atomic, func() {
+	collapseReveal("benchmark-reasoning-mode", s.engine != "", design.TokensOf().Space.Rel.Atomic, func() {
 		s.reasoningModeView()
 	})
 }

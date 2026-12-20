@@ -81,7 +81,7 @@ func (s *viewState) renderSupportedModelsButton(group engineFamilyGroup, name st
 		catalogCount = s.cachedSupportedModelsCount(opts.nodeKey, snap, group.FamilyID, name)
 		label = trf("models.engine.action.supported_count", "count", catalogCount)
 	}
-	width := boldStableWidth(trf("models.engine.action.supported_count", "count", 99), tokens().Type.Caption) + 54
+	width := boldStableWidth(trf("models.engine.action.supported_count", "count", 99), design.TokensOf().Type.Caption) + 54
 	targetName := cmp.Or(name, group.Title)
 	ariaLabel := trf("models.engine.action.supported_models_label", "name", targetName)
 
@@ -108,7 +108,7 @@ func (s *viewState) renderSupportedModelsButton(group engineFamilyGroup, name st
 		Label(ariaLabel)
 	if catalogCount == 0 {
 		btn.Disabled(true)
-		studioTooltipVisual(btn, supportedModelsEmptyTooltip(group.FamilyID))
+		design.TooltipVisual(btn, supportedModelsEmptyTooltip(group.FamilyID))
 		return
 	}
 	btn.OnClick(func() { s.browseModels(group.FamilyID, name); s.notify() })
@@ -129,7 +129,7 @@ func (s *viewState) catalogVersionFilterWidth(st *modelCatalogUIState) float32 {
 	if st.engineName == "" {
 		return 0
 	}
-	m := tactileButtonMetricsFor(sizeSM)
+	m := design.TactileButtonMetricsFor(design.SizeSM)
 	tw := cachedMeasureTextWidth(s.engineVersionFilterLabel(st.engineName), m.LabelSize, 600, false)
 	w := tw + m.IconSize + m.IconGap + tactileButtonHorizontalChrome(design.ButtonSecondary, m) + 4
 	return min(currentTheme().Rem(16), w)
@@ -140,9 +140,9 @@ func (s *viewState) renderEngineVersionFilterPill(engineName string, onClear fun
 		return
 	}
 	label := s.engineVersionFilterLabel(engineName)
-	btn := sizedIconLabelButton(design.ButtonSecondary, sizeSM, buttonIconTrailing, remixicon.X, label).
+	btn := sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconTrailing, remixicon.X, label).
 		Style(style.MaxWidth(currentTheme().Rem(16)), style.AlignSelf(style.Center)).Label(trf("models.catalog.engine.clear_version", "name", engineName))
-	studioTooltipVisual(btn, engineName)
+	design.TooltipVisual(btn, engineName)
 	btn.OnClick(onClear)
 }
 
@@ -157,7 +157,7 @@ func (s *viewState) renderEngineVersionSwitcherRow(family, engineName string, co
 	if family == "" || family == "all" {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	hWrapCenter(t.Space.Rel.Tight, func() {
 		showLabel := true
 		for _, eng := range s.activeRegistry().Engines {
@@ -171,7 +171,7 @@ func (s *viewState) renderEngineVersionSwitcherRow(family, engineName string, co
 			eng = s.engineAssetForCompat(eng)
 			label := strings.Join(nonEmptyStrings(core.EngineVariantLabel(eng), cmp.Or(core.EngineDisplayVersion(eng), eng.Name)), " ")
 			b := inlineButton(design.ButtonOutline, label).Style(style.MaxWidth(currentTheme().Rem(16))).Label(trf("models.catalog.engine.version", "name", eng.Name))
-			studioTooltipVisual(b, eng.Name)
+			design.TooltipVisual(b, eng.Name)
 			engName := eng.Name
 			b.OnClick(func() { onPick(engName) })
 		}

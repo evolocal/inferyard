@@ -27,7 +27,7 @@ func hasAnySweepAxisInput(values map[core.RunParamField]map[string]bool, custom 
 }
 
 func (s *viewState) renderSweepBundlePill() {
-	t := tokens()
+	t := design.TokensOf()
 	text := trf("sweep.bundle.summary", "bundle", core.SweepBundle)
 	pillAttrs := []style.Attr{
 		style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Align(style.Center),
@@ -43,11 +43,11 @@ func (s *viewState) renderSweepBundlePill() {
 		design.Icon(kubai.SlidersHorizontal).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
 		txtEl = captionNum(text).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 	})
-	studioTooltipIfTruncated(txtEl, text, text, t.Type.Caption, false)
+	design.TooltipIfTruncated(txtEl, text, text, t.Type.Caption, false)
 }
 
 func sweepCheckIndicatorSized(checked bool, boxSize, iconSize, rad float32) {
-	t := tokens()
+	t := design.TokensOf()
 	if checked {
 		fill := t.Color.Active.Solid
 		ui.Box().Style(style.Width(boxSize), style.Height(boxSize), style.Radius(rad), style.NoShrink(true), style.Background(fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
@@ -59,14 +59,14 @@ func sweepCheckIndicatorSized(checked bool, boxSize, iconSize, rad float32) {
 }
 
 func sweepCheckIndicator(checked bool) {
-	sweepCheckIndicatorSized(checked, 15, 11, max(float32(4), tokens().Radius.SM-1))
+	sweepCheckIndicatorSized(checked, 15, 11, max(float32(4), design.TokensOf().Radius.SM-1))
 }
 
 func applySweepSelectableStyle(el ui.Element, selected bool, hoverBorder, defaultBorder style.Color) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	if selected {
-		scale := stateScale(stateActive)
+		scale := design.StateScale(design.StateActive)
 		el.Style(
 			style.Background(scale.SubtleBg),
 			style.BorderWidth(1),
@@ -88,7 +88,7 @@ func sweepOptionChip(key, label string, checked *bool) {
 }
 
 func sweepOptionChipSig(key, label string, sig *ui.Signal[bool]) {
-	t, scale := tokens(), stateScale(stateActive)
+	t, scale := design.TokensOf(), design.StateScale(design.StateActive)
 	checked := sig.Peek()
 	chip := ui.CheckboxBase(sig).Key(key).Label(label).Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.MinHeight(28), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlX), style.Radius(t.Radius.Control))
 	applySweepSelectableStyle(chip, checked, t.Color.BorderStrong, t.Color.BorderDefault)
@@ -106,7 +106,7 @@ func sweepOptionChipSig(key, label string, sig *ui.Signal[bool]) {
 }
 
 func sweepSectionHeader(title string, leading, trailing func()) {
-	t := tokens()
+	t := design.TokensOf()
 	hWrap(t.Space.Rel.Tight, func() {
 		ui.Row().Style(style.Grow(1), style.MinWidth(120), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			if leading != nil {
@@ -142,7 +142,7 @@ func renderSweepPlanPreview(key, summary string, count int, rowFn func(i int)) {
 	if count == 0 {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key(key).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight), sizeHeightTransition()).
 		Children(func() {
 			cardDivider()

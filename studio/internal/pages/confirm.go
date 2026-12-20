@@ -59,7 +59,7 @@ func (s *viewState) destructiveAction(option destructiveOption, onConfirm func()
 
 func (s *viewState) destructiveActionWithTrigger(option destructiveOption, alignRight bool, renderTrigger func(open bool) ui.Element, onConfirm func()) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	request := s.destructiveRequestFor(option)
 	popW := ui.Untrack(func() float32 { return c.Theme().Space(78) })
 	openSig := ui.NewSignal(s.pendingDestructive == request)
@@ -90,7 +90,7 @@ func (s *viewState) destructiveActionWithTrigger(option destructiveOption, align
 	if alignRight {
 		place = []ui.Placement{{Side: ui.SideBottom, Align: style.End, EdgeMargin: t.Space.Rel.Group}}
 	}
-	studioPopoverSig(trigger, openSig, popoverMotion{kind: motionMenu, width: popW}, func(panel ui.Element) {
+	studioPopoverSig(trigger, openSig, popoverMotion{kind: design.MotionMenu, width: popW}, func(panel ui.Element) {
 		panel.Style(style.Width(popW), style.MaxWidth(style.Percent(100))).Label(option.prompt)
 		popoverBody(panel, func() {
 			ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
@@ -273,7 +273,7 @@ func (w *viewState) cancelRunGate(id, state string, onConfirm func()) {
 	wholeRound := w.task.stage != ""
 	option := destructiveOption{
 		kind: destructiveCancelRun, id: id, label: tr("common.confirm.cancel_run.label"), confirmLabel: tr("common.confirm.cancel_run.confirm"),
-		dismissLabel: tr("common.confirm.cancel_run.dismiss"), prompt: cancelRunPromptFor(contextLocale(), wholeRound),
+		dismissLabel: tr("common.confirm.cancel_run.dismiss"), prompt: cancelRunPromptFor(design.ContextLocale(), wholeRound),
 		disabled: (w.busy && w.task.stage == "") || state == "cancelling",
 	}
 	if wholeRound {

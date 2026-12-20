@@ -34,7 +34,7 @@ type reportSubRunVisual struct {
 }
 
 func prepareReportSubRunVisual(spec reportSubRunRowSpec) reportSubRunVisual {
-	t, q := tokens(), spec.run.Quality
+	t, q := design.TokensOf(), spec.run.Quality
 	vis := reportSubRunVisual{
 		hasRatio: q.Numerator != nil && q.Denominator != nil && *q.Denominator > 0,
 		dotColor: t.Color.BorderStrong,
@@ -59,7 +59,7 @@ func prepareReportSubRunVisual(spec reportSubRunRowSpec) reportSubRunVisual {
 }
 
 func setupReportSubRunRow(el ui.Element, spec reportSubRunRowSpec, rowLine string) {
-	t := tokens()
+	t := design.TokensOf()
 	guideX, guideColor := spec.layout.padX+14, t.Color.BorderDefault
 	rtl := ui.Current().Direction() == ui.RightToLeft
 	if spec.openRun != nil {
@@ -94,7 +94,7 @@ func renderReportSubRunRow(spec reportSubRunRowSpec) {
 }
 
 func renderReportSubRunCompactRow(spec reportSubRunRowSpec, vis reportSubRunVisual) {
-	t, run := tokens(), spec.run
+	t, run := design.TokensOf(), spec.run
 	row := ui.Column().Key(vis.key).Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic), s.PaddingY(t.Space.Inset.NestedY), s.PaddingEnd(spec.layout.padX), s.PaddingStart(vis.leftPad))
 	setupReportSubRunRow(row, spec, vis.rowLine)
 	row.Children(func() {
@@ -134,7 +134,7 @@ func renderReportSubRunCompactRow(spec reportSubRunRowSpec, vis reportSubRunVisu
 }
 
 func renderReportSubRunWideRow(spec reportSubRunRowSpec, vis reportSubRunVisual) {
-	t, run, layout := tokens(), spec.run, spec.layout
+	t, run, layout := design.TokensOf(), spec.run, spec.layout
 	row := ui.Row().Key(vis.key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(layout.colGap), s.PaddingY(t.Space.Inset.NestedY), s.PaddingEnd(layout.padX), s.PaddingStart(vis.leftPad))
 	setupReportSubRunRow(row, spec, vis.rowLine)
 	osOps := osOpsBreakdownFromCategories(run.Categories)

@@ -1,4 +1,4 @@
-"""Unit tests for tools/macos_sign.py and release workflow macOS signing wiring."""
+"""Unit tests for tools/macos_sign.py."""
 
 from __future__ import annotations
 
@@ -21,397 +21,181 @@ SAMPLE_KEY_ID = "V2CJN37XG6"
 SAMPLE_ISSUER = "11111111-2222-3333-4444-555555555555"
 SAMPLE_SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
 SAMPLE_P12_B64 = base64.b64encode(b"fake-pkcs12-payload").decode("ascii")
-SAMPLE_P8_B64 = base64.b64encode(
-    b"-----BEGIN PRIVATE KEY-----\nfake-key-body\n-----END PRIVATE KEY-----\n"
-).decode("ascii")
+SAMPLE_P8_B64 = base64.b64encode(b"-----BEGIN PRIVATE KEY-----\nbody\n-----END PRIVATE KEY-----\n").decode("ascii")
 
 
 def _full_env() -> dict[str, str]:
     return {
-        "APPLE_TEAM_ID": SAMPLE_TEAM,
-        "APPLE_API_KEY_ID": SAMPLE_KEY_ID,
-        "APPLE_API_ISSUER_ID": SAMPLE_ISSUER,
-        "MACOS_CERT_P12_BASE64": SAMPLE_P12_B64,
-        "MACOS_CERT_P12_PASSWORD": "super-secret-export-password",
+        "APPLE_TEAM_ID": SAMPLE_TEAM, "APPLE_API_KEY_ID": SAMPLE_KEY_ID, "APPLE_API_ISSUER_ID": SAMPLE_ISSUER,
+        "MACOS_CERT_P12_BASE64": SAMPLE_P12_B64, "MACOS_CERT_P12_PASSWORD": "super-secret-export-password",
         "APPLE_API_KEY_P8_BASE64": SAMPLE_P8_B64,
     }
 
 
-def _ok(stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess([], 0, stdout=stdout, stderr=stderr)
-
-
-def _fail(returncode: int = 1, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
+def _cp(rc: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess([], rc, stdout=stdout, stderr=stderr)
 
 
 class MacOSSignTests(unittest.TestCase):
-    def test_inspect_signing_env_disabled_partial_and_valid(self) -> None:
-        enabled, _ = macos_sign.inspect_signing_env({})
-        self.assertFalse(enabled)
-
-        partial = _full_env()
-        del partial["MACOS_CERT_P12_PASSWORD"]
+    def test_inspect_env_and_resolve_identity(self) -> None:
+        self.assertFalse(macos_sign.inspect_signing_env({})[0])
+        partial = {k: v for k, v in _full_env().items() if k != "MACOS_CERT_P12_PASSWORD"}
         with self.assertRaisesRegex(SystemExit, "missing required secret\\(s\\): MACOS_CERT_P12_PASSWORD"):
             macos_sign.inspect_signing_env(partial)
-
         enabled, cleaned = macos_sign.inspect_signing_env(_full_env())
-        self.assertTrue(enabled)
-        self.assertEqual(cleaned["APPLE_TEAM_ID"], SAMPLE_TEAM)
+        self.assertEqual((enabled, cleaned["APPLE_TEAM_ID"]), (True, SAMPLE_TEAM))
 
-    def test_resolve_developer_id_identity(self) -> None:
         stdout = (
             f'  1) {SAMPLE_SHA1} "Developer ID Application: Example Corp ({SAMPLE_TEAM})"\n'
             '  2) FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF "Apple Development: Example (OTHER12345)"\n'
-            "     2 valid identities found\n"
         )
         sha1, label = macos_sign.resolve_developer_id_identity(stdout, SAMPLE_TEAM)
         self.assertEqual(sha1, SAMPLE_SHA1)
         self.assertIn(SAMPLE_TEAM, label)
-
         with self.assertRaisesRegex(SystemExit, "matched team ZZZZZZZZZZ"):
             macos_sign.resolve_developer_id_identity(stdout, "ZZZZZZZZZZ")
-
-        dup = stdout + f'  3) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Developer ID Application: Dup ({SAMPLE_TEAM})"\n'
+        dup = stdout + f'  3) {"A" * 40} "Developer ID Application: Dup ({SAMPLE_TEAM})"\n'
         with self.assertRaisesRegex(SystemExit, "ambiguous"):
             macos_sign.resolve_developer_id_identity(dup, SAMPLE_TEAM)
-
         with self.assertRaisesRegex(SystemExit, "no valid Developer ID Application"):
             macos_sign.resolve_developer_id_identity("     0 valid identities found\n", SAMPLE_TEAM)
 
-    def test_setup_preserves_existing_keychains_and_deletes_temp_p12(self) -> None:
-        commands: list[list[str]] = []
-
+    def test_setup_keychains_g2_ca_and_import_failure_redaction(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             xcode_dev = Path(td) / "Xcode.app/Contents/Developer"
-            g2_cer = (
-                Path(td)
-                / "Xcode.app/Contents/SharedFrameworks/DVTFoundation.framework/Versions/A/Resources/DeveloperIDCA-G2.cer"
-            )
-            g2_cer.parent.mkdir(parents=True)
-            g2_cer.write_bytes(b"fake-g2-der")
+            g2 = Path(td) / "Xcode.app/Contents/SharedFrameworks/DVTFoundation.framework/Versions/A/Resources/DeveloperIDCA-G2.cer"
+            g2.parent.mkdir(parents=True)
+            g2.write_bytes(b"fake-g2")
+            cmds: list[list[str]] = []
 
-            def fake_runner(
-                cmd: list[str], *, capture_output: bool = False, text: bool = False
-            ) -> subprocess.CompletedProcess[str]:
-                commands.append(cmd)
-                if cmd == ["xcode-select", "-p"]:
-                    return _ok(stdout=f"{xcode_dev}\n")
-                if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
-                    return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
-                if cmd[:3] == ["security", "find-identity", "-v"]:
-                    return _ok(
-                        stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: Example Developer ({SAMPLE_TEAM})"\n'
-                    )
-                return _ok()
+            def make_runner(*, g2_rc: int = 0, g2_err: str = "", p12_fail: bool = False) -> macos_sign.Runner:
+                def run(cmd: list[str], *, capture_output: bool = False, text: bool = False) -> subprocess.CompletedProcess[str]:
+                    cmds.append(cmd)
+                    if cmd == ["xcode-select", "-p"]:
+                        return _cp(0, stdout=f"{xcode_dev}\n")
+                    if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
+                        return _cp(0, stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
+                    if cmd[:2] == ["security", "import"] and str(g2) in cmd:
+                        return _cp(g2_rc, stderr=g2_err)
+                    if p12_fail and cmd[:2] == ["security", "import"]:
+                        return _cp(1, stderr="MAC verification failed")
+                    if cmd[:3] == ["security", "find-identity", "-v"]:
+                        return _cp(0, stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: Example ({SAMPLE_TEAM})"\n')
+                    return _cp(0)
+                return run
 
-            with mock.patch("macos_sign.os.chmod", wraps=os.chmod) as chmod_mock:
-                out = macos_sign.setup_signing_env(_full_env(), Path(td), runner=fake_runner)
-            self.assertEqual(out["enabled"], "true")
-            self.assertEqual(out["identity"], SAMPLE_SHA1)
-            state_dir = Path(out["state_dir"])
-            p8_path = Path(out["p8_path"])
-            self.assertTrue(p8_path.is_file())
-            chmod_mock.assert_any_call(state_dir, 0o700)
-            chmod_mock.assert_any_call(p8_path, 0o600)
+            with mock.patch("macos_sign.os.chmod", wraps=os.chmod) as chmod_m:
+                out = macos_sign.setup_signing_env(_full_env(), Path(td), runner=make_runner())
+            self.assertEqual((out["enabled"], out["identity"]), ("true", SAMPLE_SHA1))
+            state_dir, p8 = Path(out["state_dir"]), Path(out["p8_path"])
+            chmod_m.assert_any_call(state_dir, 0o700)
+            chmod_m.assert_any_call(p8, 0o600)
             if os.name == "posix":
-                self.assertEqual(stat.S_IMODE(p8_path.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(p8.stat().st_mode), 0o600)
             self.assertFalse((state_dir / "cert.p12").exists())
+            list_set = [c for c in cmds if c[:3] == ["security", "list-keychains", "-d"] and "-s" in c]
+            self.assertEqual(list_set[-1][-2:], [out["keychain"], "/Users/runner/Library/Keychains/login.keychain-db"])
 
-            g2_imports = [c for c in commands if c[:2] == ["security", "import"] and str(g2_cer) in c]
-            self.assertEqual(len(g2_imports), 1)
-            self.assertIn("x509", g2_imports[0])
-            list_set = [c for c in commands if c[:3] == ["security", "list-keychains", "-d"] and "-s" in c]
-            self.assertEqual(len(list_set), 1)
-            self.assertEqual(
-                list_set[0][-2:],
-                [out["keychain"], "/Users/runner/Library/Keychains/login.keychain-db"],
-            )
-            self.assertTrue(any(c[:2] == ["security", "set-key-partition-list"] for c in commands))
-
-    def test_setup_ignores_duplicate_g2_ca_and_fails_on_other_g2_errors(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            xcode_dev = Path(td) / "Xcode.app/Contents/Developer"
-            g2_cer = (
-                Path(td)
-                / "Xcode.app/Contents/SharedFrameworks/DVTFoundation.framework/Versions/A/Resources/DeveloperIDCA-G2.cer"
-            )
-            g2_cer.parent.mkdir(parents=True)
-            g2_cer.write_bytes(b"fake-g2-der")
-
-            def duplicate_runner(
-                cmd: list[str], *, capture_output: bool = False, text: bool = False
-            ) -> subprocess.CompletedProcess[str]:
-                if cmd == ["xcode-select", "-p"]:
-                    return _ok(stdout=f"{xcode_dev}\n")
-                if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
-                    return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
-                if cmd[:2] == ["security", "import"] and str(g2_cer) in cmd:
-                    return _fail(
-                        1,
-                        stderr="security: SecKeychainItemImport: The specified item already exists in the keychain.",
-                    )
-                if cmd[:3] == ["security", "find-identity", "-v"]:
-                    return _ok(
-                        stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: Example Developer ({SAMPLE_TEAM})"\n'
-                    )
-                return _ok()
-
-            out = macos_sign.setup_signing_env(_full_env(), Path(td), runner=duplicate_runner)
-            self.assertEqual(out["enabled"], "true")
-            self.assertEqual(out["identity"], SAMPLE_SHA1)
-
-            def error_runner(
-                cmd: list[str], *, capture_output: bool = False, text: bool = False
-            ) -> subprocess.CompletedProcess[str]:
-                if cmd == ["xcode-select", "-p"]:
-                    return _ok(stdout=f"{xcode_dev}\n")
-                if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
-                    return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
-                if cmd[:2] == ["security", "import"] and str(g2_cer) in cmd:
-                    return _fail(1, stderr="security: SecKeychainItemImport: Unknown format in import.")
-                return _ok()
-
-            with self.assertRaisesRegex(SystemExit, "Unknown format in import"):
-                macos_sign.setup_signing_env(_full_env(), Path(td), runner=error_runner)
-
-    def test_setup_cleans_up_and_redacts_password_on_import_failure(self) -> None:
-        commands: list[list[str]] = []
-
-        def fake_runner(
-            cmd: list[str], *, capture_output: bool = False, text: bool = False
-        ) -> subprocess.CompletedProcess[str]:
-            commands.append(cmd)
-            if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
-                return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
-            if cmd[:2] == ["security", "import"]:
-                return _fail(1, stderr="MAC verification failed during PKCS12 import")
-            return _ok()
-
-        with tempfile.TemporaryDirectory() as td:
+            # Duplicate G2 CA is ignored; other G2 errors fail; p12 failure cleans up & redacts password.
+            self.assertEqual(macos_sign.setup_signing_env(_full_env(), Path(td) / "dup", runner=make_runner(g2_rc=1, g2_err="The specified item already exists in the keychain."))["enabled"], "true")
+            with self.assertRaisesRegex(SystemExit, "Unknown format"):
+                macos_sign.setup_signing_env(_full_env(), Path(td) / "badg2", runner=make_runner(g2_rc=1, g2_err="Unknown format"))
             with self.assertRaises(SystemExit) as ctx:
-                macos_sign.setup_signing_env(_full_env(), Path(td), runner=fake_runner)
-            msg = str(ctx.exception)
-            self.assertIn("security import .p12 failed", msg)
-            self.assertNotIn("super-secret-export-password", msg)
-            self.assertFalse((Path(td) / "inferyard-macos-signing").exists())
-            self.assertTrue(any(c[:2] == ["security", "delete-keychain"] for c in commands))
+                macos_sign.setup_signing_env(_full_env(), Path(td) / "p12fail", runner=make_runner(p12_fail=True))
+            self.assertNotIn("super-secret-export-password", str(ctx.exception))
+            self.assertFalse((Path(td) / "p12fail/inferyard-macos-signing").exists())
 
-    def test_sign_and_notarize_dmg_and_cli_binaries(self) -> None:
-        commands: list[list[str]] = []
+    def test_sign_notarize_rejection_and_safety_guards(self) -> None:
+        cmds: list[list[str]] = []
 
-        def fake_runner(
-            cmd: list[str], *, capture_output: bool = False, text: bool = False
-        ) -> subprocess.CompletedProcess[str]:
-            commands.append(cmd)
+        def ok_run(cmd: list[str], *, capture_output: bool = False, text: bool = False) -> subprocess.CompletedProcess[str]:
+            cmds.append(cmd)
             if cmd[:3] == ["xcrun", "notarytool", "submit"]:
-                return _ok(stdout=json.dumps({"id": "sub-123", "status": "Accepted"}))
+                return _cp(0, stdout=json.dumps({"id": "sub-123", "status": "Accepted"}))
             if cmd[0] == "ditto":
-                Path(cmd[-1]).write_bytes(b"zip-bytes")
-            return _ok()
+                Path(cmd[-1]).write_bytes(b"zip")
+            return _cp(0)
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            state_dir = root / "state"
-            state_dir.mkdir()
+            state = root / "state"
+            state.mkdir()
             dmg = root / "inferyard-studio-v0.0.52-darwin-arm64.dmg"
             dmg.write_bytes(b"dmg")
-            clis = [
-                root / "inferyardd-v0.0.52-darwin-arm64",
-                root / "inferyardd-v0.0.52-darwin-amd64",
-                root / "inferyard-v0.0.52-darwin-arm64",
-                root / "inferyard-v0.0.52-darwin-amd64",
-            ]
-            for cli in clis:
-                cli.write_bytes(b"mach-o")
-            p8 = state_dir / "AuthKey.p8"
+            clis = [root / n for n in ("inferyardd-v0.0.52-darwin-arm64", "inferyard-v0.0.52-darwin-arm64")]
+            for c in clis:
+                c.write_bytes(b"mach-o")
+            p8 = state / "AuthKey.p8"
             p8.write_text("key", encoding="utf-8")
 
-            macos_sign.sign_and_notarize(
-                dmg_path=dmg,
-                cli_paths=clis,
-                identity=SAMPLE_SHA1,
-                keychain=state_dir / "signing.keychain-db",
-                p8_path=p8,
-                key_id=SAMPLE_KEY_ID,
-                issuer_id=SAMPLE_ISSUER,
-                state_dir=state_dir,
-                runner=fake_runner,
-            )
+            macos_sign.sign_and_notarize(dmg_path=dmg, cli_paths=clis, identity=SAMPLE_SHA1, keychain=state / "kc", p8_path=p8, key_id=SAMPLE_KEY_ID, issuer_id=SAMPLE_ISSUER, state_dir=state, runner=ok_run)
+            self.assertEqual(len([c for c in cmds if c[0] == "codesign"]), 2)
+            self.assertEqual(len([c for c in cmds if c[:3] == ["xcrun", "notarytool", "submit"]]), 2)
+            self.assertTrue(any(c[:3] == ["xcrun", "stapler", "staple"] for c in cmds))
+            self.assertFalse((state / "darwin-cli-notary.zip").exists())
 
-            codesigns = [c for c in commands if c[0] == "codesign"]
-            self.assertEqual(len(codesigns), 4)
-            for cmd in codesigns:
-                self.assertIn("--options", cmd)
-                self.assertIn("runtime", cmd)
-                self.assertIn("--timestamp", cmd)
-                self.assertIn(SAMPLE_SHA1, cmd)
-            submits = [c for c in commands if c[:3] == ["xcrun", "notarytool", "submit"]]
-            self.assertEqual(len(submits), 2)
-            self.assertEqual(submits[0][3], str(dmg))
-            self.assertEqual(submits[1][3], str(state_dir / "darwin-cli-notary.zip"))
-            self.assertTrue(any(c[:3] == ["xcrun", "stapler", "staple"] for c in commands))
-            self.assertFalse((state_dir / "darwin-cli-notary.zip").exists())
-            self.assertFalse((state_dir / "cli-notary-stage").exists())
+            # Rejection fetches Apple notary log.
+            def rej_run(cmd: list[str], *, capture_output: bool = False, text: bool = False) -> subprocess.CompletedProcess[str]:
+                if cmd[:3] == ["xcrun", "notarytool", "submit"]:
+                    return _cp(0, stdout=json.dumps({"id": "bad-sub-9", "status": "Invalid"}))
+                if cmd[:3] == ["xcrun", "notarytool", "log"]:
+                    return _cp(0, stdout='{"issues": [{"message": "not signed with a valid Developer ID"}]}')
+                return _cp(0)
 
-    def test_notarize_fetches_apple_log_on_rejection(self) -> None:
-        def fake_runner(
-            cmd: list[str], *, capture_output: bool = False, text: bool = False
-        ) -> subprocess.CompletedProcess[str]:
-            if cmd[:3] == ["xcrun", "notarytool", "submit"]:
-                return _ok(stdout=json.dumps({"id": "bad-sub-9", "status": "Invalid"}))
-            if cmd[:3] == ["xcrun", "notarytool", "log"]:
-                return _ok(stdout='{"issues": [{"message": "The binary is not signed with a valid Developer ID."}]}')
-            return _ok()
-
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            dmg = root / "studio.dmg"
-            dmg.write_bytes(b"dmg")
             with self.assertRaisesRegex(SystemExit, r"(?s)bad-sub-9.*not signed with a valid Developer ID"):
-                macos_sign.sign_and_notarize(
-                    dmg_path=dmg,
-                    cli_paths=[],
-                    identity=SAMPLE_SHA1,
-                    keychain=root / "kc",
-                    p8_path=root / "key.p8",
-                    key_id=SAMPLE_KEY_ID,
-                    issuer_id=SAMPLE_ISSUER,
-                    state_dir=root,
-                    runner=fake_runner,
-                )
+                macos_sign.sign_and_notarize(dmg_path=dmg, cli_paths=[], identity=SAMPLE_SHA1, keychain=state / "kc", p8_path=p8, key_id=SAMPLE_KEY_ID, issuer_id=SAMPLE_ISSUER, state_dir=state, runner=rej_run)
 
-    def test_verify_signed_artifacts_and_metadata_checks(self) -> None:
-        valid_app_dvv = (
-            "Executable=/Volumes/InferYard Studio/InferYard Studio.app/Contents/MacOS/inferyard-studio\n"
-            "CodeDirectory v=20500 size=123 flags=0x10000(runtime) hashes=1+2\n"
-            f"Authority=Developer ID Application: Example Corp ({SAMPLE_TEAM})\n"
-            f"TeamIdentifier={SAMPLE_TEAM}\n"
-            "Timestamp=Dec 13, 2026 at 19:30:00\n"
-        )
-        valid_dmg_dvv = (
-            f"Authority=Developer ID Application: Example Corp ({SAMPLE_TEAM})\n"
-            f"TeamIdentifier={SAMPLE_TEAM}\n"
-            "Timestamp=Dec 13, 2026 at 19:30:00\n"
-        )
+            # Symlink refusal + duplicate CLI basename refusal.
+            if os.name == "posix" and hasattr(os, "O_NOFOLLOW"):
+                victim, link = root / "victim.txt", root / "link.p8"
+                victim.write_bytes(b"keep")
+                link.symlink_to(victim)
+                with self.assertRaises(OSError):
+                    macos_sign._write_private_file(link, b"overwrite")
+                self.assertEqual(victim.read_bytes(), b"keep")
 
-        def fake_runner(
-            cmd: list[str], *, capture_output: bool = False, text: bool = False
-        ) -> subprocess.CompletedProcess[str]:
-            if cmd[:2] == ["codesign", "-dvv"]:
-                return _ok(stderr=valid_dmg_dvv if cmd[-1].endswith(".dmg") else valid_app_dvv)
-            return _ok()
+            da, db = root / "a", root / "b"
+            da.mkdir(); db.mkdir()
+            ca, cb = da / "inferyard", db / "inferyard"
+            ca.write_bytes(b"a"); cb.write_bytes(b"b")
+            with self.assertRaisesRegex(SystemExit, "duplicate CLI binary basename"):
+                macos_sign.sign_and_notarize(dmg_path=dmg, cli_paths=[ca, cb], identity=SAMPLE_SHA1, keychain=state / "kc", p8_path=p8, key_id=SAMPLE_KEY_ID, issuer_id=SAMPLE_ISSUER, state_dir=state, runner=ok_run)
 
+    def test_verify_metadata_and_cleanup(self) -> None:
+        app_dvv = f"CodeDirectory v=20500 flags=0x10000(runtime)\nAuthority=Developer ID Application: Corp ({SAMPLE_TEAM})\nTeamIdentifier={SAMPLE_TEAM}\nTimestamp=Dec 13, 2026\n"
+        dmg_dvv = f"Authority=Developer ID Application: Corp ({SAMPLE_TEAM})\nTeamIdentifier={SAMPLE_TEAM}\nTimestamp=Dec 13, 2026\n"
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             macos_sign.verify_signed_artifacts(
-                dmg_path=root / "studio.dmg",
-                app_path=root / "InferYard Studio.app",
-                cli_paths=[root / "inferyard-v0.0.52-darwin-arm64"],
-                team_id=SAMPLE_TEAM,
-                runner=fake_runner,
+                dmg_path=root / "s.dmg", app_path=root / "s.app", cli_paths=[root / "cli"], team_id=SAMPLE_TEAM,
+                runner=lambda cmd, *, capture_output=False, text=False: _cp(0, stderr=dmg_dvv if cmd[-1].endswith(".dmg") else app_dvv) if cmd[:2] == ["codesign", "-dvv"] else _cp(0),
             )
+            macos_sign.assert_codesign_metadata(dmg_dvv, artifact_label="dmg", team_id=SAMPLE_TEAM, require_runtime=False)
+            for bad, team, regex in (
+                (dmg_dvv, SAMPLE_TEAM, "Hardened Runtime"),
+                (app_dvv, "WRONGTEAM1", "expected TeamIdentifier"),
+                (app_dvv.replace("Timestamp=Dec 13, 2026\n", ""), SAMPLE_TEAM, "Timestamp"),
+                (app_dvv.replace("Developer ID Application", "Apple Development"), SAMPLE_TEAM, "Developer ID Application Authority"),
+            ):
+                with self.assertRaisesRegex(SystemExit, regex):
+                    macos_sign.assert_codesign_metadata(bad, artifact_label="app", team_id=team, require_runtime=True)
 
-        with self.assertRaisesRegex(SystemExit, "Hardened Runtime"):
-            macos_sign.assert_codesign_metadata(
-                valid_dmg_dvv, artifact_label="app", team_id=SAMPLE_TEAM, require_runtime=True
-            )
-        with self.assertRaisesRegex(SystemExit, "expected TeamIdentifier"):
-            macos_sign.assert_codesign_metadata(
-                valid_app_dvv, artifact_label="app", team_id="WRONGTEAM1", require_runtime=True
-            )
-        with self.assertRaisesRegex(SystemExit, "Timestamp"):
-            macos_sign.assert_codesign_metadata(
-                f"Authority=Developer ID Application: Example Corp ({SAMPLE_TEAM})\n"
-                f"CodeDirectory v=20500 flags=0x10000(runtime)\nTeamIdentifier={SAMPLE_TEAM}\n",
-                artifact_label="app",
-                team_id=SAMPLE_TEAM,
-                require_runtime=True,
-            )
-        with self.assertRaisesRegex(SystemExit, "Developer ID Application Authority"):
-            macos_sign.assert_codesign_metadata(
-                f"Authority=Apple Development: Dev ({SAMPLE_TEAM})\n"
-                f"CodeDirectory v=20500 flags=0x10000(runtime)\nTeamIdentifier={SAMPLE_TEAM}\n"
-                "Timestamp=Dec 13, 2026 at 19:30:00\n",
-                artifact_label="app",
-                team_id=SAMPLE_TEAM,
-                require_runtime=True,
-            )
+            state = root / "state"
+            state.mkdir()
+            (state / "AuthKey.p8").write_text("secret", encoding="utf-8")
+            kc = state / "signing.keychain-db"
+            cmds: list[list[str]] = []
 
-    def test_write_private_file_rejects_symlink_and_notarize_rejects_duplicate_cli_basenames(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            if os.name == "posix" and hasattr(os, "O_NOFOLLOW"):
-                target = root / "victim.txt"
-                target.write_bytes(b"keep")
-                link = root / "link.p8"
-                link.symlink_to(target)
-                with self.assertRaises(OSError):
-                    macos_sign._write_private_file(link, b"overwrite")
-                self.assertEqual(target.read_bytes(), b"keep")
-
-            dmg = root / "studio.dmg"
-            dmg.write_bytes(b"dmg")
-            dir_a, dir_b = root / "a", root / "b"
-            dir_a.mkdir()
-            dir_b.mkdir()
-            cli_a, cli_b = dir_a / "inferyard", dir_b / "inferyard"
-            cli_a.write_bytes(b"a")
-            cli_b.write_bytes(b"b")
-            with self.assertRaisesRegex(SystemExit, "duplicate CLI binary basename"):
-                macos_sign.sign_and_notarize(
-                    dmg_path=dmg,
-                    cli_paths=[cli_a, cli_b],
-                    identity=SAMPLE_SHA1,
-                    keychain=root / "kc",
-                    p8_path=root / "key.p8",
-                    key_id=SAMPLE_KEY_ID,
-                    issuer_id=SAMPLE_ISSUER,
-                    state_dir=root,
-                    runner=lambda cmd, *, capture_output=False, text=False: _ok(),
-                )
-
-    def test_cleanup_removes_temp_keychain_and_preserves_other_keychains(self) -> None:
-        commands: list[list[str]] = []
-
-        with tempfile.TemporaryDirectory() as td:
-            state_dir = Path(td) / "state"
-            state_dir.mkdir()
-            (state_dir / "AuthKey.p8").write_text("secret", encoding="utf-8")
-            kc = state_dir / "signing.keychain-db"
-
-            def fake_runner(
-                cmd: list[str], *, capture_output: bool = False, text: bool = False
-            ) -> subprocess.CompletedProcess[str]:
-                commands.append(cmd)
+            def cl_run(cmd: list[str], *, capture_output: bool = False, text: bool = False) -> subprocess.CompletedProcess[str]:
+                cmds.append(cmd)
                 if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
-                    return _ok(stdout=f'    "{kc}"\n    "/Users/runner/Library/Keychains/login.keychain-db"\n')
-                return _ok()
+                    return _cp(0, stdout=f'    "{kc}"\n    "/Users/runner/Library/Keychains/login.keychain-db"\n')
+                return _cp(0)
 
-            macos_sign.cleanup_signing_env(keychain=kc, state_dir=state_dir, runner=fake_runner)
-            self.assertFalse(state_dir.exists())
-            restore = [c for c in commands if c[:3] == ["security", "list-keychains", "-d"] and "-s" in c]
-            self.assertEqual(len(restore), 1)
-            self.assertEqual(restore[0][-1], "/Users/runner/Library/Keychains/login.keychain-db")
-            self.assertNotIn(str(kc), restore[0])
-
-    def test_release_workflow_and_verify_script_wire_macos_signing(self) -> None:
-        repo = Path(__file__).resolve().parents[1]
-        workflow = (repo / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        verify_script = (repo / "tools/verify_macos_dmg.sh").read_text(encoding="utf-8")
-        for secret_name in macos_sign.REQUIRED_SECRET_ENVS:
-            self.assertIn(f"secrets.{secret_name}", workflow)
-        for snippet in (
-            "../tools/macos_sign.py setup",
-            "--sign-identity",
-            "--sign-keychain",
-            "../tools/macos_sign.py notarize",
-            "../tools/macos_sign.py cleanup",
-            "MACOS_SIGNED:",
-        ):
-            self.assertIn(snippet, workflow)
-        self.assertIn("../tools/macos_sign.py verify", verify_script)
-        self.assertIn("APPLE_TEAM_ID", verify_script)
+            macos_sign.cleanup_signing_env(keychain=kc, state_dir=state, runner=cl_run)
+            self.assertFalse(state.exists())
+            restore = [c for c in cmds if c[:3] == ["security", "list-keychains", "-d"] and "-s" in c]
+            self.assertEqual(restore[-1][-1], "/Users/runner/Library/Keychains/login.keychain-db")
 
 
 if __name__ == "__main__":

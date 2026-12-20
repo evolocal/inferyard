@@ -19,18 +19,18 @@ type engineInfoRow struct {
 	tabular      bool
 }
 
-func engineStateKind(state string) stateKind {
+func engineStateKind(state string) design.StateKind {
 	switch state {
 	case "running":
-		return stateSuccess
+		return design.StateSuccess
 	case "starting", "stopping":
-		return stateActive
+		return design.StateActive
 	case "failed":
-		return stateDanger
+		return design.StateDanger
 	case "orphaned":
-		return stateWarning
+		return design.StateWarning
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }
 
@@ -154,7 +154,7 @@ func (s *viewState) engineCardSummary() []engineInfoRow {
 	return rows
 }
 
-func (s *viewState) engineStatusStandaloneAction(state core.EngineState, statusText string, kind stateKind, close func()) (*engineHeaderActionOptions, func()) {
+func (s *viewState) engineStatusStandaloneAction(state core.EngineState, statusText string, kind design.StateKind, close func()) (*engineHeaderActionOptions, func()) {
 	isRetry := state.State == "failed"
 	headerPreparing := false
 	if target, ok := s.headerStandaloneModel(); ok {
@@ -215,7 +215,7 @@ func (s *viewState) engineStatusHeaderOptions(state core.EngineState, runActive 
 }
 
 func (s *viewState) engineStatusActiveSections(state core.EngineState, isActive, runActive bool) {
-	t := tokens()
+	t := design.TokensOf()
 	collapseReveal("engine-status-endpoint", state.Endpoint != "", t.Space.Rel.Atomic, func() { s.engineEndpointBar(state) })
 	collapseReveal("engine-status-progress", state.State == "starting" || state.State == "stopping", t.Space.Rel.Atomic, func() {
 		progressBar(-1, tr("engine.status.transitioning"))
@@ -229,10 +229,10 @@ func (s *viewState) engineStatusActiveSections(state core.EngineState, isActive,
 }
 
 func (s *viewState) engineStatusIdleSections(state core.EngineState, isIdle bool, close func()) {
-	t := tokens()
+	t := design.TokensOf()
 	collapseReveal("engine-status-orphaned", state.State == "orphaned", t.Space.Rel.Group, func() {
 		noticeBanner(noticeBannerOptions{
-			Key: "engine-status-orphan-notice", Kind: stateWarning, Size: bannerCompact,
+			Key: "engine-status-orphan-notice", Kind: design.StateWarning, Size: bannerCompact,
 			Message: tr("engine.notice.orphan_unconfirmed"), NoTransition: true,
 		})
 		button(tr("notif.action.resolve")).Style(style.Width(style.Fill)).OnClick(func() {
@@ -256,7 +256,7 @@ func (s *viewState) engineStatusIdleSections(state core.EngineState, isIdle bool
 }
 
 func (s *viewState) engineStatusPanel(runActive bool, close func()) {
-	t, state := tokens(), s.engineState
+	t, state := design.TokensOf(), s.engineState
 	rows := s.engineCardSummary()
 	headerOpts := s.engineStatusHeaderOptions(state, runActive, close)
 	isActive := state.State == "starting" || state.State == "running" || state.State == "stopping"
@@ -265,7 +265,7 @@ func (s *viewState) engineStatusPanel(runActive bool, close func()) {
 		engineCardHeader(headerOpts)
 		collapseReveal("engine-status-kv", len(rows) > 0, t.Space.Rel.Atomic, func() {
 			var kvTr style.Attr
-			if motionAnimated() {
+			if design.MotionAnimated() {
 				k := design.MotionAccordion
 				tk := k.Tokens()
 				kvTr = ui.Animate(&ui.Transition{

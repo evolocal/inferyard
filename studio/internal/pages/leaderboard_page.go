@@ -53,7 +53,7 @@ func (s *viewState) leaderboardView() {
 		return
 	}
 	lb := s.ensureLeaderboardInited()
-	t := tokens()
+	t := design.TokensOf()
 	prevTab := lb.tab
 	tabDraft := bindSettingDraft(lb.tab, func(next int) {
 		if next == lb.tab {
@@ -82,7 +82,7 @@ func (s *viewState) leaderboardView() {
 		s.ensurePelicanLoaded(false)
 	}
 
-	tabPanel("leaderboard", lb.tab, t.Space.Rel.Section, func() {
+	design.TabPanel("leaderboard", lb.tab, t.Space.Rel.Section, func() {
 		if lb.tab == leaderboardTabPelican {
 			s.renderPelicanGallery()
 			return
@@ -92,11 +92,11 @@ func (s *viewState) leaderboardView() {
 }
 
 func (s *viewState) renderLeaderboardTableTab(lb *leaderboardUIState) {
-	t := tokens()
+	t := design.TokensOf()
 	if lb.tab != leaderboardTabOfficial && lb.publicError != "" {
 		noticeBanner(noticeBannerOptions{
 			Key:     "leaderboard-fetch-error",
-			Kind:    stateDanger,
+			Kind:    design.StateDanger,
 			Size:    bannerCompact,
 			Message: trf("community.leaderboard.load_failed", "error", lb.publicError),
 			Actions: func() {
@@ -123,7 +123,7 @@ func (s *viewState) renderLeaderboardTableTab(lb *leaderboardUIState) {
 	if lb.tab != leaderboardTabOfficial && lb.publicFetching && len(rawRows) == 0 {
 		sunkenColumn(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
 			hCenter(t.Space.Rel.Tight, func() {
-				dotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.leaderboard.loading"))
+				design.DotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.leaderboard.loading"))
 				secondaryCaption(tr("community.leaderboard.loading"))
 			})
 			design.Skeleton(design.SkeletonOptions{Lines: 4, Label: tr("community.leaderboard.loading")})
@@ -145,10 +145,10 @@ func (s *viewState) renderLeaderboardTableTab(lb *leaderboardUIState) {
 	resultsTitle := trf("community.leaderboard.results_heading", "rows", len(sorted), "groups", len(groups))
 	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		el := ui.Text(resultsTitle).Style(style.FontWeight(600), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
-		studioTooltipIfTruncated(el, resultsTitle, resultsTitle, t.Type.Section, true)
+		design.TooltipIfTruncated(el, resultsTitle, resultsTitle, t.Type.Section, true)
 		responsiveHost(func(w float32) {
 			layout := computeLeaderboardTableLayout(w, osOpsCols, hasToggle)
-			cardEl := applyMaterial(ui.Column().Key("leaderboard-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), materialCard)
+			cardEl := design.ApplyMaterial(ui.Column().Key("leaderboard-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), design.MaterialCard)
 			anchors := make([]scrollGroupAnchor, 0, len(pageGroups))
 			cardEl.Children(func() {
 				if !layout.compact {
@@ -221,7 +221,7 @@ func (s *viewState) renderLeaderboardEmpty(lb *leaderboardUIState, totalRaw int)
 }
 
 func (s *viewState) renderLeaderboardGroup(lb *leaderboardUIState, grp leaderboardGroup, grouped bool, lay leaderboardTableLayout) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	expanded := lb.expandedGroups[grp.Key]
 	col := ui.Column().Key("lb-grp-"+grp.Key).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0))
 	col.Children(func() {

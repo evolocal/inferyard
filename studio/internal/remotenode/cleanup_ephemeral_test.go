@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 )
 
 func newMockStoppableService(t *testing.T, stateDir, serviceID string, pid, ticks int64) (*ServiceManager, string) {

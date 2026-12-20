@@ -177,7 +177,7 @@ func (s *viewState) settingsCommunitySection() {
 }
 
 func (s *viewState) settingsCommunityButtons(status community.AuthStatus) {
-	t := tokens()
+	t := design.TokensOf()
 	hWrapCenter(t.Space.Rel.Tight, func() {
 		if !status.Authenticated {
 			primaryActionButton(tr("settings.community.sign_in"), s.community.signingIn).
@@ -348,7 +348,7 @@ func (s *viewState) ensureAvatarLoaded(avatarURL string) *ui.Bitmap {
 }
 
 func (s *viewState) renderAccountAvatar(status community.AuthStatus) {
-	t := tokens()
+	t := design.TokensOf()
 	if bmp := s.ensureAvatarLoaded(status.AvatarURL); bmp != nil {
 		ui.Box().Key("account-avatar-img").Style(style.Width(24), style.Height(24), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Clip(r, r.W/2, func() { p.Image(bmp, r, ui.Cover) })
@@ -361,7 +361,7 @@ func (s *viewState) renderAccountAvatar(status community.AuthStatus) {
 }
 
 func sidebarAccountWrapMinHeight() float32 {
-	t := tokens()
+	t := design.TokensOf()
 	textColH := singleLineTextHeight(t.Type.Caption) + 1 + singleLineTextHeight(t.Type.ShellDetail)
 	signedInRowH := max(float32(26), max(float32(24), textColH)+t.Space.Rel.Atomic*2)
 	signedOutRowH := max(float32(16), singleLineTextHeight(t.Type.Body)) + t.Space.Rel.Tight*2
@@ -369,7 +369,7 @@ func sidebarAccountWrapMinHeight() float32 {
 }
 
 func (s *viewState) sidebarAccountBar() {
-	t := tokens()
+	t := design.TokensOf()
 	status := s.ensureCommunityAuthLoaded()
 	ui.Box().Key("sidebar-account-wrap").Style(style.Width(style.Fill), style.MinHeight(sidebarAccountWrapMinHeight()), style.Justify(style.Center), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY)).Children(func() {
 		if !status.Authenticated {
@@ -385,7 +385,9 @@ func (s *viewState) sidebarAccountBar() {
 				})
 			}
 			btn.Children(func() {
-				sidebarIconSlot(func() { remixicon.Icon(remixicon.Globe, 15, fg, btn) })
+				sidebarIconSlot(func() {
+					design.Icon(remixicon.Globe).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
+				})
 				ui.Text(lbl).Style(style.FontSize(t.Type.Body), style.TextColor(fg), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 			})
 			return
@@ -395,7 +397,7 @@ func (s *viewState) sidebarAccountBar() {
 }
 
 func (s *viewState) sidebarSignedInRow(status community.AuthStatus) {
-	t := tokens()
+	t := design.TokensOf()
 	handle := "@" + status.GitHubLogin
 	wsHint := tr("shell.account.workspace_hint")
 	active := canonicalPageID(s.selected) == "space"
@@ -418,7 +420,7 @@ func (s *viewState) sidebarSignedInRow(status community.AuthStatus) {
 				ui.Text(wsHint).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
 			})
 		})
-		studioTooltip(btn, wsHint)
+		design.Tooltip(btn, wsHint)
 
 		outLbl := tr("shell.account.sign_out")
 		outBtn := ui.Box().Key("sidebar-account-sign-out").Style(style.Width(26), style.Height(26), style.Radius(t.Radius.Control), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).
@@ -428,14 +430,16 @@ func (s *viewState) sidebarSignedInRow(status community.AuthStatus) {
 		outBtn.OnClick(func() {
 			s.signOutCommunity()
 		})
-		outBtn.Children(func() { remixicon.Icon(remixicon.Unlink, 14, outFg, outBtn) })
-		studioTooltip(outBtn, outLbl)
+		outBtn.Children(func() {
+			design.Icon(remixicon.Unlink).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(outFg)).Role(ui.RoleNone)
+		})
+		design.Tooltip(outBtn, outLbl)
 	})
 }
 
 func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW string) {
 	matched := community.AggregatesForArtifact(s.ensureCommunityAggregatesLoaded(), artifactID, preferredHW)
-	t, limit := tokens(), min(len(matched), 4)
+	t, limit := design.TokensOf(), min(len(matched), 4)
 	minBodyH := max(float32(52), captionLineHeight()*2+t.Space.Rel.Atomic*2+5)
 	ui.Column().Key("catalog-drawer-community").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
@@ -475,7 +479,7 @@ func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW stri
 }
 
 func renderCommunityAggregateRow(row community.AggregateEntry) {
-	t, speedText, rateText := tokens(), "—", ""
+	t, speedText, rateText := design.TokensOf(), "—", ""
 	if row.MedianTPS != nil {
 		speedText = fmt.Sprintf("%.1f tok/s", *row.MedianTPS)
 	}
@@ -486,7 +490,7 @@ func renderCommunityAggregateRow(row community.AggregateEntry) {
 	ui.Column().Key(key).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			ui.Text(row.HardwareClass).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-			smBadge(row.Engine+"/"+row.Backend, stateNeutral, badgeSoft)
+			smBadge(row.Engine+"/"+row.Backend, design.StateNeutral, badgeSoft)
 			ui.Box().Style(style.Grow(1))
 			ui.Text(speedText+rateText).Style(style.FontSize(t.Type.ShellDetail), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 		})

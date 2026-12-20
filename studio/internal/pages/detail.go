@@ -11,41 +11,41 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func runTaskStateKind(task core.RunTask) stateKind {
+func runTaskStateKind(task core.RunTask) design.StateKind {
 	if task.Queued && task.State == "starting" {
-		return stateNeutral
+		return design.StateNeutral
 	}
 	if task.Exit != nil {
 		switch task.Exit.ExitCode {
 		case 0:
-			return stateSuccess
+			return design.StateSuccess
 		case 2, 3:
-			return stateWarning
+			return design.StateWarning
 		case 4:
-			return stateDanger
+			return design.StateDanger
 		case 130:
-			return stateNeutral
+			return design.StateNeutral
 		}
 	}
 	switch task.State {
 	case "starting", "running", "cancelling":
-		return stateActive
+		return design.StateActive
 	case "done":
-		return stateSuccess
+		return design.StateSuccess
 	case "failed":
-		return stateDanger
+		return design.StateDanger
 	case "cancelled":
-		return stateWarning
+		return design.StateWarning
 	}
-	return stateNeutral
+	return design.StateNeutral
 }
 
 func (s *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
-	tok := tokens()
+	tok := design.TokensOf()
 	kind := runTaskStateKind(t)
-	scale := stateScale(kind)
+	scale := design.StateScale(kind)
 	active := !terminal(t.State) && t.State != "cancelling" && !t.Queued
-	applyMaterial(ui.Column().Key("detail-task-card").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tok.Space.Rel.Group), style.Padding(tok.Card.Padding)), materialCard).Children(func() {
+	design.ApplyMaterial(ui.Column().Key("detail-task-card").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tok.Space.Rel.Group), style.Padding(tok.Card.Padding)), design.MaterialCard).Children(func() {
 		hWrap(tok.Space.Rel.Group, func() {
 			tileAttrs := []style.Attr{
 				style.Width(36), style.Height(36), style.Radius(tok.Radius.Inset), style.NoShrink(true),
@@ -56,7 +56,7 @@ func (s *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 			}
 			ui.Box().Style(tileAttrs...).Children(func() {
 				if active {
-					dotMatrix(dotMatrixOptions{
+					design.DotMatrix(design.DotMatrixOptions{
 						Key: "detail-task-active-" + t.TaskId, Pattern: dots.PatternEqualizer, Lattice: dots.LatticeRounded,
 						Size: 20, Grid: 5, Color: semanticAccentColor(scale), Decorative: true,
 					})
@@ -67,19 +67,19 @@ func (s *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 			ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(tok.Space.Rel.Atomic)).Children(func() {
 				hWrapCenter(tok.Space.Rel.Tight, func() {
 					heading(benchmarkTaskTitle(t), 2)
-					locLabel := taskLabelFor(contextLocale(), t)
+					locLabel := taskLabelFor(design.ContextLocale(), t)
 					pillBg, pillBorder := scale.SubtleBg, style.Transparent
 					if currentPreferences().HighContrast {
 						pillBg, pillBorder = tok.Color.Surface, scale.Border
 					}
 					pill := ui.Row().Style(style.MinWidth(taskStatusBadgeMinWidth()), style.NoShrink(true), style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Center), style.Gap(tok.Space.Rel.Atomic), style.Padding(tok.Space.Inset.ControlY, tok.Space.Inset.NestedY), style.Radius(tok.Radius.Full), style.Background(pillBg), style.BorderWidth(1), style.BorderColor(pillBorder)).Label(locLabel)
 					pill.Children(func() {
-						ui.Box().Style(style.Width(10), style.Height(10), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() { staticStatusDot(scale.Solid) })
+						ui.Box().Style(style.Width(10), style.Height(10), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() { design.StaticStatusDot(scale.Solid) })
 						ui.Text(locLabel).Style(style.FontSize(currentTheme().Rem(.86)), style.FontFeatures("tnum"), style.TextColor(scale.Fg), style.SingleLine(true))
 					})
 				})
 				taskIDEl := captionNum(t.TaskId).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle().Selectable()
-				studioTooltipIfTruncated(taskIDEl, t.TaskId, t.TaskId, tok.Type.Caption, false)
+				design.TooltipIfTruncated(taskIDEl, t.TaskId, t.TaskId, tok.Type.Caption, false)
 			})
 			wholeRound := !s.remoteView() && s.task.stage != ""
 			cancelOption := destructiveOption{
@@ -99,7 +99,7 @@ func (s *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 }
 
 func (s *viewState) detailView() {
-	tok := tokens()
+	tok := design.TokensOf()
 	if s.remoteView() {
 		s.refreshRemoteViewedDetail()
 	}
@@ -173,9 +173,9 @@ func (s *viewState) inlineRunDetailView() {
 }
 
 func (s *viewState) inlineDetailCasesCard(d *core.RunTaskDetail) {
-	tok := tokens()
+	tok := design.TokensOf()
 	isRunning := !terminal(d.Task.State) && d.Task.State != "cancelling"
-	applyMaterial(ui.Column().Key("inline-detail-cases-card-"+d.Task.TaskId).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tok.Space.Rel.Group), style.Padding(tok.Card.Padding)), materialCard).Children(func() {
+	design.ApplyMaterial(ui.Column().Key("inline-detail-cases-card-"+d.Task.TaskId).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tok.Space.Rel.Group), style.Padding(tok.Card.Padding)), design.MaterialCard).Children(func() {
 		hWrap(tok.Space.Rel.Tight, func() {
 			heading(tr("common.loading.live_progress_title"), 2)
 			ui.Box().Style(style.Grow(1))
@@ -195,13 +195,13 @@ func (s *viewState) inlineDetailCasesCard(d *core.RunTaskDetail) {
 }
 
 func (s *viewState) detailProgressCard(d *core.RunTaskDetail) {
-	tok := tokens()
+	tok := design.TokensOf()
 	var elapsedSig *ui.Signal[string]
 	var elapsedStatic string
 	if !terminal(d.Task.State) && d.Task.State != "cancelling" {
 		elapsedSig, elapsedStatic = s.taskElapsedSignal(emptyText(d.Task.StartedAt), "")
 	}
-	applyMaterial(ui.Column().Key("detail-progress-card-"+d.Task.TaskId).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tok.Space.Rel.Group), style.Padding(tok.Card.Padding)), materialCard).Children(func() {
+	design.ApplyMaterial(ui.Column().Key("detail-progress-card-"+d.Task.TaskId).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tok.Space.Rel.Group), style.Padding(tok.Card.Padding)), design.MaterialCard).Children(func() {
 		hWrap(tok.Space.Rel.Tight, func() {
 			heading(tr("common.loading.live_progress_title"), 2)
 			ui.Box().Style(style.Grow(1))
@@ -227,7 +227,7 @@ func (s *viewState) detailProgressCard(d *core.RunTaskDetail) {
 
 func (s *viewState) detailProgress(d *core.RunTaskDetail) {
 	c := ui.Current()
-	tok, p := tokens(), d.Progress
+	tok, p := design.TokensOf(), d.Progress
 	isRunning := !terminal(d.Task.State) && d.Task.State != "cancelling"
 	if p == nil {
 		detailWaitingProgressRow("detail-waiting-elapsed-"+d.Task.TaskId, isRunning)
@@ -243,7 +243,7 @@ func (s *viewState) detailProgress(d *core.RunTaskDetail) {
 		ui.Box().Style(style.Grow(1))
 		ui.Row().Style(style.MinWidth(pctMinW), style.Justify(style.End), style.NoShrink(true)).Children(func() {
 			if val >= 0 {
-				pctColor := stateColor(pick(val >= 1, stateSuccess, stateActive))
+				pctColor := design.TokensOf().State.ForKind(pick(val >= 1, design.StateSuccess, design.StateActive))
 				ui.Textf("%.1f%%", val*100).Style(style.FontWeight(style.Bold), style.FontSize(tok.Type.Metric), style.FontFeatures("tnum"), style.TextColor(pctColor), style.SingleLine(true))
 			}
 		})
@@ -254,7 +254,7 @@ func (s *viewState) detailProgress(d *core.RunTaskDetail) {
 	cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(tok.Space.Rel.Tight), style.Padding(tok.Space.Inset.NestedY, tok.Space.Inset.NestedX))).Children(func() {
 		ui.Box().Style(style.Width(14), style.Height(14), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			if isRunning {
-				dotLoader(dots.PatternOrbit, 14, tok.Color.Active.Solid, "")
+				design.DotLoader(dots.PatternOrbit, 14, tok.Color.Active.Solid, "")
 			} else {
 				design.Icon(remixicon.Play).Style(style.Width(13), style.Height(13), style.TextColor(tok.Color.FgTertiary))
 			}
@@ -268,7 +268,7 @@ func (s *viewState) detailProgress(d *core.RunTaskDetail) {
 
 func (s *viewState) detailCasesTable(p *core.RunProgress, taskRunning bool) {
 	c := ui.Current()
-	tok := tokens()
+	tok := design.TokensOf()
 	const detailCasePageSize = 50
 	visibleCases, page, pages := paginateSlice(p.Cases, &s.casesTablePage, detailCasePageSize)
 	collapseReveal("detail-cases-pagination", pages > 1, 0, func() {
@@ -305,14 +305,14 @@ func detailCasesColumns() []ui.TableColumn {
 }
 
 func renderDetailCaseCell(item core.CaseProgress, col int, taskRunning bool, rowCellMinH float32) {
-	tok := tokens()
+	tok := design.TokensOf()
 	switch col {
 	case 0:
 		caseEl := ui.Text(item.CaseId).Style(style.FontFeatures("tnum"), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle().Selectable()
-		studioTooltipIfTruncated(caseEl, item.CaseId, item.CaseId, tok.Type.Body, false)
+		design.TooltipIfTruncated(caseEl, item.CaseId, item.CaseId, tok.Type.Body, false)
 	case 1:
 		live := taskRunning && (item.State == "running" || item.State == "starting")
-		inlineBadge(stateLabelFor(contextLocale(), item.State), caseStateKind(item.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: live})
+		inlineBadge(stateLabelFor(design.ContextLocale(), item.State), caseStateKind(item.State), badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: live})
 	case 2:
 		renderDetailCaseCategoryCell(item)
 	case 3:
@@ -325,7 +325,7 @@ func renderDetailCaseCell(item core.CaseProgress, col int, taskRunning bool, row
 }
 
 func renderDetailCaseCategoryCell(item core.CaseProgress) {
-	tok := tokens()
+	tok := design.TokensOf()
 	rawCat := ""
 	if item.Category != nil {
 		rawCat = categoryLabelFor(*item.Category)
@@ -333,7 +333,7 @@ func renderDetailCaseCategoryCell(item core.CaseProgress) {
 	catDisp := pick(rawCat != "", rawCat, "—")
 	catEl := ui.Text(catDisp).Style(style.TextColor(pick(rawCat != "", tok.Color.FgSecondary, tok.Color.FgTertiary)), style.MinWidth(0), style.SingleLine(true)).Selectable()
 	if rawCat != "" {
-		studioTooltipIfTruncated(catEl, catDisp, rawCat, tok.Type.Body, false)
+		design.TooltipIfTruncated(catEl, catDisp, rawCat, tok.Type.Body, false)
 	}
 }
 
@@ -342,11 +342,11 @@ func renderDetailCaseQualityCell(item core.CaseProgress, rowCellMinH float32) {
 	ui.Row().Style(style.MinHeight(rowCellMinH), style.Align(style.Center)).Children(func() {
 		switch emptyText(item.QualityState) {
 		case "pass", "passed":
-			smBadge(qText, stateSuccess, badgeSoft)
+			smBadge(qText, design.StateSuccess, badgeSoft)
 		case "fail", "failed":
-			smBadge(qText, stateDanger, badgeSoft)
+			smBadge(qText, design.StateDanger, badgeSoft)
 		case "unscorable":
-			smBadge(qText, stateWarning, badgeSoft)
+			smBadge(qText, design.StateWarning, badgeSoft)
 		default:
 			tertiaryCaption(qText).Style(style.SingleLine(true)).Selectable()
 		}
@@ -354,23 +354,23 @@ func renderDetailCaseQualityCell(item core.CaseProgress, rowCellMinH float32) {
 }
 
 func renderDetailCaseDurationCell(item core.CaseProgress) {
-	tok := tokens()
+	tok := design.TokensOf()
 	durText := formatDurationMs(item.DurationMs)
 	durEl := ui.Text(durText).Style(style.FontFeatures("tnum"), style.TextColor(pick(item.DurationMs != nil, tok.Color.FgPrimary, tok.Color.FgTertiary)), style.MinWidth(0), style.SingleLine(true)).Selectable()
 	if item.DurationMs != nil {
-		studioTooltipIfTruncated(durEl, durText, durText, tok.Type.Body, false)
+		design.TooltipIfTruncated(durEl, durText, durText, tok.Type.Body, false)
 	}
 }
 
 func renderDetailCaseErrorCell(item core.CaseProgress) {
-	tok := tokens()
+	tok := design.TokensOf()
 	errText := caseErrorCategoryFor(item)
 	hasErr := item.ErrorCategory != nil && *item.ErrorCategory != ""
-	errColor := pick(hasErr, stateScale(stateDanger).Fg, tok.Color.FgTertiary)
+	errColor := pick(hasErr, design.StateScale(design.StateDanger).Fg, tok.Color.FgTertiary)
 	hRow(tok.Space.Rel.Atomic, func() {
 		errEl := ui.Text(errText).Style(style.TextColor(errColor), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle().Selectable()
 		if hasErr {
-			studioTooltipIfTruncated(errEl, errText, errText, tok.Type.Body, false)
+			design.TooltipIfTruncated(errEl, errText, errText, tok.Type.Body, false)
 		}
 		design.Icon(remixicon.ChevronRight).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(tok.Color.FgTertiary)).Role(ui.RoleNone)
 	}).Style(style.MinWidth(0))

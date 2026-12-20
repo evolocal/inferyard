@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 	"sync"
 	"time"
@@ -54,7 +55,7 @@ func cancellingDownloadsStore() *cancellingDownloadsState {
 }
 
 func polystrataActionSlotWidth(taskKind string) float32 {
-	t := tokens()
+	t := design.TokensOf()
 	dismissW := squareIconButtonSize()
 	cancelW := measuredMDButtonWidth(tr("downloads.polystrata.cancel_install"))
 	if taskKind == "engine_update" {
@@ -75,7 +76,7 @@ func polystrataActionSlotWidth(taskKind string) float32 {
 // running installs add the phase stepper, progress and live log below the row.
 func (s *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	name := downloadDisplayName(task)
 	pendingHere := s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == task.TaskId
 	running := !terminal(task.State) || pendingHere
@@ -86,7 +87,7 @@ func (s *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 	cancelling := !terminal(task.State) && cancelStore.has(task.TaskId)
 	logPath := strings.TrimSpace(emptyText(task.LogPath))
 	ratio, barLabel := polystrataProgressBarValues(task)
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	stateMinW := dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		tr("downloads.badge.installing"), tr("downloads.badge.installed"),
 		stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"))
@@ -95,7 +96,7 @@ func (s *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 		hWrapCenter(t.Space.Rel.Tight, func() {
 			renderDownloadIconAndDot("dl-dots-"+task.TaskId, pick(task.Kind == "polystrata_model", "model", "engine"), name, task.Stage, task.State, running, ratio)
 			truncTextMiddle(name, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
-			smBadge(polystrataTaskKindLabel(task.Kind), stateNeutral, badgeOutline)
+			smBadge(polystrataTaskKindLabel(task.Kind), design.StateNeutral, badgeOutline)
 			badgeState := task.State
 			if cancelling {
 				badgeState = "cancelling"
@@ -134,7 +135,7 @@ func (s *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 }
 
 func (s *viewState) polystrataRunningBody(task core.DownloadTask, ratio float64, barLabel string) {
-	t := tokens()
+	t := design.TokensOf()
 	phaseProgress(phaseProgressOptions{
 		Labels: polystrataPhaseLabels(task), Current: polystrataPhaseIndex(task),
 		RowLabel: tr("downloads.polystrata.phase_row_label"),
@@ -148,16 +149,16 @@ func (s *viewState) polystrataRunningBody(task core.DownloadTask, ratio float64,
 		if len(byteParts) > 0 {
 			status := strings.Join(byteParts, " · ")
 			statusEl := ui.Text(status).Style(attrs...)
-			studioTooltipIfTruncated(statusEl, status, status, t.Type.ShellLabel, false)
+			design.TooltipIfTruncated(statusEl, status, status, t.Type.ShellLabel, false)
 			return
 		}
 		sig, initial := s.polystrataPhaseElapsedSignal(cmp.Or(task.StageStartedAt, task.StartedAt))
 		if sig != nil {
 			statusEl := ui.Textf("%s", sig).Style(attrs...)
-			studioTooltipIfTruncated(statusEl, initial, initial, t.Type.ShellLabel, false)
+			design.TooltipIfTruncated(statusEl, initial, initial, t.Type.ShellLabel, false)
 		} else if initial != "" {
 			statusEl := ui.Text(initial).Style(attrs...)
-			studioTooltipIfTruncated(statusEl, initial, initial, t.Type.ShellLabel, false)
+			design.TooltipIfTruncated(statusEl, initial, initial, t.Type.ShellLabel, false)
 		}
 	}).Style(style.MinWidth(0), style.MinHeight(shellLabelLineHeight()))
 	progressBar(ratio, barLabel).Style(style.Height(4))
@@ -167,7 +168,7 @@ func (s *viewState) polystrataRunningBody(task core.DownloadTask, ratio float64,
 			// Monospace glyphs read larger; keep the log line below the status line.
 			sz := max(10, t.Type.ShellLabel-1)
 			liveEl := ui.Text(live).Style(style.Font("monospace"), style.FontSize(sz), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
-			studioTooltipIfTruncated(liveEl, live, live, sz, false)
+			design.TooltipIfTruncated(liveEl, live, live, sz, false)
 		}
 	}).Style(style.MinWidth(0), style.MinHeight(shellLabelLineHeight()))
 }
@@ -187,7 +188,7 @@ func formatPolystrataPhaseElapsedFor(loc string, elapsed time.Duration) string {
 }
 
 func (s *viewState) polystrataPhaseElapsedSignal(startedAt string) (*ui.Signal[string], string) {
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	return liveElapsedSignal(safeCurrentContext(), startedAt, func(elapsed time.Duration) string {
 		return formatPolystrataPhaseElapsedFor(loc, elapsed)
 	}, nil)
@@ -200,7 +201,7 @@ func (s *viewState) polystrataPhaseElapsed(startedAt string) string {
 		return ""
 	}
 	elapsed := max(time.Duration(0), s.currentClock().Sub(started))
-	return formatPolystrataPhaseElapsedFor(contextLocale(), elapsed)
+	return formatPolystrataPhaseElapsedFor(design.ContextLocale(), elapsed)
 }
 
 // polystrataByteStatusParts returns bytes · rate · ETA, or nil when the phase reports no bytes.
@@ -242,16 +243,16 @@ func (s *viewState) polystrataLiveCaption(task core.DownloadTask) string {
 	return ""
 }
 
-func polystrataStateBadge(state string) (string, stateKind) {
+func polystrataStateBadge(state string) (string, design.StateKind) {
 	switch state {
 	case "done":
-		return l10n.TR("downloads.badge.installed"), stateSuccess
+		return l10n.TR("downloads.badge.installed"), design.StateSuccess
 	case "cancelling":
-		return stateLabel(state), stateWarning
+		return stateLabel(state), design.StateWarning
 	case "failed", "cancelled":
 		return stateLabel(state), downloadStateKind(state)
 	default:
-		return l10n.TR("downloads.badge.installing"), stateActive
+		return l10n.TR("downloads.badge.installing"), design.StateActive
 	}
 }
 

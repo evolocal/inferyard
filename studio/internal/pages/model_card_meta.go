@@ -32,21 +32,6 @@ func formatModelBrandArch(arch string) string {
 	return trimmed
 }
 
-func modelCatalogRepoSlug(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if strings.EqualFold(u.Host, "modelscope.cn") && len(parts) >= 3 && parts[0] == "models" {
-		return parts[1] + "/" + parts[2]
-	}
-	if len(parts) >= 2 {
-		return parts[0] + "/" + parts[1]
-	}
-	return u.Host
-}
-
 func modelSourceHostLabel(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {

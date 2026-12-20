@@ -346,7 +346,6 @@ func TestStudioNoNon4pxSpacingGuardrail(t *testing.T) {
 	goDirs := []string{
 		"studio/internal/design",
 		"studio/internal/pages",
-		"studio/cmd/design-tokens",
 	}
 	var violations []string
 	scannedGo := 0
@@ -374,8 +373,6 @@ func TestStudioNoNon4pxSpacingGuardrail(t *testing.T) {
 
 	cssFiles := []string{
 		"internal/community/callback_page.go",
-		"studio/cmd/design-tokens/utility_css.go",
-		"studio/cmd/design-tokens/demo.go",
 	}
 	for _, relPath := range cssFiles {
 		src, err := os.ReadFile(filepath.Join(repoRoot, relPath))

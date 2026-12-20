@@ -296,20 +296,6 @@ func (s *viewState) executeRemoteModelDownload(intent modelDownloadIntent, plan 
 	})
 }
 
-func (s *viewState) resolveStarterManagedVenvPlan(opt starterOption) (string, *core.ManagedEngineInstallRequest) {
-	needsMLXVLM := opt.Engine == "mlx-lm" && engines.ModelNeedsMLXVLMByMeta(opt.ModelID, opt.ModelTitle, "")
-	if needsMLXVLM {
-		_, ready, pending, _, _ := s.targetMachineEngines(false, core.NodeSnapshot{})
-		if eng, ok := s.findRepairableMLXLMIn(false, ready, pending); ok {
-			return eng.Name, nil
-		}
-	}
-	if fam, rel, build, ok := s.starterManagedVenvTarget(opt.Engine); ok {
-		return "", &core.ManagedEngineInstallRequest{Family: fam.ID, ReleaseID: rel.ID, BuildID: build.ID}
-	}
-	return "", nil
-}
-
 func (s *viewState) runStarterManagedVenvBundle(
 	repairEngineName string,
 	managedReq *core.ManagedEngineInstallRequest,
@@ -335,30 +321,6 @@ func (s *viewState) runStarterManagedVenvBundle(
 		return l10n.TR("downloads.toast.starter_queued"), nil
 	}
 	return l10n.TR("downloads.toast.queued"), nil
-}
-
-func (s *viewState) startStarterManagedVenvBundle(opt starterOption, navigateToDownloads bool) {
-	st := s.ensureDownloadsUI()
-	engineInstalled, modelInstalled := s.isStarterEngineInstalled(opt), s.isStarterModelInstalled(opt)
-	if engineInstalled && modelInstalled {
-		return
-	}
-	var repairEngineName string
-	var managedReq *core.ManagedEngineInstallRequest
-	if !engineInstalled {
-		repairEngineName, managedReq = s.resolveStarterManagedVenvPlan(opt)
-	}
-	modelURL := ""
-	if !modelInstalled {
-		modelURL = strings.TrimSpace(starterModelURLForOption(opt, st.modelSource))
-	}
-	if repairEngineName == "" && managedReq == nil && modelURL == "" {
-		return
-	}
-	s.collapseStarterAndOpenOverview(navigateToDownloads)
-	s.workDownload(func() (string, *core.ApiError) {
-		return s.runStarterManagedVenvBundle(repairEngineName, managedReq, modelURL)
-	})
 }
 
 func hasReadyMLXVLM(list []core.EngineAsset) bool {

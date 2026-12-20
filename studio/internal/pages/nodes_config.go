@@ -47,17 +47,17 @@ func isLocalNodeSnapshot(node core.NodeSnapshot) bool {
 }
 
 func (s *viewState) renderNodeConfigStatusBar(node core.NodeSnapshot) {
-	t := tokens()
+	t := design.TokensOf()
 	checking := s.nodeChecking(node.Record.NodeID)
 	statusText, statusKind := s.nodeStatusBadge(node)
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
-		smBadge(s.nodeTransportBadge(node), stateNeutral, badgeSoft)
-		inlineBadge(statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
+		smBadge(s.nodeTransportBadge(node), design.StateNeutral, badgeSoft)
+		inlineBadge(statusText, statusKind, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
 			Style(style.MinWidth(nodeStatusBadgeMinWidth()))
 		if ver := s.nodeCLIVersion(node); ver != "" {
 			outdated := s.nodeCLIOutdated(node)
 			key := pick(outdated, "nodes.cli_outdated", pick(isLocalNodeSnapshot(node), "common.builtin_core_version", "common.cli_version"))
-			smBadge(trf(key, "version", ver), pick(outdated, stateWarning, stateNeutral), badgeSoft)
+			smBadge(trf(key, "version", ver), pick(outdated, design.StateWarning, design.StateNeutral), badgeSoft)
 		}
 	})
 }
@@ -109,7 +109,7 @@ func (s *viewState) renderNodeConfigHeaderTools(node core.NodeSnapshot, isLocal 
 }
 
 func (s *viewState) renderNodeConfigRenameField(node core.NodeSnapshot) {
-	t := tokens()
+	t := design.TokensOf()
 	nodeID := node.Record.NodeID
 	bindSignal(&s.nodes.configNameDraft, true)
 	currentName := s.nodeName(node)
@@ -137,7 +137,7 @@ func (s *viewState) renderNodeConfigRenameField(node core.NodeSnapshot) {
 }
 
 func (s *viewState) renderNodeConfigWorkspaceField(node core.NodeSnapshot) {
-	t := tokens()
+	t := design.TokensOf()
 	bindSignal(&s.nodes.configWorkspaceDraft, true)
 	current := strings.TrimSpace(node.Record.WorkspaceRoot)
 	trimmed := strings.TrimSpace(s.nodes.configWorkspaceDraft)
@@ -218,7 +218,7 @@ func (s *viewState) renderNodeConfigDrawer() {
 		if !ok {
 			return
 		}
-		t := tokens()
+		t := design.TokensOf()
 		snapshot, parseErr := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 		hw := nodeHardware(snapshot)
 
@@ -238,7 +238,7 @@ func (s *viewState) renderNodeConfigDrawer() {
 			collapseReveal("node-config-hw-"+nodeID, len(hw) > 0 && parseErr == nil, t.Space.Rel.Group, func() {
 				cardDivider()
 				s.renderConfigMetricTiles(hw)
-				componentFoldKeyed("node-config-hw-details-"+nodeID, tr("device.hardware.title"), func() {
+				design.FoldKeyed("node-config-hw-details-"+nodeID, tr("device.hardware.title"), func() {
 					renderNodeHardwareFactGrid(hw)
 				})
 			})
@@ -265,13 +265,13 @@ func renderNodeHardwareFactGrid(hw deviceObject) {
 
 func nodeStatusBadgeMinWidth() float32 {
 	c := ui.Current()
-	return dotBadgeMinWidth(c.Theme().Rem(.86), 12+tokens().Space.Rel.Atomic,
+	return dotBadgeMinWidth(c.Theme().Rem(.86), 12+design.TokensOf().Space.Rel.Atomic,
 		tr("nodes.status.checking"), tr("nodes.remote.offline"), tr("nodes.remote.online"), trf("nodes.status.online_ms", "ms", 999))
 }
 
 func (s *viewState) renderOfflineReconnectNotice() {
-	t := tokens()
-	scale := stateScale(stateWarning)
+	t := design.TokensOf()
+	scale := design.StateScale(design.StateWarning)
 	applyNeutralNoticeStrip(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight)), scale, false).Children(func() {
 		ui.Row().Style(style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			ui.Box().Style(style.NoShrink(true)).Children(func() {
@@ -284,7 +284,7 @@ func (s *viewState) renderOfflineReconnectNotice() {
 }
 
 func (s *viewState) renderConfigMetricTiles(hw deviceObject) {
-	t := tokens()
+	t := design.TokensOf()
 	missing := tr("common.unknown")
 	cpuModel := deviceMeasurementFor(hw, "cpu_model", false)
 	cpuSub := ""
@@ -339,7 +339,7 @@ func (s *viewState) renderConfigMetricTiles(hw deviceObject) {
 }
 
 func (s *viewState) renderConnectionMetadataSection(node core.NodeSnapshot) {
-	t := tokens()
+	t := design.TokensOf()
 	missing := tr("common.unknown")
 	nodeID := node.Record.NodeID
 	valOrMissing := func(v string) string { return cmp.Or(strings.TrimSpace(v), missing) }

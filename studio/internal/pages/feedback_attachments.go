@@ -349,7 +349,7 @@ func (s *viewState) bindFeedbackDropHandlers(panel ui.Element, active bool) {
 
 func (s *viewState) renderFeedbackAttachmentsSection(st *feedbackDialogState) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	busy := st.submitting || st.capturingWindow
 	atLimit := len(st.attachments) >= community.MaxFeedbackAttachments
 
@@ -361,16 +361,16 @@ func (s *viewState) renderFeedbackAttachmentsSection(st *feedbackDialogState) {
 			})
 			ui.Spacer()
 			ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-				sizedIconLabelButton(design.ButtonSecondary, sizeSM, buttonIconLeading, remixicon.Plus, tr("feedback.attachments.add")).
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Plus, tr("feedback.attachments.add")).
 					Key("feedback-attach-add").
 					Disabled(busy || atLimit || !s.canBrowse()).
 					OnClick(func() { s.pickFeedbackScreenshots() })
-				sizedIconLabelButton(design.ButtonSecondary, sizeSM, buttonIconLeading, remixicon.Copy, tr("feedback.attachments.paste")).
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Copy, tr("feedback.attachments.paste")).
 					Key("feedback-attach-paste").
 					Disabled(busy || atLimit).
 					OnClick(func() { s.pasteFeedbackFromToolbar(c) })
 				captureLbl := tr(pick(st.capturingWindow, "feedback.attachments.capturing", "feedback.attachments.capture"))
-				sizedIconLabelButton(design.ButtonSecondary, sizeSM, buttonIconLeading, remixicon.Monitor, captureLbl).
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Monitor, captureLbl).
 					Key("feedback-attach-capture").
 					Disabled(busy || atLimit || !s.canCaptureWindow()).
 					OnClick(func() { s.captureFeedbackWindow() })
@@ -384,13 +384,13 @@ func (s *viewState) renderFeedbackAttachmentsSection(st *feedbackDialogState) {
 		}
 
 		if st.attachErr != "" {
-			compactNotice(stateDanger, st.attachErr)
+			compactNotice(design.StateDanger, st.attachErr)
 		}
 	})
 }
 
 func (s *viewState) renderFeedbackAttachmentDropzone(st *feedbackDialogState) {
-	t := tokens()
+	t := design.TokensOf()
 	bg := pick(st.dragOver, t.Color.AccentSelection, t.Color.Sunken)
 	border := pick(st.dragOver, t.Color.Accent, t.Color.BorderSubtle)
 	hint := tr(pick(st.dragOver, "feedback.attachments.drop_hint", "feedback.attachments.empty_hint"))
@@ -411,7 +411,7 @@ func (s *viewState) renderFeedbackAttachmentDropzone(st *feedbackDialogState) {
 }
 
 func (s *viewState) renderFeedbackAttachmentStrip(st *feedbackDialogState, busy bool) {
-	t := tokens()
+	t := design.TokensOf()
 	stripAttrs := []style.Attr{
 		style.Width(style.Fill),
 		style.Wrap(true),
@@ -434,7 +434,7 @@ func (s *viewState) renderFeedbackAttachmentStrip(st *feedbackDialogState, busy 
 }
 
 func (s *viewState) renderFeedbackAttachmentTile(att feedbackDraftAttachment, index int, busy bool) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key(fmt.Sprintf("feedback-attach-item-%d", att.id)).Style(
 		style.Width(148), style.Padding(t.Space.Scale.S1), style.Gap(t.Space.Rel.Atomic),
 		style.Radius(t.Radius.Control), style.Background(t.Color.Sunken),

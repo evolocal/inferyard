@@ -234,9 +234,8 @@ func splitTableRow(line string) []string {
 }
 
 func (s *viewState) renderChatMarkdownBlocks(msgID, raw string, buf *design.StreamBuffer) {
-	t := tokens()
-	// Keep progressive Markdown active throughout both SSE streaming and the ~0.3s end-flush.
-	streaming := buf != nil && (buf.Streaming() || !buf.AllRevealed())
+	t := design.TokensOf()
+	streaming := buf != nil && buf.Streaming()
 	normalized := normalizeStreamingMarkdown(raw, streaming)
 	blocks := parseMarkdownBlocks(normalized)
 	cur := &mdStreamCursor{
@@ -244,7 +243,7 @@ func (s *viewState) renderChatMarkdownBlocks(msgID, raw string, buf *design.Stre
 		visible:   raw,
 		streaming: streaming,
 		dark:      currentTheme().Dark,
-		reduced:   !motionAnimated(),
+		reduced:   !design.MotionAnimated(),
 	}
 	for idx, blk := range blocks {
 		key := fmt.Sprintf("%s-%d", msgID, idx)
@@ -305,7 +304,7 @@ func (s *viewState) renderChatMarkdownBlocks(msgID, raw string, buf *design.Stre
 }
 
 func (s *viewState) renderChatMarkdownTable(key string, headers []string, rows [][]string, cur *mdStreamCursor) {
-	t := tokens()
+	t := design.TokensOf()
 	cols := len(headers)
 	if cols == 0 {
 		return
@@ -352,7 +351,7 @@ func (s *viewState) renderChatMarkdownTable(key string, headers []string, rows [
 }
 
 func (s *viewState) renderChatMarkdownCodeBlock(key, rawLang, rawCode string, cur *mdStreamCursor) {
-	t := tokens()
+	t := design.TokensOf()
 	lang := strings.TrimSpace(rawLang)
 	displayLang := lang
 	if displayLang == "" {
@@ -364,7 +363,7 @@ func (s *viewState) renderChatMarkdownCodeBlock(key, rawLang, rawCode string, cu
 	ui.Column().Key("chat-code-"+key).Style(style.Width(style.Fill), style.MinWidth(0), style.Radius(10), style.Overflow(style.Clip), style.Background(codeBg), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(32), style.Align(style.Center), style.Background(headBg), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			langEl := ui.Text(displayLang).Style(style.Font("monospace"), style.FontWeight(500), style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgSecondary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-			studioTooltipIfTruncated(langEl, displayLang, displayLang, t.Type.ShellLabel, false)
+			design.TooltipIfTruncated(langEl, displayLang, displayLang, t.Type.ShellLabel, false)
 			s.renderChatCopyAction("code-"+key, tr("chat.action.copy_code"), rawCode, true)
 		})
 		cardDivider()
@@ -394,7 +393,7 @@ func (s *viewState) renderChatMarkdownCodeBlock(key, rawLang, rawCode string, cu
 					LineHeight:      1.58,
 					Color:           t.Color.FgPrimary,
 					Dark:            currentTheme().Dark,
-					Reduced:         !motionAnimated(),
+					Reduced:         !design.MotionAnimated(),
 					NoWrap:          true,
 					Selectable:      true,
 					Buffer:          buf,
@@ -448,7 +447,7 @@ func matchDelimitedInline(raw string, i int, delim string) (string, int, bool) {
 
 func chatInlineCodeSpan(text string) ui.Span {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	codeBg := pick(c.Theme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
 	return ui.Span{
 		Text: text, Style: style.Of(style.Font("monospace"), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Background(codeBg), style.Radius(t.Radius.XS), style.Padding(t.Space.Scale.Zero, t.Space.Rel.Atomic)),
@@ -456,7 +455,7 @@ func chatInlineCodeSpan(text string) ui.Span {
 }
 
 func matchChatInlineSpan(raw string, i int) (ui.Span, int, bool) {
-	t := tokens()
+	t := design.TokensOf()
 	if code, next, ok := matchDelimitedInline(raw, i, "`"); ok {
 		return chatInlineCodeSpan(code), next, true
 	}

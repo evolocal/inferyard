@@ -145,25 +145,3 @@ func ProbeTokenBudget(value any) (map[string]any, error) {
 	}
 	return nil, NewEvidenceError("token_budget_inventory_mismatch")
 }
-
-// FormalTokenBudgets extracts ordered formal budget records matching selected case_ids.
-func FormalTokenBudgets(value any, selected []string) ([]map[string]any, error) {
-	entries, err := TokenBudgetEntriesV2(value)
-	if err != nil {
-		return nil, err
-	}
-	var formalIDs []string
-	var budgets []map[string]any
-	for _, e := range entries {
-		if e["phase"] == "formal" {
-			cid, _ := e["case_id"].(string)
-			formalIDs = append(formalIDs, cid)
-			b, _ := asMap(e["budget"])
-			budgets = append(budgets, b)
-		}
-	}
-	if !slices.Equal(formalIDs, selected) {
-		return nil, NewEvidenceError("template_token_inventory_mismatch")
-	}
-	return budgets, nil
-}

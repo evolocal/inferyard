@@ -152,14 +152,14 @@ type speedConfigPanelSpec struct {
 }
 
 func (s *viewState) renderSpeedConfigPanel(spec speedConfigPanelSpec) {
-	t, w := tokens(), s.ensureSpeedWorkspace()
+	t, w := design.TokensOf(), s.ensureSpeedWorkspace()
 	contextSpeedTierField(&w.context, spec.maxCtx)
-	applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
+	design.ApplyMaterial(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), design.MaterialSunken).Children(func() {
 		design.Icon(remixicon.Gauge).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgSecondary))
 		prettyText(trf("speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary))
 	})
 	collapseReveal(spec.noticeKey, spec.reason != "" || spec.stopAction != nil, 0, func() {
-		noticeBanner(noticeBannerOptions{Key: spec.noticeKey + "-notice", Kind: stateWarning, Size: bannerCompact, Message: spec.reason, Actions: spec.stopAction, NoTransition: true})
+		noticeBanner(noticeBannerOptions{Key: spec.noticeKey + "-notice", Kind: design.StateWarning, Size: bannerCompact, Message: spec.reason, Actions: spec.stopAction, NoTransition: true})
 	})
 	s.renderBenchmarkProcessInterference(spec.noticeKey+"-process-interference", true)
 	cardDivider()
@@ -254,23 +254,23 @@ func speedPhaseCurrent(stage speedStage) int {
 	}
 }
 
-func speedStageStateKind(stage speedStage) stateKind {
+func speedStageStateKind(stage speedStage) design.StateKind {
 	switch stage {
 	case speedDone:
-		return stateSuccess
+		return design.StateSuccess
 	case speedPartial, speedCancelled, speedCancelling:
-		return stateWarning
+		return design.StateWarning
 	case speedFailed:
-		return stateDanger
+		return design.StateDanger
 	case speedQueued:
-		return stateNeutral
+		return design.StateNeutral
 	default:
-		return stateActive
+		return design.StateActive
 	}
 }
 
-func (s *viewState) speedTaskHeader(r *speedTask, stepCount string, stepKind stateKind) {
-	t := tokens()
+func (s *viewState) speedTaskHeader(r *speedTask, stepCount string, stepKind design.StateKind) {
+	t := design.TokensOf()
 	ui.Row().Key("speed-target-card").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).Children(func() {
 		modelIconBox(s.modelIconHint(r.model), 36, t.Radius.Control)
 		vGrow(t.Space.Rel.Atomic, func() {
@@ -290,7 +290,7 @@ func (s *viewState) speedTaskHeader(r *speedTask, stepCount string, stepKind sta
 			})
 		})
 		hShrink(t.Space.Rel.Tight, func() {
-			inlineBadge(stepCount, stepKind, badgeOptions{Size: sizeSM})
+			inlineBadge(stepCount, stepKind, badgeOptions{Size: design.SizeSM})
 			s.dangerIconDestructiveAction(remixicon.Square, destructiveOption{
 				kind: destructiveCancelRun, id: r.id, label: tr("speed.cancel.label"), confirmLabel: tr("speed.cancel.confirm"),
 				prompt: tr("speed.cancel.prompt"), disabled: !r.active() || r.stage == speedCancelling,
@@ -303,7 +303,7 @@ func (s *viewState) speedTaskHeader(r *speedTask, stepCount string, stepKind sta
 }
 
 func (s *viewState) speedTaskBody(r *speedTask, pct int, barValue float64, embedBar bool) {
-	t := tokens()
+	t := design.TokensOf()
 	var elapsedSig *ui.Signal[string]
 	var elapsedStatic string
 	if r.stage == speedMeasuring {
@@ -326,7 +326,7 @@ func (s *viewState) speedTaskView() {
 	}
 	steps, stepCount, stepKind := speedWorkflowSteps(current, r.stage == speedFailed, r)
 	if r.stage == speedCancelled || r.stage == speedPartial {
-		stepKind = stateWarning
+		stepKind = design.StateWarning
 	}
 	pct, barValue := min(100, max(0, r.completed*20)), float64(r.completed)/5
 	switch r.stage {
@@ -334,11 +334,11 @@ func (s *viewState) speedTaskView() {
 		barValue = -1
 	}
 	pctLabel := pick(r.stage == speedMeasuring || r.stage == speedDone || r.stage == speedPartial, fmt.Sprintf("%d%%", pct), "")
-	prog := workflowProgressInfo{
+	prog := design.WorkflowProgressInfo{
 		Active: true, Static: !r.active() || r.stage == speedCancelling,
 		Value: pick(r.stage == speedDone, 1.0, barValue), PercentLabel: pctLabel, AriaLabel: tr("speed.task.progress_bar_label"),
 	}
-	pipelineCard(pipelineCardOptions{
+	pipelineCard(design.PipelineCardOptions{
 		Key: "speed-task-card", Steps: steps, Current: current, Failed: r.stage == speedFailed,
 		RowLabel: tr("speed.task.progress_card"), StepCount: stepCount, StepKind: stepKind, Progress: prog,
 		Header: func() { s.speedTaskHeader(r, stepCount, stepKind) },
@@ -347,9 +347,9 @@ func (s *viewState) speedTaskView() {
 }
 
 func (s *viewState) speedTaskActions(r *speedTask) {
-	t := tokens()
+	t := design.TokensOf()
 	cardDivider()
-	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+	design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 		outlineIconButton(remixicon.RotateCw, tr("speed.action.new_with_combo")).Disabled(s.busy).OnClick(func() {
 			s.newSpeedTask(r)
 			s.notify()
@@ -452,21 +452,21 @@ func speedStageBadgeMinWidth() float32 {
 	for i, k := range speedStageKeys {
 		labels[i] = tr(k)
 	}
-	return dotBadgeMinWidth(currentTheme().Rem(.86), 12+tokens().Space.Rel.Atomic, labels...)
+	return dotBadgeMinWidth(currentTheme().Rem(.86), 12+design.TokensOf().Space.Rel.Atomic, labels...)
 }
 
-func speedStageKind(stage speedStage) stateKind {
+func speedStageKind(stage speedStage) design.StateKind {
 	switch stage {
 	case speedDone:
-		return stateSuccess
+		return design.StateSuccess
 	case speedFailed:
-		return stateDanger
+		return design.StateDanger
 	case speedCancelled, speedPartial:
-		return stateWarning
+		return design.StateWarning
 	case speedPreparing, speedBinding, speedPlanning, speedMeasuring, speedReading, speedCancelling:
-		return stateActive
+		return design.StateActive
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }
 
@@ -482,7 +482,7 @@ func speedNumber(v *float64) string {
 }
 
 func speedIdentity(task *speedTask) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 		truncTextMiddle(task.model, t.Type.Body, 700, t.Color.FgPrimary, false)
 		truncTextMiddle(task.engine, t.Type.Caption, 400, t.Color.FgSecondary, false)

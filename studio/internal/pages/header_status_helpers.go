@@ -17,7 +17,7 @@ type sidebarServiceSummary struct {
 	label       string
 	aria        string
 	badgeText   string
-	kind        stateKind
+	kind        design.StateKind
 	highlight   bool
 	exitedAlert bool
 	runningLike bool
@@ -63,27 +63,27 @@ func (s *viewState) buildSidebarServiceSummary(active []core.EngineState, exited
 	}
 	switch {
 	case exitedAlert:
-		sum.kind, sum.highlight = stateDanger, true
+		sum.kind, sum.highlight = design.StateDanger, true
 		sum.label = pick(exitedCount > 1, trf("sidebar.status.services_exited_count", "count", exitedCount), tr("sidebar.status.service_exited"))
 		sum.onClick = func() { s.navigateTo("services", "") }
 		if exitedCount > 1 {
 			sum.badgeText = fmt.Sprintf("%d", exitedCount)
 		}
 	case len(active) > 1:
-		sum.kind = stateSuccess
+		sum.kind = design.StateSuccess
 		sum.label = trf("sidebar.status.services_running_count", "count", len(active))
 		sum.badgeText = fmt.Sprintf("%d", len(active))
 	default:
 		sum.label, sum.highlight = sidebarSingleServiceLabel(state)
 	}
-	sum.aria = pick(exitedAlert || len(active) > 1, sum.label, trf("shell.header.engine_label", "status", stateLabelFor(contextLocale(), state)))
+	sum.aria = pick(exitedAlert || len(active) > 1, sum.label, trf("shell.header.engine_label", "status", stateLabelFor(design.ContextLocale(), state)))
 	return sum
 }
 
 func renderSidebarServiceLeading(sum sidebarServiceSummary, hovered bool) {
-	t := tokens()
+	t := design.TokensOf()
 	if sum.exitedAlert || sum.state == "failed" || sum.state == "orphaned" {
-		design.Icon(remixicon.CircleAlert).Style(style.Width(15), style.Height(15), style.TextColor(stateColor(sum.kind))).Role(ui.RoleNone)
+		design.Icon(remixicon.CircleAlert).Style(style.Width(15), style.Height(15), style.TextColor(design.TokensOf().State.ForKind(sum.kind))).Role(ui.RoleNone)
 		return
 	}
 	design.Icon(remixicon.Server).Style(
@@ -95,7 +95,7 @@ func renderSidebarServiceLeading(sum sidebarServiceSummary, hovered bool) {
 }
 
 func (s *viewState) renderSidebarServicePopover(active []core.EngineState, runActive bool, close func()) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key("sidebar-service-pop-body").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group), sizeHeightTransition()).Children(func() {
 		if len(active) > 1 || (len(active) == 1 && active[0].Origin == core.EngineOriginStandalone) {
 			s.sidebarManagedServicesPopover(active, runActive, close)
@@ -123,7 +123,7 @@ func sidebarQueueLabel(q queueActivity) string {
 }
 
 func (s *viewState) renderSidebarQueueItem(rt core.NodeRuntimeSlice, raw core.RunTask, statusMinW float32) {
-	t := tokens()
+	t := design.TokensOf()
 	task := raw
 	isRunning := rt.Online && !task.Queued && task.State != "queued"
 	title := ""
@@ -138,30 +138,30 @@ func (s *viewState) renderSidebarQueueItem(rt core.NodeRuntimeSlice, raw core.Ru
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
 		queueTaskIndicator(isRunning)
 		truncTextMiddle(title, t.Type.Caption, 400, t.Color.FgPrimary, false).Style(style.Grow(1))
-		statusLabel := taskLabelFor(contextLocale(), task)
+		statusLabel := taskLabelFor(design.ContextLocale(), task)
 		ui.Box().Style(style.Width(statusMinW), style.NoShrink(true), style.Align(style.End), style.Justify(style.Center)).Children(func() {
 			statusEl := ui.Text(statusLabel).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true))
-			studioTooltipIfTruncated(statusEl, statusLabel, statusLabel, t.Type.Caption, false)
+			design.TooltipIfTruncated(statusEl, statusLabel, statusLabel, t.Type.Caption, false)
 		})
 	})
 }
 
 func (s *viewState) renderSidebarQueuePopover(rt core.NodeRuntimeSlice, activeTasks []core.RunTask, label string, close func()) {
-	t := tokens()
+	t := design.TokensOf()
 	statusMinW := sidebarQueueTaskStatusMinWidth()
 	vStack(t.Space.Rel.Tight, func() {
 		queueTitle := tr("shell.header.task_queue")
 		hRow(t.Space.Rel.Tight, func() {
 			heading(queueTitle, 3).Style(style.Grow(1), style.MinWidth(0))
-			smBadge(label, stateActive, badgeSoft).Style(style.MinWidth(sidebarQueueBadgeMinWidth(label)))
+			smBadge(label, design.StateActive, badgeSoft).Style(style.MinWidth(sidebarQueueBadgeMinWidth(label)))
 		})
 		verticalFadeScrollBleed("sidebar-queue-list", 320, queueTitle, t.Card.Padding, func() {
 			queueList := ui.Column().Key("sidebar-queue-list").Style(style.Width(style.Fill), style.Gap(0))
-			qItems := beginStaggerList("sidebar-status-queue-list", 0)
+			qItems := design.BeginStaggerListKeyed("sidebar-status-queue-list", 0)
 			queueList.Children(func() {
 				for idx, raw := range activeTasks {
 					idx, task := idx, raw
-					qItems.item("sidebar-queue-"+task.TaskId, func() {
+					qItems.Item("sidebar-queue-"+task.TaskId, func() {
 						ui.Column().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
 							if idx > 0 {
 								cardDivider()
@@ -170,7 +170,7 @@ func (s *viewState) renderSidebarQueuePopover(rt core.NodeRuntimeSlice, activeTa
 						})
 					})
 				}
-				qItems.end()
+				qItems.End()
 			})
 		})
 		outlineButton(tr("sidebar.status.open_benchmarks")).Style(style.AlignSelf(style.Start)).OnClick(func() {
@@ -182,7 +182,7 @@ func (s *viewState) renderSidebarQueuePopover(rt core.NodeRuntimeSlice, activeTa
 }
 
 func (s *viewState) notificationBell(maxCanvasWidth float32) {
-	t, theme, nc := tokens(), currentTheme(), s.notifications()
+	t, theme, nc := design.TokensOf(), currentTheme(), s.notifications()
 	unread := s.visibleAttentionUnreadCount()
 	label := pick(unread > 0, trf("notif.bell_unread", "count", unread), tr("notif.title"))
 	ui.Column().Key("notification-bell").Style(style.NoShrink(true)).Children(func() {
@@ -200,11 +200,11 @@ func (s *viewState) notificationBell(maxCanvasWidth float32) {
 		anchor.Children(func() {
 			ui.Dynamic(func() {
 				iconColor := pick(unread > 0 || nc.bellOpen || hoveredSig.Get(), t.Color.FgPrimary, t.Color.FgSecondary)
-				remixicon.Icon(remixicon.Bell, 15, iconColor, anchor)
+				design.Icon(remixicon.Bell).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(iconColor)).Role(ui.RoleNone)
 			})
 			if unread > 0 {
 				countText := pick(unread > 99, "99+", fmt.Sprintf("%d", unread))
-				badgeBg := firstColor(paletteFor(theme.Dark).Buttons.DangerSolid, t.Color.Danger.Solid)
+				badgeBg := firstColor(design.PaletteFor(theme.Dark).Buttons.DangerSolid, t.Color.Danger.Solid)
 				ui.Box().Style(style.Position(style.Absolute), style.Top(1), style.Right(1), style.MinWidth(14), style.Height(14), style.Padding(0, t.Space.Rel.Atomic), style.Radius(t.Radius.Full), style.Background(badgeBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 					ui.Text(countText).Style(style.FontSize(theme.Rem(.68)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(solidContrastFg(badgeBg)), style.SingleLine(true))
 				})
@@ -221,13 +221,13 @@ func (s *viewState) notificationBell(maxCanvasWidth float32) {
 			s.notify()
 		})
 		if !nc.bellOpen {
-			studioTooltip(anchor, label)
+			design.Tooltip(anchor, label)
 		}
 		popWidth := float32(344)
 		if maxCanvasWidth > 0 {
 			popWidth = min(popWidth, max(float32(200), maxCanvasWidth))
 		}
-		studioPopover(anchor, &nc.bellOpen, popoverMotion{kind: motionSubmenu, width: popWidth}, func(panel ui.Element) {
+		studioPopover(anchor, &nc.bellOpen, popoverMotion{kind: design.MotionSubmenu, width: popWidth}, func(panel ui.Element) {
 			panel.Style(style.Margin(0, 0, 0, t.Space.Rel.Group), style.Padding(0), style.Gap(0), style.Width(popWidth), style.MaxWidth(style.Percent(100))).Label(tr("notif.list_label"))
 			popoverBody(panel, func() { s.notificationInboxPanel() })
 		}, ui.Placement{Side: ui.SideRight, Align: style.End, EdgeMargin: t.Space.Rel.Group})
@@ -235,12 +235,12 @@ func (s *viewState) notificationBell(maxCanvasWidth float32) {
 }
 
 func (s *viewState) notificationInboxPanel() {
-	t, inbox := tokens(), s.notifications().inboxItems()
+	t, inbox := design.TokensOf(), s.notifications().inboxItems()
 	ui.Column().Key("notif-inbox-panel").Style(style.Width(style.Fill), style.MinHeight(140), sizeHeightTransition()).Children(func() {
 		hRow(t.Space.Rel.Tight, func() {
 			titleText := tr("notif.title")
 			titleEl := ui.Text(titleText).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).Role(ui.RoleHeading).Level(3)
-			studioTooltipIfTruncated(titleEl, titleText, titleText, t.Type.Body, true)
+			design.TooltipIfTruncated(titleEl, titleText, titleText, t.Type.Body, true)
 			if len(inbox) > 0 {
 				inlineButton(design.ButtonGhost, tr("notif.mark_all_read")).OnClick(func() {
 					s.markAllNotificationsRead()
@@ -285,12 +285,12 @@ func (s *viewState) notificationInboxPanel() {
 			rowPadX := max(t.Space.Inset.Surface, scrollbarGutter)
 			sc.Children(func() {
 				listHost := ui.Column().Key("notif-inbox-list").Style(style.Width(style.Fill), style.Gap(0))
-				items := beginStaggerList("sidebar-notifications-list", 0)
+				items := design.BeginStaggerListKeyed("sidebar-notifications-list", 0)
 				listHost.Children(func() {
 					for idx, item := range inbox {
 						idx, item := idx, item
 						lbl := recencyGroupLabel(now, item.CreatedAt)
-						items.item("inbox-"+item.ID, func() {
+						items.Item("inbox-"+item.ID, func() {
 							isAttention := !item.Read && notificationIsAttention(item.Kind, item.NeedsDecision)
 							rowAttrs := []style.Attr{style.Width(style.Fill), style.Padding(t.Space.Inset.NestedX, rowPadX)}
 							if isAttention {
@@ -309,7 +309,7 @@ func (s *viewState) notificationInboxPanel() {
 							}
 						})
 					}
-					items.end()
+					items.End()
 				})
 			})
 			design.RenderOverlayScrollbars(scrollHost, sc, design.OverlayScrollbarOptions{

@@ -149,17 +149,17 @@ func (s *viewState) roundTaskIds() map[string]string {
 }
 
 func (s *viewState) localSelectionView() {
-	t := tokens()
+	t := design.TokensOf()
 	s.benchmarkReasoningView()
 	reason := s.localSelectionError()
-	compactNoticeReveal("local-selection-error", reason != "", t.Space.Rel.Atomic, stateWarning, reason)
+	compactNoticeReveal("local-selection-error", reason != "", t.Space.Rel.Atomic, design.StateWarning, reason)
 }
 
 func (s *viewState) localEngineRegistrationView() {
-	t := tokens()
+	t := design.TokensOf()
 	s.localEngineWizardView()
-	componentFold(tr("engine.local.import_fold"), func() {
-		componentFold(tr("engine.local.schema_fold"), func() { ui.Text(tr("engine.local.schema_desc")) })
+	design.Fold(tr("engine.local.import_fold"), func() {
+		design.Fold(tr("engine.local.schema_fold"), func() { ui.Text(tr("engine.local.schema_desc")) })
 		validatedPathField(s, tr("engine.local.json_path_label"), "", s.browseError(browseInstallation.key, pathError(s.installationPath)), &s.installationPath, browseInstallation, nil)
 		dialogActionsRow(func() {
 			primaryActionButton(tr("engine.local.import_register"), s.actionBusy("install-register")).
@@ -168,18 +168,18 @@ func (s *viewState) localEngineRegistrationView() {
 		})
 	})
 	collapseReveal("engine-installations-list", len(s.settings.Settings.EngineInstallations) > 0, t.Space.Rel.Atomic, func() {
-		list := applyMaterial(ui.Column().Key("engine-installations-box").Style(style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Padding(t.Space.Inset.ControlY), style.Gap(t.Space.Rel.Atomic)), materialSunken)
-		items := beginStaggerList("local-engines-installations-list", t.Space.Rel.Atomic)
+		list := design.ApplyMaterial(ui.Column().Key("engine-installations-box").Style(style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Padding(t.Space.Inset.ControlY), style.Gap(t.Space.Rel.Atomic)), design.MaterialSunken)
+		items := design.BeginStaggerListKeyed("local-engines-installations-list", t.Space.Rel.Atomic)
 		list.Children(func() {
 			for i, path := range s.settings.Settings.EngineInstallations {
-				items.item("inst-"+path, func() {
+				items.Item("inst-"+path, func() {
 					if i > 0 {
 						cardDivider()
 					}
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY)).Children(func() {
 						design.Icon(remixicon.FileText).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
 						pathText := ui.Text(path).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle().Selectable()
-						studioTooltipIfTruncated(pathText, path, path, currentTheme().FontSize, false)
+						design.TooltipIfTruncated(pathText, path, path, currentTheme().FontSize, false)
 						outlineIconButton(remixicon.Unlink, tr("engine.local.remove_registration")).Style(style.AlignSelf(style.Center), style.NoShrink(true)).Disabled(s.busy).OnClick(func() {
 							s.removeInstallationWithUndo(path)
 						})
@@ -187,7 +187,7 @@ func (s *viewState) localEngineRegistrationView() {
 				})
 			}
 		})
-		items.end()
+		items.End()
 	})
 }
 

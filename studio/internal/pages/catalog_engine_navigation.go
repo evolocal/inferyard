@@ -119,7 +119,7 @@ func (s *viewState) modelsBackAction() (string, func()) {
 }
 
 func (s *viewState) renderDownloadCompatibleModelsButton(engineName string, ret *modelsReturnTarget) {
-	sizedIconLabelButton(design.ButtonOutline, sizeSM, buttonIconLeading, remixicon.Download, tr("downloads.action.download_compatible_models")).
+	sizedIconLabelButton(design.ButtonOutline, design.SizeSM, buttonIconLeading, remixicon.Download, tr("downloads.action.download_compatible_models")).
 		OnClick(func() {
 			s.browseModelsForEngine(engineName, ret)
 			s.notify()
@@ -162,7 +162,7 @@ func (s *viewState) renderSweepStartReasonBanner(show bool, reason string) {
 	}
 	collapseReveal("sweep-start-reason", show, 0, func() {
 		noticeBanner(noticeBannerOptions{
-			Key: "sweep-start-reason-notice", Kind: stateWarning, Size: bannerCompact,
+			Key: "sweep-start-reason-notice", Kind: design.StateWarning, Size: bannerCompact,
 			Message: reason, Actions: actions, NoTransition: true,
 		})
 	})

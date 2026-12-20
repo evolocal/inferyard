@@ -3,52 +3,52 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"os"
 	"sync/atomic"
 	"testing"
 
-	"inferyard/internal/analysis"
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/osenv"
-	"inferyard/internal/osenv/grader"
-	"inferyard/internal/scoring"
+	"inferyard/internal/embedded"
 	"inferyard/internal/store"
 )
 
 func buildRuntimeOSOpsCase(t *testing.T, id, alias string, maxTurns int) map[string]any {
 	t.Helper()
-	pub, err := osenv.FindSamplePublicCase(alias)
+	caseIDs := map[string]string{"windows": "win-01", "linux": "linux-01", "macos": "macos-01"}
+	cid := caseIDs[alias]
+	if cid == "" {
+		cid = alias
+	}
+	raw, err := fs.ReadFile(embedded.BenchmarksFS(), "benchmarks/bundles/zh-os-ops.json")
 	if err != nil {
-		t.Fatalf("FindSamplePublicCase(%s): %v", alias, err)
+		t.Fatalf("read zh-os-ops.json: %v", err)
 	}
-	assertions, err := grader.AssertionsForCase(pub.CaseID)
-	if err != nil {
-		t.Fatalf("AssertionsForCase(%s): %v", pub.CaseID, err)
+	var doc struct {
+		Cases []map[string]any `json:"cases"`
 	}
-	rawState, _ := json.Marshal(pub.InitialState)
-	var stateMap map[string]any
-	_ = json.Unmarshal(rawState, &stateMap)
-	rawAssert, _ := json.Marshal(assertions)
-	var assertSlice []any
-	_ = json.Unmarshal(rawAssert, &assertSlice)
-	cmds := make([]any, len(pub.AvailableCommands))
-	for i, c := range pub.AvailableCommands {
-		cmds[i] = c
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal zh-os-ops.json: %v", err)
 	}
-	return map[string]any{
-		"case_id":          id,
-		"prompt":           pub.Prompt,
-		"reference_answer": "",
-		"category":         "os_" + string(pub.OS),
-		"rules": map[string]any{
-			"difficulty":         "L1",
-			"max_turns":          maxTurns,
-			"available_commands": cmds,
-			"initial_state":      stateMap,
-			"assertions":         assertSlice,
-		},
+	for _, c := range doc.Cases {
+		if c["case_id"] == cid {
+			c["case_id"] = id
+			if rules, ok := c["rules"].(map[string]any); ok {
+				rules["max_turns"] = maxTurns
+				if cid == "linux-01" {
+					if st, ok := rules["initial_state"].(map[string]any); ok {
+						if files, ok := st["files"].(map[string]any); ok {
+							files["/var/log/evoworker/stale.tmp"] = map[string]any{"content": "stale\n", "mode": "0644", "owner": "root"}
+						}
+					}
+				}
+			}
+			return c
+		}
 	}
+	t.Fatalf("case %q not found in zh-os-ops.json", cid)
+	return nil
 }
 
 func TestRunnerOSOpsFullVerifyRescoreAndReport(t *testing.T) {
@@ -96,14 +96,14 @@ func TestRunnerOSOpsFullVerifyRescoreAndReport(t *testing.T) {
 		// Case 1: 3 turns ending normally with finish_reason="stop"
 		case 1:
 			payload = `data: {"choices":[{"index":0,"delta":{"reasoning_content":"inspecting service"},"finish_reason":null}]}` + "\n\n" +
-				`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"rm /var/log/evoworker/stale.tmp && chmod +x /opt/evoworker/bin/run.sh\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":30,"completion_tokens":15,"total_tokens":45},"timings":{"cache_n":0,"prompt_n":30,"prompt_ms":10.0,"predicted_n":15,"predicted_ms":100.0}}`
+				`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"chmod +x /opt/evoworker/bin/run.sh\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":30,"completion_tokens":15,"total_tokens":45},"timings":{"cache_n":0,"prompt_n":30,"prompt_ms":10.0,"predicted_n":15,"predicted_ms":100.0}}`
 		case 2:
 			payload = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c2","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"/etc/evoworker/worker.conf\",\"content\":\"WORKERS=4\\nDEBUG_DUMP=false\\nPORT=9100\\n\"}"}},{"index":1,"id":"c3","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"systemctl start evoworker.service\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":20,"total_tokens":60},"timings":{"cache_n":0,"prompt_n":40,"prompt_ms":12.0,"predicted_n":20,"predicted_ms":120.0}}`
 		case 3:
 			payload = `data: {"choices":[{"index":0,"delta":{"content":"已修复并验证通过。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":10,"total_tokens":60},"timings":{"cache_n":0,"prompt_n":50,"prompt_ms":15.0,"predicted_n":10,"predicted_ms":80.0}}`
 		// Case 2: 2 turns hitting max_turns with final finish_reason="tool_calls"
 		case 4:
-			payload = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c4","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"rm /var/log/evoworker/stale.tmp && chmod +x /opt/evoworker/bin/run.sh\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":30,"completion_tokens":12,"total_tokens":42},"timings":{"cache_n":0,"prompt_n":30,"prompt_ms":10.0,"predicted_n":12,"predicted_ms":90.0}}`
+			payload = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c4","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"chmod +x /opt/evoworker/bin/run.sh\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":30,"completion_tokens":12,"total_tokens":42},"timings":{"cache_n":0,"prompt_n":30,"prompt_ms":10.0,"predicted_n":12,"predicted_ms":90.0}}`
 		default:
 			payload = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c5","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"/etc/evoworker/worker.conf\",\"content\":\"WORKERS=4\\nDEBUG_DUMP=false\\nPORT=9100\\n\"}"}},{"index":1,"id":"c6","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"systemctl start evoworker.service\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":42,"completion_tokens":18,"total_tokens":60},"timings":{"cache_n":0,"prompt_n":42,"prompt_ms":11.0,"predicted_n":18,"predicted_ms":110.0}}`
 		}
@@ -141,14 +141,5 @@ func TestRunnerOSOpsFullVerifyRescoreAndReport(t *testing.T) {
 		if req["execution_state"] != "completed" || req["quality_state"] != "pass" {
 			t.Fatalf("case %v expected completed/pass, got exec=%v quality=%v", req["case_id"], req["execution_state"], req["quality_state"])
 		}
-	}
-
-	// Offline rescore in workspace.db on the sealed os_ops run must also pass.
-	rescoreRes, err := analysis.RescoreRunInStore(context.Background(), wdb, *res.RunID, scoring.ScorerVersion)
-	if err != nil {
-		t.Fatalf("RescoreRunInStore failed on sealed os_ops run: %v", err)
-	}
-	if rescoreRes.Passed != 2 || rescoreRes.Valid != 2 {
-		t.Fatalf("unexpected os_ops rescore result: %+v", rescoreRes)
 	}
 }

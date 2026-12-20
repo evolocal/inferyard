@@ -42,16 +42,16 @@ func (s *viewState) renderServicesKPIStrip() {
 
 func (s *viewState) activeServicesKPIItem() kpiStripItem {
 	active, preparing, isRemote := s.activeManagedServices(), s.pendingStandalonePreparations(), s.remoteView()
-	activeDot, activeSub := stateNeutral, tr("services.kpi.idle_sub")
+	activeDot, activeSub := design.StateNeutral, tr("services.kpi.idle_sub")
 	switch {
 	case len(active) > 0:
-		activeDot, activeSub = stateSuccess, trf("services.kpi.instances_count", "count", len(active))
+		activeDot, activeSub = design.StateSuccess, trf("services.kpi.instances_count", "count", len(active))
 	case len(preparing) > 0:
-		activeDot, activeSub = stateActive, tr("sidebar.status.service_starting")
+		activeDot, activeSub = design.StateActive, tr("sidebar.status.service_starting")
 	case !isRemote && (s.hasOrphanService("") || s.engineState.State == "orphaned"):
-		activeDot, activeSub = stateWarning, tr("services.page.summary_orphaned")
+		activeDot, activeSub = design.StateWarning, tr("services.page.summary_orphaned")
 	case !isRemote && s.engineState.State == "failed":
-		activeDot, activeSub = stateDanger, tr("services.page.summary_failed")
+		activeDot, activeSub = design.StateDanger, tr("services.page.summary_failed")
 	}
 	return kpiStripItem{
 		Icon: remixicon.Server, Label: tr("services.kpi.active"),
@@ -69,11 +69,11 @@ func (s *viewState) memoryServicesKPIItems() (kpiStripItem, kpiStripItem) {
 func knownMemoryKPIItems(mem core.ServiceMemoryBudget) (kpiStripItem, kpiStripItem) {
 	usedSub, availSub := "", ""
 	var barRatio float64
-	showBar, barKind := false, stateSuccess
+	showBar, barKind := false, design.StateSuccess
 	if mem.AvailableGB > 0 {
 		usedSub = trf("services.kpi.memory_budget_sub", "available", fmt.Sprintf("%.1f", mem.AvailableGB))
 		barRatio, showBar = mem.UsedGB/mem.AvailableGB, true
-		barKind = pick(barRatio >= 0.98, stateDanger, pick(barRatio >= 0.85, stateWarning, stateSuccess))
+		barKind = pick(barRatio >= 0.98, design.StateDanger, pick(barRatio >= 0.85, design.StateWarning, design.StateSuccess))
 	}
 	if mem.TotalGB > 0 {
 		availSub = trf("services.kpi.memory_total_sub", "total", fmt.Sprintf("%.0f", mem.TotalGB))
@@ -149,11 +149,11 @@ func (s *viewState) pendingStandalonePreparations() []pendingServicePrep {
 }
 
 func (s *viewState) renderPreparingServiceCard(prep pendingServicePrep) {
-	t := tokens()
+	t := design.TokensOf()
 	outerR, pad := t.Radius.Surface, t.Card.Padding
-	innerR := concentricRadius(outerR, pad)
+	innerR := design.ConcentricRadius(outerR, pad)
 	ctxStr := formatContextTokens(prep.contextSize)
-	applyMaterial(ui.Column().Key("preparing-service-card-"+core.ServiceIDFor(prep.model, prep.engine)).Style(style.Width(style.Fill), style.MinHeight(140), style.Padding(pad), style.Gap(t.Space.Rel.Tight)), materialCard).Style(style.Radius(outerR)).Children(func() {
+	design.ApplyMaterial(ui.Column().Key("preparing-service-card-"+core.ServiceIDFor(prep.model, prep.engine)).Style(style.Width(style.Fill), style.MinHeight(140), style.Padding(pad), style.Gap(t.Space.Rel.Tight)), design.MaterialCard).Style(style.Radius(outerR)).Children(func() {
 		hWrap(t.Space.Rel.Tight, func() {
 			modelIconBox(s.modelIconHint(prep.model), 28, innerR)
 			truncTextMiddle(prep.model, t.Type.CardTitle, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
@@ -161,11 +161,11 @@ func (s *viewState) renderPreparingServiceCard(prep pendingServicePrep) {
 				s.enginePill(prep.engine)
 			}
 			if ctxStr != "" {
-				smBadge(ctxStr, stateNeutral, badgeOutline)
+				smBadge(ctxStr, design.StateNeutral, badgeOutline)
 			}
 			hCenter(t.Space.Rel.Atomic, func() {
-				dotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
-				smBadge(tr("models.serve.badge.preparing"), stateActive, badgeSoft)
+				design.DotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+				smBadge(tr("models.serve.badge.preparing"), design.StateActive, badgeSoft)
 			})
 		})
 		progressBar(-1, tr("sidebar.status.service_starting"))
@@ -177,8 +177,8 @@ func applyAccentBorderOverlay(el ui.Element, accent style.Color, radius float32)
 }
 
 func serviceStateBadgeMinWidth() float32 {
-	loc := contextLocale()
-	return dotBadgeMinWidth(currentTheme().Rem(.86), 12+tokens().Space.Rel.Atomic,
+	loc := design.ContextLocale()
+	return dotBadgeMinWidth(currentTheme().Rem(.86), 12+design.TokensOf().Space.Rel.Atomic,
 		stateLabelFor(loc, "running"), stateLabelFor(loc, "starting"), stateLabelFor(loc, "stopping"),
 		stateLabelFor(loc, "stopped"), stateLabelFor(loc, "failed"))
 }
@@ -273,7 +273,7 @@ func (s *viewState) quitServiceDialog() {
 			if len(active) == 1 {
 				msg = trf("services.quit_dialog.message", "model", s.serviceModelTitle(active[0]))
 			}
-			prettyText(msg).Style(style.TextColor(tokens().Color.FgSecondary))
+			prettyText(msg).Style(style.TextColor(design.TokensOf().Color.FgSecondary))
 		},
 		Actions: func() {
 			button(tr("common.cancel")).OnClick(func() {

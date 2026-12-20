@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"inferyard/internal/preparation"
 	"inferyard/internal/supervisor"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/l10n"
 	"os"
 	"os/exec"

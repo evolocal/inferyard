@@ -26,7 +26,7 @@ func pageTableMinColWidth(col ui.TableColumn, minFlex float32) float32 {
 	c := ui.Current()
 	w := max(col.MinWidth, minFlex)
 	if col.Title != "" {
-		tw := cachedMeasureTextWidth(col.Title, tokens().Type.Body, 600, false)
+		tw := cachedMeasureTextWidth(col.Title, design.TokensOf().Type.Body, 600, false)
 		need := tw + ui.Untrack(c.Theme).Space(5) + 8
 		if col.Sortable {
 			need += 14
@@ -245,7 +245,7 @@ func ensurePageTableRowClearsBottomGutter(s *pageTableState, viewport, row ui.El
 }
 
 func renderPageTableRow(s *pageTableState, viewport ui.Element, i int, cell func(int, int), onFocusRow func(ui.Element)) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	key := s.Key(i)
 	rowLabel := fmt.Sprint(key)
 	if s.Label != nil {
@@ -305,7 +305,7 @@ func renderPageTableScrollButtons(s *pageTableState, label string, specFn func()
 
 func renderPageTableScrollButton(s *pageTableState, key string, left bool, specFn func() pageTableViewportSpec) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	scroll := s.scrollState()
 	ariaKey := "common.scroll_right"
 	if left {

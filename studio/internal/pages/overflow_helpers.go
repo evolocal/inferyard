@@ -46,11 +46,11 @@ func fadedMenuText(text string, size float32, weight int, fg style.Color) (ui.El
 // adaptiveStatusBadge renders a full status pill normally, or steps back to a crisp
 // colored dot (preserving the full label for tooltip and screen readers) when
 // compactToDot is true. Status text is never cut.
-func adaptiveStatusBadge(label string, kind stateKind, opts badgeOptions, compactToDot bool) ui.Element {
+func adaptiveStatusBadge(label string, kind design.StateKind, opts badgeOptions, compactToDot bool) ui.Element {
 	if !compactToDot {
 		return inlineBadge(label, kind, opts)
 	}
-	t, scale := tokens(), stateScale(kind)
+	t, scale := design.TokensOf(), design.StateScale(kind)
 	slot := ui.Box().Style(style.Width(18), style.Height(18), style.NoShrink(true), style.Radius(t.Radius.Full), style.Align(style.Center), style.Justify(style.Center)).
 		Role(ui.RoleStatus).Label(label).Focusable()
 	slot.Children(func() {
@@ -59,12 +59,12 @@ func adaptiveStatusBadge(label string, kind stateKind, opts badgeOptions, compac
 			if pat == "" {
 				pat = dots.PatternOrbit
 			}
-			dotLoader(pat, 12, scale.Solid, "")
+			design.DotLoader(pat, 12, scale.Solid, "")
 		} else {
 			ui.Box().Style(style.Width(7), style.Height(7), style.NoShrink(true), style.Radius(t.Radius.Full), style.Background(scale.Solid))
 		}
 	})
-	studioTooltip(slot, label)
+	design.Tooltip(slot, label)
 	return slot
 }
 
@@ -118,7 +118,7 @@ func ensureSelectedVisible[T comparable](stripHost, listEl, activeEl ui.Element,
 		if itemB.W <= 0 || (!st.initialized && listB.W > vpW+1 && maxX <= 1) {
 			return
 		}
-		revealAnim := pick(motionAnimated(), ui.Smooth, ui.Animation{})
+		revealAnim := pick(design.MotionAnimated(), ui.Smooth, ui.Animation{})
 		if !st.initialized || math.Abs(float64(vpW-st.lastVpW)) > 1 {
 			st.initialized, st.last, st.lastVpW = true, selected, vpW
 			scrollStripToItem(scrollSt, vpW, itemB.X-listB.X, itemB.W, revealAnim)

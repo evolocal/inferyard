@@ -18,7 +18,7 @@ import (
 	"inferyard/internal/engines"
 	iyruntime "inferyard/internal/runtime"
 	"inferyard/internal/supervisor"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/localnode"
 

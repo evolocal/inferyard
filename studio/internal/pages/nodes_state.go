@@ -40,7 +40,6 @@ type nodeViewState struct {
 	remoteEngineUpgradeExplicit bool
 	remoteEngineUpgradePath     string
 	remoteEngineSelection       downloadsUIState
-	remoteStarterSelected       map[string]int
 	downloadRequests            map[string]map[string]core.NodeDownloadStartRequest
 	engineUpdateTargets         map[string]map[string]string
 	engineUpdates               map[string]core.EngineUpdatesStatus
@@ -331,17 +330,17 @@ func (s *viewState) sidebarTunnelRow() {
 	label := trf("nodes.tunnels.status", "count", len(tunnels))
 	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-tunnel-status", label: label, ariaLabel: label,
-		badgeText: fmt.Sprintf("%d", len(tunnels)), kind: stateActive, highlight: true, progress: -1,
+		badgeText: fmt.Sprintf("%d", len(tunnels)), kind: design.StateActive, highlight: true, progress: -1,
 		leading: func() {
-			design.Icon(remixicon.Link).Style(style.Width(15), style.Height(15), style.TextColor(stateColor(stateActive))).Role(ui.RoleNone)
+			design.Icon(remixicon.Link).Style(style.Width(15), style.Height(15), style.TextColor(design.TokensOf().State.ForKind(design.StateActive))).Role(ui.RoleNone)
 		},
 		open: &s.nodes.tunnelsOpen,
 		pop: func(close func()) {
 			title := tr("nodes.tunnels.title")
-			vStack(tokens().Space.Rel.Tight, func() {
+			vStack(design.TokensOf().Space.Rel.Tight, func() {
 				heading(title, 3)
-				verticalFadeScrollBleed("sidebar-tunnels", 320, title, tokens().Card.Padding, func() {
-					vStack(tokens().Space.Rel.Tight, func() {
+				verticalFadeScrollBleed("sidebar-tunnels", 320, title, design.TokensOf().Card.Padding, func() {
+					vStack(design.TokensOf().Space.Rel.Tight, func() {
 						for _, tunnel := range tunnels {
 							s.tunnelRow(tunnel)
 						}
@@ -353,14 +352,14 @@ func (s *viewState) sidebarTunnelRow() {
 }
 
 func (s *viewState) tunnelRow(tunnel remote.TunnelInfo) {
-	t := tokens()
-	applyMaterial(ui.Row().Key("tunnel-"+tunnel.TunnelID).Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control)), materialSunken).Children(func() {
+	t := design.TokensOf()
+	design.ApplyMaterial(ui.Row().Key("tunnel-"+tunnel.TunnelID).Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control)), design.MaterialSunken).Children(func() {
 		vGrow(t.Space.Rel.Atomic, func() {
 			truncTextMiddle(tunnel.NodeName+" · "+tunnel.ModelName, t.Type.Caption, 700, t.Color.FgPrimary, false)
 			line := fmt.Sprintf(":%d → %s", tunnel.RemotePort, tunnel.LocalURL)
 			truncText(line, t.Type.Caption, 400, t.Color.FgSecondary, true).TruncateMiddle().Selectable()
 		})
-		studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+		design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 			outlineIconButton(remixicon.Copy, tr("nodes.tunnels.copy")).Label(tr("nodes.tunnels.copy") + " · " + tunnel.ModelName).
 				OnClick(func() { s.copyTunnelEndpoint(tunnel.LocalURL) })
 			outlineIconButton(remixicon.Unlink, tr("nodes.tunnels.close")).Label(tr("nodes.tunnels.close") + " · " + tunnel.ModelName).
@@ -374,7 +373,7 @@ func (s *viewState) copyTunnelEndpoint(endpoint string) {
 }
 
 func (s *viewState) remoteTunnelBar(nodeID, serviceID string, port int) {
-	t := tokens()
+	t := design.TokensOf()
 	tunnel := s.tunnelForService(nodeID, serviceID)
 	nodeOnline := true
 	if node, ok := s.findNode(nodeID); ok {
@@ -400,10 +399,10 @@ func (s *viewState) remoteTunnelBar(nodeID, serviceID string, port int) {
 			s.closeTunnel(cur.TunnelID)
 		}
 	})
-	applyMaterial(ui.Column().Key("remote-tunnel-bar-"+nodeID+"-"+serviceID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Inset), sizeHeightTransition()), materialSunken).Children(func() {
+	design.ApplyMaterial(ui.Column().Key("remote-tunnel-bar-"+nodeID+"-"+serviceID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Inset), sizeHeightTransition()), design.MaterialSunken).Children(func() {
 		labeledSwitchRowDisabledKeyed("remote-tunnel-"+nodeID+"-"+serviceID, tr("nodes.tunnels.map_action"), tr("nodes.tunnels.disabled_desc"), tr("nodes.tunnels.map_action"), disabledReason, enabled, !nodeOnline || s.busy)
 		collapseReveal("remote-tunnel-url-"+nodeID+"-"+serviceID, tunnel != nil, 0, func() {
-			applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control)), materialControl).Children(func() {
+			design.ApplyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control)), design.MaterialControl).Children(func() {
 				truncText(tunnel.LocalURL, t.Type.Caption, 400, t.Color.FgPrimary, true).Style(style.Grow(1)).TruncateMiddle().Selectable()
 				outlineIconButton(remixicon.Copy, tr("nodes.tunnels.copy")).OnClick(func() { s.copyTunnelEndpoint(tunnel.LocalURL) })
 			})

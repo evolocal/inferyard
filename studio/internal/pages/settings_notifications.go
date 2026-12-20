@@ -38,7 +38,7 @@ func (s *viewState) notificationModeSettingRow() {
 			s.changeNotificationMode(notificationModeOptions[next].value)
 		}
 	})
-	t := tokens()
+	t := design.TokensOf()
 	hWrap(t.Space.Rel.Section, func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			balancedText(tr("settings.notifications.heading")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))

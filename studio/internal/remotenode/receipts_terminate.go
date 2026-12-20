@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 )
 
 func (s *ReceiptStore) verifiedProcessGroup(pid int64) int64 {

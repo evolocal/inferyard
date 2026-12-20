@@ -15,7 +15,7 @@ import (
 )
 
 func (s *viewState) polystrataInstallLogSection(taskID, logPath string, running bool) {
-	t := tokens()
+	t := design.TokensOf()
 	container := ui.Column().Key("polystrata-live-log-"+taskID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic))
 	open := pageWindowState("polystrata-log-open-"+taskID, func() bool { return false })
 	follow := pageWindowState("polystrata-log-follow-"+taskID, newStreamFollowState)
@@ -45,10 +45,7 @@ func (s *viewState) polystrataInstallLogSection(taskID, logPath string, running 
 		})
 		collapseReveal("polystrata-live-log-body-"+taskID, *open, 0, func() {
 			snippet := s.readDownloadLogSnippet(taskID, logPath)
-			logBuf := s.streams.Sync("log-polystrata-"+taskID, design.StreamConfig{
-				Effect: design.StreamEffectPixelTrail,
-				Unit:   design.StreamUnitLetter,
-			}, snippet, running)
+			logBuf := s.streams.Sync("log-polystrata-"+taskID, snippet, running)
 			streaming := logBuf.Streaming() || !logBuf.Settled()
 			follow.sync(streaming)
 			follow.watchScroll(func() bool { return streaming })
@@ -56,7 +53,7 @@ func (s *viewState) polystrataInstallLogSection(taskID, logPath string, running 
 				ui.Row().Style(style.Width(style.Fill), style.MinHeight(24), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(t.Space.Rel.Tight)).Children(func() {
 					logBase, sz := filepath.Base(logPath), max(11, t.Type.Caption-1)
 					logEl := ui.Text(logBase).Style(style.FontSize(sz), style.TextColor(t.Color.FgTertiary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-					studioTooltipIfTruncated(logEl, logBase, logPath, sz, false)
+					design.TooltipIfTruncated(logEl, logBase, logPath, sz, false)
 					if snippet != "" {
 						copyBtn := ui.ButtonBase().Style(style.NoShrink(true), style.MinHeight(24), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlY), style.Radius(t.Radius.XS)).Group().Label(tr("downloads.polystrata.log.copy_label"))
 						applyHoverPressBg(copyBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
@@ -94,7 +91,7 @@ func (s *viewState) polystrataInstallLogSection(taskID, logPath string, running 
 							Font:       ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()},
 							Color:      t.Color.FgSecondary,
 							Dark:       currentTheme().Dark,
-							Reduced:    !motionAnimated(),
+							Reduced:    !design.MotionAnimated(),
 							Selectable: true,
 							Buffer:     logBuf,
 						})
@@ -159,8 +156,8 @@ func polystrataRuntimeProxyHint(task core.DownloadTask, proxyConfigured bool) st
 func (s *viewState) polystrataRuntimeProxyGuidance(task core.DownloadTask) {
 	hint := polystrataRuntimeProxyHint(task, strings.TrimSpace(emptyText(s.settings.Settings.DownloadProxy)) != "")
 	collapseReveal("polystrata-proxy-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
-		t := tokens()
-		applyMaterial(ui.Column().Key("polystrata-proxy-guidance-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+		t := design.TokensOf()
+		design.ApplyMaterial(ui.Column().Key("polystrata-proxy-guidance-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), design.MaterialInset).Children(func() {
 			secondaryCaption(hint)
 			outlineButton(tr("downloads.polystrata.proxy_hint.action")).Label(trf("downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)).OnClick(func() {
 				s.openGeneralSettings()
@@ -327,13 +324,13 @@ func engineReleaseLink(family core.EngineFamilyCatalog, rel core.EngineRelease) 
 	return cmp.Or(rel.ReleaseURL, family.ReleasesURL, family.HomepageURL)
 }
 
-func engineChannelState(ch core.ReleaseChannel) stateKind {
+func engineChannelState(ch core.ReleaseChannel) design.StateKind {
 	switch ch {
 	case core.ReleaseStable, core.ReleaseLatest:
-		return stateSuccess
+		return design.StateSuccess
 	case core.ReleasePreRelease:
-		return stateWarning
+		return design.StateWarning
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }

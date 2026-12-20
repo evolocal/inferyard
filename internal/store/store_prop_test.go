@@ -190,10 +190,6 @@ func TestPropReportRunCountPayloadClearingAndSnapshotReads(t *testing.T) {
 			if err != nil || !ok || sum.PayloadBytes != 0 || sum.RunCount != len(sum.RunIDs) {
 				rt.Fatalf("GetReportSummary mismatch: ok=%v err=%v sum=%+v", ok, err, sum)
 			}
-			byPath, ok, err := wdb.GetReportByPath(ctx, repPath)
-			if err != nil || !ok || len(byPath.PayloadJSON) != 0 || byPath.PayloadBytes != 0 || byPath.RunCount != len(byPath.RunIDs) {
-				rt.Fatalf("GetReportByPath mismatch: ok=%v err=%v got=%+v", ok, err, byPath)
-			}
 		})
 	})
 
@@ -261,15 +257,6 @@ func TestPropReportRunCountPayloadClearingAndSnapshotReads(t *testing.T) {
 							return
 						} else if ok {
 							if err := checkConsistent("GetReportSummary", s.RunCount, s.SummaryJSON, s.RunIDs); err != nil {
-								errCh <- err
-								return
-							}
-						}
-						if bp, ok, err := snapDB.GetReportByPath(ctx, repPath); err != nil {
-							errCh <- err
-							return
-						} else if ok {
-							if err := checkConsistent("GetReportByPath", bp.RunCount, bp.SummaryJSON, bp.RunIDs); err != nil {
 								errCh <- err
 								return
 							}

@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 	"time"
 
@@ -17,8 +18,8 @@ const (
 	pausedNotificationMinRemaining      = 500 * time.Millisecond
 )
 
-func notificationIsAttention(kind stateKind, needsDecision bool) bool {
-	return needsDecision || kind == stateDanger || kind == stateWarning
+func notificationIsAttention(kind design.StateKind, needsDecision bool) bool {
+	return needsDecision || kind == design.StateDanger || kind == design.StateWarning
 }
 
 type notificationAction struct {
@@ -31,7 +32,7 @@ type studioNotification struct {
 	Key              string
 	Title            string
 	Body             string
-	Kind             stateKind
+	Kind             design.StateKind
 	CreatedAt        time.Time
 	AutoDismissAfter time.Duration
 	NeedsDecision    bool

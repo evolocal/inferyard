@@ -21,11 +21,11 @@ func sweepItemDurationText(item core.SweepItem) string {
 	if err1 != nil || err2 != nil || !to.After(from) {
 		return ""
 	}
-	return formatDurationFor(contextLocale(), to.Sub(from))
+	return formatDurationFor(design.ContextLocale(), to.Sub(from))
 }
 
 func buildSweepDetailFacts(rec core.SweepRecord, item core.SweepItem) []factGridItem {
-	t := tokens()
+	t := design.TokensOf()
 	var facts []factGridItem
 	if item.Request.ContextSize > 0 {
 		facts = append(facts, factGridItem{
@@ -72,25 +72,25 @@ func renderSweepDetailFlagStrip(rec core.SweepRecord, item core.SweepItem) {
 	if len(flags) == 0 && !hasBlocked {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	hWrapCenter(t.Space.Rel.Atomic, func() {
 		if hasBlocked {
-			smBadge(sweepItemStatusLabelFor(item.Status), stateWarning, badgeDot)
+			smBadge(sweepItemStatusLabelFor(item.Status), design.StateWarning, badgeDot)
 		}
 		if item.Exclusivity == core.ExclusivityExternal {
-			smBadge(tr("sweep.result.interfered"), stateWarning, badgeSoft)
+			smBadge(tr("sweep.result.interfered"), design.StateWarning, badgeSoft)
 		}
 		renderSweepTuningBadges(item)
 		if core.SweepUnranked(item, core.SweepDisplayMetric(rec)) {
-			smBadge(tr("sweep.result.unranked"), stateNeutral, badgeOutline)
+			smBadge(tr("sweep.result.unranked"), design.StateNeutral, badgeOutline)
 		} else if sweepBelowFloor(rec, item) {
-			smBadge(tr("sweep.result.below_floor"), stateWarning, badgeOutline)
+			smBadge(tr("sweep.result.below_floor"), design.StateWarning, badgeOutline)
 		}
 	})
 }
 
 func (s *viewState) renderSweepDetailHeader(rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
-	t := tokens()
+	t := design.TokensOf()
 	hasCmd, hasLog, hasReport, hasSmokeReport, canSave := len(item.Command) > 0, len(item.LogTail) > 0, item.ReportPath != "", item.SmokeReportPath != "", item.Status == core.SweepItemDone
 	cmdExpanded, logExpanded, saveOpen := r.expandedCmd[item.Index], r.expandedLog[item.Index], r.saveItemIndex == item.Index
 	facts := buildSweepDetailFacts(rec, item)
@@ -104,7 +104,7 @@ func (s *viewState) renderSweepDetailHeader(rec core.SweepRecord, item core.Swee
 			return
 		}
 		actionLabel := func(base string) string { return fmt.Sprintf("%s · #%d", base, item.Index+1) }
-		studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+		design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 			if hasCmd {
 				tip := tr(pick(cmdExpanded, "sweep.action.hide_command", "sweep.action.show_command"))
 				sweepDetailToggleIconButton(remixicon.Code, tip, actionLabel(tip), cmdExpanded, func() {
@@ -150,12 +150,12 @@ func (s *viewState) renderSweepDetailHeader(rec core.SweepRecord, item core.Swee
 			}
 			if hasReport {
 				repLabel := tr("common.action.view_report")
-				sizedIconLabelButton(design.ButtonPrimary, sizeSM, buttonIconLeading, remixicon.Eye, repLabel).
+				sizedIconLabelButton(design.ButtonPrimary, design.SizeSM, buttonIconLeading, remixicon.Eye, repLabel).
 					Label(actionLabel(repLabel)).
 					OnClick(func() { s.openSweepReport(rec.ID, item.ReportPath); s.notify() })
 			} else if hasSmokeReport {
 				smokeLabel := tr("sweep.action.view_smoke_report")
-				sizedIconLabelButton(design.ButtonPrimary, sizeSM, buttonIconLeading, remixicon.Eye, smokeLabel).
+				sizedIconLabelButton(design.ButtonPrimary, design.SizeSM, buttonIconLeading, remixicon.Eye, smokeLabel).
 					Label(actionLabel(smokeLabel)).
 					OnClick(func() { s.openSweepReport(rec.ID, item.SmokeReportPath); s.notify() })
 			}
@@ -164,7 +164,7 @@ func (s *viewState) renderSweepDetailHeader(rec core.SweepRecord, item core.Swee
 }
 
 func (s *viewState) renderSweepItemDetail(rec core.SweepRecord, item core.SweepItem, r *sweepResultState, table *pageTableState, layout sweepTableLayout) {
-	t := tokens()
+	t := design.TokensOf()
 	leftPad := layout.padX
 	if !layout.compact {
 		leftPad = layout.padX + layout.idxW + layout.colGap

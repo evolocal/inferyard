@@ -198,7 +198,7 @@ func (s *viewState) resolveRemoteBenchmarkChoices(reg core.Registry, isSpeed boo
 	return choices, true
 }
 
-func (s *viewState) remoteBenchmarkWorkflowMeta(w *speedWorkspace) (steps []workflowStepItem, rowLabel, stepCount string, stepKind stateKind) {
+func (s *viewState) remoteBenchmarkWorkflowMeta(w *speedWorkspace) (steps []design.WorkflowStepItem, rowLabel, stepCount string, stepKind design.StateKind) {
 	rowLabel = tr("dashboard.progress.row_label")
 	switch {
 	case w.sweep:
@@ -216,7 +216,7 @@ func (s *viewState) renderRemoteBenchmarkModelAndEngine(choices remoteBenchmarkC
 	s.modelSelectField("remote-benchmark-model-select", tr("common.model"), s.activeModelMetadata(s.model), &s.model, choices.modelOpts)
 	ui.Column().Key("remote-benchmark-engine-slot").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(60), sizeHeightTransition()).Children(func() {
 		if len(choices.engineOpts) == 0 {
-			noticeBanner(noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: tr("models.serve.drawer.no_engine")})
+			noticeBanner(noticeBannerOptions{Kind: design.StateWarning, Size: bannerCompact, Message: tr("models.serve.drawer.no_engine")})
 		} else {
 			s.engineSelectField("remote-benchmark-engine-select", tr("common.engine"), "", &s.engine, choices.engineOpts)
 		}
@@ -265,7 +265,7 @@ func (s *viewState) remoteBenchmarkFlowView() {
 	}
 
 	steps, rowLabel, stepCount, stepKind := s.remoteBenchmarkWorkflowMeta(w)
-	pipelineCard(pipelineCardOptions{
+	pipelineCard(design.PipelineCardOptions{
 		Key: "remote-benchmark-wizard-" + nodeID, ModeSwitch: func() { s.speedTypeSwitch() },
 		Steps: steps, Current: 2, Failed: s.task.failure != nil, RowLabel: rowLabel, StepCount: stepCount, StepKind: stepKind,
 		Body: func(_ bool) { s.renderRemoteBenchmarkWizardBody(node, w, choices) },

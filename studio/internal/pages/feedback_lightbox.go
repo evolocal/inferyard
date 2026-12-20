@@ -182,11 +182,11 @@ func (s *viewState) renderImageLightboxDialog() {
 }
 
 func (s *viewState) renderImageLightboxHeader(lb *imageLightboxState, item *imageLightboxItem, title string, closeLB func()) {
-	t := tokens()
+	t := design.TokensOf()
 	hCenter(t.Space.Rel.Tight, func() {
 		truncText(title, t.Type.CardTitle, 600, t.Color.FgPrimary, false)
 		if len(lb.items) > 1 {
-			smBadge(fmt.Sprintf("%d / %d", lb.index+1, len(lb.items)), stateNeutral, badgeSoft)
+			smBadge(fmt.Sprintf("%d / %d", lb.index+1, len(lb.items)), design.StateNeutral, badgeSoft)
 		}
 		if meta := formatLightboxMeta(item); meta != "" {
 			tertiaryCaption(meta).Style(style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
@@ -197,9 +197,9 @@ func (s *viewState) renderImageLightboxHeader(lb *imageLightboxState, item *imag
 }
 
 func (s *viewState) renderImageLightboxStage(item *imageLightboxItem, stageH float32) {
-	t := tokens()
+	t := design.TokensOf()
 	bmp, loading, failed := s.resolveLightboxBitmap(item)
-	applyMaterial(
+	design.ApplyMaterial(
 		ui.Box().Key("image-lightbox-stage").Style(
 			style.Width(style.Fill),
 			style.Height(stageH),
@@ -210,7 +210,7 @@ func (s *viewState) renderImageLightboxStage(item *imageLightboxItem, stageH flo
 			style.Gap(t.Space.Rel.Tight),
 			style.Overflow(style.Clip),
 		),
-		materialSunken,
+		design.MaterialSunken,
 	).Children(func() {
 		switch {
 		case bmp != nil:
@@ -219,7 +219,7 @@ func (s *viewState) renderImageLightboxStage(item *imageLightboxItem, stageH flo
 			})
 		case loading:
 			hCenter(t.Space.Rel.Tight, func() {
-				dotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("feedback.attachments.loading"))
+				design.DotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("feedback.attachments.loading"))
 				secondaryCaption(tr("feedback.attachments.loading"))
 			})
 		case failed:

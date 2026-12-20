@@ -37,13 +37,6 @@ func dialogDepthSlot() *int {
 	return windowState("design.dialog.depth", func() int { return 0 })
 }
 
-func DialogDepth() int {
-	if slot := dialogDepthSlot(); slot != nil {
-		return *slot
-	}
-	return 0
-}
-
 func dialogFrameMetrics(options DialogFrameOptions, defaultInset, h float32) (inset, drag float32) {
 	inset = options.Inset
 	if inset <= 0 {

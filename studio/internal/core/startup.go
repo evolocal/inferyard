@@ -3,7 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/inferyard"
 	"net"
 	"net/url"

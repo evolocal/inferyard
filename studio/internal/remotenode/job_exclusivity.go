@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"inferyard/internal/platforms"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 )
 
 const (

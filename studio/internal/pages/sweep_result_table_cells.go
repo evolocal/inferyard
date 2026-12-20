@@ -26,7 +26,7 @@ func appendTruncatedTip(tips *[]string, el ui.Element, text string, fontSize flo
 }
 
 func sweepRowIndexCell(rec core.SweepRecord, it core.SweepItem, width float32, asCell bool) {
-	t, label := tokens(), fmt.Sprintf("#%d", it.Index+1)
+	t, label := design.TokensOf(), fmt.Sprintf("#%d", it.Index+1)
 	winner := sweepIsRecommendedItem(rec, it.Index)
 	attrs := []s.Attr{s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.NoShrink(true)}
 	if width > 0 {
@@ -37,7 +37,7 @@ func sweepRowIndexCell(rec core.SweepRecord, it core.SweepItem, width float32, a
 		box.Role(ui.RoleCell)
 	}
 	box.Children(func() {
-		scale := stateScale(stateSuccess)
+		scale := design.StateScale(design.StateSuccess)
 		ui.Box().Style(s.Width(11), s.Height(11), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			if winner {
 				design.Icon(kubai.Star).Style(s.Width(11), s.Height(11), s.TextColor(scale.Fg)).Role(ui.RoleNone)
@@ -55,7 +55,7 @@ func sweepRowIndexCell(rec core.SweepRecord, it core.SweepItem, width float32, a
 
 func renderSweepExcludeReason(it core.SweepItem, rowTips *[]string) {
 	if reason := sweepExcludeSummary(it); reason != "" {
-		t := tokens()
+		t := design.TokensOf()
 		rEl := tertiaryCaption(reason).Style(s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
 		appendTruncatedTip(rowTips, rEl, reason, t.Type.Caption, 400)
 	}
@@ -95,7 +95,7 @@ func renderSweepSmokeRowReason(rec core.SweepRecord, it core.SweepItem, rowTips 
 		return
 	}
 	if reason := sweepSmokeSummaryText(rec, it); reason != "" {
-		t := tokens()
+		t := design.TokensOf()
 		rEl := tertiaryCaption(reason).Style(s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
 		appendTruncatedTip(rowTips, rEl, reason, t.Type.Caption, 400)
 	}
@@ -110,29 +110,29 @@ func formatSweepPairedFlips(pf *tuning.PairedFlips) string {
 
 func sweepPairedFlipsColor(pf *tuning.PairedFlips) s.Color {
 	if pf == nil {
-		return tokens().Color.FgTertiary
+		return design.TokensOf().Color.FgTertiary
 	}
 	if pf.NewFail > 0 {
 		if pf.NetDelta < 0 {
-			return stateScale(stateDanger).Fg
+			return design.StateScale(design.StateDanger).Fg
 		}
-		return stateScale(stateWarning).Fg
+		return design.StateScale(design.StateWarning).Fg
 	}
-	return stateScale(stateSuccess).Fg
+	return design.StateScale(design.StateSuccess).Fg
 }
 
 func renderSweepTuningBadges(it core.SweepItem) {
 	if it.Lossy {
-		badge(tr("sweep.result.lossy"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeOutline})
+		badge(tr("sweep.result.lossy"), design.StateWarning, badgeOptions{Size: design.SizeSM, Style: badgeOutline})
 	}
 	if it.ParamMismatchCount > 0 {
-		badge(tr("sweep.result.param_mismatch"), stateDanger, badgeOptions{Size: sizeSM})
+		badge(tr("sweep.result.param_mismatch"), design.StateDanger, badgeOptions{Size: design.SizeSM})
 	}
 	switch it.NoiseStatus {
 	case tuning.NoisePaused:
-		badge(tr("sweep.result.noise_paused"), stateDanger, badgeOptions{Size: sizeSM})
+		badge(tr("sweep.result.noise_paused"), design.StateDanger, badgeOptions{Size: design.SizeSM})
 	case tuning.NoiseNoisy:
-		badge(tr("sweep.result.noise_noisy"), stateWarning, badgeOptions{Size: sizeSM})
+		badge(tr("sweep.result.noise_noisy"), design.StateWarning, badgeOptions{Size: design.SizeSM})
 	}
 }
 
@@ -162,7 +162,7 @@ func sweepStatusWarningFlags(rec core.SweepRecord, it core.SweepItem) []string {
 }
 
 func renderSweepRowStatusCell(rec core.SweepRecord, it core.SweepItem, width float32, asCell bool) {
-	t := tokens()
+	t := design.TokensOf()
 	attrs := []s.Attr{s.NoShrink(true), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic), s.Align(s.Center), s.Wrap(true)}
 	if width > 0 {
 		attrs = append(attrs, s.Width(width))
@@ -173,7 +173,7 @@ func renderSweepRowStatusCell(rec core.SweepRecord, it core.SweepItem, width flo
 	}
 	row.Children(func() {
 		live := rec.State == core.SweepStateRunning && it.Status == core.SweepItemRunning
-		badge(sweepItemStatusLabelFor(it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: sizeSM, Style: badgeDot, Live: live})
+		badge(sweepItemStatusLabelFor(it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: live})
 		if flags := sweepStatusWarningFlags(rec, it); len(flags) > 0 {
 			tip := strings.Join(flags, tr("common.list_separator"))
 			if chip := overflowBadgeChip(len(flags), tip); chip.Valid() {
@@ -184,7 +184,7 @@ func renderSweepRowStatusCell(rec core.SweepRecord, it core.SweepItem, width flo
 }
 
 func renderSweepPassRateValue(pass sweepPassRateDisplay) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Style(s.Align(s.Baseline), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic)).Children(func() {
 		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(t.Radius.Full), s.NoShrink(true), s.AlignSelf(s.Center), s.Background(pass.dot))
 		pEl := ui.Text(pass.primary).Style(s.FontSize(t.Type.Caption), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(t.Color.FgPrimary), s.MinWidth(0), s.SingleLine(true))
@@ -197,7 +197,7 @@ func renderSweepPassRateValue(pass sweepPassRateDisplay) {
 }
 
 func renderSweepSpeedText(rec core.SweepRecord, it core.SweepItem, speedStr string, winner bool, normalWeight int) {
-	t := tokens()
+	t := design.TokensOf()
 	attrs := []s.Attr{s.FontSize(t.Type.Caption), s.FontFeatures("tnum"), s.MinWidth(0), s.SingleLine(true)}
 	weight := normalWeight
 	switch {
@@ -205,10 +205,10 @@ func renderSweepSpeedText(rec core.SweepRecord, it core.SweepItem, speedStr stri
 		attrs = append(attrs, s.TextColor(t.Color.FgTertiary))
 	case winner:
 		weight = 700
-		attrs = append(attrs, s.FontWeight(s.Bold), s.TextColor(stateScale(stateSuccess).Fg))
+		attrs = append(attrs, s.FontWeight(s.Bold), s.TextColor(design.StateScale(design.StateSuccess).Fg))
 	case sweepBelowFloor(rec, it):
 		weight = 600
-		attrs = append(attrs, s.FontWeight(600), s.TextColor(stateScale(stateWarning).Fg))
+		attrs = append(attrs, s.FontWeight(600), s.TextColor(design.StateScale(design.StateWarning).Fg))
 	default:
 		attrs = append(attrs, s.FontWeight(s.Weight(normalWeight)), s.TextColor(t.Color.FgPrimary))
 	}
@@ -219,7 +219,7 @@ func renderSweepSpeedText(rec core.SweepRecord, it core.SweepItem, speedStr stri
 }
 
 func renderSweepRowPassCell(it core.SweepItem, width float32) {
-	t := tokens()
+	t := design.TokensOf()
 	pass := summarizeSweepPassRate(it.Metrics)
 	flips := formatSweepPairedFlips(it.PairedFlips)
 	lineH := captionLineHeight()
@@ -250,7 +250,7 @@ func renderSweepRowSpeedCell(rec core.SweepRecord, it core.SweepItem, winner boo
 }
 
 func renderSweepRowMemoryCell(it core.SweepItem, width float32) {
-	t, memStr := tokens(), formatSweepPeakMemory(it.Metrics)
+	t, memStr := design.TokensOf(), formatSweepPeakMemory(it.Metrics)
 	ui.Row().Role(ui.RoleCell).Style(s.Width(width), s.NoShrink(true), s.MinWidth(0), s.Justify(s.End), s.Align(s.Center)).Children(func() {
 		memEl := ui.Text(memStr).Style(s.FontSize(t.Type.Caption), s.FontFeatures("tnum"), s.TextColor(pick(memStr == "—", t.Color.FgTertiary, t.Color.FgSecondary)), s.MinWidth(0), s.SingleLine(true))
 		if memStr != "—" {

@@ -20,7 +20,7 @@ func shareCardThemeFor(accent string, dark bool) *ui.Theme {
 	ensureGeistFont()
 	t := design.BasePalette(dark)
 	t.Dark = dark
-	applyPalette(t, paletteForAccent(core.NormalizeAccent(accent), dark))
+	design.ApplyPalette(t, design.PaletteForAccent(core.NormalizeAccent(accent), dark))
 	t.Radius, t.Spacing, t.Font, t.FontSize = 8, 4, geistFontFamily, 13
 	return t
 }
@@ -32,7 +32,7 @@ type shareCardPalette struct {
 
 func deriveShareCardPalette(accent string, dark bool) shareCardPalette {
 	norm := core.NormalizeAccent(accent)
-	p := paletteForAccent(norm, dark)
+	p := design.PaletteForAccent(norm, dark)
 	bg := pick(dark, p.Background, p.Surface)
 	hero := pick(dark && norm != core.AccentMono, p.Chart[0], p.Accent)
 	bars := [4]s.Color{hero, hero.Mix(bg, .34), hero.Mix(bg, .61), p.Muted.Mix(bg, .12)}

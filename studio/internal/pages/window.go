@@ -36,7 +36,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 	initHFMirror, initNotifMode := service.UseHFMirror(), service.NotificationMode()
 	initHFEndpoint, initHFSource := core.EffectiveHFEndpointInfo(service.HFMirrorSetting())
 	syncNativeTheme(initTheme)
-	setActiveAccent(initAccent)
+	design.SetDefaultAccent(initAccent)
 	setActiveFontSize(initFont)
 	syncStartupNativeLocale(initLang)
 	s := &viewState{
@@ -438,7 +438,7 @@ func (s *viewState) contentHost() {
 	root.Children(s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, func() {
 		s.renderContentView(false)
 	}))
-	applyRecede(root)
+	design.ApplyRecede(root)
 	design.OverlayHost()
 }
 
@@ -464,7 +464,7 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 func (s *viewState) view() {
 	design.OverlayHost()
 	s.reactiveSection(func() {
-		t := tokens()
+		t := design.TokensOf()
 		ui.Row().Lang(uiLang()).Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
 			ui.Box().Style(style.Width(232), style.NoShrink(true), style.Height(style.Fill)).Children(func() {
 				s.leftNav()

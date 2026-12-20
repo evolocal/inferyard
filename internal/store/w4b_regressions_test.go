@@ -45,62 +45,6 @@ func TestW4B_ComputeRunDigestNormalizesDefaultsAndRejectsInvalidJSON(t *testing.
 	}
 }
 
-func TestW4B_UpdateRunScoresChecksRunAndCaseIDAndRollsBack(t *testing.T) {
-	ctx := context.Background()
-	ws := t.TempDir()
-	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws})
-	if err != nil {
-		t.Fatalf("OpenWorkspaceDB: %v", err)
-	}
-	defer func() { _ = wdb.Close() }()
-
-	if err := wdb.UpdateRunScores(ctx, "missing-run", "v2", 1, 1, 1, nil, "{}", "", nil); err == nil {
-		t.Fatal("expected error when run_id does not exist")
-	}
-
-	if err := wdb.BeginRun(ctx, RunRecord{
-		RunID:         "r-score",
-		RunPath:       filepath.Join(ws, "results", "r-score"),
-		ScorerVersion: "v1",
-		StartedAt:     "2026-04-01T10:00:00Z",
-	}); err != nil {
-		t.Fatalf("BeginRun: %v", err)
-	}
-	passFalse := false
-	passTrue := true
-	if err := wdb.UpsertRunCaseWithTelemetry(ctx, RunCaseRecord{
-		RunID:          "r-score",
-		Ord:            0,
-		CaseID:         "case-a",
-		ExecutionState: "completed",
-		QualityState:   "fail",
-		Passed:         &passFalse,
-	}, nil); err != nil {
-		t.Fatalf("UpsertRunCaseWithTelemetry: %v", err)
-	}
-
-	// Mismatched case_id must fail and roll back the runs update.
-	if err := wdb.UpdateRunScores(ctx, "r-score", "v2", 1, 1, 1, nil, "{}", "", []RunCaseScoreUpdate{
-		{Ord: 0, CaseID: "wrong-case", QualityState: "pass", Passed: &passTrue},
-	}); err == nil {
-		t.Fatal("expected error for mismatched case_id")
-	}
-	gotRun, found, err := wdb.GetRun(ctx, "r-score")
-	if err != nil || !found || gotRun.ScorerVersion != "v1" || gotRun.PassedCases != 0 {
-		t.Fatalf("expected rollback on mismatched case_id, got found=%v run=%+v err=%v", found, gotRun, err)
-	}
-
-	if err := wdb.UpdateRunScores(ctx, "r-score", "v2", 1, 1, 1, nil, "{}", "", []RunCaseScoreUpdate{
-		{Ord: 0, CaseID: "case-a", QualityState: "pass", Passed: &passTrue},
-	}); err != nil {
-		t.Fatalf("expected UpdateRunScores to succeed: %v", err)
-	}
-	gotCases, err := wdb.ListRunCases(ctx, "r-score", Budget{})
-	if err != nil || len(gotCases) != 1 || gotCases[0].QualityState != "pass" || gotCases[0].Passed == nil || !*gotCases[0].Passed {
-		t.Fatalf("unexpected run_cases after UpdateRunScores: %+v err=%v", gotCases, err)
-	}
-}
-
 func TestW4B_UpsertBundleValidatesPayloadAndPreservesUpdatedAt(t *testing.T) {
 	ctx := context.Background()
 	ws := t.TempDir()
@@ -203,10 +147,6 @@ func TestW4B_UpsertReportValidatesRunCountAndClearsStalePayload(t *testing.T) {
 	got, ok, err := wdb.GetReport(ctx, "rep-clear")
 	if err != nil || !ok || len(got.PayloadJSON) != 0 || got.PayloadBytes != 0 {
 		t.Fatalf("expected stale payload cleared, got ok=%v payload=%q bytes=%d err=%v", ok, string(got.PayloadJSON), got.PayloadBytes, err)
-	}
-	byPath, ok, err := wdb.GetReportByPath(ctx, "/reports/rep-clear")
-	if err != nil || !ok || byPath.ReportID != "rep-clear" || len(byPath.RunIDs) != 1 {
-		t.Fatalf("GetReportByPath: ok=%v got=%+v err=%v", ok, byPath, err)
 	}
 	sum, ok, err := wdb.GetReportSummary(ctx, "rep-clear")
 	if err != nil || !ok || sum.PayloadBytes != 0 || len(sum.RunIDs) != 1 {

@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -24,10 +25,10 @@ func speedTable(state *pageTableState, label string, summaryTask *speedTask, row
 		numericColumnOf(ui.TableColumn{Title: tr("speed.col.prefill"), MinWidth: rem(11)}),
 		numericColumnOf(ui.TableColumn{Title: tr("common.col.decode_tps"), MinWidth: rem(11)}),
 	}
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	state.unboundedVertical = true
 	selectableTable(state, func(i int) any { return i }, func(i int) string { return l10n.Tf(loc, "speed.table.row_label", "index", i+1) })
-	applyMaterial(ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Overflow(style.Clip)), materialInset).Children(func() {
+	design.ApplyMaterial(ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Overflow(style.Clip)), design.MaterialInset).Children(func() {
 		pageTable(state, label, columns, len(rows), func(row, col int) {
 			v := rows[row]
 			if col == 0 {
@@ -48,7 +49,7 @@ func speedTable(state *pageTableState, label string, summaryTask *speedTask, row
 			val := []string{"", ctxStr, prompt, speedNumber(v.seconds), speedNumber(v.prefill), speedNumber(v.decode)}[col]
 			attrs := []style.Attr{style.FontFeatures("tnum"), style.SingleLine(true)}
 			if val == "—" {
-				attrs = append(attrs, style.TextColor(tokens().Color.FgTertiary))
+				attrs = append(attrs, style.TextColor(design.TokensOf().Color.FgTertiary))
 			}
 			ui.Text(val).Style(attrs...)
 		}).Style(style.NoShrink(true))
@@ -75,8 +76,8 @@ func (s *viewState) speedHistoryView() {
 		})
 	}, func() {
 		selectableTable(&w.historyTable, func(i int) any { return w.history[i].id }, func(i int) string { return w.history[i].id })
-		t, rem := tokens(), c.Theme().Rem
-		applyMaterial(ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Overflow(style.Clip)), materialInset).Children(func() {
+		t, rem := design.TokensOf(), c.Theme().Rem
+		design.ApplyMaterial(ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Overflow(style.Clip)), design.MaterialInset).Children(func() {
 			pageTable(&w.historyTable, tr("speed.history.table_label"), []ui.TableColumn{
 				{Title: tr("speed.history.col_task"), MinWidth: rem(15)}, {Title: tr("common.col.model_engine"), MinWidth: rem(20)},
 				numericColumnOf(ui.TableColumn{Title: tr("common.context"), MinWidth: rem(6.5)}), {Title: tr("common.status"), MinWidth: rem(15)},

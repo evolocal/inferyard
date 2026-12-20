@@ -199,7 +199,7 @@ func (s *viewState) renderCatalogNextAction(fam inferyard.ModelCatalogFamily, v 
 	}
 	if !plan.ready {
 		if plan.checking {
-			morphingLabelButton(ctaKey, design.ButtonSecondary, sizeMD, tr("engine.badge.checking")).
+			morphingLabelButton(ctaKey, design.ButtonSecondary, design.SizeMD, tr("engine.badge.checking")).
 				Disabled(true)
 			return
 		}
@@ -208,10 +208,10 @@ func (s *viewState) renderCatalogNextAction(fam inferyard.ModelCatalogFamily, v 
 			if build.Family == plan.opt.Engine && (!s.catalogEngineFilterActive() || s.modelCatalog.engineName == "") {
 				engLabel := modelEngineLabel(build)
 				text := trf("models.card.install_engine", "engine", engLabel)
-				btn := morphingLabelButton(ctaKey, design.ButtonPrimary, sizeMD, text).
+				btn := morphingLabelButton(ctaKey, design.ButtonPrimary, design.SizeMD, text).
 					Label(trf("models.card.install_engine_label", "engine", engLabel, "model", plan.model.Name)).
 					Disabled(!s.activeNodeOnline() || s.busy)
-				studioTooltipVisual(btn, computeBackendChoiceLabel(engLabel+" "+core.EngineDisplayVersion(build), build.Backend))
+				design.TooltipVisual(btn, computeBackendChoiceLabel(engLabel+" "+core.EngineDisplayVersion(build), build.Backend))
 				btn.OnClick(func() {
 					s.openModelEngineInstall(build, ch.releases[build.Name])
 					s.notify()
@@ -220,15 +220,15 @@ func (s *viewState) renderCatalogNextAction(fam inferyard.ModelCatalogFamily, v 
 			}
 		}
 		label := tr(pick(ch.checking, "engine.badge.checking", "models.catalog.spot.check_engine"))
-		morphingLabelButton(ctaKey, design.ButtonSecondary, sizeMD, label).
+		morphingLabelButton(ctaKey, design.ButtonSecondary, design.SizeMD, label).
 			Disabled(ch.checking).OnClick(func() { s.navigateTo("engines", ""); s.notify() })
 		return
 	}
 	if runningSvc, running := s.findRunningServiceByModelEngine(plan.model.Name, plan.engine.Name); running {
-		hCenter(tokens().Space.Rel.Tight, func() {
+		hCenter(design.TokensOf().Space.Rel.Tight, func() {
 			outlineButton(tr("overview.rec.action.view_service")).
 				OnClick(func() { s.navigateTo("services", ""); s.notify() })
-			morphingLabelButton(ctaKey, design.ButtonPrimary, sizeMD, tr("models.serve.action.chat")).
+			morphingLabelButton(ctaKey, design.ButtonPrimary, design.SizeMD, tr("models.serve.action.chat")).
 				Disabled(runningSvc.State != "running" || s.busy || s.chatTargetSwitchBlocked(s.chatServiceTargetID(runningSvc))).
 				OnClick(func() {
 					s.openChatForService(runningSvc)
@@ -238,7 +238,7 @@ func (s *viewState) renderCatalogNextAction(fam inferyard.ModelCatalogFamily, v 
 		return
 	}
 	label := trf("models.card.launch", "engine", modelEngineLabel(plan.engine))
-	morphingLabelButton(ctaKey, design.ButtonPrimary, sizeMD, label).
+	morphingLabelButton(ctaKey, design.ButtonPrimary, design.SizeMD, label).
 		Disabled(s.busy || !s.activeNodeOnline()).OnClick(func() {
 		s.launchStarterPair(plan.opt, plan.model, plan.engine, true)
 		s.notify()
@@ -246,10 +246,10 @@ func (s *viewState) renderCatalogNextAction(fam inferyard.ModelCatalogFamily, v 
 }
 
 func renderCatalogSteps(plan catalogLaunch) {
-	t := tokens()
+	t := design.TokensOf()
 	hCenter(t.Space.Rel.Atomic, func() {
 		step := func(text string, done, active bool) {
-			color := pick(active, stateScale(stateInfo).Fg, t.Color.FgSecondary)
+			color := pick(active, design.StateScale(design.StateInfo).Fg, t.Color.FgSecondary)
 			if done {
 				ui.Box().Key("spot-step-done-"+text).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), collapseTransition()).Children(func() {
 					design.Icon(remixicon.Check).Style(style.Width(13), style.Height(13), style.TextColor(t.Color.Success.Solid))

@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"inferyard/studio/internal/design"
 	"strings"
 	"testing"
 
@@ -118,7 +119,7 @@ func TestPropCLIStatusDisplayNotFoundVsNotExecutableDistinction(t *testing.T) {
 		s := readyState("settings")
 		s.ready.CLI = probe
 		var cliText, notInstUpdate string
-		var cliKind stateKind
+		var cliKind design.StateKind
 		var cliHighlight bool
 		fn = func() {
 			cliText, cliKind, cliHighlight = s.updateSettingCLIStatus()
@@ -132,15 +133,15 @@ func TestPropCLIStatusDisplayNotFoundVsNotExecutableDistinction(t *testing.T) {
 				rt.Fatalf("updateSettingCLIStatus(ver=%q)=%q", verRaw, cliText)
 			}
 			wantWarn := status == "outdated"
-			if cliHighlight != wantWarn || (wantWarn && cliKind != stateWarning) {
+			if cliHighlight != wantWarn || (wantWarn && cliKind != design.StateWarning) {
 				rt.Fatalf("updateSettingCLIStatus(status=%q) highlight=%v kind=%v wantWarn=%v", status, cliHighlight, cliKind, wantWarn)
 			}
 		} else if status == "not_found" {
-			if cliText != notInstUpdate || cliKind != stateWarning || !cliHighlight {
+			if cliText != notInstUpdate || cliKind != design.StateWarning || !cliHighlight {
 				rt.Fatalf("updateSettingCLIStatus(not_found)=(%q,%v,%v)", cliText, cliKind, cliHighlight)
 			}
 		} else {
-			if cliText != "" || cliKind != stateNeutral || cliHighlight {
+			if cliText != "" || cliKind != design.StateNeutral || cliHighlight {
 				rt.Fatalf("updateSettingCLIStatus(status=%q)=(%q,%v,%v) want empty neutral false", status, cliText, cliKind, cliHighlight)
 			}
 		}

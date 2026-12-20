@@ -71,16 +71,16 @@ func (s *viewState) envStripTitle(st core.EnvironmentState) string {
 	}
 }
 
-func (s *viewState) envStripStateKind(st core.EnvironmentState) stateKind {
+func (s *viewState) envStripStateKind(st core.EnvironmentState) design.StateKind {
 	switch st.Phase {
 	case core.EnvPhaseRunning:
-		return stateActive
+		return design.StateActive
 	case core.EnvPhaseFailed:
-		return stateDanger
+		return design.StateDanger
 	case core.EnvPhaseCancelled, core.EnvPhaseIdle:
-		return stateWarning
+		return design.StateWarning
 	default:
-		return stateSuccess
+		return design.StateSuccess
 	}
 }
 
@@ -101,7 +101,7 @@ func (s *viewState) envStripPrimaryAction(st core.EnvironmentState) (string, des
 }
 
 func (s *viewState) environmentStrip() {
-	t := tokens()
+	t := design.TokensOf()
 	visible := s.envStripVisible()
 	collapseReveal("environment-setup-strip", visible, t.Space.Rel.Atomic, func() {
 		st := s.effectiveEnvState()
@@ -131,7 +131,7 @@ func (s *viewState) environmentStrip() {
 }
 
 func (s *viewState) renderEnvStepsRow(steps []core.SetupStep) {
-	t := tokens()
+	t := design.TokensOf()
 	row := ui.Row().Key("env-steps-row").Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic))
 	showChevrons := !compactForWidth(containerWidth(row, 0), 560)
 	row.Children(func() {
@@ -147,17 +147,17 @@ func (s *viewState) renderEnvStepsRow(steps []core.SetupStep) {
 }
 
 func (s *viewState) renderEnvStepChip(step core.SetupStep) {
-	t := tokens()
+	t := design.TokensOf()
 	bg, fg, border := t.Color.Sunken, t.Color.FgSecondary, t.Color.BorderSubtle
 	switch step.Status {
 	case core.StepDone, core.StepSkipped:
-		sc := stateScale(stateSuccess)
+		sc := design.StateScale(design.StateSuccess)
 		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
 	case core.StepRunning:
-		sc := stateScale(stateActive)
+		sc := design.StateScale(design.StateActive)
 		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
 	case core.StepFailed:
-		sc := stateScale(stateDanger)
+		sc := design.StateScale(design.StateDanger)
 		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
 	}
 	label := envStepLabel(step.ID)
@@ -175,7 +175,7 @@ func (s *viewState) renderEnvStepChip(step core.SetupStep) {
 			case core.StepDone, core.StepSkipped:
 				design.Icon(remixicon.Check).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
 			case core.StepRunning:
-				dotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
+				design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
 			case core.StepFailed:
 				design.Icon(remixicon.CircleAlert).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
 			default:
@@ -190,7 +190,7 @@ func (s *viewState) renderEnvStepChip(step core.SetupStep) {
 }
 
 func (s *viewState) renderEnvErrorDetail(apiErr *core.ApiError) {
-	t := tokens()
+	t := design.TokensOf()
 	headline := resolveErrorHeadlineText(apiErr)
 	logTail := strings.TrimSpace(stringDetail(apiErr.Details, "log_tail"))
 	detailText := strings.TrimSpace(stringDetail(apiErr.Details, "detail"))
@@ -207,7 +207,7 @@ func (s *viewState) renderEnvErrorDetail(apiErr *core.ApiError) {
 	hasDiagMeta := apiErr.Code != "" || len(apiErr.Limitations) > 0 || len(restDetails) > 0
 	cardInsetWell(ui.Column().Key("env-error-well").Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Atomic))).Children(func() {
 		hRow(t.Space.Rel.Tight, func() {
-			ui.Text(headline).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(stateColor(stateDanger)), style.Grow(1), style.MinWidth(0))
+			ui.Text(headline).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(design.TokensOf().State.ForKind(design.StateDanger)), style.Grow(1), style.MinWidth(0))
 			if diag := formatErrorDiagnostics(apiErr, headline); diag != "" {
 				outlineIconButton(remixicon.Copy, tr("common.error.copy_diagnostics")).OnClick(func() {
 					s.copyToClipboardKeys(diag, "common.error.diagnostics_copied", "common.error.diagnostics_copy_failed")
@@ -218,7 +218,7 @@ func (s *viewState) renderEnvErrorDetail(apiErr *core.ApiError) {
 			if strings.Contains(detailText, "\n") {
 				diagnosticLogBlock("env-error-detail-"+apiErr.Code, "", detailText, true)
 			} else {
-				diagnosticCalloutLine(detailText, stateDanger)
+				diagnosticCalloutLine(detailText, design.StateDanger)
 			}
 		}
 		if logTail != "" {
@@ -231,7 +231,7 @@ func (s *viewState) renderEnvErrorDetail(apiErr *core.ApiError) {
 }
 
 func (s *viewState) renderEnvInlineConfig() {
-	t := tokens()
+	t := design.TokensOf()
 	cardInsetWell(ui.Column().Key("env-inline-config-well").Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Gap(t.Space.Rel.Group))).Children(func() {
 		// 1. Workspace directory
 		effRoot := emptyText(s.settings.Effective.WorkspaceRoot)
@@ -240,9 +240,9 @@ func (s *viewState) renderEnvInlineConfig() {
 		vStack(t.Space.Rel.Atomic, func() {
 			hWrap(t.Space.Rel.Tight, func() {
 				lblEl := ui.Text(wsLabel).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-				studioTooltipIfTruncated(lblEl, wsLabel, wsLabel, t.Type.Caption, true)
+				design.TooltipIfTruncated(lblEl, wsLabel, wsLabel, t.Type.Caption, true)
 				if s.workspaceEdited() {
-					smBadge(tr("common.unsaved_changes"), stateWarning, badgeSoft)
+					smBadge(tr("common.unsaved_changes"), design.StateWarning, badgeSoft)
 				}
 			}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
 			hWrap(t.Space.Rel.Tight, func() {
@@ -275,7 +275,7 @@ func (s *viewState) sidebarEnvironmentRow() {
 	if !s.envStripVisible() {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	st := s.effectiveEnvState()
 	kind := s.envStripStateKind(st)
 	running := st.Phase == core.EnvPhaseRunning
@@ -287,11 +287,11 @@ func (s *viewState) sidebarEnvironmentRow() {
 		popWidth: currentTheme().Space(80),
 		leadingWith: func(hovered bool) {
 			if failed {
-				design.Icon(remixicon.CircleAlert).Style(style.Width(15), style.Height(15), style.TextColor(stateColor(kind))).Role(ui.RoleNone)
+				design.Icon(remixicon.CircleAlert).Style(style.Width(15), style.Height(15), style.TextColor(design.TokensOf().State.ForKind(kind))).Role(ui.RoleNone)
 				return
 			}
 			if running {
-				dotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+				design.DotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 				return
 			}
 			design.Icon(remixicon.SlidersHorizontal).Style(style.Width(15), style.Height(15), style.TextColor(pick(hovered, t.Color.FgPrimary, t.Color.FgSecondary))).Role(ui.RoleNone)
@@ -309,7 +309,7 @@ func (s *viewState) sidebarEnvironmentRow() {
 					}).Style(style.MinWidth(0))
 				}
 				hWrap(t.Space.Rel.Atomic, func() {
-					primaryMinW := buttonMinWidthForLabels(sizeMD, tr("common.cancel"), tr("common.retry"), tr("env.action.resume_setup"))
+					primaryMinW := buttonMinWidthForLabels(design.SizeMD, tr("common.cancel"), tr("common.retry"), tr("env.action.resume_setup"))
 					var primaryLabel string
 					var primaryVariant design.ButtonVariant
 					var primaryAction func()
@@ -319,7 +319,7 @@ func (s *viewState) sidebarEnvironmentRow() {
 						primaryLabel = tr(pick(st.Phase == core.EnvPhaseFailed, "common.retry", "env.action.resume_setup"))
 						primaryVariant, primaryAction = design.ButtonPrimary, s.startEnvironmentSetup
 					}
-					morphingLabelButton("sidebar-env-primary-btn", primaryVariant, sizeMD, primaryLabel).
+					morphingLabelButton("sidebar-env-primary-btn", primaryVariant, design.SizeMD, primaryLabel).
 						Style(style.MinWidth(primaryMinW)).OnClick(func() { primaryAction(); close(); s.notify() })
 					if canonicalPageID(s.selected) != "settings" && (s.service == nil || s.service.BoundPaths() == nil) {
 						button(tr("env.action.config")).OnClick(func() {

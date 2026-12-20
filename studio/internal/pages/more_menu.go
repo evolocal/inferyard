@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
-	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 const (
@@ -83,7 +82,7 @@ func drawEllipsisGlyph(fg, hoverFg style.Color, trigger ui.Element) ui.Element {
 }
 
 func renderMoreMenuTrigger(key, tip string, opts moreMenuOptions, openSig *ui.Signal[bool]) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	highContrast := currentPreferences().HighContrast
 	sz := squareIconButtonSize()
 	rad := t.Radius.SM
@@ -115,7 +114,7 @@ func renderMoreMenuTrigger(key, tip string, opts moreMenuOptions, openSig *ui.Si
 	})
 	btn.Children(func() {
 		if opts.Icon != nil {
-			remixicon.Icon(opts.Icon, iconSz, t.Color.FgSecondary, btn)
+			design.Icon(opts.Icon).Style(style.Width(iconSz), style.Height(iconSz), style.NoShrink(true), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
 			return
 		}
 		drawEllipsisGlyph(t.Color.FgSecondary, t.Color.FgPrimary, btn)
@@ -124,7 +123,7 @@ func renderMoreMenuTrigger(key, tip string, opts moreMenuOptions, openSig *ui.Si
 }
 
 func renderMoreMenuItemRow(menuKey string, idx int, item moreMenuItem, hasIcon bool, itemRadius float32, closeMenu func()) {
-	t := tokens()
+	t := design.TokensOf()
 	if item.DividerBefore && idx > 0 {
 		ui.Box().Style(style.Width(style.Fill), style.Padding(t.Space.Rel.Atomic, t.Space.Inset.NestedY)).Children(func() {
 			cardDivider()
@@ -194,7 +193,7 @@ func moreMenuButton(opts moreMenuOptions) ui.Element {
 	if len(opts.Items) == 0 {
 		return ui.Element{}
 	}
-	t := tokens()
+	t := design.TokensOf()
 	tip := cmp.Or(opts.Tooltip, tr("common.more"))
 	key := cmp.Or(opts.ID, tip)
 	openSig := moreMenuOpenSignal(key)
@@ -215,10 +214,10 @@ func moreMenuButton(opts moreMenuOptions) ui.Element {
 			break
 		}
 	}
-	itemRadius := concentricRadius(t.Radius.Surface, t.Space.Inset.ControlY)
+	itemRadius := design.ConcentricRadius(t.Radius.Surface, t.Space.Inset.ControlY)
 	closeMenu := func() { openSig.Set(false) }
 
-	studioPopoverSig(trigger, openSig, popoverMotion{kind: motionMenu, width: minW}, func(panel ui.Element) {
+	studioPopoverSig(trigger, openSig, popoverMotion{kind: design.MotionMenu, width: minW}, func(panel ui.Element) {
 		panel.Role(ui.RoleMenu).Label(tip).Style(
 			style.Padding(t.Space.Inset.ControlY),
 			style.Gap(t.Space.Scale.Zero),

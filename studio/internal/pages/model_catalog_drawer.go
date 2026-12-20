@@ -20,7 +20,7 @@ func (s *viewState) openModelFamilyDrawer(nodeKey, familyID, variantID string) {
 }
 
 func (s *viewState) renderCatalogPendingBatchPanel(snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
-	t := tokens()
+	t := design.TokensOf()
 	sunkenColumn(t.Space.Inset.NestedX, t.Space.Inset.NestedX, t.Space.Rel.Tight, func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Wrap(true), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -49,10 +49,10 @@ func (s *viewState) renderCatalogPendingBatchPanel(snap inferyard.ModelCatalogSn
 				ui.Row().Key("batch-item-"+item.ArtifactID).Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlY)).Children(func() {
 					truncTextMiddle(item.FamilyTitle, t.Type.Caption, 600, t.Color.FgPrimary, false).
 						Style(style.MinWidth(min(float32(120), titleNatW+2)), style.MaxWidth(style.Percent(100)))
-					smBadge(item.Quantization, stateNeutral, badgeSoft)
-					smBadge(item.Engine, stateNeutral, badgeSoft)
+					smBadge(item.Quantization, design.StateNeutral, badgeSoft)
+					smBadge(item.Engine, design.StateNeutral, badgeSoft)
 					ui.Box().Style(style.Grow(1))
-					inlineBadge(catalogFitLabel(item.Fit.Level), catalogFitStateKind(item.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
+					inlineBadge(catalogFitLabel(item.Fit.Level), catalogFitStateKind(item.Fit.Level), badgeOptions{Size: design.SizeSM, Style: badgeSoft})
 					ui.Row().Style(style.Width(sizeColW), style.NoShrink(true), style.Justify(style.End), style.Align(style.Center)).Children(func() {
 						mutedNum(catalogHumanSize(item.DownloadBytes)).Style(style.FontSize(t.Type.ShellDetail), style.NoShrink(true), style.SingleLine(true))
 					})
@@ -63,16 +63,16 @@ func (s *viewState) renderCatalogPendingBatchPanel(snap inferyard.ModelCatalogSn
 }
 
 func (s *viewState) renderCatalogUnsupportedRow(fam inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
-	t := tokens()
+	t := design.TokensOf()
 	v := fam.BestVariant
 	ui.Row().Key("cat-unsup-"+opts.nodeKey+"-"+fam.ID).Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control), style.Background(t.Color.Sunken)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(140), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			truncTextMiddle(fam.Title, t.Type.Caption, 600, t.Color.FgPrimary, false)
 			sub := strings.Join(nonEmptyStrings(fam.Params, v.Quantization), " / ")
 			subEl := tertiaryCaption(sub).Style(style.FontFeatures("tnum"), style.MinWidth(0), style.SingleLine(true))
-			studioTooltipIfTruncated(subEl, sub, sub, t.Type.Caption, false)
+			design.TooltipIfTruncated(subEl, sub, sub, t.Type.Caption, false)
 		})
-		inlineBadge(catalogFitReasonText(v.Fit), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+		inlineBadge(catalogFitReasonText(v.Fit), design.StateNeutral, badgeOptions{Size: design.SizeSM, Style: badgeOutline})
 		inlineButton(design.ButtonGhost, tr("models.catalog.drawer.inspect_req")).OnClick(func() {
 			s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)
 			s.notify()
@@ -120,7 +120,7 @@ func selectDrawerVariant(fam inferyard.ModelCatalogFamily, variantID string) inf
 }
 
 func (s *viewState) renderModelFamilyDrawerVariantRow(st *modelCatalogUIState, fam inferyard.ModelCatalogFamily, v, sel inferyard.ModelCatalogVariant) {
-	t := tokens()
+	t := design.TokensOf()
 	detailSize := currentTheme().Rem(.86)
 	isSel := v.ID == sel.ID
 	plan := s.catalogLaunchFor(fam, v)
@@ -155,16 +155,16 @@ func (s *viewState) renderModelFamilyDrawerVariantRow(st *modelCatalogUIState, f
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				quantEl = truncTextMiddleNoFocus(v.Quantization, t.Type.Body, 600, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
-				smBadge(starterEngineLabel(core.CatalogVariantEngineFamily(v)), stateNeutral, badgeSoft)
+				smBadge(starterEngineLabel(core.CatalogVariantEngineFamily(v)), design.StateNeutral, badgeSoft)
 				if isBest {
-					inlineBadge(tr("models.catalog.drawer.recommended"), stateInfo, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					inlineBadge(tr("models.catalog.drawer.recommended"), design.StateInfo, badgeOptions{Size: design.SizeSM, Style: badgeSoft})
 				}
 				if isHuggingFaceOnlyVariant(v) {
 					renderHuggingFaceOnlyBadge()
 				}
 			})
 			ui.Box().Style(style.NoShrink(true)).Children(func() {
-				inlineBadge(catalogFitLabel(v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
+				inlineBadge(catalogFitLabel(v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: design.SizeSM, Style: badgeSoft})
 			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
@@ -190,13 +190,13 @@ func (s *viewState) renderModelFamilyDrawerVariantRow(st *modelCatalogUIState, f
 		appendTruncatedTip(&rowTips, detailEl, detailText, detailSize, 400)
 	}
 	if len(rowTips) > 0 {
-		studioTooltip(row, strings.Join(rowTips, "\n"))
+		design.Tooltip(row, strings.Join(rowTips, "\n"))
 	}
 }
 
 func (s *viewState) renderModelFamilyDrawerBody(st *modelCatalogUIState, fam inferyard.ModelCatalogFamily, sel inferyard.ModelCatalogVariant, preferredHW string) {
-	t := tokens()
-	locale := contextLocale()
+	t := design.TokensOf()
+	locale := design.ContextLocale()
 	vStack(t.Space.Rel.Section, func() {
 		vStack(t.Space.Rel.Atomic, func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Start)).Children(func() {
@@ -205,7 +205,7 @@ func (s *viewState) renderModelFamilyDrawerBody(st *modelCatalogUIState, fam inf
 			prettyText(fam.Summary.ForLocale(locale))
 			renderCatalogMemoryBar(s.catalogLaunchFor(fam, sel).fit)
 			collapseReveal("catalog-drawer-hf-only", isHuggingFaceOnlyVariant(sel), 0, func() {
-				compactNotice(stateWarning, tr("downloads.model_drawer.hf_only_notice"))
+				compactNotice(design.StateWarning, tr("downloads.model_drawer.hf_only_notice"))
 			})
 		})
 		vStack(t.Space.Rel.Tight, func() {
@@ -260,7 +260,7 @@ func (s *viewState) renderModelFamilyDrawer() {
 		return
 	}
 	sel := selectDrawerVariant(fam, st.drawerVariantID)
-	selEntry := core.CatalogEntryFromVariant(fam, sel, contextLocale())
+	selEntry := core.CatalogEntryFromVariant(fam, sel, design.ContextLocale())
 	links := modelCatalogHomepages(selEntry, catalogSourcePref(opts))
 	drawer(&st.drawerOpen, drawerOptions{
 		Label:      fam.Title,

@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"inferyard/studio/internal/design"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,7 +70,7 @@ func (s *viewState) finishBenchmarkRunUI(e *core.ApiError) {
 	if e != nil {
 		s.failedBundle = s.task.bindings.failedBundle
 		if e.Code != "cancelled" && s.task.stage == "report" && !s.onAnyPage("benchmarks") {
-			s.pushNavNotification("benchmark:report-failed", l10n.TR("reports.toast.create_failed"), l10n.TR("notif.run.failed.body"), stateDanger, true, l10n.TR("notif.action.troubleshoot"), "benchmarks")
+			s.pushNavNotification("benchmark:report-failed", l10n.TR("reports.toast.create_failed"), l10n.TR("notif.run.failed.body"), design.StateDanger, true, l10n.TR("notif.action.troubleshoot"), "benchmarks")
 		}
 		return
 	}

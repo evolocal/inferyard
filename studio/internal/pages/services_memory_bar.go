@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"strings"
 	"time"
@@ -290,15 +291,15 @@ func (s *viewState) serviceMemoryBreakdownBar(budget core.ServiceMemoryBudget, w
 func (s *viewState) serviceMemoryBudgetBarWithOptions(budget core.ServiceMemoryBudget, opts serviceMemoryBarOptions) {
 	c := ui.Current()
 	weightsGB, kvGB := opts.WeightsGB, opts.KVGB
-	t := tokens()
+	t := design.TokensOf()
 	collapseReveal("service-memory-budget-reveal", budget.Known && budget.AvailableGB > 0, t.Space.Rel.Atomic, func() {
 		ratio := max(0.0, min(1.0, (budget.UsedGB+budget.EstimatedGB)/budget.AvailableGB))
-		kvColor, statusKind := t.Color.Success.Solid, stateSuccess
+		kvColor, statusKind := t.Color.Success.Solid, design.StateSuccess
 		statusLabel := trf("services.params.memory.headroom", "free", fmt.Sprintf("%.1f", max(0.0, budget.RemainingGB-budget.EstimatedGB)))
 		if !budget.Enough {
-			kvColor, statusKind, statusLabel = t.Color.Danger.Solid, stateDanger, tr("services.params.memory.over_budget")
+			kvColor, statusKind, statusLabel = t.Color.Danger.Solid, design.StateDanger, tr("services.params.memory.over_budget")
 		} else if ratio >= 0.85 {
-			kvColor, statusKind, statusLabel = t.Color.Warning.Solid, stateWarning, tr("services.params.memory.tight")
+			kvColor, statusKind, statusLabel = t.Color.Warning.Solid, design.StateWarning, tr("services.params.memory.tight")
 		}
 		badgeFont := c.Theme().Rem(.86)
 		statusMinW := min(float32(160), max(
@@ -318,7 +319,7 @@ func (s *viewState) serviceMemoryBudgetBarWithOptions(budget core.ServiceMemoryB
 						s.notify()
 					})
 				}
-				badge(statusLabel, statusKind, badgeOptions{Size: sizeSM}).Style(style.MinWidth(statusMinW))
+				badge(statusLabel, statusKind, badgeOptions{Size: design.SizeSM}).Style(style.MinWidth(statusMinW))
 			})
 			ui.Row().Style(style.Width(style.Fill), style.Height(6), style.Radius(t.Radius.Full), style.Overflow(style.Clip), style.Background(t.Color.BorderSubtle)).Children(func() {
 				usedPct := min(100.0, (budget.UsedGB/budget.AvailableGB)*100)
@@ -350,7 +351,7 @@ func (s *viewState) serviceMemoryBudgetBarWithOptions(budget core.ServiceMemoryB
 				captionNum(summaryText)
 			})
 		}).Key("service-memory-budget-card").Style(sizeHeightTransition())
-		compactNoticeReveal("service-memory-over-budget", !budget.Enough, t.Space.Rel.Atomic, stateDanger, insufficientMemoryNoticeText(budget, opts))
+		compactNoticeReveal("service-memory-over-budget", !budget.Enough, t.Space.Rel.Atomic, design.StateDanger, insufficientMemoryNoticeText(budget, opts))
 	})
 }
 
@@ -369,10 +370,10 @@ func serviceMetricTile(radius float32, label, value, sub string, tabular bool) {
 
 func serviceMetricTileWithIcon(spec serviceMetricTileSpec) {
 	radius, label, value, sub, tabular, icon := spec.Radius, spec.Label, spec.Value, spec.Sub, spec.Tabular, spec.Icon
-	t := tokens()
+	t := design.TokensOf()
 	cardInsetWell(ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Gap(t.Space.Rel.Atomic))).Style(style.Radius(radius)).Children(func() {
 		lblEl := ui.Text(label).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
-		studioTooltipIfTruncated(lblEl, label, label, t.Type.ShellLabel, false)
+		design.TooltipIfTruncated(lblEl, label, label, t.Type.ShellLabel, false)
 		renderVal := func() {
 			v := truncTextMiddle(value, t.Type.Section, 600, t.Color.FgPrimary, tabular)
 			if icon != nil {

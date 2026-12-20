@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -82,9 +83,9 @@ func (s *viewState) managedServiceView() {
 		ui.Text(trf("engine.service.state_line", "state", stateLabel(state.State)))
 	case state.State == "orphaned":
 		heading(tr("engine.service.orphan_heading"), 3)
-		compactNotice(stateWarning, tr("engine.service.orphan_notice"))
+		compactNotice(design.StateWarning, tr("engine.service.orphan_notice"))
 	default:
-		ui.Text(tr("engine.service.none_managed")).Style(style.TextColor(tokens().Color.FgSecondary))
+		ui.Text(tr("engine.service.none_managed")).Style(style.TextColor(design.TokensOf().Color.FgSecondary))
 		return
 	}
 	keyValueRow(tr("common.source"), engineOriginLabel(state.Origin), false)
@@ -105,7 +106,7 @@ func (s *viewState) managedServiceView() {
 		keyValueRow(tr("common.service_endpoint"), loopbackEndpoint(state.Endpoint), true)
 	}
 	if s.managedServiceActive() {
-		studioTooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(tokens().Space.Rel.Tight)), func() {
+		design.TooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(design.TokensOf().Space.Rel.Tight)), func() {
 			if _, ok := validLoopbackURL(state.Endpoint); ok {
 				outlineIconButton(remixicon.Copy, tr("engine.action.copy_endpoint")).OnClick(func() { s.copyEngineEndpoint(state.Endpoint) })
 			}
@@ -125,7 +126,7 @@ func (s *viewState) managedServiceView() {
 
 func (s *viewState) discoveryBody(bindable bool) {
 	s.managedServiceView()
-	t := tokens()
+	t := design.TokensOf()
 	refreshBtn := func() {
 		refreshIconButton(tr("engine.discovery.refresh"), s.discovering).Disabled(s.discovering || s.busy).OnClick(func() {
 			s.refreshDiscovery()
@@ -137,7 +138,7 @@ func (s *viewState) discoveryBody(bindable bool) {
 	})
 	entries := s.externalDiscoveredEntries()
 	ui.Column().Key("disc-body-content").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight), sizeHeightTransition()).Children(func() {
-		studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+		design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 			slot := ui.Box().Key("disc-body-empty-slot").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(captionLineHeight()*2))
 			if len(entries) == 0 && s.discoveryError == nil && !s.discovering {
 				slot.Children(func() {
@@ -147,7 +148,7 @@ func (s *viewState) discoveryBody(bindable bool) {
 			refreshBtn()
 		})
 		collapseReveal("disc-body-entries", len(entries) > 0, t.Space.Rel.Tight, func() {
-			componentFoldKeyed("disc-compatible-fold", tr("engine.discovery.compatible_fold"), func() {
+			design.FoldKeyed("disc-compatible-fold", tr("engine.discovery.compatible_fold"), func() {
 				for _, entry := range entries {
 					s.compatibleEndpointView(entry.service, entry.endpoint, bindable)
 				}
@@ -157,7 +158,7 @@ func (s *viewState) discoveryBody(bindable bool) {
 }
 
 func (s *viewState) compatibleEndpointView(service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint, bindable bool) {
-	ui.Column().Key(fmt.Sprintf("service-%d-%s", service.PID, endpoint.URL)).Style(style.Gap(tokens().Space.Rel.Tight)).Children(func() {
+	ui.Column().Key(fmt.Sprintf("service-%d-%s", service.PID, endpoint.URL)).Style(style.Gap(design.TokensOf().Space.Rel.Tight)).Children(func() {
 		heading(displayName(service.ProcessName), 3)
 		ui.Textf("PID %d · %s", service.PID, endpoint.URL).Style(style.FontFeatures("tnum"))
 		if endpoint.Health == nil {
@@ -171,9 +172,9 @@ func (s *viewState) compatibleEndpointView(service inferyard.DiscoveredService, 
 		if endpoint.Reason != nil {
 			ui.Text(human(*endpoint.Reason))
 		}
-		componentFoldKeyed(fmt.Sprintf("compat-models-fold-%d-%s", service.PID, endpoint.URL),
+		design.FoldKeyed(fmt.Sprintf("compat-models-fold-%d-%s", service.PID, endpoint.URL),
 			trf("engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
-				renderDiscoveredModelIDList(fmt.Sprintf("compat-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, tokens().Type.Body)
+				renderDiscoveredModelIDList(fmt.Sprintf("compat-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, design.TokensOf().Type.Body)
 			})
 		if bindable {
 			button(tr("engine.discovery.bind")).Disabled(s.busy || s.discovering || !s.bindingPhase()).
@@ -186,11 +187,11 @@ func (s *viewState) compatibleEndpointView(service inferyard.DiscoveredService, 
 }
 
 func (s *viewState) discoveredServicesSection() {
-	t := tokens()
+	t := design.TokensOf()
 	collapseReveal("discovered-svc-err", s.discoveryError != nil, t.Space.Rel.Atomic, func() { errorView(s.discoveryError) })
 	entries := s.externalDiscoveredEntries()
 	collapseReveal("discovered-svc-list", len(entries) > 0, t.Space.Rel.Group, func() {
-		applyMaterial(ui.Column().Key("discovered-svc-group").Style(style.Width(style.Fill), style.Padding(t.Card.Padding), style.Gap(t.Space.Rel.Group)), materialCard).Children(func() {
+		design.ApplyMaterial(ui.Column().Key("discovered-svc-group").Style(style.Width(style.Fill), style.Padding(t.Card.Padding), style.Gap(t.Space.Rel.Group)), design.MaterialCard).Children(func() {
 			for idx, entry := range entries {
 				if idx > 0 {
 					cardDivider()
@@ -209,7 +210,7 @@ func (s *viewState) discoveredServicesSection() {
 }
 
 func (s *viewState) renderDiscoveredServiceRow(service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint) {
-	t, name := tokens(), displayName(service.ProcessName)
+	t, name := design.TokensOf(), displayName(service.ProcessName)
 	validURL, hasValidURL := validLoopbackURL(endpoint.URL)
 	innerR := t.Radius.Inset
 	rowAttrs := []style.Attr{style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(innerR)}
@@ -225,11 +226,11 @@ func (s *viewState) renderDiscoveredServiceRow(service inferyard.DiscoveredServi
 					truncTextMiddle(name, t.Type.Section, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
 					extLabel := tr("services.discovered.external_badge") + " · " + trf("common.models_count", "count", len(endpoint.Models))
 					extEl := tertiaryCaption(extLabel).Style(style.FontFeatures("tnum"), style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true))
-					studioTooltipIfTruncated(extEl, extLabel, extLabel, t.Type.Caption, false)
+					design.TooltipIfTruncated(extEl, extLabel, extLabel, t.Type.Caption, false)
 				}).Style(style.MinWidth(0))
 				captionNum(fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL)).Style(style.MinWidth(0))
 			})
-			studioTooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+			design.TooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 				if hasValidURL && len(endpoint.Models) > 0 && strings.TrimSpace(endpoint.Models[0]) != "" {
 					targetID := chatDiscoveredTargetID(endpoint.URL)
 					tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, tr("chat.nav.label")).
@@ -262,7 +263,7 @@ func (s *viewState) renderDiscoveredServiceRow(service inferyard.DiscoveredServi
 		})
 		if len(endpoint.Models) > 0 {
 			ui.Box().Key(fmt.Sprintf("disc-models-wrap-%d-%s", service.PID, endpoint.URL)).Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
-				componentFoldKeyed(fmt.Sprintf("disc-models-fold-%d-%s", service.PID, endpoint.URL),
+				design.FoldKeyed(fmt.Sprintf("disc-models-fold-%d-%s", service.PID, endpoint.URL),
 					trf("engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
 						renderDiscoveredModelIDList(fmt.Sprintf("disc-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, t.Type.Caption)
 					})
@@ -272,7 +273,7 @@ func (s *viewState) renderDiscoveredServiceRow(service inferyard.DiscoveredServi
 }
 
 func renderDiscoveredModelIDList(key string, models []string, fontSize float32) {
-	t := tokens()
+	t := design.TokensOf()
 	renderList := func() {
 		ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			for _, model := range models {

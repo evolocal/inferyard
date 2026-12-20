@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,7 +16,7 @@ import (
 )
 
 func (s *viewState) sidebarHardwareRow() {
-	t := tokens()
+	t := design.TokensOf()
 	isRemote, node, reg, dev := s.remoteView(), s.activeNode(), s.activeRegistry(), s.activeDevice()
 	snapshot, parseError := parseDeviceSnapshot(dev.Snapshot)
 	summary := s.hardwareCompactSummary(snapshot, parseError)
@@ -29,11 +30,11 @@ func (s *viewState) sidebarHardwareRow() {
 	scanned := !reg.ScanIncomplete && reg.ModelError == nil
 	badges := libraryHardwareBadges(isRemote && !node.Online, scanned, registryTaskAssets(reg))
 
-	dot, kind, highlight := false, stateSuccess, false
+	dot, kind, highlight := false, design.StateSuccess, false
 	if parseError != nil || (!isRemote && s.device.LastError != nil && !s.suppressOutdatedCLIError(s.device.LastError)) {
-		dot, kind, highlight = true, stateDanger, true
-	} else if slices.ContainsFunc(badges, func(b hardwareBadge) bool { return b.kind == stateWarning }) {
-		dot, kind = true, stateWarning
+		dot, kind, highlight = true, design.StateDanger, true
+	} else if slices.ContainsFunc(badges, func(b hardwareBadge) bool { return b.kind == design.StateWarning }) {
+		dot, kind = true, design.StateWarning
 	}
 
 	hwHint := cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), summary)
@@ -43,7 +44,7 @@ func (s *viewState) sidebarHardwareRow() {
 		leadingWith: func(hovered bool) {
 			iconColor := t.Color.FgSecondary
 			if highlight {
-				iconColor = stateColor(kind)
+				iconColor = design.TokensOf().State.ForKind(kind)
 			} else if hovered || s.libraryHwExpanded {
 				iconColor = t.Color.FgPrimary
 			}
@@ -69,12 +70,12 @@ type hardwarePopoverSpec struct {
 }
 
 func (s *viewState) sidebarHardwarePopoverContent(spec hardwarePopoverSpec) {
-	t := tokens()
+	t := design.TokensOf()
 	hwHint := cmp.Or(hardwarePrimaryBrandHint(spec.snapshot.object("hardware")), spec.summary)
 	verticalFadeScrollBleed("library-hw-popover-scroll", 420, tr("library.hw.title"), t.Card.Padding, func() {
 		ui.Column().Key("library-hw-popover").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			hRow(t.Space.Rel.Tight, func() {
-				renderBrandHardwareIcon(hwHint, 15, remixicon.Cpu, stateColor(stateActive))
+				renderBrandHardwareIcon(hwHint, 15, remixicon.Cpu, design.TokensOf().State.ForKind(design.StateActive))
 				truncTextMiddle(spec.summary, t.Type.Body, 700, t.Color.FgPrimary, true).Style(style.Grow(1))
 				if !spec.isRemote {
 					s.libraryDeviceRefreshButton(tr("device.action.refresh"))
@@ -149,7 +150,7 @@ func (s *viewState) libraryHardwareDetails(snapshot deviceObject, parseError err
 	})
 	if parseError != nil {
 		noticeBanner(noticeBannerOptions{
-			Kind: stateDanger, Message: tr("device.error.unreadable_snapshot"),
+			Kind: design.StateDanger, Message: tr("device.error.unreadable_snapshot"),
 			Actions: func() {
 				s.libraryDeviceRefreshButton(tr("device.action.recollect"))
 				button(tr("device.action.check_settings")).OnClick(func() { s.openGeneralSettings(); s.notify() })
@@ -168,26 +169,26 @@ func (s *viewState) libraryDeviceRefreshButton(label string) {
 
 type hardwareBadge struct {
 	key, action string
-	kind        stateKind
+	kind        design.StateKind
 	page        string
 }
 
 func libraryHardwareBadges(offline, scanned bool, assets taskAssets) []hardwareBadge {
 	if offline {
-		return []hardwareBadge{{key: "nodes.lib.hw_cached", kind: stateNeutral}}
+		return []hardwareBadge{{key: "nodes.lib.hw_cached", kind: design.StateNeutral}}
 	}
 	if !scanned {
 		return nil
 	}
 	var badges []hardwareBadge
 	if !assets.engine {
-		badges = append(badges, hardwareBadge{key: "library.hw.missing_engine", action: "library.hw.go_engines", kind: stateWarning, page: "engines"})
+		badges = append(badges, hardwareBadge{key: "library.hw.missing_engine", action: "library.hw.go_engines", kind: design.StateWarning, page: "engines"})
 	}
 	if !assets.model {
-		badges = append(badges, hardwareBadge{key: "library.hw.missing_model", action: "common.action.download_model", kind: stateWarning, page: "models"})
+		badges = append(badges, hardwareBadge{key: "library.hw.missing_model", action: "common.action.download_model", kind: design.StateWarning, page: "models"})
 	}
 	if len(badges) == 0 {
-		return []hardwareBadge{{key: "library.hw.ready", kind: stateSuccess}}
+		return []hardwareBadge{{key: "library.hw.ready", kind: design.StateSuccess}}
 	}
 	return badges
 }
@@ -227,22 +228,22 @@ func modelRowButton(render func(func() *ui.SVG, string) ui.Element, icon func() 
 		return
 	}
 	btn := renderButton()
-	studioTooltipVisual(btn, label)
+	design.TooltipVisual(btn, label)
 	if onClick != nil {
 		btn.OnClick(onClick)
 	}
 }
 
-func (s *viewState) engineBadgeState(engine core.EngineAsset) (string, stateKind) {
+func (s *viewState) engineBadgeState(engine core.EngineAsset) (string, design.StateKind) {
 	switch s.eligibility(engine.Name).State {
 	case core.EngineCheckEligible:
-		return l10n.TR("engine.badge.eligible"), stateSuccess
+		return l10n.TR("engine.badge.eligible"), design.StateSuccess
 	case core.EngineCheckChecking:
-		return l10n.TR("engine.badge.checking"), stateActive
+		return l10n.TR("engine.badge.checking"), design.StateActive
 	case core.EngineCheckIneligible:
-		return l10n.TR("common.unavailable"), stateDanger
+		return l10n.TR("common.unavailable"), design.StateDanger
 	default:
-		return l10n.TR("engine.badge.unknown"), stateNeutral
+		return l10n.TR("engine.badge.unknown"), design.StateNeutral
 	}
 }
 

@@ -61,7 +61,7 @@ func bindSettingDraft[T comparable](current T, onChange func(T)) *T {
 }
 
 func (s *viewState) fontSizeRow() {
-	t := tokens()
+	t := design.TokensOf()
 	selected := core.NormalizeFontSize(s.fontSizeMode)
 	chosen := bindSettingDraft(selected, s.changeFontSizeMode)
 	fieldLabel := tr("settings.appearance.font_size_label")
@@ -72,7 +72,7 @@ func (s *viewState) fontSizeRow() {
 	}
 	hWrap(t.Space.Rel.Tight, func() {
 		lblEl := ui.Text(fieldLabel).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(120), style.SingleLine(true))
-		studioTooltipIfTruncated(lblEl, fieldLabel, fieldLabel, t.Type.Body, false)
+		design.TooltipIfTruncated(lblEl, fieldLabel, fieldLabel, t.Type.Body, false)
 		segmentedControl(fieldLabel, chosen, options)
 	}).Style(style.MinWidth(0), style.Padding(t.Space.Inset.ControlY, 0, 0, 0))
 }
@@ -144,21 +144,21 @@ func (s *viewState) languageSettingRow() {
 	}
 	desc := ""
 	if selected == core.LanguageSystem {
-		desc = trf("settings.language.current", "language", l10n.ResolvedLanguageName(contextLocale()))
+		desc = trf("settings.language.current", "language", l10n.ResolvedLanguageName(design.ContextLocale()))
 	}
 	idxDraft := bindSettingDraft(idx, func(next int) {
 		if next >= 0 && next < len(languageOptions) {
 			s.changeLanguageMode(languageOptions[next].value)
 		}
 	})
-	t := tokens()
+	t := design.TokensOf()
 	hWrap(t.Space.Rel.Section, func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			balancedText(tr("settings.language.heading")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
 			ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(captionLineHeight())).Children(func() {
 				if desc != "" {
 					descEl := ui.Text(desc).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
-					studioTooltipIfTruncated(descEl, desc, desc, t.Type.Caption, false)
+					design.TooltipIfTruncated(descEl, desc, desc, t.Type.Caption, false)
 				}
 			})
 		})

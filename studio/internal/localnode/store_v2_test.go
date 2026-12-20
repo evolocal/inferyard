@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	_ "modernc.org/sqlite"
 )
 

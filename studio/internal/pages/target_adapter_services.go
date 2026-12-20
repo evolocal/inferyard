@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"context"
+	"inferyard/studio/internal/design"
 	"strings"
 	"time"
 
@@ -465,7 +466,7 @@ func (s *viewState) renderServiceCardRankedActions(act serviceCardActionContext)
 }
 
 func (s *viewState) renderServiceCardActionsAndTunnel(state core.EngineState, modelName, engineTitle string, innerR float32, multi bool) {
-	t := tokens()
+	t := design.TokensOf()
 	rt := s.activeRuntimeSlice()
 	gwStatus := s.gatewayStatusSnapshot()
 	targetKey := s.serviceGatewayTargetKey(rt, state)
@@ -479,7 +480,7 @@ func (s *viewState) renderServiceCardActionsAndTunnel(state core.EngineState, mo
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		s.renderServiceEndpointCopyChip(state, innerR)
 		ui.Box().Style(style.Grow(1))
-		studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+		design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 			s.renderServiceCardRankedActions(act)
 		})
 	})

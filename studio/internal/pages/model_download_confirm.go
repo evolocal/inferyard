@@ -263,35 +263,6 @@ func remoteCustomModelDownloadIntent(node core.NodeSnapshot, req core.NodeDownlo
 	}
 }
 
-func remoteStarterModelDownloadIntent(node core.NodeSnapshot, opt starterOption, req core.NodeDownloadStartRequest) modelDownloadIntent {
-	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok && entry.Kind == core.CatalogModel {
-		intent := remoteCatalogEntryDownloadIntent(node, entry, req.Source)
-		intent.Title = cmp.Or(starterOptionTitle(opt), intent.Title)
-		intent.PreferredEngine = cmp.Or(strings.TrimSpace(opt.Engine), intent.PreferredEngine)
-		intent.RemoteReq = req
-		return intent
-	}
-	isPoly := opt.Engine == inferyard.PolystrataFamily || opt.Engine == inferyard.StrataFamily || opt.ModelFormat == "strata_pack"
-	format := pick(isPoly, "strata_pack", cmp.Or(strings.TrimSpace(req.Format), strings.TrimSpace(opt.ModelFormat), "gguf"))
-	packFamily := pick(isPoly, cmp.Or(strings.TrimSpace(opt.Engine), inferyard.PolystrataFamily), "")
-	quantFormat := ""
-	if format == "directory" && (opt.Engine == "mlx-lm" || strings.Contains(strings.ToLower(opt.ModelID+" "+opt.ModelTitle+" "+req.SourceURL), "mlx")) {
-		quantFormat = "mlx"
-	}
-	return modelDownloadIntent{
-		Remote:          true,
-		Node:            node,
-		Title:           cmp.Or(req.Title, starterOptionTitle(opt)),
-		ModelID:         opt.ModelID,
-		Format:          format,
-		QuantFormat:     quantFormat,
-		PackFamily:      packFamily,
-		PreferredEngine: strings.TrimSpace(opt.Engine),
-		SourceURL:       req.SourceURL,
-		RemoteReq:       req,
-	}
-}
-
 func (s *viewState) requestModelDownload(intent modelDownloadIntent) {
 	if s.busy {
 		return
@@ -394,9 +365,9 @@ func (s *viewState) modelDownloadConfirmDialog() {
 				if pending == nil {
 					return
 				}
-				t := tokens()
+				t := design.TokensOf()
 				prettyText(body).Style(style.TextColor(t.Color.FgSecondary))
-				applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+				design.ApplyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), design.MaterialInset).Children(func() {
 					keyValueRow(tr("downloads.confirm.field.model"), pending.plan.ModelTitle, false)
 					if pending.plan.Kind == modelDownloadRepairMLXVLM {
 						keyValueRow(tr("downloads.confirm.field.component"), "mlx-vlm "+engines.MinMLXVLMVersion, true)
@@ -469,7 +440,7 @@ func (s *viewState) renderActiveEngineInstallsBanner() {
 	tasks := s.activeEngineInstallTasks()
 	nodeID := s.activeNodeID()
 	collapseReveal("models-active-engine-banner-"+nodeID, len(tasks) > 0, 0, func() {
-		t, scale := tokens(), stateScale(stateActive)
+		t, scale := design.TokensOf(), design.StateScale(design.StateActive)
 		names := make([]string, 0, len(tasks))
 		for _, task := range tasks {
 			names = append(names, cmp.Or(strings.TrimSpace(task.Title), tr("common.engine")))
@@ -488,7 +459,7 @@ func (s *viewState) renderActiveEngineInstallsBanner() {
 			msg = trf("downloads.banner.installing_engines", "count", len(tasks), "names", joined)
 		}
 		applyNeutralNoticeStrip(ui.Row().Key("models-active-engine-strip-"+nodeID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), scale, false).Children(func() {
-			dotLoader(dots.PatternSpinner, 13, semanticAccentColor(scale), "").Style(style.NoShrink(true))
+			design.DotLoader(dots.PatternSpinner, 13, semanticAccentColor(scale), "").Style(style.NoShrink(true))
 			ui.Text(msg).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(180))
 			outlineButton(tr("downloads.banner.view_engines")).OnClick(func() {
 				s.selectPage("engines")

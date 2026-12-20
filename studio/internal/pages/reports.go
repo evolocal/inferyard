@@ -40,10 +40,10 @@ func (s *viewState) reportsView() {
 	if s.reportsTab < reportsTabList || s.reportsTab > reportsTabSweeps {
 		s.reportsTab = reportsTabList
 	}
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key("reports-tabs").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Children(func() {
 		s.pageUnderlineTabs(&s.reportsTab, tr("reports.tab.reports"), tr("common.context_speed"), tr("sweep.tab"))
-		tabPanel("reports", s.reportsTab, t.Space.Rel.Group, func() {
+		design.TabPanel("reports", s.reportsTab, t.Space.Rel.Group, func() {
 			switch s.reportsTab {
 			case reportsTabSpeed:
 				s.speedReportsTabView()
@@ -151,56 +151,6 @@ func (s *viewState) openServiceParamsFromReportRun(ref string, run core.ReportRu
 	s.openServiceParamsDrawerForPreset(core.ServicePreset{Model: modelName, Engine: engineName, ContextSize: ctxSize})
 }
 
-func (s *viewState) unifiedReportTableRowWithSweep(report core.UnifiedReportSummary, multiSource bool, sweepID string, layout reportTableLayout) {
-	modelHint := ""
-	if !report.Unreadable {
-		modelHint = s.modelIconHint(reportHeadingFor(report.ReportSummary))
-		if len(report.RunSummaries) > 0 {
-			modelHint += " " + s.modelIconHint(reportText(report.RunSummaries[0].Model))
-		}
-	}
-	exclusivity := pick(report.IsRemote, report.Exclusivity, s.reportExclusivity(report.ReportId))
-	cardKey := "unified-report-" + report.ReportRef
-	renderReportTableRow(reportTableRowSpec{
-		report: report.ReportSummary, rowKey: cardKey, modelHint: modelHint, exclusivity: exclusivity,
-		sweepID: sweepID, showSource: report.IsRemote || multiSource, isRemote: report.IsRemote,
-		sourceName: unifiedReportNodeName(report), sourceOnline: report.SourceOnline, verifiedFromRaw: report.VerifiedFromRaw,
-		extraActions: func() {
-			if sweepID != "" {
-				outlineIconButton(remixicon.SlidersHorizontal, tr("sweep.history.open_batch")).Style(style.AlignSelf(style.Center)).
-					Label(trf("reports.list.open_batch_aria", "id", report.ReportId)).OnClick(func() {
-					s.openSweepFromReports(sweepID, "")
-					notifyActiveView()
-				})
-			}
-			if !report.IsRemote || !report.SourceOnline {
-				return
-			}
-			outlineIconButton(remixicon.Play, tr("nodes.reports.resume")).Style(style.AlignSelf(style.Center)).Disabled(s.busy || !report.CanResume).OnClick(func() {
-				s.runRemoteReport(report, "resume")
-				notifyActiveView()
-			})
-			outlineIconButton(remixicon.RotateCw, tr("nodes.reports.rerun")).Style(style.AlignSelf(style.Center)).Disabled(s.busy || !report.CanRerun).OnClick(func() {
-				s.runRemoteReport(report, "rerun")
-				notifyActiveView()
-			})
-		},
-		open: func() {
-			s.openReport(report.ReportRef)
-			notifyActiveView()
-		},
-		openRun: func(runIdx int) {
-			s.openReportAtRun(report.ReportRef, runIdx)
-			notifyActiveView()
-		},
-		expanded: s.expandedReportCards[cardKey],
-		toggleExpanded: func() {
-			setMap(&s.expandedReportCards, cardKey, !s.expandedReportCards[cardKey])
-			notifyActiveView()
-		},
-	}, layout)
-}
-
 func (s *viewState) runRemoteReport(report core.UnifiedReportSummary, action string) {
 	nodeID, reportID, ok := remoteReportReferenceParts(report.ReportRef)
 	if !ok || s.busy {
@@ -267,7 +217,7 @@ func (s *viewState) reportComparePicker() {
 					s.nodes.comparePickerOpen = false
 					notifyActiveView()
 				})
-				withDisabledTooltip(pick(compareBlocked, tr("nodes.compare.same_report_disabled"), ""), func() ui.Element {
+				design.WithDisabledTooltip(pick(compareBlocked, tr("nodes.compare.same_report_disabled"), ""), func() ui.Element {
 					return primaryButton(tr("nodes.compare.run")).Disabled(compareBlocked).OnClick(func() {
 						s.loadReportComparison()
 						notifyActiveView()

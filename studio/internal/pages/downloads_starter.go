@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"inferyard/studio/internal/core"
@@ -64,46 +63,7 @@ func resolveStarterTier(index int, opt starterOption) string {
 	}
 }
 
-func starterTierLabel(tier string) string {
-	if label := deviceLabel("tier_" + tier); label != "tier_"+tier {
-		return label
-	}
-	return l10n.TR("downloads.starter.tier_fallback")
-}
-
-func starterTierState(tier string) stateKind {
-	switch tier {
-	case "best":
-		return stateActive
-	case "balanced":
-		return stateInfo
-	default:
-		return stateNeutral
-	}
-}
-
-func polystrataModelRequestForOption(opt starterOption, modelSource string) core.PolystrataModelRequest {
-	req := core.PolystrataModelRequest{
-		CatalogID: opt.ModelID, Title: starterOptionTitle(opt), Family: emptyText(opt.Family),
-		Model: emptyText(opt.Size), ModelSource: modelSource, TotalBytes: opt.EstimatedDownloadBytes,
-	}
-	if opt.RecommendedContext > 0 && opt.RecommendedContext <= 524288 {
-		req.Context = int(opt.RecommendedContext)
-	}
-	if slices.Contains([]string{"auto", "cuda", "hip", "metal"}, opt.Backend) {
-		req.Backend = opt.Backend
-	}
-	return req
-}
-
 func starterEngineLabel(engine string) string { return engineFamilyTitle(engine, engine) }
-
-func starterEngineDisplayLabel(engine, backend string) string {
-	if engine == "vllm" && backend == "metal" {
-		return "vllm-metal"
-	}
-	return starterEngineLabel(engine)
-}
 
 func starterContextShort(ctx int64) string {
 	if ctx <= 0 {
@@ -113,38 +73,6 @@ func starterContextShort(ctx int64) string {
 		return fmt.Sprintf("%dK", ctx/1024)
 	}
 	return fmt.Sprintf("%d", ctx)
-}
-
-func starterBenchmarkScoreText(b *core.StarterBenchmark) string {
-	if b == nil || b.Total <= 0 {
-		return ""
-	}
-	if b.PassRate > 0 {
-		return fmt.Sprintf("%d/%d (%.1f%%)", b.Passed, b.Total, b.PassRate*100)
-	}
-	return fmt.Sprintf("%d/%d", b.Passed, b.Total)
-}
-
-func starterBenchmarkSpeedText(b *core.StarterBenchmark) (labelKey, value string) {
-	if b == nil || b.SpeedTPS <= 0 {
-		return "", ""
-	}
-	key := pick(b.SpeedMetric == "decode_tps", "common.metric.decode_speed", "common.metric.output_throughput")
-	if b.ReferenceOnly {
-		key = "models.catalog.metric.reference_speed"
-	}
-	return key, fmt.Sprintf("%.1f tok/s", b.SpeedTPS)
-}
-
-func starterFitState(fitLevel string) stateKind {
-	switch fitLevel {
-	case "fits":
-		return stateSuccess
-	case "tight":
-		return stateWarning
-	default:
-		return stateNeutral
-	}
 }
 
 func starterOptionTitle(opt starterOption) string {
@@ -201,129 +129,8 @@ func (s *viewState) starterHardwareSummary(rec core.StarterRecommendation) strin
 	return joinParts(parts)
 }
 
-func starterCardNotes(notes []string, excludeXcodeCLT bool) []string {
-	if len(notes) == 0 {
-		return nil
-	}
-	filtered := make([]string, 0, len(notes))
-	for _, note := range notes {
-		if !excludeXcodeCLT || strings.TrimSpace(note) != "xcode_clt_missing" {
-			filtered = append(filtered, note)
-		}
-	}
-	return localizedDeviceNotes(filtered)
-}
-
-func (s *viewState) hasUnresolvedDownloadTask() bool {
-	for i, task := range s.downloads {
-		if (task.State == "failed" || task.State == "cancelled") && !s.downloadResolved(task, i) {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *viewState) hasStarterContent(rec core.StarterRecommendation) bool {
-	return (s.device.Refreshing && !rec.FromSnapshot) || len(starterOptions(rec)) > 0 || rec.Status == "blocked"
-}
-
-func (s *viewState) starterDefaultCollapsed() bool {
-	assets := s.availableTaskAssets()
-	return assets.engine || assets.model || s.downloadActive("engine") || s.downloadActive("model") ||
-		s.downloadActive("polystrata") || s.downloadActive(core.ManagedStrataInstallMode) ||
-		s.downloadActive("polystrata_model") || s.hasUnresolvedDownloadTask()
-}
-
-func (s *viewState) setStarterPanelExpanded(expanded bool) {
-	st := s.ensureDownloadsUI()
-	st.starterExpandedOverride = &expanded
-}
-
-func (s *viewState) openDownloadsWithStarterExpanded() {
-	s.setStarterPanelExpanded(true)
-	s.navigateTo("overview", "")
-}
-
 func (s *viewState) collapseStarterAndOpenOverview(navigate bool) {
 	if navigate {
-		s.setStarterPanelExpanded(false)
 		s.navigateTo("overview", "")
 	}
-}
-
-func (s *viewState) startStarterDirectOption(st *downloadsUIState, opt starterOption, navigateToDownloads bool) {
-	engineInstalled, modelInstalled := s.isStarterEngineInstalled(opt), s.isStarterModelInstalled(opt)
-	if engineInstalled && modelInstalled {
-		return
-	}
-	hostPlatform := s.downloadsHostPlatform()
-	engineURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, opt)
-	modelURL := starterModelURLForOption(opt, st.modelSource)
-	switch {
-	case engineInstalled && modelURL != "":
-		s.collapseStarterAndOpenOverview(navigateToDownloads)
-		s.acquireModelSource(modelURL, "")
-	case modelInstalled && engineURL != "":
-		s.collapseStarterAndOpenOverview(navigateToDownloads)
-		s.acquireEngine(engineURL, "")
-	case !engineInstalled && !modelInstalled && engineURL != "" && modelURL != "":
-		s.collapseStarterAndOpenOverview(navigateToDownloads)
-		s.acquireStarterBundle(engineURL, modelURL)
-	default:
-		if navigateToDownloads {
-			s.navigateTo("engines", "")
-		}
-		famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, opt)
-		st.openEngineDrawer(famID, relID, hostPlatform, buildID)
-	}
-}
-
-func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bool) {
-	st := s.ensureDownloadsUI()
-	switch opt.Engine {
-	case "polystrata":
-		s.collapseStarterAndOpenOverview(navigateToDownloads)
-		s.acquirePolystrataModel(polystrataModelRequestForOption(opt, st.polystrataModelSource))
-	case "mlx-lm", "omlx", "vllm":
-		s.startStarterManagedVenvOption(opt, navigateToDownloads)
-	default:
-		s.startStarterDirectOption(st, opt, navigateToDownloads)
-	}
-}
-
-func (s *viewState) renderStarterRecommendationPanel(contextMode string) {
-	st, rec := s.ensureDownloadsUI(), s.starterRecommendation()
-	onCanvas := contextMode == "overview" || contextMode == "library"
-	if s.device.Refreshing && !rec.FromSnapshot {
-		renderStarterDetectingPanel(onCanvas)
-		return
-	}
-	opts := starterOptions(rec)
-	if len(opts) == 0 && rec.Status != "blocked" {
-		return
-	}
-	if st.starterChoice < 0 || st.starterChoice >= len(opts) {
-		st.starterChoice = 0
-	}
-	meta := starterPanelMeta{
-		contextMode:  contextMode,
-		hwSummary:    s.starterHardwareSummary(rec),
-		onCanvas:     onCanvas,
-		showCollapse: contextMode == "downloads" && s.starterDefaultCollapsed(),
-		openHwPopover: func() {
-			if contextMode == "overview" {
-				s.openOverviewHardwareDetails()
-				s.notify()
-				return
-			}
-			s.closeSidebarPopoversExcept(&s.libraryHwExpanded)
-			s.libraryHwExpanded = true
-			s.notify()
-		},
-	}
-	if rec.Status == "blocked" && len(opts) == 0 {
-		s.renderStarterBlockedPanel(rec, meta)
-		return
-	}
-	s.renderStarterOptionsPanel(st, rec, opts, meta)
 }

@@ -156,15 +156,15 @@ func (s *viewState) saveProxySettings() {
 }
 
 func (s *viewState) proxySettingRows() {
-	t := tokens()
+	t := design.TokensOf()
 	bindSignal(&s.downloadProxy, true)
-	errMsg := downloadProxyErrorFor(contextLocale(), s.downloadProxy)
+	errMsg := downloadProxyErrorFor(design.ContextLocale(), s.downloadProxy)
 	vStack(t.Space.Rel.Tight, func() {
 		vStack(t.Space.Scale.Zero, func() {
 			hWrap(t.Space.Rel.Tight, func() {
 				balancedText(tr("settings.proxy.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0))
 				if s.proxyEdited() {
-					smBadge(tr("common.unsaved_changes"), stateWarning, badgeSoft)
+					smBadge(tr("common.unsaved_changes"), design.StateWarning, badgeSoft)
 				}
 			}).Style(style.MinHeight(badgeRowMinHeight()))
 			prettyText(tr("settings.proxy.description")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
@@ -192,10 +192,10 @@ func (s *viewState) proxySettingRows() {
 
 func (s *viewState) nodeCleanupDangerRows() {
 	visible := s.remoteView() || len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
-	collapseReveal("settings-node-cleanup", visible, tokens().Space.Rel.Group, func() {
+	collapseReveal("settings-node-cleanup", visible, design.TokensOf().Space.Rel.Group, func() {
 		node := s.activeNode()
 		cleanCurrentDisabled := s.busy || !node.Online || (node.Record.NodeID == core.LocalNodeID && !s.canCleanWorkspaceArtifacts())
-		ui.Column().Key("settings-node-cleanup-rows").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tokens().Space.Rel.Group), sizeHeightTransition()).Children(func() {
+		ui.Column().Key("settings-node-cleanup-rows").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(design.TokensOf().Space.Rel.Group), sizeHeightTransition()).Children(func() {
 			cardDivider()
 			ui.Column().Key("settings-node-cleanup-current").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
 				cardSettingRow(tr("nodes.settings.cleanup_title"), trf("nodes.settings.clean_current_desc", "node", nodeDisplayName(node)), func() {
@@ -400,12 +400,12 @@ func formatAboutCopyText(locale string, info core.BuildInfo, cli core.InferyardP
 }
 
 func (s *viewState) copyAboutInfo(info core.BuildInfo, cli core.InferyardProbe) {
-	s.copyToClipboardKeys(formatAboutCopyText(contextLocale(), info, cli), "settings.about.toast.copied", "settings.about.toast.copy_failed")
+	s.copyToClipboardKeys(formatAboutCopyText(design.ContextLocale(), info, cli), "settings.about.toast.copied", "settings.about.toast.copy_failed")
 }
 
 func (s *viewState) aboutSettingsView() {
 	info, cli := s.aboutBuildInfo(), s.ready.CLI
-	rows, t := aboutInfoRows(contextLocale(), info, cli), tokens()
+	rows, t := aboutInfoRows(design.ContextLocale(), info, cli), design.TokensOf()
 	cardColumn(t.Space.Rel.Group, func() {
 		hRow(t.Space.Rel.Tight, func() {
 			heading(tr("settings.about.title"), 2).Style(style.Grow(1))

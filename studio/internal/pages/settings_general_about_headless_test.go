@@ -71,7 +71,7 @@ func newUpdateDialogTestState(t *testing.T, open bool) (*viewState, func(*testin
 func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 	t.Run("appearance_preferences_and_community_account", func(t *testing.T) {
 		isolateCommunityAuth(t)
-		t.Cleanup(func() { setActiveAccent(core.AccentCobalt); setActiveFontSize(core.FontSizeDefault) })
+		t.Cleanup(func() { design.SetDefaultAccent(core.AccentCobalt); setActiveFontSize(core.FontSizeDefault) })
 
 		svc, s, drain := newSettingsTestState(t, core.UserSettings{
 			Theme: core.ThemeSystem, Accent: core.AccentCobalt, FontSize: core.FontSizeDefault,

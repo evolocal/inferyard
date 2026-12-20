@@ -97,20 +97,6 @@ func remoteDownloadStageText(dl core.RemoteDownloadTask) string {
 	return downloadStageLabel(dl.Stage)
 }
 
-func isDirectoryStarterOption(opt starterOption) bool {
-	return opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "omlx" || opt.Engine == "vllm"
-}
-
-func (s *viewState) isRemoteStarterOptionReady(assets inferyard.AssetScan, opt starterOption, reqTitle, reqSourceURL string) bool {
-	if isDirectoryStarterOption(opt) {
-		_, ok := s.matchStarterInstalledModel(opt)
-		return ok
-	}
-	return (reqTitle != "" && remoteModelInstalled(assets, reqTitle)) ||
-		(reqSourceURL != "" && remoteModelInstalled(assets, remoteModelURLTitle(reqSourceURL))) ||
-		remoteModelInstalled(assets, starterOptionTitle(opt))
-}
-
 func remoteModelInstalled(assets inferyard.AssetScan, title string) bool {
 	normalize := func(v string) string {
 		v = strings.ToLower(strings.TrimSpace(v))

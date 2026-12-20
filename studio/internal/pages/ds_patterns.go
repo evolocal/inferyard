@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -18,20 +19,20 @@ func apiErrorSummary(e *core.ApiError) string {
 	return strings.Join(append(parts, extraLines...), " · ")
 }
 
-func compactNotice(kind stateKind, message string) {
+func compactNotice(kind design.StateKind, message string) {
 	noticeBanner(noticeBannerOptions{Kind: kind, Size: bannerCompact, Message: message})
 }
 
-func compactNoticeReveal(key string, show bool, gap float32, kind stateKind, message string) {
+func compactNoticeReveal(key string, show bool, gap float32, kind design.StateKind, message string) {
 	collapseReveal(key, show, gap, func() {
 		noticeBanner(noticeBannerOptions{Key: key + "-notice", Kind: kind, Size: bannerCompact, Message: message, NoTransition: true})
 	})
 }
 
 func compactListRowCard(key string, build func(iconR float32) listRowOptions, extra func(rowR float32)) {
-	t := tokens()
+	t := design.TokensOf()
 	cardEl, rowR := compactCard(ui.Column().Key(key).Style(style.Width(style.Fill)), t.Space.Inset.ControlY)
-	iconR := concentricRadius(rowR, t.Space.Rel.Tight)
+	iconR := design.ConcentricRadius(rowR, t.Space.Rel.Tight)
 	cardEl.Children(func() {
 		opts := build(iconR)
 		opts.Radius = rowR
@@ -92,7 +93,7 @@ type filterableTableOptions struct {
 }
 
 func filterableTable(opts filterableTableOptions) {
-	t := tokens()
+	t := design.TokensOf()
 	var onClear func()
 	if opts.OnClearFilters != nil {
 		onClear = func() {

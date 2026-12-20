@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"inferyard/internal/provisioning"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"

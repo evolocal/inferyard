@@ -19,11 +19,6 @@ run = "python tools/dev.py rebuild"
 description = "Gracefully stop only this checkout's recorded development Studio"
 run = "python tools/dev.py stop"
 
-[tasks."dev:tokens"]
-description = "Export Studio Go design tokens to CSS and HTML prototype showcase"
-dir = "studio"
-run = "go run ./cmd/design-tokens"
-
 [tasks."test:changed"]
 description = "L0: Run cached -short checks only for packages/files touched by local changes"
 run = "python tools/test_changed.py"
@@ -31,14 +26,14 @@ run = "python tools/test_changed.py"
 [tasks."test:unit"]
 description = "L1: Run cached pure unit tests (-short) across Go core and Studio"
 run = [
-  "go test -short ./internal/... ./cmd/... ./studio/internal/mygol10n",
+  "go test -short ./internal/... ./cmd/...",
   "go test -C studio -short . ./internal/...",
 ]
 
 [tasks."test:integration"]
 description = "L2: Run full non-short Go unit and integration tests (cached)"
 run = [
-  "go test ./internal/... ./cmd/... ./studio/internal/mygol10n",
+  "go test ./internal/... ./cmd/...",
   "go test -C studio . ./internal/...",
 ]
 
@@ -136,7 +131,7 @@ description = "Run root Go core vet, schema export check, boundary, and unit tes
 run = [
   "go vet ./internal/... ./cmd/...",
   "go run ./cmd/export-schemas --check",
-  "go test ./internal/... ./cmd/... ./studio/internal/mygol10n",
+  "go test ./internal/... ./cmd/...",
 ]
 
 [tasks."test:go-core:short"]
@@ -144,7 +139,7 @@ description = "L1: Run root Go core vet, schema export check, and -short unit te
 run = [
   "go vet ./internal/... ./cmd/...",
   "go run ./cmd/export-schemas --check",
-  "go test -short ./internal/... ./cmd/... ./studio/internal/mygol10n",
+  "go test -short ./internal/... ./cmd/...",
 ]
 
 [tasks."check:fast"]

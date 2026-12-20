@@ -61,7 +61,7 @@ func (s *viewState) serviceUsageDrawer() {
 		Subtitle: s.serviceUsage.engine,
 		Width:    currentTheme().Space(140),
 	}, func(_ ui.Element) {
-		t, st := tokens(), &s.serviceUsage
+		t, st := design.TokensOf(), &s.serviceUsage
 		st.tab = cmp.Or(st.tab, "curl")
 		drawerScrollScaffold("service-usage-scroll", func() {
 			vStack(t.Space.Rel.Section, func() {
@@ -85,7 +85,7 @@ func (s *viewState) serviceUsageDrawer() {
 					})
 					snippet := buildUsageSnippet(st.tab, st.baseURL, st.model)
 					tabIdx := pick(st.tab == "python", 1, pick(st.tab == "env", 2, 0))
-					tabPanel("usage-snippet", tabIdx, 0, func() {
+					design.TabPanel("usage-snippet", tabIdx, 0, func() {
 						sunkenColumn(t.Space.Inset.NestedX, t.Space.Inset.NestedX, 0, func() {
 							studioHorizontalOverlayScroll("usage-snippet-"+st.tab, horizontalOverlayOptions{
 								SurfaceColor:     t.Color.Sunken,
@@ -109,7 +109,7 @@ func (s *viewState) serviceUsageDrawer() {
 }
 
 func (s *viewState) usageCopyRow(key, label, value, hint string) {
-	t := tokens()
+	t := design.TokensOf()
 	vStack(t.Space.Rel.Atomic, func() {
 		hRow(t.Space.Rel.Tight, func() {
 			vGrow(t.Space.Rel.Atomic, func() {
@@ -127,7 +127,7 @@ func (s *viewState) usageCopyRow(key, label, value, hint string) {
 }
 
 func (s *viewState) usageConnectivitySection() {
-	t, st := tokens(), &s.serviceUsage
+	t, st := design.TokensOf(), &s.serviceUsage
 	ui.Column().Key("service-usage-test").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		hRow(t.Space.Rel.Tight, func() {
 			heading(tr("services.usage.test.title"), 3).Style(style.Grow(1), style.MinWidth(0))
@@ -146,11 +146,11 @@ func (s *viewState) usageConnectivitySection() {
 			if !st.testing && st.testResult != nil {
 				res := *st.testResult
 				if res.OK {
-					scale, bold = stateScale(stateSuccess), true
+					scale, bold = design.StateScale(design.StateSuccess), true
 					headline = trf("services.usage.test.ok", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs))
 					replyText = strings.TrimSpace(res.Reply)
 				} else {
-					scale, selectable = stateScale(stateDanger), true
+					scale, selectable = design.StateScale(design.StateDanger), true
 					headline = trf("services.usage.test.failed", "error", res.Error)
 					if res.StatusCode > 0 {
 						headline = trf("services.usage.test.failed_status", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs), "error", res.Error)
@@ -160,7 +160,7 @@ func (s *viewState) usageConnectivitySection() {
 			ui.Column().Key(fmt.Sprintf("service-usage-probe-box-%d", st.testSeq)).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				hRow(t.Space.Rel.Tight, func() {
 					if st.testing {
-						dotLoader(dots.PatternRadar, 14, scale.Solid, "")
+						design.DotLoader(dots.PatternRadar, 14, scale.Solid, "")
 					} else {
 						ui.Box().Style(style.Width(8), style.Height(8), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(scale.Solid)).Role(ui.RoleNone)
 					}

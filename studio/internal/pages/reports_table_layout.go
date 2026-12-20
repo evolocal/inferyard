@@ -19,7 +19,7 @@ type reportTableLayout struct {
 }
 
 func (s *viewState) computeReportTableLayout(reports []core.UnifiedReportSummary, sweepByRef map[string]string, containerW float32) reportTableLayout {
-	t, rem := tokens(), currentTheme().Rem(1)
+	t, rem := design.TokensOf(), currentTheme().Rem(1)
 	padX, colGap := t.Card.Padding, t.Space.Rel.Tight
 	colW := func(minW, mult float32) float32 { return max(minW, float32(math.Round(float64(rem*mult)))) }
 	hdrW := func(key string) float32 { return tabularSampleWidth(tr(key), t.Type.ShellLabel, 600) }
@@ -68,7 +68,7 @@ func renderReportsTableHeader(layout reportTableLayout) {
 }
 
 func reportRatioBar(ratio float64, width, height float32, color style.Color) {
-	t, ratio := tokens(), max(0, min(1, ratio))
+	t, ratio := design.TokensOf(), max(0, min(1, ratio))
 	ui.Box().Style(style.Width(width), style.Height(height), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 		if r.W <= 0 || r.H <= 0 {
 			return
@@ -123,7 +123,7 @@ func collectReportRowMetaInfo(report core.ReportSummary) reportRowMetaInfo {
 
 func renderReportMetaSourcePart(spec reportTableRowSpec) {
 	c := ui.Current()
-	t, maxNodeW := tokens(), c.Theme().Rem(11)
+	t, maxNodeW := design.TokensOf(), c.Theme().Rem(11)
 	if !spec.isRemote {
 		localEl := ui.Text(spec.sourceName).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(t.Color.FgSecondary), style.MaxWidth(maxNodeW), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle()
 		reportTruncatedTooltip(localEl, spec.sourceName, spec.sourceName, t.Type.Caption, 500)
@@ -147,11 +147,11 @@ func renderReportMetaSourcePart(spec reportTableRowSpec) {
 		iconCol := pick(spec.verifiedFromRaw, semanticAccentColor(t.Color.Success), t.Color.FgTertiary)
 		design.Icon(iconFn).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(iconCol)).Role(ui.RoleNone)
 	})
-	studioTooltip(nodeCluster, strings.Join(tipParts, " · "))
+	design.Tooltip(nodeCluster, strings.Join(tipParts, " · "))
 }
 
 func renderReportRowMetaLine(spec reportTableRowSpec) {
-	t := tokens()
+	t := design.TokensOf()
 	meta := collectReportRowMetaInfo(spec.report)
 	showExclusive := spec.exclusivity == core.ExclusivityExclusive
 	if !spec.showSource && !showExclusive && meta.bundleLabel == "" && meta.runCountText == "" && meta.shortTS == "" {
@@ -191,7 +191,7 @@ func renderReportRowMetaLine(spec reportTableRowSpec) {
 			emitPart(func() {
 				tsEl := mutedNum(meta.shortTS).Style(style.NoShrink(true), style.SingleLine(true))
 				if meta.fullTS != "" && meta.fullTS != meta.shortTS {
-					studioTooltip(tsEl, meta.fullTS)
+					design.Tooltip(tsEl, meta.fullTS)
 				}
 			})
 		}

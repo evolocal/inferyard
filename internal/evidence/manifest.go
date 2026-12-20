@@ -35,13 +35,6 @@ type observedFile struct {
 	SHA256 string
 }
 
-// VerifyManifestFiles verifies physical files declared in manifest against disk.
-// When skipDerived is false, damaged derived files (summary.json, report.html) are
-// tolerated as derived_evidence_damaged:<name> limitations; original mismatches error.
-func VerifyManifestFiles(root string, manifest map[string]any, skipDerived bool) ([]string, error) {
-	return verifyManifestFilesWithReads(root, manifest, skipDerived, nil, nil)
-}
-
 func verifyManifestFilesObserved(
 	root string, manifest map[string]any, skipDerived bool, observed map[string]observedFile,
 ) ([]string, error) {

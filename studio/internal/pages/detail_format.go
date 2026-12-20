@@ -12,14 +12,14 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-var runTaskIcons = map[stateKind]func() *ui.SVG{
-	stateActive:  kubai.Activity,
-	stateSuccess: kubai.CircleCheck,
-	stateDanger:  kubai.CircleAlert,
-	stateWarning: kubai.TriangleAlert,
+var runTaskIcons = map[design.StateKind]func() *ui.SVG{
+	design.StateActive:  kubai.Activity,
+	design.StateSuccess: kubai.CircleCheck,
+	design.StateDanger:  kubai.CircleAlert,
+	design.StateWarning: kubai.TriangleAlert,
 }
 
-func runTaskIcon(kind stateKind) func() *ui.SVG {
+func runTaskIcon(kind design.StateKind) func() *ui.SVG {
 	if ic, ok := runTaskIcons[kind]; ok {
 		return ic
 	}
@@ -27,25 +27,25 @@ func runTaskIcon(kind stateKind) func() *ui.SVG {
 }
 
 func detailRunPathRow(key, runPathRaw string) {
-	tok := tokens()
+	tok := design.TokensOf()
 	collapseReveal(key, runPathRaw != "", 0, func() {
-		applyMaterial(ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(tok.Space.Rel.Tight), s.Padding(tok.Space.Inset.NestedY, tok.Space.Inset.NestedX)), materialSunken).Children(func() {
+		design.ApplyMaterial(ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(tok.Space.Rel.Tight), s.Padding(tok.Space.Inset.NestedY, tok.Space.Inset.NestedX)), design.MaterialSunken).Children(func() {
 			design.Icon(kubai.Folder).Style(s.Width(14), s.Height(14), s.TextColor(tok.Color.FgSecondary), s.NoShrink(true))
 			disp := trf("detail.run_dir", "path", runPathRaw)
 			pathEl := ui.Text(disp).Style(s.FontSize(tok.Type.Caption), s.TextColor(tok.Color.FgSecondary), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle().Selectable()
-			studioTooltipIfTruncated(pathEl, disp, runPathRaw, tok.Type.Caption, false)
+			design.TooltipIfTruncated(pathEl, disp, runPathRaw, tok.Type.Caption, false)
 		})
 	})
 }
 
 func detailWaitingProgressRow(key string, isRunning bool) {
-	tok := tokens()
+	tok := design.TokensOf()
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(tok.Space.Rel.Tight)).Children(func() {
 		ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			if isRunning {
-				dotLoader(dots.PatternPulse, 14, tok.Color.Active.Solid, "")
+				design.DotLoader(dots.PatternPulse, 14, tok.Color.Active.Solid, "")
 			} else {
-				staticStatusDot(tok.Color.Active.Solid)
+				design.StaticStatusDot(tok.Color.Active.Solid)
 			}
 		})
 		prettyText(tr("detail.waiting_progress")).Style(s.FontSize(tok.Type.Caption), s.TextColor(tok.Color.FgSecondary))
@@ -59,7 +59,7 @@ type caseOutcomes struct {
 }
 
 func detailOutcomeBadges(outcomes caseOutcomes, total *int64) {
-	t := tokens()
+	t := design.TokensOf()
 	badgeFont := currentTheme().Rem(.86)
 	sampleMax := 999
 	if total != nil && int(*total) > sampleMax {
@@ -70,27 +70,27 @@ func detailOutcomeBadges(outcomes caseOutcomes, total *int64) {
 	padX := t.Space.Inset.NestedY*2 + 2
 	passMinW := tabularSampleWidth(fmt.Sprintf("%s %d", passPrefix, sampleMax), badgeFont, 400) + padX
 	failMinW := tabularSampleWidth(fmt.Sprintf("%s %d", failPrefix, sampleMax), badgeFont, 400) + padX
-	smBadge(fmt.Sprintf("%s %d", passPrefix, outcomes.pass), pick(outcomes.pass > 0, stateSuccess, stateNeutral), badgeSoft).Style(s.MinWidth(passMinW))
-	smBadge(fmt.Sprintf("%s %d", failPrefix, outcomes.fail), pick(outcomes.fail > 0, stateDanger, stateNeutral), badgeSoft).Style(s.MinWidth(failMinW))
+	smBadge(fmt.Sprintf("%s %d", passPrefix, outcomes.pass), pick(outcomes.pass > 0, design.StateSuccess, design.StateNeutral), badgeSoft).Style(s.MinWidth(passMinW))
+	smBadge(fmt.Sprintf("%s %d", failPrefix, outcomes.fail), pick(outcomes.fail > 0, design.StateDanger, design.StateNeutral), badgeSoft).Style(s.MinWidth(failMinW))
 	if outcomes.execFail > 0 {
 		execFailPrefix := tr("detail.outcome.exec_failed")
 		execFailMinW := tabularSampleWidth(fmt.Sprintf("%s %d", execFailPrefix, sampleMax), badgeFont, 400) + padX
-		smBadge(fmt.Sprintf("%s %d", execFailPrefix, outcomes.execFail), stateDanger, badgeSoft).Style(s.MinWidth(execFailMinW))
+		smBadge(fmt.Sprintf("%s %d", execFailPrefix, outcomes.execFail), design.StateDanger, badgeSoft).Style(s.MinWidth(execFailMinW))
 	}
 }
 
-func caseStateKind(state string) stateKind {
+func caseStateKind(state string) design.StateKind {
 	switch state {
 	case "done", "complete", "completed":
-		return stateSuccess
+		return design.StateSuccess
 	case "running", "starting":
-		return stateActive
+		return design.StateActive
 	case "failed":
-		return stateDanger
+		return design.StateDanger
 	case "cancelled":
-		return stateWarning
+		return design.StateWarning
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }
 

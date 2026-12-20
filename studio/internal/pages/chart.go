@@ -135,8 +135,8 @@ func latestResourceReading(series resourceSeries) string {
 
 func (s *viewState) resourceViewForTask(task core.RunTask, samples []core.ResourceSample) {
 	c := ui.Current()
-	active, t := !terminal(task.State) && task.State != "cancelling" && !task.Queued, tokens()
-	cardBox := applyMaterial(ui.Column().Key("detail-resource-card").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.Padding)), materialCard)
+	active, t := !terminal(task.State) && task.State != "cancelling" && !task.Queued, design.TokensOf()
+	cardBox := design.ApplyMaterial(ui.Column().Key("detail-resource-card").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.Padding)), design.MaterialCard)
 	cardInnerW := max(float32(200), containerWidth(cardBox, 0)-t.Card.Padding*2-2)
 	cardBox.Children(func() {
 		withContainerWidthHint(cardInnerW, func() {
@@ -146,7 +146,7 @@ func (s *viewState) resourceViewForTask(task core.RunTask, samples []core.Resour
 			hWrapCenter(t.Space.Rel.Tight, func() {
 				heading(tr("common.loading.resource_chart_title"), 2)
 				ui.Box().Style(style.Grow(1))
-				smBadge(trf("chart.resource.sample_count", "count", sampleCount), stateNeutral, badgeSoft).Style(style.MinWidth(sampleBadgeMinW))
+				smBadge(trf("chart.resource.sample_count", "count", sampleCount), design.StateNeutral, badgeSoft).Style(style.MinWidth(sampleBadgeMinW))
 			}).Style(style.Width(style.Fill))
 			visibleMetrics := visibleResourceMetrics(series)
 			chartHost := ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(200), style.Gap(t.Space.Rel.Group), sizeHeightTransition())
@@ -175,11 +175,11 @@ func visibleResourceMetrics(series []resourceSeries) []resourceMetric {
 }
 
 func renderResourceEmptyState(taskID string, active, hasSamples bool) {
-	t := tokens()
+	t := design.TokensOf()
 	emptyMsg := tr(pick(hasSamples, "chart.resource.no_valid_samples", "chart.resource.waiting"))
 	cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.MinHeight(184), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface))).Children(func() {
 		if active && !hasSamples {
-			dotMatrix(dotMatrixOptions{
+			design.DotMatrix(design.DotMatrixOptions{
 				Key: "resource-waiting-dots-" + taskID, Pattern: dots.PatternHeartbeat,
 				Lattice: dots.LatticeBar, Size: 18, Grid: 5, Color: t.Color.Active.Solid, Decorative: true,
 			})
@@ -196,12 +196,12 @@ type (
 )
 
 func renderResourceMetricGrid(visibleMetrics []resourceMetric, series []resourceSeries, chartCols int) {
-	t := tokens()
+	t := design.TokensOf()
 	subLineH := shellLabelLineHeight()
 	grid := ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(chartCols, style.Fr(1))), style.Gap(t.Space.Rel.Group))
-	grp := pageWindowState(resourceHoverGroupKey{}, func() resourceHoverGroupState { return resourceHoverGroupState{} })
+	grp := pageWindowState(resourceHoverGroupKey{}, func() design.ResourceHoverGroupState { return design.ResourceHoverGroupState{} })
 	if grp == nil {
-		grp = &resourceHoverGroupState{}
+		grp = &design.ResourceHoverGroupState{}
 	}
 	grid.Children(func() {
 		for _, metric := range visibleMetrics {
@@ -210,7 +210,7 @@ func renderResourceMetricGrid(visibleMetrics []resourceMetric, series []resource
 	})
 }
 
-func renderResourceMetricCard(grp *resourceHoverGroupState, metric resourceMetric, series []resourceSeries, subLineH float32) {
+func renderResourceMetricCard(grp *design.ResourceHoverGroupState, metric resourceMetric, series []resourceSeries, subLineH float32) {
 	var options []resourceSeries
 	for _, source := range series {
 		if source.source.Metric == metric.id {
@@ -220,7 +220,7 @@ func renderResourceMetricCard(grp *resourceHoverGroupState, metric resourceMetri
 	if len(options) == 0 {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	container := cardInsetWell(ui.Column().Key("resource-metric-"+metric.id).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX)))
 	state := pageWindowState(resourceChartStateKey{metricID: metric.id}, func() resourceChartState { return resourceChartState{chart: design.ChartState{Index: -1}} })
 	if state == nil {
@@ -246,7 +246,7 @@ func renderResourceMetricCard(grp *resourceHoverGroupState, metric resourceMetri
 				truncText(label, t.Type.ShellLabel, 400, t.Color.FgTertiary, false)
 			}
 		})
-		resourceLinePlot(grp, &state.chart, data, resourcePlotOptions{
+		design.ResourceLinePlot(grp, &state.chart, data, design.ResourcePlotOptions{
 			ID: metric.id, Label: trf("chart.resource.curve_label", "metric", metric.label),
 			Description: tr("chart.resource.curve_description"), Height: 140,
 			Detail: func(index int) {
@@ -311,7 +311,7 @@ type resourceMetric struct {
 }
 
 func resourceMetrics(theme *ui.Theme) []resourceMetric {
-	colors := colorTokensFor(theme, false).Chart
+	colors := design.ColorTokensFor(theme, design.AccentFor(), false).Chart
 	return []resourceMetric{
 		{"system_mem_available", tr("chart.metric.system_mem_available"), colors[0]},
 		{"service_rss", tr("chart.metric.service_rss"), colors[1]},
@@ -322,11 +322,11 @@ func resourceMetrics(theme *ui.Theme) []resourceMetric {
 }
 
 func (s *viewState) resourceSampleFold(selected []core.ResourceSample) {
-	componentFold(tr("chart.table.fold_title"), func() { s.resourceTable(selected) })
+	design.Fold(tr("chart.table.fold_title"), func() { s.resourceTable(selected) })
 }
 
 func (s *viewState) resourceTable(samples []core.ResourceSample) {
-	t := tokens()
+	t := design.TokensOf()
 	pageSamples, page, pages := paginateSlice(samples, &s.resourceTablePage, 50)
 	vStack(t.Space.Rel.Tight, func() {
 		renderPagerBar(&s.resourceTablePage, pages,
@@ -357,11 +357,11 @@ func (s *viewState) resourceTable(samples []core.ResourceSample) {
 				case 3:
 					attrs = append(attrs, style.TextColor(t.Color.FgSecondary))
 				case 4:
-					attrs = append(attrs, style.TextColor(pick(missing == "", t.Color.FgTertiary, stateScale(stateWarning).Fg)))
+					attrs = append(attrs, style.TextColor(pick(missing == "", t.Color.FgTertiary, design.StateScale(design.StateWarning).Fg)))
 				}
 				cell := ui.Text(cellText).Style(attrs...).Selectable()
 				if col == 1 || (col == 4 && missing != "") {
-					studioTooltipIfTruncated(cell, cellText, cellText, t.Type.Body, false)
+					design.TooltipIfTruncated(cell, cellText, cellText, t.Type.Body, false)
 				}
 			}).Style(style.MaxHeight(220)).Label(tableLabel)
 		})
@@ -405,7 +405,7 @@ func formatResourceMissingReason(reason *string) string {
 	case strings.HasPrefix(raw, "smc_"):
 		return tr("chart.reason.sensor_unavailable")
 	}
-	if msg, ok := l10nLookupPrefix(contextLocale(), "chart.reason.", raw); ok {
+	if msg, ok := l10nLookupPrefix(design.ContextLocale(), "chart.reason.", raw); ok {
 		return msg
 	}
 	return raw

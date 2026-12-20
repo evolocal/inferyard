@@ -4,7 +4,7 @@ import (
 	"strings"
 	"sync"
 
-	"inferyard/internal/catalogue"
+	"inferyard/internal/bundles"
 )
 
 var (
@@ -20,7 +20,7 @@ var (
 // MetricDefinitions returns the validated embedded metric definition map keyed by metric_id.
 func MetricDefinitions() (map[string]map[string]any, error) {
 	metricDefsOnce.Do(func() {
-		doc, err := catalogue.Metrics()
+		doc, err := bundles.CatalogueMetrics()
 		if err != nil {
 			metricDefsErr = err
 			return

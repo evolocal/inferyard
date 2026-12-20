@@ -14,11 +14,11 @@ import (
 
 func (s *viewState) renderPelicanGallery() {
 	lb := s.ensureLeaderboardInited()
-	t := tokens()
+	t := design.TokensOf()
 	if lb.pelicanError != "" {
 		noticeBanner(noticeBannerOptions{
 			Key:     "pelican-fetch-error",
-			Kind:    stateDanger,
+			Kind:    design.StateDanger,
 			Size:    bannerCompact,
 			Message: trf("community.pelican.load_failed", "error", lb.pelicanError),
 			Actions: func() {
@@ -32,7 +32,7 @@ func (s *viewState) renderPelicanGallery() {
 	if lb.pelicanFetching && len(lb.pelicanRows) == 0 {
 		sunkenColumn(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
 			hCenter(t.Space.Rel.Tight, func() {
-				dotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.pelican.loading"))
+				design.DotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.pelican.loading"))
 				secondaryCaption(tr("community.pelican.loading"))
 			})
 			design.Skeleton(design.SkeletonOptions{Lines: 4, Label: tr("community.pelican.loading")})
@@ -132,12 +132,12 @@ func pelicanTitle(item community.PublicSVGEntry, metaIdx map[string]leaderboardA
 }
 
 func (s *viewState) renderPelicanCard(lb *leaderboardUIState, item community.PublicSVGEntry) {
-	t := tokens()
+	t := design.TokensOf()
 	title, quant := pelicanTitle(item, lb.metaIdx)
 	cardKey := fmt.Sprintf("pelican-%d-%s", item.SubmissionID, item.CaseID)
 	parsedSVG := lb.cachedPelicanSVG(item)
 
-	card := applyMaterial(ui.Column().Key(cardKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialCard)
+	card := design.ApplyMaterial(ui.Column().Key(cardKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), design.MaterialCard)
 	card.Children(func() {
 		preview := ui.Box().Key(cardKey+"-preview").Style(style.Width(style.Fill), style.Height(164), style.Radius(t.Radius.Control), style.Background(style.Hex("#ffffff")), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip), style.Cursor(style.CursorZoomIn)).Role(ui.RoleButton).Focusable().Label(trf("community.pelican.preview_aria", "model", title))
 
@@ -153,16 +153,16 @@ func (s *viewState) renderPelicanCard(lb *leaderboardUIState, item community.Pub
 				return
 			}
 			ui.Column().Style(style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-				remixicon.Icon(remixicon.Layers, 20, t.Color.FgTertiary, preview)
+				design.Icon(remixicon.Layers).Style(style.Width(20), style.Height(20), style.NoShrink(true), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
 				tertiaryCaption(tr("community.pelican.click_to_inspect")).Style(style.SingleLine(true))
 			})
 		})
 
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			el := ui.Text(title).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-			studioTooltipIfTruncated(el, title, title, t.Type.Caption, false)
+			design.TooltipIfTruncated(el, title, title, t.Type.Caption, false)
 			if quant != "" {
-				smBadge(quant, stateNeutral, badgeSoft)
+				smBadge(quant, design.StateNeutral, badgeSoft)
 			}
 		})
 
@@ -217,15 +217,15 @@ func (s *viewState) renderPelicanLightboxDialog() {
 	})
 	studioDialogSig(openSig, design.DialogOptions{Label: title}, modalW, func(panel ui.Element) {
 		panel.Key("pelican-lightbox-dialog")
-		t := tokens()
+		t := design.TokensOf()
 		design.DialogScrollScaffold("pelican-lightbox-scroll",
 			func() {
 				hCenter(t.Space.Rel.Atomic, func() {
 					truncText(title, t.Type.CardTitle, 600, t.Color.FgPrimary, false)
 					if quant != "" {
-						smBadge(quant, stateNeutral, badgeSoft)
+						smBadge(quant, design.StateNeutral, badgeSoft)
 					}
-					smBadge(item.CaseID, stateNeutral, badgeSoft)
+					smBadge(item.CaseID, design.StateNeutral, badgeSoft)
 				})
 			},
 			func() {
@@ -244,7 +244,7 @@ func (s *viewState) renderPelicanLightboxDialog() {
 }
 
 func (s *viewState) renderPelicanLightboxStage(lb *leaderboardUIState, item community.PublicSVGEntry, stageH float32) {
-	t := tokens()
+	t := design.TokensOf()
 	box := ui.Box().Key("pelican-lightbox-stage").Style(style.Width(style.Fill), style.Height(stageH), style.Radius(t.Radius.Control), style.Background(style.Hex("#ffffff")), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))
 	box.Children(func() {
 		if s.ensurePelicanLightboxStage(item.SVG) && lb.lightboxStage != nil && lb.lightboxStage.native() != nil {
@@ -262,14 +262,14 @@ func (s *viewState) renderPelicanLightboxStage(lb *leaderboardUIState, item comm
 }
 
 func (s *viewState) renderPelicanLightboxMeta(item community.PublicSVGEntry, onClose func()) {
-	t := tokens()
+	t := design.TokensOf()
 	hwLabel := strings.TrimSpace(item.HardwareLabel)
 	if hwLabel == "" {
 		hwLabel = formatHardwareFallback(item.HardwareClass)
 	}
 	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-			smBadge(item.Engine+"/"+item.Backend, stateNeutral, badgeSoft)
+			smBadge(item.Engine+"/"+item.Backend, design.StateNeutral, badgeSoft)
 			secondaryCaption(hwLabel).Style(style.SingleLine(true))
 			if item.SpeedTPS != nil {
 				captionNum(fmt.Sprintf("%.1f tok/s", *item.SpeedTPS)).Style(style.SingleLine(true))

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 	"time"
@@ -164,7 +165,7 @@ func (s *viewState) sidebarNavUpdateHint(id string) string {
 }
 
 func (s *viewState) workspaceModeSwitcher() {
-	t := tokens()
+	t := design.TokensOf()
 	activeWS := s.activeWorkspace()
 	inSettings := isGlobalShellPage(s.selected)
 	initialWS := pick(inSettings, "", activeWS)
@@ -173,7 +174,7 @@ func (s *viewState) workspaceModeSwitcher() {
 	trackR, trackPad := t.Radius.Control+1, t.Space.Inset.ControlY
 	itemStyle := workspaceModeItemStyle{
 		minH:       max(float32(28), currentTheme().Rem(2.1)),
-		itemR:      concentricRadius(trackR, trackPad),
+		itemR:      design.ConcentricRadius(trackR, trackPad),
 		inSettings: inSettings,
 	}
 	ui.RadioGroup(func() {

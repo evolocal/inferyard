@@ -121,7 +121,7 @@ func (s *viewState) pickExtraModelsRoot(defaultPath string) {
 }
 
 func (s *viewState) modelStorageAndRootsView() {
-	t, primaryRoot := tokens(), emptyText(s.settings.Effective.ModelsRoot)
+	t, primaryRoot := design.TokensOf(), emptyText(s.settings.Effective.ModelsRoot)
 	extraRoots := s.cachedExtraModelRoots(primaryRoot)
 	vStack(t.Space.Rel.Tight, func() {
 		hCenter(t.Space.Rel.Atomic, func() {
@@ -135,7 +135,7 @@ func (s *viewState) modelStorageAndRootsView() {
 					chip.Children(func() {
 						design.Icon(remixicon.Folder).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
 						dirEl := ui.Text(dir).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-						studioTooltipIfTruncated(dirEl, dir, dir, t.Type.ShellLabel, false)
+						design.TooltipIfTruncated(dirEl, dir, dir, t.Type.ShellLabel, false)
 						rmBtn := ui.Box().Key("remove-extra-root-"+dir).Style(style.Width(18), style.Height(18), style.Radius(t.Radius.Full), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Group().Role(ui.RoleButton).Focusable().
 							Label(trf("models.roots.remove_label", "dir", dir)).Disabled(s.busy)
 						applyHoverPressBg(rmBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
@@ -145,7 +145,7 @@ func (s *viewState) modelStorageAndRootsView() {
 								style.GroupPressed(style.TextColor(t.Color.FgPrimary)),
 							)
 						})
-						studioTooltipVisual(rmBtn, tr("models.roots.remove"))
+						design.TooltipVisual(rmBtn, tr("models.roots.remove"))
 						rmBtn.OnClick(func() {
 							s.removeExtraModelsRoot(dir)
 							s.notify()
@@ -159,10 +159,10 @@ func (s *viewState) modelStorageAndRootsView() {
 			ui.Row().Key("model-suggested-dirs-chips").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), sizeHeightTransition()).Children(func() {
 				secondaryCaption(tr("models.roots.suggested"))
 				for _, dir := range suggestions {
-					btn := sizedButton(design.ButtonOutline, sizeSM, "+ "+dir.Label).
+					btn := sizedButton(design.ButtonOutline, design.SizeSM, "+ "+dir.Label).
 						Label(trf("models.roots.add_suggested_label", "label", dir.Label)).
 						Description(dir.Path).Disabled(s.busy)
-					studioTooltip(btn, dir.Path)
+					design.Tooltip(btn, dir.Path)
 					btn.OnClick(func() {
 						s.addExtraModelsRoot(dir.Path)
 						s.notify()

@@ -51,9 +51,9 @@ func (s *viewState) openShareCard(spec shareCardSpec) {
 	if len(spec.Entries) == 0 {
 		return
 	}
-	dark, loc, accent := false, l10n.CurrentLocale(), activeAccent()
+	dark, loc, accent := false, l10n.CurrentLocale(), design.DefaultAccent()
 	if c := currentUIContext(); c != nil {
-		dark, loc, accent = c.Theme().Dark, contextLocale(), activeAccentFor()
+		dark, loc, accent = c.Theme().Dark, design.ContextLocale(), design.AccentFor()
 	}
 	s.shareCard = &shareCardDialogState{
 		open: true, spec: spec,
@@ -150,7 +150,7 @@ func (s *viewState) shareCardDialog() {
 		return
 	}
 	title := tr("share_card.action.export")
-	curAccent, curDark, curLoc := activeAccentFor(), currentTheme().Dark, contextLocale()
+	curAccent, curDark, curLoc := design.AccentFor(), currentTheme().Dark, design.ContextLocale()
 	if st.opts.Accent != curAccent || st.opts.StudioDark != curDark || st.opts.Locale != curLoc {
 		st.opts.Accent, st.opts.StudioDark, st.opts.Locale = curAccent, curDark, curLoc
 		c.Post(func() {
@@ -184,14 +184,14 @@ func (s *viewState) shareCardDialog() {
 }
 
 func (s *viewState) shareCardDialogScaffold(st *shareCardDialogState, title string, metrics shareCardDialogMetrics) {
-	t := tokens()
+	t := design.TokensOf()
 	scrollKey := pick(st.zoomed, "share-card-zoom-scroll", "share-card-dialog-scroll")
 	design.DialogScrollScaffold(scrollKey,
 		func() {
 			hCenter(t.Space.Rel.Tight, func() {
 				truncText(title, t.Type.CardTitle, 650, t.Color.FgPrimary, false)
 				if st.rendering || st.exporting {
-					dotLoader(dots.PatternOrbit, 14, t.Color.Accent, "")
+					design.DotLoader(dots.PatternOrbit, 14, t.Color.Accent, "")
 					ui.Text(tr(pick(st.rendering, "share_card.dialog.rendering", "share_card.dialog.exporting"))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.SingleLine(true))
 				} else if st.preview != nil && metrics.modalW >= 570 {
 					ui.Text(trf("share_card.dialog.size_badge", "width", st.imgW, "height", st.imgH)).Style(style.FontFeatures("tnum"), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.SingleLine(true))
@@ -253,13 +253,13 @@ func (s *viewState) shareCardDialogScaffold(st *shareCardDialogState, title stri
 }
 
 func (s *viewState) renderShareCardStage(st *shareCardDialogState, previewH float32) {
-	t := tokens()
-	applyMaterial(ui.Box().Style(style.Width(style.Fill), style.Height(previewH), style.Radius(t.Radius.Control), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Tight)), materialSunken).Children(func() {
+	t := design.TokensOf()
+	design.ApplyMaterial(ui.Box().Style(style.Width(style.Fill), style.Height(previewH), style.Radius(t.Radius.Control), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Tight)), design.MaterialSunken).Children(func() {
 		switch {
 		case st.preview != nil:
 			renderShareCardPreview(st, false)
 		case st.rendering:
-			dotLoader(dots.PatternOrbit, 20, t.Color.Accent, "")
+			design.DotLoader(dots.PatternOrbit, 20, t.Color.Accent, "")
 		case st.renderErr != "":
 			prettyText(tr("share_card.dialog.render_failed")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.Danger.Fg))
 			button(tr("common.retry")).OnClick(func() {
@@ -302,7 +302,7 @@ func renderShareCardPreview(st *shareCardDialogState, zoomed bool) {
 }
 
 func (s *viewState) renderShareCardControls(st *shareCardDialogState) {
-	t := tokens()
+	t := design.TokensOf()
 	rankMetrics := shareCardRankMetrics(st.spec.Entries)
 	showRankBy := st.opts.Template == shareTemplateLeaderboard && len(rankMetrics) > 1
 	rerender := func() { s.triggerShareCardRender() }
@@ -335,7 +335,7 @@ func (s *viewState) renderShareCardControls(st *shareCardDialogState) {
 }
 
 func renderShareCardTemplatePicker(st *shareCardDialogState, onChange func()) {
-	t := tokens()
+	t := design.TokensOf()
 	tplSig := bindLocalSignal(&st.opts.Template, true, func(shareCardTemplate) {
 		if onChange != nil {
 			onChange()
@@ -402,7 +402,7 @@ type shareCardSegOpt[T comparable] struct {
 }
 
 func shareCardSegmented[T comparable](title string, selected *T, onChange func(), options []shareCardSegOpt[T]) {
-	t, idx := tokens(), 0
+	t, idx := design.TokensOf(), 0
 	for i, opt := range options {
 		if opt.Value == *selected {
 			idx = i
@@ -427,7 +427,7 @@ func shareCardSegmented[T comparable](title string, selected *T, onChange func()
 	vStack(t.Space.Rel.Tight, func() {
 		balancedText(title).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(t.Color.FgSecondary))
 		seg := ui.SegmentedBase(idxSig)
-		itemR := concentricRadius(t.Radius.Control, t.Space.Inset.ControlY)
+		itemR := design.ConcentricRadius(t.Radius.Control, t.Space.Inset.ControlY)
 		seg.Group.Style(
 			style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic),
 			style.Padding(t.Space.Inset.ControlY), style.Radius(t.Radius.Control),

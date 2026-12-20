@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"math"
 	"time"
 
@@ -16,13 +17,13 @@ type toastCountdownState struct {
 }
 
 func newToastCountdownState(data toastRenderData) *toastCountdownState {
-	now := frameNow()
+	now := design.FrameNow()
 	return &toastCountdownState{phase: data.Phase, startedAt: now, lastFrame: now}
 }
 
 func studioCountdownRing(data toastRenderData, pausedFn func() bool, reduced bool, cd *toastCountdownState) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	total := data.Duration
 	if total <= 0 {
 		total = 6 * time.Second

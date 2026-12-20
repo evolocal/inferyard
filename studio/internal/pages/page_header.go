@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"slices"
 
 	"github.com/egoist/mygo/style"
@@ -21,14 +22,14 @@ func (s *viewState) shellContentTitle(trailingMeta func()) {
 
 func (s *viewState) renderShellContentTitle(spec pageHeaderSpec, trailingMeta func()) {
 	defer s.bindFrameViewState()()
-	t := tokens()
+	t := design.TokensOf()
 	collapsed := s.shell != nil && !s.shell.LeftExpanded()
 	sidePad := max(float32(0), t.Space.Inset.Page-t.Space.Inset.Surface)
 	row := ui.Row().Key("content-title-bar").Lang(uiLang()).Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Padding(0, sidePad, 0, pick(collapsed, float32(0), sidePad)), style.Gap(t.Space.Rel.Tight))
 	headerFallback := max(float32(280), s.shellContentAreaWidth()-sidePad-pick(collapsed, float32(0), sidePad))
 	headerW := containerWidth(row, headerFallback)
 	compactHeader := compactForWidth(headerW, 560)
-	studioTooltipGroup(row, func() {
+	design.TooltipGroup(row, func() {
 		ui.Row().Style(style.Shrink(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Overflow(style.Clip)).Children(func() {
 			if collapsed {
 				if label, onBack := s.activeBackAction(); label != "" && onBack != nil {
@@ -120,11 +121,11 @@ func (s *viewState) remoteNodeHeaderBadges(node core.NodeSnapshot) func() {
 	return func() {
 		statusText, statusKind := s.nodeStatusBadge(node)
 		tight := compactForWidth(max(float32(320), s.shellContentAreaWidth()), 540)
-		nodeBadge := smBadge(s.nodeName(node), stateNeutral, badgeSoft)
+		nodeBadge := smBadge(s.nodeName(node), design.StateNeutral, badgeSoft)
 		if tight {
 			nodeBadge.Style(style.MaxWidth(120))
 		}
-		b := adaptiveStatusBadge(statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot}, tight)
+		b := adaptiveStatusBadge(statusText, statusKind, badgeOptions{Size: design.SizeSM, Style: badgeDot}, tight)
 		if !tight {
 			b.Style(style.MinWidth(nodeStatusBadgeMinWidth()))
 		}
@@ -143,7 +144,7 @@ func (s *viewState) servicesPageHeader() pageHeaderSpec {
 		if blockedTipKey != "" {
 			blockedTip = tr(blockedTipKey)
 		}
-		withDisabledTooltip(blockedTip, func() ui.Element {
+		design.WithDisabledTooltip(blockedTip, func() ui.Element {
 			return headerPrimaryCTAButton(remixicon.Plus, tr("common.action.start_model"), "").
 				Disabled(!canOpenLauncher || (!isRemote && s.serveProbing) || s.busy)
 		}).OnClick(func() {
@@ -228,8 +229,8 @@ func (s *viewState) localBenchFlowTitle() string {
 }
 
 func (s *viewState) headerNewBenchmarkCTA(label string, onLocal, onRemote func()) {
-	tip, onClick := s.benchmarkCreateAction(contextLocale(), onLocal, onRemote)
-	btn := withDisabledTooltip(tip, func() ui.Element {
+	tip, onClick := s.benchmarkCreateAction(design.ContextLocale(), onLocal, onRemote)
+	btn := design.WithDisabledTooltip(tip, func() ui.Element {
 		return headerPrimaryCTAButton(remixicon.Plus, label, "").Disabled(tip != "")
 	})
 	if tip == "" && onClick != nil {
@@ -259,7 +260,7 @@ func (s *viewState) benchmarksListPageHeader() pageHeaderSpec {
 	}
 	spec.actions = func() {
 		if s.hasActiveBenchmarkFlow() {
-			ui.Row().Key("bench-open-flow-action").Style(style.Align(style.Center), style.Gap(tokens().Space.Rel.Atomic), collapseTransition()).Children(func() {
+			ui.Row().Key("bench-open-flow-action").Style(style.Align(style.Center), style.Gap(design.TokensOf().Space.Rel.Atomic), collapseTransition()).Children(func() {
 				headerPlainIconButton(remixicon.Play, tr("benchmarks.action.open_flow")).OnClick(func() {
 					s.benchFlowOpen, s.benchmarksTab = true, benchmarksTabTasks
 					s.notify()
@@ -283,22 +284,22 @@ func (s *viewState) sweepResultPageHeader() pageHeaderSpec {
 		badges: func() {
 			tight := compactForWidth(max(float32(320), s.shellContentAreaWidth()), 540)
 			if node, ok := s.findNode(rec.NodeID); ok && rec.NodeID != core.LocalNodeID {
-				b := smBadge(s.nodeName(node), stateNeutral, badgeSoft)
+				b := smBadge(s.nodeName(node), design.StateNeutral, badgeSoft)
 				if tight {
 					b.Style(style.MaxWidth(120))
 				}
 			}
-			b := adaptiveStatusBadge(sweepStateLabelFor(rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot}, tight)
+			b := adaptiveStatusBadge(sweepStateLabelFor(rec.State), sweepStateKind(rec.State), badgeOptions{Size: design.SizeSM, Style: badgeDot}, tight)
 			if !tight {
 				b.Style(style.MinWidth(sweepStateBadgeMinWidth()))
 			}
 		},
 		actions: func() {
 			hasDoneItem := slices.ContainsFunc(rec.Items, func(it core.SweepItem) bool { return it.Status == core.SweepItemDone && it.Metrics != nil })
-			s.headerShareCardButton(hasDoneItem, func() shareCardSpec { return buildSweepShareCard(contextLocale(), rec) })
+			s.headerShareCardButton(hasDoneItem, func() shareCardSpec { return buildSweepShareCard(design.ContextLocale(), rec) })
 			switch {
 			case rec.State == core.SweepStateRunning || r.continuingID == rec.ID:
-				ui.Row().Key("sweep-header-cancel-action").Style(style.Align(style.Center), style.Gap(tokens().Space.Rel.Atomic), collapseTransition()).Children(func() {
+				ui.Row().Key("sweep-header-cancel-action").Style(style.Align(style.Center), style.Gap(design.TokensOf().Space.Rel.Atomic), collapseTransition()).Children(func() {
 					headerActionDivider()
 					headerDangerIconButton(remixicon.Square, tr("sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).
 						OnClick(func() {
@@ -307,7 +308,7 @@ func (s *viewState) sweepResultPageHeader() pageHeaderSpec {
 						})
 				})
 			case rec.State == core.SweepStateInterrupted:
-				ui.Row().Key("sweep-header-continue-action").Style(style.Align(style.Center), style.Gap(tokens().Space.Rel.Atomic), collapseTransition()).Children(func() {
+				ui.Row().Key("sweep-header-continue-action").Style(style.Align(style.Center), style.Gap(design.TokensOf().Space.Rel.Atomic), collapseTransition()).Children(func() {
 					headerActionDivider()
 					headerPrimaryCTAButton(remixicon.Play, tr("sweep.action.continue"), "").
 						Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).
@@ -327,7 +328,7 @@ func (s *viewState) reportsComparePageHeader() pageHeaderSpec {
 		actions: func() {
 			cmpData := s.nodes.comparison
 			s.headerShareCardButton(cmpData != nil && !s.nodes.compareLoading && s.nodes.compareErr == nil, func() shareCardSpec {
-				return buildCompareShareCard(contextLocale(), cmpData)
+				return buildCompareShareCard(design.ContextLocale(), cmpData)
 			})
 			headerPlainIconButton(remixicon.Layers, tr("nodes.compare.action")).
 				Disabled(s.nodes.compareLoading || len(s.reportSummaries()) < 2).OnClick(func() {
@@ -343,7 +344,7 @@ func (s *viewState) reportsSpeedPageHeader(r *speedTask) pageHeaderSpec {
 		title: tr("speed.result.title"),
 		actions: func() {
 			s.headerShareCardButton(r.summary != nil || len(r.samples) > 0, func() shareCardSpec {
-				return buildSpeedShareCard(contextLocale(), r, s.shareCardHardwareForNode(r.nodeID))
+				return buildSpeedShareCard(design.ContextLocale(), r, s.shareCardHardwareForNode(r.nodeID))
 			})
 			headerPlainIconButton(remixicon.RotateCw, tr("speed.action.new_with_combo")).Disabled(s.busy).OnClick(func() {
 				s.newSpeedTask(r)
@@ -370,7 +371,7 @@ func (s *viewState) openedReportPageHeader() pageHeaderSpec {
 				if remoteNodeID, _, isRemote := remoteReportReferenceParts(ref); isRemote {
 					nodeID = remoteNodeID
 				}
-				return buildBatchReportShareCard(contextLocale(), report.index.Runs, report.run, s.shareCardHardwareForNode(nodeID))
+				return buildBatchReportShareCard(design.ContextLocale(), report.index.Runs, report.run, s.shareCardHardwareForNode(nodeID))
 			})
 			if sweepID != "" {
 				ui.Box().Key("report-open-batch-action").Style(style.NoShrink(true), collapseTransition()).Children(func() {

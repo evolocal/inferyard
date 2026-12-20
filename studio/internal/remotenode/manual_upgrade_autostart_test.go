@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 )
 
 func TestAutostartInstallReplacesRunningLinuxService(t *testing.T) {

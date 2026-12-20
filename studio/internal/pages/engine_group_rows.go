@@ -13,15 +13,15 @@ import (
 )
 
 func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
-	t := tokens()
+	t := design.TokensOf()
 	groups := s.groupInstalledEngines(st)
 	nodeID := st.node.Record.NodeID
-	applyMaterial(ui.Column().Style(style.MinWidth(0), style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, 0), style.Gap(0)), materialCard).Children(func() {
-		staggerColumn("library-installed-engines-list", 0, func(items *staggerList) {
+	design.ApplyMaterial(ui.Column().Style(style.MinWidth(0), style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, 0), style.Gap(0)), design.MaterialCard).Children(func() {
+		staggerColumn("library-installed-engines-list", 0, func(items *design.StaggerList) {
 			for i, grp := range groups {
 				idx, group := i, grp
 				itemKey := pick(st.isRemote, "remote-"+nodeID+"-"+group.FamilyID, "local-"+group.FamilyID)
-				items.item("inst-eng-grp-"+itemKey, func() {
+				items.Item("inst-eng-grp-"+itemKey, func() {
 					if idx > 0 {
 						cardDivider()
 					}
@@ -37,7 +37,7 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 }
 
 func (s *viewState) renderEngineSubtitleLine(parts []string) {
-	t := tokens()
+	t := design.TokensOf()
 	text := joinParts(parts)
 	if text == "" {
 		return
@@ -125,7 +125,7 @@ func (s *viewState) hasVisibleEngineUpdateAction(eng core.EngineAsset) bool {
 const engineRowIconSize float32 = 34
 
 func (s *viewState) installedEngineRow(key string, group engineFamilyGroup, versionName string, details, actions func()) {
-	t := tokens()
+	t := design.TokensOf()
 	sub := versionName != ""
 	padY := pick(sub, t.Space.Inset.NestedY, t.Space.Inset.NestedX)
 	padX := pick(sub, float32(0), t.Card.PaddingX)
@@ -156,20 +156,20 @@ func (s *viewState) installedEngineRow(key string, group engineFamilyGroup, vers
 			if stacked {
 				actionAttrs = append(actionAttrs, style.Wrap(true), style.Justify(style.End), style.MaxWidth(style.Percent(100)))
 			}
-			studioTooltipGroup(ui.Row().Style(actionAttrs...), actions)
+			design.TooltipGroup(ui.Row().Style(actionAttrs...), actions)
 		})
 	})
 }
 
 func (s *viewState) installedSingleEngineRow(st enginesTabState, group engineFamilyGroup, eng core.EngineAsset) {
-	t := tokens()
+	t := design.TokensOf()
 	rowKey := pick(st.isRemote, "remote-inst-eng-"+eng.Path, "local-inst-eng-"+eng.Name)
 	s.installedEngineRow(rowKey, group, "", func() {
 		hWrapCenter(t.Space.Rel.Tight, func() {
 			truncTextMiddle(group.Title, t.Type.Body, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
 			if !st.isRemote {
 				badgeLabel, badgeKind := s.engineBadgeState(eng)
-				inlineBadge(badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).Style(style.MinWidth(engineEligibilityBadgeMinWidth()))
+				inlineBadge(badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: design.SizeSM}).Style(style.MinWidth(engineEligibilityBadgeMinWidth()))
 			}
 			s.renderEngineUpdateBadge(eng)
 		}).Style(style.MinWidth(0))
@@ -193,14 +193,14 @@ func (s *viewState) renderGroupCollapsedStatusSignal(group engineFamilyGroup, is
 		upd := s.activeEngineUpdateMap()[group.Primary.Name]
 		dispVer := displayEngineUpdateVersion(group.Primary, upd.LatestVersion)
 		label := trf("models.engine.update_available_more", "version", dispVer, "more", strconv.Itoa(group.UpdateCount-1))
-		badge := smBadge(label, stateInfo, badgeSoft)
-		studioTooltipVisual(badge, trf("models.engine.summary.updates_available", "count", group.UpdateCount))
+		badge := smBadge(label, design.StateInfo, badgeSoft)
+		design.TooltipVisual(badge, trf("models.engine.summary.updates_available", "count", group.UpdateCount))
 	case group.HasPrimaryUpdate:
 		s.renderEngineUpdateBadge(group.Primary)
 	case group.UpdateCount > 0:
-		smBadge(trf("models.engine.summary.updates_available", "count", group.UpdateCount), stateInfo, badgeSoft)
+		smBadge(trf("models.engine.summary.updates_available", "count", group.UpdateCount), design.StateInfo, badgeSoft)
 	case !isRemote && group.UnavailableCount > 0 && s.eligibility(group.Primary.Name).State != core.EngineCheckIneligible:
-		smBadge(trf("models.engine.summary.unavailable_count", "count", group.UnavailableCount), stateDanger, badgeSoft)
+		smBadge(trf("models.engine.summary.unavailable_count", "count", group.UnavailableCount), design.StateDanger, badgeSoft)
 	}
 }
 
@@ -230,14 +230,14 @@ func (s *viewState) renderEngineGroupHeaderSubtitle(st enginesTabState, group en
 }
 
 func (s *viewState) renderEngineGroupHeader(st enginesTabState, group engineFamilyGroup, expanded bool) {
-	t, primary := tokens(), group.Primary
+	t, primary := design.TokensOf(), group.Primary
 	s.installedEngineRow("eng-grp-hdr-"+group.FamilyID, group, "", func() {
 		hWrapCenter(t.Space.Rel.Tight, func() {
 			truncTextMiddle(group.Title, t.Type.Body, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
 			if !expanded {
 				if !st.isRemote {
 					badgeLabel, badgeKind := s.engineBadgeState(primary)
-					inlineBadge(badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).Style(style.MinWidth(engineEligibilityBadgeMinWidth()))
+					inlineBadge(badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: design.SizeSM}).Style(style.MinWidth(engineEligibilityBadgeMinWidth()))
 				}
 				s.renderGroupCollapsedStatusSignal(group, st.isRemote)
 			}
@@ -250,7 +250,7 @@ func (s *viewState) renderEngineGroupHeader(st enginesTabState, group engineFami
 		toggleText := trf("models.engine.versions_count", "count", strconv.Itoa(len(group.Engines)))
 		toggleAria := trf(pick(expanded, "models.engine.collapse_versions_label", "models.engine.expand_versions_label"),
 			"name", group.Title, "count", strconv.Itoa(len(group.Engines)))
-		sizedIconLabelButton(design.ButtonSecondary, sizeMD, buttonIconTrailing, pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown), toggleText).
+		sizedIconLabelButton(design.ButtonSecondary, design.SizeMD, buttonIconTrailing, pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown), toggleText).
 			Style(style.AlignSelf(style.Center)).Label(toggleAria).OnClick(func() {
 			st.expandedGroups[group.FamilyID] = !expanded
 			s.notify()
@@ -281,7 +281,7 @@ func (s *viewState) renderEngineGroupHeader(st enginesTabState, group engineFami
 }
 
 func (s *viewState) renderEngineGroupSubList(st enginesTabState, group engineFamilyGroup) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0)).Children(func() {
 		cardDivider()
 		ui.Column().Style(
@@ -328,7 +328,7 @@ func (s *viewState) installedEngineGroupBlock(st enginesTabState, group engineFa
 }
 
 func (s *viewState) installedEngineVersionSubRow(st enginesTabState, group engineFamilyGroup, eng core.EngineAsset) {
-	t := tokens()
+	t := design.TokensOf()
 	isDefault := group.DefaultNames[eng.Name]
 	dispVer := core.EngineDisplayVersion(eng)
 	titleVer := cmp.Or(dispVer, core.EngineDisambiguatorLabel(eng), tr("models.engine.version_unknown"))
@@ -338,11 +338,11 @@ func (s *viewState) installedEngineVersionSubRow(st enginesTabState, group engin
 		hWrapCenter(t.Space.Rel.Tight, func() {
 			verEl := truncTextMiddle(titleVer, t.Type.Body, 600, t.Color.FgPrimary, true).Style(style.MaxWidth(style.Percent(100)))
 			if raw := strings.TrimSpace(eng.Version); raw != "" && raw != titleVer {
-				studioTooltipVisual(verEl, raw)
+				design.TooltipVisual(verEl, raw)
 			}
 			if !st.isRemote {
 				badgeLabel, badgeKind := s.engineBadgeState(eng)
-				inlineBadge(badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).Style(style.MinWidth(engineEligibilityBadgeMinWidth()))
+				inlineBadge(badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: design.SizeSM}).Style(style.MinWidth(engineEligibilityBadgeMinWidth()))
 			}
 			s.renderEngineUpdateBadge(eng)
 		}).Style(style.MinWidth(0))

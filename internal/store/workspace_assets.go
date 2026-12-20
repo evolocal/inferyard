@@ -222,17 +222,6 @@ func (w *WorkspaceDB) UpsertEngineMeta(ctx context.Context, r EngineMetaRow, fil
 	})
 }
 
-// DeleteEngineMeta removes an engine cache row (and cascades engine_files).
-func (w *WorkspaceDB) DeleteEngineMeta(ctx context.Context, dirPath string) error {
-	if w == nil || w.db == nil {
-		return ErrClosed
-	}
-	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM engines WHERE dir_path = ?;`, dirPath)
-		return err
-	})
-}
-
 // CountEngines returns the number of cached engine rows in engines.
 func (w *WorkspaceDB) CountEngines(ctx context.Context) (int, error) {
 	if w == nil || w.db == nil {

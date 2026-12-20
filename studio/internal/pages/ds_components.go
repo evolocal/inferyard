@@ -17,7 +17,7 @@ const (
 )
 
 type badgeOptions struct {
-	Size        controlSize
+	Size        design.ControlSize
 	Style       badgeStyle
 	Live        bool
 	LivePattern dots.PatternName
@@ -32,7 +32,7 @@ const (
 
 type noticeBannerOptions struct {
 	Key          string
-	Kind         stateKind
+	Kind         design.StateKind
 	Size         bannerSize
 	Icon         func() *ui.SVG
 	Title        string
@@ -57,8 +57,8 @@ type emptyStateOptions struct {
 	Action      func()
 }
 
-func styleButtonSize(b ui.Element, size controlSize) ui.Element {
-	m := tactileButtonMetricsFor(size)
+func styleButtonSize(b ui.Element, size design.ControlSize) ui.Element {
+	m := design.TactileButtonMetricsFor(size)
 	return b.Style(
 		s.NoShrink(true),
 		s.MinHeight(m.Height),
@@ -71,13 +71,13 @@ func styleButtonSize(b ui.Element, size controlSize) ui.Element {
 	)
 }
 
-func applyButtonVariantStyle(b ui.Element, variant design.ButtonVariant, size controlSize) ui.Element {
+func applyButtonVariantStyle(b ui.Element, variant design.ButtonVariant, size design.ControlSize) ui.Element {
 	c := ui.Current()
-	m := tactileButtonMetricsFor(size)
-	vt := tactileButtonTokensFor(variant, c.Theme().Dark)
+	m := design.TactileButtonMetricsFor(size)
+	vt := design.TactileButtonTokensFor(variant, c.Theme().Dark)
 	applyTactileButtonMaterial(b, vt, m)
 	if variant == design.ButtonLink {
-		b.Style(s.Padding(0, tokens().Space.Rel.Atomic, 0, 0), s.Cursor(s.CursorPointer))
+		b.Style(s.Padding(0, design.TokensOf().Space.Rel.Atomic, 0, 0), s.Cursor(s.CursorPointer))
 	}
 	return b
 }
@@ -91,7 +91,7 @@ type tactileTextButtonSpec struct {
 	pressed        bool
 }
 
-func renderTactileTextButtonContent(b ui.Element, m tactileButtonMetrics, spec tactileTextButtonSpec) {
+func renderTactileTextButtonContent(b ui.Element, m design.TactileButtonMetrics, spec tactileTextButtonSpec) {
 	b.Group()
 	ulThick, ulCol := m.UnderlineThickness, spec.underlineColor
 	var labelEl ui.Element
@@ -99,7 +99,7 @@ func renderTactileTextButtonContent(b ui.Element, m tactileButtonMetrics, spec t
 		ui.Row().Style(s.MinWidth(0), s.Align(s.Center), s.Gap(m.ArrowGap)).Children(func() {
 			if spec.leadingIcon != nil {
 				ui.Box().Style(s.Width(m.IconSize), s.Height(m.IconSize), s.NoShrink(true), s.Padding(0, 0, m.UnderlineOffset, 0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					remixicon.Icon(spec.leadingIcon, m.IconSize, spec.labelColor, b)
+					design.Icon(spec.leadingIcon).Style(s.Width(m.IconSize), s.Height(m.IconSize), s.NoShrink(true), s.TextColor(spec.labelColor)).Role(ui.RoleNone)
 				})
 			}
 			labelWrap := ui.Box().Style(s.MinWidth(0), s.Padding(0, 0, m.UnderlineOffset, 0))
@@ -119,7 +119,7 @@ func renderTactileTextButtonContent(b ui.Element, m tactileButtonMetrics, spec t
 			}
 			if !design.MotionInstant() {
 				arrowAttrs = append(arrowAttrs, ui.Animate(&ui.Transition{
-					Animation: ui.Animation{Duration: scaledButtonDuration(buttonTransformDuration), Ease: motionEaseOut},
+					Animation: ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonTransformDuration), Ease: design.MotionEaseOut},
 					Pose:      true,
 				}))
 			}
@@ -134,15 +134,15 @@ func renderTactileTextButtonContent(b ui.Element, m tactileButtonMetrics, spec t
 	}
 }
 
-func dotBadgeSlotSize(size controlSize) float32 {
-	if size == sizeSM {
+func dotBadgeSlotSize(size design.ControlSize) float32 {
+	if size == design.SizeSM {
 		return 12
 	}
 	return 14
 }
 
-func dotBadgeChrome(size controlSize) float32 {
-	return dotBadgeSlotSize(size) + tokens().Space.Rel.Atomic
+func dotBadgeChrome(size design.ControlSize) float32 {
+	return dotBadgeSlotSize(size) + design.TokensOf().Space.Rel.Atomic
 }
 
 func dotBadgeMinWidth(fontSize, extra float32, labels ...string) float32 {
@@ -156,20 +156,20 @@ func dotBadgeMinWidth(fontSize, extra float32, labels ...string) float32 {
 }
 
 func outlineButton(label string) ui.Element {
-	return sizedButton(design.ButtonOutline, sizeMD, label)
+	return sizedButton(design.ButtonOutline, design.SizeMD, label)
 }
 func tertiaryButton(label string) ui.Element {
-	return sizedButton(design.ButtonOutline, sizeMD, label)
+	return sizedButton(design.ButtonOutline, design.SizeMD, label)
 }
 func ghostButton(label string) ui.Element {
-	return sizedButton(design.ButtonGhost, sizeMD, label)
+	return sizedButton(design.ButtonGhost, design.SizeMD, label)
 }
 func textButton(label string) ui.Element {
-	return sizedButton(design.ButtonLink, sizeMD, label)
+	return sizedButton(design.ButtonLink, design.SizeMD, label)
 }
 
 func iconButton(icon func() *ui.SVG, label string, st design.IconButtonStyle) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	rad := t.Radius.Control
 	if st == design.IconButtonCompact {
 		rad = t.Radius.SM
@@ -180,18 +180,18 @@ func iconButton(icon func() *ui.SVG, label string, st design.IconButtonStyle) ui
 	}
 	if label != "" {
 		b.Label(label)
-		studioTooltip(b, label)
+		design.Tooltip(b, label)
 	}
 	return b
 }
 
-func sizedButton(variant design.ButtonVariant, size controlSize, label string) ui.Element {
+func sizedButton(variant design.ButtonVariant, size design.ControlSize, label string) ui.Element {
 	c := ui.Current()
 	if variant == design.ButtonLink {
-		m := tactileButtonMetricsFor(size)
-		vt := tactileButtonTokensFor(variant, c.Theme().Dark)
+		m := design.TactileButtonMetricsFor(size)
+		vt := design.TactileButtonTokensFor(variant, c.Theme().Dark)
 		b := styleButtonSize(ui.ButtonBase().Role(ui.RoleButton).Style(s.Cursor(s.CursorPointer)), size).
-			Style(s.Padding(0, tokens().Space.Rel.Atomic, 0, 0))
+			Style(s.Padding(0, design.TokensOf().Space.Rel.Atomic, 0, 0))
 		if label != "" {
 			b.Label(label)
 		}
@@ -204,18 +204,18 @@ func sizedButton(variant design.ButtonVariant, size controlSize, label string) u
 	b := styleButtonSize(design.Button(label, variant), size)
 	b = applyButtonVariantStyle(b, variant, size)
 	if label != "" {
-		tooltipOnParentIfTruncated(b, b, label, tactileButtonMetricsFor(size).LabelSize, 600)
+		tooltipOnParentIfTruncated(b, b, label, design.TactileButtonMetricsFor(size).LabelSize, 600)
 	}
 	return b
 }
 
-func badge(label string, kind stateKind, opts badgeOptions) ui.Element {
+func badge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
 	c := ui.Current()
-	t := tokens()
-	scale := stateScale(kind)
+	t := design.TokensOf()
+	scale := design.StateScale(kind)
 	fontSize := t.Type.Caption
 	padY, padX := t.Space.Inset.MicroY, t.Space.Inset.NestedX
-	if opts.Size == sizeSM {
+	if opts.Size == design.SizeSM {
 		fontSize = c.Theme().Rem(.86)
 		padY, padX = t.Space.Inset.MicroY, t.Space.Inset.MicroX
 	}
@@ -230,10 +230,10 @@ func badge(label string, kind stateKind, opts badgeOptions) ui.Element {
 					if pat == "" {
 						pat = dots.PatternOrbit
 					}
-					dotLoader(pat, slotSize, scale.Solid, "")
+					design.DotLoader(pat, slotSize, scale.Solid, "")
 				} else {
 					dotSize := float32(6)
-					if opts.Size == sizeSM {
+					if opts.Size == design.SizeSM {
 						dotSize = 5
 					}
 					ui.Box().Style(s.Width(dotSize), s.Height(dotSize), s.NoShrink(true), s.Radius(t.Radius.Full), s.Background(scale.Solid))
@@ -259,23 +259,23 @@ func badge(label string, kind stateKind, opts badgeOptions) ui.Element {
 	return el
 }
 
-func defaultStateIcon(kind stateKind) func() *ui.SVG {
+func defaultStateIcon(kind design.StateKind) func() *ui.SVG {
 	switch kind {
-	case stateSuccess:
+	case design.StateSuccess:
 		return remixicon.CircleCheck
-	case stateWarning:
+	case design.StateWarning:
 		return remixicon.TriangleAlert
-	case stateDanger:
+	case design.StateDanger:
 		return remixicon.CircleAlert
 	default:
 		return remixicon.Info
 	}
 }
 
-func semanticAccentColor(scale stateColorScale) s.Color {
+func semanticAccentColor(scale design.StateColorScale) s.Color {
 	c := ui.Current()
 	if c.Preferences().HighContrast {
-		return tokens().Color.FgPrimary
+		return design.TokensOf().Color.FgPrimary
 	}
 	if c.Theme().Dark {
 		return scale.Fg
@@ -283,9 +283,9 @@ func semanticAccentColor(scale stateColorScale) s.Color {
 	return scale.Solid
 }
 
-func applyNeutralNoticeStrip(el ui.Element, scale stateColorScale, compact bool) ui.Element {
+func applyNeutralNoticeStrip(el ui.Element, scale design.StateColorScale, compact bool) ui.Element {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	padY, padX := t.Space.Inset.NestedX, t.Space.Inset.Surface
 	if compact {
 		padY, padX = t.Space.Inset.NestedY, t.Space.Inset.NestedX
@@ -302,26 +302,26 @@ func isQuietInlineNotice(opts noticeBannerOptions) bool {
 		return false
 	}
 	switch opts.Kind {
-	case stateWarning, stateDanger:
+	case design.StateWarning, design.StateDanger:
 		return false
 	default:
 		return true
 	}
 }
 
-func applyNoticeBannerSurface(el ui.Element, kind stateKind, scale stateColorScale, compact, hasDetails bool) ui.Element {
+func applyNoticeBannerSurface(el ui.Element, kind design.StateKind, scale design.StateColorScale, compact, hasDetails bool) ui.Element {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	if hasDetails {
 		el.Style(s.Padding(t.Card.PaddingY, t.Card.PaddingX), s.Radius(t.Radius.Surface))
 		if c.Preferences().HighContrast {
 			return design.ApplyBorderOverlay(el.Style(s.Background(t.Color.Surface)), 1.5, scale.Solid, t.Radius.Surface)
 		}
 		border := t.Color.BorderDefault
-		if kind == stateDanger || kind == stateWarning {
+		if kind == design.StateDanger || kind == design.StateWarning {
 			border = scale.Border
 		}
-		return applyShadow(el.Style(s.Background(t.Color.Surface), s.BorderWidth(t.Card.Edge), s.BorderColor(border)), t.Elevation.XS)
+		return design.ApplyShadow(el.Style(s.Background(t.Color.Surface), s.BorderWidth(t.Card.Edge), s.BorderColor(border)), t.Elevation.XS)
 	}
 	padY, padX := t.Space.Inset.NestedX, t.Space.Inset.Surface
 	rad := t.Radius.Inset
@@ -333,14 +333,14 @@ func applyNoticeBannerSurface(el ui.Element, kind stateKind, scale stateColorSca
 	if c.Preferences().HighContrast {
 		return design.ApplyBorderOverlay(el.Style(s.Background(t.Color.Surface)), 1.5, scale.Solid, rad)
 	}
-	if kind == stateDanger || kind == stateWarning {
+	if kind == design.StateDanger || kind == design.StateWarning {
 		return el.Style(s.Background(scale.SubtleBg), s.BorderWidth(1), s.BorderColor(scale.Border))
 	}
 	return el.Style(s.Background(t.Color.Sunken), s.BorderWidth(1), s.BorderColor(t.Color.BorderSubtle))
 }
 
-func noticeIconBadge(icon func() *ui.SVG, scale stateColorScale) {
-	t := tokens()
+func noticeIconBadge(icon func() *ui.SVG, scale design.StateColorScale) {
+	t := design.TokensOf()
 	box := ui.Box().Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(t.Radius.Control), s.Align(s.Center), s.Justify(s.Center), s.Background(scale.SubtleBg), s.BorderWidth(1), s.BorderColor(pick(currentPreferences().HighContrast, scale.Solid, s.Transparent)))
 	box.Children(func() {
 		design.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(semanticAccentColor(scale))).Role(ui.RoleNone)
@@ -348,7 +348,7 @@ func noticeIconBadge(icon func() *ui.SVG, scale stateColorScale) {
 }
 
 func renderNoticeBodyText(opts noticeBannerOptions, compact, quietInfo bool) {
-	t := tokens()
+	t := design.TokensOf()
 	if opts.Title != "" {
 		size := t.Type.Body
 		if compact {
@@ -382,8 +382,8 @@ func noticeBanner(opts noticeBannerOptions) {
 	if opts.Title == "" && opts.Message == "" && opts.Actions == nil && opts.Details == nil {
 		return
 	}
-	t := tokens()
-	scale := stateScale(opts.Kind)
+	t := design.TokensOf()
+	scale := design.StateScale(opts.Kind)
 	icon := opts.Icon
 	if icon == nil {
 		icon = defaultStateIcon(opts.Kind)
@@ -420,17 +420,17 @@ func infoBanner(message string) {
 	if message == "" {
 		return
 	}
-	noticeBanner(noticeBannerOptions{Kind: stateInfo, Message: message})
+	noticeBanner(noticeBannerOptions{Kind: design.StateInfo, Message: message})
 }
 
 func emptyState(opts emptyStateOptions) {
-	t := tokens()
+	t := design.TokensOf()
 	col := ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Card.EmptyPadding, t.Space.Inset.Surface))
 	switch opts.Surface {
 	case emptyCard:
-		applyMaterial(col, materialCard)
+		design.ApplyMaterial(col, design.MaterialCard)
 	case emptySunken:
-		applyMaterial(col, materialSunken)
+		design.ApplyMaterial(col, design.MaterialSunken)
 	}
 	col.Children(func() {
 		if opts.Icon != nil {

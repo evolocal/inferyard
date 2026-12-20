@@ -260,7 +260,7 @@ func (s *viewState) renderServicesMagpieButton() {
 }
 
 func (s *viewState) usageMagpieSection() {
-	t := tokens()
+	t := design.TokensOf()
 	gw := s.gatewayStatusSnapshot()
 	gwUnavailable := strings.TrimSpace(gw.Error) != "" || strings.TrimSpace(s.magpie.lastStatus.GatewayError) != ""
 	gatewaySummary := tr("services.magpie.status.gateway_unavailable")
@@ -320,25 +320,25 @@ func magpieProviderReady(st core.MagpieStatus) bool {
 		st.ProviderCurrentExposed
 }
 
-func magpieStatusBadgeInfo(st core.MagpieStatus) (string, stateKind) {
+func magpieStatusBadgeInfo(st core.MagpieStatus) (string, design.StateKind) {
 	switch {
 	case strings.TrimSpace(st.GatewayError) != "":
-		return tr("services.magpie.status.gateway_unavailable"), stateWarning
+		return tr("services.magpie.status.gateway_unavailable"), design.StateWarning
 	case !st.Installed && !st.Running:
-		return tr("services.magpie.status.not_found"), stateWarning
+		return tr("services.magpie.status.not_found"), design.StateWarning
 	case magpieProviderReady(st):
-		return tr("services.magpie.status.ready"), stateSuccess
+		return tr("services.magpie.status.ready"), design.StateSuccess
 	case st.ProviderConfigured && !st.ProviderEnabled:
-		return tr("services.magpie.status.provider_disabled"), stateWarning
+		return tr("services.magpie.status.provider_disabled"), design.StateWarning
 	case st.ProviderConfigured && (!st.ProviderURLMatches || !st.ProviderCurrentExposed):
-		return tr("services.magpie.status.needs_update"), stateWarning
+		return tr("services.magpie.status.needs_update"), design.StateWarning
 	default:
-		return tr("services.magpie.status.needs_connect"), stateInfo
+		return tr("services.magpie.status.needs_connect"), design.StateInfo
 	}
 }
 
 func (s *viewState) renderMagpieDialogHeader(title string) {
-	t := tokens()
+	t := design.TokensOf()
 	badgeText, badgeKind := magpieStatusBadgeInfo(s.magpie.lastStatus)
 	hRow(t.Space.Rel.Group, func() {
 		brandIconBox(32, t.Radius.SM, func() {
@@ -346,7 +346,7 @@ func (s *viewState) renderMagpieDialogHeader(title string) {
 		})
 		hWrap(t.Space.Rel.Tight, func() {
 			heading(title, 2)
-			inlineBadge(badgeText, badgeKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
+			inlineBadge(badgeText, badgeKind, badgeOptions{Size: design.SizeSM, Style: badgeSoft})
 		}).Style(style.Grow(1), style.MinWidth(0))
 		refreshIconButton(tr("services.magpie.action.recheck"), s.magpie.detecting).Key("magpie-recheck").
 			Disabled(s.magpie.detecting).OnClick(func() {
@@ -357,12 +357,12 @@ func (s *viewState) renderMagpieDialogHeader(title string) {
 }
 
 func (s *viewState) renderMagpieStepRow(stepNum string, done bool, text string) {
-	t := tokens()
+	t := design.TokensOf()
 	hRow(t.Space.Rel.Tight, func() {
 		badgeSize := float32(20)
 		bg, fg := brandIconTileBg(), t.Color.FgSecondary
 		if done {
-			sc := stateScale(stateSuccess)
+			sc := design.StateScale(design.StateSuccess)
 			bg, fg = sc.SubtleBg, sc.Fg
 		}
 		stepAttrs := []style.Attr{
@@ -385,7 +385,7 @@ func (s *viewState) renderMagpieStepRow(stepNum string, done bool, text string) 
 }
 
 func (s *viewState) renderMagpieDialogBody() {
-	t, st := tokens(), s.magpie.lastStatus
+	t, st := design.TokensOf(), s.magpie.lastStatus
 	gwErr := strings.TrimSpace(st.GatewayError)
 	hasMagpie := st.Installed || st.Running
 	providerReady := magpieProviderReady(st)
@@ -422,7 +422,7 @@ func (s *viewState) renderMagpieDialogBody() {
 	}).Key("magpie-steps")
 
 	if gwErr != "" {
-		compactNotice(stateWarning, trf("services.magpie.dialog.gateway_unavailable_hint", "error", gwErr))
+		compactNotice(design.StateWarning, trf("services.magpie.dialog.gateway_unavailable_hint", "error", gwErr))
 		return
 	}
 
@@ -450,7 +450,7 @@ func (s *viewState) renderMagpieDialogBody() {
 	}).Key("magpie-info-box")
 
 	if s.magpie.openFailed {
-		compactNotice(stateWarning, tr("services.magpie.dialog.open_failed_hint"))
+		compactNotice(design.StateWarning, tr("services.magpie.dialog.open_failed_hint"))
 	}
 }
 

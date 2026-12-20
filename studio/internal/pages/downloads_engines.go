@@ -17,18 +17,18 @@ import (
 )
 
 func (s *viewState) downloadsEnginesTab() {
-	st, t, hostPlatform := s.ensureDownloadsUI(), tokens(), s.downloadsHostPlatform()
+	st, t, hostPlatform := s.ensureDownloadsUI(), design.TokensOf(), s.downloadsHostPlatform()
 	recommended := s.recommendedEngineFamilies()
 	prefersCUDA := s.localPrefersCUDA()
 	managed, externalApps, otherPlatform, hasSupportedManaged := s.engineCatalogGroups(st, hostPlatform)
 	vStack(t.Space.Rel.Section, func() {
 		collapseReveal("downloads-catalog-engines-section", len(managed) > 0, t.Space.Rel.Tight, func() {
 			heading(tr("library.section.catalog_engines"), 2)
-			applyMaterial(ui.Column().Style(style.MinWidth(0), style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, t.Card.PaddingX), style.Gap(0)), materialCard).Children(func() {
-				staggerColumn("downloads-catalog-engines-list", 0, func(items *staggerList) {
+			design.ApplyMaterial(ui.Column().Style(style.MinWidth(0), style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, t.Card.PaddingX), style.Gap(0)), design.MaterialCard).Children(func() {
+				staggerColumn("downloads-catalog-engines-list", 0, func(items *design.StaggerList) {
 					for i, fam := range managed {
 						idx, family := i, fam
-						items.item("cat-eng-"+family.ID, func() {
+						items.Item("cat-eng-"+family.ID, func() {
 							if idx > 0 {
 								cardDivider()
 							}
@@ -44,7 +44,7 @@ func (s *viewState) downloadsEnginesTab() {
 		}
 		s.renderExternalEngineApps(st, hostPlatform, externalApps, recommended)
 		if len(otherPlatform) > 0 {
-			componentFoldKeyed("downloads-other-platform-engines", trf("downloads.engines.other_platform_fold", "count", strconv.Itoa(len(otherPlatform))), func() {
+			design.FoldKeyed("downloads-other-platform-engines", trf("downloads.engines.other_platform_fold", "count", strconv.Itoa(len(otherPlatform))), func() {
 				vStack(0, func() {
 					for i, fam := range otherPlatform {
 						if i > 0 {
@@ -56,7 +56,7 @@ func (s *viewState) downloadsEnginesTab() {
 			})
 		}
 		urlSig := bindSignal(&st.customEngineURL, false)
-		componentFoldKeyed("downloads-custom-engine-url", tr("downloads.engines.custom_url_fold"), func() {
+		design.FoldKeyed("downloads-custom-engine-url", tr("downloads.engines.custom_url_fold"), func() {
 			vStack(t.Space.Rel.Tight, func() {
 				submitEngineURL := func() {
 					raw := urlSig.Peek()
@@ -119,7 +119,7 @@ func (s *viewState) engineCatalogGroups(st *downloadsUIState, hostPlatform strin
 
 func catalogEngineStatusBadgeMinWidth() float32 {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	return dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		tr("downloads.badge.installing"),
 		tr("downloads.badge.installed"),
@@ -140,7 +140,7 @@ type catalogEngineRowSpec struct {
 }
 
 func (s *viewState) renderCatalogEngineRow(spec catalogEngineRowSpec) {
-	t := tokens()
+	t := design.TokensOf()
 	rowAttrs := []style.Attr{
 		style.Width(style.Fill), style.Align(style.Center),
 		style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY), style.Radius(t.Radius.Control),
@@ -169,7 +169,7 @@ func (s *viewState) renderCatalogEngineRow(spec catalogEngineRowSpec) {
 				}
 				if spec.showRec {
 					ui.Box().Key(spec.key+"-rec-badge").Style(style.NoShrink(true), style.AlignSelf(style.Center), collapseTransition()).Children(func() {
-						smBadge(tr("engines.badge.recommended"), stateActive, badgeSoft)
+						smBadge(tr("engines.badge.recommended"), design.StateActive, badgeSoft)
 					})
 				}
 				if spec.statusBadges != nil {
@@ -189,7 +189,7 @@ func (s *viewState) renderCatalogEngineRow(spec catalogEngineRowSpec) {
 				if spec.onOpen != nil {
 					actWrap.OnClick(func() {})
 				}
-				studioTooltipGroup(actWrap, spec.actions)
+				design.TooltipGroup(actWrap, spec.actions)
 			}
 			if spec.onOpen != nil {
 				design.Icon(remixicon.ChevronRight).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
@@ -218,9 +218,9 @@ func (s *viewState) engineFamilyRow(recommended bool, fam core.EngineFamilyCatal
 				minW := catalogEngineStatusBadgeMinWidth()
 				ui.Box().Key("cat-eng-status-"+fam.ID).Style(style.NoShrink(true), style.AlignSelf(style.Center), collapseTransition()).Children(func() {
 					if releaseInstalled {
-						smBadge(tr("downloads.badge.installed"), stateSuccess, badgeSoft).Style(style.MinWidth(minW))
+						smBadge(tr("downloads.badge.installed"), design.StateSuccess, badgeSoft).Style(style.MinWidth(minW))
 					} else {
-						smBadge(tr("downloads.badge.installing"), stateActive, badgeSoft).Style(style.MinWidth(minW))
+						smBadge(tr("downloads.badge.installing"), design.StateActive, badgeSoft).Style(style.MinWidth(minW))
 					}
 				})
 			}
@@ -278,7 +278,7 @@ func (s *viewState) externalEngineAppRow(recommended bool, fam core.EngineFamily
 			if s.isEngineFamilyInstalled(fam.ID) {
 				minW := catalogEngineStatusBadgeMinWidth()
 				ui.Box().Key("cat-ext-status-"+fam.ID).Style(style.NoShrink(true), style.AlignSelf(style.Center), collapseTransition()).Children(func() {
-					smBadge(tr("common.badge.linked"), stateSuccess, badgeSoft).Style(style.MinWidth(minW))
+					smBadge(tr("common.badge.linked"), design.StateSuccess, badgeSoft).Style(style.MinWidth(minW))
 				})
 			}
 		},
@@ -300,7 +300,7 @@ func (s *viewState) externalEngineAppRow(recommended bool, fam core.EngineFamily
 }
 
 func (s *viewState) otherPlatformEngineRow(fam core.EngineFamilyCatalog) {
-	st, t := s.ensureDownloadsUI(), tokens()
+	st, t := s.ensureDownloadsUI(), design.TokensOf()
 	rel := resolveEngineRelease(st.selectedRelease[fam.ID], fam.Releases)
 	firstPlatform := "any"
 	if platforms := rel.Platforms(); len(platforms) > 0 {

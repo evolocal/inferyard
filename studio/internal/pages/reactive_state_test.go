@@ -236,9 +236,9 @@ func TestWindowStateSurvivesRepeatedRefreshes(t *testing.T) {
 		label := tr("services.params.advanced_fold")
 		tt := reactiveTester(s, func() {
 			host := ui.Column()
-			beginViewSwapKeyed("test.services", "services", 2, false)
+			design.BeginViewSwapKeyed("test.services", "services", 2, false)
 			host.Children(func() {
-				componentFoldKeyed("service-params-advanced", label, func() { ui.Text("check-panel") })
+				design.FoldKeyed("service-params-advanced", label, func() { ui.Text("check-panel") })
 			})
 		})
 		defer tt.Close()
@@ -306,7 +306,7 @@ func TestCopyToClipboardFlushesToastWithoutManualNotify(t *testing.T) {
 func TestSpotlightCompactSizeColumnFitsThreeDigitMiB(t *testing.T) {
 	var colW, sample400, sample100 float32
 	tt := renderThemed(func() {
-		t := tokens()
+		t := design.TokensOf()
 		colW = spotlightCompactSizeColWidth(t)
 		sample400 = cachedMeasureTextWidth("400.54 MiB", t.Type.Caption, 400, true)
 		sample100 = cachedMeasureTextWidth("100.57 MiB", t.Type.Caption, 400, true)

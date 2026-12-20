@@ -187,7 +187,7 @@ func (s *viewState) leftNav() { s.renderLeftNav(true) }
 
 func (s *viewState) renderLeftNav(fillHeight bool) {
 	defer s.bindFrameViewState()()
-	t := tokens()
+	t := design.TokensOf()
 	navBody := func(rightPad float32) {
 		vStack(t.Space.Rel.Tight, func() {
 			s.nodeSwitcher()
@@ -197,7 +197,7 @@ func (s *viewState) renderLeftNav(fillHeight bool) {
 					vStack(t.Space.Rel.Atomic, func() {
 						design.Text(tr("shell.nav.dev_env")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.ShellLabel), style.Balance(true))
 						srcTxt := design.Text(paths.SourceLabel).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-						studioTooltipIfTruncated(srcTxt, paths.SourceLabel, paths.SourceLabel, t.Type.ShellDetail, false)
+						design.TooltipIfTruncated(srcTxt, paths.SourceLabel, paths.SourceLabel, t.Type.ShellDetail, false)
 					}).Style(style.MinWidth(0), style.Padding(0, t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedY))
 				}
 			}
@@ -267,9 +267,9 @@ func (s *viewState) renderLeftNav(fillHeight bool) {
 }
 
 func (s *viewState) sidebarFooterBar() {
-	t := tokens()
+	t := design.TokensOf()
 	bar := ui.Row().Key("sidebar-footer-bar").Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, t.Space.Inset.NestedY), style.Gap(t.Space.Rel.Atomic))
-	studioTooltipGroup(bar, func() {
+	design.TooltipGroup(bar, func() {
 		horizontalFadeStrip("sidebar-status", fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true, ArrowWidth: 16, FadeWidth: 18}, func() {
 			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.NoShrink(true)).Children(func() { s.sidebarStatusArea() })
 		}).Style(style.Grow(1), style.Shrink(1))
@@ -282,7 +282,7 @@ func (s *viewState) sidebarFooterBar() {
 }
 
 func (s *viewState) sidebarSettingsIcon() {
-	t := tokens()
+	t := design.TokensOf()
 	label, active := tr("nav.settings"), canonicalPageID(s.selected) == "settings"
 	fg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary)
 	btn := ui.Box().Key("nav-settings").Style(style.Width(sidebarFooterIconSize), style.Height(sidebarFooterIconSize), style.Radius(t.Radius.Control), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).
@@ -299,12 +299,14 @@ func (s *viewState) sidebarSettingsIcon() {
 		s.notify()
 	})
 	guardElementPress(btn)
-	btn.Children(func() { remixicon.Icon(remixicon.Settings, 15, fg, btn) })
-	studioTooltip(btn, label)
+	btn.Children(func() {
+		design.Icon(remixicon.Settings).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
+	})
+	design.Tooltip(btn, label)
 }
 
 func (s *viewState) sidebarFeedbackIcon() {
-	t := tokens()
+	t := design.TokensOf()
 	label := tr("feedback.action.sidebar")
 	btn := ui.Box().Key("nav-feedback").Style(
 		style.Width(sidebarFooterIconSize), style.Height(sidebarFooterIconSize), style.Radius(t.Radius.Control),
@@ -318,8 +320,10 @@ func (s *viewState) sidebarFeedbackIcon() {
 		s.openFeedbackDialogGeneral()
 		s.notify()
 	})
-	btn.Children(func() { remixicon.Icon(remixicon.MessageSquare, 15, t.Color.FgSecondary, btn) })
-	studioTooltip(btn, label)
+	btn.Children(func() {
+		design.Icon(remixicon.MessageSquare).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
+	})
+	design.Tooltip(btn, label)
 }
 
 type sidebarNavRowSpec struct {
@@ -337,10 +341,10 @@ func renderSidebarCountPill(countText string, countLive bool) {
 	if countText == "" {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	bg, txtFg := t.Color.Canvas, t.Color.FgSecondary
 	if countLive {
-		sc := stateScale(stateSuccess)
+		sc := design.StateScale(design.StateSuccess)
 		bg, txtFg = sc.SubtleBg, sc.Fg
 	}
 	pillFont := currentTheme().Rem(.78)
@@ -356,7 +360,7 @@ func renderSidebarCountPill(countText string, countLive bool) {
 
 func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 	id, label, icon, countText, countLive, activity, updateHint, trailing := spec.id, spec.label, spec.icon, spec.countText, spec.countLive, spec.activity, spec.updateHint, spec.trailing
-	t := tokens()
+	t := design.TokensOf()
 	active := canonicalPageID(s.selected) == id
 	fg, iconFg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary), pick(active, t.Color.Accent, t.Color.FgSecondary)
 	renderButton := func(btn, bgTarget ui.Element) {
@@ -376,7 +380,9 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 		})
 		var txt ui.Element
 		btn.Children(func() {
-			sidebarIconSlot(func() { remixicon.Icon(icon, 15, iconFg, btn) })
+			sidebarIconSlot(func() {
+				design.Icon(icon).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(iconFg)).Role(ui.RoleNone)
+			})
 			txtAttrs := []style.Attr{style.FontSize(t.Type.Body), style.TextColor(fg), style.Grow(1), style.MinWidth(0), style.SingleLine(true)}
 			if active {
 				txtAttrs = append(txtAttrs, style.FontWeight(style.Bold))
@@ -386,14 +392,14 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 			txt = ui.Text(label).Style(txtAttrs...)
 			if activity != "" {
 				ui.Box().Key("nav-act-"+id).Style(style.NoShrink(true), collapseTransition()).Children(func() {
-					dotLoader(dots.PatternSpinner, 12, t.Color.Active.Fg, "")
+					design.DotLoader(dots.PatternSpinner, 12, t.Color.Active.Fg, "")
 				})
 			} else if updateHint != "" {
 				dotHost := ui.Box().Key("nav-upd-"+id).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), collapseTransition())
 				dotHost.Children(func() {
 					ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.Background(t.Color.Active.Solid))
 				})
-				studioTooltip(dotHost, updateHint)
+				design.Tooltip(dotHost, updateHint)
 			}
 			renderSidebarCountPill(countText, countLive)
 		})
@@ -441,7 +447,7 @@ func (s *viewState) newTaskPlusButton() {
 		s.openRemoteNewBenchmark()
 		s.navigateTo("benchmarks", "")
 	}
-	hint, onCreate := s.benchmarkCreateAction(contextLocale(), s.newBenchmark, onRemote)
+	hint, onCreate := s.benchmarkCreateAction(design.ContextLocale(), s.newBenchmark, onRemote)
 	label := tr("shell.nav.new_task")
 	if hint == "" {
 		iconButton(remixicon.Plus, label, design.IconButtonCompact).

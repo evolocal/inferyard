@@ -2,7 +2,7 @@ package core
 
 import (
 	"context"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/localnode"
 	"os"
 	"path/filepath"

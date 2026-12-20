@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"runtime"
 	"slices"
 	"strconv"
@@ -191,7 +192,7 @@ func sweepContextOptions(model core.ModelAsset, hasModel bool) []sweepAxisOption
 }
 
 func sweepAxisLabelFor(field core.RunParamField) string {
-	return l10n.T(contextLocale(), "sweep.axis."+string(field))
+	return l10n.T(design.ContextLocale(), "sweep.axis."+string(field))
 }
 
 func sweepAxisLabel(field core.RunParamField) string {
@@ -199,11 +200,11 @@ func sweepAxisLabel(field core.RunParamField) string {
 }
 
 func sweepExcludeLabelFor(reason string) string {
-	return l10n.T(contextLocale(), "sweep.exclude."+reason)
+	return l10n.T(design.ContextLocale(), "sweep.exclude."+reason)
 }
 
 func sweepValueSummaryFor(field core.RunParamField, value string) string {
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	switch field {
 	case core.SweepAxisContextSize:
 		if n, err := strconv.ParseInt(value, 10, 64); err == nil {

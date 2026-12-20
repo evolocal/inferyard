@@ -42,7 +42,7 @@ func (s *viewState) isCatalogSpotlightPending(opts unifiedCatalogOpts) bool {
 }
 
 func renderCatalogSpotlightSkeleton(opts unifiedCatalogOpts) {
-	t := tokens()
+	t := design.TokensOf()
 	bar := func(w, h float32) {
 		ui.Box().Style(style.Width(w), style.Height(h), style.Radius(t.Radius.XS), style.Background(t.Color.Sunken))
 	}
@@ -54,7 +54,7 @@ func renderCatalogSpotlightSkeleton(opts unifiedCatalogOpts) {
 			}
 		})
 	}
-	applyMaterial(ui.Column().Key("spot-skeleton-primary-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(230), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), materialCard).Children(func() {
+	design.ApplyMaterial(ui.Column().Key("spot-skeleton-primary-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(230), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
 			bar(160, 14)
 			bar(84, 22)
@@ -74,7 +74,7 @@ func renderCatalogSpotlightSkeleton(opts unifiedCatalogOpts) {
 		})
 	})
 	sideRowH := max(float32(50), singleLineTextHeight(t.Type.Body)+captionLineHeight()+t.Space.Rel.Tight*2+2)
-	applyMaterial(ui.Column().Key("spot-skeleton-sides-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0)), materialCard).Children(func() {
+	design.ApplyMaterial(ui.Column().Key("spot-skeleton-sides-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0)), design.MaterialCard).Children(func() {
 		for i := range 3 {
 			if i > 0 {
 				cardDivider()
@@ -93,7 +93,7 @@ func renderCatalogSpotlightSkeleton(opts unifiedCatalogOpts) {
 }
 
 func renderCatalogGridSkeleton(opts unifiedCatalogOpts) {
-	t := tokens()
+	t := design.TokensOf()
 	bar := func(w, h float32) {
 		ui.Box().Style(style.Width(w), style.Height(h), style.Radius(t.Radius.XS), style.Background(t.Color.Sunken))
 	}
@@ -113,8 +113,8 @@ func renderCatalogGridSkeleton(opts unifiedCatalogOpts) {
 		})
 		ui.Box().Key("catalog-skeleton-grid-"+opts.nodeKey).Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
 			for i := range cols * 2 {
-				applyMaterial(ui.Column().Key(fmt.Sprintf("catalog-skeleton-card-%s-%d", opts.nodeKey, i)).
-					Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(230), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), materialCard).Children(func() {
+				design.ApplyMaterial(ui.Column().Key(fmt.Sprintf("catalog-skeleton-card-%s-%d", opts.nodeKey, i)).
+					Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(230), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
 						ui.Box().Style(style.Width(32), style.Height(32), style.NoShrink(true), style.Radius(t.Radius.Control), style.Background(t.Color.Sunken))
 						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -138,7 +138,7 @@ func (s *viewState) renderCatalogSpotlightHeader(opts unifiedCatalogOpts) {
 	if opts.hideHeading && !opts.showBrowseAll {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		if !opts.hideHeading {
 			heading(trf("models.catalog.spot.heading", "target", opts.targetLabel), 2).Style(style.Grow(1), style.MinWidth(0))
@@ -161,7 +161,7 @@ func (s *viewState) renderCatalogSpotlight(snap inferyard.ModelCatalogSnapshot, 
 		primaryFam, hasPrimary = findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
 	}
 	pending := !hasPrimary && s.isCatalogSpotlightPending(opts)
-	t, prefix := tokens(), cmp.Or(opts.keyPrefix, "overview")
+	t, prefix := design.TokensOf(), cmp.Or(opts.keyPrefix, "overview")
 	collapseReveal(prefix+"-spotlight-"+opts.nodeKey, hasPrimary || pending, t.Space.Rel.Tight, func() {
 		ui.Column().Key(prefix+"-spotlight-body-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight), sizeHeightTransition()).Children(func() {
 			if !hasPrimary {
@@ -178,13 +178,13 @@ func (s *viewState) renderCatalogSpotlight(snap inferyard.ModelCatalogSnapshot, 
 }
 
 func (s *viewState) renderCatalogSpotlightPrimaryHeader(fam inferyard.ModelCatalogFamily, plan catalogLaunch, opts unifiedCatalogOpts) {
-	t := tokens()
+	t := design.TokensOf()
 	hCenter(t.Space.Rel.Atomic, func() {
-		design.Icon(remixicon.Star).Style(style.Width(16), style.Height(16), style.TextColor(stateScale(stateInfo).Fg))
-		ui.Text(tr(pick(s.catalogEngineFilterActive(), "models.catalog.spot.engine_badge", "models.catalog.spot.primary_badge"))).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(stateScale(stateInfo).Fg), style.MinWidth(0))
+		design.Icon(remixicon.Star).Style(style.Width(16), style.Height(16), style.TextColor(design.StateScale(design.StateInfo).Fg))
+		ui.Text(tr(pick(s.catalogEngineFilterActive(), "models.catalog.spot.engine_badge", "models.catalog.spot.primary_badge"))).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(design.StateScale(design.StateInfo).Fg), style.MinWidth(0))
 		ui.Box().Style(style.Grow(1))
 		label := trf("models.catalog.variants_count", "count", len(fam.Variants))
-		sizedIconLabelButton(design.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label).
+		sizedIconLabelButton(design.ButtonGhost, design.SizeSM, buttonIconTrailing, remixicon.ChevronRight, label).
 			Label(trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))).OnClick(func() {
 			s.openModelFamilyDrawer(opts.nodeKey, fam.ID, fam.BestVariant.ID)
 			s.notify()
@@ -249,7 +249,7 @@ func catalogSpeedMetric(v inferyard.ModelCatalogVariant, local float64) (string,
 }
 
 func renderCatalogSpotlightMetrics(v inferyard.ModelCatalogVariant, localSpeed float64) {
-	t := tokens()
+	t := design.TokensOf()
 	scoreVal := tr("models.catalog.unmeasured")
 	suite := "zh-core"
 	if v.Evidence != nil && v.Evidence.Suite != "" {
@@ -282,7 +282,7 @@ func renderCatalogSpotlightMetrics(v inferyard.ModelCatalogVariant, localSpeed f
 }
 
 func (s *viewState) renderCatalogSpotlightPrimary(fam inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
-	t := tokens()
+	t := design.TokensOf()
 	plan := s.catalogLaunchFor(fam, fam.BestVariant)
 	v := plan.variant
 	v.Fit = plan.fit
@@ -302,7 +302,7 @@ func spotlightCompactSizeColWidth(t design.Tokens) float32 {
 }
 
 func (s *viewState) renderCatalogSpotlightSidePicks(snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
-	t := tokens()
+	t := design.TokensOf()
 	refSample := trf("models.catalog.metric.reference_rate", "rate", "199.9")
 	speedColW := max(
 		tabularSampleWidth(refSample, t.Type.Caption, 400),
@@ -372,7 +372,7 @@ func splitSpotMetricValueUnit(raw string) (val, unit string) {
 }
 
 func renderCatalogSpotMetric(value, label string) {
-	t := tokens()
+	t := design.TokensOf()
 	val, unit := splitSpotMetricValueUnit(value)
 	ui.Column().Style(style.Align(style.Start), style.Grow(1), style.MinWidth(92), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 		secondaryCaption(label).Style(style.FontSize(t.Type.ShellLabel), style.MinHeight(shellLabelLineHeight()), style.SingleLine(true))

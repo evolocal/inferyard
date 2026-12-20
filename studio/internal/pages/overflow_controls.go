@@ -149,7 +149,7 @@ func fadeStripScrollRegistry() *fadeStripHostRegistry {
 	})
 }
 
-func renderFadeStripArrow(key string, left bool, arrowW float32, t designTokens, onClick func()) {
+func renderFadeStripArrow(key string, left bool, arrowW float32, t design.Tokens, onClick func()) {
 	hovered := false
 	var chev ui.Element
 	edge := pick(left, style.Left(0), style.Right(0))
@@ -171,7 +171,7 @@ func renderFadeStripArrow(key string, left bool, arrowW float32, t designTokens,
 // in a horizontal scroll container that fades ONLY the edge(s) where more content sits
 // and shows quiet edge chevron controls over the cleared edge.
 func horizontalFadeStrip(key string, opts fadeStripOptions, build func()) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	maxW := opts.MaxWidthPercent
 	if maxW <= 0 {
 		maxW = 100
@@ -314,7 +314,7 @@ func verticalFadeScrollBleed(key string, maxH float32, label string, bleed float
 		sv.Children(build)
 		design.RenderOverlayScrollbars(host, sv, design.OverlayScrollbarOptions{
 			Key: "vfade-" + key, Scroll: st, Vertical: true,
-			HitZoneWidth: min(design.ScrollbarHitZoneWidth, rightPad), SurfaceColor: tokens().Color.Elevated,
+			HitZoneWidth: min(design.ScrollbarHitZoneWidth, rightPad), SurfaceColor: design.TokensOf().Color.Elevated,
 		})
 	})
 	return host

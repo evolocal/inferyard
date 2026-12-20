@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"inferyard/internal/platforms"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"

@@ -20,8 +20,8 @@ const (
 )
 
 func (s *viewState) renderInstalledModelsHeader(isRemote bool, node core.NodeSnapshot, reg core.Registry) {
-	t := tokens()
-	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+	t := design.TokensOf()
+	design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 		ui.Box().Key("installed-models-heading").Style(style.NoShrink(true), style.MinWidth(0), siblingPositionTransition()).Children(func() {
 			heading(tr("models.section.installed_models"), 2)
 		})
@@ -49,7 +49,7 @@ func (s *viewState) renderInstalledModelsHeader(isRemote bool, node core.NodeSna
 }
 
 func (s *viewState) renderInstalledModelsResults(isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key("library-installed-models-results-"+node.Record.NodeID).Style(style.Width(style.Fill), style.MinHeight(220), style.Gap(t.Space.Rel.Group), siblingPositionTransition()).Children(func() {
 		if len(reg.Models) == 0 {
 			emptyGuideCard(emptyGuideOptions{
@@ -97,7 +97,7 @@ func (s *viewState) renderInstalledModelsResults(isRemote bool, node core.NodeSn
 }
 
 func (s *viewState) renderInstalledModelsNoMatch() {
-	t := tokens()
+	t := design.TokensOf()
 	filter := s.modelLibrary.normalizeInstalledEngineFilter()
 	hasQuery := strings.TrimSpace(s.modelLibrary.installedQuery) != ""
 	if filter == "all" {
@@ -162,7 +162,7 @@ func (s *viewState) renderModelsRecommendedEmpty(isRemote bool, node core.NodeSn
 		renderCatalogSpotlightSkeleton(opts)
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	title, desc := tr("models.recommended.empty_title"), tr("models.recommended.empty_desc")
 	if isRemote && !node.Online {
 		title, desc = tr("nodes.lib.rec_unavailable"), ""
@@ -181,12 +181,12 @@ func (s *viewState) renderModelsRecommendedEmpty(isRemote bool, node core.NodeSn
 }
 
 func (s *viewState) renderRecommendedMoreSection(more []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
-	t := tokens()
+	t := design.TokensOf()
 	vStack(t.Space.Rel.Tight, func() {
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			hCenter(t.Space.Rel.Tight, func() {
 				heading(tr("models.recommended.more_heading"), 2)
-				smBadge(fmt.Sprintf("%d", len(more)), stateNeutral, badgeSoft)
+				smBadge(fmt.Sprintf("%d", len(more)), design.StateNeutral, badgeSoft)
 			}).Style(style.MinWidth(0))
 			inlineButton(design.ButtonGhost, tr("models.catalog.browse_all")+" →").Style(style.NoShrink(true)).OnClick(func() {
 				s.browseModels("all", "")
@@ -236,7 +236,7 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 }
 
 func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key("library-installed-models").Style(style.MinWidth(0), style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Children(func() {
 		s.modelLibrary.normalizeInstalledEngineFilter()
 		s.modelLibrary.syncInstalledQuery()
@@ -271,7 +271,7 @@ func (s *viewState) renderModelsDownloadableTab(isRemote bool, node core.NodeSna
 }
 
 func (s *viewState) libraryModelsTab(isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
-	t := tokens()
+	t := design.TokensOf()
 	if s.modelsTab < modelsTabRecommended || s.modelsTab > modelsTabDownloadable {
 		s.modelsTab = modelsTabRecommended
 	}
@@ -283,7 +283,7 @@ func (s *viewState) libraryModelsTab(isRemote bool, node core.NodeSnapshot, reg 
 				tr("models.tab.downloadable"),
 			)
 		})
-		tabPanel("models", s.modelsTab, t.Space.Rel.Section, func() {
+		design.TabPanel("models", s.modelsTab, t.Space.Rel.Section, func() {
 			switch s.modelsTab {
 			case modelsTabInstalled:
 				s.renderModelsInstalledTab(isRemote, node, reg, pending)

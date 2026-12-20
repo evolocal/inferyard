@@ -29,7 +29,6 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 		"./studio/internal/l10n",
 		"./studio/internal/core",
 		"./internal/bundles",
-		"./internal/catalogue",
 		"./internal/catalog",
 		"./internal/cleanup",
 		"./internal/config",
@@ -59,7 +58,6 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 		"inferyard/studio/internal/pages",
 		"inferyard/studio/internal/design",
 		"inferyard/studio/internal/desktop",
-		"inferyard/studio/internal/mygol10n",
 	}
 	for _, target := range targets {
 		cmd := exec.Command("go", "list", "-deps", target)

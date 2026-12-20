@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"inferyard/internal/catalog"
+	"inferyard/studio/internal/design"
 	"os"
 	"slices"
 	"strings"
@@ -250,18 +251,18 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 	return catalogForTarget(nodeKey, core.BuildFallbackModelCatalogSnapshotFromDevice(trimmed))
 }
 
-func catalogFitStateKind(level catalog.FitTier) stateKind {
+func catalogFitStateKind(level catalog.FitTier) design.StateKind {
 	switch level {
 	case "optimal":
-		return stateSuccess
+		return design.StateSuccess
 	case "fits":
-		return stateInfo
+		return design.StateInfo
 	case "tight":
-		return stateWarning
+		return design.StateWarning
 	case "hybrid":
-		return stateActive
+		return design.StateActive
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }
 
@@ -295,7 +296,7 @@ func catalogFitReasonText(fit inferyard.ModelCatalogFit) string {
 
 func catalogFitBadgeMinWidth() float32 {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	return dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		catalogFitLabel("optimal"),
 		catalogFitLabel("fits"),
@@ -307,10 +308,10 @@ func catalogFitBadgeMinWidth() float32 {
 
 func renderCatalogCurationBadge(tier string) {
 	if tier == "verified" {
-		inlineBadge(tr("models.catalog.curation_badge.verified"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+		inlineBadge(tr("models.catalog.curation_badge.verified"), design.StateNeutral, badgeOptions{Size: design.SizeSM, Style: badgeOutline})
 		return
 	}
-	inlineBadge(tr("models.catalog.curation_badge.pending"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeOutline})
+	inlineBadge(tr("models.catalog.curation_badge.pending"), design.StateWarning, badgeOptions{Size: design.SizeSM, Style: badgeOutline})
 }
 
 func renderCatalogMemoryBar(fit inferyard.ModelCatalogFit) {
@@ -319,8 +320,8 @@ func renderCatalogMemoryBar(fit inferyard.ModelCatalogFit) {
 		ui.Box().Style(style.Width(style.Fill), style.MinHeight(slotH))
 		return
 	}
-	t := tokens()
-	barColor := stateColor(catalogFitStateKind(fit.Level))
+	t := design.TokensOf()
+	barColor := design.TokensOf().State.ForKind(catalogFitStateKind(fit.Level))
 	fill := float32(fit.MemRatio)
 	if fill < 0.06 {
 		fill = 0.06
@@ -345,5 +346,5 @@ func renderCatalogMemoryBar(fit inferyard.ModelCatalogFit) {
 		})
 		mutedNum(memText).Style(style.FontSize(currentTheme().Rem(.86)), style.NoShrink(true), style.SingleLine(true))
 	})
-	studioTooltip(row, memText)
+	design.Tooltip(row, memText)
 }

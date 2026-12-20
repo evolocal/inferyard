@@ -71,20 +71,20 @@ func scheduleNotifRefresh(c *ui.Context, st *notifOverlayState, wait time.Durati
 	ui.OnCleanup(cancel)
 }
 
-func maybeExpandNotifStack(nc *notificationCenter, st *notifOverlayState, coord *hoverCoordinator, now time.Time, stackHovered, stackFocused bool) {
+func maybeExpandNotifStack(nc *notificationCenter, st *notifOverlayState, coord *design.HoverCoordinator, now time.Time, stackHovered, stackFocused bool) {
 	c := ui.Current()
 	if nc.hoverExpanded || nc.tappedExpanded || nc.hoverSuppressed {
 		return
 	}
 	if stackHovered {
-		if wait := cardOpenDelay - now.Sub(nc.hoverEnteredAt); wait > 0 {
+		if wait := design.CardOpenDelay - now.Sub(nc.hoverEnteredAt); wait > 0 {
 			scheduleNotifRefresh(c, st, wait)
 		} else if !coord.IsFast(now) {
 			nc.hoverExpanded = true
 		}
 	}
 	if !(nc.hoverExpanded || nc.tappedExpanded) && stackFocused {
-		if wait := cardOpenDelay - now.Sub(nc.focusEnteredAt); wait > 0 {
+		if wait := design.CardOpenDelay - now.Sub(nc.focusEnteredAt); wait > 0 {
 			scheduleNotifRefresh(c, st, wait)
 		} else {
 			nc.hoverExpanded = true
@@ -107,14 +107,14 @@ func maybeCollapseNotifStack(nc *notificationCenter, st *notifOverlayState, now 
 	if nc.graceStartedAt.IsZero() {
 		nc.graceStartedAt = now
 	}
-	if wait := cardCloseGrace - now.Sub(nc.graceStartedAt); wait > 0 {
+	if wait := design.CardCloseGrace - now.Sub(nc.graceStartedAt); wait > 0 {
 		scheduleNotifRefresh(c, st, wait)
 	} else {
 		nc.collapseStack()
 	}
 }
 
-func updateNotifStackExpansion(nc *notificationCenter, st *notifOverlayState, stack ui.Element, coord *hoverCoordinator, now time.Time) {
+func updateNotifStackExpansion(nc *notificationCenter, st *notifOverlayState, stack ui.Element, coord *design.HoverCoordinator, now time.Time) {
 	if nc.hoverExpanded || nc.tappedExpanded {
 		collapse := func() {
 			nc.collapseStack()
@@ -134,8 +134,8 @@ func (s *viewState) renderNotifClearAllRow(reduced, animateEnter bool) ui.Elemen
 		enterExit = style.Opacity(0)
 	}
 	clearTr := ui.Animate(&ui.Transition{
-		Animation:    toastSpring(),
-		ExitDuration: cardExitDuration,
+		Animation:    design.ToastSpring(),
+		ExitDuration: design.CardExitDuration,
 		Colors:       reduced,
 		Opacity:      true,
 		Pose:         true,
@@ -193,7 +193,7 @@ func layoutNotifStackPoses(stack ui.Element, lay notifStackLayout) {
 func (s *viewState) renderNotifOverlayStack(st *notifOverlayState, cardWidth float32, reduced bool) {
 	c := ui.Current()
 	nc := s.notifications()
-	screen, coord := nc.screenItems(), syncHoverCoordinator()
+	screen, coord := nc.screenItems(), design.SyncHoverCoordinator()
 	hoveredPtr := pageWindowState("notif-stack-hovered", func() bool { return false })
 	focusedPtr := pageWindowState("notif-stack-focused", func() bool { return false })
 	if len(screen) == 0 {
@@ -209,7 +209,7 @@ func (s *viewState) renderNotifOverlayStack(st *notifOverlayState, cardWidth flo
 		ui.Box().Key("studio-notif-stack").Style(style.Width(cardWidth), style.Height(0)).PassThrough(true)
 		return
 	}
-	now, stack := frameNow(), ui.Box().Key("studio-notif-stack").Style(style.Width(cardWidth)).PassThrough(true)
+	now, stack := design.FrameNow(), ui.Box().Key("studio-notif-stack").Style(style.Width(cardWidth)).PassThrough(true)
 	st.ensurePressObserver(c)
 	wp := weak.Make(c)
 	if hoveredPtr != nil {
@@ -298,7 +298,7 @@ func (s *viewState) renderNotifVisibleCards(st *notifOverlayState, nc *notificat
 
 func (s *viewState) studioNotifications() {
 	s.announceNotifications()
-	t, reduced := tokens(), currentPreferences().ReduceMotion
+	t, reduced := design.TokensOf(), currentPreferences().ReduceMotion
 	topInset := sidebar.HeaderHeight() + t.Space.Rel.Group
 	width := currentWindowSize().Width
 	cardWidth := min(float32(344), max(240, width-32))
@@ -320,7 +320,7 @@ func (s *viewState) studioNotifications() {
 
 func (s *viewState) notificationStackCard(st *notifOverlayState, spec notifStackCardSpec) ui.Element {
 	item := spec.item
-	t := tokens()
+	t := design.TokensOf()
 	attrs := []style.Attr{
 		style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0),
 		style.Radius(t.Radius.Surface), style.Background(t.Color.Elevated),
@@ -332,8 +332,8 @@ func (s *viewState) notificationStackCard(st *notifOverlayState, spec notifStack
 			attrs = append(attrs,
 				style.Exit(style.Opacity(0)),
 				ui.Animate(&ui.Transition{
-					Animation:    ui.Animation{Duration: motionDuration(cardEnterDuration), Ease: ui.EaseOut},
-					ExitDuration: motionDuration(cardExitDuration),
+					Animation:    ui.Animation{Duration: design.MotionDuration(design.CardEnterDuration), Ease: ui.EaseOut},
+					ExitDuration: design.MotionDuration(design.CardExitDuration),
 					Colors:       true,
 					Opacity:      true,
 				}),
@@ -342,9 +342,9 @@ func (s *viewState) notificationStackCard(st *notifOverlayState, spec notifStack
 			attrs = append(attrs,
 				style.Exit(style.X(48), style.Opacity(0)),
 				ui.Animate(&ui.Transition{
-					Animation:    toastSpring(),
-					ExitDuration: motionToast.Dur(motionToast.Tokens().Exit),
-					ExitEase:     motionEaseIn,
+					Animation:    design.ToastSpring(),
+					ExitDuration: design.MotionToast.Dur(design.MotionToast.Tokens().Exit),
+					ExitEase:     design.MotionEaseIn,
 					Height:       true,
 					Shadow:       true,
 					Opacity:      true,
@@ -355,13 +355,13 @@ func (s *viewState) notificationStackCard(st *notifOverlayState, spec notifStack
 	}
 	root := ui.Box().Key("notif-card-" + item.ID).Style(attrs...).Role(ui.RoleStatus).Label(item.Title).OnHover(func(bool) {})
 	if spec.animateEnter {
-		edgeEntrance(root, -1)
+		design.EdgeEntrance(root, -1)
 	}
 	switch {
 	case spec.expanded:
-		applyShadow(root, t.Elevation.XS)
+		design.ApplyShadow(root, t.Elevation.XS)
 	case spec.depth == 0:
-		applyShadow(root, t.Elevation.LG)
+		design.ApplyShadow(root, t.Elevation.LG)
 	default:
 		root.Style(style.Shadow(style.BoxShadow{}))
 	}

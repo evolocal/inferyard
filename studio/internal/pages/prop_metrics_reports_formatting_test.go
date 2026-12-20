@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"slices"
 	"strings"
@@ -232,7 +233,7 @@ func TestPropEffectiveLiveTaskPromotionAndSweepTaskAbsorption(t *testing.T) {
 
 		var absorbed map[string]bool
 		tt := renderThemed(func() {
-			staggerColumn("prop-sweeps", 4, func(items *staggerList) {
+			staggerColumn("prop-sweeps", 4, func(items *design.StaggerList) {
 				_, absorbed = s.renderRunningSweeps(items, tasks, s.buildSweepRunLookup())
 			})
 		}, 600, 300)
@@ -290,10 +291,10 @@ func TestPropResourceSeriesFilteringSelectionFormattingAndGPUReason(t *testing.T
 				miss = ptr("sensor_unavailable")
 			}
 			samples = append(samples, core.ResourceSample{
-				Seq:    int64(i + 1),
-				Utc:    "2026-12-20T12:00:00Z",
-				Source: core.ResourceSource{Metric: met, Name: met + "-src", Unit: "bytes"},
-				Value:  val,
+				Seq:           int64(i + 1),
+				Utc:           "2026-12-20T12:00:00Z",
+				Source:        core.ResourceSource{Metric: met, Name: met + "-src", Unit: "bytes"},
+				Value:         val,
 				MissingReason: miss,
 			})
 		}

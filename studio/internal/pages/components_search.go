@@ -62,7 +62,7 @@ type searchableSelectCtx struct {
 
 func searchableSelectField(selected *string, spec searchableSelectSpec) {
 	if spec.StableHint {
-		t := tokens()
+		t := design.TokensOf()
 		var msgEl ui.Element
 		f := ui.Field(spec.Name, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -155,10 +155,10 @@ func renderSearchableSelectFieldBody(selected *string, spec searchableSelectSpec
 
 func (sc *searchableSelectCtx) renderCombobox() {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	cb := ui.ComboboxBase(sc.query)
 	cb.Input.Placeholder(sc.spec.Placeholder)
-	applyMaterial(cb.Input.Element, materialControl).
+	design.ApplyMaterial(cb.Input.Element, design.MaterialControl).
 		Label(sc.spec.Name).
 		Style(
 			s.Width(s.Fill),
@@ -220,14 +220,14 @@ func (sc *searchableSelectCtx) renderCombobox() {
 
 func (sc *searchableSelectCtx) renderPopup(cb *ui.ComboboxParts, panel ui.Element) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	popupPad := t.Space.Inset.ControlY
-	itemRadius := concentricRadius(t.Radius.Floating, popupPad)
+	itemRadius := design.ConcentricRadius(t.Radius.Floating, popupPad)
 	size := c.Size()
 	maxPopupW := func() float32 {
 		return max(float32(280), min(float32(520), size.Get().Width-32))
 	}
-	applyMaterial(panel, materialFloating).Style(
+	design.ApplyMaterial(panel, design.MaterialFloating).Style(
 		s.Width(s.Fill),
 		s.MinWidth(260),
 		s.MaxWidth(maxPopupW),
@@ -238,14 +238,14 @@ func (sc *searchableSelectCtx) renderPopup(cb *ui.ComboboxParts, panel ui.Elemen
 		sc.renderPopupItems(cb, itemRadius)
 	})
 	if sc.reopen {
-		attachedExitTransition(panel, motionMenu)
+		attachedExitTransition(panel, design.MotionMenu)
 	} else {
-		attachedEntrance(panel, motionMenu, 260)
+		design.AttachedEntrance(panel, design.MotionMenu, 260)
 	}
 }
 
 func (sc *searchableSelectCtx) renderPopupItems(cb *ui.ComboboxParts, itemRadius float32) {
-	t := tokens()
+	t := design.TokensOf()
 	visible := ui.NewMemoFunc(func() []string {
 		if cb.Filtering() {
 			return filterSearchableOptions(sc.spec.Options, cb.Filter())
@@ -269,7 +269,7 @@ func (sc *searchableSelectCtx) renderPopupItems(cb *ui.ComboboxParts, itemRadius
 }
 
 func (sc *searchableSelectCtx) renderPopupOption(cb *ui.ComboboxParts, opt string, itemRadius float32) {
-	t := tokens()
+	t := design.TokensOf()
 	item := cb.Item(opt).Label(opt).Style(
 		s.Width(s.Fill),
 		s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY),
@@ -293,6 +293,6 @@ func (sc *searchableSelectCtx) renderPopupOption(cb *ui.ComboboxParts, opt strin
 		})
 	})
 	if overflowed {
-		studioTooltip(item, opt)
+		design.Tooltip(item, opt)
 	}
 }

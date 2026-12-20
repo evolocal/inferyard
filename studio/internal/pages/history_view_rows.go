@@ -55,12 +55,12 @@ func (s *viewState) renderHistoryTableCell(r core.RunSummary, col int, lookup sw
 }
 
 func (s *viewState) renderHistoryModelCell(r core.RunSummary) {
-	t := tokens()
+	t := design.TokensOf()
 	modelTitle := historyModel(r)
 	hCenter(t.Space.Rel.Tight, func() {
 		modelIconBox(s.modelIconHint(modelTitle), 22, t.Radius.XS)
 		mdlEl := ui.Text(modelTitle).Style(style.FontWeight(style.Bold), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).TruncateMiddle()
-		studioTooltipIfTruncated(mdlEl, modelTitle, modelTitle, t.Type.Body, true)
+		design.TooltipIfTruncated(mdlEl, modelTitle, modelTitle, t.Type.Body, true)
 		computeBackendBadge(emptyText(r.Backend))
 	}).Style(style.Width(style.Fill), style.MinWidth(0))
 }
@@ -69,12 +69,12 @@ func renderHistoryBundleCell(r core.RunSummary) {
 	bundleDisp := historyBundleDisplay(r)
 	bEl := ui.Text(bundleDisp).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 	if bundleDisp != "—" {
-		studioTooltipIfTruncated(bEl, bundleDisp, bundleDisp, tokens().Type.Body, false)
+		design.TooltipIfTruncated(bEl, bundleDisp, bundleDisp, design.TokensOf().Type.Body, false)
 	}
 }
 
 func (s *viewState) renderHistoryStatusCell(r core.RunSummary, lookup sweepRunLookup, openedSweep *bool) {
-	t, loc := tokens(), contextLocale()
+	t, loc := design.TokensOf(), design.ContextLocale()
 	sid, resumable := lookup.sweepIDForRun(r), s.canResumeHistoryRun(r)
 	// Avoid nesting a horizontal scroll container inside historyTable's dual-axis scroll viewport;
 	// keep badges inline in a clipped row so horizontal trackpad gestures scroll the table cleanly.
@@ -88,7 +88,7 @@ func (s *viewState) renderHistoryStatusCell(r core.RunSummary, lookup sweepRunLo
 			})
 		}
 		if resumable {
-			smBadge(tr("dashboard.history.badge_resumable"), stateWarning, badgeSoft)
+			smBadge(tr("dashboard.history.badge_resumable"), design.StateWarning, badgeSoft)
 		}
 	})
 }
@@ -96,12 +96,12 @@ func (s *viewState) renderHistoryStatusCell(r core.RunSummary, lookup sweepRunLo
 func renderHistoryScoreCell(r core.RunSummary) {
 	scoreStr := runScore(r)
 	scoreEl := ui.Text(scoreStr).Style(style.FontFeatures("tnum"), style.MinWidth(0), style.SingleLine(true))
-	studioTooltipIfTruncated(scoreEl, scoreStr, scoreStr, tokens().Type.Body, false)
+	design.TooltipIfTruncated(scoreEl, scoreStr, scoreStr, design.TokensOf().Type.Body, false)
 }
 
 func renderHistoryStartedCell(r core.RunSummary) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	fullTS := historyStarted(r)
 	tsRow := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Atomic))
 	colAvailW := max(float32(60), containerWidth(tsRow, c.Theme().Rem(12.5))-14-t.Space.Rel.Atomic)
@@ -109,7 +109,7 @@ func renderHistoryStartedCell(r core.RunSummary) {
 	tsRow.Children(func() {
 		tsEl := ui.Text(shownTS).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.Shrink(1), style.MinWidth(0), style.SingleLine(true))
 		if fullTS != "—" {
-			studioTooltipIfTruncated(tsEl, shownTS, fullTS, t.Type.Caption, false)
+			design.TooltipIfTruncated(tsEl, shownTS, fullTS, t.Type.Caption, false)
 		}
 		design.Icon(remixicon.ChevronRight).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
 	})
@@ -124,9 +124,9 @@ func (s *viewState) renderHistoryDrawerBody(run core.RunSummary, sweepID string,
 }
 
 func (s *viewState) renderHistoryDrawerStatusRow(run core.RunSummary, sweepID string) {
-	t, loc := tokens(), contextLocale()
+	t, loc := design.TokensOf(), design.ContextLocale()
 	sealedLabel := tr(pick(run.Sealed, "dashboard.history.sealed", "dashboard.history.unsealed"))
-	sealedKind := pick(run.Sealed, stateInfo, stateWarning)
+	sealedKind := pick(run.Sealed, design.StateInfo, design.StateWarning)
 	hWrapCenter(t.Space.Rel.Atomic, func() {
 		smBadge(stateLabelFor(loc, run.Status), historyStatusKind(run.Status), badgeDot)
 		smBadge(sealedLabel, sealedKind, badgeSoft)
@@ -140,7 +140,7 @@ func (s *viewState) renderHistoryDrawerStatusRow(run core.RunSummary, sweepID st
 }
 
 func renderHistoryDrawerMetricsWell(run core.RunSummary) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	stacked := contentColumns(180, 2) == 1
 	metrics := []struct{ label, value string }{
 		{tr("common.metric.score"), runScore(run)},
@@ -168,9 +168,9 @@ func renderHistoryDrawerMetricsWell(run core.RunSummary) ui.Element {
 			}
 			ui.Column().Style(cellAttrs...).Children(func() {
 				lblEl := ui.Text(m.label).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
-				studioTooltipIfTruncated(lblEl, m.label, m.label, t.Type.Caption, false)
+				design.TooltipIfTruncated(lblEl, m.label, m.label, t.Type.Caption, false)
 				valEl := ui.Text(m.value).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Metric), style.FontFeatures("tnum"), style.TextColor(pick(m.value == "—", t.Color.FgTertiary, t.Color.FgPrimary)), style.MinWidth(0), style.SingleLine(true)).Selectable()
-				studioTooltipIfTruncated(valEl, m.value, m.value, t.Type.Metric, true)
+				design.TooltipIfTruncated(valEl, m.value, m.value, t.Type.Metric, true)
 			})
 		}
 	})
@@ -197,7 +197,7 @@ func (s *viewState) historyModeDisplay(run core.RunSummary, sweepID string, swee
 }
 
 func (s *viewState) renderHistoryDrawerDetails(run core.RunSummary, sweepID string, sweepAmbiguous bool) {
-	t, loc := tokens(), contextLocale()
+	t, loc := design.TokensOf(), design.ContextLocale()
 	sealedLabel := tr(pick(run.Sealed, "dashboard.history.sealed", "dashboard.history.unsealed"))
 	evidenceVal := sealedLabel
 	if comp := strings.TrimSpace(emptyText(run.Completeness)); comp != "" && comp != run.Status {
@@ -220,7 +220,7 @@ func (s *viewState) renderHistoryDrawerDetails(run core.RunSummary, sweepID stri
 	if modeTip != "" {
 		modeItem.ValueNode = func() {
 			valEl := ui.Text(modeVal).Style(style.FontSize(t.Type.Body), style.FontWeight(500), style.TextColor(t.Color.FgPrimary), style.MinWidth(0)).Selectable()
-			studioTooltipIfTruncated(valEl, modeVal, modeTip, t.Type.Body, false)
+			design.TooltipIfTruncated(valEl, modeVal, modeTip, t.Type.Body, false)
 		}
 	}
 
@@ -257,7 +257,7 @@ type historyDrawerTool struct {
 }
 
 func (s *viewState) buildHistoryDrawerTools(run core.RunSummary, sweepID string) []historyDrawerTool {
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	var tools []historyDrawerTool
 	if !s.remoteView() && strings.TrimSpace(run.Path) != "" {
 		runPath := run.Path

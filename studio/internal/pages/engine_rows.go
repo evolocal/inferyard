@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"context"
+	"inferyard/studio/internal/design"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -374,7 +375,7 @@ func (s *viewState) stopOrphanButton() {
 			return l10n.TR(pick(state.State == "stopped", "engine.orphan.stopped_cleared", "engine.orphan.stop_requested")), e
 		})
 	})
-	collapseReveal("engine-orphan-discard", orphanRecordRecoverable(s.engineState), tokens().Space.Rel.Atomic, func() {
+	collapseReveal("engine-orphan-discard", orphanRecordRecoverable(s.engineState), design.TokensOf().Space.Rel.Atomic, func() {
 		s.destructiveDialog(destructiveOption{
 			kind: destructiveDiscardOrphan, label: tr("engine.orphan.discard"), confirmLabel: tr("engine.orphan.discard_confirm"),
 			prompt: tr("engine.orphan.discard_prompt"), disabled: disabled,

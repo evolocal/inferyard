@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"inferyard/studio/internal/design"
 	"math"
 	"testing"
 
@@ -275,7 +276,7 @@ func TestModelDrawerAndBatchPanelButtonAlignment(t *testing.T) {
 		var measured, colW float32
 		const sample = "609.82 MiB"
 		tt := renderThemed(func() {
-			tk := tokens()
+			tk := design.TokensOf()
 			measured = cachedMeasureTextWidth(sample, tk.Type.ShellDetail, 400, true)
 			colW = tabularSampleWidth("999.99 MiB", tk.Type.ShellDetail, 400)
 			ui.Row().Children(func() {

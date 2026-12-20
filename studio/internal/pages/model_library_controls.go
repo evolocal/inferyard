@@ -99,7 +99,7 @@ func (s *viewState) installedEngineFilterFamilies(models []core.ModelAsset, acti
 }
 
 func (s *viewState) renderInstalledEngineSelect(models []core.ModelAsset) {
-	t := tokens()
+	t := design.TokensOf()
 	active := s.modelLibrary.normalizeInstalledEngineFilter()
 	opts := []richSelectOption[string]{{Value: "all", Label: tr("models.catalog.engine.all"), Leading: func() {
 		design.Icon(remixicon.Cpu).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
@@ -160,24 +160,6 @@ func (s *viewState) filterInstalledModels(models []core.ModelAsset, query string
 	return s.filterInstalledModelsWithEngine(models, query, s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.installedEngineName)
 }
 
-func filterCatalogModels(entries []core.CatalogEntry, query string) []core.CatalogEntry {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return entries
-	}
-	out := make([]core.CatalogEntry, 0, len(entries))
-	for _, e := range entries {
-		parts := []string{
-			e.ID, e.Title, modelCatalogTitle(e), e.Publisher, e.Architecture, e.Parameters,
-			e.Quantization, e.Family, modelCatalogEngineLabel(e), core.ModelFormatLabel(modelCatalogFormat(e)), e.Summary, e.URL,
-		}
-		if strings.Contains(strings.ToLower(strings.Join(parts, " ")), q) {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
 type paginatedGridHeightState struct {
 	fullPageH       float32
 	lastScopeKey    string
@@ -214,7 +196,7 @@ func resetPaginatedGridHeightIfNeeded(st *paginatedGridHeightState, opts paginat
 // spotlight card) while multi-page pagination is active so flipping pages keeps
 // the pagination bar anchored under the pointer without stretching cards.
 func renderPaginatedModelGrid(opts paginatedModelGridOpts, buildCards func()) {
-	t := tokens()
+	t := design.TokensOf()
 	slot := ui.Column().Key(opts.key+"-slot").Style(style.Width(style.Fill), style.MinWidth(0))
 	st := pageWindowState("paginated-grid-h-"+opts.key, func() paginatedGridHeightState { return paginatedGridHeightState{} })
 	resetPaginatedGridHeightIfNeeded(st, opts, slot.LayoutBounds().W)
@@ -248,7 +230,7 @@ func renderPaginatedModelGrid(opts paginatedModelGridOpts, buildCards func()) {
 }
 
 func modelCardSearchControl(key string, query *string, placeholder string) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	phW := cachedMeasureTextWidth(placeholder, t.Type.Body, 0, false)
 	targetW := max(float32(236), min(float32(340), phW+72))
 	host := ui.Box().Key(key).Style(style.Width(targetW), style.MaxWidth(style.Percent(100)), style.NoShrink(true))
@@ -291,7 +273,7 @@ func modelCardSearchControl(key string, query *string, placeholder string) ui.El
 						style.GroupPressed(style.TextColor(t.Color.FgPrimary)),
 					)
 				})
-				studioTooltipVisual(clearBtn, tr("models.search.clear"))
+				design.TooltipVisual(clearBtn, tr("models.search.clear"))
 				clearBtn.OnClick(func() {
 					*query = ""
 					querySig.Set("")
@@ -357,14 +339,14 @@ func modelPaginationScopeKey(key string) string {
 
 func modelCardPaginationBar(key string, page *int, totalPages, totalCount int) {
 	collapseReveal(key+"-wrap", totalPages > 1, 0, func() {
-		t := tokens()
+		t := design.TokensOf()
 		cur := min(max(0, *page), totalPages-1)
 		*page = cur
 		ui.Row().Key(key).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, 0, 0, 0)).Children(func() {
 			captionNum(trf("models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount))
 			ui.Box().Style(style.Grow(1))
 			sectionScope := tr(modelPaginationScopeKey(key))
-			studioTooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+			design.TooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 				compactPaginationIconButton(remixicon.ArrowLeft, tr("models.pagination.prev")).
 					Label(tr("models.pagination.prev") + " · " + sectionScope).Disabled(cur == 0).OnClick(func() {
 					*page = cur - 1

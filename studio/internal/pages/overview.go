@@ -13,7 +13,7 @@ import (
 )
 
 func (s *viewState) overviewView() {
-	t := tokens()
+	t := design.TokensOf()
 	isRemote, node, nodeID := s.remoteView(), s.activeNode(), s.activeNodeID()
 
 	ui.Column().Key("overview-page-host-"+nodeID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section)).Children(func() {
@@ -41,7 +41,7 @@ func (s *viewState) overviewView() {
 }
 
 func (s *viewState) overviewLiveServicesSection(active []core.EngineState, preparing []pendingServicePrep) {
-	t := tokens()
+	t := design.TokensOf()
 	total := len(active) + len(preparing)
 	multi := total > 1
 	vStack(t.Space.Rel.Group, func() {
@@ -49,7 +49,7 @@ func (s *viewState) overviewLiveServicesSection(active []core.EngineState, prepa
 			hRow(t.Space.Rel.Tight, func() {
 				heading(tr("services.section.managed"), 3)
 				if total > 1 {
-					smBadge(fmt.Sprintf("%d", total), stateNeutral, badgeSoft)
+					smBadge(fmt.Sprintf("%d", total), design.StateNeutral, badgeSoft)
 				}
 			}).Style(style.Grow(1), style.MinWidth(0))
 			trailingIconButton(design.ButtonGhost, tr("overview.live.manage_services"), remixicon.ArrowRight).OnClick(func() {
@@ -57,10 +57,10 @@ func (s *viewState) overviewLiveServicesSection(active []core.EngineState, prepa
 				s.notify()
 			})
 		}).Style(style.MinHeight(badgeRowMinHeight()))
-		staggerColumn("overview-live-service-list", t.Space.Rel.Group, func(items *staggerList) {
+		staggerColumn("overview-live-service-list", t.Space.Rel.Group, func(items *design.StaggerList) {
 			for idx, svc := range active {
 				key := pick(svc.ServiceID != "", "overview-svc-"+svc.ServiceID, fmt.Sprintf("overview-svc-at-%d", idx))
-				items.item(key, func() {
+				items.Item(key, func() {
 					if svc.State == "orphaned" {
 						s.renderOrphanedServiceCard(svc)
 					} else {
@@ -69,7 +69,7 @@ func (s *viewState) overviewLiveServicesSection(active []core.EngineState, prepa
 				})
 			}
 			for _, prep := range preparing {
-				items.item("overview-prep-"+prep.engine+"|"+prep.model, func() { s.renderPreparingServiceCard(prep) })
+				items.Item("overview-prep-"+prep.engine+"|"+prep.model, func() { s.renderPreparingServiceCard(prep) })
 			}
 		})
 	}).Key("overview-live-services")
@@ -91,23 +91,23 @@ func (s *viewState) openOverviewHardwareDetails() {
 
 type overviewHardwareStripInfo struct {
 	title, hwHint, statusText, subText string
-	statusKind                         stateKind
+	statusKind                         design.StateKind
 	installedModelCount                int
 	refreshing, canExpandDetails       bool
 	snapshot, remoteHW                 deviceObject
 	parseErr                           error
 }
 
-func overviewHardwareStatus(isRemote, online, refreshing bool, assets taskAssets) (string, stateKind) {
+func overviewHardwareStatus(isRemote, online, refreshing bool, assets taskAssets) (string, design.StateKind) {
 	switch {
 	case isRemote && !online:
-		return tr("nodes.lib.hw_cached"), stateNeutral
+		return tr("nodes.lib.hw_cached"), design.StateNeutral
 	case assets.engine && assets.model:
-		return tr("library.hw.ready"), stateSuccess
+		return tr("library.hw.ready"), design.StateSuccess
 	case refreshing:
-		return tr("downloads.starter.badge.detecting"), stateActive
+		return tr("downloads.starter.badge.detecting"), design.StateActive
 	default:
-		return tr("overview.hw.ready_to_pick"), stateInfo
+		return tr("overview.hw.ready_to_pick"), design.StateInfo
 	}
 }
 
@@ -155,7 +155,7 @@ func (s *viewState) resolveOverviewHardwareStripInfo(isRemote bool, node core.No
 }
 
 func overviewHardwareStatusMinWidth() float32 {
-	t := tokens()
+	t := design.TokensOf()
 	chrome := max(12+t.Space.Rel.Atomic, t.Space.Rel.Tight*2+2)
 	return dotBadgeMinWidth(currentTheme().Rem(.86), chrome,
 		tr("nodes.lib.hw_cached"),
@@ -166,7 +166,7 @@ func overviewHardwareStatusMinWidth() float32 {
 }
 
 func (s *viewState) renderOverviewHardwareStripRow(isRemote bool, node core.NodeSnapshot, info overviewHardwareStripInfo, expanded bool) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).Children(func() {
 		ui.Box().Style(style.Width(36), style.Height(36), style.NoShrink(true), style.Radius(t.Radius.Control), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			renderBrandHardwareIcon(info.hwHint, 18, remixicon.Cpu, t.Color.Accent)
@@ -185,13 +185,13 @@ func (s *viewState) renderOverviewHardwareStripRow(isRemote bool, node core.Node
 				}
 				slot := ui.Row().Style(slotAttrs...)
 				slot.Children(func() {
-					adaptiveStatusBadge(info.statusText, info.statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: info.refreshing}, tightHw).Style(style.AlignSelf(style.Center))
+					adaptiveStatusBadge(info.statusText, info.statusKind, badgeOptions{Size: design.SizeSM, Style: statusStyle, Live: info.refreshing}, tightHw).Style(style.AlignSelf(style.Center))
 				})
 			}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
 			subEl := ui.Text(info.subText).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.MaxLines(2))
-			studioTooltipIfTruncated(subEl, info.subText, info.subText, t.Type.Caption, false)
+			design.TooltipIfTruncated(subEl, info.subText, info.subText, t.Type.Caption, false)
 		})
-		studioTooltipGroup(ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+		design.TooltipGroup(ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 			if info.installedModelCount > 0 {
 				leadingIconButton(design.ButtonOutline, remixicon.Box, trf("overview.hw.open_installed_models", "count", info.installedModelCount)).
 					OnClick(func() {
@@ -214,11 +214,11 @@ func (s *viewState) renderOverviewHardwareStripRow(isRemote bool, node core.Node
 }
 
 func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot) {
-	t := tokens()
+	t := design.TokensOf()
 	nodeID := s.activeNodeID()
 	info := s.resolveOverviewHardwareStripInfo(isRemote, node)
 	expanded := info.canExpandDetails && s.overviewHwExpanded
-	strip := applyMaterial(ui.Column().Key("overview-hw-strip").Style(style.Width(style.Fill), style.Gap(0), style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX)), materialCard)
+	strip := design.ApplyMaterial(ui.Column().Key("overview-hw-strip").Style(style.Width(style.Fill), style.Gap(0), style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX)), design.MaterialCard)
 	stripInnerW := max(float32(200), containerWidth(strip, 0)-t.Card.PaddingX*2-2)
 	strip.Children(func() {
 		withContainerWidthHint(stripInnerW, func() {
@@ -238,7 +238,7 @@ func (s *viewState) renderOverviewHardwareDetails(
 	remoteHW deviceObject,
 	parseErr error,
 ) {
-	t := tokens()
+	t := design.TokensOf()
 	wellInnerW := max(float32(200), estimatedContentWidth()-t.Space.Rel.Section*2-2)
 	if isRemote {
 		if len(remoteHW) > 0 && parseErr == nil {
@@ -268,7 +268,7 @@ func (s *viewState) renderOverviewHardwareDetails(
 	})
 	if parseErr != nil {
 		noticeBanner(noticeBannerOptions{
-			Kind:    stateDanger,
+			Kind:    design.StateDanger,
 			Message: tr("device.error.unreadable_snapshot"),
 			Actions: func() {
 				s.libraryDeviceRefreshButton(tr("device.action.recollect"))
@@ -306,7 +306,7 @@ func (s *viewState) overviewPageHeader() pageHeaderSpec {
 		if blockedTipKey != "" {
 			blockedTip = tr(blockedTipKey)
 		}
-		withDisabledTooltip(blockedTip, func() ui.Element {
+		design.WithDisabledTooltip(blockedTip, func() ui.Element {
 			return headerPrimaryCTAButton(remixicon.Plus, tr("common.action.start_model"), "").
 				Disabled(!canOpenLauncher || (!isRemote && s.serveProbing) || s.busy)
 		}).OnClick(func() { s.openServiceParamsDrawerForNew(); s.notify() })
@@ -315,7 +315,7 @@ func (s *viewState) overviewPageHeader() pageHeaderSpec {
 }
 
 func (s *viewState) modelsPageView() {
-	t := tokens()
+	t := design.TokensOf()
 	isRemote, node, nodeID, reg := s.remoteView(), s.activeNode(), s.activeNodeID(), s.activeRegistry()
 	if isRemote && s.nodes.remoteModelSource == "" {
 		s.nodes.remoteModelSource = s.effectiveDownloadSource()
@@ -336,7 +336,7 @@ func (s *viewState) modelsPageView() {
 }
 
 func (s *viewState) enginesPageView() {
-	t := tokens()
+	t := design.TokensOf()
 	isRemote, node, nodeID, reg := s.remoteView(), s.activeNode(), s.activeNodeID(), s.activeRegistry()
 	host := ui.Column().Key("engines-page-host-"+nodeID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section))
 	pending := pageWindowState("engines-page-pending-delete-"+nodeID, func() pendingAssetDelete { return pendingAssetDelete{} })
@@ -374,8 +374,8 @@ func (s *viewState) enginesPageView() {
 }
 
 func (s *viewState) libraryRemoteOfflineStrip(node core.NodeSnapshot) {
-	t, nodeID := tokens(), node.Record.NodeID
-	checking, scale := s.nodeChecking(nodeID), stateScale(stateWarning)
+	t, nodeID := design.TokensOf(), node.Record.NodeID
+	checking, scale := s.nodeChecking(nodeID), design.StateScale(design.StateWarning)
 	applyNeutralNoticeStrip(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), scale, false).Children(func() {
 		design.Icon(remixicon.Clock).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(semanticAccentColor(scale))).Role(ui.RoleNone)
 		ui.Text(tr("nodes.lib.offline_strip")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(200))

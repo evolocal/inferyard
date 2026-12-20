@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -94,7 +95,7 @@ func deviceGPUVRAMFor(v deviceObject) string {
 func deviceRow(label, value string) { deviceRowWithIcon(label, value, nil) }
 
 func deviceRowWithIcon(label, value string, icon func()) {
-	t := tokens()
+	t := design.TokensOf()
 	ariaLabel := trf("device.row.aria_label", "label", label, "value", value)
 	renderValue := func() {
 		if icon == nil {
@@ -208,7 +209,7 @@ type hardwareSpecItem struct {
 }
 
 func collectDeviceHardwareSpecs(hw deviceObject, pairForGrid bool) []hardwareSpecItem {
-	t := tokens()
+	t := design.TokensOf()
 	brandIcon := func(hint string) func() {
 		if svg, _ := resolveBrandHardwareIcon(hint); svg != nil {
 			return func() { renderBrandHardwareIcon(hint, 14, remixicon.Cpu, t.Color.FgPrimary) }
@@ -341,7 +342,7 @@ func deviceHardwareRows(hw deviceObject) {
 }
 
 func deviceHardwareSpecGrid(hw deviceObject) {
-	t := tokens()
+	t := design.TokensOf()
 	items := collectDeviceHardwareSpecs(hw, true)
 	if len(items) == 0 {
 		return
@@ -358,12 +359,12 @@ func deviceHardwareSpecGrid(hw deviceObject) {
 }
 
 func deviceHardwareSpecCell(item hardwareSpecItem) {
-	t := tokens()
+	t := design.TokensOf()
 	ariaLabel := trf("device.row.aria_label", "label", item.label, "value", item.value)
 	ui.Column().Style(style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 		lblSize := currentTheme().Rem(.86)
 		lblEl := ui.Text(item.label).Style(style.FontSize(lblSize), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
-		studioTooltipIfTruncated(lblEl, item.label, item.label, lblSize, false)
+		design.TooltipIfTruncated(lblEl, item.label, item.label, lblSize, false)
 		if item.icon == nil {
 			ui.Text(item.value).Style(style.FontSize(t.Type.Body), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.MinWidth(0)).Selectable().Label(ariaLabel)
 			return
@@ -414,7 +415,7 @@ func deviceLabelForLocale(locale, value string) string {
 
 func deviceLabel(value string) string { return deviceLabelForLocale("", value) }
 func deviceLabelFor(value string) string {
-	return deviceLabelForLocale(contextLocale(), value)
+	return deviceLabelForLocale(design.ContextLocale(), value)
 }
 func localizedDeviceNotes(notes []string) []string {
 	return localizedDeviceNotesWith(notes, deviceLabel)

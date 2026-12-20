@@ -285,8 +285,8 @@ func (s *viewState) maybeRefreshBenchmarkDeviceSnapshot() {
 	_ = s.service.RefreshDevice()
 }
 
-func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, warnScale stateColorScale, allowClose bool) {
-	t := tokens()
+func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, warnScale design.StateColorScale, allowClose bool) {
+	t := design.TokensOf()
 	metric, fullDetail, tip := formatInterferenceChipMetric(item)
 	highImpact := item.isHighImpact()
 	canClose := allowClose && item.Closable && len(item.Targets) > 0
@@ -311,7 +311,7 @@ func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, 
 		}
 		if canClose {
 			closeLabel := trf("device.interference.close.action", "name", item.Name)
-			dangerScale := stateScale(stateDanger)
+			dangerScale := design.StateScale(design.StateDanger)
 			btnAttrs := []style.Attr{
 				style.Width(16), style.Height(16), style.NoShrink(true), style.Radius(t.Radius.Full),
 				style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer),
@@ -326,14 +326,14 @@ func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, 
 			btn.Children(func() {
 				design.Icon(remixicon.X).Style(iconAttrs...).Role(ui.RoleNone)
 			})
-			studioTooltip(btn, closeLabel)
+			design.Tooltip(btn, closeLabel)
 			btn.OnClick(func() {
 				s.requestCloseInterferenceProcess(item, fullDetail)
 				s.notify()
 			})
 		}
 	})
-	studioTooltip(chip, tip)
+	design.Tooltip(chip, tip)
 }
 
 func (s *viewState) activeRunEnginePID() int {
@@ -359,7 +359,7 @@ func (s *viewState) renderProcessInterferenceNotice(
 	excludePIDs ...int,
 ) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	if pid := s.activeRunEnginePID(); pid > 0 {
 		excludePIDs = append(excludePIDs, pid)
 	}
@@ -369,7 +369,7 @@ func (s *viewState) renderProcessInterferenceNotice(
 		maxShown = benchmarkInterferenceMaxShown
 	}
 	compactHeader := maxShown <= sidebarInterferenceMaxShown
-	warnScale := stateScale(stateWarning)
+	warnScale := design.StateScale(design.StateWarning)
 	elevated := report.hasHighImpact()
 
 	collapseReveal(key, visible, t.Space.Rel.Atomic, func() {
@@ -395,7 +395,7 @@ func (s *viewState) renderProcessInterferenceNotice(
 		row.Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-					design.Icon(defaultStateIcon(stateWarning)).Style(
+					design.Icon(defaultStateIcon(design.StateWarning)).Style(
 						style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(semanticAccentColor(warnScale)),
 					).Role(ui.RoleNone)
 					ui.Text(tr("device.interference.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary)).Role(ui.RoleStatus)

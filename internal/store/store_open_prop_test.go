@@ -103,8 +103,8 @@ func TestPropSQLiteWALOpenBusyRetryAndDeadlineBound(t *testing.T) {
 					}
 					rt.Fatalf("opener %d/%d failed: %v", i, nOpeners, errs[i])
 				}
-				if dbs[i].JournalMode() != "wal" {
-					rt.Fatalf("opener %d JournalMode() = %q, want wal", i, dbs[i].JournalMode())
+				if dbs[i].journalMode != "wal" {
+					rt.Fatalf("opener %d journalMode = %q, want wal", i, dbs[i].journalMode)
 				}
 				var gotBusy int
 				if err := dbs[i].Writer.QueryRowContext(context.Background(), "PRAGMA busy_timeout;").Scan(&gotBusy); err != nil || gotBusy != effectiveBusy {
@@ -180,8 +180,8 @@ func TestPropSQLiteWALOpenBusyRetryAndDeadlineBound(t *testing.T) {
 					rt.Fatalf("transient hold=%dms busyMS=%d Open failed: %v", holdMS, busyMS, openErr)
 				}
 				defer func() { _ = db.Close() }()
-				if db.JournalMode() != "wal" {
-					rt.Fatalf("transient hold JournalMode = %q, want wal", db.JournalMode())
+				if db.journalMode != "wal" {
+					rt.Fatalf("transient hold journalMode = %q, want wal", db.journalMode)
 				}
 				var gotBusy int
 				if err := db.Writer.QueryRowContext(ctx, "PRAGMA busy_timeout;").Scan(&gotBusy); err != nil || gotBusy != busyMS {

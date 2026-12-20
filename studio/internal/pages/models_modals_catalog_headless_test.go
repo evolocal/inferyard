@@ -3,6 +3,7 @@ package pages
 import (
 	"bytes"
 	"encoding/json"
+	"inferyard/studio/internal/design"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,7 +169,7 @@ func TestModelsCatalogHeadless(t *testing.T) {
 
 		// Only Compatible toggle moves incompatible large models into unsupported fold.
 		snap := s.modelCatalogSnapshotFor("local", s.device.Snapshot)
-		_, incompat := s.filterCatalogFamilies(snap.Families, s.ensureModelCatalogUI(), "", contextLocale())
+		_, incompat := s.filterCatalogFamilies(snap.Families, s.ensureModelCatalogUI(), "", design.ContextLocale())
 		if len(incompat) == 0 {
 			t.Fatal("expected incompatible families on 16 GiB snapshot")
 		}

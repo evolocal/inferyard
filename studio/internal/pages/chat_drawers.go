@@ -25,7 +25,7 @@ func (s *viewState) renderChatHistoryDrawer() {
 		Title: tr("chat.history.title"),
 		Width: currentTheme().Space(94),
 	}, func(_ ui.Element) {
-		t := tokens()
+		t := design.TokensOf()
 		querySig := bindSignal(&s.chat.historyQuery, false)
 		searchPH := tr("chat.history.search_placeholder")
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
@@ -54,8 +54,8 @@ func (s *viewState) renderChatHistoryDrawer() {
 				now := time.Now()
 				rowsHost := ui.Column().Key("chat-history-rows-host").Style(style.Width(style.Fill))
 				anchors := make([]scrollGroupAnchor, 0, len(s.chat.sessions))
-				studioTooltipGroup(rowsHost, func() {
-					staggerColumn("chat-history-rows", t.Space.Rel.Atomic, func(items *staggerList) {
+				design.TooltipGroup(rowsHost, func() {
+					staggerColumn("chat-history-rows", t.Space.Rel.Atomic, func(items *design.StaggerList) {
 						for _, sess := range s.chat.sessions {
 							sess := sess
 							title := s.chatSessionTitle(sess)
@@ -64,7 +64,7 @@ func (s *viewState) renderChatHistoryDrawer() {
 							}
 							shown++
 							var rowEl ui.Element
-							items.item("chat-sess-"+sess.ID, func() {
+							items.Item("chat-sess-"+sess.ID, func() {
 								rowEl = s.renderChatHistoryRow(sess, targets)
 							})
 							if lbl := recencyGroupLabel(now, sess.UpdatedAt); lbl != "" {
@@ -117,7 +117,7 @@ func (s *viewState) chatHistoryRowInfo(sess core.ChatSession, targets []chatTarg
 }
 
 func (s *viewState) renderChatHistorySelectButton(sessID string, info chatHistoryRowInfo) {
-	t := tokens()
+	t := design.TokensOf()
 	selectBtn := ui.Column().Key("chat-sess-open-"+sessID).Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).
 		Role(ui.RoleButton).Focusable().AccessSelected(info.active).Label(info.title + " · " + info.fullMeta)
 	selectBtn.OnClick(func() {
@@ -153,7 +153,7 @@ func (s *viewState) renderChatHistorySelectButton(sessID string, info chatHistor
 }
 
 func (s *viewState) renderChatHistoryRow(sess core.ChatSession, targets []chatTarget) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	info := s.chatHistoryRowInfo(sess, targets)
 	rowAttrs := []style.Attr{
 		style.Width(style.Fill), style.Align(style.Center),
@@ -174,7 +174,7 @@ func (s *viewState) renderChatHistoryRow(sess core.ChatSession, targets []chatTa
 		s.renderChatHistorySelectButton(sess.ID, info)
 		ui.Box().Key("chat-sess-stream-"+sess.ID).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			if s.chat.streamingSessionID == sess.ID && s.chatIsStreaming() {
-				dotLoader(dots.PatternTyping, 12, t.Color.Accent, tr("chat.status.streaming"))
+				design.DotLoader(dots.PatternTyping, 12, t.Color.Accent, tr("chat.status.streaming"))
 			}
 		})
 		delBtn := cardGhostIconButton(remixicon.Trash, tr("chat.history.delete"))
@@ -238,7 +238,7 @@ func (s *viewState) renderChatParamsDrawer() {
 }
 
 func (s *viewState) renderChatParamsBody(sess *core.ChatSession, target *chatTarget) {
-	t := tokens()
+	t := design.TokensOf()
 	if target != nil {
 		sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 			ui.Text(tr("chat.params.active_target")).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
@@ -276,7 +276,7 @@ func (s *viewState) renderChatParamsBody(sess *core.ChatSession, target *chatTar
 }
 
 func (s *viewState) renderChatSamplingPresets(sess *core.ChatSession) {
-	t := tokens()
+	t := design.TokensOf()
 	presetVal := detectChatSamplingPreset(sess.Params)
 	s.chat.samplingPreset = presetVal
 	presetOpts := []design.NativeSelectOption[string]{
@@ -302,7 +302,7 @@ func (s *viewState) renderChatSamplingPresets(sess *core.ChatSession) {
 		hRow(t.Space.Rel.Tight, func() {
 			secondaryCaption(tr("chat.params.preset_label")).Style(style.FontWeight(600), style.NoShrink(true), style.SingleLine(true))
 			if presetVal == chatPresetCustom {
-				smBadge(tr("chat.params.custom"), stateNeutral, badgeSoft)
+				smBadge(tr("chat.params.custom"), design.StateNeutral, badgeSoft)
 			}
 		}).Style(style.MinHeight(badgeRowMinHeight()))
 		segmentedControlNoClamp("chat-sampling-preset", tr("chat.params.preset_label"), &s.chat.samplingPreset, presetOpts).Style(style.AlignSelf(style.Start))
@@ -310,7 +310,7 @@ func (s *viewState) renderChatSamplingPresets(sess *core.ChatSession) {
 }
 
 func (s *viewState) renderChatNumericFields(sess *core.ChatSession) {
-	t := tokens()
+	t := design.TokensOf()
 	host := ui.Box().Key("chat-param-numeric-host").Style(style.Width(style.Fill), style.MinWidth(0))
 	drawerInnerW := containerWidth(host, 0)
 	cols := gridColumnsForWidth(drawerInnerW, 136, t.Space.Rel.Tight, 3)

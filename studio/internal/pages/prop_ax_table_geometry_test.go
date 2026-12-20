@@ -127,7 +127,6 @@ func TestPropCompositeRowAndCardAXSubtreeNonPruning(t *testing.T) {
 	})
 }
 
-
 // INF-SUI1-ad7d7727-61: disabledSelectField exposes disabled RolePopUpButton (never RoleMenuButton) with placeholder AXValue.
 func TestPropDisabledSelectFieldAXPopupRoleAndValue(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
@@ -316,7 +315,7 @@ func TestPropPageTableColumnMinWidthAndHorizontalScrollSpec(t *testing.T) {
 			headerWidths = make([]float32, len(cols))
 			for i, col := range cols {
 				if col.Title != "" {
-					headerWidths[i] = cachedMeasureTextWidth(col.Title, tokens().Type.Body, 600, false)
+					headerWidths[i] = cachedMeasureTextWidth(col.Title, design.TokensOf().Type.Body, 600, false)
 				}
 			}
 			least = pageTableLeastWidth(pts, norm)

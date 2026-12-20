@@ -17,7 +17,7 @@ import (
 
 func sweepRecordTitleFor(rec core.SweepRecord) string {
 	if rec.IsCombo() {
-		return l10n.Tf(contextLocale(), "sweep.combo.title", "engines", len(rec.Combo.Engines), "models", len(rec.Combo.Models))
+		return l10n.Tf(design.ContextLocale(), "sweep.combo.title", "engines", len(rec.Combo.Engines), "models", len(rec.Combo.Models))
 	}
 	return rec.Base.Model + " · " + rec.Base.Engine
 }
@@ -28,7 +28,7 @@ func sweepRecordTitle(rec core.SweepRecord) string {
 
 func sweepItemParamSummaryFor(rec core.SweepRecord, it core.SweepItem) string {
 	if len(it.Values) == 0 {
-		return pick(rec.IsCombo(), l10n.T(contextLocale(), "sweep.combo.default_params"), "")
+		return pick(rec.IsCombo(), l10n.T(design.ContextLocale(), "sweep.combo.default_params"), "")
 	}
 	var parts []string
 	for _, field := range core.SweepAxesForFamily(cmp.Or(it.Family, rec.Family)) {
@@ -111,26 +111,26 @@ func (s *viewState) renderSweepRecommendation(rec core.SweepRecord) {
 	if !ok {
 		return
 	}
-	t, r, okScale := tokens(), s.sweepResultUI(), stateScale(stateSuccess)
+	t, r, okScale := design.TokensOf(), s.sweepResultUI(), design.StateScale(design.StateSuccess)
 	hc := c.Preferences().HighContrast
 	cardEl := ui.Column().Key("sweep-recommend-card").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), style.BorderWidth(pick(hc, float32(1.5), t.Card.Edge)), style.BorderColor(pick(hc, okScale.Solid, okScale.Border)), style.Overflow(style.Clip))
-	applyShadow(cardEl, t.Elevation.XS)
+	design.ApplyShadow(cardEl, t.Elevation.XS)
 
 	cardEl.Children(func() {
 		hWrap(t.Space.Rel.Tight, func() {
 			ui.Row().Style(style.Grow(1), style.MinWidth(200), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 				design.Icon(remixicon.CircleCheck).Style(style.Width(15), style.Height(15), style.TextColor(semanticAccentColor(okScale)), style.NoShrink(true)).Role(ui.RoleNone)
 				ui.Text(tr("sweep.recommend.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Section), style.TextColor(okScale.Fg), style.SingleLine(true))
-				smBadge(fmt.Sprintf("#%d", it.Index+1), stateSuccess, badgeOutline)
+				smBadge(fmt.Sprintf("#%d", it.Index+1), design.StateSuccess, badgeOutline)
 				if rc.Lossy || it.Lossy {
-					smBadge(tr("sweep.result.lossy"), stateWarning, badgeSoft)
+					smBadge(tr("sweep.result.lossy"), design.StateWarning, badgeSoft)
 				}
 				if it.NoiseStatus == tuning.NoiseNoisy {
-					smBadge(tr("sweep.result.noise_noisy"), stateWarning, badgeSoft)
+					smBadge(tr("sweep.result.noise_noisy"), design.StateWarning, badgeSoft)
 				}
 				secondaryCaption(sweepRecommendReasonText(rc.Reason))
 			})
-			studioTooltipGroup(ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+			design.TooltipGroup(ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 				if it.ReportPath != "" {
 					tactileLabeledButton(labeledActionSecondary, remixicon.Eye, tr("common.action.view_report")).
 						OnClick(func() { s.openSweepReport(rec.ID, it.ReportPath); s.notify() })
@@ -165,8 +165,8 @@ func (s *viewState) renderSweepRecommendation(rec core.SweepRecord) {
 	})
 }
 
-func (s *viewState) renderSweepRecommendMetrics(rec core.SweepRecord, it core.SweepItem, okScale stateColorScale) {
-	t := tokens()
+func (s *viewState) renderSweepRecommendMetrics(rec core.SweepRecord, it core.SweepItem, okScale design.StateColorScale) {
+	t := design.TokensOf()
 	pass := summarizeSweepPassRate(it.Metrics)
 	speedLabel, speedVal := sweepSpeedTitleFor(core.SweepDisplayMetric(rec)), formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec))
 	memVal, floorNote := formatSweepPeakMemory(it.Metrics), trf("sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS))
@@ -189,7 +189,7 @@ func (s *viewState) renderSweepRecommendMetrics(rec core.SweepRecord, it core.Sw
 		func() {
 			renderSweepRecommendMetricCell(stacked, t.Space.Rel.Atomic, tr("sweep.table.col.peak_memory"), func() {
 				mEl := ui.Text(memVal).Style(style.FontWeight(600), style.FontSize(metricSize), style.FontFeatures("tnum"), style.TextColor(pick(memVal == "—", t.Color.FgTertiary, t.Color.FgPrimary)), style.MinWidth(0), style.SingleLine(true)).Selectable()
-				studioTooltipIfTruncated(mEl, memVal, memVal, metricSize, true)
+				design.TooltipIfTruncated(mEl, memVal, memVal, metricSize, true)
 			})
 		},
 	}
@@ -210,7 +210,7 @@ func (s *viewState) renderSweepRecommendMetrics(rec core.SweepRecord, it core.Sw
 }
 
 func renderSweepRecommendMetricCell(stacked bool, gap float32, label string, body func()) {
-	t := tokens()
+	t := design.TokensOf()
 	attrs := []style.Attr{style.MinWidth(0), style.Gap(gap), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)}
 	if stacked {
 		attrs = append(attrs, style.Width(style.Fill))
@@ -219,27 +219,27 @@ func renderSweepRecommendMetricCell(stacked bool, gap float32, label string, bod
 	}
 	ui.Column().Style(attrs...).Children(func() {
 		lblEl := ui.Text(label).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
-		studioTooltipIfTruncated(lblEl, label, label, t.Type.ShellLabel, false)
+		design.TooltipIfTruncated(lblEl, label, label, t.Type.ShellLabel, false)
 		body()
 	})
 }
 
 func renderSweepRecommendPassRateBody(pass sweepPassRateDisplay, flips *tuning.PairedFlips, metricSize float32) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Baseline), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		if pass.hasValue {
 			ui.Box().Style(style.Width(7), style.Height(7), style.Radius(t.Radius.Full), style.NoShrink(true), style.AlignSelf(style.Center), style.Background(pass.dot))
 		}
 		pEl := ui.Text(pass.primary).Style(style.FontWeight(600), style.FontSize(metricSize), style.FontFeatures("tnum"), style.TextColor(pick(pass.hasValue, t.Color.FgPrimary, t.Color.FgTertiary)), style.MinWidth(0), style.SingleLine(true)).Selectable()
-		studioTooltipIfTruncated(pEl, pass.primary, pass.primary, metricSize, true)
+		design.TooltipIfTruncated(pEl, pass.primary, pass.primary, metricSize, true)
 		if pass.counts != "" {
 			cText := "(" + pass.counts + ")"
 			cEl := captionNum(cText).Style(style.MinWidth(0), style.SingleLine(true)).Selectable()
-			studioTooltipIfTruncated(cEl, cText, cText, t.Type.Caption, false)
+			design.TooltipIfTruncated(cEl, cText, cText, t.Type.Caption, false)
 		}
 		if fText := formatSweepPairedFlips(flips); fText != "" {
 			fEl := ui.Text(fText).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(sweepPairedFlipsColor(flips)), style.MinWidth(0), style.SingleLine(true)).Selectable()
-			studioTooltipIfTruncated(fEl, fText, fText, t.Type.Caption, false)
+			design.TooltipIfTruncated(fEl, fText, fText, t.Type.Caption, false)
 		}
 	})
 	if pass.complete {
@@ -248,17 +248,17 @@ func renderSweepRecommendPassRateBody(pass sweepPassRateDisplay, flips *tuning.P
 }
 
 func renderSweepRecommendSpeedBody(speedVal, floorNote string, metricSize float32, okFg style.Color) {
-	t := tokens()
+	t := design.TokensOf()
 	sEl := ui.Text(speedVal).Style(style.FontWeight(style.Bold), style.FontSize(metricSize), style.FontFeatures("tnum"), style.TextColor(pick(speedVal == "—", t.Color.FgTertiary, okFg)), style.MinWidth(0), style.SingleLine(true)).Selectable()
-	studioTooltipIfTruncated(sEl, speedVal, speedVal, metricSize, true)
+	design.TooltipIfTruncated(sEl, speedVal, speedVal, metricSize, true)
 	fEl := ui.Text(floorNote).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
-	studioTooltipIfTruncated(fEl, floorNote, floorNote, t.Type.ShellLabel, false)
+	design.TooltipIfTruncated(fEl, floorNote, floorNote, t.Type.ShellLabel, false)
 }
 
 func (s *viewState) renderSweepNoQualifiedBanner(rec core.SweepRecord, rc *core.SweepRecommendation) {
-	t, r, warnScale := tokens(), s.sweepResultUI(), stateScale(stateWarning)
+	t, r, warnScale := design.TokensOf(), s.sweepResultUI(), design.StateScale(design.StateWarning)
 	noticeBanner(noticeBannerOptions{
-		Kind: stateWarning, Size: bannerCompact,
+		Kind: design.StateWarning, Size: bannerCompact,
 		Title: tr("sweep.recommend.none_title"), Message: trf("sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS)),
 		Details: func() {
 			if len(rc.Nearest) == 0 {
@@ -286,10 +286,10 @@ func (s *viewState) renderSweepNoQualifiedBanner(rec core.SweepRecord, rc *core.
 					applySweepSelectableStyle(row, selected, t.Color.BorderStrong, t.Color.BorderSubtle)
 					var mdlEl, metaEl ui.Element
 					row.Children(func() {
-						smBadge(fmt.Sprintf("#%d", itCopy.Index+1), pick(selected, stateActive, stateNeutral), badgeOutline)
+						smBadge(fmt.Sprintf("#%d", itCopy.Index+1), pick(selected, design.StateActive, design.StateNeutral), badgeOutline)
 						modelIconBox(s.modelIconHint(itCopy.Request.Model), 20, t.Radius.SM)
 						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-							mdlEl = ui.Text(itCopy.Request.Model).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.TextColor(pick(selected, stateScale(stateActive).Fg, t.Color.FgPrimary)), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle()
+							mdlEl = ui.Text(itCopy.Request.Model).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.TextColor(pick(selected, design.StateScale(design.StateActive).Fg, t.Color.FgPrimary)), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle()
 							metaEl = captionNum("· "+metaText).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 						})
 						if pass.hasValue {
@@ -301,7 +301,7 @@ func (s *viewState) renderSweepNoQualifiedBanner(rec core.SweepRecord, rc *core.
 						isElementTextTruncated(metaEl, "· "+metaText, "· "+metaText, t.Type.Caption, 400) {
 						fullTip := itCopy.Request.Model + " · " + metaText
 						row.Description(fullTip)
-						studioTooltip(row, fullTip)
+						design.Tooltip(row, fullTip)
 					}
 				}
 			})
@@ -310,7 +310,7 @@ func (s *viewState) renderSweepNoQualifiedBanner(rec core.SweepRecord, rc *core.
 }
 
 func (s *viewState) renderSweepComboTables(rec core.SweepRecord) {
-	t, r := tokens(), s.sweepResultUI()
+	t, r := design.TokensOf(), s.sweepResultUI()
 	var round1, round2 []core.SweepItem
 	for _, it := range rec.Items {
 		if it.Round == 1 {
@@ -338,7 +338,7 @@ func (s *viewState) renderSweepComboTables(rec core.SweepRecord) {
 	})
 
 	collapseReveal("sweep-combo-r2-pending-"+rec.ID, rec.CanRecommend() && len(round2) == 0 && rec.Combo.PromotedAt == "" && rec.State == core.SweepStateRunning, 0, func() {
-		applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
+		design.ApplyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), design.MaterialSunken).Children(func() {
 			design.Icon(remixicon.Clock).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgSecondary), style.NoShrink(true))
 			secondaryCaption(tr("sweep.combo.round2_pending"))
 		})

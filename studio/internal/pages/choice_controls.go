@@ -52,7 +52,7 @@ func labeledCheckboxRow(label, description string, checked *bool) ui.Element {
 }
 
 func labeledCheckboxRowDisabled(label, description, checkboxLabel, disabledReason string, checked *bool, disabled bool) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	sig := bindSignal(checked, true)
 	row := ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic))
 	row.Children(func() {
@@ -70,7 +70,7 @@ func labeledCheckboxRowDisabled(label, description, checkboxLabel, disabledReaso
 		}
 	})
 	if disabled && disabledReason != "" {
-		studioTooltip(row, disabledReason)
+		design.Tooltip(row, disabledReason)
 	}
 	return row
 }
@@ -84,7 +84,7 @@ func labeledSwitchRowDisabled(label, description, switchLabel, disabledReason st
 }
 
 func labeledSwitchRowDisabledKeyed(key, label, description, switchLabel, disabledReason string, on *bool, disabled bool) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	sig := bindSignal(on, true)
 	row := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Section))
 	row.Children(func() {
@@ -107,7 +107,7 @@ func labeledSwitchRowDisabledKeyed(key, label, description, switchLabel, disable
 		design.Switch(sig, switchLabel, design.SwitchOptions{HideLabel: true, Key: key}).Disabled(disabled)
 	})
 	if disabled && disabledReason != "" {
-		studioTooltip(row, disabledReason)
+		design.Tooltip(row, disabledReason)
 	}
 	return row
 }
@@ -122,7 +122,7 @@ func studioSelectItemRowEl(label string, active, disabled bool) ui.Element {
 }
 
 func studioSelectItemRowFaded(label string, active, disabled bool) (ui.Element, bool) {
-	t := tokens()
+	t := design.TokensOf()
 	fg := t.Color.FgPrimary
 	if disabled {
 		fg = t.Color.FgTertiary
@@ -142,7 +142,7 @@ func studioSelectItemRowFaded(label string, active, disabled bool) (ui.Element, 
 }
 
 func studioSelectNoMatch(query string, total int) {
-	t := tokens()
+	t := design.TokensOf()
 	msg := tr("common.select.empty")
 	if total > 0 && strings.TrimSpace(query) != "" {
 		msg = trf("common.select.no_match", "query", strings.TrimSpace(query))
@@ -172,7 +172,7 @@ func studioSelectField[T comparable](spec studioSelectFieldSpec[T]) {
 		})
 	}
 	if spec.StableHint {
-		t := tokens()
+		t := design.TokensOf()
 		var msgEl ui.Element
 		f := ui.Field(spec.Name, func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -192,7 +192,7 @@ func studioSelectField[T comparable](spec studioSelectFieldSpec[T]) {
 }
 
 func richSelectField[T comparable](key, name, description string, selected *T, options []richSelectOption[T]) {
-	t := tokens()
+	t := design.TokensOf()
 	var msgEl ui.Element
 	f := ui.Field(name, func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -216,7 +216,7 @@ func stripComputeBackendPrefix(label, backend string) string {
 }
 
 func (s *viewState) engineSelectField(key, name, description string, selected *string, options []design.NativeSelectOption[string]) {
-	t := tokens()
+	t := design.TokensOf()
 	rich := make([]richSelectOption[string], len(options))
 	for i, opt := range options {
 		opt := opt
@@ -257,12 +257,12 @@ func (s *viewState) modelSelectField(key, name, description string, selected *st
 }
 
 func keyValueRowWithIcon(label, value string, mono bool, icon func()) {
-	t := tokens()
+	t := design.TokensOf()
 	row := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Section), style.Padding(t.Space.Inset.ControlY, 0))
 	labelW := kvLabelWidthFor(containerWidth(row, 0))
 	row.Children(func() {
 		lblEl := ui.Text(label).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.Width(labelW), style.NoShrink(true), style.SingleLine(true))
-		studioTooltipIfTruncated(lblEl, label, label, t.Type.Caption, false)
+		design.TooltipIfTruncated(lblEl, label, label, t.Type.Caption, false)
 		ui.Row().Style(style.Grow(1), style.MinWidth(140), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			if icon != nil {
 				ui.Box().Style(style.Width(16), style.Height(16), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(icon)
@@ -280,10 +280,10 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 	if len(options) == 0 {
 		return ui.Element{}
 	}
-	t := tokens()
+	t := design.TokensOf()
 	selSig := bindSignal(selected, true)
 	trackRadius, trackPad := t.Radius.Floating, t.Space.Inset.ControlY
-	itemRadius := concentricRadius(trackRadius, trackPad)
+	itemRadius := design.ConcentricRadius(trackRadius, trackPad)
 	segHeight := max(float32(20), t.Control.MD-trackPad*2-2)
 	stripKey := "segnc-" + key + "-" + name
 	var stateHost, activeEl ui.Element
@@ -335,7 +335,7 @@ func multiSelectFilterToolbar(key, label string, query *string, total int, allSe
 	if total <= 1 {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Key(key).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.PaddingTop(t.Space.Inset.ControlY), style.PaddingX(t.Space.Inset.NestedY)).Children(func() {
 		if total >= selectSearchThreshold && query != nil {
 			ph := tr("common.select.search_placeholder")

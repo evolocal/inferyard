@@ -60,7 +60,7 @@ func (ch modelEngineChoices) reason(m core.ModelAsset, e core.EngineAsset, entry
 }
 
 func (ch modelEngineChoices) renderSpeeds(engine core.EngineAsset, speed float64) {
-	t := tokens()
+	t := design.TokensOf()
 	full := trf("models.card.measured", "rate", fmt.Sprintf("%.1f", speed))
 	for _, other := range ch.ready {
 		if rate := ch.speed(other).TokensPerSecond; other.Family != engine.Family && rate > 0 {
@@ -77,7 +77,7 @@ func (ch modelEngineChoices) renderSpeeds(engine core.EngineAsset, speed float64
 }
 
 func modelEngineLaunchSlotWidth(engineLabel string) float32 {
-	m := tactileButtonMetricsFor(sizeMD)
+	m := design.TactileButtonMetricsFor(design.SizeMD)
 	text := trf("models.card.launch", "engine", engineLabel)
 	tw := cachedMeasureTextWidth(text, m.LabelSize, 600, false)
 	chrome := m.PaddingX + m.IconPaddingX + m.Border*2
@@ -86,10 +86,10 @@ func modelEngineLaunchSlotWidth(engineLabel string) float32 {
 
 func (s *viewState) renderModelEngineInstall(m core.ModelAsset, eng core.EngineAsset, releaseID string, primary bool) {
 	label := modelEngineLabel(eng)
-	btn := sizedIconLabelButton(pick(primary, design.ButtonPrimary, design.ButtonGhost), pick(primary, sizeMD, sizeSM), buttonIconLeading, remixicon.Download, trf("models.card.install_engine", "engine", label)).
+	btn := sizedIconLabelButton(pick(primary, design.ButtonPrimary, design.ButtonGhost), pick(primary, design.SizeMD, design.SizeSM), buttonIconLeading, remixicon.Download, trf("models.card.install_engine", "engine", label)).
 		Style(style.AlignSelf(style.Center)).Label(trf("models.card.install_engine_label", "engine", label, "model", m.Name)).
 		Disabled(!s.activeNodeOnline() || s.busy)
-	studioTooltipVisual(btn, computeBackendChoiceLabel(label+" "+core.EngineDisplayVersion(eng), eng.Backend))
+	design.TooltipVisual(btn, computeBackendChoiceLabel(label+" "+core.EngineDisplayVersion(eng), eng.Backend))
 	btn.OnClick(func() {
 		s.openModelEngineInstall(eng, releaseID)
 		s.notify()
@@ -107,11 +107,11 @@ func (s *viewState) modelEngineStart(m core.ModelAsset, e core.EngineAsset) {
 		}
 	}
 	text := trf("models.card.launch", "engine", modelEngineLabel(e))
-	btn := sizedIconLabelButton(design.ButtonPrimary, sizeMD, buttonIconLeading, remixicon.Play, text).
+	btn := sizedIconLabelButton(design.ButtonPrimary, design.SizeMD, buttonIconLeading, remixicon.Play, text).
 		Style(style.AlignSelf(style.Center)).Label(label).Description(text).Disabled(reason != "" || s.busy || !s.activeNodeOnline())
 	if reason != "" {
 		btn.Description(reason)
-		studioTooltipVisual(btn, reason)
+		design.TooltipVisual(btn, reason)
 	}
 	btn.OnClick(func() {
 		if remote {
@@ -125,7 +125,7 @@ func (s *viewState) modelEngineStart(m core.ModelAsset, e core.EngineAsset) {
 }
 
 func modelEngineWellMinHeight(title, engLabel string) float32 {
-	t := tokens()
+	t := design.TokensOf()
 	headerRow := max(squareIconButtonSize(), t.Type.Body)
 	singleH := max(float32(72), t.Space.Rel.Tight*2+headerRow+t.Space.Rel.Atomic+captionLineHeight()+2)
 	if engLabel == "" {
@@ -143,7 +143,7 @@ func (s *viewState) renderModelEngines(m core.ModelAsset, ch modelEngineChoices,
 	if !m.Available {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	modelKey := installedModelKey(m)
 	ui.Column().Key("model-engine-section-"+modelKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group)).Children(func() {
 		if len(ch.ready)+len(ch.install) == 0 {
@@ -157,7 +157,7 @@ func (s *viewState) renderModelEngines(m core.ModelAsset, ch modelEngineChoices,
 }
 
 func (s *viewState) renderModelEngineEmptyWell(m core.ModelAsset, ch modelEngineChoices) {
-	t := tokens()
+	t := design.TokensOf()
 	modelKey := installedModelKey(m)
 	wellBg := pick(ch.checking, t.Color.AccentSubtleBg, t.Color.Sunken)
 	candLabel, candTitle := "", ""
@@ -168,7 +168,7 @@ func (s *viewState) renderModelEngineEmptyWell(m core.ModelAsset, ch modelEngine
 	ui.Row().Key("model-engine-well-"+modelKey).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(modelEngineWellMinHeight(candTitle, candLabel)), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Inset), style.Background(wellBg)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Start), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			if ch.checking {
-				inlineBadge(tr("engine.badge.checking"), stateActive, badgeOptions{Size: sizeSM, Live: true})
+				inlineBadge(tr("engine.badge.checking"), design.StateActive, badgeOptions{Size: design.SizeSM, Live: true})
 			} else {
 				secondaryCaption(tr("models.card.no_compatible_engine"))
 			}
@@ -182,7 +182,7 @@ func (s *viewState) renderModelEngineEmptyWell(m core.ModelAsset, ch modelEngine
 }
 
 func (s *viewState) renderModelEngineReadyWell(m core.ModelAsset, ch modelEngineChoices, entry *core.CatalogEntry, e core.EngineAsset, manual bool) {
-	t := tokens()
+	t := design.TokensOf()
 	modelKey := installedModelKey(m)
 	installed := len(ch.ready) > 0
 	key := pick(installed, "models.card.recommended_engine", "models.card.recommend_install")
@@ -201,16 +201,16 @@ func (s *viewState) renderModelEngineReadyWell(m core.ModelAsset, ch modelEngine
 		ui.Column().Style(style.Grow(1), style.MinWidth(max(178, titleWidth)), style.MaxWidth(style.Percent(100)), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			row := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
 			row.Children(func() {
-				renderBrandEngineIcon(e.Family, 16, stateScale(stateInfo).Fg)
-				ui.Text(title).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(stateScale(stateInfo).Fg), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
+				renderBrandEngineIcon(e.Family, 16, design.StateScale(design.StateInfo).Fg)
+				ui.Text(title).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(design.StateScale(design.StateInfo).Fg), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 			})
-			studioTooltipVisual(row, computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
+			design.TooltipVisual(row, computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
 			if speed := rec.TokensPerSecond; installed && speed > 0 {
 				ch.renderSpeeds(e, speed)
 			} else {
 				reason := ch.reason(m, e, entry)
 				rEl := secondaryCaption(reason).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-				studioTooltipIfTruncated(rEl, reason, reason, t.Type.Caption, false)
+				design.TooltipIfTruncated(rEl, reason, reason, t.Type.Caption, false)
 			}
 		})
 		actionAttrs := []style.Attr{style.NoShrink(true), style.MinHeight(t.Control.MD), style.Justify(style.End), style.Align(style.Center)}
@@ -232,7 +232,7 @@ func (s *viewState) renderModelEngineReadyWell(m core.ModelAsset, ch modelEngine
 }
 
 func (s *viewState) renderOtherEngines(m core.ModelAsset, ch modelEngineChoices, e core.EngineAsset) {
-	t := tokens()
+	t := design.TokensOf()
 	if len(ch.ready)+len(ch.install) < 2 {
 		return
 	}
@@ -247,7 +247,7 @@ func (s *viewState) renderOtherEngines(m core.ModelAsset, ch modelEngineChoices,
 		if len(badgeBuilders) >= 2 {
 			hiddenLabels = append(hiddenLabels, lbl)
 		}
-		badgeBuilders = append(badgeBuilders, func() { engineBadge(lbl, eng.Family, stateNeutral, 400) })
+		badgeBuilders = append(badgeBuilders, func() { engineBadge(lbl, eng.Family, design.StateNeutral, 400) })
 	}
 	for _, alt := range ch.install {
 		if alt.Name == e.Name {
@@ -258,7 +258,7 @@ func (s *viewState) renderOtherEngines(m core.ModelAsset, ch modelEngineChoices,
 		if len(badgeBuilders) >= 2 {
 			hiddenLabels = append(hiddenLabels, lbl)
 		}
-		badgeBuilders = append(badgeBuilders, func() { smBadge(lbl, stateNeutral, badgeOutline) })
+		badgeBuilders = append(badgeBuilders, func() { smBadge(lbl, design.StateNeutral, badgeOutline) })
 	}
 	if len(badgeBuilders) == 0 {
 		return

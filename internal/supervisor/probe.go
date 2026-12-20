@@ -14,10 +14,6 @@ import (
 )
 
 const (
-	// StrataUnloadTimeout bounds the best-effort POST /unload sent to Strata
-	// servers before process termination.
-	StrataUnloadTimeout = 2 * time.Second
-
 	// PreloadFailureReasonPrefix prefixes WaitForReady failure reasons caused by
 	// MLX-VLM reporting preload_failures in /health.
 	PreloadFailureReasonPrefix = "preload_failed:"
@@ -42,17 +38,6 @@ var (
 			return http.ErrUseLastResponse
 		},
 	}
-	defaultUnloadClient = &http.Client{
-		Timeout: StrataUnloadTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DisableKeepAlives:     true,
-			ResponseHeaderTimeout: StrataUnloadTimeout,
-		},
-	}
 )
 
 // SupportsGracefulUnload reports whether the engine driver for family declares
@@ -65,12 +50,6 @@ func SupportsGracefulUnload(family string) bool {
 		return drv.Capabilities().SupportsGracefulUnload
 	}
 	return false
-}
-
-// IsStrataFamily is kept as a compatibility helper for legacy callers; prefer
-// SupportsGracefulUnload(family) or HealthProbeOptions{Family: family}.
-func IsStrataFamily(family string) bool {
-	return SupportsGracefulUnload(family)
 }
 
 // LoopbackEndpoint rewrites wildcard bind hosts (0.0.0.0, ::) to 127.0.0.1 for
@@ -418,41 +397,4 @@ func UnloadEngine(ctx context.Context, family, endpoint string, exitedCh <-chan 
 		}()
 	}
 	return unloader.UnloadBeforeStop(reqCtx, endpoint) == nil
-}
-
-// UnloadStrata is a legacy compatibility wrapper sending POST <endpoint>/unload.
-// Prefer UnloadEngine(ctx, family, endpoint, exitedCh).
-func UnloadStrata(ctx context.Context, endpoint string, exitedCh <-chan struct{}) bool {
-	base := strings.TrimRight(LoopbackEndpoint(endpoint), "/")
-	if base == "" {
-		return false
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, StrataUnloadTimeout)
-	defer cancel()
-	if exitedCh != nil {
-		done := make(chan struct{})
-		defer close(done)
-		go func() {
-			select {
-			case <-exitedCh:
-				cancel()
-			case <-done:
-			}
-		}()
-	}
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, base+"/unload", strings.NewReader("{}"))
-	if err != nil {
-		return false
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := defaultUnloadClient.Do(req)
-	if err != nil {
-		return false
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	_ = resp.Body.Close()
-	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }

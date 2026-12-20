@@ -11,8 +11,8 @@ import (
 	"inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) renderNodeSwitcherAvatar(node core.NodeSnapshot, selected bool, dotKind stateKind) {
-	t := tokens()
+func (s *viewState) renderNodeSwitcherAvatar(node core.NodeSnapshot, selected bool, dotKind design.StateKind) {
+	t := design.TokensOf()
 	tileBg := pick(selected, t.Color.Elevated, t.Color.Sunken)
 	iconTint := pick(selected, t.Color.FgPrimary, t.Color.FgSecondary)
 	ui.Box().Style(style.Width(34), style.Height(34), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
@@ -20,17 +20,17 @@ func (s *viewState) renderNodeSwitcherAvatar(node core.NodeSnapshot, selected bo
 			renderBrandOSIcon(nodeOSHint(node), 16, iconTint)
 		})
 		ui.Box().Style(style.Position(style.Absolute), style.Bottom(0), style.Right(0), style.Width(10), style.Height(10), style.Radius(t.Radius.Full), style.Background(t.Color.Elevated), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			ui.Box().Style(style.Width(7), style.Height(7), style.Radius(t.Radius.Full), style.Background(stateColor(dotKind)))
+			ui.Box().Style(style.Width(7), style.Height(7), style.Radius(t.Radius.Full), style.Background(design.TokensOf().State.ForKind(dotKind)))
 		})
 	})
 }
 
 func (s *viewState) nodeSwitcherRowMeta(node core.NodeSnapshot, name string, isLocal, checking bool) (string, style.Color, []string) {
-	t := tokens()
+	t := design.TokensOf()
 	statusText, statusColor := "", t.Color.FgTertiary
 	switch {
 	case checking:
-		statusText, statusColor = tr("nodes.status.checking"), stateColor(stateActive)
+		statusText, statusColor = tr("nodes.status.checking"), design.TokensOf().State.ForKind(design.StateActive)
 	case isLocal:
 		if name != tr("nodes.role.local") {
 			statusText = tr("nodes.role.local")
@@ -57,7 +57,7 @@ func (s *viewState) nodeSwitcherRowMeta(node core.NodeSnapshot, name string, isL
 }
 
 func nodeSwitcherStatusMinWidth() float32 {
-	t := tokens()
+	t := design.TokensOf()
 	var maxW float32
 	for _, sample := range []string{
 		tr("nodes.status.checking"),
@@ -71,7 +71,7 @@ func nodeSwitcherStatusMinWidth() float32 {
 }
 
 func (s *viewState) renderNodeSwitcherRow(node core.NodeSnapshot, selected bool, slots switcherRowSlots) {
-	t := tokens()
+	t := design.TokensOf()
 	nodeID := node.Record.NodeID
 	name := s.nodeName(node)
 	isLocal := nodeID == core.LocalNodeID
@@ -105,14 +105,14 @@ func (s *viewState) renderNodeSwitcherRow(node core.NodeSnapshot, selected bool,
 type nodeSwitcherSelectSpec struct {
 	name        string
 	selected    bool
-	dotKind     stateKind
+	dotKind     design.StateKind
 	statusText  string
 	statusColor style.Color
 	subParts    []string
 }
 
 func (s *viewState) renderNodeSwitcherSelectBtn(row ui.Element, node core.NodeSnapshot, spec nodeSwitcherSelectSpec) {
-	t, nodeID := tokens(), node.Record.NodeID
+	t, nodeID := design.TokensOf(), node.Record.NodeID
 	_ = row
 	selectBtn := ui.Row().Key("switcher-sel-"+nodeID).Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control)).FocusRingOffset(-2).
 		Role(ui.RoleButton).Focusable().AccessSelected(spec.selected).Label(tr("nodes.action.switch") + " · " + spec.name)
@@ -137,7 +137,7 @@ func (s *viewState) renderNodeSwitcherSelectBtn(row ui.Element, node core.NodeSn
 				})
 				if outdatedVer != "" {
 					ui.Box().Key("switcher-outdated-"+nodeID).Style(style.NoShrink(true), collapseTransition()).Children(func() {
-						smBadge(outdatedVer, stateWarning, badgeSoft)
+						smBadge(outdatedVer, design.StateWarning, badgeSoft)
 					})
 				}
 				ui.Box().Style(style.MinWidth(statusSlotW), style.NoShrink(true), style.Align(style.Start), style.Justify(style.Center)).Children(func() {
@@ -166,8 +166,8 @@ func (s *viewState) renderNodeSwitcherSelectBtn(row ui.Element, node core.NodeSn
 }
 
 func (s *viewState) renderNodeSwitcherActions(node core.NodeSnapshot, name string, isLocal, checking bool, slots switcherRowSlots) {
-	t, nodeID := tokens(), node.Record.NodeID
-	studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+	t, nodeID := design.TokensOf(), node.Record.NodeID
+	design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 		if slots.hasUpgrade {
 			ui.Box().Key("node-upgrade-slot-"+nodeID).Style(style.Width(28), style.Height(28), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), collapseTransition()).Children(func() {
 				if visible, _ := s.nodeUpgradeVisible(node); visible {
@@ -178,18 +178,18 @@ func (s *viewState) renderNodeSwitcherActions(node core.NodeSnapshot, name strin
 		ui.Row().Key("node-actions-trailing-"+nodeID).Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), siblingPositionTransition()).Children(func() {
 			nodeSwitcherGhostBtn(tr("nodes.action.check"), name, checking || s.busy, func(b ui.Element) {
 				if checking {
-					dotLoader(dots.PatternRadar, 14, stateColor(stateActive), "")
+					design.DotLoader(dots.PatternRadar, 14, design.TokensOf().State.ForKind(design.StateActive), "")
 				} else {
-					kubai.Icon(kubai.RefreshCw, 14, t.Color.FgSecondary, b)
+					design.Icon(kubai.RefreshCw).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
 				}
 			}).OnClick(func() { s.checkNode(nodeID); s.notify() })
 			nodeSwitcherGhostBtn(tr("nodes.action.config"), name, false, func(b ui.Element) {
-				kubai.Icon(kubai.Eye, 14, t.Color.FgSecondary, b)
+				design.Icon(kubai.Eye).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
 			}).OnClick(func() { s.nodes.switcherOpen = false; s.openNodeConfig(nodeID); s.notify() })
 			if slots.hasRemove {
 				if !isLocal {
 					nodeSwitcherGhostBtn(tr("nodes.action.remove"), name, false, func(b ui.Element) {
-						kubai.Icon(kubai.Trash, 14, stateColor(stateDanger), b)
+						design.Icon(kubai.Trash).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(design.TokensOf().State.ForKind(design.StateDanger))).Role(ui.RoleNone)
 					}).OnClick(func() { s.nodes.switcherOpen = false; s.requestRemoveNode(nodeID); s.notify() })
 				} else {
 					ui.Box().Style(style.Width(28), style.Height(28), style.NoShrink(true))

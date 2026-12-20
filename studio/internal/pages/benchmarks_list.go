@@ -48,7 +48,7 @@ func (s *viewState) benchmarksView() {
 }
 
 func (s *viewState) benchmarksListView() {
-	t := tokens()
+	t := design.TokensOf()
 	isRemote, node := s.remoteView(), s.activeNode()
 	if isRemote || s.benchmarksTab < benchmarksTabTasks || s.benchmarksTab > benchmarksTabHistory {
 		s.benchmarksTab = benchmarksTabTasks
@@ -67,7 +67,7 @@ func (s *viewState) benchmarksListView() {
 		if s.benchmarksTab != benchmarksTabHistory {
 			s.historyFromFlow = false
 		}
-		tabPanel("benchmarks", s.benchmarksTab, t.Space.Rel.Section, func() {
+		design.TabPanel("benchmarks", s.benchmarksTab, t.Space.Rel.Section, func() {
 			if s.benchmarksTab == benchmarksTabHistory {
 				vStack(t.Space.Rel.Tight, func() {
 					errorView(s.historyError)
@@ -82,7 +82,7 @@ func (s *viewState) benchmarksListView() {
 }
 
 func (s *viewState) benchmarksTasksTabView() {
-	t := tokens()
+	t := design.TokensOf()
 	isRemote, tasks := s.remoteView(), s.activeBenchmarkTasks()
 	var extraSpeed core.RunTask
 	var hasExtraSpeed bool
@@ -94,7 +94,7 @@ func (s *viewState) benchmarksTasksTabView() {
 	}
 	lookup := s.buildSweepRunLookup()
 	section(tr("benchmarks.group.running"), func() {
-		s.taskRows("benchmarks-running-list", lookup, func(items *staggerList, row func(core.RunTask)) {
+		s.taskRows("benchmarks-running-list", lookup, func(items *design.StaggerList, row func(core.RunTask)) {
 			found, absorbedTasks := s.renderRunningSweeps(items, tasks, lookup)
 			for _, task := range tasks {
 				if terminal(task.State) || task.Queued || task.State == "queued" || absorbedTasks[task.TaskId] {
@@ -109,11 +109,11 @@ func (s *viewState) benchmarksTasksTabView() {
 			}
 			if !found && !isRemote && s.shouldRenderActiveFlowRow() {
 				found = true
-				items.item("active-flow", func() { s.renderActiveFlowRow() })
+				items.Item("active-flow", func() { s.renderActiveFlowRow() })
 			}
 			if !found {
-				items.item("running-empty", func() {
-					applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
+				items.Item("running-empty", func() {
+					design.ApplyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), design.MaterialSunken).Children(func() {
 						design.Icon(remixicon.Play).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgTertiary))
 						secondaryCaption(tr("benchmarks.group.running_empty"))
 					})
@@ -135,7 +135,7 @@ func (s *viewState) benchmarksTasksTabView() {
 	}
 	collapseReveal("benchmarks-queued-section", len(queuedTasks) > 0, 0, func() {
 		section(tr("common.task.queued"), func() {
-			s.taskRows("benchmarks-queued-list", lookup, func(_ *staggerList, row func(core.RunTask)) {
+			s.taskRows("benchmarks-queued-list", lookup, func(_ *design.StaggerList, row func(core.RunTask)) {
 				for _, task := range queuedTasks {
 					row(task)
 				}
@@ -203,7 +203,7 @@ func (s *viewState) renderActiveFlowRow() {
 			MiddleTruncate: true,
 			Trailing: func() {
 				computeBackendBadge(s.engineComputeBackendByName(s.engine))
-				smBadge(tr("benchmarks.badge.active_flow"), stateActive, badgeDot)
+				smBadge(tr("benchmarks.badge.active_flow"), design.StateActive, badgeDot)
 			},
 			OnClick: func() {
 				s.benchFlowOpen = true
@@ -223,7 +223,7 @@ func (s *viewState) effectiveLiveTask(task core.RunTask) core.RunTask {
 }
 
 func (s *viewState) renderBenchmarkTaskRowWithLookup(task core.RunTask, lookup sweepRunLookup) {
-	t := tokens()
+	t := design.TokensOf()
 	task = s.effectiveLiveTask(lookup.enrichTaskForDisplay(task))
 	title := benchmarkTaskTitle(task)
 	subSig, sub := s.benchmarkTaskSubtitleLive(task)
@@ -303,7 +303,7 @@ func (s *viewState) renderBenchmarkTaskTrailing(task core.RunTask, engName, swee
 	}
 	collapseExclusivityBadge("bench-task-excl-"+task.TaskId, task.Exclusivity)
 	ui.Box().Key("bench-task-status-"+task.TaskId).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-		smBadge(taskLabelFor(contextLocale(), task), runTaskStateKind(task), badgeDot).Style(style.MinWidth(taskStatusBadgeMinWidth()))
+		smBadge(taskLabelFor(design.ContextLocale(), task), runTaskStateKind(task), badgeDot).Style(style.MinWidth(taskStatusBadgeMinWidth()))
 	})
 }
 
@@ -347,7 +347,7 @@ func (s *viewState) benchmarkLiveProgressPrefix(task core.RunTask) []string {
 func (s *viewState) benchmarkLiveProgressSignal(task core.RunTask) (*ui.Signal[string], string) {
 	prefix := s.benchmarkLiveProgressPrefix(task)
 	if task.State != "cancelling" {
-		loc := contextLocale()
+		loc := design.ContextLocale()
 		if sig, initial := liveElapsedSignal(safeCurrentContext(), emptyText(task.StartedAt), func(elapsed time.Duration) string {
 			elapsedText := l10n.Tf(loc, "common.elapsed.running", "duration", formatElapsedDurationFor(loc, elapsed))
 			return strings.Join(append(slices.Clone(prefix), elapsedText), " · ")
@@ -387,7 +387,7 @@ func (s *viewState) benchmarkTaskSubtitleLive(task core.RunTask) (*ui.Signal[str
 	}
 	prefix := append(appendNonEmpty(nil, eng), s.benchmarkLiveProgressPrefix(task)...)
 	if task.State != "cancelling" {
-		loc := contextLocale()
+		loc := design.ContextLocale()
 		if sig, initial := liveElapsedSignal(safeCurrentContext(), emptyText(task.StartedAt), func(elapsed time.Duration) string {
 			elapsedText := l10n.Tf(loc, "common.elapsed.running", "duration", formatElapsedDurationFor(loc, elapsed))
 			return strings.Join(append(slices.Clone(prefix), elapsedText), " · ")
@@ -399,7 +399,7 @@ func (s *viewState) benchmarkTaskSubtitleLive(task core.RunTask) (*ui.Signal[str
 		prefix = append(prefix, formatTimestamp(ts))
 	}
 	if len(prefix) == 0 {
-		return nil, taskLabelFor(contextLocale(), task)
+		return nil, taskLabelFor(design.ContextLocale(), task)
 	}
 	return nil, strings.Join(prefix, " · ")
 }
@@ -425,7 +425,7 @@ func (s *viewState) benchmarkTaskSubtitle(task core.RunTask) string {
 		parts = appendNonEmpty(parts, s.benchmarkLiveProgressText(task))
 	}
 	if len(parts) == 0 {
-		return taskLabelFor(contextLocale(), task)
+		return taskLabelFor(design.ContextLocale(), task)
 	}
 	return strings.Join(parts, " · ")
 }
@@ -466,20 +466,20 @@ func (s *viewState) renderInterruptedSweepsSection() {
 	}
 	collapseReveal("benchmarks-interrupted-section", len(interrupted) > 0, 0, func() {
 		section(tr("sweep.list.interrupted_group"), func() {
-			staggerColumn("benchmarks-interrupted-list", tokens().Space.Rel.Group, func(items *staggerList) {
+			staggerColumn("benchmarks-interrupted-list", design.TokensOf().Space.Rel.Group, func(items *design.StaggerList) {
 				for _, rec := range interrupted {
 					recCopy := rec
-					items.item("sweep-int-"+recCopy.ID, func() { s.renderSweepListRow(recCopy) })
+					items.Item("sweep-int-"+recCopy.ID, func() { s.renderSweepListRow(recCopy) })
 				}
 			})
 		})
 	})
 }
 
-func (s *viewState) taskRows(key string, lookup sweepRunLookup, build func(items *staggerList, row func(core.RunTask))) {
-	staggerColumn(key, tokens().Space.Rel.Group, func(items *staggerList) {
+func (s *viewState) taskRows(key string, lookup sweepRunLookup, build func(items *design.StaggerList, row func(core.RunTask))) {
+	staggerColumn(key, design.TokensOf().Space.Rel.Group, func(items *design.StaggerList) {
 		build(items, func(task core.RunTask) {
-			items.item("task-"+task.TaskId, func() { s.renderBenchmarkTaskRowWithLookup(task, lookup) })
+			items.Item("task-"+task.TaskId, func() { s.renderBenchmarkTaskRowWithLookup(task, lookup) })
 		})
 	})
 }

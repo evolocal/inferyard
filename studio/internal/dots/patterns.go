@@ -16,25 +16,16 @@ const (
 	PatternOrbit        PatternName = "orbit"
 	PatternSpinner      PatternName = "spinner"
 	PatternPulse        PatternName = "pulse"
-	PatternBreathe      PatternName = "breathe"
 	PatternScan         PatternName = "scan"
 	PatternRadar        PatternName = "radar"
 	PatternEqualizer    PatternName = "equalizer"
 	PatternTyping       PatternName = "typing"
 	PatternHelix        PatternName = "helix"
 	PatternHeartbeat    PatternName = "heartbeat"
-	PatternProgress     PatternName = "progress"
 	PatternProgressRing PatternName = "progressRing"
-	PatternSpectrum     PatternName = "spectrum"
 	PatternCheck        PatternName = "check"
 	PatternCross        PatternName = "cross"
 )
-
-var AllPatterns = []PatternName{
-	PatternOrbit, PatternSpinner, PatternPulse, PatternBreathe, PatternScan,
-	PatternRadar, PatternEqualizer, PatternTyping, PatternHelix, PatternHeartbeat,
-	PatternProgress, PatternProgressRing, PatternSpectrum, PatternCheck, PatternCross,
-}
 
 type sampleState struct {
 	t, input, u, v, unit, width, height float64
@@ -129,12 +120,6 @@ var builtinPatterns = map[PatternName]*ScenePattern{
 			return max(ring(0), ring(0.5))
 		}),
 	},
-	PatternBreathe: {
-		Key: "breathe", DurationMs: 2400,
-		light: withFit(func(s *sampleState) float64 {
-			return paint(math.Hypot(s.u, s.v)-pulseWave(0.22, 0.62, s.t, 1), s.unit, pulseWave(0.45, 1, s.t, 1), 1.2)
-		}),
-	},
 	PatternScan: {
 		Key: "scan", DurationMs: 1800,
 		light: withTrail(0.14, 6, func(s *sampleState) float64 {
@@ -191,32 +176,12 @@ var builtinPatterns = map[PatternName]*ScenePattern{
 			return paint(math.Hypot(s.u-pt[0]*s.width, s.v-pt[1]*s.height)-s.unit*0.45, s.unit, 1, 0)
 		}),
 	},
-	PatternProgress: {
-		Key: "progress", DurationMs: 1600, InputSteps: 33,
-		light: func(s *sampleState) float64 {
-			bar := coverage(s.u-(s.input*(s.width*2+s.unit)-(s.width+s.unit*0.5)), s.unit)
-			beat := s.t*2 + hash(float64(s.index+7))
-			round := math.Floor(beat)
-			if hash(float64(s.index*3)+wrap(round, 2)) < 0.12 {
-				sn := math.Sin((beat - round) * math.Pi)
-				return max(bar, sn*sn*0.35)
-			}
-			return bar
-		},
-	},
 	PatternProgressRing: {
 		Key: "progressRing", DurationMs: 1600, InputSteps: 33,
 		light: withFit(func(s *sampleState) float64 {
 			d := sdArc(s.u, s.v, 0.66, s.input*math.Pi, s.input*tau) - 0.12
 			return paint(d, s.unit, 0.75+0.25*pulseWave(0, 1, s.t, 2), 0)
 		}),
-	},
-	PatternSpectrum: {
-		Key: "spectrum", DurationMs: 3000,
-		light: func(s *sampleState) float64 {
-			return Clamp01(0.35 + 0.65*math.Pow(Clamp01(math.Sin(s.u*3+s.t*tau)), 1.5))
-		},
-		tint: func(s *sampleState) float64 { return wrap(s.u*0.25+s.v*0.15+s.t, 1) },
 	},
 	PatternCheck: {
 		Key: "check", DurationMs: 900, Once: true, Outcome: OutcomeSuccess,

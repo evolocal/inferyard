@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 
@@ -161,7 +162,7 @@ func (s *viewState) pushDownloadDoneNotification(key string, task core.DownloadT
 			body = l10n.TRf("notif.download.done.body", "target", target)
 		}
 	}
-	s.pushActionNotification(key, title, body, stateSuccess, false, l10n.TR(act.notifLabelKey), act.onClick)
+	s.pushActionNotification(key, title, body, design.StateSuccess, false, l10n.TR(act.notifLabelKey), act.onClick)
 }
 
 func (s *viewState) resetLocalStandardBenchmarkState() {

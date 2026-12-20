@@ -13,7 +13,7 @@ import (
 )
 
 func updateDotSpec(st core.UpdateState) (dots.PatternName, float64, style.Color, bool) {
-	t := tokens()
+	t := design.TokensOf()
 	switch st.State {
 	case core.UpdateChecking:
 		return dots.PatternRadar, 0, t.Color.Active.Solid, true
@@ -53,23 +53,23 @@ func (s *viewState) effectiveUpdateWorkloads() core.UpdateActiveWorkloads {
 	return w
 }
 
-func (s *viewState) updateSettingCLIStatus() (string, stateKind, bool) {
+func (s *viewState) updateSettingCLIStatus() (string, design.StateKind, bool) {
 	if ver := strings.TrimPrefix(strings.TrimSpace(emptyText(s.ready.CLI.Version)), "v"); ver != "" {
 		outdated := s.ready.CLI.Status == "outdated"
 		key := pick(!outdated && s.ready.CLI.Source == "builtin", "common.builtin_core_version", "common.cli_version")
-		return trf(key, "version", ver), pick(outdated, stateWarning, stateNeutral), outdated
+		return trf(key, "version", ver), pick(outdated, design.StateWarning, design.StateNeutral), outdated
 	}
 	if s.ready.CLI.Status == "not_found" {
-		return tr("update.cli_not_installed"), stateWarning, true
+		return tr("update.cli_not_installed"), design.StateWarning, true
 	}
-	return "", stateNeutral, false
+	return "", design.StateNeutral, false
 }
 
 func (s *viewState) updateSettingRow() {
-	st, t := s.currentUpdateState(), tokens()
+	st, t := s.currentUpdateState(), design.TokensOf()
 	versionText := tr("update.current_version") + " v" + strings.TrimPrefix(st.CurrentVersion, "v")
 	cliText, cliKind, cliHighlighted := s.updateSettingCLIStatus()
-	statusText, statusKind := updateSettingsStatusFor(contextLocale(), st)
+	statusText, statusKind := updateSettingsStatusFor(design.ContextLocale(), st)
 	checkingOrBusy := s.updateRPCBusy || st.State == core.UpdateChecking || st.State == core.UpdateDownloading ||
 		st.State == core.UpdateVerifying || st.State == core.UpdateApplying
 	hasUpdateDetail := st.Release != nil || st.State == core.UpdateReadyToApply || st.State == core.UpdateError
@@ -85,18 +85,18 @@ func (s *viewState) updateSettingRow() {
 			sep := pick(compactForWidth(containerWidth(subRow, subFallback), 420), "", "· ")
 			subRow.Children(func() {
 				verEl := captionNum(versionText).Style(style.MinWidth(0), style.SingleLine(true))
-				studioTooltipIfTruncated(verEl, versionText, versionText, t.Type.Caption, false)
+				design.TooltipIfTruncated(verEl, versionText, versionText, t.Type.Caption, false)
 				if cliText != "" {
-					cliColor := pick(cliHighlighted, stateColor(cliKind), t.Color.FgSecondary)
+					cliColor := pick(cliHighlighted, design.TokensOf().State.ForKind(cliKind), t.Color.FgSecondary)
 					cliDisplay := sep + cliText
 					cliEl := ui.Text(cliDisplay).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(cliColor), style.MinWidth(0), style.SingleLine(true))
-					studioTooltipIfTruncated(cliEl, cliDisplay, cliText, t.Type.Caption, false)
+					design.TooltipIfTruncated(cliEl, cliDisplay, cliText, t.Type.Caption, false)
 				}
 			})
 			ui.Box().Key("update-setting-status-slot").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(lineH), style.Align(style.Start), style.Justify(style.Center)).Children(func() {
 				if statusText != "" {
-					stEl := ui.Text(statusText).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(stateColor(statusKind)), style.MinWidth(0), style.SingleLine(true))
-					studioTooltipIfTruncated(stEl, statusText, statusText, t.Type.Caption, false)
+					stEl := ui.Text(statusText).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(design.TokensOf().State.ForKind(statusKind)), style.MinWidth(0), style.SingleLine(true))
+					design.TooltipIfTruncated(stEl, statusText, statusText, t.Type.Caption, false)
 				} else {
 					ui.Box().Style(style.Height(lineH))
 				}
@@ -132,7 +132,7 @@ func (s *viewState) updateChangelogCard(st core.UpdateState) {
 	if releaseURL == "" {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	ver := strings.TrimPrefix(strings.TrimSpace(st.Release.Version), "v")
 	title := tr("update.changelog.title")
 	if ver != "" {
@@ -142,7 +142,7 @@ func (s *viewState) updateChangelogCard(st core.UpdateState) {
 	if published := formatReleasePublishedDate(st.Release.PublishedAt); published != "" {
 		subtitle = trf("update.changelog.subtitle_dated", "date", published)
 	}
-	applyMaterial(ui.Row().Key("update-changelog-card").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX)), materialSunken).Children(func() {
+	design.ApplyMaterial(ui.Row().Key("update-changelog-card").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX)), design.MaterialSunken).Children(func() {
 		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			design.Icon(remixicon.FileText).Style(style.Width(15), style.Height(15), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
 			vGrow(t.Space.Rel.Atomic, func() {
@@ -173,7 +173,7 @@ func updateStateShowsWorkloads(st core.UpdateState, workloads core.UpdateActiveW
 func (s *viewState) renderUpdateReadyApplyButton(stopAndInstall bool) {
 	label := tr(pick(stopAndInstall, "update.action.stop_and_install", "update.action.update_and_restart"))
 	variant := pick(stopAndInstall, design.ButtonGhost, design.ButtonPrimary)
-	btn := morphingLabelButton("update-apply-btn", variant, sizeMD, label).Disabled(s.updateRPCBusy)
+	btn := morphingLabelButton("update-apply-btn", variant, design.SizeMD, label).Disabled(s.updateRPCBusy)
 	if stopAndInstall {
 		applyUpdateDangerFace(btn)
 	}
@@ -181,7 +181,7 @@ func (s *viewState) renderUpdateReadyApplyButton(stopAndInstall bool) {
 }
 
 func (s *viewState) renderUpdateDialogFooter(st core.UpdateState, workloads core.UpdateActiveWorkloads) {
-	t := tokens()
+	t := design.TokensOf()
 	switch st.State {
 	case core.UpdateIdle, core.UpdateUpToDate, core.UpdateChecking, core.UpdateAvailable, core.UpdateDownloading, core.UpdateError:
 		ui.Box().Key("update-footer-dismiss").Style(style.NoShrink(true)).Children(func() {
@@ -231,30 +231,30 @@ func (s *viewState) renderUpdateDialogFooter(st core.UpdateState, workloads core
 }
 
 func renderUpdateDialogHeader(st core.UpdateState, title string) {
-	t := tokens()
+	t := design.TokensOf()
 	hRow(t.Space.Rel.Tight, func() {
 		ui.Box().Style(style.Width(18), style.Height(18), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			if pat, val, dotCol, ok := updateDotSpec(st); ok {
-				dotMatrix(dotMatrixOptions{
+				design.DotMatrix(design.DotMatrixOptions{
 					Key: "update-dialog-status-dots", Pattern: pat, Lattice: dots.LatticeCircle,
-					Size: 18, Grid: dotStatusGrid(18), Color: dotCol, Value: val,
+					Size: 18, Grid: design.DotStatusGrid(18), Color: dotCol, Value: val,
 					Enter: true, Morph: dots.MorphFly, Decorative: true,
 				})
 			}
 		})
 		titleEl := heading(title, 2).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-		studioTooltipIfTruncated(titleEl, title, title, t.Type.CardTitle, true)
+		design.TooltipIfTruncated(titleEl, title, title, t.Type.CardTitle, true)
 		curVer := "v" + strings.TrimPrefix(st.CurrentVersion, "v")
 		if st.Release != nil {
-			smBadge(curVer+" → v"+st.Release.Version, stateActive, badgeSoft)
+			smBadge(curVer+" → v"+st.Release.Version, design.StateActive, badgeSoft)
 		} else {
-			smBadge(curVer, stateNeutral, badgeSoft)
+			smBadge(curVer, design.StateNeutral, badgeSoft)
 		}
 	}).Style(style.MinWidth(0))
 }
 
 func renderUpdateDialogStateBody(st core.UpdateState) {
-	t := tokens()
+	t := design.TokensOf()
 	switch st.State {
 	case core.UpdateIdle, core.UpdateUpToDate:
 		prettyText(tr(pick(st.State == core.UpdateUpToDate, "update.dialog.up_to_date_msg", "update.dialog.idle_msg"))).Style(style.TextColor(t.Color.FgSecondary))
@@ -263,7 +263,7 @@ func renderUpdateDialogStateBody(st core.UpdateState) {
 		prettyText(tr("update.dialog.checking_msg")).Style(style.TextColor(t.Color.FgSecondary))
 	case core.UpdateAvailable:
 		if !st.CanSelfUpdate && st.SelfUpdateBlock != "" {
-			compactNotice(stateInfo, st.SelfUpdateBlock)
+			compactNotice(design.StateInfo, st.SelfUpdateBlock)
 		}
 	case core.UpdateDownloading:
 		progressBar(progressValue(st.DownloadedBytes, st.TotalBytes), tr("update.progress.downloading"))
@@ -273,19 +273,19 @@ func renderUpdateDialogStateBody(st core.UpdateState) {
 		secondaryCaption(tr("update.dialog.verifying_msg"))
 	case core.UpdateReadyToApply:
 		progressBar(1, tr("update.progress.downloading"))
-		if statusText, statusKind := updateSettingsStatusFor(contextLocale(), st); statusText != "" {
-			ui.Text(statusText).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(stateColor(statusKind)))
+		if statusText, statusKind := updateSettingsStatusFor(design.ContextLocale(), st); statusText != "" {
+			ui.Text(statusText).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(design.TokensOf().State.ForKind(statusKind)))
 		}
 	case core.UpdateApplying:
 		progressBar(-1, tr("update.progress.applying"))
 		secondaryCaption(tr("update.status.applying"))
 	case core.UpdateError:
-		compactNotice(stateDanger, cmp.Or(st.ErrorMessage, tr("update.dialog.error_fallback")))
+		compactNotice(design.StateDanger, cmp.Or(st.ErrorMessage, tr("update.dialog.error_fallback")))
 	}
 }
 
 func (s *viewState) updateDialog() {
-	st, loc := s.currentUpdateState(), contextLocale()
+	st, loc := s.currentUpdateState(), design.ContextLocale()
 	title := tr("update.title")
 	studioDialogWidth(&s.updateDialogOpen, design.DialogOptions{
 		Label:                title,
@@ -294,14 +294,14 @@ func (s *viewState) updateDialog() {
 	}, currentTheme().Space(125), func(panel ui.Element) {
 		panel.Key("update-dialog")
 		workloads := s.effectiveUpdateWorkloads()
-		t := tokens()
+		t := design.TokensOf()
 		design.DialogScrollScaffold("update-dialog-scroll",
 			func() { renderUpdateDialogHeader(st, title) },
 			func() {
 				collapseReveal("update-changelog-wrap", updateReleaseURL(st.Release) != "", 0, func() {
 					s.updateChangelogCard(st)
 				})
-				compactNoticeReveal("update-workloads-wrap", updateStateShowsWorkloads(st, workloads), 0, stateWarning, formatUpdateWorkloadWarningFor(loc, workloads))
+				compactNoticeReveal("update-workloads-wrap", updateStateShowsWorkloads(st, workloads), 0, design.StateWarning, formatUpdateWorkloadWarningFor(loc, workloads))
 				ui.Column().Key("update-dialog-state-body").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(max(float32(80), captionLineHeight()*4)), style.Gap(t.Space.Rel.Group), sizeHeightTransition()).Children(func() {
 					renderUpdateDialogStateBody(st)
 				})
@@ -313,14 +313,14 @@ func (s *viewState) updateDialog() {
 
 func applyUpdateDangerFace(b ui.Element) {
 	c := ui.Current()
-	theme, t := c.Theme(), tokens()
+	theme, t := c.Theme(), design.TokensOf()
 	danger := t.State.Danger
-	if bp := paletteFor(theme.Dark).Buttons; bp.DangerBg.A > 0 && !c.Preferences().HighContrast {
+	if bp := design.PaletteFor(theme.Dark).Buttons; bp.DangerBg.A > 0 && !c.Preferences().HighContrast {
 		b.Style(style.Background(bp.DangerBg), style.TextColor(bp.DangerFg), style.BorderWidth(1), style.BorderColor(bp.DangerBorder))
-		applyDeferredButtonFace(b, t.Radius.Control, bp.DangerHover, bp.DangerPressed, bp.DangerBorder, bp.DangerBorder)
+		design.ApplyDeferredButtonFace(b, t.Radius.Control, bp.DangerHover, bp.DangerPressed, bp.DangerBorder, bp.DangerBorder)
 		return
 	}
 	bdr := danger.Alpha(.7)
 	b.Style(style.Background(theme.Surface.Mix(danger, .10)), style.TextColor(danger.Mix(theme.Text, .2)), style.BorderWidth(1), style.BorderColor(bdr))
-	applyDeferredButtonFace(b, t.Radius.Control, theme.Surface.Mix(danger, .18), theme.Surface.Mix(danger, .28), bdr, bdr)
+	design.ApplyDeferredButtonFace(b, t.Radius.Control, theme.Surface.Mix(danger, .18), theme.Surface.Mix(danger, .28), bdr, bdr)
 }

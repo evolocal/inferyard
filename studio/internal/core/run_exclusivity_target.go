@@ -2,7 +2,7 @@ package core
 
 import (
 	"encoding/json"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"os"
 	"path/filepath"
 	"runtime"

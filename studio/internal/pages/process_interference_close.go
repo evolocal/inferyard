@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 	"time"
@@ -44,7 +45,7 @@ func (s *viewState) processCloseDialog() {
 		Title:       title,
 		WidthSpaces: 120,
 		Body: func() {
-			prettyText(msg).Style(style.TextColor(tokens().Color.FgSecondary))
+			prettyText(msg).Style(style.TextColor(design.TokensOf().Color.FgSecondary))
 		},
 		Actions: func() {
 			button(tr("common.cancel")).OnClick(func() {

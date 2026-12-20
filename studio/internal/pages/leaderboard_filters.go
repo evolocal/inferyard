@@ -43,7 +43,7 @@ func leaderboardSecondaryFilterCount(f leaderboardFilters) int {
 }
 
 func (s *viewState) renderLeaderboardFilterBar(lb *leaderboardUIState, opts leaderboardFilterOptions) {
-	t := tokens()
+	t := design.TokensOf()
 	resetPage := func() { lb.page = 0 }
 	openSig := leaderboardFilterPopoverSignal()
 	secondaryCount := leaderboardSecondaryFilterCount(lb.filters)
@@ -76,7 +76,7 @@ func (s *viewState) renderLeaderboardFilterBar(lb *leaderboardUIState, opts lead
 }
 
 func leaderboardToolbarSelectWidth(minW float32, labels ...string) float32 {
-	t := tokens()
+	t := design.TokensOf()
 	chrome := t.Space.Inset.ControlX + t.Space.Scale.S7 + 6
 	w := minW
 	for _, lbl := range labels {
@@ -89,18 +89,18 @@ func leaderboardToolbarSelectWidth(minW float32, labels ...string) float32 {
 
 func renderLeaderboardFiltersTrigger(activeCount int, openSig *ui.Signal[bool]) ui.Element {
 	c := ui.Current()
-	m := tactileButtonMetricsFor(sizeLG)
-	b := styleButtonSize(design.Button("", design.ButtonSecondary), sizeLG).
+	m := design.TactileButtonMetricsFor(design.SizeLG)
+	b := styleButtonSize(design.Button("", design.ButtonSecondary), design.SizeLG).
 		Key("lb-filters-btn").Label(tr("common.filters")).Expanded(openSig).
 		Style(style.AlignSelf(style.Center))
-	fg, _, _, _ := applyTactileButtonMaterial(b, tactileSecondaryTokens(c.Theme().Dark), m)
+	fg, _, _, _ := applyTactileButtonMaterial(b, design.TactileSecondaryTokens(c.Theme().Dark), m)
 	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconLeading)
 	b.Children(func() {
 		hCenter(m.IconGap, func() {
-			remixicon.Icon(remixicon.SlidersHorizontal, m.IconSize, fg, b)
+			design.Icon(remixicon.SlidersHorizontal).Style(style.Width(m.IconSize), style.Height(m.IconSize), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
 			ui.Text(tr("common.filters")).Style(style.FontSize(m.LabelSize), style.FontWeight(600), style.TextColor(fg), style.SingleLine(true))
 			if activeCount > 0 {
-				smBadge(fmt.Sprintf("%d", activeCount), stateActive, badgeSoft)
+				smBadge(fmt.Sprintf("%d", activeCount), design.StateActive, badgeSoft)
 			}
 		})
 	}).OnClick(func() {
@@ -110,9 +110,9 @@ func renderLeaderboardFiltersTrigger(activeCount int, openSig *ui.Signal[bool]) 
 }
 
 func (s *viewState) renderLeaderboardFiltersPopover(anchor ui.Element, openSig *ui.Signal[bool], lb *leaderboardUIState, opts leaderboardFilterOptions) {
-	t := tokens()
+	t := design.TokensOf()
 	const popW = float32(312)
-	studioPopoverSig(anchor, openSig, popoverMotion{kind: motionMenu, width: popW}, func(panel ui.Element) {
+	studioPopoverSig(anchor, openSig, popoverMotion{kind: design.MotionMenu, width: popW}, func(panel ui.Element) {
 		panel.Key("lb-filters-popover").Label(tr("common.filters")).Style(style.Width(popW), style.MaxWidth(style.Percent(100)))
 		popoverBody(panel, func() {
 			vStack(t.Space.Rel.Group, func() {
@@ -245,14 +245,16 @@ func renderLeaderboardSortControls(sortKey *string, sortAsc *bool, showOSSorts b
 	})
 	dirLabel := tr(pick(*sortAsc, "community.leaderboard.sort.asc", "community.leaderboard.sort.desc"))
 	dirIcon := pick(*sortAsc, remixicon.ArrowUp, remixicon.ArrowDown)
-	m := tactileButtonMetricsFor(sizeLG)
+	m := design.TactileButtonMetricsFor(design.SizeLG)
 	dirBtn := ui.ButtonBase().Key("lb-sort-dir").Label(dirLabel).Style(
 		style.Width(m.Height), style.Height(m.Height), style.NoShrink(true),
 		style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Center),
 	)
-	studioTooltip(dirBtn, dirLabel)
+	design.Tooltip(dirBtn, dirLabel)
 	fg, _, _, _ := applyTactileButtonMaterial(dirBtn, neutralTactileIconFace(), m)
-	dirBtn.Children(func() { remixicon.Icon(dirIcon, m.IconSize, fg, dirBtn) }).OnClick(func() {
+	dirBtn.Children(func() {
+		design.Icon(dirIcon).Style(style.Width(m.IconSize), style.Height(m.IconSize), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
+	}).OnClick(func() {
 		*sortAsc = !*sortAsc
 		if onChanged != nil {
 			onChanged()
@@ -276,7 +278,7 @@ func hasExpandableLeaderboardGroup(groups []leaderboardGroup) bool {
 }
 
 func computeLeaderboardTableLayout(containerW float32, osOpsCols, hasToggle bool) leaderboardTableLayout {
-	t, rem := tokens(), currentTheme().Rem(1)
+	t, rem := design.TokensOf(), currentTheme().Rem(1)
 	padX, colGap := t.Card.Padding, t.Space.Rel.Tight
 	colW := func(minW, mult float32) float32 { return max(minW, float32(math.Round(float64(rem*mult)))) }
 	hdrW := func(key string) float32 { return tabularSampleWidth(tr(key), t.Type.ShellLabel, 600) }
@@ -287,7 +289,7 @@ func computeLeaderboardTableLayout(containerW float32, osOpsCols, hasToggle bool
 	}
 	var toggleW float32
 	if hasToggle {
-		sm := tactileButtonMetricsFor(sizeSM)
+		sm := design.TactileButtonMetricsFor(design.SizeSM)
 		chrome := tactileButtonHorizontalChrome(design.ButtonGhost, sm) + 2
 		expW := float32(math.Ceil(float64(cachedMeasureTextWidth(trf("community.leaderboard.group.expand", "count", 99), sm.LabelSize, 600, false)))) + chrome
 		colLblW := float32(math.Ceil(float64(cachedMeasureTextWidth(tr("community.leaderboard.group.collapse"), sm.LabelSize, 600, false)))) + chrome

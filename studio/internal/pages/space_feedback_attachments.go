@@ -241,7 +241,7 @@ func (s *viewState) retrySpaceAttachmentLoad(storagePath string) {
 }
 
 func (s *viewState) renderSpaceFeedbackAttachments(_ *spaceUIState, cardKey string, attachments []community.FeedbackAttachment) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Key(cardKey+"-attachments").Style(
 		style.Width(style.Fill),
 		style.Wrap(true),
@@ -259,7 +259,7 @@ func (s *viewState) renderSpaceFeedbackAttachmentTile(
 	att community.FeedbackAttachment,
 	index int,
 ) {
-	t := tokens()
+	t := design.TokensOf()
 	ent := s.ensureSpaceAttachmentLoaded(att.Path)
 	tileKey := fmt.Sprintf("%s-att-%d", cardKey, index)
 
@@ -314,7 +314,7 @@ func (s *viewState) renderSpaceFeedbackAttachmentTile(
 				style.Align(style.Center),
 				style.Justify(style.Center),
 			).Children(func() {
-				dotLoader(dots.PatternOrbit, 14, t.Color.Accent, tr("feedback.attachments.loading"))
+				design.DotLoader(dots.PatternOrbit, 14, t.Color.Accent, tr("feedback.attachments.loading"))
 			})
 		}
 

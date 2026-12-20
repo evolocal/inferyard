@@ -4,7 +4,7 @@ package core
 
 import (
 	"context"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"os"
 	"os/exec"
 	"strconv"

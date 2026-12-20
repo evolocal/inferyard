@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -128,7 +129,7 @@ func reportSummaryMultiContext(report core.ReportSummary) bool {
 }
 
 func reportQualityDotColor(q core.ReportQuality, ratio float64) s.Color {
-	t := tokens()
+	t := design.TokensOf()
 	return pick(!q.Complete, t.Color.Active.Solid, pick(ratio < 0.5, t.Color.Warning.Solid, t.Color.Success.Solid))
 }
 

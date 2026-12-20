@@ -14,7 +14,7 @@ import (
 )
 
 func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Key("space-feedback-toolbar").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		tertiaryCaption(trf("community.space.feedback.count", "count", len(sp.tickets))).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 		leadingIconButton(design.ButtonSecondary, remixicon.MessageSquare, tr("community.space.feedback.new")).Key("space-feedback-new").OnClick(func() {
@@ -23,7 +23,7 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 		})
 	})
 	if sp.ticketActionErr != "" {
-		compactNotice(stateDanger, trf("community.space.action_failed", "error", sp.ticketActionErr))
+		compactNotice(design.StateDanger, trf("community.space.action_failed", "error", sp.ticketActionErr))
 	}
 	if len(sp.tickets) == 0 {
 		emptyState(emptyStateOptions{
@@ -41,7 +41,7 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 		return
 	}
 
-	applyMaterial(ui.Column().Key("space-feedback-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), materialCard).Children(func() {
+	design.ApplyMaterial(ui.Column().Key("space-feedback-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), design.MaterialCard).Children(func() {
 		for i, ticket := range sp.tickets {
 			if i > 0 {
 				cardDivider()
@@ -53,7 +53,7 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 
 func (s *viewState) renderMyFeedbackRow(sp *spaceUIState, ticket community.MyFeedbackTicket, ticketIdx int) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	cardKey := fmt.Sprintf("my-fb-%d", ticket.ID)
 	highlighted := sp.highlightTicketID != 0 && sp.highlightTicketID == ticket.ID
 	busy := sp.busyTicketID == ticket.ID
@@ -71,7 +71,7 @@ func (s *viewState) renderMyFeedbackRow(sp *spaceUIState, ticket community.MyFee
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			captionNum(fmt.Sprintf("#%d", ticket.ID)).Style(style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
 			ui.Text(ticket.Title).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(160))
-			smBadge(feedbackCategoryLabel(ticket.Category), stateNeutral, badgeSoft)
+			smBadge(feedbackCategoryLabel(ticket.Category), design.StateNeutral, badgeSoft)
 			stLbl, stKind := feedbackStatusBadge(ticket.Status)
 			smBadge(stLbl, stKind, badgeSoft)
 		})
@@ -198,18 +198,18 @@ func feedbackCategoryLabel(cat string) string {
 	}
 }
 
-func feedbackStatusBadge(status string) (string, stateKind) {
+func feedbackStatusBadge(status string) (string, design.StateKind) {
 	switch status {
 	case "open", "new":
-		return tr("community.space.feedback.status.open"), stateInfo
+		return tr("community.space.feedback.status.open"), design.StateInfo
 	case "triaged", "in_progress":
-		return tr("community.space.feedback.status.in_progress"), stateWarning
+		return tr("community.space.feedback.status.in_progress"), design.StateWarning
 	case "resolved":
-		return tr("community.space.feedback.status.resolved"), stateSuccess
+		return tr("community.space.feedback.status.resolved"), design.StateSuccess
 	case "closed":
-		return tr("community.space.feedback.status.closed"), stateNeutral
+		return tr("community.space.feedback.status.closed"), design.StateNeutral
 	default:
-		return status, stateNeutral
+		return status, design.StateNeutral
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
 	rt "inferyard/internal/runtime"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 )
 
 const dirtyRecoveryNote = "node_replaced_service_process"

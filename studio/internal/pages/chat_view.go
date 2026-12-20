@@ -62,7 +62,7 @@ func (s *viewState) settleChatAutoFollow(activeStreaming, changed bool) {
 	scSt := s.chat.scrollState()
 	settleDur := design.MotionAccordion.Dur(design.MotionAccordion.Tokens().Duration) + 40*time.Millisecond
 	if activeStreaming || changed {
-		if motionAnimated() {
+		if design.MotionAnimated() {
 			s.chat.followSettleUntil = now.Add(settleDur)
 		} else if changed {
 			s.chat.followSettleUntil = now
@@ -72,7 +72,7 @@ func (s *viewState) settleChatAutoFollow(activeStreaming, changed bool) {
 	if activeStreaming {
 		return
 	}
-	if !motionAnimated() {
+	if !design.MotionAnimated() {
 		if !changed {
 			s.chat.autoFollow = false
 			s.chat.followSettleUntil = time.Time{}
@@ -122,7 +122,7 @@ func (s *viewState) syncChatAutoFollow(sess *core.ChatSession) {
 }
 
 func (s *viewState) renderChatMessagesStage() {
-	t := tokens()
+	t := design.TokensOf()
 	sess, target := s.activeChatSession(), s.activeChatTarget()
 	scSt := s.chat.scrollState()
 	s.syncChatAutoFollow(sess)
@@ -169,7 +169,7 @@ func (s *viewState) renderChatMessagesStage() {
 							}
 						})
 						compactNoticeReveal("chat-bench-busy-reveal", target != nil && target.BusyBenchmark,
-							t.Space.Rel.Atomic, stateWarning, tr("chat.notice.benchmark_busy"))
+							t.Space.Rel.Atomic, design.StateWarning, tr("chat.notice.benchmark_busy"))
 
 						if sess == nil || len(sess.Messages) == 0 {
 							s.renderChatReadyEmpty(target)
@@ -221,7 +221,7 @@ func (s *viewState) renderChatMessagesStage() {
 					style.Background(t.Color.Elevated), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault),
 					style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong)),
 				).Label(jumpLabel)
-				applyShadow(btn, t.Elevation.XS)
+				design.ApplyShadow(btn, t.Elevation.XS)
 				btn.OnClick(func() {
 					s.chatScrollToBottom()
 					s.notify()
@@ -238,8 +238,8 @@ func (s *viewState) renderChatMessagesStage() {
 }
 
 func (s *viewState) renderChatRemoteTunnelNotice(target *chatTarget) {
-	t := tokens()
-	sc := stateScale(stateWarning)
+	t := design.TokensOf()
+	sc := design.StateScale(design.StateWarning)
 	ui.Row().Key("chat-remote-tunnel-banner").Style(
 		style.Width(style.Fill), style.Wrap(true), style.Align(style.Center),
 		style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX),
@@ -257,7 +257,7 @@ func (s *viewState) renderChatRemoteTunnelNotice(target *chatTarget) {
 }
 
 func (s *viewState) renderChatReadyEmpty(target *chatTarget) {
-	t := tokens()
+	t := design.TokensOf()
 	host := ui.Column().Key("chat-empty-ready").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Chapter), style.Padding(t.Space.Scale.S12, 0, 0, 0))
 	containerW := containerWidth(host, 0)
 	host.Children(func() {

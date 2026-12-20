@@ -13,7 +13,7 @@ import (
 
 func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
 	if sp.subActionErr != "" {
-		compactNotice(stateDanger, trf("community.space.action_failed", "error", sp.subActionErr))
+		compactNotice(design.StateDanger, trf("community.space.action_failed", "error", sp.subActionErr))
 	}
 	if len(sp.submissions) == 0 {
 		emptyState(emptyStateOptions{
@@ -31,7 +31,7 @@ func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
 		return
 	}
 	lb := s.ensureLeaderboardInited()
-	applyMaterial(ui.Column().Key("space-submissions-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), materialCard).Children(func() {
+	design.ApplyMaterial(ui.Column().Key("space-submissions-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), design.MaterialCard).Children(func() {
 		for i, sub := range sp.submissions {
 			if i > 0 {
 				cardDivider()
@@ -46,7 +46,7 @@ func (s *viewState) renderMySubmissionRow(
 	sub community.MySubmission,
 	metaIdx map[string]leaderboardArtifactMeta,
 ) {
-	t := tokens()
+	t := design.TokensOf()
 	meta := metaIdx[sub.ArtifactID]
 	title := strings.TrimSpace(meta.Title)
 	if title == "" {
@@ -82,12 +82,12 @@ func (s *viewState) renderMySubmissionRow(
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 					ui.Text(title).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 					if meta.Quantization != "" {
-						smBadge(meta.Quantization, stateNeutral, badgeSoft)
+						smBadge(meta.Quantization, design.StateNeutral, badgeSoft)
 					}
 					statusLabel, statusKind := submissionStatusBadge(sub.Status)
 					smBadge(statusLabel, statusKind, badgeSoft)
 					visKey := pick(sub.Visibility == "anonymous", "reports.community.visibility_anonymous", "reports.community.visibility_public")
-					smBadge(tr(visKey), stateNeutral, badgeSoft)
+					smBadge(tr(visKey), design.StateNeutral, badgeSoft)
 				})
 				metaText := fmt.Sprintf("%s/%s · %s · %s@%s · %s",
 					sub.Engine, sub.Backend, hwLabel, sub.Suite, sub.BundleVersion, formatShortISODate(sub.CreatedAt))
@@ -105,7 +105,7 @@ func (s *viewState) renderMySubmissionRow(
 		})
 
 		if sub.Status == "rejected" && strings.TrimSpace(sub.RejectReason) != "" {
-			compactNotice(stateWarning, trf("community.space.submissions.reject_reason", "reason", strings.TrimSpace(sub.RejectReason)))
+			compactNotice(design.StateWarning, trf("community.space.submissions.reject_reason", "reason", strings.TrimSpace(sub.RejectReason)))
 		}
 		if !editing && strings.TrimSpace(sub.Note) != "" {
 			sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
@@ -156,7 +156,7 @@ func (s *viewState) renderMySubmissionRow(
 }
 
 func renderSpaceSubmissionMetricCell(label, value string, minW float32) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Style(style.MinWidth(minW), style.Align(style.End), style.Gap(t.Space.Rel.Atomic), style.NoShrink(true)).Children(func() {
 		ui.Text(label).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
 		ui.Text(value).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(pick(value == "—", t.Color.FgTertiary, t.Color.FgPrimary)), style.SingleLine(true))
@@ -164,7 +164,7 @@ func renderSpaceSubmissionMetricCell(label, value string, minW float32) {
 }
 
 func (s *viewState) renderMySubmissionEditor(sp *spaceUIState, sub community.MySubmission) {
-	t := tokens()
+	t := design.TokensOf()
 	key := fmt.Sprintf("my-sub-edit-%d", sub.ID)
 	saving := sp.savingSubID == sub.ID
 	units := community.NoteUnits(sp.draftSubNote)
@@ -187,7 +187,7 @@ func (s *viewState) renderMySubmissionEditor(sp *spaceUIState, sub community.MyS
 				Label(tr("reports.community.note_label"))
 			cnt := captionNum(fmt.Sprintf("%d / %d", units, community.MaxNoteUnits)).Style(style.SingleLine(true))
 			if tooLong {
-				cnt.Style(style.TextColor(stateScale(stateDanger).Fg))
+				cnt.Style(style.TextColor(design.StateScale(design.StateDanger).Fg))
 			}
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -209,17 +209,17 @@ func (s *viewState) renderMySubmissionEditor(sp *spaceUIState, sub community.MyS
 	}).Key(key)
 }
 
-func submissionStatusBadge(status string) (string, stateKind) {
+func submissionStatusBadge(status string) (string, design.StateKind) {
 	switch status {
 	case "approved":
-		return tr("reports.community.approved"), stateSuccess
+		return tr("reports.community.approved"), design.StateSuccess
 	case "pending":
-		return tr("reports.community.pending"), stateInfo
+		return tr("reports.community.pending"), design.StateInfo
 	case "rejected":
-		return tr("reports.community.rejected"), stateWarning
+		return tr("reports.community.rejected"), design.StateWarning
 	case "withdrawn":
-		return tr("community.space.submissions.status_withdrawn"), stateNeutral
+		return tr("community.space.submissions.status_withdrawn"), design.StateNeutral
 	default:
-		return status, stateNeutral
+		return status, design.StateNeutral
 	}
 }

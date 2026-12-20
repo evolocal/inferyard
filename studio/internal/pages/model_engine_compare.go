@@ -75,7 +75,7 @@ func (s *viewState) modelEngineDialog() {
 }
 
 func (s *viewState) compareEngineRow(ch modelEngineChoices, e core.EngineAsset, selected, recommended, install bool) {
-	t := tokens()
+	t := design.TokensOf()
 	label := modelEngineLabel(e)
 	text := label
 	if recommended {
@@ -104,7 +104,7 @@ func (s *viewState) compareEngineRow(ch modelEngineChoices, e core.EngineAsset, 
 	row.Children(func() {
 		hCenter(t.Space.Rel.Tight, func() {
 			renderBrandEngineIcon(e.Family, 16, t.Color.FgSecondary)
-			ui.Text(text).Style(style.Grow(1), style.MinWidth(0), style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(pick(recommended, stateScale(stateInfo).Fg, t.Color.FgPrimary)))
+			ui.Text(text).Style(style.Grow(1), style.MinWidth(0), style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(pick(recommended, design.StateScale(design.StateInfo).Fg, t.Color.FgPrimary)))
 			compareEngineAction(selected, install)
 		}).Style(style.Width(style.Fill))
 		details := []string{core.EngineDisplayVersion(e), core.ComputeBackendLabel(s.engineComputeBackend(e))}
@@ -130,10 +130,10 @@ func (s *viewState) compareEngineRow(ch modelEngineChoices, e core.EngineAsset, 
 }
 
 func compareEngineAction(selected, install bool) {
-	t := tokens()
+	t := design.TokensOf()
 	key, color := "models.card.choose", t.Color.FgSecondary
 	if selected {
-		key, color = "models.card.chosen", stateScale(stateInfo).Fg
+		key, color = "models.card.chosen", design.StateScale(design.StateInfo).Fg
 	} else if install {
 		key = "models.card.needs_install"
 	}

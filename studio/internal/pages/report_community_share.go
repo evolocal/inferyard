@@ -18,7 +18,7 @@ func (s *viewState) renderCommunityShare(src *shareSource) {
 		return
 	}
 	cardDivider()
-	t, auth := tokens(), s.ensureCommunityAuthLoaded()
+	t, auth := design.TokensOf(), s.ensureCommunityAuthLoaded()
 	key := shareKey{project: community.SupabaseURL(), userID: auth.UserID, manifest: src.manifest}
 	share := s.community.shares[key]
 	if share == nil {
@@ -62,14 +62,14 @@ func (s *viewState) renderCommunityShare(src *shareSource) {
 		collapseReveal("community-share-err-reveal-"+key.manifest, share.problem != "", 0, func() {
 			if share.problem == "reports.community.error_response" {
 				noticeBanner(noticeBannerOptions{
-					Key: "community-share-err-" + key.manifest, Kind: stateWarning, Size: bannerCompact,
+					Key: "community-share-err-" + key.manifest, Kind: design.StateWarning, Size: bannerCompact,
 					Message: tr(share.problem), NoTransition: true,
 					Actions: func() { s.shareWorkspaceButton() },
 				})
 				return
 			}
 			noticeBanner(noticeBannerOptions{
-				Key: "community-share-err-" + key.manifest, Kind: stateDanger, Size: bannerCompact,
+				Key: "community-share-err-" + key.manifest, Kind: design.StateDanger, Size: bannerCompact,
 				Message: tr(share.problem), NoTransition: true,
 			})
 		})
@@ -85,7 +85,7 @@ func shareIcon(icon func() *ui.SVG, color style.Color) {
 }
 
 func renderShareSummary(src *shareSource, auth community.AuthStatus, signedIn, anonymous bool) {
-	t := tokens()
+	t := design.TokensOf()
 	// Reserve space for the full handle in both modes so switching attribution keeps the controls in place.
 	attribution := trf("reports.community.public_attribution", "login", auth.GitHubLogin)
 	nameWidth := cachedMeasureTextWidth(attribution, t.Type.Caption, 0, false)
@@ -114,7 +114,7 @@ func renderShareSummary(src *shareSource, auth community.AuthStatus, signedIn, a
 }
 
 func leadingIconButtonMinWidth(labels ...string) float32 {
-	m := tactileButtonMetricsFor(sizeMD)
+	m := design.TactileButtonMetricsFor(design.SizeMD)
 	chrome := m.IconPaddingX + m.PaddingX + m.Border*2 + m.IconSize + m.IconGap + 2
 	var maxW float32
 	for _, lbl := range labels {
@@ -126,8 +126,8 @@ func leadingIconButtonMinWidth(labels ...string) float32 {
 	return maxW
 }
 
-func buttonMinWidthForLabels(size controlSize, labels ...string) float32 {
-	m := tactileButtonMetricsFor(size)
+func buttonMinWidthForLabels(size design.ControlSize, labels ...string) float32 {
+	m := design.TactileButtonMetricsFor(size)
 	chrome := tactileButtonHorizontalChrome(design.ButtonPrimary, m) + 2
 	var maxW float32
 	for _, lbl := range labels {
@@ -150,27 +150,27 @@ func (s *viewState) renderShareControls(src *shareSource, key shareKey, share *s
 }
 
 func (s *viewState) renderShareSubmitButton(src *shareSource, key shareKey, share *shareState, tooLong bool) {
-	m := tactileButtonMetricsFor(sizeMD)
+	m := design.TactileButtonMetricsFor(design.SizeMD)
 	idleLabel := tr(pick(share.problem != "", "reports.community.retry", "reports.community.share_button"))
 	busyLabel := tr("reports.community.submitting")
 	submitMinW := leadingIconButtonMinWidth(tr("reports.community.share_button"), tr("reports.community.retry"))
-	b := styleButtonSize(design.Button("", design.ButtonPrimary).Key("community-share-submit-"+key.manifest), sizeMD).
+	b := styleButtonSize(design.Button("", design.ButtonPrimary).Key("community-share-submit-"+key.manifest), design.SizeMD).
 		Style(style.MinWidth(submitMinW), style.Justify(style.Center), style.Align(style.Center))
-	fg, _, _, _ := applyTactileButtonMaterial(b, tactileButtonTokensFor(design.ButtonPrimary, currentTheme().Dark), m)
+	fg, _, _, _ := applyTactileButtonMaterial(b, design.TactileButtonTokensFor(design.ButtonPrimary, currentTheme().Dark), m)
 	showSpinner := delayedVisible(b, "share-submit-spinner", share.busy)
 	busyHold := share.busy || showSpinner
 	b.Label(pick(busyHold, busyLabel, idleLabel)).Disabled(tooLong || busyHold)
 	if showSpinner {
 		applyButtonOpticalPaddingWithMetrics(b, m, buttonIconNone)
 		b.Children(func() {
-			dotLoader(dots.PatternSpinner, m.IconSize, fg, busyLabel)
+			design.DotLoader(dots.PatternSpinner, m.IconSize, fg, busyLabel)
 		})
 		return
 	}
 	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconLeading)
 	b.Children(func() {
 		hCenter(m.IconGap, func() {
-			remixicon.Icon(remixicon.CircleArrowUp, m.IconSize, fg, b)
+			design.Icon(remixicon.CircleArrowUp).Style(style.Width(m.IconSize), style.Height(m.IconSize), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
 			ui.Text(idleLabel).Style(style.FontSize(m.LabelSize), style.FontWeight(600), style.SingleLine(true))
 		})
 	})
@@ -206,7 +206,7 @@ func shareNoteToggle(share *shareState, compact, tooLong bool) {
 }
 
 func renderShareNote(share *shareState) {
-	t := tokens()
+	t := design.TokensOf()
 	_ = bindSignal(&share.note, true)
 	counterMinW := tabularSampleWidth(fmt.Sprintf("%d / %d", community.MaxNoteUnits, community.MaxNoteUnits), t.Type.Caption, 400)
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).Children(func() {
@@ -218,7 +218,7 @@ func renderShareNote(share *shareState) {
 		ui.Row().Style(style.MinWidth(counterMinW), style.NoShrink(true), style.Justify(style.End)).Children(func() {
 			counterAttrs := []style.Attr{style.SingleLine(true)}
 			if units > community.MaxNoteUnits {
-				counterAttrs = append(counterAttrs, style.TextColor(stateScale(stateDanger).Fg))
+				counterAttrs = append(counterAttrs, style.TextColor(design.StateScale(design.StateDanger).Fg))
 			}
 			counter = captionNum(fmt.Sprintf("%d / %d", units, community.MaxNoteUnits)).Style(counterAttrs...)
 		})
@@ -227,9 +227,9 @@ func renderShareNote(share *shareState) {
 }
 
 func (s *viewState) renderShareReceipt(res community.SubmitResult, auth community.AuthStatus) {
-	t := tokens()
+	t := design.TokensOf()
 	title := tr(pick(res.Outcome == "duplicate", "reports.community.status_duplicate", "reports.community.status_created"))
-	kind, icon := stateSuccess, remixicon.CircleCheck
+	kind, icon := design.StateSuccess, remixicon.CircleCheck
 	var status string
 	switch res.Status {
 	case "pending":
@@ -237,15 +237,15 @@ func (s *viewState) renderShareReceipt(res community.SubmitResult, auth communit
 	case "approved":
 		status = tr("reports.community.approved")
 	case "rejected":
-		status, kind, icon = tr("reports.community.rejected"), stateWarning, remixicon.CircleAlert
+		status, kind, icon = tr("reports.community.rejected"), design.StateWarning, remixicon.CircleAlert
 	}
 	hWrapCenter(t.Space.Rel.Tight, func() {
 		hCenter(t.Space.Rel.Group, func() {
-			shareIcon(icon, stateScale(kind).Fg)
+			shareIcon(icon, design.StateScale(kind).Fg)
 			ui.Text(title).Style(style.FontWeight(600), style.TextColor(t.Color.FgPrimary))
 		})
 		if status != "" {
-			smBadge(status, pick(res.Status == "pending", stateNeutral, kind), badgeSoft)
+			smBadge(status, pick(res.Status == "pending", design.StateNeutral, kind), badgeSoft)
 		}
 		if res.Visibility == "anonymous" {
 			secondaryCaption(tr("reports.community.visibility_anonymous"))

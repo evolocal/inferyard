@@ -137,7 +137,72 @@ func (s StateColors) ForKind(kind StateKind) style.Color {
 	}
 }
 
+type TokensCacheKey struct {
+	dark, highContrast          bool
+	accent                      string
+	rem, space                  float32
+	bg, surface, hover, pressed style.Color
+	border, text, textMuted     style.Color
+	focus, selection            style.Color
+	tAccent, accentText         style.Color
+	accentHover, accentPressed  style.Color
+	success, warning, danger    style.Color
+}
+
+type tokensCacheEntry struct {
+	valid  bool
+	key    TokensCacheKey
+	tokens Tokens
+}
+
+func CurrentTokensCacheKey() (TokensCacheKey, bool) {
+	c := safeCurrentContext()
+	if c == nil {
+		return TokensCacheKey{}, false
+	}
+	t := c.Theme()
+	return TokensCacheKey{
+		dark:          t.Dark,
+		highContrast:  c.Preferences().HighContrast,
+		accent:        AccentFor(),
+		rem:           t.Rem(1),
+		space:         t.Space(1),
+		bg:            t.Background,
+		surface:       t.Surface,
+		hover:         t.SurfaceHover,
+		pressed:       t.SurfacePressed,
+		border:        t.Border,
+		text:          t.Text,
+		textMuted:     t.TextMuted,
+		focus:         t.Focus,
+		selection:     t.Selection,
+		tAccent:       t.Accent,
+		accentText:    t.AccentText,
+		accentHover:   t.AccentHover,
+		accentPressed: t.AccentPressed,
+		success:       t.Success,
+		warning:       t.Warning,
+		danger:        t.Danger,
+	}, true
+}
+
 func TokensOf() Tokens {
+	key, ok := CurrentTokensCacheKey()
+	if ok {
+		cache := windowState("design.tokens_cache", func() tokensCacheEntry { return tokensCacheEntry{} })
+		if cache != nil && cache.valid && cache.key == key {
+			return cache.tokens
+		}
+		toks := computeTokens()
+		if cache != nil {
+			cache.valid, cache.key, cache.tokens = true, key, toks
+		}
+		return toks
+	}
+	return computeTokens()
+}
+
+func computeTokens() Tokens {
 	c := ui.Current()
 	t := c.Theme()
 	highContrast := c.Preferences().HighContrast
@@ -283,10 +348,6 @@ func StateColorsFor(colors ColorTokens) StateColors {
 		Warning: colors.Warning.Solid,
 		Danger:  colors.Danger.Solid,
 	}
-}
-
-func StateColor(kind StateKind) style.Color {
-	return TokensOf().State.ForKind(kind)
 }
 
 func StateScale(kind StateKind) StateColorScale {

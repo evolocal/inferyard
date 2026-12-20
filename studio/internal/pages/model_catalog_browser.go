@@ -108,7 +108,7 @@ func (s *viewState) renderCatalogEmptyState(opts unifiedCatalogOpts) {
 }
 
 func (s *viewState) renderCatalogDirectoryHeader(st *modelCatalogUIState, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Start), style.Justify(style.SpaceBetween), style.Wrap(true), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		ui.Row().Style(style.Grow(1), style.MinWidth(240), style.MaxWidth(style.Percent(100)), style.Align(style.Center), style.Wrap(true), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			ui.Row().Style(style.MinHeight(t.Control.MD), style.Align(style.Center)).Children(func() {
@@ -136,7 +136,7 @@ func renderCompatibleOnly(st *modelCatalogUIState) {
 }
 
 func (s *viewState) renderCatalogFilterBar(st *modelCatalogUIState, nodeKey string, snap inferyard.ModelCatalogSnapshot) {
-	t := tokens()
+	t := design.TokensOf()
 	bar := ui.Row().Key("catalog-filter-bar").Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Wrap(true), style.Gap(t.Space.Rel.Tight))
 	barW := containerWidth(bar, 0)
 	selectW := catalogEngineSelectWidth()
@@ -163,7 +163,7 @@ func (s *viewState) renderCatalogFilterBar(st *modelCatalogUIState, nodeKey stri
 }
 
 func (s *viewState) renderCatalogDirectoryGrid(st *modelCatalogUIState, snap inferyard.ModelCatalogSnapshot, shown []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts, scopeKey string, spotlightHeader func()) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key("unified-catalog-results-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(220), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		if len(shown) == 0 {
 			s.renderCatalogNoMatches(st, opts, snap)
@@ -211,8 +211,8 @@ func (s *viewState) renderCatalogNoMatches(st *modelCatalogUIState, opts unified
 }
 
 func (s *viewState) renderCatalogUnsupportedFold(incompat []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
-	t := tokens()
-	componentFoldKeyed("catalog-unsupported-fold-"+opts.nodeKey, trf("models.catalog.fold.unsupported", "count", len(incompat)), func() {
+	t := design.TokensOf()
+	design.FoldKeyed("catalog-unsupported-fold-"+opts.nodeKey, trf("models.catalog.fold.unsupported", "count", len(incompat)), func() {
 		vStack(t.Space.Rel.Atomic, func() {
 			for _, fam := range incompat {
 				s.renderCatalogUnsupportedRow(fam, opts)
@@ -242,7 +242,7 @@ func collapseNoPositionTransition() style.Attr {
 }
 
 func (s *viewState) renderCatalogDirectory(st *modelCatalogUIState, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
-	t := tokens()
+	t := design.TokensOf()
 	querySig := bindSignal(&s.modelLibrary.catalogQuery, false)
 	dirHost := ui.Column().Key("catalog-dir-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0))
 	orderState := pageWindowState("catalog-display-order-"+opts.nodeKey, func() catalogDisplayOrderState { return catalogDisplayOrderState{} })
@@ -257,7 +257,7 @@ func (s *viewState) renderCatalogDirectory(st *modelCatalogUIState, snap inferya
 			s.modelLibrary.catalogQuery = rawQuery
 			s.modelLibrary.syncCatalogQuery()
 			query := strings.ToLower(strings.TrimSpace(rawQuery))
-			compat, incompat := s.filterCatalogFamilies(snap.Families, st, query, contextLocale())
+			compat, incompat := s.filterCatalogFamilies(snap.Families, st, query, design.ContextLocale())
 
 			// When searching explicitly, show matching families even if incompatible so search always finds them.
 			hideIncompat := st.onlyCompatible && query == ""

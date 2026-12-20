@@ -165,13 +165,6 @@ func RequestRecede() {
 	})
 }
 
-func RecedeRequested() bool {
-	if st := recedeStateFor(); st != nil && st.count != nil {
-		return st.count.Peek() > 0
-	}
-	return false
-}
-
 func ApplyRecede(root ui.Element) {
 	c := ui.Current()
 	if c == nil || !root.Valid() || MotionInstant() {

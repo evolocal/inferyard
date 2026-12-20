@@ -70,18 +70,18 @@ func (s *viewState) downloadsView(scope downloadsScope) {
 		return
 	}
 	list := ui.Column().Key("downloads-task-list").Style(style.Width(style.Fill))
-	items := beginStaggerList("downloads-task-list", 0)
+	items := design.BeginStaggerListKeyed("downloads-task-list", 0)
 	list.Children(func() {
 		for idx, item := range tasks {
 			itemKey := cmp.Or(item.TaskId, fmt.Sprintf("idx-%d-%s", idx, item.OutName))
-			items.item("dl-task-"+itemKey, func() {
+			items.Item("dl-task-"+itemKey, func() {
 				if idx > 0 {
 					cardDivider()
 				}
 				s.downloadTaskCard(item)
 			})
 		}
-		items.end()
+		items.End()
 	})
 }
 
@@ -116,27 +116,27 @@ func formatDownloadETA(seconds float64) string {
 	return fmt.Sprintf("%dh %02dm", total/3600, (total%3600)/60)
 }
 
-func downloadStateKind(state string) stateKind {
+func downloadStateKind(state string) design.StateKind {
 	switch state {
 	case "done":
-		return stateSuccess
+		return design.StateSuccess
 	case "cancelling":
-		return stateWarning
+		return design.StateWarning
 	case "failed":
-		return stateDanger
+		return design.StateDanger
 	case "downloading":
-		return stateActive
+		return design.StateActive
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }
 
 func downloadStateColor(state string) style.Color {
-	return stateColor(downloadStateKind(state))
+	return design.TokensOf().State.ForKind(downloadStateKind(state))
 }
 
 func renderDownloadIconAndDot(dotKey, kind, iconHint, stage, state string, spinning bool, progress float64) {
-	t := tokens()
+	t := design.TokensOf()
 	if kind == "engine" || kind == "engine_update" {
 		engineIconBox(iconHint, 22, t.Radius.XS)
 	} else {
@@ -146,19 +146,19 @@ func renderDownloadIconAndDot(dotKey, kind, iconHint, stage, state string, spinn
 		if spinning {
 			downloadStageDot(dotKey, stage, progress, 14)
 		} else {
-			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.Background(stateScale(downloadStateKind(state)).Solid))
+			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.Background(design.StateScale(downloadStateKind(state)).Solid))
 		}
 	})
 }
 
 func measuredMDButtonWidth(label string) float32 {
-	m := tactileButtonMetricsFor(sizeMD)
+	m := design.TactileButtonMetricsFor(design.SizeMD)
 	w := cachedMeasureTextWidth(label, m.LabelSize, 600, false)
 	return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(design.ButtonOutline, m) + 2
 }
 
 func downloadActionSlotWidth(taskKind string) float32 {
-	t := tokens()
+	t := design.TokensOf()
 	cancelW := measuredMDButtonWidth(tr("common.action.cancel_download"))
 	dismissW := squareIconButtonSize()
 	if taskKind == "engine_update" {
@@ -181,7 +181,7 @@ func (s *viewState) downloadTaskCard(task core.DownloadTask) {
 		s.polystrataDownloadTaskCard(task)
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	kind := tr(pick(task.Kind == "engine", "common.engine", pick(task.Kind == "engine_update", "downloads.kind.engine_update", "common.model")))
 	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
 	meta := downloadTaskMetaLine(task, indeterminate)
@@ -194,7 +194,7 @@ func (s *viewState) downloadTaskCard(task core.DownloadTask) {
 	if cancelling {
 		badgeState = "cancelling"
 	}
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	stateMinW := dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		stateLabelFor(loc, "downloading"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
 	actionSlotW := downloadActionSlotWidth(task.Kind)
@@ -210,7 +210,7 @@ func (s *viewState) downloadTaskCard(task core.DownloadTask) {
 			}
 			renderDownloadIconAndDot("dl-dots-"+task.TaskId, task.Kind, iconHint, task.Stage, task.State, task.State == "downloading", dlProgress)
 			truncTextMiddle(dlName, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
-			smBadge(kind, stateNeutral, badgeOutline)
+			smBadge(kind, design.StateNeutral, badgeOutline)
 			if hfOnly {
 				renderHuggingFaceOnlyBadge()
 			}
@@ -223,7 +223,7 @@ func (s *viewState) downloadTaskCard(task core.DownloadTask) {
 		hRow(0, func() {
 			if meta != "" {
 				metaEl := ui.Text(meta).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
-				studioTooltipIfTruncated(metaEl, meta, meta, t.Type.ShellLabel, false)
+				design.TooltipIfTruncated(metaEl, meta, meta, t.Type.ShellLabel, false)
 			}
 		}).Style(style.MinWidth(0), style.MinHeight(shellLabelLineHeight()))
 		collapseReveal("dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
@@ -417,7 +417,7 @@ func (s *viewState) downloadErrorViewWithOptions(e *core.ApiError, showFailureSt
 	if e == nil {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	blockers := extractPreflightBlockers(e.Details)
 	failureStage := strings.TrimSpace(stringDetail(e.Details, "failure_stage"))
 	blockerCodes, blockerLines := buildPreflightBlockerIndex(blockers)
@@ -425,7 +425,7 @@ func (s *viewState) downloadErrorViewWithOptions(e *core.ApiError, showFailureSt
 	dangerLines := collectDownloadErrorLines(e, message, blockerCodes, blockerLines, directMirror)
 	shownLines := make(map[string]bool, len(dangerLines))
 	for _, line := range dangerLines {
-		prettyText(line).Style(style.TextColor(stateColor(stateDanger)))
+		prettyText(line).Style(style.TextColor(design.TokensOf().State.ForKind(design.StateDanger)))
 		shownLines[line] = true
 	}
 	if showFailureStage && failureStage != "" {
@@ -439,12 +439,12 @@ func (s *viewState) downloadErrorViewWithOptions(e *core.ApiError, showFailureSt
 }
 
 func downloadStageDot(key, stage string, progress float64, size float32) {
-	t := tokens()
+	t := design.TokensOf()
 	if stage == "verifying" || stage == "verifying_installation" {
-		dotProgressMorph(key, dots.PatternScan, 0, size, t.Color.Active.Solid, "")
+		design.DotProgressMorph(key, dots.PatternScan, 0, size, t.Color.Active.Solid, "")
 		return
 	}
-	dotProgressRing(key, progress, size, t.Color.Active.Solid, "")
+	design.DotProgressRing(key, progress, size, t.Color.Active.Solid, "")
 }
 
 func downloadStageLabel(stage string) string {

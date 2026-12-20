@@ -19,16 +19,16 @@ const (
 	benchmarksTabHistory
 )
 
-func historyStatusKind(status string) stateKind {
+func historyStatusKind(status string) design.StateKind {
 	switch status {
 	case "complete", "completed":
-		return stateSuccess
+		return design.StateSuccess
 	case "partial", "dirty", "run_incomplete":
-		return stateWarning
+		return design.StateWarning
 	case "failed", "invalid":
-		return stateDanger
+		return design.StateDanger
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }
 
@@ -147,7 +147,7 @@ func (s *viewState) createReportFromPaths(paths []string) {
 		return
 	}
 	const toastID = "create-report-toast"
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	s.enqueueProgressToast(toastID, tr("reports.toast.creating"))
 	s.workAs("create-report", func() (string, *core.ApiError) {
 		report, e := s.service.CreateManualReport(core.CreateReportRequest{RunPaths: paths})

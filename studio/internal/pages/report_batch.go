@@ -30,10 +30,10 @@ func (r *reportViewState) selectRun(index int) {
 }
 
 func (r *reportViewState) runPicker(facets reportBatchFacets) {
-	t, runs := tokens(), r.index.Runs
+	t, runs := design.TokensOf(), r.index.Runs
 	pickerLabel := tr("reports.detail.select_run")
 
-	studioTooltipGroup(ui.Row().Style(s.Wrap(true), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)), func() {
+	design.TooltipGroup(ui.Row().Style(s.Wrap(true), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)), func() {
 		secondaryCaption(pickerLabel).Style(s.SingleLine(true), s.NoShrink(true)).Role(ui.RoleNone)
 		chosen := r.run
 		selSig := bindLocalSignal(&chosen, false, func(idx int) {
@@ -70,7 +70,7 @@ func (r *reportViewState) runPicker(facets reportBatchFacets) {
 }
 
 func (r *reportViewState) runPickerTrigger(selectRun *studioSelectParts[int], pickerLabel string, facets reportBatchFacets) {
-	t, current := tokens(), r.index.Runs[r.run]
+	t, current := design.TokensOf(), r.index.Runs[r.run]
 	currentAria := reportRunLabelFor(r.run, current, facets)
 	currentTitle := reportRunTriggerTitle(current, facets)
 	currentMetric := reportRunCompactMetricFor(current, facets.allDecodeSpeed)
@@ -91,7 +91,7 @@ func (r *reportViewState) runPickerTrigger(selectRun *studioSelectParts[int], pi
 
 func (r *reportViewState) runPickerPopup(selectRun *studioSelectParts[int], panel ui.Element, querySig *ui.Signal[string], pickerLabel string, facets reportBatchFacets) {
 	c := ui.Current()
-	t, runs := tokens(), r.index.Runs
+	t, runs := design.TokensOf(), r.index.Runs
 	winW := c.Size().Get().Width
 	popupMaxW := float32(560)
 	if winW > 0 {
@@ -126,7 +126,7 @@ func (r *reportViewState) runPickerPopup(selectRun *studioSelectParts[int], pane
 }
 
 func (r *reportViewState) runPickerPopupItem(selectRun *studioSelectParts[int], idx int, facets reportBatchFacets) {
-	t, run, selected := tokens(), r.index.Runs[idx], idx == r.run
+	t, run, selected := design.TokensOf(), r.index.Runs[idx], idx == r.run
 	sub := strings.Join(reportRunSubtitleParts(run, facets), " · ")
 	scoreLine, perfLine, modelText := reportRunScoreSummaryFor(run), reportRunPerfSummary(run, facets.allDecodeSpeed), reportModel(run)
 	item := selectRun.Item(idx).Label(reportRunLabelFor(idx, run, facets))
@@ -167,7 +167,7 @@ func (r *reportViewState) runPickerPopupItem(selectRun *studioSelectParts[int], 
 		tips = append(tips, sub)
 	}
 	if len(tips) > 0 {
-		studioTooltip(item, strings.Join(tips, "\n"))
+		design.Tooltip(item, strings.Join(tips, "\n"))
 	}
 }
 
@@ -189,10 +189,10 @@ func (r *reportViewState) batchOverviewView(facets reportBatchFacets) {
 }
 
 func (r *reportViewState) batchOverviewTrailing(runCount int) {
-	t := tokens()
-	studioTooltipGroup(ui.Row().Style(s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.NoShrink(true)), func() {
+	t := design.TokensOf()
+	design.TooltipGroup(ui.Row().Style(s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.NoShrink(true)), func() {
 		ui.Box().Key("batch-overview-count").Style(s.NoShrink(true), siblingPositionTransition()).Children(func() {
-			smBadge(trf("reports.list.run_count", "count", runCount), stateNeutral, badgeSoft)
+			smBadge(trf("reports.list.run_count", "count", runCount), design.StateNeutral, badgeSoft)
 		})
 		if !r.overviewCollapsed {
 			ui.Box().Key("batch-overview-sort").Style(s.NoShrink(true), collapseTransition()).Children(func() {
@@ -258,7 +258,7 @@ func (r *reportViewState) batchOverviewTable(facets reportBatchFacets) {
 	selectableTable(&r.overview, func(row int) any { return ordered[row] }, func(row int) string {
 		return reportRunLabelFor(ordered[row], runs[ordered[row]], facets)
 	})
-	applyMaterial(ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip)), materialInset).Children(func() {
+	design.ApplyMaterial(ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip)), design.MaterialInset).Children(func() {
 		pageTable(&r.overview, tr("reports.batch.aria_label"), columns, len(ordered), func(row, col int) {
 			r.renderBatchOverviewCell(cols, facets, ordered[row], col)
 		}).Key("report-batch-overview").Style(s.MaxHeight(currentTheme().Space(10)*6 + currentTheme().Space(9)))

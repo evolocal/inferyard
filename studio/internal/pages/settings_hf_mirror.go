@@ -228,7 +228,7 @@ func hfMirrorDisplayHost(endpoint string) string {
 }
 
 func (s *viewState) hfMirrorSettingRow() {
-	t := tokens()
+	t := design.TokensOf()
 	enabledSig := ui.NewSignal(s.useHFMirror)
 	watchChanges(enabledSig.Get, func(next, _ bool) {
 		s.changeHFMirror(next)
@@ -249,7 +249,7 @@ func (s *viewState) hfMirrorSettingRow() {
 				prettyText(tr("settings.hf_mirror.description")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 			})
 			ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-				sizedButton(design.ButtonOutline, sizeSM, tr("settings.hf_mirror.probe_action")).
+				sizedButton(design.ButtonOutline, design.SizeSM, tr("settings.hf_mirror.probe_action")).
 					Disabled(snap.probing || s.service == nil).
 					OnClick(func() { s.startHFMirrorProbe(false); s.notify() })
 				design.Switch(enabledSig, tr("settings.hf_mirror.switch_label"), design.SwitchOptions{HideLabel: true})
@@ -268,10 +268,10 @@ func (s *viewState) hfMirrorSettingRow() {
 }
 
 func (s *viewState) hfMirrorProbeStatusRow(snap hfMirrorProbeSnapshot) {
-	t := tokens()
+	t := design.TokensOf()
 	if snap.probing {
 		hCenter(t.Space.Rel.Atomic, func() {
-			dotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
+			design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
 			ui.Text(tr("settings.hf_mirror.status.probing")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		})
 		return
@@ -279,14 +279,14 @@ func (s *viewState) hfMirrorProbeStatusRow(snap hfMirrorProbeSnapshot) {
 	host := hfMirrorDisplayHost(snap.result.Endpoint)
 	switch snap.result.Status {
 	case provisioning.HFMirrorProbeActive:
-		sc := stateScale(stateSuccess)
+		sc := design.StateScale(design.StateSuccess)
 		hCenter(t.Space.Rel.Atomic, func() {
 			design.Icon(remixicon.CircleCheck).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(sc.Fg)).Role(ui.RoleNone)
 			ui.Text(trf("settings.hf_mirror.status.active", "host", host)).
 				Style(style.FontSize(t.Type.Caption), style.TextColor(sc.Fg), style.Pretty(true))
 		})
 	default:
-		sc := stateScale(stateDanger)
+		sc := design.StateScale(design.StateDanger)
 		hCenter(t.Space.Rel.Atomic, func() {
 			design.Icon(remixicon.CircleAlert).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(sc.Fg)).Role(ui.RoleNone)
 			ui.Text(trf("settings.hf_mirror.status.unreachable", "host", host)).

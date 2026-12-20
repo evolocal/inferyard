@@ -66,7 +66,7 @@ func (s *viewState) runCLILinkAction(action func(*core.Service) (core.CLILinkSta
 	if s.service == nil || s.cliLink.busy {
 		return
 	}
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	s.cliLink.busy = true
 	svc := s.service
 	go func() {
@@ -158,40 +158,40 @@ func cliLinkDisplayProfileFile(st core.CLILinkStatus) string {
 	return target
 }
 
-func cliSettingCopy(st core.CLILinkStatus, loading, isDevBuild bool) (badgeLabel string, badgeKind stateKind, desc string, descState stateKind) {
+func cliSettingCopy(st core.CLILinkStatus, loading, isDevBuild bool) (badgeLabel string, badgeKind design.StateKind, desc string, descState design.StateKind) {
 	if loading {
-		return "", stateNeutral, tr("settings.cli.status.checking"), stateNeutral
+		return "", design.StateNeutral, tr("settings.cli.status.checking"), design.StateNeutral
 	}
 	switch st.State {
 	case core.CLILinkLinked:
 		path := cmp.Or(st.ActivePath, st.LinkPath, st.BundledPath)
-		return tr("settings.cli.badge.linked"), stateSuccess, trf("settings.cli.status.linked", "path", path), stateNeutral
+		return tr("settings.cli.badge.linked"), design.StateSuccess, trf("settings.cli.status.linked", "path", path), design.StateNeutral
 	case core.CLILinkLinkedNotInPATH:
 		path := cmp.Or(st.LinkPath, st.BundledPath)
-		return tr("settings.cli.badge.path_needed"), stateWarning,
-			trf("settings.cli.status.linked_not_in_path", "path", path, "dir", cliLinkDisplayDir(path)), stateWarning
+		return tr("settings.cli.badge.path_needed"), design.StateWarning,
+			trf("settings.cli.status.linked_not_in_path", "path", path, "dir", cliLinkDisplayDir(path)), design.StateWarning
 	case core.CLILinkNotInstalled:
-		return tr("settings.cli.badge.not_linked"), stateNeutral, tr("settings.cli.status.not_installed"), stateNeutral
+		return tr("settings.cli.badge.not_linked"), design.StateNeutral, tr("settings.cli.status.not_installed"), design.StateNeutral
 	case core.CLILinkStaleLink:
-		return tr("settings.cli.badge.stale"), stateWarning, tr("settings.cli.status.stale"), stateWarning
+		return tr("settings.cli.badge.stale"), design.StateWarning, tr("settings.cli.status.stale"), design.StateWarning
 	case core.CLILinkConflict:
 		path := cliLinkConflictPath(st)
 		if ver := strings.TrimPrefix(strings.TrimSpace(st.ActiveVersion), "v"); ver != "" {
-			return tr("settings.cli.badge.conflict"), stateWarning,
-				trf("settings.cli.status.conflict_version", "path", path, "version", ver), stateWarning
+			return tr("settings.cli.badge.conflict"), design.StateWarning,
+				trf("settings.cli.status.conflict_version", "path", path, "version", ver), design.StateWarning
 		}
-		return tr("settings.cli.badge.conflict"), stateWarning,
-			trf("settings.cli.status.conflict", "path", path), stateWarning
+		return tr("settings.cli.badge.conflict"), design.StateWarning,
+			trf("settings.cli.status.conflict", "path", path), design.StateWarning
 	default:
 		if isDevBuild {
-			return "", stateNeutral, tr("settings.cli.status.not_bundled"), stateNeutral
+			return "", design.StateNeutral, tr("settings.cli.status.not_bundled"), design.StateNeutral
 		}
-		return "", stateNeutral, tr("settings.cli.status.missing_release"), stateWarning
+		return "", design.StateNeutral, tr("settings.cli.status.missing_release"), design.StateWarning
 	}
 }
 
 func (s *viewState) cliSettingRow() {
-	t := tokens()
+	t := design.TokensOf()
 	st, loading := s.ensureCLILinkStatus()
 	badgeLabel, badgeKind, desc, descState := cliSettingCopy(st, loading, s.isCLIDevBuild())
 	showActions := s.service != nil && !loading && st.State != core.CLILinkNotBundled
@@ -206,8 +206,8 @@ func (s *viewState) cliSettingRow() {
 			})
 			if desc != "" {
 				descColor := t.Color.FgSecondary
-				if descState != stateNeutral {
-					descColor = stateColor(descState)
+				if descState != design.StateNeutral {
+					descColor = design.TokensOf().State.ForKind(descState)
 				}
 				prettyText(desc).Style(style.FontSize(t.Type.Caption), style.TextColor(descColor))
 			}

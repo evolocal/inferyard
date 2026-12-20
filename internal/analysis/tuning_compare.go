@@ -111,20 +111,6 @@ type TuningComparisonResult struct {
 	Limitations       []string                   `json:"limitations"`
 }
 
-// AnalyzeTuningComparisonFromPaths reads a frozen tuning-comparison-plan.v1 and evaluates
-// ordered block trial directories.
-func AnalyzeTuningComparisonFromPaths(
-	planPath string,
-	blockDirs []string,
-	opts TuningCompareOptions,
-) (*TuningComparisonResult, error) {
-	frozen, err := config.ReadFrozenTuningPlan(planPath)
-	if err != nil {
-		return nil, err
-	}
-	return AnalyzeTuningComparison(frozen, blockDirs, opts)
-}
-
 // AnalyzeTuningComparison reads each ordered block directory via ReadTrial, verifies it against
 // its frozen slot, and computes ABBA/ABABAB statistics, gates, flips, and lossy classification.
 func AnalyzeTuningComparison(

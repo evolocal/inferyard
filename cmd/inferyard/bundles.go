@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"inferyard/internal/bundles"
-	"inferyard/internal/catalogue"
 )
 
 func runBundles(args []string) int {
@@ -66,7 +65,7 @@ func runCatalogue(args []string) int {
 	if strings.TrimSpace(*kind) == "" {
 		return emitArgumentError("catalogue", "--kind is required (methods | metrics | components)")
 	}
-	details, err := catalogue.ByKind(*kind)
+	details, err := bundles.CatalogueByKind(*kind)
 	if err != nil {
 		return handleContractOrIOError("catalogue", err)
 	}

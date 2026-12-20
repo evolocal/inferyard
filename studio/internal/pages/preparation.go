@@ -77,9 +77,9 @@ func (s *viewState) settingsView() {
 	if s.settingsTab < settingsTabGeneral || s.settingsTab > settingsTabAbout {
 		s.settingsTab = settingsTabGeneral
 	}
-	ui.Column().Key("settings-tabs").Style(style.Gap(tokens().Space.Rel.Section)).Children(func() {
+	ui.Column().Key("settings-tabs").Style(style.Gap(design.TokensOf().Space.Rel.Section)).Children(func() {
 		s.pageUnderlineTabs(&s.settingsTab, tr("settings.tab.general"), tr("settings.tab.about"))
-		tabPanel("settings", s.settingsTab, tokens().Space.Rel.Section, func() {
+		design.TabPanel("settings", s.settingsTab, design.TokensOf().Space.Rel.Section, func() {
 			if s.settingsTab == settingsTabAbout {
 				s.aboutSettingsView()
 				return
@@ -90,7 +90,7 @@ func (s *viewState) settingsView() {
 }
 
 func (s *viewState) generalSettingsView() {
-	lmWrap := ui.Column().Key("settings-general-sections").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tokens().Space.Rel.Section))
+	lmWrap := ui.Column().Key("settings-general-sections").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(design.TokensOf().Space.Rel.Section))
 	lmWrap.Children(func() {
 		renderPageLandmarkSection("settings-display-section", tr("settings.group.display"), func() {
 			groupedSection(tr("settings.group.display"), nil, func() {
@@ -164,7 +164,7 @@ func (s *viewState) storageSettingSection() {
 }
 
 func (s *viewState) boundPathsSection() {
-	t, p := tokens(), s.service.BoundPaths()
+	t, p := design.TokensOf(), s.service.BoundPaths()
 	vStack(t.Space.Rel.Tight, func() {
 		ui.Text(tr("settings.dev_paths.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
 		for _, row := range [][2]string{
@@ -180,20 +180,20 @@ func (s *viewState) boundPathsSection() {
 }
 
 func (s *viewState) workspaceStorageSection() {
-	t := tokens()
+	t := design.TokensOf()
 	effRoot := emptyText(s.settings.Effective.WorkspaceRoot)
-	dirState := directoryStateFor(contextLocale(), s.workspace, s.ready.Workspace, effRoot)
+	dirState := directoryStateFor(design.ContextLocale(), s.workspace, s.ready.Workspace, effRoot)
 	errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
 	wsLabel := tr("settings.workspace.label")
 	vStack(t.Space.Rel.Tight, func() {
 		hRow(t.Space.Rel.Tight, func() {
 			lblEl := ui.Text(wsLabel).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-			studioTooltipIfTruncated(lblEl, wsLabel, wsLabel, t.Type.Body, true)
+			design.TooltipIfTruncated(lblEl, wsLabel, wsLabel, t.Type.Body, true)
 			if s.workspaceEdited() {
-				smBadge(tr("common.unsaved_changes"), stateWarning, badgeSoft)
+				smBadge(tr("common.unsaved_changes"), design.StateWarning, badgeSoft)
 			} else if dirState != "" {
 				dirEl := tertiaryCaption(dirState).Style(style.MinWidth(0), style.SingleLine(true))
-				studioTooltipIfTruncated(dirEl, dirState, dirState, t.Type.Caption, false)
+				design.TooltipIfTruncated(dirEl, dirState, dirState, t.Type.Caption, false)
 			}
 		}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
 		secondaryCaption(tr("settings.workspace.description"))

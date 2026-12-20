@@ -360,13 +360,13 @@ func TestCommunityAuthDiskCheckThrottlesAndInvalidatesOnPathChange(t *testing.T)
 }
 
 func TestTokensCacheInvalidatesOnAccentAndThemeChange(t *testing.T) {
-	var first, second, afterAccent designTokens
+	var first, second, afterAccent design.Tokens
 	tt := testUI(func() {
 		design.SetWindowAccent(design.AccentCobalt)
-		first = tokens()
-		second = tokens()
+		first = design.TokensOf()
+		second = design.TokensOf()
 		design.SetWindowAccent(design.AccentTeal)
-		afterAccent = tokens()
+		afterAccent = design.TokensOf()
 	}, 400, 200)
 	tt.Frame()
 	if first != second {

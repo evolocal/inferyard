@@ -13,7 +13,7 @@ type workspaceModeOption struct {
 	id, label, aria string
 	icon            func() *ui.SVG
 	showDot         bool
-	dotKind         stateKind
+	dotKind         design.StateKind
 	dotPulse        bool
 }
 
@@ -27,21 +27,21 @@ func (s *viewState) workspaceModeOptions(activeWS string, inSettings bool) []wor
 		{
 			id: workspaceInference, label: tr("workspace.inference"), aria: tr("workspace.inference.aria"),
 			icon: remixicon.Layers, showDot: (activeWS != workspaceInference || inSettings) && s.inferenceWorkspaceActive(),
-			dotKind: stateSuccess, dotPulse: false,
+			dotKind: design.StateSuccess, dotPulse: false,
 		},
 		{
 			id: workspaceBenchmark, label: tr("workspace.benchmark"), aria: tr("workspace.benchmark.aria"),
 			icon: remixicon.Gauge, showDot: (activeWS != workspaceBenchmark || inSettings) && s.benchmarkWorkspaceActive(),
-			dotKind: stateActive, dotPulse: true,
+			dotKind: design.StateActive, dotPulse: true,
 		},
 	}
 }
 
 func styleWorkspaceModeItem(item ui.Element, selected bool) mygostyle.Color {
-	t := tokens()
+	t := design.TokensOf()
 	if selected {
 		activeBorder := pick(currentPreferences().HighContrast, t.Color.Accent, t.Color.BorderSubtle)
-		applyShadow(item.Style(mygostyle.Background(t.Color.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(activeBorder)), t.Elevation.XS)
+		design.ApplyShadow(item.Style(mygostyle.Background(t.Color.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(activeBorder)), t.Elevation.XS)
 		return t.Color.FgPrimary
 	}
 	item.Group().Style(
@@ -57,11 +57,11 @@ func renderWorkspaceModeDot(mode workspaceModeOption) {
 	if !mode.showDot {
 		return
 	}
-	t := tokens()
-	baseColor := stateColor(mode.dotKind)
+	t := design.TokensOf()
+	baseColor := design.TokensOf().State.ForKind(mode.dotKind)
 	dot := ui.Box().Key("ws-dot-"+mode.id).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(4), mygostyle.Right(4), mygostyle.Width(6), mygostyle.Height(6), mygostyle.NoShrink(true), mygostyle.Radius(t.Radius.Full)).PassThrough(true)
-	if mode.dotPulse && motionAnimated() {
-		periodMs := max(int64(1), motionDuration(statusDotPulseDuration).Milliseconds())
+	if mode.dotPulse && design.MotionAnimated() {
+		periodMs := max(int64(1), design.MotionDuration(design.StatusDotPulseDuration).Milliseconds())
 		dot.Draw(func(p *ui.Painter, r ui.Rect) {
 			if r.W <= 0 || r.H <= 0 {
 				return
@@ -85,7 +85,7 @@ func renderWorkspaceModeDot(mode workspaceModeOption) {
 }
 
 func workspaceModeTextThreshold() float32 {
-	t := tokens()
+	t := design.TokensOf()
 	var maxLabelW float32
 	for _, key := range []string{"workspace.inference", "workspace.benchmark"} {
 		w := cachedMeasureTextWidth(tr(key), t.Type.Caption, 700, false)
@@ -97,7 +97,7 @@ func workspaceModeTextThreshold() float32 {
 }
 
 func (s *viewState) renderWorkspaceModeItem(chosenSig *ui.Signal[string], initialWS string, mode workspaceModeOption, itemStyle workspaceModeItemStyle) {
-	t := tokens()
+	t := design.TokensOf()
 	selected := !itemStyle.inSettings && initialWS == mode.id
 	item := ui.RadioBase(chosenSig, mode.id).Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.MinHeight(itemStyle.minH), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Padding(0, t.Space.Inset.ControlY), mygostyle.Radius(itemStyle.itemR)).Label(mode.aria)
 	guardElementPress(item)
@@ -140,7 +140,7 @@ func (s *viewState) renderWorkspaceModeItem(chosenSig *ui.Signal[string], initia
 		renderWorkspaceModeDot(mode)
 	})
 	if iconOnly {
-		studioTooltip(item, mode.label)
+		design.Tooltip(item, mode.label)
 	} else {
 		tooltipOnParentIfTruncated(item, txt, mode.label, t.Type.Caption, pick(selected, 700, 400))
 	}

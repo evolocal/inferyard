@@ -12,7 +12,7 @@ import (
 )
 
 func sweepDetailSurfaceAttrs(onSurface bool) []style.Attr {
-	t := tokens()
+	t := design.TokensOf()
 	attrs := []style.Attr{
 		style.Radius(t.Radius.Control),
 		style.Background(pick(onSurface, t.Color.Surface, t.Color.Sunken)),
@@ -24,9 +24,9 @@ func sweepDetailSurfaceAttrs(onSurface bool) []style.Attr {
 }
 
 func sweepDetailToggleIconButton(icon func() *ui.SVG, tip, ariaLabel string, open bool, onClick func()) {
-	t := tokens()
+	t := design.TokensOf()
 	if open {
-		scale := stateScale(stateActive)
+		scale := design.StateScale(design.StateActive)
 		btn := cardSquareIconButtonR(icon, tip, cardSquareButtonStyle{
 			size:          squareIconButtonSize(),
 			rad:           t.Radius.SM,
@@ -47,13 +47,13 @@ func sweepDetailToggleIconButton(icon func() *ui.SVG, tip, ariaLabel string, ope
 }
 
 func (s *viewState) renderSweepCollapsibleCommandBar(key, cmdLine string, expanded *bool) {
-	t, isOpen := tokens(), expanded != nil && *expanded
+	t, isOpen := design.TokensOf(), expanded != nil && *expanded
 	cardInsetWell(ui.Column().Key(key).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip))).Style(style.Radius(t.Radius.Control)).Children(func() {
 		hRow(t.Space.Rel.Tight, func() {
 			design.Icon(remixicon.Code).Style(style.Width(13), style.Height(13), style.TextColor(t.Color.FgTertiary), style.NoShrink(true)).Role(ui.RoleNone)
 			cmdEl := captionNum(cmdLine).Style(style.SingleLine(true), style.Grow(1), style.MinWidth(0))
-			studioTooltipIfTruncated(cmdEl, cmdLine, cmdLine, t.Type.Caption, false)
-			studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+			design.TooltipIfTruncated(cmdEl, cmdLine, cmdLine, t.Type.Caption, false)
+			design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 				if expanded != nil {
 					cardGhostIconButton(pick(isOpen, remixicon.ChevronUp, remixicon.ChevronDown), tr(pick(isOpen, "sweep.action.hide_command", "sweep.action.show_command"))).
 						Expanded(isOpen).OnClick(func() { *expanded = !isOpen; s.notify() })
@@ -71,7 +71,7 @@ func (s *viewState) renderSweepCollapsibleCommandBar(key, cmdLine string, expand
 }
 
 func (s *viewState) renderSweepCommandBar(key, cmdLine string, onSurface bool) {
-	t := tokens()
+	t := design.TokensOf()
 	attrs := append([]style.Attr{
 		style.Width(style.Fill), style.MinWidth(0), style.Align(style.Start), style.Gap(t.Space.Rel.Tight),
 		style.PaddingY(t.Space.Inset.NestedY), style.PaddingStart(t.Space.Inset.NestedX), style.PaddingEnd(t.Space.Inset.NestedY),
@@ -90,7 +90,7 @@ func renderSweepDetailLogPanel(key, title, body string) {
 	if body == "" {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	attrs := append([]style.Attr{style.Width(style.Fill), style.MinWidth(0), style.Overflow(style.Clip)}, sweepDetailSurfaceAttrs(true)...)
 	ui.Column().Key(key).Style(attrs...).Children(func() {
 		if title != "" {
@@ -127,9 +127,9 @@ func renderSweepDetailError(item core.SweepItem) string {
 	if (item.Status != core.SweepItemFailed && item.Status != core.SweepItemSmokeBlocked) || item.Error == nil {
 		return ""
 	}
-	t := tokens()
+	t := design.TokensOf()
 	headline, extraLines, detailText, logTailText := resolveErrorBannerParts(item.Error)
-	dangerFg := stateColor(stateDanger)
+	dangerFg := design.TokensOf().State.ForKind(design.StateDanger)
 	if headline != "" {
 		prettyText(headline).Style(style.FontWeight(500), style.FontSize(t.Type.Caption), style.TextColor(dangerFg))
 	}
@@ -169,7 +169,7 @@ func (s *viewState) renderSweepDetailPanels(rec core.SweepRecord, item core.Swee
 }
 
 func (s *viewState) renderSweepSavePresetForm(rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
-	t := tokens()
+	t := design.TokensOf()
 	attrs := append([]style.Attr{
 		style.Width(style.Fill), style.Gap(t.Space.Rel.Tight),
 		style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX),
@@ -197,7 +197,7 @@ func (s *viewState) renderSweepSavePresetForm(rec core.SweepRecord, item core.Sw
 					trimmed := strings.TrimSpace(draftSig.Get())
 					noticeBanner(noticeBannerOptions{
 						Key:          fmt.Sprintf("sweep-save-overwrite-%d-notice", item.Index),
-						Kind:         stateWarning,
+						Kind:         design.StateWarning,
 						Size:         bannerCompact,
 						Message:      trf("sweep.preset.overwrite_prompt", "name", trimmed),
 						NoTransition: true,
@@ -211,7 +211,7 @@ func (s *viewState) renderSweepSavePresetForm(rec core.SweepRecord, item core.Sw
 			dialogActionsRow(func() {
 				outlineButton(tr("common.cancel")).OnClick(func() { r.saveItemIndex, r.saveConfirmOverwrite, r.saveError = -1, false, ""; s.notify() })
 				btnLabel := tr(pick(confirmOverwrite, "sweep.preset.confirm_overwrite", "sweep.preset.save_button"))
-				morphingLabelButton(fmt.Sprintf("sweep-save-btn-%d", item.Index), design.ButtonPrimary, sizeMD, btnLabel).Disabled(trimmed == "").OnClick(func() {
+				morphingLabelButton(fmt.Sprintf("sweep-save-btn-%d", item.Index), design.ButtonPrimary, design.SizeMD, btnLabel).Disabled(trimmed == "").OnClick(func() {
 					saved, needConfirm, errMsg := s.saveSweepItemAsPreset(rec, item, r.saveNameDraft, r.saveConfirmOverwrite)
 					switch {
 					case saved:

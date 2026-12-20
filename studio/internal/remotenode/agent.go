@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/remote"
 )
 

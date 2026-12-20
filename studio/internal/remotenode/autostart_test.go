@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 )
 
 func assertPathNotExist(t *testing.T, path, label string) {

@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/remote"
 	"inferyard/studio/internal/remotenode"
 )

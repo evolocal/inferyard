@@ -15,13 +15,13 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func stateBanner(kind stateKind, icon func() *ui.SVG, fn func(foreground style.Color)) {
+func stateBanner(kind design.StateKind, icon func() *ui.SVG, fn func(foreground style.Color)) {
 	stateBannerKeyed("", kind, icon, fn)
 }
 
-func stateBannerKeyed(key string, kind stateKind, icon func() *ui.SVG, fn func(foreground style.Color)) {
-	t := tokens()
-	scale := stateScale(kind)
+func stateBannerKeyed(key string, kind design.StateKind, icon func() *ui.SVG, fn func(foreground style.Color)) {
+	t := design.TokensOf()
+	scale := design.StateScale(kind)
 	trans := sizeHeightTransition()
 	col := ui.Column()
 	if key != "" {
@@ -65,7 +65,7 @@ func warningBanner(message string) {
 	if message == "" {
 		return
 	}
-	stateBannerKeyed("", stateWarning, remixicon.TriangleAlert, func(foreground style.Color) {
+	stateBannerKeyed("", design.StateWarning, remixicon.TriangleAlert, func(foreground style.Color) {
 		prettyText(message).Role(ui.RoleStatus).Style(style.TextColor(foreground))
 	})
 }
@@ -183,14 +183,14 @@ func formatTimestamp(raw string) string {
 	return cachedFormatTimestamp(raw)
 }
 
-func computeBackendStateKind(backend string) stateKind {
+func computeBackendStateKind(backend string) design.StateKind {
 	switch core.ComputeBackendClass(backend) {
 	case "gpu":
-		return stateInfo
+		return design.StateInfo
 	case "cpu":
-		return stateWarning
+		return design.StateWarning
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }
 
@@ -208,19 +208,19 @@ func computeBackendBadgeWithSize(backend string, compact bool) bool {
 	if label == "" {
 		return false
 	}
-	t, kind := tokens(), computeBackendStateKind(backend)
+	t, kind := design.TokensOf(), computeBackendStateKind(backend)
 	padY, padX := t.Space.Inset.MicroY, t.Space.Inset.MicroX
 	if compact {
 		padY, padX = 0, t.Space.Inset.MicroX
 	}
 	if svg, _ := resolveBrandBackendIcon(backend); svg == nil {
-		b := inlineBadge(label, kind, badgeOptions{Style: badgeSoft, Size: sizeSM})
+		b := inlineBadge(label, kind, badgeOptions{Style: badgeSoft, Size: design.SizeSM})
 		if compact {
 			b.Style(style.Padding(padY, padX))
 		}
 		return true
 	}
-	scale := stateScale(kind)
+	scale := design.StateScale(kind)
 	fontSize := c.Theme().Rem(.86)
 	pill := ui.Row().Style(style.NoShrink(true), style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.AlignSelf(style.Center), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(padY, padX), style.Radius(t.Radius.Full)).Label(label)
 	if c.Preferences().HighContrast {

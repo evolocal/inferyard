@@ -171,12 +171,12 @@ func (s *viewState) publicUserPageHeader() pageHeaderSpec {
 func (s *viewState) publicUserView() {
 	pu := &s.community.publicUser
 	s.ensurePublicUserLoaded(false)
-	t := tokens()
+	t := design.TokensOf()
 
 	if pu.loadErr != "" {
 		noticeBanner(noticeBannerOptions{
 			Key:     "public-user-error",
-			Kind:    stateDanger,
+			Kind:    design.StateDanger,
 			Size:    bannerCompact,
 			Message: trf("community.public_user.load_failed", "error", pu.loadErr),
 			Actions: func() {
@@ -191,7 +191,7 @@ func (s *viewState) publicUserView() {
 	if pu.loading && pu.profile == nil && len(pu.submissions) == 0 {
 		sunkenColumn(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
 			hCenter(t.Space.Rel.Tight, func() {
-				dotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.public_user.loading"))
+				design.DotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.public_user.loading"))
 				secondaryCaption(tr("community.public_user.loading"))
 			})
 			design.Skeleton(design.SkeletonOptions{Lines: 3, Label: tr("community.public_user.loading")})
@@ -237,7 +237,7 @@ func (s *viewState) publicUserView() {
 					prettyText(bio).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 				}
 			})
-			smBadge(trf("community.public_user.submissions_badge", "count", len(pu.submissions)), stateNeutral, badgeSoft)
+			smBadge(trf("community.public_user.submissions_badge", "count", len(pu.submissions)), design.StateNeutral, badgeSoft)
 		})
 	}).Key("public-user-profile-card")
 
@@ -272,10 +272,10 @@ func (s *viewState) publicUserView() {
 	subsHeading := trf("community.public_user.submissions_heading", "count", len(filtered))
 	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		el := ui.Text(subsHeading).Style(style.FontWeight(600), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
-		studioTooltipIfTruncated(el, subsHeading, subsHeading, t.Type.Section, true)
+		design.TooltipIfTruncated(el, subsHeading, subsHeading, t.Type.Section, true)
 		responsiveHost(func(w float32) {
 			lay := computeLeaderboardTableLayout(w, false, false)
-			applyMaterial(ui.Column().Key("public-user-sub-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), materialCard).Children(func() {
+			design.ApplyMaterial(ui.Column().Key("public-user-sub-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), design.MaterialCard).Children(func() {
 				if !lay.compact {
 					renderLeaderboardTableHeader(lay)
 					cardDivider()
@@ -368,16 +368,16 @@ func renderLeaderboardTableHeader(lay leaderboardTableLayout) {
 }
 
 func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOpsBreakdown, osOpsColumns bool) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			truncTextMiddle(row.ModelTitle, t.Type.Body, 600, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
 			if row.Quantization != "" {
-				smBadge(row.Quantization, stateNeutral, badgeSoft)
+				smBadge(row.Quantization, design.StateNeutral, badgeSoft)
 			}
-			smBadge(row.Engine+"/"+row.Backend, stateNeutral, badgeSoft)
+			smBadge(row.Engine+"/"+row.Backend, design.StateNeutral, badgeSoft)
 			reasonKey := pick(row.ReasoningMode == leaderboardReasonOn, "community.leaderboard.reasoning.badge_on", "community.leaderboard.reasoning.badge_off")
-			smBadge(tr(reasonKey), pick(row.ReasoningMode == leaderboardReasonOn, stateInfo, stateNeutral), badgeSoft)
+			smBadge(tr(reasonKey), pick(row.ReasoningMode == leaderboardReasonOn, design.StateInfo, design.StateNeutral), badgeSoft)
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			truncTextMiddle(row.HardwareLabel, t.Type.Caption, 400, t.Color.FgSecondary, false).Style(style.MaxWidth(style.Percent(100)))
@@ -391,7 +391,7 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 			}
 			if row.Submitter != "" {
 				tertiaryCaption("·").Style(style.SingleLine(true))
-				sizedButton(design.ButtonLink, sizeSM, "@"+row.Submitter).Key("lb-submitter-"+row.Key).Style(style.MinHeight(0), style.AlignSelf(style.Center)).OnClick(func() {
+				sizedButton(design.ButtonLink, design.SizeSM, "@"+row.Submitter).Key("lb-submitter-"+row.Key).Style(style.MinHeight(0), style.AlignSelf(style.Center)).OnClick(func() {
 					s.openPublicUserProfile(row.Submitter, "leaderboard")
 				})
 			} else if row.Date != "" {
@@ -405,7 +405,7 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 }
 
 func (s *viewState) renderLeaderboardRow(row leaderboardRow, lay leaderboardTableLayout, extraCount int, grouped bool, expanded *bool, onToggle func()) {
-	t, osOps := tokens(), osOpsBreakdownFromLeaderboardRow(row)
+	t, osOps := design.TokensOf(), osOpsBreakdownFromLeaderboardRow(row)
 	renderToggle := func() {
 		if grouped && extraCount > 0 && expanded != nil && onToggle != nil {
 			lbl := pick(*expanded, tr("community.leaderboard.group.collapse"), trf("community.leaderboard.group.expand", "count", extraCount))

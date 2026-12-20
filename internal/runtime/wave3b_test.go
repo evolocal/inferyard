@@ -9,7 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"inferyard/internal/analysis"
 	"inferyard/internal/community"
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
@@ -117,22 +116,6 @@ func TestWave3BEndToEndWorkspaceDBReportRescoreAndCommunity(t *testing.T) {
 	}
 	if sub.SourceManifestSHA256 != storedRun.RunDigest {
 		t.Fatalf("community source_manifest_sha256=%q want run_digest=%q", sub.SourceManifestSHA256, storedRun.RunDigest)
-	}
-
-	// Offline rescore in workspace.db updates scores in ms and preserves run_digest.
-	origDigest := storedRun.RunDigest
-	rescoreRes, err := analysis.RescoreRunInStoreWithScorer(ctx, wdb, *run1.RunID, "custom.wave3b", func(caseDoc map[string]any, answer string, policy map[string]any, version, finishReason string) (map[string]any, error) {
-		qs := "pass"
-		if asString(caseDoc["case_id"]) == "math-02" {
-			qs = "fail"
-		}
-		return map[string]any{"category": asString(caseDoc["category"]), "quality_state": qs, "scorer": version}, nil
-	})
-	if err != nil {
-		t.Fatalf("RescoreRunInStoreWithScorer: %v", err)
-	}
-	if rescoreRes.Passed != 1 || rescoreRes.Valid != 2 || rescoreRes.RunDigest != origDigest {
-		t.Fatalf("unexpected rescore result: %+v", rescoreRes)
 	}
 }
 

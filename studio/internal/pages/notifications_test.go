@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"inferyard/studio/internal/design"
 	"path/filepath"
 	"testing"
 	"time"
@@ -147,7 +148,7 @@ func TestNotificationReadPolicyModesAndOSSuppression(t *testing.T) {
 
 	s := readyState("chat")
 	base := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
-	s.pushNotification(studioNotification{Key: "ok-1", Title: "Done", Kind: stateSuccess, CreatedAt: base})
+	s.pushNotification(studioNotification{Key: "ok-1", Title: "Done", Kind: design.StateSuccess, CreatedAt: base})
 	nc := s.notifications()
 	if nc.attentionUnreadCount() != 0 {
 		t.Fatalf("passive notification should not count toward attention window title badge")
@@ -161,13 +162,13 @@ func TestNotificationReadPolicyModesAndOSSuppression(t *testing.T) {
 	}
 
 	// Re-pushing identical key+content after expiry must not resurrect on screen.
-	s.pushNotification(studioNotification{Key: "ok-1", Title: "Done", Kind: stateSuccess, CreatedAt: base.Add(10 * time.Second)})
+	s.pushNotification(studioNotification{Key: "ok-1", Title: "Done", Kind: design.StateSuccess, CreatedAt: base.Add(10 * time.Second)})
 	if len(nc.screenItems()) != 0 {
 		t.Fatalf("expected identical expired notification not to resurrect on screen")
 	}
 
 	// Attention notification stays unread after screen timeout and drives attention badge.
-	s.pushNotification(studioNotification{Key: "err-1", Title: "Failed", Kind: stateDanger, NeedsDecision: true, CreatedAt: base})
+	s.pushNotification(studioNotification{Key: "err-1", Title: "Failed", Kind: design.StateDanger, NeedsDecision: true, CreatedAt: base})
 	nc.advanceScreenTimers(base, maxVisibleScreenNotifications, false)
 	nc.advanceScreenTimers(base.Add(attentionNotificationScreenDuration+time.Second), maxVisibleScreenNotifications, false)
 	if nc.attentionUnreadCount() != 1 || nc.unreadCount() != 1 {
@@ -177,11 +178,11 @@ func TestNotificationReadPolicyModesAndOSSuppression(t *testing.T) {
 	// Notification modes govern both in-app pushes and background OS suppression.
 	s.notificationMode = core.NotificationModeErrors
 	before := len(nc.items)
-	s.pushNotification(studioNotification{Key: "ok-2", Title: "Done 2", Kind: stateSuccess})
+	s.pushNotification(studioNotification{Key: "ok-2", Title: "Done 2", Kind: design.StateSuccess})
 	if len(nc.items) != before {
 		t.Fatalf("errors_only mode must drop passive in-app notifications")
 	}
-	s.pushNotification(studioNotification{Key: "err-2", Title: "Failed 2", Kind: stateDanger, NeedsDecision: true})
+	s.pushNotification(studioNotification{Key: "err-2", Title: "Failed 2", Kind: design.StateDanger, NeedsDecision: true})
 	if len(nc.items) != before+1 {
 		t.Fatalf("errors_only mode must allow danger in-app notifications")
 	}
@@ -200,7 +201,7 @@ func TestNotificationReadPolicyModesAndOSSuppression(t *testing.T) {
 		t.Fatalf("muted mode must suppress all OS notifications")
 	}
 	before = len(nc.items)
-	s.pushNotification(studioNotification{Key: "err-3", Title: "Failed 3", Kind: stateDanger, NeedsDecision: true})
+	s.pushNotification(studioNotification{Key: "err-3", Title: "Failed 3", Kind: design.StateDanger, NeedsDecision: true})
 	if len(nc.items) != before {
 		t.Fatalf("muted mode must suppress all in-app notifications")
 	}

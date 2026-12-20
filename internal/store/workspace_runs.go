@@ -174,15 +174,6 @@ type RunListOptions struct {
 	ExcludeContextSpeed bool
 }
 
-// RunCaseScoreUpdate updates scoring columns for a single case during lightweight offline rescore.
-type RunCaseScoreUpdate struct {
-	Ord             int
-	CaseID          string
-	QualityState    string
-	Passed          *bool
-	ScoreDetailJSON string
-}
-
 const runColumns = `
 	run_id, batch_id, run_path, run_digest,
 	bundle_id, bundle_version, bundle_sha256,
@@ -1186,85 +1177,6 @@ func (w *WorkspaceDB) ListRunTelemetry(ctx context.Context, runID string, budget
 	return out, rows.Err()
 }
 
-// UpdateRunScores atomically applies offline rescore results to run_cases and runs without
-// altering runs.run_digest (preserving already-submitted community idempotency keys).
-func (w *WorkspaceDB) UpdateRunScores(
-	ctx context.Context,
-	runID string,
-	scorerVersion string,
-	passed, valid, total int64,
-	passRate *float64,
-	categoryScoresJSON string,
-	summaryJSON string,
-	updates []RunCaseScoreUpdate,
-) error {
-	if w == nil || w.db == nil {
-		return ErrClosed
-	}
-	if strings.TrimSpace(runID) == "" {
-		return errors.New("store: run_id is required")
-	}
-	if categoryScoresJSON == "" {
-		categoryScoresJSON = "{}"
-	}
-	ts := nowUTC()
-	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		var res sql.Result
-		var err error
-		if summaryJSON != "" {
-			res, err = tx.ExecContext(ctx, `
-				UPDATE runs
-				SET scorer_version = ?, passed_cases = ?, valid_cases = ?, total_cases = ?,
-				    pass_rate = ?, category_scores_json = ?, summary_json = ?, updated_at = ?
-				WHERE run_id = ?;
-			`, scorerVersion, passed, valid, total, passRate, categoryScoresJSON, summaryJSON, ts, runID)
-		} else {
-			res, err = tx.ExecContext(ctx, `
-				UPDATE runs
-				SET scorer_version = ?, passed_cases = ?, valid_cases = ?, total_cases = ?,
-				    pass_rate = ?, category_scores_json = ?, updated_at = ?
-				WHERE run_id = ?;
-			`, scorerVersion, passed, valid, total, passRate, categoryScoresJSON, ts, runID)
-		}
-		if err != nil {
-			return err
-		}
-		runAffected, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if runAffected == 0 {
-			return fmt.Errorf("store: run %q not found", runID)
-		}
-		for _, u := range updates {
-			var passedVal any
-			if u.Passed != nil {
-				passedVal = boolToInt(*u.Passed)
-			}
-			detail := u.ScoreDetailJSON
-			if detail == "" {
-				detail = "{}"
-			}
-			caseRes, err := tx.ExecContext(ctx, `
-				UPDATE run_cases
-				SET quality_state = ?, passed = ?, score_detail_json = ?
-				WHERE run_id = ? AND ord = ? AND case_id = ?;
-			`, u.QualityState, passedVal, detail, runID, u.Ord, u.CaseID)
-			if err != nil {
-				return err
-			}
-			affected, err := caseRes.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if affected == 0 {
-				return fmt.Errorf("store: run_case not found for run_id=%q ord=%d case_id=%q", runID, u.Ord, u.CaseID)
-			}
-		}
-		return nil
-	})
-}
-
 // DeleteRun removes a run row (and cascades run_cases + run_telemetry).
 func (w *WorkspaceDB) DeleteRun(ctx context.Context, runID string) error {
 	if w == nil || w.db == nil {
@@ -1272,17 +1184,6 @@ func (w *WorkspaceDB) DeleteRun(ctx context.Context, runID string) error {
 	}
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE run_id = ?;`, runID)
-		return err
-	})
-}
-
-// DeleteRunByPath removes a run row matching runPath (and cascades run_cases + run_telemetry).
-func (w *WorkspaceDB) DeleteRunByPath(ctx context.Context, runPath string) error {
-	if w == nil || w.db == nil {
-		return ErrClosed
-	}
-	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE run_path = ?;`, runPath)
 		return err
 	})
 }

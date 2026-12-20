@@ -3,7 +3,7 @@ package core
 import (
 	"context"
 	"inferyard/internal/provisioning"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/core/version"
 	"os"

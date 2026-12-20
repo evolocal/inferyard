@@ -50,12 +50,12 @@ func (s *viewState) spaceView() {
 	}
 	s.ensureSpaceLoaded(false)
 	sp := &s.community.space
-	t := tokens()
+	t := design.TokensOf()
 
 	if sp.loadErr != "" {
 		noticeBanner(noticeBannerOptions{
 			Key:     "space-load-error",
-			Kind:    stateDanger,
+			Kind:    design.StateDanger,
 			Size:    bannerCompact,
 			Message: trf("community.space.load_failed", "error", sp.loadErr),
 			Actions: func() {
@@ -72,11 +72,11 @@ func (s *viewState) spaceView() {
 	subTabLabel := trf("community.space.tab.submissions", "count", len(sp.submissions))
 	fbTabLabel := trf("community.space.tab.feedback", "count", len(sp.tickets))
 	s.pageUnderlineTabs(&sp.tab, subTabLabel, fbTabLabel)
-	tabPanel("space", sp.tab, t.Space.Rel.Section, func() {
+	design.TabPanel("space", sp.tab, t.Space.Rel.Section, func() {
 		if sp.loading && len(sp.submissions) == 0 && len(sp.tickets) == 0 {
 			sunkenColumn(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
 				hCenter(t.Space.Rel.Tight, func() {
-					dotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.space.loading"))
+					design.DotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.space.loading"))
 					secondaryCaption(tr("community.space.loading"))
 				})
 				design.Skeleton(design.SkeletonOptions{Lines: 3, Label: tr("community.space.loading")})
@@ -109,7 +109,7 @@ func (s *viewState) renderSpaceSignedOut() {
 }
 
 func (s *viewState) renderSpaceProfileCard(auth community.AuthStatus, sp *spaceUIState) {
-	t := tokens()
+	t := design.TokensOf()
 	login := auth.GitHubLogin
 	displayName := ""
 	bio := ""
@@ -138,11 +138,11 @@ func (s *viewState) renderSpaceProfileCard(auth community.AuthStatus, sp *spaceU
 					ui.Text(displayName).Style(style.FontSize(t.Type.CardTitle), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 					secondaryCaption("@" + login).Style(style.SingleLine(true))
 					if trustLevel != "" && trustLevel != "normal" {
-						kind := stateNeutral
+						kind := design.StateNeutral
 						if trustLevel == "trusted" {
-							kind = stateSuccess
+							kind = design.StateSuccess
 						} else if trustLevel == "blocked" {
-							kind = stateDanger
+							kind = design.StateDanger
 						}
 						smBadge(trustLevelLabel(trustLevel), kind, badgeSoft).Style(style.AlignSelf(style.Center))
 					}
@@ -185,10 +185,10 @@ func (s *viewState) renderSpaceProfileCard(auth community.AuthStatus, sp *spaceU
 }
 
 func (s *viewState) renderSpaceProfileEditor(sp *spaceUIState) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key("space-profile-editor").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		if sp.profileErr != "" {
-			compactNotice(stateDanger, trf("community.space.profile.save_failed", "error", sp.profileErr))
+			compactNotice(design.StateDanger, trf("community.space.profile.save_failed", "error", sp.profileErr))
 		}
 		nameRunes := utf8.RuneCountInString(strings.TrimSpace(sp.draftDisplayName))
 		bioRunes := utf8.RuneCountInString(strings.TrimSpace(sp.draftBio))
@@ -239,7 +239,7 @@ func (s *viewState) renderSpaceProfileEditor(sp *spaceUIState) {
 }
 
 func (s *viewState) renderLargeAvatar(key, avatarURL, login string, size float32) {
-	t := tokens()
+	t := design.TokensOf()
 	var bmp *ui.Bitmap
 	if avatarURL == s.community.avatarURL || avatarURL == s.community.authStatus.AvatarURL {
 		bmp = s.ensureAvatarLoaded(avatarURL)

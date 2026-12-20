@@ -72,7 +72,7 @@ func (s *viewState) collectReportSweepMap(reports []core.UnifiedReportSummary) (
 }
 
 func (s *viewState) reportsTableView() {
-	t := tokens()
+	t := design.TokensOf()
 	if s.reportsError != nil {
 		errorRecoveryBanner(s.reportsError, func() {
 			refreshIconButton(tr("reports.list.retry_load"), false).OnClick(func() {
@@ -88,7 +88,7 @@ func (s *viewState) reportsTableView() {
 	host.Children(func() {
 		if loading {
 			if showLoading {
-				applyMaterial(ui.Row().Key("reports-table-loading").Style(style.Width(style.Fill), style.MinHeight(240), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.Padding)), materialCard).Children(func() {
+				design.ApplyMaterial(ui.Row().Key("reports-table-loading").Style(style.Width(style.Fill), style.MinHeight(240), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.Padding)), design.MaterialCard).Children(func() {
 					activitySpinner(tr("reports.list.loading"))
 					secondaryCaption(tr("reports.list.loading"))
 				})
@@ -113,7 +113,7 @@ func (s *viewState) reportsTableView() {
 }
 
 func (s *viewState) renderReportsEmptyState() {
-	t := tokens()
+	t := design.TokensOf()
 	emptyGuideCard(emptyGuideOptions{
 		Icon: remixicon.FileText, Title: tr("reports.list.empty_title"),
 		Description: tr("reports.list.empty_description"), Surface: emptyCard,
@@ -135,7 +135,7 @@ func (s *viewState) renderReportsEmptyState() {
 }
 
 func (s *viewState) renderReportsTableToolbar(totalCount, filteredCount int, hasSweepReports bool) {
-	t := tokens()
+	t := design.TokensOf()
 	activeFilter := strings.TrimSpace(s.reportsUI.query) != "" || s.reportsUI.sourceFilter != ""
 	_ = bindSignal(&s.reportsUI.query, true)
 	toolbar := ui.Row().Key("reports-table-toolbar").Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
@@ -185,7 +185,7 @@ func (s *viewState) renderReportsTableResults(allReports, filtered []core.Unifie
 		multiSource := len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
 		responsiveHost(func(w float32) {
 			layout := s.computeReportTableLayout(allReports, sweepByRef, w)
-			applyMaterial(ui.Column().Key("reports-unified-table").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), materialCard).Children(func() {
+			design.ApplyMaterial(ui.Column().Key("reports-unified-table").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), design.MaterialCard).Children(func() {
 				if !layout.compact {
 					renderReportsTableHeader(layout)
 					cardDivider()

@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"strings"
 
@@ -193,7 +194,7 @@ func formatOSOpsInlineText(bd osOpsBreakdown) string {
 }
 
 func osOpsRateDotColor(item osOpsScoreItem) style.Color {
-	t := tokens()
+	t := design.TokensOf()
 	if !item.HasValue || item.PassRate == nil {
 		return t.Color.BorderStrong
 	}
@@ -210,7 +211,7 @@ func renderOSOpsInlineStrip(bd osOpsBreakdown, compact bool) {
 	if !bd.Any {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	hWrapCenter(t.Space.Rel.Atomic, func() {
 		for _, item := range bd.Items {
 			val := formatOSOpsMetricCell(item)
@@ -244,7 +245,7 @@ func renderReportOSOpsSummaryBand(bd osOpsBreakdown, complete bool) {
 	if !bd.Any {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	renderCell := func(item osOpsScoreItem) {
 		missing := !item.HasValue || item.PassRate == nil
 		valText := "—"

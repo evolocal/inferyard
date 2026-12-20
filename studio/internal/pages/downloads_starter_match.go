@@ -287,67 +287,6 @@ func (s *viewState) isStarterOptionInstalled(opt starterOption) bool {
 	return s.isStarterEngineInstalled(opt) && s.hasStarterModelInstalled(opt)
 }
 
-func (s *viewState) isStarterModelInstalled(opt starterOption) bool {
-	if opt.Engine == "polystrata" {
-		return s.isStarterOptionInstalled(opt)
-	}
-	return s.hasStarterModelInstalled(opt)
-}
-
-func (s *viewState) starterManagedVenvTarget(familyID string) (core.EngineFamilyCatalog, core.EngineRelease, core.EnginePlatformBuild, bool) {
-	fam, ok := s.engineCatalogRegistry().FamilyByID(familyID)
-	if !ok {
-		return core.EngineFamilyCatalog{}, core.EngineRelease{}, core.EnginePlatformBuild{}, false
-	}
-	hostPlatform := s.downloadsHostPlatform()
-	releases := fam.ReleasesForPlatform(hostPlatform, false)
-	if len(releases) == 0 {
-		return core.EngineFamilyCatalog{}, core.EngineRelease{}, core.EnginePlatformBuild{}, false
-	}
-	st := s.ensureDownloadsUI()
-	rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], releases, hostPlatform)
-	build := pickEngineBuildForPlatform(st, fam.ID, rel, hostPlatform)
-	if !build.CanManagedVenvInstallOn(hostPlatform) {
-		return core.EngineFamilyCatalog{}, core.EngineRelease{}, core.EnginePlatformBuild{}, false
-	}
-	return fam, rel, build, true
-}
-
-func (s *viewState) startStarterManagedVenvOption(opt starterOption, navigateToDownloads bool) {
-	s.startStarterManagedVenvBundle(opt, navigateToDownloads)
-}
-
-func starterOptionRequiresQwen4(opt starterOption) bool {
-	return strings.Contains(strings.ToLower(opt.ModelID+" "+opt.ModelTitle), "qwen4")
-}
-
-func starterLlamaCppEngineURL(hostPlatform, backend string, requiresQwen4 bool) string {
-	var id string
-	if requiresQwen4 {
-		switch hostPlatform {
-		case "linux/amd64":
-			id = pick(backend == "cuda", "engine-upstream-b12973-linux-cuda-x64", "engine-upstream-b12973-linux-x64")
-		case "darwin/arm64":
-			id = "engine-upstream-b12973-macos-arm64"
-		}
-	} else {
-		switch hostPlatform {
-		case "windows/amd64":
-			id = pick(backend == "cuda", "engine-windows-cuda-x64", "engine-windows-x64")
-		case "linux/amd64":
-			id = pick(backend == "cuda", "engine-linux-cuda-x64", "engine-linux-x64")
-		case "darwin/arm64":
-			id = "engine-macos-arm64"
-		case "darwin/amd64":
-			id = "engine-macos-x64"
-		}
-	}
-	if entry, ok := core.CatalogEntryByID(id); ok && entry.Downloadable() {
-		return entry.URL
-	}
-	return ""
-}
-
 func starterNinferEngineIDForGPU(gpu *core.StarterRecommendationGPU) string {
 	if gpu == nil {
 		return ""
@@ -367,65 +306,6 @@ func starterNinferEngineIDForGPU(gpu *core.StarterRecommendationGPU) string {
 	}
 }
 
-func starterDirectEngineURL(rec core.StarterRecommendation, hostPlatform string, opt starterOption) string {
-	if opt.Engine == "ninfer" {
-		if hostPlatform == "windows/amd64" {
-			if entry, ok := core.CatalogEntryByID(starterNinferEngineIDForGPU(rec.GPU)); ok && entry.Downloadable() {
-				return entry.URL
-			}
-		}
-		return ""
-	}
-	return starterLlamaCppEngineURL(hostPlatform, opt.Backend, starterOptionRequiresQwen4(opt))
-}
-
-func starterDirectDrawerTarget(reg *core.EngineCatalogRegistry, hostPlatform string, opt starterOption) (string, string, string) {
-	famID := pick(opt.Engine == "ninfer", "ninfer", "llama-cpp")
-	if reg == nil {
-		return famID, "", ""
-	}
-	fam, ok := reg.FamilyByID(famID)
-	if !ok {
-		return famID, "", ""
-	}
-	releases := fam.ReleasesForPlatform(hostPlatform, false)
-	if len(releases) == 0 {
-		return famID, "", ""
-	}
-	wantBackend := strings.ToLower(strings.TrimSpace(opt.Backend))
-	pickBuild := func(rel core.EngineRelease) string {
-		builds := rel.BuildsForPlatform(hostPlatform)
-		if wantBackend != "" {
-			for _, b := range builds {
-				if strings.Contains(strings.ToLower(b.Variant), wantBackend) {
-					return b.ID
-				}
-			}
-		}
-		if len(builds) > 0 {
-			return builds[0].ID
-		}
-		return ""
-	}
-	if famID == "llama-cpp" && starterOptionRequiresQwen4(opt) {
-		for _, rel := range releases {
-			if rel.ID == "llama-cpp-upstream-b12973" {
-				return famID, rel.ID, pickBuild(rel)
-			}
-		}
-	}
-	if wantBackend != "" {
-		for _, rel := range releases {
-			for _, b := range rel.BuildsForPlatform(hostPlatform) {
-				if strings.Contains(strings.ToLower(b.Variant), wantBackend) {
-					return famID, rel.ID, b.ID
-				}
-			}
-		}
-	}
-	return famID, releases[0].ID, pickBuild(releases[0])
-}
-
 func starterModelURLForOption(opt starterOption, modelSource string) string {
 	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
 		if u := catalogPreferredURL(entry, modelSource); u != "" {
@@ -439,11 +319,6 @@ func starterModelURLForOption(opt starterOption, modelSource string) string {
 		}
 	}
 	return modelURL
-}
-
-func starterOptionHasModelScopeMirror(opt starterOption) bool {
-	entry, ok := core.CatalogEntryByID(opt.ModelID)
-	return ok && entry.MirrorURL != ""
 }
 
 func (s *viewState) findRunningStarterService(opt starterOption) (core.EngineState, bool) {

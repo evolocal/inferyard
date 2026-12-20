@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 	"time"
@@ -87,7 +88,7 @@ func shortRunIDTime(runID string) string {
 func reportRunDotColor(run core.ReportRun) s.Color {
 	q := run.Dashboard.Quality
 	if q.Numerator == nil || q.Denominator == nil || *q.Denominator <= 0 {
-		return tokens().Color.BorderStrong
+		return design.TokensOf().Color.BorderStrong
 	}
 	return reportQualityDotColor(q, float64(*q.Numerator)/float64(*q.Denominator))
 }
@@ -245,16 +246,16 @@ func batchSortOptionLabel(mode int) string {
 	}
 }
 
-func stopReasonStateKind(raw string) stateKind {
+func stopReasonStateKind(raw string) design.StateKind {
 	switch raw {
 	case "plan_finished", "completed":
-		return stateSuccess
+		return design.StateSuccess
 	case "run_in_progress":
-		return stateActive
+		return design.StateActive
 	case "user_cancelled", "cancelled", "interrupted_checkpoint", "diagnostic_run_not_formal", "unscorable_case", "service_stop_unconfirmed":
-		return stateWarning
+		return design.StateWarning
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }
 
@@ -267,7 +268,7 @@ func stopReasonLabelFor(raw string) string {
 	case "cancelled":
 		return tr("reports.stop_reason.user_cancelled")
 	}
-	if msg, ok := l10nLookupPrefix(contextLocale(), "reports.stop_reason.", raw); ok {
+	if msg, ok := l10nLookupPrefix(design.ContextLocale(), "reports.stop_reason.", raw); ok {
 		return msg
 	}
 	return raw

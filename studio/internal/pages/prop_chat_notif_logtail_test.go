@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"errors"
+	"inferyard/studio/internal/design"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -148,7 +149,7 @@ func (m *notifTimerMachine) init(_ *rapid.T) {
 }
 
 func (m *notifTimerMachine) Push(rt *rapid.T) {
-	kind := rapid.SampledFrom([]stateKind{stateSuccess, stateInfo, stateWarning, stateDanger}).Draw(rt, "kind")
+	kind := rapid.SampledFrom([]design.StateKind{design.StateSuccess, design.StateInfo, design.StateWarning, design.StateDanger}).Draw(rt, "kind")
 	needsDec := rapid.Bool().Draw(rt, "needsDec")
 	customMs := rapid.SampledFrom([]int{0, 1000, 3000, 6000}).Draw(rt, "customMs")
 	m.s.pushNotification(studioNotification{

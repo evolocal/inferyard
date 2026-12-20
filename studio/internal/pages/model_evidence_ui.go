@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"path/filepath"
 	"strings"
 
@@ -103,9 +104,9 @@ func serviceMemoryDisplay(state core.EngineState) string {
 func exclusivityBadge(status string) {
 	switch strings.TrimSpace(status) {
 	case core.ExclusivityExclusive:
-		inlineBadge(tr("reports.exclusivity.exclusive"), stateSuccess, badgeOptions{Size: sizeSM})
+		inlineBadge(tr("reports.exclusivity.exclusive"), design.StateSuccess, badgeOptions{Size: design.SizeSM})
 	case core.ExclusivityExternal:
-		inlineBadge(tr("reports.exclusivity.external"), stateWarning, badgeOptions{Size: sizeSM})
+		inlineBadge(tr("reports.exclusivity.external"), design.StateWarning, badgeOptions{Size: design.SizeSM})
 	}
 }
 
@@ -189,28 +190,28 @@ func (s *viewState) renderEngineUpdateBadge(eng core.EngineAsset) {
 	if !ok || !upd.HasUpdate || upd.LatestInstalled || (!repairOnly && rawLatest == "") {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	dispLatest := displayEngineUpdateVersion(eng, rawLatest)
 	availLabel := trf("models.engine.update_available", "version", dispLatest)
 	sampleAvail := trf("models.engine.update_available", "version", "v0.0.00")
 	updatingLabel := tr("models.engine.action.updating")
-	badgeKind := stateInfo
+	badgeKind := design.StateInfo
 	tooltipText := pick(dispLatest != rawLatest, rawLatest, "")
 	if repairOnly {
 		availLabel = tr("models.engine.repair_needed")
 		updatingLabel = tr("models.engine.action.repairing")
-		badgeKind = stateWarning
+		badgeKind = design.StateWarning
 		tooltipText = strings.Join(upd.MissingComponents, ", ")
 	}
 	minW := dotBadgeMinWidth(currentTheme().Rem(.86), 2*t.Space.Rel.Tight+2, availLabel, sampleAvail, updatingLabel)
 	ui.Box().Key("eng-update-badge-"+eng.Name).Style(style.NoShrink(true), style.AlignSelf(style.Center), collapseTransition()).Children(func() {
 		if s.activeEngineUpdateTaskActive(eng, upd) {
-			inlineBadge(updatingLabel, stateActive, badgeOptions{Size: sizeSM, Live: true}).Style(style.MinWidth(minW))
+			inlineBadge(updatingLabel, design.StateActive, badgeOptions{Size: design.SizeSM, Live: true}).Style(style.MinWidth(minW))
 			return
 		}
-		badge := inlineBadge(availLabel, badgeKind, badgeOptions{Size: sizeSM}).Style(style.MinWidth(minW))
+		badge := inlineBadge(availLabel, badgeKind, badgeOptions{Size: design.SizeSM}).Style(style.MinWidth(minW))
 		if tooltipText != "" {
-			studioTooltipVisual(badge, tooltipText)
+			design.TooltipVisual(badge, tooltipText)
 		}
 	})
 }

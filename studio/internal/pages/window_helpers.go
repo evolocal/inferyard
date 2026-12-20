@@ -37,7 +37,7 @@ func (s *viewState) bindFrameViewState() func() {
 }
 
 func (s *viewState) loadingView(hasFailure, showSkeleton bool) {
-	host := ui.Column().Key("page-loading").Style(style.Width(style.Fill), style.MinHeight(360), style.Gap(tokens().Space.Rel.Section), sizeHeightTransition())
+	host := ui.Column().Key("page-loading").Style(style.Width(style.Fill), style.MinHeight(360), style.Gap(design.TokensOf().Space.Rel.Section), sizeHeightTransition())
 	if hasFailure {
 		host.Children(func() {
 			button(tr("shell.loading.retry_page")).Style(style.AlignSelf(style.Start)).OnClick(func() { s.refreshAction(); s.notify() })
@@ -68,7 +68,7 @@ func validatedPathField(s *viewState, label, description, errMsg string, value *
 	return validatedField(validatedFieldOptions{
 		Label: label, Description: description, Error: errMsg,
 		Input: func() {
-			hRow(tokens().Space.Rel.Tight, func() {
+			hRow(design.TokensOf().Space.Rel.Tight, func() {
 				studioTextBox(value, textBoxSubmitOpts(onSubmit, s.notify)...).Style(style.Grow(1), style.MinWidth(0))
 				button(tr("browse.button")).Style(style.NoShrink(true)).Label(trf("browse.button_label", "label", label)).
 					Disabled(s.busy || !s.canBrowse()).OnClick(func() { s.browsePath(value, spec); s.notify() })
@@ -197,7 +197,7 @@ func (s *viewState) contentView() {
 func (s *viewState) renderContentView(withRecede bool) {
 	defer s.bindFrameViewState()()
 	if areaW := s.shellContentAreaWidth(); areaW > 0 {
-		setContentWidthHint(max(float32(280), areaW-tokens().Space.Inset.Page*2))
+		setContentWidthHint(max(float32(280), areaW-design.TokensOf().Space.Inset.Page*2))
 	}
 	page := canonicalPageID(s.selected)
 	if page == "chat" && s.loaded && !s.hasRunningChatTargets() {
@@ -213,25 +213,25 @@ func (s *viewState) renderContentView(withRecede bool) {
 	s.dropStaleStopPrompt()
 	s.clearPromptOnNavigation()
 	root := ui.Column().Lang(uiLang()).Style(style.Grow(1), style.MinWidth(0), style.Width(style.Fill), style.Height(style.Fill), style.Padding(sidebar.HeaderHeight(), 0, 0, 0))
-	swap := beginViewSwapKeyed("pages.content", page, pageOrder(page), false)
+	swap := design.BeginViewSwapKeyed("pages.content", page, pageOrder(page), false)
 	root.Children(func() {
 		s.renderContentPageContainer(page, swap)
 	})
 	s.renderContentOverlays(page)
 	if withRecede {
-		applyRecede(root)
+		design.ApplyRecede(root)
 	}
 	s.streams.FlushFrame()
 }
 
-func (s *viewState) renderContentPageContainer(page string, swap viewSwap) {
+func (s *viewState) renderContentPageContainer(page string, swap design.ViewSwap) {
 	if page == "chat" && s.loaded {
 		stage := ui.Column().Key("chat").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill))
 		swap.Enter(stage)
 		stage.Children(func() { s.chatView() })
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	renderPageScrollOverlay(page, s.pageScroll(), swap, func() {
 		ui.Column().Style(style.Gap(t.Space.Rel.Section)).Children(func() {
 			s.feedback()
@@ -251,7 +251,7 @@ func (s *viewState) renderContentPageContainer(page string, swap viewSwap) {
 }
 
 func (s *viewState) renderScrolledPageBody(page string) {
-	t := tokens()
+	t := design.TokensOf()
 	switch page {
 	case "services":
 		s.servicesView()
@@ -261,7 +261,7 @@ func (s *viewState) renderScrolledPageBody(page string) {
 		s.enginesPageView()
 	case "benchmarks":
 		host := ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section))
-		detail := beginViewSwapKeyed("pages.benchmarks.detail", s.detailID, pick(s.detailID != "", 1, 0), true)
+		detail := design.BeginViewSwapKeyed("pages.benchmarks.detail", s.detailID, pick(s.detailID != "", 1, 0), true)
 		host.Children(func() {
 			view := ui.Column().Key("benchmarks-view-"+s.detailID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section))
 			detail.Enter(view)

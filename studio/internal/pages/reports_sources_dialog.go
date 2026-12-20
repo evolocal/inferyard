@@ -30,7 +30,7 @@ func (s *viewState) reportSourcesDialog() {
 }
 
 func (s *viewState) reportSourcesDialogBody() {
-	t := tokens()
+	t := design.TokensOf()
 	body := ui.Column().Key("report-sources-body").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(t.Space.Rel.Group))
 	hydrating := !s.loaded || s.hydrating
 	showHydrating := delayedVisible(body, "report-sources-load", hydrating)
@@ -47,7 +47,7 @@ func (s *viewState) reportSourcesDialogBody() {
 }
 
 func (s *viewState) reportSourcesStatusView(runs []core.RunSummary, hydrating, showHydrating bool) {
-	t := tokens()
+	t := design.TokensOf()
 	switch {
 	case s.historyError != nil:
 		renderErr := func() {
@@ -106,8 +106,8 @@ func (s *viewState) pruneReportChoices(runs []core.RunSummary) {
 }
 
 func (s *viewState) reportSourcesList(runs []core.RunSummary) {
-	t := tokens()
-	itemRadius := concentricRadius(t.Radius.Inset, t.Space.Rel.Atomic)
+	t := design.TokensOf()
+	itemRadius := design.ConcentricRadius(t.Radius.Inset, t.Space.Rel.Atomic)
 	srcWrap := ui.Column().Key("report-sources-wrap").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(220), style.Gap(t.Space.Rel.Atomic), siblingPositionTransition())
 	srcSearch := pageWindowState("report-sources-search", func() selectSearchState { return selectSearchState{} })
 	if srcSearch == nil {
@@ -127,7 +127,7 @@ func (s *viewState) reportSourcesList(runs []core.RunSummary) {
 			},
 		)
 		matched := 0
-		listHost := applyMaterial(ui.Column().Key("report-sources-host").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(200), style.Overflow(style.Clip)), materialSunken)
+		listHost := design.ApplyMaterial(ui.Column().Key("report-sources-host").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(200), style.Overflow(style.Clip)), design.MaterialSunken)
 		var listScroll *ui.ScrollState
 		if slot := pageWindowState("report-sources-scroll", ui.NewScrollState); slot != nil {
 			listScroll = *slot
@@ -192,7 +192,7 @@ func (s *viewState) selectMatchingReportSources(runs []core.RunSummary, query st
 }
 
 func (s *viewState) reportSourceChoiceRow(path, primary, meta string, itemRadius float32) {
-	t := tokens()
+	t := design.TokensOf()
 	checked := s.reportChoices.Has(path)
 	rowAttrs := []style.Attr{
 		style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic),
@@ -241,7 +241,7 @@ func (s *viewState) reportSourceChoiceRow(path, primary, meta string, itemRadius
 }
 
 func (s *viewState) reportSourcesFooter(runs []core.RunSummary) {
-	t := tokens()
+	t := design.TokensOf()
 	count := s.reportChoices.Len()
 	createReason := pick(count < 1 || count > 100, tr("reports.dialog.selection_range_hint"), "")
 	cardDivider()
@@ -255,7 +255,7 @@ func (s *viewState) reportSourcesFooter(runs []core.RunSummary) {
 			}
 			notifyActiveView()
 		})
-		withDisabledTooltip(createReason, func() ui.Element {
+		design.WithDisabledTooltip(createReason, func() ui.Element {
 			return primaryActionButton(tr("reports.dialog.create"), s.actionBusy("create-report")).Disabled(s.busy || count < 1 || count > 100).OnClick(func() {
 				var paths []string
 				for _, r := range runs {

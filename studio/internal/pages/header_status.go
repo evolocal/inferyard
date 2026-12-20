@@ -65,7 +65,7 @@ type sidebarStatusSpec struct {
 	badgeText   string
 	dot         bool
 	dotPulse    bool
-	kind        stateKind
+	kind        design.StateKind
 	highlight   bool
 	progress    float64
 	popWidth    float32
@@ -116,17 +116,17 @@ func (s *viewState) sidebarServiceRow() {
 }
 
 func (s *viewState) sidebarManagedServicesPopover(active []core.EngineState, runActive bool, close func()) {
-	t := tokens()
+	t := design.TokensOf()
 	title := trf("sidebar.popover.title", "count", len(active))
 	vStack(t.Space.Rel.Tight, func() {
 		heading(title, 3)
 		verticalFadeScrollBleed("sidebar-svc-list", 320, title, t.Card.Padding, func() {
 			listHost := ui.Column().Key("sidebar-svc-list").Style(style.Width(style.Fill), style.Gap(0))
-			items := beginStaggerList("sidebar-status-services-list", 0)
+			items := design.BeginStaggerListKeyed("sidebar-status-services-list", 0)
 			listHost.Children(func() {
 				for idx, svc := range active {
 					idx, svc := idx, svc
-					items.item("sidebar-svc-"+serviceKey(svc), func() {
+					items.Item("sidebar-svc-"+serviceKey(svc), func() {
 						modelName := s.serviceModelTitle(svc)
 						uiURL, canOpen, _ := serviceWebUIInfo(svc)
 						_, hasEndpoint := serviceEndpointDisplay(svc)
@@ -138,13 +138,13 @@ func (s *viewState) sidebarManagedServicesPopover(active []core.EngineState, run
 								hRow(t.Space.Rel.Atomic, func() {
 									truncTextMiddle(modelName, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.Grow(1))
 									if svc.LANAccess {
-										smBadge(tr("services.card.badge.lan"), stateWarning, badgeSoft)
+										smBadge(tr("services.card.badge.lan"), design.StateWarning, badgeSoft)
 									}
 									if svc.Port > 0 {
 										captionNum(fmt.Sprintf(":%d", svc.Port)).Style(style.SingleLine(true), style.NoShrink(true))
 									}
 								}).Style(style.MinWidth(0))
-								studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+								design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 									if canOpen {
 										outlineIconButton(remixicon.ExternalLink, tr("common.web_ui")).
 											Label(tr("common.web_ui") + " · " + modelName).OnClick(func() {
@@ -176,14 +176,14 @@ func (s *viewState) sidebarManagedServicesPopover(active []core.EngineState, run
 						})
 					})
 				}
-				items.end()
+				items.End()
 			})
 		})
 	})
 }
 
 func sidebarQueueBadgeMinWidth(current string) float32 {
-	t := tokens()
+	t := design.TokensOf()
 	fontSize := currentTheme().Rem(.86)
 	var maxW float32
 	for _, sample := range []string{
@@ -199,7 +199,7 @@ func sidebarQueueBadgeMinWidth(current string) float32 {
 
 func sidebarQueueTaskStatusMinWidth() float32 {
 	c := ui.Current()
-	t, loc := tokens(), contextLocale()
+	t, loc := design.TokensOf(), design.ContextLocale()
 	var maxW float32
 	for _, sample := range []string{
 		stateLabelFor(loc, "starting"),
@@ -233,7 +233,7 @@ func (s *viewState) sidebarQueueRow() {
 	badgeText := pick(q.running+q.waiting > 0, fmt.Sprintf("%d", q.running+q.waiting), "")
 	s.sidebarStatusRow(sidebarStatusSpec{
 		key: pick(rt.IsRemote, "sidebar-remote-queue-status", "sidebar-queue-status"), label: label, ariaLabel: label,
-		badgeText: badgeText, kind: stateActive, progress: -1,
+		badgeText: badgeText, kind: design.StateActive, progress: -1,
 		leading: func() { sidebarQueueLeading((rt.Online && q.running > 0) || preparing) },
 		open:    &s.sidebarQueueOpen,
 		pop:     func(close func()) { s.renderSidebarQueuePopover(rt, activeTasks, label, close) },
@@ -252,9 +252,9 @@ func (s *viewState) sidebarDownloadRow() {
 	}
 	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-download-status", label: tip, ariaLabel: label,
-		badgeText: fmt.Sprintf("%d", n), kind: stateActive, progress: pct,
+		badgeText: fmt.Sprintf("%d", n), kind: design.StateActive, progress: pct,
 		leading: func() {
-			design.Icon(remixicon.Download).Style(style.Width(15), style.Height(15), style.TextColor(stateColor(stateActive))).Role(ui.RoleNone)
+			design.Icon(remixicon.Download).Style(style.Width(15), style.Height(15), style.TextColor(design.TokensOf().State.ForKind(design.StateActive))).Role(ui.RoleNone)
 		},
 		open: &s.sidebarDownloadOpen,
 		pop: func(close func()) {
@@ -285,7 +285,7 @@ func (s *viewState) activeDownloadProgress() float64 {
 }
 
 func sidebarStatusAnchorBg(anchor ui.Element, sp sidebarStatusSpec, isOpen bool) {
-	t, scale := tokens(), stateScale(sp.kind)
+	t, scale := design.TokensOf(), design.StateScale(sp.kind)
 	var attrs []style.Attr
 	switch {
 	case sp.highlight:
@@ -313,25 +313,25 @@ func (s *viewState) handleSidebarStatusClick(sp sidebarStatusSpec) {
 }
 
 func renderSidebarStatusContent(sp sidebarStatusSpec, activeHover bool) {
-	t, theme := tokens(), currentTheme()
+	t, theme := design.TokensOf(), currentTheme()
 	if sp.leadingWith != nil {
 		sp.leadingWith(activeHover)
 	} else if sp.leading != nil {
 		sp.leading()
 	}
 	if sp.badgeText != "" {
-		badgeBg := stateScale(sp.kind).Solid
+		badgeBg := design.StateScale(sp.kind).Solid
 		if badgeBg.A == 0 {
-			badgeBg = stateColor(sp.kind)
+			badgeBg = design.TokensOf().State.ForKind(sp.kind)
 		}
 		ui.Box().Style(style.Position(style.Absolute), style.Top(1), style.Right(1), style.MinWidth(14), style.MinHeight(max(float32(14), theme.Rem(1.1))), style.Padding(0, t.Space.Rel.Atomic), style.Radius(t.Radius.Full), style.Background(badgeBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			ui.Text(sp.badgeText).Style(style.FontSize(theme.Rem(.68)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(solidContrastFg(badgeBg)), style.SingleLine(true))
 		})
 	} else if sp.dot {
-		baseColor := stateColor(sp.kind)
+		baseColor := design.TokensOf().State.ForKind(sp.kind)
 		dotBox := ui.Box().Key("sidebar-status-dot-"+sp.key).Style(style.Position(style.Absolute), style.Top(4), style.Right(4), style.Width(7), style.Height(7), style.Radius(t.Radius.Full)).PassThrough(true)
-		if sp.dotPulse && motionAnimated() {
-			periodMs := max(int64(1), motionDuration(statusDotPulseDuration).Milliseconds())
+		if sp.dotPulse && design.MotionAnimated() {
+			periodMs := max(int64(1), design.MotionDuration(design.StatusDotPulseDuration).Milliseconds())
 			dotBox.Draw(func(p *ui.Painter, r ui.Rect) {
 				if r.W <= 0 || r.H <= 0 {
 					return
@@ -362,12 +362,12 @@ func renderSidebarStatusPopover(anchor ui.Element, sp sidebarStatusSpec, aria st
 	if sp.open == nil || sp.pop == nil {
 		return
 	}
-	t, theme := tokens(), currentTheme()
+	t, theme := design.TokensOf(), currentTheme()
 	width := sp.popWidth
 	if width <= 0 {
 		width = theme.Space(78)
 	}
-	studioPopover(anchor, sp.open, popoverMotion{kind: motionSubmenu, width: width}, func(panel ui.Element) {
+	studioPopover(anchor, sp.open, popoverMotion{kind: design.MotionSubmenu, width: width}, func(panel ui.Element) {
 		panel.Style(
 			style.Margin(0, 0, 0, t.Space.Rel.Group),
 			style.Width(width),
@@ -383,7 +383,7 @@ func renderSidebarStatusPopover(anchor ui.Element, sp sidebarStatusSpec, aria st
 }
 
 func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
-	t := tokens()
+	t := design.TokensOf()
 	aria, tip := cmp.Or(sp.ariaLabel, sp.label), cmp.Or(sp.label, sp.ariaLabel)
 	isOpen := sp.open != nil && *sp.open
 	anchor := ui.Box().Key(sp.key).Group().Style(style.Width(sidebarFooterIconSize), style.Height(sidebarFooterIconSize), style.Radius(t.Radius.Control), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), collapseTransition()).
@@ -395,7 +395,7 @@ func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
 	})
 	anchor.Children(func() { renderSidebarStatusContent(sp, isOpen) })
 	if !isOpen {
-		studioTooltip(anchor, tip)
+		design.Tooltip(anchor, tip)
 	}
 	renderSidebarStatusPopover(anchor, sp, aria)
 }

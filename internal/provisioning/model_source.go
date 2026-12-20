@@ -293,11 +293,6 @@ func parseSourceWithEndpoint(rawURL, hfEndpoint string) (ModelSource, error) {
 	return ModelSource{Platform: platform, Repository: repo, Revision: rev, Path: relPath}, nil
 }
 
-// ParseDirectorySource parses a pinned directory model tree URL matching model_source.py:parse_directory_source.
-func ParseDirectorySource(rawURL string, allowFileParent bool) (ModelDirectorySource, error) {
-	return parseDirectorySourceWithEndpoint(rawURL, allowFileParent, "")
-}
-
 func parseDirectorySourceWithEndpoint(rawURL string, allowFileParent bool, hfEndpoint string) (ModelDirectorySource, error) {
 	platform, repo, mode, rev, parts, decoded, err := parsePinnedBaseWithEndpoint(rawURL, hfEndpoint)
 	if err != nil {

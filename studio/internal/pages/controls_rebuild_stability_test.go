@@ -172,7 +172,7 @@ func TestControlsRebuildB11UnderlineTabIndicatorAnimatesAcrossRebuild(t *testing
 	var listEl ui.Element
 	var accentColor style.Color
 	tt := animatedReactiveTester(t, s, 520, 160, func() {
-		accentColor = tokens().Color.Accent
+		accentColor = design.TokensOf().Color.Accent
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.RGB(255, 255, 255)), style.Padding(16)).Children(func() {
 			listEl = studioUnderlineTabs(&tabIdx, "Overview Tab", "Longer Benchmarks Tab").List
 		})
@@ -224,10 +224,10 @@ func TestControlsRebuildB12ResourceMetricGridPreservesHoverAcrossRebuild(t *test
 		{Seq: 2, Utc: t0.Add(time.Second).Format(time.RFC3339Nano), ReadStartedNs: 1_000_000_000, ReadFinishedNs: 1_100_000_000, Value: &v2, Source: src},
 		{Seq: 3, Utc: t0.Add(2 * time.Second).Format(time.RFC3339Nano), ReadStartedNs: 2_000_000_000, ReadFinishedNs: 2_100_000_000, Value: &v3, Source: src},
 	})
-	var grp *resourceHoverGroupState
+	var grp *design.ResourceHoverGroupState
 	tt := animatedReactiveTester(t, s, 680, 360, func() {
 		visible := visibleResourceMetrics(series)
-		grp = pageWindowState(resourceHoverGroupKey{}, func() resourceHoverGroupState { return resourceHoverGroupState{} })
+		grp = pageWindowState(resourceHoverGroupKey{}, func() design.ResourceHoverGroupState { return design.ResourceHoverGroupState{} })
 		ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(func() { renderResourceMetricGrid(visible, series, 1) })
 	})
 	tt.Frame()
@@ -258,7 +258,7 @@ func TestControlsRebuildB13MorphingLabelButtonSurvivesConcurrentRebuild(t *testi
 	var btn ui.Element
 	tt := animatedReactiveTester(t, s, 480, 140, func() {
 		ui.Row().Style(style.Width(style.Fill), style.Padding(16)).Children(func() {
-			btn = morphingLabelButton("b13-test-btn", design.ButtonPrimary, sizeMD, label)
+			btn = morphingLabelButton("b13-test-btn", design.ButtonPrimary, design.SizeMD, label)
 		})
 	})
 	settleAnim(tt, 300*time.Millisecond)
@@ -423,7 +423,7 @@ func TestControlsRebuildPersistedStateDoesNotLeakContext(t *testing.T) {
 					searchableSelectField(&searchVal, searchableSelectSpec{Name: "GCSearch", Options: []string{"one", "two"}})
 					studioUnderlineTabs(&tabIdx, "T1", "T2")
 					renderResourceMetricGrid(visibleResourceMetrics(series), series, 1)
-					morphingLabelButton("gc-morph", design.ButtonPrimary, sizeMD, "Go")
+					morphingLabelButton("gc-morph", design.ButtonPrimary, design.SizeMD, "Go")
 				})()
 			})
 		}, 640, 480)

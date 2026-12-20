@@ -271,9 +271,3 @@ func (ls *LinuxSensors) Collect(phase any, requestID any) []map[string]any {
 	}
 	return samples
 }
-
-// ReadLinuxSensors captures Linux sysfs sensor metadata and one sample batch.
-func ReadLinuxSensors(sysRoot string, phase any, requestID any) (map[string]any, []map[string]any) {
-	ls := NewLinuxSensors(sysRoot, 256)
-	return ls.Metadata(), ls.Collect(phase, requestID)
-}

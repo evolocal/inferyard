@@ -58,9 +58,9 @@ func TestWorkspaceDBWave3BBundlesRunsCasesTelemetryReportsBatches(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("UpsertBatch: %v", err)
 	}
-	batches, err := wdb.ListBatches(ctx, Budget{})
-	if err != nil || len(batches) != 1 || batches[0].BatchID != "batch-1" {
-		t.Fatalf("ListBatches: %+v err=%v", batches, err)
+	gotBatch, found, err := wdb.GetBatch(ctx, "batch-1")
+	if err != nil || !found || gotBatch.BatchID != "batch-1" {
+		t.Fatalf("GetBatch: found=%v got=%+v err=%v", found, gotBatch, err)
 	}
 
 	runPath := filepath.Join(ws, "results", "run-1")

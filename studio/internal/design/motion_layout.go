@@ -107,16 +107,6 @@ func MotionInstant() bool {
 	return MotionState().Instant
 }
 
-func SetMotionPlayback(playback float64) {
-	MotionState().Playback = playback
-}
-
-func BumpMotionEpoch(k MotionKind) {
-	if k >= 0 && k < MotionKindCount {
-		MotionState().Epochs[k]++
-	}
-}
-
 func MotionDuration(d time.Duration) time.Duration {
 	cfg := MotionState()
 	if cfg.Instant {

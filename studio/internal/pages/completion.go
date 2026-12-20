@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 )
 
 func (s *viewState) completionView() {
-	t := tokens()
+	t := design.TokensOf()
 	runs, path := s.completionRuns(), s.completedReportPath()
 	ui.Column().Key("completion-body").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(120), style.Gap(t.Space.Rel.Group), sizeHeightTransition()).Children(func() {
 		if len(runs) == 0 {
@@ -52,7 +53,7 @@ func (s *viewState) completionView() {
 
 func (s *viewState) completionActions(path string) {
 	cardDivider()
-	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(tokens().Space.Rel.Tight)), func() {
+	design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(design.TokensOf().Space.Rel.Tight)), func() {
 		outlineIconButton(remixicon.RotateCw, tr("dashboard.completion.run_again")).OnClick(func() {
 			s.newBenchmark()
 			s.notify()
@@ -228,8 +229,12 @@ func (s *viewState) needsTaskAssets() bool {
 }
 
 func (s *viewState) taskAssetsView() {
-	assets, rec, t := s.availableTaskAssets(), s.starterRecommendation(), tokens()
-	hasStarter := s.hasStarterContent(rec)
+	assets, t := s.availableTaskAssets(), design.TokensOf()
+	spotOpts := s.modelsCatalogOpts(false, core.NodeSnapshot{})
+	spotOpts.keyPrefix = "dashboard"
+	spotOpts.showBrowseAll = true
+	spotSnap := s.launchableSpotlight(s.modelCatalogSnapshotFor(spotOpts.nodeKey, spotOpts.rawDeviceJSON))
+	hasSpotlight := spotSnap.Spotlight.Primary != nil || s.isCatalogSpotlightPending(spotOpts)
 	card(tr("onboarding.assets.title"), func() {
 		hWrap(t.Space.Rel.Tight, func() {
 			for _, asset := range []struct {
@@ -239,13 +244,13 @@ func (s *viewState) taskAssetsView() {
 				{"engine", tr("common.engine"), assets.engine},
 				{"model", tr("common.model"), assets.model},
 			} {
-				status, kind := tr("onboarding.assets.pending"), stateNeutral
+				status, kind := tr("onboarding.assets.pending"), design.StateNeutral
 				if asset.available {
-					status, kind = tr("onboarding.assets.found"), stateSuccess
+					status, kind = tr("onboarding.assets.found"), design.StateSuccess
 				} else if slices.ContainsFunc(s.downloads, func(d core.DownloadTask) bool {
 					return (d.Kind == asset.kind || d.Kind == "polystrata") && d.State == "downloading"
 				}) {
-					status, kind = tr("common.state.downloading"), stateActive
+					status, kind = tr("common.state.downloading"), design.StateActive
 				}
 				badge(asset.label+" · "+status, kind, badgeOptions{Style: badgeDot})
 			}
@@ -257,13 +262,13 @@ func (s *viewState) taskAssetsView() {
 		shown := map[string]bool{}
 		for _, bundle := range s.taskBundles() {
 			if reason := emptyText(bundle.BlockedReason); reason != "" && reason != "no_local_model" && !shown[reason] {
-				compactNotice(stateDanger, human(reason))
+				compactNotice(design.StateDanger, human(reason))
 				shown[reason] = true
 			}
 		}
 		collapseReveal("onboarding-stop-orphan", s.engineState.State == "orphaned", 0, func() { s.stopOrphanButton() })
 		cardDivider()
-		studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+		design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 			outlineIconButton(remixicon.FolderOpen, tr("onboarding.assets.use_existing")).OnClick(func() {
 				if len(s.registry.Engines) == 0 && len(s.registry.Models) > 0 {
 					s.openLocalEngineWizard("")
@@ -279,7 +284,7 @@ func (s *viewState) taskAssetsView() {
 					s.navigateTo(s.downloadsPage(), "")
 					s.notify()
 				})
-			} else if !hasStarter {
+			} else if !hasSpotlight {
 				primaryButton(tr("common.action.go_overview")).OnClick(func() {
 					s.navigateTo("overview", "")
 					s.notify()
@@ -287,8 +292,8 @@ func (s *viewState) taskAssetsView() {
 			}
 		})
 	})
-	collapseReveal("dashboard-starter-panel", hasStarter && s.activeDownloadCount() == 0, 0, func() {
-		s.renderStarterRecommendationPanel("dashboard")
+	collapseReveal("dashboard-starter-panel", hasSpotlight && s.activeDownloadCount() == 0, 0, func() {
+		s.renderCatalogSpotlight(spotSnap, spotOpts)
 	})
 }
 

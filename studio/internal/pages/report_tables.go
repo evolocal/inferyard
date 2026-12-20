@@ -38,11 +38,11 @@ func categoryLabelFor(idOrLabel string) string {
 
 func (r *reportViewState) categoryView(run core.ReportRun) {
 	c := ui.Current()
-	t, categories := tokens(), run.Dashboard.Categories
+	t, categories := design.TokensOf(), run.Dashboard.Categories
 	var trailing func()
 	if len(categories) > 0 {
 		trailing = func() {
-			smBadge(trf("reports.tables.categories.count", "count", len(categories)), stateNeutral, badgeSoft)
+			smBadge(trf("reports.tables.categories.count", "count", len(categories)), design.StateNeutral, badgeSoft)
 		}
 	}
 	reportSectionCard(remixicon.Layers, tr("reports.tables.categories.title"), trailing, func() {
@@ -60,7 +60,7 @@ func (r *reportViewState) categoryView(run core.ReportRun) {
 		selectableTable(&r.categories, func(i int) any { return categories[i].ID }, func(i int) string {
 			return cmp.Or(categoryLabelFor(categories[i].ID), categoryLabelFor(categories[i].Label))
 		})
-		applyMaterial(ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip)), materialInset).Children(func() {
+		design.ApplyMaterial(ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip)), design.MaterialInset).Children(func() {
 			pageTable(&r.categories, tr("reports.tables.categories.aria_label"), columns, len(categories), func(row, col int) {
 				category := categories[row]
 				label := categoryLabelFor(category.ID)
@@ -83,7 +83,7 @@ func (r *reportViewState) categoryView(run core.ReportRun) {
 					})
 				case 2:
 					hasExcl := category.Rate.Excluded != nil && *category.Rate.Excluded > 0
-					ui.Text(reportNumber(category.Rate.Excluded)).Style(s.FontFeatures("tnum"), s.TextColor(pick(hasExcl, stateScale(stateWarning).Fg, t.Color.FgTertiary)), s.SingleLine(true))
+					ui.Text(reportNumber(category.Rate.Excluded)).Style(s.FontFeatures("tnum"), s.TextColor(pick(hasExcl, design.StateScale(design.StateWarning).Fg, t.Color.FgTertiary)), s.SingleLine(true))
 				}
 			}).Key("report-categories").Style(s.MaxHeight(currentTheme().Space(10)*8 + currentTheme().Space(9)))
 		})
@@ -116,19 +116,19 @@ func filterReportRequests(requests []core.ReportRequest, query, qualityFilter st
 	return out
 }
 
-func reportQualityBadgeKind(value *string) (stateKind, bool) {
+func reportQualityBadgeKind(value *string) (design.StateKind, bool) {
 	if value == nil {
-		return stateNeutral, false
+		return design.StateNeutral, false
 	}
 	switch *value {
 	case "pass":
-		return stateSuccess, true
+		return design.StateSuccess, true
 	case "fail":
-		return stateDanger, true
+		return design.StateDanger, true
 	case "unscorable":
-		return stateWarning, true
+		return design.StateWarning, true
 	default:
-		return stateNeutral, false
+		return design.StateNeutral, false
 	}
 }
 
@@ -172,12 +172,12 @@ func (r *reportViewState) requestView(run core.ReportRun) {
 
 func (r *reportViewState) requestViewTrailing(totalCount, filteredCount, pages int) {
 	c := ui.Current()
-	t := tokens()
-	studioTooltipGroup(ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)), func() {
+	t := design.TokensOf()
+	design.TooltipGroup(ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)), func() {
 		totalLabel := trf("reports.tables.requests.total", "count", totalCount)
 		badgeText := pick(filteredCount != totalCount, fmt.Sprintf("%d / %s", filteredCount, totalLabel), totalLabel)
 		badgeMinW := tabularSampleWidth(fmt.Sprintf("%d / %s", totalCount, totalLabel), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2
-		smBadge(badgeText, stateNeutral, badgeSoft).Style(s.MinWidth(badgeMinW))
+		smBadge(badgeText, design.StateNeutral, badgeSoft).Style(s.MinWidth(badgeMinW))
 		maxPages := max(1, (totalCount+reportRequestPageSize-1)/reportRequestPageSize)
 		pageSample := trf("chart.table.page_status", "page", maxPages, "totalPages", maxPages, "count", totalCount)
 		ui.Box().Style(s.MinWidth(tabularSampleWidth(pageSample, t.Type.Caption, 400)), s.NoShrink(true), s.Align(s.End)).Children(func() {
@@ -188,7 +188,7 @@ func (r *reportViewState) requestViewTrailing(totalCount, filteredCount, pages i
 }
 
 func (r *reportViewState) requestFilterToolbar(requests []core.ReportRequest) bool {
-	t := tokens()
+	t := design.TokensOf()
 	hasScored, hasUnscorable := r.requestQualityFlags(requests)
 	activeFilter := strings.TrimSpace(r.requestsQuery) != "" || r.requestsFilter != ""
 	if len(requests) < 5 && !hasScored && !activeFilter {
@@ -251,23 +251,23 @@ func (r *reportViewState) requestTableBody(filtered []indexedReportRequest) {
 }
 
 func renderReportRequestCell(request core.ReportRequest, col int) {
-	t := tokens()
+	t := design.TokensOf()
 	switch col {
 	case 0:
 		caseText := reportText(request.CaseID)
 		caseEl := ui.Text(caseText).Style(s.FontFeatures("tnum"), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle().Selectable()
 		if request.CaseID != "" {
-			studioTooltipIfTruncated(caseEl, caseText, caseText, t.Type.Body, false)
+			design.TooltipIfTruncated(caseEl, caseText, caseText, t.Type.Body, false)
 		}
 	case 1:
 		catLabel := categoryLabelFor(request.CategoryLabel)
 		catText := reportText(catLabel)
 		catEl := ui.Text(catText).Style(s.TextColor(pick(catLabel == "", t.Color.FgTertiary, t.Color.FgSecondary)), s.MinWidth(0), s.SingleLine(true))
 		if catLabel != "" {
-			studioTooltipIfTruncated(catEl, catText, catText, t.Type.Body, false)
+			design.TooltipIfTruncated(catEl, catText, catText, t.Type.Body, false)
 		}
 	case 2:
-		smBadge(reportText(stateLabelFor(contextLocale(), request.State)), caseStateKind(request.State), badgeDot)
+		smBadge(reportText(stateLabelFor(design.ContextLocale(), request.State)), caseStateKind(request.State), badgeDot)
 	case 3:
 		qText := reportQualityFor(request.Quality)
 		if kind, ok := reportQualityBadgeKind(request.Quality); ok {

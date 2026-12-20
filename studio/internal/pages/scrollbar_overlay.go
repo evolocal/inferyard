@@ -122,7 +122,7 @@ func renderPageLandmarkSection(key, label string, body func()) {
 	registerPageLandmark(label, "", "", el)
 }
 
-func renderPageScrollOverlay(page string, pageSt *ui.ScrollState, swap viewSwap, body func()) {
+func renderPageScrollOverlay(page string, pageSt *ui.ScrollState, swap design.ViewSwap, body func()) {
 	if pageSt == nil {
 		pageSt = ui.NewScrollState()
 	}
@@ -135,7 +135,7 @@ func renderPageScrollOverlay(page string, pageSt *ui.ScrollState, swap viewSwap,
 			style.MinHeight(0),
 			style.Width(style.Fill),
 			style.Padding(func() style.Edges {
-				t := tokens()
+				t := design.TokensOf()
 				return style.Pad(t.Space.Inset.NestedY, t.Space.Inset.Page, t.Space.Inset.Page, t.Space.Inset.Page)
 			}),
 		).TrackScroll(pageSt).Scrollbars(false)
@@ -174,7 +174,7 @@ func renderPageScrollOverlay(page string, pageSt *ui.ScrollState, swap viewSwap,
 				Key:          "page-" + page,
 				Scroll:       pageSt,
 				Vertical:     true,
-				SurfaceColor: tokens().Color.Canvas,
+				SurfaceColor: design.TokensOf().Color.Canvas,
 				Landmarks:    landmarks,
 				GroupLabel:   groupLabel,
 			})
@@ -297,7 +297,7 @@ type hscrollStateKey struct {
 // subtle edge fades (no text-blocking edge arrows) and a thin capped horizontal overlay
 // scrollbar that sticks to the visible bottom edge when the block is taller than its parent viewport.
 func studioHorizontalOverlayScroll(key string, opts horizontalOverlayOptions, build func()) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	host := ui.Column().Key("hscroll-host-"+key).Style(style.Width(style.Fill), style.MinWidth(0))
 	var st *ui.ScrollState
 	if slot := pageWindowState(hscrollStateKey{key: key}, ui.NewScrollState); slot != nil {

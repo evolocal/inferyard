@@ -27,7 +27,7 @@ func (s *viewState) sweepSelection() bool {
 	l := s.sweepState()
 	family := s.serviceParamsEngineFamily(s.engine)
 	if s.engine != "" && len(core.SweepAxesForFamily(family)) == 0 {
-		compactNotice(stateWarning, tr("sweep.block.engine_unsupported"))
+		compactNotice(design.StateWarning, tr("sweep.block.engine_unsupported"))
 		return true
 	}
 
@@ -52,7 +52,7 @@ type (
 )
 
 func (s *viewState) renderSweepBaseBox(family string) *sweepPreviewCache {
-	l, t := s.sweepState(), tokens()
+	l, t := s.sweepState(), design.TokensOf()
 	baseBox := sweepSectionFrame("sweep-base-box").Style(sizeHeightTransition())
 	previewCache := pageWindowState(sweepPreviewCacheKey{}, func() sweepPreviewCache { return sweepPreviewCache{} })
 	if previewCache == nil {
@@ -84,7 +84,7 @@ func (s *viewState) renderSweepBaseBox(family string) *sweepPreviewCache {
 }
 
 func (s *viewState) sweepReasoningModeView() {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key("sweep-reasoning-mode").Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
 		s.reasoningModeView()
 		collapseRevealPadded("sweep-reasoning-measure-only", s.effectiveReasoningMode() != core.ReasoningModeOn, collapseSpacing{Top: t.Space.Inset.ControlY}, func() {
@@ -94,21 +94,21 @@ func (s *viewState) sweepReasoningModeView() {
 }
 
 func (s *viewState) renderSweepFixedSlotBadge(family string) {
-	t := tokens()
-	labelKey, fixedVal, ok := sweepFixedSlotInfoFor(contextLocale(), family, s.sweepBaseRequest())
+	t := design.TokensOf()
+	labelKey, fixedVal, ok := sweepFixedSlotInfoFor(design.ContextLocale(), family, s.sweepBaseRequest())
 	if !ok {
 		return
 	}
 	hWrapCenter(t.Space.Rel.Atomic, func() {
 		fixedText := tr(labelKey) + ": " + fixedVal
 		fixedEl := captionNum(fixedText).Style(style.MinWidth(0), style.SingleLine(true))
-		studioTooltipIfTruncated(fixedEl, fixedText, fixedText, t.Type.Caption, false)
-		smBadge(tr("sweep.fixed.readonly_badge"), stateNeutral, badgeOutline)
+		design.TooltipIfTruncated(fixedEl, fixedText, fixedText, t.Type.Caption, false)
+		smBadge(tr("sweep.fixed.readonly_badge"), design.StateNeutral, badgeOutline)
 	}).Style(style.MaxWidth(style.Percent(100)))
 }
 
 func (s *viewState) renderSweepBaseFields() {
-	l, t := s.sweepState(), tokens()
+	l, t := s.sweepState(), design.TokensOf()
 	presetOpts := []design.NativeSelectOption[string]{{Value: "", Label: tr("sweep.base.default")}}
 	for _, p := range s.lookupServicePresets(s.model, s.engine) {
 		if name := strings.TrimSpace(p.PresetName); name != "" {
@@ -153,7 +153,7 @@ func (s *viewState) resolveSweepPreviewPlan(cache *sweepPreviewCache) (*core.Swe
 }
 
 func (s *viewState) sweepPreview(cache *sweepPreviewCache) {
-	t := tokens()
+	t := design.TokensOf()
 	plan, axes, stale := s.resolveSweepPreviewPlan(cache)
 	var items []core.SweepPlanItem
 	summary := ""
@@ -162,7 +162,7 @@ func (s *viewState) sweepPreview(cache *sweepPreviewCache) {
 		pending := sweepPendingCount(plan)
 		summary = trf("sweep.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending)
 		if eta, ok := s.sweepEstimatedDuration(pending); ok {
-			summary += " · " + trf("sweep.preview.eta", "duration", formatDurationFor(contextLocale(), eta))
+			summary += " · " + trf("sweep.preview.eta", "duration", formatDurationFor(design.ContextLocale(), eta))
 		}
 	}
 	renderSweepPreviewBlock(sweepPreviewBlockSpec{
@@ -179,7 +179,7 @@ func (s *viewState) sweepPreview(cache *sweepPreviewCache) {
 }
 
 func (s *viewState) sweepStartRow() {
-	l, t, active := s.sweepState(), tokens(), s.activeSweepID()
+	l, t, active := s.sweepState(), design.TokensOf(), s.activeSweepID()
 	reason := ""
 	if active == "" {
 		reason = pick(l.mode == sweepModeCombo, s.sweepComboBlockReason(), s.sweepStartBlockReason())
@@ -188,7 +188,7 @@ func (s *viewState) sweepStartRow() {
 	collapseReveal("sweep-start-active", showActive, 0, func() {
 		r := s.sweepResultUI()
 		noticeBanner(noticeBannerOptions{
-			Key: "sweep-start-active-notice", Kind: stateInfo, Size: bannerCompact, Message: tr("sweep.active.running"), NoTransition: true,
+			Key: "sweep-start-active-notice", Kind: design.StateInfo, Size: bannerCompact, Message: tr("sweep.active.running"), NoTransition: true,
 			Actions: func() {
 				if _, ok := s.findSweepRecord(active); ok {
 					outlineButton(tr("sweep.action.view_progress")).OnClick(func() { s.openSweep(active); s.notify() })
@@ -200,7 +200,7 @@ func (s *viewState) sweepStartRow() {
 	s.renderSweepStartReasonBanner(!showActive && reason != "", reason)
 	collapseReveal("sweep-start-confirm", showConfirm, 0, func() {
 		noticeBanner(noticeBannerOptions{
-			Key: "sweep-start-confirm-notice", Kind: stateWarning, Size: bannerCompact, NoTransition: true,
+			Key: "sweep-start-confirm-notice", Kind: design.StateWarning, Size: bannerCompact, NoTransition: true,
 			Message: trf("sweep.confirm.services", "services", strings.Join(l.confirmServices, ", ")),
 			Actions: func() {
 				outlineButton(tr("common.cancel")).OnClick(func() { l.confirmServices = nil; s.notify() })
@@ -292,7 +292,7 @@ type sweepAssetCheckSpec struct {
 }
 
 func sweepAssetCheckRow(spec sweepAssetCheckSpec) {
-	t := tokens()
+	t := design.TokensOf()
 	sig := ui.NewSignal(spec.checked)
 	ui.Watch(sig.Get, func(v, _ bool) {
 		if spec.onChange != nil && v != spec.checked {
@@ -339,7 +339,7 @@ type sweepPreviewBlockSpec struct {
 }
 
 func renderSweepPreviewBlock(spec sweepPreviewBlockSpec) {
-	t := tokens()
+	t := design.TokensOf()
 	collapseReveal(spec.revealKey, len(spec.items) > 0, 0, func() {
 		render := func() {
 			renderSweepPlanPreview(spec.previewKey, spec.summary, len(spec.items), func(i int) {
@@ -362,7 +362,7 @@ func renderSweepPreviewBlock(spec sweepPreviewBlockSpec) {
 							prettyText(detail).Style(style.FontSize(currentTheme().Rem(.86)), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0))
 						})
 					} else {
-						smBadge(tr("sweep.item.status.pending"), stateActive, badgeDot)
+						smBadge(tr("sweep.item.status.pending"), design.StateActive, badgeDot)
 					}
 				}).Style(style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.SM))
 			})
@@ -391,7 +391,7 @@ func renderSweepAxisSection(spec sweepAxisSectionSpec) {
 	if len(fields) == 0 {
 		return
 	}
-	t, compact := tokens(), isCompactContent(600)
+	t, compact := design.TokensOf(), isCompactContent(600)
 	sweepSectionFrame(spec.keyPrefix + "sweep-axes-box").Style(siblingPositionTransition()).Children(func() {
 		cardDivider()
 		leading := spec.leading
@@ -412,11 +412,11 @@ func renderSweepAxisSection(spec sweepAxisSectionSpec) {
 
 func renderSweepAxisRow(spec sweepAxisSectionSpec, field core.RunParamField, idx int, compact bool) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	axisTitle := sweepAxisLabelFor(field)
 	renderOptions := func() {
 		ui.Row().Key(spec.keyPrefix+"sweep-axis-"+string(field)).Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Role(ui.RoleGroup).Label(axisTitle).Children(func() {
-			for _, opt := range sweepAxisOptionsFor(contextLocale(), field, spec.model, spec.hasModel) {
+			for _, opt := range sweepAxisOptionsFor(design.ContextLocale(), field, spec.model, spec.hasModel) {
 				if spec.values[field] == nil {
 					spec.values[field] = map[string]bool{}
 				}

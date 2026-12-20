@@ -101,7 +101,7 @@ func (f *streamFollowState) showJumpButton() bool {
 }
 
 func renderJumpToLatestPill(key string, onClick func()) {
-	t := tokens()
+	t := design.TokensOf()
 	jumpLabel := tr("chat.action.scroll_bottom")
 	ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(10), style.Justify(style.Center)).PassThrough(true).Children(func() {
 		btn := ui.ButtonBase().Key(key).Style(
@@ -115,7 +115,7 @@ func renderJumpToLatestPill(key string, onClick func()) {
 			style.BorderColor(t.Color.BorderDefault),
 			style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong)),
 		).Label(jumpLabel)
-		applyShadow(btn, t.Elevation.XS)
+		design.ApplyShadow(btn, t.Elevation.XS)
 		if onClick != nil {
 			btn.OnClick(onClick)
 		}
@@ -133,11 +133,8 @@ func (s *viewState) syncCaseResponseBuffer(item caseDetailItem) *design.StreamBu
 	if item.IsReport {
 		return nil
 	}
-	buf := s.streams.Sync("case-resp-"+item.Key, design.StreamConfig{
-		Effect: design.StreamEffectDecode,
-		Unit:   design.StreamUnitLetter,
-	}, item.Response, item.IsLiveStreaming)
-	if item.StateKind != stateDanger && buf.ConsumeCompletionAnnouncement() {
+	buf := s.streams.Sync("case-resp-"+item.Key, item.Response, item.IsLiveStreaming)
+	if item.StateKind != design.StateDanger && buf.ConsumeCompletionAnnouncement() {
 		c.Announce(tr("chat.status.response_ready"))
 	}
 	return buf
@@ -173,9 +170,9 @@ func renderStreamedBodyWithWait(
 	waitLabel string,
 ) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	dark := c != nil && ui.Untrack(c.Theme).Dark
-	reduced := !motionAnimated()
+	reduced := !design.MotionAnimated()
 	visible := buf.VisibleText()
 	hasVisible := strings.TrimSpace(visible) != ""
 	showWait := buf.WaitActive(c.Now())

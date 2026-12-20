@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -47,7 +48,7 @@ type reportAggregateMetrics struct {
 }
 
 func summarizeReportRowMetrics(report core.ReportSummary) reportAggregateMetrics {
-	m := reportAggregateMetrics{passDot: tokens().Color.BorderStrong}
+	m := reportAggregateMetrics{passDot: design.TokensOf().Color.BorderStrong}
 	if len(report.RunSummaries) == 0 {
 		return m
 	}
@@ -87,7 +88,7 @@ func summarizeReportRowMetrics(report core.ReportSummary) reportAggregateMetrics
 }
 
 func renderReportEngineCell(metrics reportAggregateMetrics, width float32) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Style(s.Width(width), s.NoShrink(true), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic)).Children(func() {
 		switch {
 		case metrics.engineCount > 1:
@@ -96,7 +97,7 @@ func renderReportEngineCell(metrics reportAggregateMetrics, width float32) {
 			reportTruncatedTooltip(engCountEl, engCountText, engCountText, t.Type.Caption, 400)
 			if metrics.backend != "" {
 				backEl := ui.Text(metrics.backend).Style(s.FontSize(t.Type.ShellLabel), s.TextColor(t.Color.FgTertiary), s.MinWidth(0), s.SingleLine(true))
-				studioTooltipIfTruncated(backEl, metrics.backend, metrics.backend, t.Type.ShellLabel, false)
+				design.TooltipIfTruncated(backEl, metrics.backend, metrics.backend, t.Type.ShellLabel, false)
 			}
 		case metrics.engine != "":
 			hCenter(t.Space.Rel.Atomic, func() {
@@ -106,14 +107,14 @@ func renderReportEngineCell(metrics reportAggregateMetrics, width float32) {
 			}).Style(s.Width(s.Fill), s.MinWidth(0))
 			if sub := joinNonEmptyParts(metrics.backend, metrics.contextText); sub != "" {
 				subEl := ui.Text(sub).Style(s.FontSize(t.Type.ShellLabel), s.FontFeatures("tnum"), s.TextColor(t.Color.FgTertiary), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
-				studioTooltipIfTruncated(subEl, sub, sub, t.Type.ShellLabel, false)
+				design.TooltipIfTruncated(subEl, sub, sub, t.Type.ShellLabel, false)
 			}
 		case metrics.backend != "":
 			backEl := secondaryCaption(metrics.backend).Style(s.MinWidth(0), s.SingleLine(true))
-			studioTooltipIfTruncated(backEl, metrics.backend, metrics.backend, t.Type.Caption, false)
+			design.TooltipIfTruncated(backEl, metrics.backend, metrics.backend, t.Type.Caption, false)
 			if metrics.contextText != "" {
 				ctxEl := ui.Text(metrics.contextText).Style(s.FontSize(t.Type.ShellLabel), s.FontFeatures("tnum"), s.TextColor(t.Color.FgTertiary), s.MinWidth(0), s.SingleLine(true))
-				studioTooltipIfTruncated(ctxEl, metrics.contextText, metrics.contextText, t.Type.ShellLabel, false)
+				design.TooltipIfTruncated(ctxEl, metrics.contextText, metrics.contextText, t.Type.ShellLabel, false)
 			}
 		case metrics.contextText != "":
 			captionNum(metrics.contextText).Style(s.MinWidth(0), s.SingleLine(true))
@@ -124,7 +125,7 @@ func renderReportEngineCell(metrics reportAggregateMetrics, width float32) {
 }
 
 func renderReportPassCell(metrics reportAggregateMetrics, width float32) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Style(s.Width(width), s.NoShrink(true), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic)).Children(func() {
 		if !metrics.hasPass {
 			tertiaryCaption("—")
@@ -140,7 +141,7 @@ func renderReportPassCell(metrics reportAggregateMetrics, width float32) {
 }
 
 func renderReportSpeedCell(metrics reportAggregateMetrics, width float32) {
-	t := tokens()
+	t := design.TokensOf()
 	cell := ui.Column().Style(s.Width(width), s.NoShrink(true), s.MinWidth(0), s.Align(s.End), s.Gap(t.Space.Rel.Atomic))
 	if metrics.hasSpeed {
 		cell.Label(metrics.speedLabel + " " + metrics.speedValue + " tok/s")
@@ -155,7 +156,7 @@ func renderReportSpeedCell(metrics reportAggregateMetrics, width float32) {
 			ui.Text("tok/s").Style(s.FontSize(t.Type.ShellLabel), s.TextColor(t.Color.FgTertiary), s.NoShrink(true), s.SingleLine(true))
 		})
 		lblEl := ui.Text(metrics.speedLabel).Style(s.FontSize(t.Type.ShellLabel), s.TextColor(t.Color.FgTertiary), s.MinWidth(0), s.MaxWidth(width), s.SingleLine(true))
-		studioTooltipIfTruncated(lblEl, metrics.speedLabel, metrics.speedLabel, t.Type.ShellLabel, false)
+		design.TooltipIfTruncated(lblEl, metrics.speedLabel, metrics.speedLabel, t.Type.ShellLabel, false)
 	})
 }
 
@@ -170,7 +171,7 @@ func renderReportMemoryCell(metrics reportAggregateMetrics, width float32) {
 }
 
 func renderReportCompactMetrics(metrics reportAggregateMetrics) {
-	t := tokens()
+	t := design.TokensOf()
 	var engineSummary string
 	switch {
 	case metrics.engineCount > 1:

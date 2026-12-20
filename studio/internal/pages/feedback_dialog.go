@@ -55,7 +55,7 @@ func (s *viewState) renderFeedbackDialog() {
 }
 
 func renderFeedbackDialogHeader(st *feedbackDialogState, auth community.AuthStatus, signedIn bool, title string) {
-	t := tokens()
+	t := design.TokensOf()
 	hRow(t.Space.Rel.Tight, func() {
 		heading(title, 2).Style(style.Grow(1), style.MinWidth(0))
 		if signedIn && st.result.TicketID == 0 {
@@ -65,7 +65,7 @@ func renderFeedbackDialogHeader(st *feedbackDialogState, auth community.AuthStat
 }
 
 func (s *viewState) renderFeedbackDialogBody(st *feedbackDialogState, auth community.AuthStatus, signedIn bool, titleSig, descSig *ui.Signal[string]) {
-	t := tokens()
+	t := design.TokensOf()
 	if st.result.TicketID > 0 {
 		renderFeedbackReceiptBody(st)
 		return
@@ -89,12 +89,12 @@ func (s *viewState) renderFeedbackDialogBody(st *feedbackDialogState, auth commu
 }
 
 func renderFeedbackReceiptBody(st *feedbackDialogState) {
-	t := tokens()
+	t := design.TokensOf()
 	vStack(t.Space.Rel.Group, func() {
 		hWrapCenter(t.Space.Rel.Tight, func() {
-			design.Icon(remixicon.CircleCheck).Style(style.Width(18), style.Height(18), style.NoShrink(true), style.TextColor(stateScale(stateSuccess).Fg)).Role(ui.RoleNone)
+			design.Icon(remixicon.CircleCheck).Style(style.Width(18), style.Height(18), style.NoShrink(true), style.TextColor(design.StateScale(design.StateSuccess).Fg)).Role(ui.RoleNone)
 			ui.Text(tr("feedback.receipt.title")).Style(style.FontSize(t.Type.CardTitle), style.FontWeight(600), style.TextColor(t.Color.FgPrimary))
-			smBadge(fmt.Sprintf("#%d", st.result.TicketID), stateSuccess, badgeSoft)
+			smBadge(fmt.Sprintf("#%d", st.result.TicketID), design.StateSuccess, badgeSoft)
 		})
 		prettyText(trf("feedback.receipt.summary", "id", st.result.TicketID)).
 			Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
@@ -102,7 +102,7 @@ func renderFeedbackReceiptBody(st *feedbackDialogState) {
 }
 
 func (s *viewState) renderFeedbackFormBody(st *feedbackDialogState, titleSig, descSig *ui.Signal[string]) {
-	t := tokens()
+	t := design.TokensOf()
 	vStack(t.Space.Rel.Group, func() {
 		renderFeedbackCategoryField(st)
 		s.renderFeedbackTitleField(st, titleSig)
@@ -114,7 +114,7 @@ func (s *viewState) renderFeedbackFormBody(st *feedbackDialogState, titleSig, de
 }
 
 func renderFeedbackCategoryField(st *feedbackDialogState) {
-	t := tokens()
+	t := design.TokensOf()
 	vStack(t.Space.Rel.Atomic, func() {
 		secondaryCaption(tr("feedback.category.label")).Style(style.FontWeight(600), style.SingleLine(true))
 		segmentedControl(tr("feedback.category.label"), &st.category, []design.NativeSelectOption[string]{
@@ -127,9 +127,9 @@ func renderFeedbackCategoryField(st *feedbackDialogState) {
 }
 
 func renderFeedbackRuneCounter(sig *ui.Signal[string], maxRunes int) {
-	t := tokens()
+	t := design.TokensOf()
 	normalFg := t.Color.FgSecondary
-	dangerFg := stateScale(stateDanger).Fg
+	dangerFg := design.StateScale(design.StateDanger).Fg
 	ui.Text(func() string {
 		return fmt.Sprintf("%d / %d", utf8.RuneCountInString(strings.TrimSpace(sig.Get())), maxRunes)
 	}).Style(
@@ -146,7 +146,7 @@ func renderFeedbackRuneCounter(sig *ui.Signal[string], maxRunes int) {
 }
 
 func (s *viewState) renderFeedbackTitleField(st *feedbackDialogState, titleSig *ui.Signal[string]) {
-	t := tokens()
+	t := design.TokensOf()
 	vStack(t.Space.Rel.Atomic, func() {
 		hRow(t.Space.Rel.Tight, func() {
 			secondaryCaption(tr("feedback.field.title")).Style(style.FontWeight(600), style.Grow(1), style.SingleLine(true))
@@ -163,7 +163,7 @@ func (s *viewState) renderFeedbackTitleField(st *feedbackDialogState, titleSig *
 }
 
 func (s *viewState) renderFeedbackDescriptionField(st *feedbackDialogState, descSig *ui.Signal[string]) {
-	t := tokens()
+	t := design.TokensOf()
 	vStack(t.Space.Rel.Atomic, func() {
 		hRow(t.Space.Rel.Tight, func() {
 			secondaryCaption(tr("feedback.field.description")).Style(style.FontWeight(600), style.Grow(1), style.SingleLine(true))
@@ -181,7 +181,7 @@ func (s *viewState) renderFeedbackDescriptionField(st *feedbackDialogState, desc
 }
 
 func renderFeedbackDiagnosticsSection(st *feedbackDialogState, descSig *ui.Signal[string]) {
-	t := tokens()
+	t := design.TokensOf()
 	vStack(t.Space.Rel.Tight, func() {
 		studioCheckbox(&st.includeDiagnostics, tr("feedback.field.include_diagnostics")).
 			Key("feedback-include-diagnostics").
@@ -203,7 +203,7 @@ func renderFeedbackDiagnosticsSection(st *feedbackDialogState, descSig *ui.Signa
 				previewJSON = formatFeedbackDiagnosticsJSON(st.buildPayload().Diagnostics)
 			}
 			if previewJSON != "" {
-				foldKeyedWith("feedback-diag-preview", tr("feedback.preview.toggle"), true, false, func() {
+				design.FoldKeyedWith("feedback-diag-preview", tr("feedback.preview.toggle"), true, false, func() {
 					diagnosticLogBlock("feedback-diag-json", "", previewJSON, false)
 				})
 			}
@@ -215,7 +215,7 @@ func (s *viewState) renderFeedbackProblemBanner(st *feedbackDialogState) {
 	if st.problem == "feedback.error.auth" {
 		noticeBanner(noticeBannerOptions{
 			Key:          "feedback-auth-error",
-			Kind:         stateDanger,
+			Kind:         design.StateDanger,
 			Size:         bannerCompact,
 			Message:      tr(st.problem),
 			NoTransition: true,
@@ -230,7 +230,7 @@ func (s *viewState) renderFeedbackProblemBanner(st *feedbackDialogState) {
 			},
 		})
 	} else if st.problem != "" {
-		compactNotice(stateDanger, tr(st.problem))
+		compactNotice(design.StateDanger, tr(st.problem))
 	}
 }
 

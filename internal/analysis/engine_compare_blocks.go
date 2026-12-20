@@ -1,9 +1,6 @@
 package analysis
 
-import (
-	"slices"
-	"sort"
-)
+import "sort"
 
 const (
 	// EngineComparisonV1Definition matches analysis/engine_blocks.py:DEFINITION.
@@ -172,35 +169,6 @@ func blockComparisonLimitations(scope string, crossFormat bool, hasStartupMismat
 		)
 	}
 	return lims
-}
-
-// CompareBlocks orders verified trials by first_event_utc and evaluates engine-comparison.v1,
-// matching cli/src/inferyard/analysis/engine_blocks.py:compare_blocks.
-func CompareBlocks(blocks []*TrialData) (map[string]any, error) {
-	blockers := []string{}
-	ordered := append([]*TrialData(nil), blocks...)
-	unknownStart := false
-	for _, d := range ordered {
-		if _, ok := d.FirstEventUTC.(string); !ok {
-			unknownStart = true
-			break
-		}
-	}
-	if unknownStart {
-		blockers = append(blockers, "block_start_time_unknown")
-	} else {
-		slices.SortStableFunc(ordered, func(a, b *TrialData) int {
-			sa, sb := asString(a.FirstEventUTC), asString(b.FirstEventUTC)
-			if sa < sb {
-				return -1
-			}
-			if sa > sb {
-				return 1
-			}
-			return 0
-		})
-	}
-	return compareOrderedBlocks(ordered, blockers)
 }
 
 // ComparePairedBlocks evaluates engine-comparison.v1 over blocks already in frozen pair order,

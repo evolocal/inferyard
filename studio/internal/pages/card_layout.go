@@ -9,19 +9,18 @@ import (
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
-	"inferyard/studio/internal/icons/kubai"
 )
 
 func cardDivider() ui.Element { return design.Divider() }
 
 func cardVerticalDivider() ui.Element {
-	return ui.Box().Style(mygostyle.Width(1), mygostyle.Height(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Background(tokens().Color.BorderSubtle))
+	return ui.Box().Style(mygostyle.Width(1), mygostyle.Height(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Background(design.TokensOf().Color.BorderSubtle))
 }
 
 func cardInsetWell(el ui.Element) ui.Element { return design.InsetWell(el) }
 
 func cardSettingRow(title, description string, control func()) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(t.Space.Rel.Section)).Children(func() {
 		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(180), mygostyle.Gap(t.Space.Rel.Atomic)).Children(func() {
 			balancedText(title).Style(mygostyle.FontWeight(600), mygostyle.FontSize(t.Type.Body), mygostyle.TextColor(t.Color.FgPrimary))
@@ -36,31 +35,31 @@ func cardSettingRow(title, description string, control func()) {
 }
 
 func groupedSection(title string, headerRight func(), body func()) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(t.Space.Rel.Tight)).Children(func() {
 		if title != "" || headerRight != nil {
 			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(t.Space.Rel.Tight)).Children(func() {
 				if title != "" {
 					el := ui.Text(title).Style(mygostyle.FontWeight(600), mygostyle.FontSize(t.Type.Section), mygostyle.TextColor(t.Color.FgSecondary), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
-					studioTooltipIfTruncated(el, title, title, t.Type.Section, true)
+					design.TooltipIfTruncated(el, title, title, t.Type.Section, true)
 				}
 				if headerRight != nil {
 					headerRight()
 				}
 			})
 		}
-		cardEl := applyMaterial(ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Gap(t.Space.Rel.Group), mygostyle.Padding(t.Card.PaddingY, t.Card.PaddingX)), materialCard)
+		cardEl := design.ApplyMaterial(ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Gap(t.Space.Rel.Group), mygostyle.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
 		innerW := max(float32(200), containerWidth(cardEl, 0)-t.Card.PaddingX*2-2)
 		cardEl.Children(func() { withContainerWidthHint(innerW, body) })
 	})
 }
 
 func dangerSection(title string, body func()) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(t.Space.Rel.Tight)).Children(func() {
 		if title != "" {
 			el := ui.Text(title).Style(mygostyle.FontWeight(600), mygostyle.FontSize(t.Type.Section), mygostyle.TextColor(t.Color.Danger.Fg), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
-			studioTooltipIfTruncated(el, title, title, t.Type.Section, true)
+			design.TooltipIfTruncated(el, title, title, t.Type.Section, true)
 		}
 		box := ui.Column().Style(
 			mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Gap(t.Space.Rel.Group),
@@ -71,7 +70,7 @@ func dangerSection(title string, body func()) {
 		if currentPreferences().HighContrast {
 			design.ApplyBorderOverlay(box, 1.5, t.Color.Danger.Solid, t.Radius.Surface)
 		} else {
-			applyShadow(box, t.Elevation.XS)
+			design.ApplyShadow(box, t.Elevation.XS)
 		}
 		innerW := max(float32(200), containerWidth(box, 0)-t.Card.PaddingX*2-2)
 		box.Children(func() { withContainerWidthHint(innerW, body) })
@@ -84,18 +83,18 @@ type kpiStripItem struct {
 	Value    string
 	Unit     string
 	Sub      string
-	DotKind  stateKind
+	DotKind  design.StateKind
 	ShowDot  bool
 	BarRatio float64
 	ShowBar  bool
-	BarKind  stateKind
+	BarKind  design.StateKind
 }
 
 func kpiStrip(items []kpiStripItem) {
 	if len(items) == 0 {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	host := ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0))
 	hostW := containerWidth(host, 0)
 	cols := gridColumnsForWidth(hostW, 158, t.Space.Rel.Group, len(items))
@@ -127,7 +126,7 @@ func kpiStrip(items []kpiStripItem) {
 }
 
 func renderKPIStripTile(item kpiStripItem, metricSize, valRowMinH float32) {
-	t := tokens()
+	t := design.TokensOf()
 	tile := ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Gap(t.Space.Rel.Tight), mygostyle.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), mygostyle.Radius(t.Radius.Floating), mygostyle.Background(t.Color.Surface), mygostyle.BorderWidth(t.Card.Edge), mygostyle.BorderColor(t.Color.BorderSubtle))
 	if currentPreferences().HighContrast {
 		design.ApplyBorderOverlay(tile, 1.5, t.Color.BorderDefault, t.Radius.Floating)
@@ -138,14 +137,14 @@ func renderKPIStripTile(item kpiStripItem, metricSize, valRowMinH float32) {
 				design.Icon(item.Icon).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.NoShrink(true), mygostyle.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
 			}
 			lbl := ui.Text(item.Label).Style(mygostyle.FontSize(t.Type.Caption), mygostyle.TextColor(t.Color.FgSecondary), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
-			studioTooltipIfTruncated(lbl, item.Label, item.Label, t.Type.Caption, false)
+			design.TooltipIfTruncated(lbl, item.Label, item.Label, t.Type.Caption, false)
 		})
 		fullVal := strings.TrimSpace(item.Value + " " + item.Unit)
 		valRow := ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.MinHeight(valRowMinH), mygostyle.Align(mygostyle.Baseline), mygostyle.Gap(t.Space.Rel.Atomic)).Label(fullVal)
 		var valEl ui.Element
 		valRow.Children(func() {
 			if item.ShowDot {
-				ui.Box().Style(mygostyle.Width(7), mygostyle.Height(7), mygostyle.Radius(t.Radius.Full), mygostyle.NoShrink(true), mygostyle.AlignSelf(mygostyle.Center), mygostyle.Background(stateScale(item.DotKind).Solid))
+				ui.Box().Style(mygostyle.Width(7), mygostyle.Height(7), mygostyle.Radius(t.Radius.Full), mygostyle.NoShrink(true), mygostyle.AlignSelf(mygostyle.Center), mygostyle.Background(design.StateScale(item.DotKind).Solid))
 			}
 			valEl = ui.Text(item.Value).Style(mygostyle.FontWeight(600), mygostyle.FontSize(metricSize), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.Color.FgPrimary), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 			if item.Unit != "" {
@@ -160,7 +159,7 @@ func renderKPIStripTile(item kpiStripItem, metricSize, valRowMinH float32) {
 		})
 		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(captionLineHeight()), mygostyle.Align(mygostyle.Center)).Children(func() {
 			if item.ShowBar {
-				barColor := pick(item.BarKind != stateNeutral, stateScale(item.BarKind).Solid, t.Color.Accent)
+				barColor := pick(item.BarKind != design.StateNeutral, design.StateScale(item.BarKind).Solid, t.Color.Accent)
 				miniProgressBar(item.BarRatio, barColor, 0)
 			} else if item.Sub != "" {
 				truncText(item.Sub, t.Type.Caption, 400, t.Color.FgTertiary, true)
@@ -179,22 +178,22 @@ const (
 
 func tactileLabeledButton(tone labeledActionTone, icon func() *ui.SVG, text string) ui.Element {
 	c := ui.Current()
-	m := tactileButtonMetricsFor(sizeMD)
-	variant, vt := design.ButtonSecondary, tactileSecondaryTokens(c.Theme().Dark)
+	m := design.TactileButtonMetricsFor(design.SizeMD)
+	variant, vt := design.ButtonSecondary, design.TactileSecondaryTokens(c.Theme().Dark)
 	switch tone {
 	case labeledActionPrimary:
-		variant, vt = design.ButtonPrimary, tactilePrimaryTokens(c.Theme().Dark)
+		variant, vt = design.ButtonPrimary, design.TactilePrimaryTokens(c.Theme().Dark)
 	case labeledActionQuietDanger:
 		variant, vt = design.ButtonOutline, quietDangerButtonTokens(.08, .16, .42, .58)
 	}
-	b := styleButtonSize(design.Button("", variant), sizeMD)
+	b := styleButtonSize(design.Button("", variant), design.SizeMD)
 	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
 	fg, _, _, _ := applyTactileButtonMaterial(b, vt, m)
 	var lblEl ui.Element
 	b.Label(text).Children(func() {
 		ui.Row().Style(mygostyle.MinWidth(0), mygostyle.Align(mygostyle.Center), mygostyle.Gap(m.IconGap)).Children(func() {
 			if icon != nil {
-				kubai.Icon(icon, m.IconSize, fg, b)
+				design.Icon(icon).Style(mygostyle.Width(m.IconSize), mygostyle.Height(m.IconSize), mygostyle.NoShrink(true), mygostyle.TextColor(fg)).Role(ui.RoleNone)
 			}
 			lblEl = ui.Text(text).Style(mygostyle.FontSize(m.LabelSize), mygostyle.FontWeight(600), mygostyle.TextColor(fg), mygostyle.MinWidth(0), mygostyle.SingleLine(true)).Role(ui.RoleNone)
 		})
@@ -208,7 +207,7 @@ var (
 	reNoBreakEmDash = regexp.MustCompile(`—\s+(\S)`)
 )
 
-func uiLang() string { return contextLocale() }
+func uiLang() string { return design.ContextLocale() }
 
 func bindNoBreakPairs(s string) string {
 	if s == "" || !strings.ContainsRune(s, ' ') {
@@ -329,19 +328,19 @@ func hWrapCenter(gap float32, fn func()) ui.Element {
 }
 
 func dialogActionsRow(fn func()) ui.Element {
-	return ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Justify(mygostyle.End), mygostyle.Align(mygostyle.Center), mygostyle.Gap(tokens().Space.Rel.Tight)).Children(fn)
+	return ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Justify(mygostyle.End), mygostyle.Align(mygostyle.Center), mygostyle.Gap(design.TokensOf().Space.Rel.Tight)).Children(fn)
 }
 
-func staggerColumn(key string, gap float32, fn func(*staggerList)) {
+func staggerColumn(key string, gap float32, fn func(*design.StaggerList)) {
 	list := ui.Column().Key(key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(gap))
-	items := beginStaggerList(key, gap)
+	items := design.BeginStaggerListKeyed(key, gap)
 	list.Children(func() { fn(items) })
-	items.end()
+	items.End()
 }
 
 func cardColumn(gap float32, fn func()) ui.Element {
-	t := tokens()
-	col := applyMaterial(ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Gap(gap), mygostyle.Padding(t.Card.Padding)), materialCard)
+	t := design.TokensOf()
+	col := design.ApplyMaterial(ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Gap(gap), mygostyle.Padding(t.Card.Padding)), design.MaterialCard)
 	innerW := max(float32(200), containerWidth(col, 0)-t.Card.Padding*2-2)
 	return col.Children(func() { withContainerWidthHint(innerW, fn) })
 }
@@ -356,8 +355,8 @@ func sunkenColumn(padY, padX, gap float32, fn func()) ui.Element {
 	return col.Children(fn)
 }
 
-func smBadge(label string, kind stateKind, style badgeStyle) ui.Element {
-	return inlineBadge(label, kind, badgeOptions{Size: sizeSM, Style: style})
+func smBadge(label string, kind design.StateKind, style badgeStyle) ui.Element {
+	return inlineBadge(label, kind, badgeOptions{Size: design.SizeSM, Style: style})
 }
 
 func captionNum(text string) ui.Element {
@@ -379,12 +378,12 @@ func truncText(text string, size float32, weight int, color mygostyle.Color, tab
 		attrs = append(attrs, mygostyle.FontFeatures("tnum"))
 	}
 	el := ui.Text(text).Style(attrs...)
-	studioTooltipIfTruncated(el, text, text, size, weight >= 600)
+	design.TooltipIfTruncated(el, text, text, size, weight >= 600)
 	return el
 }
 
 func miniProgressBar(ratio float64, barColor mygostyle.Color, maxW float32) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	clamped := max(0, min(1, ratio))
 	box := ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(4))
 	if maxW > 0 {

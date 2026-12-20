@@ -24,15 +24,15 @@ func catalogDownloadButton(key string, compact, downloading bool, bytes int64) u
 	if !compact && !downloading && bytes > 0 {
 		lbl = trf("models.catalog.spot.download_size", "size", catalogHumanSize(bytes))
 	}
-	size := pick(compact, sizeSM, sizeMD)
+	size := pick(compact, design.SizeSM, design.SizeMD)
 	variant := pick(downloading || compact, design.ButtonSecondary, design.ButtonPrimary)
 	return morphingLabelButton(key, variant, size, lbl).Style(style.AlignSelf(style.Center))
 }
 
 func compactCatalogCTASlotWidth() float32 {
 	c := ui.Current()
-	t := tokens()
-	m := tactileButtonMetricsFor(sizeSM)
+	t := design.TokensOf()
+	m := design.TactileButtonMetricsFor(design.SizeSM)
 	measureSM := func(label string) float32 {
 		w := cachedMeasureTextWidth(label, m.LabelSize, 600, false)
 		return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(design.ButtonSecondary, m) + 2
@@ -44,8 +44,8 @@ func compactCatalogCTASlotWidth() float32 {
 }
 
 func (s *viewState) renderRemoteCatalogVariantCTAWithKey(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool, ctaKey string) {
-	t := tokens()
-	entry := core.CatalogEntryFromVariant(fam, v, contextLocale())
+	t := design.TokensOf()
+	entry := core.CatalogEntryFromVariant(fam, v, design.ContextLocale())
 	req := remoteCatalogModelRequest(entry, catalogSourcePref(opts))
 	downloading := remoteDownloadInFlight(opts.remoteNode, req.Title, req.SourceURL)
 	rowAttrs := []style.Attr{style.NoShrink(true), style.MinHeight(pick(compact, t.Control.SM, t.Control.MD)), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)}
@@ -126,8 +126,8 @@ func (s *viewState) renderCatalogVariantCTAWithKey(fam inferyard.ModelCatalogFam
 		s.renderRemoteCatalogVariantCTAWithKey(fam, v, opts, compact, ctaKey)
 		return
 	}
-	t := tokens()
-	entry := core.CatalogEntryFromVariant(fam, v, contextLocale())
+	t := design.TokensOf()
+	entry := core.CatalogEntryFromVariant(fam, v, design.ContextLocale())
 	sourcePref := catalogSourcePref(opts)
 	downloading := s.isModelEntryDownloading(entry)
 	rowAttrs := []style.Attr{style.NoShrink(true), style.MinHeight(pick(compact, t.Control.SM, t.Control.MD)), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)}
@@ -168,7 +168,7 @@ func (s *viewState) renderInstalledCatalogVariant(fam inferyard.ModelCatalogFami
 			})
 			return true
 		}
-	} else if opt := starterOptionFromVariant(v, contextLocale()); s.isStarterOptionInstalled(opt) {
+	} else if opt := starterOptionFromVariant(v, design.ContextLocale()); s.isStarterOptionInstalled(opt) {
 		if !compact {
 			s.renderStarterInstalledCTAs(opt)
 			return true
@@ -176,7 +176,7 @@ func (s *viewState) renderInstalledCatalogVariant(fam inferyard.ModelCatalogFami
 	} else if !s.isCatalogModelInstalled(entry) {
 		return false
 	}
-	smBadge(tr("downloads.badge.installed"), stateSuccess, badgeSoft)
+	smBadge(tr("downloads.badge.installed"), design.StateSuccess, badgeSoft)
 	return true
 }
 

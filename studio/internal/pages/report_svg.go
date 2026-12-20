@@ -299,7 +299,7 @@ func (s *viewState) ensureSVGStage(report *reportViewState, item core.ReportSVGO
 }
 
 func (s *viewState) reportSVGSection(report *reportViewState, run core.ReportRun) {
-	t, outputs := tokens(), run.SVGOutputs
+	t, outputs := design.TokensOf(), run.SVGOutputs
 	if len(outputs) == 0 {
 		report.releaseSVGStage()
 		if !runHasSVGCases(run) {
@@ -334,7 +334,7 @@ func (s *viewState) reportSVGSection(report *reportViewState, run core.ReportRun
 }
 
 func reportSVGCasePicker(report *reportViewState, outputs []core.ReportSVGOutput) {
-	t, pickerLabel := tokens(), tr("reports.svg.select_case")
+	t, pickerLabel := design.TokensOf(), tr("reports.svg.select_case")
 	hWrapCenter(t.Space.Rel.Tight, func() {
 		secondaryCaption(pickerLabel).Style(style.SingleLine(true), style.NoShrink(true)).Role(ui.RoleNone)
 		picker := studioSelect(&report.svgIndex)
@@ -358,7 +358,7 @@ func reportSVGCasePicker(report *reportViewState, outputs []core.ReportSVGOutput
 }
 
 func reportSVGCasePickerPopup(picker *studioSelectParts[int], report *reportViewState, outputs []core.ReportSVGOutput, querySig *ui.Signal[string]) {
-	t, pickerLabel := tokens(), tr("reports.svg.select_case")
+	t, pickerLabel := design.TokensOf(), tr("reports.svg.select_case")
 	if len(outputs) >= selectSearchThreshold {
 		ph := tr("common.select.search_placeholder")
 		picker.SelectParts.SearchField(querySig).Placeholder(ph).Label(pickerLabel + " · " + ph)
@@ -377,7 +377,7 @@ func reportSVGCasePickerPopup(picker *studioSelectParts[int], report *reportView
 				var overflowed bool
 				itemEl.Children(func() { txtEl, overflowed = studioSelectItemRowFaded(item.CaseID, i == report.svgIndex, false) })
 				if overflowed {
-					studioTooltipVisual(itemEl, item.CaseID)
+					design.TooltipVisual(itemEl, item.CaseID)
 				} else {
 					tooltipOnParentIfTruncated(itemEl, txtEl, item.CaseID, t.Type.Body, pick(i == report.svgIndex, 500, 400))
 				}
@@ -390,11 +390,11 @@ func reportSVGCasePickerPopup(picker *studioSelectParts[int], report *reportView
 }
 
 func (s *viewState) reportSVGStage(report *reportViewState, item core.ReportSVGOutput, validSVG bool) {
-	t := tokens()
+	t := design.TokensOf()
 	if !validSVG {
 		report.releaseSVGStage()
-		applyMaterial(ui.Box().Key("report-svg-stage").Style(style.Width(style.Fill), style.Height(svgStageHeight), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.Surface)), materialSunken).Children(func() {
-			compactNotice(stateWarning, svgStatusMessage(item.Status))
+		design.ApplyMaterial(ui.Box().Key("report-svg-stage").Style(style.Width(style.Fill), style.Height(svgStageHeight), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.Surface)), design.MaterialSunken).Children(func() {
+			compactNotice(design.StateWarning, svgStatusMessage(item.Status))
 		})
 		return
 	}
@@ -404,7 +404,7 @@ func (s *viewState) reportSVGStage(report *reportViewState, item core.ReportSVGO
 		})
 		return
 	}
-	applyMaterial(ui.Box().Key("report-svg-stage").Style(style.Width(style.Fill), style.Height(svgStageHeight), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.Surface)), materialSunken).Children(func() {
+	design.ApplyMaterial(ui.Box().Key("report-svg-stage").Style(style.Width(style.Fill), style.Height(svgStageHeight), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.Surface)), design.MaterialSunken).Children(func() {
 		infoBanner(tr("reports.svg.webview_unavailable"))
 	})
 }
@@ -414,11 +414,11 @@ type svgSourceScrollKey struct {
 }
 
 func reportSVGSourceFold(runID string, item core.ReportSVGOutput, validSVG bool) {
-	t := tokens()
+	t := design.TokensOf()
 	collapseReveal("report-svg-source-wrap", validSVG, 0, func() {
-		componentFoldKeyed("svg-source-"+runID+"-"+item.CaseID, tr("reports.svg.source_fold"), func() {
+		design.FoldKeyed("svg-source-"+runID+"-"+item.CaseID, tr("reports.svg.source_fold"), func() {
 			scrollKey := "report-svg-source-scroll-" + runID + "-" + item.CaseID
-			frame := applyMaterial(ui.Column().Key("svg-src-frame-"+runID+"-"+item.CaseID).Style(style.Width(style.Fill), style.MinWidth(0), style.MaxHeight(260), style.Overflow(style.Clip)), materialSunken)
+			frame := design.ApplyMaterial(ui.Column().Key("svg-src-frame-"+runID+"-"+item.CaseID).Style(style.Width(style.Fill), style.MinWidth(0), style.MaxHeight(260), style.Overflow(style.Clip)), design.MaterialSunken)
 			var st *ui.ScrollState
 			if slot := pageWindowState(svgSourceScrollKey{key: scrollKey}, ui.NewScrollState); slot != nil {
 				st = *slot
@@ -457,10 +457,12 @@ func reportSVGSourceFold(runID string, item core.ReportSVGOutput, validSVG bool)
 	})
 }
 
-func svgStatusKind(status string) stateKind { return pick(status == "ok", stateSuccess, stateWarning) }
+func svgStatusKind(status string) design.StateKind {
+	return pick(status == "ok", design.StateSuccess, design.StateWarning)
+}
 
 func svgItemHeader(run core.ReportRun, outputs []core.ReportSVGOutput, index int) {
-	t, item := tokens(), outputs[index]
+	t, item := design.TokensOf(), outputs[index]
 	hWrapCenter(t.Space.Rel.Tight, func() {
 		truncText(item.CaseID, t.Type.Body, 700, t.Color.FgPrimary, true)
 		smBadge(svgStatusLabel(item.Status), svgStatusKind(item.Status), badgeSoft)
@@ -474,14 +476,14 @@ func svgItemHeader(run core.ReportRun, outputs []core.ReportSVGOutput, index int
 }
 
 func svgStatusLabel(status string) string {
-	if msg, ok := l10nLookupPrefix(contextLocale(), "reports.svg.status.", status); ok {
+	if msg, ok := l10nLookupPrefix(design.ContextLocale(), "reports.svg.status.", status); ok {
 		return msg
 	}
 	return reportText(status)
 }
 
 func svgStatusMessage(status string) string {
-	if msg, ok := l10nLookupPrefix(contextLocale(), "reports.svg.message.", status); ok {
+	if msg, ok := l10nLookupPrefix(design.ContextLocale(), "reports.svg.message.", status); ok {
 		return msg
 	}
 	return tr("reports.svg.message.not_found")

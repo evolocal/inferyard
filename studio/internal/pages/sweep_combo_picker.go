@@ -25,7 +25,7 @@ type sweepComboPickerSpec[T any] struct {
 }
 
 func renderSweepComboPickerCard[T any](spec sweepComboPickerSpec[T]) {
-	t := tokens()
+	t := design.TokensOf()
 	card := sweepSectionFrame(spec.cardKey).Role(ui.RoleGroup).Label(spec.title).Style(s.Gap(t.Space.Rel.Tight))
 	search := pageWindowState(sweepComboSearchKey{key: spec.searchKey}, func() selectSearchState { return selectSearchState{} })
 	if search == nil {
@@ -39,7 +39,7 @@ func renderSweepComboPickerCard[T any](spec sweepComboPickerSpec[T]) {
 				design.Icon(spec.icon).Style(s.Width(14), s.Height(14), s.TextColor(t.Color.FgSecondary), s.NoShrink(true))
 			},
 			func() {
-				smBadge(fmt.Sprintf("%d / %d", spec.picked, len(spec.items)), stateNeutral, badgeSoft).Style(s.MinWidth(countMinW))
+				smBadge(fmt.Sprintf("%d / %d", spec.picked, len(spec.items)), design.StateNeutral, badgeSoft).Style(s.MinWidth(countMinW))
 			})
 		multiSelectFilterToolbar(spec.barKey, spec.title, &search.query, len(spec.items), spec.picked == len(spec.items), spec.picked == 0,
 			func() {

@@ -1,25 +1,128 @@
 package pages
 
 import (
+	_ "embed"
 	"fmt"
 	"math"
+	"os"
+	"strings"
+	"sync"
 
+	"github.com/egoist/mygo"
+	mygoi18n "github.com/egoist/mygo/i18n"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
-	"inferyard/studio/internal/icons/kubai"
+	"inferyard/studio/internal/l10n"
 )
 
+func init() {
+	l10n.SetLocaleProvider(mygoi18n.Locale)
+}
+
+const geistFontFamily = "Geist"
+
+//go:embed fonts/Geist-Regular.ttf
+var geistRegularTTF []byte
+
+//go:embed fonts/Geist-Medium.ttf
+var geistMediumTTF []byte
+
+//go:embed fonts/Geist-SemiBold.ttf
+var geistSemiBoldTTF []byte
+
+//go:embed fonts/Geist-Bold.ttf
+var geistBoldTTF []byte
+
+var geistFontOnce sync.Once
+
+func ensureGeistFont() {
+	geistFontOnce.Do(func() {
+		for _, data := range [][]byte{geistRegularTTF, geistMediumTTF, geistSemiBoldTTF, geistBoldTTF} {
+			_ = ui.RegisterFont(data, geistFontFamily)
+		}
+	})
+}
+
+func studioThemeFor(dark bool) *ui.Theme {
+	ensureGeistFont()
+	t := design.BasePalette(dark)
+	t.Dark = dark
+	design.ApplyPalette(t, design.PaletteFor(dark))
+	t.Radius, t.Spacing = 8, 4
+	t.Font = geistFontFamily
+	t.FontSize = design.ApplyFontSizeFor(t.FontSize)
+	t.TooltipDelay = design.LabelOpenDelay
+	design.ApplyThemePreferences(t)
+	return t
+}
+
+func studioTheme() *ui.Theme                { return studioThemeFor(ui.Current().Theme().Dark) }
+func normalizeThemeMode(mode string) string { return core.NormalizeTheme(mode) }
+
+func resolveStudioTheme(mode string) *ui.Theme {
+	switch normalizeThemeMode(mode) {
+	case core.ThemeLight:
+		return studioThemeFor(false)
+	case core.ThemeDark:
+		return studioThemeFor(true)
+	default:
+		return studioTheme()
+	}
+}
+
+func syncNativeTheme(mode string) {
+	switch normalizeThemeMode(mode) {
+	case core.ThemeLight:
+		mygo.Theme.SetSource(mygo.ThemeLight)
+	case core.ThemeDark:
+		mygo.Theme.SetSource(mygo.ThemeDark)
+	default:
+		mygo.Theme.SetSource(mygo.ThemeSystem)
+	}
+}
+
+func tr(key string) string             { return l10n.T(design.ContextLocale(), key) }
+func trf(key string, kv ...any) string { return l10n.Tf(design.ContextLocale(), key, kv...) }
+func syncNativeLocale(setting string)  { mygo.App.SetLocale(l10n.LocaleForSetting(setting)) }
+func syncStartupNativeLocale(setting string) {
+	syncStartupNativeLocaleWith(setting, os.Getenv, syncNativeLocale)
+}
+func syncStartupNativeLocaleWith(setting string, getenv func(string) string, apply func(string)) {
+	if getenv != nil && strings.TrimSpace(getenv("MYGO_LOCALE")) != "" {
+		return
+	}
+	if apply != nil {
+		apply(setting)
+	}
+}
+
+func applyTactileButtonMaterial(b ui.Element, vt design.TactileVariantTokens, m design.TactileButtonMetrics) (labelColor, underlineColor style.Color, hovered, pressed bool) {
+	labelColor, underlineColor, hovered, pressed = design.ApplyTactileButtonMaterial(b, vt, m)
+	guardElementPress(b)
+	return labelColor, underlineColor, hovered, pressed
+}
+
+func pipelineCard(spec design.PipelineCardOptions) {
+	if spec.StepBadge == nil && spec.StepCount != "" {
+		spec.StepBadge = func() {
+			inlineBadge(spec.StepCount, spec.StepKind, badgeOptions{Size: design.SizeSM})
+		}
+	}
+	design.PipelineCard(spec)
+}
+
 func heading(title string, level int) ui.Element {
-	scale := tokens().Type
+	scale := design.TokensOf().Type
 	size := pick(level == 1, scale.PageTitle, pick(level == 2, scale.CardTitle, scale.Section))
 	return ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(size), style.Balance(true)).Role(ui.RoleHeading).Level(level)
 }
 
 func section(title string, fn func()) {
-	ui.Column().Style(style.Gap(tokens().Space.Rel.Group)).Children(func() { heading(title, 3); fn() })
+	ui.Column().Style(style.Gap(design.TokensOf().Space.Rel.Group)).Children(func() { heading(title, 3); fn() })
 }
 
 type buttonIconSide int
@@ -30,7 +133,7 @@ const (
 	buttonIconTrailing
 )
 
-func applyButtonOpticalPaddingWithMetrics(b ui.Element, m tactileButtonMetrics, side buttonIconSide) ui.Element {
+func applyButtonOpticalPaddingWithMetrics(b ui.Element, m design.TactileButtonMetrics, side buttonIconSide) ui.Element {
 	switch side {
 	case buttonIconLeading:
 		return b.Style(style.Padding(0, m.PaddingX, 0, m.IconPaddingX))
@@ -41,13 +144,13 @@ func applyButtonOpticalPaddingWithMetrics(b ui.Element, m tactileButtonMetrics, 
 	}
 }
 
-func sizedIconLabelButton(variant design.ButtonVariant, size controlSize, side buttonIconSide, icon func() *ui.SVG, label string) ui.Element {
+func sizedIconLabelButton(variant design.ButtonVariant, size design.ControlSize, side buttonIconSide, icon func() *ui.SVG, label string) ui.Element {
 	c := ui.Current()
-	m := tactileButtonMetricsFor(size)
+	m := design.TactileButtonMetricsFor(size)
 	if variant == design.ButtonLink {
-		vt := tactileButtonTokensFor(variant, c.Theme().Dark)
+		vt := design.TactileButtonTokensFor(variant, c.Theme().Dark)
 		b := styleButtonSize(ui.ButtonBase().Role(ui.RoleButton).Style(style.Cursor(style.CursorPointer)), size).
-			Style(style.Padding(0, tokens().Space.Rel.Atomic, 0, 0)).Label(label)
+			Style(style.Padding(0, design.TokensOf().Space.Rel.Atomic, 0, 0)).Label(label)
 		labelColor, underlineColor, hovered, pressed := applyTactileButtonMaterial(b, vt, m)
 		renderTactileTextButtonContent(b, m, tactileTextButtonSpec{
 			label: label, leadingIcon: pick(side == buttonIconLeading, icon, nil),
@@ -56,10 +159,10 @@ func sizedIconLabelButton(variant design.ButtonVariant, size controlSize, side b
 		return b
 	}
 	b := styleButtonSize(design.Button("", variant), size).Label(label)
-	fg, _, _, _ := applyTactileButtonMaterial(b, tactileButtonTokensFor(variant, c.Theme().Dark), m)
+	fg, _, _, _ := applyTactileButtonMaterial(b, design.TactileButtonTokensFor(variant, c.Theme().Dark), m)
 	applyButtonOpticalPaddingWithMetrics(b, m, side)
 	iconSlot := func() {
-		kubai.Icon(icon, m.IconSize, fg, b)
+		design.Icon(icon).Style(style.Width(m.IconSize), style.Height(m.IconSize), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
 	}
 	b.Children(func() {
 		hCenter(m.IconGap, func() {
@@ -76,7 +179,7 @@ func sizedIconLabelButton(variant design.ButtonVariant, size controlSize, side b
 }
 
 func iconLabelButton(variant design.ButtonVariant, side buttonIconSide, icon func() *ui.SVG, label string) ui.Element {
-	return sizedIconLabelButton(variant, sizeMD, side, icon, label)
+	return sizedIconLabelButton(variant, design.SizeMD, side, icon, label)
 }
 func leadingIconButton(variant design.ButtonVariant, icon func() *ui.SVG, label string) ui.Element {
 	return iconLabelButton(variant, buttonIconLeading, icon, label)
@@ -85,40 +188,40 @@ func trailingIconButton(variant design.ButtonVariant, label string, icon func() 
 	return iconLabelButton(variant, buttonIconTrailing, icon, label)
 }
 func button(label string) ui.Element {
-	return sizedButton(design.ButtonSecondary, sizeMD, label)
+	return sizedButton(design.ButtonSecondary, design.SizeMD, label)
 }
 func primaryButton(label string) ui.Element {
-	return sizedButton(design.ButtonPrimary, sizeMD, label)
+	return sizedButton(design.ButtonPrimary, design.SizeMD, label)
 }
-func dangerButton(label string) ui.Element { return dangerButtonSized(sizeMD, label) }
+func dangerButton(label string) ui.Element { return dangerButtonSized(design.SizeMD, label) }
 
-func dangerButtonSized(size controlSize, label string) ui.Element {
+func dangerButtonSized(size design.ControlSize, label string) ui.Element {
 	c := ui.Current()
-	theme, danger, bp := c.Theme(), tokens().State.Danger, paletteFor(c.Theme().Dark).Buttons
+	theme, danger, bp := c.Theme(), design.TokensOf().State.Danger, design.PaletteFor(c.Theme().Dark).Buttons
 	b := styleButtonSize(design.Button(label, design.ButtonOutline), size)
 	restBg, hovBg, prsBg := theme.Surface.Mix(danger, .10), theme.Surface.Mix(danger, .18), theme.Surface.Mix(danger, .28)
 	bdr, fg := danger.Alpha(.7), danger.Mix(theme.Text, .2)
 	if bp.DangerBg.A > 0 && !c.Preferences().HighContrast {
 		restBg, hovBg, prsBg, bdr, fg = bp.DangerBg, bp.DangerHover, bp.DangerPressed, bp.DangerBorder, bp.DangerFg
 	}
-	applyTactileButtonMaterial(b, tactileLightTintedTokens(restBg, hovBg, prsBg, bdr, bdr, bdr, fg, theme.Dark), tactileButtonMetricsFor(size))
+	applyTactileButtonMaterial(b, design.TactileLightTintedTokens(restBg, hovBg, prsBg, bdr, bdr, bdr, fg, theme.Dark), design.TactileButtonMetricsFor(size))
 	return b
 }
 
 func solidDangerButton(label string) ui.Element {
 	c := ui.Current()
-	t, dark := tokens(), c.Theme().Dark
-	bp := paletteFor(dark).Buttons
-	b := styleButtonSize(design.Button(label, design.ButtonPrimary), sizeMD)
+	t, dark := design.TokensOf(), c.Theme().Dark
+	bp := design.PaletteFor(dark).Buttons
+	b := styleButtonSize(design.Button(label, design.ButtonPrimary), design.SizeMD)
 	bg := firstColor(bp.DangerSolid, t.Color.Danger.Solid)
-	applyTactileButtonMaterial(b, tactileSolidVariantTokens(bg, firstColor(bp.DangerSolidHover, bg), firstColor(bp.DangerSolidPressed, bg), style.Hex("#ffffff"), dark), tactileButtonMetricsFor(sizeMD))
+	applyTactileButtonMaterial(b, design.TactileSolidVariantTokens(bg, firstColor(bp.DangerSolidHover, bg), firstColor(bp.DangerSolidPressed, bg), style.Hex("#ffffff"), dark), design.TactileButtonMetricsFor(design.SizeMD))
 	return b
 }
 
-func quietDangerButtonTokens(hovMix, prsMix, hovBdrA, prsBdrA float32) tactileVariantTokens {
+func quietDangerButtonTokens(hovMix, prsMix, hovBdrA, prsBdrA float32) design.TactileVariantTokens {
 	c := ui.Current()
-	theme, danger := c.Theme(), tokens().State.Danger
-	bp, baseSec := paletteFor(theme.Dark).Buttons, tactileSecondaryTokens(theme.Dark)
+	theme, danger := c.Theme(), design.TokensOf().State.Danger
+	bp, baseSec := design.PaletteFor(theme.Dark).Buttons, design.TactileSecondaryTokens(theme.Dark)
 	fg := danger.Mix(theme.Text, .18)
 	hovBg, prsBg := theme.Surface.Mix(danger, hovMix), theme.Surface.Mix(danger, prsMix)
 	hovBorder, prsBorder := danger.Alpha(hovBdrA), danger.Alpha(prsBdrA)
@@ -131,7 +234,7 @@ func quietDangerButtonTokens(hovMix, prsMix, hovBdrA, prsBdrA float32) tactileVa
 			prsBg, prsBorder = bp.DangerPressed, bp.DangerBorder
 		}
 	}
-	vt := tactileLightTintedTokens(baseSec.Rest.FaceTo, hovBg, prsBg, baseSec.Rest.Edge, hovBorder, prsBorder, fg, theme.Dark)
+	vt := design.TactileLightTintedTokens(baseSec.Rest.FaceTo, hovBg, prsBg, baseSec.Rest.Edge, hovBorder, prsBorder, fg, theme.Dark)
 	vt.Rest.FaceFrom, vt.Rest.FaceTo = baseSec.Rest.FaceFrom, baseSec.Rest.FaceTo
 	if c.Preferences().HighContrast {
 		vt.Rest.Edge, vt.Hover.Edge, vt.Pressed.Edge = danger, danger, danger
@@ -140,8 +243,8 @@ func quietDangerButtonTokens(hovMix, prsMix, hovBdrA, prsBdrA float32) tactileVa
 }
 
 func quietDangerButton(label string) ui.Element {
-	b := styleButtonSize(design.Button(label, design.ButtonOutline), sizeMD)
-	applyTactileButtonMaterial(b, quietDangerButtonTokens(.08, .16, .42, .58), tactileButtonMetricsFor(sizeMD))
+	b := styleButtonSize(design.Button(label, design.ButtonOutline), design.SizeMD)
+	applyTactileButtonMaterial(b, quietDangerButtonTokens(.08, .16, .42, .58), design.TactileButtonMetricsFor(design.SizeMD))
 	return b
 }
 
@@ -150,7 +253,7 @@ func firstColor(primary, fallback style.Color) style.Color {
 }
 
 func activitySpinner(label string) ui.Element {
-	return dotLoader(dots.PatternOrbit, 16, tokens().Color.Active.Solid, label)
+	return design.DotLoader(dots.PatternOrbit, 16, design.TokensOf().Color.Active.Solid, label)
 }
 
 const defaultCompactContainerWidth = float32(760)
@@ -177,13 +280,13 @@ func isCompactContent(threshold float32) bool {
 // responsiveColumns chooses 1..maxCols columns for el's measured/hinted width
 // using Studio's standard Rel.Group column gap.
 func responsiveColumns(el ui.Element, minColW float32, maxCols int) int {
-	return gridColumnsForWidth(containerWidth(el, 0), minColW, tokens().Space.Rel.Group, maxCols)
+	return gridColumnsForWidth(containerWidth(el, 0), minColW, design.TokensOf().Space.Rel.Group, maxCols)
 }
 
 // contentColumns chooses 1..maxCols columns for the current scoped container
 // width hint using Studio's standard Rel.Group column gap.
 func contentColumns(minColW float32, maxCols int) int {
-	return gridColumnsForWidth(estimatedContentWidth(), minColW, tokens().Space.Rel.Group, maxCols)
+	return gridColumnsForWidth(estimatedContentWidth(), minColW, design.TokensOf().Space.Rel.Group, maxCols)
 }
 
 // responsiveHost creates a full-width measurement container, resolves its width,
@@ -212,7 +315,7 @@ func progressBar(value float64, label string) ui.Element {
 	if math.IsNaN(value) || math.IsInf(value, 0) || value > 1 {
 		value = -1
 	}
-	t := tokens()
+	t := design.TokensOf()
 	borderColor, trackColor := t.Color.BorderSubtle, t.Color.Sunken
 	fillColor := pick(value >= 1, t.Color.Success.Solid, t.Color.Active.Solid)
 	sheenColor := fillColor.Mix(style.RGB(255, 255, 255), .24)

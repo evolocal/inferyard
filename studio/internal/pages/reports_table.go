@@ -20,7 +20,7 @@ type reportTableRowSpec struct {
 }
 
 func renderReportTableRow(spec reportTableRowSpec, layout reportTableLayout) {
-	t, report := tokens(), spec.report
+	t, report := design.TokensOf(), spec.report
 	totalRuns := len(report.RunSummaries)
 	canToggle := !report.Unreadable && spec.toggleExpanded != nil && totalRuns > 1
 	metrics, headingText := summarizeReportRowMetrics(report), reportHeadingFor(report)
@@ -68,7 +68,7 @@ func renderReportTableRow(spec reportTableRowSpec, layout reportTableLayout) {
 					actionsAttrs = append(actionsAttrs, style.Width(layout.actionsW))
 				}
 				actionsRow := ui.Row().Style(actionsAttrs...)
-				studioTooltipGroup(actionsRow, func() {
+				design.TooltipGroup(actionsRow, func() {
 					if spec.extraActions != nil {
 						spec.extraActions()
 					}
@@ -89,12 +89,12 @@ func renderReportTableRow(spec reportTableRowSpec, layout reportTableLayout) {
 
 func renderReportExpandToggleButton(spec reportTableRowSpec, totalRuns int) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	toggleLabel := pick(spec.expanded, tr("reports.list.collapse_runs"), trf("reports.list.expand_runs", "count", totalRuns))
 	toggleIcon := pick(spec.expanded, remixicon.ChevronUp, remixicon.ChevronDown)
 	var btn ui.Element
 	if spec.expanded && !c.Preferences().HighContrast {
-		vt := tactileLightTintedTokens(
+		vt := design.TactileLightTintedTokens(
 			t.Color.AccentSelection, t.Color.AccentSelection, t.Color.SurfacePressed,
 			t.Color.Accent.Alpha(.38), t.Color.Accent.Alpha(.55), t.Color.Accent.Alpha(.65),
 			t.Color.Accent, c.Theme().Dark,
@@ -107,7 +107,7 @@ func renderReportExpandToggleButton(spec reportTableRowSpec, totalRuns int) {
 }
 
 func renderReportIdentityCell(spec reportTableRowSpec, headingText string) {
-	t, report := tokens(), spec.report
+	t, report := design.TokensOf(), spec.report
 	distinctModels := pick(report.Unreadable, 0, reportDistinctModelCount(report))
 
 	ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
@@ -124,23 +124,23 @@ func renderReportIdentityCell(spec reportTableRowSpec, headingText string) {
 				if distinctModels > 1 && len(report.RunSummaries) > 0 {
 					primary := reportListRunTitle(report.RunSummaries[0])
 					titleEl := ui.Text(primary).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle()
-					studioTooltipIfTruncated(titleEl, primary, headingText, t.Type.Body, true)
-					smBadge(trf("common.models_count", "count", distinctModels), stateNeutral, badgeSoft)
+					design.TooltipIfTruncated(titleEl, primary, headingText, t.Type.Body, true)
+					smBadge(trf("common.models_count", "count", distinctModels), design.StateNeutral, badgeSoft)
 				} else {
 					titleEl := ui.Text(headingText).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle()
-					studioTooltipIfTruncated(titleEl, headingText, headingText, t.Type.Body, true)
+					design.TooltipIfTruncated(titleEl, headingText, headingText, t.Type.Body, true)
 				}
 				if spec.sweepID != "" {
-					smBadge(tr("sweep.history.badge"), stateInfo, badgeOutline)
+					smBadge(tr("sweep.history.badge"), design.StateInfo, badgeOutline)
 				}
 				if !report.Unreadable && spec.exclusivity == core.ExclusivityExternal {
-					smBadge(tr("reports.exclusivity.external"), stateWarning, badgeSoft)
+					smBadge(tr("reports.exclusivity.external"), design.StateWarning, badgeSoft)
 				}
 			}).Style(style.Width(style.Fill), style.MinWidth(0))
 			if report.Unreadable {
 				unreadableMsg := tr("reports.list.unreadable_body")
 				unreadableEl := ui.Text(unreadableMsg).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.Danger.Fg), style.MinWidth(0), style.SingleLine(true))
-				studioTooltipIfTruncated(unreadableEl, unreadableMsg, unreadableMsg, t.Type.Caption, false)
+				design.TooltipIfTruncated(unreadableEl, unreadableMsg, unreadableMsg, t.Type.Caption, false)
 			} else {
 				renderReportRowMetaLine(spec)
 				if len(report.RunSummaries) == 1 {
@@ -154,7 +154,7 @@ func renderReportIdentityCell(spec reportTableRowSpec, headingText string) {
 }
 
 func renderReportExpandedRuns(spec reportTableRowSpec, layout reportTableLayout, totalRuns int) {
-	t, report := tokens(), spec.report
+	t, report := design.TokensOf(), spec.report
 	allDecode, multiBackend, cardMeta := reportSummaryAllDecode(report), len(reportSummaryBackends(report)) > 1, newReportCardMeta(report)
 	collapseReveal(spec.rowKey+"-extra-runs", spec.expanded, 0, func() {
 		guideX, guideColor := layout.padX+14, t.Color.BorderDefault

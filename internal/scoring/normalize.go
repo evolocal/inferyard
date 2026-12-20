@@ -218,11 +218,11 @@ func canonicalSortKey(v any, unordered bool) string {
 func toExactRat(v any) (*big.Rat, bool) {
 	switch n := v.(type) {
 	case json.Number:
-		d, err := ParseExactDecimal(string(n))
+		r, err := ParseExactRat(string(n))
 		if err != nil {
 			return nil, false
 		}
-		return d.Rat, true
+		return r, true
 	case int:
 		return big.NewRat(int64(n), 1), true
 	case int64:
@@ -231,11 +231,11 @@ func toExactRat(v any) (*big.Rat, bool) {
 		if math.IsNaN(n) || math.IsInf(n, 0) {
 			return nil, false
 		}
-		d, err := ParseExactDecimal(strconv.FormatFloat(n, 'g', -1, 64))
+		r, err := ParseExactRat(strconv.FormatFloat(n, 'g', -1, 64))
 		if err != nil {
 			return nil, false
 		}
-		return d.Rat, true
+		return r, true
 	default:
 		return nil, false
 	}

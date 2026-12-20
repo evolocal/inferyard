@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/internal/store"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/l10n"
 	"net/url"
 	"os"

@@ -145,7 +145,7 @@ func (s *viewState) remoteEngineDrawer(node core.NodeSnapshot) {
 			req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
 			ctaLabel := pick(installable, remoteEngineActionLabel(isUpgrade), remoteNonInstallableBadge(build.AcquireMode))
 			ctaDisabled := !installable || !node.Online || s.busy || remoteEngineExactBuildInstalled(node, family, release, build) || remoteDownloadInFlight(node, req.Title, req.SourceURL)
-			morphingLabelButton("remote-engine-drawer-cta", design.ButtonPrimary, sizeMD, ctaLabel).Disabled(ctaDisabled).OnClick(func() {
+			morphingLabelButton("remote-engine-drawer-cta", design.ButtonPrimary, design.SizeMD, ctaLabel).Disabled(ctaDisabled).OnClick(func() {
 				if installable {
 					s.requestNodeDownloadWithTarget(node, req, targetName, nil)
 					s.notify()
@@ -155,7 +155,7 @@ func (s *viewState) remoteEngineDrawer(node core.NodeSnapshot) {
 	}
 	drawerSig(openSig, drawerOpts, func(panel ui.Element) {
 		panel.Key("remote-engine-drawer")
-		t := tokens()
+		t := design.TokensOf()
 		if family.Description != "" {
 			ui.Text(family.Description).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
 		}
@@ -167,10 +167,6 @@ func (s *viewState) remoteEngineDrawer(node core.NodeSnapshot) {
 		s.engineDrawerArtifactsSection(build)
 		s.engineDrawerInstructionsBlock(strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
 	})
-}
-
-func remoteModelSourceControl(label string, source *string) {
-	modelSourceSegmented(label, source, remoteDownloadSourceLabel(core.DownloadSourceModelScope), nil)
 }
 
 func (s *viewState) remoteEngineUI() *downloadsUIState {

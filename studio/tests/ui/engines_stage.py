@@ -1,9 +1,8 @@
-"""Cache and stage multi-engine assets into an isolated workspace for real UI E2E."""
+"""Cache, stage, and verify multi-engine assets in an isolated workspace for real UI E2E."""
 
 from __future__ import annotations
 
 import http.client
-import json
 import os
 import shutil
 import subprocess
@@ -15,29 +14,19 @@ from pathlib import Path
 
 from polystrata_stage import StagedPolystrata, resolve_local_installation, stage_local_polystrata
 from ui_runner_common import (
-    bootstrap_cli_workspace,
-    clone_tree_cow,
-    load_json_dict,
-    snapshot_dir_state,
-    verify_dir_unchanged,
-    write_studio_settings,
+    bootstrap_cli_workspace, clone_tree_cow, load_json_dict, snapshot_host_inferyard,
+    verify_dir_unchanged, verify_host_inferyard_unchanged, write_json, write_studio_settings,
 )
 
 ALL_UPGRADABLE_ENGINES: tuple[str, ...] = ("llama-cpp", "mlx-lm", "vllm", "polystrata")
 LIGHTWEIGHT_ENGINES: tuple[str, ...] = ("llama-cpp", "mlx-lm", "vllm")
-
-LLAMA_BASE_URL = (
-    "https://github.com/PrismML-Eng/llama.cpp/releases/download/"
-    "prism-b10743-adfffbe/llama-prism-b10743-adfffbe-bin-macos-arm64.tar.gz"
-)
+LLAMA_BASE_URL = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/llama-prism-b10743-adfffbe-bin-macos-arm64.tar.gz"
 LLAMA_BASE_SHA256 = "596d257973080ca5011a4be50477c5f93ed1d231fcccfc2afb44bb573bb9629a"
 GGUF_MODEL_FILE = "SmolLM2-135M-Instruct-Q4_K_M.gguf"
 GGUF_MODEL_URL = f"https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/blob/9e6855bc4be717fca1ef21360a1db4b29d5c559a/{GGUF_MODEL_FILE}"
-
 MLX_BASE_VERSION = "0.31.1"
 MLX_MODEL_URL = "https://huggingface.co/mlx-community/SmolLM2-135M-Instruct-8bit/tree/0f0d9b8218915bc34d401e1a340b8c049d300d5e"
 MLX_MODEL_NAME = "smollm2-mlx"
-
 VLLM_BASE_VERSION = "0.31.0"
 VLLM_BASE_WHEELS: tuple[str, ...] = (
     "https://github.com/vllm-project/vllm/releases/download/v0.31.0/vllm-0.31.0%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl",
@@ -67,12 +56,12 @@ def parse_engines_arg(raw: str, *, lightweight: bool = False) -> tuple[str, ...]
         return ALL_UPGRADABLE_ENGINES
     picked: list[str] = []
     for part in cleaned.split(","):
-        if not (token := part.strip()):
+        if not (tok := part.strip()):
             continue
-        if token not in ALL_UPGRADABLE_ENGINES:
-            raise ValueError(f"unsupported engine {token!r}; expected one of: {', '.join((*ALL_UPGRADABLE_ENGINES, 'all', 'lightweight'))}")
-        if token not in picked:
-            picked.append(token)
+        if tok not in ALL_UPGRADABLE_ENGINES:
+            raise ValueError(f"unsupported engine {tok!r}; expected one of: {', '.join((*ALL_UPGRADABLE_ENGINES, 'all', 'lightweight'))}")
+        if tok not in picked:
+            picked.append(tok)
     if not picked:
         raise ValueError("at least one engine must be selected")
     return tuple(picked)
@@ -83,8 +72,7 @@ def _download_file(url: str, dst: Path) -> None:
     tmp = dst.with_name(f".{dst.name}.tmp")
     for attempt in range(5):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "inferyard-ui-e2e/1.0"})
-            with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as out:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "inferyard-ui-e2e/1.0"}), timeout=180) as resp, tmp.open("wb") as out:
                 shutil.copyfileobj(resp, out)
             tmp.replace(dst)
             return
@@ -115,36 +103,6 @@ def _ensure_cli_model(model_dir: Path, marker: Path, cli: Path, cli_env: dict[st
     return model_dir
 
 
-def ensure_cached_llama_assets(cache_dir: Path, cli: Path, cli_env: dict[str, str]) -> tuple[Path, Path]:
-    eng_dir = cache_dir / "engines/llama-prism-b10743"
-    if not any(eng_dir.rglob("llama-server")):
-        shutil.rmtree(eng_dir, ignore_errors=True)
-        eng_dir.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            [str(cli), "engine", "prepare", "--source", LLAMA_BASE_URL, "--expected-sha256", LLAMA_BASE_SHA256, "--out", str(eng_dir)],
-            env=cli_env, check=True,
-        )
-    model_dir = cache_dir / "models/smollm2-gguf"
-    return eng_dir, _ensure_cli_model(model_dir, model_dir / GGUF_MODEL_FILE, cli, cli_env, "gguf", GGUF_MODEL_URL)
-
-
-def ensure_cached_mlx_assets(cache_dir: Path, cli: Path, cli_env: dict[str, str]) -> tuple[Path, Path]:
-    venv_dir = _ensure_cached_venv(cache_dir / "engines/mlx-lm-base", "mlx_lm", (f"mlx-lm=={MLX_BASE_VERSION}",))
-    model_dir = cache_dir / f"models/{MLX_MODEL_NAME}"
-    return venv_dir, _ensure_cli_model(model_dir, model_dir / "config.json", cli, cli_env, "directory", MLX_MODEL_URL)
-
-
-def ensure_cached_vllm_assets(cache_dir: Path) -> tuple[Path, Path]:
-    venv_dir = _ensure_cached_venv(cache_dir / "engines/vllm-base", "vllm_metal", VLLM_BASE_WHEELS)
-    model_dir = cache_dir / f"models/{HF_MODEL_NAME}"
-    if not (model_dir / "model.safetensors").is_file():
-        shutil.rmtree(model_dir, ignore_errors=True)
-        model_dir.mkdir(parents=True, exist_ok=True)
-        for filename in HF_MODEL_FILES:
-            _download_file(f"{HF_MODEL_BASE}/{filename}", model_dir / filename)
-    return venv_dir, model_dir
-
-
 def _init_managed_venv_engine(
     cli: Path, cli_env: dict[str, str], src_venv: Path, dst_dir: Path, *,
     family: str, version: str, release_id: str, build_id: str, source_url: str,
@@ -153,29 +111,20 @@ def _init_managed_venv_engine(
     clone_tree_cow(src_venv, dst_venv)
     inst_path = dst_dir / "installation.json"
     subprocess.run(
-        [
-            str(cli), "engine", "init-installation", "--family", family,
-            "--executable", str(dst_venv / "bin/python3"), "--working-directory", str(dst_dir),
-            "--runtime-root", str(dst_venv), "--out", str(inst_path),
-        ],
+        [str(cli), "engine", "init-installation", "--family", family, "--executable", str(dst_venv / "bin/python3"), "--working-directory", str(dst_dir), "--runtime-root", str(dst_venv), "--out", str(inst_path)],
         env=cli_env, check=True,
     )
-    receipt_path = dst_dir / ".inferyard-managed-engine.json"
-    receipt_path.write_text(
-        json.dumps({
-            "definition": "inferyard-managed-engine.v1", "family": family, "version": version,
-            "release_id": release_id, "build_id": build_id, "install_mode": "managed_venv",
-            "source_url": source_url, "installed_at": "2026-01-01T00:00:00Z",
-        }, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    receipt_path.chmod(0o600)
+    write_json(dst_dir / ".inferyard-managed-engine.json", {
+        "definition": "inferyard-managed-engine.v1", "family": family, "version": version,
+        "release_id": release_id, "build_id": build_id, "install_mode": "managed_venv",
+        "source_url": source_url, "installed_at": "2026-01-01T00:00:00Z",
+    }, mode=0o600)
     return inst_path
 
 
 def downgrade_staged_polystrata_version(work_dir: Path) -> None:
     (work_dir / ".inferyard-runtime.json").unlink(missing_ok=True)
-    wrote_any = False
+    wrote = False
     for sub in ("terminal/engine-poly", "terminal/engine", "engine/build-metal", "engine-poly", "engine", "build-metal", ""):
         base = work_dir / sub if sub else work_dir
         for name in ("BUILD.json", "BUILD-poly.json", "BUILD-q36.json"):
@@ -183,12 +132,10 @@ def downgrade_staged_polystrata_version(work_dir: Path) -> None:
                 doc = load_json_dict(cand)
                 doc["version"] = POLYSTRATA_DOWNGRADED_VERSION
                 doc.setdefault("backend", "metal")
-                cand.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
-                wrote_any = True
-    if not wrote_any:
-        fallback = work_dir / "engine/build-metal/BUILD-poly.json"
-        fallback.parent.mkdir(parents=True, exist_ok=True)
-        fallback.write_text(json.dumps({"version": POLYSTRATA_DOWNGRADED_VERSION, "backend": "metal"}, indent=2) + "\n", encoding="utf-8")
+                write_json(cand, doc)
+                wrote = True
+    if not wrote:
+        write_json(work_dir / "engine/build-metal/BUILD-poly.json", {"version": POLYSTRATA_DOWNGRADED_VERSION, "backend": "metal"})
 
 
 def stage_engines_environment(
@@ -196,48 +143,89 @@ def stage_engines_environment(
     polystrata_installation: Path | None = None, host_home: Path | None = None,
 ) -> StagedEnginesEnv:
     user_home = host_home if host_home is not None else Path.home()
-    host_inferyard = user_home / ".inferyard"
-    host_snap = snapshot_dir_state(host_inferyard) if host_inferyard.is_dir() else None
+    host_inf, host_snap = snapshot_host_inferyard(user_home)
     workspace, host_lock_dir = bootstrap_cli_workspace(output, cli)
     cli_env = dict(os.environ, INFERYARD_HOST_LOCK_DIR=str(host_lock_dir))
-
     installations: list[str] = []
     if "llama-cpp" in engines:
-        llama_src, gguf_src = ensure_cached_llama_assets(cache_dir, cli, cli_env)
-        clone_tree_cow(llama_src, workspace / "engines/llama-prism-b10743")
-        clone_tree_cow(gguf_src, workspace / "models/smollm2-gguf")
+        eng_dir = cache_dir / "engines/llama-prism-b10743"
+        if not any(eng_dir.rglob("llama-server")):
+            shutil.rmtree(eng_dir, ignore_errors=True); eng_dir.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run([str(cli), "engine", "prepare", "--source", LLAMA_BASE_URL, "--expected-sha256", LLAMA_BASE_SHA256, "--out", str(eng_dir)], env=cli_env, check=True)
+        gguf_dir = _ensure_cli_model(cache_dir / "models/smollm2-gguf", cache_dir / f"models/smollm2-gguf/{GGUF_MODEL_FILE}", cli, cli_env, "gguf", GGUF_MODEL_URL)
+        clone_tree_cow(eng_dir, workspace / "engines/llama-prism-b10743")
+        clone_tree_cow(gguf_dir, workspace / "models/smollm2-gguf")
     if "mlx-lm" in engines:
-        mlx_venv, mlx_model = ensure_cached_mlx_assets(cache_dir, cli, cli_env)
-        installations.append(str(_init_managed_venv_engine(
-            cli, cli_env, mlx_venv, workspace / "engines/mlx-lm-managed",
-            family="mlx-lm", version=MLX_BASE_VERSION, release_id="mlx-lm-0.31.1",
-            build_id="mlx-lm-darwin-arm64", source_url="https://pypi.org/project/mlx-lm/",
-        )))
-        clone_tree_cow(mlx_model, workspace / f"models/{MLX_MODEL_NAME}")
+        mlx_venv = _ensure_cached_venv(cache_dir / "engines/mlx-lm-base", "mlx_lm", (f"mlx-lm=={MLX_BASE_VERSION}",))
+        mlx_mod = _ensure_cli_model(cache_dir / f"models/{MLX_MODEL_NAME}", cache_dir / f"models/{MLX_MODEL_NAME}/config.json", cli, cli_env, "directory", MLX_MODEL_URL)
+        installations.append(str(_init_managed_venv_engine(cli, cli_env, mlx_venv, workspace / "engines/mlx-lm-managed", family="mlx-lm", version=MLX_BASE_VERSION, release_id="mlx-lm-0.31.1", build_id="mlx-lm-darwin-arm64", source_url="https://pypi.org/project/mlx-lm/")))
+        clone_tree_cow(mlx_mod, workspace / f"models/{MLX_MODEL_NAME}")
     if "vllm" in engines:
-        vllm_venv, hf_model = ensure_cached_vllm_assets(cache_dir)
-        installations.append(str(_init_managed_venv_engine(
-            cli, cli_env, vllm_venv, workspace / "engines/vllm-managed",
-            family="vllm", version=f"v{VLLM_BASE_VERSION}", release_id="vllm-metal-v0.31.0",
-            build_id="vllm-darwin-arm64", source_url=VLLM_BASE_WHEELS[0],
-        )))
-        clone_tree_cow(hf_model, workspace / f"models/{HF_MODEL_NAME}")
-
+        vllm_venv = _ensure_cached_venv(cache_dir / "engines/vllm-base", "vllm_metal", VLLM_BASE_WHEELS)
+        hf_mod = cache_dir / f"models/{HF_MODEL_NAME}"
+        if not (hf_mod / "model.safetensors").is_file():
+            shutil.rmtree(hf_mod, ignore_errors=True); hf_mod.mkdir(parents=True, exist_ok=True)
+            for fn in HF_MODEL_FILES:
+                _download_file(f"{HF_MODEL_BASE}/{fn}", hf_mod / fn)
+        installations.append(str(_init_managed_venv_engine(cli, cli_env, vllm_venv, workspace / "engines/vllm-managed", family="vllm", version=f"v{VLLM_BASE_VERSION}", release_id="vllm-metal-v0.31.0", build_id="vllm-darwin-arm64", source_url=VLLM_BASE_WHEELS[0])))
+        clone_tree_cow(hf_mod, workspace / f"models/{HF_MODEL_NAME}")
     staged_ps: StagedPolystrata | None = None
     if "polystrata" in engines:
         staged_ps = stage_local_polystrata(resolve_local_installation(polystrata_installation, home=user_home), workspace)
         downgrade_staged_polystrata_version(staged_ps.work_dir)
         installations.append(str(staged_ps.installation_path))
-
     home = output / "home"
     (home / ".cache/huggingface/hub").mkdir(parents=True, exist_ok=True)
     write_studio_settings(home, workspace, keep_services_on_quit=False, engine_installations=installations)
-    return StagedEnginesEnv(home, workspace, host_lock_dir, engines, staged_ps, host_inferyard if host_snap is not None else None, host_snap)
+    return StagedEnginesEnv(home, workspace, host_lock_dir, engines, staged_ps, host_inf if host_snap is not None else None, host_snap)
 
 
 def verify_host_assets_unchanged(staged: StagedEnginesEnv) -> None:
     if staged.polystrata is not None:
         verify_dir_unchanged("host PolyStrata working_directory", staged.polystrata.src_work_dir, staged.polystrata.work_snapshot)
         verify_dir_unchanged("host PolyStrata data_dir", staged.polystrata.src_data_dir, staged.polystrata.data_snapshot)
-    if staged.host_inferyard is not None and staged.host_inferyard_snapshot is not None:
-        verify_dir_unchanged("host ~/.inferyard", staged.host_inferyard, staged.host_inferyard_snapshot)
+    verify_host_inferyard_unchanged(staged.host_inferyard, staged.host_inferyard_snapshot)
+
+
+def _read_dist_info_version(venv_dir: Path, dist_prefix: str) -> str:
+    for meta in sorted(venv_dir.glob(f"lib/python*/site-packages/{dist_prefix}-*.dist-info/METADATA")):
+        for line in meta.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("Version:"):
+                return line.partition(":")[2].strip()
+    return ""
+
+
+def _semver_tuple(raw: str) -> tuple[int, ...]:
+    return tuple(int(seg) for seg in raw.strip().lstrip("vV").split("+", 1)[0].split("-", 1)[0].split(".") if seg.isdigit())
+
+
+def verify_post_upgrade_disk_state(workspace: Path, engines: tuple[str, ...]) -> tuple[dict[str, str], list[str]]:
+    versions, errors, eng_root = dict[str, str](), list[str](), workspace / "engines"
+    if "llama-cpp" in engines:
+        upgraded = next((ver for c in sorted(eng_root.glob("llama-cpp*")) if (r := c / ".inferyard-managed-engine.json").is_file() and any(c.rglob("llama-server")) and (doc := load_json_dict(r)).get("install_mode") == "binary" and (ver := str(doc.get("version") or "").strip()) and "b10743" not in ver), "")
+        if upgraded:
+            versions["llama-cpp"] = upgraded
+            if (eng_root / "llama-prism-b10743").exists():
+                errors.append("replaced llama-prism-b10743 directory was not cleaned up")
+        else:
+            errors.append("llama-cpp one-click upgrade did not create a verified managed binary")
+    if "mlx-lm" in engines:
+        ver = _read_dist_info_version(eng_root / "mlx-lm-managed/venv", "mlx_lm")
+        if ver and _semver_tuple(ver) > _semver_tuple(MLX_BASE_VERSION):
+            versions["mlx-lm"] = ver
+        else:
+            errors.append(f"mlx-lm venv was not upgraded past {MLX_BASE_VERSION} (found {ver!r})")
+    if "vllm" in engines:
+        vv = eng_root / "vllm-managed/venv"
+        v1, v2 = _read_dist_info_version(vv, "vllm"), _read_dist_info_version(vv, "vllm_metal")
+        if v1 and v2 and _semver_tuple(v1) > _semver_tuple(VLLM_BASE_VERSION) and _semver_tuple(v2) > _semver_tuple(VLLM_BASE_VERSION):
+            versions["vllm"] = f"{v1} (vllm-metal {v2})"
+        else:
+            errors.append(f"vllm venv was not upgraded past {VLLM_BASE_VERSION} (vllm={v1!r}, vllm-metal={v2!r})")
+    if "polystrata" in engines:
+        ps = next((ver for c in sorted(eng_root.glob("polystrata-*")) if (c / "installation.json").is_file() and (c / ".inferyard-runtime.json").is_file() and (ver := c.name.removeprefix("polystrata-")) and ver != POLYSTRATA_DOWNGRADED_VERSION), "")
+        if ps:
+            versions["polystrata"] = ps
+        else:
+            errors.append("polystrata one-click upgrade did not produce a new polystrata-* directory")
+    return versions, errors

@@ -159,30 +159,14 @@ func paintDotGlow(p *ui.Painter, form dots.DotForm, cx, cy, side float32, pitch,
 	tightBlur := float32(pitch * dots.HaloTightReach * glow)
 	wideBlur := float32(pitch * dots.HaloWideReach * glow)
 
-	if form.Kind == dots.DotFormBox {
-		rect := ui.Rect{X: cx - side/2, Y: cy - side/2, W: side, H: side}
-		corner := side * float32(form.Corner)
-		if wideBlur > 0.25 && wa > 0.01 {
-			p.Shadow(rect, corner, 0, 0, wideBlur, 0, color.Alpha(wa*0.55))
-		}
-		if tightBlur > 0.2 && ta > 0.01 {
-			p.Shadow(rect, corner, 0, 0, tightBlur, 0, color.Alpha(ta*0.75))
-		}
-		return
+	rect := ui.Rect{X: cx - side/2, Y: cy - side/2, W: side, H: side}
+	corner := side * float32(form.Corner)
+	if wideBlur > 0.25 && wa > 0.01 {
+		p.Shadow(rect, corner, 0, 0, wideBlur, 0, color.Alpha(wa*0.55))
 	}
-	rad := side/2 + wideBlur
-	if rad <= side/2 || wa <= 0.01 {
-		return
+	if tightBlur > 0.2 && ta > 0.01 {
+		p.Shadow(rect, corner, 0, 0, tightBlur, 0, color.Alpha(ta*0.75))
 	}
-	haloRect := ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}
-	p.FillRadialGradient(haloRect, ui.RadialGradient{
-		Stops: []ui.GradientStop{
-			{Color: color.Alpha(ta * 0.45), At: 0},
-			{Color: color.Alpha(wa * 0.22), At: 0.45},
-			{Color: color.Alpha(0), At: 1},
-		},
-		Radius: rad,
-	}, rad)
 }
 
 func paintDotShape(p *ui.Painter, form dots.DotForm, cx, cy, side float32, color s.Color) {
@@ -190,31 +174,6 @@ func paintDotShape(p *ui.Painter, form dots.DotForm, cx, cy, side float32, color
 		return
 	}
 	half := side / 2
-	switch form.Kind {
-	case dots.DotFormRing:
-		stroke := max(float32(0.75), side*float32(form.Width))
-		d := max(float32(0.5), side-stroke)
-		rect := ui.Rect{X: cx - d/2, Y: cy - d/2, W: d, H: d}
-		p.Border(rect, color, stroke, d/2)
-	case dots.DotFormPolygon:
-		if len(form.Points) < 3 {
-			return
-		}
-		left, top := cx-half, cy-half
-		path := &ui.Path{}
-		for i, pt := range form.Points {
-			x := left + float32(pt[0])*side
-			y := top + float32(pt[1])*side
-			if i == 0 {
-				path.MoveTo(x, y)
-			} else {
-				path.LineTo(x, y)
-			}
-		}
-		path.Close()
-		p.FillPath(path, color)
-	default:
-		rect := ui.Rect{X: cx - half, Y: cy - half, W: side, H: side}
-		p.Fill(rect, color, side*float32(form.Corner))
-	}
+	rect := ui.Rect{X: cx - half, Y: cy - half, W: side, H: side}
+	p.Fill(rect, color, side*float32(form.Corner))
 }

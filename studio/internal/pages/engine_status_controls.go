@@ -13,21 +13,21 @@ import (
 
 type engineHeaderOptions struct {
 	statusText string
-	kind       stateKind
+	kind       design.StateKind
 	action     *engineHeaderActionOptions
 	onClick    func()
 }
 
 type engineHeaderActionOptions struct {
 	statusText, actionLabel, action, tooltip string
-	kind                                     stateKind
+	kind                                     design.StateKind
 	busy, disabled                           bool
 }
 
 func engineStatusPillMinWidth() float32 {
 	c := ui.Current()
-	t := tokens()
-	loc := contextLocale()
+	t := design.TokensOf()
+	loc := design.ContextLocale()
 	samples := []string{
 		stateLabelFor(loc, "stopped"),
 		stateLabelFor(loc, "starting"),
@@ -49,7 +49,7 @@ func engineStatusPillMinWidth() float32 {
 }
 
 func engineCardHeader(opts engineHeaderOptions) {
-	t, scale := tokens(), stateScale(opts.kind)
+	t, scale := design.TokensOf(), design.StateScale(opts.kind)
 	hCenter(t.Space.Rel.Tight, func() {
 		ui.Box().Style(
 			style.Width(30), style.Height(30), style.Radius(t.Radius.Control),
@@ -71,8 +71,8 @@ func engineCardHeader(opts engineHeaderOptions) {
 	}).Key("engine-card-header").Style(style.Width(style.Fill), siblingPositionTransition())
 }
 
-func engineStatusBadge(text string, kind stateKind) {
-	t, scale := tokens(), stateScale(kind)
+func engineStatusBadge(text string, kind design.StateKind) {
+	t, scale := design.TokensOf(), design.StateScale(kind)
 	ui.Row().Style(
 		style.MinWidth(engineStatusPillMinWidth()), style.MinHeight(t.Control.SM),
 		style.Align(style.Center), style.Justify(style.Center),
@@ -86,12 +86,12 @@ func engineStatusBadge(text string, kind stateKind) {
 }
 
 func engineInfoKVRow(key, value string, tabular bool) {
-	t := tokens()
+	t := design.TokensOf()
 	labelW := max(float32(64), currentTheme().Rem(5.2))
 	hCenter(t.Space.Rel.Tight, func() {
 		ui.Box().Style(style.Width(labelW), style.NoShrink(true)).Children(func() {
 			lblEl := secondaryCaption(key).Style(style.MinWidth(0), style.SingleLine(true))
-			studioTooltipIfTruncated(lblEl, key, key, t.Type.Caption, false)
+			design.TooltipIfTruncated(lblEl, key, key, t.Type.Caption, false)
 		})
 		truncTextMiddle(value, t.Type.Body, 400, t.Color.FgPrimary, tabular).Style(style.Grow(1)).Selectable()
 	}).Key("engine-kv-"+key).Style(style.Width(style.Fill), siblingPositionTransition())
@@ -101,7 +101,7 @@ func (s *viewState) engineEndpointBar(state core.EngineState) {
 	if state.Endpoint == "" {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	uiURL, canOpen, disabledReason := engineWebUIInfo(state)
 	validURL, hasLoopback := validLoopbackURL(state.Endpoint)
 	rowMinH := max(t.Control.SM, max(captionLineHeight(), shellLabelLineHeight()+t.Space.Rel.Atomic)+t.Space.Inset.NestedY)
@@ -115,7 +115,7 @@ func (s *viewState) engineEndpointBar(state core.EngineState) {
 			linkBtn := ui.ButtonBase().Key("engine-ep-link").Style(
 				style.Grow(1), style.MinWidth(0), style.MinHeight(rowMinH), style.Align(style.Center),
 				style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY),
-				style.Radius(concentricRadius(t.Radius.Inset, t.Space.Inset.ControlY)),
+				style.Radius(design.ConcentricRadius(t.Radius.Inset, t.Space.Inset.ControlY)),
 				style.Cursor(style.CursorPointer),
 			).Label(tr("common.action.open_web_ui"))
 			applyHoverPressBg(linkBtn, style.Transparent, t.Color.Info.SubtleBg, t.Color.SurfacePressed, false).Children(func() {
@@ -132,7 +132,7 @@ func (s *viewState) engineEndpointBar(state core.EngineState) {
 					})
 				}).Style(style.Width(style.Fill))
 			})
-			studioTooltip(linkBtn, tr("engine.tooltip.open_webui")+"\n"+uiURL)
+			design.Tooltip(linkBtn, tr("engine.tooltip.open_webui")+"\n"+uiURL)
 			linkBtn.OnClick(func() {
 				s.openEngineWebUI(uiURL)
 			})
@@ -153,7 +153,7 @@ func (s *viewState) engineEndpointBar(state core.EngineState) {
 			if disabledReason != "" {
 				epTip = ep + "\n" + disabledReason
 			}
-			studioTooltip(epRow, epTip)
+			design.Tooltip(epRow, epTip)
 		}
 		if hasLoopback {
 			ui.Box().Style(style.Width(1), style.Height(16), style.Background(t.Color.BorderSubtle))
@@ -162,15 +162,15 @@ func (s *viewState) engineEndpointBar(state core.EngineState) {
 	})
 }
 
-func enginePillSolidColors(kind stateKind) (rest, hover, pressed, fg style.Color) {
+func enginePillSolidColors(kind design.StateKind) (rest, hover, pressed, fg style.Color) {
 	c := ui.Current()
-	t, bp := tokens(), paletteFor(c.Theme().Dark).Buttons
+	t, bp := design.TokensOf(), design.PaletteFor(c.Theme().Dark).Buttons
 	switch kind {
-	case stateDanger:
+	case design.StateDanger:
 		rest = firstColor(bp.DangerSolid, t.Color.Danger.Solid)
 		hover = firstColor(bp.DangerSolidHover, rest)
 		pressed = firstColor(bp.DangerSolidPressed, rest)
-	case stateActive:
+	case design.StateActive:
 		rest = t.Color.Active.Solid
 		hover = rest.Mix(t.Color.FgPrimary, .08)
 		pressed = rest.Mix(style.RGB(0, 0, 0), .12)
@@ -184,7 +184,7 @@ func enginePillSolidColors(kind stateKind) (rest, hover, pressed, fg style.Color
 
 func engineActionDisabledColors(b ui.Element, opts engineHeaderActionOptions) (fg, iconFg style.Color) {
 	c := ui.Current()
-	t, scale := tokens(), stateScale(opts.kind)
+	t, scale := design.TokensOf(), design.StateScale(opts.kind)
 	if opts.action == "stop" && !c.Preferences().HighContrast {
 		fg, iconFg = scale.Fg.Alpha(.58), scale.Solid.Alpha(.55)
 		b.Style(style.Background(scale.SubtleBg), style.BorderWidth(1), style.BorderColor(scale.Solid.Alpha(.16)), style.TextColor(fg))
@@ -200,25 +200,25 @@ func engineActionDisabledColors(b ui.Element, opts engineHeaderActionOptions) (f
 	return fg, iconFg
 }
 
-func engineActionTactileTokens(opts engineHeaderActionOptions) tactileVariantTokens {
+func engineActionTactileTokens(opts engineHeaderActionOptions) design.TactileVariantTokens {
 	c := ui.Current()
-	dark, scale := c.Theme().Dark, stateScale(opts.kind)
-	hoverKind := stateSuccess
+	dark, scale := c.Theme().Dark, design.StateScale(opts.kind)
+	hoverKind := design.StateSuccess
 	if opts.action == "stop" {
-		hoverKind = stateDanger
+		hoverKind = design.StateDanger
 	}
 	hBg, hHov, hPrs, hFg := enginePillSolidColors(hoverKind)
-	hTok := tactileSolidVariantTokens(hBg, hHov, hPrs, hFg, dark)
+	hTok := design.TactileSolidVariantTokens(hBg, hHov, hPrs, hFg, dark)
 
-	var vt tactileVariantTokens
+	var vt design.TactileVariantTokens
 	switch {
 	case opts.action == "stop":
 		rBg, rHov, rPrs, rFg := enginePillSolidColors(opts.kind)
-		vt = tactileSolidVariantTokens(rBg, rHov, rPrs, rFg, dark)
-	case opts.kind == stateDanger:
-		vt = tactileLightTintedTokens(scale.SubtleBg, scale.SubtleBg, scale.SubtleBg, scale.Border, scale.Border, scale.Border, scale.Fg, dark)
+		vt = design.TactileSolidVariantTokens(rBg, rHov, rPrs, rFg, dark)
+	case opts.kind == design.StateDanger:
+		vt = design.TactileLightTintedTokens(scale.SubtleBg, scale.SubtleBg, scale.SubtleBg, scale.Border, scale.Border, scale.Border, scale.Fg, dark)
 	default:
-		vt = tactileSecondaryTokens(dark)
+		vt = design.TactileSecondaryTokens(dark)
 	}
 	vt.Hover, vt.Pressed = hTok.Hover, hTok.Pressed
 	return vt
@@ -229,26 +229,26 @@ func engineActionButtonColors(b ui.Element, opts engineHeaderActionOptions) (fg,
 		fg, iconFg = engineActionDisabledColors(b, opts)
 		return fg, iconFg, fg
 	}
-	t := tokens()
+	t := design.TokensOf()
 	vt := engineActionTactileTokens(opts)
-	fg, _, _, _ = applyTactileButtonMaterial(b, vt, tactileButtonMetricsFor(sizeMD))
+	fg, _, _, _ = applyTactileButtonMaterial(b, vt, design.TactileButtonMetricsFor(design.SizeMD))
 	b.Style(
 		style.Radius(t.Radius.Full),
 		style.FocusVisible(style.Background(vt.Hover.FaceFrom), style.TextColor(vt.Hover.Label)),
 	)
 	iconFg = fg
-	if opts.action != "stop" && opts.kind != stateDanger {
+	if opts.action != "stop" && opts.kind != design.StateDanger {
 		iconFg = t.Color.Success.Fg
 	}
 	return fg, iconFg, vt.Hover.Label
 }
 
 func engineActionButtonIcon(opts engineHeaderActionOptions, showSpinner bool, iconFg, hoverFg style.Color) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Box().Style(style.Width(12), style.Height(12), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		switch {
 		case showSpinner:
-			dotLoader(dots.PatternSpinner, 12, iconFg, trf("engine.action.in_progress", "action", opts.actionLabel))
+			design.DotLoader(dots.PatternSpinner, 12, iconFg, trf("engine.action.in_progress", "action", opts.actionLabel))
 		case opts.action == "stop" && opts.disabled:
 			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.Background(iconFg))
 		case opts.action == "stop":
@@ -264,9 +264,9 @@ func engineActionButtonIcon(opts engineHeaderActionOptions, showSpinner bool, ic
 }
 
 func engineHeaderActionButton(opts engineHeaderActionOptions) ui.Element {
-	return withDisabledTooltip(opts.tooltip, func() ui.Element {
-		t := tokens()
-		actionText := tr(pick(opts.action == "stop", "common.stop", pick(opts.kind == stateDanger, "common.retry", "common.start")))
+	return design.WithDisabledTooltip(opts.tooltip, func() ui.Element {
+		t := design.TokensOf()
+		actionText := tr(pick(opts.action == "stop", "common.stop", pick(opts.kind == design.StateDanger, "common.retry", "common.start")))
 		hoveredSig := ui.NewSignal(false)
 		pressedSig := ui.NewSignal(false)
 		b := ui.ButtonBase().Group().Style(

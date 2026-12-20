@@ -372,7 +372,7 @@ func TestRefreshGlyphAndWorkspaceModeDotMotionGuardsAndRebuilds(t *testing.T) {
 							refreshIconButton("Refresh", true)
 							ui.Box().Style(style.Width(32), style.Height(32)).Children(func() {
 								renderWorkspaceModeDot(workspaceModeOption{
-									id: workspaceBenchmark, showDot: true, dotKind: stateActive, dotPulse: true,
+									id: workspaceBenchmark, showDot: true, dotKind: design.StateActive, dotPulse: true,
 								})
 							})
 						})

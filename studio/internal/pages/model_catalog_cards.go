@@ -15,12 +15,12 @@ import (
 )
 
 func renderCatalogFilterChip(key, lbl string, active, tabular bool, onClick func()) {
-	t := tokens()
+	t := design.TokensOf()
 	chip := ui.Row().Key(key).Style(style.Align(style.Center), style.MinHeight(t.Control.XS), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact), style.Radius(t.Radius.Control)).Role(ui.RoleButton).Focusable().Label(lbl)
 	chip.Checked(active)
 	applySweepSelectableStyle(chip, active, t.Color.BorderStrong, t.Color.BorderDefault)
 	chip.Children(func() {
-		fg := pick(active, stateScale(stateActive).Fg, t.Color.FgSecondary)
+		fg := pick(active, design.StateScale(design.StateActive).Fg, t.Color.FgSecondary)
 		ui.Box().Style(style.MinWidth(boldStableWidth(lbl, t.Type.Caption)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			truncText(lbl, t.Type.Caption, pick(active, 600, 500), fg, tabular)
 		})
@@ -29,7 +29,7 @@ func renderCatalogFilterChip(key, lbl string, active, tabular bool, onClick func
 }
 
 func (s *viewState) renderCatalogCurationPills(st *modelCatalogUIState) {
-	t := tokens()
+	t := design.TokensOf()
 	items := []struct{ id, key string }{
 		{"all", "models.catalog.curation.all"},
 		{"verified", "models.catalog.curation.verified"},
@@ -47,7 +47,7 @@ func (s *viewState) renderCatalogCurationPills(st *modelCatalogUIState) {
 }
 
 func (s *viewState) renderCatalogIntentChips(st *modelCatalogUIState) {
-	t := tokens()
+	t := design.TokensOf()
 	intents := []struct{ id, key string }{
 		{"all", "models.catalog.intent.all"},
 		{"balanced", "models.catalog.intent.balanced"},
@@ -70,7 +70,7 @@ func (s *viewState) renderCatalogIntentChips(st *modelCatalogUIState) {
 var catalogEngineFilterOrder = []string{"mlx-lm", "omlx", "llama-cpp", "polystrata", "strata", "ninfer", "vllm"}
 
 func catalogEngineSelectWidth() float32 {
-	t := tokens()
+	t := design.TokensOf()
 	labels := []string{tr("models.catalog.engine.all")}
 	for _, family := range catalogEngineFilterOrder {
 		labels = append(labels, engineFamilyTitle(family, family))
@@ -95,7 +95,7 @@ func (s *viewState) catalogEngineFilterFamilies(nodeKey string, snap inferyard.M
 }
 
 func (s *viewState) renderCatalogEngineSelect(st *modelCatalogUIState, nodeKey string, snap inferyard.ModelCatalogSnapshot) {
-	t := tokens()
+	t := design.TokensOf()
 	opts := []richSelectOption[string]{{Value: "all", Label: tr("models.catalog.engine.all"), Leading: func() {
 		design.Icon(remixicon.Cpu).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
 	}}}
@@ -116,7 +116,7 @@ func (s *viewState) renderCatalogEngineSelect(st *modelCatalogUIState, nodeKey s
 }
 
 func renderCatalogFamilyVariantWell(v inferyard.ModelCatalogVariant) {
-	t := tokens()
+	t := design.TokensOf()
 	detail := currentTheme().Rem(.86)
 	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
@@ -144,8 +144,8 @@ func renderCatalogFamilyVariantWell(v inferyard.ModelCatalogVariant) {
 }
 
 func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
-	t := tokens()
-	locale := contextLocale()
+	t := design.TokensOf()
+	locale := design.ContextLocale()
 	v := fam.BestVariant
 	v.Fit = s.catalogLaunchFor(fam, v).fit
 	bestEntry := core.CatalogEntryFromVariant(fam, v, locale)
@@ -176,7 +176,7 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 				})
 				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(badgeRowMinHeight()), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 					renderCatalogCurationBadge(fam.CurationTier)
-					inlineBadge(catalogFitLabel(v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft}).Style(style.MinWidth(fitBadgeW))
+					inlineBadge(catalogFitLabel(v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: design.SizeSM, Style: badgeSoft}).Style(style.MinWidth(fitBadgeW))
 					if isHuggingFaceOnlyVariant(v) {
 						renderHuggingFaceOnlyBadge()
 					}

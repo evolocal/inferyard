@@ -366,24 +366,6 @@ func (d *DB) Path() string {
 	return d.path
 }
 
-// JournalMode returns the active SQLite journal mode ("wal" or "delete").
-func (d *DB) JournalMode() string {
-	if d == nil {
-		return ""
-	}
-	return d.journalMode
-}
-
-// QuickCheck runs PRAGMA quick_check(1) on the database.
-func (d *DB) QuickCheck(ctx context.Context) error {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.closed || d.Writer == nil {
-		return ErrClosed
-	}
-	return checkPragmaOK(ctx, d.Writer, "PRAGMA quick_check(1);")
-}
-
 // IntegrityCheck runs PRAGMA integrity_check(1) on the database.
 func (d *DB) IntegrityCheck(ctx context.Context) error {
 	d.mu.RLock()

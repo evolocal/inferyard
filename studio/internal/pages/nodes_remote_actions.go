@@ -276,28 +276,6 @@ var remoteStarterGGUFRepos = map[string][2]string{
 	"flint":  {"flint-GGUF", "flint"},
 }
 
-func remoteStarterRequest(opt starterOption, source, platform string) core.NodeDownloadStartRequest {
-	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok && entry.Downloadable() &&
-		(entry.Platform == "any" || entry.Platform == platform) {
-		req := remoteCatalogModelRequest(entry, source)
-		req.Title = starterOptionTitle(opt)
-		return req
-	}
-	req := core.NodeDownloadStartRequest{
-		Kind: "model", Title: starterOptionTitle(opt), Format: opt.ModelFormat,
-		Source: source, TotalBytes: opt.EstimatedDownloadBytes,
-	}
-	size := emptyText(opt.Size)
-	spec, ok := remoteStarterGGUFRepos[emptyText(opt.Family)]
-	if !ok || opt.ModelFormat != "gguf" || opt.Engine != "polystrata" || size == "" {
-		return req
-	}
-	host := pick(source == core.DownloadSourceModelScope, "modelscope.cn", "huggingface.co")
-	ref := pick(source == core.DownloadSourceModelScope, "master", "main")
-	req.SourceURL = "https://" + host + "/unsloth/" + spec[0] + "/resolve/" + ref + "/" + spec[1] + "-" + url.PathEscape(size) + ".gguf"
-	return req
-}
-
 func remoteEngineRequest(node core.NodeSnapshot, family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild) core.NodeDownloadStartRequest {
 	platform := nodeTargetPlatform(node)
 	req := core.NodeDownloadStartRequest{
@@ -318,9 +296,9 @@ func remoteEngineRequest(node core.NodeSnapshot, family core.EngineFamilyCatalog
 }
 
 func sidebarQueueLeading(running bool) {
-	col := stateColor(stateActive)
+	col := design.TokensOf().State.ForKind(design.StateActive)
 	if running {
-		dotMatrix(dotMatrixOptions{
+		design.DotMatrix(design.DotMatrixOptions{
 			Key: "sidebar-queue-equalizer", Pattern: dots.PatternEqualizer, Lattice: dots.LatticeRounded,
 			Size: 15, Grid: 5, Color: col, Decorative: true,
 		})
@@ -332,10 +310,10 @@ func sidebarQueueLeading(running bool) {
 func queueTaskIndicator(running bool) {
 	ui.Box().Style(style.Width(12), style.Height(12), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		if running {
-			dotLoader(dots.PatternOrbit, 12, stateColor(stateActive), "")
+			design.DotLoader(dots.PatternOrbit, 12, design.TokensOf().State.ForKind(design.StateActive), "")
 			return
 		}
-		staticStatusDot(stateColor(stateNeutral))
+		design.StaticStatusDot(design.TokensOf().State.ForKind(design.StateNeutral))
 	})
 }
 
@@ -346,9 +324,9 @@ func (s *viewState) sidebarRemoteServiceRow() {
 			running++
 		}
 	}
-	label, kind, badgeText, dot := tr("sidebar.status.service_idle"), stateNeutral, "", false
+	label, kind, badgeText, dot := tr("sidebar.status.service_idle"), design.StateNeutral, "", false
 	if running > 0 {
-		label, kind, dot = trf("sidebar.status.services_running_count", "count", running), stateSuccess, running == 1
+		label, kind, dot = trf("sidebar.status.services_running_count", "count", running), design.StateSuccess, running == 1
 		if running > 1 {
 			badgeText = fmt.Sprintf("%d", running)
 		}
@@ -358,7 +336,7 @@ func (s *viewState) sidebarRemoteServiceRow() {
 		badgeText: badgeText, dot: dot, kind: kind, progress: -1,
 		onClick: func() { s.navigateTo("services", ""); s.notify() },
 		leading: func() {
-			design.Icon(remixicon.Server).Style(style.Width(15), style.Height(15), style.TextColor(stateColor(kind))).Role(ui.RoleNone)
+			design.Icon(remixicon.Server).Style(style.Width(15), style.Height(15), style.TextColor(design.TokensOf().State.ForKind(kind))).Role(ui.RoleNone)
 		},
 	})
 }

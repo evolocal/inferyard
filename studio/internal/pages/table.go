@@ -114,7 +114,7 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 				Horizontal:       true,
 				HitZoneWidth:     scrollbarGutter,
 				StickyHorizontal: sticky,
-				SurfaceColor:     tokens().Color.Surface,
+				SurfaceColor:     design.TokensOf().Color.Surface,
 			})
 		})
 		renderPageTableScrollButtons(s, label, specFn)
@@ -123,7 +123,7 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 }
 
 func insetTableBox(key string, transition bool, body func()) {
-	t := tokens()
+	t := design.TokensOf()
 	box := ui.Box()
 	if key != "" {
 		box = box.Key(key)
@@ -194,13 +194,13 @@ func renderPagerArrows(page *int, totalPages int, prevTip, nextTip string) {
 }
 
 func renderPagerBar(page *int, totalPages int, statusText, prevTip, nextTip string, minHeight float32) {
-	t := tokens()
+	t := design.TokensOf()
 	attrs := []style.Attr{style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)}
 	if minHeight > 0 {
 		attrs = append(attrs, style.MinHeight(minHeight))
 	}
 	row := ui.Row().Style(attrs...)
-	studioTooltipGroup(row, func() {
+	design.TooltipGroup(row, func() {
 		ui.Text(statusText).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.SingleLine(true))
 		ui.Box().Style(style.Grow(1))
 		renderPagerArrows(page, totalPages, prevTip, nextTip)
@@ -243,7 +243,7 @@ type flexTableCol struct {
 }
 
 func flexTableHeader(padX, colGap float32, roleRow bool, cols []flexTableCol) {
-	t := tokens()
+	t := design.TokensOf()
 	row := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(colGap), style.Padding(t.Space.Inset.NestedY, padX), style.Background(t.Color.Sunken))
 	if roleRow {
 		row.Role(ui.RoleRow)
@@ -253,7 +253,7 @@ func flexTableHeader(padX, colGap float32, roleRow bool, cols []flexTableCol) {
 		if roleRow {
 			el.Role(ui.RoleColumnHeader)
 		}
-		studioTooltipIfTruncated(el, text, text, t.Type.ShellLabel, true)
+		design.TooltipIfTruncated(el, text, text, t.Type.ShellLabel, true)
 		return el
 	}
 	row.Children(func() {
@@ -273,12 +273,12 @@ func flexTableHeader(padX, colGap float32, roleRow bool, cols []flexTableCol) {
 }
 
 func secondaryCaption(text string) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	return ui.Text(text).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 }
 
 func tertiaryCaption(text string) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	return ui.Text(text).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgTertiary))
 }
 
@@ -390,7 +390,7 @@ func kvNode(label string, value any, parent string, depth int, state *kvTreeStat
 	encoded, _ := json.Marshal(label)
 	path := parent + "/" + string(encoded)
 	theme := ui.Untrack(c.Theme)
-	t := tokens()
+	t := design.TokensOf()
 	indent := t.Space.Inset.ControlY + t.Space.Scale.S4*float32(depth)
 	switch value.(type) {
 	case map[string]any, []any:
@@ -414,15 +414,15 @@ func kvNode(label string, value any, parent string, depth int, state *kvTreeStat
 			return 0
 		}
 		var deg *ui.Animated
-		if motionAnimated() {
-			k := motionAccordion
-			deg = ui.AnimateTo(targetDeg, k.Curve(k.Tokens().Duration, motionEaseOut))
+		if design.MotionAnimated() {
+			k := design.MotionAccordion
+			deg = ui.AnimateTo(targetDeg, k.Curve(k.Tokens().Duration, design.MotionEaseOut))
 		}
 		row.Children(func() {
 			if deg != nil {
-				foldArrow(0).Style(ui.LivePose(ui.AnimatedPose{Rotate: deg}))
+				design.FoldArrow(0).Style(ui.LivePose(ui.AnimatedPose{Rotate: deg}))
 			} else {
-				foldArrow(0).Style(style.Rotate(targetDeg))
+				design.FoldArrow(0).Style(style.Rotate(targetDeg))
 			}
 			lbl := ui.Text(label).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 			tooltipOnParentIfTruncated(row, lbl, label, t.Type.Caption, 400)
@@ -445,7 +445,7 @@ func kvNode(label string, value any, parent string, depth int, state *kvTreeStat
 		row.Children(func() {
 			ui.Box().Style(style.Width(theme.Space(4)), style.Height(theme.Space(4)), style.NoShrink(true)).Role(ui.RoleNone)
 			keyEl := ui.Text(label).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MaxWidth(style.Percent(45)), style.MinWidth(0), style.SingleLine(true))
-			studioTooltipIfTruncated(keyEl, label, label, t.Type.Caption, false)
+			design.TooltipIfTruncated(keyEl, label, label, t.Type.Caption, false)
 			valStr := kvValue(label, value)
 			valAttrs := []style.Attr{style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0)}
 			if kvIsNumericValue(label, value, valStr) {

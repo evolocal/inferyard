@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"inferyard/studio/internal/core"
@@ -225,7 +226,7 @@ func (s *viewState) revealAsset(kind, name string) {
 }
 
 func engineEligibilityBadgeMinWidth() float32 {
-	return dotBadgeMinWidth(currentTheme().Rem(.86), dotBadgeChrome(sizeSM),
+	return dotBadgeMinWidth(currentTheme().Rem(.86), dotBadgeChrome(design.SizeSM),
 		tr("engine.badge.eligible"), tr("engine.badge.checking"), tr("common.unavailable"), tr("engine.badge.unknown"))
 }
 

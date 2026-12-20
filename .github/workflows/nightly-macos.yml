@@ -62,7 +62,7 @@ jobs:
           echo "Repro: mise run test:go-core"
           mise exec -- go vet ./internal/... ./cmd/...
           mise exec -- go run ./cmd/export-schemas --check
-          mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
+          mise exec -- go test -count=1 ./internal/... ./cmd/...
       - name: Build and smoke-test standalone Go inferyard & inferyardd binaries
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         shell: bash

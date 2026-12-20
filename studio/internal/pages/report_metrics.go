@@ -60,7 +60,7 @@ func reportExcludedNoteFor(v *int64) string {
 
 type reportMetricSpec struct {
 	icon                                  func() *ui.SVG
-	accentKind, noteKind, ratioKind       stateKind
+	accentKind, noteKind, ratioKind       design.StateKind
 	label, value, detail, subDetail, note string
 	hasRatio                              bool
 	ratio                                 float64
@@ -68,25 +68,25 @@ type reportMetricSpec struct {
 
 func reportMetricCell(spec reportMetricSpec) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	missing := spec.value == "—" || spec.value == "— / —"
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.Surface)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Start), s.Gap(t.Space.Rel.Atomic)).Children(func() {
 			if spec.icon != nil {
 				iconFg := t.Color.FgTertiary
-				if !missing && spec.accentKind != stateNeutral {
-					iconFg = semanticAccentColor(stateScale(spec.accentKind))
+				if !missing && spec.accentKind != design.StateNeutral {
+					iconFg = semanticAccentColor(design.StateScale(spec.accentKind))
 				}
 				ui.Box().Style(s.NoShrink(true)).Children(func() {
 					design.Icon(spec.icon).Style(s.Width(13), s.Height(13), s.TextColor(iconFg))
 				})
 			}
 			lblEl := secondaryCaption(spec.label).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(2))
-			studioTooltipIfTruncated(lblEl, spec.label, spec.label, t.Type.Caption, false)
+			design.TooltipIfTruncated(lblEl, spec.label, spec.label, t.Type.Caption, false)
 		})
 		ui.Text(spec.value).Style(s.FontWeight(s.Bold), s.FontSize(t.Type.MetricLarge), s.FontFeatures("tnum"), s.TextColor(pick(missing, t.Color.FgTertiary, t.Color.FgPrimary)), s.SingleLine(true)).Selectable()
 		if spec.hasRatio {
-			barColor := stateColor(spec.ratioKind)
+			barColor := design.TokensOf().State.ForKind(spec.ratioKind)
 			ui.Box().Style(s.Width(s.Fill), s.Height(4)).Draw(func(p *ui.Painter, r ui.Rect) {
 				if r.W <= 0 || r.H <= 0 {
 					return
@@ -120,11 +120,11 @@ func reportMetricCell(spec reportMetricSpec) {
 					noteW := c.ShapeText(spec.note, s.FontSize(t.Type.Caption), 0).Width
 					if noteW > 110 {
 						fg := t.Color.FgSecondary
-						if spec.noteKind != stateNeutral {
-							fg = stateScale(spec.noteKind).Fg
+						if spec.noteKind != design.StateNeutral {
+							fg = design.StateScale(spec.noteKind).Fg
 						}
 						noteEl := ui.Text(spec.note).Style(s.FontSize(t.Type.Caption), s.TextColor(fg), s.MinWidth(0), s.MaxLines(2))
-						studioTooltipIfTruncated(noteEl, spec.note, spec.note, t.Type.Caption, false)
+						design.TooltipIfTruncated(noteEl, spec.note, spec.note, t.Type.Caption, false)
 					} else {
 						smBadge(spec.note, spec.noteKind, badgeSoft)
 					}
@@ -138,36 +138,36 @@ func reportQualityMetricSpec(quality core.ReportQuality) reportMetricSpec {
 	qualityValue, qualityDetail := reportPassRate(quality)
 	hasRatio := quality.Complete && quality.Numerator != nil && quality.Denominator != nil && *quality.Denominator > 0
 	var ratio float64
-	ratioKind := stateSuccess
+	ratioKind := design.StateSuccess
 	if hasRatio {
 		ratio = float64(*quality.Numerator) / float64(*quality.Denominator)
 		if ratio < 0.5 {
-			ratioKind = stateWarning
+			ratioKind = design.StateWarning
 		}
 	}
 	return reportMetricSpec{
 		icon: remixicon.CircleCheck, accentKind: ratioKind, label: tr("reports.metrics.answer_pass"),
 		value: qualityValue, detail: qualityDetail, note: pick(!quality.Complete, tr("reports.metrics.partial_scoring"), ""),
-		noteKind: stateWarning, hasRatio: hasRatio, ratio: ratio, ratioKind: ratioKind,
+		noteKind: design.StateWarning, hasRatio: hasRatio, ratio: ratio, ratioKind: ratioKind,
 	}
 }
 
 func reportCompletionMetricSpec(comp core.ReportCounts) reportMetricSpec {
 	hasRatio := comp.Numerator != nil && comp.Denominator != nil && *comp.Denominator > 0
 	var ratio float64
-	ratioKind := stateInfo
+	ratioKind := design.StateInfo
 	if hasRatio {
 		ratio = float64(*comp.Numerator) / float64(*comp.Denominator)
 		if *comp.Numerator == *comp.Denominator {
-			ratioKind = stateSuccess
+			ratioKind = design.StateSuccess
 		} else if ratio < 0.5 {
-			ratioKind = stateWarning
+			ratioKind = design.StateWarning
 		}
 	}
 	return reportMetricSpec{
 		icon: remixicon.Activity, accentKind: ratioKind, label: tr("reports.metrics.request_completion"),
 		value: reportRate(comp), detail: tr("reports.metrics.request_completion_detail"),
-		note: reportExcludedNoteFor(comp.Excluded), noteKind: stateNeutral,
+		note: reportExcludedNoteFor(comp.Excluded), noteKind: design.StateNeutral,
 		hasRatio: hasRatio, ratio: ratio, ratioKind: ratioKind,
 	}
 }
@@ -187,21 +187,21 @@ func reportMetricsSpecs(run core.ReportRun) []reportMetricSpec {
 		reportQualityMetricSpec(d.Quality),
 		reportCompletionMetricSpec(run.Summary.CompletionRate),
 		{
-			icon: remixicon.Clock, accentKind: stateInfo, label: tr("common.metric.median_latency"),
+			icon: remixicon.Clock, accentKind: design.StateInfo, label: tr("common.metric.median_latency"),
 			value: reportScaled(d.Latency.P50, 1000, "s"), detail: trf("reports.metrics.valid_samples", "count", latencyCount),
-			subDetail: latencyP95Sub, note: reportExcludedNoteFor(d.Latency.Excluded), noteKind: stateNeutral,
+			subDetail: latencyP95Sub, note: reportExcludedNoteFor(d.Latency.Excluded), noteKind: design.StateNeutral,
 		},
 		{
-			icon: remixicon.HardDrive, accentKind: stateActive, label: tr("reports.metrics.peak_rss"),
+			icon: remixicon.HardDrive, accentKind: design.StateActive, label: tr("reports.metrics.peak_rss"),
 			value:  reportScaled(d.SampledPeakRSSBytes, 1<<30, "GiB"),
 			detail: trf("reports.metrics.min_system_available_detail", "value", strings.ReplaceAll(available, " ", "\u00a0")),
-			note:   reportMemoryReasonFor(d.SampledPeakRSSReason), noteKind: stateNeutral,
+			note:   reportMemoryReasonFor(d.SampledPeakRSSReason), noteKind: design.StateNeutral,
 		},
 	}
 }
 
 func renderReportMetricsGrid(metrics []reportMetricSpec, osOps osOpsBreakdown, qualityComplete bool) {
-	card := applyMaterial(ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0)), materialCard)
+	card := design.ApplyMaterial(ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0)), design.MaterialCard)
 	columns := gridColumnsForWidth(containerWidth(card, 0), 185, 1, 4)
 	if columns == 3 {
 		columns = 2
@@ -262,13 +262,13 @@ func reportFactSummary(run core.ReportRun) {
 
 func reportStatRow(label, value string, muted bool) {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	isMuted := muted || value == "" || value == "—"
 	lblNatW := c.ShapeText(label, s.FontSize(t.Type.Caption), 0).Width
 	lblMinW := min(float32(160), float32(math.Ceil(float64(lblNatW)))+2)
 	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.ControlY, 0)).Children(func() {
 		lblEl := secondaryCaption(label).Style(s.Grow(1), s.MinWidth(lblMinW), s.SingleLine(true))
-		studioTooltipIfTruncated(lblEl, label, label, t.Type.Caption, false)
+		design.TooltipIfTruncated(lblEl, label, label, t.Type.Caption, false)
 		valAttrs := []s.Attr{s.FontFeatures("tnum"), s.TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)), s.MinWidth(0)}
 		if !isMuted {
 			valAttrs = append(valAttrs, s.FontWeight(s.Bold))
@@ -279,7 +279,7 @@ func reportStatRow(label, value string, muted bool) {
 }
 
 func reportTelemetryBand(run core.ReportRun) {
-	t := tokens()
+	t := design.TokensOf()
 	renderPane := func(icon func() *ui.SVG, title string, body func()) {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space.Rel.Tight), s.Padding(t.Card.PaddingY, t.Card.PaddingX)).Children(func() {
 			hCenter(t.Space.Rel.Tight, func() {
@@ -295,7 +295,7 @@ func reportTelemetryBand(run core.ReportRun) {
 	right := func() {
 		renderPane(remixicon.Clock, tr("reports.intervals.title"), func() { reportOutputIntervalsBody(run) })
 	}
-	card := applyMaterial(ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0)), materialCard)
+	card := design.ApplyMaterial(ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0)), design.MaterialCard)
 	compact := isCompactContainer(card, 0)
 	card.Children(func() {
 		if compact {
@@ -353,7 +353,7 @@ func reportThroughputReasonFor(reason *string) string {
 	if raw == "" {
 		return "—"
 	}
-	if msg, ok := l10nLookupPrefix(contextLocale(), "reports.throughput.reason.", raw); ok {
+	if msg, ok := l10nLookupPrefix(design.ContextLocale(), "reports.throughput.reason.", raw); ok {
 		return msg
 	}
 	return raw
@@ -397,7 +397,7 @@ func reportMilliseconds(value *float64) string {
 }
 
 func reportIntervalReasonFor(reason *string) string {
-	raw, loc := emptyText(reason), contextLocale()
+	raw, loc := emptyText(reason), design.ContextLocale()
 	if msg, ok := l10nLookupPrefix(loc, "reports.intervals.reason.", raw); ok {
 		return msg
 	}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func updateBadgePresentationFor(locale string, st core.UpdateState) (label string, kind stateKind, icon func() *ui.SVG, animated bool) {
+func updateBadgePresentationFor(locale string, st core.UpdateState) (label string, kind design.StateKind, icon func() *ui.SVG, animated bool) {
 	ver := ""
 	if st.Release != nil {
 		ver = st.Release.Version
@@ -21,55 +22,55 @@ func updateBadgePresentationFor(locale string, st core.UpdateState) (label strin
 	switch st.State {
 	case core.UpdateAvailable:
 		if ver == "" {
-			return l10n.T(locale, "update.badge.available"), stateActive, remixicon.ArrowUp, false
+			return l10n.T(locale, "update.badge.available"), design.StateActive, remixicon.ArrowUp, false
 		}
-		return l10n.Tf(locale, "update.badge.available_version", "version", ver), stateActive, remixicon.ArrowUp, false
+		return l10n.Tf(locale, "update.badge.available_version", "version", ver), design.StateActive, remixicon.ArrowUp, false
 	case core.UpdateDownloading:
 		if st.TotalBytes != nil && *st.TotalBytes > 0 && st.DownloadedBytes >= 0 {
 			pct := min(100.0, float64(st.DownloadedBytes)*100/float64(*st.TotalBytes))
-			return l10n.Tf(locale, "update.badge.downloading_pct", "pct", fmt.Sprintf("%.0f", pct)), stateActive, remixicon.Download, true
+			return l10n.Tf(locale, "update.badge.downloading_pct", "pct", fmt.Sprintf("%.0f", pct)), design.StateActive, remixicon.Download, true
 		}
-		return l10n.T(locale, "update.badge.downloading"), stateActive, remixicon.Download, true
+		return l10n.T(locale, "update.badge.downloading"), design.StateActive, remixicon.Download, true
 	case core.UpdateVerifying:
-		return l10n.T(locale, "update.badge.verifying"), stateActive, remixicon.RefreshCw, true
+		return l10n.T(locale, "update.badge.verifying"), design.StateActive, remixicon.RefreshCw, true
 	case core.UpdateApplying:
-		return l10n.T(locale, "update.badge.applying"), stateActive, remixicon.RefreshCw, true
+		return l10n.T(locale, "update.badge.applying"), design.StateActive, remixicon.RefreshCw, true
 	case core.UpdateError:
 		if st.Release != nil {
-			return l10n.T(locale, "update.badge.error"), stateDanger, remixicon.CircleAlert, false
+			return l10n.T(locale, "update.badge.error"), design.StateDanger, remixicon.CircleAlert, false
 		}
 	}
-	return "", stateNeutral, remixicon.Info, false
+	return "", design.StateNeutral, remixicon.Info, false
 }
 
-func updateSettingsStatusFor(locale string, st core.UpdateState) (string, stateKind) {
+func updateSettingsStatusFor(locale string, st core.UpdateState) (string, design.StateKind) {
 	switch st.State {
 	case core.UpdateChecking:
 		if st.ManualCheck {
-			return l10n.T(locale, "update.status.checking"), stateActive
+			return l10n.T(locale, "update.status.checking"), design.StateActive
 		}
 	case core.UpdateUpToDate:
-		return l10n.T(locale, "update.status.up_to_date"), stateSuccess
+		return l10n.T(locale, "update.status.up_to_date"), design.StateSuccess
 	case core.UpdateAvailable:
 		if st.Release != nil {
-			return l10n.Tf(locale, "update.status.available_version", "version", st.Release.Version), stateActive
+			return l10n.Tf(locale, "update.status.available_version", "version", st.Release.Version), design.StateActive
 		}
-		return l10n.T(locale, "update.badge.available"), stateActive
+		return l10n.T(locale, "update.badge.available"), design.StateActive
 	case core.UpdateDownloading:
-		return l10n.Tf(locale, "update.status.downloading", "progress", formatUpdateProgress(st)), stateActive
+		return l10n.Tf(locale, "update.status.downloading", "progress", formatUpdateProgress(st)), design.StateActive
 	case core.UpdateVerifying:
-		return l10n.T(locale, "update.status.verifying"), stateActive
+		return l10n.T(locale, "update.status.verifying"), design.StateActive
 	case core.UpdateReadyToApply:
 		if st.Release != nil {
-			return l10n.Tf(locale, "update.status.ready_version", "version", st.Release.Version), stateSuccess
+			return l10n.Tf(locale, "update.status.ready_version", "version", st.Release.Version), design.StateSuccess
 		}
-		return l10n.T(locale, "update.status.ready"), stateSuccess
+		return l10n.T(locale, "update.status.ready"), design.StateSuccess
 	case core.UpdateApplying:
-		return l10n.T(locale, "update.status.applying"), stateActive
+		return l10n.T(locale, "update.status.applying"), design.StateActive
 	case core.UpdateError:
-		return cmp.Or(st.ErrorMessage, l10n.T(locale, "update.status.check_failed")), stateDanger
+		return cmp.Or(st.ErrorMessage, l10n.T(locale, "update.status.check_failed")), design.StateDanger
 	}
-	return "", stateNeutral
+	return "", design.StateNeutral
 }
 
 func isUpdateCheckError(code string) bool {

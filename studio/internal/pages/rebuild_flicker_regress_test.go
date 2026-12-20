@@ -109,15 +109,15 @@ func TestEnginesPageActiveVenvUpdateDoesNotFlickerOrBumpRev(t *testing.T) {
 
 	// Advancing clock by 1500ms updates elapsed text locally with ZERO global rev bumps.
 	revBefore, hubBefore := s.revSig().Peek(), hub.rev.Peek()
-	elapsed10 := formatPolystrataPhaseElapsedFor(contextLocale(), 10*time.Second)
+	elapsed10 := formatPolystrataPhaseElapsedFor(design.ContextLocale(), 10*time.Second)
 	requireTexts(t, tt, elapsed10)
 	tt.Advance(1500 * time.Millisecond)
 	tt.Frame()
 	if tt.HasText(elapsed10) {
 		t.Fatalf("expected live elapsed text %q to advance after 1500ms, texts=%v", elapsed10, tt.Texts())
 	}
-	elapsed11 := formatPolystrataPhaseElapsedFor(contextLocale(), 11*time.Second)
-	elapsed12 := formatPolystrataPhaseElapsedFor(contextLocale(), 12*time.Second)
+	elapsed11 := formatPolystrataPhaseElapsedFor(design.ContextLocale(), 11*time.Second)
+	elapsed12 := formatPolystrataPhaseElapsedFor(design.ContextLocale(), 12*time.Second)
 	if !tt.HasText(elapsed11) && !tt.HasText(elapsed12) {
 		t.Fatalf("expected updated elapsed text (%q or %q), texts=%v", elapsed11, elapsed12, tt.Texts())
 	}
@@ -230,7 +230,7 @@ func TestCaseDetailDrawerPreservesScrollAndSkipsReplayAcrossRebuilds(t *testing.
 	}
 	item := caseDetailItem{
 		Key: "case-scroll-1", CaseID: "CASE-SCROLL-01", Category: "coding",
-		StateLabel: "Passed", StateKind: stateSuccess,
+		StateLabel: "Passed", StateKind: design.StateSuccess,
 		Prompt: longPrompt.String(), Response: longResp.String(),
 		Index: 0, Total: 3,
 	}
@@ -284,7 +284,7 @@ func TestStudioNotificationsDoNotReplayOrBumpGlobalRevOnTimers(t *testing.T) {
 	s := readyState("overview")
 	s.pushNotification(studioNotification{
 		Title: "Engine Upgrade Ready", Body: "oMLX 0.8.7 finished installing cleanly.",
-		Kind: stateSuccess, AutoDismissAfter: 3500 * time.Millisecond,
+		Kind: design.StateSuccess, AutoDismissAfter: 3500 * time.Millisecond,
 	})
 	var hub *windowSignalHub
 	tt := animatedReactiveTester(t, s, 960, 640, func() {
@@ -312,7 +312,7 @@ func TestStudioNotificationsDoNotReplayOrBumpGlobalRevOnTimers(t *testing.T) {
 	// Hover + leave + expiry timers must run purely on notifOverlayState.tick without bumping global revs.
 	uiRevBefore, hubRevBefore := s.revSig().Peek(), hub.rev.Peek()
 	tt.MoveTo(titleRect.Center())
-	tt.Advance(cardOpenDelay + 100*time.Millisecond)
+	tt.Advance(design.CardOpenDelay + 100*time.Millisecond)
 	tt.Frame()
 	tt.MoveTo(ui.Point{X: 12, Y: 12})
 	tt.Advance(5 * time.Second)
@@ -336,7 +336,7 @@ func TestStudioPopoverSurvivesRebuildWithoutReplay(t *testing.T) {
 				open = !open
 				s.notify()
 			})
-			studioPopover(anchor, &open, popoverMotion{kind: motionMenu, width: 220}, func(panel ui.Element) {
+			studioPopover(anchor, &open, popoverMotion{kind: design.MotionMenu, width: 220}, func(panel ui.Element) {
 				popoverBody(panel, func() {
 					ui.Text("Popover Stable Body")
 				})

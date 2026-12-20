@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"strings"
 	"time"
 	"weak"
@@ -95,12 +96,12 @@ func renderLiveElapsedText(startedAt string, format func(time.Duration) string, 
 }
 
 func captionNumSignal(sig *ui.Signal[string]) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	return ui.Textf("%s", sig).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.FontFeatures("tnum"))
 }
 
 func (s *viewState) taskElapsedSignal(startedAt, prefix string) (*ui.Signal[string], string) {
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	return liveElapsedSignal(safeCurrentContext(), startedAt, func(elapsed time.Duration) string {
 		text := l10n.Tf(loc, "common.elapsed.running", "duration", formatElapsedDurationFor(loc, elapsed))
 		if prefix != "" {

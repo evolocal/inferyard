@@ -23,7 +23,6 @@ import (
 	"inferyard/studio/internal/desktop"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/mcp"
-	_ "inferyard/studio/internal/mygol10n"
 	"inferyard/studio/internal/pages"
 )
 

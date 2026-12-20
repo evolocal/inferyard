@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"inferyard/studio/internal/design"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -181,7 +182,7 @@ func expandNotifStackCard(t *testing.T, tt *ui.Tester, title string) {
 	btn := requireRole(t, tt, ui.RoleButton, title)
 	tt.MoveTo(ui.Point{X: btn.Bounds.X + 12, Y: btn.Bounds.Y + 12})
 	tt.Frame()
-	tt.Advance(cardOpenDelay + 20*time.Millisecond)
+	tt.Advance(design.CardOpenDelay + 20*time.Millisecond)
 	tt.Frame()
 }
 
@@ -191,10 +192,10 @@ func TestShellOverlaysNotificationsStackAndBellInboxHeadless(t *testing.T) {
 	t.Run("floating_stack_expand_long_body_action_esc_and_clear_all", func(t *testing.T) {
 		s, actionFired := readyState("chat"), false
 		longBody := strings.Repeat("Detailed diagnostic status message for model evaluation run. ", 6)
-		s.pushNotification(studioNotification{Key: "k-1", Title: "Notice One", Body: "First item body", Kind: stateInfo})
-		s.pushNotification(studioNotification{Key: "k-2", Title: "Notice Two", Body: "Second item body", Kind: stateDanger, NeedsDecision: true})
+		s.pushNotification(studioNotification{Key: "k-1", Title: "Notice One", Body: "First item body", Kind: design.StateInfo})
+		s.pushNotification(studioNotification{Key: "k-2", Title: "Notice Two", Body: "Second item body", Kind: design.StateDanger, NeedsDecision: true})
 		s.pushNotification(studioNotification{
-			Key: "k-3", Title: "Notice Three", Body: longBody, Kind: stateWarning, NeedsDecision: true,
+			Key: "k-3", Title: "Notice Three", Body: longBody, Kind: design.StateWarning, NeedsDecision: true,
 			Primary: &notificationAction{Label: "Inspect Run", OnClick: func() { actionFired = true }},
 		})
 
@@ -232,8 +233,8 @@ func TestShellOverlaysNotificationsStackAndBellInboxHeadless(t *testing.T) {
 			t.Fatalf("expected Esc on focused card to dismiss Notice Two, remaining=%d", len(nc.screenItems()))
 		}
 		// Single dismiss via X button, then click-expand and click Clear All.
-		s.pushNotification(studioNotification{Key: "k-4", Title: "Notice Four", Body: "Fourth", Kind: stateInfo})
-		s.pushNotification(studioNotification{Key: "k-5", Title: "Notice Five", Body: "Fifth", Kind: stateInfo})
+		s.pushNotification(studioNotification{Key: "k-4", Title: "Notice Four", Body: "Fourth", Kind: design.StateInfo})
+		s.pushNotification(studioNotification{Key: "k-5", Title: "Notice Five", Body: "Fifth", Kind: design.StateInfo})
 		s.notify()
 		tt.Frame()
 		overlayClickFrame(t, tt, l10n.TRf("notif.dismiss_title", "title", "Notice Five"))
@@ -255,12 +256,12 @@ func TestShellOverlaysNotificationsStackAndBellInboxHeadless(t *testing.T) {
 
 	t.Run("bell_inbox_unread_badge_action_dismiss_and_mark_all_read", func(t *testing.T) {
 		s, inboxAction := readyState("chat"), false
-		s.pushNotification(studioNotification{Key: "i-1", Title: "Alert Alpha", Body: "Needs review", Kind: stateDanger, NeedsDecision: true})
+		s.pushNotification(studioNotification{Key: "i-1", Title: "Alert Alpha", Body: "Needs review", Kind: design.StateDanger, NeedsDecision: true})
 		s.pushNotification(studioNotification{
-			Key: "i-2", Title: "Alert Beta", Body: "Take action", Kind: stateWarning, NeedsDecision: true,
+			Key: "i-2", Title: "Alert Beta", Body: "Take action", Kind: design.StateWarning, NeedsDecision: true,
 			Primary: &notificationAction{Label: "Fix Now", OnClick: func() { inboxAction = true }},
 		})
-		s.pushNotification(studioNotification{Key: "i-3", Title: "Info Gamma", Body: "Passive info", Kind: stateSuccess})
+		s.pushNotification(studioNotification{Key: "i-3", Title: "Info Gamma", Body: "Passive info", Kind: design.StateSuccess})
 
 		tt := renderThemed(s.sidebarFooterBar, 960, 640)
 		defer tt.Close()
@@ -473,7 +474,9 @@ func TestShellOverlaysWorkspaceLiveDotsAndUnifiedBackHeadless(t *testing.T) {
 		checkBack(l10n.TR("benchmarks.action.back_list"), func() bool { return s.openedSweepID() == "" }, "sweep result back failed")
 		s.selected, s.reportsTab = "reports", reportsTabSweeps
 		s.openSweepFromReports("sw-back", "")
-		checkBack(l10n.TR("reports.sweeps.back"), func() bool { return s.openedSweepID() == "" && s.selected == "reports" && s.reportsTab == reportsTabSweeps }, "sweep returnToReports back failed")
+		checkBack(l10n.TR("reports.sweeps.back"), func() bool {
+			return s.openedSweepID() == "" && s.selected == "reports" && s.reportsTab == reportsTabSweeps
+		}, "sweep returnToReports back failed")
 		s.selected, s.benchFlowOpen, s.historyFromFlow = "benchmarks", true, true
 		checkBack(l10n.TR("benchmarks.action.back_list"), func() bool { return !s.benchFlowOpen && !s.historyFromFlow }, "benchmark flow back failed")
 	})

@@ -3,6 +3,7 @@ package design
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -30,8 +31,8 @@ func StreamText(text string, opts StreamTextOptions) ui.Element {
 	return StreamRichText(opts)
 }
 
-// StreamRichText renders spans with the active StreamBuffer's transition effect.
-// Once settled (or when Buffer is nil), it renders plain ui.RichText with
+// StreamRichText renders spans with smooth opacity fade-in for newly arrived
+// chunks. Once settled (or when Buffer is nil), it renders plain ui.Spans with
 // identical font, wrapping, and dimensions.
 func StreamRichText(opts StreamTextOptions) ui.Element {
 	c := ui.Current()
@@ -39,39 +40,21 @@ func StreamRichText(opts StreamTextOptions) ui.Element {
 		return buildBaseRichText(opts.Key, opts.Spans, opts, false)
 	}
 	now := c.Now()
-	eff := opts.Buffer.Cfg.Effect
 	totalRunes := countSpansRunes(opts.Spans)
 	if totalRunes == 0 {
 		return buildBaseRichText(opts.Key, opts.Spans, opts, false)
 	}
-
-	// Fast path: if every rune in this block is already settled, render plain text directly.
-	if blockAlreadySettled(opts.Buffer, opts.RuneOffset, totalRunes, opts.SpanRuneOffsets, opts.Spans, now, opts.Reduced) {
+	endRune := opts.RuneOffset + totalRunes
+	if len(opts.SpanRuneOffsets) == len(opts.Spans) {
+		last := len(opts.Spans) - 1
+		endRune = max(endRune, opts.SpanRuneOffsets[last]+utf8.RuneCountInString(opts.Spans[last].Text))
+	}
+	fadeMs := streamFadeDurationMs(opts.Reduced)
+	if !opts.Buffer.blockFadeActive(opts.RuneOffset, endRune, now, fadeMs) {
 		return buildBaseRichText(opts.Key, opts.Spans, opts, false)
 	}
-
-	if opts.Reduced {
-		styled := styleSpansReducedMotion(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, opts.Color, opts.Buffer, now)
-		return buildBaseRichText(opts.Key, styled, opts, true)
-	}
-
-	switch eff {
-	case StreamEffectBlurIn:
-		styled := styleSpansBlurIn(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, opts.Font.Size, opts.Color, opts.Buffer, now)
-		return buildBaseRichText(opts.Key, styled, opts, true)
-	case StreamEffectRise:
-		styled := styleSpansRise(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, opts.Font.Size, opts.Color, opts.Buffer, now)
-		return buildBaseRichText(opts.Key, styled, opts, true)
-	case StreamEffectSoftEdge:
-		styled := styleSpansSoftEdge(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, opts.Color, opts.Dark, opts.Buffer)
-		return buildBaseRichText(opts.Key, styled, opts, true)
-	case StreamEffectDecode:
-		return renderOverlayStreamText(opts, StreamEffectDecode)
-	case StreamEffectPixelTrail:
-		return renderOverlayStreamText(opts, StreamEffectPixelTrail)
-	default:
-		return buildBaseRichText(opts.Key, opts.Spans, opts, false)
-	}
+	styled := styleSpansFadeIn(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, opts.Color, opts.Buffer, now, fadeMs)
+	return buildBaseRichText(opts.Key, styled, opts, true)
 }
 
 func streamFontStyle(font ui.Font, lineHeight float32) s.Attr {
@@ -136,116 +119,26 @@ func buildBaseRichText(key string, spans []ui.Span, opts StreamTextOptions, tran
 func countSpansRunes(spans []ui.Span) int {
 	n := 0
 	for _, sp := range spans {
-		n += len([]rune(sp.Text))
+		n += utf8.RuneCountInString(sp.Text)
 	}
 	return n
 }
 
-func blockAlreadySettled(buf *StreamBuffer, runeOffset, runeCount int, spanOffsets []int, spans []ui.Span, now time.Time, reduced bool) bool {
-	endRune := runeOffset + runeCount
-	if len(spanOffsets) == len(spans) && len(spans) > 0 {
-		last := len(spans) - 1
-		endRune = max(endRune, spanOffsets[last]+len([]rune(spans[last].Text)))
-	}
-	if !reduced {
-		clearDist := effectClearDistance(buf.Cfg.Effect)
-		if clearDist > 0 && buf.Front()-float64(endRune-1) < clearDist {
-			return false
-		}
-	}
-	durMs := effectAgeDurationMs(buf.Cfg.Effect, reduced)
-	if durMs <= 0 {
-		return true
-	}
-	for _, u := range buf.VisibleUnits() {
-		if u.EndRune <= runeOffset {
-			continue
-		}
-		if u.StartRune >= endRune {
-			break
-		}
-		if ts, ok := buf.UnitBirth(u.StartRune); ok {
-			if now.Sub(ts).Seconds()*1000 < durMs {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func unitBirthForRune(buf *StreamBuffer, globalRune int) (time.Time, bool) {
-	if ts, ok := buf.UnitBirth(globalRune); ok {
-		return ts, true
-	}
-	units := buf.VisibleUnits()
-	lo, hi := 0, len(units)-1
-	for lo <= hi {
-		mid := (lo + hi) / 2
-		u := units[mid]
-		if globalRune < u.StartRune {
-			hi = mid - 1
-		} else if globalRune >= u.EndRune {
-			lo = mid + 1
-		} else {
-			return buf.UnitBirth(u.StartRune)
-		}
-	}
-	return time.Time{}, false
-}
-
-type streamBaseSpan struct {
-	color         s.Color
-	bg            s.Color
-	baselineShift float32
-}
-
-// streamSpanOverlay is a comparable style key describing per-rune visual overrides
-// layered on top of a base ui.Span, allowing adjacent runes with identical visual
-// attributes to coalesce without comparing non-comparable ui.Span values.
 type streamSpanOverlay struct {
-	color         s.Color
-	hasColor      bool
-	bg            s.Color
-	hasBg         bool
-	baselineShift float32
-	hasBaseline   bool
-	shadowBlur    float32
-	shadowColor   s.Color
-	hasShadow     bool
-}
-
-func resolveBaseSpan(sp ui.Span, fallback s.Color) streamBaseSpan {
-	r := s.Resolve(sp.Style)
-	col := fallback
-	if c := r.TextColor(); c.IsSet() && c.A > 0 {
-		col = c
-	}
-	return streamBaseSpan{
-		color:         col,
-		bg:            r.Background(),
-		baselineShift: r.BaselineShift(),
-	}
+	color    s.Color
+	bg       s.Color
+	hasBg    bool
 }
 
 func applyStreamOverlay(base ui.Span, text string, ov streamSpanOverlay) ui.Span {
-	var attrs [5]s.Attr
+	var attrs [3]s.Attr
 	n := 0
 	attrs[n] = base.Style
 	n++
-	if ov.hasColor {
-		attrs[n] = s.TextColor(ov.color)
-		n++
-	}
+	attrs[n] = s.TextColor(ov.color)
+	n++
 	if ov.hasBg {
 		attrs[n] = s.Background(ov.bg)
-		n++
-	}
-	if ov.hasBaseline {
-		attrs[n] = s.BaselineShift(ov.baselineShift)
-		n++
-	}
-	if ov.hasShadow {
-		attrs[n] = ui.TextShadow(0, 0, ov.shadowBlur, ov.shadowColor)
 		n++
 	}
 	out := base
@@ -254,27 +147,33 @@ func applyStreamOverlay(base ui.Span, text string, ov streamSpanOverlay) ui.Span
 	return out
 }
 
-// splitStyledSpans applies styleFn(globalRuneIdx, baseMeta) per rune while
-// coalescing adjacent runes with identical visual attributes into single spans.
-func splitStyledSpans(
+func styleSpansFadeIn(
 	spans []ui.Span,
 	runeOffset int,
 	spanOffsets []int,
 	fallback s.Color,
-	styleFn func(globalRune int, base streamBaseSpan) streamSpanOverlay,
+	buf *StreamBuffer,
+	now time.Time,
+	fadeMs float64,
 ) []ui.Span {
-	out := make([]ui.Span, 0, len(spans)+8)
+	out := make([]ui.Span, 0, len(spans)+4)
 	pos := runeOffset
 	useExplicit := len(spanOffsets) == len(spans)
 	for si, sp := range spans {
 		if useExplicit {
 			pos = spanOffsets[si]
 		}
-		runes := []rune(sp.Text)
-		if len(runes) == 0 {
+		if sp.Text == "" {
 			continue
 		}
-		baseMeta := resolveBaseSpan(sp, fallback)
+		r := s.Resolve(sp.Style)
+		baseColor := fallback
+		if c := r.TextColor(); c.IsSet() && c.A > 0 {
+			baseColor = c
+		}
+		baseBg := r.Background()
+		hasBaseBg := baseBg.IsSet() && baseBg.A > 0
+
 		var runBuf strings.Builder
 		var curOv streamSpanOverlay
 		hasCur := false
@@ -285,15 +184,26 @@ func splitStyledSpans(
 			out = append(out, applyStreamOverlay(sp, runBuf.String(), curOv))
 			runBuf.Reset()
 		}
-		for _, r := range runes {
-			ov := styleFn(pos, baseMeta)
+		for _, ch := range sp.Text {
+			alpha := float32(1.0)
+			if ts, ok := buf.BirthForRune(pos); ok {
+				ageMs := now.Sub(ts).Seconds() * 1000
+				if ageMs < fadeMs {
+					alpha = float32(StreamEaseOut(max(0, ageMs/fadeMs)))
+				}
+			}
+			ov := streamSpanOverlay{color: baseColor.Alpha(alpha)}
+			if hasBaseBg && alpha < 1.0 {
+				ov.bg = baseBg.Alpha(alpha)
+				ov.hasBg = true
+			}
 			if hasCur && ov == curOv {
-				runBuf.WriteRune(r)
+				runBuf.WriteRune(ch)
 			} else {
 				flush()
 				curOv = ov
 				hasCur = true
-				runBuf.WriteRune(r)
+				runBuf.WriteRune(ch)
 			}
 			pos++
 		}
@@ -303,143 +213,4 @@ func splitStyledSpans(
 		return spans
 	}
 	return out
-}
-
-func explicitColorOverlay(base streamBaseSpan) streamSpanOverlay {
-	return streamSpanOverlay{color: base.color, hasColor: true}
-}
-
-func styleSpansReducedMotion(spans []ui.Span, runeOffset int, spanOffsets []int, fallback s.Color, buf *StreamBuffer, now time.Time) []ui.Span {
-	return splitStyledSpans(spans, runeOffset, spanOffsets, fallback, func(pos int, base streamBaseSpan) streamSpanOverlay {
-		ts, ok := unitBirthForRune(buf, pos)
-		if !ok {
-			return explicitColorOverlay(base)
-		}
-		ageMs := now.Sub(ts).Seconds() * 1000
-		if ageMs >= StreamReducedMotionFadeMs {
-			return explicitColorOverlay(base)
-		}
-		alpha := float32(StreamEaseOut(max(0, ageMs/StreamReducedMotionFadeMs)))
-		ov := streamSpanOverlay{color: base.color.Alpha(alpha), hasColor: true}
-		if base.bg.IsSet() && base.bg.A > 0 {
-			ov.bg = base.bg.Alpha(alpha)
-			ov.hasBg = true
-		}
-		return ov
-	})
-}
-
-func styleSpansBlurIn(spans []ui.Span, runeOffset int, spanOffsets []int, fontSize float32, fallback s.Color, buf *StreamBuffer, now time.Time) []ui.Span {
-	if fontSize <= 0 {
-		fontSize = 14
-	}
-	blurClearMs := StreamBlurInDurationMs * StreamBlurInClearFrac
-	maxSigma := StreamBlurInSigmaEm * fontSize
-	return splitStyledSpans(spans, runeOffset, spanOffsets, fallback, func(pos int, base streamBaseSpan) streamSpanOverlay {
-		ts, ok := unitBirthForRune(buf, pos)
-		if !ok {
-			return explicitColorOverlay(base)
-		}
-		ageMs := now.Sub(ts).Seconds() * 1000
-		if ageMs >= StreamBlurInDurationMs {
-			return explicitColorOverlay(base)
-		}
-		opacity := float32(StreamEaseOut(max(0, ageMs/StreamBlurInDurationMs)))
-		ov := streamSpanOverlay{hasColor: true}
-		if base.bg.IsSet() && base.bg.A > 0 {
-			ov.bg = base.bg.Alpha(opacity)
-			ov.hasBg = true
-		}
-		// Blur clears within the first 60% of duration; drop filter completely once gone.
-		if ageMs < blurClearMs {
-			blurFrac := float32(1.0 - StreamEaseOut(max(0, ageMs/blurClearMs)))
-			sigma := maxSigma * blurFrac
-			if sigma > 0.05 {
-				ov.color = base.color.Alpha(opacity * (1.0 - 0.80*blurFrac))
-				ov.shadowBlur = sigma
-				ov.shadowColor = base.color.Alpha(opacity * 0.85 * blurFrac)
-				ov.hasShadow = true
-				return ov
-			}
-		}
-		ov.color = base.color.Alpha(opacity)
-		return ov
-	})
-}
-
-func styleSpansRise(spans []ui.Span, runeOffset int, spanOffsets []int, fontSize float32, fallback s.Color, buf *StreamBuffer, now time.Time) []ui.Span {
-	if fontSize <= 0 {
-		fontSize = 14
-	}
-	maxLift := StreamRiseDistanceEm * fontSize
-	maxBlur := StreamRiseBlurEm * fontSize
-	return splitStyledSpans(spans, runeOffset, spanOffsets, fallback, func(pos int, base streamBaseSpan) streamSpanOverlay {
-		ts, ok := unitBirthForRune(buf, pos)
-		if !ok {
-			return explicitColorOverlay(base)
-		}
-		ageMs := now.Sub(ts).Seconds() * 1000
-		if ageMs >= StreamRiseDurationMs {
-			return explicitColorOverlay(base)
-		}
-		e := float32(StreamEaseOut(max(0, ageMs/StreamRiseDurationMs)))
-		rem := 1.0 - e
-		ov := streamSpanOverlay{
-			hasColor:      true,
-			baselineShift: base.baselineShift - maxLift*rem,
-			hasBaseline:   true,
-		}
-		if base.bg.IsSet() && base.bg.A > 0 {
-			ov.bg = base.bg.Alpha(e)
-			ov.hasBg = true
-		}
-		if sigma := maxBlur * rem; sigma > 0.05 {
-			ov.color = base.color.Alpha(e * (1.0 - 0.65*rem))
-			ov.shadowBlur = sigma
-			ov.shadowColor = base.color.Alpha(e * 0.75 * rem)
-			ov.hasShadow = true
-		} else {
-			ov.color = base.color.Alpha(e)
-		}
-		return ov
-	})
-}
-
-func streamAccentOklch(h float32, dark bool) s.Color {
-	if dark {
-		return s.Oklch(0.80, 0.15, h)
-	}
-	return s.Oklch(0.62, 0.21, h)
-}
-
-func styleSpansSoftEdge(spans []ui.Span, runeOffset int, spanOffsets []int, fallback s.Color, dark bool, buf *StreamBuffer) []ui.Span {
-	front := buf.Front()
-	clearDist := 2.4 * StreamSoftEdgeLetters
-	return splitStyledSpans(spans, runeOffset, spanOffsets, fallback, func(pos int, base streamBaseSpan) streamSpanOverlay {
-		dist := front - float64(pos)
-		if dist >= clearDist {
-			return explicitColorOverlay(base)
-		}
-		if dist <= 0 {
-			ov := streamSpanOverlay{color: s.Transparent, hasColor: true}
-			if base.bg.IsSet() && base.bg.A > 0 {
-				ov.bg = s.Transparent
-				ov.hasBg = true
-			}
-			return ov
-		}
-		alpha := float32(min(1.0, dist/StreamSoftEdgeLetters))
-		u := min(1.0, dist/clearDist)
-		h := float32(300.0 + StreamSoftEdgeHueSpan*(0.5-u))
-		tintMix := float32(StreamSoftEdgeTint * (1.0 - u*u))
-		ov := streamSpanOverlay{
-			color:    base.color.MixOklab(streamAccentOklch(h, dark), tintMix).Alpha(alpha),
-			hasColor: true,
-		}
-		if base.bg.IsSet() && base.bg.A > 0 {
-			ov.bg = base.bg.Alpha(alpha)
-			ov.hasBg = true
-		}
-		return ov
-	})
 }

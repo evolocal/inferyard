@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,48 +15,41 @@ import (
 	"inferyard/internal/analysis"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/timing"
+	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/osenv"
-	"inferyard/internal/osenv/grader"
 	"inferyard/internal/runtime"
 	"inferyard/internal/scoring"
 )
 
 func buildOSOpsCaseDoc(t *testing.T, alias string, maxTurns int) map[string]any {
 	t.Helper()
-	pub, err := osenv.FindSamplePublicCase(alias)
+	caseIDs := map[string]string{"windows": "win-01", "linux": "linux-01", "macos": "macos-01"}
+	cid := caseIDs[alias]
+	if cid == "" {
+		cid = alias
+	}
+	raw, err := fs.ReadFile(embedded.BenchmarksFS(), "benchmarks/bundles/zh-os-ops.json")
 	if err != nil {
-		t.Fatalf("FindSamplePublicCase(%s): %v", alias, err)
+		t.Fatalf("read zh-os-ops.json: %v", err)
 	}
-	assertions, err := grader.AssertionsForCase(pub.CaseID)
-	if err != nil {
-		t.Fatalf("AssertionsForCase(%s): %v", pub.CaseID, err)
+	var doc struct {
+		Cases []map[string]any `json:"cases"`
 	}
-	rawState, _ := json.Marshal(pub.InitialState)
-	var stateMap map[string]any
-	_ = json.Unmarshal(rawState, &stateMap)
-	rawAssert, _ := json.Marshal(assertions)
-	var assertSlice []any
-	_ = json.Unmarshal(rawAssert, &assertSlice)
-	cmds := make([]any, len(pub.AvailableCommands))
-	for i, c := range pub.AvailableCommands {
-		cmds[i] = c
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal zh-os-ops.json: %v", err)
 	}
-	cat := "os_" + string(pub.OS)
-	return map[string]any{
-		"case_id":          pub.CaseID,
-		"prompt":           pub.Prompt,
-		"reference_answer": "",
-		"category":         cat,
-		"rules": map[string]any{
-			"difficulty":         "L1",
-			"max_turns":          maxTurns,
-			"available_commands": cmds,
-			"initial_state":      stateMap,
-			"assertions":         assertSlice,
-		},
+	for _, c := range doc.Cases {
+		if c["case_id"] == cid {
+			if rules, ok := c["rules"].(map[string]any); ok {
+				rules["max_turns"] = maxTurns
+			}
+			return c
+		}
 	}
+	t.Fatalf("case %q not found in zh-os-ops.json", cid)
+	return nil
 }
 
 func newOSOpsTestHarness(t *testing.T, runID string, caseDoc map[string]any, srvURL string) (*runtime.TrialRequests, *evidence.TrialJournal, map[string]any, string) {
@@ -155,7 +149,7 @@ func TestOSOpsEpisodeMultiTurnPassAndOfflineRescore(t *testing.T) {
 			switch turn {
 			case 1:
 				payload = `data: {"choices":[{"index":0,"delta":{"reasoning_content":"check lock and perms"},"finish_reason":null}]}` + "\n\n" +
-					`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"rm /var/log/evoworker/stale.tmp && chmod +x /opt/evoworker/bin/run.sh\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":30,"completion_tokens":15,"total_tokens":45},"timings":{"cache_n":0,"prompt_n":30,"prompt_ms":10.0,"predicted_n":15,"predicted_ms":100.0}}`
+					`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"chmod +x /opt/evoworker/bin/run.sh\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":30,"completion_tokens":15,"total_tokens":45},"timings":{"cache_n":0,"prompt_n":30,"prompt_ms":10.0,"predicted_n":15,"predicted_ms":100.0}}`
 			case 2:
 				payload = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c2","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"/etc/evoworker/worker.conf\",\"content\":\"WORKERS=4\\nDEBUG_DUMP=false\\nPORT=9100\\n\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":20,"total_tokens":60},"timings":{"cache_n":10,"prompt_n":30,"prompt_ms":12.0,"predicted_n":20,"predicted_ms":150.0}}`
 			case 3:
@@ -269,7 +263,7 @@ func TestOSOpsEpisodeMaxTurnsToolCallsCleanObservedAndReduce(t *testing.T) {
 			var payload string
 			switch turn {
 			case 1:
-				payload = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"rm /var/log/evoworker/stale.tmp && chmod +x /opt/evoworker/bin/run.sh\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":30,"completion_tokens":15,"total_tokens":45},"timings":{"cache_n":0,"prompt_n":30,"prompt_ms":10.0,"predicted_n":15,"predicted_ms":100.0}}`
+				payload = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"chmod +x /opt/evoworker/bin/run.sh\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":30,"completion_tokens":15,"total_tokens":45},"timings":{"cache_n":0,"prompt_n":30,"prompt_ms":10.0,"predicted_n":15,"predicted_ms":100.0}}`
 			default:
 				// Final turn hits max_turns while still finishing with finish_reason="tool_calls".
 				payload = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c2","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"/etc/evoworker/worker.conf\",\"content\":\"WORKERS=4\\nDEBUG_DUMP=false\\nPORT=9100\\n\"}"}},{"index":1,"id":"c3","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"systemctl start evoworker.service\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":45,"completion_tokens":25,"total_tokens":70},"timings":{"cache_n":15,"prompt_n":30,"prompt_ms":10.0,"predicted_n":25,"predicted_ms":125.0}}`

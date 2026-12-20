@@ -32,8 +32,8 @@ func TestOpenEnforcesLowMemoryPragmasAndPermissions(t *testing.T) {
 	if err := db.Writer.QueryRowContext(ctx, "PRAGMA journal_mode;").Scan(&jMode); err != nil || !strings.EqualFold(jMode, "wal") {
 		t.Fatalf("writer journal_mode = %q err=%v, want wal", jMode, err)
 	}
-	if db.JournalMode() != "wal" {
-		t.Fatalf("db.JournalMode() = %q, want wal", db.JournalMode())
+	if db.journalMode != "wal" {
+		t.Fatalf("db.journalMode = %q, want wal", db.journalMode)
 	}
 
 	checkIntPragma := func(pool *sql.DB, name string, want int) {
@@ -82,9 +82,6 @@ func TestOpenEnforcesLowMemoryPragmasAndPermissions(t *testing.T) {
 		}
 	}
 
-	if err := db.QuickCheck(ctx); err != nil {
-		t.Fatalf("QuickCheck: %v", err)
-	}
 	if err := db.IntegrityCheck(ctx); err != nil {
 		t.Fatalf("IntegrityCheck: %v", err)
 	}
@@ -119,8 +116,8 @@ func TestOpenWALFallbackAndSynchronousFull(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 
-	if db.JournalMode() != "delete" {
-		t.Fatalf("JournalMode = %q, want delete", db.JournalMode())
+	if db.journalMode != "delete" {
+		t.Fatalf("journalMode = %q, want delete", db.journalMode)
 	}
 	var syncMode int
 	if err := db.Writer.QueryRowContext(context.Background(), "PRAGMA synchronous;").Scan(&syncMode); err != nil || syncMode != 2 {
@@ -410,8 +407,8 @@ func TestDBCloseKeepsPointersStableForConcurrentReaders(t *testing.T) {
 	if readErr == nil || !IsClosedError(readErr) {
 		t.Fatalf("expected closed error from Reader after Close, got %v", readErr)
 	}
-	if err := db.QuickCheck(context.Background()); !errors.Is(err, ErrClosed) {
-		t.Fatalf("expected ErrClosed from QuickCheck, got %v", err)
+	if err := db.IntegrityCheck(context.Background()); !errors.Is(err, ErrClosed) {
+		t.Fatalf("expected ErrClosed from IntegrityCheck, got %v", err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatalf("second Close should be idempotent, got %v", err)
@@ -490,7 +487,7 @@ func TestOpenWorkspaceDBConcurrentFreshWAL(t *testing.T) {
 					return
 				}
 				defer func() { _ = wdb.Close() }()
-				if got := wdb.DB().JournalMode(); got != "wal" {
+				if got := wdb.DB().journalMode; got != "wal" {
 					errs <- fmt.Errorf("round %d worker %d journal_mode=%q, want wal", round, idx, got)
 					return
 				}
@@ -582,8 +579,8 @@ func TestOpenWALBusyRetriesAndDoesNotReportWALUnsupported(t *testing.T) {
 		t.Fatalf("Open after transient RESERVED lock release: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if got := db.JournalMode(); got != "wal" {
-		t.Fatalf("JournalMode = %q, want wal", got)
+	if got := db.journalMode; got != "wal" {
+		t.Fatalf("journalMode = %q, want wal", got)
 	}
 	var gotBusy int
 	if err := db.Writer.QueryRowContext(ctx, "PRAGMA busy_timeout;").Scan(&gotBusy); err != nil || gotBusy != 2000 {

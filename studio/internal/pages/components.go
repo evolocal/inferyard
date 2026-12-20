@@ -12,8 +12,8 @@ import (
 )
 
 func card(title string, fn func()) {
-	t := tokens()
-	col := applyMaterial(ui.Column().Style(s.MinWidth(0), s.Gap(t.Space.Rel.Group), s.Padding(t.Card.PaddingY, t.Card.PaddingX)), materialCard)
+	t := design.TokensOf()
+	col := design.ApplyMaterial(ui.Column().Style(s.MinWidth(0), s.Gap(t.Space.Rel.Group), s.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
 	innerW := max(float32(200), containerWidth(col, 0)-t.Card.PaddingX*2-2)
 	col.Children(func() {
 		heading(title, 2)
@@ -23,7 +23,7 @@ func card(title string, fn func()) {
 
 func statusBadge(label string, color s.Color) ui.Element {
 	theme := currentTheme()
-	t := tokens()
+	t := design.TokensOf()
 	background, foreground := badgeSurfaceColors(theme, color)
 	borderColor := s.Transparent
 	if currentPreferences().HighContrast {
@@ -59,7 +59,7 @@ type phaseProgressOptions struct {
 }
 
 func phaseProgress(o phaseProgressOptions) {
-	t := tokens()
+	t := design.TokensOf()
 	row := ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)).Label(o.RowLabel)
 	showConnectors := !compactForWidth(containerWidth(row, 0), 500)
 	row.Children(func() {
@@ -73,7 +73,7 @@ func phaseProgress(o phaseProgressOptions) {
 }
 
 func renderPhaseConnector(completed bool) {
-	t := tokens()
+	t := design.TokensOf()
 	lineColor := t.Color.BorderDefault
 	if completed {
 		lineColor = t.Color.Success.Solid.Alpha(.55)
@@ -82,7 +82,7 @@ func renderPhaseConnector(completed bool) {
 }
 
 func renderPhaseStep(o phaseProgressOptions, i int, label string) {
-	t := tokens()
+	t := design.TokensOf()
 	stepNum := fmt.Sprintf("%d", i+1)
 	labelW := boldStableWidth(label, t.Type.Caption)
 	switch {
@@ -96,7 +96,7 @@ func renderPhaseStep(o phaseProgressOptions, i int, label string) {
 }
 
 func renderCompletedPhaseStep(label string, labelW float32) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Style(s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX, t.Space.Inset.MicroY, t.Space.Inset.MicroY), s.Radius(t.Radius.Full), s.BorderWidth(1), s.BorderColor(s.Transparent)).Children(func() {
 		ui.Box().Style(s.Width(20), s.Height(20), s.Radius(t.Radius.Full), s.NoShrink(true), s.Background(t.Color.Success.SubtleBg), s.BorderWidth(1), s.BorderColor(t.Color.Success.Border), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			design.Icon(remixicon.Check).Style(s.Width(12), s.Height(12), s.TextColor(t.Color.Success.Fg))
@@ -108,7 +108,7 @@ func renderCompletedPhaseStep(label string, labelW float32) {
 }
 
 func renderActivePhaseStep(failed bool, stepNum, label string, labelW float32) {
-	t := tokens()
+	t := design.TokensOf()
 	stepFontSize := currentTheme().Rem(.86)
 	scale := t.Color.Active
 	if failed {
@@ -123,7 +123,7 @@ func renderActivePhaseStep(failed bool, stepNum, label string, labelW float32) {
 			})
 		} else {
 			ui.Box().Style(s.Width(20), s.Height(20), s.Radius(t.Radius.Full), s.NoShrink(true), s.Background(scale.SubtleBg), s.BorderWidth(1), s.BorderColor(scale.Border), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				dotLoader(dots.PatternSpinner, 14, scale.Fg, "")
+				design.DotLoader(dots.PatternSpinner, 14, scale.Fg, "")
 			})
 		}
 		ui.Box().Style(s.MinWidth(labelW)).Children(func() {
@@ -133,7 +133,7 @@ func renderActivePhaseStep(failed bool, stepNum, label string, labelW float32) {
 }
 
 func renderPendingPhaseStep(stepNum, label string, labelW float32) {
-	t := tokens()
+	t := design.TokensOf()
 	stepFontSize := currentTheme().Rem(.86)
 	ui.Row().Style(s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX, t.Space.Inset.MicroY, t.Space.Inset.MicroY), s.Radius(t.Radius.Full), s.BorderWidth(1), s.BorderColor(s.Transparent)).Children(func() {
 		ui.Box().Style(s.Width(20), s.Height(20), s.Radius(t.Radius.Full), s.NoShrink(true), s.Background(t.Color.Sunken), s.BorderWidth(1), s.BorderColor(t.Color.BorderSubtle), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
@@ -146,8 +146,8 @@ func renderPendingPhaseStep(stepNum, label string, labelW float32) {
 }
 
 func metricCard(label, value, detail, note string) {
-	t := tokens()
-	box := applyMaterial(ui.Column().Style(s.MinWidth(0), s.Gap(t.Metric.Gap), s.Padding(t.Metric.PaddingY, t.Metric.PaddingX)), materialCard)
+	t := design.TokensOf()
+	box := design.ApplyMaterial(ui.Column().Style(s.MinWidth(0), s.Gap(t.Metric.Gap), s.Padding(t.Metric.PaddingY, t.Metric.PaddingX)), design.MaterialCard)
 	fallbackW := min(float32(240), estimatedContentWidth())
 	valSize := fitMetricScale([]string{value}, t.Type.MetricLarge, 700, max(float32(100), containerWidth(box, fallbackW)-t.Metric.PaddingX*2))
 	box.Children(func() {
@@ -167,7 +167,7 @@ func selectField[T comparable](name, description string, selected *T, options []
 }
 
 func renderDisabledSelectControl(name, placeholder string) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Box().Style(s.Width(s.Fill)).Disabled(true).Children(func() {
 		empty := ""
 		parts := studioSelect(&empty)
@@ -191,7 +191,7 @@ func disabledSelectField(name, description, placeholder string) {
 }
 
 func disabledSelectFieldStableHint(name, description, placeholder string) {
-	t := tokens()
+	t := design.TokensOf()
 	var msgEl ui.Element
 	f := ui.Field(name, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -205,10 +205,10 @@ func disabledSelectFieldStableHint(name, description, placeholder string) {
 }
 
 func applySegmentedItemBg(item ui.Element, active, disabled bool) {
-	t := tokens()
+	t := design.TokensOf()
 	border := t.Color.BorderSubtle
 	if currentPreferences().HighContrast {
-		border = stateColor(stateActive)
+		border = design.TokensOf().State.ForKind(design.StateActive)
 	}
 	activeShadow := s.BoxShadow{}
 	if t.Elevation.XS.Color.IsSet() && t.Elevation.XS.Color.A > 0 {
@@ -229,7 +229,7 @@ func applySegmentedItemBg(item ui.Element, active, disabled bool) {
 }
 
 func styleSegmentedItem(item ui.Element, label string, active, disabled bool, segHeight, itemRadius float32) {
-	t := tokens()
+	t := design.TokensOf()
 	numOpt := hasDigit(label)
 	boldW := cachedMeasureTextWidth(label, t.Type.Body, 600, numOpt)
 	item.Style(
@@ -258,7 +258,7 @@ func segmentedControl[T comparable](name string, selected *T, options []design.N
 	if len(options) == 0 {
 		return ui.Element{}
 	}
-	t := tokens()
+	t := design.TokensOf()
 	selSig := bindSignal(selected, true)
 	indexFor := func(val T) int {
 		for i, option := range options {
@@ -287,7 +287,7 @@ func segmentedControl[T comparable](name string, selected *T, options []design.N
 		seg := ui.SegmentedBase(idxSig)
 		trackEl = seg.Group
 		trackRadius, trackPad := t.Radius.Floating, t.Space.Inset.ControlY
-		itemRadius := concentricRadius(trackRadius, trackPad)
+		itemRadius := design.ConcentricRadius(trackRadius, trackPad)
 		segHeight := max(float32(20), t.Control.MD-trackPad*2-2)
 		trackBorder := s.Transparent
 		if currentPreferences().HighContrast {
@@ -333,7 +333,7 @@ func segmentedFieldStableHint[T comparable](name, description string, selected *
 	if len(options) == 0 {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	var msgEl ui.Element
 	f := ui.Field(name, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -347,7 +347,7 @@ func segmentedFieldStableHint[T comparable](name, description string, selected *
 }
 
 type popoverMotion struct {
-	kind  motionKind
+	kind  design.MotionKind
 	width float32
 }
 
@@ -367,18 +367,18 @@ func popoverMotionStore() *map[ui.Element]popoverPanelMeta {
 	return pageWindowState("pages.popover_motion", func() map[ui.Element]popoverPanelMeta { return map[ui.Element]popoverPanelMeta{} })
 }
 
-func applyPopoverExitTransition(panel ui.Element, kind motionKind) {
+func applyPopoverExitTransition(panel ui.Element, kind design.MotionKind) {
 	if !panel.Valid() {
 		return
 	}
-	side := attachedSide(panel)
+	side := design.AttachedSide(panel)
 	exitAttrs := []s.Attr{s.Opacity(0), s.Scale(0.96)}
-	if kind == motionSubmenu && side.DX != 0 {
+	if kind == design.MotionSubmenu && side.DX != 0 {
 		exitAttrs = append(exitAttrs, s.X(-side.DX*4))
 	} else {
 		exitAttrs = append(exitAttrs, s.Y(-pick(side.DY == 0, float32(1), side.DY)*4))
 	}
-	panel.Style(exitTransition(kind, exitAttrs...))
+	panel.Style(design.ExitTransition(kind, exitAttrs...))
 }
 
 func studioPopover(anchor ui.Element, open *bool, motion popoverMotion, build func(panel ui.Element), place ...ui.Placement) {
@@ -393,7 +393,7 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 	if open == nil {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	st := pageWindowState(popoverOpenKey{owner: owner}, func() popoverOpenState { return popoverOpenState{} })
 	if st != nil {
 		reset := func() { st.shown, st.activePanel = false, ui.Element{} }
@@ -408,7 +408,7 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 	}
 	ui.Effect(func() {
 		if open.Get() {
-			suppressTooltipFor(anchor)
+			design.SuppressTooltipFor(anchor)
 		}
 	})
 	pl := ui.Placement{EdgeMargin: t.Space.Rel.Group}
@@ -434,9 +434,9 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 				}
 			})
 		}
-		applyMaterial(
+		design.ApplyMaterial(
 			panel.Lang(uiLang()).Style(s.Direction(s.Vertical), s.Padding(t.Card.Padding), s.Gap(t.Space.Rel.Group), s.Margin(t.Space.Rel.Tight, 0, 0, 0), s.TextColor(t.Color.FgPrimary), s.Overflow(s.Clip)),
-			materialFloating,
+			design.MaterialFloating,
 		).Style(s.Radius(t.Radius.Surface))
 		if store := popoverMotionStore(); store != nil {
 			(*store)[panel] = popoverPanelMeta{motion: motion, animateEnter: animateEnter}
@@ -446,7 +446,7 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 			build(panel)
 		}
 		if animateEnter {
-			attachedEntrance(panel, motion.kind, motion.width)
+			design.AttachedEntrance(panel, motion.kind, motion.width)
 		} else {
 			applyPopoverExitTransition(panel, motion.kind)
 		}
@@ -464,8 +464,8 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 }
 
 func popoverBody(panel ui.Element, fn func()) {
-	t := tokens()
-	kind, motionWidth, animateEnter := motionMenu, float32(0), true
+	t := design.TokensOf()
+	kind, motionWidth, animateEnter := design.MotionMenu, float32(0), true
 	if store := popoverMotionStore(); store != nil {
 		if m, ok := (*store)[panel]; ok {
 			kind, motionWidth, animateEnter = m.motion.kind, m.motion.width, m.animateEnter
@@ -479,9 +479,9 @@ func popoverBody(panel ui.Element, fn func()) {
 	if popW > 0 {
 		innerW = max(float32(160), popW-t.Card.Padding*2-2)
 	}
-	side := attachedSide(panel)
+	side := design.AttachedSide(panel)
 	var x, y float32
-	if kind == motionSubmenu && side.DX != 0 {
+	if kind == design.MotionSubmenu && side.DX != 0 {
 		x = -side.DX * 8
 	} else {
 		y = -side.DY * 6
@@ -489,7 +489,7 @@ func popoverBody(panel ui.Element, fn func()) {
 	panel.Children(func() {
 		body := ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(t.Space.Rel.Group))
 		if animateEnter {
-			contentEntrance(body, kind, x, y)
+			design.ContentEntrance(body, kind, x, y)
 		}
 		body.Children(func() { withContainerWidthHint(innerW, fn) })
 	})

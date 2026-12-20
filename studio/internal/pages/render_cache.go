@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"os"
 	"strings"
@@ -149,8 +150,8 @@ func cachedMeasuredLineHeight(size, floor float32) float32 {
 
 func cachedTaskStatusBadgeMinWidth() float32 {
 	th := currentTheme()
-	loc, fontSize, rem := contextLocale(), th.Rem(.86), th.Rem(1)
-	extra, scale := 12+tokens().Space.Rel.Atomic, fontScaleFactor()
+	loc, fontSize, rem := design.ContextLocale(), th.Rem(.86), th.Rem(1)
+	extra, scale := 12+design.TokensOf().Space.Rel.Atomic, fontScaleFactor()
 	key := badgeWidthCacheKey{font: th.Font, lang: loc, fontSize: fontSize, rem: rem, extra: extra, scale: scale}
 	cache := textMeasureCacheFor()
 	if cache != nil && cache.taskStatusOK && cache.taskStatusKey == key {
@@ -172,8 +173,8 @@ func cachedTaskStatusBadgeMinWidth() float32 {
 func cachedSweepStateBadgeMinWidth() float32 {
 	c := ui.Current()
 	th := c.Theme()
-	loc, fontSize, rem := contextLocale(), th.Rem(.86), th.Rem(1)
-	extra := 12 + tokens().Space.Rel.Atomic
+	loc, fontSize, rem := design.ContextLocale(), th.Rem(.86), th.Rem(1)
+	extra := 12 + design.TokensOf().Space.Rel.Atomic
 	key := badgeWidthCacheKey{font: th.Font, lang: loc, fontSize: fontSize, rem: rem, extra: extra}
 	cache := textMeasureCacheFor()
 	if cache != nil && cache.sweepStateOK && cache.sweepStateKey == key {

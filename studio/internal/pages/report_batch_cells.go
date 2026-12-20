@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -11,7 +12,7 @@ import (
 )
 
 func (r *reportViewState) renderBatchOverviewCell(cols batchOverviewCols, facets reportBatchFacets, idx, col int) {
-	t, run := tokens(), r.index.Runs[idx]
+	t, run := design.TokensOf(), r.index.Runs[idx]
 	switch col {
 	case 0:
 		hCenter(t.Space.Rel.Atomic, func() {
@@ -44,7 +45,7 @@ func (r *reportViewState) renderBatchOverviewCell(cols batchOverviewCols, facets
 }
 
 func renderBatchModelCell(run core.ReportRun, active bool, facets reportBatchFacets) {
-	t, baseModel := tokens(), reportModel(run)
+	t, baseModel := design.TokensOf(), reportModel(run)
 	modelName := baseModel
 	if facets.comboCounts[reportRunComboKey(run)] > 1 {
 		if ts := shortRunIDTime(run.Source.RunID); ts != "" {
@@ -58,12 +59,12 @@ func renderBatchModelCell(run core.ReportRun, active bool, facets reportBatchFac
 			attrs = append(attrs, s.FontWeight(s.Bold))
 		}
 		el := ui.Text(modelName).Style(attrs...).TruncateMiddle()
-		studioTooltipIfTruncated(el, modelName, modelName, t.Type.Body, active)
+		design.TooltipIfTruncated(el, modelName, modelName, t.Type.Body, active)
 	}).Style(s.Width(s.Fill), s.MinWidth(0))
 }
 
 func renderBatchEngineCell(run core.ReportRun, multiContext bool) {
-	t, rawEng := tokens(), reportRunEngine(run)
+	t, rawEng := design.TokensOf(), reportRunEngine(run)
 	eng := cmp.Or(rawEng, core.ComputeBackendLabel(run.Profile.Engine.Backend))
 	if run.ContextSize != nil && *run.ContextSize > 0 && multiContext {
 		eng = strings.Join(appendNonEmpty(nil, eng, formatContextTokens(*run.ContextSize)), " · ")
@@ -73,7 +74,7 @@ func renderBatchEngineCell(run core.ReportRun, multiContext bool) {
 	renderText := func() {
 		engEl := ui.Text(eng).Style(s.FontSize(t.Type.Caption), s.FontFeatures("tnum"), s.TextColor(colFg), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
 		if hasEng {
-			studioTooltipIfTruncated(engEl, eng, eng, t.Type.Caption, false)
+			design.TooltipIfTruncated(engEl, eng, eng, t.Type.Caption, false)
 		}
 	}
 	if rawEng != "" {
@@ -87,15 +88,15 @@ func renderBatchEngineCell(run core.ReportRun, multiContext bool) {
 }
 
 func renderBatchBundleCell(run core.ReportRun) {
-	t, b := tokens(), reportText(run.Facets.BundleLabel)
+	t, b := design.TokensOf(), reportText(run.Facets.BundleLabel)
 	bEl := ui.Text(b).Style(s.FontSize(t.Type.Caption), s.TextColor(pick(b == "—", t.Color.FgTertiary, t.Color.FgSecondary)), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
 	if b != "—" {
-		studioTooltipIfTruncated(bEl, b, b, t.Type.Caption, false)
+		design.TooltipIfTruncated(bEl, b, b, t.Type.Caption, false)
 	}
 }
 
 func renderBatchQualityCell(run core.ReportRun, showInlineOSOps bool) {
-	t, q := tokens(), run.Dashboard.Quality
+	t, q := design.TokensOf(), run.Dashboard.Quality
 	if q.Numerator == nil || q.Denominator == nil || *q.Denominator <= 0 {
 		ui.Text("—").Style(s.TextColor(t.Color.FgTertiary), s.SingleLine(true))
 		return
@@ -107,7 +108,7 @@ func renderBatchQualityCell(run core.ReportRun, showInlineOSOps bool) {
 		if showInlineOSOps {
 			if inline := formatOSOpsInlineText(osOpsBreakdownFromCategories(run.Dashboard.Categories)); inline != "" {
 				el := captionNum(inline).Style(s.MinWidth(0), s.Shrink(1), s.SingleLine(true)).TruncateMiddle()
-				studioTooltipIfTruncated(el, inline, inline, t.Type.Caption, false)
+				design.TooltipIfTruncated(el, inline, inline, t.Type.Caption, false)
 				return
 			}
 		}
@@ -116,7 +117,7 @@ func renderBatchQualityCell(run core.ReportRun, showInlineOSOps bool) {
 }
 
 func renderBatchOSOpsCell(item osOpsScoreItem, complete bool) {
-	t := tokens()
+	t := design.TokensOf()
 	val := formatBatchOSOpsCell(item, complete)
 	ui.Text(val).Style(
 		s.FontFeatures("tnum"),
@@ -128,7 +129,7 @@ func renderBatchOSOpsCell(item osOpsScoreItem, complete bool) {
 func renderBatchSpeedCell(run core.ReportRun, allDecode bool) {
 	speed := reportRunSpeedValue(run, allDecode)
 	if speed == nil {
-		ui.Text("—").Style(s.TextColor(tokens().Color.FgTertiary), s.SingleLine(true))
+		ui.Text("—").Style(s.TextColor(design.TokensOf().Color.FgTertiary), s.SingleLine(true))
 		return
 	}
 	ui.Text(reportDecimal(*speed)).Style(s.FontFeatures("tnum"), s.SingleLine(true))

@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"encoding/json"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -227,7 +228,7 @@ func TestServicesGapsHeadless(t *testing.T) {
 		_, okBar := knownMemoryKPIItems(core.ServiceMemoryBudget{Known: true, AvailableGB: 40, UsedGB: 20, RemainingGB: 20})
 		_, warnBar := knownMemoryKPIItems(core.ServiceMemoryBudget{Known: true, AvailableGB: 40, UsedGB: 35, RemainingGB: 5})
 		_, dangerBar := knownMemoryKPIItems(core.ServiceMemoryBudget{Known: true, AvailableGB: 40, UsedGB: 39.5, RemainingGB: 0.5})
-		if !okBar.ShowBar || okBar.BarKind != stateSuccess || !warnBar.ShowBar || warnBar.BarKind != stateWarning || !dangerBar.ShowBar || dangerBar.BarKind != stateDanger {
+		if !okBar.ShowBar || okBar.BarKind != design.StateSuccess || !warnBar.ShowBar || warnBar.BarKind != design.StateWarning || !dangerBar.ShowBar || dangerBar.BarKind != design.StateDanger {
 			t.Fatalf("unexpected KPI memory bar states: ok=%+v warn=%+v danger=%+v", okBar, warnBar, dangerBar)
 		}
 		s.memorySummary = core.ServiceMemoryBudget{Known: true, TotalGB: 0, AvailableGB: 40, UsedGB: 35, RemainingGB: 5, Enough: true}

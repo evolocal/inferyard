@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -19,7 +20,7 @@ func renderShareCardView(spec shareCardSpec, opts shareCardOptions, onMeasured f
 		themedAttrs = append(themedAttrs, s.Height(s.Fill))
 	}
 	ui.Themed(th).Style(themedAttrs...).Children(func() {
-		t := tokens()
+		t := design.TokensOf()
 		padTop := pick(portrait, t.Space.Scale.S7, t.Space.Scale.S8)
 		padBottom := pick(portrait, t.Space.Inset.Page, t.Space.Scale.S7)
 		padH := pick(portrait, t.Space.Inset.Page, t.Space.Scale.S9)
@@ -54,7 +55,7 @@ func renderShareCardView(spec shareCardSpec, opts shareCardOptions, onMeasured f
 }
 
 func renderShareCardHeader(pal shareCardPalette, spec shareCardSpec, opts shareCardOptions, loc string, portrait bool) {
-	t := tokens()
+	t := design.TokensOf()
 	titleSize := pick(portrait, float32(22), float32(26))
 	showBrand := opts.Template == shareTemplateSingle && len(spec.Entries) > 0
 	titleBlock := func() {
@@ -96,7 +97,7 @@ func renderShareCardHeader(pal shareCardPalette, spec shareCardSpec, opts shareC
 }
 
 func renderShareCardFooter(pal shareCardPalette, spec shareCardSpec, loc string) {
-	t := tokens()
+	t := design.TokensOf()
 	vStack(t.Space.Rel.Group, func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.rule))
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(t.Space.Rel.Group)).Children(func() {
@@ -201,7 +202,7 @@ func buildQwenCategoryPanels(entries []shareCardEntry) []qwenMetricPanel {
 }
 
 func renderShareCardQwenGrid(pal shareCardPalette, spec shareCardSpec, loc string, portrait bool) {
-	t := tokens()
+	t := design.TokensOf()
 	entries := spec.Entries
 	if len(entries) == 0 {
 		return
@@ -255,7 +256,7 @@ func renderShareCardQwenGrid(pal shareCardPalette, spec shareCardSpec, loc strin
 }
 
 func renderShareCardLegend(pal shareCardPalette, entries []shareCardEntry, portrait bool) {
-	t := tokens()
+	t := design.TokensOf()
 	cols := min(len(entries), pick(portrait, 2, 4))
 	ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(t.Space.Rel.Section)).Children(func() {
 		for i, e := range entries {

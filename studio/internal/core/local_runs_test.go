@@ -1,7 +1,7 @@
 package core
 
 import (
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 	"os"
 	"path/filepath"
 	"reflect"

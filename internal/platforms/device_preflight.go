@@ -126,11 +126,6 @@ func deviceNextSteps(recommendation map[string]any) []map[string]any {
 	}
 }
 
-// InspectDeviceReport builds the device_preflight.v1 JSON document matching device_preflight.py:inspect_device.
-func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, diskPath string) (map[string]any, error) {
-	return inspectDeviceReportWithHook(ctx, roots, modelPath, diskPath, nil, nil)
-}
-
 func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath string, diskPath string, onPreliminary func(map[string]any), preScannedModels []map[string]any) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

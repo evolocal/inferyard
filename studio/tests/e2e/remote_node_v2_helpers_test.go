@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/remote"
 	"inferyard/studio/internal/remotenode"
 )

@@ -16,7 +16,7 @@ import (
 )
 
 func modelSourceSegmented(label string, source *string, mirrorLabel string, onChange func(string)) {
-	t := tokens()
+	t := design.TokensOf()
 	if onChange != nil && source != nil {
 		bindSignal(source, true, onChange)
 	}
@@ -98,12 +98,12 @@ func (s *viewState) renderCatalogModelDrawerSig(open *ui.Signal[bool], opts cata
 			}
 		},
 	}, func(ui.Element) {
-		t := tokens()
+		t := design.TokensOf()
 		if entry.MirrorURL != "" || isStrataPack {
 			mirrorLabel := pick(opts.isRemote, remoteDownloadSourceLabel(core.DownloadSourceModelScope), modelCatalogMirrorLabel(entry))
 			modelSourceSegmented(tr("downloads.model_drawer.source_label"), opts.source, mirrorLabel, opts.onSourceChange)
 		} else if isHuggingFaceOnlyCatalogEntry(entry) {
-			compactNotice(stateWarning, tr("downloads.model_drawer.hf_only_notice"))
+			compactNotice(design.StateWarning, tr("downloads.model_drawer.hf_only_notice"))
 		}
 		if !opts.isRemote && entry.Summary != "" {
 			prettyText(entry.Summary).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
@@ -114,7 +114,7 @@ func (s *viewState) renderCatalogModelDrawerSig(open *ui.Signal[bool], opts cata
 }
 
 func renderCatalogModelDrawerMeta(opts catalogModelDrawerOpts, versionText string) {
-	t, entry, local := tokens(), opts.entry, !opts.isRemote
+	t, entry, local := design.TokensOf(), opts.entry, !opts.isRemote
 	var items []factGridItem
 	add := func(show bool, key, value string, mono bool) {
 		if show {
@@ -142,12 +142,12 @@ func renderCatalogModelDrawerMeta(opts catalogModelDrawerOpts, versionText strin
 	})
 	factGridWell(items, factGridOptions{MaxCols: 3, MinColWidth: 152})
 	if local && entry.Platform != "any" && entry.Platform != opts.hostPlatform {
-		compactNotice(stateWarning, trf("downloads.model_drawer.platform_mismatch", "platform", core.PlatformLabel(entry.Platform)))
+		compactNotice(design.StateWarning, trf("downloads.model_drawer.platform_mismatch", "platform", core.PlatformLabel(entry.Platform)))
 	}
 }
 
 func (s *viewState) renderCatalogModelDrawerSource(opts catalogModelDrawerOpts, activeURL, activeSourceLabel string) {
-	t, entry, title := tokens(), opts.entry, modelCatalogTitle(opts.entry)
+	t, entry, title := design.TokensOf(), opts.entry, modelCatalogTitle(opts.entry)
 	if !opts.isRemote && entry.Format == "strata_pack" {
 		cmd := fmt.Sprintf("inferyard model acquire-polystrata --installation %s --family %s --model %s --context %d --model-source %s",
 			s.polystrataInstalledCLIPath(), entry.PolystrataFamily, entry.PolystrataModel, entry.RecommendedContext, *opts.source)
@@ -172,7 +172,7 @@ func (s *viewState) renderCatalogModelDrawerSource(opts catalogModelDrawerOpts, 
 					captionNum(catalogHumanSize(entry.Bytes)).Style(style.SingleLine(true))
 				}
 			}).Style(style.Grow(1), style.MinWidth(0))
-			studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+			design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 				cardGhostIconButton(remixicon.Copy, tr("common.copy_url")).
 					Label(trf("downloads.model_drawer.copy_url_label", "id", entry.ID)).
 					OnClick(func() {
@@ -247,7 +247,7 @@ func (s *viewState) downloadsModelDrawer() {
 			downloading := s.isModelEntryDownloading(entry)
 			ctaVariant := pick(downloading, design.ButtonSecondary, design.ButtonPrimary)
 			ctaLabel := tr(pick(downloading, "downloads.action.downloading", "downloads.model_drawer.download_this"))
-			dlBtn := morphingLabelButton("model-drawer-download-cta", ctaVariant, sizeMD, ctaLabel).
+			dlBtn := morphingLabelButton("model-drawer-download-cta", ctaVariant, design.SizeMD, ctaLabel).
 				Label(trf("downloads.model_drawer.download_this_label", "id", entry.ID)).Disabled(downloading || s.busy)
 			if !downloading {
 				dlBtn.OnClick(func() {

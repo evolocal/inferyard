@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"errors"
+	"inferyard/studio/internal/design"
 	"os"
 	"path/filepath"
 
@@ -88,7 +89,7 @@ func (s *viewState) runShareCardExport(work func(sink shareCardSink, data []byte
 	}
 	loc := l10n.CurrentLocale()
 	if currentUIContext() != nil {
-		loc = contextLocale()
+		loc = design.ContextLocale()
 	}
 	sink, data := s.activeShareCardSink(), st.pngBytes
 	st.exporting = true

@@ -4,17 +4,18 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 func (s *viewState) renderInstalledEnginesHeader(isRemote bool, reg core.Registry, wizardOpen *bool) {
-	t := tokens()
-	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+	t := design.TokensOf()
+	design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 		heading(tr("models.section.installed_engines"), 2)
 		if !isRemote && len(reg.Engines) > 0 {
 			fitText := s.engineFit()
 			fitEl := mutedNum(fitText).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true))
-			studioTooltipIfTruncated(fitEl, fitText, fitText, t.Type.Caption, false)
+			design.TooltipIfTruncated(fitEl, fitText, fitText, t.Type.Caption, false)
 		}
 		ui.Box().Style(style.Grow(1))
 		s.renderEngineUpdateCheckButton()
@@ -27,9 +28,9 @@ func (s *viewState) renderInstalledEnginesHeader(isRemote bool, reg core.Registr
 }
 
 func (s *viewState) renderLocalEngineWizardCard(wizardOpen *bool) {
-	t := tokens()
+	t := design.TokensOf()
 	cardColumn(t.Space.Rel.Group, func() {
-		studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+		design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 			ui.Row().Style(style.Grow(1), style.MinWidth(0)).Children(func() { heading(tr("common.action.register_local_engine"), 3) })
 			outlineIconButton(remixicon.ChevronUp, tr("common.collapse")).OnClick(func() { *wizardOpen = false; s.notify() })
 		})
@@ -48,7 +49,7 @@ type enginesTabState struct {
 }
 
 func (s *viewState) libraryEnginesTab(st enginesTabState) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key("library-installed-engines").Style(style.MinWidth(0), style.Width(style.Fill), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		s.renderInstalledEnginesHeader(st.isRemote, st.reg, st.wizardOpen)
 		collapseReveal("library-local-engine-wizard", !st.isRemote && *st.wizardOpen, 0, func() {

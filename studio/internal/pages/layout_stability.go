@@ -23,13 +23,13 @@ func collapseRevealPadded(key string, visible bool, sp collapseSpacing, fn func(
 	design.CollapseRevealPadded(key, visible, sp, fn)
 }
 func captionLineHeight() float32 {
-	return cachedMeasuredLineHeight(tokens().Type.Caption, 16)
+	return cachedMeasuredLineHeight(design.TokensOf().Type.Caption, 16)
 }
 func badgeRowMinHeight() float32 {
-	return max(float32(28), captionLineHeight()+tokens().Space.Rel.Atomic*2+2)
+	return max(float32(28), captionLineHeight()+design.TokensOf().Space.Rel.Atomic*2+2)
 }
 func shellLabelLineHeight() float32 {
-	return cachedMeasuredLineHeight(tokens().Type.ShellLabel, 13)
+	return cachedMeasuredLineHeight(design.TokensOf().Type.ShellLabel, 13)
 }
 func boldStableWidth(label string, size float32) float32 {
 	return float32(math.Ceil(float64(cachedMeasureTextWidth(label, size, 700, hasDigit(label))))) + 2
@@ -57,7 +57,7 @@ type busyHoldButtonState struct {
 	timerGen   uint64
 }
 
-func tactileButtonHorizontalChrome(variant design.ButtonVariant, m tactileButtonMetrics) float32 {
+func tactileButtonHorizontalChrome(variant design.ButtonVariant, m design.TactileButtonMetrics) float32 {
 	if variant == design.ButtonLink {
 		return m.ArrowNudgeX + 4*m.U
 	}
@@ -152,8 +152,8 @@ func updateBusyHoldSpinnerState(c *ui.Context, st *busyHoldButtonState, active b
 
 func busyHoldButton(variant design.ButtonVariant, label string, active bool) ui.Element {
 	c := ui.Current()
-	m := tactileButtonMetricsFor(sizeMD)
-	b := applyButtonVariantStyle(styleButtonSize(design.Button("", variant), sizeMD), variant, sizeMD).Label(label)
+	m := design.TactileButtonMetricsFor(design.SizeMD)
+	b := applyButtonVariantStyle(styleButtonSize(design.Button("", variant), design.SizeMD), variant, design.SizeMD).Label(label)
 	st := pageWindowState(busyHoldButtonKey{variant: variant, label: label}, func() busyHoldButtonState {
 		return busyHoldButtonState{lastLabel: label, showingSig: ui.NewSignal(false).OwnedWrite()}
 	})
@@ -183,7 +183,7 @@ func busyHoldButton(variant design.ButtonVariant, label string, active bool) ui.
 		}
 	})
 	dark := c != nil && ui.Untrack(c.Theme).Dark
-	spinnerColor := tactileButtonTokensFor(variant, dark).Rest.Label
+	spinnerColor := design.TactileButtonTokensFor(variant, dark).Rest.Label
 	b.Children(func() {
 		ui.DynamicOn(st.showingSig.Get, func(show bool) {
 			if show {
@@ -193,7 +193,7 @@ func busyHoldButton(variant design.ButtonVariant, label string, active bool) ui.
 				}
 				innerW := max(m.IconSize, holdW-chromeW)
 				ui.Row().Style(s.Width(innerW), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-					dotLoader(dots.PatternSpinner, m.IconSize, spinnerColor, trf("common.loading.action_busy", "label", label))
+					design.DotLoader(dots.PatternSpinner, m.IconSize, spinnerColor, trf("common.loading.action_busy", "label", label))
 				})
 				return
 			}
@@ -217,9 +217,9 @@ type morphingButtonState struct {
 	animStartedAt time.Time
 }
 
-func morphingLabelButton(key string, variant design.ButtonVariant, size controlSize, label string) ui.Element {
+func morphingLabelButton(key string, variant design.ButtonVariant, size design.ControlSize, label string) ui.Element {
 	c := ui.Current()
-	m := tactileButtonMetricsFor(size)
+	m := design.TactileButtonMetricsFor(size)
 	b := applyButtonVariantStyle(styleButtonSize(design.Button("", variant).Key(key), size), variant, size).Label(label)
 	labelFeat := pick(hasDigit(label), "tnum", "")
 	textW := cachedMeasureTextWidth(label, m.LabelSize, 600, labelFeat != "")
@@ -229,11 +229,11 @@ func morphingLabelButton(key string, variant design.ButtonVariant, size controlS
 		return morphingButtonState{curLabel: label, lastW: targetW, fromW: targetW, targetW: targetW}
 	})
 
-	k := motionPage
+	k := design.MotionPage
 	tk := k.Tokens()
 	morphDur := max(k.Dur(tk.Duration), time.Millisecond)
 	fadeDur := max(k.Dur(tk.Fade), time.Millisecond)
-	reduced := !motionAnimated()
+	reduced := !design.MotionAnimated()
 	var now time.Time
 	if c != nil {
 		now = c.Now()
@@ -306,7 +306,7 @@ func morphingLabelButton(key string, variant design.ButtonVariant, size controlS
 	}
 
 	if !reduced && startW != targetW && remW > 0 {
-		wAnim := ui.NewAnimated(startW, ui.Animation{Duration: remW, Ease: motionEaseOut})
+		wAnim := ui.NewAnimated(startW, ui.Animation{Duration: remW, Ease: design.MotionEaseOut})
 		wAnim.Set(targetW)
 		b.Style(s.Width(wAnim.Get), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Justify(s.Center), s.Align(s.Center))
 		if st != nil {
@@ -369,7 +369,7 @@ func morphingLabelButton(key string, variant design.ButtonVariant, size controlS
 }
 
 func stableFieldMessageSlot(hint, errMsg string) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	lineH := captionLineHeight()
 	var msgEl ui.Element
 	slot := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(lineH), sizeHeightTransition())
@@ -391,8 +391,8 @@ func selectFieldStableHint[T comparable](name, description string, selected *T, 
 }
 
 func elapsedPillMinWidth() float32 {
-	t := tokens()
-	sample := trf("common.elapsed.running", "duration", formatElapsedDurationFor(contextLocale(), 59*time.Minute+59*time.Second))
+	t := design.TokensOf()
+	sample := trf("common.elapsed.running", "duration", formatElapsedDurationFor(design.ContextLocale(), 59*time.Minute+59*time.Second))
 	return tabularSampleWidth(sample, t.Type.Caption, 400)
 }
 
@@ -421,11 +421,11 @@ func underlineTabIndicatorPersist(key any) *underlineTabIndicatorState {
 }
 
 func attachUnderlineTabIndicator(list ui.Element, key any, sig *ui.Signal[int], tabEls []ui.Element) {
-	c, t := ui.Current(), tokens()
+	c, t := ui.Current(), design.TokensOf()
 	in, h := t.Space.Inset.ControlCompact, float32(2)
 	st := underlineTabIndicatorPersist(key)
-	dur := max(motionDuration(tabIndicatorDuration), time.Millisecond)
-	anim := ui.Animation{Duration: dur, Ease: motionEaseOut}
+	dur := max(design.MotionDuration(design.TabIndicatorDuration), time.Millisecond)
+	anim := ui.Animation{Duration: dur, Ease: design.MotionEaseOut}
 	initX, initW := float32(0), float32(0)
 	if st.initialized {
 		initX, initW = st.lastX, st.lastW
@@ -451,7 +451,7 @@ func attachUnderlineTabIndicator(list ui.Element, key any, sig *ui.Signal[int], 
 		}
 		targetX, targetW := lastBounds.X-r.X+in, max(0, lastBounds.W-2*in)
 		x, w := targetX, targetW
-		jump := !st.initialized || !motionAnimated()
+		jump := !st.initialized || !design.MotionAnimated()
 		st.initialized = true
 		if lastTargetX != targetX || lastTargetW != targetW {
 			lastTargetX, lastTargetW = targetX, targetW
@@ -466,7 +466,7 @@ func attachUnderlineTabIndicator(list ui.Element, key any, sig *ui.Signal[int], 
 						st.lastX, st.lastW, st.animStartedAt = tx, tw, time.Time{}
 						c.Post(func() { indX.Jump(tx); indW.Jump(tw) })
 					} else {
-						stepAnim := ui.Animation{Duration: max(dur-max(elapsed, 0), time.Millisecond), Ease: motionEaseOut}
+						stepAnim := ui.Animation{Duration: max(dur-max(elapsed, 0), time.Millisecond), Ease: design.MotionEaseOut}
 						c.Post(func() { indX.Animate(tx, stepAnim); indW.Animate(tw, stepAnim) })
 					}
 				} else {

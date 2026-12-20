@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 )
 
 func writeRemoteTestFile(t *testing.T, path string, data []byte) {

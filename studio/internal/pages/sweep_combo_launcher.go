@@ -199,7 +199,7 @@ func (s *viewState) sweepModeSwitchWithParams(paramsBody func()) bool {
 	if s.speed == nil || !s.speed.sweep {
 		return false
 	}
-	l, t := s.sweepState(), tokens()
+	l, t := s.sweepState(), design.TokensOf()
 	vStack(0, func() {
 		hWrap(t.Space.Rel.Group, func() {
 			hWrapCenter(t.Space.Rel.Tight, func() {
@@ -214,7 +214,7 @@ func (s *viewState) sweepModeSwitchWithParams(paramsBody func()) bool {
 		})
 		modeIdx := pick(l.mode == sweepModeCombo, 0, 1)
 		host := ui.Column().Key("sweep-mode-panels").Style(style.Width(style.Fill), sizeHeightTransition())
-		swap := beginViewSwapKeyed("pages.sweep.mode", fmt.Sprint(modeIdx), modeIdx, true)
+		swap := design.BeginViewSwapKeyed("pages.sweep.mode", fmt.Sprint(modeIdx), modeIdx, true)
 		host.Children(func() {
 			if l.mode == sweepModeCombo {
 				panel := ui.Column().Key("sweep-mode-panel-0").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.PaddingTop(t.Space.Inset.NestedX))
@@ -243,7 +243,7 @@ func (s *viewState) sweepComboSelection() {
 }
 
 func (s *viewState) renderSweepComboPickGrid(engines []core.EngineAsset, models []core.ModelAsset) (int, int) {
-	cl, t := &s.sweepState().combo, tokens()
+	cl, t := &s.sweepState().combo, design.TokensOf()
 	pickedEngines, pickedModels := 0, 0
 	for _, eng := range engines {
 		if cl.engines[eng.Name] {
@@ -287,7 +287,7 @@ func (s *viewState) renderSweepComboPickGrid(engines []core.EngineAsset, models 
 					leading: func() { modelIconBox(s.modelIconHint(m.Name), 22, t.Radius.SM) },
 					trailing: func() {
 						if fmtTag != "" {
-							smBadge(fmtTag, stateNeutral, badgeOutline)
+							smBadge(fmtTag, design.StateNeutral, badgeOutline)
 						}
 					},
 				})
@@ -298,7 +298,7 @@ func (s *viewState) renderSweepComboPickGrid(engines []core.EngineAsset, models 
 }
 
 func (s *viewState) renderSweepComboRound1Settings() *sweepComboPreviewCache {
-	l, t := s.sweepState(), tokens()
+	l, t := s.sweepState(), design.TokensOf()
 	cl := &l.combo
 	round1Box := sweepSectionFrame("sweep-combo-round1-settings").Style(style.Gap(t.Space.Rel.Group), sizeHeightTransition())
 	previewCache := pageWindowState(sweepComboPreviewCacheKey{}, func() sweepComboPreviewCache { return sweepComboPreviewCache{} })
@@ -333,7 +333,7 @@ func (s *viewState) renderSweepComboRound1Settings() *sweepComboPreviewCache {
 }
 
 func (s *viewState) renderSweepComboRound2Axes(engines []core.EngineAsset) {
-	cl, t := &s.sweepState().combo, tokens()
+	cl, t := &s.sweepState().combo, design.TokensOf()
 	var familyOrder, activeFamilies []string
 	for _, eng := range engines {
 		if len(core.SweepAxesForFamily(eng.Family)) == 0 {
@@ -395,7 +395,7 @@ func sweepComboPendingCount(items []core.SweepPlanItem) int {
 }
 
 func (s *viewState) sweepComboPreview(cache *sweepComboPreviewCache, hasPicks bool) {
-	t := tokens()
+	t := design.TokensOf()
 	plan, stale := s.resolveSweepComboPreviewPlan(cache, hasPicks)
 	var items []core.SweepPlanItem
 	summary := ""

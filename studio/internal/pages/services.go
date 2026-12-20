@@ -13,7 +13,7 @@ import (
 )
 
 func (s *viewState) servicesView() {
-	t := tokens()
+	t := design.TokensOf()
 	rt := s.activeRuntimeSlice()
 	node := s.runtimeNodeSnapshot(rt)
 
@@ -49,14 +49,14 @@ func (s *viewState) managedServiceSection() {
 	rt := s.activeRuntimeSlice()
 	services := rt.Services
 	preparing := s.pendingStandalonePreparations()
-	gap := tokens().Space.Rel.Group
+	gap := design.TokensOf().Space.Rel.Group
 	vStack(gap, func() {
 		if len(services) > 0 || len(preparing) > 0 {
 			multi := len(services)+len(preparing) > 1
-			staggerColumn("managed-service-list", gap, func(items *staggerList) {
+			staggerColumn("managed-service-list", gap, func(items *design.StaggerList) {
 				for idx, svc := range services {
 					key := pick(svc.ServiceID != "", "svc-"+svc.ServiceID, fmt.Sprintf("svc-at-%d", idx))
-					items.item(key, func() {
+					items.Item(key, func() {
 						if svc.State == "orphaned" {
 							s.renderOrphanedServiceCard(svc)
 						} else {
@@ -65,7 +65,7 @@ func (s *viewState) managedServiceSection() {
 					})
 				}
 				for _, prep := range preparing {
-					items.item("prep-"+prep.engine+"|"+prep.model, func() { s.renderPreparingServiceCard(prep) })
+					items.Item("prep-"+prep.engine+"|"+prep.model, func() { s.renderPreparingServiceCard(prep) })
 				}
 			})
 			return
@@ -118,7 +118,7 @@ func (s *viewState) runningServiceDrawerActive(rt core.NodeRuntimeSlice, state c
 }
 
 func (s *viewState) renderRunningServiceToggleRow(info runningServiceCardInfo) {
-	t := tokens()
+	t := design.TokensOf()
 	toggleRow := ui.Row().Key("toggle-"+info.svcKey).Style(
 		style.Grow(1), style.MinWidth(200), style.MaxWidth(style.Percent(100)),
 		style.Align(style.Center), style.Gap(t.Space.Rel.Group),
@@ -172,23 +172,23 @@ func (s *viewState) renderRunningServiceToggleRow(info runningServiceCardInfo) {
 		tips = append(tips, strings.TrimPrefix(metaLine, "· "))
 	}
 	if len(tips) > 0 {
-		studioTooltip(toggleRow, strings.Join(tips, "\n"))
+		design.Tooltip(toggleRow, strings.Join(tips, "\n"))
 	}
 }
 
 func renderRunningServiceHeaderBadges(info runningServiceCardInfo) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 		transitioning := info.state.State == "starting" || info.state.State == "stopping"
-		inlineBadge(stateLabelFor(contextLocale(), info.state.State), engineStateKind(info.state.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning}).
+		inlineBadge(stateLabelFor(design.ContextLocale(), info.state.State), engineStateKind(info.state.State), badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: transitioning}).
 			Style(style.MinWidth(serviceStateBadgeMinWidth()))
 		if info.isCurrent {
-			b := smBadge(tr("services.magpie.badge.current"), stateNeutral, badgeSoft)
+			b := smBadge(tr("services.magpie.badge.current"), design.StateNeutral, badgeSoft)
 			if info.state.LANAccess {
-				studioTooltip(b, tr("services.card.badge.lan"))
+				design.Tooltip(b, tr("services.card.badge.lan"))
 			}
 		} else if info.state.LANAccess {
-			smBadge(tr("services.card.badge.lan"), stateNeutral, badgeSoft)
+			smBadge(tr("services.card.badge.lan"), design.StateNeutral, badgeSoft)
 		}
 	})
 }
@@ -198,7 +198,7 @@ func (s *viewState) renderServiceEndpointCopyChip(state core.EngineState, innerR
 	if !hasEndpoint {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	shortAddr := strings.TrimPrefix(strings.TrimPrefix(displayURL, "http://"), "https://")
 	pillLabel := pick(state.LANAccess, trf("services.card.lan_listen", "addr", shortAddr), shortAddr)
 	attrs := []style.Attr{
@@ -210,11 +210,11 @@ func (s *viewState) renderServiceEndpointCopyChip(state core.EngineState, innerR
 	if currentPreferences().HighContrast {
 		attrs = append(attrs, style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault))
 	}
-	copyChip := ui.Row().Key("svc-endpoint-pill-"+serviceKey(state)).Style(attrs...).
+	copyChip := ui.Row().Key("svc-endpoint-pill-" + serviceKey(state)).Style(attrs...).
 		Role(ui.RoleButton).Focusable().
 		Label(tr("services.card.copy_endpoint") + " · " + pillLabel).
 		OnClick(func() { s.copyServiceEndpoint(state) })
-	studioTooltip(copyChip, tr("services.card.copy_endpoint")+"\n"+displayURL)
+	design.Tooltip(copyChip, tr("services.card.copy_endpoint")+"\n"+displayURL)
 	applyHoverPressBg(copyChip, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 	copyChip.Children(func() {
 		ui.Text(pillLabel).Style(
@@ -226,9 +226,9 @@ func (s *viewState) renderServiceEndpointCopyChip(state core.EngineState, innerR
 }
 
 func (s *viewState) renderRunningServiceCard(state core.EngineState, idx int, multi bool) {
-	t := tokens()
+	t := design.TokensOf()
 	rt := s.activeRuntimeSlice()
-	outerR, innerR := t.Radius.Surface, concentricRadius(t.Radius.Surface, t.Card.Padding)
+	outerR, innerR := t.Radius.Surface, design.ConcentricRadius(t.Radius.Surface, t.Card.Padding)
 	svcKey := serviceKey(state)
 	gwStatus := s.gatewayStatusSnapshot()
 	targetKey := s.serviceGatewayTargetKey(rt, state)
@@ -244,7 +244,7 @@ func (s *viewState) renderRunningServiceCard(state core.EngineState, idx int, mu
 		isCurrent:   targetKey != "" && isCurrentGatewayTarget(gwStatus, targetKey),
 	}
 
-	cardBox := applyMaterial(ui.Column().Key("managed-service-card-"+svcKey).Style(style.Width(style.Fill), style.Padding(t.Card.Padding), style.Gap(t.Space.Rel.Group)), materialCard).Style(style.Radius(outerR))
+	cardBox := design.ApplyMaterial(ui.Column().Key("managed-service-card-"+svcKey).Style(style.Width(style.Fill), style.Padding(t.Card.Padding), style.Gap(t.Space.Rel.Group)), design.MaterialCard).Style(style.Radius(outerR))
 	if s.runningServiceDrawerActive(rt, state, info.modelName) {
 		applyAccentBorderOverlay(cardBox, t.Color.Accent, outerR)
 	}
@@ -270,7 +270,7 @@ func (s *viewState) renderRunningServiceCard(state core.EngineState, idx int, mu
 }
 
 func (s *viewState) renderRunningServiceMetricsWell(state core.EngineState, modelName, ctxStr string, innerR float32) {
-	t := tokens()
+	t := design.TokensOf()
 	portCtxVal, sourceSub := s.runningServiceRuntimeSummary(state, ctxStr)
 
 	well := cardInsetWell(ui.Box().Style(
@@ -301,11 +301,11 @@ func (s *viewState) renderRunningServiceMetricsWell(state core.EngineState, mode
 }
 
 func renderServiceMetricColumn(labelKey string, body func()) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Style(style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 		lbl := tr(labelKey)
 		lblEl := ui.Text(lbl).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
-		studioTooltipIfTruncated(lblEl, lbl, lbl, t.Type.ShellLabel, false)
+		design.TooltipIfTruncated(lblEl, lbl, lbl, t.Type.ShellLabel, false)
 		body()
 	})
 }
@@ -326,7 +326,7 @@ func (s *viewState) runningServiceRuntimeSummary(state core.EngineState, ctxStr 
 }
 
 func (s *viewState) renderRunningServiceSpeedMetric(state core.EngineState, modelName string) {
-	t := tokens()
+	t := design.TokensOf()
 	bestSpeed, _ := s.bestSpeedForService(state)
 	speedMinW := tabularSampleWidth(trf("services.card.metric.speed_value", "tps", "999.9"), t.Type.Section, 600)
 	ui.Row().Style(
@@ -339,11 +339,11 @@ func (s *viewState) renderRunningServiceSpeedMetric(state core.EngineState, mode
 		}
 		speedText := trf("services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", bestSpeed.TokensPerSecond))
 		ui.Box().Style(style.MinWidth(speedMinW), style.Shrink(1), style.MaxWidth(style.Percent(100))).Children(func() {
-			truncText(speedText, t.Type.Section, 600, stateColor(stateSuccess), true).Style(style.MaxWidth(style.Percent(100)))
+			truncText(speedText, t.Type.Section, 600, design.TokensOf().State.ForKind(design.StateSuccess), true).Style(style.MaxWidth(style.Percent(100)))
 		})
 		if bestSpeed.ReportRef != "" {
 			ref := bestSpeed.ReportRef
-			sizedButton(design.ButtonLink, sizeSM, tr("services.card.metric.view_report")).
+			sizedButton(design.ButtonLink, design.SizeSM, tr("services.card.metric.view_report")).
 				Label(trf("services.card.metric.view_report_label", "model", modelName)).Style(style.NoShrink(true)).
 				OnClick(func() {
 					s.openReport(ref)
@@ -354,7 +354,7 @@ func (s *viewState) renderRunningServiceSpeedMetric(state core.EngineState, mode
 }
 
 func (s *viewState) renderRunningServiceMemoryMetric(state core.EngineState) {
-	t := tokens()
+	t := design.TokensOf()
 	memVal := serviceMemoryDisplay(state)
 	memGB, _, memKnown := core.ServiceMemoryUsage(state)
 	memSummary := s.currentMemorySummary()
@@ -368,9 +368,9 @@ func (s *viewState) renderRunningServiceMemoryMetric(state core.EngineState) {
 }
 
 func (s *viewState) renderOrphanedServiceCard(state core.EngineState) {
-	t := tokens()
+	t := design.TokensOf()
 	noticeBanner(noticeBannerOptions{
-		Kind: stateWarning, Icon: remixicon.CircleAlert,
+		Kind: design.StateWarning, Icon: remixicon.CircleAlert,
 		Title: tr("services.orphan.title"), Message: tr("engine.service.orphan_notice"),
 		Details: func() {
 			vStack(t.Space.Rel.Atomic, func() {
@@ -426,7 +426,7 @@ func (s *viewState) renderFailedManagedCard(state core.EngineState) {
 		errorRecoveryBannerWithHeadline(tr("services.failed.title"), "", state.Error, actions)
 		return
 	}
-	noticeBanner(noticeBannerOptions{Kind: stateDanger, Icon: remixicon.CircleAlert, Title: tr("services.failed.title"), Actions: actions})
+	noticeBanner(noticeBannerOptions{Kind: design.StateDanger, Icon: remixicon.CircleAlert, Title: tr("services.failed.title"), Actions: actions})
 }
 
 func (s *viewState) renderIdleManagedCard() {
@@ -434,7 +434,7 @@ func (s *viewState) renderIdleManagedCard() {
 	emptyGuideCard(emptyGuideOptions{
 		Icon: remixicon.Server, Title: tr("services.empty.title"), Description: tr("services.empty.desc"), Surface: emptySunken,
 		Action: func() {
-			hWrapCenter(tokens().Space.Rel.Tight, func() {
+			hWrapCenter(design.TokensOf().Space.Rel.Tight, func() {
 				if rt.IsRemote {
 					leadingIconButton(design.ButtonPrimary, remixicon.Plus, tr("common.action.start_model")).
 						Disabled(!rt.Online || s.busy).OnClick(func() {

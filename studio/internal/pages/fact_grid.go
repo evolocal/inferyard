@@ -39,7 +39,7 @@ type factGridOptions struct {
 }
 
 func resolveFactGridOptions(opts []factGridOptions) (maxCols int, minColW, hintW, gap float32) {
-	t := tokens()
+	t := design.TokensOf()
 	maxCols = defaultFactGridMaxCols
 	minColW = defaultFactGridMinColWidth
 	gap = t.Space.Rel.Group
@@ -72,7 +72,7 @@ func factGrid(items []factGridItem, opts ...factGridOptions) {
 	host := ui.Box().Style(style.Width(style.Fill), style.MinWidth(0))
 	cols := gridColumnsForWidth(containerWidth(host, hintW), minColW, gap, maxCols)
 	host.Children(func() {
-		t := tokens()
+		t := design.TokensOf()
 		rowNeedsControlH := factGridRowNeedsControlHeight(items, cols)
 		ui.Box().Style(
 			style.Width(style.Fill),
@@ -142,7 +142,7 @@ func factGridWell(items []factGridItem, opts ...factGridOptions) {
 	if len(items) == 0 {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	well := cardInsetWell(ui.Column().Style(
 		style.Width(style.Fill),
 		style.MinWidth(0),
@@ -157,7 +157,7 @@ func factGridWell(items []factGridItem, opts ...factGridOptions) {
 }
 
 func renderFactGridCell(item factGridItem, cols int, valueMinH float32) {
-	t := tokens()
+	t := design.TokensOf()
 	cellAttrs := []style.Attr{style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)}
 	if item.FullWidth && cols > 1 {
 		cellAttrs = append(cellAttrs, style.ColumnSpan(cols))
@@ -170,7 +170,7 @@ func renderFactGridCell(item factGridItem, cols int, valueMinH float32) {
 				style.MinWidth(0),
 				style.SingleLine(true),
 			)
-			studioTooltipIfTruncated(lblEl, item.Label, item.Label, t.Type.Caption, false)
+			design.TooltipIfTruncated(lblEl, item.Label, item.Label, t.Type.Caption, false)
 		}
 		renderFactGridValue(item, valueMinH)
 		if item.Subtext != "" {
@@ -184,7 +184,7 @@ func renderFactGridCell(item factGridItem, cols int, valueMinH float32) {
 }
 
 func renderFactGridValue(item factGridItem, valueMinH float32) {
-	t := tokens()
+	t := design.TokensOf()
 	copyTarget := strings.TrimSpace(cmp.Or(item.CopyText, item.Value))
 	showCopy := item.Copyable && copyTarget != ""
 	inRow := item.Leading != nil || showCopy || valueMinH > 0
@@ -227,7 +227,7 @@ func renderFactGridValue(item factGridItem, valueMinH float32) {
 		if item.SingleLine {
 			valEl.TruncateMiddle()
 			if item.Value != "" {
-				studioTooltipIfTruncated(valEl, display, item.Value, t.Type.Body, false)
+				design.TooltipIfTruncated(valEl, display, item.Value, t.Type.Body, false)
 			}
 		}
 	}
@@ -263,9 +263,9 @@ func overflowBadgeChip(hiddenCount int, tooltip string) ui.Element {
 	if hiddenCount <= 0 {
 		return ui.Element{}
 	}
-	el := smBadge(fmt.Sprintf("+%d", hiddenCount), stateNeutral, badgeSoft)
+	el := smBadge(fmt.Sprintf("+%d", hiddenCount), design.StateNeutral, badgeSoft)
 	if tooltip != "" {
-		studioTooltip(el, tooltip)
+		design.Tooltip(el, tooltip)
 	}
 	return el
 }
@@ -292,7 +292,7 @@ func capBadges(badges []func(), maxVisible int, overflowTooltip string) {
 
 // capBadgeLabels renders at most maxVisible smBadge items from labels and caps
 // the remainder into a neutral "+N" chip whose tooltip lists the hidden labels.
-func capBadgeLabels(labels []string, maxVisible int, kind stateKind, st badgeStyle) {
+func capBadgeLabels(labels []string, maxVisible int, kind design.StateKind, st badgeStyle) {
 	if len(labels) == 0 {
 		return
 	}

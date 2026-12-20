@@ -28,7 +28,7 @@ type sweepTableLayout struct {
 
 func (s *viewState) computeSweepTableLayout() sweepTableLayout {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	padX, colGap, rem := t.Card.Padding, t.Space.Rel.Tight, c.Theme().Rem(1)
 	roundW := func(floor, mult float32) float32 { return max(floor, float32(math.Round(float64(rem*mult)))) }
 	idxW := max(roundW(42, 3.4), tabularSampleWidth("#999", t.Type.Caption, 700)+18)
@@ -140,7 +140,7 @@ func bindSweepTableRowKeys(rowEls []ui.Element, items []core.SweepItem, table *p
 }
 
 func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
-	t, r, layout := tokens(), s.sweepResultUI(), s.computeSweepTableLayout()
+	t, r, layout := design.TokensOf(), s.sweepResultUI(), s.computeSweepTableLayout()
 	resolveSweepTableSelection(spec, r)
 
 	vStack(t.Space.Rel.Tight, func() {
@@ -150,11 +150,11 @@ func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
 					design.Icon(spec.icon).Style(style.Width(15), style.Height(15), style.TextColor(t.Color.FgSecondary), style.NoShrink(true)).Role(ui.RoleNone)
 				}
 				titleEl := ui.Text(spec.title).Style(style.FontWeight(600), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true))
-				studioTooltipIfTruncated(titleEl, spec.title, spec.title, t.Type.Section, true)
+				design.TooltipIfTruncated(titleEl, spec.title, spec.title, t.Type.Section, true)
 			})
-			smBadge(fmt.Sprintf("%d", len(spec.items)), stateNeutral, badgeSoft)
+			smBadge(fmt.Sprintf("%d", len(spec.items)), design.StateNeutral, badgeSoft)
 			if spec.kind == sweepTableRound1 && len(spec.promoted) > 0 {
-				smBadge(trf("sweep.combo.promoted_count", "count", len(spec.promoted)), stateSuccess, badgeOutline)
+				smBadge(trf("sweep.combo.promoted_count", "count", len(spec.promoted)), design.StateSuccess, badgeOutline)
 			}
 			if layout.compact {
 				ui.Spacer()
@@ -162,7 +162,7 @@ func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
 			}
 		})
 
-		tableCard := applyMaterial(ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), materialCard)
+		tableCard := design.ApplyMaterial(ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), design.MaterialCard)
 		if !layout.compact {
 			tableCard.Role(ui.RoleTable).Label(spec.title)
 		}
@@ -199,13 +199,13 @@ type sweepRowCtx struct {
 }
 
 func applySweepRowBackground(rowBox ui.Element, selected, winner, running bool) {
-	t := tokens()
+	t := design.TokensOf()
 	rest := style.Transparent
 	switch {
 	case selected:
 		rest = t.Color.AccentSelection
 	case winner:
-		rest = stateScale(stateSuccess).SubtleBg.Alpha(.38)
+		rest = design.StateScale(design.StateSuccess).SubtleBg.Alpha(.38)
 	case running:
 		rest = t.Color.Active.SubtleBg.Alpha(.32)
 	}
@@ -221,7 +221,7 @@ func (s *viewState) renderSweepRowMainButton(rc sweepRowCtx, rowBox ui.Element, 
 	rowKey := fmt.Sprintf("sweep-row-%s-%d", rc.rec.ID, it.Index)
 	var mainBtn ui.Element
 	if rc.layout.compact {
-		mainBtn = ui.Column().Key(rowKey).Style(style.Grow(1), style.MinWidth(0), style.Gap(tokens().Space.Rel.Tight)).Role(ui.RoleButton)
+		mainBtn = ui.Column().Key(rowKey).Style(style.Grow(1), style.MinWidth(0), style.Gap(design.TokensOf().Space.Rel.Tight)).Role(ui.RoleButton)
 	} else {
 		mainBtn = ui.Row().Key(rowKey).Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(rc.layout.colGap)).Role(ui.RoleRow)
 	}
@@ -256,13 +256,13 @@ func (s *viewState) renderSweepRowMainButton(rc sweepRowCtx, rowBox ui.Element, 
 		renderSweepRowMemoryCell(it, rc.layout.memW)
 	})
 	if len(rowTips) > 0 {
-		studioTooltip(mainBtn, strings.Join(rowTips, " · "))
+		design.Tooltip(mainBtn, strings.Join(rowTips, " · "))
 	}
 	return mainBtn
 }
 
 func renderSweepRowToggle(rc sweepRowCtx, it core.SweepItem, rowIdx int, selected bool) {
-	t := tokens()
+	t := design.TokensOf()
 	toggleIcon := pick(selected, remixicon.ChevronUp, remixicon.ChevronDown)
 	toggleLabel := trf(pick(selected, "sweep.action.collapse_row", "sweep.action.expand_row"), "index", it.Index+1)
 	toggleBtn := ui.ButtonBase().Key(fmt.Sprintf("sweep-row-toggle-%s-%d", rc.rec.ID, it.Index)).
@@ -288,7 +288,7 @@ func (s *viewState) renderSweepTableRow(rc sweepRowCtx, it core.SweepItem, rowId
 
 	vStack(0, func() {
 		rowMinH := max(float32(48), captionLineHeight()+28)
-		rowBox := ui.Row().Style(style.Width(style.Fill), style.MinHeight(rowMinH), style.Align(pick(rc.layout.compact, style.Start, style.Center)), style.Gap(rc.layout.colGap), style.Padding(tokens().Space.Inset.NestedX, rc.layout.padX), sizeHeightTransition())
+		rowBox := ui.Row().Style(style.Width(style.Fill), style.MinHeight(rowMinH), style.Align(pick(rc.layout.compact, style.Start, style.Center)), style.Gap(rc.layout.colGap), style.Padding(design.TokensOf().Space.Inset.NestedX, rc.layout.padX), sizeHeightTransition())
 		rowBox.Children(func() {
 			rowFocusEl = s.renderSweepRowMainButton(rc, rowBox, it, rowIdx, selected)
 			renderSweepRowToggle(rc, it, rowIdx, selected)
@@ -301,7 +301,7 @@ func (s *viewState) renderSweepTableRow(rc sweepRowCtx, it core.SweepItem, rowId
 }
 
 func (s *viewState) renderSweepRowIdentityCell(rc sweepRowCtx, it core.SweepItem, selected, asCell bool, rowTips *[]string) {
-	t, excluded := tokens(), it.Status == core.SweepItemExcluded
+	t, excluded := design.TokensOf(), it.Status == core.SweepItemExcluded
 	titleFg, subFg := pick(excluded, t.Color.FgTertiary, t.Color.FgPrimary), pick(excluded, t.Color.FgTertiary, t.Color.FgSecondary)
 	if rc.kind != sweepTableRound1 && rc.kind != sweepTableRound2 {
 		cell := ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic))
@@ -326,7 +326,7 @@ func (s *viewState) renderSweepRowIdentityCell(rc sweepRowCtx, it core.SweepItem
 				mdl := ui.Text(it.Request.Model).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(titleFg), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle()
 				appendTruncatedTip(rowTips, mdl, it.Request.Model, t.Type.Body, 600)
 				if rc.kind == sweepTableRound1 && slices.Contains(rc.promoted, it.Index) {
-					smBadge(tr("sweep.combo.promoted"), stateSuccess, badgeOutline)
+					smBadge(tr("sweep.combo.promoted"), design.StateSuccess, badgeOutline)
 				}
 			}).Style(style.MinWidth(0))
 			if rc.kind == sweepTableRound2 {
@@ -346,7 +346,7 @@ func (s *viewState) renderSweepRowIdentityCell(rc sweepRowCtx, it core.SweepItem
 }
 
 func renderSweepCompactMetrics(rec core.SweepRecord, it core.SweepItem, winner bool) {
-	t := tokens()
+	t := design.TokensOf()
 	pass := summarizeSweepPassRate(it.Metrics)
 	speedStr, memStr := formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec)), formatSweepPeakMemory(it.Metrics)
 	hasMetrics := pass.hasValue || speedStr != "—" || memStr != "—"

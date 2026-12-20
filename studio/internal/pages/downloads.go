@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -25,9 +25,6 @@ type downloadsUIState struct {
 	engineDrawerFamilyID                             string
 	modelSource, polystrataModelSource               string
 	sourceCustomized                                 bool
-	starterChoice                                    int
-	starterAltOpen                                   bool
-	starterExpandedOverride                          *bool
 	modelDrawerOpen                                  bool
 	modelDrawerID, customEngineURL, customModelURL   string
 	customModelResolve                               *modelResolveState
@@ -192,67 +189,8 @@ func catalogHumanSize(bytes int64) string {
 	return fmt.Sprintf("%d B", bytes)
 }
 
-type catalogModelsBrowserSpec struct {
-	keyPrefix, resultsKey, headingText, emptyPresetText string
-	supported, otherPlatform                            []core.CatalogEntry
-	source                                              *string
-	onSourceChange                                      func(string)
-	renderCard, renderOtherCard                         func(core.CatalogEntry)
-}
-
-func (s *viewState) renderCatalogModelsBrowser(spec catalogModelsBrowserSpec) {
-	t := tokens()
-	querySig := bindSignal(&s.modelLibrary.catalogQuery, false)
-	vStack(t.Space.Rel.Group, func() {
-		hWrap(t.Space.Rel.Tight, func() {
-			ui.Row().Style(style.Grow(1), style.MinWidth(0)).Children(func() { heading(spec.headingText, 2) })
-			if len(spec.supported) > 0 {
-				modelCardSearchControl(spec.keyPrefix+"-search", &s.modelLibrary.catalogQuery, tr("models.search.catalog_placeholder"))
-			}
-			modelSourceSegmented(tr("downloads.models.source_label"), spec.source, "ModelScope", spec.onSourceChange)
-		})
-		if len(spec.supported) == 0 && spec.emptyPresetText != "" {
-			prettyText(spec.emptyPresetText).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
-			return
-		}
-		ui.Dynamic(func() {
-			s.modelLibrary.catalogQuery = querySig.Get()
-			s.modelLibrary.syncCatalogQuery()
-			filtered := filterCatalogModels(spec.supported, s.modelLibrary.catalogQuery)
-			vStack(t.Space.Rel.Group, func() {
-				if len(filtered) == 0 {
-					modelCardSearchNoMatch(func() {
-						s.modelLibrary.catalogQuery = ""
-						querySig.Set("")
-						s.notify()
-					})
-					return
-				}
-				cols := modelCardGridColumns(len(filtered))
-				pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
-				ui.Box().Key(spec.keyPrefix+"-grid").Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
-					for _, entry := range pageItems {
-						spec.renderCard(entry)
-					}
-				})
-				modelCardPaginationBar(spec.keyPrefix+"-pager", &s.modelLibrary.catalogPage, totalPages, len(filtered))
-			}).Key(spec.resultsKey).Style(style.MinHeight(220), sizeHeightTransition())
-		})
-	}).Key(spec.keyPrefix + "-browser").Style(style.MinWidth(0))
-
-	if len(spec.otherPlatform) > 0 {
-		componentFoldKeyed(spec.keyPrefix+"-other-platform", trf("downloads.models.other_platform_fold", "count", strconv.Itoa(len(spec.otherPlatform))), func() {
-			ui.Box().Key(spec.keyPrefix+"-other-grid").Style(style.Width(style.Fill), style.Columns(style.Repeat(modelCardGridColumns(len(spec.otherPlatform)), style.Fr(1))), style.Gap(t.Space.Rel.Tight)).Children(func() {
-				for _, entry := range spec.otherPlatform {
-					spec.renderOtherCard(entry)
-				}
-			})
-		})
-	}
-}
-
 func (s *viewState) downloadsModelsTab() {
-	st, t := s.ensureDownloadsUI(), tokens()
+	st, t := s.ensureDownloadsUI(), design.TokensOf()
 	vStack(t.Space.Rel.Section, func() {
 		s.renderLocalUnifiedModelCatalog(st)
 		s.customModelURLFold(st)
@@ -260,10 +198,10 @@ func (s *viewState) downloadsModelsTab() {
 }
 
 func (s *viewState) customModelURLFold(st *downloadsUIState) {
-	t, resState := tokens(), st.customModelResolve
+	t, resState := design.TokensOf(), st.customModelResolve
 	urlSig := bindSignal(&st.customModelURL, false)
 	tokenSig := bindSignal(&s.tokenEnv, false)
-	componentFoldKeyed("downloads-custom-model-url", tr("downloads.models.custom_url_fold"), func() {
+	design.FoldKeyed("downloads-custom-model-url", tr("downloads.models.custom_url_fold"), func() {
 		syncResolve := func(trimmed, tokenEnv string) {
 			if resState.source != trimmed || resState.tokenEnv != tokenEnv {
 				resState.invalidate(trimmed, tokenEnv)
@@ -295,7 +233,7 @@ func (s *viewState) customModelURLFold(st *downloadsUIState) {
 				s.notify()
 			}
 			monoFieldWithSubmit(tr("downloads.models.custom_url_label"), tr("downloads.models.custom_url_desc"), "", customModelURLError(st.customModelURL), &st.customModelURL, submitCustomModel)
-			componentFoldKeyed("downloads-custom-model-auth", tr("downloads.models.auth_fold"), func() {
+			design.FoldKeyed("downloads-custom-model-auth", tr("downloads.models.auth_fold"), func() {
 				monoFieldWithSubmit(tr("downloads.models.token_env_label"), tr("downloads.models.token_env_desc"), "", tokenNameError(s.tokenEnv), &s.tokenEnv, submitCustomModel)
 			})
 			syncCustomModelInputs := func() (string, string) {
@@ -330,13 +268,13 @@ func (s *viewState) customModelURLFold(st *downloadsUIState) {
 							case resState.resolving:
 								prettyText(tr("downloads.models.resolving")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 							case resState.errText != "":
-								prettyText(resState.errText).Style(style.FontSize(t.Type.Caption), style.TextColor(stateColor(stateDanger)))
+								prettyText(resState.errText).Style(style.FontSize(t.Type.Caption), style.TextColor(design.TokensOf().State.ForKind(design.StateDanger)))
 							case resState.resolved != nil:
 								sizeText := tr("downloads.size.unknown")
 								if resState.resolved.Bytes != nil && *resState.resolved.Bytes > 0 {
 									sizeText = catalogHumanSize(*resState.resolved.Bytes)
 								}
-								applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+								design.ApplyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), design.MaterialInset).Children(func() {
 									ui.Text(trf("downloads.models.resolved_revision", "revision", resState.resolved.Revision)).Selectable().Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"))
 									captionNum(trf("downloads.models.resolved_file", "filename", resState.resolved.Filename, "size", sizeText))
 									hRow(t.Space.Rel.Atomic, func() {
@@ -400,18 +338,6 @@ func customModelURLError(value string) string {
 		return err
 	}
 	return pick(core.IsSupportedModelURL(trimmed), "", l10n.TR("downloads.validation.model_url"))
-}
-
-func (s *viewState) acquireStarterBundle(engineURL, modelURL string) {
-	s.workDownload(func() (string, *core.ApiError) {
-		if _, e := s.service.CreateEngineDownload(engineURL, ""); e != nil {
-			return "", e
-		}
-		if _, e := s.service.CreateOrResolveModelDownload(s.ctx, core.CreateDownloadRequest{SourceUrl: modelURL}, ""); e != nil {
-			return "", e
-		}
-		return l10n.TR("downloads.toast.starter_queued"), nil
-	})
 }
 
 func (s *viewState) triggerModelResolve(st *modelResolveState, source, tokenEnv string) {

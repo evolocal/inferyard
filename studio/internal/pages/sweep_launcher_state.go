@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"slices"
 	"strconv"
@@ -72,7 +73,7 @@ func (s *viewState) sweepSmokeStartConfig() (bool, float64, bool) {
 }
 
 func (s *viewState) renderSweepSmokeSettings() {
-	l, t := s.sweepState(), tokens()
+	l, t := s.sweepState(), design.TokensOf()
 	keyPrefix := pick(l.mode == sweepModeCombo, "sweep-combo-smoke", "sweep-params-smoke")
 	ui.Column().Key(keyPrefix).Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
 		labeledSwitchRow(tr("sweep.smoke.label"), "", tr("sweep.smoke.label"), &l.smokeEnabled)

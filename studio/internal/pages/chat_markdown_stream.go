@@ -83,7 +83,7 @@ func (m *mdStreamCursor) renderInline(key, raw string, font ui.Font, lineHeight 
 		LineHeight:      lineHeight,
 		Color:           color,
 		Dark:            currentTheme().Dark,
-		Reduced:         !motionAnimated(),
+		Reduced:         !design.MotionAnimated(),
 		Selectable:      true,
 		Buffer:          buf,
 	})
@@ -276,7 +276,7 @@ func parseChatInlineSpansStreaming(raw string, streaming bool) []ui.Span {
 }
 
 func parseChatInlineSpansWithOffsets(raw string, streaming bool, baseRuneOff int) ([]ui.Span, []int) {
-	t := tokens()
+	t := design.TokensOf()
 	var spans []ui.Span
 	var offs []int
 	var plain strings.Builder
@@ -340,7 +340,7 @@ func markerPrefixRunes(rest string) int {
 	}
 }
 
-func matchUnclosedStreamingInline(t designTokens, raw string, i int) (ui.Span, int, int, bool) {
+func matchUnclosedStreamingInline(t design.Tokens, raw string, i int) (ui.Span, int, int, bool) {
 	rest := raw[i:]
 	if strings.ContainsRune(rest, '\n') {
 		return ui.Span{}, i, 0, false

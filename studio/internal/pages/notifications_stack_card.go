@@ -121,7 +121,7 @@ func estimateNotificationCardHeight(item *studioNotification, cardWidth float32)
 	if item == nil {
 		return 84
 	}
-	t := tokens()
+	t := design.TokensOf()
 	textW := max(float32(140), cardWidth-t.Card.Padding*2-32-t.Space.Rel.Tight)
 	h := float32(58)
 	if item.Body != "" {
@@ -137,14 +137,14 @@ func estimateNotificationCardHeight(item *studioNotification, cardWidth float32)
 }
 
 func (s *viewState) renderNotificationCardHeader(item *studioNotification) {
-	t := tokens()
+	t := design.TokensOf()
 	hRow(t.Space.Rel.Tight, func() {
 		titleEl := ui.Text(item.Title).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-		studioTooltipIfTruncated(titleEl, item.Title, item.Title, t.Type.Body, true)
+		design.TooltipIfTruncated(titleEl, item.Title, item.Title, t.Type.Body, true)
 		hShrink(t.Space.Rel.Atomic, func() {
 			tsMinW := tabularSampleWidth("12-30 23:59", t.Type.Caption, 400)
 			ui.Row().Style(style.MinWidth(tsMinW), style.Justify(style.End), style.NoShrink(true)).Children(func() {
-				mutedNum(relativeNotificationTimeFor(contextLocale(), item.CreatedAt)).Style(style.SingleLine(true), style.NoShrink(true))
+				mutedNum(relativeNotificationTimeFor(design.ContextLocale(), item.CreatedAt)).Style(style.SingleLine(true), style.NoShrink(true))
 			})
 			closeBtn := design.Button("", design.ButtonGhost).
 				Style(style.Width(24), style.Height(24), style.Padding(0), style.Radius(t.Radius.Full), style.NoShrink(true)).
@@ -152,7 +152,7 @@ func (s *viewState) renderNotificationCardHeader(item *studioNotification) {
 			closeBtn.Children(func() {
 				design.Icon(remixicon.X).Style(style.Width(12), style.Height(12), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
 			})
-			studioTooltip(closeBtn, tr("notif.dismiss"))
+			design.Tooltip(closeBtn, tr("notif.dismiss"))
 			closeBtn.OnClick(func() { s.dismissNotification(item.ID); s.notify() })
 		})
 	})
@@ -162,7 +162,7 @@ func renderNotificationCardBody(item *studioNotification, onScreen bool) {
 	if item.Body == "" {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	bodyHost := ui.Column().Key("notif-body-"+item.ID).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition())
 	expandedBody := pageWindowState("notif-body-expanded-"+item.ID, func() bool { return false })
 	if expandedBody == nil {
@@ -193,7 +193,7 @@ func renderNotificationCardBody(item *studioNotification, onScreen bool) {
 		bodyTrunc := bodyEl.Truncated()
 		ui.Show(func() bool { return *expandedBody || needsToggle || bodyTrunc.Get() }, func() {
 			toggleLbl := tr(pick(*expandedBody, "common.show_less", "common.show_more"))
-			morphingLabelButton("notif-toggle-"+item.ID, design.ButtonGhost, sizeSM, toggleLbl).Style(style.AlignSelf(style.Start)).OnClick(func() {
+			morphingLabelButton("notif-toggle-"+item.ID, design.ButtonGhost, design.SizeSM, toggleLbl).Style(style.AlignSelf(style.Start)).OnClick(func() {
 				*expandedBody = !*expandedBody
 				if onScreen && overlaySt != nil {
 					overlaySt.bump()
@@ -209,13 +209,13 @@ func (s *viewState) renderNotificationCardActions(item *studioNotification, onSc
 	if item.Secondary == nil && item.Primary == nil {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	dialogActionsRow(func() {
 		renderAction := func(act *notificationAction, primary bool) {
 			if act == nil {
 				return
 			}
-			sizedButton(pick(primary, design.ButtonPrimary, design.ButtonSecondary), sizeSM, act.Label).OnClick(func() {
+			sizedButton(pick(primary, design.ButtonPrimary, design.ButtonSecondary), design.SizeSM, act.Label).OnClick(func() {
 				fn := act.OnClick
 				s.dismissNotification(item.ID)
 				if primary && !onScreen {
@@ -233,8 +233,8 @@ func (s *viewState) renderNotificationCardActions(item *studioNotification, onSc
 }
 
 func (s *viewState) notificationCardInner(item *studioNotification, onScreen bool) {
-	t, scale := tokens(), stateScale(item.Kind)
-	innerRadius := pick(onScreen, concentricRadius(t.Radius.Surface, t.Card.Padding), concentricRadius(concentricRadius(t.Radius.Surface, t.Space.Rel.Tight), t.Space.Rel.Group))
+	t, scale := design.TokensOf(), design.StateScale(item.Kind)
+	innerRadius := pick(onScreen, design.ConcentricRadius(t.Radius.Surface, t.Card.Padding), design.ConcentricRadius(design.ConcentricRadius(t.Radius.Surface, t.Space.Rel.Tight), t.Space.Rel.Group))
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		ui.Box().Style(style.Width(32), style.Height(32), style.Radius(innerRadius), style.NoShrink(true), style.Background(scale.SubtleBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			design.Icon(defaultStateIcon(item.Kind)).Style(style.Width(16), style.Height(16), style.TextColor(scale.Fg)).Role(ui.RoleNone)

@@ -17,7 +17,7 @@ func (s *viewState) renderChatComposer() {
 	if target == nil {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	sess := s.activeChatSession()
 	targetReady := target.ready()
 	inputDisabled := !targetReady
@@ -39,7 +39,7 @@ func (s *viewState) renderChatComposer() {
 				return pick(focused, t.Color.Accent.Alpha(.58), t.Color.BorderDefault)
 			}),
 		)
-		applyShadow(composer, t.Elevation.XS)
+		design.ApplyShadow(composer, t.Elevation.XS)
 		composer.Children(func() {
 			s.renderChatComposerInput(inputDisabled, targetReady)
 			s.renderChatComposerToolbar(sess, targetReady, draftSig)
@@ -72,9 +72,9 @@ func (s *viewState) renderChatComposerInput(inputDisabled, targetReady bool) {
 }
 
 func (s *viewState) renderChatComposerToolbar(sess *core.ChatSession, targetReady bool, draftSig *ui.Signal[string]) {
-	t := tokens()
+	t := design.TokensOf()
 	toolbar := ui.Row().Key("chat-composer-toolbar").Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
-	studioTooltipGroup(toolbar, func() {
+	design.TooltipGroup(toolbar, func() {
 		if sess != nil {
 			s.renderChatComposerLeadingControls(sess)
 		}
@@ -95,7 +95,7 @@ func (s *viewState) renderChatComposerToolbar(sess *core.ChatSession, targetRead
 }
 
 func (s *viewState) renderChatComposerLeadingControls(sess *core.ChatSession) {
-	t := tokens()
+	t := design.TokensOf()
 	thinkingSig := bindSignal(&sess.Params.ThinkingMode, true, func(bool) {
 		s.chatSaveParams()
 	})
@@ -123,7 +123,7 @@ func (s *viewState) renderChatComposerLeadingControls(sess *core.ChatSession) {
 }
 
 func (s *viewState) renderChatComposerParamsChip(sess *core.ChatSession) {
-	t := tokens()
+	t := design.TokensOf()
 	summary := trf("chat.composer.params_chip",
 		"temp", fmt.Sprintf("%.2g", sess.Params.Temperature),
 		"max", sess.Params.MaxTokens)
@@ -148,11 +148,11 @@ func (s *viewState) renderChatComposerParamsChip(sess *core.ChatSession) {
 		design.Icon(remixicon.SlidersHorizontal).Style(style.Width(12), style.Height(12), style.NoShrink(true), fgAttrs).Role(ui.RoleNone)
 		ui.Text(summary).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), fgAttrs, style.MinWidth(0), style.SingleLine(true))
 	})
-	studioTooltip(chip, tr("chat.action.params")+" · "+summary)
+	design.Tooltip(chip, tr("chat.action.params")+" · "+summary)
 }
 
 func (s *viewState) renderChatComposerSubmitButton(targetReady bool, draftSig *ui.Signal[string]) {
-	t := tokens()
+	t := design.TokensOf()
 	if !s.chatIsStreaming() {
 		sendTip := tr("chat.action.send") + " (" + ui.ShortcutText(0, ui.KeyEnter) + ")"
 		ui.Dynamic(func() {
@@ -177,7 +177,7 @@ func (s *viewState) renderChatComposerSubmitButton(targetReady bool, draftSig *u
 			btn.Children(func() {
 				design.Icon(remixicon.ArrowUp).Style(style.Width(15), style.Height(15), style.TextColor(fg)).Role(ui.RoleNone)
 			})
-			studioTooltip(btn, sendTip)
+			design.Tooltip(btn, sendTip)
 		})
 		return
 	}
@@ -195,5 +195,5 @@ func (s *viewState) renderChatComposerSubmitButton(targetReady bool, draftSig *u
 	btn.Children(func() {
 		design.Icon(remixicon.Square).Style(style.Width(12), style.Height(12), style.TextColor(t.Color.Surface)).Role(ui.RoleNone)
 	})
-	studioTooltip(btn, stopTip)
+	design.Tooltip(btn, stopTip)
 }

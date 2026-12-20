@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"slices"
 
@@ -60,7 +61,7 @@ func buildShareCardSingleKPIs(spec shareCardSpec, entry shareCardEntry, loc stri
 }
 
 func renderShareCardKPIGrid(pal shareCardPalette, kpis []shareCardKPIItem, portrait bool) {
-	t := tokens()
+	t := design.TokensOf()
 	cols, valSize := pick(portrait && len(kpis) == 4, 2, len(kpis)), pick(portrait, float32(27), float32(34))
 	if portrait && cols == 3 {
 		valSize = 23
@@ -89,7 +90,7 @@ func renderShareCardKPIGrid(pal shareCardPalette, kpis []shareCardKPIItem, portr
 }
 
 func renderShareCardSpeedSamples(pal shareCardPalette, entry shareCardEntry, loc string, portrait bool) {
-	t := tokens()
+	t := design.TokensOf()
 	bars, maxV := make([]singleBarItem, 0, len(entry.SpeedSamples)), 0.0
 	useDecode := slices.ContainsFunc(entry.SpeedSamples, func(s shareCardSpeedSample) bool { return s.Decode != nil })
 	for _, smp := range entry.SpeedSamples {
@@ -112,7 +113,7 @@ func renderShareCardSpeedSamples(pal shareCardPalette, entry shareCardEntry, loc
 }
 
 func renderShareCardCategories(pal shareCardPalette, entry shareCardEntry, loc string, portrait bool) {
-	t := tokens()
+	t := design.TokensOf()
 	cats := entry.Categories
 	total := cats[0].Total
 	scale := float64(total)
@@ -158,7 +159,7 @@ func renderShareCardCategoryColumn(pal shareCardPalette, cat shareCardCategory, 
 	if cat.Total <= 0 {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	ratio := min(1, float32(cat.Passed)/float32(cat.Total))
 	ui.Column().Style(style.MinWidth(0), style.Gap(t.Space.Rel.Tight), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Height(height+labelHeight), style.Gap(t.Space.Rel.Tight), style.Align(style.Center), style.Justify(style.End)).Children(func() {

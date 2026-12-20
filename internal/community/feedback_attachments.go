@@ -63,15 +63,6 @@ func DetectFeedbackImageFormat(data []byte) (contentType, ext string, ok bool) {
 	return ct, ext, valid
 }
 
-// ParseFeedbackImageDimensions parses image width and height from PNG, JPEG, or WebP headers.
-func ParseFeedbackImageDimensions(data []byte) (width, height int, ok bool) {
-	_, _, w, h, valid := detectFeedbackImageInfo(data)
-	if !valid || w <= 0 || h <= 0 {
-		return 0, 0, false
-	}
-	return w, h, true
-}
-
 func detectFeedbackImageInfo(data []byte) (contentType, ext string, width, height int, ok bool) {
 	if w, h, valid := detectPNG(data); valid {
 		return "image/png", ".png", w, h, true

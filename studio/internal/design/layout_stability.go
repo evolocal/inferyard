@@ -101,15 +101,6 @@ func CaptionLineHeight() float32 {
 	return measuredLineHeight(TokensOf().Type.Caption, 16)
 }
 
-func BadgeRowMinHeight() float32 {
-	t := TokensOf()
-	return max(float32(28), CaptionLineHeight()+t.Space.Inset.MicroY*2+2)
-}
-
-func ShellLabelLineHeight() float32 {
-	return measuredLineHeight(TokensOf().Type.ShellLabel, 13)
-}
-
 func BoldStableWidth(label string, size float32) float32 {
 	c := ui.Current()
 	st := s.Of(s.FontSize(size), s.FontWeight(s.Bold))

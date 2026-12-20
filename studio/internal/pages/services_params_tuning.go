@@ -266,7 +266,7 @@ func (s *viewState) serviceParamsKVFactor() float64 {
 }
 
 func renderVllmTuningFields(st *serviceParamsDrawerState, defOpt string) {
-	t := tokens()
+	t := design.TokensOf()
 	markCustom := func(string) { st.tier = serviceParamsTierCustom }
 	bindSignal(&st.vllmMemUtil, true, markCustom)
 	bindSignal(&st.vllmTP, true, markCustom)
@@ -305,7 +305,7 @@ func applyLlamaOffloadChange(st *serviceParamsDrawerState, offloadMode string) {
 }
 
 func renderLlamaTuningFields(st *serviceParamsDrawerState, defOpt string) {
-	t := tokens()
+	t := design.TokensOf()
 	offloadMode := gpuOffloadPresetFromText(st.gpuLayersText)
 	if st.gpuOffloadMode == gpuOffloadCustom && offloadMode == gpuOffloadDefault {
 		offloadMode = gpuOffloadCustom
@@ -338,7 +338,7 @@ func renderLlamaTuningFields(st *serviceParamsDrawerState, defOpt string) {
 }
 
 func renderOMLXTuningFields(st *serviceParamsDrawerState, defOpt string) {
-	t := tokens()
+	t := design.TokensOf()
 	markCustomStr := func(string) { st.tier = serviceParamsTierCustom }
 	bindSignal(&st.omlxMaxConc, true, markCustomStr)
 	bindSignal(&st.omlxMemGuard, true, markCustomStr)
@@ -366,7 +366,7 @@ func renderOMLXTuningFields(st *serviceParamsDrawerState, defOpt string) {
 }
 
 func (s *viewState) renderServiceEngineTuningSection() {
-	t, st := tokens(), &s.serviceParams
+	t, st := design.TokensOf(), &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
 	tuning := inferyard.TuningSpecOf(family)
 	collapseReveal("service-engine-tuning", tuning.Supported && !(tuning.HideInFormalMode && st.formal), t.Space.Rel.Group, func() {
@@ -400,7 +400,7 @@ func (s *viewState) renderServiceEngineTuningSection() {
 }
 
 func (s *viewState) renderServiceCommandPreviewBox(modelAsset core.ModelAsset, hasModel bool, req core.StandaloneStartRequest) {
-	t := tokens()
+	t := design.TokensOf()
 	cmdLine := s.buildServiceParamsCommandPreview(modelAsset, hasModel, req)
 	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 		ui.Text(tr("services.params.cmd_preview_label")).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))

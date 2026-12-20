@@ -42,13 +42,13 @@ func secondaryActionButton(label string, active bool) ui.Element {
 }
 
 func skeletonCard(title string, lines int, label string) {
-	t := tokens()
+	t := design.TokensOf()
 	lineH := max(float32(20), captionLineHeight()+8)
 	minH := float32(lines)*lineH + t.Card.Padding*2 + t.Space.Rel.Group
 	if title != "" {
 		minH += max(float32(24), t.Type.Section*1.6)
 	}
-	applyMaterial(ui.Column().Style(style.MinWidth(0), style.MinHeight(minH), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.Padding)), materialCard).
+	design.ApplyMaterial(ui.Column().Style(style.MinWidth(0), style.MinHeight(minH), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.Padding)), design.MaterialCard).
 		Children(func() {
 			if title != "" {
 				heading(title, 2)
@@ -60,7 +60,7 @@ func skeletonCard(title string, lines int, label string) {
 func pageLoadingSkeleton() { pageLoadingSkeletonFor("") }
 
 func pageLoadingSkeletonFor(page string) {
-	t := tokens()
+	t := design.TokensOf()
 	switch page {
 	case "overview":
 		skeletonCard("", 2, tr("common.loading.primary_content"))
@@ -89,7 +89,7 @@ func pageLoadingSkeletonFor(page string) {
 		ui.Box().Style(
 			style.Width(style.Fill),
 			style.Columns(func() style.TrackList {
-				cols := gridColumnsForWidth(estimatedContentWidth(), 158, tokens().Space.Rel.Group, 3)
+				cols := gridColumnsForWidth(estimatedContentWidth(), 158, design.TokensOf().Space.Rel.Group, 3)
 				return style.Repeat(cols, style.Fr(1))
 			}),
 			style.Gap(t.Space.Rel.Group),
@@ -135,7 +135,7 @@ func (s *viewState) formatTaskElapsed(startedAt string) string {
 		return ""
 	}
 	elapsed := max(time.Duration(0), s.currentClock().Sub(started))
-	return trf("common.elapsed.running", "duration", formatElapsedDurationFor(contextLocale(), elapsed))
+	return trf("common.elapsed.running", "duration", formatElapsedDurationFor(design.ContextLocale(), elapsed))
 }
 
 func formatElapsedDurationFor(locale string, d time.Duration) string {

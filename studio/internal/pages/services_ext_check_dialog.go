@@ -235,10 +235,10 @@ func (s *viewState) extConnCheckDialog() {
 		Title:       title,
 		WidthSpaces: 135,
 		Body: func() {
-			t := tokens()
+			t := design.TokensOf()
 			prettyText(trf("services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).Style(style.TextColor(t.Color.FgSecondary))
 			if len(d.probe.Clients) > 0 {
-				clientsHost := applyMaterial(ui.Column().Key("ext-check-clients-host").Style(style.Width(style.Fill), style.MaxHeight(160), style.Overflow(style.Clip)), materialSunken)
+				clientsHost := design.ApplyMaterial(ui.Column().Key("ext-check-clients-host").Style(style.Width(style.Fill), style.MaxHeight(160), style.Overflow(style.Clip)), design.MaterialSunken)
 				var clientsScroll *ui.ScrollState
 				if slot := pageWindowState("ext-check-clients-scroll", ui.NewScrollState); slot != nil {
 					clientsScroll = *slot
@@ -271,7 +271,7 @@ func (s *viewState) extConnCheckDialog() {
 				if canDedicated {
 					prettyText(trf("services.ext_check.memory_enough", "remaining", rem, "est", est)).Style(style.TextColor(t.Color.FgSecondary))
 				} else {
-					compactNotice(stateWarning, trf("services.ext_check.memory_insufficient", "remaining", rem, "est", est))
+					compactNotice(design.StateWarning, trf("services.ext_check.memory_insufficient", "remaining", rem, "est", est))
 				}
 			}
 		},

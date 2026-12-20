@@ -247,10 +247,6 @@ func (h *HoverCoordinator) Pointer() (x, y float32, inWin bool) {
 	return h.px, h.py, h.inWin
 }
 
-func (h *HoverCoordinator) PointerInRect(r ui.Rect) bool {
-	return h.inWin && PointInRect(h.px, h.py, r)
-}
-
 func (h *HoverCoordinator) IsFast(now time.Time) bool {
 	if h.speedPxPerMs(now) <= PointerFastThresholdPxPerMs {
 		return false

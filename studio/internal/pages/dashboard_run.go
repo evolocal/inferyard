@@ -47,14 +47,14 @@ func (w *viewState) engineChoices() ([]design.NativeSelectOption[string], bool, 
 }
 
 func candidateHintStrip(key string, show bool, body func()) {
-	t := tokens()
+	t := design.TokensOf()
 	collapseReveal(key, show, t.Space.Rel.Atomic, func() {
 		cardInsetWell(ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(body)
 	})
 }
 
 func (w *viewState) renderCandidateSelectionGrid() (revoked, hasEligible, engineReady bool, compatModels []core.ModelAsset) {
-	t := tokens()
+	t := design.TokensOf()
 	engineOptions, revoked, hasEligible := w.engineChoices()
 	engineHint := pick(!w.checks.Supported, tr("common.cli_outdated_verify_hint"), "")
 	cols := contentColumns(260, 2)
@@ -91,7 +91,7 @@ func (w *viewState) renderCandidateModelField(engineReady bool, compatModels []c
 }
 
 func (w *viewState) renderCandidateMetaStrip() {
-	t := tokens()
+	t := design.TokensOf()
 	meta := w.modelMetadata(w.model)
 	summary := ""
 	if w.speed == nil || (!w.speed.selected && !w.speed.sweep) {
@@ -114,23 +114,23 @@ func (w *viewState) renderCandidateMetaStrip() {
 }
 
 func (w *viewState) renderCandidateStatusStrips(revoked, hasEligible, engineReady bool, compatModels []core.ModelAsset) {
-	t := tokens()
+	t := design.TokensOf()
 	candidateHintStrip("candidate-engine-revoked", revoked, func() {
 		el := w.eligibility(w.engine)
-		statusBadge(tr("dashboard.candidate.revoked_badge"), stateColor(stateWarning))
+		statusBadge(tr("dashboard.candidate.revoked_badge"), design.TokensOf().State.ForKind(design.StateWarning))
 		prettyText(trf("dashboard.candidate.revoked_reason", "engine", w.engine, "reason", human(el.Reason))).Style(s.Grow(1), s.MinWidth(160))
 		outlineIconButton(remixicon.Cpu, tr("dashboard.candidate.view_engines")).OnClick(func() { w.navigateTo("engines", ""); w.notify() })
 	})
 	candidateHintStrip("candidate-no-eligible-engine", !revoked && !hasEligible && w.checks.Checking == 0 && !w.engineVerifyPending, func() {
 		if badName, badEl, ok := w.firstIneligibleEngine(); ok {
-			statusBadge(tr("common.unavailable"), stateColor(stateWarning))
+			statusBadge(tr("common.unavailable"), design.TokensOf().State.ForKind(design.StateWarning))
 			prettyText(badName+" · "+human(badEl.Reason)).Style(s.Grow(1), s.MinWidth(160))
 			outlineIconButton(remixicon.Cpu, tr("dashboard.candidate.view_engines")).OnClick(func() { w.navigateTo("engines", ""); w.notify() })
 			return
 		}
 		design.Icon(remixicon.Cpu).Style(s.Width(14), s.Height(14), s.TextColor(t.Color.FgSecondary))
 		prettyText(tr("dashboard.candidate.no_engines")).Style(s.Grow(1), s.MinWidth(160))
-		studioTooltipGroup(ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)), func() {
+		design.TooltipGroup(ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)), func() {
 			outlineIconButton(remixicon.Download, tr("common.action.go_overview")).OnClick(func() { w.navigateTo("engines", ""); w.notify() })
 			outlineIconButton(remixicon.Link, tr("common.action.register_local_engine")).OnClick(func() { w.openLocalEngineWizard(""); w.notify() })
 		})
@@ -152,7 +152,7 @@ func (w *viewState) candidateCreateDisabled(revoked, hasEligible, engineReady bo
 func (w *viewState) candidateFields() {
 	w.verifyTaskEngines()
 	w.reconcileCandidateSelection()
-	t := tokens()
+	t := design.TokensOf()
 	renderSelectionAndMeta := func() (bool, bool, bool, []core.ModelAsset) {
 		revoked, hasEligible, engineReady, compatModels := w.renderCandidateSelectionGrid()
 		w.recordCandidateSelection()
@@ -177,7 +177,7 @@ func (w *viewState) candidateFields() {
 	createDisabled := w.candidateCreateDisabled(revoked, hasEligible, engineReady, len(compatModels))
 	w.renderCandidateStatusStrips(revoked, hasEligible, engineReady, compatModels)
 	collapseReveal("candidate-orphan-actions", w.engineState.State == "orphaned", t.Space.Rel.Atomic, func() { w.stopOrphanButton() })
-	compactNoticeReveal("candidate-battery-warning", macOSBatteryWarning(w.device.Snapshot), t.Space.Rel.Atomic, stateWarning, tr("dashboard.candidate.macos_battery_warning"))
+	compactNoticeReveal("candidate-battery-warning", macOSBatteryWarning(w.device.Snapshot), t.Space.Rel.Atomic, design.StateWarning, tr("dashboard.candidate.macos_battery_warning"))
 	w.renderBenchmarkProcessInterference("candidate-process-interference", true, w.reusableStandalonePIDForBenchmark())
 	cardDivider()
 	dialogActionsRow(func() {
@@ -189,7 +189,7 @@ func (w *viewState) activeRunProgressMetrics(task *core.RunTask) (float64, strin
 	value := -1.0
 	label := tr("dashboard.run.waiting_progress")
 	if task.PreparationStage != "" {
-		label = taskLabelFor(contextLocale(), *task)
+		label = taskLabelFor(design.ContextLocale(), *task)
 	}
 	p := w.runProgress
 	if p == nil || p.Total == nil || *p.Total <= 0 {
@@ -200,19 +200,19 @@ func (w *viewState) activeRunProgressMetrics(task *core.RunTask) (float64, strin
 	}
 	label = trf("dashboard.run.cases_progress", "done", p.Done, "total", *p.Total)
 	if phase := emptyText(p.Phase); phase != "" && p.Done == 0 && p.CurrentCaseId == nil {
-		label += " · " + stateLabelFor(contextLocale(), phase)
+		label += " · " + stateLabelFor(design.ContextLocale(), phase)
 	}
 	return value, label
 }
 
 func (w *viewState) activeRunHeader(task *core.RunTask, onCancel func()) {
-	t := tokens()
+	t := design.TokensOf()
 	hWrap(t.Space.Rel.Tight, func() {
 		ui.Row().Style(s.Grow(1), s.MinWidth(180), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
 			if w.model != "" {
 				modelIconBox(w.modelIconHint(w.model), 30, t.Radius.SM)
 			} else {
-				design.Icon(remixicon.Play).Style(s.Width(15), s.Height(15), s.TextColor(stateColor(stateActive)))
+				design.Icon(remixicon.Play).Style(s.Width(15), s.Height(15), s.TextColor(design.TokensOf().State.ForKind(design.StateActive)))
 			}
 			if bundleName := emptyText(task.Bundle); bundleName != "" {
 				truncTextMiddle(bundleName, t.Type.Section, 700, t.Color.FgPrimary, false).Style(s.MaxWidth(s.Percent(100)))
@@ -230,14 +230,14 @@ func (w *viewState) activeRunHeader(task *core.RunTask, onCancel func()) {
 				smBadge(thinkingLabel, thinkingKind, badgeSoft)
 			}
 		})
-		studioTooltipGroup(ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)), func() {
+		design.TooltipGroup(ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)), func() {
 			w.cancelRunGate(task.TaskId, task.State, onCancel)
 		})
 	})
 }
 
 func (w *viewState) activeRunElapsedStrip(task *core.RunTask, label string, value float64, embedBar bool) {
-	t, p := tokens(), w.runProgress
+	t, p := design.TokensOf(), w.runProgress
 	liveRun := task.State != "cancelling"
 	var elapsedSig *ui.Signal[string]
 	var elapsedStatic string
@@ -247,9 +247,9 @@ func (w *viewState) activeRunElapsedStrip(task *core.RunTask, label string, valu
 	cardInsetWell(ui.Row().Key("run-elapsed-"+task.TaskId).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
 		ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			if liveRun {
-				dotLoader(dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
+				design.DotLoader(dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
 			} else {
-				staticStatusDot(t.Color.Active.Solid)
+				design.StaticStatusDot(t.Color.Active.Solid)
 			}
 		})
 		sampleTotal := int64(999)
@@ -259,7 +259,7 @@ func (w *viewState) activeRunElapsedStrip(task *core.RunTask, label string, valu
 		labelMinW := tabularSampleWidth(trf("dashboard.run.cases_progress", "done", sampleTotal, "total", sampleTotal), t.Type.Body, 400)
 		ui.Box().Style(s.MinWidth(labelMinW), s.MaxWidth(s.Percent(100))).Children(func() {
 			lbl := ui.Text(label).Style(s.FontFeatures("tnum"), s.MinWidth(0), s.SingleLine(true))
-			studioTooltipIfTruncated(lbl, label, label, t.Type.Body, false)
+			design.TooltipIfTruncated(lbl, label, label, t.Type.Body, false)
 		})
 		elapsedMinW := elapsedPillMinWidth() + tabularSampleWidth("· ", t.Type.Caption, 400)
 		ui.Box().Style(s.MinWidth(elapsedMinW), s.NoShrink(true)).Children(func() {
@@ -272,7 +272,7 @@ func (w *viewState) activeRunElapsedStrip(task *core.RunTask, label string, valu
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(badgeRowMinHeight()), s.Justify(s.End), s.Align(s.Center)).Children(func() {
 			if p != nil && p.CurrentCaseId != nil && *p.CurrentCaseId != "" {
 				caseText := trf("detail.current_case", "case_id", *p.CurrentCaseId)
-				scale := stateScale(stateActive)
+				scale := design.StateScale(design.StateActive)
 				pillBg, pillBorder := scale.SubtleBg, s.Transparent
 				if currentPreferences().HighContrast {
 					pillBg, pillBorder = t.Color.Surface, scale.Border
@@ -293,7 +293,7 @@ func (w *viewState) activeRunElapsedStrip(task *core.RunTask, label string, valu
 		if embedBar {
 			ui.Row().Style(s.MinWidth(tabularSampleWidth("100%", t.Type.Section, 700)), s.NoShrink(true), s.Justify(s.End)).Children(func() {
 				if value >= 0 {
-					ui.Textf("%.0f%%", value*100).Style(s.FontWeight(s.Bold), s.FontSize(t.Type.Section), s.FontFeatures("tnum"), s.TextColor(stateColor(stateActive)), s.SingleLine(true))
+					ui.Textf("%.0f%%", value*100).Style(s.FontWeight(s.Bold), s.FontSize(t.Type.Section), s.FontFeatures("tnum"), s.TextColor(design.TokensOf().State.ForKind(design.StateActive)), s.SingleLine(true))
 				}
 			})
 		}
@@ -301,7 +301,7 @@ func (w *viewState) activeRunElapsedStrip(task *core.RunTask, label string, valu
 }
 
 func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
-	t, id := tokens(), task.TaskId
+	t, id := design.TokensOf(), task.TaskId
 	value, label := w.activeRunProgressMetrics(task)
 	w.activeRunHeader(task, func() {
 		if w.task.stage != "" {
@@ -319,13 +319,13 @@ func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 		progressBar(value, tr("dashboard.run.progress_bar_label"))
 	}
 	collapseReveal("run-cancelling-notice-"+id, task.State == "cancelling", t.Space.Rel.Atomic, func() {
-		prettyText(tr("dashboard.run.cancelling_notice")).Style(s.FontSize(t.Type.Caption), s.TextColor(stateColor(stateWarning)))
+		prettyText(tr("dashboard.run.cancelling_notice")).Style(s.FontSize(t.Type.Caption), s.TextColor(design.TokensOf().State.ForKind(design.StateWarning)))
 	})
 	w.activeRunElapsedStrip(task, label, value, embedBar)
 }
 
 func (w *viewState) runViewWithBar(embedBar bool) {
-	t := tokens()
+	t := design.TokensOf()
 	collapseReveal("run-step-failed", w.stepFailed() && w.running() == nil && !w.serviceCardVisible(), t.Space.Rel.Atomic, func() {
 		heading(tr("dashboard.run.heading"), 3)
 		failureView(tr("common.state.run_incomplete"), w.activeTaskFailure(), tr("dashboard.retry.completed_kept"))
@@ -359,7 +359,7 @@ func (w *viewState) runViewWithBar(embedBar bool) {
 	ui.Column().Key("dashboard-run-actions").Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space.Rel.Group), siblingPositionTransition()).Children(func() {
 		cardDivider()
 		dialogActionsRow(func() {
-			morphingLabelButton("dashboard-run-cta", design.ButtonPrimary, sizeMD, label).
+			morphingLabelButton("dashboard-run-cta", design.ButtonPrimary, design.SizeMD, label).
 				Disabled(w.busy || !w.runServiceReady(*b)).OnClick(func() {
 				bundle, state, workspace := *b, w.engineState, w.progress.Workspace
 				ctx, cancel := context.WithCancel(w.ctx)

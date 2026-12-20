@@ -238,7 +238,7 @@ func TestPropNotificationStackTransparentRegionPassthrough(t *testing.T) {
 			s.pushNotification(studioNotification{
 				Title:            fmt.Sprintf("Notice %d", i+1),
 				Body:             "Details",
-				Kind:             stateInfo,
+				Kind:             design.StateInfo,
 				AutoDismissAfter: 10 * time.Minute,
 			})
 		}
@@ -344,7 +344,7 @@ func TestPropNotificationOverlayAbsoluteTopRightViewportAnchoring(t *testing.T) 
 		renderAndFindCard := func(sibling bool) ui.Rect {
 			s := readyState("overview")
 			for i := range nNotifs {
-				s.pushNotification(studioNotification{Title: fmt.Sprintf("Alert %d", i+1), Kind: stateWarning})
+				s.pushNotification(studioNotification{Title: fmt.Sprintf("Alert %d", i+1), Kind: design.StateWarning})
 			}
 			tt := renderThemed(func() {
 				headerH = sidebar.HeaderHeight()

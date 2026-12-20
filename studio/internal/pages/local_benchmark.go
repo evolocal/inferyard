@@ -366,7 +366,7 @@ var localEngineFamilyOptions = []design.NativeSelectOption[string]{
 type localEngineWizardStateKey struct{}
 
 func (s *viewState) localEngineWizardView() {
-	t := tokens()
+	t := design.TokensOf()
 	container := ui.Column().Key("local-engine-wizard").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group))
 	w := pageWindowState(localEngineWizardStateKey{}, func() localEngineWizardState { return localEngineWizardState{family: "llama-cpp"} })
 	if w == nil {

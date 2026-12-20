@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor/proctree"
 )
 
 func currentUID() int {

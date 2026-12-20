@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strconv"
 	"strings"
 	"sync"
@@ -417,7 +418,7 @@ func TestPropChatHistoryDrawerTruncationConvergesWithoutRebuildLoop(t *testing.T
 		}
 
 		s := readyState("chat")
-		s.pushNotification(studioNotification{Title: "Sync done", Kind: stateSuccess})
+		s.pushNotification(studioNotification{Title: "Sync done", Kind: design.StateSuccess})
 		rev := ui.NewSignal(0)
 		dynBuilds := 0
 		tt := renderThemed(func() {

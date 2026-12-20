@@ -234,7 +234,7 @@ func resolveBrandModelIcon(modelName string) (*ui.SVG, bool) {
 
 func renderBrandModelIcon(modelName string, size float32) {
 	svg, monochrome := resolveBrandModelIcon(modelName)
-	fg := func() style.Color { return tokens().Color.FgPrimary }
+	fg := func() style.Color { return design.TokensOf().Color.FgPrimary }
 	if monochrome {
 		ui.Icon(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(fg))
 		return

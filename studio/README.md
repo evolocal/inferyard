@@ -102,7 +102,6 @@ For paired checkout development (builds pure-Go Studio into an isolated `.infery
 
 ```sh
 mise run dev
-mise run dev:tokens  # Export studio/internal/design tokens to studio/build/design-tokens.css and studio/build/design-tokens-demo.html
 ```
 
 To build Studio directly from `studio/`:

@@ -68,19 +68,18 @@ func cleanupSharedInferyarddBinary() {
 }
 
 func nextLoopbackAgentPortStart() int {
-	slot := int(loopbackAgentPortCounter.Add(1)-1) % 90
-	return 52100 + slot*100
+	return 52100 + (int(loopbackAgentPortCounter.Add(1)-1)%90)*100
 }
 
 type loopbackRemoteEnv struct {
-	env         *Env
-	svc         *core.Service
-	hub         remote.Hub
-	stateDir    string
-	agentDir    string
-	nodeID      string
-	agentOut    *syncBuffer
-	stopAgent   func()
+	env          *Env
+	svc          *core.Service
+	hub          remote.Hub
+	stateDir     string
+	agentDir     string
+	nodeID       string
+	agentOut     *syncBuffer
+	stopAgent    func()
 	agentStopped bool
 }
 
@@ -93,11 +92,8 @@ func setupLoopbackHub(t *testing.T, cliVersion string, extra ...func(*remote.Hub
 		t.Fatal(err)
 	}
 	cfg := remote.HubConfig{
-		DataDir:        hubDir,
-		ListenAddr:     "127.0.0.1:0",
-		UDPJoinAddr:    "127.0.0.1:0",
-		CandidateHosts: []string{"127.0.0.1"},
-		CLIVersion:     cliVersion,
+		DataDir: hubDir, ListenAddr: "127.0.0.1:0", UDPJoinAddr: "127.0.0.1:0",
+		CandidateHosts: []string{"127.0.0.1"}, CLIVersion: cliVersion,
 	}
 	for _, fn := range extra {
 		fn(&cfg)
@@ -110,8 +106,7 @@ func setupLoopbackHub(t *testing.T, cliVersion string, extra ...func(*remote.Hub
 		t.Fatal(err)
 	}
 	env.Options.RemoteHub = hub
-	svc := newTestService(t, env, 15*time.Second, false)
-	return env, svc, hub, stateDir, agentHostDir
+	return env, newTestService(t, env, 15*time.Second, false), hub, stateDir, agentHostDir
 }
 
 func startPairedLoopbackNode(t *testing.T, displayName string) *loopbackRemoteEnv {
@@ -120,10 +115,7 @@ func startPairedLoopbackNode(t *testing.T, displayName string) *loopbackRemoteEn
 	updateSettings(t, svc, map[string]any{"workspace_root": env.Workspace})
 	nodeID := pairLoopbackNode(t, svc, hub, stateDir, displayName)
 	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, stateDir, hub.Addr(), agentHostDir)
-	re := &loopbackRemoteEnv{
-		env: env, svc: svc, hub: hub, stateDir: stateDir, agentDir: agentHostDir,
-		nodeID: nodeID, agentOut: agentOut,
-	}
+	re := &loopbackRemoteEnv{env: env, svc: svc, hub: hub, stateDir: stateDir, agentDir: agentHostDir, nodeID: nodeID, agentOut: agentOut}
 	re.stopAgent = func() {
 		if !re.agentStopped {
 			re.agentStopped = true
@@ -163,29 +155,21 @@ func stageRemoteFakeEngine(t *testing.T, stateDir, dirName, release, sourceURL s
 	return dir, exe
 }
 
-func runJoinAndApprove(
-	t *testing.T,
-	binPath string,
-	joinArgs []string,
-	pendingFn func() []remote.PairingRequest,
-	approveFn func(requestID string) (string, error),
-) string {
+func runJoinAndApprove(t *testing.T, binPath string, joinArgs []string, pendingFn func() []remote.PairingRequest, approveFn func(string) (string, error)) string {
 	t.Helper()
 	joinDone := make(chan error, 1)
 	var joinOut []byte
 	go func() {
-		var runErr error
-		joinOut, runErr = exec.Command(binPath, joinArgs...).CombinedOutput()
-		joinDone <- runErr
+		var err error
+		joinOut, err = exec.Command(binPath, joinArgs...).CombinedOutput()
+		joinDone <- err
 	}()
 	var pairReq remote.PairingRequest
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if pending := pendingFn(); len(pending) > 0 {
 			pairReq = pending[0]
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 	if pairReq.RequestID == "" {
 		t.Fatalf("pairing request timeout; join out=%s", string(joinOut))
@@ -194,8 +178,8 @@ func runJoinAndApprove(
 	if err != nil {
 		t.Fatalf("approve pairing: %v", err)
 	}
-	if joinErr := <-joinDone; joinErr != nil {
-		t.Fatalf("inferyardd %s failed: %v\n%s", strings.Join(joinArgs, " "), joinErr, string(joinOut))
+	if err := <-joinDone; err != nil {
+		t.Fatalf("inferyardd %s failed: %v\n%s", strings.Join(joinArgs, " "), err, string(joinOut))
 	}
 	return nodeID
 }
@@ -215,9 +199,7 @@ func pairLoopbackNode(t *testing.T, svc *core.Service, hub remote.Hub, stateDir,
 		[]string{"node", "join", session.FormattedCode, "--discover-port", udpPort, "--state-dir", stateDir, "--no-autostart"},
 		svc.PendingPairingRequests,
 		func(reqID string) (string, error) {
-			creds, decErr := svc.DecideNodePairing(remote.PairingDecision{
-				RequestID: reqID, Option: remote.PairingApprove, DisplayName: displayName,
-			})
+			creds, decErr := svc.DecideNodePairing(remote.PairingDecision{RequestID: reqID, Option: remote.PairingApprove, DisplayName: displayName})
 			if decErr != nil {
 				return "", fmt.Errorf("%+v", decErr)
 			}
@@ -228,19 +210,13 @@ func pairLoopbackNode(t *testing.T, svc *core.Service, hub remote.Hub, stateDir,
 
 func startLoopbackNodeAgent(t *testing.T, stateDir, hubAddr, agentHostDir string) (*exec.Cmd, context.CancelFunc, *syncBuffer) {
 	t.Helper()
-	inferyarddBin := sharedInferyarddBinary(t)
-	portStart := strconv.Itoa(nextLoopbackAgentPortStart())
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, inferyarddBin, "node", "connect", "--state-dir", stateDir, "--hub", hubAddr)
+	cmd := exec.CommandContext(ctx, sharedInferyarddBinary(t), "node", "connect", "--state-dir", stateDir, "--hub", hubAddr)
 	if runtime.GOOS != "windows" {
-		cmd.Cancel = func() error {
-			return cmd.Process.Signal(syscall.SIGTERM)
-		}
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 		cmd.WaitDelay = 3 * time.Second
 	}
-	cmd.Env = withEnvOverride(os.Environ(), "INFERYARD_HOST_LOCK_DIR", agentHostDir)
-	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_E2E_NODE_FAKE", "1")
-	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_SERVICE_PORT_START", portStart)
+	cmd.Env = withEnvOverride(withEnvOverride(withEnvOverride(os.Environ(), "INFERYARD_HOST_LOCK_DIR", agentHostDir), "INFERYARD_E2E_NODE_FAKE", "1"), "INFERYARD_SERVICE_PORT_START", strconv.Itoa(nextLoopbackAgentPortStart()))
 	out := &syncBuffer{}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {

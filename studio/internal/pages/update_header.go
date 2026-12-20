@@ -8,10 +8,10 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func updateHeaderRestartButtonTokens() tactileVariantTokens {
-	t, scale, dark := tokens(), stateScale(stateSuccess), currentTheme().Dark
+func updateHeaderRestartButtonTokens() design.TactileVariantTokens {
+	t, scale, dark := design.TokensOf(), design.StateScale(design.StateSuccess), currentTheme().Dark
 	if currentPreferences().HighContrast {
-		return tactileLightTintedTokens(
+		return design.TactileLightTintedTokens(
 			scale.SubtleBg, t.Color.SurfaceHover, t.Color.SurfacePressed,
 			scale.Border, scale.Border, scale.Border,
 			scale.Fg, dark,
@@ -22,7 +22,7 @@ func updateHeaderRestartButtonTokens() tactileVariantTokens {
 		hoverBg := t.Color.Surface.Mix(scale.Solid, .27)
 		pressedBg := t.Color.Surface.Mix(scale.Solid, .35)
 		fg := scale.Solid.Mix(t.Color.FgPrimary, .32)
-		return tactileLightTintedTokens(
+		return design.TactileLightTintedTokens(
 			restBg, hoverBg, pressedBg,
 			scale.Solid.Alpha(.50), scale.Solid.Alpha(.68), scale.Solid.Alpha(.82),
 			fg, true,
@@ -32,7 +32,7 @@ func updateHeaderRestartButtonTokens() tactileVariantTokens {
 	hoverBg := t.Color.Surface.Mix(scale.Solid, .16)
 	pressedBg := t.Color.Surface.Mix(scale.Solid, .24)
 	fg := scale.Solid.Mix(t.Color.FgPrimary, .22)
-	return tactileLightTintedTokens(
+	return design.TactileLightTintedTokens(
 		restBg, hoverBg, pressedBg,
 		scale.Solid.Alpha(.36), scale.Solid.Alpha(.52), scale.Solid.Alpha(.66),
 		fg, false,
@@ -40,19 +40,19 @@ func updateHeaderRestartButtonTokens() tactileVariantTokens {
 }
 
 func (s *viewState) updateHeaderRestartButton(st core.UpdateState, compact, withDivider bool) {
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	label, tooltip := tr("update.action.restart_to_update"), updateRestartTooltipFor(loc, st)
-	m, vt := tactileButtonMetricsFor(sizeMD), updateHeaderRestartButtonTokens()
-	ui.Row().Key("update-header-slot").Style(style.NoShrink(true), style.Align(style.Center), style.Gap(tokens().Space.Rel.Atomic), collapseTransition()).Children(func() {
+	m, vt := design.TactileButtonMetricsFor(design.SizeMD), updateHeaderRestartButtonTokens()
+	ui.Row().Key("update-header-slot").Style(style.NoShrink(true), style.Align(style.Center), style.Gap(design.TokensOf().Space.Rel.Atomic), collapseTransition()).Children(func() {
 		if compact {
 			b := ui.ButtonBase().Key("update-header-restart").
 				Style(style.Width(m.Height), style.Height(m.Height), style.NoShrink(true), style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Center)).
 				Label(tooltip).Disabled(s.updateRPCBusy)
 			fg, _, _, _ := applyTactileButtonMaterial(b, vt, m)
 			b.Children(func() {
-				remixicon.Icon(remixicon.RotateCw, m.IconSize, fg, b)
+				design.Icon(remixicon.RotateCw).Style(style.Width(m.IconSize), style.Height(m.IconSize), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
 			})
-			studioTooltip(b, tooltip)
+			design.Tooltip(b, tooltip)
 			b.OnClick(func() { s.activateReadyUpdateRestart(); s.notify() })
 		} else {
 			b := ui.ButtonBase().Key("update-header-restart").
@@ -62,11 +62,11 @@ func (s *viewState) updateHeaderRestartButton(st core.UpdateState, compact, with
 			fg, _, _, _ := applyTactileButtonMaterial(b, vt, m)
 			b.Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(m.IconGap)).Children(func() {
-					remixicon.Icon(remixicon.RotateCw, m.IconSize, fg, b)
+					design.Icon(remixicon.RotateCw).Style(style.Width(m.IconSize), style.Height(m.IconSize), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
 					ui.Text(label).Style(style.FontSize(m.LabelSize), style.FontWeight(600), style.SingleLine(true), style.TextColor(fg)).Role(ui.RoleNone)
 				})
 			})
-			studioTooltip(b, tooltip)
+			design.Tooltip(b, tooltip)
 			b.OnClick(func() { s.activateReadyUpdateRestart(); s.notify() })
 		}
 		if withDivider {
@@ -81,11 +81,11 @@ func (s *viewState) updateHeaderBadgeCompact(compact, withDivider bool) {
 		s.updateHeaderRestartButton(st, compact, withDivider)
 		return
 	}
-	label, kind, icon, animated := updateBadgePresentationFor(contextLocale(), st)
+	label, kind, icon, animated := updateBadgePresentationFor(design.ContextLocale(), st)
 	if label == "" {
 		return
 	}
-	t, color, iconSlot := tokens(), stateColor(kind), currentTheme().Space(4)
+	t, color, iconSlot := design.TokensOf(), design.TokensOf().State.ForKind(kind), currentTheme().Space(4)
 	ui.Row().Key("update-header-slot").Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), collapseTransition()).Children(func() {
 		if compact {
 			sz := headerControlSize()
@@ -98,13 +98,13 @@ func (s *viewState) updateHeaderBadgeCompact(compact, withDivider bool) {
 			b.Children(func() {
 				if animated {
 					if pat, val, dotCol, ok := updateDotSpec(st); ok {
-						dotProgressMorph("update-header-dots", pat, val, 14, dotCol, "")
+						design.DotProgressMorph("update-header-dots", pat, val, 14, dotCol, "")
 					}
 				} else {
 					design.Icon(icon).Style(style.Width(iconSlot), style.Height(iconSlot), style.TextColor(color))
 				}
 			})
-			studioTooltip(b, label)
+			design.Tooltip(b, label)
 			b.OnClick(func() { s.updateDialogOpen = true; s.notify() })
 		} else {
 			var maxLabelW float32
@@ -129,7 +129,7 @@ func (s *viewState) updateHeaderBadgeCompact(compact, withDivider bool) {
 					ui.Box().Style(style.Width(iconSlot), style.Height(iconSlot), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 						if animated {
 							if pat, val, dotCol, ok := updateDotSpec(st); ok {
-								dotProgressMorph("update-header-dots", pat, val, 14, dotCol, "")
+								design.DotProgressMorph("update-header-dots", pat, val, 14, dotCol, "")
 							}
 						} else {
 							design.Icon(icon).Style(style.Width(iconSlot), style.Height(iconSlot), style.TextColor(color))

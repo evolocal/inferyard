@@ -66,7 +66,7 @@ func (s *viewState) resumeDialog() {
 			func() {
 				pathText := s.resumeSource.Path
 				pathEl := ui.Text(pathText).Style(style.MinWidth(0), style.SingleLine(true), style.TextColor(style.Palette.TextMuted)).TruncateMiddle().Selectable()
-				studioTooltipIfTruncated(pathEl, pathText, pathText, tokens().Type.Body, false)
+				design.TooltipIfTruncated(pathEl, pathText, pathText, design.TokensOf().Type.Body, false)
 				endpointError, pidError := resumeErrors(s.endpoint, s.pid)
 				monoField(tr("dashboard.resume.endpoint_label"), tr("dashboard.resume.endpoint_desc"), "", endpointError, &s.endpoint)
 				monoField(tr("dashboard.resume.pid_label"), tr("dashboard.resume.pid_desc"), "", pidError, &s.pid)
@@ -197,14 +197,14 @@ func macOSBatteryWarning(raw json.RawMessage) bool {
 }
 
 func failureView(title string, e *core.ApiError, next string) {
-	balancedText(title).Style(style.FontWeight(style.Bold), style.TextColor(stateColor(stateDanger)))
+	balancedText(title).Style(style.FontWeight(style.Bold), style.TextColor(design.TokensOf().State.ForKind(design.StateDanger)))
 	if e != nil {
 		errorView(e)
 	} else {
-		compactNotice(stateDanger, tr("dashboard.failure.no_detail"))
+		compactNotice(design.StateDanger, tr("dashboard.failure.no_detail"))
 	}
 	if next != "" {
-		prettyText(next).Style(style.TextColor(tokens().Color.FgSecondary))
+		prettyText(next).Style(style.TextColor(design.TokensOf().Color.FgSecondary))
 	}
 }
 

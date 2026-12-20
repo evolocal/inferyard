@@ -16,9 +16,9 @@ type caseDetailItem struct {
 	CaseID          string
 	Category        string
 	StateLabel      string
-	StateKind       stateKind
+	StateKind       design.StateKind
 	QualityText     string
-	QualityKind     stateKind
+	QualityKind     design.StateKind
 	HasQualityBadge bool
 	DurationText    string
 	ErrorCategory   string
@@ -39,8 +39,8 @@ func (s *viewState) copyCaseText(content string) {
 }
 
 func caseModalIconButton(variant design.ButtonVariant, icon func() *ui.SVG, iconSize float32, label string, disabled bool) ui.Element {
-	return withDisabledTooltip(label, func() ui.Element {
-		t := tokens()
+	return design.WithDisabledTooltip(label, func() ui.Element {
+		t := design.TokensOf()
 		attrs := []style.Attr{
 			style.Width(28),
 			style.Height(28),
@@ -76,7 +76,9 @@ func caseModalIconButton(variant design.ButtonVariant, icon func() *ui.SVG, icon
 			)
 		}
 		b := design.Button("", variant).Style(attrs...).Label(label).Disabled(disabled)
-		b.Children(func() { remixicon.Icon(icon, iconSize, iconColor, b) })
+		b.Children(func() {
+			design.Icon(icon).Style(style.Width(iconSize), style.Height(iconSize), style.NoShrink(true), style.TextColor(iconColor)).Role(ui.RoleNone)
+		})
 		return b
 	})
 }
@@ -152,7 +154,7 @@ func (s *viewState) syncCaseDetailModalState(modalKey string, open bool, onClose
 }
 
 func (s *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetailItem, onClose func()) {
-	t := tokens()
+	t := design.TokensOf()
 	st := s.syncCaseDetailModalState(modalKey, open, onClose)
 	sz := currentWindowSize()
 	winW, winH := sz.Width, sz.Height
@@ -231,7 +233,7 @@ func (s *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 }
 
 func (s *viewState) caseModalHeader(headerTitle string, item caseDetailItem, animateControls bool, onClose func()) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.Surface, t.Space.Inset.Page), style.Background(t.Color.Elevated)).Children(func() {
 		vGrow(t.Space.Rel.Tight, func() {
 			rowMinH := badgeRowMinHeight()
@@ -243,7 +245,7 @@ func (s *viewState) caseModalHeader(headerTitle string, item caseDetailItem, ani
 				if item.HasQualityBadge && item.QualityText != "" {
 					smBadge(item.QualityText, item.QualityKind, badgeSoft)
 				} else if item.QualityText != "" && item.QualityText != "—" {
-					smBadge(item.QualityText, stateNeutral, badgeSoft)
+					smBadge(item.QualityText, design.StateNeutral, badgeSoft)
 				}
 			}).Style(style.MinHeight(rowMinH))
 			hWrap(t.Space.Rel.Group, func() {
@@ -260,16 +262,16 @@ func (s *viewState) caseModalHeader(headerTitle string, item caseDetailItem, ani
 					})
 				}
 				if item.ErrorCategory != "" {
-					smBadge(item.ErrorCategory, stateDanger, badgeSoft)
+					smBadge(item.ErrorCategory, design.StateDanger, badgeSoft)
 				}
 			}).Style(style.MinHeight(rowMinH))
 		})
 
 		controlsRow := ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
 		if animateControls {
-			previewControlsEntrance(controlsRow)
+			design.PreviewControlsEntrance(controlsRow)
 		}
-		studioTooltipGroup(controlsRow, func() {
+		design.TooltipGroup(controlsRow, func() {
 			if item.Total > 1 {
 				counterW := tabularSampleWidth(fmt.Sprintf("%d / %d", item.Total, item.Total), t.Type.Caption, 400)
 				hCenter(t.Space.Rel.Tight, func() {

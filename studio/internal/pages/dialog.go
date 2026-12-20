@@ -51,7 +51,7 @@ func copyStudioTextAction(text string) func() {
 }
 
 func renderDrawerIDBadge(id string, copyable bool) {
-	t := tokens()
+	t := design.TokensOf()
 	if !copyable {
 		truncTextMiddle(id, t.Type.ShellLabel, 400, t.Color.FgTertiary, true)
 		return
@@ -71,11 +71,11 @@ func renderDrawerIDBadge(id string, copyable bool) {
 		truncTextMiddleNoFocus(id, t.Type.ShellLabel, 400, t.Color.FgSecondary, true).Style(s.MinWidth(0))
 		design.Icon(remixicon.Copy).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
 	})
-	studioTooltip(btn, tr("common.copy"))
+	design.Tooltip(btn, tr("common.copy"))
 }
 
 func renderDrawerHeader(options drawerOptions, label string, requestClose func()) {
-	t := tokens()
+	t := design.TokensOf()
 	hasMeta := options.Subtitle != "" || options.ID != ""
 	rowAlign := pick(hasMeta, s.Start, s.Center)
 	ui.Row().Style(s.Width(s.Fill), s.Align(rowAlign), s.Gap(t.Space.Rel.Tight)).Children(func() {
@@ -94,7 +94,7 @@ func renderDrawerHeader(options drawerOptions, label string, requestClose func()
 				})
 			}
 		})
-		studioTooltipGroup(ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)), func() {
+		design.TooltipGroup(ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)), func() {
 			if options.HeaderTools != nil {
 				options.HeaderTools()
 			}
@@ -109,7 +109,7 @@ func renderDrawerHeader(options drawerOptions, label string, requestClose func()
 			closeBtn.Children(func() {
 				design.Icon(remixicon.X).Style(s.Width(16), s.Height(16), s.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
 			})
-			studioTooltip(closeBtn, tr("common.close"))
+			design.Tooltip(closeBtn, tr("common.close"))
 		})
 	})
 }
@@ -147,7 +147,7 @@ func drawerSig(sig *ui.Signal[bool], options drawerOptions, build func(panel ui.
 				subtitle:   options.Subtitle,
 				id:         options.ID,
 				label:      label,
-				locale:     contextLocale(),
+				locale:     design.ContextLocale(),
 				copyableID: options.CopyableID,
 				toolsKey:   options.HeaderToolsKey,
 			}
@@ -266,7 +266,7 @@ func studioAlertDialogStyledSig(open *ui.Signal[bool], options design.AlertDialo
 			cancelFn()
 		}
 	})
-	t := tokens()
+	t := design.TokensOf()
 	studioDialogSig(open, opts, 0, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog)
 		design.DialogScrollScaffold("alert-dlg-"+opts.Label,

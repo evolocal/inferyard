@@ -10,28 +10,14 @@ import shutil
 from pathlib import Path
 
 from polystrata_stage import (
-    WEIGHT_FLAGS,
-    StagedPolystrata,
-    clone_tree_cow,
-    estimate_strata_disk_bytes,
-    polystrata_config_display_name,
-    resolve_local_installation,
-    rewrite_prefixes,
-    snapshot_dir_state,
-    stage_local_polystrata,
-    verify_dir_unchanged,
+    WEIGHT_FLAGS, StagedPolystrata, clone_tree_cow, estimate_strata_disk_bytes,
+    polystrata_config_display_name, resolve_local_installation, rewrite_prefixes,
+    snapshot_dir_state, stage_local_polystrata, verify_dir_unchanged,
 )
 from ui_runner_common import (
-    JsonData,
-    add_real_ui_args,
-    bootstrap_cli_workspace,
-    build_local_go_cli,
-    build_local_studio_app,
-    execute_xcode_suite,
-    prepare_real_ui_session,
-    terminate_workspace_processes,
-    write_studio_settings,
-    xcode_command,
+    JsonData, add_real_ui_args, bootstrap_cli_workspace, build_local_go_cli,
+    build_local_studio_app, execute_xcode_suite, prepare_real_ui_session,
+    terminate_workspace_processes, write_studio_settings, xcode_command,
 )
 
 PASS_MARKER = "Test Case '-[PreviewUITests.PolystrataRealUITests testRealPolystrataStudioLifecycle]' passed"
@@ -43,91 +29,47 @@ __all__ = [
 ]
 
 
-def prepare_environment(output: Path, cli: Path, installation_path: Path) -> tuple[Path, Path, Path, StagedPolystrata]:
-    workspace, host_lock_dir = bootstrap_cli_workspace(output, cli)
-    staged = stage_local_polystrata(installation_path, workspace)
-    home = output / "home"
-    write_studio_settings(home, workspace, keep_services_on_quit=False, engine_installations=[str(staged.installation_path)])
-    return home, workspace, host_lock_dir, staged
-
-
 def _collect_run_summaries(workspace: Path) -> list[dict[str, JsonData]]:
-    summaries: list[dict[str, JsonData]] = []
+    out: list[dict[str, JsonData]] = []
     for mf in sorted(workspace.glob("results/*/manifest.json")):
         try:
             mdoc = json.loads(mf.read_text(encoding="utf-8"))
-            ev_gz = mf.parent / "events.jsonl.gz"
-            ev_path = mf.parent / "events.jsonl"
+            ev_gz, ev_p = mf.parent / "events.jsonl.gz", mf.parent / "events.jsonl"
             if ev_gz.is_file():
                 with gzip.open(ev_gz, "rt", encoding="utf-8", errors="replace") as fh:
-                    raw_lines = fh.read().splitlines()[-8:]
-            elif ev_path.is_file():
-                raw_lines = ev_path.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]
+                    lines = fh.read().splitlines()[-8:]
+            elif ev_p.is_file():
+                lines = ev_p.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]
             else:
-                raw_lines = []
-            last_events = [
-                {"kind": ev.get("kind"), "phase": ev.get("phase"), "data": ev.get("data")}
-                for line in raw_lines
-                for ev in (json.loads(line),)
-            ]
-            summaries.append({
-                "run_dir": mf.parent.name, "manifest_keys": sorted(mdoc.keys()),
-                "stop_reason": mdoc.get("stop_reason"), "tail_events": last_events,
-            })
+                lines = []
+            out.append({"run_dir": mf.parent.name, "manifest_keys": sorted(mdoc.keys()), "stop_reason": mdoc.get("stop_reason"), "tail_events": [{"kind": ev.get("kind"), "phase": ev.get("phase"), "data": ev.get("data")} for ln in lines for ev in (json.loads(ln),)]})
         except (OSError, json.JSONDecodeError):
             pass
-    return summaries
+    return out
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    add_real_ui_args(parser, Path("build/polystrata-ui-e2e"))
-    parser.add_argument("--installation", type=Path, default=None, help="local PolyStrata installation.json")
-    args = parser.parse_args()
-    installation_box: list[Path] = []
-
-    def _resolve_inst() -> None:
-        try:
-            installation_box.append(resolve_local_installation(args.installation))
-        except FileNotFoundError as exc:
-            parser.error(str(exc))
-
+    p = argparse.ArgumentParser(description=__doc__)
+    add_real_ui_args(p, Path("build/polystrata-ui-e2e"))
+    p.add_argument("--installation", type=Path, default=None, help="local PolyStrata installation.json")
+    args = p.parse_args()
+    inst_box: list[Path] = []
     cli, output, derived_data, app = prepare_real_ui_session(
-        parser, args,
-        darwin_error="local PolyStrata native UI E2E requires macOS, an unlocked desktop, and Xcode",
-        precheck=_resolve_inst,
+        p, args, darwin_error="local PolyStrata native UI E2E requires macOS, an unlocked desktop, and Xcode",
+        precheck=lambda: inst_box.append(resolve_local_installation(args.installation)),
     )
-    home, workspace, host_lock_dir, staged = prepare_environment(output, cli, installation_box[0])
+    workspace, host_lock_dir = bootstrap_cli_workspace(output, cli)
+    staged = stage_local_polystrata(inst_box[0], workspace)
+    home = output / "home"
+    write_studio_settings(home, workspace, keep_services_on_quit=False, engine_installations=[str(staged.installation_path)])
     try:
-        print(f"PolyStrata real UI E2E artifacts: {output}\nStaged smallest local model: {staged.model_name}", flush=True)
-        env = dict(
-            os.environ,
-            TEST_RUNNER_INFERYARD_POLYSTRATA_UI_APP=str(app),
-            TEST_RUNNER_INFERYARD_POLYSTRATA_UI_HOME=str(home),
-            TEST_RUNNER_INFERYARD_POLYSTRATA_UI_HOST_LOCK_DIR=str(host_lock_dir),
-            TEST_RUNNER_INFERYARD_POLYSTRATA_UI_MODEL=staged.model_name,
-        )
-
-        def _post_check(code: int, _log: str) -> tuple[int, dict[str, list[dict[str, JsonData]]]]:
-            runs = _collect_run_summaries(workspace)
-            if runs:
-                print(f"Run manifests: {json.dumps(runs, ensure_ascii=False)}", flush=True)
-            return code, {"runs": runs}
-
-        def _on_failure(log_text: str) -> None:
-            if "Timed out while enabling automation mode" in log_text:
-                print(
-                    "macOS UI Automation authorization timed out: approve the desktop password "
-                    "prompt or run `sudo automationmodetool enable-automationmode-without-authentication`.",
-                    flush=True,
-                )
-
+        print(f"PolyStrata real UI E2E artifacts: {output}\nModel: {staged.model_name}", flush=True)
+        env = dict(os.environ, TEST_RUNNER_INFERYARD_POLYSTRATA_UI_APP=str(app), TEST_RUNNER_INFERYARD_POLYSTRATA_UI_HOME=str(home), TEST_RUNNER_INFERYARD_POLYSTRATA_UI_HOST_LOCK_DIR=str(host_lock_dir), TEST_RUNNER_INFERYARD_POLYSTRATA_UI_MODEL=staged.model_name)
         return execute_xcode_suite(
             xcode_command(derived_data, output=output, only_testing="PreviewUITests/PolystrataRealUITests", timeout=1800),
-            env, output, suite="polystrata-real", label="PolyStrata real UI E2E",
-            pass_marker=PASS_MARKER, test_name="PolystrataRealUITests",
-            extra_manifest={"model": staged.model_name, "app": str(app)},
-            workspace_for_report=workspace, post_check=_post_check, on_failure=_on_failure,
+            env, output, suite="polystrata-real", label="PolyStrata real UI E2E", pass_marker=PASS_MARKER,
+            test_name="PolystrataRealUITests", extra_manifest={"model": staged.model_name, "app": str(app)},
+            workspace_for_report=workspace, post_check=lambda code, _log: (code, {"runs": _collect_run_summaries(workspace)}),
         )
     finally:
         terminate_workspace_processes(workspace)

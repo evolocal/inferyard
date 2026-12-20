@@ -200,27 +200,6 @@ func (w *WorkspaceDB) GetReportSummary(ctx context.Context, reportID string) (Re
 	return r, true, nil
 }
 
-// GetReportByPath fetches one report by its canonical report_path (including payload).
-func (w *WorkspaceDB) GetReportByPath(ctx context.Context, reportPath string) (ReportRecord, bool, error) {
-	if w == nil || w.db == nil {
-		return ReportRecord{}, false, ErrClosed
-	}
-	tx, err := w.db.Reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return ReportRecord{}, false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var id string
-	err = tx.QueryRowContext(ctx, `SELECT report_id FROM reports WHERE report_path = ?;`, reportPath).Scan(&id)
-	if err == sql.ErrNoRows {
-		return ReportRecord{}, false, nil
-	}
-	if err != nil {
-		return ReportRecord{}, false, err
-	}
-	return getReportWithQuerier(ctx, tx, id)
-}
-
 // ListReportSummaries returns lightweight report summary rows ordered by modified_at DESC.
 // It NEVER reads the compressed payload_gz blob column so list queries stay <5ms and low-memory.
 func (w *WorkspaceDB) ListReportSummaries(ctx context.Context, budget Budget) ([]ReportSummaryRow, error) {
@@ -402,71 +381,4 @@ func (w *WorkspaceDB) GetBatch(ctx context.Context, batchID string) (BatchRecord
 		return BatchRecord{}, false, err
 	}
 	return b, true, nil
-}
-
-// GetBatchByPath retrieves one batch row by batch_path.
-func (w *WorkspaceDB) GetBatchByPath(ctx context.Context, batchPath string) (BatchRecord, bool, error) {
-	if w == nil || w.db == nil {
-		return BatchRecord{}, false, ErrClosed
-	}
-	var b BatchRecord
-	err := w.db.Reader.QueryRowContext(ctx, `
-		SELECT batch_id, batch_path, kind, plan_sha256, model_name, engine_name,
-		       status, created_at, finished_at, metadata_json
-		FROM batches WHERE batch_path = ?;
-	`, batchPath).Scan(
-		&b.BatchID, &b.BatchPath, &b.Kind, &b.PlanSHA256, &b.ModelName, &b.EngineName,
-		&b.Status, &b.CreatedAt, &b.FinishedAt, &b.MetadataJSON,
-	)
-	if err == sql.ErrNoRows {
-		return BatchRecord{}, false, nil
-	}
-	if err != nil {
-		return BatchRecord{}, false, err
-	}
-	return b, true, nil
-}
-
-// ListBatches returns all batches ordered by created_at DESC with explicit Budget enforcement.
-func (w *WorkspaceDB) ListBatches(ctx context.Context, budget Budget) ([]BatchRecord, error) {
-	if w == nil || w.db == nil {
-		return nil, ErrClosed
-	}
-	rows, err := w.db.Reader.QueryContext(ctx, `
-		SELECT batch_id, batch_path, kind, plan_sha256, model_name, engine_name,
-		       status, created_at, finished_at, metadata_json
-		FROM batches ORDER BY created_at DESC, batch_id ASC;
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	tracker := NewBudgetTracker(budget)
-	var out []BatchRecord
-	for rows.Next() {
-		var b BatchRecord
-		if err := rows.Scan(
-			&b.BatchID, &b.BatchPath, &b.Kind, &b.PlanSHA256, &b.ModelName, &b.EngineName,
-			&b.Status, &b.CreatedAt, &b.FinishedAt, &b.MetadataJSON,
-		); err != nil {
-			return nil, err
-		}
-		if err := tracker.AddRow(int64(len(b.BatchID) + len(b.BatchPath) + len(b.MetadataJSON) + 128)); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
-}
-
-// DeleteBatch removes a batch row by batch_id.
-func (w *WorkspaceDB) DeleteBatch(ctx context.Context, batchID string) error {
-	if w == nil || w.db == nil {
-		return ErrClosed
-	}
-	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM batches WHERE batch_id = ?;`, batchID)
-		return err
-	})
 }

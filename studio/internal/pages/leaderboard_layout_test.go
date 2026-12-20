@@ -155,7 +155,7 @@ func TestLeaderboardTableColumnsAlignAcrossSingleAndExpandableRows(t *testing.T)
 					th.FontSize = tier.fontSize
 				}
 				ui.Themed(th).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-					tok := tokens()
+					tok := design.TokensOf()
 					lay = computeLeaderboardTableLayout(1280, true, true)
 					compactLay = computeLeaderboardTableLayout(640, true, true)
 					passNat = cachedMeasureTextWidth("100.0% (120/120)", tok.Type.Caption, 600, true)
@@ -163,7 +163,7 @@ func TestLeaderboardTableColumnsAlignAcrossSingleAndExpandableRows(t *testing.T)
 					speedNat = cachedMeasureTextWidth("152.4 tok/s (148-156)", tok.Type.Caption, 600, true)
 					memNat = cachedMeasureTextWidth("128.4 GiB", tok.Type.Caption, 600, true)
 					latNat = cachedMeasureTextWidth("123.45 s", tok.Type.Caption, 600, true)
-					sm := tactileButtonMetricsFor(sizeSM)
+					sm := design.TactileButtonMetricsFor(design.SizeSM)
 					toggleNat = cachedMeasureTextWidth(l10n.TRf("community.leaderboard.group.expand", "count", 27), sm.LabelSize, 600, false) +
 						tactileButtonHorizontalChrome(design.ButtonGhost, sm)
 				})

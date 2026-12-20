@@ -258,7 +258,7 @@ func TestScrollBothLogMasksContentBehindBothScrollbars(t *testing.T) {
 		th.ScrollbarStyle.Hover = style.Transparent
 		th.ScrollbarStyle.Active = style.Transparent
 		ui.Themed(th).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			sunkenBg = tokens().Color.Sunken
+			sunkenBg = design.TokensOf().Color.Sunken
 			s.remoteLogDialog()
 		})
 	}, 720, 500)

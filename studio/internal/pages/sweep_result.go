@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"maps"
 	"slices"
 	"strings"
@@ -16,43 +17,43 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func sweepStateKind(state string) stateKind {
+func sweepStateKind(state string) design.StateKind {
 	switch state {
 	case core.SweepStateRunning:
-		return stateActive
+		return design.StateActive
 	case core.SweepStateCompleted:
-		return stateSuccess
+		return design.StateSuccess
 	case core.SweepStateInterrupted:
-		return stateWarning
+		return design.StateWarning
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }
 
-func sweepItemStateKind(status string) stateKind {
+func sweepItemStateKind(status string) design.StateKind {
 	switch status {
 	case core.SweepItemRunning:
-		return stateActive
+		return design.StateActive
 	case core.SweepItemDone:
-		return stateSuccess
+		return design.StateSuccess
 	case core.SweepItemFailed:
-		return stateDanger
+		return design.StateDanger
 	case core.SweepItemExcluded, core.SweepItemSkipped, core.SweepItemSmokeBlocked:
-		return stateWarning
+		return design.StateWarning
 	default:
-		return stateNeutral
+		return design.StateNeutral
 	}
 }
 
 func sweepStateLabelFor(state string) string {
-	return l10n.T(contextLocale(), "sweep.state."+state)
+	return l10n.T(design.ContextLocale(), "sweep.state."+state)
 }
 
 func sweepItemStatusLabelFor(status string) string {
 	if status == core.SweepItemSmokeBlocked {
-		return l10n.T(contextLocale(), "sweep.item.status.smoke_blocked")
+		return l10n.T(design.ContextLocale(), "sweep.item.status.smoke_blocked")
 	}
-	return l10n.T(contextLocale(), "sweep.item.status."+status)
+	return l10n.T(design.ContextLocale(), "sweep.item.status."+status)
 }
 
 func sweepIsRecommendedItem(rec core.SweepRecord, index int) bool {
@@ -166,7 +167,7 @@ type sweepPassRateDisplay struct {
 }
 
 func summarizeSweepPassRate(m *core.ReportCompareMetrics) sweepPassRateDisplay {
-	t := tokens()
+	t := design.TokensOf()
 	out := sweepPassRateDisplay{primary: "—", dot: t.Color.BorderStrong}
 	if m == nil || (m.Passed == nil && m.Valid == nil) {
 		return out
@@ -205,11 +206,11 @@ func renderSweepParamChips(rec core.SweepRecord, it core.SweepItem, muted bool) 
 }
 
 func renderSweepParamChipsOn(rec core.SweepRecord, it core.SweepItem, muted, onTinted bool) {
-	t := tokens()
+	t := design.TokensOf()
 	pairs := sweepParamPairsFor(rec, it)
 	if len(pairs) == 0 {
 		if rec.IsCombo() {
-			smBadge(tr("sweep.combo.default_params"), stateNeutral, badgeOutline)
+			smBadge(tr("sweep.combo.default_params"), design.StateNeutral, badgeOutline)
 		}
 		return
 	}
@@ -227,13 +228,13 @@ func renderSweepParamChipsOn(rec core.SweepRecord, it core.SweepItem, muted, onT
 		if isElementTextTruncated(lblEl, pair.label, pair.label, chipSz, 400) ||
 			isElementTextTruncated(valEl, pair.value, pair.value, chipSz, 600) {
 			chip.Description(fullText)
-			studioTooltip(chip, fullText)
+			design.Tooltip(chip, fullText)
 		}
 	}
 }
 
 func (s *viewState) sweepResultView() {
-	t, r := tokens(), s.sweepResultUI()
+	t, r := design.TokensOf(), s.sweepResultUI()
 	if r.loadError != nil {
 		errorView(r.loadError)
 		return
@@ -257,7 +258,7 @@ func (s *viewState) sweepResultView() {
 	vStack(t.Space.Rel.Section, func() {
 		collapseReveal("sweep-continue-confirm-"+rec.ID, showContinueConfirm, 0, func() {
 			noticeBanner(noticeBannerOptions{
-				Key: "sweep-continue-confirm-notice-" + rec.ID, Kind: stateWarning, Size: bannerCompact, NoTransition: true,
+				Key: "sweep-continue-confirm-notice-" + rec.ID, Kind: design.StateWarning, Size: bannerCompact, NoTransition: true,
 				Message: trf("sweep.confirm.services", "services", strings.Join(r.continueConfirmServices, ", ")),
 				Actions: func() {
 					outlineButton(tr("common.cancel")).OnClick(func() { r.continueConfirmID, r.continueConfirmServices = "", nil })
@@ -278,7 +279,7 @@ func (s *viewState) sweepResultView() {
 }
 
 func (s *viewState) renderSweepSummaryCard(rec core.SweepRecord) {
-	t, loc := tokens(), contextLocale()
+	t, loc := design.TokensOf(), design.ContextLocale()
 	done, failed, blocked, excluded, skipped, active := sweepDetailedCounts(rec)
 	total, finished := len(rec.Items), done+failed+blocked+excluded+skipped
 	var breakdown string
@@ -307,17 +308,17 @@ func (s *viewState) renderSweepSummaryCard(rec core.SweepRecord) {
 					s.enginePill(rec.Base.Engine)
 				}
 				if strings.TrimSpace(rec.Bundle) != "" {
-					smBadge(trf("sweep.bundle.summary", "bundle", rec.Bundle), stateNeutral, badgeOutline)
+					smBadge(trf("sweep.bundle.summary", "bundle", rec.Bundle), design.StateNeutral, badgeOutline)
 				}
 				if rec.SmokeEnabled {
-					smBadge(trf("sweep.smoke.summary_badge", "threshold", formatSweepSmokeThresholdPct(rec)), stateInfo, badgeOutline)
+					smBadge(trf("sweep.smoke.summary_badge", "threshold", formatSweepSmokeThresholdPct(rec)), design.StateInfo, badgeOutline)
 				}
 				if rec.ReasoningMode != "" {
-					thinkKind := pick(core.NormalizeReasoningMode(rec.ReasoningMode) == core.ReasoningModeOn, stateInfo, stateNeutral)
+					thinkKind := pick(core.NormalizeReasoningMode(rec.ReasoningMode) == core.ReasoningModeOn, design.StateInfo, design.StateNeutral)
 					smBadge(trf("dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(rec.ReasoningMode)), thinkKind, badgeSoft)
 				}
 				if s.sweepResultUI().staleIDs[rec.ID] {
-					smBadge(tr("sweep.result.stale"), stateWarning, badgeSoft)
+					smBadge(tr("sweep.result.stale"), design.StateWarning, badgeSoft)
 				}
 			})
 			hRow(t.Space.Rel.Atomic, func() {
@@ -336,15 +337,15 @@ func (s *viewState) renderSweepSummaryCard(rec core.SweepRecord) {
 		collapseReveal("sweep-summary-progress-"+rec.ID, rec.State == core.SweepStateRunning && total > 0, 0, func() {
 			pct := finished * 100 / total
 			progLabel := trf("sweep.result.progress", "finished", finished, "total", total, "remaining", active)
-			applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX)), materialCard).Children(func() {
+			design.ApplyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX)), design.MaterialCard).Children(func() {
 				hRow(t.Space.Rel.Tight, func() {
-					dotMatrix(dotMatrixOptions{
+					design.DotMatrix(design.DotMatrixOptions{
 						Key: "sweep-progress-helix-" + rec.ID, Pattern: dots.PatternHelix, Lattice: dots.LatticeRounded,
-						Size: 16, Grid: 5, Color: stateColor(stateActive), Decorative: true,
+						Size: 16, Grid: 5, Color: design.TokensOf().State.ForKind(design.StateActive), Decorative: true,
 					})
 					prettyText(progLabel).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.Grow(1), style.MinWidth(0))
 					ui.Row().Style(style.MinWidth(tabularSampleWidth("100%", t.Type.Caption, 700)), style.NoShrink(true), style.Justify(style.End)).Children(func() {
-						ui.Textf("%d%%", pct).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(stateColor(stateActive)), style.SingleLine(true))
+						ui.Textf("%d%%", pct).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(design.TokensOf().State.ForKind(design.StateActive)), style.SingleLine(true))
 					})
 				})
 				progressBar(float64(finished)/float64(total), progLabel)

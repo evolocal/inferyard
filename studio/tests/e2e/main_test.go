@@ -1,11 +1,8 @@
 package e2e
 
 import (
-	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -69,8 +66,7 @@ func TestMain(m *testing.M) {
 		serveRemoteNodeEchoServer()
 		return
 	}
-	args := os.Args[1:]
-	sidecarMode := fakeModeBesideExecutable()
+	args, sidecarMode := os.Args[1:], fakeModeBesideExecutable()
 	if sidecarMode == "node" || os.Getenv("INFERYARD_E2E_NODE_FAKE") == "1" {
 		serveNodeFakeEngine(args)
 		return
@@ -89,31 +85,4 @@ func TestMain(m *testing.M) {
 	cleanupSharedInferyarddBinary()
 	cleanupSharedCLIBinary()
 	os.Exit(code)
-}
-
-func serveStandaloneFakeEngine(args []string) {
-	if slices.Contains(args, "--version") {
-		fmt.Println("version: 10743 (adfffbe41)")
-		os.Exit(0)
-	}
-	o := parseFakeServerOpts(args, "", 0)
-	if o.alias == "" && o.modelPath != "" {
-		o.alias = filepath.Base(o.modelPath)
-	}
-	if o.port == "" || o.modelPath == "" || o.nCtx <= 0 {
-		os.Exit(2)
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]any{"data": []map[string]any{{"id": o.alias, "object": "model"}}})
-	})
-	mux.HandleFunc("/props", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]any{
-			"model_path":                  o.modelPath,
-			"default_generation_settings": map[string]any{"n_ctx": o.nCtx},
-		})
-	})
-	_ = http.ListenAndServe(o.host+":"+o.port, mux)
-	os.Exit(1)
 }

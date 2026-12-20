@@ -14,7 +14,7 @@ func (s *viewState) renderChatNavRow() {
 	if !s.hasRunningChatTargets() {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	active := canonicalPageID(s.selected) == "chat"
 	label := tr("chat.nav.label")
 	fg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary)
@@ -41,7 +41,9 @@ func (s *viewState) renderChatNavRow() {
 	})
 	var txt ui.Element
 	row.Children(func() {
-		sidebarIconSlot(func() { remixicon.Icon(remixicon.MessageSquare, 15, iconFg, row) })
+		sidebarIconSlot(func() {
+			design.Icon(remixicon.MessageSquare).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(iconFg)).Role(ui.RoleNone)
+		})
 		txtAttrs := []style.Attr{style.FontSize(t.Type.Body), style.TextColor(fg), style.Grow(1), style.MinWidth(0), style.SingleLine(true)}
 		if active {
 			txtAttrs = append(txtAttrs, style.FontWeight(style.Bold))
@@ -54,7 +56,7 @@ func (s *viewState) renderChatNavRow() {
 			trailMinW := max(float32(28), tabularSampleWidth("99+", pillFont, 700)+12)
 			ui.Box().Key("nav-chat-trail").Style(style.NoShrink(true), style.MinWidth(trailMinW), style.MinHeight(16), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 				if s.chatIsStreaming() {
-					dotLoader(dots.PatternTyping, 12, t.Color.Accent, "")
+					design.DotLoader(dots.PatternTyping, 12, t.Color.Accent, "")
 				} else {
 					renderSidebarCountPill(fmt.Sprintf("%d", len(s.chat.sessions)), false)
 				}
@@ -75,11 +77,11 @@ func (s *viewState) chatPageHeader() pageHeaderSpec {
 			switch {
 			case s.chatActiveSessionStreaming():
 				ui.Row().Key("chat-header-status-streaming").Style(style.NoShrink(true), style.Align(style.Center), collapseTransition()).Children(func() {
-					adaptiveStatusBadge(tr("chat.status.streaming"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true}, tightHeader)
+					adaptiveStatusBadge(tr("chat.status.streaming"), design.StateActive, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true}, tightHeader)
 				})
 			case target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened:
 				ui.Row().Key("chat-header-status-unmapped").Style(style.NoShrink(true), style.Align(style.Center), collapseTransition()).Children(func() {
-					adaptiveStatusBadge(tr("chat.badge.unmapped"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeDot}, tightHeader)
+					adaptiveStatusBadge(tr("chat.badge.unmapped"), design.StateWarning, badgeOptions{Size: design.SizeSM, Style: badgeDot}, tightHeader)
 				})
 			}
 		},
@@ -98,7 +100,7 @@ func (s *viewState) chatPageHeader() pageHeaderSpec {
 					s.chat.paramsOpen = true
 					s.notify()
 				})
-			ui.Box().Style(style.Width(1), style.Height(16), style.NoShrink(true), style.Background(tokens().Color.BorderSubtle))
+			ui.Box().Style(style.Width(1), style.Height(16), style.NoShrink(true), style.Background(design.TokensOf().Color.BorderSubtle))
 			headerPrimaryCTAButton(remixicon.Plus, tr("chat.action.new_chat"), "").
 				OnClick(func() {
 					s.chatNewSession()
@@ -113,7 +115,7 @@ func (s *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *ch
 	if len(targets) == 0 || target == nil {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	currentLabel := target.displayLabel()
 	pickerLabel := tr("chat.target.label")
 	contentW := estimatedContentWidth()
@@ -156,7 +158,7 @@ func (s *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *ch
 					})
 				})
 				if overflowed {
-					studioTooltip(item, lbl)
+					design.Tooltip(item, lbl)
 				}
 			}
 		})
@@ -164,16 +166,16 @@ func (s *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *ch
 }
 
 func (s *viewState) renderChatContextPill(limit int) {
-	t := tokens()
+	t := design.TokensOf()
 	used := s.chatEstimatedContextTokens()
 	ratio := min(1.0, float64(used)/float64(max(1, limit)))
 	bg, border, fg := t.Color.Sunken, t.Color.BorderSubtle, t.Color.FgSecondary
 	switch {
 	case ratio >= 0.9:
-		sc := stateScale(stateDanger)
+		sc := design.StateScale(design.StateDanger)
 		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
 	case ratio >= 0.75:
-		sc := stateScale(stateWarning)
+		sc := design.StateScale(design.StateWarning)
 		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
 	}
 	text := fmt.Sprintf("%s / %s", formatContextK(used), formatContextK(limit))
@@ -188,5 +190,5 @@ func (s *viewState) renderChatContextPill(limit int) {
 	meter.Children(func() {
 		ui.Text(text).Style(style.FontSize(t.Type.ShellDetail), style.FontFeatures("tnum"), style.TextColor(fg), style.SingleLine(true))
 	})
-	studioTooltip(meter, fmt.Sprintf("%s · %s (%.0f%%)", tr("chat.context.label"), text, ratio*100))
+	design.Tooltip(meter, fmt.Sprintf("%s · %s (%.0f%%)", tr("chat.context.label"), text, ratio*100))
 }

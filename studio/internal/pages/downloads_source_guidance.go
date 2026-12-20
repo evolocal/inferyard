@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"net/url"
 	"strconv"
 	"strings"
@@ -126,7 +127,7 @@ func collectDownloadErrorLines(
 func (s *viewState) renderDownloadPreflightBlockers(
 	blockers []preflightBlockerItem, shownLines map[string]bool,
 ) {
-	t := tokens()
+	t := design.TokensOf()
 	seenBlockers, renderIdx := map[string]bool{}, 0
 	for _, item := range blockers {
 		text := strings.TrimSpace(formatPreflightBlockerText(item))
@@ -137,8 +138,8 @@ func (s *viewState) renderDownloadPreflightBlockers(
 		seenBlockers[dedupKey], shownLines[text] = true, true
 		idx := renderIdx
 		renderIdx++
-		applyMaterial(ui.Column().Key(fmt.Sprintf("download-blocker-%d-%s", idx, item.code)).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
-			prettyText(text).Style(style.FontSize(t.Type.Caption), style.TextColor(stateColor(stateDanger)))
+		design.ApplyMaterial(ui.Column().Key(fmt.Sprintf("download-blocker-%d-%s", idx, item.code)).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), design.MaterialInset).Children(func() {
+			prettyText(text).Style(style.FontSize(t.Type.Caption), style.TextColor(design.TokensOf().State.ForKind(design.StateDanger)))
 			if item.fixCommand != "" {
 				hWrapCenter(t.Space.Rel.Atomic, func() {
 					ui.Text(item.fixCommand).Style(style.Grow(1), style.MinWidth(0), style.FontSize(t.Type.Caption)).Selectable()
@@ -166,7 +167,7 @@ func renderDownloadErrorSnippets(e *core.ApiError, matchedKnown bool, shownLines
 	showSnippet(tr("services.exited.log_tail"), strings.TrimSpace(stringDetail(e.Details, "log_tail")))
 	showSnippet(tr("downloads.error.output_tail"), cmp.Or(strings.TrimSpace(stringDetail(e.Details, "output_tail")), strings.TrimSpace(stringDetail(e.Details, "output"))))
 	if extra := remainingDownloadErrorDetails(e.Details); len(extra) > 0 {
-		componentFoldKeyed("dl-error-details-"+e.Code, tr("common.error.details"), func() { kvview("kv-error-details", extra) })
+		design.FoldKeyed("dl-error-details-"+e.Code, tr("common.error.details"), func() { kvview("kv-error-details", extra) })
 	}
 }
 
@@ -359,8 +360,8 @@ func remoteModelDownloadHFOnlyHint(dl core.RemoteDownloadTask, directMirror bool
 }
 
 func renderHuggingFaceOnlyBadge() {
-	el := smBadge(tr("models.catalog.hf_only_badge"), stateWarning, badgeOutline)
-	studioTooltip(el, tr("models.catalog.hf_only_tooltip"))
+	el := smBadge(tr("models.catalog.hf_only_badge"), design.StateWarning, badgeOutline)
+	design.Tooltip(el, tr("models.catalog.hf_only_tooltip"))
 }
 
 // modelMirrorFallbackNotice reports a completed download that had to be retried against
@@ -377,8 +378,8 @@ func (s *viewState) modelMirrorFallbackNotice(task core.DownloadTask) {
 	}
 	hint := trf("downloads.model.mirror_fallback_hint", "cause", mirrorFallbackCauseLabel(task.Result.MirrorFallbackCause))
 	collapseReveal("model-mirror-fallback-"+task.TaskId, hint != "", 0, func() {
-		t := tokens()
-		applyMaterial(ui.Column().Key("model-mirror-fallback-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+		t := design.TokensOf()
+		design.ApplyMaterial(ui.Column().Key("model-mirror-fallback-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), design.MaterialInset).Children(func() {
 			secondaryCaption(hint)
 		})
 	})
@@ -405,14 +406,14 @@ func (s *viewState) modelDownloadSourceGuidance(task core.DownloadTask) {
 	mirrorMode := effectiveHFMirrorMode(s.settings)
 	hint := modelDownloadSourceHint(task, proxyConfigured, mirrorMode)
 	collapseReveal("model-source-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
-		t := tokens()
+		t := design.TokensOf()
 		actionText := tr("downloads.polystrata.proxy_hint.action")
 		actionLabel := trf("downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)
 		if mirrorMode != hfMirrorOff {
 			actionText = tr("downloads.model.hf_mirror_active.action")
 			actionLabel = trf("downloads.model.hf_mirror_active.action_label", "taskId", task.TaskId)
 		}
-		applyMaterial(ui.Column().Key("model-source-guidance-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+		design.ApplyMaterial(ui.Column().Key("model-source-guidance-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), design.MaterialInset).Children(func() {
 			secondaryCaption(hint)
 			outlineButton(actionText).
 				Label(actionLabel).

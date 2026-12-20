@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"strconv"
 	"strings"
 
@@ -104,11 +105,11 @@ func (s *viewState) renderActiveDownloadsCard(scope downloadsScope) {
 		return
 	}
 	collapseReveal("active-downloads-card-local", len(downloads) > 0, 0, func() {
-		t := tokens()
-		applyMaterial(ui.Column().Key("library-downloads-card").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.Padding)), materialCard).Children(func() {
+		t := design.TokensOf()
+		design.ApplyMaterial(ui.Column().Key("library-downloads-card").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.Padding)), design.MaterialCard).Children(func() {
 			hRow(t.Space.Rel.Atomic, func() {
 				ui.Text(tr("downloads.section.tasks")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-				smBadge(strconv.Itoa(len(downloads)), stateNeutral, badgeSoft)
+				smBadge(strconv.Itoa(len(downloads)), design.StateNeutral, badgeSoft)
 			})
 			cardDivider()
 			vStack(0, func() { s.downloadsView(scope) })

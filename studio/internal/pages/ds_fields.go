@@ -34,7 +34,7 @@ type listRowOptions struct {
 
 func studioTextBox(value *string, opts ...design.TextBoxOptions) ui.Element {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	var o design.TextBoxOptions
 	if len(opts) > 0 {
 		o = opts[0]
@@ -78,7 +78,7 @@ func (s *viewState) pageUnderlineTabs(selected *int, labels ...string) *ui.TabsP
 }
 
 func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), labels ...string) *ui.TabsParts {
-	t := tokens()
+	t := design.TokensOf()
 	sig := bindSignal(selected, true)
 	var tabs *ui.TabsParts
 	var active ui.Element
@@ -109,7 +109,7 @@ func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), labels 
 }
 
 func renderUnderlineTabItem(tabs *ui.TabsParts, tab ui.Element, idx int, sig *ui.Signal[int], label string, onActiveClick func()) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	tab.Style(
 		style.NoShrink(true), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX),
 		style.Align(style.Center), style.Gap(t.Space.Rel.Atomic),
@@ -137,7 +137,7 @@ func renderUnderlineTabItem(tabs *ui.TabsParts, tab ui.Element, idx int, sig *ui
 }
 
 func validatedField(opts validatedFieldOptions) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	var msgEl ui.Element
 	f := ui.Field(opts.Label, func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -184,10 +184,10 @@ func monoFieldWithSubmit(label, description, placeholder, errMsg string, value *
 }
 
 func listRow(opts listRowOptions) ui.Element {
-	t := tokens()
+	t := design.TokensOf()
 	radius := opts.Radius
 	if radius <= 0 {
-		radius = concentricRadius(t.Radius.Inset, t.Space.Rel.Atomic)
+		radius = design.ConcentricRadius(t.Radius.Inset, t.Space.Rel.Atomic)
 	}
 	var bgAttr style.Attr
 	switch {
@@ -219,7 +219,7 @@ func listRow(opts listRowOptions) ui.Element {
 }
 
 func renderListRowTextColumn(opts listRowOptions, wrapTrailing bool, rowW float32) (titleEl, subEl ui.Element) {
-	t := tokens()
+	t := design.TokensOf()
 	minTitleW := pick(wrapTrailing, float32(180), float32(140))
 	if !opts.BoldTitle && opts.Title != "" {
 		boldW := boldStableWidth(opts.Title, t.Type.Body)
@@ -253,7 +253,7 @@ func renderListRowTextColumn(opts listRowOptions, wrapTrailing bool, rowW float3
 }
 
 func attachListRowTooltips(row, titleEl, subEl ui.Element, opts listRowOptions) {
-	t := tokens()
+	t := design.TokensOf()
 	titleWeight := 400
 	if opts.Selected || opts.BoldTitle {
 		titleWeight = 700
@@ -284,7 +284,7 @@ func attachListRowTooltips(row, titleEl, subEl ui.Element, opts listRowOptions) 
 		})
 		return
 	}
-	studioTooltipIfTruncated(titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight >= 700)
+	design.TooltipIfTruncated(titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight >= 700)
 	if opts.SubtitleSignal != nil {
 		var subCut ui.Reader[bool]
 		if subEl.Valid() {
@@ -297,12 +297,12 @@ func attachListRowTooltips(row, titleEl, subEl ui.Element, opts listRowOptions) 
 			return ""
 		})
 	} else if opts.Subtitle != "" {
-		studioTooltipIfTruncated(subEl, opts.Subtitle, opts.Subtitle, t.Type.Caption, false)
+		design.TooltipIfTruncated(subEl, opts.Subtitle, opts.Subtitle, t.Type.Caption, false)
 	}
 }
 
 func renderKeyValueRow(key, value string, tabular, singleLinePath bool) {
-	t := tokens()
+	t := design.TokensOf()
 	align := style.Start
 	if singleLinePath {
 		align = style.Center
@@ -329,7 +329,7 @@ func renderKeyValueRow(key, value string, tabular, singleLinePath bool) {
 		if singleLinePath {
 			val.TruncateMiddle()
 			if value != "" {
-				studioTooltipIfTruncated(val, display, value, t.Type.Body, false)
+				design.TooltipIfTruncated(val, display, value, t.Type.Body, false)
 			}
 		}
 	})

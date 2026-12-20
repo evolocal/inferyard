@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path"
 	"sort"
 	"strings"
@@ -71,36 +70,6 @@ func NewSession(c CasePublic) (*SessionFile, error) {
 		State:             st,
 		InitialHashes:     hashes,
 	}, nil
-}
-
-// SaveSession writes a SessionFile atomically to disk.
-func SaveSession(filePath string, sess *SessionFile) error {
-	raw, err := json.MarshalIndent(sess, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := filePath + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filePath)
-}
-
-// LoadSession reads a SessionFile from disk.
-func LoadSession(filePath string) (*SessionFile, error) {
-	raw, err := os.ReadFile(filePath)
-	if err != nil {
-		return nil, err
-	}
-	var sess SessionFile
-	if err := json.Unmarshal(raw, &sess); err != nil {
-		return nil, err
-	}
-	if sess.State == nil {
-		return nil, fmt.Errorf("session %s missing state", filePath)
-	}
-	sess.State.ensureMaps()
-	return &sess, nil
 }
 
 func sha256Hex(s string) string {

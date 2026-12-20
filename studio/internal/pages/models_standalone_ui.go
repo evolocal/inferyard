@@ -77,7 +77,7 @@ func (s *viewState) standaloneDrawer() {
 					if s.checks.Checking > 0 {
 						ui.Text(trf("dashboard.candidate.verifying_engines", "count", s.checks.Checking)).Style(style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted))
 					} else if !s.engineVerifyPending {
-						compactNotice(stateWarning, tr("models.serve.drawer.no_engine"))
+						compactNotice(design.StateWarning, tr("models.serve.drawer.no_engine"))
 					}
 				} else {
 					s.engineSelectField("standalone-drawer-engine-select", tr("common.engine"), "", &s.standalone.engineName, engineOptions)
@@ -98,7 +98,7 @@ func (s *viewState) standaloneDrawer() {
 				collapseReveal("standalone-drawer-ctx-err", show, 0, func() {
 					ui.Dynamic(func() {
 						if _, ctxErr, _, _, _, _ := computeStandaloneMetrics(); ctxErr != "" {
-							noticeBanner(noticeBannerOptions{Key: "standalone-drawer-ctx-err-notice", Kind: stateWarning, Size: bannerCompact, Message: ctxErr, NoTransition: true})
+							noticeBanner(noticeBannerOptions{Key: "standalone-drawer-ctx-err-notice", Kind: design.StateWarning, Size: bannerCompact, Message: ctxErr, NoTransition: true})
 						}
 					})
 				})
@@ -123,7 +123,7 @@ func (s *viewState) standaloneDrawer() {
 				collapseReveal("standalone-drawer-mem-err", show, 0, func() {
 					ui.Dynamic(func() {
 						if _, _, budget, _, memErr, _ := computeStandaloneMetrics(); !budget.Known && memErr != "" {
-							noticeBanner(noticeBannerOptions{Key: "standalone-drawer-mem-err-notice", Kind: stateWarning, Size: bannerCompact, Message: memErr, NoTransition: true})
+							noticeBanner(noticeBannerOptions{Key: "standalone-drawer-mem-err-notice", Kind: design.StateWarning, Size: bannerCompact, Message: memErr, NoTransition: true})
 						}
 					})
 				})
@@ -189,7 +189,7 @@ func (s *viewState) standaloneDialogs() {
 
 func standaloneBadgeMinWidth() float32 {
 	c := ui.Current()
-	return dotBadgeMinWidth(c.Theme().Rem(.86), 12+tokens().Space.Rel.Atomic,
+	return dotBadgeMinWidth(c.Theme().Rem(.86), 12+design.TokensOf().Space.Rel.Atomic,
 		tr("models.serve.badge.preparing"),
 		tr("models.serve.badge.starting"),
 		tr("models.serve.badge.running"),
@@ -200,15 +200,15 @@ func standaloneBadgeMinWidth() float32 {
 
 func (s *viewState) renderModelStandaloneBadge(m core.ModelAsset) {
 	if !m.Available {
-		inlineBadge(tr("common.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
+		inlineBadge(tr("common.unavailable"), design.StateWarning, badgeOptions{Style: badgeDot, Size: design.SizeSM})
 		return
 	}
 	minW := standaloneBadgeMinWidth()
 	switch rowState, _, _, _, _ := s.standaloneRowState(m); rowState {
 	case "preparing", "starting", "running", "stopping":
-		inlineBadge(tr("models.serve.badge."+rowState), pick(rowState == "running", stateSuccess, stateActive), badgeOptions{Style: badgeDot, Size: sizeSM}).Style(style.MinWidth(minW))
+		inlineBadge(tr("models.serve.badge."+rowState), pick(rowState == "running", design.StateSuccess, design.StateActive), badgeOptions{Style: badgeDot, Size: design.SizeSM}).Style(style.MinWidth(minW))
 	case "failed":
-		inlineBadge(tr("models.serve.badge.failed"), stateDanger, badgeOptions{Style: badgeDot, Size: sizeSM}).Style(style.MinWidth(minW))
+		inlineBadge(tr("models.serve.badge.failed"), design.StateDanger, badgeOptions{Style: badgeDot, Size: design.SizeSM}).Style(style.MinWidth(minW))
 	}
 }
 
@@ -256,14 +256,14 @@ func (s *viewState) renderModelStandaloneSubrow(m core.ModelAsset, sub modelStan
 	if !sub.visible() {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	ui.Column().Key("standalone-subrow-inner-"+installedModelKey(m)).Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
 		switch sub.rowState {
 		case "preparing", "starting", "running", "stopping":
-			studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+			design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 				if sub.endpoint != "" {
 					epEl := captionNum(sub.endpoint).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle().Selectable()
-					studioTooltipIfTruncated(epEl, sub.endpoint, sub.endpoint, t.Type.Caption, false)
+					design.TooltipIfTruncated(epEl, sub.endpoint, sub.endpoint, t.Type.Caption, false)
 				} else {
 					ui.Box().Style(style.Grow(1))
 				}
@@ -278,11 +278,11 @@ func (s *viewState) renderModelStandaloneSubrow(m core.ModelAsset, sub modelStan
 				}
 			})
 		case "failed":
-			studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+			design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 				if sub.errSummary != "" {
-					design.Icon(remixicon.CircleAlert).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(stateColor(stateDanger))).Role(ui.RoleNone)
-					txtEl := ui.Text(sub.errSummary).Style(style.FontSize(t.Type.Caption), style.TextColor(stateColor(stateDanger)), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-					studioTooltipIfTruncated(txtEl, sub.errSummary, sub.errSummary, t.Type.Caption, false)
+					design.Icon(remixicon.CircleAlert).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(design.TokensOf().State.ForKind(design.StateDanger))).Role(ui.RoleNone)
+					txtEl := ui.Text(sub.errSummary).Style(style.FontSize(t.Type.Caption), style.TextColor(design.TokensOf().State.ForKind(design.StateDanger)), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+					design.TooltipIfTruncated(txtEl, sub.errSummary, sub.errSummary, t.Type.Caption, false)
 				} else {
 					ui.Box().Style(style.Grow(1))
 				}
@@ -311,11 +311,11 @@ func (s *viewState) renderModelStandalonePrimaryAction(m core.ModelAsset, canCon
 	rowState, _, _, _, _ := s.standaloneRowState(m)
 	switch rowState {
 	case "preparing":
-		t, prepLabel, sz := tokens(), tr("models.serve.badge.preparing"), squareIconButtonSize()
+		t, prepLabel, sz := design.TokensOf(), tr("models.serve.badge.preparing"), squareIconButtonSize()
 		b := ui.ButtonBase().Style(style.Width(sz), style.Height(sz), style.NoShrink(true), style.Radius(max(t.Radius.SM, t.Radius.Control-2)), style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Center), style.Background(t.Color.AccentSubtleBg), style.BorderWidth(1), style.BorderColor(t.Color.Accent.Alpha(.28)), style.TextColor(t.Color.Accent)).
 			Label(prepLabel + " · " + m.Name).Disabled(true)
-		b.Children(func() { dotLoader(dots.PatternOrbit, 14, t.Color.Accent, prepLabel) })
-		studioTooltip(b, prepLabel)
+		b.Children(func() { design.DotLoader(dots.PatternOrbit, 14, t.Color.Accent, prepLabel) })
+		design.Tooltip(b, prepLabel)
 		return
 	case "starting", "running", "stopping":
 		reason := pick(rowState == "stopping", tr("models.serve.badge.stopping"), pick(s.busy, tr("models.action.blocked.busy"), ""))

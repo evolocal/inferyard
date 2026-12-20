@@ -15,14 +15,14 @@ import (
 )
 
 func (s *viewState) renderPreparingSweepRow(activeID string) {
-	t, r := tokens(), s.sweepResultUI()
+	t, r := design.TokensOf(), s.sweepResultUI()
 	compactListRowCard("bench-sweep-prep-"+activeID, func(iconR float32) listRowOptions {
 		return listRowOptions{
 			Leading: func() { engineIconBox(s.engineIconHint(s.engine), 32, iconR) },
 			Title:   tr("sweep.tab"), Subtitle: tr("sweep.state.preparing"),
 			Trailing: func() {
 				hCenter(t.Space.Rel.Atomic, func() {
-					inlineBadge(tr("sweep.state.preparing"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true})
+					inlineBadge(tr("sweep.state.preparing"), design.StateActive, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true})
 					outlineIconButton(remixicon.Square, tr("sweep.action.cancel")).Disabled(r.cancellingID == activeID).OnClick(func() { s.cancelSweep(activeID); s.notify() })
 				})
 			},
@@ -46,7 +46,7 @@ func (s *viewState) sweepRecordEngineInfo(rec core.SweepRecord) (singleEngine st
 func (s *viewState) renderSweepRecordIcon(rec core.SweepRecord, boxSize, iconSize, radius float32) {
 	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(rec)
 	if multiEngineCombo {
-		t := tokens()
+		t := design.TokensOf()
 		ui.Box().Style(style.Width(boxSize), style.Height(boxSize), style.Radius(radius), style.NoShrink(true), style.AlignSelf(style.Center), style.Background(brandIconTileBg()), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			design.Icon(remixicon.SlidersHorizontal).Style(style.Width(iconSize), style.Height(iconSize), style.TextColor(t.Color.FgPrimary))
 		})
@@ -57,7 +57,7 @@ func (s *viewState) renderSweepRecordIcon(rec core.SweepRecord, boxSize, iconSiz
 
 func (s *viewState) renderSweepListRowWithTask(rec core.SweepRecord, liveTask *core.RunTask) {
 	c := safeCurrentContext()
-	t := tokens()
+	t := design.TokensOf()
 	done, failed, excluded, skipped, _ := sweepProgressCounts(rec)
 	total, finished := len(rec.Items), done+failed+excluded+skipped
 	title := sweepRecordTitleFor(rec)
@@ -67,7 +67,7 @@ func (s *viewState) renderSweepListRowWithTask(rec core.SweepRecord, liveTask *c
 		}
 		return time.Now()
 	}
-	loc := contextLocale()
+	loc := design.ContextLocale()
 	var subSig *ui.Signal[string]
 	sub := trf("sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedTextFor(loc, rec, nowFn))
 	if rec.State == core.SweepStateRunning {
@@ -90,7 +90,7 @@ func (s *viewState) renderSweepListRowWithTask(rec core.SweepRecord, liveTask *c
 				if !multiEngineCombo && singleEngine != "" {
 					computeBackendBadge(s.engineComputeBackendByName(singleEngine))
 				}
-				smBadge(tr("sweep.tab"), stateNeutral, badgeOutline)
+				smBadge(tr("sweep.tab"), design.StateNeutral, badgeOutline)
 				smBadge(sweepStateLabelFor(rec.State), sweepStateKind(rec.State), badgeDot).Style(style.MinWidth(sweepStateBadgeMinWidth()))
 				if rec.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(rec) {
 					outlineIconButton(remixicon.Play, tr("sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").
@@ -109,7 +109,7 @@ func (s *viewState) renderSweepListRowWithTask(rec core.SweepRecord, liveTask *c
 					progressBar(float64(finished)/float64(total), title).Style(style.Height(4))
 				})
 			}
-			s.renderSweepActiveTrialStrip(rec, liveTask, concentricRadius(rowR, t.Space.Rel.Atomic))
+			s.renderSweepActiveTrialStrip(rec, liveTask, design.ConcentricRadius(rowR, t.Space.Rel.Atomic))
 		})
 	})
 }
@@ -140,7 +140,7 @@ type sweepActiveTrialInfo struct {
 	taskBackend  string
 	exclusivity  string
 	statusLabel  string
-	statusKind   stateKind
+	statusKind   design.StateKind
 	engHint      string
 }
 
@@ -176,14 +176,14 @@ func (s *viewState) buildSweepActiveTrialInfo(rec core.SweepRecord, liveTask *co
 		headingText:  trf("sweep.list.current_trial", "item", trialSummary),
 		sub:          tr("common.task.prep.starting_engine"),
 		liveProgress: -1.0,
-		statusKind:   stateActive,
+		statusKind:   design.StateActive,
 		engHint:      s.engineIconHint(cmp.Or(engine, family)),
 	}
 	if liveTask != nil {
 		info.subSig, info.sub = s.benchmarkLiveProgressSignal(effTask)
 		info.liveProgress = s.sweepLiveTaskProgress(effTask)
 		info.taskBackend, info.exclusivity = effTask.Backend, effTask.Exclusivity
-		info.statusLabel, info.statusKind = taskLabelFor(contextLocale(), effTask), runTaskStateKind(effTask)
+		info.statusLabel, info.statusKind = taskLabelFor(design.ContextLocale(), effTask), runTaskStateKind(effTask)
 	}
 	if info.taskBackend == "" && engine != "" && !s.remoteView() {
 		info.taskBackend = s.engineComputeBackendByName(engine)
@@ -199,9 +199,9 @@ func (s *viewState) sweepLiveTaskProgress(effTask core.RunTask) float64 {
 }
 
 func (s *viewState) renderSweepActiveTrialStrip(rec core.SweepRecord, liveTask *core.RunTask, radius float32) {
-	t := tokens()
+	t := design.TokensOf()
 	info := s.buildSweepActiveTrialInfo(rec, liveTask)
-	iconR := concentricRadius(radius, t.Space.Rel.Atomic)
+	iconR := design.ConcentricRadius(radius, t.Space.Rel.Atomic)
 	cardDivider()
 	ui.Box().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX)).Children(func() {
 		strip := cardInsetWell(ui.Column().Key("bench-sweep-trial-"+rec.ID).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).
@@ -227,7 +227,7 @@ func (s *viewState) renderSweepActiveTrialStrip(rec core.SweepRecord, liveTask *
 }
 
 func renderSweepActiveTrialRow(recID string, info sweepActiveTrialInfo, iconR float32, wrapTrailing bool) (ui.Element, ui.Element) {
-	t := tokens()
+	t := design.TokensOf()
 	var headEl, subEl ui.Element
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		engineIconBox(info.engHint, 24, iconR)
@@ -262,7 +262,7 @@ func renderSweepActiveTrialRow(recID string, info sweepActiveTrialInfo, iconR fl
 }
 
 func attachSweepActiveTrialTooltip(strip ui.Element, info sweepActiveTrialInfo, headEl, subEl ui.Element) {
-	t := tokens()
+	t := design.TokensOf()
 	var tips []string
 	if isElementTextTruncated(headEl, info.headingText, info.headingText, t.Type.Caption, 700) {
 		tips = append(tips, info.headingText)
@@ -273,11 +273,11 @@ func attachSweepActiveTrialTooltip(strip ui.Element, info sweepActiveTrialInfo, 
 	if len(tips) > 0 {
 		fullTip := strings.Join(tips, "\n")
 		strip.Description(fullTip)
-		studioTooltip(strip, fullTip)
+		design.Tooltip(strip, fullTip)
 	}
 }
 
-func (s *viewState) renderRunningSweeps(items *staggerList, tasks []core.RunTask, lookup sweepRunLookup) (bool, map[string]bool) {
+func (s *viewState) renderRunningSweeps(items *design.StaggerList, tasks []core.RunTask, lookup sweepRunLookup) (bool, map[string]bool) {
 	activeID := s.activeSweepID()
 	found, listedActive := false, false
 	absorbed, liveBySweep := map[string]bool{}, map[string]*core.RunTask{}
@@ -304,11 +304,11 @@ func (s *viewState) renderRunningSweeps(items *staggerList, tasks []core.RunTask
 			absorbed[liveTask.TaskId] = true
 		}
 		recCopy, liveCopy := rec, liveTask
-		items.item("sweep-"+recCopy.ID, func() { s.renderSweepListRowWithTask(recCopy, liveCopy) })
+		items.Item("sweep-"+recCopy.ID, func() { s.renderSweepListRowWithTask(recCopy, liveCopy) })
 	}
 	if activeID != "" && !listedActive && !s.remoteView() {
 		found = true
-		items.item("sweep-prep-"+activeID, func() { s.renderPreparingSweepRow(activeID) })
+		items.Item("sweep-prep-"+activeID, func() { s.renderPreparingSweepRow(activeID) })
 	}
 	return found, absorbed
 }
@@ -411,7 +411,7 @@ func formatSweepSpeed(m *core.ReportCompareMetrics, metric string) string {
 }
 
 func sweepSpeedTitleFor(metric string) string {
-	return l10n.T(contextLocale(), pick(metric == core.SweepSpeedDecode, "common.metric.decode_speed", "common.metric.output_throughput"))
+	return l10n.T(design.ContextLocale(), pick(metric == core.SweepSpeedDecode, "common.metric.decode_speed", "common.metric.output_throughput"))
 }
 
 func formatSweepPeakMemory(m *core.ReportCompareMetrics) string {

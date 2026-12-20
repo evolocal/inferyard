@@ -48,7 +48,7 @@ func (s *viewState) syncNativeThemeIfNeeded() {
 func (s *viewState) themeFor() *ui.Theme {
 	design.SetWindowAccent(s.accentMode)
 	design.SetWindowFontSize(s.fontSizeMode)
-	setActiveAccent(s.accentMode)
+	design.SetDefaultAccent(s.accentMode)
 	setActiveFontSize(s.fontSizeMode)
 	s.syncNativeThemeIfNeeded()
 	return resolveStudioTheme(s.themeMode)
@@ -66,12 +66,12 @@ func (s *viewState) loadThemeSettings(v core.SettingsResponse) {
 func (s *viewState) loadAccentSettings(v core.SettingsResponse) {
 	if !s.accentPersist.saving {
 		s.accentMode = accentFromSettings(v)
-		setActiveAccent(s.accentMode)
+		design.SetDefaultAccent(s.accentMode)
 	}
 }
 
 func (s *viewState) appearanceSettingRows() {
-	t := tokens()
+	t := design.TokensOf()
 	selected, idx := normalizeThemeMode(s.themeMode), 0
 	for i, opt := range appearanceOptions {
 		if opt.value == selected {
@@ -113,7 +113,7 @@ func (s *viewState) appearanceSettingRows() {
 }
 
 func (s *viewState) appearanceOptionTile(item ui.Element, opt appearanceOption, active bool, fallbackW float32) {
-	t := tokens()
+	t := design.TokensOf()
 	optLabel := tr(opt.labelKey)
 	bg, border := t.Color.Sunken, pick(currentPreferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle)
 	if active {
@@ -133,7 +133,7 @@ func (s *viewState) appearanceOptionTile(item ui.Element, opt appearanceOption, 
 	item.Style(itemAttrs...).Label(optLabel)
 	if active {
 		applyAccentBorderOverlay(item, t.Color.Accent, t.Radius.Floating)
-		applyShadow(item, t.Elevation.XS)
+		design.ApplyShadow(item, t.Elevation.XS)
 	}
 
 	tileW := containerWidth(item, fallbackW)
@@ -169,7 +169,7 @@ func (s *viewState) appearanceOptionTile(item ui.Element, opt appearanceOption, 
 }
 
 func appearancePreviewThumb(mode string, frameBorder style.Color) {
-	accent := activeAccentFor()
+	accent := design.AccentFor()
 	ui.Box().Style(style.Width(style.Fill), style.Height(72), style.Radius(6)).Draw(func(p *ui.Painter, r ui.Rect) {
 		drawThemePreview(p, r, mode, accent, frameBorder)
 	})
@@ -183,8 +183,8 @@ func drawThemePreview(p *ui.Painter, r ui.Rect, mode, accent string, frameBorder
 	inner := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
 	innerRadius := max(1, thumbRadius-1)
 
-	lightPal := paletteForAccent(accent, false)
-	darkPal := paletteForAccent(accent, true)
+	lightPal := design.PaletteForAccent(accent, false)
+	darkPal := design.PaletteForAccent(accent, true)
 	switch normalizeThemeMode(mode) {
 	case core.ThemeLight:
 		p.Clip(inner, innerRadius, func() { drawStudioMockup(p, r, lightPal) })
@@ -205,7 +205,7 @@ func drawThemePreview(p *ui.Painter, r ui.Rect, mode, accent string, frameBorder
 	}
 }
 
-func drawStudioMockup(p *ui.Painter, r ui.Rect, pal paletteColors) {
+func drawStudioMockup(p *ui.Painter, r ui.Rect, pal design.PaletteColors) {
 	p.Fill(r, pal.Background, 0)
 	sideW := max(28, r.W*0.24)
 	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: sideW, H: r.H}, pal.Sunken, 0)
@@ -251,9 +251,9 @@ func drawStudioMockup(p *ui.Painter, r ui.Rect, pal paletteColors) {
 }
 
 func (s *viewState) accentColorRow() {
-	t := tokens()
+	t := design.TokensOf()
 	selected := core.NormalizeAccent(s.accentMode)
-	spec, dark := studioAccentSpecFor(selected), currentTheme().Dark
+	spec, dark := design.AccentSpecFor(selected), currentTheme().Dark
 	rim := t.Color.FgPrimary.Alpha(pick(dark, float32(.20), float32(.12)))
 
 	hWrap(t.Space.Rel.Tight, func() {
@@ -268,9 +268,9 @@ func (s *viewState) accentColorRow() {
 				s.notify()
 			}
 		})
-		studioTooltipGroup(ui.Box(), func() {
+		design.TooltipGroup(ui.Box(), func() {
 			ui.RadioGroup(func() {
-				for _, cand := range studioAccentSpecs() {
+				for _, cand := range design.AllAccentSpecs() {
 					active := cand.ID == selected
 					swatchColor := pick(dark, cand.Dark.Accent, cand.Light.Accent)
 					label := tr(cand.LabelKey)
@@ -287,7 +287,7 @@ func (s *viewState) accentColorRow() {
 					ring.Children(func() {
 						ui.Box().Style(style.Width(22), style.Height(22), style.Radius(t.Radius.Full), style.Background(swatchColor), style.BorderWidth(1), style.BorderColor(rim))
 					})
-					studioTooltip(ring, label)
+					design.Tooltip(ring, label)
 				}
 			}).Style(style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Label(tr("settings.appearance.accent_label"))
 		})
@@ -320,7 +320,7 @@ func (s *viewState) changeAccentMode(accent string) {
 		return
 	}
 	s.accentMode = next
-	setActiveAccent(next)
+	design.SetDefaultAccent(next)
 	s.accentPersist.persist(s, settingPersistSpec[string]{
 		key: "accent", value: next, clearSettings: true,
 		commit: func(saved core.SettingsResponse) {
@@ -328,11 +328,11 @@ func (s *viewState) changeAccentMode(accent string) {
 		},
 		apply: func(resp core.SettingsResponse) {
 			s.accentMode = accentFromSettings(resp)
-			setActiveAccent(s.accentMode)
+			design.SetDefaultAccent(s.accentMode)
 		},
 		rollback: func(*core.SettingsResponse, string) {
 			s.accentMode = accentFromSettings(s.settings)
-			setActiveAccent(s.accentMode)
+			design.SetDefaultAccent(s.accentMode)
 		},
 	})
 }

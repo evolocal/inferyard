@@ -80,8 +80,8 @@ func (s *viewState) nodeCachedReportCount(nodeID string) int {
 	return count
 }
 
-func (s *viewState) renderRemoveNodeSummaryCard(node core.NodeSnapshot, name, statusText string, statusKind stateKind) {
-	t := tokens()
+func (s *viewState) renderRemoveNodeSummaryCard(node core.NodeSnapshot, name, statusText string, statusKind design.StateKind) {
+	t := design.TokensOf()
 	cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX))).Style(style.Radius(t.Radius.Control)).Children(func() {
 		renderBrandOSIcon(nodeOSHint(node), 18, t.Color.FgSecondary)
 		vGrow(t.Space.Rel.Atomic, func() {
@@ -99,7 +99,7 @@ func renderRemoveNodeImpactNotice(tunnelCount int, isActiveView bool) {
 	if tunnelCount <= 0 && !isActiveView {
 		return
 	}
-	t, scale := tokens(), stateScale(stateWarning)
+	t, scale := design.TokensOf(), design.StateScale(design.StateWarning)
 	impactRow := func(icon func() *ui.SVG, text string) {
 		hCenter(t.Space.Rel.Atomic, func() {
 			design.Icon(icon).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(semanticAccentColor(scale))).Role(ui.RoleNone)
@@ -117,7 +117,7 @@ func renderRemoveNodeImpactNotice(tunnelCount int, isActiveView bool) {
 }
 
 func (s *viewState) renderRemoveNodeDialogBody(node core.NodeSnapshot) {
-	t := tokens()
+	t := design.TokensOf()
 	nodeID := node.Record.NodeID
 	statusText, statusKind := s.nodeStatusBadge(node)
 	s.renderRemoveNodeSummaryCard(node, s.nodeName(node), statusText, statusKind)
@@ -133,7 +133,7 @@ func (s *viewState) renderRemoveNodeDialog() {
 	if !ok && s.nodes.removeOpen {
 		s.nodes.removeOpen = false
 	}
-	t := tokens()
+	t := design.TokensOf()
 	title := tr("nodes.remove.title")
 	studioDialogWidth(&s.nodes.removeOpen, design.DialogOptions{
 		Label: title,
@@ -146,7 +146,7 @@ func (s *viewState) renderRemoveNodeDialog() {
 		design.DialogScrollScaffold("remove-node-dialog-scroll",
 			func() {
 				titleEl := heading(title, 2).Style(style.Width(style.Fill), style.MinWidth(0), style.SingleLine(true))
-				studioTooltipIfTruncated(titleEl, title, title, t.Type.CardTitle, true)
+				design.TooltipIfTruncated(titleEl, title, title, t.Type.CardTitle, true)
 			},
 			func() { s.renderRemoveNodeDialogBody(node) },
 			func() {
@@ -169,7 +169,7 @@ func (s *viewState) renderAddRemoteDirDialog() {
 	if !ok && s.nodes.addDirOpen {
 		s.nodes.addDirOpen = false
 	}
-	t := tokens()
+	t := design.TokensOf()
 	title := tr("nodes.lib.add_model_dir")
 	if ok {
 		title = trf("nodes.lib.add_dir_title", "node", s.nodeName(node))
@@ -186,7 +186,7 @@ func (s *viewState) renderAddRemoteDirDialog() {
 		design.DialogScrollScaffold("add-remote-dir-dialog-scroll",
 			func() {
 				titleEl := heading(title, 2).Style(style.Width(style.Fill), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-				studioTooltipIfTruncated(titleEl, title, title, t.Type.CardTitle, true)
+				design.TooltipIfTruncated(titleEl, title, title, t.Type.CardTitle, true)
 			},
 			func() {
 				prettyText(tr("nodes.lib.add_dir_desc")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
@@ -273,11 +273,11 @@ func (s *viewState) nodeUpgradeIconButton(node core.NodeSnapshot) {
 	label := s.nodeUpgradeLabel(running)
 	a11y := label + " · " + nodeDisplayName(node)
 	if running {
-		t, m := tokens(), tactileButtonMetricsFor(sizeMD)
+		t, m := design.TokensOf(), design.TactileButtonMetricsFor(design.SizeMD)
 		b := ui.ButtonBase().Style(style.Width(m.Height), style.Height(m.Height), style.NoShrink(true), style.AlignSelf(style.Start), style.Align(style.Center), style.Justify(style.Center)).Label(a11y).Disabled(true)
 		applyTactileButtonMaterial(b, neutralTactileIconFace(), m)
-		b.Children(func() { dotLoader(dots.PatternOrbit, 14, t.Color.Accent, "") })
-		studioTooltip(b, label)
+		b.Children(func() { design.DotLoader(dots.PatternOrbit, 14, t.Color.Accent, "") })
+		design.Tooltip(b, label)
 		return
 	}
 	outlineIconButton(remixicon.CircleArrowUp, label).
@@ -289,14 +289,14 @@ func (s *viewState) nodeSwitcherUpgradeButton(node core.NodeSnapshot) {
 	if !visible {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	label := s.nodeUpgradeLabel(running)
 	nodeSwitcherGhostBtn(label, nodeDisplayName(node), running || s.busy, func(b ui.Element) {
 		if running {
-			dotLoader(dots.PatternOrbit, 14, t.Color.Accent, "")
+			design.DotLoader(dots.PatternOrbit, 14, t.Color.Accent, "")
 			return
 		}
-		remixicon.Icon(remixicon.CircleArrowUp, 14, t.Color.Accent, b)
+		design.Icon(remixicon.CircleArrowUp).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.Accent)).Role(ui.RoleNone)
 	}).OnClick(func() { s.upgradeRemoteNode(node); s.notify() })
 }
 

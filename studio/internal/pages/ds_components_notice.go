@@ -6,8 +6,8 @@ import (
 	"inferyard/studio/internal/design"
 )
 
-func renderQuietInlineNotice(opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale, hasExplicitKey bool) {
-	t := tokens()
+func renderQuietInlineNotice(opts noticeBannerOptions, icon func() *ui.SVG, scale design.StateColorScale, hasExplicitKey bool) {
+	t := design.TokensOf()
 	compact := opts.Size == bannerCompact
 	align := s.Center
 	if opts.Title != "" {
@@ -27,14 +27,14 @@ func renderQuietInlineNotice(opts noticeBannerOptions, icon func() *ui.SVG, scal
 	row.Children(func() {
 		renderQuietNoticeLeading(opts, icon, scale)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic)).Children(func() {
-			renderNoticeBodyText(opts, compact, opts.Kind != stateSuccess)
+			renderNoticeBodyText(opts, compact, opts.Kind != design.StateSuccess)
 		})
 	})
 }
 
-func renderQuietNoticeLeading(opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale) {
-	t := tokens()
-	if opts.Kind == stateSuccess || opts.Icon != nil {
+func renderQuietNoticeLeading(opts noticeBannerOptions, icon func() *ui.SVG, scale design.StateColorScale) {
+	t := design.TokensOf()
+	if opts.Kind == design.StateSuccess || opts.Icon != nil {
 		ui.Box().Style(s.NoShrink(true)).Children(func() {
 			design.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(semanticAccentColor(scale)))
 		})
@@ -49,8 +49,8 @@ func renderQuietNoticeLeading(opts noticeBannerOptions, icon func() *ui.SVG, sca
 	})
 }
 
-func renderNoticeBannerContent(opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale) {
-	t := tokens()
+func renderNoticeBannerContent(opts noticeBannerOptions, icon func() *ui.SVG, scale design.StateColorScale) {
+	t := design.TokensOf()
 	compact := opts.Size == bannerCompact
 	hasDetails := opts.Details != nil
 	boxedIcon := hasDetails || (!compact && opts.Title != "")
@@ -76,7 +76,7 @@ func renderNoticeBannerContent(opts noticeBannerOptions, icon func() *ui.SVG, sc
 	}
 }
 
-func renderNoticeHeaderIcon(boxed bool, icon func() *ui.SVG, scale stateColorScale) {
+func renderNoticeHeaderIcon(boxed bool, icon func() *ui.SVG, scale design.StateColorScale) {
 	if boxed {
 		noticeIconBadge(icon, scale)
 		return

@@ -57,7 +57,7 @@ func addDirectBannerToast(spec toastSpec) {
 		ID:        spec.ID,
 		Kind:      spec.Kind,
 		Phase:     1,
-		CreatedAt: frameNow(),
+		CreatedAt: design.FrameNow(),
 		Duration:  timeout,
 	})
 	idCopy := spec.ID
@@ -108,8 +108,8 @@ func buildErrorBannerDetails(e *core.ApiError, extraLines []string, detailText, 
 		return nil
 	}
 	return func() {
-		t := tokens()
-		scale := stateScale(stateDanger)
+		t := design.TokensOf()
+		scale := design.StateScale(design.StateDanger)
 		if len(extraLines) > 0 {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic)).Children(func() {
 				for _, msg := range extraLines {
@@ -121,7 +121,7 @@ func buildErrorBannerDetails(e *core.ApiError, extraLines []string, detailText, 
 			if strings.Contains(detailText, "\n") {
 				diagnosticLogBlock("error-detail-"+e.Code, "", detailText, false)
 			} else {
-				diagnosticCalloutLine(detailText, stateDanger)
+				diagnosticCalloutLine(detailText, design.StateDanger)
 			}
 		}
 		if logTailText != "" {
@@ -215,7 +215,7 @@ func renderErrorRecoveryBanner(spec errorRecoveryBannerSpec) {
 	host.Children(func() {
 		noticeBanner(noticeBannerOptions{
 			Key:          "error-notice-" + e.Code + "-" + spec.title,
-			Kind:         stateDanger,
+			Kind:         design.StateDanger,
 			Icon:         remixicon.CircleAlert,
 			Title:        spec.title,
 			Message:      message,
@@ -231,14 +231,14 @@ func renderErrorRecoveryBanner(spec errorRecoveryBannerSpec) {
 	})
 }
 
-func diagnosticCalloutLine(text string, kind stateKind) {
+func diagnosticCalloutLine(text string, kind design.StateKind) {
 	c := ui.Current()
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
-	t := tokens()
-	scale := stateScale(kind)
+	t := design.TokensOf()
+	scale := design.StateScale(kind)
 	accent := scale.Border
 	if c.Preferences().HighContrast {
 		accent = scale.Solid
@@ -255,7 +255,7 @@ func diagnosticLogBlock(key, title, body string, onSunken bool) {
 	if body == "" {
 		return
 	}
-	t := tokens()
+	t := design.TokensOf()
 	bg := t.Color.Sunken
 	if onSunken {
 		bg = t.Color.Surface
@@ -297,7 +297,7 @@ func diagnosticLogBlock(key, title, body string, onSunken bool) {
 }
 
 func diagnosticCodeChip(code string) {
-	t := tokens()
+	t := design.TokensOf()
 	border := t.Color.BorderDefault
 	if currentTheme().Dark && !currentPreferences().HighContrast {
 		border = t.Color.BorderSubtle
@@ -310,7 +310,7 @@ func diagnosticCodeChip(code string) {
 
 func diagnosticMetaLabelMinWidth() float32 {
 	c := ui.Current()
-	t := tokens()
+	t := design.TokensOf()
 	minW := max(float32(76), currentTheme().Rem(6.2))
 	for _, key := range []string{"common.error.code_label", "common.error.limitations_label"} {
 		w := c.ShapeText(tr(key), s.FontSize(t.Type.Caption), 0).Width
@@ -322,7 +322,7 @@ func diagnosticMetaLabelMinWidth() float32 {
 }
 
 func diagnosticMetaRow(label string, content func()) {
-	t := tokens()
+	t := design.TokensOf()
 	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
 		ui.Text(label).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgTertiary), s.MinWidth(diagnosticMetaLabelMinWidth()), s.SingleLine(true))
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(content)
@@ -330,7 +330,7 @@ func diagnosticMetaRow(label string, content func()) {
 }
 
 func diagnosticDetailsFold(e *core.ApiError, restDetails map[string]any) {
-	foldKeyedWith("error-details-"+e.Code, tr("common.error.details"), true, true, func() {
+	design.FoldKeyedWith("error-details-"+e.Code, tr("common.error.details"), true, true, func() {
 		if e.Code != "" {
 			diagnosticMetaRow(tr("common.error.code_label"), func() {
 				diagnosticCodeChip(e.Code)

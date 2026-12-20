@@ -75,7 +75,7 @@ func (s *viewState) downloadsEngineDrawer() {
 			s.engineDrawerFooter(st, family, rel, build, hostPlatform)
 		},
 	}, func(ui.Element) {
-		t := tokens()
+		t := design.TokensOf()
 		if family.Description != "" {
 			prettyText(family.Description).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
 		}
@@ -102,7 +102,7 @@ type engineDrawerConfigSpec struct {
 }
 
 func (s *viewState) engineDrawerConfigSection(st *downloadsUIState, spec engineDrawerConfigSpec) {
-	t := tokens()
+	t := design.TokensOf()
 	vStack(t.Space.Rel.Tight, func() {
 		s.engineDrawerSelectors(st, spec)
 		s.engineDrawerMetaRows(spec)
@@ -145,7 +145,7 @@ func (s *viewState) engineDrawerVersionField(st *downloadsUIState, familyID stri
 }
 
 func (s *viewState) engineDrawerPlatformField(st *downloadsUIState, familyID string, platforms []string, activePlatform string) {
-	t := tokens()
+	t := design.TokensOf()
 	collapseReveal("engine-drawer-plat-field-"+familyID, len(platforms) > 1, 0, func() {
 		opts := make([]richSelectOption[string], len(platforms))
 		for i, plat := range platforms {
@@ -189,7 +189,7 @@ func (s *viewState) engineDrawerVariantField(st *downloadsUIState, familyID stri
 }
 
 func (s *viewState) engineDrawerMetaRows(spec engineDrawerConfigSpec) {
-	t := tokens()
+	t := design.TokensOf()
 	family, rel, build := spec.family, spec.rel, spec.build
 	platformSub := ""
 	if len(rel.Platforms()) > 1 {
@@ -236,11 +236,11 @@ func (s *viewState) engineDrawerMetaRows(spec engineDrawerConfigSpec) {
 		})
 	}
 	factGridWell(items, factGridOptions{MaxCols: 3, MinColWidth: 152})
-	compactNoticeReveal("engine-drawer-platform-mismatch-"+family.ID, build.Platform != "any" && build.Platform != spec.hostPlatform, 0, stateWarning, trf("downloads.engine_drawer.platform_mismatch", "platform", core.PlatformLabel(spec.hostPlatform)))
+	compactNoticeReveal("engine-drawer-platform-mismatch-"+family.ID, build.Platform != "any" && build.Platform != spec.hostPlatform, 0, design.StateWarning, trf("downloads.engine_drawer.platform_mismatch", "platform", core.PlatformLabel(spec.hostPlatform)))
 }
 
 func (s *viewState) renderEngineDrawerArtifactTile(build core.EnginePlatformBuild, index int, artifact core.EngineArtifact) {
-	t := tokens()
+	t := design.TokensOf()
 	title := cmp.Or(artifact.Label, artifact.Filename)
 	sha := strings.TrimSpace(artifact.SHA256)
 	indexStr := strconv.Itoa(index)
@@ -252,7 +252,7 @@ func (s *viewState) renderEngineDrawerArtifactTile(build core.EnginePlatformBuil
 					captionNum(catalogHumanSize(artifact.Bytes)).Style(style.NoShrink(true), style.SingleLine(true))
 				}
 			})
-			studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+			design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 				cardGhostIconButton(remixicon.Copy, tr("common.copy_url")).
 					Label(trf("downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).
 					OnClick(func() { s.copyDownloadText(tr("downloads.engine_drawer.section.urls"), artifact.URL); s.notify() })
@@ -285,7 +285,7 @@ func (s *viewState) renderEngineDrawerArtifactTile(build core.EnginePlatformBuil
 			})
 		})
 		urlEl := ui.Text(artifact.URL).Selectable().Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-		studioTooltipIfTruncated(urlEl, artifact.URL, artifact.URL, t.Type.Caption, false)
+		design.TooltipIfTruncated(urlEl, artifact.URL, artifact.URL, t.Type.Caption, false)
 		if artifact.Role != "release_page" && sha != "" {
 			factGrid([]factGridItem{{
 				Label:      "SHA-256",
@@ -299,7 +299,7 @@ func (s *viewState) renderEngineDrawerArtifactTile(build core.EnginePlatformBuil
 }
 
 func (s *viewState) engineDrawerArtifactsSection(build core.EnginePlatformBuild) {
-	t := tokens()
+	t := design.TokensOf()
 	sectionTitle := tr(pick(len(build.Artifacts) == 1 && build.Artifacts[0].Role == "release_page", "downloads.engine_drawer.section.urls", "downloads.engine_drawer.section.files"))
 	vStack(t.Space.Rel.Tight, func() {
 		heading(sectionTitle, 3)
@@ -324,7 +324,7 @@ func (s *viewState) engineDrawerArtifactsSection(build core.EnginePlatformBuild)
 }
 
 func (s *viewState) engineDrawerInstructionsBlock(note, cmd string) {
-	t := tokens()
+	t := design.TokensOf()
 	collapseReveal("engine-drawer-instructions", note != "" || cmd != "", t.Space.Rel.Tight, func() {
 		heading(tr("downloads.engine_drawer.section.instructions"), 3)
 		if note != "" {
@@ -404,7 +404,7 @@ func (s *viewState) engineDrawerFooter(st *downloadsUIState, family core.EngineF
 	cta := s.resolveEngineDrawerCTA(st, family, rel, build, hostPlatform)
 	if cta.label != "" {
 		ui.Box().Key("engine-drawer-primary-cta-wrap").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-			btn := morphingLabelButton("engine-drawer-primary-cta", cta.variant, sizeMD, cta.label).Disabled(cta.disabled)
+			btn := morphingLabelButton("engine-drawer-primary-cta", cta.variant, design.SizeMD, cta.label).Disabled(cta.disabled)
 			if cta.ariaLabel != "" {
 				btn.Label(cta.ariaLabel)
 			}

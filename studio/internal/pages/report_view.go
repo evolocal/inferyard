@@ -187,7 +187,7 @@ func (s *viewState) reportView() {
 	if report == nil {
 		return
 	}
-	host := ui.Column().Key("report-view-"+report.reference).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(360), style.Gap(tokens().Space.Rel.Section), sizeHeightTransition())
+	host := ui.Column().Key("report-view-"+report.reference).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(360), style.Gap(design.TokensOf().Space.Rel.Section), sizeHeightTransition())
 	showLoading := delayedVisible(host, "report-load", report.loading)
 	host.Children(func() {
 		if report.loading {
@@ -258,11 +258,11 @@ func (s *viewState) reportView() {
 }
 
 func (s *viewState) reportHeaderCard(report *reportViewState, facets reportBatchFacets, sweepID string) {
-	t, run := tokens(), report.index.Runs[report.run]
+	t, run := design.TokensOf(), report.index.Runs[report.run]
 	cardColumn(t.Space.Rel.Group, func() {
 		header := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group))
 		header.Children(func() {
-			modelIconBox(s.modelIconHint(reportModel(run)), 38, concentricRadius(t.Radius.Surface, t.Card.Padding))
+			modelIconBox(s.modelIconHint(reportModel(run)), 38, design.ConcentricRadius(t.Radius.Surface, t.Card.Padding))
 			ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				s.reportHeaderBadges(report, run, sweepID)
 				reportHeaderMeta(report, run)
@@ -276,7 +276,7 @@ func (s *viewState) reportHeaderCard(report *reportViewState, facets reportBatch
 }
 
 func (s *viewState) reportHeaderBadges(report *reportViewState, run core.ReportRun, sweepID string) {
-	t := tokens()
+	t := design.TokensOf()
 	type headerBadge struct {
 		label string
 		build func()
@@ -300,7 +300,7 @@ func (s *viewState) reportHeaderBadges(report *reportViewState, run core.ReportR
 			label: lbl,
 			build: func() {
 				ui.Box().Key("report-hdr-diag").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-					smBadge(lbl, stateWarning, badgeSoft)
+					smBadge(lbl, design.StateWarning, badgeSoft)
 				})
 			},
 		})
@@ -346,7 +346,7 @@ func (s *viewState) reportHeaderBadges(report *reportViewState, run core.ReportR
 }
 
 func reportHeaderMeta(report *reportViewState, run core.ReportRun) {
-	t, id := tokens(), displayName(report.reference)
+	t, id := design.TokensOf(), displayName(report.reference)
 	engineName := reportRunEngine(run)
 	backendLabel := core.ComputeBackendLabel(run.Profile.Engine.Backend)
 	rid := ""
@@ -385,12 +385,12 @@ func reportHeaderMeta(report *reportViewState, run core.ReportRun) {
 		}
 		emitPart(func() {
 			idEl := captionNum(id).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true)).TruncateMiddle().Selectable()
-			studioTooltipIfTruncated(idEl, id, id, t.Type.Caption, false)
+			design.TooltipIfTruncated(idEl, id, id, t.Type.Caption, false)
 		})
 		if rid != "" {
 			emitPart(func() {
 				ridEl := captionNum(rid).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true)).TruncateMiddle().Selectable()
-				studioTooltipIfTruncated(ridEl, rid, rid, t.Type.Caption, false)
+				design.TooltipIfTruncated(ridEl, rid, rid, t.Type.Caption, false)
 			})
 		}
 		if cpu != "" {
@@ -400,7 +400,7 @@ func reportHeaderMeta(report *reportViewState, run core.ReportRun) {
 }
 
 func reportSectionCard(icon func() *ui.SVG, title string, trailing func(), body func()) {
-	t := tokens()
+	t := design.TokensOf()
 	cardColumn(t.Space.Rel.Group, func() {
 		hWrapCenter(t.Space.Rel.Tight, func() {
 			if icon != nil {
@@ -421,7 +421,7 @@ func reportSectionCard(icon func() *ui.SVG, title string, trailing func(), body 
 func reportKVDivider() { cardDivider() }
 
 func reportSummaryGrid(cards ...func()) {
-	t := tokens()
+	t := design.TokensOf()
 	responsiveHost(func(w float32) {
 		if compactForWidth(w, defaultCompactContainerWidth) {
 			vStack(t.Space.Rel.Group, func() {
@@ -441,7 +441,7 @@ func reportSummaryGrid(cards ...func()) {
 }
 
 func reportProfileView(run core.ReportRun) {
-	t := tokens()
+	t := design.TokensOf()
 	reportSectionCard(remixicon.Cpu, tr("reports.detail.profile.title"), nil, func() {
 		engine := reportRunEngine(run)
 		if engine == "" {
