@@ -79,16 +79,20 @@ func loopbackPortEndpoint(port int) string {
 	return fmt.Sprintf("http://127.0.0.1:%d", port)
 }
 
-func isStrataServiceFamily(family string) bool {
-	return supervisor.IsStrataFamily(family)
+func supportsGracefulUnload(family string) bool {
+	return supervisor.SupportsGracefulUnload(family)
+}
+
+func unloadEngineService(ctx context.Context, family string, port int) bool {
+	return unloadEngineServiceWithExit(ctx, family, port, nil)
+}
+
+func unloadEngineServiceWithExit(ctx context.Context, family string, port int, exitedCh <-chan struct{}) bool {
+	return supervisor.UnloadEngine(ctx, family, loopbackPortEndpoint(port), exitedCh)
 }
 
 func unloadStrataService(ctx context.Context, port int) bool {
-	return unloadStrataServiceWithExit(ctx, port, nil)
-}
-
-func unloadStrataServiceWithExit(ctx context.Context, port int, exitedCh <-chan struct{}) bool {
-	return supervisor.UnloadStrata(ctx, loopbackPortEndpoint(port), exitedCh)
+	return unloadEngineService(ctx, "strata", port)
 }
 
 func probeServedModelOnce(ctx context.Context, port int, timeout time.Duration) string {

@@ -183,11 +183,10 @@ func psValidModelConfigs(outDir, dataDir, system string) []string {
 	return out
 }
 
-func psPolystrataRuntimeRoots(root, exePath, system string) []string {
+func psPolystrataRuntimeRoots(root, exePath, _ string) []string {
 	dirs := []string{
 		filepath.Join(root, "serve"), filepath.Join(root, "terminal", "serve"),
-		filepath.Join(root, "terminal", "tools"), filepath.Join(root, "terminal", "strata_control"),
-		filepath.Join(root, "terminal", "strata_cli"),
+		filepath.Join(root, "terminal", "tools"),
 	}
 	var venvCands []string
 	if exePath != "" {
@@ -200,12 +199,6 @@ func psPolystrataRuntimeRoots(root, exePath, system string) []string {
 			break
 		}
 	}
-	if term := config.VersionedTerminal(root); term != "" {
-		for _, n := range []string{"serve", "tools", "strata_control", "strata_cli", "python"} {
-			dirs = append(dirs, filepath.Join(term, n))
-		}
-	}
-	dirs = append(dirs, config.Q4LiteEngineDirs(root, system)...)
 	for _, rel := range [][]string{{"terminal", "engine-poly"}, {"terminal", "engine"}, {"terminal", "engine-cuda12"}, {"engine", "build-metal"}, {"engine-poly"}, {"build-metal"}, {"engine", "build-vision"}, {"build-vision"}} {
 		dirs = append(dirs, filepath.Join(append([]string{root}, rel...)...))
 	}
@@ -232,38 +225,10 @@ func psPolystrataRuntimeRoots(root, exePath, system string) []string {
 }
 
 func psBuildInstallation(family, executable, workingDir, dataDir, system string) (map[string]any, error) {
-	if !filepath.IsAbs(executable) || !filepath.IsAbs(workingDir) {
-		return nil, &evidence.PreflightError{Code: "local_engine_absolute_path_required"}
-	}
-	if !psIsRegularFilePath(executable) {
-		return nil, &evidence.PreflightError{Code: "local_engine_executable_invalid"}
-	}
-	parentRes, err := evidence.ResolvePathStrict(filepath.Dir(executable))
-	if err != nil {
-		return nil, &evidence.PreflightError{Code: "local_engine_locator_missing"}
-	}
 	cwdRes, err := evidence.ResolvePathStrict(workingDir)
 	if err != nil || !psIsDirPath(cwdRes) {
 		return nil, &evidence.PreflightError{Code: "local_engine_cwd_invalid"}
 	}
 	roots := psPolystrataRuntimeRoots(cwdRes, executable, system)
-	rootsAny := make([]any, len(roots))
-	for i, r := range roots {
-		rootsAny[i] = r
-	}
-	payload := map[string]any{
-		"schema_version": int64(evidence.SchemaVersion), "definition": "local-engine-installation.v1",
-		"family": family, "executable": filepath.Clean(filepath.Join(parentRes, filepath.Base(executable))),
-		"working_directory": cwdRes, "runtime_roots": rootsAny, "environment": map[string]any{},
-	}
-	if dataDir != "" {
-		if !filepath.IsAbs(dataDir) {
-			return nil, &evidence.PreflightError{Code: "local_engine_absolute_path_required"}
-		}
-		if !psIsDirPath(dataDir) {
-			return nil, &evidence.PreflightError{Code: "local_engine_data_dir_invalid"}
-		}
-		payload["data_dir"] = filepath.Clean(dataDir)
-	}
-	return config.ValidateInstallationDeclaration(payload)
+	return managedBuildInstallationDecl(family, executable, workingDir, dataDir, roots)
 }

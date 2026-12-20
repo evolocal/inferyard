@@ -11,6 +11,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"inferyard/internal/enginekit/fsutil"
+	"inferyard/internal/enginekit/proc"
 )
 
 type psFileFingerprint struct {
@@ -19,14 +22,9 @@ type psFileFingerprint struct {
 	size    int64
 }
 
-func psConfigureProcGroup(cmd *exec.Cmd) {
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	cmd.SysProcAttr.Setpgid = true
-}
+func psConfigureProcGroup(cmd *exec.Cmd) { proc.ConfigureGroup(cmd) }
 
-func psApplyNoWindow(_ *exec.Cmd) {}
+func psApplyNoWindow(cmd *exec.Cmd) { proc.ApplyNoWindow(cmd) }
 
 func psPGIDAlive(pgid int) bool {
 	if pgid <= 0 {
@@ -45,42 +43,11 @@ func psPIDAlive(pid int) bool {
 }
 
 func psTerminateProcessGroup(cmd *exec.Cmd, pgid int) {
-	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	groupID := pgid
-	if groupID <= 0 {
-		if g, err := syscall.Getpgid(cmd.Process.Pid); err == nil && g > 0 {
-			groupID = g
-		}
-	}
-	if groupID > 0 {
-		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
-			if sig == syscall.SIGKILL && !psPGIDAlive(groupID) {
-				break
-			}
-			_ = syscall.Kill(-groupID, sig)
-			deadline := time.Now().Add(3 * time.Second)
-			for time.Now().Before(deadline) && psPGIDAlive(groupID) {
-				time.Sleep(50 * time.Millisecond)
-			}
-		}
-		return
-	}
-	_ = cmd.Process.Signal(syscall.SIGTERM)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	_ = cmd.Process.Kill()
+	proc.TerminateGroup(cmd, pgid)
 }
 
 func psIsLinkedPath(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode()&os.ModeSymlink != 0
+	return fsutil.IsLinkedPath(path)
 }
 
 func psStatDeviceID(path string) (uint64, bool) {
@@ -138,4 +105,4 @@ func psFileExecutable(info os.FileInfo, system string) bool {
 	return info.Mode().Perm()&0o111 != 0
 }
 
-func psIsWindowsRuntime() bool { return false }
+func psIsWindowsRuntime() bool { return fsutil.IsWindowsRuntime() }

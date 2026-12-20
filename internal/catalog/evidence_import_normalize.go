@@ -40,7 +40,7 @@ var (
 		"omlx_v1":               "omlx",
 		"ninfer":                "ninfer",
 		"strata":                "strata",
-		"polystrata":            "strata",
+		"polystrata":            "strata-poly",
 		"strata-poly":           "strata-poly",
 	}
 )

@@ -261,7 +261,6 @@ func resolveDirectPolystrataGGUF(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	instFamily := strVal(opts.Installation["family"])
 	md, err := config.ReadGGUFMetadataContext(
 		ctx, opts.ModelInput,
 		"qwen4exp.block_count",
@@ -280,12 +279,6 @@ func resolveDirectPolystrataGGUF(
 		return PolystrataResolvedModel{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	arch, ok := md["general.architecture"].(string)
-	if instFamily == "strata" {
-		if !ok || arch != "qwen4exp" {
-			return PolystrataResolvedModel{}, provisioning.NewPrepError("polystrata_gguf_architecture_unsupported", 2, nil)
-		}
-		return resolveDirectStrataQwen4GGUF(ctx, opts, md, system, port)
-	}
 	if !ok || !config.PolystrataSupportedGGUFArchs[arch] {
 		return PolystrataResolvedModel{}, provisioning.NewPrepError("polystrata_gguf_architecture_unsupported", 2, nil)
 	}
@@ -293,7 +286,7 @@ func resolveDirectPolystrataGGUF(
 		return PolystrataResolvedModel{}, provisioning.NewPrepError("polystrata_config_required", 2, nil)
 	}
 	root := strVal(opts.Installation["working_directory"])
-	polyExe := config.FindPolystrataEngineBinaries(root, system, "")["poly"]
+	polyExe := config.FindPolystrataOnlyEngineBinaries(root, system, "")["poly"]
 	if polyExe == "" {
 		return PolystrataResolvedModel{}, provisioning.NewPrepError("local_engine_polystrata_engine_missing", 2, nil)
 	}
@@ -343,8 +336,11 @@ func resolveDirectPolystrataGGUF(
 }
 
 // ResolvePolystrataModel resolves a GGUF file, strata-*.json config, or pack directory
-// against a PolyStrata/Strata installation, matching config/local_engines/polystrata.py.
+// against a PolyStrata installation. Official Strata installations delegate to ResolveStrataModel.
 func ResolvePolystrataModel(opts PolystrataResolveOptions) (PolystrataResolvedModel, error) {
+	if strVal(opts.Installation["family"]) == "strata" {
+		return ResolveStrataModel(opts)
+	}
 	system := normalizeHostOS(opts.System)
 	includeVision := true
 	if opts.IncludeVision != nil {

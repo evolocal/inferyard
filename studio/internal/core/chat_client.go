@@ -53,7 +53,7 @@ func buildChatRequestPayload(req ChatSendRequest, history []ChatMessage) ([]byte
 }
 
 func applyThinkingPayloadParams(body map[string]any, engineFamily, model string, thinkingOn bool) {
-	if inferyard.IsStrataServerFamily(engineFamily) {
+	if inferyard.UsesReasoningEffort(engineFamily) {
 		if !thinkingOn {
 			body["reasoning_effort"] = "none"
 			return

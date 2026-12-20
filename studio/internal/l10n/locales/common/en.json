@@ -86,6 +86,7 @@
   "common.conflict.output_exists": "Output directory already exists. Choose a new directory.",
   "common.conflict.invalid_state": "This action is not allowed in the current state. Refresh progress and retry.",
   "common.conflict.polystrata_setup_active": "A PolyStrata installation is already in progress. Wait for it to finish or cancel it first.",
+  "common.conflict.strata_setup_active": "A Strata installation is already in progress. Wait for it to finish or cancel it first.",
   "common.conflict.update_applying": "A software update is being installed. Try starting tasks again later.",
   "common.conflict.refresh_in_progress": "A refresh is already in progress. Wait for it to finish.",
   "common.conflict.queue_duplicate": "An identical task is already queued or running.",

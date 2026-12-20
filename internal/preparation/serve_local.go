@@ -204,7 +204,7 @@ func prepareStrataModel(
 			return "", "", "", "", err
 		}
 	}
-	resolved, err := ResolvePolystrataModel(PolystrataResolveOptions{
+	resolveOpts := PolystrataResolveOptions{
 		Ctx:            ctx,
 		Installation:   installation,
 		ModelInput:     model,
@@ -215,7 +215,13 @@ func prepareStrataModel(
 		IncludeVision:  BoolPtr(true),
 		ManagedLogPath: filepath.Join(outDir, "strata-engine.log"),
 		GPUProbe:       opts.GPUProbe,
-	})
+	}
+	var resolved PolystrataResolvedModel
+	if strVal(installation["family"]) == "strata" {
+		resolved, err = ResolveStrataModel(resolveOpts)
+	} else {
+		resolved, err = ResolvePolystrataModel(resolveOpts)
+	}
 	if err != nil {
 		return "", "", "", "", err
 	}

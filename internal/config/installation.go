@@ -358,8 +358,13 @@ func FreezeValidatedInstallation(ctx context.Context, decl map[string]any) (map[
 }
 
 func freezeValidatedInstallationDecl(ctx context.Context, decl map[string]any) (map[string]any, []FileIdentity, error) {
-	if isStrataFamily(stringVal(decl["family"])) {
-		if _, err := ValidatePolystrataLayout(stringVal(decl["working_directory"]), stringVal(decl["executable"]), ""); err != nil {
+	switch stringVal(decl["family"]) {
+	case "strata":
+		if _, err := ValidateStrataLayout(stringVal(decl["working_directory"]), stringVal(decl["executable"]), ""); err != nil {
+			return nil, nil, err
+		}
+	case "polystrata":
+		if _, err := ValidatePolystrataOnlyLayout(stringVal(decl["working_directory"]), stringVal(decl["executable"]), ""); err != nil {
 			return nil, nil, err
 		}
 	}

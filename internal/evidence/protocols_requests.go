@@ -99,7 +99,7 @@ func RequestBodyForAdapter(config map[string]any, prompt string, stream bool) (m
 		if PromptCacheDisabled(config) {
 			body["cache_prompt"] = false
 		}
-		if strataFamilies[family] {
+		if evidenceUsesReasoningEffort(family) {
 			model, _ := asMap(config["model"])
 			served, _ := eng["served_model"].(string)
 			disp, _ := model["display_name"].(string)

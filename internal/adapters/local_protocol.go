@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 )
 
 // LocalVersionPaths maps each local engine family to its version/status discovery endpoint.
@@ -21,17 +22,27 @@ var LocalVersionPaths = map[string]string{
 }
 
 var (
-	strataFamilySet = map[string]bool{"polystrata": true, "strata": true}
-	llamaBuildRe    = regexp.MustCompile(`^b[0-9]{1,12}-(?:[a-fA-F0-9]{7,40}|unknown)$`)
-	semverRe        = regexp.MustCompile(`^[0-9][A-Za-z0-9.+_-]{0,127}$`)
-	omlxVerRe       = regexp.MustCompile(`^v?[0-9][A-Za-z0-9.+_-]{0,127}$`)
-	strataVerRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_/\- ]{0,127}$`)
-	winAbsDriveRe   = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	llamaBuildRe  = regexp.MustCompile(`^b[0-9]{1,12}-(?:[a-fA-F0-9]{7,40}|unknown)$`)
+	semverRe      = regexp.MustCompile(`^[0-9][A-Za-z0-9.+_-]{0,127}$`)
+	omlxVerRe     = regexp.MustCompile(`^v?[0-9][A-Za-z0-9.+_-]{0,127}$`)
+	strataVerRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_/\- ]{0,127}$`)
+	winAbsDriveRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 )
 
-// IsStrataFamily reports whether family is polystrata or strata.
+// IsStrataFamily reports whether family declares a Strata-style runtime-config
+// server contract via its registered engine driver.
 func IsStrataFamily(family string) bool {
-	return strataFamilySet[family]
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.RequiresRuntimeConfig
+	}
+	return family == "polystrata" || family == "strata"
+}
+
+func usesReasoningEffort(family string) bool {
+	if proto, ok := engine.ProtocolOf(family); ok {
+		return proto.Reasoning == engine.ReasoningStyleReasoningEffort
+	}
+	return IsStrataFamily(family)
 }
 
 // ParseLocalJSONBody parses strict UTF-8 JSON object text and rejects any object with an "error" key.
@@ -71,7 +82,7 @@ func ValidateLocalModels(raw, servedModel, family string) error {
 		}
 		items[i] = m
 	}
-	if strataFamilySet[family] {
+	if IsStrataFamily(family) {
 		var primary, aliases []map[string]any
 		for _, item := range items {
 			if _, hasAlias := item["alias_of"]; hasAlias {
@@ -229,7 +240,7 @@ func ValidateLocalService(
 	cond, _ := asMap(cfg["conditions"])
 	served := stringVal(eng["served_model"])
 	expectedCtx, _ := asStrictInt64(cond["context_size"])
-	if strataFamilySet[family] {
+	if IsStrataFamily(family) {
 		return validateStrataService(family, payload, served, expectedCtx, health)
 	}
 	if family == "omlx" {

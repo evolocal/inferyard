@@ -210,6 +210,21 @@ func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv)
 		return nil, ctx.Err()
 	}
 
+	seenStrata := map[dedupeKey]bool{}
+	strataTargets := collectStrataTargets(ctx, extraPaths, env.home, env.cwd, env.getenv("STRATA_ROOT"), env.system)
+	if ctxCancelled(ctx) {
+		return nil, ctx.Err()
+	}
+	for _, st := range strataTargets {
+		if ctxCancelled(ctx) {
+			return nil, ctx.Err()
+		}
+		probeStrataRoot(st.root, st.preferred, env.system, env.getenv, seenStrata, &candidates)
+	}
+	if ctxCancelled(ctx) {
+		return nil, ctx.Err()
+	}
+
 	seenPolystrata := map[dedupeKey]bool{}
 	polyTargets := collectPolystrataTargets(ctx, extraPaths, env.home, env.cwd, env.getenv("POLYSTRATA_ROOT"), env.system)
 	if ctxCancelled(ctx) {

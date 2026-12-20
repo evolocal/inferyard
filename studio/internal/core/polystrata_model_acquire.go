@@ -219,9 +219,6 @@ func (s *Service) createPolystrataModelAcquireWithRetry(req PolystrataModelReque
 	if existing, err := s.admitDownloadWithRetryLocked(retry); err != nil || existing.TaskId != "" {
 		return existing, err
 	}
-	if _, found := s.activeStrataSetupLocked(); found {
-		return DownloadTask{}, Conflict("polystrata_setup_active")
-	}
 	if existing, found := s.activePolystrataSetupLocked(); found {
 		if existing.Task.Kind == "polystrata_model" && samePolystrataModelRequest(existing.polystrataModel, &req) {
 			return clone(existing.Task), nil

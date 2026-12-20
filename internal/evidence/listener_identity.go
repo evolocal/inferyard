@@ -9,7 +9,7 @@ import (
 // local-engine-binding.v1 and re-verified during preflight. system accepts either
 // Go runtime.GOOS values ("darwin", "linux", "windows") or platform names ("Darwin", "Linux", "Windows").
 func FormatLocalListenerIdentity(system, family, address string, port, ownerPID int, rawListenerID string) (source, identity string) {
-	isStrata := family == "polystrata" || family == "strata"
+	isStrata := isEvidenceRuntimeConfigFamily(family)
 	if strings.EqualFold(system, "darwin") || (!isStrata && family != "llama-cpp" && family != "vllm") {
 		return "lsof:TCP:LISTEN:pid", fmt.Sprintf("macos:tcp:%s:%d:pid:%d", address, port, ownerPID)
 	}

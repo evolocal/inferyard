@@ -370,7 +370,7 @@ func validateInitLocalEngineRequest(req InitLocalEngineRequest) (validatedInitLo
 		return validatedInitLocalEngine{}, Err("invalid_request")
 	}
 	if v.dataDir != "" {
-		if !inferyard.IsStrataServerFamily(v.family) {
+		if !inferyard.SupportsDataDir(v.family) {
 			return validatedInitLocalEngine{}, &ApiError{Code: "local_engine_data_dir_polystrata_only", Message: l10n.TR("core.local_engine.err.data_dir_polystrata_only")}
 		}
 		if !isValidAbsCleanPath(v.dataDir) {

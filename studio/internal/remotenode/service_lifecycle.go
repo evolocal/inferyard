@@ -335,8 +335,8 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 	default:
 	}
 	if !alreadyExited {
-		if prevStatus == "running" && port > 0 && isStrataServiceFamily(family) && m.receipts.isLiveIdentity(pid, ticks) {
-			unloadStrataServiceWithExit(ctx, port, ms.exited)
+		if prevStatus == "running" && port > 0 && supportsGracefulUnload(family) && m.receipts.isLiveIdentity(pid, ticks) {
+			unloadEngineServiceWithExit(ctx, family, port, ms.exited)
 		}
 		if err := m.receipts.terminateVerifiedProcessWithExit(ctx, pid, ticks, timeout, ms.exited); err != nil {
 			return ServiceRecord{}, err

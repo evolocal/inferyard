@@ -64,7 +64,7 @@ func verifyLocalBoundService(trial *TrialEvidence, config map[string]any) (map[s
 		return nil, err
 	}
 	var health map[string]any
-	if strataFamilies[family] || family == "omlx" {
+	if isEvidenceRuntimeConfigFamily(family) || family == "omlx" {
 		hEP, _ := asMap(eps["/health"])
 		hBody, _ := hEP["body"].(string)
 		health, err = parseLocalJSONBody(hBody)
@@ -120,7 +120,7 @@ func verifyLocalSnapshot(data, config, binding map[string]any) (bool, bool, erro
 	allowedSources := []string{"/metrics"}
 	if family == "omlx" {
 		allowedSources = []string{"/api/status"}
-	} else if strataFamilies[family] {
+	} else if isEvidenceRuntimeConfigFamily(family) {
 		allowedSources = []string{"/metrics/prometheus", "/status"}
 	}
 	src, _ := snapshot["source"].(string)
@@ -146,7 +146,7 @@ func verifyLocalSnapshot(data, config, binding map[string]any) (bool, bool, erro
 	served, _ := snapshot["served_model"].(string)
 	var parsed map[string]any
 	var err error
-	if strataFamilies[family] {
+	if isEvidenceRuntimeConfigFamily(family) {
 		ep, _ := asMap(signals[src])
 		if err := checkLocalEndpoint(ep, snapshot["raw_metrics"], src == "/metrics/prometheus"); err != nil {
 			return false, false, err

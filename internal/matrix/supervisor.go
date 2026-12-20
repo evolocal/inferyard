@@ -360,8 +360,8 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 	pid, ticks, exitedCh := svc.pid, svc.startTicks, svc.exitedCh
 	s.mu.Unlock()
 
-	if prevStatus == "running" && port > 0 && supervisor.IsStrataFamily(family) && processIdentityMatches(pid, ticks) {
-		supervisor.UnloadStrata(context.Background(), fmt.Sprintf("http://127.0.0.1:%d", port), exitedCh)
+	if prevStatus == "running" && port > 0 && supervisor.SupportsGracefulUnload(family) && processIdentityMatches(pid, ticks) {
+		supervisor.UnloadEngine(context.Background(), family, fmt.Sprintf("http://127.0.0.1:%d", port), exitedCh)
 	}
 
 	reason := terminateServiceTree(pid, ticks, exitedCh, defaultGracefulStopWait)

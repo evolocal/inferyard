@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"inferyard/internal/config"
+	"inferyard/internal/enginekit/fsutil"
+	"inferyard/internal/enginekit/proc"
 	"inferyard/internal/engines"
 	"inferyard/internal/platforms"
 )
@@ -99,7 +101,7 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 	if !supported {
 		return nil, NewPrepError("local_engine_platform_unsupported", 2, FailureDetails("preflight", "local_engine_platform_unsupported"))
 	}
-	remote, localArchive, kind, err := psResolveArchiveSource(opts.TerminalSource, pinnedURL, false)
+	remote, localArchive, kind, err := managedResolveArchiveSource(opts.TerminalSource, pinnedURL, false)
 	if err != nil {
 		return nil, err
 	}
@@ -139,11 +141,11 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 			return nil, err
 		}
 	}
-	outPath, err := psResolveOutputPath(opts.OutDir, opts.Resume, nil, "preflight", true, true, false)
+	outPath, err := managedResolveOutputPath(opts.OutDir, opts.Resume, nil, "preflight", true, true, false)
 	if err != nil {
 		return nil, err
 	}
-	dataPath := psDefaultDataPath(opts.DataDir, filepath.Join(filepath.Dir(outPath), "Strata-data"))
+	dataPath := managedDefaultDataPath(opts.DataDir, filepath.Join(filepath.Dir(outPath), "Strata-data"))
 	archiveBytes := pinnedSpec.Bytes
 	if localArchive != "" {
 		if st, sErr := os.Stat(localArchive); sErr == nil {
@@ -152,10 +154,10 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 	}
 	s1, s2, s3, s4, totalSteps := 1, 2, 3, 4, 4
 	opts.Emitter.Emit("preflight", 0, nil, &s1, &totalSteps, nil, "checking prerequisites", true)
-	if free, ok := psDiskFreeBytes(outPath, opts.DiskFreeFn); ok {
+	if free, ok := managedDiskFreeBytes(outPath, opts.DiskFreeFn); ok {
 		if req := archiveBytes*4 + StrataMinDiskHeadroom; free < req {
-			return nil, psRaisePreflightBlockers([]map[string]any{
-				psDiskBlocker(free, req, fmt.Sprintf("Insufficient disk space: %.1f GiB free, %.1f GiB required.", float64(free)/float64(platforms.GIB), float64(req)/float64(platforms.GIB))),
+			return nil, managedRaisePreflightBlockers([]map[string]any{
+				managedDiskBlocker("polystrata_disk_insufficient", free, req, fmt.Sprintf("Insufficient disk space: %.1f GiB free, %.1f GiB required.", float64(free)/float64(platforms.GIB), float64(req)/float64(platforms.GIB))),
 			})
 		}
 	}
@@ -164,12 +166,12 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 		sourceID = remote.URL
 	}
 	var receipt map[string]any
-	if opts.Resume && psExistsLstat(outPath) {
+	if opts.Resume && fsutil.ExistsLstat(outPath) {
 		receipt = strataReadReceipt(outPath)
 	}
 	terminalPath := filepath.Join(outPath, "terminal", termVer)
 	canReuse := receipt != nil && receipt["source"] == sourceID && receipt["terminal_version"] == termVer &&
-		psIsDirPath(terminalPath) && psIsRegularFilePath(filepath.Join(terminalPath, "serve", "server.py"))
+		fsutil.IsDir(terminalPath) && fsutil.IsRegularFile(filepath.Join(terminalPath, "serve", "server.py"))
 	localDigest := ""
 	var localSize int64
 	if canReuse && localArchive != "" && expectedSHA == "" {
@@ -200,7 +202,7 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 	}, opts.Resume); err != nil {
 		return nil, err
 	}
-	pyExec := psPickVenvPython(filepath.Join(terminalPath, "python"), "", system)
+	pyExec := managedPickVenvPython(filepath.Join(terminalPath, "python"), "", system)
 	if pyExec == "" {
 		return nil, strataErr("verifying", "strata_terminal_invalid", "")
 	}
@@ -211,7 +213,7 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 			return nil, err
 		}
 	}
-	if psExistsLstat(dataPath) && (psIsLinkedPath(dataPath) || !psIsDirPath(dataPath)) {
+	if fsutil.ExistsLstat(dataPath) && (fsutil.IsLinkedPath(dataPath) || !fsutil.IsDir(dataPath)) {
 		return nil, NewPrepError("invalid_input", 2, nil)
 	}
 	if err := os.MkdirAll(dataPath, 0o755); err != nil {
@@ -247,7 +249,7 @@ func strataAcquireTerminal(
 		return "", diskErr(err)
 	}
 	defer os.RemoveAll(staging)
-	archivePath, _, digest, err := psStageArchiveFileWithDigest(
+	archivePath, _, digest, err := managedStageArchiveFileWithDigest(
 		ctx, staging, remote, localArchive, expectedSHA, knownLocalDigest, knownLocalSize, timeout, opts.ProxyOrigin, opts.Client, opts.Emitter,
 		"downloading_runtime", 2, 4, "downloading Strata Terminal", "extracting local archive", &archiveBytes,
 	)
@@ -259,7 +261,7 @@ func strataAcquireTerminal(
 		opts.Emitter.Emit("downloading_runtime", archiveBytes, &archiveBytes, &s2, &st, &pct, "unpacking Strata Terminal", true)
 	}
 	final := filepath.Join(outPath, "terminal", termVer)
-	if psExistsLstat(final) {
+	if fsutil.ExistsLstat(final) {
 		return "", NewPrepError("output_exists", 2, nil)
 	}
 	if err := os.MkdirAll(filepath.Join(outPath, "terminal"), 0o755); err != nil {
@@ -271,18 +273,18 @@ func strataAcquireTerminal(
 	}
 	defer os.RemoveAll(termStage)
 	extracted := filepath.Join(termStage, "extracted")
-	stripFn := func(names []string) string { return psStripSingleRoot(names, "setup.py", "terminal/setup.py") }
-	isReserved := func(n string) bool { return psPolystrataReservedNames[strings.ToLower(n)] }
+	stripFn := func(names []string) string { return managedStripSingleRoot(names, "setup.py", "terminal/setup.py") }
+	isReserved := func(n string) bool { return managedReservedNames[strings.ToLower(n)] }
 	validate := func(entries map[string]bool) error {
 		if !hasStrataTerminalLayout(entries) {
-			return NewPrepError("polystrata_runtime_invalid", 2, nil)
+			return NewPrepError("strata_terminal_invalid", 2, nil)
 		}
 		return nil
 	}
 	if kind == "tar_gz" {
-		err = psExtractSafeTar(ctx, archivePath, extracted, stripFn, isReserved, validate, nil)
+		err = managedExtractSafeTar(ctx, archivePath, extracted, stripFn, isReserved, validate, nil)
 	} else {
-		err = psExtractSafeZip(ctx, archivePath, extracted, stripFn, isReserved, validate, nil)
+		err = managedExtractSafeZip(ctx, archivePath, extracted, stripFn, isReserved, validate, nil)
 	}
 	if err != nil {
 		return "", err
@@ -290,7 +292,7 @@ func strataAcquireTerminal(
 	if err := strataCheckFeed(ctx, extracted, feedURL, timeout, opts.ProxyOrigin, opts.SignRunner); err != nil {
 		return "", err
 	}
-	if err := psContextErr(ctx); err != nil {
+	if err := proc.ContextErr(ctx); err != nil {
 		return "", err
 	}
 	if err := PublishStagedDirectory(extracted, final); err != nil {
@@ -302,7 +304,7 @@ func strataAcquireTerminal(
 
 func strataBuildAndWriteInstallation(ctx context.Context, outPath, pyExec, dataPath, system string, opts StrataPrepareOptions) (string, map[string]any, error) {
 	instTarget := filepath.Join(outPath, InstallationFileName)
-	if !opts.SkipEngine && !opts.Resume && opts.PlatformInfo == nil && len(config.FindPolystrataEngineBinaries(outPath, system, "")) > 0 {
+	if !opts.SkipEngine && !opts.Resume && opts.PlatformInfo == nil && len(config.FindStrataEngineBinaries(outPath, system, "")) > 0 {
 		execRes, err := engines.InitInstallation(ctx, engines.InitInstallationOptions{
 			Family: "strata", Executable: pyExec, OutPath: instTarget,
 			WorkingDirectory: outPath, DataDir: dataPath,
@@ -313,11 +315,11 @@ func strataBuildAndWriteInstallation(ctx context.Context, outPath, pyExec, dataP
 			return written, instMap, nil
 		}
 	}
-	instMap, err := psBuildInstallation("strata", pyExec, outPath, dataPath, system)
+	instMap, err := buildStrataInstallation(pyExec, outPath, dataPath, system)
 	if err != nil {
 		return "", nil, NewPrepError(err.Error(), 2, FailureDetails("verifying", err.Error()))
 	}
-	instPath, err := psWriteInstallationFile(instTarget, instMap, opts.Resume)
+	instPath, err := managedWriteInstallationFile(instTarget, instMap, opts.Resume)
 	if err != nil {
 		return "", nil, err
 	}

@@ -121,10 +121,10 @@ func DirectoryEngineCompatible(quant, engine string, metal bool) bool {
 }
 
 func (v RecommendedVariant) forEngine(engine string, hw HardwareProfile) (RecommendedVariant, bool) {
-	if engine == "all" || engine == v.Engine || engine == "strata" && v.Engine == "strata-poly" {
+	if engine == "all" || engine == v.Engine {
 		return v, true
 	}
-	if engine == "polystrata" && (v.Engine == "strata" || v.Engine == "strata-poly") {
+	if engine == "polystrata" && (v.Engine == "strata-poly" || (v.Engine == "strata" && v.PolystrataFamily != "")) {
 		v.Engine = engine
 		return v, true
 	}

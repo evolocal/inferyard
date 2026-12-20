@@ -130,10 +130,10 @@ func probeEngineHealthContext(ctx context.Context, client *http.Client, endpoint
 func probeEngineHealthContextWithFallback(ctx context.Context, client *http.Client, endpoint string, local bool, family string, useMLXVLM, useModelsFallback bool) engineHealthProbeResult {
 	res := supervisor.ProbeHealth(ctx, client, supervisor.HealthProbeOptions{
 		Endpoint:            endpoint,
+		Family:              family,
 		AllowModelsFallback: local,
 		UseModelsFallback:   useModelsFallback,
 		RequireMLXVLM:       useMLXVLM,
-		RequireStrata:       inferyard.IsStrataServerFamily(family),
 	})
 	return engineHealthProbeResult{
 		ready:             res.Ready,
@@ -169,8 +169,8 @@ func startingProbeInterval(elapsed time.Duration) time.Duration {
 	}
 }
 
-func unloadPolystrata(endpoint string) bool {
-	return supervisor.UnloadStrata(context.Background(), endpoint, nil)
+func unloadEngineService(family, endpoint string) bool {
+	return supervisor.UnloadEngine(context.Background(), family, endpoint, nil)
 }
 
 func (s *Service) ServeSupported(_ context.Context) bool {
@@ -265,7 +265,7 @@ func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string, formal bool)
 			return false
 		}
 	}
-	if inferyard.IsStrataServerFamily(plan.Family) {
+	if inferyard.SupportsRuntimeConfig(plan.Family) {
 		cfgPath, _, _ := findConfigArg(plan.Argv[1:])
 		return polystrataCachedConfigValid(cfgPath, filepath.Dir(planPath))
 	}

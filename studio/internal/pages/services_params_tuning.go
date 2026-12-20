@@ -368,7 +368,7 @@ func renderOMLXTuningFields(st *serviceParamsDrawerState, defOpt string) {
 func (s *viewState) renderServiceEngineTuningSection() {
 	t, st := tokens(), &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
-	collapseReveal("service-engine-tuning", !inferyard.IsStrataServerFamily(family) && family != "ninfer" && !(family == "mlx-lm" && st.formal), t.Space.Rel.Group, func() {
+	collapseReveal("service-engine-tuning", inferyard.SupportsParamTuning(family) && family != "ninfer" && !(family == "mlx-lm" && st.formal), t.Space.Rel.Group, func() {
 		sectionTitleKey := "services.params.tuning.llama_title"
 		switch family {
 		case "vllm":

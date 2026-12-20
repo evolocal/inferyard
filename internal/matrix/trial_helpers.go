@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"inferyard/internal/config"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
@@ -77,13 +78,13 @@ func resolveEngineFamily(params map[string]any) string {
 func UnsupportedTrialReason(params map[string]any) string {
 	fam := resolveEngineFamily(params)
 	if args, ok := asStringSlice(params["extra_args"]); ok && len(args) > 0 {
-		switch fam {
-		case "mlx-lm":
+		if fam == "mlx-lm" {
 			if err := engines.ValidateFormalMLXExtraArgs(args); err != nil {
 				return "mlx_lm_extra_args_unsupported"
 			}
-		case "omlx":
-			return "omlx_extra_args_unsupported"
+		}
+		if caps, ok := engine.CapabilitiesOf(fam); ok && !caps.SupportsExtraArgs {
+			return strings.ReplaceAll(fam, "-", "_") + "_extra_args_unsupported"
 		}
 	}
 	return ""

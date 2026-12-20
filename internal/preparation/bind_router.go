@@ -319,7 +319,7 @@ func bindFinishOutput(dir, kind string, details map[string]any) (map[string]any,
 	return details, nil
 }
 
-func bindIsStrataFamily(family string) bool  { return family == "polystrata" || family == "strata" }
+func bindIsStrataFamily(family string) bool  { return isStrataFamily(family) }
 func bindStrVal(v any) string                { s, _ := v.(string); return s }
 func bindAsMap(v any) (map[string]any, bool) { m, ok := v.(map[string]any); return m, ok && m != nil }
 

@@ -209,9 +209,10 @@ func q4LiteEngineDir(root, system, backend string) string {
 	return cands[0]
 }
 
-// WithStrataComponentsEnvironment mirrors strata_layout.py:with_strata_components_environment.
+// WithStrataComponentsEnvironment injects STRATA_COMPONENTS_DIR exclusively for
+// official Strata installations that contain q4_lite shape-engine components.
 func WithStrataComponentsEnvironment(installation map[string]any) map[string]any {
-	if !isStrataFamily(stringVal(installation["family"])) {
+	if stringVal(installation["family"]) != "strata" {
 		return installation
 	}
 	root := stringVal(installation["working_directory"])

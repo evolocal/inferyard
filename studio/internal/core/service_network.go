@@ -155,7 +155,7 @@ func applyLANAccess(startup Startup, serveDir string, lanAccess bool) (Startup, 
 	if !lanAccess {
 		return startup, nil
 	}
-	if inferyard.IsStrataServerFamily(startup.Family) {
+	if inferyard.SupportsRuntimeConfig(startup.Family) {
 		if cfgPath, idx, inline := findConfigArg(startup.Args); cfgPath != "" {
 			lanCfgPath, err := writePolystrataLANConfig(cfgPath, serveDir, targetHost)
 			if err != nil {

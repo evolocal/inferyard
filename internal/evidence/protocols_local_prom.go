@@ -177,7 +177,7 @@ func VerifyLocalQueue(family, servedModel string, rawMetrics *string, observatio
 		}
 		return map[string]any{"idle": active == 0 && waiting == 0 && loading == 0, "active_requests": active, "waiting_requests": waiting, "models_loading": loading}, nil
 	}
-	if strataFamilies[family] {
+	if isEvidenceRuntimeConfigFamily(family) {
 		if rawMetrics != nil {
 			for _, line := range strings.Split(*rawMetrics, "\n") {
 				s := strings.TrimSpace(line)

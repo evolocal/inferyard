@@ -49,7 +49,7 @@ func ValidateLocalQueue(
 			"models_loading":   loading,
 		}, nil
 	}
-	if strataFamilySet[family] {
+	if IsStrataFamily(family) {
 		if rawMetrics != nil {
 			if err := verifyStrataPrometheusLoaded(*rawMetrics); err != nil {
 				return nil, err

@@ -15,6 +15,7 @@ import (
 
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
@@ -150,10 +151,16 @@ func normalizeHostOS(system string) string {
 }
 
 func isStrataFamily(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.RequiresRuntimeConfig
+	}
 	return family == "polystrata" || family == "strata"
 }
 
 func isDirectoryFamily(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.DirectoryModel
+	}
 	return family == "mlx-lm" || family == "vllm" || family == "omlx"
 }
 

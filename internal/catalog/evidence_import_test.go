@@ -320,3 +320,26 @@ func assertReportMetrics(t *testing.T, entry map[string]any, want map[string]str
 		}
 	}
 }
+
+func TestNormalizeEvidenceEngineKeepsStrataAndPolystrataDistinct(t *testing.T) {
+	if got := normalizeEvidenceEngine("strata"); got != "strata" {
+		t.Fatalf("normalizeEvidenceEngine(strata) = %q, want strata", got)
+	}
+	if got := normalizeEvidenceEngine("polystrata"); got != "strata-poly" {
+		t.Fatalf("normalizeEvidenceEngine(polystrata) = %q, want strata-poly (must not collapse into strata)", got)
+	}
+	if got := normalizeEvidenceEngine("strata-poly"); got != "strata-poly" {
+		t.Fatalf("normalizeEvidenceEngine(strata-poly) = %q, want strata-poly", got)
+	}
+	polyVariant := RecommendedVariant{Engine: "strata-poly", Format: "strata_pack"}
+	if _, ok := polyVariant.forEngine("strata", HardwareProfile{}); ok {
+		t.Fatalf("official strata must not match strata-poly variants")
+	}
+	if got, ok := polyVariant.forEngine("polystrata", HardwareProfile{}); !ok || got.Engine != "polystrata" {
+		t.Fatalf("polystrata should match strata-poly variant, got ok=%v engine=%q", ok, got.Engine)
+	}
+	pureStrataVariant := RecommendedVariant{Engine: "strata", Format: "strata_pack"}
+	if _, ok := pureStrataVariant.forEngine("polystrata", HardwareProfile{}); ok {
+		t.Fatalf("polystrata must not claim pure strata variants without PolystrataFamily")
+	}
+}
