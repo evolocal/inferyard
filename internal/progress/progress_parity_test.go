@@ -6,6 +6,9 @@ import (
 )
 
 func TestInspectWorkspaceRunsExternalResultsAndReports(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	setupBoundSmokeWS := func(t *testing.T) (string, string, string) {
 		t.Helper()
 		base := t.TempDir()

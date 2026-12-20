@@ -48,15 +48,22 @@ Use `patch`, `minor`, `major`, or an explicit `X.Y.Z` version. Pass `--notes "..
 ## Fast PR gate & unified regression entrypoints
 
 ```sh
+mise run test:changed
+mise run test:unit
 mise run check:fast
 mise run regress:fast
+mise run test:integration
+mise run test:e2e
 mise run regress:local
 mise run regress:hardware -- --list
 mise run lint:arch
 ```
 
 - `mise run lint:arch` runs Pluvy (`v0.0.7`) against `.pluvy/pluvy.json` (Go import boundaries, suppression guard, and test integrity) and `.pluvy/python.json` (Python flow handling, type annotations/signatures, boundary, wildcard import, assertion, suppression, guarded projection, and test integrity); CI also runs `--base` for `test.deletion`.
-- `regress:fast` (L0) runs `check:fast` (including Go core `test:go-core`) plus `test:tools` (release, packaging, installer, and Nightly UI runner Python tests).
-- `regress:local` (L1) runs `regress:fast`, single-pass Studio Go unit + headless `ui.NewTester` UI tests (`test:studio:all`), and Studio real-CLI boundary E2E (`test:studio:e2e`). Use `mise run test:studio:race` for Go `-race` verification across Studio backend packages.
-- `regress:hardware` (L2, `regress_hardware.py`) orchestrates opt-in local real-hardware and macOS native UI suites (`--list`, `--dry-run`, `--profile fast|macos-ui|heavy|all`, `--only <suite>`). For cross-OS physical multi-node runs (macOS / Linux / Windows), follow `.agents/skills/multi-platform-e2e/SKILL.md`.
+- `test:changed` (L0, `tools/test_changed.py`) runs cached `-short` checks only for files/packages changed locally (or against `--base <ref>`).
+- `test:unit` (L1) runs cached `-short` pure Go unit tests across core and Studio. `regress:fast` (L1) adds `check:fast` (`lint`, `lint:arch`, `schemas`, `check:benchmarks`, `check:models`, `lint:studio`, `test:go-core:short`, `test:studio:short`) plus `test:tools`.
+- `test:integration` (L2) runs full non-`-short` Go unit and integration tests (cached).
+- `test:e2e` (L3) runs Studio real-CLI boundary E2E (`test:studio:e2e`) plus Go `-race` suites (`test:go-core:race`, `test:studio:race`). `regress:local` combines `regress:fast`, `test:integration`, and `test:studio:e2e`.
+- `regress:hardware` (L4, `regress_hardware.py`) orchestrates opt-in local real-hardware and macOS native UI suites (`--list`, `--dry-run`, `--profile fast|macos-ui|heavy|all`, `--only <suite>`). For cross-OS physical multi-node runs (macOS / Linux / Windows), follow `.agents/skills/multi-platform-e2e/SKILL.md`.
+- In PR CI (`studio-check.yml`), PRs run L0/L1 (`-short`, cached) plus affected L2 packages; `-race`, 3×3 cross-compilation, and Windows checks trigger on matching paths, `push` to `main`, `workflow_dispatch`, or the `ci:full` PR label.
 - `mise run review:probe -- [--probes-dir <dir>] [--mount <repo_rel>=<ext>] [--race] -- <go test args>` runs targeted read-only Go review probes (`tools/review_probe.py`), reusing the host `GOCACHE` while isolating `TMPDIR` and `-overlay` probe files outside the checkout and failing with exit code `3` if the repository working tree changes.

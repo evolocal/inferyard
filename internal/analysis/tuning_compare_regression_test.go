@@ -11,6 +11,9 @@ import (
 )
 
 func TestAnalyzeTuningComparisonRejectsCaseSetMismatch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	t.Run("rejects when side A runs 3 cases and side B runs 1 case from same bundle", func(t *testing.T) {
 		env := makeFrozenTuningPlanFixture(t, config.TuningScheduleABBA, nil, []string{"-fa", "on"}, 32768, 32768)
 		runsRoot := t.TempDir()
@@ -75,6 +78,9 @@ func TestAnalyzeTuningComparisonRejectsCaseSetMismatch(t *testing.T) {
 }
 
 func TestAnalyzeTuningComparisonPerCasePairedSignRate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	t.Run("median improves 150 to 165 while 2 of 3 cases regress downgrades to leaning", func(t *testing.T) {
 		env := makeFrozenTuningPlanFixture(t, config.TuningScheduleABBA, nil, []string{"-fa", "on"}, 32768, 32768)
 		runsRoot := t.TempDir()

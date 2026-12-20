@@ -24,6 +24,7 @@ func sealTestTrialWithStartupParams(
 		"generation":     map[string]any{"max_tokens": 16, "temperature": 0.0},
 	}
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: root,
 		RunID:      runID,
 		RunMeta: map[string]any{

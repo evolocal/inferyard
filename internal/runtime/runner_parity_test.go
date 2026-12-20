@@ -14,6 +14,9 @@ import (
 )
 
 func TestBatchRunnerParityPlanHandoffAndResume(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	env := setupPrismTestEnv(t, 0)
 	planDir := writeTestBatchPlanFromEnv(t, env, 2, true)
 	batchOut := filepath.Join(t.TempDir(), "batch-out")

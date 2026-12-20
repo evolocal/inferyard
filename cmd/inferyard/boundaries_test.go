@@ -18,6 +18,9 @@ func repoRoot(t *testing.T) string {
 }
 
 func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	root := repoRoot(t)
 	targets := []string{
 		"./cmd/inferyard",

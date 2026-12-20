@@ -32,6 +32,9 @@ func decodeCleanEnvelope(t *testing.T, stdout string) map[string]any {
 }
 
 func TestCleanCLICommandContractAndGuards(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	bin := buildW4cCLI(t)
 	tmp := t.TempDir()
 	lockDir := filepath.Join(tmp, "hostlock")

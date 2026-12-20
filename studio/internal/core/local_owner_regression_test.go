@@ -13,6 +13,9 @@ import (
 )
 
 func TestStageBShutdownPropagatesErrorWhenDaemonRestarted(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	t.Run("DaemonRestartedDisconnectFails", func(t *testing.T) {
 		bin, stateDir, lockDir, ctx := buildStageBInferyardd(t), stageBShortTempDir(t), t.TempDir(), context.Background()
 		sockPath := filepath.Join(stateDir, localnode.DefaultSocketName)

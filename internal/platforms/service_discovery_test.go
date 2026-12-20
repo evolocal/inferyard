@@ -52,6 +52,9 @@ func runProbeAgainst(t *testing.T, timeout time.Duration, h http.HandlerFunc) ma
 }
 
 func TestServiceDiscoveryLiveLocalServer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	var mu sync.Mutex
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

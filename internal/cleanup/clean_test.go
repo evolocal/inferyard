@@ -274,6 +274,9 @@ func seedMatrixDirFixture(t *testing.T, dir, status string, withStudioReport boo
 }
 
 func TestCleanMatrixIntermediatesAllAndGuards(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	ticks := mockTicksFn(map[int]int64{7101: 9101})
 
 	t.Run("intermediates cleans ops temp reports and stopped services while preserving raw results", func(t *testing.T) {
@@ -386,6 +389,9 @@ func TestCleanMatrixIntermediatesAllAndGuards(t *testing.T) {
 }
 
 func TestCleanWorkspacePreservesSQLiteAssetsAndRefusesSymlink(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	root := t.TempDir()
 	ws := filepath.Join(root, "ws")
 	lockPath := filepath.Join(root, "host.lock")

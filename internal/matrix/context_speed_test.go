@@ -166,6 +166,9 @@ func TestContextSpeedCheckPlanValidationMatrix(t *testing.T) {
 }
 
 func TestContextSpeedBatchNoiseStartupAggregationAndIncompleteFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	tmp := t.TempDir()
 
 	t.Run("incomplete batch fails with reason", func(t *testing.T) {

@@ -37,7 +37,7 @@ func (j *TrialJournal) Seal(sealOpts TrialSealOptions) (map[string]any, error) {
 		j.writeErr = NewEvidenceError("evidence_flush_failed")
 		return nil, j.writeErr
 	}
-	precomputed, err := compressTopLevelJSONLWithHashes(j.dir)
+	precomputed, err := compressTopLevelJSONLWithHashesMode(j.dir, !j.skipSync)
 	if err != nil {
 		j.writeErr = err
 		return nil, err
@@ -81,13 +81,15 @@ func (j *TrialJournal) Seal(sealOpts TrialSealOptions) (map[string]any, error) {
 		j.writeErr = err
 		return nil, err
 	}
-	if err := AtomicBytesWithOverwrite(manifestPath, raw, false); err != nil {
+	if err := atomicBytesWithOptions(manifestPath, raw, false, !j.skipSync); err != nil {
 		j.writeErr = err
 		return nil, err
 	}
-	if err := syncDir(j.dir); err != nil {
-		j.writeErr = NewEvidenceError("evidence_flush_failed")
-		return nil, j.writeErr
+	if !j.skipSync {
+		if err := syncDir(j.dir); err != nil {
+			j.writeErr = NewEvidenceError("evidence_flush_failed")
+			return nil, j.writeErr
+		}
 	}
 	j.sealed = true
 	return deepCopyMap(cleaned), nil

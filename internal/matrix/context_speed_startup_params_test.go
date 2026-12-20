@@ -16,6 +16,9 @@ import (
 )
 
 func TestContextSpeedBatchStartupParametersEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	tmp := t.TempDir()
 	kvArgs := []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"}
 

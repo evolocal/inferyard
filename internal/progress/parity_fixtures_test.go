@@ -72,6 +72,7 @@ func emitProgressTrial(
 		"parent_events_sha256": nil,
 	}
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: outRoot, RunID: runID, RunMeta: runMeta, Plan: plan,
 		Selection: selection, Config: c, Bundle: b,
 		ConfigSourceBytes: cfgBytes, ConfigSourceMediaType: "application/json",

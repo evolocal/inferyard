@@ -173,6 +173,9 @@ func TestOpenRejectsSymlinksAndTraversal(t *testing.T) {
 }
 
 func TestWALTruncatesWhenExceeding512KiBAndConcurrentRace(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "wal.db")
 	// Set a high auto-threshold on WriteTx so we can explicitly observe WAL > 512 KiB
@@ -463,6 +466,9 @@ func TestWorkspaceDBSchemaV3ToV4TelemetryIndexedMigration(t *testing.T) {
 }
 
 func TestOpenWorkspaceDBConcurrentFreshWAL(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	ctx := context.Background()
 	for round := range 8 {
 		ws := filepath.Join(t.TempDir(), fmt.Sprintf("ws-%d", round))

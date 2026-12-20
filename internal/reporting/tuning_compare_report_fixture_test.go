@@ -48,6 +48,7 @@ func sealReportingTuningBlock(
 	}
 	tid := asString(asMapSlice(planObj["trials"])[0]["trial_id"])
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: runsDir, RunID: runID, ClockID: clockID,
 		RunMeta: map[string]any{
 			"kind": "run", "execution_mode": "single", "origin": "measured", "schema_version": int64(evidence.SchemaVersion),

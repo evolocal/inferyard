@@ -108,6 +108,9 @@ func seedTerminalResumeDir(t *testing.T, outDir string, plan map[string]any) {
 }
 
 func TestW4cMatrixCLIContractErrorsAndPaths(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	bin := buildW4cCLI(t)
 	tmp := t.TempDir()
 

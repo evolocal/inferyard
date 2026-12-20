@@ -191,6 +191,9 @@ func main() {
 }
 
 func TestMatrixNodeTrialExecutorEndToEndWithFakeServer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	if runtime.GOOS == "windows" {
 		t.Skip("live single run not supported on Windows")
 	}

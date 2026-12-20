@@ -81,6 +81,9 @@ type TrialJournalOptions struct {
 	ClockID                   string
 	Now                       func() time.Time
 	MonotonicNS               func() int64
+	// SkipSyncForTesting skips fsync/F_FULLFSYNC barriers during trial writes and Seal.
+	// Production callers must leave this false.
+	SkipSyncForTesting bool
 }
 
 type observationSlot struct {
@@ -115,6 +118,7 @@ type TrialJournal struct {
 	monoFn           func() int64
 	lastMonoNS       int64
 	lastFlushNS      int64
+	skipSync         bool
 	syncFileFn       func(*os.File) error
 	logs             map[string]*logStream
 	pendingSync      map[string]bool
@@ -211,6 +215,10 @@ func OpenTrialJournal(opts TrialJournalOptions) (*TrialJournal, error) {
 			opts.Redactor.Text(trialID) == trialID &&
 			opts.Redactor.Text(clockID) == clockID
 	}
+	syncFileFn := func(f *os.File) error { return f.Sync() }
+	if opts.SkipSyncForTesting {
+		syncFileFn = func(*os.File) error { return nil }
+	}
 	j := &TrialJournal{
 		dir:              runDir,
 		runID:            runID,
@@ -226,7 +234,8 @@ func OpenTrialJournal(opts TrialJournalOptions) (*TrialJournal, error) {
 		flushInterval:    flushInterval,
 		nowFn:            nowFn,
 		monoFn:           opts.MonotonicNS,
-		syncFileFn:       func(f *os.File) error { return f.Sync() },
+		skipSync:         opts.SkipSyncForTesting,
+		syncFileFn:       syncFileFn,
 		logs:             make(map[string]*logStream, len(layout2CoreLogs)+3),
 		pendingSync:      make(map[string]bool, len(layout2CoreLogs)+3),
 		obsSlots:         map[observationSlot]string{},
@@ -238,7 +247,7 @@ func OpenTrialJournal(opts TrialJournalOptions) (*TrialJournal, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := AtomicBytesWithOverwrite(inputsPath, inputsBytes, false); err != nil {
+	if err := atomicBytesWithOptions(inputsPath, inputsBytes, false, !j.skipSync); err != nil {
 		return nil, err
 	}
 	if err := j.openLogsLocked(layout2CoreLogs); err != nil {

@@ -102,6 +102,9 @@ func itoa(n int) string {
 }
 
 func TestServePlanAllFamilies(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	tmp := t.TempDir()
 	emptyHome := filepath.Join(tmp, "empty-home")
 	_ = os.MkdirAll(emptyHome, 0o755)

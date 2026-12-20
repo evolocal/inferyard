@@ -40,6 +40,7 @@ func openSafetyTestJournal(t *testing.T, runID string) *evidence.TrialJournal {
 	t.Helper()
 	h := strings.Repeat("a", 64)
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: t.TempDir(),
 		RunID:      runID,
 		RunMeta: map[string]any{

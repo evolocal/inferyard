@@ -24,21 +24,53 @@ description = "Export Studio Go design tokens to CSS and HTML prototype showcase
 dir = "studio"
 run = "go run ./cmd/design-tokens"
 
+[tasks."test:changed"]
+description = "L0: Run cached -short checks only for packages/files touched by local changes"
+run = "python tools/test_changed.py"
+
+[tasks."test:unit"]
+description = "L1: Run cached pure unit tests (-short) across Go core and Studio"
+run = [
+  "go test -short ./internal/... ./cmd/... ./studio/internal/mygol10n",
+  "go test -C studio -short . ./internal/...",
+]
+
+[tasks."test:integration"]
+description = "L2: Run full non-short Go unit and integration tests (cached)"
+run = [
+  "go test ./internal/... ./cmd/... ./studio/internal/mygol10n",
+  "go test -C studio . ./internal/...",
+]
+
+[tasks."test:e2e"]
+description = "L3: Run Studio real-CLI E2E and Go -race checks"
+depends = ["test:studio:e2e", "test:go-core:race", "test:studio:race"]
+
 [tasks."test:studio"]
-description = "Run Studio Go unit tests across all packages"
+description = "Run Studio Go unit tests across all packages (cached)"
 dir = "studio"
-run = "go test . ./internal/... -count=1"
+run = "go test . ./internal/..."
 
 [tasks."test:studio:all"]
 description = "Run Studio Go unit and headless UI tests across all packages in a single pass"
 dir = "studio"
 run = "python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/..."
 
+[tasks."test:studio:short"]
+description = "L1: Run Studio Go unit and headless UI tests (-short, cached)"
+dir = "studio"
+run = "go test -short . ./internal/..."
+
 [tasks."test:studio:race"]
 description = "Run Studio Go race-detector unit tests across core, pages, and backend packages"
 dir = "studio"
 env = { CGO_ENABLED = "1" }
-run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./internal/core/... --also-test ./internal/localnode --also-test ./internal/remotenode --also-test ./internal/transfer --also-test ./internal/mcp --also-test ./internal/remote --also-test ../internal/evidence --also-test ../internal/hostlock --also-test ../internal/runtime --also-test ../internal/store --also-test ./internal/inferyard --also-test ./internal/desktop --also-test ./internal/l10n"
+run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./internal/core/... --also-test ./internal/localnode --also-test ./internal/remotenode --also-test ./internal/transfer --also-test ./internal/mcp --also-test ./internal/remote ../internal/evidence ../internal/hostlock ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n"
+
+[tasks."test:go-core:race"]
+description = "Run root Go core race-detector tests across concurrency-sensitive packages"
+env = { CGO_ENABLED = "1" }
+run = "go test -race ./internal/evidence ./internal/hostlock ./internal/runtime ./internal/store"
 
 [tasks."test:studio:e2e"]
 description = "Run Studio Go e2e tests"
@@ -68,12 +100,12 @@ description = "Run repository Python tooling static lint (Ruff)"
 run = "uvx ruff==0.17.3 check --target-version py315 --line-length 100 --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE scripts tools studio/scripts studio/tests/ui"
 
 [tasks."lint:studio"]
-description = "Run fast Studio Go vet and i18n/release boundary gates"
+description = "Run fast Studio Go vet and i18n/release boundary gates (cached)"
 dir = "studio"
-run = "go vet ./... && go test ./internal/l10n -count=1 && go test -tags release,mygo_noinspector . -count=1"
+run = "go vet ./... && go test ./internal/l10n && go test -tags release,mygo_noinspector ."
 
 [tasks."lint:arch"]
-description = "Run Pluvy Go and Python architecture, suppression, boundary, and test-integrity gates"
+description = "Run Pluvy Go and Python architecture, suppression, and test-integrity gates"
 run = [
   "uvx --python 3.13 --from pluvy==0.0.7 pluvy --all",
   "uvx --python 3.13 --from pluvy==0.0.7 pluvy --config .pluvy/python.json --all",
@@ -88,16 +120,24 @@ description = "Verify root models/ catalog schema, pinned revisions, and evidenc
 run = "go run ./cmd/inferyard catalog verify"
 
 [tasks."test:go-core"]
-description = "Run root Go core vet, schema export check, boundary, and unit tests"
+description = "Run root Go core vet, schema export check, boundary, and unit tests (cached)"
 run = [
   "go vet ./internal/... ./cmd/...",
   "go run ./cmd/export-schemas --check",
-  "go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n",
+  "go test ./internal/... ./cmd/... ./studio/internal/mygol10n",
+]
+
+[tasks."test:go-core:short"]
+description = "L1: Run root Go core vet, schema export check, and -short unit tests (cached)"
+run = [
+  "go vet ./internal/... ./cmd/...",
+  "go run ./cmd/export-schemas --check",
+  "go test -short ./internal/... ./cmd/... ./studio/internal/mygol10n",
 ]
 
 [tasks."check:fast"]
-description = "Run PR-equivalent fast compile, lint, architecture, schema, benchmark, model catalog, Studio boundary, and Go core checks"
-depends = ["lint", "lint:arch", "schemas", "check:benchmarks", "check:models", "lint:studio", "test:go-core"]
+description = "L1: Run PR-equivalent fast lint, architecture, schema, benchmark, model catalog, Studio boundary, and -short Go checks"
+depends = ["lint", "lint:arch", "schemas", "check:benchmarks", "check:models", "lint:studio", "test:go-core:short", "test:studio:short"]
 
 [tasks."test:tools"]
 description = "Run release, packaging, installer, and Nightly UI runner Python tests"
@@ -109,19 +149,19 @@ run = [
 ]
 
 [tasks."regress:fast"]
-description = "Run L0 fast regression gate (PR checks + release/packaging tooling tests)"
+description = "L1: Run PR-equivalent fast regression gate (check:fast + test:tools)"
 depends = ["check:fast", "test:tools"]
 
 [tasks."regress:local"]
-description = "Run L1 local cross-stack regression (L0 gate, Studio unit+headless UI, Studio real-CLI E2E)"
+description = "L2+L3: Run local cross-stack regression (check:fast, test:tools, full Go integration, Studio real-CLI E2E)"
 depends = ["regress:fast"]
 run = [
-  "mise run test:studio:all",
+  "mise run test:integration",
   "mise run test:studio:e2e",
 ]
 
 [tasks."regress:hardware"]
-description = "Run opt-in L2 real-hardware regression suites (pass --list, --dry-run, --profile, or --only)"
+description = "L4: Run opt-in real-hardware regression suites (pass --list, --dry-run, --profile, or --only)"
 run = "python tools/regress_hardware.py"
 
 [tasks."review:probe"]

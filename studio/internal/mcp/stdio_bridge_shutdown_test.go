@@ -191,6 +191,9 @@ func TestStdioBridgeStdoutWriteErrorExitsWithOpenStdin(t *testing.T) {
 }
 
 func TestStdioBridgeEOFDoesNotDeadlockOnBlockedStdout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	svc := newTestCoreService(t)
 	endpointPath := filepath.Join(t.TempDir(), "mcp-endpoint.json")
 	srv, err := StartLocalServer(svc, ServerOptions{EndpointPath: endpointPath})

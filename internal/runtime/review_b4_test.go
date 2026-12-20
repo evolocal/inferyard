@@ -40,6 +40,9 @@ func copyRunDirFiles(t *testing.T, src, dst string) {
 }
 
 func TestCommunitySubmissionEntryPointsParityIntegrityAndFallback(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	ctx := context.Background()
 	env := setupPrismTestEnv(t, 1)
 

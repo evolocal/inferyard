@@ -13,6 +13,9 @@ import (
 )
 
 func TestNegativeIntegrityAndLayoutErrors(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	tmp := t.TempDir()
 
 	// 1. Damaged derived summary.json tolerated; tampered original fails

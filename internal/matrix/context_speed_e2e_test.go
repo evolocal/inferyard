@@ -16,6 +16,9 @@ import (
 )
 
 func TestContextSpeedBatchEndToEndSummaryVerdictsLedgerAndPrune(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	tmp := t.TempDir()
 	// Create 4 genuine sealed 5-repeat context-speed.v1 batches covering:
 	// baseline, kv-q8-fast (passed + lossy), within-band (leaning), slow-reg (failed).

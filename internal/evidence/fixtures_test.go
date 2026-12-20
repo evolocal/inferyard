@@ -111,6 +111,7 @@ func generateRealV2Run(t *testing.T, root, runID string, withDerived bool) strin
 	t.Helper()
 	runMeta, plan, selection, cfg, bundle, rawTOML := buildRealV2FixtureInputs(t, root, runID)
 	j, err := OpenTrialJournal(TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot:            root,
 		RunID:                 runID,
 		RunMeta:               runMeta,

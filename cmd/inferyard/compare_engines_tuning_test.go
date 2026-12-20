@@ -15,6 +15,9 @@ import (
 )
 
 func TestCLIComparePlanAndCompareEnginesTuningE2E(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	bin := buildW4cCLI(t)
 	leftCfg, rightCfg, runtimeDoc, bindA, bindB, bundleDoc := buildCLITuningFixtures(t)
 
@@ -111,6 +114,9 @@ func TestCLIComparePlanAndCompareEnginesTuningE2E(t *testing.T) {
 }
 
 func TestCLICompareEnginesTuningCaseSetAndPerCaseSign(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	bin := buildW4cCLI(t)
 	leftCfg, rightCfg, runtimeDoc, bindA, bindB, bundleDoc := buildCLITuningFixtures(t)
 

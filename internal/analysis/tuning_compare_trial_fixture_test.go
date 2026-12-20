@@ -81,6 +81,7 @@ func sealTuningTrialFixture(t *testing.T, root string, bundle map[string]any, sp
 		"parent_events_sha256": nil,
 	}
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: root, RunID: spec.runID, ClockID: clockID,
 		RunMeta: runMeta, Plan: planObj, Selection: selection, Config: spec.cfg, Bundle: bundle,
 	})
