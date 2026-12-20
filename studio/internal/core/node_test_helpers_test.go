@@ -84,6 +84,11 @@ func (p *mockNodePeer) setConnected(connected bool) {
 	p.connected = connected
 	p.mu.Unlock()
 }
+func (p *mockNodePeer) setResponse(method string, value any) {
+	p.mu.Lock()
+	p.responses[method] = value
+	p.mu.Unlock()
+}
 func (p *mockNodePeer) methodCalls(method string) []mockPeerCall {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -19,7 +19,7 @@ func makeRemoteReportRaw(t *testing.T, runID, model string, tps float64) json.Ra
 }
 
 func setRemoteReportResponse(peer *mockNodePeer, raw json.RawMessage) {
-	peer.responses[remote.MethodReportExport] = map[string]any{"report": raw, "verified_from_raw": true}
+	peer.setResponse(remote.MethodReportExport, map[string]any{"report": raw, "verified_from_raw": true})
 }
 
 func setRemoteReportMemory(t *testing.T, raw json.RawMessage, value any) json.RawMessage {
@@ -59,10 +59,10 @@ func TestRemoteReportsIsolationComparisonAndOfflineRouting(t *testing.T) {
 	if _, err := svc.ResumeRemoteReport(ctx, "node-a", "report-shared"); err == nil || err.Details["reason"] != "not_resumable" {
 		t.Fatalf("single-run report must reject resume: %+v", err)
 	}
-	peerA.responses[remote.MethodReportExport] = map[string]any{
+	peerA.setResponse(remote.MethodReportExport, map[string]any{
 		"report": rawA, "verified_from_raw": true,
 		"resumable_run_paths": []string{`C:\Runs\batch\runs\run-a`}, "rerunnable_run_paths": []string{`C:\Runs\run-a`},
-	}
+	})
 	summaryA, apiErr = svc.SyncNodeReport(ctx, "node-a", "report-shared")
 	if apiErr != nil || !summaryA.CanResume || !summaryA.CanRerun {
 		t.Fatalf("batch imported summary should allow resume: %+v err=%v", summaryA, apiErr)
@@ -106,7 +106,7 @@ func TestRemoteReportsIsolationComparisonAndOfflineRouting(t *testing.T) {
 		t.Fatalf("comparison mismatch: pair=%+v case0=%+v", pair, cmp.Cases[0])
 	}
 
-	peerA.responses[remote.MethodJobStart] = map[string]any{"job": map[string]any{"task_id": "job-a", "state": "starting"}}
+	peerA.setResponse(remote.MethodJobStart, map[string]any{"job": map[string]any{"task_id": "job-a", "state": "starting"}})
 	_, apiErr = svc.ResumeRemoteReport(ctx, "node-a", "report-shared")
 	mustAPI(t, apiErr)
 	if p := nodeRPCParams[map[string]any](t, peerA, remote.MethodJobStart); p["action"] != "resume" || p["from_run"] != `C:\Runs\batch\runs\run-a` {
