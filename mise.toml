@@ -164,6 +164,10 @@ run = [
 description = "L4: Run opt-in real-hardware regression suites (pass --list, --dry-run, --profile, or --only)"
 run = "python tools/regress_hardware.py"
 
+[tasks."review:probe"]
+description = "Run zero-write Go review probes with host GOCACHE reuse, out-of-repo overlay, and git status guardrails"
+run = "python tools/review_probe.py"
+
 [tasks.schemas]
 description = "Validate root schemas/*.schema.json file set, JSON format, Draft 2020-12 compilation, and embedded parity"
 run = "go run ./cmd/export-schemas --check"
