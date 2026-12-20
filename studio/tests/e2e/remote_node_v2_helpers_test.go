@@ -184,18 +184,21 @@ func writeRemoteNodeServiceReceipt(t *testing.T, stateDir, serviceID string, pid
 		t.Fatalf("create engine.log: %v", err)
 	}
 	ep := fmt.Sprintf("http://127.0.0.1:%d", port)
-	writeJSONFile(t, filepath.Join(dir, "receipt.json"), map[string]any{
-		"service_id": serviceID, "status": "running", "state": "running",
-		"pid": pid, "start_ticks": startTicks, "port": port, "requested_port": 0,
-		"log_path": logPath, "started_at": time.Now().UTC().Format(time.RFC3339),
-		"finished_at": nil, "endpoint_url": ep, "endpoint": ep,
-		"model": "remote-v2-model.gguf", "model_name": "RemoteTestModel",
-		"engine": "llama-cpp", "engine_name": "llama.cpp", "engine_path": "llama-server",
-		"family": "llama-cpp", "adapter": "llama_cpp", "context_size": 4096,
-		"lan_access": false, "gpu_layers": nil, "threads": nil, "extra_args": []string{},
-		"command": "llama-server", "ready_timeout": 180.0, "served_model": "remote-v2-echo",
-		"memory_bytes": nil, "exit_code": nil, "crashed": false, "forced_termination_reason": nil,
-	})
+	ctxSize := 4096
+	store := remotenode.NewReceiptStore(remotenode.ReceiptStoreOptions{StateDir: stateDir})
+	if err := store.UpsertService(remotenode.ServiceRecord{
+		ServiceID: serviceID, Status: "running", State: "running",
+		PID: pid, StartTicks: startTicks, Port: port, RequestedPort: 0,
+		LogPath: logPath, StartedAt: time.Now().UTC().Format(time.RFC3339),
+		EndpointURL: ep, Endpoint: ep,
+		Model: "remote-v2-model.gguf", ModelName: "RemoteTestModel",
+		Engine: "llama-cpp", EngineName: "llama.cpp", EnginePath: "llama-server",
+		Family: "llama-cpp", Adapter: "llama_cpp", ContextSize: &ctxSize,
+		ExtraArgs: []string{}, Command: json.RawMessage(`"llama-server"`),
+		ReadyTimeout: 180.0, ServedModel: "remote-v2-echo",
+	}); err != nil {
+		t.Fatalf("UpsertService(%s): %v", serviceID, err)
+	}
 }
 
 func pairRemoteNodeIntoStateDir(t *testing.T, svc *core.Service, hub remote.Hub, stateDir string) string {

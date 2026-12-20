@@ -78,8 +78,6 @@
             "inferyard/studio/internal/localnode/*",
             "inferyard/studio/internal/remotenode",
             "inferyard/studio/internal/remotenode/*",
-            "inferyard/studio/internal/transfer",
-            "inferyard/studio/internal/transfer/*",
             "inferyard/studio/internal/pages",
             "inferyard/studio/internal/pages/*",
             "inferyard/studio/internal/desktop",
@@ -136,8 +134,7 @@
             "studio/internal/icons/*",
             "studio/internal/inferyard/*",
             "studio/internal/l10n/*",
-            "studio/internal/remote/*",
-            "studio/internal/transfer/*"
+            "studio/internal/remote/*"
           ],
           "forbidden_imports": ["inferyard/studio/internal/*"]
         }

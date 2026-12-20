@@ -95,7 +95,7 @@ jobs:
         run: |
           echo "Repro: CGO_ENABLED=1 mise exec -- go test -race ./internal/hostlock ./internal/runtime ./internal/store -count=1"
           mise exec -- go test -race ./internal/hostlock ./internal/runtime ./internal/store -count=1 -timeout 5m
-          mise exec -- go test -C studio -race ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/transfer -count=1 -timeout 10m
+          mise exec -- go test -C studio -race ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp -count=1 -timeout 10m
       - name: Unsigned macOS DMG packaging smoke
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         working-directory: studio

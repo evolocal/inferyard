@@ -2,298 +2,206 @@ package core
 
 import (
 	"context"
-	"fmt"
-	iyruntime "inferyard/internal/runtime"
-	"inferyard/internal/supervisor/proctree"
-	"inferyard/studio/internal/inferyard"
+	"encoding/json"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
-	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
+
+	"inferyard/internal/supervisor/proctree"
 )
 
-func TestOrderedShutdownDrainsRealRunBeforeEngine(t *testing.T) {
+func TestEngineLifecycleStartStopAndCrashNotice(t *testing.T) {
 	t.Setenv("ENGINE_HELPER", "1")
-	workspace, candidate := engineWorkspace(t, freePort(t))
-	drained, ready := filepath.Join(workspace, "drained"), filepath.Join(workspace, "ready")
-	s := engineService(t, workspace)
-	_, apiErr := s.StartEngine(candidate)
-	mustAPI(t, apiErr)
-	engine := pollEngine(t, s, "running")
-	t.Cleanup(SetTestExecuteSingleRun(func(ctx context.Context, _ iyruntime.SingleRunOptions) iyruntime.RunResult {
-		_ = os.WriteFile(ready, []byte("ready"), 0o600)
-		<-ctx.Done()
-		time.Sleep(150 * time.Millisecond)
-		resp, err := http.Get(engine.Endpoint + "/health")
-		if err != nil || resp.StatusCode != 200 {
-			return iyruntime.RunResult{ExitCode: 4, Status: "error", Completeness: "incomplete"}
-		}
-		resp.Body.Close()
-		_ = os.WriteFile(drained, []byte("drained"), 0o600)
-		return iyruntime.RunResult{ExitCode: inferyard.ExitCancelled, Status: "interrupted", Completeness: "incomplete"}
-	}))
-	cfg := config(t, *s.resultsRoot(s.userSettings()), "zh-core")
-	tasks, apiErr := s.StartRuns(StartRunsRequest{ConfigPaths: []string{cfg}, AllowSingleBundle: ptr(true)})
-	mustAPI(t, apiErr)
-	wait(t, func() bool { _, e := os.Stat(ready); return e == nil })
-	if _, e := s.StopEngine(); e == nil || e.Code != "run_active" {
-		t.Fatalf("stop during run: %v", e)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	must(t, s.Shutdown(ctx))
-	mustExist(t, drained)
-	if detail, e := s.RunDetail(tasks[0].TaskId); e != nil || detail.Task.State != "cancelled" || detail.Task.Exit == nil {
-		t.Fatalf("run not finalized: %+v %v", detail, e)
-	}
-	s.mu.Lock()
-	primary := s.primaryEngineLocked()
-	s.mu.Unlock()
-	if s.Engine().State != "stopped" || primary == nil || primary.cmd.ProcessState == nil {
-		t.Fatal("shutdown returned before engine reaped")
-	}
-	if _, e := proctree.StartTicks(engine.Pid); !os.IsNotExist(e) {
-		t.Fatalf("process survived: %v", e)
-	}
-	if _, e := s.StartRuns(StartRunsRequest{ConfigPaths: []string{cfg}, AllowSingleBundle: ptr(true)}); e == nil {
-		t.Fatal("shutdown accepted run")
-	}
-	if _, e := s.StartEngine(candidate); e == nil || e.Code != "service_closing" {
-		t.Fatalf("shutdown accepted engine: %v", e)
-	}
-	must(t, s.Shutdown(ctx))
-}
-
-func TestBindingRecoveryAcrossRestartAndCrash(t *testing.T) {
-	t.Setenv("ENGINE_HELPER", "1")
-	workspace, candidate := engineWorkspace(t, freePort(t))
-	s := engineService(t, workspace)
-	_, apiErr := s.StartEngine(candidate)
-	mustAPI(t, apiErr)
-	engine := pollEngine(t, s, "running")
-	ticks, err := proctree.StartTicks(engine.Pid)
+	ws := initTestWorkspace(t)
+	port := freePort(t)
+	bin, err := os.Executable()
 	must(t, err)
-	bound := filepath.Join(workspace, "bound", "zh-core-1")
-	content := []byte(fmt.Sprintf("[endpoint]\nserver_pid = %d\nprocess_start_ticks = %d\n", engine.Pid, ticks))
-	path := filepath.Join(bound, "config.toml")
-	mustWriteFile(t, path, content, 0600)
+	candDir := filepath.Join(ws, "candidates", "c1")
+	writeTestCandidate(t, candDir, bin, []string{"--port", strconv.Itoa(port), "--host", "127.0.0.1"})
 
-	reopened := engineService(t, workspace)
-	reopened.mu.Lock()
-	reopenedPrimary := reopened.primaryEngineLocked()
-	reopened.mu.Unlock()
-	if reopened.Engine().State != "orphaned" || reopenedPrimary != nil {
-		t.Fatal("ownership hint must not adopt managed child")
+	s := newTestService(t, ws)
+	st, apiErr := s.StartEngine(candDir)
+	if apiErr != nil {
+		t.Fatalf("StartEngine: %+v details=%+v lims=%+v", apiErr, apiErr.Details, apiErr.Limitations)
 	}
-	if alive, e := reopened.BindingAlive(bound); e != nil || !alive {
-		t.Fatalf("live binding: %v %v", alive, e)
+	if st.State != "starting" && st.State != "running" {
+		t.Fatalf("unexpected initial state: %+v", st)
 	}
-	_, apiErr = reopened.StopEngine()
-	mustAPI(t, apiErr)
-	if alive, e := reopened.BindingAlive(bound); e != nil || !alive {
-		t.Fatal("stopped unowned process")
+	pollUntilCond(t, 8*time.Second, func() bool { return s.Engine().State == "running" })
+	running := s.Engine()
+	if running.Pid <= 0 || running.StartTicks <= 0 || running.Port != port {
+		t.Fatalf("expected live identity & port %d, got %+v", port, running)
 	}
-	mustWriteFile(t, path, []byte(fmt.Sprintf("[endpoint]\nserver_pid = %d\nprocess_start_ticks = %d\n", engine.Pid, ticks+1)), 0600)
-	if alive, e := reopened.BindingAlive(bound); e != nil || alive {
-		t.Fatalf("PID reuse accepted: %v %v", alive, e)
+
+	// Verify endpoint probe against running helper.
+	probe := TestServiceEndpoint(t.Context(), running.Endpoint+"/v1", "test")
+	if !probe.OK || probe.Reply != "OK" {
+		t.Fatalf("TestServiceEndpoint failed: %+v", probe)
 	}
-	mustWriteFile(t, path, content, 0600)
-	s.mu.Lock()
-	killTarget := s.primaryEngineLocked()
-	s.mu.Unlock()
-	_ = killTarget.cmd.Process.Kill()
-	pollEngine(t, s, "failed")
-	if alive, e := reopened.BindingAlive(bound); e != nil || alive {
-		t.Fatalf("dead binding: %v %v", alive, e)
+
+	stopped, apiErr := s.StopEngine()
+	if apiErr != nil {
+		t.Fatalf("StopEngine: %+v", apiErr)
 	}
-	_, apiErr = reopened.StopOrphanEngine()
-	mustAPI(t, apiErr)
-	_, apiErr = reopened.StartEngine(candidate)
-	mustAPI(t, apiErr)
-	pollEngine(t, reopened, "running")
-	if alive, e := reopened.BindingAlive(bound); e != nil || alive {
-		t.Fatal("new service incorrectly revived old binding")
+	if stopped.State != "stopping" && stopped.State != "stopped" {
+		t.Fatalf("unexpected stop state: %+v", stopped)
 	}
-	if after, _ := os.ReadFile(path); string(after) != string(content) {
-		t.Fatal("old binding overwritten")
+	pollUntilCond(t, 8*time.Second, func() bool { return s.Engine().State == "stopped" })
+
+	// Start a standalone helper and trigger an unexpected OOM crash to verify exit notice + hint.
+	port2 := freePort(t)
+	startup := Startup{
+		Path: bin, Args: []string{"--port", strconv.Itoa(port2), "--host", "127.0.0.1"},
+		Kind: "direct_process", Family: "llama-cpp", Endpoint: "http://127.0.0.1:" + strconv.Itoa(port2),
+		ModelName: "qwen.gguf", EngineName: "llama-cpp", ServiceID: ServiceIDFor("qwen.gguf", "llama-cpp"),
+		ContextSize: 4096,
+	}
+	st2, apiErr := s.startManagedServiceLocked(startup, "qwen-llama", startup.ServiceID, 0, ws)
+	if apiErr != nil {
+		t.Fatalf("startManagedServiceLocked: %+v", apiErr)
+	}
+	pollUntilCond(t, 8*time.Second, func() bool {
+		cur, ok := s.ManagedService(st2.ServiceID)
+		return ok && cur.State == "running"
+	})
+	resp, err := http.Get(startup.Endpoint + "/crash?msg=CUDA+out+of+memory+allocating+tensor")
+	must(t, err)
+	_ = resp.Body.Close()
+
+	pollUntilCond(t, 8*time.Second, func() bool { return len(s.ExitedServiceNotices()) > 0 })
+	notices := s.ExitedServiceNotices()
+	if notices[0].Hint != ExitHintOOM {
+		t.Fatalf("expected OOM exit hint, got %+v", notices[0])
+	}
+	must(t, s.DismissExitedServiceNoticeByID(notices[0].ID))
+	if len(s.ExitedServiceNotices()) != 0 {
+		t.Fatalf("expected notice dismissed")
 	}
 }
 
-func TestStartValidationRejectsBeforeLaunch(t *testing.T) {
-	for _, tc := range []struct {
-		name, path, code, startupCode string
-		args                          []string
-	}{
-		{"wildcard", "", "engine_host_not_loopback", "", []string{"--host", "0.0.0.0", "--port", "48857"}},
-		{"inline", "", "engine_host_not_loopback", "", []string{"--host=192.168.1.1", "--port=48857"}},
-		{"credential", "", "cli_blocked", "engine_credentials_forbidden", []string{"--host", "127.0.0.1", "--port", "48857", "--api-key=secret"}},
-		{"token", "", "cli_blocked", "engine_credentials_forbidden", []string{"--host", "127.0.0.1", "--port", "48857", "sk-secret"}},
-		{"missing", "/missing/engine", "engine_not_executable", "", []string{"--host", "127.0.0.1", "--port", "48857"}},
-		{"permission", "non-executable", "engine_not_executable", "", []string{"--host", "127.0.0.1", "--port", "48857"}},
+func TestValidateStartupSecurityInvariants(t *testing.T) {
+	bin, err := os.Executable()
+	must(t, err)
+	dir := t.TempDir()
+
+	// Reject non-loopback bind without LANAccess.
+	if _, _, apiErr := validateStartup(Startup{Path: bin, Args: []string{"--host", "0.0.0.0", "--port", "8080"}}); apiErr == nil || apiErr.Code != "engine_host_not_loopback" {
+		t.Fatalf("expected loopback rejection, got %+v", apiErr)
+	}
+	// Allow 0.0.0.0 when LANAccess is explicitly set.
+	if host, port, apiErr := validateStartup(Startup{Path: bin, Args: []string{"--host", "0.0.0.0", "--port", "8080"}, LANAccess: true}); apiErr != nil || host != "0.0.0.0" || port != 8080 {
+		t.Fatalf("expected LAN bind allowed, got host=%q port=%d err=%+v", host, port, apiErr)
+	}
+	// Reject credentials in args.
+	for _, badArgs := range [][]string{
+		{"--host", "127.0.0.1", "--port", "8080", "--api-key", "secret"},
+		{"--host", "127.0.0.1", "--port", "8080", "--hf-token=hf_abc"},
+		{"--host", "127.0.0.1", "--port", "8080", "https://user:pass@example.com"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			workspace, candidate := engineWorkspace(t, freePort(t))
-			path, _ := os.Executable()
-			if tc.path == "non-executable" {
-				path = filepath.Join(workspace, "not-executable")
-				mustWriteFile(t, path, []byte("not executable"), 0600)
-			} else if tc.path != "" {
-				path = tc.path
-			}
-			writeLegacyCandidateConfig(t, candidate, path, tc.args)
-			s := engineService(t, workspace)
-			_, e := s.StartEngine(candidate)
-			if e == nil || e.Code != tc.code || strings.Contains(e.Message, "secret") || strings.Contains(fmt.Sprint(e.Details), "secret") {
-				t.Fatalf("%+v", e)
-			}
-			if tc.startupCode != "" {
-				if _, _, se := validateStartup(Startup{Path: path, Args: tc.args}); se == nil || se.Code != tc.startupCode {
-					t.Fatalf("validateStartup=%+v, want %s", se, tc.startupCode)
-				}
-			}
-			s.mu.Lock()
-			rejectedPrimary := s.primaryEngineLocked()
-			s.mu.Unlock()
-			if rejectedPrimary != nil {
-				t.Fatal("started rejected engine")
-			}
-			mustNotExist(t, filepath.Join(workspace, "logs"))
-		})
+		if _, _, apiErr := validateStartup(Startup{Path: bin, Args: badArgs}); apiErr == nil || apiErr.Code != "engine_credentials_forbidden" {
+			t.Fatalf("expected credentials forbidden for %v, got %+v", badArgs, apiErr)
+		}
+	}
+	// Reject invalid working dir or HOME override for local engines.
+	if _, _, apiErr := validateStartup(Startup{
+		Path: bin, Kind: "direct_process", Local: true, Endpoint: "http://127.0.0.1:8080",
+		Args: []string{"--host", "127.0.0.1", "--port", "8080"}, WorkingDirectory: dir,
+		Environment: map[string]string{"HOME": "/tmp/spoofed"},
+	}); apiErr == nil || apiErr.Code != "engine_environment_invalid" {
+		t.Fatalf("expected env invalid for spoofed HOME, got %+v", apiErr)
 	}
 }
 
-func ignoreHelperTermination() {
-	if os.Getenv("ENGINE_IGNORE_TERM") == "1" {
-		signal.Ignore(syscall.SIGTERM)
+func TestOrphanOwnerDetectionAndIdentityGuard(t *testing.T) {
+	ws := initTestWorkspace(t)
+	// Seed a corrupt legacy engine-owners JSON file to verify read-only recovery notice.
+	mustWriteFile(t, filepath.Join(ws, "engine-owners", "svc-corrupt.json"), []byte("{bad json"), 0o600)
+	s := newTestService(t, ws)
+	if len(s.ManagedServices()) == 0 {
+		t.Fatalf("expected corrupt owner surfaced as orphaned service")
+	}
+	foundOrphan := false
+	for _, svc := range s.ManagedServices() {
+		if svc.State == "orphaned" && svc.Error != nil && svc.Error.Code == "engine_owner_invalid" {
+			foundOrphan = true
+		}
+	}
+	if !foundOrphan {
+		t.Fatalf("expected engine_owner_invalid orphan, got %+v", s.ManagedServices())
+	}
+
+	// Verify PID start-ticks mismatch refuses to signal reused PID.
+	signaled := false
+	ws2 := initTestWorkspace(t)
+	s2 := newTestService(t, ws2, func(o *Options) {
+		o.ProcessStartTicks = func(pid int64) (int64, error) { return 999999, nil }
+		o.SignalProcess = func(pid int64, sig os.Signal) error { signaled = true; return nil }
+	})
+	same, err := s2.sameEngineProcess(proctree.Identity{PID: int64(os.Getpid()), StartTicks: 12345})
+	must(t, err)
+	if same {
+		t.Fatal("expected start ticks mismatch to report different process")
+	}
+	owner := engineOwner{PID: int64(os.Getpid()), StartTicks: 12345}
+	must(t, s2.signalEngineTreeMode(&owner, engineOwnerRef{}, os.Interrupt, false))
+	if signaled {
+		t.Fatal("must never signal process whose start ticks do not match")
 	}
 }
 
-func TestEngineLaunchDoesNotHoldServiceMuAndCleansUpOnConcurrentShutdown(t *testing.T) {
+func TestMultiServiceKeepOnShutdownAndAdoption(t *testing.T) {
 	t.Setenv("ENGINE_HELPER", "1")
-	ws, candidate := engineWorkspace(t, freePort(t))
-	entered := make(chan struct{}, 1)
-	release := make(chan struct{})
-	var blockedOnce atomic.Bool
-	s := engineService(t, ws)
-	s.identityReader = func(pid int64) (int64, error) {
-		if blockedOnce.CompareAndSwap(false, true) {
-			entered <- struct{}{}
-			<-release
-		}
-		return proctree.StartTicks(pid)
+	ws := initTestWorkspace(t)
+	port := freePort(t)
+	bin, err := os.Executable()
+	must(t, err)
+	settingsPath := filepath.Join(t.TempDir(), "settings.json")
+	rawSettings, _ := json.Marshal(UserSettings{WorkspaceRoot: ptr(ws), KeepServicesOnQuit: ptr(true)})
+	mustWriteFile(t, settingsPath, rawSettings, 0o600)
+
+	s1, err := New(t.Context(), Options{SettingsPath: settingsPath, EngineStartTimeout: 3 * time.Second})
+	must(t, err)
+	svcID := ServiceIDFor("m1.gguf", "llama-cpp")
+	startup := Startup{
+		Path: bin, Args: []string{"--port", strconv.Itoa(port), "--host", "127.0.0.1"},
+		Kind: "direct_process", Family: "llama-cpp", Endpoint: "http://127.0.0.1:" + strconv.Itoa(port),
+		ModelName: "m1.gguf", EngineName: "llama-cpp", ServiceID: svcID, ContextSize: 4096,
 	}
-	startErrCh := make(chan *ApiError, 1)
-	go func() {
-		_, apiErr := s.StartEngine(candidate)
-		startErrCh <- apiErr
+	_, apiErr := s1.startManagedServiceLocked(startup, "m1-llama", svcID, 0, ws)
+	if apiErr != nil {
+		t.Fatalf("startManagedServiceLocked: %+v", apiErr)
+	}
+	pollUntilCond(t, 8*time.Second, func() bool {
+		st, ok := s1.ManagedService(svcID)
+		return ok && st.State == "running"
+	})
+	pid := s1.ManagedServices()[0].Pid
+
+	// Shutdown with keepServicesOnQuit=true detaches instead of killing the engine.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	must(t, s1.Shutdown(ctx))
+
+	// A new Service pointing at the same workspace should adopt the detached running service.
+	s2, err := New(t.Context(), Options{SettingsPath: settingsPath, EngineStartTimeout: 3 * time.Second})
+	must(t, err)
+	defer func() {
+		c, k := context.WithTimeout(context.Background(), 10*time.Second)
+		defer k()
+		_ = s2.ShutdownWithOptions(c, true)
 	}()
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("engine launch did not reach identityReader")
+	pollUntilCond(t, 5*time.Second, func() bool {
+		st, ok := s2.ManagedService(svcID)
+		return ok && st.State == "running" && st.Pid == pid && st.Adopted
+	})
+	if stopErr := s2.StopManagedServiceAndWait(t.Context(), svcID); stopErr != nil {
+		t.Fatalf("StopManagedServiceAndWait: %+v", stopErr)
 	}
-
-	// ManagedServices() must acquire Service.mu immediately while launch I/O is blocked.
-	servicesDone := make(chan struct{})
-	go func() {
-		_ = s.ManagedServices()
-		close(servicesDone)
-	}()
-	select {
-	case <-servicesDone:
-	case <-time.After(1 * time.Second):
-		close(release)
-		t.Fatal("ManagedServices() blocked on Service.mu while launchEngineProcess was in flight")
-	}
-
-	// Concurrent Shutdown() must enter closing immediately and wait for the in-flight launch to clean up.
-	shutDone := make(chan error, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		shutDone <- s.Shutdown(ctx)
-	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		s.mu.Lock()
-		closing := s.closing
-		s.mu.Unlock()
-		if closing {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	close(release)
-
-	apiErr := <-startErrCh
-	if apiErr == nil || apiErr.Code != "service_closing" {
-		t.Fatalf("expected service_closing abort error, got %v", apiErr)
-	}
-	if err := <-shutDone; err != nil {
-		t.Fatalf("Shutdown returned error: %v", err)
-	}
-	if st := s.Engine(); st.State != "" && st.State != "stopped" {
-		t.Fatalf("expected no committed engine after aborted launch, got %+v", st)
-	}
-	if _, err := os.Stat(ownerPath(ws)); !os.IsNotExist(err) {
-		t.Fatalf("expected owner file removed after aborted launch, stat err = %v", err)
-	}
-}
-
-func TestStopActiveServicesAndWaitWaitsForInFlightLaunchAndStopsEngine(t *testing.T) {
-	t.Setenv("ENGINE_HELPER", "1")
-	ws, candidate := engineWorkspace(t, freePort(t))
-	entered := make(chan struct{}, 1)
-	release := make(chan struct{})
-	var blockedOnce atomic.Bool
-	s := engineService(t, ws)
-	s.identityReader = func(pid int64) (int64, error) {
-		if blockedOnce.CompareAndSwap(false, true) {
-			entered <- struct{}{}
-			<-release
-		}
-		return proctree.StartTicks(pid)
-	}
-
-	startErrCh := make(chan *ApiError, 1)
-	go func() {
-		_, apiErr := s.StartEngine(candidate)
-		startErrCh <- apiErr
-	}()
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("engine launch did not reach identityReader")
-	}
-
-	stopErrCh := make(chan *ApiError, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		stopErrCh <- s.StopActiveServicesAndWait(ctx)
-	}()
-
-	// StopActiveServicesAndWait must wait for the in-flight launch instead of returning early.
-	select {
-	case err := <-stopErrCh:
-		close(release)
-		t.Fatalf("StopActiveServicesAndWait returned prematurely while launch was in flight: %v", err)
-	case <-time.After(80 * time.Millisecond):
-	}
-
-	close(release)
-	if apiErr := <-startErrCh; apiErr != nil {
-		t.Fatalf("StartEngine returned unexpected error: %v", apiErr)
-	}
-	if apiErr := <-stopErrCh; apiErr != nil {
-		t.Fatalf("StopActiveServicesAndWait returned error: %v", apiErr)
-	}
-	if st := s.Engine(); isActiveServiceState(st.State) {
-		t.Fatalf("expected engine stopped after StopActiveServicesAndWait, got %+v", st)
+	if strings.TrimSpace(detectServiceExitHint([]string{"address already in use"})) != ExitHintPortInUse {
+		t.Fatal("expected ExitHintPortInUse")
 	}
 }

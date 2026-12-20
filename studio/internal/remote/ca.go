@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"math/big"
 	"net"
 	"os"
@@ -22,12 +23,11 @@ import (
 )
 
 type certificateAuthority struct {
-	dir     string
-	key     ed25519.PrivateKey
-	cert    *x509.Certificate
-	certPEM []byte
-	pool    *x509.CertPool
-
+	dir                string
+	key                ed25519.PrivateKey
+	cert               *x509.Certificate
+	certPEM            []byte
+	pool               *x509.CertPool
 	mu                 sync.RWMutex
 	revoked            map[string]bool
 	allowedAfterRevoke map[string]string
@@ -39,12 +39,8 @@ type persistedRevocations struct {
 }
 
 type issuedClientCredentials struct {
-	NodeID      string
-	CertPEM     []byte
-	KeyPEM      []byte
-	CAPEM       []byte
-	Serial      string
-	Fingerprint string
+	NodeID, Serial, Fingerprint string
+	CertPEM, KeyPEM, CAPEM      []byte
 }
 
 func loadCertificateAuthority(dataDir string) (*certificateAuthority, error) {
@@ -55,46 +51,68 @@ func loadCertificateAuthority(dataDir string) (*certificateAuthority, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, err
 	}
-	ca := &certificateAuthority{
-		dir:                dir,
-		revoked:            make(map[string]bool),
-		allowedAfterRevoke: make(map[string]string),
-	}
-	keyPath := filepath.Join(dir, "root-key.pem")
-	certPath := filepath.Join(dir, "root-cert.pem")
+	ca := &certificateAuthority{dir: dir, revoked: map[string]bool{}, allowedAfterRevoke: map[string]string{}}
+	keyPath, certPath := filepath.Join(dir, "root-key.pem"), filepath.Join(dir, "root-cert.pem")
 	keyData, keyErr := os.ReadFile(keyPath)
 	certData, certErr := os.ReadFile(certPath)
-	if keyErr == nil && certErr == nil {
-		if err := ca.load(keyData, certData); err != nil {
+	switch {
+	case keyErr == nil && certErr == nil:
+		kb, _ := pem.Decode(keyData)
+		cb, _ := pem.Decode(certData)
+		if kb == nil || cb == nil {
+			return nil, fmt.Errorf("invalid CA PEM data")
+		}
+		parsedKey, err := x509.ParsePKCS8PrivateKey(kb.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse CA key: %w", err)
+		}
+		priv, ok := parsedKey.(ed25519.PrivateKey)
+		if !ok {
+			return nil, fmt.Errorf("CA key is not Ed25519")
+		}
+		cert, err := x509.ParseCertificate(cb.Bytes)
+		if err != nil || !cert.IsCA || !priv.Public().(ed25519.PublicKey).Equal(cert.PublicKey) {
+			return nil, fmt.Errorf("invalid CA certificate or key mismatch")
+		}
+		ca.key, ca.cert, ca.certPEM = priv, cert, certData
+	case !os.IsNotExist(keyErr) || !os.IsNotExist(certErr):
+		return nil, fmt.Errorf("CA key and certificate must both exist")
+	default:
+		der, priv, _, err := ca.createSignedCert("InferYard Studio Root CA", 10, true, 0, nil)
+		if err != nil {
 			return nil, err
 		}
-	} else if !os.IsNotExist(keyErr) || !os.IsNotExist(certErr) {
-		return nil, fmt.Errorf("CA key and certificate must both exist")
-	} else if err := ca.generate(); err != nil {
-		return nil, err
+		keyDER, err := x509.MarshalPKCS8PrivateKey(priv)
+		if err != nil {
+			return nil, err
+		}
+		if ca.cert, err = x509.ParseCertificate(der); err != nil {
+			return nil, err
+		}
+		ca.key, ca.certPEM = priv, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+		if err = writePrivateFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})); err != nil {
+			return nil, err
+		}
+		if err = writePrivateFile(certPath, ca.certPEM); err != nil {
+			return nil, err
+		}
 	}
+	ca.pool = x509.NewCertPool()
+	ca.pool.AddCert(ca.cert)
 	if err := os.Chmod(keyPath, 0o600); err != nil {
 		return nil, err
 	}
-	revokedData, err := os.ReadFile(filepath.Join(dir, "revoked.json"))
-	if err == nil {
-		var structured persistedRevocations
-		if err := json.Unmarshal(revokedData, &structured); err == nil && (structured.Revoked != nil || structured.AllowedAfterRevoke != nil) {
-			for _, nodeID := range structured.Revoked {
-				ca.revoked[nodeID] = true
-			}
-			for nodeID, serial := range structured.AllowedAfterRevoke {
-				if serial != "" {
-					ca.allowedAfterRevoke[nodeID] = serial
-				}
-			}
-		} else {
-			var nodeIDs []string
-			if err := json.Unmarshal(revokedData, &nodeIDs); err != nil {
-				return nil, fmt.Errorf("decode revoked nodes: %w", err)
-			}
-			for _, nodeID := range nodeIDs {
-				ca.revoked[nodeID] = true
+	if data, err := os.ReadFile(filepath.Join(dir, "revoked.json")); err == nil {
+		var s persistedRevocations
+		if err := json.Unmarshal(data, &s); err != nil {
+			return nil, fmt.Errorf("decode revoked nodes: %w", err)
+		}
+		for _, id := range s.Revoked {
+			ca.revoked[id] = true
+		}
+		for id, serial := range s.AllowedAfterRevoke {
+			if serial != "" {
+				ca.allowedAfterRevoke[id] = serial
 			}
 		}
 	} else if !os.IsNotExist(err) {
@@ -103,115 +121,52 @@ func loadCertificateAuthority(dataDir string) (*certificateAuthority, error) {
 	return ca, nil
 }
 
-func (ca *certificateAuthority) generate() error {
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+func (ca *certificateAuthority) createSignedCert(cn string, years int, isCA bool, usage x509.ExtKeyUsage, mutate func(*x509.Certificate)) ([]byte, ed25519.PrivateKey, *big.Int, error) {
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
-	serial, err := randomSerial()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	now := time.Now()
-	template := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: "InferYard Studio Root CA"},
-		NotBefore:             now.Add(-time.Minute),
-		NotAfter:              now.AddDate(10, 0, 0),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-		MaxPathLenZero:        true,
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: cn}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(years, 0, 0)}
+	parent, signer := ca.cert, ca.key
+	if isCA {
+		tmpl.KeyUsage, tmpl.BasicConstraintsValid, tmpl.IsCA, tmpl.MaxPathLenZero = x509.KeyUsageCertSign|x509.KeyUsageCRLSign, true, true, true
+		parent, signer = tmpl, priv
+	} else {
+		tmpl.KeyUsage, tmpl.ExtKeyUsage = x509.KeyUsageDigitalSignature, []x509.ExtKeyUsage{usage}
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, publicKey, privateKey)
-	if err != nil {
-		return err
+	if mutate != nil {
+		mutate(tmpl)
 	}
-	ca.key = privateKey
-	ca.cert, err = x509.ParseCertificate(der)
-	if err != nil {
-		return err
-	}
-	ca.certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	ca.pool = x509.NewCertPool()
-	ca.pool.AddCert(ca.cert)
-	keyDER, err := x509.MarshalPKCS8PrivateKey(privateKey)
-	if err != nil {
-		return err
-	}
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	if err := writePrivateFile(filepath.Join(ca.dir, "root-key.pem"), keyPEM); err != nil {
-		return err
-	}
-	return writePrivateFile(filepath.Join(ca.dir, "root-cert.pem"), ca.certPEM)
-}
-
-func (ca *certificateAuthority) load(keyPEM, certPEM []byte) error {
-	keyBlock, _ := pem.Decode(keyPEM)
-	certBlock, _ := pem.Decode(certPEM)
-	if keyBlock == nil || certBlock == nil {
-		return fmt.Errorf("invalid CA PEM data")
-	}
-	parsedKey, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
-	if err != nil {
-		return fmt.Errorf("parse CA key: %w", err)
-	}
-	privateKey, ok := parsedKey.(ed25519.PrivateKey)
-	if !ok {
-		return fmt.Errorf("CA key is not Ed25519")
-	}
-	cert, err := x509.ParseCertificate(certBlock.Bytes)
-	if err != nil {
-		return fmt.Errorf("parse CA certificate: %w", err)
-	}
-	if !cert.IsCA || !privateKey.Public().(ed25519.PublicKey).Equal(cert.PublicKey) {
-		return fmt.Errorf("CA key and certificate do not match")
-	}
-	ca.key = privateKey
-	ca.cert = cert
-	ca.certPEM = certPEM
-	ca.pool = x509.NewCertPool()
-	ca.pool.AddCert(cert)
-	return nil
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, pub, signer)
+	return der, priv, serial, err
 }
 
 func (ca *certificateAuthority) sha256() string {
-	digest := sha256.Sum256(ca.cert.RawSubjectPublicKeyInfo)
-	return hex.EncodeToString(digest[:])
+	d := sha256.Sum256(ca.cert.RawSubjectPublicKeyInfo)
+	return hex.EncodeToString(d[:])
 }
 
 func (ca *certificateAuthority) serverCertificate(hosts []string) (tls.Certificate, error) {
-	serial, err := randomSerial()
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	now := time.Now()
-	template := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "InferYard Studio Hub"},
-		NotBefore:    now.Add(-time.Minute),
-		NotAfter:     now.AddDate(1, 0, 0),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}
-	seen := map[string]bool{}
-	for _, host := range append(slices.Clone(hosts), "localhost", "127.0.0.1", "::1") {
-		host = strings.TrimSpace(strings.Trim(host, "[]"))
-		if host == "" || seen[host] {
-			continue
+	der, priv, _, err := ca.createSignedCert("InferYard Studio Hub", 1, false, x509.ExtKeyUsageServerAuth, func(tmpl *x509.Certificate) {
+		seen := map[string]bool{}
+		for _, host := range append(slices.Clone(hosts), "localhost", "127.0.0.1", "::1") {
+			host = strings.TrimSpace(strings.Trim(host, "[]"))
+			if host == "" || seen[host] {
+				continue
+			}
+			seen[host] = true
+			if ip := net.ParseIP(host); ip != nil {
+				tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+			} else if validDNSName(host) {
+				tmpl.DNSNames = append(tmpl.DNSNames, host)
+			}
 		}
-		seen[host] = true
-		if ip := net.ParseIP(host); ip != nil {
-			template.IPAddresses = append(template.IPAddresses, ip)
-		} else if validDNSName(host) {
-			template.DNSNames = append(template.DNSNames, host)
-		}
-	}
-	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, privateKey.Public(), ca.key)
+	})
 	if err != nil {
 		return tls.Certificate{}, err
 	}
@@ -219,39 +174,21 @@ func (ca *certificateAuthority) serverCertificate(hosts []string) (tls.Certifica
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	return tls.Certificate{Certificate: [][]byte{der, ca.cert.Raw}, PrivateKey: privateKey, Leaf: leaf}, nil
+	return tls.Certificate{Certificate: [][]byte{der, ca.cert.Raw}, PrivateKey: priv, Leaf: leaf}, nil
 }
 
 func (ca *certificateAuthority) issueNode(nodeID string) (issuedClientCredentials, error) {
-	if !validNodeID(nodeID) {
+	if !validTokenID(nodeID) {
 		return issuedClientCredentials{}, fmt.Errorf("invalid node ID")
 	}
-	serial, err := randomSerial()
+	der, priv, serial, err := ca.createSignedCert(nodeID, 2, false, x509.ExtKeyUsageClientAuth, nil)
 	if err != nil {
 		return issuedClientCredentials{}, err
 	}
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(priv)
 	if err != nil {
 		return issuedClientCredentials{}, err
 	}
-	now := time.Now()
-	template := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: nodeID},
-		NotBefore:    now.Add(-time.Minute),
-		NotAfter:     now.AddDate(2, 0, 0),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, publicKey, ca.key)
-	if err != nil {
-		return issuedClientCredentials{}, err
-	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(privateKey)
-	if err != nil {
-		return issuedClientCredentials{}, err
-	}
-	digest := sha256.Sum256(der)
 	ca.mu.Lock()
 	if ca.revoked[nodeID] {
 		ca.allowedAfterRevoke[nodeID] = serial.String()
@@ -261,10 +198,11 @@ func (ca *certificateAuthority) issueNode(nodeID string) (issuedClientCredential
 		}
 	}
 	ca.mu.Unlock()
+	digest := sha256.Sum256(der)
 	return issuedClientCredentials{
-		NodeID: nodeID, CertPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		KeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), CAPEM: ca.certPEM,
-		Serial: serial.String(), Fingerprint: hex.EncodeToString(digest[:]),
+		NodeID: nodeID, Serial: serial.String(), Fingerprint: hex.EncodeToString(digest[:]),
+		CertPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		KeyPEM:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), CAPEM: ca.certPEM,
 	}, nil
 }
 
@@ -272,22 +210,18 @@ func (ca *certificateAuthority) verifyPeer(certs []*x509.Certificate) (string, e
 	if len(certs) == 0 {
 		return "", fmt.Errorf("client certificate required")
 	}
-	leaf := certs[0]
-	nodeID := leaf.Subject.CommonName
+	leaf, nodeID := certs[0], certs[0].Subject.CommonName
 	ca.mu.RLock()
-	revoked := ca.revoked[nodeID]
-	allowedSerial := ca.allowedAfterRevoke[nodeID]
+	revoked, allowed := ca.revoked[nodeID], ca.allowedAfterRevoke[nodeID]
 	ca.mu.RUnlock()
-	if !validNodeID(nodeID) || (revoked && (allowedSerial == "" || leaf.SerialNumber == nil || leaf.SerialNumber.String() != allowedSerial)) {
+	if !validTokenID(nodeID) || (revoked && (allowed == "" || leaf.SerialNumber == nil || leaf.SerialNumber.String() != allowed)) {
 		return "", fmt.Errorf("node certificate revoked or invalid")
 	}
-	intermediates := x509.NewCertPool()
-	for _, cert := range certs[1:] {
-		intermediates.AddCert(cert)
+	inter := x509.NewCertPool()
+	for _, c := range certs[1:] {
+		inter.AddCert(c)
 	}
-	if _, err := leaf.Verify(x509.VerifyOptions{
-		Roots: ca.pool, Intermediates: intermediates, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-	}); err != nil {
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: ca.pool, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return "", fmt.Errorf("verify node certificate: %w", err)
 	}
 	return nodeID, nil
@@ -302,17 +236,9 @@ func (ca *certificateAuthority) revoke(nodeID string) error {
 }
 
 func (ca *certificateAuthority) persistRevocationsLocked() error {
-	nodeIDs := make([]string, 0, len(ca.revoked))
-	for id := range ca.revoked {
-		nodeIDs = append(nodeIDs, id)
-	}
-	slices.Sort(nodeIDs)
-	payload := persistedRevocations{Revoked: nodeIDs}
+	payload := persistedRevocations{Revoked: slices.Sorted(maps.Keys(ca.revoked))}
 	if len(ca.allowedAfterRevoke) > 0 {
-		payload.AllowedAfterRevoke = make(map[string]string, len(ca.allowedAfterRevoke))
-		for id, serial := range ca.allowedAfterRevoke {
-			payload.AllowedAfterRevoke[id] = serial
-		}
+		payload.AllowedAfterRevoke = ca.allowedAfterRevoke
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
@@ -321,12 +247,7 @@ func (ca *certificateAuthority) persistRevocationsLocked() error {
 	return writePrivateFile(filepath.Join(ca.dir, "revoked.json"), append(data, '\n'))
 }
 
-func randomSerial() (*big.Int, error) {
-	limit := new(big.Int).Lsh(big.NewInt(1), 128)
-	return rand.Int(rand.Reader, limit)
-}
-
-func writePrivateFile(path string, data []byte) error {
+func writePrivateFile(path string, data []byte) (retErr error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -336,32 +257,27 @@ func writePrivateFile(path string, data []byte) error {
 		return err
 	}
 	tmpName := tmp.Name()
-	cleanup := true
 	defer func() {
-		if cleanup {
+		if retErr != nil {
+			_ = tmp.Close()
 			_ = os.Remove(tmpName)
 		}
 	}()
-	if err := os.Chmod(tmpName, 0o600); err != nil {
-		_ = tmp.Close()
+	if err = os.Chmod(tmpName, 0o600); err == nil {
+		if _, err = tmp.Write(data); err == nil {
+			if err = tmp.Sync(); err == nil {
+				err = tmp.Close()
+			}
+		}
+	}
+	if err != nil {
 		return err
 	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return os.Rename(tmpName, path)
+}
+
+func isASCIIAlphaNum(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
 }
 
 func validDNSName(host string) bool {
@@ -369,26 +285,14 @@ func validDNSName(host string) bool {
 		return false
 	}
 	for _, label := range strings.Split(host, ".") {
-		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") ||
+			strings.IndexFunc(label, func(r rune) bool { return !isASCIIAlphaNum(r) && r != '-' && r != '_' }) >= 0 {
 			return false
-		}
-		for _, r := range label {
-			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
-				return false
-			}
 		}
 	}
 	return true
 }
 
-func validNodeID(nodeID string) bool {
-	if len(nodeID) < 1 || len(nodeID) > 128 {
-		return false
-	}
-	for _, r := range nodeID {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' && r != '.' {
-			return false
-		}
-	}
-	return true
+func validTokenID(id string) bool {
+	return len(id) >= 1 && len(id) <= 128 && strings.IndexFunc(id, func(r rune) bool { return !isASCIIAlphaNum(r) && r != '-' && r != '_' && r != '.' }) < 0
 }

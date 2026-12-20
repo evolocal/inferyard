@@ -365,7 +365,7 @@ jobs:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          . ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/transfer ./internal/mcp ./internal/remote ../internal/evidence ../internal/hostlock ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n
+          . ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/remote ../internal/evidence ../internal/hostlock ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n
           -timeout 10m
 
   cross-compile:
@@ -481,7 +481,7 @@ jobs:
         shell: bash
         run: |
           mise exec -- go test ./internal/supervisor/... ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
-          mise exec -- go test -C studio ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/transfer
+          mise exec -- go test -C studio ./internal/core/... ./internal/localnode ./internal/remotenode
       - name: Windows Studio headless UI layout tests (DirectWrite)
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' && needs.scope.outputs.windows_pages == 'true' }}
         working-directory: studio

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -21,14 +20,15 @@ import (
 	"inferyard/studio/internal/localnode"
 )
 
+const cliRPCTimeout = 10 * time.Second
+
 var version = ""
 
 func effectiveVersion() string {
-	if v := strings.TrimPrefix(strings.TrimSpace(version), "v"); v != "" {
-		return v
-	}
-	if v := strings.TrimPrefix(strings.TrimSpace(core.Version), "v"); v != "" && v != "dev" {
-		return v
+	for _, v := range []string{version, core.Version} {
+		if t := strings.TrimPrefix(strings.TrimSpace(v), "v"); t != "" && t != "dev" {
+			return t
+		}
 	}
 	if v := embedded.ToolVersion(); v != "" {
 		return v
@@ -36,20 +36,7 @@ func effectiveVersion() string {
 	return "dev"
 }
 
-type readyNotice struct {
-	Ready    bool   `json:"ready"`
-	PID      int    `json:"pid"`
-	Socket   string `json:"socket"`
-	StateDir string `json:"state_dir"`
-}
-
-func main() {
-	os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
-}
-
-func run(args []string, stdout, stderr io.Writer) int {
-	return runWithIO(args, os.Stdin, stdout, stderr)
-}
+func main() { os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -66,7 +53,9 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "node":
 		return runNodeCommand(args[1:], stdout, stderr)
 	case "status":
-		return runStatusCommand(args[1:], stdout, stderr)
+		return runDaemonSimple("status", "status", args[1:], stdout, stderr, func(ctx context.Context, c *localnode.Client) (any, error) {
+			return c.Status(ctx)
+		})
 	case "service":
 		return runServiceCommand(args[1:], stdout, stderr)
 	case "job":
@@ -74,7 +63,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "mcp":
 		return runMCPCommand(args[1:], stdin, stdout, stderr)
 	case "_internal":
-		return runInternalCommand(args[1:], stdin, stdout, stderr)
+		return runInternalCommand(args[1:], stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command: %s\n", args[0])
 		printUsage(stderr)
@@ -83,133 +72,23 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage:")
-	_, _ = fmt.Fprintln(w, "  inferyardd --version")
-	_, _ = fmt.Fprintln(w, "  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]")
-	_, _ = fmt.Fprintln(w, "  inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]")
-	_, _ = fmt.Fprintln(w, "  inferyardd node connect [--state-dir DIR] [--hub HOST:PORT]")
-	_, _ = fmt.Fprintln(w, "  inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]")
-	_, _ = fmt.Fprintln(w, "  inferyardd status [--socket PATH] [--state-dir DIR]")
-	_, _ = fmt.Fprintln(w, "  inferyardd service <list|start|stop> [flags]")
-	_, _ = fmt.Fprintln(w, "  inferyardd job <list|enqueue|cancel> [flags]")
-	_, _ = fmt.Fprintln(w, "  inferyardd mcp [--state-dir DIR] [--socket PATH] [--config-dir DIR] [--client-id ID]")
+	_, _ = fmt.Fprint(w, `Usage:
+  inferyardd --version
+  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]
+  inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]
+  inferyardd node connect [--state-dir DIR] [--hub HOST:PORT]
+  inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]
+  inferyardd status [--socket PATH] [--state-dir DIR]
+  inferyardd service <list|start|stop> [flags]
+  inferyardd job <list|enqueue|cancel> [flags]
+  inferyardd mcp [--state-dir DIR] [--socket PATH] [--config-dir DIR] [--client-id ID]
+`)
 }
 
-func runNodeCommand(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		printNodeUsage(stderr)
-		return 1
-	}
-	switch args[0] {
-	case "serve":
-		return runNodeServe(args[1:], stdout, stderr)
-	case "join":
-		return runNodeJoin(args[1:], stdout, stderr)
-	case "connect":
-		return runNodeConnect(args[1:], stdout, stderr)
-	case "autostart":
-		return runNodeAutostart(args[1:], stdout, stderr)
-	default:
-		printNodeUsage(stderr)
-		return 1
-	}
-}
+type stringListFlag []string
 
-func printNodeUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "usage:")
-	_, _ = fmt.Fprintln(w, "  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]")
-	_, _ = fmt.Fprintln(w, "  inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]")
-	_, _ = fmt.Fprintln(w, "  inferyardd node connect [--state-dir DIR] [--hub HOST:PORT]")
-	_, _ = fmt.Fprintln(w, "  inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]")
-}
-
-func runNodeServe(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("node serve", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	stateDir := fs.String("state-dir", "", "daemon state directory (holds node.lock, node.sock, node.db)")
-	socketPath := fs.String("socket", "", "transport socket path or filename inside --state-dir")
-	hostLockDir := fs.String("host-lock-dir", "", "directory containing inferyard-host.lock and inferyard-host.state.json")
-	if err := fs.Parse(args); err != nil {
-		return 1
-	}
-
-	resolvedStateDir, err := resolveStateDir(*stateDir)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "resolve state dir: %v\n", err)
-		return 1
-	}
-	lockDir := strings.TrimSpace(*hostLockDir)
-	if lockDir == "" {
-		lockDir = localnode.DefaultHostLockDir()
-	}
-
-	daemon, err := localnode.Start(localnode.Config{
-		StateDir:    resolvedStateDir,
-		SocketPath:  *socketPath,
-		HostLockDir: lockDir,
-	})
-	if err != nil {
-		if errors.Is(err, localnode.ErrAlreadyRunning) {
-			_, _ = fmt.Fprintln(stderr, err.Error())
-			return localnode.ExitCodeAlreadyRunning
-		}
-		_, _ = fmt.Fprintf(stderr, "start inferyardd: %v\n", err)
-		return 1
-	}
-	return waitForDaemonShutdown(daemon, resolvedStateDir, stdout, stderr)
-}
-
-func waitForDaemonShutdown(daemon *localnode.Daemon, stateDir string, stdout, stderr io.Writer) int {
-	_ = writeJSON(stdout, readyNotice{
-		Ready:    true,
-		PID:      os.Getpid(),
-		Socket:   daemon.SocketPath(),
-		StateDir: stateDir,
-	})
-
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	<-sigCh
-	signal.Stop(sigCh)
-
-	if err := daemon.Close(); err != nil {
-		_, _ = fmt.Fprintf(stderr, "close inferyardd: %v\n", err)
-		return 1
-	}
-	return 0
-}
-
-func runStatusCommand(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	stateDir := fs.String("state-dir", "", "daemon state directory")
-	socketPath := fs.String("socket", "", "daemon socket path")
-	if err := fs.Parse(args); err != nil {
-		return 1
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), cliRPCTimeout)
-	defer cancel()
-	client, err := dialTarget(ctx, *stateDir, *socketPath)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "dial inferyardd: %v\n", err)
-		return 1
-	}
-	defer func() { _ = client.Close() }()
-
-	status, err := client.Status(ctx)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "status: %v\n", err)
-		return 1
-	}
-	if err := writeJSON(stdout, status); err != nil {
-		_, _ = fmt.Fprintf(stderr, "encode status: %v\n", err)
-		return 1
-	}
-	return 0
-}
-
-const cliRPCTimeout = 10 * time.Second
+func (s *stringListFlag) String() string     { return strings.Join(*s, ",") }
+func (s *stringListFlag) Set(v string) error { *s = append(*s, v); return nil }
 
 func resolveStateDir(explicit string) (string, error) {
 	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
@@ -233,53 +112,213 @@ func resolveClientSocket(stateDir, socketPath string) (string, error) {
 	return localnode.ResolveSocketPath(dir, rawSocket), nil
 }
 
-func dialTarget(ctx context.Context, stateDir, socketPath string) (*localnode.Client, error) {
+func failf(w io.Writer, code int, format string, args ...any) int {
+	_, _ = fmt.Fprintf(w, format+"\n", args...)
+	return code
+}
+
+func withDaemonClient(stateDir, socketPath, action string, stdout, stderr io.Writer, fn func(context.Context, *localnode.Client) (any, error)) int {
+	ctx, cancel := context.WithTimeout(context.Background(), cliRPCTimeout)
+	defer cancel()
 	addr, err := resolveClientSocket(stateDir, socketPath)
 	if err != nil {
-		return nil, err
+		return failf(stderr, 1, "dial inferyardd: %v", err)
 	}
-	return localnode.Dial(ctx, addr)
+	client, err := localnode.Dial(ctx, addr)
+	if err != nil {
+		return failf(stderr, 1, "dial inferyardd: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+	res, err := fn(ctx, client)
+	if err != nil {
+		return failf(stderr, 1, "%s: %v", action, err)
+	}
+	return emitJSON(stdout, stderr, action, res)
 }
 
-func writeJSON(w io.Writer, value any) error {
-	enc := json.NewEncoder(w)
+func newDaemonFlagSet(name string, stderr io.Writer) (*flag.FlagSet, *string, *string) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs, fs.String("state-dir", "", "daemon state directory"), fs.String("socket", "", "daemon socket path")
+}
+
+func runDaemonSimple(name, action string, args []string, stdout, stderr io.Writer, fn func(context.Context, *localnode.Client) (any, error)) int {
+	fs, stateDir, socketPath := newDaemonFlagSet(name, stderr)
+	if fs.Parse(args) != nil {
+		return 1
+	}
+	return withDaemonClient(*stateDir, *socketPath, action, stdout, stderr, fn)
+}
+
+func runDaemonID(name, action string, args []string, stdout, stderr io.Writer, fn func(context.Context, *localnode.Client, string) (any, error)) int {
+	fs, stateDir, socketPath := newDaemonFlagSet(name, stderr)
+	targetID := fs.String("id", "", "target ID")
+	if fs.Parse(args) != nil {
+		return 1
+	}
+	id := resolveTargetID(*targetID, fs.Args())
+	if id == "" {
+		_, _ = fmt.Fprintln(stderr, "--id is required")
+		return 1
+	}
+	return withDaemonClient(*stateDir, *socketPath, action, stdout, stderr, func(ctx context.Context, c *localnode.Client) (any, error) {
+		return fn(ctx, c, id)
+	})
+}
+
+func resolveTargetID(flagVal string, positional []string) string {
+	if v := strings.TrimSpace(flagVal); v != "" {
+		return v
+	}
+	if len(positional) > 0 {
+		return strings.TrimSpace(positional[0])
+	}
+	return ""
+}
+
+func withRegisteredClient(stateDir, socketPath, clientID, clientKind, action string, stdout, stderr io.Writer, fn func(context.Context, *localnode.Client) (any, error)) int {
+	cid := defaultClientID(clientID)
+	return withDaemonClient(stateDir, socketPath, action, stdout, stderr, func(ctx context.Context, c *localnode.Client) (any, error) {
+		if _, err := c.RegisterClient(ctx, cid, clientKind); err != nil {
+			return nil, fmt.Errorf("register client: %w", err)
+		}
+		res, err := fn(ctx, c)
+		if err == nil {
+			_, _ = c.ClientDisconnect(ctx, cid, false)
+		}
+		return res, err
+	})
+}
+
+func defaultClientID(explicit string) string {
+	if v := strings.TrimSpace(explicit); v != "" {
+		return v
+	}
+	return fmt.Sprintf("cli-%d", os.Getpid())
+}
+
+func emitJSON(stdout, stderr io.Writer, label string, value any) int {
+	enc := json.NewEncoder(stdout)
 	enc.SetEscapeHTML(false)
-	return enc.Encode(value)
+	if err := enc.Encode(value); err != nil {
+		return failf(stderr, 1, "encode %s: %v", label, err)
+	}
+	return 0
 }
 
-func runInternalCommand(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+func runServiceCommand(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (sample-memory, matrix-run)")
-		return 2
+		_, _ = fmt.Fprintln(stderr, "usage: inferyardd service <list|start|stop> [flags]")
+		return 1
+	}
+	switch args[0] {
+	case "list":
+		return runDaemonSimple("service list", "list services", args[1:], stdout, stderr, func(ctx context.Context, c *localnode.Client) (any, error) {
+			svcs, err := c.ListServices(ctx)
+			if err == nil && svcs == nil {
+				svcs = []localnode.ServiceRecord{}
+			}
+			return localnode.ListServicesResult{Services: svcs}, err
+		})
+	case "start":
+		fs, stateDir, socketPath := newDaemonFlagSet("service start", stderr)
+		id := fs.String("id", "", "service ID")
+		cmdPath := fs.String("cmd", "", "executable command to spawn")
+		retention := fs.String("retention", localnode.RetentionKeepOnExit, "retention policy (keep_on_exit or stop_with_owner)")
+		clientID := fs.String("client-id", "", "client identifier (default cli-<pid>)")
+		clientKind := fs.String("client-kind", localnode.ClientKindCLI, "client kind (cli or studio)")
+		lease := fs.Bool("lease", false, "acquire a lease for this client")
+		var cmdArgs, cmdEnv stringListFlag
+		fs.Var(&cmdArgs, "arg", "repeatable command argument")
+		fs.Var(&cmdEnv, "env", "repeatable KEY=VALUE environment entry")
+		if fs.Parse(args[1:]) != nil {
+			return 1
+		}
+		if *id == "" || *cmdPath == "" {
+			_, _ = fmt.Fprintln(stderr, "--id and --cmd are required")
+			return 1
+		}
+		cmdArgs = append(cmdArgs, fs.Args()...)
+		return withRegisteredClient(*stateDir, *socketPath, *clientID, *clientKind, "start service", stdout, stderr, func(ctx context.Context, c *localnode.Client) (any, error) {
+			return c.StartService(ctx, localnode.StartServiceParams{
+				ServiceID: *id, Cmd: *cmdPath, Args: []string(cmdArgs), Env: []string(cmdEnv), Retention: *retention, AcquireLease: *lease,
+			})
+		})
+	case "stop":
+		return runDaemonID("service stop", "stop service", args[1:], stdout, stderr, func(ctx context.Context, c *localnode.Client, id string) (any, error) {
+			return c.StopService(ctx, id)
+		})
+	default:
+		_, _ = fmt.Fprintf(stderr, "unknown service command: %s\n", args[0])
+		return 1
+	}
+}
+
+func runJobCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(stderr, "usage: inferyardd job <list|enqueue|cancel> [flags]")
+		return 1
+	}
+	switch args[0] {
+	case "list":
+		return runDaemonSimple("job list", "list jobs", args[1:], stdout, stderr, func(ctx context.Context, c *localnode.Client) (any, error) {
+			jobs, err := c.ListJobs(ctx)
+			if err == nil && jobs == nil {
+				jobs = []localnode.JobRecord{}
+			}
+			return localnode.ListJobsResult{Jobs: jobs}, err
+		})
+	case "enqueue":
+		fs, stateDir, socketPath := newDaemonFlagSet("job enqueue", stderr)
+		jobID := fs.String("id", "", "job ID")
+		ownerID := fs.String("owner-client-id", "", "optional owner client ID override")
+		clientID := fs.String("client-id", "", "client identifier (default cli-<pid>)")
+		clientKind := fs.String("client-kind", localnode.ClientKindCLI, "client kind (cli or studio)")
+		if fs.Parse(args[1:]) != nil {
+			return 1
+		}
+		id := resolveTargetID(*jobID, fs.Args())
+		if id == "" {
+			_, _ = fmt.Fprintln(stderr, "--id is required")
+			return 1
+		}
+		return withRegisteredClient(*stateDir, *socketPath, *clientID, *clientKind, "enqueue job", stdout, stderr, func(ctx context.Context, c *localnode.Client) (any, error) {
+			return c.EnqueueJob(ctx, id, *ownerID)
+		})
+	case "cancel":
+		return runDaemonID("job cancel", "cancel job", args[1:], stdout, stderr, func(ctx context.Context, c *localnode.Client, id string) (any, error) {
+			return c.CancelJob(ctx, id)
+		})
+	default:
+		_, _ = fmt.Fprintf(stderr, "unknown job command: %s\n", args[0])
+		return 1
+	}
+}
+
+func runInternalCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return failf(stderr, 2, "_internal: expected subcommand (sample-memory, matrix-run)")
 	}
 	switch args[0] {
 	case "sample-memory":
-		return runInternalSampleMemory(args[1:], stdout, stderr)
+		fs := flag.NewFlagSet("_internal sample-memory", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		maxProcs := fs.Int("max-processes", 4096, "maximum number of processes to sample")
+		if err := fs.Parse(args[1:]); err != nil {
+			return failf(stderr, 2, "_internal sample-memory: %v", err)
+		}
+		if fs.NArg() > 0 {
+			return failf(stderr, 2, "_internal sample-memory: unexpected arguments: %s", strings.Join(fs.Args(), " "))
+		}
+		if *maxProcs <= 0 {
+			return failf(stderr, 2, "_internal sample-memory: --max-processes must be positive")
+		}
+		return platforms.RunSampleMemoryWorker(stdout, *maxProcs)
 	case "matrix-run":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return matrix.RunMatrixWorker(ctx, args[1:], effectiveVersion(), stdout, stderr)
 	default:
-		_, _ = fmt.Fprintf(stderr, "_internal: unknown subcommand %q\n", args[0])
-		return 2
+		return failf(stderr, 2, "_internal: unknown subcommand %q", args[0])
 	}
-}
-
-func runInternalSampleMemory(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("_internal sample-memory", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	maxProcs := fs.Int("max-processes", 4096, "maximum number of processes to sample")
-	if err := fs.Parse(args); err != nil {
-		_, _ = fmt.Fprintf(stderr, "_internal sample-memory: %v\n", err)
-		return 2
-	}
-	if fs.NArg() > 0 {
-		_, _ = fmt.Fprintf(stderr, "_internal sample-memory: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
-		return 2
-	}
-	if *maxProcs <= 0 {
-		_, _ = fmt.Fprintln(stderr, "_internal sample-memory: --max-processes must be positive")
-		return 2
-	}
-	return platforms.RunSampleMemoryWorker(stdout, *maxProcs)
 }

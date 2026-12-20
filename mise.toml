@@ -60,7 +60,7 @@ run = "go test -short . ./internal/..."
 description = "Run Studio Go race-detector unit tests across core, pages, and backend packages"
 dir = "studio"
 env = { CGO_ENABLED = "1" }
-run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./internal/core/... --also-test ./internal/localnode --also-test ./internal/remotenode --also-test ./internal/transfer --also-test ./internal/mcp --also-test ./internal/remote ../internal/evidence ../internal/hostlock ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n"
+run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./internal/core/... --also-test ./internal/localnode --also-test ./internal/remotenode --also-test ./internal/mcp --also-test ./internal/remote ../internal/evidence ../internal/hostlock ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n"
 
 [tasks."test:go-core:race"]
 description = "Run root Go core race-detector tests across concurrency-sensitive packages"

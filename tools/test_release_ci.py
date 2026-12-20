@@ -168,7 +168,7 @@ class ReleaseCITests(unittest.TestCase):
 
     def test_required_go_binary_patterns_match_supported_targets(self) -> None:
         root = Path(__file__).resolve().parents[1]
-        src = (root / "studio/internal/remotenode/upgrade_artifact.go").read_text(encoding="utf-8")
+        src = (root / "studio/internal/remotenode/lifecycle.go").read_text(encoding="utf-8")
         m = re.search(r"var\s+SupportedInferyarddTargets\s*=\s*\[\]\[2\]string\{(.*?)\n\}", src, re.DOTALL)
         assert m is not None
         supported = set(re.findall(r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\}', m.group(1)))
