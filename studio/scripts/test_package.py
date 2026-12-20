@@ -309,6 +309,8 @@ class SingleTargetPackageTests(unittest.TestCase):
             self.assertIn("built-in benchmark core", readme)
             self.assertIn("inferyard CLI", readme)
             self.assertIn("Workspace Directory", readme)
+            self.assertIn("Native UI: GTK 4 (Wayland/X11).", readme)
+            self.assertNotIn("GTK 3", readme)
             self.assertNotIn("uv, inferyard CLI", readme)
 
     def test_rejects_non_release_dirty_or_mismatched_build(self) -> None:

@@ -95,6 +95,18 @@ dir = "studio"
 env = { INFERYARD_LAN_E2E = "1" }
 run = 'go test -v -timeout 10m ./tests/e2e/ -run "TestRemoteNodeHostInterfacesAndHyperVFilter|TestRemoteNodeLANRealBroadcast" -count=1'
 
+[tasks."test:studio:e2e:linux-real"]
+description = "Run real-machine cross-host Linux remote-node E2E with VRAM-aware engine gating"
+dir = "studio"
+env = { INFERYARD_LINUX_E2E = "1" }
+run = "go test -v -timeout 25m ./tests/e2e/ -run TestRemoteNodeLinuxReal -count=1"
+
+[tasks."test:studio:e2e:windows-real"]
+description = "Run real-machine cross-host Windows remote-node E2E"
+dir = "studio"
+env = { INFERYARD_WINDOWS_E2E = "1" }
+run = "go test -v -timeout 25m ./tests/e2e/ -run TestRemoteNodeWindowsReal -count=1"
+
 [tasks.lint]
 description = "Run repository Python tooling static lint (Ruff)"
 run = "uvx ruff==0.17.3 check --target-version py315 --line-length 100 --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE scripts tools studio/scripts studio/tests/ui"
@@ -161,8 +173,12 @@ run = [
 ]
 
 [tasks."regress:hardware"]
-description = "L4: Run opt-in real-hardware regression suites (pass --list, --dry-run, --profile, or --only)"
+description = "L4: Run opt-in real-hardware regression suites (pass --list, --dry-run, --profile, --only, --summary-json, or --platform)"
 run = "python tools/regress_hardware.py"
+
+[tasks."test:release:r2-smoke"]
+description = "L4: Verify published R2 latest.json manifest, 3-platform Studio/CLI assets, SHA256SUMS, installers, and GitHub fallback"
+run = "python tools/release_r2_smoke.py"
 
 [tasks."review:probe"]
 description = "Run zero-write Go review probes with host GOCACHE reuse, out-of-repo overlay, and git status guardrails"
@@ -211,6 +227,16 @@ run = "python tests/ui/run_engines.py --lightweight"
 description = "Run local-only real macOS window UI e2e observing 5-minute idle pairing expiry (not run in CI)"
 dir = "studio"
 run = "python tests/ui/run_pairing_expiry.py"
+
+[tasks."test:studio-ui:smoke:windows"]
+description = "Run minimal native Windows release Studio UIA smoke test"
+dir = "studio"
+run = "python tests/ui/smoke_windows_uia.py"
+
+[tasks."test:studio-ui:smoke:linux"]
+description = "Run minimal native Linux release Studio GTK4/AT-SPI smoke test"
+dir = "studio"
+run = "python tests/ui/smoke_linux_atspi.py"
 
 [tasks.release]
 description = "Fast release: bump version, open/merge release PR, push tag, and watch release CI"

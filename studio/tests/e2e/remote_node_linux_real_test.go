@@ -16,16 +16,19 @@ import (
 )
 
 type linuxRealRun struct {
-	t            *testing.T
-	svc          *core.Service
-	hub          remote.Hub
-	workspace    string
-	nodeID       string
-	modelsRoot   string
-	hasNvidiaGPU bool
-	evidence     map[string]any
-	dir          string
-	failures     []string
+	t               *testing.T
+	svc             *core.Service
+	hub             remote.Hub
+	workspace       string
+	nodeID          string
+	modelsRoot      string
+	hasNvidiaGPU    bool
+	gpu             remoteGPUProfile
+	minHeavyVRAMMiB int64
+	lowVRAMGPU      bool
+	evidence        map[string]any
+	dir             string
+	failures        []string
 }
 
 func requireLinuxE2E(t *testing.T) {
@@ -82,9 +85,16 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 		t.Fatalf("isolated workspace_root did not take effect: got %v want %q", effective.WorkspaceRoot, env.Workspace)
 	}
 
+	minHeavyVRAMMiB := parseMinHeavyVRAMMiB("INFERYARD_LINUX_MIN_HEAVY_VRAM_MIB", defaultMinHeavyVRAMMiB)
 	run := &linuxRealRun{
 		t: t, svc: svc, hub: hub, workspace: env.Workspace, dir: dir,
-		evidence: map[string]any{"hub_version": core.Version, "hub_workspace": env.Workspace}, failures: []string{},
+		minHeavyVRAMMiB: minHeavyVRAMMiB,
+		evidence: map[string]any{
+			"hub_version":        core.Version,
+			"hub_workspace":      env.Workspace,
+			"min_heavy_vram_mib": minHeavyVRAMMiB,
+		},
+		failures: []string{},
 	}
 	defer run.writeEvidence()
 	run.pair(port)
@@ -211,27 +221,31 @@ func (r *linuxRealRun) waitOnline(deadline time.Time, timeout time.Duration) {
 func (r *linuxRealRun) device() {
 	ctx := context.Background()
 	device, apiErr := r.svc.RefreshNodeDevice(ctx, r.nodeID)
+	var snapshotRaw json.RawMessage
 	if apiErr != nil {
 		r.fail("RefreshNodeDevice: %+v", apiErr)
+		if snap, err := r.svc.Node(r.nodeID); err == nil {
+			snapshotRaw = snap.Record.CachedDeviceSnapshot
+		}
 	} else {
+		snapshotRaw = device.Snapshot
 		r.record("device_snapshot", json.RawMessage(device.Snapshot))
-		var parsed struct {
-			Hardware struct {
-				GPU struct {
-					Devices []struct {
-						Vendor string `json:"vendor"`
-					} `json:"devices"`
-				} `json:"gpu"`
-			} `json:"hardware"`
-		}
-		if json.Unmarshal(device.Snapshot, &parsed) == nil {
-			for _, dev := range parsed.Hardware.GPU.Devices {
-				if strings.EqualFold(strings.TrimSpace(dev.Vendor), "nvidia") {
-					r.hasNvidiaGPU = true
-				}
-			}
-		}
 	}
+	r.gpu = parseDeviceGPUProfile(snapshotRaw)
+	r.hasNvidiaGPU = r.gpu.HasNvidiaGPU
+	r.lowVRAMGPU = isLowVRAMGPU(r.gpu, r.minHeavyVRAMMiB)
+	r.evidence["low_vram_gpu"] = r.lowVRAMGPU
+	r.evidence["gpu_vram_mib"] = r.gpu.TotalVRAMMiB
+	r.evidence["min_heavy_vram_mib"] = r.minHeavyVRAMMiB
+	r.record("gpu_vram_gate", map[string]any{
+		"has_nvidia_gpu":     r.gpu.HasNvidiaGPU,
+		"nvidia_gpu_name":    r.gpu.NvidiaGPUName,
+		"compute_capability": r.gpu.ComputeCapability,
+		"total_vram_bytes":   r.gpu.TotalVRAMBytes,
+		"gpu_vram_mib":       r.gpu.TotalVRAMMiB,
+		"min_heavy_vram_mib": r.minHeavyVRAMMiB,
+		"low_vram_gpu":       r.lowVRAMGPU,
+	})
 	r.recordAssets("assets_initial")
 }
 
