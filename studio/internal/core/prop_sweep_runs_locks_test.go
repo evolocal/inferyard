@@ -655,6 +655,7 @@ func TestPropSweepFileIOAtomicityAndLoadInterleaved(t *testing.T) {
 		rapid.Check(t, func(rt *rapid.T) {
 			ws := t.TempDir()
 			s := &Service{Bus: NewEventBus(), settings: UserSettings{WorkspaceRoot: ptr(ws)}}
+			defer s.closeWorkspaceDB()
 			sweepID := "sweep-io-" + rapid.StringMatching(`[a-z0-9]{4,8}`).Draw(rt, "sid")
 			dir := filepath.Join(ws, "sweeps", sweepID)
 			path := filepath.Join(dir, "sweep.json")
@@ -713,6 +714,7 @@ func TestPropSweepFileIOAtomicityAndLoadInterleaved(t *testing.T) {
 		rapid.Check(t, func(rt *rapid.T) {
 			ws := t.TempDir()
 			s := &Service{Bus: NewEventBus(), settings: UserSettings{WorkspaceRoot: ptr(ws)}}
+			defer s.closeWorkspaceDB()
 			sweepID := "sweep-race-" + rapid.StringMatching(`[a-z0-9]{4,8}`).Draw(rt, "sid")
 			dir := filepath.Join(ws, "sweeps", sweepID)
 			path := filepath.Join(dir, "sweep.json")
@@ -836,6 +838,7 @@ func TestPropContinueSweepRejectionGuards(t *testing.T) {
 			settings:    UserSettings{WorkspaceRoot: ptr(ws)},
 			sweepTarget: newFakeSweepTarget(),
 		}
+		defer s.closeWorkspaceDB()
 		sweepID := "sweep-cont-" + rapid.StringMatching(`[a-z0-9]{4,8}`).Draw(rt, "sid")
 		state := rapid.SampledFrom(states).Draw(rt, "state")
 		ctxCancelled := rapid.Bool().Draw(rt, "ctxCancelled")
@@ -1100,6 +1103,7 @@ func TestPropSweepDirtyHostLockPausesAndCancelWins(t *testing.T) {
 			settings:    UserSettings{WorkspaceRoot: ptr(ws)},
 			sweepTarget: fake,
 		}
+		defer s.closeWorkspaceDB()
 		if cancelOnDirty {
 			fake.onStop = func() {
 				s.mu.Lock()

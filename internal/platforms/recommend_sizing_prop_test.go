@@ -48,6 +48,9 @@ func TestPropPolystrataRAMFitDecimalGBAndMonotonicity(t *testing.T) {
 		// 1. GiB-vs-GB admission band: [ceil((needGB - tol)*1e9), floor((needGB - tol)*GIB))
 		// and [ceil(needGB*1e9), floor(needGB*GIB)) MUST pass RAM admission!
 		minAdmitBytes := int64(math.Ceil((needGB - polyRAMToleranceGB) * 1e9))
+		for float64(minAdmitBytes)/1e9 < needGB-polyRAMToleranceGB {
+			minAdmitBytes++
+		}
 		oldGiBMin := int64(math.Floor((needGB - polyRAMToleranceGB) * float64(GIB)))
 		if oldGiBMin > minAdmitBytes {
 			bandRAM := rapid.Int64Range(minAdmitBytes, oldGiBMin).Draw(rt, "admitBandRAM")
@@ -67,6 +70,9 @@ func TestPropPolystrataRAMFitDecimalGBAndMonotonicity(t *testing.T) {
 
 		// Also check [ceil(needGB*1e9), floor(needGB*GIB)) specifically.
 		exactGBMin := int64(math.Ceil(needGB * 1e9))
+		for float64(exactGBMin)/1e9 < needGB {
+			exactGBMin++
+		}
 		exactGiBMax := int64(math.Floor(needGB * float64(GIB)))
 		if exactGiBMax > exactGBMin {
 			bandRAM := rapid.Int64Range(exactGBMin, exactGiBMax).Draw(rt, "exactBandRAM")
