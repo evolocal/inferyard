@@ -209,7 +209,10 @@ func requireAbsPath(raw, dirError string) (string, error) {
 func resolveDeclaredCWD(family, exePath, workingDir, system string) (string, error) {
 	if workingDir == "" {
 		var inferred string
-		if isStrataFamily(family) {
+		switch family {
+		case "strata":
+			inferred = inferStrataRoot(exePath, system)
+		case "polystrata":
 			inferred = inferPolystrataRoot(exePath, system)
 		}
 		var cwdResolved string
@@ -230,11 +233,16 @@ func resolveDeclaredCWD(family, exePath, workingDir, system string) (string, err
 	if err != nil {
 		return "", err
 	}
-	if isStrataFamily(family) {
+	if family == "strata" || family == "polystrata" {
 		if res, ok := safeResolve(cwdPath); ok {
 			cwdPath = res
 		}
-		norm := normalizePolystrataRoot(cwdPath)
+		var norm string
+		if family == "strata" {
+			norm = normalizeStrataRoot(cwdPath)
+		} else {
+			norm = normalizePolystrataRoot(cwdPath)
+		}
 		if res, ok := safeResolve(norm); ok {
 			cwdPath = res
 		} else {
@@ -276,7 +284,10 @@ func resolveDeclaredRuntimeRoots(
 		}
 		return []string{rootResolved}, nil
 	}
-	if isStrataFamily(family) {
+	switch family {
+	case "strata":
+		return strataRuntimeRoots(declaredCWD, exePath, system), nil
+	case "polystrata":
 		return polystrataRuntimeRoots(declaredCWD, exePath, system), nil
 	}
 	resolvedExe, ok := safeResolve(exePath)

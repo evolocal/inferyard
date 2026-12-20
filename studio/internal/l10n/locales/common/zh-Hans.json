@@ -86,6 +86,7 @@
   "common.conflict.output_exists": "输出目录已存在，请选择新目录。",
   "common.conflict.invalid_state": "当前状态不支持该操作，请刷新进度后重试。",
   "common.conflict.polystrata_setup_active": "已有 PolyStrata 安装任务正在进行，请等待完成或取消后重试。",
+  "common.conflict.strata_setup_active": "已有 Strata 安装任务正在进行，请等待完成或取消后重试。",
   "common.conflict.update_applying": "正在安装软件更新，请稍后再发起任务。",
   "common.conflict.refresh_in_progress": "正在刷新，请等待完成后重试。",
   "common.conflict.queue_duplicate": "相同任务已在队列或运行中。",

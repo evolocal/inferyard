@@ -286,10 +286,10 @@ func launchSummaryLine(w *viewState) string {
 	}
 	thinking, backend := reasoningModeSummaryLabel(w.effectiveReasoningMode()), prismBackendLabel(w)
 	if e := w.localEngine(); e != nil {
-		if inferyard.IsStrataServerFamily(e.Family) {
-			return l10n.TRf("dashboard.exec.summary_polystrata_thinking", "backend", "PolyStrata", "thinking", thinking)
-		}
 		backend = localBackendLabel(e.Family)
+		if inferyard.SupportsRuntimeConfig(e.Family) {
+			return l10n.TRf("dashboard.exec.summary_polystrata_thinking", "backend", backend, "thinking", thinking)
+		}
 	}
 	return l10n.TRf("dashboard.exec.summary_local", "backend", backend, "context", localSummaryContextSize(w), "thinking", thinking)
 }

@@ -1,5 +1,7 @@
 package inferyard
 
+import "inferyard/internal/engine"
+
 import (
 	"encoding/json"
 	"slices"
@@ -79,7 +81,36 @@ const (
 
 var DefaultBundles = []string{DefaultBundleCore}
 
-func IsStrataServerFamily(family string) bool {
+// SupportsRuntimeConfig reports whether family requires an external runtime
+// config JSON file (such as strata-*.json), queried from the engine registry.
+func SupportsRuntimeConfig(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.RequiresRuntimeConfig
+	}
+	return family == PolystrataFamily || family == StrataFamily
+}
+
+// SupportsDataDir reports whether family accepts a managed data directory.
+func SupportsDataDir(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.SupportsDataDir
+	}
+	return family == PolystrataFamily || family == StrataFamily
+}
+
+// SupportsParamTuning reports whether family exposes tunable launch parameters in UI.
+func SupportsParamTuning(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.SupportsParamTuning
+	}
+	return family != PolystrataFamily && family != StrataFamily
+}
+
+// UsesReasoningEffort reports whether family toggles thinking via reasoning_effort.
+func UsesReasoningEffort(family string) bool {
+	if proto, ok := engine.ProtocolOf(family); ok {
+		return proto.Reasoning == engine.ReasoningStyleReasoningEffort
+	}
 	return family == PolystrataFamily || family == StrataFamily
 }
 

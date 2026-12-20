@@ -8,16 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
-	"time"
-)
 
-const (
-	psCreateNewProcessGroup   = 0x00000200
-	psCreateNoWindow          = 0x08000000
-	psFileAttributeReparsePt  = 0x0400
+	"inferyard/internal/enginekit/fsutil"
+	"inferyard/internal/enginekit/proc"
 )
 
 type psFileFingerprint struct {
@@ -26,46 +20,18 @@ type psFileFingerprint struct {
 	size    int64
 }
 
-func psConfigureProcGroup(cmd *exec.Cmd) {
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	cmd.SysProcAttr.CreationFlags |= psCreateNewProcessGroup | psCreateNoWindow
-}
+func psConfigureProcGroup(cmd *exec.Cmd) { proc.ConfigureGroup(cmd) }
 
-func psApplyNoWindow(cmd *exec.Cmd) {
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	cmd.SysProcAttr.CreationFlags |= psCreateNoWindow
-}
+func psApplyNoWindow(cmd *exec.Cmd) { proc.ApplyNoWindow(cmd) }
 
 func psPGIDAlive(_ int) bool { return false }
 
-func psTerminateProcessGroup(cmd *exec.Cmd, _ int) {
-	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	tk := exec.CommandContext(ctx, "taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
-	psApplyNoWindow(tk)
-	_ = tk.Run()
-	_ = cmd.Process.Kill()
+func psTerminateProcessGroup(cmd *exec.Cmd, pgid int) {
+	proc.TerminateGroup(cmd, pgid)
 }
 
 func psIsLinkedPath(path string) bool {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return false
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return true
-	}
-	if attr, ok := info.Sys().(*syscall.Win32FileAttributeData); ok {
-		return attr.FileAttributes&psFileAttributeReparsePt != 0
-	}
-	return false
+	return fsutil.IsLinkedPath(path)
 }
 
 func psStatDeviceID(path string) (uint64, bool) {
@@ -105,4 +71,4 @@ func psFileExecutable(info os.FileInfo, _ string) bool {
 
 func psPIDAlive(_ int) bool { return false }
 
-func psIsWindowsRuntime() bool { return true }
+func psIsWindowsRuntime() bool { return fsutil.IsWindowsRuntime() }

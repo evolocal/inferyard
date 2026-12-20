@@ -248,7 +248,7 @@ func (s *Service) startStrataEngineUpdate(
 	var dataDir string
 	var replaced *replacedEngineTarget
 	if hasEntry && entry.installation != "" && !isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) {
-		_, declDataDir := readPolystrataInstallDirs(entry.installation)
+		_, declDataDir := readInstallationDirs(entry.installation)
 		dataDir = strings.TrimSpace(declDataDir)
 		replaced = s.resolveReplacedManagedStrataTarget(name, entry)
 	}

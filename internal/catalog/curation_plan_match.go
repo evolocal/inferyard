@@ -169,8 +169,8 @@ func planSingleArtifact(
 		engine = "llama-cpp"
 	}
 	engineFamily := engine
-	if engine == "strata" || engine == "strata-poly" {
-		engineFamily = "strata"
+	if engine == "strata-poly" {
+		engineFamily = "polystrata"
 	}
 	fit := EvaluateArtifactFit(art, profile, hw)
 	if fit.Level == FitIncompatible {

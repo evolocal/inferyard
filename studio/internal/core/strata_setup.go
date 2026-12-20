@@ -153,16 +153,13 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 	if existing, err := s.admitDownloadWithRetryLocked(retry); err != nil || existing.TaskId != "" {
 		return existing, err
 	}
-	if _, found := s.activePolystrataSetupLocked(); found {
-		return DownloadTask{}, Conflict("polystrata_setup_active")
-	}
 	if active, found := s.activeStrataSetupLocked(); found {
 		if sameStrataRequest(active.strata, &req) && filepath.IsAbs(active.Task.OutDir) {
 			if _, err := Resolve(root, active.Task.OutDir); err == nil {
 				return clone(active.Task), nil
 			}
 		}
-		return DownloadTask{}, Conflict("polystrata_setup_active")
+		return DownloadTask{}, Conflict("strata_setup_active")
 	}
 	outName, outDir, resume, outErr := s.resolveStrataOutputLocked(root, req, retry)
 	if outErr != nil {

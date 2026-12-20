@@ -245,7 +245,7 @@ func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel
 }
 
 func (s *viewState) minReusableStandaloneContext(family string, modelAsset core.ModelAsset, hasModel bool) int64 {
-	floor := pick(inferyard.IsStrataServerFamily(family), polystrataMinReusableContextSize, defaultBenchmarkContextSize)
+	floor := pick(inferyard.SupportsRuntimeConfig(family), polystrataMinReusableContextSize, defaultBenchmarkContextSize)
 	return s.benchmarkDefaultContext(modelAsset, hasModel, floor)
 }
 
@@ -321,7 +321,7 @@ func (s *viewState) reusableStandaloneService(modelName, engineName string) (cor
 		return core.EngineState{}, false
 	}
 	effectiveCtx := st.ContextSize
-	if inferyard.IsStrataServerFamily(family) && effectiveCtx <= 0 {
+	if inferyard.SupportsRuntimeConfig(family) && effectiveCtx <= 0 {
 		effectiveCtx = polystrataMinReusableContextSize
 	}
 	if effectiveCtx < s.minReusableStandaloneContext(family, modelAsset, hasModel) {
@@ -410,7 +410,7 @@ func (s *viewState) localEngineWizardView() {
 		}
 		execLabel, execDesc := wizardExecutableLabels(w.family)
 		validatedPathField(s, execLabel, execDesc, s.browseError(browseExecutable.key, pathError(w.executable)), &w.executable, browseExecutable, submitWizard)
-		collapseReveal("wizard-polystrata-data-dir", inferyard.IsStrataServerFamily(w.family), t.Space.Rel.Atomic, func() {
+		collapseReveal("wizard-polystrata-data-dir", inferyard.SupportsDataDir(w.family), t.Space.Rel.Atomic, func() {
 			monoFieldWithSubmit(tr("engine.wizard.polystrata_data_dir"), tr("engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir, submitWizard)
 		})
 		monoFieldWithSubmit(tr("engine.wizard.working_dir"), tr("engine.wizard.working_dir_desc"), "", pathError(w.workingDir), &w.workingDir, submitWizard)
@@ -443,7 +443,7 @@ func wizardCanSubmit(w *localEngineWizardState) bool {
 	if wd := strings.TrimSpace(w.workingDir); wd != "" && pathError(wd) != "" {
 		return false
 	}
-	if inferyard.IsStrataServerFamily(w.family) {
+	if inferyard.SupportsDataDir(w.family) {
 		if dd := strings.TrimSpace(w.dataDir); dd != "" && pathError(dd) != "" {
 			return false
 		}
@@ -485,7 +485,7 @@ func (s *viewState) initAndRegisterWizardEngine(w *localEngineWizardState) {
 		return
 	}
 	req := core.InitLocalEngineRequest{Family: w.family, Executable: strings.TrimSpace(w.executable), WorkingDirectory: strings.TrimSpace(w.workingDir)}
-	if inferyard.IsStrataServerFamily(w.family) {
+	if inferyard.SupportsDataDir(w.family) {
 		req.DataDir = strings.TrimSpace(w.dataDir)
 	}
 	if w.family == w.candidateFamily && strings.TrimSpace(w.executable) == w.candidateExec {

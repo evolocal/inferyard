@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 	"inferyard/internal/preparation"
-	"inferyard/studio/internal/inferyard"
+	"inferyard/internal/supervisor"
 	"inferyard/studio/internal/l10n"
 	"net"
 	"os"
@@ -393,10 +393,11 @@ func (s *Service) publishEngineLocked(e *engineEntry) {
 
 func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) *ApiError {
 	s.mu.Lock()
-	canUnload, endpoint := inferyard.IsStrataServerFamily(e.family) && e.wasHealthy && e.state.Endpoint != "", e.state.Endpoint
+	family := e.family
+	canUnload, endpoint := supervisor.SupportsGracefulUnload(family) && e.wasHealthy && e.state.Endpoint != "", e.state.Endpoint
 	s.mu.Unlock()
 	if canUnload {
-		_ = unloadPolystrata(endpoint)
+		_ = unloadEngineService(family, endpoint)
 	}
 	if e.state.Local {
 		reaped, apiErr := s.terminateOwnedTreeWithWait(&e.owner, e.ownerRef, true, waitCh)

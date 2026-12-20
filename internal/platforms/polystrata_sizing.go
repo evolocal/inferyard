@@ -212,7 +212,7 @@ func loadStarterCatalog() (*starterCatalog, error) {
 		}
 		for _, art := range fam.Artifacts {
 			for _, prof := range art.Profiles {
-				if prof.Engine == "strata" || prof.Engine == "strata-poly" {
+				if art.Sources.Polystrata != nil && (prof.Engine == "strata" || prof.Engine == "strata-poly") {
 					cat.polyModels = append(cat.polyModels, projectPolystrataModel(art, prof))
 				}
 			}

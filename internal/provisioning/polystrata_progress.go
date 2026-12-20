@@ -9,20 +9,10 @@ import (
 	"strings"
 
 	"inferyard/internal/config"
+	"inferyard/internal/enginekit/logutil"
 )
 
 var (
-	psANSIRE = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
-	psLogRedactions = []struct {
-		re   *regexp.Regexp
-		repl string
-	}{
-		{regexp.MustCompile(`(?i)(https?://)([^/\s@]+@)`), "${1}[REDACTED]@"},
-		{regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}`), "${1} [REDACTED]"},
-		{regexp.MustCompile(`\b(?:hf_|gh[pousr]_|github_pat_|sk-)[A-Za-z0-9_-]{8,}`), "[REDACTED]"},
-		{regexp.MustCompile(`(?i)(--api-key(?:\s+|=))([^\s"']+)`), "${1}[REDACTED]"},
-		{regexp.MustCompile(`(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|hf[_-]?token|token)\s*[:=]\s*([^\s,;"']{6,})`), "${1}=[REDACTED]"},
-	}
 	psStepRE          = regexp.MustCompile(`(?i)^===\s*Step\s+(\d+)\s*:\s*(.+?)\s*===$`)
 	psDownloadLineRE  = regexp.MustCompile(`(?i)^\s*(.+?):\s*([0-9]+(?:\.[0-9]+)?)\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*(GB|GiB|MB|MiB|KB|KiB)\s*\(([0-9]+(?:\.[0-9]+)?)%\)`)
 	psDownloadUnkRE   = regexp.MustCompile(`(?i)^\s*(.+?):\s*([0-9]+(?:\.[0-9]+)?)\s*(GB|GiB|MB|MiB|KB|KiB)\s*$`)
@@ -34,18 +24,7 @@ var (
 
 // SanitizePolystrataLogLine strips ANSI escapes, control chars, and credentials.
 func SanitizePolystrataLogLine(line string) string {
-	cleaned := psANSIRE.ReplaceAllString(line, "")
-	for _, r := range psLogRedactions {
-		cleaned = r.re.ReplaceAllString(cleaned, r.repl)
-	}
-	var b strings.Builder
-	b.Grow(len(cleaned))
-	for _, r := range cleaned {
-		if r == '\t' || (r >= 32 && r != 127) {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	return logutil.SanitizeLine(line)
 }
 
 // PolystrataJSONLParseResult holds the parsed result of one `setup.py --output jsonl` line.

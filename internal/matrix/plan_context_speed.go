@@ -6,6 +6,7 @@ import (
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/config"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/preparation"
 )
@@ -52,7 +53,9 @@ func validateContextSpeedPlan(plan map[string]any, groups []map[string]any) erro
 	for gi, group := range groups {
 		engines, _ := asSliceOfMaps(group["engines"])
 		for ei, eng := range engines {
-			if strings.TrimSpace(asString(eng["family"])) != "llama-cpp" {
+			fam := strings.TrimSpace(asString(eng["family"]))
+			caps, ok := engine.CapabilitiesOf(fam)
+			if !ok || !caps.SupportsContextSpeed {
 				return &evidence.ContractError{
 					Field:  fmt.Sprintf("matrix_plan.groups[%d].engines[%d].family", gi, ei),
 					Reason: "context_speed_requires_llama_cpp",

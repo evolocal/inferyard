@@ -3,22 +3,51 @@ package evidence
 import (
 	"regexp"
 	"strings"
+
+	"inferyard/internal/engine"
 )
 
 var (
 	actualBuildRe     = regexp.MustCompile(`^b(\d+)-([0-9a-f]{7,40})$`)
 	declaredReleaseRe = regexp.MustCompile(`^(?:prism-)?b(\d+)-([0-9a-f]{7,40})$`)
-	strataFamilies    = map[string]bool{"polystrata": true, "strata": true}
-	directoryFamilies = map[string]bool{"mlx-lm": true, "vllm": true, "omlx": true}
-	localFamilies     = map[string]bool{
-		"llama-cpp": true, "mlx-lm": true, "vllm": true, "omlx": true,
-		"polystrata": true, "strata": true, "ninfer": true,
-	}
-	batchAllowedKeys = map[string]bool{
+	batchAllowedKeys  = map[string]bool{
 		"schema_version": true, "plan_sha256": true, "diagnostic": true,
 		"tool_source_sha256": true, "implementation_identity": true,
 	}
 )
+
+func isEvidenceLocalFamily(family string) bool {
+	if engine.Has(family) {
+		return true
+	}
+	switch family {
+	case "llama-cpp", "mlx-lm", "vllm", "omlx", "polystrata", "strata", "ninfer":
+		return true
+	default:
+		return false
+	}
+}
+
+func isEvidenceDirectoryFamily(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.DirectoryModel
+	}
+	return family == "mlx-lm" || family == "vllm" || family == "omlx"
+}
+
+func isEvidenceRuntimeConfigFamily(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.RequiresRuntimeConfig
+	}
+	return family == "polystrata" || family == "strata"
+}
+
+func evidenceUsesReasoningEffort(family string) bool {
+	if proto, ok := engine.ProtocolOf(family); ok {
+		return proto.Reasoning == engine.ReasoningStyleReasoningEffort
+	}
+	return isEvidenceRuntimeConfigFamily(family)
+}
 
 // RequireVersion checks that value[key] matches the expected type and belongs to supported.
 func RequireVersion(value any, key string, supported []any, artifact string) error {

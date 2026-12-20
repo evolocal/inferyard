@@ -2,7 +2,7 @@ package core
 
 import (
 	"context"
-	"inferyard/studio/internal/inferyard"
+	"inferyard/internal/supervisor"
 	"inferyard/studio/internal/l10n"
 	"net/http"
 	"strings"
@@ -18,8 +18,8 @@ func (s *Service) terminateAdoptedOwner(e *engineEntry) *ApiError {
 }
 
 func (s *Service) stopAdoptedEngine(e *engineEntry) {
-	if inferyard.IsStrataServerFamily(e.family) && e.wasHealthy && e.state.Endpoint != "" {
-		_ = unloadPolystrata(e.state.Endpoint)
+	if supervisor.SupportsGracefulUnload(e.family) && e.wasHealthy && e.state.Endpoint != "" {
+		_ = unloadEngineService(e.family, e.state.Endpoint)
 	}
 	failure := s.terminateAdoptedOwner(e)
 	s.mu.Lock()

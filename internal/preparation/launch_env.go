@@ -1,45 +1,29 @@
 package preparation
 
 import (
+	"maps"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
+
+	"inferyard/internal/engine"
 )
 
 // FastStartEnvDefaults returns safe, non-intrusive default environment variables
-// that eliminate redundant startup work (e.g. llama.cpp auto-fit dry runs,
-// HuggingFace Hub network probes on local model directories, and vLLM usage
-// telemetry) for local engine launches. Callers should apply these only when
-// the key is not already present so user and test overrides always win.
+// declared by the registered engine driver (via engine.EnvHookProvider).
+// Callers should apply these only when the key is not already present so user
+// and test overrides always win.
 func FastStartEnvDefaults(family string) map[string]string {
-	switch strings.ToLower(strings.TrimSpace(family)) {
-	case "llama-cpp":
-		return map[string]string{
-			"LLAMA_ARG_FIT": "off",
+	if drv, ok := engine.Lookup(family); ok {
+		if hook, ok := engine.As[engine.EnvHookProvider](drv); ok {
+			if env := hook.DefaultLaunchEnv(engine.InstallationSpec{Family: drv.ID()}); len(env) > 0 {
+				return maps.Clone(env)
+			}
 		}
-	case "mlx-lm", "omlx":
-		return map[string]string{
-			"HF_HUB_OFFLINE":           "1",
-			"TRANSFORMERS_OFFLINE":     "1",
-			"HF_HUB_DISABLE_TELEMETRY": "1",
-		}
-	case "vllm":
-		return map[string]string{
-			"VLLM_NO_USAGE_STATS":      "1",
-			"HF_HUB_OFFLINE":           "1",
-			"TRANSFORMERS_OFFLINE":     "1",
-			"HF_HUB_DISABLE_TELEMETRY": "1",
-		}
-	case "polystrata", "strata", "polystrata-server":
-		return map[string]string{
-			"HF_HUB_OFFLINE":           "1",
-			"TRANSFORMERS_OFFLINE":     "1",
-			"HF_HUB_DISABLE_TELEMETRY": "1",
-		}
-	default:
 		return nil
 	}
+	return nil
 }
 
 func envKeyMatches(a, b string, caseInsensitive bool) bool {

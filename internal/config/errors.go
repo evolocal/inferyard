@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
 
@@ -87,6 +88,9 @@ func requireInput(value any, artifact string) error {
 }
 
 func isLocalFamily(family string) bool {
+	if engine.Has(family) {
+		return true
+	}
 	switch family {
 	case "llama-cpp", "mlx-lm", "vllm", "omlx", "polystrata", "strata", "ninfer":
 		return true
@@ -96,10 +100,16 @@ func isLocalFamily(family string) bool {
 }
 
 func isStrataFamily(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.RequiresRuntimeConfig
+	}
 	return family == "polystrata" || family == "strata"
 }
 
 func isDirectoryFamily(family string) bool {
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		return caps.DirectoryModel
+	}
 	return family == "mlx-lm" || family == "vllm" || family == "omlx"
 }
 

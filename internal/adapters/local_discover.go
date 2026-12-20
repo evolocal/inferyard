@@ -8,6 +8,7 @@ import (
 
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/timing"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
 
@@ -222,15 +223,19 @@ func (a *LocalEngineAdapter) Discover(ctx context.Context, cfg map[string]any) (
 	eng, _ := asMap(cfg["engine"])
 	execCfg, _ := asMap(cfg["execution"])
 	family := stringVal(eng["family"])
-	switch family {
-	case "llama-cpp":
-		a.timingDefinition = timing.ServerDefinition
-	case "polystrata", "strata":
-		a.timingDefinition = timing.StrataDefinition
-	case "omlx":
-		a.timingDefinition = timing.OMLXDefinition
-	default:
-		a.timingDefinition = ""
+	if proto, ok := engine.ProtocolOf(family); ok {
+		a.timingDefinition = proto.TimingContract
+	} else {
+		switch family {
+		case "llama-cpp":
+			a.timingDefinition = timing.ServerDefinition
+		case "polystrata", "strata":
+			a.timingDefinition = timing.StrataDefinition
+		case "omlx":
+			a.timingDefinition = timing.OMLXDefinition
+		default:
+			a.timingDefinition = ""
+		}
 	}
 	deadline := time.Now().Add(durationFromSeconds(floatSeconds(execCfg["idle_wait_seconds"], 5)))
 	matrix := map[string]any{}

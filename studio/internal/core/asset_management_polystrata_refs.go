@@ -32,11 +32,15 @@ func (d installationDecl) referencedPaths() []string {
 	return append([]string{d.Executable, d.WorkingDirectory, d.DataDir}, d.RuntimeRoots...)
 }
 
-func readPolystrataInstallDirs(canonInstPath string) (workDir, dataDir string) {
+func readInstallationDirs(canonInstPath string) (workDir, dataDir string) {
 	if decl, ok := readInstallationDecl(canonInstPath); ok {
 		return strings.TrimSpace(decl.WorkingDirectory), strings.TrimSpace(decl.DataDir)
 	}
 	return "", ""
+}
+
+func readPolystrataInstallDirs(canonInstPath string) (workDir, dataDir string) {
+	return readInstallationDirs(canonInstPath)
 }
 
 func registeredInstallationProtectedPaths(u UserSettings, paths *BoundPaths, wsEnginesRoot string) []string {
@@ -62,7 +66,7 @@ func registeredInstallationProtectedPaths(u UserSettings, paths *BoundPaths, wsE
 func walkPolystrataSearchDirs(installs, extraDataDirs []string, strataFamily bool, fn func(dir, workDir, dataDir string) bool) {
 	for _, rawInst := range installs {
 		decl, ok := readInstallationDecl(rawInst)
-		if !ok || (strataFamily && !inferyard.IsStrataServerFamily(decl.Family)) || (!strataFamily && decl.Family != "polystrata") {
+		if !ok || (strataFamily && !inferyard.SupportsRuntimeConfig(decl.Family)) || (!strataFamily && decl.Family != "polystrata") {
 			continue
 		}
 		for _, dir := range polystrataConfigSearchDirs(decl.WorkingDirectory, decl.DataDir) {

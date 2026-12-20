@@ -55,7 +55,7 @@ func ValidateFrozenLocalIdentity(config, localIdentity map[string]any, files []a
 		return nil, &ContractError{Field: "identity.local_engine", Reason: "frozen local identity mismatch"}
 	}
 	family, _ := eng["family"].(string)
-	if !strataFamilies[family] && decl["working_directory"] != eng["working_directory"] {
+	if !isEvidenceRuntimeConfigFamily(family) && decl["working_directory"] != eng["working_directory"] {
 		return nil, &ContractError{Field: "identity.local_engine", Reason: "frozen local identity mismatch"}
 	}
 	if err := ValidateLocalStartupArguments(config); err != nil {
@@ -172,7 +172,7 @@ func validateFrozenLocalInventory(config, runtime, binding map[string]any, files
 	if entry, ok := inv[tp]; !ok || entry.sha != modelCfg["template_sha256"] {
 		return &ContractError{Field: "identity.local_engine", Reason: "frozen local identity mismatch"}
 	}
-	if strataFamilies[family] {
+	if isEvidenceRuntimeConfigFamily(family) {
 		pp, _ := eng["polystrata_config_path"].(string)
 		if entry, ok := inv[pp]; !ok || entry.sha != eng["polystrata_config_sha256"] {
 			return &ContractError{Field: "identity.local_engine", Reason: "frozen local identity mismatch"}

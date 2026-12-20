@@ -371,12 +371,12 @@ func (s *viewState) remoteReusableServiceID(bundles []string) string {
 		family = "llama-cpp"
 	}
 	effectiveCtx := existing.ContextSize
-	if inferyard.IsStrataServerFamily(family) && effectiveCtx <= 0 {
+	if inferyard.SupportsRuntimeConfig(family) && effectiveCtx <= 0 {
 		effectiveCtx = polystrataMinReusableContextSize
 	}
 	if effectiveCtx > 0 {
 		modelAsset, hasModel := s.findModelAsset(s.model)
-		floor := pick(inferyard.IsStrataServerFamily(family), polystrataMinReusableContextSize, defaultBenchmarkContextSize)
+		floor := pick(inferyard.SupportsRuntimeConfig(family), polystrataMinReusableContextSize, defaultBenchmarkContextSize)
 		if effectiveCtx < s.benchmarkDefaultContextForBundles(bundles, modelAsset, hasModel, floor) {
 			return ""
 		}

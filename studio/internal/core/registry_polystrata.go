@@ -278,7 +278,7 @@ func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registr
 	var seen []string
 	for _, instPath := range installPaths {
 		decl, ok := readInstallationDecl(instPath)
-		if !ok || !inferyard.IsStrataServerFamily(decl.Family) {
+		if !ok || !inferyard.SupportsRuntimeConfig(decl.Family) {
 			continue
 		}
 		addPolystrataScopeDataDir(&scope, decl.DataDir)
@@ -362,7 +362,7 @@ func inferStrataPackFamily(declFamily, resolvedPath string, rawMap map[string]an
 }
 
 func pickStrataFamily(family string) string {
-	if inferyard.IsStrataServerFamily(family) {
+	if inferyard.SupportsRuntimeConfig(family) {
 		return family
 	}
 	return ""

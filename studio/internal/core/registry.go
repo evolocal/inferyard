@@ -377,7 +377,7 @@ func resolvePublicEngineBackend(e registryEntry, eng EngineAsset) string {
 	if eng.Backend != "" {
 		return eng.Backend
 	}
-	if inferyard.IsStrataServerFamily(eng.Family) {
+	if inferyard.SupportsRuntimeConfig(eng.Family) {
 		var dirs []string
 		if e.installation != "" {
 			dirs = append(dirs, filepath.Dir(e.installation))

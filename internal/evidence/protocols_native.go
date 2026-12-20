@@ -145,7 +145,7 @@ func validateEngineObservationSchema(val map[string]any) error {
 			return NewEvidenceError("engine_observation_invalid")
 		}
 		fam, _ := val["family"].(string)
-		if val["mode"] != "native" || val["engine"] != LocalAdapter || !localFamilies[fam] {
+		if val["mode"] != "native" || val["engine"] != LocalAdapter || !isEvidenceLocalFamily(fam) {
 			return NewEvidenceError("engine_observation_invalid")
 		}
 	} else {

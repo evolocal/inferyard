@@ -190,7 +190,7 @@ func (d *Daemon) stopTargetsParallel(targets []stopTarget) ([]string, map[string
 
 func stopTargetFromRecord(rec ServiceRecord, reaped <-chan struct{}) stopTarget {
 	family := strings.TrimSpace(rec.Engine)
-	if !supervisor.IsStrataFamily(family) {
+	if !supervisor.SupportsGracefulUnload(family) {
 		family = resolveStartServiceFamily(StartServiceParams{
 			Cmd:  rec.Cmd,
 			Args: rec.Args,
@@ -208,14 +208,14 @@ func stopTargetFromRecord(rec ServiceRecord, reaped <-chan struct{}) stopTarget 
 }
 
 func (d *Daemon) executeStop(target stopTarget) (ServiceRecord, error) {
-	if supervisor.IsStrataFamily(target.family) && !isReaped(target.reaped) {
+	if supervisor.SupportsGracefulUnload(target.family) && !isReaped(target.reaped) {
 		endpoint := strings.TrimSpace(target.endpoint)
 		if endpoint == "" && target.port > 0 {
 			endpoint = fmt.Sprintf("http://127.0.0.1:%d", target.port)
 		}
 		if endpoint != "" {
 			if alive, verifyErr := verifyExactIdentity(d.ops, target.pid, target.startTicks); verifyErr == nil && alive {
-				supervisor.UnloadStrata(context.Background(), endpoint, target.reaped)
+				supervisor.UnloadEngine(context.Background(), target.family, endpoint, target.reaped)
 			}
 		}
 	}

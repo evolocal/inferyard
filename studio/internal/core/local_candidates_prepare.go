@@ -292,7 +292,7 @@ func (s *Service) resolvePreparedDescription(
 
 func preparedCandidateMatches(desc inferyard.CandidateDescription, family, model, expectedDeclSHA string) bool {
 	modelMatches := desc.Assets.Model.Path == model ||
-		(inferyard.IsStrataServerFamily(desc.Family) && strings.HasSuffix(strings.ToLower(model), ".json") && filepath.IsAbs(desc.Assets.Model.Path)) ||
+		(inferyard.SupportsRuntimeConfig(desc.Family) && strings.HasSuffix(strings.ToLower(model), ".json") && filepath.IsAbs(desc.Assets.Model.Path)) ||
 		(desc.Family == inferyard.StrataFamily && strings.HasSuffix(strings.ToLower(model), ".gguf") && preparation.MatchesStrataQwen4PrepTrunk(model, desc.Assets.Model.Path))
 	if desc.Family != family || !modelMatches || desc.Assets.Installation == nil {
 		return false

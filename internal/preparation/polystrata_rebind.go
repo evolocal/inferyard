@@ -65,7 +65,14 @@ func extractRuntimeRoots(installation map[string]any) []string {
 	return out
 }
 
-func resolveTargetExe(payload map[string]any, ctx rebindCtx, isPoly bool) (string, bool, error) {
+func resolveTargetExe(payload map[string]any, ctx rebindCtx, isPoly bool, instFamily string) (string, bool, error) {
+	if instFamily == "strata" {
+		return resolveStrataTargetExe(payload, ctx)
+	}
+	return resolvePolystrataTargetExe(payload, ctx, isPoly)
+}
+
+func resolveStrataTargetExe(payload map[string]any, ctx rebindCtx) (string, bool, error) {
 	if exeRaw, ok := payload["exe"].(string); ok {
 		if trimmed := strings.TrimSpace(exeRaw); trimmed != "" {
 			if strings.HasPrefix(trimmed, "component:strata-q4-lite") {
@@ -84,7 +91,29 @@ func resolveTargetExe(payload map[string]any, ctx rebindCtx, isPoly bool) (strin
 			}
 		}
 	}
-	bins := config.FindPolystrataEngineBinaries(ctx.instRoot, ctx.system, "")
+	bins := config.FindStrataEngineBinaries(ctx.instRoot, ctx.system, "")
+	cand := bins["strata"]
+	if cand == "" {
+		cand = bins["strata_q4"]
+	}
+	if cand == "" || !inRoots(cand, ctx.runtimeRoots) {
+		return "", false, provisioning.NewPrepError("local_engine_polystrata_engine_missing", 2, nil)
+	}
+	return cand, true, nil
+}
+
+func resolvePolystrataTargetExe(payload map[string]any, ctx rebindCtx, isPoly bool) (string, bool, error) {
+	if exeRaw, ok := payload["exe"].(string); ok {
+		if trimmed := strings.TrimSpace(exeRaw); trimmed != "" {
+			if strings.HasPrefix(trimmed, "component:strata-q4-lite") {
+				return "", false, provisioning.NewPrepError("local_engine_polystrata_engine_missing", 2, nil)
+			}
+			if resolved := resolveRef(trimmed, ctx.origBases); resolved != "" && inRoots(resolved, ctx.runtimeRoots) {
+				return resolved, false, nil
+			}
+		}
+	}
+	bins := config.FindPolystrataOnlyEngineBinaries(ctx.instRoot, ctx.system, "")
 	cand := bins["strata"]
 	if isPoly {
 		cand = bins["poly"]
@@ -191,7 +220,7 @@ func rebindOrKeepPolystrataConfig(
 		origBases:    origBases,
 		system:       system,
 	}
-	targetExe, exeRebound, err := resolveTargetExe(payload, ctx, p.isPoly)
+	targetExe, exeRebound, err := resolveTargetExe(payload, ctx, p.isPoly, strVal(installation["family"]))
 	if err != nil {
 		return "", nil, "", err
 	}

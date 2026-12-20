@@ -126,20 +126,20 @@ func readInstallationVersion(instPath string) string {
 		return v
 	}
 	roots := uniqueCleanPaths([]string{strings.TrimSpace(decl.WorkingDirectory), filepath.Dir(instPath)})
+	if decl.Family == "strata" {
+		return strataInstalledVersion(roots)
+	}
 	if decl.Family == "polystrata" {
 		for _, root := range roots {
 			if ver := readPolystrataReceiptVersion(root); ver != "" {
 				return ver
 			}
 		}
-	}
-	if decl.Family == "strata" {
-		return strataInstalledVersion(roots)
-	}
-	for _, root := range roots {
-		for _, sub := range polystrataBuildJSONSubpaths() {
-			if ver := readBuildJSONVersion(filepath.Join(root, sub)); ver != "" {
-				return ver
+		for _, root := range roots {
+			for _, sub := range polystrataBuildJSONSubpaths() {
+				if ver := readBuildJSONVersion(filepath.Join(root, sub)); ver != "" {
+					return ver
+				}
 			}
 		}
 	}

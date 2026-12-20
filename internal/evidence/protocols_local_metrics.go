@@ -58,7 +58,7 @@ func verifyLocalModelsBody(raw, servedModel, family string) error {
 		}
 		items[i] = m
 	}
-	if strataFamilies[family] {
+	if isEvidenceRuntimeConfigFamily(family) {
 		var primary, aliases []map[string]any
 		for _, item := range items {
 			if _, hasAlias := item["alias_of"]; hasAlias {
@@ -120,7 +120,7 @@ func ParseLocalService(family string, payload, config, health map[string]any, ex
 	cond, _ := asMap(config["conditions"])
 	served, _ := eng["served_model"].(string)
 	expectedCtx, _ := asInt64(cond["context_size"])
-	if strataFamilies[family] {
+	if isEvidenceRuntimeConfigFamily(family) {
 		if health == nil || health["service"] != "strata" || health["loaded"] != true {
 			return nil, NewEvidenceError("local_engine_queue_evidence_invalid")
 		}

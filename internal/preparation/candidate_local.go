@@ -54,7 +54,7 @@ func candResolveModelDefaults(ctx context.Context, bctx *candBatchContext, out s
 			logRoot = gp
 		}
 		psLogPath := filepath.Join(logRoot, "logs", "polystrata-engine.log")
-		res, err := ResolvePolystrataModel(PolystrataResolveOptions{
+		resolveOpts := PolystrataResolveOptions{
 			Ctx:            ctx,
 			Installation:   bctx.installation,
 			ModelInput:     bctx.modelInput,
@@ -67,7 +67,16 @@ func candResolveModelDefaults(ctx context.Context, bctx *candBatchContext, out s
 			ManagedLogPath: psLogPath,
 			MinContext:     bctx.polystrataMinCtx,
 			GPUProbe:       bctx.opts.GPUProbe,
-		})
+		}
+		var (
+			res PolystrataResolvedModel
+			err error
+		)
+		if bctx.family == "strata" {
+			res, err = ResolveStrataModel(resolveOpts)
+		} else {
+			res, err = ResolvePolystrataModel(resolveOpts)
+		}
 		if err != nil {
 			return candPreparedLaunch{}, err
 		}

@@ -202,6 +202,18 @@ func startupStrata(cwd string, network []string, opts LocalLaunchOptions) ([]str
 	if opts.PolystrataConfig == "" {
 		return nil, provisioning.NewPrepError("polystrata_config_required", 2, nil)
 	}
+	serverPy := config.ResolveStrataServerScript(cwd)
+	if serverPy == "" {
+		serverPy = filepath.Join(cwd, "serve", "server.py")
+	}
+	args := []string{serverPy, "--engine", "strata", "--config", opts.PolystrataConfig}
+	return append(args, network...), nil
+}
+
+func startupPolystrata(cwd string, network []string, opts LocalLaunchOptions) ([]string, error) {
+	if opts.PolystrataConfig == "" {
+		return nil, provisioning.NewPrepError("polystrata_config_required", 2, nil)
+	}
 	serverPy := config.ResolvePolystrataServerScript(cwd)
 	if serverPy == "" {
 		serverPy = filepath.Join(cwd, "serve", "server.py")
@@ -368,16 +380,18 @@ func BuildLocalLaunchSpec(opts LocalLaunchOptions) (LocalLaunchSpec, error) {
 		args []string
 		err  error
 	)
-	switch {
-	case isStrataFamily(family):
+	switch family {
+	case "strata":
 		args, err = startupStrata(cwd, network, opts)
-	case family == "omlx":
+	case "polystrata":
+		args, err = startupPolystrata(cwd, network, opts)
+	case "omlx":
 		args = startupOMLX(opts.Installation, opts.ModelPath, network, opts)
-	case family == "llama-cpp":
+	case "llama-cpp":
 		args = startupLlamaCpp(opts.ModelPath, opts.ServedModel, opts.ContextSize, network, system, opts)
-	case family == "ninfer":
+	case "ninfer":
 		args, err = startupNinfer(opts.ModelPath, opts.ServedModel, opts.ContextSize, network, opts)
-	case family == "mlx-lm" || family == "vllm":
+	case "mlx-lm", "vllm":
 		args, err = startupPythonOpenAI(family, network, system, opts)
 	default:
 		return LocalLaunchSpec{}, provisioning.NewPrepError("local_engine_family_unsupported", 2, nil)

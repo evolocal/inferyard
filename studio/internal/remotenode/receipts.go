@@ -300,8 +300,8 @@ func (s *ReceiptStore) StopService(ctx context.Context, serviceID string, timeou
 	if timeout <= 0 {
 		timeout = s.stopTimeout
 	}
-	if rec.Status == "running" && rec.Port > 0 && isStrataServiceFamily(rec.Family) {
-		unloadStrataService(ctx, rec.Port)
+	if rec.Status == "running" && rec.Port > 0 && supportsGracefulUnload(rec.Family) {
+		unloadEngineService(ctx, rec.Family, rec.Port)
 	}
 	if err := s.terminateVerifiedProcess(ctx, rec.PID, rec.StartTicks, timeout); err != nil {
 		return ServiceRecord{}, err

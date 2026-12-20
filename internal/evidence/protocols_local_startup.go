@@ -19,7 +19,7 @@ func ValidateLocalStartupArguments(config map[string]any) error {
 	if !ok {
 		return &PreflightError{Code: "local_engine_entrypoint_mismatch"}
 	}
-	if strataFamilies[family] {
+	if isEvidenceRuntimeConfigFamily(family) {
 		if len(args) < 3 {
 			return &PreflightError{Code: "local_engine_entrypoint_mismatch"}
 		}
@@ -46,7 +46,7 @@ func ValidateLocalStartupArguments(config map[string]any) error {
 	}
 	var modelArg string
 	var err error
-	if directoryFamilies[family] {
+	if isEvidenceDirectoryFamily(family) {
 		tail, tErr := stripPythonEntrypoint(family, args)
 		if tErr != nil {
 			return tErr

@@ -36,7 +36,7 @@ type polystrataTarget struct {
 }
 
 func isPolystrataRoot(dir string) bool {
-	if !isDir(dir) || config.ResolvePolystrataServerScript(dir) == "" {
+	if !isDir(dir) || isStrataRoot(dir) || config.ResolvePolystrataServerScript(dir) == "" {
 		return false
 	}
 	return config.ResolvePolystrataSetupScript(dir) != "" || isRegularFile(filepath.Join(dir, "polystrata.py"))
@@ -92,13 +92,11 @@ func inferPolystrataRoot(executable, system string) string {
 	return ""
 }
 
-func polystrataRuntimeRoots(root, executable, system string) []string {
+func polystrataRuntimeRoots(root, executable, _ string) []string {
 	dirs := []string{
 		filepath.Join(root, "serve"),
 		filepath.Join(root, "terminal", "serve"),
 		filepath.Join(root, "terminal", "tools"),
-		filepath.Join(root, "terminal", "strata_control"),
-		filepath.Join(root, "terminal", "strata_cli"),
 	}
 	venvCands := []string{}
 	if executable != "" {
@@ -114,12 +112,6 @@ func polystrataRuntimeRoots(root, executable, system string) []string {
 			break
 		}
 	}
-	if term := config.VersionedTerminal(root); term != "" {
-		for _, n := range []string{"serve", "tools", "strata_control", "strata_cli", "python"} {
-			dirs = append(dirs, filepath.Join(term, n))
-		}
-	}
-	dirs = append(dirs, config.Q4LiteEngineDirs(root, system)...)
 	for _, rel := range polystrataEngineRelDirs {
 		dirs = append(dirs, filepath.Join(append([]string{root}, rel...)...))
 	}
@@ -148,13 +140,10 @@ func polystrataRuntimeRoots(root, executable, system string) []string {
 	return out
 }
 
-func readBuildJSON(root, engineDir, system string) map[string]any {
-	searchDirs := make([]string, 0, len(polystrataEngineRelDirs)+4)
+func readBuildJSON(root, engineDir, _ string) map[string]any {
+	searchDirs := make([]string, 0, len(polystrataEngineRelDirs)+3)
 	if engineDir != "" {
 		searchDirs = append(searchDirs, engineDir)
-	}
-	if q4Dirs := config.Q4LiteEngineDirs(root, system); len(q4Dirs) > 0 {
-		searchDirs = append(searchDirs, q4Dirs[0])
 	}
 	for _, rel := range polystrataEngineRelDirs {
 		searchDirs = append(searchDirs, filepath.Join(append([]string{root}, rel...)...))
@@ -313,21 +302,16 @@ func probePolystrataRoot(
 	if pythonExec == "" {
 		return false
 	}
-	if _, err := config.ValidatePolystrataLayout(resolved, pythonExec, system); err != nil {
+	if _, err := config.ValidatePolystrataOnlyLayout(resolved, pythonExec, system); err != nil {
 		return false
 	}
-	family := polystrataInstallationFamily(resolved)
+	const family = "polystrata"
 	key := dedupeKey{family: family, target: resolved}
 	if seen[key] {
 		return true
 	}
 	seen[key] = true
-	var version string
-	if family == "polystrata" {
-		version = readBuildVersion(resolved, "", system)
-	} else {
-		version = strataReleaseFromDir(resolved)
-	}
+	version := readBuildVersion(resolved, "", system)
 	dataDir := defaultDataDir(resolved)
 	var dataDirVal any
 	if dataDir != "" {
@@ -415,7 +399,6 @@ func collectPolystrataTargets(ctx context.Context, extraPaths []string, home, cw
 	for _, scan := range []struct{ parent, prefix string }{
 		{filepath.Join(cwd, "engines"), "polystrata"},
 		{filepath.Join(home, ".inferyard", "engine"), "polystrata"},
-		{filepath.Join(home, ".local", "share"), "strata"},
 	} {
 		if ctxCancelled(ctx) {
 			return nil

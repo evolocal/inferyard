@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 )
@@ -72,7 +73,7 @@ func LocalRequestBody(cfg map[string]any, prompt string, stream bool) map[string
 		body["cache_prompt"] = false
 	}
 	family := stringVal(eng["family"])
-	if IsStrataFamily(family) {
+	if usesReasoningEffort(family) {
 		model, _ := asMap(cfg["model"])
 		ident := strings.ToLower(strings.Join([]string{
 			stringVal(eng["served_model"]),
@@ -234,6 +235,14 @@ func (a *LocalEngineAdapter) Generate(
 }
 
 func defaultQueueSource(family string) string {
+	if proto, ok := engine.ProtocolOf(family); ok {
+		if proto.Queue.UsesJSONStatus && proto.Queue.StatusFallback != "" {
+			return proto.Queue.StatusFallback
+		}
+		if proto.Queue.PrometheusPath != "" {
+			return proto.Queue.PrometheusPath
+		}
+	}
 	if family == "omlx" {
 		return "/api/status"
 	}
@@ -252,6 +261,17 @@ func (a *LocalEngineAdapter) readQueueSample(
 	if family == "omlx" {
 		obs, err := a.recordOMLXStatus(a.InspectEndpoint(ctx, "/api/status", deadline), signals)
 		return "/api/status", nil, obs, err
+	}
+	if proto, ok := engine.ProtocolOf(family); ok && proto.Queue.PrometheusPath != "" && proto.Queue.StatusFallback != "" {
+		promPath := proto.Queue.PrometheusPath
+		prom := a.InspectEndpoint(ctx, promPath, deadline)
+		signals[promPath] = prom
+		if prom["available"] == true {
+			body := stringVal(prom["body"])
+			return promPath, &body, nil, nil
+		}
+		obs, err := a.polystrataStatus(ctx, deadline, signals)
+		return proto.Queue.StatusFallback, nil, obs, err
 	}
 	if IsStrataFamily(family) {
 		prom := a.InspectEndpoint(ctx, "/metrics/prometheus", deadline)
