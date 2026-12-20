@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.67
+
+- feat(release): host release artifacts on Cloudflare R2 with GitHub fallback (#691)
+- feat(studio): route install completions and missing-model flows with engine context (#692)
+- fix(studio): replace terminal download record on retry (LOCA-22) (#690)
+
 ## 0.0.66
 
 - fix(platforms,preparation,schemas): lower min available memory floor from 1 GiB to 256 MiB (#688)
