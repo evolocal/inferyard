@@ -110,7 +110,10 @@ func validateLabAssetManifest(ident string, eng, model map[string]any) error {
 			continue
 		}
 		parsed = append(parsed, em)
-		b, _ := asInt64(em["bytes"])
+		b, ok := asInt64(em["bytes"])
+		if !ok || b < 0 || b > maxManifestBytes-totalBytes {
+			return &evidence.ContractError{Field: field, Reason: "manifest exceeds resource bounds"}
+		}
 		totalBytes += b
 		rawPath := stringVal(em["path"])
 		if !isWindowsAbsPath(rawPath) {

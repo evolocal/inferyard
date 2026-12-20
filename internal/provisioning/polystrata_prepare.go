@@ -102,6 +102,7 @@ func psRunVenvSubprocess(ctx context.Context, cmdArgs []string, proxyOrigin stri
 	if err != nil {
 		return err
 	}
+	runEnv = SanitizeInstallGitEnv(runEnv)
 	cCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cCtx, cmdArgs[0], cmdArgs[1:]...)

@@ -82,15 +82,16 @@ func probeOptionalSize(ctx context.Context, client *HTTPClient, rawURL, token st
 	return nil
 }
 
-func ensureSafeSubdirs(outPath, relDir string) error {
+func ensureSafeSubdirs(outPath, relDir string) ([]string, error) {
 	if relDir == "" || relDir == "." {
-		return nil
+		return nil, nil
 	}
 	root, err := os.OpenRoot(outPath)
 	if err != nil {
-		return diskErr(err)
+		return nil, diskErr(err)
 	}
 	defer root.Close()
+	var created []string
 	cur := ""
 	for _, seg := range strings.Split(relDir, "/") {
 		if seg == "" || seg == "." {
@@ -103,13 +104,15 @@ func ensureSafeSubdirs(outPath, relDir string) error {
 		}
 		if info, err := root.Lstat(cur); err == nil {
 			if !isNonSymlinkDir(info) {
-				return NewPrepError("output_exists", 2, nil)
+				return created, NewPrepError("output_exists", 2, nil)
 			}
 		} else if err := root.Mkdir(cur, 0o755); err != nil {
-			return diskErr(err)
+			return created, diskErr(err)
+		} else {
+			created = append(created, cur)
 		}
 	}
-	return nil
+	return created, nil
 }
 
 func finalizeBundleDownload(
@@ -129,16 +132,23 @@ func finalizeBundleDownloadWithCompanions(
 	emitter *ProgressEmitter, recordFields map[string]any, includeShards bool,
 	companions []resolvedModelCompanion, primaryRelPath string,
 ) ([]map[string]any, int64, string, error) {
+	var publishedFiles, createdDirs []string
 	cleanup := func() {
 		if opts.Resume {
 			CleanupParts(outPath, "source.json.part")
-			return
+		} else {
+			names := make([]string, 0, len(allowedParts))
+			for k := range allowedParts {
+				names = append(names, k)
+			}
+			CleanupParts(outPath, names...)
 		}
-		names := make([]string, 0, len(allowedParts))
-		for k := range allowedParts {
-			names = append(names, k)
+		for i := len(publishedFiles) - 1; i >= 0; i-- {
+			_ = os.Remove(filepath.Join(append([]string{outPath}, strings.Split(publishedFiles[i], "/")...)...))
 		}
-		CleanupParts(outPath, names...)
+		for i := len(createdDirs) - 1; i >= 0; i-- {
+			_ = os.Remove(filepath.Join(append([]string{outPath}, strings.Split(createdDirs[i], "/")...)...))
+		}
 	}
 	var combinedTotal *int64
 	var sumKnown int64
@@ -168,7 +178,9 @@ func finalizeBundleDownloadWithCompanions(
 
 	entries := make([]map[string]any, 0, len(downloaded))
 	for _, item := range downloaded {
-		if err := ensureSafeSubdirs(outPath, path.Dir(item.relPath)); err != nil {
+		dirs, err := ensureSafeSubdirs(outPath, path.Dir(item.relPath))
+		createdDirs = append(createdDirs, dirs...)
+		if err != nil {
 			cleanup()
 			return nil, 0, "", err
 		}
@@ -177,6 +189,7 @@ func finalizeBundleDownloadWithCompanions(
 			cleanup()
 			return nil, 0, "", diskErr(err)
 		}
+		publishedFiles = append(publishedFiles, item.relPath)
 		entries = append(entries, map[string]any{"path": item.relPath, "sha256": item.sha256, "size": item.size})
 	}
 	if err := SyncDirectory(outPath); err != nil {

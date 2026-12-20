@@ -304,6 +304,15 @@ func (s *Service) readAndApplySpeedResult(t *runEntry, state *string, failure **
 	}
 }
 
+func isSpeedExecutionPhase(stage string) bool {
+	switch stage {
+	case "preparing", "binding", "planning", "measuring", "reading":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Service) executeContextSpeed(t *runEntry) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
@@ -329,7 +338,10 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 	s.cleanupContextSpeedOps(t)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t.Task.State, t.Task.Error, t.Task.FinishedAt, t.Task.ContextSpeed.Stage = state, failure, ptr(now()), state
+	t.Task.State, t.Task.Error, t.Task.FinishedAt = state, failure, ptr(now())
+	if (state != "failed" && state != "cancelled") || !isSpeedExecutionPhase(t.Task.ContextSpeed.Stage) {
+		t.Task.ContextSpeed.Stage = state
+	}
 	s.pruneTerminalRunsLocked()
 	s.state(t)
 }

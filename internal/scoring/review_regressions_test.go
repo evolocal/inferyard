@@ -323,3 +323,64 @@ func TestWave2AMathUnitsAndSVGRewindParity(t *testing.T) {
 		t.Fatalf("rewindDocStart(wrapped non-chained) = %d, want 7", got)
 	}
 }
+
+func TestSVGNamespacePrefixesAndQuotedTagExtraction(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"undeclared_attr_prefix_matching_uri", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:a="foo"><g foo:x="1"/></svg>`, "malformed"},
+		{"undeclared_elem_prefix_matching_uri", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:a="foo"><foo:g/></svg>`, "malformed"},
+		{"declared_attr_prefix", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:a="foo"><g a:x="1"/></svg>`, "ok"},
+		{"clear_default_ns", `<svg xmlns="http://www.w3.org/2000/svg"><g xmlns=""><circle r="1"/></g></svg>`, "ok"},
+		{"clear_default_ns_keeps_prefixes", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g xmlns=""><use xlink:href="#a"/></g></svg>`, "ok"},
+		{"prefix_out_of_scope", `<svg xmlns="http://www.w3.org/2000/svg"><g xmlns:a="http://ex.com"><a:rect/></g><a:circle/></svg>`, "malformed"},
+		{"mismatched_prefix_close", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:a="u" xmlns:b="u"><a:g></b:g></svg>`, "malformed"},
+		{"duplicate_expanded_attr", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:a="u" xmlns:b="u" a:x="1" b:x="2"/>`, "malformed"},
+		{"duplicate_raw_attr", `<svg xmlns="http://www.w3.org/2000/svg"><g x="1" x="2"/></svg>`, "malformed"},
+		{"rebind_xml_wrong_uri", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xml="http://wrong.example"/>`, "malformed"},
+		{"declare_xmlns_prefix", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xmlns="http://ex.com"/>`, "malformed"},
+		{"bind_other_to_xml_uri", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:a="http://www.w3.org/XML/1998/namespace"/>`, "malformed"},
+		{"builtin_xml_prefix", `<svg xmlns="http://www.w3.org/2000/svg"><text xml:space="preserve">ok</text></svg>`, "ok"},
+		{"rebind_prefix_in_child", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:a="foo"><g xmlns:a="bar"><a:rect/></g></svg>`, "ok"},
+		{"child_default_ns", `<svg xmlns="http://www.w3.org/2000/svg"><g xmlns="http://example.com"><circle/></g></svg>`, "ok"},
+		{"wrong_root_default_ns", `<svg xmlns="http://example.com"><circle/></svg>`, "malformed"},
+		{"prefixed_svg_root_fenced", "```svg\n<s:svg xmlns:s=\"http://www.w3.org/2000/svg\"><s:circle r=\"1\"/></s:svg>\n```", "ok"},
+		{"escaped_close_svg_in_attr", `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note="&lt;/svg&gt;">ok</desc><circle r="1"/></svg>`, "ok"},
+		{"escaped_open_svg_in_attr", `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note="&lt;svg&gt;">ok</desc><circle r="1"/></svg>`, "ok"},
+		{"quoted_gt_in_attr", `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note="a > b">ok</desc><circle r="1"/></svg>`, "ok"},
+		{"pi_with_close_svg", `<svg xmlns="http://www.w3.org/2000/svg"><?pi data="</svg>"?><circle r="1"/></svg>`, "ok"},
+		{"double_colon_attr", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:a="foo"><g a:b:c="1"/></svg>`, "malformed"},
+	} {
+		got := InspectSVGContent(tc.raw)
+		if got.Status != tc.want {
+			t.Errorf("%s: InspectSVGContent = %q, want %q (raw=%s)", tc.name, got.Status, tc.want, tc.raw)
+		}
+		if tc.want == "ok" && !strings.HasPrefix(tc.raw, "```") && got.SVG != nil && *got.SVG != tc.raw {
+			t.Errorf("%s: extracted SVG = %q, want %q", tc.name, *got.SVG, tc.raw)
+		}
+	}
+
+	// Verify ExtractSVG keeps balanced extraction on quoted <svg> / </svg> across non-svg tags,
+	// while InspectSVGContent keeps strict XML validation (unescaped '<' in attr values is malformed XML 1.0).
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"quoted_close_svg_in_attr", `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note="</svg>">ok</desc><circle r="1"/></svg>`, `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note="</svg>">ok</desc><circle r="1"/></svg>`},
+		{"single_quoted_close_svg_in_attr", `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note='</svg>'>ok</desc><circle r="1"/></svg>`, `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note='</svg>'>ok</desc><circle r="1"/></svg>`},
+		{"quoted_gt_and_close_svg", `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note="a > b </svg>">ok</desc><circle r="1"/></svg>`, `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note="a > b </svg>">ok</desc><circle r="1"/></svg>`},
+		{"nested_svg_with_quoted_close", `<svg xmlns="http://www.w3.org/2000/svg"><svg><desc data-note="</svg>">ok</desc></svg></svg>`, `<svg xmlns="http://www.w3.org/2000/svg"><svg><desc data-note="</svg>">ok</desc></svg></svg>`},
+		{"quoted_open_svg_trailing", `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note="<svg>">ok</desc></svg> trailing <svg/>`, `<svg xmlns="http://www.w3.org/2000/svg"><desc data-note="<svg>">ok</desc></svg>`},
+	} {
+		extracted, ok := ExtractSVG(tc.raw)
+		if !ok || extracted != tc.want {
+			t.Errorf("%s: ExtractSVG = (%q, %v), want (%q, true)", tc.name, extracted, ok, tc.want)
+		}
+		if got := InspectSVGContent(tc.raw); got.Status != "malformed" {
+			t.Errorf("%s: InspectSVGContent = %q, want malformed under strict XML 1.0", tc.name, got.Status)
+		}
+	}
+}

@@ -251,12 +251,14 @@ func acquireSingleFileModel(
 	if err != nil {
 		return nil, err
 	}
+	var publishedFiles []string
 	cleanupOnErr := func() {
 		if opts.Resume {
 			CleanupParts(outPath, "source.json.part")
 		} else {
 			CleanupParts(outPath, temporary, "source.json.part")
 		}
+		CleanupParts(outPath, publishedFiles...)
 	}
 	downloadURL := buildFileDownloadURLWithEndpoint(source.Platform, source.Repository, source.Revision, source.Path, opts.HFEndpoint)
 	var authOrigin *URLOrigin
@@ -273,13 +275,18 @@ func acquireSingleFileModel(
 	})
 	if err != nil {
 		cleanupOnErr()
-		return nil, err
+		return nil, wrapDownloadOriginError(downloadURL, err)
 	}
 	sz := dlRes.Bytes
 	emitter.Emit("preparing", sz, &sz, nil, nil, nil, "", false)
-	if err := PublishFile(outPath, temporary, name); err != nil {
+	if err := renamePathWithRetry(filepath.Join(outPath, temporary), filepath.Join(outPath, name), false); err != nil {
 		cleanupOnErr()
-		return nil, err
+		return nil, diskErr(err)
+	}
+	publishedFiles = append(publishedFiles, name)
+	if err := SyncDirectory(outPath); err != nil {
+		cleanupOnErr()
+		return nil, diskErr(err)
 	}
 	record := map[string]any{
 		"definition": ModelSourceDefinitionV3, "parser": ModelSourceParser,
@@ -291,9 +298,12 @@ func acquireSingleFileModel(
 		cleanupOnErr()
 		return nil, err
 	}
-	if err := PublishFile(outPath, "source.json.part", "source.json"); err != nil {
+	if err := renamePathWithRetry(filepath.Join(outPath, "source.json.part"), filepath.Join(outPath, "source.json"), false); err != nil {
 		cleanupOnErr()
-		return nil, err
+		return nil, diskErr(err)
+	}
+	if err := SyncDirectory(outPath); err != nil {
+		return nil, diskErr(err)
 	}
 	return map[string]any{
 		"out": outPath, "model": filepath.Join(outPath, name),
@@ -449,7 +459,7 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 	}
 	cause, ok := shouldFallbackToOfficial(ctx, opts, sourceURL, fromHF, err)
 	if !ok {
-		return nil, err
+		return nil, unwrapDownloadOriginError(err)
 	}
 	fallback := opts
 	fallback.HFEndpoint = officialHFEndpoint
@@ -457,7 +467,7 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 	fallback.RestartInPlace = true
 	res, _, _, fbErr := acquireModelOnce(ctx, fallback)
 	if fbErr != nil {
-		return nil, fbErr
+		return nil, unwrapDownloadOriginError(fbErr)
 	}
 	if res != nil {
 		res["mirror_fallback"] = true

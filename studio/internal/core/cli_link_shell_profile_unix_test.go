@@ -265,7 +265,7 @@ func TestUnixPathExportLineEscapingAndControlCharRejection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unixPathExportLine(%s) unexpected error: %v", kind, err)
 		}
-		want := `export PATH="/opt/\$(touch /tmp/pwn)/\"quoted\"/\` + "`id`" + `\\end:$PATH"`
+		want := `export PATH="/opt/\$(touch /tmp/pwn)/\"quoted\"/\` + "`id\\" + "`" + `\\end:$PATH"`
 		if got != want {
 			t.Fatalf("unixPathExportLine(%s) =\n  %s\nwant\n  %s", kind, got, want)
 		}

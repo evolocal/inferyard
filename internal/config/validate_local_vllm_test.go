@@ -136,3 +136,99 @@ func TestValidateMinAvailableMemoryBytesFloor(t *testing.T) {
 		t.Fatalf("min_available_memory_bytes=%d (< 256 MiB) should be rejected", floor-1)
 	}
 }
+
+func TestValidateLabAssetManifestOverflowBounds(t *testing.T) {
+	h := strings.Repeat("a", 64)
+	mkManifest := func(firstBytes, secondBytes any) map[string]any {
+		return map[string]any{
+			"asset_manifest": []any{
+				map[string]any{"path": `C:\models\a.gguf`, "role": "model", "bytes": firstBytes, "sha256": h},
+				map[string]any{"path": `C:\bin\b.exe`, "role": "engine", "bytes": secondBytes, "sha256": h},
+			},
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		first any
+		sec   any
+	}{
+		{"int64 overflow", int64(1<<63 - 1), int64(10)},
+		{"uint64 above MaxInt64", uint64(1 << 63), int64(1)},
+		{"negative bytes", int64(-1), int64(1)},
+		{"sum over 64GiB", int64(40 << 30), int64(40 << 30)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateLabAssetManifest("kvmem", mkManifest(tc.first, tc.sec), map[string]any{})
+			var ce *evidence.ContractError
+			if !errors.As(err, &ce) || ce.Reason != "manifest exceeds resource bounds" {
+				t.Fatalf("err = %v, want ContractError(manifest exceeds resource bounds)", err)
+			}
+		})
+	}
+}
+
+func TestConfigSchemaMatchesRuntimeValidation(t *testing.T) {
+	// D3-18: local_openai_v1 ninfer accepts kind=ninfer (.ninfer) on metal/cuda/cpu and rejects gguf/hip.
+	ninferCfg := sampleLocalDirectoryConfig("ninfer", "cuda")
+	ninferCfg["model"].(map[string]any)["kind"] = "ninfer"
+	ninferCfg["model"].(map[string]any)["local_path"] = "/tmp/model.ninfer"
+	if err := ValidateRuntimeConfig(ninferCfg); err != nil {
+		t.Fatalf("local ninfer cuda/.ninfer should be valid, got %v", err)
+	}
+	ninferHip := deepCopyMap(ninferCfg)
+	ninferHip["engine"].(map[string]any)["backend"] = "hip"
+	var ce *evidence.ContractError
+	if err := ValidateRuntimeConfig(ninferHip); !errors.As(err, &ce) || ce.Field != "config.engine.backend" {
+		t.Fatalf("local ninfer hip err = %v, want ContractError on config.engine.backend", err)
+	}
+	ninferGGUF := deepCopyMap(ninferCfg)
+	ninferGGUF["model"].(map[string]any)["kind"] = "gguf"
+	ninferGGUF["model"].(map[string]any)["local_path"] = "/tmp/model.gguf"
+	if err := ValidateRuntimeConfig(ninferGGUF); !errors.As(err, &ce) || ce.Field != "config.model.kind" {
+		t.Fatalf("local ninfer gguf err = %v, want ContractError on config.model.kind", err)
+	}
+
+	// D3-18: branch 2 rejects vllm/hip at schema level too.
+	if err := validateConfigSchema("config", sampleLocalDirectoryConfig("vllm", "hip")); !errors.As(err, &ce) || ce.Field != "config.engine.backend" {
+		t.Fatalf("schema vllm hip err = %v, want ContractError on config.engine.backend", err)
+	}
+	// D3-18: macos_power_policy coupling enforced at schema level.
+	badPP := sampleLocalDirectoryConfig("mlx-lm", "metal")
+	badPP["conditions"].(map[string]any)["macos_power_policy"] = map[string]any{
+		"source": "macos.iokit.power-policy.v1", "ac_online": true,
+		"low_power_mode": int64(0), "power_mode": "unsupported", "power_mode_supported": true,
+	}
+	if err := validateConfigSchema("config", badPP); err == nil {
+		t.Fatal("schema should reject power_mode_supported=true with power_mode=unsupported")
+	}
+
+	// D3-18: branch 0 legacy adapter rejects model.kind=ninfer at schema level.
+	legacy, err := LoadConfig(validFixturePath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy["model"].(map[string]any)["kind"] = "ninfer"
+	if err := validateConfigSchema("config_input", legacy); err == nil {
+		t.Fatal("schema should reject legacy adapter model.kind=ninfer")
+	}
+
+	// D3-17 & D3-18: branch 1 lab ninfer keeps model.kind=ninfer and enforces asset_manifest bytes <= 64 GiB.
+	h := strings.Repeat("a", 64)
+	labNinfer := deepCopyMap(legacy)
+	labNinfer["model"].(map[string]any)["kind"] = "ninfer"
+	labNinfer["model"].(map[string]any)["bytes"] = int64(1024)
+	labNinfer["model"].(map[string]any)["sha256"] = h
+	labNinfer["engine"].(map[string]any)["adapter"] = "ninfer"
+	labNinfer["engine"].(map[string]any)["backend"] = "cuda"
+	labNinfer["engine"].(map[string]any)["working_directory"] = `C:\lab`
+	labNinfer["engine"].(map[string]any)["asset_manifest"] = []any{
+		map[string]any{"path": `C:\models\a.ninfer`, "role": "model", "bytes": int64(68719476736), "sha256": h},
+	}
+	if err := validateConfigSchema("config", labNinfer); err != nil {
+		t.Fatalf("schema should accept branch 1 lab ninfer at 64 GiB max, got %v", err)
+	}
+	labNinfer["engine"].(map[string]any)["asset_manifest"].([]any)[0].(map[string]any)["bytes"] = int64(68719476737)
+	if err := validateConfigSchema("config", labNinfer); err == nil {
+		t.Fatal("schema should reject asset_manifest bytes above 64 GiB")
+	}
+}

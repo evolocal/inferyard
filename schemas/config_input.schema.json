@@ -47,8 +47,7 @@
             "kind": {
               "type": "string",
               "enum": [
-                "gguf",
-                "ninfer"
+                "gguf"
               ]
             },
             "bytes": {
@@ -404,7 +403,8 @@
               "enum": [
                 "gguf",
                 "directory",
-                "strata"
+                "strata",
+                "ninfer"
               ]
             },
             "local_path": {
@@ -784,6 +784,197 @@
         "definition",
         "safety"
       ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "family": {
+                    "enum": [
+                      "mlx-lm",
+                      "omlx"
+                    ]
+                  }
+                },
+                "required": [
+                  "family"
+                ]
+              }
+            },
+            "required": [
+              "engine"
+            ]
+          },
+          "then": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "backend": {
+                    "const": "metal"
+                  }
+                }
+              },
+              "model": {
+                "properties": {
+                  "kind": {
+                    "const": "directory"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "family": {
+                    "const": "vllm"
+                  }
+                },
+                "required": [
+                  "family"
+                ]
+              }
+            },
+            "required": [
+              "engine"
+            ]
+          },
+          "then": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "backend": {
+                    "enum": [
+                      "metal",
+                      "cuda",
+                      "cpu"
+                    ]
+                  }
+                }
+              },
+              "model": {
+                "properties": {
+                  "kind": {
+                    "const": "directory"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "family": {
+                    "const": "llama-cpp"
+                  }
+                },
+                "required": [
+                  "family"
+                ]
+              }
+            },
+            "required": [
+              "engine"
+            ]
+          },
+          "then": {
+            "properties": {
+              "model": {
+                "properties": {
+                  "kind": {
+                    "const": "gguf"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "family": {
+                    "enum": [
+                      "polystrata",
+                      "strata"
+                    ]
+                  }
+                },
+                "required": [
+                  "family"
+                ]
+              }
+            },
+            "required": [
+              "engine"
+            ]
+          },
+          "then": {
+            "properties": {
+              "model": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "gguf",
+                      "directory",
+                      "strata"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "family": {
+                    "const": "ninfer"
+                  }
+                },
+                "required": [
+                  "family"
+                ]
+              }
+            },
+            "required": [
+              "engine"
+            ]
+          },
+          "then": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "backend": {
+                    "enum": [
+                      "metal",
+                      "cuda",
+                      "cpu"
+                    ]
+                  }
+                }
+              },
+              "model": {
+                "properties": {
+                  "kind": {
+                    "const": "ninfer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
       "additionalProperties": false
     }
   ],
@@ -809,7 +1000,8 @@
           },
           "bytes": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 68719476736
           },
           "sha256": {
             "type": "string",
@@ -1207,6 +1399,40 @@
         "low_power_mode",
         "power_mode",
         "power_mode_supported"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "power_mode_supported": {
+                "const": true
+              }
+            },
+            "required": [
+              "power_mode_supported"
+            ]
+          },
+          "then": {
+            "properties": {
+              "power_mode": {
+                "type": "integer",
+                "enum": [
+                  0,
+                  1,
+                  2
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "power_mode": {
+                "type": "string",
+                "const": "unsupported"
+              }
+            }
+          }
+        }
       ],
       "additionalProperties": false
     },

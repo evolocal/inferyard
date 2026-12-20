@@ -3,8 +3,11 @@ package canonicaljson
 import (
 	"encoding/json"
 	"math"
+	"math/big"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"inferyard/internal/embedded"
 )
@@ -165,3 +168,193 @@ func BenchmarkParseStrictEventRow(b *testing.B) {
 		}
 	}
 }
+
+type testValMarshaler struct{ V float64 }
+
+func (m testValMarshaler) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct{ F float64 }{F: m.V})
+}
+
+type testPtrMarshaler struct{ V float64 }
+
+func (m *testPtrMarshaler) MarshalJSON() ([]byte, error) {
+	return []byte(`{"z":1.0,"a":-0.0}`), nil
+}
+
+type testTextKey struct{ S string }
+
+func (k testTextKey) MarshalText() ([]byte, error) { return []byte(k.S), nil }
+
+type testZeroFlag bool
+
+func (z testZeroFlag) IsZero() bool { return !bool(z) }
+
+type testNamedFloat float64
+type testNamedFloat32 float32
+type testNamedByte byte
+type testNamedMap map[string]float64
+
+type testHiddenEmbed struct {
+	HiddenF float64
+}
+
+func TestReflectFloatPrecisionAndSemantics(t *testing.T) {
+	negZero := math.Copysign(0, -1)
+	negZero32 := float32(math.Copysign(0, -1))
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	type embeddedBase struct {
+		Base float64 `json:"base"`
+	}
+	type payload struct {
+		embeddedBase
+		testHiddenEmbed
+		NilEmbed    *embeddedBase
+		X           float64         `json:"x"`
+		NegZero     float64         `json:"neg_zero"`
+		F32         float32         `json:"f32"`
+		NegF32      float32         `json:"neg_f32"`
+		Named       testNamedFloat  `json:"named"`
+		Named32     testNamedFloat32 `json:"named32"`
+		Num         json.Number     `json:"num"`
+		Big         *big.Int        `json:"big"`
+		Bytes       []byte          `json:"bytes"`
+		NamedBytes  []testNamedByte `json:"named_bytes"`
+		Raw         json.RawMessage `json:"raw"`
+		RawNil      json.RawMessage `json:"raw_nil"`
+		Time        time.Time       `json:"time"`
+		ValM        testValMarshaler
+		PtrM        *testPtrMarshaler
+		NilPtrM     *testPtrMarshaler
+		OmitInt     int          `json:"omit_int,omitempty"`
+		OmitZero    testZeroFlag `json:"omit_zero,omitzero"`
+		Quoted      int          `json:"quoted,string"`
+		Dash        string       `json:"-"`
+		LiteralDash string       `json:"-,"`
+		MapF        map[string]float64
+		NamedMap    testNamedMap
+		SliceF32    []float32
+		ArrF64      [2]float64
+		unexported  float64
+	}
+	bigVal, _ := new(big.Int).SetString("123456789012345678901234567890", 10)
+	in := payload{
+		embeddedBase:    embeddedBase{Base: 2.0},
+		testHiddenEmbed: testHiddenEmbed{HiddenF: 3.0},
+		X:               1.0,
+		NegZero:         negZero,
+		F32:             1.0,
+		NegF32:          negZero32,
+		Named:           testNamedFloat(4.0),
+		Named32:         testNamedFloat32(negZero32),
+		Num:             json.Number("9007199254740993"),
+		Big:             bigVal,
+		Bytes:           []byte("hi"),
+		NamedBytes:      []testNamedByte("hi"),
+		Raw:             json.RawMessage(`{"b":1.0,"a":-0.0}`),
+		Time:            ts,
+		ValM:            testValMarshaler{V: 5.5},
+		PtrM:            &testPtrMarshaler{V: 9},
+		Quoted:          7,
+		Dash:            "skip",
+		LiteralDash:     "keep",
+		MapF:            map[string]float64{"X": 1.0, "Z": negZero},
+		NamedMap:        testNamedMap{"k": 1.0},
+		SliceF32:        []float32{1.0, negZero32},
+		ArrF64:          [2]float64{1.0, negZero},
+		unexported:      99,
+	}
+	got, err := Marshal(in, Options{})
+	if err != nil {
+		t.Fatalf("Marshal(struct): %v", err)
+	}
+	want := `{"-":"keep","ArrF64":[1.0,-0.0],"HiddenF":3.0,"MapF":{"X":1.0,"Z":-0.0},"NamedMap":{"k":1.0},"NilEmbed":null,"NilPtrM":null,"PtrM":{"a":-0.0,"z":1.0},"SliceF32":[1.0,-0.0],"ValM":{"F":5.5},"base":2.0,"big":123456789012345678901234567890,"bytes":"aGk=","f32":1.0,"named":4.0,"named32":-0.0,"named_bytes":"aGk=","neg_f32":-0.0,"neg_zero":-0.0,"num":9007199254740993,"quoted":"7","raw":{"a":-0.0,"b":1.0},"raw_nil":null,"time":"2026-01-02T03:04:05Z","x":1.0}`
+	if string(got) != want {
+		t.Fatalf("Marshal(struct) mismatch:\n got=%s\nwant=%s", string(got), want)
+	}
+
+	// Ambiguous embedded fields sharing a json tag cancel out (built via StructOf to satisfy go vet).
+	embA := reflect.StructOf([]reflect.StructField{{Name: "Dup", Type: reflect.TypeOf(0), Tag: `json:"dup"`}})
+	embB := reflect.StructOf([]reflect.StructField{
+		{Name: "Dup", Type: reflect.TypeOf(0), Tag: `json:"dup"`},
+		{Name: "Extra", Type: reflect.TypeOf(0), Tag: `json:"-"`},
+	})
+	ambig := reflect.StructOf([]reflect.StructField{
+		{Name: "A", Type: embA, Anonymous: true},
+		{Name: "B", Type: embB, Anonymous: true},
+		{Name: "Keep", Type: reflect.TypeOf(0.0), Tag: `json:"keep"`},
+	})
+	av := reflect.New(ambig).Elem()
+	av.Field(0).Field(0).SetInt(1)
+	av.Field(1).Field(0).SetInt(2)
+	av.Field(2).SetFloat(1.0)
+	if ambigGot, err := Marshal(av.Interface(), Options{}); err != nil || string(ambigGot) != `{"keep":1.0}` {
+		t.Fatalf("ambiguous embed = %q, err=%v; want {\"keep\":1.0}", string(ambigGot), err)
+	}
+
+	// Reject non-finite float inside struct, map, and []float32.
+	for name, bad := range map[string]any{
+		"struct": struct{ X float64 }{X: math.NaN()},
+		"map":    map[string]float64{"X": math.Inf(1)},
+		"f32":    []float32{float32(math.Inf(-1))},
+	} {
+		if _, err := Marshal(bad, Options{}); err == nil {
+			t.Errorf("expected error for non-finite float in %s", name)
+		}
+	}
+
+	// Non-addressable pointer-receiver marshaler must not invoke MarshalJSON (matches encoding/json).
+	gotVal, err := Marshal(struct{ P testPtrMarshaler }{P: testPtrMarshaler{V: 1.0}}, Options{})
+	if err != nil {
+		t.Fatalf("Marshal(non-addr ptr marshaler): %v", err)
+	}
+	if string(gotVal) != `{"P":{"V":1.0}}` {
+		t.Fatalf("Marshal(non-addr ptr marshaler) = %s, want {\"P\":{\"V\":1.0}}", string(gotVal))
+	}
+
+	// Cyclic pointer, map, and slice must return errors instead of overflowing the stack.
+	type node struct {
+		Next *node `json:"next"`
+	}
+	n := &node{}
+	n.Next = n
+	if _, err := Marshal(n, Options{}); err == nil {
+		t.Error("expected error for cyclic struct pointer")
+	}
+	cyclicMap := map[string]any{}
+	cyclicMap["self"] = cyclicMap
+	if _, err := Marshal(cyclicMap, Options{}); err == nil {
+		t.Error("expected error for cyclic map")
+	}
+	cyclicSlice := []any{nil}
+	cyclicSlice[0] = cyclicSlice
+	if _, err := Marshal(cyclicSlice, Options{}); err == nil {
+		t.Error("expected error for cyclic slice")
+	}
+}
+
+func TestRejectsInvalidUTF8AndCollidingObjectKeys(t *testing.T) {
+	cases := map[string]any{
+		"map_any_dup":     map[string]any{"\x80": 1, "\x81": 2},
+		"map_any_single":  map[string]any{"\xff": 1},
+		"map_str":         map[string]string{"\x80": "a", "\x81": "b"},
+		"map_float":       map[string]float64{"\x80": 1.0},
+		"named_map_str":   testNamedMap{"\x80": 1.0},
+		"text_key_utf8":   map[testTextKey]int{{S: "\x80"}: 1},
+	}
+	for name, val := range cases {
+		if out, err := Marshal(val, Options{}); err == nil {
+			t.Errorf("%s: expected error for invalid UTF-8 key, got %s", name, string(out))
+		}
+	}
+	if out, err := Marshal(map[testCollidingKey]int{{ID: 1, Out: "same"}: 1, {ID: 2, Out: "same"}: 2}, Options{}); err == nil {
+		t.Errorf("colliding TextMarshaler keys: expected error, got %s", string(out))
+	}
+}
+
+type testCollidingKey struct {
+	ID  int
+	Out string
+}
+
+func (k testCollidingKey) MarshalText() ([]byte, error) { return []byte(k.Out), nil }

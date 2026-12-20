@@ -132,13 +132,49 @@ func canRepointToOfficial(sourceURL string) bool {
 	return isHFOriginHost(host) || host == HFMirrorHost
 }
 
+type downloadOriginError struct {
+	originURL string
+	err       error
+}
+
+func (e *downloadOriginError) Error() string { return e.err.Error() }
+func (e *downloadOriginError) Unwrap() error { return e.err }
+
+func wrapDownloadOriginError(originURL string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var existing *downloadOriginError
+	if errors.As(err, &existing) {
+		return err
+	}
+	return &downloadOriginError{originURL: originURL, err: err}
+}
+
+func unwrapDownloadOriginError(err error) error {
+	var originErr *downloadOriginError
+	if errors.As(err, &originErr) {
+		return originErr.err
+	}
+	return err
+}
+
 // shouldFallbackToOfficial reports whether a failed attempt may be retried once against
 // the official Hugging Face endpoint. Only the bundled hf-mirror endpoint falls back,
-// only for Hugging Face sources, and only when the pinned URL can be re-pointed: a
-// ModelScope download and a custom endpoint are never retried against another host.
+// only for Hugging Face sources, and only when the failing download itself came from
+// that mirror endpoint: a ModelScope download (including a companion in a mixed bundle)
+// and a custom endpoint are never retried against another host.
 func shouldFallbackToOfficial(ctx context.Context, opts ModelAcquireOptions, sourceURL string, fromHF bool, err error) (string, bool) {
 	if !fromHF || !isFallbackMirrorEndpoint(opts.HFEndpoint) || !canRepointToOfficial(sourceURL) {
 		return "", false
+	}
+	var originErr *downloadOriginError
+	if errors.As(err, &originErr) {
+		gotOrigin := OriginOf(originErr.originURL)
+		wantOrigin := OriginOf(effectiveHFEndpoint(opts.HFEndpoint))
+		if gotOrigin.Host == "" || gotOrigin != wantOrigin {
+			return "", false
+		}
 	}
 	return mirrorFallbackCause(ctx, err)
 }

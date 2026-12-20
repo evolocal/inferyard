@@ -34,8 +34,14 @@ func cancelSpeedFlow(backend speedBackend, id string) *core.ApiError {
 }
 
 func preserveSpeedResult(prev, next *speedTask) {
-	if prev != nil && prev.result != nil && next.result == nil {
+	if prev == nil || next == nil {
+		return
+	}
+	if prev.result != nil && next.result == nil {
 		next.result, next.samples, next.summary = prev.result, prev.samples, prev.summary
+	}
+	if prev.id == next.id && prev.stage == speedPartial && next.stage == speedDone {
+		next.stage = speedPartial
 	}
 }
 
@@ -178,6 +184,7 @@ func (s *viewState) syncSpeedTasks(tasks []core.RunTask) {
 		}
 		r := speedFromTask(task)
 		if w.current != nil && w.current.nodeID == "" && w.current.id == r.id {
+			preserveSpeedResult(w.current, r)
 			w.current = r
 		}
 		w.history = append(w.history, r)

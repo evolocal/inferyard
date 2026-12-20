@@ -642,6 +642,83 @@ func TestPolystrataSetupEnvScrubsHFCredentialsForCLI(t *testing.T) {
 	}
 }
 
+func TestAcquireModelDoesNotFallbackOnNonMirrorCompanionFailure(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	rev := strings.Repeat("a", 40)
+	mainBody := bytes.Repeat([]byte("M"), 256)
+	var mirrorHits, officialHits, msHits recordedHits
+
+	mirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mirrorHits.record(r)
+		w.Header().Set("Content-Length", itoa(len(mainBody)))
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		_, _ = w.Write(mainBody)
+	}))
+	defer mirror.Close()
+	official := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		officialHits.record(r)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(mainBody)
+	}))
+	defer official.Close()
+	msSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		msHits.record(r)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer msSrv.Close()
+
+	prevOfficial := officialHFEndpoint
+	officialHFEndpoint = official.URL
+	defer func() { officialHFEndpoint = prevOfficial }()
+	allowFallbackMirrorHost(t, mirror.URL)
+
+	// Rewire the ModelScope companion origin via a transport redirecting modelscope.cn to msSrv.
+	msHost := strings.TrimPrefix(msSrv.URL, "https://")
+	client, err := NewHTTPClientWithTransport("", 10*time.Second, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		clone := req.Clone(req.Context())
+		if clone.URL.Hostname() == "modelscope.cn" {
+			clone.URL.Scheme = "https"
+			clone.URL.Host = msHost
+			clone.Host = msHost
+		}
+		tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+		defer tr.CloseIdleConnections()
+		return tr.RoundTrip(clone)
+	}))
+	if err != nil {
+		t.Fatalf("client: %v", err)
+	}
+
+	_, err = AcquireModel(context.Background(), ModelAcquireOptions{
+		Source:        "https://huggingface.co/org/repo/blob/" + rev + "/main.gguf",
+		OutDir:        filepath.Join(t.TempDir(), "mixed-ms-fail"),
+		HFEndpoint:    mirror.URL,
+		RequirePinned: true,
+		Companions: []ModelCompanionSpec{{
+			Role:      "ple",
+			Filename:  "ple.gguf",
+			SourceURL: "https://modelscope.cn/org/repo/blob/" + rev + "/ple.gguf",
+		}},
+		Client: client,
+	})
+	var prep *PreparationError
+	if !errors.As(err, &prep) {
+		t.Fatalf("expected *PreparationError from failing ModelScope companion, got %T: %v", err, err)
+	}
+	if _, isWrapped := err.(*downloadOriginError); isWrapped {
+		t.Fatalf("AcquireModel must unwrap internal downloadOriginError, got %T", err)
+	}
+	if len(mustPaths(t, &msHits)) == 0 {
+		t.Fatal("expected ModelScope companion to be attempted")
+	}
+	if got := len(mustPaths(t, &officialHits)); got != 0 {
+		t.Fatalf("ModelScope companion failure must not trigger official HF fallback, got %d hits", got)
+	}
+}
+
 func mustPaths(t *testing.T, hits *recordedHits) []string {
 	t.Helper()
 	paths, _ := hits.snapshot()
