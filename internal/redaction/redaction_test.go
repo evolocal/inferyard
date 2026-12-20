@@ -39,6 +39,21 @@ func TestRedactSensitiveText(t *testing.T) {
 			"sk-1234567 sk-12345678 hf_1234567 hf_12345678 gho_12345678 ghu_12345678 ghs_12345678 ghr_12345678 xsk-12345678",
 			"sk-1234567 *** hf_1234567 *** *** *** *** *** xsk-12345678",
 		},
+		{
+			"auth_header_extended_schemes_and_raw",
+			`Authorization: Token mysecret123; Authorization: ApiKey mykey123; Authorization: Negotiate YII12345; Authorization: Digest username="alice", response="deadbeef"; Authorization: AWS4-HMAC-SHA256 Credential=AKIA/1, SignedHeaders=host, Signature=deadbeef; Authorization: CustomScheme sec456, next=ok; Proxy-Authorization: Token proxysec`,
+			`Authorization: Token ***; Authorization: ApiKey ***; Authorization: Negotiate ***; Authorization: Digest ***; Authorization: AWS4-HMAC-SHA256 ***; Authorization: ***, next=ok; Proxy-Authorization: Token ***`,
+		},
+		{
+			"non_auth_headers_and_query_secrets",
+			`X-API-Key: sec_key_123, x-api-key: 'quoted secret'; apikey: pk-test-123 https://api.example.com/v1?access_token=sec123&ok=1 https://api.example.com/v1?a=1&api_key=sec456#frag https://api.example.com/v1?token=sec789, https://api.example.com/v1?max_tokens=100`,
+			`X-API-Key: ***, x-api-key: ***; apikey: *** https://api.example.com/v1?access_token=***&ok=1 https://api.example.com/v1?a=1&api_key=***#frag https://api.example.com/v1?token=***, https://api.example.com/v1?max_tokens=100`,
+		},
+		{
+			"url_password_with_at_and_underscore_token_boundaries",
+			`https://alice:p@ss@word@127.0.0.1:8080/v1?email=a@b.com github_pat_11ABCDEF0_xyz12345 MY_sk-12345678 MY_hf_12345678 hf_12345678_extra ghp_12345678_extra foo_github_pat_12345678_90abcdef`,
+			`https://***@127.0.0.1:8080/v1?email=a@b.com *** MY_*** MY_*** *** *** foo_***`,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

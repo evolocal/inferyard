@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -216,5 +218,119 @@ func TestPostLockIdentityChangedRejected(t *testing.T) {
 	}
 	if _, err := lock.MarkDirty("r1", "http://127.0.0.1:8080", 10, 20, "q1", "run"); !IsCode(err, ErrCodeIdentityChanged) {
 		t.Fatalf("expected host_state_identity_changed after inode swap, got %v", err)
+	}
+}
+
+func TestConcurrentLockMethodsAndReleaseNoRace(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := Acquire(filepath.Join(dir, LockFileName), filepath.Join(dir, StateFileName))
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	dead := func(int64, int64) (bool, error) { return false, nil }
+	svc := ServiceProcess{PID: 4001, StartTicks: 5001}
+
+	var wg sync.WaitGroup
+	releaseCh := make(chan struct{})
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				_ = lock.State()
+				switch (id + j) % 4 {
+				case 0:
+					_, err := lock.MarkDirty("run-conc", "http://127.0.0.1:8080", 4001, 5001, "req", "run")
+					if err != nil && !IsCode(err, ErrCodeLockNotHeld) {
+						t.Errorf("MarkDirty unexpected err: %v", err)
+					}
+				case 1:
+					if err := lock.MarkClean(); err != nil && !IsCode(err, ErrCodeLockNotHeld) {
+						t.Errorf("MarkClean unexpected err: %v", err)
+					}
+				case 2:
+					if err := lock.AdmitLocalService(testScopeSHA, svc); err != nil && !IsCode(err, ErrCodeLockNotHeld) {
+						t.Errorf("AdmitLocalService unexpected err: %v", err)
+					}
+				case 3:
+					err := lock.VerifyManualRecovery("deadbeef", "note", 9001, 9002, dead)
+					if err != nil && !IsCode(err, ErrCodeLockNotHeld) && !IsCode(err, ErrCodeInvalidRecovery) {
+						t.Errorf("VerifyManualRecovery unexpected err: %v", err)
+					}
+				}
+				if j == 10 && id == 0 {
+					close(releaseCh)
+				}
+			}
+		}(i)
+	}
+	<-releaseCh
+	if err := lock.Release(); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	wg.Wait()
+
+	// After Release returns, subsequent writes must always fail with ErrCodeLockNotHeld.
+	writesBefore := lock.WriteCount()
+	if err := lock.Write(State{SchemaVersion: SchemaVersion}); !IsCode(err, ErrCodeLockNotHeld) {
+		t.Fatalf("Write after Release got %v, want host_lock_not_held", err)
+	}
+	if _, err := lock.MarkDirty("after", "http://127.0.0.1:8080", 1, 2, "q", "run"); !IsCode(err, ErrCodeLockNotHeld) {
+		t.Fatalf("MarkDirty after Release got %v, want host_lock_not_held", err)
+	}
+	if err := lock.AdmitLocalService(testScopeSHA, svc); !IsCode(err, ErrCodeLockNotHeld) {
+		t.Fatalf("AdmitLocalService after Release got %v, want host_lock_not_held", err)
+	}
+	if lock.WriteCount() != writesBefore {
+		t.Fatalf("WriteCount increased after Release: before=%d after=%d", writesBefore, lock.WriteCount())
+	}
+}
+
+func TestInitStateNoReplaceCreatesSingleLinkAndNeverOverwrites(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX nlink check requires Unix")
+	}
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, StateFileName)
+	initBytes, err := (State{SchemaVersion: SchemaVersion, Dirty: false}).MarshalCanonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := publishStateBytes(statePath, initBytes, false); err != nil {
+		t.Fatalf("publishStateBytes(overwrite=false): %v", err)
+	}
+	info, err := os.Lstat(statePath)
+	if err != nil {
+		t.Fatalf("Lstat statePath: %v", err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || uint64(st.Nlink) != 1 {
+		t.Fatalf("expected Nlink==1 after init, got ok=%v stat=%+v", ok, st)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected mode 0600, got %o", info.Mode().Perm())
+	}
+	if _, err := ReadStateBytes(statePath); err != nil {
+		t.Fatalf("ReadStateBytes after init failed: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != StateFileName {
+		t.Fatalf("expected no leftover temp files, got %v", entries)
+	}
+
+	// Second overwrite=false call must fail without clobbering existing content or leaving temp files.
+	dirtyBytes, err := (State{SchemaVersion: SchemaVersion, Dirty: true, DirtyToken: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", RunID: "keep", Kind: "run", Endpoint: "http://127.0.0.1:8080", ServerPID: 10, ProcessStartTicks: 20, RequestID: "r1"}).MarshalCanonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := publishStateBytes(statePath, dirtyBytes, false); !IsCode(err, ErrCodeAtomicWriteFailed) {
+		t.Fatalf("expected atomic_write_failed on existing state with overwrite=false, got %v", err)
+	}
+	got, err := ReadStateFile(statePath)
+	if err != nil || got.Dirty {
+		t.Fatalf("existing state must stay intact and clean, got (%+v, %v)", got, err)
 	}
 }

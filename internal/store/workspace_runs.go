@@ -13,6 +13,13 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 )
 
+var errRunSealed = errors.New("store: run is sealed")
+
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 // RunRecord represents one structured benchmark run row in workspace.db `runs`.
 type RunRecord struct {
 	RunID              string
@@ -389,117 +396,223 @@ func (w *WorkspaceDB) UpsertRun(ctx context.Context, r RunRecord) error {
 	}
 	normalizeRunDefaults(&r)
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		// If a stale row exists with the same run_path under a different run_id, clear it first
-		// so the UNIQUE(run_path) constraint does not fail when disk directories are recycled.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE run_path = ? AND run_id <> ?;`, r.RunPath, r.RunID); err != nil {
+		return upsertRunTx(ctx, tx, r)
+	})
+}
+
+func upsertRunTx(ctx context.Context, tx *sql.Tx, r RunRecord) error {
+	var conflictRunID string
+	var conflictSealed int
+	err := tx.QueryRowContext(ctx, `SELECT run_id, sealed FROM runs WHERE run_path = ? AND run_id <> ?;`, r.RunPath, r.RunID).Scan(&conflictRunID, &conflictSealed)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		if conflictSealed != 0 {
+			return fmt.Errorf("%w: cannot replace sealed run %q at run_path %q", errRunSealed, conflictRunID, r.RunPath)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE run_id = ? AND sealed = 0;`, conflictRunID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO runs (
-				run_id, batch_id, run_path, run_digest,
-				bundle_id, bundle_version, bundle_sha256,
-				model_name, model_path, served_model,
-				engine_name, engine_family, backend,
-				context_size, reasoning_mode,
-				kind, relation, parent_run_id, trial_id, plan_sha256, execution_mode,
-				diagnostic, scorer_version,
-				status, completeness, stop_reason, sealed, telemetry_indexed, resumable_by_events, is_context_speed,
-				passed_cases, valid_cases, total_cases, pass_rate,
-				decode_tps, output_tps, prefill_tps,
-				latency_p50_ms, latency_p95_ms, peak_memory_bytes, peak_gpu_memory_bytes,
-				started_at, finished_at,
-				l05_stats_json, startup_params_json, env_snapshot_json, config_snapshot_json,
-				limitations_json, category_scores_json, plan_trials_json, summary_json,
-				source_mtime_ns, updated_at
-			) VALUES (
-				?, ?, ?, ?,
-				?, ?, ?,
-				?, ?, ?,
-				?, ?, ?,
-				?, ?,
-				?, ?, ?, ?, ?, ?,
-				?, ?,
-				?, ?, ?, ?, ?, ?, ?,
-				?, ?, ?, ?,
-				?, ?, ?,
-				?, ?, ?, ?,
-				?, ?,
-				?, ?, ?, ?,
-				?, ?, ?, ?,
-				?, ?
-			)
-			ON CONFLICT(run_id) DO UPDATE SET
-				batch_id = excluded.batch_id,
-				run_path = excluded.run_path,
-				run_digest = CASE WHEN excluded.run_digest <> '' THEN excluded.run_digest ELSE runs.run_digest END,
-				bundle_id = excluded.bundle_id,
-				bundle_version = excluded.bundle_version,
-				bundle_sha256 = excluded.bundle_sha256,
-				model_name = excluded.model_name,
-				model_path = excluded.model_path,
-				served_model = excluded.served_model,
-				engine_name = excluded.engine_name,
-				engine_family = excluded.engine_family,
-				backend = excluded.backend,
-				context_size = excluded.context_size,
-				reasoning_mode = excluded.reasoning_mode,
-				kind = excluded.kind,
-				relation = excluded.relation,
-				parent_run_id = excluded.parent_run_id,
-				trial_id = excluded.trial_id,
-				plan_sha256 = excluded.plan_sha256,
-				execution_mode = excluded.execution_mode,
-				diagnostic = excluded.diagnostic,
-				scorer_version = excluded.scorer_version,
-				status = excluded.status,
-				completeness = excluded.completeness,
-				stop_reason = excluded.stop_reason,
-				sealed = excluded.sealed,
-				telemetry_indexed = excluded.telemetry_indexed,
-				resumable_by_events = excluded.resumable_by_events,
-				is_context_speed = excluded.is_context_speed,
-				passed_cases = excluded.passed_cases,
-				valid_cases = excluded.valid_cases,
-				total_cases = excluded.total_cases,
-				pass_rate = excluded.pass_rate,
-				decode_tps = excluded.decode_tps,
-				output_tps = excluded.output_tps,
-				prefill_tps = excluded.prefill_tps,
-				latency_p50_ms = excluded.latency_p50_ms,
-				latency_p95_ms = excluded.latency_p95_ms,
-				peak_memory_bytes = excluded.peak_memory_bytes,
-				peak_gpu_memory_bytes = excluded.peak_gpu_memory_bytes,
-				started_at = CASE WHEN excluded.started_at <> '' THEN excluded.started_at ELSE runs.started_at END,
-				finished_at = excluded.finished_at,
-				l05_stats_json = excluded.l05_stats_json,
-				startup_params_json = excluded.startup_params_json,
-				env_snapshot_json = excluded.env_snapshot_json,
-				config_snapshot_json = excluded.config_snapshot_json,
-				limitations_json = excluded.limitations_json,
-				category_scores_json = excluded.category_scores_json,
-				plan_trials_json = excluded.plan_trials_json,
-				summary_json = excluded.summary_json,
-				source_mtime_ns = excluded.source_mtime_ns,
-				updated_at = excluded.updated_at;
-		`,
-			r.RunID, r.BatchID, r.RunPath, r.RunDigest,
-			r.BundleID, r.BundleVersion, r.BundleSHA256,
-			r.ModelName, r.ModelPath, r.ServedModel,
-			r.EngineName, r.EngineFamily, r.Backend,
-			r.ContextSize, r.ReasoningMode,
-			r.Kind, r.Relation, r.ParentRunID, r.TrialID, r.PlanSHA256, r.ExecutionMode,
-			boolToInt(r.Diagnostic), r.ScorerVersion,
-			r.Status, r.Completeness, r.StopReason, boolToInt(r.Sealed), boolToInt(r.TelemetryIndexed), boolToInt(r.ResumableByEvents), boolToInt(r.IsContextSpeed),
-			r.PassedCases, r.ValidCases, r.TotalCases, r.PassRate,
-			r.DecodeTPS, r.OutputTPS, r.PrefillTPS,
-			r.LatencyP50MS, r.LatencyP95MS, r.PeakMemoryBytes, r.PeakGPUMemoryBytes,
-			r.StartedAt, r.FinishedAt,
-			r.L05StatsJSON, r.StartupParamsJSON, r.EnvSnapshotJSON, r.ConfigSnapshotJSON,
-			r.LimitationsJSON, r.CategoryScoresJSON, r.PlanTrialsJSON, r.SummaryJSON,
-			r.SourceMTimeNS, r.UpdatedAt,
+	}
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO runs (
+			run_id, batch_id, run_path, run_digest,
+			bundle_id, bundle_version, bundle_sha256,
+			model_name, model_path, served_model,
+			engine_name, engine_family, backend,
+			context_size, reasoning_mode,
+			kind, relation, parent_run_id, trial_id, plan_sha256, execution_mode,
+			diagnostic, scorer_version,
+			status, completeness, stop_reason, sealed, telemetry_indexed, resumable_by_events, is_context_speed,
+			passed_cases, valid_cases, total_cases, pass_rate,
+			decode_tps, output_tps, prefill_tps,
+			latency_p50_ms, latency_p95_ms, peak_memory_bytes, peak_gpu_memory_bytes,
+			started_at, finished_at,
+			l05_stats_json, startup_params_json, env_snapshot_json, config_snapshot_json,
+			limitations_json, category_scores_json, plan_trials_json, summary_json,
+			source_mtime_ns, updated_at
+		) VALUES (
+			?, ?, ?, ?,
+			?, ?, ?,
+			?, ?, ?,
+			?, ?, ?,
+			?, ?,
+			?, ?, ?, ?, ?, ?,
+			?, ?,
+			?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?,
+			?, ?, ?,
+			?, ?, ?, ?,
+			?, ?,
+			?, ?, ?, ?,
+			?, ?, ?, ?,
+			?, ?
 		)
+		ON CONFLICT(run_id) DO UPDATE SET
+			batch_id = excluded.batch_id,
+			run_path = excluded.run_path,
+			run_digest = CASE WHEN excluded.run_digest <> '' THEN excluded.run_digest ELSE runs.run_digest END,
+			bundle_id = excluded.bundle_id,
+			bundle_version = excluded.bundle_version,
+			bundle_sha256 = excluded.bundle_sha256,
+			model_name = excluded.model_name,
+			model_path = excluded.model_path,
+			served_model = excluded.served_model,
+			engine_name = excluded.engine_name,
+			engine_family = excluded.engine_family,
+			backend = excluded.backend,
+			context_size = excluded.context_size,
+			reasoning_mode = excluded.reasoning_mode,
+			kind = excluded.kind,
+			relation = excluded.relation,
+			parent_run_id = excluded.parent_run_id,
+			trial_id = excluded.trial_id,
+			plan_sha256 = excluded.plan_sha256,
+			execution_mode = excluded.execution_mode,
+			diagnostic = excluded.diagnostic,
+			scorer_version = excluded.scorer_version,
+			status = excluded.status,
+			completeness = excluded.completeness,
+			stop_reason = excluded.stop_reason,
+			sealed = excluded.sealed,
+			telemetry_indexed = MAX(runs.telemetry_indexed, excluded.telemetry_indexed),
+			resumable_by_events = excluded.resumable_by_events,
+			is_context_speed = excluded.is_context_speed,
+			passed_cases = excluded.passed_cases,
+			valid_cases = excluded.valid_cases,
+			total_cases = excluded.total_cases,
+			pass_rate = excluded.pass_rate,
+			decode_tps = excluded.decode_tps,
+			output_tps = excluded.output_tps,
+			prefill_tps = excluded.prefill_tps,
+			latency_p50_ms = excluded.latency_p50_ms,
+			latency_p95_ms = excluded.latency_p95_ms,
+			peak_memory_bytes = excluded.peak_memory_bytes,
+			peak_gpu_memory_bytes = excluded.peak_gpu_memory_bytes,
+			started_at = CASE WHEN excluded.started_at <> '' THEN excluded.started_at ELSE runs.started_at END,
+			finished_at = excluded.finished_at,
+			l05_stats_json = excluded.l05_stats_json,
+			startup_params_json = excluded.startup_params_json,
+			env_snapshot_json = excluded.env_snapshot_json,
+			config_snapshot_json = excluded.config_snapshot_json,
+			limitations_json = excluded.limitations_json,
+			category_scores_json = excluded.category_scores_json,
+			plan_trials_json = excluded.plan_trials_json,
+			summary_json = excluded.summary_json,
+			source_mtime_ns = excluded.source_mtime_ns,
+			updated_at = excluded.updated_at
+		WHERE runs.sealed = 0;
+	`,
+		r.RunID, r.BatchID, r.RunPath, r.RunDigest,
+		r.BundleID, r.BundleVersion, r.BundleSHA256,
+		r.ModelName, r.ModelPath, r.ServedModel,
+		r.EngineName, r.EngineFamily, r.Backend,
+		r.ContextSize, r.ReasoningMode,
+		r.Kind, r.Relation, r.ParentRunID, r.TrialID, r.PlanSHA256, r.ExecutionMode,
+		boolToInt(r.Diagnostic), r.ScorerVersion,
+		r.Status, r.Completeness, r.StopReason, boolToInt(r.Sealed), boolToInt(r.TelemetryIndexed), boolToInt(r.ResumableByEvents), boolToInt(r.IsContextSpeed),
+		r.PassedCases, r.ValidCases, r.TotalCases, r.PassRate,
+		r.DecodeTPS, r.OutputTPS, r.PrefillTPS,
+		r.LatencyP50MS, r.LatencyP95MS, r.PeakMemoryBytes, r.PeakGPUMemoryBytes,
+		r.StartedAt, r.FinishedAt,
+		r.L05StatsJSON, r.StartupParamsJSON, r.EnvSnapshotJSON, r.ConfigSnapshotJSON,
+		r.LimitationsJSON, r.CategoryScoresJSON, r.PlanTrialsJSON, r.SummaryJSON,
+		r.SourceMTimeNS, r.UpdatedAt,
+	)
+	if err != nil {
 		return err
-	})
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		existing, found, err := getRunWithQuerier(ctx, tx, r.RunID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("store: upsert run %q affected no rows", r.RunID)
+		}
+		if existing.Sealed {
+			sameRun := r.Sealed &&
+				(r.RunDigest == "" || r.RunDigest == existing.RunDigest) &&
+				(r.StartedAt == "" || r.StartedAt == existing.StartedAt) &&
+				(existing.TelemetryIndexed || !r.TelemetryIndexed) &&
+				sameRunContent(existing, r)
+			if sameRun {
+				return nil
+			}
+			return fmt.Errorf("%w: cannot overwrite or unseal run %q", errRunSealed, r.RunID)
+		}
+		return fmt.Errorf("store: upsert run %q affected no rows", r.RunID)
+	}
+	return nil
+}
+
+func sameRunContent(a, b RunRecord) bool {
+	return a.BatchID == b.BatchID &&
+		a.RunPath == b.RunPath &&
+		a.BundleID == b.BundleID &&
+		a.BundleVersion == b.BundleVersion &&
+		a.BundleSHA256 == b.BundleSHA256 &&
+		a.ModelName == b.ModelName &&
+		a.ModelPath == b.ModelPath &&
+		a.ServedModel == b.ServedModel &&
+		a.EngineName == b.EngineName &&
+		a.EngineFamily == b.EngineFamily &&
+		a.Backend == b.Backend &&
+		a.ContextSize == b.ContextSize &&
+		a.ReasoningMode == b.ReasoningMode &&
+		a.Kind == b.Kind &&
+		a.Relation == b.Relation &&
+		a.ParentRunID == b.ParentRunID &&
+		a.TrialID == b.TrialID &&
+		a.PlanSHA256 == b.PlanSHA256 &&
+		a.ExecutionMode == b.ExecutionMode &&
+		a.Diagnostic == b.Diagnostic &&
+		a.ScorerVersion == b.ScorerVersion &&
+		a.Status == b.Status &&
+		a.Completeness == b.Completeness &&
+		a.StopReason == b.StopReason &&
+		a.ResumableByEvents == b.ResumableByEvents &&
+		a.IsContextSpeed == b.IsContextSpeed &&
+		a.PassedCases == b.PassedCases &&
+		a.ValidCases == b.ValidCases &&
+		a.TotalCases == b.TotalCases &&
+		equalFloatPtr(a.PassRate, b.PassRate) &&
+		equalFloatPtr(a.DecodeTPS, b.DecodeTPS) &&
+		equalFloatPtr(a.OutputTPS, b.OutputTPS) &&
+		equalFloatPtr(a.PrefillTPS, b.PrefillTPS) &&
+		equalFloatPtr(a.LatencyP50MS, b.LatencyP50MS) &&
+		equalFloatPtr(a.LatencyP95MS, b.LatencyP95MS) &&
+		equalInt64Ptr(a.PeakMemoryBytes, b.PeakMemoryBytes) &&
+		equalInt64Ptr(a.PeakGPUMemoryBytes, b.PeakGPUMemoryBytes) &&
+		a.FinishedAt == b.FinishedAt &&
+		a.L05StatsJSON == b.L05StatsJSON &&
+		a.StartupParamsJSON == b.StartupParamsJSON &&
+		a.EnvSnapshotJSON == b.EnvSnapshotJSON &&
+		a.ConfigSnapshotJSON == b.ConfigSnapshotJSON &&
+		a.LimitationsJSON == b.LimitationsJSON &&
+		a.CategoryScoresJSON == b.CategoryScoresJSON &&
+		a.PlanTrialsJSON == b.PlanTrialsJSON &&
+		a.SummaryJSON == b.SummaryJSON &&
+		a.SourceMTimeNS == b.SourceMTimeNS
+}
+
+func equalFloatPtr(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // UpsertRunCaseWithTelemetry commits one finished case row and its associated scalar telemetry
@@ -720,17 +833,65 @@ func (w *WorkspaceDB) SealRun(ctx context.Context, p RunSealParams) (string, err
 	if strings.TrimSpace(p.RunID) == "" {
 		return "", errors.New("store: run_id is required to seal")
 	}
-	existing, found, err := w.GetRun(ctx, p.RunID)
+	digest := strings.ToLower(strings.TrimSpace(p.RunDigest))
+	if digest != "" && !IsValidHexSHA256(digest) {
+		return "", fmt.Errorf("store: invalid run_digest %q", p.RunDigest)
+	}
+	var sealedDigest string
+	err := w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		existing, found, err := getRunWithQuerier(ctx, tx, p.RunID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("store: run %q not found", p.RunID)
+		}
+		cases, err := listRunCasesWithQuerier(ctx, tx, p.RunID, Budget{})
+		if err != nil {
+			return err
+		}
+		merged := applyRunSealParams(existing, p)
+		computed := digest
+		if computed == "" {
+			computed, err = ComputeRunDigest(merged, cases)
+			if err != nil {
+				return err
+			}
+		}
+		merged.RunDigest = computed
+		normalizeRunDefaults(&merged)
+		if existing.Sealed {
+			sameForReseal := merged.Sealed &&
+				merged.RunDigest == existing.RunDigest &&
+				merged.StartedAt == existing.StartedAt &&
+				(!existing.TelemetryIndexed || merged.TelemetryIndexed) &&
+				sameRunContent(existing, merged)
+			if !sameForReseal {
+				return fmt.Errorf("%w: cannot re-seal run %q with different data", errRunSealed, p.RunID)
+			}
+			if !existing.TelemetryIndexed && merged.TelemetryIndexed {
+				if _, err := tx.ExecContext(ctx, `UPDATE runs SET telemetry_indexed = 1, updated_at = ? WHERE run_id = ? AND sealed = 1;`, merged.UpdatedAt, p.RunID); err != nil {
+					return err
+				}
+			}
+			sealedDigest = existing.RunDigest
+			return nil
+		}
+		if err := upsertRunTx(ctx, tx, merged); err != nil {
+			return err
+		}
+		sealedDigest = computed
+		return nil
+	})
 	if err != nil {
 		return "", err
 	}
-	if !found {
-		return "", fmt.Errorf("store: run %q not found", p.RunID)
-	}
-	cases, err := w.ListRunCases(ctx, p.RunID, Budget{})
-	if err != nil {
-		return "", err
-	}
+	_, _, _, _ = w.db.CheckpointTruncate(ctx)
+	_ = w.db.ShrinkMemory(ctx)
+	return sealedDigest, nil
+}
+
+func applyRunSealParams(existing RunRecord, p RunSealParams) RunRecord {
 	merged := existing
 	if p.Status != "" {
 		merged.Status = p.Status
@@ -793,25 +954,7 @@ func (w *WorkspaceDB) SealRun(ctx context.Context, p RunSealParams) (string, err
 	}
 	merged.Sealed = true
 	merged.UpdatedAt = nowUTC()
-
-	digest := strings.ToLower(strings.TrimSpace(p.RunDigest))
-	if digest != "" && !IsValidHexSHA256(digest) {
-		return "", fmt.Errorf("store: invalid run_digest %q", p.RunDigest)
-	}
-	if digest == "" {
-		digest, err = ComputeRunDigest(merged, cases)
-		if err != nil {
-			return "", err
-		}
-	}
-	merged.RunDigest = digest
-
-	if err := w.UpsertRun(ctx, merged); err != nil {
-		return "", err
-	}
-	_, _, _, _ = w.db.CheckpointTruncate(ctx)
-	_ = w.db.ShrinkMemory(ctx)
-	return digest, nil
+	return merged
 }
 
 // GetRun retrieves one run row by run_id.
@@ -819,7 +962,11 @@ func (w *WorkspaceDB) GetRun(ctx context.Context, runID string) (RunRecord, bool
 	if w == nil || w.db == nil {
 		return RunRecord{}, false, ErrClosed
 	}
-	row := w.db.Reader.QueryRowContext(ctx, `SELECT `+runColumns+` FROM runs WHERE run_id = ?;`, runID)
+	return getRunWithQuerier(ctx, w.db.Reader, runID)
+}
+
+func getRunWithQuerier(ctx context.Context, q rowQuerier, runID string) (RunRecord, bool, error) {
+	row := q.QueryRowContext(ctx, `SELECT `+runColumns+` FROM runs WHERE run_id = ?;`, runID)
 	rec, err := scanRunRow(row.Scan)
 	if err == sql.ErrNoRows {
 		return RunRecord{}, false, nil
@@ -911,7 +1058,11 @@ func (w *WorkspaceDB) ListRunCases(ctx context.Context, runID string, budget Bud
 	if w == nil || w.db == nil {
 		return nil, ErrClosed
 	}
-	rows, err := w.db.Reader.QueryContext(ctx, `
+	return listRunCasesWithQuerier(ctx, w.db.Reader, runID, budget)
+}
+
+func listRunCasesWithQuerier(ctx context.Context, q rowQuerier, runID string, budget Budget) ([]RunCaseRecord, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT
 			run_id, ord, case_id, request_id, category,
 			execution_state, quality_state, passed,

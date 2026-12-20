@@ -52,6 +52,7 @@ type DownloadManager struct {
 	uvPath        string
 	httpClient    *provisioning.HTTPClient
 	workspaceMu   *sync.Mutex
+	assetOpMu     *sync.RWMutex
 
 	mu        sync.Mutex
 	closed    bool

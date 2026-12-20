@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -42,7 +43,66 @@ var (
 		"linux/amd64": true, "linux/arm64": true,
 		"windows/amd64": true,
 	}
+	trustedUpdateHosts = map[string]bool{
+		"updates.evolocal.ai":                   true,
+		"api.github.com":                        true,
+		"github.com":                            true,
+		"objects.githubusercontent.com":         true,
+		"release-assets.githubusercontent.com":  true,
+		"github-releases.githubusercontent.com": true,
+	}
 )
+
+type updateURLPolicy struct {
+	hosts             map[string]bool
+	allowLoopbackHTTP bool
+}
+
+func defaultUpdateURLPolicy() updateURLPolicy {
+	hosts := make(map[string]bool, len(trustedUpdateHosts))
+	for h := range trustedUpdateHosts {
+		hosts[h] = true
+	}
+	return updateURLPolicy{hosts: hosts}
+}
+
+func updateURLPolicyForOptions(opts updateOptions) updateURLPolicy {
+	policy := defaultUpdateURLPolicy()
+	for _, raw := range []string{opts.ManifestURL, opts.FallbackURL, opts.DownloadBase, opts.primaryDownloadBase, opts.fallbackDownloadBase} {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		u, err := url.Parse(trimmed)
+		if err != nil || u.Host == "" || u.User != nil {
+			continue
+		}
+		host := strings.ToLower(u.Hostname())
+		if host != "" {
+			policy.hosts[host] = true
+		}
+		if strings.EqualFold(u.Scheme, "http") && isLoopbackHost(host) {
+			policy.allowLoopbackHTTP = true
+		}
+	}
+	return policy
+}
+
+func (p updateURLPolicy) allowsURL(raw string) bool {
+	u, ok := parseValidUpdateURL(raw)
+	if !ok {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	scheme := strings.ToLower(u.Scheme)
+	if scheme == "http" && (!p.allowLoopbackHTTP || !isLoopbackHost(host)) {
+		return false
+	}
+	if len(p.hosts) > 0 && !p.hosts[host] {
+		return false
+	}
+	return true
+}
 
 type cliSemver struct{ Major, Minor, Patch int }
 
@@ -214,10 +274,8 @@ func executeUpdate(ctx context.Context, opts updateOptions) (updateResult, int) 
 		return fail(fmt.Sprintf("unsupported platform %s/%s for CLI self-update", opts.GOOS, opts.GOARCH))
 	}
 
-	checkClient := opts.HTTPClient
-	if checkClient == nil {
-		checkClient = newUpdateHTTPClient(updateCheckTimeout)
-	}
+	policy := updateURLPolicyForOptions(opts)
+	checkClient := wrapUpdateHTTPClient(opts.HTTPClient, updateCheckTimeout, policy)
 	plan, err := resolveUpdatePlan(ctx, checkClient, opts)
 	if err != nil {
 		return fail(err.Error())
@@ -258,11 +316,8 @@ func executeUpdate(ctx context.Context, opts updateOptions) (updateResult, int) 
 		return fail(fmt.Sprintf("release v%s is missing download URLs for %s or SHA256SUMS", plan.TargetVersion, plan.AssetName))
 	}
 
-	dlClient := opts.HTTPClient
-	if dlClient == nil {
-		dlClient = newUpdateHTTPClient(updateDownloadTimeout)
-	}
-	binBytes, actualHex, err := downloadAndVerifyUpdate(ctx, dlClient, plan, res.CurrentVersion)
+	dlClient := wrapUpdateHTTPClient(opts.HTTPClient, updateDownloadTimeout, policy)
+	binBytes, actualHex, err := downloadAndVerifyUpdate(ctx, dlClient, plan, res.CurrentVersion, policy)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -280,16 +335,16 @@ func executeUpdate(ctx context.Context, opts updateOptions) (updateResult, int) 
 	return res, exitOK
 }
 
-func downloadAndVerifyUpdate(ctx context.Context, client *http.Client, plan updatePlan, curVer string) ([]byte, string, error) {
+func downloadAndVerifyUpdate(ctx context.Context, client *http.Client, plan updatePlan, curVer string, policy updateURLPolicy) ([]byte, string, error) {
 	fetchSums := func(rawURL string) (string, error) {
-		sumsBytes, err := httpDownloadBytes(ctx, client, rawURL, maxUpdateMetaBytes, curVer)
+		sumsBytes, err := httpDownloadBytes(ctx, client, rawURL, maxUpdateMetaBytes, curVer, policy)
 		if err != nil {
 			return "", fmt.Errorf("download SHA256SUMS: %w", err)
 		}
 		return parseSHA256SumsEntry(sumsBytes, plan.AssetName)
 	}
 	fetchBin := func(rawURL string) ([]byte, error) {
-		binBytes, err := httpDownloadBytes(ctx, client, rawURL, maxUpdateBinaryBytes, curVer)
+		binBytes, err := httpDownloadBytes(ctx, client, rawURL, maxUpdateBinaryBytes, curVer, policy)
 		if err != nil {
 			return nil, fmt.Errorf("download %s: %w", plan.AssetName, err)
 		}
@@ -424,10 +479,11 @@ func resolveUpdatePlan(ctx context.Context, client *http.Client, opts updateOpti
 		return plan, nil
 	}
 
+	policy := updateURLPolicyForOptions(opts)
 	manifestURL := cmp.Or(strings.TrimSpace(opts.ManifestURL), defaultUpdateManifestURL)
-	manifest, err := fetchUpdateManifest(ctx, client, manifestURL, opts.CurrentVersion)
+	manifest, err := fetchUpdateManifest(ctx, client, manifestURL, opts.CurrentVersion, policy)
 	if err != nil && strings.TrimSpace(opts.FallbackURL) != "" && !errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
-		if fbManifest, fbErr := fetchUpdateManifest(ctx, client, opts.FallbackURL, opts.CurrentVersion); fbErr == nil {
+		if fbManifest, fbErr := fetchUpdateManifest(ctx, client, opts.FallbackURL, opts.CurrentVersion, policy); fbErr == nil {
 			manifest, err = fbManifest, nil
 		}
 	}
@@ -451,11 +507,11 @@ func resolveUpdatePlan(ctx context.Context, client *http.Client, opts updateOpti
 	}
 	for _, asset := range manifest.Assets {
 		primaryURL := strings.TrimSpace(asset.BrowserDownloadURL)
-		if !validateUpdateHTTPURL(primaryURL) {
+		if !policy.allowsURL(primaryURL) {
 			continue
 		}
 		fallbackURL := strings.TrimSpace(asset.FallbackDownloadURL)
-		if !validateUpdateHTTPURL(fallbackURL) || fallbackURL == primaryURL {
+		if !policy.allowsURL(fallbackURL) || fallbackURL == primaryURL {
 			fallbackURL = ""
 		}
 		switch asset.Name {
@@ -483,8 +539,8 @@ func resolveUpdatePlan(ctx context.Context, client *http.Client, opts updateOpti
 	return plan, nil
 }
 
-func fetchUpdateManifest(ctx context.Context, client *http.Client, rawURL, curVer string) (updateManifest, error) {
-	body, err := httpDownloadBytes(ctx, client, rawURL, maxUpdateMetaBytes, curVer)
+func fetchUpdateManifest(ctx context.Context, client *http.Client, rawURL, curVer string, policy updateURLPolicy) (updateManifest, error) {
+	body, err := httpDownloadBytes(ctx, client, rawURL, maxUpdateMetaBytes, curVer, policy)
 	if err != nil {
 		return updateManifest{}, fmt.Errorf("fetch update manifest %s: %w", rawURL, err)
 	}
@@ -495,9 +551,9 @@ func fetchUpdateManifest(ctx context.Context, client *http.Client, rawURL, curVe
 	return m, nil
 }
 
-func httpDownloadBytes(ctx context.Context, client *http.Client, rawURL string, maxBytes int64, curVer string) ([]byte, error) {
-	if !validateUpdateHTTPURL(rawURL) {
-		return nil, fmt.Errorf("invalid URL %q", rawURL)
+func httpDownloadBytes(ctx context.Context, client *http.Client, rawURL string, maxBytes int64, curVer string, policy updateURLPolicy) ([]byte, error) {
+	if !policy.allowsURL(rawURL) {
+		return nil, fmt.Errorf("invalid or untrusted URL %q", rawURL)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -572,21 +628,73 @@ func cliReleaseAssetName(ver, goos, goarch string) string {
 	return fmt.Sprintf("inferyard-v%s-%s-%s", ver, goos, goarch)
 }
 
-func validateUpdateHTTPURL(raw string) bool {
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func parseValidUpdateURL(raw string) (*url.URL, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n\x00") {
-		return false
+		return nil, false
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil || u.Host == "" || u.User != nil {
-		return false
+	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil {
+		return nil, false
 	}
 	scheme := strings.ToLower(u.Scheme)
-	return scheme == "https" || scheme == "http"
+	if scheme != "https" && scheme != "http" {
+		return nil, false
+	}
+	return u, true
+}
+
+func validateUpdateHTTPURL(raw string) bool {
+	u, ok := parseValidUpdateURL(raw)
+	if !ok {
+		return false
+	}
+	if strings.EqualFold(u.Scheme, "http") {
+		return isLoopbackHost(u.Hostname())
+	}
+	return true
+}
+
+func updateRedirectCheck(policy updateURLPolicy, prev func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if prev != nil {
+			if err := prev(req, via); err != nil {
+				return err
+			}
+		} else if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if req.URL == nil || !policy.allowsURL(req.URL.String()) {
+			return fmt.Errorf("refusing redirect to untrusted URL %q", req.URL)
+		}
+		return nil
+	}
+}
+
+func wrapUpdateHTTPClient(base *http.Client, timeout time.Duration, policy updateURLPolicy) *http.Client {
+	if base == nil {
+		return &http.Client{
+			Timeout:       timeout,
+			Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment},
+			CheckRedirect: updateRedirectCheck(policy, nil),
+		}
+	}
+	copied := *base
+	copied.CheckRedirect = updateRedirectCheck(policy, copied.CheckRedirect)
+	return &copied
 }
 
 func newUpdateHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}
+	return wrapUpdateHTTPClient(nil, timeout, defaultUpdateURLPolicy())
 }
 
 func writeUpdateTextResult(out, errOut io.Writer, res updateResult, code int) {

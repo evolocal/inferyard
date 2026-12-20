@@ -132,7 +132,7 @@ func applyScrubbedEnvPairs(dst map[string]string, pairs []string, deleteBlocked 
 }
 
 func isSafeEnvKeyValue(key, value string) bool {
-	return key != "" && !strings.ContainsRune(key, 0) && !strings.ContainsRune(value, 0)
+	return key != "" && !strings.ContainsRune(key, '=') && !strings.ContainsRune(key, 0) && !strings.ContainsRune(value, 0)
 }
 
 func parseSafeEnvPair(pair string) (string, string, bool) {

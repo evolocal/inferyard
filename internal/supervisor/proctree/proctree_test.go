@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"reflect"
@@ -66,6 +67,14 @@ func filterTestEnv(env []string, dropKey string) []string {
 		}
 	}
 	return out
+}
+
+func TestSignalPIDRejectsInvalidPIDs(t *testing.T) {
+	for _, bad := range []int64{0, -1, -100, math.MaxInt32 + 1, math.MaxInt64} {
+		if err := SignalPID(bad, os.Kill); !errors.Is(err, os.ErrInvalid) {
+			t.Fatalf("SignalPID(%d) = %v, want os.ErrInvalid", bad, err)
+		}
+	}
 }
 
 func TestStartTicksCurrentProcess(t *testing.T) {

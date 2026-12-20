@@ -50,19 +50,21 @@ type DownloadResult struct {
 }
 
 type downloadPlan struct {
-	url           string
-	origin        urlOrigin
-	destPath      string
-	partPath      string
-	expectedSHA   string
-	expectedSize  int64
-	chunkBytes    int64
-	adaptiveChunk bool
-	concurrency   int
-	resume        bool
-	client        *http.Client
-	headers       http.Header
-	onProgress    func(Progress)
+	url            string
+	origin         urlOrigin
+	destPath       string
+	partPath       string
+	expectedSHA    string
+	expectedSize   int64
+	chunkBytes     int64
+	adaptiveChunk  bool
+	concurrency    int
+	resume         bool
+	savedMeta      partMeta
+	savedMetaValid bool
+	client         *http.Client
+	headers        http.Header
+	onProgress     func(Progress)
 }
 
 // Download fetches req.URL into req.PartPath and atomically promotes it to req.DestPath.
@@ -74,10 +76,11 @@ func Download(ctx context.Context, req DownloadRequest) (DownloadResult, error) 
 	if err != nil {
 		return DownloadResult{}, err
 	}
-	offset, err := resolveInitialOffset(plan.partPath, plan.resume, plan.expectedSize)
+	offset, meta, hasMeta, err := resolveInitialOffset(plan.partPath, plan.resume, plan.expectedSize, plan.expectedSHA)
 	if err != nil {
 		return DownloadResult{}, err
 	}
+	plan.savedMeta, plan.savedMetaValid = meta, hasMeta
 	return plan.execute(ctx, offset)
 }
 
@@ -140,30 +143,51 @@ func ensureParentDirs(partPath, destPath string) error {
 	return nil
 }
 
-func resolveInitialOffset(partPath string, resume bool, expectedSize int64) (int64, error) {
+func resolveInitialOffset(partPath string, resume bool, expectedSize int64, expectedSHA string) (int64, partMeta, bool, error) {
 	if !resume {
-		return 0, nil
+		return 0, partMeta{}, false, nil
 	}
 	st, err := os.Stat(partPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return 0, nil
+			removePartMeta(partPath)
+			return 0, partMeta{}, false, nil
 		}
-		return 0, &FileIOError{Op: "stat", Err: err}
+		return 0, partMeta{}, false, &FileIOError{Op: "stat", Err: err}
 	}
 	if !st.Mode().IsRegular() || st.Size() <= 0 {
-		return 0, nil
+		removePartMeta(partPath)
+		return 0, partMeta{}, false, nil
 	}
-	if expectedSize > 0 && st.Size() > expectedSize {
+	meta, hasMeta := loadPartMeta(partPath)
+	if !hasMeta || meta.ContiguousBytes <= 0 || meta.ContiguousBytes > st.Size() {
 		if err := resetPartFile(partPath); err != nil {
-			return 0, err
+			return 0, partMeta{}, false, err
 		}
-		return 0, nil
+		return 0, partMeta{}, false, nil
 	}
-	return st.Size(), nil
+	if expectedSize > 0 && (meta.ContiguousBytes > expectedSize || (meta.TotalBytes > 0 && meta.TotalBytes != expectedSize)) {
+		if err := resetPartFile(partPath); err != nil {
+			return 0, partMeta{}, false, err
+		}
+		return 0, partMeta{}, false, nil
+	}
+	if expectedSHA != "" && meta.ExpectedSHA256 != "" && meta.ExpectedSHA256 != expectedSHA {
+		if err := resetPartFile(partPath); err != nil {
+			return 0, partMeta{}, false, err
+		}
+		return 0, partMeta{}, false, nil
+	}
+	if st.Size() > meta.ContiguousBytes {
+		if err := os.Truncate(partPath, meta.ContiguousBytes); err != nil {
+			return 0, partMeta{}, false, &FileIOError{Op: "truncate", Err: err}
+		}
+	}
+	return meta.ContiguousBytes, meta, true, nil
 }
 
 func resetPartFile(partPath string) error {
+	removePartMeta(partPath)
 	if err := os.Truncate(partPath, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return &FileIOError{Op: "truncate", Err: err}
 	}
@@ -176,6 +200,15 @@ func (p *downloadPlan) execute(ctx context.Context, offset int64) (DownloadResul
 		probeEnd := offset + p.chunkBytes - 1
 		headers := cloneHeaders(p.headers, false)
 		headers.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, probeEnd))
+		if offset > 0 && p.savedMetaValid {
+			ifRange := p.savedMeta.IfRange
+			if ifRange == "" && isStrongETag(p.savedMeta.ETag) {
+				ifRange = p.savedMeta.ETag
+			}
+			if ifRange != "" {
+				headers.Set("If-Range", ifRange)
+			}
+		}
 
 		resp, err := openWithRetry(ctx, p.client, http.MethodGet, p.url, headers)
 		if err != nil {
@@ -193,6 +226,7 @@ func (p *downloadPlan) execute(ctx context.Context, offset int64) (DownloadResul
 			if err := resetPartFile(p.partPath); err != nil {
 				return DownloadResult{}, err
 			}
+			p.savedMeta, p.savedMetaValid = partMeta{}, false
 			offset, restarted = 0, true
 		case probeFallbackSingle:
 			return p.downloadSingleStream(ctx)
@@ -248,8 +282,28 @@ func (p *downloadPlan) handle206(ctx context.Context, resp *http.Response, offse
 		_ = resp.Body.Close()
 		return DownloadResult{}, probeDone, ErrSizeMismatch
 	}
+	if p.resume && offset > 0 && p.savedMetaValid {
+		if p.savedMeta.TotalBytes > 0 && total != p.savedMeta.TotalBytes {
+			_ = resp.Body.Close()
+			return p.restartOrFail(restarted, ErrSizeMismatch)
+		}
+		if p.savedMeta.ETag != "" {
+			respETag := strings.TrimSpace(resp.Header.Get("ETag"))
+			if respETag != p.savedMeta.ETag {
+				_ = resp.Body.Close()
+				return p.restartOrFail(restarted, fmt.Errorf("%w: etag mismatch on resume", ErrInvalidContentRange))
+			}
+		}
+	}
 	res, err := p.runRangeTransfer(ctx, resp, offset, respEnd, total)
 	return res, probeDone, err
+}
+
+func (p *downloadPlan) restartOrFail(restarted bool, err error) (DownloadResult, probeAction, error) {
+	if !restarted {
+		return DownloadResult{}, probeRestartZero, nil
+	}
+	return DownloadResult{}, probeDone, err
 }
 
 func (p *downloadPlan) runRangeTransfer(ctx context.Context, resp *http.Response, offset, firstEnd, total int64) (DownloadResult, error) {
@@ -267,6 +321,7 @@ func (p *downloadPlan) runRangeTransfer(ctx context.Context, resp *http.Response
 	if p.adaptiveChunk && total >= largeChunkThreshold {
 		chunkBytes = largeChunkBytes
 	}
+	etag, ifRange, _ := extractWindowMetadata(resp, p.url)
 	progress := newProgressTracker(p.onProgress, offset, total)
 	cfg := windowConfig{
 		client:       p.client,
@@ -280,11 +335,30 @@ func (p *downloadPlan) runRangeTransfer(ctx context.Context, resp *http.Response
 		concurrency:  p.concurrency,
 		computeSHA:   p.expectedSHA != "",
 		progress:     progress,
+		onStart: func(winETag, winIfRange string) error {
+			etag, ifRange = winETag, winIfRange
+			return savePartMeta(p.partPath, partMeta{
+				ContiguousBytes: offset,
+				TotalBytes:      total,
+				ETag:            winETag,
+				IfRange:         winIfRange,
+				ExpectedSHA256:  p.expectedSHA,
+			})
+		},
 	}
 	written, shaHex, winErr := runParallelWindow(ctx, cfg, resp, file)
 	if winErr != nil {
-		_ = file.Sync()
-		_ = file.Close()
+		syncErr := file.Sync()
+		closeErr := file.Close()
+		if syncErr == nil && closeErr == nil && !isTruncateFileIOError(winErr) && written >= 0 {
+			_ = savePartMeta(p.partPath, partMeta{
+				ContiguousBytes: written,
+				TotalBytes:      total,
+				ETag:            etag,
+				IfRange:         ifRange,
+				ExpectedSHA256:  p.expectedSHA,
+			})
+		}
 		return DownloadResult{}, winErr
 	}
 	if err := file.Sync(); err != nil {
@@ -302,13 +376,25 @@ func (p *downloadPlan) runRangeTransfer(ctx context.Context, resp *http.Response
 
 func (p *downloadPlan) handle416(resp *http.Response, offset int64, restarted bool) (DownloadResult, probeAction, error) {
 	total, ok := parseUnsatisfiedRangeTotal(resp.Header)
+	respETag := strings.TrimSpace(resp.Header.Get("ETag"))
 	_ = resp.Body.Close()
 	if offset == 0 {
 		return DownloadResult{}, probeFallbackSingle, nil
 	}
-	if p.resume && ok && offset == total {
+	if p.resume && ok && offset == total && p.savedMetaValid && p.savedMeta.ContiguousBytes == total {
+		if p.savedMeta.TotalBytes > 0 && p.savedMeta.TotalBytes != total {
+			return p.restartOrFail(restarted, ErrSizeMismatch)
+		}
 		if p.expectedSize > 0 && total != p.expectedSize {
 			return DownloadResult{}, probeDone, ErrSizeMismatch
+		}
+		if p.savedMeta.ETag != "" {
+			if respETag != "" && respETag != p.savedMeta.ETag {
+				return p.restartOrFail(restarted, fmt.Errorf("%w: etag mismatch on 416", ErrInvalidContentRange))
+			}
+			if respETag == "" && p.expectedSHA == "" {
+				return p.restartOrFail(restarted, fmt.Errorf("%w: missing etag on 416", ErrInvalidContentRange))
+			}
 		}
 		progress := newProgressTracker(p.onProgress, total, total)
 		progress.report(total, true)
@@ -348,14 +434,29 @@ func (p *downloadPlan) stream200Response(ctx context.Context, resp *http.Respons
 		reportedTotal = p.expectedSize
 	}
 
+	etag, ifRange, _ := extractWindowMetadata(resp, p.url)
+	metaTotal := int64(0)
+	if hasLen {
+		metaTotal = expectedLen
+	}
 	file, err := os.OpenFile(p.partPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
 	if err != nil {
 		return DownloadResult{}, &FileIOError{Op: "open", Err: err}
 	}
+	removePartMeta(p.partPath)
 	written, sumHex, streamErr := copySingleStream(ctx, resp.Body, file, expectedLen, hasLen, p.expectedSHA != "", newProgressTracker(p.onProgress, 0, reportedTotal))
 	if streamErr != nil {
-		_ = file.Sync()
-		_ = file.Close()
+		syncErr := file.Sync()
+		closeErr := file.Close()
+		if syncErr == nil && closeErr == nil && written > 0 {
+			_ = savePartMeta(p.partPath, partMeta{
+				ContiguousBytes: written,
+				TotalBytes:      metaTotal,
+				ETag:            etag,
+				IfRange:         ifRange,
+				ExpectedSHA256:  p.expectedSHA,
+			})
+		}
 		return DownloadResult{}, streamErr
 	}
 	if err := file.Sync(); err != nil {
@@ -434,6 +535,7 @@ func (p *downloadPlan) finalize(expectedBytes int64, precomputedSHA string, resu
 	}
 	if p.expectedSHA != "" && subtle.ConstantTimeCompare([]byte(actualSHA), []byte(p.expectedSHA)) != 1 {
 		_ = os.Remove(p.partPath)
+		removePartMeta(p.partPath)
 		return DownloadResult{}, ErrChecksumMismatch
 	}
 	if needsSync {
@@ -444,6 +546,7 @@ func (p *downloadPlan) finalize(expectedBytes int64, precomputedSHA string, resu
 	if err := os.Rename(p.partPath, p.destPath); err != nil {
 		return DownloadResult{}, &FileIOError{Op: "rename", Err: err}
 	}
+	removePartMeta(p.partPath)
 	return DownloadResult{
 		DestPath:   p.destPath,
 		TotalBytes: st.Size(),

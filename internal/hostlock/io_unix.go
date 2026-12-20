@@ -88,10 +88,9 @@ func publishStateBytes(path string, content []byte, overwrite bool) error {
 		}
 		cleanup = false
 	} else {
-		if err := os.Link(tmpPath, path); err != nil {
-			return newError(ErrCodeAtomicWriteFailed, "link host state failed", err)
+		if err := publishNoReplace(tmpPath, path); err != nil {
+			return err
 		}
-		_ = os.Remove(tmpPath)
 		cleanup = false
 	}
 	if err := syncDirectory(dir); err != nil {
@@ -99,6 +98,33 @@ func publishStateBytes(path string, content []byte, overwrite bool) error {
 	}
 	return nil
 }
+
+func publishNoReplace(tmpPath, path string) error {
+	err := renameNoReplace(tmpPath, path)
+	if err == nil {
+		return nil
+	}
+	if !isNoReplaceUnsupported(err) {
+		return newError(ErrCodeAtomicWriteFailed, "create host state exclusively failed", err)
+	}
+	if err := os.Link(tmpPath, path); err != nil {
+		return newError(ErrCodeAtomicWriteFailed, "link host state failed", err)
+	}
+	if err := os.Remove(tmpPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return newError(ErrCodeAtomicWriteFailed, "remove temporary host state hardlink failed", err)
+	}
+	return nil
+}
+
+func isNoReplaceUnsupported(err error) bool {
+	return errors.Is(err, errNoReplaceUnsupported) ||
+		errors.Is(err, unix.ENOSYS) ||
+		errors.Is(err, unix.ENOTSUP) ||
+		errors.Is(err, unix.EOPNOTSUPP) ||
+		errors.Is(err, unix.EINVAL)
+}
+
+var errNoReplaceUnsupported = errors.New("atomic rename no-replace unsupported")
 
 func writeTempSynced(tmpPath string, content []byte) error {
 	fd, err := unix.Open(tmpPath, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)

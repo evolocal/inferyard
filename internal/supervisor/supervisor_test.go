@@ -43,9 +43,12 @@ func TestSanitizeProcessEnvScrubsSecretsAndAppliesDefaults(t *testing.T) {
 		"SAFE_OVERRIDDEN=initial",
 	}
 	overrides := map[string]string{
-		"SAFE_OVERRIDDEN": "updated",
-		"EXTRA_API_KEY":   "sk-override-secret",
-		"OVERRIDE_PROXY":  "http://bob:pass@proxy.local:3128",
+		"SAFE_OVERRIDDEN":                   "updated",
+		"EXTRA_API_KEY":                     "sk-override-secret",
+		"OVERRIDE_PROXY":                    "http://bob:pass@proxy.local:3128",
+		"LD_PRELOAD=/tmp/evil.so":           "1",
+		"DYLD_INSERT_LIBRARIES=/tmp/x.dylib": "1",
+		"INJECTED=value":                    "1",
 	}
 	extra := []string{
 		"EXTRA_SAFE=1",
@@ -69,6 +72,10 @@ func TestSanitizeProcessEnvScrubsSecretsAndAppliesDefaults(t *testing.T) {
 		"DB_PASSWORD",
 		"DYLD_INSERT_LIBRARIES",
 		"LD_PRELOAD",
+		"INJECTED",
+		"LD_PRELOAD=/tmp/evil.so",
+		"DYLD_INSERT_LIBRARIES=/tmp/x.dylib",
+		"INJECTED=value",
 		"PYTHONSTARTUP",
 		"HTTPS_PROXY",
 		"EXTRA_API_KEY",

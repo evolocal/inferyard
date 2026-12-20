@@ -130,6 +130,28 @@ func BackfillTrialToStore(ctx context.Context, wdb *store.WorkspaceDB, td *Trial
 	}
 
 	rec, sealParams, cases, telemetry := buildStoreRecordsFromTrial(td, canonDir, batchID, bundleSHA)
+	existing, found, err := wdb.GetRun(ctx, rec.RunID)
+	if err != nil {
+		return store.RunRecord{}, err
+	}
+	if found && existing.Sealed {
+		if existing.TelemetryIndexed {
+			return existing, nil
+		}
+		if err := wdb.ReplaceRunTelemetry(ctx, existing.RunID, telemetry); err != nil {
+			return store.RunRecord{}, err
+		}
+		sealParams.FinishedAt = existing.FinishedAt
+		sealParams.TelemetryIndexed = true
+		digest, err := wdb.SealRun(ctx, sealParams)
+		if err != nil {
+			return store.RunRecord{}, err
+		}
+		existing.TelemetryIndexed = true
+		existing.RunDigest = digest
+		return existing, nil
+	}
+	rec.Sealed = false
 	rec.TelemetryIndexed = false
 	if err := wdb.UpsertRun(ctx, rec); err != nil {
 		return store.RunRecord{}, err

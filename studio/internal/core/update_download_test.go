@@ -648,3 +648,58 @@ func TestUpdateManifestFallbackURLResolutionAndSynthesis(t *testing.T) {
 		t.Fatalf("defaultGitHubReleaseDownloadURL escaping mismatch: %q", got)
 	}
 }
+
+func TestUpdateDownloadStaleSessionCannotDeleteNewerStagingDir(t *testing.T) {
+	stagingRoot := filepath.Join(t.TempDir(), "staging")
+	s := newLinuxUpdateSvc(t, "http://127.0.0.1:1/latest", func(o *UpdateOptions) {
+		o.StagingRoot, o.DisableAutoDownload = stagingRoot, true
+	})
+	m := s.updater
+	rel := UpdateRelease{
+		Version:      "0.10.0",
+		AssetName:    "studio.tar.gz",
+		AssetURL:     "http://127.0.0.1:1/studio.tar.gz",
+		ChecksumsURL: "http://127.0.0.1:1/SHA256SUMS",
+	}
+
+	m.mu.Lock()
+	m.state.State = UpdateAvailable
+	m.state.Release = &rel
+	m.mu.Unlock()
+
+	sess1, _, err, ok := m.beginDownload(context.Background(), true, 0)
+	if !ok || err != nil {
+		t.Fatalf("beginDownload sess1 failed: ok=%v err=%v", ok, err)
+	}
+	must(t, m.prepareUpdateStagingDir(&sess1))
+	m.cancelUpdate()
+
+	sess3, _, err, ok := m.beginDownload(context.Background(), true, 0)
+	if !ok || err != nil {
+		t.Fatalf("beginDownload sess3 failed: ok=%v err=%v", ok, err)
+	}
+	must(t, m.prepareUpdateStagingDir(&sess3))
+	if sess1.stagingDir == sess3.stagingDir {
+		t.Fatalf("expected distinct staging dirs per session, both got %s", sess1.stagingDir)
+	}
+	sentinel := filepath.Join(sess3.stagingDir, "studio.tar.gz.part")
+	mustWriteFile(t, sentinel, []byte("in-progress"), 0o600)
+
+	// Stale session calls failDownload / finishDownload / prepareUpdateStagingDir must never touch sess3.
+	if err := m.prepareUpdateStagingDir(&sess1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stale prepareUpdateStagingDir err = %v, want context.Canceled", err)
+	}
+	_, _ = m.failDownload(sess1, true, newUpdateErr("update_checksum_mismatch", "core.update.err.download_checksum_mismatch"))
+	_, _ = m.finishDownload(sess1, 11, strings.Repeat("a", 64))
+
+	got, readErr := os.ReadFile(sentinel)
+	if readErr != nil || string(got) != "in-progress" {
+		t.Fatalf("stale session deleted or altered newer staging dir: err=%v got=%q", readErr, got)
+	}
+	if !isUpdateStagingDirForVersion(stagingRoot, sess3.stagingDir, "0.10.0") {
+		t.Fatalf("expected %s recognized for version 0.10.0", sess3.stagingDir)
+	}
+	if isUpdateStagingDirForVersion(stagingRoot, filepath.Join(stagingRoot, "update-v0.10.0-beta-1"), "0.10.0") {
+		t.Fatal("version slug prefix must not falsely match prerelease dir")
+	}
+}

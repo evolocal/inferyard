@@ -424,12 +424,12 @@ func TestUpdateResolvePlanDefaultsAndSynthesis(t *testing.T) {
 	}
 
 	// 5. Custom manifest URL without fallback_download_url does NOT synthesize official GitHub fallback,
-	// while explicit fallback_download_url in manifest is validated and preserved.
+	// while explicit fallback_download_url is restricted to trusted/configured hosts.
 	customManifest := updateManifest{
 		TagName: "v" + ver,
 		Assets: []updateReleaseAsset{
 			{Name: "SHA256SUMS", BrowserDownloadURL: "https://custom.example/SHA256SUMS", FallbackDownloadURL: "ftp://bad.example/SHA256SUMS"},
-			{Name: asset, BrowserDownloadURL: "https://custom.example/" + asset, FallbackDownloadURL: "https://backup.example/" + asset},
+			{Name: asset, BrowserDownloadURL: "https://custom.example/" + asset, FallbackDownloadURL: "https://custom.example/backup/" + asset},
 		},
 	}
 	customBytes, _ := json.Marshal(customManifest)
@@ -448,8 +448,36 @@ func TestUpdateResolvePlanDefaultsAndSynthesis(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveUpdatePlan custom manifest failed: %v", err)
 	}
-	if planCustom.FallbackChecksumsURL != "" || planCustom.FallbackAssetURL != "https://backup.example/"+asset {
+	if planCustom.FallbackChecksumsURL != "" || planCustom.FallbackAssetURL != "https://custom.example/backup/"+asset {
 		t.Fatalf("unexpected custom manifest fallbacks: %+v", planCustom)
+	}
+
+	// Untrusted third-party fallback host is rejected even for custom manifests.
+	untrustedManifest := updateManifest{
+		TagName: "v" + ver,
+		Assets: []updateReleaseAsset{
+			{Name: "SHA256SUMS", BrowserDownloadURL: "https://custom.example/SHA256SUMS"},
+			{Name: asset, BrowserDownloadURL: "https://custom.example/" + asset, FallbackDownloadURL: "https://evil.example/" + asset},
+		},
+	}
+	untrustedBytes, _ := json.Marshal(untrustedManifest)
+	untrustedClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(bytes.NewReader(untrustedBytes)),
+		}, nil
+	})}
+	planUntrusted, err := resolveUpdatePlan(context.Background(), untrustedClient, updateOptions{
+		ManifestURL: "https://custom.example/latest.json",
+		GOOS:        "linux",
+		GOARCH:      "amd64",
+	})
+	if err != nil {
+		t.Fatalf("resolveUpdatePlan untrusted fallback failed: %v", err)
+	}
+	if planUntrusted.FallbackAssetURL != "" {
+		t.Fatalf("expected untrusted fallback host rejected, got %+v", planUntrusted)
 	}
 
 	// 6. Manifest resolution with explicit DownloadBase uses only DownloadBase and clears fallbacks.
@@ -755,5 +783,102 @@ func TestUpdateArtifactFallbackFromR2ToGitHub(t *testing.T) {
 				t.Fatalf("original binary must be preserved on error, got %q", got)
 			}
 		})
+	}
+}
+
+func TestUpdateURLValidationAndRedirectPolicy(t *testing.T) {
+	validURLs := []string{
+		"https://updates.evolocal.ai/latest.json",
+		"https://github.com/evolocal/inferyard/releases/download/v1.0.0/inferyard",
+		"http://127.0.0.1:8080/latest.json",
+		"http://localhost:8080/latest.json",
+		"http://[::1]:8080/latest.json",
+	}
+	for _, raw := range validURLs {
+		if !validateUpdateHTTPURL(raw) {
+			t.Errorf("validateUpdateHTTPURL(%q) = false, want true", raw)
+		}
+	}
+	invalidURLs := []string{
+		"",
+		"http://updates.evolocal.ai/latest.json",
+		"http://evil.example/latest.json",
+		"http://127.0.0.1.evil.example/latest.json",
+		"ftp://updates.evolocal.ai/latest.json",
+		"https://user:pass@updates.evolocal.ai/latest.json",
+		"https://updates.evolocal.ai/bad\npath",
+	}
+	for _, raw := range invalidURLs {
+		if validateUpdateHTTPURL(raw) {
+			t.Errorf("validateUpdateHTTPURL(%q) = true, want false", raw)
+		}
+	}
+
+	prodPolicy := defaultUpdateURLPolicy()
+	for _, allowed := range []string{
+		"https://updates.evolocal.ai/latest.json",
+		"https://api.github.com/repos/evolocal/inferyard/releases/latest",
+		"https://github.com/evolocal/inferyard/releases/download/v1.0.0/a",
+		"https://objects.githubusercontent.com/x",
+		"https://release-assets.githubusercontent.com/x",
+		"https://github-releases.githubusercontent.com/x",
+	} {
+		if !prodPolicy.allowsURL(allowed) {
+			t.Errorf("defaultUpdateURLPolicy().allowsURL(%q) = false, want true", allowed)
+		}
+	}
+	for _, denied := range []string{
+		"http://updates.evolocal.ai/latest.json",
+		"http://127.0.0.1:8080/latest.json",
+		"https://evil.example/inferyard",
+	} {
+		if prodPolicy.allowsURL(denied) {
+			t.Errorf("defaultUpdateURLPolicy().allowsURL(%q) = true, want false", denied)
+		}
+	}
+
+	// Redirect downgrade / untrusted host must be refused by CheckRedirect.
+	client := newUpdateHTTPClient(updateCheckTimeout)
+	downgradeReq, _ := http.NewRequest(http.MethodGet, "http://updates.evolocal.ai/asset", nil)
+	if err := client.CheckRedirect(downgradeReq, nil); err == nil {
+		t.Fatal("expected HTTP downgrade redirect rejected")
+	}
+	evilReq, _ := http.NewRequest(http.MethodGet, "https://evil.example/asset", nil)
+	if err := client.CheckRedirect(evilReq, nil); err == nil {
+		t.Fatal("expected untrusted host redirect rejected")
+	}
+	loopbackReq, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:9999/asset", nil)
+	if err := client.CheckRedirect(loopbackReq, nil); err == nil {
+		t.Fatal("expected loopback HTTP redirect rejected under default policy")
+	}
+	okReq, _ := http.NewRequest(http.MethodGet, "https://objects.githubusercontent.com/asset", nil)
+	if err := client.CheckRedirect(okReq, nil); err != nil {
+		t.Fatalf("expected trusted host redirect allowed, got %v", err)
+	}
+	via := make([]*http.Request, 10)
+	if err := client.CheckRedirect(okReq, via); err == nil {
+		t.Fatal("expected redirect cap at 10 hops")
+	}
+
+	// End-to-end httptest redirect from loopback server to an untrusted host fails closed.
+	evilSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("pwned"))
+	}))
+	defer evilSrv.Close()
+	redirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.example/latest.json", http.StatusFound)
+	}))
+	defer redirSrv.Close()
+	_, code := executeUpdate(context.Background(), updateOptions{
+		Check:       true,
+		ManifestURL: redirSrv.URL + "/latest.json",
+		GOOS:        runtime.GOOS,
+		GOARCH:      runtime.GOARCH,
+		CurrentVersion: "0.0.1",
+		Info:        installInfo{ManagedBy: installOwnershipStandalone},
+		HTTPClient:  redirSrv.Client(),
+	})
+	if code != exitError {
+		t.Fatalf("expected exitError when manifest redirects to untrusted host, got %d", code)
 	}
 }

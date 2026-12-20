@@ -75,6 +75,24 @@ func TestRedactLocalPathsWithGenericOSHomePatterns(t *testing.T) {
 			in:   "/usr/local/bin/inferyard",
 			want: "/usr/local/bin/inferyard",
 		},
+		{
+			name: "unicode_case_fold_expansion_safe",
+			home: `C:\Users\Alice`,
+			in:   `prefix=ȺȺȺ path=c:\users\alice\models\m.gguf tail=Ⱥ`,
+			want: `prefix=ȺȺȺ path=~\models\m.gguf tail=Ⱥ`,
+		},
+		{
+			name: "unicode_case_fold_target_longer_than_text",
+			home: `C:\Users\ⱥ`,
+			in:   `C:\USERS\Ⱥ\file`,
+			want: `~\file`,
+		},
+		{
+			name: "linux_root_home_boundary_safe",
+			home: "/Users/alice",
+			in:   "ws=/root/.inferyard/workspace pair=/root:/root bare=/root file=file:///root/m.gguf keep=/rootfs/x /root-dir/x https://example.com/root/x",
+			want: "ws=~/.inferyard/workspace pair=~:~ bare=~ file=file://~/m.gguf keep=/rootfs/x /root-dir/x https://example.com/root/x",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

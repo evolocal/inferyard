@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"errors"
+	"math"
 	"os"
 	"regexp"
 	"runtime"
@@ -79,6 +80,9 @@ func UniquePositivePIDs(pids []int) []int {
 
 // SignalPID sends sig to pid using OS-appropriate termination semantics.
 func SignalPID(pid int64, sig os.Signal) error {
+	if pid <= 0 || pid > math.MaxInt32 {
+		return os.ErrInvalid
+	}
 	process, err := os.FindProcess(int(pid))
 	if err != nil {
 		return err

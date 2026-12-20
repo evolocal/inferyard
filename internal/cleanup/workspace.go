@@ -23,12 +23,6 @@ var (
 	workspaceAllExtraDirs     = []string{"results", "reports", "sweeps"}
 )
 
-type workspaceOwnerRecord struct {
-	PID        int64  `json:"pid"`
-	StartTicks int64  `json:"start_ticks"`
-	LogFile    string `json:"log_file"`
-}
-
 func defaultWorkspacePath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
@@ -40,14 +34,44 @@ func defaultWorkspacePath() (string, error) {
 	return filepath.Join(home, ".inferyard", "workspace"), nil
 }
 
-func resolveHostLockPath(explicit string) (string, error) {
+func resolveHostLockPaths(explicit string) (string, string, error) {
 	if strings.TrimSpace(explicit) != "" {
-		return explicit, nil
+		return explicit, filepath.Join(filepath.Dir(explicit), hostlock.StateFileName), nil
 	}
 	if dir := strings.TrimSpace(os.Getenv(hostLockDirEnv)); dir != "" {
-		return filepath.Join(dir, hostlock.LockFileName), nil
+		return filepath.Join(dir, hostlock.LockFileName), filepath.Join(dir, hostlock.StateFileName), nil
 	}
-	return hostlock.ResolveDefaultLockPath()
+	lockPath, err := hostlock.ResolveDefaultLockPath()
+	if err != nil {
+		return "", "", err
+	}
+	statePath, err := hostlock.ResolveDefaultStatePath()
+	if err != nil {
+		return "", "", err
+	}
+	return lockPath, statePath, nil
+}
+
+func resolveHostLockPath(explicit string) (string, error) {
+	lockPath, _, err := resolveHostLockPaths(explicit)
+	return lockPath, err
+}
+
+func checkWorkspaceAdmission(lockPath, statePath string) error {
+	adm := hostlock.CheckAdmission(lockPath, statePath)
+	if adm.Allowed {
+		return nil
+	}
+	if adm.Dirty {
+		return &BlockedError{
+			Code:    "host_state_dirty",
+			Message: "host state is dirty; recover before cleaning workspace",
+		}
+	}
+	return &BlockedError{
+		Code:    "run_active",
+		Message: adm.Reason,
+	}
 }
 
 // CheckHostLockIdle checks whether the host benchmark lock is idle. It returns a
@@ -97,58 +121,6 @@ func isEngineLogFilename(name string) bool {
 	return strings.HasPrefix(name, "engine-") && strings.HasSuffix(name, ".log") && len(name) > len("engine-.log")
 }
 
-func activeWorkspaceEngineLogs(wsDir string, ticksFn func(int) (int64, error)) map[string]struct{} {
-	active := map[string]struct{}{}
-	inspectJSON := func(raw []byte) {
-		var rec workspaceOwnerRecord
-		if json.Unmarshal(raw, &rec) != nil {
-			return
-		}
-		name := strings.TrimSpace(rec.LogFile)
-		if name == "" || filepath.Base(name) != name {
-			return
-		}
-		if isProcessPossiblyAlive(rec.PID, rec.StartTicks, ticksFn) {
-			active[name] = struct{}{}
-		}
-	}
-	dbPath := filepath.Join(wsDir, store.WorkspaceDBFileName)
-	if isRegularNoSymlink(dbPath) {
-		if wdb, err := store.OpenWorkspaceDB(wsDir, store.OpenOptions{
-			RootDir:             wsDir,
-			AllowDeleteFallback: true,
-		}); err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			if rows, lErr := wdb.ListServiceOwners(ctx); lErr == nil {
-				for _, row := range rows {
-					inspectJSON([]byte(row.OwnerJSON))
-				}
-			}
-			cancel()
-			_ = wdb.Close()
-		}
-	}
-	inspectFile := func(ownerFile string) {
-		if !isRegularNoSymlink(ownerFile) {
-			return
-		}
-		raw, err := os.ReadFile(ownerFile)
-		if err != nil {
-			return
-		}
-		inspectJSON(raw)
-	}
-	inspectFile(filepath.Join(wsDir, "logs", "engine-owner.json"))
-	if entries, err := os.ReadDir(filepath.Join(wsDir, "engine-owners")); err == nil {
-		for _, ent := range entries {
-			if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".json") {
-				inspectFile(filepath.Join(wsDir, "engine-owners", ent.Name()))
-			}
-		}
-	}
-	return active
-}
-
 func cleanWorkspace(opts Options) (Result, error) {
 	wsPath := opts.Workspace
 	if wsPath == "" {
@@ -158,8 +130,33 @@ func cleanWorkspace(opts Options) (Result, error) {
 			return Result{}, err
 		}
 	}
-	if err := CheckHostLockIdle(opts.HostLockPath); err != nil {
+	lockPath, statePath, err := resolveHostLockPaths(opts.HostLockPath)
+	if err != nil {
 		return Result{}, err
+	}
+	if opts.DryRun {
+		if err := checkWorkspaceAdmission(lockPath, statePath); err != nil {
+			return Result{}, err
+		}
+	} else {
+		lk, err := hostlock.Acquire(lockPath, statePath)
+		if err != nil {
+			var hlErr *hostlock.Error
+			if errors.As(err, &hlErr) {
+				return Result{}, &BlockedError{
+					Code:    "run_active",
+					Message: hlErr.Error(),
+				}
+			}
+			return Result{}, err
+		}
+		defer func() { _ = lk.Release() }()
+		if lk.State().Dirty {
+			return Result{}, &BlockedError{
+				Code:    "host_state_dirty",
+				Message: "host state is dirty; recover before cleaning workspace",
+			}
+		}
 	}
 	canonWS, err := canonicalExistingDir(wsPath)
 	if err != nil {
@@ -379,7 +376,10 @@ func collectWorkspaceLogItems(
 	if err != nil {
 		return nil, err
 	}
-	activeLogs := activeWorkspaceEngineLogs(canonWS, ticksFn)
+	activeLogs, err := activeWorkspaceEngineLogs(canonWS, ticksFn)
+	if err != nil {
+		return nil, err
+	}
 	for _, ent := range entries {
 		name := ent.Name()
 		if !isEngineLogFilename(name) {

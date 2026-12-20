@@ -59,11 +59,27 @@ var (
 			repl: "${1}${2}***",
 		},
 		{
-			re:   regexp2.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@'"]+@)`, regexp2.Unicode),
+			re:   regexp2.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s?#'"]+@)`, regexp2.Unicode),
 			repl: "${1}***@",
 		},
 		{
-			re:   regexp2.MustCompile(`(?i)\b(Authorization\s*:\s*(?:(?:Bearer|Basic)\s+)?)([^\s,'";]+)`, regexp2.Unicode),
+			re:   regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Digest|AWS4-HMAC-SHA256)[ \t]+)([^\r\n;]+)`, regexp2.Unicode),
+			repl: "${1}***",
+		},
+		{
+			re:   regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t]+)([^\s,'";]+)`, regexp2.Unicode),
+			repl: "${1}***",
+		},
+		{
+			re:   regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*)(?!(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t])(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;'"]+[^\r\n,;'"]*)`, regexp2.Unicode),
+			repl: "${1}***",
+		},
+		{
+			re:   regexp2.MustCompile(`(?i)(?<![\w-])(X-API-Key|apikey)([ \t]*:[ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,'";]+)`, regexp2.Unicode),
+			repl: "${1}${2}***",
+		},
+		{
+			re:   regexp2.MustCompile(`(?i)([?&](?:access_token|api_key|token)=)([^&#\s'",;)]+)`, regexp2.Unicode),
 			repl: "${1}***",
 		},
 		{
@@ -71,7 +87,7 @@ var (
 			repl: "${1}${2}***",
 		},
 		{
-			re:   regexp2.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,})\b`, regexp2.Unicode),
+			re:   regexp2.MustCompile(`(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9_]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})(?![A-Za-z0-9])`, regexp2.Unicode),
 			repl: "***",
 		},
 	}

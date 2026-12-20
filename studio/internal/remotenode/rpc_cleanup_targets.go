@@ -139,7 +139,7 @@ func activeServiceLogPaths(receipts *ReceiptStore) map[string]struct{} {
 	return active
 }
 
-func activeWorkspaceOwnerLogs(ws string, receipts *ReceiptStore) map[string]struct{} {
+func activeWorkspaceOwnerLogs(ws string, receipts *ReceiptStore) (map[string]struct{}, *remote.RPCError) {
 	active := map[string]struct{}{}
 	inspectJSON := func(raw []byte) {
 		var doc workspaceOwnerReceipt
@@ -155,19 +155,36 @@ func activeWorkspaceOwnerLogs(ws string, receipts *ReceiptStore) map[string]stru
 		}
 	}
 	dbPath := filepath.Join(ws, store.WorkspaceDBFileName)
-	if isPlainRegularFile(dbPath) {
-		if wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{
+	info, statErr := os.Lstat(dbPath)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return nil, &remote.RPCError{Code: "operation_failed", Message: statErr.Error()}
+	}
+	if statErr == nil {
+		if isLinkOrReparse(info) {
+			return nil, &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_symlink_refused"}
+		}
+		if !info.Mode().IsRegular() {
+			return nil, &remote.RPCError{Code: "operation_failed", Message: "workspace_db_not_regular"}
+		}
+		wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{
 			RootDir:             ws,
 			AllowDeleteFallback: true,
-		}); err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			if rows, lErr := wdb.ListServiceOwners(ctx); lErr == nil {
-				for _, row := range rows {
-					inspectJSON([]byte(row.OwnerJSON))
-				}
+		})
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 			}
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			rows, lErr := wdb.ListServiceOwners(ctx)
 			cancel()
 			_ = wdb.Close()
+			if lErr != nil {
+				return nil, &remote.RPCError{Code: "operation_failed", Message: lErr.Error()}
+			}
+			for _, row := range rows {
+				inspectJSON([]byte(row.OwnerJSON))
+			}
 		}
 	}
 	inspectFile := func(ownerFile string) {
@@ -185,7 +202,7 @@ func activeWorkspaceOwnerLogs(ws string, receipts *ReceiptStore) map[string]stru
 			}
 		}
 	}
-	return active
+	return active, nil
 }
 
 func collectWorkspaceCleanupTargets(stateDir string, receipts *ReceiptStore) ([]string, *remote.RPCError) {
@@ -318,7 +335,10 @@ func collectWorkspaceLogTargets(
 	if err != nil {
 		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
-	activeOwnerLogs := activeWorkspaceOwnerLogs(ws, receipts)
+	activeOwnerLogs, rpcErr := activeWorkspaceOwnerLogs(ws, receipts)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
 	for _, ent := range entries {
 		name := ent.Name()
 		if !isWorkspaceEngineLogName(name) {

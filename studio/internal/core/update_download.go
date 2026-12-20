@@ -115,12 +115,13 @@ func (m *updateManager) beginDownload(ctx context.Context, manual bool, expected
 		m.cancel()
 		m.cancel = nil
 	}
-	targetDir := updateStagingDirPath(m.stagingRootDir(), rel.Version)
-	if m.stagedDir != "" && m.stagedDir != targetDir {
+	reuseDir := ""
+	if m.stagedDir != "" && isUpdateStagingDirForVersion(m.stagingRootDir(), m.stagedDir, rel.Version) {
+		reuseDir = m.stagedDir
+	} else if m.stagedDir != "" {
 		m.removeStagedLocked()
-	} else {
-		m.stagedArtifact, m.stagedSHA256, m.preserveStagingOnExit, m.state.FallbackPath = "", "", false, ""
 	}
+	m.stagedArtifact, m.stagedSHA256, m.preserveStagingOnExit, m.state.FallbackPath = "", "", false, ""
 	m.opSeq++
 	m.checkSeq = 0
 	opCtx, cancel := context.WithCancel(ctx)
@@ -130,7 +131,7 @@ func (m *updateManager) beginDownload(ctx context.Context, manual bool, expected
 	m.state.BytesPerSecond, m.state.ErrorCode, m.state.ErrorMessage = nil, "", ""
 	m.publishLocked()
 	return updateDownloadSession{
-		seq: m.opSeq, opCtx: opCtx, cancel: cancel, rel: rel, currentVer: currentVer,
+		seq: m.opSeq, opCtx: opCtx, cancel: cancel, rel: rel, currentVer: currentVer, stagingDir: reuseDir,
 	}, UpdateState{}, nil, true
 }
 
@@ -168,7 +169,7 @@ func (m *updateManager) validateReleaseURLsLocked(rel UpdateRelease) (UpdateStat
 	return UpdateState{}, nil, false
 }
 
-func updateStagingDirPath(baseDir, ver string) string {
+func cleanUpdateVersionSlug(ver string) string {
 	cleanVer := strings.Map(func(r rune) rune {
 		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '.' || r == '-' || r == '_' {
 			return r
@@ -176,17 +177,42 @@ func updateStagingDirPath(baseDir, ver string) string {
 		return '_'
 	}, strings.TrimSpace(ver))
 	if cleanVer == "" {
-		cleanVer = "unknown"
+		return "unknown"
 	}
-	return filepath.Join(baseDir, "update-v"+cleanVer)
+	return cleanVer
+}
+
+func updateStagingDirPath(baseDir, ver string, seq uint64) string {
+	return filepath.Join(baseDir, fmt.Sprintf("update-v%s-%d", cleanUpdateVersionSlug(ver), seq))
+}
+
+func isUpdateStagingDirForVersion(baseDir, dir, ver string) bool {
+	if filepath.Clean(filepath.Dir(dir)) != filepath.Clean(baseDir) {
+		return false
+	}
+	prefix := "update-v" + cleanUpdateVersionSlug(ver) + "-"
+	base := filepath.Base(dir)
+	if !strings.HasPrefix(base, prefix) {
+		return false
+	}
+	_, err := strconv.ParseUint(strings.TrimPrefix(base, prefix), 10, 64)
+	return err == nil
 }
 
 func (m *updateManager) prepareUpdateStagingDir(sess *updateDownloadSession) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if sess.seq != m.opSeq {
+		return context.Canceled
+	}
 	baseDir, err := m.stagingBaseDir()
 	if err != nil {
 		return newUpdateErr("update_staging_failed", "core.update.err.staging_dir_failed", err)
 	}
-	stagingDir := updateStagingDirPath(baseDir, sess.rel.Version)
+	stagingDir := sess.stagingDir
+	if stagingDir == "" {
+		stagingDir = updateStagingDirPath(baseDir, sess.rel.Version, sess.seq)
+	}
 	if err := os.MkdirAll(stagingDir, 0o700); err != nil {
 		return newUpdateErr("update_staging_failed", "core.update.err.staging_dir_failed", err)
 	}
@@ -194,13 +220,6 @@ func (m *updateManager) prepareUpdateStagingDir(sess *updateDownloadSession) err
 	sess.partPath = filepath.Join(stagingDir, sess.rel.AssetName+".part")
 	sess.final = filepath.Join(stagingDir, sess.rel.AssetName)
 	_ = os.Remove(sess.final)
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if sess.seq != m.opSeq {
-		_ = os.RemoveAll(stagingDir)
-		return context.Canceled
-	}
 	m.stagedDir = stagingDir
 	return nil
 }
@@ -389,6 +408,7 @@ func (m *updateManager) transferUpdateArtifact(sess updateDownloadSession, proxy
 	}
 
 	_ = os.Remove(sess.partPath)
+	_ = os.Remove(sess.partPath + ".meta")
 
 	if errors.Is(err, transfer.ErrChecksumMismatch) {
 		refreshedHex, _, cancelErr := m.refreshFallbackChecksum(sess, proxy, expectedHex, "primary asset checksum mismatch", &checksumsFromFallback)
@@ -410,6 +430,7 @@ func (m *updateManager) transferUpdateArtifact(sess updateDownloadSession, proxy
 		}
 		if changed {
 			_ = os.Remove(sess.partPath)
+			_ = os.Remove(sess.partPath + ".meta")
 			expectedHex = refreshedHex
 			log.Printf("update: fallback SHA256SUMS differed from primary; retrying fallback %s", fallbackURL)
 			fbRes, fbErr = m.downloadArtifactFromURL(sess, client, headers, fallbackURL, expectedHex)
@@ -486,7 +507,9 @@ func (m *updateManager) finishDownload(sess updateDownloadSession, downloaded in
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if sess.seq != m.opSeq {
-		_ = os.RemoveAll(sess.stagingDir)
+		if sess.stagingDir != "" && sess.stagingDir != m.stagedDir {
+			_ = os.RemoveAll(sess.stagingDir)
+		}
 		return m.cloneStateLocked(), context.Canceled
 	}
 	m.cancel, m.stagedArtifact, m.stagedSHA256 = nil, sess.final, expectedHex
@@ -534,14 +557,17 @@ func shouldPreserveUpdatePart(sess updateDownloadSession, err error) bool {
 }
 
 func (m *updateManager) failDownload(sess updateDownloadSession, manual bool, err error) (UpdateState, error) {
-	keepPartial := shouldPreserveUpdatePart(sess, err)
-	if !keepPartial && sess.stagingDir != "" {
-		_ = os.RemoveAll(sess.stagingDir)
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if sess.seq != m.opSeq {
+		if sess.stagingDir != "" && sess.stagingDir != m.stagedDir {
+			_ = os.RemoveAll(sess.stagingDir)
+		}
 		return m.cloneStateLocked(), err
+	}
+	keepPartial := shouldPreserveUpdatePart(sess, err)
+	if !keepPartial && sess.stagingDir != "" {
+		_ = os.RemoveAll(sess.stagingDir)
 	}
 	m.cancel = nil
 	if keepPartial {

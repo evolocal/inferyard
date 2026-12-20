@@ -496,7 +496,8 @@ func (d *agentDB) UpsertRemoteJob(ctx context.Context, jobID, state string, canc
 				state = excluded.state,
 				cancel_requested = MAX(remote_jobs.cancel_requested, excluded.cancel_requested),
 				job_json = excluded.job_json,
-				updated_at = excluded.updated_at;
+				updated_at = excluded.updated_at
+			WHERE remote_jobs.state NOT IN ('done', 'failed', 'cancelled');
 		`, jobID, state, cancelInt, jobJSON, agentDBNowUTC())
 		return err
 	})

@@ -65,7 +65,7 @@ func TestRemoteWorkspaceCleanJobsWorkspacesAndServices(t *testing.T) {
 	}
 	agent := newTestCleanupAgent(t, stateDir, ops)
 
-	// 1. Jobs: done & failed must clean results/ops/report-<id>; queued & running must be preserved.
+	// 1. Jobs: done & failed must clean results/ops/report-<id>; active jobs must fail closed with run_active.
 	writeJob := func(id, state string) {
 		jobDir := filepath.Join(stateDir, "jobs", id)
 		writeRemoteTestFile(t, filepath.Join(jobDir, "job.json"), []byte(`{"job_id":"`+id+`","state":"`+state+`"}`))
@@ -142,6 +142,35 @@ func TestRemoteWorkspaceCleanJobsWorkspacesAndServices(t *testing.T) {
 	mgr.receipts.ops = ops
 	agent.receipts = mgr.receipts
 
+	// While queued/running jobs exist, workspace.clean must fail closed before deleting anything.
+	if _, rpcErr := agent.handleWorkspaceClean(json.RawMessage(`{}`)); rpcErr == nil || rpcErr.Code != "run_active" {
+		t.Fatalf("expected run_active with active jobs, got %+v", rpcErr)
+	}
+	for _, id := range []string{"job-done", "job-failed", "job-queued", "job-running"} {
+		for _, p := range []string{
+			filepath.Join(stateDir, "jobs", id, "results", "run-1", "inputs.json"),
+			filepath.Join(stateDir, "jobs", id, "ops", "bound", "config.toml"),
+			filepath.Join(stateDir, "reports", "report-"+id, "studio.json"),
+		} {
+			if _, err := os.Stat(p); err != nil {
+				t.Fatalf("expected %s preserved when run_active: %v", p, err)
+			}
+		}
+	}
+	// Mark active jobs cancelled in remote-agent.db so cleanup can proceed.
+	if err := withAgentDB(nil, stateDir, true, func(db *agentDB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		for _, id := range []string{"job-queued", "job-running"} {
+			if err := db.UpsertRemoteJob(ctx, id, "cancelled", true, `{"job_id":"`+id+`","state":"cancelled"}`); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("mark active jobs cancelled: %v", err)
+	}
+
 	res, rpcErr := agent.handleWorkspaceClean(json.RawMessage(`{}`))
 	if rpcErr != nil {
 		t.Fatalf("handleWorkspaceClean failed: %+v", rpcErr)
@@ -155,8 +184,8 @@ func TestRemoteWorkspaceCleanJobsWorkspacesAndServices(t *testing.T) {
 		t.Fatalf("expected non-empty removed slice, got %#v", resMap)
 	}
 
-	// Verify finished jobs cleaned, queued & running preserved.
-	for _, id := range []string{"job-done", "job-failed"} {
+	// Verify finished jobs cleaned.
+	for _, id := range []string{"job-done", "job-failed", "job-queued", "job-running"} {
 		for _, p := range []string{
 			filepath.Join(stateDir, "jobs", id, "results"),
 			filepath.Join(stateDir, "jobs", id, "ops"),
@@ -172,17 +201,6 @@ func TestRemoteWorkspaceCleanJobsWorkspacesAndServices(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(stateDir, "reports", "export-temp")); !os.IsNotExist(err) {
 		t.Fatalf("expected export-temp removed, err=%v", err)
-	}
-	for _, id := range []string{"job-queued", "job-running"} {
-		for _, p := range []string{
-			filepath.Join(stateDir, "jobs", id, "results", "run-1", "inputs.json"),
-			filepath.Join(stateDir, "jobs", id, "ops", "bound", "config.toml"),
-			filepath.Join(stateDir, "reports", "report-"+id, "studio.json"),
-		} {
-			if _, err := os.Stat(p); err != nil {
-				t.Fatalf("expected active job artifact %s preserved: %v", p, err)
-			}
-		}
 	}
 
 	// Verify custom + previous workspaces cleaned while models, engines, keep.log, active log preserved.
