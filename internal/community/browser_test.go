@@ -41,8 +41,9 @@ func TestBuildBrowserCommandsWindowsAvoidsCmdInjection(t *testing.T) {
 		t.Fatalf("unexpected primary Windows command: %v", cmds[0].Args)
 	}
 	ps := cmds[1]
-	if strings.ToLower(filepath.Base(ps.Path)) != "powershell" {
-		t.Fatalf("expected powershell fallback, got %v", ps.Args)
+	psBase := strings.ToLower(filepath.Base(ps.Path))
+	if psBase != "powershell" && psBase != "powershell.exe" {
+		t.Fatalf("expected powershell fallback, got path=%q args=%v", ps.Path, ps.Args)
 	}
 	for _, arg := range ps.Args {
 		if strings.Contains(arg, evilURL) || strings.Contains(arg, "whoami") {

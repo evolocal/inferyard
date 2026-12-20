@@ -20,11 +20,17 @@ func TestMemoryWorkerHelperProcess(t *testing.T) {
 	if mode == "" {
 		return
 	}
-	if pidFile := os.Getenv("GO_MEMORY_PID_FILE"); pidFile != "" {
-		_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	writePIDFile := func() {
+		if pidFile := os.Getenv("GO_MEMORY_PID_FILE"); pidFile != "" {
+			tmp := pidFile + ".tmp"
+			if err := os.WriteFile(tmp, []byte(strconv.Itoa(os.Getpid())), 0o600); err == nil {
+				_ = os.Rename(tmp, pidFile)
+			}
+		}
 	}
 	switch mode {
 	case "real":
+		writePIDFile()
 		maxProcs := 0
 		if raw := os.Getenv("GO_MEMORY_MAX_PROCS"); raw != "" {
 			maxProcs, _ = strconv.Atoi(raw)
@@ -32,6 +38,7 @@ func TestMemoryWorkerHelperProcess(t *testing.T) {
 		os.Exit(RunSampleMemoryWorker(os.Stdout, maxProcs))
 	case "hang":
 		memTestIgnoreAllTermSignals()
+		writePIDFile()
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	case "hang_after_host":
@@ -39,14 +46,18 @@ func TestMemoryWorkerHelperProcess(t *testing.T) {
 		host, proc := memTestHangAfterHostLines()
 		_ = memEmitLine(os.Stdout, "host", host)
 		_ = memEmitLine(os.Stdout, "process", proc)
+		writePIDFile()
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	case "error":
+		writePIDFile()
 		_ = memEmitLine(os.Stdout, "error", nil)
 		os.Exit(1)
 	case "eof":
+		writePIDFile()
 		os.Exit(1)
 	default:
+		writePIDFile()
 		os.Exit(2)
 	}
 }
@@ -171,14 +182,14 @@ func TestMemoryCheckHardKillDeadline(t *testing.T) {
 	cases := []struct {
 		name           string
 		mode           string
-		cancelAfter    time.Duration
+		cancelOnReady  bool
 		wantObserved   int64
 		wantUnobserved int64
 		wantNullHost   bool
 	}{
 		{name: "hang_no_host", mode: "hang", wantObserved: 0, wantUnobserved: 0, wantNullHost: true},
 		{name: "hang_after_host", mode: "hang_after_host", wantObserved: 1, wantUnobserved: 9, wantNullHost: false},
-		{name: "ctx_cancel", mode: "hang", cancelAfter: 80 * time.Millisecond, wantObserved: 0, wantUnobserved: 0, wantNullHost: true},
+		{name: "ctx_cancel", mode: "hang", cancelOnReady: true, wantObserved: 0, wantUnobserved: 0, wantNullHost: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,20 +200,60 @@ func TestMemoryCheckHardKillDeadline(t *testing.T) {
 			ctx := context.Background()
 			var cancel context.CancelFunc
 			deadline := 200 * time.Millisecond
-			if tc.cancelAfter > 0 {
-				ctx, cancel = context.WithTimeout(ctx, tc.cancelAfter)
+			if runtime.GOOS == "windows" {
+				// Windows cold-spawning the test binary under parallel `go test ./...` load
+				// can exceed 200ms before the helper writes host/process records.
+				deadline = 1500 * time.Millisecond
+			}
+			maxElapsed := deadline + 2*time.Second
+			cancelAtCh := make(chan time.Time, 1)
+			stopWait := make(chan struct{})
+			defer close(stopWait)
+			if tc.cancelOnReady {
+				ctx, cancel = context.WithCancel(ctx)
 				defer cancel()
-				deadline = 5 * time.Second
+				deadline = 10 * time.Second
+				go func() {
+					waitDeadline := time.NewTimer(5 * time.Second)
+					defer waitDeadline.Stop()
+					ticker := time.NewTicker(10 * time.Millisecond)
+					defer ticker.Stop()
+					for {
+						if raw, err := os.ReadFile(pidFile); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+							cancelAtCh <- time.Now()
+							cancel()
+							return
+						}
+						select {
+						case <-stopWait:
+							return
+						case <-waitDeadline.C:
+							cancelAtCh <- time.Now()
+							cancel()
+							return
+						case <-ticker.C:
+						}
+					}
+				}()
 			}
 
 			start := time.Now()
 			exec, err := RunMemoryCheck(ctx, memTestHelperOpts(deadline))
-			elapsed := time.Since(start)
 			if err != nil {
 				t.Fatalf("RunMemoryCheck returned error: %v", err)
 			}
-			if elapsed >= 2*time.Second {
-				t.Fatalf("expected fast deadline teardown (<2s), took %v", elapsed)
+			if tc.cancelOnReady {
+				var cancelAt time.Time
+				select {
+				case cancelAt = <-cancelAtCh:
+				default:
+					cancelAt = start
+				}
+				if teardown := time.Since(cancelAt); teardown >= 2*time.Second {
+					t.Fatalf("expected fast cancel teardown (<2s), took %v", teardown)
+				}
+			} else if elapsed := time.Since(start); elapsed >= maxElapsed {
+				t.Fatalf("expected fast deadline teardown (<%v), took %v", maxElapsed, elapsed)
 			}
 			if exec.ExitCode != 3 || exec.Status != "partial" || exec.Completeness != "incomplete" {
 				t.Fatalf("expected exit 3 partial/incomplete, got %+v", exec)
