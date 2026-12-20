@@ -167,7 +167,7 @@ def assemble_distribution(
         instructions += (
             "Run: ./inferyard-studio\n"
             "CLI: ./inferyard\n"
-            "Native UI: GTK 3 with OpenGL rendering. Desktop notifications need a notification service.\n"
+            "Native UI: GTK 4 (Wayland/X11). Desktop notifications need a notification service.\n"
         )
     else:
         if not ICON_ICO_SOURCE.is_file():

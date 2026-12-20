@@ -84,3 +84,12 @@ mise run test:studio-ui:remote-node
 ```
 
 `tests/ui/run_remote_node.py` (`RemoteNodeLoopbackUITests`) builds a local `inferyardd` and standalone fake `llama-server` plus a synthetic GGUF v3 model inside isolated Studio and agent directories, verifies the host `~/.inferyard` remains untouched, and saves `run.json`, `xcodebuild.log`, and `Results.xcresult` under `studio/build/remote-node-ui-e2e/run-*`. This suite runs in [nightly.yml](../../../.github/workflows/nightly.yml) / [nightly-macos.yml](../../../.github/workflows/nightly-macos.yml) (with `--test-without-building`) and in `mise run regress:hardware -- --profile macos-ui` (and `--profile fast`).
+
+## Cross-OS native window smoke (Windows UIA & Linux GTK4/AT-SPI)
+
+Minimal release-binary native window smoke runners verify real production Studio windows on Windows and Linux without external pip packages or mutating host `~/.inferyard` (`smoke_common.py` verifies `--help` exits `0` and `--debug-ui` exits `2`, stages an isolated home/workspace with `INFERYARD_SUPABASE_URL=off` and `INFERYARD_CATALOG_URL=off`, scans for leaked i18n keys, and writes `run.json`):
+
+- **Windows UIA (`tests/ui/smoke_windows_uia.py`)**: drives release `inferyard-studio.exe` via PowerShell and built-in .NET `System.Windows.Automation` against MyGo's Win32 UIA (`WM_GETOBJECT`) provider, checks the window title, non-empty controls, and zero leaked i18n keys, closes cleanly via `WindowPattern.Close()` / `WM_CLOSE`, and verifies zero leftover `inferyard-studio.exe` / isolated `inferyardd.exe` processes.
+- **Linux GTK4/AT-SPI (`tests/ui/smoke_linux_atspi.py`)**: requires `WAYLAND_DISPLAY` or `DISPLAY` (e.g. an active session or `xvfb-run -a`), launches release `inferyard-studio` with `GTK_A11Y=atspi` and `NO_AT_BRIDGE=0`, inspects MyGo's GTK4 `MyGoAccessible` tree via `gi.repository.Atspi` (falling back to a degraded process-liveness check and exit `76` when AT-SPI bindings are absent), and verifies graceful `SIGTERM` exit and zero leftover processes.
+
+Both runners accept `--binary`, `--out-dir`, `--locale`, `--timeout`, `--dry-run`, and `--check-desktop`, using exit codes `0` (pass), `1` (fail), `75` (desktop locked/headless), and `76` (unsupported OS or missing AT-SPI bindings). Pure-Python unit tests run on any OS via `mise exec -- python -m unittest discover -s studio/tests/ui -p 'test_smoke_cross_os.py' -v`.

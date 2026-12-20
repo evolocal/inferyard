@@ -163,12 +163,16 @@ func (r *linuxRealRun) lifecycle() {
 		return
 	}
 	model := r.downloadModel()
-	engine := r.cpuEngineName()
+	engine, gpuLayers, isCUDA := r.lifecycleEngine()
 	if model == "" || engine == "" {
-		r.fail("lifecycle needs a model (%q) and a CPU llama.cpp engine (%q)", model, engine)
+		wantKind := "CPU"
+		if r.hasNvidiaGPU {
+			wantKind = "CUDA"
+		}
+		r.fail("lifecycle needs a model (%q) and a %s llama.cpp engine (%q)", model, wantKind, engine)
 		return
 	}
-	serviceID := r.startService(model, engine)
+	serviceID := r.startService(model, engine, gpuLayers, isCUDA)
 	if serviceID == "" {
 		return
 	}
@@ -233,14 +237,9 @@ func (r *linuxRealRun) waitDownload(taskID string, timeout time.Duration) bool {
 	return false
 }
 
-func (r *linuxRealRun) cpuEngineName() string {
+func (r *linuxRealRun) lifecycleEngine() (string, *int, bool) {
 	snap, _ := r.svc.Node(r.nodeID)
-	for _, e := range core.ProjectNodeRegistry(snap).Engines {
-		if e.Family == "llama-cpp" && strings.HasSuffix(e.Distribution, "-cpu") {
-			return e.Name
-		}
-	}
-	return ""
+	return selectLifecycleLlamaEngine(core.ProjectNodeRegistry(snap).Engines, r.hasNvidiaGPU)
 }
 
 func (r *linuxRealRun) stopServiceWithDeadline(stage, serviceID string) *core.ApiError {
@@ -251,9 +250,11 @@ func (r *linuxRealRun) stopServiceWithDeadline(stage, serviceID string) *core.Ap
 	return apiErr
 }
 
-func (r *linuxRealRun) startService(model, engine string) string {
+func (r *linuxRealRun) startService(model, engine string, gpuLayers *int, isCUDA bool) string {
 	ctx := context.Background()
-	started, apiErr := r.svc.StartTargetService(ctx, r.nodeID, core.StandaloneStartRequest{Model: model, Engine: engine, ContextSize: 4096})
+	started, apiErr := r.svc.StartTargetService(ctx, r.nodeID, core.StandaloneStartRequest{
+		Model: model, Engine: engine, ContextSize: 4096, GPULayers: gpuLayers,
+	})
 	if apiErr != nil {
 		r.fail("StartTargetService: %+v", apiErr)
 		return ""
@@ -266,7 +267,10 @@ func (r *linuxRealRun) startService(model, engine string) string {
 			}
 			if st.State == "running" {
 				logs, logErr := r.svc.TargetServiceLogs(ctx, r.nodeID, st.ServiceID, 40)
-				r.record("service_running", map[string]any{"service": st, "logs": logs, "logs_error": logErr})
+				r.record("service_running", map[string]any{
+					"service": st, "engine": engine, "cuda": isCUDA, "gpu_layers": gpuLayers,
+					"logs": logs, "logs_error": logErr,
+				})
 				if logErr != nil || strings.TrimSpace(logs) == "" {
 					r.fail("service logs unavailable: %v", logErr)
 				}
