@@ -27,7 +27,7 @@ type StrataTerminalSpec struct {
 var StrataTerminalArchives = map[string]StrataTerminalSpec{
 	"darwin/arm64":  {Filename: "strata-control-0.1.74-macos-arm64.tar.gz", SHA256: "2af3bf02d75b07cbc6f9ec0cea8fac41ffafb486ee0f50b91d7567affb8b1bc9", Bytes: 43619808},
 	"linux/amd64":   {Filename: "strata-control-0.1.74.1-linux-x86_64.tar.gz", SHA256: "62de4006570bc270df2aae22432e78506812d99f9cfd2062d8d7d6798b12f7bd", Bytes: 96458643},
-	"windows/amd64": {Filename: "strata-control-0.1.74.1-windows-x86_64.zip", SHA256: "ffc4848e65bacccc64487c9a1e0db330e5406edf2dfc8371828b916585f8cc68", Bytes: 63424306},
+	"windows/amd64": {Filename: "strata-control-0.1.74.1-windows-x86_64.zip", SHA256: "ffc4848e65bacccc64487d9a1e0db330e5406edf2dfc8371828b916585f8cc68", Bytes: 63424306},
 }
 
 // StrataPrepareOptions configures PrepareStrata (`engine prepare-strata`).
