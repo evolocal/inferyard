@@ -48,8 +48,8 @@ func (s *Service) createEngineDownloadTaskWithRetry(spec engineDownloadSpec) (Do
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if apiErr := s.admitDownloadLocked(); apiErr != nil {
-		return DownloadTask{}, apiErr
+	if existing, err := s.admitDownloadWithRetryLocked(spec.retry); err != nil || existing.TaskId != "" {
+		return existing, err
 	}
 	retryOf, existing, found := s.checkExistingDownloadLocked("engine", root, spec.source, "", spec.outName, spec.retry)
 	if found {

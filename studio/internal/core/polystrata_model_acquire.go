@@ -168,7 +168,7 @@ func (s *Service) findInstalledPolystrataInstallation() (instPath, dataDir strin
 	return fallbackInst, fallbackData
 }
 
-func (s *Service) createPolystrataModelViaSetup(req PolystrataModelRequest, dataDir string) (DownloadTask, *ApiError) {
+func (s *Service) createPolystrataModelViaSetup(req PolystrataModelRequest, dataDir string, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
 	reqBackend := strings.ToLower(strings.TrimSpace(req.Backend))
 	if reqBackend == "" || reqBackend == "auto" {
 		if detected := detectPolystrataBackendFromSnapshot(s.Device().Snapshot); detected != "" {
@@ -177,17 +177,21 @@ func (s *Service) createPolystrataModelViaSetup(req PolystrataModelRequest, data
 	}
 	if spec, ok := defaultPolystrataPrebuilt(CurrentPlatform()); ok && (reqBackend == "" || reqBackend == "auto" || reqBackend == spec.Backend) {
 		reqCopy := req
-		return s.createPolystrataSetup(PolystrataSetupRequest{
+		return s.createPolystrataSetupWithRetry(PolystrataSetupRequest{
 			EngineOnly: true, DisplayVersion: polystrataPinnedTag, Backend: strings.TrimSpace(req.Backend), DataDir: dataDir,
-		}, sanitizeEngineUpdateOutName("polystrata", polystrataPinnedTag), nil, &reqCopy)
+		}, sanitizeEngineUpdateOutName("polystrata", polystrataPinnedTag), nil, &reqCopy, retry)
 	}
-	return s.createPolystrataSetup(PolystrataSetupRequest{
+	return s.createPolystrataSetupWithRetry(PolystrataSetupRequest{
 		Family: strings.TrimSpace(req.Family), Model: strings.TrimSpace(req.Model),
 		Context: req.Context, Backend: strings.TrimSpace(req.Backend), ModelSource: strings.TrimSpace(req.ModelSource), DataDir: dataDir,
-	}, "", nil, nil)
+	}, "", nil, nil, retry)
 }
 
 func (s *Service) CreatePolystrataModelAcquire(req PolystrataModelRequest) (DownloadTask, *ApiError) {
+	return s.createPolystrataModelAcquireWithRetry(req, nil)
+}
+
+func (s *Service) createPolystrataModelAcquireWithRetry(req PolystrataModelRequest, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
 	if failure := validatePolystrataModelRequest(req); failure != nil {
 		return DownloadTask{}, failure
 	}
@@ -200,7 +204,7 @@ func (s *Service) CreatePolystrataModelAcquire(req PolystrataModelRequest) (Down
 		dataDir = cmp.Or(dataDir, detectedData)
 	}
 	if instPath == "" {
-		return s.createPolystrataModelViaSetup(req, dataDir)
+		return s.createPolystrataModelViaSetup(req, dataDir, retry)
 	}
 	req.Installation = instPath
 	if dataDir == "" {
@@ -212,8 +216,8 @@ func (s *Service) CreatePolystrataModelAcquire(req PolystrataModelRequest) (Down
 	req.DataDir = dataDir
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if apiErr := s.admitDownloadLocked(); apiErr != nil {
-		return DownloadTask{}, apiErr
+	if existing, err := s.admitDownloadWithRetryLocked(retry); err != nil || existing.TaskId != "" {
+		return existing, err
 	}
 	if existing, found := s.activePolystrataSetupLocked(); found {
 		if existing.Task.Kind == "polystrata_model" && samePolystrataModelRequest(existing.polystrataModel, &req) {
@@ -223,6 +227,7 @@ func (s *Service) CreatePolystrataModelAcquire(req PolystrataModelRequest) (Down
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	d := newPolystrataModelEntry(req, "downloading", instPath, dataDir, cancel, nil)
+	d.retryOf = retryTaskID(retry)
 	snap := s.registerDownloadLocked(d)
 	go s.runPolystrataModelAcquire(ctx, d)
 	return snap, nil

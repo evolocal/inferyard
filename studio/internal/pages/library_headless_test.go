@@ -379,3 +379,66 @@ func TestLibraryHeadlessPolystrataAndVariantDrawers(t *testing.T) {
 	}
 	waitCoreDownloadDone(t, svc, "polystrata")
 }
+
+func TestLibraryHeadlessPolystrataRetry(t *testing.T) {
+	svc, _, _, _ := newLibraryDownloadService(t)
+	release := make(chan struct{}, 1)
+	t.Cleanup(core.SetTestPreparePolystrata(func(ctx context.Context, _ provisioning.PolystrataPrepareOptions) (map[string]any, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return nil, provisioning.NewPrepError("polystrata_setup_failed", 2, provisioning.FailureDetails("setup_engine", "network_timeout"))
+	}))
+	s := readyState("engines")
+	s.ctx, s.service, s.settings = t.Context(), svc, svc.Settings()
+	updates := make(chan func(), 32)
+	s.updateWindow = func(fn func()) { updates <- fn }
+	task, err := svc.CreatePolystrataSetup(core.PolystrataSetupRequest{EngineOnly: true, PrebuiltSource: "https://example.org/runtime.zip", PrebuiltSHA256: strings.Repeat("a", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.downloads = svc.Downloads()
+	tt := renderThemed(func() { s.renderActiveDownloadsCard(downloadsScopeAll) }, 1100, 700)
+	check := func() {
+		t.Helper()
+		s.syncPostEventCaches(false, true, false, false, "")
+		bumpTestTester(tt)
+		tt.Frame()
+		texts := tt.Texts()
+		i := slices.Index(texts, l10n.TR("downloads.section.tasks"))
+		if i < 0 || i+1 >= len(texts) || texts[i+1] != "1" || !slices.Contains(texts, task.DisplayName) || strings.Count(strings.Join(texts, "\n"), polystrataTaskKindLabel(task.Kind)) != 1 {
+			t.Fatalf("expected one task badge and one PolyStrata row: %q", texts)
+		}
+	}
+	for attempt := 0; attempt <= 2; attempt++ {
+		check()
+		release <- struct{}{}
+		deadline := time.Now().Add(4 * time.Second)
+		for svc.Downloads()[0].State != "failed" {
+			if time.Now().After(deadline) {
+				t.Fatalf("expected failure: %+v", svc.Downloads())
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		check()
+		if attempt == 2 {
+			break
+		}
+		prev := svc.Downloads()[0].TaskId
+		click(t, tt, l10n.TR("downloads.polystrata.retry_install"))
+		timeout := time.After(4 * time.Second)
+		for s.busy {
+			select {
+			case update := <-updates:
+				update()
+			case <-timeout:
+				t.Fatal("retry did not finish")
+			}
+		}
+		if svc.Downloads()[0].TaskId == prev {
+			t.Fatal("retry did not start a new task")
+		}
+	}
+}

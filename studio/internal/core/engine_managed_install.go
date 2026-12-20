@@ -125,8 +125,8 @@ func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req M
 	if isProvisioningCancelled(ctx, nil) {
 		return DownloadTask{}, Err("cancelled")
 	}
-	if failure := s.admitDownloadLocked(); failure != nil {
-		return DownloadTask{}, failure
+	if existing, err := s.admitDownloadWithRetryLocked(retry); err != nil || existing.TaskId != "" {
+		return existing, err
 	}
 	retryOf := retryTaskID(retry)
 	if existing, found := s.activeDownloadMatchLocked(retryOf, "engine", root, sourceURL, identity); found {

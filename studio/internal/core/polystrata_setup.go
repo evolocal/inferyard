@@ -186,8 +186,8 @@ func (s *Service) createPolystrataSetupWithRetry(req PolystrataSetupRequest, pre
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if apiErr := s.admitDownloadLocked(); apiErr != nil {
-		return DownloadTask{}, apiErr
+	if existing, err := s.admitDownloadWithRetryLocked(retry); err != nil || existing.TaskId != "" {
+		return existing, err
 	}
 	if task, handled, err := s.reuseActivePolystrataLocked(root, &req, followUp, retry); handled {
 		return task, err

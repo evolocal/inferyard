@@ -84,7 +84,7 @@ func (s *Service) activeStrataSetupLocked() (*downloadEntry, bool) {
 }
 
 func (s *Service) CreateStrataSetup(req StrataSetupRequest, replaced *replacedEngineTarget) (DownloadTask, *ApiError) {
-	return s.createStrataSetup(req, replaced, "")
+	return s.createStrataSetup(req, replaced, nil)
 }
 
 func normalizeStrataSetupRequest(req StrataSetupRequest) (StrataSetupRequest, *ApiError) {
@@ -122,7 +122,7 @@ func (s *Service) resolveStrataOutputLocked(root string, req StrataSetupRequest,
 	return outName, outDir, resume, nil
 }
 
-func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEngineTarget, resumeDir string) (DownloadTask, *ApiError) {
+func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEngineTarget, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
 	req, failure := normalizeStrataSetupRequest(req)
 	if failure != nil {
 		return DownloadTask{}, failure
@@ -133,8 +133,8 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if apiErr := s.admitDownloadLocked(); apiErr != nil {
-		return DownloadTask{}, apiErr
+	if existing, err := s.admitDownloadWithRetryLocked(retry); err != nil || existing.TaskId != "" {
+		return existing, err
 	}
 	if _, found := s.activePolystrataSetupLocked(); found {
 		return DownloadTask{}, Conflict("polystrata_setup_active")
@@ -147,6 +147,10 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 		}
 		return DownloadTask{}, Conflict("polystrata_setup_active")
 	}
+	var resumeDir string
+	if retry != nil {
+		resumeDir = retry.prevOutDir
+	}
 	outName, outDir, resume, outErr := s.resolveStrataOutputLocked(root, req, resumeDir)
 	if outErr != nil {
 		return DownloadTask{}, outErr
@@ -158,7 +162,7 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 			Kind: ManagedStrataInstallMode, DisplayName: strataSetupDisplayName(req), TaskId: uuid(),
 			State: "downloading", Stage: "preflight", SourceUrl: req.TerminalURL, OutName: outName, OutDir: outDir, StartedAt: now(),
 		},
-		cancel: cancel, resume: resume, strata: &req, dataDir: dataDir, replacedEngine: replaced,
+		cancel: cancel, resume: resume, retryOf: retryTaskID(retry), strata: &req, dataDir: dataDir, replacedEngine: replaced,
 	}
 	snap := s.registerDownloadLocked(d)
 	go s.runStrataSetup(ctx, d)

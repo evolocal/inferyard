@@ -252,10 +252,10 @@ func (s *Service) startStrataEngineUpdate(
 		dataDir = strings.TrimSpace(declDataDir)
 		replaced = s.resolveReplacedManagedStrataTarget(name, entry)
 	}
-	return s.createStrataSetup(StrataSetupRequest{
+	return s.CreateStrataSetup(StrataSetupRequest{
 		DisplayVersion: info.LatestVersion, TerminalURL: info.DownloadURL, TerminalSHA256: info.ArchiveSHA256,
 		FeedURL: strataFeedURL(info.DownloadURL), DataDir: dataDir,
-	}, replaced, "")
+	}, replaced)
 }
 
 func (s *Service) startVenvUpdateIfWritable(
