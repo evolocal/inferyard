@@ -331,10 +331,32 @@ func checkResumeOffset(destPath string, resume bool, expectedSize *int64, expect
 
 // DownloadFile downloads URL into DestPath with 4 MiB x 6 sliding-window Range concurrency,
 // resume support, SHA-256 verification, and credential-safe failure classification.
+// For pinned Tier 2 engine assets with a matching ExpectedSHA256, it attempts the R2 mirror
+// first and transparently falls back to opts.URL on mirror failure.
 func DownloadFile(ctx context.Context, opts DownloadFileOptions) (DownloadFileResult, error) {
 	if opts.URL == "" || opts.DestPath == "" || opts.Timeout < 0 {
 		return DownloadFileResult{}, NewPrepError("invalid_input", 2, nil)
 	}
+	if opts.ExpectedSHA256 != "" {
+		if mirrorURL, ok := ResolveEngineMirrorURL(opts.URL, opts.ExpectedSHA256); ok && mirrorURL != opts.URL {
+			mirrorOpts := opts
+			mirrorOpts.URL = mirrorURL
+			mirrorOpts.Token = ""
+			mirrorOpts.AuthOrigin = nil
+			res, err := downloadFileOnce(ctx, mirrorOpts)
+			if err == nil {
+				return res, nil
+			}
+			if !shouldFallbackFromEngineMirror(ctx, err) {
+				return DownloadFileResult{}, err
+			}
+			_ = os.Remove(opts.DestPath)
+		}
+	}
+	return downloadFileOnce(ctx, opts)
+}
+
+func downloadFileOnce(ctx context.Context, opts DownloadFileOptions) (DownloadFileResult, error) {
 	incReason, shaReason := firstNonEmpty(opts.IncompleteReason, "download_incomplete"), firstNonEmpty(opts.ChecksumMismatchReason, "checksum_mismatch")
 	stage, verifyStage := firstNonEmpty(opts.Stage, "downloading"), firstNonEmpty(opts.VerifyStage, "verifying")
 	timeout, useFileTotal := opts.Timeout, opts.UseFileTotal == nil || *opts.UseFileTotal

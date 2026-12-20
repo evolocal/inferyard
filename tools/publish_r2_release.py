@@ -10,9 +10,15 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+if TYPE_CHECKING:
+    import r2_account_budget
+
 _SAFE_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_DEFAULT_SOFT_LIMIT_GB = 7.5
+_DEFAULT_HARD_LIMIT_GB = 9.0
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
@@ -147,6 +153,55 @@ def build_s3_cp_command(spec: UploadSpec, *, bucket: str, endpoint_url: str) -> 
     ]
 
 
+def _ensure_tools_path() -> None:
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+
+
+def _check_account_budget(
+    *, tag: str, bucket: str, endpoint_url: str, upload_bytes: int, account_id: str | None,
+    soft_limit_gb: float, hard_limit_gb: float, keep_releases: int, dry_run: bool,
+    runner: Runner, api_token: str | None, api_fetcher: r2_account_budget.ApiFetcher | None,
+) -> tuple[bool, bool]:
+    """Enforce account-wide R2 budget before uploading; return (allowed, pruned_pre_upload)."""
+    _ensure_tools_path()
+    import r2_account_budget as budget
+
+    fetcher = api_fetcher if api_fetcher is not None else budget._default_cf_api_fetcher
+    pruned_pre_upload = False
+    try:
+        usage = budget.measure_account_usage(
+            account_id=account_id, endpoint_url=endpoint_url, api_token=api_token, runner=runner, api_fetcher=fetcher,
+        )
+        verdict = budget.evaluate_budget(
+            usage, net_delta_bytes=upload_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+        )
+        if verdict.status == budget.STATUS_BLOCKED and keep_releases > 0 and not dry_run:
+            plan, freed = budget.prune_old_releases(
+                bucket, endpoint_url, keep_releases=keep_releases, keep_tags=(tag,), dry_run=False, runner=runner,
+            )
+            pruned_pre_upload = True
+            print(f"Pre-upload release prune ({plan.bucket}): pruned={list(plan.pruned_tags)}, freed={budget.format_gb(freed)}")
+            usage = budget.measure_account_usage(
+                account_id=account_id, endpoint_url=endpoint_url, api_token=api_token, runner=runner, api_fetcher=fetcher,
+            )
+            verdict = budget.evaluate_budget(
+                usage, net_delta_bytes=upload_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+            )
+    except (budget.AccountBudgetError, ValueError) as exc:
+        print(f"R2 account budget check failed (fail-closed): {exc}", file=sys.stderr)
+        return False, pruned_pre_upload
+    if verdict.status == budget.STATUS_BLOCKED:
+        print(budget.format_budget_report(verdict), file=sys.stderr)
+        return False, pruned_pre_upload
+    if verdict.status == budget.STATUS_WARN:
+        print(f"WARNING: {budget.format_budget_report(verdict)}", file=sys.stderr)
+    else:
+        print(f"R2 account budget OK: projected {budget.format_gb(verdict.projected_bytes)} <= {budget.format_gb(verdict.hard_limit_bytes)}")
+    return True, pruned_pre_upload
+
+
 def publish_r2_release(
     *,
     tag: str,
@@ -158,6 +213,13 @@ def publish_r2_release(
     install_ps1: Path,
     dry_run: bool = False,
     runner: Runner = _default_runner,
+    account_id: str | None = None,
+    enforce_account_budget: bool = False,
+    soft_limit_gb: float = _DEFAULT_SOFT_LIMIT_GB,
+    hard_limit_gb: float = _DEFAULT_HARD_LIMIT_GB,
+    keep_releases: int = 0,
+    api_token: str | None = None,
+    api_fetcher: r2_account_budget.ApiFetcher | None = None,
 ) -> int:
     """Upload versioned assets and install scripts to R2 before updating latest.json."""
     clean_bucket = bucket.strip().strip("/")
@@ -176,6 +238,8 @@ def publish_r2_release(
         parsed_endpoint.scheme == "http" and host in _LOOPBACK_HOSTS
     ):
         raise ValueError(f"endpoint_url must use https:// (got {endpoint_url!r})")
+    if keep_releases < 0:
+        raise ValueError(f"keep_releases must be >= 0 (got {keep_releases})")
 
     plan = build_upload_plan(
         tag=tag,
@@ -184,6 +248,18 @@ def publish_r2_release(
         install_sh=install_sh,
         install_ps1=install_ps1,
     )
+
+    pruned_pre_upload = False
+    if enforce_account_budget:
+        upload_bytes = sum(spec.source.stat().st_size for spec in plan)
+        allowed, pruned_pre_upload = _check_account_budget(
+            tag=tag, bucket=clean_bucket, endpoint_url=clean_endpoint, upload_bytes=upload_bytes,
+            account_id=account_id, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+            keep_releases=keep_releases, dry_run=dry_run, runner=runner,
+            api_token=api_token, api_fetcher=api_fetcher,
+        )
+        if not allowed:
+            return 1
 
     for spec in plan:
         target = f"s3://{clean_bucket}/{spec.key}"
@@ -198,6 +274,18 @@ def publish_r2_release(
             return res.returncode or 1
         print(f"Uploaded {spec.source.name} -> {target} ({spec.content_type}; {spec.cache_control})")
 
+    if keep_releases > 0 and not pruned_pre_upload:
+        _ensure_tools_path()
+        import r2_account_budget as budget
+
+        try:
+            prune_plan, freed = budget.prune_old_releases(
+                clean_bucket, clean_endpoint, keep_releases=keep_releases, keep_tags=(tag,), dry_run=dry_run, runner=runner,
+            )
+            print(f"Release prune ({prune_plan.bucket}): kept={list(prune_plan.kept_tags)}, pruned={list(prune_plan.pruned_tags)}, freed={budget.format_gb(freed)}")
+        except (budget.AccountBudgetError, ValueError) as exc:
+            print(f"Failed to prune old R2 releases: {exc}", file=sys.stderr)
+            return 1
     return 0
 
 
@@ -206,32 +294,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tag", required=True, help="Release tag, e.g. v0.10.0")
     parser.add_argument("--bucket", required=True, help="Cloudflare R2 bucket name")
     parser.add_argument("--endpoint-url", required=True, help="Cloudflare R2 S3 API endpoint URL")
-    parser.add_argument(
-        "--assets-dir",
-        type=Path,
-        required=True,
-        help="Directory containing release assets and SHA256SUMS",
-    )
+    parser.add_argument("--assets-dir", type=Path, required=True, help="Directory containing release assets and SHA256SUMS")
     parser.add_argument("--manifest", type=Path, required=True, help="Path to generated latest.json")
     parser.add_argument("--install-sh", type=Path, required=True, help="Path to scripts/install.sh")
-    parser.add_argument(
-        "--install-ps1",
-        type=Path,
-        required=True,
-        help="Path to scripts/install.ps1",
-    )
+    parser.add_argument("--install-ps1", type=Path, required=True, help="Path to scripts/install.ps1")
     parser.add_argument("--dry-run", action="store_true", help="Print upload plan without running aws")
+    parser.add_argument("--account-id", default=None, help="Cloudflare R2 account ID")
+    parser.add_argument("--enforce-account-budget", action="store_true", help="Enforce account-wide R2 budget before upload")
+    parser.add_argument("--soft-gb", type=float, default=_DEFAULT_SOFT_LIMIT_GB)
+    parser.add_argument("--hard-gb", type=float, default=_DEFAULT_HARD_LIMIT_GB)
+    parser.add_argument("--keep-releases", type=int, default=0, help="Keep newest N releases/v* tags (0 disables pruning)")
     args = parser.parse_args(argv)
-
     return publish_r2_release(
-        tag=args.tag,
-        bucket=args.bucket,
-        endpoint_url=args.endpoint_url,
-        assets_dir=args.assets_dir,
-        manifest_path=args.manifest,
-        install_sh=args.install_sh,
-        install_ps1=args.install_ps1,
-        dry_run=args.dry_run,
+        tag=args.tag, bucket=args.bucket, endpoint_url=args.endpoint_url,
+        assets_dir=args.assets_dir, manifest_path=args.manifest,
+        install_sh=args.install_sh, install_ps1=args.install_ps1, dry_run=args.dry_run,
+        account_id=args.account_id, enforce_account_budget=args.enforce_account_budget,
+        soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb, keep_releases=args.keep_releases,
     )
 
 

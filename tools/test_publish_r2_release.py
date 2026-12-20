@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import publish_r2_release
+import r2_account_budget
 
 
 def _cp(rc: int, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
@@ -307,6 +311,159 @@ class PublishR2ReleaseTests(unittest.TestCase):
         cors_idx = workflow.index("python3 tools/ensure_r2_cors.py")
         self.assertLess(manifest_idx, publish_idx)
         self.assertLess(publish_idx, cors_idx)
+
+    def test_enforce_account_budget_blocks_over_hard_limit_before_any_upload(self) -> None:
+        gb = r2_account_budget.BYTES_PER_GB
+        with tempfile.TemporaryDirectory() as tmp:
+            assets, manifest, install_sh, install_ps1 = self._seed_release_tree(Path(tmp))
+            uploads: list[list[str]] = []
+
+            def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                if cmd[:3] == ["aws", "s3api", "list-buckets"]:
+                    return _cp(0, json.dumps({"Buckets": [{"Name": "evolocal-updates"}, {"Name": "other"}]}))
+                if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                    bname = _flag_value(cmd, "--bucket")
+                    size = int(4.6 * gb) if bname == "evolocal-updates" else int(4.5 * gb)
+                    return _cp(0, json.dumps({"Contents": [{"Key": "blob.bin", "Size": size}], "IsTruncated": False}))
+                if cmd[:3] == ["aws", "s3", "cp"]:
+                    uploads.append(cmd)
+                    return _cp(0)
+                raise AssertionError(f"unexpected cmd: {cmd}")
+
+            with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}, clear=False):
+                rc = publish_r2_release.publish_r2_release(
+                    tag="v0.0.45",
+                    bucket="evolocal-updates",
+                    endpoint_url="https://acct.r2.cloudflarestorage.com",
+                    assets_dir=assets,
+                    manifest_path=manifest,
+                    install_sh=install_sh,
+                    install_ps1=install_ps1,
+                    enforce_account_budget=True,
+                    runner=fake_runner,
+                )
+            self.assertEqual(rc, 1)
+            self.assertEqual(uploads, [])
+
+    def test_enforce_account_budget_fails_closed_when_list_buckets_denied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            assets, manifest, install_sh, install_ps1 = self._seed_release_tree(Path(tmp))
+            uploads: list[list[str]] = []
+
+            def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                if cmd[:3] == ["aws", "s3api", "list-buckets"]:
+                    return _cp(254, stderr="AccessDenied")
+                uploads.append(cmd)
+                return _cp(0)
+
+            with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}, clear=False):
+                rc = publish_r2_release.publish_r2_release(
+                    tag="v0.0.45",
+                    bucket="evolocal-updates",
+                    endpoint_url="https://acct.r2.cloudflarestorage.com",
+                    assets_dir=assets,
+                    manifest_path=manifest,
+                    install_sh=install_sh,
+                    install_ps1=install_ps1,
+                    enforce_account_budget=True,
+                    runner=fake_runner,
+                )
+            self.assertEqual(rc, 1)
+            self.assertEqual(uploads, [])
+
+    def test_enforce_account_budget_prunes_old_releases_first_to_fit_under_limit(self) -> None:
+        gb = r2_account_budget.BYTES_PER_GB
+        with tempfile.TemporaryDirectory() as tmp:
+            assets, manifest, install_sh, install_ps1 = self._seed_release_tree(Path(tmp))
+            bucket_objs: dict[str, int] = {
+                "releases/v0.0.40/old.dmg": int(1.0 * gb),
+                "releases/v0.0.43/prev.dmg": int(0.5 * gb),
+                "releases/v0.0.44/cur.dmg": int(0.5 * gb),
+            }
+            events: list[str] = []
+
+            def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                if cmd[:3] == ["aws", "s3api", "list-buckets"]:
+                    return _cp(0, json.dumps({"Buckets": [{"Name": "evolocal-updates"}, {"Name": "other"}]}))
+                if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                    bname = _flag_value(cmd, "--bucket")
+                    if bname == "other":
+                        return _cp(0, json.dumps({"Contents": [{"Key": "x", "Size": int(7.5 * gb)}], "IsTruncated": False}))
+                    prefix = _flag_value(cmd, "--prefix") if "--prefix" in cmd else ""
+                    items = [{"Key": k, "Size": s} for k, s in bucket_objs.items() if k.startswith(prefix)]
+                    return _cp(0, json.dumps({"Contents": items, "IsTruncated": False}))
+                if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
+                    return _cp(0, json.dumps({"tag_name": "v0.0.44"}))
+                if cmd[:3] == ["aws", "s3", "rm"]:
+                    key = cmd[3].removeprefix("s3://evolocal-updates/")
+                    events.append(f"rm:{key}")
+                    bucket_objs.pop(key, None)
+                    return _cp(0)
+                if cmd[:3] == ["aws", "s3", "cp"]:
+                    key = cmd[4].removeprefix("s3://evolocal-updates/")
+                    events.append(f"cp:{key}")
+                    return _cp(0)
+                raise AssertionError(f"unexpected cmd: {cmd}")
+
+            with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}, clear=False):
+                rc = publish_r2_release.publish_r2_release(
+                    tag="v0.0.45",
+                    bucket="evolocal-updates",
+                    endpoint_url="https://acct.r2.cloudflarestorage.com",
+                    assets_dir=assets,
+                    manifest_path=manifest,
+                    install_sh=install_sh,
+                    install_ps1=install_ps1,
+                    enforce_account_budget=True,
+                    keep_releases=2,
+                    runner=fake_runner,
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(events[0], "rm:releases/v0.0.40/old.dmg")
+            self.assertEqual(events[-1], "cp:latest.json")
+            self.assertEqual(sum(1 for e in events if e.startswith("cp:")), 17)
+
+    def test_keep_releases_prunes_old_releases_after_upload_when_under_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            assets, manifest, install_sh, install_ps1 = self._seed_release_tree(Path(tmp))
+            events: list[str] = []
+
+            def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
+                    return _cp(0, json.dumps({"tag_name": "v0.0.45"}))
+                if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                    return _cp(
+                        0,
+                        json.dumps({
+                            "Contents": [
+                                {"Key": "releases/v0.0.42/a.dmg", "Size": 100},
+                                {"Key": "releases/v0.0.44/a.dmg", "Size": 100},
+                                {"Key": "releases/v0.0.45/a.dmg", "Size": 100},
+                            ],
+                            "IsTruncated": False,
+                        }),
+                    )
+                if cmd[:3] == ["aws", "s3", "rm"]:
+                    events.append(f"rm:{cmd[3].removeprefix('s3://evolocal-updates/')}")
+                    return _cp(0)
+                if cmd[:3] == ["aws", "s3", "cp"]:
+                    events.append(f"cp:{cmd[4].removeprefix('s3://evolocal-updates/')}")
+                    return _cp(0)
+                raise AssertionError(f"unexpected cmd: {cmd}")
+
+            rc = publish_r2_release.publish_r2_release(
+                tag="v0.0.45",
+                bucket="evolocal-updates",
+                endpoint_url="https://acct.r2.cloudflarestorage.com",
+                assets_dir=assets,
+                manifest_path=manifest,
+                install_sh=install_sh,
+                install_ps1=install_ps1,
+                keep_releases=2,
+                runner=fake_runner,
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(events[-2:], ["cp:latest.json", "rm:releases/v0.0.42/a.dmg"])
 
 
 if __name__ == "__main__":

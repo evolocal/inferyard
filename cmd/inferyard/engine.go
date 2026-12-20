@@ -23,10 +23,10 @@ var validLocalEngineFamilies = map[string]bool{
 
 func runEngine(args []string) int {
 	if len(args) == 0 {
-		return emitArgumentError("engine", "expected subcommand: acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation")
+		return emitArgumentError("engine", "expected subcommand: acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation | mirror-manifest")
 	}
 	if isHelpArg(args[0]) {
-		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard engine <acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation> [options]")
+		_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard engine <acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation | mirror-manifest> [options]")
 		return exitOK
 	}
 	switch args[0] {
@@ -46,6 +46,8 @@ func runEngine(args []string) int {
 		return runEngineCheck(args[1:])
 	case "init-installation":
 		return runEngineInitInstallation(args[1:])
+	case "mirror-manifest":
+		return runEngineMirrorManifest(args[1:])
 	default:
 		return emitArgumentError("engine", "unknown subcommand: "+args[0])
 	}

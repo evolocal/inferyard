@@ -180,6 +180,22 @@ run = "python tools/regress_hardware.py"
 description = "L4: Verify published R2 latest.json manifest, 3-platform Studio/CLI assets, SHA256SUMS, installers, and GitHub fallback"
 run = "python tools/release_r2_smoke.py"
 
+[tasks."test:engines:r2-smoke"]
+description = "L4: Verify published R2 Tier 2 engine mirror manifest and blob Content-Length reachability"
+run = "python tools/release_r2_smoke.py --engines-only"
+
+[tasks."check:r2-budget"]
+description = "Audit account-wide Cloudflare R2 total storage across all buckets against 7.5 GB soft / 9.0 GB hard gate"
+run = "python tools/r2_account_budget.py"
+
+[tasks."sync:r2-engines"]
+description = "Synchronize Tier 2 engine archives to Cloudflare R2 with account-wide <= 9.0 GB hard gate and dual GC"
+run = "python tools/sync_r2_engines.py"
+
+[tasks."export:engine-mirror-manifest"]
+description = "Export canonical Tier 2 engine mirror manifest JSON from internal/provisioning"
+run = "go run ./cmd/inferyard engine mirror-manifest"
+
 [tasks."review:probe"]
 description = "Run zero-write Go review probes with host GOCACHE reuse, out-of-repo overlay, and git status guardrails"
 run = "python tools/review_probe.py"

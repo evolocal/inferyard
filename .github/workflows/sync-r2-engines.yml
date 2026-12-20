@@ -1,0 +1,128 @@
+name: Sync Tier 2 Engines to R2
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "internal/provisioning/engine_mirror.go"
+      - "internal/provisioning/engine_catalog.go"
+      - "internal/provisioning/linux_cuda_runtime.go"
+      - "internal/provisioning/engine_prepare_profiles.go"
+      - "internal/provisioning/polystrata_constants.go"
+      - "internal/provisioning/strata_terminal*.go"
+      - "tools/sync_r2_engines.py"
+      - "tools/r2_account_budget.py"
+  schedule:
+    # Weekly Sunday 04:00 BJT (Saturday 20:00 UTC) — non-overlapping with 03:15 Nightly and 04:45 Lody
+    - cron: "0 20 * * 6"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview sync and retention actions without uploading or deleting R2 objects
+        type: boolean
+        default: false
+      prune:
+        description: Prune expired retired engine blobs and old release directories within budget
+        type: boolean
+        default: true
+      keep_releases:
+        description: Number of recent Studio/CLI release versions to keep when pruning
+        type: string
+        default: "5"
+      grace_days:
+        description: Grace period in days before pruning retired engine blobs
+        type: string
+        default: "14"
+
+concurrency:
+  group: sync-r2-engines
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: github-release
+    steps:
+      - name: Checkout latest main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Setup mise toolchain
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+
+      - name: Export desired Tier 2 engine mirror manifest
+        shell: bash
+        run: mise exec -- go run ./cmd/inferyard engine mirror-manifest --out /tmp/engine-mirror-manifest.json
+
+      - name: Validate required R2 secrets
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          for name in R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
+          done
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN is unset; falling back to account-wide S3 ListBuckets budget audit (fail-closed if denied)."
+          fi
+
+      - name: Sync Tier 2 engine blobs and manifest to Cloudflare R2
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+          PRUNE: ${{ github.event_name != 'workflow_dispatch' || inputs.prune == true }}
+          KEEP_RELEASES: ${{ inputs.keep_releases || '5' }}
+          GRACE_DAYS: ${{ inputs.grace_days || '14' }}
+        run: |
+          case "$KEEP_RELEASES" in ''|*[!0-9]*) echo "Invalid keep_releases: $KEEP_RELEASES" >&2; exit 1 ;; esac
+          case "$GRACE_DAYS" in ''|*[!0-9]*) echo "Invalid grace_days: $GRACE_DAYS" >&2; exit 1 ;; esac
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          args=(tools/sync_r2_engines.py --manifest-json /tmp/engine-mirror-manifest.json
+            --bucket "$R2_BUCKET" --account-id "$R2_ACCOUNT_ID" --endpoint-url "$ENDPOINT"
+            --soft-gb 7.5 --hard-gb 9.0 --grace-days "$GRACE_DAYS" --keep-releases "$KEEP_RELEASES")
+          if [ "$PRUNE" = "true" ]; then args+=(--prune); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          mise exec -- python "${args[@]}"
+
+      - name: Ensure R2 CORS for browser reads
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: mise exec -- python tools/ensure_r2_cors.py --bucket "$R2_BUCKET" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+
+      - name: Verify published R2 Tier 2 engine mirror health
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
+        shell: bash
+        run: mise exec -- python tools/release_r2_smoke.py --engines-only --expected-engines-json /tmp/engine-mirror-manifest.json

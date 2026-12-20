@@ -293,12 +293,48 @@ func createManagedVenvDir(ctx context.Context, plan managedVenvPlan, venvDir str
 	return runUVCommand(ctx, plan.uvBin, []string{"venv", "--python", pyVer, venvDir}, plan.env, plan.venvTimeout, plan.quietStdout)
 }
 
+// StagePinnedWheelsOptions configures optional download behavior for StagePinnedWheels.
+type StagePinnedWheelsOptions struct {
+	ProxyOrigin string
+	Timeout     time.Duration
+	Emitter     *ProgressEmitter
+	Client      *HTTPClient
+}
+
+// StagePinnedWheels downloads pinned Tier 2 wheels in wheelURLs into stageDir via
+// DownloadFile (R2 primary -> upstream fallback with SHA-256 verification) and returns
+// a slice with pinned URLs replaced by their verified local .whl paths while non-pinned
+// entries pass through unchanged.
+func StagePinnedWheels(ctx context.Context, wheelURLs []string, stageDir string, opts StagePinnedWheelsOptions) ([]string, error) {
+	return stagePinnedWheelsImpl(ctx, wheelURLs, stageDir, opts)
+}
+
 func installManagedVenvPackages(ctx context.Context, plan managedVenvPlan, venvDir, venvPy string) error {
+	installWheels := plan.wheels
+	if HasPinnedTier2Wheel(installWheels) {
+		stageDir, err := os.MkdirTemp("", "inferyard-wheels-*")
+		if err != nil {
+			return diskErr(err)
+		}
+		defer os.RemoveAll(stageDir)
+		staged, err := StagePinnedWheels(ctx, installWheels, stageDir, StagePinnedWheelsOptions{
+			ProxyOrigin: strings.TrimSpace(plan.opts.ProxyOrigin),
+			Timeout:     plan.installTimeout,
+			Emitter:     plan.emitter,
+		})
+		if err != nil {
+			if !IsWheelStageNetworkError(ctx, err) {
+				return err
+			}
+		} else {
+			installWheels = staged
+		}
+	}
 	pipArgs := []string{"pip", "install"}
 	if plan.opts.Upgrade {
 		pipArgs = append(pipArgs, "--upgrade")
 	}
-	pipArgs = append(append(append(pipArgs, "--python", venvPy), plan.wheels...), plan.pkgs...)
+	pipArgs = append(append(append(pipArgs, "--python", venvPy), installWheels...), plan.pkgs...)
 	if err := runUVCommand(ctx, plan.uvBin, pipArgs, plan.env, plan.installTimeout, plan.quietStdout); err != nil {
 		return err
 	}
