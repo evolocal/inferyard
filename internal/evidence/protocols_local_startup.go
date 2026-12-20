@@ -3,7 +3,49 @@ package evidence
 import (
 	"strconv"
 	"strings"
+
+	"inferyard/internal/engine"
 )
+
+func evidenceDriverModelOptions(family string) map[string]bool {
+	drv, ok := engine.Lookup(family)
+	if !ok {
+		return nil
+	}
+	lb, ok := drv.(engine.LaunchArgBuilder)
+	if !ok {
+		return nil
+	}
+	declared := lb.ModelOptionFlags()
+	if len(declared) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(declared))
+	for _, f := range declared {
+		out[f] = true
+	}
+	return out
+}
+
+func evidenceDriverContextFlags(family string) map[string]bool {
+	drv, ok := engine.Lookup(family)
+	if !ok {
+		return nil
+	}
+	lb, ok := drv.(engine.LaunchArgBuilder)
+	if !ok {
+		return nil
+	}
+	declared := lb.ContextFlags()
+	if len(declared) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(declared))
+	for _, f := range declared {
+		out[f] = true
+	}
+	return out
+}
 
 var (
 	pythonFlags     = map[string]bool{"-u": true, "-B": true, "-E": true, "-I": true, "-s": true, "-S": true, "-P": true, "-O": true, "-OO": true}
@@ -30,7 +72,11 @@ func ValidateLocalStartupArguments(config map[string]any) error {
 			return &PreflightError{Code: "local_engine_entrypoint_mismatch"}
 		}
 		rest := args[1:]
-		cfgArg, err := extractModelOption(rest, map[string]bool{"--config": true})
+		cfgOpts := evidenceDriverModelOptions(family)
+		if len(cfgOpts) == 0 {
+			cfgOpts = map[string]bool{"--config": true}
+		}
+		cfgArg, err := extractModelOption(rest, cfgOpts)
 		if err != nil {
 			return err
 		}
@@ -57,14 +103,14 @@ func ValidateLocalStartupArguments(config map[string]any) error {
 			}
 			modelArg = tail[0]
 		} else {
-			opts := map[string]bool{"--model": true}
-			if family == "omlx" {
-				opts = map[string]bool{"--model-dir": true}
+			opts := evidenceDriverModelOptions(family)
+			if len(opts) == 0 {
+				return &PreflightError{Code: "local_engine_direct_family_invalid"}
 			}
 			modelArg, err = extractModelOption(tail, opts)
 		}
-	} else if family == "llama-cpp" {
-		modelArg, err = extractModelOption(args, map[string]bool{"-m": true, "--model": true})
+	} else if opts := evidenceDriverModelOptions(family); len(opts) > 0 {
+		modelArg, err = extractModelOption(args, opts)
 	} else {
 		return &PreflightError{Code: "local_engine_direct_family_invalid"}
 	}
@@ -75,21 +121,16 @@ func ValidateLocalStartupArguments(config map[string]any) error {
 	if !sameAbsolutePath(modelArg, expModel) {
 		return &PreflightError{Code: "local_engine_model_argument_mismatch"}
 	}
-	if family == "omlx" {
-		return nil
-	}
-	ctxFlags := map[string]bool{"--max-model-len": true}
-	if family == "llama-cpp" {
-		ctxFlags = map[string]bool{"-c": true, "--ctx-size": true}
-	}
-	obsCtx, err := optionalArgValue(args, ctxFlags)
-	if err != nil {
-		return err
-	}
-	cond, _ := asMap(config["conditions"])
-	expCtx, _ := asInt64(cond["context_size"])
-	if obsCtx != "" && obsCtx != strconv.FormatInt(expCtx, 10) {
-		return &PreflightError{Code: "local_engine_context_argument_mismatch"}
+	if ctxFlags := evidenceDriverContextFlags(family); len(ctxFlags) > 0 {
+		obsCtx, err := optionalArgValue(args, ctxFlags)
+		if err != nil {
+			return err
+		}
+		cond, _ := asMap(config["conditions"])
+		expCtx, _ := asInt64(cond["context_size"])
+		if obsCtx != "" && obsCtx != strconv.FormatInt(expCtx, 10) {
+			return &PreflightError{Code: "local_engine_context_argument_mismatch"}
+		}
 	}
 	if family == "mlx-lm" {
 		if err := ValidateFormalMLXStartupFlags(args); err != nil {

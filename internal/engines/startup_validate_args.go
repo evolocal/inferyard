@@ -38,10 +38,12 @@ func validateLocalArguments(family string, startupArgs []string, modelPath strin
 	switch {
 	case isDirectoryFamily(family):
 		observedModel, err = extractDirectoryModel(family, startupArgs, bootstrapPath)
-	case family == "llama-cpp":
-		observedModel, err = extractModelOption(startupArgs, driverModelOptionSet(family, []string{"-m", "--model"}), true)
 	default:
-		return &evidence.PreflightError{Code: "local_engine_direct_family_invalid"}
+		opts := driverModelOptionSet(family, nil)
+		if len(opts) == 0 {
+			return &evidence.PreflightError{Code: "local_engine_direct_family_invalid"}
+		}
+		observedModel, err = extractModelOption(startupArgs, opts, true)
 	}
 	if err != nil {
 		return err
@@ -91,7 +93,10 @@ func extractDirectoryModel(family string, args []string, bootstrapPath string) (
 		}
 		return tail[0], nil
 	}
-	modelOpts := driverModelOptionSet(family, []string{"--model"})
+	modelOpts := driverModelOptionSet(family, nil)
+	if len(modelOpts) == 0 {
+		return "", &evidence.PreflightError{Code: "local_engine_direct_family_invalid"}
+	}
 	return extractModelOption(tail, modelOpts, true)
 }
 
