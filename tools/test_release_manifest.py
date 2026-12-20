@@ -11,9 +11,7 @@ import release_manifest
 
 
 class ReleaseManifestTest(unittest.TestCase):
-    def test_build_release_manifest_lists_sorted_assets_with_r2_primary_and_github_fallback(
-        self,
-    ) -> None:
+    def test_build_release_manifest_lists_sorted_assets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             assets = Path(tmp) / "assets"
             assets.mkdir()
@@ -145,7 +143,7 @@ class ReleaseManifestTest(unittest.TestCase):
                 "https://github.com/evolocal/inferyard/releases/download/v0.10.0%2Brc%201/inferyard%20studio%2Bv0.10.0.dmg",
             )
 
-    def test_build_release_manifest_requires_checksums_and_non_empty_download_base(self) -> None:
+    def test_build_release_manifest_requires_checksums(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             assets = Path(tmp) / "assets"
             assets.mkdir()
