@@ -7,13 +7,16 @@ import argparse
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 from urllib.parse import quote
+
+DEFAULT_R2_RELEASES_BASE = "https://updates.evolocal.ai/releases"
 
 
 class ReleaseAsset(TypedDict):
     name: str
     browser_download_url: str
+    fallback_download_url: NotRequired[str]
     size: int
 
 
@@ -35,6 +38,7 @@ def build_release_manifest(
     notes: str,
     assets_dir: Path,
     published_at: str | None = None,
+    download_base: str = DEFAULT_R2_RELEASES_BASE,
 ) -> ReleaseManifest:
     """Build a GitHub-Release-compatible JSON manifest for static hosting."""
     clean_tag = tag.strip()
@@ -43,6 +47,9 @@ def build_release_manifest(
     clean_repo = repo.strip().strip("/")
     if "/" not in clean_repo:
         raise ValueError(f"invalid repository slug: {repo!r}")
+    clean_download_base = download_base.strip().rstrip("/")
+    if not clean_download_base:
+        raise ValueError("download_base must not be empty")
 
     asset_files = sorted(
         (p for p in assets_dir.iterdir() if p.is_file()),
@@ -60,16 +67,32 @@ def build_release_manifest(
         timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     encoded_tag = quote(clean_tag, safe="")
-    download_prefix = f"https://github.com/{clean_repo}/releases/download/{encoded_tag}"
+    primary_prefix = f"{clean_download_base}/{encoded_tag}"
+    github_prefix = f"https://github.com/{clean_repo}/releases/download/{encoded_tag}"
 
-    assets: list[ReleaseAsset] = [
-        {
-            "name": path.name,
-            "browser_download_url": f"{download_prefix}/{quote(path.name, safe='')}",
-            "size": path.stat().st_size,
-        }
-        for path in asset_files
-    ]
+    assets: list[ReleaseAsset] = []
+    for path in asset_files:
+        encoded_name = quote(path.name, safe="")
+        primary_url = f"{primary_prefix}/{encoded_name}"
+        github_url = f"{github_prefix}/{encoded_name}"
+        size = path.stat().st_size
+        if primary_url != github_url:
+            assets.append(
+                {
+                    "name": path.name,
+                    "browser_download_url": primary_url,
+                    "fallback_download_url": github_url,
+                    "size": size,
+                }
+            )
+        else:
+            assets.append(
+                {
+                    "name": path.name,
+                    "browser_download_url": primary_url,
+                    "size": size,
+                }
+            )
 
     return {
         "tag_name": clean_tag,
@@ -90,6 +113,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--notes-file", type=Path, required=True, help="Path to release notes markdown")
     parser.add_argument("--assets-dir", type=Path, required=True, help="Directory containing release assets")
     parser.add_argument("--published-at", help="Optional ISO-8601 UTC timestamp")
+    parser.add_argument(
+        "--download-base",
+        default=DEFAULT_R2_RELEASES_BASE,
+        help=f"Primary release asset download base URL (default: {DEFAULT_R2_RELEASES_BASE})",
+    )
     parser.add_argument("--out", type=Path, required=True, help="Output JSON path")
     args = parser.parse_args(argv)
 
@@ -100,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         notes=notes,
         assets_dir=args.assets_dir,
         published_at=args.published_at,
+        download_base=args.download_base,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

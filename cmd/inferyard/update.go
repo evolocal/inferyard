@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	defaultUpdateManifestURL = "https://updates.evolocal.ai/latest.json"
-	defaultUpdateFallbackURL = "https://api.github.com/repos/evolocal/inferyard/releases/latest"
-	defaultUpdateDownloadURL = "https://github.com/evolocal/inferyard/releases/download"
+	defaultUpdateManifestURL    = "https://updates.evolocal.ai/latest.json"
+	defaultUpdateFallbackURL    = "https://api.github.com/repos/evolocal/inferyard/releases/latest"
+	defaultUpdateR2DownloadBase = "https://updates.evolocal.ai/releases"
+	defaultUpdateDownloadURL    = "https://github.com/evolocal/inferyard/releases/download"
 
 	updateCheckTimeout    = 15 * time.Second
 	updateDownloadTimeout = 120 * time.Second
@@ -75,13 +76,14 @@ type updateManifest struct {
 }
 
 type updateReleaseAsset struct {
-	Name               string `json:"name"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-	Size               int64  `json:"size"`
+	Name                string `json:"name"`
+	BrowserDownloadURL  string `json:"browser_download_url"`
+	FallbackDownloadURL string `json:"fallback_download_url,omitempty"`
+	Size                int64  `json:"size"`
 }
 
 type updatePlan struct {
-	TargetVersion, AssetName, AssetURL, ChecksumsURL, ReleaseURL string
+	TargetVersion, AssetName, AssetURL, ChecksumsURL, FallbackAssetURL, FallbackChecksumsURL, ReleaseURL string
 }
 
 type updateResult struct {
@@ -100,17 +102,19 @@ type updateResult struct {
 }
 
 type updateOptions struct {
-	Check          bool
-	TargetVersion  string
-	ManifestURL    string
-	FallbackURL    string
-	DownloadBase   string
-	GOOS           string
-	GOARCH         string
-	CurrentVersion string
-	Info           installInfo
-	HTTPClient     *http.Client
-	ApplyBinary    func(targetPath string, payload []byte) error
+	Check                bool
+	TargetVersion        string
+	ManifestURL          string
+	FallbackURL          string
+	DownloadBase         string
+	GOOS                 string
+	GOARCH               string
+	CurrentVersion       string
+	Info                 installInfo
+	HTTPClient           *http.Client
+	ApplyBinary          func(targetPath string, payload []byte) error
+	primaryDownloadBase  string
+	fallbackDownloadBase string
 }
 
 func runUpdate(args []string) int {
@@ -258,19 +262,7 @@ func executeUpdate(ctx context.Context, opts updateOptions) (updateResult, int) 
 	if dlClient == nil {
 		dlClient = newUpdateHTTPClient(updateDownloadTimeout)
 	}
-	sumsBytes, err := httpDownloadBytes(ctx, dlClient, plan.ChecksumsURL, maxUpdateMetaBytes, res.CurrentVersion)
-	if err != nil {
-		return fail(fmt.Sprintf("download SHA256SUMS: %v", err))
-	}
-	expectedHex, err := parseSHA256SumsEntry(sumsBytes, plan.AssetName)
-	if err != nil {
-		return fail(err.Error())
-	}
-	binBytes, err := httpDownloadBytes(ctx, dlClient, plan.AssetURL, maxUpdateBinaryBytes, res.CurrentVersion)
-	if err != nil {
-		return fail(fmt.Sprintf("download %s: %v", plan.AssetName, err))
-	}
-	actualHex, err := verifyBinarySHA256(binBytes, expectedHex, plan.AssetName)
+	binBytes, actualHex, err := downloadAndVerifyUpdate(ctx, dlClient, plan, res.CurrentVersion)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -288,7 +280,120 @@ func executeUpdate(ctx context.Context, opts updateOptions) (updateResult, int) 
 	return res, exitOK
 }
 
+func downloadAndVerifyUpdate(ctx context.Context, client *http.Client, plan updatePlan, curVer string) ([]byte, string, error) {
+	fetchSums := func(rawURL string) (string, error) {
+		sumsBytes, err := httpDownloadBytes(ctx, client, rawURL, maxUpdateMetaBytes, curVer)
+		if err != nil {
+			return "", fmt.Errorf("download SHA256SUMS: %w", err)
+		}
+		return parseSHA256SumsEntry(sumsBytes, plan.AssetName)
+	}
+	fetchBin := func(rawURL string) ([]byte, error) {
+		binBytes, err := httpDownloadBytes(ctx, client, rawURL, maxUpdateBinaryBytes, curVer)
+		if err != nil {
+			return nil, fmt.Errorf("download %s: %w", plan.AssetName, err)
+		}
+		return binBytes, nil
+	}
+	isCanceled := func(err error) bool {
+		return errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)
+	}
+
+	expectedHex, sumsErr := fetchSums(plan.ChecksumsURL)
+	if sumsErr == nil {
+		binBytes, binErr := fetchBin(plan.AssetURL)
+		if binErr == nil {
+			actualHex, verifyErr := verifyBinarySHA256(binBytes, expectedHex, plan.AssetName)
+			if verifyErr == nil {
+				return binBytes, actualHex, nil
+			}
+			if isCanceled(verifyErr) || (plan.FallbackAssetURL == "" && plan.FallbackChecksumsURL == "") {
+				return nil, "", verifyErr
+			}
+			return retryDownloadWithFallback(fetchSums, fetchBin, isCanceled, plan, expectedHex, binBytes, true, verifyErr)
+		}
+		if isCanceled(binErr) || (plan.FallbackAssetURL == "" && plan.FallbackChecksumsURL == "") {
+			return nil, "", binErr
+		}
+		return retryDownloadWithFallback(fetchSums, fetchBin, isCanceled, plan, expectedHex, nil, false, binErr)
+	}
+
+	if isCanceled(sumsErr) || plan.FallbackChecksumsURL == "" {
+		return nil, "", sumsErr
+	}
+	fbExpectedHex, fbSumsErr := fetchSums(plan.FallbackChecksumsURL)
+	if fbSumsErr != nil {
+		return nil, "", fmt.Errorf("%v (fallback %w)", sumsErr, fbSumsErr)
+	}
+	fbAssetURL := cmp.Or(plan.FallbackAssetURL, plan.AssetURL)
+	fbBinBytes, fbBinErr := fetchBin(fbAssetURL)
+	if fbBinErr != nil {
+		return nil, "", fmt.Errorf("%v (fallback %w)", sumsErr, fbBinErr)
+	}
+	actualHex, verifyErr := verifyBinarySHA256(fbBinBytes, fbExpectedHex, plan.AssetName)
+	if verifyErr != nil {
+		return nil, "", fmt.Errorf("%v (fallback %w)", sumsErr, verifyErr)
+	}
+	return fbBinBytes, actualHex, nil
+}
+
+func retryDownloadWithFallback(
+	fetchSums func(string) (string, error),
+	fetchBin func(string) ([]byte, error),
+	isCanceled func(error) bool,
+	plan updatePlan,
+	primaryExpectedHex string,
+	primaryBinBytes []byte,
+	hasPrimaryBin bool,
+	primaryErr error,
+) ([]byte, string, error) {
+	if plan.FallbackAssetURL != "" {
+		fbBinBytes, fbBinErr := fetchBin(plan.FallbackAssetURL)
+		if fbBinErr != nil {
+			return nil, "", fmt.Errorf("%v (fallback %w)", primaryErr, fbBinErr)
+		}
+		actualHex, verifyErr := verifyBinarySHA256(fbBinBytes, primaryExpectedHex, plan.AssetName)
+		if verifyErr == nil {
+			return fbBinBytes, actualHex, nil
+		}
+		if isCanceled(verifyErr) || plan.FallbackChecksumsURL == "" {
+			return nil, "", fmt.Errorf("%v (fallback %w)", primaryErr, verifyErr)
+		}
+		fbExpectedHex, fbSumsErr := fetchSums(plan.FallbackChecksumsURL)
+		if fbSumsErr != nil {
+			return nil, "", fmt.Errorf("%v (fallback %w)", primaryErr, fbSumsErr)
+		}
+		actualHex, verifyErr = verifyBinarySHA256(fbBinBytes, fbExpectedHex, plan.AssetName)
+		if verifyErr != nil {
+			return nil, "", fmt.Errorf("%v (fallback %w)", primaryErr, verifyErr)
+		}
+		return fbBinBytes, actualHex, nil
+	}
+
+	if !hasPrimaryBin || plan.FallbackChecksumsURL == "" {
+		return nil, "", primaryErr
+	}
+	fbExpectedHex, fbSumsErr := fetchSums(plan.FallbackChecksumsURL)
+	if fbSumsErr != nil {
+		return nil, "", fmt.Errorf("%v (fallback %w)", primaryErr, fbSumsErr)
+	}
+	actualHex, verifyErr := verifyBinarySHA256(primaryBinBytes, fbExpectedHex, plan.AssetName)
+	if verifyErr != nil {
+		return nil, "", fmt.Errorf("%v (fallback %w)", primaryErr, verifyErr)
+	}
+	return primaryBinBytes, actualHex, nil
+}
+
 func resolveUpdatePlan(ctx context.Context, client *http.Client, opts updateOptions) (updatePlan, error) {
+	primaryDownloadBase := strings.TrimRight(strings.TrimSpace(opts.primaryDownloadBase), "/")
+	if primaryDownloadBase == "" {
+		primaryDownloadBase = defaultUpdateR2DownloadBase
+	}
+	fallbackDownloadBase := strings.TrimRight(strings.TrimSpace(opts.fallbackDownloadBase), "/")
+	if fallbackDownloadBase == "" {
+		fallbackDownloadBase = defaultUpdateDownloadURL
+	}
+
 	if explicit := strings.TrimSpace(opts.TargetVersion); explicit != "" {
 		sv, ok := parseStrictSemver(explicit)
 		if !ok {
@@ -296,15 +401,32 @@ func resolveUpdatePlan(ctx context.Context, client *http.Client, opts updateOpti
 		}
 		ver := sv.String()
 		asset := cliReleaseAssetName(ver, opts.GOOS, opts.GOARCH)
-		base := strings.TrimRight(strings.TrimSpace(opts.DownloadBase), "/")
-		if base == "" {
-			base = fmt.Sprintf("%s/v%s", defaultUpdateDownloadURL, ver)
+		if base := strings.TrimRight(strings.TrimSpace(opts.DownloadBase), "/"); base != "" {
+			return updatePlan{
+				TargetVersion: ver,
+				AssetName:     asset,
+				AssetURL:      base + "/" + asset,
+				ChecksumsURL:  base + "/SHA256SUMS",
+			}, nil
 		}
-		return updatePlan{TargetVersion: ver, AssetName: asset, AssetURL: base + "/" + asset, ChecksumsURL: base + "/SHA256SUMS"}, nil
+		primaryBase := fmt.Sprintf("%s/v%s", primaryDownloadBase, ver)
+		fallbackBase := fmt.Sprintf("%s/v%s", fallbackDownloadBase, ver)
+		plan := updatePlan{
+			TargetVersion: ver,
+			AssetName:     asset,
+			AssetURL:      primaryBase + "/" + asset,
+			ChecksumsURL:  primaryBase + "/SHA256SUMS",
+		}
+		if fallbackBase != primaryBase {
+			plan.FallbackAssetURL = fallbackBase + "/" + asset
+			plan.FallbackChecksumsURL = fallbackBase + "/SHA256SUMS"
+		}
+		return plan, nil
 	}
 
-	manifest, err := fetchUpdateManifest(ctx, client, opts.ManifestURL, opts.CurrentVersion)
-	if err != nil && strings.TrimSpace(opts.FallbackURL) != "" && !errors.Is(err, context.Canceled) {
+	manifestURL := cmp.Or(strings.TrimSpace(opts.ManifestURL), defaultUpdateManifestURL)
+	manifest, err := fetchUpdateManifest(ctx, client, manifestURL, opts.CurrentVersion)
+	if err != nil && strings.TrimSpace(opts.FallbackURL) != "" && !errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
 		if fbManifest, fbErr := fetchUpdateManifest(ctx, client, opts.FallbackURL, opts.CurrentVersion); fbErr == nil {
 			manifest, err = fbManifest, nil
 		}
@@ -328,14 +450,34 @@ func resolveUpdatePlan(ctx context.Context, client *http.Client, opts updateOpti
 		return plan, nil
 	}
 	for _, asset := range manifest.Assets {
-		if !validateUpdateHTTPURL(asset.BrowserDownloadURL) {
+		primaryURL := strings.TrimSpace(asset.BrowserDownloadURL)
+		if !validateUpdateHTTPURL(primaryURL) {
 			continue
+		}
+		fallbackURL := strings.TrimSpace(asset.FallbackDownloadURL)
+		if !validateUpdateHTTPURL(fallbackURL) || fallbackURL == primaryURL {
+			fallbackURL = ""
 		}
 		switch asset.Name {
 		case assetName:
-			plan.AssetURL = asset.BrowserDownloadURL
+			plan.AssetURL = primaryURL
+			plan.FallbackAssetURL = fallbackURL
 		case "SHA256SUMS":
-			plan.ChecksumsURL = asset.BrowserDownloadURL
+			plan.ChecksumsURL = primaryURL
+			plan.FallbackChecksumsURL = fallbackURL
+		}
+	}
+	if manifestURL == defaultUpdateManifestURL && strings.TrimSpace(opts.FallbackURL) != "" {
+		fallbackBase := fmt.Sprintf("%s/v%s", fallbackDownloadBase, ver)
+		if plan.AssetURL != "" && plan.FallbackAssetURL == "" {
+			if synth := fallbackBase + "/" + assetName; synth != plan.AssetURL {
+				plan.FallbackAssetURL = synth
+			}
+		}
+		if plan.ChecksumsURL != "" && plan.FallbackChecksumsURL == "" {
+			if synth := fallbackBase + "/SHA256SUMS"; synth != plan.ChecksumsURL {
+				plan.FallbackChecksumsURL = synth
+			}
 		}
 	}
 	return plan, nil

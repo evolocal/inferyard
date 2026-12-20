@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -15,7 +16,11 @@ class ReleaseManifestTest(unittest.TestCase):
             assets = Path(tmp) / "assets"
             assets.mkdir()
             (assets / "inferyard-studio-v0.10.0-darwin-arm64.dmg").write_bytes(b"dmg-data")
-            (assets / "SHA256SUMS").write_text("abc  inferyard-studio-v0.10.0-darwin-arm64.dmg\n", encoding="utf-8", newline="\n")
+            (assets / "SHA256SUMS").write_text(
+                "abc  inferyard-studio-v0.10.0-darwin-arm64.dmg\n",
+                encoding="utf-8",
+                newline="\n",
+            )
 
             manifest = release_manifest.build_release_manifest(
                 tag="v0.10.0",
@@ -40,15 +45,102 @@ class ReleaseManifestTest(unittest.TestCase):
                 [
                     {
                         "name": "SHA256SUMS",
-                        "browser_download_url": "https://github.com/evolocal/inferyard/releases/download/v0.10.0/SHA256SUMS",
+                        "browser_download_url": "https://updates.evolocal.ai/releases/v0.10.0/SHA256SUMS",
+                        "fallback_download_url": "https://github.com/evolocal/inferyard/releases/download/v0.10.0/SHA256SUMS",
                         "size": len("abc  inferyard-studio-v0.10.0-darwin-arm64.dmg\n"),
                     },
                     {
                         "name": "inferyard-studio-v0.10.0-darwin-arm64.dmg",
-                        "browser_download_url": "https://github.com/evolocal/inferyard/releases/download/v0.10.0/inferyard-studio-v0.10.0-darwin-arm64.dmg",
+                        "browser_download_url": "https://updates.evolocal.ai/releases/v0.10.0/inferyard-studio-v0.10.0-darwin-arm64.dmg",
+                        "fallback_download_url": "https://github.com/evolocal/inferyard/releases/download/v0.10.0/inferyard-studio-v0.10.0-darwin-arm64.dmg",
                         "size": 8,
                     },
                 ],
+            )
+
+    def test_build_release_manifest_custom_download_base_and_github_dedup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "inferyard-v0.10.0-linux-amd64").write_bytes(b"cli")
+            (assets / "SHA256SUMS").write_text("deadbeef  inferyard-v0.10.0-linux-amd64\n", encoding="utf-8")
+            notes = root / "notes.md"
+            notes.write_text("Release notes\n", encoding="utf-8")
+            out_path = root / "out" / "latest.json"
+
+            rc = release_manifest.main(
+                [
+                    "--tag",
+                    "v0.10.0",
+                    "--repo",
+                    "evolocal/inferyard",
+                    "--notes-file",
+                    str(notes),
+                    "--assets-dir",
+                    str(assets),
+                    "--published-at",
+                    "2026-11-25T12:00:00Z",
+                    "--download-base",
+                    "https://cdn.example.com/releases/",
+                    "--out",
+                    str(out_path),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            payload = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                payload["assets"][1]["browser_download_url"],
+                "https://cdn.example.com/releases/v0.10.0/inferyard-v0.10.0-linux-amd64",
+            )
+            self.assertEqual(
+                payload["assets"][1]["fallback_download_url"],
+                "https://github.com/evolocal/inferyard/releases/download/v0.10.0/inferyard-v0.10.0-linux-amd64",
+            )
+
+            # When download_base matches GitHub Releases, omit redundant fallback_download_url.
+            github_manifest = release_manifest.build_release_manifest(
+                tag="v0.10.0",
+                repo="evolocal/inferyard",
+                notes="Release notes",
+                assets_dir=assets,
+                published_at="2026-11-25T12:00:00Z",
+                download_base="https://github.com/evolocal/inferyard/releases/download/",
+            )
+            for asset in github_manifest["assets"]:
+                self.assertNotIn("fallback_download_url", asset)
+                self.assertTrue(
+                    asset["browser_download_url"].startswith(
+                        "https://github.com/evolocal/inferyard/releases/download/v0.10.0/"
+                    )
+                )
+
+    def test_build_release_manifest_url_encodes_tag_and_asset_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets"
+            assets.mkdir()
+            (assets / "inferyard studio+v0.10.0.dmg").write_bytes(b"dmg")
+            (assets / "SHA256SUMS").write_text("abc  inferyard studio+v0.10.0.dmg\n", encoding="utf-8")
+
+            manifest = release_manifest.build_release_manifest(
+                tag="v0.10.0+rc 1",
+                repo="evolocal/inferyard",
+                notes="",
+                assets_dir=assets,
+                published_at="2026-11-25T12:00:00Z",
+            )
+            self.assertEqual(
+                manifest["html_url"],
+                "https://github.com/evolocal/inferyard/releases/tag/v0.10.0%2Brc%201",
+            )
+            dmg = next(a for a in manifest["assets"] if a["name"] == "inferyard studio+v0.10.0.dmg")
+            self.assertEqual(
+                dmg["browser_download_url"],
+                "https://updates.evolocal.ai/releases/v0.10.0%2Brc%201/inferyard%20studio%2Bv0.10.0.dmg",
+            )
+            self.assertEqual(
+                dmg["fallback_download_url"],
+                "https://github.com/evolocal/inferyard/releases/download/v0.10.0%2Brc%201/inferyard%20studio%2Bv0.10.0.dmg",
             )
 
     def test_build_release_manifest_requires_checksums(self) -> None:
@@ -63,6 +155,16 @@ class ReleaseManifestTest(unittest.TestCase):
                     repo="evolocal/inferyard",
                     notes="",
                     assets_dir=assets,
+                )
+
+            (assets / "SHA256SUMS").write_text("abc  inferyard-studio-v0.10.0-linux-amd64.tar.gz\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "download_base"):
+                release_manifest.build_release_manifest(
+                    tag="v0.10.0",
+                    repo="evolocal/inferyard",
+                    notes="",
+                    assets_dir=assets,
+                    download_base="   ",
                 )
 
 

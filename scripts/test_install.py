@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import platform
 import stat
@@ -42,16 +43,35 @@ def _host_asset_name(version: str) -> str:
 
 
 class _FixtureServer:
-    """Ephemeral loopback HTTP server serving release assets and SHA256SUMS."""
+    """Ephemeral loopback HTTP server serving release assets, manifests, and redirects."""
 
-    def __init__(self, routes: dict[str, bytes]) -> None:
+    def __init__(
+        self,
+        routes: dict[str, bytes],
+        *,
+        redirects: dict[str, str] | None = None,
+        status_codes: dict[str, int] | None = None,
+    ) -> None:
         self.routes = dict(routes)
+        self.redirects = dict(redirects or {})
+        self.status_codes = dict(status_codes or {})
         self.requests: list[str] = []
         outer = self
 
         class _Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
                 outer.requests.append(self.path)
+                redirect_target = outer.redirects.get(self.path)
+                if redirect_target is not None:
+                    self.send_response(302)
+                    self.send_header("Location", redirect_target)
+                    self.end_headers()
+                    return
+                status_override = outer.status_codes.get(self.path)
+                if status_override is not None:
+                    self.send_response(status_override)
+                    self.end_headers()
+                    return
                 body = outer.routes.get(self.path)
                 if body is None:
                     self.send_response(404)
@@ -478,6 +498,252 @@ class TestInstallSh(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("mutually exclusive", res.stderr.lower())
             self.assertEqual(srv.requests, [])
+
+    def test_r2_latest_manifest_resolution_and_primary_download_skips_github(self) -> None:
+        version = "0.0.71"
+        asset = _host_asset_name(version)
+        payload = b"#!/bin/sh\necho 'r2-primary-0.0.71'\n"
+        sums = f"{hashlib.sha256(payload).hexdigest()}  {asset}\n".encode()
+        # Include tricky strings inside body and nested assets to verify top-level JSON parsing.
+        manifest_pretty = json.dumps(
+            {
+                "assets": [{"name": "other", "tag_name": "v9.9.9"}],
+                "body": 'Mentions "tag_name": "v8.8.8", "draft": true, path C:\\tmp\\',
+                "tag_name": f"v{version}",
+                "draft": False,
+                "prerelease": False,
+            },
+            indent=2,
+        ).encode()
+        manifest_compact = json.dumps(
+            {"tag_name": f"v{version}", "draft": False, "prerelease": False},
+            separators=(",", ":"),
+        ).encode()
+
+        for label, manifest_bytes in (("pretty", manifest_pretty), ("compact", manifest_compact)):
+            with (
+                self.subTest(format=label),
+                _FixtureServer(
+                    {
+                        "/latest.json": manifest_bytes,
+                        f"/releases/v{version}/SHA256SUMS": sums,
+                        f"/releases/v{version}/{asset}": payload,
+                    }
+                ) as r2_srv,
+                _FixtureServer({}) as gh_srv,
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                bin_dir = Path(tmp) / "bin"
+                res = _run_install_sh(
+                    ["--dir", str(bin_dir)],
+                    env_overrides={
+                        "INFERYARD_UPDATE_BASE": r2_srv.base_url,
+                        "INFERYARD_GITHUB_BASE": gh_srv.base_url,
+                    },
+                )
+                self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+                installed = bin_dir / "inferyard"
+                self.assertEqual(installed.read_bytes(), payload)
+                self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o755)
+                self.assertEqual(gh_srv.requests, [])
+                self.assertEqual(
+                    r2_srv.requests,
+                    ["/latest.json", f"/releases/v{version}/SHA256SUMS", f"/releases/v{version}/{asset}"],
+                )
+                self.assertNotIn("falling back", res.stderr.lower())
+
+    def test_r2_manifest_failure_or_invalid_tag_falls_back_to_github_redirect(self) -> None:
+        version = "0.0.72"
+        asset = _host_asset_name(version)
+        payload = b"#!/bin/sh\necho 'gh-redirect-0.0.72'\n"
+        sums = f"{hashlib.sha256(payload).hexdigest()}  {asset}\n".encode()
+
+        bad_manifests: list[tuple[str, dict[str, bytes]]] = [
+            ("404", {}),
+            ("not_json", {"/latest.json": b"<html>502 Bad Gateway</html>"}),
+            ("missing_v_prefix", {"/latest.json": json.dumps({"tag_name": version}).encode()}),
+            ("prerelease_semver", {"/latest.json": json.dumps({"tag_name": f"v{version}-rc1"}).encode()}),
+            ("draft_true", {"/latest.json": json.dumps({"tag_name": f"v{version}", "draft": True}).encode()}),
+            (
+                "prerelease_true",
+                {"/latest.json": json.dumps({"tag_name": f"v{version}", "prerelease": True}).encode()},
+            ),
+        ]
+
+        for label, r2_routes in bad_manifests:
+            with (
+                self.subTest(case=label),
+                _FixtureServer(r2_routes) as r2_srv,
+                _FixtureServer(
+                    {
+                        f"/evolocal/inferyard/releases/tag/v{version}": b"ok",
+                        f"/evolocal/inferyard/releases/download/v{version}/SHA256SUMS": sums,
+                        f"/evolocal/inferyard/releases/download/v{version}/{asset}": payload,
+                    },
+                    redirects={
+                        "/evolocal/inferyard/releases/latest": f"/evolocal/inferyard/releases/tag/v{version}"
+                    },
+                ) as gh_srv,
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                bin_dir = Path(tmp) / "bin"
+                res = _run_install_sh(
+                    ["--dir", str(bin_dir)],
+                    env_overrides={
+                        "INFERYARD_UPDATE_BASE": r2_srv.base_url,
+                        "INFERYARD_GITHUB_BASE": gh_srv.base_url,
+                    },
+                )
+                self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+                self.assertEqual((bin_dir / "inferyard").read_bytes(), payload)
+                self.assertIn("/latest.json", r2_srv.requests)
+                self.assertIn("/evolocal/inferyard/releases/latest", gh_srv.requests)
+                self.assertIn(f"/evolocal/inferyard/releases/download/v{version}/{asset}", gh_srv.requests)
+
+    def test_r2_download_failures_fall_back_to_github_releases(self) -> None:
+        version = "0.0.49"
+        asset = _host_asset_name(version)
+        good_payload = b"#!/bin/sh\necho 'github-fallback-good'\n"
+        good_sums = f"{hashlib.sha256(good_payload).hexdigest()}  {asset}\n".encode()
+        bad_sums = f"{'a' * 64}  {asset}\n".encode()
+        missing_sums = f"{'b' * 64}  other-asset\n".encode()
+
+        cases = [
+            ("r2_404", {}, {}),
+            (
+                "r2_binary_500",
+                {f"/releases/v{version}/SHA256SUMS": good_sums},
+                {f"/releases/v{version}/{asset}": 500},
+            ),
+            (
+                "r2_corrupt_binary",
+                {
+                    f"/releases/v{version}/SHA256SUMS": good_sums,
+                    f"/releases/v{version}/{asset}": b"corrupted-r2-payload",
+                },
+                {},
+            ),
+            (
+                "r2_bad_sums",
+                {
+                    f"/releases/v{version}/SHA256SUMS": bad_sums,
+                    f"/releases/v{version}/{asset}": good_payload,
+                },
+                {},
+            ),
+            (
+                "r2_missing_entry",
+                {
+                    f"/releases/v{version}/SHA256SUMS": missing_sums,
+                    f"/releases/v{version}/{asset}": good_payload,
+                },
+                {},
+            ),
+        ]
+
+        for label, r2_routes, r2_statuses in cases:
+            with (
+                self.subTest(case=label),
+                _FixtureServer(r2_routes, status_codes=r2_statuses) as r2_srv,
+                _FixtureServer(
+                    {
+                        f"/evolocal/inferyard/releases/download/v{version}/SHA256SUMS": good_sums,
+                        f"/evolocal/inferyard/releases/download/v{version}/{asset}": good_payload,
+                    }
+                ) as gh_srv,
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                bin_dir = Path(tmp) / "bin"
+                res = _run_install_sh(
+                    ["--version", version, "--dir", str(bin_dir)],
+                    env_overrides={
+                        "INFERYARD_UPDATE_BASE": r2_srv.base_url,
+                        "INFERYARD_GITHUB_BASE": gh_srv.base_url,
+                    },
+                )
+                self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+                self.assertIn(
+                    "Primary download mirror unavailable; falling back to GitHub Releases...",
+                    res.stderr,
+                )
+                self.assertEqual((bin_dir / "inferyard").read_bytes(), good_payload)
+                self.assertIn(f"/releases/v{version}/SHA256SUMS", r2_srv.requests)
+                self.assertEqual(
+                    gh_srv.requests,
+                    [
+                        f"/evolocal/inferyard/releases/download/v{version}/SHA256SUMS",
+                        f"/evolocal/inferyard/releases/download/v{version}/{asset}",
+                    ],
+                )
+
+    def test_explicit_download_base_bypasses_r2_and_github_fallback(self) -> None:
+        version = "0.0.49"
+        asset = _host_asset_name(version)
+        good_payload = b"#!/bin/sh\necho 'good'\n"
+        good_sums = f"{hashlib.sha256(good_payload).hexdigest()}  {asset}\n".encode()
+
+        with (
+            _FixtureServer({}) as failing_override_srv,
+            _FixtureServer(
+                {
+                    f"/releases/v{version}/SHA256SUMS": good_sums,
+                    f"/releases/v{version}/{asset}": good_payload,
+                }
+            ) as r2_srv,
+            _FixtureServer(
+                {
+                    f"/evolocal/inferyard/releases/download/v{version}/SHA256SUMS": good_sums,
+                    f"/evolocal/inferyard/releases/download/v{version}/{asset}": good_payload,
+                }
+            ) as gh_srv,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            bin_dir = Path(tmp) / "bin"
+            res = _run_install_sh(
+                ["--version", version, "--dir", str(bin_dir), "--download-base", failing_override_srv.base_url],
+                env_overrides={
+                    "INFERYARD_UPDATE_BASE": r2_srv.base_url,
+                    "INFERYARD_GITHUB_BASE": gh_srv.base_url,
+                },
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertNotIn("falling back", res.stderr.lower())
+            self.assertEqual(r2_srv.requests, [])
+            self.assertEqual(gh_srv.requests, [])
+            self.assertEqual(failing_override_srv.requests, ["/SHA256SUMS"])
+            self.assertFalse((bin_dir / "inferyard").exists())
+
+    def test_custom_repo_bypasses_r2_completely(self) -> None:
+        version = "0.0.73"
+        asset = _host_asset_name(version)
+        payload = b"#!/bin/sh\necho 'custom-fork'\n"
+        sums = f"{hashlib.sha256(payload).hexdigest()}  {asset}\n".encode()
+
+        with (
+            _FixtureServer({}) as r2_srv,
+            _FixtureServer(
+                {
+                    f"/other/fork/releases/tag/v{version}": b"ok",
+                    f"/other/fork/releases/download/v{version}/SHA256SUMS": sums,
+                    f"/other/fork/releases/download/v{version}/{asset}": payload,
+                },
+                redirects={"/other/fork/releases/latest": f"/other/fork/releases/tag/v{version}"},
+            ) as gh_srv,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            bin_dir = Path(tmp) / "bin"
+            res = _run_install_sh(
+                ["--repo", "other/fork", "--dir", str(bin_dir)],
+                env_overrides={
+                    "INFERYARD_UPDATE_BASE": r2_srv.base_url,
+                    "INFERYARD_GITHUB_BASE": gh_srv.base_url,
+                },
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+            self.assertEqual((bin_dir / "inferyard").read_bytes(), payload)
+            self.assertEqual(r2_srv.requests, [])
+            self.assertIn("/other/fork/releases/latest", gh_srv.requests)
+            self.assertIn(f"/other/fork/releases/download/v{version}/{asset}", gh_srv.requests)
 
 
 if __name__ == "__main__":

@@ -5,9 +5,12 @@ set -eu
 # Downloads the release binary and SHA256SUMS, verifies SHA-256, and installs atomically.
 
 DEFAULT_REPO="evolocal/inferyard"
+DEFAULT_UPDATE_BASE="https://updates.evolocal.ai"
+DEFAULT_GITHUB_BASE="https://github.com"
 TMP_DIR=""
 TMP_BIN=""
 TMP_LINK_DIR=""
+LAST_DL_ERR=""
 
 usage() {
   cat <<'EOF'
@@ -20,7 +23,7 @@ Usage:
 
 Options:
   --version <X.Y.Z>      Install a specific release version (leading 'v' optional).
-                         Defaults to the latest GitHub Release.
+                         Defaults to the latest release.
   --dir <path>           Target binary directory (default: $HOME/.local/bin).
   --repo <owner/repo>    GitHub repository (default: evolocal/inferyard).
   --download-base <url>  Base URL hosting SHA256SUMS and release binaries
@@ -217,29 +220,207 @@ print_path_hint() {
 curl_download() {
   _url="$1"
   _dest="$2"
+  _quiet="${3:-0}"
   case "$_url" in
     https://*)
-      curl --fail --silent --show-error --location \
-        --proto '=https' --proto-redir '=https' --tlsv1.2 \
-        --output "$_dest" "$_url"
+      if [ "$_quiet" = "1" ]; then
+        curl --fail --silent --location \
+          --proto '=https' --proto-redir '=https' --tlsv1.2 \
+          --output "$_dest" "$_url" 2>/dev/null
+      else
+        curl --fail --silent --show-error --location \
+          --proto '=https' --proto-redir '=https' --tlsv1.2 \
+          --output "$_dest" "$_url"
+      fi
       ;;
     http://*)
-      curl --fail --silent --show-error --location \
-        --proto '=http,https' --proto-redir '=http,https' \
-        --output "$_dest" "$_url"
+      if [ "$_quiet" = "1" ]; then
+        curl --fail --silent --location \
+          --proto '=http,https' --proto-redir '=http,https' \
+          --output "$_dest" "$_url" 2>/dev/null
+      else
+        curl --fail --silent --show-error --location \
+          --proto '=http,https' --proto-redir '=http,https' \
+          --output "$_dest" "$_url"
+      fi
       ;;
     *)
+      if [ "$_quiet" = "1" ]; then
+        return 1
+      fi
       die "Unsupported URL scheme: $_url"
       ;;
   esac
 }
 
-resolve_latest_version() {
+curl_effective_url() {
+  _url="$1"
+  case "$_url" in
+    https://*)
+      curl --fail --silent --show-error --location \
+        --proto '=https' --proto-redir '=https' --tlsv1.2 \
+        -o /dev/null -w '%{url_effective}' "$_url"
+      ;;
+    http://*)
+      curl --fail --silent --show-error --location \
+        --proto '=http,https' --proto-redir '=http,https' \
+        -o /dev/null -w '%{url_effective}' "$_url"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+extract_manifest_tag_name() {
+  _manifest_file="$1"
+  awk '
+    { s = s $0 "\n" }
+    END {
+      n = length(s)
+      depth = 0
+      arr = 0
+      in_str = 0
+      esc = 0
+      started = 0
+      expect = ""
+      cur_key = ""
+      str_buf = ""
+      str_role = ""
+      tag = ""
+      is_draft = 0
+      is_pre = 0
+
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (in_str) {
+          if (esc) {
+            if (str_role != "") str_buf = str_buf "\\" c
+            esc = 0
+          } else if (c == "\\") {
+            esc = 1
+          } else if (c == "\"") {
+            in_str = 0
+            if (str_role == "key") {
+              cur_key = str_buf
+              expect = "colon"
+            } else if (str_role == "val") {
+              if (cur_key == "tag_name") tag = str_buf
+              expect = "comma"
+            }
+            str_role = ""
+            str_buf = ""
+          } else {
+            if (str_role != "") str_buf = str_buf c
+          }
+          continue
+        }
+
+        if (c == " " || c == "\t" || c == "\r" || c == "\n") {
+          continue
+        }
+
+        if (!started) {
+          if (c != "{") exit 1
+          started = 1
+          depth = 1
+          expect = "key"
+          continue
+        }
+
+        if (depth == 0) {
+          exit 1
+        }
+
+        if (c == "\"") {
+          in_str = 1
+          str_buf = ""
+          str_role = ""
+          if (depth == 1 && arr == 0) {
+            if (expect == "key") {
+              str_role = "key"
+            } else if (expect == "val") {
+              str_role = "val"
+            }
+          }
+          continue
+        }
+
+        if (c == "{") {
+          if (depth == 1 && arr == 0 && expect == "val") {
+            expect = "comma"
+          }
+          depth++
+          continue
+        }
+        if (c == "}") {
+          depth--
+          if (depth < 0) exit 1
+          continue
+        }
+        if (c == "[") {
+          if (depth == 1 && arr == 0 && expect == "val") {
+            expect = "comma"
+          }
+          arr++
+          continue
+        }
+        if (c == "]") {
+          arr--
+          if (arr < 0) exit 1
+          continue
+        }
+
+        if (depth == 1 && arr == 0) {
+          if (c == ":" && expect == "colon") {
+            expect = "val"
+          } else if (c == "," && expect == "comma") {
+            expect = "key"
+            cur_key = ""
+          } else if (expect == "val") {
+            if (c !~ /[A-Za-z0-9_.+-]/) exit 1
+            lit = c
+            while (i < n && substr(s, i + 1, 1) ~ /[A-Za-z0-9_.+-]/) {
+              i++
+              lit = lit substr(s, i, 1)
+            }
+            if (cur_key == "draft" && lit == "true") is_draft = 1
+            if (cur_key == "prerelease" && lit == "true") is_pre = 1
+            expect = "comma"
+          }
+        }
+      }
+
+      if (!started || in_str || depth != 0 || arr != 0) exit 1
+      if (is_draft || is_pre || tag == "") exit 1
+      print tag
+    }
+  ' "$_manifest_file"
+}
+
+resolve_latest_version_from_manifest() {
+  _manifest_url="$1"
+  _manifest_file="${TMP_DIR}/latest.json"
+  rm -f "$_manifest_file" 2>/dev/null || true
+  if ! curl_download "$_manifest_url" "$_manifest_file" "1"; then
+    return 1
+  fi
+  _tag=$(extract_manifest_tag_name "$_manifest_file") || return 1
+  case "$_tag" in
+    v*) _resolved="${_tag#v}" ;;
+    *) return 1 ;;
+  esac
+  if ! validate_semver "$_resolved"; then
+    return 1
+  fi
+  VER="$_resolved"
+  return 0
+}
+
+resolve_latest_version_from_github() {
   _repo="$1"
-  _latest_endpoint="https://github.com/${_repo}/releases/latest"
-  _effective_url=$(curl --fail --silent --show-error --location \
-    --proto '=https' --proto-redir '=https' --tlsv1.2 \
-    -o /dev/null -w '%{url_effective}' "$_latest_endpoint")
+  _latest_endpoint="${GITHUB_BASE}/${_repo}/releases/latest"
+  _effective_url=$(curl_effective_url "$_latest_endpoint") || die "Failed to resolve latest InferYard release from $_latest_endpoint"
   case "$_effective_url" in
     */tag/v*) _resolved=${_effective_url##*/tag/v} ;;
     *) die "Failed to resolve latest InferYard release tag from $_effective_url" ;;
@@ -249,6 +430,42 @@ resolve_latest_version() {
     die "Invalid resolved InferYard release version: $_resolved"
   fi
   VER="$_resolved"
+}
+
+download_and_verify_from_base() {
+  _base_url="$1"
+  _asset="$2"
+  _sums_file="$3"
+  _asset_file="$4"
+  _quiet="$5"
+
+  rm -f "$_sums_file" "$_asset_file" 2>/dev/null || true
+
+  if ! curl_download "${_base_url}/SHA256SUMS" "$_sums_file" "$_quiet"; then
+    LAST_DL_ERR="Failed to download SHA256SUMS from ${_base_url}"
+    return 1
+  fi
+
+  EXPECTED_SHA=$(extract_expected_sha "$_asset" "$_sums_file") || true
+  if [ -z "$EXPECTED_SHA" ]; then
+    LAST_DL_ERR="Missing SHA-256 entry for ${_asset} in SHA256SUMS"
+    return 1
+  fi
+
+  if ! curl_download "${_base_url}/${_asset}" "$_asset_file" "$_quiet"; then
+    LAST_DL_ERR="Failed to download ${_asset} from ${_base_url}"
+    return 1
+  fi
+
+  ACTUAL_SHA=$(compute_sha256 "$_asset_file") || {
+    LAST_DL_ERR="Failed to compute SHA-256 checksum for ${_asset}"
+    return 1
+  }
+  if [ -z "$ACTUAL_SHA" ] || [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+    LAST_DL_ERR="SHA-256 checksum mismatch for ${_asset} (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA:-empty})"
+    return 1
+  fi
+  return 0
 }
 
 extract_expected_sha() {
@@ -287,6 +504,8 @@ main() {
   INSTALL_DIR="${INFERYARD_INSTALL_DIR:-}"
   REPO="${INFERYARD_REPO:-$DEFAULT_REPO}"
   DOWNLOAD_BASE="${INFERYARD_DOWNLOAD_BASE:-}"
+  UPDATE_BASE="${INFERYARD_UPDATE_BASE:-$DEFAULT_UPDATE_BASE}"
+  GITHUB_BASE="${INFERYARD_GITHUB_BASE:-$DEFAULT_GITHUB_BASE}"
   STUDIO_CLI_OVERRIDE="${INFERYARD_STUDIO_CLI:-}"
   STUDIO_CLI_FLAG_SET=0
   LINK_STUDIO=0
@@ -382,6 +601,14 @@ main() {
   if [ -n "$DOWNLOAD_BASE" ] && ! validate_url "$DOWNLOAD_BASE"; then
     die "Invalid download base URL: $DOWNLOAD_BASE"
   fi
+  if ! validate_url "$UPDATE_BASE"; then
+    die "Invalid update base URL: $UPDATE_BASE"
+  fi
+  if ! validate_url "$GITHUB_BASE"; then
+    die "Invalid GitHub base URL: $GITHUB_BASE"
+  fi
+  UPDATE_BASE="${UPDATE_BASE%/}"
+  GITHUB_BASE="${GITHUB_BASE%/}"
   if [ -n "$VERSION" ]; then
     VER="${VERSION#v}"
     if ! validate_semver "$VER"; then
@@ -440,34 +667,51 @@ main() {
   fi
 
   command -v curl >/dev/null 2>&1 || die "curl is required to install inferyard"
-
-  if [ -z "$VERSION" ]; then
-    resolve_latest_version "$REPO"
-  fi
-
-  ASSET="inferyard-v${VER}-${OS}-${ARCH}"
-  if [ -n "$DOWNLOAD_BASE" ]; then
-    BASE_URL="${DOWNLOAD_BASE%/}"
-  else
-    BASE_URL="https://github.com/${REPO}/releases/download/v${VER}"
+  if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+    die "Neither sha256sum nor shasum is available to verify SHA-256 checksums"
   fi
 
   TMP_DIR=$(mktemp -d)
+
+  if [ -z "$VERSION" ]; then
+    if [ "$REPO" = "$DEFAULT_REPO" ] && [ -z "$DOWNLOAD_BASE" ]; then
+      if ! resolve_latest_version_from_manifest "${UPDATE_BASE}/latest.json"; then
+        resolve_latest_version_from_github "$REPO"
+      fi
+    else
+      resolve_latest_version_from_github "$REPO"
+    fi
+  fi
+
+  ASSET="inferyard-v${VER}-${OS}-${ARCH}"
+  FALLBACK_BASE=""
+  if [ -n "$DOWNLOAD_BASE" ]; then
+    PRIMARY_BASE="${DOWNLOAD_BASE%/}"
+  elif [ "$REPO" = "$DEFAULT_REPO" ]; then
+    PRIMARY_BASE="${UPDATE_BASE}/releases/v${VER}"
+    FALLBACK_BASE="${GITHUB_BASE}/${REPO}/releases/download/v${VER}"
+    if [ "$FALLBACK_BASE" = "$PRIMARY_BASE" ]; then
+      FALLBACK_BASE=""
+    fi
+  else
+    PRIMARY_BASE="${GITHUB_BASE}/${REPO}/releases/download/v${VER}"
+  fi
+
   SUMS_FILE="${TMP_DIR}/SHA256SUMS"
   ASSET_FILE="${TMP_DIR}/${ASSET}"
 
   printf 'Downloading inferyard v%s (%s-%s)...\n' "$VER" "$OS" "$ARCH"
-  curl_download "${BASE_URL}/SHA256SUMS" "$SUMS_FILE"
-  curl_download "${BASE_URL}/${ASSET}" "$ASSET_FILE"
-
-  EXPECTED_SHA=$(extract_expected_sha "$ASSET" "$SUMS_FILE")
-  if [ -z "$EXPECTED_SHA" ]; then
-    die "Missing SHA-256 entry for ${ASSET} in SHA256SUMS"
-  fi
-
-  ACTUAL_SHA=$(compute_sha256 "$ASSET_FILE")
-  if [ -z "$ACTUAL_SHA" ] || [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-    die "SHA-256 checksum mismatch for ${ASSET} (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA:-empty})"
+  if [ -n "$FALLBACK_BASE" ]; then
+    if ! download_and_verify_from_base "$PRIMARY_BASE" "$ASSET" "$SUMS_FILE" "$ASSET_FILE" "1"; then
+      printf 'Primary download mirror unavailable; falling back to GitHub Releases...\n' >&2
+      if ! download_and_verify_from_base "$FALLBACK_BASE" "$ASSET" "$SUMS_FILE" "$ASSET_FILE" "0"; then
+        die "$LAST_DL_ERR"
+      fi
+    fi
+  else
+    if ! download_and_verify_from_base "$PRIMARY_BASE" "$ASSET" "$SUMS_FILE" "$ASSET_FILE" "0"; then
+      die "$LAST_DL_ERR"
+    fi
   fi
 
   mkdir -p "$INSTALL_DIR"

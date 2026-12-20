@@ -55,7 +55,25 @@ func (a *Agent) handleNodeCLIUpgrade(ctx context.Context, rawParams json.RawMess
 
 func (a *Agent) downloadVerifiedUpgradeBinary(ctx context.Context, ver, proxyOrigin string) ([]byte, *remote.RPCError) {
 	assetName := officialInferyarddAssetName(ver, runtime.GOOS, runtime.GOARCH)
-	sumsURL, binURL := officialInferyarddReleaseURLs(ver, assetName)
+	candidates := officialInferyarddReleaseURLCandidates(ver, assetName)
+	var lastErr *remote.RPCError
+	for _, candidate := range candidates {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, &remote.RPCError{Code: "cancelled", Message: "request cancelled"}
+		}
+		binBytes, rpcErr := a.downloadVerifiedUpgradeBinaryFromURLs(ctx, candidate.sumsURL, candidate.binURL, assetName, proxyOrigin)
+		if rpcErr == nil {
+			return binBytes, nil
+		}
+		lastErr = rpcErr
+		if rpcErr.Code == "cancelled" || (ctx != nil && ctx.Err() != nil) {
+			return nil, rpcErr
+		}
+	}
+	return nil, lastErr
+}
+
+func (a *Agent) downloadVerifiedUpgradeBinaryFromURLs(ctx context.Context, sumsURL, binURL, assetName, proxyOrigin string) ([]byte, *remote.RPCError) {
 	sumsBytes, rpcErr := a.fetchUpgradeResource(ctx, sumsURL, proxyOrigin)
 	if rpcErr != nil {
 		return nil, rpcErr

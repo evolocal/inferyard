@@ -43,16 +43,18 @@ var (
 )
 
 type UpdateRelease struct {
-	Version      string `json:"version"`
-	TagName      string `json:"tag_name"`
-	Name         string `json:"name"`
-	Notes        string `json:"notes"`
-	ReleaseURL   string `json:"release_url"`
-	PublishedAt  string `json:"published_at,omitempty"`
-	AssetName    string `json:"asset_name,omitempty"`
-	AssetURL     string `json:"asset_url,omitempty"`
-	AssetSize    int64  `json:"asset_size,omitempty"`
-	ChecksumsURL string `json:"checksums_url,omitempty"`
+	Version              string `json:"version"`
+	TagName              string `json:"tag_name"`
+	Name                 string `json:"name"`
+	Notes                string `json:"notes"`
+	ReleaseURL           string `json:"release_url"`
+	PublishedAt          string `json:"published_at,omitempty"`
+	AssetName            string `json:"asset_name,omitempty"`
+	AssetURL             string `json:"asset_url,omitempty"`
+	FallbackAssetURL     string `json:"fallback_asset_url,omitempty"`
+	AssetSize            int64  `json:"asset_size,omitempty"`
+	ChecksumsURL         string `json:"checksums_url,omitempty"`
+	FallbackChecksumsURL string `json:"fallback_checksums_url,omitempty"`
 }
 
 type UpdateActiveWorkloads struct {

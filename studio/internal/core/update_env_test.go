@@ -86,6 +86,9 @@ func TestAppUpdateEnvLoopbackAllowsHTTPAndSkipsGitHubFallback(t *testing.T) {
 	if st.Release.AssetURL != srv.URL+"/asset" || st.Release.ChecksumsURL != srv.URL+"/SHA256SUMS" {
 		t.Fatalf("expected loopback HTTP asset/checksum URLs preserved, got %+v", st.Release)
 	}
+	if st.Release.FallbackAssetURL != "" || st.Release.FallbackChecksumsURL != "" {
+		t.Fatalf("expected no synthesized fallback URLs for loopback APIURL, got %+v", st.Release)
+	}
 	if hits.Load() != 1 {
 		t.Fatalf("hits = %d, want 1", hits.Load())
 	}

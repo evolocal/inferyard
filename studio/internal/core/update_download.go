@@ -11,6 +11,7 @@ import (
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/transfer"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -79,16 +80,16 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 	}
 
 	proxy := m.proxy()
-	expectedHex, err := m.fetchExpectedChecksum(sess.opCtx, sess.rel, sess.currentVer, proxy)
+	expectedHex, checksumsFromFallback, err := m.fetchExpectedChecksum(sess.opCtx, sess.rel, sess.currentVer, proxy)
 	if err != nil {
 		return m.failDownload(sess, manual, err)
 	}
 
-	res, dlErr := m.transferUpdateArtifact(sess, proxy, expectedHex)
+	res, verifiedHex, dlErr := m.transferUpdateArtifact(sess, proxy, expectedHex, checksumsFromFallback)
 	if dlErr != nil {
 		return m.failDownload(sess, manual, dlErr)
 	}
-	return m.finishDownload(sess, res.TotalBytes, expectedHex)
+	return m.finishDownload(sess, res.TotalBytes, verifiedHex)
 }
 
 func (m *updateManager) currentStateSnapshot() UpdateState {
@@ -211,12 +212,53 @@ func (m *updateManager) validateDownloadURL(raw string) error {
 	return nil
 }
 
-func (m *updateManager) fetchExpectedChecksum(ctx context.Context, rel UpdateRelease, currentVer, proxy string) (string, error) {
+func (m *updateManager) fallbackChecksumsURL(rel UpdateRelease) string {
+	primary := strings.TrimSpace(rel.ChecksumsURL)
+	fallback := strings.TrimSpace(rel.FallbackChecksumsURL)
+	if fallback == "" || fallback == primary || !validateUpdateURL(fallback, m.opts.AllowInsecureHTTP) {
+		return ""
+	}
+	return fallback
+}
+
+func (m *updateManager) fallbackAssetURL(rel UpdateRelease) string {
+	primary := strings.TrimSpace(rel.AssetURL)
+	fallback := strings.TrimSpace(rel.FallbackAssetURL)
+	if fallback == "" || fallback == primary || !validateUpdateURL(fallback, m.opts.AllowInsecureHTTP) {
+		return ""
+	}
+	return fallback
+}
+
+func (m *updateManager) fetchExpectedChecksum(ctx context.Context, rel UpdateRelease, currentVer, proxy string) (string, bool, error) {
 	client, err := m.httpClient(proxy, updateVerifyTimeout)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rel.ChecksumsURL, nil)
+	expectedHex, err := m.fetchExpectedChecksumFromURL(ctx, client, rel.ChecksumsURL, rel.AssetName, currentVer)
+	if err == nil {
+		return expectedHex, false, nil
+	}
+	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+		return "", false, context.Canceled
+	}
+	fallbackURL := m.fallbackChecksumsURL(rel)
+	if fallbackURL == "" {
+		return "", false, err
+	}
+	log.Printf("update: primary SHA256SUMS fetch failed (%v); falling back to %s", err, fallbackURL)
+	fbHex, fbErr := m.fetchExpectedChecksumFromURL(ctx, client, fallbackURL, rel.AssetName, currentVer)
+	if fbErr != nil {
+		if errors.Is(fbErr, context.Canceled) || ctx.Err() != nil {
+			return "", true, context.Canceled
+		}
+		return "", true, fbErr
+	}
+	return fbHex, true, nil
+}
+
+func (m *updateManager) fetchExpectedChecksumFromURL(ctx context.Context, client *http.Client, checksumsURL, assetName, currentVer string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, checksumsURL, nil)
 	if err != nil {
 		return "", newUpdateErr("update_verify_failed", "core.update.err.verify_request_failed", err)
 	}
@@ -242,7 +284,7 @@ func (m *updateManager) fetchExpectedChecksum(ctx context.Context, rel UpdateRel
 		}
 		return "", newUpdateErr("update_verify_failed", "core.update.err.verify_read_failed", err)
 	}
-	expectedHex, ok := parseSHA256Sums(string(raw), rel.AssetName)
+	expectedHex, ok := parseSHA256Sums(string(raw), assetName)
 	if !ok {
 		return "", newUpdateErr("update_checksum_missing", "core.update.err.checksum_missing")
 	}
@@ -268,14 +310,7 @@ func (m *updateManager) wrapUpdateRedirectClient(base *http.Client) *http.Client
 	return &copied
 }
 
-func (m *updateManager) transferUpdateArtifact(sess updateDownloadSession, proxy, expectedHex string) (transfer.DownloadResult, error) {
-	client, err := m.httpClient(proxy, updateDownloadTimeout)
-	if err != nil {
-		return transfer.DownloadResult{}, err
-	}
-	headers := make(http.Header)
-	headers.Set("User-Agent", "InferYard-Studio/"+strings.TrimPrefix(sess.currentVer, "v"))
-
+func (m *updateManager) downloadArtifactFromURL(sess updateDownloadSession, client *http.Client, headers http.Header, targetURL, wantSHA string) (transfer.DownloadResult, error) {
 	var emitMu sync.Mutex
 	var lastEmit time.Time
 	onProgress := func(p transfer.Progress) {
@@ -290,22 +325,100 @@ func (m *updateManager) transferUpdateArtifact(sess updateDownloadSession, proxy
 		emitMu.Unlock()
 		m.publishDownloadProgress(sess.seq, sess.rel.AssetSize, p)
 	}
-
-	res, err := transfer.Download(sess.opCtx, transfer.DownloadRequest{
-		URL:            sess.rel.AssetURL,
+	return transfer.Download(sess.opCtx, transfer.DownloadRequest{
+		URL:            targetURL,
 		DestPath:       sess.final,
 		PartPath:       sess.partPath,
-		ExpectedSHA256: expectedHex,
+		ExpectedSHA256: wantSHA,
 		Resume:         true,
 		Client:         client,
 		Headers:        headers,
 		ValidateURL:    m.validateDownloadURL,
 		OnProgress:     onProgress,
 	})
-	if err != nil {
-		return transfer.DownloadResult{}, mapTransferError(sess.opCtx, err)
+}
+
+func (m *updateManager) refreshFallbackChecksum(sess updateDownloadSession, proxy, currentHex, reason string, checksumsFromFallback *bool) (string, bool, error) {
+	if *checksumsFromFallback {
+		return currentHex, false, nil
 	}
-	return res, nil
+	fbChecksumsURL := m.fallbackChecksumsURL(sess.rel)
+	if fbChecksumsURL == "" {
+		return currentHex, false, nil
+	}
+	*checksumsFromFallback = true
+	verifyClient, verifyErr := m.httpClient(proxy, updateVerifyTimeout)
+	if verifyErr != nil {
+		return currentHex, false, nil
+	}
+	log.Printf("update: %s; re-fetching SHA256SUMS from fallback %s", reason, fbChecksumsURL)
+	refreshedHex, refreshErr := m.fetchExpectedChecksumFromURL(sess.opCtx, verifyClient, fbChecksumsURL, sess.rel.AssetName, sess.currentVer)
+	if refreshErr != nil {
+		if errors.Is(refreshErr, context.Canceled) || sess.opCtx.Err() != nil {
+			return currentHex, false, context.Canceled
+		}
+		log.Printf("update: fallback SHA256SUMS refresh failed (%v); keeping existing checksum", refreshErr)
+		return currentHex, false, nil
+	}
+	return refreshedHex, refreshedHex != currentHex, nil
+}
+
+func (m *updateManager) transferUpdateArtifact(sess updateDownloadSession, proxy, expectedHex string, checksumsFromFallback bool) (transfer.DownloadResult, string, error) {
+	client, err := m.httpClient(proxy, updateDownloadTimeout)
+	if err != nil {
+		return transfer.DownloadResult{}, expectedHex, err
+	}
+	headers := make(http.Header)
+	headers.Set("User-Agent", "InferYard-Studio/"+strings.TrimPrefix(sess.currentVer, "v"))
+
+	res, err := m.downloadArtifactFromURL(sess, client, headers, sess.rel.AssetURL, expectedHex)
+	if err == nil {
+		return res, expectedHex, nil
+	}
+	mappedErr := mapTransferError(sess.opCtx, err)
+	if errors.Is(mappedErr, context.Canceled) || sess.opCtx.Err() != nil {
+		return transfer.DownloadResult{}, expectedHex, context.Canceled
+	}
+	var fioErr *transfer.FileIOError
+	if errors.As(err, &fioErr) {
+		return transfer.DownloadResult{}, expectedHex, mappedErr
+	}
+	fallbackURL := m.fallbackAssetURL(sess.rel)
+	if fallbackURL == "" {
+		return transfer.DownloadResult{}, expectedHex, mappedErr
+	}
+
+	_ = os.Remove(sess.partPath)
+
+	if errors.Is(err, transfer.ErrChecksumMismatch) {
+		refreshedHex, _, cancelErr := m.refreshFallbackChecksum(sess, proxy, expectedHex, "primary asset checksum mismatch", &checksumsFromFallback)
+		if cancelErr != nil {
+			return transfer.DownloadResult{}, expectedHex, context.Canceled
+		}
+		expectedHex = refreshedHex
+	}
+
+	log.Printf("update: primary asset download failed (%v); falling back to %s", err, fallbackURL)
+	fbRes, fbErr := m.downloadArtifactFromURL(sess, client, headers, fallbackURL, expectedHex)
+	if fbErr == nil {
+		return fbRes, expectedHex, nil
+	}
+	if errors.Is(fbErr, transfer.ErrChecksumMismatch) && sess.opCtx.Err() == nil && !checksumsFromFallback {
+		refreshedHex, changed, cancelErr := m.refreshFallbackChecksum(sess, proxy, expectedHex, "fallback asset checksum mismatch", &checksumsFromFallback)
+		if cancelErr != nil {
+			return transfer.DownloadResult{}, expectedHex, context.Canceled
+		}
+		if changed {
+			_ = os.Remove(sess.partPath)
+			expectedHex = refreshedHex
+			log.Printf("update: fallback SHA256SUMS differed from primary; retrying fallback %s", fallbackURL)
+			fbRes, fbErr = m.downloadArtifactFromURL(sess, client, headers, fallbackURL, expectedHex)
+			if fbErr == nil {
+				return fbRes, expectedHex, nil
+			}
+		}
+	}
+	return transfer.DownloadResult{}, expectedHex, mapTransferError(sess.opCtx, fbErr)
 }
 
 func (m *updateManager) publishDownloadProgress(seq uint64, fallbackSize int64, p transfer.Progress) {
