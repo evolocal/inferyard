@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -399,7 +400,9 @@ func TestPropCandidateSelectionReconciliationAndHistoryRerunDisambiguation(t *te
 			}
 		}
 		// pathEqualsOrContains matches exact path and subpaths, rejects sibling prefixes.
-		if !pathEqualsOrContains("/m/s", "/m/s/weights.bin") || pathEqualsOrContains("/m/s", "/m/s2/weights.bin") {
+		baseDir := filepath.Join("m", "s")
+		if !pathEqualsOrContains(baseDir, filepath.Join(baseDir, "weights.bin")) ||
+			pathEqualsOrContains(baseDir, filepath.Join("m", "s2", "weights.bin")) {
 			rt.Fatalf("pathEqualsOrContains boundary failure")
 		}
 	})
