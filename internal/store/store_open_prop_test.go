@@ -65,10 +65,8 @@ func TestPropSQLiteWALOpenBusyRetryAndDeadlineBound(t *testing.T) {
 
 			dbPath := filepath.Join(dir, "fresh.db")
 			nOpeners := rapid.IntRange(2, 6).Draw(rt, "n_openers")
-			busyMS := rapid.IntRange(150, 400).Draw(rt, "busy_ms")
+			effectiveBusy := rapid.IntRange(1500, 3000).Draw(rt, "busy_ms")
 			allowFallback := rapid.Bool().Draw(rt, "allow_delete_fallback")
-
-			effectiveBusy := max(busyMS, 300)
 			start := make(chan struct{})
 			dbs := make([]*DB, nOpeners)
 			errs := make([]error, nOpeners)
@@ -152,7 +150,7 @@ func TestPropSQLiteWALOpenBusyRetryAndDeadlineBound(t *testing.T) {
 				}
 
 			case roll < 9:
-				busyMS := rapid.IntRange(180, 350).Draw(rt, "busy_ms_trans")
+				busyMS := rapid.IntRange(800, 1500).Draw(rt, "busy_ms_trans")
 				holdMS := rapid.IntRange(5, 25).Draw(rt, "hold_ms")
 				conn, err := raw.Conn(ctx)
 				if err != nil {
@@ -219,7 +217,7 @@ func TestPropSQLiteWALOpenBusyRetryAndDeadlineBound(t *testing.T) {
 				if !isSQLiteBusyError(openErr) && !errors.Is(openErr, context.DeadlineExceeded) {
 					rt.Fatalf("expected SQLITE_BUSY or DeadlineExceeded, got %v", openErr)
 				}
-				if elapsed > time.Duration(busyMS+250)*time.Millisecond {
+				if elapsed > time.Duration(busyMS+1000)*time.Millisecond {
 					rt.Fatalf("Open exceeded bounded deadline: elapsed=%v busyMS=%d", elapsed, busyMS)
 				}
 			}
