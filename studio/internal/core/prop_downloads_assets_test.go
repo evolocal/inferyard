@@ -85,6 +85,7 @@ func TestPropAssetDeleteAtomicityAndGuards(t *testing.T) {
 		u := s.userSettings()
 		s.caches.clearAll()
 		s.mu.Lock()
+		s.assetsGen++
 		s.assets.Parsed = &inferyard.AssetScan{
 			Models:  []inferyard.ScannedModel{},
 			Engines: []inferyard.ScannedEngine{},
@@ -196,6 +197,7 @@ func TestPropAssetDeleteAtomicityAndGuards(t *testing.T) {
 				})
 			}
 			wg.Wait()
+			s.postSetupWG.Wait()
 			s.mu.Lock()
 			delCount := s.deletingAssets
 			s.mu.Unlock()
