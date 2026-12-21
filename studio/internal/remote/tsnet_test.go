@@ -200,6 +200,13 @@ func TestHubTSNetLifecyclePairingCertSANAndLogout(t *testing.T) {
 	}
 	waitTSNetEvent(TSNetStateStarting)
 
+	// Start a pairing session BEFORE tsnet connects to verify ActivePairingSession
+	// later populates TSNetCommand on the same code without rotating it (R1-B1).
+	preSess, err := h.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
+	if err != nil || preSess.TSNetCommand != "" {
+		t.Fatalf("pre-connect StartPairingSession: sess=%+v err=%v", preSess, err)
+	}
+
 	mu.Lock()
 	if len(created) != 1 {
 		mu.Unlock()
@@ -243,6 +250,10 @@ func TestHubTSNetLifecyclePairingCertSANAndLogout(t *testing.T) {
 	connSt := waitTSNetEvent(TSNetStateConnected)
 	if connSt.IPv4 != "100.64.0.42" || connSt.ListenAddr == "" {
 		t.Fatalf("connected status missing IPv4/ListenAddr: %+v", connSt)
+	}
+	liveSess, ok := h.ActivePairingSession()
+	if !ok || liveSess.Code != preSess.Code || !strings.Contains(liveSess.TSNetCommand, "--tsnet-control-url https://hs.example.com") {
+		t.Fatalf("ActivePairingSession did not dynamically populate TSNetCommand on original code: ok=%v sess=%+v", ok, liveSess)
 	}
 
 	// Verify server certificate carries HubID SAN + tsnet IPv4 + tsnet DNSName.
@@ -302,8 +313,8 @@ func TestHubTSNetLifecyclePairingCertSANAndLogout(t *testing.T) {
 	if !loggedOut {
 		t.Fatalf("expected backend Logout and Close to be invoked")
 	}
-	if st := ctrl.TSNetStatus(); st.State != TSNetStateDisabled {
-		t.Fatalf("status after logout = %+v, want disabled", st)
+	if st := ctrl.TSNetStatus(); st.State != TSNetStateDisabled || st.ControlURL != "https://hs.example.com" {
+		t.Fatalf("status after logout = %+v, want disabled with preserved ControlURL", st)
 	}
 }
 

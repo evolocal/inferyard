@@ -352,6 +352,12 @@ func (b *realTSNetBackend) watchLoop(ctx context.Context, lc *local.Client, emit
 		if n.BrowseToURL != nil && emitAuthURL(*n.BrowseToURL) {
 			stopPoll()
 		}
+		if n.ErrMessage != nil {
+			if msg := strings.TrimSpace(*n.ErrMessage); msg != "" {
+				stopPoll()
+				emit(TSNetStatus{State: TSNetStateError, Error: msg})
+			}
+		}
 		if n.State == nil {
 			continue
 		}

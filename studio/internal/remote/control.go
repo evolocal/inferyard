@@ -673,8 +673,10 @@ func NewHub(cfg HubConfig) (Hub, error) {
 	if err != nil {
 		return nil, err
 	}
+	initCtrlURL, _ := NormalizeTSNetControlURL(cfg.TSNet.ControlURL)
+	cfg.TSNet.ControlURL = initCtrlURL
 	return &hub{
-		cfg: cfg, ca: ca, tsStatus: TSNetStatus{State: TSNetStateDisabled},
+		cfg: cfg, ca: ca, tsStatus: TSNetStatus{State: TSNetStateDisabled, Hostname: cfg.TSNet.Hostname, ControlURL: initCtrlURL},
 		pairRequests: map[string]*pendingPairing{}, pendingConns: map[net.Conn]struct{}{},
 		peers: map[string]*controlV2Peer{}, tunnels: map[string]*nodeTunnel{}, pendingStreams: map[string]*pendingTunnelStream{},
 		events: eventBus{subs: map[uint64]*eventSubscriber{}},
@@ -980,7 +982,7 @@ func (h *hub) LogoutTSNet(ctx context.Context) error {
 	h.tsBackend, h.tsListener = nil, nil
 	h.cfg.TSNet.Enabled = false
 	h.tsGen++
-	h.tsStatus = TSNetStatus{State: TSNetStateDisabled}
+	h.tsStatus = TSNetStatus{State: TSNetStateDisabled, Hostname: h.cfg.TSNet.Hostname, ControlURL: h.cfg.TSNet.ControlURL}
 	st := h.tsStatus
 	h.mu.Unlock()
 	if ln != nil {

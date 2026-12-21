@@ -94,6 +94,25 @@ func (h *hub) resolvePairingErrors(reqs []*pendingPairing, err error, reason str
 	}
 }
 
+func buildTSNetPairingCommand(formattedCode, caSHA256 string, tsAddrs []string, tsControlURL string) string {
+	if len(tsAddrs) == 0 {
+		return ""
+	}
+	hubArg := tsAddrs[0]
+	if !isSafeBareURL(hubArg) {
+		hubArg = shellQuote(hubArg)
+	}
+	cmd := fmt.Sprintf("inferyardd node join %s --tsnet --hub %s --ca-sha256 %s", formattedCode, hubArg, caSHA256)
+	if tsControlURL != "" {
+		ctrlArg := tsControlURL
+		if !isSafeBareURL(ctrlArg) {
+			ctrlArg = shellQuote(ctrlArg)
+		}
+		cmd += " --tsnet-control-url " + ctrlArg
+	}
+	return cmd
+}
+
 func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOptions) (PairingSession, error) {
 	if err := ctx.Err(); err != nil {
 		return PairingSession{}, err
@@ -124,22 +143,9 @@ func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOption
 	tsAddrs, tsControlURL := h.activeTSNetAddresses()
 	session := PairingSession{
 		Code: code, FormattedCode: formatted, CASha256: h.ca.sha256(), HubSNI: hubSNI,
-		CandidateAddrs: h.candidateAddresses(port), TSNetAddrs: tsAddrs, CreatedAt: now, ExpiresAt: now.Add(ttl),
-	}
-	if len(tsAddrs) > 0 {
-		hubArg := tsAddrs[0]
-		if !isSafeBareURL(hubArg) {
-			hubArg = shellQuote(hubArg)
-		}
-		cmd := fmt.Sprintf("inferyardd node join %s --tsnet --hub %s --ca-sha256 %s", formatted, hubArg, session.CASha256)
-		if tsControlURL != "" {
-			ctrlArg := tsControlURL
-			if !isSafeBareURL(ctrlArg) {
-				ctrlArg = shellQuote(ctrlArg)
-			}
-			cmd += " --tsnet-control-url " + ctrlArg
-		}
-		session.TSNetCommand = cmd
+		CandidateAddrs: h.candidateAddresses(port), TSNetAddrs: tsAddrs,
+		TSNetCommand: buildTSNetPairingCommand(formatted, h.ca.sha256(), tsAddrs, tsControlURL),
+		CreatedAt:    now, ExpiresAt: now.Add(ttl),
 	}
 	if session.JoinScriptUnix, session.JoinScriptWin, err = buildJoinScripts(session, version, source, proxy); err != nil {
 		return PairingSession{}, err
@@ -168,7 +174,13 @@ func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOption
 
 func (h *hub) ActivePairingSession() (PairingSession, bool) {
 	_, session, ok := h.activePairingHandle()
-	return session, ok
+	if !ok {
+		return PairingSession{}, false
+	}
+	tsAddrs, tsControlURL := h.activeTSNetAddresses()
+	session.TSNetAddrs = tsAddrs
+	session.TSNetCommand = buildTSNetPairingCommand(session.FormattedCode, session.CASha256, tsAddrs, tsControlURL)
+	return session, true
 }
 
 func (h *hub) CancelPairingSession(code string) error {

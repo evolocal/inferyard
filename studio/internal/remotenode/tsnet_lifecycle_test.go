@@ -99,9 +99,10 @@ func startTSNetTestHub(t *testing.T, mesh *tsnetTestMesh) (remote.Hub, *meshBack
 	t.Helper()
 	var hubBackend *meshBackend
 	h, err := remote.NewHub(remote.HubConfig{
-		DataDir:      t.TempDir(),
-		ListenAddr:   "127.0.0.1:0",
-		HTTPJoinAddr: "127.0.0.1:0",
+		DataDir:        t.TempDir(),
+		ListenAddr:     "127.0.0.1:0",
+		HTTPJoinAddr:   "127.0.0.1:0",
+		CandidateHosts: []string{"127.0.0.1"},
 		TSNetFactory: func(remote.TSNetBackendOptions) (remote.TSNetBackend, error) {
 			hubBackend = &meshBackend{mesh: mesh, isHub: true}
 			return hubBackend, nil

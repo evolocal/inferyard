@@ -280,11 +280,7 @@ func (v *viewState) applyNodeStateSnapshot(snap nodeStateSnapshot) {
 	nd, loc := &v.nodes, core.LocalNodeID
 	callIf(snap.valid && snap.hasNodeState, func() {
 		prevSnap, hadPrev := v.findNode(v.requestedNodeID())
-		prevTSNetState := nd.tsnetStatus.State
 		nd.snapshots, nd.recentServices, nd.tunnels, v.gatewayStatus, nd.tsnetStatus, nd.pairingRequests, nd.pairing = snap.snapshots, snap.recentServices, snap.tunnels, snap.gateway, snap.tsnetStatus, snap.pairingRequests, snap.pairing
-		if nd.addOpen && prevTSNetState != remote.TSNetStateConnected && snap.tsnetStatus.State == remote.TSNetStateConnected && (nd.pairing == nil || nd.pairing.TSNetCommand == "") && !nd.pairingLoading {
-			v.refreshNodePairing()
-		}
 		guardActive, guardGen := v.runtimeRead.guard.CurrentSelection()
 		setCat, okC := func() { nd.catalog, nd.catalogNodeID = snap.catalog, snap.catalogNodeID }, snap.hasCatalog && snap.catalogNodeID == guardActive
 		ndIf(guardGen == 0, func() { nd.activeID = snap.activeID; callIf(snap.hasCatalog, setCat) }, func() {
