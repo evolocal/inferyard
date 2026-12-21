@@ -35,6 +35,7 @@ func (s *viewState) overviewView() {
 		}, style.MinHeight(64), sizeHeightTransition())
 		s.renderExitedServiceCard()
 		s.renderActiveDownloadsCard(downloadsScopeAll)
+		s.renderOverviewLocalModelCard(isRemote, node)
 		s.renderOverviewModelSpotlight(isRemote, node)
 		collapseReveal("overview-recent-section", s.hasVisibleRecentServices(), t.Space.Rel.Group, s.renderRecentServicesBlock)
 	})
@@ -121,7 +122,7 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 				})
 				tipRow(t.Space.Rel.Atomic, func() {
 					emitIf(len(reg.Models) > 0, func() {
-						leadingIconButton(design.ButtonOutline, remixicon.Box, trf("overview.hw.open_installed_models", "count", len(reg.Models))).OnClick(s.withNotify(func() { s.modelsTab = modelsTabInstalled; s.navigateTo("models", "") }))
+						leadingIconButton(design.ButtonOutline, remixicon.Box, trf("overview.hw.open_installed_models", "count", len(reg.Models))).OnClick(s.withNotify(func() { s.browseInstalledModels("all", "") }))
 					})
 					emitIf(isRemote, func() {
 						outlineButton(tr("nodes.action.config")).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
@@ -208,10 +209,11 @@ func (s *viewState) modelsPageView() {
 		collapseReveal("models-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
 		s.renderActiveDownloadsCard(downloadsScopeModels)
 		s.renderActiveEngineInstallsBanner()
-		emitIf(s.modelsTab < modelsTabRecommended || s.modelsTab > modelsTabDownloadable, func() { s.modelsTab = modelsTabRecommended })
+		s.ensureDefaultModelsTab()
+		emitIf(s.modelsTab < modelsTabRecommended || s.modelsTab > modelsTabDownloadable, func() { s.modelsTab = s.defaultModelsTabForActiveNode() })
 		keyCol("models-tabs", t.Space.Rel.Section, func() {
 			keyRow("models-tabs-header", 0, func() {
-				s.pageUnderlineTabs(&s.modelsTab, tr("models.tab.recommended"), tr("models.tab.installed"), tr("models.tab.downloadable"))
+				s.pageUnderlineTabsWithChange(&s.modelsTab, func(idx int) { s.markModelsTabManual(idx) }, tr("models.tab.recommended"), tr("models.tab.installed"), tr("models.tab.downloadable"))
 			}, fillMin0)
 			design.TabPanel("models", s.modelsTab, t.Space.Rel.Section, func() {
 				switch s.modelsTab {
@@ -340,7 +342,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 					Icon: remixicon.Layers, Title: tr("models.empty.no_models"), Surface: emptySunken,
 					Action: func() {
 						hWrapCenter(t.Space.Rel.Tight, func() {
-							button(tr("overview.action.view_recommendations")).OnClick(s.withNotify(func() { s.modelsTab = modelsTabRecommended }))
+							button(tr("overview.action.view_recommendations")).OnClick(s.withNotify(func() { s.markModelsTabManual(modelsTabRecommended) }))
 							outlineButton(tr("models.catalog.browse_all")).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
 						})
 					},
@@ -380,6 +382,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 			}
 			cols := modelCardGridColumns(len(filtered))
 			pageSize := modelCardPageSize(cols)
+			s.focusInstalledModelPage(filtered, pageSize)
 			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, pageSize)
 			engines, scopeKey := s.modelEngineInventory(reg.Engines), fmt.Sprintf("%s|%s|%s|%s", node.Record.NodeID, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, strings.TrimSpace(s.modelLibrary.installedQuery))
 			renderPaginatedModelGrid(paginatedModelGridOpts{key: "library-installed-models-grid", scopeKey: scopeKey, cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages}, func() {

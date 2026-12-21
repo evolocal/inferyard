@@ -219,12 +219,15 @@ func phaseProgress(o phaseProgressOptions) {
 	})
 }
 func studioUnderlineTabs(selected *int, labels ...string) *ui.TabsParts {
-	return studioUnderlineTabsWithReclick(selected, nil, labels...)
+	return studioUnderlineTabsWithReclick(selected, nil, nil, labels...)
 }
 func (s *viewState) pageUnderlineTabs(selected *int, labels ...string) *ui.TabsParts {
-	return studioUnderlineTabsWithReclick(selected, func() { s.pageScroll().ScrollTo(0, 0, ui.Animation{}) }, labels...)
+	return studioUnderlineTabsWithReclick(selected, func() { s.pageScroll().ScrollTo(0, 0, ui.Animation{}) }, nil, labels...)
 }
-func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), labels ...string) *ui.TabsParts {
+func (s *viewState) pageUnderlineTabsWithChange(selected *int, onChange func(int), labels ...string) *ui.TabsParts {
+	return studioUnderlineTabsWithReclick(selected, func() { s.pageScroll().ScrollTo(0, 0, ui.Animation{}) }, onChange, labels...)
+}
+func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), onChange func(int), labels ...string) *ui.TabsParts {
 	t, sig := design.TokensOf(), bindSignal(selected, true)
 	var tabs *ui.TabsParts
 	var active ui.Element
@@ -238,14 +241,15 @@ func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), labels 
 			for i, label := range labels {
 				tab, fv := tabs.Tab(), false
 				tab.Style(noShrink, s.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.TextColor(t.Color.FgSecondary), s.Checked(s.TextColor(t.Color.FgPrimary))).FocusRing(false)
-				emitIf(onActiveClick != nil, func() {
+				emitIf(onActiveClick != nil || onChange != nil, func() {
 					idx := i
 					tab.OnClick(func() {
 						if sig.Peek() == idx {
-							onActiveClick()
+							callIf(onActiveClick != nil, onActiveClick)
 							return
 						}
 						sig.Set(idx)
+						callIf(onChange != nil, func() { onChange(idx) })
 						tabs.List.SetChanged()
 					})
 				})

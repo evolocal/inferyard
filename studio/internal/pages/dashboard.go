@@ -1899,8 +1899,7 @@ func (s *viewState) taskAssetsView() {
 				if len(s.registry.Engines) == 0 && len(s.registry.Models) > 0 {
 					s.openLocalEngineWizard("")
 				} else {
-					s.modelsTab = modelsTabInstalled
-					s.navigateTo("models", "")
+					s.browseInstalledModels("all", "")
 				}
 			}))
 			emitIf(s.activeDownloadCount() > 0 || !hasSpotlight, func() {

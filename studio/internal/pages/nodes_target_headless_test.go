@@ -136,8 +136,11 @@ func TestNodesHeadlessSwitcherMgmtAndConfigBlur(t *testing.T) {
 		requireNoRole(t, tt, ui.RoleButton, tr("reports.detail.profile.machine"))
 		requireTexts(t, tt, tr("models.catalog.spot.primary_badge"), "Qwen3-14B-Q4_K_M.gguf")
 
-		// Remote Models page: spotlight fits budget + add extra remote model dir.
+		// Remote Models page: lands on Installed when models exist, spotlight fits budget on Recommended, plus add extra remote model dir.
 		overlayClickSettle(t, tt, tr("nav.models"))
+		t2Assert(t, s.modelsTab == modelsTabInstalled, "remote models defaults to Installed when models exist")
+		requireTexts(t, tt, "Qwen3-14B-Q4_K_M")
+		overlayClickSettle(t, tt, tr("models.tab.recommended"))
 		requireTexts(t, tt, tr("models.catalog.spot.primary_badge"))
 		requireNoTexts(t, tt, tr("services.params.memory.over_budget"))
 		overlayClickSettle(t, tt, tr("models.tab.installed"))

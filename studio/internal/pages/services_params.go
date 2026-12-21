@@ -111,6 +111,11 @@ func (s *viewState) defaultServiceEngineForModel(mn string) string {
 func (s *viewState) openServiceParamsDrawerForNew() {
 	callIf(!s.remoteView(), s.verifyTaskEngines)
 	s.refreshDrawerMemorySnapshot()
+	if m, eng, ok := s.latestCompletedLaunchableModel(); ok {
+		s.serviceParams = serviceParamsDrawerState{open: true, mode: serviceParamsModeNew, engine: eng.Name, model: m.Name}
+		s.applyPresetForSelection(m.Name, eng.Name)
+		return
+	}
 	eng := s.svcDefEngChoice(s.svcEngOpts())
 	model := orDefault(pick(eng != "", s.svcCompatModels(eng), keepWhere(s.activeRegistry().Models, func(m svcMA) bool { return m.Available })), func(m svcMA) bool { return m.Name == s.model }).Name
 	s.serviceParams = serviceParamsDrawerState{open: true, mode: serviceParamsModeNew, engine: cmp.Or(eng, s.defaultServiceEngineForModel(model)), model: model}

@@ -105,7 +105,7 @@ const (
 	dlSN, dlSS, dlSW, dlSD, dlSI, dlSA                                                       = design.StateNeutral, design.StateSuccess, design.StateWarning, design.StateDanger, design.StateInfo, design.StateActive
 	downloadsScopeAll, downloadsScopeModels                                                  = downloadsScope(0), downloadsScope(1)
 	hfMirrorOff, hfMirrorBySetting, hfMirrorByEnv                                            = hfMirrorMode(0), hfMirrorMode(1), hfMirrorMode(2)
-	completionNone, completionGoBenchmark, completionDownloadModels, completionViewInstalled = downloadCompletionMode(0), downloadCompletionMode(1), downloadCompletionMode(2), downloadCompletionMode(3)
+	completionNone, completionGoBenchmark, completionDownloadModels, completionViewInstalled, completionStartModel = downloadCompletionMode(0), downloadCompletionMode(1), downloadCompletionMode(2), downloadCompletionMode(3), downloadCompletionMode(4)
 	taskSelectionKindEngine, taskSelectionKindModel                                          = taskSelectionKind(0), taskSelectionKind(1)
 )
 
@@ -149,7 +149,16 @@ func dlEach[T any](xs []T, fn func(T)) {
 	}
 }
 func (v *viewState) dlTaskToast(k string, fn func() (dlTask, *core.ApiError)) {
-	v.workDownload(func() (string, *core.ApiError) { _, e := fn(); return dlTR(k), e })
+	v.dlTaskToastWithOrigin(k, v.currentDownloadOriginMeta(), fn)
+}
+func (v *viewState) dlTaskToastWithOrigin(k string, meta downloadOriginMeta, fn func() (dlTask, *core.ApiError)) {
+	v.workDownload(func() (string, *core.ApiError) {
+		t, e := fn()
+		if e == nil && t.TaskId != "" {
+			v.recordDownloadOriginMeta(t.TaskId, meta)
+		}
+		return dlTR(k), e
+	})
 }
 func dlCapIf(on bool, x string, c s.Color) {
 	callIf(on, func() { prettyText(x).Style(s.FontSize(design.TokensOf().Type.Caption), s.TextColor(c)) })
@@ -1050,7 +1059,15 @@ func (v *viewState) starterContext(opt starterOption, m core.ModelAsset) int64 {
 func (v *viewState) launchStarterPair(opt starterOption, m core.ModelAsset, e core.EngineAsset, cfg bool) {
 	ctx, ex := v.starterContext(opt, m), slices.Clone(opt.RecommendedArgs)
 	pre, req := core.ServicePreset{Model: m.Name, Engine: e.Name, ContextSize: ctx, ExtraArgs: ex}, core.StandaloneStartRequest{Model: m.Name, Engine: e.Name, ContextSize: ctx, ExtraArgs: ex}
-	ndIf(cfg, func() { v.openServiceParamsDrawerForPreset(pre) }, func() { v.launchOrRestartService(req, "") })
+	if !cfg && v.isModelEngineServiceRunning(m.Name, e.Name) {
+		v.navigateTo("services", "")
+		return
+	}
+	if cfg || !v.startFitsMemoryBudget(req, m) {
+		v.openServiceParamsDrawerForPreset(pre)
+		return
+	}
+	v.launchOrRestartService(req, "")
 }
 func normalizeMatchToken(raw string) string {
 	return strings.Map(func(r rune) rune { return pick((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'), r, -1) }, lowerTrim(raw))
@@ -1217,9 +1234,10 @@ func (v *viewState) resolveLocalCompatibleEngineForModelTask(t dlTask, m dlMod) 
 		el := v.eligibility(e.Name)
 		return e.Name != "" && pick(v.checks.Supported, el.State == core.EngineCheckEligible, el.State != core.EngineCheckIneligible) && compatibleBenchmarkEngine(m, v.localEngineAssetForCompat(e))
 	}
-	wi, cm := dlCleanPtr(t.InstallationPath), cleanMatchPath
+	wi, cm, originEng := dlCleanPtr(t.InstallationPath), cleanMatchPath, v.downloadOriginEngineForTaskID(t.TaskId)
 	p1 := func(e dlEng) bool { return t.Kind == "polystrata_model" && wi != "" && cm(e.Path) == wi && okE(e) }
-	e, ok := findFirstMatch(v.registry.Engines, p1, func(e dlEng) bool { return v.engine != "" && e.Name == v.engine && okE(e) })
+	pOrigin := func(e dlEng) bool { return originEng != "" && e.Name == originEng && okE(e) }
+	e, ok := findFirstMatch(v.registry.Engines, p1, pOrigin, func(e dlEng) bool { return v.engine != "" && e.Name == v.engine && okE(e) })
 	callIf(!ok, func() { e, ok = findOne(orderEnginesWithinTracks(v.registry.Engines), okE) })
 	return e, ok
 }
@@ -1228,9 +1246,11 @@ func (v *viewState) downloadCompletionActionFor(t dlTask) dlCA {
 		return dlCA{}
 	}
 	kGB, kNG := "downloads.polystrata.go_benchmark", "notif.action.go_benchmark"
+	kSM, kNS := "common.action.start_model", "notif.action.start_model"
 	mkA := func(m downloadCompletionMode, ck, nk string, fn func()) dlCA { return dlCA{m, ck, nk, fn} }
 	onB := func(k taskSelectionKind) func() { return func() { v.openLocalBenchmarkForTask(t, k) } }
 	goB := func(k taskSelectionKind) dlCA { return mkA(completionGoBenchmark, kGB, kNG, onB(k)) }
+	origin := v.effectiveDownloadOrigin(t)
 	if core.IsEngineDownloadKind(t.Kind) {
 		eng, reg := v.resolveLocalEngineForTask(t)
 		ce := v.localEngineAssetForCompat(eng)
@@ -1242,20 +1262,40 @@ func (v *viewState) downloadCompletionActionFor(t dlTask) dlCA {
 			callIf(!r && v.service != nil, func() { go v.refresh(true) })
 			v.browseModels(v.engineCatalogFamilyFor(e, true), pick(r, e.Name, ""))
 		}
-		return pick(useB, goB(taskSelectionKindEngine), mkA(completionDownloadModels, "downloads.action.download_compatible_models", "downloads.action.download_compatible_models", func() { v.dlLeaveTo("models", goMod) }))
+		if !useB {
+			return mkA(completionDownloadModels, "downloads.action.download_compatible_models", "downloads.action.download_compatible_models", func() { v.dlLeaveTo("models", goMod) })
+		}
+		if origin == downloadOriginBenchmark {
+			return goB(taskSelectionKindEngine)
+		}
+		if t.Kind == "polystrata" && emptyTrim(t.ModelConfigPath) != "" {
+			return mkA(completionStartModel, kSM, kNS, func() { v.startModelForDownloadTask(t) })
+		}
+		goInst := func() {
+			v.switchToLocalNode()
+			e, r := v.resolveLocalEngineForTask(t)
+			v.browseInstalledModels(v.engineCatalogFamilyFor(e, true), pick(r, e.Name, ""))
+		}
+		return mkA(completionViewInstalled, "downloads.action.view_installed", "downloads.action.view_installed", func() { v.dlLeaveTo("models", goInst) })
 	}
 	m, ok := v.matchRegisteredModelForTask(t)
 	setIf(&m, !ok, inferModelAssetFromTask(t))
 	_, okE := v.resolveLocalCompatibleEngineForModelTask(t, m)
-	goI := func() { v.switchToLocalNode(); v.browseInstalledModels("all", "") }
-	return pick(okE, goB(taskSelectionKindModel), mkA(completionViewInstalled, "downloads.action.view_installed", "downloads.action.view_installed", func() { v.dlLeaveTo("models", goI) }))
+	goI := func() { v.switchToLocalNode(); v.openInstalledModelForTask(t) }
+	if !okE {
+		return mkA(completionViewInstalled, "downloads.action.view_installed", "downloads.action.view_installed", func() { v.dlLeaveTo("models", goI) })
+	}
+	if origin == downloadOriginBenchmark {
+		return goB(taskSelectionKindModel)
+	}
+	return mkA(completionStartModel, kSM, kNS, func() { v.startModelForDownloadTask(t) })
 }
 func (v *viewState) renderDownloadCompletionAction(t core.DownloadTask) {
 	a := v.downloadCompletionActionFor(t)
 	dlActBtn(a.mode != completionNone && a.cardLabelKey != "" && a.onClick != nil, button, tr(a.cardLabelKey), "", v.busy, v.act(a.onClick))
 }
 func downloadCompletionSlotWidth(kind string) float32 {
-	return pick(kind == "engine_update", float32(0), max(measuredMDButtonWidth(tr("downloads.polystrata.go_benchmark")), measuredMDButtonWidth(tr(pick(core.IsEngineDownloadKind(kind), "downloads.action.download_compatible_models", "downloads.action.view_installed")))))
+	return pick(kind == "engine_update", float32(0), max(measuredMDButtonWidth(tr("downloads.polystrata.go_benchmark")), measuredMDButtonWidth(tr("common.action.start_model")), measuredMDButtonWidth(tr(pick(core.IsEngineDownloadKind(kind), "downloads.action.download_compatible_models", "downloads.action.view_installed")))))
 }
 func (v *viewState) pushDownloadDoneNotification(key string, t core.DownloadTask) {
 	act := v.downloadCompletionActionFor(t)
@@ -1264,7 +1304,25 @@ func (v *viewState) pushDownloadDoneNotification(key string, t core.DownloadTask
 		tgt := pick(nm != "", dlTRf("desktop.notif.download.target", "kind", kl, "name", nm), kl)
 		isP, lbl := t.Kind == "polystrata", cmp.Or(trim(t.DisplayName), "PolyStrata")
 		title := pick(isP, dlTR("desktop.notif.download.polystrata.done.title"), dlTRf("desktop.notif.download.done.title", "kind", kl))
-		body := pick(isP, dlTRf(pick(act.mode == completionGoBenchmark, "notif.download.polystrata.done.body", "notif.download.engine_done_need_models.body"), pick(act.mode == completionGoBenchmark, "label", "target"), lbl), dlTRf(pick(act.mode == completionDownloadModels, "notif.download.engine_done_need_models.body", pick(act.mode == completionViewInstalled, "notif.download.model_done_installed.body", "notif.download.done.body")), "target", tgt))
+		var body string
+		switch {
+		case isP && act.mode == completionGoBenchmark:
+			body = dlTRf("notif.download.polystrata.done.body", "label", lbl)
+		case isP && act.mode == completionStartModel:
+			body = dlTRf("notif.download.model_done_ready.body", "target", lbl)
+		case isP && act.mode == completionViewInstalled:
+			body = dlTRf("notif.download.model_done_installed.body", "target", lbl)
+		case isP:
+			body = dlTRf("notif.download.engine_done_need_models.body", "target", lbl)
+		case act.mode == completionDownloadModels:
+			body = dlTRf("notif.download.engine_done_need_models.body", "target", tgt)
+		case act.mode == completionStartModel:
+			body = dlTRf("notif.download.model_done_ready.body", "target", tgt)
+		case act.mode == completionViewInstalled:
+			body = dlTRf("notif.download.model_done_installed.body", "target", tgt)
+		default:
+			body = dlTRf("notif.download.done.body", "target", tgt)
+		}
 		v.pushActionNotification(key, title, body, dlSS, false, dlTR(act.notifLabelKey), act.onClick)
 	})
 }
@@ -1558,7 +1616,11 @@ func (v *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 				doneActs := func() {
 					callIf(task.State == "done", func() { v.renderDownloadCompletionAction(task) })
 					cn, dl, rK := task.State == "cancelled", tr("downloads.action.dismiss"), pick(task.State == "cancelled", "downloads.polystrata.toast.resumed", "downloads.polystrata.toast.retried")
-					onR := v.act(func() { v.dlTaskToast(rK, func() (dlTask, *core.ApiError) { return v.service.RetryDownload(id) }) })
+					retryMeta := v.downloadOriginMetaForTaskID(id)
+					if retryMeta.origin == downloadOriginUnknown {
+						retryMeta = v.currentDownloadOriginMeta()
+					}
+					onR := v.act(func() { v.dlTaskToastWithOrigin(rK, retryMeta, func() (dlTask, *core.ApiError) { return v.service.RetryDownload(id) }) })
 					dlActBtn((task.State == "failed" || cn) && task.Kind != "engine_update", button, tr(pick(cn, "downloads.polystrata.resume_install", "downloads.polystrata.retry_install")), "", v.busy || v.downloadRetryActive(task), onR)
 					dlIconBtn(task.State == "done" || task.State == "failed" || cn, outlineIconButton, remixicon.X, dl, dl+" · "+name, false, v.act(func() { v.dismissDownloadTask(task) }))
 				}

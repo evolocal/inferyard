@@ -203,14 +203,17 @@ func (s *viewState) resetModelSearch() {
 }
 func (s *viewState) browseModelsTab(dl bool, fam, eng string) {
 	mdlDo(s.clearModelsReturn, s.resetInferenceAssetPage, s.resetModelSearch)()
+	s.installedFocusModel, s.installedFocusPending = "", false
 	fam = normalizeCatalogEngineFamily(fam)
 	mdlWhen(fam == "", func() { fam, eng = "all", "" })
 	c, l := &s.modelCatalog, &s.modelLibrary
-	mdlIf(dl, func() { c.engineFilter, c.engineName, s.modelsTab = fam, eng, modelsTabDownloadable }, func() {
+	targetTab := pick(dl, modelsTabDownloadable, modelsTabInstalled)
+	mdlIf(dl, func() { c.engineFilter, c.engineName = fam, eng }, func() {
 		l.installedEngineFilter, l.installedEngineName = fam, eng
-		l.installedPage, s.modelsTab = 0, modelsTabInstalled
+		l.installedPage = 0
 	})
-	mdlDo(func() { s.navigateTo("models", "") }, func() { s.pageScroll().ScrollTo(0, 0, ui.Animation{}) })()
+	s.recordProgrammaticModelsTab(targetTab)
+	mdlDo(func() { s.navigateTo("models", "") }, func() { s.recordProgrammaticModelsTab(targetTab); s.pageScroll().ScrollTo(0, 0, ui.Animation{}) })()
 }
 func (s *viewState) browseModels(f, e string)          { s.browseModelsTab(true, f, e) }
 func (s *viewState) browseInstalledModels(f, e string) { s.browseModelsTab(false, f, e) }
@@ -590,26 +593,76 @@ func (s *viewState) renderCatalogVariantCTAWithKey(fam mdlCatFam, v mdlCatVar, o
 	mdlStyle(row, compact, sy.MinWidth(max(mdlBtnW(design.ButtonSecondary, design.SizeSM, tr("downloads.action.download")), mdlBtnW(design.ButtonSecondary, design.SizeSM, tr("downloads.action.downloading")), dotBadgeMinWidth(mdlDetailSz(), 2*t.Space.Rel.Tight+2, tr("downloads.badge.installed")))))
 	row.Children(func() {
 		if !dl {
-			u, mu, inst := entry.URL, entry.MirrorURL, false
-			if s.remoteView() || s.catalogEngineFilterActive() {
-				if p := s.catalogLaunchFor(fam, v); p.installed || (!s.remoteView() && s.isModelEntryDownloaded(entry)) {
-					if !compact && p.canLaunch() {
-						svc, running := s.findRunningServiceByModelEngine(p.model.Name, p.engine.Name)
-						s.renderInstalledServiceActions(svc, running, func(c bool) { st.drawerOpen = false; s.launchStarterPair(p.opt, p.model, p.engine, c); s.notify() })
-						return
+			u, mu := entry.URL, entry.MirrorURL
+			p := s.catalogLaunchFor(fam, v)
+			instModel, inst := p.model, p.installed
+			if !inst && !s.remoteView() && s.isModelEntryDownloaded(entry) {
+				if matched, ok := findOne(s.activeRegistry().Models, func(m mdlModel) bool {
+					return u != "" && (m.SourceURL == u || (mu != "" && m.SourceURL == mu))
+				}); ok {
+					instModel, inst = matched, true
+				} else {
+					inst = true
+				}
+			}
+			if !inst {
+				if matched, ok := findOne(s.activeRegistry().Models, func(m mdlModel) bool {
+					return u != "" && (m.SourceURL == u || (mu != "" && m.SourceURL == mu))
+				}); ok {
+					instModel, inst = matched, true
+				}
+			}
+			if !inst && !s.remoteView() {
+				if opt := starterOptionFromVariant(v, loc); s.isStarterOptionInstalled(opt) {
+					if m, ok := s.matchStarterModelIn(s.activeRegistry(), opt, true, true); ok {
+						instModel = m
 					}
 					inst = true
 				}
-			} else if opt := starterOptionFromVariant(v, loc); s.isStarterOptionInstalled(opt) {
-				mdlIf(compact, func() { inst = true }, func() { s.renderStarterInstalledCTAs(opt) })
-				if !compact {
-					return
-				}
-			} else {
-				inst = slices.ContainsFunc(s.registry.Models, func(m mdlModel) bool { return u != "" && (m.SourceURL == u || (mu != "" && m.SourceURL == mu)) })
 			}
 			if inst {
-				mdlBadge("downloads.badge.installed", mdlSS, badgeSoft)
+				svc, running := core.EngineState{}, false
+				if instModel.Name != "" {
+					svc, running = s.findRunningServiceByModelEngine(instModel.Name, p.engine.Name)
+					callIf(!running, func() { svc, running = s.findRunningServiceByModelEngine(instModel.Name, "") })
+				}
+				if !compact {
+					if p.canLaunch() {
+						s.renderInstalledServiceActions(svc, running, func(c bool) { st.drawerOpen = false; s.launchStarterPair(p.opt, p.model, p.engine, c); s.notify() })
+						return
+					}
+					if !s.remoteView() {
+						if opt := starterOptionFromVariant(v, loc); s.isStarterOptionInstalled(opt) {
+							s.renderStarterInstalledCTAs(opt)
+							return
+						}
+					}
+					outlineButton(tr("downloads.action.view_installed")).Style(mdlSelfC).Label(tr("downloads.action.view_installed") + " · " + fam.Title).OnClick(s.withNotify(func() {
+						st.drawerOpen = false
+						s.openInstalledModel(instModel)
+					}))
+					return
+				}
+				if running {
+					sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Server, tr("overview.rec.action.view_service")).Style(mdlSelfC).Label(tr("overview.rec.action.view_service") + " · " + fam.Title).OnClick(s.withNotify(func() {
+						st.drawerOpen = false
+						s.navigateTo("services", "")
+					}))
+					return
+				}
+				if p.canLaunch() {
+					rsn := pick(opts.isRemote, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), "")))
+					dis := rsn != "" || s.busy || !s.activeNodeOnline()
+					mdlTipVis(sizedIconLabelButton(design.ButtonPrimary, design.SizeSM, buttonIconLeading, remixicon.Play, tr("common.start")).Style(mdlSelfC).Label(tr("common.start")+" · "+fam.Title).Disabled(dis).OnClick(s.withNotify(func() {
+						st.drawerOpen = false
+						s.launchModelWithBudgetFallback(p.model, p.engine.Name)
+					})), rsn)
+					return
+				}
+				sizedIconLabelButton(design.ButtonOutline, design.SizeSM, buttonIconLeading, remixicon.ArrowRight, tr("downloads.action.view_installed")).Style(mdlSelfC).Label(tr("downloads.action.view_installed") + " · " + fam.Title).OnClick(s.withNotify(func() {
+					st.drawerOpen = false
+					s.openInstalledModel(instModel)
+				}))
 				return
 			}
 		}

@@ -58,6 +58,8 @@ func (v *viewState) activeStarterRecommendation() core.StarterRecommendation {
 }
 func (v *viewState) resetTargetTransientSelections() {
 	v.clearModelsReturn()
+	v.installedFocusModel, v.installedFocusPending = "", false
+	v.restoreOrDefaultModelsTab()
 	mc, ml, nd := &v.modelCatalog, &v.modelLibrary, &v.nodes
 	mc.engineFilter, mc.engineName, mc.drawerOpen, ml.catalogPage, ml.installedEngineFilter, ml.installedEngineName, ml.installedPage, nd.catalog, nd.catalogNodeID, nd.remoteCustomURL, nd.remoteModelDetails, nd.remoteEngineDetails, nd.remoteEngineUpgradePath = "all", "", false, 0, "all", "", 0, nil, "", "", "", "", ""
 	nd.remoteEngineUpgradeExplicit, nd.remoteEngineSelection, nd.cleanNodeConfirm, nd.logOpen, nd.compareOpen, nd.logReqSeq = false, downloadsUIState{}, false, false, false, nd.logReqSeq+1
