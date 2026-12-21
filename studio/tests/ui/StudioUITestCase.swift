@@ -395,19 +395,21 @@ class StudioUITestCase: XCTestCase {
 
     @discardableResult
     func expectResponsive(
-        _ description: String,
+        _ description: @autoclosure () -> String,
         maxLatency: TimeInterval = 2.0,
         pollInterval: TimeInterval = 0.02,
+        since startTime: TimeInterval? = nil,
         file: StaticString = #filePath,
         line: UInt = #line,
         condition: () -> Bool
     ) -> TimeInterval {
-        let start = ProcessInfo.processInfo.systemUptime
-        let matched = poll(timeout: maxLatency, pollInterval: pollInterval, condition: condition)
+        let start = startTime ?? ProcessInfo.processInfo.systemUptime
+        let remainingBudget = max(0, maxLatency - (ProcessInfo.processInfo.systemUptime - start))
+        let matched = poll(timeout: remainingBudget, pollInterval: pollInterval, condition: condition)
         let elapsed = ProcessInfo.processInfo.systemUptime - start
-        if !matched {
+        if !matched || elapsed > maxLatency {
             XCTFail(
-                "\(description) did not complete within \(String(format: "%.2fs", maxLatency)) (elapsed=\(String(format: "%.2fs", elapsed)))",
+                "\(description()) did not complete within \(String(format: "%.2fs", maxLatency)) (matched=\(matched), elapsed=\(String(format: "%.2fs", elapsed)))",
                 file: file,
                 line: line
             )
@@ -467,11 +469,13 @@ class StudioUITestCase: XCTestCase {
     ) {
         let tab = waitForTab(name, timeout: timeout)
         waitStableHittable(tab, label: "Tab \(name)", reveal: true, timeout: timeout, file: file, line: line)
+        let clickStartedAt = ProcessInfo.processInfo.systemUptime
         tab.click()
         if verifySelected {
             expectResponsive(
-                "Tab '\(name)' selection after click (swallowed click or UI stall)",
+                "Tab '\(name)' selection after click (swallowed click or UI stall; value=\(String(describing: tab.value)), selected=\(tab.isSelected))",
                 maxLatency: maxSwitchLatency,
+                since: clickStartedAt,
                 file: file,
                 line: line
             ) {
@@ -506,11 +510,13 @@ class StudioUITestCase: XCTestCase {
             return false
         }
         waitStableHittable(found, label: "Segment \(name)", reveal: reveal, timeout: timeout, file: file, line: line)
+        let clickStartedAt = ProcessInfo.processInfo.systemUptime
         found.click()
         if verifySelected && isSelectableRole {
             expectResponsive(
                 "Segment '\(name)' selection after click (swallowed click or UI stall; value=\(String(describing: found.value)), selected=\(found.isSelected))",
                 maxLatency: maxSwitchLatency,
+                since: clickStartedAt,
                 file: file,
                 line: line
             ) {

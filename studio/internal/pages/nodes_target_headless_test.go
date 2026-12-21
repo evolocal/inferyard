@@ -475,7 +475,7 @@ func TestAddNodeDialogSegmentClickPressGuardAndLocalUpdate(t *testing.T) {
 	now := time.Now()
 	cands := []remote.PairingCandidate{
 		{Host: "192.168.1.105", Network: "LAN", CLICommand: "inferyardd node join 891-895", UnixCommand: "curl -fsSL http://192.168.1.105:48860/join/891895.sh | sh", WindowsCommand: "irm http://192.168.1.105:48860/join/891895.ps1 | iex"},
-		{Host: "100.88.1.2", Network: "Tailscale", CLICommand: "inferyardd node join 891-895 --hub 100.88.1.2:48860", UnixCommand: "curl -fsSL http://100.88.1.2:48860/join/891895.sh | sh", WindowsCommand: "irm http://100.88.1.2:48860/join/891895.ps1 | iex"},
+		{Host: "engineering-macbook-pro-2026.local", Network: "mDNS", CLICommand: "inferyardd node join 891-895 --hub engineering-macbook-pro-2026.local:48860", UnixCommand: "curl -fsSL http://engineering-macbook-pro-2026.local:48860/join/891895.sh | sh", WindowsCommand: "irm http://engineering-macbook-pro-2026.local:48860/join/891895.ps1 | iex"},
 	}
 	s.nodes.pairing = &remote.PairingSession{
 		Code: "891895", FormattedCode: "891-895", CLICommand: cands[0].CLICommand,
@@ -564,7 +564,34 @@ func TestAddNodeDialogSegmentClickPressGuardAndLocalUpdate(t *testing.T) {
 	})
 	t2Assert(t, s.nodes.pairMode == 1 && tt.HasText(cands[0].UnixCommand), "concurrent notifyAsync during modal segment press must not swallow click")
 
-	// 4. Overlay-level ObserveOverlayInput also guards non-segmented modal buttons (e.g. Close).
+	// 3b. Switching network candidate updates truncated trigger tooltip dynamically (not stale initial LAN snapshot).
+	netLbl := tr("nodes.pairing.network_label")
+	oldCand := tr("common.lan") + " · " + cands[0].Host
+	nextCand := tr("nodes.pairing.net.mdns") + " · " + cands[1].Host
+	rlSelectOption(t, tt, netLbl, nextCand)
+	advanceFrames(20)
+	t2Assert(t, s.nodes.pairCandidateIdx == 1 && tt.HasText(cands[1].UnixCommand), "expected mDNS candidate command")
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
+	advanceFrames(10)
+	tt.MoveTo(requireRole(t, tt, ui.RolePopUpButton, netLbl).Bounds.Center())
+	advanceFrames(45)
+	t2Assert(t, !tt.HasText(oldCand), "truncated picker tooltip must not display stale candidate %q", oldCand)
+
+	// 3c. Dragging press outside the window and releasing must not leak hub.pressHeld.
+	winR, ok := tt.Find("Windows")
+	t2Assert(t, ok, "missing Windows segment")
+	winPt := winR.Center()
+	tt.MoveTo(winPt)
+	tt.PressButton(winPt, 0, 1)
+	tt.Advance(20 * time.Millisecond)
+	outsidePt := ui.Point{X: -5, Y: winPt.Y}
+	tt.MoveTo(outsidePt)
+	tt.ReleaseButton(outsidePt, 0)
+	tt.MoveTo(winPt)
+	advanceFrames(10)
+	t2Assert(t, !hub.isPressHeld(), "releasing press outside window must clear pressHeld")
+
+	// 4. Tactile modal buttons (e.g. Close) also guard against concurrent notifyAsync via OnPress.
 	pressClick(tr("common.close"), func() {
 		s.notifyAsync()
 		tt.Advance(20 * time.Millisecond)

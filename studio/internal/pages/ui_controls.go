@@ -374,7 +374,6 @@ type studioSelectParts[T comparable] struct {
 func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
 	t, activePanel := design.TokensOf(), ui.Element{}
 	sel.SelectParts.Popup(func(panel ui.Element) {
-		design.ObserveOverlayInput(panel)
 		panel.Lang(uiLang()).Style(s.Padding(t.Space.Inset.ControlY), s.Radius(t.Radius.Floating),
 			ui.GradientFill(ui.LinearGradient{From: t.Color.Elevated, To: t.Color.Elevated, Angle: 0}),
 			s.Background(t.Color.Elevated), border1(t.Color.BorderDefault), s.TextColor(t.Color.FgPrimary))
@@ -402,6 +401,7 @@ func studioSelectSig[T comparable](selected *T, sig *ui.Signal[T]) *studioSelect
 	t := design.TokensOf()
 	open, query, reopen := activeWindowHub().bindSelectState(safeCurrentContext(), selected)
 	sel := design.SelectOpen(sig, open)
+	guardElementPress(sel.Trigger)
 	sel.Trigger.Style(s.MinHeight(max(t.Control.MD, singleLineTextHeight(t.Type.Body)+t.Space.Inset.ControlY*2+4)),
 		s.Padding(t.Space.Inset.ControlY, t.Space.Scale.S7, t.Space.Inset.ControlY, t.Space.Inset.ControlX), s.Radius(t.Radius.Control))
 	parts := &studioSelectParts[T]{sel, sig, open, query, reopen}
@@ -873,7 +873,6 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 		pl.EdgeMargin = cmp.Or(pl.EdgeMargin, t.Space.Rel.Group)
 	}
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
-		design.ObserveOverlayInput(panel)
 		animateEnter := true
 		if st != nil {
 			prev := st.activePanel

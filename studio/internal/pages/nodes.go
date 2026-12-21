@@ -1011,7 +1011,7 @@ func (v *viewState) pairingNetworkPicker(cands []remote.PairingCandidate, candSi
 			curTxt = ui.Text(curLabel).Style(s.FontSize(cap), s.TextColor(fg1), dlMin0, dlSingle, dlTN, dlGrow).TruncateMiddle()
 		}
 		sel.Trigger.Key("pairing-network-picker").Style(s.Width(220), s.Shrink(1), dlMin0, dlMaxW).Label(lbl).Value(curLabel).Children(func() { hRow(at, dlDo(tIc, tTxt)).Style(dlMin0) })
-		tooltipOnParentIfTruncated(sel.Trigger, curTxt, candL(cands[clampIdx(candSig.Peek())]), cap, 400)
+		design.TooltipOnParentIfTruncatedDynamic(sel.Trigger, curTxt, curLabel, design.TooltipStyleOptions{FontSize: cap, FontWeight: 400})
 		sel.Popup(func(panel dlEl) {
 			panel.Style(s.MinWidth(180), s.MaxWidth(max(float32(220), min(float32(420), c.Size().Get().Width-32))))
 			verticalFadeScroll("pairing-network", 220, lbl, func() {

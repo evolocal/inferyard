@@ -264,11 +264,10 @@ func renderOverlaySlot(sl *overlaySlot) {
 					sl.openSig.Set(false)
 				}
 			}
-			modal := ui.Column().Style(fullOverlayRect(), s.Align(s.Center), s.Padding(func() float32 { in, _ := metrics(sl.dialogOpts.Get(), t.Space.Scale.S5, size.Get().Height); return in })).Modal().
+			ui.Column().Style(fullOverlayRect(), s.Align(s.Center), s.Padding(func() float32 { in, _ := metrics(sl.dialogOpts.Get(), t.Space.Scale.S5, size.Get().Height); return in })).Modal().
 				OnClick(func() { dismiss(sl.dialogOpts.Peek().DisableBackdropClose) }).
-				OverlayShortcut(0, ui.KeyEscape, func() { dismiss(sl.dialogOpts.Peek().DisableEscapeClose) })
-			ObserveOverlayInput(modal)
-			modal.Children(func() {
+				OverlayShortcut(0, ui.KeyEscape, func() { dismiss(sl.dialogOpts.Peek().DisableEscapeClose) }).
+				Children(func() {
 					ui.Box().Style(s.Grow(1), s.MinHeight(0))
 					shell := ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.MaxHeight(dimFn(sl.dialogOpts.Get, t.Space.Scale.S5, false)), s.NoShrink(true), panelTr)
 					shell.Children(func() {
@@ -322,9 +321,7 @@ func renderOverlaySlot(sl *overlaySlot) {
 	}
 	runThemed(func() {
 		ui.Box().Style(fullOverlayRect(), s.Background(TokensOf().Color.Backdrop), ScrimTransition(MotionSheet))
-		drawerModal := ui.Row().Style(fullOverlayRect(), s.Justify(s.End)).Modal().OnClick(func() { closeWith(true) }).OverlayShortcut(0, ui.KeyEscape, func() { closeWith(true) })
-		ObserveOverlayInput(drawerModal)
-		drawerModal.Children(func() {
+		ui.Row().Style(fullOverlayRect(), s.Justify(s.End)).Modal().OnClick(func() { closeWith(true) }).OverlayShortcut(0, ui.KeyEscape, func() { closeWith(true) }).Children(func() {
 			shell := ui.Column().Style(s.Width(func() float32 { return pwFor(sl.drawerWidth.Get(), size.Get().Width) }), s.MaxWidth(s.Percent(92)), s.Height(s.Fill), s.NoShrink(true))
 			SheetEntrance(shell, pwFor(sl.drawerWidth.Peek(), size.Peek().Width)).OnClick(func() {}).Children(func() {
 				ui.DynamicOn(sl.headerRev.Get, func(_ uint64) {

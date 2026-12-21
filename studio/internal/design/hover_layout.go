@@ -76,33 +76,6 @@ func (h *HoverCoordinator) ensureState() {
 	}
 }
 
-func (h *HoverCoordinator) dispatchInput(ev ui.InputEvent) {
-	if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp {
-		h.recordPointer(ev.X, ev.Y, true, FrameNow())
-	}
-	for _, fn := range h.inputListeners {
-		if fn != nil {
-			fn(ev)
-		}
-	}
-}
-
-func ObserveOverlayInput(el ui.Element) {
-	if !el.Valid() {
-		return
-	}
-	coord := SyncHoverCoordinator()
-	el.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp {
-			if b := elementRect(el); b.X != 0 || b.Y != 0 {
-				ev.X += b.X
-				ev.Y += b.Y
-			}
-		}
-		coord.dispatchInput(ev)
-	})
-}
-
 func SyncHoverCoordinator() *HoverCoordinator {
 	coord := windowState("studio-hover-coord", func() HoverCoordinator { return HoverCoordinator{} })
 	if coord == nil {
@@ -129,7 +102,16 @@ func SyncHoverCoordinator() *HoverCoordinator {
 			}
 		}
 	}).OnPointerMove(func(x, y float32) { coord.recordPointer(x, y, true, FrameNow()) })
-	obs := coord.dispatchInput
+	obs := func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp {
+			coord.recordPointer(ev.X, ev.Y, true, FrameNow())
+		}
+		for _, fn := range coord.inputListeners {
+			if fn != nil {
+				fn(ev)
+			}
+		}
+	}
 	root.ObserveInput(obs)
 	wp := weak.Make(c)
 	c.Post(func() {
@@ -350,6 +332,21 @@ func TooltipOnParentIfTruncated(parent, textEl ui.Element, displayed, full strin
 		return
 	}
 	attachStyledTooltip(parent, truncatedTipFn(textEl, full, opts.FontSize), opts)
+}
+
+func TooltipOnParentIfTruncatedDynamic(parent, textEl ui.Element, fullFn func() string, opts TooltipStyleOptions) {
+	if fullFn == nil || !parent.Valid() || !textEl.Valid() {
+		return
+	}
+	opts.AlignStart, opts.ShowArrow = true, true
+	cut := textEl.Truncated()
+	attachStyledTooltip(parent, func() string {
+		full := fullFn()
+		if full != "" && (cut.Get() || (textEl.LayoutBounds().H > 0 && textEl.LayoutBounds().W <= 1 && opts.FontSize > 0)) {
+			return full
+		}
+		return ""
+	}, opts)
 }
 
 func CollapseTransition() s.Attr {
