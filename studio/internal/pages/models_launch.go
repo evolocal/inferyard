@@ -18,33 +18,39 @@ const (
 	downloadOriginBenchmark
 )
 
+type downloadOriginMeta struct {
+	origin downloadOrigin
+	engine string
+}
+
 type downloadOriginTracker struct {
 	mu      sync.Mutex
-	origins map[string]downloadOrigin
+	origins map[string]downloadOriginMeta
 }
 
-func (t *downloadOriginTracker) set(taskID string, origin downloadOrigin) {
+func (t *downloadOriginTracker) set(taskID string, meta downloadOriginMeta) {
 	id := strings.TrimSpace(taskID)
-	if id == "" || origin == downloadOriginUnknown {
+	if id == "" || meta.origin == downloadOriginUnknown {
 		return
 	}
+	meta.engine = strings.TrimSpace(meta.engine)
 	t.mu.Lock()
 	if t.origins == nil {
-		t.origins = map[string]downloadOrigin{}
+		t.origins = map[string]downloadOriginMeta{}
 	}
-	t.origins[id] = origin
+	t.origins[id] = meta
 	t.mu.Unlock()
 }
 
-func (t *downloadOriginTracker) get(taskID string) downloadOrigin {
+func (t *downloadOriginTracker) get(taskID string) downloadOriginMeta {
 	id := strings.TrimSpace(taskID)
 	if id == "" {
-		return downloadOriginUnknown
+		return downloadOriginMeta{}
 	}
 	t.mu.Lock()
-	origin := t.origins[id]
+	meta := t.origins[id]
 	t.mu.Unlock()
-	return origin
+	return meta
 }
 
 func (s *viewState) currentDownloadOrigin() downloadOrigin {
@@ -54,17 +60,34 @@ func (s *viewState) currentDownloadOrigin() downloadOrigin {
 	return downloadOriginInference
 }
 
-func (s *viewState) recordDownloadOrigin(taskID string, origin downloadOrigin) {
-	s.downloadOrigins.set(taskID, origin)
+func (s *viewState) currentDownloadOriginMeta() downloadOriginMeta {
+	origin := s.currentDownloadOrigin()
+	engine := ""
+	if origin == downloadOriginBenchmark {
+		engine = cmp.Or(strings.TrimSpace(s.modelCatalog.engineName), strings.TrimSpace(s.engine))
+	}
+	return downloadOriginMeta{origin: origin, engine: engine}
 }
 
-func (s *viewState) downloadOriginForTaskID(taskID string) downloadOrigin {
+func (s *viewState) recordDownloadOrigin(taskID string, origin downloadOrigin) {
+	s.downloadOrigins.set(taskID, downloadOriginMeta{origin: origin})
+}
+
+func (s *viewState) recordDownloadOriginMeta(taskID string, meta downloadOriginMeta) {
+	s.downloadOrigins.set(taskID, meta)
+}
+
+func (s *viewState) downloadOriginMetaForTaskID(taskID string) downloadOriginMeta {
 	return s.downloadOrigins.get(taskID)
 }
 
+func (s *viewState) downloadOriginEngineForTaskID(taskID string) string {
+	return s.downloadOrigins.get(taskID).engine
+}
+
 func (s *viewState) effectiveDownloadOrigin(t core.DownloadTask) downloadOrigin {
-	if origin := s.downloadOrigins.get(t.TaskId); origin != downloadOriginUnknown {
-		return origin
+	if meta := s.downloadOrigins.get(t.TaskId); meta.origin != downloadOriginUnknown {
+		return meta.origin
 	}
 	return s.currentDownloadOrigin()
 }
@@ -139,6 +162,7 @@ func (s *viewState) openInstalledModel(m core.ModelAsset) {
 	s.browseInstalledModels("all", "")
 	if key := installedModelKey(m); key != "|" {
 		s.installedFocusModel = key
+		s.installedFocusPending = true
 	}
 }
 
@@ -147,6 +171,7 @@ func (s *viewState) openInstalledModelForTask(t core.DownloadTask) {
 	s.browseInstalledModels("all", "")
 	if ok {
 		s.installedFocusModel = installedModelKey(m)
+		s.installedFocusPending = true
 		return
 	}
 	if s.service != nil {
@@ -155,12 +180,13 @@ func (s *viewState) openInstalledModelForTask(t core.DownloadTask) {
 }
 
 func (s *viewState) focusInstalledModelPage(filtered []core.ModelAsset, pageSize int) {
-	if s.installedFocusModel == "" || pageSize <= 0 {
+	if !s.installedFocusPending || s.installedFocusModel == "" || pageSize <= 0 {
 		return
 	}
 	idx := slices.IndexFunc(filtered, func(m core.ModelAsset) bool { return installedModelKey(m) == s.installedFocusModel })
 	if idx >= 0 {
 		s.modelLibrary.installedPage = idx / pageSize
+		s.installedFocusPending = false
 	}
 }
 
@@ -348,17 +374,24 @@ func (s *viewState) defaultStandaloneStartRequest(m core.ModelAsset, engineName 
 	}
 }
 
-func (s *viewState) localStartFitsMemoryBudget(req core.StandaloneStartRequest, m core.ModelAsset) bool {
-	if s.remoteView() {
-		return true
+func (s *viewState) startFitsMemoryBudget(req core.StandaloneStartRequest, m core.ModelAsset) bool {
+	if !s.remoteView() {
+		s.refreshDrawerMemorySnapshotSync()
 	}
-	s.refreshDrawerMemorySnapshotSync()
 	kvFactor := core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(req.Engine), req.ExtraArgs)
 	b, _, _ := s.estimateLocalMemoryBudgetWithFactor(req.Model, req.Engine, defaultServiceContextSize(req.ContextSize), req.GPULayers, kvFactor)
 	if b.Known {
 		return b.Enough
 	}
-	return s.standaloneMemoryShortfall(m) == ""
+	if !s.remoteView() {
+		return s.standaloneMemoryShortfall(m) == ""
+	}
+	return true
+}
+
+func (s *viewState) isModelEngineServiceRunning(modelName, engineName string) bool {
+	svc, ok := s.findRunningServiceByModelEngine(modelName, engineName)
+	return ok && (svc.State == "running" || svc.State == "starting")
 }
 
 func (s *viewState) launchModelWithBudgetFallback(m core.ModelAsset, engineName string) {
@@ -374,6 +407,11 @@ func (s *viewState) launchModelWithBudgetFallback(m core.ModelAsset, engineName 
 		s.openServiceParamsDrawerForModel(m)
 		return
 	}
+	if s.isModelEngineServiceRunning(nm, eng) {
+		s.installedFocusModel, s.installedFocusPending = "", false
+		s.navigateTo("services", "")
+		return
+	}
 	if !s.remoteView() {
 		if ea, ok := s.findEngineAsset(eng); !ok || !s.isStandaloneEngineUsable(ea) {
 			s.openServiceParamsDrawerForModelEngine(m, eng)
@@ -381,11 +419,11 @@ func (s *viewState) launchModelWithBudgetFallback(m core.ModelAsset, engineName 
 		}
 	}
 	req := s.defaultStandaloneStartRequest(m, eng)
-	if !s.remoteView() && !s.localStartFitsMemoryBudget(req, m) {
+	if !s.startFitsMemoryBudget(req, m) {
 		s.openServiceParamsDrawerForModelEngine(m, eng)
 		return
 	}
-	s.installedFocusModel = ""
+	s.installedFocusModel, s.installedFocusPending = "", false
 	s.launchOrRestartService(req, "")
 }
 

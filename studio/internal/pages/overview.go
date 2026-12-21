@@ -122,7 +122,7 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 				})
 				tipRow(t.Space.Rel.Atomic, func() {
 					emitIf(len(reg.Models) > 0, func() {
-						leadingIconButton(design.ButtonOutline, remixicon.Box, trf("overview.hw.open_installed_models", "count", len(reg.Models))).OnClick(s.withNotify(func() { s.modelsTab = modelsTabInstalled; s.navigateTo("models", "") }))
+						leadingIconButton(design.ButtonOutline, remixicon.Box, trf("overview.hw.open_installed_models", "count", len(reg.Models))).OnClick(s.withNotify(func() { s.browseInstalledModels("all", "") }))
 					})
 					emitIf(isRemote, func() {
 						outlineButton(tr("nodes.action.config")).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
@@ -342,7 +342,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 					Icon: remixicon.Layers, Title: tr("models.empty.no_models"), Surface: emptySunken,
 					Action: func() {
 						hWrapCenter(t.Space.Rel.Tight, func() {
-							button(tr("overview.action.view_recommendations")).OnClick(s.withNotify(func() { s.modelsTab = modelsTabRecommended }))
+							button(tr("overview.action.view_recommendations")).OnClick(s.withNotify(func() { s.markModelsTabManual(modelsTabRecommended) }))
 							outlineButton(tr("models.catalog.browse_all")).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
 						})
 					},

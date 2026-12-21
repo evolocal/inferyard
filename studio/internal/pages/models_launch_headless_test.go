@@ -1,8 +1,11 @@
 package pages
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -258,5 +261,126 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		overlayClickSettle(t, tt, tr("common.start")+" · "+hugeMod.Name)
 		t2Assert(t, s.serviceParams.open && s.serviceParams.model == hugeMod.Name && s.serviceParams.engine == eng.Name, "over-budget launch must open preselected params drawer, got open=%v model=%q engine=%q", s.serviceParams.open, s.serviceParams.model, s.serviceParams.engine)
 		t2Assert(t, s.failure == nil, "over-budget fallback should open drawer cleanly without error banner")
+	})
+
+	t.Run("remote_budget_fallback_running_guard_and_catalog_isolation", func(t *testing.T) {
+		// 1. Remote over-budget opens preselected drawer instead of launching directly.
+		s := seedHeadlessNodesState("models", false)
+		tt := renderThemed(s.view, 1280, 1800)
+		defer tt.Close()
+		reg := s.activeRegistry()
+		m, e := reg.Models[0], reg.Engines[0]
+		sent := make(chan string, 1)
+		s.nodes.startTargetServiceFn = func(_ context.Context, _ string, r core.StandaloneStartRequest) (core.EngineState, *core.ApiError) {
+			sent <- r.Model
+			return core.EngineState{}, core.Err("internal_error")
+		}
+		t2BindRefresh(s, nil)
+		overlayClickSettle(t, tt, tr("nodes.lib.serve_on_node")+" · "+m.Name)
+		select {
+		case got := <-sent:
+			t.Fatalf("remote over-budget should not launch %s directly", got)
+		case <-time.After(150 * time.Millisecond):
+		}
+		t2Assert(t, s.serviceParams.open && s.serviceParams.model == m.Name && s.serviceParams.engine == e.Name, "remote over-budget must open preselected params drawer")
+
+		// 2. Running remote service shows View Service and never implicitly stops it.
+		s.serviceParams.open = false
+		id := core.ServiceIDFor(m.Name, e.Name)
+		s.nodes.snapshots[1].Services = []core.EngineState{runningStandaloneSvc(id, m.Name, e.Name, e.Family, 8192, 48857)}
+		stop := make(chan string, 1)
+		s.nodes.stopTargetServiceFn = func(_ context.Context, _ string, sid string) (core.EngineState, *core.ApiError) {
+			stop <- sid
+			return core.EngineState{}, core.Err("internal_error")
+		}
+		settleFrames(tt)
+		requireRole(t, tt, ui.RoleButton, tr("overview.rec.action.view_service")+" · "+m.Name)
+		s.launchModelWithBudgetFallback(m, e.Name)
+		select {
+		case sid := <-stop:
+			t.Fatalf("one-click launch must not implicitly stop running remote service %s", sid)
+		case <-time.After(150 * time.Millisecond):
+		}
+		t2Assert(t, s.selected == "services", "one-click launch on already running service should navigate to services")
+
+		// 3. Local installed models must not hide remote downloadable CTA.
+		sIso := seedHeadlessNodesState("models", false)
+		entry, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")
+		t2Assert(t, ok, "missing catalog entry")
+		sIso.device = sIso.nodes.snapshots[1].DeviceSnapshot
+		sIso.nodes.snapshots[0].DeviceSnapshot = sIso.device
+		sIso.nodes.snapshots[0].Record.OS, sIso.nodes.snapshots[0].Record.Platform, sIso.nodes.snapshots[0].Record.Arch = "windows", "windows/amd64", "amd64"
+		sIso.registry.Models = []core.ModelAsset{{Name: "Qwen3-0.6B-Q8_0.gguf", Format: "gguf", Available: true, Path: "/models/Qwen3-0.6B-Q8_0.gguf", SourceURL: entry.URL, SizeBytes: ptr(int64(700 << 20))}}
+		sIso.registry.Engines = []core.EngineAsset{{Name: "llama.cpp · b12973 CUDA", Family: "llama-cpp", Backend: "cuda", Version: "b12973", Path: "/engines/llama-cuda"}}
+		sIso.checks = eligibleChecks(sIso.registry.Engines...)
+		sIso.modelLibrary.catalogQuery = "Qwen3-0.6B"
+		ttIso := renderThemed(sIso.view, 1280, 2000)
+		defer ttIso.Close()
+		overlayClickSettle(t, ttIso, tr("models.tab.downloadable"))
+		requireRole(t, ttIso, ui.RoleButton, trf("downloads.model_drawer.download_this_label", "id", entry.ID))
+	})
+
+	t.Run("loca21_origin_engine_empty_tab_switch_node_switch_and_focus_pagination", func(t *testing.T) {
+		// 1. LOCA-21 preserves the originating benchmark engine even after user switches engines.
+		engA := core.EngineAsset{Name: "llama.cpp · b12973", Family: "llama-cpp", Backend: "metal", Version: "b12973", Path: "/engines/llama-a"}
+		engB := core.EngineAsset{Name: "llama.cpp · b12974", Family: "llama-cpp", Backend: "metal", Version: "b12974", Path: "/engines/llama-b"}
+		sEng := newLOCA24TestState("benchmarks", []core.EngineAsset{engA, engB}, nil, testAppleSiliconSnapshot)
+		sEng.engine = engA.Name
+		sEng.browseModelsForEngine(engA.Name, sEng.modelsReturnToBenchmark())
+		up := t2BindRefresh(sEng, nil)
+		entry, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")
+		t2Assert(t, ok, "missing catalog entry")
+		task := core.DownloadTask{TaskId: "bench-orig-eng", State: "downloading", Kind: "model", SourceUrl: entry.URL, OutName: "Qwen3-0.6B-Q8_0.gguf"}
+		sEng.ensureDownloadsUI().execHooks = &modelDownloadExecHooks{
+			createModelDownload: func(context.Context, core.CreateDownloadRequest, string) (core.DownloadTask, *core.ApiError) {
+				return task, nil
+			},
+		}
+		sEng.requestModelDownload(localCatalogEntryDownloadIntent(entry, core.DownloadSourceHuggingFace, entry.URL))
+		drainNodeUpdates(t, up, "queue", func() bool { return !sEng.busy })
+		sEng.newBenchmarkWithSelection(engB.Name, "")
+		task.State = "done"
+		sEng.registry.Models = []core.ModelAsset{{Name: task.OutName, Format: "gguf", Available: true, Path: "/models/" + task.OutName, SourceURL: entry.URL}}
+		sEng.navigateToNow("overview", "")
+		sEng.pushDownloadDoneNotification("done-orig-eng", task)
+		notifs := sEng.notifications().items
+		t2Assert(t, len(notifs) == 1 && notifs[0].Primary != nil && notifs[0].Primary.Label == tr("notif.action.go_benchmark"), "expected benchmark notification")
+		notifs[0].Primary.OnClick()
+		t2Assert(t, sEng.engine == engA.Name && sEng.model == task.OutName, "expected origin engine %q and model %q, got engine=%q model=%q", engA.Name, task.OutName, sEng.engine, sEng.model)
+
+		// 2. Empty Installed tab 'View Recommendations' button switches back to Recommended cleanly.
+		sTab := newLOCA24TestState("models", nil, nil, testAppleSiliconSnapshot)
+		ttTab := renderThemed(sTab.view, 1280, 1700)
+		defer ttTab.Close()
+		overlayClickSettle(t, ttTab, tr("models.tab.installed"))
+		overlayClickSettle(t, ttTab, tr("overview.action.view_recommendations"))
+		t2Assert(t, sTab.modelsTab == modelsTabRecommended, "View Recommendations from empty Installed tab must switch to Recommended")
+
+		// 3. First switch to remote node initializes tab from remote inventory instead of leaking local tab.
+		sNode := seedHeadlessNodesState("models", false)
+		sNode.selectViewNode(core.LocalNodeID)
+		ttNode := renderThemed(sNode.view, 1280, 1800)
+		defer ttNode.Close()
+		overlayClickSettle(t, ttNode, tr("models.tab.downloadable"))
+		sNode.selectViewNode(testWinNodeID)
+		settleFrames(ttNode)
+		t2Assert(t, sNode.modelsTab == modelsTabInstalled, "first switch to remote node with models must land on Installed, got %d", sNode.modelsTab)
+
+		// 4. Focusing a model on a later page consumes the one-shot jump so pagination still works.
+		var ms []core.ModelAsset
+		for i := 0; i < 8; i++ {
+			n := fmt.Sprintf("Demo-%d-Q4.gguf", i)
+			ms = append(ms, core.ModelAsset{Name: n, Format: "gguf", Path: "/models/" + n, Available: true, SizeBytes: ptr(int64(2 << 30))})
+		}
+		sPage := newLOCA24TestState("overview", nil, ms, testAppleSiliconSnapshot)
+		sPage.downloads = []core.DownloadTask{{TaskId: "d-page", State: "done", Kind: "model", OutName: ms[7].Name}}
+		ttPage := renderThemed(sPage.view, 1280, 3000)
+		defer ttPage.Close()
+		overlayClickSettle(t, ttPage, tr("downloads.action.view_installed"))
+		requireTexts(t, ttPage, ms[7].Name)
+		prev := sPage.modelLibrary.installedPage
+		t2Assert(t, prev > 0, "focused model should land on later page")
+		overlayClickSettle(t, ttPage, tr("models.pagination.prev")+" · "+tr("models.section.installed_models"))
+		t2Assert(t, sPage.modelLibrary.installedPage == prev-1, "pagination prev must work after one-shot focus")
 	})
 }

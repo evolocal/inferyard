@@ -149,13 +149,13 @@ func dlEach[T any](xs []T, fn func(T)) {
 	}
 }
 func (v *viewState) dlTaskToast(k string, fn func() (dlTask, *core.ApiError)) {
-	v.dlTaskToastWithOrigin(k, v.currentDownloadOrigin(), fn)
+	v.dlTaskToastWithOrigin(k, v.currentDownloadOriginMeta(), fn)
 }
-func (v *viewState) dlTaskToastWithOrigin(k string, origin downloadOrigin, fn func() (dlTask, *core.ApiError)) {
+func (v *viewState) dlTaskToastWithOrigin(k string, meta downloadOriginMeta, fn func() (dlTask, *core.ApiError)) {
 	v.workDownload(func() (string, *core.ApiError) {
 		t, e := fn()
 		if e == nil && t.TaskId != "" {
-			v.recordDownloadOrigin(t.TaskId, origin)
+			v.recordDownloadOriginMeta(t.TaskId, meta)
 		}
 		return dlTR(k), e
 	})
@@ -1059,7 +1059,11 @@ func (v *viewState) starterContext(opt starterOption, m core.ModelAsset) int64 {
 func (v *viewState) launchStarterPair(opt starterOption, m core.ModelAsset, e core.EngineAsset, cfg bool) {
 	ctx, ex := v.starterContext(opt, m), slices.Clone(opt.RecommendedArgs)
 	pre, req := core.ServicePreset{Model: m.Name, Engine: e.Name, ContextSize: ctx, ExtraArgs: ex}, core.StandaloneStartRequest{Model: m.Name, Engine: e.Name, ContextSize: ctx, ExtraArgs: ex}
-	if cfg || (!v.remoteView() && !v.localStartFitsMemoryBudget(req, m)) {
+	if !cfg && v.isModelEngineServiceRunning(m.Name, e.Name) {
+		v.navigateTo("services", "")
+		return
+	}
+	if cfg || !v.startFitsMemoryBudget(req, m) {
 		v.openServiceParamsDrawerForPreset(pre)
 		return
 	}
@@ -1230,9 +1234,10 @@ func (v *viewState) resolveLocalCompatibleEngineForModelTask(t dlTask, m dlMod) 
 		el := v.eligibility(e.Name)
 		return e.Name != "" && pick(v.checks.Supported, el.State == core.EngineCheckEligible, el.State != core.EngineCheckIneligible) && compatibleBenchmarkEngine(m, v.localEngineAssetForCompat(e))
 	}
-	wi, cm := dlCleanPtr(t.InstallationPath), cleanMatchPath
+	wi, cm, originEng := dlCleanPtr(t.InstallationPath), cleanMatchPath, v.downloadOriginEngineForTaskID(t.TaskId)
 	p1 := func(e dlEng) bool { return t.Kind == "polystrata_model" && wi != "" && cm(e.Path) == wi && okE(e) }
-	e, ok := findFirstMatch(v.registry.Engines, p1, func(e dlEng) bool { return v.engine != "" && e.Name == v.engine && okE(e) })
+	pOrigin := func(e dlEng) bool { return originEng != "" && e.Name == originEng && okE(e) }
+	e, ok := findFirstMatch(v.registry.Engines, p1, pOrigin, func(e dlEng) bool { return v.engine != "" && e.Name == v.engine && okE(e) })
 	callIf(!ok, func() { e, ok = findOne(orderEnginesWithinTracks(v.registry.Engines), okE) })
 	return e, ok
 }
@@ -1611,8 +1616,11 @@ func (v *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 				doneActs := func() {
 					callIf(task.State == "done", func() { v.renderDownloadCompletionAction(task) })
 					cn, dl, rK := task.State == "cancelled", tr("downloads.action.dismiss"), pick(task.State == "cancelled", "downloads.polystrata.toast.resumed", "downloads.polystrata.toast.retried")
-					retryOrigin := cmp.Or(v.downloadOriginForTaskID(id), v.currentDownloadOrigin())
-					onR := v.act(func() { v.dlTaskToastWithOrigin(rK, retryOrigin, func() (dlTask, *core.ApiError) { return v.service.RetryDownload(id) }) })
+					retryMeta := v.downloadOriginMetaForTaskID(id)
+					if retryMeta.origin == downloadOriginUnknown {
+						retryMeta = v.currentDownloadOriginMeta()
+					}
+					onR := v.act(func() { v.dlTaskToastWithOrigin(rK, retryMeta, func() (dlTask, *core.ApiError) { return v.service.RetryDownload(id) }) })
 					dlActBtn((task.State == "failed" || cn) && task.Kind != "engine_update", button, tr(pick(cn, "downloads.polystrata.resume_install", "downloads.polystrata.retry_install")), "", v.busy || v.downloadRetryActive(task), onR)
 					dlIconBtn(task.State == "done" || task.State == "failed" || cn, outlineIconButton, remixicon.X, dl, dl+" · "+name, false, v.act(func() { v.dismissDownloadTask(task) }))
 				}

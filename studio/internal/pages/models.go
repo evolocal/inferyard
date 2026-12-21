@@ -509,6 +509,11 @@ func (s *viewState) renderModelEngines(m mdlModel, ch modelEngineChoices, entry 
 						s.renderModelStandalonePrimaryAction(m, inst || ch.checking)
 					} else if !inst {
 						mdlTipVis(sizedIconLabelButton(mdlBP, mdlMD, buttonIconLeading, remixicon.Download, trf("models.card.install_engine", "engine", engLbl)).Style(mdlSelfC).Label(trf("models.card.install_engine_label", "engine", engLbl, "model", m.Name)).Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.withNotify(func() { s.openModelEngineInstall(e, ch.releases[e.Name]) })), computeBackendChoiceLabel(engLbl+" "+core.EngineDisplayVersion(e), e.Backend))
+					} else if rem && s.isModelEngineServiceRunning(m.Name, e.Name) {
+						cfgLbl := tr("models.card.configure")
+						dis := s.busy || !s.activeNodeOnline()
+						outlineIconButton(remixicon.SlidersHorizontal, cfgLbl).Style(mdlSelfC).Label(cfgLbl + " · " + m.Name).Disabled(dis).OnClick(s.withNotify(func() { s.openServiceParamsDrawerForModelEngine(m, e.Name) }))
+						sizedIconLabelButton(mdlBS, mdlMD, buttonIconLeading, remixicon.Server, tr("overview.rec.action.view_service")).Style(mdlSelfC).Label(tr("overview.rec.action.view_service") + " · " + m.Name).OnClick(s.withNotify(func() { s.navigateTo("services", "") }))
 					} else {
 						rsn, txt, cfgLbl := pick(rem, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), ""))), trf("models.card.launch", "engine", engLbl), tr("models.card.configure")
 						dis := rsn != "" || s.busy || !s.activeNodeOnline()
@@ -1109,11 +1114,14 @@ func (s *viewState) downloadActions(tk core.DownloadTask, cancelling bool, cStor
 	mdlWhen(tk.State == "done" || tk.State == "failed" || tk.State == "cancelled", func() {
 		c, lbl := tk.State == "cancelled", tr("downloads.action.dismiss")
 		rLbl, rMsg := tr(pick(c, "downloads.action.resume", "downloads.action.recreate")), mdlTR(pick(c, "downloads.toast.resumed", "downloads.toast.recreated"))
-		retryOrigin := cmp.Or(s.downloadOriginForTaskID(tk.TaskId), s.currentDownloadOrigin())
+		retryMeta := s.downloadOriginMetaForTaskID(tk.TaskId)
+		if retryMeta.origin == downloadOriginUnknown {
+			retryMeta = s.currentDownloadOriginMeta()
+		}
 		doRetry := func() (string, *mdlErr) {
 			nt, e := s.service.RetryDownload(tk.TaskId)
 			if e == nil && nt.TaskId != "" {
-				s.recordDownloadOrigin(nt.TaskId, retryOrigin)
+				s.recordDownloadOriginMeta(nt.TaskId, retryMeta)
 			}
 			return rMsg, e
 		}

@@ -31,6 +31,7 @@ const (
 type modelDownloadIntent struct {
 	Remote, IsCustom, IsPolystrataPack                                                                  bool
 	Origin                                                                                              downloadOrigin
+	OriginEngine                                                                                        string
 	Node                                                                                                core.NodeSnapshot
 	Title, ModelID, Format, Architecture, QuantFormat, PackFamily, PreferredEngine, SourceURL, TokenEnv string
 	PolystrataReq                                                                                       core.PolystrataModelRequest
@@ -125,7 +126,8 @@ func customModelDownloadIntent(node *core.NodeSnapshot, rawURL, fmtH, titleH, to
 
 func (s *viewState) requestModelDownload(intent modelDownloadIntent) {
 	if intent.Origin == downloadOriginUnknown {
-		intent.Origin = s.currentDownloadOrigin()
+		meta := s.currentDownloadOriginMeta()
+		intent.Origin, intent.OriginEngine = meta.origin, cmp.Or(strings.TrimSpace(intent.OriginEngine), meta.engine)
 	}
 	mdlWhen(intent.Remote, func() { intent.Node = s.mdlLatestNode(intent.Node) })
 	mdlWhen(!intent.Remote && !intent.IsPolystrataPack, func() { intent.SourceURL = strings.TrimSpace(intent.SourceURL) })
@@ -253,13 +255,16 @@ func (s *viewState) executeModelDownloadPlan(intent modelDownloadIntent, plan mo
 		return
 	}
 	h, svc, req := s.downloadHooks(), s.service, core.CreateDownloadRequest{SourceUrl: strings.TrimSpace(intent.SourceURL)}
-	origin := cmp.Or(intent.Origin, s.currentDownloadOrigin())
+	meta := downloadOriginMeta{origin: intent.Origin, engine: strings.TrimSpace(intent.OriginEngine)}
+	if meta.origin == downloadOriginUnknown {
+		meta = s.currentDownloadOriginMeta()
+	}
 	toastKey := pick(!includeEngine, "downloads.toast.queued", pick(!intent.IsPolystrataPack && plan.Kind == modelDownloadRepairMLXVLM, "downloads.confirm.toast.repair_and_model_queued", "downloads.confirm.toast.both_queued"))
 	s.workDownload(func() (string, *core.ApiError) {
 		if intent.IsPolystrataPack {
 			t, err := mdlDL1Task(svc, h.createPolystrataModel, (*core.Service).CreatePolystrataModelAcquire, intent.PolystrataReq)
 			if err == nil && t.TaskId != "" {
-				s.recordDownloadOrigin(t.TaskId, origin)
+				s.recordDownloadOriginMeta(t.TaskId, meta)
 			}
 			return pick(err != nil, "", l10n.TR(toastKey)), err
 		}
@@ -284,7 +289,7 @@ func (s *viewState) executeModelDownloadPlan(intent modelDownloadIntent, plan mo
 				return "", err
 			}
 			if engTask.TaskId != "" {
-				s.recordDownloadOrigin(engTask.TaskId, origin)
+				s.recordDownloadOriginMeta(engTask.TaskId, meta)
 			}
 		}
 		var mTask core.DownloadTask
@@ -297,7 +302,7 @@ func (s *viewState) executeModelDownloadPlan(intent modelDownloadIntent, plan mo
 			mTask, err = svc.CreateOrResolveModelDownload(s.ctx, req, intent.TokenEnv)
 		}
 		if err == nil && mTask.TaskId != "" {
-			s.recordDownloadOrigin(mTask.TaskId, origin)
+			s.recordDownloadOriginMeta(mTask.TaskId, meta)
 		}
 		return pick(err != nil, "", l10n.TR(toastKey)), err
 	})

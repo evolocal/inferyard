@@ -203,7 +203,7 @@ func (s *viewState) resetModelSearch() {
 }
 func (s *viewState) browseModelsTab(dl bool, fam, eng string) {
 	mdlDo(s.clearModelsReturn, s.resetInferenceAssetPage, s.resetModelSearch)()
-	s.installedFocusModel = ""
+	s.installedFocusModel, s.installedFocusPending = "", false
 	fam = normalizeCatalogEngineFamily(fam)
 	mdlWhen(fam == "", func() { fam, eng = "all", "" })
 	c, l := &s.modelCatalog, &s.modelLibrary
@@ -612,9 +612,9 @@ func (s *viewState) renderCatalogVariantCTAWithKey(fam mdlCatFam, v mdlCatVar, o
 					instModel, inst = matched, true
 				}
 			}
-			if !inst {
+			if !inst && !s.remoteView() {
 				if opt := starterOptionFromVariant(v, loc); s.isStarterOptionInstalled(opt) {
-					if m, ok := s.matchStarterModelIn(s.activeRegistry(), opt, !s.remoteView(), true); ok {
+					if m, ok := s.matchStarterModelIn(s.activeRegistry(), opt, true, true); ok {
 						instModel = m
 					}
 					inst = true
@@ -631,9 +631,11 @@ func (s *viewState) renderCatalogVariantCTAWithKey(fam mdlCatFam, v mdlCatVar, o
 						s.renderInstalledServiceActions(svc, running, func(c bool) { st.drawerOpen = false; s.launchStarterPair(p.opt, p.model, p.engine, c); s.notify() })
 						return
 					}
-					if opt := starterOptionFromVariant(v, loc); s.isStarterOptionInstalled(opt) {
-						s.renderStarterInstalledCTAs(opt)
-						return
+					if !s.remoteView() {
+						if opt := starterOptionFromVariant(v, loc); s.isStarterOptionInstalled(opt) {
+							s.renderStarterInstalledCTAs(opt)
+							return
+						}
 					}
 					outlineButton(tr("downloads.action.view_installed")).Style(mdlSelfC).Label(tr("downloads.action.view_installed") + " · " + fam.Title).OnClick(s.withNotify(func() {
 						st.drawerOpen = false
