@@ -9,6 +9,10 @@ on:
         description: Create a Draft GitHub Release instead of publishing immediately
         type: boolean
         default: false
+      candidate_only:
+        description: Build 3-platform candidate installers and upload the release-candidate artifact without creating a GitHub Release or touching R2
+        type: boolean
+        default: false
 permissions: {}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -42,6 +46,7 @@ jobs:
           REF: ${{ github.ref }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          CANDIDATE_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_only == true }}
         run: python3 tools/release_ci.py validate-version
       - name: Select macOS Studio runner
         id: darwin_runner
@@ -272,6 +277,50 @@ jobs:
             studio/dist/studio-${{ matrix.target }}/inferyardd-v${{ needs.metadata.outputs.version }}-*
             studio/dist/studio-${{ matrix.target }}/inferyard-v${{ needs.metadata.outputs.version }}-*
           retention-days: 1
+          if-no-files-found: error
+
+  candidate-bundle:
+    name: Assemble release-candidate bundle
+    needs: [metadata, studio]
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      needs.metadata.result == 'success' &&
+      needs.studio.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/release_ci.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: studio-dist-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS and candidate-manifest.json
+        shell: bash
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          REF: ${{ github.ref }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 tools/release_ci.py generate-sha256sums release-assets
+          python3 tools/release_ci.py write-candidate-manifest release-assets \
+            --version "$VERSION" \
+            --source-commit "$SOURCE_COMMIT" \
+            --ref "$REF" \
+            --run-id "$RUN_ID"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-candidate
+          path: release-assets
+          retention-days: 7
           if-no-files-found: error
 
   github-release:

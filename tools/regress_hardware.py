@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("darwin", "linux", "windows")
-PROFILES = ("fast", "macos-ui", "cross-os", "release-gate", "heavy", "all")
+PROFILES = ("fast", "macos-ui", "cross-os", "release-gate", "post-release", "heavy", "all")
 
 EXIT_SKIPPED_BUSY, EXIT_SKIPPED_OFFLINE = 75, 76
 STATUS_PASS, STATUS_FAIL = "PASS", "FAIL"
@@ -45,7 +45,8 @@ SUITES: tuple[HardwareSuite, ...] = (
     HardwareSuite("ui-smoke-linux", "test:studio-ui:smoke:linux", ("linux",), ("fast", "release-gate", "all"), ("INV-UI-03",), "Real Linux Studio UI smoke test"),
     HardwareSuite("remote-linux-real", "test:studio:e2e:linux-real", ("darwin", "linux"), ("cross-os", "all"), ("INV-NODE-03", "INV-ENG-03"), "Cross-OS real Linux remote-node pairing, engine, and inference E2E"),
     HardwareSuite("remote-windows-real", "test:studio:e2e:windows-real", ("darwin", "windows"), ("cross-os", "all"), ("INV-NODE-04", "INV-ENG-04"), "Cross-OS real Windows remote-node pairing, engine, and inference E2E"),
-    HardwareSuite("release-r2-smoke", "test:release:r2-smoke", PLATFORMS, ("release-gate", "all"), ("INV-REL-01",), "Published R2 release manifest, checksums, assets, and installer smoke verification"),
+    HardwareSuite("engines-r2-smoke", "test:engines:r2-smoke", PLATFORMS, ("release-gate", "post-release", "all"), ("INV-DL-02",), "Published R2 Tier 2 engine mirror manifest and blob reachability verification"),
+    HardwareSuite("release-r2-smoke", "test:release:r2-smoke", PLATFORMS, ("post-release", "all"), ("INV-REL-01",), "Published R2 release manifest, checksums, assets, and installer smoke verification"),
     HardwareSuite("ui-pairing-expiry", "test:studio-ui:pairing-expiry", ("darwin",), ("macos-ui", "all"), ("INV-NODE-02",), "Real macOS UI E2E observing 5-minute idle pairing expiry and refresh"),
     HardwareSuite("ui-engines", "test:studio-ui:engines", ("darwin",), ("heavy", "all"), ("INV-ENG-01", "INV-DL-02"), "Real macOS UI E2E verifying one-click upgrade and execution across all local engines"),
     HardwareSuite("polystrata-e2e", "test:studio:e2e:polystrata", PLATFORMS, ("heavy", "all"), ("INV-ENG-02",), "Real-machine PolyStrata 4-stage lifecycle E2E using local assets"),

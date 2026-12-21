@@ -56,6 +56,8 @@ class ReleaseCITests(unittest.TestCase):
 
             main_d = release_ci.validate_version(root, event_name="workflow_dispatch", ref="refs/heads/main", ref_type="branch", ref_name="main")
             self.assertEqual((main_d["allow_release"], main_d["is_tag_push"]), ("true", "false"))
+            cand_d = release_ci.validate_version(root, event_name="workflow_dispatch", ref="refs/heads/main", ref_type="branch", ref_name="main", candidate_only=True)
+            self.assertEqual((cand_d["allow_release"], cand_d["is_tag_push"]), ("false", "false"))
             feat_d = release_ci.validate_version(root, event_name="workflow_dispatch", ref="refs/heads/feat/demo", ref_type="branch", ref_name="feat/demo")
             self.assertEqual(feat_d["allow_release"], "false")
 
@@ -120,6 +122,19 @@ class ReleaseCITests(unittest.TestCase):
             expected = [f"{hashlib.sha256(payloads[n]).hexdigest()}  {n}" for n in sorted(payloads)]
             self.assertEqual(release_ci.generate_sha256sums(assets).read_text(encoding="utf-8").splitlines(), expected)
             self.assertEqual(release_ci.generate_sha256sums(assets).read_text(encoding="utf-8").splitlines(), expected)
+
+            sha = "a" * 40
+            mpath = release_ci.write_candidate_manifest(
+                assets, version="0.0.45", source_commit=sha, ref="refs/heads/main", run_id="12345"
+            )
+            doc = json.loads(mpath.read_text(encoding="utf-8"))
+            self.assertEqual((doc["version"], doc["source_commit"], doc["run_id"], len(doc["assets"])), ("0.0.45", sha, "12345", 13))
+            # generate_sha256sums remains idempotent after candidate-manifest.json exists.
+            self.assertEqual(release_ci.generate_sha256sums(assets).read_text(encoding="utf-8").splitlines(), expected)
+            with self.assertRaisesRegex(SystemExit, "invalid candidate source_commit"):
+                release_ci.write_candidate_manifest(assets, version="0.0.45", source_commit="not-a-sha", ref="refs/heads/main")
+            with self.assertRaisesRegex(SystemExit, "does not match asset set"):
+                release_ci.write_candidate_manifest(assets, version="0.0.46", source_commit=sha, ref="refs/heads/main")
 
     def test_generate_sha256sums_rejects_invalid_asset_sets(self) -> None:
         for kind in ("inferyardd", "inferyard"):
