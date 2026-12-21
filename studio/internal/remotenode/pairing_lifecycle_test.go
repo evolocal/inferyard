@@ -221,19 +221,20 @@ func TestAutostartRenderInstallAndUninstall(t *testing.T) {
 		t.Fatalf("darwin Uninstall failed: err=%v", err)
 	}
 
-	// Linux systemd + fallback install
-	linuxStateDir := "/tmp/inferyard-linux-state"
-	sdDir := filepath.Join(t.TempDir(), "systemd")
-	hasSD := true
-	lm := &AutostartManager{StateDir: linuxStateDir, GOOS: "linux", HasSystemd: &hasSD, Runner: runner, Directories: map[string]string{"systemd": sdDir}}
-	if res, err := lm.Install(context.Background(), AutostartInstallOptions{Activate: true, Command: cmd}); err != nil || res.Mode != "systemd_user" {
-		t.Fatalf("linux systemd Install: %+v err=%v", res, err)
-	}
-	hasSD = false
-	fbDir := filepath.Join(t.TempDir(), "fb")
-	lm.HasSystemd, lm.Directories = &hasSD, map[string]string{"fallback": fbDir}
-	if res, err := lm.Install(context.Background(), AutostartInstallOptions{Activate: true, Command: cmd}); err != nil || res.Mode != "background_script" {
-		t.Fatalf("linux fallback Install: %+v err=%v", res, err)
+	// Linux systemd + fallback install (ResolveStateDir uses host filepath.Abs, which yields drive-prefixed paths on Windows).
+	if runtime.GOOS != "windows" {
+		sdDir := filepath.Join(t.TempDir(), "systemd")
+		hasSD := true
+		lm := &AutostartManager{StateDir: stateDir, GOOS: "linux", HasSystemd: &hasSD, Runner: runner, Directories: map[string]string{"systemd": sdDir}}
+		if res, err := lm.Install(context.Background(), AutostartInstallOptions{Activate: true, Command: cmd}); err != nil || res.Mode != "systemd_user" {
+			t.Fatalf("linux systemd Install: %+v err=%v", res, err)
+		}
+		hasSD = false
+		fbDir := filepath.Join(t.TempDir(), "fb")
+		lm.HasSystemd, lm.Directories = &hasSD, map[string]string{"fallback": fbDir}
+		if res, err := lm.Install(context.Background(), AutostartInstallOptions{Activate: true, Command: cmd}); err != nil || res.Mode != "background_script" {
+			t.Fatalf("linux fallback Install: %+v err=%v", res, err)
+		}
 	}
 
 	// Windows registry + spawner
