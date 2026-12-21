@@ -171,6 +171,10 @@ run = [
 description = "L4: Run opt-in real-hardware regression suites (pass --list, --dry-run, --profile, --only, --summary-json, or --platform)"
 run = "python tools/regress_hardware.py"
 
+[tasks."release:candidate"]
+description = "L4: Build, fetch from CI, verify, or serve a pre-release 3-platform candidate bundle"
+run = "python tools/release_candidate.py"
+
 [tasks."test:release:r2-smoke"]
 description = "L4: Verify published R2 latest.json manifest, 3-platform Studio/CLI assets, SHA256SUMS, installers, and GitHub fallback"
 run = "python tools/release_r2_smoke.py"

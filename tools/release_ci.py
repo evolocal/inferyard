@@ -63,6 +63,7 @@ def validate_version(
     ref: str,
     ref_type: str,
     ref_name: str,
+    candidate_only: bool = False,
 ) -> dict[str, str]:
     version_path = root / "studio/VERSION"
     if not version_path.is_file():
@@ -79,7 +80,9 @@ def validate_version(
     is_main_branch = ref == "refs/heads/main"
     is_tag_push = event_name == "push" and is_release_tag
     allow_release = is_tag_push or (
-        event_name == "workflow_dispatch" and (is_main_branch or is_release_tag)
+        event_name == "workflow_dispatch"
+        and not candidate_only
+        and (is_main_branch or is_release_tag)
     )
     if event_name == "push" and not is_tag_push:
         raise SystemExit(f"unexpected push ref: {ref} expected=refs/tags/{expected_tag}")
@@ -287,7 +290,8 @@ def _validate_asset_group(
 
 
 def generate_sha256sums(assets_dir: Path, *, expected_count: int = 13) -> Path:
-    files = sorted(p for p in assets_dir.iterdir() if p.is_file() and p.name != "SHA256SUMS")
+    ignored = {"SHA256SUMS", "candidate-manifest.json"}
+    files = sorted(p for p in assets_dir.iterdir() if p.is_file() and p.name not in ignored)
     names = [p.name for p in files]
     studio_version = _validate_asset_group(names, "studio", _REQUIRED_STUDIO_PATTERNS)
     inferyardd_version = _validate_asset_group(names, "inferyardd", _REQUIRED_INFERYARDD_PATTERNS)
@@ -305,6 +309,52 @@ def generate_sha256sums(assets_dir: Path, *, expected_count: int = 13) -> Path:
     return out
 
 
+def write_candidate_manifest(
+    assets_dir: Path,
+    *,
+    version: str,
+    source_commit: str,
+    ref: str,
+    run_id: str = "",
+    mode: str = "ci-release-candidate",
+) -> Path:
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version.strip()):
+        raise SystemExit(f"invalid candidate version (expected X.Y.Z): {version!r}")
+    commit = source_commit.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise SystemExit(f"invalid candidate source_commit (expected 40-char hex SHA): {source_commit!r}")
+    sha_path = generate_sha256sums(assets_dir)
+    expected_marker = f"inferyard-studio-v{version.strip()}-darwin-arm64.dmg"
+    assets: list[dict[str, str | int]] = []
+    for raw_line in sha_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        digest, name = line.split("  ", 1)
+        target_path = assets_dir / name
+        assets.append(
+            {"name": name, "relpath": name, "size": target_path.stat().st_size, "sha256": digest}
+        )
+    if not any(entry["name"] == expected_marker for entry in assets):
+        raise SystemExit(
+            f"candidate manifest version {version.strip()} does not match asset set ({expected_marker} missing)"
+        )
+    manifest: dict[str, str | int | list[dict[str, str | int]]] = {
+        "schema_version": 1,
+        "kind": "inferyard-release-candidate",
+        "mode": mode,
+        "version": version.strip(),
+        "tag": f"v{version.strip()}",
+        "source_commit": commit,
+        "ref": ref.strip(),
+        "run_id": run_id.strip(),
+        "assets": assets,
+    }
+    out = assets_dir / "candidate-manifest.json"
+    out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -316,6 +366,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("verify-dmg-entries")
     sha_p = sub.add_parser("generate-sha256sums")
     sha_p.add_argument("assets_dir", type=Path, default=Path("release-assets"), nargs="?")
+    cand_p = sub.add_parser("write-candidate-manifest")
+    cand_p.add_argument("assets_dir", type=Path, default=Path("release-assets"), nargs="?")
+    cand_p.add_argument("--version", required=True)
+    cand_p.add_argument("--source-commit", required=True)
+    cand_p.add_argument("--ref", default="")
+    cand_p.add_argument("--run-id", default="")
     args = parser.parse_args(argv)
 
     if args.cmd == "validate-version":
@@ -325,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
             ref=os.environ.get("REF", ""),
             ref_type=os.environ.get("REF_TYPE", ""),
             ref_name=os.environ.get("REF_NAME", ""),
+            candidate_only=os.environ.get("CANDIDATE_ONLY", "").strip().lower() == "true",
         )
         _write_github_output(outputs)
         return 0
@@ -350,6 +407,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "generate-sha256sums":
         generate_sha256sums(args.assets_dir)
+        return 0
+    if args.cmd == "write-candidate-manifest":
+        write_candidate_manifest(
+            args.assets_dir,
+            version=args.version,
+            source_commit=args.source_commit,
+            ref=args.ref,
+            run_id=args.run_id,
+        )
         return 0
     return 1
 
