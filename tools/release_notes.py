@@ -7,10 +7,6 @@ import argparse
 import re
 from pathlib import Path
 
-MACOS_INSTALL_SECTION = """## macOS installation
-
-Open the `.dmg`, drag `InferYard Studio.app` into `Applications`, and launch it directly (Developer ID signed and notarized)."""
-
 _NEXT_HEADING_RE = re.compile(r"^##\s+")
 _RELEASE_CHORE_BULLET_RE = re.compile(r"^\s*[-*•]\s+chore\(release\):", re.IGNORECASE)
 
@@ -56,7 +52,7 @@ def filter_generated_notes(generated_text: str) -> str:
 
 def render_release_notes(*, version: str, changelog_text: str, generated_text: str) -> str:
     """Render combined GitHub Release notes ending with a single newline."""
-    sections = [MACOS_INSTALL_SECTION.strip()]
+    sections: list[str] = []
 
     highlights = extract_changelog_section(changelog_text, version)
     if highlights:
