@@ -12,40 +12,10 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
 )
 
 var errOutputExists = errors.New("output_exists")
-
-var safeInitReasons = map[string]bool{
-	"local_engine_absolute_path_required":    true,
-	"local_engine_cwd_invalid":               true,
-	"local_engine_data_dir_invalid":          true,
-	"local_engine_data_dir_polystrata_only":  true,
-	"local_engine_direct_family_invalid":     true,
-	"local_engine_directory_symlink":         true,
-	"local_engine_executable_invalid":        true,
-	"local_engine_installation_unreadable":   true,
-	"local_engine_json_unreadable":           true,
-	"local_engine_locator_missing":           true,
-	"local_engine_non_regular_asset":         true,
-	"local_engine_platform_unsupported":      true,
-	"local_engine_polystrata_engine_missing": true,
-	"local_engine_polystrata_layout_invalid": true,
-	"local_engine_polystrata_server_missing": true,
-	"local_engine_python_entrypoint_invalid": true,
-	"local_engine_python_entrypoint_missing": true,
-	"local_engine_python_venv_required":      true,
-	"local_engine_requires_darwin_arm64":     true,
-	"local_engine_runtime_changed":           true,
-	"local_engine_runtime_invalid":           true,
-	"local_engine_runtime_root_invalid":      true,
-	"local_engine_runtime_unreadable":        true,
-	"identity_file_changed":                  true,
-	"identity_file_changed_during_hash":      true,
-	"identity_file_unreadable":               true,
-	"identity_hash_mismatch":                 true,
-	"identity_not_regular_file":              true,
-}
 
 // InitInstallationOptions configures engine init-installation.
 type InitInstallationOptions struct {
@@ -70,23 +40,18 @@ type InitInstallationExecution struct {
 // InitInstallation builds, validates, conditionally freezes, and atomically writes a
 // local-engine-installation.v1 declaration without overwriting an existing output path.
 func InitInstallation(ctx context.Context, opts InitInstallationOptions) (*InitInstallationExecution, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return &InitInstallationExecution{
-			ExitCode:     130,
-			Status:       "interrupted",
-			Completeness: "incomplete",
-			Limitations:  []string{"cancelled"},
-		}, nil
+	if ctxCancelled(ctx) {
+		return initIncomplete(130, "interrupted", "cancelled"), nil
 	}
 	if opts.Family == "" || opts.Executable == "" || opts.OutPath == "" {
-		return initBlocked("invalid_input"), nil
+		return initIncomplete(2, "blocked", "invalid_input"), nil
 	}
 	absOut, err := evidence.AbsolutePreserveLinks(opts.OutPath)
 	if err != nil {
-		return initIOError(), nil
+		return initIncomplete(4, "error", "io_error"), nil
 	}
-	if lexists(absOut) {
-		return initBlocked("output_exists"), nil
+	if fileio.ExistsLstat(absOut) {
+		return initIncomplete(2, "blocked", "output_exists"), nil
 	}
 
 	sys, _ := currentPlatform()
@@ -136,60 +101,33 @@ func InitInstallation(ctx context.Context, opts InitInstallationOptions) (*InitI
 	}, nil
 }
 
-func initBlocked(limitation string) *InitInstallationExecution {
+func initIncomplete(code int, status, limitation string) *InitInstallationExecution {
 	return &InitInstallationExecution{
-		ExitCode:     2,
-		Status:       "blocked",
-		Completeness: "incomplete",
-		Limitations:  []string{limitation},
-		Details:      nil,
-	}
-}
-
-func initIOError() *InitInstallationExecution {
-	return &InitInstallationExecution{
-		ExitCode:     4,
-		Status:       "error",
-		Completeness: "incomplete",
-		Limitations:  []string{"io_error"},
-		Details:      nil,
+		ExitCode: code, Status: status, Completeness: "incomplete", Limitations: []string{limitation},
 	}
 }
 
 func mapInitError(ctx context.Context, err error) *InitInstallationExecution {
-	if (ctx != nil && ctx.Err() != nil) || errors.Is(err, context.Canceled) {
-		return &InitInstallationExecution{
-			ExitCode:     130,
-			Status:       "interrupted",
-			Completeness: "incomplete",
-			Limitations:  []string{"cancelled"},
-		}
+	if ctxCancelled(ctx) || errors.Is(err, context.Canceled) {
+		return initIncomplete(130, "interrupted", "cancelled")
 	}
 	if errors.Is(err, errOutputExists) || errors.Is(err, os.ErrExist) {
-		return initBlocked("output_exists")
+		return initIncomplete(2, "blocked", "output_exists")
 	}
 	var pe *evidence.PreflightError
 	if errors.As(err, &pe) {
-		return initBlocked(safeInitReason(pe.Error(), "preflight_blocked"))
+		code, _, _ := strings.Cut(pe.Error(), ":")
+		code = strings.TrimSpace(code)
+		if !strings.HasPrefix(code, "local_engine_") && !strings.HasPrefix(code, "identity_") {
+			code = "preflight_blocked"
+		}
+		return initIncomplete(2, "blocked", code)
 	}
 	var ce *evidence.ContractError
 	if errors.As(err, &ce) {
-		return initBlocked("invalid_input")
+		return initIncomplete(2, "blocked", "invalid_input")
 	}
-	return initIOError()
-}
-
-func safeInitReason(raw, fallback string) string {
-	if safeInitReasons[raw] {
-		return raw
-	}
-	if idx := strings.IndexByte(raw, ':'); idx > 0 {
-		prefix := strings.TrimSpace(raw[:idx])
-		if safeInitReasons[prefix] {
-			return prefix
-		}
-	}
-	return fallback
+	return initIncomplete(4, "error", "io_error")
 }
 
 func requireAbsPath(raw, dirError string) (string, error) {
@@ -207,24 +145,17 @@ func requireAbsPath(raw, dirError string) (string, error) {
 }
 
 func resolveDeclaredCWD(family, exePath, workingDir, system string) (string, error) {
+	fl, isStrata := flavorForFamily(family)
 	if workingDir == "" {
-		var inferred string
-		switch family {
-		case "strata":
-			inferred = inferStrataRoot(exePath, system)
-		case "polystrata":
-			inferred = inferPolystrataRoot(exePath, system)
-		}
 		var cwdResolved string
-		if inferred != "" {
-			cwdResolved = inferred
-		} else {
-			parentRaw, _ := splitParentBaseRaw(exePath)
-			if res, ok := safeResolve(parentRaw); ok {
-				cwdResolved = res
-			}
+		if isStrata {
+			cwdResolved = fl.inferRoot(exePath, system)
 		}
-		if cwdResolved == "" || !isDir(cwdResolved) {
+		if cwdResolved == "" {
+			parentRaw, _ := splitParentBaseRaw(exePath)
+			cwdResolved, _ = safeResolve(parentRaw)
+		}
+		if cwdResolved == "" || !fileio.IsDir(cwdResolved) {
 			return "", &evidence.PreflightError{Code: "local_engine_cwd_invalid"}
 		}
 		return cwdResolved, nil
@@ -233,16 +164,11 @@ func resolveDeclaredCWD(family, exePath, workingDir, system string) (string, err
 	if err != nil {
 		return "", err
 	}
-	if family == "strata" || family == "polystrata" {
+	if isStrata {
 		if res, ok := safeResolve(cwdPath); ok {
 			cwdPath = res
 		}
-		var norm string
-		if family == "strata" {
-			norm = normalizeStrataRoot(cwdPath)
-		} else {
-			norm = normalizePolystrataRoot(cwdPath)
-		}
+		norm := fl.normalizeRoot(cwdPath)
 		if res, ok := safeResolve(norm); ok {
 			cwdPath = res
 		} else {
@@ -252,12 +178,7 @@ func resolveDeclaredCWD(family, exePath, workingDir, system string) (string, err
 	return filepath.Clean(cwdPath), nil
 }
 
-func resolveDeclaredRuntimeRoots(
-	family, exePath, declaredCWD string,
-	runtimeRoots []string,
-	isPythonDirFamily bool,
-	system string,
-) ([]string, error) {
+func resolveDeclaredRuntimeRoots(family, exePath, declaredCWD string, runtimeRoots []string, isPythonDirFamily bool, system string) ([]string, error) {
 	if runtimeRoots != nil {
 		cleaned := make([]string, len(runtimeRoots))
 		for i, item := range runtimeRoots {
@@ -273,22 +194,17 @@ func resolveDeclaredRuntimeRoots(
 		}
 		grandParent := filepath.Dir(parent)
 		base := filepath.Base(parent)
-		isVenv := isRegularFile(filepath.Join(grandParent, "pyvenv.cfg")) || base == "bin" || base == "Scripts"
 		target := parent
-		if isVenv {
+		if fileio.IsRegularFile(filepath.Join(grandParent, "pyvenv.cfg")) || base == "bin" || base == "Scripts" {
 			target = grandParent
 		}
-		rootResolved, ok := safeResolve(target)
-		if !ok || !isDir(rootResolved) {
-			return nil, &evidence.PreflightError{Code: "local_engine_runtime_root_invalid"}
+		if rootResolved, ok := safeResolve(target); ok && fileio.IsDir(rootResolved) {
+			return []string{rootResolved}, nil
 		}
-		return []string{rootResolved}, nil
+		return nil, &evidence.PreflightError{Code: "local_engine_runtime_root_invalid"}
 	}
-	switch family {
-	case "strata":
-		return strataRuntimeRoots(declaredCWD, exePath, system), nil
-	case "polystrata":
-		return polystrataRuntimeRoots(declaredCWD, exePath, system), nil
+	if fl, ok := flavorForFamily(family); ok {
+		return fl.runtimeRoots(declaredCWD, exePath, system), nil
 	}
 	resolvedExe, ok := safeResolve(exePath)
 	if !ok {
@@ -308,31 +224,27 @@ func buildInstallation(opts InitInstallationOptions, system string) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	if !isRegularFile(exePath) {
+	if !fileio.IsRegularFile(exePath) {
 		return nil, &evidence.PreflightError{Code: "local_engine_executable_invalid"}
 	}
 
 	parentRaw, exeBase := splitParentBaseRaw(exePath)
 	isPythonDirFamily := isDirectoryFamily(opts.Family) &&
 		(opts.Family != "omlx" || isPythonBinaryName(strings.ToLower(exeBase)))
-	var declaredExecutable string
+	declaredExecutable := filepath.Clean(exePath)
 	if isPythonDirFamily || isStrataFamily(opts.Family) {
 		parentResolved, ok := safeResolve(parentRaw)
 		if !ok {
 			return nil, &evidence.PreflightError{Code: "local_engine_locator_missing"}
 		}
 		declaredExecutable = filepath.Clean(filepath.Join(parentResolved, exeBase))
-	} else {
-		declaredExecutable = filepath.Clean(exePath)
 	}
 
 	declaredCWD, err := resolveDeclaredCWD(opts.Family, exePath, opts.WorkingDirectory, system)
 	if err != nil {
 		return nil, err
 	}
-	declaredRoots, err := resolveDeclaredRuntimeRoots(
-		opts.Family, exePath, declaredCWD, opts.RuntimeRoots, isPythonDirFamily, system,
-	)
+	declaredRoots, err := resolveDeclaredRuntimeRoots(opts.Family, exePath, declaredCWD, opts.RuntimeRoots, isPythonDirFamily, system)
 	if err != nil {
 		return nil, err
 	}
@@ -368,7 +280,7 @@ func writeInstallation(outPath string, payload map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if lexists(target) {
+	if fileio.ExistsLstat(target) {
 		return "", errOutputExists
 	}
 	parentRaw, baseName := splitParentBaseRaw(target)
@@ -386,30 +298,25 @@ func writeInstallation(outPath string, payload map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !isDir(parent) {
+	if !fileio.IsDir(parent) {
 		return "", os.ErrInvalid
 	}
 	finalTarget := evidence.JoinRaw(parent, baseName)
-	if lexists(finalTarget) {
+	if fileio.ExistsLstat(finalTarget) {
 		return "", errOutputExists
 	}
-	encoded, err := marshalPrettyJSON(validated)
-	if err != nil {
-		return "", err
-	}
-	if err := atomicWriteExclusive(parent, finalTarget, encoded); err != nil {
-		return "", err
-	}
-	return finalTarget, nil
-}
-
-func marshalPrettyJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		return nil, err
+	if err := enc.Encode(validated); err != nil {
+		return "", err
 	}
-	return buf.Bytes(), nil
+	if err := evidence.AtomicBytesWithOverwrite(finalTarget, buf.Bytes(), false); err != nil {
+		if fileio.ExistsLstat(finalTarget) {
+			return "", errOutputExists
+		}
+		return "", err
+	}
+	return finalTarget, nil
 }

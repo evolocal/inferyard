@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -327,79 +326,6 @@ func TestProbeHealthMLXVLMAndStrataAndFallback(t *testing.T) {
 			t.Fatalf("expected immediate exited reason, got ready=%v reason=%q", ready, reason)
 		}
 	})
-}
-
-func TestUnloadStrataContractAndRedirectGuard(t *testing.T) {
-	if !IsStrataFamily("strata") || !IsStrataFamily("PolyStrata") || !IsStrataFamily("polystrata-server") {
-		t.Fatal("expected IsStrataFamily to match strata variants")
-	}
-	if IsStrataFamily("llama-cpp") || IsStrataFamily("vllm") {
-		t.Fatal("expected IsStrataFamily to reject non-strata families")
-	}
-
-	var gotMethod, gotCT, gotBody string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/unload" {
-			raw, _ := io.ReadAll(r.Body)
-			gotMethod = r.Method
-			gotCT = r.Header.Get("Content-Type")
-			gotBody = string(raw)
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	if !UnloadStrata(context.Background(), srv.URL, nil) {
-		t.Fatal("expected UnloadStrata to succeed on HTTP 200")
-	}
-	if gotMethod != http.MethodPost || gotCT != "application/json" || gotBody != "{}" {
-		t.Fatalf("unexpected /unload request: method=%q ct=%q body=%q", gotMethod, gotCT, gotBody)
-	}
-
-	var followed atomic.Bool
-	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/unload" {
-			http.Redirect(w, r, "/target", http.StatusFound)
-			return
-		}
-		followed.Store(true)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer redir.Close()
-
-	if UnloadStrata(context.Background(), redir.URL, nil) {
-		t.Fatal("expected redirect response to return false")
-	}
-	if followed.Load() {
-		t.Fatal("UnloadStrata must not follow HTTP redirects")
-	}
-
-	// Early cancellation via exitedCh when server stalls.
-	blockCh := make(chan struct{})
-	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-blockCh:
-		case <-r.Context().Done():
-		}
-	}))
-	defer func() {
-		close(blockCh)
-		stalled.Close()
-	}()
-	exited := make(chan struct{})
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		close(exited)
-	}()
-	start := time.Now()
-	if UnloadStrata(context.Background(), stalled.URL, exited) {
-		t.Fatal("expected cancelled unload to return false")
-	}
-	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-		t.Fatalf("expected early cancel on exitedCh, took %v", elapsed)
-	}
 }
 
 func TestMemorySamplingCrossPlatformAndFailClosed(t *testing.T) {

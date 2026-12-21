@@ -1,17 +1,24 @@
 package matrix
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"math"
+	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
 	"inferyard/internal/store"
 )
 
@@ -21,31 +28,21 @@ const (
 	matrixLedgerMigratedMetaKey = "migrated:tuning_ledger"
 )
 
-type matrixRunPayload struct {
-	StartedAt      string                    `json:"started_at"`
-	Smoke          map[string]map[string]any `json:"smoke,omitempty"`
-	LedgerRecorded map[string]bool           `json:"ledger_recorded,omitempty"`
+type matrixState struct {
+	StartedAt      string
+	Trials         map[string]map[string]any
+	Smoke          map[string]map[string]any
+	CaseQualities  map[string]map[string]string
+	LedgerRecorded map[string]bool
 }
 
-type matrixTrialPayload struct {
-	Record        map[string]any    `json:"record"`
-	CaseQualities map[string]string `json:"case_qualities,omitempty"`
-}
-
-// matrixStateStore persists matrix run headers, per-trial single-row checkpoints,
-// and tuning-ledger dedup rows in SQLite (either a caller-provided WorkspaceDB or
-// an owned <outDir>/.node-state/matrix.db).
 type matrixStateStore struct {
-	db       *store.WorkspaceDB
-	owned    bool
-	matrixID string
-	outDir   string
-	planSHA  string
+	db                           *store.WorkspaceDB
+	owned                        bool
+	matrixID, outDir, planSHA256 string
 }
 
-func matrixDBPath(outDir string) string {
-	return filepath.Join(outDir, NodeStateDir, matrixDBFileName)
-}
+func matrixDBPath(outDir string) string { return filepath.Join(outDir, NodeStateDir, matrixDBFileName) }
 
 func resolveMatrixID(plan map[string]any, outDir string) string {
 	if rid := strings.TrimSpace(asString(plan["run_id"])); rid != "" {
@@ -63,42 +60,40 @@ func computePlanSHA256(effectivePlan map[string]any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func openMatrixStateStore(outDir, matrixID, planSHA string, provided *store.WorkspaceDB) (*matrixStateStore, error) {
-	if provided != nil {
-		return &matrixStateStore{
-			db:       provided,
-			owned:    false,
-			matrixID: matrixID,
-			outDir:   filepath.Clean(outDir),
-			planSHA:  planSHA,
-		}, nil
+func cleanMatrixOutDir(outDir string) string {
+	if resolved, err := evidence.ResolvePath(outDir); err == nil && resolved != "" {
+		return resolved
 	}
-	stateDir := filepath.Join(outDir, NodeStateDir)
-	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+	return filepath.Clean(outDir)
+}
+
+func openMatrixStateStore(outDir, matrixID, planSHA string, provided *store.WorkspaceDB) (*matrixStateStore, error) {
+	normDir := cleanMatrixOutDir(outDir)
+	if provided != nil {
+		return &matrixStateStore{db: provided, matrixID: matrixID, outDir: normDir, planSHA256: planSHA}, nil
+	}
+	if err := os.MkdirAll(filepath.Join(outDir, NodeStateDir), 0o755); err != nil {
 		return nil, err
 	}
-	wdb, err := store.OpenWorkspaceDBAt(matrixDBPath(outDir), store.OpenOptions{
-		SynchronousFull:     true,
-		AllowDeleteFallback: true,
-	})
+	wdb, err := store.OpenWorkspaceDBAt(matrixDBPath(outDir), store.OpenOptions{SynchronousFull: true, AllowDeleteFallback: true})
 	if err != nil {
 		return nil, err
 	}
-	return &matrixStateStore{
-		db:       wdb,
-		owned:    true,
-		matrixID: matrixID,
-		outDir:   filepath.Clean(outDir),
-		planSHA:  planSHA,
-	}, nil
+	return &matrixStateStore{db: wdb, owned: true, matrixID: matrixID, outDir: normDir, planSHA256: planSHA}, nil
 }
 
 func (s *matrixStateStore) Close() {
-	if s == nil || !s.owned || s.db == nil {
-		return
+	if s != nil && s.owned && s.db != nil {
+		_ = s.db.Close()
+		s.db = nil
 	}
-	_ = s.db.Close()
-	s.db = nil
+}
+
+func withMatrixDBTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil || ctx.Err() != nil {
+		return context.WithTimeout(context.Background(), matrixDBOpTimeout)
+	}
+	return context.WithTimeout(ctx, matrixDBOpTimeout)
 }
 
 func (s *matrixStateStore) loadState(ctx context.Context) (*matrixState, bool, error) {
@@ -107,61 +102,38 @@ func (s *matrixStateStore) loadState(ctx context.Context) (*matrixState, bool, e
 	}
 	opCtx, cancel := withMatrixDBTimeout(ctx)
 	defer cancel()
-
 	runRow, found, err := s.db.GetMatrixRun(opCtx, s.matrixID)
 	if err != nil {
 		return nil, false, err
 	}
 	if !found {
-		runRow, found, err = s.db.GetMatrixRunByOutputDir(opCtx, s.outDir)
-		if err != nil {
+		if runRow, found, err = s.db.GetMatrixRunByOutputDir(opCtx, s.outDir); err != nil || !found {
 			return nil, false, err
 		}
 	}
-	if !found {
-		return nil, false, nil
-	}
-	if (s.planSHA != "" || runRow.PlanSHA256 != "") && runRow.PlanSHA256 != s.planSHA {
+	if (s.planSHA256 != "" || runRow.PlanSHA256 != "") && runRow.PlanSHA256 != s.planSHA256 {
 		return nil, false, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
 	}
-
-	var hdr matrixRunPayload
+	st := newMatrixState("")
 	if strings.TrimSpace(runRow.PayloadJSON) != "" {
-		parsed, pErr := canonicaljson.ParseStrict([]byte(runRow.PayloadJSON))
-		if pErr != nil {
-			return nil, false, pErr
+		parsed, err := canonicaljson.ParseStrict([]byte(runRow.PayloadJSON))
+		if err != nil {
+			return nil, false, err
 		}
 		if doc, ok := parsed.(map[string]any); ok {
-			hdr.StartedAt = asString(doc["started_at"])
-			hdr.Smoke = map[string]map[string]any{}
+			st.StartedAt = asString(doc["started_at"])
 			for k, v := range asMap(doc["smoke"]) {
 				if m := asMap(v); m != nil {
-					hdr.Smoke[k] = m
+					st.Smoke[k] = m
 				}
 			}
-			hdr.LedgerRecorded = map[string]bool{}
 			for k, v := range asMap(doc["ledger_recorded"]) {
 				if asBool(v) {
-					hdr.LedgerRecorded[k] = true
+					st.LedgerRecorded[k] = true
 				}
 			}
 		}
 	}
-	if hdr.Smoke == nil {
-		hdr.Smoke = map[string]map[string]any{}
-	}
-	if hdr.LedgerRecorded == nil {
-		hdr.LedgerRecorded = map[string]bool{}
-	}
-
-	st := &matrixState{
-		StartedAt:      hdr.StartedAt,
-		Trials:         map[string]map[string]any{},
-		Smoke:          hdr.Smoke,
-		CaseQualities:  map[string]map[string]string{},
-		LedgerRecorded: hdr.LedgerRecorded,
-	}
-
 	trialRows, err := s.db.ListMatrixTrials(opCtx, runRow.MatrixID)
 	if err != nil {
 		return nil, false, err
@@ -170,9 +142,9 @@ func (s *matrixStateStore) loadState(ctx context.Context) (*matrixState, bool, e
 		if strings.TrimSpace(tr.PayloadJSON) == "" {
 			continue
 		}
-		parsed, pErr := canonicaljson.ParseStrict([]byte(tr.PayloadJSON))
-		if pErr != nil {
-			return nil, false, pErr
+		parsed, err := canonicaljson.ParseStrict([]byte(tr.PayloadJSON))
+		if err != nil {
+			return nil, false, err
 		}
 		obj, ok := parsed.(map[string]any)
 		if !ok {
@@ -180,7 +152,6 @@ func (s *matrixStateStore) loadState(ctx context.Context) (*matrixState, bool, e
 		}
 		rec := asMap(obj["record"])
 		if rec == nil {
-			// Fallback if payload_json stored the trial record directly.
 			rec = obj
 		}
 		normalizeContextSpeedTrialFields(rec)
@@ -200,42 +171,32 @@ func (s *matrixStateStore) loadState(ctx context.Context) (*matrixState, bool, e
 	return st, true, nil
 }
 
-func (s *matrixStateStore) encodeRunRow(status string, st *matrixState) (store.MatrixRunRow, error) {
-	payload := matrixRunPayload{
-		StartedAt:      st.StartedAt,
-		Smoke:          st.Smoke,
-		LedgerRecorded: st.LedgerRecorded,
-	}
-	raw, err := json.Marshal(payload)
+func (s *matrixStateStore) runRow(status string, st *matrixState) (store.MatrixRunRow, error) {
+	raw, err := json.Marshal(struct {
+		StartedAt      string                    `json:"started_at"`
+		Smoke          map[string]map[string]any `json:"smoke,omitempty"`
+		LedgerRecorded map[string]bool           `json:"ledger_recorded,omitempty"`
+	}{st.StartedAt, st.Smoke, st.LedgerRecorded})
 	if err != nil {
 		return store.MatrixRunRow{}, err
 	}
 	return store.MatrixRunRow{
-		MatrixID:    s.matrixID,
-		OutputDir:   s.outDir,
-		Status:      status,
-		PlanSHA256:  s.planSHA,
-		CreatedAt:   st.StartedAt,
-		PayloadJSON: string(raw),
+		MatrixID: s.matrixID, OutputDir: s.outDir, Status: status,
+		PlanSHA256: s.planSHA256, CreatedAt: st.StartedAt, PayloadJSON: string(raw),
 	}, nil
 }
 
-func (s *matrixStateStore) encodeTrialRow(trialID string, rec map[string]any, cq map[string]string) (store.MatrixTrialRow, error) {
-	payload := matrixTrialPayload{
-		Record:        rec,
-		CaseQualities: cq,
-	}
-	raw, err := json.Marshal(payload)
+func (s *matrixStateStore) trialRow(trialID string, rec map[string]any, cq map[string]string) (store.MatrixTrialRow, error) {
+	raw, err := json.Marshal(struct {
+		Record        map[string]any    `json:"record"`
+		CaseQualities map[string]string `json:"case_qualities,omitempty"`
+	}{rec, cq})
 	if err != nil {
 		return store.MatrixTrialRow{}, err
 	}
 	return store.MatrixTrialRow{
-		MatrixID:    s.matrixID,
-		TrialID:     trialID,
-		Attempt:     1,
-		Status:      asString(rec["status"]),
-		RunID:       asString(rec["run_id"]),
-		PayloadJSON: string(raw),
+		MatrixID: s.matrixID, TrialID: trialID, Attempt: 1,
+		Status: asString(rec["status"]), RunID: asString(rec["run_id"]), PayloadJSON: string(raw),
 	}, nil
 }
 
@@ -243,45 +204,43 @@ func (s *matrixStateStore) saveAll(ctx context.Context, status string, st *matri
 	if s == nil || s.db == nil {
 		return nil
 	}
-	runRow, err := s.encodeRunRow(status, st)
+	runRow, err := s.runRow(status, st)
 	if err != nil {
 		return err
 	}
-	trialRows := make([]store.MatrixTrialRow, 0, len(trials))
+	rows := make([]store.MatrixTrialRow, 0, len(trials))
 	for _, tr := range trials {
-		rec := st.Trials[tr.TrialID]
-		if rec == nil {
-			continue
+		if rec := st.Trials[tr.TrialID]; rec != nil {
+			row, err := s.trialRow(tr.TrialID, rec, st.CaseQualities[tr.TrialID])
+			if err != nil {
+				return err
+			}
+			rows = append(rows, row)
 		}
-		row, err := s.encodeTrialRow(tr.TrialID, rec, st.CaseQualities[tr.TrialID])
-		if err != nil {
-			return err
-		}
-		trialRows = append(trialRows, row)
 	}
 	opCtx, cancel := withMatrixDBTimeout(ctx)
 	defer cancel()
-	return s.db.UpsertMatrixRunWithTrials(opCtx, runRow, trialRows)
+	return s.db.UpsertMatrixRunWithTrials(opCtx, runRow, rows)
 }
 
 func (s *matrixStateStore) saveRunHeader(ctx context.Context, status string, st *matrixState) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	runRow, err := s.encodeRunRow(status, st)
+	row, err := s.runRow(status, st)
 	if err != nil {
 		return err
 	}
 	opCtx, cancel := withMatrixDBTimeout(ctx)
 	defer cancel()
-	return s.db.UpsertMatrixRun(opCtx, runRow)
+	return s.db.UpsertMatrixRun(opCtx, row)
 }
 
 func (s *matrixStateStore) saveTrial(ctx context.Context, trialID string, rec map[string]any, cq map[string]string) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	row, err := s.encodeTrialRow(trialID, rec, cq)
+	row, err := s.trialRow(trialID, rec, cq)
 	if err != nil {
 		return err
 	}
@@ -290,40 +249,23 @@ func (s *matrixStateStore) saveTrial(ctx context.Context, trialID string, rec ma
 	return s.db.UpsertMatrixTrial(opCtx, row)
 }
 
-func withMatrixDBTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
-	if ctx == nil || ctx.Err() != nil {
-		return context.WithTimeout(context.Background(), matrixDBOpTimeout)
-	}
-	return context.WithTimeout(ctx, matrixDBOpTimeout)
-}
-
-func matrixDBExists(outDir string) bool {
-	info, err := os.Lstat(matrixDBPath(outDir))
-	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
-}
-
-// readMatrixProgressFromDB reads live trial state counts directly from <outDir>/.node-state/matrix.db
-// without creating the database or mutating state.json.
 func readMatrixProgressFromDB(outDir string) (any, bool) {
 	dbPath := matrixDBPath(outDir)
-	if !matrixDBExists(outDir) {
+	if !isRegularNoSymlinkFile(dbPath) {
 		return nil, false
 	}
-	wdb, err := store.OpenWorkspaceDBAt(dbPath, store.OpenOptions{
-		AllowDeleteFallback: true,
-		Integrity:           store.CheckNone,
-	})
+	wdb, err := store.OpenWorkspaceDBAt(dbPath, store.OpenOptions{AllowDeleteFallback: true, Integrity: store.CheckNone})
 	if err != nil {
 		return nil, false
 	}
 	defer func() { _ = wdb.Close() }()
-
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-
-	runRow, found, err := wdb.GetMatrixRunByOutputDir(ctx, filepath.Clean(outDir))
+	runRow, found, err := wdb.GetMatrixRunByOutputDir(ctx, cleanMatrixOutDir(outDir))
 	if err != nil || !found {
-		// Try matching by run_id from matrix-plan.json if output directory path differs (e.g. symlink).
+		runRow, found, err = wdb.GetMatrixRunByOutputDir(ctx, filepath.Clean(outDir))
+	}
+	if err != nil || !found {
 		if planDoc := readOptionalJSONDict(filepath.Join(outDir, "matrix-plan.json")); planDoc != nil {
 			if rid := strings.TrimSpace(asString(planDoc["run_id"])); rid != "" {
 				runRow, found, err = wdb.GetMatrixRun(ctx, rid)
@@ -337,10 +279,7 @@ func readMatrixProgressFromDB(outDir string) (any, bool) {
 	if err != nil {
 		return nil, false
 	}
-	counts := make(map[string]int, len(mcpTrialStates))
-	for _, st := range mcpTrialStates {
-		counts[st] = 0
-	}
+	counts := map[string]int{"done": 0, "failed": 0, "smoke_blocked": 0, "running": 0, "pending": 0}
 	for _, tr := range trials {
 		if _, ok := counts[tr.Status]; ok {
 			counts[tr.Status]++
@@ -349,57 +288,252 @@ func readMatrixProgressFromDB(outDir string) (any, bool) {
 	return counts, true
 }
 
-func loadExistingMatrixStateFromDiskOrDB(
-	ctx context.Context,
-	outDir, matrixID, planSHA string,
-	provided *store.WorkspaceDB,
-) (*matrixState, *matrixStateStore, error) {
-	// 1. Check caller-provided WorkspaceDB or existing .node-state/matrix.db without creating new dirs.
-	if provided != nil {
-		ms, err := openMatrixStateStore(outDir, matrixID, planSHA, provided)
-		if err != nil {
-			return nil, nil, err
-		}
-		if st, found, err := ms.loadState(ctx); err != nil {
-			return nil, nil, err
-		} else if found {
-			return st, ms, nil
-		}
-		// One-time legacy state.json fallback into provided WorkspaceDB.
-		if st, err := loadMatrixState(filepath.Join(outDir, "state.json")); err == nil {
-			return st, ms, nil
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, nil, err
-		}
-		return nil, ms, os.ErrNotExist
+func newMatrixState(startedAt string) *matrixState {
+	return &matrixState{
+		StartedAt:      startedAt,
+		Trials:         map[string]map[string]any{},
+		Smoke:          map[string]map[string]any{},
+		CaseQualities:  map[string]map[string]string{},
+		LedgerRecorded: map[string]bool{},
 	}
+}
 
-	if matrixDBExists(outDir) {
-		ms, err := openMatrixStateStore(outDir, matrixID, planSHA, nil)
+// readLegacyStateFile provides minimal read-only compatibility when an external caller seeds
+// only legacy state.json without matrix.db (writes always go exclusively to SQLite matrix.db).
+func readLegacyStateFile(path string) (*matrixState, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := canonicaljson.ParseStrict(raw)
+	if err != nil {
+		return nil, err
+	}
+	doc, ok := parsed.(map[string]any)
+	if !ok {
+		return nil, errors.New("invalid state.json")
+	}
+	st := newMatrixState(asString(doc["started_at"]))
+	for k, v := range asMap(doc["trials"]) {
+		if m := asMap(v); m != nil {
+			normalizeContextSpeedTrialFields(m)
+			st.Trials[k] = m
+		}
+	}
+	for k, v := range asMap(doc["smoke"]) {
+		if m := asMap(v); m != nil {
+			st.Smoke[k] = m
+		}
+	}
+	return st, nil
+}
+
+func openOutput(ctx context.Context, plan map[string]any, outDir string, deps MatrixDeps) (*matrixState, *matrixStateStore, map[string]any, error) {
+	effective := make(map[string]any, len(plan)+1)
+	for k, v := range plan {
+		effective[k] = v
+	}
+	effective["reasoning_mode"] = effectiveReasoningMode(plan)
+	planSHA, matrixID := computePlanSHA256(effective), resolveMatrixID(plan, outDir)
+
+	frozenPath := filepath.Join(outDir, "matrix-plan.json")
+	if info, err := os.Stat(frozenPath); err == nil && info.Mode().IsRegular() {
+		rawFrozen, err := os.ReadFile(frozenPath)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
+		}
+		parsedFrozen, err := canonicaljson.ParseStrict(rawFrozen)
+		if err != nil {
+			return nil, nil, nil, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
+		}
+		a, err1 := canonicaljson.Marshal(normalizePlanNumbers(parsedFrozen), canonicaljson.Options{})
+		b, err2 := canonicaljson.Marshal(normalizePlanNumbers(effective), canonicaljson.Options{})
+		if err1 != nil || err2 != nil || !bytes.Equal(a, b) {
+			return nil, nil, nil, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
+		}
+		// Idempotent re-entry on a completed (including --prune-raw) run preserves its summary without recreating matrix.db.
+		if preserved, ok := loadPreservedCompleteSummary(outDir, asString(plan["run_id"])); ok {
+			return nil, nil, preserved, nil
+		}
+		ms, err := openMatrixStateStore(outDir, matrixID, planSHA, deps.Store)
+		if err != nil {
+			return nil, nil, nil, err
 		}
 		st, found, err := ms.loadState(ctx)
 		if err != nil {
 			ms.Close()
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if found {
-			return st, ms, nil
+			return st, ms, nil, nil
 		}
-		// DB exists but has no run row yet: fall back to legacy state.json if present.
-		if legacy, lErr := loadMatrixState(filepath.Join(outDir, "state.json")); lErr == nil {
-			return legacy, ms, nil
+		if legacy, lErr := readLegacyStateFile(filepath.Join(outDir, "state.json")); lErr == nil {
+			return legacy, ms, nil, nil
 		} else {
 			ms.Close()
-			return nil, nil, lErr
+			return nil, nil, nil, lErr
 		}
 	}
 
-	// 2. Neither provided DB nor .node-state/matrix.db exists: read legacy/pruned state.json.
-	st, err := loadMatrixState(filepath.Join(outDir, "state.json"))
-	if err != nil {
-		return nil, nil, err
+	if entries, err := os.ReadDir(outDir); err == nil {
+		for _, entry := range entries {
+			if !privateEntries[entry.Name()] {
+				return nil, nil, nil, &MatrixBlockedError{Reason: "output_not_empty"}
+			}
+		}
 	}
-	return st, nil, nil
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := writePrettyJSON(frozenPath, effective); err != nil {
+		return nil, nil, nil, err
+	}
+	ms, err := openMatrixStateStore(outDir, matrixID, planSHA, deps.Store)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return newMatrixState(nowISO(deps.Now)), ms, nil, nil
+}
+
+func nowISO(nowFn func() time.Time) string {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	return nowFn().UTC().Format(time.RFC3339)
+}
+
+func logMatrix(w io.Writer, msg string) {
+	if w == nil {
+		w = os.Stderr
+	}
+	_, _ = fmt.Fprintf(w, "[matrix] %s\n", msg)
+}
+
+func writePrettyJSON(path string, value any) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(value); err != nil {
+		return err
+	}
+	return evidence.AtomicBytes(path, buf.Bytes())
+}
+
+func nullableNonEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func normalizeContextSpeedTrialFields(m map[string]any) {
+	if !isContextSpeedSuite(asString(m["suite"])) {
+		return
+	}
+	for _, ck := range []string{"prefill_tokens_per_second", "prefill_time_seconds", "prompt_tokens", "valid_samples"} {
+		if _, exists := m[ck]; !exists {
+			m[ck] = nil
+		}
+	}
+}
+
+func buildTrialParams(plan map[string]any, trial Trial, suite string) map[string]any {
+	params := map[string]any{
+		"model_path": trial.Model.Path, "model_name": trial.Model.Name,
+		"engine_path": trial.Engine.Path, "engine_name": trial.Engine.Name,
+		"bundles": []string{suite}, "context_size": trial.ContextSize,
+		"reasoning_mode": effectiveReasoningMode(plan),
+	}
+	if trial.Engine.Family != "" {
+		params["engine_family"] = trial.Engine.Family
+	}
+	if trial.GPULayers != nil {
+		params["gpu_layers"] = *trial.GPULayers
+	}
+	if len(trial.ExtraArgs) > 0 {
+		params["extra_args"] = cloneStrings(trial.ExtraArgs)
+	}
+	return params
+}
+
+func nextAttemptDir(root string) (string, error) {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", err
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", err
+	}
+	highest := 0
+	for _, entry := range entries {
+		if suffix, ok := strings.CutPrefix(entry.Name(), "attempt-"); ok {
+			if n, err := strconv.Atoi(suffix); err == nil && n > highest {
+				highest = n
+			}
+		}
+	}
+	return filepath.Join(root, fmt.Sprintf("attempt-%d", highest+1)), nil
+}
+
+func normalizePlanNumbers(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		if val == nil {
+			return nil
+		}
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			out[k] = normalizePlanNumbers(item)
+		}
+		return out
+	case []any:
+		if val == nil {
+			return nil
+		}
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = normalizePlanNumbers(item)
+		}
+		return out
+	case float64:
+		if !isFiniteFloat(val) || math.Trunc(val) != val {
+			return val
+		}
+		if val == 0 {
+			return int64(0)
+		}
+		if i, acc := new(big.Float).SetFloat64(val).Int(nil); acc == big.Exact {
+			return i
+		}
+		return val
+	default:
+		return v
+	}
+}
+
+func evalSpeed(trial Trial, metrics map[string]any) (any, any) {
+	for _, metric := range []string{"decode_tokens_per_second", "output_tokens_per_second"} {
+		if val, ok := asFloat64(metrics[metric]); ok {
+			if trial.MinSpeedTPS != nil {
+				return metric, val < *trial.MinSpeedTPS
+			}
+			return metric, nil
+		}
+	}
+	return nil, nil
+}
+
+func initialTrialRecord(plan map[string]any, trial Trial) map[string]any {
+	extra := append([]string{}, trial.ExtraArgs...)
+	suite := asString(plan["suite"])
+	rec := map[string]any{
+		"trial_id": trial.TrialID, "group": trial.Group, "engine": trial.Engine.Name,
+		"model": trial.Model.Name, "context_size": trial.ContextSize, "variant": trial.Variant,
+		"extra_args": extra, "suite": suite, "status": "pending", "reason": nil,
+		"passed": nil, "total": nil, "decode_tokens_per_second": nil, "output_tokens_per_second": nil,
+		"speed_metric": nil, "below_speed_floor": nil, "peak_rss_bytes": nil, "run_path": nil,
+	}
+	normalizeContextSpeedTrialFields(rec)
+	return rec
 }

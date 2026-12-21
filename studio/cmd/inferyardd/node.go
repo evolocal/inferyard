@@ -1,0 +1,313 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"inferyard/studio/internal/localnode"
+	"inferyard/studio/internal/remotenode"
+)
+
+type hubListFlag struct{ addrs []string }
+
+func (f *hubListFlag) String() string { return strings.Join(f.addrs, ",") }
+func (f *hubListFlag) Set(raw string) error {
+	normalized, err := remotenode.NormalizeHubAddrsInput([]string{raw})
+	if err != nil {
+		return err
+	}
+	f.addrs = append(f.addrs, normalized...)
+	return nil
+}
+
+func runNodeCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printNodeUsage(stderr)
+		return 1
+	}
+	switch args[0] {
+	case "serve":
+		return runNodeServe(args[1:], stdout, stderr)
+	case "join":
+		return runNodeJoin(args[1:], stdout, stderr)
+	case "connect":
+		return runNodeConnect(args[1:], stderr)
+	case "autostart":
+		return runNodeAutostart(args[1:], stdout, stderr)
+	default:
+		printNodeUsage(stderr)
+		return 1
+	}
+}
+
+func printNodeUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `usage:
+  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]
+  inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]
+  inferyardd node connect [--state-dir DIR] [--hub HOST:PORT]
+  inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]
+`)
+}
+
+func runNodeServe(args []string, stdout, stderr io.Writer) int {
+	fs, stateDir, socketPath := newDaemonFlagSet("node serve", stderr)
+	hostLockDir := fs.String("host-lock-dir", "", "directory containing inferyard-host.lock and inferyard-host.state.json")
+	if fs.Parse(args) != nil {
+		return 1
+	}
+	resolvedDir, err := resolveStateDir(*stateDir)
+	if err != nil {
+		return failf(stderr, 1, "resolve state dir: %v", err)
+	}
+	lockDir := strings.TrimSpace(*hostLockDir)
+	if lockDir == "" {
+		lockDir = localnode.DefaultHostLockDir()
+	}
+	daemon, err := localnode.Start(localnode.Config{StateDir: resolvedDir, SocketPath: *socketPath, HostLockDir: lockDir})
+	if err != nil {
+		if errors.Is(err, localnode.ErrAlreadyRunning) {
+			return failf(stderr, localnode.ExitCodeAlreadyRunning, "%s", err.Error())
+		}
+		return failf(stderr, 1, "start inferyardd: %v", err)
+	}
+	_ = emitJSON(stdout, stderr, "ready", map[string]any{"ready": true, "pid": os.Getpid(), "socket": daemon.SocketPath(), "state_dir": resolvedDir})
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	<-sigCh
+	signal.Stop(sigCh)
+	if err := daemon.Close(); err != nil {
+		return failf(stderr, 1, "close inferyardd: %v", err)
+	}
+	return 0
+}
+
+func runNodeConnect(args []string, stderr io.Writer) int {
+	var stateDir string
+	var hubs hubListFlag
+	fs := flag.NewFlagSet("node connect", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&stateDir, "state-dir", "", "node state directory (defaults to INFERYARD_NODE_STATE_DIR or ~/.inferyard/node)")
+	fs.Var(&hubs, "hub", "override Hub host:port (repeatable or comma-separated)")
+	if fs.Parse(args) != nil {
+		return 1
+	}
+	if fs.NArg() > 0 {
+		return failf(stderr, 1, "unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	resolvedDir, err := remotenode.ResolveStateDir(stateDir)
+	if err != nil {
+		return failf(stderr, 1, "resolve state dir: %v", err)
+	}
+	agent, err := remotenode.NewAgent(remotenode.AgentOptions{StateDir: resolvedDir, HubAddrs: hubs.addrs, CLIVersion: effectiveVersion()})
+	if err != nil {
+		return failf(stderr, 1, "init remote node agent: %v", err)
+	}
+	defer func() { _ = agent.Close() }()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := agent.Run(ctx); err != nil {
+		return failf(stderr, 1, "remote node agent: %v", err)
+	}
+	return 0
+}
+
+var joinValueFlags = map[string]bool{
+	"-code": true, "--code": true, "-hub": true, "--hub": true,
+	"-ca-sha256": true, "--ca-sha256": true, "-discover-port": true, "--discover-port": true,
+	"-state-dir": true, "--state-dir": true, "-source-hint": true, "--source-hint": true,
+}
+
+func splitJoinArgs(args []string) (flagArgs, positional []string) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return flagArgs, append(positional, args[i+1:]...)
+		}
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			flagArgs = append(flagArgs, arg)
+			if !strings.Contains(arg, "=") && joinValueFlags[arg] && i+1 < len(args) {
+				i++
+				flagArgs = append(flagArgs, args[i])
+			}
+			continue
+		}
+		positional = append(positional, arg)
+	}
+	return flagArgs, positional
+}
+
+func resolveJoinCode(positional, flagCode string) (string, error) {
+	if positional == "" && flagCode == "" {
+		return "", errors.New("pairing code is required")
+	}
+	if positional == "" {
+		return remotenode.NormalizePairCode(flagCode)
+	}
+	a, err := remotenode.NormalizePairCode(positional)
+	if err != nil || flagCode == "" {
+		return a, err
+	}
+	b, err := remotenode.NormalizePairCode(flagCode)
+	if err != nil {
+		return "", err
+	}
+	if a != b {
+		return "", errors.New("conflicting pairing codes")
+	}
+	return b, nil
+}
+
+func runNodeJoin(args []string, stdout, stderr io.Writer) int {
+	var code, caSHA256, stateDir, sourceHint string
+	var discoverPort int
+	var noAutostart, jsonOutput bool
+	var hubs hubListFlag
+
+	flagArgs, positional := splitJoinArgs(args)
+	fs := flag.NewFlagSet("node join", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&code, "code", "", "six-digit one-time pairing code")
+	fs.Var(&hubs, "hub", "optional Studio hub host:port (repeatable or comma-separated)")
+	fs.StringVar(&caSHA256, "ca-sha256", "", "optional pinned root CA SPKI SHA-256 fingerprint")
+	fs.IntVar(&discoverPort, "discover-port", 0, "optional UDP discovery port override (1..65535)")
+	fs.StringVar(&stateDir, "state-dir", "", "node credential and runtime state directory")
+	fs.BoolVar(&noAutostart, "no-autostart", false, "skip installing per-user autostart after pairing")
+	fs.StringVar(&sourceHint, "source-hint", "", "optional source network hint (Tailscale, LAN, SSH)")
+	fs.BoolVar(&jsonOutput, "json", false, "output result as JSON")
+	if err := fs.Parse(flagArgs); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	positional = append(positional, fs.Args()...)
+	if len(positional) > 1 {
+		return failf(stderr, 2, "unexpected arguments: %s", strings.Join(positional[1:], " "))
+	}
+	posCode := ""
+	if len(positional) == 1 {
+		posCode = strings.TrimSpace(positional[0])
+	}
+	normCode, err := resolveJoinCode(posCode, strings.TrimSpace(code))
+	if err != nil {
+		return failf(stderr, 2, "%v", err)
+	}
+	discoverSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "discover-port" {
+			discoverSet = true
+		}
+	})
+	if discoverSet && (discoverPort < 1 || discoverPort > 65535) {
+		return failf(stderr, 2, "invalid --discover-port: must be in 1..65535")
+	}
+	if sourceHint != "" && sourceHint != "Tailscale" && sourceHint != "LAN" && sourceHint != "SSH" {
+		return failf(stderr, 2, "invalid --source-hint %q: must be Tailscale, LAN, or SSH", sourceHint)
+	}
+	if trimmedCA := strings.TrimSpace(caSHA256); trimmedCA != "" {
+		if caSHA256, err = remotenode.NormalizeFingerprint(trimmedCA); err != nil {
+			return failf(stderr, 2, "%v", err)
+		}
+	}
+	resolvedDir, err := remotenode.ResolveStateDir(stateDir)
+	if err != nil {
+		return failf(stderr, 2, "resolve state dir: %v", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	joinOpts := remotenode.JoinOptions{
+		Code: normCode, Hubs: hubs.addrs, CASha256: caSHA256, StateDir: resolvedDir,
+		NoAutostart: noAutostart, SourceHint: sourceHint, DiscoverPort: discoverPort, CLIVersion: effectiveVersion(),
+	}
+	if !noAutostart {
+		joinOpts.AutostartManager = remotenode.NewAutostartManager(resolvedDir)
+	}
+	result, err := remotenode.Join(ctx, joinOpts)
+	if err != nil {
+		var pairErr *remotenode.PairingError
+		if errors.As(err, &pairErr) {
+			return failf(stderr, 2, "node join failed (%s): %s", pairErr.Reason, pairErr.Error())
+		}
+		return failf(stderr, 1, "node join failed: %v", err)
+	}
+	if jsonOutput {
+		return emitJSON(stdout, stderr, "join result", result)
+	}
+	_, _ = fmt.Fprintf(stdout, "Paired node %s (state: %s, hubs: %s, autostart: %s)\n",
+		result.NodeID, result.StateDir, strings.Join(result.HubAddrs, ","), result.Autostart.Mode)
+	return 0
+}
+
+func runNodeAutostart(args []string, stdout, stderr io.Writer) int {
+	const usage = "usage:\n  inferyardd node autostart install [--state-dir DIR] [--json]\n  inferyardd node autostart uninstall [--state-dir DIR] [--json]\n"
+	if len(args) == 0 {
+		_, _ = fmt.Fprint(stderr, usage)
+		return 2
+	}
+	action := args[0]
+	if action == "-h" || action == "--help" || action == "help" {
+		_, _ = fmt.Fprint(stdout, usage)
+		return 0
+	}
+	if action != "install" && action != "uninstall" {
+		_, _ = fmt.Fprintf(stderr, "unknown autostart action: %s\n%s", action, usage)
+		return 2
+	}
+	fs := flag.NewFlagSet("node autostart "+action, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	stateDir := fs.String("state-dir", "", "node credential and runtime state directory")
+	jsonOutput := fs.Bool("json", false, "output result as JSON")
+	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		return failf(stderr, 2, "unexpected arguments: %v", fs.Args())
+	}
+	resolvedDir, err := remotenode.ResolveStateDir(*stateDir)
+	if err != nil {
+		return failf(stderr, 2, "resolve state dir: %v", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	mgr := remotenode.NewAutostartManager(resolvedDir)
+	var res any
+	var msg string
+	if action == "install" {
+		exe, exeErr := os.Executable()
+		if exeErr != nil {
+			return failf(stderr, 1, "resolve inferyardd executable: %v", exeErr)
+		}
+		installRes, err := mgr.Install(ctx, remotenode.AutostartInstallOptions{
+			Activate: true, Command: []string{filepath.Clean(exe), "node", "connect", "--state-dir", resolvedDir},
+		})
+		if err != nil {
+			return failf(stderr, 1, "install autostart: %v", err)
+		}
+		if err := remotenode.WriteAutostartMarker(resolvedDir, installRes); err != nil {
+			return failf(stderr, 1, "write autostart marker: %v", err)
+		}
+		res, msg = installRes, fmt.Sprintf("Installed autostart (%s)\n", installRes.Mode)
+	} else {
+		uninstRes, err := mgr.Uninstall(ctx, true)
+		if err != nil {
+			return failf(stderr, 1, "uninstall autostart: %v", err)
+		}
+		res, msg = uninstRes, "Uninstalled autostart\n"
+	}
+	if *jsonOutput {
+		return emitJSON(stdout, stderr, "autostart result", res)
+	}
+	_, _ = fmt.Fprint(stdout, msg)
+	return 0
+}

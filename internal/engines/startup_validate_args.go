@@ -3,11 +3,13 @@ package engines
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
+	"inferyard/internal/supervisor/proctree"
 )
 
 var (
@@ -19,12 +21,11 @@ var (
 		"--api-key": true, "--api-key-file": true, "--password": true,
 		"--token": true, "-hft": true, "--hf-token": true,
 	}
-	urlAuthorityCredRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#"]+)`)
 	winDriveAbsRe      = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 	winUNCAbsRe        = regexp.MustCompile(`^\\\\[^\\/]+[\\/][^\\/]+`)
 )
 
-// ValidateLocalArguments mirrors platforms/local_engines/startup.py:validate_arguments.
+// ValidateLocalArguments verifies startup args, model path, and context size for family.
 func ValidateLocalArguments(family string, startupArgs []string, modelPath string, contextSize int, polystrataConfigPath string) error {
 	return validateLocalArguments(family, startupArgs, modelPath, contextSize, polystrataConfigPath, "", "", false)
 }
@@ -35,11 +36,10 @@ func validateLocalArguments(family string, startupArgs []string, modelPath strin
 	}
 	var observedModel string
 	var err error
-	switch {
-	case isDirectoryFamily(family):
+	if isDirectoryFamily(family) {
 		observedModel, err = extractDirectoryModel(family, startupArgs, bootstrapPath)
-	default:
-		opts := driverModelOptionSet(family, nil)
+	} else {
+		opts := driverModelOptionSet(family)
 		if len(opts) == 0 {
 			return &evidence.PreflightError{Code: "local_engine_direct_family_invalid"}
 		}
@@ -93,22 +93,23 @@ func extractDirectoryModel(family string, args []string, bootstrapPath string) (
 		}
 		return tail[0], nil
 	}
-	modelOpts := driverModelOptionSet(family, nil)
+	modelOpts := driverModelOptionSet(family)
 	if len(modelOpts) == 0 {
 		return "", &evidence.PreflightError{Code: "local_engine_direct_family_invalid"}
 	}
 	return extractModelOption(tail, modelOpts, true)
 }
 
-func driverModelOptionSet(family string, fallback []string) map[string]bool {
-	flags := fallback
-	if drv, ok := engine.Lookup(family); ok {
-		if lb, ok := drv.(engine.LaunchArgBuilder); ok {
-			if declared := lb.ModelOptionFlags(); len(declared) > 0 {
-				flags = declared
-			}
-		}
+func driverModelOptionSet(family string) map[string]bool {
+	drv, ok := engine.Lookup(family)
+	if !ok {
+		return nil
 	}
+	lb, ok := drv.(engine.LaunchArgBuilder)
+	if !ok {
+		return nil
+	}
+	flags := lb.ModelOptionFlags()
 	out := make(map[string]bool, len(flags))
 	for _, f := range flags {
 		out[f] = true
@@ -137,12 +138,12 @@ func validateLocalParameters(family string, args []string, contextSize int) erro
 		return &evidence.PreflightError{Code: "local_engine_context_argument_mismatch"}
 	}
 	if family == "mlx-lm" {
-		return ValidateFormalMLXStartupFlags(args)
+		return evidence.ValidateFormalMLXStartupFlags(args)
 	}
 	return nil
 }
 
-// RejectCredentialArguments mirrors engine_fit_entrypoints.py:reject_credential_arguments.
+// RejectCredentialArguments rejects flags, tokens, or URLs carrying embedded credentials.
 func RejectCredentialArguments(args []string) error {
 	for _, raw := range args {
 		opt, val, _ := strings.Cut(raw, "=")
@@ -150,20 +151,11 @@ func RejectCredentialArguments(args []string) error {
 		if sensitiveStartupFlags[lowerOpt] ||
 			strings.HasPrefix(lowerOpt, "sk-") ||
 			strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "sk-") ||
-			hasEmbeddedURLCreds(raw) {
+			proctree.HasEmbeddedURLCredentials(raw) {
 			return &evidence.PreflightError{Code: "engine_credentials_forbidden"}
 		}
 	}
 	return nil
-}
-
-func hasEmbeddedURLCreds(raw string) bool {
-	for _, m := range urlAuthorityCredRe.FindAllStringSubmatch(raw, -1) {
-		if strings.Contains(m[1], "@") {
-			return true
-		}
-	}
-	return false
 }
 
 func extractModelOption(args []string, modelOpts map[string]bool, rejectCredentials bool) (string, error) {
@@ -172,6 +164,7 @@ func extractModelOption(args []string, modelOpts map[string]bool, rejectCredenti
 			return "", err
 		}
 	}
+	ambiguous := &evidence.PreflightError{Code: "engine_fit_model_argument_ambiguous"}
 	var models []string
 	for i := 0; i < len(args); i++ {
 		opt, val, hasEq := strings.Cut(args[i], "=")
@@ -181,35 +174,32 @@ func extractModelOption(args []string, modelOpts map[string]bool, rejectCredenti
 		if !hasEq {
 			i++
 			if i >= len(args) {
-				return "", &evidence.PreflightError{Code: "engine_fit_model_argument_ambiguous"}
+				return "", ambiguous
 			}
 			val = args[i]
 		}
 		if modelOpts[opt] {
 			if val == "" || strings.HasPrefix(val, "-") {
-				return "", &evidence.PreflightError{Code: "engine_fit_model_argument_ambiguous"}
+				return "", ambiguous
 			}
 			models = append(models, val)
 		} else if n, err := strconv.Atoi(val); err != nil || n < 1 {
-			return "", &evidence.PreflightError{Code: "engine_fit_model_argument_ambiguous"}
+			return "", ambiguous
 		}
 	}
 	if len(models) != 1 {
-		return "", &evidence.PreflightError{Code: "engine_fit_model_argument_ambiguous"}
+		return "", ambiguous
 	}
 	return models[0], nil
 }
 
-// OptionalStartupArgValue mirrors startup.py:_optional_value.
+// OptionalStartupArgValue extracts a single optional flag value matching any of names.
 func OptionalStartupArgValue(args []string, names []string) (string, bool, error) {
-	nameSet := make(map[string]bool, len(names))
-	for _, n := range names {
-		nameSet[n] = true
-	}
+	ambiguous := &evidence.PreflightError{Code: "local_engine_startup_parameter_ambiguous"}
 	var found []string
 	for i, arg := range args {
 		opt, inline, hasEq := strings.Cut(arg, "=")
-		if !nameSet[opt] {
+		if !slices.Contains(names, opt) {
 			continue
 		}
 		if hasEq {
@@ -217,11 +207,11 @@ func OptionalStartupArgValue(args []string, names []string) (string, bool, error
 		} else if i+1 < len(args) {
 			found = append(found, args[i+1])
 		} else {
-			return "", false, &evidence.PreflightError{Code: "local_engine_startup_parameter_ambiguous"}
+			return "", false, ambiguous
 		}
 	}
 	if len(found) > 1 {
-		return "", false, &evidence.PreflightError{Code: "local_engine_startup_parameter_ambiguous"}
+		return "", false, ambiguous
 	}
 	if len(found) == 0 {
 		return "", false, nil
@@ -229,9 +219,9 @@ func OptionalStartupArgValue(args []string, names []string) (string, bool, error
 	return found[0], true, nil
 }
 
-// ReplaceStartupArguments mirrors platforms/startup_arguments.py:replace_arguments.
+// ReplaceStartupArguments replaces existing flag values while preserving inline vs split spelling.
 func ReplaceStartupArguments(args []string, replacements map[string]string) []string {
-	result := append([]string(nil), args...)
+	result := slices.Clone(args)
 	for i, arg := range args {
 		opt, _, hasEq := strings.Cut(arg, "=")
 		rep, ok := replacements[opt]
@@ -247,7 +237,7 @@ func ReplaceStartupArguments(args []string, replacements map[string]string) []st
 	return result
 }
 
-// SanitizedStartupArguments mirrors platforms/startup_arguments.py:sanitized_arguments.
+// SanitizedStartupArguments removes sensitive credential flags and their values.
 func SanitizedStartupArguments(args []string) []string {
 	result := make([]string, 0, len(args))
 	skip := false
@@ -281,13 +271,14 @@ func isLegacyBootstrapPath(raw, bootstrapPath string) bool {
 }
 
 func stripPythonEntrypoint(family string, args []string, bootstrapPath string) ([]string, error) {
+	mismatch := &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
 	rest := args[skipPythonFlags(args):]
 	if len(rest) == 0 {
-		return nil, &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+		return nil, mismatch
 	}
 	if len(rest) >= 2 && isLegacyBootstrapPath(rest[0], bootstrapPath) {
 		if rest[1] != family {
-			return nil, &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+			return nil, mismatch
 		}
 		return rest[2:], nil
 	}
@@ -295,38 +286,26 @@ func stripPythonEntrypoint(family string, args []string, bootstrapPath string) (
 	var ok bool
 	switch family {
 	case "mlx-lm":
-		stripped, ok = stripMLXEntrypoint(rest)
+		if len(rest) >= 2 && rest[0] == "-m" && (rest[1] == "mlx_lm.server" || rest[1] == "mlx_lm" || rest[1] == "mlx_vlm.server") {
+			stripped, ok = rest[2:], true
+		} else if strings.HasSuffix(rest[0], ".py") {
+			stripped, ok = rest[1:], true
+		}
 	case "vllm":
-		stripped, ok = stripVLLMEntrypoint(rest)
+		if len(rest) >= 2 && rest[0] == "-m" && rest[1] == "vllm.entrypoints.openai.api_server" {
+			stripped, ok = rest[2:], true
+		} else if len(rest) >= 2 && rest[1] == "serve" {
+			if _, base := splitParentBaseRaw(rest[0]); base == "vllm" {
+				stripped, ok = rest[2:], true
+			}
+		}
 	case "omlx":
 		stripped, ok = stripOMLXEntrypoint(rest)
 	}
 	if !ok {
-		return nil, &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+		return nil, mismatch
 	}
 	return stripped, nil
-}
-
-func stripMLXEntrypoint(rest []string) ([]string, bool) {
-	if len(rest) >= 2 && rest[0] == "-m" && (rest[1] == "mlx_lm.server" || rest[1] == "mlx_lm" || rest[1] == "mlx_vlm.server") {
-		return rest[2:], true
-	}
-	if len(rest) >= 1 && strings.HasSuffix(rest[0], ".py") {
-		return rest[1:], true
-	}
-	return nil, false
-}
-
-func stripVLLMEntrypoint(rest []string) ([]string, bool) {
-	if len(rest) >= 2 && rest[0] == "-m" && rest[1] == "vllm.entrypoints.openai.api_server" {
-		return rest[2:], true
-	}
-	if len(rest) >= 2 && rest[1] == "serve" {
-		if _, base := splitParentBaseRaw(rest[0]); base == "vllm" {
-			return rest[2:], true
-		}
-	}
-	return nil, false
 }
 
 func stripOMLXEntrypoint(rest []string) ([]string, bool) {
@@ -362,13 +341,8 @@ func parseAbsPathStrict(raw string) (string, bool, bool) {
 	}
 	if strings.HasPrefix(raw, "/") {
 		cleaned := path.Clean(raw)
-		if cleaned != raw {
+		if cleaned != raw || slices.Contains(strings.Split(raw, "/"), "..") {
 			return "", false, false
-		}
-		for _, seg := range strings.Split(raw, "/") {
-			if seg == ".." {
-				return "", false, false
-			}
 		}
 		return cleaned, false, true
 	}
@@ -376,10 +350,8 @@ func parseAbsPathStrict(raw string) (string, bool, bool) {
 		return "", false, false
 	}
 	norm := strings.ReplaceAll(raw, "/", `\`)
-	for _, seg := range strings.Split(norm, `\`) {
-		if seg == ".." {
-			return "", true, false
-		}
+	if slices.Contains(strings.Split(norm, `\`), "..") {
+		return "", true, false
 	}
 	return strings.ToLower(normalizeWindowsAbsPath(norm)), true, true
 }

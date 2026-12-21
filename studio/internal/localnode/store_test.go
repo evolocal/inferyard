@@ -2,102 +2,100 @@ package localnode
 
 import (
 	"context"
-	"fmt"
-	"os"
+	"database/sql"
+	"errors"
 	"path/filepath"
-	"strings"
+	"reflect"
 	"testing"
 
-	"inferyard/internal/store"
+	"inferyard/internal/supervisor/proctree"
 )
 
-func TestStoreLowMemoryPragmasAndWALTruncate(t *testing.T) {
+func TestStoreMigrationCRUDAndInvariants(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), DefaultDBName)
 
+	// Seed a v1 database to verify forward v1 -> v2 migration.
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE services (service_id TEXT PRIMARY KEY, owner_client_id TEXT NOT NULL, owner_kind TEXT NOT NULL, cmd TEXT NOT NULL, args_json TEXT NOT NULL, pid INTEGER NOT NULL, start_ticks INTEGER NOT NULL, retention TEXT NOT NULL CHECK(retention IN ('keep_on_exit', 'stop_with_owner')), state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`,
+		`CREATE TABLE jobs (job_id TEXT PRIMARY KEY, owner_client_id TEXT NOT NULL, owner_kind TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`,
+		`INSERT INTO services VALUES ('legacy-svc','cli-1','cli','/bin/echo','["hi"]',42,100,'keep_on_exit','running','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');`,
+		`PRAGMA user_version = 1;`,
+	} {
+		if _, err := rawDB.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = rawDB.Close()
+
 	st, err := OpenStore(dbPath)
 	if err != nil {
-		t.Fatalf("OpenStore: %v", err)
+		t.Fatalf("OpenStore migrate v1->v2 failed: %v", err)
 	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = st.Close()
-		}
-	}()
+	defer func() { _ = st.Close() }()
 
-	for pragma, want := range map[string]int{
-		"user_version":       2,
-		"wal_autocheckpoint": 0,
-		"cache_size":         -1024,
-		"temp_store":         1,
-		"mmap_size":          0,
-		"synchronous":        2,
-	} {
-		var got int
-		if err := st.db.QueryRowContext(ctx, "PRAGMA "+pragma+";").Scan(&got); err != nil {
-			t.Fatalf("PRAGMA %s: %v", pragma, err)
-		}
-		if got != want {
-			t.Fatalf("PRAGMA %s = %d, want %d", pragma, got, want)
-		}
+	if ok, err := st.IntegrityCheck(ctx); err != nil || ok != "ok" {
+		t.Fatalf("IntegrityCheck = (%q, %v)", ok, err)
+	}
+	leg, found, err := st.GetService(ctx, "legacy-svc")
+	if err != nil || !found || leg.PID != 42 || leg.StartTicks != 100 {
+		t.Fatalf("legacy row after migration: (%+v, %v, %v)", leg, found, err)
 	}
 
-	// Write distinct service rows so WAL crosses 512 KiB and triggers out-of-transaction truncation.
-	largeArg := strings.Repeat("a", 32*1024)
-	sawWALGrow := false
-	sawWALTruncated := false
-	for i := range 40 {
-		rec := ServiceRecord{
-			ServiceID:     fmt.Sprintf("svc-wal-%d", i),
-			OwnerClientID: "cli-wal",
-			OwnerKind:     ClientKindCLI,
-			Cmd:           "/usr/bin/true",
-			Args:          []string{largeArg},
-			PID:           int64(1000 + i),
-			StartTicks:    int64(2000 + i),
-			Retention:     RetentionKeepOnExit,
-			State:         ServiceStateRunning,
-			CreatedAt:     "2026-04-01T00:00:00Z",
-			UpdatedAt:     "2026-04-01T00:00:01Z",
-		}
-		if err := st.UpsertService(ctx, rec); err != nil {
-			t.Fatalf("UpsertService %d: %v", i, err)
-		}
-		if info, statErr := os.Stat(dbPath + "-wal"); statErr == nil {
-			if info.Size() > 0 && info.Size() < store.DefaultWALTruncateThresholdBytes {
-				sawWALGrow = true
-			}
-			if sawWALGrow && info.Size() == 0 {
-				sawWALTruncated = true
-				break
-			}
-		}
+	// Upsert v2 extended fields and round-trip.
+	rec := ServiceRecord{
+		ServiceID: "svc-v2", OwnerClientID: "studio-1", OwnerKind: ClientKindStudio,
+		Cmd: "/usr/bin/llama-server", Args: []string{"--port", "8080"}, PID: 99, StartTicks: 777,
+		Retention: RetentionKeepOnExit, State: ServiceStateRunning,
+		Endpoint: "http://127.0.0.1:8080", Model: "qwen.gguf", Engine: "llama-cpp", Port: 8080,
+		LogFile: "/tmp/s.log", Workers: []proctree.Identity{{PID: 100, StartTicks: 778}},
+		ExtraArgs: []string{"--flash-attn"}, Origin: "studio", CreatedAt: nowRFC3339(), UpdatedAt: nowRFC3339(),
 	}
-	if !sawWALTruncated {
-		var sz int64
-		if info, statErr := os.Stat(dbPath + "-wal"); statErr == nil {
-			sz = info.Size()
-		}
-		t.Fatalf("expected WAL to truncate automatically after crossing %d bytes (final wal size=%d)", store.DefaultWALTruncateThresholdBytes, sz)
+	if err := st.UpsertService(ctx, rec); err != nil {
+		t.Fatalf("UpsertService: %v", err)
+	}
+	got, found, err := st.GetService(ctx, "svc-v2")
+	if err != nil || !found || got.Endpoint != rec.Endpoint || got.Port != 8080 || !reflect.DeepEqual(got.Workers, rec.Workers) || !reflect.DeepEqual(got.ExtraArgs, rec.ExtraArgs) {
+		t.Fatalf("GetService v2 mismatch: %+v", got)
 	}
 
-	// Write one small row so WAL is non-empty, then verify Close() checkpoints & truncates cleanly.
-	if err := st.InsertJob(ctx, JobRecord{
-		JobID:         "job-close-truncate",
-		OwnerClientID: "cli-wal",
-		OwnerKind:     ClientKindCLI,
-		State:         JobStateQueued,
-		CreatedAt:     "2026-04-01T00:00:00Z",
-		UpdatedAt:     "2026-04-01T00:00:00Z",
-	}); err != nil {
-		t.Fatalf("InsertJob: %v", err)
+	// UpdateServiceStateIfMatch rejects PID/ticks mismatch and never reverts terminal states to identity_unverified.
+	if upd, err := st.UpdateServiceStateIfMatch(ctx, "svc-v2", 99, 999, ServiceStateStopped, nowRFC3339()); err != nil || upd {
+		t.Fatalf("mismatched ticks unexpectedly updated: (%v, %v)", upd, err)
 	}
-	if err := st.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
+	if upd, err := st.UpdateServiceStateIfMatch(ctx, "svc-v2", 99, 777, ServiceStateExited, nowRFC3339()); err != nil || !upd {
+		t.Fatalf("expected transition to exited: (%v, %v)", upd, err)
 	}
-	closed = true
-	if info, statErr := os.Stat(dbPath + "-wal"); statErr == nil && info.Size() != 0 {
-		t.Fatalf("expected WAL truncated to 0 on Close, got %d bytes", info.Size())
+	if upd, err := st.UpdateServiceStateIfMatch(ctx, "svc-v2", 99, 777, ServiceStateIdentityUnverified, nowRFC3339()); err != nil || upd {
+		t.Fatalf("terminal exited must not revert to identity_unverified: (%v, %v)", upd, err)
+	}
+
+	// Job CRUD + duplicate + CancelQueuedJobsByOwner.
+	now := nowRFC3339()
+	if err := st.InsertJob(ctx, JobRecord{"job-1", "studio-1", ClientKindStudio, JobStateQueued, now, now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertJob(ctx, JobRecord{"job-1", "studio-1", ClientKindStudio, JobStateQueued, now, now}); !errors.Is(err, ErrJobAlreadyExists) {
+		t.Fatalf("expected ErrJobAlreadyExists, got %v", err)
+	}
+	if err := st.InsertJob(ctx, JobRecord{"job-2", "cli-1", ClientKindCLI, JobStateQueued, now, now}); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := st.CancelQueuedJobsByOwner(ctx, "studio-1", nowRFC3339())
+	if err != nil || !reflect.DeepEqual(cancelled, []string{"job-1"}) {
+		t.Fatalf("CancelQueuedJobsByOwner = (%v, %v)", cancelled, err)
+	}
+	if _, err := st.CancelJob(ctx, "missing", nowRFC3339()); !errors.Is(err, ErrJobNotFound) {
+		t.Fatalf("expected ErrJobNotFound, got %v", err)
+	}
+	if job2, err := st.CancelJob(ctx, "job-2", nowRFC3339()); err != nil || job2.State != JobStateCancelled {
+		t.Fatalf("CancelJob(job-2) = (%+v, %v)", job2, err)
+	}
+	if jobs, err := st.ListJobs(ctx); err != nil || len(jobs) != 2 {
+		t.Fatalf("ListJobs = (%d, %v)", len(jobs), err)
 	}
 }

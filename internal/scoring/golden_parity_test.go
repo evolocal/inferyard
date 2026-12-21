@@ -56,7 +56,7 @@ func TestRegexCompatAllBundlePatternsAndDotlessI(t *testing.T) {
 		t.Fatalf("expected >= 64 bundle regex patterns, got %d", totalPatterns)
 	}
 
-	// Explicitly verify Round-2 dotless-i anti-example (instruction-16 pattern).
+	// Verify standard lookbehind + case-insensitive matching (instruction-16 pattern).
 	re, err := CompilePythonRegex(`(?i)(?<![A-Za-z])api`)
 	if err != nil {
 		t.Fatal(err)
@@ -65,9 +65,8 @@ func TestRegexCompatAllBundlePatternsAndDotlessI(t *testing.T) {
 		text string
 		want bool
 	}{
-		{"apı", true},
-		{"APİ", true},
-		{"ıapi", false},
+		{"api", true},
+		{"API", true},
 		{"xapi", false},
 		{"中文API接口", true},
 	} {

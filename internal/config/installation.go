@@ -1,252 +1,87 @@
 package config
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
-	"sort"
-	"sync"
+	"slices"
 
-	"inferyard/internal/contracts/schemas"
-	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
 )
-
-const installationSchemaJSON = `{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:inferyard:schema:local_engine_installation",
-  "type": "object",
-  "properties": {
-    "schema_version": { "type": "integer", "const": 3 },
-    "definition": { "type": "string", "enum": ["local-engine-installation.v1"] },
-    "family": { "type": "string", "enum": ["llama-cpp", "mlx-lm", "vllm", "omlx", "polystrata", "strata", "ninfer"] },
-    "executable": { "type": "string", "minLength": 1 },
-    "working_directory": { "type": "string", "minLength": 1 },
-    "runtime_roots": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 0 },
-    "environment": {
-      "type": "object",
-      "propertyNames": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-      "additionalProperties": { "type": "string" }
-    },
-    "data_dir": { "type": "string", "minLength": 1 },
-    "worker_environment": {
-      "type": "object",
-      "propertyNames": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-      "additionalProperties": { "type": "string" }
-    },
-    "version": { "type": "string", "minLength": 1 }
-  },
-  "required": ["schema_version", "definition", "family", "executable", "working_directory", "environment"],
-  "additionalProperties": false
-}`
-
-const runtimeSchemaJSON = `{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:inferyard:schema:local_engine_runtime",
-  "$defs": {
-    "env": {
-      "type": "object",
-      "propertyNames": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-      "additionalProperties": { "type": "string" }
-    },
-    "installation": {
-      "type": "object",
-      "properties": {
-        "schema_version": { "type": "integer", "const": 3 },
-        "definition": { "type": "string", "enum": ["local-engine-installation.v1"] },
-        "family": { "type": "string", "enum": ["llama-cpp", "mlx-lm", "vllm", "omlx", "polystrata", "strata", "ninfer"] },
-        "executable": { "type": "string", "minLength": 1 },
-        "working_directory": { "type": "string", "minLength": 1 },
-        "runtime_roots": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 0 },
-        "environment": { "$ref": "#/$defs/env" },
-        "data_dir": { "type": "string", "minLength": 1 },
-        "worker_environment": { "$ref": "#/$defs/env" },
-        "version": { "type": "string", "minLength": 1 }
-      },
-      "required": ["schema_version", "definition", "family", "executable", "working_directory", "environment"],
-      "additionalProperties": false
-    },
-    "python_info": {
-      "type": "object",
-      "properties": {
-        "path": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 0 },
-        "prefix": { "type": "string", "minLength": 1 },
-        "base_prefix": { "type": "string", "minLength": 1 },
-        "paths": {
-          "type": "object",
-          "properties": {
-            "stdlib": { "type": "string", "minLength": 1 },
-            "platstdlib": { "type": "string", "minLength": 1 },
-            "purelib": { "type": "string", "minLength": 1 },
-            "platlib": { "type": "string", "minLength": 1 },
-            "include": { "type": "string", "minLength": 1 },
-            "platinclude": { "type": "string", "minLength": 1 },
-            "scripts": { "type": "string", "minLength": 1 },
-            "data": { "type": "string", "minLength": 1 }
-          },
-          "required": ["stdlib", "platstdlib", "purelib", "platlib", "include", "platinclude", "scripts", "data"],
-          "additionalProperties": false
-        },
-        "version": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 },
-        "site_packages": { "type": "string", "minLength": 1 },
-        "import_roots": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 0 },
-        "entrypoint_sources": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
-      },
-      "required": ["path", "prefix", "base_prefix", "paths", "version", "site_packages", "import_roots", "entrypoint_sources"],
-      "additionalProperties": false
-    },
-    "entry": {
-      "type": "object",
-      "properties": {
-        "path": { "type": "string", "minLength": 1 },
-        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-        "size": { "type": "integer", "minimum": 0 },
-        "symlink": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] }
-      },
-      "required": ["path", "sha256", "size", "symlink"],
-      "additionalProperties": false
-    }
-  },
-  "type": "object",
-  "properties": {
-    "schema_version": { "type": "integer", "const": 3 },
-    "definition": { "type": "string", "enum": ["local-engine-runtime.v1"] },
-    "installation": { "$ref": "#/$defs/installation" },
-    "python": { "anyOf": [{ "$ref": "#/$defs/python_info" }, { "type": "null" }] },
-    "unresolved_libraries": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "path": { "type": "string", "minLength": 1 },
-          "dependency": { "type": "string", "minLength": 1 },
-          "reason": { "type": "string", "enum": ["unresolved", "ambiguous_or_outside_inventory"] }
-        },
-        "required": ["path", "dependency", "reason"],
-        "additionalProperties": false
-      },
-      "minItems": 0
-    },
-    "roots": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "path": { "type": "string", "minLength": 1 },
-          "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" }, "minItems": 0 }
-        },
-        "required": ["path", "entries"],
-        "additionalProperties": false
-      },
-      "minItems": 0
-    }
-  },
-  "required": ["schema_version", "definition", "installation", "python", "unresolved_libraries", "roots"],
-  "additionalProperties": false
-}`
 
 var (
-	instSchemaOnce sync.Once
-	instCompiled   compiledBranch
-	rtCompiled     compiledBranch
-	instSchemaErr  error
-
 	runtimeExpectedKeys = []string{"schema_version", "definition", "installation", "python", "roots", "unresolved_libraries"}
+	pythonPathKeys      = []string{"stdlib", "platstdlib", "purelib", "platlib", "include", "platinclude", "scripts", "data"}
+	platformSystems     = map[string]string{"darwin": "Darwin", "linux": "Linux", "windows": "Windows"}
+	platformArches      = map[string]string{"amd64": "x64", "arm64": "arm64"}
+	isEnvNameMap        = func(v any) bool {
+		m, ok := asStringMap(v)
+		return ok && !slices.ContainsFunc(slices.Collect(maps.Keys(m)), func(k string) bool { return !envNameRe.MatchString(k) })
+	}
+	isPythonPaths = func(v any) bool {
+		m, ok := asStringMap(v)
+		return ok && len(m) == len(pythonPathKeys) && !slices.ContainsFunc(pythonPathKeys, func(k string) bool { return m[k] == "" })
+	}
+	isPythonVersion = func(v any) bool {
+		rv := reflect.ValueOf(v)
+		if !rv.IsValid() || rv.Kind() != reflect.Slice || rv.Len() != 2 {
+			return false
+		}
+		a, okA := asInt64(rv.Index(0).Interface())
+		b, okB := asInt64(rv.Index(1).Interface())
+		return okA && okB && a >= 1 && b >= 1
+	}
+	installationRules = fMap{
+		"schema_version": reqF(intIn(SchemaVersion)), "definition": reqF(strIn(LocalInstallationDefinition)),
+		"family": reqF(strIn(localDescFamilies...)), "executable": reqStr, "working_directory": reqStr,
+		"runtime_roots": optF(sliceOf(isNonEmpty, false)), "environment": reqF(isEnvNameMap),
+		"data_dir": optF(isNonEmpty), "worker_environment": optF(isEnvNameMap), "version": optF(isNonEmpty),
+	}
+	runtimeRules = fMap{
+		"schema_version": reqF(intIn(SchemaVersion)), "definition": reqF(strIn(LocalRuntimeDefinition)),
+		"installation": reqF(objOf(installationRules)),
+		"python": reqN(objOf(fMap{
+			"path": reqF(sliceOf(isNonEmpty, false)), "prefix": reqStr, "base_prefix": reqStr, "paths": reqF(isPythonPaths),
+			"version": reqF(isPythonVersion), "site_packages": reqStr, "import_roots": reqF(sliceOf(isNonEmpty, false)),
+			"entrypoint_sources": reqF(sliceOf(isNonEmpty, true)),
+		})),
+		"unresolved_libraries": reqF(sliceOf(objOf(fMap{"path": reqStr, "dependency": reqStr, "reason": reqF(strIn("unresolved", "ambiguous_or_outside_inventory"))}), false)),
+		"roots":                reqF(sliceOf(objOf(fMap{"path": reqStr, "entries": reqF(sliceOf(objOf(fMap{"path": reqStr, "sha256": reqHex, "size": reqNonNegInt, "symlink": reqN(isNonEmpty)}), false))}), false)),
+	}
 )
 
-func loadLocalEngineSchemas() error {
-	instSchemaOnce.Do(func() {
-		instCompiled, instSchemaErr = compileInlineSchema("urn:inferyard:schema:local_engine_installation", installationSchemaJSON)
-		if instSchemaErr != nil {
-			return
-		}
-		rtCompiled, instSchemaErr = compileInlineSchema("urn:inferyard:schema:local_engine_runtime", runtimeSchemaJSON)
-	})
-	return instSchemaErr
-}
-
-func compileInlineSchema(urn, raw string) (compiledBranch, error) {
-	var root map[string]any
-	if err := json.Unmarshal([]byte(raw), &root); err != nil {
-		return compiledBranch{}, err
-	}
-	defs, _ := root["$defs"].(map[string]any)
-	sch, err := schemas.CompileBytes(urn, []byte(raw))
-	if err != nil {
-		return compiledBranch{}, err
-	}
-	return compiledBranch{schema: sch, root: root, defs: defs}, nil
-}
-
-func validateWithCompiled(b compiledBranch, val any, root string) error {
-	if err := checkStrictTypes(val, b.root, b.defs, root); err != nil {
-		return err
-	}
-	return validateAgainstCompiled(b.schema, val, root)
-}
-
-func currentPlatformSystem() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "Darwin"
-	case "linux":
-		return "Linux"
-	case "windows":
-		return "Windows"
-	default:
-		return runtime.GOOS
-	}
-}
-
-func currentPlatformArch() string {
-	switch runtime.GOARCH {
-	case "amd64":
-		return "x64"
-	case "arm64":
-		return "arm64"
-	default:
-		return runtime.GOARCH
-	}
-}
-
-// CheckFamilyPlatform mirrors platforms/local_engines/installation.py:check_family_platform.
+func currentPlatformSystem() string { return cmp.Or(platformSystems[runtime.GOOS], runtime.GOOS) }
 func CheckFamilyPlatform(family string) (string, string, error) {
-	return checkFamilyPlatformFor(family, currentPlatformSystem(), currentPlatformArch())
+	return checkFamilyPlatformFor(family, currentPlatformSystem(), cmp.Or(platformArches[runtime.GOARCH], runtime.GOARCH))
 }
 
 func checkFamilyPlatformFor(family, sys, arch string) (string, string, error) {
+	darwinArm := sys == "Darwin" && arch == "arm64"
 	switch {
 	case isStrataFamily(family) || family == "llama-cpp" || family == "ninfer":
-		ok := (sys == "Darwin" && arch == "arm64") ||
-			(sys == "Linux" && arch == "x64") ||
-			(sys == "Windows" && arch == "x64")
-		if !ok {
-			return "", "", &evidence.PreflightError{Code: "local_engine_platform_unsupported"}
+		if darwinArm || ((sys == "Linux" || sys == "Windows") && arch == "x64") {
+			return sys, arch, nil
 		}
-		return sys, arch, nil
+		return "", "", pfErr("local_engine_platform_unsupported")
 	case family == "vllm":
-		ok := (sys == "Darwin" && arch == "arm64") ||
-			(sys == "Linux" && arch == "x64")
-		if !ok {
-			return "", "", &evidence.PreflightError{Code: "local_engine_platform_unsupported"}
+		if darwinArm || (sys == "Linux" && arch == "x64") {
+			return sys, arch, nil
 		}
+		return "", "", pfErr("local_engine_platform_unsupported")
+	case darwinArm:
 		return sys, arch, nil
 	default:
-		if sys != "Darwin" || arch != "arm64" {
-			return "", "", &evidence.PreflightError{Code: "local_engine_requires_darwin_arm64"}
-		}
-		return sys, arch, nil
+		return "", "", pfErr("local_engine_requires_darwin_arm64")
 	}
 }
 
-// ValidateInstallationDeclaration mirrors platforms/local_engines/installation.py:description.
 func ValidateInstallationDeclaration(value map[string]any) (map[string]any, error) {
-	if err := loadLocalEngineSchemas(); err != nil {
-		return nil, err
-	}
-	if err := validateWithCompiled(instCompiled, value, "installation"); err != nil {
-		return nil, err
+	if !checkObj(value, installationRules) {
+		return nil, planContractErr("installation", "invalid installation declaration")
 	}
 	result := deepCopyMap(value)
 	for _, key := range []string{"executable", "working_directory", "data_dir"} {
@@ -256,180 +91,125 @@ func ValidateInstallationDeclaration(value map[string]any) (map[string]any, erro
 		}
 		p := stringVal(raw)
 		if !filepath.IsAbs(p) {
-			return nil, &evidence.PreflightError{Code: "local_engine_absolute_path_required"}
+			return nil, pfErr("local_engine_absolute_path_required")
 		}
 		if _, err := os.Stat(p); err != nil {
-			return nil, &evidence.PreflightError{Code: "local_engine_locator_missing"}
+			return nil, pfErr("local_engine_locator_missing")
 		}
 		if key == "executable" {
 			result[key] = filepath.Clean(p)
+		} else if res, ok := safeResolveStrict(p); !ok {
+			return nil, pfErr("local_engine_locator_missing")
 		} else {
-			resolved, err := filepath.EvalSymlinks(p)
-			if err != nil {
-				return nil, &evidence.PreflightError{Code: "local_engine_locator_missing"}
-			}
-			result[key] = filepath.Clean(resolved)
+			result[key] = res
 		}
 	}
-	var rawRoots []string
-	if rr, ok := stringSlice(result["runtime_roots"]); ok && len(rr) > 0 {
-		rawRoots = rr
-	} else {
-		rawRoots = []string{stringVal(result["working_directory"])}
+	rawRoots, _ := stringSlice(result["runtime_roots"])
+	if len(rawRoots) == 0 {
+		rawRoots = []string{strAt(result, "working_directory")}
 	}
-	seenRoots := map[string]bool{}
-	resolvedRoots := make([]string, 0, len(rawRoots))
+	var resolvedRoots []string
 	for _, r := range rawRoots {
-		info, err := os.Stat(r)
-		if !filepath.IsAbs(r) || err != nil || !info.IsDir() {
-			return nil, &evidence.PreflightError{Code: "local_engine_runtime_root_invalid"}
+		res, ok := safeResolveStrict(r)
+		if !filepath.IsAbs(r) || !fileio.IsDir(r) || !ok {
+			return nil, pfErr("local_engine_runtime_root_invalid")
 		}
-		res, err := filepath.EvalSymlinks(r)
-		if err != nil {
-			return nil, &evidence.PreflightError{Code: "local_engine_runtime_root_invalid"}
-		}
-		clean := filepath.Clean(res)
-		if !seenRoots[clean] {
-			seenRoots[clean] = true
-			resolvedRoots = append(resolvedRoots, clean)
+		if !slices.Contains(resolvedRoots, res) {
+			resolvedRoots = append(resolvedRoots, res)
 		}
 	}
-	sort.Strings(resolvedRoots)
+	slices.Sort(resolvedRoots)
 	result["runtime_roots"] = stringSliceToAny(resolvedRoots)
-
-	if info, err := os.Stat(stringVal(result["working_directory"])); err != nil || !info.IsDir() {
-		return nil, &evidence.PreflightError{Code: "local_engine_cwd_invalid"}
-	}
-	if info, err := os.Stat(stringVal(result["executable"])); err != nil || !info.Mode().IsRegular() {
-		return nil, &evidence.PreflightError{Code: "local_engine_executable_invalid"}
+	switch {
+	case !fileio.IsDir(strAt(result, "working_directory")):
+		return nil, pfErr("local_engine_cwd_invalid")
+	case !fileio.IsRegularFile(strAt(result, "executable")):
+		return nil, pfErr("local_engine_executable_invalid")
 	}
 	if dd, exists := result["data_dir"]; exists {
-		if !isStrataFamily(stringVal(result["family"])) {
-			return nil, &evidence.PreflightError{Code: "local_engine_data_dir_polystrata_only"}
+		if !isStrataFamily(strAt(result, "family")) {
+			return nil, pfErr("local_engine_data_dir_polystrata_only")
 		}
-		if info, err := os.Stat(stringVal(dd)); err != nil || !info.IsDir() {
-			return nil, &evidence.PreflightError{Code: "local_engine_data_dir_invalid"}
+		if !fileio.IsDir(stringVal(dd)) {
+			return nil, pfErr("local_engine_data_dir_invalid")
 		}
 	}
 	result = WithStrataComponentsEnvironment(result)
-	if _, err := validateInstallationEnvironment(result); err != nil {
+	if err := validateEnvMap(result["environment"]); err != nil {
 		return nil, err
+	}
+	if wRaw, exists := result["worker_environment"]; exists {
+		if err := validateEnvMap(wRaw); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }
 
-// FreezeInstallation mirrors platforms/local_engines/installation.py:_freeze.
 func FreezeInstallation(ctx context.Context, value map[string]any) (map[string]any, []FileIdentity, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
 	}
-	family := ""
-	if value != nil {
-		family = stringVal(value["family"])
-	}
-	if _, _, err := CheckFamilyPlatform(family); err != nil {
+	if _, _, err := CheckFamilyPlatform(strAt(value, "family")); err != nil {
 		return nil, nil, err
 	}
 	decl, err := ValidateInstallationDeclaration(value)
 	if err != nil {
 		return nil, nil, err
 	}
-	return freezeValidatedInstallationDecl(ctx, decl)
+	return FreezeValidatedInstallation(ctx, decl)
 }
 
-// FreezeValidatedInstallation freezes an installation declaration already validated
-// by ValidateInstallationDeclaration without running JSON Schema validation a second time.
 func FreezeValidatedInstallation(ctx context.Context, decl map[string]any) (map[string]any, []FileIdentity, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
 	}
-	family := ""
-	if decl != nil {
-		family = stringVal(decl["family"])
-	}
-	if _, _, err := CheckFamilyPlatform(family); err != nil {
+	fam := strAt(decl, "family")
+	if _, _, err := CheckFamilyPlatform(fam); err != nil {
 		return nil, nil, err
 	}
-	return freezeValidatedInstallationDecl(ctx, decl)
-}
-
-func freezeValidatedInstallationDecl(ctx context.Context, decl map[string]any) (map[string]any, []FileIdentity, error) {
-	switch stringVal(decl["family"]) {
-	case "strata":
-		if _, err := ValidateStrataLayout(stringVal(decl["working_directory"]), stringVal(decl["executable"]), ""); err != nil {
-			return nil, nil, err
-		}
-	case "polystrata":
-		if _, err := ValidatePolystrataOnlyLayout(stringVal(decl["working_directory"]), stringVal(decl["executable"]), ""); err != nil {
+	if fam == "strata" || fam == "polystrata" {
+		if _, err := validateStrataFamilyLayout(strAt(decl, "working_directory"), strAt(decl, "executable"), "", fam+".py", fam == "polystrata"); err != nil {
 			return nil, nil, err
 		}
 	}
-	exeResolved, err := filepath.EvalSymlinks(stringVal(decl["executable"]))
-	if err != nil {
-		return nil, nil, &evidence.PreflightError{Code: "local_engine_runtime_unreadable"}
+	exeResolved, ok := safeResolveStrict(strAt(decl, "executable"))
+	if !ok {
+		return nil, nil, pfErr("local_engine_runtime_unreadable")
 	}
-	exeResolved = filepath.Clean(exeResolved)
 	id, err := HashFileCached(ctx, exeResolved, "")
 	if err != nil {
 		return nil, nil, err
 	}
-	entry := map[string]any{
-		"path":    filepath.Base(exeResolved),
-		"sha256":  id.SHA256,
-		"size":    id.Size,
-		"symlink": nil,
-	}
-	snapshot := map[string]any{
-		"schema_version":       int64(SchemaVersion),
-		"definition":           LocalRuntimeDefinition,
-		"installation":         decl,
-		"python":               nil,
-		"roots":                []any{map[string]any{"path": exeResolved, "entries": []any{entry}}},
+	return map[string]any{
+		"schema_version": int64(SchemaVersion), "definition": LocalRuntimeDefinition,
+		"installation": decl, "python": nil,
+		"roots":                []any{map[string]any{"path": exeResolved, "entries": []any{map[string]any{"path": filepath.Base(exeResolved), "sha256": id.SHA256, "size": id.Size, "symlink": nil}}}},
 		"unresolved_libraries": []any{},
-	}
-	return snapshot, []FileIdentity{id}, nil
+	}, []FileIdentity{id}, nil
 }
 
-// VerifyFrozenInstallationSchema validates a freshly frozen runtime snapshot's
-// family platform, keys, schema version, and compiled JSON schema without
-// re-running FreezeInstallation.
 func VerifyFrozenInstallationSchema(ctx context.Context, snapshot map[string]any) error {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
 	}
-	family := ""
-	if snapshot != nil {
-		if inst, ok := asMap(snapshot["installation"]); ok {
-			family = stringVal(inst["family"])
-		}
-	}
-	if _, _, err := CheckFamilyPlatform(family); err != nil {
+	if _, _, err := CheckFamilyPlatform(strAt(mapAt(snapshot, "installation"), "family")); err != nil {
 		return err
 	}
-	sv, svOk := asInt64(snapshot["schema_version"])
-	if snapshot == nil || !hasExactKeys(snapshot, runtimeExpectedKeys) ||
-		!svOk || !isStrictInt(snapshot["schema_version"]) || sv != SchemaVersion ||
-		snapshot["definition"] != LocalRuntimeDefinition {
-		return &evidence.PreflightError{Code: "local_engine_runtime_invalid"}
+	missing := snapshot == nil || len(snapshot) != len(runtimeExpectedKeys) || slices.ContainsFunc(runtimeExpectedKeys, func(k string) bool { _, ok := snapshot[k]; return !ok })
+	if sv, ok := asInt64(snapshot["schema_version"]); missing || !ok || sv != SchemaVersion || snapshot["definition"] != LocalRuntimeDefinition {
+		return pfErr("local_engine_runtime_invalid")
 	}
-	if err := loadLocalEngineSchemas(); err != nil {
-		return err
+	if !checkObj(snapshot, runtimeRules) {
+		return planContractErr("local_engine_runtime", "invalid runtime snapshot")
 	}
-	return validateWithCompiled(rtCompiled, snapshot, "local_engine_runtime")
+	return nil
 }
 
-// VerifyInstallation mirrors platforms/local_engines/installation.py:verify_installation.
 func VerifyInstallation(ctx context.Context, snapshot map[string]any) ([]FileIdentity, error) {
 	if err := VerifyFrozenInstallationSchema(ctx, snapshot); err != nil {
 		return nil, err
 	}
-	inst, _ := asMap(snapshot["installation"])
-	_, files, err := FreezeInstallation(ctx, inst)
+	_, files, err := FreezeInstallation(ctx, mapAt(snapshot, "installation"))
 	return files, err
 }

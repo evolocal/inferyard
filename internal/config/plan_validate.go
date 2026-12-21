@@ -2,279 +2,297 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 
 	"inferyard/internal/evidence"
 )
 
-func validateExperimentDocument(data map[string]any) error {
-	if data == nil {
-		return &evidence.ContractError{Field: "experiment.schema_version", Reason: "unsupported schema version; explicit migration required"}
+type fieldRule struct {
+	req, nullable bool
+	check         func(any) bool
+}
+type fMap = map[string]fieldRule
+
+func reqF(c func(any) bool) fieldRule { return fieldRule{req: true, check: c} }
+func reqN(c func(any) bool) fieldRule { return fieldRule{req: true, nullable: true, check: c} }
+func optF(c func(any) bool) fieldRule { return fieldRule{nullable: true, check: c} }
+func objOf(rules fMap) func(any) bool { return func(v any) bool { return checkObj(v, rules) } }
+func strIn(vals ...string) func(any) bool {
+	return func(v any) bool { s, ok := v.(string); return ok && slices.Contains(vals, s) }
+}
+func intMin(lo int64) func(any) bool {
+	return func(v any) bool { n, ok := asInt64(v); return ok && n >= lo }
+}
+func intIn(vals ...int64) func(any) bool {
+	return func(v any) bool { n, ok := asInt64(v); return ok && slices.Contains(vals, n) }
+}
+func isAnyMap(v any) bool { _, ok := asMap(v); return ok }
+func numRange(lo, hi float64, ex bool) func(any) bool {
+	return func(v any) bool { f, ok := asFloat64(v); return ok && (f > lo || (!ex && f == lo)) && f <= hi }
+}
+func sliceOf(elem func(any) bool, nonEmpty bool) func(any) bool {
+	return func(v any) bool {
+		sl, ok := asSlice(v)
+		return ok && (!nonEmpty || len(sl) > 0) && !slices.ContainsFunc(sl, func(x any) bool { return !elem(x) })
 	}
-	if sv, ok := asInt64(data["schema_version"]); !ok || !isStrictInt(data["schema_version"]) || sv != SchemaVersion {
-		return &evidence.ContractError{Field: "experiment.schema_version", Reason: "unsupported schema version; explicit migration required"}
-	}
-	if err := loadPlanSchemas(); err != nil {
-		return err
-	}
-	if err := validateWithCompiled(experimentCompiled, data, "experiment"); err != nil {
-		return err
-	}
-	return validateExperimentSemantics(data)
 }
 
-func validatePlanDocument(data map[string]any) error {
-	if data == nil {
-		return &evidence.ContractError{Field: "plan.schema_version", Reason: "unsupported schema version; explicit migration required"}
+func checkObj(v any, rules fMap) bool {
+	m, ok := asMap(v)
+	if !ok {
+		return false
 	}
-	if sv, ok := asInt64(data["schema_version"]); !ok || !isStrictInt(data["schema_version"]) || sv != SchemaVersion {
-		return &evidence.ContractError{Field: "plan.schema_version", Reason: "unsupported schema version; explicit migration required"}
+	for k := range m {
+		if _, allowed := rules[k]; !allowed {
+			return false
+		}
 	}
-	if err := loadPlanSchemas(); err != nil {
-		return err
+	for k, r := range rules {
+		if val, exists := m[k]; !exists {
+			if r.req {
+				return false
+			}
+		} else if (val == nil && !r.nullable) || (val != nil && r.check != nil && !r.check(val)) {
+			return false
+		}
 	}
-	if err := validateWithCompiled(planCompiled, data, "plan"); err != nil {
-		return err
-	}
-	return validatePlanSemantics(data)
+	return true
 }
 
-func validateExperimentSemantics(data map[string]any) error {
-	if err := ValidateExperimentProfile(data); err != nil {
-		return err
+var (
+	reqStr, reqID, reqHex   = reqF(isNonEmpty), reqF(isIdent), reqF(isHex64)
+	reqPosInt, reqNonNegInt = reqF(intMin(1)), reqF(intMin(0))
+	numPos                  = numRange(0, math.MaxFloat64, true)
+	reqPosNum, reqBool      = reqF(numPos), reqF(isBoolVal)
+	isRefObj                = objOf(fMap{"path": reqStr, "sha256": reqHex})
+	namedArtListRule        = reqF(sliceOf(objOf(fMap{"name": reqStr, "sha256": reqHex}), true))
+	rawRecRule              = objOf(fMap{"sha256": reqHex, "text": reqF(func(v any) bool { s, ok := v.(string); return ok && len(s) > 0 && len(s) <= 1_000_000 })})
+	durProtoKeys            = []string{"duration_seconds", "max_requests", "window_seconds", "min_completed_per_case_per_window", "drain_timeout_seconds"}
+	experimentRules         = fMap{
+		"schema_version": reqF(intIn(SchemaVersion)), "experiment_id": reqID, "name": reqStr,
+		"definition_versions": reqF(objOf(fMap{"measurement": reqStr, "scoring": reqStr, "comparison": reqStr})),
+		"execution":           reqF(objOf(fMap{"concurrency": reqF(intIn(1)), "automatic_retries": reqF(intIn(0)), "order": reqF(strIn("fixed", "seeded")), "seed": reqN(intMin(0)), "service_transition": reqF(strIn("operator_verified"))})),
+		"comparison":          reqF(objOf(fMap{"mode": reqF(strIn("model", "config", "side-by-side", "engine")), "factor": reqN(isNonEmpty)})),
+		"budget":              reqF(objOf(fMap{"max_requests": reqPosInt, "max_wall_seconds": reqPosNum, "min_disk_bytes": reqPosInt, "min_available_memory_bytes": reqPosInt})),
+		"workloads":           reqF(sliceOf(isAnyMap, true)),
+		"profile":             optF(strIn(ContextSpeedProfile)), "capacity_stop": optF(strIn("first_failed_request")),
+		"environment_admission":   optF(objOf(fMap{"definition": reqF(strIn("environment-admission.v2")), "required_fields": reqF(sliceOf(strIn("ac_online", "profile", "governor", "epp", "macos_power_policy"), false))})),
+		"performance_environment": optF(objOf(fMap{"max_external_cpu_percent": reqF(numRange(0, 100, false)), "max_external_interval_seconds": reqF(numRange(0.1, 60, false))})),
+		"goodput_thresholds":      optF(objOf(fMap{"quality_state": reqF(strIn("pass")), "e2e_latency_ms_max": reqPosNum})),
+		"resource_comparison":     optF(objOf(fMap{"min_coverage_ratio": reqF(numRange(0, 1, true)), "max_window_offset_difference": reqF(numRange(0, 1, false)), "max_sample_gap_intervals": reqF(numRange(1, 10, false)), "min_baseline_samples": reqF(intMin(2))})),
+		"safety":                  optF(objOf(fMap{"interval_seconds": reqF(numRange(0.1, 60, false)), "max_external_cpu_percent": reqN(numRange(0, 100, false)), "check_environment": reqBool, "intel_pstate_no_turbo": optF(intIn(0, 1))})),
 	}
-	if err := validateEnvironmentAdmission(data, "experiment.environment_admission"); err != nil {
-		return err
+	workloadRules = fMap{
+		"workload_id": reqID, "purpose": reqF(strIn("quality", "performance", "position", "stability")), "config": reqF(isRefObj), "bundle": reqF(isRefObj),
+		"protocol": reqF(objOf(fMap{
+			"kind": reqF(strIn("fixed", "duration")), "case_ids": reqF(sliceOf(isIdent, true)),
+			"duration_seconds": optF(numPos), "max_requests": optF(intMin(1)), "window_seconds": optF(numPos),
+			"min_completed_per_case_per_window": optF(intMin(1)), "drain_timeout_seconds": optF(numPos),
+		})),
+		"repeats": reqPosInt, "timeout_seconds": reqPosNum, "overhead_budget_seconds": reqF(numRange(0, math.MaxFloat64, false)),
+		"input_target_tokens": reqN(intMin(1)), "output_budget_tokens": reqPosInt, "input_tolerance_tokens": optF(intMin(0)),
+		"output_mode": optF(strIn(FixedOutputMode)), "cache_protocol": optF(strIn("prism_prefix_reuse.v1")),
+		"model_lineage": optF(objOf(fMap{
+			"definition": reqF(strIn("declared_quantization_lineage.v1")), "base_repo": reqStr, "base_revision": reqF(isRevision),
+			"base_artifacts": namedArtListRule, "tokenizer_sha256": reqHex, "conversion_tool_sha256": reqHex, "conversion_recipe_sha256": reqHex,
+			"quantization_tool_sha256": reqHex, "quantization_recipe_sha256": reqHex, "output_sha256": reqHex, "packing": reqStr,
+		})),
+		"model_lineage_records": optF(objOf(fMap{"conversion": reqF(rawRecRule), "quantization": reqF(rawRecRule)})),
+		"repeat_case_orders":    optF(sliceOf(sliceOf(isIdent, true), true)),
+		"position_cases": optF(sliceOf(objOf(fMap{
+			"case_id": reqID, "family_id": reqID, "task_kind": reqF(strIn("retrieval", "dual_evidence")),
+			"prompt_sha256": reqHex, "body_start": reqNonNegInt, "body_end": reqPosInt,
+			"evidence_spans": reqF(sliceOf(objOf(fMap{"start": reqNonNegInt, "end": reqPosInt, "sha256": reqHex}), true)),
+		}), true)),
 	}
-	ex, _ := asMap(data["execution"])
-	comp, _ := asMap(data["comparison"])
-	if (ex["order"] == "seeded") != (ex["seed"] != nil) {
-		return &evidence.ContractError{Field: "experiment.execution.seed", Reason: "required exactly for seeded order"}
+	planRules = fMap{
+		"schema_version": reqF(intIn(SchemaVersion)), "plan_sha256": reqHex, "experiment": reqF(isAnyMap),
+		"runtime_bindings": reqF(sliceOf(objOf(fMap{"workload_id": reqID, "source_directory": reqStr, "config": reqF(isRefObj)}), false)),
+		"trials": reqF(sliceOf(objOf(fMap{
+			"trial_id": reqID, "workload_id": reqID, "repeat_index": reqNonNegInt, "case_order": reqF(sliceOf(isIdent, true)),
+			"request_limit": reqPosInt, "request_budget_seconds": reqPosNum, "total_budget_seconds": reqPosNum, "requires_service_handoff": reqBool,
+		}), true)),
+		"request_limit": reqPosInt, "request_budget_seconds": reqPosNum, "total_budget_seconds": reqPosNum, "limitations": reqF(sliceOf(isNonEmpty, false)),
 	}
-	if (comp["mode"] == "config") != (comp["factor"] != nil) {
-		return &evidence.ContractError{Field: "experiment.comparison.factor", Reason: "required exactly for config mode"}
-	}
-	workloads, _ := asSlice(data["workloads"])
-	wids := make([]string, 0, len(workloads))
-	for _, rw := range workloads {
-		wm, _ := asMap(rw)
-		wids = append(wids, stringVal(wm["workload_id"]))
-	}
-	if err := checkUniqueStrings(wids, "experiment.workloads"); err != nil {
-		return err
-	}
-	for i, rw := range workloads {
-		w, _ := asMap(rw)
-		wPath := fmt.Sprintf("experiment.workloads[%d]", i)
-		for _, f := range []string{"config", "bundle"} {
-			ref, _ := asMap(w[f])
-			if err := evidence.ValidateArtifactReference(ref, wPath+"."+f+".path"); err != nil {
-				return err
-			}
-		}
-		tol := int64(0)
-		if tRaw, exists := w["input_tolerance_tokens"]; exists {
-			tol, _ = asInt64(tRaw)
-		}
-		targetRaw := w["input_target_tokens"]
-		if targetRaw == nil && tol != 0 {
-			return &evidence.ContractError{Field: wPath + ".input_tolerance_tokens", Reason: "requires target and a positive lower bound"}
-		}
-		if targetRaw != nil {
-			target, _ := asInt64(targetRaw)
-			if tol >= target {
-				return &evidence.ContractError{Field: wPath + ".input_tolerance_tokens", Reason: "requires target and a positive lower bound"}
-			}
-		}
-		proto, _ := asMap(w["protocol"])
-		if _, hasOM := w["output_mode"]; hasOM && (w["purpose"] != "performance" || proto["kind"] != "fixed") {
-			return &evidence.ContractError{Field: wPath + ".output_mode", Reason: "requires fixed performance workload"}
-		}
-		caseIDs, _ := stringSlice(proto["case_ids"])
-		if err := checkUniqueStrings(caseIDs, wPath+".protocol.case_ids"); err != nil {
-			return err
-		}
-		if proto["kind"] == "duration" {
-			dur, _ := asFloat64(proto["duration_seconds"])
-			win, _ := asFloat64(proto["window_seconds"])
-			drain, _ := asFloat64(proto["drain_timeout_seconds"])
-			timeout, _ := asFloat64(w["timeout_seconds"])
-			if dur < 1e-9 || win < 1e-9 || drain < 1e-9 {
-				return &evidence.ContractError{Field: wPath + ".protocol", Reason: "duration below clock resolution"}
-			}
-			if dur/win > 100_000 {
-				return &evidence.ContractError{Field: wPath + ".protocol", Reason: "window expansion limit exceeded"}
-			}
-			if w["purpose"] != "stability" {
-				return &evidence.ContractError{Field: wPath + ".purpose", Reason: "duration requires stability purpose"}
-			}
-			if win > dur {
-				return &evidence.ContractError{Field: wPath + ".protocol.window_seconds", Reason: "exceeds duration"}
-			}
-			if drain < timeout {
-				return &evidence.ContractError{Field: wPath + ".protocol.drain_timeout_seconds", Reason: "below deadline"}
-			}
-		} else if w["purpose"] == "stability" {
-			return &evidence.ContractError{Field: wPath + ".protocol.kind", Reason: "stability requires duration protocol"}
-		}
+)
+
+func checkSchemaVer(data map[string]any, root string) error {
+	if sv, ok := asInt64(data["schema_version"]); !ok || sv != SchemaVersion {
+		return planContractErr(root+".schema_version", "unsupported schema version; explicit migration required")
 	}
 	return nil
 }
 
-func validatePlanSemantics(data map[string]any) error {
-	exp, _ := asMap(data["experiment"])
-	if err := validateExperimentSemantics(exp); err != nil {
+func validateExperimentDocument(data map[string]any) error {
+	return firstErr(checkSchemaVer(data, "experiment"), rejectNonJSONValue(data, "experiment"), checkExperiment(data))
+}
+
+func validatePlanDocument(data map[string]any) error {
+	if err := firstErr(checkSchemaVer(data, "plan"), rejectNonJSONValue(data, "plan")); err != nil {
+		return err
+	}
+	if !checkObj(data, planRules) {
+		return planContractErr("plan", "missing or invalid plan field")
+	}
+	exp := mapAt(data, "experiment")
+	if err := checkExperiment(exp); err != nil {
 		return err
 	}
 	trials, _ := asSlice(data["trials"])
 	if exp["profile"] == ContextSpeedProfile {
-		if len(trials) != 5 {
-			return &evidence.ContractError{Field: "plan.trials", Reason: "context speed requires frozen repeat order"}
-		}
 		for i, rt := range trials {
-			tm, _ := asMap(rt)
-			if ri, ok := asInt64(tm["repeat_index"]); !ok || ri != int64(i) {
-				return &evidence.ContractError{Field: "plan.trials", Reason: "context speed requires frozen repeat order"}
+			if len(trials) != 5 || intAt(asMapOrEmpty(rt), "repeat_index") != int64(i) {
+				return planContractErr("plan.trials", "context speed requires frozen repeat order")
 			}
 		}
 	}
-	trialIDs := make([]string, 0, len(trials))
-	for _, rt := range trials {
-		tm, _ := asMap(rt)
-		trialIDs = append(trialIDs, stringVal(tm["trial_id"]))
-	}
-	if err := checkUniqueStrings(trialIDs, "plan.trials"); err != nil {
-		return err
-	}
-	workloads := map[string]map[string]any{}
-	rawWorkloads, _ := asSlice(exp["workloads"])
-	for _, rw := range rawWorkloads {
-		wm, _ := asMap(rw)
-		workloads[stringVal(wm["workload_id"])] = wm
+	rawWLs, _ := asSlice(exp["workloads"])
+	workloads, repeats := make(map[string]map[string]any, len(rawWLs)), make(map[string][]int64, len(rawWLs))
+	for _, rw := range rawWLs {
+		w := asMapOrEmpty(rw)
+		wid := strAt(w, "workload_id")
+		workloads[wid], repeats[wid] = w, nil
 	}
 	bindings, _ := asSlice(data["runtime_bindings"])
-	bIDs := make([]string, 0, len(bindings))
-	bSet := map[string]bool{}
-	for _, rb := range bindings {
-		bm, _ := asMap(rb)
-		wid := stringVal(bm["workload_id"])
-		bIDs = append(bIDs, wid)
-		bSet[wid] = true
+	bIDs := make([]string, len(bindings))
+	for i, rb := range bindings {
+		b := asMapOrEmpty(rb)
+		bIDs[i] = strAt(b, "workload_id")
+		orig := strAt(b, "source_directory")
+		if err := evidence.ValidateArtifactReference(mapAt(b, "config"), "plan.runtime_bindings.config"); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(orig, "/") && !isWindowsAbsPath(orig) && !path.IsAbs(orig) {
+			return planContractErr("plan.runtime_bindings.source_directory", "requires absolute origin")
+		}
 	}
 	if err := checkUniqueStrings(bIDs, "plan.runtime_bindings"); err != nil {
 		return err
 	}
-	if len(bindings) > 0 {
-		if len(bSet) != len(workloads) {
-			return &evidence.ContractError{Field: "plan.runtime_bindings", Reason: "bindings must cover every workload"}
-		}
-		for wid := range workloads {
-			if !bSet[wid] {
-				return &evidence.ContractError{Field: "plan.runtime_bindings", Reason: "bindings must cover every workload"}
-			}
-		}
+	if len(bindings) > 0 && (len(bIDs) != len(workloads) || slices.ContainsFunc(bIDs, func(w string) bool { _, ok := workloads[w]; return !ok })) {
+		return planContractErr("plan.runtime_bindings", "bindings must cover every workload")
 	}
-	for _, rb := range bindings {
-		bm, _ := asMap(rb)
-		cfgRef, _ := asMap(bm["config"])
-		if err := evidence.ValidateArtifactReference(cfgRef, "plan.runtime_bindings.config"); err != nil {
-			return err
-		}
-		origin := stringVal(bm["source_directory"])
-		if !strings.HasPrefix(origin, "/") && !isWindowsAbsPath(origin) && !path.IsAbs(origin) {
-			return &evidence.ContractError{Field: "plan.runtime_bindings.source_directory", Reason: "requires absolute origin"}
-		}
-	}
-	return validatePlanTrialsAndTotals(data, exp, workloads, trials)
-}
-
-func validatePlanTrialsAndTotals(
-	data, exp map[string]any, workloads map[string]map[string]any, trials []any,
-) error {
-	ex, _ := asMap(exp["execution"])
-	repeats := map[string][]int64{}
-	for wid := range workloads {
-		repeats[wid] = nil
-	}
+	orderMode, trialIDs := strAt(mapAt(exp, "execution"), "order"), make([]string, len(trials))
 	var totalLimit int64
 	var totalReqSec, totalAllSec float64
 	for i, rt := range trials {
-		t, _ := asMap(rt)
-		tPath := fmt.Sprintf("plan.trials[%d]", i)
-		wid := stringVal(t["workload_id"])
+		tr, tPath := asMapOrEmpty(rt), fmt.Sprintf("plan.trials[%d]", i)
+		wid := strAt(tr, "workload_id")
+		trialIDs[i] = strAt(tr, "trial_id")
 		w, exists := workloads[wid]
 		if !exists {
-			return &evidence.ContractError{Field: tPath + ".workload_id", Reason: "unknown workload"}
+			return planContractErr(tPath+".workload_id", "unknown workload")
 		}
-		ri, _ := asInt64(t["repeat_index"])
-		repeats[wid] = append(repeats[wid], ri)
-		caseOrder, _ := stringSlice(t["case_order"])
-		if err := checkUniqueStrings(caseOrder, tPath+".case_order"); err != nil {
+		repeats[wid] = append(repeats[wid], intAt(tr, "repeat_index"))
+		trCases, _ := stringSlice(tr["case_order"])
+		wlCases, _ := stringSlice(mapAt(w, "protocol")["case_ids"])
+		if err := checkUniqueStrings(trCases, tPath+".case_order"); err != nil {
 			return err
-		}
-		proto, _ := asMap(w["protocol"])
-		protoCases, _ := stringSlice(proto["case_ids"])
-		if !sameStringSet(caseOrder, protoCases) {
-			return &evidence.ContractError{Field: tPath + ".case_order", Reason: "does not match frozen case set"}
-		}
-		if ex["order"] == "fixed" && !sameStringSlice(caseOrder, protoCases) {
-			return &evidence.ContractError{Field: tPath + ".case_order", Reason: "fixed order changed"}
 		}
 		limit, reqNum, totNum, err := workloadBudgetNums(w)
 		if err != nil {
 			return err
 		}
-		tLimit, _ := asInt64(t["request_limit"])
-		tReq, _ := asFloat64(t["request_budget_seconds"])
-		tTot, _ := asFloat64(t["total_budget_seconds"])
-		if tLimit != limit {
-			return &evidence.ContractError{Field: tPath + ".request_limit", Reason: "inconsistent request limit"}
+		trLim, trReq, trTot := intAt(tr, "request_limit"), floatAt(tr, "request_budget_seconds"), floatAt(tr, "total_budget_seconds")
+		if err := runChecks([]contractCheck{
+			{sameStringSet(trCases, wlCases), tPath + ".case_order", "does not match frozen case set"},
+			{orderMode != "fixed" || slices.Equal(trCases, wlCases), tPath + ".case_order", "fixed order changed"},
+			{trLim == limit, tPath + ".request_limit", "inconsistent request limit"},
+			{mathIsClose(trReq, reqNum.f), tPath + ".request_budget_seconds", "inconsistent budget"},
+			{mathIsClose(trTot, totNum.f), tPath + ".total_budget_seconds", "inconsistent total budget"},
+		}); err != nil {
+			return err
 		}
-		if !mathIsClose(tReq, reqNum.f) {
-			return &evidence.ContractError{Field: tPath + ".request_budget_seconds", Reason: "inconsistent budget"}
-		}
-		if !mathIsClose(tTot, totNum.f) {
-			return &evidence.ContractError{Field: tPath + ".total_budget_seconds", Reason: "inconsistent total budget"}
-		}
-		totalLimit += tLimit
-		totalReqSec += tReq
-		totalAllSec += tTot
+		totalLimit, totalReqSec, totalAllSec = totalLimit+trLim, totalReqSec+trReq, totalAllSec+trTot
+	}
+	if err := checkUniqueStrings(trialIDs, "plan.trials"); err != nil {
+		return err
 	}
 	for wid, indices := range repeats {
-		wantRepeats, _ := asInt64(workloads[wid]["repeats"])
-		if int64(len(indices)) != wantRepeats {
-			return &evidence.ContractError{Field: "plan.trials", Reason: "missing or duplicate repetition"}
+		slices.Sort(indices)
+		if int64(len(indices)) != intAt(workloads[wid], "repeats") {
+			return planContractErr("plan.trials", "missing or duplicate repetition")
 		}
-		sorted := append([]int64(nil), indices...)
-		sort.Slice(sorted, func(a, b int) bool { return sorted[a] < sorted[b] })
-		for idx, val := range sorted {
+		for idx, val := range indices {
 			if val != int64(idx) {
-				return &evidence.ContractError{Field: "plan.trials", Reason: "missing or duplicate repetition"}
+				return planContractErr("plan.trials", "missing or duplicate repetition")
 			}
 		}
 	}
-	pLimit, _ := asInt64(data["request_limit"])
-	pReq, _ := asFloat64(data["request_budget_seconds"])
-	pTot, _ := asFloat64(data["total_budget_seconds"])
-	budget, _ := asMap(exp["budget"])
-	maxReqs, _ := asInt64(budget["max_requests"])
-	maxWall, _ := asFloat64(budget["max_wall_seconds"])
-	if pLimit != totalLimit || !mathIsClose(pReq, totalReqSec) {
-		return &evidence.ContractError{Field: "plan", Reason: "totals do not match trials"}
+	docTot, bud := floatAt(data, "total_budget_seconds"), mapAt(exp, "budget")
+	wantHash, hErr := PlanHash(data)
+	return runChecks([]contractCheck{
+		{intAt(data, "request_limit") == totalLimit && mathIsClose(floatAt(data, "request_budget_seconds"), totalReqSec), "plan", "totals do not match trials"},
+		{mathIsClose(docTot, totalAllSec), "plan.total_budget_seconds", "totals do not match trials"},
+		{totalLimit <= intAt(bud, "max_requests") && docTot <= floatAt(bud, "max_wall_seconds"), "plan", "exceeds frozen budget"},
+		{hErr == nil && data["plan_sha256"] == wantHash, "plan.plan_sha256", "content hash mismatch"},
+	})
+}
+
+func checkExperiment(raw map[string]any) error {
+	if !checkObj(raw, experimentRules) {
+		return planContractErr("experiment", "missing or invalid experiment field")
 	}
-	if !mathIsClose(pTot, totalAllSec) {
-		return &evidence.ContractError{Field: "plan.total_budget_seconds", Reason: "totals do not match trials"}
+	rawWLs, _ := asSlice(raw["workloads"])
+	wids := make([]string, len(rawWLs))
+	for i, rw := range rawWLs {
+		w := asMapOrEmpty(rw)
+		if err := checkWorkload(w, fmt.Sprintf("experiment.workloads[%d]", i)); err != nil {
+			return err
+		}
+		wids[i] = strAt(w, "workload_id")
 	}
-	if totalLimit > maxReqs || pTot > maxWall {
-		return &evidence.ContractError{Field: "plan", Reason: "exceeds frozen budget"}
+	ex, comp := mapAt(raw, "execution"), mapAt(raw, "comparison")
+	return firstErr(
+		ValidateExperimentProfile(raw),
+		validateEnvironmentAdmission(raw, "experiment.environment_admission"),
+		runChecks([]contractCheck{
+			{(ex["order"] == "seeded") == (ex["seed"] != nil), "experiment.execution.seed", "required exactly for seeded order"},
+			{(comp["mode"] == "config") == (comp["factor"] != nil), "experiment.comparison.factor", "required exactly for config mode"},
+		}),
+		checkUniqueStrings(wids, "experiment.workloads"),
+	)
+}
+
+func checkWorkload(raw map[string]any, f string) error {
+	if !checkObj(raw, workloadRules) {
+		return planContractErr(f, "invalid workload field")
 	}
-	wantHash, err := PlanHash(data)
-	if err != nil || data["plan_sha256"] != wantHash {
-		return &evidence.ContractError{Field: "plan.plan_sha256", Reason: "content hash mismatch"}
+	proto := mapAt(raw, "protocol")
+	cases, _ := stringSlice(proto["case_ids"])
+	tol, purpose, kind := intAt(raw, "input_tolerance_tokens"), strAt(raw, "purpose"), strAt(proto, "kind")
+	target, hasTarget := asInt64(raw["input_target_tokens"])
+	if err := firstErr(
+		checkUniqueStrings(cases, f+".protocol.case_ids"),
+		evidence.ValidateArtifactReference(mapAt(raw, "config"), f+".config.path"),
+		evidence.ValidateArtifactReference(mapAt(raw, "bundle"), f+".bundle.path"),
+		runChecks([]contractCheck{
+			{!((raw["input_target_tokens"] == nil && tol != 0) || (hasTarget && tol >= target)), f + ".input_tolerance_tokens", "requires target and a positive lower bound"},
+			{raw["output_mode"] == nil || (purpose == "performance" && kind == "fixed"), f + ".output_mode", "requires fixed performance workload"},
+		}),
+	); err != nil {
+		return err
 	}
-	return nil
+	if kind == "fixed" {
+		return runChecks([]contractCheck{
+			{!slices.ContainsFunc(durProtoKeys, func(k string) bool { return proto[k] != nil }), f + ".protocol", "unexpected duration field in fixed protocol"},
+			{purpose != "stability", f + ".protocol.kind", "stability requires duration protocol"},
+		})
+	}
+	if slices.ContainsFunc(durProtoKeys, func(k string) bool { return proto[k] == nil }) {
+		return planContractErr(f+".protocol", "invalid duration protocol")
+	}
+	dur, win, drain := floatAt(proto, "duration_seconds"), floatAt(proto, "window_seconds"), floatAt(proto, "drain_timeout_seconds")
+	return runChecks([]contractCheck{
+		{dur >= 1e-9 && win >= 1e-9 && drain >= 1e-9, f + ".protocol", "duration below clock resolution"},
+		{dur/win <= 100_000, f + ".protocol", "window expansion limit exceeded"},
+		{purpose == "stability", f + ".purpose", "duration requires stability purpose"},
+		{win <= dur, f + ".protocol.window_seconds", "exceeds duration"},
+		{drain >= floatAt(raw, "timeout_seconds"), f + ".protocol.drain_timeout_seconds", "below deadline"},
+	})
 }
 
 func sameStringSet(a, b []string) bool {
@@ -285,22 +303,5 @@ func sameStringSet(a, b []string) bool {
 	for _, s := range a {
 		set[s] = true
 	}
-	for _, s := range b {
-		if !set[s] {
-			return false
-		}
-	}
-	return true
-}
-
-func sameStringSlice(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(b, func(s string) bool { return !set[s] })
 }

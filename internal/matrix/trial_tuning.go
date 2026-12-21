@@ -12,19 +12,13 @@ import (
 	"inferyard/internal/tuning"
 )
 
-func collectTrialTuningEvidence(
-	family string,
-	extraArgs []string,
-	runPath string,
-	studioDoc map[string]any,
-) *TrialTuningEvidence {
+func collectTrialTuningEvidence(family string, extraArgs []string, runPath string, studioDoc map[string]any) *TrialTuningEvidence {
 	startupPayload, noiseStatus, noiseReasons, observedFamily := readTrialEvidenceForTuning(runPath)
-
 	effFamily := strings.TrimSpace(family)
 	if effFamily == "" {
 		effFamily = strings.TrimSpace(observedFamily)
 	}
-	if effFamily == "" && startupPayload != nil {
+	if effFamily == "" {
 		effFamily = strings.TrimSpace(asString(startupPayload["family"]))
 	}
 
@@ -36,18 +30,12 @@ func collectTrialTuningEvidence(
 		cls = tuning.ClassifyArgs(effFamily, extraArgs)
 	}
 	lossyVal := cls.Lossy
-
 	ev := &TrialTuningEvidence{
-		EngineFamily:               effFamily,
-		Lossy:                      &lossyVal,
-		LossyReasons:               cloneStrings(cls.Reasons),
-		StartupParamsStatus:        paramStatus,
-		StartupParamsMismatchCount: paramMismatch,
+		EngineFamily: effFamily, Lossy: &lossyVal, LossyReasons: cloneStrings(cls.Reasons),
+		StartupParamsStatus: paramStatus, StartupParamsMismatchCount: paramMismatch,
 	}
 	if noiseStatus != "" {
-		ns := noiseStatus
-		ev.NoiseStatus = &ns
-		ev.NoiseReasons = cloneStrings(noiseReasons)
+		ev.NoiseStatus, ev.NoiseReasons = &noiseStatus, cloneStrings(noiseReasons)
 	}
 	if studioDoc != nil {
 		ev.CaseQualities = tuning.CaseQualitiesFromStudioReport(studioDoc, 0)
@@ -57,102 +45,79 @@ func collectTrialTuningEvidence(
 
 func resolveTrialTuningEvidence(trial Trial, params map[string]any, outcome TrialOutcome) *TrialTuningEvidence {
 	if outcome.Tuning != nil && outcome.Tuning.Lossy != nil {
-		return cloneTrialTuningEvidence(outcome.Tuning)
+		src := outcome.Tuning
+		out := &TrialTuningEvidence{
+			EngineFamily: src.EngineFamily, LossyReasons: cloneStrings(src.LossyReasons),
+			NoiseReasons: cloneStrings(src.NoiseReasons), CaseQualities: cloneStringMap(src.CaseQualities),
+		}
+		if src.Lossy != nil {
+			v := *src.Lossy
+			out.Lossy = &v
+		}
+		if src.StartupParamsStatus != nil {
+			s := *src.StartupParamsStatus
+			out.StartupParamsStatus = &s
+		}
+		if src.StartupParamsMismatchCount != nil {
+			n := *src.StartupParamsMismatchCount
+			out.StartupParamsMismatchCount = &n
+		}
+		if src.NoiseStatus != nil {
+			s := *src.NoiseStatus
+			out.NoiseStatus = &s
+		}
+		return out
 	}
-	family := trialEngineFamily(trial, params)
-	collected := collectTrialTuningEvidence(family, trial.ExtraArgs, outcome.RunPath, nil)
-	if outcome.Tuning == nil {
-		return collected
-	}
-	src := outcome.Tuning
-	out := *collected
-	if strings.TrimSpace(src.EngineFamily) != "" {
-		out.EngineFamily = strings.TrimSpace(src.EngineFamily)
-	}
-	if len(src.LossyReasons) > 0 {
-		out.LossyReasons = cloneStrings(src.LossyReasons)
-	}
-	if src.StartupParamsStatus != nil {
-		s := *src.StartupParamsStatus
-		out.StartupParamsStatus = &s
-	}
-	if src.StartupParamsMismatchCount != nil {
-		n := *src.StartupParamsMismatchCount
-		out.StartupParamsMismatchCount = &n
-	}
-	if src.NoiseStatus != nil {
-		s := *src.NoiseStatus
-		out.NoiseStatus = &s
-		out.NoiseReasons = cloneStrings(src.NoiseReasons)
-	} else if len(src.NoiseReasons) > 0 {
-		out.NoiseReasons = cloneStrings(src.NoiseReasons)
-	}
-	if len(src.CaseQualities) > 0 {
-		out.CaseQualities = cloneStringMap(src.CaseQualities)
+	out := *collectTrialTuningEvidence(trialEngineFamily(trial, params), trial.ExtraArgs, outcome.RunPath, nil)
+	if src := outcome.Tuning; src != nil {
+		if strings.TrimSpace(src.EngineFamily) != "" {
+			out.EngineFamily = strings.TrimSpace(src.EngineFamily)
+		}
+		if len(src.LossyReasons) > 0 {
+			out.LossyReasons = cloneStrings(src.LossyReasons)
+		}
+		if src.StartupParamsStatus != nil {
+			s := *src.StartupParamsStatus
+			out.StartupParamsStatus = &s
+		}
+		if src.StartupParamsMismatchCount != nil {
+			n := *src.StartupParamsMismatchCount
+			out.StartupParamsMismatchCount = &n
+		}
+		if src.NoiseStatus != nil {
+			s := *src.NoiseStatus
+			out.NoiseStatus, out.NoiseReasons = &s, cloneStrings(src.NoiseReasons)
+		} else if len(src.NoiseReasons) > 0 {
+			out.NoiseReasons = cloneStrings(src.NoiseReasons)
+		}
+		if len(src.CaseQualities) > 0 {
+			out.CaseQualities = cloneStringMap(src.CaseQualities)
+		}
 	}
 	return &out
 }
 
-func cloneTrialTuningEvidence(src *TrialTuningEvidence) *TrialTuningEvidence {
-	if src == nil {
-		return nil
-	}
-	out := &TrialTuningEvidence{
-		EngineFamily:  src.EngineFamily,
-		LossyReasons:  cloneStrings(src.LossyReasons),
-		NoiseReasons:  cloneStrings(src.NoiseReasons),
-		CaseQualities: cloneStringMap(src.CaseQualities),
-	}
-	if src.Lossy != nil {
-		v := *src.Lossy
-		out.Lossy = &v
-	}
-	if src.StartupParamsStatus != nil {
-		s := *src.StartupParamsStatus
-		out.StartupParamsStatus = &s
-	}
-	if src.StartupParamsMismatchCount != nil {
-		n := *src.StartupParamsMismatchCount
-		out.StartupParamsMismatchCount = &n
-	}
-	if src.NoiseStatus != nil {
-		s := *src.NoiseStatus
-		out.NoiseStatus = &s
-	}
-	return out
-}
-
-func readTrialEvidenceForTuning(runPath string) (
-	startupPayload map[string]any,
-	noiseStatus string,
-	noiseReasons []string,
-	observedFamily string,
-) {
+func readTrialEvidenceForTuning(runPath string) (map[string]any, string, []string, string) {
 	trimmed := strings.TrimSpace(runPath)
-	if trimmed == "" {
-		return nil, "", nil, ""
-	}
-	info, err := os.Stat(trimmed)
-	if err != nil || !info.IsDir() {
+	if info, err := os.Stat(trimmed); trimmed == "" || err != nil || !info.IsDir() {
 		return nil, "", nil, ""
 	}
 	if isRegularNoSymlinkFile(filepath.Join(trimmed, "batch.json")) {
 		return readBatchEvidenceForTuning(trimmed)
 	}
-
-	td, rErr := analysis.ReadTrial(trimmed, analysis.ReadTrialOptions{})
-	if rErr != nil && evidence.IsEvidenceCode(rErr, "manifest_missing_unsealed_run") {
-		td, rErr = analysis.ReadTrial(trimmed, analysis.ReadTrialOptions{AllowUnsealed: true})
+	td, err := analysis.ReadTrial(trimmed, analysis.ReadTrialOptions{})
+	if err != nil && evidence.IsEvidenceCode(err, "manifest_missing_unsealed_run") {
+		td, err = analysis.ReadTrial(trimmed, analysis.ReadTrialOptions{AllowUnsealed: true})
 	}
-	if rErr == nil && td != nil {
+	var startupPayload map[string]any
+	var noiseStatus, observedFamily string
+	var noiseReasons []string
+	if err == nil && td != nil {
 		if mc := asMap(td.Summary["measurement_context"]); mc != nil {
 			assessed := tuning.AssessNoise(tuning.NoiseSignalsFromMeasurementContext(mc))
-			noiseStatus = assessed.Status
-			noiseReasons = assessed.Reasons
+			noiseStatus, noiseReasons = assessed.Status, assessed.Reasons
 		}
-		if eng := asMap(td.Config["engine"]); eng != nil {
-			observedFamily = asString(eng["family"])
-		}
+		observedFamily = asString(asMap(td.Config["engine"])["family"])
 		if td.Evidence != nil {
 			if obs, oErr := td.Evidence.Observation("startup_parameters", "pre_idle", ""); oErr == nil && len(obs) > 0 {
 				startupPayload = obs
@@ -165,39 +130,40 @@ func readTrialEvidenceForTuning(runPath string) (
 	return startupPayload, noiseStatus, noiseReasons, observedFamily
 }
 
-func readBatchEvidenceForTuning(batchDir string) (
-	startupPayload map[string]any,
-	noiseStatus string,
-	noiseReasons []string,
-	observedFamily string,
-) {
+func readBatchEvidenceForTuning(batchDir string) (map[string]any, string, []string, string) {
 	ctx := context.Background()
-	var (
-		runs []*analysis.BatchRun
-	)
+	var runs []*analysis.BatchRun
 	if inputs, err := analysis.ReadContextSpeedInputs(ctx, batchDir); err == nil && inputs != nil && len(inputs.Runs) > 0 {
-		runs = selectBatchRunsForTuning(ctx, inputs)
+		runs = inputs.Runs
+		if projected, pErr := analysis.ProjectContextSpeed(ctx, inputs); pErr == nil {
+			if validIDs := validContextSpeedTrialIDs(projected); len(validIDs) > 0 {
+				var filtered []*analysis.BatchRun
+				for _, run := range inputs.Runs {
+					if run != nil && run.Trial != nil && validIDs[asString(run.Trial.Run["trial_id"])] {
+						filtered = append(filtered, run)
+					}
+				}
+				if len(filtered) > 0 {
+					runs = filtered
+				}
+			}
+		}
 	}
 
-	var (
-		noiseStatuses   []string
-		noiseReasonSet  = make(map[string]struct{})
-		totalMismatch   int64
-		totalUnverified int64
-		totalVerified   int64
-		hasStartupObs   bool
-		firstParams     map[string]any
-		firstObsFamily  string
-	)
+	var noiseStatuses []string
+	noiseReasonSet := map[string]struct{}{}
+	var totalMismatch, totalUnverified, totalVerified int64
+	var hasObs bool
+	var firstParams map[string]any
+	var firstObsFamily, observedFamily string
+
 	recordObs := func(obs map[string]any) {
 		if obs == nil {
 			return
 		}
-		hasStartupObs = true
+		hasObs = true
 		m, u, v, params := extractStartupParamsCounts(obs)
-		totalMismatch += m
-		totalUnverified += u
-		totalVerified += v
+		totalMismatch, totalUnverified, totalVerified = totalMismatch+m, totalUnverified+u, totalVerified+v
 		if firstObsFamily == "" {
 			firstObsFamily = strings.TrimSpace(asString(obs["family"]))
 		}
@@ -240,78 +206,37 @@ func readBatchEvidenceForTuning(batchDir string) (
 
 	if len(runs) > 0 {
 		for _, run := range runs {
-			if run == nil {
-				continue
+			if run != nil {
+				recordTrial(run.Trial, run.Path)
 			}
-			recordTrial(run.Trial, run.Path)
 		}
 	} else if entries, err := os.ReadDir(filepath.Join(batchDir, "runs")); err == nil {
-		names := make([]string, 0, len(entries))
 		for _, ent := range entries {
 			if ent.IsDir() {
-				names = append(names, ent.Name())
+				subPath := filepath.Join(batchDir, "runs", ent.Name())
+				td, _ := analysis.ReadTrial(subPath, analysis.ReadTrialOptions{AllowUnsealed: true})
+				recordTrial(td, subPath)
 			}
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			subPath := filepath.Join(batchDir, "runs", name)
-			td, rErr := analysis.ReadTrial(subPath, analysis.ReadTrialOptions{AllowUnsealed: true})
-			if rErr != nil {
-				td = nil
-			}
-			recordTrial(td, subPath)
 		}
 	}
 
-	noiseStatus = tuning.CombineNoiseStatus(noiseStatuses...)
-	if len(noiseReasonSet) > 0 {
-		noiseReasons = make([]string, 0, len(noiseReasonSet))
-		for r := range noiseReasonSet {
-			noiseReasons = append(noiseReasons, r)
-		}
-		sort.Strings(noiseReasons)
+	var noiseReasons []string
+	for r := range noiseReasonSet {
+		noiseReasons = append(noiseReasons, r)
 	}
-	if hasStartupObs {
+	sort.Strings(noiseReasons)
+	var startupPayload map[string]any
+	if hasObs {
 		startupPayload = map[string]any{
-			"family":     firstObsFamily,
-			"parameters": firstParams,
-			"summary": map[string]any{
-				"mismatch_count":   totalMismatch,
-				"unverified_count": totalUnverified,
-				"verified_count":   totalVerified,
-			},
+			"family": firstObsFamily, "parameters": firstParams,
+			"summary": map[string]any{"mismatch_count": totalMismatch, "unverified_count": totalUnverified, "verified_count": totalVerified},
 		}
 	}
-	return startupPayload, noiseStatus, noiseReasons, observedFamily
-}
-
-func selectBatchRunsForTuning(ctx context.Context, inputs *analysis.ContextSpeedInputs) []*analysis.BatchRun {
-	if inputs == nil || len(inputs.Runs) == 0 {
-		return nil
-	}
-	projected, err := analysis.ProjectContextSpeed(ctx, inputs)
-	if err != nil {
-		return inputs.Runs
-	}
-	validIDs := validContextSpeedTrialIDs(projected)
-	if len(validIDs) == 0 {
-		return inputs.Runs
-	}
-	filtered := make([]*analysis.BatchRun, 0, len(validIDs))
-	for _, run := range inputs.Runs {
-		if run != nil && run.Trial != nil && validIDs[asString(run.Trial.Run["trial_id"])] {
-			filtered = append(filtered, run)
-		}
-	}
-	if len(filtered) == 0 {
-		return inputs.Runs
-	}
-	return filtered
+	return startupPayload, tuning.CombineNoiseStatus(noiseStatuses...), noiseReasons, observedFamily
 }
 
 func scanStartupParamsObservation(runPath string) map[string]any {
-	_, _, exists, err := evidence.ResolveLogName(runPath, "observations.jsonl")
-	if err != nil || !exists {
+	if _, _, exists, err := evidence.ResolveLogName(runPath, "observations.jsonl"); err != nil || !exists {
 		return nil
 	}
 	rows, _, err := evidence.ReadLogJSONL(runPath, "observations.jsonl", true)
@@ -320,11 +245,10 @@ func scanStartupParamsObservation(runPath string) map[string]any {
 	}
 	var payload map[string]any
 	for _, row := range rows {
-		if asString(row["kind"]) != "startup_parameters" || asString(row["stage"]) != "pre_idle" {
-			continue
-		}
-		if p := asMap(row["payload"]); p != nil {
-			payload = p
+		if asString(row["kind"]) == "startup_parameters" && asString(row["stage"]) == "pre_idle" {
+			if p := asMap(row["payload"]); p != nil {
+				payload = p
+			}
 		}
 	}
 	return payload
@@ -334,21 +258,18 @@ func extractStartupParamsCounts(payload map[string]any) (int64, int64, int64, ma
 	if payload == nil {
 		return 0, 0, 0, nil
 	}
-	params := asMap(payload["parameters"])
-	summary := asMap(payload["summary"])
-
-	mismatchCount, hasMismatch := extractNonNegInt64(summary, "mismatch_count")
-	unverifiedCount, hasUnverified := extractNonNegInt64(summary, "unverified_count")
-	verifiedCount, hasVerified := extractNonNegInt64(summary, "verified_count")
-
-	if !hasMismatch || !hasUnverified || !hasVerified {
+	params, summary := asMap(payload["parameters"]), asMap(payload["summary"])
+	nonNeg := func(k string) (int64, bool) {
+		v, ok := optionalInt64(summary[k])
+		return v, ok && v >= 0
+	}
+	m, okM := nonNeg("mismatch_count")
+	u, okU := nonNeg("unverified_count")
+	v, okV := nonNeg("verified_count")
+	if !okM || !okU || !okV {
 		var pm, pu, pv int64
 		for _, raw := range params {
-			entry := asMap(raw)
-			if entry == nil {
-				continue
-			}
-			switch strings.ToLower(strings.TrimSpace(asString(entry["status"]))) {
+			switch strings.ToLower(strings.TrimSpace(asString(asMap(raw)["status"]))) {
 			case "mismatch":
 				pm++
 			case "unverified":
@@ -357,39 +278,36 @@ func extractStartupParamsCounts(payload map[string]any) (int64, int64, int64, ma
 				pv++
 			}
 		}
-		if !hasMismatch {
-			mismatchCount = pm
+		if !okM {
+			m = pm
 		}
-		if !hasUnverified {
-			unverifiedCount = pu
+		if !okU {
+			u = pu
 		}
-		if !hasVerified {
-			verifiedCount = pv
+		if !okV {
+			v = pv
 		}
 	}
-	return mismatchCount, unverifiedCount, verifiedCount, params
+	return m, u, v, params
 }
 
 func extractStartupParamsSummary(payload map[string]any) (*string, *int64, map[string]any) {
 	if payload == nil {
 		return nil, nil, nil
 	}
-	mismatchCount, unverifiedCount, verifiedCount, params := extractStartupParamsCounts(payload)
-
-	mc := mismatchCount
+	m, u, v, params := extractStartupParamsCounts(payload)
 	var statusPtr *string
-	switch {
-	case mismatchCount > 0:
-		s := "mismatch"
-		statusPtr = &s
-	case unverifiedCount > 0:
-		s := "unverified"
-		statusPtr = &s
-	case verifiedCount > 0:
-		s := "verified"
-		statusPtr = &s
+	for _, pair := range []struct {
+		ok bool
+		s  string
+	}{{m > 0, "mismatch"}, {u > 0, "unverified"}, {v > 0, "verified"}} {
+		if pair.ok {
+			s := pair.s
+			statusPtr = &s
+			break
+		}
 	}
-	return statusPtr, &mc, params
+	return statusPtr, &m, params
 }
 
 func applyTrialTuningEvidence(rec map[string]any, ev *TrialTuningEvidence) {
@@ -399,11 +317,14 @@ func applyTrialTuningEvidence(rec map[string]any, ev *TrialTuningEvidence) {
 	if ev.Lossy != nil {
 		rec["lossy"] = *ev.Lossy
 	}
-	if len(ev.LossyReasons) > 0 {
-		rec["lossy_reasons"] = cloneStrings(ev.LossyReasons)
-	} else {
-		delete(rec, "lossy_reasons")
+	setOrDel := func(k string, cond bool, val any) {
+		if cond {
+			rec[k] = val
+		} else {
+			delete(rec, k)
+		}
 	}
+	setOrDel("lossy_reasons", len(ev.LossyReasons) > 0, cloneStrings(ev.LossyReasons))
 	if ev.StartupParamsStatus != nil && *ev.StartupParamsStatus != "" {
 		rec["startup_params_status"] = *ev.StartupParamsStatus
 	} else {
@@ -419,9 +340,5 @@ func applyTrialTuningEvidence(rec map[string]any, ev *TrialTuningEvidence) {
 	} else {
 		delete(rec, "noise_status")
 	}
-	if len(ev.NoiseReasons) > 0 {
-		rec["noise_reasons"] = cloneStrings(ev.NoiseReasons)
-	} else {
-		delete(rec, "noise_reasons")
-	}
+	setOrDel("noise_reasons", len(ev.NoiseReasons) > 0, cloneStrings(ev.NoiseReasons))
 }

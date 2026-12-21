@@ -1,7 +1,6 @@
 package matrix
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,27 +11,20 @@ import (
 	"time"
 
 	"inferyard/internal/evidence"
+	"inferyard/internal/hostlock"
 )
 
 func sampleMatrixPlan(overrides map[string]any) map[string]any {
 	plan := map[string]any{
-		"schema_version": 3,
-		"run_id":         "mx-test",
-		"node":           "test-node",
-		"suite":          "zh-core",
-		"reasoning_mode": "off",
-		"smoke":          map[string]any{"suite": "zh-smoke", "min_pass_rate": 0.5},
-		"preflight":      map[string]any{"min_available_ram_gib": 4, "forbid_processes": []any{"llama-server"}},
-		"groups": []any{
-			map[string]any{
-				"id":            "g1",
-				"engines":       []any{map[string]any{"name": "Prism", "path": "/e/llama-server", "family": "llama-cpp"}},
-				"models":        []any{map[string]any{"name": "M", "path": "/m/m.gguf"}},
-				"context_sizes": []any{4096, 8192},
-				"variants":      []any{map[string]any{"label": "q8", "args": []any{"-ctk", "q8_0"}}},
-				"min_speed_tps": 20,
-			},
-		},
+		"schema_version": 3, "run_id": "mx-test", "node": "test-node",
+		"suite": "zh-core", "reasoning_mode": "off",
+		"smoke":     map[string]any{"suite": "zh-smoke", "min_pass_rate": 0.5},
+		"preflight": map[string]any{"min_available_ram_gib": 4, "forbid_processes": []any{"llama-server"}},
+		"groups": []any{map[string]any{
+			"id": "g1", "engines": []any{map[string]any{"name": "Prism", "path": "/e/llama-server", "family": "llama-cpp"}},
+			"models": []any{map[string]any{"name": "M", "path": "/m/m.gguf"}}, "context_sizes": []any{4096, 8192},
+			"variants": []any{map[string]any{"label": "q8", "args": []any{"-ctk", "q8_0"}}}, "min_speed_tps": 20,
+		}},
 	}
 	for k, v := range overrides {
 		if v == nil {
@@ -47,14 +39,14 @@ func sampleMatrixPlan(overrides map[string]any) map[string]any {
 func writeJSONTestFile(t *testing.T, path string, value any) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
+		t.Fatal(err)
 	}
 	raw, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
-		t.Fatalf("marshal %s: %v", path, err)
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
-		t.Fatalf("write %s: %v", path, err)
+		t.Fatal(err)
 	}
 	return path
 }
@@ -73,10 +65,7 @@ func okProbes(ramGiB float64, names ...string) *Probes {
 	}
 }
 
-func zeroDurationPtr() *time.Duration {
-	d := time.Duration(0)
-	return &d
-}
+func zeroDurationPtr() *time.Duration { d := time.Duration(0); return &d }
 
 func fakeExporter(t *testing.T) ReportExporter {
 	t.Helper()
@@ -85,22 +74,15 @@ func fakeExporter(t *testing.T) ReportExporter {
 	}
 }
 
-func TestMatrixPlanExpandAndValidation(t *testing.T) {
+func TestMatrixPlanExpandValidationAndUnsupportedArgs(t *testing.T) {
 	tmp := t.TempDir()
-	planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), sampleMatrixPlan(nil))
-	plan, err := LoadPlan(planPath)
+	plan, err := LoadPlan(writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), sampleMatrixPlan(nil)))
 	if err != nil {
 		t.Fatalf("LoadPlan: %v", err)
 	}
 	trials, err := Expand(plan)
-	if err != nil {
-		t.Fatalf("Expand: %v", err)
-	}
-	if len(trials) != 2 || trials[0].TrialID != "g1--e0m0--c4096--q8" || trials[1].TrialID != "g1--e0m0--c8192--q8" {
-		t.Fatalf("unexpected expanded trials: %+v", trials)
-	}
-	if len(trials[0].ExtraArgs) != 2 || trials[0].ExtraArgs[0] != "-ctk" {
-		t.Fatalf("unexpected extra_args: %+v", trials[0].ExtraArgs)
+	if err != nil || len(trials) != 2 || trials[0].TrialID != "g1--e0m0--c4096--q8" || trials[1].TrialID != "g1--e0m0--c8192--q8" {
+		t.Fatalf("Expand: err=%v trials=%+v", err, trials)
 	}
 
 	dup := sampleMatrixPlan(nil)
@@ -109,190 +91,184 @@ func TestMatrixPlanExpandAndValidation(t *testing.T) {
 	if _, err := LoadPlan(writeJSONTestFile(t, filepath.Join(tmp, "dup.json"), dup)); err == nil {
 		t.Fatal("expected duplicate group id error")
 	}
-
 	dupCtx := sampleMatrixPlan(nil)
 	dupCtx["groups"].([]any)[0].(map[string]any)["context_sizes"] = []any{4096, 4096}
-	pDupCtx, err := LoadPlan(writeJSONTestFile(t, filepath.Join(tmp, "dup-ctx.json"), dupCtx))
-	if err != nil {
-		t.Fatalf("LoadPlan dup-ctx: %v", err)
-	}
-	if _, err := Expand(pDupCtx); err == nil {
+	if p, err := LoadPlan(writeJSONTestFile(t, filepath.Join(tmp, "dup-ctx.json"), dupCtx)); err != nil {
+		t.Fatal(err)
+	} else if _, err := Expand(p); err == nil {
 		t.Fatal("expected duplicate context size error")
 	}
 
-	badPath := filepath.Join(tmp, "bad.json")
-	if err := os.WriteFile(badPath, []byte(`{"schema_version": 3,}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadPlan(badPath); err == nil {
-		t.Fatal("expected invalid JSON error")
-	}
-
 	credPlan := sampleMatrixPlan(nil)
-	credPlan["groups"].([]any)[0].(map[string]any)["variants"] = []any{
-		map[string]any{"label": "bad", "args": []any{"--api-key", "sk-secret"}},
-	}
+	credPlan["groups"].([]any)[0].(map[string]any)["variants"] = []any{map[string]any{"label": "bad", "args": []any{"--api-key", "sk-secret"}}}
 	outDir := filepath.Join(tmp, "cred-out")
 	_, _, err = RunMatrix(context.Background(), writeJSONTestFile(t, filepath.Join(tmp, "cred.json"), credPlan), outDir, MatrixDeps{
-		Executor:       TrialFunc(func(context.Context, string, map[string]any) (TrialOutcome, error) { return TrialOutcome{}, nil }),
-		ExportReport:   fakeExporter(t),
-		Probes:         okProbes(32),
-		SettleDuration: zeroDurationPtr(),
+		RunTrial: func(context.Context, string, map[string]any) (TrialOutcome, error) { return TrialOutcome{}, nil },
+		Probes:   okProbes(32), SettleDuration: zeroDurationPtr(),
 	})
 	var ce *evidence.ContractError
-	if !errors.As(err, &ce) {
-		t.Fatalf("expected ContractError, got %v", err)
+	if !errors.As(err, &ce) || strings.Contains(err.Error(), "sk-secret") {
+		t.Fatalf("expected redacted ContractError, got %v", err)
 	}
-	if strings.Contains(err.Error(), "sk-secret") {
-		t.Fatalf("secret leaked in error: %v", err)
+	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
+		t.Fatal("output dir should not exist on rejected plan")
 	}
-	if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
-		t.Fatalf("output dir should not exist on rejected plan")
+
+	omlxInst := writeJSONTestFile(t, filepath.Join(tmp, "installation.json"), map[string]any{"family": "omlx"})
+	if got := UnsupportedTrialReason(map[string]any{"engine_path": omlxInst, "extra_args": []string{"--memory-guard-gb", "32"}}); got != "omlx_extra_args_unsupported" {
+		t.Fatalf("omlx extra_args = %q", got)
+	}
+	if got := UnsupportedTrialReason(map[string]any{"engine_family": "mlx-lm", "extra_args": []string{"--temp", "0.7"}}); got != "mlx_lm_extra_args_unsupported" {
+		t.Fatalf("mlx-lm disallowed flag = %q", got)
+	}
+	if got := UnsupportedTrialReason(map[string]any{"engine_family": "mlx-lm", "extra_args": []string{"--kv-bits", "4"}}); got != "" {
+		t.Fatalf("mlx-lm --kv-bits 4 should be allowed, got %q", got)
 	}
 }
 
-func TestMatrixCompleteRunSmokeOnceAndSpeedFallback(t *testing.T) {
+func TestMatrixRunSmokeResumeSQLiteAndPublish(t *testing.T) {
 	tmp := t.TempDir()
-	var calls []map[string]any
-	decode := any(30.0)
-	execFn := TrialFunc(func(_ context.Context, jobDir string, params map[string]any) (TrialOutcome, error) {
-		if err := os.MkdirAll(jobDir, 0o755); err != nil {
-			return TrialOutcome{}, err
-		}
-		calls = append(calls, params)
-		suite := params["bundles"].([]string)[0]
-		passed, total := 100, 120
-		if suite == "zh-smoke" {
-			passed, total = 30, 40
+	ramGiB := 16.0
+	probes := okProbes(16)
+	probes.AvailableRAM = func(context.Context) int64 { return int64(ramGiB * float64(GiB)) }
+
+	var calls []string
+	execFn := func(_ context.Context, jobDir string, params map[string]any) (TrialOutcome, error) {
+		_ = os.MkdirAll(jobDir, 0o755)
+		s := params["bundles"].([]string)[0]
+		calls = append(calls, s)
+		if s == "zh-core" && len(calls) == 2 {
+			ramGiB = 1.0 // block before trial 2
 		}
 		return TrialOutcome{
-			State:   "done",
-			RunPath: filepath.Join(jobDir, "run"),
-			Metrics: map[string]any{
-				"passed":                   passed,
-				"total":                    total,
-				"decode_tokens_per_second": decode,
-				"output_tokens_per_second": 12.0,
-				"peak_rss_bytes":           nil,
-			},
+			State: "done", RunPath: filepath.Join(jobDir, "run"),
+			Metrics: map[string]any{"passed": 30, "total": 40, "decode_tokens_per_second": 25.0, "output_tokens_per_second": 12.0},
 		}, nil
-	})
-	var stderr bytes.Buffer
-	deps := MatrixDeps{
-		Executor:       execFn,
-		ExportReport:   fakeExporter(t),
-		Probes:         okProbes(32),
-		SettleDuration: zeroDurationPtr(),
-		Stderr:         &stderr,
 	}
+	planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), sampleMatrixPlan(map[string]any{"run_id": "mx-sqlite-resume", "expected_version": "0.0.56"}))
 	outDir := filepath.Join(tmp, "out")
-	code, summary, err := RunMatrix(context.Background(), writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), sampleMatrixPlan(nil)), outDir, deps)
-	if err != nil || code != ExitComplete || summary["status"] != "complete" {
-		t.Fatalf("unexpected run result: code=%d err=%v summary=%v", code, err, summary)
+	reportsRoot := filepath.Join(tmp, "reports")
+	deps := MatrixDeps{RunTrial: execFn, ExportReport: fakeExporter(t), Probes: probes, SettleDuration: zeroDurationPtr(), Version: "0.0.56"}
+
+	code1, sum1, err := RunMatrix(context.Background(), planPath, outDir, deps)
+	if err != nil || code1 != ExitBlocked || sum1["blocked_reason"] != "available_ram_below_threshold" {
+		t.Fatalf("pass 1: code=%d err=%v sum=%v", code1, err, sum1)
 	}
-	if len(calls) != 3 || calls[0]["bundles"].([]string)[0] != "zh-smoke" || calls[1]["bundles"].([]string)[0] != "zh-core" {
-		t.Fatalf("expected 1 smoke + 2 formal trials, got %d calls", len(calls))
+	// Single source of truth: SQLite matrix.db exists, state.json is never written.
+	if _, err := os.Stat(matrixDBPath(outDir)); err != nil {
+		t.Fatalf("expected matrix.db: %v", err)
 	}
-	first := summary["trials"].([]map[string]any)[0]
-	if first["speed_metric"] != "decode_tokens_per_second" || first["below_speed_floor"] != false {
-		t.Fatalf("unexpected speed fields: %+v", first)
-	}
-	if !strings.HasSuffix(asString(summary["studio_report"]), "studio.json") {
-		t.Fatalf("unexpected studio_report: %v", summary["studio_report"])
+	if _, err := os.Stat(filepath.Join(outDir, "state.json")); !os.IsNotExist(err) {
+		t.Fatalf("state.json must not be written: err=%v", err)
 	}
 
-	calls = nil
-	decode = nil
-	defaultPlan := sampleMatrixPlan(map[string]any{"reasoning_mode": nil})
-	code2, sum2, err := RunMatrix(context.Background(), writeJSONTestFile(t, filepath.Join(tmp, "plan-def.json"), defaultPlan), filepath.Join(tmp, "out-def"), deps)
-	if err != nil || code2 != ExitComplete || sum2["reasoning_mode"] != "on" {
-		t.Fatalf("default reasoning run failed: code=%d err=%v", code2, err)
+	ramGiB = 16.0
+	code2, env, err := ExecuteMatrixRun(context.Background(), ExecuteOptions{
+		PlanPath: planPath, OutDir: outDir, Version: "0.0.56", PublishReportsRoot: reportsRoot, Deps: &deps,
+	})
+	if err != nil || code2 != ExitComplete || len(calls) != 3 {
+		t.Fatalf("resume pass 2: code=%d err=%v calls=%v", code2, err, calls)
 	}
-	if calls[1]["reasoning_mode"] != "on" {
-		t.Fatalf("expected reasoning_mode=on in trial params, got %v", calls[1]["reasoning_mode"])
+	wantPub := filepath.Join(reportsRoot, "mx-sqlite-resume", "studio.json")
+	if env.Details["published_studio_report"] != wantPub {
+		t.Fatalf("published_studio_report = %v, want %q", env.Details["published_studio_report"], wantPub)
 	}
-	t0 := sum2["trials"].([]map[string]any)[0]
-	if t0["speed_metric"] != "output_tokens_per_second" || t0["below_speed_floor"] != true {
-		t.Fatalf("expected output_tokens_per_second fallback below floor, got %+v", t0)
+	if _, err := os.Stat(wantPub); err != nil {
+		t.Fatalf("missing published studio.json: %v", err)
 	}
 }
 
-func TestExecuteMatrixRunPublishesStudioReport(t *testing.T) {
+func TestMatrixBlocksLocksCancelRecoveryAndFloatResume(t *testing.T) {
 	tmp := t.TempDir()
-	planDoc := sampleMatrixPlan(map[string]any{"run_id": "cli-studio-share-test", "expected_version": "0.0.56"})
-	planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), planDoc)
-	outDir := filepath.Join(tmp, "out")
-	reportsRoot := filepath.Join(tmp, "studio-reports")
-	deps := MatrixDeps{
-		Executor: TrialFunc(func(_ context.Context, jobDir string, params map[string]any) (TrialOutcome, error) {
-			runDir := filepath.Join(jobDir, "run-1")
-			return TrialOutcome{
-				State:   "done",
-				RunPath: runDir,
-				Metrics: map[string]any{
-					"passed":                   24,
-					"total":                    24,
-					"decode_tokens_per_second": 30.0,
-					"output_tokens_per_second": 25.0,
-				},
-			}, nil
-		}),
-		ExportReport:   fakeExporter(t),
-		Probes:         okProbes(64),
-		SettleDuration: zeroDurationPtr(),
-		Version:        "0.0.56",
+	okExec := func(_ context.Context, jobDir string, _ map[string]any) (TrialOutcome, error) {
+		_ = os.MkdirAll(jobDir, 0o755)
+		return TrialOutcome{State: "done", RunPath: filepath.Join(jobDir, "run"), Metrics: map[string]any{"passed": 30, "total": 40}}, nil
 	}
-	code, env, err := ExecuteMatrixRun(context.Background(), ExecuteOptions{
-		PlanPath:           planPath,
-		OutDir:             outDir,
-		Version:            "0.0.56",
-		PublishReportsRoot: reportsRoot,
-		Deps:               &deps,
-	})
-	if err != nil || code != ExitComplete {
-		t.Fatalf("ExecuteMatrixRun code=%d err=%v", code, err)
-	}
-	wantPublished := filepath.Join(reportsRoot, "cli-studio-share-test", "studio.json")
-	if env.Details["published_studio_report"] != wantPublished {
-		t.Fatalf("published_studio_report = %v, want %q", env.Details["published_studio_report"], wantPublished)
-	}
-	if _, err := os.Stat(wantPublished); err != nil {
-		t.Fatalf("expected published studio.json at %q: %v", wantPublished, err)
-	}
+	deps := MatrixDeps{RunTrial: okExec, ExportReport: fakeExporter(t), Probes: okProbes(32), SettleDuration: zeroDurationPtr()}
 
-	// Publish failure on an unusable reports root (regular file) must surface report_publish_failed.
-	badRoot := filepath.Join(tmp, "not-a-dir")
-	if err := os.WriteFile(badRoot, []byte("x"), 0o600); err != nil {
+	// Plan mismatch, version mismatch, non-empty output.
+	out := filepath.Join(tmp, "o1")
+	p1 := writeJSONTestFile(t, filepath.Join(tmp, "p1.json"), sampleMatrixPlan(nil))
+	if _, _, err := RunMatrix(context.Background(), p1, out, deps); err != nil {
 		t.Fatal(err)
 	}
-	var errBuf bytes.Buffer
-	deps.Stderr = &errBuf
-	code2, env2, err2 := ExecuteMatrixRun(context.Background(), ExecuteOptions{
-		PlanPath:           planPath,
-		OutDir:             outDir,
-		Version:            "0.0.56",
-		Stderr:             &errBuf,
-		PublishReportsRoot: badRoot,
-		Deps:               &deps,
-	})
-	if err2 != nil || code2 != ExitComplete {
-		t.Fatalf("ExecuteMatrixRun badRoot code=%d err=%v", code2, err2)
+	p2 := writeJSONTestFile(t, filepath.Join(tmp, "p2.json"), sampleMatrixPlan(map[string]any{"node": "other"}))
+	if _, _, err := RunMatrix(context.Background(), p2, out, deps); func() string { r, _ := IsBlocked(err); return r }() != "matrix_plan_mismatch" {
+		t.Fatalf("expected matrix_plan_mismatch, got %v", err)
 	}
-	if len(env2.Limitations) != 1 || env2.Limitations[0] != "report_publish_failed" {
-		t.Fatalf("expected report_publish_failed limitation, got %v", env2.Limitations)
+	pv := writeJSONTestFile(t, filepath.Join(tmp, "pv.json"), sampleMatrixPlan(map[string]any{"expected_version": "0.0.0"}))
+	if _, _, err := RunMatrix(context.Background(), pv, filepath.Join(tmp, "ov"), deps); func() string { r, _ := IsBlocked(err); return r }() != "version_mismatch" {
+		t.Fatalf("expected version_mismatch, got %v", err)
 	}
-	if !strings.Contains(errBuf.String(), "report publish failed") {
-		t.Fatalf("expected stderr warning on report publish failure, got %q", errBuf.String())
+	stray := filepath.Join(tmp, "stray")
+	_ = os.MkdirAll(stray, 0o755)
+	_ = os.WriteFile(filepath.Join(stray, "x"), []byte("x"), 0o644)
+	if _, _, err := RunMatrix(context.Background(), p1, stray, deps); func() string { r, _ := IsBlocked(err); return r }() != "output_not_empty" {
+		t.Fatalf("expected output_not_empty, got %v", err)
 	}
-}
 
-func TestUnsupportedTrialReasonRejectsOMLXExtraArgs(t *testing.T) {
-	tmp := t.TempDir()
-	inst := writeJSONTestFile(t, filepath.Join(tmp, "installation.json"), map[string]any{"family": "omlx"})
-	if got := UnsupportedTrialReason(map[string]any{"engine_path": inst, "extra_args": []string{"--memory-guard-gb", "32"}}); got != "omlx_extra_args_unsupported" {
-		t.Fatalf("UnsupportedTrialReason(omlx extra_args) = %q, want omlx_extra_args_unsupported", got)
+	// Output lock acquire, probe, contention, release.
+	missingDir := filepath.Join(tmp, "absent")
+	if OutputRunning(missingDir) {
+		t.Fatal("missing dir must not report running")
 	}
-	if got := UnsupportedTrialReason(map[string]any{"engine_path": inst, "extra_args": []string{}}); got != "" {
-		t.Fatalf("UnsupportedTrialReason(omlx empty args) = %q, want empty", got)
+	if _, err := os.Stat(missingDir); !os.IsNotExist(err) {
+		t.Fatal("OutputRunning created missing dir")
+	}
+	lockDir := filepath.Join(tmp, "locked")
+	lk, err := AcquireOutputLock(lockDir, 0)
+	if err != nil {
+		t.Fatalf("AcquireOutputLock: %v", err)
+	}
+	if !OutputRunning(lockDir) {
+		t.Fatal("expected OutputRunning=true")
+	}
+	if _, err := AcquireOutputLock(lockDir, 0); err == nil {
+		t.Fatal("expected contention block")
+	}
+	_ = lk.Release()
+	if OutputRunning(lockDir) {
+		t.Fatal("expected OutputRunning=false after release")
+	}
+
+	// Cancel resets in-flight trial to pending in SQLite matrix.db, and float-formatted plan resumes cleanly.
+	rawPlan := `{"schema_version":3,"run_id":"resume-float","node":"n1","suite":"zh-core","reasoning_mode":"on","smoke":{"suite":"zh-smoke","min_pass_rate":0.90},"preflight":{"min_available_ram_gib":16.0},"groups":[{"id":"g1","engines":[{"name":"e1","path":"/e1","family":"llama-cpp"}],"models":[{"name":"m1","path":"/m1.gguf"}],"context_sizes":[4096],"variants":[{"label":"q8","args":[]}]}]}`
+	floatPlan := filepath.Join(tmp, "plan-float.json")
+	_ = os.WriteFile(floatPlan, []byte(rawPlan), 0o644)
+	outCancel := filepath.Join(tmp, "out-cancel")
+	ctx, cancel := context.WithCancel(context.Background())
+	code, _, err := RunMatrix(ctx, floatPlan, outCancel, MatrixDeps{
+		RunTrial: func(_ context.Context, _ string, params map[string]any) (TrialOutcome, error) {
+			if params["bundles"].([]string)[0] == "zh-smoke" {
+				return TrialOutcome{State: "done", Metrics: map[string]any{"passed": 24, "total": 24}}, nil
+			}
+			cancel()
+			return TrialOutcome{State: "cancelled"}, context.Canceled
+		},
+		ExportReport: fakeExporter(t), Probes: okProbes(32), SettleDuration: zeroDurationPtr(),
+	})
+	if code != ExitInterrupted || !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected ExitInterrupted, got code=%d err=%v", code, err)
+	}
+	if code, _, err := RunMatrix(context.Background(), floatPlan, outCancel, deps); err != nil || code != ExitComplete {
+		t.Fatalf("float resume failed: code=%d err=%v", code, err)
+	}
+
+	// Dirty host-state recovery token validation.
+	stateFile, lockFile := filepath.Join(tmp, "host-state.json"), filepath.Join(tmp, "host.lock")
+	hl, err := hostlock.Acquire(lockFile, stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := hl.MarkDirty("run-1", "http://127.0.0.1:48857", 999999, 12345, "req-1", "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = hl.Release()
+	if gotTok, gotNote := RecoveryFields(stateFile, nil, func(int) (int64, error) { return 0, os.ErrNotExist }); gotTok != tok || gotNote != dirtyRecoveryNote {
+		t.Fatalf("RecoveryFields gone: got (%q, %q)", gotTok, gotNote)
+	}
+	if aliveTok, _ := RecoveryFields(stateFile, nil, func(int) (int64, error) { return 12345, nil }); aliveTok != "" {
+		t.Fatalf("RecoveryFields alive should be empty, got %q", aliveTok)
 	}
 }

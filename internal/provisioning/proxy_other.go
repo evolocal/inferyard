@@ -2,6 +2,4 @@
 
 package provisioning
 
-func readOSProxyConfig() (string, []string, bool) {
-	return "", nil, false
-}
+func readOSProxyConfig() (string, []string, bool) { return "", nil, false }

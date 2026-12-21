@@ -1,21 +1,17 @@
 package hostlock
 
-import "errors"
-
-const (
-	// SchemaVersion is the only supported host state schema version.
-	SchemaVersion = 1
-	// LocalServiceDefinition identifies the local_service schema payload.
-	LocalServiceDefinition = "local-host-service.v1"
-	// MaxStateBytes caps bounded host state reads at 1 MiB.
-	MaxStateBytes = 1024 * 1024
-	// LockFileName is the fixed host lock filename.
-	LockFileName = "inferyard-host.lock"
-	// StateFileName is the fixed host state filename.
-	StateFileName = "inferyard-host.state.json"
+import (
+	"errors"
+	"slices"
 )
 
 const (
+	SchemaVersion          = 1
+	LocalServiceDefinition = "local-host-service.v1"
+	MaxStateBytes          = 1024 * 1024
+	LockFileName           = "inferyard-host.lock"
+	StateFileName          = "inferyard-host.state.json"
+
 	ErrCodeLockHeld               = "host_lock_held"
 	ErrCodeLockUnavailable        = "host_lock_unavailable"
 	ErrCodeLockNotHeld            = "host_lock_not_held"
@@ -35,7 +31,6 @@ const (
 	ErrCodeCommonDataUnavailable  = "windows_common_data_unavailable"
 )
 
-// Error represents a structured host-lock or host-state error with a stable machine code.
 type Error struct {
 	Code      string
 	Message   string
@@ -63,37 +58,30 @@ func (e *Error) Unwrap() error {
 	return e.cause
 }
 
-func newError(code, msg string, cause error) *Error {
-	return &Error{Code: code, Message: msg, cause: cause}
-}
+func newError(code, msg string, cause error) *Error { return &Error{Code: code, Message: msg, cause: cause} }
 
-// IsCode reports whether err wraps a *hostlock.Error with the given code.
 func IsCode(err error, code string) bool {
 	var target *Error
 	return errors.As(err, &target) && target.Code == code
 }
 
-// WorkerProcess identifies one worker child process owned by a local service.
 type WorkerProcess struct {
 	PID        int64 `json:"pid"`
 	StartTicks int64 `json:"start_ticks"`
 }
 
-// ServiceProcess identifies a local engine service process and its tracked worker processes.
 type ServiceProcess struct {
 	PID        int64           `json:"pid"`
 	StartTicks int64           `json:"start_ticks"`
 	Workers    []WorkerProcess `json:"workers"`
 }
 
-// LocalService binds host state to a local engine service and scope digest.
 type LocalService struct {
 	Definition  string         `json:"definition"`
 	ScopeSHA256 string         `json:"scope_sha256"`
 	Service     ServiceProcess `json:"service"`
 }
 
-// State is the full crash-persistent host state schema shared with Python HostLock.
 type State struct {
 	SchemaVersion     int           `json:"schema_version"`
 	Dirty             bool          `json:"dirty"`
@@ -107,7 +95,6 @@ type State struct {
 	LocalService      *LocalService `json:"local_service,omitempty"`
 }
 
-// Admission reports non-destructive host-lock and host-state admission readiness.
 type Admission struct {
 	Allowed    bool   `json:"allowed"`
 	Reason     string `json:"reason"`
@@ -117,30 +104,24 @@ type Admission struct {
 }
 
 func (s State) clone() State {
-	out := s
 	if s.LocalService != nil {
-		out.LocalService = s.LocalService.clone()
+		s.LocalService = s.LocalService.clone()
 	}
-	return out
+	return s
 }
 
 func (ls *LocalService) clone() *LocalService {
 	if ls == nil {
 		return nil
 	}
-	return &LocalService{
-		Definition:  ls.Definition,
-		ScopeSHA256: ls.ScopeSHA256,
-		Service:     cloneServiceProcess(ls.Service),
-	}
+	return &LocalService{Definition: ls.Definition, ScopeSHA256: ls.ScopeSHA256, Service: cloneServiceProcess(ls.Service)}
 }
 
 func cloneServiceProcess(svc ServiceProcess) ServiceProcess {
-	workers := make([]WorkerProcess, len(svc.Workers))
-	copy(workers, svc.Workers)
-	return ServiceProcess{
-		PID:        svc.PID,
-		StartTicks: svc.StartTicks,
-		Workers:    workers,
+	if svc.Workers == nil {
+		svc.Workers = []WorkerProcess{}
+	} else {
+		svc.Workers = slices.Clone(svc.Workers)
 	}
+	return svc
 }

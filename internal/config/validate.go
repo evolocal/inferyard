@@ -5,148 +5,88 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
-	"inferyard/internal/evidence"
+	"inferyard/internal/engine"
 )
 
 var (
-	urlAuthorityRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#"]+)`)
-	envNameRe      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	secretKeyRe    = regexp.MustCompile(`(?:PASSWORD|PASSWD|SECRET|API_?KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|BEARER|MYSQL_PWD)|(?:^|_)TOKEN(?:$|_)`)
-
-	credentialFlags = map[string]bool{
-		"--api-key":      true,
-		"--api-key-file": true,
-		"--password":     true,
-		"--token":        true,
-		"-hft":           true,
-		"--hf-token":     true,
-	}
-
-	powerPolicySources = map[string]bool{
-		"macos.iokit.power-policy.v1": true,
-		"macos.pmset.power-policy.v1": true,
+	urlAuthorityRe     = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#"]+)`)
+	envNameRe          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	secretKeyRe        = regexp.MustCompile(`(?:PASSWORD|PASSWD|SECRET|API_?KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|BEARER|MYSQL_PWD)|(?:^|_)TOKEN(?:$|_)`)
+	credentialFlags    = wordSet("--api-key --api-key-file --password --token -hft --hf-token")
+	powerPolicySources = wordSet("macos.iokit.power-policy.v1 macos.pmset.power-policy.v1")
+	llamaTuningKeys    = wordSet("flash_attention batch_size ubatch_size kv_cache_type_k kv_cache_type_v gpu_layers")
+	llamaOptKey        = map[string]string{
+		"-fa": "flash_attention", "--flash-attn": "flash_attention", "-b": "batch_size", "--batch-size": "batch_size",
+		"-ub": "ubatch_size", "--ubatch-size": "ubatch_size", "-ctk": "kv_cache_type_k", "--cache-type-k": "kv_cache_type_k",
+		"-ctv": "kv_cache_type_v", "--cache-type-v": "kv_cache_type_v", "-ngl": "gpu_layers", "--gpu-layers": "gpu_layers", "--n-gpu-layers": "gpu_layers",
 	}
 )
 
-func hasEmbeddedURLCredentials(v string) bool {
-	for _, m := range urlAuthorityRe.FindAllStringSubmatch(v, -1) {
-		if strings.Contains(m[1], "@") {
-			return true
-		}
-	}
-	return false
+type contractCheck struct {
+	ok            bool
+	field, reason string
 }
 
-// ValidateEndpoint mirrors contracts/endpoint.py:validate_endpoint.
-// Rejects non-loopback hosts, embedded credentials, query/fragment, extra paths,
-// whitespace, port 0, and non-http(s) schemes without echoing the URL.
-func ValidateEndpoint(rawURL string) error {
-	bad := &evidence.ContractError{
-		Field:  "config.endpoint.url",
-		Reason: "requires a loopback origin without credentials",
-	}
-	if rawURL == "" || strings.ContainsAny(rawURL, "?#") {
-		return bad
-	}
-	for _, r := range rawURL {
-		if unicode.IsSpace(r) {
-			return bad
+func runChecks(checks []contractCheck) error {
+	for _, c := range checks {
+		if !c.ok {
+			return planContractErr(c.field, c.reason)
 		}
 	}
-	parts, err := url.Parse(rawURL)
-	if err != nil {
+	return nil
+}
+
+func hasEmbeddedURLCredentials(v string) bool {
+	return slices.ContainsFunc(urlAuthorityRe.FindAllStringSubmatch(v, -1), func(m []string) bool { return strings.Contains(m[1], "@") })
+}
+
+func ValidateEndpoint(rawURL string) error {
+	bad := planContractErr("config.endpoint.url", "requires a loopback origin without credentials")
+	if rawURL == "" || strings.ContainsAny(rawURL, "?#") || strings.IndexFunc(rawURL, unicode.IsSpace) >= 0 {
 		return bad
 	}
-	if (parts.Scheme != "http" && parts.Scheme != "https") ||
-		parts.User != nil ||
-		parts.RawQuery != "" ||
-		parts.Fragment != "" ||
-		(parts.Path != "" && parts.Path != "/") ||
-		strings.Contains(parts.Host, "@") {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+		u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || strings.Contains(u.Host, "@") || u.Hostname() == "" {
 		return bad
 	}
-	host := parts.Hostname()
-	if host == "" {
-		return bad
-	}
-	if portStr := parts.Port(); portStr != "" {
-		for i := 0; i < len(portStr); i++ {
-			if portStr[i] < '0' || portStr[i] > '9' {
+	if idx := strings.LastIndex(u.Host, ":"); idx >= 0 && !strings.HasSuffix(u.Host, "]") {
+		if p := u.Host[idx+1:]; p != "" {
+			if port, err := strconv.Atoi(p); err != nil || port < 1 || port > 65535 || strings.TrimLeft(p, "0123456789") != "" {
 				return bad
 			}
 		}
-		port, pErr := strconv.Atoi(portStr)
-		if pErr != nil || port < 1 || port > 65535 {
-			return bad
-		}
 	}
-	// Reject invalid non-numeric port syntax like http://localhost:invalid when url.Parse kept it.
-	if idx := strings.LastIndex(parts.Host, ":"); idx >= 0 && !strings.HasSuffix(parts.Host, "]") {
-		tail := parts.Host[idx+1:]
-		if tail != "" {
-			for i := 0; i < len(tail); i++ {
-				if tail[i] < '0' || tail[i] > '9' {
-					return bad
-				}
-			}
-		}
-	}
-	if !strings.EqualFold(host, "localhost") {
-		addr, err := netip.ParseAddr(host)
-		if err != nil || addr.Zone() != "" {
-			return bad
-		}
-		if addr.Is4In6() {
-			addr = addr.Unmap()
-		}
-		if !addr.IsLoopback() {
+	if host := u.Hostname(); !strings.EqualFold(host, "localhost") {
+		if addr, err := netip.ParseAddr(host); err != nil || addr.Zone() != "" || !addr.Unmap().IsLoopback() {
 			return bad
 		}
 	}
 	return nil
 }
 
-// ValidateRuntimeConfig mirrors config/loader.py:validate_runtime_config.
 func ValidateRuntimeConfig(cfg map[string]any) error {
 	if err := requireInput(cfg, "config"); err != nil {
 		return err
 	}
-	if err := validateConfigDocument("config", cfg); err != nil {
+	if err := firstErr(validateConfigDocument("config", cfg), ValidateEndpoint(strAt(mapAt(cfg, "endpoint"), "url"))); err != nil {
 		return err
 	}
-	ep, _ := asMap(cfg["endpoint"])
-	epURL, _ := ep["url"].(string)
-	if err := ValidateEndpoint(epURL); err != nil {
-		return err
-	}
-	eng, _ := asMap(cfg["engine"])
-	args, _ := stringSlice(eng["startup_args"])
+	args, _ := stringSlice(mapAt(cfg, "engine")["startup_args"])
 	for idx, arg := range args {
 		opt, val, _ := strings.Cut(arg, "=")
-		lowered := strings.ToLower(strings.TrimSpace(opt))
-		if credentialFlags[lowered] ||
-			strings.HasPrefix(lowered, "sk-") ||
-			strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "sk-") ||
-			hasEmbeddedURLCredentials(arg) {
-			return &evidence.ContractError{
-				Field:  fmt.Sprintf("config.engine.startup_args[%d]", idx),
-				Reason: "credential arguments are not allowed; use a reference",
-			}
+		low := strings.ToLower(strings.TrimSpace(opt))
+		if credentialFlags[low] || strings.HasPrefix(low, "sk-") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "sk-") || hasEmbeddedURLCredentials(arg) {
+			return planContractErr(fmt.Sprintf("config.engine.startup_args[%d]", idx), "credential arguments are not allowed; use a reference")
 		}
 	}
-	gen, _ := asMap(cfg["generation"])
-	cond, _ := asMap(cfg["conditions"])
-	maxTok, _ := asInt64(gen["max_tokens"])
-	ctxSize, _ := asInt64(cond["context_size"])
-	if maxTok > ctxSize {
-		return &evidence.ContractError{
-			Field:  "config.generation.max_tokens",
-			Reason: "exceeds total context size",
-		}
+	if intAt(mapAt(cfg, "generation"), "max_tokens") > intAt(mapAt(cfg, "conditions"), "context_size") {
+		return planContractErr("config.generation.max_tokens", "exceeds total context size")
 	}
 	return nil
 }
@@ -155,87 +95,194 @@ func validateConfigDocument(kindName string, cfg map[string]any) error {
 	if err := validateConfigSchema(kindName, cfg); err != nil {
 		return err
 	}
+	fn := validateLabConfig
 	if IsLocalConfig(cfg) {
-		if err := validateLocalConfig(cfg); err != nil {
-			return err
-		}
-	} else {
-		if err := validateLabConfig(cfg); err != nil {
-			return err
-		}
+		fn = validateLocalConfig
 	}
-	cond, _ := asMap(cfg["conditions"])
-	if err := validateEnvironmentAdmission(cond, "config.conditions.environment_admission"); err != nil {
+	cond := mapAt(cfg, "conditions")
+	if err := firstErr(fn(cfg), validateEnvironmentAdmission(cond, "config.conditions.environment_admission")); err != nil {
 		return err
 	}
-	if kindName == "config" {
-		if policy, exists := cond["macos_power_policy"]; exists {
-			if !validPowerPolicy(policy) {
-				return &evidence.ContractError{
-					Field:  "config.conditions.macos_power_policy",
-					Reason: "inconsistent native policy",
-				}
-			}
-		}
+	if policy, exists := cond["macos_power_policy"]; kindName == "config" && exists && !validPowerPolicy(policy) {
+		return planContractErr("config.conditions.macos_power_policy", "inconsistent native policy")
 	}
 	return nil
 }
 
 func validateEnvironmentAdmission(container map[string]any, field string) error {
-	if container == nil {
-		return nil
+	if adm, ok := asMap(asMapOrEmpty(container)["environment_admission"]); ok {
+		if fields, ok := stringSlice(adm["required_fields"]); ok {
+			return checkUniqueStrings(fields, field+".required_fields")
+		}
 	}
-	raw, exists := container["environment_admission"]
-	if !exists {
-		return nil
-	}
-	adm, ok := asMap(raw)
-	if !ok {
-		return nil
-	}
-	fields, ok := stringSlice(adm["required_fields"])
-	if !ok {
-		return nil
-	}
-	return checkUniqueStrings(fields, field+".required_fields")
+	return nil
 }
 
 func checkUniqueStrings(values []string, field string) error {
 	seen := make(map[string]struct{}, len(values))
 	for _, v := range values {
 		if _, dup := seen[v]; dup {
-			return &evidence.ContractError{Field: field, Reason: "duplicate identifier"}
+			return planContractErr(field, "duplicate identifier")
 		}
 		seen[v] = struct{}{}
 	}
 	return nil
 }
 
-// validPowerPolicy mirrors contracts/json_digest.py:valid_power_policy (lines 93-107).
 func validPowerPolicy(v any) bool {
-	m, ok := asMap(v)
-	if !ok || !hasExactKeys(m, []string{"source", "ac_online", "low_power_mode", "power_mode", "power_mode_supported"}) {
+	if !checkObj(v, fMap{
+		"source": reqF(func(x any) bool { return powerPolicySources[stringVal(x)] }), "ac_online": reqBool,
+		"low_power_mode": reqF(intIn(0, 1)), "power_mode_supported": reqBool, "power_mode": reqF(nil),
+	}) {
 		return false
 	}
-	src, ok := m["source"].(string)
-	if !ok || !powerPolicySources[src] {
-		return false
-	}
-	if _, ok := m["ac_online"].(bool); !ok {
-		return false
-	}
-	lpm, ok := asInt64(m["low_power_mode"])
-	if !ok || !isStrictInt(m["low_power_mode"]) || (lpm != 0 && lpm != 1) {
-		return false
-	}
-	supported, ok := m["power_mode_supported"].(bool)
-	if !ok {
-		return false
-	}
-	if supported {
+	m := v.(map[string]any)
+	if m["power_mode_supported"].(bool) {
 		pm, ok := asInt64(m["power_mode"])
-		return ok && isStrictInt(m["power_mode"]) && (pm == 0 || pm == 1 || pm == 2)
+		return ok && pm >= 0 && pm <= 2
 	}
-	pmStr, ok := m["power_mode"].(string)
-	return ok && pmStr == "unsupported"
+	return m["power_mode"] == "unsupported"
+}
+
+func validateEnvMap(raw any) error {
+	env, ok := asMap(raw)
+	if !ok {
+		return planContractErr("installation.environment", "invalid declared process environment")
+	}
+	for k, vRaw := range env {
+		v, ok := vRaw.(string)
+		if !envNameRe.MatchString(k) || !ok || strings.ContainsRune(v, '\x00') {
+			return planContractErr("installation.environment", "invalid declared process environment")
+		}
+		if (secretKeyRe.MatchString(strings.ToUpper(k)) && strings.TrimSpace(v) != "") || hasEmbeddedURLCredentials(v) {
+			return planContractErr("installation.environment", "plaintext credentials are not allowed in declared process environment")
+		}
+	}
+	if pmRaw, exists := env["PROMETHEUS_MULTIPROC_DIR"]; exists && !isAbsolutePath(stringVal(pmRaw)) {
+		return planContractErr("installation.environment", "invalid declared process environment")
+	}
+	return nil
+}
+
+func validateTuning(eng map[string]any) error {
+	rawTuning, exists := eng["tuning"]
+	if !exists || rawTuning == nil {
+		return nil
+	}
+	tuning, ok := asMap(rawTuning)
+	if !ok {
+		return planContractErr("config.engine.tuning", "invalid type or non-finite number")
+	}
+	family := strAt(eng, "family")
+	for k := range tuning {
+		if k == "prompt_cache" {
+			if family != "llama-cpp" {
+				return planContractErr("config.engine.tuning.prompt_cache", "not controllable for "+family)
+			}
+		} else if family != "llama-cpp" || !llamaTuningKeys[k] {
+			return planContractErr("config.engine.tuning", "tuning not observable for "+family)
+		}
+	}
+	if family != "llama-cpp" {
+		return nil
+	}
+	args, _ := stringSlice(eng["startup_args"])
+	observed := map[string]string{}
+	for idx, arg := range args {
+		name, inline, hasEq := strings.Cut(arg, "=")
+		key := llamaOptKey[name]
+		if key == "" {
+			continue
+		}
+		if hasEq && inline != "" {
+			observed[key] = inline
+		} else if !hasEq && idx+1 < len(args) {
+			observed[key] = args[idx+1]
+		} else {
+			return planContractErr("config.engine.startup_args", key+" without value")
+		}
+	}
+	for _, k := range sortedKeys(tuning) {
+		if k != "prompt_cache" && observed[k] != strAt(tuning, k) {
+			return planContractErr("config.engine.tuning."+k, "differs from startup_args")
+		}
+	}
+	return nil
+}
+
+func validateLocalConfig(cfg map[string]any) error {
+	eng, model, ep, cond, gen := mapAt(cfg, "engine"), mapAt(cfg, "model"), mapAt(cfg, "endpoint"), mapAt(cfg, "conditions"), mapAt(cfg, "generation")
+	family, kind, localPath, backend := strAt(eng, "family"), strAt(model, "kind"), strAt(model, "local_path"), strAt(eng, "backend")
+	isStrata, isDirFam := isStrataFamily(family), family == "mlx-lm" || family == "vllm" || family == "omlx"
+	if caps, ok := engine.CapabilitiesOf(family); ok {
+		isDirFam = caps.DirectoryModel
+	}
+	allowedKind := kind == "gguf"
+	switch {
+	case isDirFam:
+		allowedKind = kind == "directory"
+	case isStrata:
+		allowedKind = kind == "gguf" || kind == "directory" || kind == "strata"
+	case family == "ninfer":
+		allowedKind = kind == "ninfer"
+	}
+	_, hasPSPath := eng["polystrata_config_path"]
+	_, hasPSSHA := eng["polystrata_config_sha256"]
+	_, hasBindPath := ep["binding_path"]
+	_, hasBindSHA := ep["binding_sha256"]
+	backendAllowed := isStrata || family == "llama-cpp" || backend == "metal" || ((family == "vllm" || family == "ninfer") && (backend == "cuda" || backend == "cpu"))
+	backendReason := "non-polystrata local profiles require metal backend"
+	if family == "vllm" || family == "ninfer" {
+		backendReason = family + " local profiles require metal, cuda, or cpu backend"
+	}
+	return firstErr(
+		runChecks([]contractCheck{
+			{cfg["definition"] == LocalConfigDefinition, "config.definition", "unsupported definition"},
+			{eng["adapter"] == LocalAdapter, "config.engine.adapter", "profile mismatch"},
+			{allowedKind, "config.model.kind", "engine/model kind mismatch"},
+			{kind != "gguf" || pathSuffixLower(localPath, false) == ".gguf", "config.model.local_path", "single GGUF required"},
+			{kind != "strata" || pathSuffixLower(localPath, false) == ".strata", "config.model.local_path", "single Strata model required"},
+			{kind != "ninfer" || pathSuffixLower(localPath, false) == ".ninfer", "config.model.local_path", "single NInfer container required"},
+			{isStrata == hasPSPath, "config.engine.polystrata_config_path", "polystrata_config_path is required for polystrata and strata only"},
+			{isStrata == hasPSSHA, "config.engine.polystrata_config_sha256", "polystrata_config_sha256 is required for polystrata and strata only"},
+			{!hasPSPath || isAbsolutePath(strAt(eng, "polystrata_config_path")), "config.engine.polystrata_config_path", "absolute path required"},
+			{backendAllowed, "config.engine.backend", backendReason},
+			{hasBindPath == hasBindSHA, "config.endpoint", "binding path and hash must occur together"},
+		}),
+		validateTuning(eng),
+		validateEnvMap(eng["environment"]),
+		runChecks([]contractCheck{
+			{cond["model_loaded"] == true, "config.conditions.model_loaded", "formal binding requires a loaded local model"},
+			{intAt(gen, "max_tokens") <= intAt(cond, "context_size"), "config.generation.max_tokens", "exceeds total context size"},
+		}),
+	)
+}
+
+func validateFixedOutput(workload, cfg, bundle map[string]any) error {
+	if workload["output_mode"] != FixedOutputMode {
+		return nil
+	}
+	proto := mapAt(workload, "protocol")
+	stop, _ := asSlice(mapAt(cfg, "generation")["stop"])
+	if err := runChecks([]contractCheck{
+		{!isLabAdapter(strAt(mapAt(cfg, "engine"), "adapter")), "output_mode", "lab adapters support natural serial text only"},
+		{workload["purpose"] == "performance" && proto["kind"] == "fixed", "output_mode", "strict output requires fixed performance workload"},
+		{len(stop) == 0, "output_mode", "strict output requires empty explicit stop sequences"},
+	}); err != nil {
+		return err
+	}
+	caseIDs, _ := stringSlice(proto["case_ids"])
+	budget := intAt(workload, "output_budget_tokens")
+	cases, _ := asSlice(bundle["cases"])
+	for _, rc := range cases {
+		cm := asMapOrEmpty(rc)
+		if !slices.Contains(caseIDs, strAt(cm, "case_id")) {
+			continue
+		}
+		target, hasT := mapAt(cm, "rules")["output_target_tokens"]
+		if tVal, ok := asInt64(target); cm["category"] != "performance" || (hasT && target != nil && (!ok || tVal != budget)) {
+			return planContractErr("output_mode", "requires performance cases with consistent target")
+		}
+	}
+	return nil
 }

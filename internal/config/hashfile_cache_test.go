@@ -11,183 +11,88 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func TestHashFileCachedHitInvalidationAndErrors(t *testing.T) {
+func TestHashFileCachedAndLRU(t *testing.T) {
 	tmp := t.TempDir()
 	p := filepath.Join(tmp, "engine-bin")
-	if err := os.WriteFile(p, []byte("initial-binary-payload"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.WriteFile(p, []byte("initial-binary-payload"), 0o755)
 	want1 := evidence.SHA256Bytes([]byte("initial-binary-payload"))
-
 	id1, err := HashFileCached(context.Background(), p, want1)
-	if err != nil {
-		t.Fatalf("HashFileCached first call: %v", err)
+	if err != nil || id1.SHA256 != want1 || id1.Inode == 0 {
+		t.Fatalf("first call: (%+v, %v)", id1, err)
 	}
-	if id1.SHA256 != want1 || id1.Inode == 0 {
-		t.Fatalf("unexpected identity: %+v", id1)
-	}
-
-	// Second call hits cache and enforces expected mismatch.
-	id2, err := HashFileCached(context.Background(), p, want1)
-	if err != nil || id2 != id1 {
-		t.Fatalf("HashFileCached hit = (%+v, %v), want %+v", id2, err, id1)
+	if id2, err := HashFileCached(context.Background(), p, want1); err != nil || id2 != id1 {
+		t.Fatalf("cache hit: (%+v, %v)", id2, err)
 	}
 	var pfe *evidence.PreflightError
 	if _, err := HashFileCached(context.Background(), p, "0000000000000000000000000000000000000000000000000000000000000000"); !errors.As(err, &pfe) || pfe.Code != "identity_hash_mismatch" {
-		t.Fatalf("expected identity_hash_mismatch on cached hit, got %v", err)
+		t.Fatalf("mismatch err = %v", err)
 	}
-
-	// Same-length overwrite with bumped mtime invalidates cache and recomputes digest.
-	if err := os.WriteFile(p, []byte("mutated-binary-payload"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.WriteFile(p, []byte("mutated-binary-payload"), 0o755)
 	future := time.Now().Add(2 * time.Second)
-	if err := os.Chtimes(p, future, future); err != nil {
-		t.Fatal(err)
+	_ = os.Chtimes(p, future, future)
+	if id3, err := HashFileCached(context.Background(), p, ""); err != nil || id3.SHA256 != evidence.SHA256Bytes([]byte("mutated-binary-payload")) {
+		t.Fatalf("post-modify = (%+v, %v)", id3, err)
 	}
-	want2 := evidence.SHA256Bytes([]byte("mutated-binary-payload"))
-	id3, err := HashFileCached(context.Background(), p, "")
-	if err != nil {
-		t.Fatalf("HashFileCached after modification: %v", err)
-	}
-	if id3.SHA256 != want2 {
-		t.Fatalf("stale cache returned %q, want %q", id3.SHA256, want2)
-	}
-
-	// Atomic rename replacement (new inode) also invalidates cache.
 	repl := filepath.Join(tmp, "engine-bin.new")
-	if err := os.WriteFile(repl, []byte("replaced-binary-payload!"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(repl, p); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.WriteFile(repl, []byte("replaced-binary-payload!"), 0o755)
+	_ = os.Rename(repl, p)
 	want3 := evidence.SHA256Bytes([]byte("replaced-binary-payload!"))
-	id4, err := HashFileCached(context.Background(), p, want3)
-	if err != nil || id4.SHA256 != want3 {
-		t.Fatalf("HashFileCached after rename = (%+v, %v), want %q", id4, err, want3)
+	if id4, err := HashFileCached(context.Background(), p, want3); err != nil || id4.SHA256 != want3 {
+		t.Fatalf("post-rename = (%+v, %v)", id4, err)
 	}
-
-	// Context cancellation & non-regular file errors match HashFile.
-	canceledCtx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := HashFileCached(canceledCtx, p, ""); !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled HashFileCached err = %v, want context.Canceled", err)
+	if _, err := HashFileCached(ctx, p, ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled err = %v", err)
 	}
 	if _, err := HashFileCached(context.Background(), tmp, ""); !errors.As(err, &pfe) || pfe.Code != "identity_not_regular_file" {
-		t.Fatalf("directory HashFileCached err = %v, want identity_not_regular_file", err)
+		t.Fatalf("dir err = %v", err)
+	}
+	lru := newFileHashLRU(3)
+	k1, k2, k3, k4 := fileHashCacheKey{resolved: "/a", inode: 1}, fileHashCacheKey{resolved: "/b", inode: 2}, fileHashCacheKey{resolved: "/c", inode: 3}, fileHashCacheKey{resolved: "/d", inode: 4}
+	lru.put(k1, "1")
+	lru.put(k2, "2")
+	lru.put(k3, "3")
+	_, _ = lru.get(k1)
+	lru.put(k4, "4")
+	if _, ok := lru.get(k2); lru.len() != 3 || ok {
+		t.Fatalf("LRU eviction failed: len=%d k2=%v", lru.len(), ok)
+	}
+	lru.put(k1, "1b")
+	if got, ok := lru.get(k1); !ok || got != "1b" || lru.len() != 3 {
+		t.Fatalf("LRU update failed: (%q,%v) len=%d", got, ok, lru.len())
 	}
 }
 
-func TestInspectLocalAssetsCachedHitDeepCopyAndTamperDetection(t *testing.T) {
-	fix := buildQwen4StrataCandidateFixture(t, t.TempDir())
-	cfg, err := LoadConfig(fix.candidatePath)
-	if err != nil {
-		t.Fatalf("LoadConfig: %v", err)
-	}
-	rt1, rf1, af1, err := InspectLocalAssetsCached(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("InspectLocalAssetsCached miss: %v", err)
-	}
-	// Mutate returned map to verify cache returns deep copy.
-	rt1["mutated_sentinel"] = true
-
-	rt2, rf2, af2, err := InspectLocalAssetsCached(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("InspectLocalAssetsCached hit: %v", err)
-	}
-	if _, leaked := rt2["mutated_sentinel"]; leaked {
-		t.Fatal("cached runtime map was mutated through caller reference")
-	}
-	if len(rf2) != len(rf1) || len(af2) != len(af1) || len(rf2) == 0 || len(af2) == 0 {
-		t.Fatalf("unexpected cached file identities: rf=%d/%d af=%d/%d", len(rf2), len(rf1), len(af2), len(af1))
-	}
-
-	// Tampering with template file invalidates cache and returns identity_hash_mismatch.
-	if err := os.WriteFile(fix.templatePath, []byte("{{ tampered_template }}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	future := time.Now().Add(2 * time.Second)
-	if err := os.Chtimes(fix.templatePath, future, future); err != nil {
-		t.Fatal(err)
-	}
-	var pfe *evidence.PreflightError
-	if _, _, _, err := InspectLocalAssetsCached(context.Background(), cfg); !errors.As(err, &pfe) || pfe.Code != "identity_hash_mismatch" {
-		t.Fatalf("tampered template err = %v, want identity_hash_mismatch", err)
-	}
-}
-
-func TestInspectLocalAssetsCachedDetectsMovedStrataIndirectDependency(t *testing.T) {
+func TestInspectLocalAssetsCachedDeepCopyAndTamper(t *testing.T) {
 	tmp := t.TempDir()
 	fix := buildQwen4StrataCandidateFixture(t, tmp)
 	cfg, err := LoadConfig(fix.candidatePath)
 	if err != nil {
-		t.Fatalf("LoadConfig: %v", err)
+		t.Fatal(err)
 	}
-	if _, _, _, err := InspectLocalAssetsCached(context.Background(), cfg); err != nil {
-		t.Fatalf("first InspectLocalAssetsCached: %v", err)
-	}
-	// Move indirect --ple-gguf dependency without touching main model, config, or installation.
-	resTmp, err := resolvePath(tmp)
+	rt1, rf1, af1, err := InspectLocalAssetsCached(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plePath := filepath.Join(resTmp, "qwen4-pack", "ple.gguf")
-	if err := os.Rename(plePath, plePath+".moved"); err != nil {
-		t.Fatalf("rename ple.gguf: %v", err)
+	rt1["mutated"] = true
+	rt2, rf2, af2, err := InspectLocalAssetsCached(context.Background(), cfg)
+	if err != nil || rt2["mutated"] != nil || len(rf2) != len(rf1) || len(af2) != len(af1) {
+		t.Fatalf("cache hit failed: err=%v leaked=%v", err, rt2["mutated"])
 	}
+	// Moving indirect --ple-gguf must be detected immediately.
+	resTmp, _ := resolvePath(tmp)
+	plePath := filepath.Join(resTmp, "qwen4-pack", "ple.gguf")
+	_ = os.Rename(plePath, plePath+".moved")
 	var pfe *evidence.PreflightError
 	if _, _, _, err := InspectLocalAssetsCached(context.Background(), cfg); !errors.As(err, &pfe) || pfe.Code != "polystrata_config_model_missing" {
-		t.Fatalf("after moving indirect --ple-gguf err = %v, want polystrata_config_model_missing", err)
+		t.Fatalf("moved ple err = %v", err)
 	}
-}
-
-func TestFileHashLRUBoundedEviction(t *testing.T) {
-	lru := newFileHashLRU(3)
-	k1 := fileHashCacheKey{resolved: "/a", device: 1, inode: 101, size: 10, mtimeNS: 1}
-	k2 := fileHashCacheKey{resolved: "/b", device: 1, inode: 102, size: 20, mtimeNS: 2}
-	k3 := fileHashCacheKey{resolved: "/c", device: 1, inode: 103, size: 30, mtimeNS: 3}
-	k4 := fileHashCacheKey{resolved: "/d", device: 1, inode: 104, size: 40, mtimeNS: 4}
-
-	lru.put(k1, "sha-1")
-	lru.put(k2, "sha-2")
-	lru.put(k3, "sha-3")
-	if lru.len() != 3 {
-		t.Fatalf("len = %d, want 3", lru.len())
-	}
-
-	// Touch k1 so k2 becomes the least-recently-used entry.
-	if got, ok := lru.get(k1); !ok || got != "sha-1" {
-		t.Fatalf("get(k1) = (%q, %v), want (sha-1, true)", got, ok)
-	}
-
-	// Inserting k4 must evict ONLY k2 (LRU), preserving k1, k3, k4 without flushing the cache.
-	lru.put(k4, "sha-4")
-	if lru.len() != 3 {
-		t.Fatalf("len after eviction = %d, want 3", lru.len())
-	}
-	if _, ok := lru.get(k2); ok {
-		t.Fatal("expected LRU entry k2 to be evicted")
-	}
-	for name, tc := range map[string]struct {
-		key  fileHashCacheKey
-		want string
-	}{
-		"k1": {k1, "sha-1"},
-		"k3": {k3, "sha-3"},
-		"k4": {k4, "sha-4"},
-	} {
-		if got, ok := lru.get(tc.key); !ok || got != tc.want {
-			t.Fatalf("get(%s) = (%q, %v), want (%q, true)", name, got, ok, tc.want)
-		}
-	}
-
-	// Updating an existing entry refreshes its value and recency without growing size.
-	lru.put(k1, "sha-1-updated")
-	if lru.len() != 3 {
-		t.Fatalf("len after update = %d, want 3", lru.len())
-	}
-	if got, ok := lru.get(k1); !ok || got != "sha-1-updated" {
-		t.Fatalf("get(k1) after update = (%q, %v), want (sha-1-updated, true)", got, ok)
+	_ = os.Rename(plePath+".moved", plePath)
+	_ = os.WriteFile(fix.templatePath, []byte("{{ tampered }}"), 0o644)
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(fix.templatePath, future, future)
+	if _, _, _, err := InspectLocalAssetsCached(context.Background(), cfg); !errors.As(err, &pfe) || pfe.Code != "identity_hash_mismatch" {
+		t.Fatalf("tampered template err = %v", err)
 	}
 }

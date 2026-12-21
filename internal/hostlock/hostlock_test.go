@@ -284,3 +284,29 @@ func TestConcurrentLockMethodsAndReleaseNoRace(t *testing.T) {
 		t.Fatalf("WriteCount increased after Release: before=%d after=%d", writesBefore, lock.WriteCount())
 	}
 }
+
+func TestParseStateSchemaValidation(t *testing.T) {
+	validClean := `{"schema_version":1,"dirty":false,"migration":{"legacy":true}}`
+	if st, err := ParseState([]byte(validClean)); err != nil || st.Dirty {
+		t.Fatalf("validClean failed: st=%+v err=%v", st, err)
+	}
+	validDirty := `{"schema_version":1,"dirty":true,"dirty_token":"0123456789abcdef0123456789abcdef","run_id":"r1","kind":"run","endpoint":"http://127.0.0.1:8080","server_pid":10,"process_start_ticks":20,"request_id":"req-1","local_service":{"definition":"local-host-service.v1","scope_sha256":"` + testScopeSHA + `","service":{"pid":10,"start_ticks":20,"workers":[]}}}`
+	if st, err := ParseState([]byte(validDirty)); err != nil || !st.Dirty || st.LocalService == nil {
+		t.Fatalf("validDirty failed: st=%+v err=%v", st, err)
+	}
+	for _, bad := range []string{
+		`[]`,
+		`{"schema_version":2,"dirty":false}`,
+		`{"schema_version":1.0,"dirty":false}`,
+		`{"schema_version":1}`,
+		`{"schema_version":1,"dirty":true}`,
+		`{"schema_version":1,"dirty":false,"run_id":"partial"}`,
+		`{"schema_version":1,"dirty":false,"local_service":null}`,
+		`{"schema_version":1,"dirty":false,"local_service":{"definition":"local-host-service.v1","scope_sha256":"` + testScopeSHA + `","service":{"pid":10,"start_ticks":20}}}`,
+		`{"schema_version":1,"dirty":true,"dirty_token":"t","run_id":"r","kind":"k","endpoint":"e","server_pid":0,"process_start_ticks":1,"request_id":"q"}`,
+	} {
+		if _, err := ParseState([]byte(bad)); !IsCode(err, ErrCodeInvalidHostState) {
+			t.Errorf("ParseState(%s) = %v, want invalid_host_state", bad, err)
+		}
+	}
+}

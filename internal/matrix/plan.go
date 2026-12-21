@@ -13,8 +13,11 @@ import (
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 
+	"inferyard/internal/bundles"
+	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/schemas"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/preparation"
 )
@@ -27,20 +30,6 @@ var (
 	matrixSummarySchema     *jsonschema.Schema
 	matrixSummarySchemaErr  error
 )
-
-func compiledMatrixPlanSchema() (*jsonschema.Schema, error) {
-	matrixPlanSchemaOnce.Do(func() {
-		matrixPlanSchema, matrixPlanSchemaErr = schemas.Compile("matrix_plan")
-	})
-	return matrixPlanSchema, matrixPlanSchemaErr
-}
-
-func compiledMatrixSummarySchema() (*jsonschema.Schema, error) {
-	matrixSummarySchemaOnce.Do(func() {
-		matrixSummarySchema, matrixSummarySchemaErr = schemas.Compile("matrix_summary")
-	})
-	return matrixSummarySchema, matrixSummarySchemaErr
-}
 
 func validateSchemaDocument(name string, sch *jsonschema.Schema, doc any) error {
 	raw, err := canonicaljson.Marshal(doc, canonicaljson.Options{})
@@ -59,11 +48,11 @@ func validateSchemaDocument(name string, sch *jsonschema.Schema, doc any) error 
 
 // ValidateSummaryDocument validates summary against the embedded matrix_summary schema.
 func ValidateSummaryDocument(summary map[string]any) error {
-	sch, err := compiledMatrixSummarySchema()
-	if err != nil {
-		return err
+	matrixSummarySchemaOnce.Do(func() { matrixSummarySchema, matrixSummarySchemaErr = schemas.Compile("matrix_summary") })
+	if matrixSummarySchemaErr != nil {
+		return matrixSummarySchemaErr
 	}
-	return validateSchemaDocument("matrix_summary", sch, summary)
+	return validateSchemaDocument("matrix_summary", matrixSummarySchema, summary)
 }
 
 // LoadPlan reads, strictly parses, and validates a matrix_plan JSON file.
@@ -82,13 +71,38 @@ func LoadPlan(path string) (map[string]any, error) {
 	return CheckPlan(parsed)
 }
 
+func isContextSpeedSuite(suite string) bool {
+	trimmed := strings.TrimSpace(suite)
+	return trimmed != "" && bundles.IsContextSpeedBundle(nil, trimmed)
+}
+
+func isContextSpeedTrialParams(params map[string]any) bool {
+	suiteList, _ := asStringSlice(params["bundles"])
+	for _, s := range suiteList {
+		if isContextSpeedSuite(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func effectiveReasoningMode(plan map[string]any) string {
+	if r := asString(plan["reasoning_mode"]); r != "" {
+		return r
+	}
+	if isContextSpeedSuite(asString(plan["suite"])) {
+		return "off"
+	}
+	return "on"
+}
+
 // CheckPlan validates a decoded matrix_plan document against schema and semantic constraints.
 func CheckPlan(raw any) (map[string]any, error) {
-	sch, err := compiledMatrixPlanSchema()
-	if err != nil {
-		return nil, err
+	matrixPlanSchemaOnce.Do(func() { matrixPlanSchema, matrixPlanSchemaErr = schemas.Compile("matrix_plan") })
+	if matrixPlanSchemaErr != nil {
+		return nil, matrixPlanSchemaErr
 	}
-	if err := validateSchemaDocument("matrix_plan", sch, raw); err != nil {
+	if err := validateSchemaDocument("matrix_plan", matrixPlanSchema, raw); err != nil {
 		return nil, err
 	}
 	plan, ok := raw.(map[string]any)
@@ -104,14 +118,14 @@ func CheckPlan(raw any) (map[string]any, error) {
 	if !ok {
 		return nil, &evidence.ContractError{Field: "matrix_plan.groups", Reason: "must be an array of objects"}
 	}
-	if smoke := asMap(plan["smoke"]); smoke != nil {
-		if isContextSpeedSuite(asString(smoke["suite"])) {
-			return nil, &evidence.ContractError{
-				Field:  "matrix_plan.smoke.suite",
-				Reason: "smoke_context_speed_unsupported",
-			}
-		}
+	if smoke := asMap(plan["smoke"]); smoke != nil && isContextSpeedSuite(asString(smoke["suite"])) {
+		return nil, &evidence.ContractError{Field: "matrix_plan.smoke.suite", Reason: "smoke_context_speed_unsupported"}
 	}
+	isCtxSpeed := isContextSpeedSuite(asString(plan["suite"]))
+	if isCtxSpeed && asString(plan["reasoning_mode"]) == "on" {
+		return nil, &evidence.ContractError{Field: "matrix_plan.reasoning_mode", Reason: "context_speed_requires_reasoning_off"}
+	}
+	allowedCtx := config.ContextSpeedCases()
 	seenGroups := make(map[string]bool, len(groups))
 	for gi, group := range groups {
 		gid := asString(group["id"])
@@ -119,51 +133,48 @@ func CheckPlan(raw any) (map[string]any, error) {
 			return nil, &evidence.ContractError{Field: "matrix_plan.groups", Reason: "group ids must be unique"}
 		}
 		seenGroups[gid] = true
-		if _, err := extractIntSlice(group["context_sizes"], fmt.Sprintf("matrix_plan.groups[%d].context_sizes", gi)); err != nil {
+		contexts, err := extractIntSlice(group["context_sizes"], fmt.Sprintf("matrix_plan.groups[%d].context_sizes", gi))
+		if err != nil {
 			return nil, err
 		}
 		if gl, exists := group["gpu_layers"]; exists && gl != nil {
 			if _, ok := strictInt64(gl); !ok {
-				return nil, &evidence.ContractError{
-					Field:  fmt.Sprintf("matrix_plan.groups[%d].gpu_layers", gi),
-					Reason: "invalid type or non-finite number",
+				return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].gpu_layers", gi), Reason: "invalid type or non-finite number"}
+			}
+		}
+		if isCtxSpeed {
+			engines, _ := asSliceOfMaps(group["engines"])
+			for ei, eng := range engines {
+				if caps, ok := engine.CapabilitiesOf(strings.TrimSpace(asString(eng["family"]))); !ok || !caps.SupportsContextSpeed {
+					return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].engines[%d].family", gi, ei), Reason: "context_speed_requires_llama_cpp"}
+				}
+			}
+			for ci, ctxSize := range contexts {
+				if _, ok := allowedCtx[ctxSize]; !ok {
+					return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].context_sizes[%d]", gi, ci), Reason: "context_unsupported"}
 				}
 			}
 		}
-
-		variants, hasVariants := asSliceOfMaps(group["variants"])
-		if !hasVariants {
-			continue
-		}
+		variants, _ := asSliceOfMaps(group["variants"])
 		seenLabels := make(map[string]bool, len(variants))
 		for _, variant := range variants {
 			label := asString(variant["label"])
 			if seenLabels[label] {
-				return nil, &evidence.ContractError{
-					Field:  "matrix_plan.groups.variants",
-					Reason: "variant labels must be unique",
-				}
+				return nil, &evidence.ContractError{Field: "matrix_plan.groups.variants", Reason: "variant labels must be unique"}
 			}
 			seenLabels[label] = true
-
 			args, ok := asStringSlice(variant["args"])
 			if !ok {
-				return nil, &evidence.ContractError{
-					Field:  "matrix_plan.groups.variants.args",
-					Reason: "invalid_extra_args",
-				}
+				return nil, &evidence.ContractError{Field: "matrix_plan.groups.variants.args", Reason: "invalid_extra_args"}
 			}
 			if _, err := preparation.SanitizeExtraArgsWithLAN(args, false); err != nil {
-				return nil, &evidence.ContractError{
-					Field:  "matrix_plan.groups.variants.args",
-					Reason: err.Error(),
+				return nil, &evidence.ContractError{Field: "matrix_plan.groups.variants.args", Reason: err.Error()}
+			}
+			if isCtxSpeed {
+				if err := preparation.ValidateContextSpeedVariantArgs(args); err != nil {
+					return nil, &evidence.ContractError{Field: "matrix_plan.groups.variants.args", Reason: err.Error()}
 				}
 			}
-		}
-	}
-	if isContextSpeedSuite(asString(plan["suite"])) {
-		if err := validateContextSpeedPlan(plan, groups); err != nil {
-			return nil, err
 		}
 	}
 	return plan, nil
@@ -175,56 +186,54 @@ func Expand(plan map[string]any) ([]Trial, error) {
 	groups, _ := asSliceOfMaps(plan["groups"])
 	trials := make([]Trial, 0)
 	seenIDs := make(map[string]bool)
-
 	for gi, group := range groups {
 		gid := asString(group["id"])
-		variants := extractVariants(group)
-		mergedPreflight := mergeMaps(basePreflight, asMap(group["preflight"]))
-		policy := parsePreflightPolicy(mergedPreflight)
-		gpuLayers := optionalInt(group["gpu_layers"])
-		minSpeed := optionalFloat(group["min_speed_tps"])
-
+		variants := []VariantSpec{{Label: "default", Args: []string{}}}
+		if rawVars, ok := asSliceOfMaps(group["variants"]); ok && len(rawVars) > 0 {
+			variants = make([]VariantSpec, 0, len(rawVars))
+			for _, v := range rawVars {
+				args, _ := asStringSlice(v["args"])
+				if args == nil {
+					args = []string{}
+				}
+				variants = append(variants, VariantSpec{Label: asString(v["label"]), Args: args})
+			}
+		}
+		merged := make(map[string]any, len(basePreflight)+4)
+		for k, v := range basePreflight {
+			merged[k] = v
+		}
+		for k, v := range asMap(group["preflight"]) {
+			merged[k] = v
+		}
+		forbid, _ := asStringSlice(merged["forbid_processes"])
+		policy := PreflightPolicy{
+			MinAvailableRAMGiB: optionalFloat(merged["min_available_ram_gib"]),
+			MinFreeVRAMGiB:     optionalFloat(merged["min_free_vram_gib"]),
+			ForbidProcesses:    forbid,
+		}
+		gpuLayers, minSpeed := optionalInt(group["gpu_layers"]), optionalFloat(group["min_speed_tps"])
 		engines, _ := asSliceOfMaps(group["engines"])
 		models, _ := asSliceOfMaps(group["models"])
 		contexts, err := extractIntSlice(group["context_sizes"], fmt.Sprintf("matrix_plan.groups[%d].context_sizes", gi))
 		if err != nil {
 			return nil, err
 		}
-
 		for ei, eng := range engines {
-			engSpec := EngineSpec{
-				Name:   asString(eng["name"]),
-				Path:   asString(eng["path"]),
-				Family: asString(eng["family"]),
-			}
+			engSpec := EngineSpec{Name: asString(eng["name"]), Path: asString(eng["path"]), Family: asString(eng["family"])}
 			for mi, mod := range models {
-				modSpec := ModelSpec{
-					Name: asString(mod["name"]),
-					Path: asString(mod["path"]),
-				}
+				modSpec := ModelSpec{Name: asString(mod["name"]), Path: asString(mod["path"])}
 				for _, ctxSize := range contexts {
 					for _, variant := range variants {
 						tid := fmt.Sprintf("%s--e%dm%d--c%d--%s", gid, ei, mi, ctxSize, variant.Label)
 						if seenIDs[tid] {
-							return nil, &evidence.ContractError{
-								Field:  "matrix_plan.groups",
-								Reason: "context sizes must be unique within a group",
-							}
+							return nil, &evidence.ContractError{Field: "matrix_plan.groups", Reason: "context sizes must be unique within a group"}
 						}
 						seenIDs[tid] = true
-						extra := make([]string, len(variant.Args))
-						copy(extra, variant.Args)
 						trials = append(trials, Trial{
-							TrialID:     tid,
-							Group:       gid,
-							Engine:      engSpec,
-							Model:       modSpec,
-							ContextSize: ctxSize,
-							Variant:     variant.Label,
-							ExtraArgs:   extra,
-							GPULayers:   gpuLayers,
-							MinSpeedTPS: minSpeed,
-							Preflight:   policy,
+							TrialID: tid, Group: gid, Engine: engSpec, Model: modSpec, ContextSize: ctxSize,
+							Variant: variant.Label, ExtraArgs: append([]string{}, variant.Args...),
+							GPULayers: gpuLayers, MinSpeedTPS: minSpeed, Preflight: policy,
 						})
 					}
 				}
@@ -234,93 +243,48 @@ func Expand(plan map[string]any) ([]Trial, error) {
 	return trials, nil
 }
 
-func extractVariants(group map[string]any) []VariantSpec {
-	rawVars, ok := asSliceOfMaps(group["variants"])
-	if !ok || len(rawVars) == 0 {
-		return []VariantSpec{{Label: "default", Args: []string{}}}
-	}
-	out := make([]VariantSpec, 0, len(rawVars))
-	for _, v := range rawVars {
-		args, _ := asStringSlice(v["args"])
-		if args == nil {
-			args = []string{}
-		}
-		out = append(out, VariantSpec{Label: asString(v["label"]), Args: args})
-	}
-	return out
-}
+// Shared map/type helpers across internal/matrix.
 
-func parsePreflightPolicy(m map[string]any) PreflightPolicy {
-	if m == nil {
-		return PreflightPolicy{}
-	}
-	forbid, _ := asStringSlice(m["forbid_processes"])
-	return PreflightPolicy{
-		MinAvailableRAMGiB: optionalFloat(m["min_available_ram_gib"]),
-		MinFreeVRAMGiB:     optionalFloat(m["min_free_vram_gib"]),
-		ForbidProcesses:    forbid,
-	}
-}
-
-func mergeMaps(base, override map[string]any) map[string]any {
-	out := make(map[string]any, len(base)+len(override))
-	for k, v := range base {
-		out[k] = v
-	}
-	for k, v := range override {
-		out[k] = v
-	}
-	return out
-}
-
-func asMap(v any) map[string]any {
-	m, _ := v.(map[string]any)
-	return m
-}
-
-func asString(v any) string {
-	s, _ := v.(string)
-	return s
-}
+func asMap(v any) map[string]any { m, _ := v.(map[string]any); return m }
+func asString(v any) string      { s, _ := v.(string); return s }
+func asBool(v any) bool          { b, _ := v.(bool); return b }
 
 func asSliceOfMaps(v any) ([]map[string]any, bool) {
-	switch x := v.(type) {
-	case []map[string]any:
-		return x, true
-	case []any:
-		out := make([]map[string]any, 0, len(x))
-		for _, item := range x {
-			m, ok := item.(map[string]any)
-			if !ok {
-				return nil, false
-			}
-			out = append(out, m)
-		}
-		return out, true
-	default:
+	if rows, ok := v.([]map[string]any); ok {
+		return rows, true
+	}
+	raw, ok := v.([]any)
+	if !ok {
 		return nil, false
 	}
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		m, ok := item.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, m)
+	}
+	return out, true
 }
 
 func asStringSlice(v any) ([]string, bool) {
-	switch x := v.(type) {
-	case []string:
-		out := make([]string, len(x))
-		copy(out, x)
-		return out, true
-	case []any:
-		out := make([]string, 0, len(x))
-		for _, item := range x {
-			s, ok := item.(string)
-			if !ok {
-				return nil, false
-			}
-			out = append(out, s)
-		}
-		return out, true
-	default:
+	if ss, ok := v.([]string); ok {
+		return append([]string(nil), ss...), true
+	}
+	raw, ok := v.([]any)
+	if !ok {
 		return nil, false
 	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		s, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
 }
 
 func strictInt64(v any) (int64, bool) {
@@ -355,15 +319,11 @@ func asFloat64(v any) (float64, bool) {
 	case json.Number:
 		f, err := strconv.ParseFloat(string(x), 64)
 		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
-	default:
-		return 0, false
 	}
+	return 0, false
 }
 
 func optionalInt(v any) *int {
-	if v == nil {
-		return nil
-	}
 	if n, ok := strictInt64(v); ok {
 		i := int(n)
 		return &i
@@ -372,21 +332,40 @@ func optionalInt(v any) *int {
 }
 
 func optionalFloat(v any) *float64 {
-	if v == nil {
-		return nil
-	}
 	if f, ok := asFloat64(v); ok {
 		return &f
 	}
 	return nil
 }
 
+func optionalInt64(v any) (int64, bool) {
+	if n, ok := strictInt64(v); ok {
+		return n, true
+	}
+	if f, ok := v.(float64); ok && isFiniteFloat(f) && math.Trunc(f) == f && f >= math.MinInt64 && f <= float64(math.MaxInt64) {
+		return int64(f), true
+	}
+	return 0, false
+}
+
+func optionalInt64Ptr(v any) *int64 {
+	if n, ok := optionalInt64(v); ok {
+		return &n
+	}
+	return nil
+}
+
+func optionalInt64Val(v any) int64 {
+	n, _ := optionalInt64(v)
+	return n
+}
+
+func isFiniteFloat(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
 func extractIntSlice(v any, field string) ([]int, error) {
 	switch x := v.(type) {
 	case []int:
-		out := make([]int, len(x))
-		copy(out, x)
-		return out, nil
+		return append([]int(nil), x...), nil
 	case []int64:
 		out := make([]int, len(x))
 		for i, n := range x {
@@ -398,15 +377,29 @@ func extractIntSlice(v any, field string) ([]int, error) {
 		for i, item := range x {
 			n, ok := strictInt64(item)
 			if !ok {
-				return nil, &evidence.ContractError{
-					Field:  fmt.Sprintf("%s[%d]", field, i),
-					Reason: "invalid type or non-finite number",
-				}
+				return nil, &evidence.ContractError{Field: fmt.Sprintf("%s[%d]", field, i), Reason: "invalid type or non-finite number"}
 			}
 			out = append(out, int(n))
 		}
 		return out, nil
-	default:
-		return nil, &evidence.ContractError{Field: field, Reason: "must be an array of integers"}
 	}
+	return nil, &evidence.ContractError{Field: field, Reason: "must be an array of integers"}
+}
+
+func cloneStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	return append([]string(nil), in...)
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }

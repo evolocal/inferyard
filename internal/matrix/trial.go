@@ -22,30 +22,21 @@ type keptEngineService struct {
 	endpoint    ServiceEndpoint
 }
 
-type matrixEngineReuser interface {
-	PrepareNextFingerprint(fp string)
-	HasHealthyKeptService(ctx context.Context, fp string) bool
-	ReleaseKeptService(removeClean bool)
-}
-
 // NodeTrialExecutor owns a private ServiceSupervisor so matrix services never mix with a resident node agent.
 type NodeTrialExecutor struct {
-	StateDir                         string
-	HostLockPath                     string
-	HostStatePath                    string
-	ReadyTimeout                     time.Duration
-	SingleRunOptionsHook             func(*rt.SingleRunOptions)
-	BatchRunOptionsHook              func(*rt.BatchRunOptions)
-	ContextSpeedCandidateOptionsHook func(*preparation.ContextSpeedCandidateOptions)
+	StateDir, HostLockPath, HostStatePath string
+	ReadyTimeout                          time.Duration
+	SingleRunOptionsHook                  func(*rt.SingleRunOptions)
+	BatchRunOptionsHook                   func(*rt.BatchRunOptions)
+	ContextSpeedCandidateOptionsHook      func(*preparation.ContextSpeedCandidateOptions)
 
 	Supervisor *ServiceSupervisor
 	execMu     sync.Mutex
-
-	keptMu        sync.Mutex
-	kept          *keptEngineService
-	nextKeepFP    string
-	startCount    atomic.Int64
-	reuseCount    atomic.Int64
+	keptMu     sync.Mutex
+	kept       *keptEngineService
+	nextKeepFP string
+	startCount atomic.Int64
+	reuseCount atomic.Int64
 }
 
 // NewNodeTrialExecutor creates an executor whose private service state lives under stateDir.
@@ -75,7 +66,6 @@ func (e *NodeTrialExecutor) Close() {
 	}
 }
 
-// StartCount returns the total number of cold engine starts performed by this executor.
 func (e *NodeTrialExecutor) StartCount() int64 {
 	if e == nil {
 		return 0
@@ -83,7 +73,6 @@ func (e *NodeTrialExecutor) StartCount() int64 {
 	return e.startCount.Load()
 }
 
-// ReuseCount returns the number of times a healthy kept engine was reused across trials.
 func (e *NodeTrialExecutor) ReuseCount() int64 {
 	if e == nil {
 		return 0
@@ -91,8 +80,6 @@ func (e *NodeTrialExecutor) ReuseCount() int64 {
 	return e.reuseCount.Load()
 }
 
-// PrepareNextFingerprint hints the startup fingerprint of the immediately following trial
-// so RunTrial can keep a healthy matching engine warm instead of restarting it.
 func (e *NodeTrialExecutor) PrepareNextFingerprint(fp string) {
 	if e == nil {
 		return
@@ -102,8 +89,6 @@ func (e *NodeTrialExecutor) PrepareNextFingerprint(fp string) {
 	e.keptMu.Unlock()
 }
 
-// HasHealthyKeptService reports whether this executor currently holds a healthy running
-// service whose startup fingerprint matches fp.
 func (e *NodeTrialExecutor) HasHealthyKeptService(ctx context.Context, fp string) bool {
 	if e == nil || fp == "" || e.Supervisor == nil {
 		return false
@@ -111,50 +96,22 @@ func (e *NodeTrialExecutor) HasHealthyKeptService(ctx context.Context, fp string
 	e.keptMu.Lock()
 	kept := e.kept
 	e.keptMu.Unlock()
-	if kept == nil || kept.fingerprint != fp {
-		return false
-	}
-	return e.Supervisor.IsHealthy(ctx, kept.endpoint)
+	return kept != nil && kept.fingerprint == fp && e.Supervisor.IsHealthy(ctx, kept.endpoint)
 }
 
-// ReleaseKeptService stops any kept warm service and optionally deletes its clean service directory.
 func (e *NodeTrialExecutor) ReleaseKeptService(removeClean bool) {
 	if e == nil {
 		return
 	}
 	e.keptMu.Lock()
 	kept := e.kept
-	e.kept = nil
-	e.nextKeepFP = ""
+	e.kept, e.nextKeepFP = nil, ""
 	e.keptMu.Unlock()
-	if kept == nil || e.Supervisor == nil {
-		return
+	if kept != nil && e.Supervisor != nil {
+		if err := e.Supervisor.Stop(kept.endpoint.ServiceID); err == nil && removeClean {
+			_ = e.Supervisor.RemoveStopped(kept.endpoint.ServiceID)
+		}
 	}
-	if err := e.Supervisor.Stop(kept.endpoint.ServiceID); err == nil && removeClean {
-		_ = e.Supervisor.RemoveStopped(kept.endpoint.ServiceID)
-	}
-}
-
-func (e *NodeTrialExecutor) takeNextKeepFingerprint() string {
-	e.keptMu.Lock()
-	fp := e.nextKeepFP
-	e.nextKeepFP = ""
-	e.keptMu.Unlock()
-	return fp
-}
-
-func (e *NodeTrialExecutor) takeKeptService() *keptEngineService {
-	e.keptMu.Lock()
-	kept := e.kept
-	e.kept = nil
-	e.keptMu.Unlock()
-	return kept
-}
-
-func (e *NodeTrialExecutor) setKeptService(fp string, ep ServiceEndpoint) {
-	e.keptMu.Lock()
-	e.kept = &keptEngineService{fingerprint: fp, endpoint: ep}
-	e.keptMu.Unlock()
 }
 
 func engineStartupFingerprint(params map[string]any) string {
@@ -162,43 +119,35 @@ func engineStartupFingerprint(params map[string]any) string {
 		return ""
 	}
 	normPath := func(raw string) string {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			return ""
+		if t := strings.TrimSpace(raw); t != "" {
+			return canonicalPreserveLeaf(t)
 		}
-		return canonicalPreserveLeaf(trimmed)
+		return ""
 	}
 	extraArgs, _ := asStringSlice(params["extra_args"])
 	if extraArgs == nil {
 		extraArgs = []string{}
 	}
-	var ctxVal any
-	if v := optionalInt(params["context_size"]); v != nil {
-		ctxVal = *v
+	optIntAny := func(v any) any {
+		if p := optionalInt(v); p != nil {
+			return *p
+		}
+		return nil
 	}
-	var gpuLayersVal any
-	if v := optionalInt(params["gpu_layers"]); v != nil {
-		gpuLayersVal = *v
-	}
-	var portVal any
-	if v := optionalInt(params["port"]); v != nil {
-		portVal = *v
-	}
-	doc := map[string]any{
+	raw, err := canonicaljson.MarshalCompact(map[string]any{
 		"engine_family":   resolveEngineFamily(params),
 		"engine_path":     normPath(asString(params["engine_path"])),
 		"installation":    normPath(asString(params["installation"])),
 		"runtime_receipt": normPath(asString(params["runtime_receipt"])),
 		"model_path":      normPath(asString(params["model_path"])),
 		"model_name":      strings.TrimSpace(asString(params["model_name"])),
-		"context_size":    ctxVal,
-		"gpu_layers":      gpuLayersVal,
+		"context_size":    optIntAny(params["context_size"]),
+		"gpu_layers":      optIntAny(params["gpu_layers"]),
 		"extra_args":      extraArgs,
-		"port":            portVal,
+		"port":            optIntAny(params["port"]),
 		"host":            strings.TrimSpace(asString(params["host"])),
 		"reasoning_mode":  strings.TrimSpace(asString(params["reasoning_mode"])),
-	}
-	raw, err := canonicaljson.MarshalCompact(doc)
+	})
 	if err != nil {
 		return ""
 	}
@@ -206,11 +155,7 @@ func engineStartupFingerprint(params map[string]any) string {
 }
 
 // RunTrial executes one matrix smoke or formal trial through the local candidate pipeline.
-func (e *NodeTrialExecutor) RunTrial(
-	ctx context.Context,
-	jobDir string,
-	params map[string]any,
-) (outcome TrialOutcome, retErr error) {
+func (e *NodeTrialExecutor) RunTrial(ctx context.Context, jobDir string, params map[string]any) (outcome TrialOutcome, retErr error) {
 	if reason := UnsupportedTrialReason(params); reason != "" {
 		return TrialOutcome{State: "failed", Reason: reason}, nil
 	}
@@ -229,67 +174,53 @@ func (e *NodeTrialExecutor) RunTrial(
 	e.execMu.Lock()
 	defer e.execMu.Unlock()
 
-	wantKeepFP := e.takeNextKeepFingerprint()
+	e.keptMu.Lock()
+	wantKeepFP, prevKept := e.nextKeepFP, e.kept
+	e.nextKeepFP, e.kept = "", nil
+	e.keptMu.Unlock()
 	curFP := engineStartupFingerprint(params)
 
-	if isContextSpeedTrialParams(params) {
-		if prev := e.takeKeptService(); prev != nil {
-			if err := e.Supervisor.Stop(prev.endpoint.ServiceID); err == nil {
-				_ = e.Supervisor.RemoveStopped(prev.endpoint.ServiceID)
+	stopPrev := func(k *keptEngineService) {
+		if k != nil {
+			if err := e.Supervisor.Stop(k.endpoint.ServiceID); err == nil {
+				_ = e.Supervisor.RemoveStopped(k.endpoint.ServiceID)
 			}
 		}
+	}
+	if isContextSpeedTrialParams(params) {
+		stopPrev(prevKept)
 		return e.runContextSpeedTrial(ctx, jobDir, params)
 	}
 
 	var (
-		reusedEP   *ServiceEndpoint
-		activeEP   *ServiceEndpoint
-		ownedSvcID string
-		preInst    string
-		preInstErr error
-		opsDir     string
+		reusedEP, activeEP *ServiceEndpoint
+		ownedSvcID         string
+		preInst            string
+		preInstErr         error
 	)
-	if prev := e.takeKeptService(); prev != nil {
-		if curFP != "" && prev.fingerprint == curFP && e.Supervisor.IsHealthy(ctx, prev.endpoint) {
-			epCopy := prev.endpoint
-			reusedEP = &epCopy
-			activeEP = &epCopy
-			ownedSvcID = epCopy.ServiceID
+	if prevKept != nil {
+		if curFP != "" && prevKept.fingerprint == curFP && e.Supervisor.IsHealthy(ctx, prevKept.endpoint) {
+			epCopy := prevKept.endpoint
+			reusedEP, activeEP, ownedSvcID = &epCopy, &epCopy, epCopy.ServiceID
 			e.reuseCount.Add(1)
 		} else {
-			if err := e.Supervisor.Stop(prev.endpoint.ServiceID); err == nil {
-				_ = e.Supervisor.RemoveStopped(prev.endpoint.ServiceID)
-			}
+			stopPrev(prevKept)
 		}
 	}
 
 	if reusedEP == nil {
 		if fam := resolveEngineFamily(params); fam != "mlx-lm" && fam != "omlx" {
-			opsDir = filepath.Join(jobDir, "ops")
-			for _, dir := range []string{
-				filepath.Join(opsDir, "candidates"),
-				filepath.Join(opsDir, "bound"),
-				filepath.Join(jobDir, "results"),
-			} {
+			opsDir := filepath.Join(jobDir, "ops")
+			for _, dir := range []string{filepath.Join(opsDir, "candidates"), filepath.Join(opsDir, "bound"), filepath.Join(jobDir, "results")} {
 				if err := os.MkdirAll(dir, 0o755); err != nil {
 					return TrialOutcome{State: "failed", Reason: err.Error()}, nil
 				}
 			}
-			svcParams := extractServiceParams(params)
-			svc, err := e.Supervisor.startProcess(ctx, svcParams)
+			svc, err := e.Supervisor.startProcess(ctx, extractServiceParams(params))
 			if err != nil {
 				_ = removeMatrixDirectChild(jobDir, opsDir)
-				if errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
-					return TrialOutcome{State: "cancelled"}, context.Canceled
-				}
-				msg := strings.TrimSpace(err.Error())
-				if msg == "" {
-					msg = "engine_start_failed"
-				}
-				return TrialOutcome{State: "failed", Reason: msg}, nil
+				return mapStartFailure(ctx, err)
 			}
-			// Overlap port-independent static preparation (installation/binary metadata + model path check)
-			// with the engine's model-loading readiness wait.
 			prepCtx, prepCancel := context.WithCancel(ctx)
 			prepDone := make(chan struct{})
 			go func() {
@@ -301,43 +232,34 @@ func (e *NodeTrialExecutor) RunTrial(
 					}
 				}
 			}()
-
 			ep, err := e.Supervisor.waitReady(ctx, svc)
 			if err != nil {
 				prepCancel()
 				<-prepDone
 				_ = removeMatrixDirectChild(jobDir, opsDir)
-				if errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
-					return TrialOutcome{State: "cancelled"}, context.Canceled
-				}
-				msg := strings.TrimSpace(err.Error())
-				if msg == "" {
-					msg = "engine_start_failed"
-				}
-				return TrialOutcome{State: "failed", Reason: msg}, nil
+				return mapStartFailure(ctx, err)
 			}
 			<-prepDone
 			prepCancel()
-
 			e.startCount.Add(1)
-			reusedEP = &ep
-			activeEP = &ep
-			ownedSvcID = ep.ServiceID
+			reusedEP, activeEP, ownedSvcID = &ep, &ep, ep.ServiceID
 		}
 	}
 
 	defer func() {
 		if activeEP != nil && activeEP.ServiceID != "" {
-			if retErr == nil && outcome.State == "done" && curFP != "" && wantKeepFP != "" && wantKeepFP == curFP &&
+			if retErr == nil && outcome.State == "done" && curFP != "" && wantKeepFP == curFP &&
 				processIdentityMatches(activeEP.ServerPID, activeEP.StartTicks) {
-				e.setKeptService(curFP, *activeEP)
+				e.keptMu.Lock()
+				e.kept = &keptEngineService{fingerprint: curFP, endpoint: *activeEP}
+				e.keptMu.Unlock()
 				return
 			}
-			if stopErr := e.Supervisor.Stop(activeEP.ServiceID); stopErr == nil && retErr == nil && outcome.State == "done" {
+			if e.Supervisor.Stop(activeEP.ServiceID) == nil && retErr == nil && outcome.State == "done" {
 				_ = e.Supervisor.RemoveStopped(activeEP.ServiceID)
 			}
 		} else if ownedSvcID != "" {
-			if stopErr := e.Supervisor.Stop(ownedSvcID); stopErr == nil && retErr == nil && outcome.State == "done" {
+			if e.Supervisor.Stop(ownedSvcID) == nil && retErr == nil && outcome.State == "done" {
 				_ = e.Supervisor.RemoveStopped(ownedSvcID)
 			}
 		} else {
@@ -348,44 +270,38 @@ func (e *NodeTrialExecutor) RunTrial(
 	return e.runCandidateJob(ctx, jobDir, params, reusedEP, preInst, preInstErr, &activeEP)
 }
 
-func (e *NodeTrialExecutor) runCandidateJob(
-	ctx context.Context,
-	jobDir string,
-	params map[string]any,
-	reusedEP *ServiceEndpoint,
-	preInstFile string,
-	preInstErr error,
-	activeOut **ServiceEndpoint,
-) (outcome TrialOutcome, retErr error) {
+func mapStartFailure(ctx context.Context, err error) (TrialOutcome, error) {
+	if errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
+		return TrialOutcome{State: "cancelled"}, context.Canceled
+	}
+	msg := strings.TrimSpace(err.Error())
+	if msg == "" {
+		msg = "engine_start_failed"
+	}
+	return TrialOutcome{State: "failed", Reason: msg}, nil
+}
+
+func (e *NodeTrialExecutor) runCandidateJob(ctx context.Context, jobDir string, params map[string]any, reusedEP *ServiceEndpoint, preInstFile string, preInstErr error, activeOut **ServiceEndpoint) (TrialOutcome, error) {
 	opsDir := filepath.Join(jobDir, "ops")
 	defer func() { _ = removeMatrixDirectChild(jobDir, opsDir) }()
 	resultsRoot := filepath.Join(jobDir, "results")
-	for _, dir := range []string{
-		filepath.Join(opsDir, "candidates"),
-		filepath.Join(opsDir, "bound"),
-		resultsRoot,
-	} {
+	for _, dir := range []string{filepath.Join(opsDir, "candidates"), filepath.Join(opsDir, "bound"), resultsRoot} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return TrialOutcome{State: "failed", Reason: err.Error()}, nil
 		}
 	}
 
-	var instFile string
-	var err error
-	if preInstFile != "" || preInstErr != nil {
-		instFile, err = preInstFile, preInstErr
-	} else {
+	instFile, err := preInstFile, preInstErr
+	if instFile == "" && err == nil {
 		instFile, err = resolveInstallationForCandidate(ctx, params, opsDir)
 	}
 	if err != nil {
 		return TrialOutcome{State: "failed", Reason: err.Error()}, nil
 	}
-
 	port, serverPID, servedModel, err := resolveEndpointTarget(reusedEP)
 	if err != nil {
 		return TrialOutcome{State: "failed", Reason: err.Error()}, nil
 	}
-
 	bundles, ok := asStringSlice(params["bundles"])
 	if !ok || len(bundles) == 0 {
 		return TrialOutcome{State: "failed", Reason: "bundles must contain at least 1 bundle ID"}, nil
@@ -398,22 +314,12 @@ func (e *NodeTrialExecutor) runCandidateJob(
 	if reusedEP == nil {
 		candExtraArgs, _ = asStringSlice(params["extra_args"])
 	}
-	_, err = preparation.CreateCandidate(ctx, preparation.CreateCandidateOptions{
-		Installation:  instFile,
-		Model:         asString(params["model_path"]),
-		Bundle:        bundles[0],
-		Bundles:       bundles,
-		Out:           outPaths[0],
-		Outs:          outPaths,
-		Results:       resultsRoot,
-		Port:          preparation.IntPtr(port),
-		ContextSize:   optionalInt(params["context_size"]),
-		ReasoningMode: asString(params["reasoning_mode"]),
-		ServedModel:   servedModel,
-		ServicePID:    serverPID,
-		ExtraArgs:     candExtraArgs,
-	})
-	if err != nil {
+	if _, err := preparation.CreateCandidate(ctx, preparation.CreateCandidateOptions{
+		Installation: instFile, Model: asString(params["model_path"]), Bundle: bundles[0], Bundles: bundles,
+		Out: outPaths[0], Outs: outPaths, Results: resultsRoot, Port: preparation.IntPtr(port),
+		ContextSize: optionalInt(params["context_size"]), ReasoningMode: asString(params["reasoning_mode"]),
+		ServedModel: servedModel, ServicePID: serverPID, ExtraArgs: candExtraArgs,
+	}); err != nil {
 		return mapJobFailure(ctx, err)
 	}
 
@@ -424,10 +330,7 @@ func (e *NodeTrialExecutor) runCandidateJob(
 			return mapJobFailure(ctx, err)
 		}
 		ep, err := e.Supervisor.StartAndWait(ctx, map[string]any{
-			"plan":        tempPlan,
-			"port":        port,
-			"model_name":  asString(params["model_name"]),
-			"engine_name": asString(params["engine_name"]),
+			"plan": tempPlan, "port": port, "model_name": asString(params["model_name"]), "engine_name": asString(params["engine_name"]),
 		})
 		if err != nil {
 			return mapJobFailure(ctx, err)
@@ -450,26 +353,17 @@ func (e *NodeTrialExecutor) runCandidateJob(
 		}
 		boundDir := filepath.Join(opsDir, "bound", bundleID)
 		if _, err := preparation.BindService(ctx, preparation.BindServiceOptions{
-			CandidatePath: filepath.Join(outPaths[i], "candidate.toml"),
-			PID:           activeEP.ServerPID,
-			Endpoint:      activeEP.URL,
-			OutDir:        boundDir,
+			CandidatePath: filepath.Join(outPaths[i], "candidate.toml"), PID: activeEP.ServerPID, Endpoint: activeEP.URL, OutDir: boundDir,
 		}); err != nil {
 			return mapJobFailure(ctx, err)
 		}
 		recToken, recNote := RecoveryFields(e.HostStatePath, map[string]any{
-			"server_pid":          activeEP.ServerPID,
-			"process_start_ticks": activeEP.StartTicks,
+			"server_pid": activeEP.ServerPID, "process_start_ticks": activeEP.StartTicks,
 		}, platforms.ProcessStartTicks)
-
 		runOpts := rt.SingleRunOptions{
-			ConfigPath:    filepath.Join(boundDir, "config.toml"),
-			OutputRoot:    resultsRoot,
-			RecoveryToken: recToken,
-			RecoveryNote:  recNote,
-			LockPath:      e.HostLockPath,
-			StatePath:     e.HostStatePath,
-			EngineLogPath: activeEP.LogPath,
+			ConfigPath: filepath.Join(boundDir, "config.toml"), OutputRoot: resultsRoot,
+			RecoveryToken: recToken, RecoveryNote: recNote, LockPath: e.HostLockPath,
+			StatePath: e.HostStatePath, EngineLogPath: activeEP.LogPath,
 		}
 		if e.SingleRunOptionsHook != nil {
 			e.SingleRunOptionsHook(&runOpts)
@@ -497,13 +391,9 @@ func (e *NodeTrialExecutor) runCandidateJob(
 	if err != nil {
 		return mapJobFailure(ctx, err)
 	}
-	metrics := MetricsFromReport(doc)
 	extraArgs, _ := asStringSlice(params["extra_args"])
-	tuningEv := collectTrialTuningEvidence(resolveEngineFamily(params), extraArgs, lastRunPath, doc)
 	return TrialOutcome{
-		State:   "done",
-		RunPath: lastRunPath,
-		Metrics: metrics,
-		Tuning:  tuningEv,
+		State: "done", RunPath: lastRunPath, Metrics: MetricsFromReport(doc),
+		Tuning: collectTrialTuningEvidence(resolveEngineFamily(params), extraArgs, lastRunPath, doc),
 	}, nil
 }

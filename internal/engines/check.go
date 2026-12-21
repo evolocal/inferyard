@@ -9,6 +9,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
+	"inferyard/internal/redaction"
 )
 
 // CheckOptions configures read-only engine verification.
@@ -41,10 +42,7 @@ func ReadInstallation(path string) (map[string]any, error) {
 	}
 	obj, ok := parsed.(map[string]any)
 	if !ok || obj == nil {
-		return nil, &evidence.ContractError{
-			Field:  "installation",
-			Reason: "invalid type or non-finite number",
-		}
+		return nil, &evidence.ContractError{Field: "installation", Reason: "invalid type or non-finite number"}
 	}
 	validated, err := config.ValidateInstallationDeclaration(obj)
 	if err != nil {
@@ -60,18 +58,14 @@ func ReadInstallation(path string) (map[string]any, error) {
 
 // Check verifies a local installation declaration or legacy engine/runtime-receipt read-only.
 func Check(ctx context.Context, opts CheckOptions) (*CheckExecution, error) {
-	if ctx != nil && ctx.Err() != nil {
+	if ctxCancelled(ctx) {
 		return checkCancelledResult(), nil
 	}
 	provided := 0
-	if opts.EnginePath != "" {
-		provided++
-	}
-	if opts.RuntimeReceiptPath != "" {
-		provided++
-	}
-	if opts.InstallationPath != "" {
-		provided++
+	for _, s := range []string{opts.EnginePath, opts.RuntimeReceiptPath, opts.InstallationPath} {
+		if s != "" {
+			provided++
+		}
 	}
 	if provided != 1 {
 		return &CheckExecution{
@@ -96,27 +90,24 @@ func checkCancelledResult() *CheckExecution {
 		Status:       "interrupted",
 		Completeness: "incomplete",
 		Limitations:  []string{"cancelled"},
-		Details:      nil,
 	}
 }
 
-func localCheckDetails(eligible bool, reason, family, digest any) map[string]any {
-	return map[string]any{
-		"definition":          localCheckDefinition,
-		"eligible":            eligible,
-		"reason":              reason,
-		"family":              family,
-		"declaration_sha256":  digest,
-		"verification_scope":  "installation_runtime_closure_only",
-		"model_requests_sent": 0,
-		"ready_to_run":        false,
+func checkedExecution(res *EngineCheck) *CheckExecution {
+	res.Status = "checked"
+	res.Limitations = []string{}
+	return &CheckExecution{
+		ExitCode:     0,
+		Status:       "checked",
+		Completeness: "complete",
+		Limitations:  []string{},
+		Details:      res.toDetails(),
+		Result:       res,
 	}
 }
 
 func contractBlockedResult(ce *evidence.ContractError) *CheckExecution {
-	details := map[string]any{
-		"reason": redactSensitiveText(ce.Reason),
-	}
+	details := map[string]any{"reason": redaction.RedactSensitiveText(ce.Reason)}
 	if ce.Field != "" {
 		details["field"] = ce.Field
 	}
@@ -129,6 +120,16 @@ func contractBlockedResult(ce *evidence.ContractError) *CheckExecution {
 	}
 }
 
+func localCheckResult(eligible bool, reason, family, digest string) *CheckExecution {
+	return checkedExecution(&EngineCheck{
+		Eligible:          eligible,
+		Reason:            strPtr(reason),
+		Family:            strPtr(family),
+		DeclarationSHA256: strPtr(digest),
+		VerificationScope: "installation_runtime_closure_only",
+	})
+}
+
 func checkInstallation(ctx context.Context, path string) (*CheckExecution, error) {
 	installation, err := ReadInstallation(path)
 	if err != nil {
@@ -138,31 +139,17 @@ func checkInstallation(ctx context.Context, path string) (*CheckExecution, error
 		}
 		var pe *evidence.PreflightError
 		if errors.As(err, &pe) {
-			reason := pe.Error()
-			return &CheckExecution{
-				ExitCode:     0,
-				Status:       "checked",
-				Completeness: "complete",
-				Limitations:  []string{},
-				Details:      localCheckDetails(false, reason, nil, nil),
-				Result: &EngineCheck{
-					Eligible:          false,
-					Reason:            &reason,
-					VerificationScope: "installation_runtime_closure_only",
-					Limitations:       []string{},
-					Status:            "checked",
-				},
-			}, nil
+			return localCheckResult(false, pe.Error(), "", ""), nil
 		}
 		return nil, err
 	}
-	family := installation["family"]
+	famStr, _ := installation["family"].(string)
 	snapshot, _, err := config.FreezeValidatedInstallation(ctx, installation)
 	if err == nil {
 		err = config.VerifyFrozenInstallationSchema(ctx, snapshot)
 	}
 	if err != nil {
-		if (ctx != nil && ctx.Err() != nil) || errors.Is(err, context.Canceled) {
+		if ctxCancelled(ctx) || errors.Is(err, context.Canceled) {
 			return checkCancelledResult(), nil
 		}
 		var ce *evidence.ContractError
@@ -171,27 +158,7 @@ func checkInstallation(ctx context.Context, path string) (*CheckExecution, error
 		}
 		var pe *evidence.PreflightError
 		if errors.As(err, &pe) {
-			reason := pe.Error()
-			famStr, _ := family.(string)
-			var famPtr *string
-			if famStr != "" {
-				famPtr = &famStr
-			}
-			return &CheckExecution{
-				ExitCode:     0,
-				Status:       "checked",
-				Completeness: "complete",
-				Limitations:  []string{},
-				Details:      localCheckDetails(false, reason, family, nil),
-				Result: &EngineCheck{
-					Eligible:          false,
-					Reason:            &reason,
-					Family:            famPtr,
-					VerificationScope: "installation_runtime_closure_only",
-					Limitations:       []string{},
-					Status:            "checked",
-				},
-			}, nil
+			return localCheckResult(false, pe.Error(), famStr, ""), nil
 		}
 		return nil, err
 	}
@@ -199,25 +166,5 @@ func checkInstallation(ctx context.Context, path string) (*CheckExecution, error
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256Hex(raw)
-	famStr, _ := family.(string)
-	var famPtr *string
-	if famStr != "" {
-		famPtr = &famStr
-	}
-	return &CheckExecution{
-		ExitCode:     0,
-		Status:       "checked",
-		Completeness: "complete",
-		Limitations:  []string{},
-		Details:      localCheckDetails(true, nil, family, digest),
-		Result: &EngineCheck{
-			Eligible:          true,
-			Family:            famPtr,
-			DeclarationSHA256: &digest,
-			VerificationScope: "installation_runtime_closure_only",
-			Limitations:       []string{},
-			Status:            "checked",
-		},
-	}, nil
+	return localCheckResult(true, "", famStr, sha256Hex(raw)), nil
 }

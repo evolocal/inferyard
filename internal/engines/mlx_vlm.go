@@ -6,8 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+
+	"inferyard/internal/fileio"
 )
 
 // MinMLXVLMVersion is the minimum mlx-vlm version verified for Qwen4 MLX
@@ -45,31 +48,36 @@ type MLXStandaloneServerPlan struct {
 }
 
 // VenvRootFromExecutable resolves a Python virtual environment root from a
-// python executable path, an installation.json / installation directory, or
-// the venv directory itself.
+// python executable path, installation file/dir, or the venv directory itself.
 func VenvRootFromExecutable(path string) string {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
 		return ""
 	}
 	clean := filepath.Clean(trimmed)
-	if isPythonEnvDir(clean) {
-		return clean
-	}
-	if nested := filepath.Join(clean, "venv"); isPythonEnvDir(nested) {
-		return nested
-	}
-	if envRoot := envRootForPython(clean); envRoot != "" && isPythonEnvDir(envRoot) {
-		return envRoot
-	}
 	parent := filepath.Dir(clean)
-	if isPythonEnvDir(parent) {
-		return parent
-	}
-	if nested := filepath.Join(parent, "venv"); isPythonEnvDir(nested) {
-		return nested
+	for _, cand := range []string{
+		clean,
+		filepath.Join(clean, "venv"),
+		envRootForPython(clean),
+		parent,
+		filepath.Join(parent, "venv"),
+	} {
+		if cand != "" && isPythonEnvDir(cand) {
+			return cand
+		}
 	}
 	return ""
+}
+
+// ResolveVenvDir resolves a Python venv root from runtimeRoots or execPath.
+func ResolveVenvDir(execPath string, runtimeRoots ...string) string {
+	for _, root := range runtimeRoots {
+		if dir := VenvRootFromExecutable(root); dir != "" {
+			return dir
+		}
+	}
+	return VenvRootFromExecutable(execPath)
 }
 
 // VenvPackageVersion inspects site-packages under venvDir and returns the
@@ -90,7 +98,14 @@ func VenvPackageVersion(venvDir, pkgName string) string {
 				continue
 			}
 			distBase := strings.TrimSuffix(entry.Name(), ".dist-info")
-			ver := matchDistInfoVersion(filepath.Join(site, entry.Name()), distBase, target)
+			idx := strings.LastIndex(distBase, "-")
+			if idx <= 0 || normalizePythonDistName(distBase[:idx]) != target {
+				continue
+			}
+			ver := readMetadataVersion(filepath.Join(site, entry.Name(), "METADATA"))
+			if ver == "" {
+				ver = strings.TrimSpace(distBase[idx+1:])
+			}
 			if ver != "" && (best == "" || CompareSimpleSemver(ver, best) > 0) {
 				best = ver
 			}
@@ -109,7 +124,7 @@ func HasVenvPackage(venvDir, pkgName string) bool {
 		return false
 	}
 	for _, site := range sitePackagesDirs(venvDir) {
-		if isRegularFile(filepath.Join(site, mod, "__init__.py")) || isRegularFile(filepath.Join(site, mod+".py")) {
+		if fileio.IsRegularFile(filepath.Join(site, mod, "__init__.py")) || fileio.IsRegularFile(filepath.Join(site, mod+".py")) {
 			return true
 		}
 	}
@@ -118,22 +133,13 @@ func HasVenvPackage(venvDir, pkgName string) bool {
 
 // MLXVLMVersionSatisfied reports whether ver meets MinMLXVLMVersion (0.8.4).
 func MLXVLMVersionSatisfied(ver string) bool {
-	if strings.TrimSpace(ver) == "" {
-		return false
-	}
-	return CompareSimpleSemver(ver, MinMLXVLMVersion) >= 0
+	return strings.TrimSpace(ver) != "" && CompareSimpleSemver(ver, MinMLXVLMVersion) >= 0
 }
 
-// CompareSimpleSemver compares numeric dot-separated version segments (e.g.
-// "0.8.4" vs "0.10.0"). Returns -1, 0, or 1.
+// CompareSimpleSemver compares numeric dot-separated version segments. Returns -1, 0, or 1.
 func CompareSimpleSemver(a, b string) int {
-	pa := parseNumericVersionParts(a)
-	pb := parseNumericVersionParts(b)
-	n := len(pa)
-	if len(pb) > n {
-		n = len(pb)
-	}
-	for i := 0; i < n; i++ {
+	pa, pb := parseNumericVersionParts(a), parseNumericVersionParts(b)
+	for i := 0; i < max(len(pa), len(pb)); i++ {
 		var va, vb int
 		if i < len(pa) {
 			va = pa[i]
@@ -141,27 +147,22 @@ func CompareSimpleSemver(a, b string) int {
 		if i < len(pb) {
 			vb = pb[i]
 		}
-		if va < vb {
-			return -1
-		}
-		if va > vb {
+		if va != vb {
+			if va < vb {
+				return -1
+			}
 			return 1
 		}
 	}
 	return 0
 }
 
-// ModelNeedsMLXVLMByMeta reports whether a directory/MLX model identified by
-// catalog ID, display name, or config architecture is known to require mlx-vlm
-// (currently the Qwen4 MLX family, e.g. qwen4_moe / qwen4 / qwen4_exp).
+// ModelNeedsMLXVLMByMeta reports whether a model's metadata indicates mlx-vlm is required.
 func ModelNeedsMLXVLMByMeta(modelID, name, arch string) bool {
 	for _, raw := range []string{arch, modelID, name} {
 		s := strings.ToLower(strings.TrimSpace(raw))
-		if s == "" {
-			continue
-		}
-		if strings.HasPrefix(s, "qwen4") || strings.Contains(s, "qwen4") || strings.Contains(s, "qwen-4") ||
-			strings.HasPrefix(s, "inkling2") || strings.Contains(s, "inkling2") || strings.Contains(s, "inkling-2") {
+		if strings.Contains(s, "qwen4") || strings.Contains(s, "qwen-4") ||
+			strings.Contains(s, "inkling2") || strings.Contains(s, "inkling-2") {
 			return true
 		}
 	}
@@ -197,73 +198,7 @@ func ReadDirectoryModelType(modelDir string) (modelType string, architectures []
 	if mt == "" && cfg.TextConfig != nil {
 		mt = strings.TrimSpace(cfg.TextConfig.ModelType)
 	}
-	if mt == "" {
-		return "", cfg.Architectures, false
-	}
-	return mt, cfg.Architectures, true
-}
-
-type mlxSiteCapabilities struct {
-	hasMLXLMModelsDir bool
-	mlxLMSupports     bool
-	mlxVLMInstalled   bool
-	mlxVLMSupports    bool
-}
-
-func siteSupportsMLXLMModel(site, remapped string) (hasModelsDir, supports bool) {
-	lmModelsDir := filepath.Join(site, "mlx_lm", "models")
-	if !isDir(lmModelsDir) {
-		return false, false
-	}
-	return true, isRegularFile(filepath.Join(lmModelsDir, remapped+".py")) ||
-		isDir(filepath.Join(lmModelsDir, remapped))
-}
-
-func siteHasMLXVLM(site string) bool {
-	return isRegularFile(filepath.Join(site, "mlx_vlm", "__init__.py")) ||
-		isRegularFile(filepath.Join(site, "mlx_vlm", "server", "__init__.py"))
-}
-
-func siteSupportsMLXVLMModel(site, lowerModelType string) bool {
-	vlmModelsDir := filepath.Join(site, "mlx_vlm", "models")
-	if !isDir(vlmModelsDir) {
-		return false
-	}
-	return isDir(filepath.Join(vlmModelsDir, lowerModelType)) ||
-		isRegularFile(filepath.Join(vlmModelsDir, lowerModelType+".py"))
-}
-
-func inspectMLXSiteCapabilities(sites []string, modelType, remapped string) mlxSiteCapabilities {
-	lower := strings.ToLower(modelType)
-	var caps mlxSiteCapabilities
-	for _, site := range sites {
-		hasDir, supportsLM := siteSupportsMLXLMModel(site, remapped)
-		caps.hasMLXLMModelsDir = caps.hasMLXLMModelsDir || hasDir
-		caps.mlxLMSupports = caps.mlxLMSupports || supportsLM
-		caps.mlxVLMInstalled = caps.mlxVLMInstalled || siteHasMLXVLM(site)
-		caps.mlxVLMSupports = caps.mlxVLMSupports || siteSupportsMLXVLMModel(site, lower)
-	}
-	return caps
-}
-
-func hasSatisfiedMLXVLM(caps mlxSiteCapabilities, vlmVersion string, requireMinVersion bool) bool {
-	if caps.mlxVLMSupports || MLXVLMVersionSatisfied(vlmVersion) {
-		return true
-	}
-	if !caps.mlxVLMInstalled {
-		return false
-	}
-	return !requireMinVersion || vlmVersion == ""
-}
-
-func applyMLXVLMPlan(plan *MLXStandaloneServerPlan, hasVLM bool) {
-	plan.NeedsVLM = true
-	plan.HasVLM = hasVLM
-	if hasVLM {
-		plan.Module = "mlx_vlm.server"
-	} else {
-		plan.Module = ""
-	}
+	return mt, cfg.Architectures, mt != ""
 }
 
 // ModelNeedsTiktoken reports whether a directory model contains tiktoken
@@ -314,17 +249,14 @@ func fileContainsTiktokenImport(path string) bool {
 }
 
 // ResolveMLXStandaloneServer decides whether a standalone mlx-lm service for
-// modelDir should launch mlx_lm.server or mlx_vlm.server based on config.json
-// and the actual packages installed in the target venv.
+// modelDir should launch mlx_lm.server or mlx_vlm.server.
 func ResolveMLXStandaloneServer(modelDir, execPath string, runtimeRoots ...string) MLXStandaloneServerPlan {
 	plan := MLXStandaloneServerPlan{
 		Module:        "mlx_lm.server",
 		NeedsTiktoken: ModelNeedsTiktoken(modelDir),
 	}
-	var venvDir string
 	var sites []string
-	if dir := resolveVenvDir(execPath, runtimeRoots); dir != "" {
-		venvDir = dir
+	if venvDir := ResolveVenvDir(execPath, runtimeRoots...); venvDir != "" {
 		sites = sitePackagesDirs(venvDir)
 		plan.HasVenv = len(sites) > 0
 		if plan.HasVenv {
@@ -338,28 +270,57 @@ func ResolveMLXStandaloneServer(modelDir, execPath string, runtimeRoots ...strin
 	}
 	plan.ModelType = modelType
 
-	caps := inspectMLXSiteCapabilities(sites, modelType, remapMLXLMModelType(modelType, architectures))
-	if caps.mlxLMSupports {
+	lower := strings.ToLower(strings.TrimSpace(modelType))
+	remapped := lower
+	if lower == "bailing_hybrid" && slices.Contains(architectures, "BailingMoeV3ForCausalLM") {
+		remapped = "bailing_moe_v3"
+	} else if mapped, ok := mlxLMModelRemapping[lower]; ok {
+		remapped = mapped
+	}
+
+	var hasLMDir, lmSupports, vlmInstalled, vlmSupports bool
+	for _, site := range sites {
+		if lmDir := filepath.Join(site, "mlx_lm", "models"); fileio.IsDir(lmDir) {
+			hasLMDir = true
+			if fileio.IsRegularFile(filepath.Join(lmDir, remapped+".py")) || fileio.IsDir(filepath.Join(lmDir, remapped)) {
+				lmSupports = true
+			}
+		}
+		if fileio.IsRegularFile(filepath.Join(site, "mlx_vlm", "__init__.py")) || fileio.IsRegularFile(filepath.Join(site, "mlx_vlm", "server", "__init__.py")) {
+			vlmInstalled = true
+		}
+		if vlmDir := filepath.Join(site, "mlx_vlm", "models"); fileio.IsDir(vlmDir) {
+			if fileio.IsDir(filepath.Join(vlmDir, lower)) || fileio.IsRegularFile(filepath.Join(vlmDir, lower+".py")) {
+				vlmSupports = true
+			}
+		}
+	}
+	if lmSupports {
 		return plan
 	}
-	if caps.hasMLXLMModelsDir {
-		applyMLXVLMPlan(&plan, hasSatisfiedMLXVLM(caps, plan.VLMVersion, true))
-		return plan
+	satisfied := func(requireMin bool) bool {
+		if vlmSupports || MLXVLMVersionSatisfied(plan.VLMVersion) {
+			return true
+		}
+		return vlmInstalled && (!requireMin || plan.VLMVersion == "")
 	}
-	if ModelNeedsMLXVLMByMeta("", filepath.Base(modelDir), modelType) {
-		hasVLM := !plan.HasVenv || hasSatisfiedMLXVLM(caps, plan.VLMVersion, false)
-		applyMLXVLMPlan(&plan, hasVLM)
+	setVLM := func(hasVLM bool) {
+		plan.NeedsVLM, plan.HasVLM = true, hasVLM
+		if hasVLM {
+			plan.Module = "mlx_vlm.server"
+		} else {
+			plan.Module = ""
+		}
+	}
+	if hasLMDir {
+		setVLM(satisfied(true))
+	} else if ModelNeedsMLXVLMByMeta("", filepath.Base(modelDir), modelType) {
+		setVLM(!plan.HasVenv || satisfied(false))
 	}
 	return plan
 }
 
-// ResolveVenvDir resolves a Python venv root from runtimeRoots or execPath.
-func ResolveVenvDir(execPath string, runtimeRoots ...string) string {
-	return resolveVenvDir(execPath, runtimeRoots)
-}
-
-// MLXArgsUseVLMServer reports whether a standalone command argument slice
-// invokes Python with "-m mlx_vlm.server".
+// MLXArgsUseVLMServer reports whether args invokes Python with "-m mlx_vlm.server".
 func MLXArgsUseVLMServer(args []string) bool {
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "-m" && strings.TrimSpace(args[i+1]) == "mlx_vlm.server" {
@@ -369,50 +330,9 @@ func MLXArgsUseVLMServer(args []string) bool {
 	return false
 }
 
-func resolveVenvDir(execPath string, runtimeRoots []string) string {
-	for _, root := range runtimeRoots {
-		if dir := VenvRootFromExecutable(root); dir != "" {
-			return dir
-		}
-	}
-	return VenvRootFromExecutable(execPath)
-}
-
-func remapMLXLMModelType(modelType string, architectures []string) string {
-	lower := strings.ToLower(strings.TrimSpace(modelType))
-	if lower == "bailing_hybrid" {
-		for _, a := range architectures {
-			if a == "BailingMoeV3ForCausalLM" {
-				return "bailing_moe_v3"
-			}
-		}
-	}
-	if mapped, ok := mlxLMModelRemapping[lower]; ok {
-		return mapped
-	}
-	return lower
-}
-
 func normalizePythonDistName(name string) string {
 	n := strings.ToLower(strings.TrimSpace(name))
-	n = strings.ReplaceAll(n, "-", "_")
-	n = strings.ReplaceAll(n, ".", "_")
-	return n
-}
-
-func matchDistInfoVersion(distInfoDir, distBase, targetNorm string) string {
-	idx := strings.LastIndex(distBase, "-")
-	if idx <= 0 {
-		return ""
-	}
-	namePart := normalizePythonDistName(distBase[:idx])
-	if namePart != targetNorm {
-		return ""
-	}
-	if ver := readMetadataVersion(filepath.Join(distInfoDir, "METADATA")); ver != "" {
-		return ver
-	}
-	return strings.TrimSpace(distBase[idx+1:])
+	return strings.ReplaceAll(strings.ReplaceAll(n, "-", "_"), ".", "_")
 }
 
 func readMetadataVersion(metadataPath string) string {
@@ -427,8 +347,8 @@ func readMetadataVersion(metadataPath string) string {
 		if line == "" {
 			break
 		}
-		if strings.HasPrefix(line, "Version:") {
-			return strings.TrimSpace(strings.TrimPrefix(line, "Version:"))
+		if v, ok := strings.CutPrefix(line, "Version:"); ok {
+			return strings.TrimSpace(v)
 		}
 	}
 	return ""
@@ -442,23 +362,18 @@ func parseNumericVersionParts(ver string) []int {
 	rawParts := strings.Split(s, ".")
 	parts := make([]int, 0, len(rawParts))
 	for _, raw := range rawParts {
-		digits := leadingDigits(raw)
-		if digits == "" {
+		i := 0
+		for i < len(raw) && raw[i] >= '0' && raw[i] <= '9' {
+			i++
+		}
+		if i == 0 {
 			break
 		}
-		n, err := strconv.Atoi(digits)
+		n, err := strconv.Atoi(raw[:i])
 		if err != nil {
 			break
 		}
 		parts = append(parts, n)
 	}
 	return parts
-}
-
-func leadingDigits(s string) string {
-	i := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		i++
-	}
-	return s[:i]
 }

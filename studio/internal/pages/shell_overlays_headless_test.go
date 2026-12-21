@@ -2,46 +2,54 @@ package pages
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"image"
+	"image/color"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
 
-func overlayClickFrame(t *testing.T, tt *ui.Tester, label string) {
+func t1Must(t *testing.T, ok bool, format string, args ...any) {
 	t.Helper()
-	click(t, tt, label)
-	bumpTestTester(tt)
-	tt.Frame()
+	if !ok {
+		t.Fatalf(format, args...)
+	}
 }
-func overlayClickSettle(t *testing.T, tt *ui.Tester, label string) {
+
+func t1Render(t *testing.T, view func(), w, h int) *ui.Tester {
 	t.Helper()
-	click(t, tt, label)
+	tt := renderThemed(view, w, h)
+	t.Cleanup(tt.Close)
 	settleFrames(tt)
+	return tt
 }
-func envSteps(dir, ws, dev core.SetupStepStatus) []core.SetupStep {
+
+func t1EnvSteps(dir, ws, dev core.SetupStepStatus) []core.SetupStep {
 	return []core.SetupStep{{ID: core.StepDirectories, Status: dir}, {ID: core.StepWorkspace, Status: ws}, {ID: core.StepDeviceScan, Status: dev}}
 }
 
-func overlayRegionChanged(a, b *image.RGBA, rect ui.Rect) bool {
+func t1RegionChanged(a, b *image.RGBA, r ui.Rect) bool {
 	if a == nil || b == nil {
 		return false
 	}
 	ab, bb := a.Bounds(), b.Bounds()
-	x0, y0 := max(ab.Min.X, int(rect.X)), max(ab.Min.Y, int(rect.Y))
-	x1, y1 := min(min(ab.Max.X, bb.Max.X), int(rect.X+rect.W)), min(min(ab.Max.Y, bb.Max.Y), int(rect.Y+rect.H))
-	for y := y0; y < y1; y++ {
-		for x := x0; x < x1; x++ {
+	for y := max(ab.Min.Y, int(r.Y)); y < min(min(ab.Max.Y, bb.Max.Y), int(r.Y+r.H)); y++ {
+		for x := max(ab.Min.X, int(r.X)); x < min(min(ab.Max.X, bb.Max.X), int(r.X+r.W)); x++ {
 			if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
 				return true
 			}
@@ -50,36 +58,44 @@ func overlayRegionChanged(a, b *image.RGBA, rect ui.Rect) bool {
 	return false
 }
 
-func waitEnvInitCall(t *testing.T, ch <-chan int, want int) {
-	t.Helper()
-	select {
-	case n := <-ch:
-		if n != want {
-			t.Fatalf("init call = %d, want %d", n, want)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatalf("timed out waiting for init call #%d", want)
+func t1IngestRaw(s *viewState, pairs ...string) {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		s.ingestCoreEvent(core.Event{Type: pairs[i], Data: json.RawMessage(pairs[i+1])})
 	}
 }
 
-func TestShellOverlaysEnvSetupStripAndFooterPopoverHeadless(t *testing.T) {
-	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+func t1AssertToastColors(t *testing.T, tt *ui.Tester, label string, bR, bG, bB, fR, fG, fB uint8) {
+	t.Helper()
+	info := requireRole(t, tt, ui.RoleStatus, label)
+	x, y := int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y)
+	for _, c := range [2][4]int{{y, int(bR), int(bG), int(bB)}, {y + 4, int(fR), int(fG), int(fB)}} {
+		got := color.RGBAModel.Convert(tt.Image().At(x, c[0])).(color.RGBA)
+		d := func(a, b int) int { return max(a-b, b-a) }
+		t1Must(t, d(int(got.R), c[1]) <= 4 && d(int(got.G), c[2]) <= 4 && d(int(got.B), c[3]) <= 4, "%s@y=%d = #%02X%02X%02X, want #%02X%02X%02X", label, c[0], got.R, got.G, got.B, c[1], c[2], c[3])
+	}
+}
 
-	t.Run("strip_states_actions_and_inline_config", func(t *testing.T) {
+func t1WaitCh[T any](t *testing.T, ch <-chan T, desc string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(4 * time.Second):
+		t.Fatalf("timed out waiting for %s", desc)
+		var zero T
+		return zero
+	}
+}
+
+func TestShellOverlaysEnvFooterWorkspaceAndBackHeadless(t *testing.T) {
+	t.Run("env_strip_states_inline_config_and_footer_popover", func(t *testing.T) {
 		wsDir := filepath.Join(t.TempDir(), "workspace")
 		svc, _ := newTestService(t, core.UserSettings{WorkspaceRoot: &wsDir})
-		var mu sync.Mutex
-		initCalls, initStarted, releaseInit := 0, make(chan int, 8), make(chan struct{})
+		var initCalls atomic.Int32
+		initStarted, releaseInit := make(chan int32, 8), make(chan struct{})
 		t.Cleanup(func() { close(releaseInit) })
 		t.Cleanup(core.SetTestInitWorkspace(func(ctx context.Context, _ provisioning.InitWorkspaceOptions) (map[string]any, error) {
-			mu.Lock()
-			initCalls++
-			call := initCalls
-			mu.Unlock()
-			select {
-			case initStarted <- call:
-			default:
-			}
+			initStarted <- initCalls.Add(1)
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -90,391 +106,453 @@ func TestShellOverlaysEnvSetupStripAndFooterPopoverHeadless(t *testing.T) {
 		t.Cleanup(core.SetTestInspectDevice(func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
 			return &platforms.DeviceCheckExecution{ExitCode: 0, Details: map[string]any{"platform": "Darwin"}}, nil
 		}))
-
 		s := readyState("overview")
-		s.ctx, s.service, s.settings = t.Context(), svc, svc.Settings()
-		s.ready.Workspace.Initialized = false
-		s.envState = core.EnvironmentState{Phase: core.EnvPhaseIdle, Steps: envSteps(core.StepDone, core.StepPending, core.StepPending)}
-
-		tt := renderThemed(s.environmentStrip, 1040, 760)
-		defer tt.Close()
-		settleFrames(tt)
-
-		// Idle: title + Start CTA + expand/collapse inline Config fold.
-		requireTexts(t, tt, l10n.TR("env.strip.idle_title"), l10n.TR("env.action.start_setup"))
-		overlayClickSettle(t, tt, l10n.TR("env.action.config"))
-		requireTexts(t, tt, l10n.TR("env.action.hide_config"), l10n.TR("settings.workspace.label"))
-		if !s.envConfigOpen {
-			t.Fatal("expected inline config fold to open")
+		s.ctx, s.service, s.settings, s.ready.Workspace.Initialized = t.Context(), svc, svc.Settings(), false
+		s.envState = core.EnvironmentState{Phase: core.EnvPhaseIdle, Steps: t1EnvSteps(core.StepDone, core.StepPending, core.StepPending)}
+		tt := t1Render(t, s.environmentStrip, 1040, 760)
+		runInit := func(btn string, want int32) {
+			click(t, tt, btn)
+			t1Must(t, t1WaitCh(t, initStarted, btn) == want, "init %s != %d", btn, want)
 		}
-		overlayClickSettle(t, tt, l10n.TR("env.action.hide_config"))
-		requireNoTexts(t, tt, l10n.TR("settings.workspace.label"))
-		if s.envConfigOpen {
-			t.Fatal("expected inline config fold to collapse")
-		}
-		click(t, tt, l10n.TR("env.action.start_setup"))
-		waitEnvInitCall(t, initStarted, 1)
-
-		// Running -> Cancel -> Cancelled -> Resume -> Failed -> Retry.
-		runSteps := envSteps(core.StepDone, core.StepRunning, core.StepPending)
+		requireTexts(t, tt, tr("env.strip.idle_title"), tr("env.action.start_setup"))
+		overlayClickSettle(t, tt, tr("env.action.config"))
+		requireTexts(t, tt, tr("env.action.hide_config"), tr("settings.workspace.label"))
+		t1Must(t, s.envConfigOpen, "inline config open")
+		overlayClickSettle(t, tt, tr("env.action.hide_config"))
+		requireNoTexts(t, tt, tr("settings.workspace.label"))
+		t1Must(t, !s.envConfigOpen, "inline config collapsed")
+		runInit(tr("env.action.start_setup"), 1)
+		runSteps := t1EnvSteps(core.StepDone, core.StepRunning, core.StepPending)
 		runSteps[1].Detail, runSteps[1].Progress = "Syncing workspace", ptr(0.45)
 		s.envState = core.EnvironmentState{Phase: core.EnvPhaseRunning, Cancelable: true, Steps: runSteps}
-		s.notify()
 		settleFrames(tt)
-		requireTexts(t, tt, l10n.TRf("env.strip.running_title", "current", 2, "total", 3), "Syncing workspace (45%)", l10n.TR("common.cancel"))
-		overlayClickSettle(t, tt, l10n.TR("common.cancel"))
-		if s.envState.Phase != core.EnvPhaseCancelled {
-			t.Fatalf("phase after Cancel = %q, want cancelled", s.envState.Phase)
-		}
-		requireTexts(t, tt, l10n.TR("env.strip.cancelled_title"), l10n.TR("env.action.resume_setup"))
-		click(t, tt, l10n.TR("env.action.resume_setup"))
-		waitEnvInitCall(t, initStarted, 2)
+		requireTexts(t, tt, trf("env.strip.running_title", "current", 2, "total", 3), "Syncing workspace (45%)", tr("common.cancel"))
+		overlayClickSettle(t, tt, tr("common.cancel"))
+		t1Must(t, s.envState.Phase == core.EnvPhaseCancelled, "phase = %q", s.envState.Phase)
+		requireTexts(t, tt, tr("env.strip.cancelled_title"), tr("env.action.resume_setup"))
+		runInit(tr("env.action.resume_setup"), 2)
 		_ = svc.CancelEnvironmentSetup()
-
-		s.envState = core.EnvironmentState{
-			Phase: core.EnvPhaseFailed,
-			Error: &core.ApiError{Code: "io_error", Details: map[string]any{"detail": "workspace permission denied"}},
-			Steps: envSteps(core.StepDone, core.StepFailed, core.StepPending),
-		}
-		s.notify()
+		failSteps := t1EnvSteps(core.StepDone, core.StepFailed, core.StepPending)
+		failSteps[0].Detail, failSteps[1].Detail = "/tmp/ws", "init failed"
+		s.envState = core.EnvironmentState{Phase: core.EnvPhaseFailed, Error: &core.ApiError{Code: "io_error", Details: map[string]any{"detail": "workspace permission denied"}}, Steps: failSteps}
 		settleFrames(tt)
-		requireTexts(t, tt, l10n.TR("env.strip.failed_title"), "workspace permission denied", l10n.TR("common.retry"))
-		click(t, tt, l10n.TR("common.retry"))
-		waitEnvInitCall(t, initStarted, 3)
+		requireTexts(t, tt, tr("env.strip.failed_title"), "workspace permission denied", tr("common.retry"))
+		runInit(tr("common.retry"), 3)
 		_ = svc.CancelEnvironmentSetup()
+		ftt := t1Render(t, s.sidebarFooterBar, 900, 600)
+		anchor := tr("env.strip.failed_title")
+		overlayClickSettle(t, ftt, anchor)
+		t1Must(t, s.sidebarEnvOpen, "footer env popover open")
+		requireTexts(t, ftt, tr("common.retry"), tr("env.action.config"), "init failed")
+		overlayClickSettle(t, ftt, tr("env.action.config"))
+		t1Must(t, s.envConfigOpen && !s.sidebarEnvOpen, "config=%v pop=%v", s.envConfigOpen, s.sidebarEnvOpen)
+		overlayClickSettle(t, ftt, anchor)
+		ftt.Key(0, ui.KeyEscape)
+		settleFrames(ftt)
+		t1Must(t, !s.sidebarEnvOpen, "Esc closes footer env popover")
 	})
 
-	t.Run("footer_env_popover_open_config_and_close", func(t *testing.T) {
+	t.Run("footer_popovers_mutual_exclusion_and_ctas", func(t *testing.T) {
 		s := readyState("overview")
-		s.ready.Workspace.Initialized = false
-		steps := envSteps(core.StepDone, core.StepFailed, core.StepPending)
-		steps[0].Detail, steps[1].Detail = "/tmp/ws", "init failed"
-		s.envState = core.EnvironmentState{Phase: core.EnvPhaseFailed, Steps: steps}
-
-		tt := renderThemed(s.sidebarFooterBar, 900, 600)
+		s.tasks = []core.RunTask{{TaskId: "t-run", State: "running", Bundle: ptr("zh-core")}, {TaskId: "t-wait", State: "starting", Queued: true, Bundle: ptr("zh-svg-pelican")}}
+		s.downloads = []core.DownloadTask{{TaskId: "dl-1", Kind: "model", State: "downloading", TotalBytes: ptr(int64(1000)), DownloadedBytes: 400}}
+		s.nodes.tunnels = []remote.TunnelInfo{{TunnelID: "tun-1", NodeID: "node-1", NodeName: "GPU Node", ServiceID: "svc-1", ModelName: "Qwen3", RemotePort: 8080, LocalURL: "http://127.0.0.1:18080"}}
+		closedTunnel, workDone := make(chan string, 1), make(chan struct{}, 1)
+		s.nodes.closeTunnelFn = func(id string) *core.ApiError { closedTunnel <- id; return nil }
+		s.workRefreshHook = func(refreshMask) { workDone <- struct{}{} }
+		tt := reactiveTester(s, s.sidebarFooterBar)
 		defer tt.Close()
-		settleFrames(tt)
-
-		anchor := l10n.TR("env.strip.failed_title")
-		overlayClickSettle(t, tt, anchor)
-		if !s.sidebarEnvOpen {
-			t.Fatal("expected footer env popover to open")
-		}
-		requireTexts(t, tt, l10n.TR("common.retry"), l10n.TR("env.action.config"), "init failed")
-
-		overlayClickSettle(t, tt, l10n.TR("env.action.config"))
-		if !s.envConfigOpen || s.sidebarEnvOpen {
-			t.Fatalf("expected envConfigOpen=true sidebarEnvOpen=false, got config=%v pop=%v", s.envConfigOpen, s.sidebarEnvOpen)
-		}
-
-		overlayClickSettle(t, tt, anchor)
-		tt.Key(0, ui.KeyEscape)
-		settleFrames(tt)
-		if s.sidebarEnvOpen {
-			t.Fatal("expected Escape to close footer env popover")
-		}
-	})
-}
-
-func expandNotifStackCard(t *testing.T, tt *ui.Tester, title string) {
-	t.Helper()
-	btn := requireRole(t, tt, ui.RoleButton, title)
-	tt.MoveTo(ui.Point{X: btn.Bounds.X + 12, Y: btn.Bounds.Y + 12})
-	tt.Frame()
-	tt.Advance(cardOpenDelay + 20*time.Millisecond)
-	tt.Frame()
-}
-
-func TestShellOverlaysNotificationsStackAndBellInboxHeadless(t *testing.T) {
-	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
-
-	t.Run("floating_stack_expand_long_body_action_esc_and_clear_all", func(t *testing.T) {
-		s, actionFired := readyState("chat"), false
-		longBody := strings.Repeat("Detailed diagnostic status message for model evaluation run. ", 6)
-		s.pushNotification(studioNotification{Key: "k-1", Title: "Notice One", Body: "First item body", Kind: stateInfo})
-		s.pushNotification(studioNotification{Key: "k-2", Title: "Notice Two", Body: "Second item body", Kind: stateDanger, NeedsDecision: true})
-		s.pushNotification(studioNotification{
-			Key: "k-3", Title: "Notice Three", Body: longBody, Kind: stateWarning, NeedsDecision: true,
-			Primary: &notificationAction{Label: "Inspect Run", OnClick: func() { actionFired = true }},
-		})
-
-		tt := reactiveTester(s, s.studioNotifications)
-		defer tt.Close()
-		tt.Frame()
-		// Expand multi-card stack, toggle Show more/less on long body, click primary action.
-		expandNotifStackCard(t, tt, "Notice Three")
-		nc := s.notifications()
-		if !nc.hoverExpanded && !nc.tappedExpanded {
-			t.Fatalf("expected top card hover to expand stack, hover=%v tapped=%v", nc.hoverExpanded, nc.tappedExpanded)
-		}
-		requireTexts(t, tt, l10n.TR("notif.clear_all"), l10n.TR("common.show_more"), "Inspect Run")
-		overlayClickFrame(t, tt, l10n.TR("common.show_more"))
-		requireRole(t, tt, ui.RoleButton, l10n.TR("common.show_less"))
-		overlayClickFrame(t, tt, l10n.TR("common.show_less"))
-		requireRole(t, tt, ui.RoleButton, l10n.TR("common.show_more"))
-		overlayClickFrame(t, tt, "Inspect Run")
-		if !actionFired || len(nc.screenItems()) != 2 {
-			t.Fatalf("expected action fired and 2 screen items left, fired=%v len=%d", actionFired, len(nc.screenItems()))
-		}
-		// Esc collapses expanded stack; Esc on focused collapsed card dismisses single card.
-		tt.Key(0, ui.KeyEscape)
-		tt.Frame()
-		if nc.hoverExpanded || nc.tappedExpanded {
-			t.Fatal("expected Escape to collapse expanded stack")
-		}
-		if err := tt.Focus(l10n.TRf("notif.dismiss_title", "title", "Notice Two")); err != nil {
-			t.Fatalf("focus collapsed card control: %v", err)
-		}
-		tt.Frame()
-		tt.Key(0, ui.KeyEscape)
-		tt.Frame()
-		if len(nc.screenItems()) != 1 {
-			t.Fatalf("expected Esc on focused card to dismiss Notice Two, remaining=%d", len(nc.screenItems()))
-		}
-		// Single dismiss via X button, then click-expand and click Clear All.
-		s.pushNotification(studioNotification{Key: "k-4", Title: "Notice Four", Body: "Fourth", Kind: stateInfo})
-		s.pushNotification(studioNotification{Key: "k-5", Title: "Notice Five", Body: "Fifth", Kind: stateInfo})
-		s.notify()
-		tt.Frame()
-		overlayClickFrame(t, tt, l10n.TRf("notif.dismiss_title", "title", "Notice Five"))
-		if len(nc.screenItems()) != 2 {
-			t.Fatalf("expected single dismiss to leave 2 items, got %d", len(nc.screenItems()))
-		}
-		tt.MoveTo(ui.Point{X: 5, Y: 5})
-		fourBtn := requireRole(t, tt, ui.RoleButton, "Notice Four")
-		tt.ClickAt(ui.Point{X: fourBtn.Bounds.X + 16, Y: fourBtn.Bounds.Y + 16})
-		tt.Frame()
-		if !nc.tappedExpanded {
-			t.Fatal("expected clicking collapsed card to tap-expand stack")
-		}
-		overlayClickFrame(t, tt, l10n.TR("notif.clear_all"))
-		if len(nc.screenItems()) != 0 {
-			t.Fatalf("expected Clear All to empty screen items, got %d", len(nc.screenItems()))
-		}
-	})
-
-	t.Run("bell_inbox_unread_badge_action_dismiss_and_mark_all_read", func(t *testing.T) {
-		s, inboxAction := readyState("chat"), false
-		s.pushNotification(studioNotification{Key: "i-1", Title: "Alert Alpha", Body: "Needs review", Kind: stateDanger, NeedsDecision: true})
-		s.pushNotification(studioNotification{
-			Key: "i-2", Title: "Alert Beta", Body: "Take action", Kind: stateWarning, NeedsDecision: true,
-			Primary: &notificationAction{Label: "Fix Now", OnClick: func() { inboxAction = true }},
-		})
-		s.pushNotification(studioNotification{Key: "i-3", Title: "Info Gamma", Body: "Passive info", Kind: stateSuccess})
-
-		tt := renderThemed(s.sidebarFooterBar, 960, 640)
-		defer tt.Close()
-		settleFrames(tt)
-
-		bellUnread := l10n.TRf("notif.bell_unread", "count", 2)
-		requireRole(t, tt, ui.RoleButton, bellUnread)
-		requireTexts(t, tt, "2")
-
-		overlayClickSettle(t, tt, bellUnread)
-		nc := s.notifications()
-		if !nc.bellOpen {
-			t.Fatal("expected bell inbox popover to open")
-		}
-		requireTexts(t, tt, l10n.TR("notif.title"), l10n.TR("notif.mark_all_read"), "Alert Alpha", "Alert Beta", "Fix Now")
-
-		overlayClickSettle(t, tt, "Fix Now")
-		if !inboxAction || nc.bellOpen {
-			t.Fatalf("expected inbox action fired and bell closed, fired=%v bellOpen=%v", inboxAction, nc.bellOpen)
-		}
-
-		overlayClickSettle(t, tt, l10n.TRf("notif.bell_unread", "count", 1))
-		overlayClickSettle(t, tt, l10n.TRf("notif.dismiss_title", "title", "Info Gamma"))
-		if len(nc.inboxItems()) != 1 {
-			t.Fatalf("expected 1 inbox item remaining, got %d", len(nc.inboxItems()))
-		}
-		overlayClickSettle(t, tt, l10n.TR("notif.mark_all_read"))
-		if s.visibleAttentionUnreadCount() != 0 || len(nc.inboxItems()) != 0 {
-			t.Fatalf("expected mark all read to clear unread & inbox, unread=%d inbox=%d", s.visibleAttentionUnreadCount(), len(nc.inboxItems()))
-		}
-		requireTexts(t, tt, l10n.TR("notif.empty"))
-	})
-}
-
-func TestShellOverlaysFooterPopoversAndMutualExclusionHeadless(t *testing.T) {
-	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
-
-	s := readyState("overview")
-	s.tasks = []core.RunTask{{TaskId: "t-run", State: "running", Bundle: ptr("zh-core")}, {TaskId: "t-wait", State: "starting", Queued: true, Bundle: ptr("zh-svg-pelican")}}
-	s.downloads = []core.DownloadTask{{TaskId: "dl-1", Kind: "model", State: "downloading", TotalBytes: ptr(int64(1000)), DownloadedBytes: 400}}
-	s.nodes.tunnels = []remote.TunnelInfo{{TunnelID: "tun-1", NodeID: "node-1", NodeName: "GPU Node", ServiceID: "svc-1", ModelName: "Qwen3", RemotePort: 8080, LocalURL: "http://127.0.0.1:18080"}}
-	closedTunnel, workDone := make(chan string, 1), make(chan struct{}, 1)
-	s.nodes.closeTunnelFn = func(id string) *core.ApiError { closedTunnel <- id; return nil }
-	s.workRefreshHook = func(refreshMask) { workDone <- struct{}{} }
-
-	tt := reactiveTester(s, s.sidebarFooterBar)
-	defer tt.Close()
-	tt.Frame()
-
-	queueAria := l10n.TRf("sidebar.status.queue_running_waiting", "running", 1, "waiting", 1)
-	dlAria := l10n.TRf("sidebar.status.downloads_active", "count", 1)
-	tunnelAria := l10n.TRf("nodes.tunnels.status", "count", 1)
-	openFooterPopover := func(label string, flag *bool) {
-		t.Helper()
-		overlayClickSettle(t, tt, label)
-		if !*flag {
+		qAria, dlAria, tunAria := trf("sidebar.status.queue_running_waiting", "running", 1, "waiting", 1), trf("sidebar.status.downloads_active", "count", 1), trf("nodes.tunnels.status", "count", 1)
+		openPop := func(label string, flag *bool) {
 			overlayClickSettle(t, tt, label)
+			if !*flag {
+				overlayClickSettle(t, tt, label)
+			}
 		}
-	}
-
-	assertExclusive := func(q, dl, tun bool) {
-		t.Helper()
-		if s.sidebarQueueOpen != q || s.sidebarDownloadOpen != dl || s.nodes.tunnelsOpen != tun {
-			t.Fatalf("popover state = (q=%v dl=%v tun=%v), want (%v,%v,%v)", s.sidebarQueueOpen, s.sidebarDownloadOpen, s.nodes.tunnelsOpen, q, dl, tun)
+		for _, tc := range []struct {
+			aria       string
+			flag       *bool
+			q, dl, tun bool
+			wants      []string
+		}{
+			{qAria, &s.sidebarQueueOpen, true, false, false, []string{tr("shell.header.task_queue"), tr("sidebar.status.open_benchmarks")}},
+			{dlAria, &s.sidebarDownloadOpen, false, true, false, []string{tr("sidebar.status.open_downloads")}},
+			{tunAria, &s.nodes.tunnelsOpen, false, false, true, []string{tr("nodes.tunnels.title"), ":8080 → http://127.0.0.1:18080"}},
+		} {
+			openPop(tc.aria, tc.flag)
+			t1Must(t, s.sidebarQueueOpen == tc.q && s.sidebarDownloadOpen == tc.dl && s.nodes.tunnelsOpen == tc.tun, "exclusivity %q", tc.aria)
+			requireTexts(t, tt, tc.wants...)
 		}
-	}
-	openFooterPopover(queueAria, &s.sidebarQueueOpen)
-	assertExclusive(true, false, false)
-	requireTexts(t, tt, l10n.TR("shell.header.task_queue"), l10n.TR("sidebar.status.open_benchmarks"))
-
-	openFooterPopover(dlAria, &s.sidebarDownloadOpen)
-	assertExclusive(false, true, false)
-	requireTexts(t, tt, l10n.TR("sidebar.status.open_downloads"))
-
-	openFooterPopover(tunnelAria, &s.nodes.tunnelsOpen)
-	assertExclusive(false, false, true)
-	requireTexts(t, tt, l10n.TR("nodes.tunnels.title"), ":8080 → http://127.0.0.1:18080")
-
-	s.closeSidebarPopoversExcept(&s.notifications().bellOpen)
-	s.notifications().bellOpen = true
-	s.notify()
-	settleFrames(tt)
-	if s.nodes.tunnelsOpen || !s.notifications().bellOpen {
-		t.Fatalf("mutual exclusion helper failed: tun=%v bell=%v", s.nodes.tunnelsOpen, s.notifications().bellOpen)
-	}
-	openFooterPopover(tunnelAria, &s.nodes.tunnelsOpen)
-
-	overlayClickSettle(t, tt, l10n.TR("nodes.tunnels.close")+" · Qwen3")
-	select {
-	case id := <-closedTunnel:
-		if id != "tun-1" {
-			t.Fatalf("closedTunnel = %q, want tun-1", id)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for closeTunnelFn")
-	}
-	<-workDone
-	settleFrames(tt)
-	s.nodes.tunnels, s.nodes.tunnelsOpen = nil, false
-	s.notify()
-	settleFrames(tt)
-	overlayClickSettle(t, tt, dlAria)
-	overlayClickSettle(t, tt, l10n.TR("sidebar.status.open_downloads"))
-	if s.sidebarDownloadOpen || s.selected != "models" {
-		t.Fatalf("Open Downloads CTA failed: open=%v selected=%q", s.sidebarDownloadOpen, s.selected)
-	}
-	overlayClickSettle(t, tt, queueAria)
-	overlayClickSettle(t, tt, l10n.TR("sidebar.status.open_benchmarks"))
-	if s.sidebarQueueOpen || s.selected != "benchmarks" {
-		t.Fatalf("Open Benchmarks CTA failed: open=%v selected=%q", s.sidebarQueueOpen, s.selected)
-	}
-}
-
-func TestShellOverlaysToastHostInteractiveHeadless(t *testing.T) {
-	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
-
-	t.Run("action_undo_toast_and_dismiss", func(t *testing.T) {
-		s, undone := readyState("overview"), false
-		tt := renderThemed(func() { s.flushToasts(); studioToasts() }, 900, 300)
-		defer tt.Close()
-
-		s.enqueueActionToast("undo-1", "Preset deleted", "Undo", "Preset restored", 6*time.Second, func() { undone = true })
+		s.closeSidebarPopoversExcept(&s.notifications().bellOpen)
+		s.notifications().bellOpen = true
+		s.notify()
 		settleFrames(tt)
-		requireTexts(t, tt, "Preset deleted", "Undo")
-		overlayClickSettle(t, tt, "Undo")
-		if !undone {
-			t.Fatal("expected Undo callback to run")
-		}
-		requireTexts(t, tt, "Preset restored")
-		s.enqueueActionToast("undo-2", "Item archived", "Undo", "", 6*time.Second, func() {})
+		t1Must(t, !s.nodes.tunnelsOpen && s.notifications().bellOpen, "bell exclusion")
+		openPop(tunAria, &s.nodes.tunnelsOpen)
+		overlayClickSettle(t, tt, tr("nodes.tunnels.close")+" · Qwen3")
+		t1Must(t, t1WaitCh(t, closedTunnel, "closeTunnelFn") == "tun-1", "closedTunnel")
+		<-workDone
+		s.nodes.tunnels, s.nodes.tunnelsOpen = nil, false
+		s.notify()
 		settleFrames(tt)
-		overlayClickSettle(t, tt, l10n.TR("common.toast.dismiss"))
-		requireNoTexts(t, tt, "Item archived")
+		for _, nav := range [][3]string{{dlAria, tr("sidebar.status.open_downloads"), "models"}, {qAria, tr("sidebar.status.open_benchmarks"), "benchmarks"}} {
+			overlayClickSettle(t, tt, nav[0])
+			overlayClickSettle(t, tt, nav[1])
+			t1Must(t, !s.sidebarDownloadOpen && !s.sidebarQueueOpen && s.selected == nav[2], "footer CTA -> %q, want %q", s.selected, nav[2])
+		}
 	})
 
-	t.Run("progress_toast_resolve_and_fail", func(t *testing.T) {
-		s, opened := readyState("reports"), false
-		tt := renderThemed(func() { s.flushToasts(); studioToasts() }, 900, 300)
-		defer tt.Close()
-		s.enqueueProgressToast("prog-1", "Generating report…")
-		settleFrames(tt)
-		requireTexts(t, tt, "Generating report…")
-		s.resolveProgressToast("prog-1", "Report generated", "View Report", func() { opened = true })
-		settleFrames(tt)
-		overlayClickSettle(t, tt, "View Report")
-		if !opened {
-			t.Fatal("expected resolved progress toast action callback to run")
-		}
-		s.enqueueProgressToast("prog-2", "Exporting bundle…")
-		settleFrames(tt)
-		s.failProgressToast("prog-2", "Export failed")
-		settleFrames(tt)
-		requireTexts(t, tt, "Export failed")
-		requireNoTexts(t, tt, "Exporting bundle…")
-	})
-}
-
-func TestShellOverlaysWorkspaceLiveDotsAndUnifiedBackHeadless(t *testing.T) {
-	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
-
-	t.Run("workspace_switcher_live_dots", func(t *testing.T) {
+	t.Run("workspace_live_dots_and_unified_back", func(t *testing.T) {
 		s := readyState("overview")
-		tt := renderThemed(s.workspaceModeSwitcher, 260, 120)
-		defer tt.Close()
-		settleFrames(tt)
-
+		tt := t1Render(t, s.workspaceModeSwitcher, 260, 120)
 		checkDot := func(aria string, wantInf, wantBench bool, trigger func()) {
 			t.Helper()
 			r := requireFind(t, tt, aria)
 			corner, before := ui.Rect{X: r.X + r.W - 12, Y: r.Y + 2, W: 10, H: 10}, tt.Image()
 			trigger()
-			s.notify()
 			settleFrames(tt)
-			opts := s.workspaceModeOptions(s.activeWorkspace(), false)
-			if opts[0].showDot != wantInf || opts[1].showDot != wantBench || !overlayRegionChanged(before, tt.Image(), corner) {
-				t.Fatalf("live dot mismatch for %q: opts=(%v,%v)", aria, opts[0].showDot, opts[1].showDot)
-			}
+			t1Must(t, s.inferenceWorkspaceActive() == wantInf && s.benchmarkWorkspaceActive() == wantBench && t1RegionChanged(before, tt.Image(), corner), "dot %q", aria)
 		}
-		checkDot(l10n.TR("workspace.benchmark.aria"), false, true, func() { s.tasks = []core.RunTask{{TaskId: "live-run", State: "running"}} })
-		overlayClickSettle(t, tt, l10n.TR("workspace.benchmark.aria"))
-		if s.activeWorkspace() != workspaceBenchmark {
-			t.Fatalf("activeWorkspace = %q, want benchmark", s.activeWorkspace())
-		}
-		checkDot(l10n.TR("workspace.inference.aria"), true, false, func() {
+		checkDot(tr("workspace.benchmark.aria"), false, true, func() { s.tasks = []core.RunTask{{TaskId: "live-run", State: "running"}} })
+		overlayClickSettle(t, tt, tr("workspace.benchmark.aria"))
+		t1Must(t, s.activeWorkspace() == workspaceBenchmark, "activeWorkspace = %q", s.activeWorkspace())
+		checkDot(tr("workspace.inference.aria"), true, true, func() {
 			s.managedServices = []core.EngineState{runningStandaloneSvc("svc-1", "Qwen3", "llama", "llama-cpp", 4096, 8080)}
 		})
+
+		bs := readyState("reports")
+		bs.sweeps = []core.SweepRecord{{ID: "sw1", State: core.SweepStateCompleted}}
+		btt := t1Render(t, bs.shellLeftHeader, 240, 80)
+		checkBack := func(name, label string, ok func() bool) {
+			settleFrames(btt)
+			overlayClickSettle(t, btt, label)
+			t1Must(t, ok(), "back flow %s failed", name)
+		}
+		bs.reportsTab, bs.openedReport = reportsTabSweeps, &reportViewState{reference: "r1"}
+		checkBack("report_detail", tr("reports.detail.back"), func() bool { return bs.openedReport == nil && bs.reportsTab == reportsTabList })
+		bs.nodes.compareOpen = true
+		checkBack("report_compare", tr("reports.detail.back"), func() bool { return !bs.nodes.compareOpen })
+		bs.speed = &speedWorkspace{opened: &speedTask{id: "sp1", stage: speedDone}}
+		checkBack("speed_result", tr("speed.action.back_history"), func() bool { return bs.speed.opened == nil && bs.reportsTab == reportsTabSpeed })
+		bs.openSweep("sw1")
+		checkBack("sweep_result", tr("benchmarks.action.back_list"), func() bool { return bs.openedSweepID() == "" })
+		bs.selected, bs.reportsTab = "reports", reportsTabSweeps
+		bs.openSweepFromReports("sw1", "")
+		checkBack("sweep_from_reports", tr("reports.sweeps.back"), func() bool {
+			return bs.openedSweepID() == "" && bs.selected == "reports" && bs.reportsTab == reportsTabSweeps
+		})
+		bs.selected, bs.benchFlowOpen, bs.historyFromFlow = "benchmarks", true, true
+		checkBack("bench_flow", tr("benchmarks.action.back_list"), func() bool { return !bs.benchFlowOpen && !bs.historyFromFlow })
+	})
+}
+
+func TestShellOverlaysNotificationsHeadless(t *testing.T) {
+	t.Run("floating_stack_and_bell_inbox", func(t *testing.T) {
+		s, actionFired := readyState("chat"), false
+		s.pushNotification(studioNotification{Key: "k1", Title: "Notice One", Body: "First", Kind: design.StateInfo})
+		s.pushNotification(studioNotification{Key: "k2", Title: "Notice Two", Body: "Second", Kind: design.StateDanger, NeedsDecision: true})
+		s.pushNotification(studioNotification{Key: "k3", Title: "Notice Three", Body: strings.Repeat("Diagnostic status message. ", 12), Kind: design.StateWarning, NeedsDecision: true, Primary: &notificationAction{Label: "Inspect Run", OnClick: func() { actionFired = true }}})
+		tt := reactiveTester(s, s.studioNotifications)
+		defer tt.Close()
+		clickF := func(lbl string) { click(t, tt, lbl); bumpTestTester(tt); tt.Frame() }
+		esc := func() { tt.Key(0, ui.KeyEscape); tt.Frame() }
+
+		btn := requireRole(t, tt, ui.RoleButton, "Notice Three")
+		tt.MoveTo(ui.Point{X: btn.Bounds.X + 12, Y: btn.Bounds.Y + 12})
+		tt.Frame()
+		tt.Advance(design.CardOpenDelay + 20*time.Millisecond)
+		tt.Frame()
+		nc := s.notifications()
+		t1Must(t, nc.hoverExpanded || nc.tappedExpanded, "hover expand")
+		requireTexts(t, tt, tr("notif.clear_all"), tr("common.show_more"), "Inspect Run")
+		clickF(tr("common.show_more"))
+		requireRole(t, tt, ui.RoleButton, tr("common.show_less"))
+		clickF(tr("common.show_less"))
+		clickF("Inspect Run")
+		t1Must(t, actionFired && len(nc.screenItems()) == 2, "action=%v screen=%d", actionFired, len(nc.screenItems()))
+		esc()
+		t1Must(t, !nc.hoverExpanded && !nc.tappedExpanded, "Esc collapse")
+		t1Must(t, tt.Focus(trf("notif.dismiss_title", "title", "Notice Two")) == nil, "focus collapsed")
+		tt.Frame()
+		esc()
+		t1Must(t, len(nc.screenItems()) == 1, "Esc focused dismiss")
+		s.pushNotification(studioNotification{Key: "k4", Title: "Notice Four", Body: "4", Kind: design.StateInfo})
+		s.pushNotification(studioNotification{Key: "k5", Title: "Notice Five", Body: "5", Kind: design.StateInfo})
+		s.notify()
+		tt.Frame()
+		clickF(trf("notif.dismiss_title", "title", "Notice Five"))
+		tt.MoveTo(ui.Point{X: 5, Y: 5})
+		fourBtn := requireRole(t, tt, ui.RoleButton, "Notice Four")
+		tt.ClickAt(ui.Point{X: fourBtn.Bounds.X + 16, Y: fourBtn.Bounds.Y + 16})
+		tt.Frame()
+		t1Must(t, nc.tappedExpanded, "tap-expand")
+		clickF(tr("notif.clear_all"))
+		t1Must(t, len(nc.screenItems()) == 0, "Clear All")
+		bs, inboxAction := readyState("chat"), false
+		bs.pushNotification(studioNotification{Key: "i1", Title: "Alert Alpha", Body: "Review", Kind: design.StateDanger, NeedsDecision: true})
+		bs.pushNotification(studioNotification{Key: "i2", Title: "Alert Beta", Body: "Act", Kind: design.StateWarning, NeedsDecision: true, Primary: &notificationAction{Label: "Fix Now", OnClick: func() { inboxAction = true }}})
+		bs.pushNotification(studioNotification{Key: "i3", Title: "Info Gamma", Body: "Passive", Kind: design.StateSuccess})
+		btt := t1Render(t, bs.sidebarFooterBar, 960, 640)
+		overlayClickSettle(t, btt, trf("notif.bell_unread", "count", 2))
+		bnc := bs.notifications()
+		requireTexts(t, btt, tr("notif.title"), tr("notif.mark_all_read"), "Alert Alpha", "Alert Beta", "Fix Now")
+		overlayClickSettle(t, btt, "Fix Now")
+		t1Must(t, inboxAction && !bnc.bellOpen, "inbox action")
+		overlayClickSettle(t, btt, trf("notif.bell_unread", "count", 1))
+		overlayClickSettle(t, btt, trf("notif.dismiss_title", "title", "Info Gamma"))
+		overlayClickSettle(t, btt, tr("notif.mark_all_read"))
+		t1Must(t, bs.visibleAttentionUnreadCount() == 0 && len(bnc.inboxItems()) == 0, "mark_all_read")
+		requireTexts(t, btt, tr("notif.empty"))
 	})
 
-	t.Run("unified_back_button_navigation_flows", func(t *testing.T) {
-		s := readyState("reports")
-		tt := renderThemed(s.shellLeftHeader, 240, 80)
-		defer tt.Close()
+	t.Run("suppression_dedupe_policy_settings_and_regressions", func(t *testing.T) {
+		s := readyState("benchmarks")
+		t1IngestRaw(s, "run.state", `{"task":{"task_id":"t1","kind":"context_speed","state":"done"}}`, "sweep.updated", `{"id":"sw1","state":"completed","label":"Qwen3"}`, "report.created", `{"source":"benchmark","report":{"report_id":"r1"}}`)
+		s.selected = "chat"
+		t1IngestRaw(s,
+			"run.state", `{"task":{"task_id":"t2","state":"done","sweep_id":"sw1"}}`, "run.state", `{"task":{"task_id":"t3","state":"done","auto_report":true,"bundle":"core"}}`,
+			"run.state", `{"task":{"task_id":"t4","state":"cancelled"}}`, "report.created", `{"source":"sweep","report":{"report_id":"rs"}}`,
+			"report.created", `{"source":"manual","report":{"report_id":"rm"}}`, "sweep.updated", `{"id":"swc","state":"cancelled"}`,
+		)
+		s.applyEngineUpdatesStatus(core.EngineUpdatesStatus{State: core.EngineUpdateCheckReady, UpdatableCount: 2, Updates: map[string]core.EngineUpdateInfo{"llama": {Engine: "llama", HasUpdate: true}}}, false)
+		t1Must(t, len(s.notifications().items) == 0, "suppressed=%d", len(s.notifications().items))
+		t1IngestRaw(s, "report.created", `{"source":"benchmark","report":{"report_id":"r2"}}`, "sweep.updated", `{"id":"sw2","state":"completed","label":"Qwen3"}`)
+		t1Must(t, len(s.notifications().items) == 2, "cross-page=%d", len(s.notifications().items))
+		ds := readyState("models")
+		t1IngestRaw(ds, "download.state", `{"task":{"task_id":"dm1","kind":"model","state":"done","out_name":"q.gguf"}}`, "download.state", `{"task":{"task_id":"de1","kind":"engine_install","state":"done","out_name":"omlx"}}`)
+		ds.selected = "overview"
+		t1IngestRaw(ds, "download.state", `{"task":{"task_id":"dm2","kind":"model","state":"done","out_name":"m2.gguf"}}`, "download.state", `{"task":{"task_id":"dm3","kind":"model","state":"failed","out_name":"m3.gguf"}}`)
+		ds.selected, ds.engine = "chat", "llama-cpp"
+		inel := `{"engine":"llama-cpp","eligibility":{"state":"ineligible","reason":"missing_binary"}}`
+		t1IngestRaw(ds, "engine.check", inel, "engine.check", inel)
+		t1Must(t, len(ds.notifications().items) == 3, "deduped=%d", len(ds.notifications().items))
+		t1IngestRaw(ds, "engine.check", `{"engine":"llama-cpp","eligibility":{"state":"eligible"}}`)
+		t1Must(t, len(ds.notifications().inboxItems()) == 2, "eligible clears warning")
+		ps, base := readyState("chat"), time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+		pnc := ps.notifications()
+		expire := func(d time.Duration) {
+			pnc.advanceScreenTimers(base, maxVisibleScreenNotifications, false)
+			pnc.advanceScreenTimers(base.Add(d+time.Second), maxVisibleScreenNotifications, false)
+		}
+		ps.pushNotification(studioNotification{Key: "ok1", Title: "Done", Kind: design.StateSuccess, CreatedAt: base})
+		expire(defaultNotificationScreenDuration)
+		ps.pushNotification(studioNotification{Key: "ok1", Title: "Done", Kind: design.StateSuccess, CreatedAt: base.Add(10 * time.Second)})
+		t1Must(t, len(pnc.screenItems()) == 0 && pnc.unreadCount() == 0, "expired passive")
+		ps.pushNotification(studioNotification{Key: "err1", Title: "Fail", Kind: design.StateDanger, NeedsDecision: true, CreatedAt: base})
+		expire(attentionNotificationScreenDuration)
+		t1Must(t, pnc.attentionUnreadCount() == 1 && pnc.unreadCount() == 1, "expired attention")
+		doneEv, failEv := core.Event{Type: "run.state", Data: json.RawMessage(`{"task":{"state":"done"}}`)}, core.Event{Type: "run.state", Data: json.RawMessage(`{"task":{"state":"failed"}}`)}
+		sweepEngFail := core.Event{Type: "engine.state", Data: json.RawMessage(`{"engine":{"state":"failed","sweep_id":"sw1"}}`)}
+		ps.notificationMode = core.NotificationModeErrors
+		before := len(pnc.items)
+		ps.pushNotification(studioNotification{Key: "ok2", Title: "Done2", Kind: design.StateSuccess})
+		ps.pushNotification(studioNotification{Key: "err2", Title: "Fail2", Kind: design.StateDanger, NeedsDecision: true})
+		t1Must(t, len(pnc.items) == before+1 && ps.shouldSuppressOSNotification(doneEv) && !ps.shouldSuppressOSNotification(failEv), "errors_only policy")
+		ps.notificationMode = core.NotificationModeMuted
+		t1Must(t, ps.shouldSuppressOSNotification(failEv), "muted OS")
+		svc, _ := newTestService(t, core.UserSettings{})
+		ss := readyState("settings")
+		ss.ctx, ss.service, ss.settings, ss.notificationMode = t.Context(), svc, svc.Settings(), svc.NotificationMode()
+		waitUpd := withWindowUpdates(ss, 4)
+		ss.engineUpdateStatus = core.EngineUpdatesStatus{State: core.EngineUpdateCheckReady, UpdatableCount: 1}
+		navTT := t1Render(t, ss.leftNav, 260, 720)
+		wantEng := tr("nav.engines") + pick(func() bool { c, _ := ss.sidebarNavCount("engines"); return c != "" }(), func() string { c, _ := ss.sidebarNavCount("engines"); return " · " + c }(), "") + " · " + trf("nav.engines.updates_available", "count", 1)
+		requireRole(t, navTT, ui.RoleButton, wantEng)
+		stt := t1Render(t, ss.view, 1120, 1280)
+		click(t, stt, tr("settings.notifications.errors_only"))
+		ss.waitNotificationModePersist()
+		waitUpd(t, 1)
+		t1Must(t, svc.NotificationMode() == core.NotificationModeErrors && ss.shouldSuppressOSNotification(doneEv) && !ss.shouldSuppressOSNotification(failEv) && ss.shouldSuppressOSNotification(sweepEngFail), "settings persist")
+		rs := readyState("chat")
+		rs.engineStartToastID = "start-managed-engine"
+		t1IngestRaw(rs,
+			"engine.state", `{"engine":{"service_id":"sw","sweep_id":"sw1","state":"failed"}}`, "engine.state", `{"engine":{"service_id":"a","state":"failed"}}`,
+			"engine.state", `{"engine":{"service_id":"b","state":"failed"}}`, "engine.state", `{"engine":{"service_id":"a","state":"running"}}`,
+			"engine.state", `{"engine":{"service_id":"o","state":"orphaned"}}`, "engine.state", `{"engine":{"service_id":"o","state":"stopped"}}`,
+		)
+		t1Must(t, rs.engineStartToastID == "" && len(rs.notifications().inboxItems()) == 1, "engine state isolation")
+		r2 := readyState("reports")
+		t1IngestRaw(r2, "run.state", `{"task":{"task_id":"t-inc","state":"done","auto_report":true,"bundle":"core","exit":{"exit_code":3,"completeness":"incomplete"}}}`)
+		r2.task = benchmarkTask{stage: "report", bindings: &benchmarkBindings{}}
+		r2.finishBenchmarkRunUI(core.Err("cli_error"))
+		t1IngestRaw(r2, "sweep.updated", `{"id":"swr","state":"interrupted","label":"Qwen3"}`)
+		r2.notifications().items[0].VisibleOnScreen, r2.selected = false, "benchmarks"
+		t1IngestRaw(r2, "sweep.updated", `{"id":"swr","state":"running","label":"Qwen3"}`)
+		r2.selected = "chat"
+		t1IngestRaw(r2, "sweep.updated", `{"id":"swr","state":"interrupted","label":"Qwen3"}`)
+		top := r2.notifications().items[0]
+		t1Must(t, top.Key == "sweep:swr:interrupted" && top.VisibleOnScreen && len(r2.notifications().inboxItems()) == 3, "sweep re-interrupt")
+		r2.changeNotificationMode(core.NotificationModeMuted)
+		t1Must(t, len(r2.notifications().screenItems()) == 0 && r2.visibleAttentionUnreadCount() == 0 && len(r2.notifications().inboxItems()) == 3, "non-destructive mute")
+		r2.changeNotificationMode(core.NotificationModeAll)
+		t1Must(t, r2.visibleAttentionUnreadCount() == 3, "unmute restores badge")
+	})
+}
 
-		checkBack := func(label string, ok func() bool, msg string) {
-			t.Helper()
-			settleFrames(tt)
-			overlayClickSettle(t, tt, label)
-			if !ok() {
-				t.Fatal(msg)
+func TestShellOverlaysToastsAndUpdateHeaderHeadless(t *testing.T) {
+	t.Run("toast_passthrough_interactive_rebuild_and_hover_restore", func(t *testing.T) {
+		s, underClicks, undone, viewed := readyState("overview"), 0, false, false
+		tt := reactiveTester(s, func() {
+			s.flushToasts()
+			studioToasts()
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Start), style.Padding(12, 0, 0, 0)).Children(func() {
+				ui.Button("Underlying Control").Style(style.Width(220), style.Height(36)).OnClick(func() { underClicks++ })
+			})
+		})
+		defer tt.Close()
+		do := func(fn func()) { fn(); s.notify(); settleFrames(tt) }
+		do(func() { s.enqueueStatusToast("Catalog synced") })
+		requireRole(t, tt, ui.RoleStatus, "Catalog synced")
+		click(t, tt, "Underlying Control")
+		do(func() { s.enqueueProgressToast("p1", "Generating report...") })
+		click(t, tt, "Underlying Control")
+		t1Must(t, underClicks == 2, "passive pass-through=%d", underClicks)
+		do(func() { s.resolveProgressToast("p1", "Report ready", "View Report", func() { viewed = true }) })
+		overlayClickSettle(t, tt, "View Report")
+		t1Must(t, viewed, "resolved progress action")
+		do(func() { s.enqueueProgressToast("p2", "Exporting...") })
+		do(func() { s.failProgressToast("p2", "Export failed") })
+		requireTexts(t, tt, "Export failed")
+		requireNoTexts(t, tt, "Exporting...")
+		do(func() {
+			s.enqueueActionToast("u1", "Preset deleted", "Undo", "Preset restored", 6*time.Second, func() { undone = true; s.notify() })
+			s.notify()
+		})
+		s.notify()
+		settleFrames(tt)
+		undoRect := requireFind(t, tt, "Undo")
+		tt.MoveTo(undoRect.Center())
+		tt.Frame()
+		tt.ClickAt(undoRect.Center())
+		settleFrames(tt)
+		t1Must(t, undone, "Undo callback")
+		requireTexts(t, tt, "Preset restored")
+		click(t, tt, "Underlying Control")
+		t1Must(t, underClicks == 3, "post-restore pass-through")
+		tt.MoveTo(ui.Point{X: 10, Y: 280})
+		tt.Advance(3 * time.Second)
+		settleFrames(tt)
+		requireNoTexts(t, tt, "Preset restored")
+		do(func() { s.enqueueActionToast("u2", "Item archived", "Undo", "", 6*time.Second, func() {}) })
+		overlayClickSettle(t, tt, tr("common.toast.dismiss"))
+		requireNoTexts(t, tt, "Item archived")
+		click(t, tt, "Underlying Control")
+		t1Must(t, underClicks == 4, "post-dismiss pass-through")
+	})
+
+	t.Run("full_shell_toast_theme_dark_switch_and_hover_countdown", func(t *testing.T) {
+		s := readyState("overview")
+		var view func()
+		s.shell, view = sidebar.NewHeadless(s.shellOptions("Studio"))
+		tt := ui.NewTester(func() { c := ui.Current(); s.updateWindow = func(f func()) { c.Post(f) }; view() }, 1280, 900)
+		defer tt.Close()
+		settleFrames(tt)
+		upd := func(fn func()) { s.updateView(fn); settleFrames(tt) }
+		upd(func() { s.enqueueProgressToast("prog-theme", "Theme toast...") })
+		t1AssertToastColors(t, tt, "Theme toast...", 0xDC, 0xE1, 0xEA, 0xFF, 0xFF, 0xFF)
+		tt.SetDark(true)
+		settleFrames(tt)
+		t1AssertToastColors(t, tt, "Theme toast...", 0x34, 0x3B, 0x49, 0x24, 0x29, 0x34)
+		upd(func() { s.enqueueStatusToast("Fresh dark toast") })
+		t1AssertToastColors(t, tt, "Fresh dark toast", 0x34, 0x3B, 0x49, 0x24, 0x29, 0x34)
+		tt.SetDark(false)
+		tick := func(n int) {
+			for range n {
+				tt.Advance(250 * time.Millisecond)
+				tt.Frame()
 			}
 		}
-		s.reportsTab, s.openedReport = reportsTabSweeps, &reportViewState{reference: "rep-1"}
-		checkBack(l10n.TR("reports.detail.back"), func() bool { return s.openedReport == nil && s.reportsTab == reportsTabList }, "report detail back failed")
-		s.nodes.compareOpen = true
-		checkBack(l10n.TR("reports.detail.back"), func() bool { return !s.nodes.compareOpen }, "report compare back failed")
-		s.speed = &speedWorkspace{opened: &speedTask{id: "sp-1", stage: speedDone}}
-		checkBack(l10n.TR("speed.action.back_history"), func() bool { return s.speed.opened == nil && s.reportsTab == reportsTabSpeed }, "speed result back failed")
-		s.sweeps = []core.SweepRecord{{ID: "sw-back", State: core.SweepStateCompleted}}
-		s.openSweep("sw-back")
-		checkBack(l10n.TR("benchmarks.action.back_list"), func() bool { return s.openedSweepID() == "" }, "sweep result back failed")
-		s.selected, s.reportsTab = "reports", reportsTabSweeps
-		s.openSweepFromReports("sw-back", "")
-		checkBack(l10n.TR("reports.sweeps.back"), func() bool { return s.openedSweepID() == "" && s.selected == "reports" && s.reportsTab == reportsTabSweeps }, "sweep returnToReports back failed")
-		s.selected, s.benchFlowOpen, s.historyFromFlow = "benchmarks", true, true
-		checkBack(l10n.TR("benchmarks.action.back_list"), func() bool { return !s.benchFlowOpen && !s.historyFromFlow }, "benchmark flow back failed")
+		cd := func() string {
+			texts := tt.Texts()
+			if i := slices.Index(texts, "Engine removed"); i >= 0 && i+1 < len(texts) {
+				return texts[i+1]
+			}
+			return ""
+		}
+		upd(func() {
+			s.enqueueActionToast("undo-ring", "Engine removed", "Undo", "Restored", 6*time.Second, func() {})
+		})
+		tick(12)
+		t1Must(t, cd() == "2", "pre-hover=%q", cd())
+		tt.MoveTo(requireFind(t, tt, "Undo").Center())
+		tt.Frame()
+		upd(func() {})
+		tt.SetDark(true)
+		settleFrames(tt)
+		tick(2)
+		t1Must(t, cd() == "2", "hovered/dark=%q", cd())
+		tt.MoveTo(ui.Point{X: 10, Y: 850})
+		tick(4)
+		t1Must(t, cd() == "1", "unhover=%q", cd())
+		tick(8)
+		requireNoTexts(t, tt, "Engine removed")
+	})
+
+	t.Run("update_header_download_apply_compact_workloads_race_and_stale_clear", func(t *testing.T) {
+		rel, seq := testUpdateRelease("0.9.9"), uint64(0)
+		mkUpd := func(st string, w core.UpdateActiveWorkloads) core.UpdateState {
+			seq++
+			return core.UpdateState{State: st, Seq: seq, CurrentVersion: "0.9.8", CanSelfUpdate: true, Release: rel, Workloads: w}
+		}
+		svc, _ := newTestService(t, core.UserSettings{})
+		s := readyState("overview")
+		s.ctx = t.Context()
+		waitUpd := withWindowUpdates(s, 6)
+		applyCalls, gotConfirm := 0, false
+		okApply := func(_ context.Context, c bool) (core.UpdateState, error) {
+			applyCalls++
+			gotConfirm = c
+			return mkUpd(core.UpdateApplying, core.UpdateActiveWorkloads{}), nil
+		}
+		dl := mkUpd(core.UpdateDownloading, core.UpdateActiveWorkloads{})
+		dl.DownloadedBytes, dl.TotalBytes = 50, ptr(int64(100))
+		s.applyUpdateState(dl)
+		s.updateApplyFn = okApply
+		tt := t1Render(t, s.view, 1120, 820)
+		clickApply := func(tester *ui.Tester, lbl string) { click(t, tester, lbl); waitUpd(t, 1); settleFrames(tester) }
+		setReady := func(w core.UpdateActiveWorkloads) {
+			u := mkUpd(core.UpdateReadyToApply, w)
+			u.DownloadedBytes, u.TotalBytes = 100, ptr(int64(100))
+			s.applyUpdateState(u)
+			settleFrames(tt)
+		}
+		dlLabel := trf("update.badge.downloading_pct", "pct", "50")
+		overlayClickSettle(t, tt, dlLabel)
+		t1Must(t, s.updateDialogOpen, "downloading badge opens dialog")
+		s.updateDialogOpen = false
+		setReady(core.UpdateActiveWorkloads{})
+		t1Must(t, !s.updateDialogOpen, "ready must not auto-open dialog")
+		requireNoRole(t, tt, ui.RoleButton, tr("update.action.later"))
+		requireNoRole(t, tt, ui.RoleButton, dlLabel)
+		clickApply(tt, tr("update.action.restart_to_update"))
+		t1Must(t, applyCalls == 1 && !gotConfirm && !s.updateDialogOpen, "idle apply")
+		requireRole(t, tt, ui.RoleButton, tr("update.badge.applying"))
+		s.applyUpdateState(mkUpd(core.UpdateReadyToApply, core.UpdateActiveWorkloads{}))
+		ctt := t1Render(t, func() { s.updateHeaderBadgeCompact(true, false) }, 360, 120)
+		clickApply(ctt, trf("update.tooltip.restart_to_update_version", "version", "0.9.9"))
+		t1Must(t, applyCalls == 2 && !gotConfirm, "compact apply")
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+		setReady(core.UpdateActiveWorkloads{ActiveRuns: 1})
+		overlayClickSettle(t, tt, tr("update.action.restart_to_update"))
+		t1Must(t, applyCalls == 2 && s.updateDialogOpen, "active workloads hold apply")
+		requireRole(t, tt, ui.RoleButton, tr("update.action.stop_and_install"))
+		overlayClickSettle(t, tt, tr("update.action.later"))
+		t1Must(t, !s.updateDialogOpen, "Later closes dialog")
+		setReady(core.UpdateActiveWorkloads{})
+		s.updateApplyFn = func(context.Context, bool) (core.UpdateState, error) {
+			return mkUpd(core.UpdateReadyToApply, core.UpdateActiveWorkloads{ActiveDownloads: 1}), core.ErrUpdateWorkloadActive
+		}
+		clickApply(tt, tr("update.action.restart_to_update"))
+		t1Must(t, s.updateDialogOpen, "workload race opens dialog")
+		requireRole(t, tt, ui.RoleButton, tr("update.action.stop_and_install"))
+		s.updateDialogOpen, s.service, s.updateApplyFn = false, svc, okApply
+		evt := core.Event{Type: "download.state", Data: json.RawMessage(`{"task":{"task_id":"dl-1","kind":"model","state":"failed","out_name":"q.gguf"}}`)}
+		mask, all := refreshMaskForEvent(evt)
+		t1Must(t, !all && mask == refreshNone, "failed download.state is refreshNone")
+		s.ingestCoreEvents([]core.Event{evt})
+		t1Must(t, !s.effectiveUpdateWorkloads().Any(), "failed download clears stale workloads")
+		setReady(core.UpdateActiveWorkloads{ActiveDownloads: 1})
+		clickApply(tt, tr("update.action.restart_to_update"))
+		t1Must(t, applyCalls == 3 && !gotConfirm && !s.updateDialogOpen, "direct idle apply after download failure")
 	})
 }

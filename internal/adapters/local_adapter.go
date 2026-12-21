@@ -6,15 +6,17 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 )
 
 // LocalEngineAdapter implements the formal local_openai_v1 adapter for all 6 local families
-// (llama-cpp, mlx-lm, vllm, omlx, polystrata, strata), matching local_engines/adapter.py.
+// (llama-cpp, mlx-lm, vllm, omlx, polystrata, strata).
 type LocalEngineAdapter struct {
 	*LabAdapter
 	verifyBinding       BindingVerifierFunc
@@ -44,18 +46,14 @@ func NewLocalEngineAdapter(origin string, opts Options) (*LocalEngineAdapter, er
 	if ticksFn == nil {
 		ticksFn = platforms.ProcessStartTicks
 	}
-	return &LocalEngineAdapter{
-		LabAdapter:    base,
-		verifyBinding: verifier,
-		startTicks:    ticksFn,
-	}, nil
+	return &LocalEngineAdapter{LabAdapter: base, verifyBinding: verifier, startTicks: ticksFn}, nil
 }
 
 func (a *LocalEngineAdapter) LocalProfile() bool       { return true }
 func (a *LocalEngineAdapter) QueueReady() bool         { return a.queueReady }
 func (a *LocalEngineAdapter) SetQueueReady(ready bool) { a.queueReady = ready }
 
-// LocalRequestBody constructs the per-family OpenAI request body matching local_engines/adapter.py:51-68.
+// LocalRequestBody constructs the per-family OpenAI request body.
 func LocalRequestBody(cfg map[string]any, prompt string, stream bool) map[string]any {
 	eng, _ := asMap(cfg["engine"])
 	gen, _ := asMap(cfg["generation"])
@@ -73,15 +71,13 @@ func LocalRequestBody(cfg map[string]any, prompt string, stream bool) map[string
 		body["cache_prompt"] = false
 	}
 	family := stringVal(eng["family"])
-	if usesReasoningEffort(family) {
-		model, _ := asMap(cfg["model"])
-		ident := strings.ToLower(strings.Join([]string{
-			stringVal(eng["served_model"]),
-			stringVal(model["display_name"]),
-			stringVal(model["local_path"]),
-		}, " "))
+	if proto, ok := engine.ProtocolOf(family); ok && proto.Reasoning == engine.ReasoningStyleReasoningEffort {
 		if mode, exists := gen["reasoning_mode"]; exists && mode != nil {
 			if mode == "on" {
+				model, _ := asMap(cfg["model"])
+				ident := strings.ToLower(strings.Join([]string{
+					stringVal(eng["served_model"]), stringVal(model["display_name"]), stringVal(model["local_path"]),
+				}, " "))
 				if strings.Contains(ident, "qwen4-35b-a3b") {
 					body["reasoning_effort"] = "high"
 				} else {
@@ -97,12 +93,10 @@ func LocalRequestBody(cfg map[string]any, prompt string, stream bool) map[string
 	return body
 }
 
-// RequestBody constructs the per-family OpenAI request body.
 func (a *LocalEngineAdapter) RequestBody(cfg map[string]any, prompt string, stream bool) map[string]any {
 	return LocalRequestBody(cfg, prompt, stream)
 }
 
-// SeedVerifiedBinding seeds a binding already verified during static preflight to allow fast-path checks.
 func (a *LocalEngineAdapter) SeedVerifiedBinding(cfg, serviceBinding map[string]any) {
 	a.config = deepCopyMap(cfg)
 	a.serviceBinding = deepCopyMap(serviceBinding)
@@ -110,7 +104,6 @@ func (a *LocalEngineAdapter) SeedVerifiedBinding(cfg, serviceBinding map[string]
 	a.seededFromPreflight = true
 }
 
-// VerifyService runs a full bound-service verification within timeout.
 func (a *LocalEngineAdapter) VerifyService(ctx context.Context, timeout time.Duration) error {
 	_, err := a.bound(ctx, time.Now().Add(timeout))
 	return err
@@ -151,8 +144,7 @@ func (a *LocalEngineAdapter) sameIncarnation() error {
 		if !pOK || !tOK {
 			return &evidence.PreflightError{Code: "local_engine_bound_service_changed"}
 		}
-		actual, err := a.startTicks(int(pid64))
-		if err != nil || actual != expTicks {
+		if actual, err := a.startTicks(int(pid64)); err != nil || actual != expTicks {
 			return &evidence.PreflightError{Code: "local_engine_bound_service_changed"}
 		}
 	}
@@ -169,7 +161,6 @@ func (a *LocalEngineAdapter) confirmBound(ctx context.Context, deadline time.Tim
 	return a.bound(ctx, deadline)
 }
 
-// VerifyProperties validates local adapter identity, runs Discover if needed, and returns service+observation.
 func (a *LocalEngineAdapter) VerifyProperties(ctx context.Context, cfg map[string]any) (map[string]any, error) {
 	eng, _ := asMap(cfg["engine"])
 	if eng["adapter"] != LocalOpenAIAdapterID {
@@ -185,10 +176,8 @@ func (a *LocalEngineAdapter) VerifyProperties(ctx context.Context, cfg map[strin
 		if _, err := a.Discover(ctx, cfg); err != nil {
 			return nil, err
 		}
-	} else {
-		if _, err := a.bound(ctx, time.Now().Add(durationFromSeconds(idleWait))); err != nil {
-			return nil, err
-		}
+	} else if _, err := a.bound(ctx, time.Now().Add(durationFromSeconds(idleWait))); err != nil {
+		return nil, err
 	}
 	return map[string]any{"service": a.properties, "observation": a.capabilityEvidence}, nil
 }
@@ -197,21 +186,18 @@ func (a *LocalEngineAdapter) TokenBudget(_ context.Context, cfg map[string]any, 
 	return a.NativeBudget(cfg), nil
 }
 
-// BeginTokenBudgetBatch disables LabAdapter batch identity checks for native local-engine adapters.
-func (a *LocalEngineAdapter) BeginTokenBudgetBatch(_ context.Context, _ map[string]any) (bool, error) {
-	return false, nil
+func (a *LocalEngineAdapter) TokenBudgets(_ context.Context, cfg map[string]any, prompts []string) ([]map[string]any, error) {
+	out := make([]map[string]any, len(prompts))
+	for i := range prompts {
+		out[i] = a.NativeBudget(cfg)
+	}
+	return out, nil
 }
 
-func (a *LocalEngineAdapter) VerifyEffective(
-	_ context.Context,
-	cfg map[string]any,
-	_ *int64,
-	_ *ResponseState,
-) (map[string]any, error) {
+func (a *LocalEngineAdapter) VerifyEffective(_ context.Context, cfg map[string]any, _ *int64, _ *ResponseState) (map[string]any, error) {
 	return a.NativeParameters(cfg), nil
 }
 
-// Generate enforces prior queue admission (queueReady && !nativeUncertain) before dispatching generation.
 func (a *LocalEngineAdapter) Generate(
 	ctx context.Context,
 	body map[string]any,
@@ -243,69 +229,44 @@ func defaultQueueSource(family string) string {
 			return proto.Queue.PrometheusPath
 		}
 	}
-	if family == "omlx" {
-		return "/api/status"
-	}
-	if IsStrataFamily(family) {
-		return "/metrics/prometheus"
-	}
 	return "/metrics"
 }
 
-func (a *LocalEngineAdapter) readQueueSample(
-	ctx context.Context,
-	family string,
-	deadline time.Time,
-	signals map[string]any,
-) (string, *string, map[string]any, error) {
-	if family == "omlx" {
-		obs, err := a.recordOMLXStatus(a.InspectEndpoint(ctx, "/api/status", deadline), signals)
-		return "/api/status", nil, obs, err
+func (a *LocalEngineAdapter) readQueueSample(ctx context.Context, family string, deadline time.Time, signals map[string]any) (string, *string, map[string]any, error) {
+	proto, _ := engine.ProtocolOf(family)
+	if proto.Queue.UsesJSONStatus {
+		path := proto.Queue.StatusFallback
+		obs, err := recordSanitizedStatus(path, a.InspectEndpoint(ctx, path, deadline), signals, SanitizeOMLXStatus, "omlx_status_invalid")
+		return path, nil, obs, err
 	}
-	if proto, ok := engine.ProtocolOf(family); ok && proto.Queue.PrometheusPath != "" && proto.Queue.StatusFallback != "" {
-		promPath := proto.Queue.PrometheusPath
+	promPath := proto.Queue.PrometheusPath
+	if promPath == "" {
+		promPath = "/metrics"
+	}
+	if proto.Queue.StatusFallback != "" {
 		prom := a.InspectEndpoint(ctx, promPath, deadline)
 		signals[promPath] = prom
 		if prom["available"] == true {
 			body := stringVal(prom["body"])
 			return promPath, &body, nil, nil
 		}
-		obs, err := a.polystrataStatus(ctx, deadline, signals)
-		return proto.Queue.StatusFallback, nil, obs, err
+		fb := proto.Queue.StatusFallback
+		obs, err := recordSanitizedStatus(fb, a.InspectEndpoint(ctx, fb, deadline), signals, SanitizePolystrataStatus, "polystrata_status_invalid")
+		return fb, nil, obs, err
 	}
-	if IsStrataFamily(family) {
-		prom := a.InspectEndpoint(ctx, "/metrics/prometheus", deadline)
-		signals["/metrics/prometheus"] = prom
-		if prom["available"] == true {
-			body := stringVal(prom["body"])
-			return "/metrics/prometheus", &body, nil, nil
-		}
-		obs, err := a.polystrataStatus(ctx, deadline, signals)
-		return "/status", nil, obs, err
-	}
-	body, err := recordLocalBody("/metrics", a.InspectEndpoint(ctx, "/metrics", deadline), signals)
+	body, err := recordLocalBody(promPath, a.InspectEndpoint(ctx, promPath, deadline), signals)
 	if err != nil {
-		return "/metrics", nil, nil, err
+		return promPath, nil, nil, err
 	}
-	return "/metrics", &body, nil, nil
+	return promPath, &body, nil, nil
 }
 
-func (a *LocalEngineAdapter) pollQueueOnce(
-	ctx context.Context,
-	family, served string,
-	deadline time.Time,
-) (map[string]any, error) {
+func (a *LocalEngineAdapter) pollQueueOnce(ctx context.Context, family, served string, deadline time.Time) (map[string]any, error) {
 	signals := map[string]any{}
 	snapshot := map[string]any{
-		"definition":       "local-engine-queue.v1",
-		"family":           family,
-		"served_model":     served,
-		"binding":          deepCopyMap(a.serviceBinding),
-		"source":           defaultQueueSource(family),
-		"raw_metrics":      nil,
-		"observation":      nil,
-		"client_uncertain": a.nativeUncertain,
-		"missing_reason":   nil,
+		"definition": "local-engine-queue.v1", "family": family, "served_model": served,
+		"binding": deepCopyMap(a.serviceBinding), "source": defaultQueueSource(family),
+		"raw_metrics": nil, "observation": nil, "client_uncertain": a.nativeUncertain, "missing_reason": nil,
 	}
 	src, rawMetrics, observed, err := a.readQueueSample(ctx, family, deadline, signals)
 	if err == nil {
@@ -339,7 +300,6 @@ func (a *LocalEngineAdapter) pollQueueOnce(
 	return signals, nil
 }
 
-// WaitReady polls the family queue endpoint until idle and incarnation are confirmed, or timeout/uncertainty.
 func (a *LocalEngineAdapter) WaitReady(ctx context.Context, timeout time.Duration, observe ObserveFunc) (bool, error) {
 	a.queueReady = false
 	if a.config == nil {
@@ -359,10 +319,8 @@ func (a *LocalEngineAdapter) WaitReady(ctx context.Context, timeout time.Duratio
 				cancelVal = a.nativeCancellation
 			}
 			observe("unknown", map[string]any{
-				"signals":        signals,
-				"scope":          "native_endpoints",
-				"missing_reason": "native_lifecycle_unavailable",
-				"cancellation":   cancelVal,
+				"signals": signals, "scope": "native_endpoints",
+				"missing_reason": "native_lifecycle_unavailable", "cancellation": cancelVal,
 			})
 		}
 		if a.queueReady {
@@ -371,11 +329,7 @@ func (a *LocalEngineAdapter) WaitReady(ctx context.Context, timeout time.Duratio
 		if a.nativeUncertain || !time.Now().Before(deadline) {
 			return false, nil
 		}
-		wait := 20 * time.Millisecond
-		if rem := time.Until(deadline); wait > rem {
-			wait = rem
-		}
-		if err := sleepContext(ctx, wait); err != nil {
+		if err := sleepContext(ctx, min(20*time.Millisecond, time.Until(deadline))); err != nil {
 			a.nativeUncertain = true
 			return false, err
 		}
@@ -383,4 +337,218 @@ func (a *LocalEngineAdapter) WaitReady(ctx context.Context, timeout time.Duratio
 			return false, nil
 		}
 	}
+}
+
+// Discover binds the service before and after probing family-specific discovery endpoints.
+func (a *LocalEngineAdapter) Discover(ctx context.Context, cfg map[string]any) (map[string]any, error) {
+	if a.config != nil && !evidence.ValuesEqual(cfg, a.config) {
+		a.verified = false
+		a.seededFromPreflight = false
+	}
+	a.config = deepCopyMap(cfg)
+	eng, _ := asMap(cfg["engine"])
+	execCfg, _ := asMap(cfg["execution"])
+	family := stringVal(eng["family"])
+	if proto, ok := engine.ProtocolOf(family); ok {
+		a.timingDefinition = proto.TimingContract
+	} else {
+		a.timingDefinition = ""
+	}
+	deadline := time.Now().Add(durationFromSeconds(floatSeconds(execCfg["idle_wait_seconds"], 5)))
+	matrix := map[string]any{}
+	verifyStep := a.bound
+	if a.seededFromPreflight {
+		verifyStep = a.confirmBound
+	}
+	boundSvc, err := verifyStep(ctx, deadline)
+	if err != nil {
+		return nil, wrapDiscoveryErr(err)
+	}
+	var props map[string]any
+	switch {
+	case family == "omlx":
+		pid, _ := asStrictInt64(boundSvc["pid"])
+		props, err = a.discoverOMLX(ctx, cfg, deadline, matrix, pid)
+	case IsStrataFamily(family):
+		props, err = a.discoverStrata(ctx, cfg, deadline, matrix)
+	default:
+		props, err = a.discoverStandard(ctx, cfg, deadline, matrix)
+	}
+	if err != nil {
+		return nil, wrapDiscoveryErr(err)
+	}
+	if _, err := verifyStep(ctx, deadline); err != nil {
+		return nil, wrapDiscoveryErr(err)
+	}
+	a.capabilityEvidence = map[string]any{
+		"definition": evidence.LocalObservationDefinition, "mode": "native",
+		"engine": LocalOpenAIAdapterID, "family": family, "generation": "/v1/chat/completions",
+		"endpoints": matrix, "request_id_scope": "client_only",
+		"native_cancel":    map[string]any{"value": nil, "missing_reason": "request_cancel_endpoint_not_discovered"},
+		"process_evidence": "bound_local_process_and_assets_not_engine_drain",
+	}
+	a.properties = props
+	return a.capabilityEvidence, nil
+}
+
+func recordLocalBody(path string, record, matrix map[string]any) (string, error) {
+	matrix[path] = record
+	if record["available"] != true {
+		return "", &evidence.PreflightError{Code: "local_engine_observation_unavailable"}
+	}
+	return stringVal(record["body"]), nil
+}
+
+func recordSanitizedStatus(
+	path string,
+	record, store map[string]any,
+	sanitize func(string) (map[string]any, error),
+	invalidReason string,
+) (map[string]any, error) {
+	copied := deepCopyMap(record)
+	if record["available"] != true {
+		copied["body"] = nil
+		store[path] = copied
+		return nil, &evidence.PreflightError{Code: "local_engine_observation_unavailable"}
+	}
+	observed, err := sanitize(stringVal(record["body"]))
+	if err != nil {
+		copied["available"], copied["missing_reason"], copied["body"] = nil, invalidReason, nil
+		store[path] = copied
+		return nil, err
+	}
+	encoded, _ := canonicaljson.MarshalDisplay(observed)
+	copied["body"] = encoded
+	store[path] = copied
+	return observed, nil
+}
+
+func (a *LocalEngineAdapter) inspectParallel(ctx context.Context, paths []string, deadline time.Time) []map[string]any {
+	results := make([]map[string]any, len(paths))
+	var wg sync.WaitGroup
+	wg.Add(len(paths))
+	for i, p := range paths {
+		go func(idx int, ep string) {
+			defer wg.Done()
+			results[idx] = a.InspectEndpoint(ctx, ep, deadline)
+		}(i, p)
+	}
+	wg.Wait()
+	return results
+}
+
+func fetchLocalJSON(path string, rec, matrix map[string]any) (map[string]any, error) {
+	body, err := recordLocalBody(path, rec, matrix)
+	if err != nil {
+		return nil, err
+	}
+	return ParseLocalJSONBody(body)
+}
+
+func (a *LocalEngineAdapter) discoverOMLX(ctx context.Context, cfg map[string]any, deadline time.Time, matrix map[string]any, expectedPID int64) (map[string]any, error) {
+	eng, _ := asMap(cfg["engine"])
+	modelCfg, _ := asMap(cfg["model"])
+	served := stringVal(eng["served_model"])
+	recs := a.inspectParallel(ctx, []string{"/v1/models", "/health", "/api/status", "/v1/models/status"}, deadline)
+	modelsBody, err := recordLocalBody("/v1/models", recs[0], matrix)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateLocalModels(modelsBody, served, "omlx"); err != nil {
+		return nil, err
+	}
+	msBody, err := recordLocalBody("/v1/models/status", recs[3], matrix)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateOMLXModelsStatus(msBody, served, stringVal(modelCfg["local_path"]), true); err != nil {
+		return nil, err
+	}
+	health, err := fetchLocalJSON("/health", recs[1], matrix)
+	if err != nil {
+		return nil, err
+	}
+	statusObs, err := recordSanitizedStatus("/api/status", recs[2], matrix, SanitizeOMLXStatus, "omlx_status_invalid")
+	if err != nil {
+		return nil, err
+	}
+	props, err := ValidateLocalService("omlx", statusObs, cfg, health, &expectedPID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := ValidateLocalQueue("omlx", served, nil, statusObs); err != nil {
+		return nil, err
+	}
+	return props, nil
+}
+
+func (a *LocalEngineAdapter) discoverStrata(ctx context.Context, cfg map[string]any, deadline time.Time, matrix map[string]any) (map[string]any, error) {
+	eng, _ := asMap(cfg["engine"])
+	family, served := stringVal(eng["family"]), stringVal(eng["served_model"])
+	verPath := localVersionPath(family)
+	recs := a.inspectParallel(ctx, []string{"/v1/models", "/health", verPath, "/metrics/prometheus"}, deadline)
+	modelsBody, err := recordLocalBody("/v1/models", recs[0], matrix)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateLocalModels(modelsBody, served, family); err != nil {
+		return nil, err
+	}
+	health, err := fetchLocalJSON("/health", recs[1], matrix)
+	if err != nil {
+		return nil, err
+	}
+	verPayload, err := fetchLocalJSON(verPath, recs[2], matrix)
+	if err != nil {
+		return nil, err
+	}
+	props, err := ValidateLocalService(family, verPayload, cfg, health, nil)
+	if err != nil {
+		return nil, err
+	}
+	matrix["/metrics/prometheus"] = recs[3]
+	if recs[3]["available"] != true {
+		statusObs, err := recordSanitizedStatus("/status", a.InspectEndpoint(ctx, "/status", deadline), matrix, SanitizePolystrataStatus, "polystrata_status_invalid")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := ValidateLocalQueue(family, served, nil, statusObs); err != nil {
+			return nil, err
+		}
+	}
+	return props, nil
+}
+
+func (a *LocalEngineAdapter) discoverStandard(ctx context.Context, cfg map[string]any, deadline time.Time, matrix map[string]any) (map[string]any, error) {
+	eng, _ := asMap(cfg["engine"])
+	family, served := stringVal(eng["family"]), stringVal(eng["served_model"])
+	verPath := localVersionPath(family)
+	recs := a.inspectParallel(ctx, []string{"/v1/models", verPath, "/metrics"}, deadline)
+	modelsBody, err := recordLocalBody("/v1/models", recs[0], matrix)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateLocalModels(modelsBody, served, family); err != nil {
+		return nil, err
+	}
+	verPayload, err := fetchLocalJSON(verPath, recs[1], matrix)
+	if err != nil {
+		return nil, err
+	}
+	props, err := ValidateLocalService(family, verPayload, cfg, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := recordLocalBody("/metrics", recs[2], matrix); err != nil {
+		return nil, err
+	}
+	return props, nil
+}
+
+func wrapDiscoveryErr(err error) error {
+	var fitErr *FitTransportError
+	if errors.As(err, &fitErr) || errors.Is(err, context.DeadlineExceeded) {
+		return &evidence.PreflightError{Code: "local_engine_discovery_failed:" + err.Error()}
+	}
+	return err
 }

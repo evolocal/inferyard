@@ -1,79 +1,76 @@
 package design
 
 import (
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"weak"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-type ControlSize int
+type (
+	SpaceScale         struct{ Zero, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S12 float32 }
+	RelationshipTokens struct{ Atomic, Tight, Group, Section, Chapter float32 }
+	InsetTokens        struct {
+		Page, Surface, NestedX, NestedY                   float32
+		ControlLargeX, ControlX, ControlCompact, ControlY float32
+		MicroX, MicroY, Empty                             float32
+	}
+	SpaceTokens struct {
+		Scale SpaceScale
+		Rel   RelationshipTokens
+		Inset InsetTokens
+	}
+	ControlSize   int
+	MaterialKind  int
+	StateKind     int
+	ControlTokens struct{ XS, SM, MD, LG float32 }
+	TypeTokens    struct {
+		PageTitle, HeaderTitle, CardTitle, Section, Metric, MetricLarge, Body, Caption, ShellLabel, ShellDetail float32
+	}
+	RadiusTokens struct {
+		None, XS, SM, MD, LG, XL, XXL, Full, Surface, Inset, Control, Floating, Modal float32
+	}
+	ShadowSpec struct {
+		X, Y, Blur, Spread float32
+		Color              style.Color
+	}
+	ElevationTokens struct{ None, XS, MD, LG ShadowSpec }
+	CardTokens      struct{ Padding, PaddingX, PaddingY, Border, Edge, EmptyPadding float32 }
+	MetricTokens    struct{ PaddingX, PaddingY, Gap float32 }
+	StateColors     struct{ Neutral, Active, Info, Success, Warning, Danger style.Color }
+	Tokens          struct {
+		Color     ColorTokens
+		Space     SpaceTokens
+		Type      TypeTokens
+		Control   ControlTokens
+		Radius    RadiusTokens
+		Elevation ElevationTokens
+		Card      CardTokens
+		Metric    MetricTokens
+		State     StateColors
+	}
+	TokensCacheKey struct {
+		theme        ui.Theme
+		highContrast bool
+		accent       string
+	}
+	tokensCacheEntry struct {
+		valid  bool
+		key    TokensCacheKey
+		tokens Tokens
+	}
+)
 
 const (
 	SizeMD ControlSize = iota
 	SizeSM
 	SizeLG
 )
-
-type Tokens struct {
-	Color     ColorTokens
-	Space     SpaceTokens
-	Type      TypeTokens
-	Control   ControlTokens
-	Radius    RadiusTokens
-	Elevation ElevationTokens
-	Card      CardTokens
-	Metric    MetricTokens
-	State     StateColors
-}
-
-type ControlTokens struct {
-	XS float32
-	SM float32
-	MD float32
-	LG float32
-}
-
-type TypeTokens struct {
-	PageTitle   float32
-	HeaderTitle float32
-	CardTitle   float32
-	Section     float32
-	Metric      float32
-	MetricLarge float32
-	Body        float32
-	Caption     float32
-	ShellLabel  float32
-	ShellDetail float32
-}
-
-type RadiusTokens struct {
-	None     float32
-	XS       float32
-	SM       float32
-	MD       float32
-	LG       float32
-	XL       float32
-	XXL      float32
-	Full     float32
-	Surface  float32
-	Inset    float32
-	Control  float32
-	Floating float32
-	Modal    float32
-}
-
-type ShadowSpec struct {
-	X, Y, Blur, Spread float32
-	Color              style.Color
-}
-
-type ElevationTokens struct {
-	None ShadowSpec
-	XS   ShadowSpec
-	MD   ShadowSpec
-	LG   ShadowSpec
-}
-
-type MaterialKind int
 
 const (
 	MaterialCanvas MaterialKind = iota
@@ -85,23 +82,6 @@ const (
 	MaterialModal
 )
 
-type CardTokens struct {
-	Padding      float32
-	PaddingX     float32
-	PaddingY     float32
-	Border       float32
-	Edge         float32
-	EmptyPadding float32
-}
-
-type MetricTokens struct {
-	PaddingX float32
-	PaddingY float32
-	Gap      float32
-}
-
-type StateKind int
-
 const (
 	StateNeutral StateKind = iota
 	StateActive
@@ -111,13 +91,13 @@ const (
 	StateDanger
 )
 
-type StateColors struct {
-	Neutral style.Color
-	Active  style.Color
-	Info    style.Color
-	Success style.Color
-	Warning style.Color
-	Danger  style.Color
+func SpaceTokensFor(t *ui.Theme) SpaceTokens {
+	sc := SpaceScale{0, t.Space(1), t.Space(2), t.Space(3), t.Space(4), t.Space(5), t.Space(6), t.Space(7), t.Space(8), t.Space(9), t.Space(10), t.Space(12)}
+	return SpaceTokens{
+		Scale: sc,
+		Rel:   RelationshipTokens{sc.S1, sc.S2, sc.S3, sc.S4, sc.S6},
+		Inset: InsetTokens{sc.S6, sc.S4, sc.S3, sc.S2, sc.S4, sc.S3, sc.S2, sc.S1, sc.S2, sc.S1, sc.S8},
+	}
 }
 
 func (s StateColors) ForKind(kind StateKind) style.Color {
@@ -137,112 +117,71 @@ func (s StateColors) ForKind(kind StateKind) style.Color {
 	}
 }
 
+func CurrentTokensCacheKey() (TokensCacheKey, bool) {
+	c := safeCurrentContext()
+	if c == nil {
+		return TokensCacheKey{}, false
+	}
+	return TokensCacheKey{theme: *c.Theme(), highContrast: c.Preferences().HighContrast, accent: AccentFor()}, true
+}
+
 func TokensOf() Tokens {
+	if key, ok := CurrentTokensCacheKey(); ok {
+		cache := windowState("design.tokens_cache", func() tokensCacheEntry { return tokensCacheEntry{} })
+		if cache != nil && cache.valid && cache.key == key {
+			return cache.tokens
+		}
+		toks := computeTokens()
+		if cache != nil {
+			cache.valid, cache.key, cache.tokens = true, key, toks
+		}
+		return toks
+	}
+	return computeTokens()
+}
+
+func computeTokens() Tokens {
 	c := ui.Current()
 	t := c.Theme()
-	highContrast := c.Preferences().HighContrast
-	colors := ColorTokensFor(t, AccentFor(), highContrast)
-	space := SpaceTokensFor(t)
+	colors := ColorTokensFor(t, AccentFor(), c.Preferences().HighContrast)
 	radius, card, metric := SurfaceTokensFor(t)
 	return Tokens{
-		Color:     colors,
-		Space:     space,
-		Type:      TypeTokensFor(t),
-		Control:   ControlTokensFor(t),
-		Radius:    radius,
-		Elevation: ElevationTokensFor(t.Dark),
-		Card:      card,
-		Metric:    metric,
-		State:     StateColorsFor(colors),
+		Color: colors, Space: SpaceTokensFor(t), Type: TypeTokensFor(t), Control: ControlTokensFor(t),
+		Radius: radius, Elevation: ElevationTokensFor(t.Dark), Card: card, Metric: metric, State: StateColorsFor(colors),
 	}
 }
 
 func ControlTokensFor(t *ui.Theme) ControlTokens {
-	return ControlTokens{
-		XS: t.Space(6),
-		SM: t.Space(7),
-		MD: t.Space(8),
-		LG: t.Space(9),
-	}
+	return ControlTokens{t.Space(6), t.Space(7), t.Space(8), t.Space(9)}
 }
 
 func TypeTokensFor(t *ui.Theme) TypeTokens {
-	return TypeTokens{
-		PageTitle:   t.Rem(1.57),
-		HeaderTitle: t.Rem(1.14),
-		CardTitle:   t.Rem(1.14),
-		Section:     t.Rem(1.0),
-		Metric:      t.Rem(1.29),
-		MetricLarge: t.Rem(1.71),
-		Body:        t.Rem(1.0),
-		Caption:     t.Rem(12.0 / (13.0 * 0.96)),
-		ShellLabel:  t.Rem(.75),
-		ShellDetail: t.Rem(.68),
-	}
+	return TypeTokens{t.Rem(1.57), t.Rem(1.14), t.Rem(1.14), t.Rem(1.0), t.Rem(1.29), t.Rem(1.71), t.Rem(1.0), t.Rem(12.0 / (13.0 * 0.96)), t.Rem(.75), t.Rem(.68)}
 }
 
-// ConcentricRadius computes an inner corner radius concentric with outer
-// (`outer - padding`), floored at Radius.XS (4px) so nested wells inside
-// Surface (12px) with 8-16px padding stay genuinely concentric rather than
-// clamping too round.
 func ConcentricRadius(outer, padding float32) float32 {
 	if outer <= 0 {
 		return 0
 	}
-	floor := min(float32(4), outer)
-	return max(floor, outer-padding)
+	return max(min(float32(4), outer), outer-padding)
 }
 
 func SurfaceTokensFor(t *ui.Theme) (RadiusTokens, CardTokens, MetricTokens) {
-	space := SpaceTokensFor(t)
-	cardPad := space.Inset.Surface
-	cardRadius := t.Space(3)
-	floatingRadius := t.Space(2.5)
-	modalRadius := t.Space(4)
-	radius := RadiusTokens{
-		None:     0,
-		XS:       t.Space(1),
-		SM:       t.Space(1.5),
-		MD:       t.Space(2),
-		LG:       t.Space(2.5),
-		XL:       cardRadius,
-		XXL:      modalRadius,
-		Full:     9999,
-		Surface:  cardRadius,
-		Inset:    ConcentricRadius(cardRadius, cardPad),
-		Control:  t.Space(2),
-		Floating: floatingRadius,
-		Modal:    modalRadius,
-	}
-	card := CardTokens{
-		Padding:      cardPad,
-		PaddingX:     cardPad,
-		PaddingY:     cardPad,
-		Border:       1,
-		Edge:         1,
-		EmptyPadding: space.Inset.Empty,
-	}
-	metric := MetricTokens{
-		PaddingX: space.Inset.Surface,
-		PaddingY: space.Inset.NestedX,
-		Gap:      space.Rel.Atomic,
-	}
-	return radius, card, metric
+	sp := SpaceTokensFor(t)
+	cardPad, cardRadius, modalRadius := sp.Inset.Surface, t.Space(3), t.Space(4)
+	return RadiusTokens{
+			None: 0, XS: t.Space(1), SM: t.Space(1.5), MD: t.Space(2), LG: t.Space(2.5), XL: cardRadius, XXL: modalRadius, Full: 9999,
+			Surface: cardRadius, Inset: ConcentricRadius(cardRadius, cardPad), Control: t.Space(2), Floating: t.Space(2.5), Modal: modalRadius,
+		},
+		CardTokens{cardPad, cardPad, cardPad, 1, 1, sp.Inset.Empty},
+		MetricTokens{sp.Inset.Surface, sp.Inset.NestedX, sp.Rel.Atomic}
 }
 
 func ElevationTokensFor(dark bool) ElevationTokens {
 	if dark {
-		return ElevationTokens{
-			XS: ShadowSpec{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, .26)},
-			MD: ShadowSpec{X: 0, Y: 6, Blur: 16, Spread: -2, Color: style.RGBA(0, 0, 0, .36)},
-			LG: ShadowSpec{X: 0, Y: 12, Blur: 30, Spread: -4, Color: style.RGBA(0, 0, 0, .48)},
-		}
+		return ElevationTokens{XS: ShadowSpec{Y: 1, Blur: 3, Color: style.RGBA(0, 0, 0, .26)}, MD: ShadowSpec{Y: 6, Blur: 16, Spread: -2, Color: style.RGBA(0, 0, 0, .36)}, LG: ShadowSpec{Y: 12, Blur: 30, Spread: -4, Color: style.RGBA(0, 0, 0, .48)}}
 	}
-	return ElevationTokens{
-		XS: ShadowSpec{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(15, 23, 42, .06)},
-		MD: ShadowSpec{X: 0, Y: 4, Blur: 14, Spread: -2, Color: style.RGBA(15, 23, 42, .10)},
-		LG: ShadowSpec{X: 0, Y: 12, Blur: 28, Spread: -4, Color: style.RGBA(15, 23, 42, .16)},
-	}
+	return ElevationTokens{XS: ShadowSpec{Y: 1, Blur: 3, Color: style.RGBA(15, 23, 42, .06)}, MD: ShadowSpec{Y: 4, Blur: 14, Spread: -2, Color: style.RGBA(15, 23, 42, .10)}, LG: ShadowSpec{Y: 12, Blur: 28, Spread: -4, Color: style.RGBA(15, 23, 42, .16)}}
 }
 
 func ApplyShadow(el ui.Element, s ShadowSpec) ui.Element {
@@ -258,8 +197,6 @@ func ApplyMaterial(el ui.Element, kind MaterialKind) ui.Element {
 	case MaterialCanvas:
 		return el.Style(style.Background(t.Color.Canvas), style.Radius(t.Radius.None), style.Shadow(style.BoxShadow{}))
 	case MaterialSunken, MaterialInset:
-		// Borderless pale-fill wells inside cards, drawers, and dialogs avoid
-		// box-in-box hairlines; HighContrast restores a crisp BorderStrong stroke.
 		return InsetWell(el)
 	case MaterialCard:
 		return ApplyShadow(el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderDefault)), t.Elevation.XS)
@@ -274,36 +211,25 @@ func ApplyMaterial(el ui.Element, kind MaterialKind) ui.Element {
 	}
 }
 
-func StateColorsFor(colors ColorTokens) StateColors {
-	return StateColors{
-		Neutral: colors.Neutral.Solid,
-		Active:  colors.Active.Solid,
-		Info:    colors.Info.Solid,
-		Success: colors.Success.Solid,
-		Warning: colors.Warning.Solid,
-		Danger:  colors.Danger.Solid,
-	}
-}
-
-func StateColor(kind StateKind) style.Color {
-	return TokensOf().State.ForKind(kind)
+func StateColorsFor(c ColorTokens) StateColors {
+	return StateColors{c.Neutral.Solid, c.Active.Solid, c.Info.Solid, c.Success.Solid, c.Warning.Solid, c.Danger.Solid}
 }
 
 func StateScale(kind StateKind) StateColorScale {
-	colors := TokensOf().Color
+	c := TokensOf().Color
 	switch kind {
 	case StateActive:
-		return colors.Active
+		return c.Active
 	case StateInfo:
-		return colors.Info
+		return c.Info
 	case StateSuccess:
-		return colors.Success
+		return c.Success
 	case StateWarning:
-		return colors.Warning
+		return c.Warning
 	case StateDanger:
-		return colors.Danger
+		return c.Danger
 	default:
-		return colors.Neutral
+		return c.Neutral
 	}
 }
 
@@ -311,9 +237,6 @@ func Divider() ui.Element {
 	return ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(TokensOf().Color.BorderSubtle))
 }
 
-// ApplyBorderOverlay keeps layout border width fixed at 1px while drawing a
-// thicker emphasis stroke in DrawOver so HighContrast or active emphasis never
-// shifts element bounds.
 func ApplyBorderOverlay(el ui.Element, strokeWidth float32, color style.Color, radius float32) ui.Element {
 	el.Style(style.BorderWidth(1), style.BorderColor(color))
 	if strokeWidth <= 1 || color.A == 0 {
@@ -321,36 +244,97 @@ func ApplyBorderOverlay(el ui.Element, strokeWidth float32, color style.Color, r
 	}
 	half := strokeWidth / 2
 	return el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if r.W <= strokeWidth || r.H <= strokeWidth {
-			return
+		if r.W > strokeWidth && r.H > strokeWidth {
+			effRad := min(radius, min(r.W, r.H)/2)
+			p.Border(ui.Rect{X: r.X + half, Y: r.Y + half, W: r.W - strokeWidth, H: r.H - strokeWidth}, color, strokeWidth, max(0, effRad-half))
 		}
-		effRad := min(radius, min(r.W, r.H)/2)
-		p.Border(
-			ui.Rect{X: r.X + half, Y: r.Y + half, W: max(0, r.W-strokeWidth), H: max(0, r.H-strokeWidth)},
-			color,
-			strokeWidth, max(0, effRad-half),
-		)
 	})
 }
 
 func InsetWell(el ui.Element) ui.Element {
-	c := safeCurrentContext()
-	t := TokensOf()
+	c, t := safeCurrentContext(), TokensOf()
 	if c != nil && ui.Untrack(c.Preferences).HighContrast {
-		return ApplyBorderOverlay(
-			el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.Shadow(style.BoxShadow{})),
-			1.5, t.Color.BorderStrong, t.Radius.Inset,
-		)
+		return ApplyBorderOverlay(el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.Shadow(style.BoxShadow{})), 1.5, t.Color.BorderStrong, t.Radius.Inset)
 	}
 	return el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.BorderWidth(0), style.BorderColor(style.Transparent), style.Shadow(style.BoxShadow{}))
 }
 
 func CompactLayout() bool {
 	c := ui.Current()
-	width := c.Size().Get().Width
-	threshold := float32(1050)
-	if FontScaleFactor() > 1.05 {
-		threshold = 1080
+	return c.Size().Get().Width < pick(FontScaleFactor() > 1.05, float32(1080), float32(1050)) || c.Preferences().TextScale > 1
+}
+
+type (
+	ctxStateEntry struct {
+		val      any
+		lastUsed uint64
 	}
-	return width < threshold || c.Preferences().TextScale > 1
+	ctxStateBucket struct {
+		mu     sync.Mutex
+		seq    uint64
+		values map[any]ctxStateEntry
+	}
+)
+
+var (
+	ctxBucketsMu sync.Mutex
+	ctxBuckets   = map[weak.Pointer[ui.Context]]*ctxStateBucket{}
+)
+
+func safeCurrentContext() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+func windowState[T any](key any, init func() T) *T {
+	c := safeCurrentContext()
+	if c == nil {
+		return nil
+	}
+	wp := weak.Make(c)
+	ctxBucketsMu.Lock()
+	b, ok := ctxBuckets[wp]
+	if !ok {
+		b = &ctxStateBucket{values: map[any]ctxStateEntry{}}
+		ctxBuckets[wp] = b
+		runtime.AddCleanup(c, func(k weak.Pointer[ui.Context]) {
+			ctxBucketsMu.Lock()
+			delete(ctxBuckets, k)
+			ctxBucketsMu.Unlock()
+		}, wp)
+	}
+	ctxBucketsMu.Unlock()
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.seq++
+	if e, ok := b.values[key]; ok {
+		e.lastUsed = b.seq
+		b.values[key] = e
+		return e.val.(*T)
+	}
+	if len(b.values) >= 256 {
+		type cand struct {
+			k any
+			u uint64
+		}
+		var cands []cand
+		for k, e := range b.values {
+			s, isStr := k.(string)
+			rt := reflect.TypeOf(k)
+			if !(isStr && (strings.HasPrefix(s, "design.") || strings.HasPrefix(s, "studio-"))) && !(rt != nil && rt.Kind() == reflect.Struct && rt.NumField() == 0) {
+				cands = append(cands, cand{k, e.lastUsed})
+			}
+		}
+		slices.SortFunc(cands, func(a, b cand) int { return pick(a.u < b.u, -1, pick(a.u > b.u, 1, 0)) })
+		for i := range min(len(cands), max(1, len(cands)/4)) {
+			delete(b.values, cands[i].k)
+		}
+	}
+	val := new(T)
+	if init != nil {
+		*val = init()
+	}
+	b.values[key] = ctxStateEntry{val, b.seq}
+	return val
 }

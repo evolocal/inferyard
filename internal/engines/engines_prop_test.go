@@ -173,44 +173,8 @@ func TestPropEngineCheckRejectsSymlinkedRuntimeReceipt(t *testing.T) {
 		return versionOutput{stdout: "version: 10743 (adfffbe41)\n"}, nil
 	}
 
-	cpuProf, cpuDigest, err := loadProfile(Release+"-win-cpu-x64", baseEnv)
-	if err != nil {
-		t.Fatalf("loadProfile: %v", err)
-	}
 	rtRoot := filepath.Join(tmp, "win-runtime")
-	_, manifestRel, _, expectedFiles, err := outputFiles(cpuProf.members)
-	if err != nil {
-		t.Fatalf("outputFiles: %v", err)
-	}
-	for rel, member := range expectedFiles {
-		dst := filepath.Join(rtRoot, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", dst, err)
-		}
-		f, err := os.Create(dst)
-		if err != nil {
-			t.Fatalf("create %s: %v", dst, err)
-		}
-		if err := f.Truncate(member.bytes); err != nil {
-			_ = f.Close()
-			t.Fatalf("truncate %s: %v", dst, err)
-		}
-		if err := f.Close(); err != nil {
-			t.Fatalf("close %s: %v", dst, err)
-		}
-	}
-	writeTestFile(t, filepath.Join(rtRoot, filepath.FromSlash(manifestRel)), mustMarshal(t, cpuProf.libraries), 0o644)
-
-	receiptDoc := map[string]any{
-		"kind": "community_runtime_receipt.v1", "schema_version": 3,
-		"profile_sha256": cpuDigest, "model_requests_sent": 0, "ready_to_run": false,
-		"engine_sha256": cpuProf.libraries["llama-server.exe"],
-		"version":       map[string]any{"argv": []string{"--version"}, "returncode": 0, "stdout": "version: 10743 (adfffbe41)\n", "stderr": ""},
-	}
-	for _, k := range profileCopyKeys {
-		receiptDoc[k] = cpuProf.raw[k]
-	}
-	realReceipt := writeTestFile(t, filepath.Join(rtRoot, "runtime-receipt.json"), mustMarshal(t, receiptDoc), 0o644)
+	_, _, _, realReceipt, _ := makeTestWindowsRuntimeReceipt(t, rtRoot, baseEnv)
 
 	seq := 0
 	rapid.Check(t, func(rt *rapid.T) {

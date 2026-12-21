@@ -3,35 +3,27 @@ package tuning
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 const (
-	// NoiseClean indicates no observed host or interference noise signals.
-	NoiseClean = "clean"
-	// NoiseNoisy indicates elevated interference that downgrades wins to leaning.
-	NoiseNoisy = "noisy"
-	// NoisePaused indicates severe interference that blocks any verdict.
-	NoisePaused = "paused"
-
-	// VerdictPassed indicates a clear, unblocked improvement outside noise bounds.
-	VerdictPassed = "passed"
-	// VerdictLeaning indicates an inconclusive or noise-degraded comparison.
-	VerdictLeaning = "leaning"
-	// VerdictFailed indicates a quality or speed regression beyond tolerances.
-	VerdictFailed = "failed"
-	// VerdictBlocked indicates parameter mismatch or severe noise preventing judgment.
-	VerdictBlocked = "blocked"
-
-	// DefaultNoiseBandPct is the default relative speed noise band in percent.
-	DefaultNoiseBandPct = 3.0
-
+	NoiseClean                 = "clean"
+	NoiseNoisy                 = "noisy"
+	NoisePaused                = "paused"
+	VerdictPassed              = "passed"
+	VerdictLeaning             = "leaning"
+	VerdictFailed              = "failed"
+	VerdictBlocked             = "blocked"
+	DefaultNoiseBandPct        = 3.0
+	DefaultDriftTolP10         = 0.05
 	pairedFlipsMaxNewFailCases = 10
+	pairedSignTieThreshold     = 0.005
+	pairedSignMinRate          = 0.55
 )
 
-// PairedFlips summarizes case-level pass/fail flips between baseline and candidate runs.
 type PairedFlips struct {
 	ComparedCases int      `json:"compared_cases"`
 	NewPass       int      `json:"new_pass"`
@@ -40,13 +32,11 @@ type PairedFlips struct {
 	NewFailCases  []string `json:"new_fail_cases,omitempty"`
 }
 
-// ComputePairedFlips compares case-level quality outcomes for case IDs present in both maps.
-// Only "pass" (case-insensitive) counts as passing. Returns nil if no common cases exist.
 func ComputePairedFlips(baseCases, candCases map[string]string) *PairedFlips {
 	if len(baseCases) == 0 || len(candCases) == 0 {
 		return nil
 	}
-	compared, newPass, newFail := 0, 0, 0
+	var compared, newPass, newFail int
 	var newFailCases []string
 	for caseID, baseQ := range baseCases {
 		candQ, ok := candCases[caseID]
@@ -54,12 +44,10 @@ func ComputePairedFlips(baseCases, candCases map[string]string) *PairedFlips {
 			continue
 		}
 		compared++
-		basePass := strings.EqualFold(strings.TrimSpace(baseQ), "pass")
-		candPass := strings.EqualFold(strings.TrimSpace(candQ), "pass")
-		switch {
-		case !basePass && candPass:
+		bp, cp := strings.EqualFold(strings.TrimSpace(baseQ), "pass"), strings.EqualFold(strings.TrimSpace(candQ), "pass")
+		if !bp && cp {
 			newPass++
-		case basePass && !candPass:
+		} else if bp && !cp {
 			newFail++
 			newFailCases = append(newFailCases, caseID)
 		}
@@ -67,23 +55,13 @@ func ComputePairedFlips(baseCases, candCases map[string]string) *PairedFlips {
 	if compared == 0 {
 		return nil
 	}
-	if len(newFailCases) > 0 {
-		sort.Strings(newFailCases)
-		if len(newFailCases) > pairedFlipsMaxNewFailCases {
-			newFailCases = newFailCases[:pairedFlipsMaxNewFailCases]
-		}
+	sort.Strings(newFailCases)
+	if len(newFailCases) > pairedFlipsMaxNewFailCases {
+		newFailCases = newFailCases[:pairedFlipsMaxNewFailCases]
 	}
-	return &PairedFlips{
-		ComparedCases: compared,
-		NewPass:       newPass,
-		NewFail:       newFail,
-		NetDelta:      newPass - newFail,
-		NewFailCases:  newFailCases,
-	}
+	return &PairedFlips{ComparedCases: compared, NewPass: newPass, NewFail: newFail, NetDelta: newPass - newFail, NewFailCases: newFailCases}
 }
 
-// CaseQualitiesFromStudioReport safely extracts case_id -> quality mappings from
-// runs[runIndex].requests[] in a studio-report.v1 / studio.json document.
 func CaseQualitiesFromStudioReport(doc map[string]any, runIndex int) map[string]string {
 	if doc == nil || runIndex < 0 {
 		return nil
@@ -100,20 +78,12 @@ func CaseQualitiesFromStudioReport(doc map[string]any, runIndex int) map[string]
 	} else {
 		return nil
 	}
-	requests := asMapSlice(run["requests"])
-	if len(requests) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(requests))
-	for _, req := range requests {
-		caseID, okID := req["case_id"].(string)
-		quality, okQ := req["quality"].(string)
-		caseID = strings.TrimSpace(caseID)
-		quality = strings.TrimSpace(quality)
-		if !okID || !okQ || caseID == "" || quality == "" {
-			continue
+	out := map[string]string{}
+	for _, req := range asMapSlice(run["requests"]) {
+		cid, q := strings.TrimSpace(strOf(req["case_id"])), strings.TrimSpace(strOf(req["quality"]))
+		if cid != "" && q != "" {
+			out[cid] = q
 		}
-		out[caseID] = quality
 	}
 	if len(out) == 0 {
 		return nil
@@ -121,7 +91,6 @@ func CaseQualitiesFromStudioReport(doc map[string]any, runIndex int) map[string]
 	return out
 }
 
-// NoiseSignals bundles host-environment and runtime interference observations.
 type NoiseSignals struct {
 	PreemptRatio      *float64
 	ExternalCPUMaxPct *float64
@@ -131,109 +100,85 @@ type NoiseSignals struct {
 	ThermalThrottled  bool
 }
 
-// NoiseAssessment is the tri-state interference classification with sorted reasons.
 type NoiseAssessment struct {
 	Status  string   `json:"status"`
 	Reasons []string `json:"reasons,omitempty"`
 }
 
-// CombineNoiseStatus returns the most severe recognized noise status among
-// statuses (paused > noisy > clean), or "" when none is set.
 func CombineNoiseStatus(statuses ...string) string {
-	best := ""
-	bestRank := 0
+	best, rank := "", 0
 	for _, raw := range statuses {
-		s := strings.TrimSpace(raw)
-		rank := 0
-		switch s {
+		switch strings.TrimSpace(raw) {
 		case NoisePaused:
 			return NoisePaused
 		case NoiseNoisy:
-			rank = 2
+			best, rank = NoiseNoisy, 2
 		case NoiseClean:
-			rank = 1
-		}
-		if rank > bestRank {
-			bestRank = rank
-			best = s
+			if rank < 1 {
+				best, rank = NoiseClean, 1
+			}
 		}
 	}
 	return best
 }
 
-// AssessNoise classifies interference signals into clean, noisy, or paused.
 func AssessNoise(s NoiseSignals) NoiseAssessment {
-	unstableEnv := s.StableEnvironment != nil && !*s.StableEnvironment
-
-	var pausedReasons []string
+	unstable := s.StableEnvironment != nil && !*s.StableEnvironment
+	var paused, noisy []string
 	if isFinitePtr(s.PreemptRatio) && *s.PreemptRatio > 0.20 {
-		pausedReasons = append(pausedReasons, "preempt_above_20pct")
+		paused = append(paused, "preempt_above_20pct")
 	}
 	if s.PortInterfered {
-		pausedReasons = append(pausedReasons, "port_interference")
+		paused = append(paused, "port_interference")
 	}
-	if isFinitePtr(s.ExternalCPUMaxPct) && *s.ExternalCPUMaxPct >= 50.0 && unstableEnv {
-		pausedReasons = append(pausedReasons, "severe_external_cpu")
+	if isFinitePtr(s.ExternalCPUMaxPct) && *s.ExternalCPUMaxPct >= 50.0 && unstable {
+		paused = append(paused, "severe_external_cpu")
 	}
-	if len(pausedReasons) > 0 {
-		sort.Strings(pausedReasons)
-		return NoiseAssessment{Status: NoisePaused, Reasons: pausedReasons}
+	if len(paused) > 0 {
+		sort.Strings(paused)
+		return NoiseAssessment{Status: NoisePaused, Reasons: paused}
 	}
-
-	var noisyReasons []string
 	if isFinitePtr(s.PreemptRatio) && *s.PreemptRatio > 0.10 {
-		noisyReasons = append(noisyReasons, "preempt_above_10pct")
+		noisy = append(noisy, "preempt_above_10pct")
 	}
 	if s.SwapActivity {
-		noisyReasons = append(noisyReasons, "swap_activity")
+		noisy = append(noisy, "swap_activity")
 	}
 	if s.ThermalThrottled {
-		noisyReasons = append(noisyReasons, "thermal_throttled")
+		noisy = append(noisy, "thermal_throttled")
 	}
 	if isFinitePtr(s.ExternalCPUMaxPct) && *s.ExternalCPUMaxPct >= 25.0 {
-		noisyReasons = append(noisyReasons, "high_external_cpu")
+		noisy = append(noisy, "high_external_cpu")
 	}
-	if unstableEnv {
-		noisyReasons = append(noisyReasons, "unstable_environment")
+	if unstable {
+		noisy = append(noisy, "unstable_environment")
 	}
-	if len(noisyReasons) > 0 {
-		sort.Strings(noisyReasons)
-		return NoiseAssessment{Status: NoiseNoisy, Reasons: noisyReasons}
+	if len(noisy) > 0 {
+		sort.Strings(noisy)
+		return NoiseAssessment{Status: NoiseNoisy, Reasons: noisy}
 	}
 	return NoiseAssessment{Status: NoiseClean}
 }
 
-// NoiseSignalsFromMeasurementContext extracts NoiseSignals from an
-// internal/analysis.MeasurementContext JSON map without guessing undocumented keys.
 func NoiseSignalsFromMeasurementContext(mc map[string]any) NoiseSignals {
 	var sig NoiseSignals
-	if mc == nil {
-		return sig
-	}
 	if env, ok := mc["environment"].(map[string]any); ok {
-		if stable, okBool := env["stable_observed_environment"].(bool); okBool {
-			v := stable
-			sig.StableEnvironment = &v
+		if stable, ok := env["stable_observed_environment"].(bool); ok {
+			sig.StableEnvironment = &stable
 		}
-		if hasSwapActivityReason(env["reasons"]) {
-			sig.SwapActivity = true
-		}
+		sig.SwapActivity = sig.SwapActivity || hasSwapActivityReason(env["reasons"])
 	}
 	if qual, ok := mc["environment_qualification"].(map[string]any); ok {
-		if hasSwapActivityReason(qual["reasons"]) {
-			sig.SwapActivity = true
-		}
+		sig.SwapActivity = sig.SwapActivity || hasSwapActivityReason(qual["reasons"])
 	}
 	if ext, ok := mc["external_cpu"].(map[string]any); ok {
-		if maxPct, okFloat := asFiniteFloat64(ext["observed_max_percent"]); okFloat {
-			v := maxPct
-			sig.ExternalCPUMaxPct = &v
+		if maxPct, ok := asFiniteFloat64(ext["observed_max_percent"]); ok {
+			sig.ExternalCPUMaxPct = &maxPct
 		}
 	}
 	return sig
 }
 
-// TrialVerdictInput configures a single candidate-vs-baseline verdict evaluation.
 type TrialVerdictInput struct {
 	BaseSpeed           *float64
 	CandSpeed           *float64
@@ -247,7 +192,6 @@ type TrialVerdictInput struct {
 	Flips               *PairedFlips
 }
 
-// TrialVerdict is the evaluated outcome of a single tuning candidate against baseline.
 type TrialVerdict struct {
 	Verdict       string   `json:"verdict"`
 	SpeedDeltaPct *float64 `json:"speed_delta_pct,omitempty"`
@@ -255,104 +199,216 @@ type TrialVerdict struct {
 	Reasons       []string `json:"reasons,omitempty"`
 }
 
-// EvaluateTrialVerdict applies gated single-variant vs baseline decision rules.
 func EvaluateTrialVerdict(in TrialVerdictInput) TrialVerdict {
-	band := normalizeNoiseBandPct(in.NoiseBandPct)
-	tol := max(in.QualityTieTolerance, int64(0))
-
+	band, tol := normalizeNoiseBandPct(in.NoiseBandPct), max(in.QualityTieTolerance, int64(0))
 	var speedDelta *float64
 	if isFinitePtr(in.BaseSpeed) && isFinitePtr(in.CandSpeed) && *in.BaseSpeed > 0 {
-		d := (*in.CandSpeed - *in.BaseSpeed) / *in.BaseSpeed * 100.0
-		speedDelta = &d
+		speedDelta = floatPtr((*in.CandSpeed - *in.BaseSpeed) / *in.BaseSpeed * 100.0)
 	}
-
-	reasonSet := make(map[string]struct{})
-	addReason := func(r string) {
-		if r != "" {
-			reasonSet[r] = struct{}{}
-		}
-	}
-
 	var verdict string
+	var reasons []string
 	switch {
 	case in.ParamMismatchCount > 0:
-		verdict = VerdictBlocked
-		addReason("startup_parameter_mismatch")
+		verdict, reasons = VerdictBlocked, []string{"startup_parameter_mismatch"}
 	case in.NoiseStatus == NoisePaused:
-		verdict = VerdictBlocked
-		addReason("noise_paused")
+		verdict, reasons = VerdictBlocked, []string{"noise_paused"}
 	case in.BasePassed != nil && in.CandPassed != nil && *in.CandPassed < *in.BasePassed-tol:
-		verdict = VerdictFailed
-		addReason("quality_regression")
+		verdict, reasons = VerdictFailed, []string{"quality_regression"}
 	case speedDelta == nil:
-		verdict = VerdictLeaning
-		addReason("missing_speed")
+		verdict, reasons = VerdictLeaning, []string{"missing_speed"}
 	case *speedDelta <= -band:
-		verdict = VerdictFailed
-		addReason("speed_regression")
+		verdict, reasons = VerdictFailed, []string{"speed_regression"}
 	case in.NoiseStatus == NoiseNoisy:
-		verdict = VerdictLeaning
-		addReason("noisy_environment")
+		verdict, reasons = VerdictLeaning, []string{"noisy_environment"}
 	case math.Abs(*speedDelta) < band:
-		verdict = VerdictLeaning
-		addReason("within_noise_band")
+		verdict, reasons = VerdictLeaning, []string{"within_noise_band"}
 	default:
-		verdict = VerdictPassed
-		addReason("clear_speedup")
+		verdict, reasons = VerdictPassed, []string{"clear_speedup"}
 	}
-
 	if in.Lossy {
-		addReason("lossy_track")
+		reasons = append(reasons, "lossy_track")
 	}
 	if in.Flips != nil && in.Flips.NewFail > 0 {
-		addReason("has_quality_flips")
+		reasons = append(reasons, "has_quality_flips")
 	}
-
-	return TrialVerdict{
-		Verdict:       verdict,
-		SpeedDeltaPct: speedDelta,
-		Lossy:         in.Lossy,
-		Reasons:       sortedReasonSet(reasonSet),
-	}
+	return TrialVerdict{Verdict: verdict, SpeedDeltaPct: speedDelta, Lossy: in.Lossy, Reasons: sortedUniqueStrings(reasons)}
 }
 
-// SpeedWithinNoiseBand reports whether two speeds lie within bandPct percent of their maximum.
 func SpeedWithinNoiseBand(a, b, bandPct float64) bool {
-	if math.IsNaN(a) || math.IsNaN(b) || math.IsInf(a, 0) || math.IsInf(b, 0) || math.IsNaN(bandPct) {
+	if !isFinite(a) || !isFinite(b) || math.IsNaN(bandPct) {
 		return false
 	}
-	band := normalizeNoiseBandPct(bandPct)
 	m := max(a, b)
-	if m <= 0 {
-		return false
-	}
-	return math.Abs(a-b)/m*100.0 < band
+	return m > 0 && math.Abs(a-b)/m*100.0 < normalizeNoiseBandPct(bandPct)
 }
 
-func normalizeNoiseBandPct(bandPct float64) float64 {
-	if bandPct <= 0 || math.IsNaN(bandPct) || math.IsInf(bandPct, 0) {
+func Percentile(values []float64, q float64) float64 {
+	if len(values) == 0 {
+		return 0
+	}
+	sorted := slices.Clone(values)
+	slices.Sort(sorted)
+	if len(sorted) == 1 || q <= 0 {
+		return sorted[0]
+	}
+	if q >= 1 {
+		return sorted[len(sorted)-1]
+	}
+	pos := q * float64(len(sorted)-1)
+	lo, hi := int(math.Floor(pos)), int(math.Ceil(pos))
+	if lo == hi {
+		return sorted[lo]
+	}
+	return sorted[lo] + (pos-float64(lo))*(sorted[hi]-sorted[lo])
+}
+
+type ABBASeries struct {
+	Base1          []float64
+	Cand           []float64
+	Base2          []float64
+	HigherIsBetter bool
+	PairedDeltas   []float64
+	DriftTolP10    float64
+	NoiseBandPct   float64
+	NoiseStatus    string
+}
+
+type ABBAResult struct {
+	Stable         bool     `json:"stable"`
+	DriftP10       *float64 `json:"drift_p10,omitempty"`
+	BaseMedian     *float64 `json:"base_median,omitempty"`
+	CandMedian     *float64 `json:"cand_median,omitempty"`
+	BaseP10        *float64 `json:"base_p10,omitempty"`
+	BaseP90        *float64 `json:"base_p90,omitempty"`
+	CandP10        *float64 `json:"cand_p10,omitempty"`
+	CandP90        *float64 `json:"cand_p90,omitempty"`
+	DeltaPct       *float64 `json:"delta_pct,omitempty"`
+	RobustWin      bool     `json:"robust_win"`
+	PairedSignRate *float64 `json:"paired_sign_rate,omitempty"`
+	Verdict        string   `json:"verdict"`
+	Reasons        []string `json:"reasons,omitempty"`
+}
+
+func EvaluateABBA(s ABBASeries) ABBAResult {
+	band, driftTol := normalizeNoiseBandPct(s.NoiseBandPct), s.DriftTolP10
+	if !isFinite(driftTol) || driftTol <= 0 {
+		driftTol = DefaultDriftTolP10
+	}
+	base1, base2, cand := filterFinite(s.Base1), filterFinite(s.Base2), filterFinite(s.Cand)
+	allBase := append(slices.Clone(base1), base2...)
+	var res ABBAResult
+	if len(base1) > 0 && len(base2) > 0 {
+		b1p10, b2p10 := Percentile(base1, 0.10), Percentile(base2, 0.10)
+		if mean := (b1p10 + b2p10) / 2.0; mean > 0 {
+			drift := math.Abs(b2p10-b1p10) / mean
+			res.DriftP10, res.Stable = &drift, drift <= driftTol
+		}
+	}
+	if len(allBase) > 0 {
+		res.BaseP10, res.BaseMedian, res.BaseP90 = floatPtr(Percentile(allBase, 0.10)), floatPtr(Percentile(allBase, 0.50)), floatPtr(Percentile(allBase, 0.90))
+	}
+	if len(cand) > 0 {
+		res.CandP10, res.CandMedian, res.CandP90 = floatPtr(Percentile(cand, 0.10)), floatPtr(Percentile(cand, 0.50)), floatPtr(Percentile(cand, 0.90))
+	}
+	if res.BaseMedian != nil && res.CandMedian != nil && *res.BaseMedian > 0 {
+		res.DeltaPct = floatPtr((*res.CandMedian - *res.BaseMedian) / *res.BaseMedian * 100.0)
+	}
+	if len(allBase) > 0 && len(cand) > 0 {
+		if s.HigherIsBetter {
+			thresh := *res.BaseP90
+			if len(base1) > 0 && len(base2) > 0 {
+				thresh = max(Percentile(base1, 0.90), Percentile(base2, 0.90))
+			}
+			res.RobustWin = *res.CandP10 > thresh
+		} else {
+			thresh := *res.BaseP10
+			if len(base1) > 0 && len(base2) > 0 {
+				thresh = min(Percentile(base1, 0.10), Percentile(base2, 0.10))
+			}
+			res.RobustWin = *res.CandP90 < thresh
+		}
+	}
+	sum, count := 0.0, 0
+	for _, d := range s.PairedDeltas {
+		if !isFinite(d) {
+			continue
+		}
+		count++
+		if math.Abs(d) <= pairedSignTieThreshold {
+			sum += 0.5
+		} else if d > 0 {
+			sum += 1.0
+		}
+	}
+	if count > 0 {
+		res.PairedSignRate = floatPtr(sum / float64(count))
+	}
+	if s.NoiseStatus == NoisePaused {
+		res.Verdict, res.Reasons = VerdictBlocked, []string{"noise_paused"}
+		return res
+	}
+	var reasons []string
+	if res.DeltaPct != nil {
+		imp := *res.DeltaPct
+		if !s.HigherIsBetter {
+			imp = -imp
+		}
+		if imp <= -band {
+			reasons = append(reasons, "performance_regression")
+			if res.DriftP10 != nil && !res.Stable {
+				reasons = append(reasons, "baseline_drift")
+			}
+			res.Verdict, res.Reasons = VerdictFailed, sortedUniqueStrings(reasons)
+			return res
+		}
+		if res.DriftP10 == nil {
+			reasons = append(reasons, "incomplete_baseline")
+		}
+		if math.Abs(imp) < band {
+			reasons = append(reasons, "within_noise_band")
+		}
+		if !res.RobustWin {
+			reasons = append(reasons, "not_robust_win")
+		}
+	} else {
+		reasons = append(reasons, "insufficient_samples")
+	}
+	if res.DriftP10 != nil && !res.Stable {
+		reasons = append(reasons, "baseline_drift")
+	}
+	if s.NoiseStatus == NoiseNoisy {
+		reasons = append(reasons, "noisy_environment")
+	}
+	if res.PairedSignRate != nil && *res.PairedSignRate < pairedSignMinRate {
+		reasons = append(reasons, "sign_near_half")
+	}
+	if len(reasons) > 0 {
+		res.Verdict, res.Reasons = VerdictLeaning, sortedUniqueStrings(reasons)
+		return res
+	}
+	res.Verdict, res.Reasons = VerdictPassed, []string{"robust_win"}
+	return res
+}
+
+func normalizeNoiseBandPct(b float64) float64 {
+	if !isFinite(b) || b <= 0 {
 		return DefaultNoiseBandPct
 	}
-	return bandPct
+	return b
 }
 
-func isFinitePtr(v *float64) bool {
-	return v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0)
-}
+func isFinite(v float64) bool      { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+func isFinitePtr(v *float64) bool  { return v != nil && isFinite(*v) }
+func floatPtr(v float64) *float64  { return &v }
+func strOf(v any) string           { s, _ := v.(string); return s }
 
-func floatPtr(v float64) *float64 {
-	return &v
-}
-
-func sortedReasonSet(set map[string]struct{}) []string {
-	if len(set) == 0 {
-		return nil
+func filterFinite(values []float64) []float64 {
+	out := make([]float64, 0, len(values))
+	for _, v := range values {
+		if isFinite(v) {
+			out = append(out, v)
+		}
 	}
-	out := make([]string, 0, len(set))
-	for r := range set {
-		out = append(out, r)
-	}
-	sort.Strings(out)
 	return out
 }
 
@@ -368,28 +424,17 @@ func asMapSlice(raw any) []map[string]any {
 			}
 		}
 		return out
-	default:
-		return nil
 	}
+	return nil
 }
 
 func hasSwapActivityReason(raw any) bool {
-	isSwap := func(s string) bool {
-		return s == "system_swap_activity" || strings.HasPrefix(s, "system_swap_activity:")
-	}
+	isSwap := func(s string) bool { return s == "system_swap_activity" || strings.HasPrefix(s, "system_swap_activity:") }
 	switch s := raw.(type) {
 	case []string:
-		for _, item := range s {
-			if isSwap(item) {
-				return true
-			}
-		}
+		return slices.ContainsFunc(s, isSwap)
 	case []any:
-		for _, item := range s {
-			if str, ok := item.(string); ok && isSwap(str) {
-				return true
-			}
-		}
+		return slices.ContainsFunc(s, func(x any) bool { s, ok := x.(string); return ok && isSwap(s) })
 	}
 	return false
 }
@@ -414,16 +459,12 @@ func asFiniteFloat64(raw any) (float64, bool) {
 	case uint32:
 		f = float64(v)
 	case json.Number:
-		parsed, err := strconv.ParseFloat(v.String(), 64)
-		if err != nil {
+		var err error
+		if f, err = strconv.ParseFloat(v.String(), 64); err != nil {
 			return 0, false
 		}
-		f = parsed
 	default:
 		return 0, false
 	}
-	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, false
-	}
-	return f, true
+	return f, isFinite(f)
 }

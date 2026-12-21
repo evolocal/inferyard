@@ -253,9 +253,9 @@ func TestProjectStoreRunFallsBackOnInvalidMetricsAndUnscorableCase(t *testing.T)
 	}
 
 	// Unscorable completed case yields nil category scores.
-	cats := extractStoreCategoryScores(store.RunRecord{}, []store.RunCaseRecord{
+	cats := extractStoreCategoryScores([]store.RunCaseRecord{
 		{Category: "math", ExecutionState: "completed", QualityState: "unscorable", Passed: &passed},
-	}, true)
+	})
 	if cats != nil {
 		t.Fatalf("expected nil category scores when case is unscorable, got %+v", cats)
 	}

@@ -10,14 +10,13 @@ import (
 	"slices"
 	"strings"
 
-	"inferyard/internal/evidence"
 	"inferyard/internal/redaction"
 )
 
 // SupportedMCPVersions lists MCP protocol versions supported by `inferyard mcp`.
 var SupportedMCPVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
-// MCPServer implements InferYard's minimal newline-delimited JSON-RPC 2.0 stdio MCP server.
+// MCPServer implements InferYard's newline-delimited JSON-RPC 2.0 stdio MCP server.
 type MCPServer struct {
 	Version string
 	Tools   *MCPTools
@@ -28,10 +27,7 @@ func NewMCPServer(version string) *MCPServer {
 	if version == "" {
 		version = DefaultVersion
 	}
-	return &MCPServer{
-		Version: version,
-		Tools:   NewMCPTools(version),
-	}
+	return &MCPServer{Version: version, Tools: NewMCPTools(version)}
 }
 
 // Serve runs the newline-delimited JSON-RPC 2.0 loop over stdin/stdout until EOF.
@@ -66,28 +62,21 @@ func (s *MCPServer) serveLine(raw []byte, stdout io.Writer) error {
 	}
 	dec := json.NewDecoder(strings.NewReader(line))
 	dec.UseNumber()
-	var msg any
-	var response any
-	if err := dec.Decode(&msg); err != nil {
+	var msg, extra, response any
+	if err := dec.Decode(&msg); err != nil || !errors.Is(dec.Decode(&extra), io.EOF) {
 		response = rpcError(nil, -32700, "parse error")
-	} else {
-		// Reject trailing non-whitespace tokens on a JSON-RPC line.
-		var extra any
-		if tErr := dec.Decode(&extra); !errors.Is(tErr, io.EOF) {
-			response = rpcError(nil, -32700, "parse error")
-		} else if batch, isArr := msg.([]any); isArr && len(batch) > 0 {
-			replies := make([]any, 0, len(batch))
-			for _, item := range batch {
-				if reply := s.dispatch(item); reply != nil {
-					replies = append(replies, reply)
-				}
+	} else if batch, isArr := msg.([]any); isArr && len(batch) > 0 {
+		var replies []any
+		for _, item := range batch {
+			if reply := s.dispatch(item); reply != nil {
+				replies = append(replies, reply)
 			}
-			if len(replies) > 0 {
-				response = replies
-			}
-		} else if reply := s.dispatch(msg); reply != nil {
-			response = reply
 		}
+		if len(replies) > 0 {
+			response = replies
+		}
+	} else if reply := s.dispatch(msg); reply != nil {
+		response = reply
 	}
 	if response == nil {
 		return nil
@@ -114,18 +103,15 @@ func (s *MCPServer) Handle(message map[string]any) map[string]any {
 	if !hasID || reqID == nil {
 		return nil
 	}
-	method := asString(message["method"])
 	params := asMap(message["params"])
 	if params == nil {
 		params = map[string]any{}
 	}
-
 	var result map[string]any
-	switch method {
+	switch asString(message["method"]) {
 	case "initialize":
-		requested := asString(params["protocolVersion"])
 		protoVer := SupportedMCPVersions[0]
-		if slices.Contains(SupportedMCPVersions, requested) {
+		if requested := asString(params["protocolVersion"]); slices.Contains(SupportedMCPVersions, requested) {
 			protoVer = requested
 		}
 		result = map[string]any{
@@ -146,39 +132,26 @@ func (s *MCPServer) Handle(message map[string]any) map[string]any {
 	default:
 		return rpcError(reqID, -32601, "method not found")
 	}
-	return map[string]any{
-		"jsonrpc": "2.0",
-		"id":      reqID,
-		"result":  result,
-	}
+	return map[string]any{"jsonrpc": "2.0", "id": reqID, "result": result}
 }
 
 func (s *MCPServer) callTool(params map[string]any) (map[string]any, error) {
-	name := asString(params["name"])
-	handler, exists := s.Tools.lookup(name)
+	handler, exists := s.Tools.lookup(asString(params["name"]))
 	if !exists {
 		return nil, errors.New("unknown tool")
 	}
-	rawArgs, hasArgs := params["arguments"]
-	var args map[string]any
-	if !hasArgs || rawArgs == nil {
-		args = map[string]any{}
-	} else {
+	args := map[string]any{}
+	if rawArgs, has := params["arguments"]; has && rawArgs != nil {
 		m, ok := rawArgs.(map[string]any)
 		if !ok {
 			return toolErrorResult("arguments must be an object"), nil
 		}
 		args = m
 	}
-
 	val, err := handler(args)
 	if err != nil {
 		var te *ToolError
-		var ce *evidence.ContractError
-		if errors.As(err, &te) || errors.As(err, &ce) {
-			return toolErrorResult(err.Error()), nil
-		}
-		if isIOError(err) {
+		if !errors.As(err, &te) && isIOError(err) {
 			return toolErrorResult("io_error"), nil
 		}
 		return toolErrorResult(err.Error()), nil
@@ -194,21 +167,11 @@ func (s *MCPServer) callTool(params map[string]any) (map[string]any, error) {
 }
 
 func toolErrorResult(msg string) map[string]any {
-	return map[string]any{
-		"content": []any{map[string]any{"type": "text", "text": redaction.RedactSensitiveText(msg)}},
-		"isError": true,
-	}
+	return map[string]any{"content": []any{map[string]any{"type": "text", "text": redaction.RedactSensitiveText(msg)}}, "isError": true}
 }
 
 func rpcError(reqID any, code int, msg string) map[string]any {
-	return map[string]any{
-		"jsonrpc": "2.0",
-		"id":      reqID,
-		"error": map[string]any{
-			"code":    code,
-			"message": msg,
-		},
-	}
+	return map[string]any{"jsonrpc": "2.0", "id": reqID, "error": map[string]any{"code": code, "message": msg}}
 }
 
 func marshalJSONNoEscape(v any) ([]byte, error) {

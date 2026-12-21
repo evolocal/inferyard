@@ -27,48 +27,11 @@ func TestCheckLegacyWindowsRuntimeReceipt(t *testing.T) {
 	}
 	validateEngineCheckSchema(t, wrongFlag)
 
-	cpuProf, cpuDigest, err := loadProfile(Release+"-win-cpu-x64", baseEnv)
-	if err != nil {
-		t.Fatalf("loadProfile CPU failed: %v", err)
-	}
 	if _, _, err := loadProfile(Release+"-win-cuda-12.4-x64", baseEnv); err != nil {
 		t.Fatalf("loadProfile CUDA failed: %v", err)
 	}
-
 	rtRoot := filepath.Join(tmp, "win-runtime")
-	_, manifestRel, _, expectedFiles, err := outputFiles(cpuProf.members)
-	if err != nil {
-		t.Fatalf("outputFiles: %v", err)
-	}
-	for rel, member := range expectedFiles {
-		dst := filepath.Join(rtRoot, filepath.FromSlash(rel))
-		_ = os.MkdirAll(filepath.Dir(dst), 0o755)
-		f, err := os.Create(dst)
-		if err != nil {
-			t.Fatalf("create %s: %v", dst, err)
-		}
-		if err := f.Truncate(member.bytes); err != nil {
-			_ = f.Close()
-			t.Fatalf("truncate %s: %v", dst, err)
-		}
-		_ = f.Close()
-	}
-	manifestPath := filepath.Join(rtRoot, filepath.FromSlash(manifestRel))
-	writeTestFile(t, manifestPath, mustMarshal(t, cpuProf.libraries), 0o644)
-
-	validReceiptDoc := func() map[string]any {
-		doc := map[string]any{
-			"kind": "community_runtime_receipt.v1", "schema_version": 3,
-			"profile_sha256": cpuDigest, "model_requests_sent": 0, "ready_to_run": false,
-			"engine_sha256": cpuProf.libraries["llama-server.exe"],
-			"version":       map[string]any{"argv": []string{"--version"}, "returncode": 0, "stdout": "version: 10743 (adfffbe41)\n", "stderr": ""},
-		}
-		for _, k := range profileCopyKeys {
-			doc[k] = cpuProf.raw[k]
-		}
-		return doc
-	}
-	receiptPath := writeTestFile(t, filepath.Join(rtRoot, "runtime-receipt.json"), mustMarshal(t, validReceiptDoc()), 0o644)
+	_, _, manifestPath, receiptPath, validReceiptDoc := makeTestWindowsRuntimeReceipt(t, rtRoot, baseEnv)
 
 	okRes, _ := checkLegacyWithEnv(ctx, CheckOptions{RuntimeReceiptPath: receiptPath}, baseEnv)
 	validateEngineCheckSchema(t, okRes)

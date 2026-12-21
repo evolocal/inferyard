@@ -172,41 +172,6 @@ func LoadedLanguages() []string {
 	return defaultCatalog.loadedLanguages()
 }
 
-// BuildLocaleJSON lazily loads and encodes a single merged locale catalog for GUI i18n consumers.
-func BuildLocaleJSON(lang string) ([]byte, error) {
-	msgs, err := defaultCatalog.loadLanguage(lang)
-	if err != nil {
-		return nil, err
-	}
-	if len(msgs) == 0 {
-		return nil, fmt.Errorf("l10n: unknown locale %q", lang)
-	}
-	payload := make(map[string]string, len(msgs)+1)
-	payload["@@locale"] = lang
-	for k, v := range msgs {
-		payload[k] = v
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("marshal merged %s: %w", lang, err)
-	}
-	return encoded, nil
-}
-
-// BuildLocaleJSONMap encodes each supported merged locale catalog for GUI i18n registration or tests.
-func BuildLocaleJSONMap() (map[string][]byte, error) {
-	langs := SupportedLanguages()
-	out := make(map[string][]byte, len(langs))
-	for _, lang := range langs {
-		encoded, err := BuildLocaleJSON(lang)
-		if err != nil {
-			return nil, err
-		}
-		out[lang+".json"] = encoded
-	}
-	return out, nil
-}
-
 // SetLocaleProvider registers an optional host runtime locale reader (e.g. GUI bridge).
 func SetLocaleProvider(fn func() string) {
 	overrideMu.Lock()

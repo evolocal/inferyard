@@ -13,15 +13,9 @@ import (
 	"time"
 )
 
-type tunnelAttachment struct {
-	conn net.Conn
-}
-
 type pendingTunnelStream struct {
-	id     string
 	nodeID string
-	tunnel *nodeTunnel
-	ready  chan tunnelAttachment
+	ready  chan net.Conn
 	done   chan struct{}
 	mu     sync.Mutex
 	closed bool
@@ -35,7 +29,7 @@ func (p *pendingTunnelStream) deliver(conn net.Conn) bool {
 		return false
 	}
 	p.closed = true
-	p.ready <- tunnelAttachment{conn: conn}
+	p.ready <- conn
 	p.mu.Unlock()
 	return true
 }
@@ -49,7 +43,7 @@ func (p *pendingTunnelStream) close() {
 	p.mu.Unlock()
 	select {
 	case late := <-p.ready:
-		_ = late.conn.Close()
+		_ = late.Close()
 	default:
 	}
 }
@@ -61,84 +55,72 @@ type nodeTunnel struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	wg        sync.WaitGroup
-
-	mu     sync.Mutex
-	closed bool
-	conns  map[net.Conn]struct{}
-	active atomic.Int64
+	mu        sync.Mutex
+	closed    bool
+	conns     map[net.Conn]struct{}
+	active    atomic.Int64
 }
-
-type bufferedConn struct {
-	net.Conn
-	reader *bufio.Reader
-}
-
-func (c *bufferedConn) Read(data []byte) (int, error) { return c.reader.Read(data) }
 
 func (h *hub) OpenTunnel(ctx context.Context, req OpenTunnelRequest) (TunnelInfo, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return TunnelInfo{}, err
-		}
+	if ctx != nil && ctx.Err() != nil {
+		return TunnelInfo{}, ctx.Err()
 	}
 	if req.RemotePort < 1 || req.RemotePort > 65535 || req.ServiceID == "" {
 		return TunnelInfo{}, fmt.Errorf("invalid tunnel request")
 	}
-	peer, ok := h.Peer(req.NodeID)
-	if !ok {
+	if _, ok := h.Peer(req.NodeID); !ok {
 		return TunnelInfo{}, ErrPeerOffline
 	}
-	_ = peer
-	listener, err := h.listenTunnel(req.LocalPort)
+	ln, err := h.listenTunnelPort(req.LocalPort)
 	if err != nil {
 		return TunnelInfo{}, err
 	}
 	tunnelID, err := randomID("tunnel-")
 	if err != nil {
-		_ = listener.Close()
+		_ = ln.Close()
 		return TunnelInfo{}, err
 	}
-	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
-	if !ok {
-		_ = listener.Close()
-		return TunnelInfo{}, fmt.Errorf("tunnel listener did not return a TCP address")
-	}
-	port := tcpAddr.Port
+	port := ln.Addr().(*net.TCPAddr).Port
 	tunnel := &nodeTunnel{
-		hub: h, listener: listener, done: make(chan struct{}), conns: make(map[net.Conn]struct{}),
+		hub: h, listener: ln, done: make(chan struct{}), conns: map[net.Conn]struct{}{},
 		info: TunnelInfo{
 			TunnelID: tunnelID, NodeID: req.NodeID, NodeName: req.NodeName, ServiceID: req.ServiceID,
 			ModelName: req.ModelName, EngineName: req.EngineName, LocalPort: port,
-			LocalURL: fmt.Sprintf("http://127.0.0.1:%d/v1", port), RemotePort: req.RemotePort,
-			CreatedAt: time.Now(),
+			LocalURL: fmt.Sprintf("http://127.0.0.1:%d/v1", port), RemotePort: req.RemotePort, CreatedAt: time.Now(),
 		},
 	}
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		_ = listener.Close()
+		_ = ln.Close()
 		return TunnelInfo{}, ErrPeerOffline
 	}
 	h.tunnels[tunnelID] = tunnel
 	h.mu.Unlock()
-	tunnel.wg.Add(1)
-	go tunnel.acceptLoop()
-	info := tunnel.snapshot()
+	tunnel.wg.Go(func() {
+		for {
+			conn, err := tunnel.listener.Accept()
+			if err != nil {
+				return
+			}
+			tunnel.wg.Go(func() { tunnel.handleLocal(conn) })
+		}
+	})
+	info := tunnel.info
 	h.events.emit(HubEvent{Type: HubEventTunnelOpened, NodeID: req.NodeID, Tunnel: &info})
 	return info, nil
 }
 
-func (h *hub) listenTunnel(requested int) (net.Listener, error) {
-	if requested != 0 {
-		if requested < 1 || requested > 65535 {
+func (h *hub) listenTunnelPort(localPort int) (net.Listener, error) {
+	if localPort != 0 {
+		if localPort < 1 || localPort > 65535 {
 			return nil, fmt.Errorf("invalid local tunnel port")
 		}
-		return net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", requested))
+		return net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", localPort))
 	}
 	for port := h.cfg.TunnelPortMin; port <= h.cfg.TunnelPortMax; port++ {
-		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-		if err == nil {
-			return listener, nil
+		if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			return ln, nil
 		}
 	}
 	return nil, ErrTunnelPortExhaust
@@ -147,9 +129,7 @@ func (h *hub) listenTunnel(requested int) (net.Listener, error) {
 func (h *hub) CloseTunnel(tunnelID string) error {
 	h.mu.Lock()
 	tunnel := h.tunnels[tunnelID]
-	if tunnel != nil {
-		delete(h.tunnels, tunnelID)
-	}
+	delete(h.tunnels, tunnelID)
 	h.mu.Unlock()
 	if tunnel == nil {
 		return ErrTunnelNotFound
@@ -159,136 +139,85 @@ func (h *hub) CloseTunnel(tunnelID string) error {
 
 func (h *hub) Tunnels() []TunnelInfo {
 	h.mu.RLock()
-	tunnels := make([]*nodeTunnel, 0, len(h.tunnels))
-	for _, tunnel := range h.tunnels {
-		tunnels = append(tunnels, tunnel)
+	infos := make([]TunnelInfo, 0, len(h.tunnels))
+	for _, t := range h.tunnels {
+		info := t.info
+		info.ActiveConns = t.active.Load()
+		infos = append(infos, info)
 	}
 	h.mu.RUnlock()
-	slices.SortFunc(tunnels, func(a, b *nodeTunnel) int { return a.info.CreatedAt.Compare(b.info.CreatedAt) })
-	infos := make([]TunnelInfo, 0, len(tunnels))
-	for _, tunnel := range tunnels {
-		infos = append(infos, tunnel.snapshot())
-	}
+	slices.SortFunc(infos, func(a, b TunnelInfo) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	return infos
 }
 
-func (t *nodeTunnel) snapshot() TunnelInfo {
-	info := t.info
-	info.ActiveConns = t.active.Load()
-	return info
-}
-
-func (t *nodeTunnel) acceptLoop() {
-	defer t.wg.Done()
-	for {
-		conn, err := t.listener.Accept()
-		if err != nil {
-			return
-		}
-		t.wg.Add(1)
-		go func() {
-			defer t.wg.Done()
-			t.handleLocal(conn)
-		}()
-	}
-}
-
 func (t *nodeTunnel) handleLocal(local net.Conn) {
-	streamID, pending, ok := t.registerPendingStream()
-	if !ok {
-		_ = local.Close()
-		return
-	}
-	defer t.cleanupPendingStream(streamID, pending)
-	if !t.requestRemoteStream(streamID) {
-		_ = local.Close()
-		return
-	}
-	remote := t.awaitTunnelStream(pending)
-	if remote == nil {
-		pending.close()
-		_ = local.Close()
-		return
-	}
-	if !t.track(local, remote) {
-		return
-	}
-	defer t.untrack(local, remote)
-	proxyTunnelBidirectional(local, remote)
-}
-
-func (t *nodeTunnel) registerPendingStream() (string, *pendingTunnelStream, bool) {
+	defer local.Close()
 	streamID, err := randomID("stream-")
 	if err != nil {
-		return "", nil, false
+		return
 	}
-	pending := &pendingTunnelStream{
-		id: streamID, nodeID: t.info.NodeID, tunnel: t,
-		ready: make(chan tunnelAttachment, 1), done: make(chan struct{}),
-	}
+	pending := &pendingTunnelStream{nodeID: t.info.NodeID, ready: make(chan net.Conn, 1), done: make(chan struct{})}
 	t.hub.mu.Lock()
-	defer t.hub.mu.Unlock()
 	if t.hub.closed {
-		return "", nil, false
+		t.hub.mu.Unlock()
+		return
 	}
 	t.hub.pendingStreams[streamID] = pending
-	return streamID, pending, true
-}
-
-func (t *nodeTunnel) cleanupPendingStream(streamID string, pending *pendingTunnelStream) {
-	t.hub.mu.Lock()
-	if t.hub.pendingStreams[streamID] == pending {
-		delete(t.hub.pendingStreams, streamID)
-	}
 	t.hub.mu.Unlock()
-	pending.close()
-}
-
-func (t *nodeTunnel) requestRemoteStream(streamID string) bool {
+	defer func() {
+		t.hub.mu.Lock()
+		if t.hub.pendingStreams[streamID] == pending {
+			delete(t.hub.pendingStreams, streamID)
+		}
+		t.hub.mu.Unlock()
+		pending.close()
+	}()
 	peer, ok := t.hub.Peer(t.info.NodeID)
-	if !ok {
-		return false
+	opener, ok2 := peer.(*controlV2Peer)
+	if !ok || !ok2 || opener.enqueueHigh(nil, ControlV2Frame{Type: ControlV2FrameOpenTunnel, StreamID: streamID, TargetPort: t.info.RemotePort, ServiceID: t.info.ServiceID}) != nil {
+		return
 	}
-	opener, ok := peer.(*controlV2Peer)
-	if !ok {
-		return false
-	}
-	return opener.openTunnel(streamID, t.info.RemotePort, t.info.ServiceID) == nil
-}
-
-func (t *nodeTunnel) awaitTunnelStream(pending *pendingTunnelStream) net.Conn {
-	timer := time.NewTimer(15 * time.Second)
-	defer timer.Stop()
+	var remote net.Conn
+	timer := time.NewTimer(peerWriteTimeout)
 	select {
-	case attachment := <-pending.ready:
-		return attachment.conn
+	case remote = <-pending.ready:
 	case <-pending.done:
 	case <-t.done:
 	case <-t.hub.context().Done():
 	case <-timer.C:
 	}
-	return nil
-}
-
-func proxyTunnelBidirectional(local, remote net.Conn) {
-	copyDone := make(chan struct{}, 2)
-	go func() {
-		_, _ = io.Copy(remote, local)
-		copyDone <- struct{}{}
+	timer.Stop()
+	if remote == nil {
+		return
+	}
+	defer remote.Close()
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return
+	}
+	t.conns[local], t.conns[remote] = struct{}{}, struct{}{}
+	t.mu.Unlock()
+	t.active.Add(1)
+	defer func() {
+		t.mu.Lock()
+		delete(t.conns, local)
+		delete(t.conns, remote)
+		t.mu.Unlock()
+		t.active.Add(-1)
 	}()
-	go func() {
-		_, _ = io.Copy(local, remote)
-		copyDone <- struct{}{}
-	}()
-	<-copyDone
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(remote, local); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(local, remote); done <- struct{}{} }()
+	<-done
 	_ = local.Close()
 	_ = remote.Close()
-	<-copyDone
+	<-done
 }
 
 func (h *hub) handleTunnelStream(conn *tls.Conn, reader *bufio.Reader, streamID string) {
 	nodeID, err := h.authenticatedNode(conn)
-	if err != nil || !validStreamID(streamID) {
+	if err != nil || !validTokenID(streamID) {
 		_ = conn.Close()
 		return
 	}
@@ -305,35 +234,7 @@ func (h *hub) handleTunnelStream(conn *tls.Conn, reader *bufio.Reader, streamID 
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
-	pending.deliver(&bufferedConn{Conn: conn, reader: reader})
-}
-
-func (t *nodeTunnel) track(conns ...net.Conn) bool {
-	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
-		for _, conn := range conns {
-			_ = conn.Close()
-		}
-		return false
-	}
-	for _, conn := range conns {
-		t.conns[conn] = struct{}{}
-	}
-	t.mu.Unlock()
-	t.active.Add(1)
-	return true
-}
-
-func (t *nodeTunnel) untrack(conns ...net.Conn) {
-	_ = conns[0].Close()
-	_ = conns[1].Close()
-	t.mu.Lock()
-	for _, conn := range conns {
-		delete(t.conns, conn)
-	}
-	t.mu.Unlock()
-	t.active.Add(-1)
+	pending.deliver(&peekConn{Conn: conn, reader: reader})
 }
 
 func (t *nodeTunnel) close() error {
@@ -346,21 +247,10 @@ func (t *nodeTunnel) close() error {
 			_ = conn.Close()
 		}
 		t.mu.Unlock()
-		info := t.snapshot()
+		info := t.info
+		info.ActiveConns = t.active.Load()
 		t.hub.events.emit(HubEvent{Type: HubEventTunnelClosed, NodeID: t.info.NodeID, Tunnel: &info})
 	})
 	t.wg.Wait()
 	return nil
-}
-
-func validStreamID(streamID string) bool {
-	if len(streamID) < 1 || len(streamID) > 128 {
-		return false
-	}
-	for _, r := range streamID {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' && r != '.' {
-			return false
-		}
-	}
-	return true
 }

@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+
+	"inferyard/internal/fileio"
 )
 
 // DetectOptions configures read-only local engine detection.
@@ -77,58 +79,39 @@ var (
 // Detect probes common local engine binaries, Python venvs, and PolyStrata/Strata layouts read-only.
 func Detect(ctx context.Context, opts DetectOptions) (*DetectExecution, error) {
 	if ctxCancelled(ctx) {
-		return detectCancelled(), nil
+		return detectIncomplete(130, "interrupted", "cancelled"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return detectIOError(), nil
+		return detectIncomplete(4, "error", "io_error"), nil
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return detectIOError(), nil
+		return detectIncomplete(4, "error", "io_error"), nil
 	}
 	sys, _ := currentPlatform()
 	env := detectEnv{
-		home:     home,
-		cwd:      cwd,
-		system:   sys,
-		getenv:   os.Getenv,
-		lookPath: defaultLookPath,
-		stdLlama: defaultStandardLlamaPaths,
-		stdOMLX:  defaultStandardOMLXPaths,
+		home: home, cwd: cwd, system: sys,
+		getenv: os.Getenv, lookPath: defaultLookPath,
+		stdLlama: defaultStandardLlamaPaths, stdOMLX: defaultStandardOMLXPaths,
 	}
-	details, err := detectLocalEngines(ctx, opts.ExtraPaths, env)
+	res, err := detectLocalEngines(ctx, opts.ExtraPaths, env)
 	if err != nil || ctxCancelled(ctx) {
-		return detectCancelled(), nil
+		return detectIncomplete(130, "interrupted", "cancelled"), nil
 	}
-	execRes := &DetectExecution{
+	return &DetectExecution{
 		ExitCode:     0,
 		Status:       "detected",
 		Completeness: "complete",
 		Limitations:  []string{},
-		Details:      details,
-	}
-	if typed, tErr := detectResultFromMap(details); tErr == nil {
-		execRes.Result = &typed
-	}
-	return execRes, nil
+		Details:      res.toDetails(),
+		Result:       &res,
+	}, nil
 }
 
-func detectCancelled() *DetectExecution {
+func detectIncomplete(code int, status, limitation string) *DetectExecution {
 	return &DetectExecution{
-		ExitCode:     130,
-		Status:       "interrupted",
-		Completeness: "incomplete",
-		Limitations:  []string{"cancelled"},
-	}
-}
-
-func detectIOError() *DetectExecution {
-	return &DetectExecution{
-		ExitCode:     4,
-		Status:       "error",
-		Completeness: "incomplete",
-		Limitations:  []string{"io_error"},
+		ExitCode: code, Status: status, Completeness: "incomplete", Limitations: []string{limitation},
 	}
 }
 
@@ -140,31 +123,19 @@ func defaultLookPath(name string) string {
 	return p
 }
 
-func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv) (map[string]any, error) {
+func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv) (EngineDetectResult, error) {
 	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
+		return EngineDetectResult{}, ctx.Err()
 	}
 	extraLlama, extraOMLX, extraVenvs := collectExtraTargets(ctx, extraPaths)
-	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
-	}
-	candidates := make([]map[string]any, 0)
+	candidates := make([]DetectedEngine, 0)
 	seenBinaries := map[dedupeKey]bool{}
 
-	llamaList := make([]string, 0, len(env.stdLlama)+len(extraLlama))
-	llamaList = append(llamaList, env.stdLlama...)
-	llamaList = append(llamaList, extraLlama...)
+	llamaList := append(append([]string(nil), env.stdLlama...), extraLlama...)
 	scanStandaloneFamily(ctx, "llama-cpp", llamaList, "llama-server", env, seenBinaries, &candidates)
-	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
-	}
 
-	venvTargets := make([]venvTarget, 0, len(extraVenvs)+16)
-	venvTargets = append(venvTargets, extraVenvs...)
+	venvTargets := append(make([]venvTarget, 0, len(extraVenvs)+16), extraVenvs...)
 	for _, k := range []string{"VIRTUAL_ENV", "CONDA_PREFIX"} {
-		if ctxCancelled(ctx) {
-			return nil, ctx.Err()
-		}
 		if v := env.getenv(k); v != "" {
 			venvTargets = append(venvTargets, venvTarget{dir: v})
 		}
@@ -174,95 +145,57 @@ func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv)
 		venvTarget{dir: filepath.Join(env.cwd, "venv")},
 	)
 	for _, parts := range toolVenvRoots {
-		if ctxCancelled(ctx) {
-			return nil, ctx.Err()
-		}
 		parent := filepath.Join(append([]string{env.home}, parts...)...)
 		for _, child := range childDirs(ctx, parent, "", true) {
-			if ctxCancelled(ctx) {
-				return nil, ctx.Err()
-			}
 			venvTargets = append(venvTargets, venvTarget{dir: child})
 		}
 	}
 	venvTargets = append(venvTargets, collectWhichVenvTargets(ctx, env)...)
-	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
-	}
 
 	standaloneOMLX, deferred := partitionOMLXCandidates(ctx, env, extraOMLX, &venvTargets)
-	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
-	}
 	seenVenvs := map[dedupeKey]bool{}
 	for _, vt := range venvTargets {
 		if ctxCancelled(ctx) {
-			return nil, ctx.Err()
+			return EngineDetectResult{}, ctx.Err()
 		}
 		probePythonVenv(vt.dir, vt.preferred, env.system, seenVenvs, &candidates)
 	}
-	standaloneOMLX = append(standaloneOMLX, unresolvedDeferredOMLX(ctx, deferred, seenVenvs)...)
-	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
+	for _, item := range deferred {
+		if res, ok := safeResolve(item.venvRoot); !ok || !seenVenvs[dedupeKey{family: "omlx", target: res}] {
+			standaloneOMLX = append(standaloneOMLX, item.omlxPath)
+		}
 	}
 	scanStandaloneFamily(ctx, "omlx", standaloneOMLX, "", env, seenBinaries, &candidates)
-	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
-	}
 
-	seenStrata := map[dedupeKey]bool{}
-	strataTargets := collectStrataTargets(ctx, extraPaths, env.home, env.cwd, env.getenv("STRATA_ROOT"), env.system)
-	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
-	}
-	for _, st := range strataTargets {
-		if ctxCancelled(ctx) {
-			return nil, ctx.Err()
+	for _, fl := range []strataFlavor{strataFlavorOfficial, strataFlavorPoly} {
+		seen := map[dedupeKey]bool{}
+		for _, target := range fl.collectTargets(ctx, extraPaths, env.home, env.cwd, env.getenv(fl.envVar), env.system) {
+			if ctxCancelled(ctx) {
+				return EngineDetectResult{}, ctx.Err()
+			}
+			fl.probeRoot(target.root, target.preferred, env.system, env.getenv, seen, &candidates)
 		}
-		probeStrataRoot(st.root, st.preferred, env.system, env.getenv, seenStrata, &candidates)
 	}
 	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
-	}
-
-	seenPolystrata := map[dedupeKey]bool{}
-	polyTargets := collectPolystrataTargets(ctx, extraPaths, env.home, env.cwd, env.getenv("POLYSTRATA_ROOT"), env.system)
-	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
-	}
-	for _, pt := range polyTargets {
-		if ctxCancelled(ctx) {
-			return nil, ctx.Err()
-		}
-		probePolystrataRoot(pt.root, pt.preferred, env.system, env.getenv, seenPolystrata, &candidates)
-	}
-	if ctxCancelled(ctx) {
-		return nil, ctx.Err()
+		return EngineDetectResult{}, ctx.Err()
 	}
 
 	sort.Slice(candidates, func(i, j int) bool {
-		fi, _ := candidates[i]["family"].(string)
-		fj, _ := candidates[j]["family"].(string)
-		if fi != fj {
-			return fi < fj
+		if candidates[i].Family != candidates[j].Family {
+			return candidates[i].Family < candidates[j].Family
 		}
-		ei, _ := candidates[i]["executable"].(string)
-		ej, _ := candidates[j]["executable"].(string)
-		return ei < ej
+		return candidates[i].Executable < candidates[j].Executable
 	})
-	return map[string]any{
-		"definition":          detectDefinition,
-		"candidates":          candidates,
-		"model_requests_sent": 0,
+	return EngineDetectResult{
+		Definition:        detectDefinition,
+		Candidates:        candidates,
+		ModelRequestsSent: 0,
 	}, nil
 }
 
 func isStandaloneExecutable(p string) (string, bool) {
 	resolved, ok := safeResolve(p)
-	if !ok || !isRegularFile(resolved) {
-		return "", false
-	}
-	return resolved, true
+	return resolved, ok && fileio.IsRegularFile(resolved)
 }
 
 func scanStandaloneFamily(
@@ -272,7 +205,7 @@ func scanStandaloneFamily(
 	whichName string,
 	env detectEnv,
 	seen map[dedupeKey]bool,
-	out *[]map[string]any,
+	out *[]DetectedEngine,
 ) {
 	if ctxCancelled(ctx) {
 		return
@@ -296,12 +229,12 @@ func scanStandaloneFamily(
 			continue
 		}
 		seen[key] = true
-		*out = append(*out, map[string]any{
-			"family":            family,
-			"executable":        resolved,
-			"working_directory": filepath.Dir(resolved),
-			"runtime_roots":     binaryRuntimeRoots(p, resolved),
-			"label":             fmt.Sprintf("%s · %s", family, resolved),
+		*out = append(*out, DetectedEngine{
+			Family:           family,
+			Executable:       resolved,
+			WorkingDirectory: filepath.Dir(resolved),
+			RuntimeRoots:     binaryRuntimeRoots(p, resolved),
+			Label:            fmt.Sprintf("%s · %s", family, resolved),
 		})
 	}
 }
@@ -320,9 +253,6 @@ func partitionOMLXCandidates(
 	rawPaths = append(rawPaths, env.stdOMLX...)
 	rawPaths = append(rawPaths, extraOMLX...)
 	for _, cmdName := range []string{"omlx", "omlx-cli"} {
-		if ctxCancelled(ctx) {
-			return nil, nil
-		}
 		if wp := env.lookPath(cmdName); wp != "" {
 			rawPaths = append(rawPaths, wp)
 		}
@@ -345,18 +275,4 @@ func partitionOMLXCandidates(
 		}
 	}
 	return standalone, deferred
-}
-
-func unresolvedDeferredOMLX(ctx context.Context, deferred []deferredOMLX, seenVenvs map[dedupeKey]bool) []string {
-	var fallback []string
-	for _, item := range deferred {
-		if ctxCancelled(ctx) {
-			return nil
-		}
-		resolvedVenv, ok := safeResolve(item.venvRoot)
-		if !ok || !seenVenvs[dedupeKey{family: "omlx", target: resolvedVenv}] {
-			fallback = append(fallback, item.omlxPath)
-		}
-	}
-	return fallback
 }

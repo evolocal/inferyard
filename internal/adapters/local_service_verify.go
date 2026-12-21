@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"inferyard/internal/config"
+	"inferyard/internal/embedded"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
@@ -15,100 +16,105 @@ import (
 
 const localBindingDefinition = "local-engine-binding.v1"
 
-// VerifyBoundLocalService verifies the live local engine process, listener, workers,
-// and assets against the frozen local-engine-binding.v1 artifact, matching
-// cli/src/inferyard/platforms/local_engines/service.py:verify_bound_service.
-func VerifyBoundLocalService(
-	ctx context.Context,
-	cfg map[string]any,
-	boundFiles []config.FileIdentity,
-) (map[string]any, error) {
+// BindVerifyOptions provides optional platform/test hooks for VerifyBoundService.
+type BindVerifyOptions struct {
+	PlatformSystem     string
+	InspectLiveProcess func(pid int) (platforms.LiveProcessSnapshot, error)
+	VerifyListener     func(host string, port int, rootPID int, allowChildren bool) (int, string, error)
+	ObserveWorkers     func(rootPID int) ([]map[string]any, error)
+	MaterializedMLX    *embedded.MLXMaterialized
+}
+
+// VerifyBoundLocalService reads binding_path and local assets from cfg and verifies the live service.
+func VerifyBoundLocalService(ctx context.Context, cfg map[string]any, boundFiles []config.FileIdentity) (map[string]any, error) {
 	ep, _ := asMap(cfg["endpoint"])
-	binding, _, err := config.ReadBoundJSON(ctx, stringVal(ep["binding_path"]), stringVal(ep["binding_sha256"]))
+	bindingDoc, _, err := config.ReadBoundJSON(ctx, stringVal(ep["binding_path"]), stringVal(ep["binding_sha256"]))
 	if err != nil {
 		return nil, err
 	}
-	if _, err := evidence.ValidateLocalBinding(binding, cfg); err != nil {
-		return nil, err
-	}
-	for _, f := range boundFiles {
-		if !f.Unchanged() {
-			return nil, &evidence.PreflightError{Code: "local_engine_bound_file_changed"}
-		}
-	}
-	eng, _ := asMap(cfg["engine"])
-	if err := requireLocalFamilyPlatform(stringVal(eng["family"])); err != nil {
+	if _, err := evidence.ValidateLocalBinding(bindingDoc, cfg); err != nil {
 		return nil, err
 	}
 	runtimeDoc, _, _, err := config.InspectLocalAssetsCached(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	current, err := bindLiveLocalService(ctx, cfg, runtimeDoc)
-	if err != nil {
-		return nil, err
-	}
-	if !evidence.ValuesEqual(current, binding) {
-		return nil, &evidence.PreflightError{Code: "local_engine_bound_service_changed"}
-	}
-	svc, ok := asMap(current["service"])
-	if !ok {
-		return nil, &evidence.PreflightError{Code: "local_engine_bound_service_changed"}
-	}
-	return svc, nil
+	return VerifyBoundService(ctx, cfg, runtimeDoc, bindingDoc, boundFiles, BindVerifyOptions{})
 }
 
-func requireLocalFamilyPlatform(family string) error {
-	_, _, err := config.CheckFamilyPlatform(family)
-	return err
-}
-
-func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (map[string]any, error) {
-	decl, _ := asMap(runtimeDoc["installation"])
+// VerifyBoundService is the single authoritative implementation verifying a local-engine-binding.v1
+// against the live local process, startup args, TCP listener ownership, model identity, and worker tree.
+func VerifyBoundService(
+	ctx context.Context,
+	cfg, runtimeDoc, bindingDoc map[string]any,
+	boundFiles []config.FileIdentity,
+	opts BindVerifyOptions,
+) (map[string]any, error) {
+	for _, f := range boundFiles {
+		if !f.Unchanged() {
+			return nil, &evidence.PreflightError{Code: "local_engine_bound_file_changed"}
+		}
+	}
 	eng, _ := asMap(cfg["engine"])
 	ep, _ := asMap(cfg["endpoint"])
 	modelCfg, _ := asMap(cfg["model"])
 	cond, _ := asMap(cfg["conditions"])
+	decl, _ := asMap(runtimeDoc["installation"])
+	family := stringVal(eng["family"])
+	if opts.PlatformSystem == "" {
+		if _, _, err := config.CheckFamilyPlatform(family); err != nil {
+			return nil, err
+		}
+	}
+	system := opts.PlatformSystem
+	if system == "" {
+		system = runtime.GOOS
+	}
+
+	inspectFn := opts.InspectLiveProcess
+	if inspectFn == nil {
+		inspectFn = platforms.InspectLiveProcess
+	}
+	listenerFn := opts.VerifyListener
+	if listenerFn == nil {
+		listenerFn = platforms.VerifyTCPListenerOwner
+	}
+	workersFn := opts.ObserveWorkers
+	if workersFn == nil {
+		workersFn = platforms.ObserveWorkerTree
+	}
 
 	pid64, _ := asStrictInt64(ep["server_pid"])
-	pid := int(pid64)
 	expTicks, _ := asStrictInt64(ep["process_start_ticks"])
-	family := stringVal(eng["family"])
+	pid := int(pid64)
 	ctxSize, _ := asStrictInt64(cond["context_size"])
 	startupArgs, _ := stringSliceField(eng, "startup_args")
 
-	snap, err := platforms.InspectLiveProcess(pid)
+	snapBefore, err := inspectFn(pid)
 	if err != nil {
 		return nil, mapBindErr(err)
 	}
-	if !snap.SameUser {
+	if !snapBefore.SameUser {
 		return nil, &evidence.PreflightError{Code: "local_engine_service_user_mismatch"}
 	}
-	if snap.StartTicks != expTicks {
+	if snapBefore.StartTicks != expTicks {
 		return nil, &evidence.PreflightError{Code: "local_engine_pid_reused"}
 	}
-	declExe := stringVal(decl["executable"])
-	declCWD := stringVal(decl["working_directory"])
+	declExe, declCWD := stringVal(decl["executable"]), stringVal(decl["working_directory"])
 	expectedCWD := stringVal(eng["working_directory"])
 	if expectedCWD == "" {
 		expectedCWD = declCWD
 	}
 	if err := engines.ValidateLocalStartup(engines.StartupValidationInput{
-		Family:               family,
-		ExpectedExecutable:   declExe,
-		ExpectedCWD:          expectedCWD,
-		DeclarationCWD:       declCWD,
-		StartupArgs:          startupArgs,
-		ModelPath:            stringVal(modelCfg["local_path"]),
-		ContextSize:          int(ctxSize),
+		Family: family, ExpectedExecutable: declExe, ExpectedCWD: expectedCWD, DeclarationCWD: declCWD,
+		StartupArgs: startupArgs, ModelPath: stringVal(modelCfg["local_path"]), ContextSize: int(ctxSize),
 		PolystrataConfigPath: stringVal(eng["polystrata_config_path"]),
-		Executable:           snap.Executable,
-		Argv:                 snap.Argv,
-		CWD:                  snap.CWD,
+		Executable: snapBefore.Executable, Argv: snapBefore.Argv, CWD: snapBefore.CWD,
+		MaterializedMLX: opts.MaterializedMLX, PlatformSystem: opts.PlatformSystem,
 	}); err != nil {
 		return nil, err
 	}
-	exeSHA, err := platforms.HashFileCached(ctx, snap.Executable)
+	exeSHA, err := platforms.HashFileCached(ctx, snapBefore.Executable)
 	if err != nil {
 		return nil, mapBindErr(err)
 	}
@@ -116,7 +122,8 @@ func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (
 	if err != nil {
 		return nil, mapBindErr(err)
 	}
-	ownerPID, rawListenerID, err := platforms.VerifyTCPListenerOwner(address, port, pid, runtime.GOOS == "windows")
+	isWin := system == "Windows" || system == "windows"
+	ownerPID, rawListenerID, err := listenerFn(address, port, pid, isWin)
 	if err != nil {
 		return nil, mapBindErr(err)
 	}
@@ -128,21 +135,20 @@ func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (
 	if err != nil {
 		return nil, &evidence.PreflightError{Code: "local_engine_service_unavailable"}
 	}
-	modelDev, modelIno, okDev := platforms.FileDeviceInode(modelRes)
-	if !okDev || modelIno == 0 {
-		return nil, &evidence.PreflightError{Code: "local_engine_service_unavailable"}
-	}
-	afterSnap, err := platforms.InspectLiveProcess(pid)
+	modelDev, modelIno, _ := platforms.FileDeviceInode(modelRes)
+	snapAfter, err := inspectFn(pid)
 	if err != nil {
 		return nil, mapBindErr(err)
 	}
-	if afterSnap.StartTicks != snap.StartTicks ||
-		afterSnap.Executable != snap.Executable ||
-		afterSnap.CWD != snap.CWD ||
-		!slices.Equal(afterSnap.Argv, snap.Argv) {
+	if snapAfter.StartTicks != snapBefore.StartTicks {
+		return nil, &evidence.PreflightError{Code: "local_engine_pid_reused"}
+	}
+	if snapAfter.PID != snapBefore.PID || snapAfter.Executable != snapBefore.Executable ||
+		snapAfter.CWD != snapBefore.CWD || snapAfter.SameUser != snapBefore.SameUser ||
+		!slices.Equal(snapAfter.Argv, snapBefore.Argv) {
 		return nil, &evidence.PreflightError{Code: "local_engine_service_changed"}
 	}
-	workers, err := platforms.ObserveWorkerTree(pid)
+	workers, err := workersFn(pid)
 	if err != nil {
 		return nil, mapBindErr(err)
 	}
@@ -150,47 +156,34 @@ func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (
 	for i, w := range workers {
 		workersAny[i] = w
 	}
-	canonicalArgv := append([]string{declExe}, startupArgs...)
-	listenerSource, listenerID := formatAdapterListenerIdentity(family, address, port, ownerPID, rawListenerID)
+	listenerSource, listenerID := evidence.FormatLocalListenerIdentity(system, family, address, port, ownerPID, rawListenerID)
 	modelSource := "verified_startup_file_identity"
 	if modelInfo.IsDir() {
 		modelSource = "verified_startup_directory_identity"
 	}
 	svc := map[string]any{
-		"pid":               pid64,
-		"start_ticks":       snap.StartTicks,
-		"origin":            origin,
-		"address":           address,
-		"port":              int64(port),
+		"pid": pid64, "start_ticks": snapBefore.StartTicks,
+		"origin": origin, "address": address, "port": int64(port),
 		"executable_sha256": exeSHA,
-		"argv_sha256":       engines.CanonicalArgvSHA256(canonicalArgv),
-		"cwd_sha256":        engines.CanonicalPathSHA256(snap.CWD),
-		"listener_inode":    nil,
-		"listener_identity": listenerID,
-		"listener_source":   listenerSource,
+		"argv_sha256":       engines.CanonicalArgvSHA256(append([]string{declExe}, startupArgs...)),
+		"cwd_sha256":        engines.CanonicalPathSHA256(snapBefore.CWD),
+		"listener_inode":    nil, "listener_identity": listenerID, "listener_source": listenerSource,
 		"model_binding": map[string]any{
-			"engine": family,
-			"path":   modelRes,
-			"device": int64(modelDev),
-			"inode":  int64(modelIno),
-			"source": modelSource,
+			"engine": family, "path": modelRes, "device": int64(modelDev), "inode": int64(modelIno), "source": modelSource,
 		},
 		"workers": workersAny,
 	}
-	result := map[string]any{
-		"schema_version":      int64(evidence.SchemaVersion),
-		"definition":          localBindingDefinition,
-		"installation_sha256": eng["installation_sha256"],
-		"service":             svc,
+	current := map[string]any{
+		"schema_version": int64(evidence.SchemaVersion), "definition": localBindingDefinition,
+		"installation_sha256": eng["installation_sha256"], "service": svc,
 	}
-	if _, err := evidence.ValidateLocalBinding(result, cfg); err != nil {
+	if _, err := evidence.ValidateLocalBinding(current, cfg); err != nil {
 		return nil, err
 	}
-	return result, nil
-}
-
-func formatAdapterListenerIdentity(family, address string, port, ownerPID int, rawListenerID string) (string, string) {
-	return evidence.FormatLocalListenerIdentity(runtime.GOOS, family, address, port, ownerPID, rawListenerID)
+	if !evidence.ValuesEqual(current, bindingDoc) {
+		return nil, &evidence.PreflightError{Code: "local_engine_bound_service_changed"}
+	}
+	return svc, nil
 }
 
 func mapBindErr(err error) error {
@@ -198,5 +191,5 @@ func mapBindErr(err error) error {
 	if errors.As(err, &pf) {
 		return err
 	}
-	return &evidence.PreflightError{Code: "local_engine_service_unavailable"}
+	return &evidence.PreflightError{Code: "local_engine_service_unavailable", Message: err.Error()}
 }

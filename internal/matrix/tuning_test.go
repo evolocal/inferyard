@@ -1,123 +1,191 @@
 package matrix
 
 import (
-	"compress/gzip"
-	"encoding/json"
+	"bytes"
+	"context"
+	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"inferyard/internal/tuning"
 )
 
-func writeStartupParamsObs(t *testing.T, runDir string, compressed bool, payload map[string]any) {
-	t.Helper()
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", runDir, err)
+func explicitBaselinePlan(runID string, preflight map[string]any) map[string]any {
+	p := map[string]any{
+		"schema_version": 3, "run_id": runID, "node": "test-node",
+		"suite": "zh-core", "reasoning_mode": "off",
+		"groups": []any{map[string]any{
+			"id": "g1", "engines": []any{map[string]any{"name": "Llama", "path": "/e/llama-server", "family": "llama-cpp"}},
+			"models": []any{map[string]any{"name": "M", "path": "/m/m.gguf"}}, "context_sizes": []any{4096},
+			"variants": []any{
+				map[string]any{"label": "default", "args": []any{}},
+				map[string]any{"label": "fast", "args": []any{"-fa", "on"}},
+				map[string]any{"label": "baseline", "args": []any{}},
+			},
+		}},
 	}
-	row := map[string]any{
-		"kind":    "startup_parameters",
-		"stage":   "pre_idle",
-		"payload": payload,
+	if preflight != nil {
+		p["preflight"] = preflight
 	}
-	raw, err := json.Marshal(row)
-	if err != nil {
-		t.Fatalf("marshal obs row: %v", err)
+	return p
+}
+
+func TestMatrixTuningVerdictsLedgerAndResumeDedup(t *testing.T) {
+	tmp := t.TempDir()
+	plan := map[string]any{
+		"schema_version": 3, "run_id": "mx-ledger-resume", "node": "test-node",
+		"suite": "zh-core", "reasoning_mode": "off", "preflight": map[string]any{"min_available_ram_gib": 4},
+		"groups": []any{map[string]any{
+			"id": "g1", "engines": []any{map[string]any{"name": "Llama", "path": "/e/llama-server", "family": "llama-cpp"}},
+			"models": []any{map[string]any{"name": "M", "path": "/m/m.gguf"}}, "context_sizes": []any{4096},
+			"variants": []any{
+				map[string]any{"label": "baseline", "args": []any{}},
+				map[string]any{"label": "crash-var", "args": []any{"-ctk", "q4_0"}},
+				map[string]any{"label": "fast-var", "args": []any{"-fa", "on"}},
+			},
+		}},
 	}
-	raw = append(raw, '\n')
-	if !compressed {
-		if err := os.WriteFile(filepath.Join(runDir, "observations.jsonl"), raw, 0o644); err != nil {
-			t.Fatalf("write observations.jsonl: %v", err)
-		}
-		return
+	planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), plan)
+	outDir := filepath.Join(tmp, "out")
+	ramGiB := 16.0
+	probes := okProbes(16)
+	probes.AvailableRAM = func(context.Context) int64 { return int64(ramGiB * float64(GiB)) }
+	clean := tuning.NoiseClean
+
+	deps := MatrixDeps{
+		RunTrial: func(_ context.Context, jobDir string, _ map[string]any) (TrialOutcome, error) {
+			tid := filepath.Base(filepath.Dir(jobDir))
+			runDir := filepath.Join(jobDir, "run")
+			_ = os.MkdirAll(runDir, 0o755)
+			switch {
+			case strings.HasSuffix(tid, "--baseline"):
+				return TrialOutcome{
+					State: "done", RunPath: runDir,
+					Metrics: map[string]any{"passed": 10, "total": 12, "decode_tokens_per_second": 40.0, "peak_rss_bytes": 2048},
+					Tuning:  &TrialTuningEvidence{NoiseStatus: &clean, CaseQualities: map[string]string{"q1": "pass", "q2": "fail"}},
+				}, nil
+			case strings.HasSuffix(tid, "--crash-var"):
+				ramGiB = 1.0
+				return TrialOutcome{State: "failed", Reason: "engine_oom"}, nil
+			default:
+				return TrialOutcome{
+					State: "done", RunPath: runDir,
+					Metrics: map[string]any{"passed": 11, "total": 12, "decode_tokens_per_second": 48.0, "peak_rss_bytes": 2100},
+					Tuning:  &TrialTuningEvidence{NoiseStatus: &clean, CaseQualities: map[string]string{"q1": "pass", "q2": "pass"}},
+				}, nil
+			}
+		},
+		ExportReport: fakeExporter(t), Probes: probes, SettleDuration: zeroDurationPtr(),
+		Now: func() time.Time { return time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC) },
 	}
-	f, err := os.Create(filepath.Join(runDir, "observations.jsonl.gz"))
-	if err != nil {
-		t.Fatalf("create observations.jsonl.gz: %v", err)
+
+	code1, _, err := RunMatrix(context.Background(), planPath, outDir, deps)
+	if err != nil || code1 != ExitBlocked {
+		t.Fatalf("pass 1: code=%d err=%v", code1, err)
 	}
-	gz := gzip.NewWriter(f)
-	if _, err := gz.Write(raw); err != nil {
-		_ = gz.Close()
-		_ = f.Close()
-		t.Fatalf("gzip write: %v", err)
+	ledgerPath := filepath.Join(outDir, tuningLedgerFilename)
+	entries1, err := tuning.ReadLedger(ledgerPath)
+	if err != nil || len(entries1) != 2 || !entries1[1].Lossy || entries1[1].Verdict != tuning.VerdictFailed {
+		t.Fatalf("pass 1 ledger: err=%v entries=%+v", err, entries1)
 	}
-	if err := gz.Close(); err != nil {
-		_ = f.Close()
-		t.Fatalf("gzip close: %v", err)
+
+	// Pass 2: resume recovers baseline CaseQualities from SQLite matrix.db and deduplicates ledger.
+	ramGiB = 16.0
+	code2, sum2, err := RunMatrix(context.Background(), planPath, outDir, deps)
+	if err != nil || code2 != ExitPartial {
+		t.Fatalf("pass 2: code=%d err=%v", code2, err)
 	}
-	if err := f.Close(); err != nil {
-		t.Fatalf("file close: %v", err)
+	fastRow := sum2["trials"].([]map[string]any)[2]
+	flips := pairedFlipsFromMap(fastRow["paired_flips"])
+	if flips == nil || flips.NewPass != 1 || flips.NetDelta != 1 || fastRow["verdict"] != tuning.VerdictPassed {
+		t.Fatalf("resumed fast-var verdict/flips unexpected: row=%+v flips=%+v", fastRow, flips)
+	}
+	entries2, err := tuning.ReadLedger(ledgerPath)
+	if err != nil || len(entries2) != 3 || entries2[2].SpeedDeltaPct == nil || *entries2[2].SpeedDeltaPct != 20.0 {
+		t.Fatalf("pass 2 ledger: err=%v entries=%+v", err, entries2)
+	}
+
+	// Pass 3: idempotent re-entry adds 0 duplicate ledger rows.
+	if _, _, err := RunMatrix(context.Background(), planPath, outDir, deps); err != nil {
+		t.Fatal(err)
+	}
+	if entries3, err := tuning.ReadLedger(ledgerPath); err != nil || len(entries3) != 3 {
+		t.Fatalf("pass 3 ledger len=%d err=%v", len(entries3), err)
 	}
 }
 
-func TestCollectTrialTuningEvidenceStartupParamsLossyAndReadTrial(t *testing.T) {
-	t.Run("observed kv quant in gzipped observations triggers lossy and verified status", func(t *testing.T) {
-		runDir := filepath.Join(t.TempDir(), "run-gz")
-		writeStartupParamsObs(t, runDir, true, map[string]any{
-			"definition": "startup-parameters.v1",
-			"family":     "llama-cpp",
-			"parameters": map[string]any{
-				"kv_cache_type_v": map[string]any{"requested": "q4_0", "observed": "q4_0", "status": "verified"},
-			},
-			"summary": map[string]any{
-				"verified_count": 1, "observed_count": 0, "mismatch_count": 0, "unverified_count": 0,
-			},
-		})
-		ev := collectTrialTuningEvidence("llama-cpp", nil, runDir, nil)
-		if ev.Lossy == nil || !*ev.Lossy {
-			t.Fatalf("expected lossy=true from observed kv_cache_type_v, got %+v", ev)
-		}
-		if !slices.Equal(ev.LossyReasons, []string{"kv_cache_quantized:v=q4_0"}) {
-			t.Fatalf("unexpected lossy_reasons: %v", ev.LossyReasons)
-		}
-		if ev.StartupParamsStatus == nil || *ev.StartupParamsStatus != "verified" {
-			t.Fatalf("expected startup_params_status=verified, got %v", ev.StartupParamsStatus)
-		}
-		if ev.StartupParamsMismatchCount == nil || *ev.StartupParamsMismatchCount != 0 {
-			t.Fatalf("expected mismatch_count=0, got %v", ev.StartupParamsMismatchCount)
-		}
-		if ev.NoiseStatus != nil {
-			t.Fatalf("expected nil noise_status on mock dir without sealed run, got %v", *ev.NoiseStatus)
-		}
-	})
+func TestMatrixResumeDefersUntilExplicitBaselineAndHandlesLedgerError(t *testing.T) {
+	tmp := t.TempDir()
+	planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), explicitBaselinePlan("mx-defer", map[string]any{"min_available_ram_gib": 4}))
+	outDir := filepath.Join(tmp, "out")
+	ramGiB := 16.0
+	probes := okProbes(16)
+	probes.AvailableRAM = func(context.Context) int64 { return int64(ramGiB * float64(GiB)) }
+	clean := tuning.NoiseClean
 
-	t.Run("unverified and mismatch status priority and nil on absent obs", func(t *testing.T) {
-		unvDir := filepath.Join(t.TempDir(), "run-unv")
-		writeStartupParamsObs(t, unvDir, false, map[string]any{
-			"family": "llama-cpp",
-			"parameters": map[string]any{
-				"flash_attention": map[string]any{"requested": "on", "observed": nil, "status": "unverified"},
-				"context_size":    map[string]any{"requested": "4096", "observed": "4096", "status": "verified"},
-			},
-			"summary": map[string]any{
-				"verified_count": 1, "observed_count": 0, "mismatch_count": 0, "unverified_count": 1,
-			},
-		})
-		evUnv := collectTrialTuningEvidence("llama-cpp", []string{"-fa", "on"}, unvDir, nil)
-		if evUnv.Lossy == nil || *evUnv.Lossy {
-			t.Fatalf("expected lossless -fa on, got %+v", evUnv)
-		}
-		if evUnv.StartupParamsStatus == nil || *evUnv.StartupParamsStatus != "unverified" ||
-			evUnv.StartupParamsMismatchCount == nil || *evUnv.StartupParamsMismatchCount != 0 {
-			t.Fatalf("unexpected unverified summary: %+v", evUnv)
-		}
+	deps := MatrixDeps{
+		RunTrial: func(_ context.Context, jobDir string, _ map[string]any) (TrialOutcome, error) {
+			tid := filepath.Base(filepath.Dir(jobDir))
+			runDir := filepath.Join(jobDir, "run")
+			_ = os.MkdirAll(runDir, 0o755)
+			speed := 60.0
+			if strings.HasSuffix(tid, "--default") {
+				speed = 40.0
+			} else if strings.HasSuffix(tid, "--fast") {
+				ramGiB, speed = 1.0, 48.0
+			}
+			return TrialOutcome{
+				State: "done", RunPath: runDir,
+				Metrics: map[string]any{"passed": 10, "total": 10, "decode_tokens_per_second": speed},
+				Tuning:  &TrialTuningEvidence{NoiseStatus: &clean},
+			}, nil
+		},
+		ExportReport: fakeExporter(t), Probes: probes, SettleDuration: zeroDurationPtr(),
+	}
 
-		noObs := collectTrialTuningEvidence("llama-cpp", []string{"-ctk", "q8_0"}, filepath.Join(t.TempDir(), "missing"), nil)
-		if noObs.Lossy == nil || !*noObs.Lossy || !slices.Equal(noObs.LossyReasons, []string{"kv_cache_quantized:k=q8_0"}) {
-			t.Fatalf("expected ClassifyArgs fallback for missing dir, got %+v", noObs)
-		}
-		if noObs.StartupParamsStatus != nil || noObs.StartupParamsMismatchCount != nil || noObs.NoiseStatus != nil {
-			t.Fatalf("expected nil startup/noise on missing dir, got %+v", noObs)
-		}
-	})
+	// Pass 1 blocked before explicit baseline -> defer verdicts & ledger.
+	code1, sum1, err := RunMatrix(context.Background(), planPath, outDir, deps)
+	if err != nil || code1 != ExitBlocked {
+		t.Fatalf("pass 1: code=%d err=%v", code1, err)
+	}
+	if _, ok := sum1["trials"].([]map[string]any)[1]["verdict"]; ok {
+		t.Fatal("verdict must be deferred while explicit baseline is pending")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, tuningLedgerFilename)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("premature ledger file written: %v", err)
+	}
 
-	t.Run("real sealed trial directory populates noise_status via analysis.ReadTrial", func(t *testing.T) {
-		sealedFixture := filepath.Join("..", "reporting", "testdata", "sealed_run_b")
-		if _, err := os.Stat(sealedFixture); err != nil {
-			t.Skipf("sealed fixture unavailable: %v", err)
-		}
-		ev := collectTrialTuningEvidence("llama-cpp", nil, sealedFixture, nil)
-		if ev.NoiseStatus == nil || *ev.NoiseStatus == "" {
-			t.Fatalf("expected real ReadTrial measurement_context to produce noise_status, got %+v", ev)
-		}
+	// Pass 2 completes baseline -> fast fails with -20% speed_regression.
+	ramGiB = 16.0
+	code2, sum2, err := RunMatrix(context.Background(), planPath, outDir, deps)
+	if err != nil || code2 != ExitComplete {
+		t.Fatalf("pass 2: code=%d err=%v", code2, err)
+	}
+	fastRow := sum2["trials"].([]map[string]any)[1]
+	delta, _ := asFloat64(fastRow["speed_delta_pct"])
+	reasons, _ := asStringSlice(fastRow["verdict_reasons"])
+	if fastRow["verdict"] != tuning.VerdictFailed || math.Abs(delta+20.0) > 1e-6 || !slices.Contains(reasons, "speed_regression") {
+		t.Fatalf("unexpected pass 2 fast row: %+v", fastRow)
+	}
+
+	// Ledger write failure logs warning without blocking complete summary.
+	outErr := filepath.Join(tmp, "out-ledger-err")
+	var stderr bytes.Buffer
+	code, _, err := RunMatrix(context.Background(), writeJSONTestFile(t, filepath.Join(tmp, "p-err.json"), sampleMatrixPlan(map[string]any{"smoke": nil})), outErr, MatrixDeps{
+		RunTrial: func(_ context.Context, jobDir string, _ map[string]any) (TrialOutcome, error) {
+			runDir := filepath.Join(jobDir, "run")
+			_ = os.MkdirAll(runDir, 0o755)
+			_ = os.MkdirAll(filepath.Join(outErr, tuningLedgerFilename), 0o755)
+			return TrialOutcome{State: "done", RunPath: runDir, Metrics: map[string]any{"passed": 10, "total": 10, "decode_tokens_per_second": 30.0}}, nil
+		},
+		ExportReport: fakeExporter(t), Probes: okProbes(32), SettleDuration: zeroDurationPtr(), Stderr: &stderr,
 	})
+	if err != nil || code != ExitComplete || !strings.Contains(stderr.String(), "tuning ledger") {
+		t.Fatalf("ledger error path failed: code=%d err=%v stderr=%q", code, err, stderr.String())
+	}
 }

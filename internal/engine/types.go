@@ -1,14 +1,14 @@
-// Package engine defines the pure, dependency-free contract and registry for
-// local inference engine drivers.
-//
-// Architectural boundary:
-//   - This package MUST NOT import any concrete driver package under
-//     internal/engine/drivers/... or any high-level orchestration package.
-//   - Concrete drivers register themselves via internal/engine/drivers/all (or
-//     individually in isolated unit tests).
+// Package engine defines the contract and static built-in table for local
+// inference engine drivers.
 package engine
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
 
 // ReasoningStyle declares how an engine expects thinking/reasoning toggles on
 // OpenAI-compatible chat completion requests.
@@ -28,17 +28,6 @@ const (
 	ModelFormatDirectory  ModelFormat = "directory"
 	ModelFormatStrataPack ModelFormat = "strata_pack"
 	ModelFormatNInfer     ModelFormat = "ninfer"
-)
-
-// AcquireMode describes how a platform build of an engine is installed.
-type AcquireMode string
-
-const (
-	AcquireModeDirectDownload AcquireMode = "direct_download"
-	AcquireModeManagedVenv    AcquireMode = "managed_venv"
-	AcquireModeManagedSetup   AcquireMode = "managed_setup"
-	AcquireModeManualArchive  AcquireMode = "manual_archive"
-	AcquireModeExternalPage   AcquireMode = "external_page"
 )
 
 // Metadata holds immutable descriptive facts owned by one engine driver.
@@ -74,26 +63,25 @@ type Capabilities struct {
 
 // HealthProbeSpec declares how supervisor probes determine engine readiness.
 type HealthProbeSpec struct {
-	Path                string            // default "/health"
-	RequireJSONFields   map[string]any    // exact field assertions when non-empty (e.g. service=="strata", loaded==true)
-	AllowModelsFallback bool              // fall back to /v1/models on 404/405
-	PreloadFailureKey   string            // e.g. "preload_failures" for MLX-VLM
-	StatusEndpoint      string            // optional secondary status endpoint (e.g. "/v1/status", "/api/status")
-	UnloadEndpoint      string            // optional graceful unload path before SIGTERM (e.g. "/unload")
-	UnloadTimeoutMS     int               // 0 uses supervisor default
+	Path                string         // default "/health"
+	RequireJSONFields   map[string]any // exact field assertions when non-empty
+	AllowModelsFallback bool           // fall back to /v1/models on 404/405
+	PreloadFailureKey   string         // e.g. "preload_failures" for MLX-VLM
+	StatusEndpoint      string         // optional secondary status endpoint
+	UnloadEndpoint      string         // optional graceful unload path before SIGTERM
+	UnloadTimeoutMS     int            // 0 uses supervisor default
 }
 
 // QueueMetricsSpec declares how formal benchmark runs observe live queue state.
 type QueueMetricsSpec struct {
-	PrometheusPath   string   // e.g. "/metrics" or "/metrics/prometheus"
-	StatusFallback   string   // e.g. "/status" or "/api/status"
-	MetricPrefixes   []string // e.g. ["llamacpp:"], ["vllm:"], ["strata:"]
-	LoadedGaugeName  string   // e.g. "strata:model_loaded"
-	UsesJSONStatus   bool
+	PrometheusPath  string   // e.g. "/metrics" or "/metrics/prometheus"
+	StatusFallback  string   // e.g. "/status" or "/api/status"
+	MetricPrefixes  []string // e.g. ["llamacpp:"], ["vllm:"], ["strata:"]
+	LoadedGaugeName string   // e.g. "strata:model_loaded"
+	UsesJSONStatus  bool
 }
 
-// ProtocolSpec declares wire-level HTTP, telemetry, and timing semantics for
-// one engine without sharing predicates across drivers.
+// ProtocolSpec declares wire-level HTTP, telemetry, and timing semantics for one engine.
 type ProtocolSpec struct {
 	DefaultAdapterID string // e.g. "local_openai_v1", "ninfer"
 	FormalAdapterID  string // formal benchmark adapter when different from standalone
@@ -105,64 +93,89 @@ type ProtocolSpec struct {
 	ServeBinaryHint  string // advisory process/command identity hint
 }
 
-// InstallationSpec is a neutral snapshot of a local engine installation
-// declaration passed to driver validation and closure helpers.
-type InstallationSpec struct {
-	Family            string
-	Executable        string
-	WorkingDirectory  string
-	DataDir           string
-	Version           string
-	RuntimeRoots      []string
-	Environment       map[string]string
-	WorkerEnvironment map[string]string
+// ObservedParam captures one runtime-observed startup parameter and its provenance.
+type ObservedParam struct {
+	Value  string
+	Source string
+	Full   bool // true when gpu_layers offloaded N/N (all layers on GPU)
 }
 
-// DetectedInstall describes a single local engine installation discovered on disk.
-type DetectedInstall struct {
-	Family           string
-	Executable       string
-	WorkingDirectory string
-	DataDir          string
-	Version          string
-	Source           string // e.g. "env", "managed", "path", "app_bundle"
-	RuntimeRoots     []string
-	Environment      map[string]string
-	Warnings         []string
+// RequestedParamsInput carries engine config, CLI args, and expected context
+// for driver-owned requested startup parameter extraction.
+type RequestedParamsInput struct {
+	EngineConfig map[string]any
+	Args         []string
+	ExpectedCtx  int64
+	HasCtx       bool
 }
 
-// DetectOptions configures driver discovery.
-type DetectOptions struct {
-	Env        map[string]string
-	ExtraRoots []string
-	SearchPATH bool
-	System     string // Darwin / Linux / Windows
-	Arch       string // arm64 / x64
+// HTTPObservedInput carries captured HTTP capability endpoints for driver-owned
+// observed parameter extraction.
+type HTTPObservedInput struct {
+	EngineConfig map[string]any
+	Endpoints    map[string]any
 }
 
-// LaunchPlan is a pure data description of how the host supervisor spawns the
-// real inference process directly (preserving OS PID/inode/port evidence binding).
-type LaunchPlan struct {
-	Executable       string
-	Args             []string
-	WorkingDirectory string
-	Environment      map[string]string
-	RuntimeConfig    string // optional generated/rebound config file path
-	RuntimeConfigSHA string
-	Protocol         ProtocolSpec
+// LogObservedInput carries captured server startup logs for driver-owned
+// observed parameter extraction.
+type LogObservedInput struct {
+	RawLog   string
+	HasDraft bool
 }
 
-// TunableParamSpec describes one user-tunable launch parameter exposed to CLI/Studio.
-type TunableParamSpec struct {
-	Key         string
-	Label       string
-	Kind        string // "int", "float", "bool", "string"
-	Default     any
-	Description string
+// LaunchArgRequest is a pure data request passed to a driver's LaunchArgBuilder.
+type LaunchArgRequest struct {
+	Executable         string
+	WorkingDirectory   string
+	ModelPath          string
+	ServedModel        string
+	ContextSize        int
+	NetworkArgs        []string // e.g. ["--host", "127.0.0.1", "--port", "48857"]
+	System             string   // Darwin | Linux | Windows
+	Backend            string   // metal | cuda | hip | cpu
+	Standalone         bool
+	RuntimeConfig      string   // e.g. strata-*.json path
+	ServerScriptPath   string   // pre-resolved script path when applicable
+	PLEPaths           []string // llama.cpp optional companion --ple files
+	OMLXBasePath       string   // oMLX optional --base-path
+	ExecutableIsPython bool     // oMLX Python module vs standalone CLI binary
+	UseMLXVLM          bool     // mlx-lm vision server mode
+	HasMTP             bool     // ninfer MTP container flag
+	VLLMEager          bool     // vLLM enforce-eager mode
 }
 
-// Driver is the core lifecycle contract implemented by every engine driver.
-// Keep implementations self-contained under internal/engine/drivers/<id>/.
+// UpdateStrategy identifies how an engine is upgraded by CLI / Studio.
+type UpdateStrategy string
+
+const (
+	UpdateStrategyDirectBinary UpdateStrategy = "direct_binary"
+	UpdateStrategyManagedVenv  UpdateStrategy = "managed_venv"
+	UpdateStrategyManagedSetup UpdateStrategy = "managed_setup"
+	UpdateStrategyExternal     UpdateStrategy = "external"
+)
+
+// UpdateSpec declares an engine driver's self-contained upgrade contract.
+type UpdateSpec struct {
+	Strategy             UpdateStrategy
+	UpgradePlatforms     []string // e.g. ["darwin/arm64", "linux/amd64", "windows/amd64"]
+	VenvPackage          string   // primary pip package for UpdateStrategyManagedVenv
+	CompanionPackages    []string // e.g. ["mlx-vlm", "tiktoken"]
+	ReleaseDistributions []string // e.g. ["official", "PrismML"] for llama-cpp
+	GitHubRepos          []string // upstream release repos queried for update checks
+	PyPIPackage          string   // upstream PyPI package queried for update checks
+	RequiresInUseGuard   bool     // block in-place upgrade when service is running
+}
+
+// TuningSpec declares Studio UI tuning metadata owned by each driver.
+type TuningSpec struct {
+	Supported             bool
+	SectionTitleKey       string // l10n key for tuning card title
+	HideInFormalMode      bool   // e.g. mlx-lm formal benchmark mode
+	MinReusableContext    int64  // 0 uses global default
+	DefaultContextIfUnset int64  // 0 leaves unset
+}
+
+// Driver is the core lifecycle contract implemented by every built-in engine driver.
 type Driver interface {
 	ID() string
 	Aliases() []string
@@ -171,28 +184,183 @@ type Driver interface {
 	Protocol() ProtocolSpec
 }
 
-// LayoutValidator is optionally implemented by drivers with structured runtime
-// directory layouts (such as Strata Terminal or PolyStrata source/venv trees).
-type LayoutValidator interface {
-	ValidateLayout(root, executable, system string) (binaries map[string]string, err error)
-	FindEngineBinaries(root, system, backend string) map[string]string
-	ResolveServerScript(root string) string
-}
-
-// EnvHookProvider is optionally implemented by drivers that inject default
-// process environment variables (e.g. offline hub flags, component dirs, IPC).
+// EnvHookProvider is implemented by drivers that inject default process env vars.
 type EnvHookProvider interface {
-	DefaultLaunchEnv(inst InstallationSpec) map[string]string
+	DefaultLaunchEnv() map[string]string
 }
 
-// GracefulUnloader is optionally implemented by drivers that support HTTP
-// model unloading before process termination.
+// GracefulUnloader is implemented by drivers supporting HTTP unload before SIGTERM.
 type GracefulUnloader interface {
 	UnloadBeforeStop(ctx context.Context, endpoint string) error
 }
 
-// ParamTuner is optionally implemented by drivers that expose tunable startup
-// parameters to CLI and Studio UI.
-type ParamTuner interface {
-	TunableParams() []TunableParamSpec
+// StartupEvidenceParser owns wire-level CLI flag tables, HTTP endpoint parsers,
+// and startup log regexes for one engine driver.
+type StartupEvidenceParser interface {
+	ExtractRequestedParams(in RequestedParamsInput) map[string]string
+	ExtractHTTPObservedParams(in HTTPObservedInput) map[string]ObservedParam
+	ExtractLogObservedParams(in LogObservedInput) map[string]ObservedParam
+}
+
+// StartupParamMatcher applies engine-specific startup parameter verification tolerances.
+type StartupParamMatcher interface {
+	MatchStartupParam(key, requested string, observed ObservedParam) (matched bool, handled bool)
+}
+
+// LaunchArgBuilder owns startup argv assembly and context/model CLI flag declarations.
+type LaunchArgBuilder interface {
+	BuildLaunchArgs(req LaunchArgRequest) ([]string, error)
+	ContextFlags() []string
+	ModelOptionFlags() []string
+}
+
+// UpdateStrategyProvider exposes a driver's authoritative upgrade specification.
+type UpdateStrategyProvider interface {
+	UpdateSpec() UpdateSpec
+}
+
+// TuningSpecProvider exposes a driver's Studio UI tuning metadata.
+type TuningSpecProvider interface {
+	TuningSpec() TuningSpec
+}
+
+// canonicalIDPattern matches the cross-repo canonical engine identifier contract
+// (lowercase ASCII, 1..40 chars).
+var canonicalIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
+
+// NormalizeID trims and lowercases an engine family or alias identifier.
+func NormalizeID(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+// IsValidCanonicalID reports whether id conforms to the canonical engine ID contract.
+func IsValidCanonicalID(id string) bool {
+	return canonicalIDPattern.MatchString(id)
+}
+
+// ValidateDriver checks structural invariants of a driver definition.
+func ValidateDriver(d Driver) error {
+	if d == nil {
+		return fmt.Errorf("engine: nil driver")
+	}
+	id := d.ID()
+	if !IsValidCanonicalID(id) {
+		return fmt.Errorf("engine: invalid canonical driver id %q (must match %s)", id, canonicalIDPattern.String())
+	}
+	meta := d.Meta()
+	if meta.ID != "" && meta.ID != id {
+		return fmt.Errorf("engine: driver %q metadata ID mismatch (%q)", id, meta.ID)
+	}
+	if strings.TrimSpace(meta.DisplayName) == "" {
+		return fmt.Errorf("engine: driver %q must declare a non-empty DisplayName", id)
+	}
+	if strings.TrimSpace(d.Protocol().DefaultAdapterID) == "" {
+		return fmt.Errorf("engine: driver %q must declare a non-empty DefaultAdapterID", id)
+	}
+	for _, alias := range d.Aliases() {
+		norm := NormalizeID(alias)
+		if norm == "" || norm == id {
+			return fmt.Errorf("engine: driver %q invalid alias %q", id, alias)
+		}
+	}
+	return nil
+}
+
+// As checks whether driver d implements an optional capability interface T.
+func As[T any](d Driver) (T, bool) {
+	if d == nil {
+		var zero T
+		return zero, false
+	}
+	v, ok := d.(T)
+	return v, ok
+}
+
+// Static compile-time table of all built-in engine drivers.
+var (
+	builtinDrivers = []Driver{
+		&llamaCppDriver{},
+		&mlxLMDriver{},
+		&vllmDriver{},
+		&omlxDriver{},
+		polystrataDriver,
+		strataDriver,
+		&ninferDriver{},
+	}
+	driversByID    map[string]Driver
+	driversByAlias map[string]Driver
+	sortedIDs      []string
+)
+
+func init() {
+	driversByID = make(map[string]Driver, len(builtinDrivers))
+	driversByAlias = make(map[string]Driver, len(builtinDrivers))
+	sortedIDs = make([]string, 0, len(builtinDrivers))
+	for _, d := range builtinDrivers {
+		id := d.ID()
+		driversByID[id] = d
+		sortedIDs = append(sortedIDs, id)
+		for _, alias := range d.Aliases() {
+			driversByAlias[NormalizeID(alias)] = d
+		}
+	}
+	slices.Sort(sortedIDs)
+}
+
+// Get returns the driver matching exact canonical ID (after trim/lowercase).
+func Get(id string) (Driver, bool) {
+	d, ok := driversByID[NormalizeID(id)]
+	return d, ok
+}
+
+// Lookup resolves either a canonical ID or a compatibility alias.
+func Lookup(idOrAlias string) (Driver, bool) {
+	norm := NormalizeID(idOrAlias)
+	if d, ok := driversByID[norm]; ok {
+		return d, true
+	}
+	d, ok := driversByAlias[norm]
+	return d, ok
+}
+
+// Has reports whether id is a canonical built-in driver ID.
+func Has(id string) bool {
+	_, ok := Get(id)
+	return ok
+}
+
+// IDs returns a sorted snapshot of canonical built-in driver IDs.
+func IDs() []string {
+	return slices.Clone(sortedIDs)
+}
+
+// All returns all built-in drivers in deterministic order.
+func All() []Driver {
+	return slices.Clone(builtinDrivers)
+}
+
+// CapabilitiesOf returns the capabilities of the driver matching idOrAlias.
+func CapabilitiesOf(idOrAlias string) (Capabilities, bool) {
+	d, ok := Lookup(idOrAlias)
+	if !ok {
+		return Capabilities{}, false
+	}
+	return d.Capabilities(), true
+}
+
+// ProtocolOf returns the protocol specification of the driver matching idOrAlias.
+func ProtocolOf(idOrAlias string) (ProtocolSpec, bool) {
+	d, ok := Lookup(idOrAlias)
+	if !ok {
+		return ProtocolSpec{}, false
+	}
+	return d.Protocol(), true
+}
+
+func offlineHubEnv() map[string]string {
+	return map[string]string{
+		"HF_HUB_OFFLINE":           "1",
+		"TRANSFORMERS_OFFLINE":     "1",
+		"HF_HUB_DISABLE_TELEMETRY": "1",
+	}
 }

@@ -2,8 +2,11 @@ package matrix
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -12,11 +15,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
 	"inferyard/internal/supervisor"
+	"inferyard/internal/supervisor/proctree"
 )
 
 const (
@@ -28,28 +33,22 @@ const (
 
 // ServiceEndpoint describes a running managed service owned by ServiceSupervisor.
 type ServiceEndpoint struct {
-	ServiceID   string
-	URL         string
-	ServerPID   int
-	StartTicks  int64
-	ServedModel string
-	LogPath     string
+	ServiceID, URL, ServedModel, LogPath string
+	ServerPID                            int
+	StartTicks                           int64
 }
 
 type managedService struct {
-	id         string
-	dir        string
-	logPath    string
-	port       int
-	pid        int
-	startTicks int64
-	status     string
-	served     string
-	cmd        *exec.Cmd
-	exitedCh   chan struct{}
-	exitCode   *int
-	record     map[string]any
+	id, dir, logPath, status, served, family string
+	port, pid                                int
+	startTicks                               int64
+	exitedCh                                 chan struct{}
 }
+
+var (
+	liveServicesMu     sync.Mutex
+	liveServicesByRoot = map[string]map[string]managedService{}
+)
 
 // ServiceSupervisor owns private loopback engine child processes for one matrix run.
 type ServiceSupervisor struct {
@@ -77,21 +76,65 @@ func NewServiceSupervisor(stateDir string, readyTimeout time.Duration) (*Service
 		readyTimeout:  readyTimeout,
 		probeInterval: defaultProbeInterval,
 		httpClient: &http.Client{
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-			Transport: &http.Transport{
-				Proxy:                 nil,
-				DisableKeepAlives:     false,
-				MaxIdleConnsPerHost:   2,
-				ResponseHeaderTimeout: 1500 * time.Millisecond,
-			},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Transport:     &http.Transport{MaxIdleConnsPerHost: 2, ResponseHeaderTimeout: 1500 * time.Millisecond},
 		},
 		services: make(map[string]*managedService),
 		reserved: make(map[int]bool),
 	}
-	sup.loadReceipts()
+	sup.adoptLiveServices()
 	return sup, nil
+}
+
+func canonicalSupervisorRoot(root string) string {
+	cleaned := filepath.Clean(root)
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return cleaned
+}
+
+func (s *ServiceSupervisor) registerLiveLocked(svc *managedService) {
+	key := canonicalSupervisorRoot(s.root)
+	liveServicesMu.Lock()
+	if liveServicesByRoot[key] == nil {
+		liveServicesByRoot[key] = map[string]managedService{}
+	}
+	liveServicesByRoot[key][svc.id] = *svc
+	liveServicesMu.Unlock()
+}
+
+func (s *ServiceSupervisor) unregisterLiveLocked(serviceID string) {
+	key := canonicalSupervisorRoot(s.root)
+	liveServicesMu.Lock()
+	if byID := liveServicesByRoot[key]; byID != nil {
+		delete(byID, serviceID)
+		if len(byID) == 0 {
+			delete(liveServicesByRoot, key)
+		}
+	}
+	liveServicesMu.Unlock()
+}
+
+func (s *ServiceSupervisor) adoptLiveServices() {
+	key := canonicalSupervisorRoot(s.root)
+	liveServicesMu.Lock()
+	var snaps []managedService
+	for _, snap := range liveServicesByRoot[key] {
+		snaps = append(snaps, snap)
+	}
+	liveServicesMu.Unlock()
+	for _, snap := range snaps {
+		svc := snap
+		if (svc.status == "starting" || svc.status == "running" || svc.status == "stopping") && !processIdentityMatches(svc.pid, svc.startTicks) {
+			if svc.status == "stopping" {
+				svc.status = "stopped"
+			} else {
+				svc.status = "exited"
+			}
+		}
+		s.services[svc.id] = &svc
+	}
 }
 
 // StartAndWait launches an engine service and blocks until HTTP readiness, exit, timeout, or ctx cancel.
@@ -104,47 +147,44 @@ func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]
 }
 
 func (s *ServiceSupervisor) waitReady(ctx context.Context, svc *managedService) (ServiceEndpoint, error) {
-	ready, served, reason := s.waitForReady(ctx, svc)
+	defer s.httpClient.CloseIdleConnections()
+	ready, served, reason := supervisor.WaitForReady(ctx, s.httpClient, supervisor.WaitReadyOptions{
+		Endpoint:            fmt.Sprintf("http://127.0.0.1:%d", svc.port),
+		Timeout:             s.readyTimeout,
+		Interval:            s.probeInterval,
+		AllowModelsFallback: true,
+		FetchServedModel:    true,
+		ExitedCh:            svc.exitedCh,
+	})
 	if !ready {
-		if reason == "cancelled" {
-			_ = s.Stop(svc.id)
-			return ServiceEndpoint{}, context.Canceled
-		}
 		_ = s.Stop(svc.id)
-		if reason == "timeout" {
+		switch {
+		case reason == "cancelled":
+			return ServiceEndpoint{}, context.Canceled
+		case reason == "timeout":
 			return ServiceEndpoint{}, errors.New("startup_timeout")
-		}
-		if detail, ok := strings.CutPrefix(reason, supervisor.PreloadFailureReasonPrefix); ok {
+		case strings.HasPrefix(reason, supervisor.PreloadFailureReasonPrefix):
+			detail := strings.TrimPrefix(reason, supervisor.PreloadFailureReasonPrefix)
 			if detail != "" {
 				return ServiceEndpoint{}, errors.New("model_preload_failed: " + detail)
 			}
 			return ServiceEndpoint{}, errors.New("model_preload_failed")
+		default:
+			return ServiceEndpoint{}, errors.New("engine_start_failed")
 		}
-		return ServiceEndpoint{}, errors.New("engine_start_failed")
 	}
 	s.mu.Lock()
-	svc.status = "running"
-	svc.served = served
-	svc.record["status"] = "running"
-	svc.record["state"] = "running"
-	if served != "" {
-		svc.record["served_model"] = served
-	}
-	s.registerLiveServiceLocked(svc)
+	svc.status, svc.served = "running", served
+	s.registerLiveLocked(svc)
 	ep := ServiceEndpoint{
-		ServiceID:   svc.id,
-		URL:         fmt.Sprintf("http://127.0.0.1:%d", svc.port),
-		ServerPID:   svc.pid,
-		StartTicks:  svc.startTicks,
-		ServedModel: svc.served,
-		LogPath:     svc.logPath,
+		ServiceID: svc.id, URL: fmt.Sprintf("http://127.0.0.1:%d", svc.port),
+		ServerPID: svc.pid, StartTicks: svc.startTicks, ServedModel: svc.served, LogPath: svc.logPath,
 	}
 	s.mu.Unlock()
 	return ep, nil
 }
 
-// IsHealthy reports whether ep refers to an active, unexited managed service whose process
-// identity matches and whose loopback HTTP readiness probe responds OK.
+// IsHealthy reports whether ep refers to an active, unexited managed service passing HTTP health.
 func (s *ServiceSupervisor) IsHealthy(ctx context.Context, ep ServiceEndpoint) bool {
 	if s == nil || ep.ServiceID == "" {
 		return false
@@ -157,33 +197,13 @@ func (s *ServiceSupervisor) IsHealthy(ctx context.Context, ep ServiceEndpoint) b
 	}
 	port, pid, ticks, exitedCh := svc.port, svc.pid, svc.startTicks, svc.exitedCh
 	s.mu.Unlock()
-
-	if exitedCh != nil {
-		select {
-		case <-exitedCh:
-			return false
-		default:
-		}
-	}
-	if !processIdentityMatches(pid, ticks) {
+	if channelClosed(exitedCh) || !processIdentityMatches(pid, ticks) {
 		return false
 	}
 	res := supervisor.ProbeHealth(ctx, s.httpClient, supervisor.HealthProbeOptions{
-		Endpoint:            fmt.Sprintf("http://127.0.0.1:%d", port),
-		AllowModelsFallback: true,
-		Timeout:             1500 * time.Millisecond,
+		Endpoint: fmt.Sprintf("http://127.0.0.1:%d", port), AllowModelsFallback: true, Timeout: 1500 * time.Millisecond,
 	})
-	if !res.Ready {
-		return false
-	}
-	if exitedCh != nil {
-		select {
-		case <-exitedCh:
-			return false
-		default:
-		}
-	}
-	return processIdentityMatches(pid, ticks)
+	return res.Ready && !channelClosed(exitedCh) && processIdentityMatches(pid, ticks)
 }
 
 func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]any) (*managedService, error) {
@@ -192,20 +212,12 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	if err := os.Mkdir(serviceDir, 0o755); err != nil {
 		return nil, err
 	}
-
-	var plan map[string]any
-	if p, ok := params["plan"].(map[string]any); ok && p != nil {
-		plan = p
-	}
+	plan := asMap(params["plan"])
 	preferredPort := 0
 	if p, ok := strictInt64(params["port"]); ok && p > 0 {
 		preferredPort = int(p)
-	} else if plan != nil {
-		if u, err := url.Parse(asString(plan["endpoint"])); err == nil && u.Port() != "" {
-			if p, pErr := strconv.Atoi(u.Port()); pErr == nil {
-				preferredPort = p
-			}
-		}
+	} else if u, err := url.Parse(asString(plan["endpoint"])); err == nil && u.Port() != "" {
+		preferredPort, _ = strconv.Atoi(u.Port())
 	}
 
 	s.mu.Lock()
@@ -226,8 +238,7 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	}()
 
 	if plan == nil {
-		plan, err = preparation.PrepareServicePlan(ctx, params, serviceDir, port)
-		if err != nil {
+		if plan, err = preparation.PrepareServicePlan(ctx, params, serviceDir, port); err != nil {
 			return nil, err
 		}
 	}
@@ -237,11 +248,7 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 		family = asString(params["engine_family"])
 	}
 	applied, err := preparation.ApplyServiceParams(plan, serviceDir, preparation.ServiceApplyParams{
-		Family:    family,
-		LANAccess: false,
-		GPULayers: optionalInt(params["gpu_layers"]),
-		ExtraArgs: extraArgs,
-		Port:      port,
+		Family: family, LANAccess: false, GPULayers: optionalInt(params["gpu_layers"]), ExtraArgs: extraArgs, Port: port,
 	})
 	if err != nil {
 		return nil, err
@@ -256,17 +263,11 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	if err != nil {
 		return nil, err
 	}
-
 	cmd := exec.Command(argv[0], argv[1:]...)
-	if wd := asString(applied["working_directory"]); wd != "" {
-		cmd.Dir = wd
-	}
+	cmd.Dir = asString(applied["working_directory"])
 	cmd.Env = mergeProcessEnv(family, applied["environment"])
-	cmd.Stdin = nil
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	configureServiceCmd(cmd)
-
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	_ = proctree.IsolateProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
 		return nil, err
@@ -277,73 +278,35 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	ticks, tErr := platforms.ProcessStartTicks(pid)
 	exitedCh := make(chan struct{})
 	svc := &managedService{
-		id:         sid,
-		dir:        serviceDir,
-		logPath:    logPath,
-		port:       port,
-		pid:        pid,
-		startTicks: ticks,
-		status:     "starting",
-		cmd:        cmd,
-		exitedCh:   exitedCh,
-		record: map[string]any{
-			"service_id":  sid,
-			"status":      "starting",
-			"state":       "starting",
-			"pid":         pid,
-			"start_ticks": ticks,
-			"port":        port,
-			"endpoint":    asString(applied["endpoint"]),
-			"log_path":    logPath,
-			"family":      family,
-			"started_at":  nowISO(time.Now),
-		},
+		id: sid, dir: serviceDir, logPath: logPath, port: port, pid: pid,
+		startTicks: ticks, status: "starting", family: family, exitedCh: exitedCh,
 	}
-
 	cleanupPort = false
 	s.mu.Lock()
 	delete(s.reserved, port)
 	s.services[sid] = svc
-	s.registerLiveServiceLocked(svc)
+	s.registerLiveLocked(svc)
 	s.mu.Unlock()
 
-	go s.watchExit(svc, cmd, exitedCh)
-	if tErr != nil {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
+	go func() {
+		_ = cmd.Wait()
+		s.mu.Lock()
+		if svc.status == "starting" || svc.status == "running" {
+			svc.status = "exited"
 		}
+		s.unregisterLiveLocked(svc.id)
+		s.mu.Unlock()
+		close(exitedCh)
+	}()
+	if tErr != nil {
+		_ = cmd.Process.Kill()
 		<-exitedCh
 		return nil, errors.New("engine_start_failed")
 	}
 	return svc, nil
 }
 
-func (s *ServiceSupervisor) watchExit(svc *managedService, cmd *exec.Cmd, exitedCh chan struct{}) {
-	waitErr := cmd.Wait()
-	code := 0
-	if waitErr != nil {
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
-			code = exitErr.ExitCode()
-		} else {
-			code = -1
-		}
-	}
-	s.mu.Lock()
-	svc.exitCode = &code
-	svc.record["exit_code"] = code
-	if svc.status == "starting" || svc.status == "running" {
-		svc.status = "exited"
-		svc.record["status"] = "exited"
-		svc.record["state"] = "exited"
-		svc.record["finished_at"] = nowISO(time.Now)
-	}
-	s.unregisterLiveServiceLocked(svc.id)
-	s.mu.Unlock()
-	close(exitedCh)
-}
-
-// Stop gracefully terminates the verified service process tree and updates in-memory state.
+// Stop gracefully terminates the verified service process tree.
 func (s *ServiceSupervisor) Stop(serviceID string) error {
 	s.mu.Lock()
 	svc := s.services[serviceID]
@@ -351,20 +314,14 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 		s.mu.Unlock()
 		return nil
 	}
-	prevStatus := svc.status
-	family := asString(svc.record["family"])
-	port := svc.port
+	prevStatus, family, port, pid, ticks, exitedCh := svc.status, svc.family, svc.port, svc.pid, svc.startTicks, svc.exitedCh
 	svc.status = "stopping"
-	svc.record["status"] = "stopping"
-	svc.record["state"] = "stopping"
-	pid, ticks, exitedCh := svc.pid, svc.startTicks, svc.exitedCh
 	s.mu.Unlock()
 
 	if prevStatus == "running" && port > 0 && supervisor.SupportsGracefulUnload(family) && processIdentityMatches(pid, ticks) {
 		supervisor.UnloadEngine(context.Background(), family, fmt.Sprintf("http://127.0.0.1:%d", port), exitedCh)
 	}
-
-	reason := terminateServiceTree(pid, ticks, exitedCh, defaultGracefulStopWait)
+	terminateServiceTree(pid, ticks, exitedCh, defaultGracefulStopWait)
 	if exitedCh != nil {
 		select {
 		case <-exitedCh:
@@ -375,13 +332,7 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 
 	s.mu.Lock()
 	svc.status = "stopped"
-	svc.record["status"] = "stopped"
-	svc.record["state"] = "stopped"
-	if reason != "" {
-		svc.record["forced_termination_reason"] = reason
-	}
-	svc.record["finished_at"] = nowISO(time.Now)
-	s.unregisterLiveServiceLocked(svc.id)
+	s.unregisterLiveLocked(svc.id)
 	s.mu.Unlock()
 	return nil
 }
@@ -389,7 +340,7 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 // StopOwned stops every tracked starting or running service owned by this supervisor.
 func (s *ServiceSupervisor) StopOwned() {
 	s.mu.Lock()
-	ids := make([]string, 0, len(s.services))
+	var ids []string
 	for id, svc := range s.services {
 		if svc.status == "starting" || svc.status == "running" {
 			ids = append(ids, id)
@@ -407,7 +358,7 @@ func (s *ServiceSupervisor) StopOwned() {
 	wg.Wait()
 }
 
-// RemoveStopped removes a stopped or exited service from tracking and deletes its state directory.
+// RemoveStopped removes a stopped or exited service from tracking and deletes its directory.
 func (s *ServiceSupervisor) RemoveStopped(serviceID string) error {
 	if s == nil || serviceID == "" {
 		return nil
@@ -418,28 +369,153 @@ func (s *ServiceSupervisor) RemoveStopped(serviceID string) error {
 		s.mu.Unlock()
 		return nil
 	}
-	if svc.status != "stopped" && svc.status != "exited" {
+	if (svc.status != "stopped" && svc.status != "exited") || (svc.exitedCh != nil && !channelClosed(svc.exitedCh)) || processIdentityMatches(svc.pid, svc.startTicks) {
 		s.mu.Unlock()
-		return fmt.Errorf("service %s is still %s", serviceID, svc.status)
-	}
-	if svc.exitedCh != nil {
-		select {
-		case <-svc.exitedCh:
-		default:
-			s.mu.Unlock()
-			return fmt.Errorf("service %s process has not exited", serviceID)
-		}
-	}
-	if processIdentityMatches(svc.pid, svc.startTicks) {
-		s.mu.Unlock()
-		return fmt.Errorf("service %s process is still live", serviceID)
+		return fmt.Errorf("service %s is still live", serviceID)
 	}
 	dir := svc.dir
 	delete(s.services, serviceID)
-	s.unregisterLiveServiceLocked(serviceID)
+	s.unregisterLiveLocked(serviceID)
 	s.mu.Unlock()
-	if dir == "" {
-		return nil
-	}
 	return removeMatrixDirectChild(s.root, dir)
+}
+
+func terminateServiceTree(pid int, startTicks int64, exitedCh <-chan struct{}, gracefulTimeout time.Duration) {
+	if !processIdentityMatches(pid, startTicks) {
+		return
+	}
+	signalTree := func(sig os.Signal) {
+		root := proctree.Identity{PID: int64(pid), StartTicks: startTicks}
+		group, _ := proctree.ReadGroup(root.PID)
+		if workers, err := (proctree.Ops{}).DiscoverWorkers(root, group, nil, false); err == nil {
+			for i := len(workers) - 1; i >= 0; i-- {
+				_ = proctree.SignalPID(workers[i].PID, sig)
+			}
+		}
+		if processIdentityMatches(pid, startTicks) {
+			_ = proctree.SignalPID(root.PID, sig)
+		}
+	}
+	signalTree(syscall.SIGTERM)
+	if waitProcessGone(pid, startTicks, exitedCh, gracefulTimeout) {
+		return
+	}
+	signalTree(os.Kill)
+	_ = waitProcessGone(pid, startTicks, exitedCh, 2*time.Second)
+}
+
+func waitProcessGone(pid int, startTicks int64, exitedCh <-chan struct{}, timeout time.Duration) bool {
+	if exitedCh != nil {
+		if timeout <= 0 {
+			return channelClosed(exitedCh)
+		}
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-exitedCh:
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if !processIdentityMatches(pid, startTicks) {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func channelClosed(ch <-chan struct{}) bool {
+	if ch == nil {
+		return false
+	}
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+func processIdentityMatches(pid int, ticks int64) bool {
+	if pid <= 0 || ticks <= 0 {
+		return false
+	}
+	cur, err := platforms.ProcessStartTicks(pid)
+	return err == nil && cur == ticks
+}
+
+func (s *ServiceSupervisor) allocatePortLocked(preferred int) (int, error) {
+	active := make(map[int]bool, len(s.services)+len(s.reserved))
+	for p := range s.reserved {
+		active[p] = true
+	}
+	for _, svc := range s.services {
+		if svc.port > 0 && (svc.status == "starting" || svc.status == "running" || svc.status == "stopping") {
+			active[svc.port] = true
+		}
+	}
+	if preferred > 0 {
+		if preferred > 65535 {
+			return 0, errors.New("invalid service port")
+		}
+		if active[preferred] || !isLoopbackPortAvailable(preferred) {
+			return 0, errors.New("service_port_in_use")
+		}
+		s.reserved[preferred] = true
+		return preferred, nil
+	}
+	for port := defaultStartPort; port <= 65535; port++ {
+		if !active[port] && isLoopbackPortAvailable(port) {
+			s.reserved[port] = true
+			return port, nil
+		}
+	}
+	return 0, errors.New("no free loopback port")
+}
+
+func isLoopbackPortAvailable(port int) bool {
+	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
+}
+
+func allocateFreeLoopbackPort() (int, error) {
+	for port := defaultStartPort; port <= 65535; port++ {
+		if isLoopbackPortAvailable(port) {
+			return port, nil
+		}
+	}
+	return 0, errors.New("no free loopback port")
+}
+
+func mergeProcessEnv(family string, raw any) []string {
+	var overrides map[string]string
+	if rawMap := asMap(raw); len(rawMap) > 0 {
+		overrides = make(map[string]string, len(rawMap))
+		for k, v := range rawMap {
+			if str, ok := v.(string); ok {
+				overrides[k] = str
+			}
+		}
+	}
+	return supervisor.SanitizeProcessEnv(supervisor.EnvOptions{
+		Overrides: overrides, Family: family, LANAccess: false, ApplyFastStart: true,
+	})
+}
+
+func randomHex16() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
 }

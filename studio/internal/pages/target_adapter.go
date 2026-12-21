@@ -2,486 +2,448 @@ package pages
 
 import (
 	"cmp"
-	"strconv"
+	"context"
+	"encoding/json"
+	"slices"
 	"strings"
+	"time"
 
-	"github.com/egoist/mygo/style"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/bundles"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
+	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
-	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) activeNodeID() string {
-	return pick(s.remoteView(), s.nodes.activeID, core.LocalNodeID)
-}
+type ndActCtx string
 
-func (s *viewState) activeNodeOnline() bool {
-	return !s.remoteView() || s.activeNode().Online
+func (a ndActCtx) aria(b string) string                { return b + string(a) }
+func callIf(c bool, f func())                          { pick(c && f != nil, f, ndNoop)() }
+func (v *viewState) onActiveNode(id string, fn func()) { callIf(v.activeNodeID() == id, fn) }
+func (v *viewState) activeNodeID() string              { return ndPick(v, v.nodes.activeID, core.LocalNodeID) }
+func (v *viewState) activeNodeOnline() bool            { return !v.remoteView() || v.activeNode().Online }
+func (v *viewState) activeCanLaunchService() bool {
+	return !v.busy && ndPick(v, v.activeNodeOnline(), v.serveSupported)
 }
-
-func (s *viewState) activeRegistry() core.Registry {
-	if !s.remoteView() {
-		return s.registry
-	}
-	return s.cachedRemoteRegistry(s.activeNode())
+func (v *viewState) activeDevice() core.DeviceResponse {
+	return ndPick(v, v.activeNode().DeviceSnapshot, v.device)
 }
-
-func (s *viewState) activeDevice() core.DeviceResponse {
-	if !s.remoteView() {
-		return s.device
-	}
-	return s.activeNode().DeviceSnapshot
+func (v *viewState) activeRegistry() core.Registry {
+	return ndPick(v, core.ProjectNodeRegistry(v.activeNode()), v.registry)
 }
-
-func (s *viewState) activeStarterRecommendation() core.StarterRecommendation {
-	if !s.remoteView() {
-		return s.starterRecommendation()
-	}
-	rec, _ := core.ParseStarterRecommendation(s.activeDevice().Snapshot)
-	return rec
+func (v *viewState) activeQueueActivity() queueActivity {
+	q, _ := v.runtimeQueueState(v.activeRuntimeSlice())
+	return q
 }
-
-func (s *viewState) activeEngineUpdatesStatus() core.EngineUpdatesStatus {
-	if !s.remoteView() {
-		return s.engineUpdateStatus
-	}
-	return s.cachedRemoteEngineUpdates(s.activeNode())
+func (v *viewState) applyNodeSnapUI(rep bool, after func()) {
+	sn := v.captureNodeStateSnapshot(rep)
+	v.updateView(func() { v.applyNodeStateSnapshot(sn); callIf(true, after) })
 }
-
-func (s *viewState) activeEngineUpdateMap() map[string]core.EngineUpdateInfo {
-	if !s.remoteView() {
-		return s.engineUpdates
-	}
-	return s.activeEngineUpdatesStatus().Updates
+func (v *viewState) runNodeSimple(act, toast string, fn func() *core.ApiError) {
+	v.runRemoteSnap(act, "", false, func() (string, *core.ApiError, func()) { return toast, fn(), nil })
 }
-
-func (s *viewState) activeEngineUpdateChecking() bool {
-	if !s.remoteView() {
-		return s.engineUpdateChecking()
-	}
-	return s.nodes.engineUpdatesChecking[s.activeNodeID()] || s.activeEngineUpdatesStatus().State == core.EngineUpdateCheckChecking
+func (v *viewState) runRemoteSnap(act, nid string, rep bool, call func() (string, *core.ApiError, func())) {
+	v.workAsForNode(act, nid, func() (string, *core.ApiError) {
+		t, e, onUI := call()
+		callIf(e == nil, func() { v.applyNodeSnapUI(rep, onUI) })
+		return pick(e != nil, "", t), e
+	})
 }
-
-func (s *viewState) activeDownloads() []core.RemoteDownloadTask {
-	if s.remoteView() {
-		node := s.activeNode()
-		return visibleRemoteDownloads(node.Downloads, s.nodes.engineUpdateTargets[node.Record.NodeID])
-	}
-	if len(s.downloads) == 0 {
-		return nil
-	}
-	out := make([]core.RemoteDownloadTask, 0, len(s.downloads))
-	for _, dl := range s.downloads {
-		if s.isDownloadDismissed(dl) {
-			continue
-		}
-		var total int64
-		if dl.TotalBytes != nil {
-			total = *dl.TotalBytes
-		}
-		var speed float64
-		if dl.BytesPerSecond != nil {
-			speed = *dl.BytesPerSecond
-		}
-		out = append(out, core.RemoteDownloadTask{
-			TaskID: dl.TaskId, Kind: dl.Kind, Title: cmp.Or(dl.DisplayName, dl.OutName),
-			Source: dl.ModelSource, SourceURL: dl.SourceUrl, State: dl.State,
-			DownloadedBytes: dl.DownloadedBytes, TotalBytes: total, BytesPerSecond: speed,
-			Percent: cmp.Or(dl.OverallPercent, dl.Percent), StartedAt: dl.StartedAt, FinishedAt: dl.FinishedAt,
-		})
-	}
-	return out
+func ndSpd(n string, t core.RunTask) *speedTask { r := speedFromTask(t); r.nodeID = n; return r }
+func (v *viewState) activeStarterRecommendation() core.StarterRecommendation {
+	rec, ok := core.ParseStarterRecommendation(v.activeDevice().Snapshot)
+	return pick(ok, func() core.StarterRecommendation { return rec }, pick(v.remoteView(), func() core.StarterRecommendation { return core.StarterRecommendation{} }, pick(v.service != nil, func() core.StarterRecommendation { return v.service.RecommendedStarter() }, core.StaticFallbackStarterRecommendation)))()
 }
-
-func (s *viewState) renderActiveDownloadsCard(scope downloadsScope) {
-	downloads := scopedRemoteDownloads(s.activeDownloads(), scope)
-	if s.remoteView() {
-		node := s.activeNode()
-		collapseReveal("active-downloads-card-"+node.Record.NodeID, len(downloads) > 0, 0, func() {
-			s.renderRemoteDownloadsCard(node, downloads)
-		})
+func (v *viewState) resetTargetTransientSelections() {
+	v.clearModelsReturn()
+	mc, ml, nd := &v.modelCatalog, &v.modelLibrary, &v.nodes
+	mc.engineFilter, mc.engineName, mc.drawerOpen, ml.catalogPage, ml.installedEngineFilter, ml.installedEngineName, ml.installedPage, nd.catalog, nd.catalogNodeID, nd.remoteCustomURL, nd.remoteModelDetails, nd.remoteEngineDetails, nd.remoteEngineUpgradePath = "all", "", false, 0, "all", "", 0, nil, "", "", "", "", ""
+	nd.remoteEngineUpgradeExplicit, nd.remoteEngineSelection, nd.cleanNodeConfirm, nd.logOpen, nd.compareOpen, nd.logReqSeq = false, downloadsUIState{}, false, false, false, nd.logReqSeq+1
+	v.cleanArtifactsConfirm, v.serviceParams.open, v.serviceUsage.open, v.standalone.drawerOpen, v.overviewHwExpanded, v.failure, v.failurePage, v.benchFlowOpen, v.detailID, v.extCheckDialog, v.pendingDeletePreset, v.pendingDestructive, v.pendingModelDownload, v.pendingProcessClose, v.resumeSource, v.pendingTaskSelection, v.skipAutoModelAdopt, v.probingReuse, v.probeReuseSeq = false, false, false, false, false, nil, "", false, "", extConnCheckDialogState{}, nil, destructiveRequest{}, nil, pendingProcessCloseState{}, nil, nil, false, false, v.probeReuseSeq+1
+	v.standalone.resetNodeScopedState()
+	v.standalone.syncPreparingView(v.activeNodeID())
+	callIf(v.sweep != nil, func() { v.sweep.confirmServices = nil })
+	callIf(v.speed != nil && v.speed.current != nil && !v.speed.current.active(), func() { v.speed.current = nil })
+	v.closeOpenedReport()
+}
+func (v *viewState) ndCB(a, n, j, k string, f func()) {
+	fn, t, ctx := ndFn3E(v, v.nodes.cancelBenchmarkFn, (*core.Service).CancelNodeBenchmark), dlTR(k), v.nodeContext()
+	run := func() (string, *core.ApiError, func()) { _, e := fn(ctx, n, j); return t, e, f }
+	callIf(n != "" && j != "" && fn != nil, func() { v.runRemoteSnap(a, "", false, run) })
+}
+func (v *viewState) cancelRemoteSpeed(id, j string) {
+	v.ndCB("cancel-remote-speed", id, j, "speed.toast.cancel_requested", nil)
+}
+func (v *viewState) cancelRemoteTaskByID(j string) {
+	v.ndCB("cancel-remote-job", v.activeNodeID(), j, "dashboard.toast.cancel_requested", v.refreshRemoteViewedDetail)
+}
+func (v *viewState) openRemoteSpeed(n string, t core.RunTask) { v.openRemoteSpeedTask(ndSpd(n, t)) }
+func (v *viewState) openRemoteSpeedTask(sel *speedTask) {
+	callIf(sel != nil && sel.nodeID != "", func() {
+		w, fn, ctx := v.ensureSpeedWorkspace(), ndFn3E(v, v.nodes.readContextSpeedFn, (*core.Service).ReadNodeContextSpeed), v.nodeContext()
+		v.closeOpenedReport()
+		v.selected, v.reportsTab = "reports", reportsTabSpeed
+		ld := func() (inferyard.ContextSpeedResult, *core.ApiError) { return fn(ctx, sel.nodeID, sel.id) }
+		ndIf(fn == nil, func() { c := *sel; c.samples, c.summary, c.result, w.opened = nil, nil, nil, &c }, func() { v.loadSpeedTaskAsync(sel, ld) })
+	})
+}
+func (v *viewState) selectRemoteTask(id string) {
+	v.syncViewedDetailTask(id)
+	v.selected, v.benchFlowOpen, v.detailID = "benchmarks", false, id
+	v.refreshRemoteViewedDetail()
+}
+func (v *viewState) refreshRemoteViewedDetail() {
+	callIf(v.remoteView() && v.detailID != "", func() {
+		fn, d, err := ndFn2E(v, v.nodes.nodeRunDetailFn, (*core.Service).NodeRunDetail), core.RunTaskDetail{}, (*core.ApiError)(nil)
+		callIf(fn != nil, func() { d, err = fn(v.activeNodeID(), v.detailID) })
+		j, ok := findOne(v.activeNode().Jobs, func(j core.RemoteNodeJob) bool { return j.Task.TaskId == v.detailID })
+		rd := pick(fn != nil && err == nil, &d, &core.RunTaskDetail{Task: j.Task, Progress: j.Progress, Resources: j.Resources})
+		callIf((fn != nil && err == nil) || ok, func() { v.detail, v.detailError = rd, nil })
+	})
+}
+func (v *viewState) activeBenchmarkTasks() []core.RunTask {
+	jobs := pick(v.remoteView(), v.activeNode().Jobs, ([]core.RemoteNodeJob)(nil))
+	return pick(!v.remoteView(), v.tasks, pick(len(jobs) > 0, mapTo(jobs, func(j core.RemoteNodeJob) core.RunTask { return j.Task }), ([]core.RunTask)(nil)))
+}
+func (v *viewState) activeTaskProgress(t core.RunTask) *core.RunProgress {
+	j, _ := findOne(pick(v.remoteView(), v.activeNode().Jobs, ([]core.RemoteNodeJob)(nil)), func(j core.RemoteNodeJob) bool { return j.Task.TaskId == t.TaskId })
+	return pick(v.remoteView(), j.Progress, pick(v.running() != nil && v.running().TaskId == t.TaskId, v.runProgress, (*core.RunProgress)(nil)))
+}
+func (v *viewState) ensureSpeedWorkspace() *speedWorkspace {
+	callIf(v.speed == nil, func() { v.speed = &speedWorkspace{context: inferyard.ContextSpeed64K} })
+	v.speed.context = cmp.Or(v.speed.context, inferyard.ContextSpeed64K)
+	return v.speed
+}
+func remoteWorkspaceBundles() []inferyard.BundleProgress {
+	ns, err := bundles.WorkspaceBundles()
+	setIf(&ns, err != nil || len(ns) == 0, []string{inferyard.DefaultBundleCore, inferyard.DefaultBundlePelican, inferyard.DefaultBundleOSOps})
+	return mapTo(ns, func(n string) inferyard.BundleProgress {
+		raw, e := json.Marshal(bundles.CatalogEntry(n)["description"])
+		return inferyard.BundleProgress{Bundle: n, Description: pick(e == nil && string(raw) != "null", json.RawMessage(raw), nil)}
+	})
+}
+func (v *viewState) remoteSelectedBundleIDs() []string {
+	avail := remoteWorkspaceBundles()
+	callIf(v.selectedBundles == nil, func() { v.selectedBundles = defaultSelectedBundles(avail) })
+	return mapTo(keepWhere(avail, func(b inferyard.BundleProgress) bool { return v.selectedBundles[b.Bundle] }), func(b inferyard.BundleProgress) string { return b.Bundle })
+}
+func (v *viewState) openRemoteNewBenchmark() {
+	w, reg := v.ensureSpeedWorkspace(), v.activeRegistry()
+	w.current, w.opened, w.selected, w.sweep, w.typeTab, w.typeTabSeen, v.task.failure, v.detailID, v.benchFlowOpen, v.benchmarksTab = nil, nil, false, false, 0, 0, nil, "", true, benchmarksTabTasks
+	v.remoteSelectedBundleIDs()
+	m, ok := v.findModelAsset(v.model)
+	setIf(&v.model, !ok || !m.Available, orDefault(keepWhere(reg.Models, func(c core.ModelAsset) bool { return c.Available }), nil).Name)
+	_, hasE := v.findEngineAsset(v.engine)
+	v.engine = cmp.Or(v.resolveCompatibleEngineForModel(v.model), pick(hasE, v.engine, ""), orDefault(reg.Engines, nil).Name)
+}
+func remoteBenchmarkModelOptions(reg core.Registry) []design.NativeSelectOption[string] {
+	return mapTo(keepWhere(reg.Models, func(m core.ModelAsset) bool { return m.Available }), func(m core.ModelAsset) ndOpt { return ndOpt{Value: m.Name, Label: modelLabel(m)} })
+}
+func formatGiB(bytes int64) string {
+	n := int64(float64(bytes) / (1 << 30) * 10)
+	return strings.TrimRight(strings.TrimRight(dlFmt("%d.%d", n/10, max(n%10, -(n%10))), "0"), ".")
+}
+func (v *viewState) remoteBenchmarkFlowView() {
+	node, w := v.activeNode(), v.ensureSpeedWorkspace()
+	id := node.Record.NodeID
+	v.remoteSelectedBundleIDs()
+	dlRev("remote-bench-offline-"+id, !node.Online, func() { v.libraryRemoteOfflineStrip(node) })
+	if w.current != nil && w.current.nodeID == id {
+		j, ok := findOne(node.Jobs, func(j core.RemoteNodeJob) bool { return j.Task.TaskId == w.current.id && j.Task.ContextSpeed != nil })
+		callIf(ok, func() { u := ndSpd(id, j.Task); preserveSpeedResult(w.current, u); w.current = u })
+		v.speedTaskView()
 		return
 	}
-	collapseReveal("active-downloads-card-local", len(downloads) > 0, 0, func() {
-		t := tokens()
-		applyMaterial(ui.Column().Key("library-downloads-card").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.Padding)), materialCard).Children(func() {
-			hRow(t.Space.Rel.Atomic, func() {
-				ui.Text(tr("downloads.section.tasks")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-				smBadge(strconv.Itoa(len(downloads)), stateNeutral, badgeSoft)
+	reg := v.activeRegistry()
+	mOpts := remoteBenchmarkModelOptions(reg)
+	if len(mOpts) == 0 || len(reg.Engines) == 0 {
+		v.renderRemoteBenchmarkMissingAssetsCard(reg)
+		return
+	}
+	setIf(&v.model, !hasSelectOption(mOpts, v.model), mOpts[0].Value)
+	selM, hasM := v.findModelAsset(v.model)
+	eOpts := mapTo(keepWhere(reg.Engines, func(e core.EngineAsset) bool { return !hasM || v.compatibleBenchmarkEngineForView(selM, e) }), func(e core.EngineAsset) ndOpt {
+		u := w.selected && e.Kind == "local_installation"
+		return ndOpt{Value: e.Name, Label: computeBackendChoiceLabel(e.Name, v.engineComputeBackend(e)) + pick(u, " · "+tr("common.unavailable"), ""), Disabled: u}
+	})
+	firstEn, _ := findOne(eOpts, func(o ndOpt) bool { return !o.Disabled })
+	v.engine = pick(len(eOpts) == 0, "", pick(hasSelectOption(eOpts, v.engine), v.engine, pick(w.selected && firstEn.Value != "", firstEn.Value, orDefault(eOpts, nil).Value)))
+	steps, stepCount, stepKind, eL := ([]design.WorkflowStepItem)(nil), "", design.StateKind(0), tr("common.engine")
+	callIf(!w.sweep && w.selected, func() { steps, stepCount, stepKind = speedWorkflowSteps(0, false, nil) })
+	callIf(!w.sweep && !w.selected, func() { steps, _, _, stepCount, stepKind = v.benchmarkWorkflowSteps() })
+	eFld := func() { v.engineSelectField("remote-benchmark-engine-select", eL, "", &v.engine, eOpts) }
+	renderSel := func() {
+		meta := joinNonEmptyParts(pick(hasM && selM.Architecture != "", dlTRf("dashboard.model_meta.arch", "arch", selM.Architecture), ""), pick(hasM && selM.SizeBytes != nil, dlTRf("dashboard.model_meta.size_gib", "gib", formatGiB(derefOr(selM.SizeBytes))), ""))
+		v.modelSelectField("remote-benchmark-model-select", tr("common.model"), meta, &v.model, mOpts)
+		ndCol("remote-benchmark-engine-slot", 0, dlDo(func() { dlWarn(len(eOpts) == 0, tr("models.serve.drawer.no_engine")) }, func() { callIf(len(eOpts) > 0, eFld) }), s.MinHeight(60), sizeHeightTransition())
+	}
+	spSpec := speedConfigPanelSpec{noticeKey: "remote-speed-block-reason", maxCtx: pick(hasM, selM.ContextLength, (*int64)(nil)), reason: v.remoteSpeedBlockReason(node, selM, hasM), busy: v.actionBusy("start-remote-speed"), onStart: v.act(func() { v.startRemoteBenchmark(true) })}
+	candBody := func() {
+		avail, selB := remoteWorkspaceBundles(), v.remoteSelectedBundleIDs()
+		v.renderBundlePicker("remote-bundle-", "remote-bundle-required-slot", avail, false, len(selB))
+		dlDo(v.benchmarkReasoningView, func() { v.renderBenchmarkProcessInterference("remote-candidate-process-interference", true) }, func() { cardDivider() })()
+		can, lbl, busy, onGo := node.Online && !v.busy && !remoteNodeHasActiveJob(node) && hasM && v.engine != "" && len(selB) > 0, tr("dashboard.candidate.start"), v.actionBusy("start-remote-candidate"), v.act(func() { v.startRemoteBenchmark(false) })
+		dialogActionsRow(func() { primaryActionButton(lbl, busy).Disabled(!can).OnClick(onGo) })
+	}
+	bd := func(_ bool) {
+		callIf(v.task.failure != nil && !w.sweep, func() { errorView(v.task.failure) })
+		callIf(!v.sweepModeSwitchWithParams(dlDo(renderSel, func() { v.sweepSelection() })), dlDo(renderSel, func() { ndIf(w.selected, func() { v.renderSpeedConfigPanel(spSpec) }, candBody) }))
+	}
+	pipelineCard(design.PipelineCardOptions{Key: "remote-benchmark-wizard-" + id, ModeSwitch: func() { v.speedTypeSwitch() }, Steps: steps, Current: 2, Failed: v.task.failure != nil, StepCount: stepCount, StepKind: stepKind, RowLabel: tr(pick(w.sweep, "sweep.tab", pick(w.selected, "speed.task.progress_card", "dashboard.progress.row_label"))), Body: bd})
+}
+func (v *viewState) remoteSpeedBlockReason(node core.NodeSnapshot, model core.ModelAsset, hasModel bool) string {
+	eng, hasEng := v.findEngineAsset(v.engine)
+	k := cmp.Or(pick(!node.Online, "nodes.remote.offline", ""), pick(v.busy, "speed.block.busy", ""), pick(remoteNodeHasActiveJob(node), "speed.block.running", ""), pick(v.engine == "" || !hasEng, "speed.block.no_engine", ""), pick(eng.Kind == "local_installation", "speed.block.local_engine", ""), pick(!hasModel || !model.Available, "speed.error.model_missing", ""), pick(derefOr(model.ContextLength) > 0 && int64(v.speed.context) > derefOr(model.ContextLength), "core.context_speed.err.context_unsupported", ""))
+	return pick(k != "", dlTR(k), "")
+}
+func (v *viewState) startRemoteBenchmark(isSpeed bool) {
+	node, ctx := v.activeNode(), v.nodeContext()
+	id := node.Record.NodeID
+	callIf(node.Online && !v.busy && id != "" && v.model != "" && v.engine != "", func() {
+		if isSpeed {
+			w := v.ensureSpeedWorkspace()
+			fn, req := ndFn3E(v, v.nodes.startContextSpeedFn, (*core.Service).StartNodeContextSpeed), core.StartContextSpeedRequest{Model: v.model, Engine: v.engine, Context: w.context}
+			callIf(fn != nil, func() {
+				v.runRemoteSnap("start-remote-speed", id, false, func() (string, *core.ApiError, func()) {
+					t, err := fn(ctx, id, req)
+					ok := func() { w.current, w.opened, v.benchFlowOpen = ndSpd(id, t), nil, true }
+					return "", err, func() { v.onActiveNode(id, ok) }
+				})
 			})
-			cardDivider()
-			vStack(0, func() { s.downloadsView(scope) })
+			return
+		}
+		bnds, fn := v.remoteSelectedBundleIDs(), ndFn3E(v, v.nodes.startCandidateBenchmarkFn, (*core.Service).StartNodeCandidateBenchmark)
+		callIf(len(bnds) > 0 && fn != nil, func() {
+			reuseID := ""
+			if ex, ok := v.findRunningServiceByModelEngine(v.model, v.engine); ok && ex.State == "running" {
+				eng, hasE := v.findEngineAsset(v.engine)
+				m, hasM := v.findModelAsset(v.model)
+				rtCfg := inferyard.SupportsRuntimeConfig(cmp.Or(ex.Family, eng.Family, pick(hasE && eng.Kind != "local_installation", "llama-cpp", "")))
+				cSz := pick(rtCfg && ex.ContextSize <= 0, polystrataMinReusableContextSize, ex.ContextSize)
+				setIf(&reuseID, cSz <= 0 || cSz >= v.benchmarkDefaultContextForBundles(bnds, m, hasM, pick(rtCfg, polystrataMinReusableContextSize, defaultBenchmarkContextSize)), ex.ServiceID)
+			}
+			req := core.RemoteCandidateBenchmarkRequest{ModelName: v.model, EngineName: v.engine, Bundles: bnds, ReasoningMode: v.effectiveReasoningMode(), ReuseServiceID: reuseID, InitialExclusivity: v.pendingExclusivity}
+			v.clearPendingExclusivity()
+			v.runRemoteSnap("start-remote-candidate", id, false, func() (string, *core.ApiError, func()) {
+				t, err := fn(ctx, id, req)
+				callIf(err != nil, func() { v.updateView(func() { v.onActiveNode(id, func() { v.task.failure = err }) }) })
+				onOK := dlDo(func() { v.task.failure, v.benchFlowOpen = nil, false }, func() { callIf(t.TaskId != "", func() { v.selectRemoteTask(t.TaskId) }) })
+				return dlTR("dashboard.toast.run_started"), err, func() { v.onActiveNode(id, onOK) }
+			})
 		})
 	})
 }
-
-func (s *viewState) renderActiveLibraryDrawers() {
-	s.modelEngineDialog()
-	if s.remoteView() {
-		node := s.activeNode()
-		s.remoteModelDrawer(node, nodeAssetScan(node))
-		s.remoteEngineDrawer(node)
-		s.renderModelFamilyDrawer()
-		return
+func appendCapped[T any](xs []T, lim int, fn func(T) bool) {
+	for i, n := 0, 0; i < len(xs) && n < lim; i++ {
+		callIf(fn(xs[i]), func() { n++ })
 	}
-	s.standaloneDrawer()
-	s.standaloneStopDialog()
-	s.downloadsEngineDrawer()
-	s.downloadsModelDrawer()
-	s.renderModelFamilyDrawer()
 }
-
-func (s *viewState) activeEngineUpdateTaskActive(eng core.EngineAsset, upd core.EngineUpdateInfo) bool {
-	if !s.remoteView() {
-		return s.engineUpdateTaskActive(eng, upd)
-	}
-	node := s.activeNode()
-	targets := s.nodes.engineUpdateTargets[node.Record.NodeID]
-	sameFamilyCount := 0
-	if upd.Action == core.EngineUpdateActionVenv && strings.TrimSpace(eng.Family) != "" {
-		for _, other := range s.activeRegistry().Engines {
-			if strings.EqualFold(strings.TrimSpace(other.Family), strings.TrimSpace(eng.Family)) {
-				sameFamilyCount++
+func (v *viewState) renderBenchmarkRecentSection(isRem bool, tasks []core.RunTask, lk sweepRunLookup) {
+	t, hist := design.TokensOf(), ([]core.RunSummary)(nil)
+	callIf(!isRem, func() { hist = v.historyRuns() })
+	tip, open, hA := tr("benchmarks.recent.view_all_history"), v.act(func() { v.historyFromFlow, v.benchmarksTab = false, benchmarksTabHistory }), s.Of(dlFill, s.MinHeight(t.Control.MD), s.Align(s.Center), s.Gap(t.Space.Rel.Tight))
+	hB := dlDo(func() { heading(tr("benchmarks.group.recent"), 3).Style(dlGrow) }, func() { dlIconBtn(!isRem && len(hist) > 0, outlineIconButton, remixicon.History, tip, "", false, open) })
+	vStack(t.Space.Rel.Group, dlDo(func() { ndTipGrp(hB, hA) }, func() {
+		staggerColumn("benchmarks-recent-list", t.Space.Rel.Group, func(items *design.StaggerList) {
+			nid, seen, repByTask, found := v.activeNodeID(), map[string]bool{}, map[string]string{}, false
+			setR := func(k, val string) { callIf(k != "" && val != "", func() { repByTask[k] = val }) }
+			dlEach(pick(isRem, v.activeNode().Jobs, nil), func(j core.RemoteNodeJob) { setR(j.Task.TaskId, j.RemoteReportID) })
+			add := func(ok bool, k string, fn func(), ks ...string) bool {
+				dlEach(pick(ok, ks, nil), func(x string) { callIf(x != "", func() { seen[x] = true }) })
+				callIf(ok, func() { found = true; items.Item(k, fn) })
+				return ok
 			}
-		}
-	}
-	for _, dl := range node.Downloads {
-		if terminal(dl.State) || dl.Kind != "engine" {
-			continue
-		}
-		if owner, tracked := targets[dl.TaskID]; tracked {
-			if owner == eng.Name {
-				return true
-			}
-			continue
-		}
-		if upd.DownloadURL != "" {
-			if strings.EqualFold(dl.SourceURL, upd.DownloadURL) {
-				return true
-			}
-			continue
-		}
-		if upd.Action == core.EngineUpdateActionVenv && sameFamilyCount > 1 {
-			continue
-		}
-		if wantTitle := strings.TrimSpace(upd.Family + " " + upd.LatestVersion); wantTitle != "" && strings.EqualFold(strings.TrimSpace(dl.Title), wantTitle) {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *viewState) checkActiveEngineUpdates() {
-	if !s.remoteView() {
-		s.checkEngineUpdatesAction()
-		return
-	}
-	node := s.activeNode()
-	nodeID := node.Record.NodeID
-	if !node.Online || nodeID == "" {
-		return
-	}
-	checkFn := s.nodes.checkEngineUpdatesFn
-	if checkFn == nil && s.service != nil {
-		checkFn = s.service.CheckNodeEngineUpdates
-	}
-	if checkFn == nil {
-		return
-	}
-	setMap(&s.nodes.engineUpdatesChecking, nodeID, true)
-	s.performRemoteAction("check-node-engine-updates", func() (string, *core.ApiError) {
-		status, err := checkFn(s.nodeContext(), nodeID)
-		s.updateView(func() {
-			delete(s.nodes.engineUpdatesChecking, nodeID)
-			setMap(&s.nodes.engineUpdates, nodeID, status)
+			appendCapped(tasks, 5, func(tk core.RunTask) bool {
+				rid := repByTask[tk.TaskId]
+				return add(terminal(tk.State) && lk.sweepIDForTask(tk) == "", "recent-task-"+tk.TaskId, func() { v.renderBenchmarkTaskRowWithLookup(tk, lk) }, dlCleanPtr(tk.RunPath), tk.TaskId, emptyText(tk.RunId), rid, pick(rid != "", core.RemoteReportReference(nid, rid), ""))
+			})
+			appendCapped(v.sweeps, 5, func(rc core.SweepRecord) bool {
+				return add((rc.State == core.SweepStateCompleted || rc.State == core.SweepStateCancelled) && v.sweepOnActiveNode(rc), "recent-sweep-"+rc.ID, func() { v.renderSweepListRow(rc) })
+			})
+			var spH []*speedTask
+			callIf(!isRem && v.speed != nil, func() { spH = v.speed.history })
+			appendCapped(spH, 5, func(r *speedTask) bool {
+				return add(r != nil && r.nodeID == "" && !r.active() && !seen[r.id], "recent-speed-"+r.id, func() { v.renderBenchmarkTaskRowWithLookup(r.toRunTask(), lk) }, r.id)
+			})
+			ic, repB, uSt := func() { decorIcon(remixicon.FileText, 16, t.Color.FgSecondary) }, func() { dlSoft(tr("common.report"), dlSS) }, s.Of(s.AlignSelf(s.Center), s.Background(t.Color.Sunken), s.BorderWidth(1), s.BorderColor(t.Color.BorderSubtle))
+			callIf(isRem, func() {
+				appendCapped(v.reportSummaries(), 5, func(u core.UnifiedReportSummary) bool {
+					ok := u.NodeID == nid && !seen[u.ReportRef] && (u.RemoteReportID == "" || !seen[u.RemoteReportID]) && !reportAlreadyListed(u.ReportSummary, seen) && lk.sweepIDForUnifiedReport(u) == ""
+					mk := func(r float32) listRowOptions {
+						return listRowOptions{Leading: func() { centerBox(32, 32, ic).Style(s.Radius(r), uSt) }, Title: reportHeadingFor(u.ReportSummary), Subtitle: reportSubheadingFor(u.ReportSummary), Trailing: repB, OnClick: v.act(func() { v.openReport(u.ReportRef) })}
+					}
+					return add(ok, "recent-urep-"+u.ReportRef, func() { compactListRowCard("bench-recent-urep-"+u.ReportRef, mk, nil) })
+				})
+			})
+			appendCapped(pick(!isRem, v.reports, nil), 5, func(rp core.ReportSummary) bool {
+				return add(!reportAlreadyListed(rp, seen) && lk.sweepIDForReport(rp) == "", "recent-rep-"+cmp.Or(rp.ReportId, rp.Path), func() { v.renderRecentReportRowWithLookup(rp, lk) }, append(slices.Clone(rp.RunIds), mapTo(rp.RunPaths, dlCleanPtr)...)...)
+			})
+			appendCapped(hist, 5, func(r core.RunSummary) bool {
+				p := cleanMatchPath(r.Path)
+				return add((p == "" || !seen[p]) && (r.RunId == "" || !seen[r.RunId]) && lk.sweepIDForRun(r) == "", "recent-hist-"+cmp.Or(r.RunId, p), func() { v.renderRecentHistoryRunRowWithLookup(r, lk) }, p, r.RunId)
+			})
+			callIf(!found, func() { items.Item("recent-empty", func() { secondaryCaption(tr("benchmarks.group.recent_empty")) }) })
 		})
-		if err != nil {
-			return "", err
-		}
-		if status.UpdatableCount > 0 {
-			return l10n.TRf("models.engine.toast.check_found", "count", status.UpdatableCount), nil
-		}
-		return l10n.TR("models.engine.toast.check_up_to_date"), nil
-	})
+	}))
 }
-
-func (s *viewState) startRemoteEngineUpdateByName(node core.NodeSnapshot, engName string) {
-	nodeID := node.Record.NodeID
-	if !node.Online || nodeID == "" || strings.TrimSpace(engName) == "" {
-		return
+func (v *viewState) localExitedNotices() []core.ServiceExitNotice {
+	return pick(len(v.exitedNotices) > 0, v.exitedNotices, pick(v.exitedNotice != nil, []core.ServiceExitNotice{derefOr(v.exitedNotice)}, ([]core.ServiceExitNotice)(nil)))
+}
+func (v *viewState) activeRuntimeSlice() core.NodeRuntimeSlice {
+	id := v.requestedNodeID()
+	if v.nodeReadAPI() != nil {
+		sn, ok := v.runtimeRead.guard.CurrentFor(id)
+		return pick(ok, sn, core.NodeRuntimeSlice{NodeID: id, DisplayName: id, IsRemote: id != core.LocalNodeID, Online: id == core.LocalNodeID})
 	}
-	if s.nodes.updateEngineFn == nil && s.service != nil {
-		req, err := s.service.BuildNodeEngineUpdateRequest(nodeID, engName)
-		if err != nil {
-			s.submissionFailed(err)
-			return
-		}
-		s.requestNodeDownloadWithTarget(node, req, engName, nil)
-		return
+	if a := v.activeNode(); a.Record.NodeID != core.LocalNodeID {
+		return core.ProjectRemoteRuntimeSlice(a)
 	}
-	updateFn := s.nodes.updateEngineFn
-	if updateFn == nil {
-		return
+	return core.ProjectLocalRuntimeSlice(v.activeNode().Record.DisplayName, v.managedServices, v.engineState, v.localExitedNotices(), v.tasks)
+}
+func (v *viewState) runtimeNodeSnapshot(rt core.NodeRuntimeSlice) core.NodeSnapshot {
+	n, ok := v.findNode(rt.NodeID)
+	setIf(&n, !ok, ndSnap{Record: core.NodeRecord{NodeID: rt.NodeID}})
+	n.Online, n.Record.DisplayName = rt.Online, cmp.Or(n.Record.DisplayName, rt.DisplayName, pick(ok, "", rt.NodeID))
+	return n
+}
+func (v *viewState) activeLauncherStatus() (bool, string) {
+	return ndPick(v, v.activeNodeOnline(), v.serveSupported), pick(!v.remoteView() && !v.serveSupported && !v.serveProbing, "models.serve.blocked.cli_outdated", "")
+}
+func (v *viewState) activeRecentServices() []core.ServicePreset {
+	id := v.activeNodeID()
+	_, ok := v.nodes.recentServices[id]
+	callIf(v.remoteView() && !ok && v.service != nil, func() { setMap(&v.nodes.recentServices, id, v.service.RecentNodeServices(id)) })
+	return ndPick(v, v.nodes.recentServices[id], v.recentServices)
+}
+func (v *viewState) refreshActiveRecentServicesCache() {
+	svc, id := v.service, v.activeNodeID()
+	callIf(svc != nil && !v.remoteView(), func() { v.recentServices = svc.RecentServices() })
+	callIf(svc != nil && v.remoteView(), func() { setMap(&v.nodes.recentServices, id, svc.RecentNodeServices(id)) })
+}
+func (v *viewState) removeActiveRecentPresetsLocal(keys []core.ServicePresetKey) int {
+	id := v.activeNodeID()
+	isLoc, tgts := id == "" || id == core.LocalNodeID, make(map[core.ServicePresetKey]bool, len(keys))
+	list := pick(isLoc, v.recentServices, v.nodes.recentServices[id])
+	dlEach(keys, func(k core.ServicePresetKey) {
+		tgts[core.ServicePresetKey{Model: trim(k.Model), Engine: trim(k.Engine), PresetName: trim(k.PresetName)}] = true
+	})
+	kept, ok := slices.DeleteFunc(slices.Clone(list), func(it core.ServicePreset) bool { return tgts[recentPresetKey(it)] }), len(list) > 0 && len(keys) > 0
+	ndIf(isLoc, func() { callIf(ok, func() { v.recentServices = kept }) }, func() { callIf(ok && v.nodes.recentServices != nil, func() { v.nodes.recentServices[id] = kept }) })
+	return len(list) - len(kept)
+}
+func upsertServicePresetSlice(existing []core.ServicePreset, p core.ServicePreset) []core.ServicePreset {
+	p.PresetName = trim(p.PresetName)
+	return append([]core.ServicePreset{p}, slices.DeleteFunc(slices.Clone(existing), func(x core.ServicePreset) bool {
+		return x.Model == p.Model && x.Engine == p.Engine && trim(x.PresetName) == p.PresetName
+	})...)
+}
+func (v *viewState) upsertActiveRecentServiceLocal(p core.ServicePreset) {
+	rem := func() {
+		p.NodeID = v.activeNodeID()
+		setMap(&v.nodes.recentServices, p.NodeID, upsertServicePresetSlice(v.nodes.recentServices[p.NodeID], p))
 	}
-	s.performRemoteAction("update-node-engine", func() (string, *core.ApiError) {
-		task, err := updateFn(s.nodeContext(), nodeID, engName)
-		if err != nil {
-			return "", err
-		}
-		nodeSnap := s.captureNodeStateSnapshot(false)
-		s.updateView(func() {
-			if task.TaskID != "" {
-				setNestedMap(&s.nodes.engineUpdateTargets, nodeID, task.TaskID, engName)
-			}
-			s.applyNodeStateSnapshot(nodeSnap)
+	ndIf(!v.remoteView(), func() { v.upsertRecentServiceLocal(p) }, rem)
+}
+func (v *viewState) openServiceParamsDrawerForModel(m core.ModelAsset) {
+	callIf(!v.remoteView(), v.verifyTaskEngines)
+	v.refreshDrawerMemorySnapshot()
+	nm := cmp.Or(m.Name, remotePathBase(m.Path))
+	eng := v.defaultServiceEngineForModel(nm)
+	v.serviceParams = serviceParamsDrawerState{open: true, mode: serviceParamsModeNew, engine: eng, model: nm}
+	v.applyPresetForSelection(nm, eng)
+}
+func (v *viewState) launchRemoteStandaloneRequestOnPage(origin, nid string, req core.StandaloneStartRequest) {
+	callIf(nid != "", func() {
+		sa, fn := &v.standalone, ndFn3E(v, v.nodes.startTargetServiceFn, (*core.Service).StartTargetService)
+		sa.drawerOpen, v.serviceParams.open = false, false
+		sa.setPreparingForNode(nid, req.Model, fn != nil, v.activeNodeID())
+		v.onActiveNode(nid, func() {
+			sa.lastModel = req.Model
+			setMap(&sa.lastParams, req.Model, standaloneAttempt{engine: req.Engine, context: req.ContextSize})
+			sa.setLastErrorForTarget(req.Model, nid, req.Engine, nil)
 		})
-		return l10n.TRf("models.engine.toast.update_started", "name", engName), nil
-	})
-}
-
-func (s *viewState) updateActiveEngine(eng core.EngineAsset, upd core.EngineUpdateInfo) {
-	if !s.remoteView() {
-		s.startOneClickEngineUpdate(eng, upd)
-		return
-	}
-	s.startRemoteEngineUpdateByName(s.activeNode(), eng.Name)
-}
-
-func (s *viewState) resetTargetTransientSelections() {
-	s.clearModelsReturn()
-	s.modelCatalog.engineFilter, s.modelCatalog.engineName, s.modelCatalog.drawerOpen = "all", "", false
-	s.modelLibrary.catalogPage = 0
-	s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = "all", "", 0
-	s.nodes.catalog, s.nodes.catalogNodeID = nil, ""
-	s.nodes.remoteCustomURL, s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradePath = "", "", "", ""
-	s.nodes.remoteEngineUpgradeExplicit = false
-	s.nodes.remoteEngineSelection = downloadsUIState{}
-	s.nodes.serviceFormOpen, s.nodes.benchmarkFormOpen, s.nodes.cleanNodeConfirm, s.nodes.logOpen = false, false, false, false
-	s.nodes.serviceModel, s.nodes.serviceEngine, s.nodes.serviceContext, s.nodes.servicePort, s.nodes.benchmarkConfigs = "", "", "", "", ""
-	s.nodes.logReqSeq++
-	s.cleanArtifactsConfirm, s.serviceParams.open, s.serviceUsage.open, s.standalone.drawerOpen, s.overviewHwExpanded = false, false, false, false, false
-	s.failure, s.failurePage = nil, ""
-	s.standalone.resetNodeScopedState()
-	s.standalone.syncPreparingView(s.activeNodeID())
-	s.extCheckDialog, s.pendingDeletePreset, s.pendingDestructive, s.pendingModelDownload, s.pendingProcessClose, s.resumeSource = extConnCheckDialogState{}, nil, destructiveRequest{}, nil, pendingProcessCloseState{}, nil
-	s.pendingTaskSelection, s.skipAutoModelAdopt = nil, false
-	s.probeReuseSeq++
-	s.probingReuse = false
-	if s.sweep != nil {
-		s.sweep.confirmServices = nil
-	}
-	if s.speed != nil && s.speed.current != nil && !s.speed.current.active() {
-		s.speed.current = nil
-	}
-	s.closeOpenedReport()
-	s.nodes.compareOpen, s.benchFlowOpen, s.detailID = false, false, ""
-}
-
-func sanitizeRemoteOutName(raw string) string {
-	var b strings.Builder
-	for _, r := range strings.TrimSpace(raw) {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('-')
-		}
-	}
-	return strings.Trim(b.String(), "-")
-}
-
-func remoteEngineMatchesBuild(eng core.EngineAsset, familyID string, release core.EngineRelease, build core.EnginePlatformBuild) bool {
-	if !strings.EqualFold(strings.TrimSpace(eng.Family), familyID) {
-		return false
-	}
-	if familyID != "llama-cpp" {
-		return true
-	}
-	wantCUDA := strings.Contains(strings.ToLower(build.Variant), "cuda") || strings.Contains(strings.ToLower(build.Profile), "cuda")
-	if wantCUDA != strings.Contains(strings.ToLower(eng.Distribution), "cuda") {
-		return false
-	}
-	engPrism := strings.Contains(strings.ToLower(eng.Version), "prism") || strings.Contains(strings.ToLower(eng.Distribution), "prism")
-	relPrism := strings.Contains(strings.ToLower(release.Version), "prism") || strings.Contains(strings.ToLower(release.Distribution), "prism")
-	return engPrism == relPrism
-}
-
-func remoteEngineRequestForTarget(node core.NodeSnapshot, family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild, explicitMode bool, explicitReplacePath string) (core.NodeDownloadStartRequest, string, bool) {
-	req := remoteEngineRequest(node, family, release, build)
-	reg := core.ProjectNodeRegistry(node)
-	isNewer := func(installedVer string) bool {
-		c, ok := core.CompareEngineVersions(installedVer, release.Version)
-		return ok && c < 0
-	}
-	if explicitMode {
-		explicit := strings.TrimSpace(explicitReplacePath)
-		for _, eng := range reg.Engines {
-			if explicit != "" && eng.Path == explicit && eng.Deletable && isNewer(eng.Version) {
-				req.Upgrade, req.ReplacePath = true, eng.Path
-				return req, eng.Name, true
-			}
-		}
-		return req, "", false
-	}
-	var matches []core.EngineAsset
-	for _, eng := range reg.Engines {
-		if eng.Deletable && remoteEngineMatchesBuild(eng, family.ID, release, build) && isNewer(eng.Version) {
-			matches = append(matches, eng)
-		}
-	}
-	if len(matches) == 1 {
-		req.Upgrade, req.ReplacePath = true, matches[0].Path
-		return req, matches[0].Name, true
-	}
-	return req, "", false
-}
-
-func remoteEngineExactBuildInstalled(node core.NodeSnapshot, family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild) bool {
-	for _, eng := range core.ProjectNodeRegistry(node).Engines {
-		if remoteEngineMatchesBuild(eng, family.ID, release, build) {
-			if c, ok := core.CompareEngineVersions(eng.Version, release.Version); ok && c == 0 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (s *viewState) syncRemoteSpeedCurrent(node core.NodeSnapshot) {
-	w := s.speed
-	if w == nil || w.current == nil || w.current.nodeID != node.Record.NodeID {
-		return
-	}
-	for _, job := range node.Jobs {
-		if job.Task.TaskId == w.current.id && job.Task.ContextSpeed != nil {
-			updated := speedFromTask(job.Task)
-			updated.nodeID = node.Record.NodeID
-			preserveSpeedResult(w.current, updated)
-			w.current = updated
-			return
-		}
-	}
-}
-
-func (s *viewState) syncRemoteSpeedHistory() {
-	w := s.ensureSpeedWorkspace()
-	var localOnly, remoteItems []*speedTask
-	for _, item := range w.history {
-		if item != nil && item.nodeID == "" {
-			localOnly = append(localOnly, item)
-		}
-	}
-	for _, snap := range s.nodes.snapshots {
-		if snap.Record.NodeID == "" || snap.Record.NodeID == core.LocalNodeID {
-			continue
-		}
-		for _, job := range snap.Jobs {
-			if job.Task.Kind != "context_speed" || job.Task.ContextSpeed == nil {
-				continue
-			}
-			r := speedFromTask(job.Task)
-			r.nodeID = snap.Record.NodeID
-			if w.current != nil && w.current.nodeID == snap.Record.NodeID && w.current.id == r.id {
-				preserveSpeedResult(w.current, r)
-				w.current = r
-			}
-			remoteItems = append(remoteItems, r)
-		}
-	}
-	w.history = append(localOnly, remoteItems...)
-}
-
-func (s *viewState) cancelRemoteBenchmarkJob(actionKey, nodeID, jobID, toastKey string, afterSync func()) {
-	if nodeID == "" || jobID == "" {
-		return
-	}
-	cancelFn := s.nodes.cancelBenchmarkFn
-	if cancelFn == nil && s.service != nil {
-		cancelFn = s.service.CancelNodeBenchmark
-	}
-	if cancelFn == nil {
-		return
-	}
-	s.performRemoteAction(actionKey, func() (string, *core.ApiError) {
-		if _, err := cancelFn(s.nodeContext(), nodeID, jobID); err != nil {
-			return "", err
-		}
-		nodeSnap := s.captureNodeStateSnapshot(false)
-		s.updateView(func() {
-			s.applyNodeStateSnapshot(nodeSnap)
-			if afterSync != nil {
-				afterSync()
-			}
+		callIf(fn != nil, func() {
+			go func() {
+				st, err := fn(v.nodeContext(), nid, req)
+				v.applyNodeSnapUI(false, func() {
+					sa.setPreparingForNode(nid, req.Model, false, v.activeNodeID())
+					v.onActiveNode(nid, func() {
+						sa.setLastErrorForTarget(req.Model, nid, req.Engine, err)
+						sa.bannerRepairTarget = pick(err != nil, standaloneRepairTarget{nodeID: nid, model: req.Model, engine: req.Engine}, standaloneRepairTarget{})
+						callIf(err != nil, func() { v.failure, v.failurePage = err, origin })
+						callIf(err == nil, dlDo(func() { v.markServiceExpanded(serviceKey(st)) }, func() { v.enqueueStatusToast(dlTR("models.serve.toast.started")) }))
+					})
+				})
+			}()
 		})
-		return l10n.TR(toastKey), nil
 	})
 }
-
-func (s *viewState) cancelRemoteSpeed(nodeID, id string) {
-	s.cancelRemoteBenchmarkJob("cancel-remote-speed", nodeID, id, "speed.toast.cancel_requested", nil)
+func (v *viewState) stopRemoteManagedServiceByID(sid string) {
+	id, fn := v.activeNodeID(), ndFn3E(v, v.nodes.stopTargetServiceFn, (*core.Service).StopTargetService)
+	run := func() *core.ApiError { _, err := fn(v.nodeContext(), id, sid); return err }
+	callIf(id != "" && trim(sid) != "" && fn != nil, func() { v.runNodeSimple("stop-remote-service", dlTR("models.serve.toast.stopping"), run) })
 }
-
-func (s *viewState) openRemoteSpeed(nodeID string, task core.RunTask) {
-	r := speedFromTask(task)
-	r.nodeID = nodeID
-	s.openRemoteSpeedTask(r)
-}
-
-func (s *viewState) openRemoteSpeedTask(selected *speedTask) {
-	if selected == nil || selected.nodeID == "" {
-		return
-	}
-	w := s.ensureSpeedWorkspace()
-	s.closeOpenedReport()
-	s.selected, s.reportsTab = "reports", reportsTabSpeed
-	readFn := s.nodes.readContextSpeedFn
-	if readFn == nil && s.service != nil {
-		readFn = s.service.ReadNodeContextSpeed
-	}
-	if readFn == nil {
-		cp := *selected
-		cp.samples, cp.summary, cp.result = nil, nil, nil
-		w.opened = &cp
-		return
-	}
-	nodeID, taskID := selected.nodeID, selected.id
-	s.loadSpeedTaskAsync(selected, func() (inferyard.ContextSpeedResult, *core.ApiError) {
-		return readFn(s.nodeContext(), nodeID, taskID)
+func (v *viewState) stopRemoteServiceOnPageThen(origin, nid, sid string, after func()) {
+	fn := ndFn3E(v, v.nodes.stopTargetServiceFn, (*core.Service).StopTargetService)
+	ndIf(fn == nil, after, func() {
+		go func() {
+			stopCtx, cancel := context.WithTimeout(v.nodeContext(), 15*time.Second)
+			defer cancel()
+			_, err := fn(stopCtx, nid, sid)
+			v.applyNodeSnapUI(false, func() {
+				callIf(err == nil, after)
+				callIf(err != nil && nid != "", func() { v.standalone.clearPreparingForNode(nid, v.activeNodeID()) })
+				callIf(err != nil, func() { v.onActiveNode(nid, func() { v.failure, v.failurePage = err, origin }) })
+			})
+		}()
 	})
 }
-
-func (s *viewState) selectRemoteTask(id string) {
-	s.syncViewedDetailTask(id)
-	s.selected, s.benchFlowOpen, s.detailID = "benchmarks", false, id
-	s.refreshRemoteViewedDetail()
-}
-
-func (s *viewState) refreshRemoteViewedDetail() {
-	if !s.remoteView() || s.detailID == "" {
+func (v *viewState) dismissRemoteExitNotice(nid, noticeID string) {
+	if v.service != nil {
+		go func() { _ = v.service.DismissTargetExitedServiceNotice(nid, noticeID); v.syncNodeStateFromBG(false) }()
 		return
 	}
-	nodeID := s.activeNodeID()
-	if s.nodes.nodeRunDetailFn != nil {
-		if d, err := s.nodes.nodeRunDetailFn(nodeID, s.detailID); err == nil {
-			s.detail, s.detailError = &d, nil
-			return
-		}
-	}
-	if s.service != nil {
-		if d, err := s.service.NodeRunDetail(nodeID, s.detailID); err == nil {
-			s.detail, s.detailError = &d, nil
-			return
-		}
-	}
-	for _, job := range s.activeNode().Jobs {
-		if job.Task.TaskId == s.detailID {
-			d := core.RunTaskDetail{Task: job.Task, Progress: job.Progress, Resources: job.Resources}
-			s.detail, s.detailError = &d, nil
-			return
-		}
-	}
+	rm := func(n core.ServiceExitNotice) bool { return noticeID == "" || n.ID == noticeID }
+	v.updateNodeSnap(nid, func(sn *ndSnap) { sn.ExitNotices = slices.DeleteFunc(sn.ExitNotices, rm) })
 }
-
-func (s *viewState) cancelRemoteTaskByID(jobID string) {
-	s.cancelRemoteBenchmarkJob("cancel-remote-job", s.activeNodeID(), jobID, "dashboard.toast.cancel_requested", s.refreshRemoteViewedDetail)
+func ndTipCardBtn(danger bool, icon func() *ui.SVG, tip, lbl string, dis bool, fn func()) {
+	mk := pick(danger, cardDangerIconButton, cardGhostIconButton)
+	iconButtonWithTooltip(tip, func() ui.Element { return mk(icon, "").Label(lbl).Disabled(dis) }).OnClick(fn)
+}
+func (v *viewState) renderServiceCardActionsAndTunnel(st core.EngineState, modelName, engineTitle string, innerR float32, multi bool) {
+	t, rt, act := design.TokensOf(), v.activeRuntimeSlice(), ndActCtx(pick(multi, " · "+modelName, ""))
+	gw, tgtKey := v.gatewayStatusSnapshot(), v.serviceGatewayTargetKey(rt, st)
+	uiURL, webReason, locURL, canWeb, hasLoc := "", pick(rt.IsRemote, tr("nodes.remote.usage_requires_tunnel"), ""), "", false, false
+	if !rt.IsRemote {
+		uiURL, canWeb, webReason = serviceWebUIInfo(st)
+		locURL, hasLoc = serviceLocalURL(st)
+	} else if tn := v.tunnelForService(rt.NodeID, st.ServiceID); tn != nil {
+		locURL, hasLoc, webReason = tn.LocalURL, true, ""
+		callIf(st.State == "running", func() { uiURL, canWeb, webReason = webUIInfoForURL(st, dlTrimSfx(tn.LocalURL, "/v1"), true) })
+	}
+	svcKey, served := serviceKey(st), cmp.Or(trim(st.ServedModel), modelName)
+	canChat, canLogs := st.State == "running" && (!rt.IsRemote || rt.Online) && !v.busy && !v.chatTargetSwitchBlocked(v.chatServiceTargetID(st)), (!rt.IsRemote && st.LogPath != "") || (rt.IsRemote && rt.Online && st.ServiceID != "")
+	overflow := []moreMenuItem{{Label: tr("workspace.benchmark"), Icon: remixicon.Gauge, Disabled: (rt.IsRemote && !rt.Online) || v.probingReuse || v.busy, OnClick: func() { v.startBenchmarkForManagedService(st) }}, {Label: tr("common.usage_examples"), Icon: remixicon.Code, Disabled: !hasLoc, OnClick: func() { callIf(hasLoc, func() { v.openServiceUsageDrawer(locURL, served, engineTitle) }) }}}
+	pushIf(&overflow, tgtKey != "" && len(gw.Routes) > 1 && gatewayHasRoute(gw, tgtKey) && !isCurrentGatewayTarget(gw, tgtKey), moreMenuItem{Label: tr("services.magpie.action.set_current"), Icon: remixicon.Star, OnClick: func() { v.setCurrentGatewayTarget(tgtKey) }})
+	overflow = append(overflow, moreMenuItem{Label: tr("services.card.action.log"), Icon: remixicon.FileText, Disabled: !canLogs, OnClick: func() { callIf(canLogs, func() { v.openServiceLog(st) }) }})
+	best, _ := v.bestSpeedForService(st)
+	pushIf(&overflow, best != nil && best.ReportRef != "", moreMenuItem{Label: tr("common.action.view_report"), Icon: remixicon.FileSearch, DividerBefore: true, OnClick: func() { v.openReport(best.ReportRef) }})
+	hWrap(t.Space.Rel.Tight, func() {
+		v.renderServiceEndpointCopyChip(st, innerR)
+		ui.Box().Style(dlGrow)
+		tooltipRow(t.Space.Rel.Atomic, func() {
+			tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, tr("chat.nav.label")).Label(act.aria(tr("services.card.action.chat"))).Disabled(!canChat).OnClick(v.act(func() { v.openChatForService(st) }))
+			ndTipCardBtn(false, remixicon.ExternalLink, cmp.Or(webReason, tr("common.action.open_web_ui")), act.aria(tr("common.action.open_web_ui")), !canWeb, v.act(func() { callIf(canWeb, func() { v.openEngineWebUI(uiURL) }) }))
+			pT, pA, pD, pC := tr("common.params"), act.aria(tr("services.card.action.params")), rt.IsRemote && !rt.Online, v.act(func() { v.openServiceParamsDrawerForService(st) })
+			dlKeyed(rt.IsRemote || st.Origin == core.EngineOriginStandalone || v.serveSupported, "svc-act-params-"+svcKey, collapseTransition(), func() { cardGhostIconButton(remixicon.SlidersHorizontal, pT).Label(pA).Disabled(pD).OnClick(pC) })
+			q, stopLbl := v.activeQueueActivity(), tr("common.stop")
+			stopDis, stopOpt := !v.serviceStopEnabled(st, q.active()), destructiveOption{kind: pick(st.ServiceID != "", destructiveStopService, destructiveStopEngine), id: cmp.Or(st.ServiceID, "header")}
+			stopTip, onStop := cmp.Or(pick(stopDis && q.active(), tr("engine.tooltip.stop_busy_run"), ""), stopLbl), v.act(func() { v.pendingDestructive = v.destructiveRequestFor(stopOpt) })
+			keyedWrap("svc-act-stop-"+svcKey, siblingPositionTransition(), func() { ndTipCardBtn(true, remixicon.Square, stopTip, act.aria(stopLbl), stopDis, onStop) })
+			moreMenuButton(moreMenuOptions{ID: "svc-" + svcKey, Tooltip: act.aria(tr("common.more")), Items: overflow})
+		})
+	}).Style(dlMin0)
+	collapseReveal("remote-tunnel-bar-"+st.ServiceID, rt.IsRemote && st.Port > 0, t.Space.Rel.Atomic, func() { v.remoteTunnelBar(rt.NodeID, st.ServiceID, st.Port) })
 }

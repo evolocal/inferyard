@@ -3,8 +3,10 @@ package matrix
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 
 	"inferyard/internal/contracts/schemas"
 	"inferyard/internal/evidence"
+	"inferyard/internal/supervisor/proctree"
 )
 
 const (
@@ -22,15 +25,10 @@ const (
 	mcpLogScanMaxBytes = 4 * 1024 * 1024
 )
 
-var (
-	mcpTrialStates      = []string{"done", "failed", "smoke_blocked", "running", "pending"}
-	mcpStartedMarkerRaw = []byte(StartedMarker)
-)
+var mcpStartedMarkerRaw = []byte(StartedMarker)
 
 // ToolError is a stable, credential-free error returned as an MCP tool error result.
-type ToolError struct {
-	Message string
-}
+type ToolError struct{ Message string }
 
 func (e *ToolError) Error() string { return e.Message }
 
@@ -40,7 +38,48 @@ type SpawnedProcess interface {
 	Poll() (exited bool, exitCode int)
 }
 
-// MCPTools implements the exact 4 CLI MCP tools: schema, matrix_validate, matrix_start, matrix_status.
+type detachedChild struct {
+	pid      int
+	mu       sync.Mutex
+	exited   bool
+	exitCode int
+}
+
+func (c *detachedChild) PID() int { return c.pid }
+func (c *detachedChild) Poll() (bool, int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.exited, c.exitCode
+}
+
+func spawnDetachedMatrix(argv []string, logFile *os.File, token string) (SpawnedProcess, error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	cmd.Env = append(os.Environ(), StartTokenEnv+"="+token, "INFERYARD_NO_DAEMON=1")
+	_ = proctree.IsolateProcess(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	child := &detachedChild{pid: cmd.Process.Pid}
+	go func() {
+		err := cmd.Wait()
+		code := 0
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				code = exitErr.ExitCode()
+			} else {
+				code = -1
+			}
+		}
+		child.mu.Lock()
+		child.exited, child.exitCode = true, code
+		child.mu.Unlock()
+	}()
+	return child, nil
+}
+
+// MCPTools implements the 4 CLI MCP tools: schema, matrix_validate, matrix_start, matrix_status.
 type MCPTools struct {
 	Version      string
 	StartTimeout time.Duration
@@ -53,94 +92,63 @@ type MCPTools struct {
 }
 
 type mcpToolDef struct {
-	Name        string
-	Description string
-	InputSchema map[string]any
-	Handler     func(map[string]any) (any, error)
+	Name, Description string
+	InputSchema       map[string]any
+	Handler           func(map[string]any) (any, error)
 }
 
-// NewMCPTools creates an MCPTools instance with default OS process spawning and timeouts.
 func NewMCPTools(version string) *MCPTools {
 	if version == "" {
 		version = DefaultVersion
 	}
-	return &MCPTools{
-		Version:      version,
-		StartTimeout: mcpStartTimeout,
-		PollInterval: mcpPollInterval,
-		Executable:   os.Executable,
-		Spawn:        spawnDetachedMatrix,
-	}
+	return &MCPTools{Version: version, StartTimeout: mcpStartTimeout, PollInterval: mcpPollInterval, Executable: os.Executable, Spawn: spawnDetachedMatrix}
 }
 
 func (t *MCPTools) defs() []mcpToolDef {
-	planInput := map[string]any{
-		"plan":      map[string]any{"type": "object", "description": "matrix_plan document (or pass plan_path)"},
-		"plan_path": map[string]any{"type": "string", "description": "path to a matrix_plan JSON file"},
-	}
+	planPathProp := map[string]any{"type": "string", "description": "path to a matrix_plan JSON file"}
 	outProp := map[string]any{"type": "string", "description": "matrix output directory"}
 	return []mcpToolDef{
 		{
-			Name:        "schema",
-			Description: "Return the JSON Schema of matrix_plan or matrix_summary.",
+			Name: "schema", Description: "Return the JSON Schema of matrix_plan or matrix_summary.",
 			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"name": map[string]any{"type": "string", "enum": []string{"matrix_plan", "matrix_summary"}},
-				},
-				"required": []string{"name"},
+				"type": "object", "required": []string{"name"},
+				"properties": map[string]any{"name": map[string]any{"type": "string", "enum": []string{"matrix_plan", "matrix_summary"}}},
 			},
 			Handler: t.handleSchema,
 		},
 		{
-			Name:        "matrix_validate",
-			Description: "Validate a matrix plan and list its trial ids without touching any service.",
+			Name: "matrix_validate", Description: "Validate a matrix plan and list its trial ids without touching any service.",
 			InputSchema: map[string]any{
-				"type":       "object",
-				"properties": planInput,
+				"type": "object", "properties": map[string]any{
+					"plan": map[string]any{"type": "object", "description": "matrix_plan document (or pass plan_path)"}, "plan_path": planPathProp,
+				},
 			},
 			Handler: t.handleValidate,
 		},
 		{
-			Name:        "matrix_start",
-			Description: "Start `inferyard matrix run` in the background and return immediately. Reuse the same plan_path and out to resume. Poll with matrix_status.",
+			Name: "matrix_start", Description: "Start `inferyard matrix run` in the background and return immediately. Reuse the same plan_path and out to resume. Poll with matrix_status.",
 			InputSchema: map[string]any{
-				"type": "object",
+				"type": "object", "required": []string{"plan_path", "out"},
 				"properties": map[string]any{
-					"plan_path": planInput["plan_path"],
-					"out":       outProp,
-					"prune_raw": map[string]any{
-						"type":        "boolean",
-						"description": "prune raw smoke/, trials/, and .node-state/ after a complete matrix run",
-					},
+					"plan_path": planPathProp, "out": outProp,
+					"prune_raw": map[string]any{"type": "boolean", "description": "prune raw smoke/, trials/, and .node-state/ after a complete matrix run"},
 				},
-				"required": []string{"plan_path", "out"},
 			},
 			Handler: t.handleStart,
 		},
 		{
-			Name:        "matrix_status",
-			Description: "Report whether a matrix run is active in out (outcome: running, complete, partial, blocked, or stopped_without_result), trial progress, and the latest attempt's result and matrix-summary.json.",
-			InputSchema: map[string]any{
-				"type":       "object",
-				"properties": map[string]any{"out": outProp},
-				"required":   []string{"out"},
-			},
-			Handler: t.handleStatus,
+			Name: "matrix_status", Description: "Report whether a matrix run is active in out (outcome: running, complete, partial, blocked, or stopped_without_result), trial progress, and the latest attempt's result and matrix-summary.json.",
+			InputSchema: map[string]any{"type": "object", "required": []string{"out"}, "properties": map[string]any{"out": outProp}},
+			Handler:     t.handleStatus,
 		},
 	}
 }
 
-// ToolList returns the MCP tools/list metadata array in canonical order.
 func (t *MCPTools) ToolList() []map[string]any {
 	defs := t.defs()
-	out := make([]map[string]any, 0, len(defs))
-	for _, d := range defs {
-		out = append(out, map[string]any{
-			"name":        d.Name,
-			"description": d.Description,
-			"inputSchema": d.InputSchema,
-		})
+	out := make([]map[string]any, len(defs))
+	for i, d := range defs {
+		out[i] = map[string]any{"name": d.Name, "description": d.Description, "inputSchema": d.InputSchema}
 	}
 	return out
 }
@@ -202,18 +210,14 @@ func (t *MCPTools) handleSchema(arguments map[string]any) (any, error) {
 }
 
 func (t *MCPTools) handleValidate(arguments map[string]any) (any, error) {
-	var (
-		plan map[string]any
-		err  error
-	)
+	var plan map[string]any
+	var err error
 	if rawPlan, exists := arguments["plan"]; exists {
 		plan, err = CheckPlan(rawPlan)
+	} else if planPath, pErr := resolveMCPPath(arguments, "plan_path"); pErr != nil {
+		err = pErr
 	} else {
-		var planPath string
-		planPath, err = resolveMCPPath(arguments, "plan_path")
-		if err == nil {
-			plan, err = LoadPlan(planPath)
-		}
+		plan, err = LoadPlan(planPath)
 	}
 	if err != nil {
 		return nil, err
@@ -238,11 +242,8 @@ func (t *MCPTools) handleValidate(arguments map[string]any) (any, error) {
 		trialIDs[i] = tr.TrialID
 	}
 	return map[string]any{
-		"valid":             len(problems) == 0,
-		"problems":          problems,
-		"inferyard_version": ver,
-		"trial_count":       len(trials),
-		"trials":            trialIDs,
+		"valid": len(problems) == 0, "problems": problems, "inferyard_version": ver,
+		"trial_count": len(trials), "trials": trialIDs,
 	}, nil
 }
 
@@ -269,7 +270,7 @@ func (t *MCPTools) handleStart(arguments map[string]any) (any, error) {
 		return nil, err
 	}
 	report := asMap(valRaw)
-	if valid, _ := report["valid"].(bool); !valid {
+	if !asBool(report["valid"]) {
 		probs, _ := asStringSlice(report["problems"])
 		return nil, &ToolError{Message: strings.Join(probs, ", ")}
 	}
@@ -311,22 +312,40 @@ func (t *MCPTools) handleStart(arguments map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	t.mu.Lock()
 	t.children = append(t.children, proc)
 	t.mu.Unlock()
 	defer t.reapChildren()
 
-	if err := t.awaitStart(proc, logPath, offset, token); err != nil {
-		return nil, err
+	timeout, interval := t.StartTimeout, t.PollInterval
+	if timeout <= 0 {
+		timeout = mcpStartTimeout
 	}
-	return map[string]any{
-		"started":     true,
-		"pid":         proc.PID(),
-		"out":         outDir,
-		"log":         logPath,
-		"trial_count": report["trial_count"],
-	}, nil
+	if interval <= 0 {
+		interval = mcpPollInterval
+	}
+	marker := StartedMarker + " token=" + token + " "
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(interval) {
+		exited, code := proc.Poll()
+		lines := readLogLinesFrom(logPath, offset)
+		if exited {
+			if code == ExitComplete || code == ExitPartial {
+				return map[string]any{"started": true, "pid": proc.PID(), "out": outDir, "log": logPath, "trial_count": report["trial_count"]}, nil
+			}
+			if last := lastMatrixResult(lines); last != nil {
+				if lims, ok := asStringSlice(last["limitations"]); ok && len(lims) > 0 {
+					return nil, &ToolError{Message: strings.Join(lims, ", ")}
+				}
+			}
+			return nil, &ToolError{Message: "matrix_start_failed"}
+		}
+		for _, line := range lines {
+			if strings.HasPrefix(line, marker) {
+				return map[string]any{"started": true, "pid": proc.PID(), "out": outDir, "log": logPath, "trial_count": report["trial_count"]}, nil
+			}
+		}
+	}
+	return nil, &ToolError{Message: "matrix_start_unconfirmed; check matrix_status before starting again"}
 }
 
 func (t *MCPTools) handleStatus(arguments map[string]any) (any, error) {
@@ -336,11 +355,7 @@ func (t *MCPTools) handleStatus(arguments map[string]any) (any, error) {
 		return nil, err
 	}
 	running := OutputRunning(outDir)
-	progress, ok := readMatrixProgressFromDB(outDir)
-	if !ok {
-		progress = extractStateProgress(readOptionalJSONDict(filepath.Join(outDir, "state.json")))
-	}
-
+	progress, _ := readMatrixProgressFromDB(outDir)
 	lines, attempt := tailStatusLog(filepath.Join(outDir, MatrixLogFile), mcpLogTailBytes, mcpLogScanMaxBytes)
 	var result map[string]any
 	if !running && attempt != nil {
@@ -352,18 +367,13 @@ func (t *MCPTools) handleStatus(arguments map[string]any) (any, error) {
 		outcome = "running"
 	case result != nil:
 		outcome = result["status"]
-	case attempt == nil:
-		outcome = nil
-	default:
+	case attempt != nil:
 		outcome = "stopped_without_result"
 	}
-
 	var summary any
-	if result != nil {
-		if details := asMap(result["details"]); details != nil && asString(details["summary"]) != "" {
-			if doc := readOptionalJSONDict(filepath.Join(outDir, "matrix-summary.json")); doc != nil {
-				summary = doc
-			}
+	if result != nil && asString(asMap(result["details"])["summary"]) != "" {
+		if doc := readOptionalJSONDict(filepath.Join(outDir, "matrix-summary.json")); doc != nil {
+			summary = doc
 		}
 	}
 	logTail := lines
@@ -378,12 +388,119 @@ func (t *MCPTools) handleStatus(arguments map[string]any) (any, error) {
 		resultVal = result
 	}
 	return map[string]any{
-		"out":      outDir,
-		"running":  running,
-		"outcome":  outcome,
-		"progress": progress,
-		"result":   resultVal,
-		"summary":  summary,
-		"log_tail": logTail,
+		"out": outDir, "running": running, "outcome": outcome,
+		"progress": progress, "result": resultVal, "summary": summary, "log_tail": logTail,
 	}, nil
+}
+
+func readOptionalJSONDict(path string) map[string]any {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&doc) != nil {
+		return nil
+	}
+	return doc
+}
+
+func splitLogLines(raw []byte) []string {
+	text := strings.TrimSuffix(strings.ReplaceAll(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\r", "\n"), "\n")
+	if text == "" {
+		return []string{}
+	}
+	return strings.Split(text, "\n")
+}
+
+func readLogLinesFrom(path string, offset int64) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return []string{}
+	}
+	defer func() { _ = f.Close() }()
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return []string{}
+		}
+	}
+	raw, err := io.ReadAll(f)
+	if err != nil {
+		return []string{}
+	}
+	return splitLogLines(raw)
+}
+
+func tailStatusLog(path string, maxBytes, maxScanBytes int64) ([]string, []string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return []string{}, nil
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return []string{}, nil
+	}
+	size := info.Size()
+	start := max(int64(0), size-maxBytes)
+	buf := make([]byte, size-start)
+	if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+		return []string{}, nil
+	}
+	if start > 0 {
+		if nl := bytes.IndexByte(buf, '\n'); nl >= 0 {
+			buf = buf[nl+1:]
+		} else {
+			buf = nil
+		}
+	}
+	lines := splitLogLines(buf)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(lines[i], StartedMarker) {
+			return lines, lines[i:]
+		}
+	}
+	if start == 0 {
+		return lines, nil
+	}
+	needleNL := append([]byte("\n"), mcpStartedMarkerRaw...)
+	overlap := int64(len(needleNL))
+	endOffset := min(size, start+overlap)
+	floor := max(int64(0), endOffset-maxScanBytes)
+	var tail []byte
+	for pos := endOffset; pos > floor; {
+		readStart := max(floor, pos-65536)
+		chunk := make([]byte, pos-readStart)
+		if _, err := f.ReadAt(chunk, readStart); err != nil && !errors.Is(err, io.EOF) {
+			return lines, nil
+		}
+		window := append(chunk, tail...)
+		if bytes.Contains(window, needleNL) || (readStart == 0 && bytes.HasPrefix(window, mcpStartedMarkerRaw)) {
+			return lines, lines
+		}
+		tail = append([]byte(nil), window[:min(int64(len(window)), overlap)]...)
+		pos = readStart
+	}
+	return lines, nil
+}
+
+func lastMatrixResult(lines []string) map[string]any {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !strings.HasPrefix(lines[i], "{") {
+			continue
+		}
+		var doc map[string]any
+		dec := json.NewDecoder(strings.NewReader(lines[i]))
+		dec.UseNumber()
+		if dec.Decode(&doc) != nil || asString(doc["command"]) != "matrix run" {
+			continue
+		}
+		if lims, _ := asStringSlice(doc["limitations"]); len(lims) == 1 && lims[0] == "matrix_already_running" {
+			continue
+		}
+		return doc
+	}
+	return nil
 }

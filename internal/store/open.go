@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -19,74 +21,94 @@ import (
 )
 
 const (
-	// DefaultBusyTimeoutMS is the default SQLite busy_timeout in milliseconds.
-	DefaultBusyTimeoutMS = 5000
-	// DefaultWriterCacheKB caps the single writer connection page cache at 1 MiB.
-	DefaultWriterCacheKB = 1024
-	// DefaultReaderCacheKB caps each reader connection page cache at 2 MiB.
-	DefaultReaderCacheKB = 2048
-	// DefaultReaderMaxConns caps the reader pool size to keep unified memory footprint small.
-	DefaultReaderMaxConns = 4
-	// DefaultReaderMaxIdleConns limits idle reader connections retained between queries.
-	DefaultReaderMaxIdleConns = 1
-	// DefaultWALTruncateThresholdBytes triggers small-step WAL truncation at 512 KiB.
+	DefaultBusyTimeoutMS                   = 5000
+	DefaultWriterCacheKB                   = 1024
+	DefaultReaderCacheKB                   = 2048
+	DefaultReaderMaxConns                  = 4
+	DefaultReaderMaxIdleConns              = 1
 	DefaultWALTruncateThresholdBytes int64 = 512 * 1024
 )
 
-// IntegrityMode controls the startup integrity check executed during Open.
+var (
+	ErrInvalidPath     = errors.New("store: invalid database path")
+	ErrSymlinkRefused  = errors.New("store: symlink path refused")
+	ErrWALUnsupported  = errors.New("store: WAL journal mode unsupported on filesystem")
+	ErrIntegrityFailed = errors.New("store: database integrity check failed")
+	ErrBudgetExceeded  = errors.New("store: query budget exceeded")
+	ErrClosed          = errors.New("store: database is closed")
+)
+
+func IsClosedError(err error) bool {
+	return err != nil && (errors.Is(err, ErrClosed) || strings.Contains(err.Error(), "sql: database is closed"))
+}
+
+// Budget enforces explicit upper bounds on rows and bytes loaded from SQLite.
+type Budget struct {
+	MaxRows  int
+	MaxBytes int64
+}
+
+type budgetCounter struct {
+	limit Budget
+	rows  int
+	bytes int64
+}
+
+func (b *budgetCounter) add(approxBytes int64) error {
+	b.rows++
+	if approxBytes > 0 {
+		b.bytes += approxBytes
+	}
+	if b.limit.MaxRows > 0 && b.rows > b.limit.MaxRows {
+		return fmt.Errorf("%w: rows %d > max %d", ErrBudgetExceeded, b.rows, b.limit.MaxRows)
+	}
+	if b.limit.MaxBytes > 0 && b.bytes > b.limit.MaxBytes {
+		return fmt.Errorf("%w: bytes %d > max %d", ErrBudgetExceeded, b.bytes, b.limit.MaxBytes)
+	}
+	return nil
+}
+
 type IntegrityMode int
 
 const (
-	// CheckQuick executes PRAGMA quick_check(1) on open (default).
 	CheckQuick IntegrityMode = iota
-	// CheckFull executes PRAGMA integrity_check(1) on open.
 	CheckFull
-	// CheckNone skips startup integrity check.
 	CheckNone
 )
 
-// OpenOptions configures low-memory SQLite opening and lifecycle behavior.
 type OpenOptions struct {
-	// RootDir optionally constrains dbPath so it must stay within RootDir without symlinks.
-	RootDir string
-	// AllowDeleteFallback allows falling back from WAL to DELETE journal mode when the
-	// underlying filesystem (e.g. NFS/SMB) rejects WAL. Only enable for low-frequency metadata DBs.
-	AllowDeleteFallback bool
-	// SynchronousFull sets PRAGMA synchronous=FULL instead of NORMAL.
-	SynchronousFull bool
-	// BusyTimeoutMS overrides DefaultBusyTimeoutMS when > 0.
-	BusyTimeoutMS int
-	// WriterCacheKB overrides DefaultWriterCacheKB when > 0 (stored as negative KiB PRAGMA).
-	WriterCacheKB int
-	// ReaderCacheKB overrides DefaultReaderCacheKB when > 0 (stored as negative KiB PRAGMA).
-	ReaderCacheKB int
-	// ReaderMaxConns overrides DefaultReaderMaxConns when > 0.
-	ReaderMaxConns int
-	// WALThresholdBytes overrides DefaultWALTruncateThresholdBytes when > 0.
-	WALThresholdBytes int64
-	// Integrity controls startup PRAGMA quick_check / integrity_check.
-	Integrity IntegrityMode
-	// forceJournalModeForTest is used only by internal tests to simulate WAL rejection.
+	RootDir                 string
+	AllowDeleteFallback     bool
+	SynchronousFull         bool
+	BusyTimeoutMS           int
+	WriterCacheKB           int
+	ReaderCacheKB           int
+	ReaderMaxConns          int
+	WALThresholdBytes       int64
+	Integrity               IntegrityMode
 	forceJournalModeForTest string
 }
 
-// DB wraps a read/write-separated low-memory SQLite connection pair.
 type DB struct {
-	Writer *sql.DB
-	Reader *sql.DB
-
+	Writer            *sql.DB
+	Reader            *sql.DB
 	path              string
 	journalMode       string
 	walThresholdBytes int64
 	readerIdleConns   int
-
-	mu           sync.RWMutex
-	checkpointMu sync.Mutex
-	closed       bool
+	mu                sync.RWMutex
+	checkpointMu      sync.Mutex
+	closed            bool
 }
 
-// Open opens dbPath with separated Writer (single conn, BEGIN IMMEDIATE) and Reader (mode=ro)
-// pools enforcing InferYard's low-memory PRAGMA contract.
+func posOr(v, def int) int {
+	if v > 0 {
+		return v
+	}
+	return def
+}
+
+// Open opens dbPath with separated Writer (single conn, BEGIN IMMEDIATE) and Reader (mode=ro) pools.
 func Open(dbPath string, opts OpenOptions) (*DB, error) {
 	absPath, err := validateDBPath(dbPath, opts.RootDir)
 	if err != nil {
@@ -94,30 +116,17 @@ func Open(dbPath string, opts OpenOptions) (*DB, error) {
 	}
 	parent := filepath.Dir(absPath)
 	_, parentErr := os.Lstat(parent)
-	parentExisted := parentErr == nil
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return nil, fmt.Errorf("store: mkdir %s: %w", parent, err)
 	}
-	if !parentExisted && runtime.GOOS != "windows" {
+	if parentErr != nil && runtime.GOOS != "windows" {
 		_ = os.Chmod(parent, 0o700)
 	}
 
-	busyMS := opts.BusyTimeoutMS
-	if busyMS <= 0 {
-		busyMS = DefaultBusyTimeoutMS
-	}
-	writerKB := opts.WriterCacheKB
-	if writerKB <= 0 {
-		writerKB = DefaultWriterCacheKB
-	}
-	readerKB := opts.ReaderCacheKB
-	if readerKB <= 0 {
-		readerKB = DefaultReaderCacheKB
-	}
-	readerMax := opts.ReaderMaxConns
-	if readerMax <= 0 {
-		readerMax = DefaultReaderMaxConns
-	}
+	busyMS := posOr(opts.BusyTimeoutMS, DefaultBusyTimeoutMS)
+	writerKB := posOr(opts.WriterCacheKB, DefaultWriterCacheKB)
+	readerKB := posOr(opts.ReaderCacheKB, DefaultReaderCacheKB)
+	readerMax := posOr(opts.ReaderMaxConns, DefaultReaderMaxConns)
 	walThresh := opts.WALThresholdBytes
 	if walThresh <= 0 {
 		walThresh = DefaultWALTruncateThresholdBytes
@@ -127,18 +136,13 @@ func Open(dbPath string, opts OpenOptions) (*DB, error) {
 		syncMode = "FULL"
 	}
 
-	writerURI := buildSQLiteURI(absPath, []string{
-		"mode=rwc",
-		"_txlock=immediate",
-		fmt.Sprintf("_busy_timeout=%d", busyMS),
-		"_foreign_keys=on",
-		"_synchronous=" + syncMode,
-		"_pragma=temp_store=FILE",
-		"_pragma=mmap_size=0",
-		fmt.Sprintf("_pragma=cache_size=-%d", writerKB),
-		"_pragma=wal_autocheckpoint=0",
-	})
-	writer, err := sql.Open("sqlite", writerURI)
+	common := []string{
+		fmt.Sprintf("_busy_timeout=%d", busyMS), "_foreign_keys=on",
+		"_pragma=temp_store=FILE", "_pragma=mmap_size=0", "_pragma=wal_autocheckpoint=0",
+	}
+	writer, err := sql.Open("sqlite", buildSQLiteURI(absPath, append([]string{
+		"mode=rwc", "_txlock=immediate", "_synchronous=" + syncMode, fmt.Sprintf("_pragma=cache_size=-%d", writerKB),
+	}, common...)))
 	if err != nil {
 		return nil, fmt.Errorf("store: open writer %s: %w", absPath, err)
 	}
@@ -150,41 +154,32 @@ func Open(dbPath string, opts OpenOptions) (*DB, error) {
 	defer cancel()
 
 	jMode, err := configureJournalMode(ctx, writer, absPath, opts, busyMS)
+	if err == nil {
+		err = writer.PingContext(ctx)
+	}
+	if err == nil && opts.Integrity != CheckNone {
+		stmt := "PRAGMA quick_check(1);"
+		if opts.Integrity == CheckFull {
+			stmt = "PRAGMA integrity_check(1);"
+		}
+		err = checkPragmaOK(ctx, writer, stmt)
+	}
 	if err != nil {
 		_ = writer.Close()
 		return nil, err
 	}
-
-	// Ensure the DB file exists on disk with 0600 permissions before opening mode=ro Reader.
-	if err := writer.PingContext(ctx); err != nil {
-		_ = writer.Close()
-		return nil, fmt.Errorf("store: ping writer: %w", err)
-	}
 	if runtime.GOOS != "windows" {
 		_ = os.Chmod(absPath, 0o600)
-		for _, sidecar := range []string{absPath + "-wal", absPath + "-shm"} {
-			if _, statErr := os.Lstat(sidecar); statErr == nil {
-				_ = os.Chmod(sidecar, 0o600)
+		for _, s := range []string{absPath + "-wal", absPath + "-shm"} {
+			if _, stErr := os.Lstat(s); stErr == nil {
+				_ = os.Chmod(s, 0o600)
 			}
 		}
 	}
 
-	if err := runStartupIntegrityCheck(ctx, writer, opts.Integrity); err != nil {
-		_ = writer.Close()
-		return nil, err
-	}
-
-	readerURI := buildSQLiteURI(absPath, []string{
-		"mode=ro",
-		fmt.Sprintf("_busy_timeout=%d", busyMS),
-		"_foreign_keys=on",
-		"_pragma=temp_store=FILE",
-		"_pragma=mmap_size=0",
-		fmt.Sprintf("_pragma=cache_size=-%d", readerKB),
-		"_pragma=wal_autocheckpoint=0",
-		"_query_only=on",
-	})
-	reader, err := sql.Open("sqlite", readerURI)
+	reader, err := sql.Open("sqlite", buildSQLiteURI(absPath, append([]string{
+		"mode=ro", "_query_only=on", fmt.Sprintf("_pragma=cache_size=-%d", readerKB),
+	}, common...)))
 	if err != nil {
 		_ = writer.Close()
 		return nil, fmt.Errorf("store: open reader %s: %w", absPath, err)
@@ -194,20 +189,14 @@ func Open(dbPath string, opts OpenOptions) (*DB, error) {
 	reader.SetMaxIdleConns(readerIdle)
 	reader.SetConnMaxIdleTime(30 * time.Second)
 	reader.SetConnMaxLifetime(0)
-
 	if err := reader.PingContext(ctx); err != nil {
 		_ = reader.Close()
 		_ = writer.Close()
 		return nil, fmt.Errorf("store: ping reader: %w", err)
 	}
-
 	return &DB{
-		Writer:            writer,
-		Reader:            reader,
-		path:              absPath,
-		journalMode:       jMode,
-		walThresholdBytes: walThresh,
-		readerIdleConns:   readerIdle,
+		Writer: writer, Reader: reader, path: absPath,
+		journalMode: jMode, walThresholdBytes: walThresh, readerIdleConns: readerIdle,
 	}, nil
 }
 
@@ -216,105 +205,80 @@ func isSQLiteBusyError(err error) bool {
 	if !errors.As(err, &se) {
 		return false
 	}
-	primary := se.Code() & 0xff
-	return primary == sqlite3.SQLITE_BUSY || primary == sqlite3.SQLITE_LOCKED
+	p := se.Code() & 0xff
+	return p == sqlite3.SQLITE_BUSY || p == sqlite3.SQLITE_LOCKED
 }
 
-// queryJournalMode executes a journal_mode PRAGMA with bounded jittered retry on transient
-// SQLITE_BUSY / SQLITE_LOCKED errors within a single shared deadline (earlier of ctx and
-// busyMS). SQLite skips busy_timeout during SHARED->EXCLUSIVE and RESERVED upgrades (such as
-// concurrent fresh WAL opens), while tightening PRAGMA busy_timeout to the remaining budget on
-// retries prevents SQLite's internal wait from stacking past BusyTimeoutMS while preserving
-// SQLITE_BUSY error identity.
 func queryJournalMode(ctx context.Context, writer *sql.DB, stmt string, busyMS int) (mode string, retErr error) {
-	busyBudget := time.Duration(busyMS) * time.Millisecond
-	deadline := time.Now().Add(busyBudget)
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
-		deadline = ctxDeadline
+	budget := time.Duration(busyMS) * time.Millisecond
+	deadline := time.Now().Add(budget)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
 	}
-
 	conn, err := writer.Conn(ctx)
 	if err != nil {
 		return "", err
 	}
-	adjustedTimeout := false
+	adjusted := false
 	defer func() {
-		if adjustedTimeout {
-			restoreCtx, restoreCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-			_, restoreErr := conn.ExecContext(restoreCtx, fmt.Sprintf("PRAGMA busy_timeout = %d;", busyMS))
-			restoreCancel()
-			if restoreErr != nil {
-				// Discard the connection so a lowered busy_timeout never leaks back into the pool.
+		if adjusted {
+			rCtx, rCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			_, rErr := conn.ExecContext(rCtx, fmt.Sprintf("PRAGMA busy_timeout = %d;", busyMS))
+			rCancel()
+			if rErr != nil {
 				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-				wrapErr := fmt.Errorf("store: restore busy_timeout=%d: %w", busyMS, restoreErr)
-				if retErr == nil {
-					mode = ""
-					retErr = wrapErr
-				} else {
-					retErr = errors.Join(retErr, wrapErr)
-				}
+				retErr = errors.Join(retErr, fmt.Errorf("store: restore busy_timeout=%d: %w", busyMS, rErr))
+				mode = ""
 			}
 		}
 		_ = conn.Close()
 	}()
-
 	backoff := 5 * time.Millisecond
-	var lastBusyErr error
+	var lastBusy error
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			if lastBusyErr != nil {
-				return "", lastBusyErr
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			if lastBusy != nil {
+				return "", lastBusy
 			}
 			return "", context.DeadlineExceeded
 		}
-		if attempt > 0 || remaining < busyBudget {
-			remMS := max(int(remaining/time.Millisecond), 1)
-			if remMS < busyMS {
-				if _, pErr := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d;", remMS)); pErr == nil {
-					adjustedTimeout = true
-				}
+		if remMS := max(int(rem/time.Millisecond), 1); (attempt > 0 || rem < budget) && remMS < busyMS {
+			if _, pErr := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d;", remMS)); pErr == nil {
+				adjusted = true
 			}
 		}
-
-		var mode string
-		err := conn.QueryRowContext(ctx, stmt).Scan(&mode)
-		if err == nil {
-			return mode, nil
-		}
-		if ctx.Err() != nil {
+		var m string
+		if err := conn.QueryRowContext(ctx, stmt).Scan(&m); err == nil {
+			return m, nil
+		} else if ctx.Err() != nil {
 			return "", ctx.Err()
-		}
-		if !isSQLiteBusyError(err) {
+		} else if !isSQLiteBusyError(err) {
 			return "", err
+		} else {
+			lastBusy = err
 		}
-		lastBusyErr = err
-
-		remaining = time.Until(deadline)
-		if remaining <= 0 {
-			return "", lastBusyErr
+		if rem = time.Until(deadline); rem <= 0 {
+			return "", lastBusy
 		}
-		wait := min(backoff+time.Duration(rand.IntN(5))*time.Millisecond, remaining)
-		timer := time.NewTimer(wait)
+		t := time.NewTimer(min(backoff+time.Duration(rand.IntN(5))*time.Millisecond, rem))
 		select {
 		case <-ctx.Done():
-			timer.Stop()
+			t.Stop()
 			return "", ctx.Err()
-		case <-timer.C:
+		case <-t.C:
 		}
 		backoff = min(backoff*2, 50*time.Millisecond)
 	}
 }
 
 func configureJournalMode(ctx context.Context, writer *sql.DB, absPath string, opts OpenOptions, busyMS int) (string, error) {
-	var mode string
+	mode := opts.forceJournalModeForTest
 	var err error
-	if opts.forceJournalModeForTest != "" {
-		mode = opts.forceJournalModeForTest
-	} else {
+	if mode == "" {
 		mode, err = queryJournalMode(ctx, writer, "PRAGMA journal_mode = WAL;", busyMS)
 	}
 	if err == nil && strings.EqualFold(mode, "wal") {
@@ -324,27 +288,13 @@ func configureJournalMode(ctx context.Context, writer *sql.DB, absPath string, o
 		return "", fmt.Errorf("store: configure journal_mode=WAL (%s): %w", absPath, err)
 	}
 	if !opts.AllowDeleteFallback {
-		if err != nil {
-			return "", fmt.Errorf("%w (%s): %v", ErrWALUnsupported, absPath, err)
-		}
-		return "", fmt.Errorf("%w (%s): got mode %q", ErrWALUnsupported, absPath, mode)
+		return "", fmt.Errorf("%w (%s): mode=%q err=%v", ErrWALUnsupported, absPath, mode, err)
 	}
 	fallback, fbErr := queryJournalMode(ctx, writer, "PRAGMA journal_mode = DELETE;", busyMS)
 	if fbErr != nil {
 		return "", fmt.Errorf("store: fallback journal_mode=DELETE failed: %w", fbErr)
 	}
 	return strings.ToLower(fallback), nil
-}
-
-func runStartupIntegrityCheck(ctx context.Context, db *sql.DB, mode IntegrityMode) error {
-	switch mode {
-	case CheckNone:
-		return nil
-	case CheckFull:
-		return checkPragmaOK(ctx, db, "PRAGMA integrity_check(1);")
-	default:
-		return checkPragmaOK(ctx, db, "PRAGMA quick_check(1);")
-	}
 }
 
 func checkPragmaOK(ctx context.Context, db *sql.DB, stmt string) error {
@@ -358,7 +308,6 @@ func checkPragmaOK(ctx context.Context, db *sql.DB, stmt string) error {
 	return nil
 }
 
-// Path returns the cleaned absolute filesystem path of this database.
 func (d *DB) Path() string {
 	if d == nil {
 		return ""
@@ -366,147 +315,67 @@ func (d *DB) Path() string {
 	return d.path
 }
 
-// JournalMode returns the active SQLite journal mode ("wal" or "delete").
-func (d *DB) JournalMode() string {
+func (d *DB) withOpenRLock(fn func() error) error {
 	if d == nil {
-		return ""
+		return ErrClosed
 	}
-	return d.journalMode
-}
-
-// QuickCheck runs PRAGMA quick_check(1) on the database.
-func (d *DB) QuickCheck(ctx context.Context) error {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if d.closed || d.Writer == nil {
 		return ErrClosed
 	}
-	return checkPragmaOK(ctx, d.Writer, "PRAGMA quick_check(1);")
+	return fn()
 }
 
-// IntegrityCheck runs PRAGMA integrity_check(1) on the database.
 func (d *DB) IntegrityCheck(ctx context.Context) error {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.closed || d.Writer == nil {
-		return ErrClosed
-	}
-	return checkPragmaOK(ctx, d.Writer, "PRAGMA integrity_check(1);")
+	return d.withOpenRLock(func() error { return checkPragmaOK(ctx, d.Writer, "PRAGMA integrity_check(1);") })
 }
 
-// WriteTx runs fn inside a BEGIN IMMEDIATE write transaction (enforced by _txlock=immediate)
-// and triggers bounded WAL truncation after commit when the WAL exceeds the threshold.
 func (d *DB) WriteTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	if d == nil {
-		return ErrClosed
-	}
-	d.mu.RLock()
-	if d.closed || d.Writer == nil {
-		d.mu.RUnlock()
-		return ErrClosed
-	}
-	tx, err := d.Writer.BeginTx(ctx, nil)
-	if err != nil {
-		d.mu.RUnlock()
-		return err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
+	return d.withOpenRLock(func() error {
+		tx, err := d.Writer.BeginTx(ctx, nil)
+		if err != nil {
+			return err
 		}
-		d.mu.RUnlock()
-	}()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	committed = true
-	// Run post-commit WAL check after releasing tx (still under RLock to prevent Close race).
-	_, _ = d.maybeCheckpointLocked(ctx, d.walThresholdBytes)
-	return nil
+		if err := fn(tx); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		_, _ = d.maybeCheckpointLocked(ctx, d.walThresholdBytes)
+		return nil
+	})
 }
 
-// CheckpointTruncate executes PRAGMA wal_checkpoint(TRUNCATE) on Writer.
-func (d *DB) CheckpointTruncate(ctx context.Context) (busy, logFrames, checkpointed int, err error) {
-	if d == nil {
-		return 0, 0, 0, ErrClosed
-	}
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.closed || d.Writer == nil {
-		return 0, 0, 0, ErrClosed
-	}
-	return d.checkpointTruncateLocked(ctx)
-}
-
-func (d *DB) checkpointTruncateLocked(ctx context.Context) (busy, logFrames, checkpointed int, err error) {
+func (d *DB) checkpointTruncateLocked(ctx context.Context) error {
 	if d.journalMode != "wal" {
-		return 0, 0, 0, nil
+		return nil
 	}
 	d.checkpointMu.Lock()
 	defer d.checkpointMu.Unlock()
-	err = d.Writer.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);").Scan(&busy, &logFrames, &checkpointed)
-	return busy, logFrames, checkpointed, err
+	var busy, logFrames, checkpointed int
+	return d.Writer.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);").Scan(&busy, &logFrames, &checkpointed)
 }
 
-// MaybeCheckpoint truncates the WAL file when its on-disk size meets or exceeds walThresholdBytes
-// (defaulting to DefaultWALTruncateThresholdBytes = 512 KiB when <= 0).
-func (d *DB) MaybeCheckpoint(ctx context.Context, walThresholdBytes int64) (bool, error) {
-	if d == nil {
-		return false, ErrClosed
-	}
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.closed || d.Writer == nil {
-		return false, ErrClosed
-	}
-	return d.maybeCheckpointLocked(ctx, walThresholdBytes)
-}
-
-func (d *DB) maybeCheckpointLocked(ctx context.Context, walThresholdBytes int64) (bool, error) {
+func (d *DB) maybeCheckpointLocked(ctx context.Context, thresh int64) (bool, error) {
 	if d.journalMode != "wal" {
 		return false, nil
 	}
-	if walThresholdBytes <= 0 {
-		walThresholdBytes = d.walThresholdBytes
-		if walThresholdBytes <= 0 {
-			walThresholdBytes = DefaultWALTruncateThresholdBytes
+	if thresh <= 0 {
+		thresh = d.walThresholdBytes
+		if thresh <= 0 {
+			thresh = DefaultWALTruncateThresholdBytes
 		}
 	}
-	info, err := os.Stat(d.path + "-wal")
-	if err != nil || info.Size() < walThresholdBytes {
+	if info, err := os.Stat(d.path + "-wal"); err != nil || info.Size() < thresh {
 		return false, nil
 	}
-	_, _, _, err = d.checkpointTruncateLocked(ctx)
+	err := d.checkpointTruncateLocked(ctx)
 	return err == nil, err
 }
 
-// ShrinkMemory executes PRAGMA shrink_memory on Writer and drops idle Reader cache pages.
-func (d *DB) ShrinkMemory(ctx context.Context) error {
-	if d == nil {
-		return ErrClosed
-	}
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.closed || d.Writer == nil {
-		return ErrClosed
-	}
-	if _, err := d.Writer.ExecContext(ctx, "PRAGMA shrink_memory;"); err != nil {
-		return err
-	}
-	if d.Reader != nil {
-		_, _ = d.Reader.ExecContext(ctx, "PRAGMA shrink_memory;")
-		d.Reader.SetMaxIdleConns(0)
-		d.Reader.SetMaxIdleConns(d.readerIdleConns)
-	}
-	return nil
-}
-
-// ReleaseMemoryForModel performs cold-boundary WAL truncation and SQLite memory shrink
-// so unified memory is freed before loading large LLM weights.
 func (d *DB) ReleaseMemoryForModel(ctx context.Context) error {
 	if d == nil {
 		return nil
@@ -521,7 +390,7 @@ func (d *DB) ReleaseMemoryForModel(ctx context.Context) error {
 		d.Reader.SetMaxIdleConns(0)
 		d.Reader.SetMaxIdleConns(d.readerIdleConns)
 	}
-	_, _, _, cpErr := d.checkpointTruncateLocked(ctx)
+	cpErr := d.checkpointTruncateLocked(ctx)
 	_, shrinkErr := d.Writer.ExecContext(ctx, "PRAGMA shrink_memory;")
 	if cpErr != nil {
 		return cpErr
@@ -529,8 +398,19 @@ func (d *DB) ReleaseMemoryForModel(ctx context.Context) error {
 	return shrinkErr
 }
 
-// Close closes Reader first so no read mark blocks WAL truncation, checkpoints WAL,
-// shrinks writer memory, and closes Writer cleanly (safe for Windows t.TempDir cleanup).
+func ReleaseMemoryForModel(ctx context.Context, dbs ...*DB) error {
+	var firstErr error
+	for _, db := range dbs {
+		if db != nil {
+			if err := db.ReleaseMemoryForModel(ctx); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	debug.FreeOSMemory()
+	return firstErr
+}
+
 func (d *DB) Close() error {
 	if d == nil {
 		return nil
@@ -541,24 +421,17 @@ func (d *DB) Close() error {
 		return nil
 	}
 	d.closed = true
-
 	var firstErr error
 	if d.Reader != nil {
-		if err := d.Reader.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		firstErr = d.Reader.Close()
 	}
 	if d.Writer != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		if conn, err := d.Writer.Conn(closeCtx); err == nil {
-			// Avoid holding WAL_WRITE_LOCK while waiting on concurrent readers during Close:
-			// zero busy_timeout lets TRUNCATE succeed immediately on the last handle, and
-			// fall back to non-blocking PASSIVE without starving live writers otherwise.
 			_, _ = conn.ExecContext(closeCtx, "PRAGMA busy_timeout = 0;")
 			if d.journalMode == "wal" {
 				var busy, logFrames, checkpointed int
-				cpErr := conn.QueryRowContext(closeCtx, "PRAGMA wal_checkpoint(TRUNCATE);").Scan(&busy, &logFrames, &checkpointed)
-				if cpErr != nil || busy != 0 {
+				if cpErr := conn.QueryRowContext(closeCtx, "PRAGMA wal_checkpoint(TRUNCATE);").Scan(&busy, &logFrames, &checkpointed); cpErr != nil || busy != 0 {
 					_, _ = conn.ExecContext(closeCtx, "PRAGMA wal_checkpoint(PASSIVE);")
 				}
 			}
@@ -571,4 +444,127 @@ func (d *DB) Close() error {
 		}
 	}
 	return firstErr
+}
+
+func validateDBPath(dbPath, rootDir string) (string, error) {
+	trimmed := strings.TrimSpace(dbPath)
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return "", ErrInvalidPath
+	}
+	absPath, err := filepath.Abs(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInvalidPath, err)
+	}
+	absPath = filepath.Clean(absPath)
+	for _, c := range []string{absPath, absPath + "-wal", absPath + "-shm"} {
+		if err := checkPathEntry(c, false); err != nil {
+			return "", err
+		}
+	}
+	if err := checkPathEntry(filepath.Dir(absPath), true); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(rootDir) != "" {
+		return absPath, validateWithinRoot(absPath, rootDir)
+	}
+	return absPath, nil
+}
+
+func checkPathEntry(path string, wantDir bool) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: %s", ErrSymlinkRefused, path)
+	}
+	if wantDir != info.IsDir() || (!wantDir && !info.Mode().IsRegular()) {
+		return fmt.Errorf("%w: invalid entry type: %s", ErrInvalidPath, path)
+	}
+	return nil
+}
+
+func validateWithinRoot(absTarget, rootDir string) error {
+	if strings.ContainsRune(rootDir, 0) {
+		return ErrInvalidPath
+	}
+	absRoot, err := filepath.Abs(strings.TrimSpace(rootDir))
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidPath, err)
+	}
+	absRoot = filepath.Clean(absRoot)
+	if err := checkPathEntry(absRoot, true); err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%w: %s escapes root %s", ErrInvalidPath, absTarget, absRoot)
+	}
+	cur := absRoot
+	parts := strings.Split(rel, string(filepath.Separator))
+	for i, part := range parts {
+		if part != "" && part != "." {
+			cur = filepath.Join(cur, part)
+			if err := checkPathEntry(cur, i < len(parts)-1); err != nil {
+				return err
+			}
+		}
+	}
+	canonRoot, err := canonicalPath(absRoot)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidPath, err)
+	}
+	canonTarget, err := canonicalPath(absTarget)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidPath, err)
+	}
+	if cRel, err := filepath.Rel(canonRoot, canonTarget); err != nil || cRel == "." || cRel == ".." || strings.HasPrefix(cRel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%w: %s resolves outside %s", ErrInvalidPath, absTarget, absRoot)
+	}
+	return nil
+}
+
+func canonicalPath(p string) (string, error) {
+	clean := filepath.Clean(p)
+	var tail []string
+	for cur := clean; ; {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved, nil
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		if parent := filepath.Dir(cur); parent == cur {
+			return clean, nil
+		} else {
+			tail, cur = append(tail, filepath.Base(cur)), parent
+		}
+	}
+}
+
+func buildSQLiteURI(absPath string, params []string) string {
+	slash := filepath.ToSlash(absPath)
+	prefix, rest := "file://", slash
+	if strings.HasPrefix(slash, "//") {
+		host, pathPart, _ := strings.Cut(strings.TrimPrefix(slash, "//"), "/")
+		prefix, rest = "file://"+host+"/", pathPart
+	} else if runtime.GOOS == "windows" || (len(slash) >= 2 && slash[1] == ':' && ((slash[0] >= 'A' && slash[0] <= 'Z') || (slash[0] >= 'a' && slash[0] <= 'z'))) {
+		prefix, rest = "file:///", strings.TrimPrefix(slash, "/")
+	}
+	segs := strings.Split(rest, "/")
+	for i, seg := range segs {
+		if !(i == 0 && len(seg) == 2 && seg[1] == ':') {
+			segs[i] = url.PathEscape(seg)
+		}
+	}
+	uri := prefix + strings.Join(segs, "/")
+	if len(params) > 0 {
+		uri += "?" + strings.Join(params, "&")
+	}
+	return uri
 }

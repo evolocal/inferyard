@@ -2,31 +2,70 @@ package main
 
 import (
 	"context"
-	"flag"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"os"
-	"os/signal"
-	"syscall"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 
 	"inferyard/internal/config"
 	"inferyard/internal/evidence"
+	"inferyard/internal/matrix"
+	"inferyard/internal/platforms"
+	"inferyard/internal/preparation"
+	"inferyard/internal/provisioning"
+	"inferyard/internal/reporting"
 	rt "inferyard/internal/runtime"
 )
 
-// resolveExecPath resolves raw paths without trimming whitespace,
-// expanding symlinks left-to-right before applying "..".
-func resolveExecPath(raw string) (string, error) {
-	return evidence.ResolvePath(raw)
-}
+const execBindSpec = "workload handoff-note service-binding$ endpoint-url server-pid:i api-key-env recovery-confirm recovery-note"
 
-func emitExecIOError(cmd string) int {
-	_, _ = fmt.Fprintln(os.Stderr, "local input/output error; check file accessibility")
-	return emitResult(exitError, commandResult{
-		Command:      cmd,
-		Status:       "error",
-		Completeness: "incomplete",
-		Limitations:  []string{"io_error"},
-		Details:      nil,
+var prepCfg = cmdErrCfg{label: "preparation failed", successStatus: "prepared"}
+
+func init() {
+	registerCmds(map[string]func([]string) int{
+		"probe":           optCmd("probe", "config!$ recovery-confirm recovery-note", handleProbe),
+		"run":             optCmd("run", "config$ rerun-from$ plan$ diagnostic:b+ output-root$ "+execBindSpec, handleExec),
+		"resume":          optCmd("resume", "from-run!$ "+execBindSpec, handleResume),
+		"plan":            optCmd("plan", "experiment$ preset config$ dry-run:b+ out$", handlePlan),
+		"compare":         optCmd("compare", "left# right# out# mode", handleCompare),
+		"compare-engines": optCmd("compare-engines", "plan# batch# block:ss out# ledger#", handleCompareEngines),
+		"compare-plan":    optCmd("compare-plan", "left-config:ss right-config:ss bundle:ss mode=engine schedule experiment-id dry-run:b+ out$", handleComparePlan),
+		"matrix":          sub("matrix", "run", map[string]func([]string) int{"run": optCmd("matrix run", "plan!$ out!$ reports-root prune-raw:b+ json:b+", handleMatrixRun)}),
+		"mcp": optCmd("mcp", "", func(*parsedOpts) int {
+			if err := matrix.NewMCPServer(effectiveVersion()).Serve(os.Stdin, os.Stdout); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "mcp server error: %v\n", err)
+				return exitError
+			}
+			return exitOK
+		}),
+		"init": prepCmd("init", "out!@ bundle:ss", prepCfg, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
+			return provisioning.InitWorkspace(ctx, provisioning.InitWorkspaceOptions{OutDir: a.s("out"), Bundles: a.ss("bundle")})
+		}),
+		"config": sub("config", "assets | create | bind | describe", map[string]func([]string) int{
+			"assets": prepCmd("config assets", "model!@ engine!@ out!@", prepCfg, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
+				return provisioning.ExportConfigAssets(ctx, provisioning.ConfigAssetsOptions{ModelPath: a.s("model"), EnginePath: a.s("engine"), OutDir: a.s("out")})
+			}),
+			"create": optCmd("config create", fmt.Sprintf("profile context-size:i workspace@ preflight@ bundle:ss results@ engine@ runtime-receipt@ installation@ model@ served-model max-tokens:i timeout-seconds:f prompt-cache reasoning-mode service-pid:i out:ss port:i=%d model-repo model-revision model-source@", preparation.DefaultServePort), handleConfigCreate),
+			"bind":   optCmd("config bind", "candidate!@ pid:i! endpoint! out!@", handleConfigBind),
+			"describe": optCmd("config describe", "candidate%", func(a *parsedOpts) int {
+				absCand, err := evidence.AbsolutePreserveLinks(a.s("candidate"))
+				if err != nil {
+					return emitIOError("config describe", err)
+				}
+				desc, err := config.DescribeCandidate(context.Background(), absCand, config.DescribeOptions{})
+				return okOrErr("config describe", "prepared", desc, err, cmdErrCfg{label: "preparation failed", rawIOStderr: true})
+			}),
+		}),
+		"serve":   sub("serve", "prepare", map[string]func([]string) int{"prepare": optCmd("serve prepare", fmt.Sprintf("model!@ engine@ runtime-receipt@ installation@ context-size:i! port:i=%d out!@ json:b+", preparation.DefaultServePort), handleServePrepare)}),
+		"service": sub("service", "discover", map[string]func([]string) int{"discover": optCmd("service discover", "", handleServiceDiscover)}),
+		"runtime": sub("runtime", "prepare", map[string]func([]string) int{"prepare": prepCmd("runtime prepare", "profile! archive!@ runtime-archive@ out!@", prepCfg, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
+			return provisioning.PrepareRuntime(ctx, provisioning.RuntimePrepareOptions{Profile: a.s("profile"), Archive: a.s("archive"), RuntimeArchive: a.s("runtime-archive"), OutDir: a.s("out")})
+		})}),
 	})
 }
 
@@ -34,293 +73,383 @@ func emitRuntimeResult(cmd string, res rt.RunResult) int {
 	if res.Stderr != "" {
 		_, _ = fmt.Fprint(os.Stderr, res.Stderr)
 	}
-	var det any
-	if len(res.Details) > 0 {
-		det = res.Details
-	}
-	return emitResult(res.ExitCode, commandResult{
-		Command:      cmd,
-		Status:       res.Status,
-		Completeness: res.Completeness,
-		RunID:        res.RunID,
-		EvidenceDir:  res.EvidenceDir,
-		Limitations:  res.Limitations,
-		Details:      det,
-	})
+	return emitResult(res.ExitCode, commandResult{Command: cmd, Status: res.Status, Completeness: res.Completeness, RunID: res.RunID, EvidenceDir: res.EvidenceDir, Limitations: res.Limitations, Details: pick[any](len(res.Details) > 0, res.Details, nil)})
 }
 
-func validateExecEndpointAndPID(cmd, endpointURL string, pid int) (int, bool) {
-	if err := config.ValidateEndpoint(endpointURL); err != nil {
-		return handleExecutionError(cmd, err), false
+func validateEndpointAndRecovery(cmd string, a *parsedOpts, checkEP bool) int {
+	if checkEP {
+		if err := config.ValidateEndpoint(a.s("endpoint-url")); err != nil {
+			return emitCmdError(cmd, err, cmdErrCfg{})
+		}
+		if a.i("server-pid") <= 0 {
+			return emitBlocked(cmd, "endpoint.server_pid", "must be positive")
+		}
 	}
-	if pid <= 0 {
-		return emitBlocked(cmd, "endpoint.server_pid", "must be positive"), false
-	}
-	return exitOK, true
+	return checkArgs(cmd, argCheck{(a.s("recovery-confirm") != "") != (a.s("recovery-note") != ""), "recovery confirmation and note must be provided together"})
 }
 
-func runProbe(args []string) int {
-	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
-	configFlag := fs.String("config", "", "configuration TOML/JSON path (required)")
-	recoveryConfirmFlag := fs.String("recovery-confirm", "", "dirty host-state recovery token")
-	recoveryNoteFlag := fs.String("recovery-note", "", "operator recovery confirmation note")
-	if code, ok := parseFlagSet(fs, "probe", args); !ok {
-		return code
+func makeBatchOpts(a *parsedOpts, planDir, outRoot, resumeFrom string, diagnostic bool, em *evidence.LiveEventEmitter) rt.BatchRunOptions {
+	return rt.BatchRunOptions{
+		PlanDir: planDir, OutputRoot: outRoot, ResumeFrom: resumeFrom, Workload: a.s("workload"), EndpointURL: a.s("endpoint-url"),
+		ServerPID: a.ip("server-pid"), APIKeyEnv: a.s("api-key-env"), ServiceBinding: a.s("service-binding"), HandoffNote: a.s("handoff-note"),
+		Diagnostic: diagnostic, RecoveryToken: a.s("recovery-confirm"), RecoveryNote: a.s("recovery-note"), LiveEvents: em, Stderr: os.Stderr,
 	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("probe", "unexpected positional arguments")
-	}
-	if !flagWasSet(fs, "config") {
-		return emitArgumentError("probe", "--config is required")
-	}
-	if (*recoveryConfirmFlag != "") != (*recoveryNoteFlag != "") {
-		return emitArgumentError("probe", "recovery confirmation and note must be provided together")
-	}
-	resolvedCfg, err := resolveExecPath(*configFlag)
-	if err != nil {
-		return emitExecIOError("probe")
-	}
+}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+func handleProbe(a *parsedOpts) int {
+	if c := validateEndpointAndRecovery("probe", a, false); c >= 0 {
+		return c
+	}
+	ctx, stop := termCtx()
 	defer stop()
-
-	res := rt.ExecuteProbe(ctx, rt.SingleRunOptions{
-		ConfigPath:    resolvedCfg,
-		RecoveryToken: *recoveryConfirmFlag,
-		RecoveryNote:  *recoveryNoteFlag,
-		LiveEvents:    evidence.NewLiveEventEmitter(nil),
-	})
-	return emitRuntimeResult("probe", res)
+	return emitRuntimeResult("probe", rt.ExecuteProbe(ctx, rt.SingleRunOptions{ConfigPath: a.s("config"), RecoveryToken: a.s("recovery-confirm"), RecoveryNote: a.s("recovery-note"), LiveEvents: evidence.NewLiveEventEmitter(nil)}))
 }
 
-func runExec(args []string) int {
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	configFlag := fs.String("config", "", "single-service configuration TOML/JSON path")
-	rerunFromFlag := fs.String("rerun-from", "", "sealed single run directory to rerun on a fresh service")
-	planFlag := fs.String("plan", "", "frozen plan directory or plan.json path")
-	diagnosticFlag := fs.Bool("diagnostic", false, "mark run as diagnostic (non-formal)")
-	outputRootFlag := fs.String("output-root", "", "output root directory (required with --plan; optional with --rerun-from)")
-	workloadFlag := fs.String("workload", "", "next workload ID for explicit service handoff")
-	handoffNoteFlag := fs.String("handoff-note", "", "operator handoff note for workload transition")
-	serviceBindingFlag := fs.String("service-binding", "", "bound local-engine-binding.v1 JSON path")
-	endpointURLFlag := fs.String("endpoint-url", "", "loopback service endpoint URL override")
-	serverPIDFlag := fs.Int("server-pid", 0, "service process ID override")
-	apiKeyEnvFlag := fs.String("api-key-env", "", "environment variable name holding optional bearer API key")
-	recoveryConfirmFlag := fs.String("recovery-confirm", "", "dirty host-state recovery token")
-	recoveryNoteFlag := fs.String("recovery-note", "", "operator recovery confirmation note")
-	if code, ok := parseFlagSet(fs, "run", args); !ok {
-		return code
+func handleExec(a *parsedOpts) int {
+	const cmd = "run"
+	hasCfg, hasRerun, hasPlan := a.has("config"), a.has("rerun-from"), a.has("plan")
+	origins := boolCount(hasCfg, hasRerun, hasPlan)
+	hasOut, hasBind, hasEP, hasPID, hasKey := a.has("output-root"), a.has("service-binding"), a.has("endpoint-url"), a.has("server-pid"), a.has("api-key-env")
+	if c := checkArgs(cmd,
+		argCheck{origins == 0, "one of the arguments --config --rerun-from --plan is required"},
+		argCheck{origins > 1, "arguments --config, --rerun-from, and --plan are mutually exclusive"},
+		argCheck{hasPlan && !hasOut, "--plan requires --output-root"},
+		argCheck{(a.s("workload") != "" || a.s("handoff-note") != "") && !hasPlan, "workload and handoff options require experiment execution"},
+		argCheck{hasBind && (!(hasPlan || hasRerun) || !hasEP || !hasPID), "--service-binding requires an explicit rerun or experiment binding"},
+		argCheck{(hasEP || hasPID || hasOut || hasKey) && !(hasRerun || hasPlan), "endpoint/PID overrides require rerun or experiment execution"},
+		argCheck{hasRerun && !(hasEP && hasPID), "rerun requires --endpoint-url and --server-pid"},
+		argCheck{hasPlan && hasEP != hasPID, "service binding requires both endpoint and PID"},
+	); c >= 0 {
+		return c
 	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("run", "unexpected positional arguments")
+	if c := validateEndpointAndRecovery(cmd, a, hasEP); c >= 0 {
+		return c
 	}
-	if code, ok := rejectExplicitFalseFlags(fs, "run", boolFlagCheck{"diagnostic", diagnosticFlag}); !ok {
-		return code
-	}
-
-	hasCfg := flagWasSet(fs, "config")
-	hasRerun := flagWasSet(fs, "rerun-from")
-	hasPlan := flagWasSet(fs, "plan")
-	originCount := 0
-	for _, set := range []bool{hasCfg, hasRerun, hasPlan} {
-		if set {
-			originCount++
-		}
-	}
-	if originCount == 0 {
-		return emitArgumentError("run", "one of the arguments --config --rerun-from --plan is required")
-	}
-	if originCount > 1 {
-		return emitArgumentError("run", "arguments --config, --rerun-from, and --plan are mutually exclusive")
-	}
-
-	hasOutRoot := flagWasSet(fs, "output-root")
-	hasBinding := flagWasSet(fs, "service-binding")
-	hasEndpoint := flagWasSet(fs, "endpoint-url")
-	hasPID := flagWasSet(fs, "server-pid")
-	hasAPIKey := flagWasSet(fs, "api-key-env")
-
-	if hasPlan && !hasOutRoot {
-		return emitArgumentError("run", "--plan requires --output-root")
-	}
-	if (*workloadFlag != "" || *handoffNoteFlag != "") && !hasPlan {
-		return emitArgumentError("run", "workload and handoff options require experiment execution")
-	}
-	if hasBinding && (!(hasPlan || hasRerun) || !hasEndpoint || !hasPID) {
-		return emitArgumentError("run", "--service-binding requires an explicit rerun or experiment binding")
-	}
-	if (hasEndpoint || hasPID || hasOutRoot || hasAPIKey) && !(hasRerun || hasPlan) {
-		return emitArgumentError("run", "endpoint/PID overrides require rerun or experiment execution")
-	}
-	if hasRerun {
-		if !(hasEndpoint && hasPID) {
-			return emitArgumentError("run", "rerun requires --endpoint-url and --server-pid")
-		}
-		if code, ok := validateExecEndpointAndPID("run", *endpointURLFlag, *serverPIDFlag); !ok {
-			return code
-		}
-	}
+	ctx, stop := termCtx()
+	defer stop()
+	em := evidence.NewLiveEventEmitter(nil)
 	if hasPlan {
-		if hasEndpoint != hasPID {
-			return emitArgumentError("run", "service binding requires both endpoint and PID")
+		return emitRuntimeResult(cmd, rt.ExecuteBatchRun(ctx, makeBatchOpts(a, a.s("plan"), a.s("output-root"), "", a.b("diagnostic"), em)))
+	}
+	return emitRuntimeResult(cmd, rt.ExecuteSingleRun(ctx, rt.SingleRunOptions{
+		ConfigPath: a.s("config"), RerunFrom: a.s("rerun-from"), OutputRoot: a.s("output-root"), Diagnostic: a.b("diagnostic"),
+		EndpointURL: a.s("endpoint-url"), ServerPID: a.ip("server-pid"), APIKeyEnv: a.s("api-key-env"), ServiceBinding: a.s("service-binding"),
+		HandoffNote: a.s("handoff-note"), RecoveryToken: a.s("recovery-confirm"), RecoveryNote: a.s("recovery-note"), LiveEvents: em,
+	}))
+}
+
+func handleResume(a *parsedOpts) int {
+	const cmd = "resume"
+	hasBind, hasEP, hasPID := a.has("service-binding"), a.has("endpoint-url"), a.has("server-pid")
+	if c := checkArgs(cmd, argCheck{hasBind && (!hasEP || !hasPID), "--service-binding requires an explicit rerun or experiment binding"}, argCheck{hasEP != hasPID, "service binding requires both endpoint and PID"}); c >= 0 {
+		return c
+	}
+	if c := validateEndpointAndRecovery(cmd, a, hasEP); c >= 0 {
+		return c
+	}
+	ctx, stop := termCtx()
+	defer stop()
+	return emitRuntimeResult(cmd, rt.ExecuteBatchRun(ctx, makeBatchOpts(a, "", "", a.s("from-run"), false, evidence.NewLiveEventEmitter(nil))))
+}
+
+func checkDryRunOrOut(cmd string, a *parsedOpts) (bool, string, int) {
+	if hasDry, hasOut := a.has("dry-run"), a.has("out"); hasDry == hasOut {
+		return false, "", emitArgumentError(cmd, pick(hasDry, "arguments --dry-run and --out are mutually exclusive", "one of the arguments --dry-run --out is required"))
+	} else {
+		return hasDry, pick(hasDry, "", a.s("out")), -1
+	}
+}
+
+func emitPlanResult(cmd string, dryRun bool, out string, plan map[string]any, err error) int {
+	if err != nil {
+		return emitCmdError(cmd, err, cmdErrCfg{})
+	}
+	return emitStatus(exitOK, cmd, pick(dryRun, "previewed", "frozen"), "complete", pick(dryRun, (*string)(nil), &out), stringSliceFromAny(plan["limitations"]), plan)
+}
+
+func handlePlan(a *parsedOpts) int {
+	const cmd = "plan"
+	hasExp, hasPreset, hasCfg := a.has("experiment"), a.has("preset"), a.has("config")
+	if c := checkArgs(cmd,
+		argCheck{!hasExp && !hasPreset, "one of the arguments --experiment --preset is required"},
+		argCheck{hasExp && hasPreset, "arguments --experiment and --preset are mutually exclusive"},
+		argCheck{hasPreset && a.s("preset") != "context-speed", fmt.Sprintf("invalid --preset %q: choose from 'context-speed'", a.s("preset"))},
+	); c >= 0 {
+		return c
+	}
+	dryRun, resolvedOut, c := checkDryRunOrOut(cmd, a)
+	if c >= 0 {
+		return c
+	}
+	if hasPreset != hasCfg {
+		return emitArgumentError(cmd, "--config requires --preset and vice versa")
+	}
+	if hasPreset {
+		plan, err := pick(dryRun, config.PrepareContextSpeedPlan, config.WriteContextSpeedPlan)(config.ContextSpeedPlanOptions{ConfigPath: a.s("config"), OutDir: resolvedOut})
+		return emitPlanResult(cmd, dryRun, resolvedOut, plan, err)
+	}
+	plan, err := config.PlanFromExperiment(a.s("experiment"), resolvedOut)
+	return emitPlanResult(cmd, dryRun, resolvedOut, plan, err)
+}
+
+func handleCompare(a *parsedOpts) int {
+	left, right, out := a.s("left"), a.s("right"), a.s("out")
+	if c := checkArgs("compare",
+		argCheck{left == "" || right == "" || out == "", "--left, --right, and --out are required"},
+		argCheck{a.has("mode") && !slices.Contains([]string{"model", "config", "side-by-side", "engine"}, a.s("mode")), fmt.Sprintf("invalid --mode %q: expected model, config, side-by-side, or engine", a.s("mode"))},
+	); c >= 0 {
+		return c
+	}
+	if res, err := reporting.WriteComparison(context.Background(), left, right, out, reporting.BuildComparisonOptions{Mode: a.s("mode")}); err != nil {
+		return emitCmdError("compare", err, rawBlockedCfg)
+	} else {
+		return emitStatus(exitOK, "compare", "compared", "complete", &out, stringSliceFromAny(res["limitations"]), res)
+	}
+}
+
+func handleCompareEngines(a *parsedOpts) int {
+	const cmd = "compare-engines"
+	plan, batch, out, ledger, blocks := a.s("plan"), a.s("batch"), a.s("out"), a.s("ledger"), a.ss("block")
+	producer := map[string]any{"tool_source_sha256": reporting.ToolSourceSHA256(effectiveVersion())}
+	var (
+		res map[string]any
+		err error
+	)
+	if config.IsTuningComparisonPlanFile(plan) {
+		if c := checkArgs(cmd,
+			argCheck{plan == "" || out == "" || (batch == "" && len(blocks) == 0), "tuning comparison requires --plan, --out, and either --batch or --block"},
+			argCheck{batch != "" && len(blocks) > 0, "arguments --batch and --block are mutually exclusive"},
+		); c >= 0 {
+			return c
 		}
-		if hasEndpoint {
-			if code, ok := validateExecEndpointAndPID("run", *endpointURLFlag, *serverPIDFlag); !ok {
-				return code
+		blockDirs := make([]string, len(blocks))
+		for i, raw := range blocks {
+			blockDirs[i] = canonicalPath(raw)
+		}
+		res, err = reporting.WriteTuningComparison(context.Background(), reporting.TuningComparisonReportOptions{PlanPath: plan, BatchRoot: batch, BlockDirs: blockDirs, OutDir: out, LedgerPath: ledger, Producer: producer})
+	} else {
+		if c := checkArgs(cmd,
+			argCheck{len(blocks) > 0, "--block is only supported for tuning-comparison-plan.v1"},
+			argCheck{a.has("ledger"), "--ledger is only supported for tuning-comparison-plan.v1"},
+			argCheck{plan == "" || batch == "" || out == "", "--plan, --batch, and --out are required"},
+		); c >= 0 {
+			return c
+		}
+		res, err = reporting.WriteEngineComparisonV2WithProducer(context.Background(), plan, batch, out, producer)
+	}
+	if err != nil {
+		return emitCmdError(cmd, err, rawBlockedCfg)
+	}
+	return emitStatus(exitOK, cmd, "derived", "complete", &out, stringSliceFromAny(res["limitations"]), res)
+}
+
+func handleComparePlan(a *parsedOpts) int {
+	const cmd = "compare-plan"
+	mode := strings.ToLower(strings.TrimSpace(a.s("mode")))
+	if c := checkArgs(cmd,
+		argCheck{mode != "engine" && mode != "tuning", fmt.Sprintf("invalid --mode %q: expected engine or tuning", a.s("mode"))},
+		argCheck{a.has("schedule") && mode != "tuning", "--schedule is only supported with --mode tuning"},
+		argCheck{len(a.ss("left-config")) == 0, "--left-config is required"},
+		argCheck{len(a.ss("right-config")) == 0, "--right-config is required"},
+	); c >= 0 {
+		return c
+	}
+	dryRun, resolvedOut, c := checkDryRunOrOut(cmd, a)
+	if c >= 0 {
+		return c
+	}
+	hasExpID := a.has("experiment-id")
+	if hasExpID && strings.TrimSpace(a.s("experiment-id")) == "" {
+		return emitArgumentError(cmd, "--experiment-id must be nonempty")
+	}
+	if mode == "tuning" {
+		plan, err := config.FreezeTuningComparisonPlan(config.TuningComparisonPlanOptions{
+			LeftConfigs: a.ss("left-config"), RightConfigs: a.ss("right-config"), Bundles: a.ss("bundle"),
+			Schedule: a.s("schedule"), ExperimentID: a.s("experiment-id"), HasExperimentID: hasExpID, Destination: resolvedOut,
+		})
+		return emitPlanResult(cmd, dryRun, resolvedOut, plan, err)
+	}
+	plan, err := config.FreezeComparisonPlan(config.ComparisonPlanOptions{
+		LeftConfigs: a.ss("left-config"), RightConfigs: a.ss("right-config"), Bundles: a.ss("bundle"),
+		ExperimentID: a.s("experiment-id"), HasExperimentID: hasExpID, Destination: resolvedOut,
+	})
+	return emitPlanResult(cmd, dryRun, resolvedOut, plan, err)
+}
+
+func handleMatrixRun(a *parsedOpts) int {
+	publishRoot := ""
+	if a.has("reports-root") {
+		if t := strings.TrimSpace(a.s("reports-root")); t != "" {
+			var err error
+			if publishRoot, err = evidence.ResolvePath(t); err != nil {
+				return emitIOFailure("matrix run", "")
+			}
+		}
+	} else {
+		res := func(s string) string {
+			r, err := filepath.EvalSymlinks(filepath.Clean(s))
+			return filepath.Clean(pick(err == nil, r, s))
+		}
+		if !isSubpath(res(a.s("out")), res(os.TempDir())) {
+			publishRoot = defaultStudioReportsRoot()
+		}
+	}
+	ctx, stop := termCtx()
+	defer stop()
+	code, env, err := matrix.ExecuteMatrixRun(ctx, matrix.ExecuteOptions{
+		PlanPath: a.s("plan"), OutDir: a.s("out"), Version: effectiveVersion(),
+		Stderr: os.Stderr, PublishReportsRoot: publishRoot, PruneRaw: a.b("prune-raw"),
+	})
+	if err != nil {
+		return emitCmdError("matrix run", err, cmdErrCfg{})
+	}
+	return emitStatus(code, env.Command, env.Status, env.Completeness, env.EvidenceDir, env.Limitations, pick[any](len(env.Details) > 0, env.Details, nil))
+}
+
+func defaultStudioReportsRoot() string {
+	if cfgDir, err := os.UserConfigDir(); err == nil && strings.TrimSpace(cfgDir) != "" {
+		var s struct {
+			WorkspaceRoot string `json:"workspace_root"`
+			ReportsRoot   string `json:"reports_root"`
+		}
+		if raw, err := os.ReadFile(filepath.Join(cfgDir, "InferYard Studio", "settings.json")); err == nil && json.Unmarshal(raw, &s) == nil {
+			if r := strings.TrimSpace(s.ReportsRoot); r != "" {
+				return canonicalPath(r)
+			}
+			if ws := strings.TrimSpace(s.WorkspaceRoot); ws != "" {
+				return filepath.Join(canonicalPath(ws), "reports")
 			}
 		}
 	}
-	if (*recoveryConfirmFlag != "") != (*recoveryNoteFlag != "") {
-		return emitArgumentError("run", "recovery confirmation and note must be provided together")
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		return filepath.Join(home, ".inferyard", "workspace", "reports")
 	}
-
-	var (
-		resolvedCfg, resolvedRerun, resolvedPlan, resolvedOutRoot, resolvedBinding string
-		err                                                                        error
-	)
-	if hasCfg {
-		if resolvedCfg, err = resolveExecPath(*configFlag); err != nil {
-			return emitExecIOError("run")
-		}
-	}
-	if hasRerun {
-		if resolvedRerun, err = resolveExecPath(*rerunFromFlag); err != nil {
-			return emitExecIOError("run")
-		}
-	}
-	if hasPlan {
-		if resolvedPlan, err = resolveExecPath(*planFlag); err != nil {
-			return emitExecIOError("run")
-		}
-	}
-	if hasOutRoot {
-		if resolvedOutRoot, err = resolveExecPath(*outputRootFlag); err != nil {
-			return emitExecIOError("run")
-		}
-	}
-	if hasBinding {
-		if resolvedBinding, err = resolveExecPath(*serviceBindingFlag); err != nil {
-			return emitExecIOError("run")
-		}
-	}
-
-	var pidPtr *int
-	if hasPID {
-		v := *serverPIDFlag
-		pidPtr = &v
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	emitter := evidence.NewLiveEventEmitter(nil)
-
-	if hasPlan {
-		res := rt.ExecuteBatchRun(ctx, rt.BatchRunOptions{
-			PlanDir:        resolvedPlan,
-			OutputRoot:     resolvedOutRoot,
-			Workload:       *workloadFlag,
-			EndpointURL:    *endpointURLFlag,
-			ServerPID:      pidPtr,
-			APIKeyEnv:      *apiKeyEnvFlag,
-			ServiceBinding: resolvedBinding,
-			HandoffNote:    *handoffNoteFlag,
-			Diagnostic:     *diagnosticFlag,
-			RecoveryToken:  *recoveryConfirmFlag,
-			RecoveryNote:   *recoveryNoteFlag,
-			LiveEvents:     emitter,
-			Stderr:         os.Stderr,
-		})
-		return emitRuntimeResult("run", res)
-	}
-	res := rt.ExecuteSingleRun(ctx, rt.SingleRunOptions{
-		ConfigPath:     resolvedCfg,
-		RerunFrom:      resolvedRerun,
-		OutputRoot:     resolvedOutRoot,
-		Diagnostic:     *diagnosticFlag,
-		EndpointURL:    *endpointURLFlag,
-		ServerPID:      pidPtr,
-		APIKeyEnv:      *apiKeyEnvFlag,
-		ServiceBinding: resolvedBinding,
-		HandoffNote:    *handoffNoteFlag,
-		RecoveryToken:  *recoveryConfirmFlag,
-		RecoveryNote:   *recoveryNoteFlag,
-		LiveEvents:     emitter,
-	})
-	return emitRuntimeResult("run", res)
+	return ""
 }
 
-func runResume(args []string) int {
-	fs := flag.NewFlagSet("resume", flag.ContinueOnError)
-	fromRunFlag := fs.String("from-run", "", "unfinished batch trial run directory to resume (required)")
-	workloadFlag := fs.String("workload", "", "workload ID confirmation for resumed trial")
-	handoffNoteFlag := fs.String("handoff-note", "", "operator handoff note for replaced service")
-	serviceBindingFlag := fs.String("service-binding", "", "bound local-engine-binding.v1 JSON path")
-	endpointURLFlag := fs.String("endpoint-url", "", "loopback service endpoint URL override")
-	serverPIDFlag := fs.Int("server-pid", 0, "service process ID override")
-	apiKeyEnvFlag := fs.String("api-key-env", "", "environment variable name holding optional bearer API key")
-	recoveryConfirmFlag := fs.String("recovery-confirm", "", "dirty host-state recovery token")
-	recoveryNoteFlag := fs.String("recovery-note", "", "operator recovery confirmation note")
-	if code, ok := parseFlagSet(fs, "resume", args); !ok {
-		return code
+func handleConfigBind(a *parsedOpts) int {
+	const cmd = "config bind"
+	if err := config.ValidateEndpoint(a.s("endpoint")); err != nil {
+		return emitCmdError(cmd, err, prepCfg)
 	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("resume", "unexpected positional arguments")
+	if a.i("pid") <= 0 {
+		return emitArgumentError(cmd, "PID must be positive")
 	}
-	if !flagWasSet(fs, "from-run") {
-		return emitArgumentError("resume", "--from-run is required")
-	}
-
-	hasBinding := flagWasSet(fs, "service-binding")
-	hasEndpoint := flagWasSet(fs, "endpoint-url")
-	hasPID := flagWasSet(fs, "server-pid")
-
-	if hasBinding && (!hasEndpoint || !hasPID) {
-		return emitArgumentError("resume", "--service-binding requires an explicit rerun or experiment binding")
-	}
-	if hasEndpoint != hasPID {
-		return emitArgumentError("resume", "service binding requires both endpoint and PID")
-	}
-	if hasEndpoint {
-		if code, ok := validateExecEndpointAndPID("resume", *endpointURLFlag, *serverPIDFlag); !ok {
-			return code
-		}
-	}
-	if (*recoveryConfirmFlag != "") != (*recoveryNoteFlag != "") {
-		return emitArgumentError("resume", "recovery confirmation and note must be provided together")
-	}
-
-	resolvedFromRun, err := resolveExecPath(*fromRunFlag)
-	if err != nil {
-		return emitExecIOError("resume")
-	}
-	resolvedBinding := ""
-	if hasBinding {
-		if resolvedBinding, err = resolveExecPath(*serviceBindingFlag); err != nil {
-			return emitExecIOError("resume")
-		}
-	}
-
-	var pidPtr *int
-	if hasPID {
-		v := *serverPIDFlag
-		pidPtr = &v
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	res := rt.ExecuteBatchRun(ctx, rt.BatchRunOptions{
-		ResumeFrom:     resolvedFromRun,
-		Workload:       *workloadFlag,
-		EndpointURL:    *endpointURLFlag,
-		ServerPID:      pidPtr,
-		APIKeyEnv:      *apiKeyEnvFlag,
-		ServiceBinding: resolvedBinding,
-		HandoffNote:    *handoffNoteFlag,
-		RecoveryToken:  *recoveryConfirmFlag,
-		RecoveryNote:   *recoveryNoteFlag,
-		LiveEvents:     evidence.NewLiveEventEmitter(nil),
-		Stderr:         os.Stderr,
+	return runProvisioned(cmd, prepCfg, func(ctx context.Context) (map[string]any, error) {
+		return preparation.BindService(ctx, preparation.BindServiceOptions{CandidatePath: a.s("candidate"), PID: a.i("pid"), Endpoint: a.s("endpoint"), OutDir: a.s("out")})
 	})
-	return emitRuntimeResult("resume", res)
+}
+
+func handleConfigCreate(a *parsedOpts) int {
+	const cmd = "config create"
+	bundles, outs := a.ss("bundle"), a.ss("out")
+	if c := checkArgs(cmd, argCheck{len(bundles) == 0, "--bundle is required"}, argCheck{len(outs) == 0, "--out is required"}); c >= 0 {
+		return c
+	}
+	if c := checkEngineSourceFlags(a, cmd); c >= 0 {
+		return c
+	}
+	isSpeed, ctxSz, maxTok, toSec, svcPID, port := a.has("profile") && a.s("profile") == "context-speed", a.ip("context-size"), a.ip("max-tokens"), a.fp("timeout-seconds"), a.ip("service-pid"), a.i("port")
+	isLocal := a.has("installation") || (!isSpeed && !(a.has("preflight") || a.has("workspace")) && a.has("model"))
+	if c := checkArgs(cmd,
+		argCheck{a.has("profile") && a.s("profile") != "context-speed", "invalid --profile: " + a.s("profile")},
+		argCheck{a.has("prompt-cache") && a.s("prompt-cache") != "disabled", "invalid --prompt-cache: " + a.s("prompt-cache")},
+		argCheck{a.has("reasoning-mode") && a.s("reasoning-mode") != "off" && a.s("reasoning-mode") != "on", "invalid --reasoning-mode: " + a.s("reasoning-mode")},
+		argCheck{len(bundles) != len(outs), "each --bundle requires a matching --out"},
+		argCheck{isSpeed && a.has("reasoning-mode") && a.s("reasoning-mode") == "on", "context-speed profile requires reasoning off"},
+		argCheck{isLocal && (!a.has("model") || !a.has("results")), "--installation requires --model and --results"},
+		argCheck{isLocal && (a.has("profile") || a.has("preflight") || a.has("model-source")), "local installations do not accept --profile, --preflight or --model-source"},
+		argCheck{isLocal && ctxSz != nil && (*ctxSz < 1 || *ctxSz > 524288), "--context-size must be in 1..524288"},
+		argCheck{isLocal && maxTok != nil && (*maxTok < 1 || *maxTok > 32768), "--max-tokens must be in 1..32768"},
+		argCheck{isLocal && toSec != nil && (math.IsNaN(*toSec) || math.IsInf(*toSec, 0) || *toSec <= 0), "--timeout-seconds must be positive and finite"},
+		argCheck{isLocal && svcPID != nil && *svcPID <= 0, "--service-pid must be positive"},
+		argCheck{!isLocal && len(bundles) != 1, "multiple --bundle targets require --model and --results"},
+		argCheck{!isLocal && (a.has("served-model") || maxTok != nil || toSec != nil || svcPID != nil || (!isSpeed && a.has("model"))), "local model options require --installation"},
+		argCheck{!isLocal && a.has("profile") != (ctxSz != nil && *ctxSz != 0), "--profile and --context-size must be provided together"},
+		argCheck{!isLocal && ctxSz != nil && *ctxSz != 65536 && *ctxSz != 131072 && *ctxSz != 262144, "unsupported context-speed context size"},
+		argCheck{!isLocal && !a.has("workspace") && (!(a.has("preflight") || (isSpeed && a.has("model"))) || !a.has("results")), "--preflight and --results are required without --workspace"},
+		argCheck{port < 1 || port > 65535, "invalid port"},
+		argCheck{(a.has("model-repo") && strings.TrimSpace(a.s("model-repo")) == "") || (a.has("model-revision") && strings.TrimSpace(a.s("model-revision")) == ""), "model declaration must be nonempty"},
+	); c >= 0 {
+		return c
+	}
+	absOuts, err := preserveLinkPaths(outs)
+	if err != nil {
+		return emitIOFailure(cmd, "")
+	}
+	normBundles := make([]string, len(bundles))
+	for i, raw := range bundles {
+		if normBundles[i], err = normalizeBundleArg(a.s("workspace"), raw); err != nil {
+			return emitIOFailure(cmd, "")
+		}
+	}
+	opts := preparation.CreateCandidateOptions{
+		Engine: a.s("engine"), RuntimeReceipt: a.s("runtime-receipt"), Installation: a.s("installation"), Profile: a.s("profile"), Port: &port,
+		Workspace: a.s("workspace"), Preflight: a.s("preflight"), Results: a.s("results"), Model: a.s("model"),
+		ModelSourceRecord: a.s("model-source"), ContextSize: ctxSz, MaxTokens: maxTok, TimeoutSeconds: toSec, ServicePID: svcPID,
+		ServedModel: a.s("served-model"), PromptCache: a.s("prompt-cache"), ReasoningMode: a.s("reasoning-mode"),
+		ModelRepo: a.s("model-repo"), ModelRevision: a.s("model-revision"), Bundles: normBundles, Outs: absOuts, Bundle: normBundles[0], Out: absOuts[0],
+	}
+	return runProvisioned(cmd, prepCfg, func(ctx context.Context) (map[string]any, error) { return preparation.CreateCandidate(ctx, opts) })
+}
+
+func normalizeBundleArg(absWS, raw string) (string, error) {
+	bare := func(in string) (string, bool) {
+		if in == "" || filepath.IsAbs(in) {
+			return "", false
+		}
+		for strings.HasPrefix(in, "./") || (runtime.GOOS == "windows" && strings.HasPrefix(in, `.\`)) {
+			in = in[2:]
+		}
+		ok := in != "" && in != "." && in != ".." && !strings.ContainsRune(in, '/') && !(runtime.GOOS == "windows" && strings.ContainsRune(in, '\\')) && filepath.VolumeName(in) == ""
+		return pick(ok, in, ""), ok
+	}
+	if absWS != "" {
+		if name, ok := bare(raw); ok {
+			cand := evidence.JoinRaw(evidence.JoinRaw(absWS, "bundles"), name+".json")
+			if idx := strings.LastIndexByte(name, '.'); !(idx > 0 && strings.Trim(name[:idx], ".") != "") {
+				raw = cand
+			} else if info, err := os.Stat(cand); err == nil && info.Mode().IsRegular() {
+				raw = cand
+			}
+		}
+	}
+	if name, ok := bare(raw); ok {
+		if _, err := os.Stat(raw); err != nil {
+			return name, nil
+		}
+	}
+	return evidence.AbsolutePreserveLinks(raw)
+}
+
+func checkEngineSourceFlags(a *parsedOpts, cmd string) int {
+	n := boolCount(a.has("engine"), a.has("runtime-receipt"), a.has("installation"))
+	return checkArgs(cmd, argCheck{n == 0, "one of the arguments --engine --runtime-receipt --installation is required"}, argCheck{n > 1, "arguments --engine, --runtime-receipt, and --installation are mutually exclusive"})
+}
+
+func handleServePrepare(a *parsedOpts) int {
+	const cmd = "serve prepare"
+	if c := checkEngineSourceFlags(a, cmd); c >= 0 {
+		return c
+	}
+	port := a.i("port")
+	if c := checkArgs(cmd, argCheck{a.i("context-size") <= 0, "--context-size must be positive"}, argCheck{port < 1 || port > 65535, "invalid port"}); c >= 0 {
+		return c
+	}
+	return runProvisioned(cmd, prepCfg, func(ctx context.Context) (map[string]any, error) {
+		return preparation.PrepareServePlan(ctx, preparation.ServePrepareOptions{ModelPath: a.s("model"), ContextSize: a.i("context-size"), Port: &port, OutDir: a.s("out"), InstallationPath: a.s("installation"), EnginePath: a.s("engine"), RuntimeReceiptPath: a.s("runtime-receipt")})
+	})
+}
+
+func handleServiceDiscover(*parsedOpts) int {
+	ctx, stop := signalCtx()
+	defer stop()
+	exec, err := platforms.DiscoverServices(ctx)
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) || (exec != nil && exec.ExitCode == exitInterrupted) {
+		return emitCancelled("service discover")
+	}
+	if err != nil || exec == nil {
+		return emitFailure("service discover", exitError, "error", "service_discovery_error", "", map[string]any{"services": []any{}, "model_requests_sent": 0})
+	}
+	return emitStatus(exec.ExitCode, "service discover", exec.Status, exec.Completeness, nil, exec.Limitations, exec.Details)
 }

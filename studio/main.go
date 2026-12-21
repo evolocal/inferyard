@@ -16,14 +16,12 @@ import (
 
 	"github.com/egoist/mygo"
 	"inferyard/internal/embedded"
-	_ "inferyard/internal/engine/drivers/all"
 	"inferyard/internal/matrix"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/desktop"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/mcp"
-	_ "inferyard/studio/internal/mygol10n"
 	"inferyard/studio/internal/pages"
 )
 

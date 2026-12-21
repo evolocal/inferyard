@@ -1,6 +1,7 @@
 package scoring
 
 import (
+	"math/big"
 	"regexp"
 	"slices"
 	"sort"
@@ -195,13 +196,14 @@ func scoreMath(item map[string]any, answer string, res map[string]any) {
 	passed := false
 	var observed any
 	if matched {
-		actualDec, errA := ParseExactDecimal(strings.ReplaceAll(numStr, ",", ""))
-		expDec, errE := parseAnyDecimal(rules["expected"])
-		absDec, errAbs := parseAnyDecimal(rules["absolute_tolerance"])
-		relDec, errRel := parseAnyDecimal(rules["relative_tolerance"])
+		cleaned := strings.ReplaceAll(numStr, ",", "")
+		actualRat, errA := ParseExactRat(cleaned)
+		expRat, errE := parseAnyRat(rules["expected"])
+		absRat, errAbs := parseAnyRat(rules["absolute_tolerance"])
+		relRat, errRel := parseAnyRat(rules["relative_tolerance"])
 		if errA == nil && errE == nil && errAbs == nil && errRel == nil {
-			passed = WithinTolerance(actualDec.Rat, expDec.Rat, absDec.Rat, relDec.Rat)
-			observed = actualDec.String()
+			passed = WithinTolerance(actualRat, expRat, absRat, relRat)
+			observed = strings.TrimPrefix(cleaned, "+")
 		}
 	}
 	res["format_ok"] = matched
@@ -243,12 +245,12 @@ func trimRightRegexSpace(s string) string {
 	return ""
 }
 
-func parseAnyDecimal(v any) (ExactDecimal, error) {
+func parseAnyRat(v any) (*big.Rat, error) {
 	raw, err := canonicaljson.Marshal(v, canonicaljson.Options{})
 	if err != nil {
-		return ExactDecimal{}, err
+		return nil, err
 	}
-	return ParseExactDecimal(strings.Trim(string(raw), `"`))
+	return ParseExactRat(strings.Trim(string(raw), `"`))
 }
 
 func scoreClassification(item map[string]any, answer string, res map[string]any) {

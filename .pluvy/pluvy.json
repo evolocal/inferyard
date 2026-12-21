@@ -62,8 +62,6 @@
             "inferyard/studio/internal/pages/*",
             "inferyard/studio/internal/design",
             "inferyard/studio/internal/design/*",
-            "inferyard/studio/internal/mygol10n",
-            "inferyard/studio/internal/mygol10n/*",
             "inferyard/studio/internal/desktop",
             "inferyard/studio/internal/desktop/*",
             "inferyard/studio/internal/mcp",
@@ -80,12 +78,8 @@
             "inferyard/studio/internal/localnode/*",
             "inferyard/studio/internal/remotenode",
             "inferyard/studio/internal/remotenode/*",
-            "inferyard/studio/internal/transfer",
-            "inferyard/studio/internal/transfer/*",
             "inferyard/studio/internal/pages",
             "inferyard/studio/internal/pages/*",
-            "inferyard/studio/internal/mygol10n",
-            "inferyard/studio/internal/mygol10n/*",
             "inferyard/studio/internal/desktop",
             "inferyard/studio/internal/desktop/*",
             "inferyard/studio/internal/mcp",
@@ -106,9 +100,7 @@
             "inferyard/studio/internal/pages",
             "inferyard/studio/internal/pages/*",
             "inferyard/studio/internal/design",
-            "inferyard/studio/internal/design/*",
-            "inferyard/studio/internal/mygol10n",
-            "inferyard/studio/internal/mygol10n/*"
+            "inferyard/studio/internal/design/*"
           ]
         },
         {
@@ -119,36 +111,8 @@
             "inferyard/studio/internal/pages/*",
             "inferyard/studio/internal/design",
             "inferyard/studio/internal/design/*",
-            "inferyard/studio/internal/mygol10n",
-            "inferyard/studio/internal/mygol10n/*",
             "inferyard/studio/internal/desktop",
             "inferyard/studio/internal/desktop/*"
-          ]
-        },
-        {
-          "name": "Studio MyGo l10n bridge does not depend on core, UI, or backend packages",
-          "sources": ["studio/internal/mygol10n/*"],
-          "forbidden_imports": [
-            "inferyard/studio/internal/core",
-            "inferyard/studio/internal/core/*",
-            "inferyard/studio/internal/localnode",
-            "inferyard/studio/internal/localnode/*",
-            "inferyard/studio/internal/remotenode",
-            "inferyard/studio/internal/remotenode/*",
-            "inferyard/studio/internal/transfer",
-            "inferyard/studio/internal/transfer/*",
-            "inferyard/studio/internal/pages",
-            "inferyard/studio/internal/pages/*",
-            "inferyard/studio/internal/design",
-            "inferyard/studio/internal/design/*",
-            "inferyard/studio/internal/desktop",
-            "inferyard/studio/internal/desktop/*",
-            "inferyard/studio/internal/mcp",
-            "inferyard/studio/internal/mcp/*",
-            "inferyard/studio/internal/inferyard",
-            "inferyard/studio/internal/inferyard/*",
-            "inferyard/studio/internal/remote",
-            "inferyard/studio/internal/remote/*"
           ]
         },
         {
@@ -164,15 +128,13 @@
         {
           "name": "Studio leaf packages do not depend on other internal packages",
           "sources": [
-            "studio/internal/core/proctree/*",
             "studio/internal/core/sysproxy/*",
             "studio/internal/core/version/*",
             "studio/internal/dots/*",
             "studio/internal/icons/*",
             "studio/internal/inferyard/*",
             "studio/internal/l10n/*",
-            "studio/internal/remote/*",
-            "studio/internal/transfer/*"
+            "studio/internal/remote/*"
           ],
           "forbidden_imports": ["inferyard/studio/internal/*"]
         }

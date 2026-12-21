@@ -6,115 +6,119 @@ import (
 	"strings"
 )
 
+const PrimaryServiceOwnerID = "__primary__"
+
+type ExclusivityRecord struct {
+	Kind, TargetID, Status, DetailsJSON, UpdatedAt string
+}
+
+type SweepRow struct {
+	SweepID                                                               string
+	SchemaVersion                                                         int
+	NodeID, State, Mode, Family, Bundle, CreatedAt, UpdatedAt, HeaderJSON string
+}
+
+type SweepItemRow struct {
+	SweepID                            string
+	ItemIndex, Round                   int
+	Status, RunID, ItemJSON, UpdatedAt string
+}
+
+type SweepWithItems struct {
+	Header SweepRow
+	Items  []SweepItemRow
+}
+
+type TuningLedgerRow struct {
+	Source, RunID, Variant, RecordedAt, Engine, Family, Model, Verdict, EntryJSON string
+}
+
+type MatrixRunRow struct {
+	MatrixID, OutputDir, Status, PlanSHA256, CreatedAt, UpdatedAt, PayloadJSON string
+}
+
+type MatrixTrialRow struct {
+	MatrixID, TrialID                     string
+	Attempt                               int
+	Status, RunID, UpdatedAt, PayloadJSON string
+}
+
+type ContextSpeedTaskRow struct {
+	TaskID, State, Stage, BatchPath, PlanPath, PlanSHA256, CreatedAt, UpdatedAt, TaskJSON, ResultJSON string
+}
+
+type ServiceOwnerRow struct {
+	ServiceID string
+	IsPrimary bool
+	OwnerJSON string
+	UpdatedAt string
+}
+
+var (
+	sweepCols      = []string{"sweep_id", "schema_version", "node_id", "state", "mode", "family", "bundle", "created_at", "updated_at", "header_json"}
+	matrixRunCols  = []string{"matrix_id", "output_dir", "status", "plan_sha256", "created_at", "updated_at", "payload_json"}
+	upsertExclSQL  = buildUpsertSQL("exclusivity_records", []string{"kind", "target_id", "status", "details_json", "updated_at"}, []string{"kind", "target_id"}, nil, "")
+	upsertSweepSQL = buildUpsertSQL("sweeps", sweepCols, []string{"sweep_id"}, nil, "")
+	upsertItemSQL  = buildUpsertSQL("sweep_items", []string{"sweep_id", "item_index", "round", "status", "run_id", "item_json", "updated_at"}, []string{"sweep_id", "item_index"}, nil, "")
+	upsertMxRunSQL = buildUpsertSQL("matrix_runs", matrixRunCols, []string{"matrix_id"}, map[string]string{"created_at": "matrix_runs.created_at"}, "")
+	upsertMxTrSQL  = buildUpsertSQL("matrix_trials", []string{"matrix_id", "trial_id", "attempt", "status", "run_id", "updated_at", "payload_json"}, []string{"matrix_id", "trial_id", "attempt"}, nil, "")
+	upsertSpeedSQL = buildUpsertSQL("context_speed_tasks",
+		[]string{"task_id", "state", "stage", "batch_path", "plan_path", "plan_sha256", "created_at", "updated_at", "task_json", "result_json"},
+		[]string{"task_id"}, map[string]string{"result_json": "CASE WHEN excluded.result_json <> '' THEN excluded.result_json ELSE context_speed_tasks.result_json END"}, "")
+	upsertOwnerSQL = buildUpsertSQL("service_owners", []string{"service_id", "is_primary", "owner_json", "updated_at"}, []string{"service_id"}, nil, "")
+)
+
 // --- Exclusivity ---
 
-// ExclusivityRecord is one row in exclusivity_records (kind = 'run' | 'report').
-type ExclusivityRecord struct {
-	Kind        string
-	TargetID    string
-	Status      string
-	DetailsJSON string
-	UpdatedAt   string
-}
-
-// UpsertExclusivity inserts or updates a single exclusivity record.
 func (w *WorkspaceDB) UpsertExclusivity(ctx context.Context, rec ExclusivityRecord) error {
-	if w == nil || w.db == nil {
-		return ErrClosed
-	}
-	if rec.UpdatedAt == "" {
-		rec.UpdatedAt = nowUTC()
-	}
-	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO exclusivity_records (kind, target_id, status, details_json, updated_at)
-			VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(kind, target_id) DO UPDATE SET
-				status = excluded.status,
-				details_json = excluded.details_json,
-				updated_at = excluded.updated_at;
-		`, rec.Kind, rec.TargetID, rec.Status, rec.DetailsJSON, rec.UpdatedAt)
-		return err
-	})
+	return w.execWrite(ctx, upsertExclSQL, rec.Kind, rec.TargetID, rec.Status, rec.DetailsJSON, defStr(rec.UpdatedAt, nowUTC()))
 }
 
-// ImportExclusivityIfAbsent inserts legacy exclusivity rows without overwriting existing DB entries.
 func (w *WorkspaceDB) ImportExclusivityIfAbsent(ctx context.Context, recs []ExclusivityRecord, markerKey string) error {
-	if w == nil || w.db == nil {
-		return ErrClosed
+	if err := w.checkOpen(); err != nil {
+		return err
 	}
 	now := nowUTC()
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		for _, rec := range recs {
-			ts := rec.UpdatedAt
-			if ts == "" {
-				ts = now
-			}
-			if _, err := tx.ExecContext(ctx, `
-				INSERT OR IGNORE INTO exclusivity_records (kind, target_id, status, details_json, updated_at)
-				VALUES (?, ?, ?, ?, ?);
-			`, rec.Kind, rec.TargetID, rec.Status, rec.DetailsJSON, ts); err != nil {
+		for _, r := range recs {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO exclusivity_records (kind, target_id, status, details_json, updated_at) VALUES (?, ?, ?, ?, ?);`,
+				r.Kind, r.TargetID, r.Status, r.DetailsJSON, defStr(r.UpdatedAt, now)); err != nil {
 				return err
 			}
 		}
 		if markerKey != "" {
-			_, err := tx.ExecContext(ctx, `
-				INSERT INTO meta_kv (key, value, updated_at) VALUES (?, '1', ?)
-				ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
-			`, markerKey, now)
+			_, err := tx.ExecContext(ctx, `INSERT INTO meta_kv (key, value, updated_at) VALUES (?, '1', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`, markerKey, now)
 			return err
 		}
 		return nil
 	})
 }
 
-// ListExclusivity returns all exclusivity rows (bounded by budget if non-zero).
 func (w *WorkspaceDB) ListExclusivity(ctx context.Context, budget Budget) ([]ExclusivityRecord, error) {
-	if w == nil || w.db == nil {
-		return nil, ErrClosed
-	}
-	rows, err := w.db.Reader.QueryContext(ctx, `
-		SELECT kind, target_id, status, details_json, updated_at
-		FROM exclusivity_records;
-	`)
-	if err != nil {
+	if err := w.checkOpen(); err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-
-	tracker := NewBudgetTracker(budget)
-	var out []ExclusivityRecord
-	for rows.Next() {
+	return queryList(ctx, w.db.Reader, budget, `SELECT kind, target_id, status, details_json, updated_at FROM exclusivity_records;`, func(rows *sql.Rows) (ExclusivityRecord, int64, error) {
 		var r ExclusivityRecord
-		if err := rows.Scan(&r.Kind, &r.TargetID, &r.Status, &r.DetailsJSON, &r.UpdatedAt); err != nil {
-			return nil, err
-		}
-		if err := tracker.AddRow(int64(len(r.TargetID) + len(r.DetailsJSON) + 64)); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+		err := rows.Scan(&r.Kind, &r.TargetID, &r.Status, &r.DetailsJSON, &r.UpdatedAt)
+		return r, int64(len(r.TargetID) + len(r.DetailsJSON) + 64), err
+	})
 }
 
-// GetExclusivityStatuses fetches statuses for the given kind and target IDs.
 func (w *WorkspaceDB) GetExclusivityStatuses(ctx context.Context, kind string, ids []string) (map[string]string, error) {
-	out := make(map[string]string, len(ids))
-	if w == nil || w.db == nil {
-		return nil, ErrClosed
+	if err := w.checkOpen(); err != nil {
+		return nil, err
 	}
+	out := make(map[string]string, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
-	placeholders := make([]string, len(ids))
 	args := make([]any, 0, len(ids)+1)
 	args = append(args, kind)
-	for i, id := range ids {
-		placeholders[i] = "?"
+	for _, id := range ids {
 		args = append(args, id)
 	}
-	q := `SELECT target_id, status FROM exclusivity_records WHERE kind = ? AND target_id IN (` + strings.Join(placeholders, ",") + `);`
-	rows, err := w.db.Reader.QueryContext(ctx, q, args...)
+	rows, err := w.db.Reader.QueryContext(ctx, `SELECT target_id, status FROM exclusivity_records WHERE kind = ? AND target_id IN (?`+strings.Repeat(",?", len(ids)-1)+`);`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -131,71 +135,21 @@ func (w *WorkspaceDB) GetExclusivityStatuses(ctx context.Context, kind string, i
 
 // --- Sweeps & Tuning Ledger ---
 
-// SweepRow represents a sweep header row in sweeps.
-type SweepRow struct {
-	SweepID       string
-	SchemaVersion int
-	NodeID        string
-	State         string
-	Mode          string
-	Family        string
-	Bundle        string
-	CreatedAt     string
-	UpdatedAt     string
-	HeaderJSON    string
-}
-
-// SweepItemRow represents one item row in sweep_items.
-type SweepItemRow struct {
-	SweepID   string
-	ItemIndex int
-	Round     int
-	Status    string
-	RunID     string
-	ItemJSON  string
-	UpdatedAt string
-}
-
-// SaveSweep atomically upserts a sweep header and replaces its item rows.
 func (w *WorkspaceDB) SaveSweep(ctx context.Context, hdr SweepRow, items []SweepItemRow) error {
-	if w == nil || w.db == nil {
-		return ErrClosed
+	if err := w.checkOpen(); err != nil {
+		return err
 	}
-	if hdr.UpdatedAt == "" {
-		hdr.UpdatedAt = nowUTC()
-	}
+	hdr.UpdatedAt = defStr(hdr.UpdatedAt, nowUTC())
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO sweeps (
-				sweep_id, schema_version, node_id, state, mode, family, bundle,
-				created_at, updated_at, header_json
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(sweep_id) DO UPDATE SET
-				schema_version = excluded.schema_version,
-				node_id = excluded.node_id,
-				state = excluded.state,
-				mode = excluded.mode,
-				family = excluded.family,
-				bundle = excluded.bundle,
-				created_at = excluded.created_at,
-				updated_at = excluded.updated_at,
-				header_json = excluded.header_json;
-		`, hdr.SweepID, hdr.SchemaVersion, hdr.NodeID, hdr.State, hdr.Mode, hdr.Family, hdr.Bundle,
-			hdr.CreatedAt, hdr.UpdatedAt, hdr.HeaderJSON); err != nil {
+		if _, err := tx.ExecContext(ctx, upsertSweepSQL, hdr.SweepID, hdr.SchemaVersion, hdr.NodeID, hdr.State, hdr.Mode, hdr.Family, hdr.Bundle, hdr.CreatedAt, hdr.UpdatedAt, hdr.HeaderJSON); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sweep_items WHERE sweep_id = ?;`, hdr.SweepID); err != nil {
 			return err
 		}
 		for _, it := range items {
-			ts := it.UpdatedAt
-			if ts == "" {
-				ts = hdr.UpdatedAt
-			}
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO sweep_items (sweep_id, item_index, round, status, run_id, item_json, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?);
-			`, hdr.SweepID, it.ItemIndex, it.Round, it.Status, it.RunID, it.ItemJSON, ts); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO sweep_items (sweep_id, item_index, round, status, run_id, item_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?);`,
+				hdr.SweepID, it.ItemIndex, it.Round, it.Status, it.RunID, it.ItemJSON, defStr(it.UpdatedAt, hdr.UpdatedAt)); err != nil {
 				return err
 			}
 		}
@@ -203,174 +157,88 @@ func (w *WorkspaceDB) SaveSweep(ctx context.Context, hdr SweepRow, items []Sweep
 	})
 }
 
-// UpsertSweepItem updates a single item row and the sweep's updated_at timestamp without
-// rewriting untouched sweep items. Returns found=false if the sweep header does not exist.
 func (w *WorkspaceDB) UpsertSweepItem(ctx context.Context, sweepID, updatedAt string, item SweepItemRow) (bool, error) {
-	if w == nil || w.db == nil {
-		return false, ErrClosed
+	if err := w.checkOpen(); err != nil {
+		return false, err
 	}
-	if updatedAt == "" {
-		updatedAt = nowUTC()
-	}
+	updatedAt = defStr(updatedAt, nowUTC())
 	found := false
 	err := w.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE sweeps SET updated_at = ? WHERE sweep_id = ?;`, updatedAt, sweepID)
 		if err != nil {
 			return err
 		}
-		affected, err := res.RowsAffected()
-		if err != nil || affected == 0 {
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return err
 		}
 		found = true
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO sweep_items (sweep_id, item_index, round, status, run_id, item_json, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(sweep_id, item_index) DO UPDATE SET
-				round = excluded.round,
-				status = excluded.status,
-				run_id = excluded.run_id,
-				item_json = excluded.item_json,
-				updated_at = excluded.updated_at;
-		`, sweepID, item.ItemIndex, item.Round, item.Status, item.RunID, item.ItemJSON, updatedAt)
+		_, err = tx.ExecContext(ctx, upsertItemSQL, sweepID, item.ItemIndex, item.Round, item.Status, item.RunID, item.ItemJSON, updatedAt)
 		return err
 	})
 	return found, err
 }
 
-// GetSweep loads one sweep header and all its ordered items.
 func (w *WorkspaceDB) GetSweep(ctx context.Context, sweepID string) (SweepRow, []SweepItemRow, bool, error) {
-	if w == nil || w.db == nil {
-		return SweepRow{}, nil, false, ErrClosed
-	}
-	tx, err := w.db.Reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return SweepRow{}, nil, false, err
-	}
-	defer func() { _ = tx.Rollback() }()
 	var hdr SweepRow
-	err = tx.QueryRowContext(ctx, `
-		SELECT sweep_id, schema_version, node_id, state, mode, family, bundle, created_at, updated_at, header_json
-		FROM sweeps WHERE sweep_id = ?;
-	`, sweepID).Scan(&hdr.SweepID, &hdr.SchemaVersion, &hdr.NodeID, &hdr.State, &hdr.Mode, &hdr.Family, &hdr.Bundle, &hdr.CreatedAt, &hdr.UpdatedAt, &hdr.HeaderJSON)
-	if err == sql.ErrNoRows {
-		return SweepRow{}, nil, false, nil
-	}
-	if err != nil {
-		return SweepRow{}, nil, false, err
-	}
-	items, err := listSweepItemsWithQuerier(ctx, tx, sweepID)
-	if err != nil {
-		return SweepRow{}, nil, false, err
-	}
-	return hdr, items, true, nil
-}
-
-func listSweepItemsWithQuerier(ctx context.Context, q rowQuerier, sweepID string) ([]SweepItemRow, error) {
-	rows, err := q.QueryContext(ctx, `
-		SELECT sweep_id, item_index, round, status, run_id, item_json, updated_at
-		FROM sweep_items WHERE sweep_id = ? ORDER BY item_index ASC;
-	`, sweepID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
 	var items []SweepItemRow
-	for rows.Next() {
-		var it SweepItemRow
-		if err := rows.Scan(&it.SweepID, &it.ItemIndex, &it.Round, &it.Status, &it.RunID, &it.ItemJSON, &it.UpdatedAt); err != nil {
-			return nil, err
+	var found bool
+	err := w.withReadTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT `+strings.Join(sweepCols, ", ")+` FROM sweeps WHERE sweep_id = ?;`, sweepID).Scan(
+			&hdr.SweepID, &hdr.SchemaVersion, &hdr.NodeID, &hdr.State, &hdr.Mode, &hdr.Family, &hdr.Bundle, &hdr.CreatedAt, &hdr.UpdatedAt, &hdr.HeaderJSON)
+		if err == sql.ErrNoRows {
+			return nil
 		}
-		items = append(items, it)
-	}
-	return items, rows.Err()
-}
-
-// SweepWithItems pairs a sweep header with its ordered items.
-type SweepWithItems struct {
-	Header SweepRow
-	Items  []SweepItemRow
-}
-
-// ListSweeps returns all sweeps ordered by created_at DESC with their items.
-func (w *WorkspaceDB) ListSweeps(ctx context.Context, budget Budget) ([]SweepWithItems, error) {
-	if w == nil || w.db == nil {
-		return nil, ErrClosed
-	}
-	tx, err := w.db.Reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `
-		SELECT sweep_id, schema_version, node_id, state, mode, family, bundle, created_at, updated_at, header_json
-		FROM sweeps ORDER BY created_at DESC, sweep_id ASC;
-	`)
-	if err != nil {
-		return nil, err
-	}
-
-	tracker := NewBudgetTracker(budget)
-	var headers []SweepRow
-	for rows.Next() {
-		var hdr SweepRow
-		if err := rows.Scan(&hdr.SweepID, &hdr.SchemaVersion, &hdr.NodeID, &hdr.State, &hdr.Mode, &hdr.Family, &hdr.Bundle, &hdr.CreatedAt, &hdr.UpdatedAt, &hdr.HeaderJSON); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		if err := tracker.AddRow(int64(len(hdr.HeaderJSON) + 128)); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		headers = append(headers, hdr)
-	}
-	rowsErr := rows.Err()
-	_ = rows.Close()
-	if rowsErr != nil {
-		return nil, rowsErr
-	}
-
-	out := make([]SweepWithItems, len(headers))
-	for i, hdr := range headers {
-		items, err := listSweepItemsWithQuerier(ctx, tx, hdr.SweepID)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		out[i] = SweepWithItems{Header: hdr, Items: items}
-	}
-	return out, nil
+		items, err = listSweepItems(ctx, tx, sweepID)
+		found = err == nil
+		return err
+	})
+	return hdr, items, found, err
 }
 
-// TuningLedgerRow represents one row in tuning_ledger.
-type TuningLedgerRow struct {
-	Source     string
-	RunID      string
-	Variant    string
-	RecordedAt string
-	Engine     string
-	Family     string
-	Model      string
-	Verdict    string
-	EntryJSON  string
+func (w *WorkspaceDB) ListSweeps(ctx context.Context, budget Budget) ([]SweepWithItems, error) {
+	var out []SweepWithItems
+	err := w.withReadTx(ctx, func(tx *sql.Tx) error {
+		headers, err := queryList(ctx, tx, budget, `SELECT `+strings.Join(sweepCols, ", ")+` FROM sweeps ORDER BY created_at DESC, sweep_id ASC;`, func(rows *sql.Rows) (SweepRow, int64, error) {
+			var h SweepRow
+			err := rows.Scan(&h.SweepID, &h.SchemaVersion, &h.NodeID, &h.State, &h.Mode, &h.Family, &h.Bundle, &h.CreatedAt, &h.UpdatedAt, &h.HeaderJSON)
+			return h, int64(len(h.HeaderJSON) + 128), err
+		})
+		if err != nil {
+			return err
+		}
+		out = make([]SweepWithItems, len(headers))
+		for i, h := range headers {
+			items, err := listSweepItems(ctx, tx, h.SweepID)
+			if err != nil {
+				return err
+			}
+			out[i] = SweepWithItems{Header: h, Items: items}
+		}
+		return nil
+	})
+	return out, err
 }
 
-// AppendTuningLedgerRows inserts tuning_ledger entries atomically with PRIMARY KEY dedup.
-// Returns the number of newly inserted rows.
+func listSweepItems(ctx context.Context, q rowQuerier, sweepID string) ([]SweepItemRow, error) {
+	return queryList(ctx, q, Budget{}, `SELECT sweep_id, item_index, round, status, run_id, item_json, updated_at FROM sweep_items WHERE sweep_id = ? ORDER BY item_index ASC;`,
+		func(rows *sql.Rows) (SweepItemRow, int64, error) {
+			var it SweepItemRow
+			return it, 0, rows.Scan(&it.SweepID, &it.ItemIndex, &it.Round, &it.Status, &it.RunID, &it.ItemJSON, &it.UpdatedAt)
+		}, sweepID)
+}
+
 func (w *WorkspaceDB) AppendTuningLedgerRows(ctx context.Context, rows []TuningLedgerRow) (int, error) {
-	if w == nil || w.db == nil {
-		return 0, ErrClosed
-	}
-	if len(rows) == 0 {
-		return 0, nil
+	if err := w.checkOpen(); err != nil || len(rows) == 0 {
+		return 0, err
 	}
 	inserted := 0
 	err := w.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		for _, r := range rows {
-			res, err := tx.ExecContext(ctx, `
-				INSERT OR IGNORE INTO tuning_ledger (
-					source, run_id, variant, recorded_at, engine, family, model, verdict, entry_json
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
-			`, r.Source, r.RunID, r.Variant, r.RecordedAt, r.Engine, r.Family, r.Model, r.Verdict, r.EntryJSON)
+			res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO tuning_ledger (source, run_id, variant, recorded_at, engine, family, model, verdict, entry_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+				r.Source, r.RunID, r.Variant, r.RecordedAt, r.Engine, r.Family, r.Model, r.Verdict, r.EntryJSON)
 			if err != nil {
 				return err
 			}
@@ -383,46 +251,223 @@ func (w *WorkspaceDB) AppendTuningLedgerRows(ctx context.Context, rows []TuningL
 	return inserted, err
 }
 
-// HasTuningLedgerRun reports whether any tuning_ledger entry exists for (source, run_id).
 func (w *WorkspaceDB) HasTuningLedgerRun(ctx context.Context, source, runID string) (bool, error) {
-	if w == nil || w.db == nil {
-		return false, ErrClosed
+	if err := w.checkOpen(); err != nil {
+		return false, err
 	}
-	var one int
-	err := w.db.Reader.QueryRowContext(ctx, `
-		SELECT 1 FROM tuning_ledger WHERE source = ? AND run_id = ? LIMIT 1;
-	`, source, runID).Scan(&one)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
-	return err == nil, err
+	_, ok, err := queryOne(ctx, w.db.Reader, `SELECT 1 FROM tuning_ledger WHERE source = ? AND run_id = ? LIMIT 1;`, func(r *sql.Row) (int, error) {
+		var one int
+		return one, r.Scan(&one)
+	}, source, runID)
+	return ok, err
 }
 
-// ListTuningLedgerRows returns all tuning_ledger entries ordered by rowid ASC.
 func (w *WorkspaceDB) ListTuningLedgerRows(ctx context.Context, budget Budget) ([]TuningLedgerRow, error) {
-	if w == nil || w.db == nil {
-		return nil, ErrClosed
-	}
-	rows, err := w.db.Reader.QueryContext(ctx, `
-		SELECT source, run_id, variant, recorded_at, engine, family, model, verdict, entry_json
-		FROM tuning_ledger ORDER BY rowid ASC;
-	`)
-	if err != nil {
+	if err := w.checkOpen(); err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
+	return queryList(ctx, w.db.Reader, budget, `SELECT source, run_id, variant, recorded_at, engine, family, model, verdict, entry_json FROM tuning_ledger ORDER BY rowid ASC;`,
+		func(rows *sql.Rows) (TuningLedgerRow, int64, error) {
+			var r TuningLedgerRow
+			err := rows.Scan(&r.Source, &r.RunID, &r.Variant, &r.RecordedAt, &r.Engine, &r.Family, &r.Model, &r.Verdict, &r.EntryJSON)
+			return r, int64(len(r.EntryJSON) + 128), err
+		})
+}
 
-	tracker := NewBudgetTracker(budget)
-	var out []TuningLedgerRow
-	for rows.Next() {
-		var r TuningLedgerRow
-		if err := rows.Scan(&r.Source, &r.RunID, &r.Variant, &r.RecordedAt, &r.Engine, &r.Family, &r.Model, &r.Verdict, &r.EntryJSON); err != nil {
-			return nil, err
-		}
-		if err := tracker.AddRow(int64(len(r.EntryJSON) + 128)); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+// --- Matrix ---
+
+func (w *WorkspaceDB) UpsertMatrixRun(ctx context.Context, row MatrixRunRow) error {
+	return w.UpsertMatrixRunWithTrials(ctx, row, nil)
+}
+
+func (w *WorkspaceDB) UpsertMatrixTrial(ctx context.Context, row MatrixTrialRow) error {
+	if err := w.checkOpen(); err != nil {
+		return err
 	}
-	return out, rows.Err()
+	ts := defStr(row.UpdatedAt, nowUTC())
+	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, upsertMxTrSQL, row.MatrixID, row.TrialID, posOr(row.Attempt, 1), row.Status, row.RunID, ts, defStr(row.PayloadJSON, "{}")); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE matrix_runs SET updated_at = ? WHERE matrix_id = ?;`, ts, row.MatrixID)
+		return err
+	})
+}
+
+func (w *WorkspaceDB) UpsertMatrixRunWithTrials(ctx context.Context, run MatrixRunRow, trials []MatrixTrialRow) error {
+	if err := w.checkOpen(); err != nil {
+		return err
+	}
+	now := nowUTC()
+	run.CreatedAt, run.UpdatedAt = defStr(run.CreatedAt, now), defStr(run.UpdatedAt, now)
+	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, upsertMxRunSQL, run.MatrixID, run.OutputDir, run.Status, run.PlanSHA256, run.CreatedAt, run.UpdatedAt, defStr(run.PayloadJSON, "{}")); err != nil {
+			return err
+		}
+		for _, tr := range trials {
+			if _, err := tx.ExecContext(ctx, upsertMxTrSQL, defStr(tr.MatrixID, run.MatrixID), tr.TrialID, posOr(tr.Attempt, 1), tr.Status, tr.RunID, defStr(tr.UpdatedAt, run.UpdatedAt), defStr(tr.PayloadJSON, "{}")); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (w *WorkspaceDB) getMatrixRunBy(ctx context.Context, col, val string) (MatrixRunRow, bool, error) {
+	if err := w.checkOpen(); err != nil {
+		return MatrixRunRow{}, false, err
+	}
+	return queryOne(ctx, w.db.Reader, `SELECT `+strings.Join(matrixRunCols, ", ")+` FROM matrix_runs WHERE `+col+` = ?;`,
+		func(row *sql.Row) (MatrixRunRow, error) {
+			var r MatrixRunRow
+			return r, row.Scan(&r.MatrixID, &r.OutputDir, &r.Status, &r.PlanSHA256, &r.CreatedAt, &r.UpdatedAt, &r.PayloadJSON)
+		}, val)
+}
+
+func (w *WorkspaceDB) GetMatrixRun(ctx context.Context, matrixID string) (MatrixRunRow, bool, error) {
+	return w.getMatrixRunBy(ctx, "matrix_id", matrixID)
+}
+
+func (w *WorkspaceDB) GetMatrixRunByOutputDir(ctx context.Context, outputDir string) (MatrixRunRow, bool, error) {
+	return w.getMatrixRunBy(ctx, "output_dir", outputDir)
+}
+
+func (w *WorkspaceDB) ListMatrixTrials(ctx context.Context, matrixID string) ([]MatrixTrialRow, error) {
+	if err := w.checkOpen(); err != nil {
+		return nil, err
+	}
+	return queryList(ctx, w.db.Reader, Budget{}, `SELECT matrix_id, trial_id, attempt, status, run_id, updated_at, payload_json FROM matrix_trials WHERE matrix_id = ? ORDER BY trial_id ASC, attempt ASC;`,
+		func(rows *sql.Rows) (MatrixTrialRow, int64, error) {
+			var tr MatrixTrialRow
+			return tr, 0, rows.Scan(&tr.MatrixID, &tr.TrialID, &tr.Attempt, &tr.Status, &tr.RunID, &tr.UpdatedAt, &tr.PayloadJSON)
+		}, matrixID)
+}
+
+// --- Context Speed Tasks ---
+
+func (w *WorkspaceDB) UpsertContextSpeedTask(ctx context.Context, rec ContextSpeedTaskRow) error {
+	return w.execWrite(ctx, upsertSpeedSQL, rec.TaskID, rec.State, rec.Stage, rec.BatchPath, rec.PlanPath, rec.PlanSHA256, rec.CreatedAt, defStr(rec.UpdatedAt, nowUTC()), rec.TaskJSON, rec.ResultJSON)
+}
+
+func (w *WorkspaceDB) SaveContextSpeedResult(ctx context.Context, taskID, resultJSON string) error {
+	if err := w.checkOpen(); err != nil {
+		return err
+	}
+	now := nowUTC()
+	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE context_speed_tasks SET result_json = ?, updated_at = ? WHERE task_id = ?;`, resultJSON, now, taskID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO context_speed_tasks (task_id, state, stage, batch_path, plan_path, plan_sha256, created_at, updated_at, task_json, result_json) VALUES (?, 'done', 'done', '', '', '', ?, ?, '', ?);`, taskID, now, now, resultJSON)
+		return err
+	})
+}
+
+func (w *WorkspaceDB) GetContextSpeedResult(ctx context.Context, taskID string) (string, bool, error) {
+	if err := w.checkOpen(); err != nil {
+		return "", false, err
+	}
+	raw, ok, err := queryOne(ctx, w.db.Reader, `SELECT result_json FROM context_speed_tasks WHERE task_id = ?;`, func(r *sql.Row) (string, error) {
+		var s string
+		return s, r.Scan(&s)
+	}, taskID)
+	return raw, ok && raw != "", err
+}
+
+func (w *WorkspaceDB) ListContextSpeedTasks(ctx context.Context, budget Budget) ([]ContextSpeedTaskRow, error) {
+	if err := w.checkOpen(); err != nil {
+		return nil, err
+	}
+	return queryList(ctx, w.db.Reader, budget, `SELECT task_id, state, stage, batch_path, plan_path, plan_sha256, created_at, updated_at, task_json FROM context_speed_tasks WHERE task_json <> '' ORDER BY created_at DESC, task_id ASC;`,
+		func(rows *sql.Rows) (ContextSpeedTaskRow, int64, error) {
+			var r ContextSpeedTaskRow
+			err := rows.Scan(&r.TaskID, &r.State, &r.Stage, &r.BatchPath, &r.PlanPath, &r.PlanSHA256, &r.CreatedAt, &r.UpdatedAt, &r.TaskJSON)
+			return r, int64(len(r.TaskJSON) + 128), err
+		})
+}
+
+// --- Service Owners ---
+
+func (w *WorkspaceDB) UpsertServiceOwner(ctx context.Context, row ServiceOwnerRow) error {
+	return w.execWrite(ctx, upsertOwnerSQL, row.ServiceID, boolToInt(row.IsPrimary), row.OwnerJSON, defStr(row.UpdatedAt, nowUTC()))
+}
+
+func (w *WorkspaceDB) GetServiceOwner(ctx context.Context, serviceID string) (ServiceOwnerRow, bool, error) {
+	if err := w.checkOpen(); err != nil {
+		return ServiceOwnerRow{}, false, err
+	}
+	return queryOne(ctx, w.db.Reader, `SELECT service_id, is_primary, owner_json, updated_at FROM service_owners WHERE service_id = ?;`,
+		func(row *sql.Row) (ServiceOwnerRow, error) {
+			var r ServiceOwnerRow
+			return r, row.Scan(&r.ServiceID, &r.IsPrimary, &r.OwnerJSON, &r.UpdatedAt)
+		}, serviceID)
+}
+
+func (w *WorkspaceDB) ListServiceOwners(ctx context.Context) ([]ServiceOwnerRow, error) {
+	if err := w.checkOpen(); err != nil {
+		return nil, err
+	}
+	return queryList(ctx, w.db.Reader, Budget{}, `SELECT service_id, is_primary, owner_json, updated_at FROM service_owners ORDER BY is_primary DESC, service_id ASC;`,
+		func(rows *sql.Rows) (ServiceOwnerRow, int64, error) {
+			var r ServiceOwnerRow
+			return r, 0, rows.Scan(&r.ServiceID, &r.IsPrimary, &r.OwnerJSON, &r.UpdatedAt)
+		})
+}
+
+func (w *WorkspaceDB) DeleteServiceOwner(ctx context.Context, serviceID string) error {
+	return w.execWrite(ctx, `DELETE FROM service_owners WHERE service_id = ?;`, serviceID)
+}
+
+func (w *WorkspaceDB) CompareAndReplaceServiceOwner(ctx context.Context, serviceID string, match func(string) bool, next ServiceOwnerRow) (bool, error) {
+	if err := w.checkOpen(); err != nil {
+		return false, err
+	}
+	replaced := false
+	err := w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		var cur string
+		if err := tx.QueryRowContext(ctx, `SELECT owner_json FROM service_owners WHERE service_id = ?;`, serviceID).Scan(&cur); err == sql.ErrNoRows {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if match != nil && !match(cur) {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE service_owners SET is_primary = ?, owner_json = ?, updated_at = ? WHERE service_id = ?;`,
+			boolToInt(next.IsPrimary), next.OwnerJSON, defStr(next.UpdatedAt, nowUTC()), serviceID); err != nil {
+			return err
+		}
+		replaced = true
+		return nil
+	})
+	return replaced, err
+}
+
+func (w *WorkspaceDB) CompareAndDeleteServiceOwner(ctx context.Context, serviceID string, match func(string) bool) (bool, error) {
+	if err := w.checkOpen(); err != nil {
+		return false, err
+	}
+	ok := false
+	err := w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		var cur string
+		if err := tx.QueryRowContext(ctx, `SELECT owner_json FROM service_owners WHERE service_id = ?;`, serviceID).Scan(&cur); err == sql.ErrNoRows {
+			ok = true
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if match != nil && !match(cur) {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM service_owners WHERE service_id = ?;`, serviceID); err != nil {
+			return err
+		}
+		ok = true
+		return nil
+	})
+	return ok, err
 }

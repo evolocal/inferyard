@@ -3,8 +3,10 @@ package pages
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -331,4 +333,272 @@ func reportFixtureService(t *testing.T) (*core.Service, string) {
 	dir := filepath.Join(root, "reports", "summary-1")
 	writeTestFile(t, filepath.Join(dir, "studio.json"), reportFixture(t))
 	return svc, dir
+}
+
+const (
+	testAppleSiliconSnapshot = `{"hardware":{"os":"darwin","arch":"arm64","cpu_model":"Apple M4 Pro","logical_cpus":14,"memory_total_bytes":51539607552,"apple_silicon":true,"unified_memory":true,"gpu":{"vendor":"apple","backend":"metal","devices":[{"name":"Apple M4 Pro","memory_total_bytes":51539607552}]}}}`
+	testWinNodeID            = "node-win-4090"
+	testCloudNodeID          = "node-linux-h100"
+	testROCmNodeID           = "node-linux-rocm"
+)
+
+func clickMatchedRole(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string, pickLast bool) ui.AccessInfo {
+	t.Helper()
+	return clickMatchedRoleWhere(t, tt, role, name, pickLast, func(got string) bool { return got == name })
+}
+
+func clickMatchedRolePrefix(t *testing.T, tt *ui.Tester, role ui.AccessRole, prefix string, pickLast bool) ui.AccessInfo {
+	t.Helper()
+	return clickMatchedRoleWhere(t, tt, role, prefix, pickLast, func(got string) bool {
+		return got == prefix || strings.HasPrefix(got, prefix+" · ")
+	})
+}
+
+func clickMatchedRoleWhere(t *testing.T, tt *ui.Tester, role ui.AccessRole, desc string, pickLast bool, match func(string) bool) ui.AccessInfo {
+	t.Helper()
+	var matches []ui.AccessInfo
+	var available []string
+	for _, info := range tt.AccessAll() {
+		if info.Role == role {
+			available = append(available, fmt.Sprintf("%q(%.0f,%.0f %.0fx%.0f)", info.Name, info.Bounds.X, info.Bounds.Y, info.Bounds.W, info.Bounds.H))
+		}
+		if info.Role == role && match(info.Name) && info.Bounds.W > 0 && info.Bounds.H > 0 {
+			matches = append(matches, info)
+		}
+	}
+	if len(matches) == 0 {
+		t.Fatalf("missing visible %v %q (available %v: [%s])", role, desc, role, strings.Join(available, ", "))
+	}
+	chosen := matches[0]
+	if pickLast {
+		chosen = matches[len(matches)-1]
+	}
+	tt.ClickAt(chosen.Bounds.Center())
+	tt.Frame()
+	return chosen
+}
+
+func clickTopmostRole(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string) ui.AccessInfo {
+	t.Helper()
+	var best ui.AccessInfo
+	found := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == role && info.Name == name && info.Bounds.W > 0 && info.Bounds.H > 0 {
+			if !found || info.Bounds.Y < best.Bounds.Y {
+				best, found = info, true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("missing visible %v %q", role, name)
+	}
+	tt.ClickAt(best.Bounds.Center())
+	tt.Frame()
+	return best
+}
+
+func replaceTextBoxInput(t *testing.T, tt *ui.Tester, label, value string, pickLast bool) {
+	t.Helper()
+	clickMatchedRole(t, tt, ui.RoleTextField, label, pickLast)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	if value != "" {
+		tt.Type(value)
+	}
+	settleFrames(tt)
+}
+
+func clickTextField(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	info := requireRole(t, tt, ui.RoleTextField, label)
+	tt.ClickAt(info.Bounds.Center())
+}
+
+func hasTextContaining(tt *ui.Tester, needle string) bool {
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func overlayClickSettle(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	click(t, tt, label)
+	settleFrames(tt)
+}
+
+func rlClickSettle(t *testing.T, tt *ui.Tester, label string) { overlayClickSettle(t, tt, label) }
+
+func rlOpenSelect(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	info := requireRole(t, tt, ui.RolePopUpButton, label)
+	tt.ClickAt(info.Bounds.Center())
+	settleMotion(tt)
+	tt.Frame()
+}
+
+func rlPickOption(t *testing.T, tt *ui.Tester, optionLabel string) {
+	t.Helper()
+	info := requireRole(t, tt, ui.RoleListItem, optionLabel)
+	tt.ClickAt(info.Bounds.Center())
+	settleMotion(tt)
+	tt.Frame()
+}
+
+func rlSelectOption(t *testing.T, tt *ui.Tester, triggerLabel, optionLabel string) {
+	t.Helper()
+	rlOpenSelect(t, tt, triggerLabel)
+	rlPickOption(t, tt, optionLabel)
+}
+
+func drainUpdates(t *testing.T, ch <-chan func(), count int) {
+	t.Helper()
+	for range count {
+		select {
+		case fn := <-ch:
+			fn()
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for UI update callback")
+		}
+	}
+}
+
+func drainNodeUpdates(t *testing.T, updates <-chan func(), desc string, pred func() bool) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for !pred() {
+		select {
+		case fn := <-updates:
+			fn()
+		case <-deadline:
+			t.Fatalf("timed out waiting for %s", desc)
+		}
+	}
+}
+
+func reactiveTester(s *viewState, fn func()) *ui.Tester {
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		s.updateWindow = func(f func()) { c.Post(f) }
+		ui.Themed(studioTheme).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			design.OverlayHost()
+			s.reactiveSection(fn)()
+		})
+	}, 680, 480, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+	return tt
+}
+
+func testNodeDeviceJSON(osName, arch, cpu string, memGB int64, gpuName string, gpuGB int64, gpuCount int) json.RawMessage {
+	devs := make([]map[string]any, gpuCount)
+	for i := range gpuCount {
+		devs[i] = map[string]any{"vendor": "NVIDIA", "name": gpuName, "compute_capability": "8.9", "memory_total_bytes": gpuGB << 30}
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"hardware": map[string]any{
+			"os": osName, "arch": arch, "cpu_model": cpu, "logical_cpus": 16,
+			"memory_total_bytes": memGB << 30,
+			"gpu":                map[string]any{"vendor": "nvidia", "backend": "cuda", "devices": devs},
+		},
+		"starter_recommendation": map[string]any{
+			"definition": "starter-recommendation.v1", "status": "recommended",
+			"engine": "llama-cpp", "model_id": "model-qwen3-4b-q4km", "model_title": "Qwen3-4B", "model_format": "gguf",
+		},
+	})
+	return raw
+}
+
+func testNodeAssetsJSON(root string, models []inferyard.ScannedModel, engines []inferyard.ScannedEngine) json.RawMessage {
+	if models == nil {
+		models = []inferyard.ScannedModel{}
+	}
+	if engines == nil {
+		engines = []inferyard.ScannedEngine{}
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"definition": "asset-scan.v1", "models": models, "engines": engines, "model_requests_sent": 0,
+		"roots": []map[string]any{{"path": root, "kind": "models", "disk_usage_bytes": 4096, "disk_free_bytes": int64(400) << 30}},
+	})
+	return raw
+}
+
+func seedHeadlessNodesState(page string, fourNodes bool) *viewState {
+	now := time.Now()
+	winSeen, cloudSeen := now.Add(-20*time.Second), now.Add(-2*time.Hour)
+	local := core.NodeSnapshot{
+		Record:         core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Mac M3 Max", Hostname: "mac-m3", OS: "darwin", Arch: "arm64", Platform: "darwin/arm64", CLIVersion: core.Version, HardwareSummary: "macOS · M3 Max 48GB", Transport: core.NodeTransportLocal},
+		Online:         true,
+		DeviceSnapshot: core.DeviceResponse{Snapshot: json.RawMessage(testAppleSiliconSnapshot)},
+	}
+	win := core.NodeSnapshot{
+		Record:         core.NodeRecord{NodeID: testWinNodeID, DisplayName: "Win-RTX4090", Hostname: "DESKTOP-RTX4090", OS: "windows", Arch: "amd64", Platform: "windows/amd64", CLIVersion: core.Version, HardwareSummary: "Windows 11 · RTX 4090 24GB", Transport: core.NodeTransportMTLS, LastSeenAt: &winSeen, NetworkHint: "LAN", LastRemoteAddr: "192.168.1.42:48860"},
+		Online:         true,
+		LatencyMS:      ptr(6),
+		DeviceSnapshot: core.DeviceResponse{Snapshot: testNodeDeviceJSON("windows", "amd64", "Ryzen 9", 64, "NVIDIA GeForce RTX 4090", 24, 1)},
+		AssetsSnapshot: core.AssetsState{Snapshot: testNodeAssetsJSON(`D:\InferYard\workspace\models`,
+			[]inferyard.ScannedModel{{Name: "Qwen3-14B-Q4_K_M", Format: "gguf", Available: true, SizeBytes: ptr(int64(9 << 30)), ContextLength: ptr(int64(131072)), Path: `D:\InferYard\workspace\models\Qwen3-14B-Q4_K_M.gguf`}},
+			[]inferyard.ScannedEngine{{Path: `D:\InferYard\workspace\engines\llama-cpp-b8500\llama-server.exe`, Family: "llama-cpp", Version: "b8500", Distribution: "b8500-cuda", InstallMode: "binary", Managed: ptr(true), Deletable: ptr(true)}},
+		)},
+		Services: []core.EngineState{{
+			ServiceID: "qwen-win", State: "running", ModelName: "Qwen3-32B-Q4_K_M", EngineName: "PolyStrata (CUDA)",
+			Port: 48857, Endpoint: "http://127.0.0.1:48857", ServedModel: "Qwen3-32B-Q4_K_M", RuntimeMemoryGB: ptr(19.4),
+		}},
+	}
+	cloud := core.NodeSnapshot{
+		Record:         core.NodeRecord{NodeID: testCloudNodeID, DisplayName: "Lab-H100", Hostname: "gpu-node-h100", OS: "linux", Arch: "amd64", Platform: "linux/amd64", CLIVersion: core.Version, HardwareSummary: "Ubuntu 24.04 · 2× H100 80GB", Transport: core.NodeTransportMTLS, LastSeenAt: &cloudSeen, NetworkHint: "Tailscale", LastRemoteAddr: "100.84.1.18:48860"},
+		Online:         false,
+		DeviceSnapshot: core.DeviceResponse{Snapshot: testNodeDeviceJSON("linux", "amd64", "EPYC 9354", 256, "NVIDIA H100 PCIe", 80, 2)},
+	}
+	snaps := []core.NodeSnapshot{local, win, cloud}
+	if fourNodes {
+		seenROCm := now.Add(-2 * time.Minute)
+		snaps = append(snaps, core.NodeSnapshot{
+			Record:         core.NodeRecord{NodeID: testROCmNodeID, DisplayName: "DevBox-ROCm", Hostname: "rocm-box", OS: "linux", Arch: "amd64", Platform: "linux/amd64", CLIVersion: "0.0.19", HardwareSummary: "Ubuntu 24.04 · RX 7900 XTX 24GB", Transport: core.NodeTransportSSH, LastSeenAt: &seenROCm},
+			Online:         true,
+			LatencyMS:      ptr(24),
+			DeviceSnapshot: core.DeviceResponse{Snapshot: testNodeDeviceJSON("linux", "amd64", "Ryzen 7", 64, "RX 7900 XTX", 24, 1)},
+		})
+	}
+	s := readyState(page)
+	s.nodes.snapshots = snaps
+	s.nodes.activeID = testWinNodeID
+	s.nodes.reportsLoaded = true
+	s.nodes.setActiveNodeFn = func(string) *core.ApiError { return nil }
+	s.nodes.renameNodeFn = func(id, name string) (core.NodeRecord, *core.ApiError) {
+		s.updateViewIfActive(func() {
+			for i := range s.nodes.snapshots {
+				if s.nodes.snapshots[i].Record.NodeID == id {
+					s.nodes.snapshots[i].Record.DisplayName = name
+					break
+				}
+			}
+		})
+		return core.NodeRecord{NodeID: id, DisplayName: name}, nil
+	}
+	return s
+}
+
+func testUpdateRelease(version string) *core.UpdateRelease {
+	return &core.UpdateRelease{
+		Version:      version,
+		ReleaseURL:   "https://github.com/evolocal/inferyard/releases/tag/v" + version,
+		AssetURL:     "https://downloads.evolocal.ai/inferyard-v" + version + ".dmg",
+		ChecksumsURL: "https://downloads.evolocal.ai/SHA256SUMS",
+	}
+}
+
+func setupFeedbackFixture(t *testing.T, page string) *viewState {
+	t.Helper()
+	t.Setenv("INFERYARD_AUTH_PATH", filepath.Join(t.TempDir(), "auth.json"))
+	t.Setenv("INFERYARD_SUPABASE_URL", "http://127.0.0.1:1")
+	t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "pk-test")
+	s := readyState(page)
+	s.ctx = t.Context()
+	cliVer := "0.9.5"
+	s.ready.CLI = core.InferyardProbe{Status: "ready", Version: &cliVer}
+	s.buildInfo = func() core.BuildInfo { return core.BuildInfo{Version: "0.9.5", GitCommit: "abc1234def"} }
+	s.device.Snapshot = json.RawMessage(`{"hardware":{"os_version":"15.3.1","cpu_model":"Apple M4 Max","memory_total_bytes":68719476736,"gpu":{"devices":[{"name":"Apple M4 Max"}]}}}`)
+	return s
 }

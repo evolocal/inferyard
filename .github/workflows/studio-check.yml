@@ -138,7 +138,7 @@ jobs:
           if printf '%s\n' "$changed" | grep -Eq '(\.go$|\.py$|^\.pluvy/|^mise\.toml$|^\.github/workflows/studio-check\.yml$)'; then
             run_pluvy=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|cmd/|internal/|benchmarks/|models/|schemas/|studio/internal/mygol10n/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|cmd/|internal/|benchmarks/|models/|schemas/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)'; then
             run_core=true
           fi
           if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|internal/|schemas/|studio/[^/]+\.go$|studio/(cmd|internal|resources)/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)'; then
@@ -159,7 +159,7 @@ jobs:
           if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|internal/(supervisor|store|evidence|runtime|platforms|preparation)/|studio/internal/(core|localnode|remotenode|transfer)/|.*_windows\.go$|\.github/workflows/studio-check\.yml)'; then
             win_go=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|studio/[^/]+\.go$|studio/internal/(pages|design|icons|dots|l10n|mygol10n)/|\.github/workflows/studio-check\.yml)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|studio/[^/]+\.go$|studio/internal/(pages|design|icons|dots|l10n)/|\.github/workflows/studio-check\.yml)'; then
             win_pages=true
           fi
           core_l2_pkgs="$(printf '%s\n' "$changed" | awk -F/ '
@@ -251,10 +251,10 @@ jobs:
           mise exec -- go vet ./internal/... ./cmd/...
           mise exec -- go run ./cmd/export-schemas --check
           if [ "$FULL_CI" = "true" ]; then
-            mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
+            mise exec -- go test -count=1 ./internal/... ./cmd/...
           else
             if [ -n "$CORE_L2_PKGS" ]; then
-              all_pkgs="$(mise exec -- go list ./internal/... ./cmd/... ./studio/internal/mygol10n | sort -u)"
+              all_pkgs="$(mise exec -- go list ./internal/... ./cmd/... | sort -u)"
               # shellcheck disable=SC2086
               l2_pkgs="$(mise exec -- go list $CORE_L2_PKGS | sort -u)"
               short_pkgs="$(comm -23 <(printf '%s\n' "$all_pkgs") <(printf '%s\n' "$l2_pkgs"))"
@@ -265,7 +265,7 @@ jobs:
               # shellcheck disable=SC2086
               mise exec -- go test $l2_pkgs
             else
-              mise exec -- go test -short ./internal/... ./cmd/... ./studio/internal/mygol10n
+              mise exec -- go test -short ./internal/... ./cmd/...
             fi
           fi
       - name: Go vet and release boundary checks (Studio)
@@ -320,7 +320,7 @@ jobs:
               --also-test . \
               --also-test ./internal/...
           else
-            all_pkgs="$(mise exec -- go -C studio list . ./internal/... | grep -v '/internal/mygol10n$' | sort -u)"
+            all_pkgs="$(mise exec -- go -C studio list . ./internal/... | sort -u)"
             if [ -n "$STUDIO_L2_PKGS" ]; then
               # shellcheck disable=SC2086
               l2_pkgs="$(mise exec -- go -C studio list $STUDIO_L2_PKGS | sort -u)"
@@ -365,7 +365,7 @@ jobs:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          . ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/transfer ./internal/mcp ./internal/remote ../internal/evidence ../internal/hostlock ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n
+          . ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/remote ../internal/evidence ../internal/hostlock ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n
           -timeout 10m
 
   cross-compile:
@@ -481,7 +481,7 @@ jobs:
         shell: bash
         run: |
           mise exec -- go test ./internal/supervisor/... ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
-          mise exec -- go test -C studio ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/transfer
+          mise exec -- go test -C studio ./internal/core/... ./internal/localnode ./internal/remotenode
       - name: Windows Studio headless UI layout tests (DirectWrite)
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' && needs.scope.outputs.windows_pages == 'true' }}
         working-directory: studio

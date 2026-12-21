@@ -2,76 +2,78 @@ package community
 
 import (
 	"bufio"
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
-	"unicode/utf16"
+	"unicode"
 
+	"inferyard/internal/analysis"
+	"inferyard/internal/bundles"
+	"inferyard/internal/catalog"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
+	"inferyard/internal/reporting"
+	"inferyard/internal/scoring"
 	"inferyard/internal/store"
 )
 
-// ProjectOptions configures how a local run directory is projected into community-submission.v1.
+const (
+	MaxNoteUnits          = 280
+	svgSuite              = "zh-svg-pelican"
+	maxSubmissionSVGs     = 4
+	maxSubmissionSVGBytes = 64 * 1024
+)
+
+var (
+	suiteAliases = map[string]string{
+		"zh-core-v3": "zh-core", "zh-smoke-v3": "zh-smoke", "zh-svg-pelican-v1": "zh-svg-pelican",
+		"zh-os-ops-v1": "zh-os-ops", "zh-context-speed-2026": "zh-context-speed",
+	}
+	scoredCategories = map[string]bool{
+		"instruction": true, "extraction": true, "qa": true, "math": true,
+		"classification": true, "structured": true, "os_windows": true, "os_linux": true, "os_macos": true,
+	}
+	modelFileExts         = []string{".gguf", ".strata", ".safetensors", ".bin", ".mlx"}
+	quantTokenRe          = regexp.MustCompile(`(?i)(?:^|[-_.\s/])((?:UD-)?I?Q\d+(?:_[A-Z0-9]+)*|MXFP4(?:-Q\d+)?|PT?Q\d+(?:_\d+)?|\d+-?bit|BF16|F16)(?:$|[-_.\s/])`)
+	repoRefRe             = regexp.MustCompile(`^[A-Za-z0-9][\w.-]*/[\w.-]+$`)
+	categoryScoreKeyRE    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	submissionSVGCaseIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+)
+
 type ProjectOptions struct {
-	Visibility   string
-	Note         string
-	ArtifactID   string
-	ModelsDir    string
-	TruncateNote bool
-	WorkspaceDB  *store.WorkspaceDB
-	RunID        string
+	Visibility, Note, ArtifactID, ModelsDir, RunID string
+	TruncateNote                                   bool
+	WorkspaceDB                                    *store.WorkspaceDB
 }
 
-// StudioRunInput carries the pre-parsed fields of a Studio report run so Studio can share
-// the exact same projection pipeline without internal/community importing studio packages.
+type SubmissionSVG struct {
+	CaseID string `json:"case_id"`
+	SVG    string `json:"svg"`
+}
+
+// StudioRunInput carries pre-parsed fields of a Studio report run so CLI, Studio, and workspace.db share one pipeline.
 type StudioRunInput struct {
-	Diagnostic              bool
-	Model                   string
-	BundleLabel             string
-	ScorerVersion           string
-	ReasoningMode           string
-	EngineAdapter           string
-	EngineFamily            string
-	EngineBackend           string
-	MachineGPU              string
-	MachineCPU              string
-	MachineRAMLabel         string
-	MachineMemoryTotalBytes *int64
-	ProfileHardwareLabel    string
-	DecodeTokensPerSecond   *float64
-	OutputTokensPerSecond   *float64
-	QualityComplete         bool
-	QualityNumerator        *int64
-	QualityDenominator      *int64
-	CategoryScores          map[string]CategoryScore
-	SampledPeakRSSBytes     *float64
-	SampledPeakGPUBytes     *float64
-	LatencyP50Ms            *float64
-	LatencyP95Ms            *float64
-	ContextSize             *int64
-}
-
-type projectedRunFields struct {
-	modelCandidates []string
-	engine          string
-	backend         string
-	suite           string
-	bundleVersion   string
-	scorerVersion   string
-	reasoningMode   string
-	speedMetric     string
-	speedTPS        *float64
-	passed          *int
-	total           *int
-	passRate        *float64
-	categoryScores  map[string]CategoryScore
-	peakMemBytes    *int64
-	hardwareLabel   string
-	metrics         reportMetrics
-	svgOutputs      []SubmissionSVG
+	Diagnostic, QualityComplete                      bool
+	Model, BundleLabel, ScorerVersion, ReasoningMode string
+	EngineAdapter, EngineFamily, EngineBackend       string
+	MachineGPU, MachineCPU, MachineRAMLabel          string
+	ProfileHardwareLabel                             string
+	MachineMemoryTotalBytes, ContextSize             *int64
+	QualityNumerator, QualityDenominator             *int64
+	DecodeTokensPerSecond, OutputTokensPerSecond     *float64
+	SampledPeakRSSBytes, SampledPeakGPUBytes         *float64
+	LatencyP50Ms, LatencyP95Ms                       *float64
+	CategoryScores                                   map[string]CategoryScore
 }
 
 type frozenConfigPayload struct {
@@ -89,28 +91,331 @@ type frozenConfigPayload struct {
 		ContextSize *int64 `json:"context_size"`
 	} `json:"conditions"`
 	Engine struct {
-		Family  string `json:"family"`
-		Name    string `json:"name"`
-		Adapter string `json:"adapter"`
-		Backend string `json:"backend"`
-		Release string `json:"release"`
+		Family, Name, Adapter, Backend string
 	} `json:"engine"`
 }
 
-type frozenRunPayload struct {
-	DefinitionVersions struct {
-		Scoring string `json:"scoring"`
-	} `json:"definition_versions"`
+type manifestDoc struct {
+	SchemaVersion *int `json:"schema_version"`
+	Sealed        bool `json:"sealed"`
+	Files         map[string]struct {
+		SHA256  string `json:"sha256"`
+		Bytes   int64  `json:"bytes"`
+		Derived bool   `json:"derived"`
+	} `json:"files"`
 }
 
-// MaxNoteUnits matches the community API's UTF-16 limit.
-const MaxNoteUnits = 280
+// --- Manifest Verification ---
 
-// NoteUnits counts the submitted text after removing surrounding whitespace.
+func safePathInRoot(runDir, rootReal, name, missingCode string, requireRegular bool) (string, error) {
+	cand := filepath.Join(runDir, name)
+	if !fileio.ExistsLstat(cand) {
+		return "", fmt.Errorf("%s", missingCode)
+	}
+	rp, err := filepath.EvalSymlinks(cand)
+	if err != nil {
+		if !requireRegular {
+			return "", fmt.Errorf("unsafe_evidence_symlink: %s", name)
+		}
+		return "", fmt.Errorf("%s", missingCode)
+	}
+	if !fileio.IsWithinRoot(rp, rootReal) {
+		return "", fmt.Errorf("unsafe_evidence_symlink: %s", name)
+	}
+	if requireRegular && !fileio.IsRegularFile(rp) {
+		return "", fmt.Errorf("%s", missingCode)
+	}
+	return rp, nil
+}
+
+func readAndParseManifest(runDir string) (string, []byte, manifestDoc, error) {
+	if strings.TrimSpace(runDir) == "" {
+		return "", nil, manifestDoc{}, fmt.Errorf("missing_run_dir")
+	}
+	rootReal, err := filepath.EvalSymlinks(runDir)
+	if err != nil {
+		return "", nil, manifestDoc{}, fmt.Errorf("run_not_sealed_missing_manifest")
+	}
+	manifestReal, err := safePathInRoot(runDir, rootReal, "manifest.json", "run_not_sealed_missing_manifest", true)
+	if err != nil {
+		return "", nil, manifestDoc{}, err
+	}
+	raw, err := os.ReadFile(manifestReal)
+	if err != nil {
+		return "", nil, manifestDoc{}, fmt.Errorf("run_not_sealed_missing_manifest")
+	}
+	var m manifestDoc
+	if _, err := canonicaljson.ParseStrict(raw); err != nil || json.Unmarshal(raw, &m) != nil {
+		return "", nil, manifestDoc{}, fmt.Errorf("run_not_sealed")
+	}
+	if m.SchemaVersion != nil && *m.SchemaVersion != 3 {
+		return "", nil, manifestDoc{}, fmt.Errorf("unsupported_manifest_schema_version: %d", *m.SchemaVersion)
+	}
+	if !m.Sealed {
+		return "", nil, manifestDoc{}, fmt.Errorf("run_not_sealed")
+	}
+	return rootReal, raw, m, nil
+}
+
+func ManifestSHA256(runDir string) (string, error) {
+	_, raw, _, err := readAndParseManifest(runDir)
+	if err != nil {
+		return "", err
+	}
+	return evidence.SHA256Bytes(raw), nil
+}
+
+func VerifyManifestAndHash(runDir string) (string, error) {
+	rootReal, raw, m, err := readAndParseManifest(runDir)
+	if err != nil {
+		return "", err
+	}
+	if len(m.Files) == 0 {
+		return "", fmt.Errorf("run_not_sealed")
+	}
+	for _, legacy := range []string{"requests.jsonl", "requests.jsonl.gz"} {
+		if _, ok := m.Files[legacy]; ok {
+			return "", fmt.Errorf("unsupported_format: %s", legacy)
+		}
+	}
+	for name, info := range m.Files {
+		if name == "manifest.json" || name == "" || name == "." || name == ".." ||
+			strings.ContainsAny(name, "\x00/\\:") || filepath.IsAbs(name) || filepath.Base(name) != name || info.Bytes < 0 {
+			return "", fmt.Errorf("invalid_manifest_entry: %s", name)
+		}
+		if info.Derived {
+			if fileio.ExistsLstat(filepath.Join(runDir, name)) {
+				if _, err := safePathInRoot(runDir, rootReal, name, "", false); err != nil {
+					return "", err
+				}
+			}
+			continue
+		}
+		realPath, err := safePathInRoot(runDir, rootReal, name, "original_evidence_missing: "+name, true)
+		if err != nil {
+			return "", err
+		}
+		if gotSHA, n, err := evidence.SHA256File(realPath); err != nil {
+			return "", fmt.Errorf("original_evidence_missing: %s", name)
+		} else if n != info.Bytes || gotSHA != strings.ToLower(strings.TrimSpace(info.SHA256)) {
+			return "", fmt.Errorf("original_evidence_hash_mismatch: %s", name)
+		}
+	}
+	return evidence.SHA256Bytes(raw), nil
+}
+
+// --- Catalog Binding, Model Metadata, Categories & SVGs ---
+
+func parseBundleLabelParts(label string) (string, string) {
+	raw := strings.TrimSpace(label)
+	for _, sep := range []string{"·", "@"} {
+		if suite, ver, ok := strings.Cut(raw, sep); ok {
+			return strings.TrimSpace(suite), strings.TrimSpace(ver)
+		}
+	}
+	return raw, ""
+}
+
+func normalizeSuiteName(raw string) string {
+	base := strings.TrimSpace(raw)
+	if base == "" {
+		return ""
+	}
+	if _, ok := catalog.SupportedSuiteMajors()[base]; ok {
+		return base
+	}
+	if mapped, ok := suiteAliases[base]; ok {
+		return mapped
+	}
+	if entry := bundles.CatalogEntry(base); entry != nil {
+		if name, _ := entry["name"].(string); strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+	}
+	return base
+}
+
+func portableBase(raw string) string {
+	norm := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"), "/")
+	return norm[strings.LastIndexByte(norm, '/')+1:]
+}
+
+func portableStem(raw string) string {
+	base := portableBase(raw)
+	if !strings.HasPrefix(base, ".") {
+		if idx := strings.LastIndexByte(base, '.'); idx >= 0 {
+			return base[:idx]
+		}
+	}
+	return base
+}
+
+func safeModelSourceRef(candidates []string) string {
+	for _, raw := range candidates {
+		if text := strings.TrimSpace(raw); text != "" && !strings.EqualFold(text, "local") {
+			if strings.ContainsAny(text, `/\`) {
+				text = portableBase(text)
+			}
+			return truncateRunes(text, 320)
+		}
+	}
+	return "local-model"
+}
+
+func ResolveCatalogBinding(candidates []string, explicitArtifactID, modelsDir string) (string, string, error) {
+	var doc *catalog.RawCatalog
+	if trimmed := strings.TrimSpace(modelsDir); trimmed != "" {
+		var err error
+		if doc, _, err = catalog.LoadFromDir(trimmed); err != nil {
+			return "", "", err
+		}
+	} else {
+		doc, _, _, _ = catalog.LoadBestCatalog()
+	}
+	known, byBase, ambiguous := map[string]bool{}, map[string]string{}, map[string]bool{}
+	if doc != nil {
+		for _, fam := range doc.Models {
+			for _, art := range fam.Artifacts {
+				if art.ID != "" {
+					known[art.ID] = true
+					for _, src := range []*catalog.RawSource{art.Sources.HF, art.Sources.ModelScope} {
+						if src != nil && src.Path != "" {
+							key := strings.ToLower(portableBase(src.Path))
+							if prev, ok := byBase[key]; !ok {
+								byBase[key] = art.ID
+							} else if prev != art.ID {
+								ambiguous[key] = true
+							}
+						}
+					}
+				}
+			}
+		}
+		for k := range ambiguous {
+			delete(byBase, k)
+		}
+	}
+	if aid := strings.TrimSpace(explicitArtifactID); aid != "" {
+		if known[aid] {
+			return aid, "catalog_matched", nil
+		}
+		return aid, "unmatched_local", nil
+	}
+	for _, cand := range candidates {
+		if text := strings.TrimSpace(cand); text != "" && !strings.EqualFold(text, "local") {
+			if known[text] {
+				return text, "catalog_matched", nil
+			}
+			if aid, ok := byBase[strings.ToLower(portableBase(text))]; ok {
+				return aid, "catalog_matched", nil
+			}
+		}
+	}
+	fallback := safeModelSourceRef(candidates)
+	return truncateRunes(cmp.Or(portableStem(fallback), fallback, "local-model"), 160), "unmatched_local", nil
+}
+
+type modelDescription struct{ title, quantization, publisher string }
+
+func describeModel(candidates []string) modelDescription {
+	trimExt := func(base string) string {
+		for _, ext := range modelFileExts {
+			if len(base) > len(ext) && strings.EqualFold(base[len(base)-len(ext):], ext) {
+				return base[:len(base)-len(ext)]
+			}
+		}
+		return base
+	}
+	hasDigit := func(s string) bool { return strings.IndexFunc(s, unicode.IsDigit) >= 0 }
+	var desc modelDescription
+	for _, raw := range candidates {
+		text := strings.TrimSpace(raw)
+		if text == "" || strings.EqualFold(text, "local") {
+			continue
+		}
+		parts := strings.Split(strings.TrimRight(strings.ReplaceAll(text, `\`, "/"), "/"), "/")
+		label := trimExt(parts[len(parts)-1])
+		if !hasDigit(label) && len(parts) > 1 {
+			if parent := trimExt(parts[len(parts)-2]); hasDigit(parent) {
+				label = parent + " " + label
+			}
+		}
+		if label != "" && (desc.title == "" || (hasDigit(label) && !hasDigit(desc.title)) || (hasDigit(label) == hasDigit(desc.title) && len([]rune(label)) > len([]rune(desc.title)))) {
+			desc.title = label
+		}
+		if desc.quantization == "" {
+			if m := quantTokenRe.FindStringSubmatch(portableBase(text)); m != nil {
+				desc.quantization = strings.ToUpper(m[1])
+				if lower := strings.ToLower(m[1]); strings.HasSuffix(lower, "bit") {
+					desc.quantization = strings.ReplaceAll(lower, "-", "")
+				}
+			}
+		}
+		if desc.publisher == "" && repoRefRe.MatchString(text) {
+			desc.publisher, _, _ = strings.Cut(text, "/")
+		}
+	}
+	return modelDescription{truncateRunes(desc.title, 160), truncateRunes(desc.quantization, 64), truncateRunes(desc.publisher, 120)}
+}
+
+func roundCategoryPassRate(passed, total int) float64 {
+	return math.Round(float64(passed)/float64(total)*10000) / 10000
+}
+
+func sanitizeCategoryScores(in map[string]CategoryScore, complete bool) map[string]CategoryScore {
+	if !complete || len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]CategoryScore, min(len(in), 16))
+	for _, rawKey := range slices.Sorted(maps.Keys(in)) {
+		key, sc := strings.TrimSpace(rawKey), in[rawKey]
+		if !categoryScoreKeyRE.MatchString(key) || sc.Passed < 0 || sc.Total < 1 || sc.Total > 100000 || sc.Passed > sc.Total {
+			continue
+		}
+		if _, exists := out[key]; !exists && len(out) >= 16 {
+			break
+		}
+		out[key] = CategoryScore{Passed: sc.Passed, Total: sc.Total, PassRate: roundCategoryPassRate(sc.Passed, sc.Total)}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func selectSubmissionSVGs(outputs []analysis.SVGRequestOutput) []SubmissionSVG {
+	var out []SubmissionSVG
+	seen := map[string]bool{}
+	for _, item := range outputs {
+		if len(out) == maxSubmissionSVGs {
+			break
+		}
+		if item.Status == "ok" && item.SVG != nil && *item.SVG != "" && len(*item.SVG) <= maxSubmissionSVGBytes &&
+			submissionSVGCaseIDRe.MatchString(item.CaseID) && !seen[item.CaseID] {
+			seen[item.CaseID] = true
+			out = append(out, SubmissionSVG{CaseID: item.CaseID, SVG: *item.SVG})
+		}
+	}
+	return out
+}
+
+func SharesSVG(bundleLabel string) bool {
+	suite, _ := parseBundleLabelParts(bundleLabel)
+	return normalizeSuiteName(suite) == svgSuite
+}
+
+func ShareableSVGCount(bundleLabel string, outputs []analysis.SVGRequestOutput) int {
+	if !SharesSVG(bundleLabel) {
+		return 0
+	}
+	return len(selectSubmissionSVGs(outputs))
+}
+
+// --- Shared Projection Pipeline (Disk + Studio + WorkspaceDB) ---
+
 func NoteUnits(s string) int {
-	s = strings.TrimSpace(s)
 	units := 0
-	for _, r := range s {
+	for _, r := range strings.TrimSpace(s) {
 		if r >= 0x10000 {
 			units += 2
 		} else {
@@ -120,39 +425,70 @@ func NoteUnits(s string) int {
 	return units
 }
 
-func truncateUTF16(s string, maxUnits int) string {
-	var out strings.Builder
-	units := 0
-	for _, r := range s {
-		n := len(utf16.Encode([]rune{r}))
-		if units+n > maxUnits {
-			break
-		}
-		out.WriteRune(r)
-		units += n
-	}
-	return out.String()
-}
-
 func validateVisibilityAndNote(opts ProjectOptions) (string, string, error) {
-	vis := opts.Visibility
-	if vis == "" {
-		vis = "public"
-	}
+	vis := cmp.Or(opts.Visibility, "public")
 	if vis != "public" && vis != "anonymous" {
 		return "", "", fmt.Errorf("visibility must be 'public' or 'anonymous'")
 	}
-	trimmedNote := strings.TrimSpace(opts.Note)
+	trimmed := strings.TrimSpace(opts.Note)
 	if opts.TruncateNote {
-		return vis, truncateUTF16(trimmedNote, MaxNoteUnits), nil
+		var out strings.Builder
+		units := 0
+		for _, r := range trimmed {
+			n := 1
+			if r >= 0x10000 {
+				n = 2
+			}
+			if units+n > MaxNoteUnits {
+				break
+			}
+			out.WriteRune(r)
+			units += n
+		}
+		return vis, out.String(), nil
 	}
-	if NoteUnits(trimmedNote) > MaxNoteUnits {
+	if NoteUnits(trimmed) > MaxNoteUnits {
 		return "", "", fmt.Errorf("note must be at most %d UTF-16 code units", MaxNoteUnits)
 	}
-	return vis, trimmedNote, nil
+	return vis, trimmed, nil
 }
 
-func readInputsDocumentsMap(runDir string) map[string]json.RawMessage {
+func derefStr(p *string) string {
+	if p != nil {
+		return *p
+	}
+	return ""
+}
+
+func StudioRunInputFromReportRun(r reporting.StudioRun) StudioRunInput {
+	in := StudioRunInput{
+		Diagnostic: r.Diagnostic, Model: r.Model, BundleLabel: r.Facets.BundleLabel,
+		EngineAdapter: r.Profile.Engine.Adapter, EngineFamily: derefStr(r.Profile.Engine.Family), EngineBackend: r.Profile.Engine.Backend,
+		MachineCPU: derefStr(r.Profile.Machine.CPU), MachineGPU: derefStr(r.Profile.Machine.GPU),
+		MachineMemoryTotalBytes: r.Profile.Machine.MemoryTotalBytes,
+		QualityComplete:         r.Dashboard.Quality.Complete, QualityNumerator: r.Dashboard.Quality.Numerator,
+		QualityDenominator: r.Dashboard.Quality.Denominator, SampledPeakRSSBytes: r.Dashboard.SampledPeakRSSBytes,
+		SampledPeakGPUBytes: r.Dashboard.SampledPeakGPUMemoryBytes, LatencyP50Ms: r.Dashboard.Latency.P50,
+		LatencyP95Ms: r.Dashboard.Latency.P95, ContextSize: r.ContextSize,
+	}
+	if r.Dashboard.Throughput != nil {
+		in.DecodeTokensPerSecond, in.OutputTokensPerSecond = r.Dashboard.Throughput.DecodeTokensPerSecond, r.Dashboard.Throughput.OutputTokensPerSecond
+	}
+	if len(r.Dashboard.Categories) > 0 {
+		cats := make(map[string]CategoryScore, len(r.Dashboard.Categories))
+		for _, c := range r.Dashboard.Categories {
+			if c.Rate.Numerator != nil && c.Rate.Denominator != nil && *c.Rate.Denominator >= 1 && *c.Rate.Numerator >= 0 && *c.Rate.Numerator <= *c.Rate.Denominator {
+				cats[c.ID] = CategoryScore{Passed: int(*c.Rate.Numerator), Total: int(*c.Rate.Denominator), PassRate: roundCategoryPassRate(int(*c.Rate.Numerator), int(*c.Rate.Denominator))}
+			}
+		}
+		if len(cats) > 0 {
+			in.CategoryScores = cats
+		}
+	}
+	return in
+}
+
+func readInputsDoc(runDir, key string) json.RawMessage {
 	raw, err := os.ReadFile(filepath.Join(runDir, "inputs.json"))
 	if err != nil {
 		return nil
@@ -162,57 +498,61 @@ func readInputsDocumentsMap(runDir string) map[string]json.RawMessage {
 		return nil
 	}
 	if docsRaw, ok := top["documents"]; ok {
-		var docs map[string]json.RawMessage
-		if json.Unmarshal(docsRaw, &docs) == nil && len(docs) > 0 {
-			return docs
+		var nested map[string]json.RawMessage
+		if json.Unmarshal(docsRaw, &nested) == nil && len(nested) > 0 {
+			top = nested
 		}
 	}
-	return top
-}
-
-func unwrapDocumentPayload(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 {
-		return nil
-	}
-	var wrapper struct {
-		Payload json.RawMessage `json:"payload"`
-	}
-	if json.Unmarshal(raw, &wrapper) == nil && len(wrapper.Payload) > 0 && string(wrapper.Payload) != "null" {
+	entry := top[key]
+	var wrapper struct{ Payload json.RawMessage }
+	if len(entry) > 0 && json.Unmarshal(entry, &wrapper) == nil && len(wrapper.Payload) > 0 && string(wrapper.Payload) != "null" {
 		return wrapper.Payload
 	}
-	return raw
+	return entry
 }
 
-func readFrozenConfig(runDir string) frozenConfigPayload {
-	if docs := readInputsDocumentsMap(runDir); docs != nil {
-		if cfgRaw := unwrapDocumentPayload(docs["config"]); len(cfgRaw) > 0 {
-			var cfg frozenConfigPayload
-			if json.Unmarshal(cfgRaw, &cfg) == nil {
-				return cfg
-			}
+func scanRunJSONL(runDir, name string, fn func(line []byte) bool) {
+	rc, _, err := evidence.OpenLog(runDir, name)
+	if err != nil {
+		return
+	}
+	defer rc.Close()
+	sc := bufio.NewScanner(rc)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		if fn(sc.Bytes()) {
+			return
 		}
 	}
-	if raw, err := os.ReadFile(filepath.Join(runDir, "config.json")); err == nil {
-		var cfg frozenConfigPayload
-		if json.Unmarshal(raw, &cfg) == nil {
-			return cfg
-		}
-	}
-	return frozenConfigPayload{}
 }
 
-func collectModelCandidates(runDir, runModel string) []string {
-	cfg := readFrozenConfig(runDir)
-	raw := []string{
-		cfg.Model.ArtifactID,
-		cfg.Model.LocalPath,
-		cfg.Model.Path,
-		cfg.Model.Repo,
-		runModel,
-		cfg.Model.DisplayName,
+func readRunScorerVersion(runDir, fallback string) string {
+	var d struct {
+		DefinitionVersions struct{ Scoring string } `json:"definition_versions"`
 	}
+	if runRaw := readInputsDoc(runDir, "run"); len(runRaw) > 0 && json.Unmarshal(runRaw, &d) == nil && strings.TrimSpace(d.DefinitionVersions.Scoring) != "" {
+		return strings.TrimSpace(d.DefinitionVersions.Scoring)
+	}
+	found := ""
+	scanRunJSONL(runDir, "events.jsonl", func(line []byte) bool {
+		var ev struct {
+			EventType string `json:"event_type"`
+			Data      struct {
+				ScorerVersion string `json:"scorer_version"`
+			} `json:"data"`
+		}
+		if (bytes.Contains(line, []byte(`"score"`)) || bytes.Contains(line, []byte(`"request_scored"`))) && json.Unmarshal(line, &ev) == nil && (ev.EventType == "score" || ev.EventType == "request_scored") {
+			found = strings.TrimSpace(ev.Data.ScorerVersion)
+			return found != ""
+		}
+		return false
+	})
+	return cmp.Or(found, strings.TrimSpace(fallback), "phase2.v3")
+}
+
+func collectNonEmpty(items ...string) []string {
 	var out []string
-	for _, s := range raw {
+	for _, s := range items {
 		if t := strings.TrimSpace(s); t != "" {
 			out = append(out, t)
 		}
@@ -220,98 +560,36 @@ func collectModelCandidates(runDir, runModel string) []string {
 	return out
 }
 
-func readRunReasoningMode(runDir, fallback string) string {
-	if fb := strings.ToLower(strings.TrimSpace(fallback)); fb == "on" || fb == "off" {
-		return fb
+func finiteFloat(v *float64, positiveOnly bool) *float64 {
+	if v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) && (*v > 0 || (!positiveOnly && *v >= 0)) {
+		f := *v
+		return &f
 	}
-	cfg := readFrozenConfig(runDir)
-	if m := strings.ToLower(strings.TrimSpace(cfg.Generation.ReasoningMode)); m == "on" || m == "off" {
-		return m
-	}
-	return "off"
+	return nil
 }
 
-func scorerVersionFromEvents(runDir string) string {
-	f, err := openRunLog(runDir, "events.jsonl")
-	if err != nil {
-		return ""
+func nonNegativeBytes(v *float64) *int64 {
+	if f := finiteFloat(v, false); f != nil && *f < math.MaxInt64 {
+		n := int64(*f)
+		return &n
 	}
-	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.Contains(line, `"score"`) && !strings.Contains(line, `"request_scored"`) {
-			continue
-		}
-		var ev struct {
-			EventType string `json:"event_type"`
-			Data      struct {
-				ScorerVersion string `json:"scorer_version"`
-			} `json:"data"`
-		}
-		if json.Unmarshal([]byte(line), &ev) == nil && (ev.EventType == "score" || ev.EventType == "request_scored") {
-			if v := strings.TrimSpace(ev.Data.ScorerVersion); v != "" {
-				return v
-			}
-		}
-	}
-	return ""
-}
-
-func readRunScorerVersion(runDir, fallback string) string {
-	if docs := readInputsDocumentsMap(runDir); docs != nil {
-		if runRaw := unwrapDocumentPayload(docs["run"]); len(runRaw) > 0 {
-			var runDoc frozenRunPayload
-			if json.Unmarshal(runRaw, &runDoc) == nil {
-				if v := strings.TrimSpace(runDoc.DefinitionVersions.Scoring); v != "" {
-					return v
-				}
-			}
-		}
-	}
-	if v := scorerVersionFromEvents(runDir); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(fallback); v != "" {
-		return v
-	}
-	if raw, err := os.ReadFile(filepath.Join(runDir, "summary.json")); err == nil {
-		var sum struct {
-			Selection struct {
-				ScorerVersion string `json:"scorer_version"`
-			} `json:"selection"`
-		}
-		if json.Unmarshal(raw, &sum) == nil && strings.TrimSpace(sum.Selection.ScorerVersion) != "" {
-			return strings.TrimSpace(sum.Selection.ScorerVersion)
-		}
-	}
-	return "phase2.v3"
+	return nil
 }
 
 func extractSpeed(decodeTPS, outputTPS *float64) (string, *float64) {
-	if decodeTPS != nil && !math.IsNaN(*decodeTPS) && !math.IsInf(*decodeTPS, 0) && *decodeTPS > 0 {
-		v := *decodeTPS
-		return "decode_tps", &v
+	if f := finiteFloat(decodeTPS, true); f != nil {
+		return "decode_tps", f
 	}
-	if outputTPS != nil && !math.IsNaN(*outputTPS) && !math.IsInf(*outputTPS, 0) && *outputTPS > 0 {
-		v := *outputTPS
-		return "output_tps", &v
+	if f := finiteFloat(outputTPS, true); f != nil {
+		return "output_tps", f
 	}
 	return "decode_tps", nil
 }
 
 func extractQuality(rawPassed, rawTotal *int64, complete bool) (*int, *int, *float64) {
-	if !complete {
-		return nil, nil, nil
-	}
-	if rawPassed != nil && (*rawPassed < 0 || *rawPassed > math.MaxInt) {
-		return nil, nil, nil
-	}
-	if rawTotal != nil && (*rawTotal <= 0 || *rawTotal > math.MaxInt) {
-		return nil, nil, nil
-	}
-	if rawPassed != nil && rawTotal != nil && *rawPassed > *rawTotal {
+	if !complete || (rawPassed != nil && (*rawPassed < 0 || *rawPassed > math.MaxInt)) ||
+		(rawTotal != nil && (*rawTotal <= 0 || *rawTotal > math.MaxInt)) ||
+		(rawPassed != nil && rawTotal != nil && *rawPassed > *rawTotal) {
 		return nil, nil, nil
 	}
 	var passed, total *int
@@ -323,189 +601,191 @@ func extractQuality(rawPassed, rawTotal *int64, complete bool) (*int, *int, *flo
 		t := int(*rawTotal)
 		total = &t
 	}
-	var passRate *float64
 	if passed != nil && total != nil {
 		r := math.RoundToEven(float64(*passed)/float64(*total)*1e6) / 1e6
-		passRate = &r
+		return passed, total, &r
 	}
-	return passed, total, passRate
-}
-
-func isSameIntegratedChip(gpu, cpu string) bool {
-	if gpu == "" || cpu == "" {
-		return false
-	}
-	if strings.EqualFold(gpu, cpu) {
-		return true
-	}
-	if len(gpu) > len(" gpu") && strings.EqualFold(gpu[len(gpu)-4:], " gpu") {
-		base := strings.TrimSpace(gpu[:len(gpu)-4])
-		if strings.EqualFold(base, cpu) {
-			return true
-		}
-	}
-	return false
+	return passed, total, nil
 }
 
 func formatHardwareLabel(gpu, cpu, ramLabel string, memBytes *int64, profileHWLabel string) string {
-	g := strings.TrimSpace(gpu)
-	c := strings.TrimSpace(cpu)
-	var parts []string
-	if g != "" && !isSameIntegratedChip(g, c) {
-		parts = append(parts, g)
+	g, c, ram := strings.TrimSpace(gpu), strings.TrimSpace(cpu), strings.TrimSpace(ramLabel)
+	if g != "" && c != "" && (strings.EqualFold(g, c) || (len(g) > 4 && strings.EqualFold(g[len(g)-4:], " gpu") && strings.EqualFold(strings.TrimSpace(g[:len(g)-4]), c))) {
+		g = ""
 	}
-	if c != "" {
-		parts = append(parts, c)
+	if ram == "" && memBytes != nil && *memBytes > 0 {
+		ram = fmt.Sprintf("%dGB", (*memBytes+(1<<29))/(1<<30))
 	}
-	ram := strings.TrimSpace(ramLabel)
-	if ram != "" {
-		parts = append(parts, ram)
-	} else if memBytes != nil && *memBytes > 0 {
-		gib := (*memBytes + (1 << 29)) / (1 << 30)
-		parts = append(parts, fmt.Sprintf("%dGB", gib))
+	return truncateRunes(cmp.Or(strings.Join(collectNonEmpty(g, c, ram), " · "), strings.TrimSpace(profileHWLabel), "Unknown Hardware"), 160)
+}
+
+func extractEnvironmentGPU(raw json.RawMessage) string {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		var decoded any
+		if json.Unmarshal(trimmed, &decoded) == nil {
+			return analysis.EnvironmentGPUSummary(decoded)
+		}
 	}
-	label := strings.Join(parts, " · ")
-	if label == "" {
-		label = strings.TrimSpace(profileHWLabel)
-	}
-	if label == "" {
-		label = "Unknown Hardware"
-	}
-	return truncateRunes(label, 160)
+	return ""
+}
+
+type fallbackEnvPayload struct {
+	CPUModel         string          `json:"cpu_model"`
+	MemoryTotalBytes *int64          `json:"memory_total_bytes"`
+	GPU              json.RawMessage `json:"gpu"`
+	RAMLabel         string          `json:"ram_label"`
 }
 
 func backfillStudioRunHardware(runDir string, in *StudioRunInput) {
-	if runDir == "" {
-		return
-	}
-	gpu := strings.TrimSpace(in.MachineGPU)
-	cpu := strings.TrimSpace(in.MachineCPU)
-	ram := strings.TrimSpace(in.MachineRAMLabel)
+	gpu, cpu, ram := strings.TrimSpace(in.MachineGPU), strings.TrimSpace(in.MachineCPU), strings.TrimSpace(in.MachineRAMLabel)
 	missingMem := ram == "" && (in.MachineMemoryTotalBytes == nil || *in.MachineMemoryTotalBytes <= 0)
-	if gpu != "" && cpu != "" && !missingMem {
+	if runDir == "" || (gpu != "" && cpu != "" && !missingMem) {
 		return
 	}
-	fbCPU, fbMem, fbGPU, fbRAM, _ := readFallbackObservations(runDir, "", "")
-	if gpu == "" {
-		in.MachineGPU = fbGPU
+	var fbCPU, fbGPU, fbRAM string
+	var fbMem *int64
+	found := false
+	pick := func(e fallbackEnvPayload) bool {
+		if c, m, g, r := strings.TrimSpace(e.CPUModel), e.MemoryTotalBytes, extractEnvironmentGPU(e.GPU), strings.TrimSpace(e.RAMLabel); c != "" || m != nil || g != "" || r != "" {
+			fbCPU, fbMem, fbGPU, fbRAM, found = c, m, g, r, true
+			return true
+		}
+		return false
 	}
-	if cpu == "" {
-		in.MachineCPU = fbCPU
+	scanRunJSONL(runDir, "observations.jsonl", func(line []byte) bool {
+		var obs struct {
+			Kind, Stage string
+			Payload     fallbackEnvPayload
+		}
+		if json.Unmarshal(line, &obs) == nil && obs.Kind == "environment" && obs.Stage == "start" {
+			pick(obs.Payload)
+		}
+		return false
+	})
+	if !found {
+		scanRunJSONL(runDir, "environment.jsonl", func(line []byte) bool {
+			var env struct {
+				fallbackEnvPayload
+				Snapshot, Payload *fallbackEnvPayload
+			}
+			return json.Unmarshal(line, &env) == nil && slices.ContainsFunc([]*fallbackEnvPayload{env.Snapshot, &env.fallbackEnvPayload, env.Payload}, func(c *fallbackEnvPayload) bool { return c != nil && pick(*c) })
+		})
 	}
+	in.MachineGPU, in.MachineCPU = cmp.Or(gpu, fbGPU), cmp.Or(cpu, fbCPU)
 	if missingMem {
-		in.MachineRAMLabel = fbRAM
-		in.MachineMemoryTotalBytes = fbMem
+		in.MachineRAMLabel, in.MachineMemoryTotalBytes = fbRAM, fbMem
 	}
 }
 
-func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFields, error) {
+func buildSubmission(
+	manifestSHA, runDir string, in StudioRunInput, extraModelCandidates []string,
+	exactPeakMem, exactPeakGPU *int64, preloadedSVGs []SubmissionSVG,
+	visibility, note string, opts ProjectOptions,
+) (SubmissionPayload, error) {
 	if in.Diagnostic {
-		return projectedRunFields{}, fmt.Errorf("diagnostic_run_not_eligible")
+		return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
 	}
 	rawSuite, bver := parseBundleLabelParts(in.BundleLabel)
-	speedMetric, speedTPS := extractSpeed(in.DecodeTokensPerSecond, in.OutputTokensPerSecond)
-	passed, total, passRate := extractQuality(in.QualityNumerator, in.QualityDenominator, in.QualityComplete)
-	peakMem := nonNegativeBytes(in.SampledPeakRSSBytes)
-	engine := strings.TrimSpace(in.EngineFamily)
-	if engine == "" {
-		engine = strings.TrimSpace(in.EngineAdapter)
+	suite := normalizeSuiteName(rawSuite)
+	wantMajor, ok := catalog.SupportedSuiteMajors()[suite]
+	if major, _, _ := strings.Cut(bver, "."); !ok || major != wantMajor {
+		return SubmissionPayload{}, fmt.Errorf("unsupported_suite_or_bundle_version: %s@%s", suite, bver)
 	}
-	if engine == "" {
-		engine = "unknown"
+	var cfg frozenConfigPayload
+	if runDir != "" {
+		if raw := readInputsDoc(runDir, "config"); len(raw) == 0 || json.Unmarshal(raw, &cfg) != nil {
+			if raw, err := os.ReadFile(filepath.Join(runDir, "config.json")); err == nil {
+				_ = json.Unmarshal(raw, &cfg)
+			}
+		}
 	}
-	backend := strings.TrimSpace(in.EngineBackend)
-	if backend == "" {
-		backend = "unknown"
-	}
-	return projectedRunFields{
-		modelCandidates: collectModelCandidates(runDir, in.Model),
-		engine:          engine,
-		backend:         backend,
-		suite:           normalizeSuiteName(rawSuite),
-		bundleVersion:   bver,
-		scorerVersion:   readRunScorerVersion(runDir, in.ScorerVersion),
-		reasoningMode:   readRunReasoningMode(runDir, in.ReasoningMode),
-		speedMetric:     speedMetric,
-		speedTPS:        speedTPS,
-		passed:          passed,
-		total:           total,
-		passRate:        passRate,
-		categoryScores:  sanitizeCategoryScores(in.CategoryScores, in.QualityComplete),
-		peakMemBytes:    peakMem,
-		hardwareLabel:   formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel),
-		metrics:         reportMetricsFromInput(runDir, in),
-	}, nil
-}
-
-func finalizeSubmission(manifestSHA string, fields projectedRunFields, visibility, note string, opts ProjectOptions) (SubmissionPayload, error) {
-	wantMajor, ok := supportedSuiteMajorsMap()[fields.suite]
-	major, _, _ := strings.Cut(fields.bundleVersion, ".")
-	if !ok || major != wantMajor {
-		return SubmissionPayload{}, fmt.Errorf("unsupported_suite_or_bundle_version: %s@%s", fields.suite, fields.bundleVersion)
-	}
-	boundID, confidence, err := resolveCatalogBinding(fields.modelCandidates, opts.ArtifactID, opts.ModelsDir)
+	modelCandidates := append(append(collectNonEmpty(cfg.Model.ArtifactID, cfg.Model.LocalPath, cfg.Model.Path, cfg.Model.Repo), extraModelCandidates...), collectNonEmpty(in.Model, cfg.Model.DisplayName)...)
+	boundID, confidence, err := ResolveCatalogBinding(modelCandidates, opts.ArtifactID, opts.ModelsDir)
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
-	engine := strings.TrimSpace(fields.engine)
-	if engine == "" {
-		engine = "unknown"
+	reasoning := "off"
+	for _, raw := range []string{in.ReasoningMode, cfg.Generation.ReasoningMode} {
+		if m := strings.ToLower(strings.TrimSpace(raw)); m == "on" || m == "off" {
+			reasoning = m
+			break
+		}
 	}
-	backend := strings.TrimSpace(fields.backend)
-	if backend == "" {
-		backend = "unknown"
+	scorerVer := cmp.Or(strings.TrimSpace(in.ScorerVersion), "phase2.v3")
+	if runDir != "" {
+		scorerVer = readRunScorerVersion(runDir, in.ScorerVersion)
 	}
-	hwLabel := truncateRunes(fields.hardwareLabel, 160)
-	if hwLabel == "" {
-		hwLabel = "Unknown Hardware"
+	speedMetric, speedTPS := extractSpeed(in.DecodeTokensPerSecond, in.OutputTokensPerSecond)
+	passed, total, passRate := extractQuality(in.QualityNumerator, in.QualityDenominator, in.QualityComplete)
+	peakMem, peakGPU := cmp.Or(exactPeakMem, nonNegativeBytes(in.SampledPeakRSSBytes)), cmp.Or(exactPeakGPU, nonNegativeBytes(in.SampledPeakGPUBytes))
+	ctx := in.ContextSize
+	if ctx == nil || *ctx < 1 {
+		ctx = cfg.Conditions.ContextSize
 	}
-	desc := describeModel(fields.modelCandidates)
-	var svgOutputs []SubmissionSVG
-	if fields.suite == svgSuite {
-		svgOutputs = fields.svgOutputs
+	if ctx != nil && *ctx < 1 {
+		ctx = nil
 	}
+	svgOutputs := preloadedSVGs
+	if suite == svgSuite && preloadedSVGs == nil && runDir != "" {
+		data, err := analysis.ReadTrial(runDir, analysis.ReadTrialOptions{})
+		if err != nil {
+			return SubmissionPayload{}, fmt.Errorf("svg_outputs_unavailable: %w", err)
+		}
+		svgOutputs = selectSubmissionSVGs(analysis.InspectSVGRequests(data))
+	} else if suite != svgSuite {
+		svgOutputs = nil
+	}
+	hwLabel := formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel)
+	desc := describeModel(modelCandidates)
 	return SubmissionPayload{
-		SchemaVersion:        SubmissionSchemaVersion,
-		SourceManifestSHA256: manifestSHA,
-		ArtifactID:           boundID,
-		ModelSourceRef:       safeModelSourceRef(fields.modelCandidates),
-		ModelTitle:           desc.title,
-		ModelQuantization:    desc.quantization,
-		ModelPublisher:       desc.publisher,
-		BindingConfidence:    confidence,
-		Engine:               truncateRunes(engine, 64),
-		Backend:              truncateRunes(backend, 64),
-		Suite:                fields.suite,
-		BundleVersion:        fields.bundleVersion,
-		ScorerVersion:        fields.scorerVersion,
-		ReasoningMode:        fields.reasoningMode,
-		SpeedMetric:          fields.speedMetric,
-		SpeedTPS:             fields.speedTPS,
-		Passed:               fields.passed,
-		Total:                fields.total,
-		PassRate:             fields.passRate,
-		CategoryScores:       fields.categoryScores,
-		PeakMemBytes:         fields.peakMemBytes,
-		PeakGPUMemBytes:      fields.metrics.peakGPUMemBytes,
-		DecodeTPS:            fields.metrics.decodeTPS,
-		OutputTPS:            fields.metrics.outputTPS,
-		LatencyP50Ms:         fields.metrics.latencyP50Ms,
-		LatencyP95Ms:         fields.metrics.latencyP95Ms,
-		ContextSize:          fields.metrics.contextSize,
-		HardwareLabel:        hwLabel,
-		HardwareClass:        NormalizeHardwareClass(hwLabel),
-		Visibility:           visibility,
-		Note:                 note,
-		SVGOutputs:           svgOutputs,
+		SchemaVersion: SubmissionSchemaVersion, SourceManifestSHA256: manifestSHA,
+		ArtifactID: boundID, ModelSourceRef: safeModelSourceRef(modelCandidates),
+		ModelTitle: desc.title, ModelQuantization: desc.quantization, ModelPublisher: desc.publisher,
+		BindingConfidence: confidence,
+		Engine:            truncateRunes(cmp.Or(strings.TrimSpace(in.EngineFamily), strings.TrimSpace(in.EngineAdapter), "unknown"), 64),
+		Backend:           truncateRunes(cmp.Or(strings.TrimSpace(in.EngineBackend), "unknown"), 64),
+		Suite:             suite, BundleVersion: bver, ScorerVersion: scorerVer, ReasoningMode: reasoning,
+		SpeedMetric: speedMetric, SpeedTPS: speedTPS, Passed: passed, Total: total, PassRate: passRate,
+		CategoryScores: sanitizeCategoryScores(in.CategoryScores, in.QualityComplete),
+		PeakMemBytes:   peakMem, PeakGPUMemBytes: peakGPU,
+		DecodeTPS: finiteFloat(in.DecodeTokensPerSecond, true), OutputTPS: finiteFloat(in.OutputTokensPerSecond, true),
+		LatencyP50Ms: finiteFloat(in.LatencyP50Ms, false), LatencyP95Ms: finiteFloat(in.LatencyP95Ms, false),
+		ContextSize: ctx, HardwareLabel: hwLabel, HardwareClass: NormalizeHardwareClass(hwLabel),
+		Visibility: visibility, Note: note, SVGOutputs: svgOutputs,
 	}, nil
 }
 
-// ProjectStudioRun verifies runDir's sealed manifest and projects a pre-loaded Studio run
-// into community-submission.v1 using the unified projection pipeline. When the run is
-// indexed and sealed in its owning workspace.db, it projects via ProjectStoreRun so
-// source_manifest_sha256 equals runs.run_digest while preserving disk manifest integrity checks.
-func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (SubmissionPayload, error) {
-	if in.Diagnostic {
+func loadStudioRunFromDisk(runDir string) (StudioRunInput, error) {
+	if studioPath := filepath.Join(runDir, "report", "studio.json"); fileio.IsRegularFile(studioPath) {
+		raw, err := os.ReadFile(studioPath)
+		if err != nil {
+			return StudioRunInput{}, err
+		}
+		var doc struct{ Runs []json.RawMessage }
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return StudioRunInput{}, err
+		}
+		if len(doc.Runs) > 0 && bytes.HasPrefix(bytes.TrimSpace(doc.Runs[0]), []byte("{")) {
+			var run reporting.StudioRun
+			if err := json.Unmarshal(doc.Runs[0], &run); err != nil {
+				return StudioRunInput{}, err
+			}
+			return StudioRunInputFromReportRun(run), nil
+		}
+	}
+	doc, err := reporting.BuildStudioReport([]string{runDir})
+	if err != nil {
+		return StudioRunInput{}, err
+	}
+	rep, err := reporting.StudioReportFromMap(doc)
+	if err != nil || len(rep.Runs) == 0 {
+		return StudioRunInput{}, fmt.Errorf("missing_studio_report")
+	}
+	return StudioRunInputFromReportRun(rep.Runs[0]), nil
+}
+
+func projectVerifiedRun(runDir string, preloaded *StudioRunInput, opts ProjectOptions) (SubmissionPayload, error) {
+	if preloaded != nil && preloaded.Diagnostic {
 		return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
 	}
 	visibility, note, err := validateVisibilityAndNote(opts)
@@ -516,57 +796,291 @@ func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (Su
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
-	sub, storeDigest, ok, err := tryProjectIndexedRunDir(context.Background(), runDir, opts.RunID, opts)
-	if ok || err != nil {
-		return sub, err
+	if wdb, rec, closeFn, found := findSealedStoreRun(context.Background(), opts.WorkspaceDB, runDir, opts.RunID); found {
+		defer closeFn()
+		if rec.Diagnostic {
+			return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
+		}
+		if rec.TelemetryIndexed {
+			return ProjectStoreRun(context.Background(), wdb, rec.RunID, opts)
+		}
+		manifestSHA, preloaded = rec.RunDigest, nil
 	}
-	if storeDigest != "" {
-		fields, err := extractRunFields(runDir)
-		if err != nil {
-			return SubmissionPayload{}, err
-		}
-		if err := attachEvidenceSVGs(runDir, &fields); err != nil {
-			return SubmissionPayload{}, err
-		}
-		return finalizeSubmission(storeDigest, fields, visibility, note, opts)
+	var in StudioRunInput
+	if preloaded != nil {
+		in = *preloaded
+	} else if in, err = loadStudioRunFromDisk(runDir); err != nil {
+		return SubmissionPayload{}, err
 	}
 	backfillStudioRunHardware(runDir, &in)
-	fields, err := extractFromStudioRunInput(runDir, in)
-	if err != nil {
-		return SubmissionPayload{}, err
-	}
-	if err := attachEvidenceSVGs(runDir, &fields); err != nil {
-		return SubmissionPayload{}, err
-	}
-	return finalizeSubmission(manifestSHA, fields, visibility, note, opts)
+	return buildSubmission(manifestSHA, runDir, in, nil, nil, nil, nil, visibility, note, opts)
 }
 
-// ProjectRunDir verifies a sealed run directory and projects it into community-submission.v1.
-// When the run is indexed and sealed in its owning workspace.db, it projects via ProjectStoreRun
-// so source_manifest_sha256 equals runs.run_digest; otherwise it falls back to the 3-step
-// file-based projection: report/studio.json -> inputs.json+events.jsonl -> summary.json.
+func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (SubmissionPayload, error) {
+	return projectVerifiedRun(runDir, &in, opts)
+}
+
 func ProjectRunDir(runDir string, opts ProjectOptions) (SubmissionPayload, error) {
+	return projectVerifiedRun(runDir, nil, opts)
+}
+
+// --- WorkspaceDB Projection & Share Digest ---
+
+func ResolveRunShareDigest(ctx context.Context, wsDB *store.WorkspaceDB, runDir, runID string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trimmedDir := strings.TrimSpace(runDir)
+	if trimmedDir != "" && !strings.HasPrefix(trimmedDir, "db://") && !fileio.ExistsLstat(filepath.Join(trimmedDir, "manifest.json")) {
+		return ManifestSHA256(trimmedDir)
+	}
+	if _, rec, closeFn, found := findSealedStoreRun(ctx, wsDB, trimmedDir, runID); found {
+		defer closeFn()
+		if rec.Diagnostic {
+			return "", fmt.Errorf("diagnostic_run_not_eligible")
+		}
+		return rec.RunDigest, nil
+	}
+	if trimmedDir == "" {
+		return "", fmt.Errorf("missing_run_dir")
+	}
+	return ManifestSHA256(trimmedDir)
+}
+
+func findSealedStoreRun(ctx context.Context, provided *store.WorkspaceDB, runDir, runID string) (*store.WorkspaceDB, store.RunRecord, func(), bool) {
+	if provided != nil {
+		if rec, found, err := lookupSealedStoreRun(ctx, provided, runDir, runID); err == nil && found {
+			return provided, rec, func() {}, true
+		}
+	}
+	wsDir := discoverOwningWorkspaceDir(runDir)
+	if wsDir == "" || (provided != nil && provided.DB() != nil && canonicalDirPath(filepath.Dir(provided.DB().Path())) == canonicalDirPath(wsDir)) {
+		return nil, store.RunRecord{}, func() {}, false
+	}
+	wdb, err := store.OpenWorkspaceDB(wsDir, store.OpenOptions{RootDir: wsDir, AllowDeleteFallback: true})
+	if err != nil {
+		return nil, store.RunRecord{}, func() {}, false
+	}
+	if rec, found, err := lookupSealedStoreRun(ctx, wdb, runDir, runID); err == nil && found {
+		return wdb, rec, func() { _ = wdb.Close() }, true
+	}
+	_ = wdb.Close()
+	return nil, store.RunRecord{}, func() {}, false
+}
+
+func lookupSealedStoreRun(ctx context.Context, wdb *store.WorkspaceDB, runDir, runID string) (store.RunRecord, bool, error) {
+	canonDir := canonicalDirPath(runDir)
+	for _, p := range collectNonEmpty(canonDir, filepath.Clean(strings.TrimSpace(runDir))) {
+		if p != "." {
+			if rec, found, err := wdb.GetRunByPath(ctx, p); err != nil {
+				return store.RunRecord{}, false, err
+			} else if found {
+				return rec, rec.Sealed && store.IsValidHexSHA256(rec.RunDigest), nil
+			}
+		}
+	}
+	if trimmedID := strings.TrimSpace(runID); trimmedID != "" {
+		if cand, ok, err := wdb.GetRun(ctx, trimmedID); err != nil {
+			return store.RunRecord{}, false, err
+		} else if ok && (canonDir == "" || strings.HasPrefix(cand.RunPath, "db://") || canonicalDirPath(cand.RunPath) == canonDir) {
+			return cand, cand.Sealed && store.IsValidHexSHA256(cand.RunDigest), nil
+		}
+	}
+	return store.RunRecord{}, false, nil
+}
+
+func discoverOwningWorkspaceDir(runDir string) string {
+	for cur, i := canonicalDirPath(runDir), 0; i < 4 && cur != "" && filepath.Dir(cur) != cur; i++ {
+		cur = filepath.Dir(cur)
+		prepPath := filepath.Join(cur, "preparation.json")
+		if fileio.IsRegularNonSymlink(prepPath) && fileio.IsRegularNonSymlink(filepath.Join(cur, store.WorkspaceDBFileName)) {
+			var doc struct{ Kind string }
+			if raw, err := os.ReadFile(prepPath); err == nil && json.Unmarshal(raw, &doc) == nil && doc.Kind == "community_init.v1" {
+				return cur
+			}
+		}
+	}
+	return ""
+}
+
+func canonicalDirPath(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" || strings.HasPrefix(trimmed, "db://") {
+		return ""
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return filepath.Clean(trimmed)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	return filepath.Clean(abs)
+}
+
+func unmarshalNonEmptyJSON(s string, dst any) {
+	if t := strings.TrimSpace(s); t != "" && t != "{}" {
+		_ = json.Unmarshal([]byte(t), dst)
+	}
+}
+
+func nonNegInt64Ptr(p *int64) *int64 {
+	if p == nil || *p < 0 {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string, opts ProjectOptions) (SubmissionPayload, error) {
+	if wsDB == nil {
+		return SubmissionPayload{}, fmt.Errorf("missing_workspace_db")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	visibility, note, err := validateVisibilityAndNote(opts)
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
-	manifestSHA, err := VerifyManifestAndHash(runDir)
-	if err != nil {
+	run, found, err := wsDB.GetRun(ctx, runID)
+	switch {
+	case err != nil:
 		return SubmissionPayload{}, err
+	case !found:
+		return SubmissionPayload{}, fmt.Errorf("run_not_found")
+	case !run.Sealed || !store.IsValidHexSHA256(run.RunDigest):
+		return SubmissionPayload{}, fmt.Errorf("run_not_sealed")
+	case run.Diagnostic:
+		return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
 	}
-	sub, storeDigest, ok, err := tryProjectIndexedRunDir(context.Background(), runDir, opts.RunID, opts)
-	if ok || err != nil {
-		return sub, err
+	bundleID, bundleVer := strings.TrimSpace(run.BundleID), strings.TrimSpace(run.BundleVersion)
+	if bundleVer == "" && run.BundleSHA256 != "" {
+		if bRec, ok, bErr := wsDB.GetBundle(ctx, run.BundleSHA256); bErr == nil && ok {
+			bundleID, bundleVer = cmp.Or(bundleID, strings.TrimSpace(bRec.BundleID)), strings.TrimSpace(bRec.Version)
+		}
 	}
-	if storeDigest != "" {
-		manifestSHA = storeDigest
+	if bundleVer == "" {
+		if rawSuite, parsedVer := parseBundleLabelParts(bundleID); parsedVer != "" {
+			bundleID, bundleVer = rawSuite, parsedVer
+		}
 	}
-	fields, err := extractRunFields(runDir)
-	if err != nil {
-		return SubmissionPayload{}, err
+	suite := normalizeSuiteName(bundleID)
+	var indexedCats map[string]CategoryScore
+	unmarshalNonEmptyJSON(run.CategoryScoresJSON, &indexedCats)
+	indexedCats = sanitizeCategoryScores(indexedCats, true)
+	var cases []store.RunCaseRecord
+	if suite == svgSuite || finiteFloat(run.LatencyP50MS, false) == nil || len(indexedCats) == 0 {
+		if cases, err = wsDB.ListRunCases(ctx, runID, store.Budget{}); err != nil {
+			return SubmissionPayload{}, err
+		}
 	}
-	if err := attachEvidenceSVGs(runDir, &fields); err != nil {
-		return SubmissionPayload{}, err
+	var cfg frozenConfigPayload
+	unmarshalNonEmptyJSON(run.ConfigSnapshotJSON, &cfg)
+	var envSnap struct {
+		fallbackEnvPayload
+		GPUModel      string `json:"gpu_model"`
+		GPUName       string `json:"gpu_name"`
+		MemTotalBytes *int64 `json:"mem_total_bytes"`
 	}
-	return finalizeSubmission(manifestSHA, fields, visibility, note, opts)
+	unmarshalNonEmptyJSON(run.EnvSnapshotJSON, &envSnap)
+	memTotal := cmp.Or(envSnap.MemoryTotalBytes, envSnap.MemTotalBytes)
+	qualityComplete := run.Completeness == "complete" && !run.Diagnostic && (run.Kind == "" || run.Kind == "run") && run.Relation != "resume" && run.ValidCases > 0
+	var qNum, qDen *int64
+	if qualityComplete {
+		n, d := run.PassedCases, run.ValidCases
+		qNum, qDen = &n, &d
+	}
+	latP50, latP95 := finiteFloat(run.LatencyP50MS, false), finiteFloat(run.LatencyP95MS, false)
+	if latP50 == nil && len(cases) > 0 {
+		latP50, latP95 = storeCasesLatency(cases)
+	}
+	ctxSize := cfg.Conditions.ContextSize
+	if run.ContextSize > 0 {
+		v := run.ContextSize
+		ctxSize = &v
+	}
+	var svgs []SubmissionSVG
+	if suite == svgSuite {
+		outputs := make([]analysis.SVGRequestOutput, 0, len(cases))
+		for _, rc := range cases {
+			if rc.Category == "svg" {
+				insp := scoring.InspectSVGContent(rc.ResponseText)
+				outputs = append(outputs, analysis.SVGRequestOutput{CaseID: rc.CaseID, Status: insp.Status, SVG: insp.SVG, Bytes: insp.Bytes})
+			}
+		}
+		svgs = selectSubmissionSVGs(outputs)
+	}
+	cats := indexedCats
+	if !qualityComplete {
+		cats = nil
+	} else if len(cats) == 0 {
+		cats = extractStoreCategoryScores(cases)
+	}
+	in := StudioRunInput{
+		Diagnostic: run.Diagnostic, Model: run.ModelName, BundleLabel: suite + " · " + bundleVer,
+		ScorerVersion: cmp.Or(strings.TrimSpace(run.ScorerVersion), scoring.ScorerVersion),
+		ReasoningMode: cmp.Or(run.ReasoningMode, cfg.Generation.ReasoningMode),
+		EngineFamily:  cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family)),
+		EngineAdapter: cmp.Or(strings.TrimSpace(run.EngineName), strings.TrimSpace(cfg.Engine.Adapter)),
+		EngineBackend: cmp.Or(strings.TrimSpace(run.Backend), strings.TrimSpace(cfg.Engine.Backend)),
+		MachineGPU:    cmp.Or(extractEnvironmentGPU(envSnap.GPU), strings.TrimSpace(envSnap.GPUModel), strings.TrimSpace(envSnap.GPUName)),
+		MachineCPU:    envSnap.CPUModel, MachineRAMLabel: envSnap.RAMLabel, MachineMemoryTotalBytes: memTotal,
+		DecodeTokensPerSecond: run.DecodeTPS, OutputTokensPerSecond: run.OutputTPS,
+		QualityComplete: qualityComplete, QualityNumerator: qNum, QualityDenominator: qDen, CategoryScores: cats,
+		LatencyP50Ms: latP50, LatencyP95Ms: latP95, ContextSize: ctxSize,
+	}
+	extraCands := collectNonEmpty(cfg.Model.ArtifactID, cfg.Model.LocalPath, cfg.Model.Path, cfg.Model.Repo, run.ModelPath, run.ModelName, cfg.Model.DisplayName)
+	return buildSubmission(run.RunDigest, "", in, extraCands, nonNegInt64Ptr(run.PeakMemoryBytes), nonNegInt64Ptr(run.PeakGPUMemoryBytes), svgs, visibility, note, opts)
+}
+
+func extractStoreCategoryScores(cases []store.RunCaseRecord) map[string]CategoryScore {
+	if len(cases) == 0 {
+		return nil
+	}
+	groups := map[string]CategoryScore{}
+	for _, rc := range cases {
+		if !scoredCategories[rc.Category] {
+			continue
+		}
+		if rc.ExecutionState != "completed" && rc.ExecutionState != "failed" {
+			return nil
+		}
+		g := groups[rc.Category]
+		g.Total++
+		if rc.ExecutionState == "completed" {
+			if rc.QualityState != "pass" && rc.QualityState != "fail" {
+				return nil
+			}
+			if rc.QualityState == "pass" {
+				g.Passed++
+			}
+		}
+		groups[rc.Category] = g
+	}
+	return sanitizeCategoryScores(groups, true)
+}
+
+func storeCasesLatency(cases []store.RunCaseRecord) (*float64, *float64) {
+	var vals []float64
+	for _, rc := range cases {
+		if rc.ExecutionState == "completed" {
+			if f := finiteFloat(rc.DurationMS, false); f != nil {
+				vals = append(vals, *f)
+			} else if rc.TSendNS != nil && rc.TTerminalNS != nil && *rc.TTerminalNS >= *rc.TSendNS {
+				vals = append(vals, float64(*rc.TTerminalNS-*rc.TSendNS)/1e6)
+			}
+		}
+	}
+	if len(vals) == 0 {
+		return nil, nil
+	}
+	dist := analysis.Distribution(vals)
+	toPtr := func(k string) *float64 {
+		if f, ok := dist[k].(float64); ok {
+			return finiteFloat(&f, false)
+		}
+		return nil
+	}
+	return toPtr("p50"), toPtr("p95")
 }

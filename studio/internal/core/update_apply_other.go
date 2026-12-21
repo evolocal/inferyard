@@ -8,17 +8,9 @@ import (
 )
 
 func inspectPlatformInstallTarget(exePath string) updateInstallTarget {
-	return updateInstallTarget{
-		ExePath:       exePath,
-		CanSelfUpdate: false,
-		BlockCode:     "update_platform_unsupported",
-		BlockMessage:  l10n.TR("core.update.err.platform_unsupported"),
-	}
+	return updateInstallTarget{ExePath: exePath, BlockCode: "update_platform_unsupported", BlockMessage: l10n.TR("core.update.err.platform_unsupported")}
 }
 
 func applyPlatformUpdate(context.Context, platformApplyPlan) error {
-	return &updateCheckError{
-		code:    "update_platform_unsupported",
-		message: l10n.TR("core.update.err.platform_unsupported"),
-	}
+	return newUpdateErr("update_platform_unsupported", "core.update.err.platform_unsupported")
 }

@@ -36,20 +36,13 @@ class CommandResult(Protocol):
 
 class CommandRunner(Protocol):
     def __call__(
-        self,
-        command: list[str],
-        /,
-        *,
-        stdout: TextIO,
-        stderr: int,
-        check: bool,
-        env: dict[str, str],
+        self, command: list[str], /, *, stdout: TextIO, stderr: int, check: bool, env: dict[str, str]
     ) -> CommandResult: ...
 
 
 def require_unlocked_desktop() -> None:
-    result = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, check=True)
-    state = plistlib.loads(result.stdout)
+    res = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, check=True)
+    state = plistlib.loads(res.stdout)
     if isinstance(state, list) and len(state) == 1:
         state = state[0]
     if not isinstance(state, dict) or not isinstance(state.get("IOConsoleUsers"), list):
@@ -62,25 +55,17 @@ def require_unlocked_desktop() -> None:
 
 
 def require_non_interactive_automation_mode() -> None:
-    result = subprocess.run(
-        ["/usr/bin/automationmodetool"],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=10,
-    )
-    output = f"{result.stdout}\n{result.stderr}"
+    res = subprocess.run(["/usr/bin/automationmodetool"], capture_output=True, text=True, check=True, timeout=10)
+    output = f"{res.stdout}\n{res.stderr}"
     lowered = output.lower()
     if "automation mode is enabled" in lowered or "does not require user authentication" in lowered:
         return
     if "requires user authentication" in lowered:
         raise ValueError(
             "macOS UI Automation Mode requires user authentication; "
-            "run 'sudo automationmodetool enable-automationmode-without-authentication' "
-            "for non-interactive native UI e2e"
+            "run 'sudo automationmodetool enable-automationmode-without-authentication' for non-interactive native UI e2e"
         )
-    detail = output.strip() or "empty output"
-    raise ValueError(f"cannot determine macOS UI Automation Mode status: {detail}")
+    raise ValueError(f"cannot determine macOS UI Automation Mode status: {output.strip() or 'empty output'}")
 
 
 def require_non_interactive_desktop() -> None:
@@ -89,9 +74,8 @@ def require_non_interactive_desktop() -> None:
 
 
 def desktop_preflight_error(check_fn: Callable[[], None] | None = None) -> str | None:
-    fn = require_unlocked_desktop if check_fn is None else check_fn
     try:
-        fn()
+        (require_unlocked_desktop if check_fn is None else check_fn)()
     except _DESKTOP_ERRORS as exc:
         return str(exc)
     return None
@@ -106,26 +90,22 @@ def resolve_derived_data(output_root: Path, override: Path | None) -> Path:
     return override.resolve() if override is not None else output_root.resolve().parent / "ui-derived-data"
 
 
-def _go_build_env() -> dict[str, str]:
-    return dict(
-        os.environ,
-        GOTOOLCHAIN="go1.27.3",
-        GOPROXY=os.environ.get("GOPROXY", "https://goproxy.cn,direct"),
-        CGO_ENABLED="0",
-    )
+def go_build_env() -> dict[str, str]:
+    return dict(os.environ, GOTOOLCHAIN=os.environ.get("GOTOOLCHAIN", "go1.27.3"), GOPROXY=os.environ.get("GOPROXY", "https://goproxy.cn,direct"), CGO_ENABLED="0")
 
 
 def build_local_go_cli(output: Path, *, repo_root: Path = REPO_ROOT) -> Path:
-    bin_name = "inferyard.exe" if sys.platform == "win32" else "inferyard"
-    cli_path = output / "bin" / bin_name
+    cli_path = output / "bin" / ("inferyard.exe" if sys.platform == "win32" else "inferyard")
     cli_path.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        ["go", "build", "-o", str(cli_path), "./cmd/inferyard"],
-        cwd=repo_root,
-        env=_go_build_env(),
-        check=True,
-    )
+    subprocess.run(["go", "build", "-o", str(cli_path), "./cmd/inferyard"], cwd=repo_root, env=go_build_env(), check=True)
     return cli_path.resolve()
+
+
+def build_local_inferyardd(output: Path, *, studio_dir: Path = STUDIO_DIR) -> Path:
+    daemon_path = output / "bin" / ("inferyardd.exe" if sys.platform == "win32" else "inferyardd")
+    daemon_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["go", "build", "-o", str(daemon_path), "./cmd/inferyardd"], cwd=studio_dir, env=go_build_env(), check=True)
+    return daemon_path.resolve()
 
 
 def resolve_cli_path(explicit: Path | None, output: Path, *, repo_root: Path = REPO_ROOT) -> Path:
@@ -155,34 +135,25 @@ def load_json_dict(path: Path) -> dict[str, JsonData]:
     return doc if isinstance(doc, dict) else {}
 
 
-def build_local_studio_app(
-    studio_dir: Path, output: Path, *, bundle_id: str = "local.inferyard.studio-polystrata-ui"
-) -> Path:
+def write_json(path: Path, payload: JsonData, *, mode: int | None = None) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if mode is not None:
+        path.chmod(mode)
+    return path
+
+
+def build_local_studio_app(studio_dir: Path, output: Path, *, bundle_id: str = "local.inferyard.studio-polystrata-ui") -> Path:
     app = output / "app/InferYard Studio.app"
     macos_dir = app / "Contents/MacOS"
     macos_dir.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        ["go", "build", "-o", str(macos_dir / "InferYard Studio"), "."],
-        cwd=studio_dir,
-        env=_go_build_env(),
-        check=True,
-    )
-    info = {
-        "CFBundleDevelopmentRegion": "en",
-        "CFBundleDisplayName": "InferYard Studio",
-        "CFBundleExecutable": "InferYard Studio",
-        "CFBundleIdentifier": bundle_id,
-        "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleLocalizations": ["en", "zh-Hans"],
-        "CFBundleName": "InferYard Studio",
-        "CFBundlePackageType": "APPL",
-        "CFBundleShortVersionString": "0.0.0-local",
-        "CFBundleVersion": "1",
-        "LSMinimumSystemVersion": "14.0",
-        "NSHighResolutionCapable": True,
-        "NSPrincipalClass": "NSApplication",
-    }
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    subprocess.run(["go", "build", "-o", str(macos_dir / "InferYard Studio"), "."], cwd=studio_dir, env=go_build_env(), check=True)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleDevelopmentRegion": "en", "CFBundleDisplayName": "InferYard Studio", "CFBundleExecutable": "InferYard Studio",
+        "CFBundleIdentifier": bundle_id, "CFBundleInfoDictionaryVersion": "6.0", "CFBundleLocalizations": ["en", "zh-Hans"],
+        "CFBundleName": "InferYard Studio", "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.0.0-local",
+        "CFBundleVersion": "1", "LSMinimumSystemVersion": "14.0", "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication",
+    }))
     return app
 
 
@@ -190,72 +161,109 @@ def bootstrap_cli_workspace(output: Path, cli: Path) -> tuple[Path, Path]:
     host_dir = (output / "host").resolve()
     host_dir.mkdir(parents=True, exist_ok=True)
     workspace = output / "workspace"
-    env = dict(os.environ, INFERYARD_HOST_LOCK_DIR=str(host_dir))
-    subprocess.run([str(cli), "init", "--out", str(workspace)], env=env, check=True)
+    subprocess.run([str(cli), "init", "--out", str(workspace)], env=dict(os.environ, INFERYARD_HOST_LOCK_DIR=str(host_dir)), check=True)
     return workspace, host_dir
 
 
 def write_studio_settings(
-    home: Path,
-    workspace: Path,
-    *,
-    keep_services_on_quit: bool | None = None,
-    engine_installations: list[str] | None = None,
+    home: Path, workspace: Path, *, keep_services_on_quit: bool | None = None, engine_installations: list[str] | None = None
 ) -> Path:
     settings_dir = home / "Library/Application Support/InferYard Studio"
     settings_dir.mkdir(parents=True, exist_ok=True)
     settings_dir.chmod(0o700)
-    settings: dict[str, str | bool | list[str]] = {"workspace_root": str(workspace)}
+    settings: dict[str, JsonData] = {"workspace_root": str(workspace)}
     if keep_services_on_quit is not None:
         settings["keep_services_on_quit"] = keep_services_on_quit
     if engine_installations is not None:
-        settings["engine_installations"] = engine_installations
-    settings_path = settings_dir / "settings.json"
-    settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-    settings_path.chmod(0o600)
-    return settings_path
+        settings["engine_installations"] = list(engine_installations)
+    return write_json(settings_dir / "settings.json", settings, mode=0o600)
 
 
-def terminate_workspace_processes(workspace: Path) -> None:
-    needle = str(workspace)
+def _matching_pids(needle: str) -> list[int]:
     proc = subprocess.run(["ps", "-ax", "-o", "pid=,command="], capture_output=True, text=True, check=False)
+    self_pid = os.getpid()
+    pids: list[int] = []
     for line in proc.stdout.splitlines():
         parts = line.strip().split(None, 1)
         if len(parts) == 2 and needle in parts[1]:
             try:
-                if (pid := int(parts[0])) != os.getpid():
-                    os.kill(pid, signal.SIGTERM)
-            except (ValueError, ProcessLookupError, PermissionError):
+                if (pid := int(parts[0])) != self_pid:
+                    pids.append(pid)
+            except ValueError:
+                continue
+    return pids
+
+
+def terminate_workspace_processes(workspace: Path, *, force_after: float = 0.0) -> None:
+    needle = str(workspace)
+    for pid in _matching_pids(needle):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+    if force_after > 0:
+        deadline = time.monotonic() + force_after
+        while time.monotonic() < deadline and _matching_pids(needle):
+            time.sleep(0.1)
+        for pid in _matching_pids(needle):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
                 pass
 
 
+def dump_log_tails(paths: Sequence[Path], *, max_lines: int = 80) -> None:
+    for log_path in paths:
+        if log_path.is_file():
+            tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-max_lines:]
+            print(f"=== {log_path.name} (tail) ===\n" + "\n".join(tail), flush=True)
+
+
 def add_real_ui_args(
-    parser: argparse.ArgumentParser, default_output_root: Path, *, allow_test_without_building: bool = False
+    parser: argparse.ArgumentParser, default_output_root: Path, *,
+    allow_test_without_building: bool = False, allow_build_only: bool = False,
+    out_dir_alias: bool = False, default_timeout: int | None = None, include_cli: bool = True,
 ) -> None:
     parser.add_argument("--app", type=Path, default=None, help="prebuilt InferYard Studio.app")
-    parser.add_argument("--cli", type=Path, default=None, help="inferyard CLI executable")
-    parser.add_argument("--output-root", type=Path, default=default_output_root)
+    if include_cli:
+        parser.add_argument("--cli", type=Path, default=None, help="inferyard CLI executable")
+    if out_dir_alias:
+        parser.add_argument("--out-dir", "--output-root", dest="out_dir", type=Path, default=default_output_root)
+    else:
+        parser.add_argument("--output-root", type=Path, default=default_output_root)
     parser.add_argument("--derived-data", type=Path, default=None)
-    if allow_test_without_building:
+    if default_timeout is not None:
+        parser.add_argument("--timeout", type=int, default=default_timeout)
+    if allow_build_only:
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--build-only", action="store_true", help="run xcodebuild build-for-testing")
+        mode.add_argument("--test-without-building", action="store_true", help="skip xcodebuild build step")
+    elif allow_test_without_building:
         parser.add_argument("--test-without-building", action="store_true", help="skip xcodebuild build step")
     parser.add_argument("--keep-workspace", action="store_true")
 
 
+class _CheckRunner(Protocol):
+    def __call__(self, cmd: list[str], *, check: bool = False) -> CommandResult: ...
+
+
+def run_build_only(derived_data: Path, *, label: str = "UI e2e", runner: _CheckRunner = subprocess.run) -> int:
+    print(f"{label} build-for-testing derived data: {derived_data}", flush=True)
+    started = time.perf_counter()
+    rc = int(runner(xcode_command(derived_data, action="build-for-testing"), check=False).returncode)
+    print(f"{label} build-for-testing {'passed' if rc == 0 else 'failed'}: {time.perf_counter() - started:.1f}s", flush=True)
+    return rc
+
+
 def prepare_real_ui_session(
-    parser: argparse.ArgumentParser,
-    args: argparse.Namespace,
-    *,
-    darwin_error: str,
-    bundle_id_prefix: str | None = None,
-    precheck: Callable[[], None] | None = None,
+    parser: argparse.ArgumentParser, args: argparse.Namespace, *, darwin_error: str,
+    bundle_id_prefix: str | None = None, precheck: Callable[[], None] | None = None,
 ) -> tuple[Path, Path, Path, Path]:
     if sys.platform != "darwin":
         parser.error(darwin_error)
-    explicit_cli: Path | None = None
-    if args.cli is not None:
-        explicit_cli = args.cli.expanduser().resolve()
-        if not explicit_cli.is_file():
-            parser.error(f"CLI executable is missing: {explicit_cli}")
+    explicit_cli = args.cli.expanduser().resolve() if args.cli is not None else None
+    if explicit_cli is not None and not explicit_cli.is_file():
+        parser.error(f"CLI executable is missing: {explicit_cli}")
     if precheck is not None:
         precheck()
     preflight_desktop(parser)
@@ -264,57 +272,32 @@ def prepare_real_ui_session(
     derived_data = resolve_derived_data(args.output_root, args.derived_data)
     derived_data.mkdir(parents=True, exist_ok=True)
     cli = resolve_cli_path(explicit_cli, output)
-    bundle_id = f"{bundle_id_prefix}.{output.name}" if bundle_id_prefix else "local.inferyard.studio-polystrata-ui"
-    app = args.app.expanduser().resolve() if args.app else build_local_studio_app(STUDIO_DIR, output, bundle_id=bundle_id)
+    bid = f"{bundle_id_prefix}.{output.name}" if bundle_id_prefix else "local.inferyard.studio-polystrata-ui"
+    app = args.app.expanduser().resolve() if args.app else build_local_studio_app(STUDIO_DIR, output, bundle_id=bid)
     if not app.is_dir():
         parser.error(f"Studio .app bundle is missing: {app}")
     return cli, output, derived_data, app
 
 
 def xcode_command(
-    derived_data: Path,
-    *,
-    action: str = "test",
-    output: Path | None = None,
-    only_testing: str | None = None,
-    timeout: int = 600,
+    derived_data: Path, *, action: str = "test", output: Path | None = None, only_testing: str | None = None, timeout: int = 600
 ) -> list[str]:
-    cmd = [
-        "xcodebuild", action,
-        "-project", str(UI_DIR / "PreviewUI.xcodeproj"),
-        "-scheme", "PreviewUI",
-        "-destination", "platform=macOS",
-        "-derivedDataPath", str(derived_data),
-    ]
+    cmd = ["xcodebuild", action, "-project", str(UI_DIR / "PreviewUI.xcodeproj"), "-scheme", "PreviewUI", "-destination", "platform=macOS", "-derivedDataPath", str(derived_data)]
     if action != "build-for-testing":
         assert output is not None
         cmd.extend(["-resultBundlePath", str(output / "Results.xcresult"), "-parallel-testing-enabled", "NO"])
         if only_testing:
             cmd.append(f"-only-testing:{only_testing}")
-        cmd.extend([
-            "-test-timeouts-enabled", "YES",
-            "-default-test-execution-time-allowance", str(timeout),
-            "-maximum-test-execution-time-allowance", str(timeout),
-        ])
+        cmd.extend(["-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", str(timeout), "-maximum-test-execution-time-allowance", str(timeout)])
     return cmd
 
 
 def execute_xcode_suite(
-    command: list[str],
-    env: dict[str, str],
-    output: Path,
-    *,
-    suite: str,
-    label: str,
-    pass_marker: str | None = None,
-    test_name: str = "",
-    tail_lines: int = 200,
-    extra_manifest: Mapping[str, JsonData] | None = None,
-    runner: CommandRunner = subprocess.run,
-    workspace_for_report: Path | None = None,
-    post_check: Callable[[int, str], tuple[int, Mapping[str, JsonData]]] | None = None,
-    on_failure: Callable[[str], None] | None = None,
-    elapsed_label: str = "build and test",
+    command: list[str], env: dict[str, str], output: Path, *, suite: str, label: str,
+    pass_marker: str | None = None, test_name: str = "", tail_lines: int = 200,
+    extra_manifest: Mapping[str, JsonData] | None = None, runner: CommandRunner = subprocess.run,
+    workspace_for_report: Path | None = None, post_check: Callable[[int, str], tuple[int, Mapping[str, JsonData]]] | None = None,
+    on_failure: Callable[[str], None] | None = None, elapsed_label: str = "build and test",
 ) -> int:
     log = output / "xcodebuild.log"
     with log.open("w", encoding="utf-8") as stream:
@@ -326,7 +309,6 @@ def execute_xcode_suite(
     if pass_marker and exit_code == 0 and pass_marker not in log_text:
         exit_code = 65
         print(f"{test_name or suite} did not report a passing result", flush=True)
-
     manifest: dict[str, JsonData] = {"suite": suite, "elapsed_seconds": elapsed, **(extra_manifest or {})}
     if post_check is not None:
         exit_code, extra = post_check(exit_code, log_text)
@@ -335,48 +317,40 @@ def execute_xcode_suite(
         copied = ""
         if exit_code == 0:
             reports = sorted(workspace_for_report.glob("reports/*/studio.json"))
-            if not reports:
+            if not reports or load_json_dict(reports[-1]).get("schema_version") != 3:
                 exit_code = 66
-                print(f"{test_name or suite} produced no studio.json report", flush=True)
-            elif json.loads(reports[-1].read_text(encoding="utf-8")).get("schema_version") != 3:
-                exit_code = 66
-                print("Generated studio.json did not match schema_version=3", flush=True)
+                print(f"{test_name or suite} missing valid schema_version=3 studio.json report", flush=True)
             else:
                 shutil.copyfile(reports[-1], output / "studio.json")
                 copied = str(output / "studio.json")
         manifest["report"] = copied
     manifest["exit_code"] = exit_code
-
-    (output / "run.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    write_json(output / "run.json", manifest)
     print(f"{label} {'passed' if exit_code == 0 else 'failed'}; {elapsed_label}: {elapsed:.1f}s", flush=True)
     if exit_code:
         if on_failure is not None:
             on_failure(log_text)
         lines = log_text.splitlines()
-        print("\n".join([*(line for line in lines[:-tail_lines] if ": error:" in line), *lines[-tail_lines:]]))
+        print("\n".join([*(ln for ln in lines[:-tail_lines] if ": error:" in ln), *lines[-tail_lines:]]))
     return exit_code
 
 
 def snapshot_dir_state(root: Path) -> dict[str, str]:
     snap: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        current = Path(dirpath)
-        rel_dir = current.relative_to(root)
+        cur, rel_dir = Path(dirpath), Path(dirpath).relative_to(root)
         kept: list[str] = []
         for name in sorted(dirnames):
-            child = current / name
-            rel = str(rel_dir / name) if rel_dir != Path(".") else name
+            child, rel = cur / name, str(rel_dir / name) if rel_dir != Path(".") else name
             if child.is_symlink():
                 snap[rel] = f"sym:{os.readlink(child)}"
             elif name == ".venv":
                 snap[rel] = "dir:.venv"
             else:
-                snap[rel] = "dir"
-                kept.append(name)
+                snap[rel] = "dir"; kept.append(name)
         dirnames[:] = kept
         for name in sorted(filenames):
-            child = current / name
-            rel = str(rel_dir / name) if rel_dir != Path(".") else name
+            child, rel = cur / name, str(rel_dir / name) if rel_dir != Path(".") else name
             snap[rel] = f"sym:{os.readlink(child)}" if child.is_symlink() else f"file:{(st := child.lstat()).st_size}:{st.st_mtime_ns}"
     return snap
 
@@ -386,18 +360,28 @@ def verify_dir_unchanged(label: str, root: Path, expected: dict[str, str]) -> No
         raise RuntimeError(f"{label} was mutated during E2E: {root}")
 
 
+def snapshot_host_inferyard(host_home: Path | None = None) -> tuple[Path, dict[str, str] | None]:
+    host_dir = ((host_home if host_home is not None else Path.home()).resolve()) / ".inferyard"
+    return host_dir, (snapshot_dir_state(host_dir) if host_dir.is_dir() else None)
+
+
+def verify_host_inferyard_unchanged(host_dir: Path | None, snapshot: dict[str, str] | None, *, forbid_creation: bool = False) -> None:
+    if host_dir is None:
+        return
+    if snapshot is not None:
+        verify_dir_unchanged("host ~/.inferyard", host_dir, snapshot)
+    elif forbid_creation and host_dir.exists():
+        raise RuntimeError(f"host ~/.inferyard was created during E2E: {host_dir}")
+
+
 def clone_tree_cow(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "darwin":
-        if subprocess.run(["/bin/cp", "-cR", str(src), str(dst)], capture_output=True, check=False).returncode == 0:
-            return
+    if sys.platform == "darwin" and subprocess.run(["/bin/cp", "-cR", str(src), str(dst)], capture_output=True, check=False).returncode == 0:
+        return
     if sys.platform != "win32" and shutil.which("cp"):
         subprocess.run(["cp", "-R", str(src), str(dst)], check=True)
         return
-    if src.is_dir():
-        shutil.copytree(src, dst, symlinks=True)
-    else:
-        shutil.copy2(src, dst)
+    shutil.copytree(src, dst, symlinks=True) if src.is_dir() else shutil.copy2(src, dst)
 
 
 def rewrite_prefixes(path: Path, replacements: list[tuple[str, str]]) -> None:
@@ -409,53 +393,37 @@ def rewrite_prefixes(path: Path, replacements: list[tuple[str, str]]) -> None:
         path.write_text(updated, encoding="utf-8")
 
 
-def run_stage_cli(
-    description: str,
-    stage_fn: Callable[[Path, Path | None], StageResult],
-) -> int:
-    parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("--verify", type=Path, default=None)
-    parser.add_argument("--workspace", type=Path, default=None)
-    parser.add_argument("--home", type=Path, default=None)
-    parser.add_argument("--snapshot-out", type=Path, default=None)
-    args = parser.parse_args()
+def run_stage_cli(description: str, stage_fn: Callable[[Path, Path | None], StageResult]) -> int:
+    p = argparse.ArgumentParser(description=description)
+    for flag in ("--verify", "--workspace", "--home", "--snapshot-out"):
+        p.add_argument(flag, type=Path, default=None)
+    args = p.parse_args()
     if args.verify is not None:
         doc = json.loads(args.verify.read_text(encoding="utf-8"))
-        for entry in doc.get("dirs", []):
-            verify_dir_unchanged(entry["label"], Path(entry["path"]), entry["state"])
-        for entry in doc.get("files", []):
-            fp = Path(entry["path"])
-            if not fp.is_file() or (st := fp.stat()).st_size != entry["size"] or st.st_mtime_ns != entry["mtime_ns"]:
-                raise AssertionError(f"{entry['label']} mutated or missing at {fp}")
+        for e in doc.get("dirs", []):
+            verify_dir_unchanged(e["label"], Path(e["path"]), e["state"])
+        for e in doc.get("files", []):
+            fp = Path(e["path"])
+            if not fp.is_file() or (st := fp.stat()).st_size != e["size"] or st.st_mtime_ns != e["mtime_ns"]:
+                raise AssertionError(f"{e['label']} mutated or missing at {fp}")
         return 0
     assert args.workspace is not None
     payload, dirs, files = stage_fn(args.workspace, args.home)
     if args.snapshot_out is not None:
-        args.snapshot_out.parent.mkdir(parents=True, exist_ok=True)
-        args.snapshot_out.write_text(
-            json.dumps({
-                "dirs": [{"label": lbl, "path": str(p), "state": snap} for lbl, p, snap in dirs],
-                "files": [{"label": lbl, "path": str(p), "size": sz, "mtime_ns": mt} for lbl, p, sz, mt in files],
-            }),
-            encoding="utf-8",
-        )
+        write_json(args.snapshot_out, {
+            "dirs": [{"label": lbl, "path": str(pt), "state": sn} for lbl, pt, sn in dirs],
+            "files": [{"label": lbl, "path": str(pt), "size": sz, "mtime_ns": mt} for lbl, pt, sz, mt in files],
+        })
     print(json.dumps(payload))
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Shared macOS native UI runner helpers.")
-    parser.add_argument(
-        "--check-desktop",
-        action="store_true",
-        help=(
-            "exit 0 when an unlocked macOS console desktop supports non-interactive UI "
-            "automation, or 75 when unavailable"
-        ),
-    )
-    args = parser.parse_args(argv)
+    p = argparse.ArgumentParser(description="Shared macOS native UI runner helpers.")
+    p.add_argument("--check-desktop", action="store_true")
+    args = p.parse_args(argv)
     if not args.check_desktop:
-        parser.error("specify --check-desktop")
+        p.error("specify --check-desktop")
     if (reason := desktop_preflight_error(require_non_interactive_desktop)) is not None:
         print(reason, file=sys.stderr)
         return DESKTOP_UNAVAILABLE_EXIT_CODE

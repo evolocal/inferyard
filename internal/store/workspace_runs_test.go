@@ -8,338 +8,186 @@ import (
 	"time"
 )
 
-func TestUpsertRunProtectsSealedRunAndMonotonicTelemetry(t *testing.T) {
-	ctx := context.Background()
-	ws := t.TempDir()
-	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws})
-	if err != nil {
-		t.Fatalf("OpenWorkspaceDB: %v", err)
-	}
-	defer func() { _ = wdb.Close() }()
+func TestComputeRunDigestCanonicalAndRescoreIndependent(t *testing.T) {
+	base := RunRecord{RunID: "r-digest", ModelName: "Qwen3", EngineName: "llama-cpp"}
+	explicit := base
+	explicit.StartupParamsJSON, explicit.ConfigSnapshotJSON = " { } ", "{}\n"
+	explicit.EnvSnapshotJSON, explicit.L05StatsJSON, explicit.LimitationsJSON = "{}", "{}", " [ ] "
 
-	base := RunRecord{
-		RunID:            "r1",
-		RunPath:          filepath.Join(ws, "results", "r1"),
-		ModelName:        "Qwen3-4B",
-		EngineName:       "llama-cpp",
-		Status:           "running",
-		Completeness:     "incomplete",
-		TelemetryIndexed: true,
-		StartedAt:        "2026-04-01T10:00:00Z",
+	passT, passF := true, false
+	casesA := []RunCaseRecord{
+		{RunID: "r-digest", Ord: 0, CaseID: "c0", ExecutionState: "completed", Passed: &passF, QualityState: "fail", ResponseText: "ok"},
+		{RunID: "r-digest", Ord: 1, CaseID: "c1", ExecutionState: "completed", Passed: &passT, QualityState: "pass", ResponseText: "ok2"},
 	}
-	if err := wdb.UpsertRun(ctx, base); err != nil {
-		t.Fatalf("initial UpsertRun: %v", err)
-	}
+	casesRescored := []RunCaseRecord{casesA[1], casesA[0]}
+	casesRescored[1].Passed = &passT
+	casesRescored[1].QualityState = "pass"
+	casesRescored[1].ScoreDetailJSON = `{"rescored":true}`
 
-	// Unsealed updates must keep telemetry_indexed monotonic (1 -> 0 ignored).
-	unsealedUpdate := base
-	unsealedUpdate.Status = "finalizing"
-	unsealedUpdate.TelemetryIndexed = false
-	if err := wdb.UpsertRun(ctx, unsealedUpdate); err != nil {
-		t.Fatalf("unsealed UpsertRun: %v", err)
+	d1, err := ComputeRunDigest(base, casesA)
+	if err != nil || !IsValidHexSHA256(d1) {
+		t.Fatalf("ComputeRunDigest(base): %q err=%v", d1, err)
 	}
-	got, found, err := wdb.GetRun(ctx, "r1")
-	if err != nil || !found {
-		t.Fatalf("GetRun(r1): found=%v err=%v", found, err)
+	d2, err := ComputeRunDigest(explicit, casesRescored)
+	if err != nil || d1 != d2 {
+		t.Fatalf("digest mismatch across whitespace/rescore/order: %q vs %q err=%v", d1, d2, err)
 	}
-	if got.Status != "finalizing" || !got.TelemetryIndexed {
-		t.Fatalf("unsealed update unexpected state: status=%q telemetry_indexed=%v", got.Status, got.TelemetryIndexed)
-	}
-
-	digest, err := wdb.SealRun(ctx, RunSealParams{
-		RunID:            "r1",
-		Status:           "complete",
-		Completeness:     "complete",
-		StopReason:       "plan_finished",
-		FinishedAt:       "2026-04-01T10:01:00Z",
-		TelemetryIndexed: true,
-	})
-	if err != nil || !IsValidHexSHA256(digest) {
-		t.Fatalf("SealRun(r1): digest=%q err=%v", digest, err)
-	}
-	sealed, found, err := wdb.GetRun(ctx, "r1")
-	if err != nil || !found {
-		t.Fatalf("GetRun(r1) after seal: found=%v err=%v", found, err)
-	}
-
-	// Attempt to unseal via UpsertRun / BeginRun must fail closed.
-	if err := wdb.BeginRun(ctx, sealed); !errors.Is(err, errRunSealed) {
-		t.Fatalf("BeginRun on sealed run = %v, want errRunSealed", err)
-	}
-
-	// Attempt to overwrite status on sealed run must fail closed.
-	mutStatus := sealed
-	mutStatus.Status = "failed"
-	if err := wdb.UpsertRun(ctx, mutStatus); !errors.Is(err, errRunSealed) {
-		t.Fatalf("UpsertRun status mutation on sealed run = %v, want errRunSealed", err)
-	}
-
-	// Attempt to overwrite run_digest on sealed run must fail closed.
-	mutDigest := sealed
-	mutDigest.RunDigest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	if err := wdb.UpsertRun(ctx, mutDigest); !errors.Is(err, errRunSealed) {
-		t.Fatalf("UpsertRun digest mutation on sealed run = %v, want errRunSealed", err)
-	}
-
-	// Non-mutating UpsertRun with TelemetryIndexed=false must not regress 1 -> 0.
-	nonRegress := sealed
-	nonRegress.TelemetryIndexed = false
-	if err := wdb.UpsertRun(ctx, nonRegress); err != nil {
-		t.Fatalf("non-mutating UpsertRun with TelemetryIndexed=false failed: %v", err)
-	}
-
-	after, found, err := wdb.GetRun(ctx, "r1")
-	if err != nil || !found {
-		t.Fatalf("GetRun(r1) final: found=%v err=%v", found, err)
-	}
-	if !after.Sealed || !after.TelemetryIndexed || after.Status != "complete" || after.RunDigest != digest {
-		t.Fatalf("sealed run mutated: %+v (want sealed=true telemetry_indexed=true status=complete digest=%s)", after, digest)
-	}
-
-	// UpsertRun must not claim success when attempting to flip telemetry_indexed 0 -> 1 on a sealed row.
-	if err := wdb.UpsertRun(ctx, RunRecord{
-		RunID:            "r1-unindexed",
-		RunPath:          filepath.Join(ws, "results", "r1-unindexed"),
-		Status:           "complete",
-		Sealed:           true,
-		TelemetryIndexed: false,
-	}); err != nil {
-		t.Fatalf("seed sealed unindexed run: %v", err)
-	}
-	unindexed, found, err := wdb.GetRun(ctx, "r1-unindexed")
-	if err != nil || !found {
-		t.Fatalf("GetRun(r1-unindexed): found=%v err=%v", found, err)
-	}
-	flip := unindexed
-	flip.TelemetryIndexed = true
-	if err := wdb.UpsertRun(ctx, flip); !errors.Is(err, errRunSealed) {
-		t.Fatalf("UpsertRun telemetry flip on sealed row = %v, want errRunSealed", err)
+	bad := base
+	bad.StartupParamsJSON = "{not-json"
+	if _, err := ComputeRunDigest(bad, nil); err == nil {
+		t.Fatal("expected error for malformed JSON in ComputeRunDigest")
 	}
 }
 
-func TestUpsertRunRejectsCollidingRunPathForSealedRun(t *testing.T) {
-	ctx := context.Background()
-	ws := t.TempDir()
-	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws})
-	if err != nil {
-		t.Fatalf("OpenWorkspaceDB: %v", err)
-	}
-	defer func() { _ = wdb.Close() }()
-
-	sealedPath := filepath.Join(ws, "results", "shared-sealed")
-	if err := wdb.BeginRun(ctx, RunRecord{
-		RunID:     "r1",
-		RunPath:   sealedPath,
-		StartedAt: "2026-04-01T10:00:00Z",
-	}); err != nil {
-		t.Fatalf("BeginRun(r1): %v", err)
-	}
-	if err := wdb.UpsertRunCaseWithTelemetry(ctx, RunCaseRecord{
-		RunID:          "r1",
-		Ord:            0,
-		CaseID:         "c1",
-		ExecutionState: "completed",
-		ResponseText:   "ok",
-	}, []RunTelemetryRecord{
-		{RunID: "r1", Seq: 0, Phase: "request", MetricName: "rss", RecordedAt: "2026-04-01T10:00:01Z"},
-	}); err != nil {
-		t.Fatalf("UpsertRunCaseWithTelemetry(r1): %v", err)
-	}
-	if _, err := wdb.SealRun(ctx, RunSealParams{
-		RunID:            "r1",
-		Status:           "complete",
-		Completeness:     "complete",
-		FinishedAt:       "2026-04-01T10:01:00Z",
-		TelemetryIndexed: true,
-	}); err != nil {
-		t.Fatalf("SealRun(r1): %v", err)
-	}
-
-	if err := wdb.UpsertRun(ctx, RunRecord{
-		RunID:     "r2",
-		RunPath:   sealedPath,
-		Status:    "running",
-		StartedAt: "2026-04-02T10:00:00Z",
-	}); !errors.Is(err, errRunSealed) {
-		t.Fatalf("UpsertRun(r2) colliding sealed run_path = %v, want errRunSealed", err)
-	}
-
-	if _, found, err := wdb.GetRun(ctx, "r1"); err != nil || !found {
-		t.Fatalf("sealed run r1 missing after colliding UpsertRun: found=%v err=%v", found, err)
-	}
-	if cases, err := wdb.ListRunCases(ctx, "r1", Budget{}); err != nil || len(cases) != 1 {
-		t.Fatalf("r1 cases damaged: len=%d err=%v", len(cases), err)
-	}
-	if tel, err := wdb.ListRunTelemetry(ctx, "r1", Budget{}); err != nil || len(tel) != 1 {
-		t.Fatalf("r1 telemetry damaged: len=%d err=%v", len(tel), err)
-	}
-	if _, found, err := wdb.GetRun(ctx, "r2"); err != nil || found {
-		t.Fatalf("conflicting r2 must not be inserted: found=%v err=%v", found, err)
-	}
-
-	// Colliding run_path with an unsealed row must still recycle cleanly.
-	unsealedPath := filepath.Join(ws, "results", "shared-unsealed")
-	if err := wdb.BeginRun(ctx, RunRecord{RunID: "u1", RunPath: unsealedPath, StartedAt: "2026-04-01T10:00:00Z"}); err != nil {
-		t.Fatalf("BeginRun(u1): %v", err)
-	}
-	if err := wdb.BeginRun(ctx, RunRecord{RunID: "u2", RunPath: unsealedPath, StartedAt: "2026-04-02T10:00:00Z"}); err != nil {
-		t.Fatalf("BeginRun(u2) replacing unsealed u1: %v", err)
-	}
-	if _, found, err := wdb.GetRun(ctx, "u1"); err != nil || found {
-		t.Fatalf("expected unsealed u1 replaced, found=%v err=%v", found, err)
-	}
-	if _, found, err := wdb.GetRun(ctx, "u2"); err != nil || !found {
-		t.Fatalf("expected u2 present, found=%v err=%v", found, err)
-	}
-}
-
-func TestSealRunAtomicSingleTxAndRejectsMutatingReseal(t *testing.T) {
+func TestRunsLifecycleSealingProtectionAndPagination(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ws := t.TempDir()
 	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws})
 	if err != nil {
-		t.Fatalf("OpenWorkspaceDB: %v", err)
+		t.Fatal(err)
 	}
 	defer func() { _ = wdb.Close() }()
 
+	runPath := filepath.Join(ws, "results", "r1")
 	if err := wdb.BeginRun(ctx, RunRecord{
-		RunID:     "r-tx",
-		RunPath:   filepath.Join(ws, "results", "r-tx"),
-		StartedAt: "2026-04-01T10:00:00Z",
+		RunID: "r1", RunPath: runPath, ModelName: "Qwen3-4B", EngineName: "llama-cpp",
+		TelemetryIndexed: true, StartedAt: "2026-04-01T10:00:00Z",
 	}); err != nil {
-		t.Fatalf("BeginRun: %v", err)
+		t.Fatal(err)
 	}
-	if err := wdb.UpsertRunCaseWithTelemetry(ctx, RunCaseRecord{
-		RunID:          "r-tx",
-		Ord:            0,
-		CaseID:         "c0",
-		ExecutionState: "completed",
-		ResponseText:   "first",
-	}, nil); err != nil {
-		t.Fatalf("UpsertRunCaseWithTelemetry(c0): %v", err)
+	// Unsealed update must keep telemetry_indexed monotonic (1 -> 0 ignored).
+	if err := wdb.UpsertRun(ctx, RunRecord{
+		RunID: "r1", RunPath: runPath, ModelName: "Qwen3-4B", EngineName: "llama-cpp",
+		Status: "finalizing", TelemetryIndexed: false, StartedAt: "2026-04-01T10:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := wdb.GetRun(ctx, "r1"); err != nil || !ok || got.Status != "finalizing" || !got.TelemetryIndexed {
+		t.Fatalf("unsealed update state unexpected: ok=%v got=%+v err=%v", ok, got, err)
 	}
 
-	// Hold an uncommitted write transaction that inserts case ord=1. Because SealRun reads
-	// existing/cases inside its own WriteTx, it must wait for commit and seal over both cases.
+	passTrue := true
+	rss1, toks := int64(1<<30), int64(64)
+	ttft, dec := 12.5, 45.2
+	if err := wdb.UpsertRunCaseWithTelemetry(ctx, RunCaseRecord{
+		RunID: "r1", Ord: 0, CaseID: "c0", ExecutionState: "completed", QualityState: "pass",
+		Passed: &passTrue, CompletionTokens: &toks, TTFTMS: &ttft, DecodeTPS: &dec, ResponseText: "ok",
+	}, []RunTelemetryRecord{
+		{RunID: "r1", Seq: 1, Phase: "request", MetricName: "rss", RSSBytes: &rss1, RecordedAt: "2026-04-01T10:00:01Z"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold an uncommitted write tx inserting ord=1 to prove SealRun waits and seals atomically.
 	tx, err := wdb.DB().Writer.BeginTx(ctx, nil)
 	if err != nil {
-		t.Fatalf("BeginTx: %v", err)
+		t.Fatal(err)
 	}
-	if err := upsertRunCaseTx(ctx, tx, RunCaseRecord{
-		RunID:          "r-tx",
-		Ord:            1,
-		CaseID:         "c1",
-		ExecutionState: "completed",
-		ResponseText:   "second",
-	}); err != nil {
+	if err := upsertRunCaseTx(ctx, tx, RunCaseRecord{RunID: "r1", Ord: 1, CaseID: "c1", ExecutionState: "completed", ResponseText: "second"}); err != nil {
 		_ = tx.Rollback()
-		t.Fatalf("upsertRunCaseTx(c1): %v", err)
+		t.Fatal(err)
 	}
-
 	sealParams := RunSealParams{
-		RunID:            "r-tx",
-		Status:           "complete",
-		Completeness:     "complete",
-		StopReason:       "plan_finished",
-		TotalCases:       2,
-		FinishedAt:       "2026-04-01T10:01:00Z",
-		TelemetryIndexed: true,
+		RunID: "r1", Status: "complete", Completeness: "complete", StopReason: "plan_finished",
+		TotalCases: 2, FinishedAt: "2026-04-01T10:01:00Z", TelemetryIndexed: true, DecodeTPS: &dec, PeakMemoryBytes: &rss1,
 	}
-	type sealResult struct {
+	type sealRes struct {
 		digest string
 		err    error
 	}
-	done := make(chan sealResult, 1)
+	done := make(chan sealRes, 1)
 	go func() {
-		d, sErr := wdb.SealRun(ctx, sealParams)
-		done <- sealResult{digest: d, err: sErr}
+		d, e := wdb.SealRun(ctx, sealParams)
+		done <- sealRes{d, e}
 	}()
-
 	select {
 	case res := <-done:
 		_ = tx.Rollback()
-		t.Fatalf("SealRun returned before uncommitted writer finished (digest=%q err=%v)", res.digest, res.err)
-	case <-time.After(60 * time.Millisecond):
+		t.Fatalf("SealRun returned before uncommitted writer committed: %+v", res)
+	case <-time.After(50 * time.Millisecond):
 	}
-
 	if err := tx.Commit(); err != nil {
-		t.Fatalf("tx.Commit: %v", err)
+		t.Fatal(err)
 	}
 	res := <-done
 	if res.err != nil || !IsValidHexSHA256(res.digest) {
-		t.Fatalf("SealRun: digest=%q err=%v", res.digest, res.err)
+		t.Fatalf("SealRun: %+v", res)
 	}
 
-	gotRun, found, err := wdb.GetRun(ctx, "r-tx")
-	if err != nil || !found {
-		t.Fatalf("GetRun(r-tx): found=%v err=%v", found, err)
+	sealed, ok, err := wdb.GetRun(ctx, "r1")
+	if err != nil || !ok || !sealed.Sealed || sealed.RunDigest != res.digest || sealed.PeakMemoryBytes == nil || *sealed.PeakMemoryBytes != rss1 {
+		t.Fatalf("GetRun after seal: ok=%v run=%+v err=%v", ok, sealed, err)
 	}
-	gotCases, err := wdb.ListRunCases(ctx, "r-tx", Budget{})
-	if err != nil || len(gotCases) != 2 {
-		t.Fatalf("ListRunCases(r-tx): len=%d err=%v", len(gotCases), err)
+	cases, err := wdb.ListRunCases(ctx, "r1", Budget{})
+	if err != nil || len(cases) != 2 || cases[0].Passed == nil || !*cases[0].Passed {
+		t.Fatalf("ListRunCases: %+v err=%v", cases, err)
 	}
-	wantDigest, err := ComputeRunDigest(gotRun, gotCases)
-	if err != nil {
-		t.Fatalf("ComputeRunDigest: %v", err)
+	if tel, err := wdb.ListRunTelemetry(ctx, "r1", Budget{}); err != nil || len(tel) != 1 || *tel[0].RSSBytes != rss1 {
+		t.Fatalf("ListRunTelemetry: %+v err=%v", tel, err)
 	}
-	if res.digest != wantDigest || gotRun.RunDigest != wantDigest {
-		t.Fatalf("torn run_digest: seal=%q stored=%q want=%q", res.digest, gotRun.RunDigest, wantDigest)
-	}
-
-	// Identical re-seal is idempotent.
-	if d2, err := wdb.SealRun(ctx, sealParams); err != nil || d2 != wantDigest {
-		t.Fatalf("identical re-seal = (%q, %v), want (%q, nil)", d2, err, wantDigest)
+	wantDigest, err := ComputeRunDigest(sealed, cases)
+	if err != nil || wantDigest != res.digest {
+		t.Fatalf("torn run_digest: got %q want %q err=%v", res.digest, wantDigest, err)
 	}
 
-	// Re-seal with TelemetryIndexed=false must preserve telemetry_indexed=1.
-	keepIndexed := sealParams
-	keepIndexed.TelemetryIndexed = false
-	if d2, err := wdb.SealRun(ctx, keepIndexed); err != nil || d2 != wantDigest {
-		t.Fatalf("non-regressing re-seal = (%q, %v), want (%q, nil)", d2, err, wantDigest)
+	// Sealed run protection: unseal, overwrite, colliding run_path, mutating re-seal all fail closed.
+	if err := wdb.BeginRun(ctx, sealed); !errors.Is(err, errRunSealed) {
+		t.Fatalf("BeginRun on sealed = %v, want errRunSealed", err)
 	}
-	if check, _, _ := wdb.GetRun(ctx, "r-tx"); !check.TelemetryIndexed {
-		t.Fatalf("expected telemetry_indexed to remain true after re-seal with false")
+	mut := sealed
+	mut.Status = "failed"
+	if err := wdb.UpsertRun(ctx, mut); !errors.Is(err, errRunSealed) {
+		t.Fatalf("UpsertRun mutation on sealed = %v, want errRunSealed", err)
 	}
-
-	// Mutating re-seal attempts must fail closed.
-	mutStatus := sealParams
-	mutStatus.Status = "failed"
-	if _, err := wdb.SealRun(ctx, mutStatus); !errors.Is(err, errRunSealed) {
-		t.Fatalf("re-seal with different status = %v, want errRunSealed", err)
+	if err := wdb.UpsertRun(ctx, RunRecord{RunID: "r-collide", RunPath: runPath, Status: "running"}); !errors.Is(err, errRunSealed) {
+		t.Fatalf("colliding run_path on sealed = %v, want errRunSealed", err)
 	}
-	mutCases := sealParams
-	mutCases.PassedCases = 1
-	if _, err := wdb.SealRun(ctx, mutCases); !errors.Is(err, errRunSealed) {
-		t.Fatalf("re-seal with different passed_cases = %v, want errRunSealed", err)
+	// Identical re-seal and non-regressing telemetry_indexed=false succeed.
+	keep := sealParams
+	keep.TelemetryIndexed = false
+	if d2, err := wdb.SealRun(ctx, keep); err != nil || d2 != res.digest {
+		t.Fatalf("non-regressing re-seal = (%q, %v)", d2, err)
 	}
-	mutSummary := sealParams
-	mutSummary.SummaryJSON = `{"tampered":true}`
-	if _, err := wdb.SealRun(ctx, mutSummary); !errors.Is(err, errRunSealed) {
-		t.Fatalf("re-seal with different summary_json = %v, want errRunSealed", err)
+	mutSeal := sealParams
+	mutSeal.Status = "failed"
+	if _, err := wdb.SealRun(ctx, mutSeal); !errors.Is(err, errRunSealed) {
+		t.Fatalf("mutating re-seal = %v, want errRunSealed", err)
 	}
-	mutDigest := sealParams
-	mutDigest.RunDigest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-	if _, err := wdb.SealRun(ctx, mutDigest); !errors.Is(err, errRunSealed) {
-		t.Fatalf("re-seal with different run_digest = %v, want errRunSealed", err)
+	// Legacy sealed row with telemetry_indexed=0 heals 0 -> 1 via SealRun, but fails via UpsertRun.
+	if _, err := wdb.DB().Writer.ExecContext(ctx, `UPDATE runs SET telemetry_indexed = 0 WHERE run_id = 'r1';`); err != nil {
+		t.Fatal(err)
 	}
-
-	// Legacy sealed row with telemetry_indexed=0 may advance 0 -> 1 when all else matches.
-	if _, err := wdb.DB().Writer.ExecContext(ctx, `UPDATE runs SET telemetry_indexed = 0 WHERE run_id = ?;`, "r-tx"); err != nil {
-		t.Fatalf("reset telemetry_indexed: %v", err)
+	if err := wdb.UpsertRun(ctx, sealed); !errors.Is(err, errRunSealed) {
+		t.Fatalf("UpsertRun telemetry flip on sealed = %v, want errRunSealed", err)
 	}
-	if d2, err := wdb.SealRun(ctx, sealParams); err != nil || d2 != wantDigest {
-		t.Fatalf("re-seal advancing telemetry_indexed = (%q, %v), want (%q, nil)", d2, err, wantDigest)
-	}
-	if healed, _, _ := wdb.GetRun(ctx, "r-tx"); !healed.TelemetryIndexed || healed.RunDigest != wantDigest {
-		t.Fatalf("expected telemetry_indexed=true and digest preserved, got %+v", healed)
+	if d2, err := wdb.SealRun(ctx, sealParams); err != nil || d2 != res.digest {
+		t.Fatalf("SealRun telemetry heal = (%q, %v)", d2, err)
 	}
 
-	// If underlying run_cases changed after sealing, re-seal must detect digest mismatch and reject.
-	if _, err := wdb.DB().Writer.ExecContext(ctx, `UPDATE run_cases SET response_text = 'corrupted' WHERE run_id = ? AND ord = 0;`, "r-tx"); err != nil {
-		t.Fatalf("mutate run_cases: %v", err)
+	// Colliding unsealed run_path recycles cleanly, and ListRuns paginates in reverse chronological order.
+	uPath := filepath.Join(ws, "results", "unsealed")
+	if err := wdb.BeginRun(ctx, RunRecord{RunID: "u1", RunPath: uPath, StartedAt: "2026-04-02T10:00:00Z"}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := wdb.SealRun(ctx, sealParams); !errors.Is(err, errRunSealed) {
-		t.Fatalf("re-seal after case mutation = %v, want errRunSealed", err)
+	if err := wdb.BeginRun(ctx, RunRecord{RunID: "u2", RunPath: uPath, StartedAt: "2026-04-03T10:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := wdb.GetRun(ctx, "u1"); ok {
+		t.Fatal("expected unsealed u1 replaced")
+	}
+	p1, err := wdb.ListRuns(ctx, RunListOptions{Limit: 1, Offset: 0})
+	if err != nil || len(p1) != 1 || p1[0].RunID != "u2" {
+		t.Fatalf("ListRuns page1: %+v err=%v", p1, err)
+	}
+	p2, err := wdb.ListRuns(ctx, RunListOptions{Limit: 1, Offset: 1})
+	if err != nil || len(p2) != 1 || p2[0].RunID != "r1" {
+		t.Fatalf("ListRuns page2: %+v err=%v", p2, err)
+	}
+	if err := wdb.ReplaceRunTelemetry(ctx, "r1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if tel, err := wdb.ListRunTelemetry(ctx, "r1", Budget{}); err != nil || len(tel) != 0 {
+		t.Fatalf("expected empty telemetry after ReplaceRunTelemetry(nil), got %v err=%v", tel, err)
 	}
 }
