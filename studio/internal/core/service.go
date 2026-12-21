@@ -173,6 +173,8 @@ type UserSettings struct {
 	NotificationMode    string            `json:"notification_mode,omitempty"`
 	WorkspaceRoot       *string           `json:"workspace_root"`
 	ExtraModelsRoots    []string          `json:"extra_models_roots,omitempty"`
+	TSNetEnabled        bool              `json:"tsnet_enabled,omitempty"`
+	TSNetControlURL     *string           `json:"tsnet_control_url,omitempty"`
 }
 type EffectiveSettings struct {
 	WorkspaceRoot       *string  `json:"workspace_root"`
@@ -195,6 +197,8 @@ type EffectiveSettings struct {
 	KeepServicesOnQuit  bool     `json:"keep_services_on_quit"`
 	NotificationMode    string   `json:"notification_mode"`
 	ReportsRoot         *string  `json:"reports_root"`
+	TSNetEnabled        bool     `json:"tsnet_enabled"`
+	TSNetControlURL     *string  `json:"tsnet_control_url,omitempty"`
 }
 type SettingsResponse struct {
 	Settings  UserSettings      `json:"settings"`
@@ -770,6 +774,7 @@ func (s *Service) Settings() SettingsResponse {
 		Language: NormalizeLanguage(u.Language), ReasoningMode: NormalizeReasoningMode(u.ReasoningMode),
 		MinimizeToTray: u.MinimizeToTray, KeepServicesOnQuit: EffectiveKeepServicesOnQuitValue(u),
 		NotificationMode: NormalizeNotificationMode(u.NotificationMode), ReportsRoot: s.reportsRoot(u),
+		TSNetEnabled: u.TSNetEnabled, TSNetControlURL: u.TSNetControlURL,
 	}}
 }
 
@@ -777,6 +782,7 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 	s.settingsMu.Lock()
 	u := s.userSettings()
 	prevWS, prevSrc, prevProxy, prevMirror := str(workspaceRoot(u)), NormalizeDownloadSource(u.DownloadSource), str(u.DownloadProxy), u.UseHFMirror
+	prevTSNet, prevTSCtrl := u.TSNetEnabled, str(u.TSNetControlURL)
 	apply := func(k string, v json.RawMessage) *ApiError {
 		if (k == "workspace_root" || k == "extra_models_roots") && s.paths != nil {
 			return Conflict("paths_bound")
@@ -813,16 +819,29 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 					return nil
 				}
 			}
-		case "use_hf_mirror", "keep_services_on_quit", "minimize_to_tray":
+		case "use_hf_mirror", "keep_services_on_quit", "minimize_to_tray", "tsnet_enabled":
 			if b, ok := unjson[*bool](v); ok {
 				if k == "use_hf_mirror" {
 					u.UseHFMirror = b
 				} else if k == "keep_services_on_quit" {
 					u.KeepServicesOnQuit = b
+				} else if k == "tsnet_enabled" {
+					u.TSNetEnabled = b != nil && *b
 				} else {
 					u.MinimizeToTray = b != nil && *b
 				}
 				return nil
+			}
+		case "tsnet_control_url":
+			if p, ok := unjson[*string](v); ok {
+				if p == nil || strings.TrimSpace(*p) == "" {
+					u.TSNetControlURL = nil
+					return nil
+				}
+				if norm, err := remote.NormalizeTSNetControlURL(*p); err == nil {
+					u.TSNetControlURL = &norm
+					return nil
+				}
 			}
 		case "extra_models_roots":
 			if roots, ok := unjson[[]string](v); ok && roots != nil {
@@ -851,10 +870,14 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 	}
 	wsChanged := str(workspaceRoot(u)) != prevWS
 	netChanged := NormalizeDownloadSource(u.DownloadSource) != prevSrc || str(u.DownloadProxy) != prevProxy || (u.UseHFMirror == nil) != (prevMirror == nil) || (u.UseHFMirror != nil && *u.UseHFMirror != *prevMirror)
+	tsnetChanged := u.TSNetEnabled != prevTSNet || str(u.TSNetControlURL) != prevTSCtrl
 	res, apiErr := s.saveSettings(u)
 	s.settingsMu.Unlock()
 	if apiErr == nil {
 		s.onEnvironmentSettingsChanged(wsChanged, netChanged)
+		if tsnetChanged {
+			s.applyHubTSNetConfig(remote.TSNetConfig{Enabled: u.TSNetEnabled, ControlURL: str(u.TSNetControlURL)})
+		}
 	}
 	return res, apiErr
 }

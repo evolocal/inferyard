@@ -89,17 +89,19 @@ var (
 )
 
 type AgentConfig struct {
-	SchemaVersion      int      `json:"schema_version"`
-	NodeID             string   `json:"node_id"`
-	DisplayName        string   `json:"display_name,omitempty"`
-	HubAddrs           []string `json:"hub_addrs"`
-	CASha256           string   `json:"ca_sha256"`
-	CAFile             string   `json:"ca_file,omitempty"`
-	ClientCertFile     string   `json:"client_cert_file,omitempty"`
-	ClientKeyFile      string   `json:"client_key_file,omitempty"`
-	AutostartMode      string   `json:"autostart_mode,omitempty"`
-	AllowedTunnelPorts []int    `json:"allowed_tunnel_ports"`
-	UVPath             string   `json:"uv_path,omitempty"`
+	SchemaVersion      int                      `json:"schema_version"`
+	NodeID             string                   `json:"node_id"`
+	DisplayName        string                   `json:"display_name,omitempty"`
+	HubAddrs           []string                 `json:"hub_addrs"`
+	HubSNI             string                   `json:"hub_sni,omitempty"`
+	TSNet              *remote.TSNetRouteConfig `json:"tsnet,omitempty"`
+	CASha256           string                   `json:"ca_sha256"`
+	CAFile             string                   `json:"ca_file,omitempty"`
+	ClientCertFile     string                   `json:"client_cert_file,omitempty"`
+	ClientKeyFile      string                   `json:"client_key_file,omitempty"`
+	AutostartMode      string                   `json:"autostart_mode,omitempty"`
+	AllowedTunnelPorts []int                    `json:"allowed_tunnel_ports"`
+	UVPath             string                   `json:"uv_path,omitempty"`
 }
 
 type Credentials struct {
@@ -110,18 +112,20 @@ type Credentials struct {
 }
 
 type PairingResponse struct {
-	OK              bool     `json:"ok"`
-	Decision        string   `json:"decision,omitempty"`
-	Error           string   `json:"error,omitempty"`
-	Message         string   `json:"message,omitempty"`
-	NodeID          string   `json:"node_id"`
-	DisplayName     string   `json:"display_name,omitempty"`
-	CACertPEM       string   `json:"ca_cert_pem"`
-	ClientCertPEM   string   `json:"client_cert_pem"`
-	ClientKeyPEM    string   `json:"client_key_pem"`
-	HubAddrs        []string `json:"hub_addrs"`
-	CertSerial      string   `json:"cert_serial,omitempty"`
-	CertFingerprint string   `json:"cert_fingerprint,omitempty"`
+	OK              bool                     `json:"ok"`
+	Decision        string                   `json:"decision,omitempty"`
+	Error           string                   `json:"error,omitempty"`
+	Message         string                   `json:"message,omitempty"`
+	NodeID          string                   `json:"node_id"`
+	DisplayName     string                   `json:"display_name,omitempty"`
+	CACertPEM       string                   `json:"ca_cert_pem"`
+	ClientCertPEM   string                   `json:"client_cert_pem"`
+	ClientKeyPEM    string                   `json:"client_key_pem"`
+	HubAddrs        []string                 `json:"hub_addrs"`
+	HubSNI          string                   `json:"hub_sni,omitempty"`
+	TSNet           *remote.TSNetRouteConfig `json:"tsnet,omitempty"`
+	CertSerial      string                   `json:"cert_serial,omitempty"`
+	CertFingerprint string                   `json:"cert_fingerprint,omitempty"`
 }
 
 type CommandRunner func(ctx context.Context, argv []string) ([]byte, error)
@@ -161,6 +165,10 @@ func checkPair(err error, reason, msg string) {
 type JoinOptions struct {
 	Code, CASha256, StateDir, SourceHint, CLIVersion, InferyarddBin string
 	Hubs, DiscoverTargets                                           []string
+	UseTSNet                                                        bool
+	TSNetControlURL, TSNetHostname                                  string
+	TSNetFactory                                                    remote.TSNetBackendFactory
+	OnTSNetAuthURL                                                  func(authURL string)
 	NoAutostart                                                     bool
 	Timeout, ConnectTimeout, VerifyTimeout, DiscoverTimeout         time.Duration
 	DiscoverPort                                                    int
@@ -169,10 +177,11 @@ type JoinOptions struct {
 }
 
 type JoinResult struct {
-	NodeID    string          `json:"node_id"`
-	StateDir  string          `json:"state_dir"`
-	HubAddrs  []string        `json:"hub_addrs"`
-	Autostart AutostartResult `json:"autostart"`
+	NodeID        string          `json:"node_id"`
+	StateDir      string          `json:"state_dir"`
+	HubAddrs      []string        `json:"hub_addrs"`
+	TSNetHubAddrs []string        `json:"tsnet_hub_addrs,omitempty"`
+	Autostart     AutostartResult `json:"autostart"`
 }
 
 type DiscoverOptions struct {
@@ -350,12 +359,18 @@ func LoadCredentials(stateDir string) (*Credentials, error) {
 		var cfg AgentConfig
 		check(json.Unmarshal(files[3], &cfg))
 		mustErr(cfg.SchemaVersion == 1 && strings.TrimSpace(cfg.NodeID) != "", "invalid node agent config")
-		cfg.HubAddrs = must(normalizeHubList(cfg.HubAddrs, false))
-		cfg.NodeID, cfg.CASha256, cfg.UVPath = strings.TrimSpace(cfg.NodeID), strings.TrimSpace(cfg.CASha256), strings.TrimSpace(cfg.UVPath)
+		cfg.HubAddrs = must(normalizeOptionalHubList(cfg.HubAddrs, false))
+		if cfg.TSNet != nil && cfg.TSNet.Enabled {
+			cfg.TSNet.HubAddrs = must(normalizeOptionalHubList(cfg.TSNet.HubAddrs, false))
+			cfg.TSNet.ControlURL = must(remote.NormalizeTSNetControlURL(cfg.TSNet.ControlURL))
+			mustErr(len(cfg.TSNet.HubAddrs) > 0, "tsnet route requires at least one hub address")
+		}
+		mustErr(len(cfg.HubAddrs) > 0 || (cfg.TSNet != nil && cfg.TSNet.Enabled && len(cfg.TSNet.HubAddrs) > 0), "at least one hub address is required")
+		cfg.NodeID, cfg.CASha256, cfg.UVPath, cfg.HubSNI = strings.TrimSpace(cfg.NodeID), strings.TrimSpace(cfg.CASha256), strings.TrimSpace(cfg.UVPath), strings.TrimSpace(cfg.HubSNI)
 		if cfg.CASha256 != "" {
 			check(verifyCAPEMPin(files[0], cfg.CASha256))
 		}
-		return &Credentials{StateDir: resolved, Config: cfg, TLSConfig: must(BuildClientTLSConfig(files[0], files[1], files[2])), CAPEM: files[0]}
+		return &Credentials{StateDir: resolved, Config: cfg, TLSConfig: must(BuildClientTLSConfigWithSNI(files[0], files[1], files[2], cfg.HubSNI)), CAPEM: files[0]}
 	})
 }
 
@@ -420,8 +435,20 @@ func SavePairing(stateDir string, resp PairingResponse, caSHA256, autostartMode 
 		mustErr(strings.TrimSpace(resp.NodeID) != "" && resp.CACertPEM != "" && resp.ClientCertPEM != "" && resp.ClientKeyPEM != "", "approved pairing response is missing credentials")
 		pinned := must(NormalizeFingerprint(caSHA256))
 		mustErr(verifyCAPEMPin([]byte(resp.CACertPEM), pinned) == nil, "returned CA certificate does not match pinned SPKI")
-		hubs, hErr := normalizeHubList(resp.HubAddrs, false)
-		mustErr(hErr == nil, "approved pairing response is missing hub_addrs")
+		hubs, hErr := normalizeOptionalHubList(resp.HubAddrs, false)
+		check(hErr)
+		var tsCfg *remote.TSNetRouteConfig
+		if resp.TSNet != nil && resp.TSNet.Enabled {
+			tsHubs := must(normalizeOptionalHubList(resp.TSNet.HubAddrs, false))
+			tsCtrl := must(remote.NormalizeTSNetControlURL(resp.TSNet.ControlURL))
+			if len(tsHubs) > 0 {
+				tsCfg = &remote.TSNetRouteConfig{Enabled: true, HubAddrs: tsHubs, ControlURL: tsCtrl}
+			}
+		}
+		mustErr(len(hubs) > 0 || tsCfg != nil, "approved pairing response is missing hub_addrs")
+		if hubs == nil {
+			hubs = []string{}
+		}
 		root := must(ResolveStateDir(stateDir))
 		if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
 			check(os.MkdirAll(root, 0o700))
@@ -438,7 +465,8 @@ func SavePairing(stateDir string, resp PairingResponse, caSHA256, autostartMode 
 		})
 		agentCfg := AgentConfig{
 			SchemaVersion: 1, NodeID: strings.TrimSpace(resp.NodeID), DisplayName: resp.DisplayName,
-			HubAddrs: hubs, CASha256: pinned, CAFile: caCertFileName, ClientCertFile: clientCertFileName,
+			HubAddrs: hubs, HubSNI: strings.TrimSpace(resp.HubSNI), TSNet: tsCfg,
+			CASha256: pinned, CAFile: caCertFileName, ClientCertFile: clientCertFileName,
 			ClientKeyFile: clientKeyFileName, AutostartMode: autostartMode, AllowedTunnelPorts: []int{},
 		}
 		if uvPath := strings.TrimSpace(os.Getenv("INFERYARD_UV")); filepath.IsAbs(uvPath) {
@@ -484,7 +512,29 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 		checkPair(err, "invalid_state_dir", "")
 		var candidates []string
 		pinnedCA, sourceHint := strings.TrimSpace(opts.CASha256), opts.SourceHint
-		if len(opts.Hubs) == 0 {
+		var tsSess *nodeTSNetSession
+		var dialFn dialFunc
+		if opts.UseTSNet {
+			if len(opts.Hubs) == 0 {
+				check(pairErr("invalid_hub", "--tsnet pairing requires --hub <tailscale-ip:port>", nil))
+			}
+			candidates, err = NormalizeHubAddrsInput(opts.Hubs)
+			checkPair(err, "invalid_hub", "")
+			if pinnedCA == "" {
+				check(pairErr("invalid_ca_sha256", "--tsnet pairing requires --ca-sha256", nil))
+			}
+			pinnedCA, err = NormalizeFingerprint(pinnedCA)
+			checkPair(err, "invalid_ca_sha256", "")
+			sourceHint = cmp.Or(sourceHint, "Tailscale")
+			tsSess, err = startNodeTSNet(ctx, stateDir, opts.TSNetHostname, opts.TSNetControlURL, opts.TSNetFactory, opts.OnTSNetAuthURL)
+			checkPair(err, "tsnet_start_failed", "")
+			defer func() { _ = tsSess.Close() }()
+			waitCtx, cancelWait := context.WithTimeout(ctx, durationOr(opts.Timeout, defaultJoinTimeout))
+			waitErr := tsSess.WaitConnected(waitCtx)
+			cancelWait()
+			checkPair(waitErr, "tsnet_login_timeout", "timed out waiting for embedded Tailscale connection")
+			dialFn = tsSess.Dial
+		} else if len(opts.Hubs) == 0 {
 			disc, dErr := DiscoverHubLAN(ctx, code, DiscoverOptions{Port: opts.DiscoverPort, Timeout: opts.DiscoverTimeout, Targets: opts.DiscoverTargets})
 			checkPair(dErr, "hub_discovery_timeout", "no active InferYard Studio pairing session found on LAN")
 			candidates, err = NormalizeHubAddrsInput(disc.HubAddrs)
@@ -520,7 +570,7 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 		var errs []map[string]string
 		for _, hubAddr := range candidates {
 			checkPair(ctx.Err(), "pairing_connection_failed", "")
-			if r, pErr := pairAtHub(ctx, hubAddr, hello, pinnedCA, timeout, connectTimeout); pErr == nil {
+			if r, pErr := pairAtHubWithDialer(ctx, dialFn, hubAddr, hello, pinnedCA, timeout, connectTimeout); pErr == nil {
 				resp, pairedHub = r, hubAddr
 				break
 			} else {
@@ -540,13 +590,28 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 		case resp.Decision != string(remote.PairingApprove):
 			check(pairErr("pairing_response_invalid", "", nil))
 		}
+		if opts.UseTSNet {
+			tsHubs := dedupe(append([]string{pairedHub}, candidates...))
+			if resp.TSNet != nil && len(resp.TSNet.HubAddrs) > 0 {
+				tsHubs = dedupe(append(tsHubs, resp.TSNet.HubAddrs...))
+			}
+			ctrlURL := opts.TSNetControlURL
+			if resp.TSNet != nil && resp.TSNet.ControlURL != "" {
+				ctrlURL = resp.TSNet.ControlURL
+			}
+			resp.TSNet = &remote.TSNetRouteConfig{Enabled: true, HubAddrs: tsHubs, ControlURL: ctrlURL}
+		}
 		cfg, err := SavePairing(stateDir, resp, pinnedCA, autoMode, opts.aclCfg)
 		checkPair(err, pick(errors.Is(err, os.ErrExist), "credentials_exist", "pairing_save_failed"), "")
 		creds, lastErr := LoadCredentials(stateDir)
 		verified := false
 		if lastErr == nil {
-			for _, target := range dedupe(append(append([]string{pairedHub}, candidates...), cfg.HubAddrs...)) {
-				if lastErr = verifyPairedHubControlV2(ctx, creds, target, cliVer, string(hwJSON), durationOr(opts.VerifyTimeout, defaultJoinVerifyTimeout)); lastErr == nil {
+			verifyTargets := dedupe(append(append([]string{pairedHub}, candidates...), cfg.HubAddrs...))
+			if opts.UseTSNet && cfg.TSNet != nil {
+				verifyTargets = dedupe(append(append([]string{pairedHub}, cfg.TSNet.HubAddrs...), verifyTargets...))
+			}
+			for _, target := range verifyTargets {
+				if lastErr = verifyPairedHubControlV2WithDialer(ctx, dialFn, creds, target, cliVer, string(hwJSON), durationOr(opts.VerifyTimeout, defaultJoinVerifyTimeout)); lastErr == nil {
 					verified = true
 					break
 				}
@@ -562,7 +627,14 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 			}
 			check(pairErr("paired_hub_verification_failed", cmp.Or(lastErr, errors.New("paired hub verification failed")).Error(), lastErr))
 		}
-		result := JoinResult{NodeID: cfg.NodeID, StateDir: stateDir, HubAddrs: cfg.HubAddrs, Autostart: AutostartResult{Mode: "none"}}
+		if tsSess != nil {
+			_ = tsSess.Close()
+		}
+		var tsAddrsOut []string
+		if cfg.TSNet != nil && cfg.TSNet.Enabled {
+			tsAddrsOut = cfg.TSNet.HubAddrs
+		}
+		result := JoinResult{NodeID: cfg.NodeID, StateDir: stateDir, HubAddrs: cfg.HubAddrs, TSNetHubAddrs: tsAddrsOut, Autostart: AutostartResult{Mode: "none"}}
 		if !opts.NoAutostart {
 			binPath := strings.TrimSpace(opts.InferyarddBin)
 			if binPath == "" {
@@ -579,18 +651,29 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 	})
 }
 
-func pairAtHub(ctx context.Context, hubAddr string, hello map[string]any, pinnedCA string, timeout, connectTimeout time.Duration) (PairingResponse, error) {
+func pairAtHubWithDialer(ctx context.Context, dialFn dialFunc, hubAddr string, hello map[string]any, pinnedCA string, timeout, connectTimeout time.Duration) (PairingResponse, error) {
 	return catchVal(func() PairingResponse {
 		host, _, err := ParseHubAddr(hubAddr)
 		checkPair(err, "pairing_connection_failed", "")
-		tlsCfg, err := BuildPairingTLSConfig(host, pinnedCA)
+		tlsCfg, err := pairingTLSConfigForTarget(host, pinnedCA)
 		checkPair(err, "pairing_connection_failed", "")
 		dialTimeout := min(timeout, connectTimeout)
 		dialCtx, cancelDial := context.WithTimeout(ctx, dialTimeout)
 		defer cancelDial()
-		rawConn, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: dialTimeout}, Config: tlsCfg}).DialContext(dialCtx, "tcp", hubAddr)
+		var raw net.Conn
+		if dialFn != nil {
+			raw, err = dialFn(dialCtx, "tcp", hubAddr)
+		} else {
+			raw, err = (&net.Dialer{Timeout: dialTimeout}).DialContext(dialCtx, "tcp", hubAddr)
+		}
 		checkPair(err, "pairing_connection_failed", "")
-		tlsConn := rawConn.(*tls.Conn)
+		tlsConn := tls.Client(raw, tlsCfg)
+		_ = tlsConn.SetDeadline(time.Now().Add(dialTimeout))
+		if hErr := tlsConn.HandshakeContext(dialCtx); hErr != nil {
+			_ = tlsConn.Close()
+			checkPair(hErr, "pairing_connection_failed", "")
+		}
+		_ = tlsConn.SetDeadline(time.Time{})
 		stopWatch := watchContextCloseConn(ctx, tlsConn)
 		defer func() { stopWatch(); _ = tlsConn.Close() }()
 		payload, err := json.Marshal(hello)
@@ -611,11 +694,11 @@ func pairAtHub(ctx context.Context, hubAddr string, hello map[string]any, pinned
 	})
 }
 
-func verifyPairedHubControlV2(ctx context.Context, creds *Credentials, target, cliVersion, hwJSON string, timeout time.Duration) error {
+func verifyPairedHubControlV2WithDialer(ctx context.Context, dialFn dialFunc, creds *Credentials, target, cliVersion, hwJSON string, timeout time.Duration) error {
 	return catchErr(func() {
 		tCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		conn := must(remote.DialControlV2(tCtx, target, creds.TLSConfig))
+		conn := must(remote.DialControlV2WithDialer(tCtx, dialFn, target, creds.TLSConfig))
 		stopWatch := watchContextCloseConn(tCtx, conn)
 		defer func() { stopWatch(); _ = conn.Close() }()
 		if deadline, ok := tCtx.Deadline(); ok {

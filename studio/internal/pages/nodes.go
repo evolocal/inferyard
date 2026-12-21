@@ -46,7 +46,8 @@ type (
 	ndF           = func()
 	nodeViewState struct {
 		switcherOpen, checkAllBusy, configOpen, configCleanConfirm, removeOpen, removeCleanCache, addDirOpen, hwExpanded, remoteEngineUpgradeExplicit, tunnelsOpen, addOpen bool
-		pairingLoading, reportsLoaded, comparePickerOpen, compareOpen, compareLoading, cleanNodeConfirm, cleanCacheConfirm, logOpen, reportSyncOpen                         bool
+		pairingLoading, reportsLoaded, comparePickerOpen, compareOpen, compareLoading, cleanNodeConfirm, cleanCacheConfirm, logOpen, reportSyncOpen, tsnetBusy bool
+		tsnetStatus                                                                                                                                             remote.TSNetStatus
 		pairMode, pairOS, pairCandidateIdx                                                                                                                                  int
 		pairingSeq, logReqSeq                                                                                                                                               uint64
 		configNodeID, configNameDraft, configWorkspaceDraft, removeTargetID, addDirNodeID, addDirDraft, remoteModelSource, remoteCustomURL                                  string
@@ -96,6 +97,8 @@ type (
 		resumeRemoteFn, rerunRemoteFn                                                                                                                                       func(context.Context, string, string) ([]core.RunTask, *core.ApiError)
 		cleanNodeFn                                                                                                                                                         func(context.Context, string) (core.WorkspaceCleanupResult, *core.ApiError)
 		cleanReportCacheFn                                                                                                                                                  func(...string) (core.WorkspaceCleanupResult, *core.ApiError)
+		tsnetConfigureFn                                                                                                                                                    func(remote.TSNetConfig) (remote.TSNetStatus, *core.ApiError)
+		tsnetLogoutFn                                                                                                                                                       func(context.Context) (remote.TSNetStatus, *core.ApiError)
 	}
 	nodeStateSnapshot struct {
 		valid, hasNodeState, hasCatalog, hasReports bool
@@ -105,6 +108,7 @@ type (
 		recentServices                              map[string][]core.ServicePreset
 		tunnels                                     []ndTun
 		gateway                                     core.GatewayStatus
+		tsnetStatus                                 remote.TSNetStatus
 		pairingRequests                             []remote.PairingRequest
 		pairing                                     *remote.PairingSession
 		catalog                                     []dlFam
@@ -253,7 +257,7 @@ func (v *viewState) captureNodeStateSnapshotFor(incRep bool, selNode string, sel
 	dlEach(snaps, func(sn ndSnap) {
 		callIf(sn.Record.NodeID != "" && sn.Record.NodeID != core.LocalNodeID, func() { recent[sn.Record.NodeID] = svc.RecentNodeServices(sn.Record.NodeID) })
 	})
-	out := nodeStateSnapshot{valid: true, hasNodeState: true, selectionNode: tgt, selectionGen: selGen, snapshots: snaps, recentServices: recent, activeID: tgt, tunnels: svc.Tunnels(), gateway: svc.GatewayStatus(), pairingRequests: svc.PendingPairingRequests()}
+	out := nodeStateSnapshot{valid: true, hasNodeState: true, selectionNode: tgt, selectionGen: selGen, snapshots: snaps, recentServices: recent, activeID: tgt, tunnels: svc.Tunnels(), gateway: svc.GatewayStatus(), tsnetStatus: svc.TSNetStatus(), pairingRequests: svc.PendingPairingRequests()}
 	callIf(true, func() { sess, ok := svc.ActiveNodePairing(); setIf(&out.pairing, ok, &sess) })
 	callIf(tgt != core.LocalNodeID, func() {
 		cat, err := svc.EngineCatalogForNode(tgt)
@@ -276,7 +280,7 @@ func (v *viewState) applyNodeStateSnapshot(snap nodeStateSnapshot) {
 	nd, loc := &v.nodes, core.LocalNodeID
 	callIf(snap.valid && snap.hasNodeState, func() {
 		prevSnap, hadPrev := v.findNode(v.requestedNodeID())
-		nd.snapshots, nd.recentServices, nd.tunnels, v.gatewayStatus, nd.pairingRequests, nd.pairing = snap.snapshots, snap.recentServices, snap.tunnels, snap.gateway, snap.pairingRequests, snap.pairing
+		nd.snapshots, nd.recentServices, nd.tunnels, v.gatewayStatus, nd.tsnetStatus, nd.pairingRequests, nd.pairing = snap.snapshots, snap.recentServices, snap.tunnels, snap.gateway, snap.tsnetStatus, snap.pairingRequests, snap.pairing
 		guardActive, guardGen := v.runtimeRead.guard.CurrentSelection()
 		setCat, okC := func() { nd.catalog, nd.catalogNodeID = snap.catalog, snap.catalogNodeID }, snap.hasCatalog && snap.catalogNodeID == guardActive
 		ndIf(guardGen == 0, func() { nd.activeID = snap.activeID; callIf(snap.hasCatalog, setCat) }, func() {
@@ -1025,18 +1029,23 @@ func (v *viewState) addNodeDialog() {
 			dlErrRev("pairing-confirm-error", nd.pairingErr)
 			return
 		}
-		segmentedField(tr("nodes.pairing.mode_label"), "", &nd.pairMode, []design.NativeSelectOption[int]{{Value: 0, Label: tr("nodes.pairing.mode_cli")}, {Value: 1, Label: tr("nodes.pairing.mode_install")}})
-		insL, hasCands, osL, osOpts, stripH := tr(pick(nd.pairMode == 0, "nodes.pairing.cli_instructions", "nodes.pairing.install_instructions")), sess != nil && len(sess.Candidates) > 1, tr("nodes.pairing.os_label"), []design.NativeSelectOption[int]{{Value: 0, Label: "macOS / Linux"}, {Value: 1, Label: "Windows"}}, max(t.Control.MD, max(t.Control.SM, captionLineHeight()*2))+at*2
-		showP0, pickN, cmd := nd.pairMode == 0 && hasCands && dlHas(sess.Candidates[0].CLICommand, "--hub "), func() { v.pairingNetworkPicker(sess.Candidates) }, ""
-		hWrap(ti, dlDo(func() { mutedCaption(insL).Style(dlGrow, s.MinWidth(180)) }, func() { callIf(showP0, pickN) })).Style(s.MinHeight(t.Control.MD))
-		osR := dlDo(func() { secondaryCaption(osL).Style(dlSingle).Role(ui.RoleNone) }, func() { segmentedControl(osL, &nd.pairOS, osOpts) }, func() { callIf(hasCands, dlDo(func() { ui.Box().Style(dlGrow) }, pickN)) })
-		dlRev("pairing-os-controls", nd.pairMode != 0, func() { hWrap(ti, osR) })
-		callIf(active, func() {
-			cand, hasC := remote.PairingCandidate{}, len(sess.Candidates) > 0
-			callIf(hasC, func() { cand = sess.Candidates[max(0, min(nd.pairCandidateIdx, len(sess.Candidates)-1))] })
-			cmd = pick(nd.pairMode == 0, cmp.Or(trim(cand.CLICommand), trim(sess.CLICommand), pick(cmp.Or(sess.FormattedCode, sess.Code) != "", "inferyardd node join "+cmp.Or(sess.FormattedCode, sess.Code), "")), pick(hasC, pick(nd.pairOS == 1, cand.WindowsCommand, cand.UnixCommand), pick(nd.pairOS == 1, sess.WindowsCommand, sess.UnixCommand)))
-		})
-		ndBox(func() { v.nodeCopyCommandStrip(cmd, "nodes.pairing.copy", t.Space.Inset.NestedY, true) }, dlFM, siblingPositionTransition()).Key("pairing-command-bar")
+		segmentedField(tr("nodes.pairing.mode_label"), "", &nd.pairMode, []design.NativeSelectOption[int]{{Value: 0, Label: tr("nodes.pairing.mode_cli")}, {Value: 1, Label: tr("nodes.pairing.mode_install")}, {Value: 2, Label: tr("nodes.pairing.mode_tsnet")}})
+		stripH := max(t.Control.MD, max(t.Control.SM, captionLineHeight()*2)) + at*2
+		if nd.pairMode == 2 {
+			v.addNodeTSNetBody(sess, active)
+		} else {
+			insL, hasCands, osL, osOpts := tr(pick(nd.pairMode == 0, "nodes.pairing.cli_instructions", "nodes.pairing.install_instructions")), sess != nil && len(sess.Candidates) > 1, tr("nodes.pairing.os_label"), []design.NativeSelectOption[int]{{Value: 0, Label: "macOS / Linux"}, {Value: 1, Label: "Windows"}}
+			showP0, pickN, cmd := nd.pairMode == 0 && hasCands && dlHas(sess.Candidates[0].CLICommand, "--hub "), func() { v.pairingNetworkPicker(sess.Candidates) }, ""
+			hWrap(ti, dlDo(func() { mutedCaption(insL).Style(dlGrow, s.MinWidth(180)) }, func() { callIf(showP0, pickN) })).Style(s.MinHeight(t.Control.MD))
+			osR := dlDo(func() { secondaryCaption(osL).Style(dlSingle).Role(ui.RoleNone) }, func() { segmentedControl(osL, &nd.pairOS, osOpts) }, func() { callIf(hasCands, dlDo(func() { ui.Box().Style(dlGrow) }, pickN)) })
+			dlRev("pairing-os-controls", nd.pairMode != 0, func() { hWrap(ti, osR) })
+			callIf(active, func() {
+				cand, hasC := remote.PairingCandidate{}, len(sess.Candidates) > 0
+				callIf(hasC, func() { cand = sess.Candidates[max(0, min(nd.pairCandidateIdx, len(sess.Candidates)-1))] })
+				cmd = pick(nd.pairMode == 0, cmp.Or(trim(cand.CLICommand), trim(sess.CLICommand), pick(cmp.Or(sess.FormattedCode, sess.Code) != "", "inferyardd node join "+cmp.Or(sess.FormattedCode, sess.Code), "")), pick(hasC, pick(nd.pairOS == 1, cand.WindowsCommand, cand.UnixCommand), pick(nd.pairOS == 1, sess.WindowsCommand, sess.UnixCommand)))
+			})
+			ndBox(func() { v.nodeCopyCommandStrip(cmd, "nodes.pairing.copy", t.Space.Inset.NestedY, true) }, dlFM, siblingPositionTransition()).Key("pairing-command-bar")
+		}
 		dlErrRev("pairing-error", nd.pairingErr)
 		design.ApplyMaterial(ui.Row().Key("pairing-status-strip").Style(dlFill, s.MinHeight(stripH), s.Align(s.Center), s.Gap(ti), s.Padding(t.Space.Inset.ControlY, nx), s.Radius(t.Radius.Control), siblingPositionTransition()), design.MaterialSunken).Children(func() {
 			ndIf(active || nd.pairingLoading, func() {
@@ -1069,7 +1078,7 @@ func (v *viewState) addNodeDialog() {
 	rj, ap := v.act(func() { v.submitPairingDecision(req0, remote.PairingReject) }), v.act(func() { v.submitPairingDecision(req0, remote.PairingApprove) })
 	reqF := dlDo(func() { dangerButton(tr("nodes.pairing.reject")).OnClick(rj) }, func() { primaryButton(tr("nodes.pairing.approve")).OnClick(ap) })
 	ft := func() { ndIf(hasReq, reqF, func() { button(tr("common.close")).OnClick(clF) }) }
-	v.nodeModalDialog(&nd.addOpen, "add-node-dialog", "add-node-dialog-scroll", title, currentTheme().Space(146), true, func() { ndSoftIf(!hasReq && active && sess.FormattedCode != "", sess.FormattedCode, dlSA) }, body, ft)
+	v.nodeModalDialog(&nd.addOpen, "add-node-dialog", "add-node-dialog-scroll", title, currentTheme().Space(160), true, func() { ndSoftIf(!hasReq && active && sess.FormattedCode != "", sess.FormattedCode, dlSA) }, body, ft)
 }
 func (v *viewState) remoteLogDialog() {
 	c, t, nd := ui.Current(), design.TokensOf(), &v.nodes

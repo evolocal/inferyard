@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/scrypt"
+	"golang.org/x/net/ipv4"
 )
 
 type discoveryProbe struct {
@@ -103,9 +104,44 @@ func (h *hub) verifyAndBuildDiscoveryOffer(nonce, macHex string) (discoveryOffer
 	}, true
 }
 
+func joinDiscoveryMulticast(conn net.PacketConn) {
+	if conn == nil {
+		return
+	}
+	groupIP := net.ParseIP(DiscoveryMulticastAddr)
+	if groupIP == nil {
+		return
+	}
+	pconn := ipv4.NewPacketConn(conn)
+	group := &net.UDPAddr{IP: groupIP}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		_ = pconn.JoinGroup(nil, group)
+		return
+	}
+	joined := false
+	for i := range ifaces {
+		iface := &ifaces[i]
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagMulticast == 0 || iface.Flags&net.FlagLoopback != 0 || isVirtualBridgeInterface(iface.Name) {
+			continue
+		}
+		if pconn.JoinGroup(iface, group) == nil {
+			joined = true
+		}
+	}
+	if !joined {
+		_ = pconn.JoinGroup(nil, group)
+	}
+}
+
 func listenDiscoveryUDP(explicitAddr, tcpAddr string) net.PacketConn {
 	if explicitAddr != "" {
 		conn, _ := net.ListenPacket("udp4", explicitAddr)
+		if host, _, err := net.SplitHostPort(explicitAddr); err == nil {
+			if ip := net.ParseIP(strings.Trim(host, "[]")); ip == nil || !ip.IsLoopback() {
+				joinDiscoveryMulticast(conn)
+			}
+		}
 		return conn
 	}
 	host, port, err := net.SplitHostPort(tcpAddr)
@@ -118,6 +154,7 @@ func listenDiscoveryUDP(explicitAddr, tcpAddr string) net.PacketConn {
 	}
 	for _, p := range []string{fmt.Sprint(DefaultHubPort), port} {
 		if conn, err := net.ListenPacket("udp4", net.JoinHostPort("", p)); err == nil {
+			joinDiscoveryMulticast(conn)
 			return conn
 		}
 	}

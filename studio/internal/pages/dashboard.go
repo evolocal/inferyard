@@ -51,7 +51,7 @@ var staticEventRefreshMasks = map[string]refreshMask{
 	"engine.check": refreshNone, "chat.updated": refreshNone, "cli_link.updated": refreshNone, "node.updated": refreshNone,
 	"node.switched": refreshNone, "node.download.updated": refreshNone, "node.engine_updates": refreshNone, "node.job.updated": refreshNone,
 	"node.pairing_requested": refreshNone, "node.pairing_resolved": refreshNone, "node.service.exited": refreshNone, "node.service.updated": refreshNone,
-	"node.tunnel.updated": refreshNone, "remote_report.imported": refreshNone, "settings.updated": refreshCore, "services.state": refreshCore,
+	"node.tunnel.updated": refreshNone, "node.tsnet.updated": refreshNone, "remote_report.imported": refreshNone, "settings.updated": refreshCore, "services.state": refreshCore,
 	"gateway.state": refreshCore, "engine.state": refreshCore, "service.exited": refreshCore, "service.exit_notice_cleared": refreshCore,
 	"device.updated": refreshCore | refreshRegistry | refreshEngineVfy, "assets.updated": refreshCore | refreshRegistry | refreshEngineVfy,
 	"report.created": refreshCore | refreshReports | refreshProgress, "sweep.updated": refreshCore | refreshHistory | refreshReports,

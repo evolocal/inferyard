@@ -91,7 +91,7 @@ def resolve_derived_data(output_root: Path, override: Path | None) -> Path:
 
 
 def go_build_env() -> dict[str, str]:
-    return dict(os.environ, GOTOOLCHAIN=os.environ.get("GOTOOLCHAIN", "go1.27.3"), GOPROXY=os.environ.get("GOPROXY", "https://goproxy.cn,direct"), CGO_ENABLED="0")
+    return dict(os.environ, GOTOOLCHAIN=os.environ.get("GOTOOLCHAIN", "go1.27.4"), GOPROXY=os.environ.get("GOPROXY", "https://goproxy.cn,direct"), CGO_ENABLED="0")
 
 
 def build_local_go_cli(output: Path, *, repo_root: Path = REPO_ROOT) -> Path:

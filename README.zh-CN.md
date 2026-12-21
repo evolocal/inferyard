@@ -73,7 +73,7 @@ inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 
 `inferyard clean` 默认执行 `--scope intermediates`（仅清理临时配置、中间任务目录与已停止引擎日志，保留结果、测评报告、模型与引擎）；使用 `--scope all --yes` 可全量清理已初始化工作区的测评产物，或清理已完成矩阵测评目录下的 `smoke/`、`trials/` 与 `.node-state/`（完整保留 `matrix-summary.json` 与 `report/studio.json`）。`inferyard matrix run --prune-raw` 在矩阵测评全部完成并写出 `report/studio.json` 与 `matrix-summary.json` 后自动清理上述原始目录；未完成或受阻时保留原始目录以便续测。
 
-也可从 [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) 直接下载独立预编译二进制（覆盖 5 个目标：macOS Apple Silicon / Intel、Linux x64 / ARM64、Windows x64；参数见 [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1)），或使用 Go `1.27.3+` 从源码编译（`go build -o inferyard ./cmd/inferyard`）。
+也可从 [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) 直接下载独立预编译二进制（覆盖 5 个目标：macOS Apple Silicon / Intel、Linux x64 / ARM64、Windows x64；参数见 [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1)），或使用 Go `1.27.4+` 从源码编译（`go build -o inferyard ./cmd/inferyard`）。
 
 ## 内置测评题集
 

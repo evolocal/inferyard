@@ -1780,6 +1780,8 @@ func (s *viewState) generalSettingsView() {
 			s.hfMirrorSettingRow()
 			cardDivider()
 			keyCol("settings-network-proxy", 0, s.proxySettingRows, siblingPositionTransition())
+			cardDivider()
+			s.tsnetSettingRow()
 		})
 		renderPageLandmarkSection("settings-community-lm", tr("settings.group.community"), s.settingsCommunitySection)
 		grpSec("settings-desktop-section", "settings.group.desktop", func() { s.traySettingRows(); cardDivider(); s.cliSettingRow(); cardDivider(); s.updateSettingRow() })

@@ -146,15 +146,37 @@ func (ca *certificateAuthority) createSignedCert(cn string, years int, isCA bool
 	return der, priv, serial, err
 }
 
+// HubSNI returns the deterministic DNS SAN embedded in every Hub server
+// certificate so pairing and reconnect verify the exact Hub identity regardless
+// of NAT, Tailscale MagicDNS, or dynamic IP changes.
+func HubSNI(caSHA256 string) string {
+	cleaned := strings.ToLower(strings.TrimSpace(caSHA256))
+	if len(cleaned) < 16 {
+		return ""
+	}
+	for _, r := range cleaned[:16] {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return ""
+		}
+	}
+	return "hub-" + cleaned[:16] + ".inferyard.internal"
+}
+
 func (ca *certificateAuthority) sha256() string {
 	d := sha256.Sum256(ca.cert.RawSubjectPublicKeyInfo)
 	return hex.EncodeToString(d[:])
 }
 
+func (ca *certificateAuthority) hubSNI() string { return HubSNI(ca.sha256()) }
+
 func (ca *certificateAuthority) serverCertificate(hosts []string) (tls.Certificate, error) {
 	der, priv, _, err := ca.createSignedCert("InferYard Studio Hub", 1, false, x509.ExtKeyUsageServerAuth, func(tmpl *x509.Certificate) {
 		seen := map[string]bool{}
-		for _, host := range append(slices.Clone(hosts), "localhost", "127.0.0.1", "::1") {
+		allHosts := append(slices.Clone(hosts), "localhost", "127.0.0.1", "::1")
+		if sni := ca.hubSNI(); sni != "" {
+			allHosts = append(allHosts, sni)
+		}
+		for _, host := range allHosts {
 			host = strings.TrimSpace(strings.Trim(host, "[]"))
 			if host == "" || seen[host] {
 				continue

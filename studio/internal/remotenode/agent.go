@@ -83,6 +83,7 @@ type RPCHandlerFunc func(ctx context.Context, method string, params json.RawMess
 type AgentOptions struct {
 	StateDir, CLIVersion                                                     string
 	HubAddrs                                                                 []string
+	TSNetFactory                                                             remote.TSNetBackendFactory
 	InitialBackoff, MaxBackoff, ReadTimeout, WriteTimeout, TunnelDialTimeout time.Duration
 	Ops                                                                      proctree.Ops
 	CustomRPCHandler                                                         RPCHandlerFunc
@@ -98,6 +99,9 @@ type Agent struct {
 	creds                             *Credentials
 	dbRef                             *agentDBRef
 	hubAddrs                          []string
+	tsnetCfg                          *remote.TSNetRouteConfig
+	tsnetMu                           sync.Mutex
+	tsnetSess                         *nodeTSNetSession
 	receipts                          *ReceiptStore
 	services                          *ServiceManager
 	jobs                              *JobManager
@@ -123,7 +127,7 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		dbRef := &agentDBRef{stateDir: filepath.Clean(strings.TrimSpace(creds.StateDir))}
 		receipts := NewReceiptStore(ReceiptStoreOptions{StateDir: creds.StateDir, AllowedPorts: creds.Config.AllowedTunnelPorts, Ops: opts.Ops, DBRef: dbRef})
 		a := &Agent{
-			opts: opts, creds: creds, dbRef: dbRef, hubAddrs: hubAddrs, receipts: receipts,
+			opts: opts, creds: creds, dbRef: dbRef, hubAddrs: hubAddrs, tsnetCfg: creds.Config.TSNet, receipts: receipts,
 			tunnels: &tunnelTracker{
 				receipts: receipts, tlsConfig: creds.TLSConfig, dialTimeout: durationOr(opts.TunnelDialTimeout, defaultTunnelDialTimeout),
 				conns: map[net.Conn]struct{}{}, portActive: map[int]int{}, portOpened: map[int]int{},
@@ -141,11 +145,49 @@ func (a *Agent) Close() error {
 	if a == nil {
 		return nil
 	}
+	a.closeTSNet()
 	a.downloads.Close()
 	a.jobs.Close()
 	a.services.Close()
 	a.tunnels.closeAll()
 	return a.dbRef.Close()
+}
+
+func (a *Agent) closeTSNet() {
+	a.tsnetMu.Lock()
+	sess := a.tsnetSess
+	a.tsnetSess = nil
+	a.tsnetMu.Unlock()
+	if sess != nil {
+		_ = sess.Close()
+	}
+}
+
+func (a *Agent) ensureTSNet(ctx context.Context) *nodeTSNetSession {
+	if a.tsnetCfg == nil || !a.tsnetCfg.Enabled || len(a.tsnetCfg.HubAddrs) == 0 {
+		return nil
+	}
+	a.tsnetMu.Lock()
+	if a.tsnetSess != nil {
+		sess := a.tsnetSess
+		a.tsnetMu.Unlock()
+		return sess
+	}
+	a.tsnetMu.Unlock()
+	sess, err := startNodeTSNet(ctx, a.creds.StateDir, "", a.tsnetCfg.ControlURL, a.opts.TSNetFactory, nil)
+	if err != nil {
+		return nil
+	}
+	a.tsnetMu.Lock()
+	if a.tsnetSess != nil {
+		existing := a.tsnetSess
+		a.tsnetMu.Unlock()
+		_ = sess.Close()
+		return existing
+	}
+	a.tsnetSess = sess
+	a.tsnetMu.Unlock()
+	return sess
 }
 
 func (a *Agent) Run(ctx context.Context) error {
@@ -165,6 +207,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		} else {
 			a.tunnels.closeAll()
 		}
+		a.closeTSNet()
 		a.downloads.Close()
 		a.jobs.Close()
 		a.services.Close()
@@ -175,7 +218,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		if a.connectAndServeDirect(ctx) {
 			backoff = initBackoff
 		}
-		if ctx.Err() != nil || a.superseded.Load() || !sleepWithContext(ctx, backoff) {
+		if ctx.Err() != nil || a.superseded.Load() || !sleepWithContext(ctx, jitteredBackoff(backoff)) {
 			return nil
 		}
 	}
@@ -185,13 +228,45 @@ func (a *Agent) Run(ctx context.Context) error {
 func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 	var conn *tls.Conn
 	var hubAddr string
+	var activeDialFn dialFunc
+	hasTSNetFallback := a.tsnetCfg != nil && a.tsnetCfg.Enabled && len(a.tsnetCfg.HubAddrs) > 0
 	for _, addr := range a.hubAddrs {
 		if ctx.Err() != nil {
 			return false
 		}
-		if c, err := remote.DialControlV2(ctx, addr, a.creds.TLSConfig); err == nil {
+		dialCtx := ctx
+		var cancel context.CancelFunc
+		if hasTSNetFallback {
+			dialCtx, cancel = context.WithTimeout(ctx, directFallbackDialTimeout)
+		}
+		c, err := remote.DialControlV2(dialCtx, addr, a.creds.TLSConfig)
+		if cancel != nil {
+			cancel()
+		}
+		if err == nil {
 			conn, hubAddr = c, addr
 			break
+		}
+	}
+	if conn == nil && hasTSNetFallback {
+		if tsSess := a.ensureTSNet(ctx); tsSess != nil {
+			waitCtx, cancelWait := context.WithTimeout(ctx, 15*time.Second)
+			waitErr := tsSess.WaitConnected(waitCtx)
+			cancelWait()
+			if waitErr == nil {
+				for _, addr := range a.tsnetCfg.HubAddrs {
+					if ctx.Err() != nil {
+						return false
+					}
+					dialCtx, cancelDial := context.WithTimeout(ctx, 12*time.Second)
+					c, err := remote.DialControlV2WithDialer(dialCtx, tsSess.Dial, addr, a.creds.TLSConfig)
+					cancelDial()
+					if err == nil {
+						conn, hubAddr, activeDialFn = c, addr, tsSess.Dial
+						break
+					}
+				}
+			}
 		}
 	}
 	if conn == nil {
@@ -250,7 +325,7 @@ func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 		case remote.ControlV2FrameRPCCancel:
 			dispatcher.cancel(frame.RequestID)
 		case remote.ControlV2FrameOpenTunnel:
-			a.tunnels.handleOpen(ctx, hubAddr, frame)
+			a.tunnels.handleOpen(ctx, activeDialFn, hubAddr, frame)
 		case remote.ControlV2FrameEvent:
 			if frame.Event == remote.EventPeerSuperseded {
 				a.superseded.Store(true)
@@ -343,7 +418,7 @@ func (t *tunnelTracker) portStats(port int) (int, int) {
 	return t.portActive[port], t.portOpened[port]
 }
 
-func (t *tunnelTracker) handleOpen(ctx context.Context, hubAddr string, frame remote.ControlV2Frame) {
+func (t *tunnelTracker) handleOpen(ctx context.Context, dialFn dialFunc, hubAddr string, frame remote.ControlV2Frame) {
 	if frame.StreamID == "" || !t.receipts.AllowsTunnelPort(frame.TargetPort, frame.ServiceID) {
 		return
 	}
@@ -359,7 +434,7 @@ func (t *tunnelTracker) handleOpen(ctx context.Context, hubAddr string, frame re
 				return
 			}
 			defer localConn.Close()
-			hubConn, err := remote.DialTunnelV1(dialCtx, hubAddr, t.tlsConfig, frame.StreamID)
+			hubConn, err := remote.DialTunnelV1WithDialer(dialCtx, dialFn, hubAddr, t.tlsConfig, frame.StreamID)
 			if err != nil {
 				return
 			}
