@@ -1,0 +1,593 @@
+package pages
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"inferyard/internal/provisioning"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
+)
+
+func t4SettingsState(t *testing.T, initial core.UserSettings) (*core.Service, *viewState, func(*testing.T, int)) {
+	svc, _ := newTestService(t, initial)
+	s := readyState("settings")
+	s.ctx, s.service = t.Context(), svc
+	s.applySettings(svc.Settings())
+	drain := withWindowUpdates(s, 16)
+	t.Cleanup(func() { s.clearHFMirrorProbe(); s.waitHFMirrorPersist() })
+	return svc, s, drain
+}
+
+func t4ClickWithinGroup(t *testing.T, tt *ui.Tester, groupLabel, itemLabel string) {
+	t.Helper()
+	all := tt.AccessAll()
+	for _, g := range all {
+		for _, info := range all {
+			if g.Name == groupLabel && g.Bounds.W > 0 && g.Bounds.H > 0 && info.Name == itemLabel && info.Bounds.W > 0 && info.Bounds.H > 0 && info.Bounds != g.Bounds {
+				if pt := info.Bounds.Center(); pt.X >= g.Bounds.X && pt.X <= g.Bounds.X+g.Bounds.W && pt.Y >= g.Bounds.Y && pt.Y <= g.Bounds.Y+g.Bounds.H {
+					tt.ClickAt(pt)
+					tt.Frame()
+					return
+				}
+			}
+		}
+	}
+	t.Fatalf("missing item %q inside group %q", itemLabel, groupLabel)
+}
+
+func t4RequireSubstr(t *testing.T, tt *ui.Tester, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !hasTextContaining(tt, w) {
+			t.Fatalf("missing substring %q in %v", w, tt.Texts())
+		}
+	}
+}
+
+func t4WriteExec(t *testing.T, path, content string) {
+	writeTestFile(t, path, []byte(content))
+	_ = os.Chmod(path, 0o755)
+}
+
+type t4CLIFixture struct{ tmp, home, localBin, bundledCLI string }
+type t4CLIOpts struct {
+	noBundle, prelink bool
+	pathFn            func(t4CLIFixture) string
+	probeVer, shell   string
+	probeShell        func(t4CLIFixture) string
+	beforeInit        func(t4CLIFixture)
+}
+
+func t4MountCLI(t *testing.T, o t4CLIOpts) (t4CLIFixture, *viewState, func(*testing.T, int), *ui.Tester) {
+	t.Helper()
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "studio")
+	if runtime.GOOS == "darwin" {
+		dir = filepath.Join(tmp, "InferYard Studio.app", "Contents", "MacOS")
+	}
+	f := t4CLIFixture{tmp: tmp, home: filepath.Join(tmp, "home"), localBin: filepath.Join(tmp, "home", ".local", "bin"), bundledCLI: filepath.Join(dir, "inferyard")}
+	studioExe := filepath.Join(dir, "inferyard-studio")
+	t4WriteExec(t, studioExe, "#!/bin/sh\nexit 0\n")
+	if !o.noBundle {
+		t4WriteExec(t, f.bundledCLI, "#!/bin/sh\necho 'inferyard v0.30.0'\n")
+	}
+	if o.prelink {
+		_ = os.MkdirAll(f.localBin, 0o755)
+		_ = os.Symlink(f.bundledCLI, filepath.Join(f.localBin, "inferyard"))
+	}
+	if o.beforeInit != nil {
+		o.beforeInit(f)
+	}
+	env := &core.CLILinkEnv{
+		ExecutablePath: func() (string, error) { return studioExe, nil },
+		HomeDir:        func() (string, error) { return f.home, nil },
+		PathEnv:        func() string { return o.pathFn(f) },
+		ProbeVersion:   func(context.Context, string) string { return o.probeVer },
+	}
+	if o.shell != "" {
+		env.ShellEnv = func() string { return o.shell }
+	}
+	if o.probeShell != nil {
+		env.ProbeShellPath = func(context.Context) string { return o.probeShell(f) }
+	}
+	t.Cleanup(core.SetTestCLILinkEnv(env))
+	_, s, drain := t4SettingsState(t, core.UserSettings{})
+	tt := renderThemed(s.generalSettingsView, 980, 1400)
+	t.Cleanup(tt.Close)
+	settleFrames(tt)
+	return f, s, drain, tt
+}
+
+func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
+	t.Setenv("INFERYARD_AUTH_PATH", filepath.Join(t.TempDir(), "auth.json"))
+	t.Setenv("INFERYARD_SUPABASE_URL", "off")
+	invalidateCommunityAuthDiskCache()
+	svc, s, drain := t4SettingsState(t, core.UserSettings{
+		Theme: core.ThemeSystem, Accent: core.AccentCobalt, FontSize: core.FontSizeDefault,
+		Language: core.LanguageZhHans, ReasoningMode: core.ReasoningModeOff,
+		DownloadSource: core.DownloadSourceModelScope, KeepServicesOnQuit: ptr(false),
+	})
+	t.Cleanup(func() {
+		invalidateCommunityAuthDiskCache()
+		design.SetDefaultAccent(core.AccentCobalt)
+		setActiveFontSize(core.FontSizeDefault)
+		for _, p := range []*settingPersister[string]{&s.themePersist, &s.accentPersist, &s.fontSizePersist, &s.languagePersist, &s.reasoningModePersist, &s.downloadSourcePersist} {
+			p.wait()
+		}
+		s.waitMinimizeToTrayPersist()
+		s.waitKeepServicesPersist()
+	})
+	origRoot := s.workspace
+	s.ready.CLI = core.InferyardProbe{Status: "ok", Version: ptr("1.4.0"), Source: "builtin"}
+	s.buildInfo = func() core.BuildInfo {
+		return core.BuildInfo{Version: "1.4.2", GitCommit: "0123456789abcdef", Dirty: true, BuildTime: "2026-12-18T10:20:30Z"}
+	}
+	s.nodes.activeID = "node-gpu"
+	s.nodes.snapshots = []core.NodeSnapshot{
+		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Local"}, Online: true},
+		{Record: core.NodeRecord{NodeID: "node-gpu", DisplayName: "Linux GPU", Platform: "linux/amd64"}, Online: true},
+	}
+	s.nodes.unifiedReports = []core.UnifiedReportSummary{{ReportRef: "remote://node-gpu/r1", IsRemote: true, NodeID: "node-gpu"}}
+	var nativeThemes, nativeLocales []string
+	var trayApplied []bool
+	var cleanNodeCalls, cleanCacheCalls int
+	var cleanedNodeID string
+	s.applyNativeTheme = func(m string) { nativeThemes = append(nativeThemes, m) }
+	s.applyNativeLocale = func(m string) { nativeLocales = append(nativeLocales, m) }
+	s.applyMinimizeToTray = func(on bool) error { trayApplied = append(trayApplied, on); return nil }
+	s.nodes.cleanNodeFn = func(_ context.Context, id string) (core.WorkspaceCleanupResult, *core.ApiError) {
+		cleanNodeCalls, cleanedNodeID = cleanNodeCalls+1, id
+		return core.WorkspaceCleanupResult{}, nil
+	}
+	s.nodes.cleanReportCacheFn = func(...string) (core.WorkspaceCleanupResult, *core.ApiError) {
+		cleanCacheCalls++
+		return core.WorkspaceCleanupResult{}, nil
+	}
+	tt := renderThemed(s.view, 1280, 2400)
+	defer tt.Close()
+	settleFrames(tt)
+	clickBtn := func(lbl string, last bool) { clickMatchedRole(t, tt, ui.RoleButton, lbl, last); settleFrames(tt) }
+	toggleSw := func(key string) {
+		clickMatchedRole(t, tt, ui.RoleSwitch, tr(key), false)
+		drain(t, 1)
+		settleFrames(tt)
+	}
+
+	t.Run("appearance_preferences_and_community_account", func(t *testing.T) {
+		for _, g := range []struct {
+			name, group string
+			items       [][2]string
+			got         func() (string, string)
+		}{
+			{"theme", tr("settings.appearance.mode_label"), [][2]string{{tr("common.theme.light"), core.ThemeLight}, {tr("common.theme.dark"), core.ThemeDark}, {tr("common.follow_system"), core.ThemeSystem}}, func() (string, string) { return s.themeMode, svc.Theme() }},
+			{"accent", tr("settings.appearance.accent_label"), [][2]string{{tr("settings.appearance.accent." + design.AccentTeal), design.AccentTeal}, {tr("settings.appearance.accent." + design.AccentTerracotta), design.AccentTerracotta}}, func() (string, string) { return s.accentMode, svc.Accent() }},
+			{"font_size", tr("settings.appearance.font_size_label"), [][2]string{{tr("settings.appearance.font_size.large"), design.FontSizeLarge}, {tr("settings.appearance.font_size.smaller"), design.FontSizeSmaller}}, func() (string, string) { return s.fontSizeMode, svc.FontSize() }},
+			{"language", tr("settings.language.label"), [][2]string{{tr("settings.language.en"), core.LanguageEn}, {tr("common.follow_system"), core.LanguageSystem}}, func() (string, string) { return s.languageMode, svc.Language() }},
+			{"download_source", tr("settings.download_source.label"), [][2]string{{"Hugging Face", core.DownloadSourceHuggingFace}, {"ModelScope", core.DownloadSourceModelScope}}, func() (string, string) { return s.downloadSource, svc.DownloadSource() }},
+		} {
+			for _, tc := range g.items {
+				t4ClickWithinGroup(t, tt, g.group, tc[0])
+				drain(t, 1)
+				settleFrames(tt)
+				if uiV, svcV := g.got(); uiV != tc[1] || svcV != tc[1] {
+					t.Fatalf("%s mismatch: ui=%q svc=%q want=%q", g.name, uiV, svcV, tc[1])
+				}
+			}
+		}
+		for _, want := range []string{core.ReasoningModeOn, core.ReasoningModeOff} {
+			toggleSw("dashboard.candidate.reasoning_mode_switch")
+			if s.reasoningMode != want || svc.ReasoningMode() != want {
+				t.Fatalf("reasoning_mode mismatch: ui=%q svc=%q want=%q", s.reasoningMode, svc.ReasoningMode(), want)
+			}
+		}
+		toggleSw("settings.tray.switch_label")
+		toggleSw("settings.keep_services.switch_label")
+		if !slices.Equal(nativeThemes, []string{core.ThemeLight, core.ThemeDark, core.ThemeSystem}) || !slices.Equal(nativeLocales, []string{core.LanguageEn, core.LanguageSystem}) ||
+			!s.minimizeToTray || !svc.MinimizeToTray() || !slices.Equal(trayApplied, []bool{true}) || !s.keepServicesOnQuit || !svc.EffectiveKeepServicesOnQuit() {
+			t.Fatalf("settings callbacks/switches mismatch: themes=%v locales=%v tray=%v/%v keep=%v", nativeThemes, nativeLocales, s.minimizeToTray, trayApplied, s.keepServicesOnQuit)
+		}
+
+		// Community account section: signed-out -> signed-in -> sign-out.
+		requireTexts(t, tt, tr("settings.community.signed_out_desc"))
+		requireRole(t, tt, ui.RoleButton, tr("settings.community.sign_in"))
+		requireNoRole(t, tt, ui.RoleButton, tr("settings.community.open_workspace"))
+		t4SignInSharer(t, "lab_dev")
+		settleFrames(tt)
+		requireTexts(t, tt, trf("settings.community.signed_in_desc", "login", "lab_dev"))
+		requireNoRole(t, tt, ui.RoleButton, tr("settings.community.sign_in"))
+		requireRole(t, tt, ui.RoleButton, tr("settings.community.open_workspace"))
+		clickBtn(tr("settings.community.sign_out"), false)
+		if s.community.authStatus.Authenticated {
+			t.Fatal("expected Sign Out to clear authenticated state")
+		}
+		requireRole(t, tt, ui.RoleButton, tr("settings.community.sign_in"))
+	})
+	t.Run("workspace_leave_guard_about_tab_and_multinode_danger_zone", func(t *testing.T) {
+		dirtyRoot := origRoot + "/draft"
+		replaceTextBoxInput(t, tt, tr("settings.workspace.label"), dirtyRoot, false)
+		requireTexts(t, tt, tr("common.unsaved_changes"))
+		clickBtn(tr("nav.overview"), false)
+		requireRole(t, tt, ui.RoleAlertDialog, tr("settings.discard.label"))
+		requireTexts(t, tt, tr("settings.discard.title"))
+		clickBtn(tr("settings.discard.cancel"), true)
+		if !s.workspaceEdited() || !s.settingsUnsaved() || s.settingsLeaveConfirm || s.selected != "settings" || s.workspace != dirtyRoot {
+			t.Fatalf("leave-guard Cancel failed: confirm=%v selected=%q ws=%q", s.settingsLeaveConfirm, s.selected, s.workspace)
+		}
+		clickBtn(tr("nav.overview"), false)
+		clickBtn(tr("settings.discard.confirm"), true)
+		if s.settingsLeaveConfirm || s.selected != "overview" || s.workspace != origRoot || s.workspaceEdited() {
+			t.Fatalf("leave-guard Discard failed: confirm=%v selected=%q ws=%q", s.settingsLeaveConfirm, s.selected, s.workspace)
+		}
+
+		// About tab (version/commit/copy/feedback) & multi-node Danger Zone dialogs.
+		s.selected = "settings"
+		settleFrames(tt)
+		overlayClickSettle(t, tt, tr("settings.tab.about"))
+		requireTexts(t, tt, tr("settings.about.title"), "v1.4.2", "v1.4.0", "2026-12-18 10:20:30 UTC")
+		t4RequireSubstr(t, tt, "0123", "-dirty")
+		clickBtn(tr("settings.about.copy"), false)
+		clickBtn(tr("feedback.action.send"), false)
+		if clip := tt.Clipboard(); s.settingsTab != settingsTabAbout || !s.feedbackDialog.open || !strings.Contains(clip, "InferYard Studio") || !strings.Contains(clip, "0123456789abcdef-dirty") {
+			t.Fatalf("About tab actions failed: tab=%d fbOpen=%v clip=%q", s.settingsTab, s.feedbackDialog.open, clip)
+		}
+		requireTexts(t, tt, tr("feedback.dialog.title"))
+		overlayClickSettle(t, tt, tr("common.close"))
+		overlayClickSettle(t, tt, tr("settings.tab.general"))
+		for _, d := range []struct {
+			btn, title string
+			openFlag   *bool
+			calls      *int
+		}{
+			{tr("nodes.settings.clean_current"), trf("nodes.settings.clean_node_title", "node", "Linux GPU"), &s.nodes.cleanNodeConfirm, &cleanNodeCalls},
+			{tr("nodes.settings.clean_cache"), "", &s.nodes.cleanCacheConfirm, &cleanCacheCalls},
+		} {
+			clickBtn(d.btn, false)
+			opened := *d.openFlag && (d.title == "" || tt.HasText(d.title))
+			clickBtn(tr("common.cancel"), true)
+			canceled := !*d.openFlag && *d.calls == 0
+			clickBtn(d.btn, false)
+			clickMatchedRole(t, tt, ui.RoleButton, d.btn, true)
+			drain(t, 2)
+			settleFrames(tt)
+			if !opened || !canceled || *d.openFlag || *d.calls != 1 {
+				t.Fatalf("danger dialog %q failed: opened=%v canceled=%v open=%v calls=%d", d.btn, opened, canceled, *d.openFlag, *d.calls)
+			}
+		}
+		if cleanedNodeID != "node-gpu" {
+			t.Fatalf("cleanedNodeID=%q want=node-gpu", cleanedNodeID)
+		}
+	})
+}
+
+func TestSettingsUpdateDialogStatesHeadless(t *testing.T) {
+	prevOpenPath := openUpdatePathFunc
+	t.Cleanup(func() { openUpdatePathFunc = prevOpenPath })
+	var openedPaths []string
+	openUpdatePathFunc = func(path string) error { openedPaths = append(openedPaths, path); return nil }
+
+	s := readyState("settings")
+	s.ctx, s.settingsLoaded = t.Context(), true
+	drain, rel := withWindowUpdates(s, 8), testUpdateRelease("0.9.9")
+	rel.PublishedAt = "2026-12-18T00:00:00Z"
+	var checkCalls, startCalls, cancelCalls, applyCalls int
+	var gotConfirmStop bool
+	mk := func(st string, seq uint64) core.UpdateState {
+		return core.UpdateState{State: st, Seq: seq, CurrentVersion: "0.9.8", CanSelfUpdate: true, Release: rel}
+	}
+	s.updateState = core.UpdateState{State: core.UpdateIdle, Seq: 1, CurrentVersion: "0.9.8"}
+	s.updateCheckFn = func(context.Context) (core.UpdateState, error) {
+		checkCalls++
+		return core.UpdateState{State: core.UpdateUpToDate, Seq: s.updateState.Seq + 1, CurrentVersion: "0.9.8"}, nil
+	}
+	s.updateStartFn = func() { startCalls++ }
+	s.updateCancelFn = func() core.UpdateState { cancelCalls++; return mk(core.UpdateAvailable, s.updateState.Seq+1) }
+	s.updateApplyFn = func(_ context.Context, confirmStop bool) (core.UpdateState, error) {
+		applyCalls, gotConfirmStop = applyCalls+1, confirmStop
+		return mk(core.UpdateApplying, s.updateState.Seq+1), nil
+	}
+	tt := renderThemed(s.view, 1280, 2400)
+	defer tt.Close()
+	settleFrames(tt)
+	apply := func(st core.UpdateState) { s.applyUpdateState(st); settleFrames(tt) }
+	btn := func(key string, last bool, n int) {
+		clickMatchedRole(t, tt, ui.RoleButton, tr(key), last)
+		drain(t, n)
+		settleFrames(tt)
+	}
+
+	// Row Check -> UpToDate + changelog -> Close -> Idle Check -> Checking + Close -> Row View.
+	btn("update.action.check", false, 1)
+	requireTexts(t, tt, tr("update.dialog.up_to_date_msg"))
+	btn("update.prompt.view_changelog", true, 0)
+	btn("common.close", true, 0)
+	if s.updateDialogOpen || checkCalls != 1 || s.updateState.State != core.UpdateUpToDate || !slices.Contains(tt.OpenedURLs(), core.DefaultReleasesURL) {
+		t.Fatalf("UpToDate flow failed: open=%v calls=%d state=%q", s.updateDialogOpen, checkCalls, s.updateState.State)
+	}
+	s.updateState, s.updateDialogOpen = core.UpdateState{State: core.UpdateIdle, Seq: 10, CurrentVersion: "0.9.8"}, true
+	settleFrames(tt)
+	requireTexts(t, tt, tr("update.dialog.idle_msg"))
+	btn("update.action.check", true, 1)
+	apply(core.UpdateState{State: core.UpdateChecking, Seq: 20, CurrentVersion: "0.9.8", ManualCheck: true})
+	requireRole(t, tt, ui.RoleProgress, tr("update.progress.checking"))
+	requireTexts(t, tt, tr("update.dialog.checking_msg"))
+	btn("common.close", true, 0)
+	apply(mk(core.UpdateAvailable, 21))
+	btn("update.action.view", false, 0)
+	btn("update.action.open_release", true, 0)
+	btn("update.action.update_now", true, 0)
+	if !s.updateDialogOpen || checkCalls != 2 || startCalls != 1 || !slices.Contains(tt.OpenedURLs(), rel.ReleaseURL) {
+		t.Fatalf("Available self-update mismatch: open=%v check=%d start=%d", s.updateDialogOpen, checkCalls, startCalls)
+	}
+	apply(core.UpdateState{State: core.UpdateAvailable, Seq: 22, CurrentVersion: "0.9.8", SelfUpdateBlock: "Install manually via Homebrew Cask", Release: rel})
+	requireTexts(t, tt, "Install manually via Homebrew Cask")
+	requireNoRole(t, tt, ui.RoleButton, tr("update.action.update_now"))
+	apply(core.UpdateState{State: core.UpdateDownloading, Seq: 23, CurrentVersion: "0.9.8", CanSelfUpdate: true, Release: rel, DownloadedBytes: 5 << 20, TotalBytes: ptr(int64(10 << 20)), BytesPerSecond: ptr(float64(1 << 20))})
+	requireRole(t, tt, ui.RoleProgress, tr("update.progress.downloading"))
+	btn("common.action.cancel_download", true, 0)
+	apply(mk(core.UpdateVerifying, 30))
+	requireRole(t, tt, ui.RoleProgress, tr("update.progress.verifying"))
+	requireTexts(t, tt, tr("update.dialog.verifying_msg"))
+	btn("common.cancel", true, 0)
+	if cancelCalls != 2 || s.updateState.State != core.UpdateAvailable {
+		t.Fatalf("cancel mismatch: calls=%d state=%q", cancelCalls, s.updateState.State)
+	}
+	apply(core.UpdateState{State: core.UpdateError, Seq: 40, CurrentVersion: "0.9.8", CanSelfUpdate: true, Release: rel, ErrorCode: "update_download_failed", ErrorMessage: "Checksum mismatch", FallbackPath: "/tmp/InferYard-0.9.9.dmg"})
+	requireTexts(t, tt, "Checksum mismatch")
+	btn("update.action.open_package", true, 0)
+	btn("common.retry", true, 0)
+	if !slices.Equal(openedPaths, []string{"/tmp/InferYard-0.9.9.dmg"}) || startCalls != 2 || checkCalls != 2 {
+		t.Fatalf("download error mismatch: paths=%v start=%d check=%d", openedPaths, startCalls, checkCalls)
+	}
+	apply(core.UpdateState{State: core.UpdateError, Seq: 41, CurrentVersion: "0.9.8", ErrorCode: "update_network_error", ErrorMessage: "Gateway unreachable"})
+	requireTexts(t, tt, "Gateway unreachable")
+	requireNoRole(t, tt, ui.RoleButton, tr("update.action.open_package"))
+	btn("common.retry", true, 1)
+	apply(core.UpdateState{State: core.UpdateReadyToApply, Seq: 50, CurrentVersion: "0.9.8", CanSelfUpdate: true, Release: rel, Workloads: core.UpdateActiveWorkloads{ActiveRuns: 2, ActiveDownloads: 1}})
+	requireTexts(t, tt, trf("update.workload.both", "runs", 2, "downloads", 1))
+	requireRole(t, tt, ui.RoleButton, tr("update.action.later"))
+	btn("update.action.stop_and_install", true, 1)
+	if checkCalls != 3 || applyCalls != 1 || !gotConfirmStop || s.updateState.State != core.UpdateApplying {
+		t.Fatalf("retry/apply mismatch: checks=%d apply=%d confirmStop=%v state=%q", checkCalls, applyCalls, gotConfirmStop, s.updateState.State)
+	}
+	requireRole(t, tt, ui.RoleProgress, tr("update.progress.applying"))
+	requireTexts(t, tt, tr("update.status.applying"))
+}
+
+func TestSettingsCLILinkHeadless(t *testing.T) {
+	t.Run("nil_service_and_release_missing_cli", func(t *testing.T) {
+		s := readyState("settings")
+		s.ctx, s.service = t.Context(), nil
+		tt := renderThemed(s.generalSettingsView, 980, 1400)
+		defer tt.Close()
+		settleFrames(tt)
+		t4RequireSubstr(t, tt, tr("settings.cli.title"), tr("settings.cli.status.not_bundled"))
+		requireNoRole(t, tt, ui.RoleButton, tr("settings.cli.action.install"))
+		requireNoRole(t, tt, ui.RoleButton, tr("settings.cli.action.takeover"))
+
+		setTestCoreVersion(t, "0.0.61")
+		_, _, _, tt2 := t4MountCLI(t, t4CLIOpts{noBundle: true, pathFn: func(t4CLIFixture) string { return "/usr/bin:/bin" }})
+		t4RequireSubstr(t, tt2, tr("settings.cli.status.missing_release"))
+		if hasTextContaining(tt2, tr("settings.cli.status.not_bundled")) {
+			t.Fatal("release build must not show not_bundled copy")
+		}
+	})
+	if runtime.GOOS == "windows" {
+		return
+	}
+	t.Run("install_linked_conflicts_and_path_configure", func(t *testing.T) {
+		localPath := func(f t4CLIFixture) string { return f.localBin + ":/usr/bin" }
+		shadowPath := func(f t4CLIFixture) string { return filepath.Join(f.tmp, "usr-local-bin") + ":" + f.localBin }
+		sysPath := func(t4CLIFixture) string { return "/usr/bin:/bin" }
+		clickDrain := func(tt *ui.Tester, drain func(*testing.T, int), key string) {
+			click(t, tt, tr(key))
+			drain(t, 1)
+			settleFrames(tt)
+		}
+		assertBtns := func(tt *ui.Tester, have, lack []string) {
+			for _, k := range have {
+				requireRole(t, tt, ui.RoleButton, tr(k))
+			}
+			for _, k := range lack {
+				requireNoRole(t, tt, ui.RoleButton, tr(k))
+			}
+		}
+		// 1-2. Not linked -> Install creates symlink; standalone conflict -> Takeover links cleanly.
+		f, s, drain, tt := t4MountCLI(t, t4CLIOpts{pathFn: localPath})
+		t4RequireSubstr(t, tt, tr("settings.cli.badge.not_linked"))
+		clickDrain(tt, drain, "settings.cli.action.install")
+		linkPath := filepath.Join(f.localBin, "inferyard")
+		if _, err := os.Readlink(linkPath); err != nil || s.cliLink.status.State != core.CLILinkLinked {
+			t.Fatalf("install failed: err=%v status=%+v", err, s.cliLink.status)
+		}
+		t4RequireSubstr(t, tt, tr("settings.cli.badge.linked"), linkPath)
+		assertBtns(tt, []string{"settings.cli.action.refresh"}, []string{"settings.cli.action.install", "settings.cli.action.takeover"})
+		f2, s2, drain2, tt2 := t4MountCLI(t, t4CLIOpts{
+			pathFn: localPath, probeVer: "0.21.0",
+			beforeInit: func(f t4CLIFixture) {
+				t4WriteExec(t, filepath.Join(f.localBin, "inferyard"), "#!/bin/sh\necho 'inferyard v0.21.0'\n")
+			},
+		})
+		t4RequireSubstr(t, tt2, tr("settings.cli.badge.conflict"), filepath.Join(f2.localBin, "inferyard"), "0.21.0")
+		clickDrain(tt2, drain2, "settings.cli.action.takeover")
+		if s2.cliLink.status.State != core.CLILinkLinked {
+			t.Fatalf("takeover failed: %+v", s2.cliLink.status)
+		}
+		assertBtns(tt2, nil, []string{"settings.cli.action.takeover"})
+		// 3-4. Stale cache install refuses overwrite; custom earlier PATH shadow hides takeover & toasts conflict_remains.
+		f3, s3, drain3, tt3 := t4MountCLI(t, t4CLIOpts{pathFn: localPath, probeVer: "0.20.0"})
+		stalePath := filepath.Join(f3.localBin, "inferyard")
+		t4WriteExec(t, stalePath, "#!/bin/sh\necho 'inferyard v0.20.0'\n")
+		s3.pendingToasts = nil
+		clickDrain(tt3, drain3, "settings.cli.action.install")
+		if info, err := os.Lstat(stalePath); err != nil || info.Mode()&os.ModeSymlink != 0 || s3.cliLink.status.State != core.CLILinkConflict ||
+			len(s3.pendingToasts) == 0 || s3.pendingToasts[len(s3.pendingToasts)-1].Kind != toastKindDanger || strings.Contains(s3.pendingToasts[len(s3.pendingToasts)-1].Title, tr("settings.cli.toast.linked")) {
+			t.Fatalf("stale install must refuse overwrite: err=%v status=%+v toasts=%+v", err, s3.cliLink.status, s3.pendingToasts)
+		}
+		assertBtns(tt3, []string{"settings.cli.action.takeover"}, nil)
+		f4, s4, drain4, tt4 := t4MountCLI(t, t4CLIOpts{pathFn: shadowPath, probeVer: "0.19.0"})
+		customCLI := filepath.Join(f4.tmp, "usr-local-bin", "inferyard")
+		t4WriteExec(t, customCLI, "#!/bin/sh\necho 'inferyard v0.19.0'\n")
+		s4.pendingToasts = nil
+		clickDrain(tt4, drain4, "settings.cli.action.install")
+		if s4.cliLink.status.State != core.CLILinkConflict || len(s4.pendingToasts) == 0 || s4.pendingToasts[len(s4.pendingToasts)-1].Title != trf("settings.cli.toast.conflict_remains", "path", customCLI) {
+			t.Fatalf("shadowed install mismatch: status=%+v toasts=%+v", s4.cliLink.status, s4.pendingToasts)
+		}
+		assertBtns(tt4, []string{"settings.cli.action.refresh"}, []string{"settings.cli.action.takeover"})
+		// 5. Linked not in PATH: zsh Configure PATH updates ~/.zshrc; unsupported shell keeps Copy only.
+		_, s5, drain5, tt5 := t4MountCLI(t, t4CLIOpts{
+			prelink: true, pathFn: sysPath, shell: "/bin/zsh",
+			probeShell: func(f t4CLIFixture) string {
+				if raw, err := os.ReadFile(filepath.Join(f.home, ".zshrc")); err == nil && strings.Contains(string(raw), ".local/bin") {
+					return f.localBin + ":/usr/bin:/bin"
+				}
+				return "/usr/bin:/bin"
+			},
+		})
+		t4RequireSubstr(t, tt5, tr("settings.cli.badge.path_needed"))
+		assertBtns(tt5, []string{"settings.cli.action.configure_path", "settings.cli.action.copy_path"}, nil)
+		s5.pendingToasts = nil
+		clickDrain(tt5, drain5, "settings.cli.action.configure_path")
+		if s5.cliLink.status.State != core.CLILinkLinked || len(s5.pendingToasts) == 0 || s5.pendingToasts[len(s5.pendingToasts)-1].Title != trf("settings.cli.toast.linked_profile_updated", "file", "~/.zshrc") {
+			t.Fatalf("configure PATH failed: status=%+v toasts=%+v", s5.cliLink.status, s5.pendingToasts)
+		}
+		assertBtns(tt5, nil, []string{"settings.cli.action.configure_path"})
+		_, _, _, tt6 := t4MountCLI(t, t4CLIOpts{prelink: true, pathFn: sysPath, shell: "/opt/bin/nu"})
+		assertBtns(tt6, []string{"settings.cli.action.copy_path"}, []string{"settings.cli.action.configure_path"})
+	})
+}
+
+func TestSettingsHFMirrorHeadless(t *testing.T) {
+	t.Run("toggle_manual_probe_env_override_and_proxy_independence", func(t *testing.T) {
+		t.Setenv("HF_ENDPOINT", "")
+		svc, s, drain := t4SettingsState(t, core.UserSettings{UseHFMirror: ptr(false)})
+		probedCh := make(chan string, 8)
+		var wantUnreachable atomic.Bool
+		t.Cleanup(core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
+			probedCh <- opts.Endpoint
+			if wantUnreachable.Load() {
+				return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeUnreachable, HTTPStatus: 502, Cause: "upstream_http_error"}
+			}
+			return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeActive, HTTPStatus: 200}
+		}))
+		tt := renderThemed(s.generalSettingsView, 980, 1200)
+		defer tt.Close()
+		settleFrames(tt)
+		act := func(uiT *ui.Tester, d func(*testing.T, int), key string, n int) {
+			click(t, uiT, tr(key))
+			d(t, n)
+			settleFrames(uiT)
+		}
+		// Manual Test while switch off probes directly without toggling setting; enable + proxy save/clear preserves active probe.
+		act(tt, drain, "settings.hf_mirror.probe_action", 1)
+		t4RequireSubstr(t, tt, trf("settings.hf_mirror.status.active", "host", provisioning.HFMirrorHost))
+		if svc.UseHFMirror() || s.useHFMirror || hasTextContaining(tt, "cas-bridge.xethub.hf.co") {
+			t.Fatalf("unexpected manual probe state: svc=%v ui=%v", svc.UseHFMirror(), s.useHFMirror)
+		}
+		act(tt, drain, "settings.hf_mirror.switch_label", 2)
+		s.downloadProxy = "http://127.0.0.1:7890"
+		settleFrames(tt)
+		act(tt, drain, "settings.proxy.save", 2)
+		act(tt, drain, "settings.proxy.clear", 2)
+		if snap := s.hfMirrorProbe.snapshot(); !svc.UseHFMirror() || !snap.hasResult || snap.result.Status != provisioning.HFMirrorProbeActive {
+			t.Fatalf("direct mirror disturbed by proxy save/clear: snap=%+v", snap)
+		}
+		// Unreachable probe shows status without origin redirect warning; turning switch off clears state.
+		wantUnreachable.Store(true)
+		act(tt, drain, "settings.hf_mirror.probe_action", 1)
+		unreachableText := trf("settings.hf_mirror.status.unreachable", "host", provisioning.HFMirrorHost)
+		t4RequireSubstr(t, tt, unreachableText)
+		act(tt, drain, "settings.hf_mirror.switch_label", 1)
+		if snap := s.hfMirrorProbe.snapshot(); svc.UseHFMirror() || snap.probing || snap.hasResult || hasTextContaining(tt, "huggingface.co") || hasTextContaining(tt, unreachableText) ||
+			len(probedCh) != 3 || <-probedCh != core.HFMirrorEndpoint || <-probedCh != core.HFMirrorEndpoint || <-probedCh != core.HFMirrorEndpoint {
+			t.Fatalf("expected mirror cleared & 3 direct probes: snap=%+v", snap)
+		}
+		t.Setenv("HF_ENDPOINT", "https://mirror.corp.example/hf")
+		wantUnreachable.Store(false)
+		_, sEnv, drainEnv := t4SettingsState(t, core.UserSettings{})
+		ttEnv := renderThemed(sEnv.generalSettingsView, 980, 1100)
+		defer ttEnv.Close()
+		settleFrames(ttEnv)
+		t4RequireSubstr(t, ttEnv, "https://mirror.corp.example/hf")
+		act(ttEnv, drainEnv, "settings.hf_mirror.probe_action", 1)
+		if ep := <-probedCh; ep != "https://mirror.corp.example/hf" {
+			t.Fatalf("expected env endpoint probed, got %q", ep)
+		}
+		t4RequireSubstr(t, ttEnv, "mirror.corp.example")
+	})
+
+	t.Run("inflight_cancel_and_external_refresh_isolation", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, envEndpoint    string
+			initialOn, triggerUI bool
+			patch                map[string]json.RawMessage
+			wantCancel           bool
+		}{
+			{"disable_ui_cancels", "", false, true, nil, true},
+			{"unrelated_theme_preserves", "", false, false, map[string]json.RawMessage{"theme": json.RawMessage(`"dark"`)}, false},
+			{"external_proxy_preserves", "", true, false, map[string]json.RawMessage{"download_proxy": json.RawMessage(`"http://127.0.0.1:7890"`)}, false},
+			{"external_disable_with_env_cancels", "https://mirror.example.org", true, false, map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")}, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("HF_ENDPOINT", tc.envEndpoint)
+				svc, s, drain := t4SettingsState(t, core.UserSettings{UseHFMirror: ptr(tc.initialOn)})
+				entered, release := make(chan struct{}, 4), make(chan struct{})
+				var canceled atomic.Bool
+				t.Cleanup(core.SetTestProbeHFMirror(func(ctx context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
+					entered <- struct{}{}
+					select {
+					case <-ctx.Done():
+						canceled.Store(true)
+						return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeUnreachable, Cause: "cancelled"}
+					case <-release:
+						return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeActive, HTTPStatus: 200}
+					}
+				}))
+				if tc.triggerUI {
+					tt := renderThemed(s.generalSettingsView, 980, 1100)
+					defer tt.Close()
+					settleFrames(tt)
+					click(t, tt, tr("settings.hf_mirror.switch_label"))
+					<-entered
+					drain(t, 1)
+					if !s.hfMirrorProbe.snapshot().probing {
+						t.Fatal("expected probing=true while in flight")
+					}
+					click(t, tt, tr("settings.hf_mirror.switch_label"))
+					close(release)
+					drain(t, 1)
+				} else {
+					s.startHFMirrorProbe(tc.initialOn)
+					<-entered
+					updated, apiErr := svc.UpdateSettings(tc.patch)
+					if apiErr != nil {
+						t.Fatalf("UpdateSettings: %+v", apiErr)
+					}
+					s.applySettings(updated)
+					if !tc.wantCancel {
+						close(release)
+						drain(t, 1)
+					}
+				}
+				if tc.wantCancel {
+					for d := time.Now().Add(2 * time.Second); !canceled.Load() && time.Now().Before(d); time.Sleep(10 * time.Millisecond) {
+					}
+				}
+				if snap := s.hfMirrorProbe.snapshot(); tc.wantCancel && (!canceled.Load() || snap.probing || snap.hasResult) {
+					t.Fatalf("expected canceled & cleared probe: canceled=%v snap=%+v", canceled.Load(), snap)
+				} else if !tc.wantCancel && (canceled.Load() || !snap.hasResult || snap.result.Status != provisioning.HFMirrorProbeActive) {
+					t.Fatalf("expected probe preserved: canceled=%v snap=%+v", canceled.Load(), snap)
+				}
+			})
+		}
+	})
+}

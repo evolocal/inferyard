@@ -3,46 +3,30 @@
 package core
 
 import (
-	"math"
 	"os"
-	"strings"
+	"os/exec"
+	"strconv"
 	"syscall"
 )
 
-type fileInodeKey struct {
-	dev uint64
-	ino uint64
-}
-
-func DiskFreeBytesForPath(path string) *int64 {
-	if strings.TrimSpace(path) == "" {
-		return nil
+func finalizeUnixPlatformUpdate(plan platformApplyPlan, target, errKey string, openApp bool) error {
+	if plan.StagingDir != "" {
+		_ = os.RemoveAll(plan.StagingDir)
 	}
-	resolved, err := canonical(path)
-	if err != nil {
-		return nil
+	if plan.Shutdown != nil {
+		_ = plan.Shutdown()
 	}
-	if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
-		return nil
+	if !plan.SkipRelaunch {
+		execLine := pickStr(openApp, `exec open -n "$target"`, `exec "$target"`)
+		script := `pid="$1"; target="$2"; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i+1)); done; ` + execLine
+		cmd := exec.Command("/bin/sh", "-c", script, "relaunch", strconv.Itoa(os.Getpid()), target)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			return newUpdateErr("update_relaunch_failed", errKey, err)
+		}
 	}
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(resolved, &stat); err != nil || stat.Bsize <= 0 {
-		return nil
+	if plan.RequestQuit != nil {
+		plan.RequestQuit()
 	}
-	bsize, bavail := uint64(stat.Bsize), uint64(stat.Bavail)
-	if bavail > math.MaxInt64/bsize {
-		return nil
-	}
-	return ptr(int64(bavail * bsize))
-}
-
-func fileInodeLinks(_ string, info os.FileInfo) (fileInodeKey, uint64, bool) {
-	if info == nil {
-		return fileInodeKey{}, 1, false
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || st == nil || st.Nlink == 0 {
-		return fileInodeKey{}, 1, false
-	}
-	return fileInodeKey{dev: uint64(st.Dev), ino: uint64(st.Ino)}, uint64(st.Nlink), true
+	return nil
 }

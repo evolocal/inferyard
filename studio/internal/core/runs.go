@@ -12,6 +12,7 @@ import (
 	iyconfig "inferyard/internal/config"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
 	"inferyard/internal/preparation"
 	iyprogress "inferyard/internal/progress"
 	"inferyard/internal/provisioning"
@@ -26,6 +27,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"sort"
@@ -35,8 +37,6 @@ import (
 	"sync/atomic"
 	"time"
 )
-
-// --- Run & Progress Types ---
 
 type RunScore struct {
 	Passed     int64    `json:"passed"`
@@ -81,20 +81,17 @@ type RunSummary struct {
 	FinishedAt   *string   `json:"finished_at"`
 	Resumable    bool      `json:"resumable"`
 }
-
 type BatchSummary struct {
 	BatchId string       `json:"batch_id"`
 	Path    string       `json:"path"`
 	Runs    []RunSummary `json:"runs"`
 }
-
 type RunHistoryResponse struct {
 	ResultsRoot    *string        `json:"results_root"`
 	ScannedAt      string         `json:"scanned_at"`
 	Batches        []BatchSummary `json:"batches"`
 	StandaloneRuns []RunSummary   `json:"standalone_runs"`
 }
-
 type RunExit struct {
 	ExitCode     int64    `json:"exit_code"`
 	CliStatus    *string  `json:"cli_status"`
@@ -102,7 +99,6 @@ type RunExit struct {
 	StopReason   *string  `json:"stop_reason"`
 	Limitations  []string `json:"limitations"`
 }
-
 type RunTask struct {
 	CandidatePath    *string           `json:"candidate_path,omitempty"`
 	ModelName        string            `json:"model_name,omitempty"`
@@ -130,7 +126,6 @@ type RunTask struct {
 	Exit             *RunExit          `json:"exit"`
 	Error            *ApiError         `json:"error"`
 }
-
 type CaseProgress struct {
 	CaseId          string   `json:"case_id"`
 	PlanIndex       *int64   `json:"plan_index"`
@@ -145,7 +140,6 @@ type CaseProgress struct {
 	Response        *string  `json:"response,omitempty"`
 	ReferenceAnswer *string  `json:"reference_answer,omitempty"`
 }
-
 type RunProgress struct {
 	Phase         *string        `json:"phase"`
 	Done          int64          `json:"done"`
@@ -154,11 +148,7 @@ type RunProgress struct {
 	LastSeq       int64          `json:"last_seq"`
 	Cases         []CaseProgress `json:"cases"`
 }
-
-type ResourceSource struct {
-	Metric, Collector, Name, ClockID, Unit, Semantics string
-}
-
+type ResourceSource struct{ Metric, Collector, Name, ClockID, Unit, Semantics string }
 type ResourceSample struct {
 	Source         ResourceSource `json:"source"`
 	Seq            int64          `json:"seq"`
@@ -170,52 +160,40 @@ type ResourceSample struct {
 	Value          *float64       `json:"value"`
 	MissingReason  *string        `json:"missing_reason"`
 }
-
 type StartRunsRequest struct {
 	ConfigPaths        []string `json:"config_paths"`
 	AllowSingleBundle  *bool    `json:"allow_single_bundle"`
 	InitialExclusivity string   `json:"initial_exclusivity,omitempty"`
 }
-
 type ResumeRunRequest struct {
 	FromRun     string  `json:"from_run"`
 	EndpointUrl *string `json:"endpoint_url"`
 	ServerPid   *int64  `json:"server_pid"`
 }
-
 type RunTaskDetail struct {
 	Task      RunTask          `json:"task"`
 	Progress  *RunProgress     `json:"progress"`
 	Resources []ResourceSample `json:"resources"`
 }
-
 type ProgressResponse struct {
 	Status   inferyard.ExitStatus         `json:"status"`
 	ExitCode int                          `json:"exit_code"`
 	Progress *inferyard.WorkspaceProgress `json:"progress"`
 }
-
 type CandidateAssets struct {
 	ModelPath          string `json:"model_path"`
 	EnginePath         string `json:"engine_path"`
 	InstallationSHA256 string `json:"installation_sha256,omitempty"`
 }
-
 type LocalCandidateRequest struct {
-	ModelName, EngineName string
-	Bundles               []string
-	ServicePID            int64
-	Endpoint              string
-	ReasoningMode         string
+	ModelName, EngineName, Endpoint, ReasoningMode string
+	Bundles                                        []string
+	ServicePID                                     int64
 }
-
 type CandidateRun struct {
-	CandidatePath string
-	Bundle        string
-	Family        string
-	Description   *inferyard.CandidateDescription
+	CandidatePath, Bundle, Family string
+	Description                   *inferyard.CandidateDescription
 }
-
 type CandidateRunsRequest struct {
 	Candidates                 []CandidateRun
 	AllowSingleBundle          bool
@@ -226,16 +204,10 @@ type CandidateRunsRequest struct {
 	InitialExclusivityEvidence *ExclusivityEvidence `json:"-"`
 }
 
-// --- Run Queue & Standard Execution ---
-
 const (
-	studioDirtyRecoveryNote       = "studio_replaced_service_process"
-	maxRetainedTerminalRunDetails = 8
-	liveProgressInterval          = 50 * time.Millisecond
-	fallbackDiscoveryInterval     = 25 * time.Millisecond
-	fallbackTailInterval          = 200 * time.Millisecond
-	fallbackStreamedInterval      = 3 * time.Second
-	exclusivityPollInterval       = 3 * time.Second
+	studioDirtyRecoveryNote, maxRetainedTerminalRunDetails                = "studio_replaced_service_process", 8
+	liveProgressInterval, fallbackDiscoveryInterval, fallbackTailInterval = 50 * time.Millisecond, 25 * time.Millisecond, 200 * time.Millisecond
+	fallbackStreamedInterval, exclusivityPollInterval                     = 3 * time.Second, 3 * time.Second
 )
 
 var (
@@ -244,22 +216,17 @@ var (
 )
 
 type runEntry struct {
-	Task               RunTask
-	Progress           *RunProgress
-	Resources          []ResourceSample
-	root               string
-	cancel             context.CancelFunc
-	recordRoot         string
-	commandActive      bool
-	local              *candidateRunState
-	initialExclusivity string
-	initialEvidence    *ExclusivityEvidence
-	probeEndpoint      string
-	probePID           int
-	resumeEndpoint     string
-	resumeServerPID    *int
+	Task                                                    RunTask
+	Progress                                                *RunProgress
+	Resources                                               []ResourceSample
+	root, initialExclusivity, probeEndpoint, resumeEndpoint string
+	cancel                                                  context.CancelFunc
+	commandActive                                           bool
+	local                                                   *candidateRunState
+	initialEvidence                                         *ExclusivityEvidence
+	probePID                                                int
+	resumeServerPID                                         *int
 }
-
 type candidateRunState struct {
 	candidate, family, group, boundDir string
 	reused, bound                      *EngineState
@@ -272,36 +239,36 @@ func lightweightRunProgress(p *RunProgress) RunProgress {
 	if p == nil {
 		return RunProgress{}
 	}
-	out := RunProgress{
-		Phase: cloneValPtr(p.Phase), Total: cloneValPtr(p.Total), Done: p.Done,
-		CurrentCaseId: cloneValPtr(p.CurrentCaseId), LastSeq: p.LastSeq,
-	}
-	if len(p.Cases) > 0 {
-		out.Cases = make([]CaseProgress, len(p.Cases))
-		for i, c := range p.Cases {
-			c.Prompt, c.ReferenceAnswer, c.Response = nil, nil, nil
-			out.Cases[i] = c
-		}
+	out := RunProgress{Phase: cloneValPtr(p.Phase), Total: cloneValPtr(p.Total), Done: p.Done, CurrentCaseId: cloneValPtr(p.CurrentCaseId), LastSeq: p.LastSeq, Cases: slices.Clone(p.Cases)}
+	for i := range out.Cases {
+		out.Cases[i].Prompt, out.Cases[i].ReferenceAnswer, out.Cases[i].Response = nil, nil, nil
 	}
 	return out
 }
-
 func (s *Service) pruneTerminalRunsLocked() {
-	term := 0
-	for i := len(s.runs) - 1; i >= 0; i-- {
+	for i, term := len(s.runs)-1, 0; i >= 0; i-- {
 		if r := s.runs[i]; r != nil && terminal(r.Task.State) {
 			if term++; term > maxRetainedTerminalRunDetails {
 				r.Resources = nil
 				if r.Progress != nil {
-					trimmed := lightweightRunProgress(r.Progress)
-					r.Progress = &trimmed
+					r.Progress = ptr(lightweightRunProgress(r.Progress))
 				}
 			}
 		}
 	}
 }
-
-func (s *Service) enqueueRunsLocked(entries []*runEntry) []RunTask {
+func (s *Service) submitRuns(sweepID string, requireIdle bool, dup func(*runEntry) bool, entries []*runEntry) ([]RunTask, *ApiError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.admitRunForLocked(sweepID); err != nil {
+		return nil, err
+	}
+	if requireIdle && s.runsActiveLocked() {
+		return nil, Err("run_active")
+	}
+	if dup != nil && slices.ContainsFunc(s.runs, func(t *runEntry) bool { return !terminal(t.Task.State) && dup(t) }) {
+		return nil, Conflict("queue_duplicate")
+	}
 	out := make([]RunTask, 0, len(entries))
 	for _, t := range entries {
 		s.runs = append(s.runs, t)
@@ -310,9 +277,8 @@ func (s *Service) enqueueRunsLocked(entries []*runEntry) []RunTask {
 	}
 	s.pruneTerminalRunsLocked()
 	s.signal()
-	return out
+	return out, nil
 }
-
 func (s *Service) StartRuns(req StartRunsRequest) ([]RunTask, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
@@ -323,8 +289,8 @@ func (s *Service) StartRuns(req StartRunsRequest) ([]RunTask, *ApiError) {
 	if results == nil {
 		return nil, Conflict("settings_incomplete")
 	}
-	entries := make([]*runEntry, 0, len(req.ConfigPaths))
-	seen, bundles, excl := map[string]bool{}, map[string]bool{}, pickStr(strings.TrimSpace(req.InitialExclusivity) == ExclusivityExternal, ExclusivityExternal, "")
+	entries, seen, bundles := make([]*runEntry, 0, len(req.ConfigPaths)), map[string]bool{}, map[string]bool{}
+	excl := pickStr(strings.TrimSpace(req.InitialExclusivity) == ExclusivityExternal, ExclusivityExternal, "")
 	for _, p := range req.ConfigPaths {
 		config, root, bundle, e := readConfig(p)
 		if e != nil || seen[config] || bundles[bundle] {
@@ -335,24 +301,12 @@ func (s *Service) StartRuns(req StartRunsRequest) ([]RunTask, *ApiError) {
 		}
 		seen[config], bundles[bundle] = true, true
 		entries = append(entries, &runEntry{
-			Task: RunTask{
-				TaskId: uuid(), Kind: "run", State: "starting", Queued: true,
-				ConfigPath: &config, Bundle: &bundle, ReasoningMode: readConfigReasoning(config), CreatedAt: now(),
-			},
+			Task: RunTask{TaskId: uuid(), Kind: "run", State: "starting", Queued: true, ConfigPath: &config, Bundle: &bundle, ReasoningMode: readConfigReasoning(config), CreatedAt: now()},
 			root: root, Resources: []ResourceSample{}, initialExclusivity: excl,
 		})
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e := s.admitRunLocked(); e != nil {
-		return nil, e
-	}
-	if slices.ContainsFunc(s.runs, func(t *runEntry) bool { return !terminal(t.Task.State) && seen[str(t.Task.ConfigPath)] }) {
-		return nil, Conflict("queue_duplicate")
-	}
-	return s.enqueueRunsLocked(entries), nil
+	return s.submitRuns("", false, func(t *runEntry) bool { return seen[str(t.Task.ConfigPath)] }, entries)
 }
-
 func (s *Service) Resume(req ResumeRunRequest) (RunTask, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
@@ -373,12 +327,23 @@ func (s *Service) Resume(req ResumeRunRequest) (RunTask, *ApiError) {
 	if e != nil {
 		return RunTask{}, Err("invalid_request")
 	}
-	found, err := s.inspectRunForResume(u, p)
+	h, err := s.scan(u)
 	if err != nil {
 		return RunTask{}, err
 	}
-	if !found.Resumable {
-		return RunTask{}, Conflict("not_resumable")
+	var found *RunSummary
+	allGroups := append([][]RunSummary{h.StandaloneRuns}, make([][]RunSummary, 0, len(h.Batches))...)
+	for _, b := range h.Batches {
+		allGroups = append(allGroups, b.Runs)
+	}
+	for _, rs := range allGroups {
+		if i := slices.IndexFunc(rs, func(r RunSummary) bool { return r.Path == p }); i >= 0 {
+			found = &rs[i]
+			break
+		}
+	}
+	if found == nil || !found.Resumable {
+		return RunTask{}, pick(found == nil, Err("not_found"), Conflict("not_resumable"))
 	}
 	var endpoint string
 	var serverPID *int
@@ -387,94 +352,71 @@ func (s *Service) Resume(req ResumeRunRequest) (RunTask, *ApiError) {
 		endpoint, probePID = *req.EndpointUrl, int(*req.ServerPid)
 		serverPID = &probePID
 	}
-	t := &runEntry{
-		Task: RunTask{
-			TaskId: uuid(), Kind: "resume", State: "starting", Queued: true,
-			ResumeFrom: &p, Bundle: found.Bundle, ReasoningMode: readFrozenReasoning(p), CreatedAt: now(),
-		},
-		root: filepath.Dir(p), Resources: []ResourceSample{},
-		probeEndpoint: endpoint, probePID: probePID, resumeEndpoint: endpoint, resumeServerPID: serverPID,
+	tasks, apiErr := s.submitRuns("", false, func(old *runEntry) bool { return str(old.Task.ResumeFrom) == p }, []*runEntry{{
+		Task: RunTask{TaskId: uuid(), Kind: "resume", State: "starting", Queued: true, ResumeFrom: &p, Bundle: found.Bundle, ReasoningMode: readFrozenReasoning(p), CreatedAt: now()},
+		root: filepath.Dir(p), Resources: []ResourceSample{}, probeEndpoint: endpoint, probePID: probePID, resumeEndpoint: endpoint, resumeServerPID: serverPID,
+	}})
+	if apiErr != nil {
+		return RunTask{}, apiErr
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e := s.admitRunLocked(); e != nil {
-		return RunTask{}, e
-	}
-	if slices.ContainsFunc(s.runs, func(old *runEntry) bool { return !terminal(old.Task.State) && str(old.Task.ResumeFrom) == p }) {
-		return RunTask{}, Conflict("queue_duplicate")
-	}
-	return s.enqueueRunsLocked([]*runEntry{t})[0], nil
+	return tasks[0], nil
 }
-
 func (s *Service) signal() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
 }
-
 func (s *Service) state(t *runEntry) {
-	if t.Task.ContextSpeed != nil {
-		if err := s.saveSpeedTaskDB(s.currentWorkspaceRootLocked(), t.Task); err != nil {
-			t.Task.Error = Err("task_record_write_failed")
-		}
+	if t.Task.ContextSpeed != nil && s.saveSpeedTaskDB(s.currentWorkspaceRootLocked(), t.Task) != nil {
+		t.Task.Error = Err("task_record_write_failed")
 	}
-	_ = s.Bus.Publish("run.state", map[string]any{"task": t.Task})
+	s.pub("run.state", map[string]any{"task": t.Task})
 }
-
 func (s *Service) RunTasks() []RunTask {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]RunTask, 0, len(s.runs))
-	for i := len(s.runs) - 1; i >= 0; i-- {
-		out = append(out, clone(s.runs[i].Task))
-	}
-	return out
+	return withMu(&s.mu, func() []RunTask {
+		out := make([]RunTask, 0, len(s.runs))
+		for i := len(s.runs) - 1; i >= 0; i-- {
+			out = append(out, clone(s.runs[i].Task))
+		}
+		return out
+	})
 }
-
 func (s *Service) RunDetail(id string) (RunTaskDetail, *ApiError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, t := range s.runs {
-		if t.Task.TaskId == id {
-			return clone(RunTaskDetail{t.Task, t.Progress, t.Resources}), nil
-		}
+	if i := slices.IndexFunc(s.runs, func(t *runEntry) bool { return t.Task.TaskId == id }); i >= 0 {
+		t := s.runs[i]
+		return clone(RunTaskDetail{t.Task, t.Progress, t.Resources}), nil
 	}
 	return RunTaskDetail{}, Err("not_found")
 }
-
 func (s *Service) CancelRun(id string) (RunTask, *ApiError) {
 	var cancelledQueued *runEntry
 	defer func() {
 		if cancelledQueued != nil {
-			s.cleanupQueuedRun(cancelledQueued)
+			s.cleanupRunDirs(cancelledQueued)
 		}
 	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, t := range s.runs {
-		if t.Task.TaskId != id {
-			continue
-		}
-		if terminal(t.Task.State) {
-			return RunTask{}, Conflict("invalid_state")
-		}
-		if t.Task.Queued {
-			t.Task.State, t.Task.Queued, t.Task.FinishedAt = "cancelled", false, ptr(now())
-			cancelledQueued = t
-			s.pruneTerminalRunsLocked()
-		} else {
-			t.Task.State = "cancelling"
-			if t.cancel != nil {
-				t.cancel()
-			}
-		}
-		s.state(t)
-		return clone(t.Task), nil
+	i := slices.IndexFunc(s.runs, func(t *runEntry) bool { return t.Task.TaskId == id })
+	if i < 0 || terminal(s.runs[i].Task.State) {
+		return RunTask{}, pick(i < 0, Err("not_found"), Conflict("invalid_state"))
 	}
-	return RunTask{}, Err("not_found")
+	t := s.runs[i]
+	if t.Task.Queued {
+		t.Task.State, t.Task.Queued, t.Task.FinishedAt, cancelledQueued = "cancelled", false, ptr(now()), t
+		s.pruneTerminalRunsLocked()
+	} else {
+		t.Task.State = "cancelling"
+		if t.cancel != nil {
+			t.cancel()
+		}
+	}
+	s.state(t)
+	return clone(t.Task), nil
 }
-
 func (s *Service) runQueue() {
 	defer close(s.queueDone)
 	for {
@@ -484,23 +426,20 @@ func (s *Service) runQueue() {
 		case <-s.wake:
 		}
 		for {
-			s.mu.Lock()
-			if s.closing {
-				s.mu.Unlock()
+			var next *runEntry
+			if withMu(&s.mu, func() bool {
+				if s.closing {
+					return true
+				}
+				if i := slices.IndexFunc(s.runs, func(t *runEntry) bool { return t.Task.Queued }); i >= 0 {
+					next = s.runs[i]
+					next.Task.Queued, next.Task.StartedAt = false, ptr(now())
+					s.state(next)
+				}
+				return false
+			}) {
 				return
 			}
-			var next *runEntry
-			for _, t := range s.runs {
-				if t.Task.Queued {
-					next = t
-					break
-				}
-			}
-			if next != nil {
-				next.Task.Queued, next.Task.StartedAt = false, ptr(now())
-				s.state(next)
-			}
-			s.mu.Unlock()
 			if next == nil {
 				break
 			}
@@ -513,56 +452,23 @@ func (s *Service) runQueue() {
 	}
 }
 
-func (s *Service) inspectRunForResume(u UserSettings, p string) (RunSummary, *ApiError) {
-	if s.resultsRoot(u) == nil {
-		return RunSummary{}, Conflict("settings_incomplete")
-	}
-	h, err := s.scan(u)
-	if err != nil {
-		return RunSummary{}, err
-	}
-	for _, r := range h.StandaloneRuns {
-		if r.Path == p {
-			return r, nil
-		}
-	}
-	for _, b := range h.Batches {
-		for _, r := range b.Runs {
-			if r.Path == p {
-				return r, nil
-			}
-		}
-	}
-	return RunSummary{}, Err("not_found")
-}
-
-// --- Live Run Monitor ---
-
 type liveRunMonitor struct {
-	s                              *Service
-	t                              *runEntry
-	cancel                         context.CancelFunc
-	inbox                          *liveEventInbox
-	beforeNames                    map[string]bool
-	curInterval                    time.Duration
-	ticker                         *time.Ticker
-	flushTimer                     *time.Timer
-	flushCh                        <-chan time.Time
-	agg                            *aggregate
-	ec, mc                         evidence.Cursor
-	lastEventSeq, lastMemSeq       int64
-	streamedEvents, streamedMemory bool
-	pending                        bool
-	tailErr                        error
-	lastProgress, lastResources    time.Time
-	resourcePending                []ResourceSample
-}
-
-func (m *liveRunMonitor) close() {
-	m.ticker.Stop()
-	if m.flushTimer != nil {
-		m.flushTimer.Stop()
-	}
+	s                                       *Service
+	t                                       *runEntry
+	cancel                                  context.CancelFunc
+	inbox                                   *liveEventInbox
+	beforeNames                             map[string]bool
+	curInterval                             time.Duration
+	ticker                                  *time.Ticker
+	flushTimer                              *time.Timer
+	flushCh                                 <-chan time.Time
+	agg                                     *aggregate
+	ec, mc                                  evidence.Cursor
+	lastEventSeq, lastMemSeq                int64
+	streamedEvents, streamedMemory, pending bool
+	tailErr                                 error
+	lastProgress, lastResources             time.Time
+	resourcePending                         []ResourceSample
 }
 
 func (m *liveRunMonitor) bindRun(runPath, runID string, inputs json.RawMessage) {
@@ -570,28 +476,20 @@ func (m *liveRunMonitor) bindRun(runPath, runID string, inputs json.RawMessage) 
 		return
 	}
 	m.agg = newAggregate(inputs)
-	m.s.mu.Lock()
-	m.t.Task.RunPath, m.t.Task.RunId = ptr(runPath), ptr(runID)
-	if m.t.Task.State != "cancelling" {
-		m.t.Task.State = "running"
-	}
-	m.t.Progress = clone(&m.agg.Progress)
-	m.s.state(m.t)
-	m.s.mu.Unlock()
-	if m.curInterval != fallbackTailInterval {
-		m.curInterval = fallbackTailInterval
-		m.ticker.Reset(m.curInterval)
-	}
+	m.s.withLock(func() {
+		m.t.Task.RunPath, m.t.Task.RunId, m.t.Progress = ptr(runPath), ptr(runID), clone(&m.agg.Progress)
+		if m.t.Task.State != "cancelling" {
+			m.t.Task.State = "running"
+		}
+		m.s.state(m.t)
+	})
+	resetTicker(&m.curInterval, m.ticker, fallbackTailInterval)
 }
-
 func (m *liveRunMonitor) ensureRunBound() {
 	if m.agg != nil {
 		return
 	}
-	entries, err := os.ReadDir(m.t.root)
-	if err != nil {
-		return
-	}
+	entries, _ := os.ReadDir(m.t.root)
 	for _, entry := range entries {
 		if m.beforeNames[entry.Name()] || !entry.IsDir() {
 			continue
@@ -601,42 +499,34 @@ func (m *liveRunMonitor) ensureRunBound() {
 			m.bindRun(run.Path, run.ID, run.Inputs)
 			return
 		}
-		if _, err := os.Lstat(filepath.Join(cand, "batch.json")); err == nil {
-			if _, err := evidence.ReadRegularJSONObject(filepath.Join(cand, "batch.json")); err == nil {
-				if subs, err := os.ReadDir(filepath.Join(cand, "runs")); err == nil {
-					for _, sub := range subs {
-						if sub.IsDir() {
-							if run, err := evidence.ReadRun(filepath.Join(cand, "runs", sub.Name()), cand); err == nil {
-								m.bindRun(run.Path, run.ID, run.Inputs)
-								return
-							}
-						}
-					}
+		if _, err := evidence.ReadRegularJSONObject(filepath.Join(cand, "batch.json")); err != nil {
+			continue
+		}
+		subs, _ := os.ReadDir(filepath.Join(cand, "runs"))
+		for _, sub := range subs {
+			if sub.IsDir() {
+				if run, err := evidence.ReadRun(filepath.Join(cand, "runs", sub.Name()), cand); err == nil {
+					m.bindRun(run.Path, run.ID, run.Inputs)
+					return
 				}
 			}
 		}
 	}
 }
-
 func (m *liveRunMonitor) appendResources(prevPhase string, pts []ResourceSample) {
 	if str(m.agg.Progress.Phase) != prevPhase {
 		m.pending = true
 	}
-	if len(pts) == 0 {
-		return
+	if len(pts) > 0 {
+		m.s.withLock(func() { m.t.Resources = appendResources(m.t.Resources, pts) })
+		m.resourcePending = appendResources(m.resourcePending, pts)
 	}
-	m.s.mu.Lock()
-	m.t.Resources = appendResources(m.t.Resources, pts)
-	m.s.mu.Unlock()
-	m.resourcePending = appendResources(m.resourcePending, pts)
 }
-
 func (m *liveRunMonitor) flushUpdates(force bool) {
 	if m.agg == nil {
 		return
 	}
-	progSnap := clone(&m.agg.Progress)
-	publishProg := false
+	progSnap, publishProg := clone(&m.agg.Progress), false
 	if m.pending {
 		if force || m.lastProgress.IsZero() || time.Since(m.lastProgress) >= liveProgressInterval {
 			m.pending, m.lastProgress, publishProg = false, time.Now(), true
@@ -658,128 +548,91 @@ func (m *liveRunMonitor) flushUpdates(force bool) {
 	if len(m.resourcePending) > 0 && (force || m.lastResources.IsZero() || time.Since(m.lastResources) >= time.Second) {
 		publishRes, m.resourcePending, m.lastResources = m.resourcePending, nil, time.Now()
 	}
-	m.s.mu.Lock()
-	m.t.Progress = progSnap
-	taskID, runID := m.t.Task.TaskId, cloneValPtr(m.t.Task.RunId)
-	m.s.mu.Unlock()
+	var taskID string
+	var runID *string
+	m.s.withLock(func() { m.t.Progress, taskID, runID = progSnap, m.t.Task.TaskId, cloneValPtr(m.t.Task.RunId) })
 	if publishProg {
-		_ = m.s.Bus.Publish("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": lightweightRunProgress(progSnap)})
+		m.s.pub("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": lightweightRunProgress(progSnap)})
 	}
 	if len(publishRes) > 0 {
-		_ = m.s.Bus.Publish("run.resources", map[string]any{"task_id": taskID, "points": publishRes})
+		m.s.pub("run.resources", map[string]any{"task_id": taskID, "points": publishRes})
 	}
 }
-
-func recordFromRawRow(raw json.RawMessage) (evidence.Record, bool) {
-	var rec evidence.Record
-	if len(raw) == 0 || json.Unmarshal(raw, &rec) != nil || rec.Seq <= 0 {
-		return evidence.Record{}, false
-	}
-	rec.Raw = append(json.RawMessage(nil), raw...)
-	return rec, true
-}
-
 func (m *liveRunMonitor) processLive(force bool) {
 	evs := m.inbox.drain()
 	if len(evs) == 0 && !force {
 		return
 	}
-	slowTicker := func() {
-		if m.streamedEvents && m.streamedMemory && m.curInterval != fallbackStreamedInterval {
-			m.curInterval = fallbackStreamedInterval
-			m.ticker.Reset(m.curInterval)
-		}
-	}
 	for _, ev := range evs {
-		switch ev.Kind {
-		case inferyard.LiveEventRunCreated:
+		if ev.Kind == inferyard.LiveEventRunCreated {
 			if m.agg == nil && ev.RunPath != "" {
 				if run, err := evidence.ReadRun(ev.RunPath, ""); err == nil {
 					m.bindRun(ev.RunPath, cmp.Or(ev.RunID, run.ID), run.Inputs)
 				}
 			}
-		case inferyard.LiveEventTrialEvent:
-			m.ensureRunBound()
-			if m.agg == nil {
-				continue
+			continue
+		}
+		if ev.Kind != inferyard.LiveEventTrialEvent && ev.Kind != inferyard.LiveEventMemorySample {
+			continue
+		}
+		m.ensureRunBound()
+		rowMap := ev.rowMap
+		if rowMap == nil && len(ev.Row) > 0 {
+			rowMap, _ = unjson[map[string]any](ev.Row)
+		}
+		if m.agg == nil || rowMap == nil {
+			continue
+		}
+		seq := int64Val(integer(rowMap["seq"]))
+		if ev.Kind == inferyard.LiveEventTrialEvent {
+			phase, evType := str(text(rowMap["phase"])), str(text(rowMap["event_type"]))
+			if seq > m.lastEventSeq {
+				m.lastEventSeq, m.streamedEvents, m.pending = seq, true, true
+				m.agg.eventMap(seq, phase, evType, rowMap)
+			} else if seq <= 0 && (evType == "content" || evType == "reasoning") {
+				m.pending = true
+				m.agg.eventMap(0, phase, evType, rowMap)
 			}
-			if ev.rowMap != nil {
-				seq := int64(0)
-				if s := integer(ev.rowMap["seq"]); s != nil {
-					seq = *s
-				}
-				phase, evType := str(text(ev.rowMap["phase"])), str(text(ev.rowMap["event_type"]))
-				if seq > m.lastEventSeq {
-					m.lastEventSeq, m.streamedEvents, m.pending = seq, true, true
-					slowTicker()
-					m.agg.eventMap(seq, phase, evType, ev.rowMap)
-				} else if seq <= 0 && (evType == "content" || evType == "reasoning") {
-					m.pending = true
-					m.agg.eventMap(0, phase, evType, ev.rowMap)
-				}
-			} else if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > m.lastEventSeq {
-				m.lastEventSeq, m.streamedEvents, m.pending = rec.Seq, true, true
-				slowTicker()
-				m.agg.events([]evidence.Record{rec})
-			}
-		case inferyard.LiveEventMemorySample:
-			m.ensureRunBound()
-			if m.agg == nil {
-				continue
-			}
+		} else if seq > m.lastMemSeq {
+			m.lastMemSeq, m.streamedMemory = seq, true
 			prevPhase := str(m.agg.Progress.Phase)
-			if ev.rowMap != nil {
-				if s := integer(ev.rowMap["seq"]); s != nil && *s > m.lastMemSeq {
-					m.lastMemSeq, m.streamedMemory = *s, true
-					slowTicker()
-					if pt, ok := m.agg.applyResourceMap(*s, ev.rowMap); ok {
-						m.appendResources(prevPhase, []ResourceSample{pt})
-					}
-				}
-			} else if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > m.lastMemSeq {
-				m.lastMemSeq, m.streamedMemory = rec.Seq, true
-				slowTicker()
-				m.appendResources(prevPhase, m.agg.resources([]evidence.Record{rec}))
+			if pt, ok := m.agg.applyResourceMap(seq, rowMap); ok {
+				m.appendResources(prevPhase, []ResourceSample{pt})
 			}
+		}
+		if m.streamedEvents && m.streamedMemory {
+			resetTicker(&m.curInterval, m.ticker, fallbackStreamedInterval)
 		}
 	}
 	m.flushUpdates(force)
 }
-
-func (m *liveRunMonitor) tailRows(dir, name string, cursor *evidence.Cursor, lastSeq *int64) ([]evidence.Record, bool) {
-	rows, c, e := evidence.Tail(filepath.Join(dir, name), *cursor)
-	if os.IsNotExist(e) {
-		rows, c, e = evidence.TailLog(dir, name, *cursor)
-	}
-	if e != nil && !os.IsNotExist(e) {
-		m.tailErr = e
-		m.cancel()
-		return nil, false
-	}
-	*cursor = c
-	filtered := rows[:0]
-	for _, r := range rows {
-		if r.Seq > *lastSeq {
-			*lastSeq = r.Seq
-			filtered = append(filtered, r)
-		}
-	}
-	return filtered, true
-}
-
 func (m *liveRunMonitor) pollFallback(force bool) {
 	m.ensureRunBound()
-	if m.agg == nil {
+	p := withMu(&m.s.mu, func() string { return str(m.t.Task.RunPath) })
+	if m.agg == nil || p == "" {
 		return
 	}
-	m.s.mu.Lock()
-	p := str(m.t.Task.RunPath)
-	m.s.mu.Unlock()
-	if p == "" {
-		return
+	tail := func(name string, cur *evidence.Cursor, lastSeq *int64) ([]evidence.Record, bool) {
+		rows, c, e := evidence.Tail(filepath.Join(p, name), *cur)
+		if os.IsNotExist(e) {
+			rows, c, e = evidence.TailLog(p, name, *cur)
+		}
+		if e != nil && !os.IsNotExist(e) {
+			m.tailErr = e
+			m.cancel()
+			return nil, false
+		}
+		*cur = c
+		out := rows[:0]
+		for _, r := range rows {
+			if r.Seq > *lastSeq {
+				*lastSeq, out = r.Seq, append(out, r)
+			}
+		}
+		return out, true
 	}
 	if !m.streamedEvents {
-		rows, ok := m.tailRows(p, "events.jsonl", &m.ec, &m.lastEventSeq)
+		rows, ok := tail("events.jsonl", &m.ec, &m.lastEventSeq)
 		if !ok {
 			return
 		}
@@ -789,66 +642,75 @@ func (m *liveRunMonitor) pollFallback(force bool) {
 		}
 	}
 	if !m.streamedMemory {
-		rows, ok := m.tailRows(p, "memory.jsonl", &m.mc, &m.lastMemSeq)
+		rows, ok := tail("memory.jsonl", &m.mc, &m.lastMemSeq)
 		if !ok {
 			return
 		}
 		if len(rows) > 0 {
-			prevPhase := str(m.agg.Progress.Phase)
-			m.appendResources(prevPhase, m.agg.resources(rows))
+			m.appendResources(str(m.agg.Progress.Phase), m.agg.resources(rows))
 		}
 	}
 	m.flushUpdates(force)
 }
 
-func (s *Service) executeStandardRun(t *runEntry) {
-	ctx, cancel := context.WithCancel(s.ctx)
+func (s *Service) stopEngineOnPrepFail(ctx context.Context) *ApiError {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	s.mu.Lock()
-	t.cancel = cancel
-	if t.Task.State == "cancelling" {
-		cancel()
-	}
-	s.mu.Unlock()
+	return s.stopEngineForHandoff(cleanup)
+}
+func (s *Service) beginRunCtx(t *runEntry, speedStage string) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.withLock(func() {
+		t.cancel = cancel
+		if speedStage != "" {
+			t.Task.ContextSpeed.Stage, t.commandActive = speedStage, true
+			if t.Task.State != "cancelling" {
+				t.Task.State = "running"
+			}
+			s.state(t)
+		}
+		if t.Task.State == "cancelling" {
+			cancel()
+		}
+	})
+	return ctx, cancel
+}
+func (s *Service) executeStandardRun(t *runEntry) {
+	ctx, cancel := s.beginRunCtx(t, "")
+	defer cancel()
 	if t.local != nil {
 		defer func() {
-			if ctx.Err() == nil || t.local.reused != nil {
-				return
-			}
-			cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			defer stop()
-			if failure := s.stopEngineForHandoff(cleanup); failure != nil {
-				s.mu.Lock()
-				t.Task.Error = failure
-				s.state(t)
-				s.mu.Unlock()
+			if ctx.Err() != nil && t.local.reused == nil {
+				if failure := s.stopEngineOnPrepFail(ctx); failure != nil {
+					s.withLock(func() { t.Task.Error = failure; s.state(t) })
+				}
 			}
 		}()
 		if failure := s.prepareCandidateRun(ctx, t); failure != nil {
-			s.cleanupManagedRunDirs(t)
-			s.mu.Lock()
-			t.Task.State, t.Task.Error, t.Task.FinishedAt = pickStr(ctx.Err() != nil || failure.Code == "cancelled", "cancelled", "failed"), failure, ptr(now())
-			s.state(t)
-			s.mu.Unlock()
+			s.cleanupRunDirs(t)
+			s.withLock(func() {
+				t.Task.State, t.Task.Error, t.Task.FinishedAt = pickStr(ctx.Err() != nil || failure.Code == "cancelled", "cancelled", "failed"), failure, ptr(now())
+				s.state(t)
+			})
 			return
 		}
 	}
-	inbox := newLiveEventInbox()
-	before := map[string]bool{}
+	inbox, before := newLiveEventInbox(), map[string]bool{}
 	if entries, err := os.ReadDir(t.root); err == nil {
 		for _, entry := range entries {
 			before[entry.Name()] = true
 		}
 	}
 	mon := &liveRunMonitor{s: s, t: t, cancel: cancel, inbox: inbox, beforeNames: before, curInterval: fallbackDiscoveryInterval, ticker: time.NewTicker(fallbackDiscoveryInterval)}
-	defer mon.close()
-	exclusivity := s.startRunExclusivity(ctx, t)
-	s.mu.Lock()
-	t.commandActive = true
-	s.mu.Unlock()
-	done := make(chan runExecResult, 1)
+	defer func() {
+		mon.ticker.Stop()
+		if mon.flushTimer != nil {
+			mon.flushTimer.Stop()
+		}
+	}()
+	exclusivity, done := s.startRunExclusivity(ctx, t), make(chan runExecResult, 1)
+	s.withLock(func() { t.commandActive = true })
 	go func() { done <- s.executeRunInProcess(ctx, t, newInboxLiveEmitter(inbox)) }()
-
 	var outcome runExecResult
 	for doneLoop := false; !doneLoop; {
 		select {
@@ -872,12 +734,27 @@ func (s *Service) executeStandardRun(t *runEntry) {
 	}
 	exclusivity.finish(t)
 	if t.local != nil {
-		s.cleanupManagedRunDirs(t)
+		s.cleanupRunDirs(t)
 	}
-	s.finalizeStandardRun(ctx, t, mon.agg, mon.tailErr, outcome)
+	s.withLock(func() {
+		t.commandActive, t.Task.FinishedAt, t.Task.Exit = false, ptr(now()), buildRunExit(outcome.res, mon.agg)
+		switch {
+		case mon.tailErr != nil, outcome.err != nil && outcome.res.ExitCode != inferyard.ExitCancelled && ctx.Err() == nil:
+			t.Task.State, t.Task.Error = "failed", Err("internal_error")
+		case outcome.res.ExitCode == inferyard.ExitCancelled || ctx.Err() != nil:
+			t.Task.State, t.Task.Error = "cancelled", nil
+			if ctx.Err() != nil {
+				t.Task.Exit.ExitCode = inferyard.ExitCancelled
+			}
+		case outcome.res.ExitCode == inferyard.ExitComplete || outcome.res.ExitCode == inferyard.ExitIncomplete:
+			t.Task.State, t.Task.Error = "done", nil
+		default:
+			t.Task.State, t.Task.Error = "failed", runtimeResultError(outcome.res)
+		}
+		s.pruneTerminalRunsLocked()
+		s.state(t)
+	})
 }
-
-// --- Run Directory Cleanup ---
 
 func safeWorkspaceDirectChildDir(workspace, category, target string) (string, bool) {
 	ws, cat, raw := strings.TrimSpace(workspace), strings.TrimSpace(category), strings.TrimSpace(target)
@@ -894,116 +771,55 @@ func safeWorkspaceDirectChildDir(workspace, category, target string) (string, bo
 		return "", false
 	}
 	canonParent, err := canonical(filepath.Dir(cleanTarget))
-	if err != nil || !sameFileOrPath(canonParent, catDir) {
-		return "", false
-	}
 	directChild := filepath.Join(catDir, base)
-	if !isNonSymlinkDir(directChild) || !sameFileOrPath(directChild, cleanTarget) {
+	if err != nil || !sameFileOrPath(canonParent, catDir) || !isNonSymlinkDir(directChild) || !sameFileOrPath(directChild, cleanTarget) {
 		return "", false
 	}
 	return directChild, true
 }
-
-func sameCleanupPath(a, b string) bool {
-	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
-	return a != "" && b != "" && sameFileOrPath(cleanOrCanonical(a), cleanOrCanonical(b))
-}
-
 func parentDirIfNonEmpty(p string) string {
-	if trimmed := strings.TrimSpace(p); trimmed != "" {
-		return filepath.Dir(trimmed)
-	}
-	return ""
+	return pickStr(strings.TrimSpace(p) != "", filepath.Dir(strings.TrimSpace(p)), "")
 }
-
-func dirReferencedByOtherActiveRunLocked(runs []*runEntry, self *runEntry, targetDir string) bool {
-	if targetDir == "" {
-		return false
+func (s *Service) cleanupRunDirs(t *runEntry) {
+	ws := str(workspaceRoot(s.userSettings()))
+	if t == nil || strings.TrimSpace(ws) == "" {
+		return
 	}
-	for _, r := range runs {
-		if r == nil || r == self || terminal(r.Task.State) {
+	sameP := func(a, b string) bool {
+		a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+		return a != "" && b != "" && sameFileOrPath(cleanOrCanonical(a), cleanOrCanonical(b))
+	}
+	type cleanTarget struct{ cat, dir, wantBase string }
+	var targets []cleanTarget
+	s.withLock(func() {
+		if t.Task.ContextSpeed != nil {
+			if ops, id := strings.TrimSpace(t.Task.ContextSpeed.Operations), strings.TrimSpace(t.Task.TaskId); ops != "" && id != "" && !strings.ContainsAny(id, `/\:.`) {
+				targets = append(targets, cleanTarget{"context-speed-operations", ops, id})
+			}
+		} else if t.local != nil {
+			targets = append(targets,
+				cleanTarget{"candidates", parentDirIfNonEmpty(cmp.Or(strings.TrimSpace(t.local.candidate), strings.TrimSpace(str(t.Task.CandidatePath)))), ""},
+				cleanTarget{"bound", cmp.Or(parentDirIfNonEmpty(str(t.Task.ConfigPath)), strings.TrimSpace(t.local.boundDir)), ""},
+			)
+		}
+	})
+	for _, ct := range targets {
+		safe, ok := safeWorkspaceDirectChildDir(ws, ct.cat, ct.dir)
+		if !ok || (ct.wantBase != "" && filepath.Base(safe) != ct.wantBase) {
 			continue
 		}
-		if (r.local != nil && (sameCleanupPath(parentDirIfNonEmpty(r.local.candidate), targetDir) || sameCleanupPath(r.local.boundDir, targetDir))) ||
-			sameCleanupPath(parentDirIfNonEmpty(str(r.Task.CandidatePath)), targetDir) ||
-			sameCleanupPath(parentDirIfNonEmpty(str(r.Task.ConfigPath)), targetDir) ||
-			(r.Task.ContextSpeed != nil && sameCleanupPath(r.Task.ContextSpeed.Operations, targetDir)) {
-			return true
+		if !withMu(&s.mu, func() bool {
+			return slices.ContainsFunc(s.runs, func(r *runEntry) bool {
+				return r != nil && r != t && !terminal(r.Task.State) &&
+					((r.local != nil && (sameP(parentDirIfNonEmpty(r.local.candidate), safe) || sameP(r.local.boundDir, safe))) ||
+						sameP(parentDirIfNonEmpty(str(r.Task.CandidatePath)), safe) || sameP(parentDirIfNonEmpty(str(r.Task.ConfigPath)), safe) ||
+						(r.Task.ContextSpeed != nil && sameP(r.Task.ContextSpeed.Operations, safe)))
+			})
+		}) {
+			_ = os.RemoveAll(safe)
 		}
 	}
-	return false
 }
-
-func (s *Service) cleanupManagedRunDirs(t *runEntry) {
-	if t == nil || t.local == nil {
-		return
-	}
-	ws := workspaceRoot(s.userSettings())
-	if ws == nil || strings.TrimSpace(*ws) == "" {
-		return
-	}
-	s.mu.Lock()
-	candDir := parentDirIfNonEmpty(cmp.Or(strings.TrimSpace(t.local.candidate), strings.TrimSpace(str(t.Task.CandidatePath))))
-	boundDir := cmp.Or(parentDirIfNonEmpty(str(t.Task.ConfigPath)), strings.TrimSpace(t.local.boundDir))
-	s.mu.Unlock()
-	safeCand, okCand := safeWorkspaceDirectChildDir(*ws, "candidates", candDir)
-	safeBound, okBound := safeWorkspaceDirectChildDir(*ws, "bound", boundDir)
-	if !okCand && !okBound {
-		return
-	}
-	s.mu.Lock()
-	okCand = okCand && !dirReferencedByOtherActiveRunLocked(s.runs, t, safeCand)
-	okBound = okBound && !dirReferencedByOtherActiveRunLocked(s.runs, t, safeBound)
-	s.mu.Unlock()
-	if okCand {
-		_ = os.RemoveAll(safeCand)
-	}
-	if okBound {
-		_ = os.RemoveAll(safeBound)
-	}
-}
-
-func (s *Service) cleanupContextSpeedOps(t *runEntry) {
-	if t == nil {
-		return
-	}
-	ws := workspaceRoot(s.userSettings())
-	if ws == nil || strings.TrimSpace(*ws) == "" {
-		return
-	}
-	s.mu.Lock()
-	var ops, taskID string
-	if t.Task.ContextSpeed != nil {
-		ops, taskID = strings.TrimSpace(t.Task.ContextSpeed.Operations), strings.TrimSpace(t.Task.TaskId)
-	}
-	s.mu.Unlock()
-	if ops == "" || taskID == "" || strings.ContainsAny(taskID, `/\:.`) {
-		return
-	}
-	safeOps, ok := safeWorkspaceDirectChildDir(*ws, "context-speed-operations", ops)
-	if !ok || filepath.Base(safeOps) != taskID {
-		return
-	}
-	s.mu.Lock()
-	inUse := dirReferencedByOtherActiveRunLocked(s.runs, t, safeOps)
-	s.mu.Unlock()
-	if !inUse {
-		_ = os.RemoveAll(safeOps)
-	}
-}
-
-func (s *Service) cleanupQueuedRun(t *runEntry) {
-	if t == nil {
-		return
-	}
-	if t.Task.ContextSpeed != nil {
-		s.cleanupContextSpeedOps(t)
-		return
-	}
-	s.cleanupManagedRunDirs(t)
-}
-
-// --- Run Exclusivity Tracking & SQLite Persistence ---
 
 type ExclusivityEvidence struct {
 	DetectedAt  string               `json:"detected_at,omitempty"`
@@ -1014,68 +830,68 @@ type ExclusivityEvidence struct {
 	Clients     []string             `json:"clients,omitempty"`
 	Connections []ExternalConnDetail `json:"connections,omitempty"`
 }
+type exclusivityStore struct{ Runs, Reports map[string]string }
 
-type exclusivityStore struct {
-	Runs    map[string]string              `json:"runs,omitempty"`
-	Reports map[string]string              `json:"reports,omitempty"`
-	Details map[string]ExclusivityEvidence `json:"details,omitempty"`
+func validExclusivityStatus(st string) bool {
+	return st == ExclusivityExclusive || st == ExclusivityExternal || st == ExclusivityUnknown
 }
-
-func validExclusivityStatus(status string) bool {
-	return status == ExclusivityExclusive || status == ExclusivityExternal || status == ExclusivityUnknown
-}
-
-func mergeExclusivityStatus(current, next string) string {
+func mergeExclusivityStatus(cur, next string) string {
 	switch {
-	case current == ExclusivityExternal || next == ExclusivityExternal:
+	case cur == ExclusivityExternal || next == ExclusivityExternal:
 		return ExclusivityExternal
-	case current == "":
+	case cur == "":
 		return pickStr(validExclusivityStatus(next), next, ExclusivityUnknown)
-	case current == ExclusivityExclusive && next == ExclusivityExclusive:
+	case cur == ExclusivityExclusive && next == ExclusivityExclusive:
 		return ExclusivityExclusive
-	default:
-		return ExclusivityUnknown
 	}
+	return ExclusivityUnknown
 }
-
 func aggregateRunExclusivity(runs map[string]string, runIDs []string) string {
-	if len(runIDs) == 0 {
-		return ExclusivityUnknown
-	}
 	status := ""
 	for _, id := range runIDs {
-		st, ok := runs[strings.TrimSpace(id)]
-		if !ok || !validExclusivityStatus(st) {
-			st = ExclusivityUnknown
-		}
-		status = mergeExclusivityStatus(status, st)
+		st := runs[strings.TrimSpace(id)]
+		status = mergeExclusivityStatus(status, pickStr(validExclusivityStatus(st), st, ExclusivityUnknown))
 	}
 	return cmp.Or(status, ExclusivityUnknown)
 }
-
+func (s *Service) loadExclusivityStore() exclusivityStore {
+	out := exclusivityStore{map[string]string{}, map[string]string{}}
+	s.exclusivityMu.Lock()
+	defer s.exclusivityMu.Unlock()
+	_, _ = s.withWorkspaceDB("", false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
+		recs, err := wdb.ListExclusivity(ctx, store.Budget{MaxRows: 100000})
+		for _, r := range recs {
+			if !validExclusivityStatus(r.Status) {
+				continue
+			}
+			if r.Kind == "run" {
+				out.Runs[r.TargetID] = r.Status
+			} else if r.Kind == "report" {
+				out.Reports[r.TargetID] = r.Status
+			}
+		}
+		return err
+	})
+	return out
+}
 func (s *Service) ReportExclusivity(reportRef string) string {
 	ref := strings.TrimSpace(reportRef)
 	if ref == "" {
 		return ExclusivityUnknown
 	}
 	st := s.loadExclusivityStore()
-	for _, status := range []string{st.Reports[ref], st.Reports[filepath.Base(ref)], st.Runs[ref]} {
-		if validExclusivityStatus(status) {
-			return status
+	for _, v := range []string{st.Reports[ref], st.Reports[filepath.Base(ref)], st.Runs[ref]} {
+		if validExclusivityStatus(v) {
+			return v
 		}
 	}
-	if meta, err := s.reportMeta(ref); err == nil && len(meta.runIDs) > 0 {
-		ids := make([]string, 0, len(meta.runIDs))
-		for _, id := range meta.runIDs {
-			if id != "" {
-				ids = append(ids, id)
-			}
+	if meta, err := s.reportMeta(ref); err == nil {
+		if ids := slices.DeleteFunc(slices.Clone(meta.runIDs), func(id string) bool { return id == "" }); len(ids) > 0 {
+			return aggregateRunExclusivity(st.Runs, ids)
 		}
-		return aggregateRunExclusivity(st.Runs, ids)
 	}
 	return ExclusivityUnknown
 }
-
 func (s *Service) ReportExclusivities(reports []ReportSummary) map[string]string {
 	out := make(map[string]string, len(reports))
 	if len(reports) == 0 {
@@ -1087,13 +903,12 @@ func (s *Service) ReportExclusivities(reports []ReportSummary) map[string]string
 		if id == "" {
 			continue
 		}
-		if status, ok := st.Reports[id]; ok && validExclusivityStatus(status) {
-			out[id] = status
+		if v := st.Reports[id]; validExclusivityStatus(v) {
+			out[id] = v
 			continue
 		}
 		runIDs := rep.RunIds
-		if len(runIDs) == 0 && len(rep.RunSummaries) > 0 {
-			runIDs = make([]string, 0, len(rep.RunSummaries))
+		if len(runIDs) == 0 {
 			for _, rs := range rep.RunSummaries {
 				if rs.RunID != "" {
 					runIDs = append(runIDs, rs.RunID)
@@ -1104,15 +919,14 @@ func (s *Service) ReportExclusivities(reports []ReportSummary) map[string]string
 	}
 	return out
 }
-
-func (s *Service) recordRunExclusivityWithEvidence(runID, status string, evidence *ExclusivityEvidence) {
+func (s *Service) recordRunExclusivityWithEvidence(runID, status string, ev *ExclusivityEvidence) {
 	id := strings.TrimSpace(runID)
 	if id == "" || !validExclusivityStatus(status) {
 		return
 	}
-	var detailsJSON string
-	if status == ExclusivityExternal && evidence != nil {
-		if raw, err := json.Marshal(clone(*evidence)); err == nil {
+	detailsJSON := ""
+	if status == ExclusivityExternal && ev != nil {
+		if raw, err := json.Marshal(clone(*ev)); err == nil {
 			detailsJSON = string(raw)
 		}
 	}
@@ -1122,13 +936,11 @@ func (s *Service) recordRunExclusivityWithEvidence(runID, status string, evidenc
 		return wdb.UpsertExclusivity(ctx, store.ExclusivityRecord{Kind: "run", TargetID: id, Status: status, DetailsJSON: detailsJSON})
 	})
 }
-
 func (s *Service) recordReportExclusivity(reportID string, runIDs []string) {
-	id := strings.TrimSpace(reportID)
-	var cleaned []string
+	id, cleaned := strings.TrimSpace(reportID), []string(nil)
 	for _, r := range runIDs {
-		if trimmed := strings.TrimSpace(r); trimmed != "" {
-			cleaned = append(cleaned, trimmed)
+		if t := strings.TrimSpace(r); t != "" {
+			cleaned = append(cleaned, t)
 		}
 	}
 	if id == "" || len(cleaned) == 0 {
@@ -1146,50 +958,19 @@ func (s *Service) recordReportExclusivity(reportID string, runIDs []string) {
 	})
 }
 
-func (s *Service) loadExclusivityStore() exclusivityStore {
-	out := exclusivityStore{Runs: map[string]string{}, Reports: map[string]string{}, Details: map[string]ExclusivityEvidence{}}
-	s.exclusivityMu.Lock()
-	defer s.exclusivityMu.Unlock()
-	_, _ = s.withWorkspaceDB("", false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		recs, err := wdb.ListExclusivity(ctx, store.Budget{MaxRows: 100000})
-		if err != nil {
-			return err
-		}
-		for _, r := range recs {
-			if !validExclusivityStatus(r.Status) {
-				continue
-			}
-			if r.Kind == "run" {
-				out.Runs[r.TargetID] = r.Status
-				if r.Status == ExclusivityExternal && r.DetailsJSON != "" {
-					var ev ExclusivityEvidence
-					if json.Unmarshal([]byte(r.DetailsJSON), &ev) == nil {
-						out.Details[r.TargetID] = ev
-					}
-				}
-			} else if r.Kind == "report" {
-				out.Reports[r.TargetID] = r.Status
-			}
-		}
-		return nil
-	})
-	return out
-}
-
 type runExclusivityTracker struct {
-	service     *Service
-	port        int
-	excludePIDs []int
-	mu          sync.Mutex
-	status      string
-	evidence    *ExclusivityEvidence
-	lastProbe   time.Time
-	probing     bool
-	stopped     bool
-	initDone    chan struct{}
-	pollCtx     context.Context
-	pollCancel  context.CancelFunc
-	wg          sync.WaitGroup
+	service          *Service
+	port             int
+	excludePIDs      []int
+	mu               sync.Mutex
+	status           string
+	evidence         *ExclusivityEvidence
+	lastProbe        time.Time
+	probing, stopped bool
+	initDone         chan struct{}
+	pollCtx          context.Context
+	pollCancel       context.CancelFunc
+	wg               sync.WaitGroup
 }
 
 func (s *Service) resolveRunProbeTarget(t *runEntry) (int, []int) {
@@ -1203,15 +984,11 @@ func (s *Service) resolveRunProbeTarget(t *runEntry) (int, []int) {
 			pids = append(pids, pid)
 		}
 	}
-	if t.probeEndpoint != "" {
-		add(portFromEndpoint(t.probeEndpoint), t.probePID)
-	} else if t.probePID > 0 {
-		pids = append(pids, t.probePID)
-	}
+	add(portFromEndpoint(t.probeEndpoint), t.probePID)
 	if port <= 0 && t.local != nil && t.local.bound != nil {
 		add(portFromEndpoint(t.local.bound.Endpoint), int(t.local.bound.Pid))
 	}
-	if port <= 0 && t.Task.ConfigPath != nil && *t.Task.ConfigPath != "" {
+	if port <= 0 && str(t.Task.ConfigPath) != "" {
 		var cfg struct {
 			Endpoint struct {
 				URL       string `toml:"url"`
@@ -1222,14 +999,10 @@ func (s *Service) resolveRunProbeTarget(t *runEntry) (int, []int) {
 			add(portFromEndpoint(cfg.Endpoint.URL), int(max(int64(0), cfg.Endpoint.ServerPID)))
 		}
 	}
-	if port <= 0 && t.Task.ResumeFrom != nil && *t.Task.ResumeFrom != "" {
+	if port <= 0 && str(t.Task.ResumeFrom) != "" {
 		if raw, err := os.ReadFile(filepath.Join(*t.Task.ResumeFrom, "inputs.json")); err == nil {
 			if ep := obj(payload(raw, "config")["endpoint"]); ep != nil {
-				var pid int
-				if p := integer(ep["server_pid"]); p != nil && *p > 0 {
-					pid = int(*p)
-				}
-				add(portFromEndpoint(str(text(ep["url"]))), pid)
+				add(portFromEndpoint(str(text(ep["url"]))), int(max(int64(0), int64Val(integer(ep["server_pid"])))))
 			}
 		}
 	}
@@ -1242,13 +1015,9 @@ func (s *Service) resolveRunProbeTarget(t *runEntry) (int, []int) {
 	}
 	return port, pids
 }
-
 func descendantPIDsOf(rootPID int) []int {
-	if runtime.GOOS == "windows" || rootPID <= 0 {
-		return nil
-	}
 	rows, err := proctree.TableFresh()
-	if err != nil {
+	if runtime.GOOS == "windows" || rootPID <= 0 || err != nil {
 		return nil
 	}
 	children := map[int64][]int64{}
@@ -1256,20 +1025,15 @@ func descendantPIDsOf(rootPID int) []int {
 		children[r.Parent] = append(children[r.Parent], r.PID)
 	}
 	var out []int
-	queue, seen := []int64{int64(rootPID)}, map[int64]bool{int64(rootPID): true}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, ch := range children[cur] {
+	for q, seen := []int64{int64(rootPID)}, map[int64]bool{int64(rootPID): true}; len(q) > 0; q = q[1:] {
+		for _, ch := range children[q[0]] {
 			if !seen[ch] && ch > 0 {
-				seen[ch] = true
-				out, queue = append(out, int(ch)), append(queue, ch)
+				seen[ch], out, q = true, append(out, int(ch)), append(q, ch)
 			}
 		}
 	}
 	return out
 }
-
 func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExclusivityTracker {
 	port, excludePIDs := s.resolveRunProbeTarget(t)
 	if t != nil && t.initialExclusivity == ExclusivityExternal {
@@ -1277,15 +1041,12 @@ func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExcl
 		if t.initialEvidence != nil && (port <= 0 || t.initialEvidence.Port <= 0 || t.initialEvidence.Port == port) {
 			ev = clone(*t.initialEvidence)
 		}
-		ev.Source, ev.Port, ev.SelfPID = "initial", cmp.Or(ev.Port, port), cmp.Or(ev.SelfPID, os.Getpid())
-		ev.DetectedAt = cmp.Or(ev.DetectedAt, time.Now().UTC().Format(time.RFC3339Nano))
+		ev.Source, ev.Port, ev.SelfPID, ev.DetectedAt = "initial", cmp.Or(ev.Port, port), cmp.Or(ev.SelfPID, os.Getpid()), cmp.Or(ev.DetectedAt, now())
 		if len(ev.ExcludePIDs) == 0 {
 			ev.ExcludePIDs = proctree.UniquePositivePIDs(append([]int{ev.SelfPID}, excludePIDs...))
 			slices.Sort(ev.ExcludePIDs)
 		}
-		s.mu.Lock()
-		t.Task.Exclusivity = ExclusivityExternal
-		s.mu.Unlock()
+		s.withLock(func() { t.Task.Exclusivity = ExclusivityExternal })
 		return &runExclusivityTracker{service: s, port: port, status: ExclusivityExternal, evidence: &ev}
 	}
 	pollCtx, pollCancel := context.WithCancel(cmp.Or[context.Context](ctx, context.Background()))
@@ -1293,16 +1054,13 @@ func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExcl
 	if port <= 0 {
 		pollCancel()
 		tr.status = ExclusivityUnknown
-		s.mu.Lock()
-		t.Task.Exclusivity = ExclusivityUnknown
-		s.mu.Unlock()
+		s.withLock(func() { t.Task.Exclusivity = ExclusivityUnknown })
 		return tr
 	}
 	tr.initDone = make(chan struct{})
 	go func() { defer close(tr.initDone); tr.probeNow(ctx, t) }()
 	return tr
 }
-
 func (tr *runExclusivityTracker) poll(ctx context.Context, t *runEntry) {
 	if tr == nil || tr.port <= 0 {
 		return
@@ -1320,8 +1078,8 @@ func (tr *runExclusivityTracker) poll(ctx context.Context, t *runEntry) {
 		return
 	}
 	tr.probing = true
-	tr.wg.Add(1)
 	probeCtx := cmp.Or[context.Context](tr.pollCtx, ctx)
+	tr.wg.Add(1)
 	tr.mu.Unlock()
 	go func() {
 		defer tr.wg.Done()
@@ -1329,7 +1087,6 @@ func (tr *runExclusivityTracker) poll(ctx context.Context, t *runEntry) {
 		tr.probeNow(probeCtx, t)
 	}()
 }
-
 func (tr *runExclusivityTracker) probeNow(ctx context.Context, t *runEntry) {
 	res := ProbePortExternalConnections(ctx, tr.port, tr.excludePIDs)
 	if ctx != nil && ctx.Err() != nil && res.Status == ExclusivityUnknown {
@@ -1341,11 +1098,7 @@ func (tr *runExclusivityTracker) probeNow(ctx context.Context, t *runEntry) {
 		tr.mu.Unlock()
 		return
 	}
-	if tr.status == "" {
-		tr.status = res.Status
-	} else {
-		tr.status = mergeExclusivityStatus(tr.status, res.Status)
-	}
+	tr.status = pickStr(tr.status == "", res.Status, mergeExclusivityStatus(tr.status, res.Status))
 	if res.Status == ExclusivityExternal && tr.evidence == nil {
 		selfPID, exc := cmp.Or(res.SelfPID, os.Getpid()), slices.Clone(res.ExcludePIDs)
 		if len(exc) == 0 {
@@ -1361,11 +1114,8 @@ func (tr *runExclusivityTracker) probeNow(ctx context.Context, t *runEntry) {
 	tr.lastProbe = nowAt
 	status := tr.status
 	tr.mu.Unlock()
-	tr.service.mu.Lock()
-	t.Task.Exclusivity = status
-	tr.service.mu.Unlock()
+	tr.service.withLock(func() { t.Task.Exclusivity = status })
 }
-
 func (tr *runExclusivityTracker) finish(t *runEntry) {
 	if tr == nil {
 		return
@@ -1384,38 +1134,24 @@ func (tr *runExclusivityTracker) finish(t *runEntry) {
 	tr.mu.Lock()
 	status, ev := tr.status, clone(tr.evidence)
 	tr.mu.Unlock()
-	if !validExclusivityStatus(status) {
-		status = ExclusivityUnknown
-	}
-	tr.service.mu.Lock()
-	t.Task.Exclusivity = status
-	runID := str(t.Task.RunId)
-	var batchRunIDs []string
-	if t.Task.ContextSpeed != nil && t.Task.ContextSpeed.Batch != nil {
-		for _, r := range t.Task.ContextSpeed.Batch.Runs {
-			if r.RunID != "" {
-				batchRunIDs = append(batchRunIDs, r.RunID)
+	status = pickStr(validExclusivityStatus(status), status, ExclusivityUnknown)
+	var ids []string
+	tr.service.withLock(func() {
+		t.Task.Exclusivity, ids = status, []string{str(t.Task.RunId)}
+		if t.Task.ContextSpeed != nil && t.Task.ContextSpeed.Batch != nil {
+			for _, r := range t.Task.ContextSpeed.Batch.Runs {
+				ids = append(ids, r.RunID)
 			}
 		}
-	}
-	tr.service.mu.Unlock()
-	if len(batchRunIDs) > 0 || runID != "" {
-		for _, id := range append(batchRunIDs, runID) {
-			if id != "" {
-				tr.service.recordRunExclusivityWithEvidence(id, status, ev)
-			}
+	})
+	for _, id := range ids {
+		if id != "" {
+			tr.service.recordRunExclusivityWithEvidence(id, status, ev)
 		}
 	}
 }
 
-// --- Run Params Parsing, Tiers & Composition ---
-
-const (
-	RunParamsTierBalanced   = "balanced"
-	RunParamsTierMemory     = "memory"
-	RunParamsTierThroughput = "throughput"
-	RunParamsTierCustom     = "custom"
-)
+const RunParamsTierBalanced, RunParamsTierMemory, RunParamsTierThroughput, RunParamsTierCustom = "balanced", "memory", "throughput", "custom"
 
 type RunParams struct {
 	ContextSize         int64    `json:"context_size"`
@@ -1448,64 +1184,47 @@ type RunParams struct {
 type RunParamField string
 
 const (
-	RunParamGPULayers           RunParamField = "gpu_layers"
-	RunParamThreads             RunParamField = "threads"
-	RunParamFlashAttn           RunParamField = "flash_attn"
-	RunParamKVCacheType         RunParamField = "kv_cache_type"
-	RunParamParallelSlots       RunParamField = "parallel_slots"
-	RunParamBatchSize           RunParamField = "batch_size"
-	RunParamUBatchSize          RunParamField = "ubatch_size"
-	RunParamSpecDraftMax        RunParamField = "spec_draft_n_max"
-	RunParamGPUMemoryUtil       RunParamField = "gpu_memory_utilization"
-	RunParamTensorParallel      RunParamField = "tensor_parallel_size"
-	RunParamKVCacheDtype        RunParamField = "kv_cache_dtype"
-	RunParamMaxNumSeqs          RunParamField = "max_num_seqs"
-	RunParamMaxTokens           RunParamField = "max_tokens"
-	RunParamMLXKVBits           RunParamField = "mlx_kv_bits"
-	RunParamMLXKVGroupSize      RunParamField = "mlx_kv_group_size"
-	RunParamMLXQuantizedKVStart RunParamField = "mlx_quantized_kv_start"
-	RunParamMLXPrefillStepSize  RunParamField = "mlx_prefill_step_size"
-	RunParamMLXMaxKVSize        RunParamField = "mlx_max_kv_size"
-	RunParamOMLXMaxConc         RunParamField = "omlx_max_concurrent_requests"
-	RunParamOMLXMemGuard        RunParamField = "omlx_memory_guard"
-	RunParamOMLXHotCache        RunParamField = "omlx_hot_cache_max_size"
-	RunParamOMLXSSDCache        RunParamField = "omlx_paged_ssd_cache_max_size"
-	RunParamOMLXNoCache         RunParamField = "omlx_no_cache"
+	RunParamGPULayers, RunParamThreads, RunParamFlashAttn, RunParamKVCacheType              RunParamField = "gpu_layers", "threads", "flash_attn", "kv_cache_type"
+	RunParamParallelSlots, RunParamBatchSize, RunParamUBatchSize, RunParamSpecDraftMax      RunParamField = "parallel_slots", "batch_size", "ubatch_size", "spec_draft_n_max"
+	RunParamGPUMemoryUtil, RunParamTensorParallel, RunParamKVCacheDtype, RunParamMaxNumSeqs RunParamField = "gpu_memory_utilization", "tensor_parallel_size", "kv_cache_dtype", "max_num_seqs"
+	RunParamMaxTokens, RunParamMLXKVBits, RunParamMLXKVGroupSize                            RunParamField = "max_tokens", "mlx_kv_bits", "mlx_kv_group_size"
+	RunParamMLXQuantizedKVStart, RunParamMLXPrefillStepSize, RunParamMLXMaxKVSize           RunParamField = "mlx_quantized_kv_start", "mlx_prefill_step_size", "mlx_max_kv_size"
+	RunParamOMLXMaxConc, RunParamOMLXMemGuard, RunParamOMLXHotCache                         RunParamField = "omlx_max_concurrent_requests", "omlx_memory_guard", "omlx_hot_cache_max_size"
+	RunParamOMLXSSDCache, RunParamOMLXNoCache                                               RunParamField = "omlx_paged_ssd_cache_max_size", "omlx_no_cache"
 )
 
 type runParamSpec struct {
-	key      string
-	names    []string
-	boolean  bool
-	flagOnly bool
-	field    func(*RunParams) *string
+	key               string
+	names             []string
+	boolean, flagOnly bool
+	field             func(*RunParams) *string
 }
 
 var (
-	flashAttnSpec    = runParamSpec{"-fa", []string{"-fa", "--flash-attn"}, true, false, func(p *RunParams) *string { return &p.FlashAttn }}
-	parallelSpec     = runParamSpec{"-np", []string{"-np", "--parallel"}, false, false, func(p *RunParams) *string { return &p.ParallelSlots }}
-	batchSizeSpec    = runParamSpec{"-b", []string{"-b", "--batch-size"}, false, false, func(p *RunParams) *string { return &p.BatchSize }}
-	ubatchSizeSpec   = runParamSpec{"-ub", []string{"-ub", "--ubatch-size"}, false, false, func(p *RunParams) *string { return &p.UBatchSize }}
-	specDraftMaxSpec = runParamSpec{"--spec-draft-n-max", []string{"--spec-draft-n-max", "--draft-max", "--draft-n", "--draft"}, false, false, func(p *RunParams) *string { return &p.SpecDraftMax }}
-	cacheKSpec       = runParamSpec{"-ctk", []string{"-ctk", "--cache-type-k"}, false, false, nil}
-	cacheVSpec       = runParamSpec{"-ctv", []string{"-ctv", "--cache-type-v"}, false, false, nil}
-	gpuLayerSpec     = runParamSpec{"-ngl", []string{"--n-gpu-layers", "-ngl", "--gpu-layers"}, false, false, nil}
-	threadSpec       = runParamSpec{"-t", []string{"--threads", "-t"}, false, false, nil}
-	vllmSpecs        = []runParamSpec{
+	llamaSpecs = []runParamSpec{
+		{"-fa", []string{"-fa", "--flash-attn"}, true, false, func(p *RunParams) *string { return &p.FlashAttn }},
+		{"-ctk", []string{"-ctk", "--cache-type-k"}, false, false, nil},
+		{"-ctv", []string{"-ctv", "--cache-type-v"}, false, false, nil},
+		{"-np", []string{"-np", "--parallel"}, false, false, func(p *RunParams) *string { return &p.ParallelSlots }},
+		{"-b", []string{"-b", "--batch-size"}, false, false, func(p *RunParams) *string { return &p.BatchSize }},
+		{"-ub", []string{"-ub", "--ubatch-size"}, false, false, func(p *RunParams) *string { return &p.UBatchSize }},
+		{"--spec-draft-n-max", []string{"--spec-draft-n-max", "--draft-max", "--draft-n", "--draft"}, false, false, func(p *RunParams) *string { return &p.SpecDraftMax }},
+		{"-ngl", []string{"--n-gpu-layers", "-ngl", "--gpu-layers"}, false, false, nil},
+		{"-t", []string{"--threads", "-t"}, false, false, nil},
+	}
+	vllmSpecs = []runParamSpec{
 		{"--gpu-memory-utilization", []string{"--gpu-memory-utilization", "--device-memory-utilization"}, false, false, func(p *RunParams) *string { return &p.GPUMemoryUtil }},
 		{"--tensor-parallel-size", []string{"--tensor-parallel-size", "-tp"}, false, false, func(p *RunParams) *string { return &p.TensorParallel }},
 		{"--kv-cache-dtype", []string{"--kv-cache-dtype"}, false, false, func(p *RunParams) *string { return &p.KVCacheDtype }},
 		{"--max-num-seqs", []string{"--max-num-seqs"}, false, false, func(p *RunParams) *string { return &p.MaxNumSeqs }},
 	}
-	mlxMaxTokensSpec        = runParamSpec{"--max-tokens", []string{"--max-tokens"}, false, false, func(p *RunParams) *string { return &p.MaxTokens }}
-	mlxKVBitsSpec           = runParamSpec{"--kv-bits", []string{"--kv-bits"}, false, false, func(p *RunParams) *string { return &p.MLXKVBits }}
-	mlxKVGroupSizeSpec      = runParamSpec{"--kv-group-size", []string{"--kv-group-size"}, false, false, func(p *RunParams) *string { return &p.MLXKVGroupSize }}
-	mlxQuantizedKVStartSpec = runParamSpec{"--quantized-kv-start", []string{"--quantized-kv-start"}, false, false, func(p *RunParams) *string { return &p.MLXQuantizedKVStart }}
-	mlxMaxKVSizeSpec        = runParamSpec{"--max-kv-size", []string{"--max-kv-size"}, false, false, func(p *RunParams) *string { return &p.MLXMaxKVSize }}
-	mlxSpecs                = []runParamSpec{
-		mlxMaxTokensSpec, mlxKVBitsSpec, mlxKVGroupSizeSpec, mlxQuantizedKVStartSpec,
+	mlxSpecs = []runParamSpec{
+		{"--max-tokens", []string{"--max-tokens"}, false, false, func(p *RunParams) *string { return &p.MaxTokens }},
+		{"--kv-bits", []string{"--kv-bits"}, false, false, func(p *RunParams) *string { return &p.MLXKVBits }},
+		{"--kv-group-size", []string{"--kv-group-size"}, false, false, func(p *RunParams) *string { return &p.MLXKVGroupSize }},
+		{"--quantized-kv-start", []string{"--quantized-kv-start"}, false, false, func(p *RunParams) *string { return &p.MLXQuantizedKVStart }},
 		{"--prefill-step-size", []string{"--prefill-step-size"}, false, false, func(p *RunParams) *string { return &p.MLXPrefillStepSize }},
-		mlxMaxKVSizeSpec,
+		{"--max-kv-size", []string{"--max-kv-size"}, false, false, func(p *RunParams) *string { return &p.MLXMaxKVSize }},
 	}
 	omlxSpecs = []runParamSpec{
 		{"--max-concurrent-requests", []string{"--max-concurrent-requests"}, false, false, func(p *RunParams) *string { return &p.OMLXMaxConc }},
@@ -1521,39 +1240,33 @@ var (
 		"--memory-guard": {"safe", "balanced", "aggressive"}, "--hot-cache-max-size": {"2GB", "4GB", "8GB", "16GB"},
 		"--paged-ssd-cache-max-size": {"0", "10GB", "20GB", "50GB"}, "--no-cache": {"on"},
 	}
-	llamaRunParamFieldSpecs = map[RunParamField][]runParamSpec{
-		RunParamGPULayers: {gpuLayerSpec}, RunParamThreads: {threadSpec}, RunParamFlashAttn: {flashAttnSpec},
-		RunParamKVCacheType: {cacheKSpec, cacheVSpec}, RunParamParallelSlots: {parallelSpec},
-		RunParamBatchSize: {batchSizeSpec}, RunParamUBatchSize: {ubatchSizeSpec}, RunParamSpecDraftMax: {specDraftMaxSpec},
+	llamaFieldKeys = map[RunParamField][]string{
+		RunParamGPULayers: {"-ngl"}, RunParamThreads: {"-t"}, RunParamFlashAttn: {"-fa"}, RunParamKVCacheType: {"-ctk", "-ctv"},
+		RunParamParallelSlots: {"-np"}, RunParamBatchSize: {"-b"}, RunParamUBatchSize: {"-ub"}, RunParamSpecDraftMax: {"--spec-draft-n-max"},
+	}
+	runParamsTierPresets = map[[2]string]RunParams{
+		{"llama-cpp", RunParamsTierMemory}:     {FlashAttn: "on", KVCacheType: "q8_0"},
+		{"llama-cpp", RunParamsTierThroughput}: {FlashAttn: "on", KVCacheType: "q8_0", ParallelSlots: "4"},
+		{"vllm", RunParamsTierMemory}:          {GPUMemoryUtil: "0.85", KVCacheDtype: "fp8", MaxNumSeqs: "16"},
+		{"vllm", RunParamsTierThroughput}:      {GPUMemoryUtil: "0.95", KVCacheDtype: "fp8", MaxNumSeqs: "256"},
+		{"mlx-lm", RunParamsTierMemory}:        {MaxTokens: "4096"},
+		{"mlx-lm", RunParamsTierThroughput}:    {MaxTokens: "8192"},
+		{"omlx", RunParamsTierMemory}:          {OMLXMemGuard: "safe", OMLXHotCache: "2GB", OMLXMaxConc: "1"},
+		{"omlx", RunParamsTierThroughput}:      {OMLXMemGuard: "balanced", OMLXHotCache: "8GB", OMLXMaxConc: "8"},
 	}
 )
 
 func isLlamaFamily(family string) bool { return family == "" || family == "llama-cpp" }
-
 func runParamSpecsForFamily(family string) []runParamSpec {
-	switch {
-	case isLlamaFamily(family):
-		return []runParamSpec{flashAttnSpec, cacheKSpec, cacheVSpec, parallelSpec, batchSizeSpec, ubatchSizeSpec, specDraftMaxSpec, gpuLayerSpec, threadSpec}
-	case family == "vllm":
-		return vllmSpecs
-	case family == "mlx-lm":
-		return mlxSpecs
-	case family == "omlx":
-		return omlxSpecs
-	}
-	return nil
+	return map[string][]runParamSpec{"": llamaSpecs, "llama-cpp": llamaSpecs, "vllm": vllmSpecs, "mlx-lm": mlxSpecs, "omlx": omlxSpecs}[family]
 }
-
-func runParamFieldSpecs(family string, field RunParamField) []runParamSpec {
-	if isLlamaFamily(family) {
-		return llamaRunParamFieldSpecs[field]
+func selectSpecsByKeys(specs []runParamSpec, keys ...string) (out []runParamSpec) {
+	for _, s := range specs {
+		if slices.Contains(keys, s.key) {
+			out = append(out, s)
+		}
 	}
-	specs := runParamSpecsForFamily(family)
-	key := "--" + strings.ReplaceAll(strings.TrimPrefix(strings.TrimPrefix(string(field), "mlx_"), "omlx_"), "_", "-")
-	if i := slices.IndexFunc(specs, func(s runParamSpec) bool { return s.key == key }); i >= 0 {
-		return []runParamSpec{specs[i]}
-	}
-	return nil
+	return out
 }
 
 type runParamSpan struct {
@@ -1562,14 +1275,12 @@ type runParamSpan struct {
 	valid, bare bool
 }
 
-func canonicalParamFlag(flagName string) string {
-	return pickStr(strings.HasPrefix(flagName, "--"), strings.ReplaceAll(flagName, "_", "-"), flagName)
+func canonicalParamFlag(f string) string {
+	return pickStr(strings.HasPrefix(f, "--"), strings.ReplaceAll(f, "_", "-"), f)
 }
-
 func collectRunParamSpans(extra []string, specs []runParamSpec) map[string][]runParamSpan {
 	return collectRunParamSpansMode(extra, specs, true)
 }
-
 func collectRunParamSpansMode(extra []string, specs []runParamSpec, normalizeLong bool) map[string][]runParamSpan {
 	out := map[string][]runParamSpan{}
 	for i := 0; i < len(extra); i++ {
@@ -1580,47 +1291,39 @@ func collectRunParamSpansMode(extra []string, specs []runParamSpec, normalizeLon
 			continue
 		}
 		spec := specs[idx]
+		var sp runParamSpan
 		switch {
 		case spec.flagOnly:
-			out[spec.key] = append(out[spec.key], runParamSpan{i, i, pickStr(hasEq, val, "on"), !hasEq, !hasEq})
+			sp = runParamSpan{i, i, pickStr(hasEq, val, "on"), !hasEq, !hasEq}
 		case hasEq:
-			out[spec.key] = append(out[spec.key], runParamSpan{i, i, val, true, false})
+			sp = runParamSpan{i, i, val, true, false}
 		case i+1 < len(extra) && isExtraValueToken(extra[i+1]):
-			out[spec.key] = append(out[spec.key], runParamSpan{i, i + 1, extra[i+1], true, false})
+			sp = runParamSpan{i, i + 1, extra[i+1], true, false}
 			i++
 		case spec.boolean:
-			out[spec.key] = append(out[spec.key], runParamSpan{i, i, "on", true, true})
+			sp = runParamSpan{i, i, "on", true, true}
 		default:
-			out[spec.key] = append(out[spec.key], runParamSpan{i, i, "", false, false})
+			sp = runParamSpan{i, i, "", false, false}
 		}
+		out[spec.key] = append(out[spec.key], sp)
 	}
 	return out
 }
-
 func effectiveRunParamValue(spans []runParamSpan) (string, bool) {
-	if len(spans) == 0 {
+	if len(spans) == 0 || slices.ContainsFunc(spans, func(sp runParamSpan) bool { return !sp.valid || sp.bare != spans[0].bare }) {
 		return "", false
-	}
-	for _, sp := range spans {
-		if !sp.valid || sp.bare != spans[0].bare {
-			return "", false
-		}
 	}
 	last := spans[len(spans)-1].val
 	return last, last != ""
 }
-
 func ParseRunParams(family string, req StandaloneStartRequest) RunParams {
 	return parseRunParams(family, req, false, func(string, string) bool { return true })
 }
-
 func ParseDrawerRunParams(family string, req StandaloneStartRequest) RunParams {
-	return parseRunParams(family, req, true, func(flag, value string) bool { return slices.Contains(drawerRunParamValues[flag], value) })
+	return parseRunParams(family, req, true, func(flag, val string) bool { return slices.Contains(drawerRunParamValues[flag], val) })
 }
-
 func parseRunParams(family string, req StandaloneStartRequest, perOccurrence bool, allow func(flag, value string) bool) RunParams {
-	p := RunParams{ContextSize: req.ContextSize, GPULayers: cloneValPtr(req.GPULayers), Threads: cloneValPtr(req.Threads)}
-	extra, consumed := req.ExtraArgs, make([]bool, len(req.ExtraArgs))
+	p, extra, consumed := RunParams{ContextSize: req.ContextSize, GPULayers: cloneValPtr(req.GPULayers), Threads: cloneValPtr(req.Threads)}, req.ExtraArgs, make([]bool, len(req.ExtraArgs))
 	mark := func(spans ...runParamSpan) {
 		for _, sp := range spans {
 			for k := sp.start; k <= sp.end; k++ {
@@ -1650,23 +1353,23 @@ func parseRunParams(family string, req StandaloneStartRequest, perOccurrence boo
 		}
 	}
 	if isLlamaFamily(family) {
-		ks, vs := spans[cacheKSpec.key], spans[cacheVSpec.key]
-		k, kok := effectiveRunParamValue(ks)
-		v, vok := effectiveRunParamValue(vs)
-		if (!perOccurrence || (len(ks) == 1 && len(vs) == 1)) && kok && vok && k == v && allow(cacheKSpec.key, k) {
-			p.KVCacheType = k
-			mark(ks...)
-			mark(vs...)
+		ks, vs := spans["-ctk"], spans["-ctv"]
+		if k, kok := effectiveRunParamValue(ks); kok {
+			if v, vok := effectiveRunParamValue(vs); (!perOccurrence || (len(ks) == 1 && len(vs) == 1)) && vok && k == v && allow("-ctk", k) {
+				p.KVCacheType = k
+				mark(ks...)
+				mark(vs...)
+			}
 		}
-		for _, pair := range []struct {
-			sp   runParamSpec
+		for _, pair := range [...]struct {
+			key  string
 			minV int
 			dst  **int
-		}{{gpuLayerSpec, -1, &p.GPULayers}, {threadSpec, 1, &p.Threads}} {
-			if val, ok := effectiveRunParamValue(spans[pair.sp.key]); ok && allow(pair.sp.key, val) {
+		}{{"-ngl", -1, &p.GPULayers}, {"-t", 1, &p.Threads}} {
+			if val, ok := effectiveRunParamValue(spans[pair.key]); ok && allow(pair.key, val) {
 				if n, err := strconv.Atoi(val); err == nil && n >= pair.minV {
 					*pair.dst = &n
-					mark(spans[pair.sp.key]...)
+					mark(spans[pair.key]...)
 				}
 			}
 		}
@@ -1678,15 +1381,11 @@ func parseRunParams(family string, req StandaloneStartRequest, perOccurrence boo
 	}
 	return p
 }
-
-func dropSpecFlags(args []string, specs []runParamSpec) []string {
-	var out []string
+func dropSpecFlags(args []string, specs []runParamSpec) (out []string) {
 	for i := 0; i < len(args); i++ {
 		tok := strings.TrimSpace(args[i])
 		rawFlag, _, _ := strings.Cut(tok, "=")
-		norm := canonicalParamFlag(rawFlag)
-		idx := slices.IndexFunc(specs, func(sp runParamSpec) bool { return slices.Contains(sp.names, norm) })
-		if idx < 0 {
+		if idx := slices.IndexFunc(specs, func(sp runParamSpec) bool { return slices.Contains(sp.names, canonicalParamFlag(rawFlag)) }); idx < 0 {
 			out = append(out, args[i])
 		} else if !specs[idx].flagOnly && tok == rawFlag && i+1 < len(args) && isExtraValueToken(strings.TrimSpace(args[i+1])) {
 			i++
@@ -1694,123 +1393,84 @@ func dropSpecFlags(args []string, specs []runParamSpec) []string {
 	}
 	return out
 }
-
 func StripTierManagedArgs(family, tier string, args []string) []string {
 	var specs []runParamSpec
 	switch {
 	case isLlamaFamily(family):
-		specs = []runParamSpec{flashAttnSpec, cacheKSpec, cacheVSpec, parallelSpec}
+		specs = selectSpecsByKeys(llamaSpecs, "-fa", "-ctk", "-ctv", "-np")
 	case family == "vllm":
-		for _, spec := range vllmSpecs {
-			if spec.key != "--tensor-parallel-size" || tier == RunParamsTierBalanced {
-				specs = append(specs, spec)
-			}
-		}
+		specs = pick(tier == RunParamsTierBalanced, vllmSpecs, selectSpecsByKeys(vllmSpecs, "--gpu-memory-utilization", "--kv-cache-dtype", "--max-num-seqs"))
 	case family == "mlx-lm":
-		specs = []runParamSpec{mlxMaxTokensSpec}
+		specs = selectSpecsByKeys(mlxSpecs, "--max-tokens")
 	case family == "omlx":
 		specs = omlxSpecs
 	}
 	return dropSpecFlags(args, specs)
 }
-
 func (p RunParams) DropShadowedFlags(family string, changed ...RunParamField) RunParams {
-	var specs []runParamSpec
-	for _, field := range changed {
-		specs = append(specs, runParamFieldSpecs(family, field)...)
+	var keys []string
+	for _, f := range changed {
+		if isLlamaFamily(family) {
+			keys = append(keys, llamaFieldKeys[f]...)
+		} else {
+			keys = append(keys, "--"+strings.ReplaceAll(strings.TrimPrefix(strings.TrimPrefix(string(f), "mlx_"), "omlx_"), "_", "-"))
+		}
 	}
-	p.ExtraArgs = dropSpecFlags(p.ExtraArgs, specs)
+	p.ExtraArgs = dropSpecFlags(p.ExtraArgs, selectSpecsByKeys(runParamSpecsForFamily(family), keys...))
 	return p
 }
-
-func (p RunParams) ComposeExtraArgs(family string) []string {
-	var out []string
+func (p RunParams) ComposeExtraArgs(family string) (out []string) {
 	for _, spec := range runParamSpecsForFamily(family) {
-		if spec.key == cacheKSpec.key && p.KVCacheType != "" {
+		if spec.key == "-ctk" && p.KVCacheType != "" {
 			out = append(out, "-ctk", p.KVCacheType, "-ctv", p.KVCacheType)
 		}
 		if spec.field == nil {
 			continue
 		}
-		if v := *spec.field(&p); v != "" && !(spec.key == mlxKVBitsSpec.key && v == "off") {
-			if spec.flagOnly {
-				if v == "on" {
-					out = append(out, spec.names[0])
-				}
-			} else {
+		if v := *spec.field(&p); v != "" && !(spec.key == "--kv-bits" && v == "off") {
+			if !spec.flagOnly {
 				out = append(out, spec.names[0], v)
+			} else if v == "on" {
+				out = append(out, spec.names[0])
 			}
 		}
 	}
 	return append(out, p.ExtraArgs...)
 }
-
 func (p RunParams) Apply(family string, base StandaloneStartRequest) StandaloneStartRequest {
 	base.ContextSize, base.GPULayers, base.Threads, base.ExtraArgs = p.ContextSize, cloneValPtr(p.GPULayers), cloneValPtr(p.Threads), p.ComposeExtraArgs(family)
 	return base
 }
-
 func (p RunParams) WithTier(family, tier string) RunParams {
-	out := RunParams{ContextSize: p.ContextSize, GPULayers: p.GPULayers, Threads: p.Threads, ExtraArgs: StripTierManagedArgs(family, tier, p.ExtraArgs)}
+	out := runParamsTierPresets[[2]string{pickStr(isLlamaFamily(family), "llama-cpp", family), tier}]
+	out.ContextSize, out.GPULayers, out.Threads, out.ExtraArgs = p.ContextSize, p.GPULayers, p.Threads, StripTierManagedArgs(family, tier, p.ExtraArgs)
 	if family == "vllm" && (tier == RunParamsTierMemory || tier == RunParamsTierThroughput) {
 		out.TensorParallel = p.TensorParallel
 	}
-	switch tier {
-	case RunParamsTierMemory:
-		switch {
-		case isLlamaFamily(family):
-			out.FlashAttn, out.KVCacheType = "on", "q8_0"
-		case family == "vllm":
-			out.GPUMemoryUtil, out.KVCacheDtype, out.MaxNumSeqs = "0.85", "fp8", "16"
-		case family == "mlx-lm":
-			out.MaxTokens = "4096"
-		case family == "omlx":
-			out.OMLXMemGuard, out.OMLXHotCache, out.OMLXMaxConc = "safe", "2GB", "1"
-		}
-	case RunParamsTierThroughput:
-		switch {
-		case isLlamaFamily(family):
-			out.FlashAttn, out.KVCacheType, out.ParallelSlots = "on", "q8_0", "4"
-		case family == "vllm":
-			out.GPUMemoryUtil, out.KVCacheDtype, out.MaxNumSeqs = "0.95", "fp8", "256"
-		case family == "mlx-lm":
-			out.MaxTokens = "8192"
-		case family == "omlx":
-			out.OMLXMemGuard, out.OMLXHotCache, out.OMLXMaxConc = "balanced", "8GB", "8"
-		}
-	}
 	return out
 }
-
 func RunParamsTierMinContext(tier string) int64 {
 	return map[string]int64{RunParamsTierMemory: 32768, RunParamsTierThroughput: 16384}[tier]
 }
-
 func InferRunParamsTier(family string, p RunParams) string {
 	if len(p.ExtraArgs) > 0 || (family == "vllm" && p.TensorParallel != "") {
 		return RunParamsTierCustom
 	}
-	tuning := func(r RunParams) [21]string {
+	norm := func(r RunParams) RunParams {
+		r.ContextSize, r.GPULayers, r.Threads, r.ExtraArgs = 0, nil, nil, nil
 		if isLlamaFamily(family) && r.KVCacheType == "f16" {
 			r.KVCacheType = ""
 		}
-		return [21]string{
-			r.FlashAttn, r.KVCacheType, r.ParallelSlots, r.BatchSize, r.UBatchSize, r.SpecDraftMax,
-			r.GPUMemoryUtil, r.TensorParallel, r.KVCacheDtype, r.MaxNumSeqs,
-			r.MaxTokens, r.MLXKVBits, r.MLXKVGroupSize, r.MLXQuantizedKVStart, r.MLXPrefillStepSize, r.MLXMaxKVSize,
-			r.OMLXMaxConc, r.OMLXMemGuard, r.OMLXHotCache, r.OMLXSSDCache, r.OMLXNoCache,
-		}
+		return r
 	}
-	got := tuning(p)
+	got := norm(p)
 	for _, tier := range []string{RunParamsTierBalanced, RunParamsTierMemory, RunParamsTierThroughput} {
-		if tuning(RunParams{}.WithTier(family, tier)) == got {
+		if b := norm(RunParams{}.WithTier(family, tier)); (b.ComposeExtraArgs(family) != nil || tier == RunParamsTierBalanced) && reflect.DeepEqual(got, b) {
 			return tier
 		}
 	}
 	return RunParamsTierCustom
 }
-
-// --- Local Candidates & Candidate Runs ---
 
 func (s *Service) CandidateAssets(candidate string) (CandidateAssets, *ApiError) {
 	desc, failure := s.DescribeCandidate(s.ctx, candidate)
@@ -1825,16 +1485,12 @@ func (s *Service) CandidateAssets(candidate string) (CandidateAssets, *ApiError)
 	}
 	return res, nil
 }
-
 func (s *Service) candidateEngineArgs(args []string, name, platform string) ([]string, *ApiError) {
 	eng, rcpt, err := s.resolveCommunityEngineLocator(name, platform)
 	if err != nil {
 		return nil, err
 	}
-	flag, p, opposite := "--engine", eng, "--runtime-receipt"
-	if platform == "windows" {
-		flag, p, opposite = "--runtime-receipt", rcpt, "--engine"
-	}
+	flag, p, opposite := pickStr(platform == "windows", "--runtime-receipt", "--engine"), pickStr(platform == "windows", rcpt, eng), pickStr(platform == "windows", "--engine", "--runtime-receipt")
 	clean := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		if args[i] == opposite {
@@ -1845,20 +1501,16 @@ func (s *Service) candidateEngineArgs(args []string, name, platform string) ([]s
 	}
 	return resourceArg(clean, flag, p), nil
 }
-
 func (s *Service) candidateFile(candidate string) (string, *ApiError) {
 	ws := workspaceRoot(s.userSettings())
 	if ws == nil {
 		return "", Conflict("settings_incomplete")
 	}
 	p, err := Resolve(*ws, candidate)
+	if err == nil && fileio.IsDir(p) {
+		p, err = Resolve(*ws, filepath.Join(p, "candidate.toml"))
+	}
 	if err != nil {
-		return "", Err("invalid_request")
-	}
-	if st, err := os.Stat(p); err == nil && st.IsDir() {
-		p = filepath.Join(p, "candidate.toml")
-	}
-	if p, err = Resolve(*ws, p); err != nil {
 		return "", Err("invalid_request")
 	}
 	if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
@@ -1866,60 +1518,53 @@ func (s *Service) candidateFile(candidate string) (string, *ApiError) {
 	}
 	return p, nil
 }
-
 func (s *Service) DescribeCandidate(ctx context.Context, candidate string) (inferyard.CandidateDescription, *ApiError) {
-	var result inferyard.CandidateDescription
 	p, failure := s.candidateFile(candidate)
 	if failure != nil {
-		return result, failure
+		return inferyard.CandidateDescription{}, failure
 	}
-	ctx = normalizeProgressCtx(cmp.Or[context.Context](ctx, s.ctx))
-	if ctx.Err() != nil {
-		return result, Err("cancelled")
+	if ctx = normalizeProgressCtx(cmp.Or[context.Context](ctx, s.ctx)); ctx.Err() != nil {
+		return inferyard.CandidateDescription{}, Err("cancelled")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	rawDesc, err := iyconfig.DescribeCandidate(ctx, p, iyconfig.DescribeOptions{})
 	if isContextCancelled(ctx, err) {
-		return result, Err("cancelled")
+		return inferyard.CandidateDescription{}, Err("cancelled")
 	}
 	if err != nil {
+		if ce := (*evidence.ContractError)(nil); errors.As(err, &ce) {
+			return inferyard.CandidateDescription{}, &ApiError{Code: "cli_blocked", Limitations: []string{"invalid_input"}, Details: map[string]any{"field": sanitizeErrorDetail(ce.Field), "reason": sanitizeErrorDetail(ce.Reason), "detail": sanitizeErrorDetail(ce.Error())}}
+		}
 		c := classifyExecError(context.Background(), err)
 		if c.cancelled {
-			return result, Err("cancelled")
-		}
-		var ce *evidence.ContractError
-		if errors.As(err, &ce) {
-			return result, &ApiError{Code: "cli_blocked", Limitations: []string{"invalid_input"}, Details: map[string]any{"field": sanitizeErrorDetail(ce.Field), "reason": sanitizeErrorDetail(ce.Reason), "detail": sanitizeErrorDetail(ce.Error())}}
+			return inferyard.CandidateDescription{}, Err("cancelled")
 		}
 		if len(c.limitations) == 0 {
-			return result, apiErrorWithDetail("cli_error", err.Error())
+			return inferyard.CandidateDescription{}, apiErrorWithDetail("cli_error", err.Error())
 		}
 		e := Err(pickStr(c.exitCode == inferyard.ExitBlocked, "cli_blocked", "cli_error"))
 		if c.limitations[0] != "" {
 			e.Limitations = c.limitations
 		}
-		return result, e
+		return inferyard.CandidateDescription{}, e
 	}
 	parsed, parseErr := iyconfig.CandidateDescriptionFromMap(rawDesc)
-	if parseErr != nil {
-		return result, Err("candidate_description_invalid")
-	}
-	return parsed, nil
+	return parsed, pick(parseErr != nil, Err("candidate_description_invalid"), (*ApiError)(nil))
 }
-
 func (s *Service) resolveEngineFamilyFast(selected *registryEntry) string {
 	if selected.installation == "" {
 		return "llama-cpp"
 	}
 	key := installationKey(selected.installation)
-	s.checkMu.Lock()
-	if cached, ok := s.checks[selected.path]; ok && cached.verified && cached.key == key && cached.result.Family != "" {
-		fam := cached.result.Family
-		s.checkMu.Unlock()
+	if fam := withMu(&s.checkMu, func() string {
+		if c, ok := s.checks[selected.path]; ok && c.verified && c.key == key {
+			return c.result.Family
+		}
+		return ""
+	}); fam != "" {
 		return fam
 	}
-	s.checkMu.Unlock()
 	if fam := cmp.Or(selected.family, selected.engine.Family); fam != "" {
 		return fam
 	}
@@ -1928,19 +1573,14 @@ func (s *Service) resolveEngineFamilyFast(selected *registryEntry) string {
 	}
 	return ""
 }
-
 func parseHTTPBareEndpoint(endpoint string) (string, int, bool) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
 		return "", 0, false
 	}
 	p, err := strconv.Atoi(u.Port())
-	if err != nil || p < 1 || p > 65535 {
-		return "", 0, false
-	}
-	return u.Hostname(), p, true
+	return u.Hostname(), p, err == nil && p >= 1 && p <= 65535
 }
-
 func NextOutput(workspace, category, prefix string) (string, *ApiError) {
 	if workspace == "" || !ValidDownloadName(prefix) {
 		return "", Err("invalid_request")
@@ -1958,14 +1598,13 @@ func NextOutput(workspace, category, prefix string) (string, *ApiError) {
 	}
 	return "", Err("output_name_exhausted")
 }
-
 func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidateRequest) ([]CandidateRun, *ApiError) {
+	u := s.userSettings()
+	ws, results := workspaceRoot(u), s.resultsRoot(u)
 	if ctx != nil && ctx.Err() != nil {
 		return nil, Err("cancelled")
 	}
-	u := s.userSettings()
-	ws, results := workspaceRoot(u), s.resultsRoot(u)
-	if ws == nil || results == nil || len(req.Bundles) < 1 {
+	if ws == nil || results == nil || len(req.Bundles) < 1 || req.ServicePID < 0 {
 		return nil, Err("invalid_request")
 	}
 	normalizedMode := ""
@@ -1986,82 +1625,66 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 	var instKey, expectedDeclSHA string
 	if selected.installation != "" {
 		instKey = installationKey(selected.installation)
-		s.checkMu.Lock()
-		if cached, ok := s.checks[selected.path]; ok && cached.verified && cached.key == instKey {
-			if cached.result.State == EngineCheckIneligible {
-				reason := cached.result.Reason
-				s.checkMu.Unlock()
-				return nil, &ApiError{Code: "local_engine_installation_rejected", Limitations: []string{reason}}
+		if rejectErr := withMu(&s.checkMu, func() *ApiError {
+			if c, ok := s.checks[selected.path]; ok && c.verified && c.key == instKey {
+				if c.result.State == EngineCheckIneligible {
+					return &ApiError{Code: "local_engine_installation_rejected", Limitations: []string{c.result.Reason}}
+				}
+				expectedDeclSHA = str(c.result.DeclarationSHA256)
 			}
-			expectedDeclSHA = str(cached.result.DeclarationSHA256)
+			return nil
+		}); rejectErr != nil {
+			return nil, rejectErr
 		}
-		s.checkMu.Unlock()
 	}
 	var port int
 	if req.ServicePID > 0 {
 		host, parsedPort, ok := parseHTTPBareEndpoint(req.Endpoint)
-		if !ok {
-			return nil, Err("invalid_request")
-		}
-		if host != "127.0.0.1" {
-			return nil, Err("engine_host_not_loopback")
+		if !ok || host != "127.0.0.1" {
+			return nil, Err(pickStr(!ok, "invalid_request", "engine_host_not_loopback"))
 		}
 		port = parsedPort
-	} else if req.ServicePID < 0 {
-		return nil, Err("invalid_request")
 	} else if allocated, err := ChooseFreeLoopbackPort(DefaultBenchmarkPort); err != nil || allocated <= 0 {
 		return nil, Err("internal_error")
 	} else {
 		port = allocated
 	}
 	syncWorkspaceBundles(*ws)
-	type target struct{ bundle, bundlePath, outputDir string }
-	seen, targets := map[string]bool{}, make([]target, 0, len(req.Bundles))
+	opts := preparation.CreateCandidateOptions{Model: model, Results: *results, Port: &port, ReasoningMode: normalizedMode, Installation: selected.installation, Bundles: make([]string, 0, len(req.Bundles)), Outs: make([]string, 0, len(req.Bundles))}
+	if selected.installation == "" {
+		if runtime.GOOS == "windows" {
+			if selected.receipt == "" {
+				return nil, Err("runtime_receipt_missing")
+			}
+			opts.RuntimeReceipt = selected.receipt
+		} else {
+			opts.Engine = selected.path
+		}
+	}
+	if req.ServicePID > 0 {
+		opts.ServicePID = ptr(int(req.ServicePID))
+	}
+	seen := map[string]bool{}
 	for _, bundle := range req.Bundles {
 		if ctx != nil && ctx.Err() != nil {
 			return nil, Err("cancelled")
 		}
 		bp, err := Resolve(*ws, filepath.Join("bundles", bundle+".json"))
-		if bundle == "" || strings.ContainsAny(bundle, `/\`) || bundle == "." || bundle == ".." || seen[bundle] || err != nil {
-			return nil, Err("invalid_request")
-		}
-		if info, err := os.Stat(bp); err != nil || info.IsDir() {
+		if info, serr := os.Stat(bp); bundle == "" || strings.ContainsAny(bundle, `/\`) || bundle == "." || bundle == ".." || seen[bundle] || err != nil || serr != nil || info.IsDir() {
 			return nil, Err("invalid_request")
 		}
 		out, failure := NextOutput(*ws, "candidates", bundle)
 		if failure != nil {
 			return nil, failure
 		}
-		seen[bundle], targets = true, append(targets, target{bundle, bp, out})
-	}
-	opts := preparation.CreateCandidateOptions{
-		Model: model, Results: *results, Port: &port, ReasoningMode: normalizedMode,
-		Bundles: make([]string, len(targets)), Outs: make([]string, len(targets)),
-	}
-	switch {
-	case selected.installation != "":
-		opts.Installation = selected.installation
-	case runtime.GOOS == "windows":
-		if selected.receipt == "" {
-			return nil, Err("runtime_receipt_missing")
-		}
-		opts.RuntimeReceipt = selected.receipt
-	default:
-		opts.Engine = selected.path
-	}
-	for i, t := range targets {
-		opts.Bundles[i], opts.Outs[i] = t.bundlePath, t.outputDir
-	}
-	if req.ServicePID > 0 {
-		pid := int(req.ServicePID)
-		opts.ServicePID = &pid
+		seen[bundle], opts.Bundles, opts.Outs = true, append(opts.Bundles, bp), append(opts.Outs, out)
 	}
 	cliKey, generation := s.captureCheckGeneration()
 	details, err := runTrackedExec(s, ctx, func(callCtx context.Context) (map[string]any, error) { return createLocalCandidates(callCtx, opts) })
-	if isPreparationCancelled(ctx, err) {
-		return nil, Err("cancelled")
-	}
 	if err != nil {
+		if isPreparationCancelled(ctx, err) {
+			return nil, Err("cancelled")
+		}
 		apiErr := preparationErrorToAPI(ctx, err)
 		if apiErr.Code != "cancelled" && selected.installation != "" && len(apiErr.Limitations) > 0 && strings.HasPrefix(apiErr.Limitations[0], "local_engine_") {
 			return nil, &ApiError{Code: "local_engine_installation_rejected", Limitations: apiErr.Limitations}
@@ -2071,9 +1694,8 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 	if selected.installation != "" && instKey != installationKey(selected.installation) {
 		return nil, Err("local_engine_installation_changed")
 	}
-
 	inline := map[string]inferyard.CandidateDescription{}
-	if items := extractMapSlice(details["candidates"]); len(items) == len(targets) {
+	if items := extractMapSlice(details["candidates"]); len(items) == len(req.Bundles) {
 		for i, it := range items {
 			rawDesc, ok := it["description"].(map[string]any)
 			desc, dErr := iyconfig.CandidateDescriptionFromMap(rawDesc)
@@ -2081,17 +1703,14 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 				clear(inline)
 				break
 			}
-			inline[filepath.Join(targets[i].outputDir, "candidate.toml")] = desc
+			inline[filepath.Join(opts.Outs[i], "candidate.toml")] = desc
 		}
 	}
-
-	family := s.resolveEngineFamilyFast(&selected)
-	candidates := make([]CandidateRun, 0, len(targets))
-	for _, t := range targets {
-		cand := filepath.Join(t.outputDir, "candidate.toml")
+	family, candidates := s.resolveEngineFamilyFast(&selected), make([]CandidateRun, 0, len(req.Bundles))
+	for i, bundle := range req.Bundles {
+		cand := filepath.Join(opts.Outs[i], "candidate.toml")
 		desc, ok := inline[cand]
 		if !ok {
-			var failure *ApiError
 			if desc, failure = s.DescribeCandidate(ctx, cand); failure != nil {
 				return nil, failure
 			}
@@ -2103,19 +1722,14 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 		if desc.Family != family || !modelOK || desc.Assets.Installation == nil || (expectedDeclSHA != "" && desc.Assets.Installation.DeclarationSHA256 != expectedDeclSHA) {
 			return nil, Err("candidate_mismatch")
 		}
-		declSHA := desc.Assets.Installation.DeclarationSHA256
-		expectedDeclSHA = declSHA
+		expectedDeclSHA = desc.Assets.Installation.DeclarationSHA256
 		if selected.installation != "" {
-			s.cacheInstallationCheck(cliKey, generation, selected.path, instKey, inferyard.EngineCheck{
-				Eligible: true, Family: &desc.Family, DeclarationSHA256: &declSHA, VerificationScope: "installation_runtime_closure_only",
-			})
+			s.cacheInstallationCheck(cliKey, generation, selected.path, instKey, inferyard.EngineCheck{Eligible: true, Family: &desc.Family, DeclarationSHA256: &expectedDeclSHA, VerificationScope: "installation_runtime_closure_only"})
 		}
-		descCopy := desc
-		candidates = append(candidates, CandidateRun{CandidatePath: cand, Bundle: t.bundle, Family: desc.Family, Description: &descCopy})
+		candidates = append(candidates, CandidateRun{cand, bundle, desc.Family, ptr(desc)})
 	}
 	return candidates, nil
 }
-
 func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
@@ -2127,13 +1741,8 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 		return nil, Conflict("settings_incomplete")
 	}
 	excl := pickStr(strings.TrimSpace(req.InitialExclusivity) == ExclusivityExternal, ExclusivityExternal, "")
-	var initEv *ExclusivityEvidence
-	if excl == ExclusivityExternal {
-		initEv = clone(req.InitialExclusivityEvidence)
-	}
-	group, seen := uuid(), map[string]bool{}
-	var batchFamily, batchModel string
-	entries := make([]*runEntry, 0, len(req.Candidates))
+	initEv := pick(excl == ExclusivityExternal, clone(req.InitialExclusivityEvidence), (*ExclusivityEvidence)(nil))
+	group, seen, batchFamily, batchModel, entries := uuid(), map[string]bool{}, "", "", make([]*runEntry, 0, len(req.Candidates))
 	for i, cand := range req.Candidates {
 		p, failure := s.candidateFile(cand.CandidatePath)
 		if failure != nil {
@@ -2159,32 +1768,19 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 			return nil, Conflict("output_root_outside_results")
 		}
 		seen[bundle] = true
-		var size, modTime int64
-		var fp bool
+		local := &candidateRunState{candidate: p, family: desc.Family, group: group, description: desc}
 		if st, err := os.Stat(p); err == nil {
-			size, modTime, fp = st.Size(), st.ModTime().UnixNano(), true
+			local.size, local.modTime, local.fingerprinted = st.Size(), st.ModTime().UnixNano(), true
 		}
-		local := &candidateRunState{candidate: p, family: desc.Family, group: group, description: desc, size: size, modTime: modTime, fingerprinted: fp}
+		var modelName, engineName string
 		if req.ExistingService != nil {
 			host, _, ok := parseHTTPBareEndpoint(req.ExistingService.Endpoint)
 			if req.ExistingService.Pid <= 0 || req.ExistingService.Endpoint != desc.Endpoint.URL || strings.ContainsRune(req.ExistingService.Endpoint, 0) || !ok || (host != "localhost" && !net.ParseIP(host).IsLoopback()) {
 				return nil, Err("invalid_request")
 			}
-			svcCopy := *req.ExistingService
-			local.reused = &svcCopy
+			local.reused, modelName, engineName = ptr(*req.ExistingService), req.ExistingService.ModelName, req.ExistingService.EngineName
 		}
-		backend := BackendFromConfigTOML(p)
-		if backend == "" {
-			var execPath string
-			if len(desc.Launch.Argv) > 0 {
-				execPath = desc.Launch.Argv[0]
-			}
-			backend = DetectEngineBackend(EngineBackendQuery{Family: desc.Family, EnginePath: execPath, Name: desc.Adapter, CheckLocalFS: true})
-		}
-		var modelName, engineName string
-		if req.ExistingService != nil {
-			modelName, engineName = req.ExistingService.ModelName, req.ExistingService.EngineName
-		}
+		launchPath := pickStr(len(desc.Launch.Argv) > 0, cmp.Or(desc.Launch.Argv...), "")
 		if modelName == "" && desc.Assets.Model.Path != "" {
 			modelName = filepath.Base(desc.Assets.Model.Path)
 		}
@@ -2192,75 +1788,62 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 			Task: RunTask{
 				TaskId: uuid(), Kind: "run", State: "starting", Queued: true, Bundle: &bundle, CreatedAt: now(),
 				CandidatePath: &p, ModelName: modelName, EngineName: cmp.Or(engineName, desc.Adapter), EngineFamily: desc.Family,
-				Backend: backend, ReasoningMode: desc.Generation.ReasoningMode, SweepID: req.SweepID, AutoReport: req.AutoReport,
+				Backend:       cmp.Or(BackendFromConfigTOML(p), DetectEngineBackend(EngineBackendQuery{Family: desc.Family, EnginePath: launchPath, Name: desc.Adapter, CheckLocalFS: true})),
+				ReasoningMode: desc.Generation.ReasoningMode, SweepID: req.SweepID, AutoReport: req.AutoReport,
 			},
-			root: root, Resources: []ResourceSample{}, local: local,
-			initialExclusivity: excl, initialEvidence: clone(initEv),
+			root: root, Resources: []ResourceSample{}, local: local, initialExclusivity: excl, initialEvidence: clone(initEv),
 		})
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if failure := s.admitRunForLocked(req.SweepID); failure != nil {
-		return nil, failure
-	}
-	if s.runsActiveLocked() {
-		return nil, Err("run_active")
-	}
-	return s.enqueueRunsLocked(entries), nil
+	return s.submitRuns(req.SweepID, true, nil, entries)
 }
-
-func (s *Service) candidateStage(t *runEntry, stage string) {
-	s.mu.Lock()
-	t.Task.PreparationStage = stage
-	s.state(t)
-	s.mu.Unlock()
-}
-
 func (s *Service) reusableGroupEngine(t *runEntry, desc inferyard.CandidateDescription) (EngineState, bool) {
-	s.mu.Lock()
-	primary := s.primaryEngineLocked()
-	if s.closing || s.orphan != nil || primary == nil || primary.state.State != "running" {
-		s.mu.Unlock()
+	var state EngineState
+	var bound *EngineState
+	var prevDesc inferyard.CandidateDescription
+	if !withMu(&s.mu, func() bool {
+		primary := s.primaryEngineLocked()
+		if s.closing || s.primaryOrphanLocked() != nil || primary == nil || primary.state.State != "running" {
+			return false
+		}
+		var matched *runEntry
+		for _, prev := range s.runs {
+			if prev == t {
+				break
+			}
+			if prev.local != nil && prev.local.group == t.local.group && prev.local.bound != nil {
+				matched = prev
+			}
+		}
+		if matched == nil {
+			return false
+		}
+		state, bound, prevDesc = clone(primary.state), matched.local.bound, matched.local.description
+		return true
+	}) {
 		return EngineState{}, false
 	}
-	var matched *runEntry
-	for _, prev := range s.runs {
-		if prev == t {
-			break
-		}
-		if prev.local != nil && prev.local.group == t.local.group && prev.local.bound != nil {
-			matched = prev
-		}
-	}
-	if matched == nil {
-		s.mu.Unlock()
-		return EngineState{}, false
-	}
-	state, bound, prevDesc := clone(primary.state), matched.local.bound, matched.local.description
-	s.mu.Unlock()
 	if state.Pid <= 0 || state.Pid != bound.Pid || state.StartTicks <= 0 || state.StartTicks != bound.StartTicks ||
 		state.Endpoint != desc.Endpoint.URL || prevDesc.Family != desc.Family ||
 		prevDesc.Assets.Model.Path != desc.Assets.Model.Path || prevDesc.Conditions.ContextSize != desc.Conditions.ContextSize {
 		return EngineState{}, false
 	}
-	if ticks, err := s.processTicks(state.Pid); err != nil || ticks != state.StartTicks {
-		return EngineState{}, false
-	}
-	return state, true
+	ticks, err := s.processTicks(state.Pid)
+	return state, err == nil && ticks == state.StartTicks
 }
-
+func (s *Service) bindPreparedService(ctx context.Context, candPath string, eng EngineState, outDir string) error {
+	_, err := runTrackedExec(s, ctx, func(callCtx context.Context) (map[string]any, error) {
+		return bindService(callCtx, preparation.BindServiceOptions{CandidatePath: CandidateFile(candPath), PID: int(eng.Pid), Endpoint: eng.Endpoint, OutDir: outDir})
+	})
+	return err
+}
 func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure *ApiError) {
 	ownedStarted := false
+	setStage := func(st string) { s.withLock(func() { t.Task.PreparationStage = st; s.state(t) }) }
 	defer func() {
 		if failure != nil && ownedStarted {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			defer cancel()
-			if cf := s.stopEngineForHandoff(cleanup); cf != nil {
+			if cf := s.stopEngineOnPrepFail(ctx); cf != nil {
 				cloned := clone(*failure)
-				if cloned.Details == nil {
-					cloned.Details = map[string]any{}
-				}
-				cloned.Details["cleanup_warning"] = cf.Code
+				mapPut(&cloned.Details, "cleanup_warning", any(cf.Code))
 				failure = &cloned
 			}
 		}
@@ -2268,18 +1851,19 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 	if ctx.Err() != nil {
 		return Err("cancelled")
 	}
-	s.mu.Lock()
-	for _, prev := range s.runs {
-		if prev == t {
-			break
+	if withMu(&s.mu, func() bool {
+		for _, prev := range s.runs {
+			if prev == t {
+				break
+			}
+			if prev.local != nil && prev.local.group == t.local.group && (prev.Task.State != "done" || prev.Task.Exit == nil || prev.Task.Exit.ExitCode != 0 || str(prev.Task.Exit.Completeness) != "complete") {
+				return true
+			}
 		}
-		if prev.local != nil && prev.local.group == t.local.group &&
-			(prev.Task.State != "done" || prev.Task.Exit == nil || prev.Task.Exit.ExitCode != 0 || str(prev.Task.Exit.Completeness) != "complete") {
-			s.mu.Unlock()
-			return Err("previous_scope_incomplete")
-		}
+		return false
+	}) {
+		return Err("previous_scope_incomplete")
 	}
-	s.mu.Unlock()
 	desc := t.local.description
 	if st, err := os.Stat(t.local.candidate); !t.local.fingerprinted || err != nil || st.Size() != t.local.size || st.ModTime().UnixNano() != t.local.modTime {
 		if desc, failure = s.DescribeCandidate(ctx, t.local.candidate); failure != nil {
@@ -2299,14 +1883,14 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 		state, ownedStarted = gs, true
 	} else {
 		ownedStarted = true
-		s.candidateStage(t, "switching_service")
+		setStage("switching_service")
 		if failure = s.stopEngineForHandoff(ctx); failure != nil {
 			return failure
 		}
 		if ctx.Err() != nil {
 			return Err("cancelled")
 		}
-		s.candidateStage(t, "starting_engine")
+		setStage("starting_engine")
 		if state, failure = s.StartEngine(t.local.candidate); failure != nil {
 			return failure
 		}
@@ -2317,7 +1901,7 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 	if ctx.Err() != nil {
 		return Err("cancelled")
 	}
-	s.candidateStage(t, "binding")
+	setStage("binding")
 	ws := workspaceRoot(s.userSettings())
 	if ws == nil {
 		return Conflict("settings_incomplete")
@@ -2326,67 +1910,39 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 	if failure != nil {
 		return failure
 	}
-	s.mu.Lock()
-	t.local.boundDir = output
-	s.mu.Unlock()
-	opts, failure := buildBindServiceOptions(t.local.candidate, output, state.Pid, state.Endpoint)
-	if failure != nil {
-		return failure
+	s.withLock(func() { t.local.boundDir = output })
+	if t.local.candidate == "" || output == "" || state.Pid <= 0 || state.Endpoint == "" {
+		return Err("invalid_request")
 	}
-	if _, err := runTrackedExec(s, ctx, func(callCtx context.Context) (map[string]any, error) { return bindService(callCtx, opts) }); err != nil {
+	if err := s.bindPreparedService(ctx, t.local.candidate, state, output); err != nil {
 		return preparationErrorToAPI(ctx, err)
 	}
 	if ctx.Err() != nil {
 		return Err("cancelled")
 	}
 	config := filepath.Join(output, "config.toml")
-	ticks, identityErr := s.processTicks(state.Pid)
-	if identityErr != nil || ticks != state.StartTicks {
+	if ticks, err := s.processTicks(state.Pid); err != nil || ticks != state.StartTicks {
 		return Err("candidate_binding_invalid")
 	}
 	if _, root, bundle, err := readConfig(config); err != nil || bundle != str(t.Task.Bundle) || root != t.root {
 		return Err("candidate_binding_invalid")
 	}
-	s.mu.Lock()
-	t.local.bound, t.Task.ConfigPath, t.Task.PreparationStage = &state, &config, ""
-	s.state(t)
-	s.mu.Unlock()
+	s.withLock(func() { t.local.bound, t.Task.ConfigPath, t.Task.PreparationStage = &state, &config, ""; s.state(t) })
 	return nil
 }
-
 func (s *Service) awaitSingleEngineReady(ctx context.Context, state EngineState, waitStopping bool) (EngineState, *ApiError) {
 	waiting := func(st string) bool { return st == "starting" || (waitStopping && st == "stopping") }
-	if waiting(state.State) {
-		wake, unsub := s.subscribeBusWake()
-		defer unsub()
-		for waiting(state.State) {
-			timer := time.NewTimer(100 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return state, Err("cancelled")
-			case <-wake:
-				timer.Stop()
-			case <-timer.C:
-			}
-			state = s.Engine()
-		}
+	if waiting(state.State) && !s.pollUntil(ctx, 100*time.Millisecond, func() bool { state = s.Engine(); return !waiting(state.State) }) {
+		return state, Err("cancelled")
 	}
-	if state.State != "running" {
-		return state, cmp.Or(state.Error, Err("engine_start_failed"))
-	}
-	return state, nil
+	return state, pick(state.State != "running", cmp.Or(state.Error, Err("engine_start_failed")), (*ApiError)(nil))
 }
-
-// --- Workspace Progress & Scoring ---
 
 func normalizeProgressCtx(ctx context.Context) context.Context {
 	return cmp.Or[context.Context](ctx, context.Background())
 }
-
 func (s *Service) Progress(ctx context.Context) (ProgressResponse, *ApiError) {
-	ctx = normalizeProgressCtx(ctx)
-	if ctx.Err() != nil {
+	if ctx = normalizeProgressCtx(ctx); ctx.Err() != nil {
 		return ProgressResponse{}, Err("cancelled")
 	}
 	u := s.userSettings()
@@ -2395,33 +1951,27 @@ func (s *Service) Progress(ctx context.Context) (ProgressResponse, *ApiError) {
 		return ProgressResponse{}, Conflict("settings_incomplete")
 	}
 	syncWorkspaceBundles(*w)
-	opts := iyprogress.InspectOptions{Workspace: *w}
+	opts := iyprogress.InspectOptions{Workspace: *w, WorkspaceDB: s.workspaceDBForRead()}
 	if res := s.resultsRoot(u); res != nil && !sameDirPath(*res, filepath.Join(*w, "results")) {
 		opts.Results = *res
 	}
 	if rp := s.reportsRoot(u); rp != nil && !sameDirPath(*rp, filepath.Join(*w, "reports")) {
 		opts.Reports = *rp
 	}
-	if wdb := s.workspaceDBForRead(); wdb != nil {
-		opts.WorkspaceDB = wdb
-	}
 	value, err := inspectWorkspace(ctx, opts)
 	if isContextCancelled(ctx, err) || store.IsClosedError(err) || !sameDirPath(s.currentWorkspaceRoot(), *w) {
 		return ProgressResponse{}, Err("cancelled")
 	}
 	if err != nil {
-		return ProgressResponse{Status: inferyard.MapExitCode(inferyard.ExitBlocked), ExitCode: inferyard.ExitBlocked},
-			&ApiError{Code: "workspace_artifact_unreadable", Limitations: []string{"workspace_artifact_unreadable"}}
+		return ProgressResponse{Status: inferyard.MapExitCode(inferyard.ExitBlocked), ExitCode: inferyard.ExitBlocked}, &ApiError{Code: "workspace_artifact_unreadable", Limitations: []string{"workspace_artifact_unreadable"}}
 	}
 	return ProgressResponse{Status: inferyard.MapExitCode(inferyard.ExitComplete), ExitCode: inferyard.ExitComplete, Progress: &value}, nil
 }
-
 func (s *Service) ProgressCached(ctx context.Context) (ProgressResponse, *ApiError) {
 	s.progressExecMu.Lock()
 	defer s.progressExecMu.Unlock()
 	return s.Progress(ctx)
 }
-
 func sameDirPath(a, b string) bool {
 	ca, cb := filepath.Clean(a), filepath.Clean(b)
 	if ca == cb {
@@ -2431,18 +1981,11 @@ func sameDirPath(a, b string) bool {
 	rb, errB := canonical(cb)
 	return errA == nil && errB == nil && ra == rb
 }
-
 func runScore(cases []CaseProgress, categories map[string]string, complete bool) (RunScore, bool) {
 	score, counted := RunScore{}, false
 	for _, c := range cases {
-		if c.State != "completed" && c.State != "failed" {
-			continue
-		}
-		if cat, known := categories[c.CaseId]; known {
-			if cat == "performance" || cat == "svg" {
-				continue
-			}
-		} else if str(c.QualityState) == "not_applicable" {
+		cat, known := categories[c.CaseId]
+		if (c.State != "completed" && c.State != "failed") || (known && (cat == "performance" || cat == "svg")) || (!known && str(c.QualityState) == "not_applicable") {
 			continue
 		}
 		counted = true
@@ -2469,10 +2012,9 @@ func runScore(cases []CaseProgress, categories map[string]string, complete bool)
 	}
 	return score, true
 }
-
 func caseCategories(inputs []byte) map[string]string {
 	categories := map[string]string{}
-	var env struct {
+	if env, ok := unjson[struct {
 		Documents map[string]struct {
 			Payload struct {
 				Cases []struct {
@@ -2481,8 +2023,7 @@ func caseCategories(inputs []byte) map[string]string {
 				} `json:"cases"`
 			} `json:"payload"`
 		} `json:"documents"`
-	}
-	if json.Unmarshal(inputs, &env) == nil {
+	}](inputs); ok {
 		for _, c := range env.Documents["bundle"].Payload.Cases {
 			if c.CaseID != "" {
 				categories[c.CaseID] = c.Category
@@ -2491,45 +2032,26 @@ func caseCategories(inputs []byte) map[string]string {
 	}
 	return categories
 }
-
 func runComplete(progress RunProgress, r evidence.Run, run object, stop *string) bool {
-	if str(stop) != "plan_finished" || str(text(run["kind"])) != "run" || run["diagnostic"] == true ||
-		str(text(run["relation"])) == "resume" || r.State != evidence.Sealed || progress.Total == nil || progress.Done != *progress.Total {
-		return false
-	}
-	for _, c := range progress.Cases {
-		if c.State != "failed" && (c.State != "completed" || (str(c.QualityState) != "pass" && str(c.QualityState) != "fail" && str(c.QualityState) != "not_applicable")) {
-			return false
-		}
-	}
-	return true
+	return str(stop) == "plan_finished" && str(text(run["kind"])) == "run" && run["diagnostic"] != true &&
+		str(text(run["relation"])) != "resume" && r.State == evidence.Sealed && progress.Total != nil && progress.Done == *progress.Total &&
+		!slices.ContainsFunc(progress.Cases, func(c CaseProgress) bool {
+			return c.State != "failed" && (c.State != "completed" || (str(c.QualityState) != "pass" && str(c.QualityState) != "fail" && str(c.QualityState) != "not_applicable"))
+		})
 }
 
-// --- In-Process Bridges & Runtime Execution ---
-
-// In-process bridges to internal/{engines,preparation,provisioning,runtime} plus minimal test hooks.
-
 var (
-	detectLocalEngines      = engines.Detect
-	initEngineInstallation  = engines.InitInstallation
-	prepareServePlan        = preparation.PrepareServePlanTyped
-	createCandidate         = preparation.CreateCandidate
-	createLocalCandidates   = preparation.CreateLocalCandidates
-	bindService             = preparation.BindService
-	initWorkspace           = provisioning.InitWorkspace
-	resolveModelURL         = provisioning.ResolveModelURLTyped
-	acquireModel            = provisioning.AcquireModel
-	acquireEngine           = provisioning.AcquireEngine
-	prepareEngine           = provisioning.PrepareEngine
-	prepareStrata           = provisioning.PrepareStrata
-	preparePolystrata       = provisioning.PreparePolystrata
-	preparePolystrataMocked = false
-	acquirePolystrataModel  = provisioning.AcquirePolystrataModel
-
-	runtimeHooksMu        sync.RWMutex
-	executeSingleRunFn    = iyruntime.ExecuteSingleRun
-	executeBatchRunFn     = iyruntime.ExecuteBatchRun
-	writeContextSpeedPlan = iyconfig.WriteContextSpeedPlan
+	detectLocalEngines, initEngineInstallation = engines.Detect, engines.InitInstallation
+	prepareServePlan, createCandidate          = preparation.PrepareServePlanTyped, preparation.CreateCandidate
+	createLocalCandidates, bindService         = preparation.CreateLocalCandidates, preparation.BindService
+	initWorkspace, resolveModelURL             = provisioning.InitWorkspace, provisioning.ResolveModelURLTyped
+	acquireModel, acquireEngine, prepareEngine = provisioning.AcquireModel, provisioning.AcquireEngine, provisioning.PrepareEngine
+	prepareStrata, preparePolystrata           = provisioning.PrepareStrata, provisioning.PreparePolystrata
+	preparePolystrataMocked                    = false
+	acquirePolystrataModel                     = provisioning.AcquirePolystrataModel
+	runtimeHooksMu                             sync.RWMutex
+	executeSingleRunFn, executeBatchRunFn      = iyruntime.ExecuteSingleRun, iyruntime.ExecuteBatchRun
+	writeContextSpeedPlan                      = iyconfig.WriteContextSpeedPlan
 )
 
 func swapHook[T any](slot *T, next T) func() {
@@ -2537,7 +2059,13 @@ func swapHook[T any](slot *T, next T) func() {
 	*slot = next
 	return func() { *slot = prev }
 }
-
+func swapLockedHook[T any](slot *T, next, def T, cond bool) func() {
+	runtimeHooksMu.Lock()
+	prev := *slot
+	*slot = pick(cond, next, def)
+	runtimeHooksMu.Unlock()
+	return func() { runtimeHooksMu.Lock(); *slot = prev; runtimeHooksMu.Unlock() }
+}
 func SetTestDetectLocalEngines(fn func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error)) func() {
 	return swapHook(&detectLocalEngines, fn)
 }
@@ -2567,78 +2095,45 @@ func SetTestPreparePolystrata(fn func(context.Context, provisioning.PolystrataPr
 func SetTestAcquirePolystrataModel(fn func(context.Context, provisioning.PolystrataModelAcquireOptions) (map[string]any, error)) func() {
 	return swapHook(&acquirePolystrataModel, fn)
 }
-
-func readLockedHook[T any](slot *T) T {
-	runtimeHooksMu.RLock()
-	defer runtimeHooksMu.RUnlock()
-	return *slot
-}
-
-func swapLockedHook[T any](slot *T, next, def T, isNil bool) func() {
-	runtimeHooksMu.Lock()
-	prev := *slot
-	if isNil {
-		next = def
-	}
-	*slot = next
-	runtimeHooksMu.Unlock()
-	return func() { runtimeHooksMu.Lock(); *slot = prev; runtimeHooksMu.Unlock() }
-}
-
 func SetTestExecuteSingleRun(fn func(context.Context, iyruntime.SingleRunOptions) iyruntime.RunResult) func() {
-	return swapLockedHook(&executeSingleRunFn, fn, iyruntime.ExecuteSingleRun, fn == nil)
+	return swapLockedHook(&executeSingleRunFn, fn, iyruntime.ExecuteSingleRun, fn != nil)
 }
-
 func SetTestExecuteBatchRun(fn func(context.Context, iyruntime.BatchRunOptions) iyruntime.RunResult) func() {
-	return swapLockedHook(&executeBatchRunFn, fn, iyruntime.ExecuteBatchRun, fn == nil)
+	return swapLockedHook(&executeBatchRunFn, fn, iyruntime.ExecuteBatchRun, fn != nil)
 }
-
-// --- Engine Detection & Installation Init ---
-
 func parseDetectLocalEnginesResult(callerCtx, cmdCtx context.Context, execRes *engines.DetectExecution) (inferyard.EngineDetectResult, *ApiError) {
-	if callerCtx.Err() != nil || execRes.ExitCode == inferyard.ExitCancelled {
+	switch {
+	case callerCtx.Err() != nil || execRes.ExitCode == inferyard.ExitCancelled:
 		return inferyard.EngineDetectResult{}, Err("cancelled")
-	}
-	if cmdCtx.Err() != nil {
-		return inferyard.EngineDetectResult{}, &ApiError{Code: "engine_detect_error", Message: l10n.TR("core.local_engine.err.detect_failed")}
-	}
-	if execRes.ExitCode != inferyard.ExitComplete {
+	case cmdCtx.Err() != nil:
+		return inferyard.EngineDetectResult{}, apiErrTR("engine_detect_error", "core.local_engine.err.detect_failed")
+	case execRes.ExitCode != inferyard.ExitComplete:
 		return inferyard.EngineDetectResult{}, cmp.Or(directExitError(execRes.ExitCode, execRes.Limitations, execRes.Details), Err("cli_error"))
 	}
 	res, err := execRes.TypedResult()
-	if err != nil {
-		return inferyard.EngineDetectResult{}, &ApiError{Code: "engine_detect_invalid_response", Message: l10n.TR("core.local_engine.err.detect_invalid_response")}
-	}
-	return res, nil
+	return res, pick(err != nil, apiErrTR("engine_detect_invalid_response", "core.local_engine.err.detect_invalid_response"), (*ApiError)(nil))
 }
-
 func runInitEngineInstallation(ctx context.Context, opts engines.InitInstallationOptions, invalidMsg string) (inferyard.InitInstallationResult, *ApiError) {
-	ctx = normalizeProgressCtx(ctx)
-	if ctx.Err() != nil {
+	if ctx = normalizeProgressCtx(ctx); ctx.Err() != nil {
 		return inferyard.InitInstallationResult{}, Err("cancelled")
 	}
 	initCtx, cancel := context.WithTimeout(ctx, installationCheckTimeout)
 	defer cancel()
 	execRes, err := initEngineInstallation(initCtx, opts)
-	if isContextCancelled(initCtx, err) {
+	switch {
+	case isContextCancelled(initCtx, err):
 		return inferyard.InitInstallationResult{}, Err("cancelled")
-	}
-	if err != nil || execRes == nil {
+	case err != nil || execRes == nil:
 		return inferyard.InitInstallationResult{}, Err("internal_error")
-	}
-	if execRes.ExitCode != inferyard.ExitComplete {
+	case execRes.ExitCode != inferyard.ExitComplete:
 		return inferyard.InitInstallationResult{}, cmp.Or(directExitError(execRes.ExitCode, execRes.Limitations, execRes.Details), Err("cli_error"))
 	}
 	parsed, err := execRes.TypedResult()
 	if err != nil {
-		if invalidMsg != "" {
-			return inferyard.InitInstallationResult{}, &ApiError{Code: "engine_init_invalid_response", Message: invalidMsg}
-		}
-		return inferyard.InitInstallationResult{}, Err("engine_init_invalid_response")
+		return inferyard.InitInstallationResult{}, pick(invalidMsg != "", &ApiError{Code: "engine_init_invalid_response", Message: invalidMsg}, Err("engine_init_invalid_response"))
 	}
 	return parsed, nil
 }
-
 func sameInstallationOutPath(got, want string) bool {
 	if sameFileOrPath(got, want) || sameDirPath(got, want) {
 		return true
@@ -2647,35 +2142,21 @@ func sameInstallationOutPath(got, want string) bool {
 	pB, eB := canonical(filepath.Dir(want))
 	return eA == nil && eB == nil && pA == pB && filepath.Base(got) == filepath.Base(want)
 }
-
-// --- Tracked Preparation & Provisioning Execution ---
-
 func runTrackedExec[T any](s *Service, ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
 	var zero T
-	if ctx == nil {
-		ctx = cmp.Or[context.Context](s.ctx, context.Background())
-	}
-	if ctx.Err() != nil || !s.beginExec() {
+	if ctx = cmp.Or[context.Context](ctx, s.ctx, context.Background()); ctx.Err() != nil || !s.beginExec() {
 		return zero, context.Canceled
 	}
 	defer s.execWG.Done()
 	return fn(ctx)
 }
-
 func isProvisioningCancelled(ctx context.Context, err error) bool {
-	if (ctx != nil && ctx.Err() != nil) || errors.Is(err, context.Canceled) {
-		return true
-	}
 	var prep *provisioning.PreparationError
-	return errors.As(err, &prep) && prep.Code == inferyard.ExitCancelled
+	return (ctx != nil && ctx.Err() != nil) || errors.Is(err, context.Canceled) || (errors.As(err, &prep) && prep.Code == inferyard.ExitCancelled)
 }
-
 func isPreparationCancelled(ctx context.Context, err error) bool {
-	if isProvisioningCancelled(ctx, err) || errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
 	var cPrep *iyconfig.PreparationError
-	return errors.As(err, &cPrep) && cPrep.Code == inferyard.ExitCancelled
+	return isProvisioningCancelled(ctx, err) || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &cPrep) && cPrep.Code == inferyard.ExitCancelled)
 }
 
 type classifiedExecError struct {
@@ -2692,142 +2173,107 @@ func classifyExecError(ctx context.Context, err error) classifiedExecError {
 	if err == nil {
 		return classifiedExecError{exitCode: inferyard.ExitToolError}
 	}
-	var prep *provisioning.PreparationError
-	if errors.As(err, &prep) {
+	var (
+		prep  *provisioning.PreparationError
+		cPrep *iyconfig.PreparationError
+		ce    *evidence.ContractError
+		pe    *evidence.PreflightError
+		uf    *evidence.UnsupportedFormatError
+		ee    *evidence.EvidenceError
+		pe2   *os.PathError
+		le    *os.LinkError
+		se    *os.SyscallError
+	)
+	switch {
+	case errors.As(err, &prep):
 		var limits []string
 		if r := strings.TrimSpace(prep.Reason); r != "" {
 			limits = []string{r}
 		}
 		return classifiedExecError{fromProvisioning: true, exitCode: cmp.Or(prep.Code, inferyard.ExitBlocked), limitations: limits, details: prep.Details}
-	}
-	var cPrep *iyconfig.PreparationError
-	if errors.As(err, &cPrep) {
+	case errors.As(err, &cPrep):
 		return classifiedExecError{exitCode: cmp.Or(cPrep.Code, inferyard.ExitBlocked), limitations: []string{cmp.Or(strings.TrimSpace(cPrep.Reason), "invalid_input")}}
-	}
-	var ce *evidence.ContractError
-	if errors.As(err, &ce) {
+	case errors.As(err, &ce):
 		return classifiedExecError{exitCode: inferyard.ExitBlocked, limitations: []string{"invalid_input"}, details: map[string]any{"field": ce.Field, "reason": ce.Reason}}
-	}
-	var pe *evidence.PreflightError
-	if errors.As(err, &pe) {
+	case errors.As(err, &pe):
 		return classifiedExecError{exitCode: inferyard.ExitBlocked, limitations: []string{cmp.Or(strings.TrimSpace(pe.Code), "preflight_blocked")}}
-	}
-	var uf *evidence.UnsupportedFormatError
-	if errors.As(err, &uf) {
+	case errors.As(err, &uf):
 		return classifiedExecError{exitCode: inferyard.ExitBlocked, limitations: []string{"unsupported_format"}, details: map[string]any{"artifact": uf.Artifact, "saved_version": uf.SavedVersion}}
-	}
-	var ee *evidence.EvidenceError
-	if errors.As(err, &ee) {
+	case errors.As(err, &ee):
 		return classifiedExecError{exitCode: inferyard.ExitToolError, limitations: []string{cmp.Or(strings.TrimSpace(ee.Code), "evidence_error")}}
-	}
-	var pe2 *os.PathError
-	var le *os.LinkError
-	var se *os.SyscallError
-	if errors.As(err, &pe2) || errors.As(err, &le) || errors.As(err, &se) || errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrExist) {
+	case errors.As(err, &pe2) || errors.As(err, &le) || errors.As(err, &se) || errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrExist):
 		return classifiedExecError{exitCode: inferyard.ExitToolError, limitations: []string{"io_error"}}
 	}
 	return classifiedExecError{exitCode: inferyard.ExitToolError, details: map[string]any{"detail": err.Error()}}
 }
-
-func preparationErrorToAPI(ctx context.Context, err error) *ApiError {
-	c := classifyExecError(ctx, err)
+func (c classifiedExecError) toAPI(preferLimitCode bool) *ApiError {
 	if c.cancelled {
 		return Err("cancelled")
 	}
-	e := Err(pickStr(c.exitCode == inferyard.ExitBlocked, "cli_blocked", "cli_error"))
-	populateDirectExecutionError(e, c.limitations, c.details)
-	return e
-}
-
-func servePrepareErrorToAPI(ctx context.Context, err error) *ApiError {
-	c := classifyExecError(ctx, err)
-	if c.cancelled {
-		return Err("cancelled")
-	}
-	code := "cli_error"
-	if len(c.limitations) > 0 {
+	code := pickStr(c.exitCode == inferyard.ExitBlocked, "cli_blocked", "cli_error")
+	if preferLimitCode && len(c.limitations) > 0 {
 		code = c.limitations[0]
 	}
 	e := Err(code)
 	populateDirectExecutionError(e, c.limitations, c.details)
 	return e
 }
-
+func preparationErrorToAPI(ctx context.Context, err error) *ApiError {
+	return classifyExecError(ctx, err).toAPI(false)
+}
+func servePrepareErrorToAPI(ctx context.Context, err error) *ApiError {
+	return classifyExecError(ctx, err).toAPI(true)
+}
 func finishWizardExecError(ctx context.Context, err error) (WizardResult, *ApiError) {
 	c := classifyExecError(ctx, err)
-	if c.cancelled {
-		return WizardResult{Tasks: []RunTask{}}, Err("cancelled")
-	}
-	if !c.fromProvisioning && len(c.limitations) == 0 {
-		return WizardResult{Tasks: []RunTask{}}, Err("internal_error")
+	if c.cancelled || (!c.fromProvisioning && len(c.limitations) == 0) {
+		return WizardResult{Tasks: []RunTask{}}, Err(pickStr(c.cancelled, "cancelled", "internal_error"))
 	}
 	return wizardExitResult(c.exitCode, filterFixedReasons(c.limitations)...), nil
 }
-
 func extractMapSlice(v any) []map[string]any {
-	switch raw := v.(type) {
-	case []map[string]any:
-		return raw
-	case []any:
-		out := make([]map[string]any, 0, len(raw))
+	if m, ok := v.([]map[string]any); ok {
+		return m
+	}
+	var out []map[string]any
+	if raw, ok := v.([]any); ok {
 		for _, it := range raw {
 			if m, ok := it.(map[string]any); ok {
 				out = append(out, m)
 			}
 		}
-		return out
 	}
-	return nil
+	return out
 }
-
 func provisioningErrorToAPI(ctx context.Context, err error) (*ApiError, string) {
 	c := classifyExecError(ctx, err)
-	if c.cancelled {
-		return Err("cancelled"), ""
+	if c.cancelled || (!c.fromProvisioning && len(c.limitations) == 0) {
+		return Err(pickStr(c.cancelled, "cancelled", "internal_error")), ""
 	}
-	if !c.fromProvisioning && len(c.limitations) == 0 {
-		return Err("internal_error"), ""
-	}
-	e := Err(pickStr(c.exitCode == inferyard.ExitBlocked, "cli_blocked", "cli_error"))
-	populateDirectExecutionError(e, c.limitations, c.details)
+	e := c.toAPI(false)
 	if !c.fromProvisioning {
 		return e, ""
 	}
 	var blockers []map[string]any
 	for _, m := range extractMapSlice(c.details["blockers"]) {
-		code, _ := m["code"].(string)
-		if strings.TrimSpace(code) == "" {
-			continue
-		}
-		entry := map[string]any{"code": code, "message": mapString(m, "message")}
-		if fc, ok := m["fix_command"].(string); ok && strings.TrimSpace(fc) != "" {
-			entry["fix_command"] = fc
-		} else if fc, ok := m["fix_command"].(*string); ok && fc != nil && strings.TrimSpace(*fc) != "" {
-			entry["fix_command"] = *fc
-		}
-		for _, k := range []string{"required_bytes", "free_bytes"} {
-			if v := integer(m[k]); v != nil {
-				entry[k] = *v
+		if code := mapString(m, "code"); strings.TrimSpace(code) != "" {
+			entry := map[string]any{"code": code, "message": mapString(m, "message")}
+			if fc := strings.TrimSpace(str(text(m["fix_command"]))); fc != "" {
+				entry["fix_command"] = fc
 			}
+			for _, k := range []string{"required_bytes", "free_bytes"} {
+				if v := integer(m[k]); v != nil {
+					entry[k] = *v
+				}
+			}
+			blockers = append(blockers, entry)
 		}
-		blockers = append(blockers, entry)
 	}
 	if len(blockers) > 0 {
-		if e.Details == nil {
-			e.Details = map[string]any{}
-		}
-		e.Details["blockers"] = blockers
+		mapPut(&e.Details, "blockers", any(blockers))
 	}
 	return e, strings.TrimSpace(mapString(c.details, "log_path"))
 }
-
-func buildBindServiceOptions(candidate, out string, pid int64, endpoint string) (preparation.BindServiceOptions, *ApiError) {
-	if candidate == "" || out == "" || pid <= 0 || endpoint == "" {
-		return preparation.BindServiceOptions{}, Err("invalid_request")
-	}
-	return preparation.BindServiceOptions{CandidatePath: CandidateFile(candidate), PID: int(pid), Endpoint: endpoint, OutDir: out}, nil
-}
-
 func (s *Service) resolveCommunityEngineLocator(name, platform string) (string, string, *ApiError) {
 	for _, entry := range s.registry().engines {
 		if entry.engine.Name != name {
@@ -2837,22 +2283,18 @@ func (s *Service) resolveCommunityEngineLocator(name, platform string) (string, 
 			return "", "", Err("local_engine_requires_explicit_candidate")
 		}
 		if platform == "windows" {
-			if entry.receipt == "" {
-				return "", "", Err("runtime_receipt_missing")
-			}
-			return "", entry.receipt, nil
+			return "", entry.receipt, pick(entry.receipt == "", Err("runtime_receipt_missing"), (*ApiError)(nil))
 		}
 		return entry.path, "", nil
 	}
 	return "", "", Err("not_found")
 }
-
 func (s *Service) newTransferProgressCallback(d *downloadEntry, streamSeen *atomic.Bool) provisioning.ProgressCallback {
 	return func(ev provisioning.TransferProgress) {
 		if streamSeen != nil {
 			streamSeen.Store(true)
 		}
-		line := transferProgressLine{Event: cmp.Or(ev.Event, "transfer.progress"), Stage: ev.Stage}
+		line := transferProgressLine{Event: cmp.Or(ev.Event, "transfer.progress"), Stage: ev.Stage, Detail: optStrPtr(ev.Detail)}
 		if ev.BytesPerSecond != nil && !math.IsNaN(*ev.BytesPerSecond) && !math.IsInf(*ev.BytesPerSecond, 0) && *ev.BytesPerSecond >= 0 {
 			line.BytesPerSecond = ptr(*ev.BytesPerSecond)
 		}
@@ -2871,23 +2313,9 @@ func (s *Service) newTransferProgressCallback(d *downloadEntry, streamSeen *atom
 		if ev.StepTotal != nil && *ev.StepTotal > 0 {
 			line.StepTotal = ptr(*ev.StepTotal)
 		}
-		if ev.Detail != "" {
-			line.Detail = ptr(ev.Detail)
-		}
 		s.applyTransferProgress(d, line)
 	}
 }
-
-func currentProcessEnvMap() map[string]string {
-	env := map[string]string{}
-	for _, kv := range os.Environ() {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			env[k] = v
-		}
-	}
-	return env
-}
-
 func findEnvKey(env map[string]string, target string) (string, bool) {
 	if _, ok := env[target]; ok {
 		return target, true
@@ -2901,27 +2329,30 @@ func findEnvKey(env map[string]string, target string) (string, bool) {
 	}
 	return target, false
 }
-
 func (s *Service) hfEndpointOverride() string {
-	endpoint, _ := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
-	return endpoint
+	ep, _ := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
+	return ep
 }
-
-func prependEnvPath(env map[string]string, dir string) {
-	if dir == "" {
-		return
+func (s *Service) polystrataEnv(uvDir string, forceOfficial bool) map[string]string {
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			env[k] = v
+		}
 	}
-	k, _ := findEnvKey(env, "PATH")
-	env[k] = pickStr(env[k] != "", dir+string(os.PathListSeparator)+env[k], dir)
-}
-
-func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
+	if uvDir != "" {
+		k, _ := findEnvKey(env, "PATH")
+		env[k] = pickStr(env[k] != "", uvDir+string(os.PathListSeparator)+env[k], uvDir)
+	}
+	if forceOfficial {
+		k, _ := findEnvKey(env, "HF_ENDPOINT")
+		env[k] = provisioning.DefaultHFEndpoint
+		return env
+	}
 	effEndpoint, effSource := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
-	env := currentProcessEnvMap()
 	if provisioning.IsHFMirrorHost(effEndpoint) {
 		provisioning.ScrubHFCredentialEnv(env)
 	}
-	prependEnvPath(env, uvDir)
 	if effSource != HFEndpointSourceEnv {
 		k, _ := findEnvKey(env, "HF_ENDPOINT")
 		env[k] = effEndpoint
@@ -2933,22 +2364,16 @@ func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
 	}
 	return env
 }
-
-func (s *Service) polystrataOfficialRetryEnv(uvDir string) map[string]string {
-	env := currentProcessEnvMap()
-	prependEnvPath(env, uvDir)
-	k, _ := findEnvKey(env, "HF_ENDPOINT")
-	env[k] = provisioning.DefaultHFEndpoint
-	return env
+func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
+	return s.polystrataEnv(uvDir, false)
 }
-
+func (s *Service) polystrataOfficialRetryEnv(uvDir string) map[string]string {
+	return s.polystrataEnv(uvDir, true)
+}
 func (s *Service) polystrataMirrorRetryEligible(ctx context.Context, err error, modelSource string, engineOnly bool) bool {
 	ms := strings.ToLower(strings.TrimSpace(modelSource))
-	if err == nil || isProvisioningCancelled(ctx, err) || engineOnly || ms == DownloadSourceModelScope || ms == "ms" {
-		return false
-	}
-	endpoint, _ := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
-	if strings.TrimRight(strings.TrimSpace(endpoint), "/") != strings.TrimRight(HFMirrorEndpoint, "/") {
+	if err == nil || isProvisioningCancelled(ctx, err) || engineOnly || ms == DownloadSourceModelScope || ms == "ms" ||
+		strings.TrimRight(strings.TrimSpace(s.hfEndpointOverride()), "/") != strings.TrimRight(HFMirrorEndpoint, "/") {
 		return false
 	}
 	var prep *provisioning.PreparationError
@@ -2958,26 +2383,20 @@ func (s *Service) polystrataMirrorRetryEligible(ctx context.Context, err error, 
 	if cause := mapString(prep.Details, "failure_cause"); cause != "" && cause != "polystrata_setup_failed" && cause != "timeout" {
 		return false
 	}
-	if slices.Contains([]string{"no_space", "interrupted", "refused"}, strings.ToLower(strings.TrimSpace(mapString(prep.Details, "error_kind")))) {
-		return false
-	}
 	_, hasFree := prep.Details["free_bytes"]
 	_, hasNeeded := prep.Details["needed_bytes"]
-	return !hasFree && !hasNeeded
+	return !hasFree && !hasNeeded && !slices.Contains([]string{"no_space", "interrupted", "refused"}, strings.ToLower(strings.TrimSpace(mapString(prep.Details, "error_kind"))))
 }
-
 func (s *Service) recordMirrorFallback(d *downloadEntry, from, cause string) {
-	if d == nil {
-		return
+	if d != nil {
+		s.withLock(func() {
+			if d.Task.Result == nil {
+				d.Task.Result = &DownloadResult{}
+			}
+			d.Task.Result.MirrorFallback, d.Task.Result.MirrorFallbackFrom, d.Task.Result.MirrorFallbackCause = true, from, cause
+		})
 	}
-	s.mu.Lock()
-	if d.Task.Result == nil {
-		d.Task.Result = &DownloadResult{}
-	}
-	d.Task.Result.MirrorFallback, d.Task.Result.MirrorFallbackFrom, d.Task.Result.MirrorFallbackCause = true, from, cause
-	s.mu.Unlock()
 }
-
 func mirrorFallbackCauseOf(err error) string {
 	var prep *provisioning.PreparationError
 	if errors.As(err, &prep) {
@@ -2985,33 +2404,24 @@ func mirrorFallbackCauseOf(err error) string {
 	}
 	return ""
 }
-
-func mapString(m map[string]any, key string) string {
-	if m == nil {
-		return ""
-	}
-	s, _ := m[key].(string)
-	return s
-}
-
-// --- Runtime Execution & Live Event Inbox ---
+func mapString(m map[string]any, key string) string { s, _ := m[key].(string); return s }
 
 type runExecResult struct {
 	res iyruntime.RunResult
 	err error
 }
-
 type dirtyRecovery struct {
 	Confirm     bool
 	Token, Note string
 }
-
-func (s *Service) runtimeProcessStartTicksFn() func(int) (int64, error) {
-	if s.identityReader == nil {
-		return nil
-	}
-	reader := s.identityReader
-	return func(pid int) (int64, error) { return reader(int64(pid)) }
+type liveInboxEvent struct {
+	inferyard.LiveEvent
+	rowMap map[string]any
+}
+type liveEventInbox struct {
+	mu     sync.Mutex
+	events []liveInboxEvent
+	wake   chan struct{}
 }
 
 func (s *Service) runRuntimeExec(ctx context.Context, fn func(context.Context) iyruntime.RunResult) (iyruntime.RunResult, error) {
@@ -3020,26 +2430,12 @@ func (s *Service) runRuntimeExec(ctx context.Context, fn func(context.Context) i
 		return cancelled, context.Canceled
 	}
 	defer s.execWG.Done()
-	ctx = normalizeProgressCtx(cmp.Or[context.Context](ctx, s.ctx))
-	if ctx.Err() != nil {
+	if ctx = normalizeProgressCtx(cmp.Or[context.Context](ctx, s.ctx)); ctx.Err() != nil {
 		return cancelled, ctx.Err()
 	}
 	return fn(ctx), nil
 }
-
-type liveInboxEvent struct {
-	inferyard.LiveEvent
-	rowMap map[string]any
-}
-
-type liveEventInbox struct {
-	mu     sync.Mutex
-	events []liveInboxEvent
-	wake   chan struct{}
-}
-
 func newLiveEventInbox() *liveEventInbox { return &liveEventInbox{wake: make(chan struct{}, 1)} }
-
 func (q *liveEventInbox) drain() []liveInboxEvent {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -3047,18 +2443,13 @@ func (q *liveEventInbox) drain() []liveInboxEvent {
 	q.events = nil
 	return out
 }
-
 func newInboxLiveEmitter(inbox *liveEventInbox) *evidence.LiveEventEmitter {
 	return evidence.NewLiveEventEmitter(func(eventType string, payload map[string]any) {
 		kind := cmp.Or(eventType, mapString(payload, "kind"))
 		if kind == "" {
 			return
 		}
-		var completed int
-		if n := integer(payload["completed"]); n != nil {
-			completed = int(*n)
-		}
-		ev := liveInboxEvent{LiveEvent: inferyard.LiveEvent{Kind: kind, RunID: mapString(payload, "run_id"), RunPath: mapString(payload, "run_path"), TrialID: mapString(payload, "trial_id"), Completed: completed}}
+		ev := liveInboxEvent{LiveEvent: inferyard.LiveEvent{Kind: kind, RunID: mapString(payload, "run_id"), RunPath: mapString(payload, "run_path"), TrialID: mapString(payload, "trial_id"), Completed: int(int64Val(integer(payload["completed"])))}}
 		switch r := payload["row"].(type) {
 		case nil:
 		case map[string]any:
@@ -3079,7 +2470,6 @@ func newInboxLiveEmitter(inbox *liveEventInbox) *evidence.LiveEventEmitter {
 		}
 	})
 }
-
 func buildRunExit(res iyruntime.RunResult, a *aggregate) *RunExit {
 	limits := slices.Clone(res.Limitations)
 	if limits == nil {
@@ -3097,7 +2487,6 @@ func buildRunExit(res iyruntime.RunResult, a *aggregate) *RunExit {
 	}
 	return exit
 }
-
 func runtimeResultError(res iyruntime.RunResult) *ApiError {
 	if res.ExitCode == 0 || res.ExitCode == inferyard.ExitIncomplete || res.ExitCode == inferyard.ExitCancelled {
 		return nil
@@ -3106,10 +2495,8 @@ func runtimeResultError(res iyruntime.RunResult) *ApiError {
 	populateDirectExecutionErrorWithStderr(e, res.Limitations, res.Details, []byte(res.Stderr))
 	return e
 }
-
 func IncompleteRunError(task RunTask) *ApiError {
-	e := Err("run_incomplete")
-	details := map[string]any{}
+	e, details := Err("run_incomplete"), map[string]any{}
 	if st := strings.TrimSpace(task.State); st != "" && st != "done" {
 		details["task_state"] = st
 	}
@@ -3117,17 +2504,13 @@ func IncompleteRunError(task RunTask) *ApiError {
 		if len(task.Exit.Limitations) > 0 {
 			e.Limitations = slices.Clone(task.Exit.Limitations)
 		}
-		if stop := strings.TrimSpace(str(task.Exit.StopReason)); stop != "" {
-			details["stop_reason"] = stop
+		for k, v := range map[string]string{"stop_reason": str(task.Exit.StopReason), "cli_status": str(task.Exit.CliStatus), "completeness": str(task.Exit.Completeness)} {
+			if t := strings.TrimSpace(v); t != "" {
+				details[k] = t
+			}
 		}
 		if task.Exit.ExitCode != 0 {
 			details["exit_code"] = task.Exit.ExitCode
-		}
-		if st := strings.TrimSpace(str(task.Exit.CliStatus)); st != "" {
-			details["cli_status"] = st
-		}
-		if comp := strings.TrimSpace(str(task.Exit.Completeness)); comp != "" {
-			details["completeness"] = comp
 		}
 	}
 	if len(details) > 0 {
@@ -3135,40 +2518,53 @@ func IncompleteRunError(task RunTask) *ApiError {
 	}
 	return e
 }
-
-func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter *evidence.LiveEventEmitter) runExecResult {
+func (s *Service) runtimeStartTicksFn() func(int) (int64, error) {
+	if s.identityReader == nil {
+		return nil
+	}
+	r := s.identityReader
+	return func(pid int) (int64, error) { return r(int64(pid)) }
+}
+func (s *Service) runBatchInProcess(ctx context.Context, rec dirtyRecovery, emitter *evidence.LiveEventEmitter, opts iyruntime.BatchRunOptions) runExecResult {
 	s.releaseDBMemoryForModel(ctx)
-	wdb, rec := s.workspaceDBForWrite(), s.resolveRunRecovery(t)
+	opts.RecoveryConfirm, opts.RecoveryToken, opts.RecoveryNote = rec.Confirm, rec.Token, rec.Note
+	opts.LiveEvents, opts.StatePath, opts.ProcessStartTicksFn, opts.WorkspaceDB = emitter, s.hostStatePath, s.runtimeStartTicksFn(), s.workspaceDBForWrite()
 	res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
-		if t.Task.Kind == "resume" {
-			return readLockedHook(&executeBatchRunFn)(callCtx, iyruntime.BatchRunOptions{
-				ResumeFrom: str(t.Task.ResumeFrom), EndpointURL: t.resumeEndpoint, ServerPID: cloneValPtr(t.resumeServerPID),
-				RecoveryConfirm: rec.Confirm, RecoveryToken: rec.Token, RecoveryNote: rec.Note,
-				LiveEvents: emitter, StatePath: s.hostStatePath, ProcessStartTicksFn: s.runtimeProcessStartTicksFn(), WorkspaceDB: wdb,
-			})
-		}
-		return readLockedHook(&executeSingleRunFn)(callCtx, iyruntime.SingleRunOptions{
+		runtimeHooksMu.RLock()
+		fn := executeBatchRunFn
+		runtimeHooksMu.RUnlock()
+		return fn(callCtx, opts)
+	})
+	return runExecResult{res, err}
+}
+func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter *evidence.LiveEventEmitter) runExecResult {
+	rec := s.resolveRunRecovery(t)
+	if t.Task.Kind == "resume" {
+		return s.runBatchInProcess(ctx, rec, emitter, iyruntime.BatchRunOptions{ResumeFrom: str(t.Task.ResumeFrom), EndpointURL: t.resumeEndpoint, ServerPID: cloneValPtr(t.resumeServerPID)})
+	}
+	s.releaseDBMemoryForModel(ctx)
+	res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
+		runtimeHooksMu.RLock()
+		fn := executeSingleRunFn
+		runtimeHooksMu.RUnlock()
+		return fn(callCtx, iyruntime.SingleRunOptions{
 			ConfigPath: str(t.Task.ConfigPath), Kind: "run",
 			RecoveryConfirm: rec.Confirm, RecoveryToken: rec.Token, RecoveryNote: rec.Note,
-			LiveEvents: emitter, StatePath: s.hostStatePath, ProcessStartTicksFn: s.runtimeProcessStartTicksFn(), WorkspaceDB: wdb,
+			LiveEvents: emitter, StatePath: s.hostStatePath, ProcessStartTicksFn: s.runtimeStartTicksFn(), WorkspaceDB: s.workspaceDBForWrite(),
 		})
 	})
-	return runExecResult{res: res, err: err}
+	return runExecResult{res, err}
 }
-
 func (s *Service) dirtyRecoveryForProcess(newPID, newStartTicks int64) dirtyRecovery {
 	if newPID <= 0 || newStartTicks <= 0 {
 		return dirtyRecovery{}
 	}
-	host, err := s.hostStatePath, error(nil)
+	host := s.hostStatePath
 	if host == "" {
-		host, err = evidence.HostStatePath()
-	}
-	if err != nil || host == "" {
-		return dirtyRecovery{}
+		host, _ = evidence.HostStatePath()
 	}
 	dirty, err := evidence.ReadDirtyState(host)
-	if err != nil || dirty == nil || dirty.DirtyToken == "" || dirty.ServerPID <= 0 || dirty.ProcessStartTicks <= 0 {
+	if host == "" || err != nil || dirty == nil || dirty.DirtyToken == "" || dirty.ServerPID <= 0 || dirty.ProcessStartTicks <= 0 {
 		return dirtyRecovery{}
 	}
 	isStale := func(pid, ticks int64) bool {
@@ -3181,55 +2577,29 @@ func (s *Service) dirtyRecoveryForProcess(newPID, newStartTicks int64) dirtyReco
 	if !isStale(dirty.ServerPID, dirty.ProcessStartTicks) || slices.ContainsFunc(dirty.LocalProcesses, func(p evidence.DirtyProcess) bool { return !isStale(p.PID, p.StartTicks) }) {
 		return dirtyRecovery{}
 	}
-	return dirtyRecovery{Confirm: true, Token: dirty.DirtyToken, Note: studioDirtyRecoveryNote}
+	return dirtyRecovery{true, dirty.DirtyToken, studioDirtyRecoveryNote}
 }
-
 func (s *Service) resolveRunRecovery(t *runEntry) dirtyRecovery {
-	if t == nil {
+	switch {
+	case t == nil:
 		return dirtyRecovery{}
-	}
-	if t.local != nil && t.local.bound != nil {
+	case t.local != nil && t.local.bound != nil:
 		return s.dirtyRecoveryForProcess(t.local.bound.Pid, t.local.bound.StartTicks)
-	}
-	if cfg := str(t.Task.ConfigPath); cfg != "" {
-		if _, _, _, pid, ticks, err := readConfigWithEndpoint(cfg); err == nil {
+	case str(t.Task.ConfigPath) != "":
+		if _, _, _, pid, ticks, err := readConfigWithEndpoint(*t.Task.ConfigPath); err == nil {
 			if alive, checkErr := s.sameEngineProcess(engineProcessIdentity{PID: pid, StartTicks: ticks}); checkErr == nil && alive {
 				return s.dirtyRecoveryForProcess(pid, ticks)
 			}
 		}
-	}
-	if t.Task.Kind == "resume" && t.resumeServerPID != nil && *t.resumeServerPID > 0 {
-		pid := int64(*t.resumeServerPID)
-		if ticks, err := s.processTicks(pid); err == nil && ticks > 0 {
-			return s.dirtyRecoveryForProcess(pid, ticks)
+	case t.Task.Kind == "resume" && t.resumeServerPID != nil && *t.resumeServerPID > 0:
+		if pid := int64(*t.resumeServerPID); pid > 0 {
+			if ticks, err := s.processTicks(pid); err == nil && ticks > 0 {
+				return s.dirtyRecoveryForProcess(pid, ticks)
+			}
 		}
 	}
 	return dirtyRecovery{}
 }
-
-func (s *Service) finalizeStandardRun(ctx context.Context, t *runEntry, a *aggregate, tailErr error, outcome runExecResult) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t.commandActive, t.Task.FinishedAt = false, ptr(now())
-	t.Task.Exit = buildRunExit(outcome.res, a)
-	switch {
-	case tailErr != nil, outcome.err != nil && outcome.res.ExitCode != inferyard.ExitCancelled && ctx.Err() == nil:
-		t.Task.State, t.Task.Error = "failed", Err("internal_error")
-	case outcome.res.ExitCode == inferyard.ExitCancelled || ctx.Err() != nil:
-		t.Task.State, t.Task.Error = "cancelled", nil
-		if ctx.Err() != nil {
-			t.Task.Exit.ExitCode = inferyard.ExitCancelled
-		}
-	case outcome.res.ExitCode == inferyard.ExitComplete || outcome.res.ExitCode == inferyard.ExitIncomplete:
-		t.Task.State, t.Task.Error = "done", nil
-	default:
-		t.Task.State, t.Task.Error = "failed", runtimeResultError(outcome.res)
-	}
-	s.pruneTerminalRunsLocked()
-	s.state(t)
-}
-
-// --- Context Speed Benchmark & SQLite Store ---
 
 type SpeedPlanRef struct {
 	Path           string   `json:"path"`
@@ -3237,12 +2607,10 @@ type SpeedPlanRef struct {
 	TrialIDs       []string `json:"trial_ids"`
 	MaxWallSeconds float64  `json:"max_wall_seconds"`
 }
-
 type SpeedBatchRef struct {
 	Path string                  `json:"path"`
 	Runs []inferyard.SpeedRunRef `json:"runs"`
 }
-
 type ContextSpeedTask struct {
 	DisplayModel  string         `json:"display_model,omitempty"`
 	DisplayEngine string         `json:"display_engine,omitempty"`
@@ -3255,15 +2623,22 @@ type ContextSpeedTask struct {
 	Plan          *SpeedPlanRef  `json:"plan"`
 	Batch         *SpeedBatchRef `json:"batch"`
 }
-
 type StartContextSpeedRequest struct {
 	Model, Engine string
 	Context       int
 }
-
 type speedTaskWire struct {
 	Version int     `json:"version"`
 	Task    RunTask `json:"task"`
+}
+
+var speedFailureMsgKey = map[string]string{
+	"human_corpus_review_required": "core.context_speed.err.corpus_review_required",
+	"context_unsupported":          "core.context_speed.err.context_unsupported",
+	"model_context_unsupported":    "core.context_speed.err.context_unsupported",
+	"device_preflight_blocked":     "core.context_speed.err.resource_budget_blocked",
+	"insufficient_host_memory":     "core.context_speed.err.resource_budget_blocked",
+	"insufficient_device_memory":   "core.context_speed.err.resource_budget_blocked",
 }
 
 func (s *Service) StartContextSpeed(req StartContextSpeedRequest) (RunTask, *ApiError) {
@@ -3271,14 +2646,11 @@ func (s *Service) StartContextSpeed(req StartContextSpeedRequest) (RunTask, *Api
 		return RunTask{}, Err("invalid_request")
 	}
 	var speedBackend string
-	for _, entry := range s.registry().engines {
-		if entry.engine.Name == req.Engine {
-			if entry.installation != "" {
-				return RunTask{}, Err("local_engine_context_speed_unsupported")
-			}
-			speedBackend = NormalizeComputeBackend(entry.engine.Backend)
-			break
+	if entry, ok := findRegistryEntry(s.registry().engines, req.Engine); ok {
+		if entry.installation != "" {
+			return RunTask{}, Err("local_engine_context_speed_unsupported")
 		}
+		speedBackend = NormalizeComputeBackend(entry.engine.Backend)
 	}
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
@@ -3288,125 +2660,85 @@ func (s *Service) StartContextSpeed(req StartContextSpeedRequest) (RunTask, *Api
 		return RunTask{}, Conflict("settings_incomplete")
 	}
 	id := uuid()
-	ops, e := Resolve(*w, filepath.Join(*w, "context-speed-operations", id))
-	if e != nil {
-		return RunTask{}, Err("invalid_request")
-	}
-	batch, e := Resolve(*results, filepath.Join(*results, "context-speed-"+id))
-	if e != nil {
-		return RunTask{}, Conflict("output_root_outside_results")
-	}
-	t := &runEntry{
-		Task: RunTask{
-			TaskId: id, Kind: "context_speed", State: "starting", Backend: speedBackend, CreatedAt: now(),
-			ContextSpeed: &ContextSpeedTask{Model: req.Model, Engine: req.Engine, Context: req.Context, Stage: "preparing", Operations: ops},
-		},
-		root: batch,
+	ops, e1 := Resolve(*w, filepath.Join(*w, "context-speed-operations", id))
+	batch, e2 := Resolve(*results, filepath.Join(*results, "context-speed-"+id))
+	if e1 != nil || e2 != nil {
+		return RunTask{}, pick(e1 != nil, Err("invalid_request"), Conflict("output_root_outside_results"))
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	t.cancel = cancel
+	t := &runEntry{
+		Task: RunTask{TaskId: id, Kind: "context_speed", State: "starting", Backend: speedBackend, CreatedAt: now(), ContextSpeed: &ContextSpeedTask{Model: req.Model, Engine: req.Engine, Context: req.Context, Stage: "preparing", Operations: ops}},
+		root: batch, cancel: cancel,
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if e := s.admitRunLocked(); e != nil {
+	if err := cmp.Or(s.admitRunLocked(), pick(s.runsActiveLocked(), Conflict("run_active"), (*ApiError)(nil))); err != nil {
 		cancel()
-		return RunTask{}, e
+		return RunTask{}, err
 	}
-	if s.runsActiveLocked() {
-		cancel()
-		return RunTask{}, Conflict("run_active")
-	}
-	if primary := s.primaryEngineLocked(); primary != nil && primary.state.State != "stopped" && primary.state.State != "failed" {
+	if p := s.primaryEngineLocked(); p != nil && p.state.State != "stopped" && p.state.State != "failed" {
 		cancel()
 		return RunTask{}, Conflict("engine_active")
 	}
-	if err := s.saveSpeedTaskDB(s.currentWorkspaceRootLocked(), t.Task); err != nil {
+	if s.saveSpeedTaskDB(s.currentWorkspaceRootLocked(), t.Task) != nil {
 		cancel()
 		return RunTask{}, Err("task_record_write_failed")
 	}
 	s.runs = append(s.runs, t)
 	s.speedPreparing.Add(1)
-	_ = s.Bus.Publish("run.state", map[string]any{"task": t.Task})
-	go s.runContextSpeedPrepareAsync(ctx, cancel, t, req)
+	s.pub("run.state", map[string]any{"task": t.Task})
+	go func() {
+		defer s.speedPreparing.Done()
+		defer cancel()
+		failure := s.prepareContextSpeed(ctx, t, req)
+		s.mu.Lock()
+		failed := failure != nil || ctx.Err() != nil || s.closing
+		if failed && failure == nil {
+			s.mu.Unlock()
+			s.cleanupRunDirs(t)
+			s.mu.Lock()
+		}
+		defer s.mu.Unlock()
+		if failed {
+			t.Task.State, t.Task.Error, t.Task.FinishedAt = pickStr(ctx.Err() != nil, "cancelled", "failed"), failure, ptr(now())
+		} else {
+			t.Task.Queued, t.Task.ContextSpeed.Stage, t.cancel = true, "queued", nil
+			s.signal()
+		}
+		s.state(t)
+	}()
 	return clone(t.Task), nil
 }
-
-func (s *Service) runContextSpeedPrepareAsync(ctx context.Context, cancel context.CancelFunc, t *runEntry, req StartContextSpeedRequest) {
-	defer s.speedPreparing.Done()
-	defer cancel()
-	failure := s.prepareContextSpeed(ctx, t, req)
-	s.mu.Lock()
-	failed := failure != nil || ctx.Err() != nil || s.closing
-	if failed && failure == nil {
-		s.mu.Unlock()
-		s.cleanupContextSpeedOps(t)
-		s.mu.Lock()
-	}
-	defer s.mu.Unlock()
-	if failed {
-		t.Task.State, t.Task.Error, t.Task.FinishedAt = pickStr(ctx.Err() != nil, "cancelled", "failed"), failure, ptr(now())
-	} else {
-		t.Task.Queued, t.Task.ContextSpeed.Stage, t.cancel = true, "queued", nil
-		s.signal()
-	}
-	s.state(t)
-}
-
-func (s *Service) speedStage(t *runEntry, stage string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t.Task.ContextSpeed.Stage = stage
-	s.state(t)
-}
-
 func applySpeedFailureMessage(failure *ApiError) *ApiError {
-	if failure == nil {
-		return nil
-	}
-	msgFor := func(r string) string {
-		switch r {
-		case "human_corpus_review_required":
-			return l10n.TR("core.context_speed.err.corpus_review_required")
-		case "context_unsupported", "model_context_unsupported":
-			return l10n.TR("core.context_speed.err.context_unsupported")
-		case "device_preflight_blocked", "insufficient_host_memory", "insufficient_device_memory":
-			return l10n.TR("core.context_speed.err.resource_budget_blocked")
-		}
-		return ""
-	}
-	reasons := failure.Limitations
-	if r, _ := failure.Details["reason"].(string); r != "" {
-		reasons = append(slices.Clone(reasons), r)
-	}
-	for _, r := range reasons {
-		if msg := msgFor(r); msg != "" {
-			failure.Message = msg
-			break
+	if failure != nil {
+		for _, r := range append(slices.Clone(failure.Limitations), mapString(failure.Details, "reason")) {
+			if k := speedFailureMsgKey[r]; k != "" {
+				failure.Message = l10n.TR(k)
+				break
+			}
 		}
 	}
 	return failure
 }
-
-func (s *Service) validateSpeedOutPath(out string) *ApiError {
-	w := workspaceRoot(s.userSettings())
-	if w == nil {
-		return Err("settings_incomplete")
-	}
-	if path, e := Resolve(*w, out); e != nil || path != filepath.Clean(out) {
-		return Err("output_root_outside_workspace")
-	}
-	return nil
-}
-
 func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req StartContextSpeedRequest) (failure *ApiError) {
 	ownedStarted, opsCreated := false, false
+	setStage := func(st string) { s.withLock(func() { t.Task.ContextSpeed.Stage = st; s.state(t) }) }
+	checkWS := func(out string) *ApiError {
+		w := workspaceRoot(s.userSettings())
+		if w == nil {
+			return Err("settings_incomplete")
+		}
+		if p, e := Resolve(*w, out); e != nil || p != filepath.Clean(out) {
+			return Err("output_root_outside_workspace")
+		}
+		return nil
+	}
 	defer func() {
 		if failure != nil && ownedStarted {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			defer cancel()
-			_ = s.stopEngineForHandoff(cleanup)
+			_ = s.stopEngineOnPrepFail(ctx)
 		}
 		if failure != nil && opsCreated {
-			s.cleanupContextSpeedOps(t)
+			s.cleanupRunDirs(t)
 		}
 	}()
 	model, e := s.resourcePath(req.Model, false)
@@ -3418,14 +2750,14 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 		return Conflict("output_exists")
 	}
 	opsCreated = true
-	candidate, bound := filepath.Join(ops, "candidates", "selected"), filepath.Join(ops, "bound", "selected")
+	candidate, bound, planRoot := filepath.Join(ops, "candidates", "selected"), filepath.Join(ops, "bound", "selected"), filepath.Join(ops, "plans", "selected")
 	if os.MkdirAll(filepath.Dir(candidate), 0o700) != nil || os.MkdirAll(filepath.Dir(bound), 0o700) != nil {
 		return Err("internal_error")
 	}
 	if ctx != nil && ctx.Err() != nil {
 		return Err("cancelled")
 	}
-	if e := s.validateSpeedOutPath(candidate); e != nil {
+	if e = checkWS(candidate); e != nil {
 		return e
 	}
 	engPath, receiptPath, e := s.resolveCommunityEngineLocator(req.Engine, runtime.GOOS)
@@ -3434,17 +2766,14 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 	}
 	ctxSize := req.Context
 	created, err := runTrackedExec(s, ctx, func(callCtx context.Context) (map[string]any, error) {
-		return createCandidate(callCtx, preparation.CreateCandidateOptions{
-			Profile: "context-speed", ContextSize: &ctxSize, Model: model, Engine: engPath,
-			RuntimeReceipt: receiptPath, Bundle: inferyard.ContextSpeedBundleID, Results: t.root, Out: candidate,
-		})
+		return createCandidate(callCtx, preparation.CreateCandidateOptions{Profile: "context-speed", ContextSize: &ctxSize, Model: model, Engine: engPath, RuntimeReceipt: receiptPath, Bundle: inferyard.ContextSpeedBundleID, Results: t.root, Out: candidate})
 	})
 	if err != nil {
 		return applySpeedFailureMessage(preparationErrorToAPI(ctx, err))
 	}
-	s.speedStage(t, "binding")
+	setStage("binding")
 	var startup Startup
-	if rawDesc, ok := created["description"]; ok && rawDesc != nil {
+	if rawDesc := created["description"]; rawDesc != nil {
 		descMap, okMap := rawDesc.(map[string]any)
 		desc, descErr := iyconfig.CandidateDescriptionFromMap(descMap)
 		if !okMap || descErr != nil {
@@ -3458,11 +2787,11 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 	exclude := map[int]bool{}
 	for attempt := range 8 {
 		if host, curPort, vErr := validateStartup(startup); vErr == nil && curPort > 0 {
-			s.mu.Lock()
-			for p := range s.occupiedPortsLocked() {
-				exclude[p] = true
-			}
-			s.mu.Unlock()
+			s.withLock(func() {
+				for p := range s.occupiedPortsLocked() {
+					exclude[p] = true
+				}
+			})
 			addProcessReservedPorts(exclude)
 			if freePort, pErr := ChooseFreePortExcluding(host, curPort, exclude); pErr == nil && freePort > 0 && freePort != curPort {
 				if rewritten, ok := rewriteStartupPort(startup, freePort); ok {
@@ -3484,31 +2813,24 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 	if engine, e = s.awaitSingleEngineReady(ctx, engine, false); e != nil {
 		return e
 	}
-	if e := s.validateSpeedOutPath(bound); e != nil {
+	if e = cmp.Or(checkWS(bound), pick(engine.Pid <= 0 || engine.Endpoint == "", Err("invalid_request"), (*ApiError)(nil))); e != nil {
 		return e
 	}
-	bindOpts, e := buildBindServiceOptions(filepath.Join(candidate, "candidate.toml"), bound, engine.Pid, engine.Endpoint)
-	if e != nil {
-		return e
-	}
-	if _, err := runTrackedExec(s, ctx, func(callCtx context.Context) (map[string]any, error) {
-		return bindService(callCtx, bindOpts)
-	}); err != nil {
+	if err := s.bindPreparedService(ctx, filepath.Join(candidate, "candidate.toml"), engine, bound); err != nil {
 		return applySpeedFailureMessage(preparationErrorToAPI(ctx, err))
 	}
-	s.speedStage(t, "planning")
-	planRoot := filepath.Join(ops, "plans", "selected")
+	setStage("planning")
 	if _, err := Resolve(ops, planRoot); err != nil {
 		return Err("invalid_request")
 	}
-	if e := s.validateSpeedOutPath(planRoot); e != nil {
+	if e = cmp.Or(checkWS(planRoot), pick(os.MkdirAll(filepath.Dir(planRoot), 0o700) != nil, Err("internal_error"), (*ApiError)(nil))); e != nil {
 		return e
 	}
-	if os.MkdirAll(filepath.Dir(planRoot), 0o700) != nil {
-		return Err("internal_error")
-	}
 	if _, err := runTrackedExec(s, ctx, func(_ context.Context) (map[string]any, error) {
-		return readLockedHook(&writeContextSpeedPlan)(iyconfig.ContextSpeedPlanOptions{ConfigPath: filepath.Join(bound, "config.toml"), OutDir: planRoot})
+		runtimeHooksMu.RLock()
+		fn := writeContextSpeedPlan
+		runtimeHooksMu.RUnlock()
+		return fn(iyconfig.ContextSpeedPlanOptions{ConfigPath: filepath.Join(bound, "config.toml"), OutDir: planRoot})
 	}); err != nil {
 		return applySpeedFailureMessage(preparationErrorToAPI(ctx, err))
 	}
@@ -3522,73 +2844,38 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 	if _, err := os.Lstat(t.root); !os.IsNotExist(err) {
 		return Conflict("output_exists")
 	}
-	s.mu.Lock()
-	t.probeEndpoint = engine.Endpoint
-	if engine.Pid > 0 {
-		t.probePID = int(engine.Pid)
-	}
-	t.Task.ContextSpeed.Plan = &plan
-	t.Task.ContextSpeed.Batch = &SpeedBatchRef{Path: t.root, Runs: []inferyard.SpeedRunRef{}}
-	s.mu.Unlock()
+	s.withLock(func() {
+		t.probeEndpoint, t.probePID, t.Task.ContextSpeed.Plan = engine.Endpoint, max(0, int(engine.Pid)), &plan
+		t.Task.ContextSpeed.Batch = &SpeedBatchRef{Path: t.root, Runs: []inferyard.SpeedRunRef{}}
+	})
 	return nil
 }
-
-type speedExecOutcome struct {
-	res            iyruntime.RunResult
-	err            error
-	ownershipError bool
-}
-
 func (s *Service) executeContextSpeed(t *runEntry) {
-	ctx, cancel := context.WithCancel(s.ctx)
+	ctx, cancel := s.beginRunCtx(t, "measuring")
 	defer cancel()
-	s.mu.Lock()
-	t.cancel = cancel
-	if t.Task.State == "cancelling" {
-		cancel()
-	} else {
-		t.Task.State = "running"
-	}
-	t.Task.ContextSpeed.Stage, t.commandActive = "measuring", true
-	s.state(t)
-	s.mu.Unlock()
-	exclusivity := s.startRunExclusivity(ctx, t)
-
-	inbox := newLiveEventInbox()
-	emitter := newInboxLiveEmitter(inbox)
-	done := make(chan speedExecOutcome, 1)
+	exclusivity, inbox, done := s.startRunExclusivity(ctx, t), newLiveEventInbox(), make(chan runExecResult, 1)
 	go func() {
 		if e := s.speedExecutionBoundary(t); e != nil {
-			done <- speedExecOutcome{res: iyruntime.RunResult{ExitCode: inferyard.ExitToolError}, err: e}
+			done <- runExecResult{iyruntime.RunResult{ExitCode: inferyard.ExitToolError}, e}
 			return
 		}
-		s.releaseDBMemoryForModel(ctx)
 		eng := s.Engine()
-		rec := s.dirtyRecoveryForProcess(eng.Pid, eng.StartTicks)
-		res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
-			return readLockedHook(&executeBatchRunFn)(callCtx, iyruntime.BatchRunOptions{
-				PlanDir: t.Task.ContextSpeed.Plan.Path, OutputRoot: t.root,
-				RecoveryConfirm: rec.Confirm, RecoveryToken: rec.Token, RecoveryNote: rec.Note,
-				LiveEvents: emitter, StatePath: s.hostStatePath,
-				ProcessStartTicksFn: s.runtimeProcessStartTicksFn(), WorkspaceDB: s.workspaceDBForWrite(),
-			})
-		})
-		done <- speedExecOutcome{res: res, err: err}
+		done <- s.runBatchInProcess(ctx, s.dirtyRecoveryForProcess(eng.Pid, eng.StartTicks), newInboxLiveEmitter(inbox), iyruntime.BatchRunOptions{PlanDir: t.Task.ContextSpeed.Plan.Path, OutputRoot: t.root})
 	}()
 	ticker := time.NewTicker(fallbackTailInterval)
 	defer ticker.Stop()
-	var outcome speedExecOutcome
+	var outcome runExecResult
 	var ownershipError, streamed bool
 	applyLive := func() {
 		for _, ev := range inbox.drain() {
 			if ev.Kind == inferyard.LiveEventBatchTrialSealed && ev.Completed > 0 {
 				streamed = true
-				s.mu.Lock()
-				if ev.Completed > t.Task.ContextSpeed.Completed {
-					t.Task.ContextSpeed.Completed = ev.Completed
-					s.state(t)
-				}
-				s.mu.Unlock()
+				s.withLock(func() {
+					if ev.Completed > t.Task.ContextSpeed.Completed {
+						t.Task.ContextSpeed.Completed = ev.Completed
+						s.state(t)
+					}
+				})
 			}
 		}
 	}
@@ -3607,12 +2894,12 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 				count++
 			}
 		}
-		s.mu.Lock()
-		if t.Task.ContextSpeed.Completed != count {
-			t.Task.ContextSpeed.Completed = count
-			s.state(t)
-		}
-		s.mu.Unlock()
+		s.withLock(func() {
+			if t.Task.ContextSpeed.Completed != count {
+				t.Task.ContextSpeed.Completed = count
+				s.state(t)
+			}
+		})
 		return false
 	}
 	for doneLoop := false; !doneLoop; {
@@ -3622,7 +2909,6 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 		case outcome = <-done:
 			applyLive()
 			ownershipError = ownershipError || checkDisk()
-			outcome.ownershipError = ownershipError
 			doneLoop = true
 		case <-ticker.C:
 			applyLive()
@@ -3632,15 +2918,10 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 			}
 		}
 	}
-
-	s.mu.Lock()
-	t.commandActive = false
-	t.Task.Exit = buildRunExit(outcome.res, nil)
-	s.mu.Unlock()
-	var state string
-	var failure *ApiError
+	s.withLock(func() { t.commandActive, t.Task.Exit = false, buildRunExit(outcome.res, nil) })
+	state, failure := "done", (*ApiError)(nil)
 	switch {
-	case outcome.ownershipError:
+	case ownershipError:
 		state, failure = "failed", Err("run_identity_mismatch")
 	case outcome.res.ExitCode == inferyard.ExitCancelled:
 		state = "cancelled"
@@ -3652,62 +2933,48 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 		state, failure = "failed", runtimeResultError(outcome.res)
 	case ctx.Err() != nil:
 		state = "cancelled"
-	default:
-		state = "done"
 	}
-	s.readAndApplySpeedResult(t, &state, &failure)
+	if _, e := os.Stat(filepath.Join(t.root, "batch.json")); e == nil {
+		readCtx, stop := context.WithTimeout(context.WithoutCancel(s.ctx), 5*time.Second)
+		var readingTask *ContextSpeedTask
+		var taskID string
+		s.withLock(func() {
+			t.cancel, t.Task.ContextSpeed.Stage = stop, "reading"
+			s.state(t)
+			readingTask, taskID = clone(t.Task.ContextSpeed), t.Task.TaskId
+		})
+		result, e := s.readContextSpeed(readCtx, taskID, readingTask)
+		stop()
+		if e == nil && result.ReadState == "readable" {
+			if ws := s.currentWorkspaceRoot(); ws != "" {
+				_ = s.saveSpeedResultDB(ws, taskID, result)
+			}
+		}
+		s.withLock(func() {
+			if e != nil {
+				state, failure = pickStr(state == "done", "failed", state), cmp.Or(failure, e)
+				return
+			}
+			t.Task.ContextSpeed.DisplayModel, t.Task.ContextSpeed.DisplayEngine, t.Task.ContextSpeed.Completed = result.Metadata.Model.DisplayName, result.Metadata.Engine.Release, result.Execution.Counts.Completed
+			t.Task.ContextSpeed.Batch.Runs = []inferyard.SpeedRunRef{}
+			for _, sample := range result.Samples {
+				if sample.Run != nil {
+					t.Task.ContextSpeed.Batch.Runs = append(t.Task.ContextSpeed.Batch.Runs, *sample.Run)
+				}
+			}
+		})
+	}
 	exclusivity.finish(t)
-	s.cleanupContextSpeedOps(t)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t.Task.State, t.Task.Error, t.Task.FinishedAt = state, failure, ptr(now())
-	if (state != "failed" && state != "cancelled") || !slices.Contains([]string{"preparing", "binding", "planning", "measuring", "reading"}, t.Task.ContextSpeed.Stage) {
-		t.Task.ContextSpeed.Stage = state
-	}
-	s.pruneTerminalRunsLocked()
-	s.state(t)
+	s.cleanupRunDirs(t)
+	s.withLock(func() {
+		t.Task.State, t.Task.Error, t.Task.FinishedAt = state, failure, ptr(now())
+		if (state != "failed" && state != "cancelled") || !slices.Contains([]string{"preparing", "binding", "planning", "measuring", "reading"}, t.Task.ContextSpeed.Stage) {
+			t.Task.ContextSpeed.Stage = state
+		}
+		s.pruneTerminalRunsLocked()
+		s.state(t)
+	})
 }
-
-func (s *Service) readAndApplySpeedResult(t *runEntry, state *string, failure **ApiError) {
-	if _, e := os.Stat(filepath.Join(t.root, "batch.json")); e != nil {
-		return
-	}
-	readCtx, stop := context.WithTimeout(context.WithoutCancel(s.ctx), 5*time.Second)
-	s.mu.Lock()
-	t.cancel, t.Task.ContextSpeed.Stage = stop, "reading"
-	s.state(t)
-	readingTask, taskID := clone(t.Task.ContextSpeed), t.Task.TaskId
-	s.mu.Unlock()
-	result, e := s.readContextSpeed(readCtx, taskID, readingTask)
-	stop()
-	if e == nil && result.ReadState == "readable" {
-		if ws := s.currentWorkspaceRoot(); ws != "" {
-			_ = s.saveSpeedResultDB(ws, taskID, result)
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e != nil {
-		if *state == "done" {
-			*state = "failed"
-		}
-		if *failure == nil {
-			*failure = e
-		}
-		return
-	}
-	t.Task.ContextSpeed.DisplayModel = result.Metadata.Model.DisplayName
-	t.Task.ContextSpeed.DisplayEngine = result.Metadata.Engine.Release
-	t.Task.ContextSpeed.Completed = result.Execution.Counts.Completed
-	t.Task.ContextSpeed.Batch.Runs = []inferyard.SpeedRunRef{}
-	for _, sample := range result.Samples {
-		if sample.Run != nil {
-			t.Task.ContextSpeed.Batch.Runs = append(t.Task.ContextSpeed.Batch.Runs, *sample.Run)
-		}
-	}
-}
-
-// --- Context Speed Store (workspace.db + read-only legacy task JSON import) ---
 
 func (s *Service) speedExecutionBoundary(t *runEntry) error {
 	u := s.userSettings()
@@ -3728,13 +2995,12 @@ func (s *Service) speedExecutionBoundary(t *runEntry) error {
 	}
 	return nil
 }
-
 func readSpeedPlan(path string) (SpeedPlanRef, *ApiError) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return SpeedPlanRef{}, Err("plan_unreadable")
 	}
-	var p struct {
+	p, ok := unjson[struct {
 		SchemaVersion int    `json:"schema_version"`
 		SHA256        string `json:"plan_sha256"`
 		Experiment    struct {
@@ -3748,22 +3014,19 @@ func readSpeedPlan(path string) (SpeedPlanRef, *ApiError) {
 			ID          string `json:"trial_id"`
 			RepeatIndex int    `json:"repeat_index"`
 		} `json:"trials"`
-	}
-	if json.Unmarshal(raw, &p) != nil || p.SchemaVersion != 3 || p.Experiment.Profile != "context-speed.v1" || len(p.SHA256) != 64 || len(p.Trials) != 5 || p.Experiment.Budget.MaxRequests != 5 || p.Experiment.Budget.MaxWallSeconds <= 0 {
+	}](raw)
+	if !ok || p.SchemaVersion != 3 || p.Experiment.Profile != "context-speed.v1" || len(p.SHA256) != 64 || len(p.Trials) != 5 || p.Experiment.Budget.MaxRequests != 5 || p.Experiment.Budget.MaxWallSeconds <= 0 {
 		return SpeedPlanRef{}, Err("plan_invalid")
 	}
-	ref := SpeedPlanRef{Path: path, SHA256: p.SHA256, MaxWallSeconds: p.Experiment.Budget.MaxWallSeconds, TrialIDs: make([]string, 0, len(p.Trials))}
-	seen := make(map[string]bool, len(p.Trials))
+	ref, seen := SpeedPlanRef{Path: path, SHA256: p.SHA256, MaxWallSeconds: p.Experiment.Budget.MaxWallSeconds, TrialIDs: make([]string, 0, len(p.Trials))}, make(map[string]bool, len(p.Trials))
 	for i, t := range p.Trials {
 		if t.ID == "" || t.RepeatIndex != i || seen[t.ID] {
 			return SpeedPlanRef{}, Err("plan_invalid")
 		}
-		seen[t.ID] = true
-		ref.TrialIDs = append(ref.TrialIDs, t.ID)
+		seen[t.ID], ref.TrialIDs = true, append(ref.TrialIDs, t.ID)
 	}
 	return ref, nil
 }
-
 func resolveUnderCanonical(canonRoot, target string) (string, error) {
 	if canonRoot == "" || target == "" || strings.ContainsRune(target, 0) {
 		return "", os.ErrInvalid
@@ -3772,15 +3035,11 @@ func resolveUnderCanonical(canonRoot, target string) (string, error) {
 		target = filepath.Join(canonRoot, target)
 	}
 	resolved, err := canonical(target)
-	if err != nil {
-		return "", err
-	}
-	if !withinCanonicalDir(canonRoot, resolved) {
-		return "", os.ErrPermission
+	if err != nil || !withinCanonicalDir(canonRoot, resolved) {
+		return "", cmp.Or(err, os.ErrPermission)
 	}
 	return resolved, nil
 }
-
 func resolveFrozenPlanFile(canonBatch, name string) (string, error) {
 	frozenDir := filepath.Join(canonBatch, "frozen-plan")
 	filePath := filepath.Join(frozenDir, name)
@@ -3789,43 +3048,11 @@ func resolveFrozenPlanFile(canonBatch, name string) (string, error) {
 	}
 	return resolveUnderCanonical(canonBatch, filePath)
 }
-
-func (s *Service) speedFrozenIdentity(batch string, task *ContextSpeedTask, regModels, regEngines map[string]string) {
-	path, err := resolveFrozenPlanFile(batch, "config.json")
-	if err != nil {
-		return
-	}
-	raw, err := os.ReadFile(path)
-	var cfg struct {
-		Model struct {
-			Name string `json:"display_name"`
-			Path string `json:"local_path"`
-		} `json:"model"`
-		Engine struct {
-			Release string `json:"release"`
-			Path    string `json:"binary_path"`
-		} `json:"engine"`
-		Conditions struct {
-			Context int `json:"context_size"`
-		} `json:"conditions"`
-	}
-	if err != nil || json.Unmarshal(raw, &cfg) != nil {
-		return
-	}
-	task.DisplayModel, task.DisplayEngine, task.Context = cfg.Model.Name, cfg.Engine.Release, cfg.Conditions.Context
-	if want, err := canonical(cfg.Model.Path); cfg.Model.Path != "" && err == nil && regModels[want] != "" {
-		task.Model = regModels[want]
-	}
-	if want, err := canonical(cfg.Engine.Path); cfg.Engine.Path != "" && err == nil && regEngines[want] != "" {
-		task.Engine = regEngines[want]
-	}
-}
-
 func (s *Service) saveSpeedTaskDB(wsRoot string, task RunTask) error {
 	if task.TaskId == "" || strings.ContainsAny(task.TaskId, `/\:.`) {
 		return os.ErrInvalid
 	}
-	raw, err := json.Marshal(speedTaskWire{Version: 1, Task: task})
+	raw, err := json.Marshal(speedTaskWire{1, task})
 	if err != nil {
 		return err
 	}
@@ -3839,12 +3066,9 @@ func (s *Service) saveSpeedTaskDB(wsRoot string, task RunTask) error {
 			row.PlanPath, row.PlanSHA256 = cs.Plan.Path, cs.Plan.SHA256
 		}
 	}
-	ok, err := s.withWorkspaceDB(wsRoot, true, func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		return wdb.UpsertContextSpeedTask(ctx, row)
-	})
+	ok, err := s.withWorkspaceDB(wsRoot, true, func(ctx context.Context, wdb *store.WorkspaceDB) error { return wdb.UpsertContextSpeedTask(ctx, row) })
 	return cmp.Or(err, pick(ok, error(nil), os.ErrInvalid))
 }
-
 func (s *Service) saveSpeedResultDB(wsRoot, taskID string, result inferyard.ContextSpeedResult) error {
 	if taskID == "" || strings.ContainsAny(taskID, `/\:.`) || result.ReadState != "readable" || result.ReadError != nil {
 		return os.ErrInvalid
@@ -3858,7 +3082,6 @@ func (s *Service) saveSpeedResultDB(wsRoot, taskID string, result inferyard.Cont
 	})
 	return cmp.Or(err, pick(ok, error(nil), os.ErrInvalid))
 }
-
 func (s *Service) loadPersistedSpeedResultFromDB(wsRoot, taskID string, task *ContextSpeedTask) (inferyard.ContextSpeedResult, bool) {
 	if wsRoot == "" || taskID == "" || strings.ContainsAny(taskID, `/\:.`) || task == nil {
 		return inferyard.ContextSpeedResult{}, false
@@ -3867,19 +3090,18 @@ func (s *Service) loadPersistedSpeedResultFromDB(wsRoot, taskID string, task *Co
 	var ok bool
 	_, _ = s.withWorkspaceDB(wsRoot, false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
 		if raw, found, err := wdb.GetContextSpeedResult(ctx, taskID); err == nil && found && raw != "" {
-			if json.Unmarshal([]byte(raw), &res) == nil && res.ReadState == "readable" && validateContextSpeedPlanBindings(task, res) == nil {
-				ok = true
+			if parsed, dec := unjson[inferyard.ContextSpeedResult]([]byte(raw)); dec && parsed.ReadState == "readable" && validateContextSpeedPlanBindings(task, parsed) == nil {
+				res, ok = parsed, true
 			}
 		}
 		return nil
 	})
 	return res, ok
 }
-
 func parseSpeedTaskRecord(id string, raw []byte, canonW, canonResults string) RunTask {
 	row := RunTask{TaskId: id, Kind: "context_speed", State: "failed", Error: Err("task_record_invalid"), ContextSpeed: &ContextSpeedTask{Stage: "failed"}}
-	var wire speedTaskWire
-	if json.Unmarshal(raw, &wire) != nil || wire.Version != 1 || wire.Task.TaskId != id || wire.Task.Kind != "context_speed" || wire.Task.ContextSpeed == nil {
+	wire, ok := unjson[speedTaskWire](raw)
+	if !ok || wire.Version != 1 || wire.Task.TaskId != id || wire.Task.Kind != "context_speed" || wire.Task.ContextSpeed == nil {
 		return row
 	}
 	v := wire.Task
@@ -3898,7 +3120,6 @@ func parseSpeedTaskRecord(id string, raw []byte, canonW, canonResults string) Ru
 	}
 	return v
 }
-
 func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 	u := s.userSettings()
 	w, results := workspaceRoot(u), s.resultsRoot(u)
@@ -3915,31 +3136,25 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 		if seenIDs[row.TaskId] {
 			return
 		}
-		seenIDs[row.TaskId] = true
+		seenIDs[row.TaskId], rows = true, append(rows, row)
 		if row.ContextSpeed != nil && row.ContextSpeed.Batch != nil {
 			knownBatches[row.ContextSpeed.Batch.Path] = true
 		}
-		rows = append(rows, row)
 	}
 	_, _ = s.withWorkspaceDB(canonW, false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
 		if dbRows, err := wdb.ListContextSpeedTasks(ctx, store.Budget{MaxRows: 10000}); err == nil {
-			for _, dbRow := range dbRows {
-				addRow(parseSpeedTaskRecord(dbRow.TaskID, []byte(dbRow.TaskJSON), canonW, canonResults))
+			for _, r := range dbRows {
+				addRow(parseSpeedTaskRecord(r.TaskID, []byte(r.TaskJSON), canonW, canonResults))
 			}
 		}
 		return nil
 	})
 	if entries, err := os.ReadDir(filepath.Join(canonW, "logs", "context-speed-tasks")); err == nil {
 		for _, ent := range entries {
-			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
-				continue
-			}
-			id := strings.TrimSuffix(ent.Name(), ".json")
-			if seenIDs[id] {
-				continue
-			}
-			if raw, err := os.ReadFile(filepath.Join(canonW, "logs", "context-speed-tasks", ent.Name())); err == nil {
-				addRow(parseSpeedTaskRecord(id, raw, canonW, canonResults))
+			if id, ok := strings.CutSuffix(ent.Name(), ".json"); !ent.IsDir() && ok && !seenIDs[id] {
+				if raw, err := os.ReadFile(filepath.Join(canonW, "logs", "context-speed-tasks", ent.Name())); err == nil {
+					addRow(parseSpeedTaskRecord(id, raw, canonW, canonResults))
+				}
 			}
 		}
 	}
@@ -3974,7 +3189,7 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 		}
 		var plan SpeedPlanRef
 		planErr := Err("plan_unreadable")
-		if planPath, pathErr := resolveFrozenPlanFile(path, "plan.json"); pathErr == nil {
+		if planPath, err := resolveFrozenPlanFile(path, "plan.json"); err == nil {
 			plan, planErr = readSpeedPlan(planPath)
 		}
 		hash := sha256.Sum256([]byte(path))
@@ -3984,45 +3199,53 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 		} else {
 			task.ContextSpeed.Plan = &plan
 		}
-		s.speedFrozenIdentity(path, task.ContextSpeed, regModels, regEngines)
+		if cfgPath, err := resolveFrozenPlanFile(path, "config.json"); err == nil {
+			if raw, err := os.ReadFile(cfgPath); err == nil {
+				if cfg, ok := unjson[map[string]any](raw); ok {
+					m, e, c := obj(cfg["model"]), obj(cfg["engine"]), obj(cfg["conditions"])
+					task.ContextSpeed.DisplayModel, task.ContextSpeed.DisplayEngine, task.ContextSpeed.Context = str(text(m["display_name"])), str(text(e["release"])), int(int64Val(integer(c["context_size"])))
+					if mp := str(text(m["local_path"])); mp != "" {
+						if want, err := canonical(mp); err == nil && regModels[want] != "" {
+							task.ContextSpeed.Model = regModels[want]
+						}
+					}
+					if ep := str(text(e["binary_path"])); ep != "" {
+						if want, err := canonical(ep); err == nil && regEngines[want] != "" {
+							task.ContextSpeed.Engine = regEngines[want]
+						}
+					}
+				}
+			}
+		}
 		addRow(task)
 	}
 	for _, t := range s.RunTasks() {
 		if t.ContextSpeed == nil {
 			continue
 		}
-		replaced := false
-		for i, r := range rows {
-			if r.TaskId == t.TaskId {
-				rows[i], replaced = t, true
-				break
-			}
-		}
-		if !replaced {
+		if i := slices.IndexFunc(rows, func(r RunTask) bool { return r.TaskId == t.TaskId }); i >= 0 {
+			rows[i] = t
+		} else {
 			rows = append(rows, t)
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].CreatedAt > rows[j].CreatedAt })
 	return rows, nil
 }
-
 func (s *Service) ReadContextSpeed(ctx context.Context, id string) (inferyard.ContextSpeedResult, *ApiError) {
 	rows, e := s.ContextSpeedHistory()
 	if e != nil {
 		return inferyard.ContextSpeedResult{}, e
 	}
-	for _, t := range rows {
-		if t.TaskId != id {
-			continue
-		}
-		if !terminal(t.State) {
-			return inferyard.ContextSpeedResult{}, Conflict("run_active")
-		}
-		return s.readContextSpeed(ctx, t.TaskId, t.ContextSpeed)
+	i := slices.IndexFunc(rows, func(t RunTask) bool { return t.TaskId == id })
+	switch {
+	case i < 0:
+		return inferyard.ContextSpeedResult{}, Err("not_found")
+	case !terminal(rows[i].State):
+		return inferyard.ContextSpeedResult{}, Conflict("run_active")
 	}
-	return inferyard.ContextSpeedResult{}, Err("not_found")
+	return s.readContextSpeed(ctx, rows[i].TaskId, rows[i].ContextSpeed)
 }
-
 func (s *Service) readContextSpeed(ctx context.Context, taskID string, task *ContextSpeedTask) (inferyard.ContextSpeedResult, *ApiError) {
 	if task == nil || task.Batch == nil {
 		return inferyard.ContextSpeedResult{}, Err("batch_not_created")
@@ -4033,10 +3256,10 @@ func (s *Service) readContextSpeed(ctx context.Context, taskID string, task *Con
 		return inferyard.ContextSpeedResult{}, Err("settings_incomplete")
 	}
 	path, err := Resolve(*results, task.Batch.Path)
-	if err != nil {
+	switch {
+	case err != nil:
 		return inferyard.ContextSpeedResult{}, Err("output_root_outside_results")
-	}
-	if ctx.Err() != nil {
+	case ctx.Err() != nil:
 		return inferyard.ContextSpeedResult{}, Err("cancelled")
 	}
 	if _, statErr := os.Lstat(path); os.IsNotExist(statErr) && w != nil && taskID != "" {
@@ -4045,10 +3268,10 @@ func (s *Service) readContextSpeed(ctx context.Context, taskID string, task *Con
 		}
 	}
 	execRes, err := analysis.ExecuteContextSpeed(ctx, path)
-	if isContextCancelled(ctx, err) {
+	switch {
+	case isContextCancelled(ctx, err):
 		return inferyard.ContextSpeedResult{}, Err("cancelled")
-	}
-	if err != nil {
+	case err != nil:
 		return inferyard.ContextSpeedResult{}, Err("cli_error")
 	}
 	r, err := execRes.TypedResult()
@@ -4077,11 +3300,9 @@ func (s *Service) readContextSpeed(ctx context.Context, taskID string, task *Con
 	}
 	return r, nil
 }
-
 func isContextCancelled(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
-
 func validateContextSpeedPlanBindings(task *ContextSpeedTask, r inferyard.ContextSpeedResult) *ApiError {
 	if task.Plan == nil {
 		return nil
@@ -4096,7 +3317,6 @@ func validateContextSpeedPlanBindings(task *ContextSpeedTask, r inferyard.Contex
 	}
 	return nil
 }
-
 func (s *Service) StartNodeContextSpeed(ctx context.Context, nodeID string, req StartContextSpeedRequest) (RunTask, *ApiError) {
 	if isLocalNode(nodeID) {
 		return s.StartContextSpeed(req)
@@ -4111,25 +3331,19 @@ func (s *Service) StartNodeContextSpeed(ctx context.Context, nodeID string, req 
 	if apiErr != nil {
 		return RunTask{}, apiErr
 	}
-	modelPath, modelName, enginePath, engineName, _, installation, receipt, apiErr := resolveRemoteServiceAssets(snap, StandaloneStartRequest{
-		Model: req.Model, Engine: req.Engine, ContextSize: int64(req.Context),
-	})
+	mp, mn, ep, en, _, inst, rcpt, apiErr := resolveRemoteServiceAssets(snap, StandaloneStartRequest{Model: req.Model, Engine: req.Engine, ContextSize: int64(req.Context)})
 	if apiErr != nil {
 		return RunTask{}, apiErr
 	}
-	if installation != "" || strings.HasSuffix(strings.ToLower(enginePath), "installation.json") {
+	if inst != "" || strings.HasSuffix(strings.ToLower(ep), "installation.json") {
 		return RunTask{}, Err("local_engine_context_speed_unsupported")
 	}
-	params := map[string]any{
-		"action": "context_speed", "model_path": modelPath, "model_name": modelName,
-		"engine_path": enginePath, "engine_name": engineName, "context_size": req.Context,
-	}
-	if receipt != "" {
-		params["runtime_receipt"] = receipt
+	params := map[string]any{"action": "context_speed", "model_path": mp, "model_name": mn, "engine_path": ep, "engine_name": en, "context_size": req.Context}
+	if rcpt != "" {
+		params["runtime_receipt"] = rcpt
 	}
 	return s.startRemoteJob(ctx, nodeID, params)
 }
-
 func (s *Service) ReadNodeContextSpeed(ctx context.Context, nodeID, taskID string) (inferyard.ContextSpeedResult, *ApiError) {
 	if isLocalNode(nodeID) {
 		return s.ReadContextSpeed(ctx, taskID)
@@ -4139,7 +3353,7 @@ func (s *Service) ReadNodeContextSpeed(ctx context.Context, nodeID, taskID strin
 	}
 	kvKey := "remote_speed:" + nodeID + "/" + taskID
 	if cachedStr, ok := s.getStudioKV(kvKey); ok && cachedStr != "" {
-		if parsed, parseErr := inferyard.ParseContextSpeedDocument([]byte(cachedStr)); parseErr == nil {
+		if parsed, err := inferyard.ParseContextSpeedDocument([]byte(cachedStr)); err == nil {
 			return parsed, nil
 		}
 	}
@@ -4150,8 +3364,8 @@ func (s *Service) ReadNodeContextSpeed(ctx context.Context, nodeID, taskID strin
 	if err := s.nodes.call(ctx, nodeID, remote.MethodJobSpeedResult, map[string]any{"job_id": taskID}, &raw); err != nil {
 		return inferyard.ContextSpeedResult{}, err
 	}
-	parsed, parseErr := inferyard.ParseContextSpeedDocument(raw)
-	if parseErr != nil {
+	parsed, err := inferyard.ParseContextSpeedDocument(raw)
+	if err != nil {
 		return inferyard.ContextSpeedResult{}, Err("context_speed_unreadable")
 	}
 	s.setStudioKV(kvKey, string(raw), "")

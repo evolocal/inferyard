@@ -3,13 +3,12 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,11 +18,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-const (
-	darwinRenameSwap uint32 = 0x00000002
-)
-
-type darwinSwapFunc func(appDir, stageApp string) error
+const darwinRenameSwap uint32 = 0x00000002
 
 type darwinRenamexFuncs struct {
 	renamex  func(from, to string, flags uint32) int32
@@ -58,10 +53,6 @@ func inspectPlatformInstallTarget(exePath string) updateInstallTarget {
 }
 
 func applyPlatformUpdate(ctx context.Context, plan platformApplyPlan) error {
-	return applyDarwinUpdate(ctx, plan, renamexSwapDarwin)
-}
-
-func applyDarwinUpdate(ctx context.Context, plan platformApplyPlan, swapFn darwinSwapFunc) error {
 	appDir := plan.AppPath
 	if appDir == "" {
 		var code, msg string
@@ -78,9 +69,12 @@ func applyDarwinUpdate(ctx context.Context, plan platformApplyPlan, swapFn darwi
 		return newUpdateErr("update_apply_failed", "core.update.err.darwin_mount_dir_failed", err)
 	}
 	defer func() { _ = os.RemoveAll(mountDir) }()
-
+	tail := func(out []byte, err error) string {
+		s := cmp.Or(string(out), err.Error(), "unknown error")
+		return pickStr(len(s) > 160, s[max(0, len(s)-160):], s)
+	}
 	if out, err := plan.RunCmd(ctx, "hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mountDir, plan.ArtifactPath); err != nil {
-		return &updateCheckError{code: "update_dmg_attach_failed", message: l10n.TRf("core.update.err.darwin_dmg_attach_failed", "detail", stringsTrimmedTail(string(out), err)), cause: err}
+		return &updateCheckError{code: "update_dmg_attach_failed", message: l10n.TRf("core.update.err.darwin_dmg_attach_failed", "detail", tail(out, err)), cause: err}
 	}
 	mounted := true
 	detachDMG := func() {
@@ -95,18 +89,14 @@ func applyDarwinUpdate(ctx context.Context, plan platformApplyPlan, swapFn darwi
 		}
 	}
 	defer detachDMG()
-
 	mountedApp := filepath.Join(mountDir, "InferYard Studio.app")
 	exeName := filepath.Base(plan.ExePath)
 	if exeName == "" || exeName == "." {
 		exeName = "inferyard-studio"
 	}
-	if st, err := os.Stat(filepath.Join(mountedApp, "Contents", "MacOS", exeName)); err != nil || !st.Mode().IsRegular() {
-		if st2, err2 := os.Stat(filepath.Join(mountedApp, "Contents", "MacOS", "inferyard-studio")); err2 != nil || !st2.Mode().IsRegular() {
-			return newUpdateErr("update_dmg_invalid", "core.update.err.darwin_dmg_invalid")
-		}
+	if !regularFileExists(filepath.Join(mountedApp, "Contents", "MacOS", exeName)) && !regularFileExists(filepath.Join(mountedApp, "Contents", "MacOS", "inferyard-studio")) {
+		return newUpdateErr("update_dmg_invalid", "core.update.err.darwin_dmg_invalid")
 	}
-
 	stageApp := filepath.Join(parentDir, "."+filepath.Base(appDir)+".new-"+uuid()[:8])
 	cleanupStage := true
 	defer func() {
@@ -115,35 +105,17 @@ func applyDarwinUpdate(ctx context.Context, plan platformApplyPlan, swapFn darwi
 		}
 	}()
 	if out, err := plan.RunCmd(ctx, "ditto", mountedApp, stageApp); err != nil {
-		return &updateCheckError{code: "update_apply_failed", message: l10n.TRf("core.update.err.darwin_copy_bundle_failed", "detail", stringsTrimmedTail(string(out), err)), cause: err}
+		return &updateCheckError{code: "update_apply_failed", message: l10n.TRf("core.update.err.darwin_copy_bundle_failed", "detail", tail(out, err)), cause: err}
 	}
 	_, _ = plan.RunCmd(ctx, "xattr", "-dr", "com.apple.quarantine", stageApp)
 	detachDMG()
-
-	if err := swapFn(appDir, stageApp); err != nil {
-		key := "core.update.err.darwin_swap_failed"
-		if errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.ENOSYS) {
-			key = "core.update.err.darwin_atomic_swap_unsupported"
-		}
+	if err := renamexSwapDarwin(appDir, stageApp); err != nil {
+		key := pickStr(errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.ENOSYS), "core.update.err.darwin_atomic_swap_unsupported", "core.update.err.darwin_swap_failed")
 		return newUpdateErr("update_apply_failed", key, err)
 	}
 	cleanupStage = false
 	_ = os.RemoveAll(stageApp)
-	if plan.StagingDir != "" {
-		_ = os.RemoveAll(plan.StagingDir)
-	}
-	if plan.Shutdown != nil {
-		_ = plan.Shutdown()
-	}
-	if !plan.SkipRelaunch {
-		if err := spawnDarwinRelaunch(os.Getpid(), appDir); err != nil {
-			return newUpdateErr("update_relaunch_failed", "core.update.err.relaunch_failed_reopen", err)
-		}
-	}
-	if plan.RequestQuit != nil {
-		plan.RequestQuit()
-	}
-	return nil
+	return finalizeUnixPlatformUpdate(plan, appDir, "core.update.err.relaunch_failed_reopen", true)
 }
 
 func renamexSwapDarwin(pathA, pathB string) error {
@@ -164,23 +136,4 @@ func renamexSwapDarwin(pathA, pathB string) error {
 		return eno
 	}
 	return syscall.EIO
-}
-
-func spawnDarwinRelaunch(pid int, appDir string) error {
-	script := `pid="$1"; app="$2"; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i+1)); done; exec open -n "$app"`
-	cmd := exec.Command("/bin/sh", "-c", script, "relaunch", strconv.Itoa(pid), appDir)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd.Start()
-}
-
-func stringsTrimmedTail(out string, err error) string {
-	for _, s := range []string{out, err.Error()} {
-		if len(s) > 0 {
-			if len(s) > 160 {
-				return s[len(s)-160:]
-			}
-			return s
-		}
-	}
-	return "unknown error"
 }

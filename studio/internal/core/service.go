@@ -12,6 +12,7 @@ import (
 	"inferyard/internal/cleanup"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/embedded"
+	"inferyard/internal/fileio"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/platforms"
 	"inferyard/internal/redaction"
@@ -42,51 +43,21 @@ import (
 	"unicode/utf8"
 )
 
-// --- Core Constants, Build Info & Types ---
-
 var (
-	Version       = "dev"
-	BuildTime     = ""
-	GitCommit     = ""
-	readBuildInfo = debug.ReadBuildInfo
+	Version, BuildTime, GitCommit = "dev", "", ""
+	readBuildInfo                 = debug.ReadBuildInfo
 )
 
 const (
-	DefaultBenchmarkPort = 48857
-	ReplayCapacity       = 2048
-	HeartbeatInterval    = 15 * time.Second
-	ProgressInterval     = 500 * time.Millisecond
-	maxCachedFullReports = 6
-	maxErrorDetailBytes  = 512
-
-	ThemeSystem      = "system"
-	ThemeLight       = "light"
-	ThemeDark        = "dark"
-	AccentCobalt     = "cobalt"
-	AccentIndigo     = "indigo"
-	AccentTeal       = "teal"
-	AccentTerracotta = "terracotta"
-	AccentMono       = "mono"
-	FontSizeSmaller  = "smaller"
-	FontSizeSmall    = "small"
-	FontSizeDefault  = "default"
-	FontSizeLarge    = "large"
-	FontSizeLarger   = "larger"
-	LanguageSystem   = "system"
-	LanguageEn       = "en"
-	LanguageZhHans   = "zh-Hans"
-	ReasoningModeOff = "off"
-	ReasoningModeOn  = "on"
-
-	DownloadSourceModelScope   = "modelscope"
-	DownloadSourceHuggingFace  = "huggingface"
-	HFMirrorEndpoint           = "https://hf-mirror.com"
-	NotificationModeAll        = "all"
-	NotificationModeErrors     = "errors_only"
-	NotificationModeMuted      = "muted"
-	ReportEventSourceManual    = "manual"
-	ReportEventSourceSweep     = "sweep"
-	ReportEventSourceBenchmark = "benchmark"
+	DefaultBenchmarkPort, ReplayCapacity, maxCachedFullReports, maxErrorDetailBytes = 48857, 2048, 6, 512
+	ThemeSystem, ThemeLight, ThemeDark                                              = "system", "light", "dark"
+	AccentCobalt, AccentIndigo, AccentTeal, AccentTerracotta, AccentMono            = "cobalt", "indigo", "teal", "terracotta", "mono"
+	FontSizeSmaller, FontSizeSmall, FontSizeDefault, FontSizeLarge, FontSizeLarger  = "smaller", "small", "default", "large", "larger"
+	LanguageSystem, LanguageEn, LanguageZhHans                                      = "system", "en", "zh-Hans"
+	ReasoningModeOff, ReasoningModeOn                                               = "off", "on"
+	DownloadSourceModelScope, DownloadSourceHuggingFace, HFMirrorEndpoint           = "modelscope", "huggingface", "https://hf-mirror.com"
+	NotificationModeAll, NotificationModeErrors, NotificationModeMuted              = "all", "errors_only", "muted"
+	ReportEventSourceManual, ReportEventSourceSweep, ReportEventSourceBenchmark     = "manual", "sweep", "benchmark"
 )
 
 type BuildInfo struct {
@@ -100,16 +71,16 @@ func CurrentBuildInfo() BuildInfo {
 		return info
 	}
 	if bi, ok := readBuildInfo(); ok && bi != nil {
-		var modified bool
+		var mod bool
 		for _, s := range bi.Settings {
 			switch s.Key {
 			case "vcs.revision":
 				info.GitCommit = strings.TrimSpace(s.Value)
 			case "vcs.modified":
-				modified = strings.EqualFold(strings.TrimSpace(s.Value), "true")
+				mod = strings.EqualFold(strings.TrimSpace(s.Value), "true")
 			}
 		}
-		info.Dirty = info.GitCommit != "" && modified
+		info.Dirty = info.GitCommit != "" && mod
 	}
 	return info
 }
@@ -128,52 +99,37 @@ func (p *BoundPaths) clone() *BoundPaths {
 	cp.ReadOnlyModels, cp.ReadOnlyEngines = slices.Clone(p.ReadOnlyModels), slices.Clone(p.ReadOnlyEngines)
 	return &cp
 }
-
-func (p *BoundPaths) validate() error {
-	all := append(append([]string{p.Workspace, p.Results, p.Models, p.Engines, p.Settings}, p.ReadOnlyModels...), p.ReadOnlyEngines...)
-	if strings.TrimSpace(p.Reports) != "" {
-		all = append(all, p.Reports)
+func (s *Service) BoundPaths() *BoundPaths { return s.paths.clone() }
+func (s *Service) engineSearchRoots(workspace string) []string {
+	if s.paths == nil {
+		return EngineRoots(workspace)
 	}
-	for _, v := range all {
-		if !filepath.IsAbs(v) || filepath.Clean(v) != v {
-			return errors.New("bound paths must be absolute and clean")
-		}
-		if resolved, err := canonical(v); err != nil || resolved != v {
-			return errors.New("bound paths must be canonical")
+	var roots []string
+	for _, r := range append([]string{s.paths.Engines}, s.paths.ReadOnlyEngines...) {
+		if t := strings.TrimSpace(r); t != "" {
+			appendUniqueSamePath(&roots, filepath.Clean(t))
 		}
 	}
-	return nil
+	return roots
 }
-
-func (p *BoundPaths) bind(u UserSettings) UserSettings { u.WorkspaceRoot = ptr(p.Workspace); return u }
-func (p *BoundPaths) matches(u UserSettings) bool      { return str(u.WorkspaceRoot) == p.Workspace }
-func (s *Service) BoundPaths() *BoundPaths             { return s.paths.clone() }
-
 func validEngineSource(source string) bool {
 	u, err := url.Parse(source)
 	return err == nil && u.Scheme == "https" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && u.Host != "" && isPrintableASCII(source) && !strings.Contains(u.Path, "..")
 }
-
 func isEngineArchive(base string) bool {
 	return strings.HasSuffix(base, ".tar.gz") || strings.HasSuffix(base, ".tgz") || strings.HasSuffix(base, ".zip")
 }
-
 func EngineRoots(workspace string) []string {
-	if workspace == "" {
-		return []string{}
-	}
-	return []string{filepath.Join(workspace, "engines")}
+	return pick(workspace == "", []string{}, []string{filepath.Join(workspace, "engines")})
 }
-
 func IsEngineDownloadKind(kind string) bool {
-	return kind == "engine" || kind == "engine_install" || kind == "polystrata" || kind == ManagedStrataInstallMode || kind == "engine_update"
+	return slices.Contains([]string{"engine", "engine_install", "polystrata", ManagedStrataInstallMode, "engine_update"}, kind)
 }
 
 type CommandOutput struct {
 	Stdout, Stderr []byte
 	ExitCode       int
 }
-
 type ApiError struct {
 	Code        string         `json:"code"`
 	Message     string         `json:"message"`
@@ -194,7 +150,6 @@ type InferyardProbe struct {
 	Source  string  `json:"source"`
 	Status  string  `json:"status"`
 }
-
 type StatusResponse struct {
 	Status          string         `json:"status"`
 	Version         string         `json:"version"`
@@ -202,7 +157,6 @@ type StatusResponse struct {
 	ActiveRunTasks  int64          `json:"active_run_tasks"`
 	ActiveDownloads int64          `json:"active_downloads"`
 }
-
 type UserSettings struct {
 	EngineInstallations []string          `json:"engine_installations,omitempty"`
 	DefaultEngines      map[string]string `json:"default_engines,omitempty"`
@@ -220,7 +174,6 @@ type UserSettings struct {
 	WorkspaceRoot       *string           `json:"workspace_root"`
 	ExtraModelsRoots    []string          `json:"extra_models_roots,omitempty"`
 }
-
 type EffectiveSettings struct {
 	WorkspaceRoot       *string  `json:"workspace_root"`
 	InferyardVersion    *string  `json:"inferyard_version"`
@@ -243,12 +196,10 @@ type EffectiveSettings struct {
 	NotificationMode    string   `json:"notification_mode"`
 	ReportsRoot         *string  `json:"reports_root"`
 }
-
 type SettingsResponse struct {
 	Settings  UserSettings      `json:"settings"`
 	Effective EffectiveSettings `json:"effective"`
 }
-
 type DeviceResponse struct {
 	Snapshot             json.RawMessage `json:"snapshot"`
 	CapturedAt           *string         `json:"captured_at"`
@@ -256,7 +207,6 @@ type DeviceResponse struct {
 	Refreshing           bool            `json:"refreshing"`
 	LastError            *ApiError       `json:"last_error"`
 }
-
 type ReportListRun struct {
 	RunID        string  `json:"run_id"`
 	Model        string  `json:"model"`
@@ -272,7 +222,6 @@ type ReportListRun struct {
 	LatencyP50MS *float64         `json:"latency_p50_ms,omitempty"`
 	PeakRSSBytes *float64         `json:"peak_rss_bytes,omitempty"`
 }
-
 type ReportSummary struct {
 	ReportId     string          `json:"report_id"`
 	Path         string          `json:"path"`
@@ -282,11 +231,9 @@ type ReportSummary struct {
 	RunSummaries []ReportListRun `json:"run_summaries"`
 	Unreadable   bool            `json:"unreadable"`
 }
-
 type CreateReportRequest struct {
 	RunPaths []string `json:"run_paths"`
 }
-
 type DownloadResult struct {
 	Bytes               int64  `json:"bytes"`
 	Sha256              string `json:"sha256"`
@@ -294,7 +241,6 @@ type DownloadResult struct {
 	MirrorFallbackCause string `json:"mirror_fallback_cause,omitempty"`
 	MirrorFallbackFrom  string `json:"mirror_fallback_from,omitempty"`
 }
-
 type DownloadTask struct {
 	Kind               string          `json:"kind"`
 	DisplayName        string          `json:"display_name,omitempty"`
@@ -327,7 +273,6 @@ type DownloadTask struct {
 	Error              *ApiError       `json:"error"`
 	setupBytesSeen     bool
 }
-
 type CreateDownloadRequest struct {
 	SourceUrl string `json:"source_url"`
 	OutName   string `json:"out_name"`
@@ -335,16 +280,12 @@ type CreateDownloadRequest struct {
 
 func (t DownloadTask) MarshalJSON() ([]byte, error) {
 	type task DownloadTask
-	var downloaded *int64
-	var rate *float64
-	if t.Kind != "engine" || t.DownloadedBytes > 0 || t.BytesPerSecond != nil || (t.TotalBytes != nil && t.ProgressReason == nil) || t.Percent != nil {
-		downloaded, rate = &t.DownloadedBytes, t.BytesPerSecond
-	}
+	show := t.Kind != "engine" || t.DownloadedBytes > 0 || t.BytesPerSecond != nil || (t.TotalBytes != nil && t.ProgressReason == nil) || t.Percent != nil
 	return json.Marshal(struct {
 		task
 		DownloadedBytes *int64   `json:"downloaded_bytes"`
 		BytesPerSecond  *float64 `json:"bytes_per_second"`
-	}{task(t), downloaded, rate})
+	}{task(t), pick(show, &t.DownloadedBytes, (*int64)(nil)), pick(show, t.BytesPerSecond, (*float64)(nil))})
 }
 
 type Startup struct {
@@ -374,161 +315,111 @@ type Startup struct {
 	Threads           *int              `json:"threads,omitempty"`
 	ExtraArgs         []string          `json:"extra_args,omitempty"`
 }
-
 type ProcessCandidate struct {
 	PID  int64  `json:"pid"`
 	Name string `json:"name"`
 }
-
 type DirectoryReadiness struct {
 	Path        *string `json:"path"`
 	Configured  bool    `json:"configured"`
 	Exists      bool    `json:"exists"`
 	Initialized bool    `json:"initialized"`
 }
-
 type Readiness struct {
 	CLI       InferyardProbe     `json:"cli"`
 	Workspace DirectoryReadiness `json:"workspace"`
 	Results   DirectoryReadiness `json:"results"`
 	Models    DirectoryReadiness `json:"models"`
 }
-
 type WorkspaceCleanupResult struct {
 	Removed []string `json:"removed"`
 }
-
-// --- Service State & Lifecycle ---
-
 type Options struct {
-	Paths              *BoundPaths
-	ProcessStartTicks  func(int64) (int64, error)
-	SignalProcess      func(int64, os.Signal) error
-	OrphanStopTimeout  time.Duration
-	SettingsPath       string
-	HostStatePath      string
-	EngineStartTimeout time.Duration
-	Update             UpdateOptions
-	EngineUpdate       EngineUpdateOptions
-	RemoteHub          remote.Hub
-	LocalNode          *localnode.DialConfig
-	SweepNoiseAssessor func(tuning.NoiseSignals) tuning.NoiseAssessment
+	Paths                       *BoundPaths
+	ProcessStartTicks           func(int64) (int64, error)
+	SignalProcess               func(int64, os.Signal) error
+	OrphanStopTimeout           time.Duration
+	SettingsPath, HostStatePath string
+	EngineStartTimeout          time.Duration
+	Update                      UpdateOptions
+	EngineUpdate                EngineUpdateOptions
+	RemoteHub                   remote.Hub
+	LocalNode                   *localnode.DialConfig
+	SweepNoiseAssessor          func(tuning.NoiseSignals) tuning.NoiseAssessment
 }
-
 type preparingService struct {
 	estimatedMemoryGB float64
 	gpuLayers         *int
 }
-
 type Service struct {
-	paths *BoundPaths
-	Bus   *EventBus
-	mu    sync.Mutex
+	paths                                                                                                                                                                        *BoundPaths
+	Bus                                                                                                                                                                          *EventBus
+	mu, settingsMu, checkMu, envExecMu, envMu, progressExecMu, exclusivityMu, presetsMu                                                                                          sync.Mutex
+	sweepIOMu                                                                                                                                                                    sync.RWMutex
+	ctx                                                                                                                                                                          context.Context
+	cancel, envCancel, sweepCancel                                                                                                                                               context.CancelFunc
+	closing, updateApplying, exitNoticesLoaded, checkSupported, envAutoEnabled, sweepUserCancelled, rebuilding, batchDeleteRefreshPending, batchDeletePublishUpdates, execClosed bool
+	shutdownErr                                                                                                                                                                  error
+	shutdownOnce, envAutoOnce                                                                                                                                                    sync.Once
+	shutdownDone, queueDone, envDone, sweepDone, wake, checkSem, reportSem                                                                                                       chan struct{}
+	settings                                                                                                                                                                     UserSettings
+	settingsPath, preferredCurrentTarget, localGatewayErr, checkCLI, activeSweep, activeSweepNode, hostStatePath                                                                 string
+	services                                                                                                                                                                     map[string]*engineEntry
+	orphanedServices                                                                                                                                                             map[string]*orphanEngine
+	reservedPorts                                                                                                                                                                map[int]bool
+	preparingServices                                                                                                                                                            map[string]preparingService
+	startingServices                                                                                                                                                             map[string]chan struct{}
+	exitNotices                                                                                                                                                                  []ServiceExitNotice
+	keepServicesOnShutdown                                                                                                                                                       *bool
+	engineTimeout, orphanStopTimeout, adoptPollInterval, runtimeMemInterval, checkRetry                                                                                          time.Duration
+	identityReader                                                                                                                                                               func(int64) (int64, error)
+	processSignal                                                                                                                                                                func(int64, os.Signal) error
+	localGateway                                                                                                                                                                 *LocalGateway
+	checks                                                                                                                                                                       map[string]engineCheckEntry
+	checkInflight                                                                                                                                                                map[string]bool
+	checkNames                                                                                                                                                                   []engineCheckTarget
+	checkGeneration, envRunID, deviceGeneration, assetsGen                                                                                                                       uint64
+	checkMutSeq                                                                                                                                                                  atomic.Uint64
+	envState                                                                                                                                                                     EnvironmentState
+	envWaitHook                                                                                                                                                                  func(uint64)
+	sweepTarget                                                                                                                                                                  sweepTarget
+	noiseAssessor                                                                                                                                                                func(tuning.NoiseSignals) tuning.NoiseAssessment
+	device                                                                                                                                                                       DeviceResponse
+	assets                                                                                                                                                                       AssetsState
+	history                                                                                                                                                                      RunHistoryResponse
+	runs                                                                                                                                                                         []*runEntry
+	downloads                                                                                                                                                                    []*downloadEntry
+	deletingAssets, batchDeleteRefreshDepth                                                                                                                                      int
+	execWG, speedPreparing, postSetupWG                                                                                                                                          sync.WaitGroup
+	caches                                                                                                                                                                       serviceCaches
+	dbs                                                                                                                                                                          serviceDBs
+	updater                                                                                                                                                                      *updateManager
+	engineUpdater                                                                                                                                                                *engineUpdateManager
+	nodes                                                                                                                                                                        *NodeManager
+	localOwner                                                                                                                                                                   *localOwnerBridge
+	chat                                                                                                                                                                         *chatStore
+}
 
-	ctx            context.Context
-	cancel         context.CancelFunc
-	closing        bool
-	updateApplying bool
-	shutdownErr    error
-	shutdownOnce   sync.Once
-	shutdownDone   chan struct{}
-	queueDone      chan struct{}
-
-	settingsMu   sync.Mutex
-	settings     UserSettings
-	settingsPath string
-
-	orphan                 *orphanEngine
-	services               map[string]*engineEntry
-	orphanedServices       map[string]*orphanEngine
-	reservedPorts          map[int]bool
-	preparingServices      map[string]preparingService
-	startingEngineDone     chan struct{}
-	startingServices       map[string]chan struct{}
-	exitNotices            []ServiceExitNotice
-	exitNoticesLoaded      bool
-	keepServicesOnShutdown *bool
-	engineTimeout          time.Duration
-	orphanStopTimeout      time.Duration
-	adoptPollInterval      time.Duration
-	runtimeMemInterval     time.Duration
-	identityReader         func(int64) (int64, error)
-	processSignal          func(int64, os.Signal) error
-
-	preferredCurrentTarget string
-	localGateway           *LocalGateway
-	localGatewayErr        string
-
-	checkMu         sync.Mutex
-	checks          map[string]engineCheckEntry
-	checkInflight   map[string]bool
-	checkNames      []engineCheckTarget
-	checkCLI        string
-	checkGeneration uint64
-	checkMutSeq     atomic.Uint64
-	checkSupported  bool
-	checkSem        chan struct{}
-	checkRetry      time.Duration
-
-	envExecMu      sync.Mutex
-	envMu          sync.Mutex
-	envState       EnvironmentState
-	envCancel      context.CancelFunc
-	envDone        chan struct{}
-	envRunID       uint64
-	envWaitHook    func(uint64)
-	envAutoOnce    sync.Once
-	envAutoEnabled bool
-
-	sweepIOMu          sync.RWMutex
-	activeSweep        string
-	activeSweepNode    string
-	sweepCancel        context.CancelFunc
-	sweepUserCancelled bool
-	sweepDone          chan struct{}
-	sweepTarget        sweepTarget
-	noiseAssessor      func(tuning.NoiseSignals) tuning.NoiseAssessment
-
-	device                    DeviceResponse
-	deviceGeneration          uint64
-	assets                    AssetsState
-	assetsGen                 uint64
-	history                   RunHistoryResponse
-	rebuilding                bool
-	runs                      []*runEntry
-	downloads                 []*downloadEntry
-	deletingAssets            int
-	batchDeleteRefreshDepth   int
-	batchDeleteRefreshPending bool
-	batchDeletePublishUpdates bool
-	wake                      chan struct{}
-	hostStatePath             string
-	progressExecMu            sync.Mutex
-	exclusivityMu             sync.Mutex
-	reportSem                 chan struct{}
-	presetsMu                 sync.Mutex
-
-	execMu          sync.RWMutex
-	registryRootsFn func(string) []string
-	execClosed      bool
-	execWG          sync.WaitGroup
-	speedPreparing  sync.WaitGroup
-	postSetupWG     sync.WaitGroup
-
-	caches        serviceCaches
-	dbs           serviceDBs
-	updater       *updateManager
-	engineUpdater *engineUpdateManager
-	nodes         *NodeManager
-	localOwner    *localOwnerBridge
-	chat          *chatStore
+func (s *Service) withLock(fn func())             { s.mu.Lock(); defer s.mu.Unlock(); fn() }
+func withMu[T any](mu *sync.Mutex, fn func() T) T { mu.Lock(); defer mu.Unlock(); return fn() }
+func unjson[T any](raw []byte) (v T, ok bool)     { return v, json.Unmarshal(raw, &v) == nil }
+func (s *Service) pub(kind string, v any) {
+	if s != nil && s.Bus != nil {
+		_ = s.Bus.Publish(kind, v)
+	}
 }
 
 func New(ctx context.Context, o Options) (*Service, error) {
 	if o.Paths != nil {
 		o.Paths = o.Paths.clone()
-		if err := o.Paths.validate(); err != nil {
-			return nil, err
+		all := append(append([]string{o.Paths.Workspace, o.Paths.Results, o.Paths.Models, o.Paths.Engines, o.Paths.Settings}, o.Paths.ReadOnlyModels...), o.Paths.ReadOnlyEngines...)
+		if strings.TrimSpace(o.Paths.Reports) != "" {
+			all = append(all, o.Paths.Reports)
+		}
+		for _, v := range all {
+			if r, err := canonical(v); !filepath.IsAbs(v) || filepath.Clean(v) != v || err != nil || r != v {
+				return nil, errors.New("bound paths must be absolute, clean, and canonical")
+			}
 		}
 		o.SettingsPath = o.Paths.Settings
 	}
@@ -539,7 +430,6 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 		o.SettingsPath = filepath.Join(d, "InferYard Studio", "settings.json")
 	}
-	serviceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	var settings UserSettings
 	if raw, err := os.ReadFile(o.SettingsPath); err == nil {
 		if json.Unmarshal(raw, &settings) != nil {
@@ -547,51 +437,35 @@ func New(ctx context.Context, o Options) (*Service, error) {
 			settings = UserSettings{}
 		}
 	} else if !os.IsNotExist(err) {
-		cancel()
 		return nil, err
+	}
+	if o.Paths != nil {
+		settings.WorkspaceRoot = ptr(o.Paths.Workspace)
 	}
 	localOwner, err := connectLocalOwner(ctx, o.LocalNode)
 	if err != nil {
-		cancel()
 		return nil, err
 	}
-	workers := min(max(runtime.GOMAXPROCS(0)/2, 4), 8)
+	serviceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &Service{
-		Bus: NewEventBus(), ctx: serviceCtx, cancel: cancel,
-		shutdownDone: make(chan struct{}), queueDone: make(chan struct{}),
+		Bus: NewEventBus(), ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{}),
 		settings: settings, settingsPath: o.SettingsPath, paths: o.Paths, localOwner: localOwner,
-		services: map[string]*engineEntry{}, orphanedServices: map[string]*orphanEngine{},
-		reservedPorts: map[int]bool{}, preparingServices: map[string]preparingService{},
-		startingServices: map[string]chan struct{}{},
-		engineTimeout:    o.EngineStartTimeout, orphanStopTimeout: o.OrphanStopTimeout,
-		identityReader: o.ProcessStartTicks, processSignal: o.SignalProcess,
+		services: map[string]*engineEntry{}, orphanedServices: map[string]*orphanEngine{}, reservedPorts: map[int]bool{},
+		preparingServices: map[string]preparingService{}, startingServices: map[string]chan struct{}{},
+		engineTimeout: o.EngineStartTimeout, orphanStopTimeout: o.OrphanStopTimeout, identityReader: o.ProcessStartTicks, processSignal: o.SignalProcess,
 		checks: map[string]engineCheckEntry{}, checkInflight: map[string]bool{}, checkSupported: true,
-		checkSem: make(chan struct{}, workers), checkRetry: time.Minute,
-		noiseAssessor: o.SweepNoiseAssessor,
-		history:       RunHistoryResponse{ScannedAt: now(), Batches: []BatchSummary{}, StandaloneRuns: []RunSummary{}},
-		wake:          make(chan struct{}, 1), hostStatePath: o.HostStatePath, reportSem: make(chan struct{}, 1),
+		checkSem: make(chan struct{}, min(max(runtime.GOMAXPROCS(0)/2, 4), 8)), checkRetry: time.Minute,
+		noiseAssessor: o.SweepNoiseAssessor, hostStatePath: o.HostStatePath,
+		history: RunHistoryResponse{ScannedAt: now(), Batches: []BatchSummary{}, StandaloneRuns: []RunSummary{}},
+		wake:    make(chan struct{}, 1), reportSem: make(chan struct{}, 1),
 	}
 	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
 	s.chat = &chatStore{service: s, hasDB: strings.TrimSpace(o.SettingsPath) != "", client: &http.Client{Transport: &http.Transport{IdleConnTimeout: chatDefaultClientIdle}}}
-	if s.paths != nil {
-		s.settings = s.paths.bind(s.settings)
-		s.registryRootsFn = func(string) []string {
-			var roots []string
-			for _, r := range append([]string{s.paths.Engines}, s.paths.ReadOnlyEngines...) {
-				if t := strings.TrimSpace(r); t != "" {
-					appendUniqueSamePath(&roots, filepath.Clean(t))
-				}
-			}
-			return roots
-		}
-	}
-	nodes, err := newNodeManager(s, o.RemoteHub)
-	if err != nil {
+	if s.nodes, err = newNodeManager(s, o.RemoteHub); err != nil {
 		_ = localOwner.disconnect(ctx, false)
 		cancel()
 		return nil, err
 	}
-	s.nodes = nodes
 	go s.runQueue()
 	go func() {
 		select {
@@ -607,68 +481,42 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	return s, nil
 }
 
-func (s *Service) getRegistryRoots() func(string) []string {
-	s.execMu.RLock()
-	fn := s.registryRootsFn
-	s.execMu.RUnlock()
-	return fn
-}
-
 func (s *Service) goPostSetup(fn func(context.Context)) {
 	if s == nil || fn == nil {
 		return
 	}
-	s.mu.Lock()
-	if s.closing || (s.ctx != nil && s.ctx.Err() != nil) {
-		s.mu.Unlock()
-		return
+	if ctx := withMu(&s.mu, func() context.Context {
+		if s.closing || (s.ctx != nil && s.ctx.Err() != nil) {
+			return nil
+		}
+		s.postSetupWG.Add(1)
+		return s.ctx
+	}); ctx != nil {
+		go func() { defer s.postSetupWG.Done(); fn(ctx) }()
 	}
-	s.postSetupWG.Add(1)
-	ctx := s.ctx
-	s.mu.Unlock()
-	go func() { defer s.postSetupWG.Done(); fn(ctx) }()
 }
-
 func (s *Service) beginExec() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.execClosed {
-		return false
-	}
-	s.execWG.Add(1)
-	return true
+	return withMu(&s.mu, func() bool {
+		if !s.execClosed {
+			s.execWG.Add(1)
+		}
+		return !s.execClosed
+	})
 }
-
-func (s *Service) Closing() bool {
-	if s == nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.closing
-}
-
+func (s *Service) Closing() bool { return s != nil && withMu(&s.mu, func() bool { return s.closing }) }
 func (s *Service) SetKeepServicesOnShutdown(keep bool) {
-	s.mu.Lock()
-	s.keepServicesOnShutdown = ptr(keep)
-	s.mu.Unlock()
+	s.withLock(func() { s.keepServicesOnShutdown = ptr(keep) })
 }
-
-func (s *Service) ShutdownWithOptions(ctx context.Context, stopServices bool) error {
-	s.SetKeepServicesOnShutdown(!stopServices)
+func (s *Service) ShutdownWithOptions(ctx context.Context, stop bool) error {
+	s.SetKeepServicesOnShutdown(!stop)
 	return s.Shutdown(ctx)
 }
-
 func (s *Service) Close() error { return s.Shutdown(context.Background()) }
-
 func (s *Service) Shutdown(ctx context.Context) error {
 	s.beginShutdown()
 	select {
 	case <-s.shutdownDone:
-		s.mu.Lock()
-		err := s.shutdownErr
-		s.mu.Unlock()
-		return err
+		return withMu(&s.mu, func() error { return s.shutdownErr })
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -676,25 +524,25 @@ func (s *Service) Shutdown(ctx context.Context) error {
 
 func (s *Service) beginShutdown() {
 	s.shutdownOnce.Do(func() {
-		var cancelledQueued []*runEntry
-		s.mu.Lock()
-		s.closing = true
-		for _, t := range s.runs {
-			if terminal(t.Task.State) {
-				continue
+		var cancelled []*runEntry
+		s.withLock(func() {
+			s.closing = true
+			for _, t := range s.runs {
+				if terminal(t.Task.State) {
+					continue
+				}
+				if t.Task.Queued {
+					t.Task.State, t.Task.Queued, t.Task.FinishedAt = "cancelled", false, ptr(now())
+					cancelled = append(cancelled, t)
+				} else {
+					t.Task.State = "cancelling"
+				}
+				s.state(t)
 			}
-			if t.Task.Queued {
-				t.Task.State, t.Task.Queued, t.Task.FinishedAt = "cancelled", false, ptr(now())
-				cancelledQueued = append(cancelledQueued, t)
-			} else {
-				t.Task.State = "cancelling"
-			}
-			s.state(t)
-		}
-		s.cancel()
-		s.mu.Unlock()
-		for _, t := range cancelledQueued {
-			s.cleanupQueuedRun(t)
+			s.cancel()
+		})
+		for _, t := range cancelled {
+			s.cleanupRunDirs(t)
 		}
 		s.CancelEnvironmentSetup()
 		if s.chat != nil {
@@ -703,105 +551,83 @@ func (s *Service) beginShutdown() {
 		if s.nodes != nil {
 			s.nodes.close()
 		}
-		go func() {
-			s.speedPreparing.Wait()
-			<-s.queueDone
-			s.mu.Lock()
-			sweepDone := s.sweepDone
-			s.mu.Unlock()
-			if sweepDone != nil {
-				<-sweepDone
-			}
-			s.envMu.Lock()
-			envDone := s.envDone
-			s.envMu.Unlock()
-			if envDone != nil {
-				<-envDone
-			}
-			s.postSetupWG.Wait()
-			s.mu.Lock()
-			s.execClosed = true
-			keepStandalone := EffectiveKeepServicesOnQuitValue(s.settings)
-			if s.keepServicesOnShutdown != nil {
-				keepStandalone = *s.keepServicesOnShutdown
-			}
-			var waitEntries []*engineEntry
-			seen := map[*engineEntry]bool{}
-			for _, e := range s.services {
-				if e == nil || seen[e] {
-					continue
-				}
-				seen[e] = true
-				if normalizeEngineOrigin(e.state.Origin) == EngineOriginStandalone && keepStandalone && (e.state.State == "starting" || e.state.State == "running") {
-					if e.detach != nil {
-						select {
-						case <-e.detach:
-						default:
-							close(e.detach)
-						}
-					}
-				} else {
-					s.stopEngineLocked(e)
-				}
-				waitEntries = append(waitEntries, e)
-			}
-			var orphanDones []<-chan struct{}
-			addOrphan := func(o *orphanEngine) {
-				if o != nil && o.state.State == "stopping" && o.done != nil {
-					orphanDones = append(orphanDones, o.done)
-				}
-			}
-			addOrphan(s.orphan)
-			for _, o := range s.orphanedServices {
-				addOrphan(o)
-			}
-			s.mu.Unlock()
-			s.execWG.Wait()
-			var discDone chan error
-			if s.localOwner != nil {
-				discDone = make(chan error, 1)
-				go func() {
-					discCtx, discCancel := context.WithTimeout(context.Background(), 10*time.Second)
-					defer discCancel()
-					discDone <- s.localOwner.disconnect(discCtx, !keepStandalone)
-				}()
-			}
-			for _, e := range waitEntries {
-				<-e.done
-			}
-			for _, done := range orphanDones {
-				<-done
-			}
-			if discDone != nil {
-				if err := <-discDone; err != nil {
-					s.mu.Lock()
-					s.shutdownErr = cmp.Or(s.shutdownErr, err)
-					s.mu.Unlock()
-				}
-			}
-			if s.updater != nil {
-				s.updater.mu.Lock()
-				if s.updater.cancel != nil {
-					s.updater.cancel()
-					s.updater.cancel = nil
-				}
-				if !s.updater.preserveStagingOnExit {
-					s.updater.removeStagedLocked()
-				}
-				s.updater.mu.Unlock()
-			}
-			s.closeWorkspaceDBMode(true)
-			s.dbs.studioMu.Lock()
-			s.dbs.studioClosed = true
-			sdb := s.dbs.studioDB
-			s.dbs.studioDB, s.dbs.studioPath = nil, ""
-			s.dbs.studioMu.Unlock()
-			if sdb != nil {
-				_ = sdb.Close()
-			}
-			close(s.shutdownDone)
-		}()
+		go s.finishShutdown()
 	})
+}
+
+func (s *Service) finishShutdown() {
+	s.speedPreparing.Wait()
+	<-s.queueDone
+	for _, c := range []chan struct{}{withMu(&s.mu, func() chan struct{} { return s.sweepDone }), withMu(&s.envMu, func() chan struct{} { return s.envDone })} {
+		if c != nil {
+			<-c
+		}
+	}
+	s.postSetupWG.Wait()
+	var waitDones []<-chan struct{}
+	var keepStandalone bool
+	s.withLock(func() {
+		s.execClosed, keepStandalone = true, EffectiveKeepServicesOnQuitValue(s.settings)
+		if s.keepServicesOnShutdown != nil {
+			keepStandalone = *s.keepServicesOnShutdown
+		}
+		seen := map[*engineEntry]bool{}
+		for _, e := range s.services {
+			if e == nil || seen[e] {
+				continue
+			}
+			seen[e] = true
+			if normalizeEngineOrigin(e.state.Origin) == EngineOriginStandalone && keepStandalone && (e.state.State == "starting" || e.state.State == "running") {
+				if e.detach != nil {
+					select {
+					case <-e.detach:
+					default:
+						close(e.detach)
+					}
+				}
+			} else {
+				s.stopEngineLocked(e)
+			}
+			waitDones = append(waitDones, e.done)
+		}
+		for _, o := range s.orphanedServices {
+			if o != nil && o.state.State == "stopping" && o.done != nil {
+				waitDones = append(waitDones, o.done)
+			}
+		}
+	})
+	s.execWG.Wait()
+	var discDone chan error
+	if s.localOwner != nil {
+		discDone = make(chan error, 1)
+		go func() {
+			c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			discDone <- s.localOwner.disconnect(c, !keepStandalone)
+		}()
+	}
+	for _, ch := range waitDones {
+		<-ch
+	}
+	if discDone != nil {
+		if err := <-discDone; err != nil {
+			s.withLock(func() { s.shutdownErr = cmp.Or(s.shutdownErr, err) })
+		}
+	}
+	if s.updater != nil {
+		s.updater.mu.Lock()
+		if s.updater.cancel != nil {
+			s.updater.cancel()
+			s.updater.cancel = nil
+		}
+		if !s.updater.preserveStagingOnExit {
+			s.updater.removeStagedLocked()
+		}
+		s.updater.mu.Unlock()
+	}
+	s.dbs.ws.close(true)
+	s.dbs.studio.close(true)
+	close(s.shutdownDone)
 }
 
 func (s *Service) admitRunLocked() *ApiError { return s.admitRunForLocked("") }
@@ -809,145 +635,107 @@ func (s *Service) localSweepBlocksLocked(sweepID string) bool {
 	return s.activeSweep != "" && s.activeSweepNode == LocalNodeID && sweepID != s.activeSweep
 }
 func (s *Service) sweepBlocksLocked(sweepID string) *ApiError {
-	if s.localSweepBlocksLocked(sweepID) {
-		return Conflict("sweep_active")
-	}
-	return nil
+	return pick(s.localSweepBlocksLocked(sweepID), Conflict("sweep_active"), (*ApiError)(nil))
 }
-
 func (s *Service) admitRunForLocked(sweepID string) *ApiError {
-	if s.localSweepBlocksLocked(sweepID) {
-		return Conflict("sweep_active")
+	if err := cmp.Or(s.sweepBlocksLocked(sweepID), s.admitDownloadLocked()); err != nil {
+		return err
 	}
-	if apiErr := s.admitDownloadLocked(); apiErr != nil {
-		return apiErr
-	}
-	if slices.ContainsFunc(s.downloads, func(d *downloadEntry) bool {
+	switch {
+	case slices.ContainsFunc(s.downloads, func(d *downloadEntry) bool {
 		return d != nil && d.Task.Kind == "engine_update" && d.Task.State == "downloading"
-	}) {
+	}):
 		return engineUpdatingError()
-	}
-	for _, t := range s.runs {
-		if t.Task.ContextSpeed != nil && !terminal(t.Task.State) {
-			return Conflict("context_speed_preparing")
-		}
-	}
-	if primary := s.primaryEngineLocked(); (primary != nil && primary.state.State == "stopping") || (s.orphan != nil && s.orphan.state.State == "stopping") {
+	case slices.ContainsFunc(s.runs, func(t *runEntry) bool { return t.Task.ContextSpeed != nil && !terminal(t.Task.State) }):
+		return Conflict("context_speed_preparing")
+	case (s.primaryEngineLocked() != nil && s.primaryEngineLocked().state.State == "stopping") || (s.primaryOrphanLocked() != nil && s.primaryOrphanLocked().state.State == "stopping"):
 		return Err("engine_stopping")
 	}
 	return nil
 }
-
 func (s *Service) admitDownloadLocked() *ApiError {
-	switch {
-	case s.closing:
-		return Err("service_closing")
-	case s.updateApplying:
-		return Conflict("update_applying")
-	case s.deletingAssets > 0:
-		return workspaceBusyError()
-	}
-	return nil
+	return pick(s.closing, Err("service_closing"), pick(s.updateApplying, Conflict("update_applying"), pick(s.deletingAssets > 0, workspaceBusyError(), (*ApiError)(nil))))
 }
-
 func (s *Service) runsActiveLocked() bool {
 	return slices.ContainsFunc(s.runs, func(t *runEntry) bool { return !terminal(t.Task.State) })
 }
-
 func (s *Service) ConfigDir() string { return filepath.Dir(s.settingsPath) }
 func terminal(state string) bool     { return state == "done" || state == "failed" || state == "cancelled" }
-
-// --- Settings, Readiness & Provisioning ---
-
 func (s *Service) userSettings() UserSettings {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return clone(s.settings)
+	return withMu(&s.mu, func() UserSettings { return clone(s.settings) })
 }
-
 func (s *Service) allModelsRoots(u UserSettings) []string { return activeModelRoots(u, s.paths) }
 
-func parseSettingEnum(raw, def string, lower bool, allowed ...string) (string, bool) {
-	v := strings.TrimSpace(raw)
-	if lower {
-		v = strings.ToLower(v)
-	}
-	if v == "" || v == def {
-		return def, true
-	}
-	if slices.Contains(allowed, v) {
-		return v, true
-	}
-	return "", false
+type settingEnumSpec struct {
+	def     string
+	lower   bool
+	allowed []string
+	parse   func(string) (string, bool)
+	dst     func(*UserSettings) *string
 }
 
-func normalizeSettingEnum(raw, def string, parse func(string) (string, bool)) string {
-	if n, ok := parse(raw); ok {
-		return n
-	}
-	return def
+var settingEnums = map[string]settingEnumSpec{
+	"download_source":   {def: DownloadSourceHuggingFace, lower: true, allowed: []string{DownloadSourceModelScope}, dst: func(u *UserSettings) *string { return &u.DownloadSource }},
+	"theme":             {def: ThemeSystem, allowed: []string{ThemeLight, ThemeDark}, dst: func(u *UserSettings) *string { return &u.Theme }},
+	"accent":            {def: AccentCobalt, allowed: []string{AccentIndigo, AccentTeal, AccentTerracotta, AccentMono}, dst: func(u *UserSettings) *string { return &u.Accent }},
+	"font_size":         {def: FontSizeDefault, allowed: []string{FontSizeSmaller, FontSizeSmall, FontSizeLarge, FontSizeLarger}, dst: func(u *UserSettings) *string { return &u.FontSize }},
+	"language":          {def: LanguageSystem, parse: l10n.ParseLanguageSetting, dst: func(u *UserSettings) *string { return &u.Language }},
+	"reasoning_mode":    {def: ReasoningModeOn, allowed: []string{ReasoningModeOff}, dst: func(u *UserSettings) *string { return &u.ReasoningMode }},
+	"notification_mode": {def: NotificationModeAll, lower: true, allowed: []string{NotificationModeErrors, NotificationModeMuted}, dst: func(u *UserSettings) *string { return &u.NotificationMode }},
 }
 
-func parseThemeSetting(raw string) (string, bool) {
-	return parseSettingEnum(raw, ThemeSystem, false, ThemeLight, ThemeDark)
+func (sp settingEnumSpec) parseVal(raw string) (string, bool) {
+	if sp.parse != nil {
+		return sp.parse(raw)
+	}
+	v := pickStr(sp.lower, strings.ToLower(strings.TrimSpace(raw)), strings.TrimSpace(raw))
+	if v == "" || v == sp.def {
+		return sp.def, true
+	}
+	ok := slices.Contains(sp.allowed, v)
+	return pickStr(ok, v, ""), ok
 }
-func NormalizeTheme(mode string) string {
-	return normalizeSettingEnum(mode, ThemeSystem, parseThemeSetting)
+func (sp settingEnumSpec) normalize(raw string) string {
+	v, ok := sp.parseVal(raw)
+	return pickStr(ok, v, sp.def)
 }
-func (s *Service) Theme() string { return NormalizeTheme(s.userSettings().Theme) }
-func parseAccentSetting(raw string) (string, bool) {
-	return parseSettingEnum(raw, AccentCobalt, false, AccentIndigo, AccentTeal, AccentTerracotta, AccentMono)
-}
-func NormalizeAccent(accent string) string {
-	return normalizeSettingEnum(accent, AccentCobalt, parseAccentSetting)
-}
-func (s *Service) Accent() string { return NormalizeAccent(s.userSettings().Accent) }
-func ParseFontSize(raw string) (string, bool) {
-	return parseSettingEnum(raw, FontSizeDefault, false, FontSizeSmaller, FontSizeSmall, FontSizeLarge, FontSizeLarger)
-}
-func NormalizeFontSize(raw string) string {
-	return normalizeSettingEnum(raw, FontSizeDefault, ParseFontSize)
-}
-func (s *Service) FontSize() string { return NormalizeFontSize(s.userSettings().FontSize) }
+
+func NormalizeTheme(mode string) string    { return settingEnums["theme"].normalize(mode) }
+func (s *Service) Theme() string           { return NormalizeTheme(s.userSettings().Theme) }
+func NormalizeAccent(accent string) string { return settingEnums["accent"].normalize(accent) }
+func (s *Service) Accent() string          { return NormalizeAccent(s.userSettings().Accent) }
+func NormalizeFontSize(raw string) string  { return settingEnums["font_size"].normalize(raw) }
+func (s *Service) FontSize() string        { return NormalizeFontSize(s.userSettings().FontSize) }
 func ParseReasoningMode(raw string) (string, bool) {
-	return parseSettingEnum(raw, ReasoningModeOn, false, ReasoningModeOff)
+	return settingEnums["reasoning_mode"].parseVal(raw)
 }
-func NormalizeReasoningMode(raw string) string {
-	return normalizeSettingEnum(raw, ReasoningModeOn, ParseReasoningMode)
-}
+func NormalizeReasoningMode(raw string) string { return settingEnums["reasoning_mode"].normalize(raw) }
 func (s *Service) ReasoningMode() string {
 	return NormalizeReasoningMode(s.userSettings().ReasoningMode)
 }
-func ParseNotificationMode(raw string) (string, bool) {
-	return parseSettingEnum(raw, NotificationModeAll, true, NotificationModeErrors, NotificationModeMuted)
-}
 func NormalizeNotificationMode(raw string) string {
-	return normalizeSettingEnum(raw, NotificationModeAll, ParseNotificationMode)
+	return settingEnums["notification_mode"].normalize(raw)
 }
 func (s *Service) NotificationMode() string {
 	return NormalizeNotificationMode(s.userSettings().NotificationMode)
 }
-func ParseDownloadSource(raw string) (string, bool) {
-	return parseSettingEnum(raw, DownloadSourceHuggingFace, true, DownloadSourceModelScope)
-}
 func NormalizeDownloadSource(raw string) string {
-	return normalizeSettingEnum(raw, DownloadSourceHuggingFace, ParseDownloadSource)
+	return settingEnums["download_source"].normalize(raw)
 }
 func (s *Service) DownloadSource() string {
 	return NormalizeDownloadSource(s.userSettings().DownloadSource)
 }
-func ParseInstallMirrorSource(raw string) (string, bool) {
-	return parseSettingEnum(raw, DownloadSourceModelScope, true, DownloadSourceHuggingFace)
-}
 func NormalizeInstallMirrorSource(raw string) string {
-	return normalizeSettingEnum(raw, DownloadSourceModelScope, ParseInstallMirrorSource)
+	return pickStr(strings.EqualFold(strings.TrimSpace(raw), DownloadSourceHuggingFace), DownloadSourceHuggingFace, DownloadSourceModelScope)
 }
-func EffectiveUseHFMirrorValue(u UserSettings) bool { return u.UseHFMirror == nil || *u.UseHFMirror }
-func (s *Service) UseHFMirror() bool                { return EffectiveUseHFMirrorValue(s.userSettings()) }
-func (s *Service) HFMirrorSetting() *bool           { return s.userSettings().UseHFMirror }
-func NormalizeLanguage(mode string) string          { return l10n.NormalizeLanguage(mode) }
-func (s *Service) Language() string                 { return NormalizeLanguage(s.userSettings().Language) }
-func (s *Service) MinimizeToTray() bool             { return s.userSettings().MinimizeToTray }
+func (s *Service) UseHFMirror() bool {
+	u := s.userSettings()
+	return u.UseHFMirror == nil || *u.UseHFMirror
+}
+func (s *Service) HFMirrorSetting() *bool  { return s.userSettings().UseHFMirror }
+func NormalizeLanguage(mode string) string { return l10n.NormalizeLanguage(mode) }
+func (s *Service) Language() string        { return NormalizeLanguage(s.userSettings().Language) }
+func (s *Service) MinimizeToTray() bool    { return s.userSettings().MinimizeToTray }
 func EffectiveKeepServicesOnQuitValue(u UserSettings) bool {
 	return u.KeepServicesOnQuit == nil || *u.KeepServicesOnQuit
 }
@@ -961,20 +749,13 @@ func normalizeExtraModelsRoots(primary *string, raw []string) ([]string, *ApiErr
 	}
 	primaryKey, seen, out := cleanOrCanonical(str(primary)), map[string]bool{}, make([]string, 0, len(raw))
 	for _, item := range raw {
-		trimmed := strings.TrimSpace(item)
-		if !isValidAbsCleanPath(trimmed) {
+		if t := strings.TrimSpace(item); !isValidAbsCleanPath(t) {
 			return nil, Err("invalid_request")
-		}
-		clean := filepath.Clean(trimmed)
-		if key := cleanOrCanonical(clean); key != primaryKey && !seen[key] {
-			seen[key] = true
-			out = append(out, clean)
+		} else if c, key := filepath.Clean(t), cleanOrCanonical(filepath.Clean(t)); key != primaryKey && !seen[key] {
+			seen[key], out = true, append(out, c)
 		}
 	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
+	return pick(len(out) == 0, []string(nil), out), nil
 }
 
 func (s *Service) Settings() SettingsResponse {
@@ -982,9 +763,9 @@ func (s *Service) Settings() SettingsResponse {
 	effHF, hfSrc := EffectiveHFEndpointInfo(u.UseHFMirror)
 	return SettingsResponse{u, EffectiveSettings{
 		WorkspaceRoot: workspaceRoot(u), InferyardVersion: p.Version, InferyardStatus: p.Status,
-		ResultsRoot: s.resultsRoot(u), ModelsRoot: s.modelsRoot(u), ExtraModelsRoots: append([]string(nil), u.ExtraModelsRoots...),
+		ResultsRoot: s.resultsRoot(u), ModelsRoot: s.modelsRoot(u), ExtraModelsRoots: slices.Clone(u.ExtraModelsRoots),
 		DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: u.DownloadProxy,
-		UseHFMirror: EffectiveUseHFMirrorValue(u), EffectiveHFEndpoint: effHF, HFEndpointSource: hfSrc,
+		UseHFMirror: u.UseHFMirror == nil || *u.UseHFMirror, EffectiveHFEndpoint: effHF, HFEndpointSource: hfSrc,
 		Theme: NormalizeTheme(u.Theme), Accent: NormalizeAccent(u.Accent), FontSize: NormalizeFontSize(u.FontSize),
 		Language: NormalizeLanguage(u.Language), ReasoningMode: NormalizeReasoningMode(u.ReasoningMode),
 		MinimizeToTray: u.MinimizeToTray, KeepServicesOnQuit: EffectiveKeepServicesOnQuitValue(u),
@@ -994,103 +775,83 @@ func (s *Service) Settings() SettingsResponse {
 
 func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResponse, *ApiError) {
 	s.settingsMu.Lock()
-	enumPatches := map[string]struct {
-		def   string
-		parse func(string) (string, bool)
-		dst   func(*UserSettings) *string
-	}{
-		"download_source":   {DownloadSourceHuggingFace, ParseDownloadSource, func(u *UserSettings) *string { return &u.DownloadSource }},
-		"theme":             {ThemeSystem, parseThemeSetting, func(u *UserSettings) *string { return &u.Theme }},
-		"accent":            {AccentCobalt, parseAccentSetting, func(u *UserSettings) *string { return &u.Accent }},
-		"font_size":         {FontSizeDefault, ParseFontSize, func(u *UserSettings) *string { return &u.FontSize }},
-		"language":          {LanguageSystem, l10n.ParseLanguageSetting, func(u *UserSettings) *string { return &u.Language }},
-		"reasoning_mode":    {ReasoningModeOn, ParseReasoningMode, func(u *UserSettings) *string { return &u.ReasoningMode }},
-		"notification_mode": {NotificationModeAll, ParseNotificationMode, func(u *UserSettings) *string { return &u.NotificationMode }},
-	}
 	u := s.userSettings()
 	prevWS, prevSrc, prevProxy, prevMirror := str(workspaceRoot(u)), NormalizeDownloadSource(u.DownloadSource), str(u.DownloadProxy), u.UseHFMirror
-	// Apply workspace_root first so extra_models_roots sees the updated modelsRoot.
-	ordered := make([]string, 0, len(patch))
-	for k := range patch {
-		if k == "workspace_root" || k == "extra_models_roots" {
-			if s.paths != nil {
-				s.settingsMu.Unlock()
-				return SettingsResponse{}, Conflict("paths_bound")
-			}
-		} else if _, isEnum := enumPatches[k]; !isEnum && k != "download_proxy" && k != "use_hf_mirror" && k != "minimize_to_tray" && k != "keep_services_on_quit" {
-			s.settingsMu.Unlock()
-			return SettingsResponse{}, Err("invalid_request")
+	apply := func(k string, v json.RawMessage) *ApiError {
+		if (k == "workspace_root" || k == "extra_models_roots") && s.paths != nil {
+			return Conflict("paths_bound")
 		}
-		if k != "workspace_root" {
-			ordered = append(ordered, k)
-		}
-	}
-	if _, hasWS := patch["workspace_root"]; hasWS {
-		ordered = append([]string{"workspace_root"}, ordered...)
-	}
-	var patchErr *ApiError
-	for _, k := range ordered {
-		v := patch[k]
-		if spec, isEnum := enumPatches[k]; isEnum {
-			var val *string
-			if json.Unmarshal(v, &val) != nil {
-				patchErr = Err("invalid_request")
-			} else if val == nil {
-				*spec.dst(&u) = spec.def
-			} else if n, ok := spec.parse(*val); !ok {
-				patchErr = Err("invalid_request")
-			} else {
-				*spec.dst(&u) = n
+		if sp, ok := settingEnums[k]; ok {
+			val, ok := unjson[*string](v)
+			if !ok {
+				return Err("invalid_request")
 			}
-		} else {
-			switch k {
-			case "workspace_root":
-				var p *string
-				if json.Unmarshal(v, &p) != nil || p == nil || !filepath.IsAbs(*p) || strings.ContainsRune(*p, 0) {
-					patchErr = Err("invalid_request")
-				} else {
-					u.WorkspaceRoot = p
-				}
-			case "download_proxy":
-				var proxy *string
-				if json.Unmarshal(v, &proxy) != nil {
-					patchErr = Err("invalid_request")
-				} else if proxy == nil || strings.TrimSpace(*proxy) == "" {
+			if val == nil {
+				*sp.dst(&u) = sp.def
+				return nil
+			}
+			if n, ok := sp.parseVal(*val); ok {
+				*sp.dst(&u) = n
+				return nil
+			}
+			return Err("invalid_request")
+		}
+		switch k {
+		case "workspace_root":
+			if p, ok := unjson[*string](v); ok && p != nil && filepath.IsAbs(*p) && !strings.ContainsRune(*p, 0) {
+				u.WorkspaceRoot = p
+				return nil
+			}
+		case "download_proxy":
+			if p, ok := unjson[*string](v); ok {
+				if p == nil || strings.TrimSpace(*p) == "" {
 					u.DownloadProxy = nil
-				} else if trimmed := strings.TrimRight(strings.TrimSpace(*proxy), "/"); !ValidateDownloadProxy(trimmed) {
-					patchErr = Err("invalid_request")
-				} else {
-					u.DownloadProxy = &trimmed
+					return nil
 				}
-			case "use_hf_mirror", "keep_services_on_quit", "minimize_to_tray":
-				var b *bool
-				if json.Unmarshal(v, &b) != nil {
-					patchErr = Err("invalid_request")
-				} else if k == "use_hf_mirror" {
+				if t := strings.TrimRight(strings.TrimSpace(*p), "/"); ValidateDownloadProxy(t) {
+					u.DownloadProxy = &t
+					return nil
+				}
+			}
+		case "use_hf_mirror", "keep_services_on_quit", "minimize_to_tray":
+			if b, ok := unjson[*bool](v); ok {
+				if k == "use_hf_mirror" {
 					u.UseHFMirror = b
 				} else if k == "keep_services_on_quit" {
 					u.KeepServicesOnQuit = b
 				} else {
 					u.MinimizeToTray = b != nil && *b
 				}
-			case "extra_models_roots":
-				var roots []string
-				if json.Unmarshal(v, &roots) != nil || roots == nil {
-					patchErr = Err("invalid_request")
-				} else {
-					u.ExtraModelsRoots, patchErr = normalizeExtraModelsRoots(s.modelsRoot(u), roots)
-				}
+				return nil
+			}
+		case "extra_models_roots":
+			if roots, ok := unjson[[]string](v); ok && roots != nil {
+				var err *ApiError
+				u.ExtraModelsRoots, err = normalizeExtraModelsRoots(s.modelsRoot(u), roots)
+				return err
 			}
 		}
-		if patchErr != nil {
-			s.settingsMu.Unlock()
-			return SettingsResponse{}, patchErr
+		return Err("invalid_request")
+	}
+	var applyErr *ApiError
+	if v, ok := patch["workspace_root"]; ok {
+		applyErr = apply("workspace_root", v)
+	}
+	for k, v := range patch {
+		if applyErr != nil {
+			break
+		}
+		if k != "workspace_root" {
+			applyErr = apply(k, v)
 		}
 	}
-	res, apiErr := s.saveSettings(u)
+	if applyErr != nil {
+		s.settingsMu.Unlock()
+		return SettingsResponse{}, applyErr
+	}
 	wsChanged := str(workspaceRoot(u)) != prevWS
-	mirrorEq := (u.UseHFMirror == nil && prevMirror == nil) || (u.UseHFMirror != nil && prevMirror != nil && *u.UseHFMirror == *prevMirror)
-	netChanged := NormalizeDownloadSource(u.DownloadSource) != prevSrc || str(u.DownloadProxy) != prevProxy || !mirrorEq
+	netChanged := NormalizeDownloadSource(u.DownloadSource) != prevSrc || str(u.DownloadProxy) != prevProxy || (u.UseHFMirror == nil) != (prevMirror == nil) || (u.UseHFMirror != nil && *u.UseHFMirror != *prevMirror)
+	res, apiErr := s.saveSettings(u)
 	s.settingsMu.Unlock()
 	if apiErr == nil {
 		s.onEnvironmentSettingsChanged(wsChanged, netChanged)
@@ -1099,61 +860,58 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 }
 
 func (s *Service) saveSettings(u UserSettings) (SettingsResponse, *ApiError) {
-	if s.paths != nil && !s.paths.matches(u) {
+	if s.paths != nil && str(u.WorkspaceRoot) != s.paths.Workspace {
 		return SettingsResponse{}, Conflict("paths_bound")
 	}
-	s.mu.Lock()
-	workspaceChanged := str(workspaceRoot(u)) != str(workspaceRoot(s.settings))
-	busy := s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.runsActiveLocked() || s.hasActiveServicesLocked()
-	s.mu.Unlock()
-	if workspaceChanged && busy {
+	var wsChanged, resChanged, modChanged bool
+	if withMu(&s.mu, func() bool {
+		wsChanged = str(workspaceRoot(u)) != str(workspaceRoot(s.settings))
+		return wsChanged && (len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.runsActiveLocked() || s.hasActiveServicesLocked())
+	}) {
 		return SettingsResponse{}, Err("workspace_busy")
 	}
-	settingsDir := filepath.Dir(s.settingsPath)
+	dir := filepath.Dir(s.settingsPath)
 	data, _ := json.Marshal(u)
-	if os.MkdirAll(settingsDir, 0o700) != nil || os.Chmod(settingsDir, 0o700) != nil || writeFileAtomic(settingsDir, s.settingsPath, data, 0) != nil {
+	if os.MkdirAll(dir, 0o700) != nil || os.Chmod(dir, 0o700) != nil || writeFileAtomic(dir, s.settingsPath, data, 0) != nil {
 		return SettingsResponse{}, Err("internal_error")
 	}
-	s.mu.Lock()
-	resultsChanged := str(s.resultsRoot(u)) != str(s.resultsRoot(s.settings))
-	modelsChanged := str(s.modelsRoot(u)) != str(s.modelsRoot(s.settings)) || !slices.Equal(u.ExtraModelsRoots, s.settings.ExtraModelsRoots)
-	if modelsChanged {
-		s.deviceGeneration++
-		s.device = DeviceResponse{}
-		s.assetsGen++
-		s.assets = AssetsState{}
-	}
-	if workspaceChanged {
-		s.services, s.orphanedServices = map[string]*engineEntry{}, map[string]*orphanEngine{}
-		s.exitNotices, s.exitNoticesLoaded = nil, false
-	}
-	s.settings = u
-	if resultsChanged {
-		s.rebuilding = true
-		s.history = RunHistoryResponse{ResultsRoot: s.resultsRoot(u), ScannedAt: now(), Batches: []BatchSummary{}, StandaloneRuns: []RunSummary{}}
-	}
-	s.mu.Unlock()
-	if workspaceChanged || resultsChanged {
+	s.withLock(func() {
+		resChanged = str(s.resultsRoot(u)) != str(s.resultsRoot(s.settings))
+		modChanged = str(s.modelsRoot(u)) != str(s.modelsRoot(s.settings)) || !slices.Equal(u.ExtraModelsRoots, s.settings.ExtraModelsRoots)
+		if modChanged {
+			s.deviceGeneration++
+			s.assetsGen++
+			s.device, s.assets = DeviceResponse{}, AssetsState{}
+		}
+		if wsChanged {
+			s.services, s.orphanedServices, s.exitNotices, s.exitNoticesLoaded = map[string]*engineEntry{}, map[string]*orphanEngine{}, nil, false
+		}
+		s.settings = u
+		if resChanged {
+			s.rebuilding, s.history = true, RunHistoryResponse{ResultsRoot: s.resultsRoot(u), ScannedAt: now(), Batches: []BatchSummary{}, StandaloneRuns: []RunSummary{}}
+		}
+	})
+	if wsChanged || resChanged {
 		s.caches.clearAll()
 	}
-	if workspaceChanged {
+	if wsChanged {
 		s.closeWorkspaceDBMode(false)
 		s.detectEngineOwner()
 	}
-	if resultsChanged {
+	if resChanged {
 		go s.rebuild(u)
 	}
-	if modelsChanged && len(s.allModelsRoots(u)) > 0 {
+	if modChanged && len(s.allModelsRoots(u)) > 0 {
 		s.refreshDeviceAndAssets()
 	}
 	res := s.Settings()
-	_ = s.Bus.Publish("settings.updated", res)
+	s.pub("settings.updated", res)
 	return res, nil
 }
 
 func (s *Service) mutateExtraModelsRoots(dir string, remove bool) (SettingsResponse, *ApiError) {
-	trimmed := strings.TrimSpace(dir)
-	if (!remove && !isValidAbsCleanPath(trimmed)) || (remove && (trimmed == "" || strings.ContainsRune(trimmed, 0))) {
+	t := strings.TrimSpace(dir)
+	if (!remove && !isValidAbsCleanPath(t)) || (remove && (t == "" || strings.ContainsRune(t, 0))) {
 		return SettingsResponse{}, Err("invalid_request")
 	}
 	s.settingsMu.Lock()
@@ -1163,18 +921,15 @@ func (s *Service) mutateExtraModelsRoots(dir string, remove bool) (SettingsRespo
 	}
 	u := s.userSettings()
 	if remove {
-		targetKey := cleanOrCanonical(trimmed)
-		kept := slices.DeleteFunc(slices.Clone(u.ExtraModelsRoots), func(root string) bool { return cleanOrCanonical(root) == targetKey })
+		kept := slices.DeleteFunc(slices.Clone(u.ExtraModelsRoots), func(r string) bool { return cleanOrCanonical(r) == cleanOrCanonical(t) })
 		u.ExtraModelsRoots = pick(len(kept) == 0, []string(nil), kept)
+	} else if roots, err := normalizeExtraModelsRoots(s.modelsRoot(u), append(slices.Clone(u.ExtraModelsRoots), t)); err != nil {
+		return SettingsResponse{}, err
 	} else {
-		var err *ApiError
-		if u.ExtraModelsRoots, err = normalizeExtraModelsRoots(s.modelsRoot(u), append(slices.Clone(u.ExtraModelsRoots), trimmed)); err != nil {
-			return SettingsResponse{}, err
-		}
+		u.ExtraModelsRoots = roots
 	}
 	return s.saveSettings(u)
 }
-
 func (s *Service) AddExtraModelsRoot(dir string) (SettingsResponse, *ApiError) {
 	return s.mutateExtraModelsRoots(dir, false)
 }
@@ -1183,17 +938,9 @@ func (s *Service) RemoveExtraModelsRoot(dir string) (SettingsResponse, *ApiError
 }
 
 func builtinCLIProbe() InferyardProbe {
-	ver := strings.TrimPrefix(strings.TrimSpace(Version), "v")
-	if ver == "" || ver == "dev" {
-		ver = embedded.ToolVersion()
-	}
-	var verPtr *string
-	if ver != "" {
-		verPtr = ptr(ver)
-	}
-	return InferyardProbe{Status: "ok", Version: verPtr, Source: "builtin"}
+	v := strings.TrimPrefix(strings.TrimSpace(Version), "v")
+	return InferyardProbe{Status: "ok", Version: optStrPtr(pickStr(v == "" || v == "dev", embedded.ToolVersion(), v)), Source: "builtin"}
 }
-
 func workspaceRoot(u UserSettings) *string {
 	if u.WorkspaceRoot != nil {
 		return u.WorkspaceRoot
@@ -1203,10 +950,14 @@ func workspaceRoot(u UserSettings) *string {
 	}
 	return nil
 }
-
-func derivedWorkspaceSubdir(override string, u UserSettings, sub string) *string {
-	if strings.TrimSpace(override) != "" {
-		return ptr(filepath.Clean(override))
+func workspaceSubdir(u UserSettings, p *BoundPaths, sub string) *string {
+	if p != nil {
+		if ov := strings.TrimSpace(map[string]string{"results": p.Results, "models": p.Models, "reports": p.Reports}[sub]); ov != "" {
+			return ptr(filepath.Clean(ov))
+		}
+		if sub == "reports" && strings.TrimSpace(p.Workspace) != "" {
+			return ptr(filepath.Join(filepath.Clean(p.Workspace), sub))
+		}
 	}
 	if u.WorkspaceRoot == nil || strings.TrimSpace(*u.WorkspaceRoot) == "" {
 		return nil
@@ -1214,44 +965,21 @@ func derivedWorkspaceSubdir(override string, u UserSettings, sub string) *string
 	return ptr(filepath.Join(filepath.Clean(*u.WorkspaceRoot), sub))
 }
 func derivedResultsRoot(u UserSettings, p *BoundPaths) *string {
-	var ov string
-	if p != nil {
-		ov = p.Results
-	}
-	return derivedWorkspaceSubdir(ov, u, "results")
+	return workspaceSubdir(u, p, "results")
 }
-func derivedModelsRoot(u UserSettings, p *BoundPaths) *string {
-	var ov string
-	if p != nil {
-		ov = p.Models
-	}
-	return derivedWorkspaceSubdir(ov, u, "models")
-}
-func (s *Service) resultsRoot(u UserSettings) *string { return derivedResultsRoot(u, s.paths) }
-func (s *Service) modelsRoot(u UserSettings) *string  { return derivedModelsRoot(u, s.paths) }
-func (s *Service) reportsRoot(u UserSettings) *string {
-	if s.paths != nil {
-		if r := strings.TrimSpace(s.paths.Reports); r != "" {
-			return ptr(filepath.Clean(r))
-		}
-		if ws := strings.TrimSpace(s.paths.Workspace); ws != "" {
-			return ptr(filepath.Join(filepath.Clean(ws), "reports"))
-		}
-	}
-	return derivedWorkspaceSubdir("", u, "reports")
-}
+func derivedModelsRoot(u UserSettings, p *BoundPaths) *string { return workspaceSubdir(u, p, "models") }
+func (s *Service) resultsRoot(u UserSettings) *string         { return workspaceSubdir(u, s.paths, "results") }
+func (s *Service) modelsRoot(u UserSettings) *string          { return workspaceSubdir(u, s.paths, "models") }
+func (s *Service) reportsRoot(u UserSettings) *string         { return workspaceSubdir(u, s.paths, "reports") }
 
 func isInitializedWorkspace(wsPath string) bool {
 	if strings.TrimSpace(wsPath) == "" {
 		return false
 	}
 	raw, err := os.ReadFile(filepath.Join(wsPath, "preparation.json"))
-	var prep struct {
-		Kind string `json:"kind"`
-	}
-	return err == nil && json.Unmarshal(raw, &prep) == nil && prep.Kind == "community_init.v1"
+	prep, ok := unjson[struct{ Kind string }](raw)
+	return err == nil && ok && prep.Kind == "community_init.v1"
 }
-
 func (s *Service) Readiness() Readiness {
 	dirR := func(p *string, cfg bool) DirectoryReadiness {
 		r := DirectoryReadiness{Path: p, Configured: cfg}
@@ -1263,45 +991,33 @@ func (s *Service) Readiness() Readiness {
 	}
 	u := s.userSettings()
 	w := dirR(workspaceRoot(u), u.WorkspaceRoot != nil)
-	if w.Exists {
-		w.Initialized = isInitializedWorkspace(*w.Path)
-	}
-	results, models := s.resultsRoot(u), s.modelsRoot(u)
-	return Readiness{CLI: builtinCLIProbe(), Workspace: w, Results: dirR(results, results != nil), Models: dirR(models, models != nil)}
+	w.Initialized = w.Exists && isInitializedWorkspace(*w.Path)
+	res, mod := s.resultsRoot(u), s.modelsRoot(u)
+	return Readiness{CLI: builtinCLIProbe(), Workspace: w, Results: dirR(res, res != nil), Models: dirR(mod, mod != nil)}
 }
-
 func (s *Service) FirstRun() bool { return s.userSettings().WorkspaceRoot == nil }
-
 func (s *Service) Provision() (SettingsResponse, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	u := s.userSettings()
 	if s.paths == nil {
-		if u.WorkspaceRoot = workspaceRoot(u); u.WorkspaceRoot == nil {
-			return SettingsResponse{}, Err("internal_error")
-		}
+		u.WorkspaceRoot = workspaceRoot(u)
 	}
-	results, models := s.resultsRoot(u), s.modelsRoot(u)
-	if results == nil || models == nil {
+	resRoot, modRoot := s.resultsRoot(u), s.modelsRoot(u)
+	if (s.paths == nil && u.WorkspaceRoot == nil) || resRoot == nil || modRoot == nil {
 		return SettingsResponse{}, Err("internal_error")
 	}
-	dirs := []string{*results, *models}
-	if eng := workspaceEnginesRoot(u, s.paths); eng != "" {
-		dirs = append(dirs, eng)
-	}
-	for _, p := range dirs {
+	for _, p := range uniqueCleanPaths([]string{*resRoot, *modRoot, workspaceEnginesRoot(u, s.paths)}) {
 		if os.MkdirAll(p, 0700) != nil {
 			return SettingsResponse{}, Err("internal_error")
 		}
 	}
 	res, err := s.saveSettings(u)
 	if err == nil {
-		s.Bus.Publish("sync.reset", map[string]string{"reason": "settings_changed"})
+		s.pub("sync.reset", map[string]string{"reason": "settings_changed"})
 	}
 	return res, err
 }
-
-// --- Status, Device Refresh & Errors ---
 
 var (
 	inspectDevice          = platforms.InspectDevice
@@ -1323,13 +1039,8 @@ func Err(code string) *ApiError {
 	if code == "output_name_exhausted" {
 		return &ApiError{Code: code, Message: l10n.TR("core.err.output_name_exhausted")}
 	}
-	msg := ""
-	if key, ok := errCodeMsgKey[code]; ok {
-		msg = l10n.TR(key)
-	}
-	return &ApiError{Code: code, Message: msg, Limitations: []string{}}
+	return &ApiError{Code: code, Message: pickStr(errCodeMsgKey[code] != "", l10n.TR(errCodeMsgKey[code]), ""), Limitations: []string{}}
 }
-
 func Conflict(reason string) *ApiError {
 	e := Err("conflict")
 	e.Details = map[string]any{"reason": reason}
@@ -1338,28 +1049,23 @@ func Conflict(reason string) *ApiError {
 	}
 	return e
 }
-
 func (s *Service) Status() StatusResponse {
-	p := builtinCLIProbe()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w := s.activeUpdateWorkloadsLocked()
-	return StatusResponse{Status: "ok", Version: Version, Inferyard: p, ActiveRunTasks: int64(w.ActiveRuns), ActiveDownloads: int64(w.ActiveDownloads)}
+	w := withMu(&s.mu, s.activeUpdateWorkloadsLocked)
+	return StatusResponse{Status: "ok", Version: Version, Inferyard: builtinCLIProbe(), ActiveRunTasks: int64(w.ActiveRuns), ActiveDownloads: int64(w.ActiveDownloads)}
 }
-
-func (s *Service) Device() DeviceResponse { s.mu.Lock(); defer s.mu.Unlock(); return clone(s.device) }
-
+func (s *Service) Device() DeviceResponse {
+	return withMu(&s.mu, func() DeviceResponse { return clone(s.device) })
+}
 func SetTestInspectDevice(fn func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error)) func() {
-	prev, prevStubbed := inspectDevice, inspectDeviceStubbed
+	prev, prevStub := inspectDevice, inspectDeviceStubbed
 	inspectDevice, inspectDeviceStubbed = fn, true
-	return func() { inspectDevice, inspectDeviceStubbed = prev, prevStubbed }
+	return func() { inspectDevice, inspectDeviceStubbed = prev, prevStub }
 }
-
 func (s *Service) beginRefreshLocked(flag *bool) (UserSettings, []string, bool, *ApiError) {
-	if s.closing || (s.ctx != nil && s.ctx.Err() != nil) {
+	switch {
+	case s.closing || (s.ctx != nil && s.ctx.Err() != nil):
 		return UserSettings{}, nil, false, nil
-	}
-	if *flag {
+	case *flag:
 		return UserSettings{}, nil, false, Conflict("refresh_in_progress")
 	}
 	u := clone(s.settings)
@@ -1371,221 +1077,152 @@ func (s *Service) beginRefreshLocked(flag *bool) (UserSettings, []string, bool, 
 	s.postSetupWG.Add(1)
 	return u, roots, true, nil
 }
-
-func runDeviceRefreshWithModels(
-	ctx context.Context, roots []string, preScanned []map[string]any,
-	fn func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error),
-	onPreliminary func(json.RawMessage),
-) (json.RawMessage, *ApiError) {
-	ctx = normalizeProgressCtx(ctx)
-	if ctx.Err() != nil {
-		return nil, Err("cancelled")
-	}
-	var hook func(map[string]any)
-	if onPreliminary != nil {
-		hook = func(details map[string]any) {
-			if raw, err := canonicaljson.MarshalCompact(details); err == nil && len(raw) > 0 {
-				onPreliminary(raw)
-			}
-		}
-	}
-	execRes, err := fn(ctx, platforms.InspectDeviceOptions{ModelsRoots: roots, NoModelsRoots: len(roots) == 0, OnPreliminary: hook, PreScannedModels: preScanned})
-	if isContextCancelled(ctx, err) {
-		return nil, Err("cancelled")
-	}
-	if err != nil || execRes == nil {
-		return nil, Err("internal_error")
-	}
-	if execRes.ExitCode != 0 && execRes.ExitCode != 2 {
-		return nil, cmp.Or(directExitError(execRes.ExitCode, execRes.Limitations, execRes.Details), Err("cli_error"))
-	}
-	if execRes.Status == "" || execRes.Completeness == "" || platforms.ValidateDevicePreflightDetails(execRes.Details) != nil {
-		return nil, Err("internal_error")
-	}
-	raw, err := canonicaljson.MarshalCompact(execRes.Details)
-	if err != nil {
-		return nil, Err("internal_error")
-	}
-	return raw, nil
-}
-
-func (s *Service) makeDevicePreliminaryHook(gen uint64, capturedAt string, needsPrelim bool) func(json.RawMessage) {
-	if !needsPrelim {
+func (s *Service) launchDeviceRefresh(withAssets bool) *ApiError {
+	s.mu.Lock()
+	if withAssets && (s.assets.AssetsRefreshing || s.device.Refreshing) {
+		s.mu.Unlock()
+		_ = s.RefreshAssets()
+		_ = s.RefreshDevice()
 		return nil
 	}
-	return func(prelim json.RawMessage) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if gen != s.deviceGeneration || len(s.device.Snapshot) > 0 {
-			return
-		}
-		s.device.Snapshot, s.device.CapturedAt = prelim, ptr(capturedAt)
-		s.Bus.Publish("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": nil})
-	}
-}
-
-func (s *Service) commitDeviceRefresh(gen uint64, capturedAt string, snapshot json.RawMessage, failure *ApiError) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if gen != s.deviceGeneration {
-		return
-	}
-	s.device.Refreshing, s.device.LastError = false, failure
-	if failure == nil {
-		s.device.Snapshot, s.device.CapturedAt, s.device.HostMemoryCapturedAt = snapshot, ptr(capturedAt), nil
-	}
-	s.Bus.Publish("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": failure})
-}
-
-func (s *Service) RefreshDevice() *ApiError {
-	s.mu.Lock()
 	_, roots, ok, apiErr := s.beginRefreshLocked(&s.device.Refreshing)
 	if !ok {
 		s.mu.Unlock()
 		return apiErr
 	}
-	gen, capturedAt, ctx, fn, needsPrelim := s.deviceGeneration, now(), s.ctx, inspectDevice, len(s.device.Snapshot) == 0
+	if withAssets {
+		s.assets.AssetsRefreshing = true
+	}
+	assetsGen, devGen, capturedAt, ctx, scanFn, inspectFn, needsPrelim := s.assetsGen, s.deviceGeneration, now(), s.ctx, scanAssets, inspectDevice, len(s.device.Snapshot) == 0
 	s.mu.Unlock()
-	onPrelim := s.makeDevicePreliminaryHook(gen, capturedAt, needsPrelim)
+	var onPrelim func(map[string]any)
+	if needsPrelim {
+		onPrelim = func(d map[string]any) {
+			if raw, err := canonicaljson.MarshalCompact(d); err == nil && len(raw) > 0 {
+				s.withLock(func() {
+					if devGen == s.deviceGeneration && len(s.device.Snapshot) == 0 {
+						s.device.Snapshot, s.device.CapturedAt = raw, ptr(capturedAt)
+						s.pub("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": nil})
+					}
+				})
+			}
+		}
+	}
 	go func() {
 		defer s.postSetupWG.Done()
-		snapshot, failure := runDeviceRefreshWithModels(s.withWorkspaceModelCache(ctx), roots, nil, fn, onPrelim)
-		s.commitDeviceRefresh(gen, capturedAt, snapshot, failure)
+		cachedCtx := normalizeProgressCtx(s.withWorkspaceModelCache(ctx))
+		var preScanned []map[string]any
+		if withAssets {
+			snap, parsed, gguf, aErr := runAssetRefreshDetailed(cachedCtx, roots, scanFn)
+			s.withLock(func() {
+				if assetsGen == s.assetsGen {
+					s.assets.AssetsRefreshing, s.assets.AssetsError = false, aErr
+					if aErr == nil {
+						s.assets.Snapshot, s.assets.Parsed, s.assets.CapturedAt = snap, parsed, ptr(now())
+					}
+					s.pub("assets.updated", map[string]any{"snapshot": s.assets.Snapshot, "captured_at": s.assets.CapturedAt, "error": s.assets.AssetsError})
+				}
+			})
+			if aErr == nil {
+				preScanned = gguf
+			}
+		}
+		var devSnap json.RawMessage
+		var devErr *ApiError
+		if cachedCtx.Err() != nil {
+			devErr = Err("cancelled")
+		} else if res, err := inspectFn(cachedCtx, platforms.InspectDeviceOptions{ModelsRoots: roots, NoModelsRoots: len(roots) == 0, OnPreliminary: onPrelim, PreScannedModels: preScanned}); isContextCancelled(cachedCtx, err) {
+			devErr = Err("cancelled")
+		} else if err != nil || res == nil {
+			devErr = Err("internal_error")
+		} else if res.ExitCode != 0 && res.ExitCode != 2 {
+			devErr = cmp.Or(directExitError(res.ExitCode, res.Limitations, res.Details), Err("cli_error"))
+		} else if raw, err := canonicaljson.MarshalCompact(res.Details); res.Status == "" || res.Completeness == "" || platforms.ValidateDevicePreflightDetails(res.Details) != nil || err != nil {
+			devErr = Err("internal_error")
+		} else {
+			devSnap = raw
+		}
+		s.withLock(func() {
+			if devGen == s.deviceGeneration {
+				s.device.Refreshing, s.device.LastError = false, devErr
+				if devErr == nil {
+					s.device.Snapshot, s.device.CapturedAt, s.device.HostMemoryCapturedAt = devSnap, ptr(capturedAt), nil
+				}
+				s.pub("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": devErr})
+			}
+		})
 	}()
 	return nil
 }
-
+func (s *Service) RefreshDevice() *ApiError { return s.launchDeviceRefresh(false) }
 func (s *Service) refreshDeviceAndAssets() {
 	if scanAssetsStubbed || inspectDeviceStubbed {
 		_ = s.RefreshDevice()
 		_ = s.RefreshAssets()
 		return
 	}
-	s.mu.Lock()
-	if s.closing || (s.ctx != nil && s.ctx.Err() != nil) {
-		s.mu.Unlock()
-		return
-	}
-	if s.assets.AssetsRefreshing || s.device.Refreshing {
-		s.mu.Unlock()
-		_ = s.RefreshAssets()
-		_ = s.RefreshDevice()
-		return
-	}
-	roots := s.allModelsRoots(clone(s.settings))
-	if len(roots) == 0 {
-		s.mu.Unlock()
-		return
-	}
-	s.assets.AssetsRefreshing, s.device.Refreshing = true, true
-	s.postSetupWG.Add(1)
-	assetsGen, deviceGen, capturedAt, ctx := s.assetsGen, s.deviceGeneration, now(), s.ctx
-	scanFn, inspectFn, needsPrelim := scanAssets, inspectDevice, len(s.device.Snapshot) == 0
-	s.mu.Unlock()
-
-	onPrelim := s.makeDevicePreliminaryHook(deviceGen, capturedAt, needsPrelim)
-	go func() {
-		defer s.postSetupWG.Done()
-		cachedCtx := s.withWorkspaceModelCache(ctx)
-		assetSnap, parsed, ggufModels, assetFailure := runAssetRefreshDetailed(cachedCtx, roots, scanFn)
-		s.mu.Lock()
-		if assetsGen == s.assetsGen {
-			s.assets.AssetsRefreshing = false
-			if assetFailure == nil {
-				s.assets.Snapshot, s.assets.Parsed, s.assets.CapturedAt, s.assets.AssetsError = assetSnap, parsed, ptr(now()), nil
-			} else {
-				s.assets.AssetsError = assetFailure
-			}
-			s.Bus.Publish("assets.updated", map[string]any{"snapshot": s.assets.Snapshot, "captured_at": s.assets.CapturedAt, "error": s.assets.AssetsError})
-		}
-		s.mu.Unlock()
-		var preScanned []map[string]any
-		if assetFailure == nil {
-			preScanned = ggufModels
-		}
-		devSnap, devFailure := runDeviceRefreshWithModels(cachedCtx, roots, preScanned, inspectFn, onPrelim)
-		s.commitDeviceRefresh(deviceGen, capturedAt, devSnap, devFailure)
-	}()
+	_ = s.launchDeviceRefresh(true)
 }
-
-// --- Startup, Processes, Binding & Discovery ---
 
 func (s *Service) Startup(candidate string) (Startup, *ApiError) {
-	desc, failure := s.DescribeCandidate(s.ctx, candidate)
-	if failure != nil {
-		return Startup{}, failure
-	}
-	return startupFromDescription(desc), nil
+	desc, err := s.DescribeCandidate(s.ctx, candidate)
+	return pick(err != nil, Startup{}, startupFromDescription(desc)), err
 }
-
 func (s *Service) StartupCached(candidate string) (Startup, *ApiError) { return s.Startup(candidate) }
-
 func startupFromDescription(desc inferyard.CandidateDescription) Startup {
-	launch := desc.Launch
+	l := desc.Launch
 	res := Startup{
-		Kind: launch.Kind, Family: desc.Family, Adapter: desc.Adapter,
-		Local: desc.Definition == "local-engine-description.v2", WorkingDirectory: str(launch.WorkingDirectory),
-		Environment: launch.Environment, Endpoint: desc.Endpoint.URL, ModelPath: desc.Assets.Model.Path,
-		ModelKind: desc.Assets.Model.Kind, ContextSize: desc.Conditions.ContextSize, Args: []string{},
+		Kind: l.Kind, Family: desc.Family, Adapter: desc.Adapter, Local: desc.Definition == "local-engine-description.v2",
+		WorkingDirectory: str(l.WorkingDirectory), Environment: l.Environment, Endpoint: desc.Endpoint.URL,
+		ModelPath: desc.Assets.Model.Path, ModelKind: desc.Assets.Model.Kind, ContextSize: desc.Conditions.ContextSize, Args: []string{},
 	}
-	if launch.Kind == "direct_process" {
-		res.Path, res.Args = launch.Argv[0], launch.Argv[1:]
+	if l.Kind == "direct_process" && len(l.Argv) > 0 {
+		res.Path, res.Args = l.Argv[0], l.Argv[1:]
 	}
 	res.ServedModel = defaultServedModelForFamily(res.Family, res.ModelPath, res.Args)
 	res.WebUIDisabled = slices.ContainsFunc(res.Args, func(a string) bool { return a == "--no-webui" || strings.HasPrefix(a, "--no-webui=") })
 	return res
 }
-
-func extractServedModelFromArgs(args []string) string {
-	var served, configPath string
+func scanArgFlags(args []string, fn func(key, val string, hasVal bool)) {
 	for i := 0; i < len(args); i++ {
-		key, val, inline := strings.Cut(args[i], "=")
-		switch key {
-		case "--alias", "-a", "--served-model-name", "--model-id":
-			if !inline && i+1 < len(args) {
-				i++
-				val = args[i]
-			}
-			if t := strings.TrimSpace(val); t != "" {
-				served = t
-			}
-		case "--config":
-			if !inline && i+1 < len(args) {
-				i++
-				val = args[i]
-			}
-			if t := strings.TrimSpace(val); t != "" {
-				configPath = t
-			}
+		k, v, inline := strings.Cut(args[i], "=")
+		ok := inline || i+1 < len(args)
+		if !inline && ok {
+			v = args[i+1]
 		}
+		fn(k, v, ok)
 	}
+}
+func extractServedModelFromArgs(args []string) string {
+	var served, cfgPath string
+	scanArgFlags(args, func(k, v string, ok bool) {
+		if ok && slices.Contains([]string{"--alias", "-a", "--served-model-name", "--model-id"}, k) {
+			served = cmp.Or(strings.TrimSpace(v), served)
+		} else if ok && k == "--config" {
+			cfgPath = cmp.Or(strings.TrimSpace(v), cfgPath)
+		}
+	})
 	if served != "" {
 		return served
 	}
-	if configPath != "" {
-		if info, err := os.Stat(configPath); err == nil && info.Mode().IsRegular() && info.Size() <= 1<<20 {
-			if raw, err := os.ReadFile(configPath); err == nil {
-				var cfg struct {
-					ModelName string `json:"model_name"`
-				}
-				if json.Unmarshal(raw, &cfg) == nil {
-					return strings.TrimSpace(cfg.ModelName)
-				}
-			}
+	if raw, ok := readRegularBoundedFile(cfgPath, maxInstallationBytes); ok {
+		if cfg, ok := unjson[struct {
+			ModelName string `json:"model_name"`
+		}](raw); ok {
+			return strings.TrimSpace(cfg.ModelName)
 		}
 	}
 	return ""
 }
-
 func (s *Service) Processes(ctx context.Context) ([]ProcessCandidate, *ApiError) {
 	result := []ProcessCandidate{}
 	if runtime.GOOS == "windows" {
 		raw, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Get-Process | Select-Object Id,ProcessName | ConvertTo-Json -Compress").Output()
-		var entries []struct {
+		entries, ok := unjson[[]struct {
 			ID   int64  `json:"Id"`
 			Name string `json:"ProcessName"`
-		}
-		if err != nil || json.Unmarshal(raw, &entries) != nil {
+		}](raw)
+		if err != nil || !ok {
 			return nil, Err("internal_error")
 		}
 		for _, p := range entries {
@@ -1600,122 +1237,84 @@ func (s *Service) Processes(ctx context.Context) ([]ProcessCandidate, *ApiError)
 		return nil, Err("internal_error")
 	}
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 {
-			if pid, err := strconv.ParseInt(fields[0], 10, 64); err == nil && pid > 0 {
-				result = append(result, ProcessCandidate{pid, filepath.Base(strings.Join(fields[1:], " "))})
+		if f := strings.Fields(line); len(f) >= 2 {
+			if pid, err := strconv.ParseInt(f[0], 10, 64); err == nil && pid > 0 {
+				result = append(result, ProcessCandidate{pid, filepath.Base(strings.Join(f[1:], " "))})
 			}
 		}
 	}
 	return result, nil
 }
-
-func startupAddress(args []string) (string, int) {
-	host, port := "", 0
-	for i, arg := range args {
-		key, val, inline := strings.Cut(arg, "=")
-		if !inline && i+1 < len(args) {
-			val = args[i+1]
+func startupAddress(args []string) (host string, port int) {
+	scanArgFlags(args, func(k, v string, ok bool) {
+		if ok && k == "--host" {
+			host = v
+		} else if ok && k == "--port" {
+			port, _ = strconv.Atoi(v)
 		}
-		if key == "--host" {
-			host = val
-		} else if key == "--port" {
-			port, _ = strconv.Atoi(val)
-		}
-	}
+	})
 	return host, port
 }
-
 func explicitPortArg(args []string) (port int, explicit, valid bool) {
-	for i, arg := range args {
-		key, val, inline := strings.Cut(arg, "=")
-		if key != "--port" {
-			continue
-		}
-		explicit = true
-		if !inline {
-			if i+1 >= len(args) {
-				return 0, true, false
+	scanArgFlags(args, func(k, v string, ok bool) {
+		if k == "--port" {
+			explicit, port, valid = true, 0, false
+			if p, err := strconv.Atoi(v); ok && err == nil && p > 0 && p <= 65535 {
+				port, valid = p, true
 			}
-			val = args[i+1]
 		}
-		p, err := strconv.Atoi(val)
-		if err != nil || p <= 0 || p > 65535 {
-			return 0, true, false
-		}
-		port, valid = p, true
-	}
+	})
 	return port, explicit, valid
 }
-
 func validateEngineArgsCredentials(args []string) *ApiError {
 	for _, arg := range args {
-		option, val, _ := strings.Cut(strings.ToLower(strings.TrimSpace(arg)), "=")
-		switch option {
-		case "--api-key", "--api-key-file", "--password", "--token", "-hft", "--hf-token":
-			return Err("engine_credentials_forbidden")
-		}
-		if strings.HasPrefix(option, "sk-") || strings.HasPrefix(val, "sk-") || proctree.HasEmbeddedURLCredentials(arg) {
+		opt, val, _ := strings.Cut(strings.ToLower(strings.TrimSpace(arg)), "=")
+		if slices.Contains([]string{"--api-key", "--api-key-file", "--password", "--token", "-hft", "--hf-token"}, opt) || strings.HasPrefix(opt, "sk-") || strings.HasPrefix(val, "sk-") || proctree.HasEmbeddedURLCredentials(arg) {
 			return Err("engine_credentials_forbidden")
 		}
 	}
 	return nil
 }
-
-func isAllowedBindHost(host string, lanAccess bool) bool {
-	if host == "127.0.0.1" || host == "::1" || host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return true
-	}
-	return lanAccess && (host == "0.0.0.0" || host == "::")
+func isAllowedBindHost(host string, lan bool) bool {
+	ip := net.ParseIP(host)
+	return host == "127.0.0.1" || host == "::1" || host == "localhost" || (ip != nil && ip.IsLoopback()) || (lan && (host == "0.0.0.0" || host == "::"))
 }
-
-func validateStartup(startup Startup) (string, int, *ApiError) {
-	if apiErr := validateEngineArgsCredentials(startup.Args); apiErr != nil {
-		return "", 0, apiErr
+func validateStartup(st Startup) (string, int, *ApiError) {
+	if err := validateEngineArgsCredentials(st.Args); err != nil {
+		return "", 0, err
 	}
-	host, port := startupAddress(startup.Args)
-	if startup.Local {
-		if startup.Kind != "direct_process" {
+	host, port := startupAddress(st.Args)
+	if st.Local {
+		u, err := url.Parse(st.Endpoint)
+		fi, statErr := os.Stat(st.WorkingDirectory)
+		switch {
+		case st.Kind != "direct_process":
 			return "", 0, Err("invalid_request")
-		}
-		u, err := url.Parse(startup.Endpoint)
-		if err != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !isAllowedBindHost(u.Hostname(), startup.LANAccess) {
+		case err != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !isAllowedBindHost(u.Hostname(), st.LANAccess):
 			return "", 0, Err("engine_host_not_loopback")
-		}
-		host = u.Hostname()
-		port, _ = strconv.Atoi(u.Port())
-		if st, err := os.Stat(startup.WorkingDirectory); !filepath.IsAbs(startup.WorkingDirectory) || err != nil || !st.IsDir() {
+		case !filepath.IsAbs(st.WorkingDirectory) || statErr != nil || !fi.IsDir():
 			return "", 0, Err("engine_working_directory_invalid")
 		}
-		for k, v := range startup.Environment {
+		host, port = u.Hostname(), func() int { p, _ := strconv.Atoi(u.Port()); return p }()
+		for k, v := range st.Environment {
 			if k == "" || strings.ContainsAny(k, "=\x00") || strings.ContainsRune(v, 0) || (k == "HOME" && v != os.Getenv("HOME")) {
 				return "", 0, Err("engine_environment_invalid")
 			}
 		}
 	}
-	if !isAllowedBindHost(host, startup.LANAccess) {
+	badHost := !isAllowedBindHost(host, st.LANAccess)
+	scanArgFlags(st.Args, func(k, v string, ok bool) {
+		badHost = badHost || (k == "--host" && (!ok || !isAllowedBindHost(v, st.LANAccess)))
+	})
+	switch {
+	case badHost:
 		return "", 0, Err("engine_host_not_loopback")
-	}
-	for i, arg := range startup.Args {
-		if key, val, inline := strings.Cut(arg, "="); key == "--host" {
-			if !inline && i+1 < len(startup.Args) {
-				val = startup.Args[i+1]
-			}
-			if !isAllowedBindHost(val, startup.LANAccess) {
-				return "", 0, Err("engine_host_not_loopback")
-			}
-		}
-	}
-	if port <= 0 || port > 65535 {
+	case port <= 0 || port > 65535:
 		return "", 0, Err("invalid_request")
-	}
-	if st, err := os.Stat(startup.Path); err != nil || !st.Mode().IsRegular() || !filepath.IsAbs(startup.Path) {
+	case !filepath.IsAbs(st.Path) || !fileio.IsRegularFile(st.Path):
 		return "", 0, Err("engine_not_executable")
 	}
-	if _, err := exec.LookPath(startup.Path); err != nil {
+	if _, err := exec.LookPath(st.Path); err != nil {
 		return "", 0, Err("engine_not_executable")
 	}
 	return host, port, nil
@@ -1743,12 +1342,8 @@ func BindArgs(candidate, out string, pid int64, endpoint string) ([]string, *Api
 	}
 	return []string{"config", "bind", "--candidate", CandidateFile(candidate), "--pid", strconv.FormatInt(pid, 10), "--endpoint", endpoint, "--out", out}, nil
 }
-
-func CandidateFile(candidate string) string {
-	if filepath.Ext(candidate) == ".toml" {
-		return candidate
-	}
-	return filepath.Join(candidate, "candidate.toml")
+func CandidateFile(c string) string {
+	return pickStr(filepath.Ext(c) == ".toml", c, filepath.Join(c, "candidate.toml"))
 }
 
 func (s *Service) BindingAlive(bound string) (bool, *ApiError) {
@@ -1757,140 +1352,109 @@ func (s *Service) BindingAlive(bound string) (bool, *ApiError) {
 		return false, Conflict("settings_incomplete")
 	}
 	p, err := Resolve(*w, bound)
-	if err != nil {
-		return false, Err("invalid_request")
-	}
-	if st, err := os.Stat(p); err == nil && st.IsDir() {
-		p = filepath.Join(p, "config.toml")
-	}
-	if p, err = Resolve(*w, p); err != nil {
-		return false, Err("invalid_request")
+	if err == nil && fileio.IsDir(p) {
+		p, err = Resolve(*w, filepath.Join(p, "config.toml"))
 	}
 	var cfg boundConfigTOML
-	if _, err := toml.DecodeFile(p, &cfg); err != nil {
-		if os.IsNotExist(err) {
-			return false, Err("not_found")
-		}
-		return false, Err("cli_error")
-	}
-	if cfg.Endpoint.ServerPID <= 0 || cfg.Endpoint.ProcessStartTicks <= 0 {
+	switch {
+	case err != nil:
+		return false, Err("invalid_request")
+	case func() bool { _, err = toml.DecodeFile(p, &cfg); return err != nil }():
+		return false, Err(pickStr(os.IsNotExist(err), "not_found", "cli_error"))
+	case cfg.Endpoint.ServerPID <= 0 || cfg.Endpoint.ProcessStartTicks <= 0:
 		return false, Err("cli_error")
 	}
 	ticks, err := proctree.StartTicks(cfg.Endpoint.ServerPID)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	if err != nil {
-		return false, Err("service_identity_unreadable")
-	}
-	return ticks == cfg.Endpoint.ProcessStartTicks, nil
+	return ticks == cfg.Endpoint.ProcessStartTicks, pick(err != nil, Err("service_identity_unreadable"), (*ApiError)(nil))
 }
-
 func readConfig(p string) (string, string, string, error) {
-	cfgPath, root, bundle, _, _, err := readConfigWithEndpoint(p)
-	return cfgPath, root, bundle, err
+	c, r, b, _, _, err := readConfigWithEndpoint(p)
+	return c, r, b, err
 }
-
 func readConfigWithEndpoint(p string) (string, string, string, int64, int64, error) {
 	if !filepath.IsAbs(p) {
 		return "", "", "", 0, 0, os.ErrInvalid
 	}
-	if st, e := os.Stat(p); e == nil && st.IsDir() {
+	if fileio.IsDir(p) {
 		p = filepath.Join(p, "config.toml")
 	}
-	p, e := filepath.EvalSymlinks(p)
-	if e != nil {
-		return "", "", "", 0, 0, e
-	}
 	var cfg boundConfigTOML
-	if _, err := toml.DecodeFile(p, &cfg); err != nil {
+	var err error
+	if p, err = filepath.EvalSymlinks(p); err != nil {
+		return "", "", "", 0, 0, err
+	}
+	if _, err = toml.DecodeFile(p, &cfg); err != nil {
 		return "", "", "", 0, 0, err
 	}
 	root, bundle, pid, ticks := cfg.Output.Root, cfg.Bundle.Path, cfg.Endpoint.ServerPID, cfg.Endpoint.ProcessStartTicks
 	if pid <= 0 || ticks <= 0 || root == "" || bundle == "" {
 		return "", "", "", 0, 0, os.ErrInvalid
 	}
-	if !filepath.IsAbs(root) {
-		root = filepath.Join(filepath.Dir(p), root)
-	}
-	if !filepath.IsAbs(bundle) {
-		bundle = filepath.Join(filepath.Dir(p), bundle)
-	}
-	bundleRaw, err := os.ReadFile(bundle)
-	var frozen struct {
+	absOrRel := func(v string) string { return pickStr(filepath.IsAbs(v), v, filepath.Join(filepath.Dir(p), v)) }
+	root, bundle = absOrRel(root), absOrRel(bundle)
+	raw, err := os.ReadFile(bundle)
+	frozen, ok := unjson[struct {
 		ID string `json:"bundle_id"`
-	}
-	if err != nil || json.Unmarshal(bundleRaw, &frozen) != nil || frozen.ID == "" {
+	}](raw)
+	if err != nil || !ok || frozen.ID == "" {
 		return "", "", "", 0, 0, cmp.Or(err, os.ErrInvalid)
 	}
-	bundleName := strings.TrimSuffix(filepath.Base(bundle), ".json")
-	if bundleName == "" || bundleName == filepath.Base(bundle) {
-		bundleName = inferyard.CanonicalBundleName(frozen.ID)
-	}
-	return p, root, bundleName, pid, ticks, nil
+	name := strings.TrimSuffix(filepath.Base(bundle), ".json")
+	return p, root, pickStr(name == "" || name == filepath.Base(bundle), inferyard.CanonicalBundleName(frozen.ID), name), pid, ticks, nil
 }
-
 func readConfigReasoning(configPath string) string {
 	var cfg boundConfigTOML
 	if _, err := toml.DecodeFile(configPath, &cfg); err == nil {
-		if parsed, ok := ParseReasoningMode(cfg.Generation.ReasoningMode); ok {
-			return parsed
+		if m, ok := ParseReasoningMode(cfg.Generation.ReasoningMode); ok {
+			return m
 		}
 	}
 	return ""
 }
-
 func readFrozenReasoning(runDir string) string {
 	if raw, err := os.ReadFile(filepath.Join(runDir, "inputs.json")); err == nil {
-		if gen := obj(payload(raw, "config")["generation"]); gen != nil {
-			if parsed, ok := ParseReasoningMode(str(text(gen["reasoning_mode"]))); ok {
-				return parsed
-			}
+		if m, ok := ParseReasoningMode(str(text(obj(payload(raw, "config")["generation"])["reasoning_mode"]))); ok {
+			return m
 		}
 	}
 	return ""
 }
 
 func (s *Service) Discover(ctx context.Context) (inferyard.ServiceDiscovery, *ApiError) {
-	ctx = normalizeProgressCtx(ctx)
-	if ctx.Err() != nil {
+	if ctx = normalizeProgressCtx(ctx); ctx.Err() != nil {
 		return inferyard.ServiceDiscovery{}, Err("cancelled")
 	}
 	execRes, err := discoverServices(ctx)
-	if isContextCancelled(ctx, err) {
-		return inferyard.ServiceDiscovery{}, Err("cancelled")
-	}
-	if err != nil || execRes == nil {
-		return inferyard.ServiceDiscovery{}, Err("service_discovery_error")
+	if isContextCancelled(ctx, err) || err != nil || execRes == nil {
+		return inferyard.ServiceDiscovery{}, Err(pickStr(isContextCancelled(ctx, err), "cancelled", "service_discovery_error"))
 	}
 	result, err := execRes.TypedResult()
 	if err != nil {
 		return inferyard.ServiceDiscovery{}, Err("service_discovery_invalid_response")
 	}
-	var gwPort int
-	s.mu.Lock()
-	if gw := s.localGateway; gw != nil && gw.Running() {
-		gwPort = portFromEndpoint(normalizeGatewayBaseURL(gw.BaseURL()))
-	}
-	s.mu.Unlock()
-	kept := make([]inferyard.DiscoveredService, 0, len(result.Services))
-	for _, svc := range result.Services {
+	gwPort := withMu(&s.mu, func() int {
+		if s.localGateway != nil && s.localGateway.Running() {
+			return portFromEndpoint(normalizeGatewayBaseURL(s.localGateway.BaseURL()))
+		}
+		return 0
+	})
+	result.Services = slices.DeleteFunc(result.Services, func(svc inferyard.DiscoveredService) bool {
 		stem := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(svc.ProcessName)), ".exe")
 		if stem == "magpie" || strings.HasPrefix(stem, "magpie-") || strings.HasPrefix(stem, "magpie_") || strings.HasPrefix(stem, "magpie ") {
-			continue
+			return true
 		}
 		if gwPort > 0 {
 			svc.Endpoints = slices.DeleteFunc(svc.Endpoints, func(ep inferyard.DiscoveredEndpoint) bool {
-				base, ok := normalizeLoopbackHTTPBaseURL(ep.URL, true)
+				base, ok := normalizeGatewayURL(ep.URL, true, true)
 				return ok && portFromEndpoint(base) == gwPort
 			})
-			if len(svc.Endpoints) == 0 {
-				continue
-			}
+			return len(svc.Endpoints) == 0
 		}
-		kept = append(kept, svc)
-	}
-	result.Services = kept
+		return false
+	})
 	if code := map[int]string{2: "cli_blocked", 130: "cancelled", 4: "service_discovery_error"}[execRes.ExitCode]; code != "" {
 		e := Err(code)
 		e.Limitations = result.Limitations
@@ -1899,14 +1463,11 @@ func (s *Service) Discover(ctx context.Context) (inferyard.ServiceDiscovery, *Ap
 	return result, nil
 }
 
-// --- EventBus, Path Resolution, Cloning & Atomic I/O ---
-
 type Event struct {
 	ID   uint64
 	Type string
 	Data json.RawMessage
 }
-
 type EventBus struct {
 	mu           sync.Mutex
 	next, baseID uint64
@@ -1917,7 +1478,6 @@ type EventBus struct {
 func NewEventBus() *EventBus {
 	return &EventBus{next: uint64(time.Now().UnixNano()), wake: map[chan struct{}]struct{}{}}
 }
-
 func (b *EventBus) Publish(kind string, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -1926,11 +1486,8 @@ func (b *EventBus) Publish(kind string, value any) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.next++
-	if b.baseID == 0 {
-		b.baseID = b.next
-	}
-	switch kind {
-	case "run.progress", "run.resources", "services.memory", "device.memory", "chat.updated", "download.progress":
+	b.baseID = cmp.Or(b.baseID, b.next)
+	if slices.Contains([]string{"run.progress", "run.resources", "services.memory", "device.memory", "chat.updated", "download.progress"}, kind) {
 		for i := len(b.ring) - 1; i >= 0; i-- {
 			if b.ring[i].Type == kind {
 				b.ring = slices.Delete(b.ring, i, i+1)
@@ -1940,11 +1497,9 @@ func (b *EventBus) Publish(kind string, value any) error {
 	}
 	b.ring = append(b.ring, Event{b.next, kind, data})
 	if len(b.ring) > ReplayCapacity {
-		excess := len(b.ring) - ReplayCapacity
-		copy(b.ring, b.ring[excess:])
+		copy(b.ring, b.ring[len(b.ring)-ReplayCapacity:])
 		clear(b.ring[ReplayCapacity:])
-		b.ring = b.ring[:ReplayCapacity]
-		b.baseID = b.ring[0].ID
+		b.ring, b.baseID = b.ring[:ReplayCapacity], b.ring[0].ID
 	}
 	for ch := range b.wake {
 		select {
@@ -1954,7 +1509,6 @@ func (b *EventBus) Publish(kind string, value any) error {
 	}
 	return nil
 }
-
 func (b *EventBus) Subscribe() (<-chan struct{}, func(), uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -1962,18 +1516,14 @@ func (b *EventBus) Subscribe() (<-chan struct{}, func(), uint64) {
 	b.wake[ch] = struct{}{}
 	return ch, func() { b.mu.Lock(); delete(b.wake, ch); b.mu.Unlock() }, b.next
 }
-
-func (b *EventBus) Since(id uint64) ([]Event, bool, uint64) { return b.since(id, true) }
-func (b *EventBus) After(id uint64) ([]Event, bool, uint64) { return b.since(id, false) }
-
-func (b *EventBus) since(id uint64, strict bool) ([]Event, bool, uint64) {
+func (b *EventBus) After(id uint64) ([]Event, bool, uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	minID := b.baseID
 	if minID == 0 && len(b.ring) > 0 {
 		minID = b.ring[0].ID
 	}
-	if id > b.next || (minID > 0 && id < minID && (strict || id+1 < minID)) || (len(b.ring) == 0 && id != b.next) {
+	if id > b.next || (minID > 0 && id+1 < minID) || (len(b.ring) == 0 && id != b.next) {
 		return nil, true, b.next
 	}
 	out := []Event{}
@@ -1984,17 +1534,13 @@ func (b *EventBus) since(id uint64, strict bool) ([]Event, bool, uint64) {
 	}
 	return out, false, b.next
 }
-
 func (b *EventBus) Recent(limit int) ([]Event, uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if limit <= 0 || len(b.ring) == 0 {
 		return []Event{}, b.next
 	}
-	start := max(0, len(b.ring)-limit)
-	out := make([]Event, len(b.ring)-start)
-	copy(out, b.ring[start:])
-	return out, b.next
+	return slices.Clone(b.ring[max(0, len(b.ring)-limit):]), b.next
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -2022,102 +1568,76 @@ func uuid() string {
 }
 
 func clone[T any](v T) T {
-	rv := reflect.ValueOf(v)
-	if !rv.IsValid() {
-		return v
+	if rv := reflect.ValueOf(v); rv.IsValid() {
+		return deepCloneValue(rv).Interface().(T)
 	}
-	return deepCloneValue(rv).Interface().(T)
+	return v
 }
-
 func deepCloneValue(v reflect.Value) reflect.Value {
-	if !v.IsValid() {
-		return v
-	}
-	switch v.Kind() {
-	case reflect.Pointer:
+	switch k := v.Kind(); k {
+	case reflect.Pointer, reflect.Slice, reflect.Map:
 		if v.IsNil() {
 			return reflect.Zero(v.Type())
 		}
-		dst := reflect.New(v.Type().Elem())
-		dst.Elem().Set(deepCloneValue(v.Elem()))
-		return dst
-	case reflect.Slice:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
+		if k == reflect.Pointer {
+			d := reflect.New(v.Type().Elem())
+			d.Elem().Set(deepCloneValue(v.Elem()))
+			return d
 		}
-		dst := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		if k == reflect.Map {
+			d := reflect.MakeMapWithSize(v.Type(), v.Len())
+			for it := v.MapRange(); it.Next(); {
+				d.SetMapIndex(deepCloneValue(it.Key()), deepCloneValue(it.Value()))
+			}
+			return d
+		}
+		d := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
 		for i := range v.Len() {
-			dst.Index(i).Set(deepCloneValue(v.Index(i)))
+			d.Index(i).Set(deepCloneValue(v.Index(i)))
 		}
-		return dst
-	case reflect.Map:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
+		return d
+	case reflect.Array:
+		d := reflect.New(v.Type()).Elem()
+		for i := range v.Len() {
+			d.Index(i).Set(deepCloneValue(v.Index(i)))
 		}
-		dst := reflect.MakeMapWithSize(v.Type(), v.Len())
-		for it := v.MapRange(); it.Next(); {
-			dst.SetMapIndex(deepCloneValue(it.Key()), deepCloneValue(it.Value()))
-		}
-		return dst
+		return d
 	case reflect.Struct:
-		dst := reflect.New(v.Type()).Elem()
-		dst.Set(v)
+		d := reflect.New(v.Type()).Elem()
+		d.Set(v)
 		for i := range v.NumField() {
-			if f := dst.Field(i); f.CanSet() && f.Kind() >= reflect.Array && f.Kind() != reflect.Chan && f.Kind() != reflect.Func && f.Kind() != reflect.String && f.Kind() != reflect.UnsafePointer {
+			if f := d.Field(i); f.CanSet() && f.Kind() >= reflect.Array && f.Kind() != reflect.Chan && f.Kind() != reflect.Func && f.Kind() != reflect.String && f.Kind() != reflect.UnsafePointer {
 				f.Set(deepCloneValue(v.Field(i)))
 			}
 		}
-		return dst
-	case reflect.Array:
-		dst := reflect.New(v.Type()).Elem()
-		for i := range v.Len() {
-			dst.Index(i).Set(deepCloneValue(v.Index(i)))
-		}
-		return dst
+		return d
 	case reflect.Interface:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
+		if !v.IsNil() {
+			return deepCloneValue(v.Elem())
 		}
-		return deepCloneValue(v.Elem())
 	}
 	return v
 }
 
-func writeFileAtomic(dir, destPath string, payload []byte, mode os.FileMode) error {
-	return writeFileTempCommit(dir, destPath, payload, mode, false)
-}
-
 func writeFileAtomicPath(destPath string, payload []byte, dirMode, fileMode os.FileMode) error {
-	dir := filepath.Dir(destPath)
-	if err := os.MkdirAll(dir, dirMode); err != nil {
+	if err := os.MkdirAll(filepath.Dir(destPath), dirMode); err != nil {
 		return err
 	}
-	return writeFileTempCommit(dir, destPath, payload, fileMode, false)
+	return writeFileAtomic(filepath.Dir(destPath), destPath, payload, fileMode)
 }
-
-func writeFileTempCommit(dir, destPath string, payload []byte, mode os.FileMode, exclusive bool) error {
+func writeFileAtomic(dir, destPath string, payload []byte, mode os.FileMode) error {
 	tmp, err := os.CreateTemp(dir, ".inferyard-atomic-*.tmp")
 	if err != nil {
 		return err
 	}
 	tmpPath := tmp.Name()
-	cleanup := func() { _ = tmp.Close(); _ = os.Remove(tmpPath) }
-	if (mode != 0 && tmp.Chmod(mode) != nil) || func() bool { _, e := tmp.Write(payload); return e != nil }() || tmp.Sync() != nil {
-		cleanup()
-		return cmp.Or(err, os.ErrInvalid)
-	}
-	if err := tmp.Close(); err != nil {
+	if (mode != 0 && tmp.Chmod(mode) != nil) || func() bool { _, e := tmp.Write(payload); return e != nil }() || tmp.Sync() != nil || tmp.Close() != nil {
+		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
-		return err
+		return os.ErrInvalid
 	}
-	if exclusive {
-		err = os.Link(tmpPath, destPath)
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	var renameErr error
 	for i := range pick(runtime.GOOS == "windows", 6, 1) {
-		if renameErr = os.Rename(tmpPath, destPath); renameErr == nil {
+		if err = os.Rename(tmpPath, destPath); err == nil {
 			return nil
 		}
 		if runtime.GOOS == "windows" && i < 5 {
@@ -2125,46 +1645,33 @@ func writeFileTempCommit(dir, destPath string, payload []byte, mode os.FileMode,
 		}
 	}
 	_ = os.Remove(tmpPath)
-	return renameErr
+	return err
 }
-
 func Resolve(root, p string) (string, error) {
 	if root == "" || p == "" || strings.ContainsRune(p, 0) {
 		return "", errors.New("invalid path")
 	}
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(root, p)
-	}
-	root, e := canonical(root)
+	r, e := canonical(root)
 	if e != nil {
 		return "", e
 	}
-	p, e = canonical(p)
-	if e != nil {
-		return "", e
-	}
-	if rel, err := filepath.Rel(root, p); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", errors.New("outside root")
+	if p, e = canonical(pickStr(filepath.IsAbs(p), p, filepath.Join(root, p))); e != nil || !fileio.IsWithinRoot(p, r) {
+		return "", cmp.Or(e, errors.New("outside root"))
 	}
 	return p, nil
 }
-
 func canonical(p string) (string, error) {
 	p = filepath.Clean(p)
 	if resolved, e := filepath.EvalSymlinks(p); e == nil {
 		return resolved, nil
-	} else if !os.IsNotExist(e) {
+	} else if !os.IsNotExist(e) || filepath.Dir(p) == p {
 		return "", e
-	} else if parent := filepath.Dir(p); parent == p {
-		return "", e
-	} else if r, pe := canonical(parent); pe != nil {
+	} else if r, pe := canonical(filepath.Dir(p)); pe != nil {
 		return "", pe
 	} else {
 		return filepath.Join(r, filepath.Base(p)), nil
 	}
 }
-
-// --- Error Redaction & Summarization ---
 
 var (
 	oscEscapeRe       = regexp.MustCompile("(?:\x1b\\]|\u009d)[^\x07\x1b\u009c\u009d]*(?:\x07|\x1b\\\\|\u009c)")
@@ -2180,159 +1687,74 @@ var (
 	cliScalarKeys          = []string{"requested_context_size", "max_context_size", "saved_version", "exit_code", "timed_out"}
 )
 
-func stripControlChars(s string) string {
-	s = strings.ReplaceAll(strings.ReplaceAll(ansiEscapeRe.ReplaceAllString(oscEscapeRe.ReplaceAllString(s, ""), ""), "\r\n", "\n"), "\r", "\n")
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if r == '\n' || r == '\t' || (r >= 0x20 && r != 0x7f && (r < 0x80 || r > 0x9f)) {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-func redactSensitiveText(s string) string {
+func cleanRedactedText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		return pick(r == '\n' || r == '\t' || (r >= 0x20 && r != 0x7f && (r < 0x80 || r > 0x9f)), r, -1)
+	},
+		strings.ReplaceAll(strings.ReplaceAll(ansiEscapeRe.ReplaceAllString(oscEscapeRe.ReplaceAllString(s, ""), ""), "\r\n", "\n"), "\r", "\n"))
 	s = envSecretAssignRe.ReplaceAllString(pemPrivateKeyRe.ReplaceAllString(s, "[REDACTED]"), "${1}=[REDACTED]")
 	return strings.ReplaceAll(redaction.RedactSensitiveText(s), "***", "[REDACTED]")
 }
-
 func truncateUTF8(s string, maxBytes int, tail bool) string {
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
 	}
-	trimHead := func(n int) string {
-		for n > 0 && !utf8.RuneStart(s[n]) {
-			n--
-		}
-		return s[:n]
-	}
-	if maxBytes <= 3 {
-		return pickStr(tail, s[len(s)-maxBytes:], trimHead(maxBytes))
-	}
 	if tail {
-		start := len(s) - (maxBytes - 3)
-		for start < len(s) && !utf8.RuneStart(s[start]) {
-			start++
+		if maxBytes <= 3 {
+			return s[len(s)-maxBytes:]
 		}
-		return "..." + strings.TrimLeft(s[start:], " \t\n")
+		i := len(s) - (maxBytes - 3)
+		for i < len(s) && !utf8.RuneStart(s[i]) {
+			i++
+		}
+		return "..." + strings.TrimLeft(s[i:], " \t\n")
 	}
-	return strings.TrimRight(trimHead(maxBytes-3), " \t\n") + "..."
+	n := pick(maxBytes <= 3, maxBytes, maxBytes-3)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return pickStr(maxBytes <= 3, s[:n], strings.TrimRight(s[:n], " \t\n")+"...")
 }
-
 func truncateUTF8Bytes(s string, maxBytes int) string { return truncateUTF8(s, maxBytes, false) }
-
 func sanitizeErrorDetail(raw string) string {
-	if cleaned := strings.TrimSpace(stripControlChars(raw)); cleaned != "" {
-		return truncateUTF8(strings.TrimSpace(redactSensitiveText(cleaned)), maxErrorDetailBytes, false)
-	}
-	return ""
+	return truncateUTF8(strings.TrimSpace(cleanRedactedText(raw)), maxErrorDetailBytes, false)
 }
-
 func extractCleanTailLines(raw string, maxLines int) []string {
 	if maxLines <= 0 {
 		return nil
 	}
 	var lines []string
-	for line := range strings.SplitSeq(redactSensitiveText(stripControlChars(raw)), "\n") {
+	for line := range strings.SplitSeq(cleanRedactedText(raw), "\n") {
 		if t := strings.TrimSpace(line); t != "" {
 			lines = append(lines, t)
 		}
 	}
-	if len(lines) > maxLines {
-		lines = lines[len(lines)-maxLines:]
-	}
-	return lines
+	return lines[max(0, len(lines)-maxLines):]
 }
-
 func summarizeLogTailLines(raw string, maxLines int) []string {
 	lines := extractCleanTailLines(raw, maxLines)
-	if len(lines) == 0 {
-		return nil
-	}
-	var out []string
-	for line := range strings.SplitSeq(truncateUTF8(strings.Join(lines, "\n"), maxErrorDetailBytes, true), "\n") {
-		if t := strings.TrimSpace(line); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
+	return pick(len(lines) == 0, []string(nil), extractCleanTailLines(truncateUTF8(strings.Join(lines, "\n"), maxErrorDetailBytes, true), maxLines+1))
 }
-
 func summarizeLogTail(raw string, maxLines int) string {
 	return strings.Join(summarizeLogTailLines(raw, maxLines), "\n")
 }
-
 func summarizeStderr(stderr []byte) string { return summarizeStderrFiltered(stderr, false) }
-
-func summarizeStderrFiltered(stderr []byte, stripBoilerplate bool) string {
+func summarizeStderrFiltered(stderr []byte, strip bool) string {
 	var lines []string
-	for line := range strings.SplitSeq(redactSensitiveText(stripControlChars(string(stderr))), "\n") {
-		if t, lower := strings.TrimSpace(line), strings.ToLower(strings.TrimSpace(line)); t != "" && (!stripBoilerplate || (!cliBoilerplate[lower] && !strings.HasPrefix(lower, "engine check failed: "))) {
+	for line := range strings.SplitSeq(cleanRedactedText(string(stderr)), "\n") {
+		if t, l := strings.TrimSpace(line), strings.ToLower(strings.TrimSpace(line)); t != "" && (!strip || (!cliBoilerplate[l] && !strings.HasPrefix(l, "engine check failed: "))) {
 			lines = append(lines, t)
 		}
 	}
-	if len(lines) == 0 {
-		return ""
+	if len(lines) <= 1 {
+		return pickStr(len(lines) == 1, truncateUTF8(cmp.Or(lines...), maxErrorDetailBytes, true), "")
 	}
-	if len(lines) == 1 {
-		return truncateUTF8(lines[0], maxErrorDetailBytes, true)
-	}
-	joined := strings.Join(lines, "\n")
-	if len(lines) > 4 {
-		joined = strings.Join([]string{lines[0], lines[1], "...", lines[len(lines)-2], lines[len(lines)-1]}, "\n")
-	}
+	joined := strings.Join(pick(len(lines) > 4, []string{lines[0], lines[1], "...", lines[len(lines)-2], lines[len(lines)-1]}, lines), "\n")
 	if len(joined) <= maxErrorDetailBytes {
 		return joined
 	}
-	tailPart := truncateUTF8(lines[len(lines)-1], (maxErrorDetailBytes*3)/5, true)
-	return truncateUTF8(lines[0], maxErrorDetailBytes-len(tailPart)-5, false) + "\n...\n" + tailPart
-}
-
-func sanitizeCLIDetailsMap(parsed map[string]any) map[string]any {
-	if len(parsed) == 0 {
-		return nil
-	}
-	san := map[string]any{}
-	for _, k := range cliSanitizedStringKeys {
-		if v, ok := parsed[k].(string); ok {
-			if clean := sanitizeErrorDetail(v); clean != "" {
-				san[k] = clean
-			}
-		}
-	}
-	for _, k := range cliScalarKeys {
-		switch v := parsed[k].(type) {
-		case float64:
-			if !math.IsNaN(v) && !math.IsInf(v, 0) {
-				san[k] = v
-			}
-		case json.Number:
-			if f, err := v.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-				san[k] = f
-			}
-		case int, int64, bool:
-			san[k] = v
-		case string:
-			if clean := sanitizeErrorDetail(v); clean != "" {
-				san[k] = clean
-			}
-		}
-	}
-	if detail, _ := san["detail"].(string); detail == "" {
-		field, _ := san["field"].(string)
-		reason, _ := san["reason"].(string)
-		msg, _ := san["message"].(string)
-		stderrTail, _ := san["stderr_tail"].(string)
-		if d := cmp.Or(msg, pickStr(field != "" && reason != "", sanitizeErrorDetail(field+": "+reason), ""), reason, stderrTail); d != "" {
-			san["detail"] = d
-		}
-	}
-	delete(san, "message")
-	if len(san) == 0 {
-		return nil
-	}
-	return san
+	tp := truncateUTF8(lines[len(lines)-1], (maxErrorDetailBytes*3)/5, true)
+	return truncateUTF8(lines[0], maxErrorDetailBytes-len(tp)-5, false) + "\n...\n" + tp
 }
 
 func populateDirectExecutionErrorWithStderr(e *ApiError, limitations []string, details map[string]any, stderr []byte) {
@@ -2340,25 +1762,53 @@ func populateDirectExecutionErrorWithStderr(e *ApiError, limitations []string, d
 		return
 	}
 	if limitations != nil {
-		e.Limitations = append([]string(nil), limitations...)
+		e.Limitations = slices.Clone(limitations)
 	}
-	if clean := sanitizeCLIDetailsMap(details); len(clean) > 0 {
-		e.Details = clean
-	}
-	if existing, _ := e.Details["detail"].(string); strings.TrimSpace(existing) == "" && strings.TrimSpace(string(stderr)) != "" {
-		if fb := summarizeStderrFiltered(stderr, len(e.Limitations) > 0); fb != "" {
-			if e.Details == nil {
-				e.Details = map[string]any{}
+	if len(details) > 0 {
+		san := map[string]any{}
+		for _, k := range cliSanitizedStringKeys {
+			if c := sanitizeErrorDetail(mapString(details, k)); c != "" {
+				san[k] = c
 			}
-			e.Details["detail"] = fb
+		}
+		for _, k := range cliScalarKeys {
+			switch v := details[k].(type) {
+			case float64:
+				if !math.IsNaN(v) && !math.IsInf(v, 0) {
+					san[k] = v
+				}
+			case json.Number:
+				if f, err := v.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+					san[k] = f
+				}
+			case int, int64, bool:
+				san[k] = v
+			case string:
+				if c := sanitizeErrorDetail(v); c != "" {
+					san[k] = c
+				}
+			}
+		}
+		if mapString(san, "detail") == "" {
+			f, r := mapString(san, "field"), mapString(san, "reason")
+			if d := cmp.Or(mapString(san, "message"), pickStr(f != "" && r != "", sanitizeErrorDetail(f+": "+r), ""), r, mapString(san, "stderr_tail")); d != "" {
+				san["detail"] = d
+			}
+		}
+		delete(san, "message")
+		if len(san) > 0 {
+			e.Details = san
+		}
+	}
+	if strings.TrimSpace(mapString(e.Details, "detail")) == "" && strings.TrimSpace(string(stderr)) != "" {
+		if fb := summarizeStderrFiltered(stderr, len(e.Limitations) > 0); fb != "" {
+			mapPut(&e.Details, "detail", any(fb))
 		}
 	}
 }
-
 func populateDirectExecutionError(e *ApiError, limitations []string, details map[string]any) {
 	populateDirectExecutionErrorWithStderr(e, limitations, details, nil)
 }
-
 func directExitError(exitCode int, limitations []string, details map[string]any) *ApiError {
 	if exitCode == 0 || exitCode == 3 {
 		return nil
@@ -2367,59 +1817,46 @@ func directExitError(exitCode int, limitations []string, details map[string]any)
 	populateDirectExecutionError(e, limitations, details)
 	return e
 }
-
 func apiErrorWithDetail(code, detail string) *ApiError {
 	e := Err(code)
-	if cleaned := sanitizeErrorDetail(detail); cleaned != "" {
-		e.Details = map[string]any{"detail": cleaned}
+	if c := sanitizeErrorDetail(detail); c != "" {
+		e.Details = map[string]any{"detail": c}
 	}
 	return e
 }
-
-// --- Compact Service Cache & Shared Helpers ---
 
 type cachedReport struct {
 	size, modTime int64
 	report        inferyard.StudioReport
 }
-
 type serviceCaches struct {
 	mu      sync.Mutex
 	reports map[string]cachedReport
 }
 
-func (c *serviceCaches) clearAll() {
-	c.mu.Lock()
-	c.reports = nil
-	c.mu.Unlock()
-}
-
+func (c *serviceCaches) clearAll() { c.mu.Lock(); c.reports = nil; c.mu.Unlock() }
 func (c *serviceCaches) getReport(key string, size, modTime int64) (inferyard.StudioReport, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry, ok := c.reports[key]
-	if !ok || (size >= 0 && entry.size != size) || entry.modTime != modTime {
-		return inferyard.StudioReport{}, false
+	if e, ok := c.reports[key]; ok && (size < 0 || e.size == size) && e.modTime == modTime {
+		return clone(e.report), true
 	}
-	return clone(entry.report), true
+	return inferyard.StudioReport{}, false
 }
-
 func (c *serviceCaches) putReport(key string, size, modTime int64, report inferyard.StudioReport) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.reports == nil || len(c.reports) >= maxCachedFullReports {
 		c.reports = make(map[string]cachedReport, maxCachedFullReports)
 	}
-	c.reports[key] = cachedReport{size: size, modTime: modTime, report: clone(report)}
+	c.reports[key] = cachedReport{size, modTime, clone(report)}
 }
-
 func (s *Service) evictStudioReportCache(cleanPath string) {
 	s.caches.mu.Lock()
 	delete(s.caches.reports, reportCacheKey(cleanPath))
 	delete(s.caches.reports, filepath.Clean(cleanPath))
 	s.caches.mu.Unlock()
 }
-
 func (s *Service) evictReportCachePrefix(prefix string) {
 	s.caches.mu.Lock()
 	for k := range s.caches.reports {
@@ -2429,11 +1866,7 @@ func (s *Service) evictReportCachePrefix(prefix string) {
 	}
 	s.caches.mu.Unlock()
 }
-
 func runParallelBounded(n, maxWorkers int, fn func(i int)) {
-	if n <= 0 {
-		return
-	}
 	workers := min(n, max(1, min(runtime.GOMAXPROCS(0), maxWorkers)))
 	if workers <= 1 {
 		for i := range n {
@@ -2443,18 +1876,12 @@ func runParallelBounded(n, maxWorkers int, fn func(i int)) {
 	}
 	var next atomic.Int64
 	var wg sync.WaitGroup
-	wg.Add(workers)
 	for range workers {
-		go func() {
-			defer wg.Done()
-			for {
-				if i := int(next.Add(1) - 1); i >= n {
-					return
-				} else {
-					fn(i)
-				}
+		wg.Go(func() {
+			for i := int(next.Add(1) - 1); i < n; i = int(next.Add(1) - 1) {
+				fn(i)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -2469,203 +1896,182 @@ func readEnginePrepareMetaCached(preparePath string) (enginePrepareMeta, bool) {
 	if err != nil {
 		return enginePrepareMeta{}, false
 	}
-	var doc struct {
+	doc, _ := unjson[struct {
 		SourceURL string `json:"source_url"`
 		Out       string `json:"out"`
-	}
-	_ = json.Unmarshal(raw, &doc)
-	return enginePrepareMeta{sourceURL: doc.SourceURL, out: doc.Out, hasPrismML: strings.Contains(strings.ToLower(string(raw)), "prismml")}, true
+	}](raw)
+	return enginePrepareMeta{doc.SourceURL, doc.Out, strings.Contains(strings.ToLower(string(raw)), "prismml")}, true
 }
-
-// --- Workspace Artifact & Remote Report Cleanup (Thin Over internal/cleanup) ---
 
 var workspaceArtifactDirs = []string{"candidates", "bound", "results", "reports", "context-speed-operations", "sweeps"}
 
-func (s *Service) acquireCleanupLock() *ApiError {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closing {
-		return Err("service_closing")
+func (s *Service) withCleanupLock(fn func() ([]string, *ApiError)) (WorkspaceCleanupResult, *ApiError) {
+	if err := withMu(&s.mu, func() *ApiError {
+		switch {
+		case s.closing:
+			return Err("service_closing")
+		case len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked():
+			return Err("run_active")
+		}
+		s.deletingAssets++
+		return nil
+	}); err != nil {
+		return WorkspaceCleanupResult{}, err
 	}
-	if s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked() {
-		return Err("run_active")
+	defer s.withLock(func() { s.deletingAssets-- })
+	removed, err := fn()
+	return pick(err != nil, WorkspaceCleanupResult{}, WorkspaceCleanupResult{Removed: removed}), err
+}
+func statCleanDir(p string) (bool, *ApiError) {
+	st, err := os.Lstat(p)
+	if os.IsNotExist(err) {
+		return false, nil
 	}
-	s.deletingAssets++
-	return nil
+	ok := err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0
+	return ok, pick(!ok, Err("io_error"), (*ApiError)(nil))
 }
 
 func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) {
-	if apiErr := s.acquireCleanupLock(); apiErr != nil {
-		return WorkspaceCleanupResult{}, apiErr
-	}
-	defer func() { s.mu.Lock(); s.deletingAssets--; s.mu.Unlock() }()
-	lockPath := pickStr(strings.TrimSpace(s.hostStatePath) != "", filepath.Join(filepath.Dir(s.hostStatePath), hostlock.LockFileName), "")
-	if cleanup.CheckHostLockIdle(lockPath) != nil {
-		return WorkspaceCleanupResult{}, Err("run_active")
-	}
-	u, paths, ws := s.userSettings(), s.BoundPaths(), s.currentWorkspaceRoot()
-	extResults, extReports := strings.TrimSpace(str(s.resultsRoot(u))), strings.TrimSpace(str(s.reportsRoot(u)))
-	if ws == "" && extResults == "" && extReports == "" {
-		return WorkspaceCleanupResult{}, Err("settings_incomplete")
-	}
-	wsEngines := workspaceEnginesRoot(u, paths)
-	rawProt := append(append(activeModelRoots(u, paths), readOnlyEngineRoots(paths)...), registeredInstallationProtectedPaths(u, paths, wsEngines)...)
-	if wsEngines != "" {
-		rawProt = append(rawProt, wsEngines)
-	}
-	var protectedRoots []string
-	for _, r := range rawProt {
-		if resolved := cleanOrCanonical(r); strings.TrimSpace(r) != "" && filepath.IsAbs(resolved) {
-			appendUniqueSamePath(&protectedRoots, resolved)
+	return s.withCleanupLock(func() ([]string, *ApiError) {
+		lockPath := pickStr(strings.TrimSpace(s.hostStatePath) != "", filepath.Join(filepath.Dir(s.hostStatePath), hostlock.LockFileName), "")
+		if cleanup.CheckHostLockIdle(lockPath) != nil {
+			return nil, Err("run_active")
 		}
-	}
-	overlapsProt := func(canonTarget string) bool {
-		return slices.ContainsFunc(protectedRoots, func(root string) bool {
-			return sameFileOrPath(canonTarget, root) || pathWithinDirSameFS(root, canonTarget) || pathWithinDirSameFS(canonTarget, root)
-		})
-	}
-	removed, canonWS, wsPresent := []string{}, "", false
-	s.sweepIOMu.Lock()
-	defer s.sweepIOMu.Unlock()
-
-	if ws != "" {
-		wsPath := filepath.Clean(ws)
-		if info, err := os.Lstat(wsPath); err == nil {
-			cWS, cErr := canonical(wsPath)
-			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || cErr != nil || !filepath.IsAbs(cWS) {
-				return WorkspaceCleanupResult{}, Err("io_error")
+		u, paths, ws := s.userSettings(), s.BoundPaths(), s.currentWorkspaceRoot()
+		extResults, extReports := strings.TrimSpace(str(s.resultsRoot(u))), strings.TrimSpace(str(s.reportsRoot(u)))
+		if ws == "" && extResults == "" && extReports == "" {
+			return nil, Err("settings_incomplete")
+		}
+		wsEngines := workspaceEnginesRoot(u, paths)
+		var protected []string
+		for _, r := range append(append(append(activeModelRoots(u, paths), readOnlyEngineRoots(paths)...), registeredInstallationProtectedPaths(u, paths, wsEngines)...), wsEngines) {
+			if res := cleanOrCanonical(r); strings.TrimSpace(r) != "" && filepath.IsAbs(res) {
+				appendUniqueSamePath(&protected, res)
 			}
-			if !isInitializedWorkspace(wsPath) {
-				return WorkspaceCleanupResult{}, Err("settings_incomplete")
-			}
-			canonWS, wsPresent = cWS, true
-			for _, sub := range append(slices.Clone(workspaceArtifactDirs), filepath.Join("logs", "context-speed-tasks")) {
-				if p := filepath.Join(wsPath, sub); func() bool { _, e := os.Lstat(p); return e == nil }() {
-					if cP, err := canonical(p); err != nil || overlapsProt(cP) {
-						return WorkspaceCleanupResult{}, Err("io_error")
+		}
+		overlapsProt := func(c string) bool {
+			return slices.ContainsFunc(protected, func(r string) bool {
+				return sameFileOrPath(c, r) || pathWithinDirSameFS(r, c) || pathWithinDirSameFS(c, r)
+			})
+		}
+		removed, canonWS, wsPresent := []string{}, "", false
+		s.sweepIOMu.Lock()
+		defer s.sweepIOMu.Unlock()
+		if ws != "" {
+			wsPath := filepath.Clean(ws)
+			if exists, serr := statCleanDir(wsPath); serr != nil {
+				return nil, serr
+			} else if exists {
+				cWS, cErr := canonical(wsPath)
+				if cErr != nil || !filepath.IsAbs(cWS) || !isInitializedWorkspace(wsPath) {
+					return nil, Err(pickStr(cErr != nil || !filepath.IsAbs(cWS), "io_error", "settings_incomplete"))
+				}
+				canonWS, wsPresent = cWS, true
+				for _, sub := range append(slices.Clone(workspaceArtifactDirs), filepath.Join("logs", "context-speed-tasks")) {
+					if p := filepath.Join(wsPath, sub); fileio.ExistsLstat(p) {
+						if cP, err := canonical(p); err != nil || overlapsProt(cP) {
+							return nil, Err("io_error")
+						}
 					}
 				}
+				res, err := cleanup.Run(cleanup.Options{Workspace: wsPath, Scope: cleanup.ScopeAll, Yes: true, HostLockPath: lockPath, ProcessStartTicks: s.runtimeStartTicksFn()})
+				if err != nil {
+					if be, ok := cleanup.IsBlocked(err); ok {
+						if code := map[string]string{"run_active": "run_active", "workspace_uninitialized": "settings_incomplete"}[be.Code]; code != "" {
+							return nil, Err(code)
+						}
+					}
+					return nil, Err("io_error")
+				}
+				removed = append(removed, res.Removed...)
 			}
-			res, err := cleanup.Run(cleanup.Options{Workspace: wsPath, Scope: cleanup.ScopeAll, Yes: true, HostLockPath: lockPath, ProcessStartTicks: s.runtimeProcessStartTicksFn()})
+		}
+		var seenExt []string
+		for _, ext := range []string{extResults, extReports} {
+			if ext == "" {
+				continue
+			}
+			dirPath := filepath.Clean(ext)
+			st, err := os.Lstat(dirPath)
+			if os.IsNotExist(err) || (err == nil && st.Mode()&os.ModeSymlink == 0 && !st.IsDir()) {
+				continue
+			}
+			cDir, cErr := canonical(dirPath)
+			if err != nil || st.Mode()&os.ModeSymlink != 0 || cErr != nil || !filepath.IsAbs(cDir) || overlapsProt(cDir) {
+				return nil, Err("io_error")
+			}
+			if (wsPresent && (sameFileOrPath(cDir, canonWS) || pathWithinDirSameFS(canonWS, cDir))) || !appendUniqueSamePath(&seenExt, cDir) {
+				continue
+			}
+			entries, err := os.ReadDir(dirPath)
 			if err != nil {
-				if be, ok := cleanup.IsBlocked(err); ok {
-					if code := map[string]string{"run_active": "run_active", "workspace_uninitialized": "settings_incomplete"}[be.Code]; code != "" {
-						return WorkspaceCleanupResult{}, Err(code)
-					}
+				return nil, Err("io_error")
+			}
+			for _, ent := range entries {
+				if child := filepath.Join(dirPath, ent.Name()); isSymlinkPath(child) || os.RemoveAll(child) != nil {
+					return nil, Err("io_error")
+				} else {
+					removed = append(removed, child)
 				}
-				return WorkspaceCleanupResult{}, Err("io_error")
 			}
-			removed = append(removed, res.Removed...)
-		} else if !os.IsNotExist(err) {
-			return WorkspaceCleanupResult{}, Err("io_error")
 		}
-	}
-
-	var seenExt []string
-	for _, ext := range []string{extResults, extReports} {
-		if ext == "" {
-			continue
+		s.caches.clearAll()
+		if n := withMu(&s.mu, func() int {
+			s.history = RunHistoryResponse{}
+			before := len(s.runs)
+			s.runs = slices.DeleteFunc(s.runs, func(r *runEntry) bool { return r == nil || terminal(r.Task.State) })
+			return before - len(s.runs)
+		}); n > 0 {
+			s.pub("run.cleaned", map[string]any{"removed": n})
 		}
-		dirPath := filepath.Clean(ext)
-		st, err := os.Lstat(dirPath)
-		if os.IsNotExist(err) || (err == nil && st.Mode()&os.ModeSymlink == 0 && !st.IsDir()) {
-			continue
-		}
-		if err != nil || st.Mode()&os.ModeSymlink != 0 {
-			return WorkspaceCleanupResult{}, Err("io_error")
-		}
-		canonDir, cErr := canonical(dirPath)
-		if cErr != nil || !filepath.IsAbs(canonDir) || overlapsProt(canonDir) {
-			return WorkspaceCleanupResult{}, Err("io_error")
-		}
-		if (wsPresent && (sameFileOrPath(canonDir, canonWS) || pathWithinDirSameFS(canonWS, canonDir))) || !appendUniqueSamePath(&seenExt, canonDir) {
-			continue
-		}
-		entries, err := os.ReadDir(dirPath)
-		if err != nil {
-			return WorkspaceCleanupResult{}, Err("io_error")
-		}
-		for _, entry := range entries {
-			child := filepath.Join(dirPath, entry.Name())
-			if isSymlinkPath(child) || os.RemoveAll(child) != nil {
-				return WorkspaceCleanupResult{}, Err("io_error")
-			}
-			removed = append(removed, child)
-		}
-	}
-
-	s.caches.clearAll()
-	s.mu.Lock()
-	s.history = RunHistoryResponse{}
-	beforeRuns := len(s.runs)
-	s.runs = slices.DeleteFunc(s.runs, func(r *runEntry) bool { return r == nil || terminal(r.Task.State) })
-	removedRuns := beforeRuns - len(s.runs)
-	s.mu.Unlock()
-	if removedRuns > 0 && s.Bus != nil {
-		_ = s.Bus.Publish("run.cleaned", map[string]any{"removed": removedRuns})
-	}
-	return WorkspaceCleanupResult{Removed: removed}, nil
+		return removed, nil
+	})
 }
 
 func (s *Service) CleanRemoteReportCache(nodeIDs ...string) (WorkspaceCleanupResult, *ApiError) {
 	if len(nodeIDs) > 1 || (len(nodeIDs) == 1 && nodeIDs[0] != "" && !validNodeID(nodeIDs[0])) {
 		return WorkspaceCleanupResult{}, Err("invalid_request")
 	}
-	nodeID := ""
-	if len(nodeIDs) == 1 {
-		nodeID = nodeIDs[0]
-	}
-	if apiErr := s.acquireCleanupLock(); apiErr != nil {
-		return WorkspaceCleanupResult{}, apiErr
-	}
-	defer func() { s.mu.Lock(); s.deletingAssets--; s.mu.Unlock() }()
-	root, apiErr := s.remoteReportsRoot()
-	if apiErr != nil {
-		return WorkspaceCleanupResult{}, apiErr
-	}
-	target := pickStr(nodeID != "", filepath.Join(root, nodeID), root)
-	info, err := os.Lstat(target)
-	targetExists := err == nil
-	if (err != nil && !os.IsNotExist(err)) || (targetExists && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0 || (nodeID != "" && !isNonSymlinkDir(root)))) {
-		return WorkspaceCleanupResult{}, Err("io_error")
-	}
-	if nodeID != "" && !targetExists {
-		if rInfo, rErr := os.Lstat(root); (rErr == nil && (!rInfo.IsDir() || rInfo.Mode()&os.ModeSymlink != 0)) || (rErr != nil && !os.IsNotExist(rErr)) {
-			return WorkspaceCleanupResult{}, Err("io_error")
+	nodeID := pickStr(len(nodeIDs) == 1, cmp.Or(nodeIDs...), "")
+	return s.withCleanupLock(func() ([]string, *ApiError) {
+		root, err := s.remoteReportsRoot()
+		if err != nil {
+			return nil, err
 		}
-	}
-	scopeKey, removed, deleted := s.remoteReportsScopeKey(), []string{}, 0
-	if err := s.withStudioDB(false, func(ctx context.Context, sdb *studioDB) error {
-		q, args := `DELETE FROM remote_reports_cache WHERE scope_key = ?;`, []any{scopeKey}
-		if nodeID != "" {
-			q, args = `DELETE FROM remote_reports_cache WHERE scope_key = ? AND node_id = ?;`, []any{scopeKey, nodeID}
+		target := pickStr(nodeID != "", filepath.Join(root, nodeID), root)
+		exists, serr := statCleanDir(target)
+		if serr != nil || (nodeID != "" && ((exists && !isNonSymlinkDir(root)) || (!exists && func() bool { _, e := statCleanDir(root); return e != nil }()))) {
+			return nil, Err("io_error")
 		}
-		delErr := sdb.writeTx(ctx, func(tx *sql.Tx) error {
-			res, err := tx.ExecContext(ctx, q, args...)
-			if err == nil {
-				if n, _ := res.RowsAffected(); n > 0 {
-					deleted = int(n)
+		scopeKey, removed, deleted := s.remoteReportsScopeKey(), []string{}, 0
+		if err := s.withStudioDB(false, func(ctx context.Context, sdb *studioDB) error {
+			delErr := sdb.writeTx(ctx, func(tx *sql.Tx) error {
+				res, e := tx.ExecContext(ctx, `DELETE FROM remote_reports_cache WHERE scope_key = ? AND (? = '' OR node_id = ?);`, scopeKey, nodeID, nodeID)
+				if e == nil {
+					if n, _ := res.RowsAffected(); n > 0 {
+						deleted = int(n)
+					}
 				}
+				return e
+			})
+			s.evictReportCachePrefix(remoteDBCacheKeyPrefix + scopeKey + "/" + pickStr(nodeID != "", nodeID+"/", ""))
+			return delErr
+		}); err != nil {
+			return nil, Err("io_error")
+		}
+		if deleted > 0 {
+			removed = append(removed, target)
+		}
+		if exists {
+			if os.RemoveAll(target) != nil {
+				return nil, Err("io_error")
 			}
-			return err
-		})
-		s.evictReportCachePrefix(remoteDBCacheKeyPrefix + scopeKey + "/" + pickStr(nodeID != "", nodeID+"/", ""))
-		return delErr
-	}); err != nil {
-		return WorkspaceCleanupResult{}, Err("io_error")
-	}
-	if deleted > 0 {
-		removed = append(removed, target)
-	}
-	if targetExists {
-		if os.RemoveAll(target) != nil {
-			return WorkspaceCleanupResult{}, Err("io_error")
+			s.evictReportCachePrefix(filepath.Clean(target))
+			if canon, err := canonical(target); err == nil {
+				s.evictReportCachePrefix(canon)
+			}
+			removed = appendUniqueStr(removed, target)
 		}
-		s.evictReportCachePrefix(filepath.Clean(target))
-		if canon, err := canonical(target); err == nil {
-			s.evictReportCachePrefix(canon)
-		}
-		removed = appendUniqueStr(removed, target)
-	}
-	return WorkspaceCleanupResult{Removed: removed}, nil
+		return removed, nil
+	})
 }

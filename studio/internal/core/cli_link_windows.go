@@ -3,11 +3,11 @@
 package core
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -16,30 +16,25 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-var (
-	user32DLL           = windows.NewLazySystemDLL("user32.dll")
-	sendMessageTimeoutW = user32DLL.NewProc("SendMessageTimeoutW")
-)
+var sendMessageTimeoutW = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW")
+
+func installPlatformCLILink(env CLILinkEnv) (CLILinkStatus, *ApiError) {
+	return applyWindowsCLILink(env, false)
+}
+func takeoverPlatformCLILink(env CLILinkEnv) (CLILinkStatus, *ApiError) {
+	return applyWindowsCLILink(env, true)
+}
+func repairPlatformCLILinkIfNeeded(CLILinkEnv) (bool, CLILinkStatus) { return false, CLILinkStatus{} }
 
 func readPlatformUserPath() (string, bool, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE)
 	if err != nil {
-		if errors.Is(err, registry.ErrNotExist) {
-			return "", false, nil
-		}
-		return "", false, err
+		return "", false, pick(errors.Is(err, registry.ErrNotExist), error(nil), err)
 	}
 	defer func() { _ = k.Close() }()
 	val, _, err := k.GetStringValue("Path")
-	if err != nil {
-		if errors.Is(err, registry.ErrNotExist) {
-			return "", false, nil
-		}
-		return "", false, err
-	}
-	return val, true, nil
+	return pickStr(err == nil, val, ""), err == nil, pick(errors.Is(err, registry.ErrNotExist), error(nil), err)
 }
-
 func writePlatformUserPath(newVal string) error {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
@@ -55,128 +50,71 @@ func writePlatformUserPath(newVal string) error {
 	}
 	return nil
 }
-
 func expandWindowsPathEntry(entry string) string {
-	if !strings.Contains(entry, "%") {
-		return entry
-	}
-	if expanded, err := registry.ExpandString(entry); err == nil && strings.TrimSpace(expanded) != "" {
-		return expanded
+	if strings.Contains(entry, "%") {
+		if expanded, err := registry.ExpandString(entry); err == nil && strings.TrimSpace(expanded) != "" {
+			return expanded
+		}
 	}
 	return entry
 }
-
 func isDirInWindowsPath(targetDir, rawPath string) bool {
-	if strings.TrimSpace(targetDir) == "" || strings.TrimSpace(rawPath) == "" {
-		return false
-	}
-	for _, entry := range splitPathList(rawPath, "windows") {
-		if sameCanonicalPath(entry, targetDir, "windows") || sameCanonicalPath(expandWindowsPathEntry(entry), targetDir, "windows") {
-			return true
-		}
-	}
-	return false
+	return strings.TrimSpace(targetDir) != "" && slices.ContainsFunc(splitPathList(rawPath, "windows"), func(e string) bool {
+		return samePathKey(e, targetDir, "windows", canonicalPathKey) || samePathKey(expandWindowsPathEntry(e), targetDir, "windows", canonicalPathKey)
+	})
 }
-
-func windowsCanonicalStandalonePath(env CLILinkEnv) string {
-	if lad := strings.TrimSpace(env.LocalAppData()); lad != "" {
-		return filepath.Join(lad, "inferyard", "bin", "inferyard.exe")
-	}
-	return ""
+func windowsStandalone(env CLILinkEnv, bundledPath string) (string, bool) {
+	lad := strings.TrimSpace(env.LocalAppData())
+	p := pickStr(lad != "", filepath.Join(lad, "inferyard", "bin", "inferyard.exe"), "")
+	linfo, err := os.Lstat(p)
+	return p, p != "" && err == nil && linfo.Mode().IsRegular() && !sameCLITarget(p, bundledPath, "windows")
 }
-
-func isWindowsStandaloneFile(path, bundledPath string) bool {
-	if strings.TrimSpace(path) == "" || sameCLITarget(path, bundledPath, "windows") {
-		return false
-	}
-	linfo, err := os.Lstat(path)
-	return err == nil && linfo.Mode().IsRegular()
-}
-
 func inspectPlatformCLILink(env CLILinkEnv) CLILinkStatus {
 	bundledPath := findBundledCLI(env)
 	if bundledPath == "" {
 		return CLILinkStatus{State: CLILinkNotBundled}
 	}
-	linkDir, standalonePath := filepath.Dir(bundledPath), windowsCanonicalStandalonePath(env)
-	procPath := env.PathEnv()
+	linkDir, procPath := filepath.Dir(bundledPath), env.PathEnv()
 	userPath, _, _ := env.ReadUserPath()
-	inPATH := isDirInWindowsPath(linkDir, userPath) || isDirInWindowsPath(linkDir, procPath)
-	status := CLILinkStatus{BundledPath: bundledPath, LinkPath: bundledPath, InPATH: inPATH}
-
-	var activeResolved string
-	seenEntries, seenConflicts := map[string]bool{}, map[string]bool{}
-	addConflict := func(entry CLIConflictEntry) {
-		if key := linkLocationKey(entry.Path, "windows"); key != "" && !seenConflicts[key] {
-			seenConflicts[key] = true
-			status.Conflicts = append(status.Conflicts, entry)
-		}
-	}
-	for _, rawList := range []string{procPath, userPath} {
-		for _, rawDir := range splitPathList(rawList, "windows") {
-			cand := filepath.Clean(filepath.Join(expandWindowsPathEntry(rawDir), "inferyard.exe"))
-			ek := linkLocationKey(cand, "windows")
-			if ek == "" || seenEntries[ek] || !regularFileExists(cand) {
-				continue
-			}
-			seenEntries[ek] = true
-			resolved := evalSymlinksBestEffort(cand)
-			if status.ActivePath == "" {
-				status.ActivePath, activeResolved = cand, resolved
-			}
-			if sameCLITarget(cand, bundledPath, "windows") {
-				continue
-			}
-			isStandalone := standalonePath != "" && sameLinkLocation(cand, standalonePath, "windows") && isWindowsStandaloneFile(cand, bundledPath)
-			kind := "custom"
-			if isStandalone {
-				kind = "standalone"
-			} else if isStudioBundledTarget(resolved, "windows") {
-				kind = "other_studio"
-			}
-			addConflict(CLIConflictEntry{Path: cand, ResolvedPath: resolved, Kind: kind, CanTakeover: isStandalone})
-		}
-	}
-	hasStandalone := isWindowsStandaloneFile(standalonePath, bundledPath)
+	standalonePath, hasStandalone := windowsStandalone(env, bundledPath)
+	var extra *CLIConflictEntry
 	if hasStandalone {
-		addConflict(CLIConflictEntry{Path: standalonePath, ResolvedPath: evalSymlinksBestEffort(standalonePath), Kind: "standalone", CanTakeover: true})
+		extra = &CLIConflictEntry{Path: standalonePath, ResolvedPath: cliResolvedPath(standalonePath), Kind: "standalone", CanTakeover: true}
 	}
+	status := CLILinkStatus{BundledPath: bundledPath, LinkPath: bundledPath, InPATH: isDirInWindowsPath(linkDir, userPath) || isDirInWindowsPath(linkDir, procPath)}
+	activeResolved := scanCLIPathEntries(env, &status, "inferyard.exe", []string{procPath, userPath}, expandWindowsPathEntry, extra, func(cand string) (bool, string, bool) {
+		return false, pickStr(hasStandalone && samePathKey(cand, standalonePath, "windows", linkLocationKey), "standalone", ""), hasStandalone && samePathKey(cand, standalonePath, "windows", linkLocationKey)
+	})
 	switch {
 	case (status.ActivePath != "" && !sameCLITarget(activeResolved, bundledPath, "windows")) || hasStandalone:
 		status.State = CLILinkConflict
-	case inPATH:
-		status.State = CLILinkLinked
-		if status.ActivePath == "" {
-			status.ActivePath = bundledPath
-		}
+	case status.InPATH:
+		status.State, status.ActivePath = CLILinkLinked, pickStr(status.ActivePath != "", status.ActivePath, bundledPath)
 	default:
-		status.State = CLILinkNotInstalled
-		status.PathExportHint = fmt.Sprintf(`$env:PATH = "%s;$env:PATH"`, linkDir)
-	}
-	if status.ActivePath != "" && !sameCLITarget(activeResolved, bundledPath, "windows") && env.ProbeVersion != nil {
-		status.ActiveVersion = env.ProbeVersion(context.Background(), status.ActivePath)
+		status.State, status.PathExportHint = CLILinkNotInstalled, fmt.Sprintf(`$env:PATH = "%s;$env:PATH"`, linkDir)
 	}
 	return status
 }
-
 func applyWindowsCLILink(env CLILinkEnv, takeover bool) (CLILinkStatus, *ApiError) {
 	bundledPath := findBundledCLI(env)
 	if bundledPath == "" {
 		return CLILinkStatus{State: CLILinkNotBundled}, apiErrorWithDetail("cli_unavailable", "bundled inferyard CLI not found")
 	}
-	standalonePath := windowsCanonicalStandalonePath(env)
-	if isWindowsStandaloneFile(standalonePath, bundledPath) != takeover {
+	standalonePath, hasStandalone := windowsStandalone(env, bundledPath)
+	if hasStandalone != takeover {
 		return inspectPlatformCLILink(env), Conflict("cli_link_conflict")
 	}
 	userPath, _, err := env.ReadUserPath()
 	if err != nil {
 		return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", fmt.Sprintf("read user PATH: %v", err))
 	}
-	linkDir := filepath.Dir(bundledPath)
-	if !isDirInWindowsPath(linkDir, userPath) {
-		if updated, changed := mergeWindowsUserPath(userPath, linkDir); changed {
-			if err := env.WriteUserPath(updated); err != nil {
-				return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", fmt.Sprintf("update user PATH: %v", err))
+	if linkDir := filepath.Dir(bundledPath); !isDirInWindowsPath(linkDir, userPath) {
+		if normTarget := normalizeWindowsPathEntry(linkDir); normTarget != "" {
+			parts := slices.DeleteFunc(strings.Split(userPath, ";"), func(p string) bool { return strings.TrimSpace(p) == "" })
+			if !slices.ContainsFunc(parts, func(p string) bool { return strings.EqualFold(normalizeWindowsPathEntry(p), normTarget) }) {
+				if err := env.WriteUserPath(strings.Join(append(parts, normTarget), ";")); err != nil {
+					return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", fmt.Sprintf("update user PATH: %v", err))
+				}
 			}
 		}
 	}
@@ -187,11 +125,3 @@ func applyWindowsCLILink(env CLILinkEnv, takeover bool) (CLILinkStatus, *ApiErro
 	}
 	return inspectPlatformCLILink(env), nil
 }
-
-func installPlatformCLILink(env CLILinkEnv) (CLILinkStatus, *ApiError) {
-	return applyWindowsCLILink(env, false)
-}
-func takeoverPlatformCLILink(env CLILinkEnv) (CLILinkStatus, *ApiError) {
-	return applyWindowsCLILink(env, true)
-}
-func repairPlatformCLILinkIfNeeded(CLILinkEnv) (bool, CLILinkStatus) { return false, CLILinkStatus{} }

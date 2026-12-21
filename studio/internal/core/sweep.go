@@ -25,65 +25,25 @@ import (
 )
 
 const (
-	sweepSchemaVersion                 = 1
-	SweepBundle                        = "zh-core"
-	SweepSmokeBundle                   = "zh-smoke"
-	SweepDefaultSpeedFloorTPS          = catalog.DefaultSpeedFloorTPS
-	SweepDefaultSmokeMinPassRate       = 0.75
-	SweepTieQuestions                  = catalog.TieQuestions
-	SweepDefaultPromoteK               = 3
-	SweepMaxItems                      = 24
-	SweepDefaultComboContext           = 8192
-	SweepMLXMaxContextSize       int64 = 32768
-	sweepComboRound                    = 1
-	sweepParamRound                    = 2
-	sweepNearestCount                  = 3
-	sweepStopTimeout                   = 60 * time.Second
-	sweepShutdownStopTimeout           = 6 * time.Second
-	sweepHardwareTimeout               = 2 * time.Minute
-	sweepRecentDeviceMaxAge            = 10 * time.Second
-	remoteSweepPoll                    = 500 * time.Millisecond
-	remoteSweepListGrace               = 30 * time.Second
-	remoteSweepReportGrace             = 60 * time.Second
-
-	SweepAxisContextSize RunParamField = "context_size"
-
-	SweepStateRunning     = "running"
-	SweepStateInterrupted = "interrupted"
-	SweepStateCompleted   = "completed"
-	SweepStateCancelled   = "cancelled"
-	SweepItemPending      = "pending"
-	SweepItemExcluded     = "excluded"
-	SweepItemRunning      = "running"
-	SweepItemDone         = "done"
-	SweepItemFailed       = "failed"
-	SweepItemSkipped      = "skipped"
-	SweepItemSmokeBlocked = "smoke_blocked"
-	SweepModeCombo        = "combo"
-
-	SweepExcludeInvalidCombo       = "invalid_combo"
-	SweepExcludeIncompatible       = "format_incompatible"
-	SweepExcludeContextLimit       = "context_exceeds_model"
-	SweepExcludeMemoryExceeded     = "memory_exceeded"
-	SweepExcludePlatform           = "engine_platform_unsupported"
-	SweepExcludeUBatchExceedsBatch = "ubatch_exceeds_batch"
-	SweepExcludeMLXContextLimit    = "mlx_context_limit"
-	SweepExcludeMLXKVRequiresBits  = "mlx_kv_requires_bits"
-	SweepExcludeMLXKVMaxConflict   = "mlx_kv_max_conflict"
-
-	SweepSmokeReasonRunFailed      = "smoke_run_failed"
-	SweepSmokeReasonQualityMissing = "smoke_quality_missing"
-	SweepSmokeReasonBelowThreshold = "smoke_below_threshold"
-
-	SweepReasonOnlyQualified     = "only_qualified"
-	SweepReasonBestQuality       = "best_quality"
-	SweepReasonTieFaster         = "tie_faster"
-	SweepReasonTieLowerMemory    = "tie_lower_memory"
-	SweepReasonTieWithinNoise    = "tie_within_noise"
-	SweepReasonLosslessPreferred = "lossless_preferred"
-
-	SweepSpeedDecode = CompareSpeedDecode
-	SweepSpeedOutput = CompareSpeedOutput
+	sweepSchemaVersion, SweepBundle, SweepSmokeBundle                                                       = 1, "zh-core", "zh-smoke"
+	SweepDefaultSpeedFloorTPS, SweepDefaultSmokeMinPassRate                                                 = catalog.DefaultSpeedFloorTPS, 0.75
+	SweepTieQuestions, SweepDefaultPromoteK, SweepMaxItems                                                  = catalog.TieQuestions, 3, 24
+	SweepDefaultComboContext, SweepMLXMaxContextSize                                                        = int64(8192), int64(32768)
+	sweepComboRound, sweepParamRound, sweepNearestCount                                                     = 1, 2, 3
+	sweepStopTimeout, sweepShutdownStopTimeout, sweepHardwareTimeout                                        = 60 * time.Second, 6 * time.Second, 2 * time.Minute
+	sweepRecentDeviceMaxAge, remoteSweepPoll                                                                = 10 * time.Second, 500 * time.Millisecond
+	remoteSweepListGrace, remoteSweepReportGrace                                                            = 30 * time.Second, 60 * time.Second
+	SweepAxisContextSize                                                                      RunParamField = "context_size"
+	SweepStateRunning, SweepStateInterrupted, SweepStateCompleted, SweepStateCancelled                      = "running", "interrupted", "completed", "cancelled"
+	SweepItemPending, SweepItemExcluded, SweepItemRunning, SweepItemDone                                    = "pending", "excluded", "running", "done"
+	SweepItemFailed, SweepItemSkipped, SweepItemSmokeBlocked, SweepModeCombo                                = "failed", "skipped", "smoke_blocked", "combo"
+	SweepExcludeInvalidCombo, SweepExcludeIncompatible, SweepExcludeContextLimit                            = "invalid_combo", "format_incompatible", "context_exceeds_model"
+	SweepExcludeMemoryExceeded, SweepExcludePlatform, SweepExcludeUBatchExceedsBatch                        = "memory_exceeded", "engine_platform_unsupported", "ubatch_exceeds_batch"
+	SweepExcludeMLXContextLimit, SweepExcludeMLXKVRequiresBits, SweepExcludeMLXKVMaxConflict                = "mlx_context_limit", "mlx_kv_requires_bits", "mlx_kv_max_conflict"
+	SweepSmokeReasonRunFailed, SweepSmokeReasonQualityMissing, SweepSmokeReasonBelowThreshold               = "smoke_run_failed", "smoke_quality_missing", "smoke_below_threshold"
+	SweepReasonOnlyQualified, SweepReasonBestQuality, SweepReasonTieFaster                                  = "only_qualified", "best_quality", "tie_faster"
+	SweepReasonTieLowerMemory, SweepReasonTieWithinNoise, SweepReasonLosslessPreferred                      = "tie_lower_memory", "tie_within_noise", "lossless_preferred"
+	SweepSpeedDecode, SweepSpeedOutput                                                                      = CompareSpeedDecode, CompareSpeedOutput
 )
 
 type SweepAxis struct {
@@ -243,22 +203,16 @@ func (c *SweepCombo) round2Axes(family string) []SweepAxis {
 	return nil
 }
 
-// --- Axes, Validation & Planning ---
-
-func SweepAxesForFamily(family string) []RunParamField {
-	switch {
-	case isLlamaFamily(family):
-		return []RunParamField{SweepAxisContextSize, RunParamGPULayers, RunParamThreads, RunParamFlashAttn, RunParamKVCacheType, RunParamBatchSize, RunParamUBatchSize, RunParamSpecDraftMax}
-	case family == "vllm":
-		return []RunParamField{SweepAxisContextSize, RunParamGPUMemoryUtil, RunParamKVCacheDtype}
-	case family == "mlx-lm":
-		return []RunParamField{SweepAxisContextSize, RunParamMLXKVBits, RunParamMLXKVGroupSize, RunParamMLXQuantizedKVStart, RunParamMLXPrefillStepSize, RunParamMLXMaxKVSize}
-	case family == "omlx":
-		return []RunParamField{SweepAxisContextSize, RunParamOMLXMaxConc, RunParamOMLXMemGuard}
-	}
-	return nil
+var sweepFamilyAxesTable = map[string][]RunParamField{
+	"llama-cpp": {SweepAxisContextSize, RunParamGPULayers, RunParamThreads, RunParamFlashAttn, RunParamKVCacheType, RunParamBatchSize, RunParamUBatchSize, RunParamSpecDraftMax},
+	"vllm":      {SweepAxisContextSize, RunParamGPUMemoryUtil, RunParamKVCacheDtype},
+	"mlx-lm":    {SweepAxisContextSize, RunParamMLXKVBits, RunParamMLXKVGroupSize, RunParamMLXQuantizedKVStart, RunParamMLXPrefillStepSize, RunParamMLXMaxKVSize},
+	"omlx":      {SweepAxisContextSize, RunParamOMLXMaxConc, RunParamOMLXMemGuard},
 }
 
+func SweepAxesForFamily(family string) []RunParamField {
+	return slices.Clone(sweepFamilyAxesTable[pickStr(isLlamaFamily(family), "llama-cpp", family)])
+}
 func SweepValueKey(field RunParamField, v string) string {
 	if field == RunParamGPUMemoryUtil {
 		f, _ := strconv.ParseFloat(v, 64)
@@ -269,29 +223,29 @@ func SweepValueKey(field RunParamField, v string) string {
 	}
 	return v
 }
-
 func ValidSweepValue(field RunParamField, v string) bool {
-	intRange := func(lo, hi int) bool { n, err := strconv.Atoi(v); return err == nil && n >= lo && n <= hi }
+	inRange := func(lo, hi int64) bool {
+		n, err := strconv.ParseInt(v, 10, 64)
+		return err == nil && n >= lo && n <= hi
+	}
 	switch field {
 	case SweepAxisContextSize:
-		n, err := strconv.ParseInt(v, 10, 64)
-		return err == nil && n > 0
+		return inRange(1, math.MaxInt64)
 	case RunParamGPULayers:
-		return intRange(-1, math.MaxInt)
+		return inRange(-1, math.MaxInt)
 	case RunParamThreads, RunParamBatchSize, RunParamUBatchSize, RunParamSpecDraftMax, RunParamMLXKVGroupSize, RunParamMLXPrefillStepSize, RunParamMLXMaxKVSize:
-		return intRange(1, math.MaxInt)
+		return inRange(1, math.MaxInt)
 	case RunParamMLXQuantizedKVStart:
-		return intRange(0, math.MaxInt)
+		return inRange(0, math.MaxInt)
 	case RunParamOMLXMaxConc:
-		return intRange(1, 128)
+		return inRange(1, 128)
 	case RunParamFlashAttn:
 		return v == "on" || v == "off"
 	case RunParamKVCacheType:
 		return v == "f16" || v == "q8_0" || v == "q4_0"
 	case RunParamGPUMemoryUtil:
 		f, err := strconv.ParseFloat(v, 64)
-		return v != "" && strings.TrimSpace(v) == v && !strings.ContainsFunc(v, func(r rune) bool { return !strings.ContainsRune("0123456789.+-eE", r) }) &&
-			err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 && f <= 1
+		return v != "" && strings.TrimSpace(v) == v && !strings.ContainsFunc(v, func(r rune) bool { return !strings.ContainsRune("0123456789.+-eE", r) }) && err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 && f <= 1
 	case RunParamKVCacheDtype:
 		return v == "auto" || catalog.IsFP8CacheDtype(v)
 	case RunParamMLXKVBits:
@@ -301,13 +255,12 @@ func ValidSweepValue(field RunParamField, v string) bool {
 	}
 	return false
 }
-
 func validateSweepAxes(family string, axes []SweepAxis) (int, *ApiError) {
 	allowed := SweepAxesForFamily(family)
-	if len(allowed) == 0 {
+	switch {
+	case len(allowed) == 0:
 		return 0, Err("sweep_engine_unsupported")
-	}
-	if len(axes) == 0 {
+	case len(axes) == 0:
 		return 0, Err("invalid_input")
 	}
 	total, seen := 1, map[RunParamField]bool{}
@@ -318,11 +271,11 @@ func validateSweepAxes(family string, axes []SweepAxis) (int, *ApiError) {
 		seen[axis.Field] = true
 		uniq := map[string]bool{}
 		for _, v := range axis.Values {
-			key := SweepValueKey(axis.Field, v)
-			if !ValidSweepValue(axis.Field, v) || uniq[key] {
+			if key := SweepValueKey(axis.Field, v); !ValidSweepValue(axis.Field, v) || uniq[key] {
 				return 0, Err("invalid_input")
+			} else {
+				uniq[key] = true
 			}
-			uniq[key] = true
 		}
 		if total *= len(axis.Values); total > SweepMaxItems {
 			return 0, Err("sweep_too_large")
@@ -330,7 +283,6 @@ func validateSweepAxes(family string, axes []SweepAxis) (int, *ApiError) {
 	}
 	return total, nil
 }
-
 func setSweepValue(p *RunParams, field RunParamField, v string) {
 	switch field {
 	case SweepAxisContextSize:
@@ -354,17 +306,12 @@ func setSweepValue(p *RunParams, field RunParamField, v string) {
 		}
 	}
 }
-
 func lastFlagValue(args []string, spec runParamSpec) (string, bool) {
 	return effectiveRunParamValue(collectRunParamSpans(args, []runParamSpec{spec})[spec.key])
 }
-
 func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxis, contextLimit *int64) ([]SweepPlanItem, *ApiError) {
-	if err := validateStandaloneStartRequest(base); err != nil {
+	if err := cmp.Or(validateStandaloneStartRequest(base), pick(HasForbiddenStandaloneExtraArgs(base.ExtraArgs), Err("invalid_input"), (*ApiError)(nil))); err != nil {
 		return nil, err
-	}
-	if HasForbiddenStandaloneExtraArgs(base.ExtraArgs) {
-		return nil, Err("invalid_input")
 	}
 	total, err := validateSweepAxes(family, axes)
 	if err != nil {
@@ -379,6 +326,7 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 			changed = append(changed, a.Field)
 		}
 	}
+	nglSpecs := selectSpecsByKeys(llamaSpecs, "-ngl")
 	items := make([]SweepPlanItem, 0, total)
 	for i := range total {
 		values, p, rest := map[RunParamField]string{}, baseParams, i
@@ -390,15 +338,11 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 		}
 		p = p.DropShadowedFlags(family, changed...)
 		if isLlamaFamily(family) {
-			spans := collectRunParamSpans(p.ExtraArgs, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key]
-			for j := len(spans) - 1; j >= 0; j-- {
-				if spans[j].valid {
-					if n, err := strconv.Atoi(spans[j].val); err == nil && n >= -1 {
-						p.GPULayers = &n
-					} else {
-						p.GPULayers = nil
-					}
-					break
+			if raw, ok := effectiveRunParamValue(collectRunParamSpans(p.ExtraArgs, nglSpecs)["-ngl"]); ok {
+				if n, err := strconv.Atoi(raw); err == nil && n >= -1 {
+					p.GPULayers = &n
+				} else {
+					p.GPULayers = nil
 				}
 			}
 		}
@@ -406,52 +350,53 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 		if err := validateStandaloneStartRequest(item.Request); err != nil {
 			return nil, err
 		}
-		var reason string
-		switch {
-		case isLlamaFamily(family):
-			cv, _ := lastFlagValue(item.Request.ExtraArgs, cacheVSpec)
-			fl, _ := lastFlagValue(item.Request.ExtraArgs, flashAttnSpec)
-			if cv != "" && cv != "f32" && cv != "f16" && cv != "bf16" && fl == "off" {
-				reason = SweepExcludeInvalidCombo
-			} else if bR, ok1 := lastFlagValue(item.Request.ExtraArgs, batchSizeSpec); ok1 {
-				if uR, ok2 := lastFlagValue(item.Request.ExtraArgs, ubatchSizeSpec); ok2 {
-					b, eb := strconv.Atoi(bR)
-					u, eu := strconv.Atoi(uR)
-					if eb == nil && eu == nil && b > 0 && u > b {
-						reason = SweepExcludeUBatchExceedsBatch
-					}
-				}
-			}
-		case family == "mlx-lm":
-			_, hasBits := lastFlagValue(item.Request.ExtraArgs, mlxKVBitsSpec)
-			_, hasGrp := lastFlagValue(item.Request.ExtraArgs, mlxKVGroupSizeSpec)
-			_, hasStart := lastFlagValue(item.Request.ExtraArgs, mlxQuantizedKVStartSpec)
-			_, hasMax := lastFlagValue(item.Request.ExtraArgs, mlxMaxKVSizeSpec)
-			if (hasGrp || hasStart) && !hasBits {
-				reason = SweepExcludeMLXKVRequiresBits
-			} else if hasBits && hasMax {
-				reason = SweepExcludeMLXKVMaxConflict
-			}
-		}
-		if reason == "" {
-			if contextLimit != nil && *contextLimit > 0 && p.ContextSize > *contextLimit {
-				reason = SweepExcludeContextLimit
-			} else if family == "mlx-lm" && p.ContextSize > SweepMLXMaxContextSize {
-				reason = SweepExcludeMLXContextLimit
-			}
-		}
-		if reason != "" {
+		if reason := sweepItemStaticExclusion(family, item.Request.ExtraArgs, p.ContextSize, contextLimit); reason != "" {
 			item.Status, item.Reason = SweepItemExcluded, reason
 		}
 		items = append(items, item)
 	}
 	return items, nil
 }
-
+func sweepItemStaticExclusion(family string, extraArgs []string, ctxSize int64, contextLimit *int64) string {
+	spans := collectRunParamSpans(extraArgs, runParamSpecsForFamily(family))
+	valOf := func(k string) (string, bool) { return effectiveRunParamValue(spans[k]) }
+	switch {
+	case isLlamaFamily(family):
+		cv, _ := valOf("-ctv")
+		fl, _ := valOf("-fa")
+		if cv != "" && cv != "f32" && cv != "f16" && cv != "bf16" && fl == "off" {
+			return SweepExcludeInvalidCombo
+		}
+		bR, ok1 := valOf("-b")
+		uR, ok2 := valOf("-ub")
+		if b, eb := strconv.Atoi(bR); ok1 && ok2 && eb == nil && b > 0 {
+			if u, eu := strconv.Atoi(uR); eu == nil && u > b {
+				return SweepExcludeUBatchExceedsBatch
+			}
+		}
+	case family == "mlx-lm":
+		_, hasBits := valOf("--kv-bits")
+		_, hasGrp := valOf("--kv-group-size")
+		_, hasStart := valOf("--quantized-kv-start")
+		_, hasMax := valOf("--max-kv-size")
+		switch {
+		case (hasGrp || hasStart) && !hasBits:
+			return SweepExcludeMLXKVRequiresBits
+		case hasBits && hasMax:
+			return SweepExcludeMLXKVMaxConflict
+		}
+	}
+	switch {
+	case contextLimit != nil && *contextLimit > 0 && ctxSize > *contextLimit:
+		return SweepExcludeContextLimit
+	case family == "mlx-lm" && ctxSize > SweepMLXMaxContextSize:
+		return SweepExcludeMLXContextLimit
+	}
+	return ""
+}
 func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
 	return s.PlanSweepOn(LocalNodeID, req)
 }
-
 func (s *Service) PlanSweepOn(nodeID string, req SweepPlanRequest) (SweepPlan, *ApiError) {
 	src, err := s.sweepPlanSourceFor(nodeID)
 	if err != nil {
@@ -476,34 +421,30 @@ func (s *Service) PlanSweepOn(nodeID string, req SweepPlanRequest) (SweepPlan, *
 	excludeSweepItems(items, src.platform, func(SweepPlanItem) string { return eng.Family }, src.budget)
 	return SweepPlan{Family: eng.Family, Items: items}, nil
 }
-
 func excludeSweepItems(items []SweepPlanItem, platform string, famOf func(SweepPlanItem) string, budgetFor func(StandaloneStartRequest) ServiceMemoryBudget) {
 	for i := range items {
 		if items[i].Status != SweepItemPending {
 			continue
 		}
 		fam := cmp.Or(famOf(items[i]), "llama-cpp")
-		runnable := platform == "" || platform == "darwin/arm64" ||
-			((fam == "llama-cpp" || fam == "polystrata") && (platform == "linux/amd64" || platform == "windows/amd64")) ||
-			(fam == "vllm" && platform == "linux/amd64")
-		if !runnable {
+		if platform != "" && platform != "darwin/arm64" &&
+			!((fam == "llama-cpp" || fam == "polystrata") && (platform == "linux/amd64" || platform == "windows/amd64")) &&
+			!(fam == "vllm" && platform == "linux/amd64") {
 			items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludePlatform
 			continue
 		}
 		if b := budgetFor(items[i].Request); b.Known {
-			est, avail := b.EstimatedGB, b.AvailableGB
-			items[i].EstimatedGB, items[i].AvailableGB = &est, &avail
-			if est > avail+1e-6 {
+			items[i].EstimatedGB, items[i].AvailableGB = ptr(b.EstimatedGB), ptr(b.AvailableGB)
+			if b.EstimatedGB > b.AvailableGB+1e-6 {
 				items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludeMemoryExceeded
 			}
 		}
 	}
 }
-
 func NormalizeSweepComboRequest(req SweepComboRequest) (SweepComboRequest, *ApiError) {
 	req = clone(req)
-	uniq := func(names []string) bool {
-		seen := map[string]bool{}
+	validUnique := func(names []string) bool {
+		seen := make(map[string]bool, len(names))
 		for _, n := range names {
 			if strings.TrimSpace(n) == "" || seen[n] {
 				return false
@@ -512,10 +453,10 @@ func NormalizeSweepComboRequest(req SweepComboRequest) (SweepComboRequest, *ApiE
 		}
 		return len(names) > 0
 	}
-	if !uniq(req.Engines) || !uniq(req.Models) || req.ContextSize < 0 || req.PromoteK < 0 || req.PromoteK > SweepMaxItems {
+	switch {
+	case !validUnique(req.Engines) || !validUnique(req.Models) || req.ContextSize < 0 || req.PromoteK < 0 || req.PromoteK > SweepMaxItems:
 		return req, Err("invalid_input")
-	}
-	if len(req.Engines)*len(req.Models) > SweepMaxItems {
+	case len(req.Engines)*len(req.Models) > SweepMaxItems:
 		return req, Err("sweep_too_large")
 	}
 	req.ContextSize, req.PromoteK = cmp.Or(req.ContextSize, SweepDefaultComboContext), cmp.Or(req.PromoteK, SweepDefaultPromoteK)
@@ -531,7 +472,6 @@ func NormalizeSweepComboRequest(req SweepComboRequest) (SweepComboRequest, *ApiE
 	}
 	return req, nil
 }
-
 func BuildSweepCombos(req SweepComboRequest, engines []EngineAsset, models []ModelAsset) SweepComboPlan {
 	items := make([]SweepPlanItem, 0, len(engines)*len(models))
 	for _, eng := range engines {
@@ -542,9 +482,10 @@ func BuildSweepCombos(req SweepComboRequest, engines []EngineAsset, models []Mod
 			}
 			fam := cmp.Or(eng.Family, "llama-cpp")
 			it := SweepPlanItem{Index: len(items), Family: fam, Status: SweepItemPending, Request: StandaloneStartRequest{Model: m.Name, Engine: eng.Name, ContextSize: ctx, Formal: fam == "mlx-lm"}}
-			if !CompatibleStandaloneEngine(m, eng) {
+			switch {
+			case !CompatibleStandaloneEngine(m, eng):
 				it.Status, it.Reason = SweepItemExcluded, SweepExcludeIncompatible
-			} else if fam == "mlx-lm" && ctx > SweepMLXMaxContextSize {
+			case fam == "mlx-lm" && ctx > SweepMLXMaxContextSize:
 				it.Status, it.Reason = SweepItemExcluded, SweepExcludeMLXContextLimit
 			}
 			items = append(items, it)
@@ -552,36 +493,35 @@ func BuildSweepCombos(req SweepComboRequest, engines []EngineAsset, models []Mod
 	}
 	return SweepComboPlan{Items: items}
 }
-
 func FinishSweepComboPlan(req SweepComboRequest, plan *SweepComboPlan) *ApiError {
 	var sizes []int
 	c := SweepCombo{Round2Axes: req.Round2Axes}
 	for _, it := range plan.Items {
-		if it.Status == SweepItemPending {
-			n := 0
-			if axes := c.round2Axes(it.Family); len(axes) > 0 {
-				n = 1
-				for _, a := range axes {
-					n *= len(a.Values)
-				}
-			}
-			sizes = append(sizes, n)
+		if it.Status != SweepItemPending {
+			continue
 		}
+		n := 0
+		if axes := c.round2Axes(it.Family); len(axes) > 0 {
+			n = 1
+			for _, a := range axes {
+				n *= len(a.Values)
+			}
+		}
+		sizes = append(sizes, n)
 	}
 	slices.SortFunc(sizes, func(a, b int) int { return b - a })
 	plan.Round2Max = 0
 	for _, n := range sizes[:min(req.PromoteK, len(sizes))] {
 		plan.Round2Max += n
 	}
-	if len(sizes) == 0 {
+	switch {
+	case len(sizes) == 0:
 		return Err("sweep_nothing_to_run")
-	}
-	if plan.Round2Max > SweepMaxItems {
+	case plan.Round2Max > SweepMaxItems:
 		return Err("sweep_too_large")
 	}
 	return nil
 }
-
 func (s *Service) PlanSweepCombosOn(nodeID string, req SweepComboRequest) (SweepComboPlan, *ApiError) {
 	req, err := NormalizeSweepComboRequest(req)
 	if err != nil {
@@ -610,7 +550,6 @@ func (s *Service) PlanSweepCombosOn(nodeID string, req SweepComboRequest) (Sweep
 	excludeSweepItems(plan.Items, src.platform, func(it SweepPlanItem) string { return it.Family }, src.budget)
 	return plan, FinishSweepComboPlan(req, &plan)
 }
-
 func findRegistryEntry(entries []registryEntry, name string) (registryEntry, bool) {
 	if i := slices.IndexFunc(entries, func(e registryEntry) bool { return e.model.Name == name || e.engine.Name == name }); i >= 0 && name != "" {
 		return entries[i], true
@@ -618,10 +557,7 @@ func findRegistryEntry(entries []registryEntry, name string) (registryEntry, boo
 	return registryEntry{}, false
 }
 
-// --- Ranking, Recommendation & Hardware Staleness ---
-
 func SweepSpeedTPS(m *ReportCompareMetrics, metric string) *float64 { return CompareSpeed(m, metric) }
-
 func SweepSpeedMetricFor(items []SweepItem) string {
 	seen := false
 	for _, it := range items {
@@ -634,7 +570,6 @@ func SweepSpeedMetricFor(items []SweepItem) string {
 	}
 	return pickStr(seen, SweepSpeedDecode, SweepSpeedOutput)
 }
-
 func SweepDisplayMetric(rec SweepRecord) string {
 	if rec.Recommendation != nil {
 		return cmp.Or(rec.Recommendation.SpeedMetric, SweepSpeedOutput)
@@ -650,27 +585,43 @@ type sweepRankEntry struct {
 }
 
 func sweepEntry(it SweepItem, metric string) (sweepRankEntry, bool) {
-	if it.ParamMismatchCount > 0 || it.NoiseStatus == tuning.NoisePaused || it.Metrics == nil || it.Metrics.Passed == nil || (it.Metrics.QualityComplete != nil && !*it.Metrics.QualityComplete) {
+	if it.ParamMismatchCount > 0 || it.NoiseStatus == tuning.NoisePaused || it.Metrics == nil || it.Metrics.Passed == nil || (it.Metrics.QualityComplete != nil && !*it.Metrics.QualityComplete) || it.Metrics.PeakMemoryBytes == nil {
 		return sweepRankEntry{}, false
 	}
-	speed := SweepSpeedTPS(it.Metrics, metric)
-	if speed == nil || math.IsNaN(*speed) || it.Metrics.PeakMemoryBytes == nil {
+	sp := SweepSpeedTPS(it.Metrics, metric)
+	if sp == nil || math.IsNaN(*sp) {
 		return sweepRankEntry{}, false
 	}
-	return sweepRankEntry{it.Index, *it.Metrics.Passed, *speed, *it.Metrics.PeakMemoryBytes, it.Lossy}, true
+	return sweepRankEntry{it.Index, *it.Metrics.Passed, *sp, *it.Metrics.PeakMemoryBytes, it.Lossy}, true
 }
-
 func SweepUnranked(it SweepItem, metric string) bool {
 	_, ok := sweepEntry(it, metric)
 	return it.Status == SweepItemDone && !ok
 }
-
+func partitionSweepEntries(items []SweepItem, floor float64, metric string, include func(SweepItem) bool) (lossless, lossy, below []sweepRankEntry, unranked []int) {
+	unranked = []int{}
+	for _, it := range items {
+		if it.Status != SweepItemDone || (include != nil && !include(it)) {
+			continue
+		}
+		switch e, ok := sweepEntry(it, metric); {
+		case !ok:
+			unranked = append(unranked, it.Index)
+		case e.speed >= floor && !e.lossy:
+			lossless = append(lossless, e)
+		case e.speed >= floor:
+			lossy = append(lossy, e)
+		default:
+			below = append(below, e)
+		}
+	}
+	return lossless, lossy, below, unranked
+}
 func pickFastestEntry(es []sweepRankEntry) (int, int, bool) {
-	maxSpeed := es[0].speed
+	maxSpeed, best, tied, allSame := es[0].speed, -1, 0, true
 	for _, e := range es[1:] {
 		maxSpeed = max(maxSpeed, e.speed)
 	}
-	best, tied, allSame := -1, 0, true
 	for i, e := range es {
 		if e.speed != maxSpeed && !tuning.SpeedWithinNoiseBand(e.speed, maxSpeed, tuning.DefaultNoiseBandPct) {
 			continue
@@ -685,7 +636,14 @@ func pickFastestEntry(es []sweepRankEntry) (int, int, bool) {
 	}
 	return best, tied, allSame
 }
-
+func drainFastestEntries(es []sweepRankEntry, limit int) []int {
+	out := []int{}
+	for len(es) > 0 && (limit <= 0 || len(out) < limit) {
+		i, _, _ := pickFastestEntry(es)
+		out, es = append(out, es[i].index), slices.Delete(es, i, i+1)
+	}
+	return out
+}
 func pickBestEntry(es []sweepRankEntry) (int, string) {
 	maxPassed := es[0].passed
 	for _, e := range es[1:] {
@@ -699,111 +657,70 @@ func pickBestEntry(es []sweepRankEntry) (int, string) {
 		}
 	}
 	bestLocal, speedTied, allSame := pickFastestEntry(qTied)
-	best := qIdx[bestLocal]
 	switch {
 	case len(es) == 1:
-		return best, SweepReasonOnlyQualified
+		return qIdx[bestLocal], SweepReasonOnlyQualified
 	case len(qTied) == 1:
-		return best, SweepReasonBestQuality
+		return qIdx[bestLocal], SweepReasonBestQuality
 	case speedTied == 1:
-		return best, SweepReasonTieFaster
+		return qIdx[bestLocal], SweepReasonTieFaster
 	case !allSame:
-		return best, SweepReasonTieWithinNoise
+		return qIdx[bestLocal], SweepReasonTieWithinNoise
 	default:
-		return best, SweepReasonTieLowerMemory
+		return qIdx[bestLocal], SweepReasonTieLowerMemory
 	}
 }
-
-func RankSweepItems(items []SweepItem, floor float64, include func(SweepItem) bool) SweepRanking {
-	return RankSweepItemsBy(items, floor, SweepSpeedMetricFor(items), include)
+func RankSweepItems(items []SweepItem, floor float64, inc func(SweepItem) bool) SweepRanking {
+	return RankSweepItemsBy(items, floor, SweepSpeedMetricFor(items), inc)
 }
-
 func RankSweepItemsBy(items []SweepItem, floor float64, metric string, include func(SweepItem) bool) SweepRanking {
-	r := SweepRanking{Qualified: []int{}, BelowFloor: []int{}, Unranked: []int{}}
-	var lossless, lossy, below []sweepRankEntry
-	for _, it := range items {
-		if it.Status != SweepItemDone || (include != nil && !include(it)) {
-			continue
-		}
-		e, ok := sweepEntry(it, metric)
-		switch {
-		case !ok:
-			r.Unranked = append(r.Unranked, it.Index)
-		case e.speed >= floor && !e.lossy:
-			lossless = append(lossless, e)
-		case e.speed >= floor:
-			lossy = append(lossy, e)
-		default:
-			below = append(below, e)
-		}
-	}
+	lossless, lossy, below, unranked := partitionSweepEntries(items, floor, metric, include)
+	r := SweepRanking{Qualified: []int{}, BelowFloor: drainFastestEntries(below, 0), Unranked: unranked}
 	for _, list := range []*[]sweepRankEntry{&lossless, &lossy} {
 		for len(*list) > 0 {
 			i, _ := pickBestEntry(*list)
-			r.Qualified = append(r.Qualified, (*list)[i].index)
-			*list = slices.Delete(*list, i, i+1)
+			r.Qualified, *list = append(r.Qualified, (*list)[i].index), slices.Delete(*list, i, i+1)
 		}
-	}
-	for len(below) > 0 {
-		i, _, _ := pickFastestEntry(below)
-		r.BelowFloor = append(r.BelowFloor, below[i].index)
-		below = slices.Delete(below, i, i+1)
 	}
 	return r
 }
-
 func (rec SweepRecord) EffectiveRecommendation() *SweepRecommendation {
-	if !rec.CanRecommend() {
+	switch {
+	case !rec.CanRecommend():
 		return nil
-	}
-	if rec.Recommendation != nil {
+	case rec.Recommendation != nil:
 		return rec.Recommendation
-	}
-	if rec.State != SweepStateCompleted || len(rec.Items) == 0 {
+	case rec.State != SweepStateCompleted || len(rec.Items) == 0:
 		return nil
 	}
 	metric := SweepSpeedMetricFor(rec.Items)
-	var qualified, lossless, lossy []sweepRankEntry
-	for _, it := range rec.Items {
-		if it.Status == SweepItemDone {
-			if e, ok := sweepEntry(it, metric); ok && e.speed >= rec.SpeedFloorTPS {
-				qualified = append(qualified, e)
-				if e.lossy {
-					lossy = append(lossy, e)
-				} else {
-					lossless = append(lossless, e)
-				}
-			}
+	lossless, lossy, below, _ := partitionSweepEntries(rec.Items, rec.SpeedFloorTPS, metric, nil)
+	if len(lossless) == 0 && len(lossy) == 0 {
+		return &SweepRecommendation{Nearest: drainFastestEntries(below, sweepNearestCount), SpeedMetric: metric}
+	}
+	if len(lossless) == 0 {
+		i, reason := pickBestEntry(lossy)
+		return &SweepRecommendation{Index: ptr(lossy[i].index), Reason: reason, SpeedMetric: metric, Lossy: true}
+	}
+	i, reason := pickBestEntry(lossless)
+	win := lossless[i]
+	if len(lossy) > 0 {
+		qualified := append(slices.Clone(lossless), lossy...)
+		if allBest, allReason := pickBestEntry(qualified); qualified[allBest].lossy || reason == SweepReasonOnlyQualified {
+			reason = SweepReasonLosslessPreferred
+		} else if qualified[allBest].index == win.index {
+			reason = allReason
 		}
 	}
-	if len(qualified) > 0 {
-		if len(lossless) == 0 {
-			i, reason := pickBestEntry(lossy)
-			return &SweepRecommendation{Index: ptr(lossy[i].index), Reason: reason, SpeedMetric: metric, Lossy: true}
-		}
-		i, reason := pickBestEntry(lossless)
-		win := lossless[i]
-		if len(lossy) > 0 {
-			allBest, allReason := pickBestEntry(qualified)
-			if qualified[allBest].lossy || reason == SweepReasonOnlyQualified {
-				reason = SweepReasonLosslessPreferred
-			} else if qualified[allBest].index == win.index {
-				reason = allReason
-			}
-		}
-		return &SweepRecommendation{Index: ptr(win.index), Reason: reason, SpeedMetric: metric}
-	}
-	below := RankSweepItems(rec.Items, rec.SpeedFloorTPS, nil).BelowFloor
-	return &SweepRecommendation{Nearest: slices.Clone(below[:min(sweepNearestCount, len(below))]), SpeedMetric: metric}
+	return &SweepRecommendation{Index: ptr(win.index), Reason: reason, SpeedMetric: metric}
 }
-
 func SweepHardwareStale(rec SweepRecord, currentDevice json.RawMessage, engineVersions map[string]string) bool {
 	cur := extractHardware(currentDevice)
 	if cur == nil {
 		return false
 	}
 	parseKey := func(raw json.RawMessage) (int64, []string, bool) {
-		var doc struct {
+		doc, ok := unjson[struct {
 			MemoryTotalBytes int64 `json:"memory_total_bytes"`
 			GPU              struct {
 				Devices []struct {
@@ -811,8 +728,8 @@ func SweepHardwareStale(rec SweepRecord, currentDevice json.RawMessage, engineVe
 					MemoryTotalBytes int64  `json:"memory_total_bytes"`
 				} `json:"devices"`
 			} `json:"gpu"`
-		}
-		if json.Unmarshal(raw, &doc) != nil {
+		}](raw)
+		if !ok {
 			return 0, nil, false
 		}
 		gpus := make([]string, 0, len(doc.GPU.Devices))
@@ -841,108 +758,81 @@ func SweepHardwareStale(rec SweepRecord, currentDevice json.RawMessage, engineVe
 	}
 	return false
 }
-
 func (s *Service) SweepHardwareStale(rec SweepRecord) bool {
-	var dev json.RawMessage
-	var engs []EngineAsset
-	if isLocalNode(rec.NodeID) {
-		dev, engs = s.Device().Snapshot, s.Registry().Engines
-	} else {
-		snap, err := s.Node(rec.NodeID)
-		if err != nil {
-			return false
-		}
-		reg, _, _ := projectNodeRegistry(snap)
-		dev, engs = snap.DeviceSnapshot.Snapshot, reg.Engines
+	nd, err := s.sweepNodeData(rec.NodeID, false)
+	if err != nil {
+		return false
 	}
-	vers := make(map[string]string, len(engs))
-	for _, e := range engs {
+	vers := make(map[string]string, len(nd.engines))
+	for _, e := range nd.engines {
 		vers[e.Name] = e.Version
 	}
-	return SweepHardwareStale(rec, dev, vers)
+	return SweepHardwareStale(rec, nd.dev.Snapshot, vers)
 }
-
-// --- SQLite Store & Validation ---
 
 func validSweepID(id string) bool {
 	return id != "" && strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") == ""
 }
-
 func validSweepItem(it SweepItem) bool {
-	if !slices.Contains([]string{SweepItemPending, SweepItemExcluded, SweepItemRunning, SweepItemDone, SweepItemFailed, SweepItemSkipped, SweepItemSmokeBlocked}, it.Status) {
-		return false
-	}
 	r := it.Request
-	return !r.LANAccess && r.Port == 0 && r.PresetName == "" && validateStoredSweepRequest(r) == nil &&
+	return slices.Contains([]string{SweepItemPending, SweepItemExcluded, SweepItemRunning, SweepItemDone, SweepItemFailed, SweepItemSkipped, SweepItemSmokeBlocked}, it.Status) &&
+		!r.LANAccess && r.Port == 0 && r.PresetName == "" && validateStoredSweepRequest(r) == nil &&
 		validateEngineArgsCredentials(it.Params.ExtraArgs) == nil && validateEngineArgsCredentials(it.Command) == nil
 }
-
 func validSweepRecord(rec SweepRecord, id string) bool {
-	if !slices.Contains([]string{SweepStateRunning, SweepStateInterrupted, SweepStateCompleted, SweepStateCancelled}, rec.State) ||
-		math.IsNaN(rec.SmokeMinPassRate) || math.IsInf(rec.SmokeMinPassRate, 0) || rec.SmokeMinPassRate < 0 || rec.SmokeMinPassRate > 1 || (!rec.SmokeEnabled && rec.SmokeMinPassRate != 0) {
-		return false
-	}
 	_, createdErr := time.Parse(time.RFC3339Nano, rec.CreatedAt)
 	hw := bytes.TrimSpace(rec.Hardware.Hardware)
-	if rec.SchemaVersion != sweepSchemaVersion || rec.ID != id || createdErr != nil || len(rec.Items) == 0 ||
-		validateStoredSweepRequest(rec.Base) != nil || len(hw) == 0 || hw[0] != '{' || !json.Valid(hw) {
-		return false
-	}
-	if rec.Mode != "" && (rec.Mode != SweepModeCombo || rec.Combo == nil || len(rec.Combo.Engines) == 0 || len(rec.Combo.Models) == 0 || rec.Combo.PromoteK <= 0) {
-		return false
-	}
-	if slices.ContainsFunc(rec.Items, func(it SweepItem) bool { return !validSweepItem(it) }) {
+	if !slices.Contains([]string{SweepStateRunning, SweepStateInterrupted, SweepStateCompleted, SweepStateCancelled}, rec.State) ||
+		math.IsNaN(rec.SmokeMinPassRate) || math.IsInf(rec.SmokeMinPassRate, 0) || rec.SmokeMinPassRate < 0 || rec.SmokeMinPassRate > 1 || (!rec.SmokeEnabled && rec.SmokeMinPassRate != 0) ||
+		rec.SchemaVersion != sweepSchemaVersion || rec.ID != id || createdErr != nil || len(rec.Items) == 0 ||
+		validateStoredSweepRequest(rec.Base) != nil || len(hw) == 0 || hw[0] != '{' || !json.Valid(hw) ||
+		(rec.Mode != "" && (rec.Mode != SweepModeCombo || rec.Combo == nil || len(rec.Combo.Engines) == 0 || len(rec.Combo.Models) == 0 || rec.Combo.PromoteK <= 0)) ||
+		slices.ContainsFunc(rec.Items, func(it SweepItem) bool { return !validSweepItem(it) }) {
 		return false
 	}
 	if r := rec.Recommendation; r != nil && r.Index != nil {
-		if _, ok := rec.ItemByIndex(*r.Index); !ok {
-			return false
-		}
+		_, ok := rec.ItemByIndex(*r.Index)
+		return ok
 	}
 	return true
 }
-
 func extractHardware(snapshot json.RawMessage) json.RawMessage {
-	var doc struct {
-		Hardware json.RawMessage `json:"hardware"`
+	if doc, ok := unjson[struct{ Hardware json.RawMessage }](snapshot); ok {
+		if h := bytes.TrimSpace(doc.Hardware); len(h) > 0 && !bytes.Equal(h, []byte("null")) {
+			return doc.Hardware
+		}
 	}
-	if json.Unmarshal(snapshot, &doc) != nil || len(bytes.TrimSpace(doc.Hardware)) == 0 || bytes.Equal(bytes.TrimSpace(doc.Hardware), []byte("null")) {
-		return nil
-	}
-	return doc.Hardware
+	return nil
 }
-
-func (s *Service) sweepsRootDir() (string, string, *ApiError) {
+func (s *Service) sweepsRootDir() (string, *ApiError) {
 	root := workspaceRoot(s.userSettings())
 	if root == nil || *root == "" {
-		return "", "", Conflict("settings_incomplete")
+		return "", Conflict("settings_incomplete")
 	}
 	canonWs, err := canonical(*root)
 	if err != nil {
-		return "", "", Err("invalid_input")
+		return "", Err("invalid_input")
 	}
 	dir := filepath.Join(canonWs, "sweeps")
 	if info, err := os.Lstat(dir); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.IsDir()) {
-		return "", "", Err("invalid_input")
+		return "", Err("invalid_input")
 	}
-	return canonWs, dir, nil
+	return dir, nil
 }
-
 func (s *Service) withSweepDB(create bool, fn func(context.Context, *store.WorkspaceDB) error) (bool, error) {
 	s.sweepIOMu.Lock()
 	defer s.sweepIOMu.Unlock()
 	return s.withWorkspaceDB("", create, fn)
 }
-
 func decodeSweepRows(hdr store.SweepRow, itemRows []store.SweepItemRow) (SweepRecord, *ApiError) {
-	var rec SweepRecord
-	if json.Unmarshal([]byte(hdr.HeaderJSON), &rec) != nil {
+	rec, ok := unjson[SweepRecord]([]byte(hdr.HeaderJSON))
+	if !ok {
 		return SweepRecord{}, Err("sweep_corrupt")
 	}
 	rec.Items = make([]SweepItem, 0, len(itemRows))
 	for _, row := range itemRows {
-		var it SweepItem
-		if json.Unmarshal([]byte(row.ItemJSON), &it) != nil {
+		it, ok := unjson[SweepItem]([]byte(row.ItemJSON))
+		if !ok {
 			return SweepRecord{}, Err("sweep_corrupt")
 		}
 		rec.Items = append(rec.Items, it)
@@ -955,7 +845,16 @@ func decodeSweepRows(hdr store.SweepRow, itemRows []store.SweepItemRow) (SweepRe
 	}
 	return rec, nil
 }
-
+func readSweepDiskFile(dir, id string) (SweepRecord, bool, bool) {
+	raw, err := os.ReadFile(filepath.Join(dir, id, "sweep.json"))
+	if err != nil {
+		return SweepRecord{}, false, false
+	}
+	if rec, ok := unjson[SweepRecord](raw); ok && rec.ID == id {
+		return rec, true, false
+	}
+	return SweepRecord{}, true, true
+}
 func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 	if rec == nil || !validSweepID(rec.ID) {
 		return Err("invalid_input")
@@ -965,7 +864,7 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 	if !validSweepRecord(next, next.ID) {
 		return Err("invalid_input")
 	}
-	if _, _, err := s.sweepsRootDir(); err != nil {
+	if _, err := s.sweepsRootDir(); err != nil {
 		return err
 	}
 	hdrCopy := next
@@ -992,67 +891,32 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 	}
 	return nil
 }
-
-func (s *Service) saveSweepItem(rec *SweepRecord, it *SweepItem) *ApiError {
-	if rec == nil || it == nil || !validSweepID(rec.ID) || !validSweepItem(*it) {
-		return Err("invalid_input")
-	}
-	if _, _, err := s.sweepsRootDir(); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(*it)
-	if err != nil {
-		return Err("internal_error")
-	}
-	updatedAt, found := now(), false
-	row := store.SweepItemRow{SweepID: rec.ID, ItemIndex: it.Index, Round: it.Round, Status: it.Status, RunID: it.RunID, ItemJSON: string(raw), UpdatedAt: updatedAt}
-	ok, dbErr := s.withSweepDB(true, func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		var uerr error
-		found, uerr = wdb.UpsertSweepItem(ctx, rec.ID, updatedAt, row)
-		return uerr
-	})
-	if !ok || dbErr != nil {
-		return Err("io_error")
-	}
-	if !found {
-		return s.saveSweep(rec)
-	}
-	rec.UpdatedAt = updatedAt
-	return nil
-}
-
 func (s *Service) readSweepByID(id string) (SweepRecord, *ApiError) {
 	var hdr store.SweepRow
 	var items []store.SweepItemRow
 	var found bool
-	ok, dbErr := s.withSweepDB(false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		var qerr error
-		hdr, items, found, qerr = wdb.GetSweep(ctx, id)
-		return qerr
+	ok, dbErr := s.withSweepDB(false, func(ctx context.Context, wdb *store.WorkspaceDB) (e error) {
+		hdr, items, found, e = wdb.GetSweep(ctx, id)
+		return e
 	})
-	if ok && dbErr != nil {
+	switch {
+	case ok && dbErr != nil:
 		return SweepRecord{}, Err("io_error")
-	}
-	if ok && found {
+	case ok && found:
 		return decodeSweepRows(hdr, items)
 	}
-	if _, dir, rerr := s.sweepsRootDir(); rerr == nil {
-		if raw, err := os.ReadFile(filepath.Join(dir, id, "sweep.json")); err == nil {
-			var rec SweepRecord
-			if json.Unmarshal(raw, &rec) == nil && rec.ID == id {
-				return rec, nil
-			}
-			return SweepRecord{}, Err("io_error")
+	if dir, err := s.sweepsRootDir(); err == nil {
+		if rec, exists, corrupt := readSweepDiskFile(dir, id); exists {
+			return rec, pick(corrupt, Err("io_error"), (*ApiError)(nil))
 		}
 	}
 	return SweepRecord{}, Err("not_found")
 }
-
 func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 	if !validSweepID(id) {
 		return SweepRecord{}, Err("invalid_input")
 	}
-	if _, _, err := s.sweepsRootDir(); err != nil {
+	if _, err := s.sweepsRootDir(); err != nil {
 		return SweepRecord{}, err
 	}
 	wasActive := s.ActiveSweepID() == id
@@ -1079,16 +943,12 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 		if merr != nil || len(meta.evidenceRuns) == 0 {
 			continue
 		}
-		var matched *ReportRun
+		idx := pick(len(meta.evidenceRuns) == 1, 0, -1)
 		if rid := strings.TrimSpace(it.RunID); rid != "" {
-			if j := slices.IndexFunc(meta.evidenceRuns, func(r ReportRun) bool { return r.Source.RunID == rid }); j >= 0 {
-				matched = &meta.evidenceRuns[j]
-			}
-		} else if len(meta.evidenceRuns) == 1 {
-			matched = &meta.evidenceRuns[0]
+			idx = slices.IndexFunc(meta.evidenceRuns, func(r ReportRun) bool { return r.Source.RunID == rid })
 		}
-		if matched != nil {
-			complete := matched.Dashboard.Quality.Complete
+		if idx >= 0 {
+			complete := meta.evidenceRuns[idx].Dashboard.Quality.Complete
 			it.Metrics.QualityComplete = &complete
 			if !complete {
 				it.Metrics.Rate = nil
@@ -1099,26 +959,23 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 	}
 	return rec, nil
 }
-
 func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
-	_, root, err := s.sweepsRootDir()
+	root, err := s.sweepsRootDir()
 	if err != nil {
 		return nil, 0, err
 	}
 	var rows []store.SweepWithItems
-	ok, dbErr := s.withSweepDB(false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		var qerr error
-		rows, qerr = wdb.ListSweeps(ctx, store.Budget{MaxRows: 10000})
-		return qerr
-	})
-	if ok && dbErr != nil {
+	if ok, dbErr := s.withSweepDB(false, func(ctx context.Context, wdb *store.WorkspaceDB) (e error) {
+		rows, e = wdb.ListSweeps(ctx, store.Budget{MaxRows: 10000})
+		return e
+	}); ok && dbErr != nil {
 		return nil, 0, Err("io_error")
 	}
-	type item struct {
+	type entry struct {
 		rec     SweepRecord
 		created time.Time
 	}
-	var listed []item
+	var listed []entry
 	seen, skipped := map[string]bool{}, 0
 	addRec := func(rec SweepRecord) {
 		if seen[rec.ID] {
@@ -1129,7 +986,7 @@ func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 			rec.State = SweepStateInterrupted
 		}
 		t, _ := time.Parse(time.RFC3339Nano, rec.CreatedAt)
-		listed = append(listed, item{rec, t})
+		listed = append(listed, entry{rec, t})
 	}
 	for _, row := range rows {
 		if rec, derr := decodeSweepRows(row.Header, row.Items); derr != nil {
@@ -1140,15 +997,13 @@ func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 	}
 	if entries, rerr := os.ReadDir(root); rerr == nil {
 		for _, ent := range entries {
-			if !ent.IsDir() || !validSweepID(ent.Name()) || seen[ent.Name()] {
-				continue
-			}
-			if raw, err := os.ReadFile(filepath.Join(root, ent.Name(), "sweep.json")); err == nil {
-				var rec SweepRecord
-				if json.Unmarshal(raw, &rec) == nil && rec.ID == ent.Name() {
-					addRec(rec)
-				} else {
-					skipped++
+			if ent.IsDir() && validSweepID(ent.Name()) && !seen[ent.Name()] {
+				if rec, exists, corrupt := readSweepDiskFile(root, ent.Name()); exists {
+					if corrupt {
+						skipped++
+					} else {
+						addRec(rec)
+					}
 				}
 			}
 		}
@@ -1161,8 +1016,6 @@ func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 	return out, skipped, nil
 }
 
-// --- Runner, Smoke Gate & Combo Promotion ---
-
 type sweepItemOutcome int
 
 const (
@@ -1172,7 +1025,6 @@ const (
 )
 
 func (s *Service) ActiveSweepID() string { s.mu.Lock(); defer s.mu.Unlock(); return s.activeSweep }
-
 func (s *Service) CancelSweep(id string) *ApiError {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1183,35 +1035,20 @@ func (s *Service) CancelSweep(id string) *ApiError {
 	s.sweepCancel()
 	return nil
 }
-
-func (s *Service) publishSweepUpdate(rec *SweepRecord) {
+func (s *Service) persistSweep(rec *SweepRecord) bool {
+	if err := s.saveSweep(rec); err != nil {
+		log.Printf("sweep %s: save failed: %s", rec.ID, err.Code)
+		return false
+	}
 	payload := map[string]any{"id": rec.ID, "state": rec.State}
 	if rec.Combo != nil && len(rec.Combo.Models) == 1 && strings.TrimSpace(rec.Combo.Models[0]) != "" {
 		payload["label"] = strings.TrimSpace(rec.Combo.Models[0])
 	} else if rec.Combo == nil && strings.TrimSpace(rec.Base.Model) != "" {
 		payload["label"] = strings.TrimSpace(rec.Base.Model)
 	}
-	_ = s.Bus.Publish("sweep.updated", payload)
-}
-
-func (s *Service) persistSweep(rec *SweepRecord) bool {
-	if err := s.saveSweep(rec); err != nil {
-		log.Printf("sweep %s: save failed: %s", rec.ID, err.Code)
-		return false
-	}
-	s.publishSweepUpdate(rec)
+	s.pub("sweep.updated", payload)
 	return true
 }
-
-func (s *Service) persistSweepItem(rec *SweepRecord, it *SweepItem) bool {
-	if err := s.saveSweepItem(rec, it); err != nil {
-		log.Printf("sweep %s: save item %d failed: %s", rec.ID, it.Index, err.Code)
-		return false
-	}
-	s.publishSweepUpdate(rec)
-	return true
-}
-
 func (s *Service) launchSweep(claim *sweepClaim, rec *SweepRecord) SweepRecord {
 	out := clone(*rec)
 	go func() {
@@ -1222,12 +1059,11 @@ func (s *Service) launchSweep(claim *sweepClaim, rec *SweepRecord) SweepRecord {
 	}()
 	return out
 }
-
 func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepRecord, *ApiError) {
-	if ctx.Err() != nil {
+	switch {
+	case ctx.Err() != nil:
 		return SweepRecord{}, Err("cancelled")
-	}
-	if math.IsNaN(req.SpeedFloorTPS) || math.IsInf(req.SpeedFloorTPS, 0) || req.SpeedFloorTPS < 0 {
+	case math.IsNaN(req.SpeedFloorTPS) || math.IsInf(req.SpeedFloorTPS, 0) || req.SpeedFloorTPS < 0:
 		return SweepRecord{}, Err("invalid_input")
 	}
 	req = clone(req)
@@ -1247,7 +1083,7 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 			return SweepRecord{}, Err("invalid_input")
 		}
 	}
-	if _, _, err := s.sweepsRootDir(); err != nil {
+	if _, err := s.sweepsRootDir(); err != nil {
 		return SweepRecord{}, err
 	}
 	nodeID := cmp.Or(strings.TrimSpace(req.NodeID), LocalNodeID)
@@ -1256,54 +1092,47 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 			return SweepRecord{}, err
 		}
 	}
-	rec := SweepRecord{
-		ID: uuid(), NodeID: nodeID, State: SweepStateRunning, CreatedAt: now(), Base: req.Base, Axes: req.Axes,
-		Bundle: SweepBundle, ReasoningMode: mode, SpeedFloorTPS: req.SpeedFloorTPS, SmokeEnabled: req.SmokeEnabled, SmokeMinPassRate: req.SmokeMinPassRate,
+	rec := SweepRecord{ID: uuid(), NodeID: nodeID, State: SweepStateRunning, CreatedAt: now(), Base: req.Base, Axes: req.Axes, Bundle: SweepBundle, ReasoningMode: mode, SpeedFloorTPS: req.SpeedFloorTPS, SmokeEnabled: req.SmokeEnabled, SmokeMinPassRate: req.SmokeMinPassRate}
+	engines := []string{req.Base.Engine}
+	var comboReq SweepComboRequest
+	if req.Combo != nil {
+		var err *ApiError
+		if comboReq, err = NormalizeSweepComboRequest(*req.Combo); err != nil {
+			return SweepRecord{}, err
+		}
+		rec.Mode, rec.Axes, engines = SweepModeCombo, nil, comboReq.Engines
+		rec.Combo = &SweepCombo{Engines: comboReq.Engines, Models: comboReq.Models, ContextSize: comboReq.ContextSize, PromoteK: comboReq.PromoteK, TieQuestions: SweepTieQuestions, Round2Axes: comboReq.Round2Axes}
 	}
-	var engines []string
-	var planFn func() (string, []SweepItem, *ApiError)
-	if req.Combo == nil {
-		engines = []string{req.Base.Engine}
-		planFn = func() (string, []SweepItem, *ApiError) {
+	planFn := func() (string, []SweepItem, *ApiError) {
+		var fam string
+		var planItems []SweepPlanItem
+		round := sweepComboRound
+		if req.Combo == nil {
 			plan, err := s.PlanSweepOn(rec.NodeID, SweepPlanRequest{Base: req.Base, Axes: req.Axes})
 			if err != nil {
 				return "", nil, err
 			}
-			items, pending := make([]SweepItem, 0, len(plan.Items)), 0
-			for _, it := range plan.Items {
-				si := SweepItem{SweepPlanItem: it, Round: sweepParamRound}
-				annotateSweepItemArgs(plan.Family, &si)
-				items = append(items, si)
-				if it.Status == SweepItemPending {
-					pending++
-				}
-			}
-			if pending == 0 {
-				return "", nil, Err("sweep_nothing_to_run")
-			}
-			return plan.Family, items, nil
-		}
-	} else {
-		combo, err := NormalizeSweepComboRequest(*req.Combo)
-		if err != nil {
-			return SweepRecord{}, err
-		}
-		rec.Mode, rec.Axes = SweepModeCombo, nil
-		rec.Combo = &SweepCombo{Engines: combo.Engines, Models: combo.Models, ContextSize: combo.ContextSize, PromoteK: combo.PromoteK, TieQuestions: SweepTieQuestions, Round2Axes: combo.Round2Axes}
-		engines = combo.Engines
-		planFn = func() (string, []SweepItem, *ApiError) {
-			plan, err := s.PlanSweepCombosOn(rec.NodeID, combo)
+			fam, planItems, round = plan.Family, plan.Items, sweepParamRound
+		} else {
+			plan, err := s.PlanSweepCombosOn(rec.NodeID, comboReq)
 			if err != nil {
 				return "", nil, err
 			}
-			items := make([]SweepItem, 0, len(plan.Items))
-			for _, it := range plan.Items {
-				si := SweepItem{SweepPlanItem: it, Round: sweepComboRound}
-				annotateSweepItemArgs(it.Family, &si)
-				items = append(items, si)
-			}
-			return "", items, nil
+			planItems = plan.Items
 		}
+		items, pending := make([]SweepItem, 0, len(planItems)), 0
+		for _, it := range planItems {
+			si := SweepItem{SweepPlanItem: it, Round: round}
+			annotateSweepItemArgs(cmp.Or(fam, it.Family), &si)
+			items = append(items, si)
+			if it.Status == SweepItemPending {
+				pending++
+			}
+		}
+		if req.Combo == nil && pending == 0 {
+			return "", nil, Err("sweep_nothing_to_run")
+		}
+		return fam, items, nil
 	}
 	claim, err := s.claimSweepOn(rec.ID, nodeID, req.StopRunningServices, req.ConfirmedStopServices...)
 	if err != nil {
@@ -1318,12 +1147,7 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 	}
 	hwCtx, hwCancel := context.WithTimeout(prepCtx, 2*sweepHardwareTimeout)
 	defer hwCancel()
-	firstHW, hwRefreshed, err := SweepHardware{}, true, (*ApiError)(nil)
-	if firstErr == nil {
-		firstHW, hwRefreshed, err = s.captureSweepHardwareRecentOn(hwCtx, rec.NodeID, engines)
-	} else {
-		firstHW, err = s.captureSweepHardwareOn(hwCtx, rec.NodeID, engines, time.Now())
-	}
+	firstHW, hwRefreshed, err := s.captureSweepHardware(hwCtx, rec.NodeID, engines, time.Now(), firstErr == nil)
 	if err != nil {
 		return abort(err)
 	}
@@ -1333,12 +1157,12 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 		}
 	}
 	stoppedAt := time.Now()
-	stoppedAny, err := s.clearNodeForSweepChangedOn(prepCtx, rec.NodeID, claim.id, req.StopRunningServices, req.ConfirmedStopServices)
+	stoppedAny, err := s.clearNodeForSweep(prepCtx, rec.NodeID, claim.id, req.StopRunningServices, req.ConfirmedStopServices)
 	if err != nil {
 		return abort(err)
 	}
 	if stoppedAny {
-		if rec.Hardware, err = s.captureSweepHardwareOn(hwCtx, rec.NodeID, engines, stoppedAt); err != nil {
+		if rec.Hardware, _, err = s.captureSweepHardware(hwCtx, rec.NodeID, engines, stoppedAt, false); err != nil {
 			return abort(err)
 		}
 		if family, items, err = planFn(); err != nil {
@@ -1362,7 +1186,6 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 	}
 	return s.launchSweep(claim, &rec), nil
 }
-
 func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool, confirmedStop ...string) (SweepRecord, *ApiError) {
 	if ctx.Err() != nil {
 		return SweepRecord{}, Err("cancelled")
@@ -1387,28 +1210,22 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 				continue
 			}
 		}
-		if err := validateStandaloneStartRequest(it.Request); err != nil {
-			return SweepRecord{}, err
-		}
-		if HasForbiddenStandaloneExtraArgs(it.Request.ExtraArgs) {
-			return SweepRecord{}, Err("invalid_input")
-		}
-		if err := target.PreflightItem(it.Request); err != nil {
+		if err := cmp.Or(validateStandaloneStartRequest(it.Request), pick(HasForbiddenStandaloneExtraArgs(it.Request.ExtraArgs), Err("invalid_input"), (*ApiError)(nil)), target.PreflightItem(it.Request)); err != nil {
 			return SweepRecord{}, err
 		}
 	}
-	if s.Closing() {
+	switch {
+	case s.Closing():
 		return SweepRecord{}, Err("service_closing")
-	}
-	if s.ActiveSweepID() != "" {
+	case s.ActiveSweepID() != "":
 		return SweepRecord{}, Conflict("sweep_active")
 	}
 	if !isLocalNode(rec.NodeID) {
 		for _, it := range rec.Items {
-			for _, id := range append([]string{it.TaskID, it.SmokeTaskID}, it.PriorTaskIDs...) {
-				if task, ok := target.RunTask(id); id != "" && ok && !terminal(task.State) {
-					target.CancelRun(id)
-					s.awaitSweepRunTerminal(target, id)
+			for _, tid := range append([]string{it.TaskID, it.SmokeTaskID}, it.PriorTaskIDs...) {
+				if task, ok := target.RunTask(tid); tid != "" && ok && !terminal(task.State) {
+					target.CancelRun(tid)
+					s.awaitSweepRunTerminal(target, tid)
 				}
 			}
 		}
@@ -1426,10 +1243,7 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	}
 	rec = fresh
 	cancelPrep := func(savedRunning bool) (SweepRecord, *ApiError) {
-		s.mu.Lock()
-		userCancel := s.sweepUserCancelled
-		s.mu.Unlock()
-		if userCancel || (ctx.Err() != nil && s.ctx.Err() == nil) {
+		if withMu(&s.mu, func() bool { return s.sweepUserCancelled }) || (ctx.Err() != nil && s.ctx.Err() == nil) {
 			skipOpenSweepItems(&rec, 0, true, true)
 			rec.State = SweepStateCancelled
 			s.persistSweep(&rec)
@@ -1440,7 +1254,7 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 		s.abortClaim(claim)
 		return SweepRecord{}, Err("cancelled")
 	}
-	if _, err := s.clearNodeForSweepChangedOn(prepCtx, rec.NodeID, id, stopRunning, confirmedStop); err != nil {
+	if _, err := s.clearNodeForSweep(prepCtx, rec.NodeID, id, stopRunning, confirmedStop); err != nil {
 		if err.Code == "cancelled" || prepCtx.Err() != nil {
 			return cancelPrep(false)
 		}
@@ -1460,7 +1274,6 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	}
 	return s.launchSweep(claim, &rec), nil
 }
-
 func skipOpenSweepItems(rec *SweepRecord, from int, includeRunning, setFinished bool) {
 	for j := from; j < len(rec.Items); j++ {
 		if it := &rec.Items[j]; it.Status == SweepItemPending || (includeRunning && it.Status == SweepItemRunning) {
@@ -1471,7 +1284,6 @@ func skipOpenSweepItems(rec *SweepRecord, from int, includeRunning, setFinished 
 		}
 	}
 }
-
 func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 	target := s.sweepTargetFor(rec.NodeID)
 	for i := 0; ; i++ {
@@ -1491,18 +1303,15 @@ func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 				rec.Items[i].Error, outcome = Err("node_offline"), sweepItemAbort
 			} else if rec.Items[i].Error != nil && rec.Items[i].Error.Code == "dirty_service_requires_bound_recovery" {
 				rec.Items[i].Status, rec.Items[i].Error = SweepItemPending, nil
-				outcome = sweepItemAbort
-				if ctx.Err() != nil {
-					outcome = sweepItemCancelled
-				}
+				outcome = pick(ctx.Err() != nil, sweepItemCancelled, sweepItemAbort)
 			}
 		}
-		if outcome == sweepItemAbort {
+		switch outcome {
+		case sweepItemAbort:
 			rec.State = SweepStateInterrupted
 			s.persistSweep(rec)
 			return
-		}
-		if outcome == sweepItemCancelled {
+		case sweepItemCancelled:
 			s.finishCancelledSweep(rec, i)
 			return
 		}
@@ -1512,12 +1321,8 @@ func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 	rec.Recommendation = rec.EffectiveRecommendation()
 	s.persistSweep(rec)
 }
-
 func (s *Service) finishCancelledSweep(rec *SweepRecord, from int) {
-	s.mu.Lock()
-	userCancel := s.sweepUserCancelled
-	s.mu.Unlock()
-	if !userCancel {
+	if !withMu(&s.mu, func() bool { return s.sweepUserCancelled }) {
 		if !rec.awaitingPromotion() && !slices.ContainsFunc(rec.Items, func(it SweepItem) bool { return it.Status == SweepItemPending || it.Status == SweepItemRunning }) {
 			s.refreshSweepPairedFlips(rec)
 			rec.State = SweepStateCompleted
@@ -1530,7 +1335,6 @@ func (s *Service) finishCancelledSweep(rec *SweepRecord, from int) {
 	rec.State = SweepStateCancelled
 	s.persistSweep(rec)
 }
-
 func (s *Service) promoteSweep(t sweepTarget, rec *SweepRecord) bool {
 	if !rec.awaitingPromotion() {
 		return false
@@ -1570,21 +1374,22 @@ func (s *Service) promoteSweep(t sweepTarget, rec *SweepRecord) bool {
 	s.persistSweep(rec)
 	return added
 }
-
 func appendUniqueStr(dst []string, val string) []string {
 	if val != "" && !slices.Contains(dst, val) {
 		return append(dst, val)
 	}
 	return dst
 }
-
 func resetSweepItemFullRun(it *SweepItem) {
 	it.PriorTaskIDs, it.PriorRunIDs, it.PriorRunPaths = appendUniqueStr(it.PriorTaskIDs, it.TaskID), appendUniqueStr(it.PriorRunIDs, it.RunID), appendUniqueStr(it.PriorRunPaths, it.RunPath)
 	it.Error, it.LogTail, it.Metrics, it.Command, it.PairedFlips, it.NoiseReasons = nil, nil, nil, nil, nil, nil
 	it.ServiceID, it.TaskID, it.RunID, it.RunPath, it.ReportPath, it.Exclusivity, it.NoiseStatus = "", "", "", "", "", "", ""
 	it.ParamMismatchCount, it.ParamUnverifiedCount = 0, 0
 }
-
+func cleanSweepLogTail(t sweepTarget, serviceID string) []string {
+	lines := t.LogTail(serviceID)
+	return extractCleanTailLines(strings.Join(lines, "\n"), len(lines))
+}
 func (s *Service) execSweepRunStage(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem, ready EngineState, bundle string, smoke bool) (RunTask, *ApiError, sweepItemOutcome) {
 	taskIDDst, runIDDst, runPathDst := &it.TaskID, &it.RunID, &it.RunPath
 	if smoke {
@@ -1592,17 +1397,10 @@ func (s *Service) execSweepRunStage(ctx context.Context, t sweepTarget, rec *Swe
 	}
 	taskID, err := t.StartRun(ctx, rec.ID, ready, it.Request, bundle, rec.ReasoningMode)
 	if err != nil {
-		if ctx.Err() != nil {
-			return RunTask{}, nil, sweepItemCancelled
-		}
-		return RunTask{}, err, sweepItemNext
+		return RunTask{}, pick(ctx.Err() != nil, (*ApiError)(nil), err), pick(ctx.Err() != nil, sweepItemCancelled, sweepItemNext)
 	}
 	*taskIDDst = taskID
-	persisted := s.persistSweepItem(rec, it)
-	if smoke {
-		persisted = s.persistSweep(rec)
-	}
-	if !persisted {
+	if !s.persistSweep(rec) {
 		t.CancelRun(taskID)
 		final, _ := s.awaitSweepRunTerminal(t, taskID)
 		s.noteSweepRun(rec, it, runIDDst, runPathDst, final)
@@ -1617,29 +1415,22 @@ func (s *Service) execSweepRunStage(ctx context.Context, t sweepTarget, rec *Swe
 	}
 	return task, nil, sweepItemNext
 }
-
 func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRecord, i int) (outcome sweepItemOutcome) {
 	it := &rec.Items[i]
 	fail := func(err *ApiError) sweepItemOutcome {
 		it.Status, it.Error, it.FinishedAt = SweepItemFailed, err, now()
-		if !s.persistSweepItem(rec, it) {
-			return sweepItemAbort
-		}
-		return sweepItemNext
+		return pick(s.persistSweep(rec), sweepItemNext, sweepItemAbort)
 	}
 	if done, out := s.prepareSweepItemResume(ctx, t, rec, it); done {
 		return out
 	}
 	it.Status, it.StartedAt = SweepItemRunning, cmp.Or(it.StartedAt, now())
-	if !s.persistSweepItem(rec, it) {
+	if !s.persistSweep(rec) {
 		return sweepItemAbort
 	}
 	svc, command, err := t.StartService(ctx, rec.ID, it.Request)
 	if err != nil {
-		if ctx.Err() != nil {
-			return sweepItemCancelled
-		}
-		return fail(err)
+		return pick(ctx.Err() != nil, sweepItemCancelled, fail(err))
 	}
 	it.Command, it.ServiceID = command, svc.ServiceID
 	defer func() {
@@ -1647,72 +1438,63 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 			outcome = sweepItemAbort
 		}
 	}()
-	if ctx.Err() != nil {
+	switch {
+	case ctx.Err() != nil:
 		return sweepItemCancelled
-	}
-	if !s.persistSweepItem(rec, it) {
+	case !s.persistSweep(rec):
 		return sweepItemAbort
 	}
 	ready, err := t.WaitReady(ctx, svc.ServiceID)
-	if ctx.Err() != nil {
+	switch {
+	case ctx.Err() != nil:
 		return sweepItemCancelled
-	}
-	if err != nil {
-		lines := t.LogTail(svc.ServiceID)
-		it.LogTail = extractCleanTailLines(strings.Join(lines, "\n"), len(lines))
+	case err != nil:
+		it.LogTail = cleanSweepLogTail(t, svc.ServiceID)
 		return fail(err)
 	}
 	if rec.SmokeEnabled && !it.SmokePassed {
 		if _, stageErr, res := s.execSweepRunStage(ctx, t, rec, it, ready, SweepSmokeBundle, true); res != sweepItemNext {
 			return res
 		} else if stageErr != nil {
-			lines := t.LogTail(ready.ServiceID)
-			it.LogTail = extractCleanTailLines(strings.Join(lines, "\n"), len(lines))
+			it.LogTail = cleanSweepLogTail(t, ready.ServiceID)
 			return s.failOrBlockSmoke(t, rec, it, SweepSmokeReasonRunFailed, stageErr)
 		}
-		if passed, out := s.finishSweepSmokeReport(ctx, t, rec, it); !passed {
+		if passed, out := s.finishSweepStageReport(ctx, t, rec, it, true); !passed {
 			return out
 		}
 	}
 	if _, stageErr, res := s.execSweepRunStage(ctx, t, rec, it, ready, cmp.Or(strings.TrimSpace(rec.Bundle), SweepBundle), false); res != sweepItemNext {
 		return res
 	} else if stageErr != nil {
-		lines := t.LogTail(svc.ServiceID)
-		it.LogTail = extractCleanTailLines(strings.Join(lines, "\n"), len(lines))
+		it.LogTail = cleanSweepLogTail(t, svc.ServiceID)
 		return fail(stageErr)
 	}
-	return s.finishSweepReport(ctx, t, rec, it)
+	_, out := s.finishSweepStageReport(ctx, t, rec, it, false)
+	return out
 }
-
 func (s *Service) failOrBlockSmoke(t sweepTarget, rec *SweepRecord, it *SweepItem, reason string, err *ApiError) sweepItemOutcome {
 	if !t.Online() || (err != nil && err.Code == "dirty_service_requires_bound_recovery") {
 		it.Status, it.Error, it.FinishedAt = SweepItemFailed, err, now()
 	} else {
 		it.Status, it.SmokePassed, it.SmokeReason, it.Error, it.FinishedAt = SweepItemSmokeBlocked, false, reason, err, now()
 	}
-	if !s.persistSweep(rec) {
-		return sweepItemAbort
-	}
-	return sweepItemNext
+	return pick(s.persistSweep(rec), sweepItemNext, sweepItemAbort)
 }
-
 func (s *Service) prepareSweepItemResume(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem) (bool, sweepItemOutcome) {
 	checkComplete := func(runPath string) (bool, sweepItemOutcome, bool) {
 		complete, err := t.RunComplete(runPath)
 		if ctx.Err() != nil {
 			return true, sweepItemCancelled, false
 		}
-		if err != nil {
-			return true, sweepItemAbort, false
-		}
-		return false, sweepItemNext, complete
+		return err != nil, pick(err != nil, sweepItemAbort, sweepItemNext), complete
 	}
 	if it.Status == SweepItemRunning && (!rec.SmokeEnabled || it.SmokePassed) {
 		if it.RunPath != "" {
 			if done, out, ok := checkComplete(it.RunPath); done {
 				return true, out
 			} else if ok {
-				return true, s.finishSweepReport(ctx, t, rec, it)
+				_, out := s.finishSweepStageReport(ctx, t, rec, it, false)
+				return true, out
 			}
 		}
 		resetSweepItemFullRun(it)
@@ -1722,14 +1504,11 @@ func (s *Service) prepareSweepItemResume(ctx context.Context, t sweepTarget, rec
 		if done, out, ok := checkComplete(it.SmokeRunPath); done {
 			return true, out
 		} else if ok {
-			if passed, out := s.finishSweepSmokeReport(ctx, t, rec, it); !passed {
+			if passed, out := s.finishSweepStageReport(ctx, t, rec, it, true); !passed {
 				return true, out
 			}
 			resetSweepItemFullRun(it)
-			if !s.persistSweep(rec) {
-				return true, sweepItemAbort
-			}
-			return false, sweepItemNext
+			return !s.persistSweep(rec), sweepItemAbort
 		}
 	}
 	if rec.SmokeEnabled {
@@ -1739,14 +1518,33 @@ func (s *Service) prepareSweepItemResume(ctx context.Context, t sweepTarget, rec
 	resetSweepItemFullRun(it)
 	return false, sweepItemNext
 }
-
-func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem) sweepItemOutcome {
-	res, err := t.Report(ctx, it.RunPath)
+func (s *Service) finishSweepStageReport(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem, smoke bool) (bool, sweepItemOutcome) {
+	res, err := t.Report(ctx, pickStr(smoke, it.SmokeRunPath, it.RunPath))
 	if ctx.Err() != nil {
-		return sweepItemCancelled
+		return false, sweepItemCancelled
+	}
+	it.Exclusivity = mergeExclusivity(it.Exclusivity, res.Exclusivity)
+	if smoke {
+		it.SmokeReportPath, it.SmokeRunID = res.ReportPath, cmp.Or(it.SmokeRunID, res.RunID)
+		if err != nil {
+			return false, s.failOrBlockSmoke(t, rec, it, SweepSmokeReasonQualityMissing, err)
+		}
+		m, minRate, reason := res.Metrics, cmp.Or(rec.SmokeMinPassRate, SweepDefaultSmokeMinPassRate), ""
+		it.SmokeMetrics = &m
+		if m.Passed == nil || m.Valid == nil || *m.Valid <= 0 || (m.QualityComplete != nil && !*m.QualityComplete) {
+			reason = SweepSmokeReasonQualityMissing
+		} else if float64(*m.Passed)/float64(*m.Valid) < minRate {
+			reason = SweepSmokeReasonBelowThreshold
+		}
+		if reason != "" {
+			it.Status, it.SmokePassed, it.SmokeReason, it.FinishedAt = SweepItemSmokeBlocked, false, reason, now()
+			return false, pick(s.persistSweep(rec), sweepItemNext, sweepItemAbort)
+		}
+		it.SmokePassed, it.SmokeReason = true, ""
+		ok := s.persistSweep(rec)
+		return ok, pick(ok, sweepItemNext, sweepItemAbort)
 	}
 	it.ReportPath, it.RunID = res.ReportPath, cmp.Or(it.RunID, res.RunID)
-	it.Exclusivity = mergeExclusivity(it.Exclusivity, res.Exclusivity)
 	if err != nil {
 		it.Status, it.Error, it.FinishedAt = SweepItemFailed, err, now()
 	} else {
@@ -1755,55 +1553,11 @@ func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *Swe
 		s.collectSweepItemTuningWithReport(rec, it, &res)
 		s.refreshSweepPairedFlips(rec)
 	}
-	if !s.persistSweep(rec) {
-		return sweepItemAbort
-	}
-	return sweepItemNext
+	return err == nil, pick(s.persistSweep(rec), sweepItemNext, sweepItemAbort)
 }
-
-func (s *Service) finishSweepSmokeReport(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem) (bool, sweepItemOutcome) {
-	res, err := t.Report(ctx, it.SmokeRunPath)
-	if ctx.Err() != nil {
-		return false, sweepItemCancelled
-	}
-	it.SmokeReportPath, it.SmokeRunID = res.ReportPath, cmp.Or(it.SmokeRunID, res.RunID)
-	it.Exclusivity = mergeExclusivity(it.Exclusivity, res.Exclusivity)
-	if err != nil {
-		return false, s.failOrBlockSmoke(t, rec, it, SweepSmokeReasonQualityMissing, err)
-	}
-	m := res.Metrics
-	it.SmokeMetrics = &m
-	minRate := cmp.Or(rec.SmokeMinPassRate, SweepDefaultSmokeMinPassRate)
-	reason := ""
-	if m.Passed == nil || m.Valid == nil || *m.Valid <= 0 || (m.QualityComplete != nil && !*m.QualityComplete) {
-		reason = SweepSmokeReasonQualityMissing
-	} else if float64(*m.Passed)/float64(*m.Valid) < minRate {
-		reason = SweepSmokeReasonBelowThreshold
-	}
-	if reason != "" {
-		it.Status, it.SmokePassed, it.SmokeReason, it.FinishedAt = SweepItemSmokeBlocked, false, reason, now()
-		if !s.persistSweep(rec) {
-			return false, sweepItemAbort
-		}
-		return false, sweepItemNext
-	}
-	it.SmokePassed, it.SmokeReason = true, ""
-	if !s.persistSweep(rec) {
-		return false, sweepItemAbort
-	}
-	return true, sweepItemNext
-}
-
 func mergeExclusivity(cur, next string) string {
-	if next == "" {
-		return cur
-	}
-	if cur == "" {
-		return next
-	}
-	return mergeExclusivityStatus(cur, next)
+	return pickStr(cur == "" || next == "", cmp.Or(next, cur), mergeExclusivityStatus(cur, next))
 }
-
 func (s *Service) pollUntil(ctx context.Context, interval time.Duration, check func() bool) bool {
 	wake, unsub := s.subscribeBusWake()
 	defer unsub()
@@ -1821,7 +1575,6 @@ func (s *Service) pollUntil(ctx context.Context, interval time.Duration, check f
 		}
 	}
 }
-
 func (s *Service) noteSweepRun(rec *SweepRecord, it *SweepItem, runID, runPath *string, task RunTask) bool {
 	if id := str(task.RunId); id != "" && runID != nil {
 		*runID = id
@@ -1829,36 +1582,29 @@ func (s *Service) noteSweepRun(rec *SweepRecord, it *SweepItem, runID, runPath *
 	it.Exclusivity = mergeExclusivity(it.Exclusivity, task.Exclusivity)
 	if p := str(task.RunPath); p != "" && runPath != nil && p != *runPath {
 		*runPath = p
-		return s.persistSweepItem(rec, it)
+		return s.persistSweep(rec)
 	}
 	return true
 }
-
 func (s *Service) waitSweepRun(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem, taskID string, runID, runPath *string) (RunTask, sweepItemOutcome) {
 	var outTask RunTask
 	var outRes sweepItemOutcome
-	done := s.pollUntil(ctx, 50*time.Millisecond, func() bool {
+	if s.pollUntil(ctx, 50*time.Millisecond, func() bool {
 		task, ok := t.RunTask(taskID)
-		if !ok {
+		switch {
+		case !ok:
 			outTask, outRes = RunTask{State: "failed", Error: Err("run_incomplete")}, sweepItemNext
-			return true
-		}
-		if !s.noteSweepRun(rec, it, runID, runPath, task) {
+		case !s.noteSweepRun(rec, it, runID, runPath, task):
 			t.CancelRun(taskID)
 			s.awaitSweepRunTerminal(t, taskID)
 			outTask, outRes = task, sweepItemAbort
-			return true
+		case terminal(task.State):
+			outTask, outRes = task, pick(ctx.Err() != nil && task.State == "cancelled", sweepItemCancelled, sweepItemNext)
+		default:
+			return false
 		}
-		if terminal(task.State) {
-			outTask, outRes = task, sweepItemNext
-			if ctx.Err() != nil && task.State == "cancelled" {
-				outRes = sweepItemCancelled
-			}
-			return true
-		}
-		return false
-	})
-	if done {
+		return true
+	}) {
 		return outTask, outRes
 	}
 	t.CancelRun(taskID)
@@ -1866,17 +1612,16 @@ func (s *Service) waitSweepRun(ctx context.Context, t sweepTarget, rec *SweepRec
 	s.noteSweepRun(rec, it, runID, runPath, final)
 	if !stopped {
 		it.Status, it.Error, it.FinishedAt = SweepItemFailed, Err("run_stop_timeout"), now()
-		s.persistSweepItem(rec, it)
+		s.persistSweep(rec)
 		return final, sweepItemAbort
 	}
 	return final, sweepItemCancelled
 }
-
 func (s *Service) awaitSweepRunTerminal(t sweepTarget, taskID string) (RunTask, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), sweepStopTimeout)
 	defer cancel()
 	var out RunTask
-	ok := s.pollUntil(ctx, 25*time.Millisecond, func() bool {
+	return out, s.pollUntil(ctx, 25*time.Millisecond, func() bool {
 		task, found := t.RunTask(taskID)
 		if !found || terminal(task.State) {
 			out = task
@@ -1884,9 +1629,7 @@ func (s *Service) awaitSweepRunTerminal(t sweepTarget, taskID string) (RunTask, 
 		}
 		return false
 	})
-	return out, ok
 }
-
 func (s *Service) stopSweepService(t sweepTarget, rec *SweepRecord, it *SweepItem, serviceID string) bool {
 	closing := s.Closing()
 	stopCtx, cancel := context.WithTimeout(context.Background(), pick(closing, sweepShutdownStopTimeout, sweepStopTimeout))
@@ -1914,37 +1657,39 @@ func (s *Service) stopSweepService(t sweepTarget, rec *SweepRecord, it *SweepIte
 		if it.Status != SweepItemFailed {
 			it.Status, it.Error, it.FinishedAt = SweepItemFailed, err, now()
 		}
-		s.persistSweepItem(rec, it)
+		s.persistSweep(rec)
 		return false
 	}
 	return true
 }
 
-// --- Targets, Node Coordination & Hardware Capture ---
-
 type sweepCallerKey struct{}
-
 type sweepClaim struct {
 	id     string
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
 }
-
+type sweepNodeSnapshot struct {
+	dev                    DeviceResponse
+	platform, osName, arch string
+	engines                []EngineAsset
+	models                 []ModelAsset
+	services               []EngineState
+	jobs                   []RemoteNodeJob
+}
 type sweepPlanSource struct {
 	platform string
 	engines  []EngineAsset
 	models   []ModelAsset
 	budget   func(StandaloneStartRequest) ServiceMemoryBudget
 }
-
 type sweepReport struct {
 	ReportPath, RunID, Exclusivity string
 	Metrics                        ReportCompareMetrics
 	HasTuningSnapshot              bool
 	StartupObs, MeasurementContext map[string]any
 }
-
 type sweepTarget interface {
 	Online() bool
 	PreflightItem(req StandaloneStartRequest) *ApiError
@@ -1964,7 +1709,6 @@ func withSweepCaller(ctx context.Context, sweepID string) context.Context {
 	return context.WithValue(ctx, sweepCallerKey{}, sweepID)
 }
 func isLocalNode(nodeID string) bool { return nodeID == "" || nodeID == LocalNodeID }
-
 func (s *Service) subscribeBusWake() (<-chan struct{}, func()) {
 	if s != nil && s.Bus != nil {
 		w, u, _ := s.Bus.Subscribe()
@@ -1972,56 +1716,50 @@ func (s *Service) subscribeBusWake() (<-chan struct{}, func()) {
 	}
 	return nil, func() {}
 }
-
 func (s *Service) nodeSweepGuard(ctx context.Context, nodeID string) *ApiError {
 	caller, _ := ctx.Value(sweepCallerKey{}).(string)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.activeSweep != "" && s.activeSweepNode == nodeID && caller != s.activeSweep {
-		return Conflict("sweep_active")
-	}
-	return nil
+	return withMu(&s.mu, func() *ApiError {
+		return pick(s.activeSweep != "" && s.activeSweepNode == nodeID && caller != s.activeSweep, Conflict("sweep_active"), (*ApiError)(nil))
+	})
 }
-
 func (s *Service) sweepTargetFor(nodeID string) sweepTarget {
 	if s.sweepTarget != nil {
 		return s.sweepTarget
 	}
-	if isLocalNode(nodeID) {
-		return localSweepTarget{s: s}
-	}
-	return remoteSweepTarget{s: s, nodeID: nodeID}
+	return nodeSweepTarget{s: s, nodeID: cmp.Or(strings.TrimSpace(nodeID), LocalNodeID)}
 }
-
 func (s *Service) onlineNode(nodeID string) (NodeSnapshot, *ApiError) {
 	snap, err := s.Node(nodeID)
-	if err != nil {
-		return NodeSnapshot{}, err
-	}
-	if !snap.Online {
-		return snap, Err("node_offline")
-	}
-	return snap, nil
+	return snap, cmp.Or(err, pick(!snap.Online, Err("node_offline"), (*ApiError)(nil)))
 }
-
+func (s *Service) sweepNodeData(nodeID string, requireOnline bool) (sweepNodeSnapshot, *ApiError) {
+	if isLocalNode(nodeID) {
+		reg := s.Registry()
+		return sweepNodeSnapshot{dev: s.Device(), platform: CurrentPlatform(), osName: goruntime.GOOS, arch: goruntime.GOARCH, engines: reg.Engines, models: reg.Models}, nil
+	}
+	snap, err := s.Node(nodeID)
+	if err != nil || (requireOnline && !snap.Online) {
+		return sweepNodeSnapshot{}, cmp.Or(err, Err("node_offline"))
+	}
+	reg, _, _ := projectNodeRegistry(snap)
+	osName, arch, _ := strings.Cut(snap.Record.Platform, "/")
+	return sweepNodeSnapshot{dev: snap.DeviceSnapshot, platform: snap.Record.Platform, osName: osName, arch: arch, engines: reg.Engines, models: reg.Models, services: snap.Services, jobs: snap.Jobs}, nil
+}
 func (src sweepPlanSource) engine(name string) (EngineAsset, bool) {
 	if i := slices.IndexFunc(src.engines, func(e EngineAsset) bool { return e.Name == name }); i >= 0 && name != "" {
 		return src.engines[i], true
 	}
 	return EngineAsset{}, false
 }
-
 func (src sweepPlanSource) model(name string) (ModelAsset, bool) {
 	if i := slices.IndexFunc(src.models, func(m ModelAsset) bool { return m.Name == name }); i >= 0 && name != "" {
 		return src.models[i], true
 	}
 	return ModelAsset{}, false
 }
-
 func serviceLabel(st EngineState) string {
 	return cmp.Or(st.ServiceID, ServiceIDFor(cmp.Or(st.ModelName, filepath.Base(st.Model)), cmp.Or(st.EngineName, st.Executable, st.Family, st.Candidate)))
 }
-
 func (s *Service) sweepBusyServicesLocked() []string {
 	var busy []string
 	for id, e := range s.services {
@@ -2035,24 +1773,21 @@ func (s *Service) sweepBusyServicesLocked() []string {
 	slices.Sort(busy)
 	return slices.Compact(busy)
 }
-
-func remoteSweepBusy(snap NodeSnapshot) ([]string, bool) {
+func remoteSweepBusy(services []EngineState, jobs []RemoteNodeJob) ([]string, bool) {
 	var busy []string
-	for _, svc := range snap.Services {
+	for _, svc := range services {
 		if isActiveServiceState(svc.State) {
 			busy = append(busy, serviceLabel(svc))
 		}
 	}
 	slices.Sort(busy)
-	return slices.Compact(busy), slices.ContainsFunc(snap.Jobs, func(j RemoteNodeJob) bool { return !terminal(j.Task.State) })
+	return slices.Compact(busy), slices.ContainsFunc(jobs, func(j RemoteNodeJob) bool { return !terminal(j.Task.State) })
 }
-
 func sweepServicesRunningErr(busy []string) *ApiError {
 	e := Conflict("sweep_services_running")
 	e.Details["services"] = busy
 	return e
 }
-
 func (s *Service) claimSweepOn(id, nodeID string, stopRunning bool, confirmedStop ...string) (*sweepClaim, *ApiError) {
 	local := isLocalNode(nodeID)
 	var remoteBusy []string
@@ -2062,7 +1797,7 @@ func (s *Service) claimSweepOn(id, nodeID string, stopRunning bool, confirmedSto
 		if err != nil {
 			return nil, err
 		}
-		remoteBusy, remoteRuns = remoteSweepBusy(snap)
+		remoteBusy, remoteRuns = remoteSweepBusy(snap.Services, snap.Jobs)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2073,55 +1808,52 @@ func (s *Service) claimSweepOn(id, nodeID string, stopRunning bool, confirmedSto
 		return nil, Conflict("sweep_active")
 	case local && s.runsActiveLocked(), remoteRuns:
 		return nil, Err("run_active")
-	case local && (s.orphan != nil || len(s.orphanedServices) > 0):
+	case local && len(s.orphanedServices) > 0:
 		return nil, Err("engine_orphaned")
 	}
-	busy := remoteBusy
-	if local {
-		busy = s.sweepBusyServicesLocked()
-	}
+	busy := pick(local, s.sweepBusyServicesLocked(), remoteBusy)
 	if len(busy) > 0 && (!stopRunning || slices.ContainsFunc(busy, func(b string) bool { return !slices.Contains(confirmedStop, b) })) {
 		return nil, sweepServicesRunningErr(busy)
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	c := &sweepClaim{id: id, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	c := &sweepClaim{id, ctx, cancel, make(chan struct{})}
 	s.activeSweep, s.activeSweepNode, s.sweepCancel, s.sweepDone, s.sweepUserCancelled = id, cmp.Or(nodeID, LocalNodeID), cancel, c.done, false
 	return c, nil
 }
-
 func (s *Service) releaseSweep(id string) {
-	s.mu.Lock()
-	if s.activeSweep == id {
-		s.activeSweep, s.activeSweepNode, s.sweepCancel, s.sweepUserCancelled = "", "", nil, false
-	}
-	s.mu.Unlock()
+	s.withLock(func() {
+		if s.activeSweep == id {
+			s.activeSweep, s.activeSweepNode, s.sweepCancel, s.sweepUserCancelled = "", "", nil, false
+		}
+	})
 }
-
 func (s *Service) abortClaim(c *sweepClaim) { s.releaseSweep(c.id); c.cancel(); close(c.done) }
-
 func (c *sweepClaim) prepareContext(caller context.Context) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(c.ctx)
 	unreg := context.AfterFunc(caller, cancel)
 	return ctx, func() { unreg(); cancel() }
 }
-
-func (s *Service) clearNodeForSweepChangedOn(ctx context.Context, nodeID, sweepID string, stopRunning bool, confirmedStop []string) (bool, *ApiError) {
-	busyOf := func() ([]string, *ApiError) {
+func (s *Service) clearNodeForSweep(ctx context.Context, nodeID, sweepID string, stopRunning bool, confirmedStop []string) (bool, *ApiError) {
+	busyOf := func() ([]string, []string, *ApiError) {
 		if isLocalNode(nodeID) {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.sweepBusyServicesLocked(), nil
+			return withMu(&s.mu, s.sweepBusyServicesLocked), nil, nil
 		}
 		snap, err := s.onlineNode(nodeID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		b, _ := remoteSweepBusy(snap)
-		return b, nil
+		var ids []string
+		for _, svc := range snap.Services {
+			if isActiveServiceState(svc.State) {
+				ids = append(ids, svc.ServiceID)
+			}
+		}
+		b, _ := remoteSweepBusy(snap.Services, snap.Jobs)
+		return b, ids, nil
 	}
 	stoppedAny := false
 	if stopRunning {
-		busy, err := busyOf()
+		busy, remoteIDs, err := busyOf()
 		if err != nil {
 			return false, err
 		}
@@ -2131,8 +1863,14 @@ func (s *Service) clearNodeForSweepChangedOn(ctx context.Context, nodeID, sweepI
 		if len(busy) > 0 {
 			if isLocalNode(nodeID) {
 				err = s.stopActiveServicesAndWait(ctx, sweepID)
-			} else {
-				err = s.stopRemoteServicesForSweep(ctx, nodeID, sweepID)
+			} else if len(remoteIDs) > 0 {
+				t, errs := nodeSweepTarget{s, nodeID}, make([]*ApiError, len(remoteIDs))
+				var wg sync.WaitGroup
+				for i, id := range remoteIDs {
+					wg.Go(func() { errs[i] = t.StopService(ctx, sweepID, id) })
+				}
+				wg.Wait()
+				err = cmp.Or(errs...)
 			}
 			if err != nil {
 				return false, err
@@ -2140,21 +1878,20 @@ func (s *Service) clearNodeForSweepChangedOn(ctx context.Context, nodeID, sweepI
 			stoppedAny = true
 		}
 	}
-	if busy, err := busyOf(); err != nil {
+	if busy, _, err := busyOf(); err != nil {
 		return false, err
 	} else if len(busy) > 0 {
 		return false, sweepServicesRunningErr(busy)
 	}
 	return stoppedAny, nil
 }
-
 func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError) {
 	if isLocalNode(nodeID) {
 		reg := s.registry()
 		src := sweepPlanSource{platform: CurrentPlatform(), budget: func(r StandaloneStartRequest) ServiceMemoryBudget {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.checkServiceMemoryBudgetWithArgsLocked(r.Model, r.Engine, r.ContextSize, r.GPULayers, r.ExtraArgs, reg)
+			return withMu(&s.mu, func() ServiceMemoryBudget {
+				return s.checkServiceMemoryBudgetWithArgsLocked(r.Model, r.Engine, r.ContextSize, r.GPULayers, r.ExtraArgs, reg)
+			})
 		}}
 		for _, e := range reg.engines {
 			a := e.publicEngine()
@@ -2166,19 +1903,19 @@ func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError)
 		}
 		return src, nil
 	}
-	snap, err := s.onlineNode(nodeID)
+	nd, err := s.sweepNodeData(nodeID, true)
 	if err != nil {
 		return sweepPlanSource{}, err
 	}
-	reg, _, _ := projectNodeRegistry(snap)
-	src := sweepPlanSource{platform: snap.Record.Platform, engines: reg.Engines, models: reg.Models}
+	nglSpecs := selectSpecsByKeys(llamaSpecs, "-ngl")
+	src := sweepPlanSource{platform: nd.platform, engines: nd.engines, models: nd.models}
 	src.budget = func(r StandaloneStartRequest) ServiceMemoryBudget {
 		m, okM := src.model(r.Model)
 		e, _ := src.engine(r.Engine)
-		hw := parseHardwareMemoryBudget(snap.DeviceSnapshot.Snapshot, isCPUOnlyGPULayers(r.GPULayers) || ComputeBackendClass(e.Backend) == "cpu")
+		hw := parseHardwareMemoryBudget(nd.dev.Snapshot, isCPUOnlyGPULayers(r.GPULayers) || ComputeBackendClass(e.Backend) == "cpu")
 		poolAvail := func(h catalog.MemoryPool) float64 {
 			var freed float64
-			for _, svc := range snap.Services {
+			for _, svc := range nd.services {
 				if (h.Unified || h.UsingHostPool) && isActiveServiceState(svc.State) && serviceUsesMemoryPool(h, svc.GPULayers) {
 					gb, _, _ := ServiceMemoryUsage(svc)
 					freed += gb
@@ -2186,15 +1923,14 @@ func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError)
 			}
 			return effectiveAvailableMemoryGB(h, freed, 0)
 		}
-		avail := poolAvail(hw)
-		pinsGL := false
-		for _, sp := range collectRunParamSpans(r.ExtraArgs, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key] {
+		avail, pinsGL := poolAvail(hw), false
+		for _, sp := range collectRunParamSpans(r.ExtraArgs, nglSpecs)["-ngl"] {
 			if sp.valid {
 				pinsGL = !strings.EqualFold(sp.val, "auto")
 			}
 		}
 		if hw.Known && !hw.Unified && !hw.UsingHostPool && r.GPULayers == nil && isLlamaFamily(e.Family) && !pinsGL {
-			if host := parseHardwareMemoryBudget(snap.DeviceSnapshot.Snapshot, true); host.Known {
+			if host := parseHardwareMemoryBudget(nd.dev.Snapshot, true); host.Known {
 				avail = roundMemoryGB(avail + poolAvail(host))
 			}
 		}
@@ -2209,24 +1945,27 @@ func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError)
 	}
 	return src, nil
 }
-
 func sweepContextError(ctx context.Context) *ApiError {
 	return Err(pickStr(errors.Is(ctx.Err(), context.DeadlineExceeded), "device_check_timeout", "cancelled"))
 }
-
-func buildSweepHardware(dev DeviceResponse, minTime time.Time, osName, arch string, names []string, vers map[string]string) (SweepHardware, bool) {
-	if dev.Refreshing || dev.LastError != nil || dev.CapturedAt == nil {
+func buildSweepHardware(nd sweepNodeSnapshot, dev DeviceResponse, minTime time.Time, names []string) (SweepHardware, bool) {
+	if len(names) == 0 || dev.Refreshing || dev.LastError != nil || dev.CapturedAt == nil {
 		return SweepHardware{}, false
 	}
 	at, err := time.Parse(time.RFC3339Nano, *dev.CapturedAt)
-	if err != nil || at.Before(minTime) {
-		return SweepHardware{}, false
-	}
 	hw := extractHardware(dev.Snapshot)
-	if hw == nil {
+	if err != nil || at.Before(minTime) || hw == nil {
 		return SweepHardware{}, false
 	}
-	out := SweepHardware{Hardware: hw, CapturedAt: *dev.CapturedAt, OS: osName, Arch: arch}
+	vers := make(map[string]string, len(names))
+	for _, n := range names {
+		i := slices.IndexFunc(nd.engines, func(e EngineAsset) bool { return e.Name == n })
+		if i < 0 {
+			return SweepHardware{}, false
+		}
+		vers[n] = nd.engines[i].Version
+	}
+	out := SweepHardware{Hardware: hw, CapturedAt: *dev.CapturedAt, OS: nd.osName, Arch: nd.arch}
 	if len(names) == 1 {
 		out.EngineVersion = vers[names[0]]
 	} else {
@@ -2234,142 +1973,93 @@ func buildSweepHardware(dev DeviceResponse, minTime time.Time, osName, arch stri
 	}
 	return out, true
 }
-
-func (s *Service) sweepNodePlatformVersions(nodeID string, names []string) (osName, arch string, vers map[string]string, ok bool) {
-	if len(names) == 0 {
-		return "", "", nil, false
-	}
-	var engines []EngineAsset
-	if isLocalNode(nodeID) {
-		osName, arch, engines = goruntime.GOOS, goruntime.GOARCH, s.Registry().Engines
-	} else {
-		snap, err := s.Node(nodeID)
-		if err != nil {
-			return "", "", nil, false
-		}
-		reg, _, _ := projectNodeRegistry(snap)
-		osName, arch, _ = strings.Cut(snap.Record.Platform, "/")
-		engines = reg.Engines
-	}
-	vers = make(map[string]string, len(names))
-	for _, n := range names {
-		i := slices.IndexFunc(engines, func(e EngineAsset) bool { return e.Name == n })
-		if i < 0 {
-			return "", "", nil, false
-		}
-		vers[n] = engines[i].Version
-	}
-	return osName, arch, vers, true
-}
-
-func (s *Service) captureSweepHardwareRecentOn(ctx context.Context, nodeID string, names []string) (SweepHardware, bool, *ApiError) {
+func (s *Service) captureSweepHardware(ctx context.Context, nodeID string, names []string, after time.Time, allowRecent bool) (SweepHardware, bool, *ApiError) {
 	if ctx.Err() != nil {
 		return SweepHardware{}, false, sweepContextError(ctx)
 	}
-	cutoff := time.Now().Add(-sweepRecentDeviceMaxAge)
-	if isLocalNode(nodeID) {
-		osName, arch, vers, ok := s.sweepNodePlatformVersions(nodeID, names)
-		if !ok {
-			return SweepHardware{}, false, Err("not_found")
-		}
-		s.mu.Lock()
-		noBusy := len(s.sweepBusyServicesLocked()) == 0
-		s.mu.Unlock()
-		if noBusy {
-			if out, ok := buildSweepHardware(s.Device(), cutoff, osName, arch, names, vers); ok {
-				return out, false, nil
+	hasEngines := func(nd sweepNodeSnapshot) bool {
+		return len(names) > 0 && !slices.ContainsFunc(names, func(n string) bool {
+			return !slices.ContainsFunc(nd.engines, func(e EngineAsset) bool { return e.Name == n })
+		})
+	}
+	if allowRecent {
+		if nd, err := s.sweepNodeData(nodeID, true); err == nil {
+			if isLocalNode(nodeID) && !hasEngines(nd) {
+				return SweepHardware{}, false, Err("not_found")
 			}
-		}
-	} else if snap, err := s.onlineNode(nodeID); err == nil {
-		if busy, _ := remoteSweepBusy(snap); len(busy) == 0 {
-			if osName, arch, vers, ok := s.sweepNodePlatformVersions(nodeID, names); ok {
-				if out, ok := buildSweepHardware(snap.DeviceSnapshot, cutoff, osName, arch, names, vers); ok {
+			noBusy := pick(isLocalNode(nodeID), func() bool { return len(withMu(&s.mu, s.sweepBusyServicesLocked)) == 0 }, func() bool { b, _ := remoteSweepBusy(nd.services, nd.jobs); return len(b) == 0 })()
+			if noBusy {
+				if out, ok := buildSweepHardware(nd, nd.dev, time.Now().Add(-sweepRecentDeviceMaxAge), names); ok {
 					return out, false, nil
 				}
 			}
 		}
-	}
-	hw, err := s.captureSweepHardwareOn(ctx, nodeID, names, time.Now())
-	return hw, true, err
-}
-
-func (s *Service) captureSweepHardwareOn(ctx context.Context, nodeID string, names []string, after time.Time) (SweepHardware, *ApiError) {
-	if ctx.Err() != nil {
-		return SweepHardware{}, sweepContextError(ctx)
 	}
 	isRef := func(e *ApiError) bool {
 		return e != nil && e.Code == "conflict" && e.Details["reason"] == "refresh_in_progress"
 	}
 	var dev DeviceResponse
 	if isLocalNode(nodeID) {
-		if _, _, _, ok := s.sweepNodePlatformVersions(nodeID, names); !ok {
-			return SweepHardware{}, Err("not_found")
+		if nd, err := s.sweepNodeData(nodeID, false); err != nil || !hasEngines(nd) {
+			return SweepHardware{}, true, Err("not_found")
 		}
 		await := func() *ApiError {
-			if !s.pollUntil(ctx, 100*time.Millisecond, func() bool { dev = s.Device(); return !dev.Refreshing }) {
-				return sweepContextError(ctx)
-			}
-			return nil
+			return pick(s.pollUntil(ctx, 100*time.Millisecond, func() bool { dev = s.Device(); return !dev.Refreshing }), (*ApiError)(nil), sweepContextError(ctx))
 		}
 		if err := await(); err != nil {
-			return SweepHardware{}, err
+			return SweepHardware{}, true, err
 		}
 		if err := s.RefreshDevice(); err != nil && !isRef(err) {
-			return SweepHardware{}, err
+			return SweepHardware{}, true, err
 		}
 		if err := cmp.Or(await(), dev.LastError); err != nil {
-			return SweepHardware{}, err
+			return SweepHardware{}, true, err
 		}
 	} else {
 		var err *ApiError
 		if !s.pollUntil(ctx, 200*time.Millisecond, func() bool { dev, err = s.RefreshNodeDevice(ctx, nodeID); return !isRef(err) }) {
-			return SweepHardware{}, sweepContextError(ctx)
+			return SweepHardware{}, true, sweepContextError(ctx)
 		}
 		if err != nil {
-			return SweepHardware{}, err
+			return SweepHardware{}, true, err
 		}
 		after = after.Add(-time.Second)
 	}
-	osName, arch, vers, ok := s.sweepNodePlatformVersions(nodeID, names)
-	if !ok {
-		return SweepHardware{}, Err("not_found")
+	nd, err := s.sweepNodeData(nodeID, false)
+	if err != nil || !hasEngines(nd) {
+		return SweepHardware{}, true, Err("not_found")
 	}
-	out, ok := buildSweepHardware(dev, after, osName, arch, names, vers)
-	if !ok {
-		return SweepHardware{}, Err("device_check_unavailable")
-	}
-	return out, nil
+	out, ok := buildSweepHardware(nd, dev, after, names)
+	return out, true, pick(ok, (*ApiError)(nil), Err("device_check_unavailable"))
 }
 
-func populateSweepReportFromIndex(out sweepReport, idx *ReportIndex, err *ApiError) (sweepReport, *ApiError) {
-	if err != nil {
-		return out, err
-	}
-	if idx == nil || len(idx.Runs) != 1 {
-		return out, reportUnreadable()
-	}
-	out.RunID, out.Metrics = idx.Runs[0].Source.RunID, metricsForReportRun(idx.Runs[0])
-	return out, nil
+type nodeSweepTarget struct {
+	s      *Service
+	nodeID string
 }
 
-type localSweepTarget struct{ s *Service }
-
-func (localSweepTarget) Online() bool { return true }
-func (t localSweepTarget) PlanItems(base StandaloneStartRequest, axes []SweepAxis) ([]SweepPlanItem, *ApiError) {
-	p, err := t.s.PlanSweep(SweepPlanRequest{Base: base, Axes: axes})
+func (t nodeSweepTarget) local() bool { return isLocalNode(t.nodeID) }
+func (t nodeSweepTarget) Online() bool {
+	if t.local() {
+		return true
+	}
+	snap, err := t.s.Node(t.nodeID)
+	return err == nil && snap.Online
+}
+func (t nodeSweepTarget) PlanItems(base StandaloneStartRequest, axes []SweepAxis) ([]SweepPlanItem, *ApiError) {
+	p, err := t.s.PlanSweepOn(t.nodeID, SweepPlanRequest{base, axes})
 	return p.Items, err
 }
-func (t localSweepTarget) LogTail(serviceID string) []string {
-	l, _ := t.s.ServiceLogTail(serviceID, 40)
-	return l
-}
-func (t localSweepTarget) CancelRun(taskID string) { _, _ = t.s.CancelRun(taskID) }
-func (t localSweepTarget) StopService(ctx context.Context, sweepID, serviceID string) *ApiError {
-	return t.s.stopManagedServiceAndWait(ctx, serviceID, sweepID)
-}
-
-func (t localSweepTarget) PreflightItem(req StandaloneStartRequest) *ApiError {
-	if _, _, err := t.s.sweepsRootDir(); err != nil {
+func (t nodeSweepTarget) PreflightItem(req StandaloneStartRequest) *ApiError {
+	if _, err := t.s.sweepsRootDir(); err != nil {
+		return err
+	}
+	if !t.local() {
+		snap, err := t.s.onlineNode(t.nodeID)
+		if err != nil {
+			return err
+		}
+		_, _, _, _, _, _, _, err = resolveRemoteServiceAssets(snap, req)
 		return err
 	}
 	statOK := func(p string) bool { _, err := os.Stat(p); return p != "" && err == nil }
@@ -2379,200 +2069,93 @@ func (t localSweepTarget) PreflightItem(req StandaloneStartRequest) *ApiError {
 		return Err("not_found")
 	}
 	if eng.installation != "" {
-		exe, ok := expectedEngineExecutable(eng)
-		if !ok || !statOK(eng.installation) || !statOK(exe) {
+		if exe, ok := expectedEngineExecutable(eng); !ok || !statOK(eng.installation) || !statOK(exe) {
 			return Err("not_found")
 		}
 	}
 	mod, ok := findRegistryEntry(reg.models, req.Model)
-	if !ok || !mod.model.Available || !statOK(cmp.Or(mod.path, mod.model.Path)) {
-		return Err("not_found")
-	}
-	return nil
+	return pick(!ok || !mod.model.Available || !statOK(cmp.Or(mod.path, mod.model.Path)), Err("not_found"), (*ApiError)(nil))
 }
-
-func (t localSweepTarget) StartService(ctx context.Context, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
-	st, startup, err := t.s.startStandalone(ctx, req, sweepID)
-	if err != nil {
-		return st, nil, err
-	}
-	if startup.Path == "" {
-		return st, nil, Err("engine_candidate_mismatch")
-	}
-	return st, append([]string{startup.Path}, startup.Args...), nil
-}
-
-func (t localSweepTarget) WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError) {
-	var out EngineState
-	var outErr *ApiError
-	if !t.s.pollUntil(ctx, 200*time.Millisecond, func() bool {
-		st, ok := t.s.ManagedService(serviceID)
-		if !ok {
-			out, outErr = EngineState{}, Err("engine_start_failed")
-			return true
+func (t nodeSweepTarget) StartService(ctx context.Context, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
+	if t.local() {
+		st, startup, err := t.s.startStandalone(ctx, req, sweepID)
+		if err != nil || startup.Path == "" {
+			return st, nil, cmp.Or(err, Err("engine_candidate_mismatch"))
 		}
-		if st.State == "running" {
-			out, outErr = st, nil
-			return true
-		}
-		if st.State != "starting" {
-			out, outErr = st, cmp.Or(st.Error, Err("engine_start_failed"))
-			return true
-		}
-		return false
-	}) {
-		return out, Err("cancelled")
+		return st, append([]string{startup.Path}, startup.Args...), nil
 	}
-	return out, outErr
-}
-
-func (t localSweepTarget) StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, bundle, reasoning string) (string, *ApiError) {
-	cands, err := t.s.PrepareLocalCandidates(ctx, LocalCandidateRequest{
-		ModelName: req.Model, EngineName: req.Engine, Bundles: []string{cmp.Or(strings.TrimSpace(bundle), SweepBundle)},
-		ServicePID: svc.Pid, Endpoint: svc.Endpoint, ReasoningMode: reasoning,
-	})
-	if err != nil {
-		return "", err
-	}
-	ex := svc
-	tasks, err := t.s.StartCandidateRuns(CandidateRunsRequest{Candidates: cands, AllowSingleBundle: true, ExistingService: &ex, SweepID: sweepID})
-	if err != nil {
-		return "", err
-	}
-	if len(tasks) != 1 {
-		return "", Err("candidate_mismatch")
-	}
-	return tasks[0].TaskId, nil
-}
-
-func (t localSweepTarget) RunTask(taskID string) (RunTask, bool) {
-	tasks := t.s.RunTasks()
-	if i := slices.IndexFunc(tasks, func(rt RunTask) bool { return rt.TaskId == taskID }); i >= 0 {
-		return tasks[i], true
-	}
-	return RunTask{}, false
-}
-
-func (t localSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
-	h, err := t.s.scan(t.s.userSettings())
-	if err != nil {
-		return false, err
-	}
-	runs := h.StandaloneRuns
-	for _, b := range h.Batches {
-		runs = append(runs, b.Runs...)
-	}
-	for _, r := range runs {
-		if r.Path == runPath {
-			return r.Sealed && r.Status == "complete" && str(r.Completeness) == "complete", nil
-		}
-	}
-	if _, serr := os.Lstat(runPath); !os.IsNotExist(serr) {
-		return false, Err("run_unreadable")
-	}
-	return false, nil
-}
-
-func (t localSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
-	sum, res, err := t.s.createReportDetailed(ctx, CreateReportRequest{RunPaths: []string{runPath}}, ReportEventSourceSweep)
-	if err != nil {
-		return sweepReport{}, err
-	}
-	out := sweepReport{ReportPath: sum.Path, Exclusivity: t.s.ReportExclusivity(sum.Path)}
-	if len(res.TrialTuning) > 0 {
-		out.HasTuningSnapshot, out.StartupObs, out.MeasurementContext = true, res.TrialTuning[0].StartupParameters, res.TrialTuning[0].MeasurementContext
-	}
-	idx, err := t.s.ReportIndex(sum.Path)
-	return populateSweepReportFromIndex(out, idx, err)
-}
-
-type remoteSweepTarget struct {
-	s      *Service
-	nodeID string
-}
-
-func (t remoteSweepTarget) Online() bool {
-	snap, err := t.s.Node(t.nodeID)
-	return err == nil && snap.Online
-}
-func (t remoteSweepTarget) PlanItems(base StandaloneStartRequest, axes []SweepAxis) ([]SweepPlanItem, *ApiError) {
-	p, err := t.s.PlanSweepOn(t.nodeID, SweepPlanRequest{Base: base, Axes: axes})
-	return p.Items, err
-}
-
-func (t remoteSweepTarget) PreflightItem(req StandaloneStartRequest) *ApiError {
-	if _, _, err := t.s.sweepsRootDir(); err != nil {
-		return err
-	}
-	snap, err := t.s.onlineNode(t.nodeID)
-	if err != nil {
-		return err
-	}
-	_, _, _, _, _, _, _, err = resolveRemoteServiceAssets(snap, req)
-	return err
-}
-
-func (t remoteSweepTarget) StartService(ctx context.Context, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
 	st, err := t.s.startRemoteService(withSweepCaller(ctx, sweepID), t.nodeID, req, false)
 	if err != nil || len(st.Command) == 0 || validateEngineArgsCredentials(st.Command) != nil {
 		return st, nil, err
 	}
 	return st, slices.Clone(st.Command), nil
 }
-
-func (t remoteSweepTarget) WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError) {
+func (t nodeSweepTarget) WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError) {
 	var out EngineState
 	var outErr *ApiError
 	missingSince := time.Now()
-	if !t.s.pollUntil(ctx, remoteSweepPoll, func() bool {
-		snap, err := t.s.onlineNode(t.nodeID)
-		if err != nil {
-			out, outErr = EngineState{}, err
-			return true
+	if !t.s.pollUntil(ctx, pick(t.local(), 200*time.Millisecond, remoteSweepPoll), func() bool {
+		var st EngineState
+		var found bool
+		if t.local() {
+			st, found = t.s.ManagedService(serviceID)
+		} else {
+			snap, err := t.s.onlineNode(t.nodeID)
+			if err != nil {
+				out, outErr = EngineState{}, err
+				return true
+			}
+			if idx := slices.IndexFunc(snap.Services, func(s EngineState) bool { return s.ServiceID == serviceID }); idx >= 0 {
+				st, found = snap.Services[idx], true
+			}
 		}
-		idx := slices.IndexFunc(snap.Services, func(s EngineState) bool { return s.ServiceID == serviceID })
-		if idx < 0 {
-			if time.Since(missingSince) > remoteSweepListGrace {
+		switch {
+		case !found:
+			if t.local() || time.Since(missingSince) > remoteSweepListGrace {
 				out, outErr = EngineState{}, Err("engine_start_failed")
 				return true
 			}
-			return false
-		}
-		st := snap.Services[idx]
-		if st.State == "running" {
+		case st.State == "running":
 			out, outErr = st, nil
 			return true
-		}
-		if st.State != "starting" {
+		case st.State != "starting":
 			out, outErr = st, cmp.Or(st.Error, Err("engine_start_failed"))
 			return true
+		default:
+			missingSince = time.Now()
 		}
-		missingSince = time.Now()
 		return false
 	}) {
-		return EngineState{}, Err("cancelled")
+		return pick(t.local(), out, EngineState{}), Err("cancelled")
 	}
 	return out, outErr
 }
-
-func (t remoteSweepTarget) LogTail(serviceID string) []string {
+func (t nodeSweepTarget) LogTail(serviceID string) []string {
 	ctx, cancel := context.WithTimeout(cmp.Or[context.Context](t.s.ctx, context.Background()), 10*time.Second)
 	defer cancel()
-	if text, err := t.s.GetNodeServiceLogs(ctx, t.nodeID, serviceID, 40); err == nil && strings.TrimSpace(text) != "" {
+	if text, err := t.s.TargetServiceLogs(ctx, t.nodeID, serviceID, 40); err == nil && strings.TrimSpace(text) != "" {
 		return strings.Split(strings.TrimRight(text, "\n"), "\n")
 	}
 	return nil
 }
-
-func (t remoteSweepTarget) StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, bundle, reasoning string) (string, *ApiError) {
-	task, err := t.s.StartNodeCandidateBenchmark(withSweepCaller(ctx, sweepID), t.nodeID, RemoteCandidateBenchmarkRequest{
-		ModelName: req.Model, EngineName: req.Engine, Bundles: []string{cmp.Or(strings.TrimSpace(bundle), SweepBundle)},
-		ContextSize: req.ContextSize, ReasoningMode: reasoning, ReuseServiceID: svc.ServiceID,
-	})
+func (t nodeSweepTarget) StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, bundle, reasoning string) (string, *ApiError) {
+	b := cmp.Or(strings.TrimSpace(bundle), SweepBundle)
+	if t.local() {
+		cands, err := t.s.PrepareLocalCandidates(ctx, LocalCandidateRequest{ModelName: req.Model, EngineName: req.Engine, Bundles: []string{b}, ServicePID: svc.Pid, Endpoint: svc.Endpoint, ReasoningMode: reasoning})
+		if err != nil {
+			return "", err
+		}
+		ex := svc
+		tasks, err := t.s.StartCandidateRuns(CandidateRunsRequest{Candidates: cands, AllowSingleBundle: true, ExistingService: &ex, SweepID: sweepID})
+		if err != nil || len(tasks) != 1 {
+			return "", cmp.Or(err, Err("candidate_mismatch"))
+		}
+		return tasks[0].TaskId, nil
+	}
+	task, err := t.s.StartNodeCandidateBenchmark(withSweepCaller(ctx, sweepID), t.nodeID, RemoteCandidateBenchmarkRequest{ModelName: req.Model, EngineName: req.Engine, Bundles: []string{b}, ContextSize: req.ContextSize, ReasoningMode: reasoning, ReuseServiceID: svc.ServiceID})
 	return task.TaskId, err
 }
-
-func (t remoteSweepTarget) findJob(match func(RemoteNodeJob) bool) (RemoteNodeJob, bool, *ApiError) {
+func (t nodeSweepTarget) findRemoteJob(match func(RemoteNodeJob) bool) (RemoteNodeJob, bool, *ApiError) {
 	snap, err := t.s.onlineNode(t.nodeID)
 	if err != nil {
 		return RemoteNodeJob{}, false, err
@@ -2582,7 +2165,6 @@ func (t remoteSweepTarget) findJob(match func(RemoteNodeJob) bool) (RemoteNodeJo
 	}
 	return RemoteNodeJob{}, false, nil
 }
-
 func withRemoteExit(j RemoteNodeJob) RunTask {
 	task := j.Task
 	if task.State == "done" && task.Exit == nil {
@@ -2592,46 +2174,86 @@ func withRemoteExit(j RemoteNodeJob) RunTask {
 	}
 	return task
 }
-
-func (t remoteSweepTarget) RunTask(taskID string) (RunTask, bool) {
-	j, ok, err := t.findJob(func(j RemoteNodeJob) bool { return j.Task.TaskId == taskID })
+func (t nodeSweepTarget) RunTask(taskID string) (RunTask, bool) {
+	if t.local() {
+		tasks := t.s.RunTasks()
+		if i := slices.IndexFunc(tasks, func(rt RunTask) bool { return rt.TaskId == taskID }); i >= 0 {
+			return tasks[i], true
+		}
+		return RunTask{}, false
+	}
+	j, ok, err := t.findRemoteJob(func(j RemoteNodeJob) bool { return j.Task.TaskId == taskID })
 	return withRemoteExit(j), ok && err == nil
 }
-
-func (t remoteSweepTarget) CancelRun(taskID string) {
+func (t nodeSweepTarget) CancelRun(taskID string) {
+	if t.local() {
+		_, _ = t.s.CancelRun(taskID)
+		return
+	}
 	ctx, cancel := context.WithTimeout(cmp.Or[context.Context](t.s.ctx, context.Background()), 10*time.Second)
 	defer cancel()
 	_, _ = t.s.CancelNodeBenchmark(ctx, t.nodeID, taskID)
 }
-
-func (t remoteSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
-	j, ok, err := t.findJob(func(j RemoteNodeJob) bool { return runPath != "" && str(j.Task.RunPath) == runPath })
+func (t nodeSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
+	if t.local() {
+		h, err := t.s.scan(t.s.userSettings())
+		if err != nil {
+			return false, err
+		}
+		runs := h.StandaloneRuns
+		for _, b := range h.Batches {
+			runs = append(runs, b.Runs...)
+		}
+		if i := slices.IndexFunc(runs, func(r RunSummary) bool { return r.Path == runPath }); i >= 0 {
+			r := runs[i]
+			return r.Sealed && r.Status == "complete" && str(r.Completeness) == "complete", nil
+		}
+		_, serr := os.Lstat(runPath)
+		return false, pick(!os.IsNotExist(serr), Err("run_unreadable"), (*ApiError)(nil))
+	}
+	j, ok, err := t.findRemoteJob(func(j RemoteNodeJob) bool { return runPath != "" && str(j.Task.RunPath) == runPath })
 	if err != nil {
 		return false, err
 	}
 	task := withRemoteExit(j)
 	return ok && task.State == "done" && task.Exit != nil && task.Exit.ExitCode == 0 && str(task.Exit.Completeness) == "complete" && j.RemoteReportID != "", nil
 }
-
-func (t remoteSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
+func (t nodeSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
+	finish := func(out sweepReport, idx *ReportIndex, err *ApiError) (sweepReport, *ApiError) {
+		if err != nil || idx == nil || len(idx.Runs) != 1 {
+			return out, cmp.Or(err, reportUnreadable())
+		}
+		out.RunID, out.Metrics = idx.Runs[0].Source.RunID, metricsForReportRun(idx.Runs[0])
+		return out, nil
+	}
+	if t.local() {
+		sum, res, err := t.s.createReportDetailed(ctx, CreateReportRequest{RunPaths: []string{runPath}}, ReportEventSourceSweep)
+		if err != nil {
+			return sweepReport{}, err
+		}
+		out := sweepReport{ReportPath: sum.Path, Exclusivity: t.s.ReportExclusivity(sum.Path)}
+		if len(res.TrialTuning) > 0 {
+			out.HasTuningSnapshot, out.StartupObs, out.MeasurementContext = true, res.TrialTuning[0].StartupParameters, res.TrialTuning[0].MeasurementContext
+		}
+		idx, err := t.s.ReportIndex(sum.Path)
+		return finish(out, idx, err)
+	}
 	var j RemoteNodeJob
 	var outErr *ApiError
 	deadline := time.Now().Add(remoteSweepReportGrace)
 	if !t.s.pollUntil(ctx, remoteSweepPoll, func() bool {
-		found, ok, err := t.findJob(func(j RemoteNodeJob) bool { return runPath != "" && str(j.Task.RunPath) == runPath })
-		if err != nil {
+		found, ok, err := t.findRemoteJob(func(j RemoteNodeJob) bool { return runPath != "" && str(j.Task.RunPath) == runPath })
+		switch {
+		case err != nil:
 			outErr = err
-			return true
-		}
-		if ok && found.RemoteReportID != "" {
+		case ok && found.RemoteReportID != "":
 			j = found
-			return true
-		}
-		if time.Now().After(deadline) {
+		case time.Now().After(deadline):
 			outErr = reportUnreadable()
-			return true
+		default:
+			return false
 		}
-		return false
+		return true
 	}) {
 		return sweepReport{}, Err("cancelled")
 	}
@@ -2645,10 +2267,12 @@ func (t remoteSweepTarget) Report(ctx context.Context, runPath string) (sweepRep
 		}
 	}
 	idx, err := t.s.RemoteReportIndex(t.nodeID, j.RemoteReportID)
-	return populateSweepReportFromIndex(out, idx, err)
+	return finish(out, idx, err)
 }
-
-func (t remoteSweepTarget) StopService(ctx context.Context, sweepID, serviceID string) *ApiError {
+func (t nodeSweepTarget) StopService(ctx context.Context, sweepID, serviceID string) *ApiError {
+	if t.local() {
+		return t.s.stopManagedServiceAndWait(ctx, serviceID, sweepID)
+	}
 	if _, err := t.s.StopNodeService(withSweepCaller(ctx, sweepID), t.nodeID, serviceID); err != nil && err.Code != "not_found" {
 		return err
 	}
@@ -2667,47 +2291,15 @@ func (t remoteSweepTarget) StopService(ctx context.Context, sweepID, serviceID s
 	return outErr
 }
 
-func (s *Service) stopRemoteServicesForSweep(ctx context.Context, nodeID, sweepID string) *ApiError {
-	snap, err := s.onlineNode(nodeID)
-	if err != nil {
-		return err
-	}
-	var ids []string
-	for _, svc := range snap.Services {
-		if isActiveServiceState(svc.State) {
-			ids = append(ids, svc.ServiceID)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	t, errs := remoteSweepTarget{s: s, nodeID: nodeID}, make([]*ApiError, len(ids))
-	var wg sync.WaitGroup
-	for i, id := range ids {
-		wg.Go(func() { errs[i] = t.StopService(ctx, sweepID, id) })
-	}
-	wg.Wait()
-	for _, e := range errs {
-		if e != nil {
-			return e
-		}
-	}
-	return nil
-}
-
-// --- Tuning Classification, Paired Flips & SQLite Ledger ---
-
 func sweepItemFamily(rec SweepRecord, it SweepItem) string {
 	return cmp.Or(strings.TrimSpace(it.Family), strings.TrimSpace(rec.Family))
 }
-
 func annotateSweepItemArgs(family string, it *SweepItem) {
 	if it != nil {
 		cls := tuning.ClassifyArgs(family, it.Request.ExtraArgs)
 		it.Lossy, it.LossyReasons = cls.Lossy, cls.Reasons
 	}
 }
-
 func (s *Service) collectSweepItemTuningWithReport(rec *SweepRecord, it *SweepItem, rep *sweepReport) {
 	if rec == nil || it == nil {
 		return
@@ -2739,27 +2331,17 @@ func (s *Service) collectSweepItemTuningWithReport(rec *SweepRecord, it *SweepIt
 		}
 	}
 	if len(mc) > 0 || portInt {
-		assessor := tuning.AssessNoise
-		if s != nil && s.noiseAssessor != nil {
-			assessor = s.noiseAssessor
-		}
+		assessor := pick(s != nil && s.noiseAssessor != nil, func() func(tuning.NoiseSignals) tuning.NoiseAssessment { return s.noiseAssessor }, func() func(tuning.NoiseSignals) tuning.NoiseAssessment { return tuning.AssessNoise })()
 		sig := tuning.NoiseSignalsFromMeasurementContext(mc)
 		sig.PortInterfered = portInt
 		a := assessor(sig)
 		it.NoiseStatus, it.NoiseReasons = a.Status, a.Reasons
 	}
 }
-
 func startupParamCounts(obs map[string]any) (mismatch, unverified int) {
 	if sum, ok := obs["summary"].(map[string]any); ok {
 		if m, u := integer(sum["mismatch_count"]), integer(sum["unverified_count"]); m != nil || u != nil {
-			if m != nil {
-				mismatch = max(int(*m), 0)
-			}
-			if u != nil {
-				unverified = max(int(*u), 0)
-			}
-			return mismatch, unverified
+			return max(int(int64Val(m)), 0), max(int(int64Val(u)), 0)
 		}
 	}
 	if params, ok := obs["parameters"].(map[string]any); ok {
@@ -2775,7 +2357,6 @@ func startupParamCounts(obs map[string]any) (mismatch, unverified int) {
 	}
 	return mismatch, unverified
 }
-
 func sweepBaselineIndex(rec SweepRecord, target SweepItem, usable func(SweepItem) bool) (int, bool) {
 	if !rec.IsCombo() {
 		noArgsIdx, zeroIdx := -1, -1
@@ -2793,10 +2374,7 @@ func sweepBaselineIndex(rec SweepRecord, target SweepItem, usable func(SweepItem
 				zeroIdx = 0
 			}
 		}
-		if noArgsIdx >= 0 {
-			return noArgsIdx, true
-		}
-		return zeroIdx, zeroIdx >= 0
+		return pick(noArgsIdx >= 0, noArgsIdx, zeroIdx), noArgsIdx >= 0 || zeroIdx >= 0
 	}
 	sameCombo := func(it SweepItem) bool {
 		return it.Request.Engine == target.Request.Engine && it.Request.Model == target.Request.Model
@@ -2825,61 +2403,57 @@ func sweepBaselineIndex(rec SweepRecord, target SweepItem, usable func(SweepItem
 	}
 	return pick(bestR1 >= 0, bestR1, bestNoArgs), bestR1 >= 0 || bestNoArgs >= 0
 }
-
 func (s *Service) refreshSweepPairedFlips(rec *SweepRecord) {
-	if rec == nil || len(rec.Items) == 0 {
+	if rec == nil || len(rec.Items) == 0 || s == nil {
 		return
 	}
-	selectQ := func(runIDs []string, quals []map[string]string, rid string) map[string]string {
-		if len(quals) == 0 {
+	loadQ := func(ref, rid string) map[string]string {
+		var meta studioReportMeta
+		if nodeRef, ok := strings.CutPrefix(ref, remoteReportRefPrefix); ok {
+			parts := strings.Split(nodeRef, "/")
+			if len(parts) != 2 {
+				return nil
+			}
+			idx, err := s.RemoteReportIndex(parts[0], parts[1])
+			if err != nil || idx == nil {
+				return nil
+			}
+			meta = buildStudioReportMeta(*idx)
+		} else {
+			sp, _ := s.resolveReportStudioJSON(ref)
+			if sp == "" {
+				if info, err := os.Stat(ref); err == nil {
+					sp = pickStr(info.IsDir(), filepath.Join(ref, "studio.json"), pickStr(strings.HasSuffix(strings.ToLower(ref), ".json"), ref, ""))
+				}
+			}
+			st, err := os.Stat(sp)
+			if sp == "" || err != nil || !st.Mode().IsRegular() {
+				return nil
+			}
+			if meta, _, err = s.loadStudioReportMeta(reportCacheKey(sp), st, true, false); err != nil {
+				return nil
+			}
+		}
+		if len(meta.caseQualities) == 0 {
 			return nil
 		}
 		idx := 0
 		if want := strings.TrimSpace(rid); want != "" {
-			if i := slices.IndexFunc(runIDs, func(id string) bool { return strings.TrimSpace(id) == want }); i >= 0 {
+			if i := slices.IndexFunc(meta.runIDs, func(id string) bool { return strings.TrimSpace(id) == want }); i >= 0 {
 				idx = i
 			}
 		}
-		if idx < len(quals) {
-			return quals[idx]
+		if idx < len(meta.caseQualities) {
+			return meta.caseQualities[idx]
 		}
 		return nil
 	}
 	casesByIdx := make(map[int]map[string]string, len(rec.Items))
 	for _, it := range rec.Items {
-		ref := strings.TrimSpace(it.ReportPath)
-		if it.Status != SweepItemDone || ref == "" || s == nil {
-			continue
-		}
-		var q map[string]string
-		if strings.HasPrefix(ref, remoteReportRefPrefix) {
-			if parts := strings.Split(strings.TrimPrefix(ref, remoteReportRefPrefix), "/"); len(parts) == 2 {
-				if idx, err := s.RemoteReportIndex(parts[0], parts[1]); err == nil && idx != nil {
-					meta := buildStudioReportMeta(*idx)
-					q = selectQ(meta.runIDs, meta.caseQualities, it.RunID)
-				}
+		if ref := strings.TrimSpace(it.ReportPath); it.Status == SweepItemDone && ref != "" {
+			if q := loadQ(ref, it.RunID); len(q) > 0 {
+				casesByIdx[it.Index] = q
 			}
-		} else {
-			sp, _ := s.resolveReportStudioJSON(ref)
-			if sp == "" {
-				if info, err := os.Stat(ref); err == nil {
-					if info.IsDir() {
-						sp = filepath.Join(ref, "studio.json")
-					} else if strings.HasSuffix(strings.ToLower(ref), ".json") {
-						sp = ref
-					}
-				}
-			}
-			if sp != "" {
-				if st, err := os.Stat(sp); err == nil && st.Mode().IsRegular() {
-					if meta, _, err := s.loadStudioReportMeta(reportCacheKey(sp), st, true, false); err == nil {
-						q = selectQ(meta.runIDs, meta.caseQualities, it.RunID)
-					}
-				}
-			}
-		}
-		if len(q) > 0 {
-			casesByIdx[it.Index] = q
 		}
 	}
 	usable := func(it SweepItem) bool { return it.Status == SweepItemDone && len(casesByIdx[it.Index]) > 0 }
@@ -2893,14 +2467,12 @@ func (s *Service) refreshSweepPairedFlips(rec *SweepRecord) {
 		}
 	}
 }
-
 func (s *Service) appendSweepLedger(rec SweepRecord) {
 	if s == nil || rec.ID == "" || rec.State != SweepStateCompleted {
 		return
 	}
 	metric := SweepDisplayMetric(rec)
-	metricName := cmp.Or(map[string]string{SweepSpeedDecode: "decode_tokens_per_second", SweepSpeedOutput: "output_tokens_per_second"}[metric], metric)
-	itemByIdx := make(map[int]SweepItem, len(rec.Items))
+	metricName, itemByIdx := cmp.Or(map[string]string{SweepSpeedDecode: "decode_tokens_per_second", SweepSpeedOutput: "output_tokens_per_second"}[metric], metric), make(map[int]SweepItem, len(rec.Items))
 	for _, it := range rec.Items {
 		itemByIdx[it.Index] = it
 	}

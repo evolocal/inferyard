@@ -30,11 +30,90 @@ import (
 )
 
 const (
-	resourceWindow           = 600
-	maxTotalResourceSamples  = 1200
-	installationCheckTimeout = 5 * time.Minute
-	maxInstallationBytes     = 1 << 20
-	engineDetectTimeout      = 30 * time.Second
+	resourceWindow, maxTotalResourceSamples, maxInstallationBytes = 600, 1200, 1 << 20
+	installationCheckTimeout, engineDetectTimeout                 = 5 * time.Minute, 30 * time.Second
+)
+
+type (
+	InitLocalEngineRequest struct {
+		Family           string   `json:"family"`
+		Executable       string   `json:"executable"`
+		WorkingDirectory string   `json:"working_directory,omitempty"`
+		RuntimeRoots     []string `json:"runtime_roots,omitempty"`
+		DataDir          string   `json:"data_dir,omitempty"`
+	}
+	AssetsState struct {
+		Snapshot         json.RawMessage      `json:"snapshot"`
+		Parsed           *inferyard.AssetScan `json:"-"`
+		CapturedAt       *string              `json:"captured_at"`
+		AssetsRefreshing bool                 `json:"refreshing"`
+		AssetsError      *ApiError            `json:"last_error"`
+	}
+	Registry struct {
+		ModelError      *ApiError
+		Refreshing      bool
+		ScanIncomplete  bool
+		Models          []ModelAsset
+		Engines         []EngineAsset
+		DefaultEngine   string
+		TotalModelBytes int64
+		DiskFreeBytes   *int64
+		ModelRoots      []string
+	}
+	ModelAsset struct {
+		Name, Format, Architecture, Reason, Path          string
+		SizeBytes, ResidentBytes, ContextLength, FileType *int64
+		BlockCount                                        *int64 `json:"block_count,omitempty"`
+		HeadCountKV                                       *int64 `json:"head_count_kv,omitempty"`
+		HeadDim                                           *int64 `json:"head_dim,omitempty"`
+		KVElementsPerToken                                *int64 `json:"kv_elements_per_token,omitempty"`
+		QuantFormat                                       string `json:"quant_format,omitempty"`
+		PackFamily                                        string `json:"pack_family,omitempty"`
+		SourceURL                                         string `json:"source_url,omitempty"`
+		DeletePath                                        string `json:"delete_path,omitempty"`
+		Available, Deletable                              bool
+		CoveredPaths                                      []string `json:"-"`
+	}
+	EngineAsset struct {
+		Name, Family, Kind, Source, InstallMode, Python, Version, Distribution, Path string
+		Backend                                                                      string `json:"backend,omitempty"`
+		DeletePath                                                                   string `json:"delete_path,omitempty"`
+		TrackKey                                                                     string `json:"track_key,omitempty"`
+		MLXVLMVersion                                                                string `json:"mlx_vlm_version,omitempty"`
+		Managed, LatestDownload, Deletable, IsDefault                                bool
+	}
+	registryEntry struct {
+		path, rawPath, source, installation, family, receipt, displayName string
+		assetFiles                                                        []assetFileSize
+		model                                                             ModelAsset
+		engine                                                            EngineAsset
+		modified, downloaded                                              time.Time
+	}
+	registryData struct {
+		settings                   UserSettings
+		modelError                 *ApiError
+		refreshing, scanIncomplete bool
+		models, engines            []registryEntry
+		installations, modelRoots  []string
+		resultsRoot, diskFreeBytes *string
+		wsEngines                  string
+		psScope                    polystrataManagedScope
+		totalModelBytes            int64
+		diskFree                   *int64
+	}
+	SuggestedModelDir struct{ Label, Path string }
+	AssetDeleteInfo   struct {
+		Kind, Name, TargetPath, Fingerprint, Scope string
+		ReclaimableBytes                           *int64
+		PreservedShared, PreservedExternal         bool
+		KeepsModelData                             bool
+	}
+	modelSymlinkRef     struct{ linkPath, targetPath string }
+	splitGGUFDeletePlan struct {
+		primaryPath, removeParentDir              string
+		regularFiles, symlinkShards, cleanupFiles []string
+		reclaimableBytes                          int64
+	}
 )
 
 var (
@@ -42,52 +121,35 @@ var (
 	scanAssetsStubbed        bool
 	llamaCppBuildPattern     = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?(?:-\d+)?$`)
 	validLocalEngineFamilies = []string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}
+	errUnsafeAssetTree       = errors.New("unsafe asset tree")
 )
 
-type InitLocalEngineRequest struct {
-	Family           string   `json:"family"`
-	Executable       string   `json:"executable"`
-	WorkingDirectory string   `json:"working_directory,omitempty"`
-	RuntimeRoots     []string `json:"runtime_roots,omitempty"`
-	DataDir          string   `json:"data_dir,omitempty"`
-}
-
+func hasKey[K comparable, V any](m map[K]V, k K) bool { _, ok := m[k]; return ok }
 func SetTestScanAssets(fn func(context.Context, platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error)) func() {
 	prev, prevStubbed := scanAssets, scanAssetsStubbed
 	scanAssets, scanAssetsStubbed = fn, true
 	return func() { scanAssets, scanAssetsStubbed = prev, prevStubbed }
 }
-
-type AssetsState struct {
-	Snapshot         json.RawMessage      `json:"snapshot"`
-	Parsed           *inferyard.AssetScan `json:"-"`
-	CapturedAt       *string              `json:"captured_at"`
-	AssetsRefreshing bool                 `json:"refreshing"`
-	AssetsError      *ApiError            `json:"last_error"`
+func DiskFreeBytesForPath(p string) *int64 {
+	if resolved, err := canonical(strings.TrimSpace(p)); strings.TrimSpace(p) != "" && err == nil {
+		if info, err := os.Stat(resolved); err == nil && info.IsDir() {
+			if free, err := platforms.DiskFreeBytes(resolved); err == nil && free >= 0 {
+				return ptr(free)
+			}
+		}
+	}
+	return nil
 }
-
 func (a AssetsState) AssetScan() (*inferyard.AssetScan, error) {
-	if a.Parsed != nil {
+	if a.Parsed != nil || len(a.Snapshot) == 0 {
 		return a.Parsed, nil
 	}
-	if len(a.Snapshot) == 0 {
-		return nil, nil
-	}
 	parsed, err := inferyard.ParseAssetScan(a.Snapshot)
-	if err != nil {
-		return nil, err
-	}
-	return &parsed, nil
+	return pick(err == nil, &parsed, (*inferyard.AssetScan)(nil)), err
 }
-
 func (s *Service) Assets() AssetsState { s.mu.Lock(); defer s.mu.Unlock(); return clone(s.assets) }
-
-func runAssetRefreshDetailed(
-	ctx context.Context, roots []string,
-	fn func(context.Context, platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error),
-) (json.RawMessage, *inferyard.AssetScan, []map[string]any, *ApiError) {
-	ctx = normalizeProgressCtx(ctx)
-	if ctx.Err() != nil {
+func runAssetRefreshDetailed(ctx context.Context, roots []string, fn func(context.Context, platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error)) (json.RawMessage, *inferyard.AssetScan, []map[string]any, *ApiError) {
+	if ctx = normalizeProgressCtx(ctx); ctx.Err() != nil {
 		return nil, nil, nil, Err("cancelled")
 	}
 	execRes, err := fn(ctx, platforms.ScanAssetsOptions{ModelsRoots: roots})
@@ -121,7 +183,6 @@ func runAssetRefreshDetailed(
 	}
 	return raw, &scan, execRes.DiscoveredGGUFModels, nil
 }
-
 func (s *Service) RefreshAssets() *ApiError {
 	s.mu.Lock()
 	_, roots, ok, apiErr := s.beginRefreshLocked(&s.assets.AssetsRefreshing)
@@ -149,66 +210,6 @@ func (s *Service) RefreshAssets() *ApiError {
 	}()
 	return nil
 }
-
-type Registry struct {
-	ModelError      *ApiError
-	Refreshing      bool
-	ScanIncomplete  bool
-	Models          []ModelAsset
-	Engines         []EngineAsset
-	DefaultEngine   string
-	TotalModelBytes int64
-	DiskFreeBytes   *int64
-	ModelRoots      []string
-}
-
-type ModelAsset struct {
-	Name, Format, Architecture, Reason, Path          string
-	SizeBytes, ResidentBytes, ContextLength, FileType *int64
-	BlockCount                                        *int64 `json:"block_count,omitempty"`
-	HeadCountKV                                       *int64 `json:"head_count_kv,omitempty"`
-	HeadDim                                           *int64 `json:"head_dim,omitempty"`
-	KVElementsPerToken                                *int64 `json:"kv_elements_per_token,omitempty"`
-	QuantFormat                                       string `json:"quant_format,omitempty"`
-	PackFamily                                        string `json:"pack_family,omitempty"`
-	SourceURL                                         string `json:"source_url,omitempty"`
-	DeletePath                                        string `json:"delete_path,omitempty"`
-	Available, Deletable                              bool
-	CoveredPaths                                      []string `json:"-"`
-}
-
-type EngineAsset struct {
-	Name, Family, Kind, Source, InstallMode, Python, Version, Distribution, Path string
-	Backend                                                                      string `json:"backend,omitempty"`
-	DeletePath                                                                   string `json:"delete_path,omitempty"`
-	TrackKey                                                                     string `json:"track_key,omitempty"`
-	MLXVLMVersion                                                                string `json:"mlx_vlm_version,omitempty"`
-	Managed, LatestDownload, Deletable, IsDefault                                bool
-}
-
-type registryEntry struct {
-	path, rawPath, source, installation, family, receipt, displayName string
-	assetFiles                                                        []assetFileSize
-	model                                                             ModelAsset
-	engine                                                            EngineAsset
-	modified, downloaded                                              time.Time
-}
-
-type registryData struct {
-	settings        UserSettings
-	modelError      *ApiError
-	refreshing      bool
-	scanIncomplete  bool
-	models, engines []registryEntry
-	installations   []string
-	modelRoots      []string
-	resultsRoot     *string
-	wsEngines       string
-	psScope         polystrataManagedScope
-	totalModelBytes int64
-	diskFreeBytes   *int64
-}
-
 func (s *Service) snapshotRegistryInputs() (UserSettings, DeviceResponse, AssetsState, []DownloadTask) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -220,49 +221,27 @@ func (s *Service) snapshotRegistryInputs() (UserSettings, DeviceResponse, Assets
 	}
 	return u, device, assets, tasks
 }
-
 func (s *Service) registry() registryData {
 	u, device, assets, tasks := s.snapshotRegistryInputs()
-	rootsFor := s.getRegistryRoots()
-	if rootsFor == nil {
-		rootsFor = EngineRoots
-	}
-	roots := rootsFor(str(u.WorkspaceRoot))
-	data := registryData{
-		settings: u, refreshing: assets.AssetsRefreshing || device.Refreshing,
-		modelRoots: activeModelRoots(u, s.paths), resultsRoot: s.resultsRoot(u), wsEngines: workspaceEnginesRoot(u, s.paths),
-	}
+	roots := s.engineSearchRoots(str(u.WorkspaceRoot))
+	data := registryData{settings: u, refreshing: assets.AssetsRefreshing || device.Refreshing, modelRoots: activeModelRoots(u, s.paths), resultsRoot: s.resultsRoot(u), wsEngines: workspaceEnginesRoot(u, s.paths)}
 	models := map[string]int{}
 	scanned, snapErr := assets.AssetScan()
 	if snapErr != nil {
 		data.modelError = &ApiError{Code: "cli_error", Message: l10n.TR("core.registry.err.asset_snapshot_unreadable")}
 	}
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); data.psScope = polystrataManagedScopeFor(u, s.paths, data.wsEngines) }()
-	go func() {
-		defer wg.Done()
-		data.engines, data.installations = s.scanRegistryEngines(u, tasks, roots, data.wsEngines)
-	}()
+	wg.Go(func() { data.psScope = polystrataManagedScopeFor(u, s.paths, data.wsEngines) })
+	wg.Go(func() { data.engines, data.installations = s.scanRegistryEngines(u, tasks, roots, data.wsEngines) })
 	if scanned != nil {
 		data.modelError, data.scanIncomplete = assets.AssetsError, assets.AssetsError != nil
 		for _, m := range scanned.Models {
-			path, err := canonical(m.Path)
-			if err != nil || !filepath.IsAbs(path) {
-				continue
+			if p, err := canonical(m.Path); err == nil && filepath.IsAbs(p) && !hasKey(models, p) {
+				models[p], data.models = len(data.models), append(data.models, registryEntry{
+					path: p, rawPath: m.Path, source: l10n.TR(pickStr(m.Format == "directory", "core.registry.source.model_directory", "core.registry.source.local_model")),
+					model: ModelAsset{Name: filepath.Base(p), Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat, BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken, Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason)},
+				})
 			}
-			if _, found := models[path]; found {
-				continue
-			}
-			models[path] = len(data.models)
-			data.models = append(data.models, registryEntry{
-				path: path, rawPath: m.Path, source: l10n.TR(pickStr(m.Format == "directory", "core.registry.source.model_directory", "core.registry.source.local_model")),
-				model: ModelAsset{
-					Name: filepath.Base(path), Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat,
-					BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken,
-					Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason),
-				},
-			})
 		}
 	} else {
 		populateFallbackRegistryModels(device, assets, models, &data)
@@ -275,7 +254,7 @@ func (s *Service) registry() registryData {
 	}
 	psModels, psScope := scanPolystrataModelConfigs(data.installations, polystrataScanDataDirs(u, s.paths, data.wsEngines))
 	for _, entry := range psModels {
-		if _, found := models[entry.path]; !found {
+		if !hasKey(models, entry.path) {
 			models[entry.path], data.models = len(data.models), append(data.models, entry)
 		}
 	}
@@ -288,16 +267,15 @@ func (s *Service) registry() registryData {
 		}
 	}
 	nameEntries(data.models, false)
-	data.totalModelBytes, data.diskFreeBytes = registryStorageMetrics(u, s.paths, data.modelRoots, data.models, scanned)
+	data.totalModelBytes, data.diskFree = registryStorageMetrics(u, s.paths, data.modelRoots, data.models, scanned)
 	return data
 }
-
 func populateFallbackRegistryModels(device DeviceResponse, assets AssetsState, models map[string]int, data *registryData) {
 	data.modelError = device.LastError
 	if data.modelError == nil && assets.AssetsError != nil && assets.AssetsError.Code != "cli_outdated" {
 		data.modelError = assets.AssetsError
 	}
-	var snapshot struct {
+	var rawSnap struct {
 		Models []struct {
 			Path, Architecture, Status, Reason string
 			SizeBytes                          *int64 `json:"size_bytes"`
@@ -309,33 +287,20 @@ func populateFallbackRegistryModels(device DeviceResponse, assets AssetsState, m
 			ChatTemplateAvailable              *bool  `json:"chat_template_available"`
 		}
 	}
-	posPtr := func(p *int64) *int64 {
-		if p != nil && *p > 0 {
-			return ptr(*p)
-		}
-		return nil
-	}
-	parseErr := json.Unmarshal(device.Snapshot, &snapshot)
+	posPtr := func(p *int64) *int64 { return cloneValPtr(pick(p != nil && *p > 0, p, (*int64)(nil))) }
+	parseErr := json.Unmarshal(device.Snapshot, &rawSnap)
 	if parseErr == nil {
-		for _, m := range snapshot.Models {
-			path, err := canonical(m.Path)
-			if err != nil || !filepath.IsAbs(path) || hasKey(models, path) {
-				continue
+		for _, m := range rawSnap.Models {
+			if p, err := canonical(m.Path); err == nil && filepath.IsAbs(p) && !hasKey(models, p) {
+				avail, reason := m.Status == "available", m.Reason
+				if avail && m.ChatTemplateAvailable != nil && !*m.ChatTemplateAvailable {
+					avail, reason = false, "chat_template_unavailable"
+				}
+				models[p], data.models = len(data.models), append(data.models, registryEntry{
+					path: p, rawPath: m.Path, source: l10n.TR("core.registry.source.device_snapshot"),
+					model: ModelAsset{Name: filepath.Base(p), Format: "gguf", SizeBytes: m.SizeBytes, BlockCount: posPtr(m.BlockCount), HeadCountKV: posPtr(m.HeadCountKV), HeadDim: posPtr(m.HeadDim), KVElementsPerToken: posPtr(m.KVElementsPerToken), Architecture: m.Architecture, ContextLength: m.ContextLength, Available: avail, Reason: reason},
+				})
 			}
-			avail, reason := m.Status == "available", m.Reason
-			if avail && m.ChatTemplateAvailable != nil && !*m.ChatTemplateAvailable {
-				avail, reason = false, "chat_template_unavailable"
-			}
-			models[path] = len(data.models)
-			data.models = append(data.models, registryEntry{
-				path: path, rawPath: m.Path, source: l10n.TR("core.registry.source.device_snapshot"),
-				model: ModelAsset{
-					Name: filepath.Base(path), Format: "gguf", SizeBytes: m.SizeBytes,
-					BlockCount: posPtr(m.BlockCount), HeadCountKV: posPtr(m.HeadCountKV), HeadDim: posPtr(m.HeadDim),
-					KVElementsPerToken: posPtr(m.KVElementsPerToken), Architecture: m.Architecture,
-					ContextLength: m.ContextLength, Available: avail, Reason: reason,
-				},
-			})
 		}
 	}
 	data.scanIncomplete = len(device.Snapshot) == 0 || parseErr != nil || device.LastError != nil || assets.AssetsError != nil
@@ -354,16 +319,12 @@ func populateFallbackRegistryModels(device DeviceResponse, assets AssetsState, m
 		}
 	}
 }
-
-func hasKey[K comparable, V any](m map[K]V, k K) bool { _, ok := m[k]; return ok }
-
 func (s *Service) scanRegistryEngines(u UserSettings, tasks []DownloadTask, roots []string, wsEngines string) ([]registryEntry, []string) {
 	entries := scanEngineBinaries(roots...)
 	engineIdx := make(map[string]int, len(entries))
 	for i, e := range entries {
 		id := cleanOrCanonical(e.path)
-		entries[i].path, engineIdx[id] = id, i
-		entries[i].source = l10n.TR(pickStr(len(roots) > 0 && e.source == roots[0] && str(u.WorkspaceRoot) != "", "core.registry.source.workspace_engines_dir", "core.registry.source.user_engines_dir"))
+		entries[i].path, engineIdx[id], entries[i].source = id, i, l10n.TR(pickStr(len(roots) > 0 && e.source == roots[0] && str(u.WorkspaceRoot) != "", "core.registry.source.workspace_engines_dir", "core.registry.source.user_engines_dir"))
 	}
 	engRoot := filepath.Join(str(workspaceRoot(u)), "engines")
 	if s.paths != nil {
@@ -371,11 +332,11 @@ func (s *Service) scanRegistryEngines(u UserSettings, tasks []DownloadTask, root
 	}
 	for _, task := range tasks {
 		if task.State == "done" && task.Kind == "engine" {
-			if entry, path, ok := downloadedEngineEntry(task, engRoot); ok {
-				if i, found := engineIdx[path]; found {
+			if entry, p, ok := downloadedEngineEntry(task, engRoot); ok {
+				if i, found := engineIdx[p]; found {
 					entries[i] = entry
 				} else {
-					engineIdx[path], entries = len(entries), append(entries, entry)
+					engineIdx[p], entries = len(entries), append(entries, entry)
 				}
 			}
 		}
@@ -383,10 +344,7 @@ func (s *Service) scanRegistryEngines(u UserSettings, tasks []DownloadTask, root
 	installations := allKnownEngineInstallations(u, wsEngines, readOnlyEngineRoots(s.paths)...)
 	entries = dropInstalledBareBinaries(append(entries, installationEntries(installations)...), installations)
 	sort.SliceStable(entries, func(i, j int) bool {
-		if !entries[i].downloaded.Equal(entries[j].downloaded) {
-			return entries[i].downloaded.After(entries[j].downloaded)
-		}
-		return entries[i].modified.After(entries[j].modified)
+		return pick(!entries[i].downloaded.Equal(entries[j].downloaded), entries[i].downloaded.After(entries[j].downloaded), entries[i].modified.After(entries[j].modified))
 	})
 	nameEntries(entries, true)
 	applyManagedEngineMetadata(entries, wsEngines)
@@ -402,40 +360,26 @@ func (s *Service) scanRegistryEngines(u UserSettings, tasks []DownloadTask, root
 	}
 	return entries, installations
 }
-
 func (s *Service) registryEngines() []registryEntry {
 	u, _, _, tasks := s.snapshotRegistryInputs()
-	rootsFor := s.getRegistryRoots()
-	if rootsFor == nil {
-		rootsFor = EngineRoots
-	}
-	entries, _ := s.scanRegistryEngines(u, tasks, rootsFor(str(u.WorkspaceRoot)), workspaceEnginesRoot(u, s.paths))
+	entries, _ := s.scanRegistryEngines(u, tasks, s.engineSearchRoots(str(u.WorkspaceRoot)), workspaceEnginesRoot(u, s.paths))
 	return entries
 }
-
 func (s *Service) Registry() Registry { return s.buildRegistryFromData(s.registry()) }
-
 func (s *Service) RegistryAndEvidence(summaries []ReportSummary, history RunHistoryResponse) (Registry, map[string]ModelEvidenceSummary) {
 	data := s.registry()
 	return s.buildRegistryFromData(data), s.modelBenchmarkEvidenceFromData(summaries, history, data)
 }
-
 func (s *Service) resourcePath(name string, engine bool) (string, *ApiError) {
 	data := s.registry()
-	entries := data.models
-	if engine {
-		entries = data.engines
-	}
-	for _, entry := range entries {
-		if (engine && entry.engine.Name == name) || (!engine && entry.model.Name == name && entry.model.Available) {
-			return entry.path, nil
+	for _, e := range pick(engine, data.engines, data.models) {
+		if (engine && e.engine.Name == name) || (!engine && e.model.Name == name && e.model.Available) {
+			return e.path, nil
 		}
 	}
 	return "", Err("not_found")
 }
-
 func (e registryEntry) publicModel() ModelAsset { m := e.model; m.Path = e.path; return m }
-
 func (e registryEntry) publicEngine() EngineAsset {
 	eng := e.engine
 	eng.Path = e.path
@@ -449,109 +393,67 @@ func (e registryEntry) publicEngine() EngineAsset {
 		eng.Distribution = detectLlamaDistribution(e, eng.Version, "")
 	}
 	if eng.Backend == "" {
-		switch {
-		case inferyard.SupportsRuntimeConfig(eng.Family):
-			var dirs []string
-			if e.installation != "" {
-				dirs = append(dirs, filepath.Dir(e.installation))
-			}
-			if eng.Path != "" {
-				dirs = append(dirs, filepath.Dir(eng.Path))
-			}
-			for _, dir := range uniqueCleanPaths(dirs) {
+		if inferyard.SupportsRuntimeConfig(eng.Family) {
+			for _, dir := range uniqueCleanPaths([]string{parentDirIfNonEmpty(e.installation), parentDirIfNonEmpty(eng.Path)}) {
 				if backend := NormalizeComputeBackend(readPolystrataBackend(dir)); backend != "" {
 					eng.Backend = backend
 					break
 				}
 			}
-		case eng.Family == "vllm" && runtime.GOOS+"/"+runtime.GOARCH == "darwin/arm64":
+		} else if eng.Family == "vllm" && runtime.GOOS+"/"+runtime.GOARCH == "darwin/arm64" {
 			if vr := venvRootFromExecutablePath(cmp.Or(e.installation, eng.Path)); vr != "" {
 				eng.Backend = pickStr(engines.HasVenvPackage(vr, "vllm-metal"), "metal", pickStr(engines.HasVenvPackage(vr, "vllm"), "cpu", ""))
 			}
 		}
-		if eng.Backend == "" {
-			eng.Backend = DetectEngineBackend(EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution, CheckLocalFS: true})
-		}
+		eng.Backend = cmp.Or(eng.Backend, DetectEngineBackend(EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution, CheckLocalFS: true}))
 	}
 	eng.TrackKey = EngineDefaultTrackKey(eng)
 	return eng
 }
-
 func (s *Service) buildRegistryFromData(data registryData) Registry {
-	result := Registry{
-		Models: []ModelAsset{}, Engines: []EngineAsset{}, ModelError: data.modelError,
-		Refreshing: data.refreshing, ScanIncomplete: data.scanIncomplete,
-		TotalModelBytes: data.totalModelBytes, DiskFreeBytes: data.diskFreeBytes, ModelRoots: data.modelRoots,
-	}
+	result := Registry{Models: []ModelAsset{}, Engines: []EngineAsset{}, ModelError: data.modelError, Refreshing: data.refreshing, ScanIncomplete: data.scanIncomplete, TotalModelBytes: data.totalModelBytes, DiskFreeBytes: data.diskFree, ModelRoots: data.modelRoots}
 	var prot protectedPolystrataRefs
 	var builtEng []EngineAsset
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		prot = collectOtherPolystrataProtectedRefs(data.settings, s.paths, data.wsEngines, "")
-	}()
-	go func() {
-		defer wg.Done()
+	wg.Go(func() { prot = collectOtherPolystrataProtectedRefs(data.settings, s.paths, data.wsEngines, "") })
+	wg.Go(func() {
 		builtEng = make([]EngineAsset, 0, len(data.engines))
 		for _, e := range data.engines {
 			eng := e.publicEngine()
-			deletable := false
 			if !isReadOnlyEnginePath(e.rawPath, e.path, s.paths) {
 				if eng.Kind != "local_installation" {
-					deletable = strings.TrimSpace(data.wsEngines) != "" && isPathDeletableUnderRoots(e.rawPath, e.path, []string{data.wsEngines}, data.resultsRoot)
-				} else {
-					switch eng.Family {
-					case "strata":
-						installDir, ok := managedStrataInstallDir(e.rawPath, e.path, data.wsEngines, data.resultsRoot)
-						deletable = ok && !managedVenvHasExternalDependents(installDir, e.path, data.engines)
-					case "polystrata":
-						installDir, ok := managedPolystrataInstallDir(e.rawPath, e.path, data.wsEngines, data.resultsRoot)
-						deletable = ok && !polystrataInstallHasExternalDependents(data.settings, s.paths, data.wsEngines, e.path, installDir, data.engines)
-					default:
-						installDir, _, ok := managedVenvInstallDir(e.rawPath, e.path, data.wsEngines, data.resultsRoot)
-						deletable = ok && !managedVenvHasExternalDependents(installDir, e.path, data.engines)
-					}
+					eng.Deletable = strings.TrimSpace(data.wsEngines) != "" && isPathDeletableUnderRoots(e.rawPath, e.path, []string{data.wsEngines}, data.resultsRoot)
+				} else if _, resolve, isPoly, ok := managedDirEngineSpec(eng); ok {
+					installDir, rok := resolve(data.settings, s.paths, e.rawPath, e.path)
+					eng.Deletable = rok && !installDirHasExternalDependents(data.settings, s.paths, data.wsEngines, e.path, installDir, data.engines, isPoly)
 				}
 			}
-			eng.Deletable = deletable
 			builtEng = append(builtEng, eng)
 		}
 		ApplyDefaultEngineFlags(builtEng, data.settings.DefaultEngines, s.engineCheckStatesByPath())
-	}()
-	protectedDataDirs, deletableModels, symlinkRefs := protectedPolystrataDataDirs(data.settings, s.paths, data.wsEngines), deletableModelRoots(data.settings, s.paths), collectModelSymlinkRefs(data.modelRoots)
+	})
+	protectedDataDirs, deletableModels, symlinkRefs := protectedPolystrataDataDirs(data.settings, s.paths, data.wsEngines), collectModelRoots(data.settings, s.paths, false), collectModelSymlinkRefs(data.modelRoots)
 	wg.Wait()
 	for _, e := range data.models {
 		m := e.publicModel()
 		if m.Format == "strata_pack" {
-			m.Deletable = isManagedPolystrataModelDeletable(e.rawPath, e.path, data.psScope, data.resultsRoot) &&
-				!isReadOnlyModelPath(e.rawPath, e.path, s.paths) && !isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
-		} else {
-			m.Deletable = isPathDeletableUnderRoots(e.rawPath, e.path, deletableModels, data.resultsRoot) && !isReadOnlyModelPath(e.rawPath, e.path, s.paths)
-			if m.Deletable {
-				if _, protected := resolveModelDeleteTargetProtected(e.path, m.Format, deletableModels, protectedDataDirs, prot, symlinkRefs); protected {
-					m.Deletable = false
-				}
-			}
+			m.Deletable = isManagedPolystrataModelDeletable(e.rawPath, e.path, data.psScope, data.resultsRoot) && !isReadOnlyModelPath(e.rawPath, e.path, s.paths) && !isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
+		} else if isPathDeletableUnderRoots(e.rawPath, e.path, deletableModels, data.resultsRoot) && !isReadOnlyModelPath(e.rawPath, e.path, s.paths) {
+			_, protected := resolveModelDeleteTargetProtected(e.path, m.Format, deletableModels, protectedDataDirs, prot, symlinkRefs)
+			m.Deletable = !protected
 		}
 		result.Models = append(result.Models, m)
 	}
 	result.Engines = builtEng
 	if len(builtEng) > 0 {
-		result.DefaultEngine = builtEng[0].Name
-		if i := slices.IndexFunc(builtEng, func(eng EngineAsset) bool { return eng.IsDefault }); i >= 0 {
-			result.DefaultEngine = builtEng[i].Name
-		}
+		result.DefaultEngine = builtEng[max(0, slices.IndexFunc(builtEng, func(eng EngineAsset) bool { return eng.IsDefault }))].Name
 	}
 	return result
 }
 
-// --- Scanning, Receipts & Naming ---
-
 func isLlamaServerBinary(bin string) bool {
 	return strings.EqualFold(strings.TrimSuffix(strings.ToLower(bin), ".exe"), "llama-server")
 }
-
 func scanEngineBinaries(roots ...string) []registryEntry {
 	entries, seen := []registryEntry{}, map[string]bool{}
 	for _, root := range roots {
@@ -559,11 +461,8 @@ func scanEngineBinaries(roots ...string) []registryEntry {
 			continue
 		}
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			rel, err := filepath.Rel(root, p)
-			if err != nil {
+			rel, rerr := filepath.Rel(root, p)
+			if err != nil || rerr != nil {
 				return nil
 			}
 			depth := strings.Count(rel, string(filepath.Separator))
@@ -573,31 +472,22 @@ func scanEngineBinaries(roots ...string) []registryEntry {
 				}
 				return nil
 			}
-			if depth > 4 || !isLlamaServerBinary(d.Name()) {
-				return nil
+			if depth <= 4 && isLlamaServerBinary(d.Name()) {
+				if info, ierr := d.Info(); ierr == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0) {
+					if id, cerr := canonical(p); cerr == nil && !seen[id] {
+						seen[id], entries = true, append(entries, registryEntry{path: id, source: root, receipt: engineReceipt(id), displayName: engineReadableName(id, "", ""), modified: info.ModTime()})
+					}
+				}
 			}
-			info, err := d.Info()
-			if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode()&0o111 == 0) {
-				return nil
-			}
-			id, err := canonical(p)
-			if err != nil || seen[id] {
-				return nil
-			}
-			seen[id] = true
-			entries = append(entries, registryEntry{path: id, source: root, receipt: engineReceipt(id), displayName: engineReadableName(id, "", ""), modified: info.ModTime()})
 			return nil
 		})
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].modified.After(entries[j].modified) })
 	return entries
 }
-
 func engineReceipt(enginePath string) string {
-	dir := filepath.Dir(enginePath)
-	for _, root := range []string{dir, filepath.Dir(dir)} {
-		r := filepath.Join(root, "runtime-receipt.json")
-		if regularFileExists(r) {
+	for _, root := range []string{filepath.Dir(enginePath), filepath.Dir(filepath.Dir(enginePath))} {
+		if r := filepath.Join(root, "runtime-receipt.json"); regularFileExists(r) {
 			if resolved, err := canonical(r); err == nil {
 				return resolved
 			}
@@ -605,37 +495,27 @@ func engineReceipt(enginePath string) string {
 	}
 	return ""
 }
-
 func llamaCppReadableLabel(folder string) (string, bool) {
-	m := llamaCppBuildPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(folder)))
-	if m == nil {
-		return "", false
+	if m := llamaCppBuildPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(folder))); m != nil {
+		return pickStr(m[1] != "", "llama.cpp · PrismML · "+m[2], "llama.cpp · "+m[2]), true
 	}
-	if m[1] != "" {
-		return "llama.cpp · PrismML · " + m[2], true
-	}
-	return "llama.cpp · " + m[2], true
+	return "", false
 }
-
 func engineReadableName(enginePath, folder, sourceURL string) string {
-	dir := filepath.Dir(enginePath)
-	var mode, release, prepareURL string
+	dir, mode, release, prepareURL := filepath.Dir(enginePath), "", "", ""
 	for _, root := range []string{dir, filepath.Dir(dir)} {
-		if raw, err := os.ReadFile(filepath.Join(root, "runtime-receipt.json")); err == nil {
-			var doc struct {
-				Mode          string `json:"mode"`
-				EngineRelease string `json:"engine_release"`
-			}
-			if json.Unmarshal(raw, &doc) == nil && (doc.Mode != "" || doc.EngineRelease != "") {
-				mode, release, folder = doc.Mode, doc.EngineRelease, cmp.Or(folder, filepath.Base(root))
-			}
+		var doc struct {
+			Mode          string `json:"mode"`
+			EngineRelease string `json:"engine_release"`
+		}
+		if readJSONFile(filepath.Join(root, "runtime-receipt.json"), &doc) && (doc.Mode != "" || doc.EngineRelease != "") {
+			mode, release, folder = doc.Mode, doc.EngineRelease, cmp.Or(folder, filepath.Base(root))
 		}
 		if meta, ok := readEnginePrepareMetaCached(filepath.Join(root, "engine-prepare.json")); ok && (meta.sourceURL != "" || meta.out != "") {
 			prepareURL, folder = meta.sourceURL, cmp.Or(folder, pickStr(meta.out != "", filepath.Base(meta.out), filepath.Base(root)))
 		}
 	}
-	sourceURL = cmp.Or(sourceURL, prepareURL)
-	if folder == "" && sourceURL == "" {
+	if sourceURL = cmp.Or(sourceURL, prepareURL); folder == "" && sourceURL == "" {
 		return ""
 	}
 	entry, inCatalog := CatalogEntryByURL(sourceURL)
@@ -661,53 +541,71 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 	}
 	return strings.Join(parts, " · ")
 }
-
-func llamaCppInstallationDisplayName(instPath, declVersion, executable, workingDir string) string {
-	if exe := strings.TrimSpace(executable); exe != "" {
-		if label := engineReadableName(exe, "", ""); label != "" {
-			return label
+func installationDisplayName(instPath string, decl installationDecl) string {
+	fam, title := decl.Family, engineDisplayTitle(decl.Family, decl.Family)
+	switch fam {
+	case "polystrata":
+		if ver := readInstallationVersion(instPath); ver != "" {
+			return "PolyStrata · " + ver
 		}
-	}
-	verDisplay := func(v string) string {
-		if l, ok := llamaCppReadableLabel(v); ok {
-			return l
+	case "llama-cpp":
+		if exe := strings.TrimSpace(decl.Executable); exe != "" {
+			if label := engineReadableName(exe, "", ""); label != "" {
+				return label
+			}
 		}
-		return "llama.cpp · " + v
-	}
-	for _, root := range uniqueCleanPaths([]string{filepath.Dir(instPath), strings.TrimSpace(workingDir)}) {
-		if receipt, ok := readManagedEngineReceipt(root); ok && strings.TrimSpace(receipt.Version) != "" {
-			return verDisplay(strings.TrimSpace(receipt.Version))
+		verDisplay := func(v string) string { l, ok := llamaCppReadableLabel(v); return pickStr(ok, l, "llama.cpp · "+v) }
+		for _, root := range uniqueCleanPaths([]string{filepath.Dir(instPath), strings.TrimSpace(decl.WorkingDirectory)}) {
+			if r, ok := readManagedEngineReceipt(root); ok && strings.TrimSpace(r.Version) != "" {
+				return verDisplay(strings.TrimSpace(r.Version))
+			}
 		}
-	}
-	if v := strings.TrimSpace(declVersion); v != "" {
-		return verDisplay(v)
-	}
-	dirs := []string{strings.TrimSpace(workingDir)}
-	if exe := strings.TrimSpace(executable); exe != "" {
-		dirs = append(dirs, filepath.Dir(exe))
-	}
-	if filepath.Base(instPath) == "installation.json" {
-		dirs = append(dirs, filepath.Dir(instPath))
-	}
-	for _, dir := range uniqueCleanPaths(dirs) {
-		slug := filepath.Base(dir)
-		if l, ok := llamaCppReadableLabel(slug); ok {
-			return l
+		if v := strings.TrimSpace(decl.Version); v != "" {
+			return verDisplay(v)
 		}
-		if strings.EqualFold(slug, "bin") {
-			if l, ok := llamaCppReadableLabel(filepath.Base(filepath.Dir(dir))); ok {
+		dirs := []string{strings.TrimSpace(decl.WorkingDirectory), parentDirIfNonEmpty(decl.Executable)}
+		if filepath.Base(instPath) == "installation.json" {
+			dirs = append(dirs, filepath.Dir(instPath))
+		}
+		for _, dir := range uniqueCleanPaths(dirs) {
+			slug := filepath.Base(dir)
+			if l, ok := llamaCppReadableLabel(slug); ok {
 				return l
 			}
-			continue
+			if strings.EqualFold(slug, "bin") {
+				if l, ok := llamaCppReadableLabel(filepath.Base(filepath.Dir(dir))); ok {
+					return l
+				}
+			} else if slug != "" && slug != "." && slug != string(filepath.Separator) && !slices.Contains([]string{"llama-cpp", "llama.cpp", "engines", "engine", "engine-installations", "venv"}, strings.ToLower(slug)) {
+				return "llama.cpp · " + slug
+			}
 		}
-		if slug != "" && slug != "." && slug != string(filepath.Separator) &&
-			!slices.Contains([]string{"llama-cpp", "llama.cpp", "engines", "engine", "engine-installations", "venv"}, strings.ToLower(slug)) {
-			return "llama.cpp · " + slug
+		return "llama.cpp"
+	default:
+		var ver string
+		for _, root := range uniqueCleanPaths([]string{filepath.Dir(instPath), strings.TrimSpace(decl.WorkingDirectory)}) {
+			if r, ok := readManagedEngineReceipt(root); ok && strings.TrimSpace(r.Version) != "" {
+				ver = strings.TrimSpace(r.Version)
+				if r.InstallMode == managedEngineVenvInstallMode {
+					ver = cmp.Or(readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: fam}, fam), ver)
+				}
+				break
+			}
+		}
+		ver = cmp.Or(ver, strings.TrimSpace(decl.Version))
+		if ver == "" && (fam == "vllm" || fam == "mlx-lm" || fam == "omlx") {
+			ver = readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: fam}, fam)
+		}
+		if ver != "" {
+			return title + " · " + ver
 		}
 	}
-	return "llama.cpp"
+	slug := filepath.Base(filepath.Clean(cmp.Or(strings.TrimSpace(decl.WorkingDirectory), filepath.Dir(instPath))))
+	if slug != "" && slug != "." && slug != string(filepath.Separator) && !strings.EqualFold(slug, fam) && !strings.EqualFold(slug, title) && !slices.Contains([]string{"engines", "engine", "bin", "venv"}, strings.ToLower(slug)) {
+		return title + " · " + slug
+	}
+	return title
 }
-
 func nameEntries(entries []registryEntry, engine bool) {
 	counts := map[string]int{}
 	for i := range entries {
@@ -721,8 +619,7 @@ func nameEntries(entries []registryEntry, engine bool) {
 					dirName, binName := filepath.Base(filepath.Dir(e.path)), filepath.Base(e.path)
 					name = dirName + " · " + binName
 					if isLlamaServerBinary(binName) {
-						cand := pickStr(strings.EqualFold(dirName, "bin"), filepath.Base(filepath.Dir(filepath.Dir(e.path))), dirName)
-						if l, ok := llamaCppReadableLabel(cand); ok {
+						if l, ok := llamaCppReadableLabel(pickStr(strings.EqualFold(dirName, "bin"), filepath.Base(filepath.Dir(filepath.Dir(e.path))), dirName)); ok {
 							name = l
 						}
 					}
@@ -746,8 +643,7 @@ func nameEntries(entries []registryEntry, engine bool) {
 				name += " · " + e.source
 			}
 		}
-		labels[i] = name
-		dups[name]++
+		labels[i], dups[name] = name, dups[name]+1
 	}
 	for i := range entries {
 		if dups[labels[i]] > 1 && engine && entries[i].source != "" && !strings.HasSuffix(labels[i], " · "+entries[i].source) {
@@ -768,30 +664,24 @@ func nameEntries(entries []registryEntry, engine bool) {
 		}
 	}
 }
-
 func downloadedEngineEntry(task DownloadTask, root string) (registryEntry, string, bool) {
-	path, err := canonical(str(task.EnginePath))
-	if err != nil || !filepath.IsAbs(path) || str(task.EnginePath) == "" {
+	p, err := canonical(str(task.EnginePath))
+	if err != nil || !filepath.IsAbs(p) || str(task.EnginePath) == "" || isRegularNonSymlink(filepath.Join(task.OutDir, "installation.json")) {
 		return registryEntry{}, "", false
 	}
-	if _, err := Resolve(root, task.OutDir); err != nil {
+	if _, e1 := Resolve(root, task.OutDir); e1 != nil {
 		return registryEntry{}, "", false
 	}
-	if _, err := Resolve(task.OutDir, path); err != nil || isRegularNonSymlink(filepath.Join(task.OutDir, "installation.json")) {
+	if _, e2 := Resolve(task.OutDir, p); e2 != nil {
 		return registryEntry{}, "", false
 	}
-	info, err := os.Stat(path)
+	info, err := os.Stat(p)
 	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode()&0o111 == 0) {
 		return registryEntry{}, "", false
 	}
 	completed, _ := time.Parse(time.RFC3339Nano, str(task.FinishedAt))
-	return registryEntry{
-		path: path, rawPath: str(task.EnginePath), source: l10n.TRf("core.registry.source.engine_download", "dir", filepath.Base(task.OutDir)),
-		receipt: engineReceipt(path), displayName: engineReadableName(path, filepath.Base(task.OutDir), task.SourceUrl),
-		modified: info.ModTime(), downloaded: completed,
-	}, path, true
+	return registryEntry{path: p, rawPath: str(task.EnginePath), source: l10n.TRf("core.registry.source.engine_download", "dir", filepath.Base(task.OutDir)), receipt: engineReceipt(p), displayName: engineReadableName(p, filepath.Base(task.OutDir), task.SourceUrl), modified: info.ModTime(), downloaded: completed}, p, true
 }
-
 func appendDownloadedModelEntries(outDir string, modelsRoot *string, models map[string]int, dest *[]registryEntry) {
 	if modelsRoot == nil {
 		return
@@ -809,58 +699,35 @@ func appendDownloadedModelEntries(outDir string, modelsRoot *string, models map[
 		} else if ext != ".ninfer" {
 			continue
 		}
-		path, err := Resolve(outDir, filepath.Join(outDir, file.Name()))
-		if err != nil {
-			continue
-		}
-		if _, found := models[path]; found {
-			continue
-		}
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() {
+		p, err := Resolve(outDir, filepath.Join(outDir, file.Name()))
+		info, serr := os.Stat(p)
+		if err != nil || hasKey(models, p) || serr != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		size := info.Size()
 		if ext == ".gguf" {
-			if shards := expandSplitGGUFShardsLenient(path); len(shards) > 1 {
+			if shards, _ := expandSplitGGUFShards(p, false, false, nil); len(shards) > 1 {
 				size = 0
 				for _, sh := range shards {
 					size += sh.size
 				}
 			}
 		}
-		models[path] = len(*dest)
-		*dest = append(*dest, registryEntry{
-			path: path, source: l10n.TR("core.registry.source.model_download"),
-			model: ModelAsset{Name: filepath.Base(path), Format: strings.TrimPrefix(ext, "."), SizeBytes: ptr(size), Available: true},
-		})
+		models[p], *dest = len(*dest), append(*dest, registryEntry{path: p, source: l10n.TR("core.registry.source.model_download"), model: ModelAsset{Name: filepath.Base(p), Format: strings.TrimPrefix(ext, "."), SizeBytes: ptr(size), Available: true}})
 	}
 }
-
 func readModelSourceReceiptURL(assetPath, format string) string {
 	cleaned := strings.TrimSpace(assetPath)
-	if cleaned == "" {
-		return ""
-	}
-	dir := pickStr(format == "directory", cleaned, filepath.Dir(cleaned))
-	raw, err := os.ReadFile(filepath.Join(dir, "source.json"))
 	var doc struct{ Platform, Repository string }
-	if err != nil || len(raw) == 0 || len(raw) > 64*1024 || json.Unmarshal(raw, &doc) != nil {
+	if cleaned == "" || !readBoundedJSONFile(filepath.Join(pickStr(format == "directory", cleaned, filepath.Dir(cleaned)), "source.json"), 64*1024, &doc) {
 		return ""
 	}
 	repo := strings.Trim(strings.TrimSpace(doc.Repository), "/")
 	if repo == "" || strings.Count(repo, "/") != 1 {
 		return ""
 	}
-	switch strings.ToLower(strings.TrimSpace(doc.Platform)) {
-	case "huggingface":
-		return "https://huggingface.co/" + repo
-	case "modelscope":
-		return "https://modelscope.cn/models/" + repo
-	}
-	return ""
+	return map[string]string{"huggingface": "https://huggingface.co/" + repo, "modelscope": "https://modelscope.cn/models/" + repo}[strings.ToLower(strings.TrimSpace(doc.Platform))]
 }
-
 func dropInstalledBareBinaries(entries []registryEntry, installations []string) []registryEntry {
 	var exes []string
 	for _, raw := range installations {
@@ -881,20 +748,13 @@ func dropInstalledBareBinaries(entries []registryEntry, installations []string) 
 		return e.installation == "" && e.receipt == "" && containsSameDirEntry(exes, e.path)
 	})
 }
-
 func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 	root, rootErr := canonical(wsEnginesRoot)
 	wsSource, userSource := l10n.TR("core.registry.source.workspace_engines_dir"), l10n.TR("core.registry.source.user_engines_dir")
 	for i := range entries {
 		e := &entries[i]
-		inWS := wsEnginesRoot != "" && rootErr == nil && withinCanonicalDir(root, e.path)
-		e.engine.InstallMode = "external"
-		if e.installation != "" {
-			e.engine.Version = readInstallationVersion(e.path)
-		} else {
-			e.engine.Version = readLlamaPrepareSourceVersion(*e)
-		}
-		matched := false
+		inWS, matched := wsEnginesRoot != "" && rootErr == nil && withinCanonicalDir(root, e.path), false
+		e.engine.InstallMode, e.engine.Version = "external", pickStr(e.installation != "", readInstallationVersion(e.path), readLlamaPrepareSourceVersion(*e))
 		for _, dir := range []string{filepath.Dir(e.path), filepath.Dir(filepath.Dir(e.path))} {
 			if receipt, found := readManagedEngineReceipt(dir); found {
 				e.engine.Managed, e.engine.InstallMode, matched = true, receipt.InstallMode, true
@@ -909,17 +769,9 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 			}
 		}
 		if !matched {
-			switch {
-			case e.installation != "" && hasPolystrataRuntimeReceipt(filepath.Dir(e.path)):
-				e.engine.Managed, e.engine.InstallMode = true, "polystrata"
-			case e.installation != "" && hasStrataRuntimeReceipt(filepath.Dir(e.path)):
-				e.engine.Managed, e.engine.InstallMode = true, ManagedStrataInstallMode
-				if r, ok := readStrataRuntimeReceipt(filepath.Dir(e.path)); ok && strings.TrimSpace(r.ReleaseVersion) != "" {
-					e.engine.Version = strings.TrimSpace(r.ReleaseVersion)
-				}
-			case e.engine.Kind != "local_installation" && inWS:
+			if e.engine.Kind != "local_installation" && inWS {
 				e.engine.Managed, e.engine.InstallMode = true, "binary"
-			case e.installation != "" && slices.Contains([]string{"vllm", "mlx-lm", "omlx"}, e.family):
+			} else if e.installation != "" && slices.Contains([]string{"vllm", "mlx-lm", "omlx"}, e.family) {
 				e.engine.Version = cmp.Or(e.engine.Version, readVenvPackageVersion(*e, e.family))
 				if inWS && isSelfContainedEngineInstallation(filepath.Dir(e.path), e.path) {
 					e.engine.Managed, e.engine.InstallMode = true, managedEngineVenvInstallMode
@@ -927,31 +779,20 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 			}
 		}
 		if e.engine.Managed && e.installation != "" {
-			src := pickStr(inWS, wsSource, userSource)
-			e.source, e.engine.Source = src, src
+			e.source, e.engine.Source = pickStr(inWS, wsSource, userSource), pickStr(inWS, wsSource, userSource)
 		}
 	}
 }
 
-// --- Resource Metrics Aggregation (merged from resources.go) ---
-
 func (a *aggregate) applyResourceMap(seq int64, m object) (ResourceSample, bool) {
 	metric := str(text(m["metric_name"]))
-	if (metric != "system_mem_available" && metric != "service_rss" && metric != "temperature" && metric != "service_cpu_ticks" && metric != "service_gpu_memory") ||
-		(metric == "service_cpu_ticks" && m["capture"] != "periodic") {
-		return ResourceSample{}, false
-	}
 	start, end := integer(m["read_started_ns"]), integer(m["read_finished_ns"])
-	if start == nil || end == nil || *start < 0 || *end < *start {
+	if !slices.Contains([]string{"system_mem_available", "service_rss", "temperature", "service_cpu_ticks", "service_gpu_memory"}, metric) || (metric == "service_cpu_ticks" && m["capture"] != "periodic") || start == nil || end == nil || *start < 0 || *end < *start {
 		return ResourceSample{}, false
 	}
 	point := ResourceSample{
-		Source: ResourceSource{
-			Metric: metric, Collector: str(text(m["collector"])), Name: str(text(m["source"])),
-			ClockID: str(text(m["clock_id"])), Unit: str(text(m["unit"])), Semantics: str(text(m["semantics"])),
-		},
-		Seq: seq, Utc: str(text(m["utc"])), ReadStartedNs: *start, ReadFinishedNs: *end,
-		Phase: str(text(m["phase"])), RequestID: text(m["request_id"]), Value: number(m["value"]), MissingReason: text(m["missing_reason"]),
+		Source: ResourceSource{Metric: metric, Collector: str(text(m["collector"])), Name: str(text(m["source"])), ClockID: str(text(m["clock_id"])), Unit: str(text(m["unit"])), Semantics: str(text(m["semantics"]))},
+		Seq:    seq, Utc: str(text(m["utc"])), ReadStartedNs: *start, ReadFinishedNs: *end, Phase: str(text(m["phase"])), RequestID: text(m["request_id"]), Value: number(m["value"]), MissingReason: text(m["missing_reason"]),
 	}
 	if metric == "service_cpu_ticks" {
 		previous := a.cpuPrevious[point.Source]
@@ -962,16 +803,13 @@ func (a *aggregate) applyResourceMap(seq int64, m object) (ResourceSample, bool)
 	if point.MissingReason != nil {
 		point.Value = nil
 	}
-	if point.Phase == "baseline" && a.Progress.Done == 0 && a.Progress.CurrentCaseId == nil && a.stop == nil {
-		if prev := str(a.Progress.Phase); prev != "formal" && prev != "finalizing" {
-			a.Progress.Phase = ptr("baseline")
-		}
+	if point.Phase == "baseline" && a.Progress.Done == 0 && a.Progress.CurrentCaseId == nil && a.stop == nil && str(a.Progress.Phase) != "formal" && str(a.Progress.Phase) != "finalizing" {
+		a.Progress.Phase = ptr("baseline")
 	}
 	return point, true
 }
-
-func (a *aggregate) resources(records []evidence.Record) []ResourceSample {
-	points := []ResourceSample{}
+func (a *aggregate) resources(records []evidence.Record) (points []ResourceSample) {
+	points = []ResourceSample{}
 	for _, r := range records {
 		if pt, ok := a.applyResourceMap(r.Seq, document(r.Raw)); ok {
 			points = append(points, pt)
@@ -979,72 +817,60 @@ func (a *aggregate) resources(records []evidence.Record) []ResourceSample {
 	}
 	return points
 }
-
 func cpuPercent(current, previous object, maximumGap int64) (*float64, *string) {
-	missing := func(r string) (*float64, *string) { return nil, ptr(r) }
 	if reason := text(current["missing_reason"]); reason != nil {
 		return nil, reason
 	}
 	if previous == nil || previous["missing_reason"] != nil || previous["value"] == nil {
-		return missing("baseline_required")
+		return nil, ptr("baseline_required")
 	}
 	for _, k := range []string{"collector", "clock_id", "source", "server_pid", "process_start_ticks", "boot_id", "clock_ticks_per_second"} {
 		a, b := current[k], previous[k]
-		fa, fb := number(a), number(b)
-		if a == nil || b == nil || (a != b && (fa == nil || fb == nil || *fa != *fb)) {
-			return missing("source_changed")
+		if fa, fb := number(a), number(b); a == nil || b == nil || (a != b && (fa == nil || fb == nil || *fa != *fb)) {
+			return nil, ptr("source_changed")
 		}
 	}
-	v, old, hz := number(current["value"]), number(previous["value"]), number(current["clock_ticks_per_second"])
-	start, end, oldStart, oldEnd := number(current["read_started_ns"]), number(current["read_finished_ns"]), number(previous["read_started_ns"]), number(previous["read_finished_ns"])
+	v, old, hz, start, end, oldStart, oldEnd := number(current["value"]), number(previous["value"]), number(current["clock_ticks_per_second"]), number(current["read_started_ns"]), number(current["read_finished_ns"]), number(previous["read_started_ns"]), number(previous["read_finished_ns"])
 	if v == nil || old == nil || hz == nil || *hz <= 0 || start == nil || end == nil || oldStart == nil || oldEnd == nil {
-		return missing("invalid_counter")
+		return nil, ptr("invalid_counter")
 	}
 	if *end < *start || *oldEnd < *oldStart || *start < *oldEnd {
-		return missing("overlapping_counter_reads")
+		return nil, ptr("overlapping_counter_reads")
 	}
 	if *v < *old {
-		return missing("counter_reset")
+		return nil, ptr("counter_reset")
 	}
 	for _, k := range []string{"user_ticks", "system_ticks"} {
 		val, last := number(obj(current["raw_cpu"])[k]), number(obj(previous["raw_cpu"])[k])
 		if val == nil || last == nil {
-			return missing("invalid_counter")
+			return nil, ptr("invalid_counter")
 		}
 		if *val < *last {
-			return missing("counter_reset")
+			return nil, ptr("counter_reset")
 		}
 	}
 	delta := (*start + *end - *oldStart - *oldEnd) / 2
 	if delta <= 0 || delta > float64(maximumGap) {
-		return missing("sampling_gap")
+		return nil, ptr("sampling_gap")
 	}
 	return ptr((*v - *old) / *hz / (delta / 1e9) * 100), nil
 }
-
 func appendResources(dst, points []ResourceSample) []ResourceSample {
 	all := append(dst, points...)
 	counts, keep, kept := map[ResourceSource]int{}, make([]bool, len(all)), 0
 	for i := len(all) - 1; i >= 0 && kept < maxTotalResourceSamples; i-- {
 		if counts[all[i].Source] < resourceWindow {
-			counts[all[i].Source]++
-			keep[i] = true
-			kept++
+			counts[all[i].Source], keep[i], kept = counts[all[i].Source]+1, true, kept+1
 		}
 	}
 	retained := all[:0]
-	for i, point := range all {
+	for i, pt := range all {
 		if keep[i] {
-			retained = append(retained, point)
+			retained = append(retained, pt)
 		}
 	}
-	if cap(retained) > maxTotalResourceSamples*2 {
-		return slices.Clone(retained)
-	}
-	return retained
+	return pick(cap(retained) > maxTotalResourceSamples*2, slices.Clone(retained), retained)
 }
-
-// --- Directory Model Discovery ---
 
 func scanDirectoryModels(root string) ([]registryEntry, *ApiError) {
 	root, err := canonical(root)
@@ -1074,27 +900,10 @@ func scanDirectoryModels(root string) ([]registryEntry, *ApiError) {
 	}
 	return result, nil
 }
-
 func withinCanonicalDir(root, target string) bool {
 	rel, err := filepath.Rel(root, target)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
-
-// --- Local Engine Installations & Detection ---
-
-var knownLocalInstallationReasons = map[string]bool{
-	"local_engine_requires_darwin_arm64": true, "local_engine_platform_unsupported": true, "local_engine_json_unreadable": true,
-	"local_engine_absolute_path_required": true, "local_engine_locator_missing": true, "local_engine_runtime_root_invalid": true,
-	"local_engine_cwd_invalid": true, "local_engine_executable_invalid": true, "local_engine_data_dir_polystrata_only": true,
-	"local_engine_data_dir_invalid": true, "local_engine_polystrata_server_missing": true, "local_engine_polystrata_layout_invalid": true,
-	"local_engine_polystrata_engine_missing": true, "local_engine_installation_unreadable": true, "local_engine_non_regular_asset": true,
-	"local_engine_directory_symlink": true, "local_engine_python_venv_required": true, "local_engine_python_probe_failed": true,
-	"local_engine_runtime_changed_during_hash": true, "local_engine_runtime_unreadable": true, "local_engine_runtime_invalid": true,
-	"local_engine_runtime_changed": true, "local_engine_python_import_path_invalid": true, "local_engine_import_root_undeclared": true,
-	"local_engine_python_entrypoint_invalid": true, "local_engine_python_entrypoint_missing": true, "local_engine_mapping_unverified": true,
-	"local_engine_macho_unreadable": true, "local_engine_mapped_library_closure_unverified": true,
-}
-
 func installationBytes(p string) ([]byte, error) {
 	f, err := os.Open(p)
 	if err != nil {
@@ -1110,86 +919,39 @@ func installationBytes(p string) ([]byte, error) {
 	}
 	return raw, nil
 }
-
 func installationKey(p string) string {
 	raw, err := installationBytes(p)
-	if err != nil {
-		return "installation|unreadable"
-	}
-	hash := sha256.Sum256(raw)
-	return "installation|" + hex.EncodeToString(hash[:])
+	return pickStr(err == nil, "installation|"+sha256HexString(string(raw)), "installation|unreadable")
 }
-
-func localInstallationDisplayName(instPath, family, declVersion, workingDir string) string {
-	title := cmp.Or(map[string]string{"mlx-lm": "mlx-lm", "omlx": "oMLX", "vllm": "vLLM", "llama-cpp": "llama.cpp", "polystrata": "PolyStrata", "strata": "Strata", "ninfer": "NInfer"}[family], family)
-	var ver string
-	for _, root := range uniqueCleanPaths([]string{filepath.Dir(instPath), strings.TrimSpace(workingDir)}) {
-		if receipt, ok := readManagedEngineReceipt(root); ok && strings.TrimSpace(receipt.Version) != "" {
-			ver = strings.TrimSpace(receipt.Version)
-			if receipt.InstallMode == managedEngineVenvInstallMode {
-				ver = cmp.Or(readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: family}, family), ver)
-			}
-			break
-		}
-	}
-	if ver == "" {
-		ver = strings.TrimSpace(declVersion)
-	}
-	if ver == "" && (family == "vllm" || family == "mlx-lm" || family == "omlx") {
-		ver = readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: family}, family)
-	}
-	if ver != "" {
-		return title + " · " + ver
-	}
-	slug := filepath.Base(filepath.Clean(cmp.Or(strings.TrimSpace(workingDir), filepath.Dir(instPath))))
-	if slug != "" && slug != "." && slug != string(filepath.Separator) && !strings.EqualFold(slug, family) && !strings.EqualFold(slug, title) &&
-		!slices.Contains([]string{"engines", "engine", "bin", "venv"}, strings.ToLower(slug)) {
-		return title + " · " + slug
-	}
-	return title
-}
-
 func installationEntries(paths []string) []registryEntry {
-	entries, seen := make([]registryEntry, 0, len(paths)), make(map[string]struct{}, len(paths))
+	entries, seen := make([]registryEntry, 0, len(paths)), map[string]bool{}
 	for _, raw := range paths {
 		if !filepath.IsAbs(raw) || strings.ContainsRune(raw, 0) {
 			continue
 		}
 		p, err := canonical(raw)
-		if err != nil {
-			continue
-		}
 		key := pickStr(runtime.GOOS == "darwin" || runtime.GOOS == "windows", strings.ToLower(p), p)
-		if _, dup := seen[key]; dup {
+		if err != nil || seen[key] {
 			continue
 		}
-		seen[key] = struct{}{}
+		seen[key] = true
 		family, displayName := "local", ""
-		if display, ok := readInstallationDecl(p); ok && slices.Contains(validLocalEngineFamilies, display.Family) {
-			family = display.Family
-			switch {
-			case family == "polystrata":
-				displayName = polystrataInstallationDisplayName(p, display.WorkingDirectory)
-			case family == "llama-cpp":
-				displayName = llamaCppInstallationDisplayName(p, display.Version, display.Executable, display.WorkingDirectory)
-			case filepath.Base(p) == "installation.json":
-				displayName = localInstallationDisplayName(p, family, display.Version, display.WorkingDirectory)
+		if decl, ok := readInstallationDecl(p); ok && slices.Contains(validLocalEngineFamilies, decl.Family) {
+			family = decl.Family
+			if family == "polystrata" || family == "llama-cpp" || filepath.Base(p) == "installation.json" {
+				displayName = installationDisplayName(p, decl)
 			}
 		} else if filepath.Base(p) == "installation.json" {
-			displayName = localInstallationDisplayName(p, family, "", "")
+			displayName = installationDisplayName(p, installationDecl{Family: family})
 		}
 		var mod time.Time
 		if info, err := os.Stat(p); err == nil {
 			mod = info.ModTime()
 		}
-		entries = append(entries, registryEntry{
-			path: p, rawPath: raw, installation: p, family: family, displayName: displayName,
-			source: l10n.TR("core.registry.source.local_installation"), modified: mod,
-		})
+		entries = append(entries, registryEntry{path: p, rawPath: raw, installation: p, family: family, displayName: displayName, source: l10n.TR("core.registry.source.local_installation"), modified: mod})
 	}
 	return entries
 }
-
 func installationPath(p string) (string, *ApiError) {
 	if p == "" || strings.ContainsRune(p, 0) {
 		return "", Err("invalid_request")
@@ -1199,16 +961,11 @@ func installationPath(p string) (string, *ApiError) {
 		return "", Err("invalid_request")
 	}
 	resolved, err := canonical(abs)
-	if err != nil {
-		return "", Err("local_engine_installation_unreadable")
-	}
-	return resolved, nil
+	return pickStr(err == nil, resolved, ""), pick(err == nil, (*ApiError)(nil), Err("local_engine_installation_unreadable"))
 }
-
 func (s *Service) RegisterEngineInstallation(ctx context.Context, p string) (SettingsResponse, *ApiError) {
 	return s.registerEngineInstallationForDownload(ctx, p, nil)
 }
-
 func (s *Service) registerEngineInstallationForDownload(ctx context.Context, p string, d *downloadEntry) (SettingsResponse, *ApiError) {
 	ctx = normalizeProgressCtx(ctx)
 	p, failure := installationPath(p)
@@ -1223,11 +980,8 @@ func (s *Service) registerEngineInstallationForDownload(ctx context.Context, p s
 	ctx, cancel := context.WithTimeout(ctx, installationCheckTimeout)
 	defer cancel()
 	result, failure := checkInstallationDirect(ctx, currentCheckEngine(), p)
-	if failure != nil {
-		return SettingsResponse{}, failure
-	}
-	if !result.Eligible {
-		return SettingsResponse{}, Err(str(result.Reason))
+	if failure != nil || !result.Eligible {
+		return SettingsResponse{}, cmp.Or(failure, Err(str(result.Reason)))
 	}
 	s.settingsMu.Lock()
 	var resp SettingsResponse
@@ -1240,8 +994,7 @@ func (s *Service) registerEngineInstallationForDownload(ctx context.Context, p s
 	case d != nil && !s.sealDownloadCommit(ctx, d):
 		saveErr = Err("cancelled")
 	default:
-		u := s.userSettings()
-		if slices.Contains(u.EngineInstallations, p) {
+		if u := s.userSettings(); slices.Contains(u.EngineInstallations, p) {
 			resp = s.Settings()
 		} else {
 			u.EngineInstallations = append(u.EngineInstallations, p)
@@ -1260,7 +1013,6 @@ func (s *Service) registerEngineInstallationForDownload(ctx context.Context, p s
 	s.cacheInstallationCheck(cliKey, checkGen, p, key, result)
 	return resp, nil
 }
-
 func (s *Service) RemoveEngineInstallation(p string) (SettingsResponse, *ApiError) {
 	p, failure := installationPath(p)
 	if failure != nil {
@@ -1273,19 +1025,14 @@ func (s *Service) RemoveEngineInstallation(p string) (SettingsResponse, *ApiErro
 	pruneDefaultEngines(&u, p)
 	return s.saveSettings(u)
 }
-
 func (s *Service) InvalidateEngineChecks() {
 	s.checkMu.Lock()
-	s.checkGeneration++
-	s.checks, s.checkInflight, s.checkSupported = map[string]engineCheckEntry{}, map[string]bool{}, true
-	s.checkMutSeq.Add(1)
+	s.resetEngineCheckCacheLocked(s.checkCLI)
 	s.checkMu.Unlock()
 	s.VerifyEngines()
 }
-
 func (s *Service) DetectLocalEngines(ctx context.Context) (inferyard.EngineDetectResult, *ApiError) {
-	ctx = normalizeProgressCtx(ctx)
-	if ctx.Err() != nil {
+	if ctx = normalizeProgressCtx(ctx); ctx.Err() != nil {
 		return inferyard.EngineDetectResult{}, Err("cancelled")
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, engineDetectTimeout)
@@ -1299,11 +1046,9 @@ func (s *Service) DetectLocalEngines(ctx context.Context) (inferyard.EngineDetec
 	}
 	return parseDetectLocalEnginesResult(ctx, cmdCtx, execRes)
 }
-
 func isValidAbsCleanPath(p string) bool {
 	return p != "" && filepath.IsAbs(p) && !strings.ContainsRune(p, 0)
 }
-
 func nextInstallationFilePath(workspace, family, executable string) (string, *ApiError) {
 	if workspace == "" {
 		return "", Conflict("settings_incomplete")
@@ -1312,7 +1057,7 @@ func nextInstallationFilePath(workspace, family, executable string) (string, *Ap
 	if err != nil {
 		return "", Err("invalid_request")
 	}
-	if os.MkdirAll(dir, 0700) != nil {
+	if os.MkdirAll(dir, 0o700) != nil {
 		return "", Err("internal_error")
 	}
 	cand := filepath.Base(executable)
@@ -1322,20 +1067,13 @@ func nextInstallationFilePath(workspace, family, executable string) (string, *Ap
 		}
 	}
 	slug := strings.Trim(strings.Map(func(r rune) rune {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
-			return r
-		}
-		return '-'
+		return pick((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.', r, '-')
 	}, cand), "-.")
 	if slug == "" || !ValidDownloadName(slug) {
 		slug = "engine"
 	}
 	for i := 1; i <= 1000; i++ {
-		name := family + "-" + slug + ".json"
-		if i > 1 {
-			name = family + "-" + slug + "-" + strconv.Itoa(i) + ".json"
-		}
-		p, err := Resolve(workspace, filepath.Join("engine-installations", name))
+		p, err := Resolve(workspace, filepath.Join("engine-installations", family+"-"+slug+pickStr(i > 1, "-"+strconv.Itoa(i), "")+".json"))
 		if err != nil {
 			return "", Err("invalid_request")
 		}
@@ -1347,10 +1085,8 @@ func nextInstallationFilePath(workspace, family, executable string) (string, *Ap
 	}
 	return "", Err("output_name_exhausted")
 }
-
 func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalEngineRequest) (SettingsResponse, *ApiError) {
-	ctx = normalizeProgressCtx(ctx)
-	family, exe, wd, dataDir := strings.TrimSpace(req.Family), strings.TrimSpace(req.Executable), strings.TrimSpace(req.WorkingDirectory), strings.TrimSpace(req.DataDir)
+	ctx, family, exe, wd, dataDir := normalizeProgressCtx(ctx), strings.TrimSpace(req.Family), strings.TrimSpace(req.Executable), strings.TrimSpace(req.WorkingDirectory), strings.TrimSpace(req.DataDir)
 	if !slices.Contains(validLocalEngineFamilies, family) || !isValidAbsCleanPath(exe) || (wd != "" && !isValidAbsCleanPath(wd)) {
 		return SettingsResponse{}, Err("invalid_request")
 	}
@@ -1362,13 +1098,13 @@ func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalE
 			return SettingsResponse{}, Err("invalid_request")
 		}
 	}
-	var roots []string
+	roots := make([]string, 0, len(req.RuntimeRoots))
 	for _, root := range req.RuntimeRoots {
-		trimmed := strings.TrimSpace(root)
-		if !isValidAbsCleanPath(trimmed) {
+		if trimmed := strings.TrimSpace(root); !isValidAbsCleanPath(trimmed) {
 			return SettingsResponse{}, Err("invalid_request")
+		} else {
+			roots = append(roots, trimmed)
 		}
-		roots = append(roots, trimmed)
 	}
 	ws := workspaceRoot(s.userSettings())
 	if ws == nil || strings.TrimSpace(*ws) == "" {
@@ -1378,68 +1114,41 @@ func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalE
 	if failure != nil {
 		return SettingsResponse{}, failure
 	}
-	parsed, apiErr := runInitEngineInstallation(ctx, engines.InitInstallationOptions{
-		Family: family, Executable: exe, OutPath: outPath, WorkingDirectory: wd, RuntimeRoots: roots, DataDir: dataDir,
-	}, l10n.TR("core.local_engine.err.init_invalid_response"))
+	parsed, apiErr := runInitEngineInstallation(ctx, engines.InitInstallationOptions{Family: family, Executable: exe, OutPath: outPath, WorkingDirectory: wd, RuntimeRoots: roots, DataDir: dataDir}, l10n.TR("core.local_engine.err.init_invalid_response"))
 	if apiErr != nil {
 		return SettingsResponse{}, apiErr
 	}
 	return s.RegisterEngineInstallation(ctx, parsed.Out)
 }
 
-// --- Asset Safety, Storage Metrics & Managed Deletion ---
-
-type SuggestedModelDir struct{ Label, Path string }
-
-type AssetDeleteInfo struct {
-	Kind, Name, TargetPath, Fingerprint, Scope string
-	ReclaimableBytes                           *int64
-	PreservedShared, PreservedExternal         bool
-	KeepsModelData                             bool
+func isSymlinkPath(p string) bool {
+	info, err := os.Lstat(strings.TrimSpace(p))
+	return strings.TrimSpace(p) != "" && err == nil && info.Mode()&os.ModeSymlink != 0
 }
-
-var errUnsafeAssetTree = errors.New("unsafe asset tree")
-
-// --- Path & Filesystem Safety Helpers ---
-
-func isSymlinkPath(path string) bool {
-	if strings.TrimSpace(path) == "" {
-		return false
-	}
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode()&os.ModeSymlink != 0
-}
-
-func isNonSymlinkDir(path string) bool {
-	info, err := os.Lstat(path)
+func isNonSymlinkDir(p string) bool {
+	info, err := os.Lstat(p)
 	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir()
 }
-
-func isRegularNonSymlink(path string) bool {
-	info, err := os.Lstat(path)
+func isRegularNonSymlink(p string) bool {
+	info, err := os.Lstat(p)
 	return err == nil && info.Mode().IsRegular()
 }
-
 func canonicalNonSymlinkDir(raw string) (string, bool) {
-	if trimmed := strings.TrimSpace(raw); trimmed != "" && isNonSymlinkDir(trimmed) {
-		if canon, err := canonical(trimmed); err == nil && filepath.IsAbs(canon) {
+	if t := strings.TrimSpace(raw); t != "" && isNonSymlinkDir(t) {
+		if canon, err := canonical(t); err == nil && filepath.IsAbs(canon) {
 			return canon, true
 		}
 	}
 	return "", false
 }
-
 func cleanOrCanonical(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	t := strings.TrimSpace(raw)
+	if t == "" {
 		return ""
 	}
-	if c, err := canonical(trimmed); err == nil {
-		return c
-	}
-	return filepath.Clean(trimmed)
+	c, err := canonical(t)
+	return pickStr(err == nil, c, filepath.Clean(t))
 }
-
 func uniqueCleanPaths(raw []string) []string {
 	out, seen := make([]string, 0, len(raw)), map[string]bool{}
 	for _, item := range raw {
@@ -1451,7 +1160,6 @@ func uniqueCleanPaths(raw []string) []string {
 	}
 	return out
 }
-
 func sameFileOrPath(a, b string) bool {
 	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
 		return false
@@ -1464,22 +1172,16 @@ func sameFileOrPath(a, b string) bool {
 	ib, errB := os.Lstat(cb)
 	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
-
 func sameDirectoryEntry(a, b string) bool {
 	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
 		return false
 	}
 	ca, cb := filepath.Clean(a), filepath.Clean(b)
-	if ca == cb {
-		return true
-	}
-	return sameFileOrPath(ca, cb) && sameFileOrPath(filepath.Dir(ca), filepath.Dir(cb)) && strings.EqualFold(filepath.Base(ca), filepath.Base(cb))
+	return ca == cb || (sameFileOrPath(ca, cb) && sameFileOrPath(filepath.Dir(ca), filepath.Dir(cb)) && strings.EqualFold(filepath.Base(ca), filepath.Base(cb)))
 }
-
 func containsSameDirEntry(list []string, target string) bool {
 	return slices.ContainsFunc(list, func(prev string) bool { return sameDirectoryEntry(prev, target) })
 }
-
 func appendUniqueSamePath(list *[]string, cand string) bool {
 	if slices.ContainsFunc(*list, func(prev string) bool { return sameFileOrPath(prev, cand) }) {
 		return false
@@ -1487,7 +1189,6 @@ func appendUniqueSamePath(list *[]string, cand string) bool {
 	*list = append(*list, cand)
 	return true
 }
-
 func pathWithinDirSameFS(dir, target string) bool {
 	if strings.TrimSpace(dir) == "" || strings.TrimSpace(target) == "" {
 		return false
@@ -1510,56 +1211,43 @@ func pathWithinDirSameFS(dir, target string) bool {
 		}
 	}
 }
-
 func touchesSameOrWithin(dir, target string) bool {
 	return sameFileOrPath(dir, target) || pathWithinDirSameFS(dir, target)
 }
-func pathStrictlyInsideDirSameFS(path, dir string) bool {
-	return !sameFileOrPath(path, dir) && pathWithinDirSameFS(dir, path)
+func pathStrictlyInsideDirSameFS(p, dir string) bool {
+	return !sameFileOrPath(p, dir) && pathWithinDirSameFS(dir, p)
 }
-func pathStrictlyInsideAnySameFS(path string, dirs []string) bool {
-	return slices.ContainsFunc(dirs, func(dir string) bool { return pathStrictlyInsideDirSameFS(path, dir) })
+func pathStrictlyInsideAnySameFS(p string, d []string) bool {
+	return slices.ContainsFunc(d, func(dir string) bool { return pathStrictlyInsideDirSameFS(p, dir) })
 }
-
 func strictlyInsideAnyRoot(canonPath string, roots []string) (string, bool) {
-	if canonPath == "" || !filepath.IsAbs(canonPath) {
-		return "", false
-	}
-	for _, root := range roots {
-		if strings.TrimSpace(root) != "" {
-			if canonRoot, err := canonical(root); err == nil && filepath.IsAbs(canonRoot) && canonPath != canonRoot && withinCanonicalDir(canonRoot, canonPath) {
-				return canonRoot, true
+	if canonPath != "" && filepath.IsAbs(canonPath) {
+		for _, root := range roots {
+			if strings.TrimSpace(root) != "" {
+				if canonRoot, err := canonical(root); err == nil && filepath.IsAbs(canonRoot) && canonPath != canonRoot && withinCanonicalDir(canonRoot, canonPath) {
+					return canonRoot, true
+				}
 			}
 		}
 	}
 	return "", false
 }
-
 func overlapsResultsRoot(canonTarget string, resultsRoot *string) bool {
 	if resultsRoot == nil || strings.TrimSpace(*resultsRoot) == "" {
 		return false
 	}
 	canonResults, err := canonical(*resultsRoot)
-	if err != nil {
-		return true
-	}
-	return canonTarget == canonResults || withinCanonicalDir(canonResults, canonTarget) || withinCanonicalDir(canonTarget, canonResults)
+	return err != nil || canonTarget == canonResults || withinCanonicalDir(canonResults, canonTarget) || withinCanonicalDir(canonTarget, canonResults)
 }
-
 func isSealedEvidenceMarker(name string) bool {
 	return name == "manifest.json" || name == "events.jsonl" || name == "events.jsonl.gz" || name == "studio.json" || name == "run-result.json"
 }
-
 func verifyAssetTreeSafe(target string, isDir bool) error {
 	return verifyAssetTreeSafeOpts(target, isDir, nil, false, false)
 }
-
 func verifyAssetTreeSafeOpts(target string, isDir bool, resultsRoot *string, allowVenvPython, allowBenchSamples bool) error {
 	if !isDir {
-		if isSealedEvidenceMarker(filepath.Base(target)) {
-			return errUnsafeAssetTree
-		}
-		return nil
+		return pick(isSealedEvidenceMarker(filepath.Base(target)), errUnsafeAssetTree, error(nil))
 	}
 	canonTarget, err := canonical(target)
 	if err != nil {
@@ -1578,12 +1266,11 @@ func verifyAssetTreeSafeOpts(target string, isDir bool, resultsRoot *string, all
 			return errUnsafeAssetTree
 		}
 		if d.Type()&os.ModeSymlink != 0 {
-			if allowVenvPython {
+			if allowVenvPython && polystrataVenvPythonName.MatchString(filepath.Base(p)) {
 				parent := filepath.Dir(p)
-				inVenvBin := slices.ContainsFunc([]string{filepath.Join(canonTarget, ".venv"), filepath.Join(canonTarget, "terminal", ".venv")}, func(vd string) bool {
+				if slices.ContainsFunc([]string{filepath.Join(canonTarget, ".venv"), filepath.Join(canonTarget, "terminal", ".venv")}, func(vd string) bool {
 					return isNonSymlinkDir(vd) && isRegularNonSymlink(filepath.Join(vd, "pyvenv.cfg")) && (parent == filepath.Join(vd, "bin") || parent == filepath.Join(vd, "Scripts"))
-				})
-				if inVenvBin && polystrataVenvPythonName.MatchString(filepath.Base(p)) {
+				}) {
 					if resolved, err := filepath.EvalSymlinks(p); err == nil && !isSealedEvidenceMarker(filepath.Base(resolved)) && !overlapsResultsRoot(resolved, resultsRoot) && polystrataPythonTargetName.MatchString(filepath.Base(resolved)) {
 						return nil
 					} else if errors.Is(err, os.ErrNotExist) {
@@ -1593,48 +1280,31 @@ func verifyAssetTreeSafeOpts(target string, isDir bool, resultsRoot *string, all
 					}
 				}
 			}
-			resolved, linkErr := filepath.EvalSymlinks(p)
-			if linkErr != nil || !withinCanonicalDir(canonTarget, resolved) || isSealedEvidenceMarker(filepath.Base(resolved)) || overlapsResultsRoot(resolved, resultsRoot) {
+			if resolved, linkErr := filepath.EvalSymlinks(p); linkErr != nil || !withinCanonicalDir(canonTarget, resolved) || isSealedEvidenceMarker(filepath.Base(resolved)) || overlapsResultsRoot(resolved, resultsRoot) {
 				return errUnsafeAssetTree
 			}
 		}
 		return nil
 	})
 }
-
-func statNonSymlinkCanonical(path string) (os.FileInfo, string, *ApiError) {
-	info, err := os.Lstat(path)
+func statNonSymlinkCanonical(p string) (os.FileInfo, string, *ApiError) {
+	info, err := os.Lstat(p)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, "", Err("not_found")
-		}
-		return nil, "", errAssetNotDeletable()
+		return nil, "", pick(os.IsNotExist(err), Err("not_found"), errAssetNotDeletable())
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
+	if canon, cerr := canonical(p); info.Mode()&os.ModeSymlink != 0 || cerr != nil {
 		return nil, "", errAssetNotDeletable()
+	} else {
+		return info, canon, nil
 	}
-	canon, err := canonical(path)
-	if err != nil {
-		return nil, "", errAssetNotDeletable()
-	}
-	return info, canon, nil
 }
 
-// --- Roots & Read-Only Scope ---
-
-func readOnlyModelRoots(paths *BoundPaths) []string {
-	if paths == nil {
-		return nil
-	}
-	return paths.ReadOnlyModels
-}
 func readOnlyEngineRoots(paths *BoundPaths) []string {
 	if paths == nil {
 		return nil
 	}
 	return paths.ReadOnlyEngines
 }
-
 func workspaceEnginesRoot(u UserSettings, paths *BoundPaths) string {
 	if paths != nil && strings.TrimSpace(paths.Engines) != "" {
 		return filepath.Clean(paths.Engines)
@@ -1644,13 +1314,15 @@ func workspaceEnginesRoot(u UserSettings, paths *BoundPaths) string {
 	}
 	return ""
 }
-
 func collectModelRoots(u UserSettings, paths *BoundPaths, includeReadOnly bool) []string {
-	roots, seen, roRoots := []string{}, map[string]bool{}, readOnlyModelRoots(paths)
+	var roRoots []string
+	if paths != nil {
+		roRoots = paths.ReadOnlyModels
+	}
+	roots, seen := []string{}, map[string]bool{}
 	add := func(raw string, checkRO bool) {
 		if t := strings.TrimSpace(raw); t != "" && !strings.ContainsRune(t, 0) {
-			clean := filepath.Clean(t)
-			key := cleanOrCanonical(clean)
+			clean, key := filepath.Clean(t), cleanOrCanonical(filepath.Clean(t))
 			if checkRO && slices.ContainsFunc(roRoots, func(r string) bool {
 				cr := cleanOrCanonical(r)
 				return cr != "" && (sameFileOrPath(key, cr) || withinCanonicalDir(cr, key))
@@ -1675,55 +1347,41 @@ func collectModelRoots(u UserSettings, paths *BoundPaths, includeReadOnly bool) 
 	}
 	return roots
 }
-
 func activeModelRoots(u UserSettings, paths *BoundPaths) []string {
 	return collectModelRoots(u, paths, true)
 }
-func deletableModelRoots(u UserSettings, paths *BoundPaths) []string {
-	return collectModelRoots(u, paths, false)
-}
-
 func isPathInReadOnlyRoots(rawPath, canonPath string, roots []string) bool {
-	return len(roots) > 0 && slices.ContainsFunc([]string{canonPath, cleanOrCanonical(rawPath)}, func(c string) bool {
-		_, ok := strictlyInsideAnyRoot(c, roots)
-		return c != "" && ok
-	})
+	return len(roots) > 0 && slices.ContainsFunc([]string{canonPath, cleanOrCanonical(rawPath)}, func(c string) bool { _, ok := strictlyInsideAnyRoot(c, roots); return c != "" && ok })
 }
 func isReadOnlyModelPath(raw, canon string, paths *BoundPaths) bool {
-	return isPathInReadOnlyRoots(raw, canon, readOnlyModelRoots(paths))
+	return paths != nil && isPathInReadOnlyRoots(raw, canon, paths.ReadOnlyModels)
 }
 func isReadOnlyEnginePath(raw, canon string, paths *BoundPaths) bool {
 	return isPathInReadOnlyRoots(raw, canon, readOnlyEngineRoots(paths))
 }
-
 func isPathDeletableUnderRoots(rawPath, canonPath string, roots []string, resultsRoot *string) bool {
-	if isSymlinkPath(rawPath) || isSymlinkPath(canonPath) {
-		return false
-	}
 	_, ok := strictlyInsideAnyRoot(canonPath, roots)
-	return ok && !overlapsResultsRoot(canonPath, resultsRoot)
+	return ok && !isSymlinkPath(rawPath) && !isSymlinkPath(canonPath) && !overlapsResultsRoot(canonPath, resultsRoot)
 }
-
 func polystrataScanDataDirs(u UserSettings, paths *BoundPaths, wsEnginesRoot string) []string {
 	out := defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot)
-	tryAdd := func(base, sub string) {
-		if strings.TrimSpace(base) != "" {
-			if canon, ok := canonicalNonSymlinkDir(filepath.Join(base, sub)); ok {
-				appendUniqueSamePath(&out, canon)
+	addSub := func(roots, subs []string) {
+		for _, r := range roots {
+			for _, sub := range subs {
+				if strings.TrimSpace(r) != "" {
+					if canon, ok := canonicalNonSymlinkDir(filepath.Join(r, sub)); ok {
+						appendUniqueSamePath(&out, canon)
+					}
+				}
 			}
 		}
 	}
-	for _, r := range readOnlyModelRoots(paths) {
-		tryAdd(r, "polystrata")
-		tryAdd(r, "PolyStrata")
-	}
-	for _, r := range readOnlyEngineRoots(paths) {
-		tryAdd(r, "PolyStrata-data")
-		tryAdd(r, "polystrata-data")
+	if paths != nil {
+		addSub(paths.ReadOnlyModels, []string{"polystrata", "PolyStrata"})
+		addSub(paths.ReadOnlyEngines, []string{"PolyStrata-data", "polystrata-data"})
 	}
 	return out
 }
-
 func protectedPolystrataDataDirs(u UserSettings, paths *BoundPaths, wsEnginesRoot string) []string {
 	out := defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot)
 	for _, rawInst := range u.EngineInstallations {
@@ -1735,7 +1393,6 @@ func protectedPolystrataDataDirs(u UserSettings, paths *BoundPaths, wsEnginesRoo
 	}
 	return out
 }
-
 func SuggestLocalModelDirs(existing []string) []SuggestedModelDir {
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
@@ -1748,64 +1405,15 @@ func SuggestLocalModelDirs(existing []string) []SuggestedModelDir {
 		}
 	}
 	out := []SuggestedModelDir{}
-	for _, c := range []SuggestedModelDir{
-		{"oMLX", filepath.Join(home, ".omlx", "models")},
-		{"Hugging Face", filepath.Join(home, ".cache", "huggingface", "hub")},
-		{"Ollama", filepath.Join(home, ".ollama", "models")},
-		{"~/models", filepath.Join(home, "models")},
-	} {
+	for _, c := range []SuggestedModelDir{{"oMLX", filepath.Join(home, ".omlx", "models")}, {"Hugging Face", filepath.Join(home, ".cache", "huggingface", "hub")}, {"Ollama", filepath.Join(home, ".ollama", "models")}, {"~/models", filepath.Join(home, "models")}} {
 		if canon, ok := canonicalNonSymlinkDir(c.Path); ok && !seen[canon] {
-			seen[canon], out = true, append(out, SuggestedModelDir{Label: c.Label, Path: canon})
+			seen[canon], out = true, append(out, SuggestedModelDir{c.Label, canon})
 		}
 	}
 	return out
 }
 
-// --- Symlinks, Split GGUF & Companion Models ---
-
-type modelSymlinkRef struct{ linkPath, targetPath string }
-
-func parseSplitGGUF(name string) (prefix string, index, total int, ext string, ok bool) {
-	m := splitGGUFPattern.FindStringSubmatch(name)
-	if m == nil {
-		return "", 0, 0, "", false
-	}
-	idx, e1 := strconv.Atoi(m[2])
-	tot, e2 := strconv.Atoi(m[3])
-	if e1 != nil || e2 != nil || tot < 2 || tot > 256 || idx < 1 || idx > tot {
-		return "", 0, 0, "", false
-	}
-	return m[1], idx, tot, m[4], true
-}
-
-func expandSplitGGUFShardsFollowSymlinks(modelPath string, modelRoots []string) []assetFileSize {
-	prefix, _, total, ext, ok := parseSplitGGUF(filepath.Base(modelPath))
-	if !ok {
-		return nil
-	}
-	dir := filepath.Dir(modelPath)
-	allowedRoots, shards := platforms.AllowedModelFileRoots(dir, modelRoots), make([]assetFileSize, 0, total)
-	for i := 1; i <= total; i++ {
-		sp := filepath.Join(dir, fmt.Sprintf("%s-%05d-of-%05d%s", prefix, i, total, ext))
-		linfo, err := os.Lstat(sp)
-		if err != nil {
-			continue
-		}
-		if linfo.Mode().IsRegular() {
-			shards = append(shards, assetFileSize{path: cleanOrCanonical(sp), size: linfo.Size()})
-		} else if linfo.Mode()&os.ModeSymlink != 0 {
-			if target, err := canonical(sp); err == nil && slices.ContainsFunc(allowedRoots, func(r string) bool { return pathWithinDirSameFS(r, target) }) {
-				if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() {
-					shards = append(shards, assetFileSize{path: target, size: info.Size()})
-				}
-			}
-		}
-	}
-	return shards
-}
-
-func collectModelSymlinkRefs(modelRoots []string) []modelSymlinkRef {
-	var refs []modelSymlinkRef
+func collectModelSymlinkRefs(modelRoots []string) (refs []modelSymlinkRef) {
 	seenRoots := map[string]bool{}
 	for _, rawRoot := range modelRoots {
 		canonRoot, err := canonical(strings.TrimSpace(rawRoot))
@@ -1820,9 +1428,8 @@ func collectModelSymlinkRefs(modelRoots []string) []modelSymlinkRef {
 			dir   string
 			depth int
 		}
-		for pending := []qItem{{canonRoot, 0}}; len(pending) > 0; {
+		for pending := []qItem{{canonRoot, 0}}; len(pending) > 0; pending = pending[1:] {
 			cur := pending[0]
-			pending = pending[1:]
 			entries, _ := os.ReadDir(cur.dir)
 			for _, ent := range entries {
 				name, entryPath := ent.Name(), filepath.Join(cur.dir, ent.Name())
@@ -1838,32 +1445,13 @@ func collectModelSymlinkRefs(modelRoots []string) []modelSymlinkRef {
 	}
 	return refs
 }
-
 func isTargetReferencedByOtherModelSymlink(canonAsset, canonTarget string, targetIsDir bool, refs []modelSymlinkRef) bool {
 	return slices.ContainsFunc(refs, func(ref modelSymlinkRef) bool {
-		if sameFileOrPath(ref.linkPath, canonTarget) || (targetIsDir && pathWithinDirSameFS(canonTarget, ref.linkPath)) {
-			return false
-		}
-		return sameFileOrPath(ref.targetPath, canonAsset) || sameFileOrPath(ref.targetPath, canonTarget) || (targetIsDir && pathWithinDirSameFS(canonTarget, ref.targetPath))
+		return !sameFileOrPath(ref.linkPath, canonTarget) && !(targetIsDir && pathWithinDirSameFS(canonTarget, ref.linkPath)) &&
+			(sameFileOrPath(ref.targetPath, canonAsset) || sameFileOrPath(ref.targetPath, canonTarget) || (targetIsDir && pathWithinDirSameFS(canonTarget, ref.targetPath)))
 	})
 }
-
 func addNonStrataProtectedRefs(prot *protectedPolystrataRefs, models []ModelAsset, modelRoots, dataDirs []string) {
-	seenFiles, seenDirs := make(map[string]bool, len(prot.files)), make(map[string]bool, len(prot.dirs))
-	for _, f := range prot.files {
-		seenFiles[f] = true
-	}
-	for _, d := range prot.dirs {
-		seenDirs[d] = true
-	}
-	recFile := func(p string) {
-		if p != "" && !seenFiles[p] {
-			seenFiles[p], prot.files = true, append(prot.files, p)
-			if info, err := os.Lstat(p); err == nil {
-				prot.fileInfos = append(prot.fileInfos, info)
-			}
-		}
-	}
 	shardRoots := uniqueCleanPaths(append(slices.Clone(modelRoots), dataDirs...))
 	for _, m := range models {
 		if m.Format == "strata_pack" || strings.TrimSpace(m.Path) == "" {
@@ -1871,121 +1459,77 @@ func addNonStrataProtectedRefs(prot *protectedPolystrataRefs, models []ModelAsse
 		}
 		cp := cleanOrCanonical(m.Path)
 		if m.Format == "gguf" {
-			recFile(cp)
-			for _, sh := range expandSplitGGUFShardsFollowSymlinks(m.Path, shardRoots) {
-				recFile(sh.path)
+			prot.addFile(cp)
+			shards, _ := expandSplitGGUFShards(m.Path, false, true, shardRoots)
+			for _, sh := range shards {
+				prot.addFile(sh.path)
 			}
 		} else if info, err := os.Lstat(cp); err == nil && info.IsDir() {
-			if !seenDirs[cp] {
-				seenDirs[cp], prot.dirs = true, append(prot.dirs, cp)
-			}
+			prot.addDir(cp)
 		} else {
-			recFile(cp)
+			prot.addFile(cp)
 		}
 	}
 }
-
-// --- Storage Metrics & Fingerprints ---
-
-func reclaimableDiskBytes(dirs, files []string) int64 {
-	var uniqueDirs []string
+func reclaimableDiskBytes(dirs, files []string) (total int64) {
+	var uniqueDirs, seenFiles []string
 	for _, d := range dirs {
 		if strings.TrimSpace(d) != "" && !slices.ContainsFunc(uniqueDirs, func(prev string) bool { return touchesSameOrWithin(prev, d) }) {
 			uniqueDirs = append(slices.DeleteFunc(uniqueDirs, func(prev string) bool { return pathWithinDirSameFS(d, prev) }), d)
 		}
 	}
-	counter := newInodeByteCounter()
 	for _, d := range uniqueDirs {
-		_ = filepath.WalkDir(d, func(p string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil || entry == nil || entry.Type()&os.ModeSymlink != 0 {
-				if entry != nil && entry.Type()&os.ModeSymlink != 0 && entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if entry.Type().IsRegular() {
-				if info, err := entry.Info(); err == nil {
-					counter.add(p, info)
-				}
-			}
-			return nil
-		})
+		sz, _, _ := inspectDirTree(d)
+		total += sz
 	}
-	var seenFiles []string
 	for _, f := range files {
 		if strings.TrimSpace(f) != "" && !slices.ContainsFunc(uniqueDirs, func(d string) bool { return pathWithinDirSameFS(d, f) }) && !containsSameDirEntry(seenFiles, f) {
 			seenFiles = append(seenFiles, f)
-			if info, err := os.Lstat(f); err == nil {
-				counter.add(f, info)
+			if info, err := os.Lstat(f); err == nil && info.Mode().IsRegular() {
+				total += info.Size()
 			}
 		}
 	}
-	return counter.total()
+	return total
 }
-
 func sha256HexString(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }
-
-func fileStatToken(path string) string {
-	info, err := os.Lstat(path)
+func fileStatToken(p string) string {
+	info, err := os.Lstat(p)
 	if err != nil {
 		return "missing"
 	}
 	return fmt.Sprintf("%t|%d|%d", info.Mode()&os.ModeSymlink != 0, info.Size(), info.ModTime().UnixNano())
 }
-
+func hashPathTokens(paths []string, tok func(string) string) string {
+	sorted := slices.Clone(paths)
+	slices.Sort(sorted)
+	for i, p := range sorted {
+		sorted[i] = p + ":" + tok(p)
+	}
+	return strings.Join(sorted, ",")
+}
 func standardAssetDeleteSummary(kind, canonTarget string) (string, *int64) {
 	info, err := os.Lstat(canonTarget)
 	if err != nil {
 		return "", nil
 	}
-	var sig string
-	var sizePtr *int64
 	if info.IsDir() {
 		reclaimable, manifestHash, _ := inspectDirTree(canonTarget)
-		sig, sizePtr = fmt.Sprintf("%d|%s", reclaimable, manifestHash), ptr(reclaimable)
-	} else {
-		reclaimable := reclaimableDiskBytes(nil, []string{canonTarget})
-		sig = fmt.Sprintf("%d|%d|%d", reclaimable, info.Size(), info.ModTime().UnixNano())
-		if info.Mode().IsRegular() {
-			sizePtr = ptr(reclaimable)
-		}
+		return sha256HexString(fmt.Sprintf("%s|%s|true|%d|%s", kind, canonTarget, reclaimable, manifestHash)), ptr(reclaimable)
 	}
-	return sha256HexString(fmt.Sprintf("%s|%s|%t|%s", kind, canonTarget, info.IsDir(), sig)), sizePtr
+	reclaimable := reclaimableDiskBytes(nil, []string{canonTarget})
+	return sha256HexString(fmt.Sprintf("%s|%s|false|%d|%d|%d", kind, canonTarget, reclaimable, info.Size(), info.ModTime().UnixNano())), pick(info.Mode().IsRegular(), ptr(reclaimable), (*int64)(nil))
 }
-
-func standardAssetDeleteFingerprint(kind, canonTarget string) string {
-	fp, _ := standardAssetDeleteSummary(kind, canonTarget)
-	return fp
-}
-
-func polystrataEngineDeleteSummary(installDir, canonInstPath string) (string, int64) {
-	reclaimable, manifestHash, _ := inspectDirTree(installDir)
-	info, err := os.Lstat(canonInstPath)
-	if err != nil {
-		return "", reclaimable
-	}
-	return sha256HexString(fmt.Sprintf("%s|%s|%d|%d|%s", installDir, canonInstPath, reclaimable, info.ModTime().UnixNano(), manifestHash)), reclaimable
-}
-
 func polystrataModelDeleteFingerprint(plan polystrataModelDeletePlan) string {
-	dirEntries, fileEntries := slices.Clone(plan.dirs), slices.Clone(plan.files)
-	slices.Sort(dirEntries)
-	for i, d := range dirEntries {
-		_, h, _ := inspectDirTree(d)
-		dirEntries[i] = d + ":" + h
-	}
-	slices.Sort(fileEntries)
-	for i, f := range fileEntries {
-		fileEntries[i] = f + ":" + fileStatToken(f)
-	}
-	return sha256HexString(fmt.Sprintf("%s:%s|%d|%s|%s|%t|%t",
-		plan.configPath, fileStatToken(plan.configPath), plan.reclaimableBytes,
-		strings.Join(dirEntries, ","), strings.Join(fileEntries, ","), plan.preservedShared, plan.preservedExternal))
+	dirTok := func(d string) string { _, h, _ := inspectDirTree(d); return h }
+	return sha256HexString(fmt.Sprintf("%s:%s|%d|%s|%s|%t|%t", plan.configPath, fileStatToken(plan.configPath), plan.reclaimableBytes, hashPathTokens(plan.dirs, dirTok), hashPathTokens(plan.files, fileStatToken), plan.preservedShared, plan.preservedExternal))
 }
-
+func splitGGUFDeleteFingerprint(plan splitGGUFDeletePlan) string {
+	return sha256HexString(fmt.Sprintf("model|%s|%d|%s|%s|%s|%s", plan.primaryPath, plan.reclaimableBytes, hashPathTokens(plan.regularFiles, fileStatToken), hashPathTokens(plan.symlinkShards, fileStatToken), hashPathTokens(plan.cleanupFiles, fileStatToken), plan.removeParentDir))
+}
 func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []string, models []registryEntry, scanned *inferyard.AssetScan) (int64, *int64) {
 	var total int64
 	counted := map[string]bool{}
@@ -1996,10 +1540,16 @@ func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []stri
 	}
 	for _, e := range models {
 		if e.model.Format == "strata_pack" {
+			if len(e.assetFiles) == 0 && e.model.SizeBytes != nil && *e.model.SizeBytes > 0 {
+				total += *e.model.SizeBytes
+			}
+			for _, f := range e.assetFiles {
+				addFile(f.path, f.size)
+			}
 			continue
 		}
 		if e.path != "" && e.model.Format == "gguf" {
-			if shards := expandSplitGGUFShardsFollowSymlinks(e.path, modelRoots); len(shards) > 0 {
+			if shards, _ := expandSplitGGUFShards(e.path, false, true, modelRoots); len(shards) > 0 {
 				for _, sh := range shards {
 					addFile(sh.path, sh.size)
 				}
@@ -2026,22 +1576,10 @@ func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []stri
 			total += *e.model.SizeBytes
 		}
 	}
-	for _, e := range models {
-		if e.model.Format != "strata_pack" {
-			continue
-		}
-		if len(e.assetFiles) == 0 && e.model.SizeBytes != nil && *e.model.SizeBytes > 0 {
-			total += *e.model.SizeBytes
-		}
-		for _, f := range e.assetFiles {
-			addFile(f.path, f.size)
-		}
-	}
 	if total == 0 && scanned != nil && scanned.TotalModelBytes != nil {
 		total = *scanned.TotalModelBytes
 	}
-	primary := derivedModelsRoot(u, paths)
-	roots := modelRoots
+	primary, roots := derivedModelsRoot(u, paths), modelRoots
 	if primary != nil && strings.TrimSpace(*primary) != "" {
 		roots = append([]string{*primary}, modelRoots...)
 	}
@@ -2051,11 +1589,10 @@ func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []stri
 		}
 	}
 	if scanned != nil {
-		primaryCanon := ""
+		primaryCanon, fallback := "", (*int64)(nil)
 		if primary != nil {
 			primaryCanon, _ = canonical(*primary)
 		}
-		var fallback *int64
 		for _, r := range scanned.Roots {
 			if r.Kind != "models" || r.DiskFreeBytes == nil {
 				continue
@@ -2065,51 +1602,39 @@ func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []stri
 					return total, ptr(*r.DiskFreeBytes)
 				}
 			}
-			if fallback == nil {
-				fallback = ptr(*r.DiskFreeBytes)
-			}
+			fallback = cmp.Or(fallback, ptr(*r.DiskFreeBytes))
 		}
 		return total, fallback
 	}
 	return total, nil
 }
 
-// --- Reveal, Inspect & Delete Managed Assets ---
-
 func errAssetNotDeletable() *ApiError {
 	return &ApiError{Code: "asset_not_deletable", Message: l10n.TR("core.asset.err.not_deletable"), Limitations: []string{}}
 }
 func deleteTargetChangedError() *ApiError {
-	err := Conflict("delete_target_changed")
-	err.Message = l10n.TR("core.asset.err.delete_target_changed")
-	return err
+	e := Conflict("delete_target_changed")
+	e.Message = l10n.TR("core.asset.err.delete_target_changed")
+	return e
 }
 func workspaceBusyError() *ApiError {
-	err := Conflict("workspace_busy")
-	err.Message = l10n.TR("core.asset.err.workspace_busy")
-	return err
+	e := Conflict("workspace_busy")
+	e.Message = l10n.TR("core.asset.err.workspace_busy")
+	return e
 }
-
 func (s *Service) assetWorkspaceBusyLocked() bool {
-	return s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 ||
-		s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked() || s.hasActiveServicesLocked() ||
+	return len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked() || s.hasActiveServicesLocked() ||
 		slices.ContainsFunc(s.downloads, func(d *downloadEntry) bool { return d.Task.State == "downloading" })
 }
-
 func (s *Service) findAssetRawPath(kind, name, canonPath string) string {
 	data := s.registry()
-	entries := data.models
-	if kind == "engine" {
-		entries = data.engines
-	}
-	for _, e := range entries {
+	for _, e := range pick(kind == "engine", data.engines, data.models) {
 		if (kind == "engine" && e.engine.Name == name) || (kind == "model" && e.model.Name == name) {
 			return cmp.Or(e.rawPath, e.path)
 		}
 	}
 	return canonPath
 }
-
 func (s *Service) RevealAsset(kind, name string) *ApiError {
 	if (kind != "model" && kind != "engine") || strings.TrimSpace(name) == "" {
 		return Err("invalid_request")
@@ -2129,31 +1654,18 @@ func (s *Service) RevealAsset(kind, name string) *ApiError {
 	if err != nil {
 		return Err(pickStr(os.IsNotExist(err), "not_found", "internal_error"))
 	}
-	if OpenPathInOS(pickStr(info.IsDir(), assetPath, filepath.Dir(assetPath))) != nil {
-		return Err("internal_error")
-	}
-	return nil
+	return pick(OpenPathInOS(pickStr(info.IsDir(), assetPath, filepath.Dir(assetPath))) != nil, Err("internal_error"), (*ApiError)(nil))
 }
-
 func resolveEngineDeleteTarget(canonAsset, wsEnginesCanon, name string, engines []EngineAsset) string {
 	rel, err := filepath.Rel(wsEnginesCanon, canonAsset)
-	if err != nil {
-		return canonAsset
-	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) < 2 {
+	if err != nil || len(parts) < 2 {
 		return canonAsset
 	}
 	topChild := filepath.Join(wsEnginesCanon, parts[0])
-	if len(parts) == 2 || (len(parts) == 3 && parts[1] == "bin") {
-		return topChild
-	}
-	if !slices.ContainsFunc(engines, func(o EngineAsset) bool {
-		if o.Name == name || o.Path == "" {
-			return false
-		}
+	if len(parts) == 2 || (len(parts) == 3 && parts[1] == "bin") || !slices.ContainsFunc(engines, func(o EngineAsset) bool {
 		oc, err := canonical(o.Path)
-		return err == nil && withinCanonicalDir(topChild, oc)
+		return o.Name != name && o.Path != "" && err == nil && withinCanonicalDir(topChild, oc)
 	}) {
 		return topChild
 	}
@@ -2161,45 +1673,32 @@ func resolveEngineDeleteTarget(canonAsset, wsEnginesCanon, name string, engines 
 	if filepath.Base(parent) == "bin" && filepath.Dir(parent) != wsEnginesCanon {
 		return filepath.Dir(parent)
 	}
-	if parent != wsEnginesCanon {
-		return parent
-	}
-	return canonAsset
+	return pickStr(parent != wsEnginesCanon, parent, canonAsset)
 }
-
 func resolveStandardModelDeleteTarget(canonAsset, matchedRoot string, assetIsDir bool, protectedDataDirs []string) string {
 	if assetIsDir || !strings.HasSuffix(strings.ToLower(canonAsset), ".gguf") {
 		return canonAsset
 	}
 	parent := filepath.Dir(canonAsset)
-	if parent == matchedRoot || filepath.Dir(parent) != matchedRoot || isSymlinkPath(parent) ||
-		isProtectedPolystrataContainer(parent, protectedDataDirs) ||
-		slices.ContainsFunc(protectedDataDirs, func(dd string) bool { return touchesSameOrWithin(parent, dd) }) {
+	if parent == matchedRoot || filepath.Dir(parent) != matchedRoot || isSymlinkPath(parent) || isProtectedPolystrataContainer(parent, protectedDataDirs) || slices.ContainsFunc(protectedDataDirs, func(dd string) bool { return touchesSameOrWithin(parent, dd) }) {
 		return canonAsset
 	}
 	entries, err := os.ReadDir(parent)
-	if err != nil {
-		return canonAsset
-	}
 	ggufName := filepath.Base(canonAsset)
-	for _, entry := range entries {
-		n := entry.Name()
-		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() || (n != ggufName && n != "source.json" && !strings.HasSuffix(n, ".part")) {
-			return canonAsset
-		}
+	if err != nil || slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return e.Type()&os.ModeSymlink != 0 || e.IsDir() || (e.Name() != ggufName && e.Name() != "source.json" && !strings.HasSuffix(e.Name(), ".part"))
+	}) {
+		return canonAsset
 	}
 	return parent
 }
-
 func isStandardModelProtectedByPolystrata(canonAsset, canonTarget string, targetIsDir bool, protectedDataDirs []string, prot protectedPolystrataRefs) bool {
-	if isProtectedPolystrataContainer(canonAsset, protectedDataDirs) || isProtectedPolystrataContainer(canonTarget, protectedDataDirs) {
-		return true
-	}
-	return slices.ContainsFunc(protectedDataDirs, func(dd string) bool {
-		return sameFileOrPath(canonAsset, dd) || sameFileOrPath(canonTarget, dd) || (targetIsDir && pathWithinDirSameFS(canonTarget, dd))
-	}) || prot.touchesFile(canonAsset) || prot.touchesFile(canonTarget) || (targetIsDir && prot.touchesDir(canonTarget))
+	return isProtectedPolystrataContainer(canonAsset, protectedDataDirs) || isProtectedPolystrataContainer(canonTarget, protectedDataDirs) ||
+		slices.ContainsFunc(protectedDataDirs, func(dd string) bool {
+			return sameFileOrPath(canonAsset, dd) || sameFileOrPath(canonTarget, dd) || (targetIsDir && pathWithinDirSameFS(canonTarget, dd))
+		}) ||
+		prot.touchesFile(canonAsset) || prot.touchesFile(canonTarget) || (targetIsDir && prot.touchesDir(canonTarget))
 }
-
 func resolveModelDeleteTargetProtected(modelPath, format string, modelRoots, protectedDataDirs []string, prot protectedPolystrataRefs, symlinkRefs []modelSymlinkRef) (string, bool) {
 	target, targetIsDir, targetExists := modelPath, format == "directory", false
 	if info, err := os.Lstat(modelPath); err == nil {
@@ -2211,19 +1710,8 @@ func resolveModelDeleteTargetProtected(modelPath, format string, modelRoots, pro
 			targetIsDir, targetExists = tInfo.IsDir(), true
 		}
 	}
-	protected := isStandardModelProtectedByPolystrata(modelPath, target, targetIsDir, protectedDataDirs, prot) ||
-		isTargetReferencedByOtherModelSymlink(modelPath, target, targetIsDir, symlinkRefs) ||
-		(targetExists && verifyAssetTreeSafe(target, targetIsDir) != nil)
-	return target, protected
+	return target, isStandardModelProtectedByPolystrata(modelPath, target, targetIsDir, protectedDataDirs, prot) || isTargetReferencedByOtherModelSymlink(modelPath, target, targetIsDir, symlinkRefs) || (targetExists && verifyAssetTreeSafe(target, targetIsDir) != nil)
 }
-
-type splitGGUFDeletePlan struct {
-	primaryPath                               string
-	regularFiles, symlinkShards, cleanupFiles []string
-	removeParentDir                           string
-	reclaimableBytes                          int64
-}
-
 func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (splitGGUFDeletePlan, bool) {
 	info, err := os.Lstat(target)
 	if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -2236,9 +1724,8 @@ func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (spli
 		return splitGGUFDeletePlan{}, false
 	}
 	wsEngines, resultsRoot := workspaceEnginesRoot(u, paths), derivedResultsRoot(u, paths)
-	matchedRoot, _ := strictlyInsideAnyRoot(canonTarget, deletableModelRoots(u, paths))
-	protectedDataDirs := protectedPolystrataDataDirs(u, paths, wsEngines)
-	prot, symlinkRefs := collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""), collectModelSymlinkRefs(activeModelRoots(u, paths))
+	matchedRoot, _ := strictlyInsideAnyRoot(canonTarget, collectModelRoots(u, paths, false))
+	protectedDataDirs, prot, symlinkRefs := protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""), collectModelSymlinkRefs(activeModelRoots(u, paths))
 	plan, parent := splitGGUFDeletePlan{primaryPath: canonTarget, regularFiles: []string{canonTarget}}, filepath.Dir(canonTarget)
 	addSib := func(sib string) {
 		if sameDirectoryEntry(sib, plan.primaryPath) || containsSameDirEntry(plan.regularFiles, sib) || containsSameDirEntry(plan.symlinkShards, sib) {
@@ -2253,9 +1740,7 @@ func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (spli
 				plan.symlinkShards = append(plan.symlinkShards, filepath.Clean(sib))
 			}
 		} else if sinfo.Mode().IsRegular() {
-			if cs := cleanOrCanonical(sib); !isSealedEvidenceMarker(filepath.Base(cs)) && !overlapsResultsRoot(cs, resultsRoot) &&
-				!isStandardModelProtectedByPolystrata(cs, cs, false, protectedDataDirs, prot) &&
-				!isTargetReferencedByOtherModelSymlink(cs, cs, false, symlinkRefs) {
+			if cs := cleanOrCanonical(sib); !isSealedEvidenceMarker(filepath.Base(cs)) && !overlapsResultsRoot(cs, resultsRoot) && !isStandardModelProtectedByPolystrata(cs, cs, false, protectedDataDirs, prot) && !isTargetReferencedByOtherModelSymlink(cs, cs, false, symlinkRefs) {
 				plan.regularFiles = append(plan.regularFiles, cs)
 			}
 		}
@@ -2270,10 +1755,7 @@ func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (spli
 			addSib(filepath.Join(parent, rel))
 		}
 	}
-	if matchedRoot != "" && parent != matchedRoot && filepath.Dir(parent) == matchedRoot && !isSymlinkPath(parent) &&
-		!overlapsResultsRoot(parent, resultsRoot) && !isProtectedPolystrataContainer(parent, protectedDataDirs) &&
-		!slices.ContainsFunc(protectedDataDirs, func(dd string) bool { return touchesSameOrWithin(parent, dd) }) &&
-		!prot.touchesDir(parent) && !isTargetReferencedByOtherModelSymlink(parent, parent, true, symlinkRefs) {
+	if matchedRoot != "" && parent != matchedRoot && filepath.Dir(parent) == matchedRoot && !isSymlinkPath(parent) && !overlapsResultsRoot(parent, resultsRoot) && !isProtectedPolystrataContainer(parent, protectedDataDirs) && !slices.ContainsFunc(protectedDataDirs, func(dd string) bool { return touchesSameOrWithin(parent, dd) }) && !prot.touchesDir(parent) && !isTargetReferencedByOtherModelSymlink(parent, parent, true, symlinkRefs) {
 		if entries, rerr := os.ReadDir(parent); rerr == nil {
 			var cleanup []string
 			ok := true
@@ -2296,87 +1778,53 @@ func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (spli
 	plan.reclaimableBytes = reclaimableDiskBytes(nil, append(slices.Clone(plan.regularFiles), plan.cleanupFiles...))
 	return plan, true
 }
-
-func splitGGUFDeleteFingerprint(plan splitGGUFDeletePlan) string {
-	tokens := func(paths []string) string {
-		sorted := slices.Clone(paths)
-		slices.Sort(sorted)
-		for i, p := range sorted {
-			sorted[i] = p + ":" + fileStatToken(p)
-		}
-		return strings.Join(sorted, ",")
-	}
-	return sha256HexString(fmt.Sprintf("model|%s|%d|%s|%s|%s|%s",
-		plan.primaryPath, plan.reclaimableBytes, tokens(plan.regularFiles), tokens(plan.symlinkShards), tokens(plan.cleanupFiles), plan.removeParentDir))
-}
-
-func (s *Service) InspectDeleteAsset(kind, name string) (AssetDeleteInfo, *ApiError) {
+func (s *Service) lookupDeletableAsset(reg Registry, kind, name string) (eng *EngineAsset, mod *ModelAsset, err *ApiError) {
 	if (kind != "model" && kind != "engine") || strings.TrimSpace(name) == "" {
-		return AssetDeleteInfo{}, Err("invalid_request")
+		return nil, nil, Err("invalid_request")
 	}
+	if kind == "engine" {
+		i := slices.IndexFunc(reg.Engines, func(e EngineAsset) bool { return e.Name == name })
+		if i < 0 {
+			return nil, nil, Err("not_found")
+		}
+		return &reg.Engines[i], nil, pick(reg.Engines[i].Deletable, (*ApiError)(nil), errAssetNotDeletable())
+	}
+	i := slices.IndexFunc(reg.Models, func(m ModelAsset) bool { return m.Name == name })
+	if i < 0 {
+		return nil, nil, Err("not_found")
+	}
+	return nil, &reg.Models[i], pick(reg.Models[i].Deletable, (*ApiError)(nil), errAssetNotDeletable())
+}
+func (s *Service) InspectDeleteAsset(kind, name string) (AssetDeleteInfo, *ApiError) {
 	s.mu.Lock()
 	u, paths := clone(s.settings), s.paths
 	s.mu.Unlock()
 	reg, wsEngines := s.Registry(), workspaceEnginesRoot(u, paths)
-	if kind == "engine" {
-		idx := slices.IndexFunc(reg.Engines, func(e EngineAsset) bool { return e.Name == name })
-		if idx < 0 {
-			return AssetDeleteInfo{}, Err("not_found")
-		}
-		eng := reg.Engines[idx]
-		if !eng.Deletable {
-			return AssetDeleteInfo{}, errAssetNotDeletable()
-		}
+	eng, m, err := s.lookupDeletableAsset(reg, kind, name)
+	if err != nil {
+		return AssetDeleteInfo{}, err
+	}
+	if eng != nil {
 		if eng.Kind == "local_installation" {
-			switch {
-			case eng.InstallMode == ManagedStrataInstallMode:
-				return s.inspectManagedDirEngineDelete(u, paths, eng, managedStrataScope, managedStrataInstallDirResolver)
-			case eng.InstallMode == managedEngineVenvInstallMode || (eng.InstallMode == "binary" && eng.Family == "ninfer"):
-				return s.inspectManagedDirEngineDelete(u, paths, eng, managedVenvScope, managedVenvInstallDirResolver)
-			case eng.Family == "polystrata":
-				installDir, verifyErr := s.verifyPolystrataEngineDeleteTarget(u, paths, s.findAssetRawPath("engine", name, eng.Path), eng.Path)
-				if verifyErr != nil {
-					return AssetDeleteInfo{}, verifyErr
-				}
-				fp, reclaimable := polystrataEngineDeleteSummary(installDir, eng.Path)
-				_, dd := readInstallationDirs(eng.Path)
-				dd = cmp.Or(dd, existingPolystrataDataDir(installDir))
-				keepsData := false
-				if cdd, err := canonical(dd); dd != "" && err == nil && !pathWithinDirSameFS(installDir, cdd) {
-					keepsData = slices.ContainsFunc(defaultManagedPolystrataDataDirs(u, paths, wsEngines), func(mdd string) bool {
-						return sameFileOrPath(cdd, mdd) && reclaimableDiskBytes([]string{cdd}, nil) > 0
-					})
-				}
-				return AssetDeleteInfo{Kind: "engine", Name: name, TargetPath: installDir, Fingerprint: fp, ReclaimableBytes: ptr(reclaimable), Scope: "polystrata_engine", KeepsModelData: keepsData}, nil
+			if scope, resolve, isPoly, ok := managedDirEngineSpec(*eng); ok {
+				return s.inspectManagedDirEngineDelete(u, paths, *eng, scope, resolve, isPoly)
 			}
 		}
 		target := eng.Path
-		if canonWS, err := canonical(wsEngines); wsEngines != "" && err == nil {
+		if canonWS, cerr := canonical(wsEngines); wsEngines != "" && cerr == nil {
 			target = resolveEngineDeleteTarget(eng.Path, canonWS, name, reg.Engines)
 		}
 		fp, sizePtr := standardAssetDeleteSummary("engine", target)
 		return AssetDeleteInfo{Kind: "engine", Name: name, TargetPath: target, Fingerprint: fp, ReclaimableBytes: sizePtr, Scope: "standard"}, nil
 	}
-	idx := slices.IndexFunc(reg.Models, func(m ModelAsset) bool { return m.Name == name })
-	if idx < 0 {
-		return AssetDeleteInfo{}, Err("not_found")
-	}
-	m := reg.Models[idx]
-	if !m.Deletable {
-		return AssetDeleteInfo{}, errAssetNotDeletable()
-	}
 	if m.Format == "strata_pack" {
-		plan, err := planPolystrataModelDelete(u, paths, wsEngines, polystrataModelDeleteInput{rawCfgPath: s.findAssetRawPath("model", name, m.Path), canonCfgPath: m.Path, models: reg.Models})
-		if err != nil {
-			return AssetDeleteInfo{}, err
+		plan, perr := planPolystrataModelDelete(u, paths, wsEngines, polystrataModelDeleteInput{rawCfgPath: s.findAssetRawPath("model", name, m.Path), canonCfgPath: m.Path, models: reg.Models})
+		if perr != nil {
+			return AssetDeleteInfo{}, perr
 		}
-		return AssetDeleteInfo{
-			Kind: "model", Name: name, TargetPath: plan.configPath, Fingerprint: polystrataModelDeleteFingerprint(plan), ReclaimableBytes: ptr(plan.reclaimableBytes),
-			Scope: pickStr(len(plan.files) > 0 || len(plan.dirs) > 0, "polystrata_model", "polystrata_model_config_only"), PreservedShared: plan.preservedShared, PreservedExternal: plan.preservedExternal,
-		}, nil
+		return AssetDeleteInfo{Kind: "model", Name: name, TargetPath: plan.configPath, Fingerprint: polystrataModelDeleteFingerprint(plan), ReclaimableBytes: ptr(plan.reclaimableBytes), Scope: pickStr(len(plan.files) > 0 || len(plan.dirs) > 0, "polystrata_model", "polystrata_model_config_only"), PreservedShared: plan.preservedShared, PreservedExternal: plan.preservedExternal}, nil
 	}
-	target, protected := resolveModelDeleteTargetProtected(m.Path, m.Format, deletableModelRoots(u, paths),
-		protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""), collectModelSymlinkRefs(activeModelRoots(u, paths)))
+	target, protected := resolveModelDeleteTargetProtected(m.Path, m.Format, collectModelRoots(u, paths, false), protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""), collectModelSymlinkRefs(activeModelRoots(u, paths)))
 	if protected {
 		return AssetDeleteInfo{}, errAssetNotDeletable()
 	}
@@ -2386,11 +1834,9 @@ func (s *Service) InspectDeleteAsset(kind, name string) (AssetDeleteInfo, *ApiEr
 	fp, computedSize := standardAssetDeleteSummary("model", target)
 	return AssetDeleteInfo{Kind: "model", Name: name, TargetPath: target, Fingerprint: fp, ReclaimableBytes: cmp.Or(computedSize, clone(m.SizeBytes)), Scope: "standard"}, nil
 }
-
 func (s *Service) DeleteManagedAsset(kind, name string) *ApiError {
 	return s.DeleteManagedAssetVerified(kind, name, "", "")
 }
-
 func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, expectedFingerprint string) *ApiError {
 	if (kind != "model" && kind != "engine") || strings.TrimSpace(name) == "" {
 		return Err("invalid_request")
@@ -2407,32 +1853,20 @@ func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, exp
 		}
 		defer done()
 		reg := s.Registry()
-		var assetPath string
-		if kind == "engine" {
-			idx := slices.IndexFunc(reg.Engines, func(e EngineAsset) bool { return e.Name == name })
-			if idx < 0 {
-				return Err("not_found")
-			}
-			eng := reg.Engines[idx]
-			if !eng.Deletable {
-				return errAssetNotDeletable()
-			}
+		eng, mod, err := s.lookupDeletableAsset(reg, kind, name)
+		if err != nil {
+			return err
+		}
+		assetPath := ""
+		if eng != nil {
 			if eng.Kind == "local_installation" {
 				delegate = func() *ApiError {
-					return s.deleteManagedLocalInstallationEngine(name, eng, expectedTargetPath, expectedFingerprint)
+					return s.deleteManagedLocalInstallationEngine(*eng, expectedTargetPath, expectedFingerprint)
 				}
 				return nil
 			}
 			assetPath = eng.Path
 		} else {
-			idx := slices.IndexFunc(reg.Models, func(m ModelAsset) bool { return m.Name == name })
-			if idx < 0 {
-				return Err("not_found")
-			}
-			mod := reg.Models[idx]
-			if !mod.Deletable {
-				return errAssetNotDeletable()
-			}
 			if mod.Format == "strata_pack" {
 				in := polystrataModelDeleteInput{rawCfgPath: s.findAssetRawPath("model", name, mod.Path), canonCfgPath: mod.Path, models: reg.Models}
 				delegate = func() *ApiError {
@@ -2457,7 +1891,7 @@ func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, exp
 			if isReadOnlyModelPath(assetPath, canonAsset, paths) {
 				return errAssetNotDeletable()
 			}
-			allowedRoots, protectedDataDirs, prot = deletableModelRoots(u, paths), protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, "")
+			allowedRoots, protectedDataDirs, prot = collectModelRoots(u, paths, false), protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, "")
 		} else {
 			if isReadOnlyEnginePath(assetPath, canonAsset, paths) {
 				return errAssetNotDeletable()
@@ -2470,20 +1904,13 @@ func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, exp
 		if !ok {
 			return errAssetNotDeletable()
 		}
-		deleteTarget := resolveEngineDeleteTarget(canonAsset, matchedRoot, name, reg.Engines)
-		if kind == "model" {
-			deleteTarget = resolveStandardModelDeleteTarget(canonAsset, matchedRoot, assetInfo.IsDir(), protectedDataDirs)
-		}
-		targetInfo, cDel, statErr := statNonSymlinkCanonical(deleteTarget)
+		targetInfo, cDel, statErr := statNonSymlinkCanonical(pickStr(kind == "model", resolveStandardModelDeleteTarget(canonAsset, matchedRoot, assetInfo.IsDir(), protectedDataDirs), resolveEngineDeleteTarget(canonAsset, matchedRoot, name, reg.Engines)))
 		if statErr != nil {
 			return statErr
 		}
 		canonDelete = cDel
-		if _, ok := strictlyInsideAnyRoot(canonDelete, allowedRoots); !ok ||
-			overlapsResultsRoot(canonDelete, derivedResultsRoot(u, paths)) ||
-			verifyAssetTreeSafe(canonDelete, targetInfo.IsDir()) != nil ||
-			(kind == "model" && (isStandardModelProtectedByPolystrata(canonAsset, canonDelete, targetInfo.IsDir(), protectedDataDirs, prot) ||
-				isTargetReferencedByOtherModelSymlink(canonAsset, canonDelete, targetInfo.IsDir(), collectModelSymlinkRefs(activeModelRoots(u, paths))))) {
+		if _, ok := strictlyInsideAnyRoot(canonDelete, allowedRoots); !ok || overlapsResultsRoot(canonDelete, derivedResultsRoot(u, paths)) || verifyAssetTreeSafe(canonDelete, targetInfo.IsDir()) != nil ||
+			(kind == "model" && (isStandardModelProtectedByPolystrata(canonAsset, canonDelete, targetInfo.IsDir(), protectedDataDirs, prot) || isTargetReferencedByOtherModelSymlink(canonAsset, canonDelete, targetInfo.IsDir(), collectModelSymlinkRefs(activeModelRoots(u, paths))))) {
 			return errAssetNotDeletable()
 		}
 		if kind == "model" && !targetInfo.IsDir() {
@@ -2494,17 +1921,15 @@ func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, exp
 				if err := os.Remove(plan.primaryPath); err != nil {
 					return Err(pickStr(os.IsNotExist(err), "not_found", "internal_error"))
 				}
-				removed := []string{plan.primaryPath}
-				var firstErr error
+				removed, firstErr := []string{plan.primaryPath}, error(nil)
 				for _, list := range [][]string{plan.regularFiles, plan.symlinkShards, plan.cleanupFiles} {
 					for _, p := range list {
-						if sameDirectoryEntry(p, plan.primaryPath) {
-							continue
-						}
-						if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-							firstErr = cmp.Or(firstErr, err)
-						} else {
-							removed = append(removed, p)
+						if !sameDirectoryEntry(p, plan.primaryPath) {
+							if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+								firstErr = cmp.Or(firstErr, err)
+							} else {
+								removed = append(removed, p)
+							}
 						}
 					}
 				}
@@ -2516,19 +1941,19 @@ func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, exp
 					s.pruneAssetSnapshotLocked("model", p)
 				}
 				s.mu.Unlock()
+				refresh = len(removed) > 0
 				if firstErr != nil {
-					refresh = len(removed) > 0
 					return Err(pickStr(os.IsNotExist(firstErr), "not_found", "internal_error"))
 				}
-				refresh = true
 				return nil
 			}
 		}
-		if expectedTargetPath != "" && (!sameFileOrPath(canonDelete, expectedTargetPath) || (expectedFingerprint != "" && standardAssetDeleteFingerprint(kind, canonDelete) != expectedFingerprint)) {
-			return deleteTargetChangedError()
+		if expectedTargetPath != "" {
+			if fp, _ := standardAssetDeleteSummary(kind, canonDelete); !sameFileOrPath(canonDelete, expectedTargetPath) || (expectedFingerprint != "" && fp != expectedFingerprint) {
+				return deleteTargetChangedError()
+			}
 		}
-		rmErr := pick(targetInfo.IsDir(), os.RemoveAll, os.Remove)(canonDelete)
-		if rmErr != nil {
+		if rmErr := pick(targetInfo.IsDir(), os.RemoveAll, os.Remove)(canonDelete); rmErr != nil {
 			return Err(pickStr(os.IsNotExist(rmErr), "not_found", "internal_error"))
 		}
 		s.mu.Lock()
@@ -2548,7 +1973,6 @@ func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, exp
 	}
 	return delErr
 }
-
 func (s *Service) pruneAssetSnapshotLocked(kind, canonDelete string) {
 	if s.assets.Parsed == nil {
 		if parsed, err := s.assets.AssetScan(); err == nil && parsed != nil {

@@ -15,55 +15,38 @@ import (
 
 type CLILinkState string
 
-const (
-	CLILinkNotBundled      CLILinkState = "not_bundled"
-	CLILinkLinked          CLILinkState = "linked"
-	CLILinkLinkedNotInPATH CLILinkState = "linked_not_in_path"
-	CLILinkNotInstalled    CLILinkState = "not_installed"
-	CLILinkStaleLink       CLILinkState = "stale_link"
-	CLILinkConflict        CLILinkState = "conflict"
-)
+const CLILinkNotBundled, CLILinkLinked, CLILinkLinkedNotInPATH, CLILinkNotInstalled, CLILinkStaleLink, CLILinkConflict CLILinkState = "not_bundled", "linked", "linked_not_in_path", "not_installed", "stale_link", "conflict"
 
-type CLIConflictEntry struct {
-	Path         string `json:"path"`
-	ResolvedPath string `json:"resolved_path,omitempty"`
-	Kind         string `json:"kind"`
-	CanTakeover  bool   `json:"can_takeover"`
-}
-
-type CLILinkStatus struct {
-	State                CLILinkState       `json:"state"`
-	BundledPath          string             `json:"bundled_path,omitempty"`
-	LinkPath             string             `json:"link_path,omitempty"`
-	ActivePath           string             `json:"active_path,omitempty"`
-	ActiveVersion        string             `json:"active_version,omitempty"`
-	InPATH               bool               `json:"in_path"`
-	CanAutoConfigurePATH bool               `json:"can_auto_configure_path,omitempty"`
-	PathConfigFile       string             `json:"path_config_file,omitempty"`
-	Conflicts            []CLIConflictEntry `json:"conflicts,omitempty"`
-	PathExportHint       string             `json:"path_export_hint,omitempty"`
-}
-
-type CLILinkEnv struct {
-	GOOS           string
-	ExecutablePath func() (string, error)
-	PathEnv        func() string
-	HomeDir        func() (string, error)
-	LocalAppData   func() string
-	ProbeVersion   func(ctx context.Context, binPath string) string
-	ReadUserPath   func() (string, bool, error)
-	WriteUserPath  func(string) error
-	ShellEnv       func() string
-	EnvLookup      func(string) (string, bool)
-	ProbeShellPath func(context.Context) string
-}
-
-func (e CLILinkEnv) lookupEnv(key string) (string, bool) {
-	if e.EnvLookup == nil {
-		return "", false
+type (
+	CLIConflictEntry struct {
+		Path         string `json:"path"`
+		ResolvedPath string `json:"resolved_path,omitempty"`
+		Kind         string `json:"kind"`
+		CanTakeover  bool   `json:"can_takeover"`
 	}
-	return e.EnvLookup(key)
-}
+	CLILinkStatus struct {
+		State                CLILinkState       `json:"state"`
+		BundledPath          string             `json:"bundled_path,omitempty"`
+		LinkPath             string             `json:"link_path,omitempty"`
+		ActivePath           string             `json:"active_path,omitempty"`
+		ActiveVersion        string             `json:"active_version,omitempty"`
+		InPATH               bool               `json:"in_path"`
+		CanAutoConfigurePATH bool               `json:"can_auto_configure_path,omitempty"`
+		PathConfigFile       string             `json:"path_config_file,omitempty"`
+		Conflicts            []CLIConflictEntry `json:"conflicts,omitempty"`
+		PathExportHint       string             `json:"path_export_hint,omitempty"`
+	}
+	CLILinkEnv struct {
+		GOOS                            string
+		ExecutablePath, HomeDir         func() (string, error)
+		PathEnv, LocalAppData, ShellEnv func() string
+		ProbeVersion                    func(ctx context.Context, binPath string) string
+		ReadUserPath                    func() (string, bool, error)
+		WriteUserPath                   func(string) error
+		EnvLookup                       func(string) (string, bool)
+		ProbeShellPath                  func(context.Context) string
+	}
+)
 
 var (
 	cliLinkEnvMu   sync.RWMutex
@@ -73,253 +56,133 @@ var (
 func SetTestCLILinkEnv(env *CLILinkEnv) func() {
 	cliLinkEnvMu.Lock()
 	prev := cliLinkEnvTest
-	if env == nil {
-		cliLinkEnvTest = nil
-	} else {
-		cp := *env
-		cliLinkEnvTest = &cp
-	}
+	cliLinkEnvTest = cloneValPtr(env)
 	cliLinkEnvMu.Unlock()
 	return func() { cliLinkEnvMu.Lock(); cliLinkEnvTest = prev; cliLinkEnvMu.Unlock() }
 }
-
 func currentCLILinkEnv() CLILinkEnv {
 	cliLinkEnvMu.RLock()
 	ov := cliLinkEnvTest
 	cliLinkEnvMu.RUnlock()
 	env := CLILinkEnv{
-		GOOS: runtime.GOOS, ExecutablePath: os.Executable,
-		PathEnv: func() string { return os.Getenv("PATH") }, HomeDir: os.UserHomeDir,
-		LocalAppData: func() string { return os.Getenv("LOCALAPPDATA") }, ProbeVersion: probeExternalCLIVersion,
-		ReadUserPath: readPlatformUserPath, WriteUserPath: writePlatformUserPath,
+		GOOS: runtime.GOOS, ExecutablePath: os.Executable, HomeDir: os.UserHomeDir,
+		PathEnv: func() string { return os.Getenv("PATH") }, LocalAppData: func() string { return os.Getenv("LOCALAPPDATA") },
+		ProbeVersion: probeExternalCLIVersion, ReadUserPath: readPlatformUserPath, WriteUserPath: writePlatformUserPath,
 		ShellEnv: func() string { return os.Getenv("SHELL") }, EnvLookup: os.LookupEnv,
 	}
 	if ov == nil {
 		return env
 	}
-	env.GOOS = cmp.Or(strings.TrimSpace(ov.GOOS), env.GOOS)
-	if ov.ExecutablePath != nil {
-		env.ExecutablePath = ov.ExecutablePath
-	}
-	if ov.PathEnv != nil {
-		env.PathEnv = ov.PathEnv
-	}
-	if ov.HomeDir != nil {
-		env.HomeDir = ov.HomeDir
-		if ov.EnvLookup == nil {
-			env.EnvLookup = func(string) (string, bool) { return "", false }
-		}
-	}
-	if ov.LocalAppData != nil {
-		env.LocalAppData = ov.LocalAppData
-	}
-	if ov.ProbeVersion != nil {
-		env.ProbeVersion = ov.ProbeVersion
-	}
-	if ov.ReadUserPath != nil {
-		env.ReadUserPath = ov.ReadUserPath
-	}
-	if ov.WriteUserPath != nil {
-		env.WriteUserPath = ov.WriteUserPath
-	}
-	if ov.ShellEnv != nil {
-		env.ShellEnv = ov.ShellEnv
-	} else if ov.HomeDir != nil || ov.PathEnv != nil {
-		env.ShellEnv = func() string { return "" }
-	}
-	if ov.EnvLookup != nil {
-		env.EnvLookup = ov.EnvLookup
-	}
-	env.ProbeShellPath = ov.ProbeShellPath
+	env.GOOS, env.ProbeShellPath = cmp.Or(strings.TrimSpace(ov.GOOS), env.GOOS), ov.ProbeShellPath
+	env.ExecutablePath, env.PathEnv, env.LocalAppData = pick(ov.ExecutablePath != nil, ov.ExecutablePath, env.ExecutablePath), pick(ov.PathEnv != nil, ov.PathEnv, env.PathEnv), pick(ov.LocalAppData != nil, ov.LocalAppData, env.LocalAppData)
+	env.ProbeVersion, env.ReadUserPath, env.WriteUserPath = pick(ov.ProbeVersion != nil, ov.ProbeVersion, env.ProbeVersion), pick(ov.ReadUserPath != nil, ov.ReadUserPath, env.ReadUserPath), pick(ov.WriteUserPath != nil, ov.WriteUserPath, env.WriteUserPath)
+	env.HomeDir, env.EnvLookup = pick(ov.HomeDir != nil, ov.HomeDir, env.HomeDir), pick(ov.EnvLookup != nil, ov.EnvLookup, pick(ov.HomeDir != nil, func(string) (string, bool) { return "", false }, env.EnvLookup))
+	env.ShellEnv = pick(ov.ShellEnv != nil, ov.ShellEnv, pick(ov.HomeDir != nil || ov.PathEnv != nil, func() string { return "" }, env.ShellEnv))
 	return env
 }
-
 func (s *Service) CLILinkStatus() CLILinkStatus { return inspectPlatformCLILink(currentCLILinkEnv()) }
-
-func (s *Service) publishCLILink(status CLILinkStatus) {
-	if s != nil && s.Bus != nil {
-		_ = s.Bus.Publish("cli_link.updated", status)
-	}
-}
-
 func (s *Service) InstallCLILink() (CLILinkStatus, *ApiError) {
-	st, err := installPlatformCLILink(currentCLILinkEnv())
-	if err == nil {
-		s.publishCLILink(st)
-	}
-	return st, err
+	return s.runCLILinkAction(installPlatformCLILink)
 }
-
 func (s *Service) TakeoverStandaloneCLI() (CLILinkStatus, *ApiError) {
-	st, err := takeoverPlatformCLILink(currentCLILinkEnv())
-	if err == nil {
-		s.publishCLILink(st)
-	}
-	return st, err
+	return s.runCLILinkAction(takeoverPlatformCLILink)
 }
-
-func (s *Service) RepairCLILinkIfNeeded() bool {
-	repaired, st := repairPlatformCLILinkIfNeeded(currentCLILinkEnv())
-	if repaired {
-		s.publishCLILink(st)
-	}
-	return repaired
-}
-
 func (s *Service) StartBackgroundCLILinkRepair() {
 	if s != nil {
 		s.goPostSetup(func(context.Context) { s.RepairCLILinkIfNeeded() })
 	}
 }
-
+func (s *Service) RepairCLILinkIfNeeded() bool {
+	repaired, st := repairPlatformCLILinkIfNeeded(currentCLILinkEnv())
+	if repaired && s != nil && s.Bus != nil {
+		_ = s.Bus.Publish("cli_link.updated", st)
+	}
+	return repaired
+}
+func (s *Service) runCLILinkAction(fn func(CLILinkEnv) (CLILinkStatus, *ApiError)) (CLILinkStatus, *ApiError) {
+	st, err := fn(currentCLILinkEnv())
+	if err == nil && s != nil && s.Bus != nil {
+		_ = s.Bus.Publish("cli_link.updated", st)
+	}
+	return st, err
+}
+func regularFileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
+}
+func cliResolvedPath(p string) string {
+	t := strings.TrimSpace(p)
+	return pickStr(t == "" || filepath.Clean(t) == ".", "", cleanOrCanonical(t))
+}
 func findBundledCLI(env CLILinkEnv) string {
 	exePath, err := env.ExecutablePath()
-	resolvedExe := evalSymlinksBestEffort(exePath)
+	resolvedExe := cliResolvedPath(exePath)
 	if err != nil || resolvedExe == "" {
 		return ""
 	}
-	exeDir := filepath.Dir(resolvedExe)
-	cands := []string{filepath.Join(exeDir, "inferyard")}
-	if env.GOOS == "windows" {
-		cands = []string{filepath.Join(exeDir, "bin", "inferyard.exe"), filepath.Join(exeDir, "inferyard.exe")}
-	}
-	for _, cand := range cands {
-		st, statErr := os.Stat(cand)
-		if statErr != nil || !st.Mode().IsRegular() || (env.GOOS != "windows" && st.Mode()&0o111 == 0) {
-			continue
-		}
-		if resolved := evalSymlinksBestEffort(cand); resolved != "" && !sameCanonicalPath(resolved, resolvedExe, env.GOOS) {
-			return resolved
+	dir := filepath.Dir(resolvedExe)
+	for _, cand := range pick(env.GOOS == "windows", []string{filepath.Join(dir, "bin", "inferyard.exe"), filepath.Join(dir, "inferyard.exe")}, []string{filepath.Join(dir, "inferyard")}) {
+		if st, err := os.Stat(cand); err == nil && st.Mode().IsRegular() && (env.GOOS == "windows" || st.Mode()&0o111 != 0) {
+			if r := cliResolvedPath(cand); r != "" && !samePathKey(r, resolvedExe, env.GOOS, canonicalPathKey) {
+				return r
+			}
 		}
 	}
 	return ""
 }
-
-func isStudioBundledTarget(resolvedPath, goos string) bool {
+func isStudioBundledTarget(resolvedPath, goos string, includeVersioned bool) bool {
 	clean := strings.TrimSpace(resolvedPath)
 	if clean == "" {
 		return false
 	}
 	lower, base, dir := strings.ToLower(strings.ReplaceAll(clean, "\\", "/")), strings.ToLower(filepath.Base(clean)), filepath.Dir(clean)
-	switch goos {
-	case "darwin":
-		return base == "inferyard" && (strings.HasSuffix(lower, "/inferyard studio.app/contents/macos/inferyard") ||
-			strings.HasSuffix(lower, "/inferyard studio.app/contents/resources/bin/inferyard") || regularFileExists(filepath.Join(dir, "inferyard-studio")))
-	case "windows":
-		parent := filepath.Dir(dir)
-		return base == "inferyard.exe" && (regularFileExists(filepath.Join(dir, "inferyard-studio.exe")) ||
-			(strings.EqualFold(filepath.Base(dir), "bin") && parent != "" && parent != dir && regularFileExists(filepath.Join(parent, "inferyard-studio.exe"))))
-	default:
-		return base == "inferyard" && regularFileExists(filepath.Join(dir, "inferyard-studio"))
-	}
-}
-
-func regularFileExists(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular()
-}
-
-func evalSymlinksBestEffort(p string) string {
-	clean := filepath.Clean(strings.TrimSpace(p))
-	if clean == "" || clean == "." {
-		return ""
-	}
-	if resolved, err := canonical(clean); err == nil && strings.TrimSpace(resolved) != "" {
-		return filepath.Clean(resolved)
-	}
-	return clean
-}
-
-func canonicalPathKey(p, goos string) string {
-	resolved := evalSymlinksBestEffort(p)
-	if resolved == "" {
-		return ""
-	}
 	if goos == "windows" {
-		return strings.ToLower(normalizeWindowsPathEntry(resolved))
+		parent := filepath.Dir(dir)
+		return base == "inferyard.exe" && (regularFileExists(filepath.Join(dir, "inferyard-studio.exe")) || (strings.EqualFold(filepath.Base(dir), "bin") && parent != "" && parent != dir && regularFileExists(filepath.Join(parent, "inferyard-studio.exe"))))
 	}
-	if len(resolved) > 1 {
-		resolved = strings.TrimRight(resolved, "/")
+	return base == "inferyard" && (regularFileExists(filepath.Join(dir, "inferyard-studio")) ||
+		((goos == "darwin" || includeVersioned) && (strings.HasSuffix("/"+lower, "/inferyard studio.app/contents/macos/inferyard") || strings.HasSuffix("/"+lower, "/inferyard studio.app/contents/resources/bin/inferyard"))) ||
+		(includeVersioned && (strings.Contains(lower, "/inferyard-studio-v") || strings.HasPrefix(lower, "inferyard-studio-v"))))
+}
+func canonicalPathKey(p, goos string) string {
+	r := cliResolvedPath(p)
+	if r == "" || goos == "windows" {
+		return pickStr(r == "", "", strings.ToLower(normalizeWindowsPathEntry(r)))
 	}
-	return pickStr(goos == "darwin", strings.ToLower(resolved), resolved)
+	r = pickStr(len(r) > 1, strings.TrimRight(r, "/"), r)
+	return pickStr(goos == "darwin", strings.ToLower(r), r)
 }
-
-func sameCanonicalPath(a, b, goos string) bool {
-	ka, kb := canonicalPathKey(a, goos), canonicalPathKey(b, goos)
-	return ka != "" && ka == kb
+func linkLocationKey(p, goos string) string {
+	t := strings.TrimSpace(p)
+	dk := pickStr(t == "", "", canonicalPathKey(filepath.Dir(t), goos))
+	return pickStr(dk == "", "", dk+"/"+pickStr(goos == "windows" || goos == "darwin", strings.ToLower(filepath.Base(t)), filepath.Base(t)))
 }
-
+func samePathKey(a, b, goos string, fn func(string, string) string) bool {
+	k := fn(a, goos)
+	return k != "" && k == fn(b, goos)
+}
 func sameCLITarget(a, b, goos string) bool {
 	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
 		return false
 	}
-	if stA, errA := os.Stat(a); errA == nil {
-		if stB, errB := os.Stat(b); errB == nil && os.SameFile(stA, stB) {
+	if stA, e1 := os.Stat(a); e1 == nil {
+		if stB, e2 := os.Stat(b); e2 == nil && os.SameFile(stA, stB) {
 			return true
 		}
 	}
-	return sameCanonicalPath(a, b, goos)
+	return samePathKey(a, b, goos, canonicalPathKey)
 }
-
-func linkLocationKey(p, goos string) string {
-	trimmed := strings.TrimSpace(p)
-	if trimmed == "" {
-		return ""
-	}
-	dirKey := canonicalPathKey(filepath.Dir(trimmed), goos)
-	if dirKey == "" {
-		return ""
-	}
-	base := filepath.Base(trimmed)
-	if goos == "windows" || goos == "darwin" {
-		base = strings.ToLower(base)
-	}
-	return dirKey + "/" + base
-}
-
-func sameLinkLocation(a, b, goos string) bool {
-	ka, kb := linkLocationKey(a, goos), linkLocationKey(b, goos)
-	return ka != "" && ka == kb
-}
-
-func splitPathList(pathEnv, goos string) []string {
-	sep := pickStr(goos == "windows", ";", ":")
-	var out []string
-	for part := range strings.SplitSeq(pathEnv, sep) {
-		entry := strings.TrimSpace(strings.Trim(strings.TrimSpace(part), `"`))
-		if entry != "" {
+func splitPathList(pathEnv, goos string) (out []string) {
+	for part := range strings.SplitSeq(pathEnv, pickStr(goos == "windows", ";", ":")) {
+		if entry := strings.TrimSpace(strings.Trim(strings.TrimSpace(part), `"`)); entry != "" {
 			out = append(out, entry)
 		}
 	}
 	return out
 }
-
 func expandPathDir(dir, goos, homeDir string) string {
-	if goos != "windows" && homeDir != "" {
-		if dir == "~" {
-			return homeDir
-		}
-		if rest, ok := strings.CutPrefix(dir, "~/"); ok {
-			return filepath.Join(homeDir, rest)
-		}
-	}
-	return dir
+	return pickStr(goos != "windows" && homeDir != "" && (dir == "~" || strings.HasPrefix(dir, "~/")), filepath.Join(homeDir, strings.TrimPrefix(strings.TrimPrefix(dir, "~"), "/")), dir)
 }
-
-func mergeUnixPathLists(goos, homeDir string, lists ...string) string {
-	seen, merged := map[string]bool{}, []string{}
-	for _, list := range lists {
-		for _, raw := range splitPathList(list, goos) {
-			key := cmp.Or(canonicalPathKey(expandPathDir(raw, goos, homeDir), goos), raw)
-			if !seen[key] {
-				seen[key] = true
-				merged = append(merged, raw)
-			}
-		}
-	}
-	return strings.Join(merged, ":")
-}
-
 func normalizeWindowsPathEntry(entry string) string {
 	v := strings.ReplaceAll(strings.TrimSpace(strings.Trim(strings.TrimSpace(entry), `"`)), "/", `\`)
 	for len(v) > 1 && strings.HasSuffix(v, `\`) && !(len(v) == 3 && v[1] == ':') {
@@ -327,24 +190,41 @@ func normalizeWindowsPathEntry(entry string) string {
 	}
 	return v
 }
-
-func mergeWindowsUserPath(existing, targetDir string) (string, bool) {
-	normTarget := normalizeWindowsPathEntry(targetDir)
-	if normTarget == "" {
-		return existing, false
-	}
-	var cleaned []string
-	for p := range strings.SplitSeq(existing, ";") {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			if strings.EqualFold(normalizeWindowsPathEntry(trimmed), normTarget) {
-				return existing, false
-			}
-			cleaned = append(cleaned, trimmed)
+func scanCLIPathEntries(env CLILinkEnv, st *CLILinkStatus, binName string, pathLists []string, expandDir func(string) string, extra *CLIConflictEntry, override func(cand string) (skip bool, kind string, canTakeover bool)) string {
+	seen, seenC, activeResolved := map[string]bool{}, map[string]bool{}, ""
+	addConflict := func(e CLIConflictEntry) {
+		if k := linkLocationKey(e.Path, env.GOOS); k != "" && !seenC[k] {
+			seenC[k], st.Conflicts = true, append(st.Conflicts, e)
 		}
 	}
-	return strings.Join(append(cleaned, normTarget), ";"), true
+	for _, list := range pathLists {
+		for _, rawDir := range splitPathList(list, env.GOOS) {
+			cand := filepath.Clean(filepath.Join(expandDir(rawDir), binName))
+			ek := linkLocationKey(cand, env.GOOS)
+			if fi, err := os.Stat(cand); ek == "" || seen[ek] || err != nil || !fi.Mode().IsRegular() || (env.GOOS != "windows" && fi.Mode()&0o111 == 0) {
+				seen[ek] = ek != ""
+				continue
+			}
+			seen[ek] = true
+			resolved := cliResolvedPath(cand)
+			if st.ActivePath == "" {
+				st.ActivePath, activeResolved = cand, resolved
+			}
+			if !sameCLITarget(cand, st.BundledPath, env.GOOS) {
+				if skip, kind, canTakeover := override(cand); !skip {
+					addConflict(CLIConflictEntry{Path: cand, ResolvedPath: resolved, Kind: cmp.Or(kind, pickStr(isStudioBundledTarget(resolved, env.GOOS, false), "other_studio", "custom")), CanTakeover: canTakeover})
+				}
+			}
+		}
+	}
+	if extra != nil {
+		addConflict(*extra)
+	}
+	if st.ActivePath != "" && !sameCLITarget(activeResolved, st.BundledPath, env.GOOS) && env.ProbeVersion != nil {
+		st.ActiveVersion = env.ProbeVersion(context.Background(), st.ActivePath)
+	}
+	return activeResolved
 }
-
 func probeExternalCLIVersion(ctx context.Context, binPath string) string {
 	if strings.TrimSpace(binPath) == "" {
 		return ""
@@ -352,17 +232,15 @@ func probeExternalCLIVersion(ctx context.Context, binPath string) string {
 	probeCtx, cancel := context.WithTimeout(cmp.Or(ctx, context.Background()), 1500*time.Millisecond)
 	defer cancel()
 	cmd := exec.CommandContext(probeCtx, binPath, "--version")
-	cmd.WaitDelay = 500 * time.Millisecond
 	var out bytes.Buffer
-	cmd.Stdout = &out
+	cmd.WaitDelay, cmd.Stdout = 500*time.Millisecond, &out
 	if cmd.Run() != nil {
 		return ""
 	}
 	line, _, _ := strings.Cut(strings.ReplaceAll(strings.TrimSpace(out.String()), "\r", "\n"), "\n")
-	fields := strings.Fields(line)
-	if len(fields) < 2 || !strings.EqualFold(strings.TrimSuffix(fields[0], ".exe"), "inferyard") {
-		return ""
+	if f := strings.Fields(line); len(f) >= 2 && strings.EqualFold(strings.TrimSuffix(f[0], ".exe"), "inferyard") {
+		ver := strings.TrimPrefix(strings.TrimSpace(f[1]), "v")
+		return pickStr(ver != "" && !strings.ContainsAny(ver, "\r\n\t "), ver, "")
 	}
-	ver := strings.TrimPrefix(strings.TrimSpace(fields[1]), "v")
-	return pickStr(ver != "" && !strings.ContainsAny(ver, "\r\n\t "), ver, "")
+	return ""
 }

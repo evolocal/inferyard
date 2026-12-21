@@ -33,24 +33,21 @@ import (
 	"time"
 )
 
-// --- Engine Origins, State & Core Lifecycle ---
-
 const (
-	EngineOriginBenchmark      = "benchmark"
-	EngineOriginContextSpeed   = "context_speed"
-	EngineOriginStandalone     = "standalone"
-	defaultGracefulStopTimeout = 4 * time.Second
-	maxKillStopTimeout         = 2 * time.Second
-	treeStopPollInterval       = 10 * time.Millisecond
-	maxEngineLogTailBytes      = 64 * 1024
-	defaultEngineLogTailLines  = 20
-	engineInitialProbeInterval = 50 * time.Millisecond
-	engineMinStartProbeTick    = 25 * time.Millisecond
-	engineStartupTreeWarmup    = 3 * time.Second
-	engineActiveTreeInterval   = 500 * time.Millisecond
-	engineIdleTreeInterval     = 4 * time.Second
+	EngineOriginBenchmark, EngineOriginContextSpeed, EngineOriginStandalone   = "benchmark", "context_speed", "standalone"
+	defaultGracefulStopTimeout, maxKillStopTimeout, treeStopPollInterval      = 4 * time.Second, 2 * time.Second, 10 * time.Millisecond
+	maxEngineLogTailBytes, defaultEngineLogTailLines                          = 64 * 1024, 20
+	engineInitialProbeInterval, engineMinStartProbeTick                       = 50 * time.Millisecond, 25 * time.Millisecond
+	engineStartupTreeWarmup, engineActiveTreeInterval, engineIdleTreeInterval = 3 * time.Second, 500 * time.Millisecond, 4 * time.Second
 )
 
+func apiErrTR(code, key string) *ApiError { return &ApiError{Code: code, Message: l10n.TR(key)} }
+func mapPut[K comparable, V any](m *map[K]V, k K, v V) {
+	if *m == nil {
+		*m = map[K]V{}
+	}
+	(*m)[k] = v
+}
 func validEngineOrigin(o string) bool {
 	return o == EngineOriginBenchmark || o == EngineOriginContextSpeed || o == EngineOriginStandalone
 }
@@ -95,422 +92,398 @@ type EngineState struct {
 }
 
 type engineEntry struct {
-	ownerRef    engineOwnerRef
-	owner       engineOwner
-	pidSnapshot []int
-	family      string
-	processPort int
-	wasHealthy  bool
-	adopted     bool
-	cmd         *exec.Cmd
-	logFile     *os.File
-	state       EngineState
-	stop        chan struct{}
-	detach      chan struct{}
-	done        chan struct{}
+	ownerRef            engineOwnerRef
+	owner               engineOwner
+	pidSnapshot         []int
+	family              string
+	processPort         int
+	wasHealthy, adopted bool
+	cmd                 *exec.Cmd
+	logFile             *os.File
+	state               EngineState
+	stop, detach, done  chan struct{}
 }
 
 func (s *Service) Engine() EngineState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.orphan != nil {
-		return clone(s.orphan.state)
-	}
-	if primary := s.primaryEngineLocked(); primary != nil {
-		return clone(primary.state)
-	}
-	return s.primaryManagedServiceLocked()
+	return withMu(&s.mu, func() EngineState {
+		if o := s.primaryOrphanLocked(); o != nil {
+			return clone(o.state)
+		}
+		if p := s.primaryEngineLocked(); p != nil {
+			return clone(p.state)
+		}
+		return s.primaryManagedServiceLocked()
+	})
 }
 
 func (s *Service) StartEngine(candidate string) (EngineState, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
-	s.mu.Lock()
-	closing, deleting := s.closing, s.deletingAssets > 0
-	s.mu.Unlock()
-	if closing {
-		return EngineState{}, Err("service_closing")
+	if err := withMu(&s.mu, func() *ApiError { return s.checkStartGuardsLocked("", "", false) }); err != nil {
+		return EngineState{}, err
 	}
-	if deleting {
-		return EngineState{}, workspaceBusyError()
+	st, err := s.Startup(candidate)
+	if err != nil {
+		return EngineState{}, err
 	}
-	startup, e := s.Startup(candidate)
-	if e != nil {
-		return EngineState{}, e
-	}
-	return s.startFromStartupUnderSettingsLock(startup, EngineOriginBenchmark, candidate)
+	return s.startFromStartupLocked(st, EngineOriginBenchmark, candidate)
 }
-
-func (s *Service) startFromStartup(startup Startup, origin, ref string) (EngineState, *ApiError) {
+func (s *Service) startFromStartup(st Startup, origin, ref string) (EngineState, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
-	return s.startFromStartupUnderSettingsLock(startup, origin, ref)
+	return s.startFromStartupLocked(st, origin, ref)
 }
-
-func (s *Service) startFromStartupUnderSettingsLock(startup Startup, origin, ref string) (EngineState, *ApiError) {
+func (s *Service) startFromStartupLocked(st Startup, origin, ref string) (EngineState, *ApiError) {
 	s.releaseDBMemoryForModel(s.ctx)
-	state, cleanup, failure := s.startFromStartupLocked(startup, origin, ref)
+	state, cleanup, err := s.startEngineEntry(st, origin, ref, "", 0, "")
 	if cleanup != nil {
 		s.settingsMu.Unlock()
 		cleanup()
 		s.settingsMu.Lock()
 	}
-	return state, failure
+	return state, err
+}
+func (s *Service) startManagedServiceLocked(st Startup, slug, serviceID string, reservedPort int, wantWS string) (EngineState, *ApiError) {
+	state, cleanup, err := s.startEngineEntry(st, EngineOriginStandalone, slug, serviceID, reservedPort, wantWS)
+	if cleanup != nil {
+		cleanup()
+	}
+	return state, err
 }
 
 func (s *Service) checkStartGuardsLocked(engineName, enginePath string, checkSweep bool) *ApiError {
-	if s.closing {
+	exe := filepath.Clean(strings.TrimSpace(enginePath))
+	switch {
+	case s.closing:
 		return Err("service_closing")
-	}
-	if checkSweep {
-		if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
-			return apiErr
-		}
-	}
-	if s.deletingAssets > 0 {
+	case checkSweep && s.localSweepBlocksLocked(""):
+		return Conflict("sweep_active")
+	case s.deletingAssets > 0:
 		return workspaceBusyError()
-	}
-	if cleanExe := filepath.Clean(strings.TrimSpace(enginePath)); (engineName != "" || enginePath != "") && slices.ContainsFunc(s.downloads, func(d *downloadEntry) bool {
+	case (engineName != "" || enginePath != "") && slices.ContainsFunc(s.downloads, func(d *downloadEntry) bool {
 		return d != nil && d.Task.Kind == "engine_update" && d.Task.State == "downloading" &&
-			((engineName != "" && d.Task.OutName == engineName) || (cleanExe != "" && d.Task.OutDir != "" && pathWithinRel(filepath.Clean(d.Task.OutDir), cleanExe)))
-	}) {
+			((engineName != "" && d.Task.OutName == engineName) || (exe != "" && d.Task.OutDir != "" && pathWithinRel(filepath.Clean(d.Task.OutDir), exe)))
+	}):
 		return engineUpdatingError()
 	}
 	return nil
 }
 
-func (s *Service) cleanupEngineLaunch(entry *engineEntry, removeOwner bool) {
-	if entry == nil {
-		return
+func (s *Service) checkStartPreconditionsLocked(st Startup, origin, ref, serviceID, wantWS string) (string, EngineState, *ApiError) {
+	managed, w, orphanErr := serviceID != "", workspaceRoot(s.settings), apiErrTR("engine_orphaned", "core.engine.err.handle_orphan_first")
+	if err := s.checkStartGuardsLocked(st.EngineName, st.Path, !managed); err != nil {
+		return "", EngineState{}, err
 	}
-	var orphanErr *ApiError
-	if entry.state.Local {
-		if cleanupErr := s.terminateOwnedTree(&entry.owner, engineOwnerRef{}); cleanupErr != nil {
-			_ = s.writeEngineOwnerRef(entry.ownerRef, entry.owner)
-			orphanErr = cleanupErr
-		}
+	switch {
+	case managed && s.runsActiveLocked():
+		return "", EngineState{}, Err("run_active")
+	case w == nil || (wantWS != "" && *w != wantWS):
+		return "", EngineState{}, pick(w == nil, Conflict("settings_incomplete"), workspaceBusyError())
+	case s.primaryOrphanLocked() != nil:
+		return "", clone(s.primaryOrphanLocked().state), orphanErr
+	case managed && s.orphanedServices[serviceID] != nil:
+		return "", clone(s.orphanedServices[serviceID].state), orphanErr
+	case managed && s.services[serviceID] != nil && isActiveServiceState(s.services[serviceID].state.State):
+		return "", clone(s.services[serviceID].state), Err("engine_candidate_mismatch")
+	case !managed && s.primaryEngineLocked() != nil && isActiveServiceState(s.primaryEngineLocked().state.State):
+		p := s.primaryEngineLocked()
+		return "", clone(p.state), pick(p.state.Candidate != ref || normalizeEngineOrigin(p.state.Origin) != origin, Err("engine_candidate_mismatch"), (*ApiError)(nil))
 	}
-	if entry.cmd != nil && entry.cmd.Process != nil {
-		_ = entry.cmd.Process.Kill()
-		_ = entry.cmd.Wait()
-	}
-	if entry.logFile != nil {
-		_ = entry.logFile.Close()
-	}
-	if removeOwner && orphanErr == nil && !entry.ownerRef.empty() {
-		_ = s.removeEngineOwnerRef(entry.ownerRef, entry.owner)
-	}
-	if orphanErr != nil {
-		s.mu.Lock()
-		s.recordOrphanFromEntryLocked(entry, orphanErr)
-		s.mu.Unlock()
-	}
+	return *w, EngineState{}, nil
 }
 
-func (s *Service) launchEngineProcess(workspace string, startup Startup, origin, ref, serviceID, bindHost string, port, ownedProcessPort int, ownerRef engineOwnerRef, logName string, portErr *ApiError) (*engineEntry, func(), *ApiError) {
-	addr := net.JoinHostPort(bindHost, strconv.Itoa(port))
-	listen, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, nil, portErr
-	}
-	_ = listen.Close()
-	logDir := filepath.Join(workspace, "logs")
-	if os.MkdirAll(logDir, 0o700) != nil {
-		return nil, nil, Err("internal_error")
-	}
-	logPath := filepath.Join(logDir, logName)
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return nil, nil, Err("internal_error")
-	}
-	cmd := exec.Command(startup.Path, startup.Args...)
-	if configureEngineProcess(cmd, startup) != nil {
-		_ = logFile.Close()
-		return nil, nil, Err("engine_process_isolation_failed")
-	}
-	cmd.Stdout, cmd.Stderr = logFile, logFile
-	if err := cmd.Start(); err != nil {
-		_ = logFile.Close()
-		apiErr := &ApiError{Code: "engine_start_failed", Message: l10n.TR("core.engine.err.start_failed")}
-		if detail := sanitizeErrorDetail(err.Error()); detail != "" {
-			apiErr.Details = map[string]any{"detail": detail}
-		}
-		return nil, nil, apiErr
-	}
-	var executable string
-	var command []string
-	if startup.Path != "" {
-		executable = filepath.Base(startup.Path)
-		command = preparation.DisplayCommand(append([]string{startup.Path}, startup.Args...))
-	}
-	entry := &engineEntry{
-		family: startup.Family, processPort: ownedProcessPort, cmd: cmd, logFile: logFile,
-		stop: make(chan struct{}), detach: make(chan struct{}), done: make(chan struct{}),
-		state: EngineState{
-			ServiceID: serviceID, SweepID: startup.SweepID, State: "starting", Local: startup.Local, Origin: origin,
-			Family: startup.Family, Adapter: startup.Adapter, Executable: executable,
-			EngineName: startup.EngineName, Model: startup.ModelPath, ModelName: startup.ModelName,
-			PresetName: startup.PresetName, ModelKind: startup.ModelKind, ServedModel: startup.ServedModel,
-			Port: port, RequestedPort: startup.RequestedPort, LANAccess: startup.LANAccess,
-			EstimatedMemoryGB: startup.EstimatedMemoryGB, ContextSize: startup.ContextSize,
-			GPULayers: cloneValPtr(startup.GPULayers), Threads: cloneValPtr(startup.Threads),
-			ExtraArgs: append([]string(nil), startup.ExtraArgs...), Command: command, StartedAt: now(),
-			WebUIDisabled: startup.WebUIDisabled, Pid: int64(cmd.Process.Pid),
-			Endpoint: "http://" + addr, LogPath: logPath, Candidate: ref,
-		},
-	}
-	if failure := s.persistEngineOwner(entry, ownerRef); failure != nil {
-		return nil, func() { s.cleanupEngineLaunch(entry, false) }, failure
-	}
-	return entry, nil, nil
-}
-
-func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (EngineState, func(), *ApiError) {
-	origin = normalizeEngineOrigin(origin)
-	baseRef := filepath.Base(ref)
-	if ref == "" || baseRef == "." || baseRef == ".." || baseRef == string(filepath.Separator) || (origin == EngineOriginStandalone && ref != baseRef) {
+func (s *Service) startEngineEntry(st Startup, origin, ref, serviceID string, reservedPort int, wantWS string) (EngineState, func(), *ApiError) {
+	managed, origin, baseRef := serviceID != "", normalizeEngineOrigin(origin), filepath.Base(ref)
+	if ref == "" || baseRef == "." || baseRef == ".." || baseRef == string(filepath.Separator) || ((managed || origin == EngineOriginStandalone) && ref != baseRef) || serviceID == primaryEngineServiceKey {
 		return EngineState{}, nil, Err("invalid_input")
 	}
-	s.mu.Lock()
-	preErr := s.checkStartGuardsLocked("", "", true)
-	s.mu.Unlock()
-	if preErr != nil {
-		return EngineState{}, nil, preErr
-	}
-	host, port, e := validateStartup(startup)
-	if e != nil {
-		return EngineState{}, nil, e
-	}
-	w := workspaceRoot(s.userSettings())
-	if w == nil {
-		return EngineState{}, nil, Conflict("settings_incomplete")
-	}
-	s.detectEngineOwner()
-	orphanErr := &ApiError{Code: "engine_orphaned", Message: l10n.TR("core.engine.err.handle_orphan_first")}
-	checkExisting := func() (EngineState, *ApiError, bool) {
-		if s.orphan != nil {
-			return clone(s.orphan.state), orphanErr, true
+	if !managed {
+		if err := withMu(&s.mu, func() *ApiError { return s.checkStartGuardsLocked("", "", true) }); err != nil {
+			return EngineState{}, nil, err
 		}
-		if primary := s.primaryEngineLocked(); primary != nil && isActiveServiceState(primary.state.State) {
-			if primary.state.Candidate != ref || normalizeEngineOrigin(primary.state.Origin) != origin {
-				return clone(primary.state), Err("engine_candidate_mismatch"), true
-			}
-			return clone(primary.state), nil, true
+	}
+	host, port, err := validateStartup(st)
+	if err != nil {
+		return EngineState{}, nil, err
+	}
+	if !managed {
+		if workspaceRoot(s.userSettings()) == nil {
+			return EngineState{}, nil, Conflict("settings_incomplete")
 		}
-		return EngineState{}, nil, false
+		s.detectEngineOwner()
 	}
-
+	key, bindHost := cmp.Or(serviceID, primaryEngineServiceKey), pickStr(managed && st.LANAccess, "0.0.0.0", host)
+	portErr := pick(managed, portInUseError(port), apiErrTR("engine_port_in_use", "core.engine.err.port_in_use"))
+	var releaseOnce sync.Once
+	releasePort, needClaim, tempReserved, launchDone := func() {}, !managed || reservedPort != port || port <= 0, !managed || port != reservedPort, make(chan struct{})
 	s.mu.Lock()
-	if apiErr := s.checkStartGuardsLocked(startup.EngineName, startup.Path, true); apiErr != nil {
+	ws, earlySt, earlyErr := s.checkStartPreconditionsLocked(st, origin, ref, serviceID, wantWS)
+	if ws == "" || s.startingServices[key] != nil {
 		s.mu.Unlock()
-		return EngineState{}, nil, apiErr
+		return earlySt, nil, cmp.Or(earlyErr, pick(ws != "", Err("engine_candidate_mismatch"), (*ApiError)(nil)))
 	}
-	if st, err, hit := checkExisting(); hit {
+	if argPort, has, valid := explicitPortArg(st.Args); managed && has && (!valid || argPort != port) {
+		busy := valid && ((argPort != reservedPort && s.reservedPorts[argPort]) || s.activePortInUseLocked(argPort))
 		s.mu.Unlock()
-		return st, nil, err
+		return EngineState{}, nil, pick(valid && (busy || checkBindPortAvailable(bindHost, argPort) != nil), portInUseError(argPort), Err("invalid_input"))
 	}
-	portErr := &ApiError{Code: "engine_port_in_use", Message: l10n.TR("core.engine.err.port_in_use")}
-	if s.startingEngineDone != nil {
-		s.mu.Unlock()
-		return EngineState{}, nil, Err("engine_candidate_mismatch")
-	}
-	if s.reservedPorts[port] || !claimProcessPort(port) {
+	if (port != reservedPort && s.reservedPorts[port]) || (managed && s.activePortInUseLocked(port)) || (needClaim && !claimProcessPort(port)) {
 		s.mu.Unlock()
 		return EngineState{}, nil, portErr
 	}
-	launchDone := make(chan struct{})
-	s.startingEngineDone = launchDone
-	s.reservedPorts[port] = true
+	if needClaim {
+		releasePort = func() { releaseOnce.Do(func() { releaseProcessPort(port) }) }
+	}
+	if tempReserved {
+		mapPut(&s.reservedPorts, port, true)
+	}
+	mapPut(&s.startingServices, key, launchDone)
 	s.postSetupWG.Add(1)
 	s.mu.Unlock()
-
-	clearLaunchDone := func() {
-		s.mu.Lock()
-		if s.startingEngineDone == launchDone {
-			s.startingEngineDone = nil
-		}
-		s.mu.Unlock()
+	finishLaunch := func() {
+		s.withLock(func() {
+			if s.startingServices[key] == launchDone {
+				delete(s.startingServices, key)
+			}
+		})
 		close(launchDone)
+		s.postSetupWG.Done()
 	}
-	abortCleanup := func(fn func()) func() {
+	cleanupLaunch := func(e *engineEntry, removeOwner bool) func() {
 		return func() {
-			defer s.postSetupWG.Done()
-			defer clearLaunchDone()
-			fn()
-			releaseProcessPort(port)
+			defer finishLaunch()
+			defer releasePort()
+			var orphanErr *ApiError
+			if e.state.Local {
+				if _, orphanErr = s.terminateProcessTree(&e.owner, engineOwnerRef{}, false, nil); orphanErr != nil {
+					_ = s.writeEngineOwnerRef(e.ownerRef, e.owner)
+				}
+			}
+			if e.cmd != nil && e.cmd.Process != nil {
+				_ = e.cmd.Process.Kill()
+				_ = e.cmd.Wait()
+			}
+			if e.logFile != nil {
+				_ = e.logFile.Close()
+			}
+			if orphanErr != nil {
+				s.withLock(func() { s.recordOrphanFromEntryLocked(e, orphanErr) })
+			} else if removeOwner && !e.ownerRef.empty() {
+				_ = s.removeEngineOwnerRef(e.ownerRef, e.owner)
+			}
 		}
 	}
-
-	logName := fmt.Sprintf("engine-%d.log", time.Now().UnixNano())
-	entry, launchCleanup, failure := s.launchEngineProcess(*w, startup, origin, ref, "", host, port, port, primaryOwnerRef(*w), logName, portErr)
-
+	ownerRef := pick(managed, serviceOwnerRef(ws, serviceID), engineOwnerRef{ws, store.PrimaryServiceOwnerID, true})
+	logName := pickStr(managed, fmt.Sprintf("engine-%s-%d.log", sanitizeSlugPart(serviceID, 32), time.Now().UnixNano()), fmt.Sprintf("engine-%d.log", time.Now().UnixNano()))
+	addr, logPath := net.JoinHostPort(bindHost, strconv.Itoa(port)), filepath.Join(ws, "logs", logName)
+	var entry *engineEntry
+	var failure *ApiError
+	if ln, lErr := net.Listen("tcp", addr); lErr != nil {
+		failure = portErr
+	} else {
+		_ = ln.Close()
+		var logFile *os.File
+		if os.MkdirAll(filepath.Dir(logPath), 0o700) == nil {
+			logFile, _ = os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		}
+		if logFile == nil {
+			failure = Err("internal_error")
+		} else {
+			cmd := exec.Command(st.Path, st.Args...)
+			cmd.Stdout, cmd.Stderr = logFile, logFile
+			if configureEngineProcess(cmd, st) != nil {
+				_ = logFile.Close()
+				failure = Err("engine_process_isolation_failed")
+			} else if sErr := cmd.Start(); sErr != nil {
+				_ = logFile.Close()
+				failure = apiErrTR("engine_start_failed", "core.engine.err.start_failed")
+				if d := sanitizeErrorDetail(sErr.Error()); d != "" {
+					failure.Details = map[string]any{"detail": d}
+				}
+			} else {
+				entry = &engineEntry{
+					family: st.Family, processPort: port, cmd: cmd, logFile: logFile,
+					stop: make(chan struct{}), detach: make(chan struct{}), done: make(chan struct{}),
+					state: EngineState{
+						ServiceID: serviceID, SweepID: st.SweepID, State: "starting", Local: st.Local, Origin: origin,
+						Family: st.Family, Adapter: st.Adapter, Executable: filepath.Base(st.Path), EngineName: st.EngineName,
+						Model: st.ModelPath, ModelName: st.ModelName, PresetName: st.PresetName, ModelKind: st.ModelKind,
+						ServedModel: st.ServedModel, Port: port, RequestedPort: st.RequestedPort, LANAccess: st.LANAccess,
+						EstimatedMemoryGB: st.EstimatedMemoryGB, ContextSize: st.ContextSize, GPULayers: cloneValPtr(st.GPULayers),
+						Threads: cloneValPtr(st.Threads), ExtraArgs: slices.Clone(st.ExtraArgs),
+						Command: preparation.DisplayCommand(append([]string{st.Path}, st.Args...)), StartedAt: now(),
+						WebUIDisabled: st.WebUIDisabled, Pid: int64(cmd.Process.Pid), Endpoint: "http://" + addr, LogPath: logPath, Candidate: ref,
+					},
+				}
+				failure = s.persistEngineOwner(entry, ownerRef)
+			}
+		}
+	}
 	s.mu.Lock()
-	delete(s.reservedPorts, port)
+	if tempReserved {
+		delete(s.reservedPorts, port)
+	}
 	if failure != nil {
 		s.mu.Unlock()
-		if launchCleanup == nil {
-			releaseProcessPort(port)
-			clearLaunchDone()
-			s.postSetupWG.Done()
+		if entry == nil {
+			releasePort()
+			finishLaunch()
 			return EngineState{}, nil, failure
 		}
-		return EngineState{}, abortCleanup(launchCleanup), failure
+		return EngineState{}, cleanupLaunch(entry, false), failure
 	}
-	if guardErr := s.checkStartGuardsLocked(startup.EngineName, startup.Path, true); guardErr != nil {
+	if commitWS, commitSt, commitErr := s.checkStartPreconditionsLocked(st, origin, ref, serviceID, pickStr(managed, ws, "")); commitWS == "" {
 		s.mu.Unlock()
-		return EngineState{}, abortCleanup(func() { s.cleanupEngineLaunch(entry, true) }), guardErr
+		return commitSt, cleanupLaunch(entry, true), commitErr
 	}
-	if st, err, hit := checkExisting(); hit {
-		s.mu.Unlock()
-		return st, abortCleanup(func() { s.cleanupEngineLaunch(entry, true) }), err
-	}
-	s.setPrimaryEngineLocked(entry)
+	mapPut(&s.services, key, entry)
 	s.publishEngineLocked(entry)
 	state := clone(entry.state)
-	if s.startingEngineDone == launchDone {
-		s.startingEngineDone = nil
-	}
 	s.mu.Unlock()
-	close(launchDone)
-	s.postSetupWG.Done()
+	finishLaunch()
 	go s.monitorEngine(entry, entry.state.Endpoint)
 	return state, nil, nil
 }
 
 func (s *Service) stopEngineLocked(e *engineEntry) {
-	if e.state.State != "starting" && e.state.State != "running" {
-		return
+	if e.state.State == "starting" || e.state.State == "running" {
+		e.state.State = "stopping"
+		close(e.stop)
+		s.publishEngineLocked(e)
 	}
-	e.state.State = "stopping"
-	close(e.stop)
-	s.publishEngineLocked(e)
 }
-
 func (s *Service) publishEngineLocked(e *engineEntry) {
-	s.Bus.Publish("engine.state", map[string]any{"engine": clone(e.state)})
+	s.pub("engine.state", map[string]any{"engine": clone(e.state)})
 	if e.state.ServiceID != "" || normalizeEngineOrigin(e.state.Origin) == EngineOriginStandalone {
 		s.publishServicesStateLocked()
 	}
 }
-
 func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) *ApiError {
-	s.mu.Lock()
-	family, canUnload, endpoint := e.family, supervisor.SupportsGracefulUnload(e.family) && e.wasHealthy && e.state.Endpoint != "", e.state.Endpoint
-	s.mu.Unlock()
-	if canUnload {
-		_ = unloadEngineService(family, endpoint)
+	var fam, ep string
+	s.withLock(func() {
+		if supervisor.SupportsGracefulUnload(e.family) && e.wasHealthy {
+			fam, ep = e.family, e.state.Endpoint
+		}
+	})
+	if ep != "" {
+		_ = supervisor.UnloadEngine(context.Background(), fam, ep, nil)
 	}
-	if e.state.Local {
-		reaped, apiErr := s.terminateOwnedTreeWithWait(&e.owner, e.ownerRef, true, waitCh)
-		if apiErr == nil && !reaped && waitCh != nil {
+	if !e.state.Local && waitCh != nil {
+		_ = pick(runtime.GOOS == "windows", func() error { return e.cmd.Process.Kill() }, func() error { return e.cmd.Process.Signal(syscall.SIGTERM) })()
+		timer := time.NewTimer(cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout))
+		defer timer.Stop()
+		select {
+		case <-waitCh:
+		case <-timer.C:
+			_ = e.cmd.Process.Kill()
 			<-waitCh
 		}
-		return apiErr
-	}
-	if runtime.GOOS == "windows" {
-		_ = e.cmd.Process.Kill()
-	} else {
-		_ = e.cmd.Process.Signal(syscall.SIGTERM)
-	}
-	timer := time.NewTimer(cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout))
-	defer timer.Stop()
-	select {
-	case <-waitCh:
-	case <-timer.C:
-		_ = e.cmd.Process.Kill()
-		<-waitCh
-	}
-	return nil
-}
-
-func (s *Service) stopEngineForHandoff(ctx context.Context) *ApiError {
-	s.mu.Lock()
-	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
-		s.mu.Unlock()
-		return apiErr
-	}
-	if s.orphan != nil {
-		s.mu.Unlock()
-		return Err("engine_orphaned")
-	}
-	for _, run := range s.runs {
-		if run.commandActive {
-			s.mu.Unlock()
-			return Err("run_active")
-		}
-	}
-	entry := s.primaryEngineLocked()
-	if entry == nil {
-		s.mu.Unlock()
 		return nil
 	}
-	s.stopEngineLocked(entry)
-	s.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		return Err("cancelled")
-	case <-entry.done:
+	reaped, err := s.terminateProcessTree(&e.owner, e.ownerRef, waitCh != nil, waitCh)
+	if err == nil && !reaped && waitCh != nil {
+		<-waitCh
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.orphan != nil {
-		return Err("engine_orphaned")
-	}
-	if entry.state.State != "stopped" && entry.state.State != "failed" {
-		return Err("engine_stop_failed")
-	}
-	return nil
+	return err
 }
-
-// --- Coordinated Engine Stopping ---
 
 func stopContextError(ctx context.Context) *ApiError {
 	if ctx == nil || ctx.Err() == nil {
 		return nil
 	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return Err("engine_stop_failed")
+	return Err(pickStr(errors.Is(ctx.Err(), context.DeadlineExceeded), "engine_stop_failed", "cancelled"))
+}
+func (s *Service) anyPendingLaunchLocked() <-chan struct{} {
+	if ch := s.startingServices[primaryEngineServiceKey]; ch != nil {
+		return ch
 	}
-	return Err("cancelled")
+	for _, ch := range s.startingServices {
+		if ch != nil {
+			return ch
+		}
+	}
+	return nil
+}
+func (s *Service) firstActiveManagedLocked(activeOnly bool) *engineEntry {
+	for _, st := range s.managedServicesLocked() {
+		if e := s.services[st.ServiceID]; st.ServiceID != "" && e != nil &&
+			((activeOnly && isActiveServiceState(e.state.State)) || (!activeOnly && (e.state.State == "starting" || e.state.State == "running"))) {
+			return e
+		}
+	}
+	return nil
 }
 
-type stopEntriesSpec struct {
-	sweepID             string
-	selectLocked        func() ([]*engineEntry, *ApiError)
-	pendingLaunchLocked func() <-chan struct{}
-	hasOrphanLocked     func([]*engineEntry) bool
-	repeat              bool
-}
+type stopMode int
 
-func (s *Service) stopEntriesAndWait(ctx context.Context, spec stopEntriesSpec) *ApiError {
+const (
+	stopModeHandoff stopMode = iota
+	stopModeManaged
+	stopModePrimary
+	stopModeAll
+)
+
+func (s *Service) stopEntriesAndWait(ctx context.Context, mode stopMode, id, sweepID string) *ApiError {
+	orphaned := func(extraID string) bool {
+		switch mode {
+		case stopModeAll:
+			return len(s.orphanedServices) > 0
+		case stopModeManaged:
+			return s.orphanedServices[id] != nil
+		default:
+			return s.primaryOrphanLocked() != nil || (extraID != "" && s.orphanedServices[extraID] != nil)
+		}
+	}
 	for {
-		if apiErr := stopContextError(ctx); apiErr != nil {
-			return apiErr
-		}
-		s.mu.Lock()
-		if apiErr := stopContextError(ctx); apiErr != nil {
-			s.mu.Unlock()
-			return apiErr
-		}
-		if apiErr := s.sweepBlocksLocked(spec.sweepID); apiErr != nil {
-			s.mu.Unlock()
-			return apiErr
-		}
-		targets, apiErr := spec.selectLocked()
-		if apiErr != nil {
-			s.mu.Unlock()
-			return apiErr
-		}
-		if len(targets) == 0 {
-			var waitLaunch <-chan struct{}
-			if spec.pendingLaunchLocked != nil {
-				waitLaunch = spec.pendingLaunchLocked()
+		var targets []*engineEntry
+		var waitLaunch <-chan struct{}
+		if err := withMu(&s.mu, func() *ApiError {
+			if err := cmp.Or(stopContextError(ctx), s.sweepBlocksLocked(sweepID)); err != nil {
+				return err
 			}
-			if waitLaunch != nil && s.runsActiveLocked() {
-				s.mu.Unlock()
+			if orphaned("") {
+				return Err("engine_orphaned")
+			}
+			switch mode {
+			case stopModeHandoff:
+				if p := s.primaryEngineLocked(); p != nil {
+					targets = []*engineEntry{p}
+				}
+			case stopModeManaged:
+				if e := s.findManagedEntryLocked(id); e != nil && isActiveServiceState(e.state.State) {
+					targets = []*engineEntry{e}
+				} else {
+					waitLaunch = s.startingServices[id]
+				}
+			case stopModePrimary:
+				if p := s.primaryEngineLocked(); p != nil {
+					targets, waitLaunch = pick(isActiveServiceState(p.state.State), []*engineEntry{p}, nil), s.startingServices[primaryEngineServiceKey]
+				} else if waitLaunch = s.startingServices[primaryEngineServiceKey]; waitLaunch == nil {
+					if e := s.firstActiveManagedLocked(true); e != nil {
+						targets = []*engineEntry{e}
+					} else {
+						waitLaunch = s.anyPendingLaunchLocked()
+					}
+				}
+			default:
+				for _, e := range s.services {
+					if e != nil && isActiveServiceState(e.state.State) {
+						targets = append(targets, e)
+					}
+				}
+				waitLaunch = s.anyPendingLaunchLocked()
+			}
+			if (len(targets) > 0 || waitLaunch != nil) && pick(mode == stopModeHandoff, slices.ContainsFunc(s.runs, func(r *runEntry) bool { return r.commandActive }), s.runsActiveLocked()) {
 				return Err("run_active")
 			}
-			s.mu.Unlock()
+			for _, e := range targets {
+				s.stopEngineLocked(e)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if len(targets) == 0 {
 			if waitLaunch == nil {
 				return nil
 			}
@@ -521,186 +494,91 @@ func (s *Service) stopEntriesAndWait(ctx context.Context, spec stopEntriesSpec) 
 				return stopContextError(ctx)
 			}
 		}
-		if s.runsActiveLocked() {
-			s.mu.Unlock()
-			return Err("run_active")
-		}
-		for _, entry := range targets {
-			s.stopEngineLocked(entry)
-		}
-		s.mu.Unlock()
-
-		for _, entry := range targets {
-			if entry.done == nil {
-				continue
-			}
-			select {
-			case <-entry.done:
-			case <-ctx.Done():
-				return stopContextError(ctx)
+		for _, e := range targets {
+			if e.done != nil {
+				select {
+				case <-e.done:
+				case <-ctx.Done():
+					return stopContextError(ctx)
+				}
 			}
 		}
-		s.mu.Lock()
-		if spec.hasOrphanLocked(targets) {
-			s.mu.Unlock()
-			return Err("engine_orphaned")
-		}
-		for _, entry := range targets {
-			if entry.state.State != "stopped" && entry.state.State != "failed" {
-				s.mu.Unlock()
-				return Err("engine_stop_failed")
+		if err := withMu(&s.mu, func() *ApiError {
+			if orphaned(pickStr(mode == stopModePrimary, targets[0].state.ServiceID, "")) {
+				return Err("engine_orphaned")
 			}
+			return pick(slices.ContainsFunc(targets, func(e *engineEntry) bool { return e.state.State != "stopped" && e.state.State != "failed" }), Err("engine_stop_failed"), (*ApiError)(nil))
+		}); err != nil {
+			return err
 		}
-		s.mu.Unlock()
-		if !spec.repeat {
+		if mode != stopModeAll {
 			return nil
 		}
 	}
 }
 
-func (s *Service) anyPendingLaunchLocked() <-chan struct{} {
-	if s.startingEngineDone != nil {
-		return s.startingEngineDone
-	}
-	for _, ch := range s.startingServices {
-		if ch != nil {
-			return ch
+func (s *Service) stopEntryAsync(key string) (EngineState, *ApiError) {
+	primary := key == primaryEngineServiceKey
+	for {
+		var waitCh <-chan struct{}
+		var res EngineState
+		var apiErr *ApiError
+		s.withLock(func() {
+			if apiErr = cmp.Or(s.sweepBlocksLocked(""), pick(s.runsActiveLocked(), Err("run_active"), (*ApiError)(nil))); apiErr != nil {
+				return
+			}
+			entry := pick(primary, s.primaryEngineLocked(), s.findManagedEntryLocked(key))
+			switch {
+			case entry != nil && isActiveServiceState(entry.state.State):
+				s.stopEngineLocked(entry)
+				res = clone(entry.state)
+			case s.startingServices[key] != nil:
+				waitCh = s.startingServices[key]
+			case entry != nil:
+				res = clone(entry.state)
+			case !primary:
+				apiErr = Err("not_found")
+			default:
+				if e := s.firstActiveManagedLocked(false); e != nil {
+					s.stopEngineLocked(e)
+					res = clone(e.state)
+				} else if waitCh = s.anyPendingLaunchLocked(); waitCh == nil {
+					res = EngineState{State: "stopped"}
+				}
+			}
+		})
+		if waitCh == nil {
+			return res, apiErr
 		}
+		<-waitCh
 	}
-	return nil
 }
 
 func (s *Service) StopEngine() (EngineState, *ApiError) {
-	for {
-		s.mu.Lock()
-		if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
-			s.mu.Unlock()
-			return EngineState{}, apiErr
-		}
-		if s.runsActiveLocked() {
-			s.mu.Unlock()
-			return EngineState{}, Err("run_active")
-		}
-		if primary := s.primaryEngineLocked(); primary != nil && isActiveServiceState(primary.state.State) {
-			s.stopEngineLocked(primary)
-			st := clone(primary.state)
-			s.mu.Unlock()
-			return st, nil
-		}
-		if waitLaunch := s.startingEngineDone; waitLaunch != nil {
-			s.mu.Unlock()
-			<-waitLaunch
-			continue
-		}
-		if primary := s.primaryEngineLocked(); primary != nil {
-			st := clone(primary.state)
-			s.mu.Unlock()
-			return st, nil
-		}
-		for _, st := range s.managedServicesLocked() {
-			if e := s.services[st.ServiceID]; st.ServiceID != "" && e != nil && (e.state.State == "starting" || e.state.State == "running") {
-				s.stopEngineLocked(e)
-				res := clone(e.state)
-				s.mu.Unlock()
-				return res, nil
-			}
-		}
-		if waitLaunch := s.anyPendingLaunchLocked(); waitLaunch != nil {
-			s.mu.Unlock()
-			<-waitLaunch
-			continue
-		}
-		s.mu.Unlock()
-		return EngineState{State: "stopped"}, nil
-	}
+	return s.stopEntryAsync(primaryEngineServiceKey)
 }
-
-func (s *Service) StopManagedServiceAndWait(ctx context.Context, serviceID string) *ApiError {
-	return s.stopManagedServiceAndWait(ctx, serviceID, "")
+func (s *Service) stopEngineForHandoff(ctx context.Context) *ApiError {
+	return s.stopEntriesAndWait(ctx, stopModeHandoff, "", "")
 }
-
-func (s *Service) stopManagedServiceAndWait(ctx context.Context, serviceID, sweepID string) *ApiError {
-	id := strings.TrimSpace(serviceID)
-	if id == "" || id == primaryEngineServiceKey {
-		return Err("invalid_request")
-	}
-	return s.stopEntriesAndWait(ctx, stopEntriesSpec{
-		sweepID: sweepID,
-		selectLocked: func() ([]*engineEntry, *ApiError) {
-			if s.orphanedServices[id] != nil {
-				return nil, Err("engine_orphaned")
-			}
-			if entry := s.findManagedEntryLocked(id); entry != nil && isActiveServiceState(entry.state.State) {
-				return []*engineEntry{entry}, nil
-			}
-			return nil, nil
-		},
-		pendingLaunchLocked: func() <-chan struct{} { return s.startingServices[id] },
-		hasOrphanLocked:     func([]*engineEntry) bool { return s.orphanedServices[id] != nil },
-	})
+func (s *Service) StopManagedServiceAndWait(ctx context.Context, id string) *ApiError {
+	return s.stopManagedServiceAndWait(ctx, id, "")
 }
-
 func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
-	return s.stopEntriesAndWait(ctx, stopEntriesSpec{
-		selectLocked: func() ([]*engineEntry, *ApiError) {
-			if s.orphan != nil {
-				return nil, Err("engine_orphaned")
-			}
-			if primary := s.primaryEngineLocked(); primary != nil {
-				if isActiveServiceState(primary.state.State) {
-					return []*engineEntry{primary}, nil
-				}
-				return nil, nil
-			}
-			if s.startingEngineDone != nil {
-				return nil, nil
-			}
-			for _, st := range s.managedServicesLocked() {
-				if st.ServiceID != "" {
-					if e := s.services[st.ServiceID]; e != nil && isActiveServiceState(e.state.State) {
-						return []*engineEntry{e}, nil
-					}
-				}
-			}
-			return nil, nil
-		},
-		pendingLaunchLocked: func() <-chan struct{} {
-			if s.startingEngineDone != nil {
-				return s.startingEngineDone
-			}
-			if s.primaryEngineLocked() != nil {
-				return nil
-			}
-			return s.anyPendingLaunchLocked()
-		},
-		hasOrphanLocked: func(targets []*engineEntry) bool {
-			return s.orphan != nil || (len(targets) > 0 && targets[0].state.ServiceID != "" && s.orphanedServices[targets[0].state.ServiceID] != nil)
-		},
-	})
+	return s.stopEntriesAndWait(ctx, stopModePrimary, "", "")
 }
-
 func (s *Service) StopActiveServicesAndWait(ctx context.Context) *ApiError {
-	return s.stopActiveServicesAndWait(ctx, "")
+	return s.stopEntriesAndWait(ctx, stopModeAll, "", "")
 }
-
-func (s *Service) stopActiveServicesAndWait(ctx context.Context, sweepID string) *ApiError {
-	return s.stopEntriesAndWait(ctx, stopEntriesSpec{
-		sweepID: sweepID,
-		selectLocked: func() ([]*engineEntry, *ApiError) {
-			if s.orphan != nil || len(s.orphanedServices) > 0 {
-				return nil, Err("engine_orphaned")
-			}
-			var targets []*engineEntry
-			s.forEachActiveEntryLocked(func(entry *engineEntry) { targets = append(targets, entry) })
-			return targets, nil
-		},
-		pendingLaunchLocked: s.anyPendingLaunchLocked,
-		hasOrphanLocked:     func([]*engineEntry) bool { return s.orphan != nil || len(s.orphanedServices) > 0 },
-		repeat:              true,
-	})
+func (s *Service) stopActiveServicesAndWait(ctx context.Context, sw string) *ApiError {
+	return s.stopEntriesAndWait(ctx, stopModeAll, "", sw)
 }
-
-// --- Engine Owner Persistence (SQLite workspace.db) & Orphan Handling ---
+func (s *Service) stopManagedServiceAndWait(ctx context.Context, serviceID, sweepID string) *ApiError {
+	if id := strings.TrimSpace(serviceID); id == "" || id == primaryEngineServiceKey {
+		return Err("invalid_request")
+	} else {
+		return s.stopEntriesAndWait(ctx, stopModeManaged, id, sweepID)
+	}
+}
 
 type engineOwner struct {
 	ServiceID         string                  `json:"service_id,omitempty"`
@@ -732,21 +610,10 @@ type engineOwner struct {
 	LogFile           string                  `json:"log_file"`
 	Candidate         string                  `json:"candidate"`
 }
-
 type engineOwnerRef struct {
-	workspace string
-	serviceID string
-	isPrimary bool
+	workspace, serviceID string
+	isPrimary            bool
 }
-
-func primaryOwnerRef(workspace string) engineOwnerRef {
-	return engineOwnerRef{workspace: workspace, serviceID: store.PrimaryServiceOwnerID, isPrimary: true}
-}
-func serviceOwnerRef(workspace, serviceID string) engineOwnerRef {
-	return engineOwnerRef{workspace: workspace, serviceID: serviceID}
-}
-func (r engineOwnerRef) empty() bool { return r.workspace == "" }
-
 type orphanEngine struct {
 	owner engineOwner
 	ref   engineOwnerRef
@@ -754,61 +621,58 @@ type orphanEngine struct {
 	done  chan struct{}
 }
 
-func ownerToEngineState(owner engineOwner, state, origin, serviceID, logPath string, port int, adopted bool, failure *ApiError) EngineState {
-	return EngineState{
-		ServiceID: serviceID, State: state, Adopted: adopted, Local: owner.Local, Origin: origin,
-		Family: owner.Family, Adapter: owner.Adapter, Executable: owner.Executable, EngineName: owner.Engine,
-		Model: owner.Model, ModelName: owner.ModelName, ModelKind: owner.ModelKind, ServedModel: owner.ServedModel,
-		Port: port, RequestedPort: owner.RequestedPort, LANAccess: owner.LANAccess,
-		EstimatedMemoryGB: owner.EstimatedMemoryGB, ContextSize: owner.ContextSize,
-		GPULayers: cloneValPtr(owner.GPULayers), Threads: cloneValPtr(owner.Threads),
-		ExtraArgs: append([]string(nil), owner.ExtraArgs...), StartedAt: owner.StartedAt,
-		Pid: owner.PID, StartTicks: owner.StartTicks, Endpoint: owner.Endpoint,
-		LogPath: logPath, Candidate: owner.Candidate, Error: failure,
+func serviceOwnerRef(ws, id string) engineOwnerRef { return engineOwnerRef{ws, id, false} }
+func (r engineOwnerRef) empty() bool               { return r.workspace == "" }
+func matchOwner(exp engineOwner) func(string) bool {
+	want, wErr := json.Marshal(exp)
+	return func(cur string) bool {
+		if wErr != nil {
+			return false
+		}
+		o, ok := unjson[engineOwner]([]byte(cur))
+		if !ok {
+			return false
+		}
+		got, gErr := json.Marshal(o)
+		return gErr == nil && bytes.Equal(got, want)
 	}
 }
-
+func ownerToEngineState(o engineOwner, state, origin, serviceID, logPath string, port int, adopted bool, failure *ApiError) EngineState {
+	return EngineState{
+		ServiceID: serviceID, State: state, Adopted: adopted, Local: o.Local, Origin: origin,
+		Family: o.Family, Adapter: o.Adapter, Executable: o.Executable, EngineName: o.Engine,
+		Model: o.Model, ModelName: o.ModelName, ModelKind: o.ModelKind, ServedModel: o.ServedModel,
+		Port: port, RequestedPort: o.RequestedPort, LANAccess: o.LANAccess, EstimatedMemoryGB: o.EstimatedMemoryGB,
+		ContextSize: o.ContextSize, GPULayers: cloneValPtr(o.GPULayers), Threads: cloneValPtr(o.Threads),
+		ExtraArgs: slices.Clone(o.ExtraArgs), StartedAt: o.StartedAt, Pid: o.PID, StartTicks: o.StartTicks,
+		Endpoint: o.Endpoint, LogPath: logPath, Candidate: o.Candidate, Error: failure,
+	}
+}
 func (s *Service) persistEngineOwner(e *engineEntry, ref engineOwnerRef) *ApiError {
-	webURL := ""
-	if !e.state.WebUIDisabled && e.state.Endpoint != "" {
-		webURL = e.state.Endpoint
-	}
+	st := e.state
 	owner := engineOwner{
-		ServiceID: e.state.ServiceID, PID: e.state.Pid, Local: e.state.Local,
-		Origin: normalizeEngineOrigin(e.state.Origin), Family: e.state.Family, Adapter: e.state.Adapter,
-		Executable: e.state.Executable, Engine: e.state.EngineName, Model: e.state.Model,
-		ModelName: e.state.ModelName, ModelKind: e.state.ModelKind, ServedModel: e.state.ServedModel,
-		Port: e.state.Port, RequestedPort: e.state.RequestedPort, LANAccess: e.state.LANAccess,
-		EstimatedMemoryGB: e.state.EstimatedMemoryGB, ContextSize: e.state.ContextSize,
-		GPULayers: cloneValPtr(e.state.GPULayers), Threads: cloneValPtr(e.state.Threads),
-		ExtraArgs: append([]string(nil), e.state.ExtraArgs...), WebURL: webURL,
-		StartedAt: e.state.StartedAt, Endpoint: e.state.Endpoint,
-		LogFile: filepath.Base(e.state.LogPath), Candidate: filepath.Base(e.state.Candidate),
-	}
-	if owner.Local {
-		owner.ProcessGroup = owner.PID
+		ServiceID: st.ServiceID, PID: st.Pid, Local: st.Local, Origin: normalizeEngineOrigin(st.Origin),
+		Family: st.Family, Adapter: st.Adapter, Executable: st.Executable, Engine: st.EngineName,
+		Model: st.Model, ModelName: st.ModelName, ModelKind: st.ModelKind, ServedModel: st.ServedModel,
+		Port: st.Port, RequestedPort: st.RequestedPort, LANAccess: st.LANAccess, EstimatedMemoryGB: st.EstimatedMemoryGB,
+		ContextSize: st.ContextSize, GPULayers: cloneValPtr(st.GPULayers), Threads: cloneValPtr(st.Threads),
+		ExtraArgs: slices.Clone(st.ExtraArgs), WebURL: pickStr(!st.WebUIDisabled, st.Endpoint, ""),
+		StartedAt: st.StartedAt, Endpoint: st.Endpoint, LogFile: filepath.Base(st.LogPath), Candidate: filepath.Base(st.Candidate),
+		ProcessGroup: pick(st.Local, st.Pid, int64(0)),
 	}
 	e.owner, e.ownerRef = owner, ref
-	ticks, err := s.processTicks(e.state.Pid)
+	ticks, err := s.processTicks(st.Pid)
 	if err != nil || ticks <= 0 {
-		return &ApiError{Code: "service_identity_unreadable", Message: l10n.TR("core.engine.err.start_identity_unreadable")}
+		return apiErrTR("service_identity_unreadable", "core.engine.err.start_identity_unreadable")
 	}
-	owner.StartTicks = ticks
-	e.owner, e.state.StartTicks = owner, ticks
+	owner.StartTicks, e.state.StartTicks = ticks, ticks
+	e.owner = owner
 	if s.writeEngineOwnerRef(ref, owner) != nil {
-		return &ApiError{Code: "engine_owner_write_failed", Message: l10n.TR("core.engine.err.owner_write_failed")}
+		return apiErrTR("engine_owner_write_failed", "core.engine.err.owner_write_failed")
 	}
-	e.pidSnapshot = buildOwnerPIDSnapshot(e.state.Pid, owner)
+	e.pidSnapshot = buildOwnerPIDSnapshot(st.Pid, owner)
 	return nil
 }
-
-func matchEngineOwnerJSON(expected engineOwner) func(string) bool {
-	return func(curJSON string) bool {
-		var current engineOwner
-		return json.Unmarshal([]byte(curJSON), &current) == nil && reflect.DeepEqual(current, expected)
-	}
-}
-
 func (s *Service) writeEngineOwnerRef(ref engineOwnerRef, owner engineOwner) error {
 	raw, err := json.Marshal(owner)
 	if err != nil || ref.workspace == "" || ref.serviceID == "" {
@@ -817,521 +681,303 @@ func (s *Service) writeEngineOwnerRef(ref engineOwnerRef, owner engineOwner) err
 	ran, err := s.withWorkspaceDB(ref.workspace, true, func(ctx context.Context, wdb *store.WorkspaceDB) error {
 		return wdb.UpsertServiceOwner(ctx, store.ServiceOwnerRow{ServiceID: ref.serviceID, IsPrimary: ref.isPrimary, OwnerJSON: string(raw)})
 	})
-	if err != nil {
-		return err
-	}
-	if !ran {
-		return store.ErrClosed
-	}
-	return nil
+	return cmp.Or(err, pick(!ran, store.ErrClosed, error(nil)))
 }
-
-func (s *Service) replaceEngineOwnerRef(ref engineOwnerRef, expected, next engineOwner) error {
-	if ref.empty() {
-		return nil
-	}
-	raw, err := json.Marshal(next)
-	if err != nil {
-		return err
-	}
-	var replaced bool
-	ran, err := s.withWorkspaceDB(ref.workspace, false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		var rErr error
-		replaced, rErr = wdb.CompareAndReplaceServiceOwner(ctx, ref.serviceID, matchEngineOwnerJSON(expected), store.ServiceOwnerRow{
-			ServiceID: ref.serviceID, IsPrimary: ref.isPrimary, OwnerJSON: string(raw),
-		})
-		return rErr
-	})
-	if err != nil {
-		return err
-	}
-	if !ran || !replaced {
-		return os.ErrInvalid
-	}
-	return nil
-}
-
 func (s *Service) removeEngineOwnerRef(ref engineOwnerRef, expected engineOwner) error {
 	if ref.empty() || ref.serviceID == "" {
 		return nil
 	}
 	_, err := s.withWorkspaceDB(ref.workspace, false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		_, dErr := wdb.CompareAndDeleteServiceOwner(ctx, ref.serviceID, matchEngineOwnerJSON(expected))
-		return dErr
+		_, e := wdb.CompareAndDeleteServiceOwner(ctx, ref.serviceID, matchOwner(expected))
+		return e
 	})
 	return err
 }
-
-func validOwner(owner engineOwner) bool {
-	if (owner.Origin != "" && !validEngineOrigin(owner.Origin)) ||
-		(owner.Local && owner.ProcessGroup != owner.PID) ||
-		(!owner.Local && (owner.ProcessGroup != 0 || len(owner.Workers) != 0)) ||
-		owner.PID <= 0 || owner.StartTicks <= 0 || owner.LogFile == "" || owner.Candidate == "" {
+func validOwner(o engineOwner) bool {
+	if (o.Origin != "" && !validEngineOrigin(o.Origin)) || (o.Local && o.ProcessGroup != o.PID) ||
+		(!o.Local && (o.ProcessGroup != 0 || len(o.Workers) != 0)) || o.PID <= 0 || o.StartTicks <= 0 ||
+		o.LogFile == "" || o.LogFile == "." || o.LogFile == ".." || filepath.Base(o.LogFile) != o.LogFile ||
+		o.Candidate == "" || o.Candidate == "." || o.Candidate == ".." || filepath.Base(o.Candidate) != o.Candidate {
 		return false
 	}
-	seen := map[int64]bool{owner.PID: true}
-	for _, w := range owner.Workers {
-		if w.PID <= 0 || w.StartTicks < owner.StartTicks || seen[w.PID] {
+	seen := map[int64]bool{o.PID: true}
+	for _, w := range o.Workers {
+		if w.PID <= 0 || w.StartTicks < o.StartTicks || seen[w.PID] {
 			return false
 		}
 		seen[w.PID] = true
 	}
-	for _, name := range []string{owner.LogFile, owner.Candidate} {
-		if name == "." || name == ".." || filepath.Base(name) != name {
-			return false
-		}
-	}
-	u, err := url.Parse(owner.Endpoint)
-	return err == nil && u.Scheme == "http" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && u.Path == "" && u.Port() != "" && isAllowedBindHost(u.Hostname(), owner.LANAccess)
+	u, err := url.Parse(o.Endpoint)
+	return err == nil && u.Scheme == "http" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && u.Path == "" && u.Port() != "" && isAllowedBindHost(u.Hostname(), o.LANAccess)
 }
 
 func (s *Service) detectEngineOwner() {
-	s.mu.Lock()
-	workspace := str(workspaceRoot(s.settings))
-	if workspace == "" {
-		s.mu.Unlock()
-		return
-	}
-	skipIDs := make(map[string]bool, len(s.services)+len(s.orphanedServices))
-	for id := range s.services {
-		if id != primaryEngineServiceKey {
-			skipIDs[id] = true
+	var ws string
+	var seenPrimary bool
+	skip := map[string]bool{}
+	s.withLock(func() {
+		if ws = str(workspaceRoot(s.settings)); ws == "" {
+			return
 		}
-	}
-	for id := range s.orphanedServices {
-		skipIDs[id] = true
-	}
-	seenPrimary := s.orphan != nil || s.primaryEngineLocked() != nil
-	s.mu.Unlock()
-
-	type serviceInspect struct {
-		orphan  *orphanEngine
-		adopted *engineEntry
-	}
-	var primaryOrphan *orphanEngine
-	var primaryAdopted *engineEntry
-	var results []serviceInspect
-
-	_, _ = s.withWorkspaceDB(workspace, false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		rows, err := wdb.ListServiceOwners(ctx)
-		if err != nil {
-			return err
+		for id := range s.services {
+			skip[id] = id != primaryEngineServiceKey
 		}
-		for _, row := range rows {
-			if row.IsPrimary {
-				if !seenPrimary {
-					seenPrimary = true
-					primaryOrphan, primaryAdopted = s.inspectOwnerPayload(workspace, primaryOwnerRef(workspace), []byte(row.OwnerJSON), "", true)
-				}
-				continue
-			}
-			if row.ServiceID == "" || skipIDs[row.ServiceID] {
-				continue
-			}
-			skipIDs[row.ServiceID] = true
-			if o, a := s.inspectOwnerPayload(workspace, serviceOwnerRef(workspace, row.ServiceID), []byte(row.OwnerJSON), row.ServiceID, false); o != nil || a != nil {
-				results = append(results, serviceInspect{orphan: o, adopted: a})
-			}
+		for id := range s.orphanedServices {
+			skip[id] = id != primaryEngineServiceKey
 		}
-		return nil
+		seenPrimary = s.primaryOrphanLocked() != nil || s.primaryEngineLocked() != nil
 	})
-
-	if entries, rerr := os.ReadDir(filepath.Join(workspace, "engine-owners")); rerr == nil {
-		for _, ent := range entries {
-			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
-				continue
-			}
-			id := strings.TrimSuffix(ent.Name(), ".json")
-			if id == "" || skipIDs[id] {
-				continue
-			}
-			skipIDs[id] = true
-			raw, _ := os.ReadFile(filepath.Join(workspace, "engine-owners", ent.Name()))
-			if o, a := s.inspectOwnerPayload(workspace, serviceOwnerRef(workspace, id), raw, id, false); o != nil || a != nil {
-				results = append(results, serviceInspect{orphan: o, adopted: a})
-			}
-		}
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if str(workspaceRoot(s.settings)) != workspace {
+	if ws == "" {
 		return
 	}
-	changed := false
-	if primaryAdopted != nil {
-		changed = s.installAdoptedStandaloneServiceLocked(primaryAdopted) || changed
-	} else if primaryOrphan != nil && s.orphan == nil {
-		s.orphan = primaryOrphan
-		s.Bus.Publish("engine.state", map[string]any{"engine": clone(primaryOrphan.state)})
+	var adopted []*engineEntry
+	var orphans []struct {
+		key     string
+		primary bool
+		entry   *orphanEngine
 	}
-	for _, res := range results {
-		if res.adopted != nil {
-			changed = s.installAdoptedStandaloneServiceLocked(res.adopted) || changed
-		} else if res.orphan != nil && s.services[res.orphan.state.ServiceID] == nil && s.orphanedServices[res.orphan.state.ServiceID] == nil {
-			s.orphanedServices[res.orphan.state.ServiceID] = res.orphan
-			changed = true
-		}
-	}
-	if changed {
-		s.publishServicesStateLocked()
-	}
-}
-
-func (s *Service) inspectOwnerPayload(workspace string, ref engineOwnerRef, raw []byte, fallbackServiceID string, primary bool) (*orphanEngine, *engineEntry) {
-	var owner engineOwner
-	var failure *ApiError
-	if len(raw) == 0 || json.Unmarshal(raw, &owner) != nil || !validOwner(owner) {
-		failure = &ApiError{Code: "engine_owner_invalid", Message: l10n.TR("core.engine.err.owner_invalid")}
-		if !primary {
-			owner.ServiceID = fallbackServiceID
-		}
-	} else {
-		if !primary {
-			owner.ServiceID = cmp.Or(owner.ServiceID, fallbackServiceID)
-		}
-		isStandalone := !primary || normalizeEngineOrigin(owner.Origin) == EngineOriginStandalone
-		same, idErr := s.ownedTreeAlive(&owner, ref)
-		if idErr == nil && !same {
-			if isStandalone && s.recordExitedWhileAway(workspace, owner) != nil {
-				failure = &ApiError{Code: "service_exit_notice_write_failed", Message: l10n.TR("core.engine.err.exit_notice_write_failed")}
+	inspect := func(ref engineOwnerRef, raw []byte, fallbackID string, primary bool) {
+		owner, ok := unjson[engineOwner](raw)
+		var failure *ApiError
+		if len(raw) == 0 || !ok || !validOwner(owner) {
+			failure = apiErrTR("engine_owner_invalid", "core.engine.err.owner_invalid")
+			if !primary {
+				owner.ServiceID = fallbackID
 			}
-			if failure == nil {
-				if s.removeEngineOwnerRef(ref, owner) == nil {
-					return nil, nil
+		} else {
+			if !primary {
+				owner.ServiceID = cmp.Or(owner.ServiceID, fallbackID)
+			}
+			isStandalone := !primary || normalizeEngineOrigin(owner.Origin) == EngineOriginStandalone
+			same, idErr := s.ownedTreeAliveMode(&owner, ref, false)
+			switch {
+			case idErr != nil:
+				failure = apiErrTR("service_identity_unreadable", "core.engine.err.orphan_identity_unreadable")
+			case same && isStandalone:
+				adopted = append(adopted, s.prepareAdoptedStandaloneService(ws, ref, owner, primary))
+				return
+			case !same && isStandalone && s.recordExitedWhileAway(ws, owner) != nil:
+				failure = apiErrTR("service_exit_notice_write_failed", "core.engine.err.exit_notice_write_failed")
+			case !same && s.removeEngineOwnerRef(ref, owner) == nil:
+				return
+			case !same:
+				failure = apiErrTR("engine_owner_remove_failed", "core.engine.err.owner_remove_failed")
+			}
+		}
+		sid := pickStr(primary, owner.ServiceID, cmp.Or(owner.ServiceID, fallbackID))
+		st := ownerToEngineState(owner, "orphaned", pickStr(primary, normalizeEngineOrigin(owner.Origin), EngineOriginStandalone), sid, owner.LogFile, owner.Port, false, failure)
+		orphans = append(orphans, struct {
+			key     string
+			primary bool
+			entry   *orphanEngine
+		}{pickStr(primary, primaryEngineServiceKey, sid), primary, &orphanEngine{owner: owner, ref: ref, state: st}})
+	}
+	_, _ = s.withWorkspaceDB(ws, false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
+		rows, err := wdb.ListServiceOwners(ctx)
+		for _, r := range rows {
+			if r.IsPrimary && !seenPrimary {
+				seenPrimary = true
+				inspect(engineOwnerRef{ws, store.PrimaryServiceOwnerID, true}, []byte(r.OwnerJSON), "", true)
+			} else if !r.IsPrimary && r.ServiceID != "" && !skip[r.ServiceID] {
+				skip[r.ServiceID] = true
+				inspect(serviceOwnerRef(ws, r.ServiceID), []byte(r.OwnerJSON), r.ServiceID, false)
+			}
+		}
+		return err
+	})
+	if entries, err := os.ReadDir(filepath.Join(ws, "engine-owners")); err == nil {
+		for _, ent := range entries {
+			if id, ok := strings.CutSuffix(ent.Name(), ".json"); !ent.IsDir() && ok && id != "" && !skip[id] {
+				raw, _ := os.ReadFile(filepath.Join(ws, "engine-owners", ent.Name()))
+				skip[id] = true
+				inspect(serviceOwnerRef(ws, id), raw, id, false)
+			}
+		}
+	}
+	s.withLock(func() {
+		if str(workspaceRoot(s.settings)) != ws {
+			return
+		}
+		changed := false
+		for _, e := range adopted {
+			changed = s.installAdoptedStandaloneServiceLocked(e) || changed
+		}
+		for _, o := range orphans {
+			if s.orphanedServices[o.key] == nil && (o.primary || s.services[o.key] == nil) {
+				mapPut(&s.orphanedServices, o.key, o.entry)
+				if o.primary {
+					s.pub("engine.state", map[string]any{"engine": clone(o.entry.state)})
+				} else {
+					changed = true
 				}
-				failure = &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.owner_remove_failed")}
 			}
-		} else if idErr == nil && same && isStandalone {
-			return nil, s.prepareAdoptedStandaloneService(workspace, ref, owner, primary)
-		} else if idErr != nil {
-			failure = &ApiError{Code: "service_identity_unreadable", Message: l10n.TR("core.engine.err.orphan_identity_unreadable")}
 		}
-	}
-	serviceID, origin := owner.ServiceID, normalizeEngineOrigin(owner.Origin)
-	if !primary {
-		origin, serviceID = EngineOriginStandalone, cmp.Or(serviceID, fallbackServiceID)
-	}
-	state := ownerToEngineState(owner, "orphaned", origin, serviceID, owner.LogFile, owner.Port, false, failure)
-	state.Adapter, state.Executable, state.ModelKind, state.ServedModel = "", "", "", ""
-	state.ContextSize, state.GPULayers, state.Threads, state.ExtraArgs, state.StartedAt = 0, nil, nil, nil, ""
-	return &orphanEngine{owner: owner, ref: ref, state: state}, nil
+		if changed {
+			s.publishServicesStateLocked()
+		}
+	})
 }
 
 func (s *Service) processTicks(pid int64) (int64, error) {
-	if s.identityReader != nil {
-		return s.identityReader(pid)
-	}
-	return proctree.StartTicks(pid)
+	return pick(s.identityReader != nil, s.identityReader, proctree.StartTicks)(pid)
 }
-
-func (s *Service) lookupOrphanLocked(serviceID string, missingErr *ApiError) (*orphanEngine, EngineState, *ApiError) {
-	if s.closing {
-		return nil, EngineState{}, Err("service_closing")
-	}
-	if s.runsActiveLocked() {
-		return nil, EngineState{}, Err("run_active")
-	}
-	var e *orphanEngine
-	switch {
-	case serviceID != "":
-		e = s.orphanedServices[serviceID]
-	case s.orphan != nil:
-		e = s.orphan
-	default:
-		e = s.firstOrphanServiceLocked()
-	}
-	if e == nil {
-		if missingErr != nil {
-			return nil, EngineState{}, missingErr
-		}
-		return nil, EngineState{State: "stopped"}, nil
-	}
-	return e, EngineState{}, nil
+func (s *Service) StopOrphanEngine() (EngineState, *ApiError) {
+	return s.mutateOrphanByID("", nil, true)
 }
-
-func (s *Service) orphanTrackedLocked(e *orphanEngine) bool {
-	return s.orphan == e || (e.state.ServiceID != "" && s.orphanedServices[e.state.ServiceID] == e)
-}
-
-func (s *Service) StopOrphanEngine() (EngineState, *ApiError) { return s.stopOrphanByID("", nil) }
 func (s *Service) DiscardOrphanRecord() (EngineState, *ApiError) {
-	return s.discardOrphanByID("", Conflict("no_orphan_record"))
+	return s.mutateOrphanByID("", Conflict("no_orphan_record"), false)
+}
+func (s *Service) stopOrphanByID(id string, miss *ApiError) (EngineState, *ApiError) {
+	return s.mutateOrphanByID(id, miss, true)
+}
+func (s *Service) discardOrphanByID(id string, miss *ApiError) (EngineState, *ApiError) {
+	return s.mutateOrphanByID(id, miss, false)
 }
 
-func (s *Service) stopOrphanByID(serviceID string, missingErr *ApiError) (EngineState, *ApiError) {
-	s.mu.Lock()
-	e, fallback, apiErr := s.lookupOrphanLocked(strings.TrimSpace(serviceID), missingErr)
-	if e == nil || apiErr != nil {
-		s.mu.Unlock()
-		return fallback, apiErr
+func (s *Service) mutateOrphanByID(serviceID string, missingErr *ApiError, stop bool) (EngineState, *ApiError) {
+	id, idErrMsg := strings.TrimSpace(serviceID), apiErrTR("service_identity_unreadable", "core.engine.err.orphan_tree_identity_unreadable")
+	pubOrphan := func(e *orphanEngine) {
+		s.pub("engine.state", map[string]any{"engine": clone(e.state)})
+		s.publishServicesStateLocked()
 	}
-	if e.state.State == "stopping" || !validOwner(e.owner) {
-		st, err := clone(e.state), e.state.Error
-		if e.state.State == "stopping" {
-			err = nil
+	detach := func(e *orphanEngine, clearStopped bool) {
+		for _, k := range []string{primaryEngineServiceKey, e.state.ServiceID} {
+			if k != "" && s.orphanedServices[k] == e {
+				delete(s.orphanedServices, k)
+			}
 		}
+		if clearStopped {
+			if p := s.primaryEngineLocked(); p != nil && (p.state.State == "failed" || p.state.State == "stopped") {
+				s.setPrimaryEngineLocked(nil)
+			}
+		}
+		s.pub("engine.state", map[string]any{"engine": s.primaryManagedServiceLocked()})
+		s.publishServicesStateLocked()
+	}
+	s.mu.Lock()
+	if s.closing || s.runsActiveLocked() {
+		s.mu.Unlock()
+		return EngineState{}, Err(pickStr(s.closing, "service_closing", "run_active"))
+	}
+	e := pick(id == "", cmp.Or(s.primaryOrphanLocked(), s.firstOrphanServiceLocked()), s.orphanedServices[id])
+	if e == nil {
+		s.mu.Unlock()
+		return pick(missingErr != nil, EngineState{}, EngineState{State: "stopped"}), missingErr
+	}
+	if e.state.State == "stopping" || (stop && !validOwner(e.owner)) {
+		st, err := clone(e.state), pick(e.state.State == "stopping", pick(stop, (*ApiError)(nil), Err("engine_stopping")), e.state.Error)
 		s.mu.Unlock()
 		return st, err
 	}
 	owner, ref := e.owner, e.ref
 	s.mu.Unlock()
-
-	same, checkErr := s.ownedTreeAlive(&owner, ref)
-	var removeErr error
-	if checkErr == nil && !same {
+	var discardErr *ApiError
+	var same bool
+	var checkErr, removeErr error
+	if !stop {
+		if ref.workspace != "" && ref.serviceID != "" {
+			rmErr := apiErrTR("engine_owner_remove_failed", "core.engine.err.owner_read_or_remove_failed")
+			if _, err := s.withWorkspaceDB(ref.workspace, false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
+				row, found, err := wdb.GetServiceOwner(ctx, ref.serviceID)
+				if err != nil || !found {
+					discardErr = pick(err != nil, rmErr, (*ApiError)(nil))
+					return nil
+				}
+				if o, ok := unjson[engineOwner]([]byte(row.OwnerJSON)); ok && validOwner(o) {
+					switch alive, idErr := s.ownedTreeAliveMode(&o, engineOwnerRef{}, false); {
+					case o.Local && idErr != nil:
+						discardErr = idErrMsg
+					case idErr == nil && alive:
+						discardErr = apiErrTR("engine_orphaned", "core.engine.err.orphan_still_matches")
+					default:
+						if _, delErr := wdb.CompareAndDeleteServiceOwner(ctx, ref.serviceID, matchOwner(o)); delErr != nil {
+							discardErr = rmErr
+						}
+					}
+				} else if wdb.DeleteServiceOwner(ctx, ref.serviceID) != nil {
+					discardErr = rmErr
+				}
+				return nil
+			}); err != nil {
+				discardErr = rmErr
+			}
+		}
+	} else if same, checkErr = s.ownedTreeAliveMode(&owner, ref, false); checkErr == nil && !same {
 		removeErr = s.removeEngineOwnerRef(ref, owner)
 	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.orphanTrackedLocked(e) {
+	if s.primaryOrphanLocked() != e && (e.state.ServiceID == "" || s.orphanedServices[e.state.ServiceID] != e) {
 		return EngineState{State: "stopped"}, nil
 	}
-	if e.state.State == "stopping" {
-		return clone(e.state), nil
-	}
-	if checkErr != nil {
-		e.state.Error = orphanIdentityError()
-		s.Bus.Publish("engine.state", map[string]any{"engine": clone(e.state)})
-		s.publishServicesStateLocked()
-		return clone(e.state), e.state.Error
-	}
-	if !same {
-		if removeErr != nil {
-			return clone(e.state), &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.owner_remove_failed")}
+	if !stop {
+		if discardErr != nil {
+			return clone(e.state), discardErr
 		}
-		s.detachOrphanEntryLocked(e, false)
+		detach(e, true)
 		return EngineState{State: "stopped"}, nil
 	}
-	if s.closing {
-		return EngineState{}, Err("service_closing")
-	}
-	if s.runsActiveLocked() {
-		return EngineState{}, Err("run_active")
+	switch {
+	case e.state.State == "stopping":
+		return clone(e.state), nil
+	case checkErr != nil:
+		e.state.Error = idErrMsg
+		pubOrphan(e)
+		return clone(e.state), e.state.Error
+	case !same:
+		if removeErr != nil {
+			return clone(e.state), apiErrTR("engine_owner_remove_failed", "core.engine.err.owner_remove_failed")
+		}
+		detach(e, false)
+		return EngineState{State: "stopped"}, nil
+	case s.closing || s.runsActiveLocked():
+		return EngineState{}, Err(pickStr(s.closing, "service_closing", "run_active"))
 	}
 	e.owner, e.state.State, e.state.Error, e.done = owner, "stopping", nil, make(chan struct{})
-	s.Bus.Publish("engine.state", map[string]any{"engine": clone(e.state)})
-	s.publishServicesStateLocked()
+	pubOrphan(e)
 	go func() {
 		defer close(e.done)
-		failure := s.terminateOwnerProcess(&e.owner, e.ref)
+		_, failure := s.terminateProcessTree(&e.owner, e.ref, false, nil)
 		if failure == nil && s.removeEngineOwnerRef(e.ref, e.owner) != nil {
-			failure = &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.owner_remove_failed")}
+			failure = apiErrTR("engine_owner_remove_failed", "core.engine.err.owner_remove_failed")
 		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if failure == nil {
-			s.detachOrphanEntryLocked(e, false)
-			return
-		}
-		e.state.State, e.state.Error = "orphaned", failure
-		s.Bus.Publish("engine.state", map[string]any{"engine": clone(e.state)})
-		s.publishServicesStateLocked()
+		s.withLock(func() {
+			if failure == nil {
+				detach(e, false)
+				return
+			}
+			e.state.State, e.state.Error = "orphaned", failure
+			pubOrphan(e)
+		})
 	}()
 	return clone(e.state), nil
 }
 
-func (s *Service) discardOrphanByID(serviceID string, missingErr *ApiError) (EngineState, *ApiError) {
-	s.mu.Lock()
-	e, fallback, apiErr := s.lookupOrphanLocked(strings.TrimSpace(serviceID), missingErr)
-	if e == nil || apiErr != nil {
-		s.mu.Unlock()
-		return fallback, apiErr
-	}
-	if e.state.State == "stopping" {
-		st := clone(e.state)
-		s.mu.Unlock()
-		return st, Err("engine_stopping")
-	}
-	ref := e.ref
-	s.mu.Unlock()
-
-	discardErr := s.removeDeadOwnerRef(ref)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.orphanTrackedLocked(e) {
-		return EngineState{State: "stopped"}, nil
-	}
-	if discardErr != nil {
-		return clone(e.state), discardErr
-	}
-	s.detachOrphanEntryLocked(e, true)
-	return EngineState{State: "stopped"}, nil
-}
-
-func (s *Service) removeDeadOwnerRef(ref engineOwnerRef) *ApiError {
-	if ref.workspace == "" || ref.serviceID == "" {
-		return nil
-	}
-	var apiErr *ApiError
-	_, err := s.withWorkspaceDB(ref.workspace, false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		row, found, err := wdb.GetServiceOwner(ctx, ref.serviceID)
-		if err != nil {
-			apiErr = ownerRemovalError()
-			return nil
-		}
-		if !found {
-			return nil
-		}
-		var owner engineOwner
-		if json.Unmarshal([]byte(row.OwnerJSON), &owner) == nil && validOwner(owner) {
-			same, identityErr := s.ownedTreeAlive(&owner, engineOwnerRef{})
-			if owner.Local && identityErr != nil {
-				apiErr = orphanIdentityError()
-				return nil
-			}
-			if identityErr == nil && same {
-				apiErr = &ApiError{Code: "engine_orphaned", Message: l10n.TR("core.engine.err.orphan_still_matches")}
-				return nil
-			}
-			if _, delErr := wdb.CompareAndDeleteServiceOwner(ctx, ref.serviceID, matchEngineOwnerJSON(owner)); delErr != nil {
-				apiErr = ownerRemovalError()
-			}
-			return nil
-		}
-		if wdb.DeleteServiceOwner(ctx, ref.serviceID) != nil {
-			apiErr = ownerRemovalError()
-		}
-		return nil
-	})
-	if err != nil {
-		return ownerRemovalError()
-	}
-	return apiErr
-}
-
-func orphanIdentityError() *ApiError {
-	return &ApiError{Code: "service_identity_unreadable", Message: l10n.TR("core.engine.err.orphan_tree_identity_unreadable")}
-}
-func ownerRemovalError() *ApiError {
-	return &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.owner_read_or_remove_failed")}
-}
-
-func (s *Service) terminateOwnerProcess(owner *engineOwner, ref engineOwnerRef) *ApiError {
-	if owner.Local {
-		return s.terminateOwnedTree(owner, ref)
-	}
-	for _, sig := range []os.Signal{syscall.SIGTERM, os.Kill} {
-		same, err := s.ownedTreeAlive(owner, ref)
-		if err != nil {
-			return orphanIdentityError()
-		}
-		if !same {
-			return nil
-		}
-		if err := s.signalOwnedPID(owner.PID, sig); err != nil {
-			if same, checkErr := s.ownedTreeAlive(owner, ref); checkErr == nil && !same {
-				return nil
-			}
-			return &ApiError{Code: "engine_stop_failed", Message: l10n.TR("core.engine.err.orphan_stop_failed")}
-		}
-		same, err = s.waitOwnerExit(owner, ref, sig)
-		if err != nil {
-			return orphanIdentityError()
-		}
-		if !same {
-			return nil
-		}
-		if sig == os.Kill {
-			return &ApiError{Code: "engine_stop_failed", Message: l10n.TR("core.engine.err.orphan_still_running")}
-		}
-	}
-	return nil
-}
-
-func (s *Service) waitOwnerExit(owner *engineOwner, ref engineOwnerRef, sig os.Signal) (bool, error) {
-	timeout := cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout)
-	if sig == os.Kill {
-		timeout = min(timeout, maxKillStopTimeout)
-	}
-	timer, ticker := time.NewTimer(timeout), time.NewTicker(treeStopPollInterval)
-	defer timer.Stop()
-	defer ticker.Stop()
-	for {
-		same, err := s.ownedTreeAlive(owner, ref)
-		if err != nil || !same {
-			return same, err
-		}
-		select {
-		case <-timer.C:
-			return true, nil
-		case <-ticker.C:
-		}
-	}
-}
-
-func (s *Service) signalOwnedPID(pid int64, sig os.Signal) error {
-	if s.processSignal != nil {
-		return s.processSignal(pid, sig)
-	}
-	return proctree.SignalPID(pid, sig)
-}
-
-func (s *Service) detachOrphanEntryLocked(e *orphanEngine, clearStoppedEngine bool) {
-	if s.orphan == e {
-		s.orphan = nil
-	}
-	if e.state.ServiceID != "" && s.orphanedServices[e.state.ServiceID] == e {
-		delete(s.orphanedServices, e.state.ServiceID)
-	}
-	if clearStoppedEngine {
-		if primary := s.primaryEngineLocked(); primary != nil && (primary.state.State == "failed" || primary.state.State == "stopped") {
-			s.setPrimaryEngineLocked(nil)
-		}
-	}
-	s.Bus.Publish("engine.state", map[string]any{"engine": s.primaryManagedServiceLocked()})
-	s.publishServicesStateLocked()
-}
-
-// --- Process Tree Tracking & Safe Termination ---
-
-type (
-	engineProcessIdentity = proctree.Identity
-	engineProcessRow      = proctree.Row
-	boundedProcessOutput  = proctree.BoundedOutput
-)
-
-var (
-	engineProcessTableFunc    = proctree.Table
-	engineProcessParentReader = proctree.ReadParent
-	engineProcessGroupReader  = proctree.ReadGroup
-)
+type engineProcessIdentity = proctree.Identity
 
 func (s *Service) procOps() proctree.Ops {
-	return proctree.Ops{Table: engineProcessTableFunc, ReadParent: engineProcessParentReader, ReadGroup: engineProcessGroupReader, ReadTicks: s.processTicks}
+	return proctree.Ops{Table: proctree.Table, ReadParent: proctree.ReadParent, ReadGroup: proctree.ReadGroup, ReadTicks: s.processTicks}
 }
-
-func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
-	if !startup.Local {
-		if startup.WorkingDirectory != "" {
-			cmd.Dir = startup.WorkingDirectory
-		}
-		if out, changed := preparation.ApplyFastStartEnvSlice(startup.Family, os.Environ()); changed {
+func (s *Service) sameEngineProcess(p engineProcessIdentity) (bool, error) {
+	return s.procOps().SameProcess(p)
+}
+func configureEngineProcess(cmd *exec.Cmd, st Startup) error {
+	if !st.Local {
+		cmd.Dir = cmp.Or(st.WorkingDirectory, cmd.Dir)
+		if out, changed := preparation.ApplyFastStartEnvSlice(st.Family, os.Environ()); changed {
 			cmd.Env = out
 		}
 		return nil
 	}
-	cmd.Dir = startup.WorkingDirectory
-	cmd.Env = supervisor.SanitizeProcessEnv(supervisor.EnvOptions{
-		Overrides: startup.Environment, Family: startup.Family, LANAccess: startup.LANAccess, ApplyFastStart: true,
-	})
+	cmd.Dir = st.WorkingDirectory
+	cmd.Env = supervisor.SanitizeProcessEnv(supervisor.EnvOptions{Overrides: st.Environment, Family: st.Family, LANAccess: st.LANAccess, ApplyFastStart: true})
 	return proctree.IsolateProcess(cmd)
 }
-
-func (s *Service) sameEngineProcess(p engineProcessIdentity) (bool, error) {
-	return s.procOps().SameProcess(p)
-}
-
-func ownerProcesses(owner engineOwner) []engineProcessIdentity {
-	return append([]engineProcessIdentity{{PID: owner.PID, StartTicks: owner.StartTicks}}, owner.Workers...)
-}
-
-func (s *Service) refreshEngineTreeMode(owner *engineOwner, ref engineOwnerRef, allowExitedRootGroup bool) error {
+func (s *Service) refreshEngineTreeMode(owner *engineOwner, ref engineOwnerRef, allowExited bool) error {
 	if !owner.Local {
 		return nil
 	}
-	workers, err := s.procOps().DiscoverWorkers(proctree.Identity{PID: owner.PID, StartTicks: owner.StartTicks}, owner.ProcessGroup, owner.Workers, allowExitedRootGroup)
+	workers, err := s.procOps().DiscoverWorkers(proctree.Identity{PID: owner.PID, StartTicks: owner.StartTicks}, owner.ProcessGroup, owner.Workers, allowExited)
 	if err != nil {
 		return err
 	}
@@ -1341,192 +987,141 @@ func (s *Service) refreshEngineTreeMode(owner *engineOwner, ref engineOwnerRef, 
 		return nil
 	}
 	if !ref.empty() {
-		if err := s.replaceEngineOwnerRef(ref, *owner, next); err != nil {
+		raw, mErr := json.Marshal(next)
+		if mErr != nil {
+			return mErr
+		}
+		var replaced bool
+		ran, dErr := s.withWorkspaceDB(ref.workspace, false, func(ctx context.Context, wdb *store.WorkspaceDB) error {
+			var rErr error
+			replaced, rErr = wdb.CompareAndReplaceServiceOwner(ctx, ref.serviceID, matchOwner(*owner), store.ServiceOwnerRow{ServiceID: ref.serviceID, IsPrimary: ref.isPrimary, OwnerJSON: string(raw)})
+			return rErr
+		})
+		if err := cmp.Or(dErr, pick(!ran || !replaced, os.ErrInvalid, error(nil))); err != nil {
 			return err
 		}
 	}
 	*owner = next
 	return nil
 }
-
-func (s *Service) ownedTreeAlive(owner *engineOwner, ref engineOwnerRef) (bool, error) {
-	return s.ownedTreeAliveMode(owner, ref, false)
-}
-
-func (s *Service) ownedTreeAliveMode(owner *engineOwner, ref engineOwnerRef, allowExitedRootGroup bool) (bool, error) {
-	if err := s.refreshEngineTreeMode(owner, ref, allowExitedRootGroup); err != nil {
-		return false, err
+func (s *Service) liveOwnedProcs(owner *engineOwner, ref engineOwnerRef, allowExited bool) ([]engineProcessIdentity, error) {
+	if err := s.refreshEngineTreeMode(owner, ref, allowExited); err != nil {
+		return nil, err
 	}
-	alive := false
-	for _, p := range ownerProcesses(*owner) {
-		same, err := s.sameEngineProcess(p)
+	ops := s.procOps()
+	var live []engineProcessIdentity
+	for _, p := range append([]engineProcessIdentity{{PID: owner.PID, StartTicks: owner.StartTicks}}, owner.Workers...) {
+		same, err := ops.SameProcess(p)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
-		alive = alive || same
+		if same {
+			live = append(live, p)
+		}
 	}
-	return alive, nil
+	return live, nil
 }
-
-func (s *Service) signalEngineTreeMode(owner *engineOwner, ref engineOwnerRef, sig os.Signal, allowExitedRootGroup bool) error {
+func (s *Service) ownedTreeAliveMode(owner *engineOwner, ref engineOwnerRef, allowExited bool) (bool, error) {
+	live, err := s.liveOwnedProcs(owner, ref, allowExited)
+	return len(live) > 0, err
+}
+func (s *Service) signalEngineTreeMode(owner *engineOwner, ref engineOwnerRef, sig os.Signal, allowExited bool) error {
 	proctree.InvalidateTableCache()
-	if err := s.refreshEngineTreeMode(owner, ref, allowExitedRootGroup); err != nil {
+	live, err := s.liveOwnedProcs(owner, ref, allowExited)
+	if err != nil {
 		return err
 	}
-	for _, p := range ownerProcesses(*owner) {
-		if _, err := s.sameEngineProcess(p); err != nil {
-			return err
-		}
-	}
-	for _, p := range ownerProcesses(*owner) {
-		same, err := s.sameEngineProcess(p)
-		if err != nil {
-			return err
-		}
-		if !same {
-			continue
-		}
-		if err = s.signalOwnedPID(p.PID, sig); err != nil {
-			if same, checkErr := s.sameEngineProcess(p); checkErr != nil || same {
-				return err
+	ops, sigFn := s.procOps(), pick(s.processSignal != nil, s.processSignal, proctree.SignalPID)
+	for _, p := range live {
+		if sigFn(p.PID, sig) != nil {
+			if same2, err2 := ops.SameProcess(p); err2 != nil || same2 {
+				return errors.New("signal failed")
 			}
 		}
 	}
 	return nil
 }
-
-func (s *Service) terminateOwnedTree(owner *engineOwner, ref engineOwnerRef) *ApiError {
-	_, apiErr := s.terminateOwnedTreeWithWait(owner, ref, false, nil)
-	return apiErr
-}
-
-func (s *Service) waitOwnedTreeExit(owner *engineOwner, ref engineOwnerRef, groupVerified bool, timeout time.Duration, waitCh <-chan error, reaped bool) (alive, nextReaped bool, err error) {
-	if alive, err = s.ownedTreeAliveMode(owner, ref, groupVerified); err != nil || !alive {
-		return alive, reaped, err
-	}
-	timer, ticker := time.NewTimer(timeout), time.NewTicker(treeStopPollInterval)
-	defer timer.Stop()
-	defer ticker.Stop()
-	for {
-		var ch <-chan error
-		if !reaped {
-			ch = waitCh
+func (s *Service) terminateProcessTree(owner *engineOwner, ref engineOwnerRef, liveSession bool, waitCh <-chan error) (bool, *ApiError) {
+	idErr, sigFn := apiErrTR("service_identity_unreadable", "core.engine.err.orphan_tree_identity_unreadable"), pick(s.processSignal != nil, s.processSignal, proctree.SignalPID)
+	termTimeout, groupVerified, reaped := cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout), liveSession, false
+	waitExit := func(timeout time.Duration) (bool, error) {
+		alive, err := s.ownedTreeAliveMode(owner, ref, groupVerified)
+		if err != nil || !alive {
+			return alive, err
 		}
-		select {
-		case <-ch:
-			reaped = true
-		case <-ticker.C:
-		case <-timer.C:
-			alive, err = s.ownedTreeAliveMode(owner, ref, groupVerified)
-			return alive, reaped, err
-		}
-		if alive, err = s.ownedTreeAliveMode(owner, ref, groupVerified); err != nil || !alive {
-			return alive, reaped, err
+		timer, ticker := time.NewTimer(timeout), time.NewTicker(treeStopPollInterval)
+		defer timer.Stop()
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pick(!reaped, waitCh, (<-chan error)(nil)):
+				reaped = true
+			case <-ticker.C:
+			case <-timer.C:
+				return s.ownedTreeAliveMode(owner, ref, groupVerified)
+			}
+			if alive, err = s.ownedTreeAliveMode(owner, ref, groupVerified); err != nil || !alive {
+				return alive, err
+			}
 		}
 	}
-}
-
-func (s *Service) terminateOwnedTreeWithWait(owner *engineOwner, ref engineOwnerRef, liveSession bool, waitCh <-chan error) (bool, *ApiError) {
-	termTimeout := cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout)
-	groupVerified, reaped := liveSession, false
-	for _, step := range []struct {
+	for _, step := range [...]struct {
 		sig     os.Signal
 		timeout time.Duration
-	}{
-		{syscall.SIGTERM, termTimeout},
-		{os.Kill, min(termTimeout, maxKillStopTimeout)},
-	} {
-		if s.signalEngineTreeMode(owner, ref, step.sig, groupVerified) != nil {
-			return reaped, orphanIdentityError()
+	}{{syscall.SIGTERM, termTimeout}, {os.Kill, min(termTimeout, maxKillStopTimeout)}} {
+		if owner.Local {
+			if s.signalEngineTreeMode(owner, ref, step.sig, groupVerified) != nil {
+				return reaped, idErr
+			}
+			groupVerified = true
+		} else if same, err := s.ownedTreeAliveMode(owner, ref, false); err != nil || !same {
+			return reaped, pick(err != nil, idErr, (*ApiError)(nil))
+		} else if sigFn(owner.PID, step.sig) != nil {
+			if same2, err2 := s.ownedTreeAliveMode(owner, ref, false); err2 == nil && !same2 {
+				return reaped, nil
+			}
+			return reaped, apiErrTR("engine_stop_failed", "core.engine.err.orphan_stop_failed")
 		}
-		groupVerified = true
-		alive, nextReaped, err := s.waitOwnedTreeExit(owner, ref, groupVerified, step.timeout, waitCh, reaped)
-		reaped = nextReaped
-		if err != nil {
-			return reaped, orphanIdentityError()
-		}
-		if !alive {
-			return reaped, nil
+		if alive, err := waitExit(step.timeout); err != nil || !alive {
+			return reaped, pick(err != nil, idErr, (*ApiError)(nil))
 		}
 	}
-	return reaped, &ApiError{Code: "engine_stop_failed", Message: l10n.TR("core.engine.err.tree_stop_failed")}
+	return reaped, apiErrTR("engine_stop_failed", pickStr(owner.Local, "core.engine.err.tree_stop_failed", "core.engine.err.orphan_still_running"))
 }
-
-func buildOwnerPIDSnapshot(statePID int64, owner engineOwner) []int {
-	raw := make([]int, 0, 2+len(owner.Workers))
-	for _, pid := range []int64{statePID, owner.PID} {
-		if pid > 0 {
-			raw = append(raw, int(pid))
-		}
-	}
-	for _, w := range owner.Workers {
-		if w.PID > 0 {
-			raw = append(raw, int(w.PID))
-		}
+func buildOwnerPIDSnapshot(statePID int64, o engineOwner) []int {
+	raw := []int{int(statePID), int(o.PID)}
+	for _, w := range o.Workers {
+		raw = append(raw, int(w.PID))
 	}
 	return proctree.UniquePositivePIDs(raw)
 }
 
-func (s *Service) syncEntryPIDSnapshot(e *engineEntry) {
-	if e == nil {
-		return
-	}
-	snap := buildOwnerPIDSnapshot(e.owner.PID, e.owner)
-	s.mu.Lock()
-	if e.state.Pid > 0 {
-		snap = buildOwnerPIDSnapshot(e.state.Pid, e.owner)
-	}
-	e.pidSnapshot = snap
-	s.mu.Unlock()
-}
-
-func (s *Service) refreshEntryTree(e *engineEntry) error {
-	if e == nil {
-		return nil
-	}
-	err := s.refreshEngineTreeMode(&e.owner, e.ownerRef, false)
-	s.syncEntryPIDSnapshot(e)
-	return err
-}
-
-// --- Engine Logs, OS Open & Monitor Loop ---
-
-var openPathFunc = func(cmd string, args ...string) error { return exec.Command(cmd, args...).Start() }
-
 func (s *Service) ResolveEngineLogPath(logPath string) (string, error) {
-	if s == nil {
-		return "", errors.New("service unavailable")
-	}
-	if strings.TrimSpace(logPath) == "" || strings.ContainsRune(logPath, 0) {
+	if s == nil || strings.TrimSpace(logPath) == "" || strings.ContainsRune(logPath, 0) {
 		return "", errors.New("invalid log path")
 	}
 	u := s.userSettings()
-	ws := cmp.Or(str(u.WorkspaceRoot), func() string {
+	ws := cmp.Or(str(u.WorkspaceRoot), pickStr(s.paths != nil, func() string {
 		if s.paths != nil {
 			return s.paths.Workspace
 		}
 		return ""
-	}())
+	}(), ""))
+	if ws == "" && !filepath.IsAbs(logPath) {
+		ws = str(workspaceRoot(u))
+	}
 	if ws != "" {
 		return Resolve(filepath.Join(ws, "logs"), logPath)
 	}
-	if !filepath.IsAbs(logPath) {
-		if w := workspaceRoot(u); w != nil && *w != "" {
-			return Resolve(filepath.Join(*w, "logs"), logPath)
-		}
-		return "", errors.New("invalid log path")
-	}
-	return filepath.Clean(logPath), nil
+	return pickStr(filepath.IsAbs(logPath), filepath.Clean(logPath), ""), pick(!filepath.IsAbs(logPath), errors.New("invalid log path"), error(nil))
 }
-
 func (s *Service) EngineLogTail(logPath string, maxLines int) (string, error) {
-	resolved, err := s.ResolveEngineLogPath(logPath)
+	p, err := s.ResolveEngineLogPath(logPath)
 	if err != nil {
 		return "", err
 	}
-	return ReadLogTail(resolved, maxLines)
+	return ReadLogTail(p, maxLines)
 }
-
 func readLogTailWindow(logPath string) (string, error) {
 	if strings.TrimSpace(logPath) == "" || strings.ContainsRune(logPath, 0) {
 		return "", errors.New("invalid log path")
@@ -1537,19 +1132,12 @@ func readLogTailWindow(logPath string) (string, error) {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil {
-		return "", err
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", cmp.Or(err, pick(info != nil && !info.Mode().IsRegular(), errors.New("log path is not a regular file"), error(nil)))
 	}
-	if !info.Mode().IsRegular() {
-		return "", errors.New("log path is not a regular file")
-	}
-	size := info.Size()
-	if size == 0 {
-		return "", nil
-	}
-	truncated := size > maxEngineLogTailBytes
-	if truncated {
-		if _, err := f.Seek(size-maxEngineLogTailBytes, io.SeekStart); err != nil {
+	trunc := info.Size() > maxEngineLogTailBytes
+	if trunc {
+		if _, err = f.Seek(info.Size()-maxEngineLogTailBytes, io.SeekStart); err != nil {
 			return "", err
 		}
 	}
@@ -1557,9 +1145,9 @@ func readLogTailWindow(logPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if truncated {
-		if idx := bytes.IndexByte(raw, '\n'); idx >= 0 && len(bytes.TrimSpace(raw[idx+1:])) > 0 {
-			raw = raw[idx+1:]
+	if trunc {
+		if i := bytes.IndexByte(raw, '\n'); i >= 0 && len(bytes.TrimSpace(raw[i+1:])) > 0 {
+			raw = raw[i+1:]
 		} else {
 			for len(raw) > 0 && raw[0]&0xC0 == 0x80 {
 				raw = raw[1:]
@@ -1568,28 +1156,19 @@ func readLogTailWindow(logPath string) (string, error) {
 	}
 	return string(raw), nil
 }
-
 func ReadLogTail(logPath string, maxLines int) (string, error) {
-	if maxLines <= 0 {
-		maxLines = defaultEngineLogTailLines
-	}
-	window, err := readLogTailWindow(logPath)
-	if err != nil || window == "" {
+	w, err := readLogTailWindow(logPath)
+	if err != nil || w == "" {
 		return "", err
 	}
-	rawLines := strings.Split(strings.ReplaceAll(window, "\r\n", "\n"), "\n")
-	lines := make([]string, 0, len(rawLines))
-	for _, line := range rawLines {
+	var lines []string
+	for line := range strings.SplitSeq(strings.ReplaceAll(w, "\r\n", "\n"), "\n") {
 		if line = strings.TrimRight(line, "\r"); strings.TrimSpace(line) != "" {
 			lines = append(lines, line)
 		}
 	}
-	if len(lines) > maxLines {
-		lines = lines[len(lines)-maxLines:]
-	}
-	return strings.Join(lines, "\n"), nil
+	return strings.Join(lines[max(0, len(lines)-cmp.Or(maxLines, defaultEngineLogTailLines)):], "\n"), nil
 }
-
 func OpenPathInOS(p string) error {
 	if strings.TrimSpace(p) == "" || strings.ContainsRune(p, 0) {
 		return errors.New("invalid path")
@@ -1597,266 +1176,260 @@ func OpenPathInOS(p string) error {
 	if _, err := os.Stat(p); err != nil {
 		return err
 	}
-	cmd, ok := map[string]string{"darwin": "open", "windows": "explorer", "linux": "xdg-open"}[runtime.GOOS]
-	if !ok {
-		return fmt.Errorf("unsupported platform: %s", runtime.GOOS)
+	if cmd := map[string]string{"darwin": "open", "windows": "explorer", "linux": "xdg-open"}[runtime.GOOS]; cmd != "" {
+		return exec.Command(cmd, p).Start()
 	}
-	return openPathFunc(cmd, p)
+	return fmt.Errorf("unsupported platform: %s", runtime.GOOS)
 }
-
-func entryUsesMLXVLMServer(e *engineEntry) bool {
-	if e == nil || strings.TrimSpace(e.family) != "mlx-lm" {
-		return false
-	}
-	if e.cmd != nil {
-		return engines.MLXArgsUseVLMServer(e.cmd.Args)
-	}
-	if len(e.state.Command) > 0 {
-		return engines.MLXArgsUseVLMServer(e.state.Command)
-	}
-	return ownerUsesMLXVLMServer(e.owner)
-}
-
-func mlxVLMPreloadFailureError(fatalErr, logPath string) *ApiError {
-	detail := cmp.Or(sanitizeErrorDetail(fatalErr), "model preload failed")
-	apiErr := &ApiError{
-		Code: "engine_model_preload_failed", Message: "mlx_vlm.server model preload failed: " + detail,
-		Details: map[string]any{"preload_failures": detail},
-	}
-	if logPath != "" {
-		if rawTail, err := readLogTailWindow(logPath); err == nil {
-			if tail := summarizeLogTail(rawTail, 8); tail != "" {
-				apiErr.Details["log_tail"] = tail
+func engineErrorWithLogTail(code, msg, logPath string, details map[string]any, withHint bool) *ApiError {
+	apiErr := &ApiError{Code: code, Message: msg, Details: details}
+	if rawTail, err := readLogTailWindow(logPath); logPath != "" && err == nil {
+		if t := summarizeLogTail(rawTail, 8); t != "" {
+			mapPut(&apiErr.Details, "log_tail", any(t))
+		}
+		if withHint {
+			if h := detectServiceExitHint(extractCleanTailLines(rawTail, exitNoticeLogTailLines)); h != "" {
+				mapPut(&apiErr.Details, "exit_hint", any(h))
 			}
 		}
 	}
 	return apiErr
 }
 
-type engineMonitorLoop struct {
-	service           *Service
-	entry             *engineEntry
-	endpoint          string
-	releaseOnce       sync.Once
-	waitCh            chan error
-	health            *http.Client
-	probeCtx          context.Context
-	cancelProbe       context.CancelFunc
-	probeCh           chan engineHealthProbeResult
-	probeInFlight     bool
-	useModelsFallback bool
-	startedAt         time.Time
-	runningSince      time.Time
-	deadline          time.Time
-	probeInterval     time.Duration
-	ticker            *time.Ticker
-	treeInterval      time.Duration
-	treeTicker        *time.Ticker
-	lastMemSample     time.Time
-}
-
-func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
-	defer close(e.done)
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- e.cmd.Wait() }()
-	probeCtx, cancelProbe := context.WithCancel(context.Background())
-	startedAt := time.Now()
-	m := &engineMonitorLoop{
-		service: s, entry: e, endpoint: endpoint, waitCh: waitCh,
-		health:   &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 2}},
-		probeCtx: probeCtx, cancelProbe: cancelProbe, probeCh: make(chan engineHealthProbeResult, 1),
-		startedAt: startedAt, deadline: startedAt.Add(cmp.Or(s.engineTimeout, 10*time.Minute)),
-		probeInterval: engineInitialProbeInterval, ticker: time.NewTicker(engineInitialProbeInterval),
-		treeInterval: 2 * time.Second, treeTicker: time.NewTicker(2 * time.Second),
+func (e *engineEntry) usesMLXVLM() bool {
+	if strings.TrimSpace(e.family) != "mlx-lm" {
+		return false
 	}
-	defer func() {
-		m.treeTicker.Stop()
-		m.ticker.Stop()
-		m.cancelProbe()
-		m.health.CloseIdleConnections()
-		_ = e.logFile.Close()
-		m.releasePort()
-	}()
-	m.run()
-}
-
-func (m *engineMonitorLoop) releasePort() {
-	if m.entry.processPort > 0 {
-		m.releaseOnce.Do(func() { releaseProcessPort(m.entry.processPort) })
+	if e.cmd != nil {
+		return engines.MLXArgsUseVLMServer(e.cmd.Args)
 	}
+	return pick(len(e.state.Command) > 0, engines.MLXArgsUseVLMServer(e.state.Command), ownerUsesMLXVLMServer(e.owner))
 }
-
-func (m *engineMonitorLoop) resetTick(cur *time.Duration, t *time.Ticker, next time.Duration) {
-	if *cur != next {
+func resetTicker(cur *time.Duration, t *time.Ticker, next time.Duration) {
+	if t != nil && *cur != next {
 		*cur = next
 		t.Reset(next)
 	}
 }
 
-func (m *engineMonitorLoop) launchProbe(local bool, family string, useMLXVLM bool) {
-	m.probeInFlight = true
-	useFallback := m.useModelsFallback
-	go func() {
-		m.probeCh <- probeEngineHealthContextWithFallback(m.probeCtx, m.health, m.endpoint, local, family, useMLXVLM, useFallback)
+func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
+	defer close(e.done)
+	health := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 2}}
+	defer health.CloseIdleConnections()
+	var lastMemSample, runningSince time.Time
+	var releaseOnce sync.Once
+	releasePort := func() {
+		if e.processPort > 0 {
+			releaseOnce.Do(func() { releaseProcessPort(e.processPort) })
+		}
+	}
+	syncPIDs := func() {
+		s.withLock(func() { e.pidSnapshot = buildOwnerPIDSnapshot(cmp.Or(e.state.Pid, e.owner.PID), e.owner) })
+	}
+	refreshTree := func() {
+		if e.state.Local {
+			_ = s.refreshEngineTreeMode(&e.owner, e.ownerRef, false)
+			syncPIDs()
+		}
+	}
+	finish := func(state string, err, treeErr *ApiError, skipTree, removeMap bool) {
+		if !skipTree && !e.adopted && e.state.Local {
+			_, treeErr = s.terminateProcessTree(&e.owner, e.ownerRef, true, nil)
+		}
+		var removeErr error
+		if treeErr == nil && (!e.adopted || !removeMap) {
+			removeErr = s.removeEngineOwnerRef(e.ownerRef, e.owner)
+		}
+		s.withLock(func() {
+			if treeErr != nil {
+				state, err = pickStr(removeMap, state, "failed"), treeErr
+				s.recordOrphanFromEntryLocked(e, err)
+			} else if removeErr != nil {
+				state, err = "failed", apiErrTR("engine_owner_remove_failed", pickStr(e.adopted && err == nil, "core.engine.err.owner_remove_failed", "core.engine.err.exited_owner_remove_failed"))
+				s.recordOrphanFromEntryLocked(e, err)
+			}
+			e.state.State, e.state.Error = state, err
+			if removeMap {
+				for _, k := range []string{e.state.ServiceID, primaryEngineServiceKey} {
+					if k != "" && s.services[k] == e {
+						delete(s.services, k)
+					}
+				}
+			}
+			releasePort()
+			s.publishEngineLocked(e)
+		})
+	}
+	probeCtx, cancelProbe := context.WithCancel(context.Background())
+	var waitCh chan error
+	var probeCh chan supervisor.HealthProbeResult
+	var treeTicker *time.Ticker
+	var treeCh <-chan time.Time
+	startedAt := time.Now()
+	deadline := startedAt.Add(cmp.Or(s.engineTimeout, 10*time.Minute))
+	probeInterval, treeInterval := pick(e.adopted, cmp.Or(s.adoptPollInterval, defaultAdoptPollInterval), engineInitialProbeInterval), 2*time.Second
+	ticker := time.NewTicker(probeInterval)
+	if !e.adopted {
+		waitCh, probeCh, treeTicker = make(chan error, 1), make(chan supervisor.HealthProbeResult, 1), time.NewTicker(treeInterval)
+		treeCh = treeTicker.C
+		go func() { waitCh <- e.cmd.Wait() }()
+	}
+	defer func() {
+		ticker.Stop()
+		if treeTicker != nil {
+			treeTicker.Stop()
+		}
+		cancelProbe()
+		if e.logFile != nil {
+			_ = e.logFile.Close()
+		}
+		releasePort()
 	}()
-}
-
-func (m *engineMonitorLoop) finishWithTreeErr(state string, err, treeErr *ApiError, skipTreeCheck bool) {
-	if !skipTreeCheck && m.entry.state.Local {
-		_, treeErr = m.service.terminateOwnedTreeWithWait(&m.entry.owner, m.entry.ownerRef, true, nil)
+	applyRunning := func(activeRuns bool) {
+		if !e.adopted {
+			resetTicker(&probeInterval, ticker, cmp.Or(s.runtimeMemInterval, defaultRuntimeMemSampleInterval))
+			resetTicker(&treeInterval, treeTicker, pick(activeRuns || runningSince.IsZero() || time.Since(runningSince) < engineStartupTreeWarmup, engineActiveTreeInterval, engineIdleTreeInterval))
+		}
 	}
-	var removeErr error
-	if treeErr == nil {
-		removeErr = m.service.removeEngineOwnerRef(m.entry.ownerRef, m.entry.owner)
+	probeInFlight, useModelsFallback := false, false
+	launchProbe := func(local bool, fam string, vlm bool) {
+		probeInFlight = true
+		fb := useModelsFallback
+		go func() {
+			probeCh <- supervisor.ProbeHealth(probeCtx, health, supervisor.HealthProbeOptions{Endpoint: endpoint, Family: fam, AllowModelsFallback: local, UseModelsFallback: fb, RequireMLXVLM: vlm})
+		}()
 	}
-	m.service.mu.Lock()
-	defer m.service.mu.Unlock()
-	if treeErr != nil {
-		state, err = "failed", treeErr
-		m.service.recordOrphanFromEntryLocked(m.entry, err)
-	} else if removeErr != nil {
-		state, err = "failed", &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.exited_owner_remove_failed")}
-		m.service.recordOrphanFromEntryLocked(m.entry, err)
+	handleProbe := func(res supervisor.HealthProbeResult) bool {
+		useModelsFallback = useModelsFallback || res.UseModelsFallback
+		var state, logPath string
+		var timedOut, activeRuns bool
+		s.withLock(func() {
+			if state, logPath = e.state.State, e.state.LogPath; state != "starting" {
+				return
+			}
+			switch {
+			case res.FatalErr != "":
+				if !e.adopted {
+					s.stopEngineLocked(e)
+				}
+			case !e.adopted && !res.Ready && time.Now().After(deadline) && !s.closing:
+				timedOut = true
+				s.stopEngineLocked(e)
+			case res.Ready:
+				e.wasHealthy, e.state.State, e.state.ServedModel, activeRuns = true, "running", cmp.Or(res.ServedModel, e.state.ServedModel), s.runsActiveLocked()
+				s.publishEngineLocked(e)
+			}
+		})
+		switch {
+		case state != "starting":
+			return false
+		case res.FatalErr != "" || timedOut:
+			cancelProbe()
+			failErr := engineErrorWithLogTail("engine_start_timeout", l10n.TR("core.engine.err.start_timeout"), logPath, nil, false)
+			if res.FatalErr != "" {
+				d := cmp.Or(sanitizeErrorDetail(res.FatalErr), "model preload failed")
+				failErr = engineErrorWithLogTail("engine_model_preload_failed", "mlx_vlm.server model preload failed: "+d, logPath, map[string]any{"preload_failures": d}, false)
+			}
+			finish("failed", failErr, s.terminateEngine(e, waitCh), true, false)
+			return true
+		case res.Ready:
+			runningSince = time.Now()
+			applyRunning(activeRuns)
+			if !e.adopted {
+				refreshTree()
+			}
+			s.maybeSampleRuntimeMemory(e, &lastMemSample, true)
+			return false
+		case e.adopted:
+			s.maybeSampleRuntimeMemory(e, &lastMemSample, false)
+			return false
+		}
+		elapsed := time.Since(startedAt)
+		nextTick := pick(elapsed < 300*time.Millisecond, engineMinStartProbeTick, pick(elapsed < time.Second, 35*time.Millisecond, pick(elapsed < 5*time.Second, 65*time.Millisecond, 100*time.Millisecond)))
+		resetTicker(&probeInterval, ticker, nextTick)
+		return false
 	}
-	m.entry.state.State, m.entry.state.Error = state, err
-	m.releasePort()
-	m.service.publishEngineLocked(m.entry)
-}
-
-func (m *engineMonitorLoop) applyRunningIntervals(activeRuns bool) {
-	m.resetTick(&m.probeInterval, m.ticker, cmp.Or(m.service.runtimeMemInterval, defaultRuntimeMemSampleInterval))
-	tree := engineIdleTreeInterval
-	if activeRuns || m.runningSince.IsZero() || time.Since(m.runningSince) < engineStartupTreeWarmup {
-		tree = engineActiveTreeInterval
+	if !e.adopted {
+		s.withLock(func() {
+			if e.state.State == "starting" {
+				launchProbe(e.state.Local, e.family, e.usesMLXVLM())
+			}
+		})
 	}
-	m.resetTick(&m.treeInterval, m.treeTicker, tree)
-}
-
-func (m *engineMonitorLoop) run() {
-	m.service.mu.Lock()
-	if m.entry.state.State == "starting" {
-		m.launchProbe(m.entry.state.Local, m.entry.family, entryUsesMLXVLMServer(m.entry))
-	}
-	m.service.mu.Unlock()
 	for {
 		select {
-		case <-m.entry.detach:
-			m.cancelProbe()
+		case <-e.detach:
 			return
-		case <-m.entry.stop:
-			m.cancelProbe()
-			m.finishWithTreeErr("stopped", nil, m.service.terminateEngine(m.entry, m.waitCh), true)
+		case <-e.stop:
+			cancelProbe()
+			finish("stopped", nil, s.terminateEngine(e, waitCh), true, false)
 			return
-		case waitErr := <-m.waitCh:
-			m.cancelProbe()
-			m.service.mu.Lock()
-			stopping, logPath := m.entry.state.State == "stopping", m.entry.state.LogPath
-			m.service.mu.Unlock()
+		case waitErr := <-waitCh:
+			cancelProbe()
+			var stopping bool
+			var logPath string
+			s.withLock(func() { stopping, logPath = e.state.State == "stopping", e.state.LogPath })
 			if stopping {
-				m.finishWithTreeErr("stopped", nil, nil, false)
+				finish("stopped", nil, nil, false, false)
 				return
 			}
 			var exitCode *int
-			if m.entry.cmd != nil && m.entry.cmd.ProcessState != nil {
-				exitCode = ptr(m.entry.cmd.ProcessState.ExitCode())
+			if e.cmd != nil && e.cmd.ProcessState != nil {
+				exitCode = ptr(e.cmd.ProcessState.ExitCode())
 			} else if ee := (*exec.ExitError)(nil); errors.As(waitErr, &ee) {
 				exitCode = ptr(ee.ExitCode())
 			}
-			_ = m.service.recordUnexpectedStandaloneExit(m.entry, exitCode)
-			exitErr := &ApiError{Code: "engine_exited", Message: l10n.TR("core.engine.err.exited")}
-			if logPath != "" {
-				if rawTail, err := readLogTailWindow(logPath); err == nil {
-					details := map[string]any{}
-					if tail := summarizeLogTail(rawTail, 8); tail != "" {
-						details["log_tail"] = tail
-					}
-					if hint := detectServiceExitHint(extractCleanTailLines(rawTail, exitNoticeLogTailLines)); hint != "" {
-						details["exit_hint"] = hint
-					}
-					if len(details) > 0 {
-						exitErr.Details = details
-					}
-				}
-			}
-			m.finishWithTreeErr("failed", exitErr, nil, false)
+			_ = s.recordUnexpectedStandaloneExit(e, exitCode)
+			finish("failed", engineErrorWithLogTail("engine_exited", l10n.TR("core.engine.err.exited"), logPath, nil, true), nil, false, false)
 			return
-		case <-m.treeTicker.C:
-			if m.entry.state.Local {
-				_ = m.service.refreshEntryTree(m.entry)
-			}
-		case probeRes := <-m.probeCh:
-			m.probeInFlight = false
-			m.useModelsFallback = m.useModelsFallback || probeRes.useModelsFallback
-			m.service.mu.Lock()
-			if m.entry.state.State != "starting" {
-				m.service.mu.Unlock()
-				continue
-			}
-			logPath := m.entry.state.LogPath
-			if probeRes.fatalErr != "" {
-				m.service.stopEngineLocked(m.entry)
-				m.service.mu.Unlock()
-				m.cancelProbe()
-				m.finishWithTreeErr("failed", mlxVLMPreloadFailureError(probeRes.fatalErr, logPath), m.service.terminateEngine(m.entry, m.waitCh), true)
+		case <-treeCh:
+			refreshTree()
+		case res := <-probeCh:
+			probeInFlight = false
+			if handleProbe(res) {
 				return
 			}
-			if probeRes.ready {
-				m.entry.wasHealthy, m.entry.state.State = true, "running"
-				if probeRes.loadedModel != "" && strings.TrimSpace(m.entry.state.ServedModel) != probeRes.loadedModel {
-					m.entry.state.ServedModel = probeRes.loadedModel
+		case <-ticker.C:
+			if e.adopted {
+				alive, err := s.ownedTreeAliveMode(&e.owner, e.ownerRef, false)
+				syncPIDs()
+				if err != nil {
+					idErr := apiErrTR("service_identity_unreadable", "core.engine.err.orphan_tree_identity_unreadable")
+					finish("orphaned", idErr, idErr, true, true)
+					return
 				}
-				m.service.publishEngineLocked(m.entry)
-				activeRuns := m.service.runsActiveLocked()
-				m.service.mu.Unlock()
-				m.runningSince = time.Now()
-				m.applyRunningIntervals(activeRuns)
-				if m.entry.state.Local {
-					_ = m.service.refreshEntryTree(m.entry)
+				if !alive {
+					_ = s.recordUnexpectedStandaloneExit(e, nil)
+					finish("failed", apiErrTR("engine_exited", "core.engine.err.exited"), nil, true, false)
+					return
 				}
-				m.service.maybeSampleRuntimeMemory(m.entry, &m.lastMemSample, true)
+			}
+			if probeInFlight {
 				continue
 			}
-			timedOut := time.Now().After(m.deadline) && !m.service.closing
-			if timedOut {
-				m.service.stopEngineLocked(m.entry)
-			}
-			m.service.mu.Unlock()
-			if timedOut {
-				m.cancelProbe()
-				timeoutErr := &ApiError{Code: "engine_start_timeout", Message: l10n.TR("core.engine.err.start_timeout")}
-				if logPath != "" {
-					if rawTail, err := readLogTailWindow(logPath); err == nil {
-						if tail := summarizeLogTail(rawTail, 8); tail != "" {
-							timeoutErr.Details = map[string]any{"log_tail": tail}
-						}
-					}
+			var starting, local, vlm, activeRuns bool
+			var fam, ep string
+			s.withLock(func() {
+				starting, local, fam, ep, vlm = e.state.State == "starting", e.state.Local, e.family, e.state.Endpoint, e.usesMLXVLM()
+				activeRuns = !starting && s.runsActiveLocked()
+			})
+			switch {
+			case !starting:
+				if runningSince.IsZero() {
+					runningSince = time.Now()
 				}
-				m.finishWithTreeErr("failed", timeoutErr, m.service.terminateEngine(m.entry, m.waitCh), true)
+				applyRunning(activeRuns)
+				s.maybeSampleRuntimeMemory(e, &lastMemSample, false)
+			case !e.adopted:
+				launchProbe(local, fam, vlm)
+			case ep == "":
+				s.maybeSampleRuntimeMemory(e, &lastMemSample, false)
+			case handleProbe(supervisor.ProbeHealth(context.Background(), health, supervisor.HealthProbeOptions{Endpoint: ep, Family: fam, AllowModelsFallback: local, RequireMLXVLM: vlm})):
 				return
 			}
-			m.resetTick(&m.probeInterval, m.ticker, max(startingProbeInterval(time.Since(m.startedAt)), engineMinStartProbeTick))
-		case <-m.ticker.C:
-			if m.probeInFlight {
-				continue
-			}
-			m.service.mu.Lock()
-			starting, local, family, useMLXVLM := m.entry.state.State == "starting", m.entry.state.Local, m.entry.family, entryUsesMLXVLMServer(m.entry)
-			activeRuns := !starting && m.service.runsActiveLocked()
-			m.service.mu.Unlock()
-			if !starting {
-				if m.runningSince.IsZero() {
-					m.runningSince = time.Now()
-				}
-				m.applyRunningIntervals(activeRuns)
-				m.service.maybeSampleRuntimeMemory(m.entry, &m.lastMemSample, false)
-				continue
-			}
-			m.launchProbe(local, family, useMLXVLM)
 		}
 	}
 }
-
-// --- Standalone Serve & Formal MLX ---
 
 type StandaloneStartRequest struct {
 	PresetName  string   `json:"preset_name,omitempty"`
@@ -1871,6 +1444,14 @@ type StandaloneStartRequest struct {
 	Formal      bool     `json:"formal,omitempty"`
 }
 
+func buildServicePreset(req StandaloneStartRequest, model, engine, family string, extraArgs []string) ServicePreset {
+	return ServicePreset{
+		PresetName: strings.TrimSpace(req.PresetName), Model: model, Engine: engine, Port: req.Port,
+		LANAccess: req.LANAccess, ContextSize: req.ContextSize, GPULayers: cloneValPtr(req.GPULayers),
+		Threads: cloneValPtr(req.Threads), ExtraArgs: slices.Clone(extraArgs),
+		Formal: req.Formal && strings.TrimSpace(family) == "mlx-lm", LastStartedAt: now(),
+	}
+}
 func sanitizeSlugPart(raw string, limit int) string {
 	var b strings.Builder
 	prevDash := false
@@ -1888,15 +1469,6 @@ func sanitizeSlugPart(raw string, limit int) string {
 	}
 	return cmp.Or(strings.Trim(b.String(), "-"), "item")
 }
-
-func omlxServedModelFromPath(raw string) string {
-	base := filepath.Base(strings.TrimRight(strings.TrimSpace(raw), "/\\"))
-	if base == "" || base == "." || base == ".." || base == "/" || base == `\` || base == string(filepath.Separator) {
-		return ""
-	}
-	return base
-}
-
 func defaultServedModelForFamily(family, modelPath string, args []string) string {
 	if served := extractServedModelFromArgs(args); served != "" {
 		return served
@@ -1905,241 +1477,179 @@ func defaultServedModelForFamily(family, modelPath string, args []string) string
 	case "mlx-lm":
 		return pickStr(engines.MLXArgsUseVLMServer(args), strings.TrimSpace(modelPath), "default_model")
 	case "omlx":
-		var dir string
-		for i := 0; i < len(args); i++ {
-			if key, val, inline := strings.Cut(args[i], "="); key == "--model-dir" {
-				if !inline && i+1 < len(args) {
-					i++
-					val = args[i]
-				}
-				dir = cmp.Or(strings.TrimSpace(val), dir)
+		dir := ""
+		scanArgFlags(args, func(k, v string, ok bool) {
+			if ok && k == "--model-dir" {
+				dir = cmp.Or(strings.TrimSpace(v), dir)
 			}
+		})
+		baseOf := func(raw string) string {
+			b := filepath.Base(strings.TrimRight(strings.TrimSpace(raw), "/\\"))
+			return pickStr(slices.Contains([]string{"", ".", "..", "/", `\`, string(filepath.Separator)}, b), "", b)
 		}
-		return cmp.Or(omlxServedModelFromPath(dir), omlxServedModelFromPath(modelPath))
+		return cmp.Or(baseOf(dir), baseOf(modelPath))
 	}
 	return ""
 }
-
 func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartRequest) (EngineState, *ApiError) {
-	state, _, apiErr := s.startStandalone(ctx, req, "")
-	return state, apiErr
+	st, _, err := s.startStandalone(ctx, req, "")
+	return st, err
 }
 
 func (s *Service) startStandalone(ctx context.Context, req StandaloneStartRequest, sweepID string) (EngineState, Startup, *ApiError) {
 	req.Model, req.Engine = strings.TrimSpace(req.Model), strings.TrimSpace(req.Engine)
-	state, startup, apiErr := s.launchStandalone(ctx, req, sweepID)
-	if apiErr != nil || sweepID != "" || startup.Path == "" {
-		return state, startup, apiErr
+	if err := cmp.Or(validateStandaloneStartRequest(req), pick(ctx.Err() != nil, Err("cancelled"), (*ApiError)(nil))); err != nil {
+		return EngineState{}, Startup{}, err
 	}
-	_ = s.SaveServicePreset(ServicePreset{
-		PresetName: strings.TrimSpace(req.PresetName), Model: req.Model, Engine: req.Engine,
-		Port: req.Port, LANAccess: req.LANAccess, ContextSize: req.ContextSize,
-		GPULayers: cloneValPtr(req.GPULayers), Threads: cloneValPtr(req.Threads),
-		ExtraArgs: append([]string(nil), startup.ExtraArgs...), Formal: req.Formal && strings.TrimSpace(startup.Family) == "mlx-lm", LastStartedAt: now(),
-	})
-	return state, startup, nil
-}
-
-type standaloneLaunchTarget struct {
-	workspace  string
-	modelEntry registryEntry
-	engEntry   registryEntry
-	budget     ServiceMemoryBudget
-	occupied   map[int]bool
-}
-
-func (s *Service) admitStandaloneLaunch(ctx context.Context, req StandaloneStartRequest, slug, serviceID, sweepID string) (standaloneLaunchTarget, EngineState, *ApiError, bool) {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", req.Model, req.Engine, req.ContextSize)))
+	slug, serviceID := fmt.Sprintf("%s-%s-%d-%s", sanitizeSlugPart(req.Model, 32), sanitizeSlugPart(req.Engine, 24), req.ContextSize, hex.EncodeToString(sum[:4])), ServiceIDFor(req.Model, req.Engine)
 	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
-	if ctx.Err() != nil {
-		return standaloneLaunchTarget{}, EngineState{}, Err("cancelled"), true
+	w, reg := workspaceRoot(s.userSettings()), s.registry()
+	mod, okM := findRegistryEntry(reg.models, req.Model)
+	eng, okE := findRegistryEntry(reg.engines, req.Engine)
+	var preErr *ApiError
+	switch {
+	case ctx.Err() != nil:
+		preErr = Err("cancelled")
+	case w == nil:
+		preErr = Conflict("settings_incomplete")
+	case !okM || !okE:
+		preErr = Err("not_found")
+	case !mod.model.Available:
+		preErr = Err("model_unavailable")
 	}
-	w := workspaceRoot(s.userSettings())
-	if w == nil {
-		return standaloneLaunchTarget{}, EngineState{}, Conflict("settings_incomplete"), true
-	}
-	reg := s.registry()
-	mIdx := slices.IndexFunc(reg.models, func(e registryEntry) bool { return e.model.Name == req.Model })
-	if mIdx < 0 {
-		return standaloneLaunchTarget{}, EngineState{}, Err("not_found"), true
-	}
-	if !reg.models[mIdx].model.Available {
-		return standaloneLaunchTarget{}, EngineState{}, Err("model_unavailable"), true
-	}
-	eIdx := slices.IndexFunc(reg.engines, func(e registryEntry) bool { return e.engine.Name == req.Engine })
-	if eIdx < 0 {
-		return standaloneLaunchTarget{}, EngineState{}, Err("not_found"), true
+	if preErr != nil {
+		s.settingsMu.Unlock()
+		return EngineState{}, Startup{}, preErr
 	}
 	s.RefreshHostMemorySnapshot()
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var earlySt EngineState
+	var earlyErr *ApiError
+	var budget ServiceMemoryBudget
+	var occupied map[int]bool
+	var ws string
+	_, preparing := s.preparingServices[serviceID]
 	switch {
 	case s.closing:
-		return standaloneLaunchTarget{}, EngineState{}, Err("service_closing"), true
+		earlyErr = Err("service_closing")
 	case s.deletingAssets > 0:
-		return standaloneLaunchTarget{}, EngineState{}, workspaceBusyError(), true
+		earlyErr = workspaceBusyError()
 	case s.localSweepBlocksLocked(sweepID):
-		return standaloneLaunchTarget{}, EngineState{}, Conflict("sweep_active"), true
+		earlyErr = Conflict("sweep_active")
 	case s.runsActiveLocked():
-		return standaloneLaunchTarget{}, EngineState{}, Err("run_active"), true
-	case s.orphan != nil:
-		return standaloneLaunchTarget{}, clone(s.orphan.state), Err("engine_orphaned"), true
+		earlyErr = Err("run_active")
+	case s.primaryOrphanLocked() != nil:
+		earlySt, earlyErr = clone(s.primaryOrphanLocked().state), Err("engine_orphaned")
 	case s.orphanedServices[serviceID] != nil:
-		return standaloneLaunchTarget{}, clone(s.orphanedServices[serviceID].state), Err("engine_orphaned"), true
-	}
-	if existing := s.services[serviceID]; existing != nil && isActiveServiceState(existing.state.State) {
-		state := clone(existing.state)
-		runningPort := cmp.Or(state.Port, portFromEndpoint(state.Endpoint))
-		formalOK := state.Family != "mlx-lm" || len(state.Command) <= 1 || preparation.IsFormalMLXStartupArgs(state.Command[1:]) == req.Formal
-		if formalOK && state.Candidate == slug && state.LANAccess == req.LANAccess && (req.Port == 0 || req.Port == runningPort) {
-			return standaloneLaunchTarget{}, state, nil, true
+		earlySt, earlyErr = clone(s.orphanedServices[serviceID].state), Err("engine_orphaned")
+	case s.services[serviceID] != nil && isActiveServiceState(s.services[serviceID].state.State):
+		earlySt = clone(s.services[serviceID].state)
+		formalOK := earlySt.Family != "mlx-lm" || len(earlySt.Command) <= 1 || preparation.IsFormalMLXStartupArgs(earlySt.Command[1:]) == req.Formal
+		if !(formalOK && earlySt.Candidate == slug && earlySt.LANAccess == req.LANAccess && (req.Port == 0 || req.Port == cmp.Or(earlySt.Port, portFromEndpoint(earlySt.Endpoint)))) {
+			earlyErr = Err("engine_candidate_mismatch")
 		}
-		return standaloneLaunchTarget{}, state, Err("engine_candidate_mismatch"), true
-	}
-	if _, busy := s.preparingServices[serviceID]; busy {
-		return standaloneLaunchTarget{}, EngineState{}, Err("engine_candidate_mismatch"), true
-	}
-	if s.preparingServices == nil {
-		s.preparingServices = map[string]preparingService{}
-	}
-	budget := s.checkServiceMemoryBudgetWithArgsLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg)
-	if budget.Known && !budget.Enough {
-		return standaloneLaunchTarget{}, EngineState{}, &ApiError{
-			Code: "insufficient_memory",
-			Message: l10n.TRf("core.engine.err.insufficient_memory",
-				"required", fmt.Sprintf("%.1f", budget.EstimatedGB), "remaining", fmt.Sprintf("%.1f", budget.RemainingGB)),
-			Details: map[string]any{"required_gb": budget.EstimatedGB, "remaining_gb": budget.RemainingGB, "available_gb": budget.AvailableGB, "used_gb": budget.UsedGB},
-		}, true
-	}
-	s.preparingServices[serviceID] = preparingService{estimatedMemoryGB: budget.EstimatedGB, gpuLayers: cloneValPtr(req.GPULayers)}
-	return standaloneLaunchTarget{
-		workspace: *w, modelEntry: reg.models[mIdx], engEntry: reg.engines[eIdx], budget: budget, occupied: s.occupiedPortsLocked(),
-	}, EngineState{}, nil, false
-}
-
-func (s *Service) resolveStandaloneStartup(ctx context.Context, target standaloneLaunchTarget, req StandaloneStartRequest, serveDir, bindHost string) (Startup, int, *ApiError) {
-	if ctx.Err() != nil {
-		return Startup{}, 0, Err("cancelled")
-	}
-	port, portErr := s.reserveStandalonePort(bindHost, req.Port)
-	if portErr != nil {
-		return Startup{}, 0, portErr
-	}
-	fail := func(e *ApiError) (Startup, int, *ApiError) { s.releaseReservedPort(port); return Startup{}, 0, e }
-	opts := preparation.ServePrepareOptions{
-		ModelPath: target.modelEntry.path, ContextSize: int(req.ContextSize), Port: &port, OutDir: serveDir, Formal: req.Formal, SkipWritePlan: true,
-	}
-	switch {
-	case target.engEntry.installation != "":
-		opts.InstallationPath = target.engEntry.installation
-	case runtime.GOOS == "windows":
-		if target.engEntry.receipt == "" {
-			return fail(Err("runtime_receipt_missing"))
-		}
-		opts.RuntimeReceiptPath = target.engEntry.receipt
+	case preparing:
+		earlyErr = Err("engine_candidate_mismatch")
 	default:
-		opts.EnginePath = target.engEntry.path
+		if budget = s.checkServiceMemoryBudgetWithArgsLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg); budget.Known && !budget.Enough {
+			earlyErr = &ApiError{
+				Code: "insufficient_memory", Message: l10n.TRf("core.engine.err.insufficient_memory", "required", fmt.Sprintf("%.1f", budget.EstimatedGB), "remaining", fmt.Sprintf("%.1f", budget.RemainingGB)),
+				Details: map[string]any{"required_gb": budget.EstimatedGB, "remaining_gb": budget.RemainingGB, "available_gb": budget.AvailableGB, "used_gb": budget.UsedGB},
+			}
+		} else {
+			mapPut(&s.preparingServices, serviceID, preparingService{budget.EstimatedGB, cloneValPtr(req.GPULayers)})
+			ws, occupied = *w, s.occupiedPortsLocked()
+		}
 	}
-	plan, prepErr := runTrackedExec(s, ctx, func(callCtx context.Context) (preparation.ServePlan, error) { return prepareServePlan(callCtx, opts) })
-	if isPreparationCancelled(ctx, prepErr) {
-		return fail(Err("cancelled"))
+	s.mu.Unlock()
+	s.settingsMu.Unlock()
+	if ws == "" {
+		return earlySt, Startup{}, earlyErr
 	}
-	if prepErr != nil {
-		return fail(servePrepareErrorToAPI(ctx, prepErr))
-	}
-	if len(plan.Argv) == 0 || plan.Validate() != nil {
-		return fail(Err("cli_error"))
-	}
-	args := slices.Clone(plan.Argv[1:])
-	return Startup{
-		Kind: "direct_process", Path: plan.Argv[0], Args: args, Family: plan.Family, Adapter: plan.Adapter,
-		Local: plan.Local, WorkingDirectory: plan.WorkingDirectory, Environment: plan.Environment,
-		Endpoint: plan.Endpoint, ModelPath: plan.ModelPath, ModelKind: plan.ModelKind,
-		ServedModel: defaultServedModelForFamily(plan.Family, plan.ModelPath, args), ContextSize: plan.ContextSize,
-		WebUIDisabled: slices.ContainsFunc(args, func(a string) bool { return a == "--no-webui" || strings.HasPrefix(a, "--no-webui=") }),
-	}, port, nil
-}
-
-func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartRequest, sweepID string) (EngineState, Startup, *ApiError) {
-	req.Model, req.Engine = strings.TrimSpace(req.Model), strings.TrimSpace(req.Engine)
-	if apiErr := validateStandaloneStartRequest(req); apiErr != nil {
-		return EngineState{}, Startup{}, apiErr
-	}
-	if ctx.Err() != nil {
-		return EngineState{}, Startup{}, Err("cancelled")
-	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", req.Model, req.Engine, req.ContextSize)))
-	slug := fmt.Sprintf("%s-%s-%d-%s", sanitizeSlugPart(req.Model, 32), sanitizeSlugPart(req.Engine, 24), req.ContextSize, hex.EncodeToString(sum[:4]))
-	serviceID := ServiceIDFor(req.Model, req.Engine)
-	target, earlyState, earlyErr, shouldReturn := s.admitStandaloneLaunch(ctx, req, slug, serviceID, sweepID)
-	if shouldReturn {
-		return earlyState, Startup{}, earlyErr
-	}
-	defer func() {
-		s.mu.Lock()
-		delete(s.preparingServices, serviceID)
-		s.mu.Unlock()
-	}()
+	defer s.withLock(func() { delete(s.preparingServices, serviceID) })
 	bindHost := pickStr(req.LANAccess, "0.0.0.0", "127.0.0.1")
-	if req.Port > 0 && (target.occupied[req.Port] || checkBindPortAvailable(bindHost, req.Port) != nil) {
+	if req.Port > 0 && (occupied[req.Port] || checkBindPortAvailable(bindHost, req.Port) != nil) {
 		return EngineState{}, Startup{}, portInUseError(req.Port)
 	}
-	for _, p := range []string{filepath.Join(target.workspace, "serve"), filepath.Join(target.workspace, "serve", slug)} {
-		if info, err := os.Lstat(p); (err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.IsDir())) || (err != nil && !os.IsNotExist(err)) {
+	for _, p := range []string{filepath.Join(ws, "serve"), filepath.Join(ws, "serve", slug)} {
+		if _, err := statCleanDir(p); err != nil {
 			return EngineState{}, Startup{}, Err("invalid_input")
 		}
 	}
-	serveDir, err := Resolve(target.workspace, filepath.Join("serve", slug))
-	if err != nil {
-		return EngineState{}, Startup{}, Err("invalid_input")
+	serveDir, err := Resolve(ws, filepath.Join("serve", slug))
+	if err != nil || ctx.Err() != nil {
+		return EngineState{}, Startup{}, Err(pickStr(err != nil, "invalid_input", "cancelled"))
 	}
-	startup, reservedPort, apiErr := s.resolveStandaloneStartup(ctx, target, req, serveDir, bindHost)
-	if apiErr != nil {
-		return EngineState{}, Startup{}, apiErr
+	reservedPort, portErr := s.reserveStandalonePort(bindHost, req.Port)
+	if portErr != nil {
+		return EngineState{}, Startup{}, portErr
 	}
 	defer func() {
 		if reservedPort > 0 {
 			s.releaseReservedPort(reservedPort)
 		}
 	}()
-	if ctx.Err() != nil {
+	opts := preparation.ServePrepareOptions{ModelPath: mod.path, ContextSize: int(req.ContextSize), Port: &reservedPort, OutDir: serveDir, Formal: req.Formal, SkipWritePlan: true, InstallationPath: eng.installation}
+	if eng.installation == "" {
+		if runtime.GOOS == "windows" {
+			if eng.receipt == "" {
+				return EngineState{}, Startup{}, Err("runtime_receipt_missing")
+			}
+			opts.RuntimeReceiptPath = eng.receipt
+		} else {
+			opts.EnginePath = eng.path
+		}
+	}
+	plan, prepErr := runTrackedExec(s, ctx, func(c context.Context) (preparation.ServePlan, error) { return prepareServePlan(c, opts) })
+	switch {
+	case prepErr != nil:
+		return EngineState{}, Startup{}, pick(isPreparationCancelled(ctx, prepErr), Err("cancelled"), servePrepareErrorToAPI(ctx, prepErr))
+	case len(plan.Argv) == 0 || plan.Validate() != nil:
+		return EngineState{}, Startup{}, Err("cli_error")
+	case ctx.Err() != nil:
 		return EngineState{}, Startup{}, Err("cancelled")
 	}
-	reqForApply := req
-	if req.Formal && strings.TrimSpace(startup.Family) == "mlx-lm" {
-		cleanedExtra, _ := SanitizeExtraArgs(req.ExtraArgs)
-		formalExtra, formalErr := preparation.PrepareFormalMLXExtraArgs(cleanedExtra)
-		if formalErr != nil {
-			return EngineState{}, Startup{}, servePrepareErrorToAPI(context.Background(), formalErr)
-		}
-		reqForApply.ExtraArgs = formalExtra
+	args := slices.Clone(plan.Argv[1:])
+	st := Startup{
+		Kind: "direct_process", Path: plan.Argv[0], Args: args, Family: plan.Family, Adapter: plan.Adapter,
+		Local: plan.Local, WorkingDirectory: plan.WorkingDirectory, Environment: plan.Environment,
+		Endpoint: plan.Endpoint, ModelPath: plan.ModelPath, ModelKind: plan.ModelKind,
+		ServedModel: defaultServedModelForFamily(plan.Family, plan.ModelPath, args), ContextSize: plan.ContextSize,
+		WebUIDisabled: slices.ContainsFunc(args, func(a string) bool { return a == "--no-webui" || strings.HasPrefix(a, "--no-webui=") }),
 	}
-	startup, lanErr := applyLANAccess(applyStandaloneArgs(startup, reqForApply), serveDir, req.LANAccess)
+	reqApply := req
+	if req.Formal && strings.TrimSpace(st.Family) == "mlx-lm" {
+		cleaned, _ := SanitizeExtraArgs(req.ExtraArgs)
+		formalExtra, fErr := preparation.PrepareFormalMLXExtraArgs(cleaned)
+		if fErr != nil {
+			return EngineState{}, Startup{}, servePrepareErrorToAPI(context.Background(), fErr)
+		}
+		reqApply.ExtraArgs = formalExtra
+	}
+	st, lanErr := applyLANAccess(applyStandaloneArgs(st, reqApply), serveDir, req.LANAccess)
 	if lanErr != nil {
 		return EngineState{}, Startup{}, lanErr
 	}
-	startup.ServiceID, startup.SweepID, startup.EstimatedMemoryGB = serviceID, strings.TrimSpace(sweepID), target.budget.EstimatedGB
+	st.ServiceID, st.SweepID, st.EstimatedMemoryGB = serviceID, strings.TrimSpace(sweepID), budget.EstimatedGB
 	s.releaseDBMemoryForModel(ctx)
-	state, startErr := s.startManagedServiceLocked(startup, slug, serviceID, reservedPort, target.workspace)
+	state, startErr := s.startManagedServiceLocked(st, slug, serviceID, reservedPort, ws)
 	if startErr != nil {
 		return state, Startup{}, startErr
 	}
-	if reservedPort > 0 {
-		s.mu.Lock()
+	s.withLock(func() {
 		delete(s.reservedPorts, reservedPort)
-		s.mu.Unlock()
-		if state.Port != reservedPort {
-			releaseProcessPort(reservedPort)
-		}
-		reservedPort = 0
+		s.clearExitNoticesForServiceLocked(serviceID, req.Model, req.Engine)
+	})
+	if state.Port != reservedPort {
+		releaseProcessPort(reservedPort)
 	}
-	s.mu.Lock()
-	s.clearExitNoticesForServiceLocked(serviceID, req.Model, req.Engine)
-	s.mu.Unlock()
-	return state, startup, nil
+	reservedPort = 0
+	if sweepID == "" && st.Path != "" {
+		_ = s.SaveServicePreset(buildServicePreset(req, req.Model, req.Engine, st.Family, st.ExtraArgs))
+	}
+	return state, st, nil
 }
-
-// --- Local Node Owner Bridge ---
 
 type localOwnerBridge struct {
 	mu                   sync.Mutex
@@ -2154,85 +1664,65 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 	if cfg == nil {
 		return nil, nil
 	}
-	sockPath := localnode.ResolveSocketPath(cfg.StateDir, cfg.SocketPath)
 	client, err := localnode.EnsureDaemon(ctx, *cfg)
 	if err != nil {
 		return nil, err
 	}
 	kind := cmp.Or(strings.TrimSpace(cfg.ClientKind), localnode.ClientKindStudio)
-	clientID := strings.TrimSpace(cfg.ClientID)
-	if clientID == "" {
-		clientID = pickStr(kind == localnode.ClientKindCLI, "cli-", "studio-") + uuid()
-	}
-	if _, err := client.RegisterClient(ctx, clientID, kind); err != nil {
+	cid := cmp.Or(strings.TrimSpace(cfg.ClientID), pickStr(kind == localnode.ClientKindCLI, "cli-", "studio-")+uuid())
+	if _, err := client.RegisterClient(ctx, cid, kind); err != nil {
 		_ = client.Close()
 		return nil, err
 	}
-	return &localOwnerBridge{socketPath: sockPath, clientID: clientID, client: client}, nil
+	return &localOwnerBridge{socketPath: localnode.ResolveSocketPath(cfg.StateDir, cfg.SocketPath), clientID: cid, client: client}, nil
 }
-
-func (b *localOwnerBridge) dialReadClient(ctx context.Context) (*localnode.Client, *ApiError) {
+func (b *localOwnerBridge) withReadClient(ctx context.Context, fn func(*localnode.Client) error) *ApiError {
 	if b == nil {
-		return nil, apiErrorWithDetail("not_found", "local node owner is not configured")
+		return apiErrorWithDetail("not_found", "local node owner is not configured")
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return nil, Err("cancelled")
+		return Err("cancelled")
 	}
-	b.mu.Lock()
-	closed, sockPath := b.closed, b.socketPath
-	b.mu.Unlock()
-	if closed {
-		return nil, Err("service_closing")
+	closed, sock := withMu(&b.mu, func() bool { return b.closed }), withMu(&b.mu, func() string { return b.socketPath })
+	if closed || sock == "" {
+		return pick(closed, Err("service_closing"), apiErrorWithDetail("not_found", "local node owner socket is not configured"))
 	}
-	if sockPath == "" {
-		return nil, apiErrorWithDetail("not_found", "local node owner socket is not configured")
-	}
-	rc, err := localnode.Dial(ctx, sockPath)
+	rc, err := localnode.Dial(ctx, sock)
 	if err != nil {
-		return nil, localOwnerRPCError(err)
+		return localOwnerRPCError(err)
 	}
-	return rc, nil
+	defer func() { _ = rc.Close() }()
+	return localOwnerRPCError(fn(rc))
 }
-
 func (b *localOwnerBridge) syncBusIfChanged(ctx context.Context, bus *EventBus) error {
 	if b == nil {
 		return nil
 	}
-	rc, apiErr := b.dialReadClient(ctx)
-	if apiErr != nil {
-		return apiErr
+	var ping localnode.PingResult
+	if err := b.withReadClient(ctx, func(rc *localnode.Client) (e error) { ping, e = rc.Ping(ctx); return e }); err != nil {
+		return err
 	}
-	defer func() { _ = rc.Close() }()
-	ping, err := rc.Ping(ctx)
-	if err != nil {
-		return localOwnerRPCError(err)
-	}
-	b.mu.Lock()
-	changed := false
-	if !b.hasObserved || b.lastPID != ping.PID || b.lastTicks != ping.StartTicks {
-		b.hasObserved, b.lastPID, b.lastTicks, b.lastRevision, changed = true, ping.PID, ping.StartTicks, ping.Revision, true
-	} else if ping.Revision > b.lastRevision {
-		b.lastRevision, changed = ping.Revision, true
-	}
-	b.mu.Unlock()
-	if changed && bus != nil {
+	if withMu(&b.mu, func() bool {
+		changed := !b.hasObserved || b.lastPID != ping.PID || b.lastTicks != ping.StartTicks || ping.Revision > b.lastRevision
+		if changed {
+			b.hasObserved, b.lastPID, b.lastTicks, b.lastRevision = true, ping.PID, ping.StartTicks, ping.Revision
+		}
+		return changed
+	}) && bus != nil {
 		_ = bus.Publish("services.state", map[string]any{"source": "local_owner", "daemon_pid": ping.PID, "revision": ping.Revision})
 	}
 	return nil
 }
-
 func (b *localOwnerBridge) disconnect(ctx context.Context, stopOwned bool) error {
 	if b == nil {
 		return nil
 	}
+	var client *localnode.Client
+	var cid string
 	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		return nil
+	if !b.closed {
+		b.closed, client, cid, b.client = true, b.client, b.clientID, nil
 	}
-	b.closed = true
-	client, clientID := b.client, b.clientID
-	b.client = nil
 	b.mu.Unlock()
 	if client == nil {
 		return nil
@@ -2243,48 +1733,36 @@ func (b *localOwnerBridge) disconnect(ctx context.Context, stopOwned bool) error
 		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 	}
-	res, err := client.ClientDisconnect(ctx, clientID, stopOwned)
-	if err != nil {
+	if res, err := client.ClientDisconnect(ctx, cid, stopOwned); err != nil {
 		return fmt.Errorf("local owner disconnect: %w", err)
-	}
-	if len(res.FailedServices) > 0 {
+	} else if len(res.FailedServices) > 0 {
 		return fmt.Errorf("local owner disconnect failed to stop %d service(s): %v", len(res.FailedServices), res.FailedServices)
 	}
 	return nil
 }
-
 func (s *Service) HasLocalOwner() bool { return s != nil && s.localOwner != nil }
-
-func (s *Service) checkLocalServiceStopAllowed() *ApiError {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
-		return apiErr
-	}
-	if s.runsActiveLocked() {
-		return Err("run_active")
-	}
-	return nil
+func (s *Service) guardLocalOwnerStop() *ApiError {
+	return withMu(&s.mu, func() *ApiError {
+		return cmp.Or(s.sweepBlocksLocked(""), pick(s.runsActiveLocked(), Err("run_active"), (*ApiError)(nil)))
+	})
 }
-
 func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (localnode.ServiceRecord, *ApiError) {
 	id := strings.TrimSpace(serviceID)
-	if id == "" {
+	switch {
+	case id == "":
 		return localnode.ServiceRecord{}, Err("invalid_request")
-	}
-	if apiErr := s.checkLocalServiceStopAllowed(); apiErr != nil {
-		return localnode.ServiceRecord{}, apiErr
-	}
-	if s == nil || s.localOwner == nil {
+	case s == nil || s.localOwner == nil:
 		return localnode.ServiceRecord{}, apiErrorWithDetail("not_found", "local node owner is not configured")
-	}
-	if ctx != nil && ctx.Err() != nil {
+	case ctx != nil && ctx.Err() != nil:
 		return localnode.ServiceRecord{}, Err("cancelled")
 	}
-	s.localOwner.mu.Lock()
-	closed, client := s.localOwner.closed, s.localOwner.client
-	s.localOwner.mu.Unlock()
-	if closed || client == nil {
+	if err := s.guardLocalOwnerStop(); err != nil {
+		return localnode.ServiceRecord{}, err
+	}
+	client := withMu(&s.localOwner.mu, func() *localnode.Client {
+		return pick(s.localOwner.closed, (*localnode.Client)(nil), s.localOwner.client)
+	})
+	if client == nil {
 		return localnode.ServiceRecord{}, Err("service_closing")
 	}
 	rec, err := client.StopService(ctx, id)
@@ -2292,123 +1770,90 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 		return rec, localOwnerRPCError(err)
 	}
 	if s.Bus != nil {
-		services := s.ManagedServices()
-		if owned, err := s.listLocalOwnedServices(ctx); err == nil {
-			services = mergeLocalOwnedServices(services, owned)
+		svcs := s.ManagedServices()
+		if owned, e := client.ListServices(ctx); e == nil {
+			svcs = mergeLocalOwnedServices(svcs, owned)
 		}
-		_ = s.Bus.Publish("services.state", map[string]any{"services": services})
+		s.pub("services.state", map[string]any{"services": svcs})
 	}
 	return rec, nil
 }
-
 func (s *Service) StopAllLocalOwnedServices(ctx context.Context) *ApiError {
-	if apiErr := s.checkLocalServiceStopAllowed(); apiErr != nil {
-		return apiErr
+	if err := s.guardLocalOwnerStop(); err != nil {
+		return err
 	}
-	services, apiErr := s.listLocalOwnedServices(ctx)
-	if apiErr != nil {
-		return apiErr
+	var svcs []localnode.ServiceRecord
+	if err := s.localOwner.withReadClient(ctx, func(rc *localnode.Client) (e error) { svcs, e = rc.ListServices(ctx); return e }); err != nil {
+		return err
 	}
-	for _, rec := range services {
-		if rec.State == localnode.ServiceStateRunning || rec.State == localnode.ServiceStateStarting {
-			if _, stopErr := s.StopLocalOwnedService(ctx, rec.ServiceID); stopErr != nil {
-				return stopErr
+	for _, r := range svcs {
+		if r.State == localnode.ServiceStateRunning || r.State == localnode.ServiceStateStarting {
+			if _, err := s.StopLocalOwnedService(ctx, r.ServiceID); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
 }
-
-func withLocalOwnerRead[T any](s *Service, ctx context.Context, fn func(*localnode.Client) ([]T, error)) ([]T, *ApiError) {
-	if s == nil || s.localOwner == nil {
-		return nil, apiErrorWithDetail("not_found", "local node owner is not configured")
-	}
-	rc, apiErr := s.localOwner.dialReadClient(ctx)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-	defer func() { _ = rc.Close() }()
-	items, err := fn(rc)
-	if err != nil {
-		return nil, localOwnerRPCError(err)
-	}
-	if items == nil {
-		return []T{}, nil
-	}
-	return items, nil
-}
-
-func (s *Service) listLocalOwnedServices(ctx context.Context) ([]localnode.ServiceRecord, *ApiError) {
-	return withLocalOwnerRead(s, ctx, func(rc *localnode.Client) ([]localnode.ServiceRecord, error) { return rc.ListServices(ctx) })
-}
-
 func (s *Service) mergeLocalOwnerIntoSlice(slice *NodeRuntimeSlice) error {
-	services, apiErr := s.listLocalOwnedServices(s.ctx)
-	if apiErr != nil {
-		return apiErr
-	}
-	jobs, apiErr := withLocalOwnerRead(s, s.ctx, func(rc *localnode.Client) ([]localnode.JobRecord, error) { return rc.ListJobs(s.ctx) })
-	if apiErr != nil {
-		return apiErr
-	}
-	slice.Services = mergeLocalOwnedServices(slice.Services, services)
-	if len(jobs) > 0 {
-		ownedIDs, out := make(map[string]struct{}, len(jobs)), make([]RunTask, 0, len(jobs)+len(slice.Tasks))
-		for _, job := range jobs {
-			task := RunTask{TaskId: job.JobID, Kind: "run", State: job.State, Queued: job.State == localnode.JobStateQueued, CreatedAt: job.CreatedAt}
-			if job.UpdatedAt != "" && (job.State == localnode.JobStateCompleted || job.State == localnode.JobStateCancelled) {
-				task.FinishedAt = ptr(job.UpdatedAt)
-			}
-			ownedIDs[task.TaskId], out = struct{}{}, append(out, task)
+	var svcs []localnode.ServiceRecord
+	var jobs []localnode.JobRecord
+	if err := s.localOwner.withReadClient(s.ctx, func(rc *localnode.Client) (e error) {
+		if svcs, e = rc.ListServices(s.ctx); e == nil {
+			jobs, e = rc.ListJobs(s.ctx)
 		}
-		for _, task := range slice.Tasks {
-			if _, dup := ownedIDs[task.TaskId]; !dup {
-				out = append(out, task)
-			}
-		}
-		slice.Tasks = out
+		return e
+	}); err != nil {
+		return err
 	}
+	slice.Services = mergeLocalOwnedServices(slice.Services, svcs)
+	if len(jobs) == 0 {
+		return nil
+	}
+	owned, out := make(map[string]bool, len(jobs)), make([]RunTask, 0, len(jobs)+len(slice.Tasks))
+	for _, j := range jobs {
+		t := RunTask{TaskId: j.JobID, Kind: "run", State: j.State, Queued: j.State == localnode.JobStateQueued, CreatedAt: j.CreatedAt}
+		if j.UpdatedAt != "" && (j.State == localnode.JobStateCompleted || j.State == localnode.JobStateCancelled) {
+			t.FinishedAt = ptr(j.UpdatedAt)
+		}
+		owned[t.TaskId], out = true, append(out, t)
+	}
+	for _, t := range slice.Tasks {
+		if !owned[t.TaskId] {
+			out = append(out, t)
+		}
+	}
+	slice.Tasks = out
 	return nil
 }
-
 func mergeLocalOwnedServices(existing []EngineState, owned []localnode.ServiceRecord) []EngineState {
 	if len(owned) == 0 {
 		return existing
 	}
-	existingByID := make(map[string]EngineState, len(existing))
+	byID, seen, out := make(map[string]EngineState, len(existing)), make(map[string]bool, len(owned)), make([]EngineState, 0, len(owned)+len(existing))
 	for _, svc := range existing {
 		if svc.ServiceID != "" {
-			existingByID[svc.ServiceID] = svc
+			byID[svc.ServiceID] = svc
 		}
 	}
-	activeOwnedIDs, out := make(map[string]struct{}, len(owned)), make([]EngineState, 0, len(owned)+len(existing))
-	for _, rec := range owned {
-		if rec.State != localnode.ServiceStateRunning && rec.State != localnode.ServiceStateStarting {
+	for _, r := range owned {
+		if r.State != localnode.ServiceStateRunning && r.State != localnode.ServiceStateStarting {
 			continue
 		}
-		activeOwnedIDs[rec.ServiceID] = struct{}{}
-		var cmd []string
-		if rec.Cmd != "" {
-			cmd = append([]string{rec.Cmd}, rec.Args...)
+		seen[r.ServiceID] = true
+		p := EngineState{ServiceID: r.ServiceID, StartTicks: r.StartTicks, Local: true, Adopted: r.Adopted, Origin: EngineOriginStandalone, Executable: r.Cmd, Command: pick(r.Cmd != "", append([]string{r.Cmd}, r.Args...), nil), StartedAt: r.CreatedAt, State: r.State, Pid: r.PID}
+		if prev, ok := byID[r.ServiceID]; ok {
+			p.Endpoint, p.Port, p.Model, p.ServedModel = cmp.Or(p.Endpoint, prev.Endpoint), cmp.Or(p.Port, prev.Port), cmp.Or(p.Model, prev.Model), cmp.Or(p.ServedModel, prev.ServedModel)
 		}
-		projected := EngineState{
-			ServiceID: rec.ServiceID, StartTicks: rec.StartTicks, Local: true, Adopted: rec.Adopted,
-			Origin: EngineOriginStandalone, Executable: rec.Cmd, Command: cmd, StartedAt: rec.CreatedAt, State: rec.State, Pid: rec.PID,
-		}
-		if prev, ok := existingByID[rec.ServiceID]; ok {
-			projected.Endpoint, projected.Port = cmp.Or(projected.Endpoint, prev.Endpoint), cmp.Or(projected.Port, prev.Port)
-			projected.Model, projected.ServedModel = cmp.Or(projected.Model, prev.Model), cmp.Or(projected.ServedModel, prev.ServedModel)
-		}
-		out = append(out, projected)
+		out = append(out, p)
 	}
 	for _, svc := range existing {
-		if _, dup := activeOwnedIDs[svc.ServiceID]; !dup {
+		if !seen[svc.ServiceID] {
 			out = append(out, svc)
 		}
 	}
 	return out
 }
-
 func localOwnerRPCError(err error) *ApiError {
 	if err == nil {
 		return nil
@@ -2422,10 +1867,7 @@ func localOwnerRPCError(err error) *ApiError {
 			return apiErrorWithDetail(code, msg)
 		}
 	}
-	for _, reason := range []string{
-		localnode.ErrServiceAlreadyRunning.Error(), localnode.ErrServiceStarting.Error(),
-		localnode.ErrServiceNotRunning.Error(), localnode.ErrJobAlreadyExists.Error(), localnode.ErrClientIDInUse.Error(),
-	} {
+	for _, reason := range []string{localnode.ErrServiceAlreadyRunning.Error(), localnode.ErrServiceStarting.Error(), localnode.ErrServiceNotRunning.Error(), localnode.ErrJobAlreadyExists.Error(), localnode.ErrClientIDInUse.Error()} {
 		if strings.Contains(msg, reason) {
 			return Conflict(reason)
 		}

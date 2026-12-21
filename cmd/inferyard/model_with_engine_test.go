@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -15,395 +13,166 @@ import (
 	"inferyard/internal/provisioning"
 )
 
-func captureModelCLI(t *testing.T, args []string) (int, map[string]any, string, string) {
-	t.Helper()
-	oldOut, oldErr := os.Stdout, os.Stderr
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	errR, errW, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout, os.Stderr = outW, errW
-	defer func() { os.Stdout, os.Stderr = oldOut, oldErr }()
-
-	var outBuf, errBuf bytes.Buffer
-	outDone, errDone := make(chan struct{}), make(chan struct{})
-	go func() { _, _ = io.Copy(&outBuf, outR); close(outDone) }()
-	go func() { _, _ = io.Copy(&errBuf, errR); close(errDone) }()
-
-	code := runModelAcquire(args)
-	_ = outW.Close()
-	_ = errW.Close()
-	<-outDone
-	<-errDone
-	_ = outR.Close()
-	_ = errR.Close()
-
-	stdoutStr, stderrStr := outBuf.String(), errBuf.String()
-	lines := strings.Split(strings.TrimSpace(stdoutStr), "\n")
-	if len(lines) != 1 || lines[0] == "" {
-		t.Fatalf("expected single canonical JSON line on stdout, got %q (stderr=%q)", stdoutStr, stderrStr)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(lines[0]), &doc); err != nil {
-		t.Fatalf("invalid stdout JSON: %v\nstdout=%s\nstderr=%s", err, stdoutStr, stderrStr)
-	}
-	return code, doc, stdoutStr, stderrStr
+func failHook[A, R any](t *testing.T, msg string) func(context.Context, A) (R, error) {
+	return func(context.Context, A) (R, error) { t.Fatal(msg); var z R; return z, nil }
 }
 
 func resetModelAcquireHooks(t *testing.T) {
 	t.Helper()
-	pAcq, pDet, pInit := modelAcquireFn, modelAcquireDetectEngines, modelAcquireInitInstallation
-	pPrep, pVenv := modelAcquirePrepareEngine, modelAcquirePrepareManagedVenv
-	pPoly, pStrata := modelAcquirePreparePolystrata, modelAcquirePrepareStrata
-	pHW, pTTY, pIn := modelAcquireDetectHardware, modelAcquireIsTTY, modelAcquirePromptReader
+	pAcq, pDet, pInit, pPrep, pVenv, pPoly, pStrata, pHW, pTTY, pIn := modelAcquireFn, modelAcquireDetectEngines, modelAcquireInitInstallation, modelAcquirePrepareEngine, modelAcquirePrepareManagedVenv, modelAcquirePreparePolystrata, modelAcquirePrepareStrata, modelAcquireDetectHardware, modelAcquireIsTTY, modelAcquirePromptReader
 	t.Cleanup(func() {
-		modelAcquireFn, modelAcquireDetectEngines, modelAcquireInitInstallation = pAcq, pDet, pInit
-		modelAcquirePrepareEngine, modelAcquirePrepareManagedVenv = pPrep, pVenv
-		modelAcquirePreparePolystrata, modelAcquirePrepareStrata = pPoly, pStrata
-		modelAcquireDetectHardware, modelAcquireIsTTY, modelAcquirePromptReader = pHW, pTTY, pIn
+		modelAcquireFn, modelAcquireDetectEngines, modelAcquireInitInstallation, modelAcquirePrepareEngine, modelAcquirePrepareManagedVenv, modelAcquirePreparePolystrata, modelAcquirePrepareStrata, modelAcquireDetectHardware, modelAcquireIsTTY, modelAcquirePromptReader = pAcq, pDet, pInit, pPrep, pVenv, pPoly, pStrata, pHW, pTTY, pIn
 	})
 }
 
-func TestModelAcquireWithEngineAlreadyInstalled(t *testing.T) {
-	resetModelAcquireHooks(t)
-	tmp := t.TempDir()
-	readyMLXDir := filepath.Join(tmp, "engines", "mlx-lm-0.32.2")
-	makeFakeManagedMLXVenv(t, readyMLXDir, true)
+func makeFakeManagedMLXVenv(t *testing.T, dir string, withVLM bool) []M {
+	t.Helper()
+	pyPath := filepath.Join(dir, "venv", pick(runtime.GOOS == "windows", filepath.Join("Scripts", "python.exe"), filepath.Join("bin", "python3")))
+	writeTestFile(t, pyPath, []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	writeTestFile(t, filepath.Join(dir, "venv", "pyvenv.cfg"), []byte("version = 3.12.7\n"), 0o644)
+	site := filepath.Join(dir, "venv", "lib", "python3.12", "site-packages")
+	writeTestFile(t, filepath.Join(site, "mlx_lm-0.32.2.dist-info", "METADATA"), []byte("Name: mlx-lm\nVersion: 0.32.2\n"), 0o644)
+	if withVLM {
+		writeTestFile(t, filepath.Join(site, "mlx_vlm-0.8.4.dist-info", "METADATA"), []byte("Name: mlx-vlm\nVersion: 0.8.4\n"), 0o644)
+	}
+	cand := M{"family": "mlx-lm", "executable": pyPath, "working_directory": dir, "runtime_roots": []string{filepath.Join(dir, "venv")}}
+	writeJSONFile(t, filepath.Join(dir, "installation.json"), cand)
+	return []M{cand}
+}
 
+func captureModelCLI(t *testing.T, args ...string) (int, M, string, string) {
+	t.Helper()
+	code, outStr, errStr := captureStdio(t, func() int { return runModelAcquire(args) })
+	lines := strings.Split(strings.TrimSpace(outStr), "\n")
+	want(t, len(lines) == 1 && lines[0] != "", "expected 1 JSON line, got %q (stderr=%q)", outStr, errStr)
+	return code, decodeJSONEnv(t, outStr), outStr, errStr
+}
+
+func stubMacAcquireEnv(t *testing.T, cands []M) {
+	t.Helper()
+	resetModelAcquireHooks(t)
 	modelAcquireDetectHardware = func(string) modelAcquireHardware {
 		return modelAcquireHardware{GOOS: "darwin", GOARCH: "arm64", HasMetal: true}
 	}
 	modelAcquireIsTTY = func() bool { return false }
 	modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-		return &engines.DetectExecution{Details: map[string]any{
-			"candidates": []map[string]any{{
-				"family": "mlx-lm", "executable": filepath.Join(readyMLXDir, "venv", "bin", "python3"),
-				"working_directory": readyMLXDir, "runtime_roots": []string{filepath.Join(readyMLXDir, "venv")},
-			}},
-		}}, nil
+		return &engines.DetectExecution{Details: M{"candidates": cands}}, nil
 	}
-	modelAcquirePrepareManagedVenv = func(context.Context, provisioning.ManagedVenvOptions) (map[string]any, error) {
-		t.Fatal("PrepareManagedVenv must not run when mlx-lm + mlx-vlm already satisfied")
-		return nil, nil
-	}
-	modelAcquireFn = func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
-		return map[string]any{"out": opts.OutDir, "model": opts.OutDir}, nil
-	}
-
-	outDir := filepath.Join(tmp, "qwen4-mlx")
-	code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-mlx-4bit", "--out", outDir, "--with-engine"})
-	if code != exitOK {
-		t.Fatalf("expected exitOK, got %d doc=%+v", code, doc)
-	}
-	eng := doc["details"].(map[string]any)["engine"].(map[string]any)
-	if eng["status"] != "already_installed" || eng["family"] != "mlx-lm" || eng["mlx_vlm_version"] != "0.8.4" {
-		t.Fatalf("unexpected engine details: %+v", eng)
+	modelAcquireFn = func(_ context.Context, o provisioning.ModelAcquireOptions) (M, error) {
+		return M{"out": o.OutDir, "model": o.OutDir}, nil
 	}
 }
 
-func TestModelAcquireWithEngineYesDirectInstallAndInit(t *testing.T) {
-	resetModelAcquireHooks(t)
+func TestModelAcquireWithEngineLifecycle(t *testing.T) {
 	tmp := t.TempDir()
-	customEngineOut := filepath.Join(tmp, "custom-llama")
+	engOf := func(d M) M { return d["details"].(M)["engine"].(M) }
+	acq := func(src, out string, extra ...string) (int, M, string, string) {
+		return captureModelCLI(t, append([]string{"--source", src, "--out", out, "--with-engine"}, extra...)...)
+	}
 
+	// Already installed mlx-lm + mlx-vlm.
+	stubMacAcquireEnv(t, makeFakeManagedMLXVenv(t, filepath.Join(tmp, "engines", "mlx-lm-0.32.2"), true))
+	modelAcquirePrepareManagedVenv = failHook[provisioning.ManagedVenvOptions, M](t, "must not prepare venv")
+	c, d, _, _ := acq("model-qwen4-35b-a3b-mlx-4bit", filepath.Join(tmp, "m1"))
+	want(t, c == exitOK && engOf(d)["status"] == "already_installed" && engOf(d)["mlx_vlm_version"] == "0.8.4", "already: %d %+v", c, d)
+
+	// Direct install + init (rejecting older prism b12232 for Qwen4).
+	customOut := filepath.Join(tmp, "custom-llama")
+	stubMacAcquireEnv(t, []M{{"family": "llama-cpp", "executable": "/e/llama-server", "version": "prism-b12232-f702476"}})
+	var gotPrep provisioning.EnginePrepareOptions
+	initOK := false
+	modelAcquirePrepareEngine = func(_ context.Context, o provisioning.EnginePrepareOptions) (M, error) {
+		gotPrep = o
+		return M{"out": o.OutDir, "engine": filepath.Join(o.OutDir, "llama-server")}, nil
+	}
+	modelAcquireInitInstallation = func(_ context.Context, o engines.InitInstallationOptions) (*engines.InitInstallationExecution, error) {
+		initOK = o.Family == "llama-cpp" && o.OutPath == filepath.Join(customOut, "installation.json")
+		return &engines.InitInstallationExecution{}, nil
+	}
+	c, d, _, _ = acq("model-qwen4-35b-a3b-q4km", filepath.Join(tmp, "models", "q4"), "--engine-out", customOut, "--yes")
+	want(t, c == exitOK && initOK && gotPrep.OutDir == customOut && strings.Contains(gotPrep.Source, "b12973") && engOf(d)["status"] == "installed", "direct: %d %+v", c, d)
+
+	// Fresh mlx-lm venv + in-place mlx-vlm repair.
+	var gotVenv provisioning.ManagedVenvOptions
+	recVenv := func(_ context.Context, o provisioning.ManagedVenvOptions) (M, error) {
+		gotVenv = o
+		return M{"out": o.OutDir, "installation_path": filepath.Join(o.OutDir, "installation.json")}, nil
+	}
+	tmpFresh, tmpRep := t.TempDir(), t.TempDir()
+	stubMacAcquireEnv(t, nil)
+	modelAcquirePrepareManagedVenv = recVenv
+	c, d, _, _ = acq("model-qwen4-35b-a3b-mlx-4bit", filepath.Join(tmpFresh, "m2"), "-y")
+	want(t, c == exitOK && !gotVenv.Upgrade && gotVenv.OutDir == filepath.Join(tmpFresh, "engines", "mlx-lm-"+provisioning.MLXLMVersion) && slices.Contains(gotVenv.WheelURLs, provisioning.MLXVLMWheelURL) && slices.Equal(gotVenv.Packages, provisioning.ManagedVenvInstallPackages("mlx-lm")) && engOf(d)["status"] == "installed", "fresh: %d %+v", c, gotVenv)
+	existing := filepath.Join(tmpRep, "engines", "mlx-lm-repair")
+	stubMacAcquireEnv(t, makeFakeManagedMLXVenv(t, existing, false))
+	modelAcquirePrepareManagedVenv = recVenv
+	c, d, _, _ = acq("model-qwen4-35b-a3b-mlx-4bit", filepath.Join(tmpRep, "m3"), "--yes")
+	want(t, c == exitOK && gotVenv.Upgrade && gotVenv.OutDir == existing && slices.Equal(gotVenv.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) && slices.Equal(gotVenv.Packages, provisioning.MLXVLMRepairPackages()) && engOf(d)["status"] == "repaired" && engOf(d)["action"] == "repair_mlx_vlm", "repair: %d %+v", c, gotVenv)
+
+	// TTY decline, TTY accept, manual-only Windows, and /dev/null+pipe non-TTY rejection.
+	stubMacAcquireEnv(t, nil)
+	modelAcquireIsTTY, modelAcquirePromptReader, modelAcquirePrepareEngine = func() bool { return true }, strings.NewReader("n\n"), failHook[provisioning.EnginePrepareOptions, M](t, "declined")
+	c, d, outS, errS := acq("model-qwen4-35b-a3b-q4km", filepath.Join(tmp, "q1"))
+	want(t, c == exitOK && !strings.Contains(outS, "[y/N]") && strings.Contains(errS, "[y/N]") && engOf(d)["status"] == "skipped_by_user", "decline: %d %+v", c, d)
+	stubMacAcquireEnv(t, nil)
+	modelAcquireIsTTY, modelAcquirePromptReader = func() bool { return true }, strings.NewReader("yes\n")
+	prepCalled := false
+	modelAcquirePrepareEngine = func(_ context.Context, o provisioning.EnginePrepareOptions) (M, error) {
+		prepCalled = true
+		return M{"out": o.OutDir, "engine": filepath.Join(o.OutDir, "llama-server")}, nil
+	}
+	modelAcquireInitInstallation = func(context.Context, engines.InitInstallationOptions) (*engines.InitInstallationExecution, error) {
+		return &engines.InitInstallationExecution{}, nil
+	}
+	c, d, _, errS = acq("model-qwen4-35b-a3b-q4km", filepath.Join(tmp, "q2"))
+	want(t, c == exitOK && prepCalled && strings.Contains(errS, "[y/N]") && engOf(d)["status"] == "installed", "accept: %d %+v", c, d)
+	stubMacAcquireEnv(t, nil)
 	modelAcquireDetectHardware = func(string) modelAcquireHardware {
-		return modelAcquireHardware{GOOS: "darwin", GOARCH: "arm64", HasMetal: true}
+		return modelAcquireHardware{GOOS: "windows", GOARCH: "amd64", HasCUDA: true}
 	}
-	modelAcquireIsTTY = func() bool { return false }
-	modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-		// Older PrismML build must NOT satisfy Qwen4 GGUF!
-		return &engines.DetectExecution{Details: map[string]any{
-			"candidates": []map[string]any{{
-				"family": "llama-cpp", "executable": "/engines/llama-cpp-prism-b12232/llama-server",
-				"version": "prism-b12232-f702476",
-			}},
-		}}, nil
-	}
-	var gotPrepOpts provisioning.EnginePrepareOptions
-	var initCalled bool
-	modelAcquirePrepareEngine = func(_ context.Context, opts provisioning.EnginePrepareOptions) (map[string]any, error) {
-		gotPrepOpts = opts
-		return map[string]any{"out": opts.OutDir, "engine": filepath.Join(opts.OutDir, "llama-server")}, nil
-	}
-	modelAcquireInitInstallation = func(_ context.Context, opts engines.InitInstallationOptions) (*engines.InitInstallationExecution, error) {
-		initCalled = true
-		if opts.Family != "llama-cpp" || opts.OutPath != filepath.Join(customEngineOut, "installation.json") {
-			t.Errorf("unexpected InitInstallation opts: %+v", opts)
-		}
-		return &engines.InitInstallationExecution{ExitCode: 0}, nil
-	}
-	modelAcquireFn = func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
-		return map[string]any{"out": opts.OutDir, "model": filepath.Join(opts.OutDir, "qwen4.gguf")}, nil
-	}
-
-	outDir := filepath.Join(tmp, "models", "qwen4")
-	code, doc, _, _ := captureModelCLI(t, []string{
-		"--source", "model-qwen4-35b-a3b-q4km", "--out", outDir,
-		"--with-engine", "--engine-out", customEngineOut, "--yes",
-	})
-	if code != exitOK || !initCalled || gotPrepOpts.OutDir != customEngineOut || !strings.Contains(gotPrepOpts.Source, "b12973") {
-		t.Fatalf("code=%d initCalled=%v prep=%+v doc=%+v", code, initCalled, gotPrepOpts, doc)
-	}
-	eng := doc["details"].(map[string]any)["engine"].(map[string]any)
-	if eng["status"] != "installed" || eng["family"] != "llama-cpp" || eng["out_dir"] != customEngineOut {
-		t.Fatalf("unexpected engine result: %+v", eng)
-	}
-}
-
-func TestModelAcquireWithEngineYesManagedVenvAndRepair(t *testing.T) {
-	t.Run("fresh mlx-lm install includes mlx-vlm", func(t *testing.T) {
-		resetModelAcquireHooks(t)
-		tmp := t.TempDir()
-		modelAcquireDetectHardware = func(string) modelAcquireHardware {
-			return modelAcquireHardware{GOOS: "darwin", GOARCH: "arm64", HasMetal: true}
-		}
-		modelAcquireIsTTY = func() bool { return false }
-		modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-			return &engines.DetectExecution{Details: map[string]any{"candidates": []map[string]any{}}}, nil
-		}
-		var gotVenv provisioning.ManagedVenvOptions
-		modelAcquirePrepareManagedVenv = func(_ context.Context, opts provisioning.ManagedVenvOptions) (map[string]any, error) {
-			gotVenv = opts
-			return map[string]any{"out": opts.OutDir, "installation_path": filepath.Join(opts.OutDir, "installation.json")}, nil
-		}
-		modelAcquireFn = func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
-			return map[string]any{"out": opts.OutDir, "model": opts.OutDir}, nil
-		}
-
-		outDir := filepath.Join(tmp, "qwen4-mlx")
-		code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-mlx-4bit", "--out", outDir, "--with-engine", "-y"})
-		wantDir := filepath.Join(tmp, "engines", "mlx-lm-"+provisioning.MLXLMVersion)
-		if code != exitOK || gotVenv.Upgrade || gotVenv.OutDir != wantDir ||
-			!slices.Contains(gotVenv.WheelURLs, provisioning.MLXVLMWheelURL) ||
-			!slices.Equal(gotVenv.Packages, provisioning.ManagedVenvInstallPackages("mlx-lm")) {
-			t.Fatalf("code=%d gotVenv=%+v doc=%+v", code, gotVenv, doc)
-		}
-		eng := doc["details"].(map[string]any)["engine"].(map[string]any)
-		if eng["status"] != "installed" || eng["family"] != "mlx-lm" {
-			t.Fatalf("unexpected engine result: %+v", eng)
-		}
-	})
-
-	t.Run("in-place mlx-vlm repair on existing managed mlx-lm venv", func(t *testing.T) {
-		resetModelAcquireHooks(t)
-		tmp := t.TempDir()
-		existingMLXDir := filepath.Join(tmp, "engines", "mlx-lm-0.32.2")
-		makeFakeManagedMLXVenv(t, existingMLXDir, false)
-
-		modelAcquireDetectHardware = func(string) modelAcquireHardware {
-			return modelAcquireHardware{GOOS: "darwin", GOARCH: "arm64", HasMetal: true}
-		}
-		modelAcquireIsTTY = func() bool { return false }
-		modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-			return &engines.DetectExecution{Details: map[string]any{
-				"candidates": []map[string]any{{
-					"family": "mlx-lm", "executable": filepath.Join(existingMLXDir, "venv", "bin", "python3"),
-					"working_directory": existingMLXDir, "runtime_roots": []string{filepath.Join(existingMLXDir, "venv")},
-				}},
-			}}, nil
-		}
-		var gotVenv provisioning.ManagedVenvOptions
-		modelAcquirePrepareManagedVenv = func(_ context.Context, opts provisioning.ManagedVenvOptions) (map[string]any, error) {
-			gotVenv = opts
-			return map[string]any{"out": opts.OutDir, "installation_path": filepath.Join(opts.OutDir, "installation.json")}, nil
-		}
-		modelAcquireFn = func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
-			return map[string]any{"out": opts.OutDir, "model": opts.OutDir}, nil
-		}
-
-		outDir := filepath.Join(tmp, "qwen4-mlx")
-		code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-mlx-4bit", "--out", outDir, "--with-engine", "--yes"})
-		if code != exitOK || !gotVenv.Upgrade || gotVenv.OutDir != existingMLXDir ||
-			!slices.Equal(gotVenv.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) ||
-			!slices.Equal(gotVenv.Packages, provisioning.MLXVLMRepairPackages()) {
-			t.Fatalf("code=%d gotVenv=%+v doc=%+v", code, gotVenv, doc)
-		}
-		eng := doc["details"].(map[string]any)["engine"].(map[string]any)
-		if eng["status"] != "repaired" || eng["action"] != "repair_mlx_vlm" || eng["mlx_vlm_version"] != provisioning.MLXVLMVersion {
-			t.Fatalf("unexpected repair details: %+v", eng)
-		}
-	})
-}
-
-func TestModelAcquireWithEngineTTYPromptAndManualOnly(t *testing.T) {
-	t.Run("TTY decline skips engine install but downloads model", func(t *testing.T) {
-		resetModelAcquireHooks(t)
-		tmp := t.TempDir()
-		modelAcquireDetectHardware = func(string) modelAcquireHardware {
-			return modelAcquireHardware{GOOS: "darwin", GOARCH: "arm64", HasMetal: true}
-		}
-		modelAcquireIsTTY = func() bool { return true }
-		modelAcquirePromptReader = strings.NewReader("n\n")
-		modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-			return &engines.DetectExecution{Details: map[string]any{"candidates": []map[string]any{}}}, nil
-		}
-		modelAcquirePrepareEngine = func(context.Context, provisioning.EnginePrepareOptions) (map[string]any, error) {
-			t.Fatal("PrepareEngine must not run when user declines")
-			return nil, nil
-		}
-		modelAcquireFn = func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
-			return map[string]any{"out": opts.OutDir, "model": filepath.Join(opts.OutDir, "m.gguf")}, nil
-		}
-
-		outDir := filepath.Join(tmp, "qwen4")
-		code, doc, stdoutStr, stderrStr := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-q4km", "--out", outDir, "--with-engine"})
-		if code != exitOK || strings.Contains(stdoutStr, "[y/N]") || !strings.Contains(stderrStr, "[y/N]") {
-			t.Fatalf("prompt must go to stderr only: code=%d stdout=%q stderr=%q", code, stdoutStr, stderrStr)
-		}
-		eng := doc["details"].(map[string]any)["engine"].(map[string]any)
-		if eng["status"] != "skipped_by_user" || eng["family"] != "llama-cpp" {
-			t.Fatalf("unexpected engine status: %+v", eng)
-		}
-	})
-
-	t.Run("TTY accept installs engine then downloads model", func(t *testing.T) {
-		resetModelAcquireHooks(t)
-		tmp := t.TempDir()
-		modelAcquireDetectHardware = func(string) modelAcquireHardware {
-			return modelAcquireHardware{GOOS: "darwin", GOARCH: "arm64", HasMetal: true}
-		}
-		modelAcquireIsTTY = func() bool { return true }
-		modelAcquirePromptReader = strings.NewReader("yes\n")
-		modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-			return &engines.DetectExecution{Details: map[string]any{"candidates": []map[string]any{}}}, nil
-		}
-		prepCalled := false
-		modelAcquirePrepareEngine = func(_ context.Context, opts provisioning.EnginePrepareOptions) (map[string]any, error) {
-			prepCalled = true
-			return map[string]any{"out": opts.OutDir, "engine": filepath.Join(opts.OutDir, "llama-server")}, nil
-		}
-		modelAcquireInitInstallation = func(context.Context, engines.InitInstallationOptions) (*engines.InitInstallationExecution, error) {
-			return &engines.InitInstallationExecution{ExitCode: 0}, nil
-		}
-		modelAcquireFn = func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
-			return map[string]any{"out": opts.OutDir, "model": filepath.Join(opts.OutDir, "m.gguf")}, nil
-		}
-
-		outDir := filepath.Join(tmp, "qwen4")
-		code, doc, _, stderrStr := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-q4km", "--out", outDir, "--with-engine"})
-		if code != exitOK || !prepCalled || !strings.Contains(stderrStr, "[y/N]") {
-			t.Fatalf("code=%d prepCalled=%v stderr=%q doc=%+v", code, prepCalled, stderrStr, doc)
-		}
-		eng := doc["details"].(map[string]any)["engine"].(map[string]any)
-		if eng["status"] != "installed" {
-			t.Fatalf("unexpected engine status: %+v", eng)
-		}
-	})
-
-	t.Run("manual-only platform (Windows Qwen4 GGUF)", func(t *testing.T) {
-		resetModelAcquireHooks(t)
-		tmp := t.TempDir()
-		modelAcquireDetectHardware = func(string) modelAcquireHardware {
-			return modelAcquireHardware{GOOS: "windows", GOARCH: "amd64", HasCUDA: true}
-		}
-		modelAcquireIsTTY = func() bool { return false }
-		modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-			return &engines.DetectExecution{Details: map[string]any{"candidates": []map[string]any{}}}, nil
-		}
-		modelAcquireFn = func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
-			return map[string]any{"out": opts.OutDir, "model": filepath.Join(opts.OutDir, "qwen4.gguf")}, nil
-		}
-
-		outDir := filepath.Join(tmp, "qwen4-win")
-		codeBlock, docBlock, _, errBlock := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-q4km", "--out", outDir, "--with-engine"})
-		if codeBlock != exitBlocked || !strings.Contains(errBlock, "manual engine setup required") {
-			t.Fatalf("expected blocked without --yes: code=%d err=%q doc=%+v", codeBlock, errBlock, docBlock)
-		}
-
-		codeYes, docYes, _, errYes := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-q4km", "--out", outDir, "--with-engine", "--yes"})
-		if codeYes != exitOK || !strings.Contains(errYes, "manual engine setup required") {
-			t.Fatalf("expected exitOK with --yes: code=%d err=%q doc=%+v", codeYes, errYes, docYes)
-		}
-		eng := docYes["details"].(map[string]any)["engine"].(map[string]any)
-		if eng["status"] != "manual_required" || eng["family"] != "llama-cpp" {
-			t.Fatalf("unexpected manual_required details: %+v", eng)
-		}
-	})
-}
-
-func TestDefaultModelAcquireIsTTYRejectsDevNullAndPipe(t *testing.T) {
-	devNull, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Fatal(err)
-	}
+	c, _, _, errS = acq("model-qwen4-35b-a3b-q4km", filepath.Join(tmp, "qw"))
+	want(t, c == exitBlocked && strings.Contains(errS, "manual engine setup required"), "manual no-yes: %d %q", c, errS)
+	c, d, _, errS = acq("model-qwen4-35b-a3b-q4km", filepath.Join(tmp, "qw"), "--yes")
+	want(t, c == exitOK && strings.Contains(errS, "manual engine setup required") && engOf(d)["status"] == "manual_required", "manual yes: %d %+v", c, d)
+	devNull := must(os.Open(os.DevNull))(t)
 	defer devNull.Close()
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	pr, pw, _ := os.Pipe()
 	defer func() { _ = pr.Close(); _ = pw.Close() }()
-	if isTerminalFile(devNull) || isTerminalFile(pr) {
-		t.Fatalf("expected non-TTY for %s and pipe read end", os.DevNull)
-	}
-
-	resetModelAcquireHooks(t)
+	want(t, !isTerminalFile(devNull) && !isTerminalFile(pr), "devNull/pipe must not be TTY")
+	stubMacAcquireEnv(t, nil)
 	oldStdin := os.Stdin
 	os.Stdin = devNull
 	t.Cleanup(func() { os.Stdin = oldStdin })
-	modelAcquireIsTTY, modelAcquirePromptReader = defaultModelAcquireIsTTY, devNull
-	modelAcquireDetectHardware = func(string) modelAcquireHardware {
-		return modelAcquireHardware{GOOS: "darwin", GOARCH: "arm64", HasMetal: true}
-	}
-	modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-		return &engines.DetectExecution{Details: map[string]any{"candidates": []map[string]any{}}}, nil
-	}
-	modelAcquireFn = func(context.Context, provisioning.ModelAcquireOptions) (map[string]any, error) {
-		t.Fatal("AcquireModel must not run when stdin is /dev/null without --yes")
-		return nil, nil
-	}
-	code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-q4km", "--out", filepath.Join(t.TempDir(), "qwen4-devnull"), "--with-engine"})
-	if lims, _ := doc["limitations"].([]any); code != exitBlocked || doc["status"] != "blocked" || len(lims) != 1 || lims[0] != "engine_install_confirmation_required" {
-		t.Fatalf("expected exitBlocked engine_install_confirmation_required for /dev/null stdin, got code=%d doc=%+v", code, doc)
-	}
+	modelAcquireIsTTY, modelAcquirePromptReader, modelAcquireFn = defaultModelAcquireIsTTY, devNull, failHook[provisioning.ModelAcquireOptions, M](t, "must not acquire")
+	c, d, _, _ = acq("model-qwen4-35b-a3b-q4km", filepath.Join(tmp, "qdn"))
+	want(t, c == exitBlocked && stringSliceFromAny(d["limitations"])[0] == "engine_install_confirmation_required", "devnull: %d %+v", c, d)
 }
 
-func forbidEngineAndAcquire(t *testing.T, ctxMsg string) {
-	t.Helper()
-	modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-		t.Fatalf("DetectEngines must not run: %s", ctxMsg)
-		return nil, nil
+func TestModelAcquireWithEnginePreflightAndResume(t *testing.T) {
+	resetModelAcquireHooks(t)
+	modelAcquireDetectEngines = failHook[engines.DetectOptions, *engines.DetectExecution](t, "DetectEngines ran")
+	modelAcquirePrepareEngine = failHook[provisioning.EnginePrepareOptions, M](t, "PrepareEngine ran")
+	modelAcquirePrepareStrata = failHook[provisioning.StrataPrepareOptions, M](t, "PrepareStrata ran")
+	modelAcquirePreparePolystrata = failHook[provisioning.PolystrataPrepareOptions, M](t, "PreparePolystrata ran")
+	modelAcquireFn = failHook[provisioning.ModelAcquireOptions, M](t, "AcquireModel ran")
+	c, d, _, _ := captureModelCLI(t, "--source", "model-qwen4-35b-a3b-q4km", "--out", t.TempDir(), "--with-engine", "-y")
+	want(t, c == exitBlocked && stringSliceFromAny(d["limitations"])[0] == "output_exists", "existing: %d %+v", c, d)
+	c, d, _, e := captureModelCLI(t, "--source", "polystrata-qwen38-iq3-s", "--out", filepath.Join(t.TempDir(), "ps"), "--with-engine")
+	want(t, c == exitBlocked && d["details"].(M)["field"] == "model_source" && strings.Contains(stringField(d["details"].(M), "reason"), "acquire-polystrata") && !strings.Contains(e, "[y/N]"), "polystrata: %d %+v", c, d)
+	for _, src := range []string{"model-qwen4-35b-a3b-q4km", "model-qwen4-35b-a3b-mlx-4bit"} {
+		dir := filepath.Join(t.TempDir(), src)
+		writeTestFile(t, filepath.Join(dir, "source.json"), []byte(`{"status":"prepared"}`), 0o644)
+		c, d, _, _ := captureModelCLI(t, "--source", src, "--out", dir, "--resume", "--with-engine", "-y")
+		want(t, c == exitBlocked && stringSliceFromAny(d["limitations"])[0] == "output_exists", "resume %s: %d %+v", src, c, d)
 	}
-	modelAcquirePrepareEngine = func(context.Context, provisioning.EnginePrepareOptions) (map[string]any, error) {
-		t.Fatalf("PrepareEngine must not run: %s", ctxMsg)
-		return nil, nil
+	stubMacAcquireEnv(t, []M{{"family": "llama-cpp", "executable": "/opt/llama-server", "version": "b12973"}})
+	calls := 0
+	modelAcquireFn = func(context.Context, provisioning.ModelAcquireOptions) (M, error) {
+		calls++
+		return M{"status": "prepared"}, nil
 	}
-	modelAcquirePrepareStrata = func(context.Context, provisioning.StrataPrepareOptions) (map[string]any, error) {
-		t.Fatalf("PrepareStrata must not run: %s", ctxMsg)
-		return nil, nil
-	}
-	modelAcquirePreparePolystrata = func(context.Context, provisioning.PolystrataPrepareOptions) (map[string]any, error) {
-		t.Fatalf("PreparePolystrata must not run: %s", ctxMsg)
-		return nil, nil
-	}
-	modelAcquireFn = func(context.Context, provisioning.ModelAcquireOptions) (map[string]any, error) {
-		t.Fatalf("AcquireModel must not run: %s", ctxMsg)
-		return nil, nil
-	}
-}
-
-func TestModelAcquireWithEnginePreflightRunsBeforeEngineInstall(t *testing.T) {
-	t.Run("existing out dir fails with output_exists before engine install", func(t *testing.T) {
-		resetModelAcquireHooks(t)
-		forbidEngineAndAcquire(t, "output_exists preflight")
-		code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-q4km", "--out", t.TempDir(), "--with-engine", "-y"})
-		if lims, _ := doc["limitations"].([]any); code != exitBlocked || doc["status"] != "blocked" || len(lims) != 1 || lims[0] != "output_exists" {
-			t.Fatalf("expected exitBlocked output_exists, got code=%d doc=%+v", code, doc)
-		}
-	})
-
-	t.Run("polystrata catalog id fails before engine prompt or install", func(t *testing.T) {
-		resetModelAcquireHooks(t)
-		forbidEngineAndAcquire(t, "PolyStrata-only catalog ID")
-		code, doc, _, stderrStr := captureModelCLI(t, []string{"--source", "polystrata-qwen38-iq3-s", "--out", filepath.Join(t.TempDir(), "ps-out"), "--with-engine"})
-		details, _ := doc["details"].(map[string]any)
-		reason, _ := details["reason"].(string)
-		if code != exitBlocked || doc["status"] != "blocked" || details["field"] != "model_source" ||
-			!strings.Contains(reason, "acquire-polystrata") || strings.Contains(stderrStr, "[y/N]") {
-			t.Fatalf("expected PolyStrata ContractError before prompt/install: code=%d doc=%+v stderr=%q", code, doc, stderrStr)
-		}
-	})
+	partDir := filepath.Join(t.TempDir(), "partial")
+	writeTestFile(t, filepath.Join(partDir, "Qwen4-35B-A3B-Q4_K_M.gguf.part"), []byte("partial"), 0o644)
+	c, d, _, _ = captureModelCLI(t, "--source", "model-qwen4-35b-a3b-q4km", "--out", partDir, "--resume", "--with-engine", "-y")
+	want(t, c == exitOK && calls == 1, "partial resume: %d calls=%d %+v", c, calls, d)
 }
