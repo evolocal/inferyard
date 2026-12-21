@@ -109,8 +109,15 @@ func TestNormalizationCredentialsAndWindowsACLs(t *testing.T) {
 	}
 }
 
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "node" {
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
 func TestLANDiscoveryHTTPPairInfoAndJoinReject(t *testing.T) {
-	hub, err := remote.NewHub(remote.HubConfig{DataDir: t.TempDir(), ListenAddr: "127.0.0.1:0", UDPJoinAddr: "127.0.0.1:0"})
+	hub, err := remote.NewHub(remote.HubConfig{DataDir: t.TempDir(), ListenAddr: "127.0.0.1:0", UDPJoinAddr: "127.0.0.1:0", CandidateHosts: []string{"127.0.0.1"}})
 	if err != nil {
 		t.Fatalf("NewHub: %v", err)
 	}
@@ -143,13 +150,21 @@ func TestLANDiscoveryHTTPPairInfoAndJoinReject(t *testing.T) {
 	}
 
 	// 3. Join with reject decision returns PairingError{Reason:"pair_rejected"} and writes no creds.
+	joinDone := make(chan struct{})
+	defer close(joinDone)
 	go func() {
-		for range 100 {
+		ticker := time.NewTicker(15 * time.Millisecond)
+		defer ticker.Stop()
+		for {
 			if reqs := hub.PendingPairingRequests(); len(reqs) > 0 {
 				_, _ = hub.DecidePairing(remote.PairingDecision{RequestID: reqs[0].RequestID, Option: remote.PairingReject})
 				return
 			}
-			time.Sleep(15 * time.Millisecond)
+			select {
+			case <-joinDone:
+				return
+			case <-ticker.C:
+			}
 		}
 	}()
 	rejDir := filepath.Join(t.TempDir(), "rejected")
@@ -206,18 +221,20 @@ func TestAutostartRenderInstallAndUninstall(t *testing.T) {
 		t.Fatalf("darwin Uninstall failed: err=%v", err)
 	}
 
-	// Linux systemd + fallback install
-	sdDir := filepath.Join(t.TempDir(), "systemd")
-	hasSD := true
-	lm := &AutostartManager{StateDir: stateDir, GOOS: "linux", HasSystemd: &hasSD, Runner: runner, Directories: map[string]string{"systemd": sdDir}}
-	if res, err := lm.Install(context.Background(), AutostartInstallOptions{Activate: true, Command: cmd}); err != nil || res.Mode != "systemd_user" {
-		t.Fatalf("linux systemd Install: %+v err=%v", res, err)
-	}
-	hasSD = false
-	fbDir := filepath.Join(t.TempDir(), "fb")
-	lm.HasSystemd, lm.Directories = &hasSD, map[string]string{"fallback": fbDir}
-	if res, err := lm.Install(context.Background(), AutostartInstallOptions{Activate: true, Command: cmd}); err != nil || res.Mode != "background_script" {
-		t.Fatalf("linux fallback Install: %+v err=%v", res, err)
+	// Linux systemd + fallback install (ResolveStateDir uses host filepath.Abs, which yields drive-prefixed paths on Windows).
+	if runtime.GOOS != "windows" {
+		sdDir := filepath.Join(t.TempDir(), "systemd")
+		hasSD := true
+		lm := &AutostartManager{StateDir: stateDir, GOOS: "linux", HasSystemd: &hasSD, Runner: runner, Directories: map[string]string{"systemd": sdDir}}
+		if res, err := lm.Install(context.Background(), AutostartInstallOptions{Activate: true, Command: cmd}); err != nil || res.Mode != "systemd_user" {
+			t.Fatalf("linux systemd Install: %+v err=%v", res, err)
+		}
+		hasSD = false
+		fbDir := filepath.Join(t.TempDir(), "fb")
+		lm.HasSystemd, lm.Directories = &hasSD, map[string]string{"fallback": fbDir}
+		if res, err := lm.Install(context.Background(), AutostartInstallOptions{Activate: true, Command: cmd}); err != nil || res.Mode != "background_script" {
+			t.Fatalf("linux fallback Install: %+v err=%v", res, err)
+		}
 	}
 
 	// Windows registry + spawner
@@ -344,9 +361,24 @@ func TestNodeCLIUpgradeVerificationGuardsAndHandoff(t *testing.T) {
 	if m, _ := res.(map[string]any); m["state"] != "restarting" || m["version"] != "2.0.0" {
 		t.Fatalf("unexpected upgrade response: %+v", res)
 	}
-	if pid, _ := agent.LastUpgradedProcess(); pid <= 0 {
+	pid, _ := agent.LastUpgradedProcess()
+	if pid <= 0 {
 		t.Fatalf("expected upgraded PID > 0")
 	}
+	t.Cleanup(func() {
+		if proc, pErr := os.FindProcess(int(pid)); pErr == nil && proc != nil {
+			_, _ = proc.Wait()
+		}
+		if runtime.GOOS == "windows" {
+			staged := filepath.Join(stateDir, "runtime", "2.0.0", "inferyardd.exe")
+			for range 50 {
+				if err := os.Remove(staged); err == nil || os.IsNotExist(err) {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+	})
 	agent.finalizeUpgradeAutostartHandoff()
 	mu.Lock()
 	defer mu.Unlock()

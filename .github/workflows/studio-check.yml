@@ -135,31 +135,31 @@ jobs:
           run_cross=false
           win_go=false
           win_pages=false
-          if printf '%s\n' "$changed" | grep -Eq '(\.go$|\.py$|^\.pluvy/|^mise\.toml$|^\.github/workflows/studio-check\.yml$)'; then
+          if grep -Eq '(\.go$|\.py$|^\.pluvy/|^mise\.toml$|^\.github/workflows/studio-check\.yml$)' <<<"$changed"; then
             run_pluvy=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|cmd/|internal/|benchmarks/|models/|schemas/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)'; then
+          if grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|cmd/|internal/|benchmarks/|models/|schemas/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             run_core=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|internal/|schemas/|studio/[^/]+\.go$|studio/(cmd|internal|resources)/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)'; then
+          if grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|internal/|schemas/|studio/[^/]+\.go$|studio/(cmd|internal|resources)/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             run_studio=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^studio/scripts/'; then
+          if grep -Eq '^studio/scripts/' <<<"$changed"; then
             run_studio_scripts=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|internal/(hostlock|runtime|store|evidence)/|studio/internal/(core|localnode|remotenode|transfer|mcp|remote)/|\.github/workflows/studio-check\.yml)'; then
+          if grep -Eq '^(go\.mod|go\.sum|internal/(hostlock|runtime|store|evidence)/|studio/internal/(core|localnode|remotenode|transfer|mcp|remote)/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             run_race=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|studio/internal/(pages|design)/|\.github/workflows/studio-check\.yml)'; then
+          if grep -Eq '^(go\.mod|go\.sum|studio/internal/(pages|design)/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             run_pages_race=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|studio/[^/]+\.go$|studio/cmd/|studio/internal/desktop/|internal/(platforms|supervisor|osenv)/|.*_(darwin|linux|windows)\.go$|\.github/workflows/studio-check\.yml)'; then
+          if grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|studio/[^/]+\.go$|studio/cmd/|studio/internal/desktop/|internal/(platforms|supervisor|osenv)/|.*_(darwin|linux|windows)\.go$|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             run_cross=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|internal/(supervisor|store|evidence|runtime|platforms|preparation)/|studio/internal/(core|localnode|remotenode|transfer)/|.*_windows\.go$|\.github/workflows/studio-check\.yml)'; then
+          if grep -Eq '^(go\.mod|go\.sum|internal/(supervisor|store|evidence|runtime|platforms|preparation)/|studio/internal/(core|localnode|remotenode|transfer)/|.*_windows\.go$|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             win_go=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|studio/[^/]+\.go$|studio/internal/(pages|design|icons|dots|l10n)/|\.github/workflows/studio-check\.yml)'; then
+          if grep -Eq '^(go\.mod|go\.sum|studio/[^/]+\.go$|studio/internal/(pages|design|icons|dots|l10n)/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             win_pages=true
           fi
           core_l2_pkgs="$(printf '%s\n' "$changed" | awk -F/ '

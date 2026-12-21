@@ -107,14 +107,14 @@ jobs:
           run_contracts=false
           run_version=false
           run_windows_install=false
-          if printf '%s\n' "$changed" | grep -Eq '^(scripts/|tools/|studio/scripts/|studio/tests/ui/|mise\.toml|\.github/workflows/)'; then
+          if grep -Eq '^(scripts/|tools/|studio/scripts/|studio/tests/ui/|mise\.toml|\.github/workflows/)' <<<"$changed"; then
             run_python=true
             run_windows_install=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(benchmarks/|models/|schemas/|studio/internal/l10n/|mise\.toml|\.github/workflows/)'; then
+          if grep -Eq '^(benchmarks/|models/|schemas/|studio/internal/l10n/|mise\.toml|\.github/workflows/)' <<<"$changed"; then
             run_contracts=true
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^studio/VERSION$'; then
+          if grep -Eq '^studio/VERSION$' <<<"$changed"; then
             run_version=true
           fi
           echo "run_python=$run_python" >> "$GITHUB_OUTPUT"

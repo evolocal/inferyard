@@ -142,6 +142,88 @@ class NightlyCITests(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertFalse(removed)
 
+    def test_pr_scope_detection_handles_large_diffs_without_sigpipe(self) -> None:
+        if os.name != "posix":
+            self.skipTest("bash workflow scope test requires POSIX")
+
+        def extract_step_script(rel_path: str, step_name: str) -> str:
+            lines = (REPO_ROOT / rel_path).read_text(encoding="utf-8").splitlines()
+            start = next(i for i, line in enumerate(lines) if f"name: {step_name}" in line)
+            run_idx = next(i for i in range(start + 1, len(lines)) if lines[i].lstrip() == "run: |")
+            body: list[str] = []
+            indent = len(lines[run_idx]) - len(lines[run_idx].lstrip()) + 2
+            for line in lines[run_idx + 1 :]:
+                if line.strip() and (len(line) - len(line.lstrip())) < indent:
+                    break
+                body.append(line[indent:] if len(line) >= indent else "")
+            return "\n".join(body) + "\n"
+
+        def run_scope(rel_path: str, step_name: str, changed_lines: list[str]) -> dict[str, str]:
+            script = extract_step_script(rel_path, step_name)
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                bin_dir, out_file, diff_file = root / "bin", root / "github_output", root / "diff.txt"
+                bin_dir.mkdir()
+                out_file.write_text("", encoding="utf-8")
+                diff_file.write_text("\n".join(changed_lines) + ("\n" if changed_lines else ""), encoding="utf-8")
+                git_stub = bin_dir / "git"
+                git_stub.write_text(
+                    '#!/bin/sh\n'
+                    'if [ "$1" = "cat-file" ]; then exit 0; fi\n'
+                    'if [ "$1" = "diff" ]; then cat "$STUB_DIFF_FILE"; exit 0; fi\n'
+                    'exit 1\n',
+                    encoding="utf-8",
+                )
+                git_stub.chmod(0o755)
+                env = {k: v for k, v in os.environ.items() if k != "BASH_ENV"}
+                env.update({
+                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                    "GITHUB_OUTPUT": str(out_file),
+                    "EVENT_NAME": "pull_request",
+                    "PR_BASE_SHA": "abc123",
+                    "PR_LABELS": "",
+                    "PUSH_BEFORE_SHA": "",
+                    "STUB_DIFF_FILE": str(diff_file),
+                })
+                res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0, msg=f"{rel_path} failed: {res.stderr}")
+                outputs: dict[str, str] = {}
+                for raw in out_file.read_text(encoding="utf-8").splitlines():
+                    k, sep, v = raw.partition("=")
+                    if sep:
+                        outputs[k] = v
+                return outputs
+
+        large_diff = [
+            "cmd/inferyard/main.go",
+            "internal/platforms/host_windows.go",
+            "studio/internal/core/service.go",
+            "studio/internal/pages/dashboard.go",
+            "studio/scripts/build.py",
+            "scripts/install.sh",
+            "models/catalog.json",
+            "studio/VERSION",
+            *[f"docs/padding/file_{i:04d}_with_extra_segment_to_exceed_pipe_buffer.md" for i in range(2500)],
+        ]
+        studio_out = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", large_diff)
+        self.assertEqual(studio_out.get("full_ci"), "false")
+        for key in ("run_pluvy", "run_core", "run_studio", "run_studio_scripts", "run_race", "run_pages_race", "run_cross", "windows_go", "windows_pages"):
+            self.assertEqual(studio_out.get(key), "true", msg=f"studio-check {key}={studio_out.get(key)!r}")
+        self.assertIn("./cmd/inferyard", studio_out.get("core_l2_pkgs", "").split())
+        self.assertIn("./internal/core", studio_out.get("studio_l2_pkgs", "").split())
+
+        pkg_out = run_scope(".github/workflows/package-check.yml", "Determine package check scope", large_diff)
+        for key in ("run_python", "run_contracts", "run_version", "run_windows_install"):
+            self.assertEqual(pkg_out.get(key), "true", msg=f"package-check {key}={pkg_out.get(key)!r}")
+
+        empty_studio = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", [])
+        for key in ("run_pluvy", "run_core", "run_studio", "run_studio_scripts", "run_race", "run_pages_race", "run_cross", "windows_go", "windows_pages"):
+            self.assertEqual(empty_studio.get(key), "false", msg=f"empty studio-check {key}={empty_studio.get(key)!r}")
+
+        empty_pkg = run_scope(".github/workflows/package-check.yml", "Determine package check scope", [])
+        for key in ("run_python", "run_contracts", "run_version", "run_windows_install"):
+            self.assertEqual(empty_pkg.get(key), "false", msg=f"empty package-check {key}={empty_pkg.get(key)!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
