@@ -67,9 +67,16 @@ class StudioUITestCase: XCTestCase {
         }
     }
 
-    func wait(_ description: String, timeout: TimeInterval, pollInterval: TimeInterval? = nil, condition: @escaping () -> Bool) {
+    func wait(
+        _ description: String,
+        timeout: TimeInterval,
+        pollInterval: TimeInterval? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        condition: @escaping () -> Bool
+    ) {
         if !poll(timeout: timeout, pollInterval: pollInterval, condition: condition) {
-            XCTFail(description)
+            XCTFail(description, file: file, line: line)
         }
     }
 
@@ -379,12 +386,70 @@ class StudioUITestCase: XCTestCase {
         target.click()
     }
 
+    func isControlSelected(_ element: XCUIElement) -> Bool {
+        guard element.exists else { return false }
+        if element.isSelected { return true }
+        if let num = element.value as? NSNumber, num.boolValue { return true }
+        return String(describing: element.value ?? "") == "1"
+    }
+
+    @discardableResult
+    func expectResponsive(
+        _ description: @autoclosure () -> String,
+        maxLatency: TimeInterval = 2.0,
+        pollInterval: TimeInterval = 0.02,
+        since startTime: TimeInterval? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        condition: () -> Bool
+    ) -> TimeInterval {
+        let start = startTime ?? ProcessInfo.processInfo.systemUptime
+        let remainingBudget = max(0, maxLatency - (ProcessInfo.processInfo.systemUptime - start))
+        let matched = poll(timeout: remainingBudget, pollInterval: pollInterval, condition: condition)
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        if !matched || elapsed > maxLatency {
+            XCTFail(
+                "\(description()) did not complete within \(String(format: "%.2fs", maxLatency)) (matched=\(matched), elapsed=\(String(format: "%.2fs", elapsed)))",
+                file: file,
+                line: line
+            )
+        }
+        return elapsed
+    }
+
+    private func waitStableHittable(
+        _ element: XCUIElement,
+        label: String,
+        reveal: Bool,
+        timeout: TimeInterval,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        var lastFrame: CGRect?
+        wait("\(label) is hittable with stable frame", timeout: timeout, pollInterval: 0.03, file: file, line: line) {
+            if self.dismissSystemLocalNetworkPromptIfPresent() { lastFrame = nil; return false }
+            guard element.exists else { lastFrame = nil; return false }
+            let frame = element.frame
+            guard !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite else { lastFrame = nil; return false }
+            if reveal && !element.isHittable { self.revealBeforeClick(element) }
+            if !element.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            guard element.exists && element.isHittable else { lastFrame = nil; return false }
+            let current = element.frame
+            guard !current.isEmpty && current.origin.x.isFinite && current.origin.y.isFinite else { lastFrame = nil; return false }
+            defer { lastFrame = current }
+            guard let prev = lastFrame else { return false }
+            return abs(prev.minX - current.minX) < 0.5 && abs(prev.minY - current.minY) < 0.5
+                && abs(prev.width - current.width) < 0.5 && abs(prev.height - current.height) < 0.5
+        }
+    }
+
     @discardableResult
     func waitForTab(_ name: String, timeout: TimeInterval) -> XCUIElement {
         let pred = NSPredicate(format: "title == %@ OR label == %@", name, name)
         let tabEl = app.tabs.matching(pred).firstMatch, radioEl = app.radioButtons.matching(pred).firstMatch
         var found = tabEl
         wait("Missing tab: \(name)", timeout: timeout) {
+            if self.dismissSystemLocalNetworkPromptIfPresent() { return false }
             if tabEl.exists { found = tabEl; return true }
             if radioEl.exists { found = radioEl; return true }
             return false
@@ -394,34 +459,70 @@ class StudioUITestCase: XCTestCase {
 
     func expectTab(_ name: String, timeout: TimeInterval = 5) { _ = waitForTab(name, timeout: timeout) }
 
-    func selectTab(_ name: String, timeout: TimeInterval = 5) {
+    func selectTab(
+        _ name: String,
+        timeout: TimeInterval = 5,
+        verifySelected: Bool = true,
+        maxSwitchLatency: TimeInterval = 2.5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
         let tab = waitForTab(name, timeout: timeout)
-        wait("Tab \(name) is hittable", timeout: timeout) {
-            guard tab.exists else { return false }
-            if !tab.isHittable { self.revealBeforeClick(tab) }
-            if !tab.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return tab.isHittable
-        }
+        waitStableHittable(tab, label: "Tab \(name)", reveal: true, timeout: timeout, file: file, line: line)
+        let clickStartedAt = ProcessInfo.processInfo.systemUptime
         tab.click()
+        if verifySelected {
+            expectResponsive(
+                "Tab '\(name)' selection after click (swallowed click or UI stall; value=\(String(describing: tab.value)), selected=\(tab.isSelected))",
+                maxLatency: maxSwitchLatency,
+                since: clickStartedAt,
+                file: file,
+                line: line
+            ) {
+                self.isControlSelected(tab)
+            }
+        }
     }
 
     @discardableResult
-    func selectSegment(_ name: String, in scope: XCUIElement? = nil, reveal: Bool = false, timeout: TimeInterval = 5) -> XCUIElement {
+    func selectSegment(
+        _ name: String,
+        in scope: XCUIElement? = nil,
+        reveal: Bool = false,
+        timeout: TimeInterval = 5,
+        verifySelected: Bool = true,
+        maxSwitchLatency: TimeInterval = 2.0,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> XCUIElement {
         let root = scope ?? app!
         let pred = NSPredicate(format: "title == %@ OR label == %@", name, name)
         let candidates = [root.radioButtons.matching(pred).firstMatch, root.tabs.matching(pred).firstMatch, root.buttons.matching(pred).firstMatch]
         var found = candidates[0]
-        wait("Missing segment: \(name)", timeout: timeout) {
-            for candidate in candidates where candidate.exists { found = candidate; return true }
+        var isSelectableRole = true
+        wait("Missing segment: \(name)", timeout: timeout, file: file, line: line) {
+            if self.dismissSystemLocalNetworkPromptIfPresent() { return false }
+            for (idx, candidate) in candidates.enumerated() where candidate.exists {
+                found = candidate
+                isSelectableRole = idx < 2
+                return true
+            }
             return false
         }
-        wait("Segment \(name) is hittable", timeout: timeout) {
-            guard found.exists else { return false }
-            if reveal && !found.isHittable { self.revealBeforeClick(found) }
-            if !found.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return found.isHittable
-        }
+        waitStableHittable(found, label: "Segment \(name)", reveal: reveal, timeout: timeout, file: file, line: line)
+        let clickStartedAt = ProcessInfo.processInfo.systemUptime
         found.click()
+        if verifySelected && isSelectableRole {
+            expectResponsive(
+                "Segment '\(name)' selection after click (swallowed click or UI stall; value=\(String(describing: found.value)), selected=\(found.isSelected))",
+                maxLatency: maxSwitchLatency,
+                since: clickStartedAt,
+                file: file,
+                line: line
+            ) {
+                self.isControlSelected(found)
+            }
+        }
         return found
     }
 

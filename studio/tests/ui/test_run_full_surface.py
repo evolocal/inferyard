@@ -8,6 +8,7 @@ import io
 import json
 import os
 import socket
+import sqlite3
 import stat
 import struct
 import subprocess
@@ -110,6 +111,13 @@ class TestFullSurfaceUI(unittest.TestCase):
                 self.assertEqual((meta["bytes"], meta["sha256"]), (len(raw), hashlib.sha256(raw).hexdigest()))
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(staged.auth_path.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(staged.presets_path.stat().st_mode), 0o600)
+            self.assertEqual(staged.presets_path.name, "studio.db")
+            with contextlib.closing(sqlite3.connect(staged.presets_path)) as conn:
+                row = conn.execute(
+                    "SELECT scope_key, node_id, model, engine, preset_name, context_size FROM service_presets"
+                ).fetchone()
+                self.assertEqual(row, (str(staged.workspace.resolve()), "", full_surface_stage.SMALL_MODEL_NAME, full_surface_stage.FAKE_ENGINE_NAME, "Demo Preset", 8192))
 
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))

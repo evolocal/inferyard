@@ -619,4 +619,18 @@ func TestShareCardRenderingDialogAndInteractionsHeadless(t *testing.T) {
 		st.spec.Entries = entries
 		t3ClickCheck(t, tt, tr("common.retry"), func() bool { return st.canExport() && st.renderErr == "" })
 	})
+	t.Run("header_zoom_button_triggers_view_refresh", func(t *testing.T) {
+		s := readyState("reports")
+		s.openShareCard(buildSingleRunShareCard(l10n.CurrentLocale(), runs[0], "Apple M4 Max 64GB"))
+		t3Assert(t, s.shareCard != nil && s.shareCard.canExport(), "share card not ready")
+		tt := renderThemed(s.view, 1280, 900)
+		t.Cleanup(tt.Close)
+		settleFrames(tt)
+		overlayClickSettle(t, tt, tr("share_card.dialog.zoom"))
+		t3Assert(t, s.shareCard.zoomed, "header zoom click did not toggle zoomed")
+		requireTexts(t, tt, tr("share_card.dialog.edit"))
+		overlayClickSettle(t, tt, tr("share_card.dialog.edit"))
+		t3Assert(t, !s.shareCard.zoomed, "header edit click did not unzoom")
+		requireTexts(t, tt, tr("share_card.dialog.zoom"))
+	})
 }

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import sqlite3
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -139,6 +141,44 @@ def _build_studio_report(*, run_id: str, source_path: str, model_name: str, engi
     }
 
 
+_STUDIO_DB_SCHEMA_V1_SQL = """
+CREATE TABLE IF NOT EXISTS studio_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_sessions (session_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', target_id TEXT NOT NULL DEFAULT '', params_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated_at ON chat_sessions(updated_at DESC);
+CREATE TABLE IF NOT EXISTS chat_messages (session_id TEXT NOT NULL, ord INTEGER NOT NULL, message_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', thinking TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', model_label TEXT NOT NULL DEFAULT '', engine_label TEXT NOT NULL DEFAULT '', error_text TEXT NOT NULL DEFAULT '', metrics_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, PRIMARY KEY (session_id, ord), FOREIGN KEY (session_id) REFERENCES chat_sessions(session_id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session_msg ON chat_messages(session_id, message_id);
+CREATE TABLE IF NOT EXISTS service_presets (scope_key TEXT NOT NULL, node_id TEXT NOT NULL, model TEXT NOT NULL, engine TEXT NOT NULL, preset_name TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 0, lan_access INTEGER NOT NULL DEFAULT 0, context_size INTEGER NOT NULL DEFAULT 0, gpu_layers INTEGER, threads INTEGER, extra_args_json TEXT NOT NULL DEFAULT '[]', formal INTEGER NOT NULL DEFAULT 0, last_started_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (scope_key, node_id, model, engine, preset_name));
+CREATE INDEX IF NOT EXISTS idx_service_presets_scope_node ON service_presets(scope_key, node_id, last_started_at DESC);
+CREATE TABLE IF NOT EXISTS service_exits (scope_key TEXT NOT NULL, notice_id TEXT NOT NULL, service_id TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', engine TEXT NOT NULL DEFAULT '', created_ord INTEGER NOT NULL DEFAULT 0, payload_json TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (scope_key, notice_id));
+CREATE INDEX IF NOT EXISTS idx_service_exits_scope_ord ON service_exits(scope_key, created_ord DESC);
+CREATE TABLE IF NOT EXISTS remote_nodes (node_id TEXT PRIMARY KEY, transport TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', hostname TEXT NOT NULL DEFAULT '', platform TEXT NOT NULL DEFAULT '', revoked INTEGER NOT NULL DEFAULT 0, record_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_remote_nodes_revoked ON remote_nodes(revoked);
+CREATE TABLE IF NOT EXISTS remote_reports_cache (scope_key TEXT NOT NULL, node_id TEXT NOT NULL, remote_report_id TEXT NOT NULL, modified_at TEXT NOT NULL, meta_json TEXT NOT NULL, summary_runs_json TEXT NOT NULL DEFAULT '[]', studio_json BLOB NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (scope_key, node_id, remote_report_id));
+CREATE INDEX IF NOT EXISTS idx_remote_reports_scope_node ON remote_reports_cache(scope_key, node_id, modified_at DESC);
+CREATE TABLE IF NOT EXISTS kv_cache (cache_key TEXT PRIMARY KEY, value_json TEXT NOT NULL, expires_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_kv_cache_expires_at ON kv_cache(expires_at);
+PRAGMA user_version = 1;
+"""
+
+
+def _seed_studio_presets_db(settings_dir: Path, workspace: Path) -> Path:
+    db_path = settings_dir / "studio.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    scope_key = str(workspace.resolve())
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(_STUDIO_DB_SCHEMA_V1_SQL)
+        conn.execute(
+            """INSERT OR REPLACE INTO service_presets
+               (scope_key, node_id, model, engine, preset_name, port, lan_access, context_size, gpu_layers, threads, extra_args_json, formal, last_started_at, updated_at)
+               VALUES (?, '', ?, ?, 'Demo Preset', 0, 0, 8192, NULL, NULL, '[]', 0, '2026-06-01T08:00:00Z', '2026-06-01T08:00:00Z')""",
+            (scope_key, SMALL_MODEL_NAME, FAKE_ENGINE_NAME),
+        )
+        conn.commit()
+    if os.name == "posix":
+        db_path.chmod(0o600)
+    return db_path
+
+
 def _seed_sweep_and_speed(workspace: Path) -> tuple[Path, Path, Path]:
     base_req: dict[str, JsonData] = {"model": SMALL_MODEL_NAME, "engine": FAKE_ENGINE_NAME, "context_size": 8192, "port": 0, "lan_access": False, "preset_name": ""}
     sweep_path = write_json(workspace / "sweeps/sweep-demo-1/sweep.json", {
@@ -186,8 +226,8 @@ def stage_full_surface_environment(output_dir: Path, *, supabase_url: str, build
     rep_a = write_json(workspace / "reports/rep-alpha/studio.json", _build_studio_report(run_id="hist-run-1", source_path=str(hist_dir), model_name=SMALL_MODEL_NAME, engine_bin=engine_path, decode_tps=88.5, output_tps=84.0, pass_math_second=False))
     rep_b = write_json(workspace / "reports/rep-beta/studio.json", _build_studio_report(run_id="hist-run-2", source_path=str(workspace / "results/hist-batch-2/hist-run-2"), model_name=LONGCTX_MODEL_NAME, engine_bin=engine_path, decode_tps=96.2, output_tps=91.4, pass_math_second=True))
     sweep_p, speed_tp, speed_rp = _seed_sweep_and_speed(workspace)
-    presets_p = write_json(workspace / "service-presets.json", {"version": 1, "presets": [{"preset_name": "Demo Preset", "model": SMALL_MODEL_NAME, "engine": FAKE_ENGINE_NAME, "context_size": 8192, "last_started_at": "2026-06-01T08:00:00Z"}]})
     settings_p = write_studio_settings(home, workspace, keep_services_on_quit=False)
+    presets_p = _seed_studio_presets_db(settings_p.parent, workspace)
     chats_p = write_json(studio_settings_path(home).parent / "chat-sessions.json", {
         "version": 1, "sessions": [{"id": "chat-seeded-1", "title": "Seeded UI Chat", "target_id": "", "messages": [{"id": "m-1", "role": "user", "content": "介绍一下 InferYard Studio。", "status": "done", "created_at": "2026-06-01T08:29:00Z"}, {"id": "m-2", "role": "assistant", "thinking": "概括核心推理与测评能力。", "content": "InferYard Studio 提供本地模型服务管理、对话体验与可复现测评报告。", "status": "done", "created_at": "2026-06-01T08:29:05Z"}], "params": {"thinking_mode": True, "temperature": 0.7, "top_p": 0.9, "max_tokens": 2048}, "created_at": "2026-06-01T08:29:00Z", "updated_at": "2026-06-01T08:30:00Z"}],
     })

@@ -334,6 +334,21 @@ func TooltipOnParentIfTruncated(parent, textEl ui.Element, displayed, full strin
 	attachStyledTooltip(parent, truncatedTipFn(textEl, full, opts.FontSize), opts)
 }
 
+func TooltipOnParentIfTruncatedDynamic(parent, textEl ui.Element, fullFn func() string, opts TooltipStyleOptions) {
+	if fullFn == nil || !parent.Valid() || !textEl.Valid() {
+		return
+	}
+	opts.AlignStart, opts.ShowArrow = true, true
+	cut := textEl.Truncated()
+	attachStyledTooltip(parent, func() string {
+		full := fullFn()
+		if full != "" && (cut.Get() || (textEl.LayoutBounds().H > 0 && textEl.LayoutBounds().W <= 1 && opts.FontSize > 0)) {
+			return full
+		}
+		return ""
+	}, opts)
+}
+
 func CollapseTransition() s.Attr {
 	if !MotionAnimated() {
 		return s.Attr{}

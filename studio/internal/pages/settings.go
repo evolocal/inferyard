@@ -422,7 +422,7 @@ func (s *viewState) themeFor() *ui.Theme {
 	design.SetDefaultAccent(s.accentMode)
 	setActiveFontSize(s.fontSizeMode)
 	syncNativeSetting(normalizeThemeMode(s.themeMode), &s.appliedThemeMode, s.applyNativeTheme, syncNativeTheme, s.win != nil)
-	return resolveStudioTheme(s.themeMode)
+	return resolveCachedStudioTheme(s.themeMode)
 }
 func (s *viewState) loadThemeSettings(v core.SettingsResponse) {
 	loadStrPref(&s.accentPersist, v.Effective.Accent, v.Settings.Accent, core.NormalizeAccent, s.applyAccentVal)

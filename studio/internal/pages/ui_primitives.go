@@ -84,6 +84,18 @@ func resolveStudioTheme(mode string) *ui.Theme {
 	m := normalizeThemeMode(mode)
 	return pick(m == core.ThemeLight || m == core.ThemeDark, studioThemeFor(m == core.ThemeDark), studioTheme())
 }
+func resolveCachedStudioTheme(mode string) *ui.Theme {
+	next := resolveStudioTheme(mode)
+	slot := pageWindowState("pages.resolved_theme", func() *ui.Theme { return nil })
+	if slot == nil {
+		return next
+	}
+	if *slot != nil && **slot == *next {
+		return *slot
+	}
+	*slot = next
+	return next
+}
 func syncNativeTheme(mode string) {
 	m := normalizeThemeMode(mode)
 	mygo.Theme.SetSource(pick(m == core.ThemeLight, mygo.ThemeLight, pick(m == core.ThemeDark, mygo.ThemeDark, mygo.ThemeSystem)))

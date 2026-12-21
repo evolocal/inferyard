@@ -988,28 +988,41 @@ func (v *viewState) renderNodeConfigDrawer() {
 		})
 	})
 }
-func (v *viewState) pairingNetworkPicker(cands []remote.PairingCandidate) {
+func (v *viewState) pairingNetworkPicker(cands []remote.PairingCandidate, candSig *ui.Signal[int]) {
+	if len(cands) == 0 {
+		return
+	}
 	c, t, nd, lbl := ui.Current(), design.TokensOf(), &v.nodes, tr("nodes.pairing.network_label")
-	nd.pairCandidateIdx = max(0, min(nd.pairCandidateIdx, len(cands)-1))
-	idx, at, cap, fg1, fg2 := nd.pairCandidateIdx, t.Space.Rel.Atomic, t.Type.Caption, t.Color.FgPrimary, t.Color.FgSecondary
+	clampIdx := func(i int) int { return max(0, min(i, len(cands)-1)) }
+	nd.pairCandidateIdx = clampIdx(nd.pairCandidateIdx)
+	if cur := clampIdx(candSig.Peek()); candSig.Peek() != cur {
+		candSig.Set(cur)
+	}
+	at, cap, fg1, fg2 := t.Space.Rel.Atomic, t.Type.Caption, t.Color.FgPrimary, t.Color.FgSecondary
 	candL := func(cd remote.PairingCandidate) string {
 		k := pick(pairingNetworkKeys[cd.Network] != "", tr(pairingNetworkKeys[cd.Network]), cd.Network)
 		return pick(k != "", k+" · "+cd.Host, cd.Host)
 	}
+	curLabel := func() string { return candL(cands[clampIdx(candSig.Get())]) }
 	ui.Row().Style(dlMaxW, dlMin0, s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
 		secondaryCaption(lbl).Style(dlSingle, dlNoSh).Role(ui.RoleNone)
-		sel, cur, curTxt := studioSelect(&nd.pairCandidateIdx), candL(cands[idx]), dlEl{}
-		tIc, tTxt := func() { decorIcon(remixicon.Globe, 13, fg2) }, func() { curTxt = ndTxt(cur, cap, fg1, dlTN, dlGrow).TruncateMiddle() }
-		sel.Trigger.Key("pairing-network-picker").Style(s.Width(220), s.Shrink(1), dlMin0, dlMaxW).Label(lbl).Value(cur).Children(func() { hRow(at, dlDo(tIc, tTxt)).Style(dlMin0) })
-		tooltipOnParentIfTruncated(sel.Trigger, curTxt, cur, cap, 400)
+		sel, curTxt := studioSelectSig(&nd.pairCandidateIdx, candSig), dlEl{}
+		tIc, tTxt := func() { decorIcon(remixicon.Globe, 13, fg2) }, func() {
+			curTxt = ui.Text(curLabel).Style(s.FontSize(cap), s.TextColor(fg1), dlMin0, dlSingle, dlTN, dlGrow).TruncateMiddle()
+		}
+		sel.Trigger.Key("pairing-network-picker").Style(s.Width(220), s.Shrink(1), dlMin0, dlMaxW).Label(lbl).Value(curLabel).Children(func() { hRow(at, dlDo(tIc, tTxt)).Style(dlMin0) })
+		design.TooltipOnParentIfTruncatedDynamic(sel.Trigger, curTxt, curLabel, design.TooltipStyleOptions{FontSize: cap, FontWeight: 400})
 		sel.Popup(func(panel dlEl) {
 			panel.Style(s.MinWidth(180), s.MaxWidth(max(float32(220), min(float32(420), c.Size().Get().Width-32))))
 			verticalFadeScroll("pairing-network", 220, lbl, func() {
-				for i, cd := range cands {
-					cl, item, over := candL(cd), sel.Item(i), false
-					item.Label(cl).Children(func() { _, over = studioSelectItemRowFaded(cl, i == idx, false) })
-					callIf(over, func() { design.Tooltip(item, cl) })
-				}
+				ui.Dynamic(func() {
+					curIdx := clampIdx(candSig.Get())
+					for i, cd := range cands {
+						cl, item, over := candL(cd), sel.Item(i), false
+						item.Label(cl).Children(func() { _, over = studioSelectItemRowFaded(cl, i == curIdx, false) })
+						callIf(over, func() { design.Tooltip(item, cl) })
+					}
+				})
 			})
 		})
 	})
@@ -1029,23 +1042,31 @@ func (v *viewState) addNodeDialog() {
 			dlErrRev("pairing-confirm-error", nd.pairingErr)
 			return
 		}
-		segmentedField(tr("nodes.pairing.mode_label"), "", &nd.pairMode, []design.NativeSelectOption[int]{{Value: 0, Label: tr("nodes.pairing.mode_cli")}, {Value: 1, Label: tr("nodes.pairing.mode_install")}, {Value: 2, Label: tr("nodes.pairing.mode_tsnet")}})
+		modeSig, osSig, candSig := bindSignal(&nd.pairMode, false), bindSignal(&nd.pairOS, false), bindSignal(&nd.pairCandidateIdx, false)
+		segmentedFieldWith(tr("nodes.pairing.mode_label"), "", modeSig, []design.NativeSelectOption[int]{{Value: 0, Label: tr("nodes.pairing.mode_cli")}, {Value: 1, Label: tr("nodes.pairing.mode_install")}, {Value: 2, Label: tr("nodes.pairing.mode_tsnet")}})
 		stripH := max(t.Control.MD, max(t.Control.SM, captionLineHeight()*2)) + at*2
-		if nd.pairMode == 2 {
-			v.addNodeTSNetBody(sess, active)
-		} else {
-			insL, hasCands, osL, osOpts := tr(pick(nd.pairMode == 0, "nodes.pairing.cli_instructions", "nodes.pairing.install_instructions")), sess != nil && len(sess.Candidates) > 1, tr("nodes.pairing.os_label"), []design.NativeSelectOption[int]{{Value: 0, Label: "macOS / Linux"}, {Value: 1, Label: "Windows"}}
-			showP0, pickN, cmd := nd.pairMode == 0 && hasCands && dlHas(sess.Candidates[0].CLICommand, "--hub "), func() { v.pairingNetworkPicker(sess.Candidates) }, ""
+		ui.DynamicOn(modeSig.Get, func(mode int) {
+			defer v.bindFrameViewState()()
+			if mode == 2 {
+				v.addNodeTSNetBody(sess, active)
+				return
+			}
+			insL, hasCands, osL, osOpts := tr(pick(mode == 0, "nodes.pairing.cli_instructions", "nodes.pairing.install_instructions")), sess != nil && len(sess.Candidates) > 1, tr("nodes.pairing.os_label"), []design.NativeSelectOption[int]{{Value: 0, Label: "macOS / Linux"}, {Value: 1, Label: "Windows"}}
+			showP0, pickN := mode == 0 && hasCands && dlHas(sess.Candidates[0].CLICommand, "--hub "), func() { v.pairingNetworkPicker(sess.Candidates, candSig) }
 			hWrap(ti, dlDo(func() { mutedCaption(insL).Style(dlGrow, s.MinWidth(180)) }, func() { callIf(showP0, pickN) })).Style(s.MinHeight(t.Control.MD))
-			osR := dlDo(func() { secondaryCaption(osL).Style(dlSingle).Role(ui.RoleNone) }, func() { segmentedControl(osL, &nd.pairOS, osOpts) }, func() { callIf(hasCands, dlDo(func() { ui.Box().Style(dlGrow) }, pickN)) })
-			dlRev("pairing-os-controls", nd.pairMode != 0, func() { hWrap(ti, osR) })
-			callIf(active, func() {
-				cand, hasC := remote.PairingCandidate{}, len(sess.Candidates) > 0
-				callIf(hasC, func() { cand = sess.Candidates[max(0, min(nd.pairCandidateIdx, len(sess.Candidates)-1))] })
-				cmd = pick(nd.pairMode == 0, cmp.Or(trim(cand.CLICommand), trim(sess.CLICommand), pick(cmp.Or(sess.FormattedCode, sess.Code) != "", "inferyardd node join "+cmp.Or(sess.FormattedCode, sess.Code), "")), pick(hasC, pick(nd.pairOS == 1, cand.WindowsCommand, cand.UnixCommand), pick(nd.pairOS == 1, sess.WindowsCommand, sess.UnixCommand)))
+			osR := dlDo(func() { secondaryCaption(osL).Style(dlSingle).Role(ui.RoleNone) }, func() { segmentedControlWith(osL, osSig, osOpts) }, func() { callIf(hasCands, dlDo(func() { ui.Box().Style(dlGrow) }, pickN)) })
+			dlRev("pairing-os-controls", mode != 0, func() { hWrap(ti, osR) })
+			ui.DynamicOn(func() [2]int { return [2]int{osSig.Get(), candSig.Get()} }, func(pair [2]int) {
+				defer v.bindFrameViewState()()
+				cmd := ""
+				callIf(active, func() {
+					cand, hasC := remote.PairingCandidate{}, len(sess.Candidates) > 0
+					callIf(hasC, func() { cand = sess.Candidates[max(0, min(pair[1], len(sess.Candidates)-1))] })
+					cmd = pick(mode == 0, cmp.Or(trim(cand.CLICommand), trim(sess.CLICommand), pick(cmp.Or(sess.FormattedCode, sess.Code) != "", "inferyardd node join "+cmp.Or(sess.FormattedCode, sess.Code), "")), pick(hasC, pick(pair[0] == 1, cand.WindowsCommand, cand.UnixCommand), pick(pair[0] == 1, sess.WindowsCommand, sess.UnixCommand)))
+				})
+				ndBox(func() { v.nodeCopyCommandStrip(cmd, "nodes.pairing.copy", t.Space.Inset.NestedY, true) }, dlFM, siblingPositionTransition()).Key("pairing-command-bar")
 			})
-			ndBox(func() { v.nodeCopyCommandStrip(cmd, "nodes.pairing.copy", t.Space.Inset.NestedY, true) }, dlFM, siblingPositionTransition()).Key("pairing-command-bar")
-		}
+		})
 		dlErrRev("pairing-error", nd.pairingErr)
 		design.ApplyMaterial(ui.Row().Key("pairing-status-strip").Style(dlFill, s.MinHeight(stripH), s.Align(s.Center), s.Gap(ti), s.Padding(t.Space.Inset.ControlY, nx), s.Radius(t.Radius.Control), siblingPositionTransition()), design.MaterialSunken).Children(func() {
 			ndIf(active || nd.pairingLoading, func() {
@@ -1078,7 +1099,12 @@ func (v *viewState) addNodeDialog() {
 	rj, ap := v.act(func() { v.submitPairingDecision(req0, remote.PairingReject) }), v.act(func() { v.submitPairingDecision(req0, remote.PairingApprove) })
 	reqF := dlDo(func() { dangerButton(tr("nodes.pairing.reject")).OnClick(rj) }, func() { primaryButton(tr("nodes.pairing.approve")).OnClick(ap) })
 	ft := func() { ndIf(hasReq, reqF, func() { button(tr("common.close")).OnClick(clF) }) }
-	v.nodeModalDialog(&nd.addOpen, "add-node-dialog", "add-node-dialog-scroll", title, currentTheme().Space(160), true, func() { ndSoftIf(!hasReq && active && sess.FormattedCode != "", sess.FormattedCode, dlSA) }, body, ft)
+	hdrBadge := func() {
+		if !hasReq && active && sess != nil && sess.FormattedCode != "" {
+			dlSoft(sess.FormattedCode, dlSA)
+		}
+	}
+	v.nodeModalDialog(&nd.addOpen, "add-node-dialog", "add-node-dialog-scroll", title, currentTheme().Space(160), true, hdrBadge, body, ft)
 }
 func (v *viewState) remoteLogDialog() {
 	c, t, nd := ui.Current(), design.TokensOf(), &v.nodes

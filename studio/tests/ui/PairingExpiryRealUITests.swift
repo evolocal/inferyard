@@ -83,17 +83,13 @@ final class PairingExpiryRealUITests: StudioUITestCase {
         expectExists(countdownElem, timeout: 10)
         keepScreenshot("04-pairing-refreshed")
 
-        let installMode = app.buttons["首次安装 / 跨网段"].firstMatch
-        let installRadio = app.radioButtons["首次安装 / 跨网段"].firstMatch
-        if installMode.exists {
-            installMode.click()
-        } else if installRadio.exists {
-            installRadio.click()
-        }
+        _ = selectSegment("首次安装 / 跨网段", timeout: 10, maxSwitchLatency: 1.5)
         let curlCmd = app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "curl -fsSL http://")
         ).firstMatch
-        expectExists(curlCmd, timeout: 10)
+        expectResponsive("Install mode curl command appears after clicking 首次安装 / 跨网段", maxLatency: 1.5) {
+            curlCmd.exists
+        }
         keepScreenshot("05-pairing-install-mode")
 
         let closeButton = app.buttons["关闭"].firstMatch

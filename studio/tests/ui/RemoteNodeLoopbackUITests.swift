@@ -76,12 +76,24 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         var hubPort = extractHubPortFromCLI(elementText(cliCmdElem))
 
         dismissFloatingNotificationsIfPresent()
-        _ = selectSegment("首次安装 / 跨网段", timeout: 10)
+        _ = selectSegment("首次安装 / 跨网段", timeout: 10, maxSwitchLatency: 1.5)
         let curlCmdElem = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "curl -fsSL http://")).firstMatch
-        if poll(timeout: 5, condition: { curlCmdElem.exists }),
-           let parsed = extractPortFromHTTPURL(elementText(curlCmdElem)) {
-            hubPort = parsed
+        expectResponsive("Install mode curl command appears after clicking 首次安装 / 跨网段", maxLatency: 1.5) {
+            curlCmdElem.exists
         }
+        let parsedPort = extractPortFromHTTPURL(elementText(curlCmdElem))
+        XCTAssertNotNil(parsedPort, "Install mode command must expose live hub port: \(elementText(curlCmdElem))")
+        if let parsedPort { hubPort = parsedPort }
+
+        // Verify local OS toggle and cross-mode round-trip respond on first click without stalls.
+        _ = selectSegment("Windows", timeout: 10, maxSwitchLatency: 1.5)
+        let winCmdElem = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "irm http://")).firstMatch
+        expectResponsive("Windows PowerShell install command appears", maxLatency: 1.5) { winCmdElem.exists }
+        _ = selectSegment("macOS / Linux", timeout: 10, maxSwitchLatency: 1.5)
+        expectResponsive("Unix curl install command restores", maxLatency: 1.5) { curlCmdElem.exists }
+        _ = selectSegment("跨网互联", timeout: 10, maxSwitchLatency: 1.5)
+        _ = selectSegment("首次安装 / 跨网段", timeout: 10, maxSwitchLatency: 1.5)
+        expectResponsive("Install mode curl command restores after tsnet round-trip", maxLatency: 1.5) { curlCmdElem.exists }
         return (code, hubPort ?? Self.defaultHubPort)
     }
 
@@ -347,6 +359,17 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         }
         if !textExists("已接入机器") { trigger.click() }
         expectText("已接入机器", timeout: 10)
+        // Wait for MotionMenu entrance animation to settle so compact 28x28 action buttons are clicked at rest.
+        let header = text("已接入机器")
+        var lastFrame: CGRect?
+        _ = poll(timeout: 2.0, pollInterval: 0.08) {
+            guard header.exists else { return false }
+            let cur = header.frame
+            defer { lastFrame = cur }
+            guard let prev = lastFrame, !cur.isEmpty else { return false }
+            return abs(cur.minX - prev.minX) < 0.5 && abs(cur.minY - prev.minY) < 0.5
+                && abs(cur.width - prev.width) < 0.5 && abs(cur.height - prev.height) < 0.5
+        }
     }
 
     private func localNodeSwitchButton() -> XCUIElement {
@@ -406,30 +429,6 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         guard let range = raw.range(of: #"http://[^/\s]+:(\d{1,5})/"#, options: .regularExpression) else { return nil }
         let matched = String(raw[range]).dropLast()
         return matched.lastIndex(of: ":").flatMap { Int(matched[matched.index(after: $0)...]) }
-    }
-
-    @discardableResult
-    override func selectSegment(_ name: String, in scope: XCUIElement? = nil, reveal: Bool = false, timeout: TimeInterval = 5) -> XCUIElement {
-        let root = scope ?? app!, pred = NSPredicate(format: "title == %@ OR label == %@", name, name)
-        let candidates = [root.radioButtons.matching(pred).firstMatch, root.tabs.matching(pred).firstMatch, root.buttons.matching(pred).firstMatch]
-        var found = candidates[0]
-        wait("Missing segment: \(name)", timeout: timeout) {
-            for c in candidates where c.exists { found = c; return true }
-            _ = self.dismissSystemLocalNetworkPromptIfPresent(); return false
-        }
-        wait("Segment \(name) is hittable", timeout: timeout) {
-            if self.dismissSystemLocalNetworkPromptIfPresent() { return false }
-            guard found.exists else { return false }
-            let frame = found.frame
-            guard !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite else { return false }
-            if reveal && !found.isHittable { self.revealBeforeClick(found) }
-            if !found.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            guard found.exists && found.isHittable else { return false }
-            let latest = found.frame
-            return !latest.isEmpty && latest.origin.x.isFinite && latest.origin.y.isFinite
-        }
-        found.click()
-        return found
     }
 
     private func activeScrollContainer() -> XCUIElement {
