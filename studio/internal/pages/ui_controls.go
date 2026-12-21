@@ -240,6 +240,7 @@ func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), onChang
 			curIdx := sig.Peek()
 			for i, label := range labels {
 				tab, fv := tabs.Tab(), false
+				guardElementPress(tab)
 				tab.Style(noShrink, s.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.TextColor(t.Color.FgSecondary), s.Checked(s.TextColor(t.Color.FgPrimary))).FocusRing(false)
 				emitIf(onActiveClick != nil || onChange != nil, func() {
 					idx := i
@@ -373,6 +374,7 @@ type studioSelectParts[T comparable] struct {
 func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
 	t, activePanel := design.TokensOf(), ui.Element{}
 	sel.SelectParts.Popup(func(panel ui.Element) {
+		design.ObserveOverlayInput(panel)
 		panel.Lang(uiLang()).Style(s.Padding(t.Space.Inset.ControlY), s.Radius(t.Radius.Floating),
 			ui.GradientFill(ui.LinearGradient{From: t.Color.Elevated, To: t.Color.Elevated, Angle: 0}),
 			s.Background(t.Color.Elevated), border1(t.Color.BorderDefault), s.TextColor(t.Color.FgPrimary))
@@ -394,7 +396,10 @@ func (sel *studioSelectParts[T]) SearchField(query *string) *ui.TextInputElement
 	return sel.SelectParts.SearchField(bindSignal(query, true))
 }
 func studioSelect[T comparable](selected *T) *studioSelectParts[T] {
-	t, sig := design.TokensOf(), bindSignal(selected, true)
+	return studioSelectSig(selected, bindSignal(selected, true))
+}
+func studioSelectSig[T comparable](selected *T, sig *ui.Signal[T]) *studioSelectParts[T] {
+	t := design.TokensOf()
 	open, query, reopen := activeWindowHub().bindSelectState(safeCurrentContext(), selected)
 	sel := design.SelectOpen(sig, open)
 	sel.Trigger.Style(s.MinHeight(max(t.Control.MD, singleLineTextHeight(t.Type.Body)+t.Space.Inset.ControlY*2+4)),
@@ -719,10 +724,12 @@ func segmentedTrackMetrics() (trackPad, trackRadius, itemRadius, segHeight float
 	return
 }
 func segmentedControl[T comparable](name string, selected *T, options []design.NativeSelectOption[T]) ui.Element {
+	return segmentedControlWith(name, bindSignal(selected, true), options)
+}
+func segmentedControlWith[T comparable](name string, selSig *ui.Signal[T], options []design.NativeSelectOption[T]) ui.Element {
 	if len(options) == 0 {
 		return ui.Element{}
 	}
-	selSig := bindSignal(selected, true)
 	indexFor := func(val T) int {
 		return max(0, slices.IndexFunc(options, func(o design.NativeSelectOption[T]) bool { return o.Value == val }))
 	}
@@ -744,6 +751,7 @@ func segmentedControl[T comparable](name string, selected *T, options []design.N
 		seg.Group.Style(trackAttr).Label(name).Children(func() {
 			for i, o := range options {
 				segEl := seg.Segment()
+				guardElementPress(segEl)
 				styleSegmentedItem(segEl, o.Label, i == idx, o.Disabled, segHeight, itemRadius)
 				emitIf(i == idx, func() { activeEl = segEl })
 			}
@@ -767,6 +775,7 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 			ui.RadioGroup(func() {
 				for _, o := range options {
 					item, active := ui.RadioBase(selSig, o.Value), curVal == o.Value
+					guardElementPress(item)
 					styleSegmentedItem(item, o.Label, active, o.Disabled, segHeight, itemRadius)
 					emitIf(active, func() { activeEl = item })
 				}
@@ -779,6 +788,11 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 func segmentedField[T comparable](name, description string, selected *T, options []design.NativeSelectOption[T]) {
 	emitIf(len(options) > 0, func() {
 		fieldWithOptionalStableHint(name, description, false, func() { segmentedControl(name, selected, options).Style(s.AlignSelf(s.Start)) })
+	})
+}
+func segmentedFieldWith[T comparable](name, description string, selSig *ui.Signal[T], options []design.NativeSelectOption[T]) {
+	emitIf(len(options) > 0, func() {
+		fieldWithOptionalStableHint(name, description, false, func() { segmentedControlWith(name, selSig, options).Style(s.AlignSelf(s.Start)) })
 	})
 }
 func segmentedFieldStableHint[T comparable](name, description string, selected *T, options []design.NativeSelectOption[T]) {
@@ -859,6 +873,7 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 		pl.EdgeMargin = cmp.Or(pl.EdgeMargin, t.Space.Rel.Group)
 	}
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+		design.ObserveOverlayInput(panel)
 		animateEnter := true
 		if st != nil {
 			prev := st.activePanel

@@ -9,6 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 )
@@ -27,9 +29,9 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 	overlayClickSettle(t, tt, tr("nodes.pairing.copy"))
 	t2Assert(t, s.nodes.copiedCommand == "inferyardd node join 839-204" && tt.Clipboard() == "inferyardd node join 839-204", "CLI copy mismatch")
 
-	// Install script OS toggle: curl <-> Windows irm.
-	s.nodes.pairMode = 1
-	settleFrames(tt)
+	// Install script mode & OS toggle: real segment click (not direct field mutation).
+	overlayClickSettle(t, tt, tr("nodes.pairing.mode_install"))
+	t2Assert(t, s.nodes.pairMode == 1, "expected mode_install click to set pairMode=1, got %d", s.nodes.pairMode)
 	requireTexts(t, tt, cands[0].UnixCommand, tr("common.lan")+" · 192.168.1.25")
 	overlayClickSettle(t, tt, "Windows")
 	t2Assert(t, s.nodes.pairOS == 1 && tt.HasText(cands[0].WindowsCommand), "Windows script toggle failed")
@@ -465,4 +467,117 @@ func TestTargetAdapterNodeSwitchAndServiceIsolation(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestAddNodeDialogSegmentClickPressGuardAndLocalUpdate(t *testing.T) {
+	s := seedHeadlessNodesState("overview", false)
+	s.nodes.activeID, s.nodes.addOpen, s.nodes.pairMode = core.LocalNodeID, true, 0
+	now := time.Now()
+	cands := []remote.PairingCandidate{
+		{Host: "192.168.1.105", Network: "LAN", CLICommand: "inferyardd node join 891-895", UnixCommand: "curl -fsSL http://192.168.1.105:48860/join/891895.sh | sh", WindowsCommand: "irm http://192.168.1.105:48860/join/891895.ps1 | iex"},
+		{Host: "100.88.1.2", Network: "Tailscale", CLICommand: "inferyardd node join 891-895 --hub 100.88.1.2:48860", UnixCommand: "curl -fsSL http://100.88.1.2:48860/join/891895.sh | sh", WindowsCommand: "irm http://100.88.1.2:48860/join/891895.ps1 | iex"},
+	}
+	s.nodes.pairing = &remote.PairingSession{
+		Code: "891895", FormattedCode: "891-895", CLICommand: cands[0].CLICommand,
+		UnixCommand: cands[0].UnixCommand, WindowsCommand: cands[0].WindowsCommand,
+		Candidates: cands, CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
+	}
+
+	var themeCalls int
+	var firstTheme, secondTheme *ui.Theme
+	opts := s.shellOptions("PairingLatencyGuard")
+	origTheme := opts.Theme
+	opts.Theme = func() *ui.Theme {
+		th := origTheme()
+		themeCalls++
+		if themeCalls == 1 {
+			firstTheme = th
+		} else {
+			secondTheme = th
+		}
+		return th
+	}
+	sh, viewFn := sidebar.NewHeadless(opts)
+	s.shell = sh
+	tt := ui.NewTester(viewFn, 1120, 800)
+	defer tt.Close()
+
+	advanceFrames := func(n int) {
+		for range n {
+			tt.Advance(16 * time.Millisecond)
+		}
+	}
+	advanceFrames(40)
+	t2Assert(t, !design.MotionInstant() && tt.HasText(cands[0].CLICommand), "expected live modal settled on CLI mode")
+
+	// Theme pointer caching: an unrelated full-window bump must reuse the exact same *ui.Theme pointer.
+	s.notify()
+	advanceFrames(4)
+	t2Assert(t, firstTheme != nil && secondTheme == firstTheme, "expected unchanged themeFor() to reuse *ui.Theme pointer")
+
+	hubs := s.snapshotBoundHubs()
+	t2Assert(t, len(hubs) == 1 && hubs[0] != nil, "expected single bound window hub")
+	hub := hubs[0]
+
+	pressClick := func(label string, midPress func()) {
+		t.Helper()
+		r, ok := tt.Find(label)
+		t2Assert(t, ok, "missing label %q", label)
+		pt := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+		tt.MoveTo(pt)
+		tt.PressButton(pt, 0, 1)
+		if midPress != nil {
+			midPress()
+		}
+		tt.Advance(50 * time.Millisecond)
+		tt.ReleaseButton(pt, 0)
+		advanceFrames(6)
+	}
+
+	// 1. Local segment switch must NOT trigger full-window hub.bump(), uiRev bump, Theme recomputation, or full-page rebuild.
+	revBefore, uiRevBefore, themeCallsBefore := hub.rev.Peek(), s.revSig().Peek(), themeCalls
+	statsBefore := tt.Stats()
+	pressClick(tr("nodes.pairing.mode_install"), nil)
+	statsAfter := tt.Stats()
+	t2Assert(t, s.nodes.pairMode == 1 && tt.HasText(cands[0].UnixCommand), "expected first click on install mode to show curl command")
+	t2Assert(t, hub.rev.Peek() == revBefore && s.revSig().Peek() == uiRevBefore && themeCalls == themeCallsBefore,
+		"pairMode switch must stay local (hubRev %d->%d, uiRev %d->%d, themeCalls %d->%d)",
+		revBefore, hub.rev.Peek(), uiRevBefore, s.revSig().Peek(), themeCallsBefore, themeCalls)
+	t2Assert(t, statsAfter.Made-statsBefore.Made < 90, "pairMode switch rebuilt too many elements (%d -> %d)", statsBefore.Made, statsAfter.Made)
+
+	// 2. OS toggle & TSNet tab also stay local without bumping hub.rev.
+	pressClick("Windows", nil)
+	t2Assert(t, s.nodes.pairOS == 1 && tt.HasText(cands[0].WindowsCommand), "expected Windows command")
+	t2Assert(t, hub.rev.Peek() == revBefore, "pairOS switch must not bump window hub rev")
+	pressClick("macOS / Linux", nil)
+	t2Assert(t, s.nodes.pairOS == 0 && tt.HasText(cands[0].UnixCommand), "expected Unix command")
+	pressClick(tr("nodes.pairing.mode_tsnet"), nil)
+	t2Assert(t, s.nodes.pairMode == 2, "expected tsnet mode")
+	t2Assert(t, hub.rev.Peek() == revBefore, "tsnet mode switch must not bump window hub rev")
+
+	// 3. Swallowed-click race regression: concurrent background notifyAsync while holding mouse inside modal.
+	pressClick(tr("nodes.pairing.mode_cli"), nil)
+	t2Assert(t, s.nodes.pairMode == 0, "expected return to CLI mode")
+	pressClick(tr("nodes.pairing.mode_install"), func() {
+		s.notifyAsync()
+		tt.Advance(20 * time.Millisecond)
+	})
+	t2Assert(t, s.nodes.pairMode == 1 && tt.HasText(cands[0].UnixCommand), "concurrent notifyAsync during modal segment press must not swallow click")
+
+	// 4. Overlay-level ObserveOverlayInput also guards non-segmented modal buttons (e.g. Close).
+	pressClick(tr("common.close"), func() {
+		s.notifyAsync()
+		tt.Advance(20 * time.Millisecond)
+	})
+	t2Assert(t, !s.nodes.addOpen, "concurrent notifyAsync during modal Close press must not swallow click")
+
+	// 5. Real theme change must produce a fresh *ui.Theme pointer so mygo Themed repaints.
+	prev := secondTheme
+	s.themeMode = core.ThemeDark
+	if prev.Dark {
+		s.themeMode = core.ThemeLight
+	}
+	s.notify()
+	advanceFrames(4)
+	t2Assert(t, secondTheme != prev, "expected theme change to allocate a new *ui.Theme pointer")
 }

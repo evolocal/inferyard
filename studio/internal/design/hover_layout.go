@@ -76,6 +76,33 @@ func (h *HoverCoordinator) ensureState() {
 	}
 }
 
+func (h *HoverCoordinator) dispatchInput(ev ui.InputEvent) {
+	if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp {
+		h.recordPointer(ev.X, ev.Y, true, FrameNow())
+	}
+	for _, fn := range h.inputListeners {
+		if fn != nil {
+			fn(ev)
+		}
+	}
+}
+
+func ObserveOverlayInput(el ui.Element) {
+	if !el.Valid() {
+		return
+	}
+	coord := SyncHoverCoordinator()
+	el.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp {
+			if b := elementRect(el); b.X != 0 || b.Y != 0 {
+				ev.X += b.X
+				ev.Y += b.Y
+			}
+		}
+		coord.dispatchInput(ev)
+	})
+}
+
 func SyncHoverCoordinator() *HoverCoordinator {
 	coord := windowState("studio-hover-coord", func() HoverCoordinator { return HoverCoordinator{} })
 	if coord == nil {
@@ -102,16 +129,7 @@ func SyncHoverCoordinator() *HoverCoordinator {
 			}
 		}
 	}).OnPointerMove(func(x, y float32) { coord.recordPointer(x, y, true, FrameNow()) })
-	obs := func(ev ui.InputEvent) {
-		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp {
-			coord.recordPointer(ev.X, ev.Y, true, FrameNow())
-		}
-		for _, fn := range coord.inputListeners {
-			if fn != nil {
-				fn(ev)
-			}
-		}
-	}
+	obs := coord.dispatchInput
 	root.ObserveInput(obs)
 	wp := weak.Make(c)
 	c.Post(func() {
