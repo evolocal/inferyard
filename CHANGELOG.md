@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.69
+
+- fix(test): restore Windows community profile JSON tags and portable TMPDIR assertion (#717)
+- fix(studio): preserve CA fingerprint suffix in DefaultHubTSNetHostname for long hostnames (#716)
+- fix(studio): resolve release-gate UI blockers, overlay click drops, and pairing switch latency (#715)
+- docs(studio): drop macOS dmg installation line from README (#714)
+- test(studio,tools): add cross-network tsnet real-machine E2E gate (#712)
+- feat(studio): add embedded Tailscale (tsnet) cross-network node support (#710)
+- feat(studio): streamline post-download model discovery and launch paths (LOCA-24) (#711)
+- feat(release): support pre-release 3-platform candidate gating (#709)
+
 ## 0.0.68
 
 - fix(ci): avoid pipefail SIGPIPE false negatives in PR scope detection (#707)
