@@ -45,6 +45,7 @@ SUITES: tuple[HardwareSuite, ...] = (
     HardwareSuite("ui-smoke-linux", "test:studio-ui:smoke:linux", ("linux",), ("fast", "release-gate", "all"), ("INV-UI-03",), "Real Linux Studio UI smoke test"),
     HardwareSuite("remote-linux-real", "test:studio:e2e:linux-real", ("darwin", "linux"), ("cross-os", "all"), ("INV-NODE-03", "INV-ENG-03"), "Cross-OS real Linux remote-node pairing, engine, and inference E2E"),
     HardwareSuite("remote-windows-real", "test:studio:e2e:windows-real", ("darwin", "windows"), ("cross-os", "all"), ("INV-NODE-04", "INV-ENG-04"), "Cross-OS real Windows remote-node pairing, engine, and inference E2E"),
+    HardwareSuite("remote-tsnet-real", "test:studio:e2e:tsnet", PLATFORMS, ("cross-os", "all"), ("INV-NODE-06",), "Cross-network embedded Tailscale (tsnet) pairing, RPC, and tunnel E2E"),
     HardwareSuite("engines-r2-smoke", "test:engines:r2-smoke", PLATFORMS, ("release-gate", "post-release", "all"), ("INV-DL-02",), "Published R2 Tier 2 engine mirror manifest and blob reachability verification"),
     HardwareSuite("release-r2-smoke", "test:release:r2-smoke", PLATFORMS, ("post-release", "all"), ("INV-REL-01",), "Published R2 release manifest, checksums, assets, and installer smoke verification"),
     HardwareSuite("ui-pairing-expiry", "test:studio-ui:pairing-expiry", ("darwin",), ("macos-ui", "all"), ("INV-NODE-02",), "Real macOS UI E2E observing 5-minute idle pairing expiry and refresh"),

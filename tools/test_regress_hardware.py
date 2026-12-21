@@ -20,9 +20,9 @@ class RegressHardwareTest(unittest.TestCase):
             ("darwin", "fast", ["lan-e2e", "ui-engines-ci", "ui-full-surface", "ui-remote-node"], ["ui-smoke-windows", "ui-smoke-linux"]),
             ("linux", "fast", ["lan-e2e", "ui-smoke-linux"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-windows"]),
             ("windows", "fast", ["lan-e2e", "ui-smoke-windows"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-linux"]),
-            ("darwin", "cross-os", ["lan-e2e", "remote-linux-real", "remote-windows-real"], []),
-            ("linux", "cross-os", ["lan-e2e", "remote-linux-real"], ["remote-windows-real"]),
-            ("windows", "cross-os", ["lan-e2e", "remote-windows-real"], ["remote-linux-real"]),
+            ("darwin", "cross-os", ["lan-e2e", "remote-linux-real", "remote-windows-real", "remote-tsnet-real"], []),
+            ("linux", "cross-os", ["lan-e2e", "remote-linux-real", "remote-tsnet-real"], ["remote-windows-real"]),
+            ("windows", "cross-os", ["lan-e2e", "remote-windows-real", "remote-tsnet-real"], ["remote-linux-real"]),
             ("darwin", "release-gate", ["lan-e2e", "ui-engines-ci", "ui-full-surface", "ui-remote-node", "engines-r2-smoke"], ["ui-smoke-windows", "ui-smoke-linux"]),
             ("linux", "release-gate", ["lan-e2e", "ui-smoke-linux", "engines-r2-smoke"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-windows"]),
             ("windows", "release-gate", ["lan-e2e", "ui-smoke-windows", "engines-r2-smoke"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-linux"]),
@@ -39,6 +39,7 @@ class RegressHardwareTest(unittest.TestCase):
         self.assertEqual(rh.SUITE_BY_NAME["engines-r2-smoke"].task, "test:engines:r2-smoke")
         self.assertEqual(rh.SUITE_BY_NAME["release-r2-smoke"].task, "test:release:r2-smoke")
         self.assertEqual(rh.SUITE_BY_NAME["remote-linux-real"].invariants, ("INV-NODE-03", "INV-ENG-03"))
+        self.assertEqual(rh.SUITE_BY_NAME["remote-tsnet-real"].task, "test:studio:e2e:tsnet")
 
     def test_four_state_graceful_strict_skips_and_summary_json(self) -> None:
         exit_map = {"test:studio:e2e:lan": 0, "test:studio-ui:smoke:linux": 75, "test:engines:r2-smoke": 76}
@@ -65,7 +66,7 @@ class RegressHardwareTest(unittest.TestCase):
             self.assertEqual((rc_s, json.loads(sp.read_text(encoding="utf-8"))["strict_skips"]), (1, True))
 
     def test_fail_fast_keep_going_list_dry_run_all_skipped_and_only_errors(self) -> None:
-        exit_map = {"test:studio:e2e:lan": 1, "test:studio:e2e:linux-real": 0, "test:studio:e2e:windows-real": 76}
+        exit_map = {"test:studio:e2e:lan": 1, "test:studio:e2e:linux-real": 0, "test:studio:e2e:windows-real": 76, "test:studio:e2e:tsnet": 0}
         fast_calls, keep_calls = list[str](), list[str]()
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(rh.main(["--profile", "cross-os", "--platform", "darwin"], runner=lambda t: (fast_calls.append(t), exit_map[t])[1]), 1)
@@ -76,8 +77,8 @@ class RegressHardwareTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 rc_k = rh.main(["--profile", "cross-os", "--platform", "darwin", "--keep-going", "--summary-json", str(kp)], runner=lambda t: (keep_calls.append(t), exit_map[t])[1])
                 rc_skp = rh.main(["--profile", "macos-ui", "--platform", "linux", "--summary-json", str(skp_p)], runner=lambda _t: 1)
-            self.assertEqual((rc_k, len(keep_calls)), (1, 3))
-            self.assertEqual(json.loads(kp.read_text(encoding="utf-8"))["counts"], {"pass": 1, "fail": 1, "skipped_busy": 0, "skipped_offline": 1, "skipped_os": 0})
+            self.assertEqual((rc_k, len(keep_calls)), (1, 4))
+            self.assertEqual(json.loads(kp.read_text(encoding="utf-8"))["counts"], {"pass": 2, "fail": 1, "skipped_busy": 0, "skipped_offline": 1, "skipped_os": 0})
             self.assertEqual((rc_skp, json.loads(skp_p.read_text(encoding="utf-8"))["counts"]["skipped_os"]), (0, 4))
 
         list_buf, dry_buf = io.StringIO(), io.StringIO()
