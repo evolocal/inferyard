@@ -34,10 +34,10 @@ class ReleaseNotesTests(unittest.TestCase):
         rendered = release_notes.render_release_notes(
             version="0.0.8", changelog_text=changelog, generated_text=generated
         )
-        self.assertIn("## macOS installation", rendered)
-        self.assertIn("Developer ID signed and notarized", rendered)
+        self.assertNotIn("## macOS installation", rendered)
+        self.assertNotIn("Developer ID signed and notarized", rendered)
         self.assertNotIn("xattr -dr com.apple.quarantine", rendered)
-        self.assertIn("## Highlights\n\n- Highlight A\n- Highlight B", rendered)
+        self.assertTrue(rendered.startswith("## Highlights\n\n- Highlight A\n- Highlight B"))
         self.assertNotIn("chore(release)", rendered)
         self.assertTrue(rendered.endswith("\n"))
 
