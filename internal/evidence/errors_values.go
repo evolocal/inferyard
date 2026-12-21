@@ -186,22 +186,28 @@ func hasExactKeys(m map[string]any, keys []string) bool {
 	return true
 }
 
+func typedSliceToAny[T any](s []T) ([]any, bool) {
+	out := make([]any, len(s))
+	for i, x := range s {
+		out[i] = x
+	}
+	return out, true
+}
+
 func asSlice(v any) ([]any, bool) {
 	switch s := v.(type) {
 	case []any:
 		return s, s != nil
 	case []string:
-		out := make([]any, len(s))
-		for i, x := range s {
-			out[i] = x
-		}
-		return out, true
+		return typedSliceToAny(s)
 	case []map[string]any:
-		out := make([]any, len(s))
-		for i, x := range s {
-			out[i] = x
-		}
-		return out, true
+		return typedSliceToAny(s)
+	case []int:
+		return typedSliceToAny(s)
+	case []int64:
+		return typedSliceToAny(s)
+	case []float64:
+		return typedSliceToAny(s)
 	}
 	return nil, false
 }
@@ -257,7 +263,7 @@ func ValuesEqual(actual, expected any) bool {
 			}
 		}
 		return true
-	case []any, []string, []map[string]any:
+	default:
 		as, aOk := asSlice(actual)
 		es, eOk := asSlice(expected)
 		if !aOk || !eOk || len(as) != len(es) {
@@ -270,7 +276,6 @@ func ValuesEqual(actual, expected any) bool {
 		}
 		return true
 	}
-	return false
 }
 
 func deepCopyValue(v any) any {

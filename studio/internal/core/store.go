@@ -184,7 +184,10 @@ func (s *Service) withWorkspaceDB(wsRoot string, create bool, fn func(context.Co
 	if s == nil {
 		return false, nil
 	}
-	wdb, _, err := s.dbs.ws.open(cmp.Or(wsRoot, s.currentWorkspaceRoot()), store.WorkspaceDBFileName, create, openWSDB)
+	if wsRoot == "" {
+		wsRoot = s.currentWorkspaceRoot()
+	}
+	wdb, _, err := s.dbs.ws.open(wsRoot, store.WorkspaceDBFileName, create, openWSDB)
 	if err != nil || wdb == nil {
 		return false, err
 	}

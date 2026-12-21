@@ -486,3 +486,17 @@ func TestIntegrityLayoutSymlinkAndReferenceNegatives(t *testing.T) {
 		t.Fatal("RunStatus precedence mismatch")
 	}
 }
+
+func TestValuesEqualTypedSlices(t *testing.T) {
+	if !ValuesEqual([]int64{0, 1, 2}, []int64{0, 1, 2}) || !ValuesEqual([]int64{0, 1}, []any{int64(0), 1}) || !ValuesEqual([]int{1, 2}, []float64{1.0, 2.0}) {
+		t.Fatal("expected equal numeric typed slices")
+	}
+	if ValuesEqual([]int64{0, 1}, []int64{0, 2}) || ValuesEqual([]int64{0}, []int64{0, 1}) {
+		t.Fatal("expected distinct numeric typed slices not equal")
+	}
+	a := map[string]any{"online_cpus": []int64{0, 1, 2, 3}, "policies": []map[string]any{{"id": "policy0"}}}
+	b := map[string]any{"online_cpus": []any{int64(0), int64(1), int64(2), int64(3)}, "policies": []any{map[string]any{"id": "policy0"}}}
+	if !ValuesEqual(a, b) {
+		t.Fatal("expected nested typed slice maps equal")
+	}
+}

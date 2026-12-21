@@ -2100,6 +2100,9 @@ func (m *JobManager) setCandidateStage(st *tempJobState, stage string, extra map
 }
 
 func reqPrepareCandidatesSync(ctx context.Context, spec candidateRunSpec, opsDir, resultsRoot string, reusedEP *jobServiceEndpoint) ([]candidateBundleTarget, int, string) {
+	for _, sub := range []string{"candidates", "bound"} {
+		check(os.MkdirAll(filepath.Join(opsDir, sub), 0o700))
+	}
 	instPath, family := "", ""
 	for _, cand := range []string{spec.Installation, spec.EnginePath} {
 		if cand != "" {
@@ -2208,6 +2211,9 @@ func (m *JobManager) runContextSpeedJob(ctx context.Context, jobDir string, para
 	m.runTempServiceJob(ctx, jobDir, record, func(st *tempJobState) error {
 		return catchErr(func() {
 			m.setSpeedStage(st, "preparing", "starting", new(0), map[string]any{"queued": false, "started_at": cmp.Or(stringField(st.record, "started_at"), nowRFC3339())})
+			for _, dir := range []string{filepath.Join(st.opsDir, "candidates"), filepath.Join(st.opsDir, "bound"), filepath.Join(st.opsDir, "plans"), filepath.Dir(batchDir)} {
+				check(os.MkdirAll(dir, 0o700))
+			}
 			port := must(allocateServicePort(map[int]struct{}{}, false))
 			candRes := must(preparation.CreateContextSpeedCandidate(ctx, preparation.ContextSpeedCandidateOptions{
 				EnginePath: spec.EnginePath, RuntimeReceipt: spec.RuntimeReceipt, ModelPath: spec.ModelPath,

@@ -1271,8 +1271,8 @@ type DownloadRecord struct {
 }
 
 type downloadPlan struct {
-	destination, replaceUnit                  string
-	keepPartial, preserveDestination, managed bool
+	destination, replaceUnit                               string
+	keepPartial, preserveDestination, cleanupOnly, managed bool
 }
 
 type downloadTask struct {
@@ -1492,7 +1492,88 @@ func (m *DownloadManager) reqDownloadPlan(params map[string]any, kind, sourceURL
 	assertRPC(replaceUnit != resolvePathLikePython(defaultDest), "conflict", "upgrade destination matches replace_path")
 	assertRPC(readManagedEngineFamily(replaceUnit) == expectedFamily, "", "replace_path family mismatch")
 	checkRPC(m.requireEngineIdle(replaceUnit))
-	return downloadPlan{destination: defaultDest, keepPartial: keepPartial, replaceUnit: replaceUnit}
+	_, statErr := os.Stat(defaultDest)
+	cleanupOnly := statErr == nil && canReusePreparedUpgradeDest(defaultDest, expectedFamily, params)
+	return downloadPlan{destination: defaultDest, keepPartial: keepPartial, preserveDestination: cleanupOnly, cleanupOnly: cleanupOnly, replaceUnit: replaceUnit}
+}
+
+func canReusePreparedUpgradeDest(dest, expectedFamily string, params map[string]any) bool {
+	if !isExistingDir(dest) || isSymlinkPath(dest) || readManagedEngineFamily(dest) != expectedFamily {
+		return false
+	}
+	destReal, err := filepath.EvalSymlinks(dest)
+	if err != nil {
+		return false
+	}
+	usableBin := func(exe string) bool {
+		if exe == "" || !isPlainRegularFile(exe) {
+			return false
+		}
+		res, err := filepath.EvalSymlinks(exe)
+		if err != nil || (res != destReal && !isPathStrictlyWithin(res, destReal)) {
+			return false
+		}
+		if runtime.GOOS == "windows" {
+			return true
+		}
+		info, err := os.Stat(res)
+		return err == nil && info.Mode()&0o111 != 0
+	}
+	if trimField(params, "runtime_profile") == "" {
+		if doc, err := readExistingJSONMap(filepath.Join(dest, "engine-prepare.json")); err == nil && doc != nil {
+			reqURL, docURL := trimField(params, "source_url"), trimField(doc, "source_url")
+			reqSHA, docSHA := strings.ToLower(trimField(params, "expected_sha256")), strings.ToLower(trimField(doc, "sha256"))
+			if (reqURL != "" && docURL != reqURL) || (reqSHA != "" && docSHA != reqSHA) {
+				return false
+			}
+			specs, sErr := provisioning.NormalizeRuntimeSpecs(map[string]any{
+				"source_url": cmp.Or(reqURL, docURL), "runtime_profile": params["runtime_profile"],
+				"runtime_source_url": params["runtime_source_url"], "runtime_expected_sha256": params["runtime_expected_sha256"],
+				"runtime_sources": params["runtime_sources"],
+			})
+			if sErr != nil {
+				return false
+			}
+			if len(specs) > 0 {
+				recorded := extractAnyMapSlice(doc["runtime_archives"])
+				if len(recorded) < len(specs) {
+					return false
+				}
+				for _, spec := range specs {
+					if !slices.ContainsFunc(recorded, func(rec map[string]any) bool {
+						return trimField(rec, "source_url") == spec.URL && (spec.ExpectedSHA256 == "" || strings.ToLower(trimField(rec, "sha256")) == spec.ExpectedSHA256)
+					}) {
+						return false
+					}
+				}
+			}
+			return usableBin(trimField(doc, "engine"))
+		}
+	}
+	doc, err := readExistingJSONMap(filepath.Join(dest, "runtime-receipt.json"))
+	if err != nil || doc == nil {
+		return false
+	}
+	if reqProf := trimField(params, "runtime_profile"); reqProf != "" && trimField(doc, "profile") != reqProf {
+		return false
+	}
+	byRole := map[string]map[string]any{}
+	for _, item := range extractAnyMapSlice(doc["archives"]) {
+		byRole[stringField(item, "role")] = item
+	}
+	for _, c := range [2][3]string{{"engine", "source_url", "expected_sha256"}, {"runtime", "runtime_source_url", "runtime_expected_sha256"}} {
+		reqURL, reqSHA := trimField(params, c[1]), strings.ToLower(trimField(params, c[2]))
+		if reqURL == "" && reqSHA == "" {
+			continue
+		}
+		entry := byRole[c[0]]
+		if entry == nil || (reqURL != "" && cmp.Or(trimField(entry, "source_url"), trimField(entry, "url")) != reqURL) ||
+			(reqSHA != "" && strings.ToLower(trimField(entry, "sha256")) != reqSHA) {
+			return false
+		}
+	}
+	relBin := trimField(doc, "engine_binary")
+	return relBin != "" && usableBin(filepath.Join(dest, filepath.FromSlash(strings.ReplaceAll(relBin, "\\", "/"))))
 }
 
 func (m *DownloadManager) requireEngineIdle(targetDir string) *remote.RPCError {
@@ -1506,7 +1587,9 @@ func (m *DownloadManager) runTask(ctx context.Context, task *downloadTask, param
 	completedBytes, succeeded, started := int64(0), false, false
 	var workerErr, cleanupErr map[string]any
 	if !task.isStopped() {
-		if mkErr := os.MkdirAll(filepath.Dir(task.plan.destination), 0o755); mkErr != nil {
+		if task.plan.cleanupOnly {
+			succeeded = true
+		} else if mkErr := os.MkdirAll(filepath.Dir(task.plan.destination), 0o755); mkErr != nil {
 			workerErr = errMap("download_failed", mkErr.Error())
 		} else {
 			started = true
