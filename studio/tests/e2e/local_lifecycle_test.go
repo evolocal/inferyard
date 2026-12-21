@@ -204,6 +204,20 @@ func assertReportExists(t *testing.T, workspace string) {
 	t.Fatal("no studio.json report produced")
 }
 
+func TestWindowsCommunityProfileParsing(t *testing.T) {
+	allowParallel(t)
+	profile, _ := loadWindowsCommunityProfile(t)
+	require(t, profile.Libraries["llama-server.exe"] != "", "missing llama-server.exe digest in %q", profile.Profile)
+	var exeBytes int64
+	for _, m := range profile.Members {
+		require(t, m.Role != "" && m.Path != "", "empty member: %+v", m)
+		if filepath.ToSlash(m.Role+"/"+m.Path) == filepath.ToSlash(profile.EngineBinary) {
+			exeBytes = m.Bytes
+		}
+	}
+	require(t, exeBytes > 0, "profile %q missing engine binary %q", profile.Profile, profile.EngineBinary)
+}
+
 func TestStandaloneServeLifecycle(t *testing.T) {
 	allowParallel(t)
 	env, ctx := NewEnv(t, ""), context.Background()

@@ -797,20 +797,36 @@ string body="{}";if(path=="/health")body="{\"status\":\"ok\"}";else if(path=="/v
 byte[] b=Encoding.UTF8.GetBytes(body),h=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "+b.Length+"\r\n\r\n");
 ns.Write(h,0,h.Length);ns.Write(b,0,b.Length);}}}}`
 
-func setupWindowsCommunityFake(t *testing.T, workspace string) {
+type windowsCommunityProfile struct {
+	Profile                string            `json:"profile"`
+	Platform               string            `json:"platform"`
+	Architecture           string            `json:"architecture"`
+	Mode                   string            `json:"mode"`
+	EngineRelease          string            `json:"engine_release"`
+	Archives               json.RawMessage   `json:"archives"`
+	EngineBinary           string            `json:"engine_binary"`
+	RuntimeLibraryManifest string            `json:"runtime_library_manifest"`
+	Libraries              map[string]string `json:"libraries"`
+	Members                []struct {
+		Role  string `json:"role"`
+		Path  string `json:"path"`
+		Bytes int64  `json:"bytes"`
+	} `json:"members"`
+}
+
+func loadWindowsCommunityProfile(t *testing.T) (windowsCommunityProfile, []byte) {
 	t.Helper()
 	rawProfile, err := os.ReadFile(filepath.Join(repoRoot(t), "internal", "embedded", "data", "community", "profile", "prism-b10743-adfffbe-win-cpu-x64.json"))
 	mustOK(t, err, "read Windows community profile")
-	var profile struct {
-		Profile, Platform, Architecture, Mode, EngineRelease, EngineBinary, RuntimeLibraryManifest string
-		Archives                                                                                   json.RawMessage
-		Libraries                                                                                  map[string]string
-		Members                                                                                    []struct {
-			Role, Path string
-			Bytes      int64
-		}
-	}
+	var profile windowsCommunityProfile
 	mustOK(t, json.Unmarshal(rawProfile, &profile), "parse Windows community profile")
+	require(t, profile.Profile != "" && profile.EngineRelease != "" && profile.EngineBinary != "" && profile.RuntimeLibraryManifest != "", "incomplete Windows community profile: %+v", profile)
+	return profile, rawProfile
+}
+
+func setupWindowsCommunityFake(t *testing.T, workspace string) {
+	t.Helper()
+	profile, rawProfile := loadWindowsCommunityProfile(t)
 	root := filepath.Join(workspace, "engines", "fake-llama")
 	writeJSONFile(t, filepath.Join(root, filepath.FromSlash(profile.RuntimeLibraryManifest)), profile.Libraries)
 	var exeBytes int64
