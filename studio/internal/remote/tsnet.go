@@ -27,6 +27,7 @@ const (
 	TSNetControlURLEnvVar     = "INFERYARD_TS_CONTROL_URL"
 	tsnetStateSubdir          = "tsnet"
 	tsnetDefaultHubHostPrefix = "inferyard-hub"
+	tsnetMaxHostnameLen       = 48
 )
 
 type TSNetState string
@@ -106,7 +107,7 @@ func SanitizeTSNetHostname(raw, fallback string) string {
 				lastDash = true
 			}
 		}
-		if b.Len() >= 48 {
+		if b.Len() >= tsnetMaxHostnameLen {
 			break
 		}
 	}
@@ -152,19 +153,34 @@ func TSNetAuthKeyFromEnv() string {
 // DefaultHubTSNetHostname derives a stable, readable Tailscale hostname for a Hub.
 func DefaultHubTSNetHostname(caSHA256 string) string {
 	host, _ := os.Hostname()
-	host = strings.Split(strings.TrimSuffix(strings.TrimSpace(host), ".local"), ".")[0]
+	return defaultHubTSNetHostnameForHost(host, caSHA256)
+}
+
+func defaultHubTSNetHostnameForHost(rawHost, caSHA256 string) string {
+	prefix := tsnetDefaultHubHostPrefix
 	suffix := ""
 	if cleaned := strings.ToLower(strings.TrimSpace(caSHA256)); len(cleaned) >= 6 {
-		suffix = cleaned[:6]
+		suffix = SanitizeTSNetHostname(cleaned[:6], "")
 	}
-	base := tsnetDefaultHubHostPrefix
+	host := strings.Split(strings.TrimSuffix(strings.TrimSpace(rawHost), ".local"), ".")[0]
+	host = SanitizeTSNetHostname(host, "")
+	maxHostLen := tsnetMaxHostnameLen - len(prefix) - 1
+	if suffix != "" {
+		maxHostLen -= 1 + len(suffix)
+	}
+	if maxHostLen <= 0 {
+		host = ""
+	} else if len(host) > maxHostLen {
+		host = strings.Trim(host[:maxHostLen], "-")
+	}
+	base := prefix
 	if host != "" {
 		base += "-" + host
 	}
 	if suffix != "" {
 		base += "-" + suffix
 	}
-	return SanitizeTSNetHostname(base, tsnetDefaultHubHostPrefix)
+	return SanitizeTSNetHostname(base, prefix)
 }
 
 type realTSNetBackend struct {
