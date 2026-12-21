@@ -242,7 +242,11 @@ func TestValidateBrowserURLAndWindowsNoCmdInjection(t *testing.T) {
 	}
 	evilURL := `https://example.com/cb?a=1&b=$(whoami)|calc"'%PATH%`
 	cmds := buildBrowserCommands("windows", evilURL)
-	if len(cmds) != 2 || cmds[0].Args[0] != "rundll32" || strings.ToLower(filepath.Base(cmds[1].Path)) != "powershell" {
+	psBase := ""
+	if len(cmds) >= 2 {
+		psBase = strings.ToLower(filepath.Base(cmds[1].Path))
+	}
+	if len(cmds) != 2 || cmds[0].Args[0] != "rundll32" || (psBase != "powershell" && psBase != "powershell.exe") {
 		t.Fatalf("unexpected Windows commands: %+v", cmds)
 	}
 	for _, cmd := range cmds {

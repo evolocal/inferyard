@@ -24,28 +24,28 @@
 
 ## Why InferYard
 
-- **Know what fits your machine:** Recommends compatible models and engines for your hardware, installs or upgrades engines in one click, and downloads directly from Hugging Face or ModelScope.
+- **Know what fits your machine:** Recommends compatible models and engines for your hardware, installs or upgrades engines in one click via the Cloudflare R2 mirror (with upstream fallback), and downloads models from Hugging Face (`hf-mirror` by default, with automatic official fallback) or ModelScope.
 - **Trustworthy, reproducible benchmarks:** Evaluates local models on frozen, human-reviewed task sets with deterministic rules—never another model's opinion. Quality, speed, and live resource curves stay separate, and every raw answer stays on disk for verification.
 - **Find the best setup automatically:** Runs standard quality tests, **Long-Context Speed** (`64K`–`256K`), and **Best Config** comparisons so you can quickly find the fastest, most accurate combination for your hardware.
-- **Run and chat in one workbench:** Launches local OpenAI-compatible model services side by side with live resource monitoring and a built-in **Chat** supporting **Thinking Mode**.
+- **Run and chat in one workbench:** Runs local OpenAI-compatible model services side by side behind a unified local gateway (`127.0.0.1:11435/v1`) with one-click Magpie setup, live resource monitoring, and a built-in **Chat** supporting **Thinking Mode**.
 - **Native and ready out of the box:** Ships as a lightweight native desktop app ([InferYard Studio](studio/README.md)) bundled with the matching `inferyard` CLI, plus a standalone headless CLI for servers and CI—no Python setup needed to get started.
 - **Scale across multiple machines:** Pairs remote macOS, Windows, and Linux machines in one workspace, exposes remote model services locally, and compares reports across hardware.
-- **Share results and automate:** Exports clean [benchmark images](studio/README.md#export-a-benchmark-image), lets you opt in to [share verified runs](studio/README.md#share-results-with-the-community) to the community leaderboard, and connects AI clients through a built-in [local MCP server](studio/README.md#local-mcp-server).
+- **Share results and automate:** Exports clean [benchmark images](studio/README.md#export-a-benchmark-image), includes an in-app community leaderboard and Pelican Gallery, lets you opt in to [share verified runs](studio/README.md#share-results-with-the-community) or send redacted feedback (`inferyard feedback`), and connects AI clients through a built-in [local MCP server](studio/README.md#local-mcp-server).
 
 ## Quick start
 
 ### Desktop (InferYard Studio + built-in CLI)
 
-Download the installer for macOS, Windows, or Linux from [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest). Every Studio package bundles the matching `inferyard` CLI and keeps it synchronized automatically when Studio updates:
+Download the installer for macOS, Windows, or Linux from [evolocal.ai](https://evolocal.ai/#inferyard) (served via Cloudflare R2 with automatic fallback) or [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest). Every Studio package bundles the matching `inferyard` CLI and keeps it synchronized automatically when Studio updates, avoiding duplicate installs:
 
-- **Windows:** the installer places `inferyard.exe` in `{app}\bin` and adds it to your user `PATH` automatically.
-- **macOS & Linux:** link the bundled CLI to `~/.local/bin/inferyard` and configure your shell `PATH` in one click from **Settings → General → Command-Line Tool (`inferyard`)**.
+- **Windows:** the installer places `inferyard.exe` in `{app}\bin` and adds `{app}\bin` to your user `PATH` automatically.
+- **macOS & Linux:** open **Settings → General → Command-Line Tool (`inferyard`)** to link the bundled CLI to `~/.local/bin/inferyard` and configure your shell `PATH` in one click (auto-detecting and taking over existing standalone installs).
 
 Open **Models → Recommended** to get a model running, or switch to **Benchmark** to run a task set.
 
 ### Headless / Server (`inferyard` standalone CLI)
 
-For headless Linux servers, CI, or CLI-only machines without Studio:
+For headless servers, CI, or CLI-only machines without Studio (installers and `inferyard update` pull from Cloudflare R2 at `updates.evolocal.ai` with automatic GitHub Releases fallback):
 
 ```sh
 # macOS & Linux (auto-detects Studio to avoid duplicate installs; supports --link-studio / --force-standalone)
@@ -71,9 +71,9 @@ inferyard clean --matrix-dir ./mx-out --scope all --yes
 inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 ```
 
-`inferyard clean` defaults to `--scope intermediates` (removing temporary configs, scratch dirs, and stopped engine logs while keeping results, reports, models, and engines); `--scope all --yes` clears benchmark artifacts from an initialized workspace or removes `smoke/`, `trials/`, and `.node-state/` from a completed matrix directory while keeping `matrix-summary.json` and `report/studio.json`. Passing `--prune-raw` to `inferyard matrix run` prunes those raw directories automatically after a complete run (incomplete runs keep raw files for resume).
+`inferyard clean` defaults to `--scope intermediates` (removing temporary configs, scratch dirs, and stopped engine logs while keeping results, reports, models, and engines); `--scope all --yes` clears benchmark artifacts from an initialized workspace or removes `smoke/`, `trials/`, and `.node-state/` from a completed matrix directory while keeping `matrix-summary.json` and `report/studio.json`. Passing `--prune-raw` to `inferyard matrix run` prunes those raw directories automatically after a complete run writes `report/studio.json` and `matrix-summary.json` (incomplete runs keep raw files for resume).
 
-Prebuilt binaries are also available on [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) (see [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1) for options), or build from source with Go `1.27+` (`go build -o inferyard ./cmd/inferyard`).
+Prebuilt standalone binaries (5 targets: macOS Apple Silicon/Intel, Linux x64/ARM64, Windows x64) are also available on [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) (see [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1) for options), or build from source with Go `1.27.3+` (`go build -o inferyard ./cmd/inferyard`).
 
 ## Built-in task sets
 
@@ -83,23 +83,24 @@ Prebuilt binaries are also available on [GitHub Releases](https://github.com/evo
 | `zh-context-speed` | Long-context prefill and decode speed at `64K`, `128K`, and `256K` |
 | `zh-smoke` | 24-task quick check across all 6 quality categories |
 | `zh-svg-pelican` | Animated SVG drawing preview in Studio (unscored) |
-| `zh-os-ops` | 30 multi-turn tool-calling system operations tasks across simulated Windows, Linux, and macOS |
+| `zh-os-ops` | 30 multi-turn tool-calling system operations and safety-defense tasks across simulated Windows, Linux, and macOS |
 
 See [benchmarks/README.md](benchmarks/README.md) for details and custom task sets.
 
 ## Supported platforms
 
-| Platform | Supported engines |
-| --- | --- |
-| macOS (Apple Silicon) | [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`mlx-lm`](https://github.com/ml-explore/mlx-lm), [`oMLX`](https://omlx.ai), [`vllm-metal`](https://github.com/vllm-project/vllm-metal), [`PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Strata`](https://github.com/Niko1221/Strata) |
-| Windows (x64) | [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Strata`](https://github.com/Niko1221/Strata), [`NInfer`](https://github.com/kvmem/kvmem) |
-| Linux (x64) | [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`vLLM`](https://vllm.ai), [`PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Strata`](https://github.com/Niko1221/Strata) |
+| Platform | Distribution | Supported engines |
+| --- | --- | --- |
+| macOS (Apple Silicon) | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`mlx-lm`](https://github.com/ml-explore/mlx-lm) *(incl. `mlx-vlm`)*, [`oMLX`](https://github.com/jundot/omlx), [`vllm-metal`](https://github.com/vllm-project/vllm-metal), [`PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Strata`](https://github.com/Niko1221/Strata) |
+| Windows (x64) | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Strata`](https://github.com/Niko1221/Strata), [`NInfer`](https://github.com/kvmem/kvmem) |
+| Linux (x64) | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`vLLM`](https://github.com/vllm-project/vllm), [`PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Strata`](https://github.com/Niko1221/Strata) |
+| macOS (Intel) / Linux (ARM64) | Standalone CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp) *(CPU builds)* |
 
 ## Documentation
 
 | Topic | Link |
 | --- | --- |
-| Studio & CLI downloads | [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) |
+| Studio & CLI downloads | [evolocal.ai](https://evolocal.ai/#inferyard) / [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) |
 | Studio guide & recommendations | [studio/README.md](studio/README.md) |
 | Built-in & custom task sets | [benchmarks/README.md](benchmarks/README.md) |
 | Bilingual glossary | [report/glossary.md](report/glossary.md) |
@@ -116,7 +117,7 @@ See [benchmarks/README.md](benchmarks/README.md) for details and custom task set
 - [oMLX](https://github.com/jundot/omlx)
 - [vLLM](https://github.com/vllm-project/vllm) / [vllm-metal](https://github.com/vllm-project/vllm-metal)
 - [KVMem / NInfer](https://github.com/kvmem/kvmem)
-- [MyGo](https://github.com/egoist/mygo) / [onevra](https://github.com/oneo-me/onevra)
+- [MyGo](https://github.com/egoist/mygo)
 - [Dots Engine](https://dotsengine.dev)
 
 ## License
