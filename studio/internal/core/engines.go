@@ -637,7 +637,10 @@ func managedEngineRequestFromTask(task DownloadTask) (ManagedEngineInstallReques
 	return pick(ok, ManagedEngineInstallRequest{Family: append(p, "", "", "")[0], ReleaseID: append(p, "", "", "")[1], BuildID: append(p, "", "", "")[2]}, ManagedEngineInstallRequest{}), ok
 }
 func managedEngineSourceURL(rel EngineRelease, b EnginePlatformBuild) string {
-	return pickStr(b.ManagedSpec != nil && len(b.ManagedSpec.WheelURLs) > 0, append(pick(b.ManagedSpec != nil, b.ManagedSpec.WheelURLs, nil), "")[0], cmp.Or(b.PrimaryURL(), rel.ReleaseURL))
+	if b.ManagedSpec != nil && len(b.ManagedSpec.WheelURLs) > 0 {
+		return b.ManagedSpec.WheelURLs[0]
+	}
+	return cmp.Or(b.PrimaryURL(), rel.ReleaseURL)
 }
 func (s *Service) CreateManagedEngineInstall(ctx context.Context, req ManagedEngineInstallRequest) (DownloadTask, *ApiError) {
 	return s.createManagedEngineInstallWithRetry(ctx, req, nil)

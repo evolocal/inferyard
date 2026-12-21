@@ -501,7 +501,10 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 	if p.ServiceID == "" || p.Cmd == "" || (p.Retention != RetentionKeepOnExit && p.Retention != RetentionStopWithOwner) {
 		return ServiceRecord{}, errors.New("invalid start service params")
 	}
-	if err := cmp.Or(supervisor.ValidateCommandCredentials(p.Cmd, p.Args), d.reserveStart(p.ServiceID)); err != nil {
+	if err := supervisor.ValidateCommandCredentials(p.Cmd, p.Args); err != nil {
+		return ServiceRecord{}, err
+	}
+	if err := d.reserveStart(p.ServiceID); err != nil {
 		return ServiceRecord{}, err
 	}
 	var cmd *exec.Cmd

@@ -880,7 +880,11 @@ func (s *viewState) notificationCardInner(item *studioNotification, onScreen boo
 					ui.Show(func() bool { return *expBody || needsToggle || trunc.Get() }, func() {
 						morphingLabelButton("notif-toggle-"+item.ID, design.ButtonGhost, design.SizeSM, tr(pick(*expBody, "common.show_less", "common.show_more"))).Style(style.AlignSelf(style.Start)).OnClick(func() {
 							*expBody = !*expBody
-							pick(onScreen && overlaySt != nil, overlaySt.bump, notifyActiveView)()
+							if onScreen && overlaySt != nil {
+								overlaySt.bump()
+							} else {
+								notifyActiveView()
+							}
 						})
 					})
 				})

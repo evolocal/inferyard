@@ -299,7 +299,13 @@ func (s *Service) downloadRoot(kind string, u UserSettings) (string, *ApiError) 
 		return "", Conflict("settings_incomplete")
 	}
 	root, err := Resolve(pickStr(s.paths != nil, cmp.Or(s.paths, &BoundPaths{}).Engines, str(u.WorkspaceRoot)), pickStr(s.paths != nil, cmp.Or(s.paths, &BoundPaths{}).Engines, "engines"))
-	return pickStr(err == nil, root, ""), pick(err != nil, Err("invalid_request"), pick(os.MkdirAll(root, 0755) != nil, Err("internal_error"), (*ApiError)(nil)))
+	if err != nil {
+		return "", Err("invalid_request")
+	}
+	if os.MkdirAll(root, 0755) != nil {
+		return root, Err("internal_error")
+	}
+	return root, nil
 }
 func (s *Service) prepareDownloadEnv(kind string) (UserSettings, string, *ApiError) {
 	u := s.userSettings()

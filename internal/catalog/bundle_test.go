@@ -281,3 +281,29 @@ func mustMarshal(t *testing.T, v any) []byte {
 	}
 	return b
 }
+
+func TestBuildCatalogBundleStopsOnBundleWriteError(t *testing.T) {
+	modelsDir := FindRepoModelsDir()
+	if modelsDir == "" {
+		t.Skip("repo models/ directory not found")
+	}
+	dir := t.TempDir()
+	badOut := filepath.Join(dir, "bundle.json")
+	if err := os.Mkdir(badOut, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	metaPath := filepath.Join(dir, "catalog-meta.json")
+	shaPath := filepath.Join(dir, "checksums")
+	if err := os.WriteFile(metaPath, []byte("original\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildCatalogBundle(modelsDir, BuildBundleOptions{OutPath: badOut, MetaOut: metaPath, SHA256Out: shaPath}); err == nil {
+		t.Fatal("expected error writing bundle to existing directory")
+	}
+	if got, err := os.ReadFile(metaPath); err != nil || string(got) != "original\n" {
+		t.Fatalf("meta file modified after bundle write failure: got=%q err=%v", string(got), err)
+	}
+	if _, err := os.Stat(shaPath); !os.IsNotExist(err) {
+		t.Fatalf("checksum file must not be written after bundle write failure: err=%v", err)
+	}
+}

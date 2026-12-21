@@ -261,3 +261,30 @@ func TestNodeLifecyclePairingProbeTunnelRegistryUpgradeAndGuard(t *testing.T) {
 		t.Fatalf("expected only local node remaining after removal, got %d nodes", len(s.Nodes()))
 	}
 }
+
+func TestFillNodeEngineDownloadAllCatalogBuilds(t *testing.T) {
+	cat := DefaultEngineCatalog()
+	checked := 0
+	for _, fam := range cat.Families() {
+		for _, rel := range fam.Releases {
+			for _, b := range rel.Builds {
+				plat := b.Platform
+				if plat == "" || (!b.CanManagedVenvInstallOn(plat) && !b.CanDirectDownloadOn(plat)) {
+					continue
+				}
+				nm := &NodeManager{records: map[string]NodeRecord{"n1": {NodeID: "n1", Platform: plat}}}
+				req := NodeDownloadStartRequest{Kind: "engine", Family: fam.ID, ReleaseID: rel.ID, BuildID: b.ID}
+				if err := nm.fillNodeEngineDownload("n1", &req); err != nil {
+					t.Fatalf("fillNodeEngineDownload(%s/%s/%s on %s): %+v", fam.ID, rel.ID, b.ID, plat, err)
+				}
+				if b.ManagedSpec == nil && req.SourceURL == "" {
+					t.Fatalf("empty SourceURL for direct build %s/%s/%s on %s", fam.ID, rel.ID, b.ID, plat)
+				}
+				checked++
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one catalog build checked")
+	}
+}

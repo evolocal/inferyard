@@ -175,7 +175,10 @@ type SpeedReadError struct {
 type NotSpeedError struct{ Reason string }
 
 func (e *NotSpeedError) Error() string {
-	return pick(e == nil || e.Reason == "", "context_speed_batch_required", e.Reason)
+	if e == nil || e.Reason == "" {
+		return "context_speed_batch_required"
+	}
+	return e.Reason
 }
 
 type ContextSpeedInputs struct {

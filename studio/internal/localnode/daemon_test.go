@@ -269,3 +269,33 @@ func TestVerifyAndStopFailClosedOnIdentityMismatch(t *testing.T) {
 		t.Fatalf("VerifyAndStop reaped wakeup failed: err=%v dur=%v", err, time.Since(start))
 	}
 }
+
+func TestStartServiceRejectedCredentialsAllowsRetry(t *testing.T) {
+	ctx := t.Context()
+	d, err := Start(Config{StateDir: testStateDir(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	c, err := Dial(ctx, d.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err := c.RegisterClient(ctx, "retry-client", ClientKindStudio); err != nil {
+		t.Fatal(err)
+	}
+	bad := sleeperParams(t, "svc-retry", RetentionKeepOnExit, false)
+	bad.Args = append(bad.Args, "--api-key=secret")
+	if _, err := c.StartService(ctx, bad); err == nil {
+		t.Fatal("expected credential arg to be rejected")
+	}
+	good := sleeperParams(t, "svc-retry", RetentionKeepOnExit, false)
+	rec, err := c.StartService(ctx, good)
+	if err != nil || rec.State != ServiceStateRunning {
+		t.Fatalf("retry StartService failed: rec=%+v err=%v", rec, err)
+	}
+	if _, err := c.StopService(ctx, "svc-retry"); err != nil {
+		t.Fatalf("StopService failed: %v", err)
+	}
+}

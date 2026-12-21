@@ -777,12 +777,17 @@ func BuildCatalogBundle(modelsDir string, opts BuildBundleOptions) (BuildBundleR
 			return BuildBundleResult{}, fmt.Errorf("encode meta: %w", err)
 		}
 	}
-	if err := cmp.Or(
-		writeOut(opts.OutPath, "bundle", raw),
-		writeOut(opts.SHA256Out, "sha256", []byte(fmt.Sprintf("%s  %s\n", meta.SHA256, outName))),
-		writeOut(opts.MetaOut, "meta", metaBytes),
-	); err != nil {
-		return BuildBundleResult{}, err
+	for _, out := range []struct {
+		dst, label string
+		data       []byte
+	}{
+		{opts.OutPath, "bundle", raw},
+		{opts.SHA256Out, "sha256", []byte(fmt.Sprintf("%s  %s\n", meta.SHA256, outName))},
+		{opts.MetaOut, "meta", metaBytes},
+	} {
+		if err := writeOut(out.dst, out.label, out.data); err != nil {
+			return BuildBundleResult{}, err
+		}
 	}
 	return BuildBundleResult{OutPath: opts.OutPath, Raw: raw, Meta: meta, SHA256Out: opts.SHA256Out, MetaOut: opts.MetaOut}, nil
 }

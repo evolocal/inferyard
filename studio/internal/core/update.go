@@ -907,13 +907,13 @@ func resolveDarwinAppBundle(exePath string) (string, string, string) {
 }
 func extractUpdateTarGz(archivePath, destDir string) (string, error) {
 	f, err := os.Open(archivePath)
-	if err = cmp.Or(err, os.MkdirAll(destDir, 0o700)); err != nil {
-		if f != nil {
-			_ = f.Close()
-		}
+	if err != nil {
 		return "", err
 	}
 	defer f.Close()
+	if err = os.MkdirAll(destDir, 0o700); err != nil {
+		return "", err
+	}
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		return "", err

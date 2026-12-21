@@ -133,7 +133,10 @@ func ensureUnixShellProfilePath(env CLILinkEnv, homeDir, linkDir string) (string
 		buf.WriteByte('\n')
 	}
 	buf.WriteString(unixShellProfileMarker + "\n" + exportLine + "\n")
-	if err := cmp.Or(os.MkdirAll(filepath.Dir(writePath), 0o755), writeFileAtomic(filepath.Dir(writePath), writePath, buf.Bytes(), cmp.Or(mode, os.FileMode(0o644)))); err != nil {
+	if err := os.MkdirAll(filepath.Dir(writePath), 0o755); err != nil {
+		return profilePath, false, fmt.Errorf("update shell profile %s: %w", profilePath, err)
+	}
+	if err := writeFileAtomic(filepath.Dir(writePath), writePath, buf.Bytes(), cmp.Or(mode, os.FileMode(0o644))); err != nil {
 		return profilePath, false, fmt.Errorf("update shell profile %s: %w", profilePath, err)
 	}
 	return profilePath, true, nil
@@ -260,7 +263,10 @@ func atomicReplaceSymlink(target, linkPath string) error {
 		return err
 	}
 	tmpPath := filepath.Join(linkDir, ".inferyard.link."+hex.EncodeToString(suffix[:]))
-	if err := cmp.Or(os.Symlink(target, tmpPath), os.Rename(tmpPath, linkPath)); err != nil {
+	if err := os.Symlink(target, tmpPath); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, linkPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}

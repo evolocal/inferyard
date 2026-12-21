@@ -407,7 +407,9 @@ func PrepareEngine(ctx context.Context, opts EnginePrepareOptions) (map[string]a
 	}
 	_ = root.Close()
 	if _, err = writeManagedEngineReceipt(stagedOut, managedEngineReceiptOpts{Family: pick(isNInfer, "ninfer", "llama-cpp"), InstallMode: ManagedBinaryInstallMode, Version: inferManagedVersion("", "", source.URL, nil, nil, filepath.Base(outPath)), SourceURL: source.URL}); err == nil {
-		err = cmp.Or(proctree.ContextErr(ctx), publishStagedDirectory(stagedOut, outPath))
+		if err = proctree.ContextErr(ctx); err == nil {
+			err = publishStagedDirectory(stagedOut, outPath)
+		}
 	}
 	return details, err
 }
@@ -422,7 +424,10 @@ func installRuntimeSharedLibs(ctx context.Context, archivePaths []string, root *
 		return nil
 	}
 	writeReg := func(base string, size int64, r io.Reader) error {
-		if err := cmp.Or(proctree.ContextErr(ctx), record(base, fmt.Sprintf("f:%d", size))); err != nil || written[base] {
+		if err := proctree.ContextErr(ctx); err != nil {
+			return err
+		}
+		if err := record(base, fmt.Sprintf("f:%d", size)); err != nil || written[base] {
 			return err
 		}
 		rel := relFor(base)

@@ -2823,8 +2823,11 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 	if _, err := Resolve(ops, planRoot); err != nil {
 		return Err("invalid_request")
 	}
-	if e = cmp.Or(checkWS(planRoot), pick(os.MkdirAll(filepath.Dir(planRoot), 0o700) != nil, Err("internal_error"), (*ApiError)(nil))); e != nil {
+	if e = checkWS(planRoot); e != nil {
 		return e
+	}
+	if os.MkdirAll(filepath.Dir(planRoot), 0o700) != nil {
+		return Err("internal_error")
 	}
 	if _, err := runTrackedExec(s, ctx, func(_ context.Context) (map[string]any, error) {
 		runtimeHooksMu.RLock()
