@@ -28,10 +28,11 @@ def _init_go_repo(root: Path) -> Path:
 class ReviewProbeTests(unittest.TestCase):
     def test_build_env_and_usage_rejections(self) -> None:
         base = {"GOCACHE": "/host/gocache", "GOMODCACHE": "/host/gomodcache", "TMPDIR": "/old"}
-        env = review_probe.build_go_test_env(base, Path("/tmp/iso"), race=False)
-        self.assertEqual((env["GOCACHE"], env["GOMODCACHE"], env["TMPDIR"]), ("/host/gocache", "/host/gomodcache", "/tmp/iso"))
+        iso_tmp = Path("/tmp/iso")
+        env = review_probe.build_go_test_env(base, iso_tmp, race=False)
+        self.assertEqual((env["GOCACHE"], env["GOMODCACHE"], env["TMPDIR"]), ("/host/gocache", "/host/gomodcache", str(iso_tmp)))
         self.assertNotIn("CGO_ENABLED", env)
-        self.assertEqual(review_probe.build_go_test_env(base, Path("/tmp/iso"), race=True)["CGO_ENABLED"], "1")
+        self.assertEqual(review_probe.build_go_test_env(base, iso_tmp, race=True)["CGO_ENABLED"], "1")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
