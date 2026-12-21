@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import sqlite3
 import subprocess
 import threading
 import time
@@ -17,12 +19,36 @@ from typing import IO
 from urllib.parse import parse_qs, urlparse
 
 from fake_llama_stage import build_fake_llama_server, write_synthetic_gguf
-from ui_runner_common import JsonData, snapshot_host_inferyard, write_json, write_studio_settings
+from ui_runner_common import JsonData, snapshot_host_inferyard, write_studio_settings
 
 FAKE_ENGINE_DIR_NAME = "llama-cpp-fake"
 FAKE_ENGINE_RELEASE = "prism-b10743-adfffbe"
 FAKE_ENGINE_SOURCE_URL = f"https://github.com/PrismML-Eng/llama.cpp/releases/download/{FAKE_ENGINE_RELEASE}/llama-{FAKE_ENGINE_RELEASE}-bin-macos-arm64.tar.gz"
 SYNTHETIC_GGUF_FILENAME = "Remote-Demo-Q4_K_M.gguf"
+_AGENT_DB_SCHEMA_V1_SQL = """
+CREATE TABLE IF NOT EXISTS agent_config_kv (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS remote_services (service_id TEXT PRIMARY KEY, receipt_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_remote_services_status ON remote_services(status);
+CREATE INDEX IF NOT EXISTS idx_remote_services_port ON remote_services(port);
+CREATE TABLE IF NOT EXISTS remote_jobs (job_id TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT '', cancel_requested INTEGER NOT NULL DEFAULT 0, job_json TEXT NOT NULL, context_speed_result_json TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_remote_jobs_state ON remote_jobs(state);
+PRAGMA user_version = 1;
+"""
+
+
+def _seed_agent_workspace_db(state_dir: Path, agent_workspace: Path) -> Path:
+    db_path = state_dir / "remote-agent.db"
+    payload = json.dumps({"path": str(agent_workspace), "previous": []}, ensure_ascii=False)
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(_AGENT_DB_SCHEMA_V1_SQL)
+        conn.execute(
+            "INSERT OR REPLACE INTO agent_config_kv (key, value_json, updated_at) VALUES ('workspace', ?, '2026-06-01T08:00:00Z')",
+            (payload,),
+        )
+        conn.commit()
+    if os.name == "posix":
+        db_path.chmod(0o600)
+    return db_path
 
 
 @dataclass(frozen=True)
@@ -61,7 +87,7 @@ def stage_remote_agent_environment(
     for d in (home, ws, hlock, astate, aws / "engines", aws / "models", alock, ahome):
         d.mkdir(parents=True, exist_ok=True)
     astate.chmod(0o700); alock.chmod(0o700)
-    write_json(astate / "workspace.json", {"path": str(aws)}, mode=0o600)
+    _seed_agent_workspace_db(astate, aws)
     fake_bin = stage_engine_fn(aws, output)
     model = write_synthetic_gguf((aws / "models" / SYNTHETIC_GGUF_FILENAME).resolve(), name=SYNTHETIC_GGUF_FILENAME, context_length=4096, file_type=15, mode=0o600)
     write_studio_settings(home, ws, keep_services_on_quit=False)

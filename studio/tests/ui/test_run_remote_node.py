@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import re
+import sqlite3
 import struct
 import subprocess
 import tempfile
@@ -64,7 +65,11 @@ class TestRemoteNodeRunner(unittest.TestCase):
             raw = staged.synthetic_model_path.read_bytes()
             self.assertEqual((raw[:4], struct.unpack_from("<IQQ", raw, 4)), (b"GGUF", (3, 1, 5)))
             self.assertTrue((staged.fake_engine_binary.parent / "libggml-metal.dylib").is_file())
-            self.assertEqual(json.loads((staged.agent_state_dir / "workspace.json").read_text("utf-8"))["path"], str(staged.agent_workspace))
+            with contextlib.closing(sqlite3.connect(staged.agent_state_dir / "remote-agent.db")) as conn:
+                ws_raw = conn.execute("SELECT value_json FROM agent_config_kv WHERE key = 'workspace'").fetchone()
+                self.assertIsNotNone(ws_raw)
+                assert ws_raw is not None
+                self.assertEqual(json.loads(ws_raw[0])["path"], str(staged.agent_workspace))
             ver = subprocess.run([str(staged.fake_engine_binary), "--version"], capture_output=True, text=True, check=True, timeout=15)
             self.assertRegex(ver.stdout, LLAMA_VERSION_RE)
 

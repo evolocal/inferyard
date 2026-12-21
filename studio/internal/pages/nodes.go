@@ -1078,7 +1078,12 @@ func (v *viewState) addNodeDialog() {
 	rj, ap := v.act(func() { v.submitPairingDecision(req0, remote.PairingReject) }), v.act(func() { v.submitPairingDecision(req0, remote.PairingApprove) })
 	reqF := dlDo(func() { dangerButton(tr("nodes.pairing.reject")).OnClick(rj) }, func() { primaryButton(tr("nodes.pairing.approve")).OnClick(ap) })
 	ft := func() { ndIf(hasReq, reqF, func() { button(tr("common.close")).OnClick(clF) }) }
-	v.nodeModalDialog(&nd.addOpen, "add-node-dialog", "add-node-dialog-scroll", title, currentTheme().Space(160), true, func() { ndSoftIf(!hasReq && active && sess.FormattedCode != "", sess.FormattedCode, dlSA) }, body, ft)
+	hdrBadge := func() {
+		if !hasReq && active && sess != nil && sess.FormattedCode != "" {
+			dlSoft(sess.FormattedCode, dlSA)
+		}
+	}
+	v.nodeModalDialog(&nd.addOpen, "add-node-dialog", "add-node-dialog-scroll", title, currentTheme().Space(160), true, hdrBadge, body, ft)
 }
 func (v *viewState) remoteLogDialog() {
 	c, t, nd := ui.Current(), design.TokensOf(), &v.nodes

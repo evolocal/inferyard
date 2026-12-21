@@ -147,4 +147,18 @@ func TestTSNetSettingsAndAddNodeHeadless(t *testing.T) {
 			t.Fatalf("copied tsnet command = %q, want %q", tt.Clipboard(), tsCmd)
 		}
 	})
+
+	t.Run("add_node_dialog_loading_with_nil_pairing_session", func(t *testing.T) {
+		for _, mode := range []int{0, 1, 2} {
+			s := seedHeadlessNodesState("overview", false)
+			s.nodes.activeID, s.nodes.addOpen, s.nodes.pairMode = core.LocalNodeID, true, mode
+			s.nodes.pairing, s.nodes.pairingLoading = nil, true
+			s.nodes.tsnetStatus = remote.TSNetStatus{State: remote.TSNetStateDisabled}
+
+			tt := renderThemed(s.view, 1200, 1800)
+			settleFrames(tt)
+			requireTexts(t, tt, tr("nodes.dialog.title"), tr("common.dots.loading"))
+			tt.Close()
+		}
+	})
 }

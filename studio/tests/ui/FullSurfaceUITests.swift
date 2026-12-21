@@ -250,7 +250,7 @@ final class FullSurfaceUITests: StudioUITestCase {
             _ = clickOptionalButton("硬件详情", timeout: 5)
         }
 
-        click("启动模型", timeout: 15)
+        click("调参启动…", timeout: 15)
         expectText("启动模型服务", timeout: 15)
         chooseMenuPrefixOption(menuLabel: "引擎", prefix: Self.fakeEngineName, timeout: 20)
         chooseMenuOption(menuLabel: "模型", exactItem: Self.smallModelOption, timeout: 20)

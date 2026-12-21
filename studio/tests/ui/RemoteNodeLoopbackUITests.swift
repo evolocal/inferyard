@@ -347,6 +347,17 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         }
         if !textExists("已接入机器") { trigger.click() }
         expectText("已接入机器", timeout: 10)
+        // Wait for MotionMenu entrance animation to settle so compact 28x28 action buttons are clicked at rest.
+        let header = text("已接入机器")
+        var lastFrame: CGRect?
+        _ = poll(timeout: 2.0, pollInterval: 0.08) {
+            guard header.exists else { return false }
+            let cur = header.frame
+            defer { lastFrame = cur }
+            guard let prev = lastFrame, !cur.isEmpty else { return false }
+            return abs(cur.minX - prev.minX) < 0.5 && abs(cur.minY - prev.minY) < 0.5
+                && abs(cur.width - prev.width) < 0.5 && abs(cur.height - prev.height) < 0.5
+        }
     }
 
     private func localNodeSwitchButton() -> XCUIElement {

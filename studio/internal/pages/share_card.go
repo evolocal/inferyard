@@ -738,7 +738,7 @@ func (vs *viewState) shareCardDialog() {
 			return func() { leadingIconButton(v, ic, l).Style(ex...).Disabled(dis).OnClick(on) }
 		}
 		spinB := rptDo(func() { design.DotLoader(dots.PatternOrbit, 14, c.Accent, "") }, func() { scLine(statTxt, ty.Caption, 400, c.FgSecondary, false) })
-		hdrRow := rptDo(func() { truncText(title, ty.CardTitle, 650, c.FgPrimary, false) }, rptFn(busy, spinB), rptFn(!busy && st.preview != nil && modalW >= 570, func() { scLine(statTxt, ty.Caption, 400, c.FgSecondary, true) }), func() { ui.Spacer() }, mkB(design.ButtonGhost, zIc, zLbl, st.preview == nil, func() { st.zoomed = st.preview != nil && !st.zoomed }, s.MinWidth(zW)), func() { outlineIconButton(remixicon.X, clsLbl).OnClick(closeD) })
+		hdrRow := rptDo(func() { truncText(title, ty.CardTitle, 650, c.FgPrimary, false) }, rptFn(busy, spinB), rptFn(!busy && st.preview != nil && modalW >= 570, func() { scLine(statTxt, ty.Caption, 400, c.FgSecondary, true) }), func() { ui.Spacer() }, mkB(design.ButtonGhost, zIc, zLbl, st.preview == nil, func() { st.zoomed = st.preview != nil && !st.zoomed; notifyActiveView() }, s.MinWidth(zW)), func() { outlineIconButton(remixicon.X, clsLbl).OnClick(closeD) })
 		twoCol := rptDo(func() { renderStage(previewH, rptG1, rptM0) }, func() { vs.renderShareCardControls(st, s.Width(224), rptNS) })
 		bodyFn := pick(st.zoomed || modalW < 600, rptDo(func() { renderStage(pick(st.zoomed, previewH, min(previewH, 300))) }, rptFn(!st.zoomed, func() { vs.renderShareCardControls(st) })), func() { ui.Row().Style(rptFill, s.Align(s.Start), s.Gap(g.Section)).Children(twoCol) })
 		hideL, onHide := trs("field.hide_hardware"), func(hide bool) { st.preview = pick(hide, nil, st.preview); vs.triggerShareCardRender() }

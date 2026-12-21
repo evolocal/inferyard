@@ -77,6 +77,7 @@ func main() {
 		writeJSON(w, map[string]any{"id": "chatcmpl-fake", "object": "chat.completion", "model": modelName, "choices": []map[string]any{{"index": 0, "message": map[string]any{"role": "assistant", "reasoning_content": thinking, "content": answer}, "finish_reason": "stop"}}, "usage": usage, "timings": timings})
 	})
 	srv := &http.Server{Addr: net.JoinHostPort(host, port), Handler: mux}
+	fmt.Fprintf(os.Stderr, "fake llama-server listening on http://%s:%s model=%s\n", host, port, modelName)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM); defer stop()
 	go func() { <-ctx.Done(); sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second); defer cancel(); _ = srv.Shutdown(sctx) }()
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
