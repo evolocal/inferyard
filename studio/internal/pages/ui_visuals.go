@@ -35,7 +35,6 @@ type lazyBrandSVG struct {
 }
 
 func newLazyBrandSVG(file string) *lazyBrandSVG { return &lazyBrandSVG{file: file} }
-
 func (l *lazyBrandSVG) get() *ui.SVG {
 	if l == nil {
 		return nil
@@ -52,72 +51,33 @@ func (l *lazyBrandSVG) get() *ui.SVG {
 }
 
 var (
-	svgBrandLlamaCpp    = &lazyBrandSVG{file: "llamacpp.svg"}
-	svgBrandPolyStrata  = &lazyBrandSVG{file: "polystrata-color.svg"}
-	svgBrandStrataLight = &lazyBrandSVG{file: "strata-light.svg"}
-	svgBrandStrataDark  = &lazyBrandSVG{file: "strata-dark.svg"}
-	svgBrandMLX         = &lazyBrandSVG{file: "mlx.svg"}
-	svgBrandOMLX        = &lazyBrandSVG{file: "omlx.svg"}
-	svgBrandVLLM        = &lazyBrandSVG{file: "vllm-color.svg"}
-	svgBrandOllama      = &lazyBrandSVG{file: "ollama.svg"}
-	svgBrandMagpie      = &lazyBrandSVG{file: "magpie.svg"}
-	svgBrandQwen        = &lazyBrandSVG{file: "qwen-color.svg"}
-	svgBrandGemma       = &lazyBrandSVG{file: "gemma-color.svg"}
-	svgBrandMeta        = &lazyBrandSVG{file: "meta-color.svg"}
-	svgBrandDeepSeek    = &lazyBrandSVG{file: "deepseek-color.svg"}
-	svgBrandHuggingFace = &lazyBrandSVG{file: "huggingface-color.svg"}
-	svgBrandZai         = &lazyBrandSVG{file: "zai.svg"}
-	svgBrandLiquid      = &lazyBrandSVG{file: "liquid.svg"}
-	svgBrandMistral     = &lazyBrandSVG{file: "mistral-color.svg"}
-	svgBrandOpenAI      = &lazyBrandSVG{file: "openai.svg"}
-	svgBrandMicrosoft   = &lazyBrandSVG{file: "microsoft-color.svg"}
-	svgBrandKimi        = &lazyBrandSVG{file: "kimi-color.svg"}
-	svgBrandMiniMax     = &lazyBrandSVG{file: "minimax-color.svg"}
-	svgBrandHunyuan     = &lazyBrandSVG{file: "hunyuan-color.svg"}
-	svgBrandNvidia      = &lazyBrandSVG{file: "nvidia-color.svg"}
-	svgBrandYi          = &lazyBrandSVG{file: "yi-color.svg"}
-	svgBrandOpenBMB     = &lazyBrandSVG{file: "openbmb-color.svg"}
-	svgBrandInternLM    = &lazyBrandSVG{file: "internlm-color.svg"}
-	svgBrandCohere      = &lazyBrandSVG{file: "cohere-color.svg"}
-	svgBrandDoubao      = &lazyBrandSVG{file: "doubao-color.svg"}
-	svgBrandBaidu       = &lazyBrandSVG{file: "baidu-color.svg"}
-	svgBrandStepFun     = &lazyBrandSVG{file: "stepfun-color.svg"}
-	svgBrandBaichuan    = &lazyBrandSVG{file: "baichuan-color.svg"}
-	svgBrandIBM         = &lazyBrandSVG{file: "ibm.svg"}
-	svgBrandTII         = &lazyBrandSVG{file: "tii-color.svg"}
-	svgBrandXiaomiMiMo  = &lazyBrandSVG{file: "xiaomimimo.svg"}
-	svgBrandLing        = &lazyBrandSVG{file: "ling-color.svg"}
-	svgBrandLongCat     = &lazyBrandSVG{file: "longcat-color.svg"}
-	svgBrandModelScope  = &lazyBrandSVG{file: "modelscope-color.svg"}
-	svgBrandApple       = &lazyBrandSVG{file: "apple.svg"}
-	svgBrandWindows     = &lazyBrandSVG{file: "windows-color.svg"}
-	svgBrandLinux       = &lazyBrandSVG{file: "linux.svg"}
-	svgBrandAMD         = &lazyBrandSVG{file: "amd.svg"}
-	svgBrandIntel       = &lazyBrandSVG{file: "intel-color.svg"}
-	svgBrandVulkan      = &lazyBrandSVG{file: "vulkan-color.svg"}
-
-	allLazyBrandSVGs = []*lazyBrandSVG{
-		svgBrandLlamaCpp, svgBrandPolyStrata, svgBrandStrataLight, svgBrandStrataDark,
-		svgBrandMLX, svgBrandOMLX, svgBrandVLLM, svgBrandOllama, svgBrandMagpie,
-		svgBrandQwen, svgBrandGemma, svgBrandMeta, svgBrandDeepSeek, svgBrandHuggingFace,
-		svgBrandZai, svgBrandLiquid, svgBrandMistral, svgBrandOpenAI, svgBrandMicrosoft,
-		svgBrandKimi, svgBrandMiniMax, svgBrandHunyuan, svgBrandNvidia, svgBrandYi,
-		svgBrandOpenBMB, svgBrandInternLM, svgBrandCohere, svgBrandDoubao, svgBrandBaidu,
-		svgBrandStepFun, svgBrandBaichuan, svgBrandIBM, svgBrandTII, svgBrandXiaomiMiMo,
-		svgBrandLing, svgBrandLongCat, svgBrandModelScope,
-		svgBrandApple, svgBrandWindows, svgBrandLinux, svgBrandAMD, svgBrandIntel, svgBrandVulkan,
-	}
+	brandSVGIndex    = map[string]*lazyBrandSVG{}
+	allLazyBrandSVGs []*lazyBrandSVG
 )
 
-func loadedBrandSVGCount() int {
-	n := 0
-	for _, e := range allLazyBrandSVGs {
-		if e.loaded.Load() {
-			n++
-		}
+func brandSVG(file string) *lazyBrandSVG {
+	if e, ok := brandSVGIndex[file]; ok {
+		return e
 	}
-	return n
+	e := &lazyBrandSVG{file: file}
+	brandSVGIndex[file], allLazyBrandSVGs = e, append(allLazyBrandSVGs, e)
+	return e
 }
+func loadedBrandSVGCount() (n int) {
+	for _, e := range allLazyBrandSVGs {
+		emitIf(e.loaded.Load(), func() { n++ })
+	}
+	return
+}
+
+var (
+	svgBrandStrataLight = brandSVG("strata-light.svg")
+	svgBrandStrataDark  = brandSVG("strata-dark.svg")
+	svgBrandMagpie      = brandSVG("magpie.svg")
+	svgBrandMeta        = brandSVG("meta-color.svg")
+	svgBrandHuggingFace = brandSVG("huggingface-color.svg")
+	svgBrandModelScope  = brandSVG("modelscope-color.svg")
+)
 
 func magpieBrandIcon() *ui.SVG { return svgBrandMagpie.get() }
 
@@ -127,40 +87,32 @@ type brandIconRule struct {
 	subs, tokens []string
 }
 
+func bRule(file string, mono bool, subs, toks string) brandIconRule {
+	split := func(s string) []string { return pick[[]string](s != "", strings.Split(s, "|"), nil) }
+	return brandIconRule{brandSVG(file), mono, split(subs), split(toks)}
+}
 func hasAnySubstring(lower string, subs ...string) bool {
-	for _, sub := range subs {
-		if strings.Contains(lower, sub) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(subs, func(sub string) bool { return strings.Contains(lower, sub) })
 }
-
-func hasBrandToken(lower, tok string) bool {
-	isWord := func(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') }
-	for off := 0; tok != ""; {
-		idx := strings.Index(lower[off:], tok)
-		if idx < 0 {
-			return false
-		}
-		start, end := off+idx, off+idx+len(tok)
-		if (start == 0 || !isWord(lower[start-1])) && (end == len(lower) || !isWord(lower[end])) {
-			return true
-		}
-		off = start + 1
-	}
-	return false
-}
-
 func matchBrandRules(lower string, rules []brandIconRule) (*ui.SVG, bool, bool) {
-	for _, r := range rules {
-		if hasAnySubstring(lower, r.subs...) {
-			return r.icon.get(), r.monochrome, true
-		}
-		for _, tok := range r.tokens {
-			if hasBrandToken(lower, tok) {
-				return r.icon.get(), r.monochrome, true
+	isWord := func(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') }
+	hasTok := func(tok string) bool {
+		for off := 0; tok != ""; {
+			idx := strings.Index(lower[off:], tok)
+			if idx < 0 {
+				return false
 			}
+			s, e := off+idx, off+idx+len(tok)
+			if (s == 0 || !isWord(lower[s-1])) && (e == len(lower) || !isWord(lower[e])) {
+				return true
+			}
+			off = s + 1
+		}
+		return false
+	}
+	for _, r := range rules {
+		if hasAnySubstring(lower, r.subs...) || slices.ContainsFunc(r.tokens, hasTok) {
+			return r.icon.get(), r.monochrome, true
 		}
 	}
 	return nil, false, false
@@ -168,51 +120,43 @@ func matchBrandRules(lower string, rules []brandIconRule) (*ui.SVG, bool, bool) 
 
 var (
 	brandModelIconRules = []brandIconRule{
-		{icon: svgBrandDeepSeek, subs: []string{"deepseek", "janus", "dsv3", "dsv4"}},
-		{icon: svgBrandNvidia, subs: []string{"nemotron", "nvidia"}},
-		{icon: svgBrandOpenBMB, subs: []string{"minicpm", "openbmb"}},
-		{icon: svgBrandLiquid, monochrome: true, subs: []string{"lfm", "liquid"}},
-		{icon: svgBrandZai, monochrome: true, subs: []string{"glm", "chatglm", "zhipu", "codegeex", "cogvlm"}, tokens: []string{"zai"}},
-		{icon: svgBrandHunyuan, subs: []string{"hunyuan", "hy4-flash"}, tokens: []string{"hy4"}},
-		{icon: svgBrandKimi, subs: []string{"kimi", "moonshot", "moonlight"}},
-		{icon: svgBrandMiniMax, subs: []string{"minimax"}},
-		{icon: svgBrandMistral, subs: []string{"mistral", "mixtral", "ministral", "codestral", "devstral", "pixtral", "mathstral", "magistral"}},
-		{icon: svgBrandGemma, subs: []string{"gemma"}},
-		{icon: svgBrandOpenAI, monochrome: true, subs: []string{"gpt-oss", "openai", "gpt-4", "gpt-3", "gpt4"}, tokens: []string{"gpt"}},
-		{icon: svgBrandMicrosoft, subs: []string{"phi-", "phi2", "phi3", "phi4", "bitnet", "wizardlm", "orca-2", "microsoft"}, tokens: []string{"phi"}},
-		{icon: svgBrandInternLM, subs: []string{"internlm", "internvl"}},
-		{icon: svgBrandCohere, subs: []string{"command-r", "command_r", "c4ai", "aya-", "aya_", "cohere"}, tokens: []string{"aya"}},
-		{icon: svgBrandDoubao, subs: []string{"doubao", "seed-oss", "seed-coder", "bytedance", "ui-tars"}},
-		{icon: svgBrandBaidu, subs: []string{"ernie", "paddleocr", "baidu"}},
-		{icon: svgBrandStepFun, subs: []string{"stepfun", "step-1", "step-2", "step-3", "step1", "step2", "step3", "step-audio"}},
-		{icon: svgBrandBaichuan, subs: []string{"baichuan"}},
-		{icon: svgBrandIBM, monochrome: true, subs: []string{"granite"}, tokens: []string{"ibm"}},
-		{icon: svgBrandTII, subs: []string{"falcon", "tiiuae"}},
-		{icon: svgBrandXiaomiMiMo, monochrome: true, subs: []string{"mimo", "xiaomi"}},
-		{icon: svgBrandLongCat, subs: []string{"longcat", "meituan"}},
-		{icon: svgBrandLing, subs: []string{"bailing", "inclusionai", "ling-", "ring-"}, tokens: []string{"ling"}},
-		{icon: svgBrandYi, subs: []string{"01-ai"}, tokens: []string{"yi"}},
-		{icon: svgBrandQwen, subs: []string{"qwen", "qwq", "tongyi", "marco-o1"}},
-		{icon: svgBrandHuggingFace, subs: []string{"smollm", "smolvlm", "starcoder", "zephyr", "huggingface"}},
+		bRule("deepseek-color.svg", false, "deepseek|janus|dsv3|dsv4", ""), bRule("nvidia-color.svg", false, "nemotron|nvidia", ""),
+		bRule("openbmb-color.svg", false, "minicpm|openbmb", ""), bRule("liquid.svg", true, "lfm|liquid", ""),
+		bRule("zai.svg", true, "glm|chatglm|zhipu|codegeex|cogvlm", "zai"), bRule("hunyuan-color.svg", false, "hunyuan|hy4-flash", "hy4"),
+		bRule("kimi-color.svg", false, "kimi|moonshot|moonlight", ""), bRule("minimax-color.svg", false, "minimax", ""),
+		bRule("mistral-color.svg", false, "mistral|mixtral|ministral|codestral|devstral|pixtral|mathstral|magistral", ""), bRule("gemma-color.svg", false, "gemma", ""),
+		bRule("openai.svg", true, "gpt-oss|openai|gpt-4|gpt-3|gpt4", "gpt"), bRule("microsoft-color.svg", false, "phi-|phi2|phi3|phi4|bitnet|wizardlm|orca-2|microsoft", "phi"),
+		bRule("internlm-color.svg", false, "internlm|internvl", ""), bRule("cohere-color.svg", false, "command-r|command_r|c4ai|aya-|aya_|cohere", "aya"),
+		bRule("doubao-color.svg", false, "doubao|seed-oss|seed-coder|bytedance|ui-tars", ""), bRule("baidu-color.svg", false, "ernie|paddleocr|baidu", ""),
+		bRule("stepfun-color.svg", false, "stepfun|step-1|step-2|step-3|step1|step2|step3|step-audio", ""), bRule("baichuan-color.svg", false, "baichuan", ""),
+		bRule("ibm.svg", true, "granite", "ibm"), bRule("tii-color.svg", false, "falcon|tiiuae", ""),
+		bRule("xiaomimimo.svg", true, "mimo|xiaomi", ""), bRule("longcat-color.svg", false, "longcat|meituan", ""),
+		bRule("ling-color.svg", false, "bailing|inclusionai|ling-|ring-", "ling"), bRule("yi-color.svg", false, "01-ai", "yi"),
+		bRule("qwen-color.svg", false, "qwen|qwq|tongyi|marco-o1", ""), bRule("huggingface-color.svg", false, "smollm|smolvlm|starcoder|zephyr|huggingface", ""),
+	}
+	brandEngineIconRules = []brandIconRule{
+		bRule("polystrata-color.svg", false, "polystrata", ""), bRule("vllm-color.svg", false, "vllm", ""),
+		bRule("ollama.svg", true, "ollama", ""), bRule("omlx.svg", true, "omlx", ""),
+		bRule("mlx.svg", true, "mlx", ""), bRule("llamacpp.svg", true, "llama", ""),
 	}
 	brandOSIconRules = []brandIconRule{
-		{icon: svgBrandApple, monochrome: true, subs: []string{"darwin", "macos", "mac os", "osx", "apple"}},
-		{icon: svgBrandWindows, subs: []string{"windows", "win32", "win64"}, tokens: []string{"win"}},
-		{icon: svgBrandLinux, monochrome: true, subs: []string{"linux", "ubuntu", "debian", "arch", "fedora", "centos", "rhel", "alpine", "nixos", "omarchy", "manjaro", "suse"}},
+		bRule("apple.svg", true, "darwin|macos|mac os|osx|apple", ""),
+		bRule("windows-color.svg", false, "windows|win32|win64", "win"),
+		bRule("linux.svg", true, "linux|ubuntu|debian|arch|fedora|centos|rhel|alpine|nixos|omarchy|manjaro|suse", ""),
 	}
 	brandHardwareIconRules = []brandIconRule{
-		{icon: svgBrandNvidia, subs: []string{"nvidia", "geforce", "rtx", "gtx", "quadro", "tesla", "cuda", "hopper", "ada lovelace", "blackwell", "ampere", "turing", "gb10", "h100", "h200", "a100", "l40"}},
-		{icon: svgBrandApple, monochrome: true, subs: []string{"apple", "metal", "darwin", "macos", "m1 ", "m2 ", "m3 ", "m4 ", "m5 "}, tokens: []string{"m1", "m2", "m3", "m4", "m5"}},
-		{icon: svgBrandAMD, monochrome: true, subs: []string{"amd", "radeon", "ryzen", "epyc", "threadripper", "instinct", "rocm", "rdna", "cdna"}, tokens: []string{"hip"}},
-		{icon: svgBrandIntel, subs: []string{"intel", "xeon", "pentium", "celeron", "sycl", "oneapi", "iris", "uhd graphics", "core(tm)", "core ultra"}, tokens: []string{"arc", "core"}},
-		{icon: svgBrandVulkan, subs: []string{"vulkan"}},
+		bRule("nvidia-color.svg", false, "nvidia|geforce|rtx|gtx|quadro|tesla|cuda|hopper|ada lovelace|blackwell|ampere|turing|gb10|h100|h200|a100|l40", ""),
+		bRule("apple.svg", true, "apple|metal|darwin|macos|m1 |m2 |m3 |m4 |m5 ", "m1|m2|m3|m4|m5"),
+		bRule("amd.svg", true, "amd|radeon|ryzen|epyc|threadripper|instinct|rocm|rdna|cdna", "hip"),
+		bRule("intel-color.svg", false, "intel|xeon|pentium|celeron|sycl|oneapi|iris|uhd graphics|core(tm)|core ultra", "arc|core"),
+		bRule("vulkan-color.svg", false, "vulkan", ""),
 	}
 	brandBackendIcons = map[string]struct {
 		icon       *lazyBrandSVG
 		monochrome bool
 	}{
-		"cuda": {svgBrandNvidia, false}, "metal": {svgBrandApple, true},
-		"hip": {svgBrandAMD, true}, "sycl": {svgBrandIntel, false}, "vulkan": {svgBrandVulkan, false},
+		"cuda": {brandSVG("nvidia-color.svg"), false}, "metal": {brandSVG("apple.svg"), true},
+		"hip": {brandSVG("amd.svg"), true}, "sycl": {brandSVG("intel-color.svg"), false}, "vulkan": {brandSVG("vulkan-color.svg"), false},
 	}
 )
 
@@ -226,62 +170,40 @@ func resolveBrandModelIcon(modelName string) (*ui.SVG, bool) {
 	}
 	return svgBrandHuggingFace.get(), false
 }
-
 func renderBrandModelIcon(modelName string, size float32) {
 	svg, mono := resolveBrandModelIcon(modelName)
-	fg := func() style.Color { return design.TokensOf().Color.FgPrimary }
+	sz := style.Of(style.Width(size), style.Height(size), noShrink, style.TextColor(func() style.Color { return design.TokensOf().Color.FgPrimary }))
 	if mono {
-		ui.Icon(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(fg))
+		ui.Icon(svg).Style(sz)
 	} else {
-		ui.Image(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(fg))
+		ui.Image(svg).Style(sz)
 	}
 }
-
 func renderBrandEngineIcon(engineName string, size float32, tint style.Color) {
 	c, lower := ui.Current(), strings.ToLower(strings.TrimSpace(engineName))
 	if !strings.Contains(lower, "polystrata") && strings.Contains(lower, "strata") {
 		ui.Image(func() ui.ImageSource {
-			return pick(c != nil && c.Theme().Dark, svgBrandStrataDark.get(), svgBrandStrataLight.get())
-		}).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
+			if c != nil && c.Theme().Dark {
+				return svgBrandStrataDark.get()
+			}
+			return svgBrandStrataLight.get()
+		}).Style(style.Width(size), style.Height(size), noShrink, style.TextColor(tint))
 		return
 	}
-	var svg *ui.SVG
-	var colorImg bool
-	switch {
-	case strings.Contains(lower, "polystrata"):
-		svg, colorImg = svgBrandPolyStrata.get(), true
-	case strings.Contains(lower, "vllm"):
-		svg, colorImg = svgBrandVLLM.get(), true
-	case strings.Contains(lower, "ollama"):
-		svg = svgBrandOllama.get()
-	case strings.Contains(lower, "omlx"):
-		svg = svgBrandOMLX.get()
-	case strings.Contains(lower, "mlx"):
-		svg = svgBrandMLX.get()
-	case strings.Contains(lower, "llama"):
-		svg = svgBrandLlamaCpp.get()
-	}
-	switch {
-	case svg == nil:
-		design.Icon(remixicon.Server).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
-	case colorImg:
-		ui.Image(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
-	default:
-		ui.Icon(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
-	}
+	svg, mono, _ := matchBrandRules(lower, brandEngineIconRules)
+	renderBrandIconWithFallback(svg, mono, size, remixicon.Server, tint)
 }
-
 func renderBrandIconWithFallback(svg *ui.SVG, mono bool, size float32, fallback func() *ui.SVG, tint style.Color) {
+	sz := style.Of(style.Width(size), style.Height(size), noShrink)
 	switch {
 	case svg == nil:
-		design.Icon(fallback).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
+		design.Icon(fallback).Style(sz, style.TextColor(tint))
 	case mono:
-		ui.Icon(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
+		ui.Icon(svg).Style(sz, style.TextColor(tint))
 	default:
-		ui.Image(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true))
+		ui.Image(svg).Style(sz, styleIf(tint.IsSet(), style.TextColor(tint)))
 	}
 }
-
 func resolveBrandOSIcon(osHint string) (*ui.SVG, bool) {
 	svg, mono, _ := matchBrandRules(strings.ToLower(strings.TrimSpace(osHint)), brandOSIconRules)
 	return svg, mono
@@ -304,17 +226,9 @@ func resolveBrandBackendIcon(backend string) (*ui.SVG, bool) {
 }
 func renderBrandBackendIcon(backend string, size float32, tint style.Color) bool {
 	svg, mono := resolveBrandBackendIcon(backend)
-	if svg == nil {
-		return false
-	}
-	if mono {
-		ui.Icon(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
-	} else {
-		ui.Image(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true))
-	}
-	return true
+	emitIf(svg != nil, func() { renderBrandIconWithFallback(svg, mono, size, remixicon.Cpu, tint) })
+	return svg != nil
 }
-
 func hardwarePrimaryBrandHint(hw deviceObject) string {
 	if hw == nil {
 		return ""
@@ -322,31 +236,22 @@ func hardwarePrimaryBrandHint(hw deviceObject) string {
 	if hw.flag("apple_silicon") {
 		return "apple"
 	}
-	if gpu := hw.object("gpu"); gpu != nil {
-		for _, item := range gpu.list("devices") {
-			if name := strings.TrimSpace(deviceItem(item).valueWithMissing("name", "")); name != "" {
-				if svg, _ := resolveBrandHardwareIcon(name); svg != nil {
-					return name
-				}
+	for _, item := range hw.object("gpu").list("devices") {
+		if name := strings.TrimSpace(deviceItem(item).valueWithMissing("name", "")); name != "" {
+			if svg, _ := resolveBrandHardwareIcon(name); svg != nil {
+				return name
 			}
 		}
 	}
 	return cmp.Or(strings.TrimSpace(hw.valueWithMissing("cpu_model", "")), strings.TrimSpace(hw.valueWithMissing("architecture", "")))
 }
-
 func nodeOSHint(node core.NodeSnapshot) string {
-	if hint := strings.TrimSpace(node.Record.OS + " " + node.Record.Platform); hint != "" {
-		return hint
-	}
-	return pick(node.Record.NodeID == "" || node.Record.NodeID == core.LocalNodeID, runtime.GOOS, "")
+	return cmp.Or(strings.TrimSpace(node.Record.OS+" "+node.Record.Platform), pick(node.Record.NodeID == "" || node.Record.NodeID == core.LocalNodeID, runtime.GOOS, ""))
 }
-
 func nodeGPUHint(node core.NodeSnapshot, hwLabel string) string {
-	if len(node.DeviceSnapshot.Snapshot) > 0 {
-		if snap, err := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot); err == nil {
-			if hint := hardwarePrimaryBrandHint(snap.object("hardware")); hint != "" {
-				return hint
-			}
+	if snap, err := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot); len(node.DeviceSnapshot.Snapshot) > 0 && err == nil {
+		if hint := hardwarePrimaryBrandHint(snap.object("hardware")); hint != "" {
+			return hint
 		}
 	}
 	if s := strings.TrimSpace(node.Record.HardwareSummary); s != "" {
@@ -356,78 +261,47 @@ func nodeGPUHint(node core.NodeSnapshot, hwLabel string) string {
 	}
 	return strings.TrimSpace(hwLabel)
 }
-
 func distinctNodeGPUHint(node core.NodeSnapshot, hwLabel string) string {
 	gpuHint := nodeGPUHint(node, hwLabel)
 	gpuSVG, _ := resolveBrandHardwareIcon(gpuHint)
-	if gpuSVG == nil {
-		return ""
-	}
-	if osSVG, _ := resolveBrandOSIcon(nodeOSHint(node)); osSVG != nil && gpuSVG == osSVG {
-		return ""
-	}
-	return gpuHint
+	osSVG, _ := resolveBrandOSIcon(nodeOSHint(node))
+	return pick(gpuSVG == nil || (osSVG != nil && gpuSVG == osSVG), "", gpuHint)
 }
-
 func renderModelSourceLogo(rawURL, sourceLabel string, size float32, fallbackTint style.Color) {
-	hint := strings.ToLower(strings.TrimSpace(rawURL + " " + sourceLabel))
-	switch {
-	case strings.Contains(hint, "huggingface"):
-		ui.Image(svgBrandHuggingFace.get()).Style(style.Width(size), style.Height(size), style.NoShrink(true))
-	case strings.Contains(hint, "modelscope"):
-		ui.Image(svgBrandModelScope.get()).Style(style.Width(size), style.Height(size), style.NoShrink(true))
-	default:
-		design.Icon(remixicon.Globe).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(fallbackTint))
-	}
+	hint, svg := strings.ToLower(strings.TrimSpace(rawURL+" "+sourceLabel)), (*ui.SVG)(nil)
+	emitIf(strings.Contains(hint, "huggingface"), func() { svg = svgBrandHuggingFace.get() })
+	emitIf(svg == nil && strings.Contains(hint, "modelscope"), func() { svg = svgBrandModelScope.get() })
+	renderBrandIconWithFallback(svg, false, size, remixicon.Globe, fallbackTint)
 }
-
 func brandIconTileBg() style.Color {
 	c, t := ui.Current(), design.TokensOf()
 	return pick(c != nil && c.Theme().Dark, t.Color.Elevated, t.Color.Sunken)
 }
-
 func brandIconBox(size, radius float32, render func()) {
 	t := design.TokensOf()
-	ui.Box().Style(
-		style.Width(size), style.Height(size), style.Radius(pick(radius > 0, radius, t.Radius.SM)), style.NoShrink(true),
-		style.Background(brandIconTileBg), style.BorderWidth(1),
-		style.BorderColor(func() style.Color { return design.TokensOf().Color.BorderSubtle }),
-		style.Align(style.Center), style.Justify(style.Center),
-	).Children(render)
+	centeredSlot(size, size, render).Style(style.Radius(pick(radius > 0, radius, t.Radius.SM)), style.Background(brandIconTileBg),
+		style.BorderWidth(1), style.BorderColor(func() style.Color { return design.TokensOf().Color.BorderSubtle }))
 }
-
 func modelIconBox(modelName string, size, radius float32) {
 	brandIconBox(size, radius, func() { renderBrandModelIcon(modelName, size*0.64) })
 }
-
 func engineIconBox(name string, size, radius float32) {
 	brandIconBox(size, radius, func() { renderBrandEngineIcon(name, size*0.62, design.TokensOf().Color.FgPrimary) })
 }
-
 func engineBadge(label, hint string, kind design.StateKind, weight int) ui.Element {
-	c, t := ui.Current(), design.TokensOf()
-	scale, fontSize := design.StateScale(kind), ui.Untrack(c.Theme).Rem(.86)
-	pill := ui.Row().Style(
-		style.NoShrink(true), style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.AlignSelf(style.Center), style.Align(style.Center),
-		style.MinHeight(22), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Full),
+	c, t, scale, txtEl := ui.Current(), design.TokensOf(), design.StateScale(kind), ui.Element{}
+	pill := rowOf(t.Space.Rel.Atomic, func() {
+		renderBrandEngineIcon(hint, 12, scale.Fg)
+		txtEl = ui.Text(label).Style(style.FontSize(func() float32 { return c.Theme().Rem(.86) }), style.FontWeight(style.Weight(weight)),
+			tnumSingle, style.MinWidth(0), style.TextColor(func() style.Color { return design.StateScale(kind).Fg })).TruncateMiddle()
+	}, noShrink, maxFill, style.MinWidth(0), style.AlignSelf(style.Center), style.MinHeight(22), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Full),
 		style.Background(func() style.Color { return design.StateScale(kind).SubtleBg }), style.BorderWidth(1),
 		style.BorderColor(func() style.Color {
 			return pick(c != nil && c.Preferences().HighContrast, design.StateScale(kind).Border, style.Transparent)
-		}),
-	).Label(label)
-	var txtEl ui.Element
-	pill.Children(func() {
-		renderBrandEngineIcon(hint, 12, scale.Fg)
-		txtEl = ui.Text(label).Style(
-			style.FontSize(func() float32 { return c.Theme().Rem(.86) }), style.FontWeight(style.Weight(weight)),
-			style.FontFeatures("tnum"), style.TextColor(func() style.Color { return design.StateScale(kind).Fg }),
-			style.MinWidth(0), style.SingleLine(true),
-		).TruncateMiddle()
-	})
-	tooltipOnParentIfTruncated(pill, txtEl, label, fontSize, weight)
+		})).Label(label)
+	tooltipOnParentIfTruncated(pill, txtEl, label, ui.Untrack(c.Theme).Rem(.86), weight)
 	return pill
 }
-
 func (s *viewState) modelIconHint(name string) string {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
@@ -441,7 +315,6 @@ func (s *viewState) modelIconHint(name string) string {
 	}
 	return trimmed
 }
-
 func (s *viewState) engineIconHint(name string) string {
 	trimmed := strings.TrimSpace(name)
 	for _, e := range s.activeRegistry().Engines {
@@ -451,31 +324,20 @@ func (s *viewState) engineIconHint(name string) string {
 	}
 	return trimmed
 }
-
 func (s *viewState) enginePill(name string) {
 	hint := cmp.Or(strings.TrimSpace(s.engineIconHint(name)), name)
-	lower := strings.ToLower(hint)
-	kind := design.StateNeutral
-	switch {
-	case hasAnySubstring(lower, "polystrata", "strata"):
-		kind = design.StateSuccess
-	case strings.Contains(lower, "mlx"):
-		kind = design.StateActive
-	case strings.Contains(lower, "llama"):
-		kind = design.StateInfo
-	}
+	lower, kind := strings.ToLower(hint), design.StateNeutral
+	emitIf(hasAnySubstring(lower, "polystrata", "strata"), func() { kind = design.StateSuccess })
+	emitIf(kind == design.StateNeutral && strings.Contains(lower, "mlx"), func() { kind = design.StateActive })
+	emitIf(kind == design.StateNeutral && strings.Contains(lower, "llama"), func() { kind = design.StateInfo })
 	engineBadge(name, hint, kind, 400)
 }
-
 func chevronBox(expanded bool) {
-	ui.Box().Style(style.Width(20), style.Height(20), style.NoShrink(true), style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+	centeredSlot(20, 20, func() {
 		design.Icon(pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)).Style(style.Width(14), style.Height(14), style.TextColor(func() style.Color { return design.TokensOf().Color.FgSecondary }))
-	})
+	}).Style(style.AlignSelf(style.Center))
 }
-
-func sidebarIconSlot(fn func()) {
-	ui.Box().Style(style.Width(16), style.Height(16), style.NoShrink(true), style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Center)).Children(fn)
-}
+func sidebarIconSlot(fn func()) { centeredSlot(16, 16, fn).Style(style.AlignSelf(style.Center)) }
 
 // --- Resource Chart & Sample Table ---
 
@@ -484,20 +346,21 @@ type resourceSeries struct {
 	id     string
 	points []core.ResourceSample
 }
-
 type resourceChartState struct {
 	source string
 	chart  design.ChartState
 }
 
 var resourceMetricAllowed = map[string]bool{
-	"system_mem_available": true, "service_rss": true, "service_cpu_percent": true,
-	"service_gpu_memory": true, "temperature": true,
+	"system_mem_available": true, "service_rss": true, "service_cpu_percent": true, "service_gpu_memory": true, "temperature": true,
 }
 
 func finite(v *float64) bool { return v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) }
-
-func collectResourceSeries(samples []core.ResourceSample) ([]resourceSeries, []core.ResourceSample) {
+func formatSampleValUnit(pt core.ResourceSample) string {
+	v, u := formatResourceSample(pt)
+	return pick(u == "%" || u == "", v+u, v+" "+u)
+}
+func collectResourceSeries(samples []core.ResourceSample) (valid []resourceSeries, selected []core.ResourceSample) {
 	groups := map[core.ResourceSource][]core.ResourceSample{}
 	for _, sample := range samples {
 		if _, err := time.Parse(time.RFC3339Nano, sample.Utc); err == nil {
@@ -507,17 +370,12 @@ func collectResourceSeries(samples []core.ResourceSample) ([]resourceSeries, []c
 	all := make([]resourceSeries, 0, len(groups))
 	for src, pts := range groups {
 		sort.SliceStable(pts, func(i, j int) bool {
-			if pts[i].ReadStartedNs != pts[j].ReadStartedNs {
-				return pts[i].ReadStartedNs < pts[j].ReadStartedNs
-			}
-			return pts[i].Seq < pts[j].Seq
+			return pick(pts[i].ReadStartedNs != pts[j].ReadStartedNs, pts[i].ReadStartedNs < pts[j].ReadStartedNs, pts[i].Seq < pts[j].Seq)
 		})
 		raw, _ := json.Marshal(src)
-		all = append(all, resourceSeries{source: src, id: string(raw), points: pts})
+		all = append(all, resourceSeries{src, string(raw), pts})
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].id < all[j].id })
-	var valid []resourceSeries
-	var selected []core.ResourceSample
 	for _, sr := range all {
 		hasZero, hasWDDM, ok := false, false, false
 		for _, pt := range sr.points {
@@ -527,196 +385,126 @@ func collectResourceSeries(samples []core.ResourceSample) ([]resourceSeries, []c
 					break
 				}
 				hasZero = true
-			} else if pt.MissingReason != nil && *pt.MissingReason == "per_process_memory_unavailable" {
+			} else if emptyText(pt.MissingReason) == "per_process_memory_unavailable" {
 				hasWDDM = true
 			}
 		}
-		if !ok && (!hasZero || hasWDDM) {
-			continue
-		}
-		valid = append(valid, sr)
-		if resourceMetricAllowed[sr.source.Metric] {
-			selected = append(selected, sr.points...)
-		}
+		emitIf(ok || (hasZero && !hasWDDM), func() {
+			valid = append(valid, sr)
+			emitIf(resourceMetricAllowed[sr.source.Metric], func() { selected = append(selected, sr.points...) })
+		})
 	}
 	sort.SliceStable(selected, func(i, j int) bool { return selected[i].Seq < selected[j].Seq })
 	return valid, selected
 }
-
 func resourceLineData(series resourceSeries, color style.Color) design.ChartData {
-	data := design.ChartData{Labels: make([]string, len(series.points))}
-	values := make([]float64, len(series.points))
-	var origin int64
+	data, values, origin := design.ChartData{Labels: make([]string, len(series.points))}, make([]float64, len(series.points)), int64(0)
 	for i, pt := range series.points {
 		mid := pt.ReadStartedNs + (pt.ReadFinishedNs-pt.ReadStartedNs)/2
-		if i == 0 {
-			origin = mid
-		}
+		emitIf(i == 0, func() { origin = mid })
 		el := max(int64(0), (mid-origin+50_000_000)/100_000_000)
-		data.Labels[i] = fmt.Sprintf("%02d:%02d", el/600, el/10%60)
-		if el%10 != 0 {
-			data.Labels[i] += fmt.Sprintf(".%d", el%10)
-		}
-		values[i] = math.NaN()
-		if finite(pt.Value) && pt.MissingReason == nil {
-			values[i] = *pt.Value
-			if series.source.Unit == "bytes" {
-				values[i] /= 1073741824
-			}
-		}
+		data.Labels[i], values[i] = fmt.Sprintf("%02d:%02d", el/600, el/10%60)+pick(el%10 != 0, fmt.Sprintf(".%d", el%10), ""), math.NaN()
+		emitIf(finite(pt.Value) && pt.MissingReason == nil, func() { values[i] = pick(series.source.Unit == "bytes", *pt.Value/1073741824, *pt.Value) })
 	}
 	data.Series = []design.ChartSeries{{ID: series.id, Label: series.source.Name, Color: color, Values: values}}
 	return data
 }
-
 func (s *viewState) resourceViewForTask(task core.RunTask, samples []core.ResourceSample) {
 	type hoverGrpKey struct{}
 	type chartKey struct{ metricID string }
 	c, t := ui.Current(), design.TokensOf()
 	active := !terminal(task.State) && task.State != "cancelling" && !task.Queued
-	cardBox := design.ApplyMaterial(ui.Column().Key("detail-resource-card").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.Padding)), design.MaterialCard)
-	cardInnerW := max(float32(200), containerWidth(cardBox, 0)-t.Card.Padding*2-2)
-	cardBox.Children(func() {
-		withContainerWidthHint(cardInnerW, func() {
-			series, selected := collectResourceSeries(samples)
-			sampleCount := pick(len(series) == 0, len(samples), len(selected))
-			sampleBadgeMinW := tabularSampleWidth(trf("chart.resource.sample_count", "count", 9999), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2 + 2
-			hWrapCenter(t.Space.Rel.Tight, func() {
-				heading(tr("common.loading.resource_chart_title"), 2)
-				ui.Box().Style(style.Grow(1))
-				smBadge(trf("chart.resource.sample_count", "count", sampleCount), design.StateNeutral, badgeSoft).Style(style.MinWidth(sampleBadgeMinW))
-			}).Style(style.Width(style.Fill))
-			colors := design.ColorTokensFor(c.Theme(), design.AccentFor(), false).Chart
-			type metricDef struct {
-				id, label string
-				color     style.Color
-			}
-			allMetrics := []metricDef{
-				{"system_mem_available", tr("chart.metric.system_mem_available"), colors[0]},
-				{"service_rss", tr("chart.metric.service_rss"), colors[1]},
-				{"service_cpu_percent", tr("chart.metric.service_cpu_percent"), colors[2]},
-				{"service_gpu_memory", tr("chart.metric.service_gpu_memory"), colors[3]},
-				{"temperature", tr("chart.metric.temperature"), colors[4]},
-			}
-			var visible []metricDef
-			for _, m := range allMetrics {
-				if slices.ContainsFunc(series, func(sr resourceSeries) bool { return sr.source.Metric == m.id }) {
-					visible = append(visible, m)
-				}
-			}
-			chartHost := ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(200), style.Gap(t.Space.Rel.Group), sizeHeightTransition())
-			chartCols := gridColumnsForWidth(containerWidth(chartHost, 0), 300, t.Space.Rel.Group, 2)
-			chartHost.Children(func() {
-				if len(visible) == 0 {
-					cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.MinHeight(184), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface))).Children(func() {
-						if active && len(samples) == 0 {
-							design.DotMatrix(design.DotMatrixOptions{Key: "resource-waiting-dots-" + task.TaskId, Pattern: dots.PatternHeartbeat, Lattice: dots.LatticeBar, Size: 18, Grid: 5, Color: t.Color.Active.Solid, Decorative: true})
-						} else {
-							design.Icon(remixicon.Activity).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgTertiary))
-						}
-						prettyText(tr(pick(len(samples) > 0, "chart.resource.no_valid_samples", "chart.resource.waiting"))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
-					})
-					return
-				}
-				grp := pageWindowState(hoverGrpKey{}, func() design.ResourceHoverGroupState { return design.ResourceHoverGroupState{} })
-				if grp == nil {
-					grp = &design.ResourceHoverGroupState{}
-				}
-				subLineH := shellLabelLineHeight()
-				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(chartCols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
-					for _, metric := range visible {
-						var opts []resourceSeries
-						for _, sr := range series {
-							if sr.source.Metric == metric.id {
-								opts = append(opts, sr)
-							}
-						}
-						if len(opts) == 0 {
-							continue
-						}
-						chosen, data := opts[0], resourceLineData(opts[0], metric.color)
-						hasVals := func(d design.ChartData) bool {
-							for _, sr := range d.Series {
-								for _, v := range sr.Values {
-									if !math.IsNaN(v) && !math.IsInf(v, 0) {
-										return true
-									}
-								}
-							}
-							return false
-						}
-						if !hasVals(data) {
-							for _, opt := range opts[1:] {
-								if d := resourceLineData(opt, metric.color); hasVals(d) {
-									chosen, data = opt, d
-									break
-								}
-							}
-						}
-						state := pageWindowState(chartKey{metricID: metric.id}, func() resourceChartState { return resourceChartState{chart: design.ChartState{Index: -1}} })
-						if state == nil {
-							state = &resourceChartState{chart: design.ChartState{Index: -1}}
-						}
-						if state.source != chosen.id {
-							state.source, state.chart.Index = chosen.id, -1
-						}
-						cardInsetWell(ui.Column().Key("resource-metric-"+metric.id).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX))).Children(func() {
-							hCenter(t.Space.Rel.Atomic, func() {
-								ui.Box().Style(style.Width(7), style.Height(7), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(metric.color))
-								truncText(metric.label, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.Grow(1))
-								ui.Row().Style(style.MinWidth(tabularSampleWidth("999.99 GiB", t.Type.Caption, 700)), style.Justify(style.End), style.NoShrink(true)).Children(func() {
-									for i := len(chosen.points) - 1; i >= 0; i-- {
-										if pt := chosen.points[i]; finite(pt.Value) && pt.MissingReason == nil {
-											v, u := formatResourceSample(pt)
-											ui.Text(pick(u == "%" || u == "", v+u, v+" "+u)).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.NoShrink(true), style.SingleLine(true))
-											break
-										}
-									}
-								})
-							}).Style(style.Width(style.Fill))
-							ui.Box().Style(style.Width(style.Fill), style.MinHeight(subLineH)).Children(func() {
-								lbl := ""
-								if metric.id == "service_cpu_percent" {
-									lbl = tr("chart.resource.service_cpu_note")
-								} else if name := cmp.Or(chosen.source.Name, tr("chart.source.unrecorded")); metric.id == "temperature" || !strings.Contains(name, ":") {
-									lbl = name
-								}
-								if lbl != "" {
-									truncText(lbl, t.Type.ShellLabel, 400, t.Color.FgTertiary, false)
-								}
-							})
-							design.ResourceLinePlot(grp, &state.chart, data, design.ResourcePlotOptions{
-								ID: metric.id, Label: trf("chart.resource.curve_label", "metric", metric.label), Description: tr("chart.resource.curve_description"), Height: 140,
-								Detail: func(idx int) {
-									ui.Column().Children(func() {
-										if idx >= 0 && idx < len(chosen.points) {
-											pt := chosen.points[idx]
-											stamp := formatTimestamp(pt.Utc)
-											var detail string
-											if pt.MissingReason != nil {
-												detail = stamp + " · " + trf("chart.resource.missing_reason", "reason", formatResourceMissingReason(pt.MissingReason))
-											} else {
-												v, u := formatResourceSample(pt)
-												detail = stamp + " · " + pick(u == "%" || u == "", v+u, v+" "+u)
-											}
-											ui.Text(detail).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum")).Selectable()
-										}
-									})
-								},
-							})
-						})
+	cardColumn(t.Space.Rel.Group, func() {
+		series, selected := collectResourceSeries(samples)
+		byMetric := map[string][]resourceSeries{}
+		for _, sr := range series {
+			byMetric[sr.source.Metric] = append(byMetric[sr.source.Metric], sr)
+		}
+		sampleBadgeMinW := tabularSampleWidth(trf("chart.resource.sample_count", "count", 9999), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2 + 2
+		hWrapCenter(t.Space.Rel.Tight, func() {
+			heading(tr("common.loading.resource_chart_title"), 2)
+			ui.Box().Style(style.Grow(1))
+			smBadge(trf("chart.resource.sample_count", "count", pick(len(series) == 0, len(samples), len(selected))), design.StateNeutral, badgeSoft).Style(style.MinWidth(sampleBadgeMinW))
+		}).Style(wFill)
+		colors := design.ColorTokensFor(c.Theme(), design.AccentFor(), false).Chart
+		type metricDef struct {
+			id, key string
+			color   style.Color
+		}
+		allMetrics := [5]metricDef{
+			{"system_mem_available", "chart.metric.system_mem_available", colors[0]}, {"service_rss", "chart.metric.service_rss", colors[1]},
+			{"service_cpu_percent", "chart.metric.service_cpu_percent", colors[2]}, {"service_gpu_memory", "chart.metric.service_gpu_memory", colors[3]},
+			{"temperature", "chart.metric.temperature", colors[4]},
+		}
+		visible := retainSlice(allMetrics[:], func(m metricDef) bool { return len(byMetric[m.id]) > 0 })
+		chartHost := ui.Column().Style(fillMin0, style.MinHeight(200), style.Gap(t.Space.Rel.Group), sizeHeightTransition())
+		chartCols := gridColumnsForWidth(containerWidth(chartHost, 0), 300, t.Space.Rel.Group, 2)
+		chartHost.Children(func() {
+			if len(visible) == 0 {
+				cardInsetWell(ui.Row().Style(wFill, style.MinHeight(184), centerXY, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface))).Children(func() {
+					if active && len(samples) == 0 {
+						design.DotMatrix(design.DotMatrixOptions{Key: "resource-waiting-dots-" + task.TaskId, Pattern: dots.PatternHeartbeat, Lattice: dots.LatticeBar, Size: 18, Grid: 5, Color: t.Color.Active.Solid, Decorative: true})
+					} else {
+						svgGlyph(remixicon.Activity, 14, t.Color.FgTertiary)
 					}
+					capTxt(tr(pick(len(samples) > 0, "chart.resource.no_valid_samples", "chart.resource.waiting")), t.Color.FgSecondary, style.Pretty(true))
 				})
-				collapseReveal("resource-sample-fold", len(selected) > 0, 0, func() {
-					design.Fold(tr("chart.table.fold_title"), func() { s.resourceTable(selected) })
-				})
+				return
+			}
+			grp, subLineH := pageStateOr(hoverGrpKey{}, func() design.ResourceHoverGroupState { return design.ResourceHoverGroupState{} }), shellLabelLineHeight()
+			gridCols(chartCols, t.Space.Rel.Group).Children(func() {
+				for _, metric := range visible {
+					opts, metricLabel := byMetric[metric.id], tr(metric.key)
+					chosen, data := opts[0], resourceLineData(opts[0], metric.color)
+					for _, opt := range opts {
+						d := resourceLineData(opt, metric.color)
+						if slices.ContainsFunc(d.Series, func(sr design.ChartSeries) bool {
+							return slices.ContainsFunc(sr.Values, func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) })
+						}) {
+							chosen, data = opt, d
+							break
+						}
+					}
+					state := pageStateOr(chartKey{metric.id}, func() resourceChartState { return resourceChartState{chart: design.ChartState{Index: -1}} })
+					emitIf(state.source != chosen.id, func() { state.source, state.chart.Index = chosen.id, -1 })
+					cardInsetWell(ui.Column().Key("resource-metric-"+metric.id).Style(wFill, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX))).Children(func() {
+						hCenter(t.Space.Rel.Atomic, func() {
+							colorDot(7, metric.color)
+							truncText(metricLabel, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.Grow(1))
+							rowOf(0, func() {
+								for i := len(chosen.points) - 1; i >= 0; i-- {
+									if pt := chosen.points[i]; finite(pt.Value) && pt.MissingReason == nil {
+										capTxt(formatSampleValUnit(pt), t.Color.FgPrimary, style.FontWeight(style.Bold), tnumSingle, noShrink)
+										break
+									}
+								}
+							}, style.MinWidth(tabularSampleWidth("999.99 GiB", t.Type.Caption, 700)), style.Justify(style.End), noShrink)
+						}).Style(wFill)
+						boxOf(func() {
+							name := cmp.Or(chosen.source.Name, tr("chart.source.unrecorded"))
+							lbl := pick(metric.id == "service_cpu_percent", tr("chart.resource.service_cpu_note"), pick(metric.id == "temperature" || !strings.Contains(name, ":"), name, ""))
+							emitIf(lbl != "", func() { truncText(lbl, t.Type.ShellLabel, 400, t.Color.FgTertiary, false) })
+						}, wFill, style.MinHeight(subLineH))
+						design.ResourceLinePlot(grp, &state.chart, data, design.ResourcePlotOptions{
+							ID: metric.id, Label: trf("chart.resource.curve_label", "metric", metricLabel), Description: tr("chart.resource.curve_description"), Height: 140,
+							Detail: func(idx int) {
+								ui.Column().Children(func() {
+									emitIf(idx >= 0 && idx < len(chosen.points), func() {
+										pt := chosen.points[idx]
+										ui.Text(formatTimestamp(pt.Utc)+" · "+pick(pt.MissingReason != nil, trf("chart.resource.missing_reason", "reason", formatResourceMissingReason(pt.MissingReason)), formatSampleValUnit(pt))).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum")).Selectable()
+									})
+								})
+							},
+						})
+					})
+				}
 			})
+			collapseReveal("resource-sample-fold", len(selected) > 0, 0, func() { design.Fold(tr("chart.table.fold_title"), func() { s.resourceTable(selected) }) })
 		})
-	})
+	}).Key("detail-resource-card")
 }
-
 func (s *viewState) resourceTable(samples []core.ResourceSample) {
-	t := design.TokensOf()
+	t, tableLabel := design.TokensOf(), tr("chart.table.aria_label")
 	pageSamples, page, pages := paginateSlice(samples, &s.resourceTablePage, 50)
 	vStack(t.Space.Rel.Tight, func() {
 		renderPagerBar(&s.resourceTablePage, pages, trf("chart.table.page_status", "page", page+1, "totalPages", pages, "count", len(samples)), tr("chart.table.prev_page"), tr("chart.table.next_page"), 0)
@@ -725,68 +513,40 @@ func (s *viewState) resourceTable(samples []core.ResourceSample) {
 			numericColumnOf(ui.TableColumn{Title: tr("chart.table.col_value"), Width: 140}), {Title: tr("chart.table.col_unit"), Width: 80},
 			{Title: tr("chart.table.col_missing_reason"), Width: 240, MinWidth: 220},
 		}
-		tableLabel := tr("chart.table.aria_label")
 		s.samplesTable.Key = func(i int) any { return pageSamples[i].Seq }
 		insetTableBox("", false, func() {
 			pageTable(&s.samplesTable, tableLabel, cols, len(pageSamples), func(row, col int) {
 				p := pageSamples[row]
-				val, unit := formatResourceSample(p)
+				v, u := formatResourceSample(p)
 				missing := formatResourceMissingReason(p.MissingReason)
-				txt := []string{formatTimestamp(p.Utc), cmp.Or(p.Source.Name, tr("chart.source.unrecorded")), val, unit, missing}[col]
-				attrs := []style.Attr{style.MinWidth(0), style.SingleLine(true)}
-				switch col {
-				case 0:
-					attrs = append(attrs, style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary))
-				case 2:
-					attrs = append(attrs, style.FontFeatures("tnum"))
-					if !finite(p.Value) || p.MissingReason != nil {
-						attrs = append(attrs, style.TextColor(t.Color.FgTertiary))
-					}
-				case 3:
-					attrs = append(attrs, style.TextColor(t.Color.FgSecondary))
-				case 4:
-					attrs = append(attrs, style.TextColor(pick(missing == "", t.Color.FgTertiary, design.StateScale(design.StateWarning).Fg)))
-				}
-				cell := ui.Text(txt).Style(attrs...).Selectable()
-				if col == 1 || (col == 4 && missing != "") {
-					design.TooltipIfTruncated(cell, txt, txt, t.Type.Body, false)
-				}
+				txt := [5]string{formatTimestamp(p.Utc), cmp.Or(p.Source.Name, tr("chart.source.unrecorded")), v, u, missing}[col]
+				extra := [5]style.Attr{
+					style.Of(style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary)), style.Of(),
+					style.Of(style.FontFeatures("tnum"), styleIf(!finite(p.Value) || p.MissingReason != nil, style.TextColor(t.Color.FgTertiary))),
+					style.TextColor(t.Color.FgSecondary), style.TextColor(pick(missing == "", t.Color.FgTertiary, design.StateScale(design.StateWarning).Fg)),
+				}[col]
+				cell := ui.Text(txt).Style(singleMin0, extra).Selectable()
+				emitIf(col == 1 || (col == 4 && missing != ""), func() { tipTrunc(cell, txt, t.Type.Body, false) })
 			}).Style(style.MaxHeight(220)).Label(tableLabel)
 		})
 	})
 }
-
 func formatResourceSample(sample core.ResourceSample) (value, unit string) {
-	switch sample.Source.Unit {
-	case "bytes":
-		unit = "GiB"
-	case "celsius":
-		unit = "°C"
-	default:
-		unit = sample.Source.Unit
-	}
+	unit = pick(sample.Source.Unit == "bytes", "GiB", pick(sample.Source.Unit == "celsius", "°C", sample.Source.Unit))
 	if !finite(sample.Value) || sample.MissingReason != nil {
 		return tr("common.missing"), unit
 	}
-	v := *sample.Value
-	if sample.Source.Unit == "bytes" {
-		v /= 1073741824
-	}
-	if rounded := math.Round(v*100) / 100; rounded != 0 {
-		return fmt.Sprintf("%.2f", rounded), unit
-	}
-	return "0.00", unit
+	v := math.Round(pick(sample.Source.Unit == "bytes", *sample.Value/1073741824, *sample.Value)*100) / 100
+	return pick(v != 0, fmt.Sprintf("%.2f", v), "0.00"), unit
 }
-
 func formatResourceMissingReason(reason *string) string {
 	raw := strings.TrimSpace(emptyText(reason))
-	if raw == "" {
+	switch {
+	case raw == "":
 		return ""
-	}
-	if raw == "invalid_counter" || raw == "invalid_memory_value" || raw == "invalid_sensor_value" {
+	case raw == "invalid_counter" || raw == "invalid_memory_value" || raw == "invalid_sensor_value":
 		return tr("chart.reason.invalid_reading")
-	}
-	if strings.HasPrefix(raw, "smc_") {
+	case strings.HasPrefix(raw, "smc_"):
 		return tr("chart.reason.sensor_unavailable")
 	}
 	if msg, ok := l10nLookupPrefix(design.ContextLocale(), "chart.reason.", raw); ok {

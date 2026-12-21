@@ -2,6 +2,7 @@ package platforms
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -14,7 +15,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -24,20 +24,15 @@ import (
 )
 
 const (
-	discoveryHealthMaxBytes = 16 * 1024
-	discoveryModelsMaxBytes = 1024 * 1024
-	discoveryProbeTimeout   = 2 * time.Second
-)
-
-type TCPSocketState uint8
-
-const (
-	TCPSocketListen TCPSocketState = iota + 1
+	discoveryHealthMaxBytes, discoveryModelsMaxBytes                = 16 * 1024, 1024 * 1024
+	discoveryProbeTimeout                                           = 2 * time.Second
+	TCPSocketListen                                  TCPSocketState = iota + 1
 	TCPSocketEstablished
 )
 
 type (
-	TCPSocket struct {
+	TCPSocketState uint8
+	TCPSocket      struct {
 		PID                   int
 		State                 TCPSocketState
 		LocalIP, RemoteIP     netip.Addr
@@ -101,30 +96,13 @@ var (
 )
 
 func IsLoopbackAddr(addr netip.Addr) bool { return addr.IsValid() && addr.Unmap().IsLoopback() }
-
 func ListProcessTreeEstablishedTCP(pids []int) ([]TCPSocket, error) {
 	all, err := ListProcessTreeTCPSockets(pids)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]TCPSocket, 0, len(all))
-	for _, s := range all {
-		if s.State == TCPSocketEstablished {
-			out = append(out, s)
-		}
-	}
-	return out, nil
+	return slices.DeleteFunc(all, func(s TCPSocket) bool { return s.State != TCPSocketEstablished }), nil
 }
-
-func isAllASCIIDigits(s string) bool {
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return s != ""
-}
-
 func validDiscoveryEndpoint(e DiscoveredEndpoint) bool {
 	u, err := url.Parse(e.URL)
 	if err != nil || u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
@@ -149,69 +127,48 @@ func validDiscoveryEndpoint(e DiscoveredEndpoint) bool {
 	}
 	return true
 }
-
-// TypedResult returns the validated ServiceDiscovery result directly in-process.
 func (e *ServiceDiscoveryExecution) TypedResult() (ServiceDiscovery, error) {
 	if e == nil {
 		return ServiceDiscovery{}, errInvalidServiceDiscovery
 	}
 	if e.ExitCode == 2 || e.ExitCode == 130 {
-		status := "blocked"
-		if e.ExitCode == 130 {
-			status = "interrupted"
-		}
+		status := pick(e.ExitCode == 130, "interrupted", "blocked")
 		if e.Status != status || e.Completeness != "incomplete" || len(e.Limitations) == 0 || (e.ExitCode == 130 && (len(e.Limitations) != 1 || e.Limitations[0] != "cancelled")) {
 			return ServiceDiscovery{}, errInvalidServiceDiscovery
 		}
-		return ServiceDiscovery{[]DiscoveredService{}, append([]string(nil), e.Limitations...), status}, nil
+		return ServiceDiscovery{[]DiscoveredService{}, slices.Clone(e.Limitations), status}, nil
 	}
-	status, complete := map[int]string{0: "discovered", 3: "partial", 4: "error"}[e.ExitCode], "incomplete"
-	if e.ExitCode == 0 {
-		complete = "complete"
-	}
-	if status == "" || e.Status != status || e.Completeness != complete || (e.ExitCode == 0) != (len(e.Limitations) == 0) ||
+	status := map[int]string{0: "discovered", 3: "partial", 4: "error"}[e.ExitCode]
+	if status == "" || e.Status != status || e.Completeness != pick(e.ExitCode == 0, "complete", "incomplete") || (e.ExitCode == 0) != (len(e.Limitations) == 0) ||
 		slices.ContainsFunc(e.Limitations, func(c string) bool { return !allowedDiscoveryLimitations[c] }) {
 		return ServiceDiscovery{}, errInvalidServiceDiscovery
 	}
 	if e.Result != nil {
 		return *e.Result, nil
 	}
-	if reqs, ok := strictInt(e.Details["model_requests_sent"]); e.Details == nil || e.Details["services"] == nil || !ok || reqs != 0 {
-		return ServiceDiscovery{}, errInvalidServiceDiscovery
-	}
-	raw, err := json.Marshal(e.Details)
+	reqs, ok := strictInt(e.Details["model_requests_sent"])
 	var doc struct {
 		Services []DiscoveredService `json:"services"`
 	}
-	if err != nil || json.Unmarshal(raw, &doc) != nil || doc.Services == nil {
+	if raw, err := json.Marshal(e.Details); e.Details == nil || e.Details["services"] == nil || !ok || reqs != 0 || err != nil || json.Unmarshal(raw, &doc) != nil || doc.Services == nil ||
+		slices.ContainsFunc(doc.Services, func(s DiscoveredService) bool {
+			return s.PID <= 0 || strings.TrimSpace(s.ProcessName) == "" || s.ProcessStartTicks <= 0 || len(s.Endpoints) == 0 ||
+				slices.ContainsFunc(s.Endpoints, func(ep DiscoveredEndpoint) bool { return !validDiscoveryEndpoint(ep) })
+		}) {
 		return ServiceDiscovery{}, errInvalidServiceDiscovery
 	}
-	for _, svc := range doc.Services {
-		if svc.PID <= 0 || strings.TrimSpace(svc.ProcessName) == "" || svc.ProcessStartTicks <= 0 || len(svc.Endpoints) == 0 ||
-			slices.ContainsFunc(svc.Endpoints, func(ep DiscoveredEndpoint) bool { return !validDiscoveryEndpoint(ep) }) {
-			return ServiceDiscovery{}, errInvalidServiceDiscovery
-		}
-	}
-	return ServiceDiscovery{doc.Services, append([]string(nil), e.Limitations...), status}, nil
+	return ServiceDiscovery{doc.Services, slices.Clone(e.Limitations), status}, nil
 }
-
-// DiscoverServices enumerates loopback TCP listeners natively and probes /health and /v1/models.
 func DiscoverServices(ctx context.Context) (*ServiceDiscoveryExecution, error) {
 	return discoverServicesWith(ctx, collectListenersPlatform, newDiscoveryHTTPClient)
 }
-
 func discoverServicesWith(ctx context.Context, collectFn func(context.Context) ([]listenerProcess, map[string]struct{}, error), clientFactory func() (*http.Client, func())) (*ServiceDiscoveryExecution, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = ctxOrBg(ctx)
 	interrupted := func() *ServiceDiscoveryExecution {
 		return &ServiceDiscoveryExecution{ExitCode: 130, Status: "interrupted", Completeness: "incomplete", Limitations: []string{"cancelled"}}
 	}
 	errExec := func(code string) *ServiceDiscoveryExecution {
-		if !allowedDiscoveryLimitations[code] {
-			code = "service_discovery_error"
-		}
-		return &ServiceDiscoveryExecution{ExitCode: 4, Status: "error", Completeness: "incomplete", Limitations: []string{code}, Details: map[string]any{"services": []any{}, "model_requests_sent": 0}}
+		return &ServiceDiscoveryExecution{ExitCode: 4, Status: "error", Completeness: "incomplete", Limitations: []string{pick(allowedDiscoveryLimitations[code], code, "service_discovery_error")}, Details: map[string]any{"services": []any{}, "model_requests_sent": 0}}
 	}
 	if err := ctx.Err(); err != nil {
 		return interrupted(), err
@@ -238,9 +195,7 @@ func discoverServicesWith(ctx context.Context, collectFn func(context.Context) (
 			}
 			owners[ep.Port][proc.PID] = struct{}{}
 		}
-		if !isExcludedLocalService(proc.ProcessName, proc.Executable) {
-			visible = append(visible, proc)
-		}
+		visible = appendIf(visible, !isExcludedLocalService(proc.ProcessName, proc.Executable), proc)
 	}
 	services, err := probeProcesses(ctx, visible, owners, clientFactory)
 	if err != nil {
@@ -251,26 +206,21 @@ func discoverServicesWith(ctx context.Context, collectFn func(context.Context) (
 	}
 	limitations := make([]string, 0, len(limSet))
 	for code := range limSet {
-		if allowedDiscoveryLimitations[code] {
-			limitations = append(limitations, code)
-		}
+		limitations = appendIf(limitations, allowedDiscoveryLimitations[code], code)
 	}
-	sort.Strings(limitations)
-	status, completeness, exitCode := "discovered", "complete", 0
-	if len(limitations) > 0 {
-		status, completeness, exitCode = "partial", "incomplete", 3
-	}
-	details, err := structToMap(struct {
+	slices.Sort(limitations)
+	partial := len(limitations) > 0
+	status, completeness, exitCode := pick(partial, "partial", "discovered"), pick(partial, "incomplete", "complete"), pick(partial, 3, 0)
+	if details, err := structToMap(struct {
 		Services          []DiscoveredService `json:"services"`
 		ModelRequestsSent int                 `json:"model_requests_sent"`
-	}{Services: services})
-	if err != nil {
+	}{Services: services}); err != nil {
 		return errExec("service_discovery_error"), nil
+	} else {
+		details["model_requests_sent"] = 0
+		return &ServiceDiscoveryExecution{exitCode, status, completeness, limitations, details, &ServiceDiscovery{services, slices.Clone(limitations), status}}, nil
 	}
-	details["model_requests_sent"] = 0
-	return &ServiceDiscoveryExecution{exitCode, status, completeness, limitations, details, &ServiceDiscovery{services, append([]string(nil), limitations...), status}}, nil
 }
-
 func isExcludedLocalService(processName, executable string) bool {
 	stem := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(processName)), ".exe")
 	if stem == "magpie" || strings.HasPrefix(stem, "magpie-") || strings.HasPrefix(stem, "magpie_") || strings.HasPrefix(stem, "magpie ") {
@@ -284,26 +234,17 @@ func isExcludedLocalService(processName, executable string) bool {
 	}
 	return false
 }
-
 func newDiscoveryHTTPClient() (*http.Client, func()) {
-	tr := &http.Transport{
-		Proxy: nil, ForceAttemptHTTP2: false, MaxIdleConns: 16, IdleConnTimeout: 30 * time.Second,
-		TLSHandshakeTimeout: discoveryProbeTimeout, ExpectContinueTimeout: 1 * time.Second,
-		DialContext: (&net.Dialer{Timeout: discoveryProbeTimeout, KeepAlive: 30 * time.Second}).DialContext,
-	}
+	tr := &http.Transport{Proxy: nil, ForceAttemptHTTP2: false, MaxIdleConns: 16, IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: discoveryProbeTimeout, ExpectContinueTimeout: 1 * time.Second, DialContext: (&net.Dialer{Timeout: discoveryProbeTimeout, KeepAlive: 30 * time.Second}).DialContext}
 	return &http.Client{Transport: tr, Timeout: discoveryProbeTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, tr.CloseIdleConnections
 }
-
 func doProbeGet(ctx context.Context, client *http.Client, targetURL, prefix string, maxBytes int) (cat string, raw []byte, oversized bool, failReason string, err error) {
 	classify := func(e error) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		var netErr net.Error
-		if errors.Is(e, context.DeadlineExceeded) || (errors.As(e, &netErr) && netErr.Timeout()) {
-			return prefix + "_timeout", nil
-		}
-		return prefix + "_unreachable", nil
+		return prefix + pick(errors.Is(e, context.DeadlineExceeded) || (errors.As(e, &netErr) && netErr.Timeout()), "_timeout", "_unreachable"), nil
 	}
 	req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if reqErr != nil {
@@ -315,21 +256,18 @@ func doProbeGet(ctx context.Context, client *http.Client, targetURL, prefix stri
 		return "", nil, false, r, cErr
 	}
 	defer resp.Body.Close()
-	c := resp.StatusCode / 100
-	if c < 1 || c > 5 {
+	if c := resp.StatusCode / 100; c < 1 || c > 5 {
 		return "", nil, false, prefix + "_unreachable", nil
-	}
-	if cat = fmt.Sprintf("%dxx", c); cat != "2xx" {
+	} else if cat = fmt.Sprintf("%dxx", c); cat != "2xx" {
 		return cat, nil, false, "", nil
 	}
-	body, rErr := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
-	if rErr != nil {
+	if body, rErr := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1)); rErr != nil {
 		r, cErr := classify(rErr)
 		return "", nil, false, r, cErr
+	} else {
+		return cat, body, len(body) > maxBytes, "", nil
 	}
-	return cat, body, len(body) > maxBytes, "", nil
 }
-
 func probeEndpoint(ctx context.Context, client *http.Client, baseURL string, ambiguous bool) (DiscoveredEndpoint, error) {
 	hCat, hRaw, hOver, hReason, err := doProbeGet(ctx, client, baseURL+"/health", "health", discoveryHealthMaxBytes)
 	if err != nil {
@@ -359,21 +297,15 @@ func probeEndpoint(ctx context.Context, client *http.Client, baseURL string, amb
 	default:
 		ep.Models, mReason = parseModelsPayload(mRaw)
 	}
-	if mReason != "" {
-		ep.Reason = strPtr(mReason)
-	} else if hReason != "" {
-		ep.Reason = strPtr(hReason)
+	if r := firstNonBlankText(mReason, hReason); r != "" {
+		ep.Reason = strPtr(r)
 	}
 	return ep, nil
 }
-
 func parseModelsPayload(raw []byte) ([]string, string) {
-	if !utf8.Valid(raw) {
-		return nil, "models_invalid_response"
-	}
 	val, err := canonicaljson.ParseStrict(raw)
 	entries, ok := asMap(val)["data"].([]any)
-	if err != nil || !ok {
+	if !utf8.Valid(raw) || err != nil || !ok {
 		return nil, "models_invalid_response"
 	}
 	if len(entries) == 0 {
@@ -386,19 +318,16 @@ func parseModelsPayload(raw []byte) ([]string, string) {
 		if !isObj || !isStr || strings.TrimSpace(id) == "" {
 			return nil, "models_invalid_response"
 		}
-		if !seen[id] {
-			seen[id], models = true, append(models, id)
-		}
+		models, seen[id] = appendIf(models, !seen[id], id), true
 	}
 	return models, ""
 }
-
 func probeProcesses(ctx context.Context, processes []listenerProcess, owners map[int]map[int]struct{}, clientFactory func() (*http.Client, func())) ([]DiscoveredService, error) {
 	if len(processes) == 0 {
 		return []DiscoveredService{}, nil
 	}
-	sorted := append([]listenerProcess(nil), processes...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].PID < sorted[j].PID })
+	sorted := slices.Clone(processes)
+	slices.SortFunc(sorted, func(a, b listenerProcess) int { return cmp.Compare(a.PID, b.PID) })
 	client, cleanup := clientFactory()
 	if cleanup != nil {
 		defer cleanup()
@@ -410,10 +339,7 @@ func probeProcesses(ctx context.Context, processes []listenerProcess, owners map
 		}
 		eps := make([]DiscoveredEndpoint, 0, len(proc.Listeners))
 		for _, ep := range proc.Listeners {
-			u := fmt.Sprintf("http://%s:%d", ep.Host, ep.Port)
-			if strings.Contains(ep.Host, ":") {
-				u = fmt.Sprintf("http://[%s]:%d", ep.Host, ep.Port)
-			}
+			u := fmt.Sprintf(pick(strings.Contains(ep.Host, ":"), "http://[%s]:%d", "http://%s:%d"), ep.Host, ep.Port)
 			cached, ok := probes[u]
 			if !ok {
 				probed, err := probeEndpoint(ctx, client, u, len(owners[ep.Port]) > 1)
@@ -428,30 +354,22 @@ func probeProcesses(ctx context.Context, processes []listenerProcess, owners map
 	}
 	return services, nil
 }
-
 func loopbackHostAddr(addr netip.Addr) (string, bool) {
 	if !addr.IsValid() {
 		return "", false
 	}
 	if addr.IsUnspecified() || (addr.Is4In6() && addr.Unmap().IsUnspecified()) {
-		if addr.Is6() {
-			return "::1", true
-		}
-		return "127.0.0.1", true
+		return pick(addr.Is6(), "::1", "127.0.0.1"), true
 	}
 	if addr.IsLoopback() || (addr.Is4In6() && addr.Unmap().IsLoopback()) {
 		return addr.String(), true
 	}
 	return "", false
 }
-
 func executableBaseName(exe string) string {
-	if base := filepath.Base(exe); exe != "" && base != "." && base != "/" && base != `\` && strings.TrimSpace(base) != "" {
-		return base
-	}
-	return ""
+	base := filepath.Base(exe)
+	return pick(exe != "" && base != "." && base != "/" && base != `\` && strings.TrimSpace(base) != "", base, "")
 }
-
 func buildListenerProcess(pid int, name string, ticks int64, listeners []listenerEndpoint, exe string) listenerProcess {
 	seen, unique := make(map[listenerEndpoint]bool, len(listeners)), make([]listenerEndpoint, 0, len(listeners))
 	for _, ep := range listeners {
@@ -459,18 +377,13 @@ func buildListenerProcess(pid int, name string, ticks int64, listeners []listene
 			seen[ep], unique = true, append(unique, ep)
 		}
 	}
-	sort.Slice(unique, func(i, j int) bool {
-		return unique[i].Host < unique[j].Host || (unique[i].Host == unique[j].Host && unique[i].Port < unique[j].Port)
+	slices.SortFunc(unique, func(a, b listenerEndpoint) int {
+		return cmp.Or(cmp.Compare(a.Host, b.Host), cmp.Compare(a.Port, b.Port))
 	})
 	return listenerProcess{pid, name, ticks, unique, exe}
 }
-
 func decodeLinuxSocketAddress(encoded string, ipv6 bool) (netip.Addr, error) {
-	want := 8
-	if ipv6 {
-		want = 32
-	}
-	if len(encoded) != want {
+	if len(encoded) != pick(ipv6, 32, 8) {
 		return netip.Addr{}, errors.New("invalid_hex_address_length")
 	}
 	raw, err := hex.DecodeString(encoded)
@@ -486,7 +399,12 @@ func decodeLinuxSocketAddress(encoded string, ipv6 bool) (netip.Addr, error) {
 	}
 	return netip.AddrFrom16(out), nil
 }
-
+func parseLinuxHexEndpoint(token string, ipv6 bool) (netip.Addr, int, bool) {
+	ipHex, portHex, ok := strings.Cut(token, ":")
+	p64, e1 := strconv.ParseUint(portHex, 16, 16)
+	addr, e2 := decodeLinuxSocketAddress(ipHex, ipv6)
+	return addr, int(p64), ok && !strings.Contains(portHex, ":") && e1 == nil && p64 != 0 && e2 == nil
+}
 func parseLinuxTCPTable(raw []byte, ipv6 bool, sockets map[string]listenerEndpoint, limitations map[string]struct{}) bool {
 	if !utf8.Valid(raw) {
 		limitations["listener_table_incomplete"] = struct{}{}
@@ -500,24 +418,12 @@ func parseLinuxTCPTable(raw []byte, ipv6 bool, sockets map[string]listenerEndpoi
 		f := strings.Fields(line)
 		if len(f) < 4 {
 			limitations["listener_table_incomplete"] = struct{}{}
-			continue
-		}
-		if f[3] != "0A" {
-			continue
-		}
-		if len(f) < 10 {
-			limitations["listener_table_incomplete"] = struct{}{}
-			continue
-		}
-		enc, portHex, ok := strings.Cut(f[1], ":")
-		addr, aErr := decodeLinuxSocketAddress(enc, ipv6)
-		p, pErr := strconv.ParseUint(portHex, 16, 32)
-		if !ok || strings.Contains(portHex, ":") || aErr != nil || pErr != nil || p < 1 || p > 65535 {
-			limitations["listener_table_incomplete"] = struct{}{}
-			continue
-		}
-		if host, isLB := loopbackHostAddr(addr); isLB {
-			sockets[f[9]] = listenerEndpoint{host, int(p)}
+		} else if f[3] == "0A" {
+			if addr, p, ok := parseLinuxHexEndpoint(f[1], ipv6); len(f) < 10 || !ok {
+				limitations["listener_table_incomplete"] = struct{}{}
+			} else if host, isLB := loopbackHostAddr(addr); isLB {
+				sockets[f[9]] = listenerEndpoint{host, p}
+			}
 		}
 	}
 	return true

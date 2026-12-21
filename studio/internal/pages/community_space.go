@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -20,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/style"
+	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/analysis"
 	"inferyard/internal/catalog"
@@ -34,21 +33,19 @@ import (
 func init() { community.SetCallbackTranslator(l10n.T) }
 
 const (
-	authDiskCheckInterval                 = 250 * time.Millisecond
-	spaceTabSubmissions, spaceTabFeedback = 0, 1
-)
-
-type spaceConfirmAction int
-
-const (
-	spaceConfirmNone spaceConfirmAction = iota
-	spaceConfirmWithdrawSubmission
-	spaceConfirmDeleteSubmission
-	spaceConfirmDeleteFeedback
+	authDiskCheckInterval                                                                                                         = 250 * time.Millisecond
+	spaceTabSubmissions, spaceTabFeedback                                                                                         = 0, 1
+	spaceConfirmNone, spaceConfirmWithdrawSubmission, spaceConfirmDeleteSubmission, spaceConfirmDeleteFeedback spaceConfirmAction = 0, 1, 2, 3
 )
 
 type (
-	avatarSlot struct {
+	spaceConfirmAction int
+	csAgg              = community.AggregateEntry
+	csSub              = community.MySubmission
+	csTick             = community.MyFeedbackTicket
+	csAuth             = community.AuthStatus
+	csPay              = community.SubmissionPayload
+	avatarSlot         struct {
 		url     string
 		bmp     *ui.Bitmap
 		loading bool
@@ -58,9 +55,9 @@ type (
 		authStamp, authCheckedPath, authCheckedURL                                     string
 		authCheckedAt                                                                  time.Time
 		authCheckedRev                                                                 uint64
-		authStatus                                                                     community.AuthStatus
+		authStatus                                                                     csAuth
 		avatar                                                                         avatarSlot
-		aggregates                                                                     []community.AggregateEntry
+		aggregates                                                                     []csAgg
 		shares                                                                         map[shareKey]*shareState
 		leaderboard                                                                    leaderboardUIState
 		space                                                                          spaceUIState
@@ -80,119 +77,124 @@ type (
 		svgCount             int
 	}
 	spaceUIState struct {
-		epoch, loadGen, attachmentUseSeq                                              uint64
-		tab, attachmentInFlight                                                       int
-		loading, editingProfile, savingProfile                                        bool
-		ownerUserID, loadedForUserID, loadErr, profileErr, draftDisplayName, draftBio string
-		draftSubVis, draftSubNote, subActionErr, ticketActionErr                      string
-		highlightTicketID, editSubID, savingSubID, busySubID, busyTicketID, confirmID int64
-		confirmKind                                                                   spaceConfirmAction
-		profile                                                                       *community.UserProfile
-		submissions                                                                   []community.MySubmission
-		tickets                                                                       []community.MyFeedbackTicket
-		expandedDiag, loadedAttachments                                               map[int64]bool
-		loadedAttachmentsOrder                                                        []int64
-		attachmentCache                                                               map[string]*spaceAttachmentCacheEntry
-		attachmentCacheOrder, attachmentQueue                                         []string
+		epoch, loadGen, attachmentUseSeq                                                                                                        uint64
+		tab, attachmentInFlight                                                                                                                 int
+		loading, editingProfile, savingProfile                                                                                                  bool
+		ownerUserID, loadedForUserID, loadErr, profileErr, draftDisplayName, draftBio, draftSubVis, draftSubNote, subActionErr, ticketActionErr string
+		highlightTicketID, editSubID, savingSubID, busySubID, busyTicketID, confirmID                                                           int64
+		confirmKind                                                                                                                             spaceConfirmAction
+		profile                                                                                                                                 *community.UserProfile
+		submissions                                                                                                                             []csSub
+		tickets                                                                                                                                 []csTick
+		expandedDiag, loadedAttachments                                                                                                         map[int64]bool
+		loadedAttachmentsOrder                                                                                                                  []int64
+		attachmentCache                                                                                                                         map[string]*spaceAttachmentCacheEntry
+		attachmentCacheOrder, attachmentQueue                                                                                                   []string
+	}
+	csConfirmMeta struct {
+		t, d, c, toast string
+		rpc            func(context.Context, string, int64, *http.Client) error
 	}
 )
 
+var (
+	communityAuthDiskRev atomic.Uint64
+	shareCodeProblems    = map[string]string{"unsupported_suite_or_bundle_version": "reports.community.error_suite", "unsupported_scorer_version": "reports.community.error_suite", "payload_too_large": "reports.community.error_size", "rate_limit_exceeded": "reports.community.error_limit", "already_withdrawn": "reports.community.error_withdrawn", "account_blocked": "reports.community.error_account", "profile_unavailable": "reports.community.error_account", "invalid_or_expired_token": "reports.community.error_auth", "github_identity_required": "reports.community.error_auth"}
+	csConfirmTable       = map[spaceConfirmAction]csConfirmMeta{spaceConfirmWithdrawSubmission: {"community.space.confirm.withdraw_title", "community.space.confirm.withdraw_desc", "community.space.submissions.withdraw", "community.space.toast.submission_withdrawn", community.WithdrawMySubmission}, spaceConfirmDeleteSubmission: {"community.space.confirm.delete_sub_title", "community.space.confirm.delete_sub_desc", "community.space.submissions.delete", "community.space.toast.submission_deleted", community.DeleteMyWithdrawnSubmission}, spaceConfirmDeleteFeedback: {"community.space.confirm.delete_fb_title", "community.space.confirm.delete_fb_desc", "community.space.feedback.delete", "community.space.toast.feedback_deleted", community.DeleteMyFeedbackTicket}}
+	csBadgeK             = map[string]string{"trusted": "community.space.trust.trusted", "blocked": "community.space.trust.blocked", "approved": "reports.community.approved", "pending": "reports.community.pending", "rejected": "reports.community.rejected", "withdrawn": "community.space.submissions.status_withdrawn", "open": "community.space.feedback.status.open", "new": "community.space.feedback.status.open", "triaged": "community.space.feedback.status.in_progress", "in_progress": "community.space.feedback.status.in_progress", "resolved": "community.space.feedback.status.resolved", "closed": "community.space.feedback.status.closed"}
+	csBadgeS             = map[string]design.StateKind{"trusted": lbSSuc, "blocked": lbSDng, "approved": lbSSuc, "pending": lbSInfo, "rejected": lbSWarn, "withdrawn": lbSNeut, "open": lbSInfo, "new": lbSInfo, "triaged": lbSWarn, "in_progress": lbSWarn, "resolved": lbSSuc, "closed": lbSNeut}
+	fbCategoryKeys       = map[string]string{"bug": "feedback.category.bug", "feature": "feedback.category.feature", "model_request": "feedback.category.model_request", "ux": "community.space.feedback.category.ux", "benchmark": "community.space.feedback.category.benchmark"}
+)
+
 func (s *viewState) bgCtx() context.Context {
-	if s != nil && s.ctx != nil {
-		return s.ctx
-	}
-	return context.Background()
+	return pick(s != nil && s.ctx != nil, func() context.Context { return s.ctx }, context.Background)()
 }
-
-// --- Community Auth, Account Bar, Settings & Aggregates ---
-
-var communityAuthDiskRev atomic.Uint64
-
+func csBtn(show bool, v design.ButtonVariant, k, lblKey string, dis bool, fn func()) {
+	if show {
+		pick(v == lbBDng, func() ui.Element { return quietDangerButton(tr(lblKey)) }, func() ui.Element { return inlineButton(v, tr(lblKey)) })().Key(k).Disabled(dis).OnClick(guardClick(dis, fn))
+	}
+}
+func csEditActions(kp string, saving, canSave bool, onCancel, onSave func()) {
+	lbEndRow(func() {
+		outlineButton(tr("common.cancel")).Key(kp + "-cancel").Disabled(saving).OnClick(guardClick(saving, onCancel))
+		primaryActionButton(tr(pick(saving, "community.space.profile.saving", "community.space.profile.save")), saving).Key(kp + "-save").Disabled(!canSave).OnClick(guardClick(!canSave, onSave))
+	})
+}
+func csErrNotice(tmpl, msg string) {
+	if msg != "" {
+		compactNotice(lbSDng, pick(tmpl == "", func() string { return msg }, func() string { return trf(tmpl, "error", msg) })())
+	}
+}
+func csUpdateFirst[T any](xs []T, m func(T) bool, fn func(*T)) {
+	i := lbIdx(xs, m)
+	emitIf(i >= 0, func() { fn(&xs[i]) })
+}
+func csBadge(v string) ui.Element {
+	k, ok := csBadgeK[v]
+	return smBadge(pick(ok, tr(k), v), pick(ok, csBadgeS[v], lbSNeut), badgeSoft)
+}
 func invalidateCommunityAuthDiskCache() { communityAuthDiskRev.Add(1) }
 func currentAuthDiskStampFor(path, supaURL string) string {
 	if info, err := os.Stat(path); err == nil {
-		return fmt.Sprintf("%s|%s|%d|%d", supaURL, path, info.Size(), info.ModTime().UnixNano())
+		return lbFmt("%s|%s|%d|%d", supaURL, path, info.Size(), info.ModTime().UnixNano())
 	}
 	return supaURL + "|missing"
 }
-func (s *viewState) recordCommunityAuthStatus(status community.AuthStatus) {
-	c, path, supaURL := &s.community, community.AuthCredentialsPath(), community.SupabaseURL()
-	c.authStatus, c.authStamp, c.authLoaded = status, currentAuthDiskStampFor(path, supaURL), true
-	c.authCheckedAt, c.authCheckedPath, c.authCheckedURL, c.authCheckedRev = time.Now(), path, supaURL, communityAuthDiskRev.Load()
+func (s *viewState) recordCommunityAuthStatus(as csAuth) {
+	c, p, u := &s.community, community.AuthCredentialsPath(), community.SupabaseURL()
+	c.authStatus, c.authStamp, c.authLoaded, c.authCheckedAt, c.authCheckedPath, c.authCheckedURL, c.authCheckedRev = as, currentAuthDiskStampFor(p, u), true, time.Now(), p, u, communityAuthDiskRev.Load()
 }
-func (s *viewState) resetCommunityAccountState(resetFeedback bool) {
+func (s *viewState) resetCommunityAccountState(resetFB bool) {
 	s.community.avatar = avatarSlot{}
 	s.resetSpaceState()
-	if resetFeedback {
-		s.resetFeedbackForAuthChange()
-	}
+	emitIf(resetFB, s.resetFeedbackForAuthChange)
 }
-func (s *viewState) ensureCommunityAuthLoaded() community.AuthStatus {
-	c, path, supaURL, rev := &s.community, community.AuthCredentialsPath(), community.SupabaseURL(), communityAuthDiskRev.Load()
-	if c.authLoaded && path == c.authCheckedPath && supaURL == c.authCheckedURL && rev == c.authCheckedRev && time.Since(c.authCheckedAt) < authDiskCheckInterval {
-		return c.authStatus
-	}
-	stamp := currentAuthDiskStampFor(path, supaURL)
-	c.authCheckedAt, c.authCheckedPath, c.authCheckedURL, c.authCheckedRev = time.Now(), path, supaURL, rev
-	if !c.authLoaded || c.authStamp != stamp {
-		prevAuth, nextAuth := c.authStatus, community.CurrentStatus()
-		c.authStatus, c.authStamp, c.authLoaded = nextAuth, stamp, true
-		if !nextAuth.Authenticated || (prevAuth.Authenticated && prevAuth.UserID != nextAuth.UserID) {
-			s.resetCommunityAccountState(prevAuth.UserID != "")
-		} else if prevAuth.UserID != "" && prevAuth.UserID != nextAuth.UserID {
-			s.resetFeedbackForAuthChange()
+func (s *viewState) ensureCommunityAuthLoaded() csAuth {
+	c, p, u, rev := &s.community, community.AuthCredentialsPath(), community.SupabaseURL(), communityAuthDiskRev.Load()
+	if !(c.authLoaded && p == c.authCheckedPath && u == c.authCheckedURL && rev == c.authCheckedRev && time.Since(c.authCheckedAt) < authDiskCheckInterval) {
+		stamp := currentAuthDiskStampFor(p, u)
+		c.authCheckedAt, c.authCheckedPath, c.authCheckedURL, c.authCheckedRev = time.Now(), p, u, rev
+		if !c.authLoaded || c.authStamp != stamp {
+			prev, next := c.authStatus, community.CurrentStatus()
+			c.authStatus, c.authStamp, c.authLoaded = next, stamp, true
+			lbDo(!next.Authenticated || (prev.Authenticated && prev.UserID != next.UserID), func() { s.resetCommunityAccountState(prev.UserID != "") }, func() { emitIf(prev.UserID != "" && prev.UserID != next.UserID, s.resetFeedbackForAuthChange) })
 		}
 	}
 	return c.authStatus
 }
-
 func (s *viewState) startCommunityGitHubSignIn() {
-	if s.community.signingIn {
-		return
-	}
-	pending, err := community.StartGitHubLogin()
-	if err != nil {
-		s.enqueueErrorToast(trf("settings.community.toast.auth_failed", "error", err.Error()))
-		s.notify()
-		return
-	}
-	s.community.signingIn = true
-	s.notify()
-	loginCtx, cancel := context.WithTimeout(s.bgCtx(), 3*time.Minute)
-	authFailedMsg, signedInTmpl := tr("settings.community.toast.auth_failed"), tr("settings.community.toast.signed_in")
-	var browserFailed atomic.Bool
-	ui.Current().OpenURLThen(pending.AuthURL, func(openErr error) {
-		if openErr != nil {
-			browserFailed.Store(true)
-			cancel()
-			pending.Close()
-			s.updateViewIfActive(func() {
-				s.community.signingIn = false
-				s.enqueueErrorToast(strings.ReplaceAll(authFailedMsg, "{error}", openErr.Error()))
+	if !s.community.signingIn {
+		failTmpl, okTmpl, bf := tr("settings.community.toast.auth_failed"), tr("settings.community.toast.signed_in"), atomic.Bool{}
+		fail := func(e error) { s.enqueueErrorToast(strings.ReplaceAll(failTmpl, "{error}", e.Error())) }
+		if pending, err := community.StartGitHubLogin(); err != nil {
+			fail(err)
+			s.notify()
+		} else {
+			s.community.signingIn = true
+			s.notify()
+			loginCtx, cancel := context.WithTimeout(s.bgCtx(), 3*time.Minute)
+			ui.Current().OpenURLThen(pending.AuthURL, func(e error) {
+				if e != nil {
+					bf.Store(true)
+					cancel()
+					pending.Close()
+					s.updateViewIfActive(func() { s.community.signingIn = false; fail(e) })
+				}
+			})
+			goAsync(s, func(context.Context) (csAuth, error) { defer cancel(); return pending.Wait(loginCtx, nil) }, func(as csAuth, err error) {
+				if !bf.Load() {
+					s.community.signingIn = false
+					lbDo(err != nil, func() { fail(err) }, func() {
+						prev := s.community.authStatus.UserID
+						s.recordCommunityAuthStatus(as)
+						emitIf(prev != as.UserID, func() { s.resetCommunityAccountState(prev != "") })
+						s.enqueueStatusToast(strings.ReplaceAll(okTmpl, "{login}", as.GitHubLogin))
+					})
+				}
 			})
 		}
-	})
-	goAsync(s, func(context.Context) (community.AuthStatus, error) {
-		defer cancel()
-		return pending.Wait(loginCtx, nil)
-	}, func(status community.AuthStatus, waitErr error) {
-		if browserFailed.Load() {
-			return
-		}
-		s.community.signingIn = false
-		if waitErr != nil {
-			s.enqueueErrorToast(strings.ReplaceAll(authFailedMsg, "{error}", waitErr.Error()))
-			return
-		}
-		prevUID := s.community.authStatus.UserID
-		s.recordCommunityAuthStatus(status)
-		if prevUID != status.UserID {
-			s.resetCommunityAccountState(prevUID != "")
-		}
-		s.enqueueStatusToast(strings.ReplaceAll(signedInTmpl, "{login}", status.GitHubLogin))
-	})
+	}
 }
-
 func (s *viewState) signOutCommunity() {
 	_ = community.Logout()
 	s.recordCommunityAuthStatus(community.CurrentStatus())
@@ -200,808 +202,492 @@ func (s *viewState) signOutCommunity() {
 	s.enqueueStatusToast(tr("settings.community.toast.signed_out"))
 	s.notify()
 }
-
 func (s *viewState) settingsCommunitySection() {
-	status, t := s.ensureCommunityAuthLoaded(), design.TokensOf()
-	ui.Column().Key("settings-community-section").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
-		groupedSection(tr("settings.group.community"), nil, func() {
-			cardSettingRow(tr("settings.community.row_title"), pick(status.Authenticated, trf("settings.community.signed_in_desc", "login", status.GitHubLogin), tr("settings.community.signed_out_desc")), func() {
-				hWrapCenter(t.Space.Rel.Tight, func() {
-					if !status.Authenticated {
-						primaryActionButton(tr("settings.community.sign_in"), s.community.signingIn).Disabled(s.community.signingIn).OnClick(guardClick(s.community.signingIn, s.startCommunityGitHubSignIn))
-						return
-					}
-					inlineButton(design.ButtonSecondary, tr("settings.community.open_workspace")).OnClick(func() { s.openMySpace(spaceTabSubmissions, 0); s.notify() })
-					inlineButton(design.ButtonGhost, tr("settings.community.sign_out")).OnClick(s.signOutCommunity)
-				})
-			})
-		})
-	})
+	as, b, gap := s.ensureCommunityAuthLoaded(), s.community.signingIn, lbTok().Space.Rel.Tight
+	desc, rT, gT := pick(as.Authenticated, trf("settings.community.signed_in_desc", "login", as.GitHubLogin), tr("settings.community.signed_out_desc")), tr("settings.community.row_title"), tr("settings.group.community")
+	siL, oL, sL, onSI, openS, signOut := tr("settings.community.sign_in"), tr("settings.community.open_workspace"), tr("settings.community.sign_out"), guardClick(b, s.startCommunityGitHubSignIn), s.lbN(func() { s.openMySpace(spaceTabSubmissions, 0) }), s.signOutCommunity
+	ctrl := pick(as.Authenticated, func() { inlineButton(lbBSec, oL).OnClick(openS); ghostButton(sL).OnClick(signOut) }, func() { primaryActionButton(siL, b).Disabled(b).OnClick(onSI) })
+	row := func() { cardSettingRow(rT, desc, func() { hWrapCenter(gap, ctrl) }) }
+	lbCol(func() { groupedSection(gT, nil, row) }, fillMin0, siblingPositionTransition()).Key("settings-community-section")
 }
-
-func (s *viewState) ensureCommunityAggregatesLoaded() []community.AggregateEntry {
-	c := &s.community
-	if !c.aggregatesLoaded {
-		c.aggregates, c.aggregatesLoaded = community.LoadCachedAggregates(), true
-	}
-	if c.aggregatesFetched || s.communityNetworkDisabled() {
-		return c.aggregates
-	}
-	c.aggregatesFetched, c.aggregatesFetching = true, true
-	goAsync(s, func(ctx context.Context) ([]community.AggregateEntry, error) {
-		return community.FetchAggregates(ctx, nil)
-	}, func(entries []community.AggregateEntry, err error) {
-		c.aggregatesFetching = false
-		if err == nil {
-			c.aggregates, c.aggregatesLoaded = entries, true
-		}
-	})
-	return c.aggregates
-}
-
 func (s *viewState) ensureAvatar(slot *avatarSlot, avatarURL string) *ui.Bitmap {
-	trimmed := strings.TrimSpace(avatarURL)
-	if trimmed == "" || slot.url == trimmed {
-		if trimmed == "" {
-			*slot = avatarSlot{}
-		}
+	u, dec, cachePath := lbTrim(avatarURL), func(raw []byte) *ui.Bitmap { b, _ := ui.DecodeBitmap(raw); return b }, ""
+	if u == "" || slot.url == u {
+		emitIf(u == "", func() { *slot = avatarSlot{} })
 		return slot.bmp
 	}
-	slot.url, slot.bmp = trimmed, nil
-	cachePath := ""
+	slot.url, slot.bmp = u, nil
 	if dir := catalog.CacheDir(); dir != "" {
-		sum := sha256.Sum256([]byte(trimmed))
+		sum := sha256.Sum256([]byte(u))
 		cachePath = filepath.Join(dir, "avatars", hex.EncodeToString(sum[:16])+".img")
-		if cached, err := os.ReadFile(cachePath); err == nil {
-			if bmp, err := ui.DecodeBitmap(cached); err == nil && bmp != nil {
-				slot.bmp, slot.loading = bmp, false
-				return bmp
-			}
+		cached, _ := os.ReadFile(cachePath)
+		if slot.bmp = dec(cached); slot.bmp != nil {
+			slot.loading = false
+			return slot.bmp
 		}
 	}
-	if s.win == nil && !strings.HasPrefix(trimmed, "http://127.0.0.1:") {
-		return nil
-	}
-	slot.loading = true
-	goAsync(s, func(ctx context.Context) (*ui.Bitmap, error) {
-		u := trimmed + pick(!strings.Contains(trimmed, "s=") && strings.Contains(trimmed, "avatars.githubusercontent.com"), pick(strings.Contains(trimmed, "?"), "&s=96", "?s=96"), "")
-		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil); err == nil {
-			req.Header.Set("User-Agent", "InferYard-Studio/1")
-			if resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req); err == nil {
-				defer func() { _ = resp.Body.Close() }()
-				if resp.StatusCode == http.StatusOK {
-					if raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20)); err == nil {
-						if bmp, err := ui.DecodeBitmap(raw); err == nil && bmp != nil {
-							if cachePath != "" {
-								_ = os.MkdirAll(filepath.Dir(cachePath), 0o755)
-								_ = os.WriteFile(cachePath, raw, 0o644)
-							}
-							return bmp, nil
-						}
+	if s.win != nil || strings.HasPrefix(u, "http://127.0.0.1:") {
+		slot.loading = true
+		goAsync(s, func(ctx context.Context) (bmp *ui.Bitmap, _ error) {
+			url := u + pick(!strings.Contains(u, "s=") && strings.Contains(u, "avatars.githubusercontent.com"), pick(strings.Contains(u, "?"), "&s=96", "?s=96"), "")
+			if req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil); err == nil {
+				req.Header.Set("User-Agent", "InferYard-Studio/1")
+				if resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req); err == nil {
+					raw, rErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+					_ = resp.Body.Close()
+					if resp.StatusCode == http.StatusOK && rErr == nil {
+						bmp = dec(raw)
+						emitIf(bmp != nil && cachePath != "", func() { _ = os.MkdirAll(filepath.Dir(cachePath), 0o755); _ = os.WriteFile(cachePath, raw, 0o644) })
 					}
 				}
 			}
-		}
-		return nil, nil
-	}, func(bmp *ui.Bitmap, _ error) {
-		if slot.url == trimmed {
-			slot.loading, slot.bmp = false, bmp
-		}
-	})
+			return
+		}, func(b *ui.Bitmap, _ error) { emitIf(slot.url == u, func() { slot.loading, slot.bmp = false, b }) })
+	}
 	return nil
 }
-
-func renderAvatarCircle(key string, bmp *ui.Bitmap, login string, size, fontSize float32) {
-	t := design.TokensOf()
+func renderAvatarCircle(k string, bmp *ui.Bitmap, login string, sz, fs float32) {
+	t := lbTok()
 	if bmp != nil {
-		ui.Box().Key(key+"-img").Style(style.Width(size), style.Height(size), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) { p.Clip(r, r.W/2, func() { p.Image(bmp, r, ui.Cover) }) })
-		return
+		ui.Box().Key(k+"-img").Style(st.Width(sz), st.Height(sz), lbNoShr).Draw(func(p *ui.Painter, r ui.Rect) { p.Clip(r, r.W/2, func() { p.Image(bmp, r, ui.Cover) }) })
+	} else {
+		r, _ := utf8.DecodeRuneInString(lbTrim(login))
+		ch := pick(r != utf8.RuneError, strings.ToUpper(string(r)), "U")
+		lbBox(func() { lbT(ch, st.FontSize(fs), st.FontWeight(700), st.TextColor(t.Color.Accent), lb1Line) }, st.Width(sz), st.Height(sz), st.Radius(t.Radius.Full), st.Background(t.Color.AccentSelection), centerXY, lbNoShr).Key(k + "-fallback")
 	}
-	initial := "U"
-	for _, r := range strings.TrimSpace(login) {
-		initial = strings.ToUpper(string(r))
-		break
-	}
-	ui.Box().Key(key+"-fallback").Style(style.Width(size), style.Height(size), style.Radius(t.Radius.Full), style.Background(t.Color.AccentSelection), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
-		ui.Text(initial).Style(style.FontSize(fontSize), style.FontWeight(700), style.TextColor(t.Color.Accent), style.SingleLine(true))
-	})
 }
-func (s *viewState) renderLargeAvatar(key, avatarURL, login string, size float32) {
-	slot := pick(avatarURL == s.community.avatar.url || avatarURL == s.community.authStatus.AvatarURL, &s.community.avatar, &s.community.publicUser.avatar)
-	renderAvatarCircle(key, s.ensureAvatar(slot, avatarURL), login, size, design.TokensOf().Type.CardTitle)
-}
-
 func (s *viewState) sidebarAccountBar() {
-	t, status := design.TokensOf(), s.ensureCommunityAuthLoaded()
-	hoverBg := func(el ui.Element) {
-		applyHoverPressBg(el, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+	t, as := lbTok(), s.ensureCommunityAuthLoaded()
+	rel, in, col := t.Space.Rel, t.Space.Inset, t.Color
+	hov := func(e ui.Element) { applyHoverPressBg(e, st.Transparent, col.SurfaceHover, col.SurfacePressed, false) }
+	mk := func(e ui.Element, k, l string, a ...st.Attr) ui.Element {
+		return e.Key(k).Style(a...).Role(ui.RoleButton).Focusable().Label(l)
 	}
-	minH := float32(math.Ceil(float64(max(max(float32(26), max(float32(24), singleLineTextHeight(t.Type.Caption)+1+singleLineTextHeight(t.Type.ShellDetail))+t.Space.Rel.Atomic*2), max(float32(16), singleLineTextHeight(t.Type.Body))+t.Space.Rel.Tight*2) + t.Space.Rel.Atomic*2)))
-	ui.Box().Key("sidebar-account-wrap").Style(style.Width(style.Fill), style.MinHeight(minH), style.Justify(style.Center), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY)).Children(func() {
-		if !status.Authenticated {
-			lbl, fg := tr(pick(s.community.signingIn, "shell.account.signing_in", "shell.account.sign_in")), t.Color.FgSecondary
-			btn := ui.Row().Key("sidebar-account-sign-in").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control)).Role(ui.RoleButton).Focusable().Label(lbl)
-			if !s.community.signingIn {
-				hoverBg(btn)
-				fg = hoverPressColor(btn, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
+	minH := float32(math.Ceil(float64(max(max(26, max(24, singleLineTextHeight(t.Type.Caption)+1+singleLineTextHeight(t.Type.ShellDetail))+rel.Atomic*2), max(16, singleLineTextHeight(t.Type.Body))+rel.Tight*2) + rel.Atomic*2)))
+	lbBox(func() {
+		if !as.Authenticated {
+			lbl, fg := tr(pick(s.community.signingIn, "shell.account.signing_in", "shell.account.sign_in")), col.FgSecondary
+			btn := mk(ui.Row(), "sidebar-account-sign-in", lbl, lbFill, st.Align(st.Center), st.Gap(rel.Tight), st.Padding(in.NestedY, in.NestedY), st.Radius(t.Radius.Control))
+			emitIf(!s.community.signingIn, func() {
+				hov(btn)
+				fg = hoverPressColor(btn, col.FgSecondary, col.FgPrimary, col.FgPrimary, false)
 				btn.OnClick(s.startCommunityGitHubSignIn)
-			}
-			btn.Children(func() {
-				sidebarIconSlot(func() {
-					design.Icon(remixicon.Globe).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
-				})
-				ui.Text(lbl).Style(style.FontSize(t.Type.Body), style.TextColor(fg), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 			})
-			return
+			ic := func() { svgGlyph(remixicon.Globe, 15, fg) }
+			btn.Children(func() { sidebarIconSlot(ic); bodyTxt(lbl, fg, st.Grow(1), lbMin0, lb1Line) })
+		} else {
+			handle, wsHint, active, outLbl, sd, f3, c1, w6 := "@"+as.GitHubLogin, tr("shell.account.workspace_hint"), canonicalPageID(s.selected) == "space", tr("shell.account.sign_out"), st.FontSize(t.Type.ShellDetail), st.TextColor(col.FgTertiary), col.FgPrimary, st.FontWeight(600)
+			hRow(rel.Atomic, func() {
+				btn := mk(ui.Row(), "sidebar-account-profile", handle+" · "+wsHint, st.Grow(1), lbMin0, st.Align(st.Center), st.Gap(rel.Tight), st.Padding(in.ControlY, in.NestedY), st.Radius(t.Radius.Control), styleIf(active, st.Background(col.AccentSelection))).AccessSelected(active)
+				emitIf(!active, func() { hov(btn) })
+				design.Tooltip(btn.OnClick(s.lbN(func() { s.openMySpace(spaceTabSubmissions, 0) })).Children(func() {
+					renderAvatarCircle("account-avatar", s.ensureAvatar(&s.community.avatar, as.AvatarURL), as.GitHubLogin, 24, t.Type.ShellDetail)
+					vGrow(rel.Atomic, func() { capTxt(handle, c1, w6, lbMin0, lb1Line); lbT(wsHint, sd, f3, lbMin0, lb1Line) })
+				}), wsHint)
+				outBtn := mk(ui.Box(), "sidebar-account-sign-out", outLbl, st.Width(26), st.Height(26), st.Radius(t.Radius.Control), centerXY, lbNoShr)
+				hov(outBtn)
+				outFg := hoverPressColor(outBtn, col.FgTertiary, col.FgPrimary, col.FgPrimary, false)
+				design.Tooltip(outBtn.OnClick(s.signOutCommunity).Children(func() { svgGlyph(remixicon.Unlink, 14, outFg) }), outLbl)
+			}).Key("sidebar-account-signed-in")
 		}
-		handle, wsHint, active, outLbl := "@"+status.GitHubLogin, tr("shell.account.workspace_hint"), canonicalPageID(s.selected) == "space", tr("shell.account.sign_out")
-		hRow(t.Space.Rel.Atomic, func() {
-			btn := ui.Row().Key("sidebar-account-profile").Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control)).Role(ui.RoleButton).Focusable().AccessSelected(active).Label(handle + " · " + wsHint)
-			if active {
-				btn.Style(style.Background(t.Color.AccentSelection))
-			} else {
-				hoverBg(btn)
-			}
-			btn.OnClick(func() { s.openMySpace(spaceTabSubmissions, 0); s.notify() }).Children(func() {
-				renderAvatarCircle("account-avatar", s.ensureAvatar(&s.community.avatar, status.AvatarURL), status.GitHubLogin, 24, t.Type.ShellDetail)
-				vGrow(t.Space.Rel.Atomic, func() {
-					ui.Text(handle).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true))
-					ui.Text(wsHint).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
-				})
-			})
-			design.Tooltip(btn, wsHint)
-			outBtn := ui.Box().Key("sidebar-account-sign-out").Style(style.Width(26), style.Height(26), style.Radius(t.Radius.Control), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Role(ui.RoleButton).Focusable().Label(outLbl)
-			hoverBg(outBtn)
-			outFg := hoverPressColor(outBtn, t.Color.FgTertiary, t.Color.FgPrimary, t.Color.FgPrimary, false)
-			outBtn.OnClick(s.signOutCommunity).Children(func() {
-				design.Icon(remixicon.Unlink).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(outFg)).Role(ui.RoleNone)
-			})
-			design.Tooltip(outBtn, outLbl)
-		}).Key("sidebar-account-signed-in")
-	})
+	}, lbFill, st.MinHeight(minH), st.Justify(st.Center), st.Padding(in.ControlY, in.NestedY)).Key("sidebar-account-wrap")
 }
-
 func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW string) {
-	matched, t := community.AggregatesForArtifact(s.ensureCommunityAggregatesLoaded(), artifactID, preferredHW), design.TokensOf()
-	minBodyH := max(float32(52), captionLineHeight()*2+t.Space.Rel.Atomic*2+5)
-	vStack(t.Space.Rel.Atomic, func() {
-		hRow(t.Space.Rel.Tight, func() {
-			heading(tr("models.catalog.community.heading"), 3)
-			ui.Spacer()
-			inlineButton(design.ButtonGhost, tr("models.catalog.community.open_board")).OnClick(func() {
-				s.modelCatalog.drawerOpen = false
-				if s.downloadsUI != nil {
-					s.downloadsUI.modelDrawerOpen = false
-				}
-				s.openLeaderboardForArtifact(artifactID)
-				s.notify()
-			})
+	c := &s.community
+	emitIf(!c.aggregatesLoaded, func() { c.aggregates, c.aggregatesLoaded = community.LoadCachedAggregates(), true })
+	if !c.aggregatesFetched && !s.communityNetworkDisabled() {
+		c.aggregatesFetched, c.aggregatesFetching = true, true
+		goAsync(s, func(x context.Context) ([]csAgg, error) { return community.FetchAggregates(x, nil) }, func(e []csAgg, err error) {
+			c.aggregatesFetching = false
+			emitIf(err == nil, func() { c.aggregates, c.aggregatesLoaded = e, true })
 		})
-		vStack(t.Space.Rel.Atomic, func() {
+	}
+	matched, t := community.AggregatesForArtifact(c.aggregates, artifactID, preferredHW), lbTok()
+	rel, in, minH, hLbl, bLbl := t.Space.Rel, t.Space.Inset, max(52, captionLineHeight()*2+t.Space.Rel.Atomic*2+5), tr("models.catalog.community.heading"), tr("models.catalog.community.open_board")
+	openBoard := s.lbN(func() {
+		s.modelCatalog.drawerOpen = false
+		emitIf(s.downloadsUI != nil, func() { s.downloadsUI.modelDrawerOpen = false })
+		s.enterCommunityPage("leaderboard", func() {
+			lb := s.ensureLeaderboardInited()
+			lb.tab, lb.filters, lb.page, lb.filters.Query = leaderboardTabAggregates, defaultLeaderboardFilters(), 0, lbTrim(artifactID)
+			s.ensureLeaderboardPublicLoaded(false)
+		})
+	})
+	vStack(rel.Atomic, func() {
+		hRow(rel.Tight, func() { heading(hLbl, 3); ui.Spacer(); ghostButton(bLbl).OnClick(openBoard) })
+		vStack(rel.Atomic, func() {
 			if len(matched) == 0 {
-				sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
-					if s.community.aggregatesFetching {
-						design.Skeleton(design.SkeletonOptions{Lines: 2, Label: tr("common.loading.detail_content")})
-					} else {
-						tertiaryCaption(tr("models.catalog.community.empty"))
+				sk, emp := design.SkeletonOptions{Lines: 2, Label: tr("common.loading.detail_content")}, tr("models.catalog.community.empty")
+				sunkenColumn(in.ControlY, in.NestedY, 0, pick(c.aggregatesFetching, func() { design.Skeleton(sk) }, func() { tertiaryCaption(emp) })).Key(pick(c.aggregatesFetching, "catalog-drawer-community-loading", "catalog-drawer-community-empty")).Style(st.MinHeight(minH), st.Justify(st.Center))
+			} else {
+				cardInsetWell(ui.Column().Key("catalog-drawer-community-well").Style(fillMin0, st.Gap(0))).Children(func() {
+					mSt, c1, w6 := st.Of(st.FontSize(t.Type.ShellDetail), st.FontWeight(600), lbTnum, st.TextColor(t.Color.FgPrimary), lb1Line), t.Color.FgPrimary, st.FontWeight(600)
+					for i, row := range matched[:min(len(matched), 4)] {
+						lbDiv(i)
+						hw, eng, met := row.HardwareClass, row.Engine+"/"+row.Backend, lbFmtMetrics(leaderboardRow{SpeedTPS: row.MedianTPS})[1]+pick(row.MedianPassRate != nil, lbFmt(" · %.1f%%", lbPtr(row.MedianPassRate)*100), "")
+						sub := lbFmt("%s@%s · %s", row.Suite, row.BundleVersion, trf("models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount))
+						top := func() { capTxt(hw, c1, w6, lb1Line); lbNeut(eng); ui.Spacer(); lbT(met, mSt) }
+						vStack(rel.Atomic, func() { hWrap(rel.Atomic, top); lbMuted1(sub) }).Key(lbFmt("comm-agg-%s-%s-%s-%s", row.ArtifactID, hw, row.Engine, row.ReasoningMode)).Style(lbMin0, st.Padding(in.NestedY, in.NestedX))
 					}
-				}).Key(pick(s.community.aggregatesFetching, "catalog-drawer-community-loading", "catalog-drawer-community-empty")).Style(style.MinHeight(minBodyH), style.Justify(style.Center))
-				return
+				})
 			}
-			cardInsetWell(ui.Column().Key("catalog-drawer-community-well").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0))).Children(func() {
-				for i, row := range matched[:min(len(matched), 4)] {
-					if i > 0 {
-						cardDivider()
-					}
-					metric := formatLeaderboardSpeed(leaderboardRow{SpeedTPS: row.MedianTPS})
-					if row.MedianPassRate != nil {
-						metric += fmt.Sprintf(" · %.1f%%", *row.MedianPassRate*100)
-					}
-					vStack(t.Space.Rel.Atomic, func() {
-						hWrap(t.Space.Rel.Atomic, func() {
-							ui.Text(row.HardwareClass).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-							smBadge(row.Engine+"/"+row.Backend, design.StateNeutral, badgeSoft)
-							ui.Spacer()
-							ui.Text(metric).Style(style.FontSize(t.Type.ShellDetail), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-						})
-						tertiaryCaption(fmt.Sprintf("%s@%s · %s", row.Suite, row.BundleVersion, trf("models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount))).Style(style.SingleLine(true))
-					}).Key(fmt.Sprintf("comm-agg-%s-%s-%s-%s", row.ArtifactID, row.HardwareClass, row.Engine, row.ReasoningMode)).Style(style.MinWidth(0), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))
-				}
-			})
-		}).Key("catalog-drawer-community-body").Style(style.MinWidth(0), style.MinHeight(minBodyH), sizeHeightTransition())
-	}).Key("catalog-drawer-community").Style(style.MinWidth(0), sizeHeightTransition())
+		}).Key("catalog-drawer-community-body").Style(lbMin0, st.MinHeight(minH), sizeHeightTransition())
+	}).Key("catalog-drawer-community").Style(lbMin0, sizeHeightTransition())
 }
-
-// --- Community Submission Builder & Sharing ---
-
-func (s *viewState) resolveShareDigest(dir, runID string) string {
-	if strings.TrimSpace(dir) == "" {
-		return ""
+func (s *viewState) resolveShareDigest(dir, runID string) (h string) {
+	if lbTrim(dir) != "" {
+		h, _ = pick(s.service != nil, func() (string, error) { return s.service.ResolveRunShareDigest(s.ctx, dir, runID) }, func() (string, error) { return community.ResolveRunShareDigest(s.ctx, nil, dir, runID) })()
 	}
-	if s.service != nil {
-		hash, _ := s.service.ResolveRunShareDigest(s.ctx, dir, runID)
-		return hash
-	}
-	hash, _ := community.ResolveRunShareDigest(s.ctx, nil, dir, runID)
-	return hash
+	return
 }
 func (s *viewState) renderReportCommunityShare(_ ui.Element, ref string, run *core.ReportRun) {
-	s.renderCommunityShare(pageWindowState(struct {
-		ref string
-		run *core.ReportRun
-	}{ref, run}, func() shareSource {
+	s.renderCommunityShare(pageWindowState([2]any{ref, run}, func() shareSource {
 		dir := s.resolveLocalRunDirForReport(ref, *run)
 		hash := s.resolveShareDigest(dir, run.Source.RunID)
 		src := shareSource{dir: dir, runID: run.Source.RunID, manifest: hash, reportRun: run, service: s.service}
 		if hash != "" && community.SharesSVG(run.Facets.BundleLabel) {
-			outputs := make([]analysis.SVGRequestOutput, len(run.SVGOutputs))
-			for i, it := range run.SVGOutputs {
-				outputs[i] = analysis.SVGRequestOutput{CaseID: it.CaseID, Status: it.Status, SVG: it.SVG, Bytes: int(it.Bytes)}
-			}
-			src.svg, src.svgCount = true, community.ShareableSVGCount(run.Facets.BundleLabel, outputs)
+			src.svg, src.svgCount = true, community.ShareableSVGCount(run.Facets.BundleLabel, lbMap(run.SVGOutputs, func(x core.ReportSVGOutput) analysis.SVGRequestOutput {
+				return analysis.SVGRequestOutput{CaseID: x.CaseID, Status: x.Status, SVG: x.SVG, Bytes: int(x.Bytes)}
+			}))
 		}
 		return src
 	}))
 }
 func (s *viewState) renderRunCommunityShare(_ ui.Element, run core.RunSummary) {
-	if s.remoteView() || !run.Sealed || run.Path == "" || (run.Status != "complete" && run.Status != "completed") || emptyText(run.StopReason) == "diagnostic_run_not_formal" {
-		return
+	if !s.remoteView() && run.Sealed && run.Path != "" && bmRunDone(run.Status) && emptyText(run.StopReason) != "diagnostic_run_not_formal" {
+		s.renderCommunityShare(pageWindowState("share-"+run.Path, func() shareSource {
+			return shareSource{dir: run.Path, runID: run.RunId, manifest: s.resolveShareDigest(run.Path, run.RunId), service: s.service, svg: community.SharesSVG(emptyText(run.Bundle))}
+		}))
 	}
-	s.renderCommunityShare(pageWindowState("share-"+run.Path, func() shareSource {
-		return shareSource{dir: run.Path, runID: run.RunId, manifest: s.resolveShareDigest(run.Path, run.RunId), service: s.service, svg: community.SharesSVG(emptyText(run.Bundle))}
-	}))
 }
-func (src *shareSource) project(visibility, note string) (community.SubmissionPayload, error) {
+func (src *shareSource) project(vis, note string) (csPay, error) {
 	if src.reportRun != nil {
-		return buildSubmissionFromReportRunWithService(src.service, src.dir, *src.reportRun, visibility, note)
+		return buildSubmissionFromReportRunWithService(src.service, src.dir, *src.reportRun, vis, note)
 	}
-	opts := community.ProjectOptions{Visibility: visibility, Note: note, RunID: src.runID}
-	if src.service != nil {
-		return src.service.ProjectRunForCommunity(context.Background(), src.dir, src.runID, opts)
-	}
-	return community.ProjectRunDir(src.dir, opts)
+	bg, opts := context.Background(), community.ProjectOptions{Visibility: vis, Note: note, RunID: src.runID}
+	return pick(src.service != nil, func() (csPay, error) { return src.service.ProjectRunForCommunity(bg, src.dir, src.runID, opts) }, func() (csPay, error) { return community.ProjectRunDir(src.dir, opts) })()
 }
 func (s *viewState) submitCommunityShare(src *shareSource, key shareKey, share *shareState) {
-	if share.busy || share.result.Outcome != "" || key.userID == "" || community.NoteUnits(share.note) > community.MaxNoteUnits {
-		return
+	if !share.busy && share.result.Outcome == "" && key.userID != "" && community.NoteUnits(share.note) <= community.MaxNoteUnits {
+		share.busy, share.problem, share.authStamp = true, "", s.community.authStamp
+		s.notify()
+		vis, note := share.visibility, share.note
+		go func(ctx context.Context) {
+			res, prob := src.submit(ctx, key, vis, note)
+			ok := func() { share.result, share.note, share.noteOpen = res, "", false; s.invalidateSpaceCache(key.userID) }
+			s.updateViewIfActive(func() { share.busy, share.problem = false, prob; emitIf(prob == "", ok) })
+		}(s.bgCtx())
 	}
-	share.busy, share.problem, share.authStamp = true, "", s.community.authStamp
-	s.notify()
-	vis, note, ctx := share.visibility, share.note, s.bgCtx()
-	go func() {
-		res, problem := src.submit(ctx, key, vis, note)
-		s.updateViewIfActive(func() {
-			share.busy, share.problem = false, problem
-			if problem == "" {
-				share.result, share.note, share.noteOpen = res, "", false
-				s.invalidateSpaceCache(key.userID)
-			}
-		})
-	}()
 }
-
-var shareCodeProblems = map[string]string{
-	"unsupported_suite_or_bundle_version": "reports.community.error_suite", "unsupported_scorer_version": "reports.community.error_suite",
-	"payload_too_large": "reports.community.error_size", "rate_limit_exceeded": "reports.community.error_limit",
-	"already_withdrawn": "reports.community.error_withdrawn", "account_blocked": "reports.community.error_account",
-	"profile_unavailable": "reports.community.error_account", "invalid_or_expired_token": "reports.community.error_auth",
-	"github_identity_required": "reports.community.error_auth",
-}
-
-func (src *shareSource) submit(ctx context.Context, key shareKey, visibility, note string) (community.SubmitResult, string) {
-	payload, err := src.project(visibility, note)
-	if err != nil {
+func (src *shareSource) submit(ctx context.Context, key shareKey, vis, note string) (community.SubmitResult, string) {
+	if p, err := src.project(vis, note); err != nil {
 		return community.SubmitResult{}, pick(strings.HasPrefix(err.Error(), "unsupported_suite_or_bundle_version"), "reports.community.error_suite", "reports.community.error_evidence")
-	}
-	if payload.SourceManifestSHA256 != key.manifest || (len(payload.SVGOutputs) > 0 && !src.svg) {
-		return community.SubmitResult{}, "reports.community.error_changed"
-	}
-	if key.project != community.SupabaseURL() {
-		return community.SubmitResult{}, "reports.community.error_auth"
-	}
-	res, err := community.SubmitPayloadForUser(ctx, key.userID, payload, nil)
-	if err == nil {
+	} else if badM := p.SourceManifestSHA256 != key.manifest || (len(p.SVGOutputs) > 0 && !src.svg); badM || key.project != community.SupabaseURL() {
+		return community.SubmitResult{}, pick(badM, "reports.community.error_changed", "reports.community.error_auth")
+	} else if res, err := community.SubmitPayloadForUser(ctx, key.userID, p, nil); err == nil {
 		return res, ""
-	}
-	if mapped := shareCodeProblems[res.Error]; mapped != "" {
-		return community.SubmitResult{}, mapped
-	}
-	switch msg := err.Error(); {
-	case errors.Is(err, community.ErrInvalidSubmissionResponse):
-		return community.SubmitResult{}, "reports.community.error_response"
-	case strings.HasPrefix(msg, "token_refresh_failed"), msg == "not_authenticated", msg == "account_changed_reconfirm", msg == "invalid_refresh_response":
-		return community.SubmitResult{}, "reports.community.error_auth"
-	case strings.HasPrefix(msg, "submit_failed (4"):
-		return community.SubmitResult{}, "reports.community.error_rejected"
-	default:
-		return community.SubmitResult{}, "reports.community.error_network"
+	} else {
+		msg := err.Error()
+		return community.SubmitResult{}, cmp.Or(shareCodeProblems[res.Error], pick(errors.Is(err, community.ErrInvalidSubmissionResponse), "reports.community.error_response",
+			pick(strings.HasPrefix(msg, "token_refresh_failed") || msg == "not_authenticated" || msg == "account_changed_reconfirm" || msg == "invalid_refresh_response", "reports.community.error_auth",
+				pick(strings.HasPrefix(msg, "submit_failed (4"), "reports.community.error_rejected", "reports.community.error_network"))))
 	}
 }
-
-// --- My Space State & Async Actions ---
-
 func (s *viewState) spaceScrollKey() string {
 	return pick(s.isViewingPublicUserFrom("space"), "space/user", pick(s.community.space.tab == spaceTabFeedback, "space/feedback", "space/submissions"))
 }
 func (s *viewState) resetSpaceState() {
 	s.community.space = spaceUIState{epoch: s.community.space.epoch + 1}
-	if s.imageLightbox.open && !s.imageLightbox.fromDraft {
-		s.closeImageLightbox()
-	}
+	emitIf(s.imageLightbox.open && !s.imageLightbox.fromDraft, s.closeImageLightbox)
 }
-func (s *viewState) invalidateSpaceCache(userID string) {
-	if sp := &s.community.space; userID == "" || sp.ownerUserID == "" || sp.ownerUserID == userID {
-		sp.loadedForUserID, sp.loading, sp.loadGen = "", false, sp.loadGen+1
-	}
+func (s *viewState) invalidateSpaceCache(uid string) {
+	sp := &s.community.space
+	emitIf(uid == "" || sp.ownerUserID == "" || sp.ownerUserID == uid, func() { sp.loadedForUserID, sp.loading, sp.loadGen = "", false, sp.loadGen+1 })
 }
 func (s *viewState) spaceStateMatches(uid string, epoch uint64) bool {
 	auth := s.ensureCommunityAuthLoaded()
 	return auth.Authenticated && auth.UserID == uid && s.community.space.epoch == epoch
 }
-func (s *viewState) openMySpace(tab int, highlightTicketID int64) {
+func (s *viewState) openMySpace(tab int, hlID int64) {
 	s.enterCommunityPage("space", func() {
 		s.ensureCommunityAuthLoaded()
-		s.community.space.tab, s.community.space.highlightTicketID = pick(tab == spaceTabFeedback, spaceTabFeedback, spaceTabSubmissions), highlightTicketID
-		s.ensureSpaceLoaded(highlightTicketID > 0)
+		s.community.space.tab, s.community.space.highlightTicketID = pick(tab == spaceTabFeedback, spaceTabFeedback, spaceTabSubmissions), hlID
+		s.ensureSpaceLoaded(hlID > 0)
 	})
 }
-
 func (s *viewState) ensureSpaceLoaded(force bool) {
-	auth, sp := s.ensureCommunityAuthLoaded(), &s.community.space
+	auth, sp, rst := s.ensureCommunityAuthLoaded(), &s.community.space, func(fb bool) { s.resetSpaceState(); emitIf(fb, s.resetFeedbackForAuthChange) }
 	if !auth.Authenticated {
-		if sp.ownerUserID != "" || sp.loadedForUserID != "" || sp.loading {
-			hadOwner := sp.ownerUserID != ""
-			s.resetSpaceState()
-			if hadOwner {
-				s.resetFeedbackForAuthChange()
-			}
-		}
+		had := sp.ownerUserID != ""
+		emitIf(had || sp.loadedForUserID != "" || sp.loading, func() { rst(had) })
 		return
 	}
 	if sp.ownerUserID != "" && sp.ownerUserID != auth.UserID {
 		tab, hl := sp.tab, sp.highlightTicketID
-		s.resetSpaceState()
-		s.resetFeedbackForAuthChange()
-		sp = &s.community.space
+		rst(true)
 		sp.tab, sp.highlightTicketID = tab, hl
 	}
-	if (sp.loading && sp.ownerUserID == auth.UserID) || (sp.loadedForUserID == auth.UserID && !force) {
-		return
+	if !((sp.loading && sp.ownerUserID == auth.UserID) || (sp.loadedForUserID == auth.UserID && !force)) {
+		sp.ownerUserID = auth.UserID
+		if s.communityNetworkDisabled() {
+			sp.loadedForUserID = auth.UserID
+		} else {
+			sp.loadGen, sp.loading, sp.loadErr = sp.loadGen+1, true, ""
+			gen, uid, epoch, ctx := sp.loadGen, auth.UserID, sp.epoch, s.bgCtx()
+			go func() {
+				p, subs, tix, pE, sE, tE := (*community.UserProfile)(nil), []csSub(nil), []csTick(nil), error(nil), error(nil), error(nil)
+				lbParallel(func() { p, pE = community.EnsureAndFetchMyProfile(ctx, uid, nil) }, func() { subs, sE = community.FetchMySubmissions(ctx, uid, nil) }, func() { tix, tE = community.FetchMyFeedbackTickets(ctx, uid, nil) })
+				s.updateViewIfActive(func() {
+					if s.spaceStateMatches(uid, epoch) && sp.loadGen == gen {
+						sp.loading, sp.loadedForUserID, sp.loadErr, sp.profile, sp.submissions, sp.tickets = false, uid, "", pick(pE == nil && p != nil, p, sp.profile), pick(sE == nil, subs, sp.submissions), pick(tE == nil, tix, sp.tickets)
+						if err := cmp.Or(pE, sE, tE); err != nil {
+							sp.loadErr = err.Error()
+							emitIf(errors.Is(err, community.ErrNotAuthenticated) || errors.Is(err, community.ErrAccountChanged), func() { s.community.authLoaded = false; rst(true) })
+						}
+					}
+				})
+			}()
+		}
 	}
-	sp.ownerUserID = auth.UserID
-	if s.communityNetworkDisabled() {
-		sp.loadedForUserID = auth.UserID
-		return
-	}
-	sp.loadGen, sp.loading, sp.loadErr = sp.loadGen+1, true, ""
-	loadGen, uid, epoch, ctx := sp.loadGen, auth.UserID, sp.epoch, s.bgCtx()
-	go func() {
-		var prof *community.UserProfile
-		var subs []community.MySubmission
-		var tickets []community.MyFeedbackTicket
-		var pErr, sErr, tErr error
-		runParallel(func() { prof, pErr = community.EnsureAndFetchMyProfile(ctx, uid, nil) }, func() { subs, sErr = community.FetchMySubmissions(ctx, uid, nil) }, func() { tickets, tErr = community.FetchMyFeedbackTickets(ctx, uid, nil) })
-		s.updateViewIfActive(func() {
-			if !s.spaceStateMatches(uid, epoch) || s.community.space.loadGen != loadGen {
-				return
-			}
-			cur := &s.community.space
-			cur.loading, cur.loadedForUserID, cur.loadErr = false, uid, ""
-			if pErr == nil && prof != nil {
-				cur.profile = prof
-			}
-			if sErr == nil {
-				cur.submissions = subs
-			}
-			if tErr == nil {
-				cur.tickets = tickets
-			}
-			if firstErr := cmp.Or(pErr, sErr, tErr); firstErr != nil {
-				cur.loadErr = firstErr.Error()
-				if errors.Is(firstErr, community.ErrNotAuthenticated) || errors.Is(firstErr, community.ErrAccountChanged) {
-					s.community.authLoaded = false
-					s.resetSpaceState()
-					s.resetFeedbackForAuthChange()
-				}
+}
+func (s *viewState) runSpaceAction(toastKey string, work func(context.Context, string) (func(*spaceUIState), error), finish func(*spaceUIState, string)) {
+	if auth, sp := s.ensureCommunityAuthLoaded(), &s.community.space; auth.Authenticated && sp.ownerUserID == auth.UserID {
+		uid, epoch, okMsg := auth.UserID, sp.epoch, tr(toastKey)
+		goAsync(s, func(c context.Context) (func(*spaceUIState), error) { return work(c, uid) }, func(apply func(*spaceUIState), err error) {
+			if s.spaceStateMatches(uid, epoch) {
+				finish(sp, pick(err != nil, func() string { return err.Error() }, func() string { return "" })())
+				emitIf(err == nil, func() { emitIf(apply != nil, func() { apply(sp) }); s.enqueueStatusToast(okMsg) })
 			}
 		})
-	}()
-}
-
-func (s *viewState) runSpaceAction(toastKey string, work func(context.Context, string) (func(*spaceUIState), error), finish func(*spaceUIState, string)) {
-	auth, sp := s.ensureCommunityAuthLoaded(), &s.community.space
-	if !auth.Authenticated || sp.ownerUserID != auth.UserID {
-		return
+		s.notify()
 	}
-	uid, epoch, okMsg := auth.UserID, sp.epoch, tr(toastKey)
-	goAsync(s, func(ctx context.Context) (func(*spaceUIState), error) { return work(ctx, uid) }, func(apply func(*spaceUIState), err error) {
-		if !s.spaceStateMatches(uid, epoch) {
-			return
-		}
-		cur, errMsg := &s.community.space, ""
-		if err != nil {
-			errMsg = err.Error()
-		}
-		finish(cur, errMsg)
-		if err == nil {
-			if apply != nil {
-				apply(cur)
-			}
-			s.enqueueStatusToast(okMsg)
-		}
-	})
-	s.notify()
 }
-func (s *viewState) runSpaceItemAction(isTicket bool, id int64, toastKey string, rpc func(context.Context, string) error, apply func(*spaceUIState)) {
+func (s *viewState) runSpaceItemAction(isTk bool, id int64, toastKey string, rpc func(context.Context, string) error, apply func(*spaceUIState)) {
 	sp, auth := &s.community.space, s.ensureCommunityAuthLoaded()
-	busyPtr, errPtr := pick(isTicket, &sp.busyTicketID, &sp.busySubID), pick(isTicket, &sp.ticketActionErr, &sp.subActionErr)
-	if !auth.Authenticated || *busyPtr != 0 || sp.ownerUserID != auth.UserID {
-		return
+	bp, ep := pick(isTk, &sp.busyTicketID, &sp.busySubID), pick(isTk, &sp.ticketActionErr, &sp.subActionErr)
+	if auth.Authenticated && *bp == 0 && sp.ownerUserID == auth.UserID {
+		*bp, *ep = id, ""
+		s.runSpaceAction(toastKey, func(c context.Context, u string) (func(*spaceUIState), error) { return apply, rpc(c, u) }, func(_ *spaceUIState, m string) { *bp, *ep = 0, m })
 	}
-	*busyPtr, *errPtr = id, ""
-	s.runSpaceAction(toastKey, func(ctx context.Context, uid string) (func(*spaceUIState), error) { return apply, rpc(ctx, uid) }, func(cur *spaceUIState, errMsg string) {
-		*pick(isTicket, &cur.busyTicketID, &cur.busySubID), *pick(isTicket, &cur.ticketActionErr, &cur.subActionErr) = 0, errMsg
-	})
 }
-
-// --- My Space Page, Submissions & Feedback UI ---
-
 func (s *viewState) spacePageHeader() pageHeaderSpec {
 	if s.isViewingPublicUserFrom("space") {
 		return s.publicUserPageHeader()
 	}
 	auth, sp := s.ensureCommunityAuthLoaded(), &s.community.space
-	return communityPageHeader(tr("community.space.title"), auth.Authenticated, sp.loading, func() { s.ensureSpaceLoaded(true); s.notify() }, community.MySpaceWebURL())
+	return communityPageHeader(tr("community.space.title"), auth.Authenticated, sp.loading, s.lbN(func() { s.ensureSpaceLoaded(true) }), community.MySpaceWebURL())
 }
-
 func (s *viewState) spaceView() {
 	if s.isViewingPublicUserFrom("space") {
 		s.publicUserView()
-		return
-	}
-	auth := s.ensureCommunityAuthLoaded()
-	if !auth.Authenticated {
+	} else if auth := s.ensureCommunityAuthLoaded(); !auth.Authenticated {
 		communityEmptyCard(remixicon.Globe, tr("community.space.signed_out.title"), tr("community.space.signed_out.desc"), func() { s.renderCommunitySignInButton(false, "settings.community.sign_in", false) })
-		return
-	}
-	s.ensureSpaceLoaded(false)
-	sp, t := &s.community.space, design.TokensOf()
-	if sp.loadErr != "" {
-		renderCommunityRetryBanner("space-load-error", trf("community.space.load_failed", "error", sp.loadErr), func() { s.ensureSpaceLoaded(true); s.notify() })
-	}
-	s.renderSpaceProfileCard(auth, sp)
-	s.pageUnderlineTabs(&sp.tab, trf("community.space.tab.submissions", "count", len(sp.submissions)), trf("community.space.tab.feedback", "count", len(sp.tickets)))
-	design.TabPanel("space", sp.tab, t.Space.Rel.Section, func() {
-		if sp.loading && len(sp.submissions) == 0 && len(sp.tickets) == 0 {
-			renderCommunityLoadingCard("space-loading", "community.space.loading", 3)
-		} else if sp.tab == spaceTabFeedback {
-			s.renderSpaceFeedbackList(sp)
-		} else {
-			s.renderSpaceSubmissionsList(sp)
-		}
-	})
-}
-
-func (s *viewState) renderSpaceProfileCard(auth community.AuthStatus, sp *spaceUIState) {
-	t := design.TokensOf()
-	login, displayName, bio, avatarURL, trustLevel := auth.GitHubLogin, "", "", auth.AvatarURL, ""
-	if p := sp.profile; p != nil {
-		login, displayName, bio, avatarURL, trustLevel = cmp.Or(strings.TrimSpace(p.GitHubLogin), login), strings.TrimSpace(p.DisplayName), strings.TrimSpace(p.Bio), cmp.Or(strings.TrimSpace(p.AvatarURL), avatarURL), strings.TrimSpace(p.TrustLevel)
-	}
-	displayName = cmp.Or(displayName, login)
-	s.renderCommunityProfileCard("space-profile-card", "space-avatar", avatarURL, login, displayName, bio, tr("community.space.profile.no_bio"), func() {
-		if trustLevel != "" && trustLevel != "normal" {
-			renderSpaceBadge(trustBadges, trustLevel).Style(style.AlignSelf(style.Center))
-		}
-	}, func() {
-		hWrapCenter(t.Space.Rel.Atomic, func() {
-			if !sp.editingProfile {
-				canEdit := sp.profile != nil && !sp.loading
-				inlineButton(design.ButtonSecondary, tr("community.space.profile.edit")).Key("space-profile-edit").Disabled(!canEdit).OnClick(guardClick(!canEdit, func() {
-					sp.editingProfile, sp.draftDisplayName, sp.draftBio, sp.profileErr = true, displayName, bio, ""
-					s.notify()
-				}))
-			}
-			if login != "" {
-				inlineButton(design.ButtonGhost, tr("community.space.profile.public_view")).Key("space-profile-public-view").OnClick(func() { s.openPublicUserProfile(login, "space") })
-			}
-			inlineButton(design.ButtonGhost, tr("settings.community.sign_out")).Key("space-profile-sign-out").OnClick(s.signOutCommunity)
-		}).Style(style.NoShrink(true))
-	}, func() {
-		if !sp.editingProfile {
-			return
-		}
-		cardDivider()
-		vStack(t.Space.Rel.Tight, func() {
-			if sp.profileErr != "" {
-				compactNotice(design.StateDanger, trf("community.space.profile.save_failed", "error", sp.profileErr))
-			}
-			nameRunes, bioRunes := utf8.RuneCountInString(strings.TrimSpace(sp.draftDisplayName)), utf8.RuneCountInString(strings.TrimSpace(sp.draftBio))
-			field := func(key, lblKey, phKey string, val *string, runes, maxRunes int, multi bool) {
-				validatedField(validatedFieldOptions{Label: tr(lblKey), Description: fmt.Sprintf("%d / %d", runes, maxRunes), Input: func() {
-					bindSignal(val, true)
-					box := studioTextBox(val, design.TextBoxOptions{Multiline: multi, Placeholder: tr(phKey)}).Key(key).Style(style.Width(style.Fill)).Label(tr(lblKey))
-					if multi {
-						box.Style(style.MinHeight(72), style.MaxHeight(140))
+	} else {
+		s.ensureSpaceLoaded(false)
+		sp, t := &s.community.space, lbTok()
+		s.lbRetryBanner("space-load-error", "community.space.load_failed", sp.loadErr, func() { s.ensureSpaceLoaded(true) })
+		p := lbPtr(sp.profile)
+		login := cmp.Or(lbTrim(p.GitHubLogin), auth.GitHubLogin)
+		name, bio, avURL, trust := cmp.Or(lbTrim(p.DisplayName), login), lbTrim(p.Bio), cmp.Or(lbTrim(p.AvatarURL), auth.AvatarURL), lbTrim(p.TrustLevel)
+		showT := trust != "" && trust != "normal"
+		s.renderCommunityProfileCard("space-profile-card", "space-avatar", avURL, login, name, bio, tr("community.space.profile.no_bio"), func() { emitIf(showT, func() { csBadge(trust).Style(st.AlignSelf(st.Center)) }) }, func() {
+			hWrapCenter(t.Space.Rel.Atomic, func() {
+				csBtn(!sp.editingProfile, lbBSec, "space-profile-edit", "community.space.profile.edit", sp.profile == nil || sp.loading, s.lbN(func() { sp.editingProfile, sp.draftDisplayName, sp.draftBio, sp.profileErr = true, name, bio, "" }))
+				csBtn(login != "", lbBGhost, "space-profile-public-view", "community.space.profile.public_view", false, func() { s.openPublicUserProfile(login, "space") })
+				csBtn(true, lbBGhost, "space-profile-sign-out", "settings.community.sign_out", false, s.signOutCommunity)
+			}).Style(lbNoShr)
+		}, func() {
+			if sp.editingProfile {
+				cardDivider()
+				vStack(t.Space.Rel.Tight, func() {
+					csErrNotice("community.space.profile.save_failed", sp.profileErr)
+					nR, bR := lbRunes(sp.draftDisplayName), lbRunes(sp.draftBio)
+					field := func(k, lK, phK string, val *string, runes, maxR int, multi bool) {
+						lbl, ph := tr(lK), tr(phK)
+						validatedField(validatedFieldOptions{Label: lbl, Description: lbFmt("%d / %d", runes, maxR), Input: func() {
+							bindSignal(val, true)
+							studioTextBox(val, design.TextBoxOptions{Multiline: multi, Placeholder: ph}).Key(k).Style(lbFill, styleIf(multi, st.MinHeight(72), st.MaxHeight(140))).Label(lbl)
+						}})
 					}
-				}})
+					field("space-profile-display-name", "community.space.profile.display_name", "community.space.profile.display_name_placeholder", &sp.draftDisplayName, nR, community.MaxProfileDisplayRunes, false)
+					field("space-profile-bio", "community.space.profile.bio", "community.space.profile.bio_placeholder", &sp.draftBio, bR, community.MaxProfileBioRunes, true)
+					csEditActions("space-profile", sp.savingProfile, !sp.savingProfile && nR <= community.MaxProfileDisplayRunes && bR <= community.MaxProfileBioRunes, s.lbN(func() { sp.editingProfile, sp.profileErr = false, "" }), func() {
+						if sp.profile != nil && sp.ownerUserID == auth.UserID {
+							sp.savingProfile, sp.profileErr = true, ""
+							dn, db := sp.draftDisplayName, sp.draftBio
+							s.runSpaceAction("community.space.toast.profile_saved", func(c context.Context, u string) (func(*spaceUIState), error) {
+								prof, err := community.UpdateMyProfile(c, u, dn, db, nil)
+								return func(cur *spaceUIState) { cur.profile, cur.editingProfile = prof, false }, err
+							}, func(cur *spaceUIState, msg string) { cur.savingProfile, cur.profileErr = false, msg })
+						}
+					})
+				}).Key("space-profile-editor").Style(lbMin0)
 			}
-			field("space-profile-display-name", "community.space.profile.display_name", "community.space.profile.display_name_placeholder", &sp.draftDisplayName, nameRunes, community.MaxProfileDisplayRunes, false)
-			field("space-profile-bio", "community.space.profile.bio", "community.space.profile.bio_placeholder", &sp.draftBio, bioRunes, community.MaxProfileBioRunes, true)
-			endActionsRow(func() {
-				outlineButton(tr("common.cancel")).Key("space-profile-cancel").Disabled(sp.savingProfile).OnClick(guardClick(sp.savingProfile, func() { sp.editingProfile, sp.profileErr = false, ""; s.notify() }))
-				canSave := !sp.savingProfile && nameRunes <= community.MaxProfileDisplayRunes && bioRunes <= community.MaxProfileBioRunes
-				primaryActionButton(tr(pick(sp.savingProfile, "community.space.profile.saving", "community.space.profile.save")), sp.savingProfile).Key("space-profile-save").Disabled(!canSave).OnClick(guardClick(!canSave || sp.profile == nil || sp.ownerUserID != auth.UserID, func() {
-					sp.savingProfile, sp.profileErr = true, ""
-					name, b := sp.draftDisplayName, sp.draftBio
-					s.runSpaceAction("community.space.toast.profile_saved", func(ctx context.Context, uid string) (func(*spaceUIState), error) {
-						prof, err := community.UpdateMyProfile(ctx, uid, name, b, nil)
-						return func(cur *spaceUIState) { cur.profile, cur.editingProfile = prof, false }, err
-					}, func(cur *spaceUIState, errMsg string) { cur.savingProfile, cur.profileErr = false, errMsg })
-				}))
-			})
-		}).Key("space-profile-editor").Style(style.MinWidth(0))
-	})
-}
-
-func (s *viewState) renderSpaceConfirmDialogs() {
-	sp := &s.community.space
-	if sp.confirmKind == spaceConfirmNone || sp.confirmID == 0 {
-		return
+		})
+		s.pageUnderlineTabs(&sp.tab, trf("community.space.tab.submissions", "count", len(sp.submissions)), trf("community.space.tab.feedback", "count", len(sp.tickets)))
+		design.TabPanel("space", sp.tab, t.Space.Rel.Section, pick(sp.loading && len(sp.submissions) == 0 && len(sp.tickets) == 0, func() { renderCommunityLoadingCard("space-loading", "community.space.loading", 3) }, pick(sp.tab == spaceTabFeedback, func() { s.renderSpaceFeedbackList(sp) }, func() { s.renderSpaceSubmissionsList(sp) })))
 	}
-	kind, id := sp.confirmKind, sp.confirmID
-	meta := map[spaceConfirmAction][4]string{
-		spaceConfirmWithdrawSubmission: {"community.space.confirm.withdraw_title", "community.space.confirm.withdraw_desc", "community.space.submissions.withdraw", "community.space.toast.submission_withdrawn"},
-		spaceConfirmDeleteSubmission:   {"community.space.confirm.delete_sub_title", "community.space.confirm.delete_sub_desc", "community.space.submissions.delete", "community.space.toast.submission_deleted"},
-		spaceConfirmDeleteFeedback:     {"community.space.confirm.delete_fb_title", "community.space.confirm.delete_fb_desc", "community.space.feedback.delete", "community.space.toast.feedback_deleted"},
-	}[kind]
-	title := tr(meta[0])
-	studioAlertDialogStyledSig(ui.NewSignal(true), design.AlertDialogOptions{
-		DialogOptions: design.DialogOptions{Key: fmt.Sprintf("space-confirm-%d-%d", kind, id), Label: title},
-		Title:         title, Message: tr(meta[1]), ConfirmLabel: tr(meta[2]), CancelLabel: tr("common.cancel"),
-	}, true, func() {
-		sp.confirmKind, sp.confirmID = spaceConfirmNone, 0
-		s.runSpaceItemAction(kind == spaceConfirmDeleteFeedback, id, meta[3], func(ctx context.Context, uid string) error {
-			switch kind {
-			case spaceConfirmWithdrawSubmission:
-				return community.WithdrawMySubmission(ctx, uid, id, nil)
-			case spaceConfirmDeleteSubmission:
-				return community.DeleteMyWithdrawnSubmission(ctx, uid, id, nil)
-			default:
-				return community.DeleteMyFeedbackTicket(ctx, uid, id, nil)
-			}
-		}, func(cur *spaceUIState) {
-			switch kind {
-			case spaceConfirmWithdrawSubmission:
-				if i := slices.IndexFunc(cur.submissions, func(it community.MySubmission) bool { return it.ID == id }); i >= 0 {
-					cur.submissions[i].Status = "withdrawn"
-				}
-				cur.editSubID = pick(cur.editSubID == id, int64(0), cur.editSubID)
-			case spaceConfirmDeleteSubmission:
-				cur.submissions = slices.DeleteFunc(cur.submissions, func(it community.MySubmission) bool { return it.ID == id })
-			case spaceConfirmDeleteFeedback:
-				if i := slices.IndexFunc(cur.tickets, func(it community.MyFeedbackTicket) bool { return it.ID == id }); i >= 0 {
+}
+func (s *viewState) renderSpaceConfirmDialogs() {
+	if sp := &s.community.space; sp.confirmKind != spaceConfirmNone && sp.confirmID != 0 {
+		kind, id, meta := sp.confirmKind, sp.confirmID, csConfirmTable[sp.confirmKind]
+		title, clear := tr(meta.t), s.lbN(func() { sp.confirmKind, sp.confirmID = spaceConfirmNone, 0 })
+		opts := design.AlertDialogOptions{DialogOptions: design.DialogOptions{Key: lbFmt("space-confirm-%d-%d", kind, id), Label: title}, Title: title, Message: tr(meta.d), ConfirmLabel: tr(meta.c), CancelLabel: tr("common.cancel")}
+		studioAlertDialogStyledSig(ui.NewSignal(true), opts, true, s.lbN(func() {
+			sp.confirmKind, sp.confirmID = spaceConfirmNone, 0
+			s.runSpaceItemAction(kind == spaceConfirmDeleteFeedback, id, meta.toast, func(c context.Context, u string) error { return meta.rpc(c, u, id, nil) }, func(cur *spaceUIState) {
+				if kind == spaceConfirmWithdrawSubmission {
+					csUpdateFirst(cur.submissions, func(it csSub) bool { return it.ID == id }, func(it *csSub) { it.Status = "withdrawn" })
+					cur.editSubID = pick(cur.editSubID == id, int64(0), cur.editSubID)
+				} else if kind == spaceConfirmDeleteSubmission {
+					cur.submissions = slices.DeleteFunc(cur.submissions, func(it csSub) bool { return it.ID == id })
+				} else if i := lbIdx(cur.tickets, func(it csTick) bool { return it.ID == id }); i >= 0 {
 					delete(cur.loadedAttachments, id)
 					for _, att := range cur.tickets[i].Attachments {
 						deleteSpaceAttachmentCacheKey(cur, att.Path)
 					}
 					cur.tickets = slices.Delete(cur.tickets, i, i+1)
 				}
-			}
-		})
-		s.notify()
-	}, func() { sp.confirmKind, sp.confirmID = spaceConfirmNone, 0; s.notify() })
-}
-
-type badgeDef struct {
-	key  string
-	kind design.StateKind
-}
-
-func renderSpaceBadge(table map[string]badgeDef, val string) ui.Element {
-	if e, ok := table[val]; ok {
-		return smBadge(tr(e.key), e.kind, badgeSoft)
-	}
-	return smBadge(val, design.StateNeutral, badgeSoft)
-}
-
-var (
-	trustBadges     = map[string]badgeDef{"trusted": {"community.space.trust.trusted", design.StateSuccess}, "blocked": {"community.space.trust.blocked", design.StateDanger}}
-	subStatusBadges = map[string]badgeDef{"approved": {"reports.community.approved", design.StateSuccess}, "pending": {"reports.community.pending", design.StateInfo}, "rejected": {"reports.community.rejected", design.StateWarning}, "withdrawn": {"community.space.submissions.status_withdrawn", design.StateNeutral}}
-	fbStatusBadges  = map[string]badgeDef{"open": {"community.space.feedback.status.open", design.StateInfo}, "new": {"community.space.feedback.status.open", design.StateInfo}, "triaged": {"community.space.feedback.status.in_progress", design.StateWarning}, "in_progress": {"community.space.feedback.status.in_progress", design.StateWarning}, "resolved": {"community.space.feedback.status.resolved", design.StateSuccess}, "closed": {"community.space.feedback.status.closed", design.StateNeutral}}
-	fbCategoryKeys  = map[string]string{"bug": "feedback.category.bug", "feature": "feedback.category.feature", "model_request": "feedback.category.model_request", "ux": "community.space.feedback.category.ux", "benchmark": "community.space.feedback.category.benchmark"}
-)
-
-func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
-	if sp.subActionErr != "" {
-		compactNotice(design.StateDanger, trf("community.space.action_failed", "error", sp.subActionErr))
-	}
-	if len(sp.submissions) == 0 {
-		communityEmptyCard(remixicon.FileText, tr("community.space.submissions.empty_title"), tr("community.space.submissions.empty_desc"), func() {
-			outlineButton(tr("community.space.submissions.go_reports")).OnClick(func() { s.navigateTo("reports", ""); s.notify() })
-		})
-		return
-	}
-	lb := s.ensureLeaderboardInited()
-	renderDividedCardList("space-submissions-list", sp.submissions, func(_ int, sub community.MySubmission) { s.renderMySubmissionRow(sp, sub, lb.metaIdx) })
-}
-
-func (s *viewState) renderMySubmissionRow(sp *spaceUIState, sub community.MySubmission, metaIdx map[string]leaderboardArtifactMeta) {
-	t := design.TokensOf()
-	title, quant, _ := resolveModelMeta(metaIdx, sub.ArtifactID, "", "", "")
-	rowProxy := leaderboardRow{PassRate: sub.PassRate, Passed: sub.Passed, Total: sub.Total, SpeedTPS: sub.SpeedTPS, PeakMemBytes: sub.PeakMemBytes, PeakGPUMemBytes: sub.PeakGPUMemBytes, LatencyP50Ms: sub.LatencyP50Ms}
-	cardKey, editing, busy := fmt.Sprintf("my-sub-%d", sub.ID), sp.editSubID == sub.ID, sp.busySubID == sub.ID || sp.savingSubID == sub.ID
-	vStack(t.Space.Rel.Tight, func() {
-		toolbarRow(func() {
-			ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-				hWrap(t.Space.Rel.Atomic, func() {
-					ui.Text(title).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-					optBadge(quant, design.StateNeutral)
-					renderSpaceBadge(subStatusBadges, sub.Status)
-					smBadge(tr(pick(sub.Visibility == "anonymous", "reports.community.visibility_anonymous", "reports.community.visibility_public")), design.StateNeutral, badgeSoft)
-				})
-				tertiaryCaption(fmt.Sprintf("%s/%s · %s · %s@%s · %s", sub.Engine, sub.Backend, resolveHardwareLabel(sub.HardwareLabel, sub.HardwareClass), sub.Suite, sub.BundleVersion, formatShortISODate(sub.CreatedAt))).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-				if osOps := osOpsBreakdownFromCategoryScores(sub.CategoryScores); osOps.Any {
-					renderOSOpsInlineStrip(osOps, false)
-				}
 			})
-			hWrapCenter(t.Space.Rel.Tight, func() {
-				metric := func(k, v string, w float32) {
-					ui.Column().Style(style.MinWidth(w), style.Align(style.End), style.Gap(t.Space.Rel.Atomic), style.NoShrink(true)).Children(func() {
-						ui.Text(tr(k)).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
-						ui.Text(v).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(pick(v == "—", t.Color.FgTertiary, t.Color.FgPrimary)), style.SingleLine(true))
-					})
-				}
-				metric("community.leaderboard.col.pass_rate", formatLeaderboardPassRate(rowProxy), 96)
-				metric("community.leaderboard.col.speed", formatLeaderboardSpeed(rowProxy), 104)
-				metric("community.leaderboard.col.memory", formatLeaderboardMem(rowProxy), 72)
-			}).Style(style.NoShrink(true))
-		})
-		if sub.Status == "rejected" && strings.TrimSpace(sub.RejectReason) != "" {
-			compactNotice(design.StateWarning, trf("community.space.submissions.reject_reason", "reason", strings.TrimSpace(sub.RejectReason)))
-		}
-		if !editing && strings.TrimSpace(sub.Note) != "" {
-			sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() { secondaryCaption(strings.TrimSpace(sub.Note)) }).Key(cardKey + "-note")
-		}
-		if editing {
-			s.renderMySubmissionEditor(sp, sub)
-			return
-		}
-		hWrap(t.Space.Rel.Atomic, func() {
-			if sub.Status != "withdrawn" {
-				inlineButton(design.ButtonSecondary, tr("community.space.submissions.edit")).Key(cardKey + "-edit").Disabled(busy).OnClick(guardClick(busy, func() {
-					sp.editSubID, sp.draftSubVis, sp.draftSubNote, sp.subActionErr = sub.ID, pick(sub.Visibility == "anonymous", "anonymous", "public"), sub.Note, ""
-					s.notify()
-				}))
-			}
-			if sub.Status == "pending" || sub.Status == "approved" {
-				inlineButton(design.ButtonGhost, tr("community.space.submissions.withdraw")).Key(cardKey + "-withdraw").Disabled(busy).OnClick(guardClick(busy, func() { sp.confirmKind, sp.confirmID = spaceConfirmWithdrawSubmission, sub.ID; s.notify() }))
-			}
-			if sub.Status == "withdrawn" {
-				quietDangerButton(tr("community.space.submissions.delete")).Key(cardKey + "-delete").Disabled(busy).OnClick(guardClick(busy, func() { sp.confirmKind, sp.confirmID = spaceConfirmDeleteSubmission, sub.ID; s.notify() }))
-			}
-		}).Style(style.Justify(style.End))
-	}).Key(cardKey).Style(style.MinWidth(0), style.Padding(t.Card.PaddingY, t.Card.PaddingX), style.Background(pick(editing, t.Color.AccentSelection, style.Transparent)))
-}
-
-func (s *viewState) renderMySubmissionEditor(sp *spaceUIState, sub community.MySubmission) {
-	t, key, saving, units := design.TokensOf(), fmt.Sprintf("my-sub-edit-%d", sub.ID), sp.savingSubID == sub.ID, community.NoteUnits(sp.draftSubNote)
-	tooLong := units > community.MaxNoteUnits
-	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Tight, func() {
-		toolbarRow(func() {
-			secondaryCaption(tr("community.space.submissions.visibility_label"))
-			segmentedControl(tr("community.space.submissions.visibility_label"), &sp.draftSubVis, trNativeOpts(false, "public", "reports.community.visibility_public", "anonymous", "reports.community.visibility_anonymous")).Key(key + "-vis")
-		})
-		hRow(t.Space.Rel.Tight, func() {
-			bindSignal(&sp.draftSubNote, true)
-			studioTextBox(&sp.draftSubNote, design.TextBoxOptions{Placeholder: tr("reports.community.note_placeholder")}).Key(key+"-note").Style(style.Grow(1), style.MinWidth(0)).Label(tr("reports.community.note_label"))
-			captionNum(fmt.Sprintf("%d / %d", units, community.MaxNoteUnits)).Style(style.SingleLine(true), style.TextColor(pick(tooLong, design.StateScale(design.StateDanger).Fg, t.Color.FgTertiary)))
-		})
-		endActionsRow(func() {
-			outlineButton(tr("common.cancel")).Key(key + "-cancel").Disabled(saving).OnClick(guardClick(saving, func() { sp.editSubID = 0; s.notify() }))
-			canSave := !saving && !tooLong
-			primaryActionButton(tr(pick(saving, "community.space.profile.saving", "community.space.profile.save")), saving).Key(key + "-save").Disabled(!canSave).OnClick(guardClick(!canSave, func() {
-				if auth := s.ensureCommunityAuthLoaded(); auth.Authenticated && sp.editSubID != 0 && sp.savingSubID == 0 && sp.ownerUserID == auth.UserID {
-					id, vis, note := sp.editSubID, sp.draftSubVis, sp.draftSubNote
-					sp.savingSubID, sp.subActionErr = id, ""
-					s.runSpaceAction("community.space.toast.submission_updated", func(ctx context.Context, uid string) (func(*spaceUIState), error) {
-						updated, err := community.UpdateMySubmission(ctx, uid, id, vis, note, nil)
-						return func(cur *spaceUIState) {
-							if i := slices.IndexFunc(cur.submissions, func(it community.MySubmission) bool { return it.ID == id }); i >= 0 && updated != nil {
-								cur.submissions[i].Visibility, cur.submissions[i].Note, cur.submissions[i].NoteUpdatedAt, cur.submissions[i].Status = updated.Visibility, updated.Note, updated.NoteUpdatedAt, cmp.Or(updated.Status, cur.submissions[i].Status)
-							}
-							cur.editSubID = 0
-						}, err
-					}, func(cur *spaceUIState, errMsg string) { cur.savingSubID, cur.subActionErr = 0, errMsg })
-				}
-			}))
-		})
-	}).Key(key)
-}
-
-func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
-	t := design.TokensOf()
-	hRow(t.Space.Rel.Tight, func() {
-		tertiaryCaption(trf("community.space.feedback.count", "count", len(sp.tickets))).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-		leadingIconButton(design.ButtonSecondary, remixicon.MessageSquare, tr("community.space.feedback.new")).Key("space-feedback-new").OnClick(func() { s.openFeedbackDialogGeneral(); s.notify() })
-	}).Key("space-feedback-toolbar")
-	if sp.ticketActionErr != "" {
-		compactNotice(design.StateDanger, trf("community.space.action_failed", "error", sp.ticketActionErr))
+		}), clear)
 	}
-	if len(sp.tickets) == 0 {
-		communityEmptyCard(remixicon.MessageSquare, tr("community.space.feedback.empty_title"), tr("community.space.feedback.empty_desc"), func() {
-			primaryButton(tr("community.space.feedback.new")).OnClick(func() { s.openFeedbackDialogGeneral(); s.notify() })
-		})
+}
+func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
+	csErrNotice("community.space.action_failed", sp.subActionErr)
+	if len(sp.submissions) == 0 {
+		goLbl, onGo := tr("community.space.submissions.go_reports"), s.lbN(func() { s.navigateTo("reports", "") })
+		communityEmptyCard(remixicon.FileText, tr("community.space.submissions.empty_title"), tr("community.space.submissions.empty_desc"), func() { outlineButton(goLbl).OnClick(onGo) })
 		return
 	}
-	renderDividedCardList("space-feedback-list", sp.tickets, func(i int, ticket community.MyFeedbackTicket) { s.renderMyFeedbackRow(sp, ticket, i) })
-}
-
-func (s *viewState) renderMyFeedbackRow(sp *spaceUIState, ticket community.MyFeedbackTicket, ticketIdx int) {
-	c, t, cardKey, busy := ui.Current(), design.TokensOf(), fmt.Sprintf("my-fb-%d", ticket.ID), sp.busyTicketID == ticket.ID
-	vStack(t.Space.Rel.Tight, func() {
-		hWrap(t.Space.Rel.Atomic, func() {
-			captionNum(fmt.Sprintf("#%d", ticket.ID)).Style(style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
-			ui.Text(ticket.Title).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(160))
-			smBadge(tr(cmp.Or(fbCategoryKeys[ticket.Category], "feedback.category.other")), design.StateNeutral, badgeSoft)
-			renderSpaceBadge(fbStatusBadges, ticket.Status)
-		})
-		if meta := appendNonEmpty(nil, ticket.Source, pick(ticket.AppVersion != "", "v"+strings.TrimPrefix(ticket.AppVersion, "v"), ""), ticket.OSPlatform, ticket.HardwareLabel, ticket.ErrorCode, pick(ticket.CreatedAt != "", formatShortISODate(ticket.CreatedAt), "")); len(meta) > 0 {
-			tertiaryCaption(strings.Join(meta, " · ")).Style(style.MinWidth(0))
-		}
-		if desc := strings.TrimSpace(ticket.Description); desc != "" {
-			prettyText(desc).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
-		}
-		if len(ticket.Attachments) > 0 {
-			if ticketIdx < spaceAttachmentAutoLoadTicketLimit || (sp.highlightTicketID != 0 && sp.highlightTicketID == ticket.ID) || sp.loadedAttachments[ticket.ID] {
-				s.renderSpaceFeedbackAttachments(cardKey, ticket.Attachments)
-			} else {
-				inlineButton(design.ButtonSecondary, pick(len(ticket.Attachments) == 1, tr("community.space.feedback.show_attachment_one"), trf("community.space.feedback.show_attachments", "count", len(ticket.Attachments)))).Key(cardKey + "-attachments-load").Style(style.AlignSelf(style.Start)).OnClick(func() { markSpaceTicketAttachmentsLoaded(sp, ticket.ID); s.notify() })
-			}
-		}
-		if reply := strings.TrimSpace(ticket.AdminReply); reply != "" {
-			sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
-				hCenter(t.Space.Rel.Atomic, func() {
-					ui.Text(tr("community.space.feedback.admin_reply")).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-					if meta := strings.Join(appendNonEmpty(nil, pick(ticket.AdminRepliedBy != "", "@"+ticket.AdminRepliedBy, ""), pick(ticket.AdminRepliedAt != "", formatShortISODate(ticket.AdminRepliedAt), "")), " · "); meta != "" {
-						tertiaryCaption(meta).Style(style.SingleLine(true))
+	lb, t := s.ensureLeaderboardInited(), lbTok()
+	rel, col, in, sz, fg := t.Space.Rel, t.Color, t.Space.Inset, st.FontSize(t.Type.ShellDetail), st.TextColor(t.Color.FgTertiary)
+	ws, ks := [3]float32{96, 104, 72}, [3]string{"community.leaderboard.col.pass_rate", "community.leaderboard.col.speed", "community.leaderboard.col.memory"}
+	renderDividedCardList("space-submissions-list", sp.submissions, func(_ int, sub csSub) {
+		title, quant, _ := resolveModelMeta(lb.metaIdx, sub.ArtifactID, "", "", "")
+		m := lbFmtMetrics(leaderboardRow{PassRate: sub.PassRate, Passed: sub.Passed, Total: sub.Total, SpeedTPS: sub.SpeedTPS, PeakMemBytes: sub.PeakMemBytes, PeakGPUMemBytes: sub.PeakGPUMemBytes, LatencyP50Ms: sub.LatencyP50Ms})
+		k, editing, busy, r, note := lbFmt("my-sub-%d", sub.ID), sp.editSubID == sub.ID, sp.busySubID == sub.ID || sp.savingSubID == sub.ID, lbTrim(sub.RejectReason), lbTrim(sub.Note)
+		vStack(rel.Tight, func() {
+			toolbarRow(func() {
+				lbCol(func() {
+					visLbl := tr(pick(sub.Visibility == "anonymous", "reports.community.visibility_anonymous", "reports.community.visibility_public"))
+					hWrap(rel.Atomic, func() {
+						bodyTxt(title, col.FgPrimary, st.FontWeight(600), lb1Line)
+						lbOpt(quant)
+						csBadge(sub.Status)
+						lbNeut(visLbl)
+					})
+					lbMuted1(lbFmt("%s/%s · %s · %s@%s · %s", sub.Engine, sub.Backend, resolveHardwareLabel(sub.HardwareLabel, sub.HardwareClass), sub.Suite, sub.BundleVersion, formatShortISODate(sub.CreatedAt))).Style(lbMin0).TruncateMiddle()
+					osOps := osOpsBreakdownFromCategoryScores(sub.CategoryScores)
+					emitIf(osOps.Any, func() { renderOSOpsInlineStrip(osOps, false) })
+				}, st.Grow(1), st.MinWidth(220), st.Gap(rel.Atomic))
+				hWrapCenter(rel.Tight, func() {
+					for i, val := range m[:3] {
+						lbl := tr(ks[i])
+						lbCol(func() { lbT(lbl, sz, fg, lb1Line); lbMetricTxt(val) }, st.MinWidth(ws[i]), st.Align(st.End), st.Gap(rel.Atomic), lbNoShr)
 					}
-				})
-				prettyText(reply).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary))
-			}).Key(cardKey + "-admin-reply")
-		}
-		if trimmed := bytes.TrimSpace(ticket.Diagnostics); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("{}")) {
-			expanded := sp.expandedDiag[ticket.ID]
-			inlineButton(design.ButtonGhost, tr(pick(expanded, "community.space.feedback.hide_diag", "community.space.feedback.show_diag"))).Key(cardKey + "-diag-toggle").OnClick(func() { setMap(&sp.expandedDiag, ticket.ID, !expanded); s.notify() })
-			if expanded {
-				var out bytes.Buffer
-				if json.Indent(&out, trimmed, "", "  ") == nil {
-					trimmed = out.Bytes()
-				}
-				diagnosticLogBlock(cardKey+"-diag-body", "", string(trimmed), false)
-			}
-		}
-		hWrap(t.Space.Rel.Atomic, func() {
-			if strings.TrimSpace(ticket.GitHubIssueURL) != "" {
-				issueLbl := tr("community.space.feedback.github_issue")
-				if ticket.GitHubIssueNumber != nil && *ticket.GitHubIssueNumber > 0 {
-					issueLbl = fmt.Sprintf("%s #%d", issueLbl, *ticket.GitHubIssueNumber)
-				}
-				trailingIconButton(design.ButtonGhost, issueLbl, remixicon.ExternalLink).Key(cardKey + "-github-issue").OnClick(func() { c.OpenURLThen(ticket.GitHubIssueURL, nil) })
-			}
-			ui.Spacer()
-			if ticket.Status != "closed" {
-				inlineButton(design.ButtonSecondary, tr("community.space.feedback.close")).Key(cardKey + "-close").Disabled(busy).OnClick(guardClick(busy, func() {
-					s.runSpaceItemAction(true, ticket.ID, "community.space.toast.feedback_closed", func(ctx context.Context, uid string) error {
-						return community.CloseMyFeedbackTicket(ctx, uid, ticket.ID, nil)
-					}, func(cur *spaceUIState) {
-						if i := slices.IndexFunc(cur.tickets, func(it community.MyFeedbackTicket) bool { return it.ID == ticket.ID }); i >= 0 {
-							cur.tickets[i].Status = "closed"
+				}).Style(lbNoShr)
+			})
+			emitIf(sub.Status == "rejected" && r != "", func() { compactNotice(lbSWarn, trf("community.space.submissions.reject_reason", "reason", r)) })
+			if editing {
+				ek, saving, units := lbFmt("my-sub-edit-%d", sub.ID), sp.savingSubID == sub.ID, community.NoteUnits(sp.draftSubNote)
+				tooLong, vl, vo := units > community.MaxNoteUnits, tr("community.space.submissions.visibility_label"), trNativeOpts(false, "public", "reports.community.visibility_public", "anonymous", "reports.community.visibility_anonymous")
+				sunkenColumn(in.NestedY, in.NestedX, rel.Tight, func() {
+					toolbarRow(func() { secondaryCaption(vl); segmentedControl(vl, &sp.draftSubVis, vo).Key(ek + "-vis") })
+					hRow(rel.Tight, func() {
+						bindSignal(&sp.draftSubNote, true)
+						studioTextBox(&sp.draftSubNote, design.TextBoxOptions{Placeholder: tr("reports.community.note_placeholder")}).Key(ek+"-note").Style(st.Grow(1), lbMin0).Label(tr("reports.community.note_label"))
+						captionNum(lbFmt("%d / %d", units, community.MaxNoteUnits)).Style(lb1Line, st.TextColor(pick(tooLong, design.StateScale(lbSDng).Fg, col.FgTertiary)))
+					})
+					csEditActions(ek, saving, !saving && !tooLong, s.lbN(func() { sp.editSubID = 0 }), func() {
+						if auth := s.ensureCommunityAuthLoaded(); auth.Authenticated && sp.editSubID != 0 && sp.savingSubID == 0 && sp.ownerUserID == auth.UserID {
+							id, vis, dn := sp.editSubID, sp.draftSubVis, sp.draftSubNote
+							sp.savingSubID, sp.subActionErr = id, ""
+							s.runSpaceAction("community.space.toast.submission_updated", func(c context.Context, u string) (func(*spaceUIState), error) {
+								upd, err := community.UpdateMySubmission(c, u, id, vis, dn, nil)
+								return func(cur *spaceUIState) {
+									cur.editSubID = 0
+									if upd != nil {
+										csUpdateFirst(cur.submissions, func(x csSub) bool { return x.ID == id }, func(x *csSub) {
+											x.Visibility, x.Note, x.NoteUpdatedAt, x.Status = upd.Visibility, upd.Note, upd.NoteUpdatedAt, cmp.Or(upd.Status, x.Status)
+										})
+									}
+								}, err
+							}, func(cur *spaceUIState, msg string) { cur.savingSubID, cur.subActionErr = 0, msg })
 						}
 					})
-				}))
+				}).Key(ek)
+			} else {
+				nk, vis := k+"-note", pick(sub.Visibility == "anonymous", "anonymous", "public")
+				emitIf(note != "", func() { sunkenColumn(in.ControlY, in.NestedY, 0, func() { secondaryCaption(note) }).Key(nk) })
+				hWrap(rel.Atomic, func() {
+					ask := func(c spaceConfirmAction) func() { return s.lbN(func() { sp.confirmKind, sp.confirmID = c, sub.ID }) }
+					onEdit := s.lbN(func() { sp.editSubID, sp.draftSubVis, sp.draftSubNote, sp.subActionErr = sub.ID, vis, sub.Note, "" })
+					csBtn(sub.Status != "withdrawn", lbBSec, k+"-edit", "community.space.submissions.edit", busy, onEdit)
+					csBtn(sub.Status == "pending" || sub.Status == "approved", lbBGhost, k+"-withdraw", "community.space.submissions.withdraw", busy, ask(spaceConfirmWithdrawSubmission))
+					csBtn(sub.Status == "withdrawn", lbBDng, k+"-delete", "community.space.submissions.delete", busy, ask(spaceConfirmDeleteSubmission))
+				}).Style(st.Justify(st.End))
 			}
-			quietDangerButton(tr("community.space.feedback.delete")).Key(cardKey + "-delete").Disabled(busy).OnClick(guardClick(busy, func() { sp.confirmKind, sp.confirmID = spaceConfirmDeleteFeedback, ticket.ID; s.notify() }))
-		})
-	}).Key(cardKey).Style(style.MinWidth(0), style.Padding(t.Card.PaddingY, t.Card.PaddingX), style.Background(pick(sp.highlightTicketID != 0 && sp.highlightTicketID == ticket.ID, t.Color.AccentSelection, style.Transparent)))
+		}).Key(k).Style(lbMin0, st.Padding(t.Card.PaddingY, t.Card.PaddingX), st.Background(pick(editing, col.AccentSelection, st.Transparent)))
+	})
+}
+func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
+	c, t, newLbl, onNew := ui.Current(), lbTok(), tr("community.space.feedback.new"), s.lbN(s.openFeedbackDialogGeneral)
+	rel, col, w6, cls, tK := t.Space.Rel, t.Color, st.FontWeight(600), community.CloseMyFeedbackTicket, "community.space.toast.feedback_closed"
+	hRow(rel.Tight, func() {
+		lbMuted1(trf("community.space.feedback.count", "count", len(sp.tickets))).Style(st.Grow(1), lbMin0)
+		leadingIconButton(lbBSec, remixicon.MessageSquare, newLbl).Key("space-feedback-new").OnClick(onNew)
+	}).Key("space-feedback-toolbar")
+	csErrNotice("community.space.action_failed", sp.ticketActionErr)
+	if len(sp.tickets) == 0 {
+		communityEmptyCard(remixicon.MessageSquare, tr("community.space.feedback.empty_title"), tr("community.space.feedback.empty_desc"), func() { primaryButton(newLbl).OnClick(onNew) })
+		return
+	}
+	renderDividedCardList("space-feedback-list", sp.tickets, func(idx int, tk csTick) {
+		k, busy := lbFmt("my-fb-%d", tk.ID), sp.busyTicketID == tk.ID
+		vStack(rel.Tight, func() {
+			catLbl := tr(cmp.Or(fbCategoryKeys[tk.Category], "feedback.category.other"))
+			hWrap(rel.Atomic, func() {
+				mutedNum(lbFmt("#%d", tk.ID)).Style(lb1Line)
+				bodyTxt(tk.Title, col.FgPrimary, w6, st.Grow(1), st.MinWidth(160))
+				lbNeut(catLbl)
+				csBadge(tk.Status)
+			})
+			meta, desc := joinNonEmptyParts(tk.Source, pick(tk.AppVersion != "", "v"+strings.TrimPrefix(tk.AppVersion, "v"), ""), tk.OSPlatform, tk.HardwareLabel, tk.ErrorCode, pick(tk.CreatedAt != "", formatShortISODate(tk.CreatedAt), "")), lbTrim(tk.Description)
+			emitIf(meta != "", func() { tertiaryCaption(meta).Style(lbMin0) })
+			emitIf(desc != "", func() { lbPre(desc, t.Type.Caption, col.FgSecondary) })
+			if len(tk.Attachments) > 0 {
+				showA, aK := idx < spaceAttachmentAutoLoadTicketLimit || (sp.highlightTicketID != 0 && sp.highlightTicketID == tk.ID) || sp.loadedAttachments[tk.ID], k+"-attachments-load"
+				aLbl, onA := pick(len(tk.Attachments) == 1, tr("community.space.feedback.show_attachment_one"), trf("community.space.feedback.show_attachments", "count", len(tk.Attachments))), s.lbN(func() { markSpaceTicketAttachmentsLoaded(sp, tk.ID) })
+				lbDo(showA, func() { s.renderSpaceFeedbackAttachments(k, tk.Attachments) }, func() { inlineButton(lbBSec, aLbl).Key(aK).Style(st.AlignSelf(st.Start)).OnClick(onA) })
+			}
+			if reply := lbTrim(tk.AdminReply); reply != "" {
+				rm, rT := joinNonEmptyParts(pick(tk.AdminRepliedBy != "", "@"+tk.AdminRepliedBy, ""), pick(tk.AdminRepliedAt != "", formatShortISODate(tk.AdminRepliedAt), "")), tr("community.space.feedback.admin_reply")
+				sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, rel.Atomic, func() {
+					hCenter(rel.Atomic, func() { capTxt(rT, col.FgPrimary, w6, lb1Line); emitIf(rm != "", func() { lbMuted1(rm) }) })
+					lbPre(reply, t.Type.Caption, col.FgPrimary)
+				}).Key(k + "-admin-reply")
+			}
+			if trimmed := bytes.TrimSpace(tk.Diagnostics); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("{}")) {
+				exp := sp.expandedDiag[tk.ID]
+				ghostButton(tr(pick(exp, "community.space.feedback.hide_diag", "community.space.feedback.show_diag"))).Key(k + "-diag-toggle").OnClick(s.lbN(func() { setMap(&sp.expandedDiag, tk.ID, !exp) }))
+				if exp {
+					var out bytes.Buffer
+					emitIf(json.Indent(&out, trimmed, "", "  ") == nil, func() { trimmed = out.Bytes() })
+					diagnosticLogBlock(k+"-diag-body", "", string(trimmed), false)
+				}
+			}
+			hWrap(rel.Atomic, func() {
+				if lbTrim(tk.GitHubIssueURL) != "" {
+					lbl := tr("community.space.feedback.github_issue") + pick(lbPtr(tk.GitHubIssueNumber) > 0, lbFmt(" #%d", lbPtr(tk.GitHubIssueNumber)), "")
+					trailingIconButton(lbBGhost, lbl, remixicon.ExternalLink).Key(k + "-github-issue").OnClick(func() { c.OpenURLThen(tk.GitHubIssueURL, nil) })
+				}
+				ui.Spacer()
+				rpc, match, setC := func(x context.Context, u string) error { return cls(x, u, tk.ID, nil) }, func(x csTick) bool { return x.ID == tk.ID }, func(x *csTick) { x.Status = "closed" }
+				csBtn(tk.Status != "closed", lbBSec, k+"-close", "community.space.feedback.close", busy, func() {
+					s.runSpaceItemAction(true, tk.ID, tK, rpc, func(cur *spaceUIState) { csUpdateFirst(cur.tickets, match, setC) })
+				})
+				csBtn(true, lbBDng, k+"-delete", "community.space.feedback.delete", busy, s.lbN(func() { sp.confirmKind, sp.confirmID = spaceConfirmDeleteFeedback, tk.ID }))
+			})
+		}).Key(k).Style(lbMin0, st.Padding(t.Card.PaddingY, t.Card.PaddingX), st.Background(pick(sp.highlightTicketID != 0 && sp.highlightTicketID == tk.ID, col.AccentSelection, st.Transparent)))
+	})
 }

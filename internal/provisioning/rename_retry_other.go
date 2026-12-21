@@ -2,6 +2,4 @@
 
 package provisioning
 
-func isWindowsTransientRenameErr(error) bool {
-	return false
-}
+func isWindowsTransientRenameErr(error) bool { return false }

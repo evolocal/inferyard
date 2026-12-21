@@ -1,15 +1,18 @@
 package config
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"inferyard/internal/bundles"
@@ -20,23 +23,20 @@ import (
 const defaultScorerVersion = "phase2.v3"
 
 var (
-	defaultPlanLimitations = []any{
-		"live_identity_and_capability_checks_required",
-		"template_token_budget_requires_live_preflight",
-		"operator_service_preparation_time_excluded",
-		"overhead_is_a_declared_budget_not_a_measured_prediction",
-	}
+	defaultPlanLimitations = []any{"live_identity_and_capability_checks_required", "template_token_budget_requires_live_preflight", "operator_service_preparation_time_excluded", "overhead_is_a_declared_budget_not_a_measured_prediction"}
 	experimentIDSanitizeRe = regexp.MustCompile(`[^A-Za-z0-9_.:-]+`)
 )
 
 func DefaultDefinitionVersions() map[string]any {
 	return map[string]any{"measurement": "phase2.v1", "scoring": defaultScorerVersion, "comparison": "phase2.v1"}
 }
-
 func FixedSerialExecution() map[string]any {
 	return map[string]any{"concurrency": int64(1), "automatic_retries": int64(0), "order": "fixed", "seed": nil, "service_transition": "operator_verified"}
 }
-
+func RequireBundleReview(bundle map[string]any) error {
+	_, err := validateBundleForPlan(bundle)
+	return err
+}
 func LocalSafety(safety map[string]any) map[string]any {
 	out := deepCopyMap(safety)
 	if out == nil {
@@ -46,12 +46,6 @@ func LocalSafety(safety map[string]any) map[string]any {
 	return out
 }
 
-func RequireBundleReview(bundle map[string]any) error {
-	_, err := validateBundleForPlan(bundle)
-	return err
-}
-
-// PlanHash computes the canonical SHA-256 hex digest of plan with plan_sha256 stripped.
 func PlanHash(plan map[string]any) (string, error) {
 	if plan == nil {
 		return "", planContractErr("plan", "invalid type or non-finite number")
@@ -65,55 +59,64 @@ func PlanHash(plan map[string]any) (string, error) {
 	return canonicaljson.Digest(payload, false)
 }
 
+func verifyPlanHash(plan map[string]any) error {
+	if want, err := PlanHash(plan); err != nil || !isHex64(plan["plan_sha256"]) || plan["plan_sha256"] != want {
+		return evidence.NewEvidenceError("plan_content_hash_mismatch")
+	}
+	return nil
+}
+
 func workloadBudgetNums(workload map[string]any) (int64, pyNum, pyNum, error) {
 	proto, ok := asMap(workload["protocol"])
 	if !ok {
 		return 0, pyNum{}, pyNum{}, planContractErr("workload.protocol", "invalid type or non-finite number")
 	}
-	var limit int64
+	limit := intAt(proto, "max_requests")
 	if proto["kind"] == "fixed" {
 		cases, _ := asSlice(proto["case_ids"])
 		limit = int64(len(cases))
-	} else {
-		limit, _ = asInt64(proto["max_requests"])
 	}
-	timeout, ok1 := toPyNum(workload["timeout_seconds"])
-	overhead, ok2 := toPyNum(workload["overhead_budget_seconds"])
-	if !ok1 {
-		return 0, pyNum{}, pyNum{}, planContractErr("workload.timeout_seconds", "invalid type or non-finite number")
+	timeout, e1 := reqPyNum(workload, "timeout_seconds", "workload.timeout_seconds")
+	overhead, e2 := reqPyNum(workload, "overhead_budget_seconds", "workload.overhead_budget_seconds")
+	if err := firstErr(e1, e2); err != nil {
+		return 0, pyNum{}, pyNum{}, err
 	}
-	if !ok2 {
-		return 0, pyNum{}, pyNum{}, planContractErr("workload.overhead_budget_seconds", "invalid type or non-finite number")
-	}
-	reqSec := mulPyNum(pyNum{i: limit, f: float64(limit)}, timeout)
+	reqSec := pyInt(limit).mul(timeout)
 	activeSec := reqSec
 	if proto["kind"] != "fixed" {
-		dur, okD := toPyNum(proto["duration_seconds"])
-		drain, okDr := toPyNum(proto["drain_timeout_seconds"])
-		if !okD || !okDr {
-			return 0, pyNum{}, pyNum{}, planContractErr("workload.protocol", "invalid type or non-finite number")
+		dur, e1 := reqPyNum(proto, "duration_seconds", "workload.protocol")
+		drain, e2 := reqPyNum(proto, "drain_timeout_seconds", "workload.protocol")
+		if err := firstErr(e1, e2); err != nil {
+			return 0, pyNum{}, pyNum{}, err
 		}
-		activeSec = addPyNum(dur, drain)
+		activeSec = dur.add(drain)
 	}
-	return limit, reqSec, addPyNum(activeSec, overhead), nil
+	return limit, reqSec, activeSec.add(overhead), nil
 }
 
-// WorkloadBudget mirrors contracts/plan_math.py:workload_budget.
 func WorkloadBudget(workload map[string]any) (int64, any, any, error) {
 	lim, req, tot, err := workloadBudgetNums(workload)
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	return lim, req.toAny(), tot.toAny(), nil
+	return lim, req.toAny(), tot.toAny(), err
 }
 
-// ComparisonOverhead computes the declared trial overhead budget in seconds.
 func ComparisonOverhead(cfg map[string]any, count int) (any, error) {
 	n, err := comparisonOverheadNum(cfg, int64(count))
-	if err != nil {
-		return nil, err
+	return n.toAny(), err
+}
+
+func trialOverheadNums(cfg map[string]any, aux, idle int64) (pyNum, pyNum, error) {
+	ex, ok1 := asMap(cfg["execution"])
+	tel, ok2 := asMap(cfg["telemetry"])
+	if !ok1 {
+		return pyNum{}, pyNum{}, planContractErr("config.execution", "required field missing")
 	}
-	return n.toAny(), nil
+	if !ok2 {
+		return pyNum{}, pyNum{}, planContractErr("config.telemetry", "required field missing")
+	}
+	timeout, e1 := reqPyNum(ex, "timeout_seconds", "config.execution.timeout_seconds")
+	idleWait, e2 := reqPyNum(ex, "idle_wait_seconds", "config.execution.idle_wait_seconds")
+	baseline, e3 := reqPyNum(tel, "baseline_seconds", "config.telemetry.baseline_seconds")
+	return timeout, pyInt(aux).mul(timeout).add(pyInt(idle).mul(idleWait)).add(baseline), firstErr(e1, e2, e3)
 }
 
 func comparisonOverheadNum(cfg map[string]any, count int64) (pyNum, error) {
@@ -121,92 +124,52 @@ func comparisonOverheadNum(cfg map[string]any, count int64) (pyNum, error) {
 	if !ok {
 		return pyNum{}, planContractErr("config.execution", "required field missing")
 	}
-	tel, ok := asMap(cfg["telemetry"])
-	if !ok {
-		return pyNum{}, planContractErr("config.telemetry", "required field missing")
-	}
 	warmup, ok := asInt64(ex["warmup_count"])
-	if !ok || !isStrictInt(ex["warmup_count"]) {
+	if !ok {
 		return pyNum{}, planContractErr("config.execution.warmup_count", "invalid type or non-finite number")
 	}
-	timeout, okT := toPyNum(ex["timeout_seconds"])
-	idleWait, okI := toPyNum(ex["idle_wait_seconds"])
-	baseline, okB := toPyNum(tel["baseline_seconds"])
-	if !okT {
-		return pyNum{}, planContractErr("config.execution.timeout_seconds", "invalid type or non-finite number")
-	}
-	if !okI {
-		return pyNum{}, planContractErr("config.execution.idle_wait_seconds", "invalid type or non-finite number")
-	}
-	if !okB {
-		return pyNum{}, planContractErr("config.telemetry.baseline_seconds", "invalid type or non-finite number")
-	}
-	aux := 2 + warmup
-	idle := count + aux + 1
-	return addPyNum(addPyNum(mulPyNum(pyNum{i: aux, f: float64(aux)}, timeout), mulPyNum(pyNum{i: idle, f: float64(idle)}, idleWait)), baseline), nil
+	_, overhead, err := trialOverheadNums(cfg, 2+warmup, count+3+warmup)
+	return overhead, err
 }
 
 func validateBundleForPlan(bundle map[string]any) ([]byte, error) {
-	if bundle == nil || !isStrictInt(bundle["schema_version"]) {
-		return nil, planContractErr("bundle.schema_version", "unsupported schema version; explicit migration required")
-	}
-	if iv, ok := asInt64(bundle["schema_version"]); !ok || iv != SchemaVersion {
-		return nil, planContractErr("bundle.schema_version", "unsupported schema version; explicit migration required")
+	if err := checkSchemaVer(bundle, "bundle"); err != nil {
+		return nil, err
 	}
 	raw, err := canonicaljson.MarshalCompact(bundle)
 	if err != nil {
 		return nil, planContractErr("bundle", "invalid type or non-finite number")
 	}
-	if _, err := bundles.ValidateBundleBytes(raw); err != nil {
-		return nil, err
-	}
-	return raw, nil
-}
-
-func newUUIDv4Hex() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("generate uuid: %w", err)
-	}
-	b[6], b[8] = (b[6]&0x0f)|0x40, (b[8]&0x3f)|0x80
-	return hex.EncodeToString(b[:]), nil
+	_, err = bundles.ValidateBundleBytes(raw)
+	return raw, err
 }
 
 func normalizeIntValue(v any) any {
-	if isStrictInt(v) {
-		if iv, ok := asInt64(v); ok {
-			return iv
-		}
+	if iv, ok := asInt64(v); ok {
+		return iv
 	}
 	return deepCopyValue(v)
 }
 
 func buildFixedWorkloadDef(wid, cfgPath, cfgSHA, bndPath, bndSHA string, cfg, bundle map[string]any, caseIDs []string) (map[string]any, int64, pyNum, error) {
 	limit := int64(len(caseIDs))
-	overhead, err := comparisonOverheadNum(cfg, limit)
-	if err != nil {
+	overhead, e1 := comparisonOverheadNum(cfg, limit)
+	timeout, e2 := reqPyNum(mapAt(cfg, "execution"), "timeout_seconds", "config.execution.timeout_seconds")
+	if err := firstErr(e1, e2); err != nil {
 		return nil, 0, pyNum{}, err
 	}
-	timeout, ok := toPyNum(asMapOrEmpty(cfg["execution"])["timeout_seconds"])
-	if !ok {
-		return nil, 0, pyNum{}, planContractErr("config.execution.timeout_seconds", "invalid type or non-finite number")
-	}
 	purpose := "quality"
-	if stringVal(bundle["task_protocol"]) == "performance" {
+	if strAt(bundle, "task_protocol") == "performance" {
 		purpose = "performance"
 	}
-	def := map[string]any{
-		"workload_id": wid, "purpose": purpose,
-		"config": map[string]any{"path": cfgPath, "sha256": cfgSHA},
-		"bundle": map[string]any{"path": bndPath, "sha256": bndSHA},
-		"protocol": map[string]any{"kind": "fixed", "case_ids": stringSliceToAny(caseIDs)},
-		"repeats": int64(1), "timeout_seconds": timeout.toAny(), "overhead_budget_seconds": overhead.toAny(),
-		"input_target_tokens": nil, "output_budget_tokens": normalizeIntValue(asMapOrEmpty(cfg["generation"])["max_tokens"]),
-	}
-	return def, limit, addPyNum(mulPyNum(pyNum{i: limit, f: float64(limit)}, timeout), overhead), nil
+	return map[string]any{
+		"workload_id": wid, "purpose": purpose, "config": map[string]any{"path": cfgPath, "sha256": cfgSHA}, "bundle": map[string]any{"path": bndPath, "sha256": bndSHA},
+		"protocol": map[string]any{"kind": "fixed", "case_ids": stringSliceToAny(caseIDs)}, "repeats": int64(1),
+		"timeout_seconds": timeout.toAny(), "overhead_budget_seconds": overhead.toAny(), "input_target_tokens": nil,
+		"output_budget_tokens": normalizeIntValue(mapAt(cfg, "generation")["max_tokens"]),
+	}, limit, pyInt(limit).mul(timeout).add(overhead), nil
 }
 
-// CompilePlan compiles an experiment document into a verified trial plan.
 func CompilePlan(experiment map[string]any) (map[string]any, error) {
 	if err := requireInput(experiment, "experiment"); err != nil {
 		return nil, err
@@ -215,63 +178,50 @@ func CompilePlan(experiment map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	workloads, _ := asSlice(experiment["workloads"])
-	if experiment["capacity_stop"] != nil {
-		for _, rw := range workloads {
-			w := asMapOrEmpty(rw)
-			if asMapOrEmpty(w["protocol"])["kind"] != "fixed" || w["purpose"] != "performance" || w["input_target_tokens"] == nil {
-				return nil, planContractErr("experiment.capacity_stop", "requires fixed performance length workloads")
-			}
-		}
+	if experiment["capacity_stop"] != nil && slices.ContainsFunc(workloads, func(rw any) bool {
+		w := asMapOrEmpty(rw)
+		return mapAt(w, "protocol")["kind"] != "fixed" || w["purpose"] != "performance" || w["input_target_tokens"] == nil
+	}) {
+		return nil, planContractErr("experiment.capacity_stop", "requires fixed performance length workloads")
 	}
-	maxReqs, _ := asInt64(asMapOrEmpty(experiment["budget"])["max_requests"])
-	ex := asMapOrEmpty(experiment["execution"])
-	orderMode, expID := stringVal(ex["order"]), stringVal(experiment["experiment_id"])
-	seedInt, _ := asInt64(ex["seed"])
-
-	trials := make([]any, 0)
+	maxReqs, ex := intAt(mapAt(experiment, "budget"), "max_requests"), mapAt(experiment, "execution")
+	orderMode, expID, seedInt := strAt(ex, "order"), strAt(experiment, "experiment_id"), intAt(ex, "seed")
+	var trials []any
 	var entries, sumReqLimit int64
 	var sumReqSec, sumTotSec pyNum
 	for _, rw := range workloads {
 		w := asMapOrEmpty(rw)
-		wid := stringVal(w["workload_id"])
-		repeats, _ := asInt64(w["repeats"])
-		cases, _ := stringSlice(asMapOrEmpty(w["protocol"])["case_ids"])
+		wid, repeats := strAt(w, "workload_id"), intAt(w, "repeats")
+		cases, _ := stringSlice(mapAt(w, "protocol")["case_ids"])
 		var explicitOrders [][]string
 		if rawExp := w["repeat_case_orders"]; rawExp != nil {
 			sl, _ := asSlice(rawExp)
 			if int64(len(sl)) != repeats {
 				return nil, planContractErr("experiment.workloads.repeat_case_orders", "one exact permutation per repeat required")
 			}
-			sortedCases := slices.Clone(cases)
-			sort.Strings(sortedCases)
 			explicitOrders = make([][]string, len(sl))
 			for idx, ro := range sl {
-				ord, ok := stringSlice(ro)
-				sortedOrd := slices.Clone(ord)
-				sort.Strings(sortedOrd)
-				if !ok || !slices.Equal(sortedOrd, sortedCases) {
+				if ord, ok := stringSlice(ro); !ok || checkUniqueStrings(ord, "") != nil || !sameStringSet(ord, cases) {
 					return nil, planContractErr("experiment.workloads.repeat_case_orders", "one exact permutation per repeat required")
+				} else {
+					explicitOrders[idx] = ord
 				}
-				explicitOrders[idx] = ord
 			}
 		}
 		entries += int64(len(cases)) * repeats
-		if entries > 100_000 {
-			return nil, planContractErr("experiment.workloads", "plan case expansion limit exceeded")
-		}
 		limit, reqSec, totSec, err := workloadBudgetNums(w)
 		if err != nil {
 			return nil, err
 		}
-		if sumReqLimit+limit*repeats > maxReqs {
-			return nil, planContractErr("experiment.budget.max_requests", "request budget exceeded")
+		if err := runChecks([]contractCheck{
+			{entries <= 100_000, "experiment.workloads", "plan case expansion limit exceeded"},
+			{sumReqLimit+limit*repeats <= maxReqs, "experiment.budget.max_requests", "request budget exceeded"},
+			{int64(len(trials))+repeats <= 10_000, "experiment.workloads.repeats", "plan expansion limit exceeded"},
+		}); err != nil {
+			return nil, err
 		}
-		if int64(len(trials))+repeats > 10_000 {
-			return nil, planContractErr("experiment.workloads.repeats", "plan expansion limit exceeded")
-		}
-		for rep := int64(0); rep < repeats; rep++ {
-			key := fmt.Sprintf("%s:%s:%d", expID, wid, rep)
-			order := slices.Clone(cases)
+		for rep := range repeats {
+			key, order := fmt.Sprintf("%s:%s:%d", expID, wid, rep), slices.Clone(cases)
 			if explicitOrders != nil {
 				order = slices.Clone(explicitOrders[rep])
 			} else if orderMode == "seeded" {
@@ -282,11 +232,9 @@ func CompilePlan(experiment map[string]any) (map[string]any, error) {
 			trials = append(trials, map[string]any{
 				"trial_id": "trial-" + hex.EncodeToString(idSum[:])[:32], "workload_id": wid, "repeat_index": rep,
 				"case_order": stringSliceToAny(order), "request_limit": limit,
-				"request_budget_seconds": reqSec.toAny(), "total_budget_seconds": totSec.toAny(),
-				"requires_service_handoff": true,
+				"request_budget_seconds": reqSec.toAny(), "total_budget_seconds": totSec.toAny(), "requires_service_handoff": true,
 			})
-			sumReqLimit += limit
-			sumReqSec, sumTotSec = addPyNum(sumReqSec, reqSec), addPyNum(sumTotSec, totSec)
+			sumReqLimit, sumReqSec, sumTotSec = sumReqLimit+limit, sumReqSec.add(reqSec), sumTotSec.add(totSec)
 		}
 	}
 	return sealAndValidatePlan(map[string]any{
@@ -303,16 +251,9 @@ func sealAndValidatePlan(plan map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	plan["plan_sha256"] = digest
-	if err := evidence.RequireCore(plan, "plan"); err != nil {
-		return nil, err
-	}
-	if err := evidence.RequireCore(plan["experiment"], "experiment"); err != nil {
-		return nil, err
-	}
-	return plan, validatePlanDocument(plan)
+	return plan, firstErr(evidence.RequireCore(plan, "plan"), evidence.RequireCore(plan["experiment"], "experiment"), validatePlanDocument(plan))
 }
 
-// CompileSinglePlan freezes an in-memory single-service workload into a trial plan.
 func CompileSinglePlan(cfg, bundle map[string]any, experimentID string) (map[string]any, error) {
 	if err := validateConfigDocument("config", cfg); err != nil {
 		return nil, err
@@ -325,34 +266,29 @@ func CompileSinglePlan(cfg, bundle map[string]any, experimentID string) (map[str
 	if err != nil {
 		return nil, err
 	}
-	rawCases, _ := asSlice(bundle["cases"])
-	caseIDs := make([]string, len(rawCases))
-	for i, rc := range rawCases {
-		caseIDs[i] = stringVal(asMapOrEmpty(rc)["case_id"])
-	}
-	workload, count, maxWall, err := buildFixedWorkloadDef("single", "config.frozen.json", evidence.SHA256Bytes(cfgBytes), "bundle.json", evidence.SHA256Bytes(bundleBytes), cfg, bundle, caseIDs)
+	workload, count, maxWall, err := buildFixedWorkloadDef("single", "config.frozen.json", evidence.SHA256Bytes(cfgBytes), "bundle.json", evidence.SHA256Bytes(bundleBytes), cfg, bundle, extractCaseIDs(bundle))
 	if err != nil {
 		return nil, err
 	}
 	if experimentID == "" {
-		u, err := newUUIDv4Hex()
-		if err != nil {
-			return nil, err
+		var b [16]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return nil, fmt.Errorf("generate uuid: %w", err)
 		}
-		experimentID = "single-" + u
+		b[6], b[8] = (b[6]&0x0f)|0x40, (b[8]&0x3f)|0x80
+		experimentID = "single-" + hex.EncodeToString(b[:])
 	}
-	outCfg := asMapOrEmpty(cfg["output"])
+	outCfg := mapAt(cfg, "output")
 	experiment := map[string]any{
 		"schema_version": int64(SchemaVersion), "experiment_id": experimentID, "name": "Single service measurement",
-		"definition_versions": DefaultDefinitionVersions(), "execution": FixedSerialExecution(),
-		"comparison": map[string]any{"mode": "side-by-side", "factor": nil},
-		"budget":     map[string]any{"max_requests": count, "max_wall_seconds": maxWall.toAny(), "min_disk_bytes": normalizeIntValue(outCfg["min_disk_bytes"]), "min_available_memory_bytes": normalizeIntValue(outCfg["min_available_memory_bytes"])},
-		"workloads":  []any{workload},
+		"definition_versions": DefaultDefinitionVersions(), "execution": FixedSerialExecution(), "comparison": map[string]any{"mode": "side-by-side", "factor": nil},
+		"budget":    map[string]any{"max_requests": count, "max_wall_seconds": maxWall.toAny(), "min_disk_bytes": normalizeIntValue(outCfg["min_disk_bytes"]), "min_available_memory_bytes": normalizeIntValue(outCfg["min_available_memory_bytes"])},
+		"workloads": []any{workload},
 	}
 	if IsLocalConfig(cfg) {
-		experiment["safety"] = LocalSafety(asMapOrEmpty(cfg["safety"]))
+		experiment["safety"] = LocalSafety(mapAt(cfg, "safety"))
 	}
-	if envAdm, exists := asMapOrEmpty(cfg["conditions"])["environment_admission"]; exists {
+	if envAdm, exists := mapAt(cfg, "conditions")["environment_admission"]; exists {
 		experiment["environment_admission"] = deepCopyValue(envAdm)
 	}
 	return CompilePlan(experiment)
@@ -367,10 +303,11 @@ func freezeSideConfig(orig map[string]any, bundleRel string) (map[string]any, []
 		cfgExec["require_fresh_process"] = true
 	}
 	payload, err := canonicaljson.MarshalCompact(cfgCopy)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	return cfgCopy, payload, evidence.SHA256Bytes(payload), nil
+	return cfgCopy, payload, evidence.SHA256Bytes(payload), err
+}
+
+func sanitizeExpIDPart(s string) string {
+	return cmp.Or(strings.Trim(experimentIDSanitizeRe.ReplaceAllString(s, "-"), "-"), "engine")
 }
 
 func deriveExperimentID(override string, hasOverride bool, defaultID string) (string, error) {
@@ -380,10 +317,17 @@ func deriveExperimentID(override string, hasOverride bool, defaultID string) (st
 		}
 		return override, nil
 	}
-	if len(defaultID) > 128 {
-		return defaultID[:128], nil
+	return defaultID[:min(len(defaultID), 128)], nil
+}
+
+func resolveNewPlanDest(dest, field string) (string, error) {
+	if dest == "" {
+		return "", nil
 	}
-	return defaultID, nil
+	if _, err := os.Stat(dest); err == nil {
+		return "", planContractErr(field, "output directory must not exist")
+	}
+	return evidence.ResolvePath(dest)
 }
 
 func stageExperimentAndWrite(prefix, expName string, files map[string][]byte, experiment map[string]any, origin, destination string, verify func(*FrozenPlan) error) (map[string]any, error) {
@@ -392,22 +336,16 @@ func stageExperimentAndWrite(prefix, expName string, files map[string][]byte, ex
 		return nil, err
 	}
 	defer os.RemoveAll(tmpDir)
-	root := filepath.Join(tmpDir, "source")
-	if err := os.MkdirAll(root, 0o755); err != nil {
+	root, sourcePath := filepath.Join(tmpDir, "source"), filepath.Join(tmpDir, "source", expName)
+	expBytes, err := canonicaljson.MarshalCompact(experiment)
+	if err = firstErr(err, os.MkdirAll(root, 0o755)); err != nil {
 		return nil, err
 	}
+	files[expName] = expBytes
 	for name, raw := range files {
 		if err := os.WriteFile(filepath.Join(root, name), raw, 0o644); err != nil {
 			return nil, err
 		}
-	}
-	expBytes, err := canonicaljson.MarshalCompact(experiment)
-	if err != nil {
-		return nil, err
-	}
-	sourcePath := filepath.Join(root, expName)
-	if err := os.WriteFile(sourcePath, expBytes, 0o644); err != nil {
-		return nil, err
 	}
 	if verify != nil {
 		previewDir := filepath.Join(tmpDir, "plan")
@@ -430,4 +368,64 @@ func stageExperimentAndWrite(prefix, expName string, files map[string][]byte, ex
 		return plan, err
 	}
 	return WritePlan(sourcePath, destination, origin)
+}
+
+func pySeededShuffle(seedBytes []byte, items []string) {
+	if len(items) <= 1 {
+		return
+	}
+	h := sha512.Sum512(seedBytes)
+	combined := append(slices.Clone(seedBytes), h[:]...)
+	padded := make([]byte, ((len(combined)+3)/4)*4)
+	copy(padded[len(padded)-len(combined):], combined)
+	key := make([]uint32, len(padded)/4)
+	for i := range key {
+		key[i] = binary.BigEndian.Uint32(padded[len(padded)-(i+1)*4:])
+	}
+	for len(key) > 1 && key[len(key)-1] == 0 {
+		key = key[:len(key)-1]
+	}
+	var mt [624]uint32
+	mt[0] = 19650218
+	for i := 1; i < 624; i++ {
+		mt[i] = 1812433253*(mt[i-1]^(mt[i-1]>>30)) + uint32(i)
+	}
+	i, j := 1, 0
+	step := func() {
+		if i++; i >= 624 {
+			mt[0], i = mt[623], 1
+		}
+	}
+	for k := max(624, len(key)); k > 0; k-- {
+		mt[i] = (mt[i] ^ ((mt[i-1] ^ (mt[i-1] >> 30)) * 1664525)) + key[j] + uint32(j)
+		step()
+		j = (j + 1) % len(key)
+	}
+	for k := 623; k > 0; k-- {
+		mt[i] = (mt[i] ^ ((mt[i-1] ^ (mt[i-1] >> 30)) * 1566083941)) - uint32(i)
+		step()
+	}
+	mt[0] = 0x80000000
+	mti := 624
+	for idx := len(items) - 1; idx >= 1; idx-- {
+		k := bits.Len(uint(idx + 1))
+		for {
+			if mti >= 624 {
+				for kk := range 624 {
+					y := (mt[kk] & 0x80000000) | (mt[(kk+1)%624] & 0x7fffffff)
+					mt[kk] = mt[(kk+397)%624] ^ (y >> 1) ^ ((y & 1) * 0x9908b0df)
+				}
+				mti = 0
+			}
+			y := mt[mti]
+			mti++
+			y ^= y >> 11
+			y ^= (y << 7) & 0x9d2c5680
+			y ^= (y << 15) & 0xefc60000
+			if r := int((y ^ (y >> 18)) >> uint(32-k)); r <= idx {
+				items[idx], items[r] = items[r], items[idx]
+				break
+			}
+		}
+	}
 }

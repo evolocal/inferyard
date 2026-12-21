@@ -28,10 +28,7 @@ const (
 	pausedNotificationMinRemaining      = 500 * time.Millisecond
 )
 
-var (
-	notifStackEase  = ui.CubicBezier(0.32, 0.72, 0, 1)
-	toastResizeEase = ui.CubicBezier(0.32, 0.72, 0, 1)
-)
+var toastResizeEase = ui.CubicBezier(0.32, 0.72, 0, 1)
 
 // --- Notification center state & lifecycle ---
 
@@ -43,55 +40,40 @@ type notificationAction struct {
 	Label   string
 	OnClick func()
 }
-
 type studioNotification struct {
-	ID, Key, Title, Body     string
-	Kind                     design.StateKind
-	CreatedAt                time.Time
-	AutoDismissAfter         time.Duration
-	NeedsDecision            bool
-	VisibleOnScreen, Handled bool
-	Read, Announced          bool
-	Secondary, Primary       *notificationAction
-	screenElapsed            time.Duration
-	screenLastTick           time.Time
+	ID, Key, Title, Body                                     string
+	Kind                                                     design.StateKind
+	CreatedAt, screenLastTick                                time.Time
+	AutoDismissAfter, screenElapsed                          time.Duration
+	NeedsDecision, VisibleOnScreen, Handled, Read, Announced bool
+	Secondary, Primary                                       *notificationAction
 }
 
 func (n *studioNotification) screenDuration() time.Duration {
-	if n.AutoDismissAfter > 0 {
-		return n.AutoDismissAfter
-	}
-	return pick(notificationIsAttention(n.Kind, n.NeedsDecision), attentionNotificationScreenDuration, defaultNotificationScreenDuration)
+	return cmp.Or(n.AutoDismissAfter, pick(notificationIsAttention(n.Kind, n.NeedsDecision), attentionNotificationScreenDuration, defaultNotificationScreenDuration))
 }
 
 type notificationCenter struct {
-	items                                          []*studioNotification
-	nextID                                         uint64
-	tappedExpanded, hoverExpanded, hoverSuppressed bool
-	engagedInExpanded, wasStackHovered             bool
-	wasStackFocused, screenPaused, bellOpen        bool
-	hoverEnteredAt, focusEnteredAt, graceStartedAt time.Time
-	lastWindowTitle                                string
-	notifiedIneligible                             map[string]string
+	items                                                                              []*studioNotification
+	nextID                                                                             uint64
+	tappedExpanded, hoverExpanded, hoverSuppressed, engagedInExpanded, wasStackHovered bool
+	wasStackFocused, screenPaused, bellOpen                                            bool
+	hoverEnteredAt, focusEnteredAt, graceStartedAt                                     time.Time
+	lastWindowTitle                                                                    string
+	notifiedIneligible                                                                 map[string]string
 }
 
 func (nc *notificationCenter) collapseStack() {
 	nc.tappedExpanded, nc.hoverExpanded, nc.engagedInExpanded, nc.graceStartedAt = false, false, false, time.Time{}
 }
-
 func (nc *notificationCenter) resetStackExpansion() {
 	nc.collapseStack()
-	nc.hoverSuppressed, nc.wasStackHovered, nc.wasStackFocused = false, false, false
-	nc.hoverEnteredAt, nc.focusEnteredAt = time.Time{}, time.Time{}
+	nc.hoverSuppressed, nc.wasStackHovered, nc.wasStackFocused, nc.hoverEnteredAt, nc.focusEnteredAt = false, false, false, time.Time{}, time.Time{}
 }
-
 func (s *viewState) notifications() *notificationCenter {
-	if s.notifs == nil {
-		s.notifs = &notificationCenter{}
-	}
+	emitIf(s.notifs == nil, func() { s.notifs = &notificationCenter{} })
 	return s.notifs
 }
-
 func (s *viewState) effectiveNotificationMode() string {
 	return core.NormalizeNotificationMode(s.notificationMode)
 }
@@ -101,70 +83,50 @@ func (s *viewState) osNotificationMode() string {
 	}
 	return s.effectiveNotificationMode()
 }
-
 func (s *viewState) pushNotification(n studioNotification) {
-	mode := s.effectiveNotificationMode()
-	if mode == core.NotificationModeMuted || (mode == core.NotificationModeErrors && !notificationIsAttention(n.Kind, n.NeedsDecision)) {
+	if mode := s.effectiveNotificationMode(); mode == core.NotificationModeMuted || (mode == core.NotificationModeErrors && !notificationIsAttention(n.Kind, n.NeedsDecision)) {
 		return
 	}
 	nc := s.notifications()
-	if n.CreatedAt.IsZero() {
-		n.CreatedAt = time.Now()
-	}
+	emitIf(n.CreatedAt.IsZero(), func() { n.CreatedAt = time.Now() })
 	if n.Key != "" {
 		for _, ex := range nc.items {
 			if ex.Key == n.Key && !ex.Handled {
 				same := ex.Title == n.Title && ex.Body == n.Body && ex.Kind == n.Kind
-				ex.Title, ex.Body, ex.Kind, ex.CreatedAt = n.Title, n.Body, n.Kind, n.CreatedAt
-				ex.AutoDismissAfter, ex.NeedsDecision, ex.Primary, ex.Secondary = n.AutoDismissAfter, n.NeedsDecision, n.Primary, n.Secondary
-				if !same || ex.VisibleOnScreen {
+				ex.Title, ex.Body, ex.Kind, ex.CreatedAt, ex.AutoDismissAfter, ex.NeedsDecision, ex.Primary, ex.Secondary = n.Title, n.Body, n.Kind, n.CreatedAt, n.AutoDismissAfter, n.NeedsDecision, n.Primary, n.Secondary
+				emitIf(!same || ex.VisibleOnScreen, func() {
 					ex.VisibleOnScreen, ex.Read, ex.Announced, ex.screenElapsed, ex.screenLastTick = true, false, false, 0, time.Time{}
-				}
+				})
 				s.syncWindowTitle()
 				return
 			}
 		}
 	}
 	nc.nextID++
-	n.ID = cmp.Or(n.ID, fmt.Sprintf("notif-%d", nc.nextID))
-	n.VisibleOnScreen, n.screenElapsed, n.screenLastTick = true, 0, time.Time{}
+	n.ID, n.VisibleOnScreen, n.screenElapsed, n.screenLastTick = cmp.Or(n.ID, fmt.Sprintf("notif-%d", nc.nextID)), true, 0, time.Time{}
 	nc.items = append([]*studioNotification{&n}, nc.items...)
-	if len(nc.items) > 40 {
-		nc.items = nc.items[:40]
-	}
+	emitIf(len(nc.items) > 40, func() { nc.items = nc.items[:40] })
 	s.syncWindowTitle()
 }
-
 func markNotificationDone(item *studioNotification) {
 	item.VisibleOnScreen, item.screenLastTick, item.Read, item.Handled = false, time.Time{}, true, true
 }
-
 func (s *viewState) dismissNotificationByKey(key string) {
 	if key == "" {
 		return
 	}
 	changed := false
 	for _, it := range s.notifications().items {
-		if it.Key == key && !it.Handled {
-			markNotificationDone(it)
-			changed = true
-		}
+		emitIf(it.Key == key && !it.Handled, func() { markNotificationDone(it); changed = true })
 	}
-	if changed {
-		s.syncWindowTitle()
-	}
+	emitIf(changed, s.syncWindowTitle)
 }
-
 func (s *viewState) dismissNotification(id string) {
-	for _, it := range s.notifications().items {
-		if it.ID == id {
-			markNotificationDone(it)
-			break
-		}
+	if idx := slices.IndexFunc(s.notifications().items, func(it *studioNotification) bool { return it.ID == id }); idx >= 0 {
+		markNotificationDone(s.notifications().items[idx])
 	}
 	s.syncWindowTitle()
 }
-
 func (nc *notificationCenter) hideScreenItems() {
 	for _, it := range nc.items {
 		it.VisibleOnScreen, it.screenLastTick = false, time.Time{}
@@ -172,32 +134,22 @@ func (nc *notificationCenter) hideScreenItems() {
 	nc.resetStackExpansion()
 	nc.screenPaused = false
 }
-
 func (s *viewState) clearNotifications(screenOnly bool) {
 	nc := s.notifications()
 	for _, it := range nc.items {
-		if !screenOnly || it.VisibleOnScreen {
-			markNotificationDone(it)
-		}
+		emitIf(!screenOnly || it.VisibleOnScreen, func() { markNotificationDone(it) })
 	}
 	nc.resetStackExpansion()
 	nc.screenPaused = false
 	s.syncWindowTitle()
 }
-
 func (s *viewState) markAllNotificationsRead() { s.clearNotifications(false) }
-
 func expireScreenNotification(it *studioNotification) {
 	it.VisibleOnScreen, it.screenLastTick = false, time.Time{}
-	if !notificationIsAttention(it.Kind, it.NeedsDecision) {
-		it.Read = true
-	}
+	emitIf(!notificationIsAttention(it.Kind, it.NeedsDecision), func() { it.Read = true })
 }
-
-func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int, paused bool) time.Duration {
-	if maxVisible <= 0 {
-		maxVisible = maxVisibleScreenNotifications
-	}
+func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int, paused bool) (nextWake time.Duration) {
+	maxVisible = pick(maxVisible > 0, maxVisible, maxVisibleScreenNotifications)
 	screen := nc.screenItems()
 	if len(screen) == 0 {
 		nc.resetStackExpansion()
@@ -205,34 +157,21 @@ func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int,
 		return 0
 	}
 	tick := func(it *studioNotification) {
-		if !it.screenLastTick.IsZero() {
-			if d := now.Sub(it.screenLastTick); d > 0 {
-				it.screenElapsed += d
-			}
-		}
+		emitIf(!it.screenLastTick.IsZero() && now.Sub(it.screenLastTick) > 0, func() { it.screenElapsed += now.Sub(it.screenLastTick) })
 	}
-	vis := screen
-	var hidden []*studioNotification
-	if len(vis) > maxVisible {
-		hidden, vis = vis[maxVisible:], vis[:maxVisible]
-	}
+	vis, hidden := screen, []*studioNotification(nil)
+	emitIf(len(vis) > maxVisible, func() { hidden, vis = vis[maxVisible:], vis[:maxVisible] })
 	for _, it := range hidden {
-		if !nc.screenPaused {
-			tick(it)
-		}
+		emitIf(!nc.screenPaused, func() { tick(it) })
 		it.screenLastTick = time.Time{}
-		if it.screenElapsed >= it.screenDuration() {
-			expireScreenNotification(it)
-		}
+		emitIf(it.screenElapsed >= it.screenDuration(), func() { expireScreenNotification(it) })
 	}
 	if paused {
 		for _, it := range vis {
-			if !nc.screenPaused {
+			emitIf(!nc.screenPaused, func() {
 				tick(it)
-				if dur := it.screenDuration(); it.screenElapsed >= dur {
-					it.screenElapsed = max(0, dur-pausedNotificationMinRemaining)
-				}
-			}
+				emitIf(it.screenElapsed >= it.screenDuration(), func() { it.screenElapsed = max(0, it.screenDuration()-pausedNotificationMinRemaining) })
+			})
 			it.screenLastTick = time.Time{}
 		}
 		nc.screenPaused = true
@@ -242,22 +181,16 @@ func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int,
 	for _, it := range vis {
 		tick(it)
 		it.screenLastTick = now
-		if it.screenElapsed >= it.screenDuration() {
-			expireScreenNotification(it)
-		}
+		emitIf(it.screenElapsed >= it.screenDuration(), func() { expireScreenNotification(it) })
 	}
 	remList := nc.screenItems()
 	if len(remList) == 0 {
 		nc.resetStackExpansion()
 		return 0
 	}
-	var nextWake time.Duration
 	for _, it := range remList[:min(len(remList), maxVisible)] {
-		if it.screenLastTick.IsZero() {
-			it.screenLastTick = now
-		}
-		rem := it.screenDuration() - it.screenElapsed
-		if rem <= 0 {
+		emitIf(it.screenLastTick.IsZero(), func() { it.screenLastTick = now })
+		if rem := it.screenDuration() - it.screenElapsed; rem <= 0 {
 			expireScreenNotification(it)
 		} else if nextWake == 0 || rem < nextWake {
 			nextWake = rem
@@ -265,15 +198,8 @@ func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int,
 	}
 	return nextWake
 }
-
 func (nc *notificationCenter) filterItems(pred func(*studioNotification) bool) []*studioNotification {
-	out := []*studioNotification{}
-	for _, it := range nc.items {
-		if pred(it) {
-			out = append(out, it)
-		}
-	}
-	return out
+	return retainSlice(nc.items, pred)
 }
 func (nc *notificationCenter) screenItems() []*studioNotification {
 	return nc.filterItems(func(it *studioNotification) bool { return it.VisibleOnScreen && !it.Handled })
@@ -291,9 +217,7 @@ func (nc *notificationCenter) attentionUnreadCount() int {
 }
 func (nc *notificationCenter) markPassiveRead() {
 	for _, it := range nc.items {
-		if !it.Handled && !it.NeedsDecision {
-			it.Read = true
-		}
+		emitIf(!it.Handled && !it.NeedsDecision, func() { it.Read = true })
 	}
 }
 func (s *viewState) visibleAttentionUnreadCount() int {
@@ -305,36 +229,29 @@ func (s *viewState) syncWindowTitle() {
 	if n := s.visibleAttentionUnreadCount(); n > 0 {
 		title = fmt.Sprintf("(%d) %s", n, title)
 	}
-	if title != nc.lastWindowTitle {
-		nc.lastWindowTitle = title
-		if s.win != nil {
-			s.win.SetTitle(title)
-		}
-	}
+	emitIf(title != nc.lastWindowTitle, func() { nc.lastWindowTitle = title; emitIf(s.win != nil, func() { s.win.SetTitle(title) }) })
 }
-
 func runTaskCompletedCleanly(errVal *core.ApiError, exit *core.RunExit) bool {
 	return errVal == nil && (exit == nil || (exit.ExitCode == 0 && (exit.Completeness == nil || *exit.Completeness == "complete")))
 }
-
 func isAttentionCoreEvent(event core.Event) bool {
 	switch event.Type {
 	case "engine.state":
 		p, ok := decodeEventData[struct {
 			Engine struct {
-				State   string `json:"state"`
+				State   string
 				SweepID string `json:"sweep_id"`
-			} `json:"engine"`
+			}
 		}](event.Data)
 		return ok && (p.Engine.State == "orphaned" || (p.Engine.State == "failed" && strings.TrimSpace(p.Engine.SweepID) == ""))
 	case "run.state":
 		p, ok := decodeEventData[struct {
 			Task struct {
-				State   string         `json:"state"`
-				SweepID string         `json:"sweep_id"`
-				Exit    *core.RunExit  `json:"exit"`
-				Error   *core.ApiError `json:"error"`
-			} `json:"task"`
+				State   string
+				SweepID string `json:"sweep_id"`
+				Exit    *core.RunExit
+				Error   *core.ApiError
+			}
 		}](event.Data)
 		return ok && strings.TrimSpace(p.Task.SweepID) == "" && (p.Task.State == "failed" || (p.Task.State == "done" && !runTaskCompletedCleanly(p.Task.Error, p.Task.Exit)))
 	case "download.state":
@@ -347,7 +264,6 @@ func isAttentionCoreEvent(event core.Event) bool {
 		return false
 	}
 }
-
 func (s *viewState) shouldSuppressOSNotification(event core.Event) bool {
 	if s.win != nil && s.win.IsFocused() {
 		return true
@@ -361,7 +277,6 @@ func (s *viewState) shouldSuppressOSNotification(event core.Event) bool {
 		return false
 	}
 }
-
 func relativeNotificationTimeFor(locale string, at time.Time) string {
 	if at.IsZero() {
 		return l10n.T(locale, "notif.time.just_now")
@@ -383,24 +298,17 @@ func relativeNotificationTimeFor(locale string, at time.Time) string {
 func (s *viewState) onAnyPage(pages ...string) bool {
 	return slices.Contains(pages, canonicalPageID(s.selected))
 }
-
-func decodeEventData[T any](raw json.RawMessage) (T, bool) {
-	var v T
+func decodeEventData[T any](raw json.RawMessage) (v T, ok bool) {
 	return v, json.Unmarshal(raw, &v) == nil
 }
-
 func (s *viewState) pushActionNotification(key, title, body string, kind design.StateKind, needsDecision bool, actionLabel string, onClick func()) {
 	n := studioNotification{Key: key, Title: title, Body: body, Kind: kind, NeedsDecision: needsDecision}
-	if actionLabel != "" && onClick != nil {
-		n.Primary = &notificationAction{Label: actionLabel, OnClick: onClick}
-	}
+	emitIf(actionLabel != "" && onClick != nil, func() { n.Primary = &notificationAction{actionLabel, onClick} })
 	s.pushNotification(n)
 }
-
 func (s *viewState) pushNavNotification(key, title, body string, kind design.StateKind, needsDecision bool, actionLabel, page string) {
 	s.pushActionNotification(key, title, body, kind, needsDecision, actionLabel, func() { s.navigateTo(page, "") })
 }
-
 func (s *viewState) ingestCoreEvents(events []core.Event) {
 	syncRuns, syncDownloads, syncChecks, syncChat, deltaOnly, deltaSess := false, false, false, false, true, ""
 	for _, ev := range events {
@@ -430,11 +338,8 @@ func (s *viewState) ingestCoreEvents(events []core.Event) {
 	}
 	s.syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat, deltaSess)
 }
-
 func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat bool, deltaSess string) {
-	if syncRuns {
-		s.syncLiveRunState()
-	}
+	emitIf(syncRuns, s.syncLiveRunState)
 	if s.service == nil {
 		return
 	}
@@ -445,39 +350,23 @@ func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syn
 				applied = s.applyChatSessionDelta(sess, ss, sm, seq)
 			}
 		}
-		if !applied {
-			s.applyChatSnapshot(s.service.ChatSnapshot())
-		}
+		emitIf(!applied, func() { s.applyChatSnapshot(s.service.ChatSnapshot()) })
 	}
-	if syncDownloads {
-		s.downloadEventGen.Add(1)
-		s.downloads = s.service.Downloads()
-	}
-	if syncRuns || syncDownloads {
-		s.updateState.Workloads = s.service.ActiveUpdateWorkloads()
-	}
-	if syncChecks {
-		s.checks = s.service.EngineChecks()
-	}
+	emitIf(syncDownloads, func() { s.downloadEventGen.Add(1); s.downloads = s.service.Downloads() })
+	emitIf(syncRuns || syncDownloads, func() { s.updateState.Workloads = s.service.ActiveUpdateWorkloads() })
+	emitIf(syncChecks, func() { s.checks = s.service.EngineChecks() })
 }
-
 func (s *viewState) syncLiveRunState() {
 	if s.service == nil {
 		return
 	}
 	s.tasks = s.service.RunTasks()
 	s.syncLiveSpeedCurrent(s.tasks)
-	prevID := ""
-	if s.activeRunDetail != nil {
-		prevID = s.activeRunDetail.Task.TaskId
-	}
+	prevID := runTaskDetailID(s.activeRunDetail)
 	if active := activeRunTask(s.tasks); active != nil {
 		if d, e := s.service.RunDetail(active.TaskId); e == nil {
 			s.runProgress, s.activeRunDetail = d.Progress, &d
-			if d.Task.TaskId != prevID && s.detailID == "" {
-				s.resetDetailViewState()
-				s.viewedDetailTaskID = d.Task.TaskId
-			}
+			emitIf(d.Task.TaskId != prevID && s.detailID == "", func() { s.resetDetailViewState(); s.viewedDetailTaskID = d.Task.TaskId })
 			if s.detailID == active.TaskId {
 				s.detail, s.detailError = &d, nil
 				return
@@ -485,10 +374,7 @@ func (s *viewState) syncLiveRunState() {
 		}
 	} else {
 		s.runProgress, s.activeRunDetail = nil, nil
-		if prevID != "" && s.detailID == "" {
-			s.resetDetailViewState()
-			s.viewedDetailTaskID = ""
-		}
+		emitIf(prevID != "" && s.detailID == "", func() { s.resetDetailViewState(); s.viewedDetailTaskID = "" })
 	}
 	if s.detailID != "" {
 		if d, e := s.service.RunDetail(s.detailID); e == nil {
@@ -498,18 +384,17 @@ func (s *viewState) syncLiveRunState() {
 		}
 	}
 }
-
 func (s *viewState) syncLocalNodeDeviceSnapshot() {
-	for i := range s.nodes.snapshots {
-		if s.nodes.snapshots[i].Record.NodeID == core.LocalNodeID {
-			s.nodes.snapshots[i].DeviceSnapshot = s.device
-			s.nodes.snapshots[i].Refreshing = s.device.Refreshing || s.nodes.snapshots[i].AssetsSnapshot.AssetsRefreshing
-			return
-		}
+	if idx := slices.IndexFunc(s.nodes.snapshots, func(n core.NodeSnapshot) bool { return n.Record.NodeID == core.LocalNodeID }); idx >= 0 {
+		s.nodes.snapshots[idx].DeviceSnapshot = s.device
+		s.nodes.snapshots[idx].Refreshing = s.device.Refreshing || s.nodes.snapshots[idx].AssetsSnapshot.AssetsRefreshing
 	}
 }
-
 func (s *viewState) ingestCoreEvent(event core.Event) {
+	syncDevMem := func() {
+		s.syncLocalNodeDeviceSnapshot()
+		s.memorySummary = s.memorySummaryForPool(s.localHardwareMemoryBudget(false))
+	}
 	switch event.Type {
 	case "device.updated":
 		if p, ok := decodeEventData[struct {
@@ -517,13 +402,11 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			CapturedAt *string         `json:"captured_at"`
 			Error      *core.ApiError  `json:"error"`
 		}](event.Data); ok {
-			s.device.Refreshing = false
-			if p.Error == nil && len(p.Snapshot) > 0 {
+			s.device.Refreshing, s.device.LastError = false, p.Error
+			emitIf(p.Error == nil && len(p.Snapshot) > 0, func() {
 				s.device.Snapshot, s.device.CapturedAt, s.device.HostMemoryCapturedAt = p.Snapshot, p.CapturedAt, nil
-			}
-			s.device.LastError = p.Error
-			s.syncLocalNodeDeviceSnapshot()
-			s.memorySummary = s.memorySummaryForPool(s.localHardwareMemoryBudget(false))
+			})
+			syncDevMem()
 		}
 	case "device.memory":
 		if p, ok := decodeEventData[struct {
@@ -531,19 +414,14 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			HostMemoryCapturedAt *string         `json:"host_memory_captured_at"`
 		}](event.Data); ok && len(p.Snapshot) > 0 {
 			s.device.Snapshot, s.device.HostMemoryCapturedAt = p.Snapshot, p.HostMemoryCapturedAt
-			s.syncLocalNodeDeviceSnapshot()
-			s.memorySummary = s.memorySummaryForPool(s.localHardwareMemoryBudget(false))
+			syncDevMem()
 		}
 	case "services.state", "services.memory":
-		if p, ok := decodeEventData[struct {
-			Services []core.EngineState `json:"services"`
-		}](event.Data); ok {
+		if p, ok := decodeEventData[struct{ Services []core.EngineState }](event.Data); ok {
 			s.applyServicesStateEvent(p.Services, event.ID)
 		}
 	case "service.exited":
-		if p, ok := decodeEventData[struct {
-			Notice *core.ServiceExitNotice `json:"notice"`
-		}](event.Data); ok && p.Notice != nil {
+		if p, ok := decodeEventData[struct{ Notice *core.ServiceExitNotice }](event.Data); ok && p.Notice != nil {
 			s.appendExitedNotice(*p.Notice)
 		}
 	case "service.exit_notice_cleared":
@@ -554,10 +432,10 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		}
 	case "report.created":
 		p, ok := decodeEventData[struct {
-			Source string `json:"source"`
+			Source string
 			Report struct {
 				ReportId string `json:"report_id"`
-			} `json:"report"`
+			}
 		}](event.Data)
 		if !ok || p.Source == core.ReportEventSourceSweep || p.Source == core.ReportEventSourceManual || s.onAnyPage("reports", "benchmarks") {
 			return
@@ -573,30 +451,21 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 	case "run.state":
 		p, ok := decodeEventData[struct {
 			Task struct {
-				TaskId     string         `json:"task_id"`
-				Kind       string         `json:"kind"`
-				State      string         `json:"state"`
-				SweepID    string         `json:"sweep_id"`
-				Bundle     *string        `json:"bundle"`
-				AutoReport bool           `json:"auto_report"`
-				Exit       *core.RunExit  `json:"exit"`
-				Error      *core.ApiError `json:"error"`
-			} `json:"task"`
+				TaskId      string `json:"task_id"`
+				Kind, State string
+				SweepID     string `json:"sweep_id"`
+				Bundle      *string
+				AutoReport  bool `json:"auto_report"`
+				Exit        *core.RunExit
+				Error       *core.ApiError
+			}
 		}](event.Data)
-		if !ok || !terminal(p.Task.State) || strings.TrimSpace(p.Task.SweepID) != "" || p.Task.State == "cancelled" {
-			return
-		}
 		t := p.Task
 		cleanDone := runTaskCompletedCleanly(t.Error, t.Exit)
-		if (t.State == "done" && t.AutoReport && cleanDone) || s.onAnyPage("benchmarks") {
+		if !ok || !terminal(t.State) || strings.TrimSpace(t.SweepID) != "" || t.State == "cancelled" || (t.State == "done" && t.AutoReport && cleanDone) || s.onAnyPage("benchmarks") {
 			return
 		}
-		name := l10n.TR("desktop.notif.run.name_default")
-		if t.Kind == "context_speed" {
-			name = l10n.TR("common.context_speed")
-		} else if strings.TrimSpace(emptyText(t.Bundle)) != "" {
-			name = l10n.TRf("desktop.notif.run.name_bundle", "bundle", *t.Bundle)
-		}
+		name := pick(t.Kind == "context_speed", l10n.TR("common.context_speed"), pick(strings.TrimSpace(emptyText(t.Bundle)) != "", l10n.TRf("desktop.notif.run.name_bundle", "bundle", emptyText(t.Bundle)), l10n.TR("desktop.notif.run.name_default")))
 		if t.State == "done" && cleanDone {
 			s.pushActionNotification("run:"+t.TaskId+":done", l10n.TRf("desktop.notif.run.done.title", "name", name), l10n.TR("notif.run.done.body"), design.StateSuccess, false, l10n.TR("notif.action.view_details"), func() {
 				if t.Kind == "context_speed" {
@@ -607,31 +476,25 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 				}
 			})
 		} else if t.State == "done" || t.State == "failed" {
-			suffix := pick(t.State == "failed", ":failed", ":incomplete")
-			s.pushActionNotification("run:"+t.TaskId+suffix, l10n.TRf("desktop.notif.run.failed.title", "name", name), l10n.TR("notif.run.failed.body"), design.StateDanger, true, l10n.TR("notif.action.troubleshoot"), func() {
+			s.pushActionNotification("run:"+t.TaskId+pick(t.State == "failed", ":failed", ":incomplete"), l10n.TRf("desktop.notif.run.failed.title", "name", name), l10n.TR("notif.run.failed.body"), design.StateDanger, true, l10n.TR("notif.action.troubleshoot"), func() {
 				s.navigateTo("benchmarks", "")
-				if t.Kind != "context_speed" {
-					s.selectTask(t.TaskId)
-				}
+				emitIf(t.Kind != "context_speed", func() { s.selectTask(t.TaskId) })
 			})
 		}
 	case "sweep.updated":
 		p, ok := decodeEventData[struct{ ID, State, Label string }](event.Data)
-		if !ok || strings.TrimSpace(p.ID) == "" {
-			return
-		}
 		sid, lbl := strings.TrimSpace(p.ID), strings.TrimSpace(p.Label)
-		if p.State == core.SweepStateRunning || p.State == core.SweepStateCompleted || p.State == core.SweepStateCancelled {
-			s.dismissNotificationByKey("sweep:" + sid + ":interrupted")
-		}
-		if s.onAnyPage("benchmarks") {
+		if !ok || sid == "" {
 			return
 		}
-		if p.State == core.SweepStateCompleted {
-			s.pushActionNotification("sweep:"+sid+":done", l10n.TR("desktop.notif.sweep.done.title"), pick(lbl != "", l10n.TRf("notif.sweep.done.body_label", "label", lbl), l10n.TR("notif.sweep.done.body")), design.StateSuccess, false, l10n.TR("notif.action.view_details"), func() { s.navigateTo("benchmarks", ""); s.openSweep(sid) })
-		} else if p.State == core.SweepStateInterrupted {
-			s.pushActionNotification("sweep:"+sid+":interrupted", l10n.TR("desktop.notif.sweep.interrupted.title"), pick(lbl != "", l10n.TRf("notif.sweep.interrupted.body_label", "label", lbl), l10n.TR("notif.sweep.interrupted.body")), design.StateWarning, true, l10n.TR("notif.action.troubleshoot"), func() { s.navigateTo("benchmarks", ""); s.openSweep(sid) })
-		}
+		emitIf(p.State == core.SweepStateRunning || p.State == core.SweepStateCompleted || p.State == core.SweepStateCancelled, func() { s.dismissNotificationByKey("sweep:" + sid + ":interrupted") })
+		emitIf(!s.onAnyPage("benchmarks") && (p.State == core.SweepStateCompleted || p.State == core.SweepStateInterrupted), func() {
+			done := p.State == core.SweepStateCompleted
+			s.pushActionNotification("sweep:"+sid+pick(done, ":done", ":interrupted"), l10n.TR(pick(done, "desktop.notif.sweep.done.title", "desktop.notif.sweep.interrupted.title")),
+				pick(lbl != "", l10n.TRf(pick(done, "notif.sweep.done.body_label", "notif.sweep.interrupted.body_label"), "label", lbl), l10n.TR(pick(done, "notif.sweep.done.body", "notif.sweep.interrupted.body"))),
+				pick(done, design.StateSuccess, design.StateWarning), !done, l10n.TR(pick(done, "notif.action.view_details", "notif.action.troubleshoot")),
+				func() { s.navigateTo("benchmarks", ""); s.openSweep(sid) })
+		})
 	case "download.state":
 		if p, ok := decodeEventData[struct{ Task core.DownloadTask }](event.Data); ok {
 			s.ingestDownloadStateEvent(p.Task)
@@ -639,11 +502,10 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 	case "engine.state":
 		p, ok := decodeEventData[struct {
 			Engine struct {
-				ServiceID string `json:"service_id"`
-				SweepID   string `json:"sweep_id"`
-				State     string `json:"state"`
-				Origin    string `json:"origin"`
-			} `json:"engine"`
+				ServiceID     string `json:"service_id"`
+				SweepID       string `json:"sweep_id"`
+				State, Origin string
+			}
 		}](event.Data)
 		if !ok {
 			return
@@ -652,33 +514,32 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		failK, orphK := "engine:failed:"+sk, "engine:orphaned:"+sk
 		switch p.Engine.State {
 		case "running":
-			if s.engineStartToastID != "" {
+			emitIf(s.engineStartToastID != "", func() {
 				s.resolveProgressToast(s.engineStartToastID, l10n.TR("common.engine_ready"), "", nil)
 				s.engineStartToastID = ""
-			}
+			})
 			s.dismissNotificationByKey(failK)
 			s.dismissNotificationByKey(orphK)
 		case "stopped":
-			if s.engineStartToastID != "" {
+			emitIf(s.engineStartToastID != "", func() {
 				s.enqueueToast(toastSpec{ID: s.engineStartToastID, CloseOnly: true})
 				s.engineStartToastID = ""
-			}
+			})
 			s.dismissNotificationByKey(orphK)
 		case "failed":
 			hadStart := s.engineStartToastID != ""
-			if hadStart {
+			emitIf(hadStart, func() {
 				s.failProgressToast(s.engineStartToastID, l10n.TR("engine.toast.start_failed"))
 				s.engineStartToastID = ""
-			}
-			if hadStart || strings.TrimSpace(p.Engine.SweepID) != "" || s.onAnyPage("services") {
-				return
-			}
-			toModels := p.Engine.Origin == core.EngineOriginStandalone && s.engineState.State != "failed" && len(s.exitedNotices) == 0 && len(s.standalone.lastErrors) > 0
-			s.pushNavNotification(failK, l10n.TR("desktop.notif.engine.failed.title"), l10n.TR("notif.engine.failed.body"), design.StateDanger, true, l10n.TR(pick(toModels, "common.action.open_models", "sidebar.status.open_services")), pick(toModels, "models", "services"))
+			})
+			emitIf(!hadStart && strings.TrimSpace(p.Engine.SweepID) == "" && !s.onAnyPage("services"), func() {
+				toModels := p.Engine.Origin == core.EngineOriginStandalone && s.engineState.State != "failed" && len(s.exitedNotices) == 0 && len(s.standalone.lastErrors) > 0
+				s.pushNavNotification(failK, l10n.TR("desktop.notif.engine.failed.title"), l10n.TR("notif.engine.failed.body"), design.StateDanger, true, l10n.TR(pick(toModels, "common.action.open_models", "sidebar.status.open_services")), pick(toModels, "models", "services"))
+			})
 		case "orphaned":
-			if !s.onAnyPage("services") {
+			emitIf(!s.onAnyPage("services"), func() {
 				s.pushNavNotification(orphK, l10n.TR("desktop.notif.engine.orphaned.title"), l10n.TR("notif.engine.orphaned.body"), design.StateWarning, true, l10n.TR("notif.action.resolve"), "services")
-			}
+			})
 		}
 	case "update.state":
 		if p, ok := decodeEventData[struct{ Update core.UpdateState }](event.Data); ok {
@@ -709,20 +570,16 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			s.dismissNotificationByKey("engine-check:" + p.Engine)
 			return
 		}
-		if p.Engine != s.engine || p.Eligibility.State != core.EngineCheckIneligible {
-			return
-		}
 		rk := cmp.Or(strings.TrimSpace(p.Eligibility.Reason), "ineligible")
-		if nc.notifiedIneligible[p.Engine] == rk {
+		if p.Engine != s.engine || p.Eligibility.State != core.EngineCheckIneligible || nc.notifiedIneligible[p.Engine] == rk {
 			return
 		}
 		setMap(&nc.notifiedIneligible, p.Engine, rk)
-		if s.remoteView() || !s.onAnyPage("engines") {
+		emitIf(s.remoteView() || !s.onAnyPage("engines"), func() {
 			s.pushNavNotification("engine-check:"+p.Engine, l10n.TR("notif.engine_check.ineligible.title"), l10n.TRf("notif.engine_check.ineligible.body", "engine", p.Engine, "reason", human(p.Eligibility.Reason)), design.StateWarning, true, l10n.TR("notif.action.view_engines"), "engines")
-		}
+		})
 	}
 }
-
 func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 	if task.State != "done" && task.State != "failed" {
 		return
@@ -731,61 +588,40 @@ func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 	if !s.remoteView() && ((isEng && s.onAnyPage("engines")) || (!isEng && s.onAnyPage("models")) || (!failed && s.onAnyPage("overview"))) {
 		return
 	}
-	kind, key := pick(failed, design.StateDanger, design.StateSuccess), "dl:"+task.TaskId+":"+task.State
-	if task.Kind == "engine_update" {
-		target := cmp.Or(strings.TrimSpace(task.DisplayName), strings.TrimSpace(task.OutName))
-		s.pushNavNotification(key, l10n.TR(pick(failed, "notif.engine_update.failed.title", "notif.engine_update.done.title")), l10n.TRf(pick(failed, "notif.engine_update.failed.body", "notif.engine_update.done.body"), "target", target), kind, failed, l10n.TR("notif.action.view_engines"), "engines")
-		return
-	}
-	if !failed {
+	kind, key, name := pick(failed, design.StateDanger, design.StateSuccess), "dl:"+task.TaskId+":"+task.State, cmp.Or(strings.TrimSpace(task.DisplayName), strings.TrimSpace(task.OutName))
+	switch {
+	case task.Kind == "engine_update":
+		s.pushNavNotification(key, l10n.TR(pick(failed, "notif.engine_update.failed.title", "notif.engine_update.done.title")), l10n.TRf(pick(failed, "notif.engine_update.failed.body", "notif.engine_update.done.body"), "target", name), kind, failed, l10n.TR("notif.action.view_engines"), "engines")
+	case !failed:
 		s.pushDownloadDoneNotification(key, task)
-		return
-	}
-	if task.Kind == "polystrata" {
+	case task.Kind == "polystrata":
 		s.pushNavNotification(key, l10n.TR("desktop.notif.download.polystrata.failed.title"), l10n.TRf("notif.download.polystrata.failed.body", "label", cmp.Or(strings.TrimSpace(task.DisplayName), "PolyStrata")), kind, true, l10n.TR("notif.action.view_and_retry"), "engines")
-		return
+	default:
+		kl := l10n.TR(pick(isEng, "common.engine", "common.model"))
+		target := pick(name != "", l10n.TRf("desktop.notif.download.target", "kind", kl, "name", name), kl)
+		s.pushNavNotification(key, l10n.TRf("desktop.notif.download.failed.title", "kind", kl), l10n.TRf("notif.download.failed.body", "target", target), kind, true, l10n.TR("notif.action.view_and_retry"), pick(isEng, "engines", "models"))
 	}
-	kl, page := l10n.TR(pick(isEng, "common.engine", "common.model")), pick(isEng, "engines", "models")
-	target := kl
-	if name := cmp.Or(strings.TrimSpace(task.DisplayName), strings.TrimSpace(task.OutName)); name != "" {
-		target = l10n.TRf("desktop.notif.download.target", "kind", kl, "name", name)
-	}
-	s.pushNavNotification(key, l10n.TRf("desktop.notif.download.failed.title", "kind", kl), l10n.TRf("notif.download.failed.body", "target", target), kind, true, l10n.TR("notif.action.view_and_retry"), page)
 }
 
 // --- Notification Overlay Stack & Cards ---
 
 type notifOverlayState struct {
-	tick          *ui.Signal[uint64]
-	enteredKeys   map[string]struct{}
-	clearShown    bool
-	pendingBump   bool
-	pressObserved bool
+	tick                              *ui.Signal[uint64]
+	enteredKeys                       map[string]struct{}
+	clearShown, pendingBump, pressObs bool
 }
 
 func notifOverlayStateFor() *notifOverlayState {
-	st := pageWindowState("pages.notif_overlay", func() notifOverlayState {
+	st := pageStateOr("pages.notif_overlay", func() notifOverlayState {
 		return notifOverlayState{tick: ui.NewSignal(uint64(0)), enteredKeys: map[string]struct{}{}}
 	})
-	if st == nil {
-		return &notifOverlayState{tick: ui.NewSignal(uint64(0)), enteredKeys: map[string]struct{}{}}
-	}
-	if st.tick == nil {
-		st.tick = ui.NewSignal(uint64(0))
-	}
-	if st.enteredKeys == nil {
-		st.enteredKeys = map[string]struct{}{}
-	}
+	emitIf(st.tick == nil, func() { st.tick = ui.NewSignal(uint64(0)) })
+	emitIf(st.enteredKeys == nil, func() { st.enteredKeys = map[string]struct{}{} })
 	return st
 }
-
 func (st *notifOverlayState) bump() {
-	if st != nil && st.tick != nil {
-		st.pendingBump = false
-		st.tick.Update(func(n uint64) uint64 { return n + 1 })
-	}
+	emitIf(st != nil && st.tick != nil, func() { st.pendingBump = false; st.tick.Update(func(n uint64) uint64 { return n + 1 }) })
 }
-
 func (st *notifOverlayState) bumpAsync(c *ui.Context) {
 	if st == nil || st.tick == nil {
 		return
@@ -801,49 +637,33 @@ func (st *notifOverlayState) bumpAsync(c *ui.Context) {
 		apply()
 		return
 	}
-	if !st.pressObserved {
-		st.pressObserved = true
-		wp, hub := weak.Make(c), activeWindowHub()
-		c.Post(func() {
-			if wp.Value() == nil {
-				return
+	wp := weak.Make(c)
+	emitIf(!st.pressObs, func() {
+		st.pressObs = true
+		hub := activeWindowHub()
+		postIfAlive := func(fn func(*ui.Context)) {
+			if ctx := wp.Value(); ctx != nil {
+				ctx.Post(func() { emitIf(wp.Value() != nil, func() { fn(wp.Value()) }) })
 			}
+		}
+		postIfAlive(func(*ui.Context) {
 			flush := func() {
-				if ctx := wp.Value(); ctx != nil {
-					ctx.Post(func() {
-						if ctx2 := wp.Value(); ctx2 != nil {
-							ctx2.Post(func() {
-								if st.pendingBump && !hub.isPressHeld() {
-									st.bump()
-								}
-							})
-						}
-					})
-				}
+				postIfAlive(func(*ui.Context) {
+					postIfAlive(func(*ui.Context) { emitIf(st.pendingBump && !hub.isPressHeld(), st.bump) })
+				})
 			}
-			design.AddWindowInputObserver(func(ev ui.InputEvent) {
-				if ev.Kind == ui.InputPointerUp {
-					flush()
-				}
-			})
+			design.AddWindowInputObserver(func(ev ui.InputEvent) { emitIf(ev.Kind == ui.InputPointerUp, flush) })
 			design.AddWindowLeaveObserver(flush)
 		})
-	}
-	wp := weak.Make(c)
-	c.Post(func() {
-		if wp.Value() != nil {
-			apply()
-		}
 	})
+	c.Post(func() { emitIf(wp.Value() != nil, apply) })
 }
-
 func scheduleNotifRefresh(c *ui.Context, st *notifOverlayState, wait time.Duration) {
-	if c != nil && st != nil && st.tick != nil && wait > 0 {
+	emitIf(c != nil && st != nil && st.tick != nil && wait > 0, func() {
 		wp := weak.Make(c)
 		ui.OnCleanup(c.After(wait, func() { st.bumpAsync(wp.Value()) }))
-	}
+	})
 }
-
 func estimateNotificationCardHeight(item *studioNotification, cardWidth float32) float32 {
 	if item == nil {
 		return 84
@@ -851,17 +671,10 @@ func estimateNotificationCardHeight(item *studioNotification, cardWidth float32)
 	t := design.TokensOf()
 	textW, h := max(float32(140), cardWidth-t.Card.Padding*2-32-t.Space.Rel.Tight), float32(58)
 	if item.Body != "" {
-		h += max(captionLineHeight(), measureMultiLineHeight(item.Body, t.Type.Caption, textW, 3))
-		if textExceedsMaxLines(item.Body, t.Type.Caption, textW, 3) {
-			h += t.Control.XS + 2
-		}
+		h += max(captionLineHeight(), measureMultiLineHeight(item.Body, t.Type.Caption, textW, 3)) + pick(textExceedsMaxLines(item.Body, t.Type.Caption, textW, 3), t.Control.XS+2, float32(0))
 	}
-	if item.Primary != nil || item.Secondary != nil {
-		h += 38
-	}
-	return h
+	return h + pick(item.Primary != nil || item.Secondary != nil, float32(38), float32(0))
 }
-
 func (s *viewState) studioNotifications() {
 	c := ui.Current()
 	for _, it := range s.notifications().items {
@@ -871,71 +684,55 @@ func (s *viewState) studioNotifications() {
 		}
 	}
 	t, reduced := design.TokensOf(), currentPreferences().ReduceMotion
-	topInset := sidebar.HeaderHeight() + t.Space.Rel.Group
-	cardWidth := min(float32(344), max(240, currentWindowSize().Width-32))
+	topInset, cardWidth := sidebar.HeaderHeight()+t.Space.Rel.Group, min(float32(344), max(240, currentWindowSize().Width-32))
 	st, owner := notifOverlayStateFor(), activeFrameViewState()
-
 	ui.Overlay(func() {
-		ui.Box().Key("studio-notif-overlay").Lang(uiLang()).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Align(style.End), style.Justify(style.Start), style.Padding(topInset, t.Space.Inset.Surface, t.Space.Inset.Surface, t.Space.Inset.Surface)).PassThrough(true).Children(func() {
+		boxOf(func() {
 			ui.DynamicOn(st.tick.Get, func(_ uint64) {
 				if owner != nil {
 					defer owner.bindFrameViewState()()
 				}
 				s.renderNotifOverlayStack(st, cardWidth, reduced)
 			})
-		})
+		}, style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Align(style.End), style.Justify(style.Start), style.Padding(topInset, t.Space.Inset.Surface, t.Space.Inset.Surface, t.Space.Inset.Surface)).Key("studio-notif-overlay").Lang(uiLang()).PassThrough(true)
 	})
 }
-
 func (s *viewState) renderNotifOverlayStack(st *notifOverlayState, cardWidth float32, reduced bool) {
 	c, nc := ui.Current(), s.notifications()
 	screen, coord := nc.screenItems(), design.SyncHoverCoordinator()
-	hovPtr := pageWindowState("notif-stack-hovered", func() bool { return false })
-	focPtr := pageWindowState("notif-stack-focused", func() bool { return false })
-	if len(screen) == 0 {
-		if hovPtr != nil {
-			*hovPtr = false
-		}
-		if focPtr != nil {
-			*focPtr = false
-		}
+	hovPtr, focPtr := pageWindowState("notif-stack-hovered", func() bool { return false }), pageWindowState("notif-stack-focused", func() bool { return false })
+	clearStack := func(el ui.Element) {
 		clear(st.enteredKeys)
 		st.clearShown = false
 		nc.resetStackExpansion()
+		el.Style(style.Height(0)).PassThrough(true)
+	}
+	if len(screen) == 0 {
+		emitIf(hovPtr != nil, func() { *hovPtr = false })
+		emitIf(focPtr != nil, func() { *focPtr = false })
 		nc.screenPaused = false
-		ui.Box().Key("studio-notif-stack").Style(style.Width(cardWidth), style.Height(0)).PassThrough(true)
+		clearStack(ui.Box().Key("studio-notif-stack").Style(style.Width(cardWidth)))
 		return
 	}
 	now, stack, wp := design.FrameNow(), ui.Box().Key("studio-notif-stack").Style(style.Width(cardWidth)).PassThrough(true), weak.Make(c)
-	if hovPtr != nil {
-		stack.OnHover(func(in bool) {
-			if *hovPtr != in {
-				*hovPtr = in
-				st.bumpAsync(wp.Value())
-			}
-		})
-	}
-	if focPtr != nil {
-		watchChanges(stack.FocusWithin, func(f, _ bool) {
-			if *focPtr != f {
-				*focPtr = f
-				st.bumpAsync(wp.Value())
-			}
-		})
-	}
+	emitIf(hovPtr != nil, func() {
+		stack.OnHover(func(in bool) { emitIf(*hovPtr != in, func() { *hovPtr = in; st.bumpAsync(wp.Value()) }) })
+	})
+	emitIf(focPtr != nil, func() {
+		watchChanges(stack.FocusWithin, func(f, _ bool) { emitIf(*focPtr != f, func() { *focPtr = f; st.bumpAsync(wp.Value()) }) })
+	})
 	stackHov, stackFoc := hovPtr != nil && *hovPtr, focPtr != nil && *focPtr
-	if !stackHov {
-		nc.hoverSuppressed, nc.hoverEnteredAt = false, time.Time{}
-	} else if !nc.wasStackHovered {
-		nc.hoverEnteredAt = now
+	trackEdge := func(cur, was bool, ts *time.Time, onFalse func()) {
+		if !cur {
+			*ts = time.Time{}
+			emitIf(onFalse != nil, onFalse)
+		} else if !was {
+			*ts = now
+		}
 	}
-	if !stackFoc {
-		nc.focusEnteredAt = time.Time{}
-	} else if !nc.wasStackFocused {
-		nc.focusEnteredAt = now
-	}
+	trackEdge(stackHov, nc.wasStackHovered, &nc.hoverEnteredAt, func() { nc.hoverSuppressed = false })
+	trackEdge(stackFoc, nc.wasStackFocused, &nc.focusEnteredAt, nil)
 	nc.wasStackHovered, nc.wasStackFocused = stackHov, stackFoc
-
 	vis := screen[:min(len(screen), maxVisibleScreenNotifications)]
 	if len(vis) <= 1 {
 		nc.collapseStack()
@@ -945,28 +742,24 @@ func (s *viewState) renderNotifOverlayStack(st *notifOverlayState, cardWidth flo
 			stack.OverlayShortcut(0, ui.KeyEscape, collapse)
 			stack.OnPressOutside(collapse)
 		} else if !nc.hoverSuppressed {
-			if stackHov {
-				if wait := design.CardOpenDelay - now.Sub(nc.hoverEnteredAt); wait > 0 {
+			tryExpand := func(active bool, entered time.Time, checkFast bool) {
+				if !active || nc.hoverExpanded {
+					return
+				}
+				if wait := design.CardOpenDelay - now.Sub(entered); wait > 0 {
 					scheduleNotifRefresh(c, st, wait)
-				} else if !coord.IsFast(now) {
+				} else if !checkFast || !coord.IsFast(now) {
 					nc.hoverExpanded = true
 				}
 			}
-			if !nc.hoverExpanded && stackFoc {
-				if wait := design.CardOpenDelay - now.Sub(nc.focusEnteredAt); wait > 0 {
-					scheduleNotifRefresh(c, st, wait)
-				} else {
-					nc.hoverExpanded = true
-				}
-			}
+			tryExpand(stackHov, nc.hoverEnteredAt, true)
+			tryExpand(stackFoc, nc.focusEnteredAt, false)
 		}
 		if nc.hoverExpanded || nc.tappedExpanded {
 			if stackHov || stackFoc {
 				nc.engagedInExpanded, nc.graceStartedAt = true, time.Time{}
 			} else if nc.engagedInExpanded {
-				if nc.graceStartedAt.IsZero() {
-					nc.graceStartedAt = now
-				}
+				emitIf(nc.graceStartedAt.IsZero(), func() { nc.graceStartedAt = now })
 				if wait := design.CardCloseGrace - now.Sub(nc.graceStartedAt); wait > 0 {
 					scheduleNotifRefresh(c, st, wait)
 				} else {
@@ -980,28 +773,20 @@ func (s *viewState) renderNotifOverlayStack(st *notifOverlayState, cardWidth flo
 		scheduleNotifRefresh(c, st, nextWake)
 	}
 	s.syncWindowTitle()
-	screen = nc.screenItems()
-	if len(screen) == 0 {
-		clear(st.enteredKeys)
-		st.clearShown = false
-		nc.resetStackExpansion()
-		stack.Style(style.Height(0)).PassThrough(true)
+	if screen = nc.screenItems(); len(screen) == 0 {
+		clearStack(stack)
 		return
 	}
 	vis = screen[:min(len(screen), maxVisibleScreenNotifications)]
 	n := len(vis)
 	expanded = n > 1 && (nc.hoverExpanded || nc.tappedExpanded)
-	if n <= 1 {
-		nc.collapseStack()
-	}
+	emitIf(n <= 1, nc.collapseStack)
 	activeIDs := map[string]bool{}
 	for _, it := range vis {
 		activeIDs[it.ID] = true
 	}
 	for id := range st.enteredKeys {
-		if !activeIDs[id] {
-			delete(st.enteredKeys, id)
-		}
+		emitIf(!activeIDs[id], func() { delete(st.enteredKeys, id) })
 	}
 	heights, roots, t := make([]float32, n), make([]ui.Element, n), design.TokensOf()
 	stack.Children(func() {
@@ -1009,158 +794,100 @@ func (s *viewState) renderNotifOverlayStack(st *notifOverlayState, cardWidth flo
 			item, depth := vis[i], i
 			_, seen := st.enteredKeys[item.ID]
 			st.enteredKeys[item.ID] = struct{}{}
-			attrs := []style.Attr{
-				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0),
-				style.Radius(t.Radius.Surface), style.Background(t.Color.Elevated), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault),
-				style.Overflow(style.Clip), style.Origin(0.5, 0),
-			}
-			if !design.MotionInstant() {
-				if reduced {
-					attrs = append(attrs, style.Exit(style.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.MotionDuration(design.CardEnterDuration), Ease: ui.EaseOut}, ExitDuration: design.MotionDuration(design.CardExitDuration), Colors: true, Opacity: true}))
-				} else {
-					attrs = append(attrs, style.Exit(style.X(48), style.Opacity(0)), ui.Animate(&ui.Transition{Animation: design.ToastSpring(), ExitDuration: design.MotionToast.Dur(design.MotionToast.Tokens().Exit), ExitEase: design.MotionEaseIn, Height: true, Shadow: true, Opacity: true, Pose: true}))
-				}
-			}
-			root := ui.Box().Key("notif-card-" + item.ID).Style(attrs...).Role(ui.RoleStatus).Label(item.Title).OnHover(func(bool) {})
-			if !seen {
-				design.EdgeEntrance(root, -1)
-			}
-			if expanded {
-				design.ApplyShadow(root, t.Elevation.XS)
-			} else if depth == 0 {
-				design.ApplyShadow(root, t.Elevation.LG)
+			animAttr := styleIf(!design.MotionInstant(), pick(reduced,
+				style.Of(style.Exit(style.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.MotionDuration(design.CardEnterDuration), Ease: ui.EaseOut}, ExitDuration: design.MotionDuration(design.CardExitDuration), Colors: true, Opacity: true})),
+				style.Of(style.Exit(style.X(48), style.Opacity(0)), ui.Animate(&ui.Transition{Animation: design.ToastSpring(), ExitDuration: design.MotionToast.Dur(design.MotionToast.Tokens().Exit), ExitEase: design.MotionEaseIn, Height: true, Shadow: true, Opacity: true, Pose: true})),
+			))
+			root := ui.Box().Key("notif-card-"+item.ID).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Radius(t.Radius.Surface), style.Background(t.Color.Elevated), border1(t.Color.BorderDefault), style.Overflow(style.Clip), style.Origin(0.5, 0), animAttr).Role(ui.RoleStatus).Label(item.Title).OnHover(func(bool) {})
+			emitIf(!seen, func() { design.EdgeEntrance(root, -1) })
+			if expanded || depth == 0 {
+				design.ApplyShadow(root, pick(expanded, t.Elevation.XS, t.Elevation.LG))
 			} else {
 				root.Style(style.Shadow(style.BoxShadow{}))
 			}
-			if !expanded {
+			emitIf(!expanded, func() {
 				id := item.ID
-				root.OnShortcut(0, ui.KeyEscape, func() { s.dismissNotification(id); s.notify() })
-			}
+				root.OnShortcut(0, ui.KeyEscape, s.withNotify(func() { s.dismissNotification(id) }))
+			})
 			root.Children(func() {
 				expandable := n > 1 && !expanded && depth == 0
-				ba := []style.Attr{style.Width(style.Fill), style.Padding(t.Card.Padding), style.Gap(t.Space.Rel.Tight)}
-				if expandable {
-					ba = append(ba, style.Radius(max(4, t.Radius.Surface-1)))
-				}
-				body := ui.Column().Style(ba...)
-				if expandable {
+				body := ui.Column().Style(wFill, style.Padding(t.Card.Padding), style.Gap(t.Space.Rel.Tight), styleIf(expandable, style.Radius(max(4, t.Radius.Surface-1))))
+				emitIf(expandable, func() {
 					exp := func() {
 						nc.tappedExpanded, nc.engagedInExpanded, nc.hoverSuppressed, nc.graceStartedAt = true, true, false, time.Time{}
 						st.bump()
 					}
 					body.Role(ui.RoleButton).Label(item.Title).FocusRingOffset(-2).Focusable().OnClick(exp).OnShortcut(0, ui.KeyEnter, exp)
-				}
+				})
 				body.Children(func() { s.notificationCardInner(item, true) })
-				if h := body.LayoutBounds().H; h > 0 {
-					heights[depth] = h
-				}
+				emitIf(body.LayoutBounds().H > 0, func() { heights[depth] = body.LayoutBounds().H })
 			})
 			roots[depth] = root
 		}
-		if expanded && n > 0 {
+		wasShown := st.clearShown
+		st.clearShown = expanded && n > 0
+		emitIf(st.clearShown, func() {
 			ee := pick(reduced, style.Opacity(0), style.Of(style.Opacity(0), style.Y(-4)))
-			ca := []style.Attr{style.Position(style.Absolute), style.Left(0), style.Right(0), style.Justify(style.End), style.Exit(ee), ui.Animate(&ui.Transition{Animation: design.ToastSpring(), ExitDuration: design.CardExitDuration, Colors: reduced, Opacity: true, Pose: true})}
-			if !st.clearShown {
-				ca = append(ca, style.Enter(ee))
-			}
-			st.clearShown = true
-			roots = append(roots, ui.Row().Key("notif-clear-all").Style(ca...).PassThrough(true).Children(func() {
-				inlineButton(design.ButtonGhost, tr("notif.clear_all")).OnClick(func() { s.clearNotifications(true); s.notify() })
-			}))
-		} else {
-			st.clearShown = false
-		}
+			clearRow := ui.Row().Key("notif-clear-all").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Justify(style.End), style.Exit(ee), styleIf(!wasShown, style.Enter(ee)),
+				ui.Animate(&ui.Transition{Animation: design.ToastSpring(), ExitDuration: design.CardExitDuration, Colors: reduced, Opacity: true, Pose: true})).PassThrough(true).Children(func() {
+				inlineButton(design.ButtonGhost, tr("notif.clear_all")).OnClick(s.withNotify(func() { s.clearNotifications(true) }))
+			})
+			roots = append(roots, clearRow)
+		})
 	})
-	front := heights[0]
-	if front <= 0 && n > 0 {
-		front = estimateNotificationCardHeight(vis[0], cardWidth)
-	}
-	var offset float32
+	front, offset := float32(0), float32(0)
+	emitIf(n > 0, func() { front = pick(heights[0] > 0, heights[0], estimateNotificationCardHeight(vis[0], cardWidth)) })
 	for i := range n {
 		h := pick(heights[i] > 0, heights[i], estimateNotificationCardHeight(vis[i], cardWidth))
 		pose := style.Transform{Y: offset}
 		offset += h + 8
-		if i > 0 && !expanded {
+		emitIf(i > 0 && !expanded, func() {
 			pose = style.Transform{Y: 12 * float32(i), Scale: pick(reduced, float32(1), 1-0.05*float32(i))}
-			if front > 0 {
-				roots[i].Style(style.Height(front))
-			}
-		}
+			emitIf(front > 0, func() { roots[i].Style(style.Height(front)) })
+		})
 		roots[i].Style(style.Pose(pose))
 	}
 	stackH := front + 12*float32(max(0, n-1))
-	if expanded {
-		if len(roots) > n {
-			roots[n].Style(style.Pose(style.Transform{Y: max(0, offset)}))
-		}
+	emitIf(expanded, func() {
+		emitIf(len(roots) > n, func() { roots[n].Style(style.Pose(style.Transform{Y: max(0, offset)})) })
 		stackH = max(0, offset) + 32
-	}
+	})
 	stack.Style(style.Height(stackH))
 }
-
 func (s *viewState) notificationCardInner(item *studioNotification, onScreen bool) {
 	t, scale := design.TokensOf(), design.StateScale(item.Kind)
 	innerR := pick(onScreen, design.ConcentricRadius(t.Radius.Surface, t.Card.Padding), design.ConcentricRadius(design.ConcentricRadius(t.Radius.Surface, t.Space.Rel.Tight), t.Space.Rel.Group))
-	ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
-		ui.Box().Style(style.Width(32), style.Height(32), style.Radius(innerR), style.NoShrink(true), style.Background(scale.SubtleBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			design.Icon(defaultStateIcon(item.Kind)).Style(style.Width(16), style.Height(16), style.TextColor(scale.Fg)).Role(ui.RoleNone)
-		})
+	ui.Row().Style(wFill, style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
+		iconTileBox(32, innerR, scale.SubtleBg, style.Color{}, defaultStateIcon(item.Kind), 16, scale.Fg)
 		vGrow(t.Space.Rel.Atomic, func() {
 			hRow(t.Space.Rel.Tight, func() {
-				design.TooltipIfTruncated(ui.Text(item.Title).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)), item.Title, item.Title, t.Type.Body, true)
+				tipTrunc(bodyTxt(item.Title, t.Color.FgPrimary, style.FontWeight(style.Bold), growMin0, style.SingleLine(true)), item.Title, t.Type.Body, true)
 				hShrink(t.Space.Rel.Atomic, func() {
-					ui.Row().Style(style.MinWidth(tabularSampleWidth("12-30 23:59", t.Type.Caption, 400)), style.Justify(style.End), style.NoShrink(true)).Children(func() {
-						mutedNum(relativeNotificationTimeFor(design.ContextLocale(), item.CreatedAt)).Style(style.SingleLine(true), style.NoShrink(true))
-					})
-					closeBtn := design.Button("", design.ButtonGhost).Style(style.Width(24), style.Height(24), style.Padding(0), style.Radius(t.Radius.Full), style.NoShrink(true)).Label(trf("notif.dismiss_title", "title", item.Title))
-					closeBtn.Children(func() {
-						design.Icon(remixicon.X).Style(style.Width(12), style.Height(12), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
-					})
+					rowOf(0, func() { mutedNum(relativeNotificationTimeFor(design.ContextLocale(), item.CreatedAt)).Style(singleEnd) }, style.MinWidth(tabularSampleWidth("12-30 23:59", t.Type.Caption, 400)), style.Justify(style.End), noShrink)
+					closeBtn := design.Button("", design.ButtonGhost).Style(style.Width(24), style.Height(24), style.Padding(0), style.Radius(t.Radius.Full), noShrink).Label(trf("notif.dismiss_title", "title", item.Title)).OnClick(s.withNotify(func() { s.dismissNotification(item.ID) }))
+					closeBtn.Children(func() { svgGlyph(remixicon.X, 12, t.Color.FgSecondary) })
 					design.Tooltip(closeBtn, tr("notif.dismiss"))
-					closeBtn.OnClick(func() { s.dismissNotification(item.ID); s.notify() })
 				})
 			})
-			if item.Body != "" {
-				bodyHost := ui.Column().Key("notif-body-"+item.ID).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition())
-				expBody := pageWindowState("notif-body-expanded-"+item.ID, func() bool { return false })
-				if expBody == nil {
-					v := false
-					expBody = &v
-				}
-				fbW := max(float32(140), float32(344)-t.Card.Padding*2-32-t.Space.Rel.Tight)
-				if onScreen {
-					if ww := currentWindowSize().Width; ww > 0 {
-						fbW = max(float32(140), min(float32(344), max(240, ww-32))-t.Card.Padding*2-32-t.Space.Rel.Tight)
-					}
-				} else if ew := estimatedContentWidth(); ew > 0 {
-					fbW = max(float32(140), ew-t.Space.Rel.Group*2-32-t.Space.Rel.Tight)
-				}
-				needsToggle := textExceedsMaxLines(item.Body, t.Type.Caption, containerWidth(bodyHost, fbW), 3)
-				var overlaySt *notifOverlayState
-				if onScreen {
-					overlaySt = notifOverlayStateFor()
-				}
+			emitIf(item.Body != "", func() {
+				bodyHost := ui.Column().Key("notif-body-"+item.ID).Style(fillMin0, style.Gap(t.Space.Rel.Atomic), sizeHeightTransition())
+				expBody := pageStateOr("notif-body-expanded-"+item.ID, func() bool { return false })
+				fbW := max(float32(140), pick(onScreen, min(float32(344), max(240, pick(currentWindowSize().Width > 0, currentWindowSize().Width-32, float32(344))))-t.Card.Padding*2, pick(estimatedContentWidth() > 0, estimatedContentWidth()-t.Space.Rel.Group*2, float32(344)-t.Card.Padding*2))-32-t.Space.Rel.Tight)
+				needsToggle, overlaySt := textExceedsMaxLines(item.Body, t.Type.Caption, containerWidth(bodyHost, fbW), 3), (*notifOverlayState)(nil)
+				emitIf(onScreen, func() { overlaySt = notifOverlayStateFor() })
 				bodyHost.Children(func() {
-					ba := []style.Attr{style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0)}
-					if !*expBody {
-						ba = append(ba, style.MaxLines(3))
-					}
-					trunc := prettyText(item.Body).Style(ba...).Truncated()
+					trunc := prettyText(item.Body).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), styleIf(!*expBody, style.MaxLines(3))).Truncated()
 					ui.Show(func() bool { return *expBody || needsToggle || trunc.Get() }, func() {
 						morphingLabelButton("notif-toggle-"+item.ID, design.ButtonGhost, design.SizeSM, tr(pick(*expBody, "common.show_less", "common.show_more"))).Style(style.AlignSelf(style.Start)).OnClick(func() {
 							*expBody = !*expBody
-							if onScreen && overlaySt != nil {
-								overlaySt.bump()
-							} else {
-								notifyActiveView()
-							}
+							pick(onScreen && overlaySt != nil, overlaySt.bump, notifyActiveView)()
 						})
 					})
 				})
-			}
-			if item.Secondary != nil || item.Primary != nil {
+			})
+			emitIf(item.Secondary != nil || item.Primary != nil, func() {
 				dialogActionsRow(func() {
-					for _, pair := range []struct {
+					for _, pair := range [2]struct {
 						a       *notificationAction
 						primary bool
 					}{{item.Secondary, false}, {item.Primary, true}} {
@@ -1168,19 +895,14 @@ func (s *viewState) notificationCardInner(item *studioNotification, onScreen boo
 							continue
 						}
 						act, prim := pair.a, pair.primary
-						sizedButton(pick(prim, design.ButtonPrimary, design.ButtonSecondary), design.SizeSM, act.Label).OnClick(func() {
+						sizedButton(pick(prim, design.ButtonPrimary, design.ButtonSecondary), design.SizeSM, act.Label).OnClick(s.withNotify(func() {
 							s.dismissNotification(item.ID)
-							if prim && !onScreen {
-								s.notifications().bellOpen = false
-							}
-							if act.OnClick != nil {
-								act.OnClick()
-							}
-							s.notify()
-						})
+							emitIf(prim && !onScreen, func() { s.notifications().bellOpen = false })
+							emitIf(act.OnClick != nil, act.OnClick)
+						}))
 					}
 				}).Style(style.Padding(t.Space.Inset.ControlY, 0, 0, 0))
-			}
+			})
 		})
 	})
 }
@@ -1205,7 +927,6 @@ type toastSpec struct {
 	Phase                            int
 	CloseOnly, FromProgress          bool
 }
-
 type toastRenderData struct {
 	ID                      string
 	Kind                    toastKind
@@ -1216,33 +937,22 @@ type toastRenderData struct {
 }
 
 func statusToastDuration(title string) time.Duration {
-	switch n := utf8.RuneCountInString(strings.TrimSpace(title)); {
-	case n <= 10:
-		return 2000 * time.Millisecond
-	case n <= 20:
-		return 2600 * time.Millisecond
-	default:
-		return 3200 * time.Millisecond
-	}
+	n := utf8.RuneCountInString(strings.TrimSpace(title))
+	return pick(n <= 10, 2000*time.Millisecond, pick(n <= 20, 2600*time.Millisecond, 3200*time.Millisecond))
 }
-
 func (s *viewState) enqueueToast(spec toastSpec) {
 	if strings.TrimSpace(spec.Title) != "" || spec.CloseOnly {
 		s.pendingToasts = append(s.pendingToasts, spec)
-		if !s.flushingToasts && safeCurrentContext() != nil && activeFrameViewState() == nil {
-			s.flushToasts()
-		}
+		emitIf(!s.flushingToasts && safeCurrentContext() != nil && activeFrameViewState() == nil, s.flushToasts)
 	}
 }
 func (s *viewState) enqueueSimpleToast(id string, kind toastKind, title string, duration time.Duration) {
-	if title = strings.TrimSpace(title); title != "" {
-		s.enqueueToast(toastSpec{ID: cmp.Or(id, "studio-status-toast"), Kind: kind, Title: title, Duration: duration})
-	}
+	emitIf(strings.TrimSpace(title) != "", func() {
+		s.enqueueToast(toastSpec{ID: cmp.Or(id, "studio-status-toast"), Kind: kind, Title: strings.TrimSpace(title), Duration: duration})
+	})
 }
 func (s *viewState) enqueueStatusToast(title string) {
-	if title = strings.TrimSpace(title); title != "" {
-		s.enqueueToast(toastSpec{ID: "studio-status-toast", Kind: toastKindStatus, Title: title, Duration: statusToastDuration(title)})
-	}
+	s.enqueueSimpleToast("studio-status-toast", toastKindStatus, title, statusToastDuration(title))
 }
 func (s *viewState) enqueueErrorToast(title string) {
 	if title = strings.TrimSpace(title); title != "" {
@@ -1251,10 +961,7 @@ func (s *viewState) enqueueErrorToast(title string) {
 	}
 }
 func (s *viewState) enqueueActionToast(id, title, actionLabel, restoredTitle string, duration time.Duration, onAction func()) {
-	if duration < 5*time.Second {
-		duration = 6 * time.Second
-	}
-	s.enqueueToast(toastSpec{ID: cmp.Or(id, "studio-action-toast"), Kind: toastKindAction, Title: strings.TrimSpace(title), Action: actionLabel, OnAction: onAction, RestoredTitle: strings.TrimSpace(restoredTitle), Duration: duration})
+	s.enqueueToast(toastSpec{ID: cmp.Or(id, "studio-action-toast"), Kind: toastKindAction, Title: strings.TrimSpace(title), Action: actionLabel, OnAction: onAction, RestoredTitle: strings.TrimSpace(restoredTitle), Duration: pick(duration < 5*time.Second, 6*time.Second, duration)})
 }
 func (s *viewState) enqueueProgressToast(id, title string) {
 	s.enqueueToast(toastSpec{ID: cmp.Or(id, "studio-progress-toast"), Kind: toastKindProgress, Title: strings.TrimSpace(title), Duration: -1})
@@ -1282,9 +989,7 @@ func toastRenderDataStore() *toastRenderStore {
 	return pageWindowState("pages.toast_render_data", func() toastRenderStore { return toastRenderStore{byID: map[string]toastRenderData{}} })
 }
 func setToastRenderData(id string, data toastRenderData) {
-	if st := toastRenderDataStore(); st != nil {
-		st.byID[id] = data
-	}
+	emitIf(toastRenderDataStore() != nil, func() { toastRenderDataStore().byID[id] = data })
 }
 func deleteToastRenderDataIfPhase(id string, phase int) {
 	if st := toastRenderDataStore(); st != nil {
@@ -1293,7 +998,6 @@ func deleteToastRenderDataIfPhase(id string, phase int) {
 		}
 	}
 }
-
 func (s *viewState) flushToasts() {
 	if s.flushingToasts {
 		return
@@ -1309,21 +1013,16 @@ func (s *viewState) flushToasts() {
 	if len(s.pendingToasts) == 0 {
 		return
 	}
-	queue := s.pendingToasts
+	queue, now := s.pendingToasts, design.FrameNow()
 	s.pendingToasts = nil
-	now := design.FrameNow()
 	for _, spec := range queue {
 		if spec.CloseOnly {
 			c.CloseToast(spec.ID)
 			deleteToastRenderDataIfPhase(spec.ID, 0)
-			if s.activeToastID == spec.ID {
-				s.activeToastID = ""
-			}
+			emitIf(s.activeToastID == spec.ID, func() { s.activeToastID = "" })
 			continue
 		}
-		if s.activeToastID != "" && s.activeToastID != spec.ID {
-			c.CloseToast(s.activeToastID)
-		}
+		emitIf(s.activeToastID != "" && s.activeToastID != spec.ID, func() { c.CloseToast(s.activeToastID) })
 		s.activeToastID = spec.ID
 		s.toastPhase++
 		phase, timeout := s.toastPhase, cmp.Or(spec.Duration, statusToastDuration(spec.Title))
@@ -1332,10 +1031,10 @@ func (s *viewState) flushToasts() {
 			sc := spec
 			onAction = func() {
 				sc.OnAction()
-				if sc.RestoredTitle != "" {
+				emitIf(sc.RestoredTitle != "", func() {
 					s.enqueueToast(toastSpec{ID: sc.ID, Kind: toastKindStatus, Title: sc.RestoredTitle, Duration: 1500 * time.Millisecond, Phase: 1})
 					s.flushToasts()
-				}
+				})
 			}
 		}
 		setToastRenderData(spec.ID, toastRenderData{spec.ID, spec.Kind, phase, now, timeout, spec.Kind == toastKindAction || spec.Action != "", spec.FromProgress})
@@ -1343,31 +1042,25 @@ func (s *viewState) flushToasts() {
 		c.AddToast(ui.Toast{ID: spec.ID, Title: spec.Title, Timeout: timeout, Action: spec.Action, OnAction: onAction, OnClose: func() { deleteToastRenderDataIfPhase(idCopy, phase) }})
 	}
 }
-
 func studioToasts() {
-	st := toastRenderDataStore()
-	curTheme, curTokens := currentTheme(), design.TokensOf()
+	st, curTheme, curTokens := toastRenderDataStore(), currentTheme(), design.TokensOf()
 	baseKey, _ := design.CurrentTokensCacheKey()
-	curKey := toastThemeKey{TokensCacheKey: baseKey, reduced: currentPreferences().ReduceMotion}
-	var themeSig *ui.Signal[*ui.Theme]
-	var tokensSig *ui.Signal[design.Tokens]
-	var themeKeySig *ui.Signal[toastThemeKey]
+	curKey := toastThemeKey{baseKey, currentPreferences().ReduceMotion}
 	if st == nil {
-		themeSig, tokensSig, themeKeySig = ui.NewSignal(curTheme).OwnedWrite(), ui.NewSignal(curTokens).OwnedWrite(), ui.NewSignal(curKey).OwnedWrite()
-	} else {
-		if st.theme == nil {
-			st.theme, st.tokens, st.themeKey = ui.NewSignal(curTheme).OwnedWrite(), ui.NewSignal(curTokens).OwnedWrite(), ui.NewSignal(curKey).OwnedWrite()
-		} else if st.themeKey.Peek() != curKey {
-			st.theme.Set(curTheme)
-			st.tokens.Set(curTokens)
-			st.themeKey.Set(curKey)
-		}
-		themeSig, tokensSig, themeKeySig = st.theme, st.tokens, st.themeKey
-		if st.viewportMounted {
-			return
-		}
-		st.viewportMounted = true
+		st = &toastRenderStore{byID: map[string]toastRenderData{}}
 	}
+	if st.theme == nil {
+		st.theme, st.tokens, st.themeKey = ui.NewSignal(curTheme).OwnedWrite(), ui.NewSignal(curTokens).OwnedWrite(), ui.NewSignal(curKey).OwnedWrite()
+	} else if st.themeKey.Peek() != curKey {
+		st.theme.Set(curTheme)
+		st.tokens.Set(curTokens)
+		st.themeKey.Set(curKey)
+	}
+	if st.viewportMounted {
+		return
+	}
+	st.viewportMounted = true
+	themeSig, tokensSig, themeKeySig := st.theme, st.tokens, st.themeKey
 	interactiveToasts := ui.NewSignal(0).OwnedWrite()
 	ui.ToastViewportBase(func(vp ui.Element) {
 		vp.Style(style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Start), style.Margin(func() style.Edges {
@@ -1382,21 +1075,16 @@ func studioToasts() {
 				data = hit
 			}
 		}
-		interactive := data.ShowClose || parts.Action != ""
+		interactive, hovered := data.ShowClose || parts.Action != "", ui.NewSignal(false)
 		if interactive {
 			interactiveToasts.Update(func(n int) int { return n + 1 })
 			ui.OnCleanup(func() { interactiveToasts.Update(func(n int) int { return max(0, n-1) }) })
-		}
-		hovered := ui.NewSignal(false)
-		if interactive {
-			parts.Root.OnHover(func(in bool) { hovered.Set(in) })
+			parts.Root.OnHover(hovered.Set)
 		} else {
 			parts.Root.IgnoreInput(true)
 		}
-		pausedFn := func() bool { return interactive && (hovered.Get() || parts.Root.FocusWithin()) }
-		cd := &toastCountdownState{phase: data.Phase, lastFrame: design.FrameNow()}
-		pill := parts.Root.Style(
-			style.MaxWidth(560), style.Overflow(style.Clip), style.BorderWidth(1), style.Origin(0.5, 0),
+		pausedFn, cd := func() bool { return interactive && (hovered.Get() || parts.Root.FocusWithin()) }, &toastCountdownState{phase: data.Phase, lastFrame: design.FrameNow()}
+		pill := parts.Root.Style(style.MaxWidth(560), style.Overflow(style.Clip), style.BorderWidth(1), style.Origin(0.5, 0),
 			pick(reduced, style.Exit(style.Opacity(0)), style.Exit(style.Y(-6), style.Scale(0.96), style.Opacity(0))),
 			ui.Animate(&ui.Transition{
 				Animation:    ui.Animation{Duration: design.MotionDuration(pick(reduced, design.ToastReducedDuration, design.ToastResizeDuration)), Ease: toastResizeEase},
@@ -1404,16 +1092,11 @@ func studioToasts() {
 				Position: !reduced, Width: true, Height: true, Colors: reduced, Opacity: true, Pose: !reduced,
 			}),
 			style.Dynamic(func() style.Attr {
-				t := tokensSig.Get()
-				sh := style.BoxShadow{}
+				t, sh := tokensSig.Get(), style.BoxShadow{}
 				if s := t.Elevation.MD; s.Color.IsSet() && s.Color.A > 0 {
 					sh = style.BoxShadow{X: s.X, Y: s.Y, Blur: s.Blur, Spread: s.Spread, Color: s.Color}
 				}
-				return style.Of(
-					style.MinHeight(t.Control.MD+4),
-					style.Padding(t.Space.Inset.NestedY, pick(interactive, t.Space.Inset.NestedY, t.Space.Inset.NestedX), t.Space.Inset.NestedY, t.Space.Inset.NestedY),
-					style.Radius(t.Radius.Floating), style.Background(t.Color.Elevated), style.BorderColor(t.Color.BorderDefault), style.Shadow(sh),
-				)
+				return style.Of(style.MinHeight(t.Control.MD+4), style.Padding(t.Space.Inset.NestedY, pick(interactive, t.Space.Inset.NestedY, t.Space.Inset.NestedX), t.Space.Inset.NestedY, t.Space.Inset.NestedY), style.Radius(t.Radius.Floating), style.Background(t.Color.Elevated), style.BorderColor(t.Color.BorderDefault), style.Shadow(sh))
 			}),
 		)
 		design.EdgeEntrance(pill, -1)
@@ -1422,55 +1105,40 @@ func studioToasts() {
 				t := design.TokensOf()
 				innerR, slotSize := design.ConcentricRadius(t.Radius.Floating, t.Space.Rel.Tight), max(float32(24), currentTheme().Rem(1.9))
 				hCenter(t.Space.Rel.Tight, func() {
-					ui.Box().Style(style.Width(slotSize), style.Height(slotSize), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					centeredSlot(slotSize, slotSize, func() {
 						if data.Kind == toastKindProgress || ((data.Kind == toastKindStatus || data.Kind == toastKindDanger) && data.FromProgress) {
-							bg, fg, pat := t.Color.Active.SubtleBg, t.Color.Active.Fg, dots.PatternOrbit
-							if data.Kind == toastKindStatus {
-								bg, fg, pat = t.Color.Success.SubtleBg, t.Color.Success.Fg, dots.PatternCheck
-							} else if data.Kind == toastKindDanger {
-								bg, fg, pat = t.Color.Danger.SubtleBg, t.Color.Danger.Fg, dots.PatternCross
-							}
-							ui.Box().Key("toast-dots-slot-"+data.ID).Style(style.Width(slotSize), style.Height(slotSize), style.Radius(innerR), style.Align(style.Center), style.Justify(style.Center), style.Background(bg)).Children(func() {
-								design.DotStatusMorph("toast-dots-"+data.ID, pat, 16, fg, "")
-							})
+							sc, pat := pick(data.Kind == toastKindStatus, t.Color.Success, pick(data.Kind == toastKindDanger, t.Color.Danger, t.Color.Active)), pick(data.Kind == toastKindStatus, dots.PatternCheck, pick(data.Kind == toastKindDanger, dots.PatternCross, dots.PatternOrbit))
+							centeredSlot(slotSize, slotSize, func() { design.DotStatusMorph("toast-dots-"+data.ID, pat, 16, sc.Fg, "") }).Key("toast-dots-slot-"+data.ID).Style(style.Radius(innerR), style.Background(sc.SubtleBg))
 							return
 						}
-						slot := ui.Box().Key(fmt.Sprintf("toast-icon-%d-%d", data.Kind, data.Phase)).Style(style.Width(slotSize), style.Height(slotSize), style.Radius(innerR), style.Align(style.Center), style.Justify(style.Center))
+						slot := ui.Box().Key(fmt.Sprintf("toast-icon-%d-%d", data.Kind, data.Phase)).Style(style.Width(slotSize), style.Height(slotSize), style.Radius(innerR), centerXY)
 						if data.Kind == toastKindAction {
 							slot.Style(style.Background(t.Color.AccentSubtleBg)).Children(func() { studioCountdownRing(data, pausedFn, k.reduced, cd) })
 							return
 						}
-						bg, fg, glyph := t.Color.Success.SubtleBg, t.Color.Success.Fg, remixicon.Check
-						if data.Kind == toastKindDanger {
-							bg, fg, glyph = t.Color.Danger.SubtleBg, t.Color.Danger.Fg, remixicon.CircleAlert
-						} else if data.Kind == toastKindWarning {
-							bg, fg, glyph = t.Color.Warning.SubtleBg, t.Color.Warning.Fg, remixicon.TriangleAlert
-						}
-						slot.Style(style.Background(bg)).Children(func() {
-							design.Icon(glyph).Style(style.Width(14), style.Height(14), style.TextColor(fg)).Role(ui.RoleNone)
-						})
+						sc := pick(data.Kind == toastKindDanger, t.Color.Danger, pick(data.Kind == toastKindWarning, t.Color.Warning, t.Color.Success))
+						glyph := pick(data.Kind == toastKindDanger, remixicon.CircleAlert, pick(data.Kind == toastKindWarning, remixicon.TriangleAlert, remixicon.Check))
+						slot.Style(style.Background(sc.SubtleBg)).Children(func() { svgGlyph(glyph, 14, sc.Fg) })
 					})
 					body := ui.Row().Key(fmt.Sprintf("toast-body-%d", data.Phase)).Style(style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.MinWidth(0))
 					design.ContentEntrance(body, design.MotionToast, 0, 6)
 					body.Children(func() {
-						design.TooltipIfTruncated(ui.Text(parts.Title).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.MaxWidth(420), style.MinWidth(0), style.MaxLines(2)), parts.Title, parts.Title, t.Type.Body, false)
-						if parts.Action != "" || data.ShowClose {
+						tipTrunc(bodyTxt(parts.Title, t.Color.FgPrimary, style.MaxWidth(420), style.MinWidth(0), style.MaxLines(2)), parts.Title, t.Type.Body, false)
+						emitIf(parts.Action != "" || data.ShowClose, func() {
 							hShrink(t.Space.Rel.Atomic, func() {
-								if parts.Action != "" {
-									applyHoverPressBg(parts.ActionButton().Style(style.MinHeight(t.Control.SM), style.Padding(0, t.Space.Inset.NestedX), style.Radius(innerR), style.Align(style.Center), style.Justify(style.Center)).Label(parts.Action), style.Transparent, t.Color.AccentSubtleBg, t.Color.AccentSelection, false).Children(func() {
-										ui.Text(parts.Action).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Bold), style.TextColor(t.Color.Active.Fg), style.SingleLine(true))
+								emitIf(parts.Action != "", func() {
+									applyHoverPressBg(parts.ActionButton().Style(style.MinHeight(t.Control.SM), style.Padding(0, t.Space.Inset.NestedX), style.Radius(innerR), centerXY).Label(parts.Action), style.Transparent, t.Color.AccentSubtleBg, t.Color.AccentSelection, false).Children(func() {
+										capTxt(parts.Action, t.Color.Active.Fg, style.FontWeight(style.Bold), style.SingleLine(true))
 									})
-								}
-								if data.ShowClose {
+								})
+								emitIf(data.ShowClose, func() {
 									cl := tr("common.toast.dismiss")
-									cb := applyHoverPressBg(parts.CloseButton().Style(style.Width(t.Control.SM), style.Height(t.Control.SM), style.Radius(innerR), style.Align(style.Center), style.Justify(style.Center)).Label(cl), style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-									cb.Children(func() {
-										design.Icon(remixicon.X).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
-									})
+									cb := applyHoverPressBg(parts.CloseButton().Style(style.Width(t.Control.SM), style.Height(t.Control.SM), style.Radius(innerR), centerXY).Label(cl), style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+									cb.Children(func() { svgGlyph(remixicon.X, 14, t.Color.FgSecondary) })
 									design.Tooltip(cb, cl)
-								}
+								})
 							})
-						}
+						})
 					})
 				}).Style(style.MinWidth(0))
 			})
@@ -1485,51 +1153,31 @@ type toastCountdownState struct {
 }
 
 func studioCountdownRing(data toastRenderData, pausedFn func() bool, reduced bool, cd *toastCountdownState) {
-	c, t := ui.Current(), design.TokensOf()
-	total := pick(data.Duration > 0, data.Duration, 6*time.Second)
+	c, t, total := ui.Current(), design.TokensOf(), pick(data.Duration > 0, data.Duration, 6*time.Second)
 	if cd == nil || cd.phase != data.Phase {
 		cd = &toastCountdownState{phase: data.Phase, lastFrame: design.FrameNow()}
 	}
 	paused := ui.Untrack(pausedFn)
-	if paused {
-		cd.lastFrame = c.Now()
-	}
+	emitIf(paused, func() { cd.lastFrame = c.Now() })
 	secsSig := ui.NewSignal(max(1, int(math.Ceil(max(0, total-cd.elapsed).Seconds()))))
-	var cancel func()
-	clearTimer := func() {
-		if cancel != nil {
-			cancel()
-			cancel = nil
-		}
-	}
+	var cancel, sched func()
+	clearTimer := func() { emitIf(cancel != nil, func() { cancel(); cancel = nil }) }
 	ui.OnCleanup(clearTimer)
 	ringSize := max(float32(24), currentTheme().Rem(1.9))
-	rad := ringSize/2 - 3.5
-	ring := ui.Box().Style(style.Width(ringSize), style.Height(ringSize), style.Align(style.Center), style.Justify(style.Center))
+	rad, ring := ringSize/2-3.5, ui.Box().Style(style.Width(ringSize), style.Height(ringSize), centerXY)
 	tickElapsed := func(now time.Time) {
-		if !paused && !cd.lastFrame.IsZero() {
-			if d := now.Sub(cd.lastFrame); d > 0 && d < 2*time.Second {
-				cd.elapsed += d
-			}
-		}
+		emitIf(!paused && !cd.lastFrame.IsZero() && now.Sub(cd.lastFrame) > 0 && now.Sub(cd.lastFrame) < 2*time.Second, func() { cd.elapsed += now.Sub(cd.lastFrame) })
 		cd.lastFrame = now
 	}
-	var sched func()
 	sched = func() {
 		clearTimer()
-		if !reduced || paused {
-			return
-		}
 		rem := max(0, total-cd.elapsed)
-		if rem <= 0 {
+		if !reduced || paused || rem <= 0 {
 			return
 		}
 		secs := max(1, int(math.Ceil(rem.Seconds())))
-		wait := rem - time.Duration(secs-1)*time.Second + 15*time.Millisecond
-		if wait <= 0 {
-			wait = 200 * time.Millisecond
-		}
-		cancel = c.After(wait, func() {
+		d := rem - time.Duration(secs-1)*time.Second + 15*time.Millisecond
+		cancel = c.After(pick(d > 0, d, 200*time.Millisecond), func() {
 			cancel = nil
 			tickElapsed(c.Now())
 			secsSig.Set(max(1, int(math.Ceil(max(0, total-cd.elapsed).Seconds()))))
@@ -1549,9 +1197,7 @@ func studioCountdownRing(data toastRenderData, pausedFn func() bool, reduced boo
 			}
 		}
 	})
-	if reduced {
-		sched()
-	}
+	emitIf(reduced, sched)
 	ring.Draw(func(p *ui.Painter, r ui.Rect) {
 		tickElapsed(p.Now())
 		rem := max(0, total-cd.elapsed)
@@ -1569,10 +1215,8 @@ func studioCountdownRing(data toastRenderData, pausedFn func() bool, reduced boo
 			}
 			p.StrokePolyline(pts, 1.75, t.Color.Active.Solid)
 		}
-		if !paused && rem > 0 && !reduced && !p.ReduceMotion() {
-			p.RepaintNext()
-		}
+		emitIf(!paused && rem > 0 && !reduced && !p.ReduceMotion(), p.RepaintNext)
 	}).Children(func() {
-		ui.Textf("%d", secsSig).Style(style.FontSize(currentTheme().Rem(.80)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
+		ui.Textf("%d", secsSig).Style(style.FontSize(currentTheme().Rem(.80)), style.FontWeight(style.Bold), tnumSingle, style.TextColor(t.Color.FgPrimary))
 	})
 }

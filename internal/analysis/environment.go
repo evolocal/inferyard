@@ -17,10 +17,10 @@ const (
 )
 
 var (
-	LinuxFields     = []string{"ac_online", "profile", "governor", "epp", "scaling_driver", "kernel", "architecture", "cpu_model", "logical_cpus", "memory_total_bytes"}
-	MacOSFields     = []string{"platform", "ac_online", "profile", "macos_power_policy", "kernel", "architecture", "cpu_model", "logical_cpus", "memory_total_bytes"}
-	cpuPolicyFields = []string{"scaling_driver", "scaling_governor", "energy_performance_preference", "scaling_min_freq", "scaling_max_freq"}
-	policyIDRe      = regexp.MustCompile(`^policy[0-9]+$`)
+	LinuxFields        = []string{"ac_online", "profile", "governor", "epp", "scaling_driver", "kernel", "architecture", "cpu_model", "logical_cpus", "memory_total_bytes"}
+	MacOSFields        = []string{"platform", "ac_online", "profile", "macos_power_policy", "kernel", "architecture", "cpu_model", "logical_cpus", "memory_total_bytes"}
+	cpuPolicyStrFields = []string{"scaling_driver", "scaling_governor", "energy_performance_preference"}
+	policyIDRe         = regexp.MustCompile(`^policy[0-9]+$`)
 )
 
 type SealedArtifact struct {
@@ -59,90 +59,77 @@ func validCPUList(raw any) ([]int64, bool) {
 	return out, true
 }
 
-func assessCPUPolicies(snapshots []any, conditions map[string]any) map[string]any {
-	reasonSet := map[string]struct{}{}
-	var baseline map[string]any
+func assessCPUPolicies(snapshots []any, conditions dict) dict {
+	reasons := strSet{}
+	var baseline dict
 	for _, rawVal := range snapshots {
 		val := asMap(rawVal)
 		if val == nil || asString(val["source"]) != "linux.sysfs.cpufreq.policy.v1" {
-			reasonSet["cpu_policy_inventory_missing"] = struct{}{}
+			reasons.add("cpu_policy_inventory_missing")
 			continue
 		}
 		online, okOnline := validCPUList(val["online_cpus"])
 		pols, okPol := toAnySlice(val["policies"])
 		if !okOnline || !okPol || len(pols) == 0 {
-			reasonSet["cpu_policy_inventory_incomplete"] = struct{}{}
+			reasons.add("cpu_policy_inventory_incomplete")
 			continue
 		}
-		seen, covered, dicts := map[string]bool{}, map[int64]bool{}, make([]map[string]any, 0, len(pols))
+		seen, covered, dicts := map[string]bool{}, map[int64]bool{}, make([]dict, 0, len(pols))
 		for _, rawItem := range pols {
 			item := asMap(rawItem)
 			if item == nil {
-				reasonSet["cpu_policy_record_invalid"] = struct{}{}
+				reasons.add("cpu_policy_record_invalid")
 				continue
 			}
 			dicts = append(dicts, item)
 			name := asString(item["policy_id"])
 			if !policyIDRe.MatchString(name) || seen[name] {
-				reasonSet["cpu_policy_identity_invalid"] = struct{}{}
+				reasons.add("cpu_policy_identity_invalid")
 				continue
 			}
 			seen[name] = true
 			aff, okA := validCPUList(item["affected_cpus"])
 			rel, okR := validCPUList(item["related_cpus"])
 			if !okA || !okR {
-				reasonSet["cpu_policy_membership_unknown"] = struct{}{}
+				reasons.add("cpu_policy_membership_unknown")
 			} else {
 				for _, c := range aff {
-					if covered[c] {
-						reasonSet["cpu_policy_membership_overlap"] = struct{}{}
-					}
+					reasons.addConds(condTag{covered[c], "cpu_policy_membership_overlap"}, condTag{!slices.Contains(rel, c), "cpu_policy_membership_inconsistent"})
 					covered[c] = true
-					if !slices.Contains(rel, c) {
-						reasonSet["cpu_policy_membership_inconsistent"] = struct{}{}
-					}
 				}
 			}
-			for _, f := range cpuPolicyFields {
-				if n, ok := strictInt(item[f]); (f == "scaling_min_freq" || f == "scaling_max_freq") && (!ok || n <= 0) {
-					reasonSet["cpu_policy_unknown:"+f] = struct{}{}
-				} else if s, ok := item[f].(string); f != "scaling_min_freq" && f != "scaling_max_freq" && (!ok || s == "") {
-					reasonSet["cpu_policy_unknown:"+f] = struct{}{}
-				}
+			for _, f := range cpuPolicyStrFields {
+				reasons.addIf(asString(item[f]) == "", "cpu_policy_unknown:"+f)
 			}
-			if lo, okL := strictInt(item["scaling_min_freq"]); okL {
-				if hi, okH := strictInt(item["scaling_max_freq"]); okH && lo > hi {
-					reasonSet["cpu_policy_frequency_limits_invalid"] = struct{}{}
-				}
-			}
-			for _, pair := range [][2]string{{"scaling_governor", "governor"}, {"energy_performance_preference", "epp"}} {
-				if fv, exists := conditions[pair[1]]; exists && RequiresEnvMatch(conditions, pair[1]) && !deepEqualJSON(item[pair[0]], fv) {
-					reasonSet["cpu_policy_frozen_mismatch:"+pair[1]] = struct{}{}
-				}
+			lo, okL := strictInt(item["scaling_min_freq"])
+			hi, okH := strictInt(item["scaling_max_freq"])
+			reasons.addConds(
+				condTag{!okL || lo <= 0, "cpu_policy_unknown:scaling_min_freq"},
+				condTag{!okH || hi <= 0, "cpu_policy_unknown:scaling_max_freq"},
+				condTag{okL && okH && lo > hi, "cpu_policy_frequency_limits_invalid"},
+			)
+			for _, pair := range [2][2]string{{"scaling_governor", "governor"}, {"energy_performance_preference", "epp"}} {
+				fv, exists := conditions[pair[1]]
+				reasons.addIf(exists && RequiresEnvMatch(conditions, pair[1]) && !deepEqualJSON(item[pair[0]], fv), "cpu_policy_frozen_mismatch:"+pair[1])
 			}
 		}
-		if len(covered) != len(online) || slices.ContainsFunc(online, func(c int64) bool { return !covered[c] }) {
-			reasonSet["cpu_policy_online_coverage_incomplete"] = struct{}{}
-		}
-		slices.SortStableFunc(dicts, func(a, b map[string]any) int {
-			return strings.Compare(asString(a["policy_id"]), asString(b["policy_id"]))
-		})
-		if canon := map[string]any{"online_cpus": online, "policies": dicts}; baseline == nil {
+		reasons.addIf(len(covered) != len(online) || slices.ContainsFunc(online, func(c int64) bool { return !covered[c] }), "cpu_policy_online_coverage_incomplete")
+		slices.SortStableFunc(dicts, func(a, b dict) int { return strings.Compare(asString(a["policy_id"]), asString(b["policy_id"])) })
+		canon := dict{"online_cpus": online, "policies": dicts}
+		if baseline == nil {
 			baseline = canon
-		} else if !deepEqualJSON(canon, baseline) {
-			reasonSet["cpu_policy_changed"] = struct{}{}
+		} else {
+			reasons.addIf(!deepEqualJSON(canon, baseline), "cpu_policy_changed")
 		}
 	}
-	reasons := sortedKeys(reasonSet)
-	return map[string]any{"complete_and_stable": len(snapshots) > 0 && len(reasons) == 0, "reasons": reasons, "snapshot_count": len(snapshots)}
+	rs := reasons.sorted()
+	return dict{"complete_and_stable": len(snapshots) > 0 && len(rs) == 0, "reasons": rs, "snapshot_count": len(snapshots)}
 }
 
-func assessEnvironment(start, end map[string]any, observations []map[string]any, conditions map[string]any, requests []map[string]any) (map[string]any, error) {
-	reasonSet := map[string]struct{}{}
-	if len(start) == 0 || len(end) == 0 {
-		reasonSet["environment_endpoints_missing"] = struct{}{}
-	}
-	snapshots, times := make([]map[string]any, 0, len(observations)+2), make([]int64, 0, len(observations))
+func assessEnvironment(start, end dict, observations []dict, conditions dict, requests []dict) (dict, error) {
+	reasons := strSet{}
+	reasons.addIf(len(start) == 0 || len(end) == 0, "environment_endpoints_missing")
+	snapshots, times := make([]dict, 0, len(observations)+2), make([]int64, 0, len(observations))
 	snapshots = append(snapshots, nonNilMap(start))
 	for _, item := range observations {
 		mono, okM := strictInt(item["monotonic_ns"])
@@ -156,27 +143,16 @@ func assessEnvironment(start, end map[string]any, observations []map[string]any,
 		times, snapshots = append(times, mono), append(snapshots, snap)
 	}
 	snapshots = append(snapshots, nonNilMap(end))
-	if len(times) == 0 {
-		reasonSet["environment_timeline_missing"] = struct{}{}
-	}
-	isDarwin, envFields := slices.ContainsFunc(snapshots, func(s map[string]any) bool { return asString(s["platform"]) == "Darwin" }), LinuxFields
-	if isDarwin {
-		envFields = MacOSFields
-	}
-	for _, f := range envFields {
-		anyNil, changed := false, false
-		for i, s := range snapshots {
-			anyNil = anyNil || s[f] == nil
-			changed = changed || (i > 0 && s[f] != nil && snapshots[0][f] != nil && !deepEqualJSON(s[f], snapshots[0][f]))
-		}
-		if anyNil {
-			reasonSet["environment_unknown:"+f] = struct{}{}
-		} else if changed {
-			reasonSet["environment_changed:"+f] = struct{}{}
-		}
-		if cv, ok := conditions[f]; ok && RequiresEnvMatch(conditions, f) && slices.ContainsFunc(snapshots, func(s map[string]any) bool { return !deepEqualJSON(s[f], cv) }) {
-			reasonSet["frozen_environment_mismatch:"+f] = struct{}{}
-		}
+	reasons.addIf(len(times) == 0, "environment_timeline_missing")
+	isDarwin := slices.ContainsFunc(snapshots, func(s dict) bool { return asString(s["platform"]) == "Darwin" })
+	for _, f := range pick(isDarwin, MacOSFields, LinuxFields) {
+		anyNil := slices.ContainsFunc(snapshots, func(s dict) bool { return s[f] == nil })
+		cv, ok := conditions[f]
+		reasons.addConds(
+			condTag{anyNil, "environment_unknown:" + f},
+			condTag{!anyNil && slices.ContainsFunc(snapshots[1:], func(s dict) bool { return !deepEqualJSON(s[f], snapshots[0][f]) }), "environment_changed:" + f},
+			condTag{ok && RequiresEnvMatch(conditions, f) && slices.ContainsFunc(snapshots, func(s dict) bool { return !deepEqualJSON(s[f], cv) }), "frozen_environment_mismatch:" + f},
+		)
 	}
 	for _, f := range []string{"pswpin", "pswpout"} {
 		vals, unknown, reset := make([]int64, len(snapshots)), false, false
@@ -185,26 +161,19 @@ func assessEnvironment(start, end map[string]any, observations []map[string]any,
 				unknown = true
 				break
 			} else {
-				vals[i] = v
-				reset = reset || (i > 0 && vals[i] < vals[i-1])
+				vals[i], reset = v, reset || (i > 0 && v < vals[i-1])
 			}
 		}
-		switch {
-		case unknown:
-			reasonSet["swap_counter_unknown:"+f] = struct{}{}
-		case reset:
-			reasonSet["swap_counter_reset:"+f] = struct{}{}
-		case vals[len(vals)-1] > vals[0]:
-			reasonSet["system_swap_activity:"+f] = struct{}{}
-		}
+		reasons.addConds(
+			condTag{unknown, "swap_counter_unknown:" + f},
+			condTag{!unknown && reset, "swap_counter_reset:" + f},
+			condTag{!unknown && !reset && vals[len(vals)-1] > vals[0], "system_swap_activity:" + f},
+		)
 	}
-	var largestGap any
-	var maxGap int64
-	hasGap := false
+	var maxGap *int64
 	for _, row := range requests {
-		left, okL := strictInt(row["t_send_ns"])
-		right, okR := strictInt(row["t_terminal_ns"])
-		if !okL || !okR {
+		left, right, ok := intPair(row, "t_send_ns", "t_terminal_ns")
+		if !ok {
 			continue
 		}
 		pts, nearLeft := []int64{left}, false
@@ -218,79 +187,58 @@ func assessEnvironment(start, end map[string]any, observations []map[string]any,
 		pts = append(pts, right)
 		var gap int64
 		for i := range len(pts) - 1 {
-			if d := pts[i+1] - pts[i]; i == 0 || d > gap {
-				gap = d
-			}
+			gap = max(gap, pts[i+1]-pts[i])
 		}
-		if !hasGap || gap > maxGap {
-			maxGap, hasGap, largestGap = gap, true, gap
-		}
-		if inside == 0 && !nearLeft {
-			reasonSet["environment_request_window_unobserved"] = struct{}{}
-		}
-		if gap > 2_000_000_000 {
-			reasonSet["environment_sampling_gap"] = struct{}{}
-		}
+		updateMaxInt64(&maxGap, gap)
+		reasons.addConds(condTag{inside == 0 && !nearLeft, "environment_request_window_unobserved"}, condTag{gap > 2_000_000_000, "environment_sampling_gap"})
 	}
-	polKey, polSnaps := "cpu_policies", make([]any, len(snapshots))
+	polSnaps := mapSlice(snapshots, func(s dict) any { return s[pick(isDarwin, "macos_power_policy", "cpu_policies")] })
+	var policies dict
 	if isDarwin {
-		polKey = "macos_power_policy"
-	}
-	for i, s := range snapshots {
-		polSnaps[i] = s[polKey]
-	}
-	var policies map[string]any
-	if isDarwin {
-		ps, frozen := map[string]struct{}{}, conditions["macos_power_policy"]
-		if !ValidPowerPolicy(frozen) {
-			ps["macos_power_policy_not_frozen"] = struct{}{}
-		}
+		ps, frozen := strSet{}, conditions["macos_power_policy"]
+		ps.addIf(!ValidPowerPolicy(frozen), "macos_power_policy_not_frozen")
 		for i, val := range polSnaps {
-			if !ValidPowerPolicy(val) {
-				ps["macos_power_policy_unavailable"] = struct{}{}
-			} else if !deepEqualJSON(val, frozen) {
-				ps["macos_power_policy_frozen_mismatch"] = struct{}{}
-			}
-			if i > 0 && !deepEqualJSON(val, polSnaps[0]) {
-				ps["macos_power_policy_changed"] = struct{}{}
-			}
+			valid := ValidPowerPolicy(val)
+			ps.addConds(
+				condTag{!valid, "macos_power_policy_unavailable"},
+				condTag{valid && !deepEqualJSON(val, frozen), "macos_power_policy_frozen_mismatch"},
+				condTag{i > 0 && !deepEqualJSON(val, polSnaps[0]), "macos_power_policy_changed"},
+			)
 		}
-		pr := sortedKeys(ps)
-		policies = map[string]any{"complete_and_stable": len(polSnaps) > 0 && len(pr) == 0, "reasons": pr, "snapshot_count": len(polSnaps)}
+		pr := ps.sorted()
+		policies = dict{"complete_and_stable": len(polSnaps) > 0 && len(pr) == 0, "reasons": pr, "snapshot_count": len(polSnaps)}
 	} else {
 		policies = assessCPUPolicies(polSnaps, conditions)
 	}
-	for _, r := range policies["reasons"].([]string) {
-		reasonSet[r] = struct{}{}
-	}
-	policyLim := "cpu_policies_observed_not_atomic"
-	if !asBool(policies["complete_and_stable"]) {
-		policyLim = "cpu_policy_inventory_missing_or_incomplete"
-	}
-	reasons := sortedKeys(reasonSet)
-	return map[string]any{
-		"cpu_policies": policies, "stable_observed_environment": len(reasons) == 0, "reasons": reasons,
-		"observation_count": len(times), "largest_request_gap_ns": largestGap,
-		"limitations": []string{"changes_between_observations_unknown", policyLim, "external_load_not_fully_observed"}, "comparison_eligible": false,
+	reasons.add(policies["reasons"].([]string)...)
+	rs := reasons.sorted()
+	return dict{
+		"cpu_policies": policies, "stable_observed_environment": len(rs) == 0, "reasons": rs,
+		"observation_count": len(times), "largest_request_gap_ns": ptrVal(maxGap),
+		"limitations":         []string{"changes_between_observations_unknown", pick(asBool(policies["complete_and_stable"]), "cpu_policies_observed_not_atomic", "cpu_policy_inventory_missing_or_incomplete"), "external_load_not_fully_observed"},
+		"comparison_eligible": false,
 	}, nil
 }
 
 func MeasurementContext(input MeasurementContextInput) (map[string]any, error) {
-	evRefs, missing := []map[string]any{}, []string{}
-	loadEndpoint := func(name string, art SealedArtifact) (map[string]any, error) {
+	evRefs, missing := []dict{}, []string{}
+	addRef := func(ref dict) {
+		if ref != nil {
+			evRefs = append(evRefs, ref)
+		}
+	}
+	loadEndpoint := func(name string, art SealedArtifact) (dict, error) {
 		if !art.Sealed {
 			missing = append(missing, "unsealed_or_missing:environment."+name+".json")
-			return map[string]any{}, nil
+			return dict{}, nil
 		}
 		if art.InvalidSnapshot || art.Snapshot == nil {
 			return nil, &EvidenceError{Code: "invalid_environment_snapshot"}
 		}
-		if art.EvidenceRef != nil {
-			evRefs = append(evRefs, art.EvidenceRef)
-		}
+		addRef(art.EvidenceRef)
 		return art.Snapshot, nil
 	}
-	loadLog := func(name string, art SealedArtifact) []map[string]any {
+	loadLog := func(name string, art SealedArtifact) []dict {
 		if !art.Sealed {
 			missing = append(missing, "unsealed_or_missing:"+name)
 			return nil
@@ -298,124 +246,82 @@ func MeasurementContext(input MeasurementContextInput) (map[string]any, error) {
 		for _, issue := range art.TruncationIssues {
 			missing = append(missing, name+":"+issue)
 		}
-		if art.EvidenceRef != nil {
-			evRefs = append(evRefs, art.EvidenceRef)
-		}
+		addRef(art.EvidenceRef)
 		return art.Records
 	}
 	startSnap, err1 := loadEndpoint("start", input.Start)
 	endSnap, err2 := loadEndpoint("end", input.End)
-	if err1 != nil {
-		return nil, err1
-	}
-	if err2 != nil {
-		return nil, err2
+	if err := firstErr(err1, err2); err != nil {
+		return nil, err
 	}
 	envRows, schedRows := loadLog("environment.jsonl", input.EnvironmentLog), loadLog("schedule.jsonl", input.ScheduleLog)
 	environment, err := assessEnvironment(startSnap, endSnap, envRows, asMap(input.Config["conditions"]), input.Requests)
 	if err != nil {
 		return nil, err
 	}
-	merged := map[string]struct{}{}
-	for _, r := range append(environment["reasons"].([]string), missing...) {
-		merged[r] = struct{}{}
-	}
-	environment["reasons"], environment["stable_observed_environment"] = sortedKeys(merged), asBool(environment["stable_observed_environment"]) && len(missing) == 0
-
-	var extRows []map[string]any
+	merged := toStrSet(environment["reasons"].([]string)...)
+	merged.add(missing...)
+	environment["reasons"], environment["stable_observed_environment"] = merged.sorted(), asBool(environment["stable_observed_environment"]) && len(missing) == 0
+	var extRows []dict
 	if input.ExternalCPULog.Sealed {
 		if len(input.ExternalCPULog.TruncationIssues) > 0 {
 			return nil, &EvidenceError{Code: "invalid_external_cpu_jsonl"}
 		}
 		extRows = input.ExternalCPULog.Records
-		if input.ExternalCPULog.EvidenceRef != nil {
-			evRefs = append(evRefs, input.ExternalCPULog.EvidenceRef)
-		}
+		addRef(input.ExternalCPULog.EvidenceRef)
 	}
-	intervalMS, _ := strictInt(asMap(input.Config["telemetry"])["interval_ms"])
-	policyMaxNS, hasPolicyMax := float64(0), false
-	if sec, ok := strictFiniteFloat(asMap(input.PerformancePolicy)["max_external_interval_seconds"]); ok {
-		policyMaxNS, hasPolicyMax = sec*1e9, true
-	}
-	external, err := reduceExternalCPU(extRows, asMap(input.Config["endpoint"]), intervalMS, policyMaxNS, hasPolicyMax)
+	intervalMS := intOf(asMap(input.Config["telemetry"])["interval_ms"])
+	sec, hasPolicyMax := strictFiniteFloat(asMap(input.PerformancePolicy)["max_external_interval_seconds"])
+	external, err := reduceExternalCPU(extRows, asMap(input.Config["endpoint"]), intervalMS, sec*1e9, hasPolicyMax)
 	if err != nil {
 		return nil, err
 	}
 	externalReqs := AssessExternalCPUWindows(external, input.Requests, input.PerformancePolicy)
-	periodic, boundaryCnt, exceeds, boundaryWork, maxWork, maxLate := 0, 0, 0, int64(0), int64(0), int64(0)
+	periodic, boundaryCnt, exceeds, boundaryWork := 0, 0, 0, int64(0)
+	var maxWork, maxLate *int64
 	for _, row := range schedRows {
 		if asString(row["kind"]) == "resource_boundary" {
-			l, okL := strictInt(row["read_started_ns"])
-			r, okR := strictInt(row["read_finished_ns"])
-			if !okL || !okR || l < 0 || r < l {
+			l, r, ok := intPair(row, "read_started_ns", "read_finished_ns")
+			if !ok || l < 0 || r < l {
 				return nil, &EvidenceError{Code: "invalid_resource_boundary_schedule"}
 			}
 			boundaryWork, boundaryCnt = boundaryWork+(r-l), boundaryCnt+1
 			continue
 		}
-		var vals [4]int64
-		for i, k := range []string{"scheduled_ns", "actual_ns", "late_ns", "collector_work_ns"} {
-			v, ok := strictInt(row[k])
-			if !ok || v < 0 {
-				return nil, &EvidenceError{Code: "invalid_collector_schedule"}
-			}
-			vals[i] = v
+		s, a, ok1 := intPair(row, "scheduled_ns", "actual_ns")
+		late, work, ok2 := intPair(row, "late_ns", "collector_work_ns")
+		if !ok1 || !ok2 || s < 0 || a < 0 || late < 0 || work < 0 {
+			return nil, &EvidenceError{Code: "invalid_collector_schedule"}
 		}
-		if periodic == 0 || vals[3] > maxWork {
-			maxWork = vals[3]
-		}
-		if periodic == 0 || vals[2] > maxLate {
-			maxLate = vals[2]
-		}
-		if vals[3] > intervalMS*1_000_000 {
+		updateMaxInt64(&maxWork, work)
+		updateMaxInt64(&maxLate, late)
+		if work > intervalMS*1_000_000 {
 			exceeds++
 		}
 		periodic++
 	}
-	var maxWorkOut, maxLateOut any
-	if periodic > 0 {
-		maxWorkOut, maxLateOut = maxWork, maxLate
-	}
-	schedule := map[string]any{
-		"periodic_samples": periodic, "boundary_samples": boundaryCnt, "max_work_ns": maxWorkOut, "max_late_ns": maxLateOut,
+	schedule := dict{
+		"periodic_samples": periodic, "boundary_samples": boundaryCnt, "max_work_ns": ptrVal(maxWork), "max_late_ns": ptrVal(maxLate),
 		"work_exceeds_interval_count": exceeds, "boundary_work_ns": boundaryWork, "overhead_gate": "not_verified",
 		"limitations": []string{"schedule_cost_is_not_workload_perturbation", "frozen_abba_overhead_experiment_required"},
 	}
-
-	qualSet := map[string]struct{}{}
-	for _, r := range stringSlice(environment["reasons"]) {
-		qualSet[r] = struct{}{}
-	}
+	qualSet := toStrSet(stringSlice(environment["reasons"])...)
 	for _, row := range asMapSlice(externalReqs["requests"]) {
-		for _, r := range stringSlice(row["reasons"]) {
-			qualSet[r] = struct{}{}
-		}
+		qualSet.add(stringSlice(row["reasons"])...)
 	}
-	for cond, tag := range map[bool]string{
-		!asBool(environment["stable_observed_environment"]):                "environment_not_stable_and_complete",
-		!asBool(asMap(environment["cpu_policies"])["complete_and_stable"]): "cpu_policy_qualification_failed",
-		!asBool(externalReqs["all_requests_eligible"]):                     "external_load_qualification_failed",
-		periodic == 0: "collector_schedule_missing",
-		exceeds > 0:   "collector_work_exceeds_interval",
-		periodic == 0 || maxLate > intervalMS*2_000_000: "collector_schedule_lateness_unknown_or_excessive",
-		len(input.Requests) == 0 || slices.ContainsFunc(input.Requests, func(r map[string]any) bool {
-			st := asString(r["execution_state"])
-			return st != "completed" && st != "failed"
-		}): "request_execution_scope_incomplete",
-	} {
-		if cond {
-			qualSet[tag] = struct{}{}
-		}
-	}
-	qualReasons := sortedKeys(qualSet)
-	return map[string]any{
-		"environment_qualification": map[string]any{
-			"definition": "observed_environment_qualification.v1", "eligible": len(qualReasons) == 0,
-			"reasons": qualReasons, "request_count": len(input.Requests),
-			"limitations": []string{
-				"sampled_conditions_not_proof_of_continuous_stationarity", "external_load_is_bracketing_interval_average",
-				"environment_prerequisite_not_pair_comparison_authorization", "matching_workload_collector_overhead_evidence_still_required",
-			},
+	qualSet.addConds(
+		condTag{!asBool(environment["stable_observed_environment"]), "environment_not_stable_and_complete"},
+		condTag{!asBool(asMap(environment["cpu_policies"])["complete_and_stable"]), "cpu_policy_qualification_failed"},
+		condTag{!asBool(externalReqs["all_requests_eligible"]), "external_load_qualification_failed"},
+		condTag{periodic == 0, "collector_schedule_missing"}, condTag{exceeds > 0, "collector_work_exceeds_interval"},
+		condTag{maxLate == nil || *maxLate > intervalMS*2_000_000, "collector_schedule_lateness_unknown_or_excessive"},
+		condTag{len(input.Requests) == 0 || slices.ContainsFunc(input.Requests, func(r dict) bool { return !strIn(asString(r["execution_state"]), "completed", "failed") }), "request_execution_scope_incomplete"},
+	)
+	qualReasons := qualSet.sorted()
+	return dict{
+		"environment_qualification": dict{
+			"definition": "observed_environment_qualification.v1", "eligible": len(qualReasons) == 0, "reasons": qualReasons, "request_count": len(input.Requests),
+			"limitations": []string{"sampled_conditions_not_proof_of_continuous_stationarity", "external_load_is_bracketing_interval_average", "environment_prerequisite_not_pair_comparison_authorization", "matching_workload_collector_overhead_evidence_still_required"},
 		},
 		"external_cpu": external, "external_cpu_requests": externalReqs, "environment": environment,
 		"collector_schedule": schedule, "evidence_refs": evRefs, "performance_comparison_eligible": false,
@@ -430,19 +336,15 @@ type externalCPUSample struct {
 	phase, reqID    any
 }
 
-func parseExternalCPURecords(records []map[string]any, endpoint map[string]any) ([]externalCPUSample, string, bool, error) {
+func parseExternalCPURecords(records []dict, endpoint dict) ([]externalCPUSample, string, bool, error) {
 	source := ExternalCPULinuxSource
 	if len(records) > 0 {
 		source = asString(records[0]["source"])
 	}
 	macos, samples, lastStart := source == ExternalCPUMacOSSource, make([]externalCPUSample, 0, len(records)), int64(-1)
 	for _, row := range records {
-		if row == nil || (source != ExternalCPULinuxSource && source != ExternalCPUMacOSSource) || asString(row["source"]) != source {
-			return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_record"}
-		}
-		rs, okRS := strictInt(row["read_started_ns"])
-		rf, okRF := strictInt(row["read_finished_ns"])
-		if !okRS || !okRF || rs < 0 || rf < rs || rs < lastStart {
+		rs, rf, okT := intPair(row, "read_started_ns", "read_finished_ns")
+		if row == nil || !strIn(source, ExternalCPULinuxSource, ExternalCPUMacOSSource) || asString(row["source"]) != source || !okT || rs < 0 || rf < rs || rs < lastStart {
 			return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_record"}
 		}
 		lastStart = rs
@@ -451,31 +353,23 @@ func parseExternalCPURecords(records []map[string]any, endpoint map[string]any) 
 		}
 		s := externalCPUSample{at: int64((uint64(rs) + uint64(rf)) >> 1), phase: row["phase"], reqID: row["request_id"]}
 		if row["host_ticks"] != nil || row["service_ticks"] != nil {
-			wantLen := 8
-			if macos {
-				wantLen = 4
-			}
 			hs, okH := toAnySlice(row["host_ticks"])
-			if !okH || len(hs) != wantLen {
-				return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_counters"}
-			}
-			host := make([]int64, wantLen)
+			host := make([]int64, len(hs))
 			for i, rv := range hs {
-				if v, ok := strictInt(rv); !ok || v < 0 {
+				v, ok := strictInt(rv)
+				if !ok || v < 0 {
 					return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_counters"}
-				} else {
-					host[i] = v
 				}
+				host[i] = v
 			}
-			svc, okSvc := strictInt(row["service_ticks"])
+			svc, hz, okSH := intPair(row, "service_ticks", "clock_ticks_per_second")
 			boot, okBoot := row["boot_id"].(string)
-			hz, okHZ := strictInt(row["clock_ticks_per_second"])
-			if !okSvc || svc < 0 || row["missing_reason"] != nil || !okBoot || boot == "" || !okHZ || hz <= 0 || (macos && hz != ExternalCPUMacOSTicksPerSecond) {
+			if !okH || len(hs) != pick(macos, 4, 8) || !okSH || svc < 0 || hz <= 0 || row["missing_reason"] != nil || !okBoot || boot == "" || (macos && hz != ExternalCPUMacOSTicksPerSecond) {
 				return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_counters"}
 			}
 			s.known, s.host, s.service, s.bootID, s.hz = true, host, svc, boot, hz
-		} else if s.miss = asString(row["missing_reason"]); s.miss == "" {
-			s.miss = "source_unavailable"
+		} else {
+			s.miss = firstStr(asString(row["missing_reason"]), "source_unavailable")
 		}
 		samples = append(samples, s)
 	}
@@ -493,27 +387,19 @@ func extCPURegressed(a, b externalCPUSample) bool {
 	}
 	return false
 }
-
 func extCPUSpan(a, b externalCPUSample, macos bool) (total int64, pct float64, reason string) {
 	if extCPURegressed(a, b) {
 		return 0, 0, "counter_regression"
 	}
-	var idle, iowait int64
 	for i := range b.host {
-		d := b.host[i] - a.host[i]
-		total += d
-		if i == 3 {
-			idle = d
-		} else if i == 4 {
-			iowait = d
-		}
+		total += b.host[i] - a.host[i]
 	}
 	if total == 0 {
 		return 0, 0, "zero_host_interval"
 	}
-	busy := total - idle
+	busy := total - (b.host[3] - a.host[3])
 	if !macos {
-		busy -= iowait
+		busy -= b.host[4] - a.host[4]
 	}
 	if svcDelta := b.service - a.service; svcDelta > busy {
 		return total, 0, "host_process_counter_skew"
@@ -521,15 +407,8 @@ func extCPUSpan(a, b externalCPUSample, macos bool) (total int64, pct float64, r
 		return total, float64(busy-svcDelta) / float64(total) * 100.0, ""
 	}
 }
-
 func extCPUStepValid(prev, cur externalCPUSample, rawGapNS int64) bool {
 	return prev.known && cur.known && cur.bootID == prev.bootID && cur.hz == prev.hz && cur.at > prev.at && cur.at-prev.at <= rawGapNS && !extCPURegressed(prev, cur)
-}
-func extMinTicks(macos bool) int64 {
-	if macos {
-		return minMacOSExternalCPUTicks
-	}
-	return minExternalCPUTicks
 }
 func isZeroHostStep(prev, cur externalCPUSample, rawGapNS int64) bool {
 	return extCPUStepValid(prev, cur, rawGapNS) && slices.Equal(cur.host, prev.host)
@@ -539,22 +418,27 @@ func isSubResStep(prev, cur externalCPUSample, rawGapNS int64, macos bool) bool 
 		return false
 	}
 	total, _, r := extCPUSpan(prev, cur, macos)
-	return total < extMinTicks(macos) && (r == "" || r == "zero_host_interval" || r == "host_process_counter_skew")
+	return total < pick(macos, minMacOSExternalCPUTicks, minExternalCPUTicks) && strIn(r, "", "zero_host_interval", "host_process_counter_skew")
 }
 func macOSZeroFlush(samples []externalCPUSample, zStart, zEnd int, rawGapNS int64, maxZeroSpanNS float64) (int, float64, string, bool) {
-	nextIdx := zEnd + 1
-	if nextIdx >= len(samples) || !extCPUStepValid(samples[zEnd], samples[nextIdx], rawGapNS) || float64(samples[nextIdx].at-samples[zStart].at) > maxZeroSpanNS {
-		return 0, 0, "", false
+	if nextIdx := zEnd + 1; nextIdx < len(samples) && extCPUStepValid(samples[zEnd], samples[nextIdx], rawGapNS) && float64(samples[nextIdx].at-samples[zStart].at) <= maxZeroSpanNS {
+		total, pct, reason := extCPUSpan(samples[zStart], samples[nextIdx], true)
+		return nextIdx, pct, reason, total >= minMacOSExternalCPUTicks
 	}
-	total, pct, reason := extCPUSpan(samples[zStart], samples[nextIdx], true)
-	return nextIdx, pct, reason, total >= minMacOSExternalCPUTicks
+	return 0, 0, "", false
 }
-func extRow(startNS any, cur externalCPUSample, val any, reason string) map[string]any {
-	return map[string]any{"start_ns": startNS, "end_ns": cur.at, "value_percent": val, "missing_reason": strOrNil(reason), "phase": cur.phase, "request_id": cur.reqID}
+func extRow(startNS any, cur externalCPUSample, val any, reason string) dict {
+	return dict{"start_ns": startNS, "end_ns": cur.at, "value_percent": val, "missing_reason": strOrNil(reason), "phase": cur.phase, "request_id": cur.reqID}
+}
+func appendCoalesced(intervals []dict, samples []externalCPUSample, startIdx, from, to int) []dict {
+	for m := from; m < to; m++ {
+		intervals = append(intervals, extRow(samples[startIdx].at, samples[m], nil, "coalesced_sub_resolution"))
+	}
+	return intervals
 }
 
-func appendSubResExternalCPU(intervals []map[string]any, samples []externalCPUSample, runStart, runEnd int, maxCoalesceNS float64, macos bool) []map[string]any {
-	minTicks, n := extMinTicks(macos), runEnd-runStart
+func appendSubResExternalCPU(intervals []dict, samples []externalCPUSample, runStart, runEnd int, maxCoalesceNS float64, macos bool) []dict {
+	minTicks, n := pick(macos, minMacOSExternalCPUTicks, minExternalCPUTicks), runEnd-runStart
 	cumTicks := make([]int64, n+1)
 	for k := range n {
 		var step int64
@@ -579,11 +463,10 @@ func appendSubResExternalCPU(intervals []map[string]any, samples []externalCPUSa
 				break
 			}
 		}
-		if canCover[j] {
-			nextTrue[j] = j
-		} else {
-			nextTrue[j] = nextTrue[j+1]
-		}
+		nextTrue[j] = pick(canCover[j], j, nextTrue[j+1])
+	}
+	emit := func(j, to int, val any, r string) {
+		intervals = append(appendCoalesced(intervals, samples, runStart+j, runStart+j+1, runStart+to), extRow(samples[runStart+j].at, samples[runStart+to], val, r))
 	}
 	for j := 0; j < n; {
 		endIdx := -1
@@ -600,30 +483,23 @@ func appendSubResExternalCPU(intervals []map[string]any, samples []externalCPUSa
 			}
 		}
 		if endIdx > j {
-			for m := j + 1; m < endIdx; m++ {
-				intervals = append(intervals, extRow(samples[runStart+j].at, samples[runStart+m], nil, "coalesced_sub_resolution"))
-			}
 			_, pct, _ := extCPUSpan(samples[runStart+j], samples[runStart+endIdx], macos)
-			intervals, j = append(intervals, extRow(samples[runStart+j].at, samples[runStart+endIdx], pct, "")), endIdx
+			emit(j, endIdx, pct, "")
+			j = endIdx
 			continue
 		}
 		lim := j + 1
 		for lim+1 <= n && !canCover[lim] && float64(samples[runStart+lim+1].at-samples[runStart+j].at) <= maxCoalesceNS {
 			lim++
 		}
-		for m := j + 1; m < lim; m++ {
-			intervals = append(intervals, extRow(samples[runStart+j].at, samples[runStart+m], nil, "coalesced_sub_resolution"))
-		}
 		_, _, r := extCPUSpan(samples[runStart+j], samples[runStart+lim], macos)
-		if r == "" {
-			r = "below_resolution_interval"
-		}
-		intervals, j = append(intervals, extRow(samples[runStart+j].at, samples[runStart+lim], nil, r)), lim
+		emit(j, lim, nil, firstStr(r, "below_resolution_interval"))
+		j = lim
 	}
 	return intervals
 }
 
-func reduceExternalCPU(records []map[string]any, endpoint map[string]any, intervalMS int64, policyMaxNS float64, hasPolicyMax bool) (map[string]any, error) {
+func reduceExternalCPU(records []dict, endpoint dict, intervalMS int64, policyMaxNS float64, hasPolicyMax bool) (dict, error) {
 	samples, source, macos, err := parseExternalCPURecords(records, endpoint)
 	if err != nil {
 		return nil, err
@@ -637,118 +513,92 @@ func reduceExternalCPU(records []map[string]any, endpoint map[string]any, interv
 	if hasPolicyMax {
 		maxCoalesceNS, maxZeroSpanNS = min(maxCoalesceNS, max(0, policyMaxNS)), min(maxZeroSpanNS, max(0, policyMaxNS))
 	}
-	intervals := make([]map[string]any, 0, len(samples))
+	intervals := make([]dict, 0, len(samples))
 	for i := 0; i < len(samples); {
 		cur := samples[i]
 		if !cur.known || i == 0 {
-			reason := cur.miss
-			if cur.known {
-				reason = "baseline_only"
-			}
-			intervals, i = append(intervals, extRow(nil, cur, nil, reason)), i+1
+			intervals, i = append(intervals, extRow(nil, cur, nil, pick(cur.known, "baseline_only", cur.miss))), i+1
 			continue
 		}
 		prev := samples[i-1]
-		switch {
-		case !prev.known:
-			intervals, i = append(intervals, extRow(prev.at, cur, nil, "previous_sample_missing")), i+1
-		case cur.bootID != prev.bootID || cur.hz != prev.hz:
-			intervals, i = append(intervals, extRow(prev.at, cur, nil, "counter_identity_changed")), i+1
-		case cur.at <= prev.at:
-			intervals, i = append(intervals, extRow(prev.at, cur, nil, "nonpositive_interval")), i+1
-		case cur.at-prev.at > rawGapNS:
-			intervals, i = append(intervals, extRow(prev.at, cur, nil, "sampling_gap")), i+1
-		default:
-			if macos && isZeroHostStep(prev, cur, rawGapNS) {
-				zStart, zEnd := i-1, i
-				for zEnd+1 < len(samples) && isZeroHostStep(samples[zEnd], samples[zEnd+1], rawGapNS) {
-					zEnd++
-				}
-				if nextIdx, pct, r, ok := macOSZeroFlush(samples, zStart, zEnd, rawGapNS, maxZeroSpanNS); ok {
-					for m := zStart + 1; m <= zEnd; m++ {
-						intervals = append(intervals, extRow(samples[zStart].at, samples[m], nil, "coalesced_sub_resolution"))
-					}
-					var val any
-					if r == "" {
-						val = pct
-					}
-					intervals, i = append(intervals, extRow(samples[zStart].at, samples[nextIdx], val, r)), nextIdx+1
-					continue
-				}
+		if errReason := firstCond(
+			condTag{!prev.known, "previous_sample_missing"},
+			condTag{cur.bootID != prev.bootID || cur.hz != prev.hz, "counter_identity_changed"},
+			condTag{cur.at <= prev.at, "nonpositive_interval"},
+			condTag{cur.at-prev.at > rawGapNS, "sampling_gap"},
+		); errReason != "" {
+			intervals, i = append(intervals, extRow(prev.at, cur, nil, errReason)), i+1
+			continue
+		}
+		if macos && isZeroHostStep(prev, cur, rawGapNS) {
+			zStart, zEnd := i-1, i
+			for zEnd+1 < len(samples) && isZeroHostStep(samples[zEnd], samples[zEnd+1], rawGapNS) {
+				zEnd++
 			}
-			if isSubResStep(prev, cur, rawGapNS, macos) {
-				rStart, rEnd := i-1, i
-				for rEnd+1 < len(samples) && isSubResStep(samples[rEnd], samples[rEnd+1], rawGapNS, macos) {
-					rEnd++
-				}
-				if macos {
-					zStart := rEnd
-					for zStart > rStart && isZeroHostStep(samples[zStart-1], samples[zStart], rawGapNS) {
-						zStart--
-					}
-					if zStart > rStart && zStart < rEnd {
-						if _, _, _, ok := macOSZeroFlush(samples, zStart, rEnd, rawGapNS, maxZeroSpanNS); ok {
-							intervals, i = appendSubResExternalCPU(intervals, samples, rStart, zStart, maxCoalesceNS, macos), zStart+1
-							continue
-						}
-					}
-				}
-				intervals, i = appendSubResExternalCPU(intervals, samples, rStart, rEnd, maxCoalesceNS, macos), rEnd+1
+			if nextIdx, pct, r, ok := macOSZeroFlush(samples, zStart, zEnd, rawGapNS, maxZeroSpanNS); ok {
+				intervals = append(appendCoalesced(intervals, samples, zStart, zStart+1, zEnd+1), extRow(samples[zStart].at, samples[nextIdx], pick[any](r == "", pct, nil), r))
+				i = nextIdx + 1
 				continue
 			}
-			_, pct, r := extCPUSpan(prev, cur, macos)
-			var val any
-			if r == "" {
-				val = pct
-			}
-			intervals, i = append(intervals, extRow(prev.at, cur, val, r)), i+1
 		}
+		if isSubResStep(prev, cur, rawGapNS, macos) {
+			rStart, rEnd := i-1, i
+			for rEnd+1 < len(samples) && isSubResStep(samples[rEnd], samples[rEnd+1], rawGapNS, macos) {
+				rEnd++
+			}
+			if macos {
+				zStart := rEnd
+				for zStart > rStart && isZeroHostStep(samples[zStart-1], samples[zStart], rawGapNS) {
+					zStart--
+				}
+				if zStart > rStart && zStart < rEnd {
+					if _, _, _, ok := macOSZeroFlush(samples, zStart, rEnd, rawGapNS, maxZeroSpanNS); ok {
+						intervals, i = appendSubResExternalCPU(intervals, samples, rStart, zStart, maxCoalesceNS, macos), zStart+1
+						continue
+					}
+				}
+			}
+			intervals, i = appendSubResExternalCPU(intervals, samples, rStart, rEnd, maxCoalesceNS, macos), rEnd+1
+			continue
+		}
+		_, pct, r := extCPUSpan(prev, cur, macos)
+		intervals, i = append(intervals, extRow(prev.at, cur, pick[any](r == "", pct, nil), r)), i+1
 	}
 	validCnt := 0
-	var maxPct any
+	var maxPct *float64
 	for _, iv := range intervals {
 		if v, ok := strictFiniteFloat(iv["value_percent"]); ok {
 			validCnt++
-			if maxPct == nil || v > maxPct.(float64) {
-				maxPct = v
+			if maxPct == nil || v > *maxPct {
+				maxPct = &v
 			}
 		}
 	}
-	thirdLim := "iowait_excluded_guest_not_double_counted"
-	if macos {
-		thirdLim = "darwin_user_nice_system_idle_seconds_converted_to_microseconds"
-	}
-	return map[string]any{
+	return dict{
 		"source": source, "intervals": intervals, "sample_count": len(records), "valid_intervals": validCnt,
-		"observed_max_percent": maxPct, "comparison_eligible": false,
+		"observed_max_percent": ptrVal(maxPct), "comparison_eligible": false,
 		"limitations": []string{
 			"host_capacity_percent_not_single_core_percent", "host_busy_minus_bound_pid_includes_collector_kernel_and_other_work",
-			thirdLim, "service_children_not_subtracted", "sequential_reads_not_atomic_no_negative_clamping", "request_coverage_and_frozen_threshold_assessed_separately",
+			pick(macos, "darwin_user_nice_system_idle_seconds_converted_to_microseconds", "iowait_excluded_guest_not_double_counted"),
+			"service_children_not_subtracted", "sequential_reads_not_atomic_no_negative_clamping", "request_coverage_and_frozen_threshold_assessed_separately",
 		},
 	}, nil
 }
 
 func AssessExternalCPUWindows(reduction map[string]any, requests []map[string]any, policy map[string]any) map[string]any {
-	intervals, rows, allEligible := asMapSlice(reduction["intervals"]), make([]map[string]any, 0, len(requests)), len(requests) > 0
-	var maxIntervalNS, maxCPUPct float64
-	policyFrozen := false
-	if sec, okS := strictFiniteFloat(asMap(policy)["max_external_interval_seconds"]); okS {
-		if pct, okP := strictFiniteFloat(asMap(policy)["max_external_cpu_percent"]); okP {
-			maxIntervalNS, maxCPUPct, policyFrozen = sec*1e9, pct, true
-		}
-	}
+	intervals, allEligible := asMapSlice(reduction["intervals"]), len(requests) > 0
+	sec, okS := strictFiniteFloat(asMap(policy)["max_external_interval_seconds"])
+	maxCPUPct, okP := strictFiniteFloat(asMap(policy)["max_external_cpu_percent"])
+	maxIntervalNS, policyFrozen := sec*1e9, okS && okP
 	type span struct{ a, b int64 }
-	for _, req := range requests {
-		left, okL := strictInt(req["t_send_ns"])
-		right, okR := strictInt(req["t_terminal_ns"])
-		reasonSet, values, spans := map[string]struct{}{}, []float64{}, []span{}
-		if !policyFrozen {
-			reasonSet["external_load_tolerance_not_frozen"] = struct{}{}
-		}
+	rows := mapSlice(requests, func(req dict) dict {
+		left, right, okT := intPair(req, "t_send_ns", "t_terminal_ns")
+		reasonSet, values, spans := strSet{}, []float64{}, []span{}
+		reasonSet.addIf(!policyFrozen, "external_load_tolerance_not_frozen")
 		var coverage int64
 		var durationOut, covRatioOut, maxObs any
-		if !okL || !okR || right <= left {
-			reasonSet["request_interval_unavailable"] = struct{}{}
+		if !okT || right <= left {
+			reasonSet.add("request_interval_unavailable")
 		} else {
 			dur := right - left
 			durationOut = dur
@@ -756,52 +606,41 @@ func AssessExternalCPUWindows(reduction map[string]any, requests []map[string]an
 				if iv["start_ns"] == nil || iv["value_percent"] == nil {
 					continue
 				}
-				a, _ := strictInt(iv["start_ns"])
-				b, _ := strictInt(iv["end_ns"])
+				a, b := intOf(iv["start_ns"]), intOf(iv["end_ns"])
 				if b <= left || a >= right {
 					continue
 				}
 				if policyFrozen && float64(b-a) > maxIntervalNS {
-					reasonSet["external_load_interval_too_wide"] = struct{}{}
+					reasonSet.add("external_load_interval_too_wide")
 					continue
 				}
-				pct, _ := strictFiniteFloat(iv["value_percent"])
-				values, spans = append(values, pct), append(spans, span{max(a, left), min(b, right)})
+				values, spans = append(values, floatOf(iv["value_percent"])), append(spans, span{max(a, left), min(b, right)})
 			}
 			slices.SortFunc(spans, func(x, y span) int { return cmp.Or(cmp.Compare(x.a, y.a), cmp.Compare(x.b, y.b)) })
 			cursor := left
 			for _, sp := range spans {
-				if st := max(cursor, sp.a); sp.b > st {
-					coverage += sp.b - st
-				}
-				cursor = max(cursor, sp.b)
+				coverage, cursor = coverage+max(int64(0), sp.b-max(cursor, sp.a)), max(cursor, sp.b)
 			}
-			if coverage != dur {
-				reasonSet["external_load_request_coverage_incomplete"] = struct{}{}
-			}
-			if policyFrozen && slices.ContainsFunc(values, func(v float64) bool { return v > maxCPUPct }) {
-				reasonSet["external_load_frozen_tolerance_exceeded"] = struct{}{}
-			}
+			reasonSet.addConds(
+				condTag{coverage != dur, "external_load_request_coverage_incomplete"},
+				condTag{policyFrozen && slices.ContainsFunc(values, func(v float64) bool { return v > maxCPUPct }), "external_load_frozen_tolerance_exceeded"},
+			)
 			covRatioOut = float64(coverage) / float64(dur)
 		}
-		reasons := sortedKeys(reasonSet)
+		reasons := reasonSet.sorted()
 		eligible := len(reasons) == 0
 		allEligible = allEligible && eligible
 		if len(values) > 0 {
 			maxObs = slices.Max(values)
 		}
-		rows = append(rows, map[string]any{
+		return dict{
 			"request_id": req["request_id"], "execution_state": req["execution_state"], "covered_ns": coverage,
 			"duration_ns": durationOut, "coverage_ratio": covRatioOut, "observed_max_percent": maxObs,
 			"observed_intervals": len(values), "eligible": eligible, "reasons": reasons,
-		})
-	}
-	var polOut any
-	if policy != nil {
-		polOut = policy
-	}
-	return map[string]any{
-		"policy": polOut, "requests": rows, "all_requests_eligible": allEligible,
+		}
+	})
+	return dict{
+		"policy": pick[any](policy != nil, policy, nil), "requests": rows, "all_requests_eligible": allEligible,
 		"limitations": []string{
 			"threshold_applies_to_bracketing_interval_averages_not_instantaneous_load",
 			"cross_request_intervals_are_not_independent_observations",

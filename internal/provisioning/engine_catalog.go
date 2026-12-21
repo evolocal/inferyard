@@ -1,6 +1,7 @@
 package provisioning
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,60 +21,29 @@ import (
 )
 
 const (
-	DefaultManagedVenvPython = "3.12"
-	qwen4MinLlamaBuild       = 12969
-
-	MLXLMVersion                = "0.32.2"
-	MLXLMWheelURL               = "https://files.pythonhosted.org/packages/d1/4f/000eefdeb41388782b47e7f39904cf2d9e7e49a60df5e172097c358dba8e/mlx_lm-0.32.2-py3-none-any.whl"
-	MLXLMWheelSHA256            = "5c0991248cfff5872503d74f466d2532dd8cb7fb3670cb9be7a06d7305dadc04"
-	MLXLMWheelBytes       int64 = 546040
-	MLXRuntimeVersion           = "0.32.4"
-	MLXRuntimeWheelURL          = "https://files.pythonhosted.org/packages/6d/92/7a999dcf6460525a31e555905cdca2f835ec0d786c528e969e04cd00d158/mlx-0.32.4-cp312-cp312-macosx_15_0_arm64.whl"
-	MLXRuntimeWheelSHA256       = "f0604cb3015091f285c79c7b7dbfcabcfa9948248728c7bab6e0263513c3d3fe"
-	MLXRuntimeWheelBytes  int64 = 667599
-	MLXVLMVersion               = engines.MinMLXVLMVersion
-	MLXVLMWheelURL              = "https://files.pythonhosted.org/packages/45/0e/dec0256c4f14ad3dd09a063da7d70336a21ef2f32d10be7f68f2eba0e91c/mlx_vlm-0.8.4-py3-none-any.whl"
-	MLXVLMWheelSHA256           = "0cd209b4917207dbbb60cfd8fb51ab5c48de3fd8410975c023f983c223acbe17"
-	MLXVLMWheelBytes      int64 = 4040174
-
-	VLLMVersion                 = "0.31.0"
-	VLLMDarwinWheelURL          = "https://github.com/vllm-project/vllm/releases/download/v0.31.0/vllm-0.31.0%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl"
-	VLLMDarwinWheelSHA256       = "21378516a51ff15029f71168e827b94660e21b39484eb52277166f01ac7dd686"
-	VLLMDarwinWheelBytes  int64 = 29500084
-	VLLMMetalWheelURL           = "https://github.com/vllm-project/vllm-metal/releases/download/v0.31.0/vllm_metal-0.31.0-cp312-cp312-macosx_15_0_arm64.whl"
-	VLLMMetalWheelSHA256        = "e2ab31296f8c42d8b65c8d5f5490f160087d1070178444870a5672e44aaacf6e"
-	VLLMMetalWheelBytes   int64 = 4290205
-	OMLXVersion                 = "0.8.5"
-	OMLXWheelURL                = "https://github.com/jundot/omlx/releases/download/v0.8.5/omlx-0.8.5-cp312-cp312-macosx_15_0_universal2.whl"
-	OMLXWheelSHA256             = "97b89298d279ee1cad8b501cea2da539cce828d95f7faace339030a921a907cf"
-	OMLXWheelBytes        int64 = 41764404
-
-	upstreamLlamaVer     = "b12973"
-	upstreamLlamaRelID   = "llama-cpp-upstream-b12973"
-	upstreamLlamaRelURL  = "https://github.com/ggml-org/llama.cpp/releases/tag/b12973"
-	upstreamLlamaDLDir   = "https://github.com/ggml-org/llama.cpp/releases/download/b12973/"
-	prismLlamaVer        = "prism-b12232-f702476"
-	prismLlamaRelID      = "llama-cpp-prism-b12232"
-	prismLlamaRelURL     = "https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12232-f702476"
-	prismLlamaDLDir      = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/"
-	prismLlamaWinRelID   = "llama-cpp-prism-b10743"
-	prismLlamaWinRelURL  = "https://github.com/PrismML-Eng/llama.cpp/releases/tag/" + pinnedWinRelease
-	prismLinuxCUDAURL    = prismLlamaDLDir + "llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz"
-	upstreamLinuxCUDAURL = upstreamLlamaDLDir + "llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz"
-	linuxCudartURL       = "https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-	linuxCudartSHA256    = "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90"
-	linuxCudartBytes     = int64(954765)
-	linuxCublasURL       = "https://files.pythonhosted.org/packages/8f/b0/343560086301700f0009f8155413771e775e6e2af5bb8d73e2b895c08159/nvidia_cublas_cu12-12.8.5.5-py3-none-manylinux_2_27_x86_64.whl"
-	linuxCublasSHA256    = "9dfc0b26e565683cb15b7e273a0757ea4237948291036710a41e42207eba3e0b"
-	linuxCublasBytes     = int64(594346061)
-	ninferVer            = "0.19.ninfer1"
-	ninferRelID          = "ninfer-0.19.ninfer1"
-	ninferRelURL         = "https://github.com/kvmem/kvmem/releases/tag/v0.19.1"
-	ninferDLPrefix       = "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-"
-	polystrataRelID      = "polystrata-v0.2.20-poly.5"
-	polystrataRelURL     = "https://github.com/simplexai-labs/PolyStrata/releases/tag/v0.2.20-poly.5"
-	strataRelID          = "strata-v0.2.26"
-	strataRelURL         = "https://github.com/Niko1221/Strata/releases/tag/v0.2.26"
+	DefaultManagedVenvPython, qwen4MinLlamaBuild                            = "3.12", 12969
+	MLXLMVersion, MLXRuntimeVersion, MLXVLMVersion                          = "0.32.2", "0.32.4", engines.MinMLXVLMVersion
+	VLLMVersion, OMLXVersion                                                = "0.31.0", "0.8.5"
+	MLXLMWheelURL, MLXLMWheelSHA256                                         = "https://files.pythonhosted.org/packages/d1/4f/000eefdeb41388782b47e7f39904cf2d9e7e49a60df5e172097c358dba8e/mlx_lm-0.32.2-py3-none-any.whl", "5c0991248cfff5872503d74f466d2532dd8cb7fb3670cb9be7a06d7305dadc04"
+	MLXRuntimeWheelURL, MLXRuntimeWheelSHA256                               = "https://files.pythonhosted.org/packages/6d/92/7a999dcf6460525a31e555905cdca2f835ec0d786c528e969e04cd00d158/mlx-0.32.4-cp312-cp312-macosx_15_0_arm64.whl", "f0604cb3015091f285c79c7b7dbfcabcfa9948248728c7bab6e0263513c3d3fe"
+	MLXVLMWheelURL, MLXVLMWheelSHA256                                       = "https://files.pythonhosted.org/packages/45/0e/dec0256c4f14ad3dd09a063da7d70336a21ef2f32d10be7f68f2eba0e91c/mlx_vlm-0.8.4-py3-none-any.whl", "0cd209b4917207dbbb60cfd8fb51ab5c48de3fd8410975c023f983c223acbe17"
+	VLLMDarwinWheelURL, VLLMDarwinWheelSHA256                               = "https://github.com/vllm-project/vllm/releases/download/v0.31.0/vllm-0.31.0%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl", "21378516a51ff15029f71168e827b94660e21b39484eb52277166f01ac7dd686"
+	VLLMMetalWheelURL, VLLMMetalWheelSHA256                                 = "https://github.com/vllm-project/vllm-metal/releases/download/v0.31.0/vllm_metal-0.31.0-cp312-cp312-macosx_15_0_arm64.whl", "e2ab31296f8c42d8b65c8d5f5490f160087d1070178444870a5672e44aaacf6e"
+	OMLXWheelURL, OMLXWheelSHA256                                           = "https://github.com/jundot/omlx/releases/download/v0.8.5/omlx-0.8.5-cp312-cp312-macosx_15_0_universal2.whl", "97b89298d279ee1cad8b501cea2da539cce828d95f7faace339030a921a907cf"
+	MLXLMWheelBytes, MLXRuntimeWheelBytes, MLXVLMWheelBytes           int64 = 546040, 667599, 4040174
+	VLLMDarwinWheelBytes, VLLMMetalWheelBytes, OMLXWheelBytes         int64 = 29500084, 4290205, 41764404
+	upstreamLlamaVer, upstreamLlamaRelID, upstreamLlamaRelURL               = "b12973", "llama-cpp-upstream-b12973", "https://github.com/ggml-org/llama.cpp/releases/tag/b12973"
+	upstreamLlamaDLDir, upstreamLinuxCUDAURL                                = "https://github.com/ggml-org/llama.cpp/releases/download/b12973/", "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz"
+	prismLlamaVer, prismLlamaRelID, prismLlamaRelURL                        = "prism-b12232-f702476", "llama-cpp-prism-b12232", "https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12232-f702476"
+	prismLlamaDLDir, prismLinuxCUDAURL                                      = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/", "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz"
+	prismLlamaWinRelID, prismLlamaWinRelURL                                 = "llama-cpp-prism-b10743", "https://github.com/PrismML-Eng/llama.cpp/releases/tag/" + pinnedWinRelease
+	linuxCudartURL, linuxCudartSHA256, linuxCudartBytes                     = "https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90", int64(954765)
+	linuxCublasURL, linuxCublasSHA256, linuxCublasBytes                     = "https://files.pythonhosted.org/packages/8f/b0/343560086301700f0009f8155413771e775e6e2af5bb8d73e2b895c08159/nvidia_cublas_cu12-12.8.5.5-py3-none-manylinux_2_27_x86_64.whl", "9dfc0b26e565683cb15b7e273a0757ea4237948291036710a41e42207eba3e0b", int64(594346061)
+	ninferVer, ninferRelID, ninferRelURL, ninferDLPrefix                    = "0.19.ninfer1", "ninfer-0.19.ninfer1", "https://github.com/kvmem/kvmem/releases/tag/v0.19.1", "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-"
+	polystrataRelID, polystrataRelURL                                       = "polystrata-v0.2.20-poly.5", "https://github.com/simplexai-labs/PolyStrata/releases/tag/v0.2.20-poly.5"
+	strataRelID, strataRelURL                                               = "strata-v0.2.26", "https://github.com/Niko1221/Strata/releases/tag/v0.2.26"
+	DefaultEngineMirrorBase, EngineMirrorBaseEnvVar                         = "https://updates.evolocal.ai", "INFERYARD_ENGINE_MIRROR_BASE"
+	EngineMirrorSchemaVersion, EngineMirrorTier2, engineMirrorBlobPfx       = 1, "tier2", "engines/blobs"
 )
 
 type AutoEngineInstallMode string
@@ -84,71 +55,99 @@ const (
 	AutoEngineInstallManual       AutoEngineInstallMode = "manual_only"
 )
 
-type RuntimeSourceSpec struct {
-	URL            string `json:"url"`
-	ExpectedSHA256 string `json:"expected_sha256,omitempty"`
-}
-
-type runtimeArchiveSpec struct {
-	source         engineSource
-	expectedSHA256 string
-	knownBytes     *int64
-}
-
-type AutoEngineResolveRequest struct {
-	CatalogID, Source, Format, Name, Architecture, PreferredEngine, Note string
-	GOOS, GOARCH, GPUName                                                string
-	HasMetal, HasCUDA                                                    bool
-}
-
-type AutoEngineBuildSpec struct {
-	Family         string                `json:"family"`
-	ReleaseID      string                `json:"release_id,omitempty"`
-	BuildID        string                `json:"build_id,omitempty"`
-	Version        string                `json:"version,omitempty"`
-	Distribution   string                `json:"distribution,omitempty"`
-	Platform       string                `json:"platform,omitempty"`
-	Variant        string                `json:"variant,omitempty"`
-	InstallMode    AutoEngineInstallMode `json:"install_mode"`
-	ManualOnly     bool                  `json:"manual_only,omitempty"`
-	ManualReason   string                `json:"manual_reason,omitempty"`
-	ReleaseURL     string                `json:"release_url,omitempty"`
-	SourceURL      string                `json:"source_url,omitempty"`
-	ExpectedSHA256 string                `json:"expected_sha256,omitempty"`
-	Profile        string                `json:"profile,omitempty"`
-	RuntimeSources []RuntimeSourceSpec   `json:"runtime_sources,omitempty"`
-	Python         string                `json:"python,omitempty"`
-	WheelURLs      []string              `json:"wheel_urls,omitempty"`
-	Packages       []string              `json:"packages,omitempty"`
-	PrebuiltURL    string                `json:"prebuilt_url,omitempty"`
-	PrebuiltSHA256 string                `json:"prebuilt_sha256,omitempty"`
-	Backend        string                `json:"backend,omitempty"`
-	FeedURL        string                `json:"feed_url,omitempty"`
-}
-
-type AutoEngineResolution struct {
-	Family           string              `json:"family"`
-	Format           string              `json:"format"`
-	RequiresQwen4    bool                `json:"requires_qwen4,omitempty"`
-	RequiresPrism    bool                `json:"requires_prism,omitempty"`
-	RequiresMLXVLM   bool                `json:"requires_mlx_vlm,omitempty"`
-	MinMLXVLMVersion string              `json:"min_mlx_vlm_version,omitempty"`
-	Build            AutoEngineBuildSpec `json:"build"`
-}
-
-type pinnedDirectArchive struct{ buildID, variant, url, sha256, profile string }
+type (
+	RuntimeSourceSpec struct {
+		URL            string `json:"url"`
+		ExpectedSHA256 string `json:"expected_sha256,omitempty"`
+	}
+	runtimeArchiveSpec struct {
+		source         engineSource
+		expectedSHA256 string
+		knownBytes     *int64
+	}
+	AutoEngineResolveRequest struct {
+		CatalogID, Source, Format, Name, Architecture, PreferredEngine, Note, GOOS, GOARCH, GPUName string
+		HasMetal, HasCUDA                                                                           bool
+	}
+	AutoEngineBuildSpec struct {
+		Family         string                `json:"family"`
+		ReleaseID      string                `json:"release_id,omitempty"`
+		BuildID        string                `json:"build_id,omitempty"`
+		Version        string                `json:"version,omitempty"`
+		Distribution   string                `json:"distribution,omitempty"`
+		Platform       string                `json:"platform,omitempty"`
+		Variant        string                `json:"variant,omitempty"`
+		InstallMode    AutoEngineInstallMode `json:"install_mode"`
+		ManualOnly     bool                  `json:"manual_only,omitempty"`
+		ManualReason   string                `json:"manual_reason,omitempty"`
+		ReleaseURL     string                `json:"release_url,omitempty"`
+		SourceURL      string                `json:"source_url,omitempty"`
+		ExpectedSHA256 string                `json:"expected_sha256,omitempty"`
+		Profile        string                `json:"profile,omitempty"`
+		RuntimeSources []RuntimeSourceSpec   `json:"runtime_sources,omitempty"`
+		Python         string                `json:"python,omitempty"`
+		WheelURLs      []string              `json:"wheel_urls,omitempty"`
+		Packages       []string              `json:"packages,omitempty"`
+		PrebuiltURL    string                `json:"prebuilt_url,omitempty"`
+		PrebuiltSHA256 string                `json:"prebuilt_sha256,omitempty"`
+		Backend        string                `json:"backend,omitempty"`
+		FeedURL        string                `json:"feed_url,omitempty"`
+	}
+	AutoEngineResolution struct {
+		Family           string              `json:"family"`
+		Format           string              `json:"format"`
+		RequiresQwen4    bool                `json:"requires_qwen4,omitempty"`
+		RequiresPrism    bool                `json:"requires_prism,omitempty"`
+		RequiresMLXVLM   bool                `json:"requires_mlx_vlm,omitempty"`
+		MinMLXVLMVersion string              `json:"min_mlx_vlm_version,omitempty"`
+		Build            AutoEngineBuildSpec `json:"build"`
+	}
+	pinnedDirectArchive struct{ buildID, variant, url, sha256, profile string }
+	EngineMirrorAsset   struct {
+		ID          string `json:"id"`
+		Family      string `json:"family"`
+		ReleaseID   string `json:"release_id"`
+		Platform    string `json:"platform"`
+		Role        string `json:"role"`
+		Filename    string `json:"filename"`
+		UpstreamURL string `json:"upstream_url"`
+		R2Key       string `json:"r2_key"`
+		R2URL       string `json:"r2_url"`
+		SHA256      string `json:"sha256"`
+		Bytes       int64  `json:"bytes"`
+	}
+	EngineMirrorManifest struct {
+		SchemaVersion int                 `json:"schema_version"`
+		Tier          string              `json:"tier"`
+		MirrorBase    string              `json:"mirror_base"`
+		TotalBytes    int64               `json:"total_bytes"`
+		Assets        []EngineMirrorAsset `json:"assets"`
+		Retired       []string            `json:"retired"`
+	}
+	tier2AssetSeed struct {
+		id, family, releaseID, platform, role, filename, upstreamURL, sha256 string
+		bytes                                                                int64
+	}
+	engineMirrorIndex struct {
+		seeds                   []tier2AssetSeed
+		byUpstream, wheelsByURL map[string]tier2AssetSeed
+	}
+	StagePinnedWheelsOptions struct {
+		ProxyOrigin string
+		Timeout     time.Duration
+		Emitter     *ProgressEmitter
+		Client      *HTTPClient
+	}
+)
 
 var (
-	pyDistNamePrefixRE     = regexp.MustCompile(`^[A-Za-z0-9._-]+`)
-	nvidiaRTXSeriesRE      = regexp.MustCompile(`(?i)\brtx\s*(50|40|30|20)(?:\d{2}|\b)`)
-	llamaBuildNumRE        = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{4,6})(?:$|[^a-z0-9])`)
-	llamaVerSemverRE       = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?:$|[^a-z0-9])`)
-	knownArchiveBytesByURL = map[string]int64{prismLinuxCUDAURL: 227998718, upstreamLinuxCUDAURL: 229761544, linuxCudartURL: linuxCudartBytes, linuxCublasURL: linuxCublasBytes}
-	linuxCUDA128EngineURLs = map[string]bool{prismLinuxCUDAURL: true, upstreamLinuxCUDAURL: true}
-	directoryAutoEngines   = map[string]bool{"mlx-lm": true, "omlx": true, "vllm": true}
-	linuxCUDARuntimeSpecs  = []RuntimeSourceSpec{{linuxCudartURL, linuxCudartSHA256}, {linuxCublasURL, linuxCublasSHA256}}
-
-	upstreamLlamaDirect = map[string]pinnedDirectArchive{
+	pyDistNamePrefixRE, nvidiaRTXSeriesRE = regexp.MustCompile(`^[A-Za-z0-9._-]+`), regexp.MustCompile(`(?i)\brtx\s*(50|40|30|20)(?:\d{2}|\b)`)
+	llamaBuildNumRE, llamaVerSemverRE     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{4,6})(?:$|[^a-z0-9])`), regexp.MustCompile(`(?i)(?:^|[^a-z0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?:$|[^a-z0-9])`)
+	knownArchiveBytesByURL                = map[string]int64{prismLinuxCUDAURL: 227998718, upstreamLinuxCUDAURL: 229761544, linuxCudartURL: linuxCudartBytes, linuxCublasURL: linuxCublasBytes}
+	linuxCUDA128EngineURLs                = stringSet(prismLinuxCUDAURL, upstreamLinuxCUDAURL)
+	directoryAutoEngines                  = stringSet("mlx-lm", "omlx", "vllm")
+	linuxCUDARuntimeSpecs                 = []RuntimeSourceSpec{{linuxCudartURL, linuxCudartSHA256}, {linuxCublasURL, linuxCublasSHA256}}
+	upstreamLlamaDirect                   = map[string]pinnedDirectArchive{
 		"darwin/arm64:cpu": {"engine-upstream-b12973-macos-arm64", "Metal / CPU", upstreamLlamaDLDir + "llama-b12973-bin-macos-arm64.tar.gz", "532a020383a8f6a6431a5ea84bf8c65e5cfa8e6be6a89d1f6ef40d5a283b366e", ""},
 		"linux/amd64:cpu":  {"engine-upstream-b12973-linux-x64", "CPU", upstreamLlamaDLDir + "llama-b12973-bin-ubuntu-x64.tar.gz", "ab43171d0d7abe93d89c5eb87f4e0979ed1f576a151e60ffda3562d6fd347b04", ""},
 		"linux/amd64:cuda": {"engine-upstream-b12973-linux-cuda-x64", "CUDA 12.8", upstreamLinuxCUDAURL, "82b3f9079add7d141315bb194bd8b2e875b8c00f1960f9e16227be2a38733f36", ""},
@@ -172,165 +171,113 @@ var (
 		"linux/amd64":   {"engine-polystrata-linux-x64", "NVIDIA CUDA", "cuda", "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz", "780bf3d2314dae06e9f42d459e7dfe2a2e476a0459a766fc8ac2410932df98bc"},
 		"windows/amd64": {"engine-polystrata-win-x64", "NVIDIA CUDA", "cuda", "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-windows-x64-adf95bbb55348db7.zip", "e019563d6945737b75228b6e04d5cde5a33730c7ebfbd791a0d8f368688f5724"},
 	}
+	tier2MirrorRegistry = buildTier2MirrorIndex(defaultTier2AssetSeeds())
 )
 
 func ManagedVenvInstallWheelURLs(family string) []string {
-	return map[string][]string{"mlx-lm": {MLXLMWheelURL, MLXRuntimeWheelURL, MLXVLMWheelURL}, "vllm": {VLLMDarwinWheelURL, VLLMMetalWheelURL}, "omlx": {OMLXWheelURL}}[strings.ToLower(strings.TrimSpace(family))]
+	return map[string][]string{"mlx-lm": {MLXLMWheelURL, MLXRuntimeWheelURL, MLXVLMWheelURL}, "vllm": {VLLMDarwinWheelURL, VLLMMetalWheelURL}, "omlx": {OMLXWheelURL}}[normLower(family)]
 }
-
 func ManagedVenvInstallPackages(family string) []string {
-	if strings.EqualFold(strings.TrimSpace(family), "mlx-lm") {
-		return []string{"tiktoken"}
-	}
-	return nil
+	return pick(strings.EqualFold(strings.TrimSpace(family), "mlx-lm"), []string{"tiktoken"}, nil)
 }
-
 func ManagedVenvUpgradePackages(family, targetVersion string) []string {
-	fam := strings.ToLower(strings.TrimSpace(family))
+	fam := normLower(family)
 	if fam == "" {
 		return nil
 	}
-	primary := fam
-	if ver := strings.TrimPrefix(strings.TrimSpace(targetVersion), "v"); ver != "" {
-		primary += "==" + ver
-	}
-	if fam == "mlx-lm" {
-		return append([]string{primary, "mlx-vlm>=" + engines.MinMLXVLMVersion}, ManagedVenvInstallPackages(fam)...)
-	}
-	return []string{primary}
+	ver := strings.TrimPrefix(strings.TrimSpace(targetVersion), "v")
+	primary := fam + pick(ver != "", "=="+ver, "")
+	return pick(fam == "mlx-lm", append([]string{primary, "mlx-vlm>=" + engines.MinMLXVLMVersion}, ManagedVenvInstallPackages(fam)...), []string{primary})
 }
-
 func MLXVLMRepairWheelURLs() []string { return []string{MLXVLMWheelURL} }
 func MLXVLMRepairPackages() []string  { return ManagedVenvInstallPackages("mlx-lm") }
-
-func managedVenvSpecDistName(spec string) string {
-	s := strings.TrimSpace(spec)
-	if s == "" {
-		return ""
-	}
-	base := filepath.Base(s)
-	if u, err := url.Parse(s); err == nil && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
-		base = path.Base(u.Path)
-	}
-	norm := func(n string) string {
-		return strings.NewReplacer("_", "-", ".", "-").Replace(strings.ToLower(strings.TrimSpace(n)))
-	}
-	if strings.HasSuffix(strings.ToLower(base), ".whl") {
-		if m := receiptWheelNameRE.FindStringSubmatch(base); len(m) > 1 {
-			return norm(m[1])
-		}
-		return ""
-	}
-	if strings.Contains(s, ";") {
-		return ""
-	}
-	return norm(pyDistNamePrefixRE.FindString(s))
-}
-
 func mergeManagedVenvCompanionPackages(family string, wheels, pkgs []string) []string {
 	companions := ManagedVenvInstallPackages(family)
 	if len(companions) == 0 {
 		return pkgs
 	}
-	seen := make(map[string]bool, len(wheels)+len(pkgs))
-	for _, spec := range append(append([]string(nil), wheels...), pkgs...) {
-		if n := managedVenvSpecDistName(spec); n != "" {
+	distName := func(spec string) string {
+		s := strings.TrimSpace(spec)
+		norm := func(n string) string { return strings.NewReplacer("_", "-", ".", "-").Replace(normLower(n)) }
+		if base := wheelBaseName(s); strings.HasSuffix(strings.ToLower(base), ".whl") {
+			if m := receiptWheelNameRE.FindStringSubmatch(base); len(m) > 1 {
+				return norm(m[1])
+			}
+			return ""
+		}
+		return pick(s == "" || strings.Contains(s, ";"), "", norm(pyDistNamePrefixRE.FindString(s)))
+	}
+	seen, merged := make(map[string]bool, len(wheels)+len(pkgs)), slices.Clone(pkgs)
+	for _, spec := range append(slices.Clone(wheels), pkgs...) {
+		if n := distName(spec); n != "" {
 			seen[n] = true
 		}
 	}
-	merged := append([]string(nil), pkgs...)
 	for _, req := range companions {
-		if n := managedVenvSpecDistName(req); n == "" || !seen[n] {
+		if n := distName(req); n == "" || !seen[n] {
 			merged, seen[n] = append(merged, req), true
 		}
 	}
 	return merged
 }
-
 func ResolveAutoInstallEngine(req AutoEngineResolveRequest) AutoEngineResolution {
-	platform := firstNonEmpty(strings.ToLower(strings.TrimSpace(req.GOOS)), runtime.GOOS) + "/" + firstNonEmpty(strings.ToLower(strings.TrimSpace(req.GOARCH)), runtime.GOARCH)
-	format := normalizeAutoModelFormat(req.Format, req.Source, req.Name)
-	pref := strings.ToLower(strings.TrimSpace(req.PreferredEngine))
-	if pref == "strata-poly" {
-		pref = "polystrata"
+	platform := cmp.Or(normLower(req.GOOS), runtime.GOOS) + "/" + cmp.Or(normLower(req.GOARCH), runtime.GOARCH)
+	format := normLower(req.Format)
+	if !slices.Contains([]string{"gguf", "directory", "ninfer", "strata_pack"}, format) {
+		format = ""
+		for _, sample := range []string{req.Source, req.Name} {
+			switch low := normLower(sample); {
+			case strings.HasSuffix(low, ".gguf") || strings.Contains(low, ".gguf?"):
+				format = "gguf"
+			case strings.HasSuffix(low, ".ninfer") || strings.Contains(low, ".ninfer?"):
+				format = "ninfer"
+			case strings.Contains(low, "/tree/") || strings.Contains(low, "mlx"):
+				format = "directory"
+			}
+			if format != "" {
+				break
+			}
+		}
 	}
+	pref := normLower(req.PreferredEngine)
+	pref = pick(pref == "strata-poly", "polystrata", pref)
 	family := pref
 	switch format {
 	case "gguf":
-		if pref != "polystrata" {
-			family = "llama-cpp"
-		}
+		family = pick(pref == "polystrata", pref, "llama-cpp")
 	case "directory":
 		if !directoryAutoEngines[pref] {
-			if platform == "darwin/arm64" {
-				family = "mlx-lm"
-			} else {
-				family = "vllm"
-			}
+			family = pick(platform == "darwin/arm64", "mlx-lm", "vllm")
 		}
 	case "ninfer":
 		family = "ninfer"
 	case "strata_pack":
-		if pref != "strata" {
-			family = "polystrata"
-		}
+		family = pick(pref == "strata", pref, "polystrata")
 	}
 	hay := strings.ToLower(strings.Join([]string{req.CatalogID, req.Name, req.Source}, " "))
 	res := AutoEngineResolution{
 		Family: family, Format: format,
-		RequiresQwen4:  format == "gguf" && (strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Architecture)), "qwen4") || strings.Contains(hay, "qwen4") || strings.Contains(hay, "qwen-4")),
+		RequiresQwen4:  format == "gguf" && (strings.HasPrefix(normLower(req.Architecture), "qwen4") || strings.Contains(hay, "qwen4") || strings.Contains(hay, "qwen-4")),
 		RequiresPrism:  format == "gguf" && (strings.Contains(hay, "ptq1_0") || strings.Contains(hay, "pq2_0") || strings.Contains(hay, "ptq1-0") || strings.Contains(hay, "pq2-0")),
 		RequiresMLXVLM: format == "directory" && family == "mlx-lm" && (engines.ModelNeedsMLXVLMByMeta(req.CatalogID, req.Name, req.Architecture) || engines.ModelNeedsMLXVLMByMeta("", req.Source, "") || strings.Contains(strings.ToLower(req.Note), "mlx-vlm")),
 	}
-	if res.RequiresMLXVLM {
-		res.MinMLXVLMVersion = engines.MinMLXVLMVersion
-	}
+	res.MinMLXVLMVersion = pick(res.RequiresMLXVLM, engines.MinMLXVLMVersion, "")
 	res.Build = resolveAutoBuildForFamily(platform, req, res)
 	return res
 }
-
-func normalizeAutoModelFormat(rawFormat, source, name string) string {
-	switch f := strings.ToLower(strings.TrimSpace(rawFormat)); f {
-	case "gguf", "directory", "ninfer", "strata_pack":
-		return f
-	}
-	for _, sample := range []string{source, name} {
-		low := strings.ToLower(strings.TrimSpace(sample))
-		switch {
-		case strings.HasSuffix(low, ".gguf") || strings.Contains(low, ".gguf?"):
-			return "gguf"
-		case strings.HasSuffix(low, ".ninfer") || strings.Contains(low, ".ninfer?"):
-			return "ninfer"
-		case strings.Contains(low, "/tree/") || strings.Contains(low, "mlx"):
-			return "directory"
-		}
-	}
-	return ""
-}
-
-func makeAutoBuild(family, relID, buildID, ver, dist, platform, variant string, mode AutoEngineInstallMode, relURL string) AutoEngineBuildSpec {
-	return AutoEngineBuildSpec{
-		Family: family, ReleaseID: relID, BuildID: buildID, Version: ver, Distribution: dist,
-		Platform: platform, Variant: variant, InstallMode: mode, ReleaseURL: relURL,
-	}
-}
-
-func manualAutoBuild(family, releaseID, version, dist, relURL, platform, reason string) AutoEngineBuildSpec {
-	b := makeAutoBuild(family, releaseID, "", version, dist, platform, "", AutoEngineInstallManual, relURL)
-	b.ManualOnly, b.ManualReason = true, reason
-	return b
-}
-
 func resolveAutoBuildForFamily(platform string, req AutoEngineResolveRequest, res AutoEngineResolution) AutoEngineBuildSpec {
+	mk := func(relID, buildID, ver, dist, variant string, mode AutoEngineInstallMode, relURL string) AutoEngineBuildSpec {
+		return AutoEngineBuildSpec{Family: res.Family, ReleaseID: relID, BuildID: buildID, Version: ver, Distribution: dist, Platform: platform, Variant: variant, InstallMode: mode, ReleaseURL: relURL}
+	}
+	manual := func(relID, ver, dist, relURL, reason string) AutoEngineBuildSpec {
+		return AutoEngineBuildSpec{Family: res.Family, ReleaseID: relID, Version: ver, Distribution: dist, Platform: platform, InstallMode: AutoEngineInstallManual, ManualOnly: true, ManualReason: reason, ReleaseURL: relURL}
+	}
 	switch res.Family {
 	case "llama-cpp":
 		useCUDA := req.HasCUDA && (platform == "linux/amd64" || platform == "windows/amd64")
-		key := platform + ":cpu"
-		if useCUDA {
-			key = platform + ":cuda"
-		}
+		key := platform + pick(useCUDA, ":cuda", ":cpu")
 		buildDirect := func(arch pinnedDirectArchive, relID, ver, dist, relURL string) AutoEngineBuildSpec {
-			b := makeAutoBuild("llama-cpp", relID, arch.buildID, ver, dist, platform, arch.variant, AutoEngineInstallDirect, relURL)
+			b := mk(relID, arch.buildID, ver, dist, arch.variant, AutoEngineInstallDirect, relURL)
 			b.SourceURL, b.ExpectedSHA256, b.Profile = arch.url, arch.sha256, arch.profile
 			if useCUDA && platform == "linux/amd64" {
 				b.RuntimeSources = linuxCUDARuntimeSpecs
@@ -345,82 +292,65 @@ func resolveAutoBuildForFamily(platform string, req AutoEngineResolveRequest, re
 				return buildDirect(arch, upstreamLlamaRelID, upstreamLlamaVer, "ggml-org", upstreamLlamaRelURL)
 			}
 			if res.RequiresQwen4 {
-				return manualAutoBuild("llama-cpp", upstreamLlamaRelID, upstreamLlamaVer, "ggml-org", upstreamLlamaRelURL, platform, "upstream llama.cpp b12973 (required for Qwen4 GGUF) has no direct auto-install build on "+platform)
+				return manual(upstreamLlamaRelID, upstreamLlamaVer, "ggml-org", upstreamLlamaRelURL, "upstream llama.cpp b12973 (required for Qwen4 GGUF) has no direct auto-install build on "+platform)
 			}
 		}
 		if arch, ok := prismLlamaDirect[key]; ok {
-			relID, ver, relURL := prismLlamaRelID, prismLlamaVer, prismLlamaRelURL
-			if platform == "windows/amd64" {
-				relID, ver, relURL = prismLlamaWinRelID, pinnedWinRelease, prismLlamaWinRelURL
-			}
-			return buildDirect(arch, relID, ver, "PrismML", relURL)
+			isWin := platform == "windows/amd64"
+			return buildDirect(arch, pick(isWin, prismLlamaWinRelID, prismLlamaRelID), pick(isWin, pinnedWinRelease, prismLlamaVer), "PrismML", pick(isWin, prismLlamaWinRelURL, prismLlamaRelURL))
 		}
-		return manualAutoBuild("llama-cpp", "", "", "", upstreamLlamaRelURL, platform, "no direct auto-install llama.cpp build available on "+platform)
+		return manual("", "", "", upstreamLlamaRelURL, "no direct auto-install llama.cpp build available on "+platform)
 	case "mlx-lm", "omlx":
-		ver, dist, relURL, label := MLXLMVersion, "PyPI", "https://pypi.org/project/mlx-lm/"+MLXLMVersion+"/", "mlx-lm"
-		if res.Family == "omlx" {
-			ver, dist, relURL, label = OMLXVersion, "GitHub", "https://github.com/jundot/omlx/releases/tag/v"+OMLXVersion, "oMLX"
-		}
+		isOMLX := res.Family == "omlx"
+		ver, dist, label := pick(isOMLX, OMLXVersion, MLXLMVersion), pick(isOMLX, "GitHub", "PyPI"), pick(isOMLX, "oMLX", "mlx-lm")
+		relURL := pick(isOMLX, "https://github.com/jundot/omlx/releases/tag/v"+OMLXVersion, "https://pypi.org/project/mlx-lm/"+MLXLMVersion+"/")
 		if platform != "darwin/arm64" {
-			return manualAutoBuild(res.Family, res.Family+"-"+ver, ver, dist, relURL, platform, label+" requires Apple Silicon (darwin/arm64)")
+			return manual(res.Family+"-"+ver, ver, dist, relURL, label+" requires Apple Silicon (darwin/arm64)")
 		}
-		b := makeAutoBuild(res.Family, res.Family+"-"+ver, "engine-"+res.Family+"-macos-arm64", ver, dist, platform, "Python venv", AutoEngineInstallManagedVenv, relURL)
+		b := mk(res.Family+"-"+ver, "engine-"+res.Family+"-macos-arm64", ver, dist, "Python venv", AutoEngineInstallManagedVenv, relURL)
 		b.Python, b.WheelURLs, b.Packages = DefaultManagedVenvPython, ManagedVenvInstallWheelURLs(res.Family), ManagedVenvInstallPackages(res.Family)
 		return b
 	case "vllm":
 		relURL := "https://github.com/vllm-project/vllm/releases/tag/v" + VLLMVersion
-		if platform == "darwin/arm64" {
-			b := makeAutoBuild("vllm", "vllm-"+VLLMVersion, "engine-vllm-macos-arm64", VLLMVersion, "GitHub", platform, "CPU + vllm-metal", AutoEngineInstallManagedVenv, relURL)
-			b.Python, b.WheelURLs = DefaultManagedVenvPython, ManagedVenvInstallWheelURLs("vllm")
+		if platform == "darwin/arm64" || (platform == "linux/amd64" && req.HasCUDA) {
+			isMac := platform == "darwin/arm64"
+			b := mk("vllm-"+VLLMVersion, pick(isMac, "engine-vllm-macos-arm64", "engine-vllm-linux-x64"), VLLMVersion, "GitHub", pick(isMac, "CPU + vllm-metal", "CUDA"), AutoEngineInstallManagedVenv, relURL)
+			b.Python, b.WheelURLs, b.Packages = DefaultManagedVenvPython, pick(isMac, ManagedVenvInstallWheelURLs("vllm"), nil), pick(isMac, nil, []string{"vllm==" + VLLMVersion})
 			return b
 		}
-		if platform == "linux/amd64" && req.HasCUDA {
-			b := makeAutoBuild("vllm", "vllm-"+VLLMVersion, "engine-vllm-linux-x64", VLLMVersion, "GitHub", platform, "CUDA", AutoEngineInstallManagedVenv, relURL)
-			b.Python, b.Packages = DefaultManagedVenvPython, []string{"vllm==" + VLLMVersion}
-			return b
-		}
-		reason := "no auto-installable vLLM build available on " + platform
-		if platform == "linux/amd64" {
-			reason = "vLLM auto-install on linux/amd64 requires an NVIDIA CUDA GPU"
-		}
-		return manualAutoBuild("vllm", "vllm-"+VLLMVersion, VLLMVersion, "GitHub", relURL, platform, reason)
+		return manual("vllm-"+VLLMVersion, VLLMVersion, "GitHub", relURL, pick(platform == "linux/amd64", "vLLM auto-install on linux/amd64 requires an NVIDIA CUDA GPU", "no auto-installable vLLM build available on "+platform))
 	case "ninfer":
 		if platform != "windows/amd64" {
-			return manualAutoBuild("ninfer", ninferRelID, ninferVer, "KVMem", ninferRelURL, platform, "NInfer direct builds are only available on windows/amd64 with NVIDIA RTX 20/30/40/50 GPUs")
+			return manual(ninferRelID, ninferVer, "KVMem", ninferRelURL, "NInfer direct builds are only available on windows/amd64 with NVIDIA RTX 20/30/40/50 GPUs")
 		}
 		if m := nvidiaRTXSeriesRE.FindStringSubmatch(strings.TrimSpace(req.GPUName)); len(m) == 2 {
 			if arch, ok := ninferWinCUDADirect[m[1]]; ok {
-				b := makeAutoBuild("ninfer", ninferRelID, arch.buildID, ninferVer, "KVMem", platform, arch.variant, AutoEngineInstallDirect, ninferRelURL)
+				b := mk(ninferRelID, arch.buildID, ninferVer, "KVMem", arch.variant, AutoEngineInstallDirect, ninferRelURL)
 				b.SourceURL, b.ExpectedSHA256 = arch.url, arch.sha256
 				return b
 			}
 		}
-		return manualAutoBuild("ninfer", ninferRelID, ninferVer, "KVMem", ninferRelURL, platform, "unable to match an NVIDIA RTX 20/30/40/50 GPU for NInfer auto-install")
+		return manual(ninferRelID, ninferVer, "KVMem", ninferRelURL, "unable to match an NVIDIA RTX 20/30/40/50 GPU for NInfer auto-install")
 	case "polystrata":
 		pb, ok := polystrataPrebuiltByPlatform[platform]
 		if !ok || (pb.backend == "cuda" && !req.HasCUDA) {
-			reason := "no auto-installable PolyStrata build available on " + platform
-			if ok && pb.backend == "cuda" {
-				reason = "PolyStrata auto-install on " + platform + " requires an NVIDIA CUDA GPU"
-			}
-			return manualAutoBuild("polystrata", polystrataRelID, PolystrataPinnedTag, "simplexai-labs", polystrataRelURL, platform, reason)
+			return manual(polystrataRelID, PolystrataPinnedTag, "simplexai-labs", polystrataRelURL, pick(ok && pb.backend == "cuda", "PolyStrata auto-install on "+platform+" requires an NVIDIA CUDA GPU", "no auto-installable PolyStrata build available on "+platform))
 		}
-		b := makeAutoBuild("polystrata", polystrataRelID, pb.buildID, PolystrataPinnedTag, "simplexai-labs", platform, pb.variant, AutoEngineInstallManagedSetup, polystrataRelURL)
+		b := mk(polystrataRelID, pb.buildID, PolystrataPinnedTag, "simplexai-labs", pb.variant, AutoEngineInstallManagedSetup, polystrataRelURL)
 		b.SourceURL, b.ExpectedSHA256, b.PrebuiltURL, b.PrebuiltSHA256, b.Backend = DefaultPolystrataSourceURL, DefaultPolystrataSourceSHA256, pb.url, pb.sha256, pb.backend
 		return b
 	case "strata":
 		termURL, spec, ok := defaultStrataTerminal(platform)
 		if !ok {
-			return manualAutoBuild("strata", strataRelID, StrataPinnedRelease, "Niko1221", strataRelURL, platform, "no auto-installable Strata build available on "+platform)
+			return manual(strataRelID, StrataPinnedRelease, "Niko1221", strataRelURL, "no auto-installable Strata build available on "+platform)
 		}
-		b := makeAutoBuild("strata", strataRelID, "engine-strata-"+strings.ReplaceAll(platform, "/", "-"), StrataPinnedRelease, "Niko1221", platform, "", AutoEngineInstallManagedSetup, strataRelURL)
+		b := mk(strataRelID, "engine-strata-"+strings.ReplaceAll(platform, "/", "-"), StrataPinnedRelease, "Niko1221", "", AutoEngineInstallManagedSetup, strataRelURL)
 		b.SourceURL, b.ExpectedSHA256, b.FeedURL = termURL, spec.sha256, StrataPinnedFeed+"/strata-feed.json"
 		return b
 	default:
-		return manualAutoBuild(res.Family, "", "", "", "", platform, "no auto-installable engine build for family "+res.Family)
+		return manual("", "", "", "", "no auto-installable engine build for family "+res.Family)
 	}
 }
-
 func LlamaVersionSupportsQwen4(candidates ...string) bool {
 	for _, raw := range candidates {
 		s := strings.TrimSpace(raw)
@@ -441,44 +371,34 @@ func LlamaVersionSupportsQwen4(candidates ...string) bool {
 	}
 	return false
 }
-
 func knownArchiveBytes(rawURL string) *int64 {
-	if v, ok := knownArchiveBytesByURL[rawURL]; ok {
-		return &v
-	}
-	return nil
+	v, ok := knownArchiveBytesByURL[rawURL]
+	return pick(ok, &v, nil)
 }
-
 func parseRuntimeSpecs(engineURL string, hasProfile bool, rawSpecs []RuntimeSourceSpec, urls, shas []string) ([]runtimeArchiveSpec, error) {
-	if len(rawSpecs) == 0 && len(urls) > 0 {
-		if len(shas) > 0 && len(shas) != len(urls) {
-			return nil, NewPrepError("invalid_input", 2, nil)
+	if len(rawSpecs) == 0 {
+		if (len(urls) == 0 && len(shas) > 0) || (len(shas) > 0 && len(shas) != len(urls)) {
+			return nil, prepErr("invalid_input")
 		}
-		rawSpecs = make([]RuntimeSourceSpec, len(urls))
 		for i, u := range urls {
 			sha := ""
 			if i < len(shas) {
 				sha = shas[i]
 			}
-			rawSpecs[i] = RuntimeSourceSpec{u, sha}
+			rawSpecs = append(rawSpecs, RuntimeSourceSpec{u, sha})
 		}
-	} else if len(rawSpecs) == 0 && len(shas) > 0 {
-		return nil, NewPrepError("invalid_input", 2, nil)
 	}
 	specs := make([]runtimeArchiveSpec, 0, len(rawSpecs))
 	for _, rs := range rawSpecs {
-		parsed, err := parseEngineSource(rs.URL)
-		if err != nil {
-			return nil, err
-		}
-		sha, err := validateSHA256(rs.ExpectedSHA256)
-		if err != nil {
+		parsed, e1 := parseEngineSource(rs.URL)
+		sha, e2 := validateSHA256(rs.ExpectedSHA256)
+		if err := cmp.Or(e1, e2); err != nil {
 			return nil, err
 		}
 		specs = append(specs, runtimeArchiveSpec{parsed, sha, knownArchiveBytes(parsed.URL)})
 	}
 	if hasProfile && len(specs) > 1 {
-		return nil, NewPrepError("invalid_input", 2, nil)
+		return nil, prepErr("invalid_input")
 	}
 	if !hasProfile && len(specs) == 0 && linuxCUDA128EngineURLs[engineURL] {
 		s1, _ := parseEngineSource(linuxCudartURL)
@@ -487,7 +407,6 @@ func parseRuntimeSpecs(engineURL string, hasProfile bool, rawSpecs []RuntimeSour
 	}
 	return specs, nil
 }
-
 func parseParamsRuntimeSpecs(params map[string]any) ([]runtimeArchiveSpec, error) {
 	toStrings := func(raw any) ([]string, error) {
 		switch v := raw.(type) {
@@ -500,41 +419,32 @@ func parseParamsRuntimeSpecs(params map[string]any) ([]runtimeArchiveSpec, error
 		case []any:
 			out := make([]string, len(v))
 			for i, it := range v {
-				if s, ok := it.(string); !ok {
-					return nil, NewPrepError("invalid_input", 2, nil)
-				} else {
-					out[i] = s
+				s, ok := it.(string)
+				if !ok {
+					return nil, prepErr("invalid_input")
 				}
+				out[i] = s
 			}
 			return out, nil
 		}
-		return nil, NewPrepError("invalid_input", 2, nil)
+		return nil, prepErr("invalid_input")
 	}
 	var rawSpecs []RuntimeSourceSpec
-	addItem := func(it any) error {
-		switch e := it.(type) {
-		case string:
-			rawSpecs = append(rawSpecs, RuntimeSourceSpec{URL: e})
-		case RuntimeSourceSpec:
-			rawSpecs = append(rawSpecs, e)
-		case map[string]any:
-			u1, _ := e["source_url"].(string)
-			u2, _ := e["url"].(string)
-			sha := ""
-			for _, k := range []string{"expected_sha256", "sha256"} {
-				if v := e[k]; v != nil {
-					if s, ok := v.(string); !ok {
-						return NewPrepError("invalid_input", 2, nil)
-					} else if s != "" {
-						sha = s
-						break
-					}
+	addMap := func(e map[string]any) error {
+		sha := ""
+		for _, k := range []string{"expected_sha256", "sha256"} {
+			if v := e[k]; v != nil {
+				s, ok := v.(string)
+				if !ok {
+					return prepErr("invalid_input")
+				}
+				if s != "" {
+					sha = s
+					break
 				}
 			}
-			rawSpecs = append(rawSpecs, RuntimeSourceSpec{firstNonEmpty(u1, u2), sha})
-		default:
-			return NewPrepError("invalid_input", 2, nil)
 		}
+		rawSpecs = append(rawSpecs, RuntimeSourceSpec{cmp.Or(strVal(e, "source_url"), strVal(e, "url")), sha})
 		return nil
 	}
 	switch v := params["runtime_sources"].(type) {
@@ -547,33 +457,37 @@ func parseParamsRuntimeSpecs(params map[string]any) ([]runtimeArchiveSpec, error
 		}
 	case []map[string]any:
 		for _, m := range v {
-			if err := addItem(m); err != nil {
+			if err := addMap(m); err != nil {
 				return nil, err
 			}
 		}
 	case []any:
 		for _, it := range v {
-			if err := addItem(it); err != nil {
-				return nil, err
+			switch e := it.(type) {
+			case string:
+				rawSpecs = append(rawSpecs, RuntimeSourceSpec{URL: e})
+			case RuntimeSourceSpec:
+				rawSpecs = append(rawSpecs, e)
+			case map[string]any:
+				if err := addMap(e); err != nil {
+					return nil, err
+				}
+			default:
+				return nil, prepErr("invalid_input")
 			}
 		}
 	default:
-		return nil, NewPrepError("invalid_input", 2, nil)
+		return nil, prepErr("invalid_input")
 	}
-	urls, err := toStrings(params["runtime_source_url"])
-	if err != nil {
+	urls, e1 := toStrings(params["runtime_source_url"])
+	shas, e2 := toStrings(params["runtime_expected_sha256"])
+	if err := cmp.Or(e1, e2); err != nil {
 		return nil, err
 	}
-	shas, err := toStrings(params["runtime_expected_sha256"])
-	if err != nil {
-		return nil, err
-	}
-	srcURL, _ := params["source_url"].(string)
 	rp, hasRP := params["runtime_profile"]
 	sRP, isStr := rp.(string)
-	return parseRuntimeSpecs(srcURL, hasRP && rp != nil && (!isStr || sRP != ""), rawSpecs, urls, shas)
+	return parseRuntimeSpecs(strVal(params, "source_url"), hasRP && rp != nil && (!isStr || sRP != ""), rawSpecs, urls, shas)
 }
-
 func NormalizeRuntimeSpecs(params map[string]any) ([]RuntimeSourceSpec, error) {
 	specs, err := parseParamsRuntimeSpecs(params)
 	if err != nil {
@@ -585,109 +499,37 @@ func NormalizeRuntimeSpecs(params map[string]any) ([]RuntimeSourceSpec, error) {
 	}
 	return out, nil
 }
-
 func runtimePartNames(enginePartName string, specs []runtimeArchiveSpec) []string {
 	used, names := map[string]bool{enginePartName: true}, make([]string, 0, len(specs))
 	for idx, spec := range specs {
 		cand := spec.source.Filename + ".part"
 		if used[cand] {
-			if len(specs) == 1 {
-				cand = spec.source.Filename + ".runtime.part"
-			} else {
-				cand = fmt.Sprintf("runtime_%02d_%s.part", idx, spec.source.Filename)
-			}
+			cand = pick(len(specs) == 1, spec.source.Filename+".runtime.part", fmt.Sprintf("runtime_%02d_%s.part", idx, spec.source.Filename))
 		}
 		used[cand], names = true, append(names, cand)
 	}
 	return names
 }
-
 func ExpectedEnginePartNames(params map[string]any) ([]string, error) {
-	srcURL, _ := params["source_url"].(string)
-	source, err := parseEngineSource(srcURL)
-	if err != nil {
-		return nil, err
-	}
-	specs, err := parseParamsRuntimeSpecs(params)
-	if err != nil {
+	source, e1 := parseEngineSource(strVal(params, "source_url"))
+	specs, e2 := parseParamsRuntimeSpecs(params)
+	if err := cmp.Or(e1, e2); err != nil {
 		return nil, err
 	}
 	parts := append([]string{source.Filename + ".part"}, runtimePartNames(source.Filename+".part", specs)...)
 	sort.Strings(parts)
 	return parts, nil
 }
-
-func engineArchiveKind(filename string) (string, error) {
-	low := strings.ToLower(filename)
-	switch {
-	case strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz"):
-		return "tar_gz", nil
-	case strings.HasSuffix(low, ".zip"):
-		return "zip", nil
-	case filename == "llama-server" || filename == "llama-server.exe" || ninferBinaryNames[filename]:
-		return "binary", nil
-	default:
-		return "", NewPrepError("engine_binary_missing", 2, nil)
-	}
-}
-
-const (
-	DefaultEngineMirrorBase   = "https://updates.evolocal.ai"
-	EngineMirrorBaseEnvVar    = "INFERYARD_ENGINE_MIRROR_BASE"
-	EngineMirrorSchemaVersion = 1
-	EngineMirrorTier2         = "tier2"
-	engineMirrorBlobPrefix    = "engines/blobs"
-)
-
-type EngineMirrorAsset struct {
-	ID          string `json:"id"`
-	Family      string `json:"family"`
-	ReleaseID   string `json:"release_id"`
-	Platform    string `json:"platform"`
-	Role        string `json:"role"`
-	Filename    string `json:"filename"`
-	UpstreamURL string `json:"upstream_url"`
-	R2Key       string `json:"r2_key"`
-	R2URL       string `json:"r2_url"`
-	SHA256      string `json:"sha256"`
-	Bytes       int64  `json:"bytes"`
-}
-
-type EngineMirrorManifest struct {
-	SchemaVersion int                 `json:"schema_version"`
-	Tier          string              `json:"tier"`
-	MirrorBase    string              `json:"mirror_base"`
-	TotalBytes    int64               `json:"total_bytes"`
-	Assets        []EngineMirrorAsset `json:"assets"`
-	Retired       []string            `json:"retired"`
-}
-
-type tier2AssetSeed struct {
-	id, family, releaseID, platform, role, filename, upstreamURL, sha256 string
-	bytes                                                                int64
-}
-
-type engineMirrorIndex struct {
-	seeds                   []tier2AssetSeed
-	byUpstream, wheelsByURL map[string]tier2AssetSeed
-}
-
-var tier2MirrorRegistry = buildTier2MirrorIndex(defaultTier2AssetSeeds())
-
 func buildTier2MirrorIndex(seeds []tier2AssetSeed) engineMirrorIndex {
-	byUpstream, wheelsByURL := make(map[string]tier2AssetSeed, len(seeds)), make(map[string]tier2AssetSeed, 6)
-	out := make([]tier2AssetSeed, 0, len(seeds))
+	byUpstream, wheelsByURL, out := make(map[string]tier2AssetSeed, len(seeds)), make(map[string]tier2AssetSeed, 6), make([]tier2AssetSeed, 0, len(seeds))
 	for _, s := range seeds {
-		s.sha256 = strings.ToLower(strings.TrimSpace(s.sha256))
+		s.sha256 = normLower(s.sha256)
 		if s.filename == "" {
 			if src, err := parseEngineSource(s.upstreamURL); err == nil && src.Filename != "" {
 				s.filename = src.Filename
 			} else if u, err := url.Parse(s.upstreamURL); err == nil {
-				if dec, err := url.PathUnescape(path.Base(u.Path)); err == nil && dec != "" && dec != "." && dec != "/" {
-					s.filename = dec
-				} else {
-					s.filename = path.Base(u.Path)
-				}
+				dec, dErr := url.PathUnescape(path.Base(u.Path))
+				s.filename = pick(dErr == nil && dec != "" && dec != "." && dec != "/", dec, path.Base(u.Path))
 			} else {
 				s.filename = path.Base(s.upstreamURL)
 			}
@@ -699,7 +541,6 @@ func buildTier2MirrorIndex(seeds []tier2AssetSeed) engineMirrorIndex {
 	}
 	return engineMirrorIndex{out, byUpstream, wheelsByURL}
 }
-
 func defaultTier2AssetSeeds() []tier2AssetSeed {
 	directLlama := func(arch pinnedDirectArchive, releaseID, platform string, size int64) tier2AssetSeed {
 		return tier2AssetSeed{arch.buildID, "llama-cpp", releaseID, platform, "engine", "", arch.url, arch.sha256, size}
@@ -712,15 +553,15 @@ func defaultTier2AssetSeeds() []tier2AssetSeed {
 		pb := polystrataPrebuiltByPlatform[platform]
 		return tier2AssetSeed{pb.buildID, "polystrata", polystrataRelID, platform, "engine", "", pb.url, pb.sha256, size}
 	}
-	winCPU, winCUDA, winRT := pinnedWinArchives["cpu"], pinnedWinArchives["cuda"], pinnedWinArchives["runtime"]
+	winRT := pinnedWinArchives["runtime"]
 	return []tier2AssetSeed{
 		directLlama(prismLlamaDirect["darwin/arm64:cpu"], prismLlamaRelID, "darwin/arm64", 13217281),
 		directLlama(prismLlamaDirect["darwin/amd64:cpu"], prismLlamaRelID, "darwin/amd64", 12636129),
 		directLlama(prismLlamaDirect["linux/amd64:cpu"], prismLlamaRelID, "linux/amd64", 19834002),
 		directLlama(prismLlamaDirect["linux/amd64:cuda"], prismLlamaRelID, "linux/amd64", 227998718),
 		{"engine-linux-arm64", "llama-cpp", prismLlamaRelID, "linux/arm64", "engine", "", prismLlamaDLDir + "llama-prism-b12232-f702476-bin-ubuntu-arm64.tar.gz", "fd96b0a238c8efe51abfe1f27d025d83db80583761efa860c2ac3faab5f0b3de", 15091998},
-		directLlama(prismLlamaDirect["windows/amd64:cpu"], prismLlamaWinRelID, "windows/amd64", winCPU.bytes),
-		directLlama(prismLlamaDirect["windows/amd64:cuda"], prismLlamaWinRelID, "windows/amd64", winCUDA.bytes),
+		directLlama(prismLlamaDirect["windows/amd64:cpu"], prismLlamaWinRelID, "windows/amd64", pinnedWinArchives["cpu"].bytes),
+		directLlama(prismLlamaDirect["windows/amd64:cuda"], prismLlamaWinRelID, "windows/amd64", pinnedWinArchives["cuda"].bytes),
 		directLlama(upstreamLlamaDirect["darwin/arm64:cpu"], upstreamLlamaRelID, "darwin/arm64", 17065928),
 		{"engine-upstream-b12973-macos-x64", "llama-cpp", upstreamLlamaRelID, "darwin/amd64", "engine", "", upstreamLlamaDLDir + "llama-b12973-bin-macos-x64.tar.gz", "2a80b40f2e5aab0fea20d3bd06e9ab3cae88188d15dcc2d5957609b08b2365b3", 12778121},
 		directLlama(upstreamLlamaDirect["linux/amd64:cpu"], upstreamLlamaRelID, "linux/amd64", 23770836),
@@ -741,143 +582,82 @@ func defaultTier2AssetSeeds() []tier2AssetSeed {
 		polyPB("darwin/arm64", 1221526), polyPB("linux/amd64", 81212258), polyPB("windows/amd64", 81166456),
 	}
 }
-
 func ValidateEngineMirrorBase(raw string) (string, bool) {
 	t := strings.TrimSpace(raw)
-	if !isCleanASCIIURLText(t) || strings.ContainsAny(t, "?#@") {
-		return "", false
-	}
 	u, err := url.Parse(t)
-	if err != nil || u.User != nil || u.Host == "" || strings.HasSuffix(u.Host, ":") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+	if !isCleanASCIIURLText(t) || strings.ContainsAny(t, "?#@") || err != nil || u.User != nil || u.Host == "" || strings.HasSuffix(u.Host, ":") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return "", false
 	}
-	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname())
-	if host == "" || (scheme != "https" && !(scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1"))) {
-		return "", false
-	}
-	if p := u.Port(); p != "" {
-		if _, ok := parsePortSpec(p); !ok {
-			return "", false
-		}
-	}
+	scheme, host, portStr := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	_, portOK := parsePortSpec(portStr)
 	cleanPath := strings.TrimRight(u.Path, "/")
-	if cleanPath != "" {
-		for seg := range strings.SplitSeq(strings.TrimPrefix(cleanPath, "/"), "/") {
-			if seg == "" || seg == "." || seg == ".." {
-				return "", false
-			}
-		}
-	}
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	if p := u.Port(); p != "" {
-		host += ":" + p
-	}
-	return scheme + "://" + host + cleanPath, true
-}
-
-func resolveActiveEngineMirrorBase() (string, bool) {
-	raw := strings.TrimSpace(os.Getenv(EngineMirrorBaseEnvVar))
-	if raw == "" {
-		return DefaultEngineMirrorBase, true
-	}
-	if l := strings.ToLower(raw); l == "off" || l == "disabled" || l == "none" {
+	if host == "" || (scheme != "https" && !(scheme == "http" && isLoopbackHost(host))) || (portStr != "" && !portOK) || (cleanPath != "" && hasBadPathSegs(strings.TrimPrefix(cleanPath, "/"))) {
 		return "", false
 	}
-	return ValidateEngineMirrorBase(raw)
+	return scheme + "://" + formatHostPort(host, portStr) + cleanPath, true
 }
-
 func BuildTier2MirrorManifest(mirrorBase string) EngineMirrorManifest {
 	base := DefaultEngineMirrorBase
 	if t := strings.TrimSpace(mirrorBase); t != "" {
-		if norm, ok := ValidateEngineMirrorBase(t); ok {
-			base = norm
-		} else {
-			base = strings.TrimRight(t, "/")
-		}
+		norm, ok := ValidateEngineMirrorBase(t)
+		base = pick(ok, norm, strings.TrimRight(t, "/"))
 	}
-	assets := make([]EngineMirrorAsset, 0, len(tier2MirrorRegistry.seeds))
-	var total int64
+	assets, total := make([]EngineMirrorAsset, 0, len(tier2MirrorRegistry.seeds)), int64(0)
 	for _, s := range tier2MirrorRegistry.seeds {
-		r2Key := engineMirrorBlobPrefix + "/" + s.sha256 + "/" + s.filename
-		assets = append(assets, EngineMirrorAsset{s.id, s.family, s.releaseID, s.platform, s.role, s.filename, s.upstreamURL, r2Key, base + "/" + r2Key, s.sha256, s.bytes})
-		total += s.bytes
+		r2Key := engineMirrorBlobPfx + "/" + s.sha256 + "/" + s.filename
+		assets, total = append(assets, EngineMirrorAsset{s.id, s.family, s.releaseID, s.platform, s.role, s.filename, s.upstreamURL, r2Key, base + "/" + r2Key, s.sha256, s.bytes}), total+s.bytes
 	}
 	return EngineMirrorManifest{EngineMirrorSchemaVersion, EngineMirrorTier2, base, total, assets, []string{}}
 }
-
 func lookupSeedInMap(m map[string]tier2AssetSeed, rawURL string) (tier2AssetSeed, bool) {
-	t := strings.TrimSpace(rawURL)
-	if t == "" {
-		return tier2AssetSeed{}, false
-	}
-	if s, ok := m[t]; ok {
-		return s, true
-	}
-	if parsed, err := parseEngineSource(t); err == nil {
-		s, ok := m[parsed.URL]
-		return s, ok
+	if t := strings.TrimSpace(rawURL); t != "" {
+		if s, ok := m[t]; ok {
+			return s, true
+		}
+		if parsed, err := parseEngineSource(t); err == nil {
+			s, ok := m[parsed.URL]
+			return s, ok
+		}
 	}
 	return tier2AssetSeed{}, false
 }
-
 func resolveEngineMirrorURL(upstreamURL, expectedSHA256 string) (string, bool) {
-	sha := strings.ToLower(strings.TrimSpace(expectedSHA256))
-	base, enabled := resolveActiveEngineMirrorBase()
-	if !sha256RE.MatchString(sha) || !enabled {
-		return "", false
+	rawBase := strings.TrimSpace(os.Getenv(EngineMirrorBaseEnvVar))
+	base, enabled := DefaultEngineMirrorBase, true
+	if slices.Contains([]string{"off", "disabled", "none"}, strings.ToLower(rawBase)) {
+		enabled = false
+	} else if rawBase != "" {
+		base, enabled = ValidateEngineMirrorBase(rawBase)
 	}
+	sha := normLower(expectedSHA256)
 	seed, ok := lookupSeedInMap(tier2MirrorRegistry.byUpstream, upstreamURL)
-	if !ok || seed.sha256 != sha {
+	if !sha256RE.MatchString(sha) || !enabled || !ok || seed.sha256 != sha {
 		return "", false
 	}
-	mirrorURL := base + "/" + engineMirrorBlobPrefix + "/" + seed.sha256 + "/" + seed.filename
+	mirrorURL := base + "/" + engineMirrorBlobPfx + "/" + seed.sha256 + "/" + seed.filename
 	return mirrorURL, mirrorURL != strings.TrimSpace(upstreamURL)
 }
-
 func HasPinnedTier2Wheel(specs []string) bool {
-	for _, spec := range specs {
-		if _, ok := lookupSeedInMap(tier2MirrorRegistry.wheelsByURL, spec); ok {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(specs, func(spec string) bool { _, ok := lookupSeedInMap(tier2MirrorRegistry.wheelsByURL, spec); return ok })
 }
-
-type StagePinnedWheelsOptions struct {
-	ProxyOrigin string
-	Timeout     time.Duration
-	Emitter     *ProgressEmitter
-	Client      *HTTPClient
-}
-
 func StagePinnedWheels(ctx context.Context, wheelURLs []string, stageDir string, opts StagePinnedWheelsOptions) ([]string, error) {
 	if len(wheelURLs) == 0 {
 		return nil, nil
 	}
-	out := append([]string(nil), wheelURLs...)
+	out := slices.Clone(wheelURLs)
 	if !HasPinnedTier2Wheel(out) {
 		return out, nil
 	}
-	if strings.TrimSpace(stageDir) == "" || opts.Timeout < 0 {
-		return nil, NewPrepError("invalid_input", 2, nil)
+	err := errIf(strings.TrimSpace(stageDir) == "" || opts.Timeout < 0, "invalid_input")
+	tryDo(&err, func() error { return wrapDiskErr(os.MkdirAll(stageDir, 0o700)) })
+	timeout := cmp.Or(opts.Timeout, defaultUVInstallTimeout)
+	client, closeClient := tryGet2(&err, func() (*HTTPClient, func(), error) {
+		return acquireHTTPClient(opts.Client, opts.ProxyOrigin, "", false, timeout)
+	})
+	if err != nil {
+		return nil, err
 	}
-	if err := os.MkdirAll(stageDir, 0o700); err != nil {
-		return nil, diskErr(err)
-	}
-	timeout := opts.Timeout
-	if timeout == 0 {
-		timeout = defaultUVInstallTimeout
-	}
-	client := opts.Client
-	if client == nil {
-		var err error
-		if client, err = newHTTPClient(opts.ProxyOrigin, timeout); err != nil {
-			return nil, err
-		}
-		defer client.CloseIdleConnections()
-	}
+	defer closeClient()
 	staged := make(map[string]string, len(out))
 	for i, raw := range out {
 		seed, ok := lookupSeedInMap(tier2MirrorRegistry.wheelsByURL, raw)
@@ -901,28 +681,19 @@ func StagePinnedWheels(ctx context.Context, wheelURLs []string, stageDir string,
 	}
 	return out, nil
 }
-
 func shouldFallbackFromEngineMirror(ctx context.Context, err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
 		return false
 	}
 	prep, ok := errors.AsType[*PreparationError](err)
-	if !ok || prep == nil || prep.Reason == "io_error" || prep.Reason == "invalid_input" || prep.Reason == "invalid_proxy_origin" || prep.Reason == "output_exists" {
+	if !ok || prep == nil || slices.Contains([]string{"io_error", "invalid_input", "invalid_proxy_origin", "output_exists"}, prep.Reason) {
 		return false
 	}
-	stage, _ := prep.Details["failure_stage"].(string)
-	cause, _ := prep.Details["failure_cause"].(string)
-	if stage == "disk_write" || cause == "io_error" || cause == "disk_full" || cause == "permission_denied" {
-		return false
-	}
-	return stage == "download_open" || stage == "download_body" || stage == "verify"
+	stage, cause := strVal(prep.Details, "failure_stage"), strVal(prep.Details, "failure_cause")
+	return stage != "disk_write" && !slices.Contains([]string{"io_error", "disk_full", "permission_denied"}, cause) &&
+		(stage == "download_open" || stage == "download_body" || stage == "verify")
 }
-
 func IsWheelStageNetworkError(ctx context.Context, err error) bool {
-	if !shouldFallbackFromEngineMirror(ctx, err) {
-		return false
-	}
 	prep, ok := errors.AsType[*PreparationError](err)
-	stage, _ := prep.Details["failure_stage"].(string)
-	return ok && prep != nil && (stage == "download_open" || stage == "download_body")
+	return shouldFallbackFromEngineMirror(ctx, err) && ok && prep != nil && slices.Contains([]string{"download_open", "download_body"}, strVal(prep.Details, "failure_stage"))
 }

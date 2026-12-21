@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"path/filepath"
 	"runtime"
@@ -13,10 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/style"
+	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/webp"
@@ -25,21 +23,24 @@ import (
 	"inferyard/internal/redaction"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
-	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 const (
-	maxFeedbackBreadcrumbs, maxFeedbackBreadcrumbScopes, maxFeedbackContextItems = 40, 16, 5
-	feedbackThumbMaxSide, feedbackCaptureRecedeSettle                            = 240, 260 * time.Millisecond
-	spaceAttachmentCacheMax, spaceAttachmentAutoLoadTicketLimit                  = 60, 6
-	spaceAttachmentMaxConcurrent, spaceAttachmentMaxManualTickets                = 4, 13
+	maxFeedbackBreadcrumbs, maxFeedbackBreadcrumbScopes, maxFeedbackContextItems, feedbackThumbMaxSide                         = 40, 16, 5, 240
+	feedbackCaptureRecedeSettle                                                                                                = 260 * time.Millisecond
+	spaceAttachmentCacheMax, spaceAttachmentAutoLoadTicketLimit, spaceAttachmentMaxConcurrent, spaceAttachmentMaxManualTickets = 60, 6, 4, 13
 )
 
 type (
+	fbMap                   = map[string]any
+	fbErr                   = core.ApiError
+	fbUp                    = community.FeedbackAttachmentUpload
+	fbRes                   = community.FeedbackSubmitResult
+	fbAttEnt                = spaceAttachmentCacheEntry
 	feedbackDraftAttachment struct {
 		id     uint64
-		upload community.FeedbackAttachmentUpload
+		upload fbUp
 		thumb  *ui.Bitmap
 	}
 	spaceAttachmentCacheEntry struct {
@@ -48,7 +49,7 @@ type (
 		thumb                   *ui.Bitmap
 		lastUsed                uint64
 	}
-	imageLightboxItem struct {
+	fbLB struct {
 		Key, Filename, StoragePath string
 		SizeBytes                  int64
 		Width, Height              int
@@ -57,7 +58,7 @@ type (
 	}
 	imageLightboxState struct {
 		open, fromDraft bool
-		items           []imageLightboxItem
+		items           []fbLB
 		index           int
 	}
 	feedbackBreadcrumbRing struct {
@@ -66,9 +67,9 @@ type (
 		lastByNode map[string]string
 		nodeOrder  []string
 	}
-	recentFeedbackError struct {
+	fbRec struct {
 		targetNodeID, headline, pendingLogKey string
-		err                                   *core.ApiError
+		err                                   *fbErr
 	}
 	feedbackDialogState struct {
 		open, inferredError, includeDiagnostics, dragOver, capturingWindow, submitting     bool
@@ -76,750 +77,497 @@ type (
 		pendingLogKey, pendingTargetNodeID, pendingHeadline, attachErr, problem, authStamp string
 		attachSeq, captureSeq, submitSeq                                                   uint64
 		diagnostics, baseDiagnostics                                                       *community.FeedbackDiagnostics
-		pendingErr                                                                         *core.ApiError
+		pendingErr                                                                         *fbErr
 		attachments                                                                        []feedbackDraftAttachment
-		result                                                                             community.FeedbackSubmitResult
+		result                                                                             fbRes
+	}
+	fbEvItem struct {
+		Family, Kind, State, Stage string
+		ContextSpeed               *struct{ Stage string } `json:"context_speed"`
+		Error                      *fbErr
+	}
+	fbEvDoc struct {
+		NodeID string `json:"node_id"`
+		fbEvItem
+		Engine, Task, Job *fbEvItem
+		Notice            *struct {
+			Hint      string
+			ExitCode  *int `json:"exit_code"`
+			WhileAway bool `json:"while_away"`
+		}
+	}
+	fbProb struct {
+		err error
+		key string
 	}
 )
 
-func putNonEmpty(m map[string]any, kv ...string) {
+var feedbackProblemTable = []fbProb{{community.ErrNotAuthenticated, "feedback.error.auth"}, {community.ErrAuthExpired, "feedback.error.auth"}, {community.ErrAccountChanged, "feedback.error.auth"}, {community.ErrAccountBlocked, "feedback.error.account_blocked"}, {community.ErrRateLimited, "feedback.error.rate_limit"}, {community.ErrTooManyScreenshots, "feedback.error.too_many_screenshots"}, {community.ErrScreenshotTooLarge, "feedback.error.screenshot_too_large"}, {community.ErrInvalidScreenshot, "feedback.error.invalid_screenshot"}, {community.ErrScreenshotUploadFailed, "feedback.error.screenshot_upload_failed"}, {community.ErrScreenshotUploadIncomplete, "feedback.error.upload_incomplete"}, {community.ErrPayloadTooLarge, "feedback.error.payload_too_large"}, {community.ErrInvalidFeedbackPayload, "feedback.error.invalid_payload"}, {community.ErrInvalidFeedbackResponse, "feedback.error.invalid_response"}}
+
+func guardClick(dis bool, fn func()) func() { return func() { emitIf(!dis, fn) } }
+func apiErrCode(e *fbErr) string            { return pick(e != nil, lbPtr(e).Code, "") }
+func fbTS(fin *string, start string) string { return lbTrim(cmp.Or(emptyText(fin), start)) }
+func putNonEmpty(m fbMap, kv ...string) {
 	for i := 0; i+1 < len(kv); i += 2 {
-		if v := strings.TrimSpace(kv[i+1]); v != "" {
-			m[kv[i]] = v
-		}
+		v := lbTrim(kv[i+1])
+		emitIf(v != "", func() { m[kv[i]] = v })
 	}
 }
-func guardClick(disabled bool, fn func()) func() {
-	return func() {
-		if !disabled {
-			fn()
-		}
-	}
-}
-func apiErrCode(e *core.ApiError) string {
-	if e != nil {
-		return e.Code
-	}
-	return ""
-}
-
-// --- Feedback Dialog State, Diagnostics & Submit ---
-
 func (s *viewState) nextFeedbackDialogBase() feedbackDialogState {
-	if s.imageLightbox.open && s.imageLightbox.fromDraft {
-		s.closeImageLightbox()
-	}
+	emitIf(s.imageLightbox.open && s.imageLightbox.fromDraft, s.closeImageLightbox)
 	return feedbackDialogState{attachSeq: s.feedbackDialog.attachSeq, captureSeq: s.feedbackDialog.captureSeq + 1, submitSeq: s.feedbackDialog.submitSeq + 1}
 }
-func (s *viewState) initFeedbackDialog(diag, baseDiag *community.FeedbackDiagnostics, diagJSON, baseJSON, errCode, title string, inferred bool) {
-	st := s.nextFeedbackDialogBase()
-	st.open, st.category, st.errorCode, st.title, st.inferredError, st.includeDiagnostics = true, community.FeedbackCategoryBug, errCode, title, inferred, true
-	st.diagnostics, st.diagnosticsJSON, st.baseDiagnostics, st.baseDiagnosticsJSON = diag, diagJSON, baseDiag, baseJSON
-	s.feedbackDialog = st
+func (s *viewState) initFeedbackDialog(diag, baseDiag *community.FeedbackDiagnostics, errCode, title string, inferred bool) {
+	d, dj := s.nextFeedbackDialogBase(), formatFeedbackDiagnosticsJSON(diag)
+	d.open, d.category, d.errorCode, d.title, d.inferredError, d.includeDiagnostics = true, community.FeedbackCategoryBug, errCode, title, inferred, true
+	d.diagnostics, d.diagnosticsJSON, d.baseDiagnostics, d.baseDiagnosticsJSON = diag, dj, baseDiag, pick(baseDiag == diag, dj, formatFeedbackDiagnosticsJSON(baseDiag))
+	s.feedbackDialog = d
 }
 func (s *viewState) openFeedbackDialogGeneral() {
 	baseDiag := s.buildStudioFeedbackDiagnostics("", nil, "")
-	baseJSON := formatFeedbackDiagnosticsJSON(baseDiag)
-	if recent, ok := s.recentFeedbackErrorForGeneral(); ok && recent.err != nil {
-		diag := s.buildStudioFeedbackDiagnostics(recent.targetNodeID, recent.err, recent.headline)
-		s.initFeedbackDialog(diag, baseDiag, formatFeedbackDiagnosticsJSON(diag), baseJSON, strings.TrimSpace(recent.err.Code), "", true)
-		s.attachPendingFeedbackLog(recent.pendingLogKey, recent.targetNodeID, recent.err, recent.headline)
-		return
+	if r, ok := s.recentFeedbackErrorForGeneral(); ok && r.err != nil {
+		s.initFeedbackDialog(s.buildStudioFeedbackDiagnostics(r.targetNodeID, r.err, r.headline), baseDiag, lbTrim(r.err.Code), "", true)
+		s.attachPendingFeedbackLog(r.pendingLogKey, r.targetNodeID, r.err, r.headline)
+	} else {
+		s.initFeedbackDialog(baseDiag, baseDiag, "", "", false)
 	}
-	s.initFeedbackDialog(baseDiag, baseDiag, baseJSON, baseJSON, "", "", false)
 }
-func (s *viewState) openFeedbackDialogFromErrorForNode(targetNodeID string, e *core.ApiError, customHeadline string) {
-	errCode, headline := strings.TrimSpace(apiErrCode(e)), strings.TrimSpace(customHeadline)
-	if headline == "" && e != nil {
-		headline = strings.TrimSpace(resolveErrorHeadlineText(e))
-	}
-	headline = cmp.Or(headline, errCode)
-	diag := s.buildStudioFeedbackDiagnostics(targetNodeID, e, headline)
-	s.initFeedbackDialog(diag, nil, formatFeedbackDiagnosticsJSON(diag), "", errCode, redaction.SanitizeFeedbackText(headline, community.MaxFeedbackTitleRunes, true), false)
+func (s *viewState) openFeedbackDialogFromErrorForNode(targetNodeID string, e *fbErr, customHeadline string) {
+	code, hl := lbTrim(apiErrCode(e)), lbTrim(customHeadline)
+	emitIf(hl == "" && e != nil, func() { hl = lbTrim(resolveErrorHeadlineText(e)) })
+	hl = cmp.Or(hl, code)
+	s.initFeedbackDialog(s.buildStudioFeedbackDiagnostics(targetNodeID, e, hl), nil, code, redaction.SanitizeFeedbackText(hl, community.MaxFeedbackTitleRunes, true), false)
 }
-func (s *viewState) attachPendingFeedbackLog(pendingLogKey, targetNodeID string, e *core.ApiError, headline string) {
-	if pendingLogKey == "" || e == nil || !s.feedbackDialog.open {
-		return
-	}
-	errCopy := *e
-	s.feedbackDialog.pendingLogKey, s.feedbackDialog.pendingTargetNodeID, s.feedbackDialog.pendingErr, s.feedbackDialog.pendingHeadline = pendingLogKey, targetNodeID, &errCopy, headline
-	if tail, loaded := s.peekLoadedLogTail(pendingLogKey); loaded {
-		s.backfillFeedbackLogTail(pendingLogKey, tail)
+func (s *viewState) attachPendingFeedbackLog(logKey, nodeID string, e *fbErr, hl string) {
+	if logKey != "" && e != nil && s.feedbackDialog.open {
+		cp := *e
+		s.feedbackDialog.pendingLogKey, s.feedbackDialog.pendingTargetNodeID, s.feedbackDialog.pendingErr, s.feedbackDialog.pendingHeadline = logKey, nodeID, &cp, hl
+		tail, ok := s.peekLoadedLogTail(logKey)
+		emitIf(ok, func() { s.backfillFeedbackLogTail(logKey, tail) })
 	}
 }
 func (s *viewState) backfillFeedbackLogTail(key, tail string) {
-	st := &s.feedbackDialog
-	if !st.open || st.submitting || st.result.TicketID > 0 || key == "" || st.pendingLogKey != key || st.pendingErr == nil || strings.TrimSpace(tail) == "" {
-		return
-	}
-	targetNodeID, headline := st.pendingTargetNodeID, st.pendingHeadline
-	if enriched := enrichDownloadFeedbackError(st.pendingErr, tail); enriched != nil && strings.TrimSpace(stringDetail(enriched.Details, "log_tail")) != "" {
-		st.pendingLogKey, st.pendingTargetNodeID, st.pendingErr, st.pendingHeadline = "", "", nil, ""
-		st.diagnostics = s.buildStudioFeedbackDiagnostics(targetNodeID, enriched, headline)
-		st.diagnosticsJSON = formatFeedbackDiagnosticsJSON(st.diagnostics)
+	if d := &s.feedbackDialog; d.open && !d.submitting && d.result.TicketID == 0 && key != "" && d.pendingLogKey == key && d.pendingErr != nil && lbTrim(tail) != "" {
+		if enr := enrichDownloadFeedbackError(d.pendingErr, tail); enr != nil && lbTrim(stringDetail(enr.Details, "log_tail")) != "" {
+			nid, hl := d.pendingTargetNodeID, d.pendingHeadline
+			d.pendingLogKey, d.pendingTargetNodeID, d.pendingErr, d.pendingHeadline = "", "", nil, ""
+			d.diagnostics = s.buildStudioFeedbackDiagnostics(nid, enr, hl)
+			d.diagnosticsJSON = formatFeedbackDiagnosticsJSON(d.diagnostics)
+		}
 	}
 }
-func (s *viewState) resetFeedbackForAuthChange() {
-	s.feedbackDialog = s.nextFeedbackDialogBase()
-	s.closeImageLightbox()
-}
-func (s *viewState) closeFeedbackDialog() { s.feedbackDialog = s.nextFeedbackDialogBase() }
+func (s *viewState) resetFeedbackForAuthChange() { s.closeFeedbackDialog(); s.closeImageLightbox() }
+func (s *viewState) closeFeedbackDialog()        { s.feedbackDialog = s.nextFeedbackDialogBase() }
 func (s *viewState) feedbackTargetNode(targetNodeID string) (core.NodeSnapshot, bool) {
 	node := s.activeNode()
-	if id := strings.TrimSpace(targetNodeID); id != "" {
+	if id := lbTrim(targetNodeID); id != "" {
 		var ok bool
 		if node, ok = s.findNode(id); !ok {
 			return core.NodeSnapshot{Record: core.NodeRecord{NodeID: id}}, id == core.LocalNodeID
 		}
 	}
 	isLocal := node.Record.NodeID == "" || node.Record.NodeID == core.LocalNodeID
-	if isLocal {
-		node.Record.NodeID = core.LocalNodeID
-	}
+	emitIf(isLocal, func() { node.Record.NodeID = core.LocalNodeID })
 	return node, isLocal
 }
-
-func (s *viewState) buildStudioFeedbackDiagnostics(targetNodeID string, e *core.ApiError, customHeadline string) *community.FeedbackDiagnostics {
+func (s *viewState) buildStudioFeedbackDiagnostics(targetNodeID string, e *fbErr, customHeadline string) *community.FeedbackDiagnostics {
 	info := s.aboutBuildInfo()
 	node, isLocal := s.feedbackTargetNode(targetNodeID)
-	osName, archName := strings.TrimSpace(node.Record.OS), strings.TrimSpace(node.Record.Arch)
-	if pOS, pArch, ok := strings.Cut(nodeTargetPlatform(node), "/"); (osName == "" || archName == "") && ok {
-		osName, archName = cmp.Or(osName, strings.TrimSpace(pOS)), cmp.Or(archName, strings.TrimSpace(pArch))
-	}
-	if isLocal {
-		osName, archName = cmp.Or(osName, runtime.GOOS), cmp.Or(archName, runtime.GOARCH)
-	}
+	osName, archName := lbTrim(node.Record.OS), lbTrim(node.Record.Arch)
+	pOS, pArch, pOK := strings.Cut(nodeTargetPlatform(node), "/")
+	emitIf((osName == "" || archName == "") && pOK, func() { osName, archName = cmp.Or(osName, lbTrim(pOS)), cmp.Or(archName, lbTrim(pArch)) })
+	emitIf(isLocal, func() { osName, archName = cmp.Or(osName, runtime.GOOS), cmp.Or(archName, runtime.GOARCH) })
 	var hw community.FeedbackHardwareSummary
-	for _, cand := range [3]json.RawMessage{node.DeviceSnapshot.Snapshot, node.Record.CachedDeviceSnapshot, pick(isLocal, s.device.Snapshot, json.RawMessage(nil))} {
-		if len(cand) > 0 {
-			if snapObj, err := parseDeviceSnapshot(cand); err == nil && len(snapObj) > 0 {
-				hw = community.ExtractFeedbackHardware(map[string]any(snapObj))
-			}
-			break
-		}
+	cands := [3]json.RawMessage{node.DeviceSnapshot.Snapshot, node.Record.CachedDeviceSnapshot, pick(isLocal, s.device.Snapshot, json.RawMessage(nil))}
+	if i := lbIdx(cands[:], func(b json.RawMessage) bool { return len(b) > 0 }); i >= 0 {
+		obj, err := parseDeviceSnapshot(cands[i])
+		emitIf(err == nil && len(obj) > 0, func() { hw = community.ExtractFeedbackHardware(fbMap(obj)) })
 	}
-	in := community.FeedbackDiagnosticsInput{
-		Client: community.FeedbackSourceStudio, StudioVersion: strings.TrimPrefix(strings.TrimSpace(info.Version), "v"),
-		CLIVersion: s.nodeCLIVersion(node), GitCommit: formatAboutCommit(info.GitCommit, info.Dirty),
-		OS: osName, Arch: archName, OSVersion: hw.OSVersion, HardwareLabel: hw.HardwareLabel, HardwareClass: hw.HardwareClass,
-		CPU: hw.CPU, MemoryGB: hw.MemoryGB, GPUs: hw.GPUs, Context: s.buildStudioFeedbackContext(node, isLocal),
-	}
-	if s.feedbackMatchesActiveNode(node, isLocal) {
-		in.RecentEvents = s.feedbackEvents.snapshot(node.Record.NodeID)
-	}
+	in := community.FeedbackDiagnosticsInput{Client: community.FeedbackSourceStudio, StudioVersion: strings.TrimPrefix(lbTrim(info.Version), "v"), CLIVersion: s.nodeCLIVersion(node), GitCommit: formatAboutCommit(info.GitCommit, info.Dirty), OS: osName, Arch: archName, OSVersion: hw.OSVersion, HardwareLabel: hw.HardwareLabel, HardwareClass: hw.HardwareClass, CPU: hw.CPU, MemoryGB: hw.MemoryGB, GPUs: hw.GPUs, Context: s.buildStudioFeedbackContext(node, isLocal)}
+	emitIf(s.feedbackMatchesActiveNode(node, isLocal), func() { in.RecentEvents = s.feedbackEvents.snapshot(node.Record.NodeID) })
 	if e != nil {
-		headline, _, detailText, logTailText := resolveErrorBannerParts(e)
+		hl, _, detailText, logTail := resolveErrorBannerParts(e)
 		rest := filterErrorRestDetails(e.Details)
-		if detailText != "" {
-			setMap(&rest, "detail", any(detailText))
-		}
-		in.ErrorCode, in.ErrorHeadline, in.Limitations, in.ErrorDetails = strings.TrimSpace(e.Code), cmp.Or(strings.TrimSpace(customHeadline), headline), slices.Clone(e.Limitations), rest
-		in.LogTail = cmp.Or(logTailText, strings.TrimSpace(stringDetail(e.Details, "output_tail")))
+		emitIf(detailText != "", func() { setMap(&rest, "detail", any(detailText)) })
+		in.ErrorCode, in.ErrorHeadline, in.Limitations, in.ErrorDetails, in.LogTail = lbTrim(e.Code), cmp.Or(lbTrim(customHeadline), hl), slices.Clone(e.Limitations), rest, cmp.Or(logTail, lbTrim(stringDetail(e.Details, "output_tail")))
 	}
 	return community.BuildFeedbackDiagnostics(in)
 }
-
-func formatFeedbackDiagnosticsJSON(diag *community.FeedbackDiagnostics) string {
-	if diag == nil {
-		return ""
-	}
-	raw, _ := json.MarshalIndent(diag, "", "  ")
-	return string(raw)
+func formatFeedbackDiagnosticsJSON(diag *community.FeedbackDiagnostics) (out string) {
+	emitIf(diag != nil, func() { raw, _ := json.MarshalIndent(diag, "", "  "); out = string(raw) })
+	return
 }
-func (st *feedbackDialogState) activeDiagnostics() (*community.FeedbackDiagnostics, string, string) {
-	if st.inferredError && (!st.includeDiagnostics || st.category != community.FeedbackCategoryBug) {
-		return st.baseDiagnostics, st.baseDiagnosticsJSON, ""
-	}
-	return st.diagnostics, st.diagnosticsJSON, st.errorCode
+func (d *feedbackDialogState) activeDiagnostics() (*community.FeedbackDiagnostics, string, string) {
+	b := d.inferredError && (!d.includeDiagnostics || d.category != community.FeedbackCategoryBug)
+	return pick(b, d.baseDiagnostics, d.diagnostics), pick(b, d.baseDiagnosticsJSON, d.diagnosticsJSON), pick(b, "", d.errorCode)
 }
-func (st *feedbackDialogState) buildPayload() community.FeedbackPayload {
-	cat := strings.TrimSpace(st.category)
-	if !community.IsValidFeedbackCategory(cat) {
-		cat = community.FeedbackCategoryBug
-	}
-	activeDiag, _, activeErrCode := st.activeDiagnostics()
-	p := community.FeedbackPayload{
-		SchemaVersion: community.FeedbackSchemaVersion, Source: community.FeedbackSourceStudio, Category: cat,
-		Title: strings.TrimSpace(st.title), Description: strings.TrimSpace(st.description), ErrorCode: strings.TrimSpace(activeErrCode),
-	}
-	if st.includeDiagnostics && activeDiag != nil {
+func (d *feedbackDialogState) buildPayload() community.FeedbackPayload {
+	cat := lbTrim(d.category)
+	activeDiag, _, errCode := d.activeDiagnostics()
+	p := community.FeedbackPayload{SchemaVersion: community.FeedbackSchemaVersion, Source: community.FeedbackSourceStudio, Category: pick(community.IsValidFeedbackCategory(cat), cat, community.FeedbackCategoryBug), Title: lbTrim(d.title), Description: lbTrim(d.description), ErrorCode: lbTrim(errCode)}
+	if d.includeDiagnostics && activeDiag != nil {
 		cp := *activeDiag
-		cp.GPUs, cp.Limitations, cp.RecentEvents = slices.Clone(activeDiag.GPUs), slices.Clone(activeDiag.Limitations), slices.Clone(activeDiag.RecentEvents)
-		cp.ErrorDetails, cp.Context = maps.Clone(activeDiag.ErrorDetails), maps.Clone(activeDiag.Context)
+		cp.GPUs, cp.Limitations, cp.RecentEvents, cp.ErrorDetails, cp.Context = slices.Clone(activeDiag.GPUs), slices.Clone(activeDiag.Limitations), slices.Clone(activeDiag.RecentEvents), maps.Clone(activeDiag.ErrorDetails), maps.Clone(activeDiag.Context)
 		p.AppVersion, p.HardwareLabel, p.HardwareClass, p.Diagnostics = cp.StudioVersion, cp.HardwareLabel, cp.HardwareClass, &cp
-		if cp.OS != "" && cp.Arch != "" {
-			p.OSPlatform = cp.OS + "/" + cp.Arch
-		}
+		emitIf(cp.OS != "" && cp.Arch != "", func() { p.OSPlatform = cp.OS + "/" + cp.Arch })
 		community.FitFeedbackPayload(&p)
 	}
 	return p
 }
-func (st *feedbackDialogState) canSubmit(signedIn bool) bool {
-	return st.canSubmitWith(signedIn, st.title, st.description)
+func (d *feedbackDialogState) canSubmit(ok bool) bool { return d.fbCan(ok, d.title, d.description) }
+func (d *feedbackDialogState) fbCan(signedIn bool, title, desc string) bool {
+	tR, dR := lbRunes(title), lbRunes(desc)
+	return signedIn && !d.submitting && !d.capturingWindow && d.result.TicketID == 0 && tR >= 1 && tR <= community.MaxFeedbackTitleRunes && dR <= community.MaxFeedbackDescriptionRunes
 }
-func (st *feedbackDialogState) canSubmitWith(signedIn bool, title, description string) bool {
-	tRunes, dRunes := utf8.RuneCountInString(strings.TrimSpace(title)), utf8.RuneCountInString(strings.TrimSpace(description))
-	return signedIn && !st.submitting && !st.capturingWindow && st.result.TicketID == 0 && tRunes >= 1 && tRunes <= community.MaxFeedbackTitleRunes && dRunes <= community.MaxFeedbackDescriptionRunes
-}
-
 func (s *viewState) submitFeedbackDialog(auth community.AuthStatus) {
-	st := &s.feedbackDialog
-	if st.submitting || st.capturingWindow || !st.open || auth.UserID == "" {
-		return
-	}
-	payload := st.buildPayload()
-	if err := community.ValidateFeedbackPayload(&payload); err != nil {
-		st.problem = feedbackProblemKey(err)
-		return
-	}
-	uploads := make([]community.FeedbackAttachmentUpload, len(st.attachments))
-	for i, att := range st.attachments {
-		uploads[i] = att.upload
-	}
-	st.submitting, st.problem, st.attachErr, st.authStamp, st.submitSeq = true, "", "", s.community.authStamp, st.submitSeq+1
-	seq, uid := st.submitSeq, auth.UserID
-	goAsync(s, func(baseCtx context.Context) (community.FeedbackSubmitResult, error) {
-		reqCtx, cancel := context.WithTimeout(baseCtx, pick(len(uploads) > 0, 60*time.Second, 30*time.Second))
-		defer cancel()
-		return community.SubmitFeedback(reqCtx, payload, community.SubmitFeedbackOptions{ExpectedUserID: uid, Attachments: uploads})
-	}, func(res community.FeedbackSubmitResult, err error) {
-		if cur := &s.feedbackDialog; cur.submitSeq == seq {
-			cur.submitting = false
-			if err != nil {
-				cur.problem = feedbackProblemKey(err)
-				if errors.Is(err, community.ErrScreenshotUploadIncomplete) {
+	if d := &s.feedbackDialog; !d.submitting && !d.capturingWindow && d.open && auth.UserID != "" {
+		payload := d.buildPayload()
+		if err := community.ValidateFeedbackPayload(&payload); err != nil {
+			d.problem = feedbackProblemKey(err)
+		} else {
+			uploads, uid := lbMap(d.attachments, func(a feedbackDraftAttachment) fbUp { return a.upload }), auth.UserID
+			d.submitting, d.problem, d.attachErr, d.authStamp, d.submitSeq = true, "", "", s.community.authStamp, d.submitSeq+1
+			seq := d.submitSeq
+			goAsync(s, func(baseCtx context.Context) (fbRes, error) {
+				ctx, cancel := context.WithTimeout(baseCtx, pick(len(uploads) > 0, 60*time.Second, 30*time.Second))
+				defer cancel()
+				return community.SubmitFeedback(ctx, payload, community.SubmitFeedbackOptions{ExpectedUserID: uid, Attachments: uploads})
+			}, func(res fbRes, err error) {
+				if cur := &s.feedbackDialog; cur.submitSeq == seq {
+					cur.submitting = false
+					if err != nil {
+						cur.problem = feedbackProblemKey(err)
+						emitIf(errors.Is(err, community.ErrScreenshotUploadIncomplete), func() { s.invalidateSpaceCache(uid) })
+						return
+					}
+					cur.result, cur.attachments, cur.pendingLogKey, cur.pendingTargetNodeID, cur.pendingErr, cur.pendingHeadline = res, nil, "", "", nil, ""
 					s.invalidateSpaceCache(uid)
 				}
-				return
-			}
-			cur.result, cur.attachments, cur.pendingLogKey, cur.pendingTargetNodeID, cur.pendingErr, cur.pendingHeadline = res, nil, "", "", nil, ""
-			s.invalidateSpaceCache(uid)
+			})
 		}
-	})
+	}
 }
-
-var feedbackProblemTable = []struct {
-	err error
-	key string
-}{
-	{community.ErrNotAuthenticated, "feedback.error.auth"}, {community.ErrAuthExpired, "feedback.error.auth"}, {community.ErrAccountChanged, "feedback.error.auth"},
-	{community.ErrAccountBlocked, "feedback.error.account_blocked"}, {community.ErrRateLimited, "feedback.error.rate_limit"},
-	{community.ErrTooManyScreenshots, "feedback.error.too_many_screenshots"}, {community.ErrScreenshotTooLarge, "feedback.error.screenshot_too_large"},
-	{community.ErrInvalidScreenshot, "feedback.error.invalid_screenshot"}, {community.ErrScreenshotUploadFailed, "feedback.error.screenshot_upload_failed"},
-	{community.ErrScreenshotUploadIncomplete, "feedback.error.upload_incomplete"}, {community.ErrPayloadTooLarge, "feedback.error.payload_too_large"},
-	{community.ErrInvalidFeedbackPayload, "feedback.error.invalid_payload"}, {community.ErrInvalidFeedbackResponse, "feedback.error.invalid_response"},
-}
-
 func feedbackProblemKey(err error) string {
-	for _, e := range feedbackProblemTable {
-		if errors.Is(err, e.err) {
-			return e.key
-		}
+	if i := lbIdx(feedbackProblemTable, func(p fbProb) bool { return errors.Is(err, p.err) }); i >= 0 {
+		return feedbackProblemTable[i].key
 	}
 	return pick(err == nil, "", "feedback.error.network")
 }
-
-// --- Breadcrumbs & Scene Context ---
-
 func (r *feedbackBreadcrumbRing) record(nodeID, kind, detail string) {
-	if r == nil || strings.TrimSpace(kind) == "" {
-		return
-	}
-	scope, detail := core.CanonicalNodeID(nodeID), strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(detail))
-	body := strings.TrimSpace(kind) + pick(detail != "", ": "+detail, "")
-	stamp := time.Now().UTC().Format("15:04:05Z") + " " + body
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.byNode == nil {
-		r.byNode, r.lastByNode = map[string][]string{}, map[string]string{}
-	}
-	if r.lastByNode[scope] == body {
-		return
-	}
-	if _, exists := r.byNode[scope]; !exists {
-		for r.nodeOrder = append(r.nodeOrder, scope); len(r.nodeOrder) > maxFeedbackBreadcrumbScopes; r.nodeOrder = r.nodeOrder[1:] {
-			delete(r.byNode, r.nodeOrder[0])
-			delete(r.lastByNode, r.nodeOrder[0])
+	if r != nil && lbTrim(kind) != "" {
+		scope, det := core.CanonicalNodeID(nodeID), lbTrim(strings.NewReplacer("\r", " ", "\n", " ").Replace(detail))
+		body := lbTrim(kind) + pick(det != "", ": "+det, "")
+		stamp := time.Now().UTC().Format("15:04:05Z") + " " + body
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		emitIf(r.byNode == nil, func() { r.byNode, r.lastByNode = map[string][]string{}, map[string]string{} })
+		if r.lastByNode[scope] != body {
+			if _, ok := r.byNode[scope]; !ok {
+				for r.nodeOrder = append(r.nodeOrder, scope); len(r.nodeOrder) > maxFeedbackBreadcrumbScopes; r.nodeOrder = r.nodeOrder[1:] {
+					delete(r.byNode, r.nodeOrder[0])
+					delete(r.lastByNode, r.nodeOrder[0])
+				}
+			}
+			items := append(r.byNode[scope], stamp)
+			emitIf(len(items) > maxFeedbackBreadcrumbs, func() { items = slices.Clone(items[len(items)-maxFeedbackBreadcrumbs:]) })
+			r.lastByNode[scope], r.byNode[scope] = body, items
 		}
 	}
-	r.lastByNode[scope] = body
-	items := append(r.byNode[scope], stamp)
-	if len(items) > maxFeedbackBreadcrumbs {
-		items = slices.Clone(items[len(items)-maxFeedbackBreadcrumbs:])
-	}
-	r.byNode[scope] = items
 }
 func (r *feedbackBreadcrumbRing) snapshot(nodeID string) []string {
-	if r == nil {
-		return nil
+	if r != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return slices.Clone(r.byNode[core.CanonicalNodeID(nodeID)])
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.byNode[core.CanonicalNodeID(nodeID)])
+	return nil
 }
 func (s *viewState) recordFeedbackEventForNode(nodeID, kind, detail string) {
-	if s != nil {
-		s.feedbackEvents.record(nodeID, kind, detail)
-	}
+	emitIf(s != nil, func() { s.feedbackEvents.record(nodeID, kind, detail) })
 }
 func (s *viewState) recordBusEventsForFeedback(events []core.Event) {
 	for _, ev := range events {
-		if nodeID, kind, detail, ok := summarizeCoreEventForFeedback(ev); ok {
-			s.recordFeedbackEventForNode(nodeID, kind, detail)
-		}
+		nid, k, d, ok := summarizeCoreEventForFeedback(ev)
+		emitIf(ok, func() { s.recordFeedbackEventForNode(nid, k, d) })
 	}
 }
-
-type fbEvEng struct {
-	Family, State string
-	Error         *core.ApiError
-}
-
 func summarizeCoreEventForFeedback(ev core.Event) (string, string, string, bool) {
 	if ev.Type == "settings.updated" || ev.Type == "assets.updated" || ev.Type == "engine.updates" {
 		return core.LocalNodeID, ev.Type, "", true
 	}
-	var doc struct {
-		NodeID string `json:"node_id"`
-		fbEvEng
-		Engine    *fbEvEng
-		Task, Job *struct {
-			Kind, State, Stage string
-			ContextSpeed       *struct{ Stage string } `json:"context_speed"`
-			Error              *core.ApiError
-		}
-		Notice *struct {
-			Hint      string
-			ExitCode  *int `json:"exit_code"`
-			WhileAway bool `json:"while_away"`
-		}
-	}
+	var doc fbEvDoc
 	isNode := ev.Type == "node.job.updated" || ev.Type == "node.service.exited"
-	if (ev.Type == "node.job.updated" && nodeJobEventProgressOnly(ev.Data)) || (json.Unmarshal(ev.Data, &doc) != nil && ev.Type != "service.exited") || (isNode && strings.TrimSpace(doc.NodeID) == "") {
+	if (ev.Type == "node.job.updated" && nodeJobEventProgressOnly(ev.Data)) || (json.Unmarshal(ev.Data, &doc) != nil && ev.Type != "service.exited") || (isNode && lbTrim(doc.NodeID) == "") {
 		return "", "", "", false
 	}
-	nodeID, errStr := pick(isNode, core.CanonicalNodeID(doc.NodeID), core.LocalNodeID), func(e *core.ApiError) string {
-		if code := strings.TrimSpace(apiErrCode(e)); code != "" {
-			return "err=" + code
-		}
-		return ""
-	}
+	nid, errStr := pick(isNode, core.CanonicalNodeID(doc.NodeID), core.LocalNodeID), func(e *fbErr) string { c := lbTrim(apiErrCode(e)); return pick(c != "", "err="+c, "") }
 	switch ev.Type {
 	case "download.state", "run.state", "node.job.updated":
-		t := pick(isNode, doc.Job, doc.Task)
-		if t == nil {
-			return "", "", "", false
+		if t := pick(isNode, doc.Job, doc.Task); t != nil {
+			d := strings.Join(appendNonEmpty(nil, t.Kind, t.State, pick(ev.Type == "download.state", t.Stage, ""), pick(t.ContextSpeed != nil, lbPtr(t.ContextSpeed).Stage, ""), errStr(t.Error)), " ")
+			return nid, map[string]string{"download.state": "download", "run.state": "run", "node.job.updated": "node.job"}[ev.Type], d, d != ""
 		}
-		cs := ""
-		if t.ContextSpeed != nil {
-			cs = t.ContextSpeed.Stage
-		}
-		d := strings.Join(appendNonEmpty(nil, t.Kind, t.State, pick(ev.Type == "download.state", t.Stage, ""), cs, errStr(t.Error)), " ")
-		return nodeID, map[string]string{"download.state": "download", "run.state": "run", "node.job.updated": "node.job"}[ev.Type], d, d != ""
 	case "engine.state":
-		e := pick(doc.Engine != nil, doc.Engine, &doc.fbEvEng)
+		e := pick(doc.Engine != nil, doc.Engine, &doc.fbEvItem)
 		d := strings.Join(appendNonEmpty(nil, e.Family, e.State, errStr(e.Error)), " ")
 		return core.LocalNodeID, "engine", d, d != ""
 	case "service.exited", "node.service.exited":
-		d := ""
-		if n := doc.Notice; n != nil {
-			code := ""
-			if n.ExitCode != nil {
-				code = fmt.Sprintf("exit=%d", *n.ExitCode)
-			}
-			d = strings.Join(appendNonEmpty(nil, n.Hint, code, pick(n.WhileAway, "while_away", "")), " ")
-		}
-		return nodeID, ev.Type, d, true
+		n := lbPtr(doc.Notice)
+		return nid, ev.Type, pick(doc.Notice != nil, strings.Join(appendNonEmpty(nil, n.Hint, pick(n.ExitCode != nil, lbFmt("exit=%d", lbPtr(n.ExitCode)), ""), pick(n.WhileAway, "while_away", "")), " "), ""), true
 	}
 	return "", "", "", false
 }
-
 func (s *viewState) feedbackMatchesActiveNode(node core.NodeSnapshot, isLocal bool) bool {
 	activeNode, activeIsLocal := s.feedbackTargetNode("")
 	return pick(isLocal || activeIsLocal, isLocal && activeIsLocal, node.Record.NodeID != "" && node.Record.NodeID == activeNode.Record.NodeID)
 }
-
-func (s *viewState) buildStudioFeedbackContext(node core.NodeSnapshot, isLocal bool) map[string]any {
-	ctx := map[string]any{"target_node": pick(isLocal, "local", "remote")}
+func (s *viewState) buildStudioFeedbackContext(node core.NodeSnapshot, isLocal bool) fbMap {
+	ctx := fbMap{"target_node": pick(isLocal, "local", "remote")}
 	if s.feedbackMatchesActiveNode(node, isLocal) {
 		page := canonicalPageID(s.selected)
+		subtab := map[string]string{"models": cmp.Or(map[int]string{modelsTabInstalled: "installed", modelsTabDownloadable: "downloadable"}[s.modelsTab], "recommended"), "benchmarks": pick(s.speed != nil && s.speed.sweep, "sweep", pick(s.speed != nil && s.speed.selected, "context_speed", "standard")), "reports": cmp.Or(map[int]string{reportsTabSpeed: "context_speed", reportsTabSweeps: "sweeps"}[s.reportsTab], "standard"), "settings": pick(s.settingsTab == settingsTabAbout, "about", "general")}[page]
 		ctx["page"], ctx["hf_mirror_mode"] = page, cmp.Or(map[hfMirrorMode]string{hfMirrorBySetting: "setting", hfMirrorByEnv: "env"}[effectiveHFMirrorMode(s.settings)], "off")
-		putNonEmpty(ctx, "subtab", s.feedbackPageSubtab(page), "download_source", s.settings.Effective.DownloadSource)
-		if strings.TrimSpace(emptyText(s.settings.Effective.DownloadProxy)) != "" {
-			ctx["proxy_configured"] = true
-		}
+		putNonEmpty(ctx, "subtab", subtab, "download_source", s.settings.Effective.DownloadSource)
+		emitIf(lbTrim(emptyText(s.settings.Effective.DownloadProxy)) != "", func() { ctx["proxy_configured"] = true })
 		if eng, ok := s.findEngineAsset(s.engine); s.engine != "" && ok {
 			putNonEmpty(ctx, "selected_engine_family", eng.Family, "selected_engine_kind", eng.Kind, "selected_engine_install_mode", eng.InstallMode, "selected_engine_version", eng.Version)
 		}
-		selModel, hasModel := s.findModelAsset(s.model)
-		if hasModel = hasModel && s.model != ""; hasModel {
-			putNonEmpty(ctx, "selected_model_format", selModel.Format)
-			if selModel.ContextLength != nil && *selModel.ContextLength > 0 {
-				ctx["selected_model_context_length"] = *selModel.ContextLength
-			}
-			ctx["selected_model_available"] = selModel.Available
+		selM, hasM := s.findModelAsset(s.model)
+		if hasM = hasM && s.model != ""; hasM {
+			putNonEmpty(ctx, "selected_model_format", selM.Format)
+			emitIf(lbPtr(selM.ContextLength) > 0, func() { ctx["selected_model_context_length"] = *selM.ContextLength })
+			ctx["selected_model_available"] = selM.Available
 		}
 		if page == "benchmarks" && s.speed != nil && s.speed.selected {
-			if s.speed.context > 0 {
-				ctx["speed_context_tier"] = s.speed.context
-			}
-			if isLocal {
-				putNonEmpty(ctx, "speed_block_reason", s.speedStartBlockReason())
-			} else {
-				putNonEmpty(ctx, "speed_block_reason", s.remoteSpeedBlockReason(node, selModel, hasModel))
-			}
+			emitIf(s.speed.context > 0, func() { ctx["speed_context_tier"] = s.speed.context })
+			putNonEmpty(ctx, "speed_block_reason", pick(isLocal, s.speedStartBlockReason, func() string { return s.remoteSpeedBlockReason(node, selM, hasM) })())
 			if cur := s.activeSpeedCurrent(); cur != nil {
-				if int(cur.stage) >= 0 && int(cur.stage) < len(speedStageWireNames) {
-					ctx["speed_task_stage"] = speedStageWireNames[cur.stage]
-				}
+				emitIf(int(cur.stage) >= 0 && int(cur.stage) < len(speedStageWireNames), func() { ctx["speed_task_stage"] = speedStageWireNames[cur.stage] })
 				ctx["speed_task_completed"] = cur.completed
 			}
 		}
 	}
-	dlItem := func(kind, state, stage string, apiErr *core.ApiError) map[string]any {
-		m := map[string]any{"kind": kind, "state": state}
-		putNonEmpty(m, "stage", stage, "error_code", apiErrCode(apiErr))
-		return m
-	}
-	runItem := func(t core.RunTask) map[string]any {
-		m := map[string]any{"kind": t.Kind, "state": t.State}
-		if t.ContextSpeed != nil {
-			putNonEmpty(m, "stage", t.ContextSpeed.Stage)
-			if t.ContextSpeed.Context > 0 {
-				m["context"] = t.ContextSpeed.Context
-			}
-		}
-		putNonEmpty(m, "error_code", apiErrCode(t.Error))
+	ec, mk := apiErrCode, func(st string, kv ...string) fbMap { m := fbMap{"state": st}; putNonEmpty(m, kv...); return m }
+	dl := func(s, k, g string, e *fbErr) fbMap { return mk(s, "kind", k, "stage", g, "error_code", ec(e)) }
+	runItem := func(t core.RunTask) fbMap {
+		cs := lbPtr(t.ContextSpeed)
+		m := dl(t.State, t.Kind, cs.Stage, t.Error)
+		emitIf(cs.Context > 0, func() { m["context"] = cs.Context })
 		return m
 	}
 	if isLocal {
-		if strings.TrimSpace(s.engineState.State) != "" {
-			putNonEmpty(ctx, "engine_service_state", s.engineState.State, "engine_service_family", s.engineState.Family)
-		}
-		putCappedList(ctx, "downloads", s.downloads, func(t core.DownloadTask) map[string]any { return dlItem(t.Kind, t.State, t.Stage, t.Error) })
+		putNonEmpty(ctx, "engine_service_state", s.engineState.State, "engine_service_family", pick(lbTrim(s.engineState.State) != "", s.engineState.Family, ""))
+		putCappedList(ctx, "downloads", s.downloads, func(t core.DownloadTask) fbMap { return dl(t.State, t.Kind, t.Stage, t.Error) })
 		putCappedList(ctx, "tasks", s.tasks, runItem)
-		return ctx
+	} else {
+		ctx["remote_online"] = node.Online
+		putNonEmpty(ctx, "remote_transport", node.Record.Transport)
+		putCappedList(ctx, "downloads", visibleRemoteDownloads(node.Downloads, s.nodes.engineUpdateTargets[node.Record.NodeID]), func(t core.RemoteDownloadTask) fbMap { return dl(t.State, t.Kind, t.Stage, t.Error) })
+		putCappedList(ctx, "tasks", node.Jobs, func(j core.RemoteNodeJob) fbMap { return runItem(j.Task) })
+		putCappedList(ctx, "services", node.Services, func(v core.EngineState) fbMap {
+			return mk(v.State, "engine_family", v.Family, "error_code", ec(v.Error))
+		})
 	}
-	ctx["remote_online"] = node.Online
-	putNonEmpty(ctx, "remote_transport", node.Record.Transport)
-	putCappedList(ctx, "downloads", visibleRemoteDownloads(node.Downloads, s.nodes.engineUpdateTargets[node.Record.NodeID]), func(t core.RemoteDownloadTask) map[string]any { return dlItem(t.Kind, t.State, t.Stage, t.Error) })
-	putCappedList(ctx, "tasks", node.Jobs, func(j core.RemoteNodeJob) map[string]any { return runItem(j.Task) })
-	putCappedList(ctx, "services", node.Services, func(svc core.EngineState) map[string]any {
-		m := map[string]any{"state": svc.State}
-		putNonEmpty(m, "engine_family", svc.Family, "error_code", apiErrCode(svc.Error))
-		return m
-	})
 	return ctx
 }
-func (s *viewState) feedbackPageSubtab(page string) string {
-	switch page {
-	case "models":
-		return cmp.Or(map[int]string{modelsTabInstalled: "installed", modelsTabDownloadable: "downloadable"}[s.modelsTab], "recommended")
-	case "benchmarks":
-		return pick(s.speed != nil && s.speed.sweep, "sweep", pick(s.speed != nil && s.speed.selected, "context_speed", "standard"))
-	case "reports":
-		return cmp.Or(map[int]string{reportsTabSpeed: "context_speed", reportsTabSweeps: "sweeps"}[s.reportsTab], "standard")
-	case "settings":
-		return pick(s.settingsTab == settingsTabAbout, "about", "general")
-	}
-	return ""
+func putCappedList[T any](dst fbMap, key string, items []T, fn func(T) fbMap) {
+	n := min(len(items), maxFeedbackContextItems)
+	emitIf(n > 0, func() { dst[key] = lbMap(items[:n], func(v T) any { return fn(v) }) })
 }
-func putCappedList[T any](dst map[string]any, key string, items []T, fn func(T) map[string]any) {
-	if n := min(len(items), maxFeedbackContextItems); n > 0 {
-		out := make([]any, n)
-		for i := range out {
-			out[i] = fn(items[i])
-		}
-		dst[key] = out
-	}
-}
-
-// --- Recent Error Capture ---
-
 func compareFeedbackTimestamps(a, b string) int {
-	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
-	if ta, errA := time.Parse(time.RFC3339Nano, a); errA == nil {
-		if tb, errB := time.Parse(time.RFC3339Nano, b); errB == nil {
-			return ta.Compare(tb)
-		}
-	}
-	return strings.Compare(a, b)
+	a, b = lbTrim(a), lbTrim(b)
+	ta, eA := time.Parse(time.RFC3339Nano, a)
+	tb, eB := time.Parse(time.RFC3339Nano, b)
+	return pick(eA == nil && eB == nil, ta.Compare(tb), strings.Compare(a, b))
 }
 func newestIdx[T any](items []T, tsOf func(int, T) (string, bool)) int {
 	best, bestTS := -1, ""
 	for i, item := range items {
-		if ts, ok := tsOf(i, item); ok && (best == -1 || compareFeedbackTimestamps(ts, bestTS) > 0) {
-			best, bestTS = i, ts
-		}
+		ts, ok := tsOf(i, item)
+		emitIf(ok && (best == -1 || compareFeedbackTimestamps(ts, bestTS) > 0), func() { best, bestTS = i, ts })
 	}
 	return best
 }
-
-func (s *viewState) recentFeedbackErrorForGeneral() (recentFeedbackError, bool) {
+func (s *viewState) recentFeedbackErrorForGeneral() (fbRec, bool) {
 	node, isLocal := s.feedbackTargetNode("")
-	targetID := pick(isLocal, "", node.Record.NodeID)
-	mk := func(e *core.ApiError, hl, logKey string) (recentFeedbackError, bool) {
-		return recentFeedbackError{targetNodeID: targetID, err: e, headline: hl, pendingLogKey: logKey}, e != nil
-	}
-	tsOf := func(fin *string, start string) string { return strings.TrimSpace(cmp.Or(emptyText(fin), start)) }
-	speedErr := func(withActive bool) (recentFeedbackError, bool) {
-		if s.speed != nil {
-			if withActive && s.speed.current != nil && s.speed.current.apiErr != nil && s.speed.current.nodeID == targetID {
-				return mk(s.speed.current.apiErr, s.speed.current.reason, "")
-			}
-			if s.speed.readErr != nil && s.speed.opened != nil && s.speed.opened.nodeID == targetID {
-				return mk(s.speed.readErr, s.speed.readError, "")
-			}
+	tid, out := pick(isLocal, "", node.Record.NodeID), fbRec{}
+	mk := func(e *fbErr, h, k string) (fbRec, bool) { return fbRec{tid, h, k, e}, e != nil }
+	hit, hit3 := func(r fbRec, ok bool) bool { emitIf(ok, func() { out = r }); return ok }, func(r fbRec, _ string, ok bool) bool { emitIf(ok, func() { out = r }); return ok }
+	speedErr := func(act bool) (fbRec, bool) {
+		if w := s.speed; w == nil {
+			return fbRec{}, false
+		} else if act && w.current != nil && w.current.apiErr != nil && w.current.nodeID == tid {
+			return mk(w.current.apiErr, w.current.reason, "")
+		} else {
+			return mk(pick(w.readErr != nil && w.opened != nil && w.opened.nodeID == tid, w.readErr, (*fbErr)(nil)), w.readError, "")
 		}
-		return recentFeedbackError{}, false
 	}
-	svcErr := func() (recentFeedbackError, bool) {
+	svcErr := func() (fbRec, bool) {
 		if isLocal {
 			return mk(s.engineState.Error, "", "")
 		}
-		if i := slices.IndexFunc(node.Services, func(svc core.EngineState) bool { return svc.State == "failed" && svc.Error != nil }); i >= 0 {
-			return mk(node.Services[i].Error, "", "")
-		}
-		return recentFeedbackError{}, false
+		i := lbIdx(node.Services, func(v core.EngineState) bool { return v.State == "failed" && v.Error != nil })
+		return pick(i >= 0, func() (fbRec, bool) { return mk(node.Services[i].Error, "", "") }, func() (fbRec, bool) { return fbRec{}, false })()
 	}
-	latestDL := func() (recentFeedbackError, string, bool) {
+	latestDL := func() (fbRec, string, bool) {
 		if isLocal {
 			if idx := newestIdx(s.downloads, func(i int, t core.DownloadTask) (string, bool) {
-				return tsOf(t.FinishedAt, t.StartedAt), t.State == "failed" && t.Error != nil && !s.downloadResolved(t, i)
+				return fbTS(t.FinishedAt, t.StartedAt), t.State == "failed" && t.Error != nil && !s.downloadResolved(t, i)
 			}); idx >= 0 {
-				task := s.downloads[idx]
-				err, pendingKey := s.downloadErrorForTask(task)
-				fromHF, _, _ := modelDownloadSourceState(task)
-				blockers := extractPreflightBlockers(err.Details)
-				codes, _ := buildPreflightBlockerIndex(blockers)
-				hl, _ := resolveDownloadErrorHeadline(err, blockers, codes, strings.TrimSpace(stringDetail(err.Details, "failure_stage")), task.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff)
-				return recentFeedbackError{err: err, headline: hl, pendingLogKey: pendingKey}, tsOf(task.FinishedAt, task.StartedAt), true
+				t := s.downloads[idx]
+				err, pKey := s.downloadErrorForTask(t)
+				fromHF, _, _ := modelDownloadSourceState(t)
+				bl := extractPreflightBlockers(err.Details)
+				codes, _ := buildPreflightBlockerIndex(bl)
+				hl, _ := resolveDownloadErrorHeadline(err, bl, codes, lbTrim(stringDetail(err.Details, "failure_stage")), t.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff)
+				return fbRec{"", hl, pKey, err}, fbTS(t.FinishedAt, t.StartedAt), true
 			}
-		} else if visible := visibleRemoteDownloads(node.Downloads, s.nodes.engineUpdateTargets[node.Record.NodeID]); len(visible) > 0 {
-			if idx := newestIdx(visible, func(_ int, dl core.RemoteDownloadTask) (string, bool) {
-				return tsOf(dl.FinishedAt, dl.StartedAt), dl.State == "failed" && dl.Error != nil
+		} else if vis := visibleRemoteDownloads(node.Downloads, s.nodes.engineUpdateTargets[node.Record.NodeID]); len(vis) > 0 {
+			if idx := newestIdx(vis, func(_ int, d core.RemoteDownloadTask) (string, bool) {
+				return fbTS(d.FinishedAt, d.StartedAt), d.State == "failed" && d.Error != nil
 			}); idx >= 0 {
-				dl := visible[idx]
-				directMirror := dl.Kind == "model" && (dl.Source == core.DownloadSourceHuggingFace || isHuggingFaceURL(dl.SourceURL)) && effectiveHFMirrorMode(s.settings) == hfMirrorBySetting
-				return recentFeedbackError{targetNodeID: targetID, err: dl.Error, headline: remoteDownloadErrorText(dl.Error, directMirror)}, tsOf(dl.FinishedAt, dl.StartedAt), true
+				d := vis[idx]
+				mir := d.Kind == "model" && (d.Source == core.DownloadSourceHuggingFace || isHuggingFaceURL(d.SourceURL)) && effectiveHFMirrorMode(s.settings) == hfMirrorBySetting
+				return fbRec{tid, remoteDownloadErrorText(d.Error, mir), "", d.Error}, fbTS(d.FinishedAt, d.StartedAt), true
 			}
 		}
-		return recentFeedbackError{}, "", false
+		return fbRec{}, "", false
 	}
-	latestRun := func() (recentFeedbackError, string, bool) {
-		var best *core.RunTask
-		if isLocal {
-			if i := newestIdx(s.tasks, func(_ int, t core.RunTask) (string, bool) { return tsOf(t.FinishedAt, emptyText(t.StartedAt)), true }); i >= 0 {
-				best = &s.tasks[i]
-			}
-		} else if i := newestIdx(node.Jobs, func(_ int, j core.RemoteNodeJob) (string, bool) {
-			return tsOf(j.Task.FinishedAt, emptyText(j.Task.StartedAt)), true
-		}); i >= 0 {
-			best = &node.Jobs[i].Task
+	latestRun := func() (fbRec, string, bool) {
+		runs := pick(isLocal, s.tasks, lbMap(node.Jobs, func(j core.RemoteNodeJob) core.RunTask { return j.Task }))
+		if i := newestIdx(runs, func(_ int, t core.RunTask) (string, bool) { return fbTS(t.FinishedAt, emptyText(t.StartedAt)), true }); i >= 0 && runs[i].State == "failed" && runs[i].Error != nil {
+			b := runs[i]
+			return fbRec{tid, pick(b.Kind == "context_speed", formatSpeedErrorText(b.Error), ""), "", b.Error}, fbTS(b.FinishedAt, emptyText(b.StartedAt)), true
 		}
-		if best != nil && best.State == "failed" && best.Error != nil {
-			return recentFeedbackError{targetNodeID: targetID, err: best.Error, headline: pick(best.Kind == "context_speed", formatSpeedErrorText(best.Error), "")}, tsOf(best.FinishedAt, emptyText(best.StartedAt)), true
-		}
-		return recentFeedbackError{}, "", false
+		return fbRec{}, "", false
 	}
-	switch canonicalPageID(s.selected) {
-	case "downloads", "models", "engines":
-		if r, _, ok := latestDL(); ok {
-			return r, true
-		}
-	case "benchmarks":
-		if s.speed != nil && (s.speed.selected || (s.benchFlowOpen && s.activeSpeedCurrent() != nil)) {
-			if r, ok := speedErr(true); ok {
-				return r, true
-			}
-		}
-		if r, _, ok := latestRun(); ok {
-			return r, true
-		}
-	case "services":
-		if r, ok := svcErr(); ok {
-			return r, true
-		}
-	case "reports":
-		if r, ok := speedErr(false); ok {
-			return r, true
-		}
-		if r, ok := mk(cmp.Or(s.reportsError, s.sweepsError, s.detailError), "", ""); ok {
-			return r, true
-		}
-	}
-	if r, ok := mk(s.failure, "", ""); ok {
-		return r, true
+	pg := canonicalPageID(s.selected)
+	if (slices.Contains([]string{"downloads", "models", "engines"}, pg) && hit3(latestDL())) ||
+		(pg == "benchmarks" && ((s.speed != nil && (s.speed.selected || (s.benchFlowOpen && s.activeSpeedCurrent() != nil)) && hit(speedErr(true))) || hit3(latestRun()))) ||
+		(pg == "services" && hit(svcErr())) || (pg == "reports" && (hit(speedErr(false)) || hit(mk(cmp.Or(s.reportsError, s.sweepsError, s.detailError), "", "")))) || hit(mk(s.failure, "", "")) {
+		return out, true
 	}
 	dl, dlTS, hasDL := latestDL()
-	if run, runTS, hasRun := latestRun(); hasDL && (!hasRun || compareFeedbackTimestamps(dlTS, runTS) >= 0) {
-		return dl, true
-	} else if hasRun {
-		return run, true
+	run, runTS, hasRun := latestRun()
+	if hasDL || hasRun {
+		return pick(hasDL && (!hasRun || compareFeedbackTimestamps(dlTS, runTS) >= 0), dl, run), true
 	}
-	if r, ok := speedErr(true); ok {
-		return r, true
-	}
-	if r, ok := svcErr(); ok {
-		return r, true
+	if hit(speedErr(true)) || hit(svcErr()) {
+		return out, true
 	}
 	return mk(pick(isLocal, cmp.Or(s.refreshFailure, s.reportsError, s.sweepsError, s.detailError), cmp.Or(node.LastProbeErr, node.EngineUpdateErr, node.CLIUpgrade.Error)), "", "")
 }
-
-// --- Unified Attachment Loader, Thumbnail, Cache & Strip Pipeline ---
-
-func (s *viewState) addFeedbackAttachmentBytes(filename string, raw []byte) bool {
-	return s.ingestDraftAttachments(filename, raw, nil)
-}
-func (s *viewState) ingestDraftAttachments(filename string, raw []byte, paths []string) bool {
-	st, added, firstErr, useBytes := &s.feedbackDialog, 0, "", len(raw) > 0 || len(paths) == 0
-	if useBytes && strings.HasSuffix(filename, "-") {
-		st.attachSeq++
-		filename = fmt.Sprintf("%s%d.png", filename, st.attachSeq)
-	}
+func (s *viewState) addFeedbackAttachmentBytes(f string, b []byte) bool { return s.fbIngest(f, b, nil) }
+func (s *viewState) fbIngest(filename string, raw []byte, paths []string) bool {
+	d, added, firstErr, useBytes := &s.feedbackDialog, 0, "", len(raw) > 0 || len(paths) == 0
+	emitIf(useBytes && strings.HasSuffix(filename, "-"), func() { d.attachSeq++; filename = lbFmt("%s%d.png", filename, d.attachSeq) })
 	for i := range pick(useBytes, 1, len(paths)) {
-		if len(st.attachments) >= community.MaxFeedbackAttachments {
+		if len(d.attachments) >= community.MaxFeedbackAttachments {
 			firstErr = cmp.Or(firstErr, trf("feedback.attachments.error.limit", "max", community.MaxFeedbackAttachments))
 			break
 		}
-		up, err := community.FeedbackAttachmentUpload{}, error(nil)
-		if useBytes {
-			up, err = community.ValidateFeedbackAttachment(filename, raw)
-		} else {
-			up, err = community.LoadFeedbackAttachmentFile(paths[i])
-		}
+		up, err := pick(useBytes, func() (fbUp, error) { return community.ValidateFeedbackAttachment(filename, raw) }, func() (fbUp, error) { return community.LoadFeedbackAttachmentFile(paths[i]) })()
 		if err == nil {
 			if thumb, decErr := ui.DecodeBitmapScaled(up.Data, feedbackThumbMaxSide); decErr == nil && thumb != nil {
-				st.attachSeq++
-				st.attachments, added = append(st.attachments, feedbackDraftAttachment{st.attachSeq, up, thumb}), added+1
+				d.attachSeq++
+				d.attachments, added = append(d.attachments, feedbackDraftAttachment{d.attachSeq, up, thumb}), added+1
 				continue
 			}
 		}
 		firstErr = cmp.Or(firstErr, tr(pick(errors.Is(err, community.ErrScreenshotTooLarge), "feedback.attachments.error.too_large", pick(err == nil || errors.Is(err, community.ErrInvalidScreenshot), "feedback.attachments.error.invalid", "feedback.attachments.error.read_failed"))))
 	}
-	st.attachErr = firstErr
+	d.attachErr = firstErr
 	return added > 0
 }
 func (s *viewState) runAttachmentFetch(capture bool) {
-	st, submitSeq, hook, win, open, ctx := &s.feedbackDialog, s.feedbackDialog.submitSeq, s.captureWindow, s.win, s.openDialog, s.bgCtx()
-	if !capture && open == nil {
-		if win == nil {
-			return
-		}
-		open = mygo.Dialog.Open
-	}
-	if capture {
-		st.capturingWindow, st.attachErr, st.dragOver, st.captureSeq = true, "", false, st.captureSeq+1
-		s.notify()
-	}
-	capSeq, opts := st.captureSeq, mygo.OpenDialogOptions{Parent: win, Title: tr("feedback.attachments.pick_title"), Multiple: true, Filters: []mygo.FileFilter{{Name: tr("feedback.attachments.filter_name"), Extensions: []string{"png", "jpg", "jpeg", "webp"}}}}
-	s.dispatchUI(func() func() {
-		raw, paths, err := []byte(nil), []string(nil), error(nil)
-		if !capture {
-			paths, err = open(opts)
-		} else if hook != nil {
-			raw, err = hook()
-		} else {
-			select {
-			case <-time.After(feedbackCaptureRecedeSettle):
-				raw, err = win.CapturePage()
-			case <-ctx.Done():
-				return nil
-			}
-		}
-		return func() {
-			if cur := &s.feedbackDialog; cur.open && cur.submitSeq == submitSeq && (!capture || cur.captureSeq == capSeq) {
-				cur.capturingWindow = cur.capturingWindow && !capture
-				if err != nil || (capture && len(raw) == 0) {
-					cur.attachErr = tr(pick(capture, "feedback.attachments.error.capture_failed", "feedback.attachments.error.read_failed"))
-				} else if len(raw) > 0 || len(paths) > 0 {
-					s.ingestDraftAttachments(pick(capture, "studio-window-", ""), raw, paths)
-				}
-			}
-		}
-	})
-}
-func (s *viewState) ingestFeedbackClipboard(c *ui.Context, fromToolbar bool) bool {
-	st := &s.feedbackDialog
-	if !st.open || st.submitting || st.capturingWindow || (!fromToolbar && (st.result.TicketID > 0 || s.imageLightbox.open)) || (fromToolbar && len(st.attachments) >= community.MaxFeedbackAttachments) {
-		return false
-	}
-	img, paths := []byte(nil), []string(nil)
-	if s.readClipboardImage != nil {
-		img, paths = s.readClipboardImage()
-	} else if c != nil {
-		cb, fmts := c.Clipboard(), c.Clipboard().Formats()
-		for _, f := range [3]transfer.Format{transfer.PNG, "image/jpeg", "image/webp"} {
-			if len(img) == 0 && slices.Contains(fmts, f) {
-				img, _ = cb.Data(f).Read(f)
-			}
-		}
-		if len(img) == 0 && (slices.Contains(fmts, transfer.FileList) || slices.Contains(fmts, transfer.URIList)) {
-			paths, _ = cb.Data(transfer.FileList, transfer.URIList).Files()
-		}
-	} else if s.win != nil {
-		if img = mygo.Clipboard.ReadImage(); len(img) == 0 {
-			paths, _ = mygo.Clipboard.ReadFiles()
-		}
-	}
-	if len(img) == 0 && !fromToolbar {
-		paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool {
-			return !slices.Contains([]string{".png", ".jpg", ".jpeg", ".webp"}, strings.ToLower(filepath.Ext(strings.TrimSpace(p))))
-		})
-	}
-	if len(img) == 0 && len(paths) == 0 {
-		if fromToolbar {
-			st.attachErr = tr("feedback.attachments.error.clipboard_empty")
+	if d, subSeq, hook, win, open, ctx := &s.feedbackDialog, s.feedbackDialog.submitSeq, s.captureWindow, s.win, s.openDialog, s.bgCtx(); capture || open != nil || win != nil {
+		emitIf(!capture && open == nil, func() { open = mygo.Dialog.Open })
+		if capture {
+			d.capturingWindow, d.attachErr, d.dragOver, d.captureSeq = true, "", false, d.captureSeq+1
 			s.notify()
 		}
-		return false
+		capSeq, syncMode, opts := d.captureSeq, s.win == nil && s.updateWindow == nil, mygo.OpenDialogOptions{Parent: win, Title: tr("feedback.attachments.pick_title"), Multiple: true, Filters: []mygo.FileFilter{{Name: tr("feedback.attachments.filter_name"), Extensions: []string{"png", "jpg", "jpeg", "webp"}}}}
+		run := func() {
+			raw, paths, err := []byte(nil), []string(nil), error(nil)
+			if !capture {
+				paths, err = open(opts)
+			} else if hook != nil {
+				raw, err = hook()
+			} else {
+				select {
+				case <-time.After(feedbackCaptureRecedeSettle):
+					raw, err = win.CapturePage()
+				case <-ctx.Done():
+					return
+				}
+			}
+			apply := func() {
+				if cur := &s.feedbackDialog; cur.open && cur.submitSeq == subSeq && (!capture || cur.captureSeq == capSeq) {
+					cur.capturingWindow = cur.capturingWindow && !capture
+					errK, pfx := pick(capture, "feedback.attachments.error.capture_failed", "feedback.attachments.error.read_failed"), pick(capture, "studio-window-", "")
+					lbDo(err != nil || (capture && len(raw) == 0), func() { cur.attachErr = tr(errK) }, func() { emitIf(len(raw) > 0 || len(paths) > 0, func() { s.fbIngest(pfx, raw, paths) }) })
+				}
+			}
+			lbDo(syncMode, func() { apply(); s.notify() }, func() { s.updateViewIfActive(apply) })
+		}
+		lbDo(syncMode, run, func() { go run() })
 	}
-	s.ingestDraftAttachments("clipboard-", img, paths)
-	s.notify()
-	return true
+}
+func (s *viewState) ingestFeedbackClipboard(c *ui.Context, fromToolbar bool) bool {
+	if d := &s.feedbackDialog; d.open && !d.submitting && !d.capturingWindow && (fromToolbar || (d.result.TicketID == 0 && !s.imageLightbox.open)) && (!fromToolbar || len(d.attachments) < community.MaxFeedbackAttachments) {
+		img, paths := []byte(nil), []string(nil)
+		if s.readClipboardImage != nil {
+			img, paths = s.readClipboardImage()
+		} else if c != nil {
+			cb, fmts := c.Clipboard(), c.Clipboard().Formats()
+			for _, f := range [3]transfer.Format{transfer.PNG, "image/jpeg", "image/webp"} {
+				emitIf(len(img) == 0 && slices.Contains(fmts, f), func() { img, _ = cb.Data(f).Read(f) })
+			}
+			emitIf(len(img) == 0 && (slices.Contains(fmts, transfer.FileList) || slices.Contains(fmts, transfer.URIList)), func() { paths, _ = cb.Data(transfer.FileList, transfer.URIList).Files() })
+		} else if s.win != nil {
+			img = mygo.Clipboard.ReadImage()
+			emitIf(len(img) == 0, func() { paths, _ = mygo.Clipboard.ReadFiles() })
+		}
+		if len(img) == 0 && !fromToolbar {
+			exts := []string{".png", ".jpg", ".jpeg", ".webp"}
+			paths = retainSlice(paths, func(p string) bool { return slices.Contains(exts, strings.ToLower(filepath.Ext(lbTrim(p)))) })
+		}
+		if len(img) > 0 || len(paths) > 0 {
+			s.fbIngest("clipboard-", img, paths)
+			s.notify()
+			return true
+		}
+		emitIf(fromToolbar, s.lbN(func() { d.attachErr = tr("feedback.attachments.error.clipboard_empty") }))
+	}
+	return false
 }
 func (s *viewState) bindFeedbackDropHandlers(panel ui.Element) {
 	ui.Shortcut(ui.Cmd, ui.KeyV, func() { s.ingestFeedbackClipboard(safeCurrentContext(), false) })
-	setDrag := func(over bool) {
-		if s.feedbackDialog.dragOver != over {
-			s.feedbackDialog.dragOver = over
-			s.notify()
-		}
-	}
-	drop := func(raw []byte, paths []string) {
-		s.feedbackDialog.dragOver = false
-		if len(raw) > 0 || len(paths) > 0 {
-			s.ingestDraftAttachments("dropped-", raw, paths)
-		}
+	d := &s.feedbackDialog
+	setDrag := func(o bool) { emitIf(d.dragOver != o, s.lbN(func() { d.dragOver = o })) }
+	drop := func(r []byte, p []string) {
+		d.dragOver = false
+		emitIf(len(r) > 0 || len(p) > 0, func() { s.fbIngest("dropped-", r, p) })
 		s.notify()
 	}
-	panel.OnFileDragOver(setDrag).OnFileDrop(func(f []string) { drop(nil, f) }).OnDataDragOver(func(_ transfer.Offer, over bool) { setDrag(over) }).OnDataDrop(transfer.DropOptions{Formats: []transfer.Format{transfer.PNG, transfer.FileList, transfer.URIList}, Operations: transfer.Copy}, func(d transfer.Drop) {
-		raw, _ := d.Data.Read(transfer.PNG)
-		paths, _ := d.Data.Files()
-		drop(raw, paths)
-	})
+	panel.OnFileDragOver(setDrag).OnFileDrop(func(f []string) { drop(nil, f) }).OnDataDragOver(func(_ transfer.Offer, o bool) { setDrag(o) }).OnDataDrop(transfer.DropOptions{Formats: []transfer.Format{transfer.PNG, transfer.FileList, transfer.URIList}, Operations: transfer.Copy}, func(dr transfer.Drop) { r, _ := dr.Data.Read(transfer.PNG); p, _ := dr.Data.Files(); drop(r, p) })
 }
-func (s *viewState) loadSpaceAttachment(storagePath string, retry bool) *spaceAttachmentCacheEntry {
-	key, sp := strings.TrimSpace(storagePath), &s.community.space
+func (s *viewState) loadSpaceAttachment(storagePath string, retry bool) *fbAttEnt {
+	key, sp := lbTrim(storagePath), &s.community.space
 	if ent := sp.attachmentCache[key]; key == "" || (ent != nil && (!retry || ent.loading)) {
-		if ent != nil && !retry {
-			sp.attachmentUseSeq, ent.lastUsed = sp.attachmentUseSeq+1, sp.attachmentUseSeq+1
-		}
+		emitIf(ent != nil && !retry, func() { sp.attachmentUseSeq++; ent.lastUsed = sp.attachmentUseSeq })
 		return ent
 	}
-	if retry {
-		deleteSpaceAttachmentCacheKey(sp, key)
+	emitIf(retry, func() { deleteSpaceAttachmentCacheKey(sp, key) })
+	if auth := s.ensureCommunityAuthLoaded(); !s.communityNetworkDisabled() && auth.Authenticated && auth.UserID != "" && pruneSpaceAttachmentCache(sp) {
+		sp.attachmentUseSeq++
+		ent := &fbAttEnt{loading: true, queued: true, lastUsed: sp.attachmentUseSeq}
+		setMap(&sp.attachmentCache, key, ent)
+		sp.attachmentCacheOrder, sp.attachmentQueue = append(sp.attachmentCacheOrder, key), append(sp.attachmentQueue, key)
+		s.drainSpaceAttachmentQueue(auth.UserID, sp.epoch)
+		return ent
 	}
-	auth := s.ensureCommunityAuthLoaded()
-	if s.communityNetworkDisabled() || !auth.Authenticated || auth.UserID == "" || !pruneSpaceAttachmentCache(sp) {
-		return nil
-	}
-	sp.attachmentUseSeq++
-	ent := &spaceAttachmentCacheEntry{loading: true, queued: true, lastUsed: sp.attachmentUseSeq}
-	setMap(&sp.attachmentCache, key, ent)
-	sp.attachmentCacheOrder, sp.attachmentQueue = append(sp.attachmentCacheOrder, key), append(sp.attachmentQueue, key)
-	s.drainSpaceAttachmentQueue(auth.UserID, sp.epoch)
-	return ent
+	return nil
 }
 func (s *viewState) drainSpaceAttachmentQueue(uid string, epoch uint64) {
 	for sp := &s.community.space; sp.attachmentInFlight < spaceAttachmentMaxConcurrent && len(sp.attachmentQueue) > 0; {
@@ -827,21 +575,20 @@ func (s *viewState) drainSpaceAttachmentQueue(uid string, epoch uint64) {
 		sp.attachmentQueue = sp.attachmentQueue[1:]
 		if ent := sp.attachmentCache[key]; ent != nil && ent.loading && ent.queued {
 			ent.queued, sp.attachmentInFlight = false, sp.attachmentInFlight+1
-			goAsync(s, func(baseCtx context.Context) (spaceAttachmentCacheEntry, error) {
-				reqCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+			goAsync(s, func(baseCtx context.Context) (fbAttEnt, error) {
+				ctx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
 				defer cancel()
-				if raw, _, err := community.FetchMyFeedbackAttachment(reqCtx, key, community.SpaceRequestOptions{ExpectedUserID: uid}); err == nil && len(raw) > 0 {
+				if raw, _, err := community.FetchMyFeedbackAttachment(ctx, key, community.SpaceRequestOptions{ExpectedUserID: uid}); err == nil && len(raw) > 0 {
 					if thumb, decErr := ui.DecodeBitmapScaled(raw, feedbackThumbMaxSide); decErr == nil && thumb != nil {
-						return spaceAttachmentCacheEntry{data: raw, thumb: thumb}, nil
+						return fbAttEnt{data: raw, thumb: thumb}, nil
 					}
 				}
-				return spaceAttachmentCacheEntry{failed: true}, nil
-			}, func(res spaceAttachmentCacheEntry, _ error) {
+				return fbAttEnt{failed: true}, nil
+			}, func(res fbAttEnt, _ error) {
 				if cur := &s.community.space; s.spaceStateMatches(uid, epoch) {
 					cur.attachmentInFlight = max(0, cur.attachmentInFlight-1)
-					if e := cur.attachmentCache[key]; e != nil {
-						e.loading, e.failed, e.data, e.thumb = false, res.failed, res.data, res.thumb
-					}
+					e := cur.attachmentCache[key]
+					emitIf(e != nil, func() { e.loading, e.failed, e.data, e.thumb = false, res.failed, res.data, res.thumb })
 					s.drainSpaceAttachmentQueue(uid, epoch)
 				}
 			})
@@ -849,17 +596,14 @@ func (s *viewState) drainSpaceAttachmentQueue(uid string, epoch uint64) {
 	}
 }
 func markSpaceTicketAttachmentsLoaded(sp *spaceUIState, ticketID int64) {
-	if sp.loadedAttachments[ticketID] {
-		return
-	}
-	setMap(&sp.loadedAttachments, ticketID, true)
-	for sp.loadedAttachmentsOrder = append(sp.loadedAttachmentsOrder, ticketID); len(sp.loadedAttachments) > spaceAttachmentMaxManualTickets && len(sp.loadedAttachmentsOrder) > 0; sp.loadedAttachmentsOrder = sp.loadedAttachmentsOrder[1:] {
-		oldest := sp.loadedAttachmentsOrder[0]
-		delete(sp.loadedAttachments, oldest)
-		if idx := slices.IndexFunc(sp.tickets, func(t community.MyFeedbackTicket) bool { return t.ID == oldest }); idx >= 0 {
-			for _, att := range sp.tickets[idx].Attachments {
-				if ent := sp.attachmentCache[att.Path]; ent != nil && ent.queued {
-					deleteSpaceAttachmentCacheKey(sp, att.Path)
+	if !sp.loadedAttachments[ticketID] {
+		setMap(&sp.loadedAttachments, ticketID, true)
+		for sp.loadedAttachmentsOrder = append(sp.loadedAttachmentsOrder, ticketID); len(sp.loadedAttachments) > spaceAttachmentMaxManualTickets && len(sp.loadedAttachmentsOrder) > 0; sp.loadedAttachmentsOrder = sp.loadedAttachmentsOrder[1:] {
+			oldest := sp.loadedAttachmentsOrder[0]
+			delete(sp.loadedAttachments, oldest)
+			if idx := lbIdx(sp.tickets, func(t csTick) bool { return t.ID == oldest }); idx >= 0 {
+				for _, att := range sp.tickets[idx].Attachments {
+					emitIf(sp.attachmentCache[att.Path] != nil && sp.attachmentCache[att.Path].queued, func() { deleteSpaceAttachmentCacheKey(sp, att.Path) })
 				}
 			}
 		}
@@ -868,17 +612,16 @@ func markSpaceTicketAttachmentsLoaded(sp *spaceUIState, ticketID int64) {
 func pruneSpaceAttachmentCache(sp *spaceUIState) bool {
 	sp.attachmentCacheOrder = slices.DeleteFunc(sp.attachmentCacheOrder, func(k string) bool { return sp.attachmentCache[k] == nil })
 	for len(sp.attachmentCache) >= spaceAttachmentCacheMax {
-		evictIdx := -1
+		evict := -1
 		for i, k := range sp.attachmentCacheOrder {
-			if ent := sp.attachmentCache[k]; ent != nil && !ent.loading && (evictIdx < 0 || ent.lastUsed < sp.attachmentCache[sp.attachmentCacheOrder[evictIdx]].lastUsed) {
-				evictIdx = i
-			}
+			e := sp.attachmentCache[k]
+			emitIf(e != nil && !e.loading && (evict < 0 || e.lastUsed < sp.attachmentCache[sp.attachmentCacheOrder[evict]].lastUsed), func() { evict = i })
 		}
-		if evictIdx < 0 {
+		if evict < 0 {
 			return false
 		}
-		delete(sp.attachmentCache, sp.attachmentCacheOrder[evictIdx])
-		sp.attachmentCacheOrder = slices.Delete(sp.attachmentCacheOrder, evictIdx, evictIdx+1)
+		delete(sp.attachmentCache, sp.attachmentCacheOrder[evict])
+		sp.attachmentCacheOrder = slices.Delete(sp.attachmentCacheOrder, evict, evict+1)
 	}
 	return true
 }
@@ -887,309 +630,213 @@ func deleteSpaceAttachmentCacheKey(sp *spaceUIState, key string) {
 	eq := func(k string) bool { return k == key }
 	sp.attachmentCacheOrder, sp.attachmentQueue = slices.DeleteFunc(sp.attachmentCacheOrder, eq), slices.DeleteFunc(sp.attachmentQueue, eq)
 }
-func renderAttachmentThumbTile(key string, tileW, previewH float32, filename, subtitle string, bmp *ui.Bitmap, failed bool, onPreview, onRetry, onRemove func(), removeDisabled bool) {
-	t := design.TokensOf()
-	base := []style.Attr{style.Width(style.Fill), style.Height(previewH), style.Radius(t.Radius.SM), style.Background(t.Color.Canvas)}
-	ui.Column().Key(key).Style(style.Width(tileW), style.Padding(t.Space.Scale.S1), style.Gap(t.Space.Rel.Atomic), style.Radius(t.Radius.Control), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Children(func() {
+func renderAttachmentThumbTile(k string, tileW, previewH float32, filename, subtitle string, bmp *ui.Bitmap, failed bool, onPreview, onRetry, onRemove func(), removeDis bool) {
+	t := lbTok()
+	sd, fg3, base := st.FontSize(t.Type.ShellDetail), st.TextColor(t.Color.FgTertiary), []st.Attr{lbFill, st.Height(previewH), st.Radius(t.Radius.SM), st.Background(t.Color.Canvas)}
+	lbCol(func() {
 		if bmp != nil {
-			ui.ButtonBase().Key(key + "-btn").Style(append(base, style.Overflow(style.Clip), style.Cursor(style.CursorZoomIn))...).Label(trf("feedback.attachments.preview_aria", "name", filename)).OnClick(onPreview).Draw(func(p *ui.Painter, r ui.Rect) { p.Image(bmp, r, ui.Contain) })
+			ui.ButtonBase().Key(k + "-btn").Style(append(base, st.Overflow(st.Clip), st.Cursor(st.CursorZoomIn))...).Label(trf("feedback.attachments.preview_aria", "name", filename)).OnClick(onPreview).Draw(func(p *ui.Painter, r ui.Rect) { p.Image(bmp, r, ui.Contain) })
 		} else {
-			ui.Box().Key(key + pick(failed, "-failed", "-loading")).Style(append(base, style.Align(style.Center), style.Justify(style.Center))...).Children(pick(failed, func() { inlineButton(design.ButtonGhost, tr("common.retry")).Key(key + "-retry").OnClick(onRetry) }, func() { design.DotLoader(dots.PatternOrbit, 14, t.Color.Accent, tr("feedback.attachments.loading")) }))
+			rLbl, lLbl := tr("common.retry"), tr("feedback.attachments.loading")
+			lbBox(pick(failed, func() { ghostButton(rLbl).Key(k + "-retry").OnClick(onRetry) }, func() { lbSpin(14, lLbl) }), append(base, centerXY)...).Key(k + pick(failed, "-failed", "-loading"))
 		}
 		hRow(t.Space.Rel.Atomic, func() {
 			vGrow(0, func() {
-				ui.Text(filename).Style(style.FontSize(t.Type.ShellDetail), style.FontWeight(pick(onRemove != nil, 500, 400)), style.TextColor(pick(onRemove != nil, t.Color.FgPrimary, t.Color.FgSecondary)), style.SingleLine(true))
-				if subtitle != "" {
-					ui.Text(subtitle).Style(style.FontSize(t.Type.ShellDetail), style.FontFeatures("tnum"), style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
-				}
+				lbT(filename, sd, st.FontWeight(pick(onRemove != nil, 500, 400)), st.TextColor(pick(onRemove != nil, t.Color.FgPrimary, t.Color.FgSecondary)), lb1Line)
+				emitIf(subtitle != "", func() { lbT(subtitle, sd, lbTnum, fg3, lb1Line) })
 			})
-			if onRemove != nil {
-				cardGhostIconButton(remixicon.X, trf("feedback.attachments.remove_aria", "name", filename)).Key(key + "-remove").Disabled(removeDisabled).OnClick(guardClick(removeDisabled, onRemove))
-			}
+			rmL, rmK, onRm := trf("feedback.attachments.remove_aria", "name", filename), k+"-remove", guardClick(removeDis, onRemove)
+			emitIf(onRemove != nil, func() { cardGhostIconButton(remixicon.X, rmL).Key(rmK).Disabled(removeDis).OnClick(onRm) })
 		})
-	})
+	}, st.Width(tileW), st.Padding(t.Space.Scale.S1), st.Gap(t.Space.Rel.Atomic), st.Radius(t.Radius.Control), st.Background(t.Color.Sunken), border1(t.Color.BorderSubtle)).Key(k)
 }
-func (s *viewState) renderFeedbackAttachmentsSection(st *feedbackDialogState) {
-	c, t, busy, atLimit := ui.Current(), design.TokensOf(), st.submitting || st.capturingWindow, len(st.attachments) >= community.MaxFeedbackAttachments
-	toolBtn := func(key string, icon func() *ui.SVG, lblKey string, disabled bool, fn func()) {
-		sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, icon, tr(lblKey)).Key(key).Disabled(disabled).OnClick(guardClick(disabled, fn))
+func (s *viewState) renderFeedbackAttachmentsSection(d *feedbackDialogState) {
+	c, t, busy, atLimit := ui.Current(), lbTok(), d.submitting || d.capturingWindow, len(d.attachments) >= community.MaxFeedbackAttachments
+	tb := func(k string, ic func() *ui.SVG, lK string, dis bool, fn func()) {
+		sizedIconLabelButton(lbBSec, design.SizeSM, buttonIconLeading, ic, tr(lK)).Key(k).Disabled(dis).OnClick(guardClick(dis, fn))
 	}
 	vStack(t.Space.Rel.Tight, func() {
 		toolbarRow(func() {
-			hCenter(t.Space.Rel.Atomic, func() {
-				secondaryCaption(tr("feedback.attachments.label")).Style(style.FontWeight(600), style.SingleLine(true))
-				captionNum(fmt.Sprintf("%d / %d", len(st.attachments), community.MaxFeedbackAttachments)).Style(style.NoShrink(true))
-			})
+			aLbl, cnt := tr("feedback.attachments.label"), lbFmt("%d / %d", len(d.attachments), community.MaxFeedbackAttachments)
+			hCenter(t.Space.Rel.Atomic, func() { secondaryCaption(aLbl).Style(st.FontWeight(600), lb1Line); captionNum(cnt).Style(lbNoShr) })
 			ui.Spacer()
 			hWrapCenter(t.Space.Rel.Atomic, func() {
-				toolBtn("feedback-attach-add", remixicon.Plus, "feedback.attachments.add", busy || atLimit || !s.canBrowse(), func() { s.runAttachmentFetch(false) })
-				toolBtn("feedback-attach-paste", remixicon.Copy, "feedback.attachments.paste", busy || atLimit, func() { s.ingestFeedbackClipboard(c, true) })
-				toolBtn("feedback-attach-capture", remixicon.Monitor, pick(st.capturingWindow, "feedback.attachments.capturing", "feedback.attachments.capture"), busy || atLimit || (s.win == nil && s.captureWindow == nil), func() { s.runAttachmentFetch(true) })
+				tb("feedback-attach-add", remixicon.Plus, "feedback.attachments.add", busy || atLimit || !s.canBrowse(), func() { s.runAttachmentFetch(false) })
+				tb("feedback-attach-paste", remixicon.Copy, "feedback.attachments.paste", busy || atLimit, func() { s.ingestFeedbackClipboard(c, true) })
+				tb("feedback-attach-capture", remixicon.Monitor, pick(d.capturingWindow, "feedback.attachments.capturing", "feedback.attachments.capture"), busy || atLimit || (s.win == nil && s.captureWindow == nil), func() { s.runAttachmentFetch(true) })
 			})
 		})
-		if len(st.attachments) == 0 {
-			ui.Box().Key("feedback-attach-dropzone").Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control), style.Background(pick(st.dragOver, t.Color.AccentSelection, t.Color.Sunken)), style.BorderWidth(1), style.BorderColor(pick(st.dragOver, t.Color.Accent, t.Color.BorderSubtle)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				ui.Text(tr(pick(st.dragOver, "feedback.attachments.drop_hint", "feedback.attachments.empty_hint"))).Style(style.FontSize(t.Type.Caption), style.TextColor(pick(st.dragOver, t.Color.Accent, t.Color.FgTertiary)), style.SingleLine(true))
-			})
+		if len(d.attachments) == 0 {
+			hint, hCol := tr(pick(d.dragOver, "feedback.attachments.drop_hint", "feedback.attachments.empty_hint")), pick(d.dragOver, t.Color.Accent, t.Color.FgTertiary)
+			lbBox(func() { capTxt(hint, hCol, lb1Line) }, lbFill, st.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), st.Radius(t.Radius.Control), st.Background(pick(d.dragOver, t.Color.AccentSelection, t.Color.Sunken)), border1(pick(d.dragOver, t.Color.Accent, t.Color.BorderSubtle)), centerXY).Key("feedback-attach-dropzone")
 		} else {
-			ui.Row().Key("feedback-attach-strip").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space.Rel.Tight), style.Radius(t.Radius.Control), style.Padding(pick(st.dragOver, t.Space.Scale.S1, float32(0))), style.Background(pick(st.dragOver, t.Color.AccentSelection, style.Transparent)), style.BorderWidth(pick(st.dragOver, float32(1), float32(0))), style.BorderColor(t.Color.Accent)).Children(func() {
-				for i, att := range st.attachments {
+			lbRow(func() {
+				for i, att := range d.attachments {
 					id, idx := att.id, i
-					renderAttachmentThumbTile(fmt.Sprintf("feedback-attach-item-%d", id), 148, 80, att.upload.Filename, formatAttachmentSize(int64(len(att.upload.Data))), att.thumb, false, func() { s.openDraftAttachmentLightbox(idx); s.notify() }, nil, func() {
-						st.attachments = slices.DeleteFunc(st.attachments, func(a feedbackDraftAttachment) bool { return a.id == id })
-						st.attachErr = pick(len(st.attachments) < community.MaxFeedbackAttachments, "", st.attachErr)
-						s.notify()
-					}, busy)
+					del := func(a feedbackDraftAttachment) bool { return a.id == id }
+					onRm := s.lbN(func() {
+						d.attachments = slices.DeleteFunc(d.attachments, del)
+						d.attachErr = pick(len(d.attachments) < community.MaxFeedbackAttachments, "", d.attachErr)
+					})
+					renderAttachmentThumbTile(lbFmt("feedback-attach-item-%d", id), 148, 80, att.upload.Filename, formatAttachmentSize(int64(len(att.upload.Data))), att.thumb, false, s.lbN(func() { s.openDraftAttachmentLightbox(idx) }), nil, onRm, busy)
 				}
-			})
+			}, lbFill, st.Wrap(true), st.Gap(t.Space.Rel.Tight), st.Radius(t.Radius.Control), st.Padding(pick(d.dragOver, t.Space.Scale.S1, float32(0))), st.Background(pick(d.dragOver, t.Color.AccentSelection, st.Transparent)), st.BorderWidth(pick(d.dragOver, float32(1), float32(0))), st.BorderColor(t.Color.Accent)).Key("feedback-attach-strip")
 		}
-		if st.attachErr != "" {
-			compactNotice(design.StateDanger, st.attachErr)
-		}
+		csErrNotice("", d.attachErr)
 	})
 }
 func (s *viewState) renderSpaceFeedbackAttachments(cardKey string, attachments []community.FeedbackAttachment) {
-	ui.Row().Key(cardKey+"-attachments").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(design.TokensOf().Space.Rel.Tight)).Children(func() {
+	lbRow(func() {
 		for i, att := range attachments {
-			ent, idx, path, bmp := s.loadSpaceAttachment(att.Path, false), i, att.Path, (*ui.Bitmap)(nil)
-			if ent != nil {
-				bmp = ent.thumb
-			}
-			renderAttachmentThumbTile(fmt.Sprintf("%s-att-%d", cardKey, idx), 120, 72, att.Filename, "", bmp, ent != nil && ent.failed, func() { s.openSpaceAttachmentLightbox(attachments, idx); s.notify() }, func() { s.loadSpaceAttachment(path, true); s.notify() }, nil, false)
+			ent, idx, path := lbPtr(s.loadSpaceAttachment(att.Path, false)), i, att.Path
+			onPrev := s.lbN(func() {
+				s.openLightboxItems(lbMap(attachments, func(a community.FeedbackAttachment) fbLB {
+					return fbLB{Key: a.Path, Filename: a.Filename, SizeBytes: a.SizeBytes, Width: lbPtr(a.Width), Height: lbPtr(a.Height), StoragePath: a.Path}
+				}), idx, false)
+			})
+			renderAttachmentThumbTile(lbFmt("%s-att-%d", cardKey, idx), 120, 72, att.Filename, "", ent.thumb, ent.failed, onPrev, s.lbN(func() { s.loadSpaceAttachment(path, true) }), nil, false)
 		}
-	})
+	}, lbFill, st.Wrap(true), st.Gap(lbTok().Space.Rel.Tight)).Key(cardKey + "-attachments")
 }
-
-// --- Shared Image Lightbox ---
-
 func formatAttachmentSize(n int64) string {
-	return pick(n >= 1<<20, fmt.Sprintf("%.1f MB", float64(n)/(1<<20)), pick(n >= 1<<10, fmt.Sprintf("%d KB", (n+512)>>10), fmt.Sprintf("%d B", n)))
+	return pick(n >= 1<<20, lbFmt("%.1f MB", float64(n)/(1<<20)), pick(n >= 1<<10, lbFmt("%d KB", (n+512)>>10), lbFmt("%d B", n)))
 }
 func (s *viewState) closeImageLightbox() { s.imageLightbox = imageLightboxState{} }
-func (s *viewState) openLightboxItems(items []imageLightboxItem, index int, fromDraft bool) {
+func (s *viewState) openLightboxItems(items []fbLB, index int, fromDraft bool) {
 	if len(items) > 0 {
-		s.imageLightbox = imageLightboxState{open: true, fromDraft: fromDraft, items: items, index: pick(index >= 0 && index < len(items), index, 0)}
+		s.imageLightbox = imageLightboxState{true, fromDraft, items, pick(index >= 0 && index < len(items), index, 0)}
 	}
 }
 func (s *viewState) openDraftAttachmentLightbox(index int) {
-	items := make([]imageLightboxItem, len(s.feedbackDialog.attachments))
-	for i := range s.feedbackDialog.attachments {
-		a := &s.feedbackDialog.attachments[i]
-		items[i] = imageLightboxItem{Key: fmt.Sprintf("draft-%d", a.id), Filename: a.upload.Filename, SizeBytes: int64(len(a.upload.Data)), Width: a.upload.Width, Height: a.upload.Height, Data: a.upload.Data}
-	}
-	s.openLightboxItems(items, index, true)
+	s.openLightboxItems(lbMap(s.feedbackDialog.attachments, func(a feedbackDraftAttachment) fbLB {
+		return fbLB{Key: lbFmt("draft-%d", a.id), Filename: a.upload.Filename, SizeBytes: int64(len(a.upload.Data)), Width: a.upload.Width, Height: a.upload.Height, Data: a.upload.Data}
+	}), index, true)
 }
-func (s *viewState) openSpaceAttachmentLightbox(attachments []community.FeedbackAttachment, index int) {
-	items := make([]imageLightboxItem, len(attachments))
-	for i, a := range attachments {
-		w, h := 0, 0
-		if a.Width != nil {
-			w = *a.Width
-		}
-		if a.Height != nil {
-			h = *a.Height
-		}
-		items[i] = imageLightboxItem{Key: a.Path, Filename: a.Filename, SizeBytes: a.SizeBytes, Width: w, Height: h, StoragePath: a.Path}
-	}
-	s.openLightboxItems(items, index, false)
-}
-
 func (s *viewState) renderImageLightboxDialog() {
-	lb := &s.imageLightbox
-	if !lb.open || len(lb.items) == 0 {
-		return
-	}
-	lb.index = pick(lb.index >= 0 && lb.index < len(lb.items), lb.index, 0)
-	item, t := &lb.items[lb.index], design.TokensOf()
-	modalW, stageH := lightboxModalBounds(520, 240)
-	step := func(delta int) {
-		if len(lb.items) > 1 {
-			lb.index = (lb.index + delta + len(lb.items)) % len(lb.items)
-			s.notify()
+	if lb := &s.imageLightbox; lb.open && len(lb.items) > 0 {
+		n := len(lb.items)
+		lb.index = pick(lb.index >= 0 && lb.index < n, lb.index, 0)
+		item, t := &lb.items[lb.index], lbTok()
+		modalW, stageH := lightboxModalBounds(520, 240)
+		step, title := func(d int) { emitIf(n > 1, s.lbN(func() { lb.index = (lb.index + d + n) % n })) }, cmp.Or(item.Filename, tr("feedback.attachments.lightbox_title"))
+		prev, next := func() { step(-1) }, func() { step(1) }
+		onP := func(p ui.Element) {
+			emitIf(n > 1, func() { p.OverlayShortcut(0, ui.KeyLeft, prev); p.OverlayShortcut(0, ui.KeyRight, next) })
 		}
-	}
-	title := cmp.Or(item.Filename, tr("feedback.attachments.lightbox_title"))
-	s.renderLightboxDialog("image-lightbox", title, &lb.open, modalW, s.closeImageLightbox, func(panel ui.Element) {
-		if len(lb.items) > 1 {
-			panel.OverlayShortcut(0, ui.KeyLeft, func() { step(-1) })
-			panel.OverlayShortcut(0, ui.KeyRight, func() { step(1) })
-		}
-	}, func(closeLB func()) {
-		fillRow(t.Space.Rel.Tight, func() {
-			truncText(title, t.Type.CardTitle, 600, t.Color.FgPrimary, false)
-			if len(lb.items) > 1 {
-				smBadge(fmt.Sprintf("%d / %d", lb.index+1, len(lb.items)), design.StateNeutral, badgeSoft)
+		s.renderLightboxDialog("image-lightbox", title, &lb.open, modalW, s.closeImageLightbox, onP, func(closeLB func()) {
+			fillRow(t.Space.Rel.Tight, func() {
+				truncText(title, t.Type.CardTitle, 600, t.Color.FgPrimary, false)
+				emitIf(n > 1, func() { lbNeut(lbFmt("%d / %d", lb.index+1, n)) })
+				meta := joinNonEmptyParts(pick(item.Width > 0 && item.Height > 0, lbFmt("%d × %d", item.Width, item.Height), ""), pick(item.SizeBytes > 0, formatAttachmentSize(item.SizeBytes), ""))
+				emitIf(meta != "", func() { tertiaryCaption(meta).Style(lbTnum, lbNoShr, lb1Line) })
+				ui.Spacer()
+				outlineIconButton(remixicon.X, tr("common.close")).Key("image-lightbox-close-icon").OnClick(closeLB)
+			})
+		}, func() {
+			raw, loading, failed, fallback := item.Data, false, false, (*ui.Bitmap)(nil)
+			if item.StoragePath != "" {
+				ent := s.loadSpaceAttachment(item.StoragePath, false)
+				failed, loading = ent == nil || ent.failed, ent != nil && ent.loading
+				emitIf(!failed && !loading, func() { raw, fallback = ent.data, ent.thumb })
 			}
-			if meta := strings.Join(appendNonEmpty(nil, pick(item.Width > 0 && item.Height > 0, fmt.Sprintf("%d × %d", item.Width, item.Height), ""), pick(item.SizeBytes > 0, formatAttachmentSize(item.SizeBytes), "")), " · "); meta != "" {
-				tertiaryCaption(meta).Style(style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
-			}
-			ui.Spacer()
-			outlineIconButton(remixicon.X, tr("common.close")).Key("image-lightbox-close-icon").OnClick(closeLB)
-		})
-	}, func() {
-		raw, loading, failed, fallback := item.Data, false, false, (*ui.Bitmap)(nil)
-		if item.StoragePath != "" {
-			if ent := s.loadSpaceAttachment(item.StoragePath, false); ent == nil || ent.failed {
-				failed = true
-			} else if ent.loading {
-				loading = true
-			} else {
-				raw, fallback = ent.data, ent.thumb
-			}
-		}
-		if !loading && !failed && item.Bitmap == nil && len(raw) > 0 {
-			item.Bitmap, _ = ui.DecodeBitmap(raw)
-		}
-		bmp := cmp.Or(item.Bitmap, fallback)
-		design.ApplyMaterial(ui.Box().Key("image-lightbox-stage").Style(style.Width(style.Fill), style.Height(stageH), style.Radius(t.Radius.Control), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Tight), style.Overflow(style.Clip)), design.MaterialSunken).Children(func() {
-			if !loading && !failed && bmp != nil {
-				ui.Box().Key("image-lightbox-canvas").Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) { p.Image(bmp, r, ui.Contain) })
-			} else if loading {
-				hCenter(t.Space.Rel.Tight, func() {
-					design.DotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("feedback.attachments.loading"))
-					secondaryCaption(tr("feedback.attachments.loading"))
-				})
-			} else {
-				vStack(t.Space.Rel.Tight, func() {
-					secondaryCaption(tr("feedback.attachments.load_failed"))
-					if item.StoragePath != "" {
-						inlineButton(design.ButtonSecondary, tr("common.retry")).Key("image-lightbox-retry").OnClick(func() { s.loadSpaceAttachment(item.StoragePath, true); s.notify() })
-					}
-				}).Style(style.Align(style.Center))
+			emitIf(!loading && !failed && item.Bitmap == nil && len(raw) > 0, func() { item.Bitmap, _ = ui.DecodeBitmap(raw) })
+			bmp := cmp.Or(item.Bitmap, fallback)
+			design.ApplyMaterial(ui.Box().Key("image-lightbox-stage").Style(lbFill, st.Height(stageH), st.Radius(t.Radius.Control), centerXY, st.Padding(t.Space.Inset.NestedX), st.Gap(t.Space.Rel.Tight), st.Overflow(st.Clip)), design.MaterialSunken).Children(func() {
+				if !loading && !failed && bmp != nil {
+					ui.Box().Key("image-lightbox-canvas").Style(lbFill, st.Height(st.Fill)).Draw(func(p *ui.Painter, r ui.Rect) { p.Image(bmp, r, ui.Contain) })
+				} else if loading {
+					lLbl := tr("feedback.attachments.loading")
+					hCenter(t.Space.Rel.Tight, func() { lbSpin(16, lLbl); secondaryCaption(lLbl) })
+				} else {
+					rLbl, onR, fLbl := tr("common.retry"), s.lbN(func() { s.loadSpaceAttachment(item.StoragePath, true) }), tr("feedback.attachments.load_failed")
+					rBtn := func() { inlineButton(lbBSec, rLbl).Key("image-lightbox-retry").OnClick(onR) }
+					vStack(t.Space.Rel.Tight, func() { secondaryCaption(fLbl); emitIf(item.StoragePath != "", rBtn) }).Style(st.Align(st.Center))
+				}
+			})
+		}, func() {
+			if n > 1 {
+				leadingIconButton(lbBSec, remixicon.ArrowLeft, tr("feedback.attachments.prev")).Key("image-lightbox-prev").OnClick(prev)
+				trailingIconButton(lbBSec, tr("feedback.attachments.next"), remixicon.ArrowRight).Key("image-lightbox-next").OnClick(next)
 			}
 		})
-	}, func() {
-		if len(lb.items) > 1 {
-			leadingIconButton(design.ButtonSecondary, remixicon.ArrowLeft, tr("feedback.attachments.prev")).Key("image-lightbox-prev").OnClick(func() { step(-1) })
-			trailingIconButton(design.ButtonSecondary, tr("feedback.attachments.next"), remixicon.ArrowRight).Key("image-lightbox-next").OnClick(func() { step(1) })
-		}
-	})
+	}
 }
-
-// --- Feedback Dialog UI ---
-
 func (s *viewState) renderFeedbackDialog() {
-	st := &s.feedbackDialog
-	if st.capturingWindow {
-		return
-	}
-	if st.open {
-		s.ensureCommunityAuthLoaded()
-	}
-	title, blockDismiss := tr("feedback.dialog.title"), st.submitting || s.imageLightbox.open
-	openSig := bindSignal(&st.open, true, func(cur bool) {
-		if !cur && !st.submitting {
-			s.closeFeedbackDialog()
-		}
-	})
-	studioDialogSig(openSig, design.DialogOptions{Key: "feedback-dialog", Label: title, DisableBackdropClose: blockDismiss, DisableEscapeClose: blockDismiss}, currentTheme().Space(135), func(panel ui.Element) {
-		if !st.open {
-			return
-		}
-		auth := s.ensureCommunityAuthLoaded()
-		signedIn := auth.Authenticated && auth.UserID != "" && strings.TrimSpace(auth.GitHubLogin) != ""
-		if st.problem == "feedback.error.auth" && st.authStamp != s.community.authStamp {
-			st.problem = ""
-		}
-		panel.Key("feedback-dialog").Style(style.MaxWidth(style.Percent(92)))
-		if signedIn && st.result.TicketID == 0 && !st.submitting && !st.capturingWindow && !s.imageLightbox.open {
-			s.bindFeedbackDropHandlers(panel)
-		}
-		titleSig, descSig := bindSignal(&st.title, false), bindSignal(&st.description, false)
-		t, closeDialog := design.TokensOf(), func() { openSig.Set(false); s.closeFeedbackDialog(); s.notify() }
-		design.DialogScrollScaffold("feedback-dialog-scroll", func() {
-			hRow(t.Space.Rel.Tight, func() {
-				heading(title, 2).Style(style.Grow(1), style.MinWidth(0))
-				if signedIn && st.result.TicketID == 0 {
-					secondaryCaption("@"+auth.GitHubLogin).Style(style.NoShrink(true), style.SingleLine(true))
+	if d := &s.feedbackDialog; !d.capturingWindow {
+		emitIf(d.open, func() { s.ensureCommunityAuthLoaded() })
+		title, block := tr("feedback.dialog.title"), d.submitting || s.imageLightbox.open
+		openSig := bindSignal(&d.open, true, func(cur bool) { emitIf(!cur && !d.submitting, s.closeFeedbackDialog) })
+		studioDialogSig(openSig, design.DialogOptions{Key: "feedback-dialog", Label: title, DisableBackdropClose: block, DisableEscapeClose: block}, currentTheme().Space(135), func(panel ui.Element) {
+			if d.open {
+				auth, t := s.ensureCommunityAuthLoaded(), lbTok()
+				in, titleSig, descSig := auth.Authenticated && auth.UserID != "" && lbTrim(auth.GitHubLogin) != "", bindSignal(&d.title, false), bindSignal(&d.description, false)
+				closeDlg, noTk := s.lbN(func() { openSig.Set(false); s.closeFeedbackDialog() }), in && d.result.TicketID == 0
+				emitIf(d.problem == "feedback.error.auth" && d.authStamp != s.community.authStamp, func() { d.problem = "" })
+				panel.Key("feedback-dialog").Style(st.MaxWidth(st.Percent(92)))
+				emitIf(noTk && !d.submitting && !d.capturingWindow && !s.imageLightbox.open, func() { s.bindFeedbackDropHandlers(panel) })
+				uFn := func() { secondaryCaption("@"+auth.GitHubLogin).Style(lbNoShr, lb1Line) }
+				hdr := func() {
+					hRow(t.Space.Rel.Tight, func() { heading(title, 2).Style(st.Grow(1), lbMin0); emitIf(noTk, uFn) })
 				}
-			})
-		}, func() { s.renderFeedbackDialogBody(st, signedIn, titleSig, descSig) }, func() {
-			if st.result.TicketID > 0 || !signedIn {
-				outlineButton(tr("common.close")).OnClick(closeDialog)
-				if st.result.TicketID > 0 {
-					primaryButton(tr("feedback.receipt.open_space")).OnClick(func() {
-						id := st.result.TicketID
-						closeDialog()
-						s.openMySpace(spaceTabFeedback, id)
-						s.notify()
+				design.DialogScrollScaffold("feedback-dialog-scroll", hdr, func() {
+					w6, fmtDiag := st.FontWeight(600), formatFeedbackDiagnosticsJSON
+					vStack(t.Space.Rel.Group, func() {
+						if d.result.TicketID > 0 {
+							rt, c, sz, fp, idS := tr("feedback.receipt.title"), design.StateScale(lbSSuc).Fg, st.FontSize(t.Type.CardTitle), st.TextColor(t.Color.FgPrimary), lbFmt("#%d", d.result.TicketID)
+							hWrapCenter(t.Space.Rel.Tight, func() { svgGlyph(remixicon.CircleCheck, 18, c); lbT(rt, sz, w6, fp); lbSoft(idS, lbSSuc) })
+							lbPre(trf("feedback.receipt.summary", "id", d.result.TicketID), t.Type.Body, t.Color.FgSecondary)
+						} else if !in {
+							lbPre(tr("feedback.auth.prompt"), t.Type.Body, t.Color.FgSecondary)
+							hRow(t.Space.Rel.Tight, func() { s.renderCommunitySignInButton(false, "settings.community.sign_in", true) })
+						} else {
+							cLbl, cOpts := tr("feedback.category.label"), trNativeOpts(d.submitting, community.FeedbackCategoryBug, "feedback.category.bug", community.FeedbackCategoryFeature, "feedback.category.feature", community.FeedbackCategoryModelRequest, "feedback.category.model_request", community.FeedbackCategoryOther, "feedback.category.other")
+							vStack(t.Space.Rel.Atomic, func() { secondaryCaption(cLbl).Style(w6, lb1Line); segmentedControl(cLbl, &d.category, cOpts) })
+							s.renderFeedbackTextField("feedback-title", "feedback.field.title", "feedback.field.title_placeholder", &d.title, titleSig, community.MaxFeedbackTitleRunes, false, d.submitting)
+							s.renderFeedbackTextField("feedback-description", "feedback.field.description", "feedback.field.description_placeholder", &d.description, descSig, community.MaxFeedbackDescriptionRunes, true, d.submitting)
+							s.renderFeedbackAttachmentsSection(d)
+							vStack(t.Space.Rel.Tight, func() {
+								studioCheckbox(&d.includeDiagnostics, tr("feedback.field.include_diagnostics")).Key("feedback-include-diagnostics").Disabled(d.submitting)
+								if activeDiag, basePreviewJSON, _ := d.activeDiagnostics(); d.includeDiagnostics && activeDiag != nil {
+									ui.DynamicOn(func() int { return pick(len(descSig.Get()) > 16*1024, len(descSig.Get()), 0) }, func(overLen int) {
+										preview := basePreviewJSON
+										emitIf(overLen > 0, func() { d.description = descSig.Peek(); preview = fmtDiag(d.buildPayload().Diagnostics) })
+										if preview != "" {
+											design.FoldKeyedWith("feedback-diag-preview", tr("feedback.preview.toggle"), true, false, func() { diagnosticLogBlock("feedback-diag-json", "", preview, false) })
+										}
+									})
+								}
+							})
+							if d.problem != "" {
+								si := func() { s.renderCommunitySignInButton(true, "feedback.action.sign_in_again", true) }
+								lbDo(d.problem == "feedback.error.auth", func() { lbNotice("feedback-auth-error", lbSDng, tr(d.problem), si) }, func() { compactNotice(lbSDng, tr(d.problem)) })
+							}
+						}
 					})
-				}
-				return
-			}
-			outlineButton(tr("common.cancel")).Disabled(st.submitting).OnClick(guardClick(st.submitting, closeDialog))
-			lbl := tr(pick(st.submitting, "feedback.action.submitting", "feedback.action.submit"))
-			ui.DynamicOn(func() bool { return st.canSubmitWith(signedIn, titleSig.Get(), descSig.Get()) }, func(canSubmit bool) {
-				primaryActionButton(lbl, st.submitting).Disabled(!canSubmit).OnClick(func() {
-					st.title, st.description = titleSig.Peek(), descSig.Peek()
-					if st.canSubmit(signedIn) {
-						s.submitFeedbackDialog(auth)
-						s.notify()
-					}
-				})
-			})
-		})
-	})
-}
-
-func (s *viewState) renderFeedbackDialogBody(st *feedbackDialogState, signedIn bool, titleSig, descSig *ui.Signal[string]) {
-	t := design.TokensOf()
-	vStack(t.Space.Rel.Group, func() {
-		if st.result.TicketID > 0 {
-			hWrapCenter(t.Space.Rel.Tight, func() {
-				design.Icon(remixicon.CircleCheck).Style(style.Width(18), style.Height(18), style.NoShrink(true), style.TextColor(design.StateScale(design.StateSuccess).Fg)).Role(ui.RoleNone)
-				ui.Text(tr("feedback.receipt.title")).Style(style.FontSize(t.Type.CardTitle), style.FontWeight(600), style.TextColor(t.Color.FgPrimary))
-				smBadge(fmt.Sprintf("#%d", st.result.TicketID), design.StateSuccess, badgeSoft)
-			})
-			prettyText(trf("feedback.receipt.summary", "id", st.result.TicketID)).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
-			return
-		}
-		if !signedIn {
-			prettyText(tr("feedback.auth.prompt")).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
-			hRow(t.Space.Rel.Tight, func() { s.renderCommunitySignInButton(false, "settings.community.sign_in", true) })
-			return
-		}
-		vStack(t.Space.Rel.Atomic, func() {
-			secondaryCaption(tr("feedback.category.label")).Style(style.FontWeight(600), style.SingleLine(true))
-			segmentedControl(tr("feedback.category.label"), &st.category, trNativeOpts(st.submitting, community.FeedbackCategoryBug, "feedback.category.bug", community.FeedbackCategoryFeature, "feedback.category.feature", community.FeedbackCategoryModelRequest, "feedback.category.model_request", community.FeedbackCategoryOther, "feedback.category.other"))
-		})
-		s.renderFeedbackTextField("feedback-title", "feedback.field.title", "feedback.field.title_placeholder", &st.title, titleSig, community.MaxFeedbackTitleRunes, false, st.submitting)
-		s.renderFeedbackTextField("feedback-description", "feedback.field.description", "feedback.field.description_placeholder", &st.description, descSig, community.MaxFeedbackDescriptionRunes, true, st.submitting)
-		s.renderFeedbackAttachmentsSection(st)
-		vStack(t.Space.Rel.Tight, func() {
-			studioCheckbox(&st.includeDiagnostics, tr("feedback.field.include_diagnostics")).Key("feedback-include-diagnostics").Disabled(st.submitting)
-			if activeDiag, basePreviewJSON, _ := st.activeDiagnostics(); st.includeDiagnostics && activeDiag != nil {
-				ui.DynamicOn(func() int { return pick(len(descSig.Get()) > 16*1024, len(descSig.Get()), 0) }, func(overLen int) {
-					previewJSON := basePreviewJSON
-					if overLen > 0 {
-						st.description = descSig.Peek()
-						previewJSON = formatFeedbackDiagnosticsJSON(st.buildPayload().Diagnostics)
-					}
-					if previewJSON != "" {
-						design.FoldKeyedWith("feedback-diag-preview", tr("feedback.preview.toggle"), true, false, func() { diagnosticLogBlock("feedback-diag-json", "", previewJSON, false) })
+				}, func() {
+					if d.result.TicketID > 0 || !in {
+						outlineButton(tr("common.close")).OnClick(closeDlg)
+						oLbl, onO := tr("feedback.receipt.open_space"), s.lbN(func() { id := d.result.TicketID; closeDlg(); s.openMySpace(spaceTabFeedback, id) })
+						emitIf(d.result.TicketID > 0, func() { primaryButton(oLbl).OnClick(onO) })
+					} else {
+						outlineButton(tr("common.cancel")).Disabled(d.submitting).OnClick(guardClick(d.submitting, closeDlg))
+						lbl, doSub := tr(pick(d.submitting, "feedback.action.submitting", "feedback.action.submit")), s.lbN(func() { s.submitFeedbackDialog(auth) })
+						ui.DynamicOn(func() bool { return d.fbCan(in, titleSig.Get(), descSig.Get()) }, func(canSub bool) {
+							primaryActionButton(lbl, d.submitting).Disabled(!canSub).OnClick(func() { d.title, d.description = titleSig.Peek(), descSig.Peek(); emitIf(d.canSubmit(in), doSub) })
+						})
 					}
 				})
 			}
 		})
-		if st.problem == "feedback.error.auth" {
-			noticeBanner(noticeBannerOptions{Key: "feedback-auth-error", Kind: design.StateDanger, Size: bannerCompact, Message: tr(st.problem), NoTransition: true, Actions: func() { s.renderCommunitySignInButton(true, "feedback.action.sign_in_again", true) }})
-		} else if st.problem != "" {
-			compactNotice(design.StateDanger, tr(st.problem))
-		}
-	})
+	}
 }
-
-func (s *viewState) renderFeedbackTextField(key, labelKey, placeholderKey string, val *string, sig *ui.Signal[string], maxRunes int, multiline, disabled bool) {
-	t := design.TokensOf()
-	normalFg, dangerFg, runes := t.Color.FgSecondary, design.StateScale(design.StateDanger).Fg, func() int { return utf8.RuneCountInString(strings.TrimSpace(sig.Get())) }
+func (s *viewState) renderFeedbackTextField(k, lblKey, phKey string, val *string, sig *ui.Signal[string], maxR int, multi, dis bool) {
+	t, lbl := lbTok(), tr(lblKey)
+	normFg, errFg, runes := t.Color.FgSecondary, design.StateScale(lbSDng).Fg, func() int { return lbRunes(sig.Get()) }
 	vStack(t.Space.Rel.Atomic, func() {
 		hRow(t.Space.Rel.Tight, func() {
-			secondaryCaption(tr(labelKey)).Style(style.FontWeight(600), style.Grow(1), style.SingleLine(true))
-			ui.Text(func() string { return fmt.Sprintf("%d / %d", runes(), maxRunes) }).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.NoShrink(true), style.TextColor(func() style.Color { return pick(runes() > maxRunes, dangerFg, normalFg) }))
+			secondaryCaption(lbl).Style(st.FontWeight(600), st.Grow(1), lb1Line)
+			ui.Text(func() string { return lbFmt("%d / %d", runes(), maxR) }).Style(st.FontSize(t.Type.Caption), lbTnum, lbNoShr, st.TextColor(func() st.Color { return pick(runes() > maxR, errFg, normFg) }))
 		})
-		box := studioTextBox(val, design.TextBoxOptions{Multiline: multiline, Placeholder: tr(placeholderKey), OnPaste: func(string) bool { return s.ingestFeedbackClipboard(safeCurrentContext(), false) }}).Key(key).Label(tr(labelKey)).Disabled(disabled).Style(style.Width(style.Fill))
-		if multiline {
-			box.Style(style.MinHeight(96), style.MaxHeight(180))
-		}
+		studioTextBox(val, design.TextBoxOptions{Multiline: multi, Placeholder: tr(phKey), OnPaste: func(string) bool { return s.ingestFeedbackClipboard(safeCurrentContext(), false) }}).Key(k).Label(lbl).Disabled(dis).Style(lbFill, styleIf(multi, st.MinHeight(96), st.MaxHeight(180)))
 	})
 }

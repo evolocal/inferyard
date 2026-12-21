@@ -1,9 +1,11 @@
 package platforms
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
@@ -19,27 +21,21 @@ import (
 )
 
 const (
-	nvidiaBaseQuery               = "index,name,driver_version,memory.total,memory.free,utilization.gpu,temperature.gpu,power.draw"
-	nvidiaExtendedQuery           = nvidiaBaseQuery + ",compute_cap"
-	nvidiaCacheTTL                = 5 * time.Second
-	nvmlSuccess                   = uint32(0)
-	nvmlErrorInsufficientSize     = uint32(7)
-	nvmlValueNotAvailable         = ^uint64(0)
-	nvmlInitialProcCapacity       = 64
-	nvmlMaxProcCapacity           = 4096
-	nvmlMaxGrowAttempts           = 4
-	nvidiaTreeVRAMFallbackTimeout = 1500 * time.Millisecond
+	nvidiaBaseQuery                                                          = "index,name,driver_version,memory.total,memory.free,utilization.gpu,temperature.gpu,power.draw"
+	nvidiaExtendedQuery                                                      = nvidiaBaseQuery + ",compute_cap"
+	nvidiaCacheTTL, nvidiaTreeVRAMFallbackTimeout                            = 5 * time.Second, 1500 * time.Millisecond
+	nvmlSuccess, nvmlErrorInsufficientSize                            uint32 = 0, 7
+	nvmlValueNotAvailable                                                    = ^uint64(0)
+	nvmlInitialProcCapacity, nvmlMaxProcCapacity, nvmlMaxGrowAttempts        = 64, 4096, 4
 )
 
 type (
 	nvmlProcessInfoV1 struct {
-		PID           uint32
-		_             uint32
+		PID, _        uint32
 		UsedGPUMemory uint64
 	}
 	nvmlProcessInfoV2 struct {
-		PID                              uint32
-		_                                uint32
+		PID, _                           uint32
 		UsedGPUMemory                    uint64
 		GPUInstanceID, ComputeInstanceID uint32
 	}
@@ -54,24 +50,17 @@ var (
 	trackedHWFields    = []string{"cpu_model", "logical_cpus", "physical_cpus", "memory_total_bytes", "memory_available_bytes", "ac_online"}
 	benignSecondaryGPU = stringSet("no_amd_devices", "nvidia_smi_not_found", "unsupported_platform")
 	computeCapRE       = regexp.MustCompile(`^\d+\.\d+$`)
-	amdPCIArch         = map[string]string{
-		"0x73bf": "gfx1030", "0x73df": "gfx1031", "0x744c": "gfx1100", "0x7448": "gfx1100",
-		"0x747e": "gfx1101", "0x7480": "gfx1102", "0x7550": "gfx1201", "0x7590": "gfx1200", "0x1586": "gfx1151",
-	}
-	gpuVendors = []struct {
+	amdPCIArch         = map[string]string{"0x73bf": "gfx1030", "0x73df": "gfx1031", "0x744c": "gfx1100", "0x7448": "gfx1100", "0x747e": "gfx1101", "0x7480": "gfx1102", "0x7550": "gfx1201", "0x7590": "gfx1200", "0x1586": "gfx1151"}
+	gpuVendors         = []struct {
 		vendor  string
 		needles []string
-	}{
-		{"apple", []string{"apple", "agx"}}, {"amd", []string{"amd", "radeon", "0x1002"}},
-		{"intel", []string{"intel", "0x8086"}}, {"nvidia", []string{"nvidia", "geforce", "0x10de"}},
-	}
+	}{{"apple", []string{"apple", "agx"}}, {"amd", []string{"amd", "radeon", "0x1002"}}, {"intel", []string{"intel", "0x8086"}}, {"nvidia", []string{"nvidia", "geforce", "0x10de"}}}
 	nvidiaCacheMu  sync.Mutex
 	nvidiaCacheExe string
 	nvidiaCacheAt  time.Time
 	nvidiaCacheVal map[string]any
 )
 
-// CaptureEnvConstants copies run-start constant fields from an environment snapshot.
 func CaptureEnvConstants(snapshot map[string]any) map[string]any {
 	if snapshot == nil {
 		return nil
@@ -84,27 +73,15 @@ func CaptureEnvConstants(snapshot map[string]any) map[string]any {
 	}
 	return out
 }
-
 func constantValue(constants map[string]any, key string, read func() any) any {
 	if constants != nil {
 		return constants[key]
 	}
 	return read()
 }
-
 func baseEnvironmentSnapshot(constants map[string]any, platformValue string, osRelease, cpuModel, memoryTotal, memAvailable any, overrides map[string]any) map[string]any {
-	res := map[string]any{
-		"platform": platformValue, "architecture": constantValue(constants, "architecture", func() any { return ArchitectureName() }),
-		"kernel": constantValue(constants, "kernel", func() any { return kernelRelease() }), "os_release": osRelease,
-		"cpu_flags": nil, "scaling_driver": nil, "cpu_policies": map[string]any{"policies": []any{}, "status": "unavailable"},
-		"cpu_model": cpuModel, "memory_total_bytes": memoryTotal, "logical_cpus": constantValue(constants, "logical_cpus", func() any { return runtime.NumCPU() }),
-		"mem_available_bytes": memAvailable, "ac_sources": map[string]any{}, "ac_online": nil, "profile": nil,
-		"governor": nil, "epp": nil, "swap_pages": map[string]any{}, "page_size_bytes": nil,
-		"gpu": map[string]any{"backend": "not_observed", "reason": "backend_requires_service_binding"},
-	}
-	for k, v := range overrides {
-		res[k] = v
-	}
+	res := map[string]any{"platform": platformValue, "architecture": constantValue(constants, "architecture", func() any { return ArchitectureName() }), "kernel": constantValue(constants, "kernel", func() any { return kernelRelease() }), "os_release": osRelease, "cpu_flags": nil, "scaling_driver": nil, "cpu_policies": map[string]any{"policies": []any{}, "status": "unavailable"}, "cpu_model": cpuModel, "memory_total_bytes": memoryTotal, "logical_cpus": constantValue(constants, "logical_cpus", func() any { return runtime.NumCPU() }), "mem_available_bytes": memAvailable, "ac_sources": map[string]any{}, "ac_online": nil, "profile": nil, "governor": nil, "epp": nil, "swap_pages": map[string]any{}, "page_size_bytes": nil, "gpu": map[string]any{"backend": "not_observed", "reason": "backend_requires_service_binding"}}
+	maps.Copy(res, overrides)
 	if constants != nil {
 		for _, k := range envConstantFields {
 			if val, ok := constants[k]; ok {
@@ -116,36 +93,20 @@ func baseEnvironmentSnapshot(constants map[string]any, platformValue string, osR
 	}
 	return res
 }
-
 func SensorSample(collector string, phase, requestID any, metricName, source, unit, semantics string, rawValue, value, missingReason any, startedNS, finishedNS int64) map[string]any {
-	return map[string]any{
-		"collector": collector, "server_pid": nil, "process_start_ticks": nil, "phase": phase, "request_id": requestID,
-		"metric_name": metricName, "source": source, "unit": unit, "semantics": semantics,
-		"raw_value": rawValue, "value": value, "missing_reason": missingReason, "read_started_ns": startedNS, "read_finished_ns": finishedNS,
-	}
+	return map[string]any{"collector": collector, "server_pid": nil, "process_start_ticks": nil, "phase": phase, "request_id": requestID, "metric_name": metricName, "source": source, "unit": unit, "semantics": semantics, "raw_value": rawValue, "value": value, "missing_reason": missingReason, "read_started_ns": startedNS, "read_finished_ns": finishedNS}
 }
-
 func windowsDiskFreeQueryPath(path string, isDir bool, statErr error, dirFn, volFn func(string) string) string {
-	target := path
-	if statErr == nil && !isDir {
-		target = dirFn(path)
-	}
-	if vol := volFn(target); vol != "" && target == vol && len(target) >= 2 &&
-		(target[0] == '\\' || target[0] == '/') && (target[1] == '\\' || target[1] == '/') &&
-		!strings.HasSuffix(target, `\`) && !strings.HasSuffix(target, `/`) {
+	target := pick(statErr == nil && !isDir, dirFn(path), path)
+	if vol := volFn(target); vol != "" && target == vol && len(target) >= 2 && (target[0] == '\\' || target[0] == '/') && (target[1] == '\\' || target[1] == '/') && !strings.HasSuffix(target, `\`) && !strings.HasSuffix(target, `/`) {
 		target += `\`
 	}
 	return target
 }
-
 func diskFreeWithReason(path string) (any, string) {
-	if free, err := DiskFreeBytes(path); err == nil {
-		return free, ""
-	}
-	return nil, "disk_usage_unavailable"
+	free, err := DiskFreeBytes(path)
+	return pick[any](err == nil, free, nil), pick(err == nil, "", "disk_usage_unavailable")
 }
-
-// HardwareSnapshot collects a bounded cross-OS hardware snapshot.
 func HardwareSnapshot(ctx context.Context, diskPath string) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -161,26 +122,14 @@ func HardwareSnapshot(ctx context.Context, diskPath string) (map[string]any, err
 		return nil, err
 	}
 	sources, missing := cloneMap(asMap(env["sources"])), cloneMap(asMap(env["missing"]))
-	if sources == nil {
-		sources = map[string]any{}
-	}
-	if missing == nil {
-		missing = map[string]any{}
-	}
-	resolvedDisk, err := evidence.ResolvePath(diskPath)
-	if err != nil {
-		resolvedDisk = diskPath
-	}
+	sources, missing = pick(sources != nil, sources, map[string]any{}), pick(missing != nil, missing, map[string]any{})
+	resolvedDisk := resolveOrRaw(diskPath)
 	diskFree, diskErr := diskFreeWithReason(resolvedDisk)
-	if diskErr != "" {
-		missing["disk_free_bytes"] = diskErr
-	}
+	setIf(missing, diskErr != "", "disk_free_bytes", diskErr)
 	cpuFeatures, featSource, featMissing := CPUFeaturesSnapshot(system)
 	osVersion := env["os_version"]
 	if osVersion == nil && system != "Darwin" {
-		if rel := kernelRelease(); rel != "" {
-			osVersion = rel
-		}
+		osVersion = nonEmptyAny(kernelRelease())
 		if _, exists := sources["os_version"]; !exists {
 			sources["os_version"] = "platform.release"
 		}
@@ -192,9 +141,7 @@ func HardwareSnapshot(ctx context.Context, diskPath string) (map[string]any, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if gpu == nil {
-		gpu = unavailGPU("not_measured")
-	}
+	gpu = pick(gpu != nil, gpu, unavailGPU("not_measured"))
 	logicalCPUs := env["logical_cpus"]
 	if logicalCPUs == nil {
 		if n := runtime.NumCPU(); n > 0 {
@@ -202,17 +149,7 @@ func HardwareSnapshot(ctx context.Context, diskPath string) (map[string]any, err
 		}
 	}
 	memAvailEst, _ := env["memory_available_is_estimate"].(bool)
-	var pageFile any
-	if system == "Windows" {
-		pageFile = env["page_file_total_bytes"]
-	}
-	res := map[string]any{
-		"observed_at": nowISO(), "platform": system, "os_version": osVersion, "architecture": ArchitectureName(),
-		"cpu_model": env["cpu_model"], "cpu_features": cpuFeatures, "logical_cpus": logicalCPUs, "physical_cpus": env["physical_cpus"],
-		"memory_total_bytes": env["memory_total_bytes"], "memory_available_bytes": env["mem_available_bytes"],
-		"memory_available_is_estimate": memAvailEst, "page_file_total_bytes": pageFile,
-		"ac_online": env["ac_online"], "disk_free_bytes": diskFree, "disk_path": resolvedDisk, "gpu": gpu,
-	}
+	res := map[string]any{"observed_at": nowISO(), "platform": system, "os_version": osVersion, "architecture": ArchitectureName(), "cpu_model": env["cpu_model"], "cpu_features": cpuFeatures, "logical_cpus": logicalCPUs, "physical_cpus": env["physical_cpus"], "memory_total_bytes": env["memory_total_bytes"], "memory_available_bytes": env["mem_available_bytes"], "memory_available_is_estimate": memAvailEst, "page_file_total_bytes": pick[any](system == "Windows", env["page_file_total_bytes"], nil), "ac_online": env["ac_online"], "disk_free_bytes": diskFree, "disk_path": resolvedDisk, "gpu": gpu}
 	if system == "Darwin" {
 		res["apple_silicon"], res["xcode_clt_installed"] = env["apple_silicon"], env["xcode_clt_installed"]
 	}
@@ -240,22 +177,16 @@ func HardwareSnapshot(ctx context.Context, diskPath string) (map[string]any, err
 	for k, r := range featMissing {
 		missing["cpu_features."+k] = r
 	}
-	if asString(gpu["status"]) == "unavailable" {
-		missing["gpu"] = firstNonBlankText(gpu["reason"], "not_reported")
-	}
+	setIf(missing, asString(gpu["status"]) == "unavailable", "gpu", firstNonBlankText(gpu["reason"], "not_reported"))
 	for vendor, rawReason := range asMap(gpu["vendor_reasons"]) {
-		if r := asString(rawReason); !(asString(gpu["status"]) == "unavailable" && vendor == "nvidia") && !benignSecondaryGPU[r] {
-			missing["gpu."+vendor] = r
-		}
+		setIf(missing, !(asString(gpu["status"]) == "unavailable" && vendor == "nvidia") && !benignSecondaryGPU[asString(rawReason)], "gpu."+vendor, asString(rawReason))
 	}
 	res["sources"], res["missing"] = sources, missing
 	return res, nil
 }
-
 func unavailGPU(reason string) map[string]any {
 	return map[string]any{"status": "unavailable", "reason": reason, "devices": []map[string]any{}}
 }
-
 func inferGPUVendor(texts ...string) any {
 	combined := strings.ToLower(strings.Join(texts, " "))
 	for _, entry := range gpuVendors {
@@ -267,30 +198,13 @@ func inferGPUVendor(texts ...string) any {
 	}
 	return nil
 }
-
 func appleDisplayDevice(vendor any, name string, cores *int64, supported *bool, unifiedMemory bool) map[string]any {
-	memTotalReason, memKind := "not_measured", "unmeasured"
-	if unifiedMemory {
-		memTotalReason, memKind = "shared_host_memory", "shared_host"
-	}
-	missing := map[string]any{"memory_total_bytes": memTotalReason, "memory_free_bytes": "not_measured"}
-	for k, v := range map[string]any{"vendor": vendor, "cores": ptrVal(cores), "metal_supported": ptrVal(supported)} {
-		if v == nil {
-			missing[k] = "not_reported"
-		}
-	}
-	return map[string]any{
-		"vendor": vendor, "name": name, "cores": ptrVal(cores), "metal_supported": ptrVal(supported),
-		"memory_kind": memKind, "memory_total_bytes": nil, "memory_free_bytes": nil, "missing": missing,
-	}
+	missing := map[string]any{"memory_total_bytes": pick(unifiedMemory, "shared_host_memory", "not_measured"), "memory_free_bytes": "not_measured"}
+	markNotReported(missing, map[string]any{"vendor": vendor, "cores": ptrVal(cores), "metal_supported": ptrVal(supported)})
+	return map[string]any{"vendor": vendor, "name": name, "cores": ptrVal(cores), "metal_supported": ptrVal(supported), "memory_kind": pick(unifiedMemory, "shared_host", "unmeasured"), "memory_total_bytes": nil, "memory_free_bytes": nil, "missing": missing}
 }
-
-// ParseNVIDIARows parses csv,noheader,nounits output from nvidia-smi.
 func ParseNVIDIARows(stdout string, expectComputeCap bool) ([]map[string]any, error) {
-	expectedCols := 8
-	if expectComputeCap {
-		expectedCols = 9
-	}
+	expectedCols := pick(expectComputeCap, 9, 8)
 	r := csv.NewReader(strings.NewReader(stdout))
 	r.FieldsPerRecord = -1
 	rows, err := r.ReadAll()
@@ -310,18 +224,13 @@ func ParseNVIDIARows(stdout string, expectComputeCap bool) ([]map[string]any, er
 			if f, err := strconv.ParseFloat(cell, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && (f >= 0 || field == "temperature_c") && (field != "utilization_percent" || f <= 100) {
 				return f
 			}
-			if strings.Contains(cell, "N/A") || strings.Contains(cell, "Not Supported") {
-				missing[field] = "not_reported"
-			} else {
-				missing[field] = "invalid_output"
-			}
+			missing[field] = pick(strings.Contains(cell, "N/A") || strings.Contains(cell, "Not Supported"), "not_reported", "invalid_output")
 			return nil
 		}
 		totalMiB, e1 := strconv.ParseFloat(row[3], 64)
 		freeMiB, e2 := strconv.ParseFloat(row[4], 64)
 		idx, e3 := strconv.Atoi(row[0])
-		if e1 != nil || e2 != nil || e3 != nil || idx < 0 || row[1] == "" ||
-			math.IsNaN(totalMiB) || math.IsInf(totalMiB, 0) || totalMiB <= 0 || math.IsNaN(freeMiB) || math.IsInf(freeMiB, 0) || freeMiB < 0 {
+		if cmp.Or(e1, e2, e3) != nil || idx < 0 || row[1] == "" || math.IsNaN(totalMiB) || math.IsInf(totalMiB, 0) || totalMiB <= 0 || math.IsNaN(freeMiB) || math.IsInf(freeMiB, 0) || freeMiB < 0 {
 			return nil, errors.New("invalid_nvidia_query")
 		}
 		total, free := int64(totalMiB*float64(MIB)), int64(freeMiB*float64(MIB))
@@ -331,44 +240,30 @@ func ParseNVIDIARows(stdout string, expectComputeCap bool) ([]map[string]any, er
 		var computeCap any
 		if expectComputeCap && computeCapRE.MatchString(row[8]) {
 			computeCap = row[8]
-		} else if !expectComputeCap || row[8] == "" || strings.Contains(row[8], "N/A") || strings.Contains(row[8], "Not Supported") {
-			missing["compute_capability"] = "not_reported"
 		} else {
-			missing["compute_capability"] = "invalid_output"
+			missing["compute_capability"] = pick(!expectComputeCap || row[8] == "" || strings.Contains(row[8], "N/A") || strings.Contains(row[8], "Not Supported"), "not_reported", "invalid_output")
 		}
-		devices = append(devices, map[string]any{
-			"index": idx, "vendor": "nvidia", "name": row[1], "driver_version": row[2], "compute_capability": computeCap,
-			"memory_kind": "dedicated", "memory_total_bytes": total, "memory_free_bytes": free,
-			"utilization_percent": parseOpt(row[5], "utilization_percent"), "temperature_c": parseOpt(row[6], "temperature_c"),
-			"power_w": parseOpt(row[7], "power_w"), "missing": missing,
-		})
+		devices = append(devices, map[string]any{"index": idx, "vendor": "nvidia", "name": row[1], "driver_version": row[2], "compute_capability": computeCap, "memory_kind": "dedicated", "memory_total_bytes": total, "memory_free_bytes": free, "utilization_percent": parseOpt(row[5], "utilization_percent"), "temperature_c": parseOpt(row[6], "temperature_c"), "power_w": parseOpt(row[7], "power_w"), "missing": missing})
 	}
-	if len(devices) == 0 {
-		return nil, errors.New("no_nvidia_devices")
-	}
-	return devices, nil
+	return devices, pick(len(devices) > 0, error(nil), errors.New("no_nvidia_devices"))
 }
-
-// FindNVIDIASMI locates nvidia-smi on PATH or standard Windows install directories.
+func nvidiaWindowsPaths(leaf string) []string {
+	sysRoot, progFiles := firstNonBlankText(os.Getenv("SystemRoot"), `C:\Windows`), firstNonBlankText(os.Getenv("ProgramFiles"), `C:\Program Files`)
+	return []string{evidence.JoinRaw(evidence.JoinRaw(sysRoot, "System32"), leaf), evidence.JoinRaw(evidence.JoinRaw(evidence.JoinRaw(progFiles, "NVIDIA Corporation"), "NVSMI"), leaf)}
+}
 func FindNVIDIASMI() string {
 	if found, err := exec.LookPath("nvidia-smi"); err == nil && found != "" {
 		return found
 	}
-	if runtime.GOOS != "windows" {
-		return ""
-	}
-	sysRoot, progFiles := firstNonBlankText(os.Getenv("SystemRoot"), `C:\Windows`), firstNonBlankText(os.Getenv("ProgramFiles"), `C:\Program Files`)
-	for _, cand := range []string{
-		evidence.JoinRaw(evidence.JoinRaw(sysRoot, "System32"), "nvidia-smi.exe"),
-		evidence.JoinRaw(evidence.JoinRaw(evidence.JoinRaw(progFiles, "NVIDIA Corporation"), "NVSMI"), "nvidia-smi.exe"),
-	} {
-		if info, err := os.Stat(cand); err == nil && info.Mode().IsRegular() {
-			return cand
+	if runtime.GOOS == "windows" {
+		for _, cand := range nvidiaWindowsPaths("nvidia-smi.exe") {
+			if _, ok := isRegFile(cand); ok {
+				return cand
+			}
 		}
 	}
 	return ""
 }
-
 func queryNVIDIASMI(ctx context.Context, executable string) map[string]any {
 	for i, q := range []string{nvidiaExtendedQuery, nvidiaBaseQuery} {
 		if ctx.Err() != nil {
@@ -392,32 +287,30 @@ func queryNVIDIASMI(ctx context.Context, executable string) map[string]any {
 	}
 	return unavailGPU("nvidia_driver_query_failed")
 }
-
 func NVIDIASnapshot(ctx context.Context) map[string]any      { return nvidiaSnapshot(ctx, false) }
 func NVIDIASnapshotFresh(ctx context.Context) map[string]any { return nvidiaSnapshot(ctx, true) }
-
 func nvidiaSnapshot(ctx context.Context, bypassCache bool) map[string]any {
 	executable := FindNVIDIASMI()
 	if !bypassCache {
-		nvidiaCacheMu.Lock()
-		if nvidiaCacheVal != nil && nvidiaCacheExe == executable && time.Since(nvidiaCacheAt) < nvidiaCacheTTL {
-			cached := cloneMap(nvidiaCacheVal)
-			nvidiaCacheMu.Unlock()
+		if cached := withMu(&nvidiaCacheMu, func() map[string]any {
+			if nvidiaCacheVal != nil && nvidiaCacheExe == executable && time.Since(nvidiaCacheAt) < nvidiaCacheTTL {
+				return cloneMap(nvidiaCacheVal)
+			}
+			return nil
+		}); cached != nil {
 			return cached
 		}
-		nvidiaCacheMu.Unlock()
 	}
 	res := unavailGPU("nvidia_smi_not_found")
 	if executable != "" {
 		res = queryNVIDIASMI(ctx, executable)
 	}
-	nvidiaCacheMu.Lock()
-	nvidiaCacheExe, nvidiaCacheAt, nvidiaCacheVal = executable, time.Now(), cloneMap(res)
-	nvidiaCacheMu.Unlock()
+	withMu(&nvidiaCacheMu, func() bool {
+		nvidiaCacheExe, nvidiaCacheAt, nvidiaCacheVal = executable, time.Now(), cloneMap(res)
+		return true
+	})
 	return res
 }
-
-// DetectGPUs probes NVIDIA and platform AMD GPUs.
 func DetectGPUs(ctx context.Context, system string) map[string]any {
 	var nv, amd map[string]any
 	if system == "Linux" || system == "Windows" {
@@ -435,94 +328,85 @@ func DetectGPUs(ctx context.Context, system string) map[string]any {
 		return map[string]any{"status": "observed", "source": asString(nv["source"]) + "+" + asString(amd["source"]), "devices": append(append(make([]map[string]any, 0, len(nvDevs)+len(amdDevs)), nvDevs...), amdDevs...)}
 	}
 	if nvOK || amdOK {
-		winner, other, otherName := nv, amd, "amd"
-		if !nvOK {
-			winner, other, otherName = amd, nv, "nvidia"
-		}
+		winner, other, otherName := pick(nvOK, nv, amd), pick(nvOK, amd, nv), pick(nvOK, "amd", "nvidia")
 		out := cloneMap(winner)
-		if r := asString(other["reason"]); r != "" {
-			out["vendor_reasons"] = map[string]any{otherName: r}
-		}
+		setIf(out, asString(other["reason"]) != "", "vendor_reasons", map[string]any{otherName: other["reason"]})
 		return out
 	}
 	vr, res := map[string]any{}, unavailGPU(firstNonBlankText(nv["reason"], "not_measured"))
-	if r := asString(nv["reason"]); r != "" {
-		vr["nvidia"] = r
+	for k, m := range map[string]map[string]any{"nvidia": nv, "amd": amd} {
+		setIf(vr, asString(m["reason"]) != "", k, m["reason"])
 	}
-	if r := asString(amd["reason"]); r != "" {
-		vr["amd"] = r
-	}
-	if len(vr) > 0 {
-		res["vendor_reasons"] = vr
-	}
+	setIf(res, len(vr) > 0, "vendor_reasons", vr)
 	return res
 }
-
 func missingCPUFeatures(source, reason string) (map[string]any, string, map[string]string) {
 	return map[string]any{"avx2": nil, "avx512": nil}, source, map[string]string{"avx2": reason, "avx512": reason}
 }
-
 func CPUFeaturesSnapshot(system string) (map[string]any, string, map[string]string) {
 	if system == PlatformName() {
 		return cpuFeaturesPlatform()
 	}
 	return missingCPUFeatures("not_measured", "unsupported_platform")
 }
-
-// --- Native NVML compute process VRAM queries ---
-
+func nvmlInitDevices(initFn func() uint32, countFn func(*uint32) uint32, handleFn func(uint32, *uintptr) uint32) []uintptr {
+	var count uint32
+	if initFn() != nvmlSuccess || countFn(&count) != nvmlSuccess || count == 0 || count > 256 {
+		return nil
+	}
+	devices := make([]uintptr, count)
+	for i := range count {
+		if handleFn(i, &devices[i]) != nvmlSuccess || devices[i] == 0 {
+			return nil
+		}
+	}
+	return devices
+}
 func decodeNVMLProcessInfoV1(entries []nvmlProcessInfoV1) []nvmlComputeProc {
 	out := make([]nvmlComputeProc, 0, len(entries))
 	for _, e := range entries {
-		if e.PID != 0 {
-			out = append(out, nvmlComputeProc{int(e.PID), e.UsedGPUMemory})
-		}
+		out = appendIf(out, e.PID != 0, nvmlComputeProc{int(e.PID), e.UsedGPUMemory})
 	}
 	return out
 }
-
 func decodeNVMLProcessInfoV2(entries []nvmlProcessInfoV2) []nvmlComputeProc {
 	out := make([]nvmlComputeProc, 0, len(entries))
 	for _, e := range entries {
-		if e.PID != 0 {
-			out = append(out, nvmlComputeProc{int(e.PID), e.UsedGPUMemory})
-		}
+		out = appendIf(out, e.PID != 0, nvmlComputeProc{int(e.PID), e.UsedGPUMemory})
 	}
 	return out
 }
-
+func queryNVMLDevice[T any](dev uintptr, call func(uintptr, *uint32, unsafe.Pointer) uint32, decode func([]T) []nvmlComputeProc) ([]nvmlComputeProc, bool) {
+	for attempt, capacity := 0, uint32(nvmlInitialProcCapacity); attempt < nvmlMaxGrowAttempts && capacity <= nvmlMaxProcCapacity; attempt++ {
+		count, buf := capacity, make([]T, capacity)
+		if ret := call(dev, &count, unsafe.Pointer(&buf[0])); ret == nvmlSuccess {
+			return decode(buf[:min(count, capacity)]), true
+		} else if ret != nvmlErrorInsufficientSize {
+			return nil, false
+		}
+		capacity = max(count, capacity*2)
+	}
+	return nil, false
+}
 func queryNVMLDevices(devices []uintptr, isV2 bool, call func(dev uintptr, count *uint32, buf unsafe.Pointer) uint32) ([]nvmlComputeProc, bool) {
 	var all []nvmlComputeProc
 	for _, dev := range devices {
-		capacity, ok := uint32(nvmlInitialProcCapacity), false
-		for attempt := 0; attempt < nvmlMaxGrowAttempts && capacity <= nvmlMaxProcCapacity; attempt++ {
-			count := capacity
-			var ret uint32
-			if isV2 {
-				buf := make([]nvmlProcessInfoV2, capacity)
-				if ret = call(dev, &count, unsafe.Pointer(&buf[0])); ret == nvmlSuccess {
-					all, ok = append(all, decodeNVMLProcessInfoV2(buf[:min(count, capacity)])...), true
-					break
-				}
-			} else {
-				buf := make([]nvmlProcessInfoV1, capacity)
-				if ret = call(dev, &count, unsafe.Pointer(&buf[0])); ret == nvmlSuccess {
-					all, ok = append(all, decodeNVMLProcessInfoV1(buf[:min(count, capacity)])...), true
-					break
-				}
-			}
-			if ret != nvmlErrorInsufficientSize {
-				return nil, false
-			}
-			capacity = max(count, capacity*2)
+		var (
+			procs []nvmlComputeProc
+			ok    bool
+		)
+		if isV2 {
+			procs, ok = queryNVMLDevice(dev, call, decodeNVMLProcessInfoV2)
+		} else {
+			procs, ok = queryNVMLDevice(dev, call, decodeNVMLProcessInfoV1)
 		}
 		if !ok {
 			return nil, false
 		}
+		all = append(all, procs...)
 	}
 	return all, true
 }
-
 func sumNVMLProcessMemory(procs []nvmlComputeProc, pids map[int]struct{}) (*int64, string) {
 	var total uint64
 	for _, proc := range procs {
@@ -539,10 +423,8 @@ func sumNVMLProcessMemory(procs []nvmlComputeProc, pids map[int]struct{}) (*int6
 	}
 	return ptrOf(int64(total)), ""
 }
-
 func NVMLAvailable() bool     { return nvmlAvailablePlatform() }
 func HasNvidiaGPUQuery() bool { return NVMLAvailable() || FindNVIDIASMI() != "" }
-
 func QueryNVMLComputeProcessMemory(pids map[int]struct{}) (*int64, string, bool) {
 	procs, ok := queryNVMLComputeProcessesPlatform()
 	if !ok {
@@ -551,7 +433,16 @@ func QueryNVMLComputeProcessMemory(pids map[int]struct{}) (*int64, string, bool)
 	val, reason := sumNVMLProcessMemory(procs, pids)
 	return val, reason, true
 }
-
+func queryNVIDIAComputeAppsText(ctx context.Context, timeout time.Duration) (string, bool) {
+	smi := FindNVIDIASMI()
+	if smi == "" {
+		return "", false
+	}
+	qCtx, cancel := context.WithTimeout(ctxOrBg(ctx), timeout)
+	defer cancel()
+	stdout, code, err := defaultNvidiaGPURun(qCtx, smi, nvidiaGPUQueryArgs)
+	return stdout, err == nil && code == 0
+}
 func QueryNvidiaProcessTreeVRAMBytes(ctx context.Context, pids []int) int64 {
 	pidSet := make(map[int]struct{}, len(pids))
 	for _, p := range pids {
@@ -563,21 +454,9 @@ func QueryNvidiaProcessTreeVRAMBytes(ctx context.Context, pids []int) int64 {
 		return 0
 	}
 	if val, reason, used := QueryNVMLComputeProcessMemory(pidSet); used {
-		if reason == "" && val != nil && *val > 0 {
-			return *val
-		}
-		return 0
+		return pick(reason == "" && val != nil && *val > 0, asInt64Default(ptrVal(val), 0), int64(0))
 	}
-	smi := FindNVIDIASMI()
-	if smi == "" {
-		return 0
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	qCtx, cancel := context.WithTimeout(ctx, nvidiaTreeVRAMFallbackTimeout)
-	defer cancel()
-	if stdout, code, err := defaultNvidiaGPURun(qCtx, smi, nvidiaGPUQueryArgs); err == nil && code == 0 {
+	if stdout, ok := queryNVIDIAComputeAppsText(ctx, nvidiaTreeVRAMFallbackTimeout); ok {
 		if val, reason := ParseNVIDIAComputeApps(stdout, pidSet); reason == "" && val != nil && *val > 0 {
 			return *val
 		}

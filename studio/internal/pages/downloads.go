@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/style"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
@@ -26,1912 +26,1353 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func derefOr[T any](p *T) (z T) {
-	if p != nil {
-		return *p
+type (
+	dlBld            = core.EnginePlatformBuild
+	dlRel            = core.EngineRelease
+	dlFam            = core.EngineFamilyCatalog
+	dlTask           = core.DownloadTask
+	dlEng            = core.EngineAsset
+	dlMod            = core.ModelAsset
+	dlRemTask        = core.RemoteDownloadTask
+	dlFG             = factGridItem
+	dlSM             = map[string]string
+	dlCA             = downloadCompletionAction
+	dlEl             = ui.Element
+	downloadsUIState struct {
+		activeTab                                                                                                              int
+		hostPlatform, engineDrawerFamilyID, modelSource, polystrataModelSource, modelDrawerID, customEngineURL, customModelURL string
+		selectedRelease, selectedPlatform, selectedBuild                                                                       dlSM
+		drawerStableOnly, engineDrawerOpen, sourceCustomized, modelDrawerOpen                                                  bool
+		customModelResolve                                                                                                     *modelResolveState
+		execHooks                                                                                                              *modelDownloadExecHooks
 	}
-	return z
-}
-
-// Downloads UI state, scope & active downloads/drawers adapters.
-type downloadsUIState struct {
-	activeTab                                                             int
-	hostPlatform, engineDrawerFamilyID, modelSource                       string
-	polystrataModelSource, modelDrawerID                                  string
-	customEngineURL, customModelURL                                       string
-	selectedRelease, selectedPlatform, selectedBuild                      map[string]string
-	drawerStableOnly, engineDrawerOpen, sourceCustomized, modelDrawerOpen bool
-	customModelResolve                                                    *modelResolveState
-	execHooks                                                             *modelDownloadExecHooks
-}
-type modelResolveOutcome struct {
-	reqID                     uint64
-	source, tokenEnv, errText string
-	resolved                  *inferyard.ModelResolve
-}
-type modelResolveMailbox struct {
-	mu      sync.Mutex
-	latest  uint64
-	pending *modelResolveOutcome
-}
-type modelResolveState struct {
-	reqID                     uint64
-	source, tokenEnv, errText string
-	resolving                 bool
-	resolved                  *inferyard.ModelResolve
-	cancel                    context.CancelFunc
-	mailbox                   *modelResolveMailbox
-}
-
-func (st *modelResolveState) invalidate(source, tokenEnv string) {
-	callIf(st.cancel != nil, func() { st.cancel(); st.cancel = nil })
-	st.reqID++
-	st.source, st.tokenEnv, st.resolving, st.resolved, st.errText = source, tokenEnv, false, nil, ""
-	callIf(st.mailbox != nil, func() {
-		st.mailbox.mu.Lock()
-		st.mailbox.latest, st.mailbox.pending = st.reqID, nil
-		st.mailbox.mu.Unlock()
-	})
-}
-func (s *viewState) ensureDownloadsUI() *downloadsUIState {
-	defSrc := s.effectiveDownloadSource()
-	callIf(s.downloadsUI == nil, func() { s.downloadsUI = &downloadsUIState{modelSource: defSrc, polystrataModelSource: defSrc} })
-	st := s.downloadsUI
-	callIf(st.selectedRelease == nil, func() { st.selectedRelease = map[string]string{} })
-	callIf(st.selectedPlatform == nil, func() { st.selectedPlatform = map[string]string{} })
-	callIf(st.selectedBuild == nil, func() { st.selectedBuild = map[string]string{} })
-	setIf(&st.modelSource, st.modelSource != core.DownloadSourceModelScope && st.modelSource != core.DownloadSourceHuggingFace, defSrc)
-	setIf(&st.polystrataModelSource, st.polystrataModelSource != core.DownloadSourceModelScope && st.polystrataModelSource != core.DownloadSourceHuggingFace && st.polystrataModelSource != "auto", defSrc)
-	callIf(st.customModelResolve == nil, func() { st.customModelResolve = &modelResolveState{mailbox: &modelResolveMailbox{}} })
-	callIf(st.customModelResolve.mailbox == nil, func() { st.customModelResolve.mailbox = &modelResolveMailbox{} })
-	return st
-}
-func (s *viewState) downloadsHostPlatform() string {
-	return cmp.Or(trim(s.ensureDownloadsUI().hostPlatform), core.CurrentPlatform())
-}
-func (s *viewState) engineCatalogRegistry() *core.EngineCatalogRegistry {
-	return pick(s.engineCatalog != nil, s.engineCatalog, core.DefaultEngineCatalog())
-}
-func (st *downloadsUIState) openEngineDrawer(familyID, releaseID, platform, buildID string) {
-	st.modelDrawerOpen, st.engineDrawerOpen, st.engineDrawerFamilyID = false, true, familyID
-	callIf(releaseID != "", func() { st.selectedRelease[familyID] = releaseID })
-	callIf(platform != "", func() { st.selectedPlatform[familyID] = platform })
-	callIf(buildID != "", func() { st.selectedBuild[familyID] = buildID })
-}
-func (st *downloadsUIState) applyDefaultModelSource(source string) {
-	n := core.NormalizeDownloadSource(source)
-	st.modelSource, st.polystrataModelSource, st.sourceCustomized = n, n, false
-}
-func (st *downloadsUIState) setDirectModelSource(source string) {
-	n := core.NormalizeDownloadSource(source)
-	st.modelSource, st.polystrataModelSource, st.sourceCustomized = n, n, true
-}
-func (s *viewState) remoteEngineUI() *downloadsUIState {
-	st := &s.nodes.remoteEngineSelection
-	callIf(st.selectedRelease == nil, func() {
-		st.selectedRelease, st.selectedBuild, st.selectedPlatform = map[string]string{}, map[string]string{}, map[string]string{}
-	})
-	return st
-}
-
-type downloadsScope int
-
-const (
-	downloadsScopeAll downloadsScope = iota
-	downloadsScopeModels
+	modelResolveOutcome struct {
+		reqID                     uint64
+		source, tokenEnv, errText string
+		resolved                  *inferyard.ModelResolve
+	}
+	modelResolveMailbox struct {
+		mu      sync.Mutex
+		latest  uint64
+		pending *modelResolveOutcome
+	}
+	modelResolveState struct {
+		reqID                     uint64
+		source, tokenEnv, errText string
+		resolving                 bool
+		resolved                  *inferyard.ModelResolve
+		cancel                    context.CancelFunc
+		mailbox                   *modelResolveMailbox
+	}
+	downloadsScope         int
+	hfMirrorMode           int
+	starterOption          = core.StarterAlternative
+	downloadCompletionMode uint8
+	taskSelectionKind      uint8
+	remoteDrawerState      struct {
+		openSig    *ui.Signal[bool]
+		lastSynced bool
+		onClose    func()
+		gen        uint64
+	}
+	catalogEngineRowSpec struct {
+		key, openLabel                          string
+		selected, showRec                       bool
+		fam                                     dlFam
+		statusBadges, metaLine, onOpen, actions func()
+	}
+	downloadCompletionAction struct {
+		mode                        downloadCompletionMode
+		cardLabelKey, notifLabelKey string
+		onClick                     func()
+	}
+	pendingTaskBenchmarkSelection struct {
+		task                        dlTask
+		kind                        taskSelectionKind
+		initialEngine, initialModel string
+	}
+	preflightBlockerItem struct {
+		code, message, fixCommand string
+		requiredBytes, freeBytes  *int64
+	}
+	cancellingDownloadsState struct {
+		mu  sync.Mutex
+		ids map[string]bool
+	}
 )
 
-func (sc downloadsScope) includes(kind string) bool {
-	return sc != downloadsScopeModels || !isEngineDownloadKind(kind)
-}
-func (s *viewState) activeDownloads() []core.RemoteDownloadTask {
-	if s.remoteView() {
-		node := s.activeNode()
-		return visibleRemoteDownloads(node.Downloads, s.nodes.engineUpdateTargets[node.Record.NodeID])
-	}
-	return mapTo(keepWhere(s.downloads, func(dl core.DownloadTask) bool { return !s.isDownloadDismissed(dl) }), func(dl core.DownloadTask) core.RemoteDownloadTask {
-		return core.RemoteDownloadTask{TaskID: dl.TaskId, Kind: dl.Kind, Title: cmp.Or(dl.DisplayName, dl.OutName), Source: dl.ModelSource, SourceURL: dl.SourceUrl, State: dl.State, DownloadedBytes: dl.DownloadedBytes, TotalBytes: derefOr(dl.TotalBytes), BytesPerSecond: derefOr(dl.BytesPerSecond), Percent: cmp.Or(dl.OverallPercent, dl.Percent), StartedAt: dl.StartedAt, FinishedAt: dl.FinishedAt}
-	})
-}
-func (s *viewState) activeEngineInstallCount() int {
-	return countWhere(s.activeDownloads(), func(t core.RemoteDownloadTask) bool { return t.State == "downloading" && isEngineDownloadKind(t.Kind) })
-}
-func (s *viewState) downloadsPage() string {
-	dls := s.activeDownloads()
-	hasEng := slices.ContainsFunc(dls, func(t core.RemoteDownloadTask) bool { return !terminal(t.State) && isEngineDownloadKind(t.Kind) })
-	hasMod := slices.ContainsFunc(dls, func(t core.RemoteDownloadTask) bool { return !terminal(t.State) && !isEngineDownloadKind(t.Kind) })
-	return pick(hasEng && hasMod, "overview", pick(hasEng, "engines", "models"))
-}
-func (s *viewState) renderActiveDownloadsCard(scope downloadsScope) {
-	downloads := keepWhere(s.activeDownloads(), func(t core.RemoteDownloadTask) bool { return scope.includes(t.Kind) })
-	if s.remoteView() {
-		node := s.activeNode()
-		collapseReveal("active-downloads-card-"+node.Record.NodeID, len(downloads) > 0, 0, func() { s.renderRemoteDownloadsCard(node, downloads) })
-		return
-	}
-	collapseReveal("active-downloads-card-local", len(downloads) > 0, 0, func() {
-		t := design.TokensOf()
-		design.ApplyMaterial(ui.Column().Key("library-downloads-card").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.Padding)), design.MaterialCard).Children(func() {
-			hRow(t.Space.Rel.Atomic, func() {
-				ui.Text(tr("downloads.section.tasks")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-				smBadge(strconv.Itoa(len(downloads)), design.StateNeutral, badgeSoft)
-			})
-			cardDivider()
-			vStack(0, func() { s.downloadsView(scope) })
-		})
-	})
-}
-func (s *viewState) renderActiveLibraryDrawers() {
-	s.modelEngineDialog()
-	if s.remoteView() {
-		node := s.activeNode()
-		s.renderModelDetailDrawer(true, node, nodeAssetScan(node))
-		s.renderEngineDetailDrawer(true, node)
-	} else {
-		s.standaloneDrawer()
-		s.standaloneStopDialog()
-		s.renderEngineDetailDrawer(false, core.NodeSnapshot{})
-		s.renderModelDetailDrawer(false, core.NodeSnapshot{}, inferyard.AssetScan{})
-	}
-	s.renderModelFamilyDrawer()
-}
-func (s *viewState) copyDownloadText(label, value string) {
-	s.copyToClipboard(value, l10n.TRf("downloads.toast.copied", "label", label), l10n.TRf("downloads.toast.copy_failed", "label", label), nil)
-}
-func (s *viewState) openDownloadURL(_, rawURL string) {
-	callIf(strings.HasPrefix(rawURL, "https://"), func() {
-		ui.Current().OpenURLThen(rawURL, func(err error) {
-			callIf(err != nil, func() { s.enqueueErrorToast(l10n.TR("downloads.toast.open_url_failed")) })
-		})
-	})
-}
-func downloadURLError(value string) string {
-	if value == "" {
-		return ""
-	}
-	u, err := url.Parse(trim(value))
-	return pick(err != nil || u.Scheme != "https" || u.Host == "", l10n.TR("downloads.validation.https_url"), "")
-}
-func customModelURLError(value string) string {
-	t := trim(value)
-	return pick(t == "", "", cmp.Or(downloadURLError(t), pick(core.IsSupportedModelURL(t), "", l10n.TR("downloads.validation.model_url"))))
-}
-func catalogHumanSize(bytes int64) string {
-	return pick(bytes <= 0, l10n.TR("downloads.size.unknown"), formatDownloadBytes(bytes))
-}
+const (
+	dlSN, dlSS, dlSW, dlSD, dlSI, dlSA                                                       = design.StateNeutral, design.StateSuccess, design.StateWarning, design.StateDanger, design.StateInfo, design.StateActive
+	downloadsScopeAll, downloadsScopeModels                                                  = downloadsScope(0), downloadsScope(1)
+	hfMirrorOff, hfMirrorBySetting, hfMirrorByEnv                                            = hfMirrorMode(0), hfMirrorMode(1), hfMirrorMode(2)
+	completionNone, completionGoBenchmark, completionDownloadModels, completionViewInstalled = downloadCompletionMode(0), downloadCompletionMode(1), downloadCompletionMode(2), downloadCompletionMode(3)
+	taskSelectionKindEngine, taskSelectionKindModel                                          = taskSelectionKind(0), taskSelectionKind(1)
+)
 
-// Downloads Models Tab & custom URL resolver.
-func (s *viewState) downloadsModelsTab() {
-	st, t := s.ensureDownloadsUI(), design.TokensOf()
+var (
+	dlFill, dlMin0, dlNoSh, dlSingle, dlGrow = s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.SingleLine(true), s.Grow(1)
+	dlFM, dlCtr, dlMaxW, dlTN                = s.Of(dlFill, dlMin0), s.Of(s.Align(s.Center), s.Justify(s.Center)), s.MaxWidth(s.Percent(100)), s.Of(s.FontFeatures("tnum"), dlSingle)
+	dlTR, dlTRf, dlFmt                       = l10n.TR, l10n.TRf, fmt.Sprintf
+	dlLow, dlHas, dlEq, dlTrimSfx            = strings.ToLower, strings.Contains, strings.EqualFold, strings.TrimSuffix
+	polystrataKnownQuantSizes                = []string{"ud-q4_k_m", "ud-q3_k_m", "ud-q2_k_xl", "ud-q3_k_xl", "ud-q4_k_xl", "iq1_m", "q2_0", "iq3_xxs", "iq3_s"}
+	catalogArchMap                           = dlSM{"gemma4-moe": "gemma4", "qwen3.5-moe": "qwen35moe", "qwen3.6-moe": "qwen35moe", "qwen4-moe": "qwen4exp", "lfm2-moe": "lfm2moe", "lfm2.5-moe": "lfm2moe", "flint-moe": "flint"}
+	polystrataPhaseLabelKeys                 = []string{"downloads.polystrata.phase.preflight", "downloads.polystrata.phase.runtime", "downloads.polystrata.phase.setup", "downloads.polystrata.phase.verify"}
+	polystrataModelPhaseLabelKeys            = []string{"downloads.polystrata.phase.preflight", "common.action.download_model", "downloads.polystrata.phase.verify"}
+	downloadFailureStageKeys                 = dlSM{"token": "downloads.failure_stage.token", "listing": "downloads.failure_stage.listing", "download_open": "downloads.failure_stage.download_open", "download_body": "downloads.failure_stage.download_body", "disk_write": "downloads.failure_stage.disk_write", "checksum": "downloads.failure_stage.checksum", "verify": "downloads.failure_stage.checksum"}
+	polystrataStageMap                       = map[string]int{"preflight": 0, "downloading_runtime": 1, "extracting": 1, "setup_engine": 2, "downloading_model": 3, "verifying": 3, "verifying_installation": 3}
+	polystrataModelStageMap                  = map[string]int{"preflight": 0, "downloading_model": 1, "setup_engine": 1, "verifying": 2, "verifying_installation": 2}
+	polystrataTaskKindKeys                   = dlSM{core.ManagedStrataInstallMode: "downloads.strata.task_kind", "polystrata_model": "common.model", "engine": "common.engine", "engine_update": "downloads.kind.engine_update"}
+	dlSkipErrorDetailKeys                    = map[string]bool{"failure_cause": true, "failure_stage": true, "blockers": true, "detail": true, "log_tail": true, "output_tail": true, "output": true, internalErrorScopeKey: true}
+)
+
+func dlRev(k string, on bool, fn func())              { collapseReveal(k, on, 0, fn) }
+func dlErrRev(k string, e *core.ApiError)             { dlRev(k, e != nil, func() { errorView(e) }) }
+func dlWarn(on bool, m string)                        { callIf(on, func() { compactNotice(dlSW, m) }) }
+func dlMutedIf(on bool, x string)                     { callIf(on, func() { mutedCaption(x) }) }
+func dlSecIf(on bool, x string)                       { callIf(on, func() { secondaryCaption(x) }) }
+func dlKeyed(on bool, k string, tr s.Attr, fn func()) { callIf(on, func() { keyedWrap(k, tr, fn) }) }
+func dlSoft(l string, k design.StateKind) dlEl        { return smBadge(l, k, badgeSoft) }
+func dlCleanPtr(p *string) string                     { return cleanMatchPath(emptyText(p)) }
+func (v *viewState) dlLeaveTo(page string, fn func()) { callIf(!v.guardLeaveSettings(page, fn), fn) }
+func dlAny[T any](xs []T, fn func(T) bool) bool       { return slices.ContainsFunc(xs, fn) }
+func dlCall(f func())                                 { callIf(true, f) }
+func dlDo(fns ...func()) func()                       { return func() { dlEach(fns, dlCall) } }
+func dlAct(st string) bool                            { return st == "downloading" }
+func dlNE[T any](a, b []T) []T                        { return pick(len(a) > 0, a, b) }
+func dlF(on bool, it dlFG) dlFG                       { return pick(on, it, dlFG{}) }
+func dlFacts(xs ...dlFG) []dlFG                       { return keepWhere(xs, func(x dlFG) bool { return x.Label != "" }) }
+func dlCI(b dlBld, h string) bool                     { return b.CanDirectDownloadOn(h) || b.CanManagedVenvInstallOn(h) }
+func dlIM(ms ...*dlSM)                                { dlEach(ms, func(m *dlSM) { callIf(*m == nil, func() { *m = dlSM{} }) }) }
+func dlEach[T any](xs []T, fn func(T)) {
+	for _, x := range xs {
+		fn(x)
+	}
+}
+func (v *viewState) dlTaskToast(k string, fn func() (dlTask, *core.ApiError)) {
+	v.workDownload(func() (string, *core.ApiError) { _, e := fn(); return dlTR(k), e })
+}
+func dlCapIf(on bool, x string, c s.Color) {
+	callIf(on, func() { prettyText(x).Style(s.FontSize(design.TokensOf().Type.Caption), s.TextColor(c)) })
+}
+func dlCatBadge(on bool, k, l string, st design.StateKind, w float32) {
+	dlKeyed(on, k, collapseTransition(), func() { b := smBadge(l, st, badgeSoft); callIf(w > 0, func() { b.Style(s.MinWidth(w)) }) })
+}
+func dlBtn(on bool, mk func() dlEl, aria string, dis bool, fn func()) {
+	callIf(on, func() {
+		b := mk().Disabled(dis)
+		dlDo(func() { callIf(aria != "", func() { b.Label(aria) }) }, func() { callIf(fn != nil, func() { b.OnClick(fn) }) })()
+	})
+}
+func dlIconBtn(on bool, mk func(func() *ui.SVG, string) dlEl, ic func() *ui.SVG, tip, aria string, dis bool, fn func()) {
+	dlBtn(on, func() dlEl { return mk(ic, tip) }, aria, dis, fn)
+}
+func dlActBtn(on bool, mk func(string) dlEl, txt, aria string, dis bool, fn func()) {
+	dlBtn(on, func() dlEl { return mk(txt) }, aria, dis, fn)
+}
+func (st *modelResolveState) invalidate(src, tok string) {
+	callIf(st.cancel != nil, func() { st.cancel(); st.cancel = nil })
+	st.reqID, st.source, st.tokenEnv, st.resolving, st.resolved, st.errText = st.reqID+1, src, tok, false, nil, ""
+	mb := st.mailbox
+	callIf(mb != nil, func() { mb.mu.Lock(); mb.latest, mb.pending = st.reqID, nil; mb.mu.Unlock() })
+}
+func (v *viewState) ensureDownloadsUI() *downloadsUIState {
+	def, ms, hf := v.effectiveDownloadSource(), core.DownloadSourceModelScope, core.DownloadSourceHuggingFace
+	callIf(v.downloadsUI == nil, func() { v.downloadsUI = &downloadsUIState{modelSource: def, polystrataModelSource: def} })
+	st := v.downloadsUI
+	dlIM(&st.selectedRelease, &st.selectedPlatform, &st.selectedBuild)
+	pm, cr := &st.polystrataModelSource, &st.customModelResolve
+	dlDo(func() { setIf(&st.modelSource, st.modelSource != ms && st.modelSource != hf, def) }, func() { setIf(pm, *pm != ms && *pm != hf && *pm != "auto", def) }, func() { callIf(*cr == nil, func() { *cr = &modelResolveState{} }) }, func() { callIf((*cr).mailbox == nil, func() { (*cr).mailbox = &modelResolveMailbox{} }) })()
+	return st
+}
+func (v *viewState) downloadsHostPlatform() string {
+	return cmp.Or(trim(v.ensureDownloadsUI().hostPlatform), core.CurrentPlatform())
+}
+func (v *viewState) engineCatalogRegistry() *core.EngineCatalogRegistry {
+	return pick(v.engineCatalog != nil, v.engineCatalog, core.DefaultEngineCatalog())
+}
+func (st *downloadsUIState) openEngineDrawer(f, r, p, b string) {
+	st.modelDrawerOpen, st.engineDrawerOpen, st.engineDrawerFamilyID = false, true, f
+	dlDo(func() { callIf(r != "", func() { st.selectedRelease[f] = r }) }, func() { callIf(p != "", func() { st.selectedPlatform[f] = p }) }, func() { callIf(b != "", func() { st.selectedBuild[f] = b }) })()
+}
+func (st *downloadsUIState) dlSetSrc(src string, c bool) {
+	n := core.NormalizeDownloadSource(src)
+	st.modelSource, st.polystrataModelSource, st.sourceCustomized = n, n, c
+}
+func (st *downloadsUIState) applyDefaultModelSource(s string) { st.dlSetSrc(s, false) }
+func (st *downloadsUIState) setDirectModelSource(s string)    { st.dlSetSrc(s, true) }
+func (v *viewState) remoteEngineUI() *downloadsUIState {
+	st := &v.nodes.remoteEngineSelection
+	dlIM(&st.selectedRelease, &st.selectedBuild, &st.selectedPlatform)
+	return st
+}
+func (sc downloadsScope) includes(k string) bool {
+	return sc != downloadsScopeModels || !isEngineDownloadKind(k)
+}
+func (v *viewState) activeDownloads() []core.RemoteDownloadTask {
+	if v.remoteView() {
+		n := v.activeNode()
+		return visibleRemoteDownloads(n.Downloads, v.nodes.engineUpdateTargets[n.Record.NodeID])
+	}
+	return mapTo(keepWhere(v.downloads, func(d dlTask) bool { return !v.isDownloadDismissed(d) }), func(d dlTask) dlRemTask {
+		return dlRemTask{TaskID: d.TaskId, Kind: d.Kind, Title: cmp.Or(d.DisplayName, d.OutName), Source: d.ModelSource, SourceURL: d.SourceUrl, State: d.State, DownloadedBytes: d.DownloadedBytes, TotalBytes: derefOr(d.TotalBytes), BytesPerSecond: derefOr(d.BytesPerSecond), Percent: cmp.Or(d.OverallPercent, d.Percent), StartedAt: d.StartedAt, FinishedAt: d.FinishedAt}
+	})
+}
+func (v *viewState) activeEngineInstallCount() int {
+	return countWhere(v.activeDownloads(), func(t dlRemTask) bool { return dlAct(t.State) && isEngineDownloadKind(t.Kind) })
+}
+func (v *viewState) downloadsPage() string {
+	act := keepWhere(v.activeDownloads(), func(t dlRemTask) bool { return !terminal(t.State) })
+	he, hm := dlAny(act, func(t dlRemTask) bool { return isEngineDownloadKind(t.Kind) }), dlAny(act, func(t dlRemTask) bool { return !isEngineDownloadKind(t.Kind) })
+	return pick(he && hm, "overview", pick(he, "engines", "models"))
+}
+func (v *viewState) renderActiveDownloadsCard(scope downloadsScope) {
+	dls, t, tt, n := keepWhere(v.activeDownloads(), func(t dlRemTask) bool { return scope.includes(t.Kind) }), design.TokensOf(), tr("downloads.section.tasks"), v.activeNode()
+	hdr := dlDo(func() { ndTxt(tt, t.Type.Section, t.Color.FgPrimary, s.FontWeight(s.Bold)) }, func() { dlSoft(strconv.Itoa(len(dls)), dlSN) })
+	body := dlDo(func() { hRow(t.Space.Rel.Atomic, hdr); cardDivider() }, func() { vStack(0, func() { v.downloadsView(scope) }) })
+	dlRev(pick(v.remoteView(), "active-downloads-card-"+n.Record.NodeID, "active-downloads-card-local"), len(dls) > 0, pick(v.remoteView(), func() { v.renderRemoteDownloadsCard(n, dls) }, func() { cardColumn(t.Space.Rel.Tight, body).Key("library-downloads-card") }))
+}
+func (v *viewState) renderActiveLibraryDrawers() {
+	v.modelEngineDialog()
+	rem, n := v.remoteView(), ndSnap{}
+	callIf(rem, func() { n = v.activeNode() })
+	ndIf(rem, dlDo(func() { v.renderModelDetailDrawer(true, n, nodeAssetScan(n)) }, func() { v.renderEngineDetailDrawer(true, n) }), dlDo(v.standaloneDrawer, v.standaloneStopDialog, func() { v.renderEngineDetailDrawer(false, n) }, func() { v.renderModelDetailDrawer(false, n, inferyard.AssetScan{}) }))
+	v.renderModelFamilyDrawer()
+}
+func (v *viewState) copyDownloadText(lbl, val string) {
+	v.copyToClipboard(val, dlTRf("downloads.toast.copied", "label", lbl), dlTRf("downloads.toast.copy_failed", "label", lbl), nil)
+}
+func (v *viewState) openDownloadURL(_, raw string) {
+	m := dlTR("downloads.toast.open_url_failed")
+	fail := func(e error) { callIf(e != nil, func() { v.enqueueErrorToast(m) }) }
+	callIf(strings.HasPrefix(raw, "https://"), func() { ui.Current().OpenURLThen(raw, fail) })
+}
+func downloadURLError(val string) string {
+	u, err := url.Parse(trim(val))
+	return pick(val == "", "", pick(err != nil || u.Scheme != "https" || u.Host == "", dlTR("downloads.validation.https_url"), ""))
+}
+func customModelURLError(val string) string {
+	t := trim(val)
+	return pick(t == "", "", cmp.Or(downloadURLError(t), pick(core.IsSupportedModelURL(t), "", dlTR("downloads.validation.model_url"))))
+}
+func catalogHumanSize(b int64) string {
+	return pick(b <= 0, dlTR("downloads.size.unknown"), formatDownloadBytes(b))
+}
+func (v *viewState) downloadsModelsTab() {
+	st, t := v.ensureDownloadsUI(), design.TokensOf()
 	vStack(t.Space.Rel.Section, func() {
-		s.renderLocalUnifiedModelCatalog(st)
-		res, urlSig, tokenSig := st.customModelResolve, bindSignal(&st.customModelURL, false), bindSignal(&s.tokenEnv, false)
+		v.renderLocalUnifiedModelCatalog(st)
+		res, urlSig, tokSig := st.customModelResolve, bindSignal(&st.customModelURL, false), bindSignal(&v.tokenEnv, false)
+		syncIn := func(peek bool) (string, string) {
+			raw, tok := pick(peek, urlSig.Peek(), urlSig.Get()), pick(peek, tokSig.Peek(), tokSig.Get())
+			st.customModelURL, v.tokenEnv = raw, tok
+			trm, mb := trim(raw), res.mailbox
+			callIf(res.source != trm || res.tokenEnv != tok, func() { res.invalidate(trm, tok) })
+			mb.mu.Lock()
+			p := mb.pending
+			mb.pending = nil
+			mb.mu.Unlock()
+			callIf(p != nil && p.reqID == res.reqID && p.source == trm && p.tokenEnv == tok, func() { res.resolving, res.resolved, res.errText = false, p.resolved, p.errText })
+			return trm, tok
+		}
 		design.FoldKeyed("downloads-custom-model-url", tr("downloads.models.custom_url_fold"), func() {
-			syncInputs := func(peek bool) (string, string) {
-				rawURL, tokenEnv := pick(peek, urlSig.Peek(), urlSig.Get()), pick(peek, tokenSig.Peek(), tokenSig.Get())
-				st.customModelURL, s.tokenEnv = rawURL, tokenEnv
-				trimmed := trim(rawURL)
-				callIf(res.source != trimmed || res.tokenEnv != tokenEnv, func() { res.invalidate(trimmed, tokenEnv) })
-				res.mailbox.mu.Lock()
-				p := res.mailbox.pending
-				res.mailbox.pending = nil
-				res.mailbox.mu.Unlock()
-				callIf(p != nil && p.reqID == res.reqID && p.source == trimmed && p.tokenEnv == tokenEnv, func() { res.resolving, res.resolved, res.errText = false, p.resolved, p.errText })
-				return trimmed, tokenEnv
-			}
 			vStack(t.Space.Rel.Tight, func() {
-				submit := s.act(func() {
-					trimmed, tokenEnv := syncInputs(true)
-					callIf(!s.busy && trimmed != "" && customModelURLError(trimmed) == "" && tokenNameError(tokenEnv) == "", func() {
-						s.requestModelDownload(localCustomModelDownloadIntent(cmp.Or(pick(res.resolved != nil, derefOr(res.resolved).PinnedURL, ""), trimmed), tokenEnv, res.resolved))
-					})
+				submit := v.act(func() {
+					trm, tok := syncIn(true)
+					in := localCustomModelDownloadIntent(cmp.Or(pick(res.resolved != nil, derefOr(res.resolved).PinnedURL, ""), trm), tok, res.resolved)
+					callIf(!v.busy && trm != "" && customModelURLError(trm) == "" && tokenNameError(tok) == "", func() { v.requestModelDownload(in) })
 				})
 				monoFieldWithSubmit(tr("downloads.models.custom_url_label"), tr("downloads.models.custom_url_desc"), "", customModelURLError(st.customModelURL), &st.customModelURL, submit)
-				design.FoldKeyed("downloads-custom-model-auth", tr("downloads.models.auth_fold"), func() {
-					monoFieldWithSubmit(tr("downloads.models.token_env_label"), tr("downloads.models.token_env_desc"), "", tokenNameError(s.tokenEnv), &s.tokenEnv, submit)
-				})
+				aL, aD := tr("downloads.models.token_env_label"), tr("downloads.models.token_env_desc")
+				design.FoldKeyed("downloads-custom-model-auth", tr("downloads.models.auth_fold"), func() { monoFieldWithSubmit(aL, aD, "", tokenNameError(v.tokenEnv), &v.tokenEnv, submit) })
 				ui.Dynamic(func() {
-					trimmed, tokenEnv := syncInputs(false)
-					tokOK := tokenNameError(tokenEnv) == ""
-					dialogActionsRow(func() {
-						outlineButton(tr("downloads.models.resolve_url")).Disabled(s.busy || res.resolving || trimmed == "" || !core.IsResolvableModelURL(trimmed) || !tokOK).OnClick(s.act(func() {
-							callIf(res.mailbox == nil, func() { res.mailbox = &modelResolveMailbox{} })
-							res.invalidate(trimmed, tokenEnv)
-							if s.service == nil {
-								res.errText = l10n.TR("downloads.resolve.service_not_ready")
-								return
-							}
-							reqCtx, cancel := context.WithCancel(s.nodeContext())
+					trm, tok := syncIn(false)
+					tokOK := tokenNameError(tok) == ""
+					onRes := v.act(func() {
+						callIf(res.mailbox == nil, func() { res.mailbox = &modelResolveMailbox{} })
+						res.invalidate(trm, tok)
+						ndIf(v.service == nil, func() { res.errText = dlTR("downloads.resolve.service_not_ready") }, func() {
+							reqCtx, cancel := context.WithCancel(v.nodeContext())
 							res.cancel, res.resolving = cancel, true
-							reqID, mailbox := res.reqID, res.mailbox
+							reqID, mb := res.reqID, res.mailbox
 							go func() {
 								defer cancel()
-								resolved, apiErr := s.service.ResolveModelURL(reqCtx, trimmed, tokenEnv)
-								out := &modelResolveOutcome{reqID: reqID, source: trimmed, tokenEnv: tokenEnv}
-								if apiErr != nil {
-									msg, cause := cmp.Or(apiErr.Message, human(apiErr.Code)), stringDetail(apiErr.Details, "failure_cause")
-									out.errText = pick(cause != "", l10n.TRf("downloads.resolve.error_with_cause", "message", msg, "cause", human(cause)), msg)
-								} else {
-									out.resolved = &resolved
-								}
-								mailbox.mu.Lock()
-								stale := mailbox.latest != reqID
-								setIf(&mailbox.pending, !stale, out)
-								mailbox.mu.Unlock()
-								callIf(!stale && reqCtx.Err() == nil, func() { s.updateViewIfActive(func() {}) })
+								resolved, err := v.service.ResolveModelURL(reqCtx, trm, tok)
+								msg, cause := "", ""
+								callIf(err != nil, func() { msg, cause = cmp.Or(err.Message, human(err.Code)), stringDetail(err.Details, "failure_cause") })
+								out := &modelResolveOutcome{reqID: reqID, source: trm, tokenEnv: tok, resolved: pick(err == nil, &resolved, (*inferyard.ModelResolve)(nil)), errText: pick(err == nil, "", pick(cause != "", dlTRf("downloads.resolve.error_with_cause", "message", msg, "cause", human(cause)), msg))}
+								mb.mu.Lock()
+								stale := mb.latest != reqID
+								setIf(&mb.pending, !stale, out)
+								mb.mu.Unlock()
+								callIf(!stale && reqCtx.Err() == nil, func() { v.updateViewIfActive(ndNoop) })
 							}()
-						}))
-						primaryButton(tr("common.action.download_model")).Label(tr("downloads.models.download_custom_label")).Disabled(s.busy || trimmed == "" || customModelURLError(trimmed) != "" || !tokOK).OnClick(submit)
-					})
-				})
-				ui.DynamicOn(func() bool { syncInputs(false); return res.resolving || res.errText != "" || res.resolved != nil }, func(show bool) {
-					collapseReveal("custom-model-resolution-reveal", show, 0, func() {
-						ui.Dynamic(func() {
-							syncInputs(false)
-							ui.Column().Key("custom-model-resolution-body").Style(style.Width(style.Fill), sizeHeightTransition()).Children(func() {
-								switch {
-								case res.resolving:
-									mutedCaption(tr("downloads.models.resolving"))
-								case res.errText != "":
-									prettyText(res.errText).Style(style.FontSize(t.Type.Caption), style.TextColor(stateCol(design.StateDanger)))
-								case res.resolved != nil:
-									insetColumn("custom-model-resolved-inset", func() {
-										ui.Text(trf("downloads.models.resolved_revision", "revision", res.resolved.Revision)).Selectable().Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"))
-										captionNum(trf("downloads.models.resolved_file", "filename", res.resolved.Filename, "size", catalogHumanSize(derefOr(res.resolved.Bytes))))
-										hRow(t.Space.Rel.Atomic, func() {
-											secondaryCaption(trf("downloads.models.resolved_pinned_url", "url", res.resolved.PinnedURL)).Style(style.Grow(1), style.MinWidth(0)).Selectable()
-											outlineIconButton(remixicon.Copy, tr("downloads.models.copy_pinned_url")).Style(style.NoShrink(true)).OnClick(s.act(func() { s.copyDownloadText(tr("downloads.copy_subject.pinned_url"), res.resolved.PinnedURL) }))
-										})
-									})
-								}
-							})
 						})
 					})
+					resD, dlD := v.busy || res.resolving || trm == "" || !core.IsResolvableModelURL(trm) || !tokOK, v.busy || trm == "" || customModelURLError(trm) != "" || !tokOK
+					rL, dL, dA := tr("downloads.models.resolve_url"), tr("common.action.download_model"), tr("downloads.models.download_custom_label")
+					dialogActionsRow(dlDo(func() { outlineButton(rL).Disabled(resD).OnClick(onRes) }, func() { dlActBtn(true, primaryButton, dL, dA, dlD, submit) }))
 				})
+				rBody := func() {
+					syncIn(false)
+					rOK := func() {
+						r := res.resolved
+						cpPin, pT, cT, rvT, fT := v.act(func() { v.copyDownloadText(tr("downloads.copy_subject.pinned_url"), r.PinnedURL) }), trf("downloads.models.resolved_pinned_url", "url", r.PinnedURL), tr("downloads.models.copy_pinned_url"), trf("downloads.models.resolved_revision", "revision", r.Revision), trf("downloads.models.resolved_file", "filename", r.Filename, "size", catalogHumanSize(derefOr(r.Bytes)))
+						hR := dlDo(func() { secondaryCaption(pT).Style(dlGrow, dlMin0).Selectable() }, func() { outlineIconButton(remixicon.Copy, cT).Style(dlNoSh).OnClick(cpPin) })
+						insetColumn("custom-model-resolved-inset", dlDo(func() { ui.Text(rvT).Selectable().Style(s.FontSize(t.Type.Caption), s.FontFeatures("tnum")) }, func() { captionNum(fT) }, func() { hRow(t.Space.Rel.Atomic, hR) }))
+					}
+					ndCol("custom-model-resolution-body", 0, dlDo(func() { dlMutedIf(res.resolving, tr("downloads.models.resolving")) }, func() { dlCapIf(!res.resolving && res.errText != "", res.errText, stateCol(dlSD)) }, func() { callIf(!res.resolving && res.errText == "" && res.resolved != nil, rOK) }), sizeHeightTransition())
+				}
+				ui.DynamicOn(func() bool { syncIn(false); return res.resolving || res.errText != "" || res.resolved != nil }, func(show bool) { dlRev("custom-model-resolution-reveal", show, func() { ui.Dynamic(rBody) }) })
 			})
 		})
 	}).Key("downloads-models-tab")
 }
-
-// Engine catalog platform/build selection & downloads engines tab.
 func isCUDAEngineBuild(b core.EnginePlatformBuild) bool {
-	return strings.Contains(strings.ToLower(b.Variant+" "+b.Profile), "cuda")
+	return dlHas(dlLow(b.Variant+" "+b.Profile), "cuda")
 }
-func hardwareHasNVIDIAGPU(hw deviceObject) bool {
-	return slices.ContainsFunc(hw.object("gpu").list("devices"), func(raw any) bool {
+func dlHasNVIDIA(x string) bool {
+	return hasAnySubstring(dlLow(x), "nvidia", "geforce", "rtx", "quadro", "tesla")
+}
+func dlSnapHasNVIDIA(raw json.RawMessage) bool {
+	snap, err := parseDeviceSnapshot(raw)
+	return err == nil && snap != nil && dlAny(nodeHardware(snap).object("gpu").list("devices"), func(raw any) bool {
 		g := deviceItem(raw)
-		return strings.EqualFold(trim(g.valueWithMissing("vendor", "")), "nvidia") || hasAnySubstring(strings.ToLower(g.valueWithMissing("name", "")), "nvidia", "geforce", "rtx", "quadro", "tesla")
+		return dlEq(trim(g.valueWithMissing("vendor", "")), "nvidia") || dlHasNVIDIA(g.valueWithMissing("name", ""))
 	})
 }
-func nodePrefersCUDA(node core.NodeSnapshot) bool {
-	if hasAnySubstring(strings.ToLower(node.Record.HardwareSummary), "nvidia", "geforce", "rtx", "quadro", "tesla") {
-		return true
-	}
-	snap, err := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
-	return err == nil && snap != nil && hardwareHasNVIDIAGPU(nodeHardware(snap))
+func nodePrefersCUDA(n core.NodeSnapshot) bool {
+	return dlHasNVIDIA(n.Record.HardwareSummary) || dlSnapHasNVIDIA(n.DeviceSnapshot.Snapshot)
 }
-func (s *viewState) localPrefersCUDA() bool {
-	if rec, ok := core.ParseStarterRecommendation(s.device.Snapshot); ok && rec.Backend == "cuda" {
-		return true
-	}
-	snap, err := parseDeviceSnapshot(s.device.Snapshot)
-	return err == nil && snap != nil && hardwareHasNVIDIAGPU(nodeHardware(snap))
+func (v *viewState) localPrefersCUDA() bool {
+	rec, ok := core.ParseStarterRecommendation(v.device.Snapshot)
+	return (ok && rec.Backend == "cuda") || dlSnapHasNVIDIA(v.device.Snapshot)
 }
 func pickEngineBuildForIDPref(wantID string, builds []core.EnginePlatformBuild, preferCUDA bool) core.EnginePlatformBuild {
-	b, _ := findFirstMatch(builds, func(b core.EnginePlatformBuild) bool { return b.ID == wantID }, func(b core.EnginePlatformBuild) bool { return preferCUDA && isCUDAEngineBuild(b) }, func(core.EnginePlatformBuild) bool { return true })
+	b, _ := findFirstMatch(builds, func(b dlBld) bool { return b.ID == wantID }, func(b dlBld) bool { return preferCUDA && isCUDAEngineBuild(b) }, func(dlBld) bool { return true })
 	return b
 }
-func pickEngineBuildForPlatformPref(st *downloadsUIState, familyID string, rel core.EngineRelease, platform string, preferCUDA bool) core.EnginePlatformBuild {
-	if builds := rel.BuildsForPlatform(platform); len(builds) > 0 {
-		return pickEngineBuildForIDPref(st.selectedBuild[familyID], builds, preferCUDA)
-	}
-	return rel.Builds[0]
+func pickEngineBuildForPlatformPref(st *downloadsUIState, f string, rel dlRel, p string, cuda bool) dlBld {
+	bs := rel.BuildsForPlatform(p)
+	return pick(len(bs) > 0, pickEngineBuildForIDPref(st.selectedBuild[f], bs, cuda), rel.Builds[0])
 }
-func pickEngineBuildForPlatform(st *downloadsUIState, familyID string, rel core.EngineRelease, platform string) core.EnginePlatformBuild {
-	return pickEngineBuildForPlatformPref(st, familyID, rel, platform, false)
+func pickEngineBuildForPlatform(st *downloadsUIState, f string, rel core.EngineRelease, p string) core.EnginePlatformBuild {
+	return pickEngineBuildForPlatformPref(st, f, rel, p, false)
 }
 func engineReleaseOptionLabel(rel core.EngineRelease) string {
 	lbl := rel.Version + " · " + core.DistributionLabel(rel.Distribution) + " · " + core.ChannelLabel(rel.Channel)
-	return pick(rel.Recommended, l10n.TRf("downloads.engine_drawer.release_recommended", "label", lbl), lbl)
+	return pick(rel.Recommended, dlTRf("downloads.engine_drawer.release_recommended", "label", lbl), lbl)
 }
-func resolveEngineRelease(wantID string, releases []core.EngineRelease) core.EngineRelease {
-	return orDefault(releases, func(r core.EngineRelease) bool { return r.ID == wantID })
+func resolveEngineRelease(wantID string, rels []core.EngineRelease) core.EngineRelease {
+	return orDefault(rels, func(r dlRel) bool { return r.ID == wantID })
 }
-func resolveEngineReleaseForInstall(wantID string, releases []core.EngineRelease, hostPlatform string) core.EngineRelease {
-	r, _ := findFirstMatch(releases, func(r core.EngineRelease) bool { return r.ID == wantID }, func(r core.EngineRelease) bool {
-		return slices.ContainsFunc(r.Builds, func(b core.EnginePlatformBuild) bool {
-			return b.CanDirectDownloadOn(hostPlatform) || b.CanManagedVenvInstallOn(hostPlatform) || b.AcquireMode == core.EngineAcquireManagedSetup
-		})
-	}, func(core.EngineRelease) bool { return true })
+func resolveEngineReleaseForInstall(wantID string, rels []dlRel, host string) dlRel {
+	okB := func(b dlBld) bool { return dlCI(b, host) || b.AcquireMode == core.EngineAcquireManagedSetup }
+	r, _ := findFirstMatch(rels, func(r dlRel) bool { return r.ID == wantID }, func(r dlRel) bool { return dlAny(r.Builds, okB) }, func(dlRel) bool { return true })
 	return r
 }
-func enginePlatformSummary(rel core.EngineRelease) string {
-	return strings.Join(mapTo(rel.Platforms(), core.PlatformLabel), l10n.TR("common.list_separator"))
+func enginePlatformSummary(rel dlRel) string {
+	return strings.Join(mapTo(rel.Platforms(), core.PlatformLabel), dlTR("common.list_separator"))
 }
-func engineCatalogMeta(fam core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, extra ...string) string {
-	return joinParts(slices.Compact(nonEmptyStrings(append([]string{core.ModelFormatLabel(fam.ModelFormat), core.DistributionLabel(rel.Distribution), rel.Version, core.PlatformLabel(build.Platform), build.Variant}, extra...)...)))
+func engineCatalogMeta(fam dlFam, rel dlRel, b dlBld, ex ...string) string {
+	return joinParts(slices.Compact(nonEmptyStrings(append([]string{core.ModelFormatLabel(fam.ModelFormat), core.DistributionLabel(rel.Distribution), rel.Version, core.PlatformLabel(b.Platform), b.Variant}, ex...)...)))
 }
-func remoteNonInstallableBadge(mode core.EngineAcquireMode) string {
-	return pick(mode == core.EngineAcquireManagedSetup, tr("nodes.lib.cli_setup_badge"), core.AcquireModeLabel(mode))
+func dlEngFam(e dlEng, id string) bool {
+	return e.Family == id || (id == "llama-cpp" && e.Family == "" && dlHas(dlLow(e.Name), "llama"))
 }
-func (s *viewState) isEngineFamilyInstalled(familyID string) bool {
-	return slices.ContainsFunc(s.registry.Engines, func(e core.EngineAsset) bool {
-		return e.Family == familyID || (familyID == "llama-cpp" && e.Family == "" && strings.Contains(strings.ToLower(e.Name), "llama"))
-	})
+func (v *viewState) isEngineFamilyInstalled(id string) bool {
+	return dlAny(v.registry.Engines, func(e dlEng) bool { return dlEngFam(e, id) })
 }
-func (s *viewState) isCatalogEngineBuildInstalled(famID string, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) bool {
-	if !s.isEngineFamilyInstalled(famID) {
-		return false
-	}
+func (v *viewState) isCatalogEngineBuildInstalled(famID string, rel core.EngineRelease, b core.EnginePlatformBuild, host string) bool {
 	norm := func(raw string) string { return strings.TrimPrefix(lowerTrim(raw), "v") }
-	wantVer, checkCUDA, wantCUDA := norm(rel.Version), famID == "llama-cpp" && len(rel.BuildsForPlatform(hostPlatform)) > 1, isCUDAEngineBuild(build)
-	return slices.ContainsFunc(s.registry.Engines, func(eng core.EngineAsset) bool {
-		if eng.Family != famID && !(famID == "llama-cpp" && eng.Family == "" && strings.Contains(strings.ToLower(eng.Name), "llama")) {
-			return false
-		}
-		el := s.eligibility(eng.Name)
-		verOK := wantVer == "" || norm(eng.Version) == wantVer || norm(el.Version) == wantVer || (el.State == core.EngineCheckEligible && norm(el.Release) == wantVer) || strings.Contains(strings.ToLower(eng.Name), wantVer)
-		return verOK && (!checkCUDA || hasAnySubstring(strings.ToLower(eng.Distribution+" "+eng.Path+" "+eng.Name), "cuda") == wantCUDA)
+	wantV, chkCUDA, wantCUDA := norm(rel.Version), famID == "llama-cpp" && len(rel.BuildsForPlatform(host)) > 1, isCUDAEngineBuild(b)
+	return v.isEngineFamilyInstalled(famID) && dlAny(v.registry.Engines, func(e dlEng) bool {
+		el := v.eligibility(e.Name)
+		verOK := wantV == "" || norm(e.Version) == wantV || norm(el.Version) == wantV || (el.State == core.EngineCheckEligible && norm(el.Release) == wantV) || dlHas(dlLow(e.Name), wantV)
+		return dlEngFam(e, famID) && verOK && (!chkCUDA || hasAnySubstring(dlLow(e.Distribution+" "+e.Path+" "+e.Name), "cuda") == wantCUDA)
 	})
 }
-func (s *viewState) isEngineFamilyDownloading(fam core.EngineFamilyCatalog) bool {
-	return slices.ContainsFunc(s.downloads, func(task core.DownloadTask) bool {
-		if task.State != "downloading" {
-			return false
-		}
-		if fam.ID == "polystrata" && task.Kind == "polystrata" {
-			return true
-		}
-		if (task.Kind != "engine" && task.Kind != "engine_install") || !s.downloadTaskInCurrentWorkspace(task) {
-			return false
-		}
-		return strings.HasPrefix(task.RequestedSourceUrl, fam.ID+":") || (fam.ID == "llama-cpp" && (task.DisplayName == "llama-server" || strings.Contains(strings.ToLower(task.SourceUrl), "llama"))) ||
-			slices.ContainsFunc(fam.Releases, func(rel core.EngineRelease) bool {
-				return slices.ContainsFunc(rel.Builds, func(b core.EnginePlatformBuild) bool { return b.PrimaryURL() != "" && task.SourceUrl == b.PrimaryURL() })
-			})
-	})
-}
-func polystrataEngineRequestForBuild(rel core.EngineRelease, build core.EnginePlatformBuild) core.PolystrataSetupRequest {
-	req := core.PolystrataSetupRequest{EngineOnly: true, DisplayVersion: trim(rel.Version), Backend: pick(strings.HasPrefix(build.Platform, "darwin/"), "metal", "cuda")}
-	for _, art := range build.Artifacts {
-		setIf(&req.Source, art.Role == "source", cmp.Or(req.Source, trim(art.URL)))
-		callIf(art.Role == "engine" && req.PrebuiltSource == "", func() { req.PrebuiltSource, req.PrebuiltSHA256 = trim(art.URL), trim(art.SHA256) })
+func (v *viewState) isEngineFamilyDownloading(fam dlFam) bool {
+	hasU := func(u string) bool {
+		okB := func(b dlBld) bool { return b.PrimaryURL() != "" && u == b.PrimaryURL() }
+		return dlAny(fam.Releases, func(r dlRel) bool { return dlAny(r.Builds, okB) })
 	}
+	return dlAny(v.downloads, func(t dlTask) bool {
+		return dlAct(t.State) && ((fam.ID == "polystrata" && t.Kind == "polystrata") || ((t.Kind == "engine" || t.Kind == "engine_install") && v.downloadTaskInCurrentWorkspace(t) && (strings.HasPrefix(t.RequestedSourceUrl, fam.ID+":") || (fam.ID == "llama-cpp" && (t.DisplayName == "llama-server" || dlHas(dlLow(t.SourceUrl), "llama"))) || hasU(t.SourceUrl))))
+	})
+}
+func polystrataEngineRequestForBuild(rel core.EngineRelease, b core.EnginePlatformBuild) core.PolystrataSetupRequest {
+	req := core.PolystrataSetupRequest{EngineOnly: true, DisplayVersion: trim(rel.Version), Backend: pick(strings.HasPrefix(b.Platform, "darwin/"), "metal", "cuda")}
+	dlEach(b.Artifacts, func(a core.EngineArtifact) {
+		setIf(&req.Source, a.Role == "source", cmp.Or(req.Source, trim(a.URL)))
+		callIf(a.Role == "engine" && req.PrebuiltSource == "", func() { req.PrebuiltSource, req.PrebuiltSHA256 = trim(a.URL), trim(a.SHA256) })
+	})
 	return req
 }
-func strataEngineRequestForBuild(rel core.EngineRelease, build core.EnginePlatformBuild) core.StrataSetupRequest {
+func strataEngineRequestForBuild(rel core.EngineRelease, b core.EnginePlatformBuild) core.StrataSetupRequest {
 	req := core.StrataSetupRequest{DisplayVersion: trim(rel.Version)}
-	for _, art := range build.Artifacts {
-		callIf(art.Role == "engine", func() { req.TerminalURL, req.TerminalSHA256 = trim(art.URL), trim(art.SHA256) })
-		if dir, _ := path.Split(trim(art.URL)); art.Role == "update_feed" && dir != "" {
-			req.FeedURL = strings.TrimSuffix(dir, "/")
-		}
-	}
+	dlEach(b.Artifacts, func(a core.EngineArtifact) {
+		callIf(a.Role == "engine", func() { req.TerminalURL, req.TerminalSHA256 = trim(a.URL), trim(a.SHA256) })
+		dir, _ := path.Split(trim(a.URL))
+		setIf(&req.FeedURL, a.Role == "update_feed" && dir != "", dlTrimSfx(dir, "/"))
+	})
 	return req
 }
-func (s *viewState) startLocalEngineDownload(fam core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) (kind string, active bool, fn func()) {
-	switch {
-	case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
-		busy := slices.ContainsFunc(s.downloads, func(t core.DownloadTask) bool {
-			return t.State == "downloading" && (t.Kind == "polystrata" || t.Kind == core.ManagedStrataInstallMode)
-		})
-		return "install", busy, func() {
-			s.workDownload(func() (string, *core.ApiError) {
-				if fam.ID == inferyard.StrataFamily {
-					_, e := s.service.CreateStrataSetup(strataEngineRequestForBuild(rel, build), nil)
-					return l10n.TR("downloads.toast.queued"), e
-				}
-				_, e := s.service.CreatePolystrataSetup(polystrataEngineRequestForBuild(rel, build))
-				return l10n.TR("downloads.toast.polystrata_started"), e
-			})
-		}
-	case build.CanManagedVenvInstallOn(hostPlatform):
-		return "install", s.isEngineFamilyDownloading(fam), func() {
-			req := core.ManagedEngineInstallRequest{Family: fam.ID, ReleaseID: rel.ID, BuildID: build.ID}
-			s.workDownload(func() (string, *core.ApiError) {
-				_, e := s.service.CreateManagedEngineInstall(s.ctx, req)
-				return l10n.TR("downloads.toast.queued"), e
-			})
-		}
-	case build.CanDirectDownloadOn(hostPlatform):
-		src := build.PrimaryURL()
-		dl := src != "" && slices.ContainsFunc(s.downloads, func(t core.DownloadTask) bool {
-			return t.Kind == "engine" && t.State == "downloading" && t.SourceUrl == src && s.downloadTaskInCurrentWorkspace(t)
-		})
-		return "download", dl, func() {
-			callIf(downloadURLError(src) == "", func() {
-				s.workDownload(func() (string, *core.ApiError) {
-					_, e := s.service.CreateEngineDownload(src, "")
-					return l10n.TR("downloads.toast.queued"), e
-				})
-			})
-		}
-	case build.PrimaryURL() != "":
-		return "link", false, func() { s.openDownloadURL(fam.Name, build.PrimaryURL()) }
+func (v *viewState) startLocalEngineDownload(fam dlFam, rel dlRel, b dlBld, host string) (string, bool, func()) {
+	q := func(k string, fn func() (dlTask, *core.ApiError)) func() { return func() { v.dlTaskToast(k, fn) } }
+	if b.AcquireMode == core.EngineAcquireManagedSetup && (b.Platform == host || b.Platform == "any") {
+		sm := core.ManagedStrataInstallMode
+		isB := func(t dlTask) bool { return dlAct(t.State) && (t.Kind == "polystrata" || t.Kind == sm) }
+		sR, pR := strataEngineRequestForBuild(rel, b), polystrataEngineRequestForBuild(rel, b)
+		onS, onP := q("downloads.toast.queued", func() (dlTask, *core.ApiError) { return v.service.CreateStrataSetup(sR, nil) }), q("downloads.toast.polystrata_started", func() (dlTask, *core.ApiError) { return v.service.CreatePolystrataSetup(pR) })
+		return "install", dlAny(v.downloads, isB), pick(fam.ID == inferyard.StrataFamily, onS, onP)
 	}
-	return "", false, nil
+	if b.CanManagedVenvInstallOn(host) {
+		req := core.ManagedEngineInstallRequest{Family: fam.ID, ReleaseID: rel.ID, BuildID: b.ID}
+		return "install", v.isEngineFamilyDownloading(fam), q("downloads.toast.queued", func() (dlTask, *core.ApiError) { return v.service.CreateManagedEngineInstall(v.ctx, req) })
+	}
+	src := b.PrimaryURL()
+	if b.CanDirectDownloadOn(host) {
+		inW := v.downloadTaskInCurrentWorkspace
+		isD := func(t dlTask) bool { return t.Kind == "engine" && dlAct(t.State) && t.SourceUrl == src && inW(t) }
+		goD := q("downloads.toast.queued", func() (dlTask, *core.ApiError) { return v.service.CreateEngineDownload(src, "") })
+		return "download", src != "" && dlAny(v.downloads, isD), func() { callIf(downloadURLError(src) == "", goD) }
+	}
+	return pick(src != "", "link", ""), false, pick(src != "", func() { v.openDownloadURL(fam.Name, src) }, (func())(nil))
 }
-func catalogEngineStatusBadgeMinWidth() float32 {
+func dlEngBadgeW() float32 {
 	t := design.TokensOf()
 	return dotBadgeMinWidth(ui.Current().Theme().Rem(.86), 2*t.Space.Rel.Tight+2, tr("downloads.badge.installing"), tr("downloads.badge.installed"), tr("common.badge.linked"))
 }
-func catalogStatusBadge(key, label string, kind design.StateKind, minW float32) {
-	keyedWrap(key, collapseTransition(), func() {
-		b := smBadge(label, kind, badgeSoft)
-		callIf(minW > 0, func() { b.Style(style.MinWidth(minW)) })
-	}).Style(style.AlignSelf(style.Center))
+func (v *viewState) catalogHomepageBtn(fam dlFam, rel dlRel) {
+	hp, lbl := core.EngineFamilyHomepageURL(fam.ID, "", rel.Version, rel.Distribution), trf("downloads.engines.homepage_label", "id", fam.ID)
+	dlIconBtn(hp != "", cardGhostIconButton, remixicon.Globe, lbl, lbl, false, v.act(func() { v.openDownloadURL(fam.Name, hp) }))
 }
-func (s *viewState) catalogHomepageBtn(fam core.EngineFamilyCatalog, rel core.EngineRelease) {
-	if hp := core.EngineFamilyHomepageURL(fam.ID, "", rel.Version, rel.Distribution); hp != "" {
-		lbl := trf("downloads.engines.homepage_label", "id", fam.ID)
-		cardGhostIconButton(remixicon.Globe, lbl).Label(lbl).OnClick(s.act(func() { s.openDownloadURL(fam.Name, hp) }))
+func (v *viewState) renderCatalogEngineRow(sp catalogEngineRowSpec) {
+	t, canO := design.TokensOf(), sp.onOpen != nil
+	row := ui.Row().Key(sp.key).Style(dlFill, s.Align(s.Center), s.Gap(t.Space.Rel.Group), s.Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY), s.Radius(t.Radius.Control))
+	hov, bSt, trFn, recL, oLbl := s.Of(s.Cursor(s.CursorPointer), s.Hover(s.Background(t.Color.SurfaceHover)), s.Pressed(s.Background(t.Color.SurfacePressed))), s.Of(dlGrow, dlMin0, s.Gap(t.Space.Rel.Atomic), sizeHeightTransition()), pick(canO, truncTextNoFocus, truncText), tr("engines.badge.recommended"), cmp.Or(sp.openLabel, sp.fam.Name)
+	dlDo(func() { callIf(sp.selected, func() { row.Style(s.Background(t.Color.AccentSelection)) }) }, func() { callIf(!sp.selected && canO, func() { row.Style(hov) }) }, func() { callIf(canO, func() { row.Role(ui.RoleGroup).Focusable().Label(oLbl).OnClick(sp.onOpen) }) })()
+	titleFn := func() { trFn(sp.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false) }
+	actWrap := func() {
+		aw := ui.Row().Style(dlNoSh, s.Align(s.Center), s.Gap(t.Space.Rel.Tight))
+		callIf(canO, func() { aw.OnClick(ndNoop) })
+		design.TooltipGroup(aw, sp.actions)
 	}
+	topB := dlDo(titleFn, func() { dlCatBadge(sp.showRec, sp.key+"-rec-badge", recL, dlSA, 0) }, sp.statusBadges)
+	bodyC := dlDo(func() { hWrapCenter(t.Space.Rel.Tight, topB) }, sp.metaLine, func() { dlMutedIf(sp.fam.Description != "", sp.fam.Description) })
+	shB := dlDo(func() { callIf(sp.actions != nil, actWrap) }, func() { callIf(canO, func() { decorIcon(remixicon.ChevronRight, 14, t.Color.FgTertiary) }) })
+	row.Children(dlDo(func() { engineIconBox(sp.fam.Name+" "+sp.fam.ID, 36, t.Radius.Control) }, func() { ui.Column().Key(sp.key + "-body").Style(bSt).Children(bodyC) }, func() { hShrink(t.Space.Rel.Tight, shB) }))
 }
-
-type catalogEngineRowSpec struct {
-	key, openLabel                          string
-	selected, showRec                       bool
-	fam                                     core.EngineFamilyCatalog
-	statusBadges, metaLine, onOpen, actions func()
-}
-
-func (s *viewState) renderCatalogEngineRow(spec catalogEngineRowSpec) {
-	t := design.TokensOf()
-	row := ui.Row().Key(spec.key).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY), style.Radius(t.Radius.Control))
-	if spec.selected {
-		row.Style(style.Background(t.Color.AccentSelection))
-	} else if spec.onOpen != nil {
-		row.Style(style.Cursor(style.CursorPointer), style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed)))
-	}
-	callIf(spec.onOpen != nil, func() {
-		row.Role(ui.RoleGroup).Focusable().Label(cmp.Or(spec.openLabel, spec.fam.Name)).OnClick(spec.onOpen)
-	})
-	row.Children(func() {
-		engineIconBox(spec.fam.Name+" "+spec.fam.ID, 36, t.Radius.Control)
-		ui.Column().Key(spec.key+"-body").Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
-			hWrapCenter(t.Space.Rel.Tight, func() {
-				if spec.onOpen != nil {
-					truncTextNoFocus(spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
-				} else {
-					truncText(spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
-				}
-				callIf(spec.showRec, func() {
-					catalogStatusBadge(spec.key+"-rec-badge", tr("engines.badge.recommended"), design.StateActive, 0)
-				})
-				callIf(spec.statusBadges != nil, spec.statusBadges)
-			})
-			callIf(spec.metaLine != nil, spec.metaLine)
-			callIf(spec.fam.Description != "", func() { mutedCaption(spec.fam.Description) })
-		})
-		ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-			callIf(spec.actions != nil, func() {
-				actWrap := ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
-				callIf(spec.onOpen != nil, func() { actWrap.OnClick(func() {}) })
-				design.TooltipGroup(actWrap, spec.actions)
-			})
-			callIf(spec.onOpen != nil, func() { decorIcon(remixicon.ChevronRight, 14, t.Color.FgTertiary) })
-		})
-	})
-}
-func (s *viewState) renderManagedCatalogEngineRow(isRemote bool, node core.NodeSnapshot, assets inferyard.AssetScan, st *downloadsUIState, fam core.EngineFamilyCatalog, platform string, prefersCUDA, showRec bool) {
-	rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], pick(isRemote, fam.Releases, fam.ReleasesForPlatform(platform, false)), platform)
-	build := pickEngineBuildForPlatformPref(st, fam.ID, rel, platform, prefersCUDA)
-	var installed, installing, installable, exactInstalled, isUpgrade, localActive bool
-	var req core.NodeDownloadStartRequest
-	var targetName, localKind string
-	var localRun func()
-	if isRemote {
-		req, targetName, isUpgrade = remoteEngineRequestForTarget(node, fam, rel, build, false, "")
-		hasFam := slices.ContainsFunc(assets.Engines, func(e inferyard.ScannedEngine) bool {
-			return hasAnySubstring(strings.ToLower(e.Path), fam.ID, pick(fam.ID == "llama-cpp", "llama-server", fam.ID))
-		})
-		exactInstalled, installable, installing = remoteEngineExactBuildInstalled(node, fam, rel, build), remoteEngineBuildInstallable(build, platform), remoteDownloadInFlight(node, req.Title, req.SourceURL)
-		installed = exactInstalled || (hasFam && !isUpgrade && len(rel.BuildsForPlatform(platform)) <= 1)
+func (v *viewState) renderManagedCatalogEngineRow(isRem bool, node ndSnap, assets inferyard.AssetScan, st *downloadsUIState, fam dlFam, plat string, prefCUDA, showRec bool) {
+	rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], pick(isRem, fam.Releases, fam.ReleasesForPlatform(plat, false)), plat)
+	b, nd := pickEngineBuildForPlatformPref(st, fam.ID, rel, plat, prefCUDA), &v.nodes
+	installed, installing, installable, exactInst, isUpg, locAct, req, targetName, locKind, locRun := false, false, false, false, false, false, core.NodeDownloadStartRequest{}, "", "", (func())(nil)
+	if isRem {
+		req, targetName, isUpg = remoteEngineRequestForTarget(node, fam, rel, b, false, "")
+		alt := pick(fam.ID == "llama-cpp", "llama-server", fam.ID)
+		hasFam := dlAny(assets.Engines, func(e inferyard.ScannedEngine) bool { return hasAnySubstring(dlLow(e.Path), fam.ID, alt) })
+		exactInst, installable, installing = remoteEngineExactBuildInstalled(node, fam, rel, b), remoteEngineBuildInstallable(b, plat), remoteDownloadInFlight(node, req.Title, req.SourceURL)
+		installed = exactInst || (hasFam && !isUpg && len(rel.BuildsForPlatform(plat)) <= 1)
 	} else {
-		installed, installing = s.isCatalogEngineBuildInstalled(fam.ID, rel, build, platform), s.isEngineFamilyDownloading(fam)
-		localKind, localActive, localRun = s.startLocalEngineDownload(fam, rel, build, platform)
+		installed, installing = v.isCatalogEngineBuildInstalled(fam.ID, rel, b, plat), v.isEngineFamilyDownloading(fam)
+		locKind, locAct, locRun = v.startLocalEngineDownload(fam, rel, b, plat)
 	}
-	s.renderCatalogEngineRow(catalogEngineRowSpec{
-		key: pick(isRemote, "remote-cat-eng-", "downloads-engine-") + fam.ID, selected: pick(isRemote, s.nodes.remoteEngineDetails == fam.ID, st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID),
-		showRec: showRec, fam: fam, openLabel: trf("downloads.engines.versions_urls_label", "id", fam.ID),
-		onOpen: s.act(func() {
-			if isRemote {
-				s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = fam.ID, false, ""
-				st.selectedRelease[fam.ID], st.selectedBuild[fam.ID] = rel.ID, build.ID
-			} else {
-				st.openEngineDrawer(fam.ID, rel.ID, build.Platform, build.ID)
-			}
-		}),
-		statusBadges: func() {
-			k := pick(isRemote, "remote-cat-eng-status-", "cat-eng-status-") + fam.ID
-			switch {
-			case isRemote && installing:
-				catalogStatusBadge(k, tr("downloads.badge.installing"), design.StateActive, catalogEngineStatusBadgeMinWidth())
-			case installed || (!isRemote && installing):
-				catalogStatusBadge(k, tr(pick(installed, "downloads.badge.installed", "downloads.badge.installing")), pick(installed, design.StateSuccess, design.StateActive), catalogEngineStatusBadgeMinWidth())
-			case isRemote && !installable:
-				catalogStatusBadge(k, remoteNonInstallableBadge(build.AcquireMode), design.StateNeutral, 0)
-			}
-		},
-		metaLine: func() {
-			captionNum(pick(isRemote, engineCatalogMeta(fam, rel, build), engineCatalogMeta(fam, rel, build, core.ChannelLabel(rel.Channel), pick(build.TotalBytes() > 0, catalogHumanSize(build.TotalBytes()), "")))).Style(style.MinWidth(0))
-		},
-		actions: func() {
-			s.catalogHomepageBtn(fam, rel)
-			if isRemote {
-				callIf(installable, func() {
-					lbl := remoteEngineActionLabel(isUpgrade)
-					primaryIconButton(remixicon.Download, lbl).Label(lbl + " · " + fam.Name).Disabled(!node.Online || s.busy || installing || exactInstalled).OnClick(s.act(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) }))
-				})
-				return
-			}
-			if localKind == "link" {
-				outlineIconButton(remixicon.ExternalLink, trf("downloads.action.open_download_page_label", "id", fam.ID)).OnClick(s.act(localRun))
-			} else if localKind != "" {
-				btn := primaryIconButton(remixicon.Download, trf("downloads.engines.install_label", "id", fam.ID)).Disabled(localActive || installed || s.busy)
-				callIf(!localActive && !installed, func() { btn.OnClick(s.act(localRun)) })
-			}
-		},
-	})
+	meta := pick(isRem, engineCatalogMeta(fam, rel, b), engineCatalogMeta(fam, rel, b, core.ChannelLabel(rel.Channel), pick(b.TotalBytes() > 0, catalogHumanSize(b.TotalBytes()), "")))
+	onRemO := dlDo(func() { nd.remoteEngineDetails, nd.remoteEngineUpgradeExplicit = fam.ID, false }, func() { nd.remoteEngineUpgradePath = "" }, func() { st.selectedRelease[fam.ID], st.selectedBuild[fam.ID] = rel.ID, b.ID })
+	remL, remF, pIB, oIB, rD := remoteEngineActionLabel(isUpg), v.act(func() { v.requestNodeDownloadWithTarget(node, req, targetName, nil) }), primaryIconButton, outlineIconButton, !node.Online || v.busy || installing || exactInst
+	lP, lI, lD, lF, lOn, rA := trf("downloads.action.open_download_page_label", "id", fam.ID), trf("downloads.engines.install_label", "id", fam.ID), locAct || installed || v.busy, v.act(locRun), pick(!locAct && !installed, v.act(locRun), (func())(nil)), remL+" · "+fam.Name
+	remA, locA := func() { dlIconBtn(installable, pIB, remixicon.Download, remL, rA, rD, remF) }, dlDo(func() { dlIconBtn(locKind == "link", oIB, remixicon.ExternalLink, lP, "", false, lF) }, func() { dlIconBtn(locKind != "" && locKind != "link", pIB, remixicon.Download, lI, "", lD, lOn) })
+	stB := func() {
+		k, bw := pick(isRem, "remote-cat-eng-status-", "cat-eng-status-")+fam.ID, dlEngBadgeW()
+		dlCatBadge(isRem && installing, k, tr("downloads.badge.installing"), dlSA, bw)
+		dlCatBadge(!(isRem && installing) && (installed || (!isRem && installing)), k, tr(pick(installed, "downloads.badge.installed", "downloads.badge.installing")), pick(installed, dlSS, dlSA), bw)
+		dlCatBadge(isRem && !installing && !installed && !installable, k, pick(b.AcquireMode == core.EngineAcquireManagedSetup, tr("nodes.lib.cli_setup_badge"), core.AcquireModeLabel(b.AcquireMode)), dlSN, 0)
+	}
+	v.renderCatalogEngineRow(catalogEngineRowSpec{key: pick(isRem, "remote-cat-eng-", "downloads-engine-") + fam.ID, selected: pick(isRem, nd.remoteEngineDetails == fam.ID, st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID), showRec: showRec, fam: fam, openLabel: trf("downloads.engines.versions_urls_label", "id", fam.ID), onOpen: v.act(func() { ndIf(isRem, onRemO, func() { st.openEngineDrawer(fam.ID, rel.ID, b.Platform, b.ID) }) }), metaLine: func() { captionNum(meta).Style(dlMin0) }, actions: dlDo(func() { v.catalogHomepageBtn(fam, rel) }, pick(isRem, remA, locA)), statusBadges: stB})
 }
-func (s *viewState) downloadsEnginesTab() {
-	st, t, hostPlatform := s.ensureDownloadsUI(), design.TokensOf(), s.downloadsHostPlatform()
-	recommended, prefersCUDA, hasSupportedManaged := s.recommendedEngineFamilies(), s.localPrefersCUDA(), false
-	var managed, externalApps, otherPlatform []core.EngineFamilyCatalog
-	for _, fam := range s.engineCatalogRegistry().Families() {
-		hostRels := fam.ReleasesForPlatform(hostPlatform, false)
-		switch {
-		case len(hostRels) == 0:
-			otherPlatform = append(otherPlatform, fam)
-		case fam.ExternalApp:
-			externalApps = append(externalApps, fam)
-		default:
-			hasSupportedManaged = true
-			show := !s.isEngineFamilyInstalled(fam.ID)
-			if !show {
-				rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], hostRels, hostPlatform)
-				builds := rel.BuildsForPlatform(hostPlatform)
-				show = len(builds) > 1 && slices.ContainsFunc(builds, func(b core.EnginePlatformBuild) bool {
-					return (b.CanDirectDownloadOn(hostPlatform) || b.CanManagedVenvInstallOn(hostPlatform)) && !s.isCatalogEngineBuildInstalled(fam.ID, rel, b, hostPlatform)
-				})
-			}
-			pushIf(&managed, show, fam)
-		}
-	}
+func (v *viewState) downloadsEnginesTab() {
+	st, t, host, instB := v.ensureDownloadsUI(), design.TokensOf(), v.downloadsHostPlatform(), v.isCatalogEngineBuildInstalled
+	rec, prefCUDA, hasSupp, zS, zA := v.recommendedEngineFamilies(), v.localPrefersCUDA(), false, ndSnap{}, inferyard.AssetScan{}
+	var managed, extApps, otherPlat []dlFam
+	dlEach(v.engineCatalogRegistry().Families(), func(fam dlFam) {
+		hrs := fam.ReleasesForPlatform(host, false)
+		pushIf(&otherPlat, len(hrs) == 0, fam)
+		pushIf(&extApps, len(hrs) > 0 && fam.ExternalApp, fam)
+		callIf(len(hrs) > 0 && !fam.ExternalApp, func() {
+			hasSupp = true
+			rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], hrs, host)
+			bs := rel.BuildsForPlatform(host)
+			more := len(bs) > 1 && dlAny(bs, func(b dlBld) bool { return dlCI(b, host) && !instB(fam.ID, rel, b, host) })
+			pushIf(&managed, !v.isEngineFamilyInstalled(fam.ID) || more, fam)
+		})
+	})
 	vStack(t.Space.Rel.Section, func() {
-		collapseReveal("downloads-catalog-engines-section", len(managed) > 0, t.Space.Rel.Tight, func() {
-			heading(tr("library.section.catalog_engines"), 2)
-			design.ApplyMaterial(ui.Column().Style(style.MinWidth(0), style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, t.Card.PaddingX), style.Gap(0)), design.MaterialCard).Children(func() {
-				staggerColumn("downloads-catalog-engines-list", 0, func(items *design.StaggerList) {
-					for i, famCopy := range managed {
-						idx, fam := i, famCopy
-						items.Item("cat-eng-"+fam.ID, func() {
-							callIf(idx > 0, func() { cardDivider() })
-							s.renderManagedCatalogEngineRow(false, core.NodeSnapshot{}, inferyard.AssetScan{}, st, fam, hostPlatform, prefersCUDA, recommended[fam.ID])
-						})
-					}
-				})
+		cP := s.Of(dlFM, s.Padding(t.Space.Inset.ControlY, t.Card.PaddingX), s.Gap(0))
+		mCol := func() {
+			staggerColumn("downloads-catalog-engines-list", 0, func(items *design.StaggerList) {
+				for i, fc := range managed {
+					idx, fam := i, fc
+					items.Item("cat-eng-"+fam.ID, dlDo(func() { ndDiv(idx > 0) }, func() { v.renderManagedCatalogEngineRow(false, zS, zA, st, fam, host, prefCUDA, rec[fam.ID]) }))
+				}
 			})
-		})
-		callIf(len(managed) == 0 && !hasSupportedManaged, func() { secondaryCaption(tr("downloads.engines.none_available")) })
-		callIf(len(externalApps) > 0, func() {
-			groupedSection(tr("downloads.engines.external_apps"), nil, func() {
-				vStack(0, func() {
-					for i, fam := range externalApps {
-						callIf(i > 0, func() { cardDivider() })
-						rel := resolveEngineRelease(st.selectedRelease[fam.ID], fam.ReleasesForPlatform(hostPlatform, false))
-						build := pickEngineBuildForPlatform(st, fam.ID, rel, hostPlatform)
-						s.renderCatalogEngineRow(catalogEngineRowSpec{key: "downloads-ext-" + fam.ID, showRec: recommended[fam.ID], fam: fam, statusBadges: func() {
-							callIf(s.isEngineFamilyInstalled(fam.ID), func() {
-								catalogStatusBadge("cat-ext-status-"+fam.ID, tr("common.badge.linked"), design.StateSuccess, catalogEngineStatusBadgeMinWidth())
-							})
-						}, metaLine: func() { captionNum(engineCatalogMeta(fam, rel, build)) }, actions: func() {
-							outlineIconButton(remixicon.ExternalLink, trf("downloads.engines.open_website_label", "id", fam.ID)).OnClick(s.act(func() { s.openDownloadURL(fam.Name, build.PrimaryURL()) }))
-							outlineIconButton(remixicon.Link, trf("downloads.engines.link_label", "id", fam.ID)).OnClick(s.act(func() { s.openLocalEngineWizard(fam.ID) }))
-						}})
-					}
-				})
-			})
-		})
-		callIf(len(otherPlatform) > 0, func() {
-			design.FoldKeyed("downloads-other-platform-engines", trf("downloads.engines.other_platform_fold", "count", strconv.Itoa(len(otherPlatform))), func() {
-				vStack(0, func() {
-					for i, fam := range otherPlatform {
-						callIf(i > 0, func() { cardDivider() })
-						rel := resolveEngineRelease(st.selectedRelease[fam.ID], fam.Releases)
-						plat := cmp.Or(orDefault(rel.Platforms(), nil), "any")
-						b := orDefault(rel.BuildsForPlatform(plat), nil)
-						setIf(&b, b.ID == "", rel.Builds[0])
-						s.renderCatalogEngineRow(catalogEngineRowSpec{key: "downloads-other-engine-" + fam.ID, selected: st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID, fam: fam, openLabel: trf("downloads.engines.versions_urls_label", "id", fam.ID), onOpen: s.act(func() { st.openEngineDrawer(fam.ID, rel.ID, plat, b.ID) }), metaLine: func() {
-							mutedCaption(joinParts(nonEmptyStrings(core.ModelFormatLabel(fam.ModelFormat), enginePlatformSummary(rel))))
-						}})
-					}
-				})
-			})
-		})
+		}
+		collapseReveal("downloads-catalog-engines-section", len(managed) > 0, t.Space.Rel.Tight, dlDo(func() { heading(tr("library.section.catalog_engines"), 2) }, func() { design.ApplyMaterial(ui.Column().Style(cP), design.MaterialCard).Children(mCol) }))
+		dlSecIf(len(managed) == 0 && !hasSupp, tr("downloads.engines.none_available"))
+		extRows := func() {
+			bw, lk := dlEngBadgeW(), tr("common.badge.linked")
+			for i, fam := range extApps {
+				ndDiv(i > 0)
+				rel := resolveEngineRelease(st.selectedRelease[fam.ID], fam.ReleasesForPlatform(host, false))
+				b := pickEngineBuildForPlatform(st, fam.ID, rel, host)
+				wL, lL, inst, u := trf("downloads.engines.open_website_label", "id", fam.ID), trf("downloads.engines.link_label", "id", fam.ID), v.isEngineFamilyInstalled(fam.ID), b.PrimaryURL()
+				wF, lF := v.act(func() { v.openDownloadURL(fam.Name, u) }), v.act(func() { v.openLocalEngineWizard(fam.ID) })
+				v.renderCatalogEngineRow(catalogEngineRowSpec{key: "downloads-ext-" + fam.ID, showRec: rec[fam.ID], fam: fam, statusBadges: func() { dlCatBadge(inst, "cat-ext-status-"+fam.ID, lk, dlSS, bw) }, metaLine: func() { captionNum(engineCatalogMeta(fam, rel, b)) }, actions: dlDo(func() { outlineIconButton(remixicon.ExternalLink, wL).OnClick(wF) }, func() { outlineIconButton(remixicon.Link, lL).OnClick(lF) })})
+			}
+		}
+		callIf(len(extApps) > 0, func() { groupedSection(tr("downloads.engines.external_apps"), nil, func() { vStack(0, extRows) }) })
+		othRows := func() {
+			for i, fam := range otherPlat {
+				ndDiv(i > 0)
+				rel := resolveEngineRelease(st.selectedRelease[fam.ID], fam.Releases)
+				plat := cmp.Or(orDefault(rel.Platforms(), nil), "any")
+				b := orDefault(rel.BuildsForPlatform(plat), nil)
+				setIf(&b, b.ID == "", rel.Builds[0])
+				mTxt := joinParts(nonEmptyStrings(core.ModelFormatLabel(fam.ModelFormat), enginePlatformSummary(rel)))
+				v.renderCatalogEngineRow(catalogEngineRowSpec{key: "downloads-other-engine-" + fam.ID, selected: st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID, fam: fam, openLabel: trf("downloads.engines.versions_urls_label", "id", fam.ID), onOpen: v.act(func() { st.openEngineDrawer(fam.ID, rel.ID, plat, b.ID) }), metaLine: func() { mutedCaption(mTxt) }})
+			}
+		}
+		oLbl, oFn := trf("downloads.engines.other_platform_fold", "count", strconv.Itoa(len(otherPlat))), func() { vStack(0, othRows) }
+		callIf(len(otherPlat) > 0, func() { design.FoldKeyed("downloads-other-platform-engines", oLbl, oFn) })
 		urlSig := bindSignal(&st.customEngineURL, false)
-		design.FoldKeyed("downloads-custom-engine-url", tr("downloads.engines.custom_url_fold"), func() {
-			vStack(t.Space.Rel.Tight, func() {
-				submit := s.act(func() {
-					st.customEngineURL = urlSig.Peek()
-					if trimmed := trim(st.customEngineURL); !s.busy && trimmed != "" && downloadURLError(trimmed) == "" {
-						s.workDownload(func() (string, *core.ApiError) {
-							_, e := s.service.CreateEngineDownload(trimmed, "")
-							return l10n.TR("downloads.toast.queued"), e
-						})
-					}
-				})
-				monoFieldWithSubmit(tr("downloads.engines.custom_url_label"), "", "", downloadURLError(st.customEngineURL), &st.customEngineURL, submit)
-				ui.Dynamic(func() {
-					st.customEngineURL = urlSig.Get()
-					trimmed := trim(st.customEngineURL)
-					dialogActionsRow(func() {
-						primaryButton(tr("downloads.engines.download_verify")).Disabled(s.busy || trimmed == "" || downloadURLError(trimmed) != "").OnClick(submit)
-					})
-				})
+		submit := v.act(func() {
+			st.customEngineURL = urlSig.Peek()
+			trm := trim(st.customEngineURL)
+			fn := func() (dlTask, *core.ApiError) { return v.service.CreateEngineDownload(trm, "") }
+			callIf(!v.busy && trm != "" && downloadURLError(trm) == "", func() { v.dlTaskToast("downloads.toast.queued", fn) })
+		})
+		custBody := dlDo(func() {
+			monoFieldWithSubmit(tr("downloads.engines.custom_url_label"), "", "", downloadURLError(st.customEngineURL), &st.customEngineURL, submit)
+		}, func() {
+			ui.Dynamic(func() {
+				st.customEngineURL = urlSig.Get()
+				trm, dL := trim(st.customEngineURL), tr("downloads.engines.download_verify")
+				dis := v.busy || trm == "" || downloadURLError(trm) != ""
+				dialogActionsRow(func() { primaryButton(dL).Disabled(dis).OnClick(submit) })
 			})
 		})
+		design.FoldKeyed("downloads-custom-engine-url", tr("downloads.engines.custom_url_fold"), func() { vStack(t.Space.Rel.Tight, custBody) })
 	}).Key("downloads-engines-tab")
 }
-
-// Unified local + remote engine install drawer.
-type remoteDrawerState struct {
-	openSig    *ui.Signal[bool]
-	lastSynced bool
-	onClose    func()
-	gen        uint64
-}
-
-func (s *viewState) syncRemoteDrawerOpen(key string, isOpen bool, onClose func()) *ui.Signal[bool] {
-	st := pageWindowState("remote-drawer:"+key, func() remoteDrawerState {
-		return remoteDrawerState{openSig: ui.NewSignal(isOpen).OwnedWrite(), lastSynced: isOpen}
-	})
-	if st == nil {
-		return ui.NewSignal(isOpen).OwnedWrite()
+func (v *viewState) dlDrawerOpen(isRem bool, rKey, lKey, title string, valid bool, locFlag *bool, onRemClose func()) (*ui.Signal[bool], bool) {
+	if !isRem {
+		setIf(locFlag, !valid, false)
+		sig := bindSignal(locFlag, true)
+		callIf(!*locFlag, func() { drawerSig(sig, drawerOptions{Key: lKey, Label: title, Title: title}, nil) })
+		return sig, *locFlag
 	}
-	callIf(st.openSig == nil, func() { st.openSig, st.lastSynced = ui.NewSignal(isOpen).OwnedWrite(), isOpen })
+	mk := func() *ui.Signal[bool] { return ui.NewSignal(valid).OwnedWrite() }
+	st := pageWindowState("remote-drawer:"+rKey, func() remoteDrawerState { return remoteDrawerState{openSig: mk(), lastSynced: valid} })
+	if st == nil {
+		return mk(), true
+	}
+	callIf(st.openSig == nil, func() { st.openSig, st.lastSynced = mk(), valid })
 	st.gen++
 	myGen := st.gen
-	st.onClose, st.lastSynced = onClose, isOpen
+	st.onClose, st.lastSynced = onRemClose, valid
 	ui.OnCleanup(func() { callIf(st.gen == myGen, func() { st.onClose = nil }) })
-	callIf(st.openSig.Peek() != isOpen, func() { st.openSig.Set(isOpen) })
-	watchChanges(st.openSig.Get, func(next, _ bool) {
-		callIf(next != st.lastSynced, func() { st.lastSynced = next; callIf(!next, s.act(st.onClose)) })
-	})
-	return st.openSig
+	callIf(st.openSig.Peek() != valid, func() { st.openSig.Set(valid) })
+	onChg := func(next bool) { st.lastSynced = next; callIf(!next, v.act(st.onClose)) }
+	watchChanges(st.openSig.Get, func(next, _ bool) { callIf(next != st.lastSynced, func() { onChg(next) }) })
+	return st.openSig, true
 }
-func syncDrawerSelect(stateKey, cur string, onChange func(string)) *string {
-	ptr := pageWindowState(stateKey, func() string { return cur })
-	*ptr = cur
-	sig := bindSignal(ptr, true, onChange)
+func syncDrawerSelect(k, cur string, on func(string)) *string {
+	p := pageWindowState(k, func() string { return cur })
+	*p = cur
+	sig := bindSignal(p, true, on)
 	callIf(sig.Peek() != cur, func() { sig.Set(cur) })
-	return ptr
+	return p
 }
-func (s *viewState) renderEngineDrawerArtifactTile(build core.EnginePlatformBuild, index int, artifact core.EngineArtifact) {
-	t, title, sha, idxStr := design.TokensOf(), cmp.Or(artifact.Label, artifact.Filename), trim(artifact.SHA256), strconv.Itoa(index)
-	cardInsetWell(ui.Column().Key(fmt.Sprintf("downloads-art-%s-%d", build.ID, index)).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-				truncTextMiddle(title, t.Type.Body, 600, t.Color.FgPrimary, false).Style(style.Grow(1), style.MinWidth(0))
-				callIf(artifact.Bytes > 0, func() {
-					captionNum(catalogHumanSize(artifact.Bytes)).Style(style.NoShrink(true), style.SingleLine(true))
+func (v *viewState) dlURLWell(k, title, sz, u, sha, mID, mTip, cpA, opA, opTip, shaRev string, bold, trc, more, shaEn, showSHA, trans bool, cpU, cpS, opU func()) {
+	t := design.TokensOf()
+	col := ui.Column().Key(k).Style(dlFM, s.Gap(pick(trans, t.Space.Rel.Tight, t.Space.Rel.Atomic)), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))
+	callIf(trans, func() { col.Style(sizeHeightTransition()) })
+	fs, fg2, cL, mOpts := s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary), tr("common.copy_url"), moreMenuOptions{ID: mID, Tooltip: mTip, Items: []moreMenuItem{{Label: tr("downloads.action.copy_sha256"), Icon: remixicon.Copy, Disabled: !shaEn, OnClick: cpS}, {Label: opTip, Icon: remixicon.ExternalLink, OnClick: opU}}}
+	sIt, sOp, cpF, opF := []dlFG{{Label: "SHA-256", Value: sha, Monospace: true, SingleLine: true, Copyable: true}}, factGridOptions{MaxCols: 1}, v.act(cpU), v.act(opU)
+	tB := dlDo(func() { balancedText(title).Style(s.FontWeight(s.Bold)) }, func() { callIf(sz != "", func() { captionNum(sz).Style(dlSingle) }) })
+	tM := dlDo(func() { truncTextMiddle(title, t.Type.Body, 600, t.Color.FgPrimary, false).Style(dlGrow, dlMin0) }, func() { callIf(sz != "", func() { captionNum(sz).Style(dlNoSh, dlSingle) }) })
+	tips := dlDo(func() { cardGhostIconButton(remixicon.Copy, cL).Label(cpA).OnClick(cpF) }, func() { callIf(more, func() { moreMenuButton(mOpts) }) }, func() { dlIconBtn(!more, cardGhostIconButton, remixicon.ExternalLink, opTip, opA, false, opF) })
+	at, hB, hM := t.Space.Rel.Atomic, func() { hWrapCenter(t.Space.Rel.Atomic, tB).Style(dlGrow, dlMin0) }, func() { ndRow("", t.Space.Rel.Atomic, tM, dlGrow) }
+	hdr := dlDo(func() { ndIf(bold, hB, hM) }, func() { tooltipRow(at, tips) })
+	shaFn := func() { factGrid(sIt, sOp) }
+	rF, cF := func() { dlRev(shaRev, showSHA, shaFn) }, func() { callIf(showSHA, shaFn) }
+	uF, uM := func() { ndTipTxt(u, u, t.Type.Caption, t.Color.FgSecondary, true).Selectable() }, func() { ui.Text(u).Style(dlMin0, fs, fg2).Selectable() }
+	cardInsetWell(col).Children(dlDo(func() { fillRow(t.Space.Rel.Tight, hdr) }, func() { ndIf(trc, uF, uM) }, func() { ndIf(shaRev != "", rF, cF) }))
+}
+func (v *viewState) renderEngineDetailDrawer(isRem bool, node ndSnap) {
+	nd, dTitle := &v.nodes, tr("downloads.engine_drawer.title")
+	isSt := func(r dlRel) bool { return r.Channel == core.ReleaseStable || r.Channel == core.ReleaseLatest }
+	filt := func(rs []dlRel, on bool) []dlRel { return dlNE(pick(on, keepWhere(rs, isSt), rs), rs) }
+	clearRem := dlDo(func() { nd.remoteEngineDetails, nd.remoteEngineUpgradeExplicit = "", false }, func() { nd.remoteEngineUpgradePath = "" })
+	fam, st, host, rID := dlFam{}, pick(isRem, v.remoteEngineUI(), v.ensureDownloadsUI()), pick(isRem, nodeTargetPlatform(node), v.downloadsHostPlatform()), nd.remoteEngineDetails
+	isF := func(c dlFam) bool { return c.ID == rID }
+	callIf(isRem && rID != "", func() { fam, _ = findOne(v.remoteEngineFamilies(node), isF) })
+	callIf(!isRem && st.engineDrawerOpen, func() {
+		f, ok := v.engineCatalogRegistry().FamilyByID(st.engineDrawerFamilyID)
+		setIf(&fam, ok && len(f.Releases) > 0, f)
+	})
+	openSig, show := v.dlDrawerOpen(isRem, "remote-engine-detail-drawer", "downloads-engine-detail-drawer", dTitle, fam.ID != "", &st.engineDrawerOpen, clearRem)
+	callIf(show, func() {
+		hasSt, hasNonSt := dlAny(fam.Releases, isSt), dlAny(fam.Releases, func(r dlRel) bool { return !isSt(r) })
+		rels, rel, plats, actPlat, builds, b := ([]dlRel)(nil), dlRel{}, ([]string)(nil), "", ([]dlBld)(nil), dlBld{}
+		callIf(fam.ID != "" && len(fam.Releases) > 0, func() {
+			rels = filt(fam.Releases, st.drawerStableOnly && (isRem || hasSt))
+			ndIf(isRem, func() {
+				rel, plats, actPlat = resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], rels, host), []string{host}, host
+				builds, b = rel.BuildsForPlatform(host), pickEngineBuildForPlatformPref(st, fam.ID, rel, host, nodePrefersCUDA(node))
+			}, func() {
+				rel = resolveEngineRelease(st.selectedRelease[fam.ID], rels)
+				plats = rel.Platforms()
+				cand, ok := findOne([]string{st.selectedPlatform[fam.ID], host, "any"}, func(c string) bool { return c != "" && slices.Contains(plats, c) })
+				actPlat = pick(ok, cand, orDefault(plats, nil))
+				builds = rel.BuildsForPlatform(actPlat)
+				b = pickEngineBuildForIDPref(st.selectedBuild[fam.ID], builds, actPlat == host && v.localPrefersCUDA())
+			})
+		})
+		hpURL, relURL, priURL := core.EngineFamilyHomepageURL(fam.ID, "", rel.Version, rel.Distribution), cmp.Or(rel.ReleaseURL, fam.ReleasesURL, fam.HomepageURL), b.PrimaryURL()
+		opts := drawerOptions{Key: pick(isRem, "remote-engine-detail-drawer", "downloads-engine-detail-drawer"), Label: dTitle, Title: fam.Name, Subtitle: joinParts(nonEmptyStrings(core.ModelFormatLabel(fam.ModelFormat), rel.Version, pick(isRem, core.PlatformLabel(host), ""))), ID: fam.ID, CopyableID: true, ScrollKey: pick(isRem, "remote-engine-drawer-scroll", "downloads-engine-drawer-scroll"), Width: currentTheme().Space(145)}
+		callIf(fam.ID != "", func() {
+			rTip, cTip, rOn := tr("downloads.engine_drawer.open_release_page"), tr("common.copy_url"), !isRem && relURL != "" && relURL != priURL && relURL != hpURL
+			rFn, cFn := v.act(func() { v.openDownloadURL(fam.Name+" "+rel.Version, relURL) }), v.act(pick(isRem, func() { v.copyNodeText(priURL) }, func() { v.copyDownloadText(tr("downloads.engine_drawer.section.urls"), priURL) }))
+			opts.HeaderToolsKey, opts.HeaderTools = [3]string{hpURL, pick(isRem, "", relURL), priURL}, dlDo(func() { v.catalogHomepageBtn(fam, rel) }, func() { dlIconBtn(rOn, cardGhostIconButton, remixicon.ExternalLink, rTip, "", false, rFn) }, func() { dlIconBtn(priURL != "", cardGhostIconButton, remixicon.Copy, cTip, "", false, cFn) })
+			opts.Footer = pick(isRem, func() {
+				button(tr("common.close")).OnClick(v.act(clearRem))
+				ui.Box().Style(dlGrow)
+				inst := remoteEngineBuildInstallable(b, host)
+				req, tgt, isUpg := remoteEngineRequestForTarget(node, fam, rel, b, nd.remoteEngineUpgradeExplicit, nd.remoteEngineUpgradePath)
+				morphingLabelButton("remote-engine-drawer-cta", design.ButtonPrimary, design.SizeMD, pick(inst, remoteEngineActionLabel(isUpg), pick(b.AcquireMode == core.EngineAcquireManagedSetup, tr("nodes.lib.cli_setup_badge"), core.AcquireModeLabel(b.AcquireMode)))).Disabled(!inst || !node.Online || v.busy || remoteEngineExactBuildInstalled(node, fam, rel, b) || remoteDownloadInFlight(node, req.Title, req.SourceURL)).OnClick(v.act(func() { callIf(inst, func() { v.requestNodeDownloadWithTarget(node, req, tgt, nil) }) }))
+			}, func() {
+				regL, regA, regF := tr("common.action.register_local_engine"), trf("downloads.engine_drawer.register_local_label", "id", fam.ID), v.act(func() { st.engineDrawerOpen = false; v.openLocalEngineWizard(fam.ID) })
+				dlKeyed(fam.SupportsWizard, "engine-drawer-register-btn", siblingPositionTransition(), func() { dlActBtn(true, outlineButton, regL, regA, false, regF) })
+				ui.Box().Style(dlGrow)
+				kind, active, run := v.startLocalEngineDownload(fam, rel, b, host)
+				callIf(kind != "", func() {
+					isLk, isIn := kind == "link", !active && kind != "link" && v.isCatalogEngineBuildInstalled(fam.ID, rel, b, host)
+					vr, lbl := pick(isLk, design.ButtonOutline, pick(isIn, design.ButtonSecondary, design.ButtonPrimary)), tr(pick(isLk, "downloads.action.open_download_page", pick(active, pick(kind == "download", "downloads.action.downloading", "downloads.action.installing"), pick(isIn, "downloads.starter.cta.ready", "downloads.engine_drawer.install_version"))))
+					aria, dis := trf(pick(isLk, "downloads.action.open_download_page_label", "downloads.engine_drawer.install_version_label"), "id", fam.ID), !isLk && (active || isIn || v.busy)
+					onC := pick(isLk, v.act(run), pick(active || isIn, (func())(nil), v.act(func() { setIf(&st.engineDrawerOpen, kind == "install", false); run() })))
+					mk := func() dlEl { return morphingLabelButton("engine-drawer-primary-cta", vr, design.SizeMD, lbl) }
+					keyedWrap("engine-drawer-primary-cta-wrap", siblingPositionTransition(), func() { dlBtn(true, mk, aria, dis, onC) })
 				})
 			})
-			tooltipRow(t.Space.Rel.Atomic, func() {
-				cardGhostIconButton(remixicon.Copy, tr("common.copy_url")).Label(trf("downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", idxStr)).OnClick(s.act(func() { s.copyDownloadText(tr("downloads.engine_drawer.section.urls"), artifact.URL) }))
-				if sha != "" {
-					moreMenuButton(moreMenuOptions{ID: fmt.Sprintf("eng-art-more-%s-%d", build.ID, index), Tooltip: tr("common.more") + " · " + title, Items: []moreMenuItem{
-						{Label: tr("downloads.action.copy_sha256"), Icon: remixicon.Copy, OnClick: func() { s.copyDownloadText("SHA-256", sha) }},
-						{Label: tr("downloads.engine_drawer.btn.open_link"), Icon: remixicon.ExternalLink, OnClick: func() { s.openDownloadURL(title, artifact.URL) }},
-					}})
-				} else {
-					cardGhostIconButton(remixicon.ExternalLink, tr("downloads.engine_drawer.btn.open_link")).Label(trf("downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", idxStr)).OnClick(s.act(func() { s.openDownloadURL(title, artifact.URL) }))
+		})
+		drawerSig(openSig, opts, func(panel dlEl) {
+			callIf(isRem, func() { panel.Key("remote-engine-drawer") })
+			t, fid := design.TokensOf(), fam.ID
+			desc, dSt := pick(isRem, func(x string) dlEl { return ui.Text(x) }, prettyText), s.Of(s.FontSize(t.Type.Body), s.TextColor(t.Color.FgSecondary))
+			callIf(fam.Description != "", func() { desc(fam.Description).Style(dSt) })
+			dSel := func(rk, fk, sk, nk, cur string, on bool, os []ndOpt, fn func(string)) {
+				dlRev(rk+fid, on, func() {
+					sP := syncDrawerSelect(sk+fid, cur, fn)
+					studioSelectField(studioSelectFieldSpec[string]{Key: fk + fid, Name: tr(nk), Selected: sP, Options: os})
+				})
+			}
+			vStack(t.Space.Rel.Tight, func() {
+				onSt := func(next bool) {
+					nr := resolveEngineRelease(st.selectedRelease[fid], filt(fam.Releases, next))
+					callIf(nr.ID != st.selectedRelease[fid], func() { st.selectedRelease[fid], st.selectedBuild[fid] = nr.ID, "" })
 				}
+				dlRev("engine-drawer-stable-"+fid, hasSt && hasNonSt, dlDo(func() { bindSignal(&st.drawerStableOnly, true, onSt) }, func() { studioSwitch(&st.drawerStableOnly, tr("downloads.engine_drawer.stable_only")) }))
+				relOpts := mapTo(rels, func(c dlRel) ndOpt { return ndOpt{Value: c.ID, Label: engineReleaseOptionLabel(c)} })
+				dSel("engine-drawer-ver-field-", "downloads-drawer-ver-", "downloads-drawer-ver-sel-", "downloads.engine_drawer.select_version", rel.ID, len(rels) > 1, relOpts, func(next string) { st.selectedRelease[fid], st.selectedBuild[fid] = next, "" })
+				dlRev("engine-drawer-plat-field-"+fid, len(plats) > 1, func() {
+					osI := func(p string) func() { return func() { renderBrandOSIcon(p, 14, t.Color.FgPrimary) } }
+					pOpts := mapTo(plats, func(p string) richSelectOption[string] {
+						return richSelectOption[string]{Value: p, Label: core.PlatformLabel(p), Leading: osI(p)}
+					})
+					richSelectField("downloads-drawer-plat-"+fid, tr("downloads.engine_drawer.select_platform"), "", syncDrawerSelect("downloads-drawer-plat-sel-"+fid, actPlat, func(next string) { st.selectedPlatform[fid], st.selectedBuild[fid] = next, "" }), pOpts)
+				})
+				varOpts := mapTo(builds, func(c dlBld) ndOpt {
+					l := cmp.Or(c.Variant, c.ID)
+					setIf(&l, c.Variant != "" && core.ComputeBackendClass(l) == "gpu" && !dlHas(dlLow(l), "gpu"), "GPU · "+l)
+					return ndOpt{Value: c.ID, Label: l}
+				})
+				dSel("engine-drawer-variant-ctrl-", "downloads-drawer-variant-", "downloads-drawer-variant-sel-", "downloads.engine_drawer.select_variant", b.ID, len(builds) > 1, varOpts, func(next string) { st.selectedBuild[fid] = next })
+				chSt := pick(isSt(rel), dlSS, pick(rel.Channel == core.ReleasePreRelease, dlSW, dlSN))
+				svg, _ := resolveBrandBackendIcon(b.Variant)
+				factGridWell(dlFacts(dlFG{Label: tr("downloads.engine_drawer.field.channel"), ValueNode: func() { dlSoft(core.ChannelLabel(rel.Channel), chSt) }}, dlFG{Label: tr("downloads.engine_drawer.field.distribution"), Value: core.DistributionLabel(rel.Distribution)}, dlFG{Label: tr("downloads.engine_drawer.field.platform"), Value: core.PlatformLabel(b.Platform), Leading: func() { renderBrandOSIcon(b.Platform, 14, t.Color.FgPrimary) }, Subtext: pick(len(rel.Platforms()) > 1, enginePlatformSummary(rel), "")}, dlF(b.Variant != "", dlFG{Label: tr("downloads.engine_drawer.field.variant"), Value: b.Variant, Leading: pick(svg != nil, func() { renderBrandBackendIcon(b.Variant, 14, t.Color.FgPrimary) }, (func())(nil))}), dlFG{Label: tr("downloads.engine_drawer.field.acquire_mode"), Value: core.AcquireModeLabel(b.AcquireMode)}, dlF(b.TotalBytes() > 0, dlFG{Label: tr("downloads.engine_drawer.field.total_size"), Value: catalogHumanSize(b.TotalBytes()), Monospace: true})), factGridOptions{MaxCols: 3, MinColWidth: 152})
+				compactNoticeReveal("engine-drawer-platform-mismatch-"+fid, b.Platform != "any" && b.Platform != host, 0, dlSW, trf("downloads.engine_drawer.platform_mismatch", "platform", core.PlatformLabel(host)))
 			})
-		})
-		design.TooltipIfTruncated(ui.Text(artifact.URL).Selectable().Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle(), artifact.URL, artifact.URL, t.Type.Caption, false)
-		callIf(artifact.Role != "release_page" && sha != "", func() {
-			factGrid([]factGridItem{{Label: "SHA-256", Value: sha, Monospace: true, SingleLine: true, Copyable: true}}, factGridOptions{MaxCols: 1})
+			artGrid := func() {
+				for i, art := range b.Artifacts {
+					tl, sha, is := cmp.Or(art.Label, art.Filename), trim(art.SHA256), strconv.Itoa(i)
+					v.dlURLWell(dlFmt("downloads-art-%s-%d", b.ID, i), tl, pick(art.Bytes > 0, catalogHumanSize(art.Bytes), ""), art.URL, sha, dlFmt("eng-art-more-%s-%d", b.ID, i), tr("common.more")+" · "+tl, trf("downloads.engine_drawer.copy_url_label", "buildId", b.ID, "index", is), trf("downloads.engine_drawer.open_link_label", "buildId", b.ID, "index", is), tr("downloads.engine_drawer.btn.open_link"), "", false, true, sha != "", true, art.Role != "release_page" && sha != "", false, func() { v.copyDownloadText(tr("downloads.engine_drawer.section.urls"), art.URL) }, func() { v.copyDownloadText("SHA-256", sha) }, func() { v.openDownloadURL(tl, art.URL) })
+				}
+			}
+			vStack(t.Space.Rel.Tight, func() {
+				heading(tr(pick(len(b.Artifacts) == 1 && b.Artifacts[0].Role == "release_page", "downloads.engine_drawer.section.urls", "downloads.engine_drawer.section.files")), 3)
+				h := ui.Box().Style(dlFM)
+				gSt := s.Of(dlFM, s.Columns(s.Repeat(pick(len(b.Artifacts) > 1, responsiveColumns(h, 240, 2), 1), s.Fr(1))), s.Gap(t.Space.Rel.Tight))
+				h.Children(func() { ui.Box().Style(gSt).Children(artGrid) })
+			}).Key("engine-drawer-artifacts-" + b.ID).Style(sizeHeightTransition())
+			note, cmd := trim(b.Note), trim(b.InstallCommand)
+			callIf(isRem && cmd != "", func() {
+				root := pick(strings.HasPrefix(host, "windows/"), `$HOME\.inferyard\node\workspace\engines`, `$HOME/.inferyard/node/workspace/engines`)
+				r, ok := findOne(nodeAssetScan(node).Roots, func(r inferyard.ScannedRoot) bool { return r.Kind == "engines" && trim(r.Path) != "" })
+				setIf(&root, ok, strings.TrimRight(trim(r.Path), `\/`))
+				tgt := root + pick(strings.HasPrefix(host, "windows/") || dlHas(root, `\`), `\`, "/") + "polystrata"
+				setIf(&tgt, strings.ContainsAny(tgt, " \t$()"), `"`+tgt+`"`)
+				ph, hit := findOne([]string{`--out .\polystrata`, `--out ./polystrata`}, func(p string) bool { return dlHas(cmd, p) })
+				setIf(&cmd, hit, strings.Replace(cmd, ph, "--out "+tgt, 1))
+			})
+			cmdFn := func() { v.copyCmdWell(cmd, "downloads.action.copy_cmd", "downloads.copy_subject.install_cmd") }
+			collapseReveal("engine-drawer-instructions", note != "" || cmd != "", t.Space.Rel.Tight, dlDo(func() { heading(tr("downloads.engine_drawer.section.instructions"), 3); dlMutedIf(note != "", note) }, func() { callIf(cmd != "", cmdFn) }))
 		})
 	})
 }
-func (s *viewState) renderEngineDetailDrawer(isRemote bool, node core.NodeSnapshot) {
-	drawerTitle, isStable := tr("downloads.engine_drawer.title"), func(r core.EngineRelease) bool {
-		return r.Channel == core.ReleaseStable || r.Channel == core.ReleaseLatest
-	}
-	filterRels := func(rels []core.EngineRelease, stableOnly bool) []core.EngineRelease {
-		out := pick(stableOnly, keepWhere(rels, isStable), rels)
-		return pick(len(out) == 0, rels, out)
-	}
-	clearRemote := func() {
-		s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = "", false, ""
-	}
-	var family core.EngineFamilyCatalog
-	var st *downloadsUIState
-	var openSig *ui.Signal[bool]
-	var hostPlatform, activePlatform string
-	var releases []core.EngineRelease
-	var rel core.EngineRelease
-	var platforms []string
-	var builds []core.EnginePlatformBuild
-	var build core.EnginePlatformBuild
-	if isRemote {
-		if s.nodes.remoteEngineDetails != "" {
-			family, _ = findOne(s.remoteEngineFamilies(node), func(c core.EngineFamilyCatalog) bool { return c.ID == s.nodes.remoteEngineDetails })
-		}
-		openSig, st, hostPlatform = s.syncRemoteDrawerOpen("remote-engine-detail-drawer", family.ID != "", clearRemote), s.remoteEngineUI(), nodeTargetPlatform(node)
-	} else {
-		st, hostPlatform = s.ensureDownloadsUI(), s.downloadsHostPlatform()
-		if st.engineDrawerOpen {
-			if f, ok := s.engineCatalogRegistry().FamilyByID(st.engineDrawerFamilyID); ok && len(f.Releases) > 0 {
-				family = f
-			} else {
-				st.engineDrawerOpen = false
-			}
-		}
-		openSig = bindSignal(&st.engineDrawerOpen, true)
-		if !st.engineDrawerOpen {
-			drawerSig(openSig, drawerOptions{Key: "downloads-engine-detail-drawer", Label: drawerTitle, Title: drawerTitle}, nil)
-			return
-		}
-	}
-	hasStable, hasNonStable := slices.ContainsFunc(family.Releases, isStable), slices.ContainsFunc(family.Releases, func(r core.EngineRelease) bool { return !isStable(r) })
-	if family.ID != "" && len(family.Releases) > 0 {
-		releases = filterRels(family.Releases, st.drawerStableOnly && (isRemote || hasStable))
-		if isRemote {
-			rel, platforms, activePlatform = resolveEngineReleaseForInstall(st.selectedRelease[family.ID], releases, hostPlatform), []string{hostPlatform}, hostPlatform
-			builds, build = rel.BuildsForPlatform(hostPlatform), pickEngineBuildForPlatformPref(st, family.ID, rel, hostPlatform, nodePrefersCUDA(node))
-		} else {
-			rel = resolveEngineRelease(st.selectedRelease[family.ID], releases)
-			platforms = rel.Platforms()
-			activePlatform = orDefault(platforms, nil)
-			if cand, ok := findOne([]string{st.selectedPlatform[family.ID], hostPlatform, "any"}, func(c string) bool { return c != "" && slices.Contains(platforms, c) }); ok {
-				activePlatform = cand
-			}
-			builds = rel.BuildsForPlatform(activePlatform)
-			build = pickEngineBuildForIDPref(st.selectedBuild[family.ID], builds, activePlatform == hostPlatform && s.localPrefersCUDA())
-		}
-	}
-	homepageURL, relURL, primaryURL := core.EngineFamilyHomepageURL(family.ID, "", rel.Version, rel.Distribution), cmp.Or(rel.ReleaseURL, family.ReleasesURL, family.HomepageURL), build.PrimaryURL()
-	opts := drawerOptions{Key: pick(isRemote, "remote-engine-detail-drawer", "downloads-engine-detail-drawer"), Label: drawerTitle, Title: family.Name, Subtitle: joinParts(nonEmptyStrings(core.ModelFormatLabel(family.ModelFormat), rel.Version, pick(isRemote, core.PlatformLabel(hostPlatform), ""))), ID: family.ID, CopyableID: true, ScrollKey: pick(isRemote, "remote-engine-drawer-scroll", "downloads-engine-drawer-scroll"), Width: currentTheme().Space(145)}
-	if family.ID != "" {
-		opts.HeaderToolsKey = [3]string{homepageURL, pick(isRemote, "", relURL), primaryURL}
-		opts.HeaderTools = func() {
-			s.catalogHomepageBtn(family, rel)
-			callIf(!isRemote && relURL != "" && relURL != primaryURL && relURL != homepageURL, func() {
-				cardGhostIconButton(remixicon.ExternalLink, tr("downloads.engine_drawer.open_release_page")).OnClick(s.act(func() { s.openDownloadURL(family.Name+" "+rel.Version, relURL) }))
-			})
-			callIf(primaryURL != "", func() {
-				cardGhostIconButton(remixicon.Copy, tr("common.copy_url")).OnClick(s.act(pick(isRemote, func() { s.copyNodeText(primaryURL) }, func() { s.copyDownloadText(tr("downloads.engine_drawer.section.urls"), primaryURL) })))
-			})
-		}
-		opts.Footer = func() {
-			if isRemote {
-				button(tr("common.close")).OnClick(s.act(clearRemote))
-				ui.Box().Style(style.Grow(1))
-				inst := remoteEngineBuildInstallable(build, hostPlatform)
-				req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, rel, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
-				morphingLabelButton("remote-engine-drawer-cta", design.ButtonPrimary, design.SizeMD, pick(inst, remoteEngineActionLabel(isUpgrade), remoteNonInstallableBadge(build.AcquireMode))).Disabled(!inst || !node.Online || s.busy || remoteEngineExactBuildInstalled(node, family, rel, build) || remoteDownloadInFlight(node, req.Title, req.SourceURL)).OnClick(s.act(func() { callIf(inst, func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) }) }))
-				return
-			}
-			callIf(family.SupportsWizard, func() {
-				keyedWrap("engine-drawer-register-btn", siblingPositionTransition(), func() {
-					outlineButton(tr("common.action.register_local_engine")).Label(trf("downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(s.act(func() { st.engineDrawerOpen = false; s.openLocalEngineWizard(family.ID) }))
-				})
-			})
-			ui.Box().Style(style.Grow(1))
-			kind, active, run := s.startLocalEngineDownload(family, rel, build, hostPlatform)
-			if kind == "" {
-				return
-			}
-			variant, lbl, aria, disabled, onClick := design.ButtonPrimary, tr("downloads.engine_drawer.install_version"), trf("downloads.engine_drawer.install_version_label", "id", family.ID), s.busy, s.act(func() { setIf(&st.engineDrawerOpen, kind == "install", false); run() })
-			switch {
-			case kind == "link":
-				variant, lbl, aria, disabled, onClick = design.ButtonOutline, tr("downloads.action.open_download_page"), trf("downloads.action.open_download_page_label", "id", family.ID), false, s.act(run)
-			case active:
-				lbl, disabled, onClick = tr(pick(kind == "download", "downloads.action.downloading", "downloads.action.installing")), true, nil
-			case s.isCatalogEngineBuildInstalled(family.ID, rel, build, hostPlatform):
-				variant, lbl, disabled, onClick = design.ButtonSecondary, tr("downloads.starter.cta.ready"), true, nil
-			}
-			keyedWrap("engine-drawer-primary-cta-wrap", siblingPositionTransition(), func() {
-				btn := morphingLabelButton("engine-drawer-primary-cta", variant, design.SizeMD, lbl).Disabled(disabled).Label(aria)
-				callIf(onClick != nil, func() { btn.OnClick(onClick) })
-			})
-		}
-	}
-	drawerSig(openSig, opts, func(panel ui.Element) {
-		callIf(isRemote, func() { panel.Key("remote-engine-drawer") })
-		t := design.TokensOf()
-		if family.Description != "" {
-			if isRemote {
-				ui.Text(family.Description).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
-			} else {
-				prettyText(family.Description).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
-			}
-		}
-		drawerSel := func(revKey, fldKey, selKey, nameKey, cur string, show bool, opts []design.NativeSelectOption[string], onChange func(string)) {
-			collapseReveal(revKey+family.ID, show, 0, func() {
-				studioSelectField(studioSelectFieldSpec[string]{Key: fldKey + family.ID, Name: tr(nameKey), Selected: syncDrawerSelect(selKey+family.ID, cur, onChange), Options: opts})
-			})
-		}
-		vStack(t.Space.Rel.Tight, func() {
-			collapseReveal("engine-drawer-stable-"+family.ID, hasStable && hasNonStable, 0, func() {
-				bindSignal(&st.drawerStableOnly, true, func(next bool) {
-					if nextRel := resolveEngineRelease(st.selectedRelease[family.ID], filterRels(family.Releases, next)); nextRel.ID != st.selectedRelease[family.ID] {
-						st.selectedRelease[family.ID], st.selectedBuild[family.ID] = nextRel.ID, ""
-					}
-				})
-				studioSwitch(&st.drawerStableOnly, tr("downloads.engine_drawer.stable_only"))
-			})
-			drawerSel("engine-drawer-ver-field-", "downloads-drawer-ver-", "downloads-drawer-ver-sel-", "downloads.engine_drawer.select_version", rel.ID, len(releases) > 1, mapTo(releases, func(c core.EngineRelease) design.NativeSelectOption[string] {
-				return design.NativeSelectOption[string]{Value: c.ID, Label: engineReleaseOptionLabel(c)}
-			}), func(next string) { st.selectedRelease[family.ID], st.selectedBuild[family.ID] = next, "" })
-			collapseReveal("engine-drawer-plat-field-"+family.ID, len(platforms) > 1, 0, func() {
-				richSelectField("downloads-drawer-plat-"+family.ID, tr("downloads.engine_drawer.select_platform"), "", syncDrawerSelect("downloads-drawer-plat-sel-"+family.ID, activePlatform, func(next string) { st.selectedPlatform[family.ID], st.selectedBuild[family.ID] = next, "" }), mapTo(platforms, func(p string) richSelectOption[string] {
-					return richSelectOption[string]{Value: p, Label: core.PlatformLabel(p), Leading: func() { renderBrandOSIcon(p, 14, t.Color.FgPrimary) }}
-				}))
-			})
-			drawerSel("engine-drawer-variant-ctrl-", "downloads-drawer-variant-", "downloads-drawer-variant-sel-", "downloads.engine_drawer.select_variant", build.ID, len(builds) > 1, mapTo(builds, func(c core.EnginePlatformBuild) design.NativeSelectOption[string] {
-				lbl := cmp.Or(c.Variant, c.ID)
-				setIf(&lbl, c.Variant != "" && core.ComputeBackendClass(lbl) == "gpu" && !strings.Contains(strings.ToLower(lbl), "gpu"), "GPU · "+lbl)
-				return design.NativeSelectOption[string]{Value: c.ID, Label: lbl}
-			}), func(next string) { st.selectedBuild[family.ID] = next })
-			chState := pick(isStable(rel), design.StateSuccess, pick(rel.Channel == core.ReleasePreRelease, design.StateWarning, design.StateNeutral))
-			items := []factGridItem{
-				{Label: tr("downloads.engine_drawer.field.channel"), ValueNode: func() { smBadge(core.ChannelLabel(rel.Channel), chState, badgeSoft) }},
-				{Label: tr("downloads.engine_drawer.field.distribution"), Value: core.DistributionLabel(rel.Distribution)},
-				{Label: tr("downloads.engine_drawer.field.platform"), Value: core.PlatformLabel(build.Platform), Leading: func() { renderBrandOSIcon(build.Platform, 14, t.Color.FgPrimary) }, Subtext: pick(len(rel.Platforms()) > 1, enginePlatformSummary(rel), "")},
-			}
-			callIf(build.Variant != "", func() {
-				svg, _ := resolveBrandBackendIcon(build.Variant)
-				v := build.Variant
-				items = append(items, factGridItem{Label: tr("downloads.engine_drawer.field.variant"), Value: v, Leading: pick(svg != nil, func() { renderBrandBackendIcon(v, 14, t.Color.FgPrimary) }, (func())(nil))})
-			})
-			items = append(items, factGridItem{Label: tr("downloads.engine_drawer.field.acquire_mode"), Value: core.AcquireModeLabel(build.AcquireMode)})
-			pushIf(&items, build.TotalBytes() > 0, factGridItem{Label: tr("downloads.engine_drawer.field.total_size"), Value: catalogHumanSize(build.TotalBytes()), Monospace: true})
-			factGridWell(items, factGridOptions{MaxCols: 3, MinColWidth: 152})
-			compactNoticeReveal("engine-drawer-platform-mismatch-"+family.ID, build.Platform != "any" && build.Platform != hostPlatform, 0, design.StateWarning, trf("downloads.engine_drawer.platform_mismatch", "platform", core.PlatformLabel(hostPlatform)))
-		})
-		vStack(t.Space.Rel.Tight, func() {
-			heading(tr(pick(len(build.Artifacts) == 1 && build.Artifacts[0].Role == "release_page", "downloads.engine_drawer.section.urls", "downloads.engine_drawer.section.files")), 3)
-			host := ui.Box().Style(style.Width(style.Fill), style.MinWidth(0))
-			cols := pick(len(build.Artifacts) > 1, responsiveColumns(host, 240, 2), 1)
-			host.Children(func() {
-				ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Tight)).Children(func() {
-					for i, art := range build.Artifacts {
-						s.renderEngineDrawerArtifactTile(build, i, art)
-					}
-				})
-			})
-		}).Key("engine-drawer-artifacts-" + build.ID).Style(sizeHeightTransition())
-		note, cmd := trim(build.Note), trim(build.InstallCommand)
-		if isRemote && cmd != "" {
-			root := pick(strings.HasPrefix(hostPlatform, "windows/"), `$HOME\.inferyard\node\workspace\engines`, `$HOME/.inferyard/node/workspace/engines`)
-			if r, ok := findOne(nodeAssetScan(node).Roots, func(r inferyard.ScannedRoot) bool { return r.Kind == "engines" && trim(r.Path) != "" }); ok {
-				root = strings.TrimRight(trim(r.Path), `\/`)
-			}
-			target := root + pick(strings.HasPrefix(hostPlatform, "windows/") || strings.Contains(root, `\`), `\`, "/") + "polystrata"
-			setIf(&target, strings.ContainsAny(target, " \t$()"), `"`+target+`"`)
-			if ph, ok := findOne([]string{`--out .\polystrata`, `--out ./polystrata`}, func(p string) bool { return strings.Contains(cmd, p) }); ok {
-				cmd = strings.Replace(cmd, ph, "--out "+target, 1)
-			}
-		}
-		collapseReveal("engine-drawer-instructions", note != "" || cmd != "", t.Space.Rel.Tight, func() {
-			heading(tr("downloads.engine_drawer.section.instructions"), 3)
-			callIf(note != "", func() { mutedCaption(note) })
-			callIf(cmd != "", func() { s.copyCmdWell(cmd, "downloads.action.copy_cmd", "downloads.copy_subject.install_cmd") })
-		})
-	})
+func modelSourceSegmented(lbl string, src *string, mirLbl string, on func(string)) {
+	callIf(on != nil && src != nil, func() { bindSignal(src, true, on) })
+	sL, os := tr("downloads.models.source_label"), []ndOpt{{Value: core.DownloadSourceModelScope, Label: cmp.Or(mirLbl, "ModelScope")}, {Value: core.DownloadSourceHuggingFace, Label: "Hugging Face"}}
+	hWrapCenter(design.TokensOf().Space.Rel.Tight, dlDo(func() { secondaryCaption(sL).Style(dlNoSh, dlSingle).Role(ui.RoleNone) }, func() { segmentedControl(lbl, src, os) })).Style(dlMaxW, dlMin0)
 }
-
-// Unified local + remote catalog model drawer & catalog helpers.
-func modelSourceSegmented(label string, source *string, mirrorLabel string, onChange func(string)) {
-	callIf(onChange != nil && source != nil, func() { bindSignal(source, true, onChange) })
-	hWrapCenter(design.TokensOf().Space.Rel.Tight, func() {
-		secondaryCaption(tr("downloads.models.source_label")).Style(style.NoShrink(true), style.SingleLine(true)).Role(ui.RoleNone)
-		segmentedControl(label, source, []design.NativeSelectOption[string]{{Value: core.DownloadSourceModelScope, Label: cmp.Or(mirrorLabel, "ModelScope")}, {Value: core.DownloadSourceHuggingFace, Label: "Hugging Face"}})
-	}).Style(style.MaxWidth(style.Percent(100)), style.MinWidth(0))
-}
-
-type catalogModelDrawerOpts struct {
-	drawerKey, scrollKey, hostPlatform string
-	entry                              core.CatalogEntry
-	source                             *string
-	onSourceChange                     func(string)
-	isRemote                           bool
-	copyURL, copySHA, renderCTA        func(string)
-}
-
-func (s *viewState) renderCatalogModelDrawer(open *bool, opts catalogModelDrawerOpts) {
-	s.renderCatalogModelDrawerSig(bindSignal(open, true), opts)
-}
-func (s *viewState) renderCatalogModelDrawerSig(open *ui.Signal[bool], opts catalogModelDrawerOpts) {
-	entry, title, local, drawerTitle := opts.entry, modelCatalogTitle(opts.entry), !opts.isRemote, tr("downloads.model_drawer.title")
-	isStrataPack := local && entry.Format == "strata_pack"
-	activeURL, activeSourceLabel := modelCatalogSource(entry, *opts.source)
-	versionText, repoURL := cmp.Or(core.PinnedSourceRevision(activeURL), entry.Revision, tr("downloads.model_drawer.auto_resolve")), cmp.Or(modelCatalogRepoURL(activeURL), pick(local, trim(entry.HomepageURL), ""))
-	drawerSig(open, drawerOptions{
-		Key: opts.drawerKey, Label: drawerTitle, Title: cmp.Or(title, drawerTitle), Subtitle: pick(local, entry.Publisher, ""), ID: entry.ID, CopyableID: true, ScrollKey: opts.scrollKey, Width: currentTheme().Space(145),
-		HeaderToolsKey: [2]string{repoURL, pick(isStrataPack, "", activeURL)},
-		HeaderTools: func() {
-			callIf(repoURL != "" && repoURL != activeURL, func() {
-				cardGhostIconButton(remixicon.Globe, tr("downloads.model_drawer.open_repo")).OnClick(s.act(func() { s.openDownloadURL(title, repoURL) }))
-			})
-			callIf(!isStrataPack && activeURL != "", func() {
-				cardGhostIconButton(remixicon.Copy, tr("common.copy_url")).OnClick(s.act(func() { opts.copyURL(activeURL) }))
-			})
-		},
-		Footer: func() {
-			callIf(opts.isRemote, func() { button(tr("common.close")).OnClick(func() { callIf(open != nil, func() { open.Set(false) }) }) })
-			ui.Box().Style(style.Grow(1))
-			callIf(opts.renderCTA != nil, func() { opts.renderCTA(activeURL) })
-		},
-	}, func(ui.Element) {
-		t := design.TokensOf()
-		if entry.MirrorURL != "" || isStrataPack {
-			modelSourceSegmented(tr("downloads.model_drawer.source_label"), opts.source, pick(opts.isRemote, remoteDownloadSourceLabel(core.DownloadSourceModelScope), modelCatalogMirrorLabel(entry)), opts.onSourceChange)
-		} else if entry.Kind == core.CatalogModel && entry.Format != "strata_pack" && trim(entry.MirrorURL) == "" && isHuggingFaceURL(entry.URL) {
-			compactNotice(design.StateWarning, tr("downloads.model_drawer.hf_only_notice"))
-		}
-		callIf(local && entry.Summary != "", func() { mutedCaption(entry.Summary) })
-		var items []factGridItem
-		add := func(ok bool, k, v string, mono bool) {
-			pushIf(&items, ok, factGridItem{Label: tr(k), Value: v, Monospace: mono})
-		}
-		add(true, "downloads.model_drawer.field.format", core.ModelFormatLabel(modelCatalogFormat(entry)), false)
-		add(local && entry.Parameters != "", "downloads.model_drawer.field.parameters", entry.Parameters, true)
-		add(local && entry.Quantization != "", "downloads.model_drawer.field.quantization", entry.Quantization, false)
-		add(true, "downloads.model_drawer.field.engines", modelCatalogEngineLabel(entry), false)
-		items = append(items, factGridItem{Label: tr("downloads.model_drawer.field.platform"), Value: core.PlatformLabel(entry.Platform), Leading: func() { renderBrandOSIcon(entry.Platform, 14, t.Color.FgPrimary) }})
-		add(entry.Bytes > 0, "downloads.model_drawer.field.file_size", catalogHumanSize(entry.Bytes), true)
-		add(local && entry.MinRAMBytes > 0, "downloads.model_drawer.field.recommended_ram", formatDownloadBytes(entry.MinRAMBytes), true)
-		add(local && entry.RecommendedContext > 0, "downloads.model_drawer.field.recommended_context", starterContextShort(entry.RecommendedContext), true)
-		items = append(items, factGridItem{Label: tr("downloads.model_drawer.field.version"), Value: versionText, Monospace: local, SingleLine: true, Copyable: local && versionText != "" && versionText != tr("downloads.model_drawer.auto_resolve")})
-		factGridWell(items, factGridOptions{MaxCols: 3, MinColWidth: 152})
-		callIf(local && entry.Platform != "any" && entry.Platform != opts.hostPlatform, func() {
-			compactNotice(design.StateWarning, trf("downloads.model_drawer.platform_mismatch", "platform", core.PlatformLabel(entry.Platform)))
-		})
-		if isStrataPack {
-			cliPath := "./polystrata/installation.json"
-			if eng, ok := findFirstMatch(s.registry.Engines,
-				func(e core.EngineAsset) bool {
-					return e.Family == "polystrata" && trim(e.Path) != "" && s.eligibility(e.Name).State == core.EngineCheckEligible
-				},
-				func(e core.EngineAsset) bool { return e.Family == "polystrata" && trim(e.Path) != "" }); ok {
+func (v *viewState) renderModelDetailDrawer(isRem bool, node ndSnap, assets inferyard.AssetScan) {
+	st, nd, dTitle := v.ensureDownloadsUI(), &v.nodes, tr("downloads.model_drawer.title")
+	entry, ok := core.CatalogEntryByID(pick(isRem, nd.remoteModelDetails, st.modelDrawerID))
+	openSig, show := v.dlDrawerOpen(isRem, "remote-model-detail-drawer", "downloads-model-detail-drawer", dTitle, ok && entry.Kind == core.CatalogModel, &st.modelDrawerOpen, func() { nd.remoteModelDetails = "" })
+	callIf(show, func() {
+		local, plat, title := !isRem, pick(isRem, nodeTargetPlatform(node), v.downloadsHostPlatform()), modelCatalogTitle(entry)
+		dKey, src, isStrata := pick(isRem, "remote-model-detail-drawer", "downloads-model-detail-drawer"), pick(isRem, &nd.remoteModelSource, &st.modelSource), local && entry.Format == "strata_pack"
+		actURL, actSrcLbl := modelCatalogSource(entry, *src)
+		verTxt, repoURL := cmp.Or(core.PinnedSourceRevision(actURL), entry.Revision, tr("downloads.model_drawer.auto_resolve")), cmp.Or(modelCatalogRepoURL(actURL), pick(local, trim(entry.HomepageURL), ""))
+		cpURL, cpSHA := pick(isRem, v.copyNodeText, func(u string) { v.copyDownloadText(tr("downloads.engine_drawer.section.urls"), u) }), pick(isRem, v.copyNodeText, func(h string) { v.copyDownloadText("SHA-256", h) })
+		rTip, cTip, rOn, cOn := tr("downloads.model_drawer.open_repo"), tr("common.copy_url"), repoURL != "" && repoURL != actURL, !isStrata && actURL != ""
+		rFn, cFn := v.act(func() { v.openDownloadURL(title, repoURL) }), v.act(func() { cpURL(actURL) })
+		ft := dlDo(func() {
+			dlActBtn(isRem, button, tr("common.close"), "", false, func() { callIf(openSig != nil, func() { openSig.Set(false) }) })
+			ui.Box().Style(dlGrow)
+		}, pick(isRem, func() {
+			inst := remoteModelInstalled(assets, title) || remoteModelInstalled(assets, remoteModelURLTitle(entry.URL))
+			onR := v.act(dlDo(func() { nd.remoteModelDetails = "" }, func() { v.requestModelDownload(remoteCatalogEntryDownloadIntent(node, entry, nd.remoteModelSource)) }))
+			dlActBtn(entry.Platform == "any" || entry.Platform == plat, primaryButton, tr("nodes.lib.download_to_node"), "", !node.Online || v.busy || inst || remoteDownloadInFlight(node, title, actURL), onR)
+		}, func() {
+			dl, onL := v.isModelEntryDownloading(entry), v.act(dlDo(func() { st.modelDrawerOpen = false }, func() { v.requestModelDownload(localCatalogEntryDownloadIntent(entry, st.modelSource, actURL)) }))
+			vr, lb := pick(dl, design.ButtonSecondary, design.ButtonPrimary), tr(pick(dl, "downloads.action.downloading", "downloads.model_drawer.download_this"))
+			dlBtn(true, func() dlEl { return morphingLabelButton("model-drawer-download-cta", vr, design.SizeMD, lb) }, trf("downloads.model_drawer.download_this_label", "id", entry.ID), dl || v.busy, pick(!dl, onL, (func())(nil)))
+		}))
+		hTools := dlDo(func() { dlIconBtn(rOn, cardGhostIconButton, remixicon.Globe, rTip, "", false, rFn) }, func() { dlIconBtn(cOn, cardGhostIconButton, remixicon.Copy, cTip, "", false, cFn) })
+		drawerSig(openSig, drawerOptions{Key: dKey, Label: dTitle, Title: cmp.Or(title, dTitle), Subtitle: pick(local, entry.Publisher, ""), ID: entry.ID, CopyableID: true, ScrollKey: pick(isRem, "remote-model-drawer-scroll", "downloads-model-drawer-scroll"), Width: currentTheme().Space(145), HeaderToolsKey: [2]string{repoURL, pick(isStrata, "", actURL)}, Footer: ft, HeaderTools: hTools}, func(dlEl) {
+			t := design.TokensOf()
+			mirL, onSrc, srcL := pick(isRem, remoteDownloadSourceLabel(core.DownloadSourceModelScope), modelCatalogMirrorLabel(entry)), pick(isRem, (func(string))(nil), st.setDirectModelSource), tr("downloads.model_drawer.source_label")
+			hfW, hfM := entry.Kind == core.CatalogModel && entry.Format != "strata_pack" && trim(entry.MirrorURL) == "" && isHuggingFaceURL(entry.URL), tr("downloads.model_drawer.hf_only_notice")
+			ndIf(entry.MirrorURL != "" || isStrata, func() { modelSourceSegmented(srcL, src, mirL, onSrc) }, func() { dlWarn(hfW, hfM) })
+			dlMutedIf(local && entry.Summary != "", entry.Summary)
+			factGridWell(dlFacts(dlFG{Label: tr("downloads.model_drawer.field.format"), Value: core.ModelFormatLabel(modelCatalogFormat(entry))}, dlF(local && entry.Parameters != "", dlFG{Label: tr("downloads.model_drawer.field.parameters"), Value: entry.Parameters, Monospace: true}), dlF(local && entry.Quantization != "", dlFG{Label: tr("downloads.model_drawer.field.quantization"), Value: entry.Quantization}), dlFG{Label: tr("downloads.model_drawer.field.engines"), Value: modelCatalogEngineLabel(entry)}, dlFG{Label: tr("downloads.model_drawer.field.platform"), Value: core.PlatformLabel(entry.Platform), Leading: func() { renderBrandOSIcon(entry.Platform, 14, t.Color.FgPrimary) }}, dlF(entry.Bytes > 0, dlFG{Label: tr("downloads.model_drawer.field.file_size"), Value: catalogHumanSize(entry.Bytes), Monospace: true}), dlF(local && entry.MinRAMBytes > 0, dlFG{Label: tr("downloads.model_drawer.field.recommended_ram"), Value: formatDownloadBytes(entry.MinRAMBytes), Monospace: true}), dlF(local && entry.RecommendedContext > 0, dlFG{Label: tr("downloads.model_drawer.field.recommended_context"), Value: starterContextShort(entry.RecommendedContext), Monospace: true}), dlFG{Label: tr("downloads.model_drawer.field.version"), Value: verTxt, Monospace: local, SingleLine: true, Copyable: local && verTxt != "" && verTxt != tr("downloads.model_drawer.auto_resolve")}), factGridOptions{MaxCols: 3, MinColWidth: 152})
+			dlWarn(local && entry.Platform != "any" && entry.Platform != plat, trf("downloads.model_drawer.platform_mismatch", "platform", core.PlatformLabel(entry.Platform)))
+			ndIf(isStrata, func() {
+				isP := func(e dlEng) bool { return e.Family == "polystrata" && trim(e.Path) != "" }
+				eng, ok := findFirstMatch(v.registry.Engines, func(e dlEng) bool { return isP(e) && v.eligibility(e.Name).State == core.EngineCheckEligible }, isP)
 				p := trim(eng.Path)
-				cliPath = pick(strings.ContainsAny(p, " \t"), fmt.Sprintf("%q", p), p)
-			}
-			heading(tr("downloads.model_drawer.cli_acquire"), 3)
-			s.copyCmdWell(fmt.Sprintf("inferyard model acquire-polystrata --installation %s --family %s --model %s --context %d --model-source %s", cliPath, entry.PolystrataFamily, entry.PolystrataModel, entry.RecommendedContext, *opts.source), "downloads.action.copy_cmd", "downloads.copy_subject.install_cmd")
-			return
-		}
-		heading(tr("downloads.engine_drawer.section.urls"), 3)
-		hasSHA := !(entry.MirrorURL != "" && *opts.source == core.DownloadSourceModelScope) && activeURL == entry.URL && entry.SHA256 != ""
-		cardInsetWell(ui.Column().Key(opts.drawerKey+"-source-inset-"+entry.ID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), sizeHeightTransition())).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-				hWrapCenter(t.Space.Rel.Atomic, func() {
-					balancedText(activeSourceLabel).Style(style.FontWeight(style.Bold))
-					callIf(local && entry.Bytes > 0, func() { captionNum(catalogHumanSize(entry.Bytes)).Style(style.SingleLine(true)) })
-				}).Style(style.Grow(1), style.MinWidth(0))
-				tooltipRow(t.Space.Rel.Atomic, func() {
-					cardGhostIconButton(remixicon.Copy, tr("common.copy_url")).Label(trf("downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(s.act(func() { opts.copyURL(activeURL) }))
-					if opts.isRemote || entry.SHA256 != "" {
-						moreMenuButton(moreMenuOptions{ID: opts.drawerKey + "-source-more-" + entry.ID, Tooltip: tr("common.more") + " · " + entry.ID, Items: []moreMenuItem{
-							{Label: tr("downloads.action.copy_sha256"), Icon: remixicon.Copy, Disabled: !hasSHA, OnClick: func() { opts.copySHA(entry.SHA256) }},
-							{Label: tr("downloads.action.open_link"), Icon: remixicon.ExternalLink, OnClick: func() { s.openDownloadURL(title, activeURL) }},
-						}})
-					} else {
-						cardGhostIconButton(remixicon.ExternalLink, tr("downloads.action.open_link")).Label(trf("downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(s.act(func() { s.openDownloadURL(title, activeURL) }))
-					}
-				})
-			})
-			ui.Text(activeURL).Style(style.MinWidth(0), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary)).Selectable()
-			collapseReveal(opts.drawerKey+"-sha-"+entry.ID, hasSHA, 0, func() {
-				factGrid([]factGridItem{{Label: "SHA-256", Value: entry.SHA256, Monospace: true, SingleLine: true, Copyable: true}}, factGridOptions{MaxCols: 1})
+				cliP := pick(ok, pick(strings.ContainsAny(p, " \t"), dlFmt("%q", p), p), "./polystrata/installation.json")
+				heading(tr("downloads.model_drawer.cli_acquire"), 3)
+				v.copyCmdWell(dlFmt("inferyard model acquire-polystrata --installation %s --family %s --model %s --context %d --model-source %s", cliP, entry.PolystrataFamily, entry.PolystrataModel, entry.RecommendedContext, *src), "downloads.action.copy_cmd", "downloads.copy_subject.install_cmd")
+			}, func() {
+				heading(tr("downloads.engine_drawer.section.urls"), 3)
+				hasSHA := !(entry.MirrorURL != "" && *src == core.DownloadSourceModelScope) && actURL == entry.URL && entry.SHA256 != ""
+				v.dlURLWell(dKey+"-source-inset-"+entry.ID, actSrcLbl, pick(local && entry.Bytes > 0, catalogHumanSize(entry.Bytes), ""), actURL, entry.SHA256, dKey+"-source-more-"+entry.ID, tr("common.more")+" · "+entry.ID, trf("downloads.model_drawer.copy_url_label", "id", entry.ID), trf("downloads.model_drawer.open_link_label", "id", entry.ID), tr("downloads.action.open_link"), dKey+"-sha-"+entry.ID, true, false, isRem || entry.SHA256 != "", hasSHA, hasSHA, true, func() { cpURL(actURL) }, func() { cpSHA(entry.SHA256) }, func() { v.openDownloadURL(title, actURL) })
 			})
 		})
 	})
 }
-func (s *viewState) renderModelDetailDrawer(isRemote bool, node core.NodeSnapshot, assets inferyard.AssetScan) {
-	st := s.ensureDownloadsUI()
-	entry, ok := core.CatalogEntryByID(pick(isRemote, s.nodes.remoteModelDetails, st.modelDrawerID))
-	valid, openSig := ok && entry.Kind == core.CatalogModel, (*ui.Signal[bool])(nil)
-	if isRemote {
-		openSig = s.syncRemoteDrawerOpen("remote-model-detail-drawer", valid, func() { s.nodes.remoteModelDetails = "" })
-	} else {
-		setIf(&st.modelDrawerOpen, !valid, false)
-		openSig = bindSignal(&st.modelDrawerOpen, true)
-		if !st.modelDrawerOpen {
-			title := tr("downloads.model_drawer.title")
-			drawerSig(openSig, drawerOptions{Key: "downloads-model-detail-drawer", Label: title, Title: title}, nil)
-			return
-		}
-	}
-	platform, title := pick(isRemote, nodeTargetPlatform(node), s.downloadsHostPlatform()), modelCatalogTitle(entry)
-	s.renderCatalogModelDrawerSig(openSig, catalogModelDrawerOpts{
-		drawerKey: pick(isRemote, "remote-model-detail-drawer", "downloads-model-detail-drawer"), scrollKey: pick(isRemote, "remote-model-drawer-scroll", "downloads-model-drawer-scroll"), entry: entry, source: pick(isRemote, &s.nodes.remoteModelSource, &st.modelSource), onSourceChange: pick(isRemote, (func(string))(nil), st.setDirectModelSource), hostPlatform: platform, isRemote: isRemote, copyURL: pick(isRemote, s.copyNodeText, func(u string) { s.copyDownloadText(tr("downloads.engine_drawer.section.urls"), u) }), copySHA: pick(isRemote, s.copyNodeText, func(sha string) { s.copyDownloadText("SHA-256", sha) }),
-		renderCTA: func(activeURL string) {
-			if isRemote {
-				installed := remoteModelInstalled(assets, title) || remoteModelInstalled(assets, remoteModelURLTitle(entry.URL))
-				callIf(entry.Platform == "any" || entry.Platform == platform, func() {
-					primaryButton(tr("nodes.lib.download_to_node")).Disabled(!node.Online || s.busy || installed || remoteDownloadInFlight(node, title, activeURL)).OnClick(s.act(func() {
-						s.nodes.remoteModelDetails = ""
-						s.requestModelDownload(remoteCatalogEntryDownloadIntent(node, entry, s.nodes.remoteModelSource))
-					}))
-				})
-				return
-			}
-			dl := s.isModelEntryDownloading(entry)
-			btn := morphingLabelButton("model-drawer-download-cta", pick(dl, design.ButtonSecondary, design.ButtonPrimary), design.SizeMD, tr(pick(dl, "downloads.action.downloading", "downloads.model_drawer.download_this"))).Label(trf("downloads.model_drawer.download_this_label", "id", entry.ID)).Disabled(dl || s.busy)
-			callIf(!dl, func() {
-				btn.OnClick(s.act(func() {
-					st.modelDrawerOpen = false
-					s.requestModelDownload(localCatalogEntryDownloadIntent(entry, st.modelSource, activeURL))
-				}))
-			})
-		},
-	})
+func dlStrataText(m dlMod) string {
+	return dlLow(m.Name + " " + pick(len(m.CoveredPaths) > 0, strings.Join(m.CoveredPaths, " "), m.Path))
 }
-func modelTaskMatchesEntry(task core.DownloadTask, entry core.CatalogEntry) bool {
-	if entry.Format == "strata_pack" {
-		want := "polystrata://" + trim(entry.PolystrataFamily) + "/" + trim(entry.PolystrataModel)
-		return (task.Kind == "polystrata_model" && strings.EqualFold(trim(task.SourceUrl), want)) ||
-			(task.Kind == "polystrata" && task.State == "downloading" && task.RequestedSourceUrl != "" && strings.EqualFold(trim(task.RequestedSourceUrl), want))
-	}
-	return task.Kind == "model" && slices.ContainsFunc([]string{task.SourceUrl, task.RequestedSourceUrl}, func(src string) bool {
-		return src != "" && (src == entry.URL || (entry.MirrorURL != "" && src == entry.MirrorURL))
-	})
+func modelTaskMatchesEntry(t dlTask, e core.CatalogEntry) bool {
+	w := "polystrata://" + trim(e.PolystrataFamily) + "/" + trim(e.PolystrataModel)
+	return pick(e.Format == "strata_pack", (t.Kind == "polystrata_model" && dlEq(trim(t.SourceUrl), w)) || (t.Kind == "polystrata" && dlAct(t.State) && t.RequestedSourceUrl != "" && dlEq(trim(t.RequestedSourceUrl), w)), t.Kind == "model" && dlAny([]string{t.SourceUrl, t.RequestedSourceUrl}, func(x string) bool { return x != "" && (x == e.URL || (e.MirrorURL != "" && x == e.MirrorURL)) }))
 }
 func modelAssetMatchesOutDir(assetPath, outDir string) bool {
-	asset, dir := filepath.Clean(trim(assetPath)), filepath.Clean(trim(outDir))
-	if asset == "" || dir == "" || asset == "." || dir == "." {
-		return false
+	a, d := filepath.Clean(trim(assetPath)), filepath.Clean(trim(outDir))
+	rel, err := filepath.Rel(d, a)
+	return a != "" && d != "" && a != "." && d != "." && err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)))
+}
+func (v *viewState) isModelEntryDownloaded(e core.CatalogEntry) bool {
+	if e.Format == "strata_pack" {
+		_, ok := v.dlFindStrataModel(v.registry, lowerTrim(e.PolystrataFamily), lowerTrim(e.PolystrataModel), true, func(t dlTask, _ dlMod) bool { return modelTaskMatchesEntry(t, e) })
+		return ok
 	}
-	rel, err := filepath.Rel(dir, asset)
-	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)))
+	ms, mOK := v.registry.Models, modelAssetMatchesOutDir
+	hasM := func(d string) bool { return dlAny(ms, func(m dlMod) bool { return m.Available && mOK(m.Path, d) }) }
+	return dlAny(v.downloads, func(t dlTask) bool { return t.State == "done" && modelTaskMatchesEntry(t, e) && hasM(t.OutDir) })
 }
-func (s *viewState) isModelEntryDownloaded(entry core.CatalogEntry) bool {
-	if entry.Format == "strata_pack" {
-		fam, size, availByPath := lowerTrim(entry.PolystrataFamily), lowerTrim(entry.PolystrataModel), map[string]bool{}
-		for _, m := range s.registry.Models {
-			if m.Available && m.Format == "strata_pack" {
-				callIf(cleanMatchPath(m.Path) != "", func() { availByPath[cleanMatchPath(m.Path)] = true })
-				if strataAssetMatches(strings.ToLower(m.Name+" "+pick(len(m.CoveredPaths) > 0, strings.Join(m.CoveredPaths, " "), m.Path)), fam, size) {
-					return true
-				}
-			}
-		}
-		return slices.ContainsFunc(s.downloads, func(t core.DownloadTask) bool {
-			return t.State == "done" && t.ModelConfigPath != nil && modelTaskMatchesEntry(t, entry) && availByPath[cleanMatchPath(*t.ModelConfigPath)]
-		})
-	}
-	return slices.ContainsFunc(s.downloads, func(t core.DownloadTask) bool {
-		return t.State == "done" && modelTaskMatchesEntry(t, entry) && slices.ContainsFunc(s.registry.Models, func(m core.ModelAsset) bool { return m.Available && modelAssetMatchesOutDir(m.Path, t.OutDir) })
-	})
+func (v *viewState) isModelEntryDownloading(e core.CatalogEntry) bool {
+	inW := v.downloadTaskInCurrentWorkspace
+	return dlAny(v.downloads, func(t dlTask) bool { return dlAct(t.State) && modelTaskMatchesEntry(t, e) && inW(t) })
 }
-func (s *viewState) isModelEntryDownloading(entry core.CatalogEntry) bool {
-	return slices.ContainsFunc(s.downloads, func(t core.DownloadTask) bool {
-		return t.State == "downloading" && modelTaskMatchesEntry(t, entry) && s.downloadTaskInCurrentWorkspace(t)
-	})
+func modelCatalogMirrorLabel(e core.CatalogEntry) string { return cmp.Or(e.MirrorLabel, "ModelScope") }
+func modelCatalogSource(e core.CatalogEntry, src string) (string, string) {
+	mir := e.Format != "strata_pack" && src == "modelscope" && e.MirrorURL != ""
+	return pick(e.Format == "strata_pack", e.HomepageURL, pick(mir, e.MirrorURL, e.URL)), pick(e.Format == "strata_pack", pick(src == "modelscope", "ModelScope", "Hugging Face"), pick(mir, modelCatalogMirrorLabel(e), "Hugging Face"))
 }
-func modelCatalogMirrorLabel(entry core.CatalogEntry) string {
-	return cmp.Or(entry.MirrorLabel, "ModelScope")
+func modelCatalogTitle(e core.CatalogEntry) string {
+	title, tS, zh, en := e.Title, dlTrimSfx, l10n.LanguageZhHans, l10n.LanguageEn
+	trK := func(k string) { title = tS(tS(tS(title, dlTR(k)), l10n.T(zh, k)), l10n.T(en, k)) }
+	dlEach([]string{"downloads.model.title_suffix.gguf", "downloads.model.title_suffix.directory", "downloads.model.title_suffix.ninfer"}, trK)
+	return tS(tS(title, " (Directory Model)"), " (NInfer Container)")
 }
-func modelCatalogSource(entry core.CatalogEntry, source string) (string, string) {
-	if entry.Format == "strata_pack" {
-		return entry.HomepageURL, pick(source == "modelscope", "ModelScope", "Hugging Face")
-	}
-	useMirror := source == "modelscope" && entry.MirrorURL != ""
-	return pick(useMirror, entry.MirrorURL, entry.URL), pick(useMirror, modelCatalogMirrorLabel(entry), "Hugging Face")
+func modelCatalogFormat(e core.CatalogEntry) string {
+	return pick(e.Format == "directory" || e.Format == "ninfer" || e.Format == "strata_pack", e.Format, "gguf")
 }
-func modelCatalogTitle(entry core.CatalogEntry) string {
-	title := entry.Title
-	for _, key := range []string{"downloads.model.title_suffix.gguf", "downloads.model.title_suffix.directory", "downloads.model.title_suffix.ninfer"} {
-		title = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(title, l10n.TR(key)), l10n.T(l10n.LanguageZhHans, key)), l10n.T(l10n.LanguageEn, key))
-	}
-	return strings.TrimSuffix(strings.TrimSuffix(title, " (Directory Model)"), " (NInfer Container)")
+func modelCatalogEngineLabel(e core.CatalogEntry) string {
+	return pick(e.Family == "vllm", pick(e.Platform == "darwin/arm64", "vllm-metal", "vLLM"), pick(e.Family == "llama-cpp", pick(hasAnySubstring(dlLow(e.URL), "ptq1_0", "pq2_0"), dlTR("downloads.engine.label.llama_prismml"), "llama.cpp"), engineFamilyTitle(e.Family, e.Family)))
 }
-func modelCatalogFormat(entry core.CatalogEntry) string {
-	return pick(entry.Format == "directory" || entry.Format == "ninfer" || entry.Format == "strata_pack", entry.Format, "gguf")
+func modelCatalogRepoURL(raw string) string {
+	uP, err := url.Parse(raw)
+	u := derefOr(uP)
+	ps := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+	isMS := dlEq(u.Host, "modelscope.cn") && len(ps) >= 3 && ps[0] == "models"
+	return pick(err != nil || u.Scheme == "" || u.Host == "", "", pick(isMS, u.Scheme+"://"+u.Host+"/models/"+strings.Join(ps[1:min(3, len(ps))], "/"), pick(len(ps) >= 2, u.Scheme+"://"+u.Host+"/"+strings.Join(ps[:min(2, len(ps))], "/"), "")))
 }
-func modelCatalogEngineLabel(entry core.CatalogEntry) string {
-	if entry.Family == "vllm" {
-		return pick(entry.Platform == "darwin/arm64", "vllm-metal", "vLLM")
-	}
-	if entry.Family == "llama-cpp" {
-		return pick(hasAnySubstring(strings.ToLower(entry.URL), "ptq1_0", "pq2_0"), l10n.TR("downloads.engine.label.llama_prismml"), "llama.cpp")
-	}
-	return engineFamilyTitle(entry.Family, entry.Family)
+func downloadErrorCauseCopy(code string, direct bool) (string, bool) {
+	msg, ok := humanKnown(code)
+	return pick(direct && code == "connection_error", dlTR("downloads.error.connection_error_direct"), msg), (direct && code == "connection_error") || ok
 }
-func modelCatalogRepoURL(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return ""
-	}
-	parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
-	if strings.EqualFold(u.Host, "modelscope.cn") && len(parts) >= 3 && parts[0] == "models" {
-		return u.Scheme + "://" + u.Host + "/models/" + parts[1] + "/" + parts[2]
-	}
-	return pick(len(parts) >= 2, u.Scheme+"://"+u.Host+"/"+strings.Join(parts[:min(2, len(parts))], "/"), "")
-}
-
-// Download source guidance, HF mirror & error formatting.
-func downloadErrorCauseCopy(code string, directMirror bool) (string, bool) {
-	if directMirror && code == "connection_error" {
-		return l10n.TR("downloads.error.connection_error_direct"), true
-	}
-	return humanKnown(code)
-}
-func resolveDownloadErrorHeadline(e *core.ApiError, blockers []preflightBlockerItem, blockerCodes map[string]bool, failureStage string, directMirror bool) (string, bool) {
+func resolveDownloadErrorHeadline(e *core.ApiError, blockers []preflightBlockerItem, bCodes map[string]bool, stage string, direct bool) (string, bool) {
 	if e == nil {
 		return "", false
 	}
-	if e.Code == "cli_blocked" {
-		if len(blockers) > 0 && failureStage == "preflight" {
-			return human("polystrata_preflight_blocked"), true
-		}
-		for _, v := range append(slices.Clone(e.Limitations), stringDetail(e.Details, "failure_cause")) {
-			if v = trim(v); v != "" && v != e.Code && !blockerCodes[v] {
-				if line, ok := downloadErrorCauseCopy(v, directMirror); ok && trim(line) != "" {
-					return trim(line), true
-				}
-			}
-		}
+	if e.Code == "cli_blocked" && len(blockers) > 0 && stage == "preflight" {
+		return human("polystrata_preflight_blocked"), true
 	}
-	if directMirror && e.Code == "connection_error" {
-		return l10n.TR("downloads.error.connection_error_direct"), true
+	cLine := func(raw string) string {
+		v := trim(raw)
+		l, ok := downloadErrorCauseCopy(v, direct)
+		return pick(v != "" && v != e.Code && !bCodes[v] && ok, trim(l), "")
 	}
-	return resolveErrorHeadline(e)
+	if hit, ok := findOne(pick(e.Code == "cli_blocked", append(slices.Clone(e.Limitations), stringDetail(e.Details, "failure_cause")), nil), func(r string) bool { return cLine(r) != "" }); ok {
+		return cLine(hit), true
+	}
+	return pick(direct && e.Code == "connection_error", func() (string, bool) { return dlTR("downloads.error.connection_error_direct"), true }, func() (string, bool) { return resolveErrorHeadline(e) })()
 }
 func buildPreflightBlockerIndex(blockers []preflightBlockerItem) (codes, lines map[string]bool) {
 	codes, lines = map[string]bool{}, map[string]bool{}
-	for _, b := range blockers {
+	dlEach(blockers, func(b preflightBlockerItem) {
 		callIf(b.code != "", func() { codes[b.code] = true })
-		for _, s := range []string{trim(preflightBlockerBaseText(b)), trim(formatPreflightBlockerText(b))} {
-			callIf(s != "", func() { lines[s] = true })
-		}
-	}
+		dlEach([]string{trim(preflightBlockerBaseText(b)), trim(formatPreflightBlockerText(b))}, func(x string) { callIf(x != "", func() { lines[x] = true }) })
+	})
 	return codes, lines
 }
-func collectDownloadErrorLines(e *core.ApiError, headline string, blockerCodes, blockerLines map[string]bool, directMirror bool) []string {
+func collectDownloadErrorLines(e *core.ApiError, headline string, bCodes, bLines map[string]bool, direct bool) []string {
 	seen, out := map[string]bool{}, []string{}
-	add := func(line string) {
-		callIf(line != "" && !seen[line], func() { seen[line] = true; out = append(out, line) })
-	}
+	add := func(l string) { callIf(l != "" && !seen[l], func() { seen[l] = true; out = append(out, l) }) }
 	add(headline)
-	add(contextLimitLine(e))
-	for _, raw := range e.Limitations {
-		if v := trim(raw); v != "" && v != e.Code && !blockerCodes[v] {
-			if line, ok := downloadErrorCauseCopy(v, directMirror); ok && !blockerLines[trim(line)] {
-				add(trim(line))
-			}
-		}
+	if e != nil && (e.Code == "model_context_unsupported" || slices.Contains(e.Limitations, "model_context_unsupported")) {
+		req, okR := detailInt64(e.Details, "requested_context_size")
+		maxC, okM := detailInt64(e.Details, "max_context_size")
+		add(pick(okR && okM && req > 0 && maxC > 0, dlTRf("err.model_context_unsupported_detail", "requested", strconv.FormatInt(req, 10), "max", strconv.FormatInt(maxC, 10)), ""))
 	}
-	if cause := trim(stringDetail(e.Details, "failure_cause")); cause != "" && !blockerCodes[cause] {
-		line, ok := downloadErrorCauseCopy(cause, directMirror)
-		setIf(&line, !ok, human(cause))
-		callIf(!blockerLines[trim(line)], func() { add(trim(line)) })
-	}
+	dlEach(e.Limitations, func(raw string) {
+		v := trim(raw)
+		line, ok := downloadErrorCauseCopy(v, direct)
+		callIf(v != "" && v != e.Code && !bCodes[v] && ok && !bLines[trim(line)], func() { add(trim(line)) })
+	})
+	c := trim(stringDetail(e.Details, "failure_cause"))
+	callIf(c != "" && !bCodes[c], func() {
+		line, ok := downloadErrorCauseCopy(c, direct)
+		setIf(&line, !ok, human(c))
+		callIf(!bLines[trim(line)], func() { add(trim(line)) })
+	})
 	return out
 }
-func (s *viewState) renderDownloadPreflightBlockers(blockers []preflightBlockerItem, shownLines map[string]bool) {
+func (v *viewState) renderDownloadPreflightBlockers(blockers []preflightBlockerItem, shown map[string]bool) {
 	t, seen, idx := design.TokensOf(), map[string]bool{}, 0
-	for _, item := range blockers {
-		text, dedup := trim(formatPreflightBlockerText(item)), trim(formatPreflightBlockerText(item))+"\x00"+item.fixCommand
-		if text == "" || seen[dedup] || (item.fixCommand == "" && shownLines[text]) {
+	cap, at, sdC := t.Type.Caption, t.Space.Rel.Atomic, stateCol(dlSD)
+	for _, it := range blockers {
+		txt := trim(formatPreflightBlockerText(it))
+		dedup := txt + "\x00" + it.fixCommand
+		if txt == "" || seen[dedup] || (it.fixCommand == "" && shown[txt]) {
 			continue
 		}
-		seen[dedup], shownLines[text] = true, true
-		i, it := idx, item
-		idx++
-		insetColumn(fmt.Sprintf("download-blocker-%d-%s", i, it.code), func() {
-			prettyText(text).Style(style.FontSize(t.Type.Caption), style.TextColor(stateCol(design.StateDanger)))
-			callIf(it.fixCommand != "", func() {
-				hWrapCenter(t.Space.Rel.Atomic, func() {
-					ui.Text(it.fixCommand).Style(style.Grow(1), style.MinWidth(0), style.FontSize(t.Type.Caption)).Selectable()
-					outlineButton(tr("downloads.error.copy_fix_cmd")).Label(trf("downloads.error.copy_fix_cmd_label", "index", strconv.Itoa(i))).OnClick(func() { s.copyDownloadText(tr("downloads.copy_subject.fix_cmd"), it.fixCommand) })
-				}).Style(style.Width(style.Fill))
-			})
-		})
+		seen[dedup], shown[txt], idx = true, true, idx+1
+		i, cpF, bL, bA := idx-1, func() { v.copyDownloadText(tr("downloads.copy_subject.fix_cmd"), it.fixCommand) }, tr("downloads.error.copy_fix_cmd"), trf("downloads.error.copy_fix_cmd_label", "index", strconv.Itoa(idx-1))
+		fixR := dlDo(func() { ui.Text(it.fixCommand).Style(dlGrow, dlMin0, s.FontSize(cap)).Selectable() }, func() { dlActBtn(true, outlineButton, bL, bA, false, cpF) })
+		insetColumn(dlFmt("download-blocker-%d-%s", i, it.code), dlDo(func() { dlCapIf(true, txt, sdC) }, func() { callIf(it.fixCommand != "", func() { hWrapCenter(at, fixR).Style(dlFill) }) }))
 	}
 }
-func renderDownloadErrorSnippets(e *core.ApiError, matchedKnown bool, shownLines map[string]bool) {
-	show := func(cap, text string) {
-		callIf(text != "" && !shownLines[text], func() { renderDownloadLogSnippet(cap, text); shownLines[text] = true })
+func renderDownloadErrorSnippets(e *core.ApiError, matched bool, shown map[string]bool) {
+	show, det, fs, extra, fT := func(c, x string) {
+		callIf(x != "" && !shown[x], func() { renderDownloadLogSnippet(c, x); shown[x] = true })
+	}, trim(stringDetail(e.Details, "detail")), stringDetail(e.Details, "failure_stage"), map[string]any{}, tr("common.error.details")
+	setIf(&det, det == "" && matched && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details), trim(e.Message))
+	dlEach([][2]string{{"", det}, {tr("services.exited.log_tail"), trim(stringDetail(e.Details, "log_tail"))}, {tr("downloads.error.output_tail"), cmp.Or(trim(stringDetail(e.Details, "output_tail")), trim(stringDetail(e.Details, "output")))}}, func(p [2]string) { show(p[0], p[1]) })
+	for k, val := range e.Details {
+		sv, isStr := val.(string)
+		isR := k == "reason" && isStr && sv != ""
+		rk, rv := pick(isR, dlTR("downloads.error.reason_key"), k), pick(isR, any(cmp.Or(conflictReasonLabel(sv), human(sv))), val)
+		callIf(!dlSkipErrorDetailKeys[k] && !(k == "stage" && fs != "" && isStr && sv == fs), func() { extra[rk] = rv })
 	}
-	detail := trim(stringDetail(e.Details, "detail"))
-	setIf(&detail, detail == "" && matchedKnown && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details), trim(e.Message))
-	show("", detail)
-	show(tr("services.exited.log_tail"), trim(stringDetail(e.Details, "log_tail")))
-	show(tr("downloads.error.output_tail"), cmp.Or(trim(stringDetail(e.Details, "output_tail")), trim(stringDetail(e.Details, "output"))))
-	if extra := remainingDownloadErrorDetails(e.Details); len(extra) > 0 {
-		design.FoldKeyed("dl-error-details-"+e.Code, tr("common.error.details"), func() { kvview("kv-error-details", extra) })
-	}
+	fB := func() { kvview("kv-error-details", extra) }
+	callIf(len(e.Details) > 0 && len(extra) > 0, func() { design.FoldKeyed("dl-error-details-"+e.Code, fT, fB) })
 }
-
-type hfMirrorMode int
-
-const (
-	hfMirrorOff hfMirrorMode = iota
-	hfMirrorBySetting
-	hfMirrorByEnv
-)
-
-func hfHostKind(raw string) (origin, hf bool) {
-	u, err := url.Parse(trim(raw))
-	if err != nil || u.Host == "" {
-		return false, false
-	}
-	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	origin = h == "huggingface.co" || strings.HasSuffix(h, ".huggingface.co") || h == "hf.co" || strings.HasSuffix(h, ".hf.co")
-	return origin, origin || h == provisioning.HFMirrorHost || provisioning.PlatformForHost(u.Host) == "huggingface"
+func hfHostKind(raw string) (orig, hf bool) {
+	uP, err := url.Parse(trim(raw))
+	u := derefOr(uP)
+	h, ok := dlLow(dlTrimSfx(u.Hostname(), ".")), err == nil && u.Host != ""
+	orig = ok && (h == "huggingface.co" || strings.HasSuffix(h, ".huggingface.co") || h == "hf.co" || strings.HasSuffix(h, ".hf.co"))
+	return orig, ok && (orig || h == provisioning.HFMirrorHost || provisioning.PlatformForHost(u.Host) == "huggingface")
 }
-func effectiveHFMirrorMode(settings core.SettingsResponse) hfMirrorMode {
-	if settings.Effective.UseHFMirror || derefOr(settings.Settings.UseHFMirror) || settings.Effective.HFEndpointSource == core.HFEndpointSourceMirrorSetting || settings.Effective.HFEndpointSource == core.HFEndpointSourceDefaultMirror {
-		return hfMirrorBySetting
-	}
-	if ep := trim(settings.Effective.EffectiveHFEndpoint); settings.Effective.HFEndpointSource == core.HFEndpointSourceEnv && ep != "" {
-		if orig, _ := hfHostKind(ep); !orig {
-			if u, err := url.Parse(ep); err == nil && u.Hostname() != "" {
-				return hfMirrorByEnv
-			}
-		}
-	}
-	return hfMirrorOff
+func effectiveHFMirrorMode(st core.SettingsResponse) hfMirrorMode {
+	byS := st.Effective.UseHFMirror || derefOr(st.Settings.UseHFMirror) || st.Effective.HFEndpointSource == core.HFEndpointSourceMirrorSetting || st.Effective.HFEndpointSource == core.HFEndpointSourceDefaultMirror
+	ep := trim(st.Effective.EffectiveHFEndpoint)
+	orig, _ := hfHostKind(ep)
+	u, err := url.Parse(ep)
+	return pick(byS, hfMirrorBySetting, pick(st.Effective.HFEndpointSource == core.HFEndpointSourceEnv && ep != "" && !orig && err == nil && u.Hostname() != "", hfMirrorByEnv, hfMirrorOff))
 }
 func isHFMirrorURL(raw string) bool    { orig, hf := hfHostKind(raw); return !orig && hf }
 func isHuggingFaceURL(raw string) bool { _, hf := hfHostKind(raw); return hf }
 func isHuggingFaceOnlyVariant(v inferyard.ModelCatalogVariant) bool {
 	return v.Format != "strata_pack" && trim(v.MirrorURL) == "" && isHuggingFaceURL(v.URL)
 }
-func lookupCatalogModelEntry(urls ...string) (core.CatalogEntry, bool) {
-	for _, raw := range urls {
-		if entry, ok := core.CatalogEntryByURL(raw); ok {
-			return entry, true
-		}
-		if isHFMirrorURL(raw) {
-			if u, err := url.Parse(trim(raw)); err == nil {
-				u.Host = "huggingface.co"
-				if entry, ok := core.CatalogEntryByURL(u.String()); ok {
-					return entry, true
-				}
-			}
-		}
-	}
-	return core.CatalogEntry{}, false
+func lookupCatalogModelEntry(urls ...string) (out core.CatalogEntry, found bool) {
+	var cands []string
+	dlEach(urls, func(raw string) {
+		cands = append(cands, raw)
+		u, err := url.Parse(trim(raw))
+		callIf(isHFMirrorURL(raw) && err == nil, func() { u.Host = "huggingface.co"; cands = append(cands, u.String()) })
+	})
+	u, ok := findOne(cands, func(raw string) bool { _, ok := core.CatalogEntryByURL(raw); return ok })
+	callIf(ok, func() { out, found = core.CatalogEntryByURL(u) })
+	return out, found
 }
-func modelDownloadSourceState(task core.DownloadTask) (fromHF, hfOnly, hasModelScopeMirror bool) {
-	if task.Kind != "model" || (!isHuggingFaceURL(task.SourceUrl) && !isHuggingFaceURL(task.RequestedSourceUrl)) {
+func modelDownloadSourceState(t core.DownloadTask) (fromHF, hfOnly, hasMS bool) {
+	if t.Kind != "model" || (!isHuggingFaceURL(t.SourceUrl) && !isHuggingFaceURL(t.RequestedSourceUrl)) {
 		return false, false, false
 	}
-	entry, ok := lookupCatalogModelEntry(task.SourceUrl, task.RequestedSourceUrl)
-	if !ok {
-		return true, false, false
-	}
-	hasMirror := entry.Format == "strata_pack" || trim(entry.MirrorURL) != ""
-	return true, !hasMirror, hasMirror
+	e, ok := lookupCatalogModelEntry(t.SourceUrl, t.RequestedSourceUrl)
+	hasMir := ok && (e.Format == "strata_pack" || trim(e.MirrorURL) != "")
+	return true, ok && !hasMir, hasMir
 }
 func isModelNetworkFailure(e *core.ApiError) bool {
-	isNet := func(s string) bool { s = trim(s); return s == "network_timeout" || s == "connection_error" }
-	return e != nil && (isNet(stringDetail(e.Details, "failure_cause")) || isNet(e.Code) || slices.ContainsFunc(e.Limitations, isNet) || hasAnySubstring(strings.ToLower(e.Message+" "+stringDetail(e.Details, "detail")), "network_timeout", "connection_error"))
+	isNet := func(x string) bool { x = trim(x); return x == "network_timeout" || x == "connection_error" }
+	return e != nil && (isNet(stringDetail(e.Details, "failure_cause")) || isNet(e.Code) || dlAny(e.Limitations, isNet) || hasAnySubstring(dlLow(e.Message+" "+stringDetail(e.Details, "detail")), "network_timeout", "connection_error"))
 }
-func modelDownloadSourceHint(task core.DownloadTask, proxyConfigured bool, mirrorMode hfMirrorMode) string {
-	fromHF, hfOnly, hasMirror := modelDownloadSourceState(task)
-	if task.Kind != "model" || task.State != "failed" || !isModelNetworkFailure(task.Error) || !fromHF {
-		return ""
-	}
-	if mirrorMode == hfMirrorBySetting {
-		return l10n.TR(pick(hfOnly, "downloads.model.hf_only_mirror_active_hint", pick(hasMirror, "downloads.model.hf_mirror_active_ms_hint", "downloads.model.hf_mirror_active_hint")))
-	}
-	if mirrorMode == hfMirrorByEnv {
-		return l10n.TR(pick(hfOnly, "downloads.model.hf_only_mirror_env_hint", pick(hasMirror, "downloads.model.hf_mirror_env_ms_hint", "downloads.model.hf_mirror_env_hint")))
-	}
-	return l10n.TR(pick(hfOnly, pick(proxyConfigured, "downloads.model.hf_only_proxy_hint.configured", "downloads.model.hf_only_proxy_hint.unconfigured"), pick(hasMirror, "downloads.model.hf_mirror_hint", pick(proxyConfigured, "downloads.model.hf_proxy_hint.configured", "downloads.model.hf_proxy_hint.unconfigured"))))
+func modelDownloadSourceHint(t core.DownloadTask, proxy bool, mm hfMirrorMode) string {
+	fromHF, hfOnly, hasMir := modelDownloadSourceState(t)
+	return pick(t.Kind != "model" || t.State != "failed" || !isModelNetworkFailure(t.Error) || !fromHF, "", dlTR(pick(mm == hfMirrorBySetting, pick(hfOnly, "downloads.model.hf_only_mirror_active_hint", pick(hasMir, "downloads.model.hf_mirror_active_ms_hint", "downloads.model.hf_mirror_active_hint")), pick(mm == hfMirrorByEnv, pick(hfOnly, "downloads.model.hf_only_mirror_env_hint", pick(hasMir, "downloads.model.hf_mirror_env_ms_hint", "downloads.model.hf_mirror_env_hint")), pick(hfOnly, pick(proxy, "downloads.model.hf_only_proxy_hint.configured", "downloads.model.hf_only_proxy_hint.unconfigured"), pick(hasMir, "downloads.model.hf_mirror_hint", pick(proxy, "downloads.model.hf_proxy_hint.configured", "downloads.model.hf_proxy_hint.unconfigured")))))))
 }
 func renderHuggingFaceOnlyBadge() {
-	design.Tooltip(smBadge(tr("models.catalog.hf_only_badge"), design.StateWarning, badgeOutline), tr("models.catalog.hf_only_tooltip"))
+	design.Tooltip(smBadge(tr("models.catalog.hf_only_badge"), dlSW, badgeOutline), tr("models.catalog.hf_only_tooltip"))
 }
-func (s *viewState) modelMirrorFallbackNotice(task core.DownloadTask) {
-	if (task.Kind != "model" && task.Kind != "polystrata" && task.Kind != "polystrata_model") || task.State != "done" || task.Result == nil || !task.Result.MirrorFallback {
-		return
-	}
-	code := cmp.Or(trim(task.Result.MirrorFallbackCause), "-")
-	k := "downloads.model.mirror_fallback_cause." + code
-	hint := trf("downloads.model.mirror_fallback_hint", "cause", pick(code != "-" && tr(k) != k, tr(k), code))
-	collapseReveal("model-mirror-fallback-"+task.TaskId, hint != "", 0, func() { insetColumn("model-mirror-fallback-"+task.TaskId, func() { secondaryCaption(hint) }) })
-}
-func (s *viewState) modelDownloadSourceGuidance(task core.DownloadTask) {
-	s.modelMirrorFallbackNotice(task)
-	mm := effectiveHFMirrorMode(s.settings)
-	hint := modelDownloadSourceHint(task, emptyTrim(s.settings.Settings.DownloadProxy) != "", mm)
-	collapseReveal("model-source-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
-		insetColumn("model-source-guidance-"+task.TaskId, func() {
-			secondaryCaption(hint)
-			outlineButton(tr(pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action", "downloads.polystrata.proxy_hint.action"))).Label(trf(pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action_label", "downloads.polystrata.proxy_hint.action_label"), "taskId", task.TaskId)).OnClick(s.openGeneralSettings)
-		})
+func (v *viewState) modelMirrorFallbackNotice(t dlTask) {
+	callIf((t.Kind == "model" || t.Kind == "polystrata" || t.Kind == "polystrata_model") && t.State == "done" && t.Result != nil && t.Result.MirrorFallback, func() {
+		code := cmp.Or(trim(t.Result.MirrorFallbackCause), "-")
+		k := "downloads.model.mirror_fallback_cause." + code
+		hint := trf("downloads.model.mirror_fallback_hint", "cause", pick(code != "-" && tr(k) != k, tr(k), code))
+		dlRev("model-mirror-fallback-"+t.TaskId, hint != "", func() { insetColumn("model-mirror-fallback-"+t.TaskId, func() { secondaryCaption(hint) }) })
 	})
 }
-
-// Starter recommendations, matching & actions.
-type starterOption = core.StarterAlternative
-
+func (v *viewState) dlSettingsHint(pfx, id, hint, btnK, ariaK string, fn func()) {
+	b := dlDo(func() { secondaryCaption(hint) }, func() { outlineButton(tr(btnK)).Label(trf(ariaK, "taskId", id)).OnClick(fn) })
+	dlRev(pfx+"-reveal-"+id, hint != "", func() { insetColumn(pfx+"-"+id, b) })
+}
+func (v *viewState) modelDownloadSourceGuidance(t core.DownloadTask) {
+	v.modelMirrorFallbackNotice(t)
+	mm := effectiveHFMirrorMode(v.settings)
+	v.dlSettingsHint("model-source-guidance", t.TaskId, modelDownloadSourceHint(t, emptyTrim(v.settings.Settings.DownloadProxy) != "", mm), pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action", "downloads.polystrata.proxy_hint.action"), pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action_label", "downloads.polystrata.proxy_hint.action_label"), v.openGeneralSettings)
+}
 func starterOptions(rec core.StarterRecommendation) (opts []starterOption) {
 	pushIf(&opts, rec.Status != "blocked" && trim(rec.Engine) != "" && trim(rec.ModelID) != "", starterOption{Engine: rec.Engine, Backend: rec.Backend, ModelID: rec.ModelID, ModelTitle: rec.ModelTitle, Family: rec.Family, Size: rec.Size, EngineCore: rec.EngineCore, ModelFormat: rec.ModelFormat, FitLevel: rec.FitLevel, Tier: rec.Tier, RecommendedContext: rec.RecommendedContext, EstimatedDownloadBytes: rec.EstimatedDownloadBytes, EstimatedRAMBytes: rec.EstimatedRAMBytes, Benchmark: rec.Benchmark, RecommendedArgs: slices.Clone(rec.RecommendedArgs)})
-	for _, alt := range rec.Alternatives {
-		callIf(trim(alt.Engine) != "" && trim(alt.ModelID) != "", func() { alt.RecommendedArgs = slices.Clone(alt.RecommendedArgs); opts = append(opts, alt) })
-	}
+	dlEach(rec.Alternatives, func(alt starterOption) {
+		alt.RecommendedArgs = slices.Clone(alt.RecommendedArgs)
+		pushIf(&opts, trim(alt.Engine) != "" && trim(alt.ModelID) != "", alt)
+	})
 	for i := range opts {
 		t := trim(opts[i].Tier)
 		setIf(&opts[i].Tier, t != "best" && t != "balanced" && t != "lightweight" && t != "fallback", pick(i == 0, "best", pick(opts[i].Engine == "llama-cpp", "fallback", pick(emptyText(opts[i].EngineCore) == "strata-poly", "lightweight", "balanced"))))
 	}
 	return opts
 }
-func starterEngineLabel(engine string) string { return engineFamilyTitle(engine, engine) }
-func starterContextShort(ctx int64) string {
-	return pick(ctx <= 0, "—", pick(ctx%1024 == 0, fmt.Sprintf("%dK", ctx/1024), fmt.Sprintf("%d", ctx)))
+func starterEngineLabel(e string) string { return engineFamilyTitle(e, e) }
+func starterContextShort(c int64) string {
+	return pick(c <= 0, "—", pick(c%1024 == 0, dlFmt("%dK", c/1024), dlFmt("%d", c)))
 }
-func (s *viewState) starterHardwareSummary(rec core.StarterRecommendation) string {
-	var parts []string
-	hasUnified := rec.GPU != nil && derefOr(rec.GPU.UnifiedMemoryBytes) > 0
+func (v *viewState) starterHardwareSummary(rec core.StarterRecommendation) string {
+	parts, hasUni := []string(nil), rec.GPU != nil && derefOr(rec.GPU.UnifiedMemoryBytes) > 0
 	if rec.GPU != nil && trim(rec.GPU.Name) != "" {
 		b := cmp.Or(derefOr(rec.GPU.VRAMBytes), derefOr(rec.GPU.UnifiedMemoryBytes))
-		gpuText := trim(rec.GPU.Name) + pick(b > 0, " · "+formatDownloadBytes(b), "")
-		parts = append(parts, pick(hasUnified, l10n.TRf("downloads.starter.hw.unified_memory", "gpu", gpuText), gpuText))
+		gt := trim(rec.GPU.Name) + pick(b > 0, " · "+formatDownloadBytes(b), "")
+		parts = append(parts, pick(hasUni, dlTRf("downloads.starter.hw.unified_memory", "gpu", gt), gt))
 	}
-	validBytes := func(v any) string {
-		if n, ok := v.(json.Number); ok {
-			if _, err := n.Int64(); err == nil {
-				return deviceBytes(n)
-			}
-		}
-		return ""
+	vB := func(x any) string {
+		n, ok := x.(json.Number)
+		_, e := n.Int64()
+		return pick(ok && e == nil, deviceBytes(n), "")
 	}
-	if snap, err := parseDeviceSnapshot(s.device.Snapshot); err == nil && snap != nil {
+	if snap, err := parseDeviceSnapshot(v.device.Snapshot); err == nil && snap != nil {
 		hw := snap.object("hardware")
-		mem, disk := validBytes(hw["memory_total_bytes"]), validBytes(hw["disk_free_bytes"])
-		pushIf(&parts, !hasUnified && mem != "", l10n.TRf("downloads.starter.hw.memory", "size", mem))
-		_, hasModDisk := hw["models_disk_free_bytes"]
-		pushIf(&parts, rec.DiskFreeBytes == nil && !hasModDisk && hw.object("missing")["models_disk_free_bytes"] == nil && disk != "", l10n.TRf("downloads.starter.hw.disk_free", "size", disk))
+		_, hasMD := hw["models_disk_free_bytes"]
+		mem, disk := vB(hw["memory_total_bytes"]), vB(hw["disk_free_bytes"])
+		pushIf(&parts, !hasUni && mem != "", dlTRf("downloads.starter.hw.memory", "size", mem))
+		pushIf(&parts, rec.DiskFreeBytes == nil && !hasMD && hw.object("missing")["models_disk_free_bytes"] == nil && disk != "", dlTRf("downloads.starter.hw.disk_free", "size", disk))
 	}
-	pushIf(&parts, derefOr(rec.DiskFreeBytes) > 0, l10n.TRf("downloads.starter.hw.disk_free", "size", formatDownloadBytes(derefOr(rec.DiskFreeBytes))))
+	pushIf(&parts, derefOr(rec.DiskFreeBytes) > 0, dlTRf("downloads.starter.hw.disk_free", "size", formatDownloadBytes(derefOr(rec.DiskFreeBytes))))
 	return joinParts(parts)
 }
-func (s *viewState) renderStarterInstalledCTAs(chosen starterOption) {
-	svc, running := core.EngineState{}, false
-	if model, ok := s.matchStarterModelIn(s.activeRegistry(), chosen, !s.remoteView(), true); ok {
-		eng, _ := s.matchStarterEngineIn(s.activeRegistry(), chosen, !s.remoteView(), true)
-		if svc, running = s.findRunningServiceByModelEngine(model.Name, eng.Name); !running {
-			svc, running = s.findRunningServiceByModelEngine(model.Name, "")
-		}
+func (v *viewState) renderStarterInstalledCTAs(chosen starterOption) {
+	svc, running, reg, loc := core.EngineState{}, false, v.activeRegistry(), !v.remoteView()
+	if m, ok := v.matchStarterModelIn(reg, chosen, loc, true); ok {
+		eng, _ := v.matchStarterEngineIn(reg, chosen, loc, true)
+		svc, running = v.findRunningServiceByModelEngine(m.Name, eng.Name)
+		callIf(!running, func() { svc, running = v.findRunningServiceByModelEngine(m.Name, "") })
 	}
-	s.renderInstalledServiceActions(svc, running, func(configure bool) {
-		model, hasM := s.matchStarterModelIn(s.activeRegistry(), chosen, !s.remoteView(), true)
-		eng, hasE := s.matchStarterEngineIn(s.activeRegistry(), chosen, !s.remoteView(), true)
-		if !hasM || !hasE {
-			s.openServiceParamsDrawerForNew()
-		} else {
-			s.launchStarterPair(chosen, model, eng, configure)
-		}
+	v.renderInstalledServiceActions(svc, running, func(cfg bool) {
+		m, hm := v.matchStarterModelIn(v.activeRegistry(), chosen, !v.remoteView(), true)
+		e, he := v.matchStarterEngineIn(v.activeRegistry(), chosen, !v.remoteView(), true)
+		ndIf(!hm || !he, v.openServiceParamsDrawerForNew, func() { v.launchStarterPair(chosen, m, e, cfg) })
 	})
 }
-func (s *viewState) renderInstalledServiceActions(svc core.EngineState, running bool, launch func(bool)) {
-	if running {
-		if usageURL, ok := serviceLocalURL(svc); ok {
-			morphingLabelButton("starter-secondary-cta", design.ButtonOutline, design.SizeMD, tr("common.usage_examples")).OnClick(s.act(func() { s.openServiceUsageDrawer(usageURL, s.serviceModelTitle(svc), serviceEngineTitle(svc)) }))
-		}
-		morphingLabelButton("starter-primary-cta", design.ButtonPrimary, design.SizeMD, tr("overview.rec.action.view_service")).OnClick(s.act(func() { s.navigateTo("services", "") }))
-		return
-	}
-	canStart := !s.busy && (!s.remoteView() || s.activeNodeOnline())
-	morphingLabelButton("starter-secondary-cta", design.ButtonOutline, design.SizeMD, tr("overview.rec.action.configure_run")).Disabled(!canStart).OnClick(s.act(func() { launch(true) }))
-	morphingLabelButton("starter-primary-cta", design.ButtonPrimary, design.SizeMD, tr("overview.rec.action.run_now")).Disabled(!canStart).OnClick(s.act(func() { launch(false) }))
+func (v *viewState) renderInstalledServiceActions(svc core.EngineState, running bool, launch func(bool)) {
+	ndIf(running, func() {
+		u, ok := serviceLocalURL(svc)
+		openU, uL := v.act(func() { v.openServiceUsageDrawer(u, v.serviceModelTitle(svc), serviceEngineTitle(svc)) }), tr("common.usage_examples")
+		dlBtn(ok, func() dlEl {
+			return morphingLabelButton("starter-secondary-cta", design.ButtonOutline, design.SizeMD, uL)
+		}, "", false, openU)
+		morphingLabelButton("starter-primary-cta", design.ButtonPrimary, design.SizeMD, tr("overview.rec.action.view_service")).OnClick(v.act(func() { v.navigateTo("services", "") }))
+	}, func() {
+		can := !v.busy && (!v.remoteView() || v.activeNodeOnline())
+		morphingLabelButton("starter-secondary-cta", design.ButtonOutline, design.SizeMD, tr("overview.rec.action.configure_run")).Disabled(!can).OnClick(v.act(func() { launch(true) }))
+		morphingLabelButton("starter-primary-cta", design.ButtonPrimary, design.SizeMD, tr("overview.rec.action.run_now")).Disabled(!can).OnClick(v.act(func() { launch(false) }))
+	})
 }
-func (s *viewState) starterContext(opt starterOption, model core.ModelAsset) int64 {
-	ctx := cmp.Or(opt.RecommendedContext, s.recommendedStandaloneContext(model), int64(8192))
-	return pick(derefOr(model.ContextLength) > 0 && ctx > derefOr(model.ContextLength), derefOr(model.ContextLength), ctx)
+func (v *viewState) starterContext(opt starterOption, m core.ModelAsset) int64 {
+	ctx := cmp.Or(opt.RecommendedContext, v.recommendedStandaloneContext(m), int64(8192))
+	return pick(derefOr(m.ContextLength) > 0 && ctx > derefOr(m.ContextLength), derefOr(m.ContextLength), ctx)
 }
-func (s *viewState) launchStarterPair(opt starterOption, model core.ModelAsset, eng core.EngineAsset, configure bool) {
-	ctx, extra := s.starterContext(opt, model), slices.Clone(opt.RecommendedArgs)
-	if configure {
-		s.openServiceParamsDrawerForPreset(core.ServicePreset{Model: model.Name, Engine: eng.Name, ContextSize: ctx, ExtraArgs: extra})
-		return
-	}
-	s.launchOrRestartService(core.StandaloneStartRequest{Model: model.Name, Engine: eng.Name, ContextSize: ctx, ExtraArgs: extra}, "")
+func (v *viewState) launchStarterPair(opt starterOption, m core.ModelAsset, e core.EngineAsset, cfg bool) {
+	ctx, ex := v.starterContext(opt, m), slices.Clone(opt.RecommendedArgs)
+	pre, req := core.ServicePreset{Model: m.Name, Engine: e.Name, ContextSize: ctx, ExtraArgs: ex}, core.StandaloneStartRequest{Model: m.Name, Engine: e.Name, ContextSize: ctx, ExtraArgs: ex}
+	ndIf(cfg, func() { v.openServiceParamsDrawerForPreset(pre) }, func() { v.launchOrRestartService(req, "") })
 }
 func normalizeMatchToken(raw string) string {
 	return strings.Map(func(r rune) rune { return pick((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'), r, -1) }, lowerTrim(raw))
 }
-func strataAssetMatches(hay, fam, size string) bool {
-	if fam == "" || size == "" {
-		return false
-	}
-	if strings.Contains(hay, fam) && strings.Contains(hay, size) {
-		return true
-	}
-	nh, nf, ns := normalizeMatchToken(hay), normalizeMatchToken(fam), normalizeMatchToken(size)
-	return nf != "" && ns != "" && strings.Contains(nh, nf) && strings.Contains(nh, ns)
+func strataAssetMatches(hay, fam, sz string) bool {
+	nh, nf, ns := normalizeMatchToken(hay), normalizeMatchToken(fam), normalizeMatchToken(sz)
+	return fam != "" && sz != "" && ((dlHas(hay, fam) && dlHas(hay, sz)) || (nf != "" && ns != "" && dlHas(nh, nf) && dlHas(nh, ns)))
 }
-
-var polystrataKnownQuantSizes = []string{"ud-q4_k_m", "ud-q3_k_m", "ud-q2_k_xl", "ud-q3_k_xl", "ud-q4_k_xl", "iq1_m", "q2_0", "iq3_xxs", "iq3_s"}
-
-func (s *viewState) matchStarterEngineIn(reg core.Registry, opt starterOption, checkLocal, matchNamePath bool) (core.EngineAsset, bool) {
-	wantBackend, modelHay, direct := lowerTrim(opt.Backend), strings.ToLower(opt.ModelID+" "+opt.ModelTitle), opt.Engine == "polystrata" || opt.Engine == "mlx-lm" || opt.Engine == "omlx" || opt.Engine == "vllm" || opt.Engine == "ninfer"
-	return findOne(orderEnginesWithinTracks(reg.Engines), func(eng core.EngineAsset) bool {
-		if direct {
-			return (eng.Family == opt.Engine || (matchNamePath && strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), opt.Engine))) && !(opt.Engine == "vllm" && wantBackend == "metal" && core.NormalizeComputeBackend(eng.Backend) == "cpu") && !(opt.Engine == "mlx-lm" && engines.ModelNeedsMLXVLMByMeta(opt.ModelID, opt.ModelTitle, "") && core.EngineNeedsMLXVLMRepair(eng))
+func (v *viewState) dlFindStrataModel(reg core.Registry, fam, sz string, chkDL bool, match func(dlTask, dlMod) bool) (dlMod, bool) {
+	avail, mP := map[string]dlMod{}, func(t dlTask) string { return dlCleanPtr(t.ModelConfigPath) }
+	if m, ok := findOne(reg.Models, func(m dlMod) bool {
+		callIf(m.Available && m.Format == "strata_pack" && cleanMatchPath(m.Path) != "", func() { avail[cleanMatchPath(m.Path)] = m })
+		return m.Available && m.Format == "strata_pack" && strataAssetMatches(dlStrataText(m), fam, sz)
+	}); ok {
+		return m, true
+	}
+	t, ok := findOne(pick(chkDL && len(avail) > 0, v.downloads, nil), func(t dlTask) bool { a, ok := avail[mP(t)]; return t.State == "done" && ok && match(t, a) })
+	return pick(ok, avail[mP(t)], dlMod{}), ok
+}
+func (v *viewState) matchStarterEngineIn(reg core.Registry, opt starterOption, chkLoc, matchNP bool) (dlEng, bool) {
+	wantB, mHay, dir := lowerTrim(opt.Backend), dlLow(opt.ModelID+" "+opt.ModelTitle), opt.Engine == "polystrata" || opt.Engine == "mlx-lm" || opt.Engine == "omlx" || opt.Engine == "vllm" || opt.Engine == "ninfer"
+	return findOne(orderEnginesWithinTracks(reg.Engines), func(e dlEng) bool {
+		if dir {
+			return (e.Family == opt.Engine || (matchNP && dlHas(dlLow(e.Name+" "+e.Path), opt.Engine))) && !(opt.Engine == "vllm" && wantB == "metal" && core.NormalizeComputeBackend(e.Backend) == "cpu") && !(opt.Engine == "mlx-lm" && engines.ModelNeedsMLXVLMByMeta(opt.ModelID, opt.ModelTitle, "") && core.EngineNeedsMLXVLMRepair(e))
 		}
-		nameHay := strings.ToLower(pick(matchNamePath, eng.Name+" "+eng.Path, eng.Name))
-		if (eng.Family != "llama-cpp" && !(eng.Family == "" && strings.Contains(nameHay, "llama"))) || (hasAnySubstring(modelHay, "ptq1_0", "pq2_0", "ptq1", "pq2") && core.IsNonPrismLlamaEngine(eng)) {
+		nh := dlLow(pick(matchNP, e.Name+" "+e.Path, e.Name))
+		if (e.Family != "llama-cpp" && !(e.Family == "" && dlHas(nh, "llama"))) || (hasAnySubstring(mHay, "ptq1_0", "pq2_0", "ptq1", "pq2") && core.IsNonPrismLlamaEngine(e)) {
 			return false
 		}
-		if checkLocal {
-			check, checked := s.checks.Engines[eng.Name]
-			if (checked && check.State == core.EngineCheckIneligible) || (strings.Contains(modelHay, "qwen4") && !core.SupportsQwen4LlamaEngine(pick(checked, core.EngineWithVerifiedVersion(eng, check), eng))) {
-				return false
-			}
-			if wantBackend == "" || wantBackend == "cpu" {
-				return true
-			}
-			if checked && check.State == core.EngineCheckEligible {
-				if strings.EqualFold(trim(check.Mode), wantBackend) || check.Modes[wantBackend] {
-					return true
-				}
-				if trim(check.Mode) != "" || len(check.Modes) > 0 {
-					return false
-				}
-			}
-		}
-		return wantBackend != "cuda" || strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), "cuda")
+		chk, ok := v.checks.Engines[e.Name]
+		hasModes := ok && chk.State == core.EngineCheckEligible && (trim(chk.Mode) != "" || len(chk.Modes) > 0)
+		locBad := chkLoc && ((ok && chk.State == core.EngineCheckIneligible) || (dlHas(mHay, "qwen4") && !core.SupportsQwen4LlamaEngine(pick(ok, core.EngineWithVerifiedVersion(e, chk), e))))
+		return !locBad && pick(chkLoc && (wantB == "" || wantB == "cpu"), true, pick(chkLoc && hasModes, dlEq(trim(chk.Mode), wantB) || chk.Modes[wantB], wantB != "cuda" || dlHas(dlLow(e.Name+" "+e.Path), "cuda")))
 	})
 }
-func (s *viewState) matchPolystrataStarterModel(reg core.Registry, opt starterOption, checkDownloads bool) (core.ModelAsset, bool) {
-	fam, size, availStrata := lowerTrim(emptyText(opt.Family)), lowerTrim(emptyText(opt.Size)), map[string]core.ModelAsset{}
-	strataText := func(m core.ModelAsset) string {
-		return strings.ToLower(m.Name + " " + pick(len(m.CoveredPaths) > 0, strings.Join(m.CoveredPaths, " "), m.Path))
-	}
-	for _, m := range reg.Models {
-		if m.Available && m.Format == "strata_pack" {
-			callIf(cleanMatchPath(m.Path) != "", func() { availStrata[cleanMatchPath(m.Path)] = m })
-			if strataAssetMatches(strataText(m), fam, size) {
-				return m, true
-			}
-		}
-	}
-	if !checkDownloads || len(availStrata) == 0 {
-		return core.ModelAsset{}, false
-	}
-	seenCfg := map[string]bool{}
-	for _, task := range s.downloads {
-		cfg := cleanMatchPath(emptyText(task.ModelConfigPath))
-		if (task.Kind != "polystrata" && task.Kind != "polystrata_model") || task.State != "done" || cfg == "" || seenCfg[cfg] {
-			continue
-		}
-		seenCfg[cfg] = true
-		if asset, ok := availStrata[cfg]; ok && strataAssetMatches(strings.ToLower(task.DisplayName), fam, size) {
-			hay, nw, nh := strataText(asset), normalizeMatchToken(size), normalizeMatchToken(strataText(asset))
-			if !(size != "" && !strings.Contains(hay, size) && (nw == "" || !strings.Contains(nh, nw)) && slices.ContainsFunc(polystrataKnownQuantSizes, func(o string) bool {
-				return o != size && (strings.Contains(hay, o) || (normalizeMatchToken(o) != "" && strings.Contains(nh, normalizeMatchToken(o))))
-			})) {
-				return asset, true
-			}
-		}
-	}
-	return core.ModelAsset{}, false
-}
-func starterRepoParts(u *url.URL) (string, string) {
-	if u == nil {
-		return "", ""
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	callIf(strings.Contains(strings.ToLower(u.Host), "modelscope") && len(parts) >= 3 && strings.EqualFold(parts[0], "models"), func() { parts = parts[1:] })
-	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return "", ""
-	}
-	return strings.ToLower(parts[0] + "/" + parts[1]), normalizeMatchToken(parts[1])
-}
-func matchDirectoryStarterByRepo(reg core.Registry, u *url.URL) (core.ModelAsset, bool) {
-	wantRepo, repoTok := starterRepoParts(u)
-	if wantRepo == "" || repoTok == "" {
-		return core.ModelAsset{}, false
-	}
-	return findOne(reg.Models, func(m core.ModelAsset) bool {
-		if !m.Available || m.Format != "directory" {
+func (v *viewState) matchPolystrataStarterModel(reg core.Registry, opt starterOption, chkDL bool) (core.ModelAsset, bool) {
+	fam, sz, seen, nt := lowerTrim(emptyText(opt.Family)), lowerTrim(emptyText(opt.Size)), map[string]bool{}, normalizeMatchToken
+	return v.dlFindStrataModel(reg, fam, sz, chkDL, func(t dlTask, a dlMod) bool {
+		cfg := dlCleanPtr(t.ModelConfigPath)
+		if (t.Kind != "polystrata" && t.Kind != "polystrata_model") || seen[cfg] {
 			return false
 		}
-		gotRepo := ""
-		if parsed, err := url.Parse(trim(m.SourceURL)); err == nil {
-			gotRepo, _ = starterRepoParts(parsed)
-		}
-		return (gotRepo != "" && gotRepo == wantRepo) || (gotRepo == "" && strings.Contains(normalizeMatchToken(m.Name+" "+m.Path), repoTok))
+		seen[cfg] = true
+		hay, nw, nh := dlStrataText(a), nt(sz), nt(dlStrataText(a))
+		hasO := func(o string) bool { return o != sz && (dlHas(hay, o) || (nt(o) != "" && dlHas(nh, nt(o)))) }
+		return strataAssetMatches(dlLow(t.DisplayName), fam, sz) && !(sz != "" && !dlHas(hay, sz) && (nw == "" || !dlHas(nh, nw)) && dlAny(polystrataKnownQuantSizes, hasO))
+	})
+}
+func starterRepoParts(u *url.URL) (string, string) {
+	v, p0, p1 := derefOr(u), "", ""
+	ps := strings.Split(strings.Trim(v.Path, "/"), "/")
+	callIf(dlHas(dlLow(v.Host), "modelscope") && len(ps) >= 3 && dlEq(ps[0], "models"), func() { ps = ps[1:] })
+	callIf(u != nil && len(ps) >= 2, func() { p0, p1 = ps[0], ps[1] })
+	ok := p0 != "" && p1 != ""
+	return pick(ok, dlLow(p0+"/"+p1), ""), pick(ok, normalizeMatchToken(p1), "")
+}
+func matchDirectoryStarterByRepo(reg core.Registry, u *url.URL) (core.ModelAsset, bool) {
+	want, tok := starterRepoParts(u)
+	return findOne(pick(want != "" && tok != "", reg.Models, nil), func(m dlMod) bool {
+		p, err := url.Parse(trim(m.SourceURL))
+		got, _ := starterRepoParts(pick(err == nil, p, (*url.URL)(nil)))
+		return m.Available && m.Format == "directory" && ((got != "" && got == want) || (got == "" && dlHas(normalizeMatchToken(m.Name+" "+m.Path), tok)))
 	})
 }
 func matchSingleFileStarterByBase(reg core.Registry, u *url.URL) (core.ModelAsset, bool) {
-	base := lowerTrim(path.Base(u.Path))
-	if !strings.HasSuffix(base, ".gguf") && !strings.HasSuffix(base, ".ninfer") {
-		return core.ModelAsset{}, false
-	}
-	return findOne(reg.Models, func(m core.ModelAsset) bool {
-		return m.Available && (strings.EqualFold(trim(m.Name), base) || strings.EqualFold(remotePathBase(trim(m.Path)), base))
-	})
+	base, rpb := lowerTrim(path.Base(u.Path)), remotePathBase
+	okB := strings.HasSuffix(base, ".gguf") || strings.HasSuffix(base, ".ninfer")
+	return findOne(pick(okB, reg.Models, nil), func(m dlMod) bool { return m.Available && (dlEq(trim(m.Name), base) || dlEq(rpb(trim(m.Path)), base)) })
 }
-func (s *viewState) matchStarterModelIn(reg core.Registry, opt starterOption, checkDownloads, allowFuzzyTitle bool) (core.ModelAsset, bool) {
+func (v *viewState) matchStarterModelIn(reg core.Registry, opt starterOption, chkDL, fuzzy bool) (dlMod, bool) {
 	if opt.Engine == "polystrata" {
-		return s.matchPolystrataStarterModel(reg, opt, checkDownloads)
+		return v.matchPolystrataStarterModel(reg, opt, chkDL)
 	}
-	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
+	if e, ok := core.CatalogEntryByID(opt.ModelID); ok {
 		isDir := opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "omlx" || opt.Engine == "vllm"
-		if u, err := url.Parse(trim(entry.URL)); err != nil {
-			if !allowFuzzyTitle && isDir {
-				return core.ModelAsset{}, false
+		if u, err := url.Parse(trim(e.URL)); err != nil {
+			if !fuzzy && isDir {
+				return dlMod{}, false
 			}
 		} else if isDir {
 			return matchDirectoryStarterByRepo(reg, u)
-		} else if m, matched := matchSingleFileStarterByBase(reg, u); matched {
+		} else if m, hit := matchSingleFileStarterByBase(reg, u); hit {
 			return m, true
 		}
 	}
-	if wantNorm := normalizeMatchToken(strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(cmp.Or(trim(opt.ModelTitle), opt.ModelID)), " (gguf)"), ".gguf")); allowFuzzyTitle && wantNorm != "" {
-		return findOne(reg.Models, func(m core.ModelAsset) bool {
-			mn := normalizeMatchToken(strings.TrimSuffix(strings.ToLower(m.Name), ".gguf"))
-			return m.Available && (mn == wantNorm || strings.Contains(mn, wantNorm))
-		})
-	}
-	return core.ModelAsset{}, false
-}
-func (s *viewState) isStarterOptionInstalled(opt starterOption) bool {
-	if _, ok := s.matchStarterEngineIn(s.registry, opt, true, false); !ok {
-		return false
-	}
-	if entry, ok := core.CatalogEntryByID(opt.ModelID); opt.Engine != "polystrata" && ok && s.isModelEntryDownloaded(entry) {
-		return true
-	}
-	_, ok := s.matchStarterModelIn(s.registry, opt, true, false)
-	return ok
-}
-func starterNinferEngineIDForGPU(gpu *core.StarterRecommendationGPU) string {
-	if gpu == nil {
-		return ""
-	}
-	cc, name := trim(gpu.ComputeCap), lowerTrim(gpu.Name)
-	return pick(strings.HasPrefix(cc, "12.") || strings.Contains(name, "rtx 50"), "engine-ninfer-win-cuda-rtx50-x64", pick(cc == "8.9" || hasAnySubstring(name, "rtx 40", "l40", " l4"), "engine-ninfer-win-cuda-rtx40-x64", pick(cc == "8.6" || cc == "8.0" || hasAnySubstring(name, "rtx 30", "a10"), "engine-ninfer-win-cuda-rtx30-x64", pick(cc == "7.5" || hasAnySubstring(name, "rtx 20", "gtx 16", "t4"), "engine-ninfer-win-cuda-rtx20-x64", ""))))
-}
-
-// Download completion matching & routing.
-type downloadCompletionMode uint8
-type taskSelectionKind uint8
-
-const (
-	completionNone downloadCompletionMode = iota
-	completionGoBenchmark
-	completionDownloadModels
-	completionViewInstalled
-	taskSelectionKindEngine taskSelectionKind = iota - 4
-	taskSelectionKindModel
-)
-
-type downloadCompletionAction struct {
-	mode                        downloadCompletionMode
-	cardLabelKey, notifLabelKey string
-	onClick                     func()
-}
-type pendingTaskBenchmarkSelection struct {
-	task                        core.DownloadTask
-	kind                        taskSelectionKind
-	initialEngine, initialModel string
-}
-
-func (s *viewState) switchToLocalNode() {
-	if !s.remoteView() {
-		return
-	}
-	if s.nodes.setActiveNodeFn != nil || s.service != nil {
-		s.selectViewNode(core.LocalNodeID)
-		return
-	}
-	s.nodes.activeID = core.LocalNodeID
-	s.resetTargetTransientSelections()
-}
-func (s *viewState) matchRegisteredEngineForTask(task core.DownloadTask) (core.EngineAsset, bool) {
-	wantInst, wantEng, outDir, outName, dispName := cleanMatchPath(emptyText(task.InstallationPath)), cleanMatchPath(emptyText(task.EnginePath)), cleanMatchPath(task.OutDir), trim(task.OutName), trim(task.DisplayName)
-	engRoot := pick(emptyTrim(s.settings.Effective.WorkspaceRoot) != "", cleanMatchPath(filepath.Join(emptyTrim(s.settings.Effective.WorkspaceRoot), "engines")), "")
-	callIf(s.service != nil && s.service.BoundPaths() != nil, func() { engRoot = cleanMatchPath(s.service.BoundPaths().Engines) })
-	e, ok := findFirstMatch(s.registry.Engines, func(e core.EngineAsset) bool {
-		p := cleanMatchPath(e.Path)
-		return p != "" && ((wantInst != "" && p == wantInst) || (wantEng != "" && p == wantEng))
-	}, func(e core.EngineAsset) bool {
-		return outDir != "" && outDir != engRoot && pathEqualsOrContains(outDir, cleanMatchPath(e.Path))
-	}, func(e core.EngineAsset) bool {
-		return (outName != "" && e.Name == outName) || (dispName != "" && e.Name == dispName)
+	want := normalizeMatchToken(dlTrimSfx(dlTrimSfx(dlLow(cmp.Or(trim(opt.ModelTitle), opt.ModelID)), " (gguf)"), ".gguf"))
+	return findOne(pick(fuzzy && want != "", reg.Models, nil), func(m dlMod) bool {
+		mn := normalizeMatchToken(dlTrimSfx(dlLow(m.Name), ".gguf"))
+		return m.Available && (mn == want || dlHas(mn, want))
 	})
-	return pick(ok, s.localEngineAssetForCompat(e), core.EngineAsset{}), ok
 }
-func (s *viewState) resolveLocalEngineForTask(task core.DownloadTask) (core.EngineAsset, bool) {
-	if eng, ok := s.matchRegisteredEngineForTask(task); ok {
+func (v *viewState) isStarterOptionInstalled(opt starterOption) bool {
+	_, eOK := v.matchStarterEngineIn(v.registry, opt, true, false)
+	e, ok := core.CatalogEntryByID(opt.ModelID)
+	_, mOK := v.matchStarterModelIn(v.registry, opt, true, false)
+	return eOK && ((opt.Engine != "polystrata" && ok && v.isModelEntryDownloaded(e)) || mOK)
+}
+func starterNinferEngineIDForGPU(g *core.StarterRecommendationGPU) string {
+	gv := derefOr(g)
+	cc, nm := trim(gv.ComputeCap), lowerTrim(gv.Name)
+	return pick(g == nil, "", cmp.Or(pick(strings.HasPrefix(cc, "12.") || dlHas(nm, "rtx 50"), "engine-ninfer-win-cuda-rtx50-x64", ""), pick(cc == "8.9" || hasAnySubstring(nm, "rtx 40", "l40", " l4"), "engine-ninfer-win-cuda-rtx40-x64", ""), pick(cc == "8.6" || cc == "8.0" || hasAnySubstring(nm, "rtx 30", "a10"), "engine-ninfer-win-cuda-rtx30-x64", ""), pick(cc == "7.5" || hasAnySubstring(nm, "rtx 20", "gtx 16", "t4"), "engine-ninfer-win-cuda-rtx20-x64", "")))
+}
+func (v *viewState) switchToLocalNode() {
+	rem, loc := v.nodes.setActiveNodeFn != nil || v.service != nil, func() { v.nodes.activeID = core.LocalNodeID; v.resetTargetTransientSelections() }
+	callIf(v.remoteView(), func() { ndIf(rem, func() { v.selectViewNode(core.LocalNodeID) }, loc) })
+}
+func (v *viewState) matchRegisteredEngineForTask(t dlTask) (dlEng, bool) {
+	wi, we, od, on, dn := dlCleanPtr(t.InstallationPath), dlCleanPtr(t.EnginePath), cleanMatchPath(t.OutDir), trim(t.OutName), trim(t.DisplayName)
+	er, cm, eq := pick(emptyTrim(v.settings.Effective.WorkspaceRoot) != "", cleanMatchPath(filepath.Join(emptyTrim(v.settings.Effective.WorkspaceRoot), "engines")), ""), cleanMatchPath, func(a, b string) bool { return b != "" && a == b }
+	callIf(v.service != nil && v.service.BoundPaths() != nil, func() { er = cm(v.service.BoundPaths().Engines) })
+	p1 := func(e dlEng) bool { p := cm(e.Path); return p != "" && (eq(p, wi) || eq(p, we)) }
+	e, ok := findFirstMatch(v.registry.Engines, p1, func(e dlEng) bool { return od != "" && od != er && pathEqualsOrContains(od, cm(e.Path)) }, func(e dlEng) bool { return eq(e.Name, on) || eq(e.Name, dn) })
+	return pick(ok, v.localEngineAssetForCompat(e), dlEng{}), ok
+}
+func (v *viewState) resolveLocalEngineForTask(t dlTask) (dlEng, bool) {
+	if eng, ok := v.matchRegisteredEngineForTask(t); ok {
 		return eng, true
 	}
-	var eng core.EngineAsset
-	if synth, ok := catalogEngineAssetForTask(s.engineCatalogRegistry().Families(), task.RequestedSourceUrl, task.SourceUrl); ok {
-		eng = synth
-		eng.Name, eng.Path = cmp.Or(trim(task.DisplayName), trim(task.OutName), synth.Name), cmp.Or(cleanMatchPath(emptyText(task.EnginePath)), cleanMatchPath(emptyText(task.InstallationPath)), task.SourceUrl)
-	} else {
-		eng = inferEngineAssetFromText(task.Kind, cmp.Or(trim(task.DisplayName), trim(task.OutName)), trim(task.SourceUrl+" "+task.RequestedSourceUrl))
-		eng.Path = cmp.Or(cleanMatchPath(emptyText(task.EnginePath)), cleanMatchPath(emptyText(task.InstallationPath)), eng.Path)
-	}
+	eng, ok := catalogEngineAssetForTask(v.engineCatalogRegistry().Families(), t.RequestedSourceUrl, t.SourceUrl)
+	ep, ip, nm := dlCleanPtr(t.EnginePath), dlCleanPtr(t.InstallationPath), cmp.Or(trim(t.DisplayName), trim(t.OutName))
+	setIf(&eng, !ok, inferEngineAssetFromText(t.Kind, nm, trim(t.SourceUrl+" "+t.RequestedSourceUrl)))
+	setIf(&eng.Name, ok, cmp.Or(nm, eng.Name))
+	eng.Path = cmp.Or(ep, ip, pick(ok, t.SourceUrl, eng.Path))
 	eng.Family = cmp.Or(normalizeCatalogEngineFamily(core.EngineFamilyKey(eng.Family, eng.Name)), eng.Family)
-	setIf(&eng.Backend, eng.Backend == "" && eng.Family != "", core.DetectEngineBackend(core.EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution, Platform: s.downloadsHostPlatform()}))
+	setIf(&eng.Backend, eng.Backend == "" && eng.Family != "", core.DetectEngineBackend(core.EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution, Platform: v.downloadsHostPlatform()}))
 	return eng, false
 }
-func (s *viewState) matchRegisteredModelForTask(task core.DownloadTask) (core.ModelAsset, bool) {
-	cfg, srcURL, reqURL, outDir, fileName, outName := cleanMatchPath(emptyText(task.ModelConfigPath)), trim(task.SourceUrl), trim(task.RequestedSourceUrl), cleanMatchPath(task.OutDir), emptyTrim(task.FileName), trim(task.OutName)
-	modelsRoot, wantFile := cleanMatchPath(emptyText(s.settings.Effective.ModelsRoot)), pick(outDir != "" && fileName != "", cleanMatchPath(filepath.Join(outDir, fileName)), "")
-	return findFirstMatch(keepWhere(s.registry.Models, func(m core.ModelAsset) bool { return m.Available }), func(m core.ModelAsset) bool { return cfg != "" && cleanMatchPath(m.Path) == cfg }, func(m core.ModelAsset) bool {
-		return m.SourceURL != "" && ((srcURL != "" && m.SourceURL == srcURL) || (reqURL != "" && m.SourceURL == reqURL))
-	}, func(m core.ModelAsset) bool { return wantFile != "" && cleanMatchPath(m.Path) == wantFile }, func(m core.ModelAsset) bool {
+func (v *viewState) matchRegisteredModelForTask(t dlTask) (dlMod, bool) {
+	cfg, su, ru, od, fn, on := dlCleanPtr(t.ModelConfigPath), trim(t.SourceUrl), trim(t.RequestedSourceUrl), cleanMatchPath(t.OutDir), emptyTrim(t.FileName), trim(t.OutName)
+	mr, wf, eq, bn := dlCleanPtr(v.settings.Effective.ModelsRoot), pick(od != "" && fn != "", cleanMatchPath(filepath.Join(od, fn)), ""), func(a, b string) bool { return b != "" && a == b }, filepath.Base
+	byURL := func(m dlMod) bool { return m.SourceURL != "" && (eq(m.SourceURL, su) || eq(m.SourceURL, ru)) }
+	byDir := func(m dlMod) bool {
 		p := cleanMatchPath(m.Path)
-		return outDir != "" && outDir != modelsRoot && (p == outDir || (pathEqualsOrContains(outDir, p) && (fileName == "" || filepath.Base(p) == fileName)))
-	}, func(m core.ModelAsset) bool {
-		return (outName != "" && m.Name == outName) || (fileName != "" && (m.Name == fileName || filepath.Base(m.Path) == fileName))
+		return od != "" && od != mr && (p == od || (pathEqualsOrContains(od, p) && (fn == "" || bn(p) == fn)))
+	}
+	byNm := func(m dlMod) bool { return eq(m.Name, on) || (fn != "" && (m.Name == fn || bn(m.Path) == fn)) }
+	return findFirstMatch(keepWhere(v.registry.Models, func(m dlMod) bool { return m.Available }), func(m dlMod) bool { return cfg != "" && cleanMatchPath(m.Path) == cfg }, byURL, func(m dlMod) bool { return wf != "" && cleanMatchPath(m.Path) == wf }, byDir, byNm)
+}
+func inferModelAssetFromTask(t dlTask) dlMod {
+	fn := emptyTrim(t.FileName)
+	base := cmp.Or(fn, trim(t.OutName), trim(t.DisplayName))
+	m := dlMod{Name: base, Path: cmp.Or(dlCleanPtr(t.ModelConfigPath), cleanMatchPath(t.OutDir)), SourceURL: cmp.Or(trim(t.SourceUrl), trim(t.RequestedSourceUrl)), Available: true}
+	if t.Kind == "polystrata_model" {
+		m.Format, m.PackFamily = "strata_pack", inferyard.PolystrataFamily
+		return m
+	}
+	if u, ok := findOne([]string{trim(t.SourceUrl), trim(t.RequestedSourceUrl)}, func(u string) bool { e, ok := core.CatalogEntryByURL(u); return ok && e.Kind == core.CatalogModel }); ok {
+		e, _ := core.CatalogEntryByURL(u)
+		q, arch := lowerTrim(e.Quantization), lowerTrim(e.Architecture)
+		m.Format, m.Name = e.Format, strings.Join(nonEmptyStrings(e.ID, e.Title, e.Quantization, base), " ")
+		setIf(&m.PackFamily, e.Format == "strata_pack", cmp.Or(e.Family, inferyard.PolystrataFamily))
+		setIf(&m.QuantFormat, e.Format == "directory", pick(q == "pytorch_bin", "pytorch_bin", pick(q == "hf_quant" || dlHas(q, "awq") || dlHas(q, "gptq"), "hf_quant", pick(e.Family == "mlx-lm" || e.Family == "omlx" || e.Publisher == "mlx-community" || q == "mlx", "mlx", catalogEntryQuantFormat(e, e.Format)))))
+		setIf(&m.Architecture, e.Format == "gguf", cmp.Or(catalogArchMap[arch], arch))
+		return m
+	}
+	hay, uHay := dlLow(strings.Join(nonEmptyStrings(fn, t.OutName, t.DisplayName, t.SourceUrl, t.RequestedSourceUrl), " ")), dlLow(t.SourceUrl+" "+t.RequestedSourceUrl)
+	isDir := !dlHas(hay, ".gguf") && !dlHas(hay, ".ninfer") && (hasAnySubstring(uHay, "/tree/", "/files/") || hasAnySubstring(hay, "mlx", "safetensors"))
+	m.Format = pick(dlHas(hay, ".gguf"), "gguf", pick(dlHas(hay, ".ninfer"), "ninfer", pick(isDir, "directory", "gguf")))
+	setIf(&m.QuantFormat, isDir, pick(hasAnySubstring(hay, "awq", "gptq"), "hf_quant", pick(dlHas(hay, "mlx"), "mlx", "")))
+	return m
+}
+func (v *viewState) resolveLocalCompatibleEngineForModelTask(t dlTask, m dlMod) (dlEng, bool) {
+	okE := func(e dlEng) bool {
+		el := v.eligibility(e.Name)
+		return e.Name != "" && pick(v.checks.Supported, el.State == core.EngineCheckEligible, el.State != core.EngineCheckIneligible) && compatibleBenchmarkEngine(m, v.localEngineAssetForCompat(e))
+	}
+	wi, cm := dlCleanPtr(t.InstallationPath), cleanMatchPath
+	p1 := func(e dlEng) bool { return t.Kind == "polystrata_model" && wi != "" && cm(e.Path) == wi && okE(e) }
+	e, ok := findFirstMatch(v.registry.Engines, p1, func(e dlEng) bool { return v.engine != "" && e.Name == v.engine && okE(e) })
+	callIf(!ok, func() { e, ok = findOne(orderEnginesWithinTracks(v.registry.Engines), okE) })
+	return e, ok
+}
+func (v *viewState) downloadCompletionActionFor(t dlTask) dlCA {
+	if t.Kind == "engine_update" {
+		return dlCA{}
+	}
+	kGB, kNG := "downloads.polystrata.go_benchmark", "notif.action.go_benchmark"
+	mkA := func(m downloadCompletionMode, ck, nk string, fn func()) dlCA { return dlCA{m, ck, nk, fn} }
+	onB := func(k taskSelectionKind) func() { return func() { v.openLocalBenchmarkForTask(t, k) } }
+	goB := func(k taskSelectionKind) dlCA { return mkA(completionGoBenchmark, kGB, kNG, onB(k)) }
+	if core.IsEngineDownloadKind(t.Kind) {
+		eng, reg := v.resolveLocalEngineForTask(t)
+		ce := v.localEngineAssetForCompat(eng)
+		hasC := dlAny(v.registry.Models, func(m dlMod) bool { return m.Available && compatibleBenchmarkEngine(m, ce) })
+		useB := !(reg && v.eligibility(eng.Name).State == core.EngineCheckIneligible) && ((t.Kind == "polystrata" && emptyTrim(t.ModelConfigPath) != "") || hasC)
+		goMod := func() {
+			v.switchToLocalNode()
+			e, r := v.resolveLocalEngineForTask(t)
+			callIf(!r && v.service != nil, func() { go v.refresh(true) })
+			v.browseModels(v.engineCatalogFamilyFor(e, true), pick(r, e.Name, ""))
+		}
+		return pick(useB, goB(taskSelectionKindEngine), mkA(completionDownloadModels, "downloads.action.download_compatible_models", "downloads.action.download_compatible_models", func() { v.dlLeaveTo("models", goMod) }))
+	}
+	m, ok := v.matchRegisteredModelForTask(t)
+	setIf(&m, !ok, inferModelAssetFromTask(t))
+	_, okE := v.resolveLocalCompatibleEngineForModelTask(t, m)
+	goI := func() { v.switchToLocalNode(); v.browseInstalledModels("all", "") }
+	return pick(okE, goB(taskSelectionKindModel), mkA(completionViewInstalled, "downloads.action.view_installed", "downloads.action.view_installed", func() { v.dlLeaveTo("models", goI) }))
+}
+func (v *viewState) renderDownloadCompletionAction(t core.DownloadTask) {
+	a := v.downloadCompletionActionFor(t)
+	dlActBtn(a.mode != completionNone && a.cardLabelKey != "" && a.onClick != nil, button, tr(a.cardLabelKey), "", v.busy, v.act(a.onClick))
+}
+func downloadCompletionSlotWidth(kind string) float32 {
+	return pick(kind == "engine_update", float32(0), max(measuredMDButtonWidth(tr("downloads.polystrata.go_benchmark")), measuredMDButtonWidth(tr(pick(core.IsEngineDownloadKind(kind), "downloads.action.download_compatible_models", "downloads.action.view_installed")))))
+}
+func (v *viewState) pushDownloadDoneNotification(key string, t core.DownloadTask) {
+	act := v.downloadCompletionActionFor(t)
+	callIf(act.mode != completionNone, func() {
+		kl, nm := dlTR(pick(core.IsEngineDownloadKind(t.Kind), "common.engine", "common.model")), cmp.Or(trim(t.DisplayName), trim(t.OutName))
+		tgt := pick(nm != "", dlTRf("desktop.notif.download.target", "kind", kl, "name", nm), kl)
+		isP, lbl := t.Kind == "polystrata", cmp.Or(trim(t.DisplayName), "PolyStrata")
+		title := pick(isP, dlTR("desktop.notif.download.polystrata.done.title"), dlTRf("desktop.notif.download.done.title", "kind", kl))
+		body := pick(isP, dlTRf(pick(act.mode == completionGoBenchmark, "notif.download.polystrata.done.body", "notif.download.engine_done_need_models.body"), pick(act.mode == completionGoBenchmark, "label", "target"), lbl), dlTRf(pick(act.mode == completionDownloadModels, "notif.download.engine_done_need_models.body", pick(act.mode == completionViewInstalled, "notif.download.model_done_installed.body", "notif.download.done.body")), "target", tgt))
+		v.pushActionNotification(key, title, body, dlSS, false, dlTR(act.notifLabelKey), act.onClick)
 	})
 }
-
-var catalogArchMap = map[string]string{"gemma4-moe": "gemma4", "qwen3.5-moe": "qwen35moe", "qwen3.6-moe": "qwen35moe", "qwen4-moe": "qwen4exp", "lfm2-moe": "lfm2moe", "lfm2.5-moe": "lfm2moe", "flint-moe": "flint"}
-
-func inferModelAssetFromTask(task core.DownloadTask) core.ModelAsset {
-	fileName := emptyTrim(task.FileName)
-	baseName := cmp.Or(fileName, trim(task.OutName), trim(task.DisplayName))
-	model := core.ModelAsset{Name: baseName, Path: cmp.Or(cleanMatchPath(emptyText(task.ModelConfigPath)), cleanMatchPath(task.OutDir)), SourceURL: cmp.Or(trim(task.SourceUrl), trim(task.RequestedSourceUrl)), Available: true}
-	if task.Kind == "polystrata_model" {
-		model.Format, model.PackFamily = "strata_pack", inferyard.PolystrataFamily
-		return model
-	}
-	for _, u := range []string{trim(task.SourceUrl), trim(task.RequestedSourceUrl)} {
-		if entry, ok := core.CatalogEntryByURL(u); ok && entry.Kind == core.CatalogModel {
-			model.Format, model.Name = entry.Format, strings.Join(nonEmptyStrings(entry.ID, entry.Title, entry.Quantization, baseName), " ")
-			switch entry.Format {
-			case "strata_pack":
-				model.PackFamily = cmp.Or(entry.Family, inferyard.PolystrataFamily)
-			case "directory":
-				q := lowerTrim(entry.Quantization)
-				model.QuantFormat = pick(q == "pytorch_bin", "pytorch_bin", pick(q == "hf_quant" || strings.Contains(q, "awq") || strings.Contains(q, "gptq"), "hf_quant", pick(entry.Family == "mlx-lm" || entry.Family == "omlx" || entry.Publisher == "mlx-community" || q == "mlx", "mlx", catalogEntryQuantFormat(entry, entry.Format))))
-			case "gguf":
-				arch := lowerTrim(entry.Architecture)
-				model.Architecture = cmp.Or(catalogArchMap[arch], arch)
-			}
-			return model
-		}
-	}
-	hay, urlHay := strings.ToLower(strings.Join(nonEmptyStrings(fileName, task.OutName, task.DisplayName, task.SourceUrl, task.RequestedSourceUrl), " ")), strings.ToLower(task.SourceUrl+" "+task.RequestedSourceUrl)
-	switch {
-	case strings.Contains(hay, ".gguf"):
-		model.Format = "gguf"
-	case strings.Contains(hay, ".ninfer"):
-		model.Format = "ninfer"
-	case hasAnySubstring(urlHay, "/tree/", "/files/") || hasAnySubstring(hay, "mlx", "safetensors"):
-		model.Format, model.QuantFormat = "directory", pick(hasAnySubstring(hay, "awq", "gptq"), "hf_quant", pick(strings.Contains(hay, "mlx"), "mlx", ""))
-	default:
-		model.Format = "gguf"
-	}
-	return model
-}
-func (s *viewState) resolveLocalCompatibleEngineForModelTask(task core.DownloadTask, model core.ModelAsset) (core.EngineAsset, bool) {
-	usable := func(e core.EngineAsset) bool {
-		el := s.eligibility(e.Name)
-		return e.Name != "" && pick(s.checks.Supported, el.State == core.EngineCheckEligible, el.State != core.EngineCheckIneligible) && compatibleBenchmarkEngine(model, s.localEngineAssetForCompat(e))
-	}
-	wantInst := cleanMatchPath(emptyText(task.InstallationPath))
-	if e, ok := findFirstMatch(s.registry.Engines, func(e core.EngineAsset) bool {
-		return task.Kind == "polystrata_model" && wantInst != "" && cleanMatchPath(e.Path) == wantInst && usable(e)
-	}, func(e core.EngineAsset) bool { return s.engine != "" && e.Name == s.engine && usable(e) }); ok {
-		return e, true
-	}
-	return findOne(orderEnginesWithinTracks(s.registry.Engines), usable)
-}
-func (s *viewState) downloadCompletionActionFor(task core.DownloadTask) downloadCompletionAction {
-	if task.Kind == "engine_update" {
-		return downloadCompletionAction{}
-	}
-	if core.IsEngineDownloadKind(task.Kind) {
-		eng, reg := s.resolveLocalEngineForTask(task)
-		hasCompat := slices.ContainsFunc(s.registry.Models, func(m core.ModelAsset) bool {
-			return m.Available && compatibleBenchmarkEngine(m, s.localEngineAssetForCompat(eng))
+func (v *viewState) openLocalBenchmarkForTask(t core.DownloadTask, k taskSelectionKind) {
+	v.dlLeaveTo("benchmarks", func() {
+		v.clearModelsReturn()
+		v.switchToLocalNode()
+		callIf(!v.roundWorkActive() && v.running() == nil, func() {
+			v.clearBenchmark()
+			callIf(v.speed != nil, dlDo(func() { v.speed.current, v.speed.opened, v.speed.selected = nil, nil, false }, func() { v.speed.sweep, v.speed.typeTab, v.speed.typeTabSeen = false, 0, 0 }))
+			v.task.stage, v.focusedRun, v.resumeSource, v.failure = "prepare_candidate", "", nil, nil
+			v.detailMu.Lock()
+			v.requestedDetail = ""
+			v.detailMu.Unlock()
+			_, done := v.applyTaskBenchmarkSelection(t, k)
+			v.recordCandidateSelection()
+			v.skipAutoModelAdopt, v.pendingTaskSelection = !done, pick(!done, &pendingTaskBenchmarkSelection{task: t, kind: k, initialEngine: v.engine, initialModel: v.model}, (*pendingTaskBenchmarkSelection)(nil))
+			callIf(!done && v.service != nil, func() { go v.refresh(true) })
 		})
-		if !(reg && s.eligibility(eng.Name).State == core.EngineCheckIneligible) && ((task.Kind == "polystrata" && emptyTrim(task.ModelConfigPath) != "") || hasCompat) {
-			return downloadCompletionAction{mode: completionGoBenchmark, cardLabelKey: "downloads.polystrata.go_benchmark", notifLabelKey: "notif.action.go_benchmark", onClick: func() { s.openLocalBenchmarkForTask(task, taskSelectionKindEngine) }}
-		}
-		return downloadCompletionAction{mode: completionDownloadModels, cardLabelKey: "downloads.action.download_compatible_models", notifLabelKey: "downloads.action.download_compatible_models", onClick: func() {
-			run := func() {
-				s.switchToLocalNode()
-				e, registered := s.resolveLocalEngineForTask(task)
-				callIf(!registered && s.service != nil, func() { go s.refresh(true) })
-				s.browseModels(s.engineCatalogFamilyFor(e, true), pick(registered, e.Name, ""))
-			}
-			callIf(!s.guardLeaveSettings("models", run), run)
-		}}
-	}
-	model, ok := s.matchRegisteredModelForTask(task)
-	callIf(!ok, func() { model = inferModelAssetFromTask(task) })
-	if _, ok := s.resolveLocalCompatibleEngineForModelTask(task, model); ok {
-		return downloadCompletionAction{mode: completionGoBenchmark, cardLabelKey: "downloads.polystrata.go_benchmark", notifLabelKey: "notif.action.go_benchmark", onClick: func() { s.openLocalBenchmarkForTask(task, taskSelectionKindModel) }}
-	}
-	return downloadCompletionAction{mode: completionViewInstalled, cardLabelKey: "downloads.action.view_installed", notifLabelKey: "downloads.action.view_installed", onClick: func() {
-		run := func() { s.switchToLocalNode(); s.browseInstalledModels("all", "") }
-		callIf(!s.guardLeaveSettings("models", run), run)
-	}}
+		v.benchFlowOpen, v.benchmarksTab = true, benchmarksTabTasks
+		v.navigateToNow("benchmarks", "")
+	})
 }
-func (s *viewState) renderDownloadCompletionAction(task core.DownloadTask) {
-	if act := s.downloadCompletionActionFor(task); act.mode != completionNone && act.cardLabelKey != "" && act.onClick != nil {
-		button(tr(act.cardLabelKey)).Disabled(s.busy).OnClick(s.act(act.onClick))
-	}
-}
-func downloadCompletionSlotWidth(taskKind string) float32 {
-	if taskKind == "engine_update" {
-		return 0
-	}
-	return max(measuredMDButtonWidth(tr("downloads.polystrata.go_benchmark")), measuredMDButtonWidth(tr(pick(core.IsEngineDownloadKind(taskKind), "downloads.action.download_compatible_models", "downloads.action.view_installed"))))
-}
-func (s *viewState) pushDownloadDoneNotification(key string, task core.DownloadTask) {
-	act := s.downloadCompletionActionFor(task)
-	if act.mode == completionNone {
-		return
-	}
-	var title, body string
-	if task.Kind == "polystrata" {
-		lbl := cmp.Or(trim(task.DisplayName), "PolyStrata")
-		title, body = l10n.TR("desktop.notif.download.polystrata.done.title"), pick(act.mode == completionGoBenchmark, l10n.TRf("notif.download.polystrata.done.body", "label", lbl), l10n.TRf("notif.download.engine_done_need_models.body", "target", lbl))
-	} else {
-		kindLbl, name := l10n.TR(pick(core.IsEngineDownloadKind(task.Kind), "common.engine", "common.model")), cmp.Or(trim(task.DisplayName), trim(task.OutName))
-		target := pick(name != "", l10n.TRf("desktop.notif.download.target", "kind", kindLbl, "name", name), kindLbl)
-		title, body = l10n.TRf("desktop.notif.download.done.title", "kind", kindLbl), l10n.TRf(pick(act.mode == completionDownloadModels, "notif.download.engine_done_need_models.body", pick(act.mode == completionViewInstalled, "notif.download.model_done_installed.body", "notif.download.done.body")), "target", target)
-	}
-	s.pushActionNotification(key, title, body, design.StateSuccess, false, l10n.TR(act.notifLabelKey), act.onClick)
-}
-func (s *viewState) openLocalBenchmarkForTask(task core.DownloadTask, selKind taskSelectionKind) {
-	run := func() {
-		s.clearModelsReturn()
-		s.switchToLocalNode()
-		if s.roundWorkActive() || s.running() != nil {
-			s.benchFlowOpen, s.benchmarksTab = true, benchmarksTabTasks
-			s.navigateToNow("benchmarks", "")
-			return
-		}
-		s.clearBenchmark()
-		callIf(s.speed != nil, func() {
-			s.speed.current, s.speed.opened, s.speed.selected, s.speed.sweep, s.speed.typeTab, s.speed.typeTabSeen = nil, nil, false, false, 0, 0
-		})
-		s.task.stage, s.focusedRun, s.resumeSource, s.failure = "prepare_candidate", "", nil, nil
-		s.detailMu.Lock()
-		s.requestedDetail = ""
-		s.detailMu.Unlock()
-		_, done := s.applyTaskBenchmarkSelection(task, selKind)
-		s.recordCandidateSelection()
-		s.skipAutoModelAdopt, s.pendingTaskSelection = !done, pick(!done, &pendingTaskBenchmarkSelection{task: task, kind: selKind, initialEngine: s.engine, initialModel: s.model}, (*pendingTaskBenchmarkSelection)(nil))
-		callIf(!done && s.service != nil, func() { go s.refresh(true) })
-		s.benchFlowOpen, s.benchmarksTab = true, benchmarksTabTasks
-		s.navigateToNow("benchmarks", "")
-	}
-	callIf(!s.guardLeaveSettings("benchmarks", run), run)
-}
-func (s *viewState) applyPendingTaskBenchmarkSelection(prevEngineName, prevModelName, prevEnginePath, prevModelPath string) bool {
-	pending := s.pendingTaskSelection
-	if pending == nil || s.remoteView() || s.running() != nil {
+func (v *viewState) applyPendingTaskBenchmarkSelection(prevE, prevM, prevEP, prevMP string) bool {
+	p := v.pendingTaskSelection
+	if p == nil || v.remoteView() || v.running() != nil {
 		return false
 	}
-	if prevEngineName != pending.initialEngine || prevModelName != pending.initialModel {
-		s.skipAutoModelAdopt, s.pendingTaskSelection = false, nil
+	if prevE != p.initialEngine || prevM != p.initialModel {
+		v.skipAutoModelAdopt, v.pendingTaskSelection = false, nil
 		return false
 	}
-	applied, done := s.applyTaskBenchmarkSelection(pending.task, pending.kind)
+	applied, done := v.applyTaskBenchmarkSelection(p.task, p.kind)
 	if done {
-		s.skipAutoModelAdopt, s.pendingTaskSelection = false, nil
-		callIf(applied, s.recordCandidateSelection)
+		v.skipAutoModelAdopt, v.pendingTaskSelection = false, nil
+		callIf(applied, v.recordCandidateSelection)
 		return applied
 	}
-	callIf(!applied, func() {
-		s.reconcileSelectedEngine(prevEnginePath)
-		s.reconcileSelectedModel(prevModelPath)
-		setIf(&s.model, s.engine == "", "")
-	})
-	s.recordCandidateSelection()
-	pending.initialEngine, pending.initialModel = s.engine, s.model
+	callIf(!applied, dlDo(func() { v.reconcileSelectedEngine(prevEP); v.reconcileSelectedModel(prevMP) }, func() { setIf(&v.model, v.engine == "", "") }))
+	v.recordCandidateSelection()
+	p.initialEngine, p.initialModel = v.engine, v.model
 	return true
 }
-func (s *viewState) applyTaskBenchmarkSelection(task core.DownloadTask, selKind taskSelectionKind) (bool, bool) {
-	if s.running() != nil {
+func (v *viewState) applyTaskBenchmarkSelection(t dlTask, k taskSelectionKind) (bool, bool) {
+	if v.running() != nil {
 		return false, false
 	}
-	if selKind == taskSelectionKindModel {
-		if model, found := s.matchRegisteredModelForTask(task); found {
-			if eng, ok := s.resolveLocalCompatibleEngineForModelTask(task, model); ok {
-				s.engine, s.model = eng.Name, model.Name
-				return true, true
-			}
-			return false, true
-		}
-		if eng, ok := s.resolveLocalCompatibleEngineForModelTask(task, inferModelAssetFromTask(task)); ok {
-			s.engine, s.model = eng.Name, ""
-			return true, false
-		}
-		return false, false
+	if k == taskSelectionKindModel {
+		m, found := v.matchRegisteredModelForTask(t)
+		e, ok := v.resolveLocalCompatibleEngineForModelTask(t, pick(found, m, inferModelAssetFromTask(t)))
+		callIf(ok, func() { v.engine, v.model = e.Name, pick(found, m.Name, "") })
+		return ok, found
 	}
-	eng, matched := s.matchRegisteredEngineForTask(task)
-	if !matched && task.Kind == "polystrata" && cleanMatchPath(emptyText(task.InstallationPath)) == "" && cleanMatchPath(emptyText(task.EnginePath)) == "" && cleanMatchPath(task.OutDir) == "" && trim(task.OutName) == "" {
-		if e, ok := findFirstMatch(s.registry.Engines,
-			func(e core.EngineAsset) bool {
-				return e.Family == inferyard.PolystrataFamily && s.eligibility(e.Name).State == core.EngineCheckEligible
-			},
-			func(e core.EngineAsset) bool {
-				return e.Family == inferyard.PolystrataFamily && s.eligibility(e.Name).State != core.EngineCheckIneligible
-			}); ok {
-			eng, matched = s.localEngineAssetForCompat(e), true
-		}
-	}
-	if !matched || s.eligibility(eng.Name).State == core.EngineCheckIneligible {
-		return false, matched
-	}
-	s.engine = eng.Name
-	if wantModel := cleanMatchPath(emptyText(task.ModelConfigPath)); wantModel != "" {
-		if m, ok := findOne(s.registry.Models, func(m core.ModelAsset) bool { return m.Available && cleanMatchPath(m.Path) == wantModel }); ok {
-			s.model = pick(compatibleBenchmarkEngine(m, s.localEngineAssetForCompat(eng)), m.Name, "")
-			return true, true
-		}
-		s.model = ""
-		return true, false
-	}
-	compat := keepWhere(s.registry.Models, func(m core.ModelAsset) bool {
-		return m.Available && compatibleBenchmarkEngine(m, s.localEngineAssetForCompat(eng))
+	eng, hit := v.matchRegisteredEngineForTask(t)
+	callIf(!hit && t.Kind == "polystrata" && dlCleanPtr(t.InstallationPath) == "" && dlCleanPtr(t.EnginePath) == "" && cleanMatchPath(t.OutDir) == "" && trim(t.OutName) == "", func() {
+		pf, el, eg, in := inferyard.PolystrataFamily, v.eligibility, core.EngineCheckEligible, core.EngineCheckIneligible
+		e, ok := findFirstMatch(v.registry.Engines, func(e dlEng) bool { return e.Family == pf && el(e.Name).State == eg }, func(e dlEng) bool { return e.Family == pf && el(e.Name).State != in })
+		callIf(ok, func() { eng, hit = v.localEngineAssetForCompat(e), true })
 	})
-	setIf(&s.model, len(compat) == 1, orDefault(compat, nil).Name)
-	setIf(&s.model, len(compat) != 1 && (s.model == "" || !slices.ContainsFunc(compat, func(m core.ModelAsset) bool { return m.Name == s.model })), "")
+	if !hit || v.eligibility(eng.Name).State == core.EngineCheckIneligible {
+		return false, hit
+	}
+	v.engine = eng.Name
+	ce := v.localEngineAssetForCompat(eng)
+	if wm := dlCleanPtr(t.ModelConfigPath); wm != "" {
+		m, ok := findOne(v.registry.Models, func(m dlMod) bool { return m.Available && cleanMatchPath(m.Path) == wm })
+		v.model = pick(ok && compatibleBenchmarkEngine(m, ce), m.Name, "")
+		return true, ok
+	}
+	compat := keepWhere(v.registry.Models, func(m dlMod) bool { return m.Available && compatibleBenchmarkEngine(m, ce) })
+	v.model = pick(len(compat) == 1, orDefault(compat, nil).Name, pick(v.model != "" && dlAny(compat, func(m dlMod) bool { return m.Name == v.model }), v.model, ""))
 	return true, true
 }
-
-// Shared helpers used across engines, downloads, nodes & target_adapter.
-func trim(s string) string                    { return strings.TrimSpace(s) }
-func emptyTrim(p *string) string              { return strings.TrimSpace(emptyText(p)) }
-func lowerTrim(s string) string               { return strings.ToLower(strings.TrimSpace(s)) }
-func clampUnit(v float64) float64             { return math.Max(0, math.Min(1, v)) }
-func stateCol(k design.StateKind) style.Color { return design.TokensOf().State.ForKind(k) }
-func (s *viewState) act(fn func()) func()     { return func() { callIf(fn != nil, fn); s.notify() } }
-func pushIf[T any](dst *[]T, ok bool, v T) {
-	if ok {
-		*dst = append(*dst, v)
-	}
+func trim(x string) string                { return strings.TrimSpace(x) }
+func emptyTrim(p *string) string          { return strings.TrimSpace(emptyText(p)) }
+func lowerTrim(x string) string           { return dlLow(strings.TrimSpace(x)) }
+func clampUnit(v float64) float64         { return math.Max(0, math.Min(1, v)) }
+func stateCol(k design.StateKind) s.Color { return design.TokensOf().State.ForKind(k) }
+func (v *viewState) act(fn func()) func() { return func() { callIf(fn != nil, fn); v.notify() } }
+func derefOr[T any](p *T) (z T)           { callIf(p != nil, func() { z = *p }); return z }
+func pushIf[T any](d *[]T, ok bool, v T)  { callIf(ok, func() { *d = append(*d, v) }) }
+func setIf[T any](d *T, ok bool, v T)     { callIf(ok, func() { *d = v }) }
+func cleanMatchPath(p string) string      { return pick(trim(p) != "", filepath.Clean(trim(p)), "") }
+func keyedWrap(k string, tr s.Attr, fn func()) ui.Element {
+	return ui.Box().Key(k).Style(dlNoSh, tr).Children(fn)
 }
-func setIf[T any](dst *T, ok bool, v T) {
-	if ok {
-		*dst = v
-	}
+func findOne[T any](xs []T, fn func(T) bool) (z T, ok bool) {
+	i := slices.IndexFunc(xs, fn)
+	callIf(i >= 0, func() { z, ok = xs[i], true })
+	return
 }
-func findOne[T any](xs []T, pred func(T) bool) (z T, ok bool) {
-	if i := slices.IndexFunc(xs, pred); i >= 0 {
-		return xs[i], true
-	}
-	return z, false
-}
-func findFirstMatch[T any](xs []T, preds ...func(T) bool) (z T, ok bool) {
-	for _, p := range preds {
+func findFirstMatch[T any](xs []T, ps ...func(T) bool) (z T, ok bool) {
+	for _, p := range ps {
 		if x, hit := findOne(xs, p); hit {
 			return x, true
 		}
 	}
 	return z, false
 }
-func orDefault[T any](xs []T, pred func(T) bool) (z T) {
-	if len(xs) == 0 {
-		return z
-	}
-	if pred != nil {
-		if x, ok := findOne(xs, pred); ok {
-			return x
-		}
-	}
-	return xs[0]
+func orDefault[T any](xs []T, fn func(T) bool) (z T) {
+	i := -1
+	callIf(fn != nil, func() { i = slices.IndexFunc(xs, fn) })
+	callIf(len(xs) > 0, func() { z = xs[max(0, i)] })
+	return z
 }
-func keepWhere[T any](xs []T, pred func(T) bool) (out []T) {
-	for _, x := range xs {
-		pushIf(&out, pred(x), x)
-	}
-	return out
+func keepWhere[T any](xs []T, fn func(T) bool) (o []T) {
+	dlEach(xs, func(x T) { pushIf(&o, fn(x), x) })
+	return
 }
 func mapTo[T, U any](xs []T, fn func(T) U) []U {
 	out := make([]U, len(xs))
@@ -1940,137 +1381,67 @@ func mapTo[T, U any](xs []T, fn func(T) U) []U {
 	}
 	return out
 }
-func countWhere[T any](xs []T, pred func(T) bool) (n int) {
-	for _, x := range xs {
-		callIf(pred(x), func() { n++ })
-	}
-	return n
+func countWhere[T any](xs []T, fn func(T) bool) (n int) {
+	dlEach(xs, func(x T) { callIf(fn(x), func() { n++ }) })
+	return
 }
-func hoverPressFg(c style.Color) []style.Attr {
-	return []style.Attr{style.GroupHover(style.TextColor(c)), style.GroupPressed(style.TextColor(c))}
+func hoverPressFg(c s.Color) []s.Attr {
+	return []s.Attr{s.GroupHover(s.TextColor(c)), s.GroupPressed(s.TextColor(c))}
 }
-func mutedCaption(text string) ui.Element {
+func mutedCaption(x string) ui.Element {
 	t := design.TokensOf()
-	return prettyText(text).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+	return prettyText(x).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary))
 }
-func centerBox(w, h float32, child func()) ui.Element {
-	return ui.Box().Style(style.Width(w), style.Height(h), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(child)
+func centerBox(w, h float32, fn func()) ui.Element {
+	return ui.Box().Style(s.Width(w), s.Height(h), dlNoSh, dlCtr).Children(fn)
 }
-func decorIcon(icon func() *ui.SVG, sz float32, col style.Color) ui.Element {
-	return design.Icon(icon).Style(style.Width(sz), style.Height(sz), style.NoShrink(true), style.TextColor(col)).Role(ui.RoleNone)
+func decorIcon(ic func() *ui.SVG, sz float32, col s.Color) ui.Element {
+	return design.Icon(ic).Style(s.Width(sz), s.Height(sz), dlNoSh, s.TextColor(col)).Role(ui.RoleNone)
 }
-func tooltipRow(gap float32, fn func()) ui.Element {
-	return design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(gap)), fn)
+func tooltipRow(g float32, fn func()) ui.Element {
+	return design.TooltipGroup(ui.Row().Style(dlNoSh, s.Align(s.Center), s.Gap(g)), fn)
 }
-func keyedWrap(key string, tr style.Attr, fn func()) ui.Element {
-	return ui.Box().Key(key).Style(style.NoShrink(true), tr).Children(fn)
-}
-func insetColumn(key string, fn func()) ui.Element {
+func insetColumn(k string, fn func()) ui.Element {
 	t := design.TokensOf()
-	return design.ApplyMaterial(ui.Column().Key(key).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), design.MaterialInset).Children(fn)
+	return design.ApplyMaterial(ui.Column().Key(k).Style(dlFill, s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.NestedY)), design.MaterialInset).Children(fn)
 }
-func (s *viewState) copyCmdWell(cmd, tipKey, subject string) {
-	t := design.TokensOf()
-	cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
-		ui.Text(cmd).Style(style.Grow(1), style.MinWidth(0), style.FontSize(t.Type.Caption)).Selectable()
-		cardGhostIconButton(remixicon.Copy, tr(tipKey)).OnClick(s.act(func() { s.copyDownloadText(tr(subject), cmd) }))
-	})
+func (v *viewState) copyCmdWell(cmd, tipK, subj string) {
+	t, tip, sb := design.TokensOf(), tr(tipK), tr(subj)
+	onC := v.act(func() { v.copyDownloadText(sb, cmd) })
+	cardInsetWell(ui.Row().Style(dlFill, s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(dlDo(func() { ui.Text(cmd).Style(dlGrow, dlMin0, s.FontSize(t.Type.Caption)).Selectable() }, func() { cardGhostIconButton(remixicon.Copy, tip).OnClick(onC) }))
 }
-
-// Guided install (PolyStrata / Strata / managed engine / engine_update) task cards & helpers.
-func cleanMatchPath(p string) string { return pick(trim(p) != "", filepath.Clean(trim(p)), "") }
-func isGuidedInstallTask(task core.DownloadTask) bool {
-	return task.Kind == "polystrata" || task.Kind == "polystrata_model" || task.Kind == core.ManagedStrataInstallMode || task.Kind == "engine_update" || core.IsManagedEngineInstallTask(task)
+func isGuidedInstallTask(t core.DownloadTask) bool {
+	return t.Kind == "polystrata" || t.Kind == "polystrata_model" || t.Kind == core.ManagedStrataInstallMode || t.Kind == "engine_update" || core.IsManagedEngineInstallTask(t)
 }
-
-var (
-	polystrataPhaseLabelKeys      = []string{"downloads.polystrata.phase.preflight", "downloads.polystrata.phase.runtime", "downloads.polystrata.phase.setup", "downloads.polystrata.phase.verify"}
-	polystrataModelPhaseLabelKeys = []string{"downloads.polystrata.phase.preflight", "common.action.download_model", "downloads.polystrata.phase.verify"}
-	downloadFailureStageKeys      = map[string]string{
-		"token": "downloads.failure_stage.token", "listing": "downloads.failure_stage.listing",
-		"download_open": "downloads.failure_stage.download_open", "download_body": "downloads.failure_stage.download_body",
-		"disk_write": "downloads.failure_stage.disk_write", "checksum": "downloads.failure_stage.checksum", "verify": "downloads.failure_stage.checksum",
-	}
-	polystrataStageMap      = map[string]int{"preflight": 0, "downloading_runtime": 1, "extracting": 1, "setup_engine": 2, "downloading_model": 3, "verifying": 3, "verifying_installation": 3}
-	polystrataModelStageMap = map[string]int{"preflight": 0, "downloading_model": 1, "setup_engine": 1, "verifying": 2, "verifying_installation": 2}
-	polystrataTaskKindKeys  = map[string]string{core.ManagedStrataInstallMode: "downloads.strata.task_kind", "polystrata_model": "common.model", "engine": "common.engine", "engine_update": "downloads.kind.engine_update"}
-)
-
-func polystrataTaskPhaseKeys(task core.DownloadTask) []string {
-	if task.Kind == "engine" || task.Kind == "engine_update" {
-		return mapTo(pick(task.Kind == "engine", core.ManagedEngineInstallStages, core.VenvEngineUpdateStages), func(s string) string { return "downloads.stage." + s })
-	}
-	return pick(task.Kind == "polystrata_model", polystrataModelPhaseLabelKeys, polystrataPhaseLabelKeys)
+func polystrataTaskPhaseKeys(t dlTask) []string {
+	return pick(t.Kind == "engine" || t.Kind == "engine_update", mapTo(pick(t.Kind == "engine", core.ManagedEngineInstallStages, core.VenvEngineUpdateStages), func(x string) string { return "downloads.stage." + x }), pick(t.Kind == "polystrata_model", polystrataModelPhaseLabelKeys, polystrataPhaseLabelKeys))
 }
 func polystrataStageIndex(kind, stage string) (int, bool) {
 	if kind == "engine" || kind == "engine_update" {
 		i := pick(kind == "engine_update" && stage == "upgrading", 1, slices.Index(pick(kind == "engine", core.ManagedEngineInstallStages, core.VenvEngineUpdateStages), stage))
 		return i, i >= 0
 	}
-	idx, ok := pick(kind == "polystrata_model", polystrataModelStageMap, polystrataStageMap)[stage]
-	return idx, ok
+	i, ok := pick(kind == "polystrata_model", polystrataModelStageMap, polystrataStageMap)[stage]
+	return i, ok
 }
-func polystrataPhaseIndex(task core.DownloadTask) int {
-	n := len(polystrataTaskPhaseKeys(task))
-	if task.State == "done" {
-		return n
-	}
-	if task.Step != nil && (task.StepTotal == nil || *task.StepTotal == n) && *task.Step >= 1 && *task.Step <= n {
-		return *task.Step - 1
-	}
-	if idx, ok := polystrataStageIndex(task.Kind, task.Stage); ok {
-		return idx
-	}
-	return pick(task.Step != nil && derefOr(task.Step) > 0, min(max(derefOr(task.Step)-1, 0), n-1), 0)
+func polystrataPhaseIndex(t dlTask) int {
+	n := len(polystrataTaskPhaseKeys(t))
+	idx, ok := polystrataStageIndex(t.Kind, t.Stage)
+	stepOK := t.Step != nil && (t.StepTotal == nil || *t.StepTotal == n) && *t.Step >= 1 && *t.Step <= n
+	return pick(t.State == "done", n, pick(stepOK, derefOr(t.Step)-1, pick(ok, idx, pick(t.Step != nil && derefOr(t.Step) > 0, min(max(derefOr(t.Step)-1, 0), n-1), 0))))
 }
 func downloadFailureStageLabel(stage string) string {
-	return pick(downloadFailureStageKeys[stage] != "", l10n.TR(downloadFailureStageKeys[stage]), cmp.Or(downloadStageLabel(stage), stage))
+	return pick(downloadFailureStageKeys[stage] != "", dlTR(downloadFailureStageKeys[stage]), cmp.Or(downloadStageLabel(stage), stage))
 }
-func remainingDownloadErrorDetails(details map[string]any) map[string]any {
-	fs, extra := stringDetail(details, "failure_stage"), map[string]any{}
-	for k, v := range details {
-		s, isStr := v.(string)
-		if k == "failure_cause" || k == "failure_stage" || k == "blockers" || k == "detail" || k == "log_tail" || k == "output_tail" || k == "output" || k == internalErrorScopeKey || (k == "stage" && fs != "" && isStr && s == fs) {
-			continue
-		}
-		if k == "reason" && isStr && s != "" {
-			extra[l10n.TR("downloads.error.reason_key")] = cmp.Or(conflictReasonLabel(s), human(s))
-		} else {
-			extra[k] = v
-		}
-	}
-	return pick(len(details) == 0, (map[string]any)(nil), extra)
-}
-
-type preflightBlockerItem struct {
-	code, message, fixCommand string
-	requiredBytes, freeBytes  *int64
-}
-
 func blockerBytesPtr(v any) *int64 {
-	var f float64
-	switch n := v.(type) {
-	case int64:
-		return pick(n >= 0, &n, (*int64)(nil))
-	case int:
-		v64 := int64(n)
-		return pick(n >= 0, &v64, (*int64)(nil))
-	case float64:
-		f = n
-	case json.Number:
-		if p, err := n.Int64(); err == nil && p >= 0 {
-			return &p
-		}
-		nf, err := n.Float64()
-		if err != nil {
-			return nil
-		}
-		f = nf
-	default:
-		return nil
-	}
-	val := int64(f)
-	return pick(!math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= math.MaxInt64, &val, (*int64)(nil))
+	ptr := func(x int64) *int64 { return pick(x >= 0, &x, (*int64)(nil)) }
+	n64, ok64 := v.(int64)
+	ni, oki := v.(int)
+	jn, okj := v.(json.Number)
+	p, e1 := jn.Int64()
+	f, ok := v.(float64)
+	callIf(okj, func() { nf, e := jn.Float64(); f, ok = nf, e == nil })
+	return pick(ok64 || oki || (okj && e1 == nil && p >= 0), ptr(pick(ok64, n64, pick(oki, int64(ni), p))), pick(ok && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= math.MaxInt64, ptr(int64(f)), (*int64)(nil)))
 }
 func extractPreflightBlockers(details map[string]any) (out []preflightBlockerItem) {
 	add := func(m map[string]any) {
@@ -2078,114 +1449,70 @@ func extractPreflightBlockers(details map[string]any) (out []preflightBlockerIte
 		pushIf(&out, msg != "" || code != "", preflightBlockerItem{code: code, message: msg, fixCommand: trim(stringDetail(m, "fix_command")), requiredBytes: blockerBytesPtr(m["required_bytes"]), freeBytes: blockerBytesPtr(m["free_bytes"])})
 	}
 	if list, ok := details["blockers"].([]map[string]any); ok {
-		for _, m := range list {
-			add(m)
-		}
+		dlEach(list, add)
 	} else if list, ok := details["blockers"].([]any); ok {
-		for _, item := range list {
-			if m, ok := item.(map[string]any); ok {
-				add(m)
-			}
-		}
+		dlEach(list, func(it any) { m, ok := it.(map[string]any); callIf(ok, func() { add(m) }) })
 	}
 	return out
 }
-func preflightBlockerBaseText(item preflightBlockerItem) string {
-	if item.code != "" {
-		if msg, ok := humanKnown(item.code); ok {
-			return msg
+func preflightBlockerBaseText(it preflightBlockerItem) string {
+	msg, ok := humanKnown(it.code)
+	lbl := deviceLabel(it.code)
+	return cmp.Or(pick(it.code != "" && ok, msg, ""), pick(it.code != "" && lbl != it.code, lbl, ""), it.message, it.code)
+}
+func formatPreflightBlockerText(it preflightBlockerItem) string {
+	base := trim(preflightBlockerBaseText(it))
+	p := dlTrimSfx(dlTrimSfx(base, "."), l10n.T(l10n.LanguageZhHans, "downloads.punctuation.period"))
+	return pick(it.requiredBytes == nil && it.freeBytes == nil, base, pick(it.freeBytes != nil && it.requiredBytes != nil, dlTRf("downloads.blocker.disk_free_and_required", "prefix", p, "free", formatDownloadBytes(derefOr(it.freeBytes)), "required", formatDownloadBytes(derefOr(it.requiredBytes))), pick(it.requiredBytes != nil, dlTRf("downloads.blocker.disk_required", "prefix", p, "required", formatDownloadBytes(derefOr(it.requiredBytes))), dlTRf("downloads.blocker.disk_free", "prefix", p, "free", formatDownloadBytes(derefOr(it.freeBytes))))))
+}
+func polystrataTaskKindLabel(k string) string {
+	return tr(cmp.Or(polystrataTaskKindKeys[k], "downloads.polystrata.task_kind"))
+}
+func downloadLogTailKey(id, lp string) string {
+	return pick(trim(lp) != "", "download:"+id+"\x00"+trim(lp), "")
+}
+func (v *viewState) readDownloadLogSnippet(id, lp string) (sn string) {
+	k := downloadLogTailKey(id, lp)
+	callIf(k != "", func() { sn, _, _ = v.cachedLogTail(k, func() (string, error) { return readLogTail(lp, 4096), nil }) })
+	return sn
+}
+func (v *viewState) polystrataInstallLogSection(id, lp string, run bool) {
+	t, open, fol := design.TokensOf(), pageWindowState("polystrata-log-open-"+id, func() bool { return false }), pageWindowState("polystrata-log-follow-"+id, newStreamFollowState)
+	at, cy, fg1, fg2, fg3 := t.Space.Rel.Atomic, t.Space.Inset.ControlY, t.Color.FgPrimary, t.Color.FgSecondary, t.Color.FgTertiary
+	tSt, ic, tLbl := append([]s.Attr{s.FontWeight(500), s.FontSize(t.Type.Caption), s.TextColor(fg2), dlSingle}, hoverPressFg(fg1)...), pick(*open, remixicon.ChevronDown, remixicon.ChevronRight), tr("downloads.polystrata.log.title")
+	togC, togL := dlDo(func() { decorIcon(ic, 13, fg2).Style(hoverPressFg(fg1)...) }, func() { ui.Text(tLbl).Style(tSt...) }), tr(pick(*open, "downloads.polystrata.log.hide", "downloads.polystrata.log.view"))
+	togOn := v.act(func() { *open = !*open; callIf(*open, fol.jumpToLatest) })
+	logBody := func() {
+		sn := v.readDownloadLogSnippet(id, lp)
+		buf := v.streams.Sync("log-polystrata-"+id, sn, run)
+		st, lb, sz, cL := buf.Streaming() || !buf.Settled(), filepath.Base(lp), max(11, t.Type.Caption-1), tr("common.copy")
+		dlDo(func() { fol.sync(st) }, func() { fol.watchScroll(func() bool { return st }) })()
+		cSt, cpOn := append([]s.Attr{s.FontSize(sz), s.TextColor(fg3), dlSingle}, hoverPressFg(fg2)...), v.act(func() { v.copyDownloadText(tr("downloads.copy_subject.install_log"), sn) })
+		cpC := dlDo(func() { decorIcon(remixicon.Copy, 11, fg3).Style(hoverPressFg(fg2)...) }, func() { ui.Text(cL).Style(cSt...) })
+		cpBtn := func() {
+			applyHoverPressBg(ui.ButtonBase().Style(dlNoSh, s.MinHeight(24), s.Padding(cy), s.Radius(t.Radius.XS)).Group().Label(tr("downloads.polystrata.log.copy_label")), s.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() { hCenter(at, cpC) }).OnClick(cpOn)
 		}
-		if label := deviceLabel(item.code); label != "" && label != item.code {
-			return label
+		hdrC := dlDo(func() { ndTipTxt(lb, lp, sz, fg3, true, dlGrow) }, func() { callIf(sn != "", cpBtn) })
+		logBox := func() {
+			lh := ui.Column().Key("polystrata-log-host-"+id).Style(dlFill, s.Height(168)).Busy(st)
+			lh.Children(func() {
+				sc := ui.ScrollView().Key("polystrata-log-scroll-"+id).TrackScroll(fol.scrollState()).Scrollbars(false).Style(dlFill, dlGrow, s.MinHeight(0), s.Padding(0, scrollbarGutter, 0, 0))
+				emT, sOpt := tr("downloads.polystrata.log.empty"), design.StreamTextOptions{Key: "polystrata-log-" + id, Font: ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, Color: fg2, Dark: currentTheme().Dark, Reduced: !design.MotionAnimated(), Selectable: true, Buffer: buf}
+				sc.Children(dlDo(func() { dlCapIf(sn == "", emT, fg3) }, func() { callIf(sn != "", func() { design.StreamText(buf.VisibleText(), sOpt) }) }))
+				design.RenderOverlayScrollbars(lh, sc, design.OverlayScrollbarOptions{Key: "polystrata-log-" + id, Scroll: fol.scrollState(), Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: t.Color.Sunken})
+				ui.Show(fol.showJumpButton, func() { renderJumpToLatestPill("jump-polystrata-log-"+id, fol.jumpToLatest) })
+			})
 		}
+		ndCol("", at, dlDo(func() { fillRow(t.Space.Rel.Tight, hdrC).Style(s.MinHeight(24), s.Justify(s.SpaceBetween)) }, logBox), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), s.Radius(t.Radius.SM), s.Background(t.Color.Sunken), s.BorderWidth(1), s.BorderColor(t.Color.BorderSubtle))
 	}
-	return cmp.Or(item.message, item.code)
+	togK, togSt, togCh := "polystrata-log-toggle-"+id, s.Of(s.AlignSelf(s.Start), s.MinHeight(24), s.Padding(cy, cy, cy, 0)), func() { hCenter(at, togC) }
+	ndCol("polystrata-live-log-"+id, at, dlDo(func() { ui.ButtonBase().Key(togK).Style(togSt).Group().Label(togL).OnClick(togOn).Children(togCh) }, func() { dlRev("polystrata-live-log-body-"+id, *open, logBody) }))
 }
-func formatPreflightBlockerText(item preflightBlockerItem) string {
-	base := trim(preflightBlockerBaseText(item))
-	if item.requiredBytes == nil && item.freeBytes == nil {
-		return base
-	}
-	p := strings.TrimSuffix(strings.TrimSuffix(base, "."), l10n.T(l10n.LanguageZhHans, "downloads.punctuation.period"))
-	if item.freeBytes != nil && item.requiredBytes != nil {
-		return l10n.TRf("downloads.blocker.disk_free_and_required", "prefix", p, "free", formatDownloadBytes(*item.freeBytes), "required", formatDownloadBytes(*item.requiredBytes))
-	}
-	return pick(item.requiredBytes != nil,
-		l10n.TRf("downloads.blocker.disk_required", "prefix", p, "required", formatDownloadBytes(derefOr(item.requiredBytes))),
-		l10n.TRf("downloads.blocker.disk_free", "prefix", p, "free", formatDownloadBytes(derefOr(item.freeBytes))))
-}
-func polystrataTaskKindLabel(kind string) string {
-	return tr(cmp.Or(polystrataTaskKindKeys[kind], "downloads.polystrata.task_kind"))
-}
-func downloadLogTailKey(taskID, logPath string) string {
-	return pick(trim(logPath) != "", "download:"+taskID+"\x00"+trim(logPath), "")
-}
-func (s *viewState) readDownloadLogSnippet(taskID, logPath string) string {
-	if key := downloadLogTailKey(taskID, logPath); key != "" {
-		snippet, _, _ := s.cachedLogTail(key, func() (string, error) { return readLogTail(logPath, 4096), nil })
-		return snippet
-	}
-	return ""
-}
-func (s *viewState) polystrataInstallLogSection(taskID, logPath string, running bool) {
-	t, open, follow := design.TokensOf(), pageWindowState("polystrata-log-open-"+taskID, func() bool { return false }), pageWindowState("polystrata-log-follow-"+taskID, newStreamFollowState)
-	ui.Column().Key("polystrata-live-log-"+taskID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-		ui.ButtonBase().Key("polystrata-log-toggle-"+taskID).Style(style.AlignSelf(style.Start), style.MinHeight(24), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.ControlY, 0)).
-			Group().Label(tr(pick(*open, "downloads.polystrata.log.hide", "downloads.polystrata.log.view"))).OnClick(s.act(func() { *open = !*open; callIf(*open, follow.jumpToLatest) })).Children(func() {
-			hCenter(t.Space.Rel.Atomic, func() {
-				decorIcon(pick(*open, remixicon.ChevronDown, remixicon.ChevronRight), 13, t.Color.FgSecondary).Style(hoverPressFg(t.Color.FgPrimary)...)
-				ui.Text(tr("downloads.polystrata.log.title")).Style(append([]style.Attr{style.FontWeight(500), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.SingleLine(true)}, hoverPressFg(t.Color.FgPrimary)...)...)
-			})
-		})
-		collapseReveal("polystrata-live-log-body-"+taskID, *open, 0, func() {
-			snippet := s.readDownloadLogSnippet(taskID, logPath)
-			logBuf := s.streams.Sync("log-polystrata-"+taskID, snippet, running)
-			streaming := logBuf.Streaming() || !logBuf.Settled()
-			follow.sync(streaming)
-			follow.watchScroll(func() bool { return streaming })
-			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.SM), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Children(func() {
-				fillRow(t.Space.Rel.Tight, func() {
-					logBase, sz := filepath.Base(logPath), max(11, t.Type.Caption-1)
-					design.TooltipIfTruncated(ui.Text(logBase).Style(style.FontSize(sz), style.TextColor(t.Color.FgTertiary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle(), logBase, logPath, sz, false)
-					callIf(snippet != "", func() {
-						copyBtn := ui.ButtonBase().Style(style.NoShrink(true), style.MinHeight(24), style.Padding(t.Space.Inset.ControlY), style.Radius(t.Radius.XS)).Group().Label(tr("downloads.polystrata.log.copy_label"))
-						applyHoverPressBg(copyBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
-							hCenter(t.Space.Rel.Atomic, func() {
-								decorIcon(remixicon.Copy, 11, t.Color.FgTertiary).Style(hoverPressFg(t.Color.FgSecondary)...)
-								ui.Text(tr("common.copy")).Style(append([]style.Attr{style.FontSize(sz), style.TextColor(t.Color.FgTertiary), style.SingleLine(true)}, hoverPressFg(t.Color.FgSecondary)...)...)
-							})
-						}).OnClick(s.act(func() { s.copyDownloadText(tr("downloads.copy_subject.install_log"), snippet) }))
-					})
-				}).Style(style.MinHeight(24), style.Justify(style.SpaceBetween))
-				logHost := ui.Column().Key("polystrata-log-host-"+taskID).Style(style.Width(style.Fill), style.Height(168)).Busy(streaming)
-				logHost.Children(func() {
-					sc := ui.ScrollView().Key("polystrata-log-scroll-"+taskID).TrackScroll(follow.scrollState()).Scrollbars(false).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(0, scrollbarGutter, 0, 0))
-					sc.Children(func() {
-						if snippet == "" {
-							prettyText(tr("downloads.polystrata.log.empty")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgTertiary))
-						} else {
-							design.StreamText(logBuf.VisibleText(), design.StreamTextOptions{Key: "polystrata-log-" + taskID, Font: ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, Color: t.Color.FgSecondary, Dark: currentTheme().Dark, Reduced: !design.MotionAnimated(), Selectable: true, Buffer: logBuf})
-						}
-					})
-					design.RenderOverlayScrollbars(logHost, sc, design.OverlayScrollbarOptions{Key: "polystrata-log-" + taskID, Scroll: follow.scrollState(), Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: t.Color.Sunken})
-					ui.Show(follow.showJumpButton, func() { renderJumpToLatestPill("jump-polystrata-log-"+taskID, follow.jumpToLatest) })
-				})
-			})
-		})
-	})
-}
-
-type cancellingDownloadsState struct {
-	mu  sync.Mutex
-	ids map[string]bool
-}
-
 func (c *cancellingDownloadsState) set(id string, active bool) {
 	callIf(c != nil && id != "", func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		callIf(active, func() { setMap(&c.ids, id, true) })
-		callIf(!active, func() { delete(c.ids, id) })
+		ndIf(active, func() { setMap(&c.ids, id, true) }, func() { delete(c.ids, id) })
 	})
 }
 func (c *cancellingDownloadsState) has(id string) bool {
@@ -2199,120 +1526,78 @@ func (c *cancellingDownloadsState) has(id string) bool {
 func cancellingDownloadsStore() *cancellingDownloadsState {
 	return pageWindowState("pages.cancelling_downloads", func() cancellingDownloadsState { return cancellingDownloadsState{ids: map[string]bool{}} })
 }
-func (s *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
-	c, t, name, loc := ui.Current(), design.TokensOf(), downloadDisplayName(task), design.ContextLocale()
-	running, cancelStore := !terminal(task.State) || (s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == task.TaskId), cancellingDownloadsStore()
-	callIf(terminal(task.State), func() { cancelStore.set(task.TaskId, false) })
-	cancelling, logPath, hasTotal := !terminal(task.State) && cancelStore.has(task.TaskId), emptyTrim(task.LogPath), derefOr(task.TotalBytes) > 0
-	ratio, barLabel := pick(hasTotal, progressValue(task.DownloadedBytes, task.TotalBytes), -1.0), tr(pick(hasTotal, "downloads.progress.download_label", "common.task.download_activity"))
-	callIf(task.OverallPercent != nil || task.Percent != nil, func() {
-		isOverall := task.OverallPercent != nil
-		ratio = clampUnit(pick(isOverall, derefOr(task.OverallPercent), derefOr(task.Percent)) / 100)
-		barLabel = tr(pick(!isOverall && hasTotal, "downloads.progress.download_label", "downloads.progress.install_label"))
-	})
-	stateMinW := dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2, tr("downloads.badge.installing"), tr("downloads.badge.installed"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"))
-	dismissW, cancelW, retryW := squareIconButtonSize(), measuredMDButtonWidth(tr("downloads.polystrata.cancel_install")), max(measuredMDButtonWidth(tr("downloads.polystrata.resume_install")), measuredMDButtonWidth(tr("downloads.polystrata.retry_install")))
-	slotW, phaseLabels := pick(task.Kind != "engine_update", max(cancelW, max(retryW, downloadCompletionSlotWidth(task.Kind))+t.Space.Rel.Tight+dismissW), max(cancelW, dismissW)), mapTo(polystrataTaskPhaseKeys(task), tr)
-	ui.Column().Key(task.TaskId).Label(name).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
-		hWrapCenter(t.Space.Rel.Tight, func() {
-			renderDownloadIconAndDot("dl-dots-"+task.TaskId, pick(task.Kind == "polystrata_model", "model", "engine"), name, task.Stage, task.State, running, ratio)
-			truncTextMiddle(name, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
-			smBadge(polystrataTaskKindLabel(task.Kind), design.StateNeutral, badgeOutline)
+func (v *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
+	c, t, name, loc, id := ui.Current(), design.TokensOf(), downloadDisplayName(task), design.ContextLocale(), task.TaskId
+	ti, run, cs := t.Space.Rel.Tight, !terminal(task.State) || (v.pendingDestructive.kind == string(destructiveCancelDownload) && v.pendingDestructive.id == id), cancellingDownloadsStore()
+	callIf(terminal(task.State), func() { cs.set(id, false) })
+	cancelling, lp, hasTot := !terminal(task.State) && cs.has(id), emptyTrim(task.LogPath), derefOr(task.TotalBytes) > 0
+	ov, hasP := task.OverallPercent != nil, task.OverallPercent != nil || task.Percent != nil
+	pR, pL := clampUnit(pick(ov, derefOr(task.OverallPercent), derefOr(task.Percent))/100), tr(pick(!ov && hasTot, "downloads.progress.download_label", "downloads.progress.install_label"))
+	ratio, barLbl := pick(hasP, pR, pick(hasTot, progressValue(task.DownloadedBytes, task.TotalBytes), -1.0)), pick(hasP, pL, tr(pick(hasTot, "downloads.progress.download_label", "common.task.download_activity")))
+	stW := dotBadgeMinWidth(c.Theme().Rem(.86), 2*ti+2, tr("downloads.badge.installing"), tr("downloads.badge.installed"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"))
+	dW, cW, rW := squareIconButtonSize(), measuredMDButtonWidth(tr("downloads.polystrata.cancel_install")), max(measuredMDButtonWidth(tr("downloads.polystrata.resume_install")), measuredMDButtonWidth(tr("downloads.polystrata.retry_install")))
+	slotW, pLbls := pick(task.Kind != "engine_update", max(cW, max(rW, downloadCompletionSlotWidth(task.Kind))+ti+dW), max(cW, dW)), mapTo(polystrataTaskPhaseKeys(task), tr)
+	ui.Column().Key(id).Label(name).Style(dlFill, s.Gap(ti), s.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
+		hWrapCenter(ti, func() {
+			renderDownloadIconAndDot("dl-dots-"+id, pick(task.Kind == "polystrata_model", "model", "engine"), name, task.Stage, task.State, run, ratio)
+			truncTextMiddle(name, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(dlMaxW)
+			smBadge(polystrataTaskKindLabel(task.Kind), dlSN, badgeOutline)
 			bs := pick(cancelling, "cancelling", task.State)
-			smBadge(pick(bs == "done", l10n.TR("downloads.badge.installed"), pick(bs == "cancelling" || bs == "failed" || bs == "cancelled", stateLabel(bs), l10n.TR("downloads.badge.installing"))),
-				pick(bs == "done", design.StateSuccess, pick(bs == "cancelling", design.StateWarning, pick(bs == "failed" || bs == "cancelled", downloadStateKind(bs), design.StateActive))), badgeSoft).Style(style.MinWidth(stateMinW))
-			ui.Box().Style(style.Grow(1))
-			hShrink(t.Space.Rel.Tight, func() {
-				if running {
-					s.destructiveDialog(destructiveOption{kind: destructiveCancelDownload, id: task.TaskId, label: tr("downloads.polystrata.cancel_install"), confirmLabel: tr("downloads.polystrata.cancel_install_confirm"), dismissLabel: tr("downloads.polystrata.resume_install"), prompt: tr("downloads.polystrata.cancel_install_prompt"), disabled: s.busy || cancelling}, s.act(func() {
-						cancelStore.set(task.TaskId, true)
-						s.workDownload(func() (string, *core.ApiError) {
-							_, e := s.service.CancelDownload(task.TaskId)
-							callIf(e != nil, func() { cancelStore.set(task.TaskId, false) })
-							return l10n.TR("downloads.polystrata.toast.cancel_requested"), e
-						})
-					}))
-					return
-				}
-				switch task.State {
-				case "done":
-					s.renderDownloadCompletionAction(task)
-				case "failed", "cancelled":
-					callIf(task.Kind != "engine_update", func() {
-						cancelled := task.State == "cancelled"
-						button(tr(pick(cancelled, "downloads.polystrata.resume_install", "downloads.polystrata.retry_install"))).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(s.act(func() {
-							s.workDownload(func() (string, *core.ApiError) {
-								_, e := s.service.RetryDownload(task.TaskId)
-								return l10n.TR(pick(cancelled, "downloads.polystrata.toast.resumed", "downloads.polystrata.toast.retried")), e
-							})
-						}))
+			smBadge(pick(bs == "done", dlTR("downloads.badge.installed"), pick(bs == "cancelling" || bs == "failed" || bs == "cancelled", stateLabel(bs), dlTR("downloads.badge.installing"))), pick(bs == "done", dlSS, pick(bs == "cancelling", dlSW, pick(bs == "failed" || bs == "cancelled", downloadStateKind(bs), dlSA))), badgeSoft).Style(s.MinWidth(stW))
+			ui.Box().Style(dlGrow)
+			hShrink(ti, func() {
+				cOpt := destructiveOption{kind: destructiveCancelDownload, id: id, label: tr("downloads.polystrata.cancel_install"), confirmLabel: tr("downloads.polystrata.cancel_install_confirm"), dismissLabel: tr("downloads.polystrata.resume_install"), prompt: tr("downloads.polystrata.cancel_install_prompt"), disabled: v.busy || cancelling}
+				cMsg := dlTR("downloads.polystrata.toast.cancel_requested")
+				onCancel := v.act(dlDo(func() { cs.set(id, true) }, func() {
+					v.workDownload(func() (string, *core.ApiError) {
+						_, e := v.service.CancelDownload(id)
+						callIf(e != nil, func() { cs.set(id, false) })
+						return cMsg, e
 					})
-				default:
-					return
+				}))
+				doneActs := func() {
+					callIf(task.State == "done", func() { v.renderDownloadCompletionAction(task) })
+					cn, dl, rK := task.State == "cancelled", tr("downloads.action.dismiss"), pick(task.State == "cancelled", "downloads.polystrata.toast.resumed", "downloads.polystrata.toast.retried")
+					onR := v.act(func() { v.dlTaskToast(rK, func() (dlTask, *core.ApiError) { return v.service.RetryDownload(id) }) })
+					dlActBtn((task.State == "failed" || cn) && task.Kind != "engine_update", button, tr(pick(cn, "downloads.polystrata.resume_install", "downloads.polystrata.retry_install")), "", v.busy || v.downloadRetryActive(task), onR)
+					dlIconBtn(task.State == "done" || task.State == "failed" || cn, outlineIconButton, remixicon.X, dl, dl+" · "+name, false, v.act(func() { v.dismissDownloadTask(task) }))
 				}
-				dismissLabel := tr("downloads.action.dismiss")
-				outlineIconButton(remixicon.X, dismissLabel).Label(dismissLabel + " · " + name).OnClick(s.act(func() { s.dismissDownloadTask(task) }))
-			}).Style(style.MinWidth(slotW), style.MaxWidth(style.Percent(100)), style.MinHeight(t.Control.MD), style.Justify(style.End))
-		}).Style(style.Width(style.Fill), style.MinWidth(0))
-		collapseReveal("polystrata-running-"+task.TaskId, running, t.Space.Rel.Tight, func() {
-			phaseProgress(phaseProgressOptions{Labels: phaseLabels, Current: polystrataPhaseIndex(task), RowLabel: tr("downloads.polystrata.phase_row_label")})
-			byteParts := nonEmptyStrings(pick(hasTotal, formatDownloadBytes(task.DownloadedBytes)+" / "+formatDownloadBytes(derefOr(task.TotalBytes)), pick(task.DownloadedBytes > 0, formatDownloadBytes(task.DownloadedBytes), "")))
-			if len(byteParts) > 0 && derefOr(task.BytesPerSecond) > 0 {
-				byteParts = append(byteParts, formatRate(*task.BytesPerSecond))
-				pushIf(&byteParts, hasTotal && task.DownloadedBytes < derefOr(task.TotalBytes), trf("downloads.eta.remaining", "eta", formatDownloadETA(float64(max(0, derefOr(task.TotalBytes)-task.DownloadedBytes))/(*task.BytesPerSecond))))
-			}
+				ndIf(run, func() { v.destructiveDialog(cOpt, onCancel) }, doneActs)
+			}).Style(s.MinWidth(slotW), dlMaxW, s.MinHeight(t.Control.MD), s.Justify(s.End))
+		}).Style(dlFM)
+		collapseReveal("polystrata-running-"+id, run, ti, func() {
+			phaseProgress(phaseProgressOptions{Labels: pLbls, Current: polystrataPhaseIndex(task), RowLabel: tr("downloads.polystrata.phase_row_label")})
+			bps, rem := derefOr(task.BytesPerSecond), float64(max(0, derefOr(task.TotalBytes)-task.DownloadedBytes))
+			bp := nonEmptyStrings(pick(hasTot, formatDownloadBytes(task.DownloadedBytes)+" / "+formatDownloadBytes(derefOr(task.TotalBytes)), pick(task.DownloadedBytes > 0, formatDownloadBytes(task.DownloadedBytes), "")), pick(bps > 0 && (hasTot || task.DownloadedBytes > 0), formatRate(bps), ""), pick(bps > 0 && hasTot && task.DownloadedBytes < derefOr(task.TotalBytes), trf("downloads.eta.remaining", "eta", formatDownloadETA(rem/max(bps, 1))), ""))
 			hRow(0, func() {
-				attrs := []style.Attr{style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true)}
-				if status := strings.Join(byteParts, " · "); status != "" {
-					design.TooltipIfTruncated(ui.Text(status).Style(attrs...), status, status, t.Type.ShellLabel, false)
-					return
-				}
-				sig, initial := liveElapsedSignal(safeCurrentContext(), cmp.Or(task.StageStartedAt, task.StartedAt), func(elapsed time.Duration) string {
-					return l10n.Tf(loc, "common.elapsed.running", "duration", formatDownloadETA(max(1, elapsed.Seconds())))
-				}, nil)
-				if sig != nil {
-					design.TooltipIfTruncated(ui.Textf("%s", sig).Style(attrs...), initial, initial, t.Type.ShellLabel, false)
-				} else if initial != "" {
-					design.TooltipIfTruncated(ui.Text(initial).Style(attrs...), initial, initial, t.Type.ShellLabel, false)
-				}
-			}).Style(style.MinWidth(0), style.MinHeight(shellLabelLineHeight()))
-			progressBar(ratio, barLabel).Style(style.Height(4))
-			live := emptyTrim(task.Detail)
-			for lines, i := strings.Split(pick(live == "", s.readDownloadLogSnippet(task.TaskId, logPath), ""), "\n"), 0; live == "" && i < len(lines); i++ {
-				live = trim(lines[len(lines)-1-i])
-			}
-			hRow(0, func() {
-				callIf(live != "", func() {
-					sz := max(10, t.Type.ShellLabel-1)
-					design.TooltipIfTruncated(ui.Text(live).Style(style.Font("monospace"), style.FontSize(sz), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true)), live, live, sz, false)
+				attrs, tipTxt, st := []s.Attr{s.FontSize(t.Type.ShellLabel), dlTN, s.TextColor(t.Color.FgSecondary), dlMin0}, func(el dlEl, s string) { design.TooltipIfTruncated(el, s, s, t.Type.ShellLabel, false) }, strings.Join(bp, " · ")
+				ndIf(st != "", func() { tipTxt(ui.Text(st).Style(attrs...), st) }, func() {
+					eK, fE := "common.elapsed.running", formatDownloadETA
+					sig, ini := liveElapsedSignal(safeCurrentContext(), cmp.Or(task.StageStartedAt, task.StartedAt), func(d time.Duration) string { return l10n.Tf(loc, eK, "duration", fE(max(1, d.Seconds()))) }, nil)
+					ndIf(sig != nil, func() { tipTxt(ui.Textf("%s", sig).Style(attrs...), ini) }, func() { callIf(ini != "", func() { tipTxt(ui.Text(ini).Style(attrs...), ini) }) })
 				})
-			}).Style(style.MinWidth(0), style.MinHeight(shellLabelLineHeight()))
-		})
-		collapseReveal("polystrata-failed-phase-"+task.TaskId, !running && task.State == "failed", 0, func() {
-			failedIdx := min(polystrataPhaseIndex(task), len(phaseLabels)-1)
-			if task.Error != nil {
-				if idx, ok := polystrataStageIndex(task.Kind, stringDetail(task.Error.Details, "failure_stage")); ok {
-					failedIdx = idx
-				}
+			}).Style(dlMin0, s.MinHeight(shellLabelLineHeight()))
+			progressBar(ratio, barLbl).Style(s.Height(4))
+			live, lSz, fg3 := emptyTrim(task.Detail), max(10, t.Type.ShellLabel-1), t.Color.FgTertiary
+			for ls, i := strings.Split(pick(live == "", v.readDownloadLogSnippet(id, lp), ""), "\n"), 0; live == "" && i < len(ls); i++ {
+				live = trim(ls[len(ls)-1-i])
 			}
-			phaseProgress(phaseProgressOptions{Labels: phaseLabels, Current: failedIdx, Failed: true, RowLabel: tr("downloads.polystrata.phase_row_label")})
+			hRow(0, func() { callIf(live != "", func() { ndTipTxt(live, live, lSz, fg3, false, s.Font("monospace")) }) }).Style(dlMin0, s.MinHeight(shellLabelLineHeight()))
 		})
-		collapseReveal("polystrata-error-"+task.TaskId, task.Error != nil, 0, func() { err, k := s.downloadErrorForTask(task); s.downloadErrorViewWithOptions(err, false, false, k) })
-		collapseReveal("polystrata-log-"+task.TaskId, logPath != "" && (running || task.State == "failed") && s.readDownloadLogSnippet(task.TaskId, logPath) != "", 0, func() { s.polystrataInstallLogSection(task.TaskId, logPath, running) })
-		if task.Kind == "polystrata" {
-			hint := ""
-			if task.State == "failed" && task.Error != nil {
-				stage, cause := stringDetail(task.Error.Details, "failure_stage"), stringDetail(task.Error.Details, "failure_cause")
-				inRuntime := task.Stage == "downloading_runtime" || stage == "downloading_runtime" || stage == "download_open" || stage == "download_body" || slices.Contains(task.Error.Limitations, "engine_acquire_incomplete")
-				setIf(&hint, inRuntime && (cause == "connection_error" || cause == "network_timeout"), l10n.TR(pick(emptyTrim(s.settings.Settings.DownloadProxy) != "", "downloads.polystrata.proxy_hint.configured", "downloads.polystrata.proxy_hint.unconfigured")))
-			}
-			collapseReveal("polystrata-proxy-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
-				insetColumn("polystrata-proxy-guidance-"+task.TaskId, func() {
-					secondaryCaption(hint)
-					outlineButton(tr("downloads.polystrata.proxy_hint.action")).Label(trf("downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)).OnClick(s.act(s.openGeneralSettings))
-				})
-			})
-		}
-		s.modelMirrorFallbackNotice(task)
+		dlRev("polystrata-failed-phase-"+id, !run && task.State == "failed", func() {
+			fi, idx, ok := min(polystrataPhaseIndex(task), len(pLbls)-1), 0, false
+			callIf(task.Error != nil, func() { idx, ok = polystrataStageIndex(task.Kind, stringDetail(task.Error.Details, "failure_stage")) })
+			phaseProgress(phaseProgressOptions{Labels: pLbls, Current: pick(ok, idx, fi), Failed: true, RowLabel: tr("downloads.polystrata.phase_row_label")})
+		})
+		dlRev("polystrata-error-"+id, task.Error != nil, func() { err, k := v.downloadErrorForTask(task); v.downloadErrorViewWithOptions(err, false, false, k) })
+		dlRev("polystrata-log-"+id, lp != "" && (run || task.State == "failed") && v.readDownloadLogSnippet(id, lp) != "", func() { v.polystrataInstallLogSection(id, lp, run) })
+		callIf(task.Kind == "polystrata", func() {
+			st, ca, lims, e := "", "", ([]string)(nil), task.Error
+			callIf(task.State == "failed" && e != nil, dlDo(func() { st, ca = stringDetail(e.Details, "failure_stage"), stringDetail(e.Details, "failure_cause") }, func() { lims = e.Limitations }))
+			inR := task.Stage == "downloading_runtime" || st == "downloading_runtime" || st == "download_open" || st == "download_body" || slices.Contains(lims, "engine_acquire_incomplete")
+			hint := pick(inR && (ca == "connection_error" || ca == "network_timeout"), dlTR(pick(emptyTrim(v.settings.Settings.DownloadProxy) != "", "downloads.polystrata.proxy_hint.configured", "downloads.polystrata.proxy_hint.unconfigured")), "")
+			v.dlSettingsHint("polystrata-proxy-guidance", id, hint, "downloads.polystrata.proxy_hint.action", "downloads.polystrata.proxy_hint.action_label", v.act(v.openGeneralSettings))
+		})
+		v.modelMirrorFallbackNotice(task)
 	})
 }

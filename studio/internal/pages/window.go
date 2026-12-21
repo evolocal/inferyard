@@ -36,7 +36,23 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 	ctx, cancel := context.WithCancel(ctx)
 	s, title, initTray := newViewState(ctx, service, page)
 	s.bindWindowLifecycle(title, hooks, initTray, cancel)
-	s.startEventBusLoop(ctx)
+	wake, off, cursor := s.service.Bus.Subscribe()
+	go func() {
+		defer off()
+		s.bootstrap()
+		s.hydrateAfterBootstrap()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-wake:
+				var ok bool
+				if cursor, ok = s.handleEventBusWake(ctx, cursor); !ok {
+					return
+				}
+			}
+		}
+	}()
 	return s.shouldSuppressOSNotification
 }
 
@@ -45,9 +61,7 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 type selectionSet[K comparable] struct{ items map[K]struct{} }
 
 func (s *selectionSet[K]) Add(k K) {
-	if s.items == nil {
-		s.items = map[K]struct{}{}
-	}
+	emitIf(s.items == nil, func() { s.items = map[K]struct{}{} })
 	s.items[k] = struct{}{}
 }
 func (s *selectionSet[K]) Remove(k K)   { delete(s.items, k) }
@@ -64,135 +78,109 @@ func (s *selectionSet[K]) All() iter.Seq[K] {
 		}
 	}
 }
+func runBatch(fns ...func()) {
+	var wg sync.WaitGroup
+	wg.Add(len(fns))
+	for _, fn := range fns {
+		go func(f func()) { defer wg.Done(); f() }(fn)
+	}
+	wg.Wait()
+}
 
 type navigationViewState struct {
-	windowTitle, selected, uiWorkspace, lastInferencePage, lastBenchmarkPage string
-	announcedPage, promptPage                                                string
-	announcedErrors                                                          map[string]bool
-	scrolls                                                                  map[string]*ui.ScrollState
-	scrollOrder                                                              []string
-	sidebarServiceOpen, sidebarQueueOpen, sidebarDownloadOpen                bool
-	pendingNavAction                                                         func()
-	modelsReturn                                                             *modelsReturnTarget
-	libraryHwExpanded, overviewHwExpanded                                    bool
+	windowTitle, selected, uiWorkspace, lastInferencePage, lastBenchmarkPage, announcedPage, promptPage string
+	announcedErrors                                                                                     map[string]bool
+	scrolls                                                                                             map[string]*ui.ScrollState
+	scrollOrder                                                                                         []string
+	sidebarServiceOpen, sidebarQueueOpen, sidebarDownloadOpen, libraryHwExpanded, overviewHwExpanded    bool
+	pendingNavAction                                                                                    func()
+	modelsReturn                                                                                        *modelsReturnTarget
 }
-
 type servicesViewState struct {
-	engineState                                             core.EngineState
-	managedServices                                         []core.EngineState
-	serveSupported, serveProbing                            bool
-	standalone                                              standaloneServeState
-	discovery                                               inferyard.ServiceDiscovery
-	discoveryCLI                                            string
-	discoveryError                                          *core.ApiError
-	discovering, discoveryLoaded                            bool
-	recentServices                                          []core.ServicePreset
-	recentServicesExpanded                                  map[string]bool
-	pendingDeletePreset                                     *core.ServicePreset
-	exitedNotice                                            *core.ServiceExitNotice
-	exitedNotices                                           []core.ServiceExitNotice
-	dismissingNoticeIDs                                     map[string]bool
-	dismissingAllNotices                                    bool
-	memorySummary                                           core.ServiceMemoryBudget
-	hwMemoryCache                                           uiHardwareMemoryCache
-	expandedServices                                        map[string]bool
-	serviceLogTargetID                                      string
-	serviceUsage                                            serviceUsageDrawerState
-	serviceParams                                           serviceParamsDrawerState
-	quitDialog                                              quitServiceDialogState
-	extCheckDialog                                          extConnCheckDialogState
-	pendingExclusivity                                      string
-	pendingExclusivityEvidence                              *core.ExclusivityEvidence
-	pendingExclusivityServiceID, pendingExclusivityEndpoint string
-	pendingExclusivityPID                                   int64
-	pendingExclusivityModel, pendingExclusivityEngine       string
-	pendingExclusivityMode                                  string
-	logTails                                                logTailCache
-	probeServiceConnFunc                                    func(context.Context, string) core.ExternalConnProbe
-	probeEndpointConnFunc                                   func(context.Context, string) core.ExternalConnProbe
-	stopEngineAPI                                           func() (core.EngineState, *core.ApiError)
-	magpie                                                  magpieConnectState
-	detectMagpieFn                                          func(context.Context) core.MagpieStatus
-	openExternalFn                                          func(string) error
-	gatewayStatus                                           core.GatewayStatus
-	gatewayStatusFn                                         func() core.GatewayStatus
-	setCurrentGatewayFn                                     func(string) bool
-	probingReuse, stoppingForHandoff                        bool
-	probeReuseSeq                                           uint64
-	engineFailureCleared                                    string
-	processes                                               []core.ProcessCandidate
-	processesLoading                                        bool
-	processesLoadedAt                                       time.Time
+	engineState                                                                                                                          core.EngineState
+	managedServices                                                                                                                      []core.EngineState
+	serveSupported, serveProbing, discovering, discoveryLoaded, dismissingAllNotices, probingReuse, stoppingForHandoff, processesLoading bool
+	standalone                                                                                                                           standaloneServeState
+	discovery                                                                                                                            inferyard.ServiceDiscovery
+	discoveryCLI, serviceLogTargetID, pendingExclusivity, pendingExclusivityServiceID, pendingExclusivityEndpoint                        string
+	pendingExclusivityModel, pendingExclusivityEngine, pendingExclusivityMode, engineFailureCleared                                      string
+	discoveryError                                                                                                                       *core.ApiError
+	recentServices                                                                                                                       []core.ServicePreset
+	recentServicesExpanded, dismissingNoticeIDs, expandedServices                                                                        map[string]bool
+	pendingDeletePreset                                                                                                                  *core.ServicePreset
+	exitedNotice                                                                                                                         *core.ServiceExitNotice
+	exitedNotices                                                                                                                        []core.ServiceExitNotice
+	memorySummary                                                                                                                        core.ServiceMemoryBudget
+	hwMemoryCache                                                                                                                        uiHardwareMemoryCache
+	serviceUsage                                                                                                                         serviceUsageDrawerState
+	serviceParams                                                                                                                        serviceParamsDrawerState
+	quitDialog                                                                                                                           quitServiceDialogState
+	extCheckDialog                                                                                                                       extConnCheckDialogState
+	pendingExclusivityEvidence                                                                                                           *core.ExclusivityEvidence
+	pendingExclusivityPID                                                                                                                int64
+	logTails                                                                                                                             logTailCache
+	probeServiceConnFunc, probeEndpointConnFunc                                                                                          func(context.Context, string) core.ExternalConnProbe
+	stopEngineAPI                                                                                                                        func() (core.EngineState, *core.ApiError)
+	magpie                                                                                                                               magpieConnectState
+	detectMagpieFn                                                                                                                       func(context.Context) core.MagpieStatus
+	openExternalFn                                                                                                                       func(string) error
+	gatewayStatus                                                                                                                        core.GatewayStatus
+	gatewayStatusFn                                                                                                                      func() core.GatewayStatus
+	setCurrentGatewayFn                                                                                                                  func(string) bool
+	probeReuseSeq                                                                                                                        uint64
+	processes                                                                                                                            []core.ProcessCandidate
+	processesLoadedAt                                                                                                                    time.Time
 }
-
 type assetsViewState struct {
-	registry               core.Registry
-	checks                 core.EngineCheckOverview
-	lastEngineVerification time.Time
-	engineVerifyPending    bool
-	skipAutoModelAdopt     bool
-	engineCatalog          *core.EngineCatalogRegistry
-	engineUpdates          map[string]core.EngineUpdateInfo
-	engineUpdateStatus     core.EngineUpdatesStatus
-	engineUpdateCheckFn    func(context.Context) (core.EngineUpdatesStatus, *core.ApiError)
-	engineUpdateRunFn      func(string) (core.DownloadTask, *core.ApiError)
-	setDefaultEngineFn     func(string) (core.SettingsResponse, *core.ApiError)
-	wizardOpenRequested    bool
-	wizardPresetFamily     string
-	downloads              []core.DownloadTask
-	downloadsUI            *downloadsUIState
-	dismissedDownloadIDs   map[string]string
-	modelsTab              int
-	modelLibrary           modelLibraryUIState
-	modelCatalog           modelCatalogUIState
-	modelEvidence          map[string]core.ModelEvidenceSummary
-	modelEvidenceLoading   bool
-	pendingTaskSelection   *pendingTaskBenchmarkSelection
+	registry                                                                           core.Registry
+	checks                                                                             core.EngineCheckOverview
+	lastEngineVerification                                                             time.Time
+	engineVerifyPending, skipAutoModelAdopt, wizardOpenRequested, modelEvidenceLoading bool
+	engineCatalog                                                                      *core.EngineCatalogRegistry
+	engineUpdates                                                                      map[string]core.EngineUpdateInfo
+	engineUpdateStatus                                                                 core.EngineUpdatesStatus
+	engineUpdateCheckFn                                                                func(context.Context) (core.EngineUpdatesStatus, *core.ApiError)
+	engineUpdateRunFn                                                                  func(string) (core.DownloadTask, *core.ApiError)
+	setDefaultEngineFn                                                                 func(string) (core.SettingsResponse, *core.ApiError)
+	wizardPresetFamily                                                                 string
+	downloads                                                                          []core.DownloadTask
+	downloadsUI                                                                        *downloadsUIState
+	dismissedDownloadIDs                                                               map[string]string
+	modelsTab                                                                          int
+	modelLibrary                                                                       modelLibraryUIState
+	modelCatalog                                                                       modelCatalogUIState
+	modelEvidence                                                                      map[string]core.ModelEvidenceSummary
+	pendingTaskSelection                                                               *pendingTaskBenchmarkSelection
 }
-
 type benchmarksViewState struct {
-	speed                                                *speedWorkspace
-	benchmarksTab                                        int
-	benchFlowOpen, historyFromFlow, newTaskPending       bool
-	binding, bindingStale                                bool
-	bindingBundle, failedBundle, installationPath        string
-	bindFailure                                          *core.ApiError
-	initDir, engine, process, bindEndpoint, candidate    string
-	candidateInvalid                                     bool
-	endpoint, pid, model, lastCandidateEngine            string
-	lastCandidateInit                                    bool
-	task                                                 benchmarkTask
-	selectedBundles                                      map[string]bool
-	focusedRun                                           string
-	taskCancel                                           context.CancelFunc
-	deviceChecked                                        string
-	denied                                               map[string]bool
-	progress                                             *inferyard.WorkspaceProgress
-	runProgress                                          *core.RunProgress
-	activeRunDetail, detail                              *core.RunTaskDetail
-	tasks                                                []core.RunTask
-	history                                              core.RunHistoryResponse
-	historyError, detailError                            *core.ApiError
-	historyTable, casesTable, samplesTable               pageTableState
-	historyQuery, historyStatusFilter, historyDetailPath string
-	detailID, detailCaseID, viewedDetailTaskID           string
-	requestedDetail                                      string
-	detailMu                                             sync.Mutex
-	casesTablePage, resourceTablePage                    int
-	cancelRun, cancelRound                               func(string) (core.RunTask, *core.ApiError)
-	runTasks                                             func() []core.RunTask
+	speed                                                                                                             *speedWorkspace
+	benchmarksTab, casesTablePage, resourceTablePage                                                                  int
+	benchFlowOpen, historyFromFlow, newTaskPending, binding, bindingStale, candidateInvalid, lastCandidateInit        bool
+	bindingBundle, failedBundle, installationPath, initDir, engine, process, bindEndpoint, candidate                  string
+	endpoint, pid, model, lastCandidateEngine, focusedRun, deviceChecked                                              string
+	historyQuery, historyStatusFilter, historyDetailPath, detailID, detailCaseID, viewedDetailTaskID, requestedDetail string
+	bindFailure, historyError, detailError                                                                            *core.ApiError
+	task                                                                                                              benchmarkTask
+	selectedBundles, denied                                                                                           map[string]bool
+	taskCancel                                                                                                        context.CancelFunc
+	progress                                                                                                          *inferyard.WorkspaceProgress
+	runProgress                                                                                                       *core.RunProgress
+	activeRunDetail, detail                                                                                           *core.RunTaskDetail
+	tasks                                                                                                             []core.RunTask
+	history                                                                                                           core.RunHistoryResponse
+	historyTable, casesTable, samplesTable                                                                            pageTableState
+	detailMu                                                                                                          sync.Mutex
+	cancelRun, cancelRound                                                                                            func(string) (core.RunTask, *core.ApiError)
+	runTasks                                                                                                          func() []core.RunTask
 }
-
 type sweepsViewState struct {
-	sweep               *sweepLauncher
-	sweeps              []core.SweepRecord
-	sweepsError         *core.ApiError
-	sweepsPartial       bool
-	sweepResult         *sweepResultState
-	requestedSweepID    string
-	reportReturnSweepID string
+	sweep                                 *sweepLauncher
+	sweeps                                []core.SweepRecord
+	sweepsError                           *core.ApiError
+	sweepsPartial                         bool
+	sweepResult                           *sweepResultState
+	requestedSweepID, reportReturnSweepID string
 }
-
 type reportsViewState struct {
 	reports                                []core.ReportSummary
 	reportsError                           *core.ApiError
@@ -209,70 +197,55 @@ type reportsViewState struct {
 	reportDialogOpen, reportDiscardConfirm bool
 	reportChoices                          selectionSet[any]
 }
-
 type overlaysViewState struct {
-	pendingToast, activeToastID string
-	pendingToasts               []toastSpec
-	flushingToasts              bool
-	toastPhase                  int
-	notifs                      *notificationCenter
-	engineStartToastID          string
-	failure                     *core.ApiError
-	failurePage                 string
-	pendingDestructive          destructiveRequest
-	pendingModelDownload        *pendingModelDownloadConfirm
-	pendingProcessClose         pendingProcessCloseState
-	closeInterferenceProcessFn  func(context.Context, platforms.ProcessCloseRequest) (platforms.ProcessCloseResult, *core.ApiError)
-	resumeSource                *core.RunSummary
-	resumeDiscardConfirm        bool
-	feedbackDialog              feedbackDialogState
-	feedbackEvents              feedbackBreadcrumbRing
-	imageLightbox               imageLightboxState
-	openDialog                  func(mygo.OpenDialogOptions) ([]string, error)
-	captureWindow               func() ([]byte, error)
-	readClipboardImage          func() ([]byte, []string)
-	browseFailures              map[string]string
+	pendingToast, activeToastID, engineStartToastID, failurePage string
+	pendingToasts                                                []toastSpec
+	flushingToasts, resumeDiscardConfirm                         bool
+	toastPhase                                                   int
+	notifs                                                       *notificationCenter
+	failure                                                      *core.ApiError
+	pendingDestructive                                           destructiveRequest
+	pendingModelDownload                                         *pendingModelDownloadConfirm
+	pendingProcessClose                                          pendingProcessCloseState
+	closeInterferenceProcessFn                                   func(context.Context, platforms.ProcessCloseRequest) (platforms.ProcessCloseResult, *core.ApiError)
+	resumeSource                                                 *core.RunSummary
+	feedbackDialog                                               feedbackDialogState
+	feedbackEvents                                               feedbackBreadcrumbRing
+	imageLightbox                                                imageLightboxState
+	openDialog                                                   func(mygo.OpenDialogOptions) ([]string, error)
+	captureWindow                                                func() ([]byte, error)
+	readClipboardImage                                           func() ([]byte, []string)
+	browseFailures                                               map[string]string
 }
-
 type runtimeReadState struct {
 	mu    sync.RWMutex
 	api   core.NodeReadAPI
 	guard core.NodeRuntimeGuard
 }
-
 type runtimeReadCommit struct {
 	valid  bool
 	nodeID string
 	gen    uint64
 	delta  core.RuntimeDelta
 }
-
 type refreshRuntimeState struct {
-	startup                         core.Startup
-	ready                           core.Readiness
-	device                          core.DeviceResponse
-	loaded, hydrating, busy         bool
-	busyAction                      string
-	refreshing                      bool
-	refreshFailure                  *core.ApiError
-	refreshMu                       sync.Mutex
-	bgRefresh                       bgRefreshCache
-	staleRetryMu                    sync.Mutex
-	staleRetryMask                  refreshMask
-	staleRetryRunning               bool
-	snapshotMu                      sync.Mutex
-	snapshotSeq, appliedSnapshotSeq uint64
-	downloadEventGen                atomic.Uint64
-	windowHidden, hiddenDirty       atomic.Bool
-	hiddenMu                        sync.Mutex
-	hiddenMask                      refreshMask
-	hiddenChatDirty                 bool
-	updateWindow                    func(func())
-	workRefreshHook                 func(refreshMask)
-	runtimeRead                     runtimeReadState
-	lastAutoDeviceRefresh           time.Time
+	startup                                                                 core.Startup
+	ready                                                                   core.Readiness
+	device                                                                  core.DeviceResponse
+	loaded, hydrating, busy, refreshing, staleRetryRunning, hiddenChatDirty bool
+	busyAction                                                              string
+	refreshFailure                                                          *core.ApiError
+	refreshMu, staleRetryMu, snapshotMu, hiddenMu                           sync.Mutex
+	bgRefresh                                                               bgRefreshCache
+	staleRetryMask, hiddenMask                                              refreshMask
+	snapshotSeq, appliedSnapshotSeq                                         uint64
+	downloadEventGen                                                        atomic.Uint64
+	windowHidden, hiddenDirty                                               atomic.Bool
+	updateWindow                                                            func(func())
+	workRefreshHook                                                         func(refreshMask)
+	runtimeRead                                                             runtimeReadState
+	lastAutoDeviceRefresh                                                   time.Time
 }
-
 type viewState struct {
 	ctx       context.Context
 	service   *core.Service
@@ -281,7 +254,6 @@ type viewState struct {
 	hubMu     sync.Mutex
 	uiRev     *ui.Signal[uint64]
 	boundHubs []*windowSignalHub
-
 	navigationViewState
 	settingsViewState
 	cliLink   cliLinkUIState
@@ -301,60 +273,32 @@ type viewState struct {
 // --- Node Runtime Read Guard ---
 
 func (s *viewState) requestedNodeID() string { return core.CanonicalNodeID(s.nodes.activeID) }
-
 func (s *viewState) nodeReadAPI() core.NodeReadAPI {
 	s.runtimeRead.mu.RLock()
 	defer s.runtimeRead.mu.RUnlock()
 	return s.runtimeRead.api
 }
-
 func (s *viewState) bindNodeReadAPI(api core.NodeReadAPI) {
 	s.runtimeRead.mu.Lock()
 	s.runtimeRead.api = api
 	s.runtimeRead.mu.Unlock()
-	if api != nil {
-		s.runtimeRead.guard.Switch(s.requestedNodeID())
-		s.ensureNodeSwitchRuntimeHook()
-	}
+	emitIf(api != nil, func() { s.runtimeRead.guard.Switch(s.requestedNodeID()); s.ensureNodeSwitchRuntimeHook() })
 }
-
 func (s *viewState) ensureNodeSwitchRuntimeHook() {
-	if s.service == nil || s.nodes.setActiveNodeFn != nil {
-		return
-	}
-	if svc, ok := s.nodeReadAPI().(*core.Service); ok && svc == s.service {
-		s.nodes.setActiveNodeFn = s.setActiveNodeWithRuntimeSync
-	}
+	emitIf(s.service != nil && s.nodes.setActiveNodeFn == nil, func() {
+		if svc, ok := s.nodeReadAPI().(*core.Service); ok && svc == s.service {
+			s.nodes.setActiveNodeFn = s.setActiveNodeWithRuntimeSync
+		}
+	})
 }
-
-func (s *viewState) ensureNodeReadAPI() core.NodeReadAPI {
-	if api := s.nodeReadAPI(); api != nil {
-		return api
-	}
-	if s.service == nil {
-		return nil
-	}
-	s.runtimeRead.mu.Lock()
-	if s.runtimeRead.api == nil {
-		s.runtimeRead.api = s.service
-	}
-	api := s.runtimeRead.api
-	s.runtimeRead.mu.Unlock()
-	s.runtimeRead.guard.EnsureInit(core.CanonicalNodeID(s.service.ActiveViewNodeID()))
-	return api
-}
-
 func (s *viewState) selectionForRead() (string, uint64) {
 	if nodeID, gen := s.runtimeRead.guard.CurrentSelection(); gen > 0 {
 		return nodeID, gen
 	}
 	fallback := core.LocalNodeID
-	if s.service != nil {
-		fallback = core.CanonicalNodeID(s.service.ActiveViewNodeID())
-	}
+	emitIf(s.service != nil, func() { fallback = core.CanonicalNodeID(s.service.ActiveViewNodeID()) })
 	return s.runtimeRead.guard.EnsureInit(fallback)
 }
-
 func (s *viewState) setActiveNodeWithRuntimeSync(nodeID string) *core.ApiError {
 	if s.service == nil {
 		return nil
@@ -363,8 +307,7 @@ func (s *viewState) setActiveNodeWithRuntimeSync(nodeID string) *core.ApiError {
 		return err
 	}
 	target := core.CanonicalNodeID(nodeID)
-	gen := s.runtimeRead.guard.Switch(target)
-	api := s.nodeReadAPI()
+	gen, api := s.runtimeRead.guard.Switch(target), s.nodeReadAPI()
 	if api == nil {
 		return nil
 	}
@@ -377,9 +320,15 @@ func (s *viewState) setActiveNodeWithRuntimeSync(nodeID string) *core.ApiError {
 	go s.refreshRuntimeForNodeSerialized(target, gen)
 	return nil
 }
-
 func (s *viewState) captureRuntimeReadLocked(activeID string, expectedGen uint64) runtimeReadCommit {
-	api := s.ensureNodeReadAPI()
+	api := s.nodeReadAPI()
+	if api == nil && s.service != nil {
+		s.runtimeRead.mu.Lock()
+		emitIf(s.runtimeRead.api == nil, func() { s.runtimeRead.api = s.service })
+		api = s.runtimeRead.api
+		s.runtimeRead.mu.Unlock()
+		s.runtimeRead.guard.EnsureInit(core.CanonicalNodeID(s.service.ActiveViewNodeID()))
+	}
 	if api == nil {
 		return runtimeReadCommit{}
 	}
@@ -393,23 +342,14 @@ func (s *viewState) captureRuntimeReadLocked(activeID string, expectedGen uint64
 		if err != nil {
 			return runtimeReadCommit{}
 		}
-		cp := snap
-		return runtimeReadCommit{
-			valid: true, nodeID: target, gen: gen,
-			delta: core.RuntimeDelta{NodeID: cp.NodeID, Changed: true, ResyncRequired: true, ResyncReason: "initial_sync", NextCursor: snapCursor, Snapshot: &cp},
-		}
+		return runtimeReadCommit{true, target, gen, core.RuntimeDelta{NodeID: snap.NodeID, Changed: true, ResyncRequired: true, ResyncReason: "initial_sync", NextCursor: snapCursor, Snapshot: &snap}}
 	}
 	delta, err := api.PollRuntimeDelta(target, cursor)
-	if err != nil {
-		return runtimeReadCommit{}
-	}
-	return runtimeReadCommit{valid: true, nodeID: target, gen: gen, delta: delta}
+	return pick(err == nil, runtimeReadCommit{true, target, gen, delta}, runtimeReadCommit{})
 }
-
 func (s *viewState) applyRuntimeReadCommit(commit runtimeReadCommit) bool {
 	return commit.valid && s.runtimeRead.guard.CommitDelta(commit.nodeID, commit.gen, commit.delta)
 }
-
 func (s *viewState) refreshRuntimeForNodeSerialized(nodeID string, gen uint64) {
 	api := s.nodeReadAPI()
 	if api == nil {
@@ -426,7 +366,6 @@ func (s *viewState) refreshRuntimeForNodeSerialized(nodeID string, gen uint64) {
 	}
 	s.updateViewIfActive(func() { s.runtimeRead.guard.CommitSnapshot(nodeID, gen, snap, cur) })
 }
-
 func (s *viewState) pollRuntimeSliceSerialized() {
 	if s.service == nil {
 		return
@@ -436,8 +375,7 @@ func (s *viewState) pollRuntimeSliceSerialized() {
 	if s.ctx != nil && s.ctx.Err() != nil {
 		return
 	}
-	selNode, selGen := s.selectionForRead()
-	commit := s.captureRuntimeReadLocked(selNode, selGen)
+	commit := s.captureRuntimeReadLocked(s.selectionForRead())
 	if !commit.valid {
 		return
 	}
@@ -445,31 +383,14 @@ func (s *viewState) pollRuntimeSliceSerialized() {
 		s.applyRuntimeReadCommit(commit)
 		return
 	}
-	s.updateView(func() {
-		if s.ctx == nil || s.ctx.Err() == nil {
-			s.applyRuntimeReadCommit(commit)
-		}
-	})
+	s.updateView(func() { emitIf(s.ctx == nil || s.ctx.Err() == nil, func() { s.applyRuntimeReadCommit(commit) }) })
 }
 
 // --- Window Initialization, Lifecycle & Event Bus ---
 
-type busWakeUpdate struct {
-	events          []core.Event
-	nodeSnap        nodeStateSnapshot
-	openAdd         bool
-	clearRemoteExcl bool
-}
-
-func (u busWakeUpdate) hasWork() bool {
-	return len(u.events) > 0 || u.nodeSnap.valid || u.openAdd || u.clearRemoteExcl
-}
-
 func newViewState(ctx context.Context, service *core.Service, page string) (*viewState, string, bool) {
 	title := "InferYard Studio"
-	if paths := service.BoundPaths(); paths != nil {
-		title = paths.WindowTitle
-	}
+	emitIf(service.BoundPaths() != nil, func() { title = service.BoundPaths().WindowTitle })
 	initTheme, initAccent, initFont, initLang := service.Theme(), service.Accent(), service.FontSize(), service.Language()
 	initReason, initSource, initTray, initKeep := service.ReasoningMode(), service.DownloadSource(), service.MinimizeToTray(), service.EffectiveKeepServicesOnQuit()
 	initHFMirror, initNotifMode := service.UseHFMirror(), service.NotificationMode()
@@ -480,7 +401,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 	syncStartupNativeLocale(initLang)
 	s := &viewState{
 		ctx: ctx, service: service,
-		navigationViewState: navigationViewState{selected: firstOpen(page, service.FirstRun()), windowTitle: title},
+		navigationViewState: navigationViewState{selected: pick(strings.TrimPrefix(page, "/") != "", canonicalPageID(page), "overview"), windowTitle: title},
 		benchmarksViewState: benchmarksViewState{denied: map[string]bool{}, speed: &speedWorkspace{context: inferyard.ContextSpeed64K}},
 		settingsViewState: settingsViewState{
 			downloadSource: initSource, useHFMirror: initHFMirror, themeMode: initTheme, appliedThemeMode: initTheme,
@@ -492,205 +413,136 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 			},
 		},
 	}
-	if service != nil {
-		s.bindNodeReadAPI(service)
-	}
+	emitIf(service != nil, func() { s.bindNodeReadAPI(service) })
 	return s, title, initTray
 }
-
 func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initTray bool, cancel context.CancelFunc) {
-	shell := sidebar.NewShell(s.shellOptions(title))
-	w := shell.Window()
-	s.shell, s.win = shell, w
-	offLocale := s.bindWindowHooks(w, hooks, initTray)
+	s.shell = sidebar.NewShell(s.shellOptions(title))
+	w := s.shell.Window()
+	s.win = w
+	var localeHook func(string)
+	var bindTray func(*mygo.Window) func(bool) error
+	emitIf(len(hooks) > 0, func() {
+		h := hooks[0]
+		s.minimizeToTrayNow, s.restoreFromTray, localeHook, bindTray = h.MinimizeToTray, h.RestoreFromTray, h.OnLocaleChanged, h.BindTray
+		emitIf(h.BindTrayControls != nil, func() { h.BindTrayControls(s.navigateFromTray, s.requestTrayQuit) })
+	})
+	if bindTray != nil {
+		s.appliedMinimizeToTray, s.applyMinimizeToTray = false, bindTray(w)
+		_ = s.syncMinimizeToTrayIfNeeded()
+	} else {
+		s.appliedMinimizeToTray = initTray
+	}
+	offLocale := mygo.App.OnLocaleChanged(func(locale string) { emitIf(localeHook != nil, func() { localeHook(locale) }); go s.refresh(true) })
 	offHide := w.OnHide(func() {
 		s.windowHidden.Store(true)
-		if s.openedReport != nil {
-			s.openedReport.releaseSVGStage()
-		}
+		emitIf(s.openedReport != nil, func() { s.openedReport.releaseSVGStage() })
 		s.releasePelicanSVGStage()
 	})
 	offShow := w.OnShow(func() {
 		s.windowHidden.Store(false)
-		pendingMask, chatDirty, dirty := s.takeHiddenPending()
+		var pendingMask refreshMask
+		var chatDirty bool
+		lockDo(&s.hiddenMu, func() {
+			pendingMask, chatDirty, s.hiddenMask, s.hiddenChatDirty = s.hiddenMask, s.hiddenChatDirty, refreshNone, false
+		})
+		dirty := s.hiddenDirty.Swap(false)
 		if (pendingMask != refreshNone || chatDirty) && s.service != nil {
-			go s.flushHiddenCatchUp(pendingMask, chatDirty)
+			go func() {
+				if s.service == nil || (s.ctx != nil && s.ctx.Err() != nil) {
+					return
+				}
+				emitIf(chatDirty, func() { snap := s.service.ChatSnapshot(); s.updateViewIfActive(func() { s.applyChatSnapshot(snap) }) })
+				emitIf(pendingMask != refreshNone, func() { s.refreshMask(pendingMask) })
+			}()
 			return
 		}
-		if dirty || (s.selected == "reports" && s.openedReport != nil) || (s.selected == "leaderboard" && s.community.leaderboard.lightboxOpen) {
-			w.Update(s.notifyAsync)
-		}
+		emitIf(dirty || (s.selected == "reports" && s.openedReport != nil) || (s.selected == "leaderboard" && s.community.leaderboard.lightboxOpen), func() { w.Update(s.notifyAsync) })
 	})
-	design.RefreshSystemScrollbarVisibilityModeAsync(func() { w.Update(s.notifyAsync) })
-	offFocus := w.OnFocus(func() { design.RefreshSystemScrollbarVisibilityModeAsync(func() { w.Update(s.notifyAsync) }) })
-	offBeforeQuit := mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { s.quitDialog.appQuitting = true })
-	offQuitCanceled := mygo.App.OnQuitCanceled(func() { s.quitDialog.appQuitting = false })
-	offClose := w.OnClose(s.handleWindowClose)
+	refreshScrollbars := func() { design.RefreshSystemScrollbarVisibilityModeAsync(func() { w.Update(s.notifyAsync) }) }
+	refreshScrollbars()
+	offs := [14]func(){
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { s.quitDialog.appQuitting = true }),
+		mygo.App.OnQuitCanceled(func() { s.quitDialog.appQuitting = false }),
+		w.OnClose(s.handleWindowClose), w.OnFocus(refreshScrollbars), offHide, offShow, s.closeOpenedReport, offLocale,
+		s.clearHFMirrorProbe, cancel, s.waitHFMirrorPersist, s.waitMinimizeToTrayPersist, s.waitKeepServicesPersist, s.waitNotificationModePersist,
+	}
 	w.OnClosed(func() {
-		offBeforeQuit()
-		offQuitCanceled()
-		offClose()
-		offFocus()
-		offHide()
-		offShow()
-		s.closeOpenedReport()
-		offLocale()
-		s.clearHFMirrorProbe()
-		cancel()
-		s.waitHFMirrorPersist()
-		s.waitMinimizeToTrayPersist()
-		s.waitKeepServicesPersist()
-		s.waitNotificationModePersist()
+		for _, off := range offs {
+			off()
+		}
 	})
 }
-
-func (s *viewState) bindWindowHooks(w *mygo.Window, hooks []WindowHooks, initialMinimizeToTray bool) func() {
-	var localeHook func(string)
-	var bindTray func(*mygo.Window) func(bool) error
-	if len(hooks) > 0 {
-		h := hooks[0]
-		s.minimizeToTrayNow, s.restoreFromTray, localeHook, bindTray = h.MinimizeToTray, h.RestoreFromTray, h.OnLocaleChanged, h.BindTray
-		if h.BindTrayControls != nil {
-			h.BindTrayControls(s.navigateFromTray, s.requestTrayQuit)
-		}
-	}
-	if bindTray != nil {
-		s.appliedMinimizeToTray = false
-		s.applyMinimizeToTray = bindTray(w)
-		_ = s.syncMinimizeToTrayIfNeeded()
-	} else {
-		s.appliedMinimizeToTray = initialMinimizeToTray
-	}
-	return mygo.App.OnLocaleChanged(func(locale string) {
-		if localeHook != nil {
-			localeHook(locale)
-		}
-		go s.refresh(true)
-	})
-}
-
 func (s *viewState) navigateFromTray(page string) {
 	s.runOnUI(func() {
 		openLocal := func() { s.clearModelsReturn(); s.selectViewNode(core.LocalNodeID); s.navigateToNow(page, "") }
-		if !s.guardLeaveSettings(page, openLocal) {
-			openLocal()
-		}
+		emitIf(!s.guardLeaveSettings(page, openLocal), openLocal)
 	})
 }
-
 func (s *viewState) restoreAndFocusWindow() {
 	if s.restoreFromTray != nil {
 		s.restoreFromTray()
 	} else if s.win != nil {
-		if s.win.IsMinimized() {
-			s.win.Restore()
-		}
-		if !s.win.IsVisible() {
-			s.win.Show()
-		}
+		emitIf(s.win.IsMinimized(), s.win.Restore)
+		emitIf(!s.win.IsVisible(), s.win.Show)
 		s.win.Focus()
 		mygo.App.Focus()
 	}
-	if s.win != nil {
-		s.win.Update(s.notify)
-	}
+	emitIf(s.win != nil, func() { s.win.Update(s.notify) })
 }
-
-func (s *viewState) captureBusWakeUpdate(events []core.Event) busWakeUpdate {
-	syncNodes, syncReports, openAdd, clearRemoteExcl := nodeEventsPlan(events)
-	var nodeSnap nodeStateSnapshot
-	if syncNodes {
-		nodeSnap = s.captureNodeStateSnapshot(syncReports)
-	} else if syncReports {
-		nodeSnap = s.captureUnifiedReportsSnapshot()
-	}
-	return busWakeUpdate{events: events, nodeSnap: nodeSnap, openAdd: openAdd, clearRemoteExcl: clearRemoteExcl}
-}
-
-func (s *viewState) applyBusWakeUpdate(ctx context.Context, u busWakeUpdate) {
-	if ctx.Err() != nil {
-		return
-	}
-	if len(u.events) > 0 {
-		s.ingestCoreEvents(u.events)
-	}
-	if u.openAdd {
-		s.nodes.addOpen = true
-	}
-	if u.clearRemoteExcl {
-		s.nodes.remoteReportExclusivities = nil
-	}
-	s.applyNodeStateSnapshot(u.nodeSnap)
-}
-
 func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint64, bool) {
 	events, reset, next := s.service.Bus.After(cursor)
-	if len(events) > 0 {
-		s.recordBusEventsForFeedback(events)
-	}
+	emitIf(len(events) > 0, func() { s.recordBusEventsForFeedback(events) })
 	if s.windowHidden.Load() {
-		if len(events) > 0 || reset {
-			s.recordHiddenWake(events, reset)
-		}
+		emitIf(len(events) > 0 || reset, func() {
+			mask, chatDirty := cmp.Or(refreshMaskFor(events, reset), refreshCore), false
+			for _, ev := range events {
+				chatDirty = chatDirty || ev.Type == "chat.updated"
+				emitIf(ev.Type == "remote_report.imported" || (ev.Type == "node.job.updated" && nodeJobEventTerminal(ev.Data)), func() { mask |= refreshReports })
+			}
+			lockDo(&s.hiddenMu, func() { s.hiddenMask |= mask; s.hiddenChatDirty = s.hiddenChatDirty || chatDirty })
+			s.hiddenDirty.Store(true)
+		})
 		return next, true
 	}
-	if update := s.captureBusWakeUpdate(events); update.hasWork() {
+	syncNodes, syncReports, openAdd, clearRemoteExcl := nodeEventsPlan(events)
+	var nodeSnap nodeStateSnapshot
+	emitIf(syncNodes, func() { nodeSnap = s.captureNodeStateSnapshot(syncReports) })
+	emitIf(!syncNodes && syncReports, func() { nodeSnap = s.captureUnifiedReportsSnapshot() })
+	if len(events) > 0 || nodeSnap.valid || openAdd || clearRemoteExcl {
 		if ctx.Err() != nil {
 			return next, false
 		}
-		s.updateView(func() { s.applyBusWakeUpdate(ctx, update) })
+		s.updateView(func() {
+			emitIf(ctx.Err() == nil, func() {
+				emitIf(len(events) > 0, func() { s.ingestCoreEvents(events) })
+				emitIf(openAdd, func() { s.nodes.addOpen = true })
+				emitIf(clearRemoteExcl, func() { s.nodes.remoteReportExclusivities = nil })
+				s.applyNodeStateSnapshot(nodeSnap)
+			})
+		})
 	}
 	if mask := refreshMaskFor(events, reset); mask != refreshNone {
 		s.refreshMask(mask)
-	} else if len(events) > 0 && eventsNeedRuntimeSlicePoll(events) {
+	} else if slices.ContainsFunc(events, func(ev core.Event) bool {
+		return slices.Contains([]string{"node.updated", "node.switched", "node.service.updated", "node.service.exited", "service.exit", "job.updated"}, ev.Type) || (ev.Type == "node.job.updated" && !nodeJobEventProgressOnly(ev.Data))
+	}) {
 		s.pollRuntimeSliceSerialized()
 	}
 	return next, true
 }
 
-func (s *viewState) startEventBusLoop(ctx context.Context) {
-	wake, off, cursor := s.service.Bus.Subscribe()
-	go func() {
-		defer off()
-		s.bootstrap()
-		s.hydrateAfterBootstrap()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-wake:
-				var ok bool
-				if cursor, ok = s.handleEventBusWake(ctx, cursor); !ok {
-					return
-				}
-			}
-		}
-	}()
-}
-
 // --- Async Work & Task Selection ---
 
-func firstOpen(page string, _ bool) string {
-	return pick(strings.TrimPrefix(page, "/") != "", pageID(page), "overview")
+var canonicalPageMap = map[string]string{
+	"overview": "overview", "chat": "chat", "services": "services", "models": "models", "engines": "engines",
+	"benchmarks": "benchmarks", "reports": "reports", "leaderboard": "leaderboard", "space": "space", "settings": "settings",
+	"me": "space", "dashboard": "benchmarks", "library": "models", "downloads": "models",
 }
 
 func canonicalPageID(page string) string {
-	switch page = strings.TrimPrefix(strings.TrimSpace(page), "/"); page {
-	case "overview", "chat", "services", "models", "engines", "benchmarks", "reports", "leaderboard", "space", "settings":
-		return page
-	case "me":
-		return "space"
-	case "dashboard":
-		return "benchmarks"
-	case "library", "downloads":
-		return "models"
-	default:
-		return "overview"
-	}
+	return cmp.Or(canonicalPageMap[strings.TrimPrefix(strings.TrimSpace(page), "/")], "overview")
 }
-
-func pageID(page string) string { return canonicalPageID(page) }
-
 func (s *viewState) work(fn func() (string, *core.ApiError)) {
 	s.startWork("", "", false, refreshAll, fn)
 }
@@ -713,7 +565,6 @@ func (s *viewState) actionBusy(action string) bool {
 	return s.busy && action != "" && s.busyAction == action
 }
 func (s *viewState) isHeadlessView() bool { return s.win == nil && s.updateWindow == nil }
-
 func (s *viewState) startWork(action, targetNode string, syncDownloads bool, mask refreshMask, fn func() (string, *core.ApiError)) {
 	if s.busy {
 		return
@@ -727,18 +578,18 @@ func (s *viewState) startWork(action, targetNode string, syncDownloads bool, mas
 			return
 		}
 		var downloads []core.DownloadTask
-		if syncDownloads && s.service != nil {
-			downloads = s.service.Downloads()
-		}
+		emitIf(syncDownloads && s.service != nil, func() { downloads = s.service.Downloads() })
 		if s.isHeadlessView() {
 			return
 		}
 		s.updateView(func() {
-			if downloads != nil {
-				s.downloadEventGen.Add(1)
-				s.downloads = downloads
+			emitIf(downloads != nil, func() { s.downloadEventGen.Add(1); s.downloads = downloads })
+			s.busy, s.busyAction, s.pendingToast = false, "", ""
+			if targetNode != "" && s.activeNodeID() != targetNode {
+				return
 			}
-			s.finishWorkOnTarget(originPage, targetNode, message, e)
+			s.failure, s.failurePage = e, pick(e != nil, cmp.Or(originPage, s.selected), "")
+			emitIf(e == nil && message != "", func() { s.enqueueStatusToast(message) })
 		})
 		if s.workRefreshHook != nil {
 			s.workRefreshHook(mask)
@@ -747,36 +598,15 @@ func (s *viewState) startWork(action, targetNode string, syncDownloads bool, mas
 		}
 	}()
 }
-
-func (s *viewState) finishWorkOnTarget(originPage, targetNode, message string, e *core.ApiError) {
-	s.busy, s.busyAction, s.pendingToast = false, "", ""
-	if targetNode != "" && s.activeNodeID() != targetNode {
-		return
-	}
-	s.failure = e
-	s.failurePage = pick(e != nil, cmp.Or(originPage, s.selected), "")
-	if e == nil && message != "" {
-		s.enqueueStatusToast(message)
-	}
-}
-
 func (s *viewState) resetDetailViewState() {
 	s.casesTablePage, s.resourceTablePage, s.detailCaseID = 0, 0, ""
-	if s.casesTable.Selected != nil {
-		*s.casesTable.Selected = -1
-	}
-	if s.samplesTable.Selected != nil {
-		*s.samplesTable.Selected = -1
+	for _, sel := range [2]*int{s.casesTable.Selected, s.samplesTable.Selected} {
+		emitIf(sel != nil, func() { *sel = -1 })
 	}
 }
-
 func (s *viewState) syncViewedDetailTask(id string) {
-	if s.viewedDetailTaskID != id {
-		s.resetDetailViewState()
-		s.viewedDetailTaskID = id
-	}
+	emitIf(s.viewedDetailTaskID != id, func() { s.resetDetailViewState(); s.viewedDetailTaskID = id })
 }
-
 func (s *viewState) selectTask(id string) {
 	if s.remoteView() {
 		s.selectRemoteTask(id)
@@ -785,9 +615,7 @@ func (s *viewState) selectTask(id string) {
 	s.syncViewedDetailTask(id)
 	if active := s.running(); active != nil && active.TaskId == id {
 		s.selected, s.benchFlowOpen, s.detailID = "benchmarks", true, ""
-		if s.task.stage == "done" {
-			s.task.stage = ""
-		}
+		emitIf(s.task.stage == "done", func() { s.task.stage = "" })
 		if s.service != nil {
 			if d, e := s.service.RunDetail(id); e == nil {
 				s.activeRunDetail, s.runProgress = &d, d.Progress
@@ -796,9 +624,7 @@ func (s *viewState) selectTask(id string) {
 		return
 	}
 	s.detailID = id
-	s.detailMu.Lock()
-	s.requestedDetail = id
-	s.detailMu.Unlock()
+	lockDo(&s.detailMu, func() { s.requestedDetail = id })
 	if s.service == nil {
 		s.detail, s.detailError = nil, nil
 		return
@@ -819,112 +645,82 @@ type reactiveSectionKey struct {
 	prefs                                ui.Preferences
 	size                                 ui.Size
 }
-
 type reactiveSectionOpts struct{ trackStreams, trackSidebar bool }
 
 func (s *viewState) reactiveSection(fn func()) func() {
 	return s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, fn)
 }
-
 func (s *viewState) reactiveSectionWith(opts reactiveSectionOpts, fn func()) func() {
 	return func() {
 		c, hub, delayedTick := safeCurrentContext(), activeWindowHub(), design.DelayedTick()
-		if hub != nil {
-			hub.hasSection = true
-			hub.installPressGuard(c)
-			s.attachWindowHub(hub)
-		}
+		emitIf(hub != nil, func() { hub.hasSection = true; hub.installPressGuard(c); s.attachWindowHub(hub) })
 		var lastKey reactiveSectionKey
 		hasLast := false
 		ui.DynamicOn(func() reactiveSectionKey {
 			k := reactiveSectionKey{rev: s.revSig().Get()}
-			if opts.trackStreams {
-				k.streamTick = s.streams.Tick().Get()
-			}
-			if opts.trackSidebar && s.shell != nil {
-				k.leftExpanded = s.shell.LeftExpanded()
-			}
-			if hub != nil {
-				k.hubRev = hub.rev.Get()
-			}
-			if delayedTick != nil {
-				k.delayedTick = delayedTick.Get()
-			}
-			if c != nil {
-				k.theme, k.prefs, k.size = c.Theme(), c.Preferences(), c.Size().Get()
-			}
+			emitIf(opts.trackStreams, func() { k.streamTick = s.streams.Tick().Get() })
+			emitIf(opts.trackSidebar && s.shell != nil, func() { k.leftExpanded = s.shell.LeftExpanded() })
+			emitIf(hub != nil, func() { k.hubRev = hub.rev.Get() })
+			emitIf(delayedTick != nil, func() { k.delayedTick = delayedTick.Get() })
+			emitIf(c != nil, func() { k.theme, k.prefs, k.size = c.Theme(), c.Preferences(), c.Size().Get() })
 			if hasLast && hub.deferIfPressHeld() {
 				return lastKey
 			}
 			lastKey, hasLast = k, true
 			return k
-		}, func(_ reactiveSectionKey) {
-			defer s.bindFrameViewState()()
-			fn()
-		})
+		}, func(_ reactiveSectionKey) { defer s.bindFrameViewState()(); fn() })
 	}
 }
-
-func (s *viewState) contentHost() {
-	root := ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Width(style.Fill), style.Height(style.Fill))
-	root.Children(s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, func() { s.renderContentView(false) }))
-	design.ApplyRecede(root)
-	design.OverlayHost()
-}
-
-func pageShellOptions(title, stateKey string, left, content func()) sidebar.ShellOptions {
+func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 	return sidebar.ShellOptions{
 		Title: title, Width: 1120, Height: 800, MinWidth: 800, MinHeight: 600,
-		StateKey: stateKey, LeftWidth: 232, LeftMinWidth: 204, LeftMaxWidth: 320, LeftToggleTrailing: true,
-		Left: left, Content: content, Theme: studioTheme,
+		StateKey: "inferyard-studio-main", LeftWidth: 232, LeftMinWidth: 204, LeftMaxWidth: 320, LeftToggleTrailing: true,
+		Left:         s.reactiveSectionWith(reactiveSectionOpts{}, s.leftNav),
+		LeftHeader:   s.reactiveSectionWith(reactiveSectionOpts{}, s.shellLeftHeader),
+		ContentTitle: s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, func() { s.shellContentTitle(nil) }),
+		Content: func() {
+			root := ui.Column().Style(growMin0, wFill, style.Height(style.Fill))
+			root.Children(s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, func() { s.renderContentView(false) }))
+			design.ApplyRecede(root)
+			design.OverlayHost()
+		},
+		Theme: func() *ui.Theme {
+			s.revSig().Get()
+			if hub := activeWindowHub(); hub != nil {
+				hub.rev.Get()
+			}
+			return s.themeFor()
+		},
 	}
 }
-
-func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
-	options := pageShellOptions(title, "inferyard-studio-main", s.reactiveSectionWith(reactiveSectionOpts{}, s.leftNav), s.contentHost)
-	options.LeftHeader = s.reactiveSectionWith(reactiveSectionOpts{}, s.shellLeftHeader)
-	options.ContentTitle = s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, func() { s.shellContentTitle(nil) })
-	options.Theme = func() *ui.Theme {
-		s.revSig().Get()
-		if hub := activeWindowHub(); hub != nil {
-			hub.rev.Get()
-		}
-		return s.themeFor()
-	}
-	return options
-}
-
 func (s *viewState) view() {
 	design.OverlayHost()
 	s.reactiveSection(func() {
 		t := design.TokensOf()
-		ui.Row().Lang(uiLang()).Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
-			ui.Box().Style(style.Width(232), style.NoShrink(true), style.Height(style.Fill)).Children(func() {
+		hdrBar := func(fn func(), pad style.Attr) {
+			rowOf(0, fn, style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(sidebar.HeaderHeight()), pad)
+		}
+		ui.Row().Lang(uiLang()).Style(wFill, style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+			boxOf(func() {
 				s.leftNav()
-				ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(sidebar.HeaderHeight()), style.Align(style.Center), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.Surface)).Children(func() {
-					ui.Spacer()
-					s.shellLeftHeader()
-				})
-			})
-			ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
+				hdrBar(func() { ui.Spacer(); s.shellLeftHeader() }, style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.Surface))
+			}, style.Width(232), noShrink, style.Height(style.Fill))
+			boxOf(func() {
 				s.contentView()
-				ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(sidebar.HeaderHeight()), style.Align(style.Center), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.Surface)).Children(func() { s.shellContentTitle(nil) })
-			})
+				hdrBar(func() { s.shellContentTitle(nil) }, style.Padding(t.Space.Inset.NestedY, t.Space.Inset.Surface))
+			}, growMin0, style.Height(style.Fill))
 		})
 	})()
 }
-
 func frameViewOwnerSlot() **viewState {
 	return pageWindowState("pages.frame_view_owner", func() *viewState { return nil })
 }
-
 func activeFrameViewState() *viewState {
 	if slot := frameViewOwnerSlot(); slot != nil {
 		return *slot
 	}
 	return nil
 }
-
 func (s *viewState) bindFrameViewState() func() {
 	s.attachWindowHub(activeWindowHub())
 	slot := frameViewOwnerSlot()
@@ -935,122 +731,61 @@ func (s *viewState) bindFrameViewState() func() {
 	*slot = s
 	return func() { *slot = prev }
 }
-
-func (s *viewState) loadingView(hasFailure, showSkeleton bool) {
-	host := ui.Column().Key("page-loading").Style(style.Width(style.Fill), style.MinHeight(360), style.Gap(design.TokensOf().Space.Rel.Section), sizeHeightTransition())
-	if hasFailure {
-		host.Children(func() {
-			button(tr("shell.loading.retry_page")).Style(style.AlignSelf(style.Start)).OnClick(func() { s.refreshAction(); s.notify() })
-		})
-		return
-	}
-	host.Children(func() {
-		if showSkeleton {
-			pageLoadingSkeletonFor(canonicalPageID(s.selected))
-		}
-	})
-}
-
-func (s *viewState) refreshAction() {
-	if !s.busy {
-		go s.refresh(true)
-	}
-}
-
+func (s *viewState) refreshAction() { emitIf(!s.busy, func() { go s.refresh(true) }) }
 func textBoxSubmitOpts(onSubmit, notify func()) []design.TextBoxOptions {
-	if onSubmit == nil {
-		return nil
-	}
-	return []design.TextBoxOptions{{OnSubmit: func() { onSubmit(); notify() }}}
+	return pick[[]design.TextBoxOptions](onSubmit != nil, []design.TextBoxOptions{{OnSubmit: func() { onSubmit(); notify() }}}, nil)
 }
-
 func validatedPathField(s *viewState, label, description, errMsg string, value *string, spec browseSpec, onSubmit func()) ui.Element {
 	return validatedField(validatedFieldOptions{
 		Label: label, Description: description, Error: errMsg,
 		Input: func() {
 			hRow(design.TokensOf().Space.Rel.Tight, func() {
-				studioTextBox(value, textBoxSubmitOpts(onSubmit, s.notify)...).Style(style.Grow(1), style.MinWidth(0))
-				button(tr("browse.button")).Style(style.NoShrink(true)).Label(trf("browse.button_label", "label", label)).
-					Disabled(s.busy || !s.canBrowse()).OnClick(func() { s.browsePath(value, spec); s.notify() })
+				studioTextBox(value, textBoxSubmitOpts(onSubmit, s.notify)...).Style(growMin0)
+				button(tr("browse.button")).Style(noShrink).Label(trf("browse.button_label", "label", label)).Disabled(s.busy || !s.canBrowse()).OnClick(s.withNotify(func() { s.browsePath(value, spec) }))
 			})
 		},
 	})
 }
-
-func field(label string, value *string) *ui.FieldElement { return fieldWithSubmit(label, value, nil) }
-func fieldWithSubmit(label string, value *string, onSubmit func()) *ui.FieldElement {
-	return ui.Field(label, func() { studioTextBox(value, textBoxSubmitOpts(onSubmit, notifyActiveView)...) })
+func field(label string, value *string) *ui.FieldElement {
+	return ui.Field(label, func() { studioTextBox(value) })
 }
-
-func text(p *string) string {
-	if p == nil || *p == "" {
-		return l10n.TR("common.missing")
-	}
-	return *p
-}
-
+func text(p *string) string { return cmp.Or(emptyText(p), l10n.TR("common.missing")) }
 func emptyText(p *string) string {
 	if p == nil {
 		return ""
 	}
 	return *p
 }
-
 func terminal(state string) bool { return state == "done" || state == "failed" || state == "cancelled" }
-
-func (s *viewState) modelsScrollKey() string {
-	switch s.modelsTab {
-	case modelsTabInstalled:
-		return "models/installed"
-	case modelsTabDownloadable:
-		return "models/downloadable"
-	default:
-		return "models"
-	}
-}
-
-func (s *viewState) reportsScrollKey() string {
-	switch {
-	case s.nodes.compareOpen:
-		return "reports/compare"
-	case s.openedReport != nil:
-		return "report/" + s.openedReport.reference
-	case s.speed != nil && s.speed.opened != nil:
-		return "reports/speed-detail"
-	case s.reportsTab == reportsTabSpeed:
-		return "reports/speed"
-	case s.reportsTab == reportsTabSweeps:
-		return "reports/sweeps"
-	default:
-		return "reports"
-	}
-}
-
 func (s *viewState) pageScroll() *ui.ScrollState {
 	key := canonicalPageID(s.selected)
 	switch key {
 	case "models":
-		key = s.modelsScrollKey()
+		key = pick(s.modelsTab == modelsTabInstalled, "models/installed", pick(s.modelsTab == modelsTabDownloadable, "models/downloadable", key))
 	case "benchmarks":
-		if s.detailID != "" {
-			key = "detail"
-		} else if s.benchmarksTab == benchmarksTabHistory {
-			key = "benchmarks/history"
-		}
+		key = pick(s.detailID != "", "detail", pick(s.benchmarksTab == benchmarksTabHistory, "benchmarks/history", key))
 	case "reports":
-		key = s.reportsScrollKey()
+		switch {
+		case s.nodes.compareOpen:
+			key = "reports/compare"
+		case s.openedReport != nil:
+			key = "report/" + s.openedReport.reference
+		case s.speed != nil && s.speed.opened != nil:
+			key = "reports/speed-detail"
+		case s.reportsTab == reportsTabSpeed:
+			key = "reports/speed"
+		case s.reportsTab == reportsTabSweeps:
+			key = "reports/sweeps"
+		}
 	case "leaderboard":
 		key = s.leaderboardScrollKey()
 	case "space":
 		key = s.spaceScrollKey()
 	case "settings":
-		if s.settingsTab == settingsTabAbout {
-			key = "settings/about"
-		}
+		emitIf(s.settingsTab == settingsTabAbout, func() { key = "settings/about" })
 	}
 	return s.touchPageScroll(key)
 }
-
 func (s *viewState) shouldVerifyEngines(_ bool, visible bool, now time.Time) bool {
 	if !visible || (!s.lastEngineVerification.IsZero() && now.Sub(s.lastEngineVerification) < 5*time.Second) {
 		return false
@@ -1058,122 +793,92 @@ func (s *viewState) shouldVerifyEngines(_ bool, visible bool, now time.Time) boo
 	s.lastEngineVerification = now
 	return true
 }
-
 func (s *viewState) openLocalEngineWizard(family string) {
 	s.wizardOpenRequested, s.wizardPresetFamily = true, family
 	s.navigateTo("engines", "")
 	s.pageScroll().ScrollTo(0, 0)
 }
-
 func (s *viewState) shellSidebarWidth() float32 {
 	if s.shell == nil {
 		return 232
 	}
-	if !s.shell.LeftExpanded() {
-		return 0
-	}
-	return cmp.Or(s.shell.LeftWidth(), float32(232))
+	return pick(s.shell.LeftExpanded(), cmp.Or(s.shell.LeftWidth(), float32(232)), float32(0))
 }
-
 func (s *viewState) shellContentAreaWidth() float32 {
 	if winW := ui.Current().Size().Get().Width; winW > 0 {
 		return max(float32(280), winW-s.shellSidebarWidth())
 	}
 	return 520
 }
-
 func (s *viewState) contentView() { s.renderContentView(true) }
-
 func (s *viewState) renderContentView(withRecede bool) {
 	defer s.bindFrameViewState()()
+	t := design.TokensOf()
 	if areaW := s.shellContentAreaWidth(); areaW > 0 {
-		setContentWidthHint(max(float32(280), areaW-design.TokensOf().Space.Inset.Page*2))
+		setContentWidthHint(max(float32(280), areaW-t.Space.Inset.Page*2))
 	}
 	page := canonicalPageID(s.selected)
-	if page == "chat" && s.loaded && !s.hasRunningChatTargets() {
-		s.selected, page = "services", "services"
-	}
-	if page != "reports" && s.openedReport != nil && s.openedReport.svgStage != nil {
-		s.openedReport.releaseSVGStage()
-	}
-	if page != "leaderboard" && s.community.leaderboard.lightboxStage != nil {
-		s.releasePelicanSVGStage()
-	}
+	emitIf(page == "chat" && s.loaded && !s.hasRunningChatTargets(), func() { s.selected, page = "services", "services" })
+	emitIf(page != "reports" && s.openedReport != nil && s.openedReport.svgStage != nil, func() { s.openedReport.releaseSVGStage() })
+	emitIf(page != "leaderboard" && s.community.leaderboard.lightboxStage != nil, s.releasePelicanSVGStage)
 	s.consumeFeedback()
 	s.dropStaleStopPrompt()
 	s.clearPromptOnNavigation()
-	root := ui.Column().Lang(uiLang()).Style(style.Grow(1), style.MinWidth(0), style.Width(style.Fill), style.Height(style.Fill), style.Padding(sidebar.HeaderHeight(), 0, 0, 0))
-	swap := design.BeginViewSwapKeyed("pages.content", page, pageOrder(page), false)
-	root.Children(func() { s.renderContentPageContainer(page, swap) })
-	s.renderContentOverlays(page)
-	if withRecede {
-		design.ApplyRecede(root)
+	root := ui.Column().Lang(uiLang()).Style(growMin0, wFill, style.Height(style.Fill), style.Padding(sidebar.HeaderHeight(), 0, 0, 0))
+	order := pick(page == "overview", 0, pick(page == "chat", 1, len(navigation)+1))
+	if order > 1 {
+		if idx := slices.IndexFunc(navigation, func(n navItem) bool { return n.id == page }); idx >= 0 {
+			order = idx + 1
+		}
 	}
-	s.streams.FlushFrame()
-}
-
-func (s *viewState) renderContentPageContainer(page string, swap design.ViewSwap) {
-	if page == "chat" && s.loaded {
-		stage := ui.Column().Key("chat").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill))
-		swap.Enter(stage)
-		stage.Children(func() { s.chatView() })
-		return
-	}
-	t := design.TokensOf()
-	renderPageScrollOverlay(page, s.pageScroll(), swap, func() {
-		ui.Column().Style(style.Gap(t.Space.Rel.Section)).Children(func() {
-			s.feedback()
-			pageBodyHost := ui.Column().Key("page-body-"+page).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Section), siblingPositionTransition())
-			loading := !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports"))
-			hasFailure := loading && (s.failure != nil || s.showsRefreshFailure())
-			showSkeleton := delayedVisible(pageBodyHost, "page-load", loading && !hasFailure)
-			pageBodyHost.Children(func() {
-				if loading || showSkeleton {
-					s.loadingView(hasFailure, showSkeleton)
-					return
-				}
-				s.renderScrolledPageBody(page)
+	swap := design.BeginViewSwapKeyed("pages.content", page, order, false)
+	root.Children(func() {
+		if page == "chat" && s.loaded {
+			stage := ui.Column().Key("chat").Style(style.Grow(1), style.MinHeight(0), wFill)
+			swap.Enter(stage)
+			stage.Children(s.chatView)
+			return
+		}
+		renderPageScrollOverlay(page, s.pageScroll(), swap, func() {
+			ui.Column().Style(style.Gap(t.Space.Rel.Section)).Children(func() {
+				s.feedback()
+				pageBodyHost := ui.Column().Key("page-body-"+page).Style(fillMin0, style.Gap(t.Space.Rel.Section), siblingPositionTransition())
+				loading := !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports"))
+				hasFailure := loading && (s.failure != nil || s.showsRefreshFailure())
+				showSkeleton := delayedVisible(pageBodyHost, "page-load", loading && !hasFailure)
+				pageBodyHost.Children(func() {
+					if loading || showSkeleton {
+						keyCol("page-loading", t.Space.Rel.Section, func() {
+							if hasFailure {
+								button(tr("shell.loading.retry_page")).Style(style.AlignSelf(style.Start)).OnClick(s.withNotify(s.refreshAction))
+							} else if showSkeleton {
+								pageLoadingSkeletonFor(canonicalPageID(s.selected))
+							}
+						}, style.MinHeight(360), sizeHeightTransition())
+						return
+					}
+					if page == "benchmarks" {
+						ui.Column().Style(wFill, style.Gap(t.Space.Rel.Section)).Children(func() {
+							detail := design.BeginViewSwapKeyed("pages.benchmarks.detail", s.detailID, pick(s.detailID != "", 1, 0), true)
+							view := ui.Column().Key("benchmarks-view-"+s.detailID).Style(wFill, style.Gap(t.Space.Rel.Section))
+							detail.Enter(view)
+							view.Children(pick(s.detailID != "", s.detailView, s.benchmarksView))
+						})
+						return
+					}
+					pageViews := map[string]func(){
+						"services": s.servicesView, "models": s.modelsPageView, "engines": s.enginesPageView,
+						"reports": s.reportsView, "leaderboard": s.leaderboardView, "space": s.spaceView, "settings": s.settingsView,
+					}
+					if fn := pageViews[page]; fn != nil {
+						fn()
+					} else {
+						s.overviewView()
+					}
+				})
 			})
 		})
 	})
-}
-
-func (s *viewState) renderScrolledPageBody(page string) {
-	t := design.TokensOf()
-	switch page {
-	case "services":
-		s.servicesView()
-	case "models":
-		s.modelsPageView()
-	case "engines":
-		s.enginesPageView()
-	case "benchmarks":
-		ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section)).Children(func() {
-			detail := design.BeginViewSwapKeyed("pages.benchmarks.detail", s.detailID, pick(s.detailID != "", 1, 0), true)
-			view := ui.Column().Key("benchmarks-view-"+s.detailID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section))
-			detail.Enter(view)
-			view.Children(func() {
-				if s.detailID != "" {
-					s.detailView()
-				} else {
-					s.benchmarksView()
-				}
-			})
-		})
-	case "reports":
-		s.reportsView()
-	case "leaderboard":
-		s.leaderboardView()
-	case "space":
-		s.spaceView()
-	case "settings":
-		s.settingsView()
-	default:
-		s.overviewView()
-	}
-}
-
-func (s *viewState) renderContentOverlays(page string) {
 	q, activeQ := s.queueActivity(), s.activeQueueActivity()
 	s.destructiveDialogModal(destructiveOption{
 		kind: destructiveStopEngine, id: "header", label: tr("shell.header.stop_engine.label"), confirmLabel: tr("shell.header.stop_engine.confirm"),
@@ -1185,45 +890,22 @@ func (s *viewState) renderContentOverlays(page string) {
 			svcID := svc.ServiceID
 			s.destructiveDialogModal(destructiveOption{
 				kind: destructiveStopService, id: targetID, label: tr("common.confirm.stop_engine.label"),
-				confirmLabel: tr("services.card.stop_confirm_action"),
-				prompt:       trf("services.card.stop_confirm_prompt", "model", s.serviceModelTitle(svc)),
-				disabled:     !s.serviceStopEnabled(svc, activeQ.active()),
+				confirmLabel: tr("services.card.stop_confirm_action"), prompt: trf("services.card.stop_confirm_prompt", "model", s.serviceModelTitle(svc)),
+				disabled: !s.serviceStopEnabled(svc, activeQ.active()),
 			}, func() { s.stopManagedServiceByID(svcID) })
 		}
 	}
-	s.resumeDialog()
-	s.settingsDiscardDialog()
-	s.cleanWorkspaceArtifactsDialog()
-	s.standaloneDialogs()
-	s.serviceDrawersAndDialogs()
-	if page == "chat" {
-		s.renderChatDrawers()
+	for _, fn := range []func(){
+		s.resumeDialog, s.settingsDiscardDialog, s.cleanWorkspaceArtifactsDialog, s.standaloneDialogs,
+		s.serviceDrawersAndDialogs, func() { emitIf(page == "chat", s.renderChatDrawers) }, s.shareCardDialog,
+		s.updateDialog, s.modelDownloadConfirmDialog, s.nodesDialogs, s.renderFeedbackDialog,
+		s.renderPelicanLightboxDialog, s.renderSpaceConfirmDialogs, s.renderImageLightboxDialog, s.studioNotifications, studioToasts,
+	} {
+		fn()
 	}
-	s.shareCardDialog()
-	s.updateDialog()
-	s.modelDownloadConfirmDialog()
-	s.nodesDialogs()
-	s.renderFeedbackDialog()
-	s.renderPelicanLightboxDialog()
-	s.renderSpaceConfirmDialogs()
-	s.renderImageLightboxDialog()
-	s.studioNotifications()
-	studioToasts()
+	emitIf(withRecede, func() { design.ApplyRecede(root) })
+	s.streams.FlushFrame()
 }
-
-func pageOrder(page string) int {
-	switch page {
-	case "overview":
-		return 0
-	case "chat":
-		return 1
-	}
-	if idx := slices.IndexFunc(navigation, func(n navItem) bool { return n.id == page }); idx >= 0 {
-		return idx + 1
-	}
-	return len(navigation) + 1
-}
-
 func (s *viewState) activeBackAction() (string, func()) {
 	page := canonicalPageID(s.selected)
 	if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
@@ -1235,18 +917,11 @@ func (s *viewState) activeBackAction() (string, func()) {
 			return tr("detail.back_dashboard"), func() { s.detailID, s.detailCaseID = "", "" }
 		}
 		if !s.benchFlowOpen && s.openedSweepID() != "" {
-			backLabel := tr("benchmarks.action.back_list")
-			if s.sweepResult != nil && s.sweepResult.returnToReports {
-				switch {
-				case s.sweepResult.returnReportRef != "":
-					backLabel = tr("reports.detail.back_to_report")
-				case s.sweepResult.returnReportsTab == reportsTabSweeps:
-					backLabel = tr("reports.sweeps.back")
-				default:
-					backLabel = tr("reports.detail.back")
-				}
-			}
-			return backLabel, func() { s.closeSweep() }
+			key := "benchmarks.action.back_list"
+			emitIf(s.sweepResult != nil && s.sweepResult.returnToReports, func() {
+				key = pick(s.sweepResult.returnReportRef != "", "reports.detail.back_to_report", pick(s.sweepResult.returnReportsTab == reportsTabSweeps, "reports.sweeps.back", "reports.detail.back"))
+			})
+			return tr(key), func() { s.closeSweep() }
 		}
 		if (!s.remoteView() && s.environmentMissing()) || s.newTaskPending {
 			return "", nil
@@ -1266,17 +941,12 @@ func (s *viewState) activeBackAction() (string, func()) {
 		}
 		if s.speed != nil && s.speed.opened != nil {
 			return tr("speed.action.back_history"), func() {
-				s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading = nil, "", nil, false
-				s.reportsTab = reportsTabSpeed
+				s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading, s.reportsTab = nil, "", nil, false, reportsTabSpeed
 			}
 		}
 		if s.openedReport != nil {
 			if returnSweep := s.reportReturnSweepID; returnSweep != "" {
-				return tr("sweep.action.back_result"), func() {
-					s.reportReturnSweepID = ""
-					s.closeOpenedReport()
-					s.openSweep(returnSweep)
-				}
+				return tr("sweep.action.back_result"), func() { s.reportReturnSweepID = ""; s.closeOpenedReport(); s.openSweep(returnSweep) }
 			}
 			return tr("reports.detail.back"), func() { s.closeOpenedReport(); s.reportsTab = reportsTabList }
 		}
@@ -1287,77 +957,61 @@ func (s *viewState) activeBackAction() (string, func()) {
 	}
 	return "", nil
 }
-
 func (s *viewState) shellLeftHeader() {
 	defer s.bindFrameViewState()()
 	if label, onBack := s.activeBackAction(); label != "" && onBack != nil {
-		sidebar.IconButton(remixicon.ArrowLeft(), label).OnClick(func() { onBack(); s.notify() })
+		sidebar.IconButton(remixicon.ArrowLeft(), label).OnClick(s.withNotify(onBack))
 	}
 }
 
 // --- Bootstrap, Hydration & Masked Background Refresh ---
 
 type bgRefreshCache struct {
-	rootsKey       string
-	cleanSeq       uint64
-	initialized    bool
-	bootstrapEpoch uint64
-	bootstrapReady core.Readiness
-	bootstrapTasks []core.RunTask
-	history        core.RunHistoryResponse
-	reports        []core.ReportSummary
-	progress       *inferyard.WorkspaceProgress
+	rootsKey                 string
+	cleanSeq, bootstrapEpoch uint64
+	initialized              bool
+	bootstrapReady           core.Readiness
+	bootstrapTasks           []core.RunTask
+	history                  core.RunHistoryResponse
+	reports                  []core.ReportSummary
+	progress                 *inferyard.WorkspaceProgress
 }
-
 type refreshBatch struct {
-	epoch                             uint64
-	full                              bool
-	mask                              refreshMask
-	device                            core.DeviceResponse
-	tasks                             []core.RunTask
-	downloadGen                       uint64
-	downloads                         []core.DownloadTask
-	sweeps                            []core.SweepRecord
-	sweepsPartial, openedSweepFetched bool
-	sweepsError, openedSweepErr       *core.ApiError
-	openedSweepID                     string
-	openedSweep                       core.SweepRecord
-	speedTasks                        []core.RunTask
-	speedHistoryError                 *core.ApiError
-	runProgress                       *core.RunProgress
-	activeRunDetail, detail           *core.RunTaskDetail
-	id                                string
-	detailError                       *core.ApiError
-	settings                          core.SettingsResponse
-	history                           core.RunHistoryResponse
-	reports                           []core.ReportSummary
-	unifiedReports                    []core.UnifiedReportSummary
-	historyError, reportsError        *core.ApiError
-	ready                             core.Readiness
-	progress                          core.ProgressResponse
-	progressError                     *core.ApiError
-	dashboard                         dashboardSnapshot
-	registry                          core.Registry
-	checks                            core.EngineCheckOverview
-	hasChecks, serveSupported         bool
-	nodeSnap                          nodeStateSnapshot
-	runtimeRead                       runtimeReadCommit
-	selectionNode                     string
-	selectionGen                      uint64
-	updateState                       core.UpdateState
-	envState                          core.EnvironmentState
-	serviceSnap                       serviceStateSnapshot
-	hasEvidence                       bool
-	modelEvidence                     map[string]core.ModelEvidenceSummary
-	reportExclusivities               map[string]string
-	engineUpdates                     map[string]core.EngineUpdateInfo
-	engineUpdateStatus                core.EngineUpdatesStatus
+	epoch, downloadGen, selectionGen                                                                       uint64
+	full, sweepsPartial, openedSweepFetched, hasChecks, serveSupported, hasEvidence                        bool
+	mask                                                                                                   refreshMask
+	device                                                                                                 core.DeviceResponse
+	tasks, speedTasks                                                                                      []core.RunTask
+	downloads                                                                                              []core.DownloadTask
+	sweeps                                                                                                 []core.SweepRecord
+	sweepsError, openedSweepErr, speedHistoryError, detailError, historyError, reportsError, progressError *core.ApiError
+	openedSweepID, id, selectionNode                                                                       string
+	openedSweep                                                                                            core.SweepRecord
+	runProgress                                                                                            *core.RunProgress
+	activeRunDetail, detail                                                                                *core.RunTaskDetail
+	settings                                                                                               core.SettingsResponse
+	history                                                                                                core.RunHistoryResponse
+	reports                                                                                                []core.ReportSummary
+	unifiedReports                                                                                         []core.UnifiedReportSummary
+	ready                                                                                                  core.Readiness
+	progress                                                                                               core.ProgressResponse
+	dashboard                                                                                              dashboardSnapshot
+	registry                                                                                               core.Registry
+	checks                                                                                                 core.EngineCheckOverview
+	nodeSnap                                                                                               nodeStateSnapshot
+	runtimeRead                                                                                            runtimeReadCommit
+	updateState                                                                                            core.UpdateState
+	envState                                                                                               core.EnvironmentState
+	serviceSnap                                                                                            serviceStateSnapshot
+	modelEvidence                                                                                          map[string]core.ModelEvidenceSummary
+	reportExclusivities                                                                                    map[string]string
+	engineUpdates                                                                                          map[string]core.EngineUpdateInfo
+	engineUpdateStatus                                                                                     core.EngineUpdatesStatus
 }
 
 func refreshRootsKey(eff core.EffectiveSettings) string {
 	return emptyText(eff.WorkspaceRoot) + "|" + emptyText(eff.ResultsRoot) + "|" + emptyText(eff.ReportsRoot)
 }
-
 func hasUnverifiedLocalEngine(reg core.Registry, checks core.EngineCheckOverview) bool {
 	return slices.ContainsFunc(reg.Engines, func(e core.EngineAsset) bool {
 		if e.Kind != "local_installation" {
@@ -1367,29 +1021,21 @@ func hasUnverifiedLocalEngine(reg core.Registry, checks core.EngineCheckOverview
 		return !ok || (chk.State != core.EngineCheckEligible && chk.State != core.EngineCheckIneligible)
 	})
 }
-
 func (s *viewState) applyEngineUpdateStatus(updates map[string]core.EngineUpdateInfo, status core.EngineUpdatesStatus) {
-	if updates != nil {
-		s.engineUpdates = updates
-	}
-	if status.State != "" || status.Updates != nil {
-		s.engineUpdateStatus = status
-	}
+	emitIf(updates != nil, func() { s.engineUpdates = updates })
+	emitIf(status.State != "" || status.Updates != nil, func() { s.engineUpdateStatus = status })
 }
-
 func syncLocalDeviceIntoNodeSnap(snap *nodeStateSnapshot, device core.DeviceResponse) {
 	if !snap.valid || !snap.hasNodeState {
 		return
 	}
 	for i := range snap.snapshots {
 		if snap.snapshots[i].Record.NodeID == core.LocalNodeID {
-			snap.snapshots[i].DeviceSnapshot = device
-			snap.snapshots[i].Refreshing = device.Refreshing || snap.snapshots[i].AssetsSnapshot.AssetsRefreshing
+			snap.snapshots[i].DeviceSnapshot, snap.snapshots[i].Refreshing = device, device.Refreshing || snap.snapshots[i].AssetsSnapshot.AssetsRefreshing
 			return
 		}
 	}
 }
-
 func (s *viewState) bootstrap() {
 	if s.service == nil {
 		return
@@ -1399,10 +1045,8 @@ func (s *viewState) bootstrap() {
 	if s.ctx == nil || s.ctx.Err() != nil {
 		return
 	}
-	settingsEpoch, envState := s.settingsSequence(), s.service.EnvironmentStatus()
-	ready, settings := s.service.Readiness(), s.service.Settings()
-	downloadGen, tasks, downloads := s.downloadEventGen.Load(), s.service.RunTasks(), s.service.Downloads()
-	updateState := s.service.UpdateStatus()
+	settingsEpoch, envState, ready, settings := s.settingsSequence(), s.service.EnvironmentStatus(), s.service.Readiness(), s.service.Settings()
+	downloadGen, tasks, downloads, updateState := s.downloadEventGen.Load(), s.service.RunTasks(), s.service.Downloads(), s.service.UpdateStatus()
 	selNode, selGen := s.selectionForRead()
 	var (
 		sweeps             []core.SweepRecord
@@ -1415,38 +1059,23 @@ func (s *viewState) bootstrap() {
 		nodeSnap           nodeStateSnapshot
 		rtSync             runtimeReadCommit
 		chatSnap           core.ChatSnapshot
-		wg                 sync.WaitGroup
 	)
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		registry = s.service.Registry()
-		engineUpdateStatus = s.service.EngineUpdateStatus()
-		checks = s.service.EngineChecks()
-	}()
-	go func() {
-		defer wg.Done()
-		sweeps, sweepsSkipped, sweepsErr = s.service.ListSweepsStatus()
-	}()
-	go func() {
-		defer wg.Done()
-		svcSnap = s.captureServiceStateSnapshot()
-		nodeSnap = s.captureNodeStateSnapshotFor(false, selNode, selGen)
-		rtSync = s.captureRuntimeReadLocked(selNode, selGen)
-		chatSnap = s.service.ChatSnapshot()
-	}()
-	wg.Wait()
+	runBatch(
+		func() {
+			registry, engineUpdateStatus, checks = s.service.Registry(), s.service.EngineUpdateStatus(), s.service.EngineChecks()
+		},
+		func() { sweeps, sweepsSkipped, sweepsErr = s.service.ListSweepsStatus() },
+		func() {
+			svcSnap, nodeSnap, rtSync, chatSnap = s.captureServiceStateSnapshot(), s.captureNodeStateSnapshotFor(false, selNode, selGen), s.captureRuntimeReadLocked(selNode, selGen), s.service.ChatSnapshot()
+		},
+	)
 	device := s.service.Device()
 	syncLocalDeviceIntoNodeSnap(&nodeSnap, device)
 	if s.ctx.Err() != nil {
 		return
 	}
-	s.bgRefresh = bgRefreshCache{
-		rootsKey: refreshRootsKey(settings.Effective), cleanSeq: s.cleanArtifactsSeq.Load(),
-		initialized: true, bootstrapEpoch: settingsEpoch, bootstrapReady: ready, bootstrapTasks: tasks,
-	}
-	serveSupported := s.service.ServeSupported(s.ctx)
-	eagerVerify := ready.CLI.Status == "ok" && s.win != nil && hasUnverifiedLocalEngine(registry, checks)
+	s.bgRefresh = bgRefreshCache{rootsKey: refreshRootsKey(settings.Effective), cleanSeq: s.cleanArtifactsSeq.Load(), initialized: true, bootstrapEpoch: settingsEpoch, bootstrapReady: ready, bootstrapTasks: tasks}
+	serveSupported, eagerVerify := s.service.ServeSupported(s.ctx), ready.CLI.Status == "ok" && s.win != nil && hasUnverifiedLocalEngine(registry, checks)
 	s.updateView(func() {
 		if (s.ctx != nil && s.ctx.Err() != nil) || !s.refreshBatchCurrent(settingsEpoch) || s.loaded {
 			return
@@ -1457,35 +1086,23 @@ func (s *viewState) bootstrap() {
 		s.applyRuntimeReadCommit(rtSync)
 		s.applySettings(settings)
 		s.device, s.tasks = device, tasks
-		if downloadGen == s.downloadEventGen.Load() {
-			s.downloads = downloads
-		}
-		s.sweepsError, s.sweepsPartial = sweepsErr, sweepsErr == nil && sweepsSkipped > 0
-		s.sweeps = pick[[]core.SweepRecord](sweepsErr == nil, sweeps, nil)
+		emitIf(downloadGen == s.downloadEventGen.Load(), func() { s.downloads = downloads })
+		s.sweepsError, s.sweepsPartial, s.sweeps = sweepsErr, sweepsErr == nil && sweepsSkipped > 0, pick[[]core.SweepRecord](sweepsErr == nil, sweeps, nil)
 		s.registry, s.checks = registry, checks
 		s.reconcileSelectedEngine("")
 		s.reconcileSelectedModel("")
-		if s.engine == "" {
-			s.model = ""
-		}
+		emitIf(s.engine == "", func() { s.model = "" })
 		s.applyServiceStateSnapshot(svcSnap)
 		s.applyChatSnapshot(chatSnap)
 		s.applyUpdateState(updateState)
 		s.applyEnvironmentState(envState)
 		s.applyEngineUpdateStatus(engineUpdateStatus.Updates, engineUpdateStatus)
-		if s.initDir == "" {
-			s.initDir = emptyText(ready.Workspace.Path)
-		}
-		if eagerVerify {
-			s.lastEngineVerification = time.Now()
-		}
+		s.initDir = cmp.Or(s.initDir, emptyText(ready.Workspace.Path))
+		emitIf(eagerVerify, func() { s.lastEngineVerification = time.Now() })
 		s.serveSupported, s.serveProbing, s.hydrating, s.refreshing, s.loaded = serveSupported, false, true, true, true
 	})
-	if eagerVerify && s.win != nil {
-		go s.service.VerifyEngines()
-	}
+	emitIf(eagerVerify && s.win != nil, func() { go s.service.VerifyEngines() })
 }
-
 func (s *viewState) hydrateAfterBootstrap() {
 	if s.service == nil {
 		return
@@ -1501,25 +1118,20 @@ func (s *viewState) hydrateAfterBootstrap() {
 		return
 	}
 	epoch, ready, tasks := s.bgRefresh.bootstrapEpoch, s.bgRefresh.bootstrapReady, s.bgRefresh.bootstrapTasks
-	s.detailMu.Lock()
-	reqID, reqSweep := s.requestedDetail, s.requestedSweepID
-	s.detailMu.Unlock()
+	var reqID, reqSweep string
+	lockDo(&s.detailMu, func() { reqID, reqSweep = s.requestedDetail, s.requestedSweepID })
 	batch := refreshBatch{epoch: epoch, mask: refreshHistory | refreshReports | refreshProgress, ready: ready, tasks: tasks, id: reqID, openedSweepID: reqSweep}
 	needProgress := activeRunTask(tasks) == nil
-	var wg sync.WaitGroup
-	wg.Add(3)
-	go func() { defer wg.Done(); batch.speedTasks, batch.speedHistoryError = s.service.ContextSpeedHistory() }()
-	go func() { defer wg.Done(); batch.history, batch.historyError = s.service.History() }()
-	go func() { defer wg.Done(); s.collectRefreshReportsStage(&batch) }()
-	if needProgress && ready.CLI.Status == "ok" && ready.Workspace.Initialized {
-		wg.Add(1)
-		go func() { defer wg.Done(); batch.progress, batch.progressError = s.service.ProgressCached(s.ctx) }()
+	jobs := []func(){
+		func() { batch.speedTasks, batch.speedHistoryError = s.service.ContextSpeedHistory() },
+		func() { batch.history, batch.historyError = s.service.History() },
+		func() { s.collectRefreshReportsStage(&batch) },
 	}
-	if reqID != "" || activeRunTask(tasks) != nil {
-		wg.Add(1)
-		go func() { defer wg.Done(); s.collectRefreshTaskDetails(&batch) }()
-	}
-	wg.Wait()
+	emitIf(needProgress && ready.CLI.Status == "ok" && ready.Workspace.Initialized, func() {
+		jobs = append(jobs, func() { batch.progress, batch.progressError = s.service.ProgressCached(s.ctx) })
+	})
+	emitIf(reqID != "" || activeRunTask(tasks) != nil, func() { jobs = append(jobs, func() { s.collectRefreshTaskDetails(&batch) }) })
+	runBatch(jobs...)
 	s.commitBgRefreshStage(&batch, needProgress)
 	s.collectRefreshRegistryAndDashboard(&batch)
 	s.refreshMu.Unlock()
@@ -1533,29 +1145,21 @@ func (s *viewState) hydrateAfterBootstrap() {
 		}
 		s.refreshing = false
 		if !s.refreshBatchCurrent(batch.epoch) {
-			if svc != nil && !s.isHeadlessView() {
-				s.scheduleStaleRefreshRetry(refreshAll)
-			}
+			emitIf(svc != nil && !s.isHeadlessView(), func() { s.scheduleStaleRefreshRetry(refreshAll) })
 			return
 		}
-		if batch.activeRunDetail != nil || batch.detail != nil || batch.detailError != nil {
-			s.applyHydratedTaskDetails(batch)
-		}
+		emitIf(batch.activeRunDetail != nil || batch.detail != nil || batch.detailError != nil, func() { s.applyHydratedTaskDetails(batch) })
 		s.applyRefreshHistoryAndReports(batch, batch.mask)
 		s.progress = batch.progress.Progress
 		s.applyDashboard(batch.dashboard, batch.progressError)
 		s.hydrating, s.loaded = false, true
 		s.syncDiscoveryForReadyCLI(batch.ready)
-		if svc != nil && s.shouldVerifyEngines(false, s.engineVerifyVisible(), time.Now()) {
-			go svc.VerifyEngines()
-		}
+		emitIf(svc != nil && s.shouldVerifyEngines(false, s.engineVerifyVisible(), time.Now()), func() { go svc.VerifyEngines() })
 	})
 }
-
 func (s *viewState) refresh(full bool) {
 	s.refreshMask(pick(full, refreshAll, refreshCore|refreshProgress))
 }
-
 func (s *viewState) refreshMask(mask refreshMask) {
 	if s.service == nil || mask == refreshNone {
 		return
@@ -1568,39 +1172,42 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	selNode, selGen := s.selectionForRead()
 	batch := refreshBatch{epoch: s.settingsSequence(), mask: mask, hasChecks: true, selectionNode: selNode, selectionGen: selGen}
 	s.updateView(func() { s.refreshing = true })
-	s.collectRefreshSettingsAndStatus(&batch)
-	batch.downloadGen = s.downloadEventGen.Load()
-	batch.tasks, batch.downloads = s.service.RunTasks(), s.service.Downloads()
-	s.detailMu.Lock()
-	batch.id, batch.openedSweepID = s.requestedDetail, s.requestedSweepID
-	s.detailMu.Unlock()
+	batch.settings = s.service.Settings()
+	if rootsKey, cleanSeq := refreshRootsKey(batch.settings.Effective), s.cleanArtifactsSeq.Load(); !s.bgRefresh.initialized || s.bgRefresh.rootsKey != rootsKey || s.bgRefresh.cleanSeq != cleanSeq {
+		s.bgRefresh = bgRefreshCache{rootsKey: rootsKey, cleanSeq: cleanSeq, initialized: true}
+	}
+	batch.updateState, batch.envState, batch.ready = s.service.UpdateStatus(), s.service.EnvironmentStatus(), s.service.Readiness()
+	batch.downloadGen, batch.tasks, batch.downloads = s.downloadEventGen.Load(), s.service.RunTasks(), s.service.Downloads()
+	lockDo(&s.detailMu, func() { batch.id, batch.openedSweepID = s.requestedDetail, s.requestedSweepID })
 	cachedProgress := s.bgRefresh.progress
 	needProgress := mask&refreshProgress != 0 && (activeRunTask(batch.tasks) == nil || cachedProgress == nil)
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); s.collectRefreshSweepsAndDetails(&batch) }()
-	go func() { defer wg.Done(); s.collectRefreshProgressAndRuntimeStage(&batch, needProgress, cachedProgress) }()
-	if mask&(refreshRegistry|refreshEngineVfy) != 0 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if mask&refreshRegistry != 0 {
-				_ = s.service.Registry()
+	jobs := []func(){
+		func() { s.collectRefreshSweepsAndDetails(&batch) },
+		func() {
+			if needProgress {
+				if batch.ready.CLI.Status == "ok" && batch.ready.Workspace.Initialized {
+					batch.progress, batch.progressError = s.service.ProgressCached(s.ctx)
+				}
+			} else {
+				batch.progress.Progress = cachedProgress
 			}
+			batch.serveSupported, batch.serviceSnap = s.service.ServeSupported(s.ctx), s.captureServiceStateSnapshot()
+			batch.nodeSnap, batch.checks = s.captureNodeStateSnapshotFor(false, batch.selectionNode, batch.selectionGen), s.service.EngineChecks()
+			batch.runtimeRead = s.captureRuntimeReadLocked(batch.selectionNode, batch.selectionGen)
+		},
+	}
+	emitIf(mask&(refreshRegistry|refreshEngineVfy) != 0, func() {
+		jobs = append(jobs, func() {
+			emitIf(mask&refreshRegistry != 0, func() { _ = s.service.Registry() })
 			st := s.service.EngineUpdateStatus()
 			batch.engineUpdates, batch.engineUpdateStatus = st.Updates, st
-		}()
-	}
-	if mask&refreshHistory != 0 {
-		wg.Add(2)
-		go func() { defer wg.Done(); batch.speedTasks, batch.speedHistoryError = s.service.ContextSpeedHistory() }()
-		go func() { defer wg.Done(); batch.history, batch.historyError = s.service.History() }()
-	}
-	if mask&refreshReports != 0 {
-		wg.Add(1)
-		go func() { defer wg.Done(); s.collectRefreshReportsStage(&batch) }()
-	}
-	wg.Wait()
+		})
+	})
+	emitIf(mask&refreshHistory != 0, func() {
+		jobs = append(jobs, func() { batch.speedTasks, batch.speedHistoryError = s.service.ContextSpeedHistory() }, func() { batch.history, batch.historyError = s.service.History() })
+	})
+	emitIf(mask&refreshReports != 0, func() { jobs = append(jobs, func() { s.collectRefreshReportsStage(&batch) }) })
+	runBatch(jobs...)
 	s.commitBgRefreshStage(&batch, needProgress)
 	s.collectRefreshRegistryAndDashboard(&batch)
 	if s.ctx.Err() != nil {
@@ -1609,22 +1216,30 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	batch.device = s.service.Device()
 	syncLocalDeviceIntoNodeSnap(&batch.nodeSnap, batch.device)
 	svc := s.service
-	s.updateView(func() { s.commitRefreshBatch(batch, svc) })
+	s.updateView(func() {
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return
+		}
+		s.refreshing = false
+		effMask := pick(batch.full && batch.mask == refreshNone, refreshAll, batch.mask)
+		if !s.applyRefreshBatch(batch) {
+			emitIf(effMask != refreshNone && svc != nil && !s.isHeadlessView(), func() { s.scheduleStaleRefreshRetry(effMask) })
+			return
+		}
+		emitIf(effMask&refreshEngineVfy != 0 && svc != nil && s.shouldVerifyEngines(effMask == refreshAll, s.engineVerifyVisible(), time.Now()), func() { go svc.VerifyEngines() })
+	})
 }
-
 func (s *viewState) collectRefreshSweepsAndDetails(b *refreshBatch) {
 	sweeps, skipped, err := s.service.ListSweepsStatus()
 	b.sweeps, b.sweepsPartial, b.sweepsError = sweeps, err == nil && skipped > 0, err
 	if b.sweepsError == nil && b.openedSweepID != "" {
-		idx := slices.IndexFunc(b.sweeps, func(rec core.SweepRecord) bool { return rec.ID == b.openedSweepID })
-		if idx < 0 || sweepNeedsQualityBackfill(b.sweeps[idx]) {
+		if idx := slices.IndexFunc(b.sweeps, func(rec core.SweepRecord) bool { return rec.ID == b.openedSweepID }); idx < 0 || sweepNeedsQualityBackfill(b.sweeps[idx]) {
 			b.openedSweep, b.openedSweepErr = s.service.LoadSweep(b.openedSweepID)
 			b.openedSweepFetched = true
 		}
 	}
 	s.collectRefreshTaskDetails(b)
 }
-
 func (s *viewState) collectRefreshTaskDetails(b *refreshBatch) {
 	if b.id != "" {
 		if d, e := s.service.RunDetail(b.id); e == nil {
@@ -1633,136 +1248,68 @@ func (s *viewState) collectRefreshTaskDetails(b *refreshBatch) {
 			b.detailError = e
 		}
 	}
-	active := activeRunTask(b.tasks)
-	if active == nil {
-		return
-	}
-	if active.TaskId == b.id && b.detail != nil {
-		b.activeRunDetail, b.runProgress = b.detail, b.detail.Progress
-	} else if d, e := s.service.RunDetail(active.TaskId); e == nil {
-		b.activeRunDetail, b.runProgress = &d, d.Progress
+	if active := activeRunTask(b.tasks); active != nil {
+		if active.TaskId == b.id && b.detail != nil {
+			b.activeRunDetail, b.runProgress = b.detail, b.detail.Progress
+		} else if d, e := s.service.RunDetail(active.TaskId); e == nil {
+			b.activeRunDetail, b.runProgress = &d, d.Progress
+		}
 	}
 }
-
-func (s *viewState) collectRefreshSettingsAndStatus(b *refreshBatch) {
-	b.settings = s.service.Settings()
-	rootsKey, cleanSeq := refreshRootsKey(b.settings.Effective), s.cleanArtifactsSeq.Load()
-	if !s.bgRefresh.initialized || s.bgRefresh.rootsKey != rootsKey || s.bgRefresh.cleanSeq != cleanSeq {
-		s.bgRefresh = bgRefreshCache{rootsKey: rootsKey, cleanSeq: cleanSeq, initialized: true}
-	}
-	b.updateState, b.envState, b.ready = s.service.UpdateStatus(), s.service.EnvironmentStatus(), s.service.Readiness()
-}
-
 func (s *viewState) collectRefreshReportsStage(b *refreshBatch) {
 	b.unifiedReports, b.reportsError = s.service.AllReports()
 	b.reports = localReportSummaries(b.unifiedReports)
-	if b.reportsError == nil {
-		b.reportExclusivities = s.service.ReportExclusivities(b.reports)
-	}
+	emitIf(b.reportsError == nil, func() { b.reportExclusivities = s.service.ReportExclusivities(b.reports) })
 }
-
-func (s *viewState) collectRefreshProgressAndRuntimeStage(b *refreshBatch, needProgress bool, cachedProgress *inferyard.WorkspaceProgress) {
-	if needProgress {
-		if b.ready.CLI.Status == "ok" && b.ready.Workspace.Initialized {
-			b.progress, b.progressError = s.service.ProgressCached(s.ctx)
-		}
-	} else {
-		b.progress.Progress = cachedProgress
-	}
-	b.serveSupported, b.serviceSnap = s.service.ServeSupported(s.ctx), s.captureServiceStateSnapshot()
-	b.nodeSnap, b.checks = s.captureNodeStateSnapshotFor(false, b.selectionNode, b.selectionGen), s.service.EngineChecks()
-	b.runtimeRead = s.captureRuntimeReadLocked(b.selectionNode, b.selectionGen)
-}
-
 func (s *viewState) commitBgRefreshStage(b *refreshBatch, needProgress bool) {
-	if b.mask&refreshHistory != 0 {
-		s.bgRefresh.history = pick(b.historyError == nil, b.history, core.RunHistoryResponse{})
-	}
-	if b.mask&refreshReports != 0 {
-		s.bgRefresh.reports = pick[[]core.ReportSummary](b.reportsError == nil, b.reports, nil)
-	}
-	if needProgress {
+	emitIf(b.mask&refreshHistory != 0, func() { s.bgRefresh.history = pick(b.historyError == nil, b.history, core.RunHistoryResponse{}) })
+	emitIf(b.mask&refreshReports != 0, func() { s.bgRefresh.reports = pick[[]core.ReportSummary](b.reportsError == nil, b.reports, nil) })
+	emitIf(needProgress, func() {
 		s.bgRefresh.progress = pick[*inferyard.WorkspaceProgress](b.progressError == nil, b.progress.Progress, nil)
-	}
+	})
 }
-
-func (s *viewState) collectRefreshRegistryEvidenceWith(b *refreshBatch, effHistory core.RunHistoryResponse, effReports []core.ReportSummary) {
-	if b.mask&refreshRegistry != 0 {
-		b.registry, b.modelEvidence = s.service.RegistryAndEvidence(effReports, effHistory)
-		b.hasEvidence = true
-	} else if (b.mask&refreshReports != 0 && b.reportsError == nil) || (b.mask&refreshHistory != 0 && b.historyError == nil) {
-		b.modelEvidence, b.hasEvidence = s.service.ModelBenchmarkEvidenceWith(effReports, effHistory), true
-	}
-}
-
 func (s *viewState) collectRefreshRegistryAndDashboard(b *refreshBatch) {
 	effHistory, effReports, prog := s.bgRefresh.history, s.bgRefresh.reports, b.progress.Progress
+	collectEvidence := func() {
+		if b.mask&refreshRegistry != 0 {
+			b.registry, b.modelEvidence = s.service.RegistryAndEvidence(effReports, effHistory)
+			b.hasEvidence = true
+		} else if (b.mask&refreshReports != 0 && b.reportsError == nil) || (b.mask&refreshHistory != 0 && b.historyError == nil) {
+			b.modelEvidence, b.hasEvidence = s.service.ModelBenchmarkEvidenceWith(effReports, effHistory), true
+		}
+	}
 	if b.mask&refreshRegistry != 0 && prog != nil {
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() { defer wg.Done(); s.collectRefreshRegistryEvidenceWith(b, effHistory, effReports) }()
-		go func() { defer wg.Done(); b.dashboard = s.readDashboard(prog) }()
-		wg.Wait()
+		runBatch(collectEvidence, func() { b.dashboard = s.readDashboard(prog) })
 		return
 	}
-	s.collectRefreshRegistryEvidenceWith(b, effHistory, effReports)
+	collectEvidence()
 	b.dashboard = s.readDashboard(prog)
 }
-
-func (s *viewState) commitRefreshBatch(batch refreshBatch, svc *core.Service) {
-	if s.ctx != nil && s.ctx.Err() != nil {
-		return
-	}
-	s.refreshing = false
-	mask := effectiveRefreshMask(batch)
-	if !s.applyRefreshBatch(batch) {
-		if mask != refreshNone && svc != nil && !s.isHeadlessView() {
-			s.scheduleStaleRefreshRetry(mask)
-		}
-		return
-	}
-	if mask&refreshEngineVfy != 0 && svc != nil && s.shouldVerifyEngines(mask == refreshAll, s.engineVerifyVisible(), time.Now()) {
-		go svc.VerifyEngines()
-	}
-}
-
 func (s *viewState) scheduleStaleRefreshRetry(mask refreshMask) {
 	if mask == refreshNone || s.service == nil || s.ctx == nil || s.ctx.Err() != nil {
 		return
 	}
-	s.staleRetryMu.Lock()
-	s.staleRetryMask |= mask
-	start := !s.staleRetryRunning
-	s.staleRetryRunning = true
-	s.staleRetryMu.Unlock()
+	var start bool
+	lockDo(&s.staleRetryMu, func() { s.staleRetryMask |= mask; start, s.staleRetryRunning = !s.staleRetryRunning, true })
 	if start {
-		go s.drainStaleRefreshRetries()
+		go func() {
+			for {
+				var next refreshMask
+				done := false
+				lockDo(&s.staleRetryMu, func() {
+					next, s.staleRetryMask = s.staleRetryMask, refreshNone
+					if next == refreshNone || s.ctx == nil || s.ctx.Err() != nil {
+						s.staleRetryRunning, done = false, true
+					}
+				})
+				if done {
+					return
+				}
+				s.refreshMask(next)
+			}
+		}()
 	}
 }
-
-func (s *viewState) drainStaleRefreshRetries() {
-	for {
-		s.staleRetryMu.Lock()
-		mask := s.staleRetryMask
-		s.staleRetryMask = refreshNone
-		if mask == refreshNone || s.ctx == nil || s.ctx.Err() != nil {
-			s.staleRetryRunning = false
-			s.staleRetryMu.Unlock()
-			return
-		}
-		s.staleRetryMu.Unlock()
-		s.refreshMask(mask)
-	}
-}
-
-func (s *viewState) benchmarkNeedsEngineVerify() bool {
-	if s.task.stage == "prepare_candidate" {
-		return true
-	}
-	return s.progress != nil && !s.progress.DefaultScopeComplete &&
-		(s.progress.NextAction == "prepare_candidate" || (s.progress.NextAction == "device_check" && s.skipsLegacyDevicePreflight()))
-}
-
 func (s *viewState) engineVerifyVisible() bool {
 	switch canonicalPageID(s.selected) {
 	case "overview", "models", "engines":
@@ -1770,57 +1317,37 @@ func (s *viewState) engineVerifyVisible() bool {
 	case "services":
 		return s.serviceParams.open || s.standalone.drawerOpen || hasUnverifiedLocalEngine(s.registry, s.checks)
 	case "benchmarks":
-		return s.benchmarkNeedsEngineVerify()
+		return s.task.stage == "prepare_candidate" || (s.progress != nil && !s.progress.DefaultScopeComplete &&
+			(s.progress.NextAction == "prepare_candidate" || (s.progress.NextAction == "device_check" && s.skipsLegacyDevicePreflight())))
 	default:
 		return false
 	}
 }
-
 func runTaskDetailID(detail *core.RunTaskDetail) string {
 	if detail == nil {
 		return ""
 	}
 	return detail.Task.TaskId
 }
-
 func (s *viewState) applyHydratedTaskDetails(b refreshBatch) {
 	prevActiveID := runTaskDetailID(s.activeRunDetail)
 	s.runProgress, s.activeRunDetail = b.runProgress, b.activeRunDetail
-	if s.detailID == "" {
-		if nextActiveID := runTaskDetailID(b.activeRunDetail); nextActiveID != prevActiveID {
-			s.resetDetailViewState()
-			s.viewedDetailTaskID = nextActiveID
-		}
-	}
-	if s.detailID == b.id {
-		if b.detailError == nil {
-			s.detail = b.detail
-		}
-		s.detailError = b.detailError
-	}
+	emitIf(s.detailID == "" && runTaskDetailID(b.activeRunDetail) != prevActiveID, func() { s.resetDetailViewState(); s.viewedDetailTaskID = runTaskDetailID(b.activeRunDetail) })
+	emitIf(s.detailID == b.id, func() { emitIf(b.detailError == nil, func() { s.detail = b.detail }); s.detailError = b.detailError })
 }
-
 func (s *viewState) reconcileOpenedSweeps(b refreshBatch) {
-	prevOpened, hadPrevOpened := core.SweepRecord{}, false
-	prevLoadErr := s.sweepResult != nil && s.sweepResult.loadError != nil
-	oid := s.openedSweepID()
-	if oid != "" {
-		prevOpened, hadPrevOpened = s.findSweepRecord(oid)
-	}
+	prevOpened, hadPrevOpened, prevLoadErr, oid := core.SweepRecord{}, false, s.sweepResult != nil && s.sweepResult.loadError != nil, s.openedSweepID()
+	emitIf(oid != "", func() { prevOpened, hadPrevOpened = s.findSweepRecord(oid) })
 	s.sweeps = b.sweeps
 	if oid == "" || s.service == nil {
 		return
 	}
 	applyLoaded := func(loaded core.SweepRecord, loadErr *core.ApiError, setError bool) {
 		if loadErr != nil {
-			if setError {
-				s.sweepResultUI().loadError = loadErr
-			}
+			emitIf(setError, func() { s.sweepResultUI().loadError = loadErr })
 			return
 		}
-		if setError {
-			s.sweepResultUI().loadError = nil
-		}
+		emitIf(setError, func() { s.sweepResultUI().loadError = nil })
 		s.upsertSweepRecord(loaded)
 	}
 	loadOpened := func(setError bool) {
@@ -1836,11 +1363,7 @@ func (s *viewState) reconcileOpenedSweeps(b refreshBatch) {
 		svc, targetID := s.service, oid
 		go func() {
 			loaded, loadErr := svc.LoadSweep(targetID)
-			s.updateViewIfActive(func() {
-				if s.openedSweepID() == targetID {
-					applyLoaded(loaded, loadErr, setError)
-				}
-			})
+			s.updateViewIfActive(func() { emitIf(s.openedSweepID() == targetID, func() { applyLoaded(loaded, loadErr, setError) }) })
 		}()
 	}
 	rec, found := s.findSweepRecord(oid)
@@ -1849,28 +1372,16 @@ func (s *viewState) reconcileOpenedSweeps(b refreshBatch) {
 		return
 	}
 	s.sweepResultUI().loadError = nil
-	if hadPrevOpened {
-		preserveSweepQualityBackfill(&rec, prevOpened)
-		s.upsertSweepRecord(rec)
-	}
-	if (prevLoadErr || !hadPrevOpened) && sweepNeedsQualityBackfill(rec) {
-		loadOpened(false)
-	}
+	emitIf(hadPrevOpened, func() { preserveSweepQualityBackfill(&rec, prevOpened); s.upsertSweepRecord(rec) })
+	emitIf((prevLoadErr || !hadPrevOpened) && sweepNeedsQualityBackfill(rec), func() { loadOpened(false) })
 }
-
-func effectiveRefreshMask(b refreshBatch) refreshMask {
-	return pick(b.full && b.mask == refreshNone, refreshAll, b.mask)
-}
-
 func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	if !s.refreshBatchCurrent(b.epoch) {
 		return false
 	}
-	mask := effectiveRefreshMask(b)
+	mask := pick(b.full && b.mask == refreshNone, refreshAll, b.mask)
 	s.device, s.tasks = b.device, b.tasks
-	if b.downloadGen == s.downloadEventGen.Load() {
-		s.downloads = b.downloads
-	}
+	emitIf(b.downloadGen == s.downloadEventGen.Load(), func() { s.downloads = b.downloads })
 	s.sweepsError, s.sweepsPartial = b.sweepsError, b.sweepsPartial
 	if b.sweepsError == nil {
 		s.reconcileOpenedSweeps(b)
@@ -1880,61 +1391,41 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	s.applyHydratedTaskDetails(b)
 	s.applySettings(b.settings)
 	s.applyRefreshHistoryAndReports(b, mask)
-	if mask&refreshRegistry != 0 {
-		s.applyRefreshRegistry(b)
-	}
+	emitIf(mask&refreshRegistry != 0, func() { s.applyRefreshRegistry(b) })
 	s.applyRefreshNodeAndProgress(b, mask)
-	if mask&(refreshHistory|refreshReports) == (refreshHistory | refreshReports) {
-		s.hydrating = false
-	}
+	emitIf(mask&(refreshHistory|refreshReports) == (refreshHistory|refreshReports), func() { s.hydrating = false })
 	s.loaded = true
 	s.syncDiscoveryForReadyCLI(b.ready)
 	return true
 }
-
 func (s *viewState) applyRefreshHistoryAndReports(b refreshBatch, mask refreshMask) {
 	if mask&refreshHistory != 0 {
-		if b.speedHistoryError == nil {
-			s.syncSpeedTasks(b.speedTasks)
-		}
-		if b.historyError == nil {
-			s.history = b.history
-		}
+		emitIf(b.speedHistoryError == nil, func() { s.syncSpeedTasks(b.speedTasks) })
+		emitIf(b.historyError == nil, func() { s.history = b.history })
 		s.historyError = b.historyError
 	} else {
 		s.syncLiveSpeedCurrent(b.tasks)
 	}
-	if mask&refreshReports != 0 {
-		if b.reportsError == nil {
-			s.reports, s.nodes.unifiedReports, s.nodes.reportsLoaded = b.reports, b.unifiedReports, true
-		}
+	emitIf(mask&refreshReports != 0, func() {
+		emitIf(b.reportsError == nil, func() { s.reports, s.nodes.unifiedReports, s.nodes.reportsLoaded = b.reports, b.unifiedReports, true })
 		s.reportsError = b.reportsError
-		if b.reportExclusivities != nil {
-			s.reportExclusivities = b.reportExclusivities
-		}
-	}
-	if (b.hasEvidence || b.full) && b.modelEvidence != nil {
-		s.modelEvidence = b.modelEvidence
-	}
+		emitIf(b.reportExclusivities != nil, func() { s.reportExclusivities = b.reportExclusivities })
+	})
+	emitIf((b.hasEvidence || b.full) && b.modelEvidence != nil, func() { s.modelEvidence = b.modelEvidence })
 }
-
 func (s *viewState) applyRefreshRegistry(b refreshBatch) {
 	if s.remoteView() {
 		s.registry = b.registry
 		return
 	}
-	prevEng, prevModel := s.engine, s.model
-	prevEngPath, prevModelPath := s.selectedEnginePath(), s.selectedModelPath()
+	prevEng, prevModel, prevEngPath, prevModelPath := s.engine, s.model, s.selectedEnginePath(), s.selectedModelPath()
 	s.registry = b.registry
-	if !s.applyPendingTaskBenchmarkSelection(prevEng, prevModel, prevEngPath, prevModelPath) {
+	emitIf(!s.applyPendingTaskBenchmarkSelection(prevEng, prevModel, prevEngPath, prevModelPath), func() {
 		s.reconcileSelectedEngine(prevEngPath)
 		s.reconcileSelectedModel(prevModelPath)
-		if s.engine == "" {
-			s.model = ""
-		}
-	}
+		emitIf(s.engine == "", func() { s.model = "" })
+	})
 }
-
 func (s *viewState) applyRefreshNodeAndProgress(b refreshBatch, mask refreshMask) {
 	s.applyEngineUpdateStatus(b.engineUpdates, b.engineUpdateStatus)
 	s.ready = b.ready
@@ -1944,105 +1435,31 @@ func (s *viewState) applyRefreshNodeAndProgress(b refreshBatch, mask refreshMask
 		s.syncNodeState()
 	}
 	s.ensureNodeSwitchRuntimeHook()
-	if b.selectionGen == 0 || s.runtimeRead.guard.Matches(b.selectionNode, b.selectionGen) {
-		s.applyRuntimeReadCommit(b.runtimeRead)
-	}
+	emitIf(b.selectionGen == 0 || s.runtimeRead.guard.Matches(b.selectionNode, b.selectionGen), func() { s.applyRuntimeReadCommit(b.runtimeRead) })
 	if mask&refreshProgress != 0 {
 		s.progress = b.progress.Progress
 		s.applyDashboard(b.dashboard, b.progressError)
 	} else if s.progress != nil {
 		if b.dashboard.failure == nil {
-			if s.candidateInvalid {
-				s.refreshFailure = nil
-			}
+			emitIf(s.candidateInvalid, func() { s.refreshFailure = nil })
 			s.startup, s.bindingStale, s.candidateInvalid = b.dashboard.startup, b.dashboard.stale, false
 		} else if b.dashboard.candidateInvalid && sameCandidatePath(b.dashboard.candidate, s.candidate) {
 			s.startup, s.bindingStale, s.candidateInvalid, s.refreshFailure = b.dashboard.startup, b.dashboard.stale, true, b.dashboard.failure
 		}
 	}
-	if b.hasChecks {
-		s.checks = b.checks
-	} else if s.service != nil && s.isHeadlessView() {
-		s.checks = s.service.EngineChecks()
-	}
+	emitIf(b.hasChecks, func() { s.checks = b.checks })
+	emitIf(!b.hasChecks && s.service != nil && s.isHeadlessView(), func() { s.checks = s.service.EngineChecks() })
 	s.serveSupported, s.serveProbing = b.serveSupported, false
 	s.applyServiceStateSnapshot(b.serviceSnap)
 	s.applyUpdateState(b.updateState)
 	s.applyEnvironmentState(b.envState)
 }
-
 func (s *viewState) pageNeedsDiscovery() bool {
-	switch canonicalPageID(s.selected) {
-	case "services", "benchmarks", "chat":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains([]string{"services", "benchmarks", "chat"}, canonicalPageID(s.selected))
 }
-
 func (s *viewState) syncDiscoveryForReadyCLI(ready core.Readiness) {
-	if cliKey := emptyText(ready.CLI.Path) + "|" + emptyText(ready.CLI.Version) + "|" + ready.CLI.Status; cliKey != s.discoveryCLI {
-		s.discoveryCLI, s.discoveryLoaded = cliKey, false
-	}
-	if s.service != nil && !s.discoveryLoaded && !s.discovering && s.pageNeedsDiscovery() {
-		s.refreshDiscovery()
-	}
-}
-
-func eventsNeedRuntimeSlicePoll(events []core.Event) bool {
-	for _, ev := range events {
-		switch ev.Type {
-		case "node.updated", "node.switched", "node.service.updated", "node.service.exited", "service.exit", "job.updated":
-			return true
-		case "node.job.updated":
-			if !nodeJobEventProgressOnly(ev.Data) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (s *viewState) recordHiddenWake(events []core.Event, reset bool) {
-	mask := refreshMaskFor(events, reset)
-	if mask == refreshNone {
-		mask = refreshCore
-	}
-	chatDirty := false
-	for _, ev := range events {
-		if ev.Type == "chat.updated" {
-			chatDirty = true
-		}
-		if ev.Type == "remote_report.imported" || (ev.Type == "node.job.updated" && nodeJobEventTerminal(ev.Data)) {
-			mask |= refreshReports
-		}
-	}
-	s.hiddenMu.Lock()
-	s.hiddenMask |= mask
-	if chatDirty {
-		s.hiddenChatDirty = true
-	}
-	s.hiddenMu.Unlock()
-	s.hiddenDirty.Store(true)
-}
-
-func (s *viewState) takeHiddenPending() (refreshMask, bool, bool) {
-	s.hiddenMu.Lock()
-	mask, chatDirty := s.hiddenMask, s.hiddenChatDirty
-	s.hiddenMask, s.hiddenChatDirty = refreshNone, false
-	s.hiddenMu.Unlock()
-	return mask, chatDirty, s.hiddenDirty.Swap(false)
-}
-
-func (s *viewState) flushHiddenCatchUp(mask refreshMask, chatDirty bool) {
-	if s.service == nil || (s.ctx != nil && s.ctx.Err() != nil) {
-		return
-	}
-	if chatDirty {
-		snap := s.service.ChatSnapshot()
-		s.updateViewIfActive(func() { s.applyChatSnapshot(snap) })
-	}
-	if mask != refreshNone {
-		s.refreshMask(mask)
-	}
+	emitIf(emptyText(ready.CLI.Path)+"|"+emptyText(ready.CLI.Version)+"|"+ready.CLI.Status != s.discoveryCLI, func() {
+		s.discoveryCLI, s.discoveryLoaded = emptyText(ready.CLI.Path)+"|"+emptyText(ready.CLI.Version)+"|"+ready.CLI.Status, false
+	})
+	emitIf(s.service != nil && !s.discoveryLoaded && !s.discovering && s.pageNeedsDiscovery(), s.refreshDiscovery)
 }

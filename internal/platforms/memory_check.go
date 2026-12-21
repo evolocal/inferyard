@@ -2,17 +2,18 @@ package platforms
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -23,49 +24,25 @@ import (
 )
 
 const (
-	memDefaultMaxProcesses   = 4096
-	memDefaultDeadline       = 5 * time.Second
-	memMacOSIdentitySource   = "psutil:macos:raw_kernel_starttime:microseconds"
-	memMacOSRSSSource        = "psutil:Process.memory_info:rss_bytes"
-	memMacOSMemTotalSource   = "psutil:virtual_memory:total_bytes"
-	memMacOSMemAvailSource   = "psutil:virtual_memory:available_bytes"
-	memWindowsIdentitySource = "GetProcessTimes:creation_FILETIME_100ns_since_1601"
-	memWindowsRSSSource      = "psutil:Windows:WorkingSetSize:bytes"
-	memWindowsPrivateSource  = "psutil:Windows:PrivateUsage:bytes"
-	memWindowsMemTotalSource = "GlobalMemoryStatusEx:ullTotalPhys"
-	memWindowsMemAvailSource = "GlobalMemoryStatusEx:ullAvailPhys"
+	memDefaultMaxProcesses                             = 4096
+	memDefaultDeadline                                 = 5 * time.Second
+	memMacOSIdentitySource, memMacOSRSSSource          = "psutil:macos:raw_kernel_starttime:microseconds", "psutil:Process.memory_info:rss_bytes"
+	memMacOSMemTotalSource, memMacOSMemAvailSource     = "psutil:virtual_memory:total_bytes", "psutil:virtual_memory:available_bytes"
+	memWindowsIdentitySource                           = "GetProcessTimes:creation_FILETIME_100ns_since_1601"
+	memWindowsRSSSource, memWindowsPrivateSource       = "psutil:Windows:WorkingSetSize:bytes", "psutil:Windows:PrivateUsage:bytes"
+	memWindowsMemTotalSource, memWindowsMemAvailSource = "GlobalMemoryStatusEx:ullTotalPhys", "GlobalMemoryStatusEx:ullAvailPhys"
 )
 
 var (
-	errMemUnsupported  = errors.New("unsupported_platform")
-	memBaseLimitations = []string{
-		"rss_sum_is_not_releasable_memory", "application_membership_may_be_incomplete",
-		"embedded_or_unrecognized_agents_cannot_be_identified",
-		"review_requires_user_check_of_work_tasks_and_connections",
-		"snapshot_is_not_atomic_or_authorization_to_close",
-	}
-	memWindowsLimitations = []string{
-		"private_commit_is_not_resident_or_reclaimable_memory",
-		"executable_groups_do_not_prove_application_ownership",
-		"windows_unknown_groups_never_recommend_termination",
-	}
+	errMemUnsupported        = errors.New("unsupported_platform")
+	memBaseLimitations       = []string{"rss_sum_is_not_releasable_memory", "application_membership_may_be_incomplete", "embedded_or_unrecognized_agents_cannot_be_identified", "review_requires_user_check_of_work_tasks_and_connections", "snapshot_is_not_atomic_or_authorization_to_close"}
+	memWindowsLimitations    = []string{"private_commit_is_not_resident_or_reclaimable_memory", "executable_groups_do_not_prove_application_ownership", "windows_unknown_groups_never_recommend_termination"}
 	memMacOSSystemPrefixes   = []string{"/System/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "/sbin/", "/bin/"}
 	memProtectedApps         = stringSet("lody", "cursor", "visual studio code", "terminal", "iterm", "iterm2", "warp", "lm studio", "omlx", "raycast", "clash verge", "uuremote", "rustdesk", "anydesk", "teamviewer", "magpie", "kimi", "kimicu", "grok bot")
 	memProtectedBinaries     = stringSet("codex", "claude", "lody", "llama-server", "ollama", "omlx", "sshd", "ssh", "mosh")
 	memWindowsProtectedParts = stringSet(".lody", ".codex", ".claude", "windows defender", "windows defender advanced threat protection")
-	memWindowsProtectedNames = stringSet(
-		"system", "registry", "secure system", "memory compression", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
-		"services.exe", "svchost.exe", "lsass.exe", "lsaiso.exe", "msmpeng.exe", "nissrv.exe", "mssense.exe",
-		"securityhealthservice.exe", "securityhealthsystray.exe", "sgrmbroker.exe", "senseir.exe", "sensece.exe",
-		"codex.exe", "claude.exe", "lody.exe", "cursor.exe", "code.exe", "dimagent.exe", "kimi.exe", "kimicu.exe",
-		"grokbot.exe", "llama-server.exe", "ollama.exe", "lm studio.exe", "ssh.exe", "sshd.exe", "mosh.exe",
-		"powershell.exe", "pwsh.exe", "cmd.exe", "windowsterminal.exe", "conhost.exe", "openconsole.exe",
-		"rustdesk.exe", "anydesk.exe", "teamviewer.exe", "uuremote.exe",
-	)
-	memRequiredFields = stringSet(
-		"schema_version", "kind", "platform", "captured_at", "collection_ns", "memory_total", "memory_available",
-		"coverage", "budget", "protected_requests", "processes", "groups", "limitations",
-	)
+	memWindowsProtectedNames = stringSet("system", "registry", "secure system", "memory compression", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "svchost.exe", "lsass.exe", "lsaiso.exe", "msmpeng.exe", "nissrv.exe", "mssense.exe", "securityhealthservice.exe", "securityhealthsystray.exe", "sgrmbroker.exe", "senseir.exe", "sensece.exe", "codex.exe", "claude.exe", "lody.exe", "cursor.exe", "code.exe", "dimagent.exe", "kimi.exe", "kimicu.exe", "grokbot.exe", "llama-server.exe", "ollama.exe", "lm studio.exe", "ssh.exe", "sshd.exe", "mosh.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "windowsterminal.exe", "conhost.exe", "openconsole.exe", "rustdesk.exe", "anydesk.exe", "teamviewer.exe", "uuremote.exe")
+	memRequiredFields        = stringSet("schema_version", "kind", "platform", "captured_at", "collection_ns", "memory_total", "memory_available", "coverage", "budget", "protected_requests", "processes", "groups", "limitations")
 )
 
 type (
@@ -128,7 +105,23 @@ func memReadingErr(src, r string) MemReading       { return MemReading{Source: s
 func memReadingMap(r MemReading) map[string]any {
 	return map[string]any{"value": ptrVal(r.Value), "source": r.Source, "missing_reason": ptrVal(r.MissingReason)}
 }
-
+func memCollectSnapshotLoop(ctx context.Context, started time.Time, pids []int, maxProcesses int, snap *memSnapshot, observe func(int) memRawRow) *memSnapshot {
+	snap.TotalPIDs = len(pids)
+	limit := len(pids)
+	if limit > maxProcesses {
+		limit, snap.TruncationReason = maxProcesses, strPtr("process_limit")
+	}
+	snap.Rows = make([]memRawRow, 0, limit)
+	for _, pid := range pids[:limit] {
+		if ctx != nil && ctx.Err() != nil {
+			snap.TruncationReason = strPtr("deadline")
+			break
+		}
+		snap.Rows = append(snap.Rows, observe(pid))
+	}
+	snap.CollectionNS = max(time.Since(started).Nanoseconds(), 0)
+	return snap
+}
 func memParentIdentity(pid int, startFn func(int) (int64, error)) (*int64, *string) {
 	if pid <= 0 {
 		return nil, nil
@@ -138,11 +131,9 @@ func memParentIdentity(pid int, startFn func(int) (int64, error)) (*int64, *stri
 	}
 	return nil, strPtr("parent_identity_unavailable")
 }
-
 func memReconcileParent(row *memRawRow, finalPID int, startFn func(int) (int64, error), checkAfterChild bool) {
 	finalStart, finalReason := memParentIdentity(finalPID, startFn)
-	if finalPID != row.ParentPID || (finalStart != nil && row.ParentStartIdentity != nil &&
-		(*finalStart != *row.ParentStartIdentity || (checkAfterChild && row.StartIdentity != nil && *finalStart > *row.StartIdentity))) {
+	if finalPID != row.ParentPID || (finalStart != nil && row.ParentStartIdentity != nil && (*finalStart != *row.ParentStartIdentity || (checkAfterChild && row.StartIdentity != nil && *finalStart > *row.StartIdentity))) {
 		row.ParentPID, row.ParentStartIdentity, row.ParentIdentityMissingReason = finalPID, nil, strPtr("parent_identity_changed")
 	} else if row.ParentIdentityMissingReason != nil || finalReason != nil {
 		row.ParentStartIdentity = nil
@@ -151,21 +142,16 @@ func memReconcileParent(row *memRawRow, finalPID int, startFn func(int) (int64, 
 		}
 	}
 }
-
-// RunSampleMemoryWorker streams compact ASCII JSONL [tag, payload] lines on w.
 func RunSampleMemoryWorker(w io.Writer, maxProcesses int) int {
 	signal.Ignore(os.Interrupt)
 	if w == nil {
 		w = os.Stdout
 	}
-	if maxProcesses <= 0 {
-		maxProcesses = memDefaultMaxProcesses
-	}
 	if !memPlatformSupported() {
 		_ = memEmitLine(w, "error", nil)
 		return 2
 	}
-	snap, err := memCollectPlatformSnapshot(context.Background(), maxProcesses)
+	snap, err := memCollectPlatformSnapshot(context.Background(), posOr(maxProcesses, memDefaultMaxProcesses))
 	if err != nil {
 		_ = memEmitLine(w, "error", nil)
 		return 1
@@ -177,17 +163,11 @@ func RunSampleMemoryWorker(w io.Writer, maxProcesses int) int {
 	if memEmitLine(w, "host", host) != nil {
 		return 1
 	}
-	for _, row := range snap.Rows {
-		if memEmitLine(w, "process", row) != nil {
-			return 1
-		}
-	}
-	if memEmitLine(w, "done", ptrVal(snap.TruncationReason)) != nil {
+	if slices.ContainsFunc(snap.Rows, func(row memRawRow) bool { return memEmitLine(w, "process", row) != nil }) {
 		return 1
 	}
-	return 0
+	return pick(memEmitLine(w, "done", ptrVal(snap.TruncationReason)) == nil, 0, 1)
 }
-
 func memEmitLine(w io.Writer, tag string, payload any) error {
 	raw, err := json.Marshal([]any{tag, payload})
 	if err != nil {
@@ -214,25 +194,15 @@ func memEmitLine(w io.Writer, tag string, payload any) error {
 	}
 	return nil
 }
-
-// RunMemoryCheck executes the read-only memory diagnostic directly in-process.
 func RunMemoryCheck(ctx context.Context, opts MemoryCheckOptions) (*MemoryCheckExecution, error) {
 	if !memPlatformSupported() {
 		return &MemoryCheckExecution{ExitCode: 2, Status: "blocked", Completeness: "incomplete", Limitations: []string{"unsupported_platform"}}, nil
 	}
-	for _, pid := range opts.ProtectPIDs {
-		if pid <= 0 {
-			return nil, &evidence.ContractError{Field: "protect_pids", Reason: "PID must be a positive integer"}
-		}
+	if slices.ContainsFunc(opts.ProtectPIDs, func(pid int) bool { return pid <= 0 }) {
+		return nil, &evidence.ContractError{Field: "protect_pids", Reason: "PID must be a positive integer"}
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	deadline := opts.Deadline
-	if deadline <= 0 {
-		deadline = memDefaultDeadline
-	}
-	runCtx, cancel := context.WithTimeout(ctx, deadline)
+	deadline := posOr(opts.Deadline, memDefaultDeadline)
+	runCtx, cancel := context.WithTimeout(ctxOrBg(ctx), deadline)
 	defer cancel()
 	ioErr := &MemoryCheckExecution{ExitCode: 4, Status: "error", Completeness: "incomplete", Limitations: []string{"io_error"}}
 	snap, err := memCollectPlatformSnapshot(runCtx, memDefaultMaxProcesses)
@@ -251,18 +221,11 @@ func RunMemoryCheck(ctx context.Context, opts MemoryCheckOptions) (*MemoryCheckE
 			return ioErr, nil
 		}
 	}
-	if complete {
-		return &MemoryCheckExecution{0, "inspected", "complete", opts.OutDir, limits, details}, nil
-	}
-	return &MemoryCheckExecution{3, "partial", "incomplete", opts.OutDir, limits, details}, nil
+	return pick(complete, &MemoryCheckExecution{0, "inspected", "complete", opts.OutDir, limits, details}, &MemoryCheckExecution{3, "partial", "incomplete", opts.OutDir, limits, details}), nil
 }
-
 func memParentVerified(row, parent *memRawRow, monotonic bool) bool {
-	return parent != nil && row.ParentIdentityMissingReason == nil &&
-		row.StartIdentity != nil && parent.StartIdentity != nil && row.ParentStartIdentity != nil &&
-		*row.ParentStartIdentity == *parent.StartIdentity && (!monotonic || *parent.StartIdentity <= *row.StartIdentity)
+	return parent != nil && row.ParentIdentityMissingReason == nil && row.StartIdentity != nil && parent.StartIdentity != nil && row.ParentStartIdentity != nil && *row.ParentStartIdentity == *parent.StartIdentity && (!monotonic || *parent.StartIdentity <= *row.StartIdentity)
 }
-
 func memAncestors(pid int, rows map[int]*memRawRow, monotonic bool) map[int]struct{} {
 	seen := map[int]struct{}{}
 	for row := rows[pid]; row != nil; row = rows[pid] {
@@ -278,7 +241,6 @@ func memAncestors(pid int, rows map[int]*memRawRow, monotonic bool) map[int]stru
 	}
 	return seen
 }
-
 func memSanitizeName(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -291,7 +253,6 @@ func memSanitizeName(s string) string {
 	}
 	return firstNonBlankText(b.String(), "unavailable")
 }
-
 func memSumMaps(members []map[string]any, field string) (int64, any, bool) {
 	var known int64
 	complete := true
@@ -302,22 +263,15 @@ func memSumMaps(members []map[string]any, field string) (int64, any, bool) {
 			known += asInt64Default(r["value"], 0)
 		}
 	}
-	if complete {
-		return known, known, true
-	}
-	return known, nil, false
+	return known, pick[any](complete, known, nil), complete
 }
-
 func memBuildReport(snap *memSnapshot, protectPIDs []int, isWin bool, uid, deadlineSec, maxProcs int) (map[string]any, bool, []string, error) {
-	rows, sortedPIDs := make(map[int]*memRawRow, len(snap.Rows)), make([]int, 0, len(snap.Rows))
+	rows := make(map[int]*memRawRow, len(snap.Rows))
 	for i := range snap.Rows {
 		cp := snap.Rows[i]
-		if _, exists := rows[cp.PID]; !exists {
-			sortedPIDs = append(sortedPIDs, cp.PID)
-		}
 		rows[cp.PID] = &cp
 	}
-	sort.Ints(sortedPIDs)
+	sortedPIDs := slices.Sorted(maps.Keys(rows))
 	if isWin {
 		for _, pid := range sortedPIDs {
 			row := rows[pid]
@@ -326,7 +280,6 @@ func memBuildReport(snap *memSnapshot, protectPIDs []int, isWin bool, uid, deadl
 			}
 		}
 	}
-
 	protected := map[int]string{}
 	for _, cpid := range []int{snap.CallerPID, snap.CollectorPID} {
 		if cpid > 0 && (cpid == snap.CallerPID || isWin) {
@@ -335,23 +288,18 @@ func memBuildReport(snap *memSnapshot, protectPIDs []int, isWin bool, uid, deadl
 			}
 		}
 	}
-	pSorted := append([]int(nil), protectPIDs...)
-	sort.Ints(pSorted)
+	pSorted := slices.Clone(protectPIDs)
+	slices.Sort(pSorted)
 	reqs, allReqVerified := make([]any, 0, len(pSorted)), true
 	for _, pid := range slices.Compact(pSorted) {
 		if row := rows[pid]; row != nil && row.StartIdentity != nil && (isWin || row.MissingReason == nil) {
-			protected[pid] = "declared_protection"
-			reqs = append(reqs, map[string]any{"pid": int64(pid), "start_identity": *row.StartIdentity, "status": "verified", "reason": nil})
+			protected[pid], reqs = "declared_protection", append(reqs, map[string]any{"pid": int64(pid), "start_identity": *row.StartIdentity, "status": "verified", "reason": nil})
 		} else {
-			allReqVerified = false
-			reqs = append(reqs, map[string]any{"pid": int64(pid), "start_identity": nil, "status": "unavailable", "reason": "protection_identity_unavailable"})
+			allReqVerified, reqs = false, append(reqs, map[string]any{"pid": int64(pid), "start_identity": nil, "status": "unavailable", "reason": "protection_identity_unavailable"})
 		}
 	}
 	for _, pid := range sortedPIDs {
-		r := memMacOSProtectedReason(rows[pid], uid)
-		if isWin {
-			r = memWinProtectedReason(rows[pid], snap)
-		}
+		r := pick(isWin, memWinProtectedReason(rows[pid], snap), memMacOSProtectedReason(rows[pid], uid))
 		if r != "" && (protected[pid] == "" || (isWin && protected[pid] == "collector_or_caller_ancestor" && r != "system_process")) {
 			protected[pid] = r
 		}
@@ -359,10 +307,7 @@ func memBuildReport(snap *memSnapshot, protectPIDs []int, isWin bool, uid, deadl
 	excluded, srcProt := stringSet("", "collector_or_caller_ancestor", "system_process", "other_account"), protected
 	if isWin {
 		delete(excluded, "other_account")
-		srcProt = make(map[int]string, len(protected))
-		for k, v := range protected {
-			srcProt[k] = v
-		}
+		srcProt = maps.Clone(protected)
 	}
 	for _, pid := range sortedPIDs {
 		if protected[pid] == "" {
@@ -374,7 +319,6 @@ func memBuildReport(snap *memSnapshot, protectPIDs []int, isWin bool, uid, deadl
 			}
 		}
 	}
-
 	incomplete := snap.TruncationReason != nil || !allReqVerified
 	assignments, macSources := map[int]*memBundleInfo{}, map[int]string{}
 	if !isWin {
@@ -404,26 +348,18 @@ func memBuildReport(snap *memSnapshot, protectPIDs []int, isWin bool, uid, deadl
 			}
 		}
 	}
-
 	procs, grouped, missing := make([]any, 0, len(sortedPIDs)), map[string][]map[string]any{}, 0
 	for _, pid := range sortedPIDs {
 		row := rows[pid]
 		var gidAny any
 		var oReason *string
 		dname, idSrc, status, code := row.Name, memMacOSIdentitySource, "unknown", "application_or_dependency_unverified"
-		pub := map[string]any{
-			"pid": int64(pid), "start_identity": ptrVal(row.StartIdentity), "parent_pid": int64(row.ParentPID),
-			"parent_start_identity": ptrVal(row.ParentStartIdentity), "parent_identity_missing_reason": ptrVal(row.ParentIdentityMissingReason),
-			"rss": memReadingMap(row.RSS), "missing_reason": ptrVal(row.MissingReason),
-		}
+		pub := map[string]any{"pid": int64(pid), "start_identity": ptrVal(row.StartIdentity), "parent_pid": int64(row.ParentPID), "parent_start_identity": ptrVal(row.ParentStartIdentity), "parent_identity_missing_reason": ptrVal(row.ParentIdentityMissingReason), "rss": memReadingMap(row.RSS), "missing_reason": ptrVal(row.MissingReason)}
 		if isWin {
 			idSrc, code, oReason = memWindowsIdentitySource, "application_ownership_unverified", row.OwnershipMissingReason
 			rel := "unknown"
 			if row.Owner != nil && snap.CallerOwner != nil {
-				rel = "other_account"
-				if *row.Owner == *snap.CallerOwner {
-					rel = "same_account"
-				}
+				rel = pick(*row.Owner == *snap.CallerOwner, "same_account", "other_account")
 			} else if oReason == nil {
 				oReason = strPtr("caller_ownership_unavailable")
 			}
@@ -432,11 +368,7 @@ func memBuildReport(snap *memSnapshot, protectPIDs []int, isWin bool, uid, deadl
 				pub["private_commit"] = memReadingMap(*row.PrivateCommit)
 			}
 			if row.Image != nil && rel != "unknown" && oReason == nil {
-				sess := 0
-				if row.Session != nil {
-					sess = *row.Session
-				}
-				gidAny = "exe-" + sha256Hex([]byte(fmt.Sprintf("%s:%s:%d", row.Image.Key, *row.Owner, sess)))[:24]
+				gidAny = "exe-" + sha256Hex([]byte(fmt.Sprintf("%s:%s:%d", row.Image.Key, *row.Owner, int(asInt64Default(ptrVal(row.Session), 0)))))[:24]
 			}
 		} else if b := assignments[pid]; b != nil {
 			gidAny, dname = "app-"+sha256Hex([]byte(b.Key))[:24], b.Name
@@ -458,21 +390,13 @@ func memBuildReport(snap *memSnapshot, protectPIDs []int, isWin bool, uid, deadl
 		if row.MissingReason != nil || row.ParentIdentityMissingReason != nil || (isWin && (oReason != nil || (row.PrivateCommit != nil && row.PrivateCommit.MissingReason != nil))) {
 			missing++
 		}
-		pub["identity_source"], pub["display_name"], pub["group_id"] = idSrc, memSanitizeName(dname), gidAny
-		pub["decision"] = map[string]any{"status": status, "reasons": []any{map[string]any{"code": code, "pid": int64(pid)}}}
+		pub["identity_source"], pub["display_name"], pub["group_id"], pub["decision"] = idSrc, memSanitizeName(dname), gidAny, map[string]any{"status": status, "reasons": []any{map[string]any{"code": code, "pid": int64(pid)}}}
 		procs = append(procs, pub)
 		if gid, ok := gidAny.(string); ok {
 			grouped[gid] = append(grouped[gid], pub)
 		}
 	}
-
-	toAny := func(xs []int) []any {
-		out := make([]any, len(xs))
-		for i, v := range xs {
-			out[i] = int64(v)
-		}
-		return out
-	}
+	toAny := func(xs []int) []any { return mapSlice(xs, func(v int) any { return int64(v) }) }
 	groups := make([]any, 0, len(grouped))
 	for gid, members := range grouped {
 		mSet, mPIDs, hasProt, hasUnk := make(map[int]struct{}, len(members)), make([]int, 0, len(members)), false, false
@@ -480,69 +404,40 @@ func memBuildReport(snap *memSnapshot, protectPIDs []int, isWin bool, uid, deadl
 			p, st := int(m["pid"].(int64)), asString(asMap(m["decision"])["status"])
 			mSet[p], mPIDs, hasProt, hasUnk = struct{}{}, append(mPIDs, p), hasProt || st == "protected", hasUnk || st == "unknown"
 		}
-		sort.Ints(mPIDs)
-		rootPIDs, gsrc := []int{}, "verified_bundle"
-		if isWin {
-			gsrc = "verified_executable_owner_session"
-		}
+		slices.Sort(mPIDs)
+		rootPIDs, gsrc := []int{}, pick(isWin, "verified_executable_owner_session", "verified_bundle")
 		for _, m := range members {
 			p, pp := int(m["pid"].(int64)), int(m["parent_pid"].(int64))
-			if _, inG := mSet[pp]; !inG || (isWin && !memParentVerified(rows[p], rows[pp], true)) {
-				rootPIDs = append(rootPIDs, p)
-			}
-			if !isWin && macSources[p] != "verified_bundle" {
-				gsrc = "verified_bundle_and_parent"
-			}
+			_, inG := mSet[pp]
+			rootPIDs = appendIf(rootPIDs, !inG || (isWin && !memParentVerified(rows[p], rows[pp], true)), p)
+			gsrc = pick(!isWin && macSources[p] != "verified_bundle", "verified_bundle_and_parent", gsrc)
 		}
-		sort.Ints(rootPIDs)
-		status, reasons := "review", []any{}
-		if hasProt {
-			status = "protected"
-		} else if hasUnk || isWin {
-			status = "unknown"
-		}
+		slices.Sort(rootPIDs)
+		status, reasons := pick(hasProt, "protected", pick(hasUnk || isWin, "unknown", "review")), []any{}
 		for _, m := range members {
 			if dec := asMap(m["decision"]); asString(dec["status"]) == status {
 				reasons = append(reasons, dec["reasons"].([]any)...)
 			}
 		}
 		rssK, rssT, rssC := memSumMaps(members, "rss")
-		gm := map[string]any{
-			"group_id": gid, "display_name": members[0]["display_name"], "member_pids": toAny(mPIDs), "root_pids": toAny(rootPIDs),
-			"grouping_source": gsrc, "decision": map[string]any{"status": status, "reasons": reasons},
-			"rss_known_bytes": rssK, "rss_total_bytes": rssT, "rss_complete": rssC,
-		}
+		gm := map[string]any{"group_id": gid, "display_name": members[0]["display_name"], "member_pids": toAny(mPIDs), "root_pids": toAny(rootPIDs), "grouping_source": gsrc, "decision": map[string]any{"status": status, "reasons": reasons}, "rss_known_bytes": rssK, "rss_total_bytes": rssT, "rss_complete": rssC}
 		if isWin {
 			gm["private_commit_known_bytes"], gm["private_commit_total_bytes"], gm["private_commit_complete"] = memSumMaps(members, "private_commit")
 		}
 		groups = append(groups, gm)
 	}
-	sort.Slice(groups, func(i, j int) bool {
-		gi, gj := groups[i].(map[string]any), groups[j].(map[string]any)
-		ri, rj := gi["rss_known_bytes"].(int64), gj["rss_known_bytes"].(int64)
-		return ri > rj || (ri == rj && gi["group_id"].(string) < gj["group_id"].(string))
+	slices.SortFunc(groups, func(a, b any) int {
+		ga, gb := a.(map[string]any), b.(map[string]any)
+		return cmp.Or(cmp.Compare(gb["rss_known_bytes"].(int64), ga["rss_known_bytes"].(int64)), cmp.Compare(ga["group_id"].(string), gb["group_id"].(string)))
 	})
-
 	unobserved := snap.TotalPIDs - len(procs)
-	complete := missing == 0 && unobserved == 0 && snap.TruncationReason == nil && allReqVerified &&
-		snap.MemoryTotal.Value != nil && snap.MemoryAvailable.Value != nil
-	kind, plat, limits := "memory_check.v1", "Darwin", append([]string(nil), memBaseLimitations...)
+	complete := missing == 0 && unobserved == 0 && snap.TruncationReason == nil && allReqVerified && snap.MemoryTotal.Value != nil && snap.MemoryAvailable.Value != nil
+	kind, plat, limits := "memory_check.v1", "Darwin", slices.Clone(memBaseLimitations)
 	if isWin {
 		kind, plat, limits = "memory_check.windows.v1", "Windows", append(limits, memWindowsLimitations...)
 	}
-	return map[string]any{
-		"schema_version": evidence.SchemaVersion, "kind": kind, "platform": plat,
-		"captured_at": nowISO(), "collection_ns": max(snap.CollectionNS, 0),
-		"memory_total": memReadingMap(snap.MemoryTotal), "memory_available": memReadingMap(snap.MemoryAvailable),
-		"coverage": map[string]any{
-			"total_pids": int64(snap.TotalPIDs), "observed": int64(len(procs)), "missing": int64(missing),
-			"unobserved": int64(unobserved), "complete": complete, "truncation_reason": ptrVal(snap.TruncationReason),
-		},
-		"budget":             map[string]any{"deadline_seconds": int64(deadlineSec), "max_processes": int64(maxProcs)},
-		"protected_requests": reqs, "processes": procs, "groups": groups, "limitations": limits,
-	}, complete, limits, nil
+	return map[string]any{"schema_version": evidence.SchemaVersion, "kind": kind, "platform": plat, "captured_at": nowISO(), "collection_ns": max(snap.CollectionNS, 0), "memory_total": memReadingMap(snap.MemoryTotal), "memory_available": memReadingMap(snap.MemoryAvailable), "coverage": map[string]any{"total_pids": int64(snap.TotalPIDs), "observed": int64(len(procs)), "missing": int64(missing), "unobserved": int64(unobserved), "complete": complete, "truncation_reason": ptrVal(snap.TruncationReason)}, "budget": map[string]any{"deadline_seconds": int64(deadlineSec), "max_processes": int64(maxProcs)}, "protected_requests": reqs, "processes": procs, "groups": groups, "limitations": limits}, complete, limits, nil
 }
-
 func memMacOSProtectedReason(row *memRawRow, uid int) string {
 	if row.PID == 0 {
 		return "system_process"
@@ -553,10 +448,7 @@ func memMacOSProtectedReason(row *memRawRow, uid int) string {
 	if row.Executable != nil && *row.Executable != "" {
 		exe := *row.Executable
 		parts := strings.FieldsFunc(exe, func(r rune) bool { return r == '/' })
-		norm := strings.Join(parts, "/")
-		if strings.HasPrefix(exe, "/") {
-			norm = "/" + norm
-		}
+		norm := pick(strings.HasPrefix(exe, "/"), "/"+strings.Join(parts, "/"), strings.Join(parts, "/"))
 		if slices.ContainsFunc(memMacOSSystemPrefixes, func(p string) bool { return strings.HasPrefix(norm, p) }) {
 			return "system_process"
 		}
@@ -564,12 +456,8 @@ func memMacOSProtectedReason(row *memRawRow, uid int) string {
 			return "agent_or_service"
 		}
 	}
-	if row.Bundle != nil && memProtectedApps[strings.ToLower(row.Bundle.Name)] {
-		return "agent_service_or_connection_application"
-	}
-	return ""
+	return pick(row.Bundle != nil && memProtectedApps[strings.ToLower(row.Bundle.Name)], "agent_service_or_connection_application", "")
 }
-
 func memWinProtectedReason(row *memRawRow, snap *memSnapshot) string {
 	if row.PID == 0 || row.PID == 4 {
 		return "system_process"
@@ -585,30 +473,23 @@ func memWinProtectedReason(row *memRawRow, snap *memSnapshot) string {
 			return "other_session"
 		}
 	}
-	exe := ""
-	if row.Executable != nil {
-		exe = *row.Executable
-	}
+	exe := asString(ptrVal(row.Executable))
 	parts := strings.FieldsFunc(strings.ReplaceAll(exe, "/", `\`), func(r rune) bool { return r == '\\' })
 	base := ""
 	if len(parts) > 0 && !strings.HasSuffix(parts[len(parts)-1], ":") {
 		base = parts[len(parts)-1]
 	}
-	if memWindowsProtectedNames[strings.ToLower(row.Name)] || memWindowsProtectedNames[strings.ToLower(base)] ||
-		slices.ContainsFunc(parts, func(p string) bool { return memWindowsProtectedParts[strings.ToLower(p)] }) {
+	if memWindowsProtectedNames[strings.ToLower(row.Name)] || memWindowsProtectedNames[strings.ToLower(base)] || slices.ContainsFunc(parts, func(p string) bool { return memWindowsProtectedParts[strings.ToLower(p)] }) {
 		return "agent_security_service_or_connection"
 	}
 	if snap.SystemRoot != nil && exe != "" && *snap.SystemRoot != "" {
 		pn, rn := strings.ReplaceAll(exe, "/", `\`), strings.ReplaceAll(*snap.SystemRoot, "/", `\`)
-		if rp := strings.FieldsFunc(rn, func(r rune) bool { return r == '\\' }); strings.HasPrefix(pn, `\\`) == strings.HasPrefix(rn, `\\`) && len(rp) > 0 && len(parts) >= len(rp) &&
-			slices.EqualFunc(parts[:len(rp)], rp, strings.EqualFold) {
+		if rp := strings.FieldsFunc(rn, func(r rune) bool { return r == '\\' }); strings.HasPrefix(pn, `\\`) == strings.HasPrefix(rn, `\\`) && len(rp) > 0 && len(parts) >= len(rp) && slices.EqualFunc(parts[:len(rp)], rp, strings.EqualFold) {
 			return "system_process"
 		}
 	}
 	return ""
 }
-
-// ValidateMemoryCheckResult verifies the structural contract of a memory-check JSON document.
 func ValidateMemoryCheckResult(doc map[string]any) error {
 	if doc == nil {
 		return &evidence.ContractError{Field: "memory_check", Reason: "expected object"}
@@ -651,13 +532,10 @@ func ValidateMemoryCheckResult(doc map[string]any) error {
 	}
 	return nil
 }
-
 func structToMap(v any) (map[string]any, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	parsed, err := canonicaljson.ParseStrict(raw)
+	var err error
+	raw := tryGet(&err, func() ([]byte, error) { return json.Marshal(v) })
+	parsed := tryGet(&err, func() (any, error) { return canonicaljson.ParseStrict(raw) })
 	if err != nil {
 		return nil, err
 	}
@@ -679,6 +557,5 @@ func structToMap(v any) (map[string]any, error) {
 		}
 		return x
 	}
-	m, _ := norm(parsed).(map[string]any)
-	return m, nil
+	return asMap(norm(parsed)), nil
 }

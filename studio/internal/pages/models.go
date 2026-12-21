@@ -21,7 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/style"
+	sy "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/engines"
 	"inferyard/studio/internal/core"
@@ -32,1098 +32,871 @@ import (
 )
 
 const (
-	installedModelIconSize  = 36
-	standaloneCustomContext = "custom"
+	installedModelIconSize, standaloneCustomContext = 36, "custom"
+	mdlSN, mdlSS, mdlSW, mdlSD, mdlSI, mdlSA        = design.StateNeutral, design.StateSuccess, design.StateWarning, design.StateDanger, design.StateInfo, design.StateActive
+	mdlBP, mdlBS, mdlBO, mdlBG, mdlSM, mdlMD        = design.ButtonPrimary, design.ButtonSecondary, design.ButtonOutline, design.ButtonGhost, design.SizeSM, design.SizeMD
 )
 
 var (
-	environmentName          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	modelParamSizeRe         = regexp.MustCompile(`(?i)(?:^|[-_.\s])(\d+(?:\.\d+)?[BM])(?:$|[-_.\s])`)
-	standaloneContextPresets = []int64{4096, 8192, 16384, 32768, 65536, 131072}
-	revealAssetFunc          = func(s *core.Service, kind, name string) *core.ApiError { return s.RevealAsset(kind, name) }
-	downloadStateKinds       = map[string]design.StateKind{"done": design.StateSuccess, "cancelling": design.StateWarning, "failed": design.StateDanger, "downloading": design.StateActive}
-	engineCheckBadgeMap      = map[string]struct {
-		key  string
-		kind design.StateKind
-	}{core.EngineCheckEligible: {"engine.badge.eligible", design.StateSuccess}, core.EngineCheckChecking: {"engine.badge.checking", design.StateActive}, core.EngineCheckIneligible: {"common.unavailable", design.StateDanger}}
-	modelBrandCanon = map[string]string{"qwen": "Qwen", "qwen2": "Qwen2", "qwen2.5": "Qwen2.5", "qwen3": "Qwen3", "llama": "Llama", "llama3": "Llama 3", "bonsai": "Bonsai", "ternary-bonsai": "Ternary-Bonsai", "smollm2": "SmolLM2", "deepseek": "DeepSeek", "deepseek2": "DeepSeek2", "gemma": "Gemma", "gemma2": "Gemma 2", "gemma3": "Gemma 3", "mistral": "Mistral", "phi": "Phi", "phi3": "Phi-3", "phi4": "Phi-4", "lfm2": "LFM2"}
+	environmentName, modelParamSizeRe                                                                          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`), regexp.MustCompile(`(?i)(?:^|[-_.\s])(\d+(?:\.\d+)?[BM])(?:$|[-_.\s])`)
+	standaloneContextPresets                                                                                   = []int64{4096, 8192, 16384, 32768, 65536, 131072}
+	downloadStateKinds                                                                                         = map[string]design.StateKind{"done": mdlSS, "cancelling": mdlSW, "failed": mdlSD, "downloading": mdlSA}
+	modelBrandCanon                                                                                            = map[string]string{"qwen": "Qwen", "qwen2": "Qwen2", "qwen2.5": "Qwen2.5", "qwen3": "Qwen3", "llama": "Llama", "llama3": "Llama 3", "bonsai": "Bonsai", "ternary-bonsai": "Ternary-Bonsai", "smollm2": "SmolLM2", "deepseek": "DeepSeek", "deepseek2": "DeepSeek2", "gemma": "Gemma", "gemma2": "Gemma 2", "gemma3": "Gemma 3", "mistral": "Mistral", "phi": "Phi", "phi3": "Phi-3", "phi4": "Phi-4", "lfm2": "LFM2"}
+	mdlQuantTags                                                                                               = []string{"PTQ1_0", "PQ2_0", "IQ2_XXS", "IQ3_XXS", "IQ4_XS", "Q2_K", "Q3_K_XL", "Q3_K_M", "Q4_K_M", "Q4_K_S", "Q4_0", "Q5_K_M", "Q5_K_S", "Q6_K", "Q8_0", "FP16", "BF16", "4BIT", "4-BIT", "8BIT", "8-BIT"}
+	mdlActStates                                                                                               = map[string]bool{"preparing": true, "starting": true, "running": true, "stopping": true}
+	mdlFill, mdlFullW, mdlNoShr, mdlOneLn, mdlMin0, mdlGrow1, mdlSelfC, mdlTnum, mdlSpBet, mdlWrap, mdlJustEnd = sy.Width(sy.Fill), sy.MaxWidth(sy.Percent(100)), sy.NoShrink(true), sy.SingleLine(true), sy.MinWidth(0), sy.Grow(1), sy.AlignSelf(sy.Center), sy.FontFeatures("tnum"), sy.Justify(sy.SpaceBetween), sy.Wrap(true), sy.Justify(sy.End)
+	mdlFill0, mdlGrow0, mdlOneLine, mdlCtrAll, mdlFmt, mdlTR, mdlTRf                                           = sy.Of(mdlFill, mdlMin0), sy.Of(mdlGrow1, mdlMin0), sy.Of(mdlMin0, mdlOneLn), sy.Of(sy.Align(sy.Center), sy.Justify(sy.Center)), fmt.Sprintf, l10n.TR, l10n.TRf
 )
 
-func quote(s string) string           { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-func joinParts(parts []string) string { return strings.Join(parts, " · ") }
-func mdlFillCol(gap float32, fn func()) ui.Element {
-	return ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(gap)).Children(fn)
+type (
+	mdlEng                 = core.EngineAsset
+	mdlModel               = core.ModelAsset
+	mdlErr                 = core.ApiError
+	mdlBtnV                = design.ButtonVariant
+	mdlOpt                 = design.NativeSelectOption[string]
+	mdlEvMap               = map[string]core.ModelEvidenceSummary
+	modelEngineKey         struct{ node, path, name string }
+	modelHomepageLink      struct{ URL, SourceLabel string }
+	standaloneRepairTarget struct{ nodeID, model, engine string }
+	mdlHwBadge             struct {
+		k, a, p string
+		d       design.StateKind
+	}
+	mdlRankedDL struct {
+		t core.DownloadTask
+		p int
+	}
+	modelEngineInventory struct {
+		ready, pending, builds []mdlEng
+		releases               map[string]string
+	}
+	modelEngineChoices struct {
+		ready, install []mdlEng
+		releases       map[string]string
+		checking       bool
+		checkingEngine *mdlEng
+		evidence       core.ModelEvidenceSummary
+	}
+	modelLibraryUIState struct {
+		enginePicks                                                                                                    map[modelEngineKey]string
+		compareKey                                                                                                     modelEngineKey
+		compareOpen                                                                                                    bool
+		recommendedPage, installedPage, catalogPage                                                                    int
+		installedQuery, installedLastQuery, installedEngineFilter, installedEngineName, catalogQuery, catalogLastQuery string
+	}
+	paginatedGridHeightState struct {
+		fullPageH, lastMeasuredW float32
+		lastScopeKey             string
+		lastCols                 int
+		lastPageWasFull          bool
+	}
+	paginatedModelGridOpts struct {
+		key, scopeKey                              string
+		cols, pageItemsCount, pageSize, totalPages int
+		header                                     func()
+	}
+	pendingAssetDelete struct {
+		open, inspecting, preservedShared, preservedExternal, keepsModelData bool
+		seq                                                                  int
+		nodeID, kind, name, path, displayPath, fingerprint, scope            string
+		reclaimableBytes                                                     *int64
+	}
+	assetDeleteTarget struct {
+		kind, name, path, format, family string
+		sizeBytes                        *int64
+	}
+	standaloneAttempt struct {
+		engine  string
+		context int64
+	}
+	standaloneServeState struct {
+		drawerOpen, switchConfirm, switchPrefill, benchmarkConfirm                                 bool
+		modelName, engineName, contextPreset, customContext, lastModel, preparingNode, switchModel string
+		preparing                                                                                  map[string]bool
+		preparingByNode                                                                            map[string]map[string]bool
+		lastParams                                                                                 map[string]standaloneAttempt
+		lastErrors                                                                                 map[string]*mdlErr
+		lastErrorTargets                                                                           map[string]standaloneRepairTarget
+		bannerRepairTarget                                                                         standaloneRepairTarget
+		dismissedSvcErrors                                                                         map[string]string
+		switchAction, benchmarkAction                                                              func()
+	}
+	modelStandaloneSubrow struct {
+		rowState, endpoint, logPath, webURL, errSummary string
+		svc                                             core.EngineState
+		webOK, hasLastErr                               bool
+		apiErr                                          *mdlErr
+	}
+)
+
+func quote(s string) string                   { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+func joinParts(parts []string) string         { return strings.Join(parts, " · ") }
+func mdlTrim(s string) string                 { return strings.TrimSpace(s) }
+func mdlJoin(sep string, s ...string) string  { return strings.Join(nonEmptyStrings(s...), sep) }
+func mdlDetailSz() float32                    { return currentTheme().Rem(.86) }
+func mdlStateFg(k design.StateKind) sy.Color  { return design.StateScale(k).Fg }
+func mdlStateCol(k design.StateKind) sy.Color { return design.TokensOf().State.ForKind(k) }
+func (s *viewState) mdlHasUI() bool           { return s.win != nil || s.updateWindow != nil }
+func mdlNoShrink(fn func()) ui.Element        { return ui.Box().Style(noShrink).Children(fn) }
+func mdlGrow() ui.Element                     { return ui.Box().Style(mdlGrow1) }
+func mdlKids(e ui.Element, fn func()) ui.Element {
+	mdlWhen(fn != nil, func() { e.Children(fn) })
+	return e
 }
-func mdlNoShrink(fn func()) ui.Element { return ui.Box().Style(style.NoShrink(true)).Children(fn) }
-func mdlGrow() ui.Element              { return ui.Box().Style(style.Grow(1)) }
-func mdlCenter(w, h float32, attrs ...style.Attr) ui.Element {
-	return ui.Box().Style(append([]style.Attr{style.Width(w), style.Height(h), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)}, attrs...)...)
+func mdlMinRow(h, g float32, fn func()) ui.Element { return fillRow(g, fn).Style(sy.MinHeight(h)) }
+func mdlFillCol(g float32, fn func()) ui.Element   { return mdlCol(g, fn, fillMin0) }
+func mdlStartRow(g float32, fn func()) ui.Element {
+	return mdlKids(ui.Row().Style(sy.Gap(g), fillMin0, sy.Align(sy.Start)), fn)
 }
-func mdlIcon(svg func() *ui.SVG, sz float32, c style.Color) ui.Element {
-	return design.Icon(svg).Style(style.Width(sz), style.Height(sz), style.NoShrink(true), style.TextColor(c))
+func mdlEndRow(g, h float32, fn func()) ui.Element {
+	return mdlKids(ui.Row().Style(sy.Align(sy.Center), sy.Gap(g), noShrink, sy.MinHeight(h), mdlJustEnd), fn)
 }
-func mdlIfTip(el ui.Element, txt string, size float32) {
-	design.TooltipIfTruncated(el, txt, txt, size, false)
+func mdlCol(g float32, fn func(), a ...sy.Attr) ui.Element {
+	return mdlKids(ui.Column().Style(append([]sy.Attr{sy.Gap(g)}, a...)...), fn)
 }
-func mdlTipVis(el ui.Element, tip string) ui.Element {
-	mdlWhen(tip != "", func() { design.TooltipVisual(el, tip) })
-	return el
+func mdlTxt(s string, sz float32, w sy.Weight, c sy.Color, a ...sy.Attr) ui.Element {
+	return ui.Text(s).Style(append([]sy.Attr{sy.FontSize(sz), sy.FontWeight(w), sy.TextColor(c)}, a...)...)
 }
-func mdlTip(el ui.Element, txt string) ui.Element {
-	mdlWhen(txt != "", func() { design.Tooltip(el, txt) })
-	return el
+func mdlT(s string, sz float32, w int, c sy.Color, tab, mid bool, a ...sy.Attr) ui.Element {
+	return pick(mid, truncTextMiddleNoFocus, truncTextNoFocus)(s, sz, w, c, tab).Style(a...)
 }
-func mdlWhen(ok bool, fn func()) {
-	if ok {
-		fn()
+func mdlIcon(svg func() *ui.SVG, sz float32, c sy.Color) ui.Element {
+	return design.Icon(svg).Style(sy.Width(sz), sy.Height(sz), noShrink, sy.TextColor(c))
+}
+func mdlChev(sz float32, c sy.Color) ui.Element                       { return mdlIcon(remixicon.ChevronRight, sz, c) }
+func mdlIfTip(e ui.Element, s string, z float32)                      { design.TooltipIfTruncated(e, s, s, z, false) }
+func mdlTipVis(e ui.Element, s string)                                { mdlWhen(s != "", func() { design.TooltipVisual(e, s) }) }
+func mdlTip(e ui.Element, s string)                                   { mdlWhen(s != "", func() { design.Tooltip(e, s) }) }
+func mdlIsEngineTaskKind(k string) bool                               { return isEngineDownloadKind(k) || k == "engine_install" }
+func mdlHasCPU(v string) bool                                         { return slices.Contains(core.ComputeBackendList(v), "cpu") }
+func mdlBadge(k string, st design.StateKind, b badgeStyle) ui.Element { return smBadge(tr(k), st, b) }
+func mdlTag(s string) ui.Element                                      { return smBadge(s, mdlSN, badgeSoft) }
+func mdlRev(k string, show bool, fn func())                           { collapseReveal(k, show, 0, fn) }
+func mdlRevTop(k string, show bool, fn func()) {
+	collapseRevealPadded(k, show, collapseSpacing{Top: design.TokensOf().Space.Inset.NestedY}, fn)
+}
+func mdlSunk(fn func()) {
+	sunkenColumn(design.TokensOf().Space.Inset.NestedY, design.TokensOf().Space.Inset.NestedX, design.TokensOf().Space.Rel.Atomic, fn)
+}
+func mdlChatBtn(lbl, aria string, dis bool, fn func()) {
+	tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, lbl).Label(aria).Style(mdlNoShr).Disabled(dis).OnClick(fn)
+}
+func mdlFn(ok bool, fn func()) func()              { return pick(ok, fn, nil) }
+func mdlStyle(e ui.Element, ok bool, a ...sy.Attr) { mdlWhen(ok, func() { e.Style(a...) }) }
+func mdlCall(f func())                             { pick(f != nil, f, func() {})() }
+func mdlWhen(ok bool, fn func())                   { mdlCall(mdlFn(ok, fn)) }
+func mdlIf(ok bool, a, b func())                   { mdlCall(pick(ok, a, b)) }
+func mdlInitMap[K comparable, V any](m *map[K]V)   { mdlWhen(*m == nil, func() { *m = map[K]V{} }) }
+func mdlAddIf[T any](d *[]T, ok bool, v T)         { mdlWhen(ok, func() { *d = append(*d, v) }) }
+func mdlPosInt64(p *int64) int64                   { return max(int64(0), mdlDeref(p)) }
+func mdlDeref[T any](p *T) (v T)                   { mdlWhen(p != nil, func() { v = *p }); return v }
+func mdlFirst[T any](a []T) (v T)                  { mdlWhen(len(a) > 0, func() { v = a[0] }); return v }
+func mdlPtr[T any](v T) *T                         { return &v }
+func mdlCond[T any](ok bool, fn func() T) (v T)    { mdlWhen(ok, func() { v = fn() }); return v }
+func (s *viewState) mdlNav(p string) func()        { return func() { s.navigateTo(p, ""); s.notify() } }
+func mdlDo(f ...func()) func()                     { return func() { mdlEach(f, mdlCall) } }
+func mdlCanonNode(id string) string                { return cmp.Or(mdlTrim(id), core.LocalNodeID) }
+func mdlHoverBg(el ui.Element, rest sy.Color) ui.Element {
+	return applyHoverPressBg(el, rest, design.TokensOf().Color.SurfaceHover, design.TokensOf().Color.SurfacePressed, false)
+}
+func mdlHoverXBtn(key, lbl, tip string, sz, icoSz float32, restBg, icoFg sy.Color, dis bool, onClick func()) {
+	t := design.TokensOf()
+	p, btn := t.Color.FgPrimary, ui.Box().Style(sy.Width(sz), sy.Height(sz), noShrink, centerXY, sy.Radius(t.Radius.Full)).Key(key).Group().Role(ui.RoleButton).Focusable().Label(lbl).Disabled(dis)
+	icoS := sy.Of(sy.Width(icoSz), sy.Height(icoSz), sy.TextColor(icoFg), sy.GroupHover(sy.TextColor(p)), sy.GroupPressed(sy.TextColor(p)))
+	mdlTipVis(mdlHoverBg(btn, restBg).Children(func() { design.Icon(remixicon.X).Style(icoS) }).OnClick(onClick), tip)
+}
+func mdlBuildAutoInstallable(remote bool, plat string, b core.EnginePlatformBuild) bool {
+	return pick(remote, remoteEngineBuildInstallable(b, plat), b.CanDirectDownloadOn(plat) || b.CanManagedVenvInstallOn(plat) || (b.AcquireMode == core.EngineAcquireManagedSetup && (b.Platform == plat || b.Platform == "any")))
+}
+func (s *viewState) mdlTargetCatalog(rem bool, n core.NodeSnapshot) (string, []core.EngineFamilyCatalog, bool) {
+	if rem {
+		return nodeTargetPlatform(n), s.remoteEngineFamilies(n), nodePrefersCUDA(n)
+	}
+	return s.downloadsHostPlatform(), s.engineCatalogRegistry().Families(), s.localPrefersCUDA()
+}
+func (s *viewState) mdlLatestNode(n core.NodeSnapshot) core.NodeSnapshot {
+	l, ok := s.findNode(n.Record.NodeID)
+	return pick(ok, l, n)
+}
+func mdlBtnW(v mdlBtnV, sz design.ControlSize, lbl string) float32 {
+	m := design.TactileButtonMetricsFor(sz)
+	return float32(math.Ceil(float64(cachedMeasureTextWidth(lbl, m.LabelSize, 600, false)))) + tactileButtonHorizontalChrome(v, m) + 2
+}
+func mdlIconGrow(g float32, a sy.Alignment, icon, body func()) ui.Element {
+	return ui.Row().Style(mdlFill0, sy.Align(a), sy.Gap(g)).Children(mdlDo(icon, func() { vGrow(design.TokensOf().Space.Rel.Atomic, body) }))
+}
+func mdlMap[A, B any](a []A, fn func(A) B) []B {
+	return mdlFilterMap(a, func(x A) (B, bool) { return fn(x), true })
+}
+func mdlFind[T any](a []T, fn func(T) bool) (v T, ok bool) {
+	i := slices.IndexFunc(a, fn)
+	mdlWhen(i >= 0, func() { v, ok = a[i], true })
+	return
+}
+func mdlFilterMap[A, B any](a []A, fn func(A) (B, bool)) (out []B) {
+	for _, x := range a {
+		y, ok := fn(x)
+		mdlAddIf(&out, ok, y)
+	}
+	return
+}
+func mdlEach[T any](a []T, fn func(T)) {
+	for _, x := range a {
+		fn(x)
 	}
 }
-func mdlInitMap[K comparable, V any](m *map[K]V) {
-	if *m == nil {
-		*m = map[K]V{}
-	}
+func mdlAsync[T any](s *viewState, ok bool, mark func(), fetch func() T, apply func(T)) {
+	bg := mdlDo(mark, func() { go func() { v := fetch(); s.updateViewIfActive(func() { apply(v) }) }() })
+	mdlWhen(ok, func() { mdlIf(!s.mdlHasUI(), func() { apply(fetch()) }, mdlFn(s.ctx == nil || s.ctx.Err() == nil, bg)) })
 }
-func mdlAddIf[T any](dst *[]T, ok bool, v T) {
-	if ok {
-		*dst = append(*dst, v)
+func (s *viewState) mdlCheckedForTarget(rem bool, n core.NodeSnapshot) (r, p []mdlEng) {
+	if rem {
+		return core.ProjectNodeRegistry(n).Engines, nil
 	}
+	mdlEach(s.registry.Engines, func(raw mdlEng) {
+		e, st := s.localEngineAssetForCompat(raw), s.eligibility(raw.Name).State
+		ok := e.Name != "" && st == core.EngineCheckEligible
+		mdlAddIf(pick(ok, &r, &p), ok || st != core.EngineCheckIneligible, e)
+	})
+	return
 }
-func mdlPosInt64(p *int64) int64 {
-	if p != nil && *p > 0 {
-		return *p
-	}
-	return 0
-}
-func (s *viewState) mdlNav(page string) func() { return func() { s.navigateTo(page, ""); s.notify() } }
-func mdlDivList[T any](items []T, fn func(T)) {
-	for i, it := range items {
-		mdlWhen(i > 0, func() { cardDivider() })
-		fn(it)
+func mdlDiv() { cardDivider() }
+func mdlDivList[T any](a []T, fn func(T)) {
+	for i, it := range a {
+		mdlDo(mdlFn(i > 0, mdlDiv), func() { fn(it) })()
 	}
 }
 func nonEmptyStrings(items ...string) []string {
-	var out []string
-	for _, s := range items {
-		mdlAddIf(&out, strings.TrimSpace(s) != "", strings.TrimSpace(s))
-	}
-	return out
+	return mdlFilterMap(items, func(s string) (string, bool) { s = mdlTrim(s); return s, s != "" })
 }
-func mdlWellRow(key, label string, selected bool) ui.Element {
+func mdlWellRow(key, lbl string, sel bool) ui.Element {
 	t := design.TokensOf()
-	attrs := []style.Attr{style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Cursor(style.CursorPointer)}
-	if selected {
-		attrs = append(attrs, style.Background(t.Color.AccentSelection))
-		mdlWhen(currentPreferences().HighContrast, func() { attrs = append(attrs, style.BorderWidth(1), style.BorderColor(t.Color.Accent)) })
-	} else {
-		attrs = append(attrs, style.Background(style.Transparent), style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed)))
-	}
-	return ui.Column().Key(key).Style(attrs...).Role(ui.RoleButton).Focusable().Label(label)
+	return ui.Column().Key(key).Style(fillMin0, sy.Gap(t.Space.Rel.Atomic), sy.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), sy.Cursor(sy.CursorPointer), hoverSelStyle(sel), styleIf(sel && currentPreferences().HighContrast, border1(t.Color.Accent))).Role(ui.RoleButton).Focusable().Label(lbl)
 }
-
-// --- Hardware status & engine summary ---
-
 func (s *viewState) sidebarHardwareRow() {
-	t, isRemote, node, reg, dev := design.TokensOf(), s.remoteView(), s.activeNode(), s.activeRegistry(), s.activeDevice()
-	snapshot, parseError := parseDeviceSnapshot(dev.Snapshot)
-	summary := s.hardwareCompactSummary(snapshot, parseError)
-	if isRemote {
-		summary = cmp.Or(s.nodeHardwareLabel(node), summary)
-		mdlWhen(reg.DiskFreeBytes != nil, func() {
-			summary += " · " + trf("nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*reg.DiskFreeBytes))
-		})
+	t, isRem, node, reg, dev := design.TokensOf(), s.remoteView(), s.activeNode(), s.activeRegistry(), s.activeDevice()
+	g, c, ty := t.Space.Rel, t.Color, t.Type
+	snap, parseErr := parseDeviceSnapshot(dev.Snapshot)
+	sum := pick(isRem, cmp.Or(s.nodeHardwareLabel(node), s.hardwareCompactSummary(snap, parseErr)), s.hardwareCompactSummary(snap, parseErr))
+	mdlWhen(isRem && reg.DiskFreeBytes != nil, func() { sum += " · " + trf("nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*reg.DiskFreeBytes)) })
+	badges := pick(isRem && !node.Online, []mdlHwBadge{{k: "nodes.lib.hw_cached", d: mdlSN}}, nil)
+	mdlWhen(!(isRem && !node.Online) && !reg.ScanIncomplete && reg.ModelError == nil, func() {
+		as := registryTaskAssets(reg)
+		mdlAddIf(&badges, !as.engine, mdlHwBadge{"library.hw.missing_engine", "library.hw.go_engines", "engines", mdlSW})
+		mdlAddIf(&badges, !as.model, mdlHwBadge{"library.hw.missing_model", "common.action.download_model", "models", mdlSW})
+		mdlAddIf(&badges, len(badges) == 0, mdlHwBadge{k: "library.hw.ready", d: mdlSS})
+	})
+	hasErr := parseErr != nil || (!isRem && s.device.LastError != nil && !s.suppressOutdatedCLIError(s.device.LastError))
+	kind, hwHint := pick(hasErr, mdlSD, pick(!hasErr && slices.ContainsFunc(badges, func(b mdlHwBadge) bool { return b.d == mdlSW }), mdlSW, mdlSS)), cmp.Or(hardwarePrimaryBrandHint(snap.object("hardware")), sum)
+	lead := func(hov bool) {
+		renderBrandHardwareIcon(hwHint, 15, remixicon.Cpu, pick(hasErr, mdlStateCol(kind), pick(hov || s.libraryHwExpanded, c.FgPrimary, c.FgSecondary)))
 	}
-	type hwBadge struct {
-		key, action, page string
-		kind              design.StateKind
-	}
-	var badges []hwBadge
-	if isRemote && !node.Online {
-		badges = []hwBadge{{key: "nodes.lib.hw_cached", kind: design.StateNeutral}}
-	} else if !reg.ScanIncomplete && reg.ModelError == nil {
-		assets := registryTaskAssets(reg)
-		mdlAddIf(&badges, !assets.engine, hwBadge{"library.hw.missing_engine", "library.hw.go_engines", "engines", design.StateWarning})
-		mdlAddIf(&badges, !assets.model, hwBadge{"library.hw.missing_model", "common.action.download_model", "models", design.StateWarning})
-		mdlAddIf(&badges, len(badges) == 0, hwBadge{key: "library.hw.ready", kind: design.StateSuccess})
-	}
-	hasErr := parseError != nil || (!isRemote && s.device.LastError != nil && !s.suppressOutdatedCLIError(s.device.LastError))
-	hasWarn := !hasErr && slices.ContainsFunc(badges, func(b hwBadge) bool { return b.kind == design.StateWarning })
-	kind, hwHint := pick(hasErr, design.StateDanger, pick(hasWarn, design.StateWarning, design.StateSuccess)), cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), summary)
 	s.sidebarStatusRow(sidebarStatusSpec{
-		key: "sidebar-hardware-status", label: summary, ariaLabel: tr("library.hw.title") + " · " + summary,
-		dot: hasErr || hasWarn, kind: kind, highlight: hasErr, progress: -1, popWidth: currentTheme().Space(96), open: &s.libraryHwExpanded,
-		leadingWith: func(hovered bool) {
-			renderBrandHardwareIcon(hwHint, 15, remixicon.Cpu, pick(hasErr, design.TokensOf().State.ForKind(kind), pick(hovered || s.libraryHwExpanded, t.Color.FgPrimary, t.Color.FgSecondary)))
-		},
+		key: "sidebar-hardware-status", label: sum, ariaLabel: tr("library.hw.title") + " · " + sum,
+		dot: hasErr || kind == mdlSW, kind: kind, highlight: hasErr, progress: -1, popWidth: currentTheme().Space(96), open: &s.libraryHwExpanded, leadingWith: lead,
 		pop: func(close func()) {
 			verticalFadeScrollBleed("library-hw-popover-scroll", 420, tr("library.hw.title"), t.Card.Padding, func() {
-				mdlFillCol(t.Space.Rel.Tight, func() {
-					fillRow(t.Space.Rel.Tight, func() {
-						renderBrandHardwareIcon(hwHint, 15, remixicon.Cpu, design.TokensOf().State.ForKind(design.StateActive))
-						truncTextMiddle(summary, t.Type.Body, 700, t.Color.FgPrimary, true).Style(style.Grow(1))
-						mdlWhen(!isRemote, func() { s.libraryDeviceRefreshButton(tr("device.action.refresh")) })
+				goSet, refB := s.withNotify(s.openGeneralSettings), func(k string) func() { return func() { s.libraryDeviceRefreshButton(tr(k)) } }
+				actP := func(rk, sk string) func() { return mdlDo(refB(rk), func() { button(tr(sk)).OnClick(goSet) }) }
+				mdlFillCol(g.Tight, func() {
+					fillRow(g.Tight, func() {
+						renderBrandHardwareIcon(hwHint, 15, remixicon.Cpu, mdlStateCol(mdlSA))
+						truncTextMiddle(sum, ty.Body, 700, c.FgPrimary, true).Style(mdlGrow1)
+						mdlWhen(!isRem, refB("device.action.refresh"))
 					})
-					hWrap(t.Space.Rel.Atomic, func() {
+					hWrap(g.Atomic, func() {
 						for _, b := range badges {
-							smBadge(tr(b.key), b.kind, badgeSoft)
-							mdlWhen(b.action != "", func() {
-								pg := b.page
-								ghostButton(tr(b.action)).OnClick(func() { s.navigateTo(pg, ""); close(); s.notify() })
-							})
+							mdlBadge(b.k, b.d, badgeSoft)
+							mdlWhen(b.a != "", func() { ghostButton(tr(b.a)).OnClick(s.withNotify(func() { s.navigateTo(b.p, ""); close() })) })
 						}
-					}).Key("library-hw-badges").Style(style.MinWidth(0), style.MinHeight(t.Control.MD))
-					mdlFillCol(t.Space.Rel.Tight, func() {
-						if snapshot != nil && parseError == nil {
-							if hw := pick(isRemote, nodeHardware(snapshot), snapshot.object("hardware")); !isRemote || len(hw) > 0 {
-								s.renderProcessInterferenceNotice(pick(isRemote, "sidebar-hw-interference-remote", "sidebar-hw-interference-local"), true, snapshot, sidebarInterferenceMaxShown, false)
-								if specs := collectDeviceHardwareSpecs(hw, true); len(specs) > 0 {
-									items := make([]factGridItem, len(specs))
-									for i, sp := range specs {
-										items[i] = factGridItem{Label: sp.label, Value: sp.value, Leading: sp.icon}
-									}
-									factGridWell(items, factGridOptions{MaxCols: 2, MinColWidth: 140})
-								}
+					}).Key("library-hw-badges").Style(mdlMin0, sy.MinHeight(t.Control.MD))
+					mdlFillCol(g.Tight, func() {
+						if hw := pick(isRem, nodeHardware(snap), snap.object("hardware")); snap != nil && parseErr == nil && (!isRem || len(hw) > 0) {
+							s.renderProcessInterferenceNotice(pick(isRem, "sidebar-hw-interference-remote", "sidebar-hw-interference-local"), true, snap, sidebarInterferenceMaxShown, false)
+							if specs := collectDeviceHardwareSpecs(hw, true); len(specs) > 0 {
+								factGridWell(mdlMap(specs, func(p hardwareSpecItem) factGridItem {
+									return factGridItem{Label: p.label, Value: p.value, Leading: p.icon}
+								}), factGridOptions{MaxCols: 2, MinColWidth: 140})
 							}
 						}
-						if isRemote {
-							return
+						if !isRem {
+							errorRecoveryBanner(pick(s.suppressOutdatedCLIError(s.device.LastError), (*mdlErr)(nil), s.device.LastError), actP("common.retry", "common.action.go_settings"))
+							mdlIf(parseErr != nil, func() {
+								noticeBanner(noticeBannerOptions{Kind: mdlSD, Message: tr("device.error.unreadable_snapshot"), Actions: actP("device.action.recollect", "device.action.check_settings")})
+							}, mdlFn(snap == nil && s.device.LastError == nil && !s.device.Refreshing, func() { secondaryCaption(tr("library.hw.summary_uncollected")) }))
 						}
-						goSettings := func() { s.openGeneralSettings(); s.notify() }
-						errorRecoveryBanner(pick(s.suppressOutdatedCLIError(s.device.LastError), (*core.ApiError)(nil), s.device.LastError), func() {
-							s.libraryDeviceRefreshButton(tr("common.retry"))
-							button(tr("common.action.go_settings")).OnClick(goSettings)
-						})
-						if parseError != nil {
-							noticeBanner(noticeBannerOptions{Kind: design.StateDanger, Message: tr("device.error.unreadable_snapshot"), Actions: func() {
-								s.libraryDeviceRefreshButton(tr("device.action.recollect"))
-								button(tr("device.action.check_settings")).OnClick(goSettings)
-							}})
-						} else {
-							mdlWhen(snapshot == nil && s.device.LastError == nil && !s.device.Refreshing, func() { secondaryCaption(tr("library.hw.summary_uncollected")) })
-						}
-					}).Key("library-hw-details").Style(style.MinHeight(180), sizeHeightTransition())
+					}).Key("library-hw-details").Style(sy.MinHeight(180), sizeHeightTransition())
 				}).Key("library-hw-popover")
 			})
 		},
 	})
 }
-func (s *viewState) hardwareCompactSummary(snapshot deviceObject, parseError error) string {
-	if snapshot == nil || parseError != nil {
-		return tr("library.hw.title")
-	}
-	hw, missing := snapshot.object("hardware"), tr("common.unknown")
+func (s *viewState) hardwareCompactSummary(snap deviceObject, parseErr error) string {
+	hw, m := snap.object("hardware"), tr("common.unknown")
 	cpu, mem := deviceMeasurementFor(hw, "cpu_model", false), deviceBytesFor(hw["memory_total_bytes"])
-	return cmp.Or(joinParts(nonEmptyStrings(pick(cpu != missing, cpu, ""), pick(mem != missing, mem, ""))), tr("library.hw.title"))
+	return cmp.Or(pick(snap != nil && parseErr == nil, joinNonEmptyParts(pick(cpu != m, cpu, ""), pick(mem != m, mem, "")), ""), tr("library.hw.title"))
 }
-func (s *viewState) libraryDeviceRefreshButton(label string) {
-	refreshIconButton(label, s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice(); s.notify() })
+func (s *viewState) libraryDeviceRefreshButton(lbl string) {
+	refreshIconButton(lbl, s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(s.withNotify(s.refreshDevice))
 }
-func modelRowButton(render func(func() *ui.SVG, string) ui.Element, icon func() *ui.SVG, label, modelName, reason string, onClick func()) {
-	if reason != "" {
-		iconButtonWithTooltip(reason, func() ui.Element { return render(icon, "").Label(label + " · " + modelName).Disabled(true) })
-		return
-	}
-	btn := mdlTipVis(render(icon, "").Label(label+" · "+modelName), label)
-	mdlWhen(onClick != nil, func() { btn.OnClick(onClick) })
+func modelRowButton(render func(func() *ui.SVG, string) ui.Element, ico func() *ui.SVG, lbl, modelName, rsn string, onClick func()) {
+	mk := func() ui.Element { return render(ico, "").Label(lbl + " · " + modelName) }
+	mdlIf(rsn != "", func() { iconButtonWithTooltip(rsn, func() ui.Element { return mk().Disabled(true) }) }, func() {
+		b := mk()
+		mdlTipVis(b, lbl)
+		mdlWhen(onClick != nil, func() { b.OnClick(onClick) })
+	})
 }
-func (s *viewState) engineBadgeState(engine core.EngineAsset) (string, design.StateKind) {
-	if b, ok := engineCheckBadgeMap[s.eligibility(engine.Name).State]; ok {
-		return l10n.TR(b.key), b.kind
-	}
-	return l10n.TR("engine.badge.unknown"), design.StateNeutral
+func (s *viewState) engineBadgeState(e core.EngineAsset) (string, design.StateKind) {
+	st := s.eligibility(e.Name).State
+	return mdlTR(pick(st == core.EngineCheckEligible, "engine.badge.eligible", pick(st == core.EngineCheckChecking, "engine.badge.checking", pick(st == core.EngineCheckIneligible, "common.unavailable", "engine.badge.unknown")))), pick(st == core.EngineCheckEligible, mdlSS, pick(st == core.EngineCheckChecking, mdlSA, pick(st == core.EngineCheckIneligible, mdlSD, mdlSN)))
 }
 func (s *viewState) engineFit() string {
 	if !s.checks.Supported && len(s.registry.Engines) > 0 {
-		return l10n.TR("common.cli_outdated_verify_hint")
+		return mdlTR("common.cli_outdated_verify_hint")
 	}
-	counts, families := map[string]int{}, map[string]struct{}{}
-	for _, e := range s.registry.Engines {
-		families[core.EngineFamilyKey(e.Family, e.Name)] = struct{}{}
-		counts[s.eligibility(e.Name).State]++
-	}
-	eligible, ineligible, fams, checking := counts[core.EngineCheckEligible], counts[core.EngineCheckIneligible], len(families), s.checks.Checking
-	grouped, unverified := fams > 0 && len(s.registry.Engines) > fams, max(0, len(s.registry.Engines)-eligible-ineligible)
-	key := "engine.fit." + pick(grouped, "grouped_", "") + pick(checking == 0 && ineligible == 0 && eligible > 0, "available_only", pick(checking > 0, "checking", "summary"))
-	summary := l10n.TRf(key, "families", strconv.Itoa(fams), "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
-	return pick(checking == 0 && unverified > 0, summary+" · "+l10n.TRf("engine.fit.unverified_part", "count", strconv.Itoa(unverified)), summary)
+	cnt, fams := map[string]int{}, map[string]struct{}{}
+	mdlEach(s.registry.Engines, func(e mdlEng) {
+		fams[core.EngineFamilyKey(e.Family, e.Name)] = struct{}{}
+		cnt[s.eligibility(e.Name).State]++
+	})
+	el, inel, nf, chk := cnt[core.EngineCheckEligible], cnt[core.EngineCheckIneligible], len(fams), s.checks.Checking
+	k := "engine.fit." + pick(nf > 0 && len(s.registry.Engines) > nf, "grouped_", "") + pick(chk == 0 && inel == 0 && el > 0, "available_only", pick(chk > 0, "checking", "summary"))
+	sum, unv := mdlTRf(k, "families", strconv.Itoa(nf), "eligible", strconv.Itoa(el), "ineligible", strconv.Itoa(inel)), max(0, len(s.registry.Engines)-el-inel)
+	return pick(chk == 0 && unv > 0, sum+" · "+mdlTRf("engine.fit.unverified_part", "count", strconv.Itoa(unv)), sum)
 }
 func (s *viewState) refreshAssetsAction() {
-	if s.refreshing || s.busy || s.service == nil {
-		return
-	}
-	s.refreshing = true
-	_ = s.service.RefreshAssets()
-	_ = s.service.RefreshDevice()
-	go s.service.VerifyEngines()
-	go s.refresh(true)
+	r1, r2 := func() { s.refreshing = true; _ = s.service.RefreshAssets(); _ = s.service.RefreshDevice() }, func() { go s.service.VerifyEngines(); go s.refresh(true) }
+	mdlWhen(!s.refreshing && !s.busy && s.service != nil, mdlDo(r1, r2))
 }
-
-// --- Model engine inventory, recommendation & compare dialog ---
-
-type modelEngineInventory struct {
-	ready, pending, builds []core.EngineAsset
-	releases               map[string]string
-}
-type modelEngineChoices struct {
-	ready, install []core.EngineAsset
-	releases       map[string]string
-	checking       bool
-	checkingEngine *core.EngineAsset
-	evidence       core.ModelEvidenceSummary
-}
-type modelEngineKey struct{ node, path, name string }
-
 func (s *viewState) localEngineAssetForCompat(eng core.EngineAsset) core.EngineAsset {
 	if eng.Name == "" {
 		return eng
 	}
 	el := s.eligibility(eng.Name)
-	mdlWhen(el.State == core.EngineCheckEligible, func() {
-		eng.Family, eng.Backend = cmp.Or(eng.Family, el.Family), cmp.Or(core.BackendFromEligibility(el), eng.Backend)
-	})
+	ok := el.State == core.EngineCheckEligible
+	eng.Family, eng.Backend = pick(ok, cmp.Or(eng.Family, el.Family), eng.Family), pick(ok, cmp.Or(core.BackendFromEligibility(el), eng.Backend), eng.Backend)
 	return core.EngineWithVerifiedVersion(eng, el)
 }
-func (s *viewState) modelNinferBuildIDForTarget(remote bool, node core.NodeSnapshot) string {
-	snapshot, _ := parseDeviceSnapshot(pick(remote, node.DeviceSnapshot.Snapshot, s.device.Snapshot))
-	buildFor := func(gpu deviceObject) string {
-		return starterNinferEngineIDForGPU(&core.StarterRecommendationGPU{Name: gpu.valueWithMissing("name", ""), ComputeCap: gpu.valueWithMissing("compute_capability", "")})
+func (s *viewState) modelNinferBuildIDForTarget(rem bool, node core.NodeSnapshot) string {
+	snap, _ := parseDeviceSnapshot(pick(rem, node.DeviceSnapshot.Snapshot, s.device.Snapshot))
+	bg := func(g deviceObject) string {
+		return starterNinferEngineIDForGPU(&core.StarterRecommendationGPU{Name: g.valueWithMissing("name", ""), ComputeCap: g.valueWithMissing("compute_capability", "")})
 	}
-	if id := buildFor(snapshot.object("starter_recommendation").object("gpu")); id != "" {
-		return id
-	}
-	for _, device := range nodeHardware(snapshot).object("gpu").list("devices") {
-		if id := buildFor(deviceItem(device)); id != "" {
-			return id
-		}
-	}
-	return pick(remote, starterNinferEngineIDForGPU(&core.StarterRecommendationGPU{Name: node.Record.HardwareSummary}), "")
+	dev, ok := mdlFind(nodeHardware(snap).object("gpu").list("devices"), func(d any) bool { return bg(deviceItem(d)) != "" })
+	return cmp.Or(bg(snap.object("starter_recommendation").object("gpu")), pick(ok, bg(deviceItem(dev)), pick(rem, starterNinferEngineIDForGPU(&core.StarterRecommendationGPU{Name: node.Record.HardwareSummary}), "")))
 }
-func engineForBuild(family string, rel core.EngineRelease, build core.EnginePlatformBuild) core.EngineAsset {
-	return core.EngineAsset{Family: family, Version: rel.Version, Distribution: rel.Distribution, Name: build.ID, IsDefault: rel.Recommended, Backend: core.DetectEngineBackend(core.EngineBackendQuery{Family: family, Variant: build.Variant, Platform: build.Platform})}
+func engineForBuild(fam string, rel core.EngineRelease, b core.EnginePlatformBuild) mdlEng {
+	return mdlEng{Family: fam, Version: rel.Version, Distribution: rel.Distribution, Name: b.ID, IsDefault: rel.Recommended, Backend: core.DetectEngineBackend(core.EngineBackendQuery{Family: fam, Variant: b.Variant, Platform: b.Platform})}
 }
 func (s *viewState) modelEngineInventory(engines []core.EngineAsset) modelEngineInventory {
-	inv, remote, node := modelEngineInventory{releases: map[string]string{}}, s.remoteView(), s.activeNode()
+	inv, rem, node := modelEngineInventory{releases: map[string]string{}}, s.remoteView(), s.activeNode()
 	inv.ready, inv.pending = s.checkedStandaloneEngines(engines)
-	platform, families, cuda := s.downloadsHostPlatform(), s.engineCatalogRegistry().Families(), s.localPrefersCUDA()
-	mdlWhen(remote, func() {
-		platform, families, cuda = nodeTargetPlatform(node), s.remoteEngineFamilies(node), nodePrefersCUDA(node)
-	})
+	plat, families, cuda := s.mdlTargetCatalog(rem, node)
 	for _, fam := range families {
-		if fam.ExternalApp {
-			continue
-		}
-		wantID := ""
-		mdlWhen(fam.ID == "ninfer" && platform == "windows/amd64", func() { wantID = s.modelNinferBuildIDForTarget(remote, node) })
-		for _, rel := range fam.Releases {
-			builds := slices.DeleteFunc(rel.BuildsForPlatform(platform), func(b core.EnginePlatformBuild) bool {
-				if (fam.ID == "ninfer" && b.ID != wantID) || (isCUDAEngineBuild(b) && !(cuda || wantID != "") && !slices.Contains(core.ComputeBackendList(b.Variant), "cpu")) {
-					return true
-				}
-				return pick(remote, !remoteEngineBuildInstallable(b, platform), pick(b.AcquireMode == core.EngineAcquireManualArchive || b.AcquireMode == core.EngineAcquireExternalPage, b.PrimaryURL() == "", !(b.CanDirectDownloadOn(platform) || b.CanManagedVenvInstallOn(platform) || b.AcquireMode == core.EngineAcquireManagedSetup)))
+		wantID := pick(fam.ID == "ninfer" && plat == "windows/amd64", s.modelNinferBuildIDForTarget(rem, node), "")
+		for _, rel := range pick(fam.ExternalApp, nil, fam.Releases) {
+			bs := slices.DeleteFunc(rel.BuildsForPlatform(plat), func(b core.EnginePlatformBuild) bool {
+				return (fam.ID == "ninfer" && b.ID != wantID) || (isCUDAEngineBuild(b) && !(cuda || wantID != "") && !mdlHasCPU(b.Variant)) || pick(rem, !remoteEngineBuildInstallable(b, plat), pick(b.AcquireMode == core.EngineAcquireManualArchive || b.AcquireMode == core.EngineAcquireExternalPage, b.PrimaryURL() == "", !(b.CanDirectDownloadOn(plat) || b.CanManagedVenvInstallOn(plat) || b.AcquireMode == core.EngineAcquireManagedSetup)))
 			})
-			if len(builds) > 0 {
-				if build := pickEngineBuildForIDPref(wantID, builds, cuda); remote || !s.isCatalogEngineBuildInstalled(fam.ID, rel, build, platform) {
-					inv.builds, inv.releases[build.ID] = append(inv.builds, engineForBuild(fam.ID, rel, build)), rel.ID
-				}
-			}
+			mdlWhen(len(bs) > 0, func() {
+				b := pickEngineBuildForIDPref(wantID, bs, cuda)
+				mdlWhen(rem || !s.isCatalogEngineBuildInstalled(fam.ID, rel, b, plat), func() { inv.builds, inv.releases[b.ID] = append(inv.builds, engineForBuild(fam.ID, rel, b)), rel.ID })
+			})
 		}
 	}
 	return inv
 }
-func (s *viewState) openModelEngineInstall(eng core.EngineAsset, releaseID string) {
+func (s *viewState) openModelEngineInstall(eng mdlEng, relID string) {
 	if s.remoteView() {
 		st := s.remoteEngineUI()
-		st.drawerStableOnly, st.selectedRelease[eng.Family], st.selectedBuild[eng.Family] = false, releaseID, eng.Name
+		st.drawerStableOnly, st.selectedRelease[eng.Family], st.selectedBuild[eng.Family] = false, relID, eng.Name
 		s.openEngineInstallDrawer(eng.Family, true)
 		return
 	}
 	st := s.ensureDownloadsUI()
 	st.drawerStableOnly = false
-	st.openEngineDrawer(eng.Family, releaseID, s.downloadsHostPlatform(), eng.Name)
+	st.openEngineDrawer(eng.Family, relID, s.downloadsHostPlatform(), eng.Name)
 }
-func modelEngineLabel(eng core.EngineAsset) string {
-	return strings.TrimSpace(engineFamilyTitle(eng.Family, eng.Name) + " " + core.EngineVariantLabel(eng))
+func modelEngineLabel(e core.EngineAsset) string {
+	return mdlTrim(engineFamilyTitle(e.Family, e.Name) + " " + core.EngineVariantLabel(e))
 }
-func (s *viewState) isEngineChecking(engName string) bool {
-	st := s.eligibility(engName).State
+func (s *viewState) isEngineChecking(n string) bool {
+	st := s.eligibility(n).State
 	return st == core.EngineCheckChecking || (st == core.EngineCheckUnknown && s.engineVerifyPending)
 }
 func (s *viewState) modelEngineKey(m core.ModelAsset) modelEngineKey {
 	return modelEngineKey{s.activeNodeID(), m.Path, m.Name}
 }
-func (ch modelEngineChoices) speed(eng core.EngineAsset) core.EngineSpeedRecord {
-	return ch.evidence.RecommendationRecord(eng)
+func (ch modelEngineChoices) speed(e core.EngineAsset) core.EngineSpeedRecord {
+	return ch.evidence.RecommendationRecord(e)
 }
 func (ch modelEngineChoices) reason(m core.ModelAsset, e core.EngineAsset, entry *core.CatalogEntry) string {
 	return pick(core.IsPrismOnlyGGUF(m), tr("models.card.prism_required"), pick(entry != nil && entry.Family == e.Family, tr("models.card.catalog_engine"), pick(len(ch.ready)+len(ch.install) == 1, tr("models.card.only_engine"), trf("models.card.supports_format", "format", core.ModelFormatLabel(m.Format)))))
 }
-func (s *viewState) modelEngineChoices(model core.ModelAsset, inv modelEngineInventory) modelEngineChoices {
-	evidence := s.modelEngineEvidence(model)
-	ch, seen := modelEngineChoices{releases: inv.releases, evidence: evidence}, map[string]bool{}
-	collect := func(dst *[]core.EngineAsset, list []core.EngineAsset, ev core.ModelEvidenceSummary) {
-		for _, eng := range core.RankedModelEngines(model, list, ev) {
-			mdlWhen(!seen[eng.Family], func() { *dst, seen[eng.Family] = append(*dst, eng), true })
+func (s *viewState) modelEngineChoices(m mdlModel, inv modelEngineInventory) modelEngineChoices {
+	ev, seen := s.modelEngineEvidence(m), map[string]bool{}
+	ch := modelEngineChoices{releases: inv.releases, evidence: ev}
+	col := func(d *[]mdlEng, list []mdlEng, e core.ModelEvidenceSummary) {
+		mdlEach(core.RankedModelEngines(m, list, e), func(x mdlEng) { mdlWhen(!seen[x.Family], func() { *d, seen[x.Family] = append(*d, x), true }) })
+	}
+	col(&ch.ready, inv.ready, ev)
+	for _, e := range inv.pending {
+		if core.CompatibleStandaloneEngine(m, e) {
+			seen[cmp.Or(e.Family, "llama-cpp")] = true
+			mdlWhen(s.isEngineChecking(e.Name), func() { ch.checking, ch.checkingEngine = true, cmp.Or(ch.checkingEngine, mdlPtr(e)) })
 		}
 	}
-	collect(&ch.ready, inv.ready, evidence)
-	for _, eng := range inv.pending {
-		if core.CompatibleStandaloneEngine(model, eng) {
-			seen[cmp.Or(eng.Family, "llama-cpp")] = true
-			if s.isEngineChecking(eng.Name) {
-				ch.checking = true
-				mdlWhen(ch.checkingEngine == nil, func() { cand := eng; ch.checkingEngine = &cand })
-			}
-		}
-	}
-	mdlWhen(len(ch.ready) > 0 || !ch.checking, func() { collect(&ch.install, inv.builds, core.ModelEvidenceSummary{}) })
+	mdlWhen(len(ch.ready) > 0 || !ch.checking, func() { col(&ch.install, inv.builds, core.ModelEvidenceSummary{}) })
 	return ch
 }
 func (s *viewState) selectedModelEngine(m core.ModelAsset, opts []design.NativeSelectOption[string]) string {
-	if name := s.modelLibrary.enginePicks[s.modelEngineKey(m)]; name != "" && hasSelectOption(opts, name) {
-		return name
-	}
-	return firstStandaloneEngine(opts)
+	name := s.modelLibrary.enginePicks[s.modelEngineKey(m)]
+	return pick(name != "" && hasSelectOption(opts, name), name, mdlFirst(opts).Value)
 }
-func (s *viewState) cardEngine(m core.ModelAsset, ch modelEngineChoices) (core.EngineAsset, bool) {
-	key := s.modelEngineKey(m)
-	if name := s.modelLibrary.enginePicks[key]; name != "" {
-		if idx := slices.IndexFunc(ch.ready, func(e core.EngineAsset) bool { return e.Name == name }); idx >= 0 {
-			return ch.ready[idx], true
+func (s *viewState) cardEngine(m mdlModel, ch modelEngineChoices) (mdlEng, bool) {
+	k := s.modelEngineKey(m)
+	name := s.modelLibrary.enginePicks[k]
+	if eng, ok := mdlFind(ch.ready, func(e mdlEng) bool { return name != "" && e.Name == name }); ok {
+		return eng, true
+	}
+	mdlWhen(name != "", func() { delete(s.modelLibrary.enginePicks, k) })
+	return mdlFirst(pick(len(ch.ready) > 0, ch.ready, ch.install)), false
+}
+func (s *viewState) renderModelEngines(m mdlModel, ch modelEngineChoices, entry *core.CatalogEntry) {
+	mdlWhen(m.Available, func() {
+		t, mk, rem, cw := design.TokensOf(), installedModelKey(m), s.remoteView(), estimatedContentWidth()
+		g, in, c, ty, infoFg, bm := t.Space.Rel, t.Space.Inset, t.Color, t.Type, mdlStateFg(mdlSI), design.TactileButtonMetricsFor(mdlMD)
+		pad, sh := bm.IconSize+bm.IconGap+bm.PaddingX+bm.IconPaddingX+bm.Border*2, max(float32(72), g.Tight*2+max(squareIconButtonSize(), ty.Body)+g.Atomic+captionLineHeight()+2)
+		slotW := func(l string) float32 {
+			return max(squareIconButtonSize(), float32(math.Ceil(float64(cachedMeasureTextWidth(trf("models.card.launch", "engine", l), bm.LabelSize, 600, false))))+pad)
 		}
-		delete(s.modelLibrary.enginePicks, key)
-	}
-	return pick(len(ch.ready) > 0, ch.ready, ch.install)[0], false
-}
-func modelEngineLaunchSlotWidth(engineLabel string) float32 {
-	m := design.TactileButtonMetricsFor(design.SizeMD)
-	return max(squareIconButtonSize(), float32(math.Ceil(float64(cachedMeasureTextWidth(trf("models.card.launch", "engine", engineLabel), m.LabelSize, 600, false))))+m.IconSize+m.IconGap+m.PaddingX+m.IconPaddingX+m.Border*2)
-}
-func modelEngineWellMinHeight(title, engLabel string) float32 {
-	t := design.TokensOf()
-	singleH := max(float32(72), t.Space.Rel.Tight*2+max(squareIconButtonSize(), t.Type.Body)+t.Space.Rel.Atomic+captionLineHeight()+2)
-	if innerW := estimatedContentWidth(); engLabel != "" && innerW > 0 && innerW < max(float32(178), 22+boldStableWidth(title, t.Type.Body))+t.Space.Rel.Tight+modelEngineLaunchSlotWidth(engLabel)+t.Space.Rel.Group*2 {
-		return max(singleH, singleH+t.Space.Rel.Tight+t.Control.MD)
-	}
-	return singleH
-}
-
-func (s *viewState) renderModelEngines(m core.ModelAsset, ch modelEngineChoices, entry *core.CatalogEntry) {
-	if !m.Available {
-		return
-	}
-	t, modelKey, remote := design.TokensOf(), installedModelKey(m), s.remoteView()
-	wellAttrs := func(minH float32, justify style.Attr, bg style.Color) []style.Attr {
-		return []style.Attr{style.MinWidth(0), style.MinHeight(minH), justify, style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Inset), style.Background(bg)}
-	}
-	mdlFillCol(t.Space.Rel.Group, func() {
-		if len(ch.ready)+len(ch.install) == 0 {
-			candLabel, candTitle := "", ""
-			mdlWhen(ch.checking && ch.checkingEngine != nil, func() {
-				candLabel = modelEngineLabel(*ch.checkingEngine)
-				candTitle = trf("models.card.recommended_engine", "engine", candLabel)
-			})
-			fillRow(t.Space.Rel.Tight, func() {
-				vGrow(t.Space.Rel.Atomic, func() {
-					pick(ch.checking, func() ui.Element {
-						return inlineBadge(tr("engine.badge.checking"), design.StateActive, badgeOptions{Size: design.SizeSM, Live: true})
-					}, func() ui.Element { return secondaryCaption(tr("models.card.no_compatible_engine")) })()
-				}).Style(style.Align(style.Start))
-				mdlWhen(!remote, func() {
-					ui.Row().Key("model-engine-action-"+modelKey).Style(style.NoShrink(true), style.MinHeight(t.Control.MD), style.Justify(style.End), style.Align(style.Center)).Children(func() { s.renderModelStandalonePrimaryAction(m, ch.checking) })
-				})
-			}).Key("model-engine-well-" + modelKey).Style(wellAttrs(modelEngineWellMinHeight(candTitle, candLabel), style.Justify(style.SpaceBetween), pick(ch.checking, t.Color.AccentSubtleBg, t.Color.Sunken))...)
-			return
+		minTitW := func(ti string) float32 { return max(float32(178), 22+boldStableWidth(ti, ty.Body)) }
+		wellH := func(ti, l string) float32 {
+			return pick(l != "" && cw > 0 && cw < minTitW(ti)+g.Tight+slotW(l)+g.Group*2, max(sh, sh+g.Tight+t.Control.MD), sh)
 		}
-		e, manual := s.cardEngine(m, ch)
-		installed, engLabel, rowState := len(ch.ready) > 0, modelEngineLabel(e), ""
-		title := trf(pick(manual, "models.card.selected_engine", pick(installed, "models.card.recommended_engine", "models.card.recommend_install")), "engine", engLabel)
-		mdlWhen(!remote, func() { rowState, _, _, _, _ = s.standaloneRowState(m) })
-		hWrap(t.Space.Rel.Tight, func() {
-			vGrow(t.Space.Rel.Atomic, func() {
-				mdlTipVis(fillRow(t.Space.Rel.Tight, func() {
-					renderBrandEngineIcon(e.Family, 16, design.StateScale(design.StateInfo).Fg)
-					ui.Text(title).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(design.StateScale(design.StateInfo).Fg), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-				}), computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
-				if speed := ch.speed(e).TokensPerSecond; installed && speed > 0 {
-					full := trf("models.card.measured", "rate", fmt.Sprintf("%.1f", speed))
-					if idx := slices.IndexFunc(ch.ready, func(o core.EngineAsset) bool { return o.Family != e.Family && ch.speed(o).TokensPerSecond > 0 }); idx >= 0 {
-						full += fmt.Sprintf("  %s %.1f tok/s", modelEngineLabel(ch.ready[idx]), ch.speed(ch.ready[idx]).TokensPerSecond)
-					}
-					var txtEl ui.Element
-					tooltipOnParentIfTruncated(fillRow(0, func() {
-						txtEl = captionNum(full).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-					}), txtEl, full, t.Type.Caption, 400)
-				} else {
-					reason := ch.reason(m, e, entry)
-					mdlIfTip(secondaryCaption(reason).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle(), reason, t.Type.Caption)
-				}
-			}).Style(style.MinWidth(max(178, 22+boldStableWidth(title, t.Type.Body))), style.MaxWidth(style.Percent(100)))
-			actionAttrs := append([]style.Attr{style.NoShrink(true), style.MinHeight(t.Control.MD), style.Justify(style.End), style.Align(style.Center)}, pick(installed, []style.Attr{style.MinWidth(modelEngineLaunchSlotWidth(engLabel))}, nil)...)
-			ui.Row().Key("model-engine-action-" + modelKey).Style(actionAttrs...).Children(func() {
-				switch {
-				case !remote && rowState != "" && (installed || rowState != "failed"):
-					s.renderModelStandalonePrimaryAction(m, installed || ch.checking)
-				case !installed:
-					mdlTipVis(sizedIconLabelButton(design.ButtonPrimary, design.SizeMD, buttonIconLeading, remixicon.Download, trf("models.card.install_engine", "engine", engLabel)).Style(style.AlignSelf(style.Center)).Label(trf("models.card.install_engine_label", "engine", engLabel, "model", m.Name)).Disabled(!s.activeNodeOnline() || s.busy), computeBackendChoiceLabel(engLabel+" "+core.EngineDisplayVersion(e), e.Backend)).OnClick(func() { s.openModelEngineInstall(e, ch.releases[e.Name]); s.notify() })
-				default:
-					reason, text := pick(remote, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), ""))), trf("models.card.launch", "engine", engLabel)
-					mdlTipVis(sizedIconLabelButton(design.ButtonPrimary, design.SizeMD, buttonIconLeading, remixicon.Play, text).Style(style.AlignSelf(style.Center)).Label(tr(pick(remote, "nodes.lib.serve_on_node", "common.start"))+" · "+m.Name).Description(cmp.Or(reason, text)).Disabled(reason != "" || s.busy || !s.activeNodeOnline()), reason).OnClick(func() {
-						pick(remote, func() { s.openServiceParamsDrawerForModel(m); s.navigateTo("services", "") }, func() { s.requestStandaloneStart(m, false) })()
-						s.notify()
-					})
-				}
-			})
-		}).Key("model-engine-well-" + modelKey).Style(wellAttrs(modelEngineWellMinHeight(title, pick(installed, engLabel, "")), style.Justify(style.End), t.Color.AccentSubtleBg)...)
-		var badgeBuilders []func()
-		var hiddenLabels []string
-		for i, alt := range append(slices.Clone(ch.ready), ch.install...) {
-			if alt.Name == e.Name {
-				continue
+		baseW := sy.Of(mdlMin0, sy.Padding(in.NestedY, in.NestedX), sy.Radius(t.Radius.Inset))
+		mdlFillCol(g.Group, func() {
+			if len(ch.ready)+len(ch.install) == 0 {
+				hasCE := ch.checking && ch.checkingEngine != nil
+				cl, ct := mdlCond(hasCE, func() string { return modelEngineLabel(*ch.checkingEngine) }), ""
+				mdlWhen(hasCE, func() { ct = trf("models.card.recommended_engine", "engine", cl) })
+				chkB, noE, pAct := func() { inlineBadge(tr("engine.badge.checking"), mdlSA, badgeOptions{Size: mdlSM, Live: true}) }, func() { secondaryCaption(tr("models.card.no_compatible_engine")) }, func() { s.renderModelStandalonePrimaryAction(m, ch.checking) }
+				act := func() { mdlEndRow(0, t.Control.MD, pAct).Key("model-engine-action-" + mk) }
+				fillRow(g.Tight, mdlDo(func() { vGrow(g.Atomic, pick(ch.checking, chkB, noE)).Style(sy.Align(sy.Start)) }, mdlFn(!rem, act))).Key("model-engine-well-"+mk).Style(baseW, sy.MinHeight(wellH(ct, cl)), mdlSpBet, sy.Background(pick(ch.checking, c.AccentSubtleBg, c.Sunken)))
+				return
 			}
-			eng, ready, lbl := alt, i < len(ch.ready), modelEngineLabel(alt)
-			mdlAddIf(&hiddenLabels, len(badgeBuilders) >= 2, lbl)
-			badgeBuilders = append(badgeBuilders, pick(ready, func() { engineBadge(lbl, eng.Family, design.StateNeutral, 400) }, func() { smBadge(lbl, design.StateNeutral, badgeOutline) }))
-		}
-		if len(badgeBuilders) == 0 {
-			return
-		}
-		label := tr("models.card.compare")
-		hWrap(t.Space.Rel.Atomic, func() {
-			capBadges(badgeBuilders, 2, strings.Join(hiddenLabels, tr("common.list_separator")))
-			mdlGrow()
-			secondaryCaption(label).Style(style.SingleLine(true))
-			mdlIcon(remixicon.ChevronRight, 13, t.Color.FgTertiary).Role(ui.RoleNone)
-		}).Style(style.MinWidth(0), style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), style.Radius(t.Radius.Control), style.Cursor(style.CursorPointer), style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed))).Role(ui.RoleButton).Focusable().Label(label + " · " + m.Name).OnClick(func() { s.modelLibrary.compareKey, s.modelLibrary.compareOpen = s.modelEngineKey(m), true; s.notify() })
-	}).Key("model-engine-section-" + modelKey)
-}
-
-func (s *viewState) modelEngineDialog() {
-	c, st, title := ui.Current(), &s.modelLibrary, tr("models.card.compare")
-	var m core.ModelAsset
-	var ch modelEngineChoices
-	if st.compareOpen {
-		m, _ = s.findModelAsset(st.compareKey.name)
-		if !m.Available || s.modelEngineKey(m) != st.compareKey || s.selected != "models" || s.modelsTab != modelsTabInstalled {
-			st.compareOpen = false
-		} else {
-			ch = s.modelEngineChoices(m, s.modelEngineInventory(s.activeRegistry().Engines))
-			mdlWhen(len(ch.ready)+len(ch.install) == 0, func() { st.compareOpen = false })
-		}
-	}
-	studioDialog(&st.compareOpen, design.DialogOptions{Label: title}, func(panel ui.Element) {
-		if len(ch.ready)+len(ch.install) == 0 {
-			return
-		}
-		selected, manual := s.cardEngine(m, ch)
-		panel.Style(style.Width(c.Theme().Space(122)), style.MaxWidth(style.Percent(92)))
-		design.DialogScrollScaffold("model-engine-comparison", func() { heading(title, 2); secondaryCaption(m.Name).Style(style.MaxLines(2)) }, func() {
-			cardInsetWell(mdlFillCol(0, func() {
-				rowIdx := 0
-				renderRow := func(e core.EngineAsset, sel, rec, install bool) {
-					mdlWhen(rowIdx > 0, func() { cardDivider() })
-					rowIdx++
-					t, label := design.TokensOf(), modelEngineLabel(e)
-					text := pick(rec, trf(pick(install, "models.card.recommend_install", "models.card.recommended_engine"), "engine", label), label)
-					row := mdlWellRow("compare-"+e.Name, trf(pick(install, "models.card.install_engine", "models.card.select_engine"), "engine", label), sel)
-					mdlWhen(install, func() { row.Disabled(!s.activeNodeOnline() || s.busy) })
-					mdlWhen(!install, func() { row.Checked(sel) })
-					row.Children(func() {
-						hCenter(t.Space.Rel.Tight, func() {
-							renderBrandEngineIcon(e.Family, 16, t.Color.FgSecondary)
-							ui.Text(text).Style(style.Grow(1), style.MinWidth(0), style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(pick(rec, design.StateScale(design.StateInfo).Fg, t.Color.FgPrimary)))
-							actCol := pick(sel, design.StateScale(design.StateInfo).Fg, t.Color.FgSecondary)
-							hShrink(t.Space.Rel.Atomic, func() {
-								mdlWhen(sel || install, func() { mdlIcon(pick(sel, remixicon.Check, remixicon.Download), 14, actCol) })
-								ui.Text(tr(pick(sel, "models.card.chosen", pick(install, "models.card.needs_install", "models.card.choose")))).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(actCol))
-							})
-						}).Style(style.Width(style.Fill))
-						hWrap(t.Space.Rel.Atomic, func() {
-							secondaryCaption(joinParts(nonEmptyStrings(core.EngineDisplayVersion(e), core.ComputeBackendLabel(s.engineComputeBackend(e)), pick(!install, tr("downloads.badge.installed"), "")))).Style(style.Grow(1), style.FontFeatures("tnum"))
-							if rec := ch.speed(e); !install && rec.TokensPerSecond > 0 {
-								captionNum(trf("models.card.measured", "rate", fmt.Sprintf("%.1f", rec.TokensPerSecond))).Style(style.FontWeight(600))
-							}
-						})
-					}).OnClick(func() {
-						if install {
-							s.openModelEngineInstall(e, ch.releases[e.Name])
-						} else {
-							mdlWhen(!sel, func() { setMap(&st.enginePicks, st.compareKey, e.Name) })
-						}
-						st.compareOpen = false
-						s.notify()
-					})
+			e, manual := s.cardEngine(m, ch)
+			inst, engLbl, rs := len(ch.ready) > 0, modelEngineLabel(e), ""
+			title := trf(pick(manual, "models.card.selected_engine", pick(inst, "models.card.recommended_engine", "models.card.recommend_install")), "engine", engLbl)
+			mdlWhen(!rem, func() { rs, _, _, _, _ = s.standaloneRowState(m) })
+			hWrap(g.Tight, func() {
+				vGrow(g.Atomic, func() {
+					mdlTipVis(fillRow(g.Tight, mdlDo(func() { renderBrandEngineIcon(e.Family, 16, infoFg) }, func() { mdlTxt(title, ty.Body, 600, infoFg, mdlGrow0, mdlOneLn).TruncateMiddle() })), computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
+					if sp := ch.speed(e).TokensPerSecond; inst && sp > 0 {
+						full := trf("models.card.measured", "rate", mdlFmt("%.1f", sp))
+						o, ok := mdlFind(ch.ready, func(o mdlEng) bool { return o.Family != e.Family && ch.speed(o).TokensPerSecond > 0 })
+						mdlWhen(ok, func() { full += mdlFmt("  %s %.1f tok/s", modelEngineLabel(o), ch.speed(o).TokensPerSecond) })
+						var el ui.Element
+						tooltipOnParentIfTruncated(fillRow(0, func() { el = captionNum(full).Style(growMin0, mdlOneLn).TruncateMiddle() }), el, full, ty.Caption, 400)
+					} else {
+						rsn := ch.reason(m, e, entry)
+						mdlIfTip(secondaryCaption(rsn).Style(mdlOneLine).TruncateMiddle(), rsn, ty.Caption)
+					}
+				}).Style(sy.MinWidth(minTitW(title)), mdlFullW)
+				actRow := mdlEndRow(0, t.Control.MD, func() {
+					if !rem && rs != "" && (inst || rs != "failed") {
+						s.renderModelStandalonePrimaryAction(m, inst || ch.checking)
+					} else if !inst {
+						mdlTipVis(sizedIconLabelButton(mdlBP, mdlMD, buttonIconLeading, remixicon.Download, trf("models.card.install_engine", "engine", engLbl)).Style(mdlSelfC).Label(trf("models.card.install_engine_label", "engine", engLbl, "model", m.Name)).Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.withNotify(func() { s.openModelEngineInstall(e, ch.releases[e.Name]) })), computeBackendChoiceLabel(engLbl+" "+core.EngineDisplayVersion(e), e.Backend))
+					} else {
+						rsn, txt, goRem := pick(rem, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), ""))), trf("models.card.launch", "engine", engLbl), func() { s.openServiceParamsDrawerForModel(m); s.navigateTo("services", "") }
+						mdlTipVis(sizedIconLabelButton(mdlBP, mdlMD, buttonIconLeading, remixicon.Play, txt).Style(mdlSelfC).Label(tr(pick(rem, "nodes.lib.serve_on_node", "common.start"))+" · "+m.Name).Description(cmp.Or(rsn, txt)).Disabled(rsn != "" || s.busy || !s.activeNodeOnline()).OnClick(s.withNotify(func() { mdlIf(rem, goRem, func() { s.requestStandaloneStart(m, false) }) })), rsn)
+					}
+				}).Key("model-engine-action-" + mk)
+				mdlStyle(actRow, inst, sy.MinWidth(slotW(engLbl)))
+			}).Key("model-engine-well-"+mk).Style(baseW, sy.MinHeight(wellH(title, pick(inst, engLbl, ""))), mdlJustEnd, sy.Background(c.AccentSubtleBg))
+			bBs, hid := []func(){}, []string{}
+			for i, a := range append(slices.Clone(ch.ready), ch.install...) {
+				if a.Name != e.Name {
+					eng, lbl := a, modelEngineLabel(a)
+					mdlAddIf(&hid, len(bBs) >= 2, lbl)
+					bBs = append(bBs, pick(i < len(ch.ready), func() { engineBadge(lbl, eng.Family, mdlSN, 400) }, func() { smBadge(lbl, mdlSN, badgeOutline) }))
 				}
-				for i, e := range append(slices.Clone(ch.ready), ch.install...) {
-					ins := i >= len(ch.ready)
-					renderRow(e, !ins && selected.Name == e.Name, i == 0, ins)
-				}
-			}))
-		}, func() {
-			dialogActionsRow(func() {
-				button(tr("common.close")).OnClick(func() { st.compareOpen = false; s.notify() })
-				mdlWhen(manual, func() {
-					primaryButton(tr("models.card.follow")).OnClick(func() { delete(st.enginePicks, st.compareKey); st.compareOpen = false; s.notify() })
-				})
+			}
+			mdlWhen(len(bBs) > 0, func() {
+				lbl := tr("models.card.compare")
+				bL, bR := func() { capBadges(bBs, 2, strings.Join(hid, tr("common.list_separator"))); mdlGrow() }, func() { secondaryCaption(lbl).Style(mdlOneLn); mdlChev(13, c.FgTertiary).Role(ui.RoleNone) }
+				hWrap(g.Atomic, mdlDo(bL, bR)).Style(mdlMin0, sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.Control), sy.Cursor(sy.CursorPointer), sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed))).Role(ui.RoleButton).Focusable().Label(lbl + " · " + m.Name).OnClick(s.withNotify(func() { s.modelLibrary.compareKey, s.modelLibrary.compareOpen = s.modelEngineKey(m), true }))
 			})
+		}).Key("model-engine-section-" + mk)
+	})
+}
+func (s *viewState) modelEngineDialog() {
+	cl, st, title, m, ch := ui.Current(), &s.modelLibrary, tr("models.card.compare"), mdlModel{}, modelEngineChoices{}
+	mdlWhen(st.compareOpen, func() {
+		m, _ = s.findModelAsset(st.compareKey.name)
+		ok := m.Available && s.modelEngineKey(m) == st.compareKey && s.selected == "models" && s.modelsTab == modelsTabInstalled
+		mdlWhen(ok, func() { ch = s.modelEngineChoices(m, s.modelEngineInventory(s.activeRegistry().Engines)) })
+		mdlWhen(!ok || len(ch.ready)+len(ch.install) == 0, func() { st.compareOpen = false })
+	})
+	studioDialog(&st.compareOpen, design.DialogOptions{Label: title}, func(panel ui.Element) {
+		mdlWhen(len(ch.ready)+len(ch.install) > 0, func() {
+			selected, manual := s.cardEngine(m, ch)
+			t, all := design.TokensOf(), append(slices.Clone(ch.ready), ch.install...)
+			g, c, ty, infoFg := t.Space.Rel, t.Color, t.Type, mdlStateFg(mdlSI)
+			panel.Style(sy.Width(cl.Theme().Space(122)), sy.MaxWidth(sy.Percent(92)))
+			hdr, cls, fol := mdlDo(func() { heading(title, 2) }, func() { secondaryCaption(m.Name).Style(sy.MaxLines(2)) }), s.flagClick(&st.compareOpen, false), s.withNotify(func() { delete(st.enginePicks, st.compareKey); st.compareOpen = false })
+			ftr := mdlDo(func() { button(tr("common.close")).OnClick(cls) }, mdlFn(manual, func() { primaryButton(tr("models.card.follow")).OnClick(fol) }))
+			design.DialogScrollScaffold("model-engine-comparison", hdr, func() {
+				cardInsetWell(mdlFillCol(0, func() {
+					for i, eng := range all {
+						mdlWhen(i > 0, mdlDiv)
+						e, ins, rec := eng, i >= len(ch.ready), i == 0
+						sel, lbl := !ins && selected.Name == e.Name, modelEngineLabel(e)
+						txt, actC, actLbl, sp := pick(rec, trf(pick(ins, "models.card.recommend_install", "models.card.recommended_engine"), "engine", lbl), lbl), pick(sel, infoFg, c.FgSecondary), tr(pick(sel, "models.card.chosen", pick(ins, "models.card.needs_install", "models.card.choose"))), ch.speed(e)
+						row := mdlWellRow("compare-"+e.Name, trf(pick(ins, "models.card.install_engine", "models.card.select_engine"), "engine", lbl), sel)
+						mdlIf(ins, func() { row.Disabled(!s.activeNodeOnline() || s.busy) }, func() { row.Checked(sel) })
+						meta, spS := joinNonEmptyParts(core.EngineDisplayVersion(e), core.ComputeBackendLabel(s.engineComputeBackend(e)), pick(!ins, tr("downloads.badge.installed"), "")), mdlCond(!ins && sp.TokensPerSecond > 0, func() string { return trf("models.card.measured", "rate", mdlFmt("%.1f", sp.TokensPerSecond)) })
+						aIco := mdlFn(sel || ins, func() { mdlIcon(pick(sel, remixicon.Check, remixicon.Download), 14, actC) })
+						rTop := mdlDo(func() { renderBrandEngineIcon(e.Family, 16, c.FgSecondary) }, func() { mdlTxt(txt, ty.Body, 600, pick(rec, infoFg, c.FgPrimary), mdlGrow0) }, func() { hShrink(g.Atomic, mdlDo(aIco, func() { mdlTxt(actLbl, ty.Caption, 600, actC) })) })
+						rBot := mdlDo(func() { secondaryCaption(meta).Style(mdlGrow1, mdlTnum) }, mdlFn(spS != "", func() { captionNum(spS).Style(sy.FontWeight(600)) }))
+						act := pick(ins, func() { s.openModelEngineInstall(e, ch.releases[e.Name]) }, mdlFn(!sel, func() { setMap(&st.enginePicks, st.compareKey, e.Name) }))
+						row.Children(mdlDo(func() { hCenter(g.Tight, rTop).Style(mdlFill) }, func() { hWrap(g.Atomic, rBot) })).OnClick(s.withNotify(func() { mdlCall(act); st.compareOpen = false }))
+					}
+				}))
+			}, func() { dialogActionsRow(ftr) })
 		})
 	})
 }
-
-// --- Model card metadata, homepages, shells & installed model cards ---
-
-type modelHomepageLink struct{ URL, SourceLabel string }
-
-func formatModelBrandArch(arch string) string {
-	return cmp.Or(modelBrandCanon[strings.ToLower(strings.TrimSpace(arch))], strings.TrimSpace(arch))
+func formatModelBrandArch(a string) string {
+	return cmp.Or(modelBrandCanon[strings.ToLower(mdlTrim(a))], mdlTrim(a))
 }
-func modelSourceInfo(rawURL string) (label, key string) {
+func modelSourceInfo(rawURL string) (string, string) {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" {
-		return "", ""
-	}
-	host := strings.ToLower(u.Host)
-	return pick(strings.Contains(host, "huggingface.co"), "Hugging Face", pick(strings.Contains(host, "modelscope.cn"), "ModelScope", u.Host)),
-		pick(strings.Contains(host, "huggingface.co"), core.DownloadSourceHuggingFace, pick(strings.Contains(host, "modelscope.cn"), core.DownloadSourceModelScope, ""))
+	h := mdlCond(err == nil && u.Host != "", func() string { return strings.ToLower(u.Host) })
+	hf, ms := strings.Contains(h, "huggingface.co"), strings.Contains(h, "modelscope.cn")
+	return pick(h == "", "", pick(hf, "Hugging Face", pick(ms, "ModelScope", u.Host))), pick(hf, core.DownloadSourceHuggingFace, pick(ms, core.DownloadSourceModelScope, ""))
 }
-func appendModelHomepageLink(links []modelHomepageLink, rawURL, sourceLabel string) []modelHomepageLink {
-	cleanURL := strings.TrimSpace(rawURL)
-	if cleanURL == "" {
-		return links
-	}
-	hostLbl, sourceKey := modelSourceInfo(cleanURL)
-	normURL := strings.TrimRight(strings.ToLower(cleanURL), "/")
-	if slices.ContainsFunc(links, func(ex modelHomepageLink) bool {
+func appendModelHomepageLink(links []modelHomepageLink, rawURL, srcLbl string) []modelHomepageLink {
+	clean := mdlTrim(rawURL)
+	hostLbl, srcKey := modelSourceInfo(clean)
+	norm := strings.TrimRight(strings.ToLower(clean), "/")
+	dup := clean == "" || slices.ContainsFunc(links, func(ex modelHomepageLink) bool {
 		_, k := modelSourceInfo(ex.URL)
-		return strings.TrimRight(strings.ToLower(ex.URL), "/") == normURL || (sourceKey != "" && k == sourceKey)
-	}) {
-		return links
-	}
-	return append(links, modelHomepageLink{cleanURL, cmp.Or(sourceLabel, hostLbl)})
-}
-func modelCatalogHomepages(entry core.CatalogEntry, preferredSource string) []modelHomepageLink {
-	var links []modelHomepageLink
-	addRepo := func(raw, fallback string) {
-		if repo := modelCatalogRepoURL(raw); repo != "" {
-			lbl, _ := modelSourceInfo(repo)
-			links = appendModelHomepageLink(links, repo, cmp.Or(fallback, lbl))
-		}
-	}
-	activeURL, activeLabel := modelCatalogSource(entry, preferredSource)
-	addRepo(activeURL, activeLabel)
-	addRepo(entry.URL, "")
-	mdlWhen(len(links) == 0, func() { addRepo(entry.URL, "Hugging Face") })
-	mdlWhen(entry.MirrorURL != "", func() { addRepo(entry.MirrorURL, modelCatalogMirrorLabel(entry)) })
-	mdlWhen(len(links) == 0 && entry.HomepageURL != "", func() {
-		lbl, _ := modelSourceInfo(entry.HomepageURL)
-		links = appendModelHomepageLink(links, entry.HomepageURL, lbl)
+		return strings.TrimRight(strings.ToLower(ex.URL), "/") == norm || (srcKey != "" && k == srcKey)
 	})
-	return links
+	return pick(dup, links, append(links, modelHomepageLink{clean, cmp.Or(srcLbl, hostLbl)}))
+}
+func mdlAddRepoLink(links *[]modelHomepageLink, raw, fb string) {
+	r := modelCatalogRepoURL(raw)
+	l, _ := modelSourceInfo(r)
+	mdlWhen(r != "", func() { *links = appendModelHomepageLink(*links, r, cmp.Or(fb, l)) })
+}
+func modelCatalogHomepages(e core.CatalogEntry, pref string) (links []modelHomepageLink) {
+	u, l := modelCatalogSource(e, pref)
+	mdlAddRepoLink(&links, u, l)
+	mdlAddRepoLink(&links, e.URL, "")
+	mdlWhen(len(links) == 0, func() { mdlAddRepoLink(&links, e.URL, "Hugging Face") })
+	mdlAddRepoLink(&links, e.MirrorURL, modelCatalogMirrorLabel(e))
+	hl, _ := modelSourceInfo(e.HomepageURL)
+	mdlWhen(len(links) == 0 && e.HomepageURL != "", func() { links = appendModelHomepageLink(links, e.HomepageURL, hl) })
+	return
 }
 func normalizeModelCatalogLookupKey(v string) string {
-	for _, key := range []string{"downloads.model.title_suffix.gguf", "downloads.model.title_suffix.directory", "downloads.model.title_suffix.ninfer"} {
-		v = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(v, l10n.TR(key)), l10n.T(l10n.LanguageZhHans, key)), l10n.T(l10n.LanguageEn, key))
+	for _, k := range []string{"downloads.model.title_suffix.gguf", "downloads.model.title_suffix.directory", "downloads.model.title_suffix.ninfer"} {
+		v = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(v, mdlTR(k)), l10n.T(l10n.LanguageZhHans, k)), l10n.T(l10n.LanguageEn, k))
 	}
-	v = strings.ToLower(strings.TrimSpace(v))
-	for _, suf := range []string{".gguf", ".ninfer", " (directory model)", " (ninfer container)"} {
-		v = strings.TrimSuffix(v, suf)
-	}
-	return strings.TrimSpace(v)
+	v = strings.ToLower(mdlTrim(v))
+	mdlEach([]string{".gguf", ".ninfer", " (directory model)", " (ninfer container)"}, func(s string) { v = strings.TrimSuffix(v, s) })
+	return mdlTrim(v)
 }
-func (s *viewState) matchCatalogEntryForModel(m core.ModelAsset) (core.CatalogEntry, bool) {
+func (s *viewState) matchCatalogEntryForModel(m mdlModel) (core.CatalogEntry, bool) {
 	cands := [2]string{normalizeModelCatalogLookupKey(m.Name), normalizeModelCatalogLookupKey(remotePathBase(m.Path))}
-	for _, entry := range core.Catalog() {
-		if entry.Kind != core.CatalogModel || (m.Format != "" && modelCatalogFormat(entry) != m.Format) {
-			continue
-		}
-		titleKey, urlKey := normalizeModelCatalogLookupKey(modelCatalogTitle(entry)), ""
-		if u, err := url.Parse(entry.URL); err == nil && u.Path != "" {
-			urlKey = normalizeModelCatalogLookupKey(path.Base(u.Path))
-		}
-		if slices.ContainsFunc(cands[:], func(c string) bool { return c != "" && (c == titleKey || c == urlKey) }) {
-			return entry, true
-		}
-	}
-	return core.CatalogEntry{}, false
+	return mdlFind(core.Catalog(), func(e core.CatalogEntry) bool {
+		u, err := url.Parse(e.URL)
+		tk, uk := normalizeModelCatalogLookupKey(modelCatalogTitle(e)), mdlCond(err == nil && u.Path != "", func() string { return normalizeModelCatalogLookupKey(path.Base(u.Path)) })
+		return e.Kind == core.CatalogModel && (m.Format == "" || modelCatalogFormat(e) == m.Format) && slices.ContainsFunc(cands[:], func(c string) bool { return c != "" && (c == tk || c == uk) })
+	})
 }
-func (s *viewState) installedModelHomepagesFor(isRemote bool, node core.NodeSnapshot, m core.ModelAsset, preferredSource string) (links []modelHomepageLink, matched *core.CatalogEntry) {
-	addSrc := func(rawURL string) {
-		if repo := modelCatalogRepoURL(rawURL); repo != "" {
-			lbl, _ := modelSourceInfo(repo)
-			links = appendModelHomepageLink(links, repo, lbl)
-		}
-		mdlWhen(matched == nil, func() {
-			if entry, ok := core.CatalogEntryByURL(rawURL); ok {
-				matched = &entry
-			}
-		})
+func (s *viewState) installedModelHomepagesFor(isRem bool, node core.NodeSnapshot, m mdlModel, pref string) (links []modelHomepageLink, matched *core.CatalogEntry) {
+	addSrc := func(raw string) {
+		mdlAddRepoLink(&links, raw, "")
+		mdlWhen(matched == nil, func() { e, ok := core.CatalogEntryByURL(raw); mdlWhen(ok, func() { matched = &e }) })
 	}
+	norm := func(r string) string { return strings.TrimRight(strings.ReplaceAll(mdlTrim(r), `\`, "/"), "/") }
 	addSrc(m.SourceURL)
-	if isRemote && len(links) == 0 {
-		norm := func(r string) string {
-			return strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(r), `\`, "/"), "/")
-		}
+	if isRem && len(links) == 0 {
 		a := norm(m.Path)
 		for i := len(node.Downloads) - 1; i >= 0; i-- {
-			task, o := node.Downloads[i], norm(node.Downloads[i].OutPath)
-			samePath := a != "" && o != "" && (strings.EqualFold(a, o) || pick(len(o) >= 2 && o[1] == ':', strings.HasPrefix(strings.ToLower(a), strings.ToLower(o)+"/"), strings.HasPrefix(a, o+"/")))
-			if task.Kind == "model" && task.State == "done" && samePath && modelCatalogRepoURL(task.SourceURL) != "" {
-				addSrc(task.SourceURL)
+			tk, o := node.Downloads[i], norm(node.Downloads[i].OutPath)
+			if same := a != "" && o != "" && (strings.EqualFold(a, o) || pick(len(o) >= 2 && o[1] == ':', strings.HasPrefix(strings.ToLower(a), strings.ToLower(o)+"/"), strings.HasPrefix(a, o+"/"))); tk.Kind == "model" && tk.State == "done" && same && modelCatalogRepoURL(tk.SourceURL) != "" {
+				addSrc(tk.SourceURL)
 				break
 			}
 		}
-	} else if !isRemote {
-		for _, task := range s.downloads {
-			mdlWhen(task.Kind == "model" && modelAssetMatchesOutDir(m.Path, task.OutDir), func() { addSrc(task.SourceUrl); addSrc(task.RequestedSourceUrl) })
+	} else if !isRem {
+		for _, tk := range s.downloads {
+			mdlWhen(tk.Kind == "model" && modelAssetMatchesOutDir(m.Path, tk.OutDir), func() { addSrc(tk.SourceUrl); addSrc(tk.RequestedSourceUrl) })
 		}
 	}
-	if matched == nil {
-		if entry, ok := s.matchCatalogEntryForModel(m); ok {
-			matched = &entry
-		}
-	}
-	mdlWhen(matched != nil, func() {
-		for _, link := range modelCatalogHomepages(*matched, preferredSource) {
-			links = appendModelHomepageLink(links, link.URL, link.SourceLabel)
-		}
-	})
-	return links, matched
+	mdlWhen(matched == nil, func() { e, ok := s.matchCatalogEntryForModel(m); mdlWhen(ok, func() { matched = &e }) })
+	addL := func(l modelHomepageLink) { links = appendModelHomepageLink(links, l.URL, l.SourceLabel) }
+	mdlWhen(matched != nil, func() { mdlEach(modelCatalogHomepages(*matched, pref), addL) })
+	return
 }
 func inferModelQuantBadge(name string) string {
-	upper := strings.ToUpper(name)
-	for _, tag := range []string{"PTQ1_0", "PQ2_0", "IQ2_XXS", "IQ3_XXS", "IQ4_XS", "Q2_K", "Q3_K_XL", "Q3_K_M", "Q4_K_M", "Q4_K_S", "Q4_0", "Q5_K_M", "Q5_K_S", "Q6_K", "Q8_0", "FP16", "BF16", "4BIT", "4-BIT", "8BIT", "8-BIT"} {
-		if strings.Contains(upper, tag) {
-			return pick(tag == "4BIT", "4-bit", pick(tag == "8BIT", "8-bit", tag))
-		}
-	}
-	return ""
+	tag, ok := mdlFind(mdlQuantTags, func(t string) bool { return strings.Contains(strings.ToUpper(name), t) })
+	return pick(!ok, "", pick(tag == "4BIT", "4-bit", pick(tag == "8BIT", "8-bit", tag)))
 }
-func modelCardGridColumns(count int) int {
-	if count <= 0 || isCompactContent(0) {
-		return 1
-	}
-	return contentColumns(360, 3)
+func modelCardGridColumns(n int) int {
+	return pick(n <= 0 || isCompactContent(0), 1, contentColumns(360, 3))
 }
-func modelCardShellLabeled(key, ariaLabel string, selected bool, body func()) ui.Element {
-	c, t := ui.Current(), design.TokensOf()
-	attrs := []style.Attr{style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX), style.Radius(t.Radius.Surface), style.Background(pick(selected && c.Theme().Dark, t.Color.Elevated, t.Color.Surface))}
-	mdlWhen(!selected, func() {
-		attrs = append(attrs, style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault), style.Hover(append([]style.Attr{style.BorderColor(t.Color.BorderStrong)}, pick(c.Theme().Dark, []style.Attr{style.Background(t.Color.Elevated)}, nil)...)...))
-	})
-	cardBox := ui.Column().Key(key).Style(attrs...)
-	mdlWhen(ariaLabel != "", func() { cardBox.Role(ui.RoleGroup).Label(ariaLabel) })
-	mdlWhen(selected, func() { applyAccentBorderOverlay(cardBox, t.Color.Accent, t.Radius.Surface) })
-	design.ApplyShadow(cardBox, t.Elevation.XS)
-	innerW := max(float32(200), containerWidth(cardBox, 0)-t.Card.PaddingX*2-2)
-	return cardBox.Children(func() { withContainerWidthHint(innerW, body) })
+func modelCardShellLabeled(key, ariaLabel string, sel bool, body func()) ui.Element {
+	dk, t := ui.Current().Theme().Dark, design.TokensOf()
+	c := t.Color
+	box := ui.Column().Key(key).Style(fillMin0, sy.Gap(t.Space.Rel.Group), sy.Padding(t.Card.PaddingY, t.Card.PaddingX), sy.Radius(t.Radius.Surface), sy.Background(pick(sel && dk, c.Elevated, c.Surface)), styleIf(!sel, border1(c.BorderDefault), sy.Hover(sy.BorderColor(c.BorderStrong), styleIf(dk, sy.Background(c.Elevated)))))
+	mdlDo(mdlFn(ariaLabel != "", func() { box.Role(ui.RoleGroup).Label(ariaLabel) }), mdlFn(sel, func() { applyAccentBorderOverlay(box, c.Accent, t.Radius.Surface) }), func() { design.ApplyShadow(box, t.Elevation.XS) })()
+	return withCardInnerWidth(box, t.Card.PaddingX, body)
 }
 func (s *viewState) modelCardHomepageButtons(title string, links []modelHomepageLink) {
-	if len(links) == 0 {
-		return
-	}
-	t := design.TokensOf()
-	design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Height(t.Control.SM), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
-		for _, link := range links {
-			if u, src := link.URL, link.SourceLabel; u != "" {
-				label := pick(src != "", trf("models.card.homepage_source_label", "source", src, "name", title), trf("models.card.homepage_label", "name", title))
-				btn := mdlCenter(t.Control.SM, t.Control.SM, style.Radius(t.Radius.SM)).Key("homepage-" + src + "-" + u).Role(ui.RoleButton).Focusable().Label(label)
-				mdlTipVis(applyHoverPressBg(btn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() { renderModelSourceLogo(u, src, 15, t.Color.FgSecondary) }), label+"\n"+u).OnClick(func() { s.openDownloadURL(title, u); s.notify() })
+	mdlWhen(len(links) > 0, func() {
+		t := design.TokensOf()
+		tipRow(t.Space.Rel.Atomic, func() {
+			for _, l := range links {
+				if u, src := l.URL, l.SourceLabel; u != "" {
+					lbl := pick(src != "", trf("models.card.homepage_source_label", "source", src, "name", title), trf("models.card.homepage_label", "name", title))
+					btn := ui.Box().Style(sy.Width(t.Control.SM), sy.Height(t.Control.SM), noShrink, centerXY, sy.Radius(t.Radius.SM)).Key("homepage-" + src + "-" + u).Role(ui.RoleButton).Focusable().Label(lbl)
+					mdlTipVis(mdlHoverBg(btn, sy.Transparent).Children(func() { renderModelSourceLogo(u, src, 15, t.Color.FgSecondary) }).OnClick(s.withNotify(func() { s.openDownloadURL(title, u) })), lbl+"\n"+u)
+				}
 			}
-		}
+		}, noShrink, sy.Height(t.Control.SM))
 	})
 }
-func installedModelKey(m core.ModelAsset) string { return m.Name + "|" + m.Path }
-func (s *viewState) installedModelCard(m core.ModelAsset, inv modelEngineInventory, pending *pendingAssetDelete) {
-	s.renderInstalledModelCardUnified(false, core.NodeSnapshot{}, inv, m, pending)
+func installedModelKey(m mdlModel) string { return m.Name + "|" + m.Path }
+func (s *viewState) installedModelCard(m core.ModelAsset, inv modelEngineInventory, p *pendingAssetDelete) {
+	s.renderInstalledModelCardUnified(false, core.NodeSnapshot{}, inv, m, p)
 }
-func (s *viewState) remoteInstalledModelCard(node core.NodeSnapshot, inv modelEngineInventory, m core.ModelAsset, pending *pendingAssetDelete) {
-	s.renderInstalledModelCardUnified(true, node, inv, m, pending)
+func (s *viewState) remoteInstalledModelCard(node core.NodeSnapshot, inv modelEngineInventory, m core.ModelAsset, p *pendingAssetDelete) {
+	s.renderInstalledModelCardUnified(true, node, inv, m, p)
 }
-
-func (s *viewState) renderInstalledModelCardUnified(isRemote bool, node core.NodeSnapshot, inventory modelEngineInventory, m core.ModelAsset, pending *pendingAssetDelete) {
-	t, engines := design.TokensOf(), s.modelEngineChoices(m, inventory)
-	title := pick(isRemote, cmp.Or(m.Name, remotePathBase(m.Path)), cmp.Or(strings.TrimSpace(m.Name), modelLabel(m)))
-	homepages, catalogMatch := s.installedModelHomepagesFor(isRemote, node, m, pick(isRemote, s.nodes.remoteModelSource, s.effectiveDownloadSource()))
-	summaryText, summaryWarn := "", false
-	if !isRemote && !m.Available {
-		if reason := cmp.Or(strings.TrimSpace(deviceLabel(m.Reason)), strings.TrimSpace(m.Reason)); reason != "" {
-			summaryText, summaryWarn = trf("common.unavailable_reason", "reason", reason), true
-		}
-	} else if catalogMatch != nil {
-		summaryText = catalogMatch.Summary
-	}
-	sizeVal, params, quant, archVal, ctxVal := "", "", "", formatModelBrandArch(m.Architecture), ""
-	mdlWhen(mdlPosInt64(m.SizeBytes) > 0, func() { sizeVal = pick(isRemote, formatDownloadBytes(*m.SizeBytes), compactAssetBytes(*m.SizeBytes)) })
-	mdlWhen(catalogMatch != nil, func() {
-		params, quant, archVal = catalogMatch.Parameters, catalogMatch.Quantization, pick(archVal == "" && !isRemote, formatModelBrandArch(catalogMatch.Architecture), archVal)
+func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSnapshot, inv modelEngineInventory, m mdlModel, pending *pendingAssetDelete) {
+	t, engines := design.TokensOf(), s.modelEngineChoices(m, inv)
+	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
+	title := pick(isRem, cmp.Or(m.Name, remotePathBase(m.Path)), cmp.Or(mdlTrim(m.Name), modelLabel(m)))
+	homepages, catM := s.installedModelHomepagesFor(isRem, node, m, pick(isRem, s.nodes.remoteModelSource, s.effectiveDownloadSource()))
+	sumTxt, sumWarn, params, quant, archVal, cl := "", false, "", "", formatModelBrandArch(m.Architecture), mdlPosInt64(m.ContextLength)
+	mdlWhen(catM != nil, func() {
+		sumTxt, params, quant = pick(isRem || m.Available, catM.Summary, ""), catM.Parameters, catM.Quantization
+		archVal, cl = pick(archVal == "" && !isRem, formatModelBrandArch(catM.Architecture), archVal), pick(cl == 0 && !isRem && catM.RecommendedContext > 0, catM.RecommendedContext, cl)
 	})
-	if match := modelParamSizeRe.FindStringSubmatch(title); params == "" && len(match) >= 2 {
-		params = strings.ToUpper(match[1])
-	}
-	quant = cmp.Or(quant, inferModelQuantBadge(title))
-	cl := mdlPosInt64(m.ContextLength)
-	mdlWhen(cl == 0 && !isRemote && catalogMatch != nil && catalogMatch.RecommendedContext > 0, func() { cl = catalogMatch.RecommendedContext })
-	mdlWhen(cl > 0, func() { ctxVal = starterContextShort(cl) })
-	modelKey, cardKey := installedModelKey(m), pick(isRemote, "remote-inst-model-"+m.Path, "installed-model-card-"+installedModelKey(m))
-	selected := (s.serviceParams.open && s.serviceParams.model == title) || (!isRemote && s.standalone.drawerOpen && s.standalone.modelName == m.Name)
-	var standaloneSub modelStandaloneSubrow
-	var runningSvc core.EngineState
-	var remoteRunning bool
-	if isRemote {
+	r := mdlCond(!isRem && !m.Available, func() string { return cmp.Or(mdlTrim(deviceLabel(m.Reason)), mdlTrim(m.Reason)) })
+	mdlWhen(r != "", func() { sumTxt, sumWarn = trf("common.unavailable_reason", "reason", r), true })
+	pm := modelParamSizeRe.FindStringSubmatch(title)
+	params, quant = cmp.Or(params, mdlCond(len(pm) >= 2, func() string { return strings.ToUpper(pm[1]) })), cmp.Or(quant, inferModelQuantBadge(title))
+	sizeVal, ctxVal := mdlCond(mdlPosInt64(m.SizeBytes) > 0, func() string { return pick(isRem, formatDownloadBytes(*m.SizeBytes), compactAssetBytes(*m.SizeBytes)) }), mdlCond(cl > 0, func() string { return starterContextShort(cl) })
+	mk, cardKey := installedModelKey(m), pick(isRem, "remote-inst-model-"+m.Path, "installed-model-card-"+installedModelKey(m))
+	sel, sub, runSvc, remRun := (s.serviceParams.open && s.serviceParams.model == title) || (!isRem && s.standalone.drawerOpen && s.standalone.modelName == m.Name), modelStandaloneSubrow{}, core.EngineState{}, false
+	if isRem {
 		svc, ok := s.findRunningServiceByModelEngine(title, "")
-		runningSvc, remoteRunning = svc, ok && svc.State == "running"
+		runSvc, remRun = svc, ok && svc.State == "running"
 	} else if m.Available {
-		rowState, svc, endpoint, logPath, canWebUI := s.standaloneRowState(m)
-		standaloneSub = modelStandaloneSubrow{rowState: rowState, svc: svc, endpoint: endpoint, logPath: logPath}
-		if rowState == "failed" {
-			lastErr := s.standalone.lastErrors[m.Name]
-			standaloneSub.hasLastErr, standaloneSub.apiErr = lastErr != nil, pick(lastErr != nil, lastErr, svc.Error)
-			mdlWhen(standaloneSub.apiErr != nil, func() { standaloneSub.errSummary = apiErrorSummary(standaloneSub.apiErr) })
-		} else if canWebUI && mdlStandaloneActive(rowState) {
-			standaloneSub.webURL, standaloneSub.webOK, _ = serviceWebUIInfo(svc)
-		}
+		rs, svc, ep, lp, web := s.standaloneRowState(m)
+		le := s.standalone.lastErrors[m.Name]
+		ae := pick(rs == "failed", cmp.Or(le, svc.Error), (*mdlErr)(nil))
+		wURL, wOK, _ := serviceWebUIInfo(svc)
+		sub = modelStandaloneSubrow{rowState: rs, svc: svc, endpoint: ep, logPath: lp, webURL: pick(rs != "failed" && web && mdlActStates[rs], wURL, ""), webOK: rs != "failed" && web && mdlActStates[rs] && wOK, hasLastErr: rs == "failed" && le != nil, apiErr: ae, errSummary: mdlCond(ae != nil, func() string { return apiErrorSummary(ae) })}
 	}
-	modelCardShellLabeled(cardKey, title, selected, func() {
-		ui.Row().Style(style.Width(style.Fill), style.MinHeight(max(float32(installedModelIconSize), badgeRowMinHeight()*2+t.Space.Rel.Atomic)), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
-			modelIconBox(pick(isRemote, title, title+" "+s.modelIconHint(m.Name)), installedModelIconSize, t.Radius.Inset)
-			vGrow(t.Space.Rel.Atomic, func() {
-				fillRow(t.Space.Rel.Tight, func() {
-					ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-						titleEl := ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-						if summaryText != "" && !summaryWarn && m.Available {
-							design.TooltipVisual(titleEl, title+"\n"+summaryText)
-						} else {
-							design.TooltipIfTruncated(titleEl, title, title, t.Type.Body, true)
-						}
-						if !m.Available {
-							smBadge(tr("common.unavailable"), design.StateWarning, badgeDot)
-						} else if badgeState := pick(isRemote, pick(remoteRunning, "running", ""), standaloneSub.rowState); badgeState != "" {
-							minW := dotBadgeMinWidth(currentTheme().Rem(.86), 12+t.Space.Rel.Atomic, tr("models.serve.badge.preparing"), tr("models.serve.badge.starting"), tr("models.serve.badge.running"), tr("models.serve.badge.stopping"), tr("models.serve.badge.failed"))
-							smBadge(tr("models.serve.badge."+badgeState), pick(badgeState == "running", design.StateSuccess, pick(badgeState == "failed", design.StateDanger, design.StateActive)), badgeDot).Style(style.MinWidth(minW))
-						}
-					})
-					mdlWhen(sizeVal != "", func() {
-						ui.Text(sizeVal).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.NoShrink(true), style.SingleLine(true))
-					})
-				}).Style(style.MinHeight(badgeRowMinHeight()))
-				hWrap(t.Space.Rel.Tight, func() {
-					if fmtLbl := core.ModelFormatLabel(m.Format); (isRemote || m.Format != "") && fmtLbl != "" {
-						smBadge(fmtLbl, design.StateNeutral, badgeOutline)
-					}
-					for _, sp := range nonEmptyStrings(params, quant, archVal, ctxVal) {
-						captionNum(sp).Style(style.SingleLine(true))
-					}
-				}).Style(style.MinHeight(badgeRowMinHeight()))
+	modelCardShellLabeled(cardKey, title, sel, func() {
+		ih, bs := pick(isRem, title, title+" "+s.modelIconHint(m.Name)), pick(isRem, pick(remRun, "running", ""), sub.rowState)
+		ico := func() { modelIconBox(ih, installedModelIconSize, t.Radius.Inset) }
+		titRow := func() {
+			mdlMinRow(badgeRowMinHeight(), g.Tight, func() {
+				rowOf(g.Tight, func() {
+					te := mdlTxt(title, ty.Body, sy.Bold, c.FgPrimary, growMin0, mdlOneLn).TruncateMiddle()
+					mdlIf(sumTxt != "" && !sumWarn && m.Available, func() { design.TooltipVisual(te, title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, title, title, ty.Body, true) })
+					mdlIf(!m.Available, func() { mdlBadge("common.unavailable", mdlSW, badgeDot) }, mdlFn(bs != "", func() {
+						mw := dotBadgeMinWidth(mdlDetailSz(), 12+g.Atomic, tr("models.serve.badge.preparing"), tr("models.serve.badge.starting"), tr("models.serve.badge.running"), tr("models.serve.badge.stopping"), tr("models.serve.badge.failed"))
+						smBadge(tr("models.serve.badge."+bs), pick(bs == "running", mdlSS, pick(bs == "failed", mdlSD, mdlSA)), badgeDot).Style(sy.MinWidth(mw))
+					}))
+				}, growMin0)
+				mdlWhen(sizeVal != "", func() { mdlTxt(sizeVal, ty.Caption, 600, c.FgPrimary, mdlTnum, noShrink, mdlOneLn) })
 			})
-		})
+		}
+		fl, specs := core.ModelFormatLabel(m.Format), nonEmptyStrings(params, quant, archVal, ctxVal)
+		specR := mdlDo(mdlFn((isRem || m.Format != "") && fl != "", func() { smBadge(fl, mdlSN, badgeOutline) }), func() { mdlEach(specs, func(sp string) { captionNum(sp).Style(mdlOneLn) }) })
+		mdlIconGrow(g.Tight, sy.Start, ico, mdlDo(titRow, func() { hWrap(g.Tight, specR).Style(sy.MinHeight(badgeRowMinHeight())) })).Style(sy.MinHeight(max(float32(installedModelIconSize), badgeRowMinHeight()*2+g.Atomic)))
 		mdlFillCol(0, func() {
-			s.renderModelEngines(m, engines, catalogMatch)
-			if isRemote && remoteRunning {
-				chatLabel, targetID := tr("models.serve.action.chat"), chatRemoteTargetID(node.Record.NodeID, runningSvc.ServiceID)
-				fillRow(0, func() {
-					tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, chatLabel).Label(chatLabel + " · " + title).Style(style.NoShrink(true)).Disabled(!node.Online || s.busy || s.chatTargetSwitchBlocked(targetID)).OnClick(func() { s.openChatForTargetID(targetID); s.notify() })
-				}).Key("remote-inst-chat-row-"+m.Path).Style(style.Justify(style.End), style.Padding(t.Space.Inset.NestedX, 0, 0, 0))
-			} else if !isRemote {
-				collapseRevealPadded("installed-model-standalone-subrow-"+modelKey, standaloneSub.visible(), collapseSpacing{Top: t.Space.Inset.NestedX}, func() { s.renderModelStandaloneSubrow(m, standaloneSub) })
+			s.renderModelEngines(m, engines, catM)
+			if isRem && remRun {
+				cLbl, tid := tr("models.serve.action.chat"), chatRemoteTargetID(node.Record.NodeID, runSvc.ServiceID)
+				dis, goC := !node.Online || s.busy || s.chatTargetSwitchBlocked(tid), s.withNotify(func() { s.openChatForTargetID(tid) })
+				fillRow(0, func() { mdlChatBtn(cLbl, cLbl+" · "+title, dis, goC) }).Key("remote-inst-chat-row-"+m.Path).Style(mdlJustEnd, sy.Padding(in.NestedX, 0, 0, 0))
+			} else if !isRem {
+				collapseRevealPadded("installed-model-standalone-subrow-"+mk, sub.visible(), collapseSpacing{Top: in.NestedX}, func() { s.renderModelStandaloneSubrow(m, sub) })
 			}
 		})
-		mdlWhen(summaryText != "" && (summaryWarn || !m.Available), func() {
-			fillRow(0, func() {
-				mdlIfTip(ui.Text(summaryText).Style(style.FontSize(t.Type.Caption), style.TextColor(pick(summaryWarn, design.TokensOf().State.ForKind(design.StateWarning), t.Color.FgSecondary)), style.Grow(1), style.MinWidth(0), style.MaxLines(2)), summaryText, t.Type.Caption)
-			}).Style(style.MinHeight(max(18, t.Type.Caption*1.55)))
+		if sumTxt != "" && (sumWarn || !m.Available) {
+			sc := pick(sumWarn, mdlStateCol(mdlSW), c.FgSecondary)
+			mdlMinRow(max(18, ty.Caption*1.55), 0, func() { mdlIfTip(mdlTxt(sumTxt, ty.Caption, 400, sc, mdlGrow0, sy.MaxLines(2)), sumTxt, ty.Caption) })
+		}
+		locPath := func() {
+			d := path.Dir(strings.TrimRight(strings.ReplaceAll(mdlTrim(m.Path), `\`, "/"), "/"))
+			b := path.Base(d)
+			lbl := pick(d != "" && d != "." && d != "/" && b != "" && b != "." && b != "/", trf("models.card.local_badge_dir", "dir", b), tr("models.card.local_file"))
+			var el ui.Element
+			row := rowOf(g.Atomic, mdlDo(func() { mdlIcon(remixicon.HardDrive, 13, c.FgTertiary) }, func() { el = secondaryCaption(lbl).Style(mdlOneLine).TruncateMiddle() }), mdlMin0, mdlFullW, sy.MinHeight(t.Control.SM))
+			tooltipOnParentIfCut(row, el, lbl, cmp.Or(mdlTrim(m.Path), lbl), ty.Caption)
+		}
+		benchBtn := mdlFn(!isRem && m.Available, func() {
+			rsn := pick(s.environmentMissing(), tr("shell.nav.new_task_hint.env_missing"), pick(s.busy, tr("models.action.blocked.busy"), pick(s.roundWorkActive(), tr("models.action.benchmark_blocked_hint"), "")))
+			modelRowButton(cardGhostIconButton, remixicon.Gauge, tr("models.action.benchmark_with_model"), m.Name, rsn, s.withNotify(func() {
+				e := s.resolveCompatibleEngineForModel(m.Name)
+				mdlIf(e != "", func() { s.newBenchmarkWithSelection(e, m.Name) }, s.newBenchmark)
+			}))
 		})
-		ui.Column().Key("installed-card-footer-"+cardKey).Style(style.Width(style.Fill), style.Grow(1), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)).Children(func() {
-			cardDivider()
-			fillRow(t.Space.Rel.Tight, func() {
-				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					cleaned, label := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(m.Path), `\`, "/"), "/"), tr("models.card.local_file")
-					if dir := path.Dir(cleaned); cleaned != "" && dir != "" && dir != "." && dir != "/" {
-						mdlWhen(path.Base(dir) != "" && path.Base(dir) != "." && path.Base(dir) != "/", func() { label = trf("models.card.local_badge_dir", "dir", path.Base(dir)) })
-					}
-					var el ui.Element
-					row := ui.Row().Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.MinHeight(t.Control.SM), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-						mdlIcon(remixicon.HardDrive, 13, t.Color.FgTertiary)
-						el = secondaryCaption(label).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-					})
-					tooltipOnParentIfCut(row, el, label, cmp.Or(strings.TrimSpace(m.Path), label), t.Type.Caption)
-				})
-				design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
-					if !isRemote && m.Available {
-						reason := pick(s.environmentMissing(), tr("shell.nav.new_task_hint.env_missing"), pick(s.busy, tr("models.action.blocked.busy"), pick(s.roundWorkActive(), tr("models.action.benchmark_blocked_hint"), "")))
-						modelRowButton(cardGhostIconButton, remixicon.Gauge, tr("models.action.benchmark_with_model"), m.Name, reason, func() {
-							eng := s.resolveCompatibleEngineForModel(m.Name)
-							pick(eng != "", func() { s.newBenchmarkWithSelection(eng, m.Name) }, s.newBenchmark)()
-							s.notify()
-						})
-					}
-					moreMenuButton(moreMenuOptions{ID: pick(isRemote, "remote-model-"+node.Record.NodeID+"-"+m.Path, "installed-model-"+modelKey), Tooltip: tr("common.more") + " · " + title, Items: s.installedModelMoreItemsUnified(isRemote, node, m, title, engines, homepages, standaloneSub, pending)})
-				})
-			})
-		})
+		mOpt := moreMenuOptions{ID: pick(isRem, "remote-model-"+node.Record.NodeID+"-"+m.Path, "installed-model-"+mk), Tooltip: tr("common.more") + " · " + title, Items: s.installedModelMoreItemsUnified(isRem, node, m, title, engines, homepages, sub, pending)}
+		mdlCol(g.Tight, mdlDo(mdlDiv, func() {
+			fillRow(g.Tight, mdlDo(func() { boxOf(locPath, growMin0) }, func() { tipRow(g.Atomic, mdlDo(benchBtn, func() { moreMenuButton(mOpt) }), noShrink) }))
+		}), wFill, mdlGrow1, mdlJustEnd).Key("installed-card-footer-" + cardKey)
 	})
 }
-func (s *viewState) installedModelMoreItemsUnified(isRemote bool, node core.NodeSnapshot, m core.ModelAsset, title string, engines modelEngineChoices, homepages []modelHomepageLink, sub modelStandaloneSubrow, pending *pendingAssetDelete) []moreMenuItem {
-	var items []moreMenuItem
-	if !isRemote {
-		active := mdlStandaloneActive(sub.rowState)
-		mdlAddIf(&items, active && sub.endpoint != "", moreMenuItem{Label: tr("engine.action.copy_endpoint"), Icon: remixicon.Copy, OnClick: func() { s.copyServiceEndpoint(sub.svc) }})
-		mdlAddIf(&items, active && sub.webOK, moreMenuItem{Label: tr("common.action.open_web_ui"), Icon: remixicon.ExternalLink, OnClick: func() { s.openEngineWebUI(sub.webURL) }})
+func (s *viewState) installedModelMoreItemsUnified(isRem bool, node core.NodeSnapshot, m mdlModel, title string, engines modelEngineChoices, homepages []modelHomepageLink, sub modelStandaloneSubrow, pending *pendingAssetDelete) (items []moreMenuItem) {
+	mdlWhen(!isRem, func() {
+		act := mdlActStates[sub.rowState]
+		mdlAddIf(&items, act && sub.endpoint != "", moreMenuItem{Label: tr("engine.action.copy_endpoint"), Icon: remixicon.Copy, OnClick: func() { s.copyServiceEndpoint(sub.svc) }})
+		mdlAddIf(&items, act && sub.webOK, moreMenuItem{Label: tr("common.action.open_web_ui"), Icon: remixicon.ExternalLink, OnClick: func() { s.openEngineWebUI(sub.webURL) }})
 		mdlAddIf(&items, sub.logPath != "", moreMenuItem{Label: tr("common.action.open_log"), Icon: remixicon.FileText, OnClick: func() { s.openEngineCardLog(sub.logPath) }})
-	}
-	firstModelSection := len(items) > 0
-	addModel := func(ok bool, it moreMenuItem) {
-		mdlWhen(ok, func() { it.DividerBefore, firstModelSection = firstModelSection, false; items = append(items, it) })
-	}
-	addModel(m.Path != "" && !isRemote, moreMenuItem{Label: tr("models.card.open_dir_action"), Icon: remixicon.FolderOpen, Disabled: s.busy, OnClick: func() { s.revealAsset("model", m.Name) }})
-	addModel(m.Path != "", moreMenuItem{Label: tr("models.card.copy_path"), Icon: remixicon.Copy, OnClick: func() { s.copyToClipboardKeys(m.Path, "common.copied", "common.copy_failed") }})
-	addModel(m.Available && len(engines.ready)+len(engines.install) >= 2, moreMenuItem{Label: tr("models.card.compare"), Icon: remixicon.Cpu, OnClick: func() { s.modelLibrary.compareKey, s.modelLibrary.compareOpen = s.modelEngineKey(m), true }})
-	if !isRemote && m.Available && len(engines.ready) > 0 {
-		if eng, _ := s.cardEngine(m, engines); engines.speed(eng).ReportRef != "" {
-			ref := engines.speed(eng).ReportRef
-			addModel(true, moreMenuItem{Label: tr("common.action.view_report"), Icon: remixicon.FileText, OnClick: func() { s.openReport(ref) }})
-		}
-	}
-	for _, link := range homepages {
-		if u, src := link.URL, link.SourceLabel; u != "" {
-			items = append(items, moreMenuItem{Label: pick(src != "", trf("models.card.homepage_source_label", "source", src, "name", title), trf("models.card.homepage_label", "name", title)), Icon: remixicon.Globe, OnClick: func() { s.openDownloadURL(title, u) }})
-		}
-	}
-	mdlAddIf(&items, m.Deletable, moreMenuItem{
-		Label: pick(isRemote, tr("nodes.lib.delete_remote_asset"), trf("models.action.delete_label", "name", m.Name)), Icon: remixicon.Trash, Danger: true,
-		Disabled: pick(isRemote, !node.Online || s.busy, s.busy || pending.inspecting), DividerBefore: len(items) > 0,
-		OnClick: pick(isRemote, func() {
-			s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "model", title, m.Path, m.DeletePath, m.SizeBytes)
-		}, func() {
-			s.openDeleteConfirm(pending, assetDeleteTarget{kind: "model", name: m.Name, path: m.Path, format: m.Format, sizeBytes: m.SizeBytes})
-		}),
 	})
-	return items
-}
-
-// --- Model benchmark evidence, exclusivity & engine updates ---
-
-func (s *viewState) modelEvidenceFor(modelName string) (core.ModelEvidenceSummary, bool) {
-	if key := core.NormalizeModelEvidenceKey(modelName); len(s.modelEvidence) > 0 && key != "" {
-		summary, ok := s.modelEvidence[key]
-		return summary, ok && summary.Best != nil
+	firstSec := len(items) > 0
+	addM := func(ok bool, it moreMenuItem) {
+		mdlWhen(ok, func() { it.DividerBefore, firstSec, items = firstSec, false, append(items, it) })
 	}
-	return core.ModelEvidenceSummary{}, false
+	addM(m.Path != "" && !isRem, moreMenuItem{Label: tr("models.card.open_dir_action"), Icon: remixicon.FolderOpen, Disabled: s.busy, OnClick: func() { s.revealAsset("model", m.Name) }})
+	addM(m.Path != "", moreMenuItem{Label: tr("models.card.copy_path"), Icon: remixicon.Copy, OnClick: func() { s.copyToClipboardKeys(m.Path, "common.copied", "common.copy_failed") }})
+	addM(m.Available && len(engines.ready)+len(engines.install) >= 2, moreMenuItem{Label: tr("models.card.compare"), Icon: remixicon.Cpu, OnClick: func() { s.modelLibrary.compareKey, s.modelLibrary.compareOpen = s.modelEngineKey(m), true }})
+	mdlWhen(!isRem && m.Available && len(engines.ready) > 0, func() {
+		eng, _ := s.cardEngine(m, engines)
+		ref := engines.speed(eng).ReportRef
+		addM(ref != "", moreMenuItem{Label: tr("common.action.view_report"), Icon: remixicon.FileText, OnClick: func() { s.openReport(ref) }})
+	})
+	mdlEach(homepages, func(l modelHomepageLink) {
+		mdlAddIf(&items, l.URL != "", moreMenuItem{Label: pick(l.SourceLabel != "", trf("models.card.homepage_source_label", "source", l.SourceLabel, "name", title), trf("models.card.homepage_label", "name", title)), Icon: remixicon.Globe, OnClick: func() { s.openDownloadURL(title, l.URL) }})
+	})
+	dt, nid := assetDeleteTarget{kind: "model", name: m.Name, path: m.Path, format: m.Format, sizeBytes: m.SizeBytes}, node.Record.NodeID
+	del := pick(isRem, func() { s.openRemoteDeleteConfirm(pending, nid, "model", title, m.Path, m.DeletePath, m.SizeBytes) }, func() { s.openDeleteConfirm(pending, dt) })
+	mdlAddIf(&items, m.Deletable, moreMenuItem{Label: pick(isRem, tr("nodes.lib.delete_remote_asset"), trf("models.action.delete_label", "name", m.Name)), Icon: remixicon.Trash, Danger: true, Disabled: pick(isRem, !node.Online || s.busy, s.busy || pending.inspecting), DividerBefore: len(items) > 0, OnClick: del})
+	return
+}
+func (s *viewState) modelEvidenceFor(name string) (core.ModelEvidenceSummary, bool) {
+	sum, ok := s.modelEvidence[core.NormalizeModelEvidenceKey(name)]
+	return sum, len(s.modelEvidence) > 0 && core.NormalizeModelEvidenceKey(name) != "" && ok && sum.Best != nil
 }
 func (s *viewState) bestSpeedForService(svc core.EngineState) (*core.EngineSpeedRecord, bool) {
-	candidates := appendNonEmpty(nil, strings.TrimSpace(svc.ModelName), strings.TrimSpace(svc.Model))
-	if len(candidates) == 0 {
-		return nil, false
-	}
-	wantEngine := core.NormalizeEvidenceEngineKey(cmp.Or(strings.TrimSpace(svc.Family), strings.TrimSpace(svc.EngineName), strings.TrimSpace(svc.Adapter)))
-	if s.modelEvidence == nil && s.service != nil && !s.modelEvidenceLoading {
-		if s.win == nil && s.updateWindow == nil {
-			ev := s.service.ModelBenchmarkEvidence()
-			mdlInitMap(&ev)
-			s.modelEvidence = ev
-		} else if s.ctx == nil || s.ctx.Err() == nil {
-			sv := s.service
-			s.modelEvidenceLoading = true
-			go func() {
-				ev := sv.ModelBenchmarkEvidence()
-				mdlInitMap(&ev)
-				s.updateViewIfActive(func() {
-					s.modelEvidenceLoading = false
-					mdlWhen(s.modelEvidence == nil, func() { s.modelEvidence = ev })
-				})
-			}()
+	cands, wantEng, sv, evP := appendNonEmpty(nil, mdlTrim(svc.ModelName), mdlTrim(svc.Model)), core.NormalizeEvidenceEngineKey(cmp.Or(mdlTrim(svc.Family), mdlTrim(svc.EngineName), mdlTrim(svc.Adapter))), s.service, &s.modelEvidence
+	mdlAsync(s, len(cands) > 0 && *evP == nil && sv != nil && !s.modelEvidenceLoading, func() { s.modelEvidenceLoading = true }, func() mdlEvMap { ev := sv.ModelBenchmarkEvidence(); mdlInitMap(&ev); return ev }, func(ev mdlEvMap) { s.modelEvidenceLoading = false; mdlWhen(*evP == nil, func() { *evP = ev }) })
+	for _, m := range cands {
+		if sum, ok := s.modelEvidenceFor(m); ok {
+			r, rok := mdlFind(sum.ByEngine, func(r core.EngineSpeedRecord) bool {
+				return wantEng != "" && core.NormalizeEvidenceEngineKey(r.Engine) == wantEng
+			})
+			return pick(wantEng == "", mdlPtr(*sum.Best), pick(rok, &r, (*core.EngineSpeedRecord)(nil))), wantEng == "" || rok
 		}
-	}
-	for _, model := range candidates {
-		summary, ok := s.modelEvidenceFor(model)
-		if !ok {
-			continue
-		}
-		rec := summary.Best
-		if wantEngine != "" {
-			rec = nil
-			if idx := slices.IndexFunc(summary.ByEngine, func(r core.EngineSpeedRecord) bool { return core.NormalizeEvidenceEngineKey(r.Engine) == wantEngine }); idx >= 0 {
-				rec = &summary.ByEngine[idx]
-			}
-		}
-		if rec != nil {
-			cp := *rec
-			return &cp, true
-		}
-		return nil, false
 	}
 	return nil, false
 }
-func serviceMemoryDisplay(state core.EngineState) string {
-	gb, measured, known := core.ServiceMemoryUsage(state)
-	return pick(!known, "—", trf(pick(measured, "services.card.metric.memory_measured", "services.card.metric.memory_estimated"), "gb", fmt.Sprintf("%.1f", gb)))
+func serviceMemoryDisplay(st core.EngineState) string {
+	gb, m, ok := core.ServiceMemoryUsage(st)
+	return pick(!ok, "—", trf(pick(m, "services.card.metric.memory_measured", "services.card.metric.memory_estimated"), "gb", mdlFmt("%.1f", gb)))
 }
 func exclusivityBadge(status string) {
-	if s := strings.TrimSpace(status); s == core.ExclusivityExclusive || s == core.ExclusivityExternal {
-		inlineBadge(tr("reports.exclusivity."+s), pick(s == core.ExclusivityExclusive, design.StateSuccess, design.StateWarning), badgeOptions{Size: design.SizeSM})
-	}
+	s, k := mdlTrim(status), pick(mdlTrim(status) == core.ExclusivityExclusive, mdlSS, mdlSW)
+	mdlWhen(s == core.ExclusivityExclusive || s == core.ExclusivityExternal, func() { inlineBadge(tr("reports.exclusivity."+s), k, badgeOptions{Size: mdlSM}) })
 }
-func fetchRemoteReportExclusivity(svc *core.Service, nodeID, reportID string) string {
-	if svc != nil {
-		if meta, err := svc.RemoteReportMetadata(nodeID, reportID); err == nil {
-			return cmp.Or(strings.TrimSpace(meta.Exclusivity), core.ExclusivityUnknown)
-		}
-	}
-	return core.ExclusivityUnknown
+func fetchRemoteReportExclusivity(svc *core.Service, nid, rid string) string {
+	return cmp.Or(mdlCond(svc != nil, func() string {
+		m, err := svc.RemoteReportMetadata(nid, rid)
+		return pick(err == nil, mdlTrim(m.Exclusivity), "")
+	}), core.ExclusivityUnknown)
 }
 func (s *viewState) reportExclusivity(ref string) string {
-	ref = strings.TrimSpace(ref)
-	if nodeID, reportID, remote := remoteReportReferenceParts(ref); remote {
-		if idx := slices.IndexFunc(s.reportSummaries(), func(r core.UnifiedReportSummary) bool {
-			return r.ReportRef == ref && strings.TrimSpace(r.Exclusivity) != ""
-		}); idx >= 0 {
-			return s.reportSummaries()[idx].Exclusivity
+	ref = mdlTrim(ref)
+	if nid, rid, rem := remoteReportReferenceParts(ref); rem {
+		if r, ok := mdlFind(s.reportSummaries(), func(r core.UnifiedReportSummary) bool { return r.ReportRef == ref && mdlTrim(r.Exclusivity) != "" }); ok {
+			return r.Exclusivity
 		}
-		if cached, ok := s.nodes.remoteReportExclusivities[ref]; ok {
-			return cached
-		}
-		if s.service == nil {
-			return core.ExclusivityUnknown
-		}
-		if s.win == nil && s.updateWindow == nil {
-			status := fetchRemoteReportExclusivity(s.service, nodeID, reportID)
-			setMap(&s.nodes.remoteReportExclusivities, ref, status)
-			return status
-		}
-		if !s.nodes.remoteReportExclLoading[ref] && (s.ctx == nil || s.ctx.Err() == nil) {
-			svc := s.service
-			setMap(&s.nodes.remoteReportExclLoading, ref, true)
-			go func() {
-				status := fetchRemoteReportExclusivity(svc, nodeID, reportID)
-				s.updateViewIfActive(func() {
-					delete(s.nodes.remoteReportExclLoading, ref)
-					setMap(&s.nodes.remoteReportExclusivities, ref, status)
-				})
-			}()
-		}
-		return core.ExclusivityUnknown
+		sv, load, excl := s.service, &s.nodes.remoteReportExclLoading, &s.nodes.remoteReportExclusivities
+		c, has := (*excl)[ref]
+		mdlAsync(s, !has && sv != nil && !(*load)[ref], func() { setMap(load, ref, true) }, func() string { return fetchRemoteReportExclusivity(sv, nid, rid) }, func(st string) { delete(*load, ref); setMap(excl, ref, st) })
+		return pick(has, c, cmp.Or((*excl)[ref], core.ExclusivityUnknown))
 	}
-	if ref == "" {
-		return core.ExclusivityUnknown
-	}
-	base := filepath.Base(ref)
-	return cmp.Or(strings.TrimSpace(s.reportExclusivities[ref]), pick(base != "" && base != "." && base != "/", strings.TrimSpace(s.reportExclusivities[base]), ""), core.ExclusivityUnknown)
+	b := filepath.Base(ref)
+	return pick(ref == "", core.ExclusivityUnknown, cmp.Or(mdlTrim(s.reportExclusivities[ref]), pick(b != "" && b != "." && b != "/", mdlTrim(s.reportExclusivities[b]), ""), core.ExclusivityUnknown))
 }
-func displayEngineUpdateVersion(eng core.EngineAsset, rawLatest string) string {
-	trimmed := strings.TrimSpace(rawLatest)
-	return pick(trimmed == "", "", cmp.Or(core.EngineDisplayVersion(core.EngineAsset{Name: eng.Name, Family: eng.Family, Distribution: eng.Distribution, Backend: eng.Backend, Version: trimmed}), trimmed))
+func displayEngineUpdateVersion(e core.EngineAsset, raw string) string {
+	trm := mdlTrim(raw)
+	return pick(trm == "", "", cmp.Or(core.EngineDisplayVersion(mdlEng{Name: e.Name, Family: e.Family, Distribution: e.Distribution, Backend: e.Backend, Version: trm}), trm))
 }
-func (s *viewState) pendingEngineUpdate(eng core.EngineAsset) (upd core.EngineUpdateInfo, rawLatest string, repairOnly, ok bool) {
-	upd, ok = s.activeEngineUpdateMap()[eng.Name]
-	rawLatest, repairOnly = strings.TrimSpace(upd.LatestVersion), upd.IsComponentRepairOnly()
-	ok = ok && upd.HasUpdate && !upd.LatestInstalled && (repairOnly || rawLatest != "")
-	return upd, rawLatest, repairOnly, ok
+func (s *viewState) pendingEngineUpdate(e mdlEng) (u core.EngineUpdateInfo, raw string, rep, ok bool) {
+	u, ok = s.activeEngineUpdateMap()[e.Name]
+	return u, mdlTrim(u.LatestVersion), u.IsComponentRepairOnly(), ok && u.HasUpdate && !u.LatestInstalled && (u.IsComponentRepairOnly() || mdlTrim(u.LatestVersion) != "")
 }
-func (s *viewState) renderEngineUpdateBadge(eng core.EngineAsset) {
-	upd, rawLatest, repairOnly, ok := s.pendingEngineUpdate(eng)
-	if !ok {
-		return
-	}
-	t, dispLatest := design.TokensOf(), displayEngineUpdateVersion(eng, rawLatest)
-	availLabel := pick(repairOnly, tr("models.engine.repair_needed"), trf("models.engine.update_available", "version", dispLatest))
-	updatingLabel := tr(pick(repairOnly, "models.engine.action.repairing", "models.engine.action.updating"))
-	minW := dotBadgeMinWidth(currentTheme().Rem(.86), 2*t.Space.Rel.Tight+2, availLabel, trf("models.engine.update_available", "version", "v0.0.00"), updatingLabel)
-	ui.Box().Key("eng-update-badge-"+eng.Name).Style(style.NoShrink(true), style.AlignSelf(style.Center), collapseTransition()).Children(func() {
-		if s.activeEngineUpdateTaskActive(eng, upd) {
-			inlineBadge(updatingLabel, design.StateActive, badgeOptions{Size: design.SizeSM, Live: true}).Style(style.MinWidth(minW))
-			return
-		}
-		mdlTipVis(inlineBadge(availLabel, pick(repairOnly, design.StateWarning, design.StateInfo), badgeOptions{Size: design.SizeSM}).Style(style.MinWidth(minW)), pick(repairOnly, strings.Join(upd.MissingComponents, ", "), pick(dispLatest != rawLatest, rawLatest, "")))
+func (s *viewState) renderEngineUpdateBadge(e core.EngineAsset) {
+	upd, raw, rep, ok := s.pendingEngineUpdate(e)
+	mdlWhen(ok, func() {
+		disp := displayEngineUpdateVersion(e, raw)
+		aLbl, uLbl, tip := pick(rep, tr("models.engine.repair_needed"), trf("models.engine.update_available", "version", disp)), tr(pick(rep, "models.engine.action.repairing", "models.engine.action.updating")), pick(rep, strings.Join(upd.MissingComponents, ", "), pick(disp != raw, raw, ""))
+		mw, st := sy.MinWidth(dotBadgeMinWidth(mdlDetailSz(), 2*design.TokensOf().Space.Rel.Tight+2, aLbl, trf("models.engine.update_available", "version", "v0.0.00"), uLbl)), pick(rep, mdlSW, mdlSI)
+		onAct, onUpd := func() { inlineBadge(uLbl, mdlSA, badgeOptions{Size: mdlSM, Live: true}).Style(mw) }, func() { mdlTipVis(inlineBadge(aLbl, st, badgeOptions{Size: mdlSM}).Style(mw), tip) }
+		boxOf(func() { mdlIf(s.activeEngineUpdateTaskActive(e, upd), onAct, onUpd) }, mdlNoShr, mdlSelfC, collapseTransition()).Key("eng-update-badge-" + e.Name)
 	})
 }
-func (s *viewState) renderEngineUpdateAction(eng core.EngineAsset) {
-	upd, rawLatest, repairOnly, ok := s.pendingEngineUpdate(eng)
-	if !ok {
-		return
-	}
-	updateLabel := pick(repairOnly, trf("models.engine.action.repair_label", "name", eng.Name, "components", strings.Join(upd.MissingComponents, ", ")), trf("models.engine.action.update_label", "name", eng.Name))
-	targetLabel := pick(!repairOnly && rawLatest != "", trf("models.engine.action.update_to_label", "name", eng.Name, "version", rawLatest), updateLabel)
-	active, oneClick, isHintCmd := s.activeEngineUpdateTaskActive(eng, upd), upd.CanOneClickUpdate(), strings.TrimSpace(upd.HintCommand) != ""
-	tipText := tr(pick(active, pick(repairOnly, "models.engine.action.repairing", "models.engine.action.updating"), pick(oneClick, pick(repairOnly, "models.engine.action.repair_components", "models.engine.action.one_click_update"), pick(isHintCmd, "models.engine.action.copy_update_cmd", "models.engine.action.update"))))
-	ui.Box().Label(tipText).Style(style.NoShrink(true), style.AlignSelf(style.Center)).Children(func() {
-		btn := pick(!active && oneClick, primaryIconButton, outlineIconButton)(pick(!active && !oneClick && isHintCmd, remixicon.Copy, remixicon.CircleArrowUp), tipText).Label(updateLabel).Description(targetLabel).Disabled(active || s.busy || !s.activeNodeOnline())
-		mdlWhen(!active, func() {
-			btn.OnClick(func() {
-				switch {
-				case oneClick:
-					s.updateActiveEngine(eng, upd)
-				case isHintCmd:
-					s.copyDownloadText(tr("downloads.copy_subject.install_cmd"), upd.HintCommand)
-				case upd.Source == "remote" && strings.TrimSpace(upd.ReleaseID) == "" && strings.TrimSpace(upd.ReleaseURL) != "":
-					s.openDownloadURL(eng.Name, upd.ReleaseURL)
-				case s.remoteView():
-					st := s.remoteEngineUI()
-					mdlWhen(strings.TrimSpace(upd.ReleaseID) != "", func() { st.selectedRelease[upd.Family] = upd.ReleaseID })
-					delete(st.selectedBuild, upd.Family)
-					s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath, s.nodes.remoteEngineDetails = true, pick(eng.Deletable, eng.Path, ""), upd.Family
-				default:
-					s.triggerEngineUpdate(eng, upd)
-				}
-				s.notify()
-			})
-		})
+func (s *viewState) renderEngineUpdateAction(e core.EngineAsset) {
+	upd, raw, rep, ok := s.pendingEngineUpdate(e)
+	mdlWhen(ok, func() {
+		uLbl := pick(rep, trf("models.engine.action.repair_label", "name", e.Name, "components", strings.Join(upd.MissingComponents, ", ")), trf("models.engine.action.update_label", "name", e.Name))
+		tLbl, act, oneC, hint := pick(!rep && raw != "", trf("models.engine.action.update_to_label", "name", e.Name, "version", raw), uLbl), s.activeEngineUpdateTaskActive(e, upd), upd.CanOneClickUpdate(), mdlTrim(upd.HintCommand) != ""
+		tip := tr(pick(act, pick(rep, "models.engine.action.repairing", "models.engine.action.updating"), pick(oneC, pick(rep, "models.engine.action.repair_components", "models.engine.action.one_click_update"), pick(hint, "models.engine.action.copy_update_cmd", "models.engine.action.update"))))
+		remUpd := func() {
+			st := s.remoteEngineUI()
+			mdlDo(mdlFn(mdlTrim(upd.ReleaseID) != "", func() { st.selectedRelease[upd.Family] = upd.ReleaseID }), func() { delete(st.selectedBuild, upd.Family) })()
+			s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath, s.nodes.remoteEngineDetails = true, pick(e.Deletable, e.Path, ""), upd.Family
+		}
+		onClk := s.withNotify(pick(oneC, func() { s.updateActiveEngine(e, upd) }, pick(hint, func() { s.copyDownloadText(tr("downloads.copy_subject.install_cmd"), upd.HintCommand) }, pick(upd.Source == "remote" && mdlTrim(upd.ReleaseID) == "" && mdlTrim(upd.ReleaseURL) != "", func() { s.openDownloadURL(e.Name, upd.ReleaseURL) }, pick(s.remoteView(), remUpd, func() { s.triggerEngineUpdate(e, upd) })))))
+		boxOf(func() {
+			btn := pick(!act && oneC, primaryIconButton, outlineIconButton)(pick(!act && !oneC && hint, remixicon.Copy, remixicon.CircleArrowUp), tip).Label(uLbl).Description(tLbl).Disabled(act || s.busy || !s.activeNodeOnline())
+			mdlWhen(!act, func() { btn.OnClick(onClk) })
+		}, mdlNoShr, mdlSelfC).Label(tip)
 	})
 }
-func (s *viewState) triggerEngineUpdate(eng core.EngineAsset, upd core.EngineUpdateInfo) {
-	familyID := cmp.Or(strings.TrimSpace(eng.Family), inferEngineAssetFromText("", eng.Name, "").Family)
-	fam, ok := s.engineCatalogRegistry().FamilyByID(familyID)
-	st, hostPlatform := s.ensureDownloadsUI(), s.downloadsHostPlatform()
-	hostReleases := fam.ReleasesForPlatform(hostPlatform, false)
-	mdlWhen(len(hostReleases) == 0, func() { hostReleases = fam.Releases })
-	if !ok || len(hostReleases) == 0 {
-		s.openLocalEngineWizard(familyID)
+func (s *viewState) triggerEngineUpdate(e mdlEng, upd core.EngineUpdateInfo) {
+	famID := cmp.Or(mdlTrim(e.Family), inferEngineAssetFromText("", e.Name, "").Family)
+	fam, ok := s.engineCatalogRegistry().FamilyByID(famID)
+	st, plat := s.ensureDownloadsUI(), s.downloadsHostPlatform()
+	hRels := fam.ReleasesForPlatform(plat, false)
+	hRels = pick(len(hRels) > 0, hRels, fam.Releases)
+	if !ok || len(hRels) == 0 {
+		s.openLocalEngineWizard(famID)
 		return
 	}
-	wantID, wantVer := strings.TrimSpace(upd.ReleaseID), cmp.Or(strings.TrimSpace(upd.ReleaseVersion), strings.TrimSpace(upd.LatestVersion))
-	rel, matched := core.EngineRelease{}, false
-	for _, list := range [][]core.EngineRelease{hostReleases, fam.Releases} {
-		if idx := slices.IndexFunc(list, func(r core.EngineRelease) bool { return wantID != "" && r.ID == wantID }); !matched && idx >= 0 {
-			rel, matched = list[idx], true
-		}
-		if idx := slices.IndexFunc(list, func(r core.EngineRelease) bool {
-			return wantVer != "" && strings.EqualFold(strings.TrimSpace(r.Version), wantVer)
-		}); !matched && idx >= 0 {
-			rel, matched = list[idx], true
-		}
+	wID, wVer, rel, hit := mdlTrim(upd.ReleaseID), cmp.Or(mdlTrim(upd.ReleaseVersion), mdlTrim(upd.LatestVersion)), core.EngineRelease{}, false
+	for _, list := range [][]core.EngineRelease{hRels, fam.Releases} {
+		r1, ok1 := mdlFind(list, func(r core.EngineRelease) bool { return wID != "" && r.ID == wID })
+		r2, ok2 := mdlFind(list, func(r core.EngineRelease) bool { return wVer != "" && strings.EqualFold(mdlTrim(r.Version), wVer) })
+		mdlWhen(!hit && (ok1 || ok2), func() { rel, hit = pick(ok1, r1, r2), true })
 	}
-	mdlWhen(!matched, func() { rel = resolveEngineRelease(st.selectedRelease[fam.ID], hostReleases) })
+	mdlWhen(!hit, func() { rel = resolveEngineRelease(st.selectedRelease[fam.ID], hRels) })
 	mdlWhen(rel.Channel != core.ReleaseStable && rel.Channel != core.ReleaseLatest, func() { st.drawerStableOnly = false })
 	st.selectedRelease[fam.ID], st.selectedBuild[fam.ID] = rel.ID, ""
-	build := pickEngineBuildForPlatform(st, fam.ID, rel, hostPlatform)
-	st.openEngineDrawer(fam.ID, rel.ID, build.Platform, build.ID)
+	b := pickEngineBuildForPlatform(st, fam.ID, rel, plat)
+	st.openEngineDrawer(fam.ID, rel.ID, b.Platform, b.ID)
 }
-
-// --- Library controls: search, filtering, pagination & stable grid height ---
-
-type modelLibraryUIState struct {
-	enginePicks                                               map[modelEngineKey]string
-	compareKey                                                modelEngineKey
-	compareOpen                                               bool
-	recommendedPage, installedPage, catalogPage               int
-	installedQuery, installedLastQuery, installedEngineFilter string
-	installedEngineName, catalogQuery, catalogLastQuery       string
-}
-type paginatedGridHeightState struct {
-	fullPageH, lastMeasuredW float32
-	lastScopeKey             string
-	lastCols                 int
-	lastPageWasFull          bool
-}
-type paginatedModelGridOpts struct {
-	key, scopeKey                              string
-	cols, pageItemsCount, pageSize, totalPages int
-	header                                     func()
-}
-
 func (st *modelLibraryUIState) normalizeInstalledEngineFilter() string {
-	if st == nil {
-		return "all"
-	}
-	st.installedEngineFilter = cmp.Or(strings.TrimSpace(st.installedEngineFilter), "all")
-	mdlWhen(st.installedEngineFilter == "all", func() { st.installedEngineName = "" })
-	return st.installedEngineFilter
+	return pick(st == nil, "all", mdlCond(st != nil, func() string {
+		st.installedEngineFilter = cmp.Or(mdlTrim(st.installedEngineFilter), "all")
+		mdlWhen(st.installedEngineFilter == "all", func() { st.installedEngineName = "" })
+		return st.installedEngineFilter
+	}))
 }
 func (st *modelLibraryUIState) syncInstalledQuery() {
 	mdlWhen(st.installedQuery != st.installedLastQuery, func() { st.installedLastQuery, st.installedPage = st.installedQuery, 0 })
@@ -1132,886 +905,544 @@ func modelCardPageSize(cols int) int { return pick(cols >= 3, 6, 4) }
 func paginateModelSlice[T any](items []T, page *int, pageSize int) ([]T, int, int) {
 	return paginateSlice(items, page, pick(pageSize <= 0, 4, pageSize))
 }
-func installedModelMatchesEngine(m core.ModelAsset, family, defaultBackend string, engines []core.EngineAsset) bool {
-	if family == "" || family == "all" {
-		return true
-	}
-	if !m.Available {
-		return false
-	}
-	if len(engines) > 0 {
-		return slices.ContainsFunc(engines, func(eng core.EngineAsset) bool { return core.CompatibleStandaloneEngine(m, eng) })
-	}
-	return pick(family == "llama-cpp", m.Format == "gguf", core.CompatibleStandaloneEngine(m, core.EngineAsset{Family: family, Backend: defaultBackend}))
+func installedModelMatchesEngine(m mdlModel, fam, def string, engs []mdlEng) bool {
+	return fam == "" || fam == "all" || (m.Available && pick(len(engs) > 0, slices.ContainsFunc(engs, func(e mdlEng) bool { return core.CompatibleStandaloneEngine(m, e) }), pick(fam == "llama-cpp", m.Format == "gguf", core.CompatibleStandaloneEngine(m, mdlEng{Family: fam, Backend: def}))))
 }
 func (s *viewState) renderInstalledEngineSelect(models []core.ModelAsset) {
-	active, targetDarwin, families := s.modelLibrary.normalizeInstalledEngineFilter(), s.activeTargetIsDarwin(), make([]string, 0, len(catalogEngineFilterOrder))
-	for _, family := range catalogEngineFilterOrder {
-		engines, _ := s.resolveFilterEngines(family, "")
-		defBackend := uninstalledEngineBackend(family, "", targetDarwin)
-		mdlAddIf(&families, family == active || slices.ContainsFunc(models, func(m core.ModelAsset) bool { return installedModelMatchesEngine(m, family, defBackend, engines) }), family)
-	}
-	renderEngineFilterSelect("installed-engine-select", families, &s.modelLibrary.installedEngineFilter, func(string) { s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = "", 0 })
+	act, dw, ml := s.modelLibrary.normalizeInstalledEngineFilter(), s.activeTargetIsDarwin(), &s.modelLibrary
+	fams := retainSlice(catalogEngineFilterOrder, func(f string) bool {
+		engs, _ := s.resolveFilterEngines(f, "")
+		def := uninstalledEngineBackend(f, "", dw)
+		return f == act || slices.ContainsFunc(models, func(m mdlModel) bool { return installedModelMatchesEngine(m, f, def, engs) })
+	})
+	renderEngineFilterSelect("installed-engine-select", fams, &ml.installedEngineFilter, func(string) { ml.installedEngineName, ml.installedPage = "", 0 })
 }
-func (s *viewState) filterInstalledModelsWithEngine(models []core.ModelAsset, query, family, engineName string) []core.ModelAsset {
-	family, q := cmp.Or(strings.TrimSpace(family), "all"), strings.ToLower(strings.TrimSpace(query))
-	if family == "all" && q == "" {
+func (s *viewState) filterInstalledModelsWithEngine(models []core.ModelAsset, query, fam, engName string) []core.ModelAsset {
+	fam, q := cmp.Or(mdlTrim(fam), "all"), strings.ToLower(mdlTrim(query))
+	if fam == "all" && q == "" {
 		return models
 	}
-	var engines []core.EngineAsset
-	var defaultBackend string
-	mdlWhen(family != "all", func() {
-		engines, _ = s.resolveFilterEngines(family, engineName)
-		defaultBackend = uninstalledEngineBackend(family, "", s.activeTargetIsDarwin())
+	engs, def := []mdlEng(nil), mdlCond(fam != "all", func() string { return uninstalledEngineBackend(fam, "", s.activeTargetIsDarwin()) })
+	mdlWhen(fam != "all", func() { engs, _ = s.resolveFilterEngines(fam, engName) })
+	return retainSlice(models, func(m mdlModel) bool {
+		if okM := fam == "all" || installedModelMatchesEngine(m, fam, def, engs); !okM || q == "" {
+			return okM
+		}
+		ps := []string{m.Name, modelLabel(m), m.Format, core.ModelFormatLabel(m.Format), m.Architecture, formatModelBrandArch(m.Architecture), inferModelQuantBadge(m.Name), m.Path}
+		if e, ok := s.matchCatalogEntryForModel(m); ok {
+			ps = append(ps, e.Publisher, e.Parameters, e.Quantization, e.Summary, modelCatalogEngineLabel(e))
+		}
+		return strings.Contains(strings.ToLower(strings.Join(ps, " ")), q)
 	})
-	out := make([]core.ModelAsset, 0, len(models))
-	for _, m := range models {
-		if family != "all" && !installedModelMatchesEngine(m, family, defaultBackend, engines) {
-			continue
-		}
-		if q != "" {
-			parts := []string{m.Name, modelLabel(m), m.Format, core.ModelFormatLabel(m.Format), m.Architecture, formatModelBrandArch(m.Architecture), inferModelQuantBadge(m.Name), m.Path}
-			if entry, ok := s.matchCatalogEntryForModel(m); ok {
-				parts = append(parts, entry.Publisher, entry.Parameters, entry.Quantization, entry.Summary, modelCatalogEngineLabel(entry))
-			}
-			if !strings.Contains(strings.ToLower(strings.Join(parts, " ")), q) {
-				continue
-			}
-		}
-		out = append(out, m)
-	}
-	return out
 }
-func (s *viewState) filterInstalledModels(models []core.ModelAsset, query string) []core.ModelAsset {
-	return s.filterInstalledModelsWithEngine(models, query, s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.installedEngineName)
+func (s *viewState) filterInstalledModels(models []core.ModelAsset, q string) []core.ModelAsset {
+	return s.filterInstalledModelsWithEngine(models, q, s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.installedEngineName)
 }
-func renderPaginatedModelGrid(opts paginatedModelGridOpts, buildCards func()) {
-	t := design.TokensOf()
-	slot := ui.Column().Key(opts.key+"-slot").Style(style.Width(style.Fill), style.MinWidth(0))
-	st := pageWindowState("paginated-grid-h-"+opts.key, func() paginatedGridHeightState { return paginatedGridHeightState{} })
-	measuredW := slot.LayoutBounds().W
-	mdlWhen(st.lastScopeKey != opts.scopeKey || st.lastCols != opts.cols || (st.lastMeasuredW > 0 && measuredW > 0 && math.Abs(float64(measuredW-st.lastMeasuredW)) > 16), func() { st.fullPageH, st.lastPageWasFull = 0, false })
-	mdlWhen(measuredW > 0, func() { st.lastMeasuredW = measuredW })
-	st.lastScopeKey, st.lastCols = opts.scopeKey, opts.cols
-	perCardW := max(float32(220), (containerWidth(slot, 0)-t.Space.Rel.Group*float32(max(0, opts.cols-1)))/float32(max(1, opts.cols)))
+func renderPaginatedModelGrid(o paginatedModelGridOpts, buildCards func()) {
+	t, slot := design.TokensOf(), mdlFillCol(0, nil).Key(o.key+"-slot")
+	st, mw := pageWindowState("paginated-grid-h-"+o.key, func() paginatedGridHeightState { return paginatedGridHeightState{} }), slot.LayoutBounds().W
+	mdlDo(mdlFn(st.lastScopeKey != o.scopeKey || st.lastCols != o.cols || (st.lastMeasuredW > 0 && mw > 0 && math.Abs(float64(mw-st.lastMeasuredW)) > 16), func() { st.fullPageH, st.lastPageWasFull = 0, false }), mdlFn(mw > 0, func() { st.lastMeasuredW = mw }))()
+	st.lastScopeKey, st.lastCols = o.scopeKey, o.cols
+	perW := max(float32(220), (containerWidth(slot, 0)-t.Space.Rel.Group*float32(max(0, o.cols-1)))/float32(max(1, o.cols)))
 	slot.Children(func() {
-		body := ui.Column().Key(opts.key+"-body").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0))
-		if opts.totalPages > 1 {
+		body := mdlFillCol(0, nil).Key(o.key + "-body")
+		mdlIf(o.totalPages > 1, func() {
 			mdlWhen(st.lastPageWasFull && body.LayoutBounds().H > st.fullPageH, func() { st.fullPageH = body.LayoutBounds().H })
-			mdlWhen(st.fullPageH > 0, func() { slot.Style(style.MinHeight(st.fullPageH)) })
-			st.lastPageWasFull = opts.pageItemsCount == opts.pageSize
-		} else {
-			st.fullPageH, st.lastPageWasFull = 0, false
-		}
-		body.Children(func() {
-			mdlWhen(opts.header != nil, opts.header)
-			ui.Box().Key(opts.key).Style(style.Width(style.Fill), style.Columns(style.Repeat(opts.cols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() { withContainerWidthHint(perCardW, buildCards) })
-		})
+			mdlStyle(slot, st.fullPageH > 0, sy.MinHeight(st.fullPageH))
+			st.lastPageWasFull = o.pageItemsCount == o.pageSize
+		}, func() { st.fullPageH, st.lastPageWasFull = 0, false })
+		body.Children(mdlDo(o.header, func() {
+			gridCols(o.cols, t.Space.Rel.Group).Key(o.key).Children(func() { withContainerWidthHint(perW, buildCards) })
+		}))
 	})
 }
-func modelCardSearchControl(key string, query *string, placeholder string) ui.Element {
-	t := design.TokensOf()
-	phW := cachedMeasureTextWidth(placeholder, t.Type.Body, 0, false)
-	targetW, availW := max(float32(236), min(float32(340), phW+72)), estimatedContentWidth()
-	host := ui.Box().Key(key).Style(style.Width(targetW), style.MaxWidth(style.Percent(100)), style.NoShrink(true))
-	hostW := containerWidth(host, pick(availW > 0 && availW < targetW, availW, targetW))
-	mdlWhen(availW > 0 && availW < hostW, func() { hostW = availW })
+func modelCardSearchControl(key string, query *string, ph string) ui.Element {
+	t, availW := design.TokensOf(), estimatedContentWidth()
+	in, c, phW := t.Space.Inset, t.Color, cachedMeasureTextWidth(ph, t.Type.Body, 0, false)
+	targetW := max(float32(236), min(float32(340), phW+72))
+	host := ui.Box().Style(sy.Width(targetW), mdlFullW, mdlNoShr).Key(key)
+	hostW := min(containerWidth(host, pick(availW > 0 && availW < targetW, availW, targetW)), pick(availW > 0, availW, float32(1e9)))
 	return host.Children(func() {
-		querySig := bindSignal(query, false)
-		clearQuery := func() { *query = ""; querySig.Set(""); notifyActiveView() }
-		studioTextBox(query, design.TextBoxOptions{Placeholder: pick(hostW > 0 && phW+70 > hostW, tr("common.select.search_placeholder"), placeholder), LeadingIcon: remixicon.Search(), OnSubmit: notifyActiveView}).
-			Style(style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, t.Space.Scale.S8, t.Space.Inset.ControlY, t.Space.Scale.S9)).Label(placeholder).
-			OnShortcut(0, ui.KeyEscape, func() { mdlWhen(querySig.Peek() != "", clearQuery) })
-		ui.Show(func() bool { return strings.TrimSpace(querySig.Get()) != "" }, func() {
-			ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(7), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true).Children(func() {
-				clearBtn := mdlCenter(20, 20, style.Radius(t.Radius.Full)).Key(key + "-clear").Group().Role(ui.RoleButton).Focusable().Label(tr("models.search.clear") + " · " + placeholder)
-				mdlTipVis(applyHoverPressBg(clearBtn, t.Color.Sunken, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
-					design.Icon(remixicon.X).Style(style.Width(12), style.Height(12), style.TextColor(t.Color.FgSecondary), style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary)))
-				}), tr("models.search.clear")).OnClick(clearQuery)
-			})
-		})
+		sig, clrL := bindSignal(query, false), tr("models.search.clear")
+		clrQ, boxS := func() { *query = ""; sig.Set(""); notifyActiveView() }, sy.Of(mdlFill, sy.Padding(in.ControlY, t.Space.Scale.S8, in.ControlY, t.Space.Scale.S9))
+		studioTextBox(query, design.TextBoxOptions{Placeholder: pick(hostW > 0 && phW+70 > hostW, tr("common.select.search_placeholder"), ph), LeadingIcon: remixicon.Search(), OnSubmit: notifyActiveView}).Style(boxS).Label(ph).OnShortcut(0, ui.KeyEscape, func() { mdlWhen(sig.Peek() != "", clrQ) })
+		clrS, xBtn := sy.Of(sy.Position(sy.Absolute), sy.Top(0), sy.Bottom(0), sy.Right(7), sy.Justify(sy.Center)), func() { mdlHoverXBtn(key+"-clear", clrL+" · "+ph, clrL, 20, 12, c.Sunken, c.FgSecondary, false, clrQ) }
+		ui.Show(func() bool { return mdlTrim(sig.Get()) != "" }, func() { rowOf(0, xBtn, clrS).PassThrough(true) })
 	})
 }
 func modelCardSearchNoMatch(onClear func()) {
 	emptyGuideCard(emptyGuideOptions{Icon: remixicon.FileSearch, Title: tr("models.search.no_match_title"), Description: tr("models.search.no_match_desc"), Surface: emptySunken, Action: func() { mdlWhen(onClear != nil, func() { ghostButton(tr("models.search.clear")).OnClick(onClear) }) }})
 }
 func modelCardPaginationBar(key string, page *int, totalPages, totalCount int) {
-	collapseReveal(key+"-wrap", totalPages > 1, 0, func() {
+	mdlRev(key+"-wrap", totalPages > 1, func() {
 		t, cur := design.TokensOf(), min(max(0, *page), totalPages-1)
+		g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 		*page = cur
-		sectionScope := tr(pick(strings.Contains(key, "catalog"), "library.section.catalog_models", pick(strings.Contains(key, "recommended"), "models.recommended.more_heading", "models.section.installed_models")))
-		hWrap(t.Space.Rel.Tight, func() {
-			captionNum(trf("models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount))
-			mdlGrow()
-			design.TooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
-				compactPaginationIconButton(remixicon.ArrowLeft, tr("models.pagination.prev")).Label(tr("models.pagination.prev") + " · " + sectionScope).Disabled(cur == 0).OnClick(func() { *page = cur - 1; notifyActiveView() })
-				pages := []int{0}
-				start, end := min(max(1, cur-1), max(1, totalPages-4)), max(min(totalPages-2, cur+1), min(3, totalPages-2))
-				mdlWhen(totalPages <= 7, func() { start, end = 1, totalPages-2 })
-				mdlAddIf(&pages, start > 1, -1)
-				for i := start; i <= end; i++ {
+		scope, status := tr(pick(strings.Contains(key, "catalog"), "library.section.catalog_models", pick(strings.Contains(key, "recommended"), "models.recommended.more_heading", "models.section.installed_models"))), trf("models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount)
+		baseS, ellS := sy.Of(sy.MinWidth(t.Control.SM), sy.MinHeight(t.Control.SM), sy.Padding(0, in.ControlCompact), sy.Radius(t.Radius.SM), mdlCtrAll, sy.BorderWidth(1)), sy.Of(sy.MinWidth(18), sy.MinHeight(t.Control.SM), mdlCtrAll)
+		actTS, idlTS := sy.Of(sy.FontSize(ty.Caption), mdlTnum, mdlOneLn, sy.TextColor(c.FgPrimary), sy.FontWeight(sy.Bold)), sy.Of(sy.FontSize(ty.Caption), mdlTnum, mdlOneLn, sy.TextColor(c.FgSecondary), sy.GroupHover(sy.TextColor(c.FgPrimary)), sy.GroupPressed(sy.TextColor(c.FgPrimary)))
+		hWrap(g.Tight, func() {
+			mdlDo(func() { captionNum(status) }, func() { mdlGrow() })()
+			tipRow(g.Atomic, func() {
+				compactPaginationIconButton(remixicon.ArrowLeft, tr("models.pagination.prev")).Label(tr("models.pagination.prev") + " · " + scope).Disabled(cur == 0).OnClick(notifyClick(func() { *page = cur - 1 }))
+				pages, st, en := []int{0}, pick(totalPages <= 7, 1, min(max(1, cur-1), max(1, totalPages-4))), pick(totalPages <= 7, totalPages-2, max(min(totalPages-2, cur+1), min(3, totalPages-2)))
+				mdlAddIf(&pages, st > 1, -1)
+				for i := st; i <= en; i++ {
 					pages = append(pages, i)
 				}
-				mdlAddIf(&pages, end < totalPages-2, -1)
-				pages = append(pages, totalPages-1)
-				for slotIdx, idx := range pages {
+				mdlAddIf(&pages, en < totalPages-2, -1)
+				for si, idx := range append(pages, totalPages-1) {
 					if idx < 0 {
-						ui.Box().Key(key+"-ell-"+strconv.Itoa(slotIdx)).Style(style.MinWidth(18), style.MinHeight(t.Control.SM), style.Align(style.Center), style.Justify(style.Center)).Children(func() { tertiaryCaption("…").Style(style.SingleLine(true)) })
+						boxOf(func() { tertiaryCaption("…").Style(mdlOneLn) }, ellS).Key(key + "-ell-" + strconv.Itoa(si))
 						continue
 					}
-					active, pageStr, target := idx == cur, strconv.Itoa(idx+1), idx
-					btnAttrs := append([]style.Attr{style.MinWidth(t.Control.SM), style.MinHeight(t.Control.SM), style.Padding(0, t.Space.Inset.ControlCompact), style.Radius(t.Radius.SM), style.Align(style.Center), style.Justify(style.Center), style.BorderWidth(1), style.BorderColor(pick(active, t.Color.Accent, style.Transparent))}, pick(active, []style.Attr{style.Background(t.Color.AccentSubtleBg)}, nil)...)
-					btn := ui.Box().Key(key + "-p-" + strconv.Itoa(idx)).Style(btnAttrs...).Role(ui.RoleButton).Focusable().AccessSelected(active).Label(trf("models.pagination.page_btn_label", "page", idx+1) + " · " + sectionScope)
-					mdlWhen(!active, func() {
-						applyHoverPressBg(btn.Group(), style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-					})
-					btn.Children(func() {
-						ui.Box().Style(style.MinWidth(boldStableWidth(pageStr, t.Type.Caption)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-							ui.Text(pageStr).Style(append([]style.Attr{style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.SingleLine(true)}, pick(active, []style.Attr{style.TextColor(t.Color.FgPrimary), style.FontWeight(style.Bold)}, []style.Attr{style.TextColor(t.Color.FgSecondary), style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary))})...)...)
-						})
-					}).OnClick(func() { *page = target; notifyActiveView() })
+					act, ps, tgt := idx == cur, strconv.Itoa(idx+1), idx
+					btn := ui.Box().Style(baseS, sy.BorderColor(pick(act, c.Accent, sy.Transparent)), styleIf(act, sy.Background(c.AccentSubtleBg))).Key(key + "-p-" + strconv.Itoa(idx)).Role(ui.RoleButton).Focusable().AccessSelected(act).Label(trf("models.pagination.page_btn_label", "page", idx+1) + " · " + scope)
+					mdlWhen(!act, func() { mdlHoverBg(btn.Group(), sy.Transparent) })
+					ta, bw := pick(act, actTS, idlTS), sy.MinWidth(boldStableWidth(ps, ty.Caption))
+					btn.Children(func() { boxOf(func() { ui.Text(ps).Style(ta) }, bw, centerXY) }).OnClick(notifyClick(func() { *page = tgt }))
 				}
-				compactPaginationIconButton(remixicon.ArrowRight, tr("models.pagination.next")).Label(tr("models.pagination.next") + " · " + sectionScope).Disabled(cur >= totalPages-1).OnClick(func() { *page = cur + 1; notifyActiveView() })
-			})
-		}).Key(key).Style(style.Padding(t.Space.Inset.ControlY, 0, 0, 0))
+				compactPaginationIconButton(remixicon.ArrowRight, tr("models.pagination.next")).Label(tr("models.pagination.next") + " · " + scope).Disabled(cur >= totalPages-1).OnClick(notifyClick(func() { *page = cur + 1 }))
+			}, mdlWrap)
+		}).Key(key).Style(sy.Padding(in.ControlY, 0, 0, 0))
 	})
 }
-
-// --- Local downloads list, task cards & active engine installs banner ---
-
-func isEngineDownloadKind(kind string) bool          { return core.IsEngineDownloadKind(kind) }
-func downloadDisplayName(t core.DownloadTask) string { return cmp.Or(t.DisplayName, t.OutName) }
+func isEngineDownloadKind(k string) bool              { return core.IsEngineDownloadKind(k) }
+func downloadDisplayName(t core.DownloadTask) string  { return cmp.Or(t.DisplayName, t.OutName) }
+func downloadStateKind(state string) design.StateKind { return downloadStateKinds[state] }
+func measuredMDButtonWidth(l string) float32          { return mdlBtnW(mdlBO, mdlMD, l) }
 func formatDownloadBytes(v int64) string {
-	for _, u := range [3]struct {
-		n int64
-		f string
-	}{{1 << 30, "%.2f GiB"}, {1 << 20, "%.2f MiB"}, {1 << 10, "%.1f KiB"}} {
-		if v >= u.n {
-			return fmt.Sprintf(u.f, float64(v)/float64(u.n))
-		}
-	}
-	return fmt.Sprintf("%d B", v)
+	return pick(v >= 1<<30, mdlFmt("%.2f GiB", float64(v)/(1<<30)), pick(v >= 1<<20, mdlFmt("%.2f MiB", float64(v)/(1<<20)), pick(v >= 1<<10, mdlFmt("%.1f KiB", float64(v)/(1<<10)), mdlFmt("%d B", v))))
 }
-func formatDownloadETA(seconds float64) string {
-	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds < 1 {
-		return l10n.TR("downloads.eta.almost_done")
-	}
-	total := int64(math.Round(seconds))
-	return pick(total < 60, fmt.Sprintf("%02ds", total), pick(total < 3600, fmt.Sprintf("%dm %02ds", total/60, total%60), fmt.Sprintf("%dh %02dm", total/3600, (total%3600)/60)))
-}
-func downloadStateKind(state string) design.StateKind {
-	if k, ok := downloadStateKinds[state]; ok {
-		return k
-	}
-	return design.StateNeutral
+func formatDownloadETA(sec float64) string {
+	t := int64(math.Round(sec))
+	return pick(math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 1, mdlTR("downloads.eta.almost_done"), pick(t < 60, mdlFmt("%02ds", t), pick(t < 3600, mdlFmt("%dm %02ds", t/60, t%60), mdlFmt("%dh %02dm", t/3600, (t%3600)/60))))
 }
 func downloadStageLabel(stage string) string {
-	if stage == "downloading" {
-		return l10n.TR("common.state.downloading")
-	}
-	msg, _ := l10nLookupPrefix("", "downloads.stage.", stage)
-	return msg
+	return pick(stage == "downloading", mdlTR("common.state.downloading"), mdlCond(stage != "downloading", func() string { m, _ := l10nLookupPrefix("", "downloads.stage.", stage); return m }))
 }
-func renderDownloadIconAndDot(dotKey, kind, iconHint, stage, state string, spinning bool, progress float64) {
+func renderDownloadIconAndDot(dotKey, kind, hint, stage, state string, spin bool, prog float64) {
 	t := design.TokensOf()
-	pick(kind == "engine" || kind == "engine_update", engineIconBox, modelIconBox)(iconHint, 22, t.Radius.XS)
-	mdlCenter(14, 14).Children(func() {
-		if !spinning {
-			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.Background(design.StateScale(downloadStateKind(state)).Solid))
-		} else if stage == "verifying" || stage == "verifying_installation" {
-			design.DotProgressMorph(dotKey, dots.PatternScan, 0, 14, t.Color.Active.Solid, "")
-		} else {
-			design.DotProgressRing(dotKey, progress, 14, t.Color.Active.Solid, "")
-		}
-	})
-}
-func measuredMDButtonWidth(label string) float32 {
-	m := design.TactileButtonMetricsFor(design.SizeMD)
-	return float32(math.Ceil(float64(cachedMeasureTextWidth(label, m.LabelSize, 600, false)))) + tactileButtonHorizontalChrome(design.ButtonOutline, m) + 2
+	pick(kind == "engine" || kind == "engine_update", engineIconBox, modelIconBox)(hint, 22, t.Radius.XS)
+	actC := t.Color.Active.Solid
+	f1, f2 := func() { design.DotProgressMorph(dotKey, dots.PatternScan, 0, 14, actC, "") }, func() { design.DotProgressRing(dotKey, prog, 14, actC, "") }
+	centeredSlot(14, 14, pick(!spin, func() { colorDot(6, design.StateScale(downloadStateKind(state)).Solid) }, pick(stage == "verifying" || stage == "verifying_installation", f1, f2)))
 }
 func (s *viewState) downloadsView(scope downloadsScope) {
-	type rankedTask struct {
-		task     core.DownloadTask
-		priority int
+	var ranked []mdlRankedDL
+	for i, tk := range s.downloads {
+		mdlAddIf(&ranked, !s.isDownloadDismissed(tk) && scope.includes(tk.Kind), mdlRankedDL{tk, pick(tk.State == "downloading", 0, pick(tk.State == "failed" && !s.downloadResolved(tk, i), 1, 2))})
 	}
-	ranked := make([]rankedTask, 0, len(s.downloads))
-	for i, task := range s.downloads {
-		mdlAddIf(&ranked, !s.isDownloadDismissed(task) && scope.includes(task.Kind), rankedTask{task, pick(task.State == "downloading", 0, pick(task.State == "failed" && !s.downloadResolved(task, i), 1, 2))})
-	}
-	if len(ranked) == 0 {
-		ui.Text(tr("downloads.tasks.empty"))
-		return
-	}
-	slices.SortStableFunc(ranked, func(a, b rankedTask) int {
-		if d := cmp.Compare(a.priority, b.priority); d != 0 {
-			return d
-		}
-		ae, be := isEngineDownloadKind(a.task.Kind), isEngineDownloadKind(b.task.Kind)
-		return pick(ae == be, 0, pick(ae, -1, 1))
-	})
-	items := design.BeginStaggerListKeyed("downloads-task-list", 0)
-	ui.Column().Key("downloads-task-list").Style(style.Width(style.Fill)).Children(func() {
-		for idx, item := range ranked {
-			task := item.task
-			items.Item("dl-task-"+cmp.Or(task.TaskId, fmt.Sprintf("idx-%d-%s", idx, task.OutName)), func() { mdlWhen(idx > 0, func() { cardDivider() }); s.downloadTaskCard(task) })
-		}
-		items.End()
+	mdlIf(len(ranked) == 0, func() { ui.Text(tr("downloads.tasks.empty")) }, func() {
+		ek := func(k string) int { return pick(isEngineDownloadKind(k), 0, 1) }
+		slices.SortStableFunc(ranked, func(a, b mdlRankedDL) int {
+			return cmp.Or(cmp.Compare(a.p, b.p), cmp.Compare(ek(a.t.Kind), ek(b.t.Kind)))
+		})
+		staggerColumn("downloads-task-list", 0, func(items *design.StaggerList) {
+			for i, it := range ranked {
+				items.Item("dl-task-"+cmp.Or(it.t.TaskId, mdlFmt("idx-%d-%s", i, it.t.OutName)), mdlDo(mdlFn(i > 0, mdlDiv), func() { s.downloadTaskCard(it.t) }))
+			}
+		})
 	})
 }
-func (s *viewState) downloadTaskCard(task core.DownloadTask) {
-	if isGuidedInstallTask(task) {
-		s.polystrataDownloadTaskCard(task)
+func (s *viewState) downloadTaskCard(tk core.DownloadTask) {
+	if isGuidedInstallTask(tk) {
+		s.polystrataDownloadTaskCard(tk)
 		return
 	}
 	t, loc := design.TokensOf(), design.ContextLocale()
-	kind := tr(pick(task.Kind == "engine", "common.engine", pick(task.Kind == "engine_update", "downloads.kind.engine_update", "common.model")))
-	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
-	meta, cancelStore := downloadTaskMetaLine(task, indeterminate), cancellingDownloadsStore()
-	mdlWhen(terminal(task.State), func() { cancelStore.set(task.TaskId, false) })
-	cancelling := !terminal(task.State) && cancelStore.has(task.TaskId)
-	badgeState := pick(cancelling, "cancelling", task.State)
-	stateMinW := dotBadgeMinWidth(currentTheme().Rem(.86), 2*t.Space.Rel.Tight+2, stateLabelFor(loc, "downloading"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
-	dismissW := squareIconButtonSize()
-	actionSlotW := max(measuredMDButtonWidth(tr("common.action.cancel_download")), dismissW)
-	mdlWhen(task.Kind != "engine_update", func() {
-		actionSlotW = max(actionSlotW, max(measuredMDButtonWidth(tr("downloads.action.resume")), measuredMDButtonWidth(tr("downloads.action.recreate")), downloadCompletionSlotWidth(task.Kind))+t.Space.Rel.Tight+dismissW)
-	})
-	fromHF, hfOnly, _ := modelDownloadSourceState(task)
-	directHFMirror := task.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff
-	ui.Column().Key(task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
-		hWrap(t.Space.Rel.Tight, func() {
-			dlName := downloadDisplayName(task)
-			renderDownloadIconAndDot("dl-dots-"+task.TaskId, task.Kind, pick(task.Kind != "engine" && task.Kind != "engine_update", dlName+" "+task.OutName, dlName), task.Stage, task.State, task.State == "downloading", pick(!indeterminate && task.TotalBytes != nil, progressValue(task.DownloadedBytes, task.TotalBytes), -1.0))
-			truncTextMiddle(dlName, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
-			smBadge(kind, design.StateNeutral, badgeOutline)
+	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
+	kind := tr(pick(tk.Kind == "engine", "common.engine", pick(tk.Kind == "engine_update", "downloads.kind.engine_update", "common.model")))
+	indet := (tk.Kind == "engine" && tk.TotalBytes == nil && tk.DownloadedBytes == 0 && tk.BytesPerSecond == nil && tk.Stage == "") || tk.Kind == "engine_update"
+	meta, cStore := downloadTaskMetaLine(tk, indet), cancellingDownloadsStore()
+	mdlWhen(terminal(tk.State), func() { cStore.set(tk.TaskId, false) })
+	cancelling := !terminal(tk.State) && cStore.has(tk.TaskId)
+	bState, sMinW := pick(cancelling, "cancelling", tk.State), dotBadgeMinWidth(mdlDetailSz(), 2*g.Tight+2, stateLabelFor(loc, "downloading"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
+	disW, slotW := squareIconButtonSize(), max(measuredMDButtonWidth(tr("common.action.cancel_download")), squareIconButtonSize())
+	slotW = max(slotW, pick(tk.Kind != "engine_update", max(measuredMDButtonWidth(tr("downloads.action.resume")), measuredMDButtonWidth(tr("downloads.action.recreate")), downloadCompletionSlotWidth(tk.Kind))+g.Tight+disW, 0))
+	fromHF, hfOnly, _ := modelDownloadSourceState(tk)
+	directHF, name, pVal, pLbl := tk.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff, downloadDisplayName(tk), progressValue(tk.DownloadedBytes, tk.TotalBytes), tr("downloads.progress.download_label")
+	hint, prog := pick(tk.Kind != "engine" && tk.Kind != "engine_update", name+" "+tk.OutName, name), pick(!indet && tk.TotalBytes != nil, pVal, -1.0)
+	mdlCol(g.Tight, func() {
+		hWrap(g.Tight, func() {
+			renderDownloadIconAndDot("dl-dots-"+tk.TaskId, tk.Kind, hint, tk.Stage, tk.State, tk.State == "downloading", prog)
+			truncTextMiddle(name, ty.Caption, 700, c.FgPrimary, false).Style(mdlFullW)
+			smBadge(kind, mdlSN, badgeOutline)
 			mdlWhen(hfOnly, renderHuggingFaceOnlyBadge)
-			smBadge(stateLabel(badgeState), downloadStateKind(badgeState), badgeSoft).Style(style.MinWidth(stateMinW))
+			smBadge(stateLabel(bState), downloadStateKind(bState), badgeSoft).Style(sy.MinWidth(sMinW))
 			mdlGrow()
-			ui.Row().Style(style.NoShrink(true), style.MinWidth(actionSlotW), style.MaxWidth(style.Percent(100)), style.MinHeight(t.Control.MD), style.Justify(style.End), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() { s.downloadActions(task, cancelling, cancelStore) })
-		}).Style(style.MinWidth(0))
-		hRow(0, func() {
-			mdlWhen(meta != "", func() {
-				mdlIfTip(ui.Text(meta).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true)), meta, t.Type.ShellLabel)
-			})
-		}).Style(style.MinWidth(0), style.MinHeight(shellLabelLineHeight()))
-		collapseReveal("dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
-			progressBar(progressValue(task.DownloadedBytes, task.TotalBytes), tr("downloads.progress.download_label")).Style(style.Height(4))
-		})
-		collapseReveal("dl-error-"+task.TaskId, task.Error != nil, 0, func() {
-			err, pk := s.downloadErrorForTask(task)
-			s.downloadErrorViewWithOptions(err, true, directHFMirror, pk)
-		})
-		s.modelDownloadSourceGuidance(task)
+			mdlEndRow(g.Tight, t.Control.MD, func() { s.downloadActions(tk, cancelling, cStore) }).Style(sy.MinWidth(slotW), mdlFullW)
+		}).Style(mdlMin0)
+		mS := sy.Of(mdlTnum, mdlOneLine)
+		hRow(0, mdlDo(mdlFn(meta != "", func() { mdlIfTip(mdlTxt(meta, ty.ShellLabel, 400, c.FgSecondary, mS), meta, ty.ShellLabel) }))).Style(mdlMin0, sy.MinHeight(shellLabelLineHeight()))
+		mdlRev("dl-progress-"+tk.TaskId, tk.State == "downloading" && tk.TotalBytes != nil, func() { progressBar(pVal, pLbl).Style(sy.Height(4)) })
+		mdlRev("dl-error-"+tk.TaskId, tk.Error != nil, func() { e, pk := s.downloadErrorForTask(tk); s.downloadErrorViewWithOptions(e, true, directHF, pk) })
+		s.modelDownloadSourceGuidance(tk)
+	}, mdlFill, sy.Padding(in.NestedY, 0)).Key(tk.TaskId)
+}
+func (s *viewState) downloadTaskInCurrentWorkspace(tk core.DownloadTask) bool {
+	root, ws := emptyText(s.settings.Effective.ModelsRoot), emptyText(s.settings.Effective.WorkspaceRoot)
+	if tk.Kind == "engine" || tk.Kind == core.ManagedStrataInstallMode {
+		root = pick(s.service != nil && s.service.BoundPaths() != nil, mdlCond(s.service != nil && s.service.BoundPaths() != nil, func() string { return s.service.BoundPaths().Engines }), pick(ws != "", filepath.Join(ws, "engines"), ""))
+	}
+	_, err := core.Resolve(root, tk.OutDir)
+	return tk.Kind == "polystrata" || tk.Kind == "polystrata_model" || root == "" || tk.OutDir == "" || (filepath.IsAbs(tk.OutDir) && err == nil)
+}
+func (s *viewState) downloadRetryActive(tk core.DownloadTask) bool {
+	pK := tk.Kind == "polystrata" || tk.Kind == "polystrata_model" || tk.Kind == core.ManagedStrataInstallMode
+	return slices.ContainsFunc(s.downloads, func(o core.DownloadTask) bool {
+		return o.TaskId != tk.TaskId && o.State == "downloading" && ((pK && (o.Kind == "polystrata" || o.Kind == "polystrata_model" || o.Kind == core.ManagedStrataInstallMode)) || (tk.Kind == o.Kind && tk.SourceUrl != "" && tk.SourceUrl == o.SourceUrl && s.downloadTaskInCurrentWorkspace(o)))
 	})
 }
-func (s *viewState) downloadTaskInCurrentWorkspace(task core.DownloadTask) bool {
-	if task.Kind == "polystrata" || task.Kind == "polystrata_model" {
-		return true
-	}
-	root := emptyText(s.settings.Effective.ModelsRoot)
-	if task.Kind == "engine" || task.Kind == core.ManagedStrataInstallMode {
-		root = ""
-		if s.service != nil && s.service.BoundPaths() != nil {
-			root = s.service.BoundPaths().Engines
-		} else if ws := emptyText(s.settings.Effective.WorkspaceRoot); ws != "" {
-			root = filepath.Join(ws, "engines")
+func (s *viewState) downloadActions(tk core.DownloadTask, cancelling bool, cStore *cancellingDownloadsState) {
+	if tk.State == "downloading" || (s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == tk.TaskId) {
+		doCancel := func() (string, *mdlErr) {
+			_, e := s.service.CancelDownload(tk.TaskId)
+			mdlWhen(e != nil, func() { cStore.set(tk.TaskId, false) })
+			return mdlTR("downloads.toast.cancel_requested"), e
 		}
+		s.destructiveDialog(destructiveOption{kind: destructiveCancelDownload, id: tk.TaskId, label: tr("common.action.cancel_download"), confirmLabel: tr("downloads.action.cancel_confirm"), prompt: tr("downloads.action.cancel_prompt"), disabled: s.busy || cancelling}, s.withNotify(func() { cStore.set(tk.TaskId, true); s.workDownload(doCancel) }))
+		return
 	}
-	if root == "" || task.OutDir == "" {
-		return true
-	}
-	_, err := core.Resolve(root, task.OutDir)
-	return filepath.IsAbs(task.OutDir) && err == nil
-}
-func (s *viewState) downloadRetryActive(task core.DownloadTask) bool {
-	isPoly := func(k string) bool {
-		return k == "polystrata" || k == "polystrata_model" || k == core.ManagedStrataInstallMode
-	}
-	return slices.ContainsFunc(s.downloads, func(other core.DownloadTask) bool {
-		return other.TaskId != task.TaskId && other.State == "downloading" && ((isPoly(task.Kind) && isPoly(other.Kind)) || (task.Kind == other.Kind && task.SourceUrl != "" && task.SourceUrl == other.SourceUrl && s.downloadTaskInCurrentWorkspace(other)))
+	mdlWhen(tk.State == "done" || tk.State == "failed" || tk.State == "cancelled", func() {
+		c, lbl := tk.State == "cancelled", tr("downloads.action.dismiss")
+		rLbl, rMsg := tr(pick(c, "downloads.action.resume", "downloads.action.recreate")), mdlTR(pick(c, "downloads.toast.resumed", "downloads.toast.recreated"))
+		doRetry := func() (string, *mdlErr) { _, e := s.service.RetryDownload(tk.TaskId); return rMsg, e }
+		goR := s.withNotify(func() { s.workDownload(doRetry) })
+		rBtn := mdlFn(tk.Kind != "engine_update", func() { button(rLbl).Disabled(s.busy || s.downloadRetryActive(tk)).OnClick(goR) })
+		mdlIf(tk.State == "done", func() { s.renderDownloadCompletionAction(tk) }, rBtn)
+		outlineIconButton(remixicon.X, lbl).Label(lbl + " · " + downloadDisplayName(tk)).OnClick(s.withNotify(func() { s.dismissDownloadTask(tk) }))
 	})
 }
-func (s *viewState) downloadActions(task core.DownloadTask, cancelling bool, cancelStore *cancellingDownloadsState) {
-	if task.State == "downloading" || (s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == task.TaskId) {
-		s.destructiveDialog(destructiveOption{kind: destructiveCancelDownload, id: task.TaskId, label: tr("common.action.cancel_download"), confirmLabel: tr("downloads.action.cancel_confirm"), prompt: tr("downloads.action.cancel_prompt"), disabled: s.busy || cancelling}, func() {
-			cancelStore.set(task.TaskId, true)
-			s.workDownload(func() (string, *core.ApiError) {
-				_, e := s.service.CancelDownload(task.TaskId)
-				mdlWhen(e != nil, func() { cancelStore.set(task.TaskId, false) })
-				return l10n.TR("downloads.toast.cancel_requested"), e
-			})
-			s.notify()
-		})
-		return
-	}
-	switch task.State {
-	case "done":
-		s.renderDownloadCompletionAction(task)
-	case "failed", "cancelled":
-		if task.Kind != "engine_update" {
-			cancelled := task.State == "cancelled"
-			button(tr(pick(cancelled, "downloads.action.resume", "downloads.action.recreate"))).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
-				s.workDownload(func() (string, *core.ApiError) {
-					_, e := s.service.RetryDownload(task.TaskId)
-					return l10n.TR(pick(cancelled, "downloads.toast.resumed", "downloads.toast.recreated")), e
-				})
-				s.notify()
-			})
-		}
-	default:
-		return
-	}
-	dismissLabel := tr("downloads.action.dismiss")
-	outlineIconButton(remixicon.X, dismissLabel).Label(dismissLabel + " · " + downloadDisplayName(task)).OnClick(func() { s.dismissDownloadTask(task); s.notify() })
-}
-func readLogTail(p string, maxBytes int64) string {
+func readLogTail(p string, maxB int64) string {
 	info, err := os.Lstat(p)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 || maxBytes <= 0 {
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 || maxB <= 0 {
 		return ""
 	}
-	f, err := os.Open(p)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	offset := max(int64(0), info.Size()-maxBytes)
-	buf := make([]byte, min(info.Size(), maxBytes))
-	n, err := f.ReadAt(buf, offset)
-	if n == 0 || (err != nil && err != io.EOF) {
-		return ""
-	}
-	for buf = buf[:n]; offset > 0 && len(buf) > 0 && !utf8.Valid(buf[:1]) && !utf8.RuneStart(buf[0]); buf = buf[1:] {
-	}
-	return strings.TrimSpace(string(buf))
-}
-func downloadDismissSignature(task core.DownloadTask) string {
-	if task.Error == nil {
-		return task.State + "\x00"
-	}
-	return task.State + "\x00" + task.Error.Code + "\x00" + task.Error.Message
-}
-func (s *viewState) isDownloadDismissed(task core.DownloadTask) bool {
-	return task.TaskId != "" && terminal(task.State) && len(s.dismissedDownloadIDs) > 0 && s.dismissedDownloadIDs[task.TaskId] == downloadDismissSignature(task)
-}
-func (s *viewState) dismissDownloadTask(task core.DownloadTask) {
-	mdlWhen(task.TaskId != "" && terminal(task.State), func() { setMap(&s.dismissedDownloadIDs, task.TaskId, downloadDismissSignature(task)) })
-}
-func renderDownloadLogSnippet(caption, body string) {
-	diagnosticLogBlock("dl-log-"+caption, caption, body, false)
-}
-func enrichDownloadFeedbackError(e *core.ApiError, logSnippet string) *core.ApiError {
-	if trimmed := strings.TrimSpace(logSnippet); e == nil || trimmed == "" || strings.TrimSpace(stringDetail(e.Details, "log_tail")) != "" || strings.TrimSpace(stringDetail(e.Details, "output_tail")) != "" {
-		return e
-	}
-	cp := *e
-	cp.Details = maps.Clone(e.Details)
-	mdlInitMap(&cp.Details)
-	cp.Details["log_tail"] = strings.TrimSpace(logSnippet)
-	return &cp
-}
-func (s *viewState) downloadErrorForTask(task core.DownloadTask) (*core.ApiError, string) {
-	if task.Error == nil {
-		return nil, ""
-	}
-	logPath := strings.TrimSpace(emptyText(task.LogPath))
-	if logPath == "" {
-		return task.Error, ""
-	}
-	enriched := enrichDownloadFeedbackError(task.Error, s.readDownloadLogSnippet(task.TaskId, logPath))
-	return enriched, pick(strings.TrimSpace(stringDetail(enriched.Details, "log_tail")) == "" && strings.TrimSpace(stringDetail(enriched.Details, "output_tail")) == "", downloadLogTailKey(task.TaskId, logPath), "")
-}
-func (s *viewState) downloadErrorViewWithOptions(e *core.ApiError, showFailureStage, directMirror bool, pendingLogKey string) {
-	if e == nil {
-		return
-	}
-	t := design.TokensOf()
-	blockers, failureStage := extractPreflightBlockers(e.Details), strings.TrimSpace(stringDetail(e.Details, "failure_stage"))
-	blockerCodes, blockerLines := buildPreflightBlockerIndex(blockers)
-	message, matchedKnown := resolveDownloadErrorHeadline(e, blockers, blockerCodes, failureStage, directMirror)
-	dangerLines := collectDownloadErrorLines(e, message, blockerCodes, blockerLines, directMirror)
-	shownLines := make(map[string]bool, len(dangerLines))
-	for _, line := range dangerLines {
-		prettyText(line).Style(style.TextColor(design.TokensOf().State.ForKind(design.StateDanger)))
-		shownLines[line] = true
-	}
-	mdlWhen(showFailureStage && failureStage != "", func() {
-		prettyText(trf("downloads.error.failure_stage", "stage", downloadFailureStageLabel(failureStage))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
-	})
-	s.renderDownloadPreflightBlockers(blockers, shownLines)
-	renderDownloadErrorSnippets(e, matchedKnown, shownLines)
-	hWrapCenter(t.Space.Rel.Tight, func() { renderErrorFeedbackActionsWithLogKey(s, "", e, message, pendingLogKey) })
-}
-func downloadTaskMetaLine(task core.DownloadTask, indeterminate bool) string {
-	if indeterminate {
-		return l10n.TR(pick(task.Kind == "engine_update", "downloads.engine_update.", "downloads.engine_archive.") + pick(task.State == "downloading" || task.State == "done" || task.State == "failed" || task.State == "cancelled", task.State, "unknown"))
-	}
-	if task.TotalBytes != nil {
-		total := *task.TotalBytes
-		parts := []string{fmt.Sprintf("%s / %s (%.1f%%)", formatDownloadBytes(task.DownloadedBytes), formatDownloadBytes(total), max(0.0, progressValue(task.DownloadedBytes, task.TotalBytes)*100))}
-		if task.BytesPerSecond != nil && *task.BytesPerSecond > 0 {
-			parts = append(parts, formatRate(*task.BytesPerSecond))
-			mdlAddIf(&parts, task.State == "downloading" && task.DownloadedBytes < total && (task.Stage == "" || task.Stage == "downloading"), trf("downloads.eta.remaining", "eta", formatDownloadETA(float64(total-task.DownloadedBytes)/(*task.BytesPerSecond))))
-		} else if st := downloadStageLabel(task.Stage); task.State == "downloading" && st != "" && task.Stage != "downloading" {
-			parts = append(parts, st)
+	if f, err := os.Open(p); err == nil {
+		defer f.Close()
+		off, buf := max(int64(0), info.Size()-maxB), make([]byte, min(info.Size(), maxB))
+		n, rErr := f.ReadAt(buf, off)
+		for buf = buf[:n]; off > 0 && len(buf) > 0 && !utf8.Valid(buf[:1]) && !utf8.RuneStart(buf[0]); buf = buf[1:] {
 		}
-		return strings.Join(parts, "  ")
+		return pick(n == 0 || (rErr != nil && rErr != io.EOF), "", mdlTrim(string(buf)))
 	}
-	parts := []string{formatDownloadBytes(task.DownloadedBytes)}
-	mdlWhen(task.BytesPerSecond != nil && *task.BytesPerSecond > 0, func() { parts = append(parts, formatRate(*task.BytesPerSecond)) })
-	return strings.Join(appendNonEmpty(parts, downloadStageLabel(task.Stage)), "  ")
+	return ""
+}
+func downloadDismissSignature(t core.DownloadTask) string {
+	return t.State + "\x00" + mdlCond(t.Error != nil, func() string { return t.Error.Code + "\x00" + t.Error.Message })
+}
+func (s *viewState) isDownloadDismissed(t core.DownloadTask) bool {
+	return t.TaskId != "" && terminal(t.State) && len(s.dismissedDownloadIDs) > 0 && s.dismissedDownloadIDs[t.TaskId] == downloadDismissSignature(t)
+}
+func (s *viewState) dismissDownloadTask(t core.DownloadTask) {
+	mdlWhen(t.TaskId != "" && terminal(t.State), func() { setMap(&s.dismissedDownloadIDs, t.TaskId, downloadDismissSignature(t)) })
+}
+func renderDownloadLogSnippet(c, b string) { diagnosticLogBlock("dl-log-"+c, c, b, false) }
+func enrichDownloadFeedbackError(e *mdlErr, snip string) *mdlErr {
+	if trm := mdlTrim(snip); e != nil && trm != "" && mdlTrim(stringDetail(e.Details, "log_tail")) == "" && mdlTrim(stringDetail(e.Details, "output_tail")) == "" {
+		cp := *e
+		cp.Details = maps.Clone(e.Details)
+		setMap(&cp.Details, "log_tail", any(trm))
+		return &cp
+	}
+	return e
+}
+func (s *viewState) downloadErrorForTask(t core.DownloadTask) (*mdlErr, string) {
+	if lp := mdlTrim(emptyText(t.LogPath)); t.Error != nil && lp != "" {
+		en := enrichDownloadFeedbackError(t.Error, s.readDownloadLogSnippet(t.TaskId, lp))
+		return en, pick(mdlTrim(stringDetail(en.Details, "log_tail")) == "" && mdlTrim(stringDetail(en.Details, "output_tail")) == "", downloadLogTailKey(t.TaskId, lp), "")
+	}
+	return t.Error, ""
+}
+func (s *viewState) downloadErrorViewWithOptions(e *mdlErr, showStage, directMirror bool, pendingLogKey string) {
+	mdlWhen(e != nil, func() {
+		t, stage, blk := design.TokensOf(), mdlTrim(stringDetail(e.Details, "failure_stage")), extractPreflightBlockers(e.Details)
+		bC, bL := buildPreflightBlockerIndex(blk)
+		msg, matched := resolveDownloadErrorHeadline(e, blk, bC, stage, directMirror)
+		lines := collectDownloadErrorLines(e, msg, bC, bL, directMirror)
+		shown := make(map[string]bool, len(lines))
+		mdlEach(lines, func(l string) { prettyText(l).Style(sy.TextColor(mdlStateCol(mdlSD))); shown[l] = true })
+		if showStage && stage != "" {
+			prettyText(trf("downloads.error.failure_stage", "stage", downloadFailureStageLabel(stage))).Style(sy.FontSize(t.Type.Caption), sy.TextColor(t.Color.FgSecondary))
+		}
+		s.renderDownloadPreflightBlockers(blk, shown)
+		renderDownloadErrorSnippets(e, matched, shown)
+		hWrapCenter(t.Space.Rel.Tight, func() { renderErrorFeedbackActionsWithLogKey(s, "", e, msg, pendingLogKey) })
+	})
+}
+func downloadTaskMetaLine(t core.DownloadTask, indet bool) string {
+	if indet {
+		return mdlTR(pick(t.Kind == "engine_update", "downloads.engine_update.", "downloads.engine_archive.") + pick(t.State == "downloading" || t.State == "done" || t.State == "failed" || t.State == "cancelled", t.State, "unknown"))
+	}
+	tot, bps, st := mdlDeref(t.TotalBytes), mdlDeref(t.BytesPerSecond), mdlTrim(downloadStageLabel(t.Stage))
+	ps := []string{pick(t.TotalBytes != nil, mdlFmt("%s / %s (%.1f%%)", formatDownloadBytes(t.DownloadedBytes), formatDownloadBytes(tot), max(0.0, progressValue(t.DownloadedBytes, t.TotalBytes)*100)), formatDownloadBytes(t.DownloadedBytes))}
+	mdlAddIf(&ps, bps > 0, formatRate(bps))
+	mdlAddIf(&ps, t.TotalBytes != nil && bps > 0 && t.State == "downloading" && t.DownloadedBytes < tot && (t.Stage == "" || t.Stage == "downloading"), trf("downloads.eta.remaining", "eta", formatDownloadETA(float64(tot-t.DownloadedBytes)/max(bps, 1e-9))))
+	mdlAddIf(&ps, st != "" && (t.TotalBytes == nil || (bps <= 0 && t.State == "downloading" && t.Stage != "downloading")), st)
+	return strings.Join(ps, "  ")
 }
 func (s *viewState) renderActiveEngineInstallsBanner() {
-	var tasks []core.RemoteDownloadTask
-	for _, task := range s.activeDownloads() {
-		mdlAddIf(&tasks, !terminal(task.State) && (isEngineDownloadKind(task.Kind) || task.Kind == "engine_install"), task)
-	}
-	nodeID := s.activeNodeID()
-	collapseReveal("models-active-engine-banner-"+nodeID, len(tasks) > 0, 0, func() {
-		t, scale, names := design.TokensOf(), design.StateScale(design.StateActive), make([]string, 0, len(tasks))
-		var totalBytes, doneBytes int64
-		var sumPct float64
-		pctCount := 0
-		for _, task := range tasks {
-			names = append(names, cmp.Or(strings.TrimSpace(task.Title), tr("common.engine")))
-			if task.TotalBytes > 0 {
-				totalBytes, doneBytes = totalBytes+task.TotalBytes, doneBytes+min(task.DownloadedBytes, task.TotalBytes)
-			}
-			mdlWhen(task.Percent != nil, func() { sumPct, pctCount = sumPct+max(0.0, min(100.0, *task.Percent)), pctCount+1 })
+	tasks, nid := retainSlice(s.activeDownloads(), func(tk core.RemoteDownloadTask) bool { return !terminal(tk.State) && mdlIsEngineTaskKind(tk.Kind) }), s.activeNodeID()
+	mdlRev("models-active-engine-banner-"+nid, len(tasks) > 0, func() {
+		t, sc, names, totB, doneB, sumP, pCnt := design.TokensOf(), design.StateScale(mdlSA), make([]string, 0, len(tasks)), int64(0), int64(0), 0.0, 0
+		for _, tk := range tasks {
+			names = append(names, cmp.Or(mdlTrim(tk.Title), tr("common.engine")))
+			mdlDo(mdlFn(tk.TotalBytes > 0, func() { totB, doneB = totB+tk.TotalBytes, doneB+min(tk.DownloadedBytes, tk.TotalBytes) }), mdlFn(tk.Percent != nil, func() { sumP, pCnt = sumP+max(0.0, min(100.0, *tk.Percent)), pCnt+1 }))()
 		}
-		pct := pick(totalBytes > 0, int(math.Round(max(0.0, min(100.0, float64(doneBytes)*100/float64(max(int64(1), totalBytes)))))), pick(pctCount > 0, int(math.Round(sumPct/float64(max(1, pctCount)))), -1))
-		msg := trf("downloads.banner.installing_"+pick(len(tasks) == 1, "engine", "engines")+pick(pct >= 0, "_pct", ""), "count", len(tasks), "names", strings.Join(names, l10n.TR("common.list_separator")), "percent", fmt.Sprintf("%d", pct))
-		applyNeutralNoticeStrip(ui.Row().Key("models-active-engine-strip-"+nodeID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), scale, false).Children(func() {
-			design.DotLoader(dots.PatternSpinner, 13, semanticAccentColor(scale), "").Style(style.NoShrink(true))
-			ui.Text(msg).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(180))
-			outlineButton(tr("downloads.banner.view_engines")).OnClick(func() { s.selectPage("engines"); s.notify() })
-		})
+		pct := pick(totB > 0, int(math.Round(max(0.0, min(100.0, float64(doneB)*100/float64(max(int64(1), totB)))))), pick(pCnt > 0, int(math.Round(sumP/float64(max(1, pCnt)))), -1))
+		msg, goE := trf("downloads.banner.installing_"+pick(len(tasks) == 1, "engine", "engines")+pick(pct >= 0, "_pct", ""), "count", len(tasks), "names", strings.Join(names, mdlTR("common.list_separator")), "percent", mdlFmt("%d", pct)), s.withNotify(func() { s.selectPage("engines") })
+		applyNeutralNoticeStrip(keyRow("models-active-engine-strip-"+nid, t.Space.Rel.Tight, mdlDo(func() { design.DotLoader(dots.PatternSpinner, 13, semanticAccentColor(sc), "").Style(noShrink) }, func() { mdlTxt(msg, t.Type.Caption, 400, t.Color.FgPrimary, mdlTnum, mdlGrow1, sy.MinWidth(180)) }, func() { outlineButton(tr("downloads.banner.view_engines")).OnClick(goE) }), wFill, mdlWrap), sc, false)
 	})
 }
-
-// --- Asset deletion, storage & extra model roots ---
-
-type pendingAssetDelete struct {
-	open, inspecting, preservedShared, preservedExternal, keepsModelData bool
-	seq                                                                  int
-	nodeID, kind, name, path, displayPath, fingerprint, scope            string
-	reclaimableBytes                                                     *int64
-}
-type assetDeleteTarget struct {
-	kind, name, path, format, family string
-	sizeBytes                        *int64
-}
-
-func cloneBytesPtr(v *int64) *int64 {
-	if v == nil {
-		return nil
-	}
-	cp := *v
-	return &cp
-}
-func compactAssetBytes(bytes int64) string {
-	return pick(bytes >= 1<<40, fmt.Sprintf("%.2f TiB", float64(bytes)/(1<<40)), formatDownloadBytes(bytes))
+func cloneBytesPtr(v *int64) *int64 { return pick(v == nil, (*int64)(nil), mdlPtr(mdlDeref(v))) }
+func compactAssetBytes(b int64) string {
+	return pick(b >= 1<<40, mdlFmt("%.2f TiB", float64(b)/(1<<40)), formatDownloadBytes(b))
 }
 func engineEligibilityBadgeMinWidth() float32 {
-	return dotBadgeMinWidth(currentTheme().Rem(.86), dotBadgeChrome(design.SizeSM), tr("engine.badge.eligible"), tr("engine.badge.checking"), tr("common.unavailable"), tr("engine.badge.unknown"))
+	return dotBadgeMinWidth(mdlDetailSz(), dotBadgeChrome(mdlSM), tr("engine.badge.eligible"), tr("engine.badge.checking"), tr("common.unavailable"), tr("engine.badge.unknown"))
 }
 func (s *viewState) revealAsset(kind, name string) {
-	mdlWhen(s.service != nil, func() {
-		if err := revealAssetFunc(s.service, kind, name); err != nil {
-			s.submissionFailed(err)
+	mdlWhen(s.service != nil, func() { e := s.service.RevealAsset(kind, name); mdlWhen(e != nil, func() { s.submissionFailed(e) }) })
+}
+func (s *viewState) openRemoteDeleteConfirm(p *pendingAssetDelete, nid, kind, name, ap, dp string, sz *int64) {
+	*p = pendingAssetDelete{open: true, seq: p.seq + 1, nodeID: nid, kind: kind, name: name, path: ap, displayPath: cmp.Or(mdlTrim(dp), ap), scope: "standard", reclaimableBytes: cloneBytesPtr(sz)}
+}
+func (s *viewState) openDeleteConfirm(pending *pendingAssetDelete, tgt assetDeleteTarget) {
+	mdlWhen(!pending.inspecting, func() {
+		seq, scope := pending.seq+1, pick(tgt.kind == "model" && tgt.format == "strata_pack", "polystrata_model", pick(tgt.kind == "engine" && tgt.family == "polystrata", "polystrata_engine", pick(tgt.kind == "engine" && strings.HasSuffix(tgt.path, "installation.json"), "managed_venv_engine", "standard")))
+		next := pendingAssetDelete{open: true, seq: seq, kind: tgt.kind, name: tgt.name, path: tgt.path, scope: scope, reclaimableBytes: pick(scope == "polystrata_engine" || scope == "managed_venv_engine", (*int64)(nil), cloneBytesPtr(tgt.sizeBytes))}
+		finish := func(info core.AssetDeleteInfo, err *mdlErr, onErr func(*mdlErr)) {
+			mdlIf(err != nil, mdlDo(func() { *pending = pendingAssetDelete{seq: seq} }, func() { onErr(err) }), func() {
+				next.path, next.fingerprint, next.scope, next.reclaimableBytes, next.preservedShared, next.preservedExternal, next.keepsModelData = cmp.Or(info.TargetPath, next.path), info.Fingerprint, info.Scope, cloneBytesPtr(info.ReclaimableBytes), info.PreservedShared, info.PreservedExternal, info.KeepsModelData
+				*pending = next
+			})
+		}
+		if s.service == nil {
+			*pending = next
+		} else if !s.mdlHasUI() {
+			info, err := s.service.InspectDeleteAsset(tgt.kind, tgt.name)
+			finish(info, err, s.submissionFailed)
+		} else {
+			*pending = pendingAssetDelete{seq: seq, inspecting: true, kind: tgt.kind, name: tgt.name}
+			orig, svc := s.selected, s.service
+			go func() {
+				info, err := svc.InspectDeleteAsset(tgt.kind, tgt.name)
+				fail := func(e *mdlErr) { s.submissionFailedOnPage(orig, e) }
+				s.runOnUI(func() { mdlWhen(pending.seq == seq && pending.inspecting, func() { finish(info, err, fail) }) })
+			}()
 		}
 	})
-}
-func (s *viewState) openRemoteDeleteConfirm(pending *pendingAssetDelete, nodeID, kind, name, assetPath, deletePath string, sizeBytes *int64) {
-	*pending = pendingAssetDelete{open: true, seq: pending.seq + 1, nodeID: nodeID, kind: kind, name: name, path: assetPath, displayPath: cmp.Or(strings.TrimSpace(deletePath), assetPath), scope: "standard", reclaimableBytes: cloneBytesPtr(sizeBytes)}
-}
-func (s *viewState) openDeleteConfirm(pending *pendingAssetDelete, target assetDeleteTarget) {
-	if pending.inspecting {
-		return
-	}
-	seq, scope, initialSize := pending.seq+1, "standard", cloneBytesPtr(target.sizeBytes)
-	switch {
-	case target.kind == "engine" && target.family == "polystrata":
-		scope, initialSize = "polystrata_engine", nil
-	case target.kind == "model" && target.format == "strata_pack":
-		scope = "polystrata_model"
-	case target.kind == "engine" && strings.HasSuffix(target.path, "installation.json"):
-		scope, initialSize = "managed_venv_engine", nil
-	}
-	next := pendingAssetDelete{open: true, seq: seq, kind: target.kind, name: target.name, path: target.path, scope: scope, reclaimableBytes: initialSize}
-	finish := func(info core.AssetDeleteInfo, err *core.ApiError, onErr func(*core.ApiError)) {
-		if err != nil {
-			*pending = pendingAssetDelete{seq: seq}
-			onErr(err)
-			return
-		}
-		next.path, next.fingerprint, next.scope, next.reclaimableBytes = cmp.Or(info.TargetPath, next.path), info.Fingerprint, info.Scope, cloneBytesPtr(info.ReclaimableBytes)
-		next.preservedShared, next.preservedExternal, next.keepsModelData = info.PreservedShared, info.PreservedExternal, info.KeepsModelData
-		*pending = next
-	}
-	if s.service == nil {
-		*pending = next
-		return
-	}
-	if s.win == nil && s.updateWindow == nil {
-		info, err := s.service.InspectDeleteAsset(target.kind, target.name)
-		finish(info, err, s.submissionFailed)
-		return
-	}
-	*pending = pendingAssetDelete{seq: seq, inspecting: true, kind: target.kind, name: target.name}
-	originPage, svc := s.selected, s.service
-	go func() {
-		info, err := svc.InspectDeleteAsset(target.kind, target.name)
-		s.runOnUI(func() {
-			mdlWhen(pending.seq == seq && pending.inspecting, func() { finish(info, err, func(e *core.ApiError) { s.submissionFailedOnPage(originPage, e) }) })
-		})
-	}()
 }
 func assetDeleteConfirmMessage(p pendingAssetDelete) string {
-	sizeClause, pathClause := "", ""
-	mdlWhen(p.reclaimableBytes != nil, func() {
-		sizeClause = l10n.TRf("models.delete.clause.size", "size", compactAssetBytes(*p.reclaimableBytes))
-	})
-	mdlWhen(cmp.Or(p.displayPath, p.path) != "", func() { pathClause = l10n.TRf("models.delete.clause.path", "path", cmp.Or(p.displayPath, p.path)) })
-	switch p.scope {
-	case "managed_venv_engine":
-		return l10n.TRf("models.delete.confirm.managed_venv_engine", "name", p.name, "pathClause", pathClause, "sizeClause", sizeClause)
-	case "polystrata_engine":
-		return strings.Join(nonEmptyStrings(l10n.TRf("models.delete.confirm.polystrata_engine", "name", p.name, "pathClause", pathClause, "sizeClause", sizeClause), pick(p.keepsModelData, l10n.TR("models.delete.note.keeps_model_data"), "")), " ")
-	case "polystrata_model", "polystrata_model_config_only":
-		return strings.Join(nonEmptyStrings(l10n.TRf("models.delete.confirm."+p.scope, "name", p.name, "sizeClause", sizeClause), pick(p.preservedShared, l10n.TR("models.delete.note.preserved_shared"), ""), pick(p.preservedExternal, l10n.TR(pick(p.scope == "polystrata_model_config_only", "models.delete.note.preserved_external", "models.delete.note.preserved_external_managed")), "")), " ")
-	default:
-		return l10n.TRf(pick(p.reclaimableBytes != nil, "models.delete.confirm.standard_sized", "models.delete.confirm.standard"), "name", p.name, "pathClause", pathClause, "sizeClause", sizeClause)
+	dp, rb := cmp.Or(p.displayPath, p.path), p.reclaimableBytes
+	sc, pc := mdlCond(rb != nil, func() string { return mdlTRf("models.delete.clause.size", "size", compactAssetBytes(*rb)) }), mdlCond(dp != "", func() string { return mdlTRf("models.delete.clause.path", "path", dp) })
+	if p.scope == "managed_venv_engine" || p.scope == "polystrata_engine" {
+		return mdlJoin(" ", mdlTRf("models.delete.confirm."+p.scope, "name", p.name, "pathClause", pc, "sizeClause", sc), pick(p.scope == "polystrata_engine" && p.keepsModelData, mdlTR("models.delete.note.keeps_model_data"), ""))
 	}
+	if p.scope == "polystrata_model" || p.scope == "polystrata_model_config_only" {
+		return mdlJoin(" ", mdlTRf("models.delete.confirm."+p.scope, "name", p.name, "sizeClause", sc), pick(p.preservedShared, mdlTR("models.delete.note.preserved_shared"), ""), pick(p.preservedExternal, mdlTR(pick(p.scope == "polystrata_model_config_only", "models.delete.note.preserved_external", "models.delete.note.preserved_external_managed")), ""))
+	}
+	return mdlTRf(pick(rb != nil, "models.delete.confirm.standard_sized", "models.delete.confirm.standard"), "name", p.name, "pathClause", pc, "sizeClause", sc)
 }
 func (s *viewState) assetDeleteDialog(pending *pendingAssetDelete) {
 	title := tr("models.delete.dialog_title")
-	confirmAlertDialog(&pending.open, title, title, assetDeleteConfirmMessage(*pending), tr("models.delete.confirm_button"), "", true,
-		func() {
-			p := *pending
-			*pending = pendingAssetDelete{seq: p.seq}
-			if p.nodeID != "" && p.nodeID != core.LocalNodeID {
-				if node, ok := s.findNode(p.nodeID); ok {
-					s.deleteRemoteAsset(node, p.path, p.kind, p.name)
-				}
-				s.notify()
-				return
-			}
-			if s.service != nil {
-				execDelete := pick(p.path != "", func() *core.ApiError {
-					return s.service.DeleteManagedAssetVerified(p.kind, p.name, p.path, p.fingerprint)
-				}, func() *core.ApiError { return s.service.DeleteManagedAsset(p.kind, p.name) })
-				toast := l10n.TRf("models.asset.toast.deleted", "name", p.name)
-				if s.win != nil {
-					s.workAs("delete-asset-"+p.kind+"-"+p.name, func() (string, *core.ApiError) { err := execDelete(); return pick(err != nil, "", toast), err })
-				} else if err := execDelete(); err != nil {
-					s.submissionFailed(err)
-				} else {
+	confirmAlertDialog(&pending.open, title, title, assetDeleteConfirmMessage(*pending), tr("models.delete.confirm_button"), "", true, s.withNotify(func() {
+		p := *pending
+		*pending = pendingAssetDelete{seq: p.seq}
+		if p.nodeID != "" && p.nodeID != core.LocalNodeID {
+			n, ok := s.findNode(p.nodeID)
+			mdlWhen(ok, func() { s.deleteRemoteAsset(n, p.path, p.kind, p.name) })
+		} else if s.service != nil {
+			execDel, toast := pick(p.path != "", func() *mdlErr { return s.service.DeleteManagedAssetVerified(p.kind, p.name, p.path, p.fingerprint) }, func() *mdlErr { return s.service.DeleteManagedAsset(p.kind, p.name) }), mdlTRf("models.asset.toast.deleted", "name", p.name)
+			work := func() (string, *mdlErr) { e := execDel(); return pick(e != nil, "", toast), e }
+			mdlIf(s.win != nil, func() { s.workAs("delete-asset-"+p.kind+"-"+p.name, work) }, func() {
+				err := execDel()
+				mdlIf(err != nil, func() { s.submissionFailed(err) }, func() {
 					s.settings, s.registry, s.checks = s.service.Settings(), s.service.Registry(), s.service.EngineChecks()
-					mdlWhen(p.kind == "model" && s.model == p.name, func() { s.model = "" })
-					mdlWhen(p.kind == "engine" && s.engine == p.name, func() { s.engine, s.model = "", "" })
-					s.enqueueStatusToast(toast)
-				}
-			}
-			s.notify()
-		},
-		func() { *pending = pendingAssetDelete{seq: pending.seq}; s.notify() },
-	)
+					mdlDo(mdlFn(p.kind == "model" && s.model == p.name, func() { s.model = "" }), mdlFn(p.kind == "engine" && s.engine == p.name, func() { s.engine, s.model = "", "" }), func() { s.enqueueStatusToast(toast) })()
+				})
+			})
+		}
+	}), s.withNotify(func() { *pending = pendingAssetDelete{seq: pending.seq} }))
 	mdlWhen(!pending.open && !pending.inspecting, func() { *pending = pendingAssetDelete{seq: pending.seq} })
 }
 func sameModelRoot(a, b string) bool {
-	ca, cb := filepath.Clean(strings.TrimSpace(a)), filepath.Clean(strings.TrimSpace(b))
-	if ca == cb {
-		return true
-	}
-	ea, errA := filepath.EvalSymlinks(ca)
-	eb, errB := filepath.EvalSymlinks(cb)
-	return errA == nil && errB == nil && ea == eb
+	ea, eA := filepath.EvalSymlinks(filepath.Clean(mdlTrim(a)))
+	eb, eB := filepath.EvalSymlinks(filepath.Clean(mdlTrim(b)))
+	return filepath.Clean(mdlTrim(a)) == filepath.Clean(mdlTrim(b)) || (eA == nil && eB == nil && ea == eb)
 }
-func (s *viewState) mutateExtraModelsRoot(dir string, remove bool) {
-	if dir = strings.TrimSpace(dir); dir == "" || s.service == nil {
-		return
-	}
-	applyRoots := pick(remove, func() {
-		s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, func(r string) bool { return sameModelRoot(r, dir) })
-	}, func() {
-		mdlAddIf(&s.registry.ModelRoots, !slices.ContainsFunc(s.registry.ModelRoots, func(r string) bool { return sameModelRoot(r, dir) }), dir)
-	})
-	action, toast, call := pick(remove, "remove-models-root", "add-models-root"), l10n.TRf(pick(remove, "models.roots.toast.removed", "models.roots.toast.added"), "dir", dir), pick(remove, s.service.RemoveExtraModelsRoot, s.service.AddExtraModelsRoot)
-	if s.win != nil || s.updateWindow != nil {
-		s.workAs(action, func() (string, *core.ApiError) {
+func (s *viewState) mutateExtraModelsRoot(dir string, rm bool) {
+	mdlWhen(mdlTrim(dir) != "" && s.service != nil, func() {
+		dir = mdlTrim(dir)
+		eq := func(r string) bool { return sameModelRoot(r, dir) }
+		apply := pick(rm, func() { s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, eq) }, func() { mdlAddIf(&s.registry.ModelRoots, !slices.ContainsFunc(s.registry.ModelRoots, eq), dir) })
+		act, toast, call := pick(rm, "remove-models-root", "add-models-root"), mdlTRf(pick(rm, "models.roots.toast.removed", "models.roots.toast.added"), "dir", dir), pick(rm, s.service.RemoveExtraModelsRoot, s.service.AddExtraModelsRoot)
+		run := func() (string, *mdlErr) {
 			v, err := call(dir)
-			if err != nil {
-				return "", err
-			}
-			s.updateViewIfActive(func() { s.settings = v; applyRoots() })
-			return toast, nil
+			mdlWhen(err == nil, func() { s.updateViewIfActive(func() { s.settings = v; apply() }) })
+			return pick(err != nil, "", toast), err
+		}
+		mdlIf(s.mdlHasUI(), func() { s.workAs(act, run) }, func() {
+			v, err := call(dir)
+			mdlIf(err != nil, func() { s.submissionFailed(err) }, func() { s.settings = v; apply(); s.enqueueStatusToast(toast) })
 		})
-		return
-	}
-	if v, err := call(dir); err != nil {
-		s.submissionFailed(err)
-	} else {
-		s.settings = v
-		applyRoots()
-		s.enqueueStatusToast(toast)
-	}
+	})
 }
 func (s *viewState) addExtraModelsRoot(dir string) { s.mutateExtraModelsRoot(dir, false) }
 func (s *viewState) pickExtraModelsRoot(defaultPath string) {
-	open := s.openDialog
-	if open == nil {
-		if s.win == nil {
-			return
+	open := pick(s.openDialog != nil, s.openDialog, pick(s.win != nil, mygo.Dialog.Open, (func(mygo.OpenDialogOptions) ([]string, error))(nil)))
+	mdlWhen(open != nil, func() {
+		opts, onErr := mygo.OpenDialogOptions{Parent: s.win, Title: mdlTR("browse.title.models"), DefaultPath: defaultPath, Directory: true, CreateDirectories: true}, func() { s.enqueueErrorToast(browseFailureText()) }
+		apply := func(ps []string, err error) {
+			mdlIf(err != nil, onErr, mdlFn(mdlTrim(mdlFirst(ps)) != "", func() { s.addExtraModelsRoot(ps[0]) }))
 		}
-		open = mygo.Dialog.Open
-	}
-	opts := mygo.OpenDialogOptions{Parent: s.win, Title: l10n.TR("browse.title.models"), DefaultPath: defaultPath, Directory: true, CreateDirectories: true}
-	apply := func(paths []string, err error) {
-		if err != nil {
-			s.enqueueErrorToast(browseFailureText())
-		} else if len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
-			s.addExtraModelsRoot(paths[0])
-		}
-	}
-	if s.win == nil && s.updateWindow == nil {
-		apply(open(opts))
-		return
-	}
-	go func() { paths, err := open(opts); s.updateViewIfActive(func() { apply(paths, err) }) }()
-}
-func (s *viewState) modelStorageAndRootsView() {
-	t, primaryRoot := design.TokensOf(), emptyText(s.settings.Effective.ModelsRoot)
-	extraRoots := slices.DeleteFunc(slices.Clone(s.registry.ModelRoots), func(d string) bool { return strings.TrimSpace(primaryRoot) != "" && sameModelRoot(d, primaryRoot) })
-	free := "—"
-	mdlWhen(s.registry.DiskFreeBytes != nil, func() { free = compactAssetBytes(*s.registry.DiskFreeBytes) })
-	vStack(t.Space.Rel.Tight, func() {
-		hCenter(t.Space.Rel.Atomic, func() {
-			mdlIcon(remixicon.HardDrive, 14, t.Color.FgSecondary)
-			captionNum(l10n.TRf("models.storage.summary", "used", compactAssetBytes(s.registry.TotalModelBytes), "free", free))
-		})
-		collapseReveal("model-extra-roots-row", len(extraRoots) > 0, 0, func() {
-			hWrap(t.Space.Rel.Atomic, func() {
-				for _, dir := range extraRoots {
-					d := dir
-					ui.Row().Key("extra-model-root-"+d).Style(style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.MinHeight(26), style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Radius(t.Radius.Full), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Children(func() {
-						mdlIcon(remixicon.Folder, 12, t.Color.FgSecondary)
-						mdlIfTip(ui.Text(d).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle(), d, t.Type.ShellLabel)
-						rmBtn := mdlCenter(18, 18, style.Radius(t.Radius.Full)).Key("remove-extra-root-" + d).Group().Role(ui.RoleButton).Focusable().Label(trf("models.roots.remove_label", "dir", d)).Disabled(s.busy)
-						mdlTipVis(applyHoverPressBg(rmBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
-							design.Icon(remixicon.X).Style(style.Width(11), style.Height(11), style.TextColor(t.Color.FgTertiary), style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary)))
-						}), tr("models.roots.remove")).OnClick(func() { s.mutateExtraModelsRoot(d, true); s.notify() })
-					})
-				}
-			}).Key("model-extra-roots-chips").Style(sizeHeightTransition())
-		})
-		var suggestions []core.SuggestedModelDir
-		mdlWhen(s.service != nil, func() { suggestions = core.SuggestLocalModelDirs(s.registry.ModelRoots) })
-		collapseReveal("model-suggested-dirs-row", len(suggestions) > 0, 0, func() {
-			hWrap(t.Space.Rel.Tight, func() {
-				secondaryCaption(tr("models.roots.suggested"))
-				for _, dir := range suggestions {
-					d := dir
-					mdlTip(sizedButton(design.ButtonOutline, design.SizeSM, "+ "+d.Label).Label(trf("models.roots.add_suggested_label", "label", d.Label)).Description(d.Path).Disabled(s.busy), d.Path).OnClick(func() { s.addExtraModelsRoot(d.Path); s.notify() })
-				}
-			}).Key("model-suggested-dirs-chips").Style(sizeHeightTransition())
-		})
+		mdlIf(!s.mdlHasUI(), func() { apply(open(opts)) }, func() { go func() { ps, err := open(opts); s.updateViewIfActive(func() { apply(ps, err) }) }() })
 	})
 }
-
-// --- Standalone serving state, MLX repair & dialogs/drawer ---
-
-type standaloneAttempt struct {
-	engine  string
-	context int64
-}
-type standaloneRepairTarget struct{ nodeID, model, engine string }
-type standaloneServeState struct {
-	drawerOpen, switchConfirm, switchPrefill, benchmarkConfirm     bool
-	modelName, engineName, contextPreset, customContext, lastModel string
-	preparing                                                      map[string]bool
-	preparingByNode                                                map[string]map[string]bool
-	preparingNode, switchModel                                     string
-	lastParams                                                     map[string]standaloneAttempt
-	lastErrors                                                     map[string]*core.ApiError
-	lastErrorTargets                                               map[string]standaloneRepairTarget
-	bannerRepairTarget                                             standaloneRepairTarget
-	dismissedSvcErrors                                             map[string]string
-	switchAction, benchmarkAction                                  func()
-}
-
-func mdlCanonNode(id string) string { return cmp.Or(strings.TrimSpace(id), core.LocalNodeID) }
-func mdlStandaloneActive(st string) bool {
-	return st == "preparing" || st == "starting" || st == "running" || st == "stopping"
+func (s *viewState) modelStorageAndRootsView() {
+	t, prim := design.TokensOf(), emptyText(s.settings.Effective.ModelsRoot)
+	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
+	extra := slices.DeleteFunc(slices.Clone(s.registry.ModelRoots), func(d string) bool { return mdlTrim(prim) != "" && sameModelRoot(d, prim) })
+	free, sug := cmp.Or(mdlCond(s.registry.DiskFreeBytes != nil, func() string { return compactAssetBytes(*s.registry.DiskFreeBytes) }), "—"), mdlCond(s.service != nil, func() []core.SuggestedModelDir { return core.SuggestLocalModelDirs(s.registry.ModelRoots) })
+	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(26), sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.Full), sy.Background(c.Sunken), sy.BorderWidth(1), sy.BorderColor(c.BorderSubtle)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
+	sumT, szH := mdlTRf("models.storage.summary", "used", compactAssetBytes(s.registry.TotalModelBytes), "free", free), sizeHeightTransition()
+	extFn := func() {
+		for _, d := range extra {
+			rm, rl, trn := s.withNotify(func() { s.mutateExtraModelsRoot(d, true) }), trf("models.roots.remove_label", "dir", d), sy.Transparent
+			r1, r2, r3 := func() { mdlIcon(remixicon.Folder, 12, c.FgSecondary) }, func() { mdlIfTip(mdlTxt(d, ty.ShellLabel, 400, c.FgPrimary, dS).TruncateMiddle(), d, ty.ShellLabel) }, func() { mdlHoverXBtn("remove-extra-root-"+d, rl, rmTip, 18, 11, trn, c.FgTertiary, s.busy, rm) }
+			rowOf(g.Atomic, mdlDo(r1, r2, r3), chipS).Key("extra-model-root-" + d)
+		}
+	}
+	sugFn := func() {
+		secondaryCaption(tr("models.roots.suggested"))
+		for _, d := range sug {
+			mdlTip(sizedButton(mdlBO, mdlSM, "+ "+d.Label).Label(trf("models.roots.add_suggested_label", "label", d.Label)).Description(d.Path).Disabled(s.busy).OnClick(s.withNotify(func() { s.addExtraModelsRoot(d.Path) })), d.Path)
+		}
+	}
+	vStack(g.Tight, func() {
+		hCenter(g.Atomic, mdlDo(func() { mdlIcon(remixicon.HardDrive, 14, c.FgSecondary) }, func() { captionNum(sumT) }))
+		mdlRev("model-extra-roots-row", len(extra) > 0, func() { hWrap(g.Atomic, extFn).Key("model-extra-roots-chips").Style(szH) })
+		mdlRev("model-suggested-dirs-row", len(sug) > 0, func() { hWrap(g.Tight, sugFn).Key("model-suggested-dirs-chips").Style(szH) })
+	})
 }
 func (st *standaloneServeState) isPreparing(m string) bool { return m != "" && st.preparing[m] }
-func (st *standaloneServeState) syncPreparingView(nodeID string) {
-	st.preparingNode = mdlCanonNode(nodeID)
-	st.preparing = pick(len(st.preparingByNode[st.preparingNode]) > 0, maps.Clone(st.preparingByNode[st.preparingNode]), (map[string]bool)(nil))
+func (st *standaloneServeState) syncPreparingView(nid string) {
+	st.preparingNode, st.preparing = mdlCanonNode(nid), pick(len(st.preparingByNode[mdlCanonNode(nid)]) > 0, maps.Clone(st.preparingByNode[mdlCanonNode(nid)]), (map[string]bool)(nil))
 }
-func (st *standaloneServeState) isPreparingForNode(nodeID, model string) bool {
-	if model == "" {
-		return false
-	}
-	if nodeID = mdlCanonNode(nodeID); st.preparingByNode[nodeID] != nil {
-		return st.preparingByNode[nodeID][model]
-	}
-	return nodeID == mdlCanonNode(st.preparingNode) && st.preparing[model]
+func (st *standaloneServeState) isPreparingForNode(nid, m string) bool {
+	return m != "" && pick(st.preparingByNode[mdlCanonNode(nid)] != nil, st.preparingByNode[mdlCanonNode(nid)][m], mdlCanonNode(nid) == mdlCanonNode(st.preparingNode) && st.preparing[m])
 }
-func (st *standaloneServeState) setPreparingForNode(nodeID, model string, active bool, activeNodeID string) {
-	if model == "" {
-		return
-	}
-	nodeID, activeNode := mdlCanonNode(nodeID), mdlCanonNode(activeNodeID)
-	mdlWhen(nodeID == activeNode && mdlCanonNode(st.preparingNode) != activeNode, func() { st.syncPreparingView(activeNode) })
-	if active {
-		setNestedMap(&st.preparingByNode, nodeID, model, true)
-		mdlWhen(nodeID == activeNode, func() { setMap(&st.preparing, model, true); delete(st.dismissedSvcErrors, model) })
-		return
-	}
-	delete(st.preparingByNode[nodeID], model)
-	mdlWhen(len(st.preparingByNode[nodeID]) == 0, func() { delete(st.preparingByNode, nodeID) })
-	mdlWhen(nodeID == activeNode, func() { delete(st.preparing, model) })
+func (st *standaloneServeState) setPreparingForNode(nid, m string, act bool, activeNID string) {
+	mdlWhen(m != "", func() {
+		nid, an := mdlCanonNode(nid), mdlCanonNode(activeNID)
+		mdlWhen(nid == an && mdlCanonNode(st.preparingNode) != an, func() { st.syncPreparingView(an) })
+		if act {
+			setNestedMap(&st.preparingByNode, nid, m, true)
+			mdlWhen(nid == an, func() { setMap(&st.preparing, m, true); delete(st.dismissedSvcErrors, m) })
+		} else {
+			delete(st.preparingByNode[nid], m)
+			mdlWhen(len(st.preparingByNode[nid]) == 0, func() { delete(st.preparingByNode, nid) })
+			mdlWhen(nid == an, func() { delete(st.preparing, m) })
+		}
+	})
 }
-func (st *standaloneServeState) clearPreparingForNode(nodeID, activeNodeID string) {
-	nodeID = mdlCanonNode(nodeID)
-	delete(st.preparingByNode, nodeID)
-	mdlWhen(nodeID == mdlCanonNode(activeNodeID), func() { st.preparingNode, st.preparing = nodeID, nil })
+func (st *standaloneServeState) clearPreparingForNode(nid, activeNID string) {
+	mdlDo(func() { delete(st.preparingByNode, mdlCanonNode(nid)) }, mdlFn(mdlCanonNode(nid) == mdlCanonNode(activeNID), func() { st.preparingNode, st.preparing = mdlCanonNode(nid), nil }))()
 }
-func (st *standaloneServeState) setPreparing(model string, active bool) {
-	n := mdlCanonNode(st.preparingNode)
-	st.setPreparingForNode(n, model, active, n)
+func (st *standaloneServeState) setPreparing(m string, act bool) {
+	st.setPreparingForNode(st.preparingNode, m, act, st.preparingNode)
 }
-func (st *standaloneServeState) setLastErrorForTarget(model, nodeID, engine string, err *core.ApiError) {
-	if model == "" {
-		return
-	}
-	if err == nil {
-		delete(st.lastErrors, model)
-		delete(st.lastErrorTargets, model)
-		return
-	}
-	setMap(&st.lastErrors, model, err)
-	setMap(&st.lastErrorTargets, model, standaloneRepairTarget{mdlCanonNode(nodeID), model, strings.TrimSpace(engine)})
+func (st *standaloneServeState) setLastErrorForTarget(m, nid, eng string, err *mdlErr) {
+	t := standaloneRepairTarget{mdlCanonNode(nid), m, mdlTrim(eng)}
+	mdlWhen(m != "", func() {
+		mdlIf(err == nil, func() { delete(st.lastErrors, m); delete(st.lastErrorTargets, m) }, func() { setMap(&st.lastErrors, m, err); setMap(&st.lastErrorTargets, m, t) })
+	})
 }
-func (st *standaloneServeState) setLastError(model string, err *core.ApiError) {
-	st.setLastErrorForTarget(model, core.LocalNodeID, st.lastParams[model].engine, err)
+func (st *standaloneServeState) setLastError(m string, err *mdlErr) {
+	st.setLastErrorForTarget(m, core.LocalNodeID, st.lastParams[m].engine, err)
 }
 func (st *standaloneServeState) resetNodeScopedState() {
 	st.lastModel, st.lastParams, st.lastErrors, st.lastErrorTargets, st.bannerRepairTarget, st.dismissedSvcErrors = "", nil, nil, nil, standaloneRepairTarget{}, nil
 }
-func engineOriginLabel(origin string) string {
-	return l10n.TR(pick(origin == core.EngineOriginStandalone, "engine.origin.standalone", pick(origin == core.EngineOriginContextSpeed, "common.context_speed", "workspace.benchmark")))
+func engineOriginLabel(o string) string {
+	return mdlTR(pick(o == core.EngineOriginStandalone, "engine.origin.standalone", pick(o == core.EngineOriginContextSpeed, "common.context_speed", "workspace.benchmark")))
 }
-func (s *viewState) checkedStandaloneEngines(engines []core.EngineAsset) (ready, pending []core.EngineAsset) {
-	for _, eng := range engines {
-		if eng = s.engineAssetForCompat(eng); eng.Name != "" && s.isStandaloneEngineUsable(eng) {
-			ready = append(ready, eng)
-		} else {
-			mdlAddIf(&pending, s.eligibility(eng.Name).State != core.EngineCheckIneligible, eng)
-		}
-	}
-	return ready, pending
+func (s *viewState) checkedStandaloneEngines(engines []mdlEng) (ready, pending []mdlEng) {
+	mdlEach(engines, func(e mdlEng) {
+		e = s.engineAssetForCompat(e)
+		ok := e.Name != "" && s.isStandaloneEngineUsable(e)
+		mdlAddIf(pick(ok, &ready, &pending), ok || s.eligibility(e.Name).State != core.EngineCheckIneligible, e)
+	})
+	return
 }
-func (s *viewState) modelEngineEvidence(model core.ModelAsset) core.ModelEvidenceSummary {
-	if ev, ok := s.modelEvidenceFor(model.Name); !s.remoteView() && ok {
-		return ev.AtContext(s.recommendedStandaloneContext(model))
-	}
-	return core.ModelEvidenceSummary{}
+func (s *viewState) modelEngineEvidence(m mdlModel) core.ModelEvidenceSummary {
+	ev, ok := s.modelEvidenceFor(m.Name)
+	return mdlCond(!s.remoteView() && ok, func() core.ModelEvidenceSummary { return ev.AtContext(s.recommendedStandaloneContext(m)) })
 }
-func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []design.NativeSelectOption[string] {
-	return s.standaloneEngineOptionsFor(model, s.modelEngineEvidence(model))
+func (s *viewState) standaloneEngineOptions(m core.ModelAsset) []design.NativeSelectOption[string] {
+	return s.standaloneEngineOptionsFor(m, s.modelEngineEvidence(m))
 }
-func (s *viewState) standaloneEngineOptionsFor(model core.ModelAsset, evidence core.ModelEvidenceSummary) []design.NativeSelectOption[string] {
-	ready, _ := s.checkedStandaloneEngines(s.activeRegistry().Engines)
-	ranked := core.RankedModelEngines(model, ready, evidence)
-	opts := make([]design.NativeSelectOption[string], len(ranked))
-	for i, eng := range ranked {
-		opts[i] = design.NativeSelectOption[string]{Value: eng.Name, Label: computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng))}
-	}
-	return opts
-}
-func firstStandaloneEngine(options []design.NativeSelectOption[string]) string {
-	if len(options) == 0 {
-		return ""
-	}
-	return options[0].Value
+func (s *viewState) standaloneEngineOptionsFor(m mdlModel, ev core.ModelEvidenceSummary) []mdlOpt {
+	r, _ := s.checkedStandaloneEngines(s.activeRegistry().Engines)
+	return mdlMap(core.RankedModelEngines(m, r, ev), func(e mdlEng) mdlOpt {
+		return mdlOpt{Value: e.Name, Label: computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e))}
+	})
 }
 func snapshotInt64(raw any) (int64, bool) {
-	switch v := raw.(type) {
-	case json.Number:
-		if n, err := v.Int64(); err == nil {
-			return n, true
-		}
-		f, err := v.Float64()
-		return int64(f), err == nil
-	case float64:
-		return int64(v), true
-	case int64:
-		return v, true
+	if n, ok := raw.(json.Number); ok {
+		v, err := n.Int64()
+		f, fe := n.Float64()
+		return pick(err == nil, v, int64(f)), err == nil || fe == nil
 	}
-	return 0, false
+	f, okF := raw.(float64)
+	v, okI := raw.(int64)
+	return pick(okF, int64(f), v), okF || okI
 }
-func (s *viewState) recommendedStandaloneContext(model core.ModelAsset) int64 {
-	var rec int64
-	if snap, err := parseDeviceSnapshot(s.activeDevice().Snapshot); model.Path != "" && err == nil && snap != nil {
-		if sel, ok := snap.object("recommendation")["selected"].(map[string]any); ok {
-			if selPath, _ := sel["model_path"].(string); selPath != "" && cleanMatchPath(selPath) == cleanMatchPath(model.Path) {
-				if v, ok := snapshotInt64(sel["context_size"]); ok && v > 0 {
-					rec = v
-				}
-			}
-		}
+func (s *viewState) recommendedStandaloneContext(m core.ModelAsset) int64 {
+	rec, cl := int64(0), mdlPosInt64(m.ContextLength)
+	if snap, err := parseDeviceSnapshot(s.activeDevice().Snapshot); m.Path != "" && err == nil && snap != nil {
+		sel, _ := snap.object("recommendation")["selected"].(map[string]any)
+		sp, _ := sel["model_path"].(string)
+		v, vok := snapshotInt64(sel["context_size"])
+		rec = pick(sp != "" && cleanMatchPath(sp) == cleanMatchPath(m.Path) && vok && v > 0, v, int64(0))
 	}
-	rec = cmp.Or(rec, int64(8192))
-	mdlWhen(mdlPosInt64(model.ContextLength) > 0, func() { rec = min(rec, *model.ContextLength) })
-	return rec
+	return pick(cl > 0, min(cmp.Or(rec, int64(8192)), cl), cmp.Or(rec, int64(8192)))
 }
-func standaloneContextOptions(model core.ModelAsset) []design.NativeSelectOption[string] {
-	var opts []design.NativeSelectOption[string]
-	cl := mdlPosInt64(model.ContextLength)
-	for _, v := range standaloneContextPresets {
-		mdlAddIf(&opts, cl == 0 || v <= cl, design.NativeSelectOption[string]{Value: strconv.FormatInt(v, 10), Label: formatContextTokens(v)})
-	}
-	return append(opts, design.NativeSelectOption[string]{Value: standaloneCustomContext, Label: l10n.TR("common.custom")})
+func standaloneContextOptions(m core.ModelAsset) []design.NativeSelectOption[string] {
+	cl := mdlPosInt64(m.ContextLength)
+	return append(mdlFilterMap(standaloneContextPresets, func(v int64) (mdlOpt, bool) {
+		return mdlOpt{Value: strconv.FormatInt(v, 10), Label: formatContextTokens(v)}, cl == 0 || v <= cl
+	}), mdlOpt{Value: standaloneCustomContext, Label: mdlTR("common.custom")})
 }
-func (s *viewState) standaloneMemoryShortfall(model core.ModelAsset) string {
-	if mem := mdlPosInt64(model.EffectiveMemoryBytes()); mem > 0 {
-		if snap, err := parseDeviceSnapshot(s.activeDevice().Snapshot); err == nil && snap != nil {
-			if avail, ok := snapshotInt64(snap.object("hardware")["memory_available_bytes"]); ok && avail > 0 && mem > avail {
-				return l10n.TRf("models.serve.drawer.insufficient_memory", "avail", fmt.Sprintf("%.1f GiB", float64(avail)/(1<<30)), "size", fmt.Sprintf("%.1f GiB", float64(mem)/(1<<30)))
-			}
-		}
-	}
-	return ""
+func (s *viewState) standaloneMemoryShortfall(m core.ModelAsset) string {
+	mem := mdlPosInt64(m.EffectiveMemoryBytes())
+	snap, err := parseDeviceSnapshot(s.activeDevice().Snapshot)
+	av, ok := snapshotInt64(mdlCond(mem > 0 && err == nil && snap != nil, func() any { return snap.object("hardware")["memory_available_bytes"] }))
+	gb := func(b int64) string { return mdlFmt("%.1f GiB", float64(b)/(1<<30)) }
+	return pick(ok && av > 0 && mem > av, mdlTRf("models.serve.drawer.insufficient_memory", "avail", gb(av), "size", gb(mem)), "")
 }
 func (s *viewState) findModelAsset(name string) (core.ModelAsset, bool) {
-	if idx := slices.IndexFunc(s.activeRegistry().Models, func(m core.ModelAsset) bool { return m.Name == name }); idx >= 0 {
-		return s.activeRegistry().Models[idx], true
-	}
-	return core.ModelAsset{}, false
+	return mdlFind(s.activeRegistry().Models, func(m mdlModel) bool { return m.Name == name })
 }
 func standaloneServiceMatchesModel(st core.EngineState, m core.ModelAsset) bool {
-	return st.Origin == core.EngineOriginStandalone && ((m.Name != "" && st.ModelName == m.Name) ||
-		(m.Name != "" && st.EngineName != "" && st.ServiceID != "" && st.ServiceID == core.ServiceIDFor(m.Name, st.EngineName)) ||
-		(m.Path != "" && st.Model != "" && cleanMatchPath(st.Model) == cleanMatchPath(m.Path)) || (m.Name != "" && st.Model == m.Name))
+	return st.Origin == core.EngineOriginStandalone && ((m.Name != "" && st.ModelName == m.Name) || (m.Name != "" && st.EngineName != "" && st.ServiceID != "" && st.ServiceID == core.ServiceIDFor(m.Name, st.EngineName)) || (m.Path != "" && st.Model != "" && cleanMatchPath(st.Model) == cleanMatchPath(m.Path)) || (m.Name != "" && st.Model == m.Name))
 }
 func standaloneSvcErrorSig(svc core.EngineState) string {
-	var errCode, errMsg, errDetail string
-	mdlWhen(svc.Error != nil, func() {
-		errCode, errMsg, errDetail = svc.Error.Code, svc.Error.Message, stringDetail(svc.Error.Details, "detail")+"|"+stringDetail(svc.Error.Details, "log_tail")
-	})
-	return strings.Join([]string{svc.ServiceID, svc.StartedAt, strconv.FormatInt(svc.StartTicks, 10), strconv.FormatInt(svc.Pid, 10), svc.LogPath, errCode, errMsg, errDetail}, "|")
+	e := cmp.Or(svc.Error, &mdlErr{})
+	det := mdlCond(svc.Error != nil, func() string { return stringDetail(e.Details, "detail") + "|" + stringDetail(e.Details, "log_tail") })
+	return strings.Join([]string{svc.ServiceID, svc.StartedAt, strconv.FormatInt(svc.StartTicks, 10), strconv.FormatInt(svc.Pid, 10), svc.LogPath, e.Code, e.Message, det}, "|")
 }
-func (s *viewState) standaloneRowState(m core.ModelAsset) (state string, svc core.EngineState, endpoint, logPath string, canWebUI bool) {
+func (s *viewState) standaloneRowState(m core.ModelAsset) (string, core.EngineState, string, string, bool) {
 	if s.standalone.isPreparing(m.Name) {
 		return "preparing", core.EngineState{}, "", "", false
 	}
-	for _, st := range s.effectiveManagedServices() {
-		if standaloneServiceMatchesModel(st, m) && (st.State == "starting" || st.State == "running" || st.State == "stopping") {
-			ep, _ := serviceEndpointDisplay(st)
-			_, ok, _ := serviceWebUIInfo(st)
-			return st.State, st, ep, st.LogPath, ok
-		}
+	if st, ok := mdlFind(s.effectiveManagedServices(), func(st core.EngineState) bool {
+		return standaloneServiceMatchesModel(st, m) && st.State != "preparing" && mdlActStates[st.State]
+	}); ok {
+		ep, _ := serviceEndpointDisplay(st)
+		_, webOK, _ := serviceWebUIInfo(st)
+		return st.State, st, ep, st.LogPath, webOK
 	}
 	if standaloneServiceMatchesModel(s.engineState, m) && s.engineState.State == "failed" && !(m.Name != "" && s.standalone.dismissedSvcErrors[m.Name] == standaloneSvcErrorSig(s.engineState)) {
 		return "failed", s.engineState, "", s.engineState.LogPath, false
@@ -2019,409 +1450,250 @@ func (s *viewState) standaloneRowState(m core.ModelAsset) (state string, svc cor
 	return pick(s.standalone.lastErrors[m.Name] != nil, "failed", ""), core.EngineState{}, "", "", false
 }
 func (s *viewState) standaloneStartBlockReason() string {
-	switch {
-	case s.environmentMissing():
-		return l10n.TR(pick(s.ready.CLI.Status == "outdated" && s.ready.Workspace.Initialized && s.ready.Results.Exists && s.ready.Models.Exists, "models.serve.blocked.cli_outdated", "models.serve.blocked.env_missing"))
-	case s.busy:
-		return l10n.TR("models.action.blocked.busy")
-	case s.roundWorkActive():
-		return l10n.TR("models.serve.blocked.run_active")
-	case s.engineState.State == "orphaned" || s.hasOrphanService(""):
-		return l10n.TR("models.serve.blocked.orphaned")
-	case !s.serveSupported && !s.serveProbing:
-		return l10n.TR("models.serve.blocked.cli_outdated")
-	default:
-		return ""
-	}
+	outd, orph := s.ready.CLI.Status == "outdated" && s.ready.Workspace.Initialized && s.ready.Results.Exists && s.ready.Models.Exists, s.engineState.State == "orphaned" || slices.ContainsFunc(s.effectiveManagedServices(), func(st core.EngineState) bool { return st.State == "orphaned" })
+	k := cmp.Or(pick(s.environmentMissing(), pick(outd, "models.serve.blocked.cli_outdated", "models.serve.blocked.env_missing"), ""), pick(s.busy, "models.action.blocked.busy", ""), pick(s.roundWorkActive(), "models.serve.blocked.run_active", ""), pick(orph, "models.serve.blocked.orphaned", ""), pick(!s.serveSupported && !s.serveProbing, "models.serve.blocked.cli_outdated", ""))
+	return mdlCond(k != "", func() string { return mdlTR(k) })
 }
-func (s *viewState) openStandaloneDrawer(model core.ModelAsset, prefillLast bool) {
-	s.verifyTaskEngines()
-	s.refreshDrawerMemorySnapshot()
-	options, rec, cl := s.standaloneEngineOptions(model), s.recommendedStandaloneContext(model), mdlPosInt64(model.ContextLength)
-	attempt, hasAttempt := s.standalone.lastParams[model.Name]
-	mdlWhen(prefillLast && hasAttempt && attempt.context > 0 && (cl == 0 || attempt.context <= cl), func() { rec = attempt.context })
-	preset := pick(slices.Contains(standaloneContextPresets, rec) && (cl == 0 || rec <= cl), strconv.FormatInt(rec, 10), standaloneCustomContext)
-	selectedEngine := pick(prefillLast && hasAttempt && attempt.engine != "" && hasSelectOption(options, attempt.engine), attempt.engine, s.selectedModelEngine(model, options))
-	s.standalone.drawerOpen, s.standalone.modelName, s.standalone.engineName, s.standalone.contextPreset, s.standalone.customContext = true, model.Name, selectedEngine, preset, strconv.FormatInt(rec, 10)
+func (s *viewState) openStandaloneDrawer(m mdlModel, pre bool) {
+	mdlDo(s.verifyTaskEngines, s.refreshDrawerMemorySnapshot)()
+	st, opts, rec, cl := &s.standalone, s.standaloneEngineOptions(m), s.recommendedStandaloneContext(m), mdlPosInt64(m.ContextLength)
+	att, has := st.lastParams[m.Name]
+	mdlWhen(pre && has && att.context > 0 && (cl == 0 || att.context <= cl), func() { rec = att.context })
+	st.drawerOpen, st.modelName, st.engineName, st.contextPreset, st.customContext = true, m.Name, pick(pre && has && att.engine != "" && hasSelectOption(opts, att.engine), att.engine, s.selectedModelEngine(m, opts)), pick(slices.Contains(standaloneContextPresets, rec) && (cl == 0 || rec <= cl), strconv.FormatInt(rec, 10), standaloneCustomContext), strconv.FormatInt(rec, 10)
 }
 func (s *viewState) headerStandaloneModel() (core.ModelAsset, bool) {
-	if s.engineState.Model != "" {
-		want := cleanMatchPath(s.engineState.Model)
-		if idx := slices.IndexFunc(s.registry.Models, func(m core.ModelAsset) bool { return m.Available && m.Path != "" && cleanMatchPath(m.Path) == want }); idx >= 0 {
-			return s.registry.Models[idx], true
-		}
-	}
-	if m, ok := s.findModelAsset(s.standalone.lastModel); ok && m.Available {
-		return m, true
-	}
-	return core.ModelAsset{}, false
+	em, w := s.engineState.Model, cleanMatchPath(s.engineState.Model)
+	m, ok := mdlFind(s.registry.Models, func(m mdlModel) bool { return em != "" && m.Available && m.Path != "" && cleanMatchPath(m.Path) == w })
+	m2, ok2 := s.findModelAsset(s.standalone.lastModel)
+	return pick(ok, m, pick(ok2 && m2.Available, m2, mdlModel{})), ok || (ok2 && m2.Available)
 }
-func (s *viewState) openStandaloneFromHeader(prefillLast bool) {
-	target, hasTarget := s.headerStandaloneModel()
-	openNow := func() {
-		s.selectPageNow("models")
-		mdlWhen(hasTarget, func() { s.requestStandaloneStart(target, prefillLast) })
-	}
+func (s *viewState) openStandaloneFromHeader(pre bool) {
+	tgt, has := s.headerStandaloneModel()
+	openNow := mdlDo(func() { s.selectPageNow("models") }, mdlFn(has, func() { s.requestStandaloneStart(tgt, pre) }))
 	mdlWhen(!s.guardLeaveSettings("models", openNow), openNow)
 }
-func (s *viewState) requestStandaloneStart(model core.ModelAsset, prefillLast bool) {
-	if s.standaloneStartBlockReason() != "" || s.serveProbing || s.standalone.isPreparing(model.Name) {
-		return
-	}
-	if rowState, _, _, _, _ := s.standaloneRowState(model); !mdlStandaloneActive(rowState) {
-		s.openStandaloneDrawer(model, prefillLast)
-	}
+func (s *viewState) requestStandaloneStart(m mdlModel, pre bool) {
+	st, _, _, _, _ := s.standaloneRowState(m)
+	mdlWhen(s.standaloneStartBlockReason() == "" && !s.serveProbing && !s.standalone.isPreparing(m.Name) && !mdlActStates[st], func() { s.openStandaloneDrawer(m, pre) })
 }
 func (s *viewState) stopStandaloneService() {
-	if s.service == nil {
-		return
+	stop := func() (string, *mdlErr) {
+		st, err := s.service.StopEngine()
+		mdlWhen(err == nil, func() { s.updateViewIfActive(func() { s.engineState = st }) })
+		return "", err
 	}
-	s.workWithRefresh(refreshCore, func() (string, *core.ApiError) {
-		state, apiErr := s.service.StopEngine()
-		mdlWhen(apiErr == nil, func() { s.updateViewIfActive(func() { s.engineState = state }) })
-		return "", apiErr
-	})
+	mdlWhen(s.service != nil, func() { s.workWithRefresh(refreshCore, stop) })
 }
 func (s *viewState) stopActiveServiceThen(after func()) {
-	if s.service == nil || s.stoppingForHandoff {
-		return
-	}
-	originPage := s.selected
-	s.stoppingForHandoff = true
-	go func() {
-		parentCtx := pick(s.ctx != nil, s.ctx, context.Background())
-		stopCtx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
-		defer cancel()
-		apiErr := s.service.StopActiveServicesAndWait(stopCtx)
-		s.runOnUI(func() {
-			s.stoppingForHandoff = false
-			if parentCtx.Err() != nil {
-				return
-			}
-			if apiErr != nil {
-				s.failure, s.failurePage = apiErr, originPage
-				return
-			}
-			s.managedServices, s.engineState = s.service.ManagedServices(), s.service.Engine()
-			mdlWhen(after != nil, after)
-		})
-	}()
+	mdlWhen(s.service != nil && !s.stoppingForHandoff, func() {
+		orig, pCtx := s.selected, pick(s.ctx != nil, s.ctx, context.Background())
+		s.stoppingForHandoff = true
+		go func() {
+			stopCtx, cancel := context.WithTimeout(pCtx, 15*time.Second)
+			err := s.service.StopActiveServicesAndWait(stopCtx)
+			cancel()
+			s.runOnUI(func() {
+				s.stoppingForHandoff = false
+				mdlWhen(pCtx.Err() == nil && err != nil, func() { s.failure, s.failurePage = err, orig })
+				mdlWhen(pCtx.Err() == nil && err == nil, func() {
+					s.managedServices, s.engineState = s.service.ManagedServices(), s.service.Engine()
+					mdlCall(after)
+				})
+			})
+		}()
+	})
 }
-
-// --- MLX component repair (local + remote) ---
-
-func (s *viewState) isMLXLMRepairable(remote bool, eng core.EngineAsset) bool {
-	if !strings.EqualFold(strings.TrimSpace(eng.Family), "mlx-lm") {
-		return false
-	}
-	if remote {
-		return eng.InstallMode == "managed_venv" && eng.Deletable
-	}
-	fallback := eng.InstallMode == "managed_venv" || eng.Managed || eng.Deletable || eng.Kind == "local_installation"
-	p := strings.TrimSpace(eng.Path)
-	if p == "" {
-		return fallback
+func (s *viewState) isMLXLMRepairable(rem bool, eng mdlEng) bool {
+	fb, p := eng.InstallMode == "managed_venv" || eng.Managed || eng.Deletable || eng.Kind == "local_installation", mdlTrim(eng.Path)
+	if !strings.EqualFold(mdlTrim(eng.Family), "mlx-lm") || rem || p == "" {
+		return strings.EqualFold(mdlTrim(eng.Family), "mlx-lm") && pick(rem, eng.InstallMode == "managed_venv" && eng.Deletable, fb)
 	}
 	slash := filepath.ToSlash(strings.ToLower(p))
-	if strings.HasPrefix(slash, "/opt/homebrew/") || strings.Contains(slash, "/homebrew/cellar/") {
-		return false
-	}
-	if s.service != nil && s.service.BoundPaths() != nil && slices.ContainsFunc(s.service.BoundPaths().ReadOnlyEngines, func(ro string) bool {
+	if strings.HasPrefix(slash, "/opt/homebrew/") || strings.Contains(slash, "/homebrew/cellar/") || (s.service != nil && s.service.BoundPaths() != nil && slices.ContainsFunc(s.service.BoundPaths().ReadOnlyEngines, func(ro string) bool {
 		rel, err := filepath.Rel(filepath.Clean(ro), filepath.Clean(p))
 		return ro != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	}) {
+	})) {
 		return false
 	}
 	if _, err := os.Stat(p); err != nil {
-		return fallback
+		return fb
 	}
 	exe := p
 	if strings.EqualFold(filepath.Ext(exe), ".json") {
-		var decl struct {
-			Executable string `json:"executable"`
-		}
-		if raw, err := os.ReadFile(exe); err != nil || json.Unmarshal(raw, &decl) != nil || strings.TrimSpace(decl.Executable) == "" {
+		var d struct{ Executable string }
+		if raw, err := os.ReadFile(exe); err != nil || json.Unmarshal(raw, &d) != nil || mdlTrim(d.Executable) == "" {
 			return false
 		}
-		exe = strings.TrimSpace(decl.Executable)
-		mdlWhen(!filepath.IsAbs(exe), func() { exe = filepath.Join(filepath.Dir(p), exe) })
+		exe = pick(filepath.IsAbs(mdlTrim(d.Executable)), mdlTrim(d.Executable), filepath.Join(filepath.Dir(p), mdlTrim(d.Executable)))
 	}
-	venvRoot := engines.VenvRootFromExecutable(exe)
-	if base := strings.ToLower(filepath.Base(filepath.Dir(exe))); venvRoot == "" && (base == "bin" || base == "scripts") {
-		venvRoot = filepath.Dir(filepath.Dir(exe))
-	}
-	cands := pick(runtime.GOOS == "windows", []string{filepath.Join(venvRoot, "Scripts", "python.exe"), filepath.Join(venvRoot, "python.exe")}, []string{filepath.Join(venvRoot, "bin", "python"), filepath.Join(venvRoot, "bin", "python3")})
-	return venvRoot != "" && (strings.HasPrefix(strings.ToLower(filepath.Base(exe)), "python") || slices.ContainsFunc(cands, func(c string) bool { info, err := os.Stat(c); return err == nil && !info.IsDir() }))
+	venv, base := engines.VenvRootFromExecutable(exe), strings.ToLower(filepath.Base(filepath.Dir(exe)))
+	mdlWhen(venv == "" && (base == "bin" || base == "scripts"), func() { venv = filepath.Dir(filepath.Dir(exe)) })
+	cands := pick(runtime.GOOS == "windows", []string{filepath.Join(venv, "Scripts", "python.exe"), filepath.Join(venv, "python.exe")}, []string{filepath.Join(venv, "bin", "python"), filepath.Join(venv, "bin", "python3")})
+	return venv != "" && (strings.HasPrefix(strings.ToLower(filepath.Base(exe)), "python") || slices.ContainsFunc(cands, func(c string) bool { info, err := os.Stat(c); return err == nil && !info.IsDir() }))
 }
-func (s *viewState) startMLXComponentRepair(target standaloneRepairTarget, eng core.EngineAsset, errCode string) {
-	if target.nodeID != strings.TrimSpace(s.activeNodeID()) {
-		return
-	}
-	mdlWhen(s.standalone.bannerRepairTarget == target, func() { s.failure, s.failurePage, s.standalone.bannerRepairTarget = nil, "", standaloneRepairTarget{} })
-	if target.model != "" {
-		s.standalone.setLastError(target.model, nil)
-		if m, ok := s.findModelAsset(target.model); ok {
-			if _, svc, _, _, _ := s.standaloneRowState(m); svc.State == "failed" {
-				setMap(&s.standalone.dismissedSvcErrors, target.model, standaloneSvcErrorSig(svc))
+func (s *viewState) startMLXComponentRepair(tgt standaloneRepairTarget, eng mdlEng, errCode string) {
+	mdlWhen(tgt.nodeID == mdlTrim(s.activeNodeID()), func() {
+		mdlWhen(s.standalone.bannerRepairTarget == tgt, func() { s.failure, s.failurePage, s.standalone.bannerRepairTarget = nil, "", standaloneRepairTarget{} })
+		if tgt.model != "" {
+			s.standalone.setLastError(tgt.model, nil)
+			if m, ok := s.findModelAsset(tgt.model); ok {
+				_, svc, _, _, _ := s.standaloneRowState(m)
+				mdlWhen(svc.State == "failed", func() { setMap(&s.standalone.dismissedSvcErrors, tgt.model, standaloneSvcErrorSig(svc)) })
 			}
 		}
-	}
-	needsVLM := errCode == "mlx_vlm_required" || core.EngineNeedsMLXVLMRepair(eng)
-	if target.nodeID != core.LocalNodeID {
-		if node := s.activeNode(); node.Record.NodeID == target.nodeID {
-			if !needsVLM {
+		vlm := errCode == "mlx_vlm_required" || core.EngineNeedsMLXVLMRepair(eng)
+		if node := s.activeNode(); tgt.nodeID != core.LocalNodeID {
+			if node.Record.NodeID == tgt.nodeID && !vlm {
 				s.startRemoteEngineUpdateByName(node, eng.Name)
-			} else if req, err := s.buildRemoteMLXVLMRepairRequest(node, eng); err != nil {
-				s.submissionFailed(err)
-			} else {
-				s.requestNodeDownloadWithTarget(node, req, eng.Name, nil)
+			} else if node.Record.NodeID == tgt.nodeID {
+				req, err := s.buildRemoteMLXVLMRepairRequest(node, eng)
+				mdlIf(err != nil, func() { s.submissionFailed(err) }, func() { s.requestNodeDownloadWithTarget(node, req, eng.Name, nil) })
 			}
-		}
-		return
-	}
-	s.workDownload(func() (string, *core.ApiError) {
-		var err *core.ApiError
-		switch {
-		case needsVLM:
-			_, err = s.callRepairMLXVLM(eng.Name)
-		case s.service != nil:
-			_, err = s.service.RepairMLXTiktoken(eng.Name)
-		case s.engineUpdateRunFn != nil:
-			_, err = s.engineUpdateRunFn(eng.Name)
-		default:
-			err = core.Err("internal_error")
-		}
-		return pick(err != nil, "", l10n.TRf("models.engine.toast.repair_started", "name", eng.Name)), err
-	})
-}
-func (s *viewState) renderMLXRepairAction(modelName string, e *core.ApiError, cardStyle bool) {
-	if e == nil || (e.Code != "mlx_vlm_required" && e.Code != "tiktoken_required") {
-		return
-	}
-	target := s.standalone.bannerRepairTarget
-	if m := strings.TrimSpace(modelName); m != "" {
-		var ok bool
-		if target, ok = s.standalone.lastErrorTargets[m]; !ok {
 			return
 		}
-	}
-	activeNodeID := strings.TrimSpace(s.activeNodeID())
-	if target.nodeID == "" || target.nodeID != activeNodeID || target.engine == "" {
-		return
-	}
-	remote := activeNodeID != core.LocalNodeID
-	idx := slices.IndexFunc(s.activeRegistry().Engines, func(eng core.EngineAsset) bool {
-		if eng.Name != target.engine || !s.isMLXLMRepairable(remote, eng) {
-			return false
-		}
-		if remote && e.Code == "tiktoken_required" && !core.EngineNeedsMLXVLMRepair(eng) {
-			upd, ok := s.activeEngineUpdateMap()[eng.Name]
-			return ok && upd.CanOneClickUpdate()
-		}
-		return true
+		run, toast := pick(vlm, func() *mdlErr { return s.callRepairMLXVLM(eng.Name) }, pick(s.service != nil, func() *mdlErr { _, e := s.service.RepairMLXTiktoken(eng.Name); return e }, pick(s.engineUpdateRunFn != nil, func() *mdlErr { _, e := s.engineUpdateRunFn(eng.Name); return e }, func() *mdlErr { return core.Err("internal_error") }))), mdlTRf("models.engine.toast.repair_started", "name", eng.Name)
+		s.workDownload(func() (string, *mdlErr) { e := run(); return pick(e != nil, "", toast), e })
 	})
-	if idx < 0 {
-		return
-	}
-	eng := s.activeRegistry().Engines[idx]
-	upd, hasUpd := s.activeEngineUpdateMap()[eng.Name]
-	active := (hasUpd && s.activeEngineUpdateTaskActive(eng, upd)) || (!s.remoteView() && slices.ContainsFunc(s.downloads, func(d core.DownloadTask) bool {
-		return !terminal(d.State) && d.Kind == "engine_update" && d.OutName == eng.Name
-	}))
-	label := tr(pick(active, "models.engine.action.repairing", "models.engine.action.repair_mlx"))
-	btn := pick(cardStyle, func() ui.Element {
-		return outlineButton(label).Style(style.NoShrink(true)).Label(label + " · " + eng.Name)
-	}, func() ui.Element { return primaryButton(label) })()
-	btn.Disabled(s.busy || active || !s.activeNodeOnline()).OnClick(func() { s.startMLXComponentRepair(target, eng, e.Code); s.notify() })
 }
-func (s *viewState) mlxRepairErrorBannerAction(e *core.ApiError) {
-	s.renderMLXRepairAction("", e, false)
+func (s *viewState) renderMLXRepairAction(modelName string, e *mdlErr, cardStyle bool) {
+	mdlWhen(e != nil && (e.Code == "mlx_vlm_required" || e.Code == "tiktoken_required"), func() {
+		tgt, ok, nid := s.standalone.bannerRepairTarget, true, mdlTrim(s.activeNodeID())
+		mdlWhen(mdlTrim(modelName) != "", func() { tgt, ok = s.standalone.lastErrorTargets[mdlTrim(modelName)] })
+		rem, uMap := nid != core.LocalNodeID, s.activeEngineUpdateMap()
+		eng, found := mdlFind(s.activeRegistry().Engines, func(x mdlEng) bool {
+			u, has := uMap[x.Name]
+			return ok && tgt.nodeID != "" && tgt.nodeID == nid && tgt.engine != "" && x.Name == tgt.engine && s.isMLXLMRepairable(rem, x) && (!rem || e.Code != "tiktoken_required" || core.EngineNeedsMLXVLMRepair(x) || (has && u.CanOneClickUpdate()))
+		})
+		mdlWhen(found, func() {
+			u, hasU := uMap[eng.Name]
+			act := (hasU && s.activeEngineUpdateTaskActive(eng, u)) || (!s.remoteView() && slices.ContainsFunc(s.downloads, func(d core.DownloadTask) bool {
+				return !terminal(d.State) && d.Kind == "engine_update" && d.OutName == eng.Name
+			}))
+			lbl := tr(pick(act, "models.engine.action.repairing", "models.engine.action.repair_mlx"))
+			pick(cardStyle, func() ui.Element { return outlineButton(lbl).Style(mdlNoShr).Label(lbl + " · " + eng.Name) }, func() ui.Element { return primaryButton(lbl) })().Disabled(s.busy || act || !s.activeNodeOnline()).OnClick(s.withNotify(func() { s.startMLXComponentRepair(tgt, eng, e.Code) }))
+		})
+	})
 }
-
-// --- Standalone drawer, dialogs, badges & subrows ---
-
+func (s *viewState) mlxRepairErrorBannerAction(e *mdlErr) { s.renderMLXRepairAction("", e, false) }
 func (s *viewState) standaloneDrawer() {
-	drawer(&s.standalone.drawerOpen, drawerOptions{Title: tr("common.action.start_model_service")}, func(_ ui.Element) {
-		model, ok := s.findModelAsset(s.standalone.modelName)
-		if !ok {
-			s.standalone.drawerOpen = false
-			return
-		}
-		s.verifyTaskEngines()
-		engineOptions, cl := s.standaloneEngineOptions(model), mdlPosInt64(model.ContextLength)
-		mdlWhen(len(engineOptions) > 0 && !hasSelectOption(engineOptions, s.standalone.engineName), func() { s.standalone.engineName = firstStandaloneEngine(engineOptions) })
-		customCtxSig := bindSignal(&s.standalone.customContext, false)
-		compute := func() (int64, string, core.ServiceMemoryBudget, serviceMemoryBarOptions, string, bool) {
-			s.standalone.customContext = customCtxSig.Get()
-			ctxVal, err := strconv.ParseInt(pick(s.standalone.contextPreset == standaloneCustomContext, strings.TrimSpace(s.standalone.customContext), s.standalone.contextPreset), 10, 64)
-			ctxErr := ""
-			if err != nil || ctxVal <= 0 || (cl > 0 && ctxVal > cl) {
-				ctxVal, ctxErr = 0, pick(cl > 0, l10n.TRf("models.serve.drawer.context_invalid", "limit", strconv.FormatInt(cl, 10)), l10n.TR("models.serve.drawer.context_invalid_nolimit"))
+	st := &s.standalone
+	drawer(&st.drawerOpen, drawerOptions{Title: tr("common.action.start_model_service")}, func(_ ui.Element) {
+		m, ok := s.findModelAsset(st.modelName)
+		mdlIf(!ok, func() { st.drawerOpen = false }, func() {
+			s.verifyTaskEngines()
+			eOpts, cl, cSig := s.standaloneEngineOptions(m), mdlPosInt64(m.ContextLength), bindSignal(&st.customContext, false)
+			mdlWhen(len(eOpts) > 0 && !hasSelectOption(eOpts, st.engineName), func() { st.engineName = mdlFirst(eOpts).Value })
+			compute := func() (int64, string, core.ServiceMemoryBudget, serviceMemoryBarOptions, string, bool) {
+				st.customContext = cSig.Get()
+				cv, err := strconv.ParseInt(pick(st.contextPreset == standaloneCustomContext, mdlTrim(st.customContext), st.contextPreset), 10, 64)
+				bad := err != nil || cv <= 0 || (cl > 0 && cv > cl)
+				cErr, cv := pick(!bad, "", pick(cl > 0, mdlTRf("models.serve.drawer.context_invalid", "limit", strconv.FormatInt(cl, 10)), mdlTR("models.serve.drawer.context_invalid_nolimit"))), pick(bad, int64(0), cv)
+				b, wGB, _ := s.estimateLocalMemoryBudgetWithFactor(m.Name, st.engineName, pick(cv > 0, cv, int64(8192)), nil, 1.0)
+				o, mErr := serviceMemoryBarOptions{CanLowerContext: engineSupportsContextTuning(s.serviceParamsEngineFamily(st.engineName)) && wGB <= b.RemainingGB+1e-6, OnRefresh: s.drawerMemoryRefreshAction()}, pick(b.Known, "", s.standaloneMemoryShortfall(m))
+				return cv, cErr, b, o, mErr, len(eOpts) > 0 && st.engineName != "" && cErr == "" && (!b.Known || b.Enough) && mErr == "" && !s.busy && !st.isPreparing(m.Name)
 			}
-			budget, weightsGB, _ := s.estimateLocalMemoryBudgetWithFactor(model.Name, s.standalone.engineName, pick(ctxVal > 0, ctxVal, int64(8192)), nil, 1.0)
-			memBarOpts := serviceMemoryBarOptions{CanLowerContext: engineSupportsContextTuning(s.serviceParamsEngineFamily(s.standalone.engineName)) && weightsGB <= budget.RemainingGB+1e-6, OnRefresh: s.drawerMemoryRefreshAction()}
-			memErr := pick(budget.Known, "", s.standaloneMemoryShortfall(model))
-			return ctxVal, ctxErr, budget, memBarOpts, memErr, len(engineOptions) > 0 && s.standalone.engineName != "" && ctxErr == "" && (!budget.Known || budget.Enough) && memErr == "" && !s.busy && !s.standalone.isPreparing(model.Name)
-		}
-		revealDyn := func(key string, show func() bool, body func()) {
-			ui.DynamicOn(show, func(vis bool) { collapseReveal(key, vis, 0, func() { ui.Dynamic(body) }) })
-		}
-		revealNotice := func(key string, msgFn func() string) {
-			revealDyn(key, func() bool { return msgFn() != "" }, func() {
-				if msg := msgFn(); msg != "" {
-					noticeBanner(noticeBannerOptions{Key: key + "-notice", Kind: design.StateWarning, Size: bannerCompact, Message: msg, NoTransition: true})
-				}
-			})
-		}
-		drawerScrollScaffold("standalone-drawer-scroll", func() {
-			keyValueRowWithIcon(tr("common.model"), modelLabel(model), false, func() { renderBrandModelIcon(modelLabel(model)+" "+s.modelIconHint(model.Name), 15) })
-			ui.Column().Key("standalone-drawer-engine-slot").Style(style.Width(style.Fill), style.MinHeight(62), sizeHeightTransition()).Children(func() {
-				if len(engineOptions) > 0 {
-					s.engineSelectField("standalone-drawer-engine-select", tr("common.engine"), "", &s.standalone.engineName, engineOptions)
-				} else if s.checks.Checking > 0 {
-					ui.Text(trf("dashboard.candidate.verifying_engines", "count", s.checks.Checking)).Style(style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted))
-				} else if !s.engineVerifyPending {
-					compactNotice(design.StateWarning, tr("models.serve.drawer.no_engine"))
-				}
-			})
-			selectFieldStableHint(tr("common.context_length"), pick(cl > 0, trf("models.serve.drawer.context_limit", "limit", strconv.FormatInt(cl, 10)), ""), &s.standalone.contextPreset, standaloneContextOptions(model))
-			collapseReveal("standalone-drawer-custom-ctx", s.standalone.contextPreset == standaloneCustomContext, 0, func() { field(tr("models.serve.drawer.context_custom_label"), &s.standalone.customContext) })
-			revealNotice("standalone-drawer-ctx-err", func() string { _, ctxErr, _, _, _, _ := compute(); return ctxErr })
-			revealDyn("standalone-drawer-mem-budget", func() bool { _, _, b, _, _, _ := compute(); return b.Known }, func() {
-				_, _, b, opts, _, _ := compute()
-				mdlFillCol(0, func() { s.serviceMemoryBudgetBarWithOptions(b, opts) })
-			})
-			revealNotice("standalone-drawer-mem-err", func() string { _, _, b, _, memErr, _ := compute(); return pick(!b.Known, memErr, "") })
-		}, func() {
-			button(tr("common.cancel")).OnClick(func() { s.standalone.drawerOpen = false; s.notify() })
-			ui.Dynamic(func() {
-				ctxVal, _, _, _, _, canStart := compute()
-				primaryButton(tr("common.action.start_model")).Disabled(!canStart).OnClick(func() {
-					s.launchStandaloneRequest(core.StandaloneStartRequest{Model: model.Name, Engine: s.standalone.engineName, ContextSize: ctxVal})
-					s.notify()
+			revD := func(k string, sh func() bool, b func()) {
+				ui.DynamicOn(sh, func(v bool) { mdlRev(k, v, func() { ui.Dynamic(b) }) })
+			}
+			revN := func(k string, f func() string) {
+				revD(k, func() bool { return f() != "" }, func() {
+					if msg := f(); msg != "" {
+						noticeBanner(noticeBannerOptions{Key: k + "-notice", Kind: mdlSW, Size: bannerCompact, Message: msg, NoTransition: true})
+					}
+				})
+			}
+			drawerScrollScaffold("standalone-drawer-scroll", func() {
+				keyValueRowWithIcon(tr("common.model"), modelLabel(m), false, func() { renderBrandModelIcon(modelLabel(m)+" "+s.modelIconHint(m.Name), 15) })
+				mdlCol(0, func() {
+					if len(eOpts) > 0 {
+						s.engineSelectField("standalone-drawer-engine-select", tr("common.engine"), "", &st.engineName, eOpts)
+					} else if s.checks.Checking > 0 {
+						ui.Text(trf("dashboard.candidate.verifying_engines", "count", s.checks.Checking)).Style(mdlTnum, sy.TextColor(sy.Palette.TextMuted))
+					} else {
+						mdlWhen(!s.engineVerifyPending, func() { compactNotice(mdlSW, tr("models.serve.drawer.no_engine")) })
+					}
+				}, mdlFill, sy.MinHeight(62), sizeHeightTransition()).Key("standalone-drawer-engine-slot")
+				selectFieldStableHint(tr("common.context_length"), pick(cl > 0, trf("models.serve.drawer.context_limit", "limit", strconv.FormatInt(cl, 10)), ""), &st.contextPreset, standaloneContextOptions(m))
+				mdlRev("standalone-drawer-custom-ctx", st.contextPreset == standaloneCustomContext, func() { field(tr("models.serve.drawer.context_custom_label"), &st.customContext) })
+				revN("standalone-drawer-ctx-err", func() string { _, ce, _, _, _, _ := compute(); return ce })
+				revD("standalone-drawer-mem-budget", func() bool { _, _, b, _, _, _ := compute(); return b.Known }, func() {
+					_, _, b, o, _, _ := compute()
+					mdlFillCol(0, func() { s.serviceMemoryBudgetBarWithOptions(b, o) })
+				})
+				revN("standalone-drawer-mem-err", func() string { _, _, b, _, me, _ := compute(); return pick(!b.Known, me, "") })
+			}, func() {
+				button(tr("common.cancel")).OnClick(s.flagClick(&st.drawerOpen, false))
+				ui.Dynamic(func() {
+					cv, _, _, _, _, can := compute()
+					req := core.StandaloneStartRequest{Model: m.Name, Engine: st.engineName, ContextSize: cv}
+					primaryButton(tr("common.action.start_model")).Disabled(!can).OnClick(s.withNotify(func() { s.launchStandaloneRequest(req) }))
 				})
 			})
 		})
 	})
 }
 func (s *viewState) standaloneDialogs() {
-	switchTitle := tr("models.serve.switch.title")
-	clearSwitch := func() {
-		s.standalone.switchConfirm, s.standalone.switchModel, s.standalone.switchPrefill, s.standalone.switchAction = false, "", false, nil
-	}
-	confirmAlertDialog(&s.standalone.switchConfirm, switchTitle, switchTitle, trf("models.serve.switch.message", "model", s.standalone.switchModel), tr("models.serve.action.switch_confirm"), "", false,
-		func() {
-			targetName, prefill, action := s.standalone.switchModel, s.standalone.switchPrefill, s.standalone.switchAction
-			clearSwitch()
-			mdlWhen(action == nil, func() {
-				action = func() {
-					if target, ok := s.findModelAsset(targetName); ok {
-						s.openStandaloneDrawer(target, prefill)
-					}
-				}
-			})
-			s.stopActiveServiceThen(action)
-			s.notify()
-		},
-		func() { clearSwitch(); s.notify() },
-	)
-	activeCount := len(s.activeStandaloneServices())
-	multi := activeCount > 1
-	handoffTitle := tr(pick(multi, "models.serve.handoff.multi_title", "models.serve.handoff.title"))
-	confirmAlertDialog(&s.standalone.benchmarkConfirm, handoffTitle, handoffTitle, pick(multi, trf("models.serve.handoff.multi_message", "count", strconv.Itoa(activeCount)), tr("models.serve.handoff.message")), tr(pick(multi, "models.serve.handoff.multi_confirm", "models.serve.handoff.confirm")), "", false,
-		func() {
-			next := s.standalone.benchmarkAction
-			s.standalone.benchmarkConfirm, s.standalone.benchmarkAction = false, nil
-			s.stopActiveServiceThen(next)
-			s.notify()
-		},
-		func() { s.standalone.benchmarkConfirm, s.standalone.benchmarkAction = false, nil; s.notify() },
-	)
+	st, swT := &s.standalone, tr("models.serve.switch.title")
+	clrSw := func() { st.switchConfirm, st.switchModel, st.switchPrefill, st.switchAction = false, "", false, nil }
+	confirmAlertDialog(&st.switchConfirm, swT, swT, trf("models.serve.switch.message", "model", st.switchModel), tr("models.serve.action.switch_confirm"), "", false, s.withNotify(func() {
+		tgt, pre, act := st.switchModel, st.switchPrefill, st.switchAction
+		clrSw()
+		s.stopActiveServiceThen(pick(act != nil, act, func() { t, ok := s.findModelAsset(tgt); mdlWhen(ok, func() { s.openStandaloneDrawer(t, pre) }) }))
+	}), s.withNotify(clrSw))
+	cnt, clrBm := len(s.activeStandaloneServices()), func() { st.benchmarkConfirm, st.benchmarkAction = false, nil }
+	m, hoT := cnt > 1, tr(pick(cnt > 1, "models.serve.handoff.multi_title", "models.serve.handoff.title"))
+	confirmAlertDialog(&st.benchmarkConfirm, hoT, hoT, pick(m, trf("models.serve.handoff.multi_message", "count", strconv.Itoa(cnt)), tr("models.serve.handoff.message")), tr(pick(m, "models.serve.handoff.multi_confirm", "models.serve.handoff.confirm")), "", false, s.withNotify(func() { next := st.benchmarkAction; clrBm(); s.stopActiveServiceThen(next) }), s.withNotify(clrBm))
 }
-
-type modelStandaloneSubrow struct {
-	rowState, endpoint, logPath, webURL, errSummary string
-	svc                                             core.EngineState
-	webOK, hasLastErr                               bool
-	apiErr                                          *core.ApiError
-}
-
 func (sub modelStandaloneSubrow) visible() bool {
-	if sub.rowState == "failed" {
-		return sub.errSummary != "" || sub.logPath != "" || sub.hasLastErr
-	}
-	return mdlStandaloneActive(sub.rowState) && (sub.endpoint != "" || sub.rowState == "running")
+	return pick(sub.rowState == "failed", sub.errSummary != "" || sub.logPath != "" || sub.hasLastErr, mdlActStates[sub.rowState] && (sub.endpoint != "" || sub.rowState == "running"))
 }
-func (s *viewState) renderModelStandaloneSubrow(m core.ModelAsset, sub modelStandaloneSubrow) {
-	if !sub.visible() {
-		return
-	}
-	t := design.TokensOf()
-	mdlFillCol(0, func() {
-		if sub.rowState == "failed" {
-			design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
-				pick(sub.errSummary != "", func() {
-					mdlIcon(remixicon.CircleAlert, 14, design.TokensOf().State.ForKind(design.StateDanger)).Role(ui.RoleNone)
-					mdlIfTip(ui.Text(sub.errSummary).Style(style.FontSize(t.Type.Caption), style.TextColor(design.TokensOf().State.ForKind(design.StateDanger)), style.Grow(1), style.MinWidth(0), style.SingleLine(true)), sub.errSummary, t.Type.Caption)
-				}, func() { mdlGrow() })()
-				if sub.apiErr != nil {
-					s.renderMLXRepairAction(m.Name, sub.apiErr, true)
-					dismissLabel := tr("models.serve.action.dismiss_error")
-					cardGhostIconButton(remixicon.X, dismissLabel).Label(dismissLabel + " · " + m.Name).OnClick(func() {
-						s.standalone.setLastError(m.Name, nil)
-						mdlWhen(sub.svc.State == "failed", func() { setMap(&s.standalone.dismissedSvcErrors, m.Name, standaloneSvcErrorSig(sub.svc)) })
-						s.notify()
-					})
-				}
-			})
-			return
+func (s *viewState) renderModelStandaloneSubrow(m mdlModel, sub modelStandaloneSubrow) {
+	mdlWhen(sub.visible(), func() {
+		g, ty := design.TokensOf().Space.Rel, design.TokensOf().Type
+		mdlFillCol(0, func() {
+			if sub.rowState == "failed" {
+				dC, lbl, es := mdlStateCol(mdlSD), tr("models.serve.action.dismiss_error"), sub.errSummary
+				dis := s.withNotify(func() {
+					s.standalone.setLastError(m.Name, nil)
+					mdlWhen(sub.svc.State == "failed", func() { setMap(&s.standalone.dismissedSvcErrors, m.Name, standaloneSvcErrorSig(sub.svc)) })
+				})
+				eL := mdlDo(func() { mdlIcon(remixicon.CircleAlert, 14, dC).Role(ui.RoleNone) }, func() { mdlIfTip(mdlTxt(es, ty.Caption, 400, dC, growMin0, mdlOneLn), es, ty.Caption) })
+				eR := mdlFn(sub.apiErr != nil, mdlDo(func() { s.renderMLXRepairAction(m.Name, sub.apiErr, true) }, func() { cardGhostIconButton(remixicon.X, lbl).Label(lbl + " · " + m.Name).OnClick(dis) }))
+				tipRow(g.Atomic, mdlDo(pick(es != "", eL, func() { mdlGrow() }), eR), wFill)
+			} else {
+				ep, lbl, dis, eS, goC := sub.endpoint, tr("models.serve.action.chat"), s.busy || s.chatTargetSwitchBlocked(s.chatServiceTargetID(sub.svc)), sy.Of(growMin0, mdlOneLn), s.withNotify(func() { s.openChatForService(sub.svc) })
+				tipRow(g.Tight, func() {
+					mdlIf(ep != "", func() { mdlIfTip(captionNum(ep).Style(eS).TruncateMiddle().Selectable(), ep, ty.Caption) }, func() { mdlGrow() })
+					mdlWhen(sub.rowState == "running", func() { mdlChatBtn(lbl, lbl+" · "+m.Name, dis, goC) })
+				}, fillMin0, mdlWrap)
+			}
+		}).Key("standalone-subrow-inner-" + installedModelKey(m))
+	})
+}
+func (s *viewState) renderModelStandalonePrimaryAction(m mdlModel, canCfg bool) {
+	mdlWhen(m.Available, func() {
+		rs, _, _, _, _ := s.standaloneRowState(m)
+		if rs == "preparing" {
+			t, lbl, sz := design.TokensOf(), tr("models.serve.badge.preparing"), squareIconButtonSize()
+			st := sy.Of(sy.Width(sz), sy.Height(sz), mdlNoShr, sy.Radius(max(t.Radius.SM, t.Radius.Control-2)), mdlSelfC, mdlCtrAll, sy.Background(t.Color.AccentSubtleBg), sy.BorderWidth(1), sy.BorderColor(t.Color.Accent.Alpha(.28)), sy.TextColor(t.Color.Accent))
+			mdlTip(ui.ButtonBase().Style(st).Label(lbl+" · "+m.Name).Disabled(true).Children(func() { design.DotLoader(dots.PatternOrbit, 14, t.Color.Accent, lbl) }), lbl)
+		} else if rs == "starting" || rs == "running" || rs == "stopping" {
+			modelRowButton(cardActiveDangerIconButton, remixicon.Square, tr("common.stop"), m.Name, pick(rs == "stopping", tr("models.serve.badge.stopping"), pick(s.busy, tr("models.action.blocked.busy"), "")), s.withNotify(func() { s.pendingDestructive = destructiveRequest{kind: string(destructiveStopStandalone), id: m.Name} }))
+		} else {
+			retry, rsn := rs == "failed", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), ""), pick(!canCfg, tr("models.serve.drawer.no_engine"), ""))
+			modelRowButton(pick(retry, cardGhostIconButton, cardPrimaryIconButton), pick(retry, remixicon.RotateCw, remixicon.Play), tr(pick(retry, "common.retry", "common.start")), m.Name, rsn, s.withNotify(func() { s.requestStandaloneStart(m, retry) }))
 		}
-		design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
-			pick(sub.endpoint != "", func() {
-				mdlIfTip(captionNum(sub.endpoint).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle().Selectable(), sub.endpoint, t.Type.Caption)
-			}, func() { mdlGrow() })()
-			mdlWhen(sub.rowState == "running", func() {
-				chatLabel := tr("models.serve.action.chat")
-				tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, chatLabel).Label(chatLabel + " · " + m.Name).Style(style.NoShrink(true)).Disabled(s.busy || s.chatTargetSwitchBlocked(s.chatServiceTargetID(sub.svc))).OnClick(func() { s.openChatForService(sub.svc); s.notify() })
-			})
-		})
-	}).Key("standalone-subrow-inner-" + installedModelKey(m))
-}
-func (s *viewState) renderModelStandalonePrimaryAction(m core.ModelAsset, canConfigure bool) {
-	if !m.Available {
-		return
-	}
-	rowState, _, _, _, _ := s.standaloneRowState(m)
-	switch rowState {
-	case "preparing":
-		t, prepLabel, sz := design.TokensOf(), tr("models.serve.badge.preparing"), squareIconButtonSize()
-		mdlTip(ui.ButtonBase().Style(style.Width(sz), style.Height(sz), style.NoShrink(true), style.Radius(max(t.Radius.SM, t.Radius.Control-2)), style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Center), style.Background(t.Color.AccentSubtleBg), style.BorderWidth(1), style.BorderColor(t.Color.Accent.Alpha(.28)), style.TextColor(t.Color.Accent)).Label(prepLabel+" · "+m.Name).Disabled(true).Children(func() { design.DotLoader(dots.PatternOrbit, 14, t.Color.Accent, prepLabel) }), prepLabel)
-		return
-	case "starting", "running", "stopping":
-		modelRowButton(cardActiveDangerIconButton, remixicon.Square, tr("common.stop"), m.Name, pick(rowState == "stopping", tr("models.serve.badge.stopping"), pick(s.busy, tr("models.action.blocked.busy"), "")), func() {
-			s.pendingDestructive = destructiveRequest{kind: string(destructiveStopStandalone), id: m.Name}
-			s.notify()
-		})
-		return
-	}
-	retry := rowState == "failed"
-	reason := cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), ""), pick(!canConfigure, tr("models.serve.drawer.no_engine"), ""))
-	modelRowButton(pick(retry, cardGhostIconButton, cardPrimaryIconButton), pick(retry, remixicon.RotateCw, remixicon.Play), tr(pick(retry, "common.retry", "common.start")), m.Name, reason, func() { s.requestStandaloneStart(m, retry); s.notify() })
+	})
 }
 func (s *viewState) standaloneStopDialog() {
-	targetModel := pick(destructiveKind(s.pendingDestructive.kind) == destructiveStopStandalone, s.pendingDestructive.id, "")
-	targetID, displayModel, disabled := "", targetModel, !s.idleForEngineStop()
-	if targetModel != "" {
-		if m, ok := s.findModelAsset(targetModel); ok {
-			rowState, svc, _, _, _ := s.standaloneRowState(m)
-			targetID, displayModel = svc.ServiceID, cmp.Or(s.serviceModelTitle(svc), displayModel)
-			disabled = disabled || (rowState != "starting" && rowState != "running")
-		} else {
-			disabled = true
-		}
-	}
-	s.destructiveDialogModal(destructiveOption{kind: destructiveStopStandalone, id: targetModel, label: tr("common.confirm.stop_engine.label"), confirmLabel: tr("services.card.stop_confirm_action"), prompt: trf("services.card.stop_confirm_prompt", "model", displayModel), disabled: disabled}, func() {
-		pick(targetID != "", func() { s.stopManagedServiceByID(targetID) }, s.stopStandaloneService)()
-		s.notify()
+	tgt := pick(destructiveKind(s.pendingDestructive.kind) == destructiveStopStandalone, s.pendingDestructive.id, "")
+	tid, disp, dis := "", tgt, s.busy || s.newTaskPending || s.running() != nil
+	mdlWhen(tgt != "", func() {
+		m, ok := s.findModelAsset(tgt)
+		mdlIf(ok, func() {
+			rs, svc, _, _, _ := s.standaloneRowState(m)
+			tid, disp, dis = svc.ServiceID, cmp.Or(s.serviceModelTitle(svc), disp), dis || (rs != "starting" && rs != "running")
+		}, func() { dis = true })
 	})
+	s.destructiveDialogModal(destructiveOption{kind: destructiveStopStandalone, id: tgt, label: tr("common.confirm.stop_engine.label"), confirmLabel: tr("services.card.stop_confirm_action"), prompt: trf("services.card.stop_confirm_prompt", "model", disp), disabled: dis}, s.withNotify(func() { mdlIf(tid != "", func() { s.stopManagedServiceByID(tid) }, s.stopStandaloneService) }))
 }

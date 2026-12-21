@@ -2,12 +2,24 @@ package config
 
 import (
 	"fmt"
-	"os"
-	"sort"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/evidence"
+)
+
+const (
+	ComparisonPlanDefinition = "engine-comparison-plan.v1"
+	ComparisonBlocks         = 6
+)
+
+var (
+	comparisonBundleKeys = map[string]string{"zh-core": "core", "zh-core-v3": "core", "zh-svg-pelican": "pelican"}
+	comparisonSlotRe     = regexp.MustCompile(`^block-(\d{2})-([ab])-(.+)$`)
 )
 
 type ComparisonPlanOptions struct {
@@ -17,6 +29,14 @@ type ComparisonPlanOptions struct {
 	ExperimentID    string
 	HasExperimentID bool
 	Destination     string
+}
+
+type ComparisonSlot struct {
+	Block      int
+	Side       string
+	BundleKey  string
+	WorkloadID string
+	TrialID    string
 }
 
 type comparisonBundleDoc struct {
@@ -30,43 +50,72 @@ type comparisonSideConfig struct {
 	bundle    map[string]any
 }
 
+type comparisonProfileKey struct {
+	kind    string
+	hasName bool
+	name    string
+}
+
+func ComparisonSlotSide(block int) string {
+	if block%2 != 0 {
+		return "a"
+	}
+	return "b"
+}
+func ComparisonSlotID(block int, side, bundleKey string) string {
+	return fmt.Sprintf("block-%02d-%s-%s", block, side, bundleKey)
+}
+
+func ComparisonBundleKey(bundle map[string]any) (string, error) {
+	if id, ok := asMapOrEmpty(bundle)["bundle_id"].(string); bundle != nil && ok {
+		if mapped, exists := comparisonBundleKeys[id]; exists {
+			return mapped, nil
+		}
+		if identifierRe.MatchString(id) {
+			return id, nil
+		}
+	}
+	return "", planContractErr("compare_plan.bundle", "bundle id is not a valid workload identifier")
+}
+
+func toMapSliceStrict(v any) ([]map[string]any, bool) {
+	raw, ok := asSlice(v)
+	if !ok {
+		return nil, false
+	}
+	out := make([]map[string]any, len(raw))
+	for i, item := range raw {
+		if out[i], ok = asMap(item); !ok {
+			return nil, false
+		}
+	}
+	return out, true
+}
+
 func loadComparisonBundles(specs []string) (map[string]comparisonBundleDoc, []string, error) {
-	knownList, err := bundles.BundleNames()
+	known, err := bundles.BundleNames()
+	if err == nil && len(specs) == 0 {
+		specs, err = bundles.DefaultBundles()
+	}
 	if err != nil {
 		return nil, nil, err
-	}
-	known := make(map[string]bool, len(knownList))
-	for _, name := range knownList {
-		known[name] = true
-	}
-	if len(specs) == 0 {
-		if specs, err = bundles.DefaultBundles(); err != nil {
-			return nil, nil, err
-		}
 	}
 	docs, order := make(map[string]comparisonBundleDoc, len(specs)), make([]string, 0, len(specs))
 	for _, spec := range specs {
 		var raw []byte
-		if known[spec] {
+		if slices.Contains(known, spec) {
 			raw, err = bundles.BundleBytes(spec)
-		} else if expanded, eErr := expandHomePath(spec); eErr != nil {
-			err = eErr
-		} else if resolved, rErr := evidence.ResolvePath(expanded); rErr != nil {
-			err = rErr
+		} else if p, e := expandHomePath(spec); e != nil {
+			err = e
+		} else if res, e := evidence.ResolvePath(p); e != nil {
+			err = e
 		} else {
-			raw, err = ReadDocument(resolved)
+			raw, err = ReadDocument(res)
 		}
 		if err != nil {
 			return nil, nil, err
 		}
-		parsed, err := ParseJSONObject(raw, "document")
-		if err != nil {
-			return nil, nil, err
-		}
-		if err := requireInput(parsed, "bundle"); err != nil {
-			return nil, nil, err
-		}
-		bdoc, err := bundles.ValidateBundleBytes(raw)
+		bdoc, err := parseAndValidateBundle(raw, "document", false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -102,7 +151,7 @@ func loadComparisonSideConfigs(paths []string) (map[string]comparisonSideConfig,
 		if _, dup := result[key]; dup {
 			return nil, nil, planContractErr("compare_plan.config", "duplicate config for one bundle")
 		}
-		rawBundle, err := ReadDocument(stringVal(asMapOrEmpty(loaded.Config["bundle"])["path"]))
+		rawBundle, err := ReadDocument(strAt(mapAt(loaded.Config, "bundle"), "path"))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -112,38 +161,26 @@ func loadComparisonSideConfigs(paths []string) (map[string]comparisonSideConfig,
 }
 
 func requireComparisonCoverage(left, right map[string]comparisonSideConfig, expected map[string]comparisonBundleDoc) error {
-	fmtList := func(items []string) string {
-		sort.Strings(items)
-		parts := make([]string, len(items))
-		for i, s := range items {
-			parts[i] = "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `'`, `\'`) + "'"
+	diff := func(a, b []string, label string) string {
+		var out []string
+		for _, k := range a {
+			if !slices.Contains(b, k) {
+				out = append(out, "'"+strings.ReplaceAll(strings.ReplaceAll(k, `\`, `\\`), `'`, `\'`)+"'")
+			}
 		}
-		return "[" + strings.Join(parts, ", ") + "]"
+		if len(out) == 0 {
+			return ""
+		}
+		return "; " + label + " [" + strings.Join(out, ", ") + "]"
 	}
+	expKeys := sortedKeys(expected)
 	for _, side := range []struct {
 		label string
 		cfgs  map[string]comparisonSideConfig
 	}{{"left", left}, {"right", right}} {
-		var missing, extra []string
-		for k := range expected {
-			if _, ok := side.cfgs[k]; !ok {
-				missing = append(missing, k)
-			}
-		}
-		for k := range side.cfgs {
-			if _, ok := expected[k]; !ok {
-				extra = append(extra, k)
-			}
-		}
-		if len(missing) > 0 || len(extra) > 0 {
-			msg := side.label + " configs do not cover the declared bundles"
-			if len(missing) > 0 {
-				msg += "; missing " + fmtList(missing)
-			}
-			if len(extra) > 0 {
-				msg += "; extra " + fmtList(extra)
-			}
-			return planContractErr("compare_plan.bundle", msg)
+		sKeys := sortedKeys(side.cfgs)
+		if tail := diff(expKeys, sKeys, "missing") + diff(sKeys, expKeys, "extra"); tail != "" {
+			return planContractErr("compare_plan.bundle", side.label+" configs do not cover the declared bundles"+tail)
 		}
 	}
 	return nil
@@ -152,125 +189,263 @@ func requireComparisonCoverage(left, right map[string]comparisonSideConfig, expe
 func requireComparisonBundleContent(left, right map[string]comparisonSideConfig, expected map[string]comparisonBundleDoc, order []string) error {
 	for _, key := range order {
 		want := evidence.SHA256Bytes(expected[key].raw)
-		if evidence.SHA256Bytes(left[key].bundleRaw) != want {
-			return planContractErr("compare_plan.bundle", "left config bundle content differs for "+key)
-		}
-		if evidence.SHA256Bytes(right[key].bundleRaw) != want {
-			return planContractErr("compare_plan.bundle", "right config bundle content differs for "+key)
+		if err := runChecks([]contractCheck{
+			{evidence.SHA256Bytes(left[key].bundleRaw) == want, "compare_plan.bundle", "left config bundle content differs for " + key},
+			{evidence.SHA256Bytes(right[key].bundleRaw) == want, "compare_plan.bundle", "right config bundle content differs for " + key},
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func FreezeComparisonPlan(opts ComparisonPlanOptions) (map[string]any, error) {
-	expected, expectedOrder, err := loadComparisonBundles(opts.Bundles)
-	if err != nil {
-		return nil, err
+func ComparisonSlots(plan map[string]any) ([]ComparisonSlot, error) {
+	exp, okExp := asMap(asMapOrEmpty(plan)["experiment"])
+	comp, okComp := asMap(exp["comparison"])
+	if factor, hasF := comp["factor"]; plan == nil || !okExp || !okComp || len(comp) != 2 || comp["mode"] != "engine" || !hasF || factor != nil {
+		return nil, planContractErr("plan.comparison", ComparisonPlanDefinition+" requires comparison.mode engine")
 	}
-	left, leftOrder, err := loadComparisonSideConfigs(opts.LeftConfigs)
-	if err != nil {
-		return nil, err
+	workloads, okW := toMapSliceStrict(exp["workloads"])
+	trials, okT := toMapSliceStrict(plan["trials"])
+	if !okW || len(workloads) == 0 || !okT {
+		return nil, planContractErr("plan.workloads", ComparisonPlanDefinition+" requires workloads and trials")
 	}
-	right, rightOrder, err := loadComparisonSideConfigs(opts.RightConfigs)
-	if err != nil {
-		return nil, err
-	}
-	if err := requireComparisonCoverage(left, right, expected); err != nil {
-		return nil, err
-	}
-	if err := requireComparisonBundleContent(left, right, expected, expectedOrder); err != nil {
-		return nil, err
-	}
-	leftCfg, rightCfg := map[string]map[string]any{}, map[string]map[string]any{}
-	for k, v := range left {
-		leftCfg[k] = v.loaded.Config
-	}
-	for k, v := range right {
-		rightCfg[k] = v.loaded.Config
-	}
-	if err := validateComparisonConfigProfiles(leftCfg, rightCfg, "compare_plan"); err != nil {
-		return nil, err
-	}
-	sanitize := func(s string) string {
-		if c := strings.Trim(experimentIDSanitizeRe.ReplaceAllString(s, "-"), "-"); c != "" {
-			return c
+	slots, keys, seenKeys := make([]ComparisonSlot, len(workloads)), make([]string, 0, 2), map[string]bool{}
+	for i, w := range workloads {
+		wid, ok := w["workload_id"].(string)
+		m := comparisonSlotRe.FindStringSubmatch(wid)
+		if !ok || m == nil {
+			return nil, planContractErr("plan.workloads.workload_id", "workload id must be block-NN-[ab]-<bundle>")
 		}
-		return "engine"
+		blk, _ := strconv.Atoi(m[1])
+		slots[i] = ComparisonSlot{Block: blk, Side: m[2], BundleKey: m[3], WorkloadID: wid}
+		if blk == 1 {
+			keys, seenKeys[m[3]] = append(keys, m[3]), true
+		}
 	}
-	expID, err := deriveExperimentID(opts.ExperimentID, opts.HasExperimentID, "engine-compare-"+sanitize(comparisonProfileKeyOf(leftCfg[leftOrder[0]]).name)+"-vs-"+sanitize(comparisonProfileKeyOf(rightCfg[rightOrder[0]]).name))
+	if err := runChecks([]contractCheck{
+		{(len(keys) == 1 || len(keys) == 2) && len(seenKeys) == len(keys), "plan.workloads", "one or two bundle workloads per block required"},
+		{len(slots) == ComparisonBlocks*len(keys) && len(trials) == len(slots), "plan.workloads", fmt.Sprintf("exactly %d complete blocks required", ComparisonBlocks)},
+	}); err != nil {
+		return nil, err
+	}
+	for pos, s := range slots {
+		w, tr := workloads[pos], trials[pos]
+		rep, okRep := asInt64(w["repeats"])
+		ri, okRI := asInt64(tr["repeat_index"])
+		if err := runChecks([]contractCheck{
+			{s.Block == pos/len(keys)+1 && s.BundleKey == keys[pos%len(keys)] && s.Side == ComparisonSlotSide(s.Block) && s.WorkloadID == ComparisonSlotID(s.Block, s.Side, s.BundleKey), "plan.comparison", "blocks, sides or bundle order are not frozen plan order"},
+			{strAt(mapAt(w, "protocol"), "kind") == "fixed" && okRep && rep == 1, "plan.comparison", "comparison slots require one fixed trial"},
+			{strAt(tr, "workload_id") == s.WorkloadID && okRI && ri == 0 && tr["requires_service_handoff"] == true, "plan.comparison", "trial does not match its frozen slot"},
+		}); err != nil {
+			return nil, err
+		}
+		slots[pos].TrialID = strAt(tr, "trial_id")
+	}
+	return slots, nil
+}
+
+func IsComparisonPlan(plan map[string]any) bool {
+	slots, err := ComparisonSlots(plan)
+	return err == nil && len(slots) > 0
+}
+
+func comparisonProfileKeyOf(cfg map[string]any) comparisonProfileKey {
+	eng, kind := mapAt(cfg, "engine"), "external"
+	if IsLocalConfig(cfg) {
+		kind = "local"
+	}
+	nameVal := eng["family"]
+	if nameVal == nil || nameVal == "" || nameVal == false || nameVal == 0 || nameVal == int64(0) || nameVal == 0.0 {
+		nameVal = eng["adapter"]
+	}
+	if nameVal == nil {
+		return comparisonProfileKey{kind: kind}
+	}
+	return comparisonProfileKey{kind, true, fmt.Sprint(nameVal)}
+}
+
+func ConfigPairBlockers(leftCfg, rightCfg map[string]any) []string {
+	if !IsLocalConfig(leftCfg) || !IsLocalConfig(rightCfg) {
+		return []string{"engine_mode_requires_local_profile"}
+	}
+	lfVal, rfVal := mapAt(leftCfg, "engine")["family"], mapAt(rightCfg, "engine")["family"]
+	lf, rf := stringVal(lfVal), stringVal(rfVal)
+	sameAsset := (lf == "mlx-lm" && rf == "omlx") || (lf == "omlx" && rf == "mlx-lm")
+	crossFmt := (lf == "llama-cpp" && (rf == "mlx-lm" || rf == "omlx")) || (rf == "llama-cpp" && (lf == "mlx-lm" || lf == "omlx"))
+	blockers := []string{}
+	if evidence.ValuesEqual(lfVal, rfVal) {
+		blockers = append(blockers, "engine_family_did_not_change")
+	} else if !sameAsset && !crossFmt {
+		blockers = append(blockers, "unsupported_engine_pair")
+	}
+	if sameAsset {
+		lm, rm := mapAt(leftCfg, "model"), mapAt(rightCfg, "model")
+		if strAt(lm, "kind") != "directory" || strAt(rm, "kind") != "directory" {
+			blockers = append(blockers, "engine_mode_requires_directory_model")
+		}
+		if !evidence.ValuesEqual(lm["local_path"], rm["local_path"]) {
+			blockers = append(blockers, "config.model.local_path:different")
+		}
+	}
+	return blockers
+}
+
+func validateComparisonConfigProfiles(left, right map[string]map[string]any, prefix string) error {
+	for _, side := range []map[string]map[string]any{left, right} {
+		if len(side) == 0 {
+			return planContractErr(prefix+".config", "at least one config per side required")
+		}
+		values := map[comparisonProfileKey]bool{}
+		for _, cfg := range side {
+			if !IsLocalConfig(cfg) {
+				return planContractErr(prefix+".profile", "engine comparison requires local engine profiles")
+			}
+			pk := comparisonProfileKeyOf(cfg)
+			if !pk.hasName {
+				return planContractErr(prefix+".engines", "local profile requires a family")
+			}
+			values[pk] = true
+		}
+		if len(values) != 1 {
+			return planContractErr(prefix+".config", "one engine profile per side required")
+		}
+	}
+	for _, k := range sortedKeys(left) {
+		if blockers := ConfigPairBlockers(left[k], right[k]); len(blockers) > 0 {
+			return planContractErr(prefix+".engines", strings.Join(blockers, "; "))
+		}
+	}
+	return nil
+}
+
+func pinConsistent[K comparable](m map[K]any, key K, val any, field, reason string) error {
+	if prev, ok := m[key]; !ok {
+		m[key] = val
+	} else if !evidence.ValuesEqual(prev, val) {
+		return planContractErr(field, reason)
+	}
+	return nil
+}
+
+func ValidateComparisonPlan(plan map[string]any, loaded map[string]*LoadedConfig) ([]ComparisonSlot, error) {
+	slots, err := ComparisonSlots(plan)
 	if err != nil {
 		return nil, err
 	}
-	type wlItem struct {
-		block int
-		key   string
-		def   map[string]any
-		limit int64
-		total pyNum
+	rawWLs, _ := toMapSliceStrict(mapAt(plan, "experiment")["workloads"])
+	configsSHA, bundlesSHA := map[[2]string]any{}, map[string]any{}
+	sideConfigs := map[string]map[string]map[string]any{"a": {}, "b": {}}
+	for i, slot := range slots {
+		lc, ref := loaded[slot.WorkloadID], rawWLs[i]
+		if err := firstErr(
+			runChecks([]contractCheck{
+				{lc != nil && lc.Config != nil, "plan.comparison.config", "missing loaded workload config"},
+				{lc != nil && mapAt(lc.Config, "execution")["require_fresh_process"] == true, "plan.comparison.fresh_process", "every comparison slot requires execution.require_fresh_process = true"},
+			}),
+			pinConsistent(configsSHA, [2]string{slot.Side, slot.BundleKey}, mapAt(ref, "config")["sha256"], "plan.comparison.config", "one frozen config per side and bundle required"),
+			pinConsistent(bundlesSHA, slot.BundleKey, mapAt(ref, "bundle")["sha256"], "plan.comparison.bundle", "one frozen bundle per comparison slot required"),
+		); err != nil {
+			return nil, err
+		}
+		sideConfigs[slot.Side][slot.BundleKey] = lc.Config
 	}
-	files, items, allConfigs := map[string][]byte{}, []wlItem{}, []map[string]any{}
-	addSide := func(side string, cfgs map[string]comparisonSideConfig, order []string) error {
-		for _, key := range order {
-			entry := cfgs[key]
+	return slots, validateComparisonConfigProfiles(sideConfigs["a"], sideConfigs["b"], "plan.comparison")
+}
+
+func ComparisonSafety(configs []map[string]any) (map[string]any, error) {
+	if !slices.ContainsFunc(configs, func(c map[string]any) bool { _, ok := c["safety"]; return ok }) {
+		return nil, nil
+	}
+	if slices.ContainsFunc(configs, func(c map[string]any) bool { _, ok := c["safety"]; return !ok }) {
+		return nil, planContractErr("compare_plan.profile", "mixed local and external engine profiles are not comparable")
+	}
+	var minInterval pyNum
+	checkEnv := false
+	for i, c := range configs {
+		policy := mapAt(c, "safety")
+		interval, err := reqPyNum(policy, "interval_seconds", "config.safety.interval_seconds")
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 || interval.f < minInterval.f {
+			minInterval = interval
+		}
+		checkEnv = checkEnv || policy["check_environment"] == true
+	}
+	return map[string]any{"interval_seconds": minInterval.toAny(), "check_environment": checkEnv, "max_external_cpu_percent": nil}, nil
+}
+
+func sideConfigDocs(m map[string]comparisonSideConfig) map[string]map[string]any {
+	out := make(map[string]map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v.loaded.Config
+	}
+	return out
+}
+
+func FreezeComparisonPlan(opts ComparisonPlanOptions) (map[string]any, error) {
+	expected, expectedOrder, e1 := loadComparisonBundles(opts.Bundles)
+	left, leftOrder, e2 := loadComparisonSideConfigs(opts.LeftConfigs)
+	right, rightOrder, e3 := loadComparisonSideConfigs(opts.RightConfigs)
+	if err := firstErr(e1, e2, e3); err != nil {
+		return nil, err
+	}
+	leftDocs, rightDocs := sideConfigDocs(left), sideConfigDocs(right)
+	if err := firstErr(
+		requireComparisonCoverage(left, right, expected),
+		requireComparisonBundleContent(left, right, expected, expectedOrder),
+		validateComparisonConfigProfiles(leftDocs, rightDocs, "compare_plan"),
+	); err != nil {
+		return nil, err
+	}
+	expID, err := deriveExperimentID(opts.ExperimentID, opts.HasExperimentID, "engine-compare-"+sanitizeExpIDPart(comparisonProfileKeyOf(leftDocs[leftOrder[0]]).name)+"-vs-"+sanitizeExpIDPart(comparisonProfileKeyOf(rightDocs[rightOrder[0]]).name))
+	if err != nil {
+		return nil, err
+	}
+	type wlTmpl struct {
+		def map[string]any
+		lim int64
+		tot pyNum
+	}
+	files, tmpls, allConfigs := map[string][]byte{}, map[[2]string]wlTmpl{}, []map[string]any{}
+	var minDisk, minMem int64
+	for _, side := range []struct {
+		id string
+		m  map[string]comparisonSideConfig
+	}{{"a", left}, {"b", right}} {
+		for _, key := range expectedOrder {
+			entry := side.m[key]
 			allConfigs = append(allConfigs, entry.loaded.Config)
-			bndPath, cfgPath := "bundle-"+key+".json", fmt.Sprintf("%s-%s-config.json", side, key)
+			out := mapAt(entry.loaded.Config, "output")
+			minDisk, minMem = max(minDisk, intAt(out, "min_disk_bytes")), max(minMem, intAt(out, "min_available_memory_bytes"))
+			bndPath, cfgPath := "bundle-"+key+".json", fmt.Sprintf("%s-%s-config.json", side.id, key)
 			cfgCopy, payload, cfgSHA, err := freezeSideConfig(entry.loaded.Config, bndPath)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			files[cfgPath], files[bndPath] = payload, entry.bundleRaw
-			rawCases, _ := asSlice(entry.bundle["cases"])
-			cases := make([]string, len(rawCases))
-			for i, rc := range rawCases {
-				cases[i] = stringVal(asMapOrEmpty(rc)["case_id"])
+			def, lim, tot, err := buildFixedWorkloadDef("", cfgPath, cfgSHA, bndPath, evidence.SHA256Bytes(entry.bundleRaw), cfgCopy, entry.bundle, extractCaseIDs(entry.bundle))
+			if err != nil {
+				return nil, err
 			}
-			bndSHA := evidence.SHA256Bytes(entry.bundleRaw)
-			for block := 1; block <= ComparisonBlocks; block++ {
-				if ComparisonSlotSide(block) == side {
-					def, lim, tot, err := buildFixedWorkloadDef(ComparisonSlotID(block, side, key), cfgPath, cfgSHA, bndPath, bndSHA, cfgCopy, entry.bundle, cases)
-					if err != nil {
-						return err
-					}
-					items = append(items, wlItem{block, key, def, lim, tot})
-				}
-			}
+			files[cfgPath], files[bndPath], tmpls[[2]string{side.id, key}] = payload, entry.bundleRaw, wlTmpl{def, lim, tot}
 		}
-		return nil
 	}
-	if err := addSide("a", left, leftOrder); err != nil {
-		return nil, err
-	}
-	if err := addSide("b", right, rightOrder); err != nil {
-		return nil, err
-	}
-	bundleRank := make(map[string]int, len(expectedOrder))
-	for i, k := range expectedOrder {
-		bundleRank[k] = i
-	}
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].block != items[j].block {
-			return items[i].block < items[j].block
-		}
-		return bundleRank[items[i].key] < bundleRank[items[j].key]
-	})
-	definitions := make([]any, len(items))
-	var maxRequests, minDisk, minMem int64
+	definitions := make([]any, 0, ComparisonBlocks*len(expectedOrder))
+	var maxRequests int64
 	var maxWall pyNum
-	for i, it := range items {
-		definitions[i], maxRequests, maxWall = it.def, maxRequests+it.limit, addPyNum(maxWall, it.total)
-	}
-	for i, c := range allConfigs {
-		d, _ := asInt64(asMapOrEmpty(c["output"])["min_disk_bytes"])
-		m, _ := asInt64(asMapOrEmpty(c["output"])["min_available_memory_bytes"])
-		if i == 0 || d > minDisk {
-			minDisk = d
-		}
-		if i == 0 || m > minMem {
-			minMem = m
+	for block := 1; block <= ComparisonBlocks; block++ {
+		side := ComparisonSlotSide(block)
+		for _, key := range expectedOrder {
+			t := tmpls[[2]string{side, key}]
+			def := maps.Clone(t.def)
+			def["workload_id"] = ComparisonSlotID(block, side, key)
+			definitions, maxRequests, maxWall = append(definitions, def), maxRequests+t.lim, maxWall.add(t.tot)
 		}
 	}
-	safety, err := ComparisonSafety(allConfigs)
-	if err != nil {
+	safety, e1 := ComparisonSafety(allConfigs)
+	destPath, e2 := resolveNewPlanDest(opts.Destination, "compare_plan.out")
+	if err := firstErr(e1, e2); err != nil {
 		return nil, err
 	}
 	experiment := map[string]any{
@@ -282,15 +457,6 @@ func FreezeComparisonPlan(opts ComparisonPlanOptions) (map[string]any, error) {
 	}
 	if safety != nil {
 		experiment["safety"] = safety
-	}
-	destPath := ""
-	if opts.Destination != "" {
-		if _, err := os.Stat(opts.Destination); err == nil {
-			return nil, planContractErr("compare_plan.out", "output directory must not exist")
-		}
-		if destPath, err = evidence.ResolvePath(opts.Destination); err != nil {
-			return nil, err
-		}
 	}
 	return stageExperimentAndWrite("inferyard-compare-plan-*", "experiment.json", files, experiment, "", destPath, func(fp *FrozenPlan) error {
 		slots, err := ValidateComparisonPlan(fp.Plan, fp.Workloads)

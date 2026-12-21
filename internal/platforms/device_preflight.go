@@ -1,13 +1,13 @@
 package platforms
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
@@ -17,43 +17,25 @@ import (
 )
 
 const (
-	DefaultRuntimeDiskBytes int64   = 2 * GIB
-	ResumeRuntimeDiskBytes  int64   = 256 * MIB
-	GGUFWorkDiskBytes       int64   = 512 * MIB
-	StrataMTPDiskBytes      int64   = 8_000_000_000
-	MacPackHeadroomBytes    int64   = 6 * GIB
-	GGUFHeadroomBytes       int64   = 2 * GIB
-	MinNVIDIADriverMajor            = 580
-	pcRAMTolerance          int64   = 3 * GIB / 2
-	vramTierTolerance       int64   = 512 * MIB
-	polyRAMBesideGB         float64 = 10.0
-	polyRAMToleranceGB      float64 = 4.0
-	gibToGB                 float64 = 1.073741824
-	macGPUShare             float64 = 0.75
-	macResidentLeaveShare   float64 = 0.30
-	macBigRAMBytes          int64   = 64 * GIB
-	polyDiskComfortHeadroom int64   = 10 * GIB
-	pcRAMComfortHeadroom    int64   = 2 * GIB
-	pcVRAMComfortHeadroom   int64   = 1 * GIB
+	DefaultRuntimeDiskBytes, ResumeRuntimeDiskBytes, GGUFWorkDiskBytes   int64   = 2 * GIB, 256 * MIB, 512 * MIB
+	StrataMTPDiskBytes, MacPackHeadroomBytes, GGUFHeadroomBytes          int64   = 8_000_000_000, 6 * GIB, 2 * GIB
+	MinNVIDIADriverMajor                                                         = 580
+	pcRAMTolerance, vramTierTolerance, macBigRAMBytes                    int64   = 3 * GIB / 2, 512 * MIB, 64 * GIB
+	polyDiskComfortHeadroom, pcRAMComfortHeadroom, pcVRAMComfortHeadroom int64   = 10 * GIB, 2 * GIB, 1 * GIB
+	polyRAMBesideGB, polyRAMToleranceGB, gibToGB                         float64 = 10.0, 4.0, 1.073741824
+	macGPUShare, macResidentLeaveShare                                   float64 = 0.75, 0.30
 )
 
 var (
-	MinNVIDIACompute = []int{7, 5}
-	MinMacOSMetal    = []int{15, 0}
-	SupportedAMDArch = stringSet("gfx1030", "gfx1100", "gfx1101", "gfx1151", "gfx1200", "gfx1201")
-	ninferNameTags   = []string{"rtx 20", "rtx 30", "rtx 40", "rtx 50", "gtx 16"}
-	blockedNullKeys  = []string{
-		"engine", "backend", "model_id", "model_title", "family", "size", "engine_core", "model_format",
-		"fit_level", "recommended_context", "estimated_download_bytes", "estimated_ram_bytes", "gpu",
-	}
-	recommendationLimitations = []string{
-		"memory_estimates_require_live_preflight",
-		"runtime_backend_and_model_compatibility_require_verification",
-		"accelerator_execution_requires_verified_backend_and_service_binding",
-	}
-	starterCatMu    sync.Mutex
-	starterCatFP    string
-	starterCatValue *starterCatalog
+	MinNVIDIACompute          = []int{7, 5}
+	MinMacOSMetal             = []int{15, 0}
+	SupportedAMDArch          = stringSet("gfx1030", "gfx1100", "gfx1101", "gfx1151", "gfx1200", "gfx1201")
+	ninferNameTags            = []string{"rtx 20", "rtx 30", "rtx 40", "rtx 50", "gtx 16"}
+	blockedNullKeys           = []string{"engine", "backend", "model_id", "model_title", "family", "size", "engine_core", "model_format", "fit_level", "recommended_context", "estimated_download_bytes", "estimated_ram_bytes", "gpu"}
+	recommendationLimitations = []string{"memory_estimates_require_live_preflight", "runtime_backend_and_model_compatibility_require_verification", "accelerator_execution_requires_verified_backend_and_service_binding"}
+	starterCatMu              sync.Mutex
+	starterCatFP              string
+	starterCatValue           *starterCatalog
 )
 
 type (
@@ -62,20 +44,14 @@ type (
 		evidence   map[string][]catalog.RawEvidence
 		polyModels []map[string]any
 	}
-	// AcceleratorCandidate pairs a backend name ("metal", "cuda", "hip") with its summary map.
 	AcceleratorCandidate struct {
 		Backend string
 		GPU     map[string]any
 	}
 )
 
-// ExistingAncestor resolves path and walks up until an existing path is found.
 func ExistingAncestor(path string) string {
-	cand, err := evidence.ResolvePath(path)
-	if err != nil || cand == "" {
-		cand = path
-	}
-	for {
+	for cand := resolveOrRaw(path); ; {
 		if _, err := os.Stat(cand); err == nil {
 			return cand
 		}
@@ -86,29 +62,17 @@ func ExistingAncestor(path string) string {
 		}
 	}
 }
-
 func attachModelsDisk(hardware map[string]any, roots []string, modelPath, selectedModelPath string, diskFn func(string) (any, string), devFn func(string) (uint64, bool)) {
 	if _, exists := hardware["models_disk_free_bytes"]; exists {
 		return
 	}
-	sources, missing := asMap(hardware["sources"]), asMap(hardware["missing"])
-	if sources == nil {
-		sources = map[string]any{}
-		hardware["sources"] = sources
-	}
-	if missing == nil {
-		missing = map[string]any{}
-		hardware["missing"] = missing
-	}
+	sources, missing := ensureMap(hardware, "sources"), ensureMap(hardware, "missing")
 	sources["models_disk_free_bytes"] = "shutil.disk_usage"
 	setDisk := func(pathText string, free any, errReason string) {
 		hardware["models_disk_path"], hardware["models_disk_free_bytes"] = pathText, free
 		delete(missing, "models_disk_path")
-		if errReason == "" {
-			delete(missing, "models_disk_free_bytes")
-		} else {
-			missing["models_disk_free_bytes"] = errReason
-		}
+		delete(missing, "models_disk_free_bytes")
+		setIf(missing, errReason != "", "models_disk_free_bytes", errReason)
 	}
 	if direct := firstNonBlankText(modelPath, selectedModelPath); direct != "" {
 		target := ExistingAncestor(direct)
@@ -124,9 +88,7 @@ func attachModelsDisk(hardware map[string]any, roots []string, modelPath, select
 		target := ExistingAncestor(root)
 		free, errReason := diskFn(target)
 		entry := map[string]any{"path": target, "disk_free_bytes": free}
-		if errReason != "" {
-			entry["missing"] = errReason
-		}
+		setIf(entry, errReason != "", "missing", errReason)
 		rootEntries = append(rootEntries, entry)
 		if dev, ok := devFn(target); ok {
 			devs[dev] = true
@@ -141,21 +103,12 @@ func attachModelsDisk(hardware map[string]any, roots []string, modelPath, select
 		missing["models_disk_path"], missing["models_disk_free_bytes"] = "multiple_models_roots_unselected", "multiple_models_roots_unselected"
 	}
 }
-
 func deviceNextSteps(recommendation map[string]any) []map[string]any {
 	if asMap(recommendation["selected"]) == nil {
-		action := "resolve_blocker"
-		if asString(recommendation["reason"]) == "no_local_model" {
-			action = "provide_local_gguf"
-		}
-		return []map[string]any{{"action": action, "reason": recommendation["reason"]}}
+		return []map[string]any{{"action": pick(asString(recommendation["reason"]) == "no_local_model", "provide_local_gguf", "resolve_blocker"), "reason": recommendation["reason"]}}
 	}
-	return []map[string]any{
-		{"action": "configure_and_bind_existing_service", "reason": "live_preflight_required"},
-		{"action": "probe", "command": []string{"inferyard", "probe", "--config", "CONFIG.toml"}},
-	}
+	return []map[string]any{{"action": "configure_and_bind_existing_service", "reason": "live_preflight_required"}, {"action": "probe", "command": []string{"inferyard", "probe", "--config", "CONFIG.toml"}}}
 }
-
 func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath, diskPath string, onPreliminary func(map[string]any), preScannedModels []map[string]any) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -178,30 +131,19 @@ func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath,
 	}
 	hardware, err := HardwareSnapshot(ctx, diskPath)
 	wg.Wait()
-	if err != nil {
+	if err = cmp.Or(err, modelsErr); err != nil {
 		return nil, err
-	}
-	if modelsErr != nil {
-		return nil, modelsErr
 	}
 	rec := Recommend(hardware, models, false)
 	attachModelsDisk(hardware, roots, modelPath, asString(asMap(rec["selected"])["model_path"]), diskFreeWithReason, statDeviceID)
 	starterRec, plat := RecommendStarter(hardware, models), firstNonBlankText(hardware["platform"], PlatformName())
 	report := func(interf any) map[string]any {
-		return map[string]any{
-			"kind": PreflightKind, "hardware": hardware, "models": models, "recommendation": rec,
-			"starter_recommendation": starterRec, "process_interference": interf, "model_requests_sent": 0,
-			"platform_capabilities": PlatformCapabilities(plat), "ready_to_run": false, "next_steps": deviceNextSteps(rec),
-		}
+		return map[string]any{"kind": PreflightKind, "hardware": hardware, "models": models, "recommendation": rec, "starter_recommendation": starterRec, "process_interference": interf, "model_requests_sent": 0, "platform_capabilities": PlatformCapabilities(plat), "ready_to_run": false, "next_steps": deviceNextSteps(rec)}
 	}
 	if onPreliminary != nil && ctx.Err() == nil {
 		onPreliminary(report(nil))
 	}
-	interfOpts := ProcessInterferenceOptions{
-		TotalMemoryBytes:     asInt64Default(hardware["memory_total_bytes"], 0),
-		AvailableMemoryBytes: asInt64Default(hardware["memory_available_bytes"], 0),
-		LogicalCPUs:          int(asInt64Default(hardware["logical_cpus"], 0)),
-	}
+	interfOpts := ProcessInterferenceOptions{TotalMemoryBytes: asInt64Default(hardware["memory_total_bytes"], 0), AvailableMemoryBytes: asInt64Default(hardware["memory_available_bytes"], 0), LogicalCPUs: int(asInt64Default(hardware["logical_cpus"], 0))}
 	var interf map[string]any
 	if pendingInterf != nil {
 		interf = pendingInterf.finish(ctx, interfOpts)
@@ -213,34 +155,18 @@ func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath,
 	}
 	return report(interf), nil
 }
-
-// InspectDevice runs full device-check.
 func InspectDevice(ctx context.Context, opts InspectDeviceOptions) (*DeviceCheckExecution, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if opts.ModelCache != nil {
-		ctx = WithGGUFMetaStore(ctx, opts.ModelCache)
-	}
-	roots := []string{"artifacts"}
-	if opts.NoModelsRoots {
-		roots = []string{}
-	} else if len(opts.ModelsRoots) > 0 {
-		roots = append([]string(nil), opts.ModelsRoots...)
-	}
-	diskPath := opts.DiskPath
+	ctx = WithGGUFMetaStore(ctx, opts.ModelCache)
+	roots, diskPath := pick(opts.NoModelsRoots, []string{}, pick(len(opts.ModelsRoots) > 0, slices.Clone(opts.ModelsRoots), []string{"artifacts"})), opts.DiskPath
 	if diskPath == "" {
-		base := opts.OutDir
-		if base == "" {
-			base, _ = os.Getwd()
-		}
-		diskPath = ExistingAncestor(base)
+		wd, _ := os.Getwd()
+		diskPath = ExistingAncestor(cmp.Or(opts.OutDir, wd))
 	}
 	report, err := inspectDeviceReportWithHook(ctx, roots, opts.ModelPath, diskPath, opts.OnPreliminary, opts.PreScannedModels)
-	if err != nil || ctx.Err() != nil {
-		if err == nil {
-			err = ctx.Err()
-		}
+	if err = cmp.Or(err, ctx.Err()); err != nil {
 		return nil, err
 	}
 	if opts.OutDir != "" {
@@ -252,15 +178,9 @@ func InspectDevice(ctx context.Context, opts InspectDeviceOptions) (*DeviceCheck
 		} else if parent := filepath.Dir(opts.OutDir); parent != "" && parent != "." && parent != opts.OutDir {
 			writeErr = os.MkdirAll(parent, 0o755)
 		}
-		if writeErr == nil {
-			if writeErr = os.Mkdir(opts.OutDir, 0o755); writeErr == nil {
-				if raw, mErr := canonicaljson.MarshalCompact(report); mErr != nil {
-					writeErr = mErr
-				} else {
-					writeErr = evidence.AtomicBytes(evidence.JoinRaw(opts.OutDir, "device-preflight.json"), raw)
-				}
-			}
-		}
+		tryDo(&writeErr, func() error { return os.Mkdir(opts.OutDir, 0o755) })
+		raw := tryGet(&writeErr, func() ([]byte, error) { return canonicaljson.MarshalCompact(report) })
+		tryDo(&writeErr, func() error { return evidence.AtomicBytes(evidence.JoinRaw(opts.OutDir, "device-preflight.json"), raw) })
 		if writeErr != nil {
 			return &DeviceCheckExecution{ExitCode: 4, Status: "error", Completeness: "incomplete", Limitations: []string{"io_error"}}, writeErr
 		}
@@ -275,8 +195,6 @@ func InspectDevice(ctx context.Context, opts InspectDeviceOptions) (*DeviceCheck
 	}
 	return &DeviceCheckExecution{exitCode, status, "complete", opts.OutDir, limitations, report}, nil
 }
-
-// ValidateDevicePreflightDetails verifies the in-process device_preflight.v1 details map.
 func ValidateDevicePreflightDetails(details map[string]any) error {
 	if details == nil {
 		return errors.New("missing device preflight details")
@@ -289,9 +207,9 @@ func ValidateDevicePreflightDetails(details map[string]any) error {
 			return fmt.Errorf("invalid device field %s", k)
 		}
 	}
-	if m, ok := details["models"].([]map[string]any); ok && m != nil {
-	} else if a, ok := details["models"].([]any); ok && a != nil {
-	} else {
+	m, okM := details["models"].([]map[string]any)
+	a, okA := details["models"].([]any)
+	if (!okM || m == nil) && (!okA || a == nil) {
 		return errors.New("invalid device field models")
 	}
 	for _, k := range []string{"starter_recommendation", "process_interference"} {
@@ -301,44 +219,29 @@ func ValidateDevicePreflightDetails(details map[string]any) error {
 	}
 	return nil
 }
-
-// Recommend selects an explicit local execution mode for discovered GGUF models.
 func Recommend(hardware map[string]any, models []map[string]any, modelLoaded bool) map[string]any {
 	return RecommendWithContext(hardware, models, modelLoaded, 0)
 }
-
-// RecommendWithContext selects a local execution mode using targetContext for memory estimation when > 0.
 func RecommendWithContext(hardware map[string]any, models []map[string]any, modelLoaded bool, targetContext int64) map[string]any {
-	var availPtr *int64
-	if a, ok := validBytes(hardware["memory_available_bytes"]); ok {
-		availPtr = &a
-	}
+	availVal, hasAvail := validBytes(hardware["memory_available_bytes"])
 	devices := asMapSlice(asMap(hardware["gpu"])["devices"])
 	var metal map[string]any
 	if asString(hardware["platform"]) == "Darwin" && hardware["apple_silicon"] == true {
-		for _, d := range devices {
-			if d["metal_supported"] == true {
-				metal = d
-				break
-			}
+		if i := slices.IndexFunc(devices, func(d map[string]any) bool { return d["metal_supported"] == true }); i >= 0 {
+			metal = devices[i]
 		}
 	}
 	var gpus []map[string]any
 	for _, g := range devices {
 		_, okF := strictInt(g["memory_free_bytes"])
 		_, okT := strictInt(g["memory_total_bytes"])
-		if _, hasIdx := g["index"]; (g["vendor"] == nil || asString(g["vendor"]) == "nvidia") && okF && okT && hasIdx {
-			gpus = append(gpus, g)
-		}
+		_, hasIdx := g["index"]
+		gpus = appendIf(gpus, (g["vendor"] == nil || asString(g["vendor"]) == "nvidia") && okF && okT && hasIdx, g)
 	}
-	sort.SliceStable(gpus, func(i, j int) bool {
-		return asInt64Default(gpus[i]["memory_free_bytes"], 0) > asInt64Default(gpus[j]["memory_free_bytes"], 0)
+	slices.SortStableFunc(gpus, func(a, b map[string]any) int {
+		return cmp.Compare(asInt64Default(b["memory_free_bytes"], 0), asInt64Default(a["memory_free_bytes"], 0))
 	})
-	logicalCPUs := asInt64Default(hardware["logical_cpus"], 0)
-	if logicalCPUs <= 0 {
-		logicalCPUs = 2
-	}
-	threads, candidates, anyAvail := min(int64(8), max(int64(1), logicalCPUs/2)), []map[string]any{}, false
+	threads, candidates, anyAvail := min(int64(8), max(int64(1), posOr(asInt64Default(hardware["logical_cpus"], 0), int64(2))/2)), []map[string]any{}, false
 	for _, model := range models {
 		if asString(model["status"]) != "available" {
 			continue
@@ -347,19 +250,9 @@ func RecommendWithContext(hardware map[string]any, models []map[string]any, mode
 		if model["chat_template_available"] == false {
 			continue
 		}
-		size, ctxSize := asInt64Default(model["size_bytes"], 0), targetContext
-		if ctxSize <= 0 {
-			ctxLen := asInt64Default(model["context_length"], 0)
-			if ctxLen <= 0 {
-				ctxLen = 4096
-			}
-			ctxSize = min(int64(8192), ctxLen)
-		}
+		size, ctxSize := asInt64Default(model["size_bytes"], 0), pick(targetContext > 0, targetContext, min(int64(8192), posOr(asInt64Default(model["context_length"], 0), int64(4096))))
 		startup := max(size, 256*MIB)
-		arch := catalog.ModelKVArch{
-			BlockCount: asInt64Default(model["block_count"], 0), KVHeadCount: asInt64Default(model["head_count_kv"], 0),
-			HeadDim: asInt64Default(model["head_dim"], 0), KVElementsPerToken: asInt64Default(model["kv_elements_per_token"], 0),
-		}
+		arch := catalog.ModelKVArch{BlockCount: asInt64Default(model["block_count"], 0), KVHeadCount: asInt64Default(model["head_count_kv"], 0), HeadDim: asInt64Default(model["head_dim"], 0), KVElementsPerToken: asInt64Default(model["kv_elements_per_token"], 0)}
 		if _, _, totalGB, ok := catalog.EstimateModelMemoryWithArch(size, ctxSize, 1.0, arch); ok {
 			startup = max(size, int64(totalGB*float64(GIB)))
 		}
@@ -367,24 +260,16 @@ func RecommendWithContext(hardware map[string]any, models []map[string]any, mode
 		if targetContext > 0 {
 			gpuEstimate = max(gpuEstimate, startup)
 		}
-		var availVal int64
-		if availPtr != nil {
-			availVal = *availPtr
-		}
-		reserve := max(MinAvailableMemoryBytes, min(8*GIB, availVal-startup-GIB/2))
-		needed, freeNeed := startup+reserve, gpuEstimate
-		if modelLoaded {
-			needed, freeNeed = reserve, GIB/2
-		}
-		hostFits := availPtr != nil && *availPtr >= needed
+		reserve := max(MinAvailableMemoryBytes, min(8*GIB, pick(hasAvail, availVal, int64(0))-startup-GIB/2))
+		needed, freeNeed := pick(modelLoaded, reserve, startup+reserve), pick(modelLoaded, GIB/2, gpuEstimate)
+		hostFits := hasAvail && availVal >= needed
 		var gpu map[string]any
-		for _, g := range gpus {
-			if asInt64Default(g["memory_total_bytes"], 0) >= gpuEstimate && asInt64Default(g["memory_free_bytes"], 0) >= freeNeed {
-				gpu = g
-				break
-			}
+		if i := slices.IndexFunc(gpus, func(g map[string]any) bool {
+			return asInt64Default(g["memory_total_bytes"], 0) >= gpuEstimate && asInt64Default(g["memory_free_bytes"], 0) >= freeNeed
+		}); i >= 0 {
+			gpu = gpus[i]
 		}
-		mode, modeReason := "blocked", "insufficient_host_memory"
+		mode, modeReason := "blocked", pick(hasAvail, "insufficient_host_memory", "host_memory_unavailable")
 		switch {
 		case metal != nil && hostFits:
 			mode, modeReason = "metal", "unified_memory_fit_estimate"
@@ -392,41 +277,16 @@ func RecommendWithContext(hardware map[string]any, models []map[string]any, mode
 			mode, modeReason = "cuda", "gpu_and_memory_fit_estimate"
 		case hostFits:
 			mode, modeReason = "cpu", "host_memory_fit_estimate"
-		case availPtr == nil:
-			modeReason = "host_memory_unavailable"
 		}
-		var gpuIdx, gpuName, estGPUMem any
-		if mode == "cuda" {
-			gpuIdx, gpuName = gpu["index"], gpu["name"]
-		} else if mode == "metal" {
-			gpuName = metal["name"]
-		}
-		if mode != "metal" {
-			estGPUMem = gpuEstimate
-		}
-		candidates = append(candidates, map[string]any{
-			"model_path": model["path"], "model_name": model["name"], "mode": mode, "gpu_index": gpuIdx, "gpu_name": gpuName,
-			"estimated_gpu_memory_bytes": estGPUMem, "min_available_memory_bytes": reserve, "min_disk_bytes": 5 * GIB,
-			"context_size": ctxSize, "threads": threads, "reason": modeReason,
-		})
+		candidates = append(candidates, map[string]any{"model_path": model["path"], "model_name": model["name"], "mode": mode, "gpu_index": pick[any](mode == "cuda", gpu["index"], nil), "gpu_name": pick[any](mode == "cuda", gpu["name"], pick[any](mode == "metal", metal["name"], nil)), "estimated_gpu_memory_bytes": pick[any](mode != "metal", gpuEstimate, nil), "min_available_memory_bytes": reserve, "min_disk_bytes": 5 * GIB, "context_size": ctxSize, "threads": threads, "reason": modeReason})
 	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		mi, mj := asString(candidates[i]["mode"]), asString(candidates[j]["mode"])
-		ai, aj := mi == "cuda" || mi == "metal", mj == "cuda" || mj == "metal"
-		if ai != aj {
-			return ai
-		}
-		if (mi == "blocked") != (mj == "blocked") {
-			return mi != "blocked"
-		}
-		return asString(candidates[i]["model_path"]) < asString(candidates[j]["model_path"])
+	slices.SortStableFunc(candidates, func(a, b map[string]any) int {
+		ma, mb := asString(a["mode"]), asString(b["mode"])
+		return cmp.Or(boolDesc(ma == "cuda" || ma == "metal", mb == "cuda" || mb == "metal"), boolDesc(ma != "blocked", mb != "blocked"), cmp.Compare(asString(a["model_path"]), asString(b["model_path"])))
 	})
 	var selected map[string]any
-	for _, c := range candidates {
-		if asString(c["mode"]) != "blocked" {
-			selected = c
-			break
-		}
+	if i := slices.IndexFunc(candidates, func(c map[string]any) bool { return asString(c["mode"]) != "blocked" }); i >= 0 {
+		selected = candidates[i]
 	}
 	var reason any
 	switch {
@@ -445,7 +305,7 @@ func RecommendWithContext(hardware map[string]any, models []map[string]any, mode
 		reason = firstNonBlankText(shared, "invalid_or_unreadable_gguf")
 	case len(candidates) == 0:
 		reason = "chat_template_unavailable"
-	case availPtr == nil:
+	case !hasAvail:
 		reason = "host_memory_unavailable"
 	case selected == nil:
 		reason = "insufficient_host_memory"
@@ -457,58 +317,32 @@ func RecommendWithContext(hardware map[string]any, models []map[string]any, mode
 			selected, reason = nil, "insufficient_output_disk"
 		}
 	}
-	status := "blocked"
-	var selectedAny any
-	if selected != nil {
-		status, selectedAny = "recommended", selected
-	}
-	return map[string]any{
-		"status": status, "selected": selectedAny, "reason": reason,
-		"candidates": candidates, "limitations": append([]string(nil), recommendationLimitations...),
-	}
+	return map[string]any{"status": pick(selected != nil, "recommended", "blocked"), "selected": pick[any](selected != nil, selected, nil), "reason": reason, "candidates": candidates, "limitations": slices.Clone(recommendationLimitations)}
 }
-
-// --- PolyStrata sizing & starter catalog recommendation ---
-
 func strataPackBytes(entry map[string]any, system string, avx512 *bool) int64 {
 	if system == "Darwin" {
 		return asInt64Default(entry["mac_pack_bytes"], 0)
 	}
 	size := asInt64Default(entry["arena_bytes"], 0)
-	if avx512 != nil && *avx512 {
-		size = max(size, asInt64Default(entry["avx512_conversion_bytes"], 0))
-	}
-	return size
+	return pick(avx512 != nil && *avx512, max(size, asInt64Default(entry["avx512_conversion_bytes"], 0)), size)
 }
-
-// PolystrataModelDiskBytes computes required model disk space for a PolyStrata catalog entry.
 func PolystrataModelDiskBytes(entry map[string]any, system string, hasGGUFPath bool, avx512 *bool) int64 {
 	isPack := asString(entry["model_format"]) == "strata_pack"
 	if hasGGUFPath {
-		if isPack {
-			return max(GGUFWorkDiskBytes, strataPackBytes(entry, system, avx512)+GGUFHeadroomBytes)
-		}
-		return GGUFWorkDiskBytes
+		return pick(isPack, max(GGUFWorkDiskBytes, strataPackBytes(entry, system, avx512)+GGUFHeadroomBytes), GGUFWorkDiskBytes)
 	}
 	if rawMin, exists := entry["min_disk_bytes"]; exists && rawMin != nil {
 		return asInt64Default(rawMin, 0)
 	}
 	download := asInt64Default(entry["download_bytes"], 0)
 	if isPack {
-		headroom := StrataMTPDiskBytes
-		if system == "Darwin" {
-			headroom = MacPackHeadroomBytes
-		}
-		return download + strataPackBytes(entry, system, avx512) + headroom
+		return download + strataPackBytes(entry, system, avx512) + pick(system == "Darwin", MacPackHeadroomBytes, StrataMTPDiskBytes)
 	}
 	return download + asInt64Default(asMap(entry["gguf_sources"])["draft_bytes"], 0) + GGUFHeadroomBytes
 }
-
 func PolystrataTotalDiskBytes(entry map[string]any, system string, hasGGUFPath bool, avx512 *bool, runtimeBytes int64) int64 {
 	return PolystrataModelDiskBytes(entry, system, hasGGUFPath, avx512) + runtimeBytes
 }
-
-// LoadStarterCatalog supplies pack sizing to provisioning preflight.
 func LoadStarterCatalog() (map[string]any, error) {
 	cat, err := loadStarterCatalog()
 	if err != nil {
@@ -516,7 +350,6 @@ func LoadStarterCatalog() (map[string]any, error) {
 	}
 	return map[string]any{"polystrata_models": cat.polyModels}, nil
 }
-
 func loadStarterCatalog() (*starterCatalog, error) {
 	fp := catalog.CachedBundleFingerprint()
 	starterCatMu.Lock()
@@ -544,43 +377,24 @@ func loadStarterCatalog() (*starterCatalog, error) {
 	starterCatFP, starterCatValue = fp, cat
 	return cat, nil
 }
-
 func projectPolystrataModel(art catalog.RawArtifact, prof catalog.RawProfile) map[string]any {
 	ps := art.Sources.Polystrata
-	entry := map[string]any{
-		"id": art.ID, "title": art.Title.En, "model_format": firstNonBlankText(art.Format, "gguf"),
-		"download_bytes": art.DownloadBytes, "quality_rank": int64(prof.QualityRank),
-		"family": ps.Family, "size": firstNonBlankText(ps.Size, art.Quantization), "engine_core": firstNonBlankText(ps.EngineCore, prof.Engine),
-	}
-	if prof.Platforms != nil {
-		entry["platforms"] = cloneAny(prof.Platforms)
-	}
-	if prof.MinVRAMBytes != nil {
-		entry["min_vram_bytes"] = *prof.MinVRAMBytes
-	}
+	entry := map[string]any{"id": art.ID, "title": art.Title.En, "model_format": firstNonBlankText(art.Format, "gguf"), "download_bytes": art.DownloadBytes, "quality_rank": int64(prof.QualityRank), "family": ps.Family, "size": firstNonBlankText(ps.Size, art.Quantization), "engine_core": firstNonBlankText(ps.EngineCore, prof.Engine)}
+	setIf(entry, prof.Platforms != nil, "platforms", cloneAny(prof.Platforms))
+	setPtr(entry, "min_vram_bytes", prof.MinVRAMBytes)
 	if sz := prof.PolystrataSizing; sz != nil {
-		for k, v := range map[string]int64{
-			"arena_bytes": sz.ArenaBytes, "ram_needed_bytes": sz.RAMNeededBytes, "mac_resident_bytes": sz.MacResidentBytes,
-			"mac_pack_bytes": sz.MacPackBytes, "avx512_conversion_bytes": sz.AVX512ConversionBytes,
-		} {
-			if v > 0 {
-				entry[k] = v
-			}
+		for k, v := range map[string]int64{"arena_bytes": sz.ArenaBytes, "ram_needed_bytes": sz.RAMNeededBytes, "mac_resident_bytes": sz.MacResidentBytes, "mac_pack_bytes": sz.MacPackBytes, "avx512_conversion_bytes": sz.AVX512ConversionBytes} {
+			setIf(entry, v > 0, k, v)
 		}
-		if sz.VRAMBesideGiB != nil {
-			entry["vram_beside_gib"] = *sz.VRAMBesideGiB
-		}
+		setPtr(entry, "vram_beside_gib", sz.VRAMBesideGiB)
 	}
 	if ps.GGUFSources != nil {
 		gs := map[string]any{"huggingface_repo": ps.GGUFSources.HuggingFaceRepo, "filename": ps.GGUFSources.Filename}
-		if ps.GGUFSources.DraftBytes != nil {
-			gs["draft_bytes"] = *ps.GGUFSources.DraftBytes
-		}
+		setPtr(gs, "draft_bytes", ps.GGUFSources.DraftBytes)
 		entry["gguf_sources"] = gs
 	}
 	return entry
 }
-
 func NVIDIAGPUSummary(dev map[string]any, vram *int64) map[string]any {
 	out := map[string]any{"vendor": "nvidia", "name": dev["name"], "vram_bytes": ptrVal(vram)}
 	for _, k := range []string{"driver_version", "compute_capability"} {
@@ -590,23 +404,18 @@ func NVIDIAGPUSummary(dev map[string]any, vram *int64) map[string]any {
 	}
 	return out
 }
-
 func AppleMetalGPUSummary(hardware map[string]any) map[string]any {
 	if asString(hardware["platform"]) != "Darwin" || hardware["apple_silicon"] != true {
 		return nil
 	}
 	for _, d := range asMapSlice(asMap(hardware["gpu"])["devices"]) {
 		if d["metal_supported"] == true {
-			var unified any
-			if n, ok := validBytes(hardware["memory_total_bytes"]); ok {
-				unified = n
-			}
-			return map[string]any{"vendor": "apple", "name": d["name"], "vram_bytes": nil, "unified_memory_bytes": unified}
+			n, ok := validBytes(hardware["memory_total_bytes"])
+			return map[string]any{"vendor": "apple", "name": d["name"], "vram_bytes": nil, "unified_memory_bytes": pick[any](ok, n, nil)}
 		}
 	}
 	return nil
 }
-
 func CollectPolystrataAccelerators(hardware map[string]any) ([]AcceleratorCandidate, []string) {
 	system := asString(hardware["platform"])
 	if system == "Darwin" {
@@ -636,7 +445,7 @@ func CollectPolystrataAccelerators(hardware map[string]any) ([]AcceleratorCandid
 	for _, dev := range asMapSlice(asMap(hardware["gpu"])["devices"]) {
 		vram, hasVRAM := validBytes(dev["memory_total_bytes"])
 		var cand *AcceleratorCandidate
-		var note string
+		note := ""
 		if dev["vendor"] == nil || asString(dev["vendor"]) == "nvidia" {
 			capVer, drvVer := parseVersion(dev["compute_capability"], 3), parseVersion(dev["driver_version"], 3)
 			switch {
@@ -662,9 +471,7 @@ func CollectPolystrataAccelerators(hardware map[string]any) ([]AcceleratorCandid
 				cand = &AcceleratorCandidate{"hip", map[string]any{"vendor": "amd", "name": dev["name"], "vram_bytes": vram, "arch_family": arch}}
 			}
 		}
-		if note != "" {
-			notes = append(notes, note)
-		}
+		notes = appendIf(notes, note != "", note)
 		if cand == nil {
 			continue
 		}
@@ -677,31 +484,21 @@ func CollectPolystrataAccelerators(hardware map[string]any) ([]AcceleratorCandid
 	if len(bestByBackend) == 0 {
 		return nil, dedupeStrings(notes)
 	}
-	entries := make([]bestEntry, 0, len(order))
-	for _, b := range order {
-		entries = append(entries, bestByBackend[b])
-	}
-	sort.SliceStable(entries, func(i, j int) bool {
-		return entries[i].vram > entries[j].vram || (entries[i].vram == entries[j].vram && entries[i].backend == "cuda" && entries[j].backend != "cuda")
+	entries := mapSlice(order, func(b string) bestEntry { return bestByBackend[b] })
+	slices.SortStableFunc(entries, func(a, b bestEntry) int {
+		return cmp.Or(cmp.Compare(b.vram, a.vram), boolDesc(a.backend == "cuda", b.backend == "cuda"))
 	})
-	out := make([]AcceleratorCandidate, len(entries))
-	for i, e := range entries {
-		out[i] = AcceleratorCandidate{e.backend, e.summary}
-	}
-	return out, nil
+	return mapSlice(entries, func(e bestEntry) AcceleratorCandidate { return AcceleratorCandidate{e.backend, e.summary} }), nil
 }
-
 func platformSupportsBackend(platformsVal any, system, backend string) (bool, bool) {
 	switch p := platformsVal.(type) {
 	case map[string][]string:
 		return true, slices.Contains(p[system], backend)
 	case map[string]any:
 		return true, slices.Contains(asStringSlice(p[system]), backend)
-	default:
-		return false, true
 	}
+	return false, true
 }
-
 func ninferGPU(hardware map[string]any) map[string]any {
 	if asString(hardware["platform"]) != "Windows" {
 		return nil
@@ -730,34 +527,22 @@ func ninferGPU(hardware map[string]any) map[string]any {
 	}
 	return NVIDIAGPUSummary(bestDev, &bestVRAM)
 }
-
 func polyRAMNeedGB(model map[string]any, vramBytes *int64) float64 {
-	var vramGiB float64
-	if vramBytes != nil {
-		vramGiB = float64(*vramBytes) / float64(GIB)
-	}
-	arenaGB := float64(asInt64Default(model["arena_bytes"], 0)) / 1e9
+	vramGiB, arenaGB := float64(asInt64Default(ptrVal(vramBytes), 0))/float64(GIB), float64(asInt64Default(model["arena_bytes"], 0))/1e9
 	return arenaGB - min(arenaGB, max(0.0, vramGiB-asFloat64Default(model["vram_beside_gib"], 12.0))*gibToGB) + polyRAMBesideGB
 }
-
 func PolystrataFitLevel(backend, engineCore string, ramTotal int64, ramAvailable *int64, estRAM, diskFree, needDisk int64, metalBudget, vram *int64, minVRAM int64, besideGiB float64, polyRAMNeedGB *float64) string {
 	if diskFree-needDisk < polyDiskComfortHeadroom || (ramAvailable != nil && *ramAvailable < int64(float64(estRAM)*0.6)) {
 		return "tight"
 	}
 	if backend == "metal" {
-		if metalBudget != nil && estRAM > int64(float64(*metalBudget)*0.85) {
-			return "tight"
-		}
-		return "fits"
+		return pick(metalBudget != nil && estRAM > int64(float64(*metalBudget)*0.85), "tight", "fits")
 	}
-	if (vram != nil && *vram < minVRAM+pcVRAMComfortHeadroom) ||
+	tight := (vram != nil && *vram < minVRAM+pcVRAMComfortHeadroom) ||
 		(engineCore == "strata-poly" && ((vram != nil && float64(*vram)/float64(GIB) < besideGiB+3.0) || (polyRAMNeedGB != nil && float64(ramTotal)/1e9 < *polyRAMNeedGB+2.0))) ||
-		(engineCore != "strata-poly" && ramTotal < estRAM+pcRAMComfortHeadroom) {
-		return "tight"
-	}
-	return "fits"
+		(engineCore != "strata-poly" && ramTotal < estRAM+pcRAMComfortHeadroom)
+	return pick(tight, "tight", "fits")
 }
-
 func evaluatePolystrata(hardware map[string]any, models []map[string]any, accelerators []AcceleratorCandidate, hw catalog.HardwareProfile) ([]map[string]any, []string) {
 	if _, hasModelsDisk := hardware["models_disk_free_bytes"]; hasModelsDisk {
 		if free, ok := validBytes(hardware["disk_free_bytes"]); ok && free < DefaultRuntimeDiskBytes {
@@ -781,23 +566,12 @@ func evaluatePolystrata(hardware map[string]any, models []map[string]any, accele
 				continue
 			}
 			needGB := polyRAMNeedGB(model, &vram)
-			estRAM := int64(needGB * 1e9)
-			if acc.Backend == "metal" {
-				estRAM = asInt64Default(model["mac_resident_bytes"], 0)
-			} else if core == "strata" {
-				estRAM = asInt64Default(model["ram_needed_bytes"], 0)
-			}
+			estRAM := pick(acc.Backend == "metal", asInt64Default(model["mac_resident_bytes"], 0), pick(core == "strata", asInt64Default(model["ram_needed_bytes"], 0), int64(needGB*1e9)))
 			metalBudget := int64(float64(hw.RAMTotalBytes) * macGPUShare)
 			if hw.RAMTotalBytes >= macBigRAMBytes {
 				metalBudget = min(metalBudget, int64(float64(hw.RAMTotalBytes)*(1.0-macResidentLeaveShare)))
 			}
-			ramOK := hw.RAMTotalBytes+pcRAMTolerance >= estRAM
-			if acc.Backend == "metal" {
-				ramOK = estRAM <= metalBudget
-			} else if core == "strata-poly" {
-				ramOK = float64(hw.RAMTotalBytes)/1e9 >= needGB-polyRAMToleranceGB
-			}
-			if !ramOK {
+			if !pick(acc.Backend == "metal", estRAM <= metalBudget, pick(core == "strata-poly", float64(hw.RAMTotalBytes)/1e9 >= needGB-polyRAMToleranceGB, hw.RAMTotalBytes+pcRAMTolerance >= estRAM)) {
 				rejects = append(rejects, "insufficient_ram")
 				continue
 			}
@@ -806,18 +580,12 @@ func evaluatePolystrata(hardware map[string]any, models []map[string]any, accele
 				rejects = append(rejects, "insufficient_disk")
 				continue
 			}
-			fitting = append(fitting, map[string]any{
-				"engine": "polystrata", "backend": acc.Backend, "model_id": model["id"], "model_title": model["title"],
-				"family": model["family"], "size": model["size"], "engine_core": model["engine_core"], "model_format": model["model_format"],
-				"fit_level":                PolystrataFitLevel(acc.Backend, core, hw.RAMTotalBytes, hw.RAMAvailableBytes, estRAM, *hw.DiskFreeBytes, needDisk, &metalBudget, &vram, minVRAM, besideGiB, &needGB),
-				"estimated_download_bytes": model["download_bytes"], "_gpu": acc.GPU,
-			})
+			fitting = append(fitting, map[string]any{"engine": "polystrata", "backend": acc.Backend, "model_id": model["id"], "model_title": model["title"], "family": model["family"], "size": model["size"], "engine_core": model["engine_core"], "model_format": model["model_format"], "fit_level": PolystrataFitLevel(acc.Backend, core, hw.RAMTotalBytes, hw.RAMAvailableBytes, estRAM, *hw.DiskFreeBytes, needDisk, &metalBudget, &vram, minVRAM, besideGiB, &needGB), "estimated_download_bytes": model["download_bytes"], "_gpu": acc.GPU})
 		}
 		break
 	}
 	return fitting, dedupeStrings(rejects)
 }
-
 func publicStarterItem(item map[string]any, tier string) map[string]any {
 	out := make(map[string]any, len(item))
 	for k, v := range item {
@@ -825,40 +593,26 @@ func publicStarterItem(item map[string]any, tier string) map[string]any {
 			out[k] = cloneAny(v)
 		}
 	}
-	if tier != "" {
-		out["tier"] = tier
-	}
+	setIf(out, tier != "", "tier", tier)
 	return out
 }
-
 func blockedStarterResult(reason string, diskFree *int64, notes []string) map[string]any {
-	out := map[string]any{
-		"definition": StarterDefinition, "status": "blocked", "reason": reason,
-		"notes": dedupeStrings(notes), "alternatives": []map[string]any{}, "disk_free_bytes": ptrVal(diskFree),
-	}
+	out := map[string]any{"definition": StarterDefinition, "status": "blocked", "reason": reason, "notes": dedupeStrings(notes), "alternatives": []map[string]any{}, "disk_free_bytes": ptrVal(diskFree)}
 	for _, field := range blockedNullKeys {
 		out[field] = nil
 	}
 	return out
 }
-
 func starterBenchmark(v catalog.RecommendedVariant) map[string]any {
 	ev := v.Evidence
-	var passed, total any
-	if ev.Passed != nil {
-		passed = int64(*ev.Passed)
+	p64 := func(p *int) any {
+		if p == nil {
+			return nil
+		}
+		return int64(*p)
 	}
-	if ev.Total != nil {
-		total = int64(*ev.Total)
-	}
-	return map[string]any{
-		"suite": firstNonBlankText(ev.Suite, "zh-core"), "reasoning_mode": ev.ReasoningMode, "bundle_version": ev.BundleVersion,
-		"scorer_version": ev.ScorerVersion, "passed": passed, "total": total, "pass_rate": ptrVal(ev.PassRate),
-		"speed_tps": ptrVal(ev.SpeedTPS), "speed_metric": ptrVal(ev.SpeedMetric), "reference_only": v.ReferenceOnly,
-		"peak_mem_bytes": ptrVal(ev.PeakMemBytes), "hardware_label": ev.HardwareLabel,
-	}
+	return map[string]any{"suite": firstNonBlankText(ev.Suite, "zh-core"), "reasoning_mode": ev.ReasoningMode, "bundle_version": ev.BundleVersion, "scorer_version": ev.ScorerVersion, "passed": p64(ev.Passed), "total": p64(ev.Total), "pass_rate": ptrVal(ev.PassRate), "speed_tps": ptrVal(ev.SpeedTPS), "speed_metric": ptrVal(ev.SpeedMetric), "reference_only": v.ReferenceOnly, "peak_mem_bytes": ptrVal(ev.PeakMemBytes), "hardware_label": ev.HardwareLabel}
 }
-
 func starterGPU(hardware map[string]any, hw catalog.HardwareProfile) map[string]any {
 	if hw.Backend == "metal" {
 		return AppleMetalGPUSummary(hardware)
@@ -866,24 +620,23 @@ func starterGPU(hardware map[string]any, hw catalog.HardwareProfile) map[string]
 	if hw.Backend == "cuda" || hw.Backend == "hip" {
 		for _, d := range asMapSlice(asMap(hardware["gpu"])["devices"]) {
 			if asInt64Default(d["memory_total_bytes"], 0) == hw.VRAMBytes {
-				if hw.Backend == "cuda" {
-					return NVIDIAGPUSummary(d, &hw.VRAMBytes)
-				}
-				return map[string]any{"vendor": "amd", "name": d["name"], "vram_bytes": hw.VRAMBytes}
+				return pick(hw.Backend == "cuda", NVIDIAGPUSummary(d, &hw.VRAMBytes), map[string]any{"vendor": "amd", "name": d["name"], "vram_bytes": hw.VRAMBytes})
 			}
 		}
 	}
 	return nil
 }
-
-// RecommendStarter recommends a starter engine and model from observed hardware.
 func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]any {
 	cat, err := loadStarterCatalog()
 	if err != nil {
 		return blockedStarterResult("catalog_unavailable", nil, nil)
 	}
-	var diskFree *int64
-	var notes []string
+	var (
+		diskFree    *int64
+		notes       []string
+		polyFits    []map[string]any
+		polyRejects []string
+	)
 	if rawModelsDisk, exists := hardware["models_disk_free_bytes"]; exists {
 		if n, ok := validBytes(rawModelsDisk); ok {
 			diskFree = &n
@@ -903,17 +656,14 @@ func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]an
 	}
 	accs, poolNotes := CollectPolystrataAccelerators(hardware)
 	notes = append(notes, poolNotes...)
-	var polyFits []map[string]any
-	var polyRejects []string
 	if len(accs) > 0 && hw.RAMTotalBytes > 0 {
 		polyFits, polyRejects = evaluatePolystrata(hardware, cat.polyModels, accs, hw)
-	} else if len(accs) > 0 {
-		notes = append(notes, "total_memory_unverified")
+	} else {
+		notes = appendIf(notes, len(accs) > 0, "total_memory_unverified")
 	}
 	if hw.RAMTotalBytes <= 0 {
 		hw.RAMTotalBytes = *hw.RAMAvailableBytes
 	}
-
 	snap := catalog.RecommendCatalog(cat.models, cat.evidence, hw, catalog.RecommendOptions{})
 	packs := map[string]map[string]any{}
 	for _, item := range polyFits {
@@ -927,10 +677,7 @@ func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]an
 			if v.Fit.Level == catalog.FitIncompatible {
 				continue
 			}
-			device := gpu
-			if v.Fit.Backend == "cpu" {
-				device = nil
-			}
+			device := pick(v.Fit.Backend == "cpu", nil, gpu)
 			var item map[string]any
 			switch v.Engine {
 			case "strata", "strata-poly":
@@ -948,19 +695,13 @@ func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]an
 				device = ninfer
 			}
 			if item == nil {
-				item = map[string]any{
-					"model_id": v.ID, "model_title": v.Title.En, "engine": v.Engine, "backend": v.Fit.Backend, "family": v.Engine,
-					"size": nil, "engine_core": nil, "model_format": v.Format, "fit_level": string(v.Fit.Level),
-					"estimated_download_bytes": v.DownloadBytes, "_gpu": device,
-				}
+				item = map[string]any{"model_id": v.ID, "model_title": v.Title.En, "engine": v.Engine, "backend": v.Fit.Backend, "family": v.Engine, "size": nil, "engine_core": nil, "model_format": v.Format, "fit_level": string(v.Fit.Level), "estimated_download_bytes": v.DownloadBytes, "_gpu": device}
 			}
 			item["estimated_ram_bytes"], item["recommended_context"] = v.Fit.MemUsedBytes, v.RecommendedContext
 			if v.Evidence != nil {
 				item["benchmark"] = starterBenchmark(v)
 			}
-			if len(v.RecommendedArgs) > 0 {
-				item["recommended_args"] = v.RecommendedArgs
-			}
+			setIf(item, len(v.RecommendedArgs) > 0, "recommended_args", v.RecommendedArgs)
 			cards[v.ID], selected = item, append(selected, v)
 		}
 		if len(selected) > 0 {
@@ -974,69 +715,50 @@ func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]an
 		for _, fam := range snap.Families {
 			for _, v := range fam.Variants {
 				if v.Fit.ReasonCode == "launch_memory" {
-					if v.HardwareFit().UsesVRAMBudget() {
-						return blockedStarterResult("insufficient_vram", diskFree, notes)
-					}
-					return blockedStarterResult("insufficient_host_memory", diskFree, notes)
+					return blockedStarterResult(pick(v.HardwareFit().UsesVRAMBudget(), "insufficient_vram", "insufficient_host_memory"), diskFree, notes)
 				}
 				lowDisk = lowDisk || v.Fit.ReasonCode == "insufficient_disk"
 			}
 		}
-		if lowDisk || slices.Contains(polyRejects, "insufficient_disk") {
-			return blockedStarterResult("insufficient_disk_space", diskFree, notes)
-		}
-		return blockedStarterResult("insufficient_host_memory", diskFree, notes)
+		return blockedStarterResult(pick(lowDisk || slices.Contains(polyRejects, "insufficient_disk"), "insufficient_disk_space", "insufficient_host_memory"), diskFree, notes)
 	}
-
 	chosen := cards[spot.Primary.ArtifactID]
 	if asString(chosen["engine"]) == "polystrata" {
-		if clt := asBoolPtr(hardware["xcode_clt_installed"]); asString(hardware["platform"]) == "Darwin" && hardware["apple_silicon"] == true && clt != nil && !*clt {
-			notes = append(notes, "xcode_clt_missing")
-		}
-		if avx2 := asBoolPtr(asMap(hardware["cpu_features"])["avx2"]); avx2 != nil && !*avx2 {
-			notes = append(notes, "cpu_missing_avx2_experimental_build")
-		}
-		if pf, ok := validBytes(hardware["page_file_total_bytes"]); asString(hardware["platform"]) == "Windows" && ok && pf < 16*GIB {
-			notes = append(notes, "windows_page_file_low")
-		}
+		clt, avx2 := asBoolPtr(hardware["xcode_clt_installed"]), asBoolPtr(asMap(hardware["cpu_features"])["avx2"])
+		pf, okPF := validBytes(hardware["page_file_total_bytes"])
+		notes = appendIf(notes, asString(hardware["platform"]) == "Darwin" && hardware["apple_silicon"] == true && clt != nil && !*clt, "xcode_clt_missing")
+		notes = appendIf(notes, avx2 != nil && !*avx2, "cpu_missing_avx2_experimental_build")
+		notes = appendIf(notes, asString(hardware["platform"]) == "Windows" && okPF && pf < 16*GIB, "windows_page_file_low")
 	}
 	estRAM := asInt64Default(chosen["estimated_ram_bytes"], 0)
-	if hw.RAMAvailableBytes != nil && *hw.RAMAvailableBytes < int64(float64(estRAM)*0.6) {
-		notes = append(notes, "host_available_memory_tight")
-	}
-
+	notes = appendIf(notes, hw.RAMAvailableBytes != nil && *hw.RAMAvailableBytes < int64(float64(estRAM)*0.6), "host_available_memory_tight")
 	alts, tiers := make([]map[string]any, 0, len(spot.SidePicks)), map[string]string{spot.Primary.ArtifactID: "best"}
-	for _, pick := range spot.SidePicks {
-		item, tier := cards[pick.ArtifactID], "balanced"
-		if asInt64Default(item["estimated_ram_bytes"], 0) < estRAM*2/3 {
-			tier = "lightweight"
-		}
-		alts, tiers[pick.ArtifactID] = append(alts, publicStarterItem(item, tier)), tier
+	for _, pickItem := range spot.SidePicks {
+		item := cards[pickItem.ArtifactID]
+		tier := pick(asInt64Default(item["estimated_ram_bytes"], 0) < estRAM*2/3, "lightweight", "balanced")
+		alts, tiers[pickItem.ArtifactID] = append(alts, publicStarterItem(item, tier)), tier
 	}
 	reason := "fallback_llama_cpp_no_compatible_polystrata_gpu"
-	switch {
-	case asString(chosen["engine"]) == "polystrata":
+	if asString(chosen["engine"]) == "polystrata" {
 		reason = "polystrata_hardware_fit"
-	case asMap(chosen["benchmark"]) != nil:
+	} else if asMap(chosen["benchmark"]) != nil {
 		reason = "benchmark_hardware_fit"
-	case slices.Contains(polyRejects, "insufficient_disk"):
-		reason = "fallback_llama_cpp_insufficient_disk_for_polystrata"
-	case slices.Contains(polyRejects, "insufficient_ram"):
-		reason = "fallback_llama_cpp_insufficient_ram_for_polystrata"
-	case slices.Contains(polyRejects, "insufficient_vram"):
-		reason = "fallback_llama_cpp_insufficient_vram_for_polystrata"
+	} else {
+		for _, rej := range []string{"insufficient_disk", "insufficient_ram", "insufficient_vram"} {
+			if slices.Contains(polyRejects, rej) {
+				reason = "fallback_llama_cpp_" + rej + "_for_polystrata"
+				break
+			}
+		}
 	}
 	result := publicStarterItem(chosen, "best")
-	result["definition"], result["status"], result["disk_free_bytes"] = StarterDefinition, "recommended", *diskFree
-	result["reason"], result["gpu"], result["notes"], result["alternatives"] = reason, cloneAny(chosen["_gpu"]), dedupeStrings(notes), alts
+	result["definition"], result["status"], result["disk_free_bytes"], result["reason"], result["gpu"], result["notes"], result["alternatives"] = StarterDefinition, "recommended", *diskFree, reason, cloneAny(chosen["_gpu"]), dedupeStrings(notes), alts
 	var polyList []map[string]any
 	for _, item := range polyFits {
 		if id := asString(item["model_id"]); cards[id] != nil {
 			polyList = append(polyList, publicStarterItem(cards[id], tiers[id]))
 		}
 	}
-	if len(polyList) > 0 {
-		result["polystrata_models"] = polyList
-	}
+	setIf(result, len(polyList) > 0, "polystrata_models", polyList)
 	return result
 }

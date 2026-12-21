@@ -14,7 +14,6 @@ const (
 	defaultRecommendedContext = int64(8192)
 )
 
-// FitTier represents the 5-tier hardware fit classification from fit.py.
 type FitTier string
 
 const (
@@ -25,13 +24,11 @@ const (
 	FitIncompatible FitTier = "incompatible"
 )
 
-// LocalizedText stores bilingual English and Simplified Chinese copy.
 type LocalizedText struct {
 	En     string `json:"en"`
 	ZhHans string `json:"zh-Hans"`
 }
 
-// ForLocale selects the best matching localized text for a locale tag.
 func (lt LocalizedText) ForLocale(locale string) string {
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(locale)), "zh") && strings.TrimSpace(lt.ZhHans) != "" {
 		return lt.ZhHans
@@ -42,7 +39,6 @@ func (lt LocalizedText) ForLocale(locale string) string {
 	return lt.ZhHans
 }
 
-// HardwareProfile is the normalized hardware snapshot consumed by fit evaluation.
 type HardwareProfile struct {
 	cpuLabel           string
 	Platform           string `json:"platform"`
@@ -54,16 +50,12 @@ type HardwareProfile struct {
 	DiskFreeBytes      *int64 `json:"disk_free_bytes"`
 	GPULabel           string `json:"gpu_label"`
 }
-
-// RawCatalog mirrors models/catalog.json.
 type RawCatalog struct {
 	SchemaVersion int        `json:"schema_version"`
 	Definition    string     `json:"definition"`
 	SourceKind    string     `json:"-"`
 	Models        []RawModel `json:"models"`
 }
-
-// RawModel mirrors one model family entry in models/catalog.json.
 type RawModel struct {
 	ID           string        `json:"id"`
 	Title        string        `json:"title"`
@@ -80,15 +72,11 @@ type RawModel struct {
 	Summary      LocalizedText `json:"summary"`
 	Artifacts    []RawArtifact `json:"artifacts"`
 }
-
-// RawSource pins a HuggingFace or ModelScope source file or directory.
 type RawSource struct {
 	Repo     string `json:"repo"`
 	Revision string `json:"revision"`
 	Path     string `json:"path,omitempty"`
 }
-
-// RawPolystrataGGUF stores upstream GGUF source metadata for PolyStrata artifacts.
 type RawPolystrataGGUF struct {
 	HuggingFaceRepo      string `json:"huggingface_repo"`
 	ModelScopeRepo       string `json:"modelscope_repo,omitempty"`
@@ -100,30 +88,21 @@ type RawPolystrataGGUF struct {
 	DraftBytes           *int64 `json:"draft_bytes,omitempty"`
 	DraftSHA256          string `json:"draft_sha256,omitempty"`
 }
-
-// RawPolystrata stores PolyStrata pack family metadata.
 type RawPolystrata struct {
 	Family      string             `json:"family"`
 	Size        string             `json:"size"`
 	EngineCore  string             `json:"engine_core"`
 	GGUFSources *RawPolystrataGGUF `json:"gguf_sources,omitempty"`
 }
-
-// RawSources holds pinned download sources for an artifact.
 type RawSources struct {
 	HF         *RawSource     `json:"hf,omitempty"`
 	ModelScope *RawSource     `json:"modelscope,omitempty"`
 	Polystrata *RawPolystrata `json:"polystrata,omitempty"`
 }
-
-// RawCompanionSources holds pinned HF/ModelScope sources for an external companion file.
 type RawCompanionSources struct {
 	HF         *RawSource `json:"hf,omitempty"`
 	ModelScope *RawSource `json:"modelscope,omitempty"`
 }
-
-// RawCompanionFile declares a required companion asset (such as a PLE/engram GGUF table)
-// downloaded alongside the primary artifact file.
 type RawCompanionFile struct {
 	Role     string              `json:"role"`
 	Filename string              `json:"filename,omitempty"`
@@ -131,8 +110,6 @@ type RawCompanionFile struct {
 	SHA256   string              `json:"sha256,omitempty"`
 	Sources  RawCompanionSources `json:"sources"`
 }
-
-// PolystrataSizing holds hybrid memory sizing overrides for PolyStrata artifacts.
 type PolystrataSizing struct {
 	ArenaBytes            int64    `json:"arena_bytes,omitempty"`
 	RAMNeededBytes        int64    `json:"ram_needed_bytes,omitempty"`
@@ -141,8 +118,6 @@ type PolystrataSizing struct {
 	AVX512ConversionBytes int64    `json:"avx512_conversion_bytes,omitempty"`
 	VRAMBesideGiB         *float64 `json:"vram_beside_gib,omitempty"`
 }
-
-// RawProfile mirrors one run profile attached to an artifact.
 type RawProfile struct {
 	Engine                  string              `json:"engine"`
 	Platforms               map[string][]string `json:"platforms,omitempty"`
@@ -159,7 +134,6 @@ type RawProfile struct {
 	PolystrataSizing        *PolystrataSizing   `json:"polystrata_sizing,omitempty"`
 }
 
-// EffectiveRecommendedContext returns the profile context or the 8192 default.
 func (p RawProfile) EffectiveRecommendedContext() int64 {
 	if p.RecommendedContext != nil {
 		return *p.RecommendedContext
@@ -167,40 +141,33 @@ func (p RawProfile) EffectiveRecommendedContext() int64 {
 	return defaultRecommendedContext
 }
 
-// RawArtifact mirrors one downloadable artifact in models/catalog.json.
 type RawArtifact struct {
-	ID            string         `json:"id"`
-	LegacyPool    string         `json:"legacy_pool,omitempty"`
-	Title         LocalizedText  `json:"title"`
-	Summary       LocalizedText  `json:"summary"`
-	Note          *LocalizedText `json:"note,omitempty"`
-	Format        string         `json:"format"`
-	Quantization  string         `json:"quantization"`
-	Publisher     string         `json:"publisher"`
-	Platform      string         `json:"platform"`
-	DownloadBytes int64          `json:"download_bytes"`
+	ID             string             `json:"id"`
+	LegacyPool     string             `json:"legacy_pool,omitempty"`
+	Title          LocalizedText      `json:"title"`
+	Summary        LocalizedText      `json:"summary"`
+	Note           *LocalizedText     `json:"note,omitempty"`
+	Format         string             `json:"format"`
+	Quantization   string             `json:"quantization"`
+	Publisher      string             `json:"publisher"`
+	Platform       string             `json:"platform"`
+	DownloadBytes  int64              `json:"download_bytes"`
 	SHA256         string             `json:"sha256,omitempty"`
 	Sources        RawSources         `json:"sources"`
 	CompanionFiles []RawCompanionFile `json:"companion_files,omitempty"`
 	Profiles       []RawProfile       `json:"profiles"`
 }
-
-// RawEvidenceDoc mirrors one models/evidence/<artifact_id>.json file.
 type RawEvidenceDoc struct {
 	SchemaVersion int           `json:"schema_version"`
 	Definition    string        `json:"definition"`
 	ArtifactID    string        `json:"artifact_id"`
 	Entries       []RawEvidence `json:"entries"`
 }
-
-// CategoryScore holds per-category pass counts and pass rate for a benchmark evidence entry.
 type CategoryScore struct {
 	Passed   int     `json:"passed"`
 	Total    int     `json:"total"`
 	PassRate float64 `json:"pass_rate"`
 }
-
-// RawEvidence mirrors one benchmark evidence entry.
 type RawEvidence struct {
 	Engine          string                   `json:"engine"`
 	Backends        []string                 `json:"backends"`
@@ -213,22 +180,20 @@ type RawEvidence struct {
 	CodingTotal     *int                     `json:"coding_total,omitempty"`
 	CategoryScores  map[string]CategoryScore `json:"category_scores,omitempty"`
 	Total           *int                     `json:"total"`
-	PassRate        *float64 `json:"pass_rate"`
-	SpeedTPS        *float64 `json:"speed_tps"`
-	SpeedMetric     *string  `json:"speed_metric"`
-	PeakMemBytes    *int64   `json:"peak_mem_bytes"`
-	PeakGPUMemBytes *int64   `json:"peak_gpu_mem_bytes,omitempty"`
-	DecodeTPS       *float64 `json:"decode_tps,omitempty"`
-	OutputTPS       *float64 `json:"output_tps,omitempty"`
-	LatencyP50Ms    *float64 `json:"latency_p50_ms,omitempty"`
-	LatencyP95Ms    *float64 `json:"latency_p95_ms,omitempty"`
-	ContextSize     *int64   `json:"context_size,omitempty"`
-	HardwareLabel   string   `json:"hardware_label"`
-	SourceRunID     string   `json:"source_run_id,omitempty"`
-	MeasuredAt      string   `json:"measured_at,omitempty"`
+	PassRate        *float64                 `json:"pass_rate"`
+	SpeedTPS        *float64                 `json:"speed_tps"`
+	SpeedMetric     *string                  `json:"speed_metric"`
+	PeakMemBytes    *int64                   `json:"peak_mem_bytes"`
+	PeakGPUMemBytes *int64                   `json:"peak_gpu_mem_bytes,omitempty"`
+	DecodeTPS       *float64                 `json:"decode_tps,omitempty"`
+	OutputTPS       *float64                 `json:"output_tps,omitempty"`
+	LatencyP50Ms    *float64                 `json:"latency_p50_ms,omitempty"`
+	LatencyP95Ms    *float64                 `json:"latency_p95_ms,omitempty"`
+	ContextSize     *int64                   `json:"context_size,omitempty"`
+	HardwareLabel   string                   `json:"hardware_label"`
+	SourceRunID     string                   `json:"source_run_id,omitempty"`
+	MeasuredAt      string                   `json:"measured_at,omitempty"`
 }
-
-// FitResult is the per-artifact hardware fit verdict and memory bar payload.
 type FitResult struct {
 	Level        FitTier `json:"level"`
 	Backend      string  `json:"backend"`
@@ -239,17 +204,13 @@ type FitResult struct {
 	MemCapBytes  int64   `json:"mem_cap_bytes"`
 	MemRatio     float64 `json:"mem_ratio"`
 }
-
-// RecommendedVariant is one evaluated artifact variant in a recommendation snapshot.
 type RecommendedVariant struct {
-	// Live ranking data stays out of the CLI payload.
-	Ready          bool `json:"-"`
-	profileFit     *FitResult
-	profileContext int64
-	measurements   []RawEvidence
-	device         string
-	ReferenceOnly  bool `json:"reference_only,omitempty"`
-
+	Ready              bool `json:"-"`
+	profileFit         *FitResult
+	profileContext     int64
+	measurements       []RawEvidence
+	device             string
+	ReferenceOnly      bool           `json:"reference_only,omitempty"`
 	ID                 string         `json:"id"`
 	Title              LocalizedText  `json:"title"`
 	Summary            LocalizedText  `json:"summary"`
@@ -274,8 +235,6 @@ type RecommendedVariant struct {
 	Fit                FitResult      `json:"fit"`
 	Evidence           *RawEvidence   `json:"evidence"`
 }
-
-// RecommendedModel is one evaluated model family in a recommendation snapshot.
 type RecommendedModel struct {
 	ID           string               `json:"id"`
 	Title        string               `json:"title"`
@@ -292,21 +251,15 @@ type RecommendedModel struct {
 	BestVariant  RecommendedVariant   `json:"best_variant"`
 	Variants     []RecommendedVariant `json:"variants"`
 }
-
-// SpotlightPick identifies one spotlight role selection.
 type SpotlightPick struct {
 	Role       string `json:"role"`
 	FamilyID   string `json:"family_id"`
 	ArtifactID string `json:"artifact_id"`
 }
-
-// Spotlight holds the primary pick and up to three side picks.
 type Spotlight struct {
 	Primary   *SpotlightPick  `json:"primary"`
 	SidePicks []SpotlightPick `json:"side_picks"`
 }
-
-// PendingItem records a compatible artifact lacking verified benchmark evidence.
 type PendingItem struct {
 	FamilyID      string    `json:"family_id"`
 	FamilyTitle   string    `json:"family_title"`
@@ -316,8 +269,6 @@ type PendingItem struct {
 	DownloadBytes int64     `json:"download_bytes"`
 	Fit           FitResult `json:"fit"`
 }
-
-// CatalogStats holds summary counts for a recommendation snapshot.
 type CatalogStats struct {
 	FamilyCount     int `json:"family_count"`
 	ArtifactCount   int `json:"artifact_count"`
@@ -325,8 +276,6 @@ type CatalogStats struct {
 	PendingCount    int `json:"pending_count"`
 	CompatibleCount int `json:"compatible_count"`
 }
-
-// RecommendationSnapshot mirrors model-catalog-recommendation.v1 produced by fit.py.
 type RecommendationSnapshot struct {
 	SchemaVersion      int                `json:"schema_version"`
 	Definition         string             `json:"definition"`
@@ -337,12 +286,8 @@ type RecommendationSnapshot struct {
 	PendingForHardware []PendingItem      `json:"pending_for_hardware"`
 	Stats              CatalogStats       `json:"stats"`
 }
-
-// RecommendOptions filters and configures RecommendCatalog.
 type RecommendOptions struct {
-	Intent         string
-	Curation       string
-	Engine         string
-	OnlyCompatible bool
-	SourceKind     string
+	Intent, Curation, Engine string
+	OnlyCompatible           bool
+	SourceKind               string
 }

@@ -2,6 +2,7 @@ package platforms
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +13,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -22,12 +22,8 @@ import (
 )
 
 const (
-	AssetScanDefinition      = "asset-scan.v1"
-	ModelScanDepth           = 4
-	EngineScanDepth          = 4
-	managedEngineReceiptName = ".inferyard-managed-engine.json"
-	managedEngineDefinition  = "inferyard-managed-engine.v1"
-	maxManagedReceiptBytes   = 1 << 20
+	AssetScanDefinition, managedEngineReceiptName, managedEngineDefinition = "asset-scan.v1", ".inferyard-managed-engine.json", "inferyard-managed-engine.v1"
+	ModelScanDepth, EngineScanDepth, maxManagedReceiptBytes                = 4, 4, 1 << 20
 )
 
 var (
@@ -130,35 +126,21 @@ type (
 	}
 )
 
-func boolPtr(b bool) *bool { return &b }
-
-// Validate checks AssetScan semantic invariants.
 func (a AssetScan) Validate() error {
-	if a.Definition != AssetScanDefinition || a.ModelRequestsSent != 0 || a.Models == nil || a.Engines == nil || (a.TotalModelBytes != nil && *a.TotalModelBytes < 0) {
+	if a.Definition != AssetScanDefinition || a.ModelRequestsSent != 0 || a.Models == nil || a.Engines == nil || (a.TotalModelBytes != nil && *a.TotalModelBytes < 0) ||
+		slices.ContainsFunc(a.Roots, func(r ScannedRoot) bool {
+			return strings.TrimSpace(r.Path) == "" || (r.Kind != "models" && r.Kind != "engines") || r.DiskUsageBytes < 0 || (r.DiskFreeBytes != nil && *r.DiskFreeBytes < 0)
+		}) ||
+		slices.ContainsFunc(a.Models, func(m ScannedModel) bool {
+			return strings.TrimSpace(m.Path) == "" || (m.Format != "gguf" && m.Format != "ninfer" && m.Format != "directory") || (m.BlockCount != nil && *m.BlockCount <= 0) || (m.HeadCountKV != nil && *m.HeadCountKV <= 0) || (m.HeadDim != nil && *m.HeadDim <= 0) || (m.KVElementsPerToken != nil && *m.KVElementsPerToken <= 0) || (m.Available && m.Reason != nil && *m.Reason != "") || (!m.Available && (m.Reason == nil || strings.TrimSpace(*m.Reason) == ""))
+		}) ||
+		slices.ContainsFunc(a.Engines, func(e ScannedEngine) bool {
+			return strings.TrimSpace(e.Path) == "" || e.ModifiedNs < 0 || (e.Receipt != nil && strings.TrimSpace(*e.Receipt) == "")
+		}) {
 		return errInvalidAssetScan
-	}
-	for _, r := range a.Roots {
-		if strings.TrimSpace(r.Path) == "" || (r.Kind != "models" && r.Kind != "engines") || r.DiskUsageBytes < 0 || (r.DiskFreeBytes != nil && *r.DiskFreeBytes < 0) {
-			return errInvalidAssetScan
-		}
-	}
-	for _, m := range a.Models {
-		if strings.TrimSpace(m.Path) == "" || (m.Format != "gguf" && m.Format != "ninfer" && m.Format != "directory") ||
-			(m.BlockCount != nil && *m.BlockCount <= 0) || (m.HeadCountKV != nil && *m.HeadCountKV <= 0) ||
-			(m.HeadDim != nil && *m.HeadDim <= 0) || (m.KVElementsPerToken != nil && *m.KVElementsPerToken <= 0) ||
-			(m.Available && m.Reason != nil && *m.Reason != "") || (!m.Available && (m.Reason == nil || strings.TrimSpace(*m.Reason) == "")) {
-			return errInvalidAssetScan
-		}
-	}
-	for _, e := range a.Engines {
-		if strings.TrimSpace(e.Path) == "" || e.ModifiedNs < 0 || (e.Receipt != nil && strings.TrimSpace(*e.Receipt) == "") {
-			return errInvalidAssetScan
-		}
 	}
 	return nil
 }
-
-// TypedResult returns the validated AssetScan directly (with JSON fallback from Details for test stubs).
 func (e *AssetScanExecution) TypedResult() (AssetScan, error) {
 	if e == nil || e.ExitCode != 0 {
 		return AssetScan{}, errInvalidAssetScan
@@ -166,17 +148,15 @@ func (e *AssetScanExecution) TypedResult() (AssetScan, error) {
 	if e.Result != nil {
 		return *e.Result, e.Result.Validate()
 	}
+	var out AssetScan
 	if v, ok := e.Details["total_model_bytes"]; e.Details == nil || e.Details["models"] == nil || e.Details["engines"] == nil || (ok && v == nil) {
 		return AssetScan{}, errInvalidAssetScan
 	}
-	raw, err := json.Marshal(e.Details)
-	var out AssetScan
-	if err != nil || json.Unmarshal(raw, &out) != nil || out.Validate() != nil {
+	if raw, err := json.Marshal(e.Details); err != nil || json.Unmarshal(raw, &out) != nil || out.Validate() != nil {
 		return AssetScan{}, errInvalidAssetScan
 	}
 	return out, nil
 }
-
 func uniqueRoots(rawRoots []string) []rootSpec {
 	items, seen := make([]rootSpec, 0, len(rawRoots)), make(map[string]bool, len(rawRoots))
 	for _, raw := range rawRoots {
@@ -188,63 +168,45 @@ func uniqueRoots(rawRoots []string) []rootSpec {
 	}
 	return items
 }
-
 func pathBaseName(p string) string {
-	if base := filepath.Base(p); base != "." && base != "/" && base != string(os.PathSeparator) && !(runtime.GOOS == "windows" && strings.HasSuffix(base, `\`)) {
-		return base
-	}
-	return ""
+	base := filepath.Base(p)
+	return pick(base != "." && base != "/" && base != string(os.PathSeparator) && !(runtime.GOOS == "windows" && strings.HasSuffix(base, `\`)), base, "")
 }
-
 func isPathWithinRoots(path string, allowedRoots []string) bool {
 	resolved, err := evidence.ResolvePathStrict(path)
-	if err != nil {
-		return false
-	}
-	return slices.ContainsFunc(allowedRoots, func(r string) bool {
-		rr, err := evidence.ResolvePathStrict(r)
-		return err == nil && fileio.IsWithinRoot(resolved, rr)
+	return err == nil && slices.ContainsFunc(allowedRoots, func(r string) bool {
+		rr, e := evidence.ResolvePathStrict(r)
+		return e == nil && fileio.IsWithinRoot(resolved, rr)
 	})
 }
-
 func isDirNoSymlink(path string) bool {
 	st, err := os.Lstat(path)
 	return err == nil && st.Mode()&os.ModeSymlink == 0 && st.IsDir()
 }
-
-func isExecutableMode(mode fs.FileMode) bool {
-	return runtime.GOOS == "windows" || mode.Perm()&0o111 != 0
+func isRegExec(path string) (os.FileInfo, bool) {
+	st, ok := isRegFile(path)
+	return st, ok && (runtime.GOOS == "windows" || st.Mode().Perm()&0o111 != 0)
 }
-
 func hfHubCacheRoots() []string {
 	var cands, roots []string
-	if v := os.Getenv("HF_HUB_CACHE"); v != "" {
-		cands = append(cands, v)
-	}
-	if v := os.Getenv("HF_HOME"); v != "" {
-		cands = append(cands, evidence.JoinRaw(v, "hub"))
-	}
+	cands = appendIf(cands, os.Getenv("HF_HUB_CACHE") != "", os.Getenv("HF_HUB_CACHE"))
+	cands = appendIf(cands, os.Getenv("HF_HOME") != "", evidence.JoinRaw(os.Getenv("HF_HOME"), "hub"))
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		cands = append(cands, filepath.Join(home, ".cache", "huggingface", "hub"))
 	}
 	for _, c := range cands {
-		if r, err := evidence.ResolvePathStrict(c); err == nil && fileio.IsDir(r) {
-			roots = append(roots, r)
-		}
+		r, err := evidence.ResolvePathStrict(c)
+		roots = appendIf(roots, err == nil && fileio.IsDir(r), r)
 	}
 	return dedupeStrings(roots)
 }
-
 func allowedRootsForDir(currentDir, rootReal string, hubRoots []string) []string {
 	allowed := append([]string{rootReal, currentDir}, hubRoots...)
 	for anc := currentDir; ; {
 		if strings.HasPrefix(pathBaseName(anc), "models--") {
-			snaps := evidence.JoinRaw(anc, "snapshots")
-			if filepath.Clean(currentDir) == filepath.Clean(snaps) || fileio.IsWithinRoot(currentDir, snaps) {
-				if blobs, err := evidence.ResolvePathStrict(evidence.JoinRaw(anc, "blobs")); err == nil && fileio.IsDir(blobs) {
-					allowed = append(allowed, blobs)
-				}
-				allowed = append(allowed, anc)
+			if snaps := evidence.JoinRaw(anc, "snapshots"); filepath.Clean(currentDir) == filepath.Clean(snaps) || fileio.IsWithinRoot(currentDir, snaps) {
+				blobs, err := evidence.ResolvePathStrict(evidence.JoinRaw(anc, "blobs"))
+				allowed = append(appendIf(allowed, err == nil && fileio.IsDir(blobs), blobs), anc)
 				break
 			}
 		}
@@ -256,27 +218,21 @@ func allowedRootsForDir(currentDir, rootReal string, hubRoots []string) []string
 	}
 	return dedupeStrings(allowed)
 }
-
-// AllowedModelFileRoots returns canonical roots allowed as symlink targets for model files in modelDir.
 func AllowedModelFileRoots(modelDir string, roots []string) []string {
 	allowed := make([]string, 0, len(roots)+4)
 	for _, r := range roots {
-		if resolved, err := evidence.ResolvePathStrict(r); err == nil && fileio.IsDir(resolved) {
-			allowed = append(allowed, resolved)
-		}
+		resolved, err := evidence.ResolvePathStrict(r)
+		allowed = appendIf(allowed, err == nil && fileio.IsDir(resolved), resolved)
 	}
 	hubRoots := hfHubCacheRoots()
 	if dirReal := strings.TrimSpace(modelDir); dirReal != "" {
 		if resolved, err := evidence.ResolvePathStrict(dirReal); err == nil {
 			dirReal = resolved
 		}
-		allowed = append(allowed, allowedRootsForDir(dirReal, dirReal, hubRoots)...)
-	} else {
-		allowed = append(allowed, hubRoots...)
+		return dedupeStrings(append(allowed, allowedRootsForDir(dirReal, dirReal, hubRoots)...))
 	}
-	return dedupeStrings(allowed)
+	return dedupeStrings(append(allowed, hubRoots...))
 }
-
 func resolveControlledFile(entryPath string, allowedRoots []string) (string, bool) {
 	lstat, err := os.Lstat(entryPath)
 	if err != nil {
@@ -285,19 +241,13 @@ func resolveControlledFile(entryPath string, allowedRoots []string) (string, boo
 	if lstat.Mode().IsRegular() {
 		return entryPath, true
 	}
-	if lstat.Mode()&os.ModeSymlink == 0 {
-		return "", false
-	}
-	target, err := evidence.ResolvePathStrict(entryPath)
-	if err != nil || !fileio.IsRegularFile(target) {
-		return "", false
-	}
-	if slices.ContainsFunc(allowedRoots, func(r string) bool { return fileio.IsWithinRoot(target, r) }) {
-		return target, true
+	if lstat.Mode()&os.ModeSymlink != 0 {
+		if target, err := evidence.ResolvePathStrict(entryPath); err == nil && fileio.IsRegularFile(target) && slices.ContainsFunc(allowedRoots, func(r string) bool { return fileio.IsWithinRoot(target, r) }) {
+			return target, true
+		}
 	}
 	return "", false
 }
-
 func scanRootDiskFreeBytes(root string) *int64 {
 	if resolved, err := evidence.ResolvePathStrict(root); err == nil && fileio.IsDir(resolved) {
 		if free, err := DiskFreeBytes(resolved); err == nil {
@@ -306,24 +256,17 @@ func scanRootDiskFreeBytes(root string) *int64 {
 	}
 	return nil
 }
-
 func walkBounded(ctx context.Context, root string, maxDepth int, visit func(walkedDir) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
+	err := ctx.Err()
+	if _, lErr := os.Lstat(root); err == nil && lErr != nil {
+		return pick(errors.Is(lErr, os.ErrNotExist), error(nil), lErr)
 	}
-	if _, err := os.Lstat(root); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	rootReal, err := evidence.ResolvePathStrict(root)
+	rootReal := tryGet(&err, func() (string, error) { return evidence.ResolvePathStrict(root) })
+	st := tryGet(&err, func() (os.FileInfo, error) { return os.Stat(rootReal) })
 	if err != nil {
 		return err
 	}
-	if st, err := os.Stat(rootReal); err != nil {
-		return err
-	} else if !st.IsDir() {
+	if !st.IsDir() {
 		return errRootNotDirectory
 	}
 	type item struct {
@@ -345,9 +288,8 @@ func walkBounded(ctx context.Context, root string, maxDepth int, visit func(walk
 		files := make([]fs.DirEntry, 0, len(entries))
 		for _, ent := range entries {
 			if ent.Type()&os.ModeSymlink == 0 && ent.IsDir() {
-				if name := ent.Name(); cur.depth < maxDepth && !strings.HasPrefix(name, ".") && !SkipDirectories[name] {
-					pending = append(pending, item{evidence.JoinRaw(cur.dir, name), cur.depth + 1})
-				}
+				name := ent.Name()
+				pending = appendIf(pending, cur.depth < maxDepth && !strings.HasPrefix(name, ".") && !SkipDirectories[name], item{evidence.JoinRaw(cur.dir, name), cur.depth + 1})
 			} else {
 				files = append(files, ent)
 			}
@@ -358,13 +300,8 @@ func walkBounded(ctx context.Context, root string, maxDepth int, visit func(walk
 	}
 	return nil
 }
-
 func (st *modelRootScanState) recordModel(counted map[string]bool, usage *int64, m ScannedModel, files []ggufFileSize) {
-	var sizeVal int64
-	if m.SizeBytes != nil {
-		sizeVal = *m.SizeBytes
-	}
-	isNew := !st.seenPaths[m.Path]
+	sizeVal, isNew := asInt64Default(ptrVal(m.SizeBytes), 0), !st.seenPaths[m.Path]
 	if isNew {
 		st.seenPaths[m.Path], st.modelSizes[m.Path], st.models = true, sizeVal, append(st.models, m)
 	}
@@ -386,24 +323,24 @@ func (st *modelRootScanState) recordModel(counted map[string]bool, usage *int64,
 		st.countedGlobalFiles[m.Path], st.totalModelBytes = true, st.totalModelBytes+sizeVal
 	}
 }
-
 func scanModelsRoot(ctx context.Context, root string, st *modelRootScanState) (int64, error) {
 	var usage int64
 	counted, allGGUF := map[string]bool{}, []string(nil)
 	err := walkBounded(ctx, root, ModelScanDepth, func(w walkedDir) error {
 		allowed := allowedRootsForDir(w.currentDir, w.rootReal, st.hubRoots)
-		var hasConfig, hasTok, hasSafe, hasPT, hasQuant bool
-		var cfgPath, tokCfgPath, chatTplPath string
-		var dirSize int64
-		var ninferFiles []string
+		var (
+			hasConfig, hasTok, hasSafe, hasPT, hasQuant bool
+			cfgPath, tokCfgPath, chatTplPath            string
+			dirSize                                     int64
+			ninferFiles                                 []string
+		)
 		for _, ent := range w.files {
 			name, entryPath := ent.Name(), evidence.JoinRaw(w.currentDir, ent.Name())
 			resolved, ok := resolveControlledFile(entryPath, allowed)
 			if !ok {
 				continue
 			}
-			lower := strings.ToLower(name)
-			switch {
+			switch lower := strings.ToLower(name); {
 			case strings.HasSuffix(lower, ".gguf"):
 				if !IsPolystrataAuxiliaryGGUF(entryPath) && !IsPolystrataAuxiliaryGGUF(resolved) {
 					allGGUF = append(allGGUF, entryPath)
@@ -448,15 +385,7 @@ func scanModelsRoot(ctx context.Context, root string, st *modelRootScanState) (i
 			} else {
 				arch, ctxLen, kvArch, quant := readDirectoryConfigDetails(cfgPath, hasSafe, hasPT, hasQuant)
 				chatOK := hasDirectoryChatTemplate(w.currentDir, tokCfgPath, chatTplPath)
-				var reason *string
-				if !chatOK {
-					reason = strPtr("chat_template_unavailable")
-				}
-				m := ScannedModel{
-					Path: w.currentDir, Name: pathBaseName(w.currentDir), Format: "directory",
-					SizeBytes: &dirSize, Architecture: optStrPtr(arch), ContextLength: optPosInt64Ptr(ctxLen),
-					QuantFormat: quant, Available: chatOK, Reason: reason,
-				}
+				m := ScannedModel{Path: w.currentDir, Name: pathBaseName(w.currentDir), Format: "directory", SizeBytes: &dirSize, Architecture: optStrPtr(arch), ContextLength: optPosInt64Ptr(ctxLen), QuantFormat: quant, Available: chatOK, Reason: pick(chatOK, nil, strPtr("chat_template_unavailable"))}
 				applyKVArchToModel(&m, kvArch)
 				st.recordModel(counted, &usage, m, nil)
 			}
@@ -475,9 +404,6 @@ func scanModelsRoot(ctx context.Context, root string, st *modelRootScanState) (i
 	}
 	return usage, nil
 }
-
-// --- Engine binary & managed venv scanning ---
-
 func extractVersion(text string) string {
 	if m := releaseTagRE.FindStringSubmatch(text); len(m) > 1 {
 		if tag := strings.TrimSpace(m[1]); prismVerRE.MatchString(tag) || buildVerRE.MatchString(tag) || semverRE.MatchString(tag) {
@@ -489,15 +415,11 @@ func extractVersion(text string) string {
 		lower bool
 	}{{prismVerRE, true}, {buildVerRE, true}, {semverRE, false}} {
 		if m := spec.re.FindStringSubmatch(text); len(m) > 1 {
-			if spec.lower {
-				return strings.ToLower(m[1])
-			}
-			return m[1]
+			return pick(spec.lower, strings.ToLower(m[1]), m[1])
 		}
 	}
 	return ""
 }
-
 func ExtractVariantFromText(text string) string {
 	for _, vp := range variantPatterns {
 		if vp.re.MatchString(text) {
@@ -506,14 +428,9 @@ func ExtractVariantFromText(text string) string {
 	}
 	return ""
 }
-
 func ComposeDistribution(version, variant string) string {
-	if version != "" && variant != "" {
-		return version + "-" + variant
-	}
-	return firstNonBlankText(variant, version)
+	return pick(version != "" && variant != "", version+"-"+variant, firstNonBlankText(variant, version))
 }
-
 func firstTruthyStr(values ...any) string {
 	for _, v := range values {
 		if s := truthyStringField(v); s != "" {
@@ -522,7 +439,6 @@ func firstTruthyStr(values ...any) string {
 	}
 	return ""
 }
-
 func readJSONDictFile(path string, allowSymlink bool) map[string]any {
 	if path == "" || (!allowSymlink && !fileio.IsRegularNonSymlink(path)) || (allowSymlink && !fileio.IsRegularFile(path)) {
 		return nil
@@ -533,19 +449,16 @@ func readJSONDictFile(path string, allowSymlink bool) map[string]any {
 	}
 	return nil
 }
-
 func readManagedEngineReceipt(installDir string) map[string]any {
 	path := evidence.JoinRaw(installDir, managedEngineReceiptName)
 	if lstat, err := os.Lstat(path); err != nil || lstat.Mode()&os.ModeSymlink != 0 || !lstat.Mode().IsRegular() || lstat.Size() > maxManagedReceiptBytes {
 		return nil
 	}
-	if doc := readJSONDictFile(path, false); doc["definition"] == managedEngineDefinition &&
-		strings.TrimSpace(truthyStringField(doc["family"])) != "" && strings.TrimSpace(truthyStringField(doc["install_mode"])) != "" {
+	if doc := readJSONDictFile(path, false); doc["definition"] == managedEngineDefinition && strings.TrimSpace(truthyStringField(doc["family"])) != "" && strings.TrimSpace(truthyStringField(doc["install_mode"])) != "" {
 		return doc
 	}
 	return nil
 }
-
 func readPyvenvCfg(cfgPath string, rejectDup bool) map[string]string {
 	if !fileio.IsRegularFile(cfgPath) {
 		return nil
@@ -569,7 +482,6 @@ func readPyvenvCfg(cfgPath string, rejectDup bool) map[string]string {
 	}
 	return vals
 }
-
 func readVenvPythonMinor(venvDir string) string {
 	if !isDirNoSymlink(venvDir) {
 		return ""
@@ -587,8 +499,8 @@ func readVenvPythonMinor(venvDir string) string {
 	}
 	if entries, err := os.ReadDir(evidence.JoinRaw(venvDir, "lib")); err == nil {
 		for _, ent := range entries {
-			if strings.HasPrefix(ent.Name(), "python3.") {
-				if ver := parse3(strings.TrimPrefix(ent.Name(), "python")); ver != "" {
+			if after, ok := strings.CutPrefix(ent.Name(), "python"); ok && strings.HasPrefix(after, "3.") {
+				if ver := parse3(after); ver != "" {
 					return ver
 				}
 			}
@@ -596,28 +508,23 @@ func readVenvPythonMinor(venvDir string) string {
 	}
 	return ""
 }
-
 func venvSiteDirs(venvDir string) []string {
-	var sites []string
-	if win := filepath.Join(venvDir, "Lib", "site-packages"); fileio.IsDir(win) {
-		sites = append(sites, win)
-	}
+	win := filepath.Join(venvDir, "Lib", "site-packages")
+	sites := appendIf([]string(nil), fileio.IsDir(win), win)
 	for _, lib := range []string{"lib", "lib64"} {
 		libDir := filepath.Join(venvDir, lib)
 		if entries, err := os.ReadDir(libDir); err == nil {
 			for _, ent := range entries {
 				if !strings.HasPrefix(ent.Name(), ".") && strings.HasPrefix(strings.ToLower(ent.Name()), "python") {
-					if site := filepath.Join(libDir, ent.Name(), "site-packages"); fileio.IsDir(site) {
-						sites = append(sites, site)
-					}
+					site := filepath.Join(libDir, ent.Name(), "site-packages")
+					sites = appendIf(sites, fileio.IsDir(site), site)
 				}
 			}
 		}
 	}
-	sort.Strings(sites)
+	slices.Sort(sites)
 	return sites
 }
-
 func readVenvPackageVersion(venvDir, family string) string {
 	pkg := venvPackageByFamily[strings.ToLower(strings.TrimSpace(family))]
 	if pkg == "" || !isDirNoSymlink(venvDir) {
@@ -628,11 +535,7 @@ func readVenvPackageVersion(venvDir, family string) string {
 		entries, _ := os.ReadDir(site)
 		for _, ent := range entries {
 			name := ent.Name()
-			if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".dist-info") {
-				continue
-			}
-			low := strings.ToLower(strings.TrimSuffix(name, ".dist-info"))
-			if !strings.HasPrefix(low, pUnder) && !strings.HasPrefix(low, pDash) {
+			if low := strings.ToLower(strings.TrimSuffix(name, ".dist-info")); strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".dist-info") || (!strings.HasPrefix(low, pUnder) && !strings.HasPrefix(low, pDash)) {
 				continue
 			}
 			for _, mf := range []string{"METADATA", "PKG-INFO"} {
@@ -652,15 +555,10 @@ func readVenvPackageVersion(venvDir, family string) string {
 	}
 	return ""
 }
-
 func envRootForPython(executable string) string {
 	parent := filepath.Dir(executable)
-	if base := pathBaseName(parent); base == "bin" || base == "Scripts" {
-		return filepath.Dir(parent)
-	}
-	return parent
+	return pick(pathBaseName(parent) == "bin" || pathBaseName(parent) == "Scripts", filepath.Dir(parent), parent)
 }
-
 func vllmInstallationBackend(instDir string, instDoc map[string]any, family string) string {
 	exe := strings.TrimSpace(asString(instDoc["executable"]))
 	if family != "vllm" || PlatformName() != "Darwin" || exe == "" {
@@ -673,11 +571,8 @@ func vllmInstallationBackend(instDir string, instDoc map[string]any, family stri
 	sites := venvSiteDirs(envDir)
 	if cfg := readPyvenvCfg(filepath.Join(envDir, "pyvenv.cfg"), true); cfg != nil && strings.EqualFold(cfg["include-system-site-packages"], "true") {
 		if home := cfg["home"]; home != "" && filepath.IsAbs(home) {
-			roots := []string{home}
-			if bn := strings.ToLower(pathBaseName(home)); bn == "bin" || bn == "scripts" {
-				roots = []string{filepath.Dir(home), home}
-			}
-			for _, r := range roots {
+			bn := strings.ToLower(pathBaseName(home))
+			for _, r := range pick(bn == "bin" || bn == "scripts", []string{filepath.Dir(home), home}, []string{home}) {
 				sites = append(sites, venvSiteDirs(r)...)
 			}
 			sites = dedupeStrings(sites)
@@ -687,24 +582,20 @@ func vllmInstallationBackend(instDir string, instDoc map[string]any, family stri
 		if fileio.IsDir(filepath.Join(site, "vllm_metal")) {
 			return "metal"
 		}
-		if entries, err := os.ReadDir(site); err == nil {
-			for _, ent := range entries {
-				if n := ent.Name(); !strings.HasPrefix(n, ".") && strings.HasPrefix(n, "vllm_metal-") && strings.HasSuffix(n, ".dist-info") {
-					return "metal"
-				}
-			}
+		if entries, err := os.ReadDir(site); err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+			n := e.Name()
+			return !strings.HasPrefix(n, ".") && strings.HasPrefix(n, "vllm_metal-") && strings.HasSuffix(n, ".dist-info")
+		}) {
+			return "metal"
 		}
 	}
 	for _, site := range sites {
-		for _, rel := range []string{"vllm/entrypoints/openai/api_server.py", "vllm/entrypoints/openai/api_server/__init__.py", "vllm/__init__.py"} {
-			if fileio.IsRegularFile(filepath.Join(site, filepath.FromSlash(rel))) {
-				return "cpu"
-			}
+		if slices.ContainsFunc([]string{"vllm/entrypoints/openai/api_server.py", "vllm/entrypoints/openai/api_server/__init__.py", "vllm/__init__.py"}, func(rel string) bool { return fileio.IsRegularFile(filepath.Join(site, filepath.FromSlash(rel))) }) {
+			return "cpu"
 		}
 	}
 	return ""
 }
-
 func applyBinaryEngineMeta(eng *ScannedEngine, binaryPath, entryPath, receiptPath string, deletableRoots []string) {
 	receiptDoc := readJSONDictFile(receiptPath, true)
 	var prepareDoc, managedDoc map[string]any
@@ -716,24 +607,15 @@ func applyBinaryEngineMeta(eng *ScannedEngine, binaryPath, entryPath, receiptPat
 			managedDoc = readManagedEngineReceipt(parent)
 		}
 	}
-	inferred := ""
-	if binLow := strings.ToLower(pathBaseName(binaryPath)); strings.HasPrefix(binLow, "llama-server") {
-		inferred = "llama-cpp"
-	} else if strings.HasPrefix(binLow, "ninfer-") {
-		inferred = "ninfer"
-	}
+	binLow := strings.ToLower(pathBaseName(binaryPath))
+	inferred := pick(strings.HasPrefix(binLow, "llama-server"), "llama-cpp", pick(strings.HasPrefix(binLow, "ninfer-"), "ninfer", ""))
 	family := strings.TrimSpace(firstTruthyStr(receiptDoc["family"], managedDoc["family"], prepareDoc["family"], inferred))
 	var common []string
 	for _, m := range asMapSlice(receiptDoc["archives"]) {
-		if u := strings.TrimSpace(firstTruthyStr(m["source_url"], m["url"])); u != "" {
-			common = append(common, u)
-		}
+		u := strings.TrimSpace(firstTruthyStr(m["source_url"], m["url"]))
+		common = appendIf(common, u != "", u)
 	}
-	common = append(common,
-		firstTruthyStr(receiptDoc["source_url"], receiptDoc["engine_source_url"]),
-		firstTruthyStr(prepareDoc["source_url"], prepareDoc["engine_source_url"]),
-		firstTruthyStr(managedDoc["source_url"]), pathBaseName(filepath.Dir(entryPath)), pathBaseName(filepath.Dir(filepath.Dir(entryPath))),
-	)
+	common = append(common, firstTruthyStr(receiptDoc["source_url"], receiptDoc["engine_source_url"]), firstTruthyStr(prepareDoc["source_url"], prepareDoc["engine_source_url"]), firstTruthyStr(managedDoc["source_url"]), pathBaseName(filepath.Dir(entryPath)), pathBaseName(filepath.Dir(filepath.Dir(entryPath))))
 	version := strings.TrimSpace(firstTruthyStr(receiptDoc["engine_release"], prepareDoc["engine_release"], managedDoc["version"]))
 	if version == "" {
 		for _, src := range append([]string{firstTruthyStr(receiptDoc["version"]), firstTruthyStr(prepareDoc["version"]), firstTruthyStr(managedDoc["version"])}, common...) {
@@ -752,36 +634,22 @@ func applyBinaryEngineMeta(eng *ScannedEngine, binaryPath, entryPath, receiptPat
 		}
 	}
 	managed := receiptPath != "" || len(prepareDoc) > 0 || len(managedDoc) > 0
-	eng.InstallMode, eng.Managed, eng.Deletable = "binary", boolPtr(managed), boolPtr(managed && isPathWithinRoots(binaryPath, deletableRoots))
+	eng.InstallMode, eng.Managed, eng.Deletable = "binary", ptrOf(managed), ptrOf(managed && isPathWithinRoots(binaryPath, deletableRoots))
 	eng.Family, eng.Version, eng.Distribution = family, version, ComposeDistribution(version, variant)
 }
-
 func applyInstallationEngineMeta(eng *ScannedEngine, instPath string, instDoc map[string]any, deletableRoots []string) {
 	instDir := filepath.Dir(instPath)
 	managedDoc, venvDir := readManagedEngineReceipt(instDir), evidence.JoinRaw(instDir, "venv")
-	family, hasVenv, mode := strings.TrimSpace(firstTruthyStr(instDoc["family"], managedDoc["family"])), isDirNoSymlink(venvDir), "binary"
+	family, hasVenv, ver := strings.TrimSpace(firstTruthyStr(instDoc["family"], managedDoc["family"])), isDirNoSymlink(venvDir), ""
 	if hasVenv {
-		mode = "managed_venv"
-	} else if m := strings.TrimSpace(firstTruthyStr(managedDoc["install_mode"])); m != "" {
-		mode = m
-	}
-	ver := ""
-	if hasVenv {
-		ver = readVenvPackageVersion(venvDir, family)
+		ver, eng.Python = readVenvPackageVersion(venvDir, family), readVenvPythonMinor(venvDir)
 	}
 	if ver == "" {
 		ver = firstNonBlankText(instDoc["version"], managedDoc["version"], extractVersion(firstTruthyStr(managedDoc["source_url"])), extractVersion(pathBaseName(instDir)))
 	}
-	eng.InstallMode, eng.Managed, eng.Deletable = mode, boolPtr(true), boolPtr(isPathWithinRoots(instPath, deletableRoots))
-	eng.Family, eng.Version, eng.Distribution = family, ver, ComposeDistribution(ver, ExtractVariantFromText(pathBaseName(instDir)))
-	if hasVenv {
-		eng.Python = readVenvPythonMinor(venvDir)
-	}
-	if b := vllmInstallationBackend(instDir, instDoc, family); b != "" {
-		eng.Backend = b
-	}
+	eng.InstallMode, eng.Managed, eng.Deletable = pick(hasVenv, "managed_venv", cmp.Or(strings.TrimSpace(firstTruthyStr(managedDoc["install_mode"])), "binary")), ptrOf(true), ptrOf(isPathWithinRoots(instPath, deletableRoots))
+	eng.Family, eng.Version, eng.Distribution, eng.Backend = family, ver, ComposeDistribution(ver, ExtractVariantFromText(pathBaseName(instDir))), cmp.Or(vllmInstallationBackend(instDir, instDoc, family), eng.Backend)
 }
-
 func scanAllEngineRoots(ctx context.Context, rawRoots []string, includeMeta bool, deletableRoots []string) ([]ScannedEngine, []ScannedRoot, error) {
 	out, seen, sizes, roots := []ScannedEngine{}, map[string]bool{}, map[string]int64{}, make([]ScannedRoot, 0, len(rawRoots))
 	for _, spec := range uniqueRoots(rawRoots) {
@@ -794,12 +662,9 @@ func scanAllEngineRoots(ctx context.Context, rawRoots []string, includeMeta bool
 					continue
 				}
 				entryPath := evidence.JoinRaw(w.currentDir, ent.Name())
-				resolved, ok := resolveControlledFile(entryPath, allowed)
-				if !ok {
-					continue
-				}
-				st, err := os.Stat(resolved)
-				if err != nil || !st.Mode().IsRegular() || !isExecutableMode(st.Mode()) {
+				resolved, okR := resolveControlledFile(entryPath, allowed)
+				st, okX := isRegExec(resolved)
+				if !okR || !okX {
 					continue
 				}
 				binPath := safeResolveText(resolved)
@@ -812,22 +677,14 @@ func scanAllEngineRoots(ctx context.Context, rawRoots []string, includeMeta bool
 					var rcpt *string
 					for _, fn := range []string{"runtime-receipt.json", "engine-prepare.json"} {
 						for _, parent := range dedupeStrings(cands) {
-							if r, ok := resolveControlledFile(evidence.JoinRaw(parent, fn), allowed); ok {
+							if r, ok := resolveControlledFile(evidence.JoinRaw(parent, fn), allowed); ok && rcpt == nil {
 								rcpt = strPtr(safeResolveText(r))
-								break
 							}
-						}
-						if rcpt != nil {
-							break
 						}
 					}
 					eng := ScannedEngine{Path: binPath, Receipt: rcpt, ModifiedNs: st.ModTime().UnixNano()}
 					if includeMeta {
-						rcptStr := ""
-						if rcpt != nil {
-							rcptStr = *rcpt
-						}
-						applyBinaryEngineMeta(&eng, resolved, entryPath, rcptStr, deletableRoots)
+						applyBinaryEngineMeta(&eng, resolved, entryPath, asString(ptrVal(rcpt)), deletableRoots)
 					}
 					out = append(out, eng)
 				}
@@ -845,7 +702,6 @@ func scanAllEngineRoots(ctx context.Context, rawRoots []string, includeMeta bool
 	sortScannedEngines(out)
 	return out, roots, nil
 }
-
 func mergeManagedEngineInstallations(ctx context.Context, list []ScannedEngine, engineRoots []string, includeMeta bool, deletableRoots []string) ([]ScannedEngine, error) {
 	byPath := make(map[string]int, len(list))
 	for i := range list {
@@ -864,29 +720,23 @@ func mergeManagedEngineInstallations(ctx context.Context, list []ScannedEngine, 
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			child, instPath := evidence.JoinRaw(rootReal, ent.Name()), evidence.JoinRaw(evidence.JoinRaw(rootReal, ent.Name()), "installation.json")
-			lstat, err := os.Lstat(instPath)
-			if !isDirNoSymlink(child) || err != nil || !lstat.Mode().IsRegular() {
-				continue
-			}
-			resolved, err := evidence.ResolvePathStrict(instPath)
-			if err != nil || !fileio.IsWithinRoot(resolved, rootReal) {
+			child := evidence.JoinRaw(rootReal, ent.Name())
+			instPath := evidence.JoinRaw(child, "installation.json")
+			lstat, e1 := os.Lstat(instPath)
+			resolved, e2 := evidence.ResolvePathStrict(instPath)
+			if !isDirNoSymlink(child) || cmp.Or(e1, e2) != nil || !lstat.Mode().IsRegular() || !fileio.IsWithinRoot(resolved, rootReal) {
 				continue
 			}
 			meta := readJSONDictFile(resolved, true)
 			exe, okExe := meta["executable"].(string)
 			_, okFam := meta["family"].(string)
-			if !okFam || !okExe || strings.TrimSpace(exe) == "" || !filepath.IsAbs(exe) ||
-				slices.Contains(strings.FieldsFunc(exe, func(r rune) bool { return r == '/' || (runtime.GOOS == "windows" && r == '\\') }), "..") {
+			if !okFam || !okExe || strings.TrimSpace(exe) == "" || !filepath.IsAbs(exe) || slices.Contains(strings.FieldsFunc(exe, func(r rune) bool { return r == '/' || (runtime.GOOS == "windows" && r == '\\') }), "..") {
 				continue
 			}
-			childReal, err1 := evidence.ResolvePathStrict(child)
-			exeParentReal, err2 := evidence.ResolvePathStrict(filepath.Dir(exe))
-			exeResolved, err3 := evidence.ResolvePathStrict(exe)
-			if err1 != nil || err2 != nil || err3 != nil || !fileio.IsWithinRoot(exeParentReal, childReal) {
-				continue
-			}
-			if st, err := os.Stat(exeResolved); err != nil || !st.Mode().IsRegular() || !isExecutableMode(st.Mode()) {
+			childReal, e1 := evidence.ResolvePathStrict(child)
+			exeParentReal, e2 := evidence.ResolvePathStrict(filepath.Dir(exe))
+			exeResolved, e3 := evidence.ResolvePathStrict(exe)
+			if _, ok := isRegExec(exeResolved); cmp.Or(e1, e2, e3) != nil || !fileio.IsWithinRoot(exeParentReal, childReal) || !ok {
 				continue
 			}
 			if idx, exists := byPath[exeResolved]; exists {
@@ -899,17 +749,14 @@ func mergeManagedEngineInstallations(ctx context.Context, list []ScannedEngine, 
 					}
 					eng.Family = firstNonBlankText(meta["family"], eng.Family, inst.Family)
 					if strongVer := firstNonBlankText(readVenvPackageVersion(evidence.JoinRaw(childReal, "venv"), eng.Family), meta["version"]); strongVer != "" {
-						eng.Version = strongVer
-						if dist := ComposeDistribution(strongVer, firstNonBlankText(ExtractVariantFromText(eng.Distribution), ExtractVariantFromText(inst.Distribution))); dist != "" {
-							eng.Distribution = dist
-						}
+						eng.Version, eng.Distribution = strongVer, cmp.Or(ComposeDistribution(strongVer, firstNonBlankText(ExtractVariantFromText(eng.Distribution), ExtractVariantFromText(inst.Distribution))), eng.Distribution)
 					} else {
 						eng.Version, eng.Distribution = firstNonBlankText(eng.Version, inst.Version), firstNonBlankText(eng.Distribution, inst.Distribution)
 					}
 					if inst.Managed != nil && *inst.Managed {
-						eng.Managed = boolPtr(true)
+						eng.Managed = ptrOf(true)
 					}
-					eng.Deletable = boolPtr(eng.Managed != nil && *eng.Managed && isPathWithinRoots(exeResolved, deletableRoots))
+					eng.Deletable = ptrOf(eng.Managed != nil && *eng.Managed && isPathWithinRoots(exeResolved, deletableRoots))
 				}
 				continue
 			}
@@ -925,24 +772,18 @@ func mergeManagedEngineInstallations(ctx context.Context, list []ScannedEngine, 
 	sortScannedEngines(list)
 	return list, nil
 }
-
 func sortScannedEngines(list []ScannedEngine) {
-	sort.Slice(list, func(i, j int) bool {
-		return list[i].ModifiedNs > list[j].ModifiedNs || (list[i].ModifiedNs == list[j].ModifiedNs && list[i].Path < list[j].Path)
+	slices.SortFunc(list, func(a, b ScannedEngine) int {
+		return cmp.Or(cmp.Compare(b.ModifiedNs, a.ModifiedNs), cmp.Compare(a.Path, b.Path))
 	})
 }
-
 func annotateScannedEnginePackages(list []ScannedEngine) {
 	for i := range list {
 		if !strings.EqualFold(strings.TrimSpace(list[i].Family), "mlx-lm") {
 			continue
 		}
-		cands := []string{strings.TrimSpace(list[i].Path)}
-		if list[i].Receipt != nil {
-			cands = append(cands, strings.TrimSpace(*list[i].Receipt))
-		}
 		var venvDir string
-		for _, c := range cands {
+		for _, c := range []string{strings.TrimSpace(list[i].Path), strings.TrimSpace(asString(ptrVal(list[i].Receipt)))} {
 			if c == "" {
 				continue
 			}
@@ -983,25 +824,18 @@ func annotateScannedEnginePackages(list []ScannedEngine) {
 		}
 	}
 }
-
-// ScanAssets performs read-only discovery of local model and engine assets.
 func ScanAssets(ctx context.Context, opts ScanAssetsOptions) (*AssetScanExecution, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if opts.ModelCache != nil {
-		ctx = WithGGUFMetaStore(ctx, opts.ModelCache)
-	}
+	ctx = WithGGUFMetaStore(ctx, opts.ModelCache)
 	classifyErr := func(err error) (*AssetScanExecution, error) {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
 		}
 		return &AssetScanExecution{ExitCode: 4, Status: "error", Completeness: "incomplete", Limitations: []string{"io_error"}, ErrReason: "io_error"}, nil
 	}
-	st := &modelRootScanState{
-		hubRoots: hfHubCacheRoots(), seenPaths: map[string]bool{}, models: []ScannedModel{},
-		modelSizes: map[string]int64{}, countedGlobalFiles: map[string]bool{}, ggufModels: []map[string]any{},
-	}
+	st := &modelRootScanState{hubRoots: hfHubCacheRoots(), seenPaths: map[string]bool{}, models: []ScannedModel{}, modelSizes: map[string]int64{}, countedGlobalFiles: map[string]bool{}, ggufModels: []map[string]any{}}
 	roots := make([]ScannedRoot, 0, len(opts.ModelsRoots)+len(opts.EngineRoots))
 	for _, spec := range uniqueRoots(opts.ModelsRoots) {
 		usage, err := scanModelsRoot(ctx, spec.raw, st)
@@ -1010,35 +844,30 @@ func ScanAssets(ctx context.Context, opts ScanAssetsOptions) (*AssetScanExecutio
 		}
 		roots = append(roots, ScannedRoot{spec.resolved, "models", usage, scanRootDiskFreeBytes(spec.raw)})
 	}
-	sort.Slice(st.models, func(i, j int) bool { return st.models[i].Path < st.models[j].Path })
-	sort.Slice(st.ggufModels, func(i, j int) bool { return asString(st.ggufModels[i]["path"]) < asString(st.ggufModels[j]["path"]) })
-
-	var engineRoots, deletableRoots []string
+	slices.SortFunc(st.models, func(a, b ScannedModel) int { return cmp.Compare(a.Path, b.Path) })
+	slices.SortFunc(st.ggufModels, func(a, b map[string]any) int { return cmp.Compare(asString(a["path"]), asString(b["path"])) })
+	var engineRoots []string
 	for _, raw := range opts.EngineRoots {
-		if strings.TrimSpace(raw) != "" {
-			engineRoots = append(engineRoots, raw)
-		}
+		engineRoots = appendIf(engineRoots, strings.TrimSpace(raw) != "", raw)
 	}
-	if opts.IncludeEngineMeta {
-		deletableRoots = engineRoots
+	deletableRoots := pick(opts.IncludeEngineMeta, engineRoots, nil)
+	enginesOut, engineRootsOut, err := scanAllEngineRoots(ctx, opts.EngineRoots, opts.IncludeEngineMeta, deletableRoots)
+	if err == nil {
+		roots = append(roots, engineRootsOut...)
+		enginesOut, err = mergeManagedEngineInstallations(ctx, enginesOut, engineRoots, opts.IncludeEngineMeta, deletableRoots)
 	}
-	engines, engineRootsOut, err := scanAllEngineRoots(ctx, opts.EngineRoots, opts.IncludeEngineMeta, deletableRoots)
 	if err != nil {
 		return classifyErr(err)
 	}
-	roots = append(roots, engineRootsOut...)
-	if engines, err = mergeManagedEngineInstallations(ctx, engines, engineRoots, opts.IncludeEngineMeta, deletableRoots); err != nil {
-		return classifyErr(err)
-	}
 	if opts.IncludeEngineMeta {
-		annotateScannedEnginePackages(engines)
+		annotateScannedEnginePackages(enginesOut)
 	}
 	tot := st.totalModelBytes
-	scan := AssetScan{Definition: AssetScanDefinition, Models: st.models, Engines: engines, Roots: roots, TotalModelBytes: &tot}
-	details, err := structToMap(scan)
-	if err != nil {
+	scan := AssetScan{Definition: AssetScanDefinition, Models: st.models, Engines: enginesOut, Roots: roots, TotalModelBytes: &tot}
+	if details, err := structToMap(scan); err != nil {
 		return classifyErr(err)
+	} else {
+		details["model_requests_sent"] = 0
+		return &AssetScanExecution{0, "scanned", "complete", []string{}, details, &scan, "", st.ggufModels}, nil
 	}
-	details["model_requests_sent"] = 0
-	return &AssetScanExecution{0, "scanned", "complete", []string{}, details, &scan, "", st.ggufModels}, nil
 }

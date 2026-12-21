@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -11,6 +12,12 @@ import (
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/contracts/timing"
+	"inferyard/internal/evidence"
+)
+
+const (
+	TokenSource            = "apply-template+tokenize:add_special,parse_special"
+	TokenBudgetsDefinition = "token-budgets.v2"
 )
 
 var (
@@ -19,9 +26,10 @@ var (
 	l05Limits            = []string{"sample_count_is_adjacent_block_intervals", "not_token_itl", "nearest_rank.phase2.v1"}
 	nonQualityCategories = []string{"performance", "svg"}
 	ThroughputLimits     = []string{"throughput_comparison_gate_pending", "serial_trial_no_concurrency"}
+	CacheLimitations     = []string{"includes_probe_and_warmup_history_not_independent_cases", "no_os_cache_or_causal_speedup_claim", "counts_are_engine_reported_not_retokenized_text"}
 
 	metricDefsOnce sync.Once
-	metricDefsMap  map[string]map[string]any
+	metricDefsMap  map[string]dict
 	metricDefsErr  error
 )
 
@@ -32,11 +40,7 @@ func MetricDefinitions() (map[string]map[string]any, error) {
 			metricDefsErr = err
 			return
 		}
-		defs := map[string]map[string]any{}
-		for _, m := range asMapSlice(doc["items"]) {
-			defs[asString(m["metric_id"])] = m
-		}
-		metricDefsMap = defs
+		metricDefsMap = indexMapsBy(asMapSlice(doc["items"]), "metric_id")
 	})
 	return metricDefsMap, metricDefsErr
 }
@@ -64,62 +68,46 @@ func NewObservations(run map[string]any, workloadID string, evRefs []map[string]
 	if err != nil {
 		return nil, err
 	}
-	return &Observations{run, workloadID, nonNilMapSlice(evRefs), complete, defs, []map[string]any{}}, nil
+	return &Observations{run, workloadID, nonNilSlice(evRefs), complete, defs, []dict{}}, nil
 }
 
 func (o *Observations) Add(code, statistic string, value any, opts ObservationOpts) map[string]any {
 	defn, lims, comparison := o.Definitions[code], slices.Clone(opts.Limits), opts.Comparison == nil || *opts.Comparison
-	if !o.Complete {
-		lims = append(lims, "incomplete_trial_subset_only")
-	}
-	kind := "measurement"
-	if strings.HasPrefix(code, "Q") {
-		kind = "scoring"
-	}
-	if asString(asMap(o.Run["definition_versions"])[kind]) != asString(defn["definition_version"]) {
-		lims, comparison = append(lims, "frozen_definition_differs_from_reducer"), false
-	}
-	if strings.HasPrefix(code, "L") {
-		lims, comparison = append(lims, "performance_comparison_gate_pending"), false
-	}
-	source, status := opts.Source, "derived"
-	if source == "" {
-		source = asString(defn["source"])
-	}
-	if opts.NotApplicable {
-		status = "not_applicable"
-	} else if value == nil {
-		status = "missing"
-	}
-	var missReason, numOut, denOut, startNS, endNS any
-	if value == nil {
-		missReason = opts.Reason
-		if missReason == "" {
-			missReason = "no_samples"
-		}
-	}
-	if opts.Numerator != nil {
-		numOut = *opts.Numerator
-	}
-	if opts.Denominator != nil {
-		denOut = *opts.Denominator
-	}
+	defMismatch := asString(asMap(o.Run["definition_versions"])[pick(strings.HasPrefix(code, "Q"), "scoring", "measurement")]) != asString(defn["definition_version"])
+	isLatency := strings.HasPrefix(code, "L")
+	lims = appendConds(lims,
+		condTag{!o.Complete, "incomplete_trial_subset_only"},
+		condTag{defMismatch, "frozen_definition_differs_from_reducer"},
+		condTag{isLatency, "performance_comparison_gate_pending"},
+	)
+	var startNS, endNS any
 	if opts.Interval != nil {
 		startNS, endNS = opts.Interval[0], opts.Interval[1]
 	}
-	item := map[string]any{
+	item := dict{
 		"schema_version": SchemaVersion, "metric_id": code, "definition_version": defn["definition_version"],
 		"run_id": o.Run["run_id"], "trial_id": o.Run["trial_id"], "request_id": strOrNil(opts.RequestID),
-		"group":     map[string]any{"workload_id": o.WorkloadID, "category": strOrNil(opts.Category), "error_category": nil},
+		"group":     dict{"workload_id": o.WorkloadID, "category": strOrNil(opts.Category), "error_category": nil},
 		"statistic": statistic, "value": normalizeScalar(value), "unit": defn["unit"], "layer": defn["layer"],
-		"source": source, "status": status, "missing_reason": missReason, "sample_count": opts.Count,
-		"numerator": numOut, "denominator": denOut, "excluded": opts.Excluded,
-		"sampled_start_ns": startNS, "sampled_end_ns": endNS, "coverage_ratio": nil,
-		"comparison_eligible": value != nil && o.Complete && comparison,
+		"source":         firstStr(opts.Source, asString(defn["source"])),
+		"status":         pick(opts.NotApplicable, "not_applicable", pick(value == nil, "missing", "derived")),
+		"missing_reason": pick[any](value == nil, firstStr(opts.Reason, "no_samples"), nil),
+		"sample_count":   opts.Count, "numerator": ptrVal(opts.Numerator), "denominator": ptrVal(opts.Denominator),
+		"excluded": opts.Excluded, "sampled_start_ns": startNS, "sampled_end_ns": endNS, "coverage_ratio": nil,
+		"comparison_eligible": value != nil && o.Complete && comparison && !defMismatch && !isLatency,
 		"limitations":         dedupeStrings(lims), "evidence_refs": o.Evidence,
 	}
 	o.Items = append(o.Items, item)
 	return item
+}
+
+func makeDist(n, excl int, minV, p50V, p95V, maxV any) dict {
+	return dict{
+		"sample_count": n, "excluded": excl, "min": minV, "p50": p50V, "p95": p95V, "max": maxV,
+		"quantile_method": "nearest_rank.phase2.v1",
+		"p95_reason":      pick[any](n < 20, "insufficient_samples", nil),
+		"p95_exploratory": n >= 20 && n < 100,
+	}
 }
 
 func Distribution(values []float64, excluded ...int) map[string]any {
@@ -129,163 +117,117 @@ func Distribution(values []float64, excluded ...int) map[string]any {
 	}
 	sort.Float64s(cp)
 	n := len(cp)
-	var minV, p50V, p95V, maxV, p95Reason any
+	var minV, p50V, p95V, maxV any
 	if n > 0 {
 		minV, p50V, maxV = cp[0], cp[int(math.Ceil(float64(n)*0.5))-1], cp[n-1]
 	}
 	if n >= 20 {
 		p95V = cp[int(math.Ceil(float64(n)*0.95))-1]
-	} else {
-		p95Reason = "insufficient_samples"
 	}
-	return map[string]any{
-		"sample_count": n, "excluded": excl, "min": minV, "p50": p50V, "p95": p95V, "max": maxV,
-		"quantile_method": "nearest_rank.phase2.v1", "p95_reason": p95Reason, "p95_exploratory": n >= 20 && n < 100,
-	}
+	return makeDist(n, excl, minV, p50V, p95V, maxV)
 }
 
-func distFromPrecomputed(count int64, minV, p50V, p95V, maxV any) map[string]any {
+func distFromPrecomputed(count int64, minV, p50V, p95V, maxV any) dict {
 	if count <= 0 {
 		return Distribution(nil)
 	}
-	var p95Out, p95Reason any
-	if count >= 20 {
-		if v, ok := strictFiniteFloat(p95V); ok {
-			p95Out = v
-		}
-	} else {
-		p95Reason = "insufficient_samples"
-	}
-	minF, _ := strictFiniteFloat(minV)
-	p50F, _ := strictFiniteFloat(p50V)
-	maxF, _ := strictFiniteFloat(maxV)
-	return map[string]any{
-		"sample_count": int(count), "excluded": 0, "min": minF, "p50": p50F, "p95": p95Out, "max": maxF,
-		"quantile_method": "nearest_rank.phase2.v1", "p95_reason": p95Reason, "p95_exploratory": count >= 20 && count < 100,
-	}
+	v, ok := strictFiniteFloat(p95V)
+	return makeDist(int(count), 0, floatOf(minV), floatOf(p50V), pick[any](count >= 20 && ok, v, nil), floatOf(maxV))
 }
 
 func RequestTiming(row map[string]any) map[string]any {
-	start, okS := strictInt(row["t_send_ns"])
-	end, okE := strictInt(row["t_terminal_ns"])
-	valid, res := okS && okE && start >= 0 && start <= end, map[string]any{}
-	for _, spec := range [][3]string{{"L01", "t_first_content_ns", "no_content_event"}, {"L02", "t_first_answer_ns", "no_answer_event"}, {"L03", "t_terminal_ns", "evidence_missing"}} {
-		rawObs := row[spec[1]]
-		obs, okO := strictInt(rawObs)
-		var val, reason any
-		if valid && okO && start <= obs && obs <= end {
-			val = float64(obs-start) / 1e6
-		} else if valid && rawObs == nil {
-			reason = spec[2]
-		} else {
-			reason = "invalid_timing"
-		}
-		res[spec[0]] = map[string]any{"value": val, "unit": "ms", "reason": reason}
+	start, end, okSE := intPair(row, "t_send_ns", "t_terminal_ns")
+	valid, res := okSE && start >= 0 && start <= end, dict{}
+	for _, spec := range [3][3]string{{"L01", "t_first_content_ns", "no_content_event"}, {"L02", "t_first_answer_ns", "no_answer_event"}, {"L03", "t_terminal_ns", "evidence_missing"}} {
+		obs, okO := strictInt(row[spec[1]])
+		ok := valid && okO && start <= obs && obs <= end
+		res[spec[0]] = dict{"value": pick[any](ok, float64(obs-start)/1e6, nil), "unit": "ms", "reason": pick[any](ok, nil, pick(valid && row[spec[1]] == nil, spec[2], "invalid_timing"))}
 	}
-	tokens, okT := strictInt(row["completion_tokens"])
-	var l04Val, l04Reason any
-	if valid && end > start && okT && tokens >= 0 && asString(row["token_source"]) == "endpoint.usage" && asString(row["token_scope"]) == "completion_tokens" {
-		l04Val = float64(tokens) * 1e9 / float64(end-start)
-	} else {
-		l04Reason = "usage_or_positive_duration_missing"
+	tokens, okT := validCompletionTokens(row)
+	okL04 := valid && end > start && okT
+	res["L04"] = dict{
+		"value": pick[any](okL04, float64(tokens)*1e9/float64(max(int64(1), end-start)), nil), "unit": "token/s",
+		"reason": pick[any](okL04, nil, "usage_or_positive_duration_missing"), "source": row["token_source"], "scope": row["token_scope"],
 	}
-	res["L04"] = map[string]any{"value": l04Val, "unit": "token/s", "reason": l04Reason, "source": row["token_source"], "scope": row["token_scope"]}
-
-	capture := row["arrival_capture"]
-	var l05Reason, l05Source any
-	if isTruthy(capture) {
-		l05Source = "decoded_delta"
-	}
-	intervals, l05Dist := []any{}, Distribution(nil)
-	if capture == nil {
+	capture, intervals, l05Dist := row["arrival_capture"], []any{}, Distribution(nil)
+	var l05Reason any
+	switch {
+	case capture == nil:
 		l05Reason = "evidence_missing"
-	} else if !isTruthy(asMap(capture)["streaming"]) {
+	case !isTruthy(asMap(capture)["streaming"]):
 		l05Reason = "not_streaming"
-	} else if bi := asMap(row["block_intervals"]); bi != nil {
-		if cnt, _ := strictInt(bi["count"]); cnt <= 0 {
+	case asMap(row["block_intervals"]) != nil:
+		bi := asMap(row["block_intervals"])
+		if cnt := intOf(bi["count"]); cnt <= 0 {
 			l05Reason = "insufficient_blocks"
 		} else {
 			l05Dist = distFromPrecomputed(cnt, bi["min_ms"], bi["p50_ms"], bi["p95_ms"], bi["max_ms"])
 		}
-	} else if arrivals := asMapSlice(row["block_arrivals"]); len(arrivals) < 2 {
+	case len(asMapSlice(row["block_arrivals"])) < 2:
 		l05Reason = "insufficient_blocks"
-	} else {
+	default:
+		arrivals := asMapSlice(row["block_arrivals"])
 		intervals, floats := make([]any, len(arrivals)-1), make([]float64, len(arrivals)-1)
 		for i := range len(arrivals) - 1 {
-			a, _ := strictInt(arrivals[i]["monotonic_ns"])
-			b, _ := strictInt(arrivals[i+1]["monotonic_ns"])
-			d := float64(b-a) / 1e6
+			d := float64(intOf(arrivals[i+1]["monotonic_ns"])-intOf(arrivals[i]["monotonic_ns"])) / 1e6
 			intervals[i], floats[i] = d, d
 		}
 		l05Dist = Distribution(floats)
 	}
-	res["L05"] = map[string]any{"unit": "ms", "reason": l05Reason, "intervals": intervals, "distribution": l05Dist, "source": l05Source}
-	for code, metric := range timing.EngineRates(row) {
-		res[code] = metric
-	}
+	res["L05"] = dict{"unit": "ms", "reason": l05Reason, "intervals": intervals, "distribution": l05Dist, "source": pick[any](isTruthy(capture), "decoded_delta", nil)}
+	maps.Copy(res, timing.EngineRates(row))
 	return res
 }
 
-func SummarizePerformance(requests []map[string]any) map[string]any {
-	byCat := map[string][]map[string]any{}
-	for _, r := range requests {
-		cat := fmtScalarStr(r["category"])
-		byCat[cat] = append(byCat[cat], r)
+func collectTimingVals(timings []dict, code string) ([]float64, map[string]int) {
+	vals, missing := make([]float64, 0, len(timings)), map[string]int{}
+	for _, t := range timings {
+		m := asMap(t[code])
+		if f, ok := strictFiniteFloat(m["value"]); m["value"] != nil && ok {
+			vals = append(vals, f)
+		}
+		if isTruthy(m["reason"]) {
+			missing[fmtScalarStr(m["reason"])]++
+		}
 	}
-	groups := make(map[string]any, len(byCat))
+	return vals, missing
+}
+
+func SummarizePerformance(requests []map[string]any) map[string]any {
+	byCat := groupMapsBy(requests, func(r dict) string { return fmtScalarStr(r["category"]) })
+	groups := make(dict, len(byCat))
 	for cat, rows := range byCat {
-		var completed, failed []map[string]any
-		for _, r := range rows {
-			if st := asString(r["execution_state"]); st == "completed" {
-				completed = append(completed, r)
-			} else if st == "failed" {
-				failed = append(failed, r)
-			}
-		}
-		timings := make([]map[string]any, len(completed))
-		for i, r := range completed {
-			timings[i] = RequestTiming(r)
-		}
-		metrics := map[string]any{}
+		completed := filterSlice(rows, func(r dict) bool { return asString(r["execution_state"]) == "completed" })
+		failed := filterSlice(rows, func(r dict) bool { return asString(r["execution_state"]) == "failed" })
+		timings := mapSlice(completed, RequestTiming)
+		metrics := dict{}
 		for _, code := range timingCodes {
-			vals, reasons := make([]float64, 0, len(timings)), map[string]any{}
-			for _, t := range timings {
-				m := asMap(t[code])
-				if f, ok := strictFiniteFloat(m["value"]); m["value"] != nil && ok {
-					vals = append(vals, f)
-				}
-				if isTruthy(m["reason"]) {
-					k := fmtScalarStr(m["reason"])
-					prev, _ := reasons[k].(int)
-					reasons[k] = prev + 1
-				}
+			vals, missing := collectTimingVals(timings, code)
+			reasons := make(dict, len(missing))
+			for k, v := range missing {
+				reasons[k] = v
 			}
 			out := Distribution(vals, len(rows)-len(vals))
-			out["unit"], out["missing_reasons"] = "ms", reasons
-			if code == "L04" || code == "L06" || code == "L07" {
-				out["unit"] = "token/s"
-			}
+			out["unit"], out["missing_reasons"] = pick(strIn(code, "L04", "L06", "L07"), "token/s", "ms"), reasons
 			metrics[code] = out
 		}
-		l05List := make([]map[string]any, len(completed))
+		l05List := make([]dict, len(completed))
 		for i, r := range completed {
 			entry := shallowCopyMap(asMap(timings[i]["L05"]))
 			entry["request_id"] = r["request_id"]
 			l05List[i] = entry
 		}
 		metrics["L05"] = l05List
-		timeoutCnt, failCats, failFirst := 0, map[string]any{}, make([]map[string]any, len(failed))
-		for i, r := range failed {
+		timeoutCnt, failCats := 0, dict{}
+		failFirst := mapSlice(failed, func(r dict) dict {
 			if asString(r["error_category"]) == "total_timeout" {
 				timeoutCnt++
 			}
-			k := fmtScalarStr(r["error_category"])
-			prev, _ := failCats[k].(int)
-			failCats[k] = prev + 1
+			incMap(failCats, fmtScalarStr(r["error_category"]))
 			tm := RequestTiming(r)
-			failFirst[i] = map[string]any{"request_id": r["request_id"], "L01": tm["L01"], "L02": tm["L02"]}
-		}
-		groups[cat] = map[string]any{
+			return dict{"request_id": r["request_id"], "L01": tm["L01"], "L02": tm["L02"]}
+		})
+		groups[cat] = dict{
 			"metrics": metrics, "planned": len(rows), "completed": len(completed), "failed": len(failed),
 			"timeout_count": timeoutCnt, "failure_categories": failCats, "failed_first_events": failFirst,
 		}
@@ -295,7 +237,7 @@ func SummarizePerformance(requests []map[string]any) map[string]any {
 
 func SummarizeQuality(cases, requests []map[string]any, complete bool) (map[string]any, error) {
 	type catCounts struct{ valid, passed, unscorable, excluded int }
-	byID, groups := make(map[string]map[string]any, len(cases)), map[string]*catCounts{}
+	byID, groups := make(map[string]dict, len(cases)), map[string]*catCounts{}
 	for _, c := range cases {
 		byID[asString(c["case_id"])] = c
 		if cat := fmtScalarStr(c["category"]); !slices.Contains(nonQualityCategories, cat) && groups[cat] == nil {
@@ -308,28 +250,22 @@ func SummarizeQuality(cases, requests []map[string]any, complete bool) (map[stri
 	seen, qualityComplete := map[string]bool{}, complete
 	for _, req := range requests {
 		cid := asString(req["case_id"])
-		if seen[cid] {
-			return nil, &ContractError{Field: "quality.requests", Reason: "duplicate case in a single trial"}
+		c, ok := byID[cid]
+		if seen[cid] || !ok {
+			return nil, &ContractError{Field: pick(seen[cid], "quality.requests", "quality.case_id"), Reason: pick(seen[cid], "duplicate case in a single trial", "unknown case")}
 		}
 		seen[cid] = true
-		c, ok := byID[cid]
-		if !ok {
-			return nil, &ContractError{Field: "quality.case_id", Reason: "unknown case"}
-		}
 		cat := asString(c["category"])
 		if slices.Contains(nonQualityCategories, cat) {
 			continue
 		}
 		g, st := groups[cat], asString(req["execution_state"])
-		if st != "completed" && st != "failed" {
+		if !strIn(st, "completed", "failed") {
 			g.excluded, qualityComplete = g.excluded+1, false
 			continue
 		}
 		g.valid++
-		var score map[string]any
-		if st == "completed" {
-			score, _ = req["score"].(map[string]any)
-		}
+		score := pick[dict](st == "completed", asMap(req["score"]), nil)
 		if score != nil {
 			if err := ValidateScoreDocument(score); err != nil {
 				return nil, err
@@ -340,33 +276,43 @@ func SummarizeQuality(cases, requests []map[string]any, complete bool) (map[stri
 		}
 		if st == "completed" && (score == nil || asString(score["quality_state"]) == "unscorable") {
 			g.unscorable, qualityComplete = g.unscorable+1, false
-		} else if score != nil && asString(score["quality_state"]) == "pass" {
+		} else if asString(score["quality_state"]) == "pass" {
 			g.passed++
 		}
 	}
 	for cid, c := range byID {
-		if !seen[cid] {
-			if cat := asString(c["category"]); !slices.Contains(nonQualityCategories, cat) {
-				groups[cat].excluded, qualityComplete = groups[cat].excluded+1, false
-			}
+		if cat := asString(c["category"]); !seen[cid] && !slices.Contains(nonQualityCategories, cat) {
+			groups[cat].excluded, qualityComplete = groups[cat].excluded+1, false
 		}
 	}
-	reason := ""
-	if !qualityComplete {
-		reason = "incomplete_run"
-	}
-	q01 := make(map[string]any, len(groups))
+	reason, q01 := pick(qualityComplete, "", "incomplete_run"), make(dict, len(groups))
 	for cat, g := range groups {
-		q01[cat] = map[string]any{"valid": g.valid, "passed": g.passed, "unscorable": g.unscorable, "excluded": g.excluded, "rate": Rate(g.passed, g.valid, g.excluded, reason)}
+		q01[cat] = dict{"valid": g.valid, "passed": g.passed, "unscorable": g.unscorable, "excluded": g.excluded, "rate": Rate(g.passed, g.valid, g.excluded, reason)}
 	}
-	q06, q07 := Rate(0, 0, 0, ""), Rate(0, 0, 0, "")
-	if g := asMap(q01["qa"]); g != nil {
-		q06 = asMap(g["rate"])
+	rateOf := func(cat string) dict {
+		if g := asMap(q01[cat]); g != nil {
+			return asMap(g["rate"])
+		}
+		return Rate(0, 0, 0, "")
 	}
-	if g := asMap(q01["math"]); g != nil {
-		q07 = asMap(g["rate"])
+	return dict{"Q01": q01, "Q06": rateOf("qa"), "Q07": rateOf("math")}, nil
+}
+
+func appendMissingLimits(lims []string, missing map[string]int) []string {
+	for _, k := range sortedKeys(missing) {
+		lims = append(lims, fmt.Sprintf("missing:%s:%d", k, missing[k]))
 	}
-	return map[string]any{"Q01": q01, "Q06": q06, "Q07": q07}, nil
+	return lims
+}
+
+func addDistObs(out *Observations, code, statPrefix string, stats dict, count, excluded int, baseReason, cat, src string, baseLims []string, nilWhenZero bool) {
+	for _, stat := range distStats {
+		lims := appendConds(slices.Clone(baseLims), condTag{stat == "p95" && asBool(stats["p95_exploratory"]), "exploratory_p95"})
+		miss := pick(stat == "p95" && count < 20 && (baseReason == "" || !nilWhenZero), "insufficient_samples", baseReason)
+		out.Add(code, statPrefix+stat, pick(!nilWhenZero || count > 0, stats[stat], nil), ObservationOpts{
+			Category: cat, Count: count, Excluded: excluded, Reason: miss, Source: src, Limits: lims,
+		})
+	}
 }
 
 func BuildObservations(run map[string]any, workloadID string, cases, requests, evRefs []map[string]any, complete, repeated bool) ([]map[string]any, error) {
@@ -374,34 +320,22 @@ func BuildObservations(run map[string]any, workloadID string, cases, requests, e
 	if err != nil {
 		return nil, err
 	}
-	byID, byCat := make(map[string]map[string]any, len(cases)), map[string][]map[string]any{}
-	for _, c := range cases {
-		byID[asString(c["case_id"])] = c
-	}
-	for _, r := range requests {
-		byCat[asString(r["category"])] = append(byCat[asString(r["category"])], r)
-	}
-	for _, cat := range sortedMapKeys(byCat) {
+	byID, byCat := indexMapsBy(cases, "case_id"), groupMapsBy(requests, func(r dict) string { return asString(r["category"]) })
+	for _, cat := range sortedKeys(byCat) {
 		rows := byCat[cat]
 		if !repeated && cat != "svg" {
 			if cat == "performance" {
 				out.Add("Q01", "whole_case_pass_rate", nil, ObservationOpts{Category: cat, Reason: "performance_task_without_quality_score", NotApplicable: true})
 			} else {
-				catCases := make([]map[string]any, len(rows))
-				for i, r := range rows {
-					catCases[i] = byID[asString(r["case_id"])]
-				}
-				quality, err := SummarizeQuality(catCases, rows, complete)
+				quality, err := SummarizeQuality(mapSlice(rows, func(r dict) dict { return byID[asString(r["case_id"])] }), rows, complete)
 				if err != nil {
 					return nil, err
 				}
 				rate := asMap(asMap(asMap(quality["Q01"])[cat])["rate"])
-				num, _ := strictInt(rate["numerator"])
-				den, _ := strictInt(rate["denominator"])
-				excl, _ := strictInt(rate["excluded"])
+				num, den := int(intOf(rate["numerator"])), int(intOf(rate["denominator"]))
 				out.Add("Q01", "pass_rate", rate["value"], ObservationOpts{
-					Category: cat, Count: int(den), Excluded: int(excl),
-					Numerator: intPtr(int(num)), Denominator: intPtr(int(den)), Reason: asString(rate["reason"]),
+					Category: cat, Count: den, Excluded: int(intOf(rate["excluded"])),
+					Numerator: &num, Denominator: &den, Reason: asString(rate["reason"]),
 				})
 			}
 		}
@@ -415,70 +349,30 @@ func BuildObservations(run map[string]any, workloadID string, cases, requests, e
 	return out.Items, nil
 }
 
-func addTimingObs(out *Observations, rows []map[string]any, cat string) {
-	type timedRow struct{ row, metrics map[string]any }
-	var timings []timedRow
-	for _, r := range rows {
-		if isTruthy(r["request_id"]) {
-			timings = append(timings, timedRow{r, RequestTiming(r)})
+func addTimingObs(out *Observations, rows []dict, cat string) {
+	var compTimings []dict
+	for _, row := range filterSlice(rows, func(r dict) bool { return isTruthy(r["request_id"]) }) {
+		tm, success := RequestTiming(row), asString(row["execution_state"]) == "completed"
+		if success {
+			compTimings = append(compTimings, tm)
 		}
-	}
-	for _, tr := range timings {
-		row, success, reqID := tr.row, asString(tr.row["execution_state"]) == "completed", asString(tr.row["request_id"])
 		var interval *[2]int64
-		if s, okS := strictInt(row["t_send_ns"]); okS && row["t_send_ns"] != nil && row["t_terminal_ns"] != nil {
-			if e, okE := strictInt(row["t_terminal_ns"]); okE {
-				interval = &[2]int64{s, e}
-			}
+		if s, e, ok := intPair(row, "t_send_ns", "t_terminal_ns"); ok {
+			interval = &[2]int64{s, e}
 		}
-		block, stats := asMap(tr.metrics["L05"]), asMap(asMap(tr.metrics["L05"])["distribution"])
-		sc, _ := strictInt(stats["sample_count"])
+		block, stats := asMap(tm["L05"]), asMap(asMap(tm["L05"])["distribution"])
+		sc := int(intOf(stats["sample_count"]))
 		for _, stat := range distStats {
-			reason := ""
-			if !success {
-				reason = "request_not_completed"
-			} else if br := asString(block["reason"]); br != "" {
-				reason = br
-			} else if stat == "p95" {
-				reason = asString(stats["p95_reason"])
-			}
-			var val any
-			if success {
-				val = stats[stat]
-			}
-			out.Add("L05", "within_request_"+stat, val, ObservationOpts{
-				Category: cat, RequestID: reqID, Count: int(sc), Reason: reason, Interval: interval, Source: "decoded_delta_arrivals", Limits: l05Limits,
+			reason := firstStr(pick(!success, "request_not_completed", ""), asString(block["reason"]), pick(stat == "p95", asString(stats["p95_reason"]), ""))
+			out.Add("L05", "within_request_"+stat, pick(success, stats[stat], nil), ObservationOpts{
+				Category: cat, RequestID: asString(row["request_id"]), Count: sc, Reason: reason, Interval: interval, Source: "decoded_delta_arrivals", Limits: l05Limits,
 			})
 		}
 	}
 	for _, code := range timingCodes {
-		vals, missing := []float64{}, map[string]int{}
-		for _, tr := range timings {
-			if asString(tr.row["execution_state"]) != "completed" {
-				continue
-			}
-			m := asMap(tr.metrics[code])
-			if f, ok := strictFiniteFloat(m["value"]); m["value"] != nil && ok {
-				vals = append(vals, f)
-			}
-			if r := asString(m["reason"]); r != "" {
-				missing[r]++
-			}
-		}
-		stats, baseLimits := Distribution(vals), []string{"nearest_rank.phase2.v1"}
-		for _, k := range sortedMapKeys(missing) {
-			baseLimits = append(baseLimits, fmt.Sprintf("missing:%s:%d", k, missing[k]))
-		}
-		for _, stat := range distStats {
-			reason, lims := "no_valid_completed_samples", slices.Clone(baseLimits)
-			if stat == "p95" && len(vals) < 20 {
-				reason = "insufficient_samples"
-			}
-			if stat == "p95" && asBool(stats["p95_exploratory"]) {
-				lims = append(lims, "exploratory_p95")
-			}
-			out.Add(code, stat, stats[stat], ObservationOpts{Category: cat, Count: len(vals), Excluded: len(rows) - len(vals), Reason: reason, Limits: lims})
-		}
+		vals, missing := collectTimingVals(compTimings, code)
+		addDistObs(out, code, "", Distribution(vals), len(vals), len(rows)-len(vals), "no_valid_completed_samples", cat, "",
+			appendMissingLimits([]string{"nearest_rank.phase2.v1"}, missing), false)
 	}
 }
 
@@ -494,101 +388,53 @@ func ThroughputObservations(inputs ThroughputInput, requests []map[string]any) (
 	if err != nil {
 		return nil, err
 	}
-	var minSend, maxTerm int64
-	hasSend, hasTerm, sent, anyNA, completed := false, false, 0, false, []map[string]any{}
+	var minSend, maxTerm *int64
+	var tokenSum int64
+	sent, anyNA, missingN, accepted, completedN, indet := 0, false, 0, 0, 0, map[string]int{}
+	maxMS := floatOf(inputs.Thresholds["e2e_latency_ms_max"])
 	for _, r := range requests {
 		if s, ok := strictInt(r["t_send_ns"]); ok {
 			sent++
-			if !hasSend || s < minSend {
-				minSend, hasSend = s, true
+			if minSend == nil || s < *minSend {
+				minSend = &s
 			}
 		}
-		if t, ok := strictInt(r["t_terminal_ns"]); ok && (!hasTerm || t > maxTerm) {
-			maxTerm, hasTerm = t, true
-		}
-		if asString(r["execution_state"]) == "completed" {
-			completed = append(completed, r)
+		if t, ok := strictInt(r["t_terminal_ns"]); ok {
+			updateMaxInt64(&maxTerm, t)
 		}
 		anyNA = anyNA || asString(r["quality_state"]) == "not_applicable"
-	}
-	var seconds *float64
-	winReason := ""
-	if !hasSend {
-		winReason = "no_formal_requests"
-	} else if !hasTerm || maxTerm <= minSend {
-		winReason = "terminal_window_unavailable"
-	} else {
-		sec := float64(maxTerm-minSend) / 1e9
-		seconds = &sec
-	}
-	var n01Val any
-	if seconds != nil && *seconds != 0 {
-		n01Val = float64(len(completed)) / *seconds
-	}
-	out.Add("N01", "requests_per_second", n01Val, ObservationOpts{Count: sent, Reason: winReason, Comparison: boolPtr(false), Limits: ThroughputLimits})
-
-	missingN, tokenSum := 0, int64(0)
-	for _, r := range completed {
-		if c, ok := strictInt(r["completion_tokens"]); ok && c >= 0 && asString(r["token_source"]) == "endpoint.usage" && asString(r["token_scope"]) == "completion_tokens" {
+		if asString(r["execution_state"]) != "completed" {
+			continue
+		}
+		completedN++
+		if c, ok := validCompletionTokens(r); ok {
 			tokenSum += c
 		} else {
 			missingN++
 		}
-	}
-	n04Reason, n04Lims := winReason, slices.Clone(ThroughputLimits)
-	if n04Reason == "" && missingN > 0 {
-		n04Reason = "output_token_counts_incomplete"
-	} else if n04Reason == "" && len(completed) == 0 {
-		n04Reason = "no_completed_requests"
-	}
-	if missingN > 0 {
-		n04Lims = append(n04Lims, "output_token_counts_incomplete")
-	}
-	var n04Val any
-	if n04Reason == "" {
-		n04Val = float64(tokenSum) / *seconds
-	}
-	out.Add("N04", "output_tokens_per_second", n04Val, ObservationOpts{
-		Count: len(completed) - missingN, Excluded: missingN, Reason: n04Reason,
-		Source: "endpoint.usage/completion_tokens_over_batch_window", Comparison: boolPtr(false), Limits: n04Lims,
-	})
-
-	accepted, indet := 0, map[string]int{}
-	if inputs.Thresholds != nil {
-		maxMS, _ := strictFiniteFloat(inputs.Thresholds["e2e_latency_ms_max"])
-		for _, row := range completed {
-			st := asString(row["quality_state"])
-			lat, hasLat := strictFiniteFloat(asMap(RequestTiming(row)["L03"])["value"])
-			if st == "fail" || (hasLat && lat > maxMS) {
-				continue
-			}
-			if st == "pass" && hasLat {
-				accepted++
-			} else if st == "pass" {
-				indet["latency_missing"]++
-			} else {
-				indet["quality_unscorable"]++
+		if inputs.Thresholds != nil {
+			st := asString(r["quality_state"])
+			if lat, hasLat := strictFiniteFloat(asMap(RequestTiming(r)["L03"])["value"]); st != "fail" && !(hasLat && lat > maxMS) {
+				if st == "pass" && hasLat {
+					accepted++
+				} else {
+					indet[pick(st == "pass", "latency_missing", "quality_unscorable")]++
+				}
 			}
 		}
 	}
-	n02Reason, n02Lims := winReason, slices.Clone(ThroughputLimits)
-	switch {
-	case n02Reason != "":
-	case anyNA:
-		n02Reason = "quality_not_applicable"
-	case inputs.Thresholds == nil:
-		n02Reason = "thresholds_not_preregistered"
-	case len(indet) > 0:
-		n02Reason = "goodput_indeterminable"
-	}
-	for _, k := range sortedMapKeys(indet) {
-		n02Lims = append(n02Lims, fmt.Sprintf("missing:%s:%d", k, indet[k]))
-	}
-	var n02Val any
-	if n02Reason == "" {
-		n02Val = float64(accepted) / *seconds
-	}
-	out.Add("N02", "goodput_per_second", n02Val, ObservationOpts{Count: sent, Reason: n02Reason, Comparison: boolPtr(false), Limits: n02Lims})
+	winReason := firstCond(condTag{minSend == nil, "no_formal_requests"}, condTag{maxTerm == nil || *maxTerm <= *minSend, "terminal_window_unavailable"})
+	seconds := float64(deref(maxTerm)-deref(minSend)) / 1e9
+	out.Add("N01", "requests_per_second", pick[any](winReason == "" && seconds != 0, float64(completedN)/seconds, nil),
+		ObservationOpts{Count: sent, Reason: winReason, Comparison: ptr(false), Limits: ThroughputLimits})
+	n04Reason := firstStr(winReason, pick(missingN > 0, "output_token_counts_incomplete", ""), pick(completedN == 0, "no_completed_requests", ""))
+	out.Add("N04", "output_tokens_per_second", pick[any](n04Reason == "", float64(tokenSum)/seconds, nil), ObservationOpts{
+		Count: completedN - missingN, Excluded: missingN, Reason: n04Reason, Source: "endpoint.usage/completion_tokens_over_batch_window", Comparison: ptr(false),
+		Limits: appendConds(slices.Clone(ThroughputLimits), condTag{missingN > 0, "output_token_counts_incomplete"}),
+	})
+	n02Reason := firstStr(winReason, pick(anyNA, "quality_not_applicable", ""), pick(inputs.Thresholds == nil, "thresholds_not_preregistered", ""), pick(len(indet) > 0, "goodput_indeterminable", ""))
+	out.Add("N02", "goodput_per_second", pick[any](n02Reason == "", float64(accepted)/seconds, nil),
+		ObservationOpts{Count: sent, Reason: n02Reason, Comparison: ptr(false), Limits: appendMissingLimits(slices.Clone(ThroughputLimits), indet)})
 	return out.Items, nil
 }
 
@@ -597,158 +443,105 @@ func InterTokenObservations(run map[string]any, workloadID string, requests, evR
 	if err != nil {
 		return nil, err
 	}
-	var pooled map[string]any
-	if len(pooledSummaries) > 0 && len(pooledSummaries[0]) > 0 {
+	var pooled dict
+	if len(pooledSummaries) > 0 {
 		if _, ok := pooledSummaries[0]["interval_count"]; ok {
 			pooled = pooledSummaries[0]
 		}
 	}
 	var reasons []string
 	var intervals []float64
-	var inlineDists []map[string]any
+	var inlineDists []dict
 	failed, hasZero, missing := 0, false, map[string]int{}
 	for _, r := range requests {
-		st := asString(r["execution_state"])
-		if st == "failed" {
-			failed++
-			continue
-		}
-		if st != "completed" {
+		if st := asString(r["execution_state"]); st != "completed" {
+			if st == "failed" {
+				failed++
+			}
 			continue
 		}
 		l05 := asMap(RequestTiming(r)["L05"])
 		reason := asString(l05["reason"])
 		reasons = append(reasons, reason)
-		if reason == "evidence_missing" {
-			missing["arrival_capture_missing"]++
-		} else if reason != "" {
-			missing[reason]++
+		if reason != "" {
+			missing[pick(reason == "evidence_missing", "arrival_capture_missing", reason)]++
 		}
-		if pooled == nil {
-			if rawIvs, ok := l05["intervals"].([]any); ok && len(rawIvs) > 0 {
-				for _, rv := range rawIvs {
-					f, _ := strictFiniteFloat(rv)
-					intervals, hasZero = append(intervals, f), hasZero || f == 0
-				}
-			} else if reason == "" {
-				if dist := asMap(l05["distribution"]); dist != nil {
-					if sc, ok := strictInt(dist["sample_count"]); ok && sc > 0 {
-						inlineDists = append(inlineDists, dist)
-					}
-				}
+		if pooled != nil {
+			continue
+		}
+		if rawIvs, ok := l05["intervals"].([]any); ok && len(rawIvs) > 0 {
+			for _, rv := range rawIvs {
+				f := floatOf(rv)
+				intervals, hasZero = append(intervals, f), hasZero || f == 0
 			}
+		} else if dist := asMap(l05["distribution"]); reason == "" && intOf(dist["sample_count"]) > 0 {
+			inlineDists = append(inlineDists, dist)
 		}
 	}
-	var stats map[string]any
-	var ivCount int
+	stats, ivCount := Distribution(nil), 0
 	switch {
 	case pooled != nil:
-		c64, _ := strictInt(pooled["interval_count"])
+		c64 := intOf(pooled["interval_count"])
 		ivCount, stats = int(c64), distFromPrecomputed(c64, pooled["min_ms"], pooled["p50_ms"], pooled["p95_ms"], pooled["max_ms"])
-		if mv, ok := strictFiniteFloat(pooled["min_ms"]); ivCount > 0 && ok && mv == 0 {
-			hasZero = true
-		}
+		mv, ok := strictFiniteFloat(pooled["min_ms"])
+		hasZero = hasZero || (ivCount > 0 && ok && mv == 0)
 	case len(intervals) > 0:
 		stats, ivCount = Distribution(intervals), len(intervals)
 	case len(inlineDists) == 1:
-		stats = inlineDists[0]
-		c64, _ := strictInt(stats["sample_count"])
-		ivCount = int(c64)
-		if mv, ok := strictFiniteFloat(stats["min"]); ok && mv == 0 {
-			hasZero = true
-		}
-	default:
-		stats = Distribution(nil)
+		stats, ivCount = inlineDists[0], int(intOf(inlineDists[0]["sample_count"]))
+		mv, ok := strictFiniteFloat(stats["min"])
+		hasZero = hasZero || (ok && mv == 0)
 	}
 	reason := ""
 	if ivCount == 0 {
-		if len(reasons) == 0 {
-			reason = "no_completed_requests"
-		} else {
-			var captured []string
-			for _, r := range reasons {
-				if r != "evidence_missing" {
-					captured = append(captured, r)
-				}
-			}
-			if len(captured) == 0 {
-				reason = "arrival_capture_missing"
-			} else if !slices.ContainsFunc(captured, func(r string) bool { return r != "not_streaming" }) {
-				reason = "not_streaming"
-			} else {
-				reason = "insufficient_blocks"
-			}
-		}
+		anyCaptured := slices.ContainsFunc(reasons, func(r string) bool { return r != "evidence_missing" })
+		anyOther := slices.ContainsFunc(reasons, func(r string) bool { return r != "evidence_missing" && r != "not_streaming" })
+		reason = pick(len(reasons) == 0, "no_completed_requests", pick(!anyCaptured, "arrival_capture_missing", pick(!anyOther, "not_streaming", "insufficient_blocks")))
 	}
-	baseLims := []string{"sample_unit_is_block_interval_not_request", "not_token_itl"}
-	if hasZero {
-		baseLims = append(baseLims, "arrival_timestamps_batched")
-	}
-	if failed > 0 {
-		baseLims = append(baseLims, fmt.Sprintf("missing:failed:%d", failed))
-	}
-	for _, k := range sortedMapKeys(missing) {
-		baseLims = append(baseLims, fmt.Sprintf("missing:%s:%d", k, missing[k]))
-	}
-	for _, stat := range distStats {
-		miss, lims := reason, slices.Clone(baseLims)
-		if reason == "" && stat == "p95" && ivCount < 20 {
-			miss = "insufficient_samples"
-		}
-		if stat == "p95" && asBool(stats["p95_exploratory"]) {
-			lims = append(lims, "exploratory_p95")
-		}
-		var val any
-		if ivCount > 0 {
-			val = stats[stat]
-		}
-		out.Add("L05", "pooled_"+stat, val, ObservationOpts{Count: ivCount, Reason: miss, Source: "decoded_delta_arrivals", Limits: lims})
-	}
+	baseLims := appendMissingLimits(appendConds([]string{"sample_unit_is_block_interval_not_request", "not_token_itl"},
+		condTag{hasZero, "arrival_timestamps_batched"}, condTag{failed > 0, fmt.Sprintf("missing:failed:%d", failed)},
+	), missing)
+	addDistObs(out, "L05", "pooled_", stats, ivCount, 0, reason, "", "decoded_delta_arrivals", baseLims, true)
 	return out.Items, nil
 }
 
 func pyIsSpace(r rune) bool {
 	return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) || r == 0x2028 || r == 0x2029
 }
-func trimThinkPrefix(text string) (body bool, tagOnly bool) {
+func trimThinkPrefix(text string) (body, tagOnly bool) {
 	const openTag, closeTag = "<think>", "</think>"
 	s := strings.TrimLeftFunc(text, pyIsSpace)
-	if s == "" || s == openTag {
+	switch {
+	case s == "" || s == openTag:
 		return false, true
-	}
-	if strings.HasPrefix(openTag, s) {
+	case strings.HasPrefix(openTag, s):
 		return false, false
-	}
-	if !strings.HasPrefix(s, openTag) {
+	case !strings.HasPrefix(s, openTag):
 		return true, false
 	}
 	after := strings.TrimLeftFunc(s[len(openTag):], pyIsSpace)
-	if after == "" || strings.TrimRightFunc(after, pyIsSpace) == closeTag {
+	switch {
+	case after == "" || strings.TrimRightFunc(after, pyIsSpace) == closeTag:
 		return false, true
-	}
-	if strings.HasPrefix(closeTag, after) {
+	case strings.HasPrefix(closeTag, after):
 		return false, false
-	}
-	if strings.HasPrefix(after, closeTag) {
+	case strings.HasPrefix(after, closeTag):
 		return strings.TrimLeftFunc(after[len(closeTag):], pyIsSpace) != "", false
+	default:
+		return true, false
 	}
-	return true, false
 }
 
 func FirstBodyTimes(events []map[string]any) map[string]int64 {
 	texts, found, pending := map[string]string{}, map[string]int64{}, map[string]int64{}
 	for _, ev := range events {
 		et, key := asString(ev["event_type"]), asString(ev["request_id"])
-		if (et != "content" && et != "reasoning") || key == "" {
+		if _, done := found[key]; !strIn(et, "content", "reasoning") || key == "" || done {
 			continue
 		}
-		if _, done := found[key]; done {
-			continue
-		}
-		ns, _ := strictInt(ev["monotonic_ns"])
+		ns := intOf(ev["monotonic_ns"])
 		texts[key] += asString(asMap(ev["data"])["text"])
-		body, tagOnly := trimThinkPrefix(texts[key])
-		if body {
+		if body, tagOnly := trimThinkPrefix(texts[key]); body {
 			found[key] = ns
 			delete(pending, key)
 		} else if _, has := pending[key]; !has && !tagOnly {
@@ -756,10 +549,8 @@ func FirstBodyTimes(events []map[string]any) map[string]int64 {
 		}
 	}
 	for k, ns := range pending {
-		if _, done := found[k]; !done {
-			if _, tagOnly := trimThinkPrefix(texts[k]); !tagOnly {
-				found[k] = ns
-			}
+		if _, tagOnly := trimThinkPrefix(texts[k]); !tagOnly {
+			found[k] = ns
 		}
 	}
 	return found
@@ -769,14 +560,423 @@ func AttachFirstBody(trial *TrialData, events []map[string]any) {
 	if trial == nil {
 		return
 	}
-	found, updated := FirstBodyTimes(events), make([]map[string]any, len(trial.Requests))
-	for i, row := range trial.Requests {
+	found := FirstBodyTimes(events)
+	trial.Requests = mapSlice(trial.Requests, func(row dict) dict {
 		cp := shallowCopyMap(row)
-		cp["t_first_body_ns"] = nil
-		if ns, ok := found[asString(row["request_id"])]; ok {
-			cp["t_first_body_ns"] = ns
-		}
-		updated[i] = cp
+		ns, ok := found[asString(row["request_id"])]
+		cp["t_first_body_ns"] = pick[any](ok, ns, nil)
+		return cp
+	})
+}
+
+func BindTokenCounts(selected []string, budgets any, outputBudget int64, source ...string) (map[string]map[string]any, error) {
+	if budgets == nil {
+		return map[string]dict{}, nil
 	}
-	trial.Requests = updated
+	src := TokenSource
+	if len(source) > 0 {
+		src = source[0]
+	}
+	m, ok := budgets.(dict)
+	def, okDef := asMap(m)["definition"].(string)
+	if !ok || !okDef {
+		return nil, &EvidenceError{Code: "invalid_artifact_version"}
+	}
+	if def != TokenBudgetsDefinition {
+		return nil, &UnsupportedFormatError{Artifact: "token-budgets", Found: def, Supported: []any{TokenBudgetsDefinition}}
+	}
+	entries, ok := sliceOfMaps(m["entries"])
+	if len(m) != 2 || !ok {
+		return nil, &EvidenceError{Code: "token_budget_definition_invalid"}
+	}
+	type pairKey struct {
+		phase, cid string
+		hasCID     bool
+	}
+	seen, formal, formalIDs := map[pairKey]bool{}, make([]dict, 0, len(selected)), make([]string, 0, len(selected))
+	for _, entry := range entries {
+		b, okB := entry["budget"].(dict)
+		phase, okP := entry["phase"].(string)
+		cs := asString(entry["case_id"])
+		if len(entry) != 3 || !okB || !okP || !strIn(phase, "probe", "warmup", "formal") || (phase == "formal" && cs == "") || (phase != "formal" && entry["case_id"] != nil) {
+			return nil, &EvidenceError{Code: "token_budget_entry_invalid"}
+		}
+		pk := pairKey{phase: phase, cid: cs, hasCID: phase == "formal"}
+		if seen[pk] {
+			return nil, &EvidenceError{Code: "token_budget_inventory_mismatch"}
+		}
+		seen[pk] = true
+		if phase == "formal" {
+			formal, formalIDs = append(formal, b), append(formalIDs, cs)
+		}
+	}
+	if !slices.Equal(formalIDs, selected) {
+		return nil, &EvidenceError{Code: "template_token_inventory_mismatch"}
+	}
+	res := map[string]dict{}
+	for i, cid := range selected {
+		b := formal[i]
+		if b == nil {
+			return nil, &EvidenceError{Code: "invalid_template_token_record"}
+		}
+		if inTok, outBud, okIO := intPair(b, "input_tokens", "output_budget"); asString(b["verification"]) == "verified" && asString(b["source"]) == src && okIO && inTok >= 0 && outBud == outputBudget && IsHex(b["template_prompt_sha256"], 64) {
+			res[cid] = dict{"actual_input_tokens": inTok, "template_prompt_sha256": asString(b["template_prompt_sha256"])}
+		}
+	}
+	return res, nil
+}
+
+func CheckInputTarget(workload map[string]any, selected []string, counts map[string]map[string]any) map[string]any {
+	target, tol := normalizeScalar(workload["input_target_tokens"]), intOf(workload["input_tolerance_tokens"])
+	if target == nil {
+		return dict{"status": "not_requested", "target_tokens": nil, "tolerance_tokens": tol, "cases": []dict{}}
+	}
+	targetInt, hasUnv, hasMis := intOf(target), false, false
+	cases := mapSlice(selected, func(cid string) dict {
+		var actual any
+		status := "unverified"
+		if n, okN := strictInt(asMap(counts[cid])["actual_input_tokens"]); okN {
+			diff := n - targetInt
+			actual, status = n, pick(diff >= -tol && diff <= tol, "matched", "mismatch")
+		}
+		hasUnv, hasMis = hasUnv || status == "unverified", hasMis || status == "mismatch"
+		return dict{"case_id": cid, "actual_input_tokens": actual, "status": status}
+	})
+	return dict{"status": pick(hasUnv, "unverified", pick(hasMis, "mismatch", "matched")), "target_tokens": target, "tolerance_tokens": tol, "cases": cases}
+}
+
+func SummarizeWindows(protocol map[string]any, caseOrder []string, startNS int64, requests []map[string]any) (map[string]any, error) {
+	width, dur := int64(floatOf(protocol["window_seconds"])*1e9), int64(floatOf(protocol["duration_seconds"])*1e9)
+	if err := firstEvidenceErr(
+		condTag{width <= 0 || dur <= 0 || len(caseOrder) == 0, "invalid_duration_window"},
+		condTag{hasDupStrings(caseOrder), "duplicate_duration_probe"},
+	); err != nil {
+		return nil, err
+	}
+	caseSet, reqIDs := toStrSet(caseOrder...), map[any]bool{}
+	for _, r := range requests {
+		if err := firstEvidenceErr(condTag{reqIDs[r["request_id"]], "duplicate_duration_attempt"}, condTag{!caseSet.has(asString(r["case_id"])), "unknown_duration_probe"}); err != nil {
+			return nil, err
+		}
+		reqIDs[r["request_id"]] = true
+	}
+	minComp, windows, baseline, idx := intOf(protocol["min_completed_per_case_per_window"]), []dict{}, dict{}, 0
+	for left := startNS; left < startNS+dur; left += width {
+		right := min(left+width, startNS+dur)
+		groups := mapSlice(caseOrder, func(cid string) dict {
+			cands, rows, failed, validExec, cross, execStates := 0, 0, 0, 0, 0, dict{}
+			var durs []any
+			for _, r := range requests {
+				tSend, okS := strictInt(r["t_send_ns"])
+				if asString(r["case_id"]) != cid || !okS || tSend < left || tSend >= right {
+					continue
+				}
+				cands++
+				st := asString(r["execution_state"])
+				incMap(execStates, st)
+				if st == "failed" {
+					failed, validExec = failed+1, validExec+1
+				} else if st == "completed" {
+					validExec++
+				}
+				if tTerm, okT := strictInt(r["t_terminal_ns"]); okT && tSend <= tTerm {
+					rows++
+					if st == "completed" {
+						durs = append(durs, tTerm-tSend)
+						if tTerm > right {
+							cross++
+						}
+					}
+				}
+			}
+			enough := int64(len(durs)) >= minComp
+			latency := pick[any](enough, pythonMedian(durs), nil)
+			if idx == 0 {
+				baseline[cid] = latency
+			}
+			ref := baseline[cid]
+			return dict{
+				"case_id": cid, "started": cands, "completed_in_send_cohort": len(durs),
+				"unfinished_or_invalid_timing": cands - rows, "cross_boundary_completed": cross,
+				"failed": failed, "valid_executed": validExec, "execution_states": execStates,
+				"median_latency_ns": latency, "baseline_latency_ns": ref,
+				"latency_drift_ratio":   pick[any](latency != nil && isTruthy(ref), floatOf(latency)/max(1e-300, floatOf(ref))-1.0, nil),
+				"latency_difference_ns": pick[any](latency != nil && ref != nil, subScalar(latency, ref), nil),
+				"missing_reason":        pick[any](!enough, "insufficient_completed_per_case", pick[any](!isTruthy(ref), "initial_window_baseline_unavailable", nil)),
+			}
+		})
+		windows, idx = append(windows, dict{"index": idx, "start_ns": left, "end_ns": right, "full_width": right-left == width, "cases": groups}), idx+1
+	}
+	return dict{
+		"windows": windows, "independent_cases": len(caseOrder),
+		"limitations": []string{"repeated_probes_are_not_independent_cases", "send_time_cohorts_include_full_cross_window_latency", "observed_latency_drift_is_not_causal_throttling_evidence"},
+	}, nil
+}
+
+func DurationSummary(protocol map[string]any, order []string, events, requests []map[string]any) (map[string]any, error) {
+	var starts, ends, admissions []dict
+	for _, e := range events {
+		switch asString(e["event_type"]) {
+		case "duration_started":
+			starts = append(starts, e)
+		case "duration_closed":
+			ends = append(ends, e)
+		case "request_started":
+			if asString(e["phase"]) == "formal" {
+				admissions = append(admissions, e)
+			}
+		}
+	}
+	if len(starts) > 1 || len(ends) > 1 || ((len(ends) > 0 || len(admissions) > 0) && len(starts) == 0) {
+		return nil, evidence.NewEvidenceError("invalid_duration_window_sequence")
+	}
+	if len(starts) == 0 {
+		return dict{"window_completed": false, "reason": "window_not_started", "windows": []dict{}}, nil
+	}
+	startEv, startData := starts[0], asMap(starts[0]["data"])
+	left, durNS, maxReq, startSeq := intOf(startData["start_ns"]), int64(floatOf(protocol["duration_seconds"])*1e9), intOf(protocol["max_requests"]), intOf(startEv["seq"])
+	deadline, drain := left+durNS, left+durNS+int64(floatOf(protocol["drain_timeout_seconds"])*1e9)
+	if err := firstEvidenceErr(
+		condTag{intOf(startEv["monotonic_ns"]) != left || intOf(startData["admission_deadline_ns"]) != deadline || intOf(startData["drain_deadline_ns"]) != drain || intOf(startData["request_limit"]) != maxReq, "duration_window_differs_from_protocol"},
+		condTag{int64(len(admissions)) > maxReq, "duration_request_limit_exceeded"},
+		condTag{slices.ContainsFunc(admissions, func(e dict) bool {
+			m := intOf(e["monotonic_ns"])
+			return intOf(e["seq"]) <= startSeq || m < left || m >= deadline
+		}), "duration_admission_outside_window"},
+	); err != nil {
+		return nil, err
+	}
+	winSum, err := SummarizeWindows(protocol, order, left, requests)
+	if err != nil {
+		return nil, err
+	}
+	res := dict{"admitted_requests": len(admissions), "window_completed": false, "reason": "window_close_missing"}
+	for k, v := range startData {
+		res[k] = normalizeScalar(v)
+	}
+	maps.Copy(res, winSum)
+	wins := asMapSlice(res["windows"])
+	res["probe_coverage_complete"] = len(wins) > 0 && !slices.ContainsFunc(wins, func(w dict) bool {
+		return slices.ContainsFunc(asMapSlice(w["cases"]), func(c dict) bool { return c["median_latency_ns"] == nil })
+	})
+	if len(ends) == 0 {
+		return res, nil
+	}
+	endEv, endData := ends[0], asMap(ends[0]["data"])
+	endSeq, closedNS, retReqs, compReqs := intOf(endEv["seq"]), intOf(endData["closed_ns"]), intOf(endData["returned_requests"]), intOf(endData["completed_requests"])
+	if endSeq <= startSeq || closedNS != intOf(endEv["monotonic_ns"]) || retReqs > int64(len(admissions)) || compReqs > retReqs ||
+		slices.ContainsFunc(admissions, func(e dict) bool { return intOf(e["seq"]) >= endSeq }) {
+		return nil, evidence.NewEvidenceError("invalid_duration_close")
+	}
+	reason := asString(endData["reason"])
+	res["reason"], res["closed_ns"] = reason, closedNS
+	if reason == "duration_elapsed" {
+		keys := make(map[any]bool, len(admissions))
+		for _, e := range admissions {
+			keys[e["request_id"]] = true
+		}
+		actualComp := int64(len(filterSlice(requests, func(r dict) bool { return asString(r["execution_state"]) == "completed" })))
+		allValid := !slices.ContainsFunc(requests, func(r dict) bool { return !strIn(asString(r["execution_state"]), "completed", "failed") })
+		if err := firstEvidenceErr(
+			condTag{slices.ContainsFunc(events, func(e dict) bool { return keys[e["request_id"]] && intOf(e["seq"]) >= endSeq }), "duration_response_after_close"},
+			condTag{closedNS < deadline || closedNS > drain || retReqs != int64(len(admissions)) || compReqs != actualComp || !allValid, "duration_success_without_complete_window"},
+		); err != nil {
+			return nil, err
+		}
+		res["window_completed"] = true
+	}
+	return res, nil
+}
+
+func ObserveCache(records []map[string]any, state string, buildVerified, requested bool) map[string]any {
+	final := filterSlice(records, func(r dict) bool { return asBool(r["final"]) })
+	var rec dict
+	if len(final) == 1 {
+		rec = final[0]
+	}
+	specBool, okSpec := rec["speculative"].(bool)
+	reason := firstCond(
+		condTag{state != "completed", "request_not_completed"},
+		condTag{!buildVerified, "engine_build_unverified"},
+		condTag{len(final) == 0, "final_engine_timings_missing"},
+		condTag{len(final) != 1, "ambiguous_engine_timings"},
+		condTag{asString(rec["definition"]) != timing.Definition, "engine_timing_definition_unknown"},
+		condTag{isTruthy(rec["missing_reason"]), asString(rec["missing_reason"])},
+		condTag{!okSpec || specBool, "speculative_timing_scope_unverified"},
+		condTag{!IsNonNegInt(rec["cache_n"], math.MaxInt64) || !IsNonNegInt(rec["prompt_n"], math.MaxInt64), "invalid_engine_counts"},
+	)
+	c, p, ok := intOf(rec["cache_n"]), intOf(rec["prompt_n"]), reason == ""
+	return dict{
+		"requested_reuse": requested, "cached_prompt_tokens": pick[any](ok, c, nil), "processed_prompt_tokens": pick[any](ok, p, nil),
+		"reuse_observed": pick[any](ok, c > 0, nil), "policy_consistent": pick[any](ok, requested || c == 0, nil),
+		"missing_reason": strOrNil(reason), "source": timing.Definition,
+	}
+}
+
+func CacheSeries(events []map[string]any, cfg map[string]any, requests []map[string]any, buildVerified bool) map[string]any {
+	var starts []dict
+	ends, timings := map[string]dict{}, map[string][]dict{}
+	for _, ev := range events {
+		switch asString(ev["event_type"]) {
+		case "request_started":
+			starts = append(starts, ev)
+		case "request_finished":
+			ends[asString(ev["request_id"])] = asMap(ev["data"])
+		case "engine_timings":
+			rid := asString(ev["request_id"])
+			timings[rid] = append(timings[rid], asMap(ev["data"]))
+		}
+	}
+	enabled, rows := asString(asMap(cfg["conditions"])["cache_policy"]) == "enabled", make([]dict, 0, len(starts)+len(requests))
+	addRow := func(recs []dict, st string, reqReuse bool, ord, rid, phase, cid any) {
+		row := ObserveCache(recs, st, buildVerified, reqReuse)
+		row["ordinal"], row["request_id"], row["phase"], row["case_id"], row["execution_state"] = ord, rid, phase, cid, st
+		rows = append(rows, row)
+	}
+	for i, ev := range starts {
+		rid := asString(ev["request_id"])
+		addRow(timings[rid], firstStr(asString(ends[rid]["execution_state"]), "unfinished"), enabled && i != 0, i+1, ev["request_id"], ev["phase"], asMap(ev["data"])["case_id"])
+	}
+	for _, req := range filterSlice(requests, func(r dict) bool { return asString(r["execution_state"]) == "not_executed" }) {
+		addRow(nil, "not_executed", enabled, nil, req["request_id"], "formal", req["case_id"])
+	}
+	knownCnt := len(filterSlice(rows, func(r dict) bool { return r["missing_reason"] == nil }))
+	anyIncons := slices.ContainsFunc(rows, func(r dict) bool { b, ok := r["policy_consistent"].(bool); return ok && !b })
+	var initNoReuse any
+	if len(starts) > 0 && rows[0]["missing_reason"] == nil {
+		initNoReuse = intOf(rows[0]["cached_prompt_tokens"]) == 0
+	}
+	return dict{
+		"definition": "observed_prefix_reuse_sequence.v1", "rows": rows, "planned_formal_requests": len(requests),
+		"started_requests": len(starts), "observed_requests": knownCnt, "missing_requests": len(rows) - knownCnt,
+		"policy_consistent":         pick[any](anyIncons, false, pick[any](len(rows) > 0 && knownCnt == len(rows), true, nil)),
+		"initial_no_reuse_observed": initNoReuse, "comparison_eligible": false, "limitations": slices.Clone(CacheLimitations),
+	}
+}
+
+func ComputeRepetitionMetrics(plan map[string]any, trials []*TrialData) ([]map[string]any, error) {
+	allPlanTrials := asMapSlice(plan["trials"])
+	trialIDs, seen := toStrSet(mapSlice(allPlanTrials, func(t dict) string { return asString(t["trial_id"]) })...), map[string]bool{}
+	for _, td := range trials {
+		if td == nil || td.Run == nil {
+			return nil, &EvidenceError{Code: "invalid_repetition_run_binding"}
+		}
+		rid, tid := asString(td.Run["run_id"]), asString(td.Run["trial_id"])
+		if seen[rid] || !trialIDs.has(tid) || !deepEqualJSON(td.Run["plan_sha256"], plan["plan_sha256"]) {
+			return nil, &EvidenceError{Code: "invalid_repetition_run_binding"}
+		}
+		seen[rid] = true
+	}
+	groups := []dict{}
+	for _, w := range asMapSlice(asMap(plan["experiment"])["workloads"]) {
+		if reps, okRep := strictInt(w["repeats"]); asString(asMap(w["protocol"])["kind"]) != "fixed" || !okRep || reps < 2 {
+			continue
+		}
+		planTrials := filterSlice(allPlanTrials, func(t dict) bool { return deepEqualJSON(t["workload_id"], w["workload_id"]) })
+		selected, byCase, reasons := make([]*TrialData, 0, len(planTrials)), make([]map[string]dict, 0, len(planTrials)), []string{}
+		for _, pt := range planTrials {
+			cands := filterSlice(trials, func(td *TrialData) bool {
+				return deepEqualJSON(td.Run["trial_id"], pt["trial_id"]) && asString(td.Run["relation"]) != "resume"
+			})
+			if len(cands) != 1 {
+				reasons, selected, byCase = append(reasons, "missing_or_ambiguous_repeat"), append(selected, nil), append(byCase, nil)
+				continue
+			}
+			td := cands[0]
+			selected, byCase = append(selected, td), append(byCase, indexMapsBy(td.Requests, "case_id"))
+			if asString(td.Summary["completeness"]) != "complete" {
+				reasons = append(reasons, "incomplete_repeat")
+			}
+			if !slices.Equal(mapSlice(td.Requests, func(r dict) string { return asString(r["case_id"]) }), stringSlice(pt["case_order"])) {
+				return nil, &EvidenceError{Code: "repetition_case_order_mismatch"}
+			}
+		}
+		cases := mapSlice(stringSlice(asMap(w["protocol"])["case_ids"]), func(cid string) dict {
+			qual, lat, allPass := make([]string, len(selected)), make([]any, len(selected)), true
+			var firstRow dict
+			for i, m := range byCase {
+				found := m[cid]
+				if found == nil {
+					qual[i], allPass = "missing", false
+					continue
+				}
+				if firstRow == nil {
+					firstRow = found
+				}
+				qual[i] = asString(found["quality_state"])
+				allPass = allPass && qual[i] == "pass"
+				if s, e, ok := intPair(found, "t_send_ns", "t_terminal_ns"); asString(found["execution_state"]) == "completed" && ok && e >= s {
+					lat[i] = float64(e-s) / 1e6
+				}
+			}
+			diffs := make([]any, len(lat))
+			if len(lat) > 0 && len(reasons) == 0 && lat[0] != nil {
+				if base, ok := strictFiniteFloat(lat[0]); ok {
+					for i, v := range lat {
+						if f, okF := strictFiniteFloat(v); v != nil && okF {
+							diffs[i] = f - base
+						}
+					}
+				}
+			}
+			return dict{
+				"case_id": cid, "quality_applicable": pick[any](firstRow != nil, !strIn(asString(firstRow["category"]), "performance", "svg"), nil),
+				"quality_by_repeat": qual, "all_repeats_passed": allPass, "latency_ms_by_repeat": lat, "paired_latency_difference_ms": diffs,
+			}
+		})
+		qCases, qNum, qReady := 0, 0, len(reasons) == 0
+		for _, c := range cases {
+			if c["quality_applicable"] != false {
+				qCases++
+				if asBool(c["all_repeats_passed"]) {
+					qNum++
+				}
+				qReady = qReady && !slices.ContainsFunc(stringSlice(c["quality_by_repeat"]), func(q string) bool { return !strIn(q, "pass", "fail") })
+			}
+		}
+		s03OK := qReady && qCases > 0
+		medians, ordered, allPresent := make([]any, len(planTrials)), make([]float64, 0, len(planTrials)), len(reasons) == 0 && len(planTrials) > 0
+		for i := range len(planTrials) {
+			vals, miss := make([]any, 0, len(cases)), len(cases) == 0
+			for _, c := range cases {
+				if lat := c["latency_ms_by_repeat"].([]any)[i]; lat == nil {
+					miss = true
+				} else {
+					vals = append(vals, lat)
+				}
+			}
+			m := pythonMedian(vals)
+			if mf, ok := strictFiniteFloat(m); !miss && len(vals) > 0 && ok {
+				medians[i], ordered = m, append(ordered, mf)
+			} else {
+				if !miss && len(vals) > 0 {
+					medians[i] = m
+				}
+				allPresent = false
+			}
+		}
+		var rangeVal, iqrVal any
+		s04OK := allPresent && len(ordered) > 0
+		if s04OK {
+			sort.Float64s(ordered)
+			rangeVal = ordered[len(ordered)-1] - ordered[0]
+			iqrVal = ordered[max(0, int(math.Ceil(float64(len(ordered))*0.75))-1)] - ordered[max(0, int(math.Ceil(float64(len(ordered))*0.25))-1)]
+		}
+		limSet := toStrSet("repeats_are_not_independent_cases", "observed_variation_not_population_confidence", "environment_comparison_gate_pending")
+		limSet.add(reasons...)
+		groups = append(groups, dict{
+			"workload_id": w["workload_id"], "expected_repeats": w["repeats"],
+			"run_ids": mapSlice(selected, func(td *TrialData) any {
+				if td == nil {
+					return nil
+				}
+				return td.Run["run_id"]
+			}),
+			"cases":       cases,
+			"S03":         dict{"numerator": pick[any](s03OK, qNum, nil), "denominator": qCases, "value": pick[any](s03OK, float64(qNum)/float64(max(1, qCases)), nil), "reason": pick[any](s03OK, nil, "incomplete_or_unscorable_repeat_group")},
+			"S04":         dict{"trial_medians_ms": medians, "range_ms": rangeVal, "iqr_ms": iqrVal, "reason": pick[any](s04OK, nil, "incomplete_or_unmatched_completed_cases"), "quantile_definition": "nearest_rank", "comparison_eligible": false},
+			"limitations": limSet.sorted(),
+		})
+	}
+	return groups, nil
 }

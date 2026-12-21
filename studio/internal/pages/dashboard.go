@@ -42,38 +42,20 @@ const (
 	refreshReports
 	refreshRegistry
 	refreshEngineVfy
-
 	refreshAll = refreshCore | refreshProgress | refreshHistory | refreshReports | refreshRegistry | refreshEngineVfy
 )
 
 var staticEventRefreshMasks = map[string]refreshMask{
-	"update.state": refreshNone, "env.state": refreshNone, "device.memory": refreshNone,
-	"services.memory": refreshNone, "engine.updates": refreshNone, "run.progress": refreshNone,
-	"run.resources": refreshNone, "download.progress": refreshNone, "engine.check": refreshNone,
-	"chat.updated": refreshNone, "cli_link.updated": refreshNone, "node.updated": refreshNone,
-	"node.switched": refreshNone, "node.download.updated": refreshNone, "node.engine_updates": refreshNone,
-	"node.job.updated": refreshNone, "node.pairing_requested": refreshNone, "node.pairing_resolved": refreshNone,
-	"node.service.exited": refreshNone, "node.service.updated": refreshNone, "node.tunnel.updated": refreshNone,
-	"remote_report.imported": refreshNone, "settings.updated": refreshCore, "services.state": refreshCore,
-	"gateway.state": refreshCore, "engine.state": refreshCore, "service.exited": refreshCore,
-	"service.exit_notice_cleared": refreshCore,
-	"device.updated":              refreshCore | refreshRegistry | refreshEngineVfy,
-	"assets.updated":              refreshCore | refreshRegistry | refreshEngineVfy,
-	"report.created":              refreshCore | refreshReports | refreshProgress,
-	"sweep.updated":               refreshCore | refreshHistory | refreshReports,
-	"run.cleaned":                 refreshCore | refreshHistory | refreshProgress,
-}
-
-func eventTaskState(data json.RawMessage) (string, bool) {
-	var p struct {
-		Task struct {
-			State string `json:"state"`
-		} `json:"task"`
-	}
-	if json.Unmarshal(data, &p) != nil {
-		return "", false
-	}
-	return p.Task.State, true
+	"update.state": refreshNone, "env.state": refreshNone, "device.memory": refreshNone, "services.memory": refreshNone,
+	"engine.updates": refreshNone, "run.progress": refreshNone, "run.resources": refreshNone, "download.progress": refreshNone,
+	"engine.check": refreshNone, "chat.updated": refreshNone, "cli_link.updated": refreshNone, "node.updated": refreshNone,
+	"node.switched": refreshNone, "node.download.updated": refreshNone, "node.engine_updates": refreshNone, "node.job.updated": refreshNone,
+	"node.pairing_requested": refreshNone, "node.pairing_resolved": refreshNone, "node.service.exited": refreshNone, "node.service.updated": refreshNone,
+	"node.tunnel.updated": refreshNone, "remote_report.imported": refreshNone, "settings.updated": refreshCore, "services.state": refreshCore,
+	"gateway.state": refreshCore, "engine.state": refreshCore, "service.exited": refreshCore, "service.exit_notice_cleared": refreshCore,
+	"device.updated": refreshCore | refreshRegistry | refreshEngineVfy, "assets.updated": refreshCore | refreshRegistry | refreshEngineVfy,
+	"report.created": refreshCore | refreshReports | refreshProgress, "sweep.updated": refreshCore | refreshHistory | refreshReports,
+	"run.cleaned": refreshCore | refreshHistory | refreshProgress,
 }
 
 func refreshMaskForEvent(event core.Event) (refreshMask, bool) {
@@ -83,27 +65,21 @@ func refreshMaskForEvent(event core.Event) (refreshMask, bool) {
 	if m, ok := staticEventRefreshMasks[event.Type]; ok {
 		return m, false
 	}
+	var p struct{ Task struct{ State string } }
+	ok, st := json.Unmarshal(event.Data, &p) == nil, ""
+	emitIf(ok, func() { st = p.Task.State })
 	switch event.Type {
 	case "download.state":
-		if state, ok := eventTaskState(event.Data); ok && state == "done" {
-			return refreshCore | refreshRegistry | refreshEngineVfy, false
-		}
-		return refreshNone, false
+		return pick(ok && st == "done", refreshCore|refreshRegistry|refreshEngineVfy, refreshNone), false
 	case "run.state":
-		if state, ok := eventTaskState(event.Data); ok && state != "" && !terminal(state) {
-			return refreshCore, false
-		}
-		return refreshCore | refreshHistory | refreshProgress, false
-	default:
-		return refreshCore | refreshProgress, false
+		return pick(ok && st != "" && !terminal(st), refreshCore, refreshCore|refreshHistory|refreshProgress), false
 	}
+	return refreshCore | refreshProgress, false
 }
-
-func refreshMaskFor(events []core.Event, reset bool) refreshMask {
+func refreshMaskFor(events []core.Event, reset bool) (mask refreshMask) {
 	if reset {
 		return refreshAll
 	}
-	var mask refreshMask
 	for _, ev := range events {
 		m, all := refreshMaskForEvent(ev)
 		if all {
@@ -111,21 +87,16 @@ func refreshMaskFor(events []core.Event, reset bool) refreshMask {
 		}
 		mask |= m
 	}
-	return mask
+	return
 }
-
 func human(code string) string {
 	if msg, ok := humanKnown(code); ok {
 		return msg
 	}
 	return l10n.TRf("err.unknown_code", "code", code)
 }
-func humanKnown(code string) (string, bool) { return humanKnownFor("", code) }
-
+func humanKnown(code string) (string, bool)                       { return humanKnownFor("", code) }
 func (s *viewState) guideWork(fn func() (string, *core.ApiError)) { s.guideWorkAs("", fn) }
-func (s *viewState) guideWorkWithRefresh(m refreshMask, fn func() (string, *core.ApiError)) {
-	s.guideWorkAsWithRefresh("", m, fn)
-}
 func (s *viewState) guideWorkAs(a string, fn func() (string, *core.ApiError)) {
 	s.guideWorkAsWithRefresh(a, refreshAll, fn)
 }
@@ -135,82 +106,70 @@ func (s *viewState) guideWorkAsWithRefresh(action string, mask refreshMask, fn f
 	}
 	s.workAsWithRefresh(action, mask, func() (string, *core.ApiError) {
 		msg, e := fn()
-		if e != nil {
-			mapped := *e
-			headline, matched := resolveErrorHeadline(e)
-			if matched && strings.TrimSpace(stringDetail(e.Details, "detail")) == "" && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details) {
-				details := cloneErrorDetails(e.Details)
-				details["detail"] = strings.TrimSpace(e.Message)
-				mapped.Details = details
-			}
-			mapped.Message = headline
-			return "", &mapped
+		if e == nil {
+			return msg, nil
 		}
-		return msg, nil
+		mapped, headline, matched := *e, "", false
+		headline, matched = resolveErrorHeadline(e)
+		emitIf(matched && strings.TrimSpace(stringDetail(e.Details, "detail")) == "" && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details), func() {
+			mapped.Details = cloneErrorDetails(e.Details)
+			mapped.Details["detail"] = strings.TrimSpace(e.Message)
+		})
+		mapped.Message = headline
+		return "", &mapped
 	})
 }
-
-func (s *viewState) feedback() {
-	t := design.TokensOf()
-	if s.failure != nil && s.failurePage != "" && s.failurePage != s.selected {
-		s.failure, s.failurePage = nil, ""
-		s.standalone.bannerRepairTarget = standaloneRepairTarget{}
+func (s *viewState) dashRunCancellable(action string, fn func(context.Context) (string, *core.ApiError)) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.taskCancel = cancel
+	s.guideWorkAs(action, func() (string, *core.ApiError) { defer cancel(); return fn(ctx) })
+}
+func dashSubscribeBus(bus *core.EventBus) (<-chan struct{}, func()) {
+	if bus == nil {
+		return nil, func() {}
 	}
-	collapseReveal("feedback-failure-banner", s.failure != nil && !s.stepOwnsError(s.failure), t.Space.Rel.Atomic, func() {
+	wake, unsub, _ := bus.Subscribe()
+	return wake, unsub
+}
+func (s *viewState) feedback() {
+	t, clearFailure := design.TokensOf(), func() { s.failure, s.failurePage, s.standalone.bannerRepairTarget = nil, "", standaloneRepairTarget{} }
+	emitIf(s.failure != nil && s.failurePage != "" && s.failurePage != s.selected, clearFailure)
+	ownsErr := false
+	if s.failure != nil && canonicalPageID(s.selected) == "benchmarks" && s.detailID == "" {
+		c := s.activeTaskFailure()
+		ownsErr = c != nil && c.Code == s.failure.Code && (c.Message == s.failure.Message || c.Message == "" || s.failure.Message == "")
+	}
+	collapseReveal("feedback-failure-banner", s.failure != nil && !ownsErr, t.Space.Rel.Atomic, func() {
 		errorRecoveryBannerInReveal(s.failure, func() {
-			if s.failure.Code == "workspace_artifact_unreadable" {
-				s.cleanWorkspaceArtifactsButton()
-			}
+			emitIf(s.failure.Code == "workspace_artifact_unreadable", s.cleanWorkspaceArtifactsButton)
 			s.mlxRepairErrorBannerAction(s.failure)
-			outlineIconButton(remixicon.X, tr("dashboard.feedback.close")).OnClick(func() {
-				s.failure, s.failurePage = nil, ""
-				s.standalone.bannerRepairTarget = standaloneRepairTarget{}
-				s.notify()
-			})
+			outlineIconButton(remixicon.X, tr("dashboard.feedback.close")).OnClick(s.withNotify(clearFailure))
 		})
 	})
 	collapseReveal("feedback-refresh-failure", s.showsRefreshFailure(), t.Space.Rel.Atomic, func() {
 		errorRecoveryBannerInReveal(s.refreshFailure, func() {
-			if refreshFailureCanCleanWorkspace(s.refreshFailure) {
-				s.cleanWorkspaceArtifactsButton()
-			}
-			refreshIconButton(tr("common.retry"), s.refreshing).OnClick(func() { s.refreshAction(); s.notify() })
-			outlineIconButton(remixicon.X, tr("dashboard.feedback.close")).OnClick(func() { s.refreshFailure = nil; s.notify() })
+			emitIf(s.refreshFailure != nil && (s.refreshFailure.Code == "workspace_artifact_unreadable" || s.refreshFailure.Code == "cli_blocked"), s.cleanWorkspaceArtifactsButton)
+			refreshIconButton(tr("common.retry"), s.refreshing).OnClick(s.withNotify(s.refreshAction))
+			outlineIconButton(remixicon.X, tr("dashboard.feedback.close")).OnClick(s.withNotify(func() { s.refreshFailure = nil }))
 		})
 	})
 	s.environmentStrip()
 }
-
 func (s *viewState) showsRefreshFailure() bool {
 	return s.failure == nil && s.refreshFailure != nil && !s.remoteView() && canonicalPageID(s.selected) == "benchmarks" && s.detailID == ""
 }
-
-func refreshFailureCanCleanWorkspace(e *core.ApiError) bool {
-	return e != nil && (e.Code == "workspace_artifact_unreadable" || e.Code == "cli_blocked")
-}
-
 func reasoningModeFromSettings(v core.SettingsResponse) string {
 	return effectiveSettingValue(v.Effective.ReasoningMode, v.Settings.ReasoningMode, core.NormalizeReasoningMode)
 }
-
 func (s *viewState) effectiveReasoningMode() string {
-	if strings.TrimSpace(s.reasoningMode) != "" {
-		return core.NormalizeReasoningMode(s.reasoningMode)
-	}
-	return reasoningModeFromSettings(s.settings)
+	return pick(strings.TrimSpace(s.reasoningMode) != "", core.NormalizeReasoningMode(s.reasoningMode), reasoningModeFromSettings(s.settings))
 }
-
 func (s *viewState) loadReasoningSettings(v core.SettingsResponse) {
-	if !s.reasoningModePersist.saving {
-		s.reasoningMode = reasoningModeFromSettings(v)
-	}
+	emitIf(!s.reasoningModePersist.saving, func() { s.reasoningMode = reasoningModeFromSettings(v) })
 }
-
 func reasoningModeSummaryLabelFor(mode string) string {
 	return tr(pick(core.NormalizeReasoningMode(mode) == core.ReasoningModeOn, "dashboard.exec.thinking_on", "dashboard.exec.thinking_none"))
 }
-func reasoningModeSummaryLabel(mode string) string { return reasoningModeSummaryLabelFor(mode) }
-
 func taskThinkingBadge(task core.RunTask) (string, design.StateKind, bool) {
 	if strings.TrimSpace(task.ReasoningMode) == "" {
 		return "", design.StateNeutral, false
@@ -219,70 +178,48 @@ func taskThinkingBadge(task core.RunTask) (string, design.StateKind, bool) {
 	return trf("dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(mode)), pick(mode == core.ReasoningModeOn, design.StateInfo, design.StateNeutral), true
 }
 
-type reasoningToggleKey struct{ setting bool }
 type reasoningToggleState struct {
 	val  bool
 	seen string
 }
 
 func (s *viewState) syncReasoningToggle(setting bool, prev string, onToggle func(string)) *bool {
-	st := pageWindowState(reasoningToggleKey{setting: setting}, func() reasoningToggleState {
-		return reasoningToggleState{val: prev == core.ReasoningModeOn, seen: prev}
-	})
-	if st == nil {
-		st = &reasoningToggleState{val: prev == core.ReasoningModeOn, seen: prev}
-	}
-	if st.seen != prev {
+	type key struct{ setting bool }
+	st := pageStateOr(key{setting}, func() reasoningToggleState { return reasoningToggleState{prev == core.ReasoningModeOn, prev} })
+	emitIf(st.seen != prev, func() {
 		st.val, st.seen = prev == core.ReasoningModeOn, prev
-		if c := ui.Current(); c != nil {
-			c.Post(notifyActiveView)
-		}
-	}
-	bindSignal(&st.val, true, func(on bool) {
-		next := pick(on, core.ReasoningModeOn, core.ReasoningModeOff)
-		st.seen = next
-		onToggle(next)
+		emitIf(ui.Current() != nil, func() { ui.Current().Post(notifyActiveView) })
 	})
+	bindSignal(&st.val, true, func(on bool) { st.seen = pick(on, core.ReasoningModeOn, core.ReasoningModeOff); onToggle(st.seen) })
 	return &st.val
 }
-
 func (s *viewState) benchmarkReasoningView() {
-	collapseReveal("benchmark-reasoning-mode", s.engine != "", design.TokensOf().Space.Rel.Atomic, func() { s.reasoningModeView() })
+	collapseReveal("benchmark-reasoning-mode", s.engine != "", design.TokensOf().Space.Rel.Atomic, s.reasoningModeView)
 }
-
 func (s *viewState) reasoningModeView() {
-	val := s.syncReasoningToggle(false, s.effectiveReasoningMode(), func(next string) { s.reasoningMode = next })
-	labeledCheckboxRow(tr("dashboard.candidate.reasoning_mode_switch"), tr("dashboard.candidate.reasoning_mode_hint"), val)
+	labeledCheckboxRow(tr("dashboard.candidate.reasoning_mode_switch"), tr("dashboard.candidate.reasoning_mode_hint"), s.syncReasoningToggle(false, s.effectiveReasoningMode(), func(next string) { s.reasoningMode = next }))
 }
-
 func (s *viewState) reasoningModeSettingRow() {
-	val := s.syncReasoningToggle(true, reasoningModeFromSettings(s.settings), s.changeReasoningMode)
-	labeledSwitchRow(tr("dashboard.candidate.reasoning_mode"), tr("dashboard.candidate.reasoning_mode_hint"), tr("dashboard.candidate.reasoning_mode_switch"), val)
-}
-
-func (s *viewState) changeReasoningMode(mode string) {
-	prev, next := s.effectiveReasoningMode(), core.NormalizeReasoningMode(mode)
-	if next == prev {
-		return
-	}
-	apply := func(sv, ev string) {
-		s.reasoningMode, s.settings.Settings.ReasoningMode, s.settings.Effective.ReasoningMode = ev, sv, ev
-	}
-	apply(next, next)
-	s.reasoningModePersist.persist(s, settingPersistSpec[string]{
-		key: "reasoning_mode", value: next, fallback: prev,
-		apply: func(resp core.SettingsResponse) {
-			apply(resp.Settings.ReasoningMode, reasoningModeFromSettings(resp))
-			s.bumpSettingsEpoch()
-		},
-		rollback: func(last *core.SettingsResponse, fb string) {
-			if last != nil {
-				fb = reasoningModeFromSettings(*last)
-			}
-			apply(fb, fb)
-			s.bumpSettingsEpoch()
-		},
+	val := s.syncReasoningToggle(true, reasoningModeFromSettings(s.settings), func(mode string) {
+		prev, next := s.effectiveReasoningMode(), core.NormalizeReasoningMode(mode)
+		if next == prev {
+			return
+		}
+		apply := func(sv, ev string, bump bool) {
+			s.reasoningMode, s.settings.Settings.ReasoningMode, s.settings.Effective.ReasoningMode = ev, sv, ev
+			emitIf(bump, s.bumpSettingsEpoch)
+		}
+		apply(next, next, false)
+		s.reasoningModePersist.persist(s, settingPersistSpec[string]{
+			key: "reasoning_mode", value: next, fallback: prev,
+			apply: func(r core.SettingsResponse) { apply(r.Settings.ReasoningMode, reasoningModeFromSettings(r), true) },
+			rollback: func(last *core.SettingsResponse, fb string) {
+				emitIf(last != nil, func() { fb = reasoningModeFromSettings(*last) })
+				apply(fb, fb, true)
+			},
+		})
 	})
+	labeledSwitchRow(tr("dashboard.candidate.reasoning_mode"), tr("dashboard.candidate.reasoning_mode_hint"), tr("dashboard.candidate.reasoning_mode_switch"), val)
 }
 
 // --- Workflow State Machine & Dashboard View ---
@@ -294,33 +231,27 @@ type dashboardSnapshot struct {
 	failure                          *core.ApiError
 }
 
-func (s *viewState) readDashboard(p *inferyard.WorkspaceProgress) dashboardSnapshot {
-	var res dashboardSnapshot
+func (s *viewState) readDashboard(p *inferyard.WorkspaceProgress) (res dashboardSnapshot) {
 	if p == nil {
-		return res
+		return
 	}
 	for _, b := range p.Bundles {
 		if b.Phase == "run_complete" {
 			continue
 		}
-		res.candidate = emptyText(b.CandidatePath)
-		if res.candidate == "" && b.BoundPath != nil {
-			res.candidate = filepath.Join(*b.BoundPath, "config.toml")
-		}
-		if res.candidate == "" {
-			break
-		}
-		res.startup, res.failure = s.service.StartupCached(res.candidate)
-		res.candidateInvalid = res.failure != nil
-		if b.BoundPath != nil && res.failure == nil {
-			alive, e := s.service.BindingAlive(*b.BoundPath)
-			res.stale, res.unknown, res.failure = !alive && e == nil, e != nil, e
-		}
+		res.candidate = cmp.Or(emptyText(b.CandidatePath), pick(b.BoundPath != nil, func() string { return filepath.Join(*b.BoundPath, "config.toml") }, func() string { return "" })())
+		emitIf(res.candidate != "", func() {
+			res.startup, res.failure = s.service.StartupCached(res.candidate)
+			res.candidateInvalid = res.failure != nil
+			emitIf(b.BoundPath != nil && res.failure == nil, func() {
+				alive, e := s.service.BindingAlive(*b.BoundPath)
+				res.stale, res.unknown, res.failure = !alive && e == nil, e != nil, e
+			})
+		})
 		break
 	}
-	return res
+	return
 }
-
 func (s *viewState) ensureManualProcesses() {
 	if s.service == nil || s.processesLoading || (!s.processesLoadedAt.IsZero() && time.Since(s.processesLoadedAt) < 3*time.Second) {
 		return
@@ -332,375 +263,182 @@ func (s *viewState) ensureManualProcesses() {
 		return
 	}
 	s.processesLoading = true
-	svc, ctx := s.service, s.ctx
 	go func() {
-		procs, err := svc.Processes(ctx)
+		procs, err := s.service.Processes(s.ctx)
 		s.updateView(func() {
 			s.processesLoading, s.processesLoadedAt = false, time.Now()
-			if err == nil {
-				s.processes = procs
-			}
+			emitIf(err == nil, func() { s.processes = procs })
 		})
 	}()
 }
-
 func (s *viewState) applyDashboard(v dashboardSnapshot, e *core.ApiError) {
-	if e == nil {
-		e = v.failure
-	}
-	s.refreshFailure = e
-	if s.initDir == "" {
-		s.initDir = emptyText(s.ready.Workspace.Path)
-	}
-	if v.candidate != s.candidate {
+	s.refreshFailure, s.initDir = cmp.Or(e, v.failure), cmp.Or(s.initDir, emptyText(s.ready.Workspace.Path))
+	emitIf(v.candidate != s.candidate, func() {
 		s.process, s.processesLoadedAt, s.candidate, s.bindEndpoint = "", time.Time{}, v.candidate, ""
 		var host, port string
 		for i := 0; i+1 < len(v.startup.Args); i++ {
-			if v.startup.Args[i] == "--host" {
-				host = v.startup.Args[i+1]
-			} else if v.startup.Args[i] == "--port" {
-				port = v.startup.Args[i+1]
-			}
+			emitIf(v.startup.Args[i] == "--host", func() { host = v.startup.Args[i+1] })
+			emitIf(v.startup.Args[i] == "--port", func() { port = v.startup.Args[i+1] })
 		}
-		if host != "" && port != "" {
-			s.bindEndpoint = "http://" + net.JoinHostPort(host, port)
-		}
-	}
+		emitIf(host != "" && port != "", func() { s.bindEndpoint = "http://" + net.JoinHostPort(host, port) })
+	})
 	s.startup, s.bindingStale, s.candidateInvalid = v.startup, v.stale, v.candidateInvalid
 }
 
+var dashStageStepMap = map[string]int{"device_check": 1, "prepare_candidate": 2, "bind": 3, "run": 4, "resume": 4, "report": 5, "done": 6}
+
 func (w *viewState) step() int {
 	if w.task.stage != "" && !(w.task.stage == "done" && w.running() != nil) {
-		switch w.task.stage {
-		case "prepare_candidate":
-			if w.localEngine() == nil && !w.skipsLegacyDevicePreflight() && w.progress != nil && w.progress.DevicePreflight.Status == "missing" {
-				return 1
-			}
-			return 2
-		case "bind":
-			return 3
-		case "run":
-			return 4
-		case "report":
-			return 5
-		case "done":
-			return 6
+		if w.task.stage == "prepare_candidate" {
+			return pick(w.localEngine() == nil && !w.skipsLegacyDevicePreflight() && w.progress != nil && w.progress.DevicePreflight.Status == "missing", 1, 2)
+		}
+		if st, ok := dashStageStepMap[w.task.stage]; ok {
+			return st
 		}
 	}
-	if w.running() != nil {
+	switch {
+	case w.running() != nil:
 		return 4
-	}
-	if w.binding || w.bindingPhase() {
+	case w.binding || w.bindingPhase():
 		return 3
-	}
-	if w.progress == nil {
+	case w.progress == nil:
 		return 0
-	}
-	if w.progress.DefaultScopeComplete {
+	case w.progress.DefaultScopeComplete:
 		return 6
-	}
-	switch w.progress.NextAction {
-	case "device_check":
+	case w.progress.NextAction == "device_check":
 		return pick(w.skipsLegacyDevicePreflight(), 2, 1)
-	case "prepare_candidate":
-		return 2
-	case "bind":
-		return 3
-	case "run", "resume":
-		return 4
-	case "done":
-		return 6
-	default:
-		return 5
 	}
+	return cmp.Or(dashStageStepMap[w.progress.NextAction], 5)
 }
-
 func (s *viewState) engineFailureKey() string {
 	if s.engineState.State != "failed" {
 		return ""
 	}
 	code := ""
-	if s.engineState.Error != nil {
-		code = s.engineState.Error.Code
-	}
+	emitIf(s.engineState.Error != nil, func() { code = s.engineState.Error.Code })
 	return fmt.Sprintf("%s|%d|%s|%s", s.engineState.State, s.engineState.Pid, s.engineState.Endpoint, code)
 }
-
-func (s *viewState) engineFailureBlocks() bool {
-	k := s.engineFailureKey()
-	return k != "" && k != s.engineFailureCleared
-}
-
 func (s *viewState) stepDiagnosis() (*core.ApiError, bool) {
 	step := s.step()
 	if step < 2 || step > 4 {
 		return nil, false
 	}
-	if s.bindFailure != nil {
-		return s.bindFailure, true
+	if c := cmp.Or(s.bindFailure, s.task.failure); c != nil {
+		return c, true
 	}
-	if s.task.failure != nil {
-		return s.task.failure, true
-	}
-	if step >= 3 && s.engineFailureBlocks() {
+	if k := s.engineFailureKey(); step >= 3 && k != "" && k != s.engineFailureCleared {
 		return s.engineState.Error, true
 	}
 	return nil, false
 }
-
 func (s *viewState) stepFailed() bool                  { _, f := s.stepDiagnosis(); return f }
 func (s *viewState) activeTaskFailure() *core.ApiError { c, _ := s.stepDiagnosis(); return c }
-
-func (s *viewState) stepOwnsError(e *core.ApiError) bool {
-	if e == nil || canonicalPageID(s.selected) != "benchmarks" || s.detailID != "" {
-		return false
-	}
-	cause, _ := s.stepDiagnosis()
-	return cause != nil && cause.Code == e.Code && (cause.Message == e.Message || cause.Message == "" || e.Message == "")
-}
-
-func (s *viewState) stepOwnsTaskError(task core.RunTask) bool {
-	if task.Error == nil || canonicalPageID(s.selected) != "benchmarks" || s.detailID != "" {
-		return false
-	}
-	cause, failed := s.stepDiagnosis()
-	return failed && cause != nil && cause.Code == task.Error.Code && terminal(task.State)
-}
-
-func (s *viewState) dashboardTaskNotices() []core.RunTask {
-	active := s.running() != nil || s.isPreparingBenchmark()
-	var notices []core.RunTask
+func (s *viewState) dashboardTaskNotices() (notices []core.RunTask) {
+	active, cause, failed := s.running() != nil || s.isPreparingBenchmark(), (*core.ApiError)(nil), false
+	emitIf(canonicalPageID(s.selected) == "benchmarks" && s.detailID == "", func() { cause, failed = s.stepDiagnosis() })
 	for _, task := range s.tasks {
 		if task.Kind == "context_speed" || emptyText(task.RunPath) != "" || (task.Queued && task.Bundle != nil && task.Error == nil) {
 			continue
 		}
-		if (task.State == "failed" || (terminal(task.State) && task.Error != nil)) && (active || s.supersededTask(task)) {
+		superseded := false
+		if bundle := emptyText(task.Bundle); bundle != "" {
+			if cur := s.currentRoundTask(bundle); !s.busy && s.task.stage != "" && cur != nil && cur.TaskId != task.TaskId {
+				superseded = true
+			} else if created, err := time.Parse(time.RFC3339Nano, task.CreatedAt); err == nil {
+				superseded = slices.ContainsFunc(s.tasks, func(o core.RunTask) bool {
+					stamp, err := time.Parse(time.RFC3339Nano, o.CreatedAt)
+					return o.Kind != "context_speed" && emptyText(o.Bundle) == bundle && err == nil && stamp.After(created)
+				})
+			}
+		}
+		if ((task.State == "failed" || (terminal(task.State) && task.Error != nil)) && (active || superseded)) || (task.Error != nil && failed && cause != nil && cause.Code == task.Error.Code && terminal(task.State)) {
 			continue
 		}
-		if !s.stepOwnsTaskError(task) {
-			notices = append(notices, task)
-		}
+		notices = append(notices, task)
 	}
-	return notices
+	return
 }
-
-func (s *viewState) supersededTask(task core.RunTask) bool {
-	bundle := emptyText(task.Bundle)
-	if !s.busy && s.task.stage != "" && bundle != "" {
-		if cur := s.currentRoundTask(bundle); cur != nil && cur.TaskId != task.TaskId {
-			return true
-		}
-	}
-	created, err := time.Parse(time.RFC3339Nano, task.CreatedAt)
-	if bundle == "" || err != nil {
-		return false
-	}
-	return slices.ContainsFunc(s.tasks, func(o core.RunTask) bool {
-		if o.Kind == "context_speed" || emptyText(o.Bundle) != bundle {
-			return false
-		}
-		stamp, err := time.Parse(time.RFC3339Nano, o.CreatedAt)
-		return err == nil && stamp.After(created)
-	})
-}
-
 func (s *viewState) dashboardView() {
 	if s.activeSpeedCurrent() != nil {
 		s.speedTaskView()
 		return
 	}
 	if s.newTaskPending {
-		host := ui.Column().Key("new-task-pending").Style(style.Width(style.Fill), style.MinHeight(240), sizeHeightTransition())
-		show := delayedVisible(host, "new-task-pending", true)
-		host.Children(func() {
-			if show {
+		host := ui.Column().Key("new-task-pending").Style(wFill, style.MinHeight(240), sizeHeightTransition())
+		emitIf(delayedVisible(host, "new-task-pending", true), func() {
+			host.Children(func() {
 				card(tr("dashboard.cancelling.title"), func() {
 					ui.Text(tr("dashboard.cancelling.body")).Style(style.TextColor(style.Palette.TextMuted))
 					progressBar(-1, tr("dashboard.cancelling.progress"))
 				})
-			}
+			})
 		})
 		return
 	}
-	if s.needsTaskAssets() {
+	if a := registryTaskAssets(s.registry); s.preparingTask() && (!a.model || !a.engine) {
 		s.taskAssetsView()
 		return
 	}
 	t := design.TokensOf()
 	s.workflowView()
 	collapseReveal("dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Space.Rel.Atomic, func() {
-		noticeBanner(noticeBannerOptions{
-			Key: "dashboard-retry-notice", Kind: design.StateWarning, Message: tr("dashboard.retry.completed_kept"), NoTransition: true,
+		noticeBanner(noticeBannerOptions{Key: "dashboard-retry-notice", Kind: design.StateWarning, Message: tr("dashboard.retry.completed_kept"), NoTransition: true,
 			Actions: func() {
-				primaryIconButton(remixicon.RotateCw, tr("dashboard.retry.button")).OnClick(func() { s.retryBenchmark(); s.notify() })
-			},
-		})
+				primaryIconButton(remixicon.RotateCw, tr("dashboard.retry.button")).OnClick(s.withNotify(s.retryBenchmark))
+			}})
 	})
 	notices := s.dashboardTaskNotices()
 	collapseReveal("dashboard-task-notices", len(notices) > 0, t.Space.Rel.Atomic, func() {
 		for _, task := range notices {
-			ui.Column().Key("dashboard-task-notice-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-				ui.Text(taskLabel(task))
-				errorRecoveryBannerInReveal(task.Error, nil)
-			})
+			keyCol("dashboard-task-notice-"+task.TaskId, t.Space.Rel.Atomic, func() { ui.Text(taskLabel(task)); errorRecoveryBannerInReveal(task.Error, nil) })
 		}
 	})
 	s.inlineRunDetailView()
 }
-
 func workflowStepMeta(current, total int, failed bool) (string, design.StateKind) {
-	if current >= total {
-		return fmt.Sprintf("%d / %d", total, total), design.StateSuccess
-	}
-	return fmt.Sprintf("%d / %d", min(total, max(1, current+1)), total), pick(failed, design.StateDanger, design.StateActive)
+	return pick(current >= total, fmt.Sprintf("%d / %d", total, total), fmt.Sprintf("%d / %d", min(total, max(1, current+1)), total)), pick(current >= total, design.StateSuccess, pick(failed, design.StateDanger, design.StateActive))
 }
-
 func (s *viewState) benchmarkWorkflowSteps() ([]design.WorkflowStepItem, int, bool, string, design.StateKind) {
 	step, failed := s.step(), s.stepFailed()
 	stepText, stepKind := workflowStepMeta(step, 6, failed)
-	bindSummary := s.engineState.Endpoint
-	if s.engineState.Pid > 0 && s.engineState.Endpoint != "" {
-		bindSummary = fmt.Sprintf("PID %d · %s", s.engineState.Pid, s.engineState.Endpoint)
-	}
-	items := []design.WorkflowStepItem{
+	bindSummary := pick(s.engineState.Pid > 0 && s.engineState.Endpoint != "", fmt.Sprintf("PID %d · %s", s.engineState.Pid, s.engineState.Endpoint), s.engineState.Endpoint)
+	return []design.WorkflowStepItem{
 		{Label: tr("common.stage.prepare")}, {Label: tr("dashboard.stage.device_check")},
 		{Label: tr("dashboard.stage.configure"), Summary: joinParts(appendNonEmpty(nil, s.model, s.engine))},
 		{Label: tr("common.stage.bind"), Summary: bindSummary}, {Label: tr("common.stage.run")}, {Label: tr("common.report")},
-	}
-	return items, step, failed, stepText, stepKind
+	}, step, failed, stepText, stepKind
 }
-
 func speedWorkflowSteps(current int, failed bool, r *speedTask) ([]design.WorkflowStepItem, string, design.StateKind) {
 	stepText, stepKind := workflowStepMeta(current, 5, failed)
 	var cfg, meas string
 	if r != nil {
 		cfg = fmt.Sprintf("%s · %s", r.model, speedContext(r.context))
-		if r.completed > 0 {
-			meas = trf("speed.task.completed_count", "completed", r.completed)
-		}
+		emitIf(r.completed > 0, func() { meas = trf("speed.task.completed_count", "completed", r.completed) })
 	}
 	return []design.WorkflowStepItem{
 		{Label: tr("common.stage.prepare"), Summary: cfg}, {Label: tr("common.stage.bind")},
 		{Label: tr("speed.step.plan")}, {Label: tr("speed.step.measure"), Summary: meas}, {Label: tr("speed.step.read")},
 	}, stepText, stepKind
 }
-
-func (s *viewState) currentStageProgress(action string) design.WorkflowProgressInfo {
-	if s.isPreparingBenchmark() {
-		return design.WorkflowProgressInfo{Active: true, Value: -1, AriaLabel: tr("sidebar.status.queue_preparing")}
-	}
-	if action == "bind" && s.engineState.State == "starting" {
-		return design.WorkflowProgressInfo{Active: true, Value: -1, AriaLabel: tr("dashboard.service.starting_progress")}
-	}
-	if task := s.running(); task != nil && (action == "run" || action == "resume") {
-		val, pct, p := -1.0, "", s.runProgress
-		if p != nil && p.Total != nil && *p.Total > 0 && (p.Done > 0 || p.CurrentCaseId != nil) {
-			if val = progressValue(p.Done, p.Total); val >= 0 {
-				pct = fmt.Sprintf("%.0f%%", val*100)
-			}
-		}
-		return design.WorkflowProgressInfo{Active: true, Static: task.State == "cancelling", Value: val, PercentLabel: pct, AriaLabel: tr("dashboard.run.progress_bar_label")}
-	}
-	return design.WorkflowProgressInfo{}
-}
-
-func (s *viewState) stageAction() string {
-	action := ""
-	if s.progress != nil {
-		action = pick(s.progress.DefaultScopeComplete, "done", s.progress.NextAction)
-	}
-	if s.running() != nil {
-		action = "run"
-	}
-	if s.binding || s.bindingPhase() {
-		action = "bind"
-	}
-	if s.task.stage != "" && !(s.task.stage == "done" && s.running() != nil) {
-		action = s.task.stage
-		if action == "prepare_candidate" && s.localEngine() == nil && !s.skipsLegacyDevicePreflight() && s.progress != nil && s.progress.DevicePreflight.Status == "missing" {
-			action = "device_check"
-		}
-	}
-	if action == "device_check" && s.skipsLegacyDevicePreflight() {
-		return "prepare_candidate"
-	}
-	return action
-}
-
-func (s *viewState) stageHandlesFailure(action string) bool {
-	switch action {
-	case "prepare_candidate":
-		return s.task.failure != nil && !s.isPreparingBenchmark()
-	case "bind":
-		return s.stepFailed()
-	case "run", "resume":
-		return s.stepFailed() && (s.running() == nil || s.serviceCardVisible())
-	default:
-		return false
-	}
-}
-
-func bundlePhaseKind(phase string) design.StateKind {
-	switch phase {
-	case "run_complete":
-		return design.StateSuccess
-	case "run_incomplete":
-		return design.StateWarning
-	default:
-		return design.StateNeutral
-	}
-}
-
-func (s *viewState) serviceCardVisible() bool {
-	if s.running() != nil || (s.task.stage != "" && s.task.failure == nil) {
-		return false
-	}
-	b := s.bindTarget()
-	return b != nil && !blockedPlan(*b) && (b.CandidatePath != nil || b.BoundPath != nil)
-}
-
-func (s *viewState) failedBundles() map[string]bool {
-	failed := map[string]bool{}
-	if !s.stepFailed() {
-		return failed
-	}
-	var names []string
-	switch {
-	case s.failedBundle != "":
-		names = []string{s.failedBundle}
-	case s.active() != nil:
-		names = []string{s.active().Bundle}
-	default:
-		names = s.task.bundles
-	}
-	for _, n := range names {
-		failed[n] = true
-	}
-	for _, b := range s.taskBundles() {
-		if b.Phase == "run_complete" {
-			delete(failed, b.Bundle)
-		}
-	}
-	return failed
-}
-
-func (s *viewState) isPreparingBenchmark() bool {
-	return s.task.failure == nil && (s.probingReuse || (s.busy && s.busyAction == "prepare-benchmark" && s.task.stage == "prepare_candidate"))
-}
-
 func (s *viewState) workflowView() {
-	action := s.stageAction()
+	action := ""
+	emitIf(s.progress != nil, func() { action = pick(s.progress.DefaultScopeComplete, "done", s.progress.NextAction) })
+	emitIf(s.running() != nil, func() { action = "run" })
+	emitIf(s.binding || s.bindingPhase(), func() { action = "bind" })
+	emitIf(s.task.stage != "" && !(s.task.stage == "done" && s.running() != nil), func() {
+		action = pick(s.task.stage == "prepare_candidate" && s.localEngine() == nil && !s.skipsLegacyDevicePreflight() && s.progress != nil && s.progress.DevicePreflight.Status == "missing", "device_check", s.task.stage)
+	})
+	action = pick(action == "device_check" && s.skipsLegacyDevicePreflight(), "prepare_candidate", action)
 	configuring := action == "prepare_candidate" && !s.isPreparingBenchmark()
 	speedTab, sweepTab := configuring && s.speed != nil && s.speed.selected, configuring && s.speed != nil && s.speed.sweep
-	altMode := speedTab || sweepTab
+	altMode, rowLabel, stepCount := speedTab || sweepTab, tr("dashboard.progress.row_label"), ""
 	var (
-		steps               []design.WorkflowStepItem
-		current             int
-		failed              bool
-		stepCount, rowLabel = "", tr("dashboard.progress.row_label")
-		stepKind            design.StateKind
-		modeSwitch, subHdr  func()
-		prog                design.WorkflowProgressInfo
+		steps              []design.WorkflowStepItem
+		current            int
+		failed             bool
+		stepKind           design.StateKind
+		modeSwitch, subHdr func()
+		prog               design.WorkflowProgressInfo
 	)
 	switch {
 	case speedTab:
@@ -711,29 +449,50 @@ func (s *viewState) workflowView() {
 	case s.progress != nil:
 		steps, current, failed, stepCount, stepKind = s.benchmarkWorkflowSteps()
 	}
-	if configuring && s.speed != nil {
-		modeSwitch = func() { s.speedTypeSwitch() }
-	}
-	if !altMode && !configuring && s.progress != nil {
-		if bundles := s.taskBundles(); len(bundles) > 1 || (len(bundles) == 1 && (s.running() == nil || action != "run")) {
+	emitIf(configuring && s.speed != nil, func() { modeSwitch = func() { s.speedTypeSwitch() } })
+	if !altMode {
+		if bundles := s.taskBundles(); !configuring && s.progress != nil && (len(bundles) > 1 || (len(bundles) == 1 && (s.running() == nil || action != "run"))) {
 			subHdr = func() {
-				failedMap := s.failedBundles()
+				failedMap, t, loc := s.failedBundles(), design.TokensOf(), design.ContextLocale()
+				suffixes := make([]string, 0, len(dashBundleStateSamples)+len(dashBundleKeySamples))
+				for _, st := range dashBundleStateSamples {
+					suffixes = append(suffixes, " · "+stateLabelFor(loc, st))
+				}
+				for _, k := range dashBundleKeySamples {
+					suffixes = append(suffixes, " · "+l10n.T(loc, k))
+				}
 				for _, b := range bundles {
-					minW := bundleStatusBadgeMinWidth(b.Bundle)
-					if task := s.liveBundleTask(b.Bundle); task != nil {
-						badge(b.Bundle+" · "+taskLabel(*task), pick(task.Queued && task.State == "starting", design.StateNeutral, design.StateActive), badgeOptions{Style: badgeDot}).Style(style.MinWidth(minW))
-					} else if failedMap[b.Bundle] {
-						badge(trf("dashboard.bundle.failed_badge", "bundle", b.Bundle), design.StateDanger, badgeOptions{Style: badgeDot}).Style(style.MinWidth(minW))
-					} else {
-						badge(b.Bundle+" · "+stateLabel(b.Phase), bundlePhaseKind(b.Phase), badgeOptions{Style: badgeDot}).Style(style.MinWidth(minW))
+					samples := make([]string, len(suffixes)+1)
+					for i, sf := range suffixes {
+						samples[i] = b.Bundle + sf
 					}
+					samples[len(suffixes)] = trf("dashboard.bundle.failed_badge", "bundle", b.Bundle)
+					minW := min(dotBadgeMinWidth(t.Type.Caption, 14+t.Space.Rel.Atomic, samples...), max(float32(180), estimatedContentWidth()*0.45))
+					lbl, kind := b.Bundle+" · "+stateLabel(b.Phase), bundlePhaseKind(b.Phase)
+					if task := s.liveBundleTask(b.Bundle); task != nil {
+						lbl, kind = b.Bundle+" · "+taskLabel(*task), pick(task.Queued && task.State == "starting", design.StateNeutral, design.StateActive)
+					} else if failedMap[b.Bundle] {
+						lbl, kind = samples[len(suffixes)], design.StateDanger
+					}
+					badge(lbl, kind, badgeOptions{Style: badgeDot}).Style(style.MinWidth(minW))
 				}
 			}
 		}
+		switch {
+		case s.isPreparingBenchmark():
+			prog = design.WorkflowProgressInfo{Active: true, Value: -1, AriaLabel: tr("sidebar.status.queue_preparing")}
+		case action == "bind" && s.engineState.State == "starting":
+			prog = design.WorkflowProgressInfo{Active: true, Value: -1, AriaLabel: tr("dashboard.service.starting_progress")}
+		case s.running() != nil && (action == "run" || action == "resume"):
+			task, val, pct, p := s.running(), -1.0, "", s.runProgress
+			emitIf(p != nil && p.Total != nil && *p.Total > 0 && (p.Done > 0 || p.CurrentCaseId != nil), func() {
+				val = progressValue(p.Done, p.Total)
+				emitIf(val >= 0, func() { pct = fmt.Sprintf("%.0f%%", val*100) })
+			})
+			prog = design.WorkflowProgressInfo{Active: true, Static: task.State == "cancelling", Value: val, PercentLabel: pct, AriaLabel: tr("dashboard.run.progress_bar_label")}
+		}
 	}
-	if !altMode {
-		prog = s.currentStageProgress(action)
-	}
+	stageHandles := (action == "prepare_candidate" && s.task.failure != nil && !s.isPreparingBenchmark()) || (action == "bind" && s.stepFailed()) || ((action == "run" || action == "resume") && s.stepFailed() && (s.running() == nil || s.serviceCardVisible()))
 	pipelineCard(design.PipelineCardOptions{
 		Key: "workspace-progress-card", ModeSwitch: modeSwitch, Steps: steps, Current: current, Failed: failed,
 		RowLabel: rowLabel, StepCount: stepCount, StepKind: stepKind, Progress: prog, SubHeader: subHdr,
@@ -741,53 +500,91 @@ func (s *viewState) workflowView() {
 			if !altMode && s.progress != nil {
 				failedMap := s.failedBundles()
 				for _, b := range s.taskBundles() {
-					show := s.liveBundleTask(b.Bundle) == nil && !failedMap[b.Bundle] && b.BlockedReason != nil && !(*b.BlockedReason == "no_local_model" && s.availableTaskAssets().model && s.preparingTask())
+					show := s.liveBundleTask(b.Bundle) == nil && !failedMap[b.Bundle] && b.BlockedReason != nil && !(*b.BlockedReason == "no_local_model" && registryTaskAssets(s.registry).model && s.preparingTask())
 					compactNoticeReveal("stage-alert-blocked-"+b.Bundle, show, 0, pick(b.Phase == "run_incomplete", design.StateWarning, design.StateDanger), pick(show, human(emptyText(b.BlockedReason)), ""))
 				}
-				showAborted := (s.task.failure != nil || s.bindFailure != nil) && !s.stageHandlesFailure(action)
-				code := ""
-				if showAborted {
-					if cause, _ := s.stepDiagnosis(); cause != nil {
-						code = cause.Code
-					}
-				}
-				compactNoticeReveal("stage-alert-aborted", showAborted, 0, design.StateDanger, pick(showAborted, trf("dashboard.task.aborted", "reason", human(code)), ""))
+				showAborted, cause := (s.task.failure != nil || s.bindFailure != nil) && !stageHandles, s.activeTaskFailure()
+				compactNoticeReveal("stage-alert-aborted", showAborted, 0, design.StateDanger, pick(showAborted, trf("dashboard.task.aborted", "reason", human(pick(cause != nil, func() string { return cause.Code }, func() string { return "" })())), ""))
 			}
 			s.renderStageBody(action, embedBar)
 		},
 	})
 }
+func (s *viewState) failedBundles() map[string]bool {
+	failed := map[string]bool{}
+	if !s.stepFailed() {
+		return failed
+	}
+	names := s.task.bundles
+	if s.failedBundle != "" {
+		names = []string{s.failedBundle}
+	} else if act := s.active(); act != nil {
+		names = []string{act.Bundle}
+	}
+	for _, n := range names {
+		failed[n] = true
+	}
+	for _, b := range s.taskBundles() {
+		emitIf(b.Phase == "run_complete", func() { delete(failed, b.Bundle) })
+	}
+	return failed
+}
+func bundlePhaseKind(phase string) design.StateKind {
+	return pick(phase == "run_complete", design.StateSuccess, pick(phase == "run_incomplete", design.StateWarning, design.StateNeutral))
+}
+func (s *viewState) serviceCardVisible() bool {
+	b := s.bindTarget()
+	return s.running() == nil && !(s.task.stage != "" && s.task.failure == nil) && b != nil && !blockedPlan(*b) && (b.CandidatePath != nil || b.BoundPath != nil)
+}
+func (s *viewState) isPreparingBenchmark() bool {
+	return s.task.failure == nil && (s.probingReuse || (s.busy && s.busyAction == "prepare-benchmark" && s.task.stage == "prepare_candidate"))
+}
+
+var (
+	dashBundleStateSamples = []string{"run_complete", "run_incomplete", "bound_missing", "running", "starting", "cancelling"}
+	dashBundleKeySamples   = []string{"common.task.queued", "common.task.exit.blocked", "common.task.exit.incomplete", "common.task.exit.tool_error", "common.task.prep.switching_service", "common.task.prep.starting_engine", "common.task.prep.binding"}
+)
 
 func (s *viewState) renderStageBody(action string, embedBar bool) {
 	t := design.TokensOf()
 	switch action {
 	case "device_check":
-		s.checkWorkspaceDevice()
+		emitIf(s.progress != nil && s.progress.DevicePreflight.Status == "missing" && !s.busy && s.ready.CLI.Status == "ok" && !(s.preparingTask() && (!registryTaskAssets(s.registry).model || !registryTaskAssets(s.registry).engine)) && s.service != nil && s.deviceChecked != s.progress.Workspace, func() {
+			s.deviceChecked = s.progress.Workspace
+			req := core.WizardRequest{Command: s.nextCommand()}
+			s.guideWork(func() (string, *core.ApiError) {
+				r, e := s.service.WizardExecute(s.ctx, req)
+				if e != nil || (r.ExitCode == 2 && len(r.Limitations) == 1 && r.Limitations[0] == "no_local_model") {
+					return "", e
+				}
+				var apiErr *core.ApiError
+				if r.ExitCode != 0 {
+					apiErr = wizardFailure(r)
+				}
+				return pick(r.ExitCode == 0, l10n.TR("dashboard.toast.device_check_done"), ""), apiErr
+			})
+		})
 		hWrap(t.Space.Rel.Tight, func() {
-			ui.Text(tr("dashboard.device_check.running")).Style(style.Grow(1), style.MinWidth(0))
-			outlineIconButton(remixicon.Cpu, tr("dashboard.device_check.open_device")).OnClick(func() { s.openOverviewHardwareDetails(); s.navigateTo("overview", ""); s.notify() })
+			ui.Text(tr("dashboard.device_check.running")).Style(growMin0)
+			outlineIconButton(remixicon.Cpu, tr("dashboard.device_check.open_device")).OnClick(s.withNotify(func() { s.openOverviewHardwareDetails(); s.navigateTo("overview", "") }))
 		})
 	case "prepare_candidate":
 		if s.isPreparingBenchmark() {
-			ui.Column().Key("preparing-benchmark-card").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			keyCol("preparing-benchmark-card", t.Space.Rel.Tight, func() {
 				hWrap(t.Space.Rel.Tight, func() {
-					if s.model != "" {
-						ui.Row().Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+					emitIf(s.model != "", func() {
+						rowOf(t.Space.Rel.Tight, func() {
 							modelIconBox(s.modelIconHint(s.model), 26, t.Radius.SM)
 							truncTextMiddle(s.model, t.Type.Section, 700, t.Color.FgPrimary, false)
-						})
-					}
-					if s.engine != "" {
-						s.enginePill(s.engine)
-					}
+						}, style.MinWidth(0), maxFill)
+					})
+					emitIf(s.engine != "", func() { s.enginePill(s.engine) })
 					for _, b := range s.task.bundles {
 						smBadge(b, design.StateNeutral, badgeOutline)
 					}
 					smBadge(tr("benchmarks.badge.active_flow"), design.StateActive, badgeDot)
 				})
-				if embedBar {
-					progressBar(-1, tr("sidebar.status.queue_preparing"))
-				}
+				emitIf(embedBar, func() { progressBar(-1, tr("sidebar.status.queue_preparing")) })
 			})
 			return
 		}
@@ -799,14 +596,43 @@ func (s *viewState) renderStageBody(action string, embedBar bool) {
 		s.serviceViewWithBar(embedBar)
 	case "run", "resume":
 		collapseReveal("dashboard-run-service-view", s.serviceCardVisible(), t.Space.Rel.Group, func() { s.serviceViewWithBar(embedBar); cardDivider() })
-		s.runViewWithBar(embedBar)
+		collapseReveal("run-step-failed", s.stepFailed() && s.running() == nil && !s.serviceCardVisible(), t.Space.Rel.Atomic, func() {
+			heading(tr("dashboard.run.heading"), 3)
+			failureView(tr("common.state.run_incomplete"), s.activeTaskFailure(), tr("dashboard.retry.completed_kept"))
+		})
+		if task := s.running(); task != nil {
+			s.activeRunViewWithBar(task, embedBar)
+			return
+		}
+		emitIf(!(s.stepFailed() && !s.serviceCardVisible()), func() { heading(tr("dashboard.run.heading"), 3) })
+		collapseReveal("run-last-incomplete", slices.ContainsFunc(s.tasks, func(t core.RunTask) bool { return t.State == "failed" || t.State == "cancelled" }), t.Space.Rel.Atomic, func() { prettyText(tr("dashboard.run.last_incomplete")) })
+		b := s.active()
+		if b == nil || b.NextAction == "none" {
+			return
+		}
+		collapseReveal("run-blocked-reason", b.BlockedReason != nil, t.Space.Rel.Atomic, func() { prettyText(human(emptyText(b.BlockedReason))) })
+		if blockedPlan(*b) {
+			return
+		}
+		keyCol("dashboard-run-actions", t.Space.Rel.Group, func() {
+			cardDivider()
+			dialogActionsRow(func() {
+				ready := s.engineState.State == "running" || (b.NextAction == "run" && b.BoundPath != nil)
+				morphingLabelButton("dashboard-run-cta", design.ButtonPrimary, design.SizeMD, tr(pick(b.NextAction == "resume", "dashboard.run.resume_button", "dashboard.run.start_button"))).Disabled(s.busy || !ready).OnClick(s.withNotify(func() {
+					bundle, state, workspace := *b, s.engineState, s.progress.Workspace
+					s.dashRunCancellable("", func(ctx context.Context) (string, *core.ApiError) {
+						return l10n.TR("dashboard.toast.run_queued"), executeExistingBundle(ctx, bundle, workspace, state, s.service.WizardExecute)
+					})
+				}))
+			})
+		}, siblingPositionTransition())
 	case "report":
 		if s.task.stage != "" {
 			ui.Text(tr("dashboard.report.generating"))
 		} else {
 			hWrap(t.Space.Rel.Tight, func() {
-				ui.Text(tr("dashboard.report.open_hint")).Style(style.Grow(1), style.MinWidth(0))
-				primaryIconButton(remixicon.Eye, tr("common.action.view_report")).OnClick(func() { s.selected = "reports"; s.notify() })
+				ui.Text(tr("dashboard.report.open_hint")).Style(growMin0)
+				primaryIconButton(remixicon.Eye, tr("common.action.view_report")).OnClick(s.withNotify(func() { s.selected = "reports" }))
 			})
 		}
 	case "done":
@@ -818,52 +644,41 @@ func (s *viewState) renderStageBody(action string, embedBar bool) {
 
 // --- Candidate Picker & Active Run UI ---
 
-func (w *viewState) engineChoices() ([]design.NativeSelectOption[string], bool, bool) {
-	var eligible []string
-	for _, e := range orderEnginesWithinTracks(w.registry.Engines) {
-		if el := w.eligibility(e.Name); el.State == core.EngineCheckEligible || (!w.checks.Supported && el.State != core.EngineCheckIneligible) {
-			eligible = append(eligible, e.Name)
-		}
-	}
-	var opts []design.NativeSelectOption[string]
-	if w.engine == "" && len(eligible) > 0 {
-		opts = append(opts, design.NativeSelectOption[string]{Value: "", Label: tr("dashboard.candidate.select_engine"), Disabled: true})
-	}
-	listed := false
-	for _, name := range eligible {
-		opts = append(opts, design.NativeSelectOption[string]{Value: name, Label: computeBackendChoiceLabel(name, w.engineComputeBackendByName(name))})
-		listed = listed || name == w.engine
-	}
-	revoked := false
-	if w.engine != "" && !listed {
-		revoked = w.eligibility(w.engine).State == core.EngineCheckIneligible
-		opts = append(opts, design.NativeSelectOption[string]{Value: w.engine, Label: computeBackendChoiceLabel(w.engine, w.engineComputeBackendByName(w.engine)) + tr(pick(revoked, "dashboard.engine.ineligible_suffix", "dashboard.engine.checking_suffix")), Disabled: true})
-	}
-	return opts, revoked, len(eligible) > 0
-}
-
 func candidateHintStrip(key string, show bool, body func()) {
 	t := design.TokensOf()
 	collapseReveal(key, show, t.Space.Rel.Atomic, func() {
-		cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(body)
+		cardInsetWell(ui.Row().Style(wFill, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(body)
 	})
 }
-
-func (w *viewState) candidateCreateDisabled(revoked, hasEligible, engineReady bool, compatCount int) bool {
-	return w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || compatCount == 0 ||
-		revoked || !hasEligible || len(w.checkedBundles()) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
-}
-
 func (w *viewState) candidateFields() {
 	w.verifyTaskEngines()
 	w.reconcileCandidateSelection()
 	t := design.TokensOf()
+	opt := func(v, l string, dis bool) design.NativeSelectOption[string] {
+		return design.NativeSelectOption[string]{Value: v, Label: l, Disabled: dis}
+	}
 	renderSel := func() (bool, bool, bool, []core.ModelAsset) {
-		engOpts, revoked, hasEligible := w.engineChoices()
-		engHint := pick(!w.checks.Supported, tr("common.cli_outdated_verify_hint"), "")
+		var eligible []string
+		for _, e := range orderEnginesWithinTracks(w.registry.Engines) {
+			if el := w.eligibility(e.Name); el.State == core.EngineCheckEligible || (!w.checks.Supported && el.State != core.EngineCheckIneligible) {
+				eligible = append(eligible, e.Name)
+			}
+		}
+		var engOpts []design.NativeSelectOption[string]
+		emitIf(w.engine == "" && len(eligible) > 0, func() { engOpts = append(engOpts, opt("", tr("dashboard.candidate.select_engine"), true)) })
+		listed := false
+		for _, name := range eligible {
+			engOpts = append(engOpts, opt(name, computeBackendChoiceLabel(name, w.engineComputeBackendByName(name)), false))
+			listed = listed || name == w.engine
+		}
+		revoked := w.engine != "" && !listed && w.eligibility(w.engine).State == core.EngineCheckIneligible
+		emitIf(w.engine != "" && !listed, func() {
+			engOpts = append(engOpts, opt(w.engine, computeBackendChoiceLabel(w.engine, w.engineComputeBackendByName(w.engine))+tr(pick(revoked, "dashboard.engine.ineligible_suffix", "dashboard.engine.checking_suffix")), true))
+		})
+		hasEligible, engHint := len(eligible) > 0, pick(!w.checks.Supported, tr("common.cli_outdated_verify_hint"), "")
 		var engineReady bool
 		var compatModels []core.ModelAsset
-		ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(contentColumns(260, 2), style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
+		gridCols(contentColumns(260, 2), t.Space.Rel.Group).Children(func() {
 			if len(engOpts) == 0 {
 				disabledSelectFieldStableHint(tr("common.engine"), engHint, tr("dashboard.candidate.select_engine"))
 			} else {
@@ -871,43 +686,37 @@ func (w *viewState) candidateFields() {
 				w.engineSelectField("candidate-engine-select", tr("common.engine"), engHint, &w.engine, engOpts)
 			}
 			engineReady, compatModels = w.hasSelectedUsableEngine(), w.compatibleModelsForSelectedEngine()
-			switch {
-			case !engineReady:
-				disabledSelectFieldStableHint(tr("dashboard.candidate.model"), "", tr("dashboard.candidate.select_engine_first"))
-			case len(compatModels) == 0:
-				disabledSelectFieldStableHint(tr("dashboard.candidate.model"), "", tr("dashboard.candidate.no_compatible_models"))
-			default:
+			if !engineReady || len(compatModels) == 0 {
+				disabledSelectFieldStableHint(tr("dashboard.candidate.model"), "", tr(pick(!engineReady, "dashboard.candidate.select_engine_first", "dashboard.candidate.no_compatible_models")))
+			} else {
 				mOpts := make([]design.NativeSelectOption[string], 0, len(compatModels)+1)
-				if w.model == "" {
-					mOpts = append(mOpts, design.NativeSelectOption[string]{Value: "", Label: tr("dashboard.candidate.select_model"), Disabled: true})
-				}
+				emitIf(w.model == "", func() { mOpts = append(mOpts, opt("", tr("dashboard.candidate.select_model"), true)) })
 				for _, m := range compatModels {
-					mOpts = append(mOpts, design.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
+					mOpts = append(mOpts, opt(m.Name, modelLabel(m), false))
 				}
 				w.modelSelectField("candidate-model-select", tr("dashboard.candidate.model"), "", &w.model, mOpts)
 			}
 		})
 		w.recordCandidateSelection()
 		collapseReveal("candidate-verifying-engines", w.checks.Checking > 0, t.Space.Rel.Atomic, func() {
-			prettyText(trf("dashboard.candidate.verifying_engines", "count", w.checks.Checking)).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+			capTxt(trf("dashboard.candidate.verifying_engines", "count", w.checks.Checking), t.Color.FgSecondary, style.Pretty(true))
 		})
-		meta, summary := w.modelMetadata(w.model), ""
-		if w.speed == nil || (!w.speed.selected && !w.speed.sweep) {
-			summary = launchSummaryLine(w)
+		meta := ""
+		if m := w.selectedModel(); m != nil {
+			var sizePart string
+			emitIf(m.SizeBytes != nil, func() {
+				sizePart = l10n.TRf("dashboard.model_meta.size_gib", "gib", fmt.Sprintf("%.1f", float64(*m.SizeBytes)/(1<<30)))
+			})
+			meta = joinNonEmptyParts(pick(m.Architecture != "", l10n.TRf("dashboard.model_meta.arch", "arch", m.Architecture), ""), sizePart)
 		}
+		summary := pick(w.speed == nil || (!w.speed.selected && !w.speed.sweep), launchSummaryLine(w), "")
 		candidateHintStrip("candidate-meta-strip", meta != "" || summary != "", func() {
-			if w.model != "" {
-				modelIconBox(w.modelIconHint(w.model), 28, t.Radius.SM)
-			}
-			if meta != "" {
-				ui.Text(meta).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary))
-			}
-			if summary != "" {
-				if meta != "" {
-					tertiaryCaption("·").Style(style.NoShrink(true), style.SingleLine(true))
-				}
-				prettyText(summary).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
-			}
+			emitIf(w.model != "", func() { modelIconBox(w.modelIconHint(w.model), 28, t.Radius.SM) })
+			emitIf(meta != "", func() { capTxt(meta, t.Color.FgPrimary, style.FontFeatures("tnum")) })
+			emitIf(summary != "", func() {
+				emitIf(meta != "", func() { tertiaryCaption("·").Style(singleEnd) })
+				capTxt(summary, t.Color.FgSecondary, style.Pretty(true))
+			})
 		})
 		return revoked, hasEligible, engineReady, compatModels
 	}
@@ -918,307 +727,183 @@ func (w *viewState) candidateFields() {
 	if w.speedSelection() {
 		return
 	}
-	w.bundleSelection()
+	emitIf(w.progress != nil, func() {
+		w.renderBundlePicker("bundle-card-", "bundle-required-slot", w.progress.Bundles, true, len(w.checkedBundles()))
+	})
 	w.localSelectionView()
-	createDisabled := w.candidateCreateDisabled(revoked, hasEligible, engineReady, len(compatModels))
+	createDisabled := w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || len(compatModels) == 0 ||
+		revoked || !hasEligible || len(w.checkedBundles()) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
+	hintRow := func(lead func(), text string, tail func()) {
+		lead()
+		prettyText(text).Style(style.Grow(1), style.MinWidth(160))
+		tail()
+	}
+	viewEnginesBtn := func() {
+		outlineIconButton(remixicon.Cpu, tr("dashboard.candidate.view_engines")).OnClick(w.withNotify(func() { w.navigateTo("engines", "") }))
+	}
 	candidateHintStrip("candidate-engine-revoked", revoked, func() {
-		statusBadge(tr("dashboard.candidate.revoked_badge"), t.State.ForKind(design.StateWarning))
-		prettyText(trf("dashboard.candidate.revoked_reason", "engine", w.engine, "reason", human(w.eligibility(w.engine).Reason))).Style(style.Grow(1), style.MinWidth(160))
-		outlineIconButton(remixicon.Cpu, tr("dashboard.candidate.view_engines")).OnClick(func() { w.navigateTo("engines", ""); w.notify() })
+		hintRow(func() { statusBadge(tr("dashboard.candidate.revoked_badge"), t.State.ForKind(design.StateWarning)) }, trf("dashboard.candidate.revoked_reason", "engine", w.engine, "reason", human(w.eligibility(w.engine).Reason)), viewEnginesBtn)
 	})
 	candidateHintStrip("candidate-no-eligible-engine", !revoked && !hasEligible && w.checks.Checking == 0 && !w.engineVerifyPending, func() {
 		if badName, badEl, ok := w.firstIneligibleEngine(); ok {
-			statusBadge(tr("common.unavailable"), t.State.ForKind(design.StateWarning))
-			prettyText(badName+" · "+human(badEl.Reason)).Style(style.Grow(1), style.MinWidth(160))
-			outlineIconButton(remixicon.Cpu, tr("dashboard.candidate.view_engines")).OnClick(func() { w.navigateTo("engines", ""); w.notify() })
+			hintRow(func() { statusBadge(tr("common.unavailable"), t.State.ForKind(design.StateWarning)) }, badName+" · "+human(badEl.Reason), viewEnginesBtn)
 			return
 		}
-		design.Icon(remixicon.Cpu).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgSecondary))
-		prettyText(tr("dashboard.candidate.no_engines")).Style(style.Grow(1), style.MinWidth(160))
-		design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
-			outlineIconButton(remixicon.Download, tr("common.action.go_overview")).OnClick(func() { w.navigateTo("engines", ""); w.notify() })
-			outlineIconButton(remixicon.Link, tr("common.action.register_local_engine")).OnClick(func() { w.openLocalEngineWizard(""); w.notify() })
+		hintRow(func() { svgGlyph(remixicon.Cpu, 14, t.Color.FgSecondary) }, tr("dashboard.candidate.no_engines"), func() {
+			tipRow(t.Space.Rel.Tight, func() {
+				outlineIconButton(remixicon.Download, tr("common.action.go_overview")).OnClick(w.withNotify(func() { w.navigateTo("engines", "") }))
+				outlineIconButton(remixicon.Link, tr("common.action.register_local_engine")).OnClick(w.withNotify(func() { w.openLocalEngineWizard("") }))
+			}, noShrink)
 		})
 	})
 	candidateHintStrip("candidate-no-compat-models", engineReady && len(compatModels) == 0, func() {
-		design.Icon(remixicon.Box).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgSecondary))
-		prettyText(tr("dashboard.candidate.no_compatible_models_hint")).Style(style.Grow(1), style.MinWidth(160))
-		w.renderDownloadCompatibleModelsButton(w.engine, w.modelsReturnToBenchmark())
+		hintRow(func() { svgGlyph(remixicon.Box, 14, t.Color.FgSecondary) }, tr("dashboard.candidate.no_compatible_models_hint"), func() {
+			w.renderDownloadCompatibleModelsButton(w.engine, w.modelsReturnToBenchmark())
+		})
 	})
-	collapseReveal("candidate-orphan-actions", w.engineState.State == "orphaned", t.Space.Rel.Atomic, func() { w.stopOrphanButton() })
-	compactNoticeReveal("candidate-battery-warning", macOSBatteryWarning(w.device.Snapshot), t.Space.Rel.Atomic, design.StateWarning, tr("dashboard.candidate.macos_battery_warning"))
+	collapseReveal("candidate-orphan-actions", w.engineState.State == "orphaned", t.Space.Rel.Atomic, w.stopOrphanButton)
+	onBat := false
+	if snap, err := parseDeviceSnapshot(w.device.Snapshot); err == nil && snap != nil {
+		hw := snap.object("hardware")
+		online, ok := hw["ac_online"].(bool)
+		onBat = hw["platform"] == "Darwin" && ok && !online
+	}
+	compactNoticeReveal("candidate-battery-warning", onBat, t.Space.Rel.Atomic, design.StateWarning, tr("dashboard.candidate.macos_battery_warning"))
 	w.renderBenchmarkProcessInterference("candidate-process-interference", true, w.reusableStandalonePIDForBenchmark())
 	cardDivider()
 	dialogActionsRow(func() {
-		primaryButton(tr("dashboard.candidate.start")).Disabled(createDisabled).OnClick(func() { w.startBenchmark(); w.notify() })
+		primaryButton(tr("dashboard.candidate.start")).Disabled(createDisabled).OnClick(w.withNotify(w.startBenchmark))
 	})
 }
-
-func (w *viewState) activeRunProgressMetrics(task *core.RunTask) (float64, string) {
-	val, lbl := -1.0, tr("dashboard.run.waiting_progress")
-	if task.PreparationStage != "" {
-		lbl = taskLabelFor(design.ContextLocale(), *task)
-	}
-	p := w.runProgress
-	if p == nil || p.Total == nil || *p.Total <= 0 {
-		return val, lbl
-	}
-	if p.Done > 0 || p.CurrentCaseId != nil {
-		val = progressValue(p.Done, p.Total)
-	}
-	lbl = trf("dashboard.run.cases_progress", "done", p.Done, "total", *p.Total)
-	if phase := emptyText(p.Phase); phase != "" && p.Done == 0 && p.CurrentCaseId == nil {
-		lbl += " · " + stateLabelFor(design.ContextLocale(), phase)
-	}
-	return val, lbl
-}
-
 func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 	t, id, p := design.TokensOf(), task.TaskId, w.runProgress
-	value, label := w.activeRunProgressMetrics(task)
+	value, label := -1.0, pick(task.PreparationStage != "", taskLabelFor(design.ContextLocale(), *task), tr("dashboard.run.waiting_progress"))
+	if p != nil && p.Total != nil && *p.Total > 0 {
+		emitIf(p.Done > 0 || p.CurrentCaseId != nil, func() { value = progressValue(p.Done, p.Total) })
+		label = trf("dashboard.run.cases_progress", "done", p.Done, "total", *p.Total)
+		if phase := emptyText(p.Phase); phase != "" && p.Done == 0 && p.CurrentCaseId == nil {
+			label += " · " + stateLabelFor(design.ContextLocale(), phase)
+		}
+	}
 	hWrap(t.Space.Rel.Tight, func() {
-		ui.Row().Style(style.Grow(1), style.MinWidth(180), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+		rowOf(t.Space.Rel.Tight, func() {
 			if w.model != "" {
 				modelIconBox(w.modelIconHint(w.model), 30, t.Radius.SM)
 			} else {
-				design.Icon(remixicon.Play).Style(style.Width(15), style.Height(15), style.TextColor(t.State.ForKind(design.StateActive)))
+				svgGlyph(remixicon.Play, 15, t.State.ForKind(design.StateActive))
 			}
 			if bn := emptyText(task.Bundle); bn != "" {
-				truncTextMiddle(bn, t.Type.Section, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
+				truncTextMiddle(bn, t.Type.Section, 700, t.Color.FgPrimary, false).Style(maxFill)
 			} else {
 				heading(tr("dashboard.run.heading"), 3)
 			}
-			if w.model != "" {
-				truncTextMiddle(w.model, t.Type.Caption, 400, t.Color.FgSecondary, false).Style(style.MaxWidth(style.Percent(100)))
-			}
-			if w.engine != "" {
-				w.enginePill(w.engine)
-			}
+			emitIf(w.model != "", func() { truncTextMiddle(w.model, t.Type.Caption, 400, t.Color.FgSecondary, false).Style(maxFill) })
+			emitIf(w.engine != "", func() { w.enginePill(w.engine) })
 			computeBackendBadge(cmp.Or(task.Backend, w.engineComputeBackendByName(w.engine)))
 			if tl, tk, ok := taskThinkingBadge(*task); ok {
 				smBadge(tl, tk, badgeSoft)
 			}
-		})
-		design.TooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
-			w.cancelRunGate(id, task.State, func() {
+		}, style.Grow(1), style.MinWidth(180), style.Wrap(true))
+		tipRow(t.Space.Rel.Tight, func() {
+			w.cancelRunGate(id, task.State, w.withNotify(func() {
 				if w.task.stage != "" {
 					w.newBenchmarkWithSelection(w.engine, w.model)
 				} else {
 					w.guideWork(func() (string, *core.ApiError) { _, e := w.cancelRunTask(id); return "", e })
 				}
-				w.notify()
-			})
-		})
+			}))
+		}, noShrink)
 	})
-	if embedBar {
-		progressBar(value, tr("dashboard.run.progress_bar_label"))
-	}
+	emitIf(embedBar, func() { progressBar(value, tr("dashboard.run.progress_bar_label")) })
 	collapseReveal("run-cancelling-notice-"+id, task.State == "cancelling", t.Space.Rel.Atomic, func() {
-		prettyText(tr("dashboard.run.cancelling_notice")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.State.ForKind(design.StateWarning)))
+		capTxt(tr("dashboard.run.cancelling_notice"), t.State.ForKind(design.StateWarning), style.Pretty(true))
 	})
 	liveRun := task.State != "cancelling"
 	var elapsedSig *ui.Signal[string]
 	var elapsedStatic string
-	if liveRun {
-		elapsedSig, elapsedStatic = w.taskElapsedSignal(emptyText(task.StartedAt), "· ")
-	}
-	cardInsetWell(ui.Row().Key("run-elapsed-"+id).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
-		ui.Box().Style(style.Width(14), style.Height(14), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+	emitIf(liveRun, func() { elapsedSig, elapsedStatic = w.taskElapsedSignal(emptyText(task.StartedAt), "· ") })
+	cardInsetWell(keyRow("run-elapsed-"+id, t.Space.Rel.Tight, func() {
+		centeredSlot(14, 14, func() {
 			if liveRun {
 				design.DotLoader(dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
 			} else {
 				design.StaticStatusDot(t.Color.Active.Solid)
 			}
 		})
-		sampleTotal := int64(999)
-		if p != nil && p.Total != nil && *p.Total > sampleTotal {
-			sampleTotal = *p.Total
-		}
-		ui.Box().Style(style.MinWidth(tabularSampleWidth(trf("dashboard.run.cases_progress", "done", sampleTotal, "total", sampleTotal), t.Type.Body, 400)), style.MaxWidth(style.Percent(100))).Children(func() {
-			el := ui.Text(label).Style(style.FontFeatures("tnum"), style.MinWidth(0), style.SingleLine(true))
-			design.TooltipIfTruncated(el, label, label, t.Type.Body, false)
-		})
-		ui.Box().Style(style.MinWidth(elapsedPillMinWidth()+tabularSampleWidth("· ", t.Type.Caption, 400)), style.NoShrink(true)).Children(func() {
-			if elapsedSig != nil {
-				captionNumSignal(elapsedSig).Style(style.SingleLine(true))
-			} else if elapsedStatic != "" {
-				captionNum(elapsedStatic).Style(style.SingleLine(true))
+		sampleTotal := max(int64(999), pick(p != nil && p.Total != nil, func() int64 { return *p.Total }, func() int64 { return 0 })())
+		boxOf(func() { tipTrunc(ui.Text(label).Style(tnumSingle, style.MinWidth(0)), label, t.Type.Body, false) }, style.MinWidth(tabularSampleWidth(trf("dashboard.run.cases_progress", "done", sampleTotal, "total", sampleTotal), t.Type.Body, 400)), maxFill)
+		boxOf(func() {
+			emitIf(elapsedSig != nil, func() { captionNumSignal(elapsedSig).Style(style.SingleLine(true)) })
+			emitIf(elapsedSig == nil && elapsedStatic != "", func() { captionNum(elapsedStatic).Style(style.SingleLine(true)) })
+		}, style.MinWidth(elapsedPillMinWidth()+tabularSampleWidth("· ", t.Type.Caption, 400)), noShrink)
+		rowOf(0, func() {
+			if cid := pick(p != nil, func() string { return emptyText(p.CurrentCaseId) }, func() string { return "" })(); cid != "" {
+				caseText, sc, hc := trf("detail.current_case", "case_id", cid), design.StateScale(design.StateActive), currentPreferences().HighContrast
+				boxOf(func() { truncTextMiddle(caseText, currentTheme().Rem(.86), 400, sc.Fg, true).Style(maxFill) },
+					style.MinWidth(pick(isCompactContent(640), float32(0), float32(120))), maxFill, style.Shrink(1), centerXY,
+					style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Full),
+					style.Background(pick(hc, t.Color.Surface, sc.SubtleBg)), border1(pick(hc, sc.Border, style.Transparent))).Label(caseText)
 			}
-		})
-		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(badgeRowMinHeight()), style.Justify(style.End), style.Align(style.Center)).Children(func() {
-			if p != nil && p.CurrentCaseId != nil && *p.CurrentCaseId != "" {
-				caseText, sc := trf("detail.current_case", "case_id", *p.CurrentCaseId), design.StateScale(design.StateActive)
-				bg, bdr := pick(currentPreferences().HighContrast, t.Color.Surface, sc.SubtleBg), pick(currentPreferences().HighContrast, sc.Border, style.Transparent)
-				ui.Box().Style(style.MinWidth(pick(isCompactContent(640), float32(0), float32(120))), style.MaxWidth(style.Percent(100)), style.Shrink(1), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Full), style.Background(bg), style.BorderWidth(1), style.BorderColor(bdr)).Label(caseText).Children(func() {
-					truncTextMiddle(caseText, currentTheme().Rem(.86), 400, sc.Fg, true).Style(style.MaxWidth(style.Percent(100)))
+		}, growMin0, style.MinHeight(badgeRowMinHeight()), style.Justify(style.End))
+		emitIf(embedBar, func() {
+			rowOf(0, func() {
+				emitIf(value >= 0, func() {
+					txtOf(fmt.Sprintf("%.0f%%", value*100), t.Type.Section, t.State.ForKind(design.StateActive), style.FontWeight(style.Bold), tnumSingle)
 				})
-			}
+			}, style.MinWidth(tabularSampleWidth("100%", t.Type.Section, 700)), noShrink, style.Justify(style.End))
 		})
-		if embedBar {
-			ui.Row().Style(style.MinWidth(tabularSampleWidth("100%", t.Type.Section, 700)), style.NoShrink(true), style.Justify(style.End)).Children(func() {
-				if value >= 0 {
-					ui.Textf("%.0f%%", value*100).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Section), style.FontFeatures("tnum"), style.TextColor(t.State.ForKind(design.StateActive)), style.SingleLine(true))
-				}
-			})
-		}
-	})
+	}, wFill, style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)))
 }
 
-func (w *viewState) runViewWithBar(embedBar bool) {
-	t := design.TokensOf()
-	collapseReveal("run-step-failed", w.stepFailed() && w.running() == nil && !w.serviceCardVisible(), t.Space.Rel.Atomic, func() {
-		heading(tr("dashboard.run.heading"), 3)
-		failureView(tr("common.state.run_incomplete"), w.activeTaskFailure(), tr("dashboard.retry.completed_kept"))
-	})
-	if task := w.running(); task != nil {
-		w.activeRunViewWithBar(task, embedBar)
-		return
-	}
-	if !(w.stepFailed() && !w.serviceCardVisible()) {
-		heading(tr("dashboard.run.heading"), 3)
-	}
-	collapseReveal("run-last-incomplete", slices.ContainsFunc(w.tasks, func(t core.RunTask) bool { return t.State == "failed" || t.State == "cancelled" }), t.Space.Rel.Atomic, func() {
-		prettyText(tr("dashboard.run.last_incomplete"))
-	})
-	b := w.active()
-	if b == nil || b.NextAction == "none" {
-		return
-	}
-	collapseReveal("run-blocked-reason", b.BlockedReason != nil, t.Space.Rel.Atomic, func() { prettyText(human(emptyText(b.BlockedReason))) })
-	if blockedPlan(*b) {
-		return
-	}
-	ui.Column().Key("dashboard-run-actions").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group), siblingPositionTransition()).Children(func() {
-		cardDivider()
-		dialogActionsRow(func() {
-			morphingLabelButton("dashboard-run-cta", design.ButtonPrimary, design.SizeMD, tr(pick(b.NextAction == "resume", "dashboard.run.resume_button", "dashboard.run.start_button"))).
-				Disabled(w.busy || !w.runServiceReady(*b)).OnClick(func() {
-				bundle, state, workspace := *b, w.engineState, w.progress.Workspace
-				ctx, cancel := context.WithCancel(w.ctx)
-				w.taskCancel = cancel
-				w.guideWork(func() (string, *core.ApiError) {
-					defer cancel()
-					return l10n.TR("dashboard.toast.run_queued"), executeExistingBundle(ctx, bundle, workspace, state, w.service.WizardExecute)
-				})
-				w.notify()
-			})
-		})
-	})
-}
-
-func (w *viewState) runServiceReady(b inferyard.BundleProgress) bool {
-	return w.engineState.State == "running" || (b.NextAction == "run" && b.BoundPath != nil)
-}
-
-func (w *viewState) modelMetadata(name string) string {
-	for _, m := range w.registry.Models {
-		if m.Name != name {
-			continue
-		}
-		var parts []string
-		if m.Architecture != "" {
-			parts = append(parts, l10n.TRf("dashboard.model_meta.arch", "arch", m.Architecture))
-		}
-		if m.SizeBytes != nil {
-			parts = append(parts, l10n.TRf("dashboard.model_meta.size_gib", "gib", fmt.Sprintf("%.1f", float64(*m.SizeBytes)/(1<<30))))
-		}
-		return strings.Join(parts, " · ")
-	}
-	return ""
-}
-
-func bundleDescription(bundle inferyard.BundleProgress) string {
-	if txt := inferyard.ResolveLocalizedText(bundle.Description, l10n.CurrentLocale()); txt != "" {
-		return txt
-	}
-	switch bundle.Bundle {
-	case inferyard.DefaultBundleCore:
-		return l10n.TR("dashboard.bundle.desc_core")
-	case inferyard.DefaultBundlePelican:
-		return l10n.TR("dashboard.bundle.desc_pelican")
-	case inferyard.DefaultBundleOSOps:
-		return l10n.TR("dashboard.bundle.desc_os_ops")
-	default:
-		return ""
-	}
+var dashBundleDescKeys = map[string]string{
+	inferyard.DefaultBundleCore:    "dashboard.bundle.desc_core",
+	inferyard.DefaultBundlePelican: "dashboard.bundle.desc_pelican",
+	inferyard.DefaultBundleOSOps:   "dashboard.bundle.desc_os_ops",
 }
 
 func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundles []inferyard.BundleProgress, showPhase bool, selectedCount int) {
 	t := design.TokensOf()
 	ui.Field(tr("common.task_set"), func() {
-		gridHost := ui.Box().Style(style.Width(style.Fill), style.MinWidth(0))
+		gridHost := ui.Box().Style(fillMin0)
 		cols := gridColumnsForWidth(containerWidth(gridHost, 0), 260, t.Space.Rel.Tight, min(3, max(1, len(bundles))))
 		gridHost.Children(func() {
-			ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			gridCols(cols, t.Space.Rel.Tight).Children(func() {
 				for _, bundle := range bundles {
 					bundle, name := bundle, bundle.Bundle
-					checked := s.selectedBundles[name]
-					attrs := []style.Attr{style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Control)}
-					if checked {
-						attrs = append(attrs, style.Background(pick(currentTheme().Dark, t.Color.Elevated, t.Color.Surface)))
-					} else {
-						attrs = append(attrs, style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong)))
-					}
-					tile := ui.Column().Key(keyPrefix + name).Style(attrs...)
-					if checked {
-						applyAccentBorderOverlay(tile, t.Color.Accent, t.Radius.Control)
-					}
-					cbSig := ui.NewSignal(checked)
+					checked, cbSig := s.selectedBundles[name], ui.NewSignal(s.selectedBundles[name])
 					ui.Watch(cbSig.Get, func(v, _ bool) {
-						if s.selectedBundles[name] != v {
-							s.selectedBundles[name] = v
-							s.notify()
-						}
+						emitIf(s.selectedBundles[name] != v, func() { s.selectedBundles[name] = v; s.notify() })
 					})
-					tile.OnClick(func() { next := !s.selectedBundles[name]; s.selectedBundles[name] = next; cbSig.Set(next); s.notify() })
-					tile.Children(func() {
+					tile := ui.Column().Key(keyPrefix+name).Style(fillMin0, style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Control),
+						style.Background(pick(checked, pick(currentTheme().Dark, t.Color.Elevated, t.Color.Surface), t.Color.Sunken)),
+						styleIf(!checked, border1(t.Color.BorderSubtle), style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong))))
+					emitIf(checked, func() { applyAccentBorderOverlay(tile, t.Color.Accent, t.Radius.Control) })
+					tile.OnClick(s.withNotify(func() { next := !s.selectedBundles[name]; s.selectedBundles[name] = next; cbSig.Set(next) })).Children(func() {
 						hWrap(t.Space.Rel.Tight, func() {
 							design.Checkbox(cbSig, name)
-							if showPhase {
+							emitIf(showPhase, func() {
 								ui.Box().Style(style.Grow(1))
 								smBadge(stateLabel(bundle.Phase), bundlePhaseKind(bundle.Phase), badgeSoft)
-							}
+							})
 						})
-						if desc := bundleDescription(bundle); desc != "" {
-							el := prettyText(desc).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.MaxLines(2))
-							design.TooltipIfTruncated(el, desc, desc, t.Type.Caption, false)
-						}
+						desc := inferyard.ResolveLocalizedText(bundle.Description, l10n.CurrentLocale())
+						emitIf(desc == "" && dashBundleDescKeys[bundle.Bundle] != "", func() { desc = l10n.TR(dashBundleDescKeys[bundle.Bundle]) })
+						emitIf(desc != "", func() {
+							tipTrunc(capTxt(desc, t.Color.FgSecondary, style.Pretty(true), style.MinWidth(0), style.MaxLines(2)), desc, t.Type.Caption, false)
+						})
 					})
 				}
 			})
 		})
 	})
-	ui.Box().Key(requiredSlotKey).Style(style.Width(style.Fill), style.MinHeight(captionLineHeight())).Children(func() {
-		if selectedCount == 0 {
-			ui.Text(tr("dashboard.candidate.select_bundle_required")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.State.ForKind(design.StateWarning)))
-		}
-	})
+	boxOf(func() {
+		emitIf(selectedCount == 0, func() { capTxt(tr("dashboard.candidate.select_bundle_required"), t.State.ForKind(design.StateWarning)) })
+	}, wFill, style.MinHeight(captionLineHeight())).Key(requiredSlotKey)
 }
-
-func (s *viewState) bundleSelection() {
-	if checked := s.checkedBundles(); s.progress != nil {
-		s.renderBundlePicker("bundle-card-", "bundle-required-slot", s.progress.Bundles, true, len(checked))
-	}
-}
-
-func bundleStatusBadgeMinWidth(bundle string) float32 {
-	t, loc := design.TokensOf(), design.ContextLocale()
-	raw := dotBadgeMinWidth(t.Type.Caption, 14+t.Space.Rel.Atomic,
-		bundle+" · "+stateLabelFor(loc, "run_complete"), bundle+" · "+stateLabelFor(loc, "run_incomplete"),
-		bundle+" · "+stateLabelFor(loc, "bound_missing"), bundle+" · "+stateLabelFor(loc, "running"),
-		bundle+" · "+stateLabelFor(loc, "starting"), bundle+" · "+stateLabelFor(loc, "cancelling"),
-		bundle+" · "+l10n.T(loc, "common.task.queued"), bundle+" · "+l10n.T(loc, "common.task.exit.blocked"),
-		bundle+" · "+l10n.T(loc, "common.task.exit.incomplete"), bundle+" · "+l10n.T(loc, "common.task.exit.tool_error"),
-		bundle+" · "+l10n.T(loc, "common.task.prep.switching_service"), bundle+" · "+l10n.T(loc, "common.task.prep.starting_engine"),
-		bundle+" · "+l10n.T(loc, "common.task.prep.binding"), trf("dashboard.bundle.failed_badge", "bundle", bundle))
-	return min(raw, max(float32(180), estimatedContentWidth()*0.45))
-}
-
 func blockedPlan(b inferyard.BundleProgress) bool {
 	args, e := inferyard.SplitCommand(emptyText(b.NextCommand))
 	return e == nil && slices.Contains(args, "--plan")
 }
-
 func (s *viewState) taskBundles() []inferyard.BundleProgress {
 	if s.progress == nil {
 		return nil
@@ -1226,59 +911,24 @@ func (s *viewState) taskBundles() []inferyard.BundleProgress {
 	if len(s.task.bundles) == 0 {
 		return s.progress.Bundles
 	}
-	return selectedProgress(s.progress, s.task.bundles).Bundles
+	return retainSlice(s.progress.Bundles, func(b inferyard.BundleProgress) bool { return slices.Contains(s.task.bundles, b.Bundle) })
 }
-
-func (s *viewState) takeWorkspaceDeviceRequest() (core.WizardRequest, bool) {
-	if s.progress == nil || s.progress.DevicePreflight.Status != "missing" || s.deviceChecked == s.progress.Workspace {
-		return core.WizardRequest{}, false
-	}
-	s.deviceChecked = s.progress.Workspace
-	return core.WizardRequest{Command: s.nextCommand()}, true
-}
-
 func (s *viewState) verifyTaskEngines() {
 	if s.service == nil || s.isHeadlessView() || s.engineVerifyPending {
 		return
 	}
 	unchecked := s.hasUncheckedRegistryEngine()
-	if !unchecked && (s.win == nil || s.task.stage != "prepare_candidate" || s.busy || s.refreshing) {
+	if !unchecked && (s.win == nil || s.task.stage != "prepare_candidate" || s.busy || s.refreshing || (!s.task.lastVerify.IsZero() && time.Since(s.task.lastVerify) < 5*time.Second)) {
 		return
 	}
-	now := time.Now()
-	if !unchecked && !s.task.lastVerify.IsZero() && now.Sub(s.task.lastVerify) < 5*time.Second {
-		return
-	}
-	s.task.lastVerify, s.engineVerifyPending = now, true
+	s.task.lastVerify, s.engineVerifyPending = time.Now(), true
 	go func() {
 		s.service.VerifyEngines()
 		s.updateView(func() {
 			s.engineVerifyPending = false
-			if s.ctx == nil || s.ctx.Err() == nil {
-				s.checks = s.service.EngineChecks()
-			}
+			emitIf(s.ctx == nil || s.ctx.Err() == nil, func() { s.checks = s.service.EngineChecks() })
 		})
 	}()
-}
-
-func (s *viewState) checkWorkspaceDevice() {
-	if s.progress == nil || s.progress.DevicePreflight.Status != "missing" || s.busy || s.ready.CLI.Status != "ok" || s.needsTaskAssets() || s.service == nil {
-		return
-	}
-	req, ok := s.takeWorkspaceDeviceRequest()
-	if !ok {
-		return
-	}
-	s.guideWork(func() (string, *core.ApiError) {
-		r, e := s.service.WizardExecute(s.ctx, req)
-		if e != nil || missingModelResult(r) {
-			return "", e
-		}
-		if r.ExitCode != 0 {
-			return "", wizardFailure(r)
-		}
-		return l10n.TR("dashboard.toast.device_check_done"), nil
-	})
 }
 
 // --- Service Binding, Logs & Actions ---
@@ -1297,302 +947,240 @@ func (w *viewState) openEngineLogFile(logPath string) {
 	}
 }
 
-type engineLogFollowKey struct{ path string }
-
 func (w *viewState) engineLogDiagnosticsView() {
+	type followKey struct{ path string }
 	t, logPath := design.TokensOf(), w.engineState.LogPath
-	ui.Column().Key("engine-log-diagnostics").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+	keyCol("engine-log-diagnostics", t.Space.Rel.Atomic, func() {
 		design.FoldKeyed("engine-log-tail", tr("dashboard.engine_log.tail_fold"), func() {
 			if strings.TrimSpace(logPath) == "" {
-				ui.Column().Key("engine-log-tail-body").Style(style.Width(style.Fill), style.MinWidth(0), sizeHeightTransition()).Children(func() { secondaryCaption(tr("dashboard.engine_log.empty")) })
+				keyCol("engine-log-tail-body", 0, func() { secondaryCaption(tr("dashboard.engine_log.empty")) }, sizeHeightTransition())
 				return
 			}
-			svc := w.service
 			tail, err, loaded := w.cachedLogTail("engine:"+logPath, func() (string, error) {
-				if svc != nil {
-					return svc.EngineLogTail(logPath, 20)
+				if w.service != nil {
+					return w.service.EngineLogTail(logPath, 20)
 				}
 				return core.ReadLogTail(logPath, 20)
 			})
-			logBuf := w.streams.Sync("log-engine-"+logPath, tail, !loaded || w.engineState.State == "starting")
-			follow := pageWindowState(engineLogFollowKey{path: logPath}, newStreamFollowState)
-			if follow == nil {
-				st := newStreamFollowState()
-				follow = &st
-			}
-			attrs := []style.Attr{style.Width(style.Fill), style.MinWidth(0), sizeHeightTransition()}
-			if !loaded {
-				attrs = append(attrs, style.MinHeight(120), style.Align(style.Center), style.Justify(style.Center))
-			}
-			ui.Column().Key("engine-log-tail-body").Style(attrs...).Children(func() {
-				if !loaded {
+			logBuf, follow := w.streams.Sync("log-engine-"+logPath, tail, !loaded || w.engineState.State == "starting"), pageStateOr(followKey{logPath}, newStreamFollowState)
+			keyCol("engine-log-tail-body", 0, func() {
+				switch {
+				case !loaded:
 					design.StreamWaitIndicator(design.StreamWaitOptions{Key: "engine-log-" + logPath, Label: tr("reports.list.loading"), Font: ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500}, Ink: t.Color.FgPrimary, Dark: currentTheme().Dark, Reduced: !design.MotionAnimated(), Buffer: logBuf})
-					return
-				}
-				if err != nil {
-					ui.Text(trf("dashboard.engine_log.read_failed", "error", err.Error())).Style(style.FontSize(t.Type.Caption), style.TextColor(t.State.ForKind(design.StateDanger)))
-					return
-				}
-				if tail == "" {
+				case err != nil:
+					capTxt(trf("dashboard.engine_log.read_failed", "error", err.Error()), t.State.ForKind(design.StateDanger))
+				case tail == "":
 					secondaryCaption(tr("dashboard.engine_log.empty"))
-					return
-				}
-				activeFn := func() bool { return logBuf.Streaming() || !logBuf.Settled() }
-				follow.sync(activeFn())
-				follow.watchScroll(activeFn)
-				ui.Box().Style(style.Width(style.Fill), style.MaxHeight(260)).Busy(activeFn()).Children(func() {
-					design.ApplyMaterial(ui.ScrollView().Key("engine-log-tail-scroll").TrackScroll(follow.scrollState()).Style(style.Width(style.Fill), style.MaxHeight(260)), design.MaterialSunken).Label(tr("dashboard.engine_log.tail_label")).Children(func() {
-						ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedY)).Children(func() {
-							design.StreamText(logBuf.VisibleText(), design.StreamTextOptions{Key: "engine-log-" + logPath, Font: ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, Color: t.Color.FgPrimary, Dark: currentTheme().Dark, Reduced: !design.MotionAnimated(), Selectable: true, Buffer: logBuf})
+				default:
+					activeFn := func() bool { return logBuf.Streaming() || !logBuf.Settled() }
+					follow.sync(activeFn())
+					follow.watchScroll(activeFn)
+					boxOf(func() {
+						design.ApplyMaterial(ui.ScrollView().Key("engine-log-tail-scroll").TrackScroll(follow.scrollState()).Style(wFill, style.MaxHeight(260)), design.MaterialSunken).Label(tr("dashboard.engine_log.tail_label")).Children(func() {
+							boxOf(func() {
+								design.StreamText(logBuf.VisibleText(), design.StreamTextOptions{Key: "engine-log-" + logPath, Font: ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, Color: t.Color.FgPrimary, Dark: currentTheme().Dark, Reduced: !design.MotionAnimated(), Selectable: true, Buffer: logBuf})
+							}, wFill, style.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedY))
 						})
-					})
-					ui.Show(follow.showJumpButton, func() { renderJumpToLatestPill("jump-engine-log", follow.jumpToLatest) })
-				})
-			})
+						ui.Show(follow.showJumpButton, func() { renderJumpToLatestPill("jump-engine-log", follow.jumpToLatest) })
+					}, wFill, style.MaxHeight(260)).Busy(activeFn())
+				}
+			}, sizeHeightTransition(), styleIf(!loaded, style.MinHeight(120), centerXY))
 		})
 	})
 }
-
 func (w *viewState) serviceViewWithBar(embedBar bool) {
 	t, sz := design.TokensOf(), squareIconButtonSize()
-	showLogIcon := (w.stepFailed() || w.engineState.State == "failed") && w.engineState.LogPath != ""
-	showStopIcon := w.engineState.State == "starting" || w.engineState.State == "running"
+	rev := func(k string, on bool, fn func()) { collapseReveal(k, on, t.Space.Rel.Atomic, fn) }
+	showLogIcon, showStopIcon := (w.stepFailed() || w.engineState.State == "failed") && w.engineState.LogPath != "", w.engineState.State == "starting" || w.engineState.State == "running"
 	runText, stopText := trf("dashboard.service.running_badge", "pid", w.engineState.Pid, "endpoint", w.engineState.Endpoint), tr("dashboard.service.stopping_badge")
 	statusMinW := dotBadgeMinWidth(t.Type.Caption, 14+t.Space.Rel.Atomic, runText, stopText)
-	design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+	tipRow(t.Space.Rel.Tight, func() {
 		heading(tr("dashboard.service.heading"), 3)
-		if w.engineState.State == "running" || w.engineState.State == "stopping" {
-			ui.Box().Key("dashboard-service-status-badge").Style(style.NoShrink(true), collapseTransition()).Children(func() {
-				if w.engineState.State == "running" {
-					badge(runText, design.StateSuccess, badgeOptions{Style: badgeDot}).Style(style.MinWidth(statusMinW))
-				} else {
-					badge(stopText, design.StateWarning, badgeOptions{Style: badgeDot, Live: true}).Style(style.MinWidth(statusMinW))
-				}
+		emitIf(w.engineState.State == "running" || w.engineState.State == "stopping", func() {
+			collapseSlot("dashboard-service-status-badge", func() {
+				isRun := w.engineState.State == "running"
+				badge(pick(isRun, runText, stopText), pick(isRun, design.StateSuccess, design.StateWarning), badgeOptions{Style: badgeDot, Live: !isRun}).Style(style.MinWidth(statusMinW))
 			})
-		}
+		})
 		ui.Box().Style(style.Grow(1))
-		ui.Box().Style(style.Width(sz), style.Height(sz), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			if showLogIcon {
-				outlineIconButton(remixicon.FileText, tr("common.action.open_log")).OnClick(func() { w.openEngineLogFile(w.engineState.LogPath); w.notify() })
-			}
+		centeredSlot(sz, sz, func() {
+			emitIf(showLogIcon, func() {
+				outlineIconButton(remixicon.FileText, tr("common.action.open_log")).OnClick(w.withNotify(func() { w.openEngineLogFile(w.engineState.LogPath) }))
+			})
 		})
-		ui.Box().Style(style.Width(sz), style.Height(sz), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			if showStopIcon {
-				w.stopEngineGate(func() { w.stopEngine(); w.notify() })
-			}
-		})
-	})
+		centeredSlot(sz, sz, func() { emitIf(showStopIcon, func() { w.stopEngineGate(w.withNotify(w.stopEngine)) }) })
+	}, wFill, style.Wrap(true))
 	compactNoticeReveal("service-binding-stale", w.bindingStale, t.Space.Rel.Atomic, design.StateDanger, tr("dashboard.service.binding_stale"))
-	collapseReveal("service-step-failed", w.stepFailed(), t.Space.Rel.Atomic, func() {
+	rev("service-step-failed", w.stepFailed(), func() {
 		failureView(tr(pick(w.step() == 3, "dashboard.service.bind_failed_title", "dashboard.service.failed_title")), w.activeTaskFailure(), tr("dashboard.service.failed_hint"))
 	})
-	collapseReveal("service-log-diag", showLogIcon, t.Space.Rel.Atomic, func() { w.engineLogDiagnosticsView() })
-	collapseReveal("service-orphaned-block", w.engineState.State == "orphaned", t.Space.Rel.Atomic, func() {
+	rev("service-log-diag", showLogIcon, w.engineLogDiagnosticsView)
+	rev("service-orphaned-block", w.engineState.State == "orphaned", func() {
 		noticeBanner(noticeBannerOptions{Key: "service-orphaned-notice", Kind: design.StateWarning, Size: bannerCompact, Message: tr("dashboard.service.orphaned_notice"), NoTransition: true})
 		errorRecoveryBannerInReveal(w.engineState.Error, nil)
 		w.stopOrphanButton()
 	})
-	collapseReveal("service-starting-block", w.engineState.State == "starting", t.Space.Rel.Atomic, func() {
-		host := ui.Column().Key("engine-starting").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic))
+	rev("service-starting-block", w.engineState.State == "starting", func() {
+		host := ui.Column().Key("engine-starting").Style(wFill, style.Gap(t.Space.Rel.Atomic))
 		showBar, elapsed := delayedElapsed(host, "engine-starting", true)
 		host.Children(func() {
 			hRow(t.Space.Rel.Tight, func() {
 				design.DotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 				ui.Text(trf("dashboard.service.starting", "pid", w.engineState.Pid)).Style(style.FontFeatures("tnum"))
 			})
-			collapseReveal("service-starting-bar", showBar && embedBar, t.Space.Rel.Atomic, func() { progressBar(-1, tr("dashboard.service.starting_progress")) })
-			collapseReveal("service-starting-slow", showBar && elapsed >= loadingSlowThreshold, t.Space.Rel.Atomic, func() { ui.Text(tr("dashboard.service.starting_slow")).Style(style.TextColor(t.Color.FgSecondary)) })
+			rev("service-starting-bar", showBar && embedBar, func() { progressBar(-1, tr("dashboard.service.starting_progress")) })
+			rev("service-starting-slow", showBar && elapsed >= loadingSlowThreshold, func() { ui.Text(tr("dashboard.service.starting_slow")).Style(style.TextColor(t.Color.FgSecondary)) })
 		})
 	})
 	candidateReady := w.managedEngineCandidate() != ""
-	collapseReveal("service-need-candidate", !candidateReady, t.Space.Rel.Atomic, func() { ui.Text(tr("dashboard.service.need_candidate")) })
-	collapseReveal("service-locked-run", w.running() != nil, t.Space.Rel.Atomic, func() { ui.Text(tr("dashboard.service.locked_during_run")) })
-	collapseReveal("service-binding-bundle", w.binding, t.Space.Rel.Atomic, func() { ui.Text(trf("dashboard.service.binding_bundle", "bundle", displayName(w.bindingBundle))) })
+	for _, note := range [3]struct {
+		k, m string
+		on   bool
+	}{
+		{"service-need-candidate", tr("dashboard.service.need_candidate"), !candidateReady},
+		{"service-locked-run", tr("dashboard.service.locked_during_run"), w.running() != nil},
+		{"service-binding-bundle", trf("dashboard.service.binding_bundle", "bundle", displayName(w.bindingBundle)), w.binding},
+	} {
+		n := note
+		rev(n.k, n.on, func() { ui.Text(n.m) })
+	}
 	design.FoldKeyed("bind-discovered-services", tr("dashboard.service.connect_existing_fold"), func() { w.discoveryBody(true) })
 	design.Fold(tr("dashboard.service.manual_fold"), func() {
 		w.ensureManualProcesses()
 		heading(tr("dashboard.service.manual_heading"), 3)
-		options := make([]string, 0, len(w.processes))
-		for _, p := range w.processes {
-			options = append(options, fmt.Sprintf("%d · %s", p.PID, p.Name))
+		options := make([]string, len(w.processes))
+		for i, p := range w.processes {
+			options[i] = fmt.Sprintf("%d · %s", p.PID, p.Name)
 		}
 		searchableSelectField(&w.process, searchableSelectSpec{Name: tr("dashboard.service.manual_process"), Placeholder: tr("dashboard.service.manual_process_placeholder"), EmptyFormat: tr("dashboard.service.manual_process_empty"), Options: options})
 		monoField(tr("common.service_endpoint"), tr("dashboard.service.manual_endpoint_desc"), "", urlError(w.bindEndpoint), &w.bindEndpoint)
 		dialogActionsRow(func() {
-			secondaryActionButton(tr("dashboard.service.manual_connect_button"), w.binding).Disabled(w.busy || w.running() != nil || w.process == "" || w.bindEndpoint == "").OnClick(func() {
-				if urlError(w.bindEndpoint) != "" {
-					return
-				}
-				pid, _, _ := strings.Cut(w.process, " · ")
-				cmd, e := w.bindCommand(pid, w.bindEndpoint)
-				w.executeBindingFor(w.bindTargetBundle(), cmd, e)
-				w.notify()
-			})
+			secondaryActionButton(tr("dashboard.service.manual_connect_button"), w.binding).Disabled(w.busy || w.running() != nil || w.process == "" || w.bindEndpoint == "").OnClick(w.withNotify(func() {
+				emitIf(urlError(w.bindEndpoint) == "", func() {
+					pid, _, _ := strings.Cut(w.process, " · ")
+					cmd, e := w.bindCommand(pid, w.bindEndpoint)
+					w.executeBindingFor(w.bindTargetBundle(), cmd, e)
+				})
+			}))
 		})
 	})
-	startable := w.engineState.State == "" || w.engineState.State == "stopped" || w.engineState.State == "failed"
-	showRebind := w.engineState.State == "running" && w.failure != nil
+	startable, showRebind := w.engineState.State == "" || w.engineState.State == "stopped" || w.engineState.State == "failed", w.engineState.State == "running" && w.failure != nil
 	cardDivider()
 	dialogActionsRow(func() {
-		rebindLbl := tr("dashboard.service.rebind_failed_button")
-		if b := w.bindTarget(); b != nil && b.BoundPath != nil {
-			rebindLbl = tr("dashboard.service.rebind_button")
-		}
-		morphingLabelButton("service-rebind-btn", pick(showRebind, design.ButtonPrimary, design.ButtonOutline), design.SizeMD, rebindLbl).Disabled(!showRebind || w.busy || w.running() != nil).OnClick(func() {
-			if showRebind {
-				w.triggerServiceRebind()
-				w.notify()
+		b := w.bindTarget()
+		rebindLbl := tr(pick(b != nil && b.BoundPath != nil, "dashboard.service.rebind_button", "dashboard.service.rebind_failed_button"))
+		morphingLabelButton("service-rebind-btn", pick(showRebind, design.ButtonPrimary, design.ButtonOutline), design.SizeMD, rebindLbl).Disabled(!showRebind || w.busy || w.running() != nil).OnClick(w.withNotify(func() {
+			if !showRebind {
+				return
 			}
-		})
-		pick(startable, primaryButton, button)(tr("common.action.start_service")).Disabled(w.busy || !candidateReady || !startable || w.running() != nil).OnClick(func() { w.startEngine(); w.notify() })
+			switch {
+			case w.task.stage == "bind":
+				w.retryBenchmark()
+			case w.bindingPhase():
+				w.bindDiscovered(w.engineState.Pid, w.engineState.Endpoint)
+			case w.engineState.State != "running":
+				w.executeBindingFor(w.bindTargetBundle(), "", core.Err("invalid_request"))
+			default:
+				cmd, e := w.bindCommand(strconv.FormatInt(w.engineState.Pid, 10), w.engineState.Endpoint)
+				w.executeBindingFor(w.bindTargetBundle(), cmd, e)
+			}
+		}))
+		pick(startable, primaryButton, button)(tr("common.action.start_service")).Disabled(w.busy || !candidateReady || !startable || w.running() != nil).OnClick(w.withNotify(w.startEngine))
 	})
-}
-
-func (w *viewState) triggerServiceRebind() {
-	switch {
-	case w.task.stage == "bind":
-		w.retryBenchmark()
-	case w.bindingPhase():
-		w.bindDiscovered(w.engineState.Pid, w.engineState.Endpoint)
-	default:
-		cmd, e := w.managedBindCommand()
-		w.executeBindingFor(w.bindTargetBundle(), cmd, e)
-	}
 }
 
 type bindingJob struct{ bundle, candidate string }
 
-func (s *viewState) bindingPhase() bool {
-	return s.progress != nil && !s.progress.DefaultScopeComplete && s.running() == nil && (s.progress.NextAction == "bind" || s.progress.NextAction == "run") && len(bindingJobs(selectedProgressForTask(s))) > 0
-}
-
-func bindingJobs(p *inferyard.WorkspaceProgress) []bindingJob {
-	var jobs []bindingJob
-	if p != nil {
-		for _, b := range p.Bundles {
-			if b.Phase == "bound_missing" {
-				jobs = append(jobs, bindingJob{b.Bundle, emptyText(b.CandidatePath)})
-			}
-		}
+func (s *viewState) pendingBindJobs() (jobs []bindingJob) {
+	for _, b := range s.taskBundles() {
+		emitIf(b.Phase == "bound_missing", func() { jobs = append(jobs, bindingJob{b.Bundle, emptyText(b.CandidatePath)}) })
 	}
-	return jobs
+	return
 }
-
+func (s *viewState) bindingPhase() bool {
+	return s.progress != nil && !s.progress.DefaultScopeComplete && s.running() == nil && (s.progress.NextAction == "bind" || s.progress.NextAction == "run") && len(s.pendingBindJobs()) > 0
+}
 func (s *viewState) bindDiscovered(pid int64, endpoint string) {
 	if s.busy || !s.bindingPhase() || pid <= 0 || endpoint == "" {
 		return
 	}
-	workspace, jobs := s.progress.Workspace, bindingJobs(selectedProgressForTask(s))
-	s.binding = true
-	s.stepConnection()
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.taskCancel = cancel
-	s.guideWork(func() (string, *core.ApiError) {
-		defer cancel()
-		failed, e := runBindingChain(ctx, workspace, jobs, pid, endpoint, s.service.Progress, s.service.WizardExecute, func(b string) { s.updateView(func() { s.bindingBundle = b }) })
-		s.updateView(func() { s.binding, s.bindingBundle = false, ""; s.applyBinding(failed, e, pid) })
-		if e != nil {
-			return "", e
-		}
-		return l10n.TR("dashboard.toast.all_bundles_bound"), nil
-	})
-}
-
-func (s *viewState) applyBinding(failedBundle string, e *core.ApiError, _ int64) {
-	s.bindingOutcome(failedBundle, e)
-}
-func (s *viewState) bindingOutcome(failedBundle string, e *core.ApiError) {
-	if e != nil {
-		s.failedBundle = failedBundle
-		s.failBinding(e)
-		return
-	}
-	s.failedBundle = ""
-	s.clearRecoveredBinding()
-}
-
-func runBindingChain(ctx context.Context, workspace string, jobs []bindingJob, pid int64, endpoint string,
-	progress func(context.Context) (core.ProgressResponse, *core.ApiError),
-	execute func(context.Context, core.WizardRequest) (core.WizardResult, *core.ApiError),
-	announce func(string),
-) (string, *core.ApiError) {
-	for _, job := range jobs {
-		if ctx.Err() != nil {
-			return "", core.Err("cancelled")
-		}
-		cur, e := progress(ctx)
-		if e != nil {
-			return job.bundle, e
-		}
-		p := cur.Progress
-		if cur.ExitCode != 0 || p == nil || p.Workspace != workspace || (p.NextAction != "bind" && p.NextAction != "run") {
-			return job.bundle, core.Err("binding_progress_changed")
-		}
-		var cmd string
-		for _, b := range p.Bundles {
-			if b.Bundle == job.bundle && b.Phase == "bound_missing" && b.NextAction == "bind" && emptyText(b.CandidatePath) == job.candidate && job.candidate != "" {
-				if _, err := inferyard.SplitCommand(emptyText(b.NextCommand)); err != nil {
-					return job.bundle, core.Err("binding_progress_changed")
+	workspace, jobs := s.progress.Workspace, s.pendingBindJobs()
+	s.binding, s.bindFailure, s.failedBundle = true, nil, ""
+	s.dashRunCancellable("", func(ctx context.Context) (string, *core.ApiError) {
+		failed, e := func() (string, *core.ApiError) {
+			for _, job := range jobs {
+				if ctx.Err() != nil {
+					return "", core.Err("cancelled")
 				}
-				one := *p
-				one.Bundles = []inferyard.BundleProgress{b}
-				view := viewState{benchmarksViewState: benchmarksViewState{progress: &one, candidate: job.candidate}}
-				if cmd, e = view.bindCommand(strconv.FormatInt(pid, 10), endpoint); e != nil {
+				cur, e := s.service.Progress(ctx)
+				if e != nil {
 					return job.bundle, e
 				}
-				break
+				p := cur.Progress
+				if cur.ExitCode != 0 || p == nil || p.Workspace != workspace || (p.NextAction != "bind" && p.NextAction != "run") {
+					return job.bundle, core.Err("binding_progress_changed")
+				}
+				var cmd string
+				for _, b := range p.Bundles {
+					if b.Bundle == job.bundle && b.Phase == "bound_missing" && b.NextAction == "bind" && emptyText(b.CandidatePath) == job.candidate && job.candidate != "" {
+						if _, err := inferyard.SplitCommand(emptyText(b.NextCommand)); err != nil {
+							return job.bundle, core.Err("binding_progress_changed")
+						}
+						one := *p
+						one.Bundles = []inferyard.BundleProgress{b}
+						view := viewState{benchmarksViewState: benchmarksViewState{progress: &one, candidate: job.candidate}}
+						if cmd, e = view.bindCommand(strconv.FormatInt(pid, 10), endpoint); e != nil {
+							return job.bundle, e
+						}
+						break
+					}
+				}
+				if cmd == "" {
+					return job.bundle, core.Err("binding_progress_changed")
+				}
+				bName := job.bundle
+				s.updateView(func() { s.bindingBundle = bName })
+				if e := runWizardCommand(ctx, s.service.WizardExecute, cmd); e != nil {
+					return bName, e
+				}
 			}
-		}
-		if cmd == "" {
-			return job.bundle, core.Err("binding_progress_changed")
-		}
-		announce(job.bundle)
-		if e := runWizardCommand(ctx, execute, cmd); e != nil {
-			return job.bundle, e
-		}
-	}
-	return "", nil
+			return "", nil
+		}()
+		s.updateView(func() {
+			s.binding, s.bindingBundle = false, ""
+			if e != nil {
+				s.failBindingFor(failed, e)
+			} else {
+				s.failedBundle = ""
+				s.clearRecoveredBinding()
+			}
+		})
+		return pick(e == nil, l10n.TR("dashboard.toast.all_bundles_bound"), ""), e
+	})
 }
-
 func wizardFailure(r core.WizardResult) *core.ApiError {
-	msg := human(string(r.Status))
-	if len(r.Limitations) > 0 {
-		msg = human(r.Limitations[0])
-	}
-	return &core.ApiError{Code: string(r.Status), Message: msg, Limitations: r.Limitations}
+	return &core.ApiError{Code: string(r.Status), Message: human(pick(len(r.Limitations) > 0, func() string { return r.Limitations[0] }, func() string { return string(r.Status) })()), Limitations: r.Limitations}
 }
-
-func selectedProgressForTask(s *viewState) *inferyard.WorkspaceProgress {
-	return pick(len(s.task.bundles) > 0, selectedProgress(s.progress, s.task.bundles), s.progress)
-}
-
-func (w *viewState) active() *inferyard.BundleProgress {
+func (w *viewState) findTaskBundle(pred func(*inferyard.BundleProgress) bool) *inferyard.BundleProgress {
 	if w.progress != nil {
 		for i := range w.progress.Bundles {
-			b := &w.progress.Bundles[i]
-			if (len(w.task.bundles) == 0 || slices.Contains(w.task.bundles, b.Bundle)) && b.Phase != "run_complete" {
+			if b := &w.progress.Bundles[i]; (len(w.task.bundles) == 0 || slices.Contains(w.task.bundles, b.Bundle)) && b.Phase != "run_complete" && pred(b) {
 				return b
 			}
 		}
 	}
 	return nil
 }
-
+func (w *viewState) active() *inferyard.BundleProgress {
+	return w.findTaskBundle(func(*inferyard.BundleProgress) bool { return true })
+}
 func (w *viewState) bindTarget() *inferyard.BundleProgress {
-	if w.progress == nil {
-		return nil
-	}
-	for i := range w.progress.Bundles {
-		b := &w.progress.Bundles[i]
-		if (len(w.task.bundles) == 0 || slices.Contains(w.task.bundles, b.Bundle)) && b.Phase != "run_complete" && (b.NextAction == "bind" || b.BoundPath == nil) {
-			return b
-		}
+	if b := w.findTaskBundle(func(b *inferyard.BundleProgress) bool { return b.NextAction == "bind" || b.BoundPath == nil }); b != nil {
+		return b
 	}
 	return w.active()
 }
-
-func activeRunTask(tasks []core.RunTask) *core.RunTask {
-	var fallback *core.RunTask
+func activeRunTask(tasks []core.RunTask) (fallback *core.RunTask) {
 	for i := range tasks {
 		if terminal(tasks[i].State) {
 			continue
@@ -1602,11 +1190,9 @@ func activeRunTask(tasks []core.RunTask) *core.RunTask {
 		}
 		fallback = &tasks[i]
 	}
-	return fallback
+	return
 }
-
 func (w *viewState) running() *core.RunTask { return activeRunTask(w.tasks) }
-
 func (w *viewState) baseCommand() []string {
 	if w.progress == nil {
 		return nil
@@ -1619,15 +1205,10 @@ func (w *viewState) baseCommand() []string {
 	if e != nil {
 		return nil
 	}
-	if w.progress.NextAction == "prepare_candidate" {
-		args = setArg(args, "--engine", w.engine)
-	}
-	if w.progress.NextAction == "device_check" && emptyText(w.ready.Models.Path) != "" {
-		args = setArg(args, "--models-root", *w.ready.Models.Path)
-	}
+	emitIf(w.progress.NextAction == "prepare_candidate", func() { args = setArg(args, "--engine", w.engine) })
+	emitIf(w.progress.NextAction == "device_check" && emptyText(w.ready.Models.Path) != "", func() { args = setArg(args, "--models-root", *w.ready.Models.Path) })
 	return args
 }
-
 func (w *viewState) nextCommand() string {
 	args := w.baseCommand()
 	if args == nil {
@@ -1639,14 +1220,6 @@ func (w *viewState) nextCommand() string {
 	}
 	return commandOf(args)
 }
-
-func (w *viewState) managedBindCommand() (string, *core.ApiError) {
-	if w.engineState.State != "running" {
-		return "", core.Err("invalid_request")
-	}
-	return w.bindCommand(strconv.FormatInt(w.engineState.Pid, 10), w.engineState.Endpoint)
-}
-
 func (w *viewState) bindCommand(pid, endpoint string) (string, *core.ApiError) {
 	b := w.bindTarget()
 	if b == nil || w.progress == nil {
@@ -1654,9 +1227,7 @@ func (w *viewState) bindCommand(pid, endpoint string) (string, *core.ApiError) {
 	}
 	if b.Phase == "bound_missing" {
 		args, err := inferyard.SplitCommand(emptyText(b.NextCommand))
-		if err != nil {
-			args = w.baseCommand()
-		}
+		emitIf(err != nil, func() { args = w.baseCommand() })
 		if len(args) < 2 || args[0] != "config" || args[1] != "bind" {
 			return "", core.Err("invalid_request")
 		}
@@ -1671,12 +1242,8 @@ func (w *viewState) bindCommand(pid, endpoint string) (string, *core.ApiError) {
 		return "", e
 	}
 	args, e := core.BindArgs(w.candidate, out, val, endpoint)
-	if e != nil {
-		return "", e
-	}
-	return commandOf(args), nil
+	return pick(e == nil, commandOf(args), ""), e
 }
-
 func runWizardCommand(ctx context.Context, execute func(context.Context, core.WizardRequest) (core.WizardResult, *core.ApiError), command string) *core.ApiError {
 	r, e := execute(ctx, core.WizardRequest{Command: command})
 	if e != nil {
@@ -1687,65 +1254,39 @@ func runWizardCommand(ctx context.Context, execute func(context.Context, core.Wi
 	}
 	return nil
 }
-
-func waitForEngineStart(ctx context.Context, svc *core.Service, state core.EngineState) (core.EngineState, *core.ApiError) {
-	var bus *core.EventBus
-	if svc != nil {
-		bus = svc.Bus
-	}
-	return waitForEngineState(ctx, bus, state, svc.Engine)
-}
-
-func waitForEngineState(ctx context.Context, bus *core.EventBus, state core.EngineState, readState func() core.EngineState) (core.EngineState, *core.ApiError) {
-	var wake <-chan struct{}
-	if bus != nil {
-		var unsub func()
-		wake, unsub, _ = bus.Subscribe()
-		defer unsub()
-	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for state.State == "starting" || state.State == "stopping" {
-		if state = readState(); state.State != "starting" && state.State != "stopping" {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return state, core.Err("cancelled")
-		case <-wake:
-		case <-ticker.C:
-		}
-	}
-	return state, nil
-}
-
-func (w *viewState) startEngine() {
-	if w.task.stage == "bind" && w.task.start.candidate != "" {
-		w.retryBenchmark()
+func (s *viewState) startEngine() {
+	if s.task.stage == "bind" && s.task.start.candidate != "" {
+		s.retryBenchmark()
 		return
 	}
-	if !w.beginStart() {
+	if !s.beginStart() {
 		return
 	}
-	candidate, bundle, workspace := w.candidate, *w.active(), w.progress.Workspace
-	ctx, cancel := context.WithCancel(w.ctx)
-	w.taskCancel = cancel
-	w.guideWork(func() (string, *core.ApiError) {
-		defer cancel()
-		state, e := w.service.StartEngine(candidate)
+	candidate, bundle, workspace := s.candidate, *s.active(), s.progress.Workspace
+	s.dashRunCancellable("", func(ctx context.Context) (string, *core.ApiError) {
+		state, e := s.service.StartEngine(candidate)
+		if e == nil && (state.State == "starting" || state.State == "stopping") {
+			wake, unsub := dashSubscribeBus(s.service.Bus)
+			defer unsub()
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			for state.State == "starting" || state.State == "stopping" {
+				if state = s.service.Engine(); state.State != "starting" && state.State != "stopping" {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return "", core.Err("cancelled")
+				case <-wake:
+				case <-ticker.C:
+				}
+			}
+		}
 		if e != nil {
 			return "", e
 		}
-		if state.State == "starting" || state.State == "stopping" {
-			if state, e = waitForEngineStart(ctx, w.service, state); e != nil {
-				return "", e
-			}
-		}
 		if state.State != "running" {
-			if state.Error != nil {
-				return "", state.Error
-			}
-			return "", core.Err("engine_start_failed")
+			return "", cmp.Or(state.Error, core.Err("engine_start_failed"))
 		}
 		if ctx.Err() != nil {
 			return "", core.Err("cancelled")
@@ -1754,20 +1295,15 @@ func (w *viewState) startEngine() {
 			return l10n.TR("dashboard.toast.service_ready"), nil
 		}
 		cmd, _, e := benchmarkBindCommand(workspace, bundle, state)
-		if e != nil {
-			return "", e
+		if e == nil {
+			e = runWizardCommand(ctx, s.service.WizardExecute, cmd)
 		}
-		if e := runWizardCommand(ctx, w.service.WizardExecute, cmd); e != nil {
-			return "", e
-		}
-		return l10n.TR("dashboard.toast.service_started_bound"), nil
+		return pick(e == nil, l10n.TR("dashboard.toast.service_started_bound"), ""), e
 	})
 }
-
 func (w *viewState) stopEngine() {
-	w.guideWorkWithRefresh(refreshCore, func() (string, *core.ApiError) { _, e := w.stopEngineCall(); return "", e })
+	w.guideWorkAsWithRefresh("", refreshCore, func() (string, *core.ApiError) { _, e := w.stopEngineCall(); return "", e })
 }
-
 func setArg(args []string, flag, value string) []string {
 	for i, a := range args {
 		if a == flag && i+1 < len(args) {
@@ -1777,7 +1313,6 @@ func setArg(args []string, flag, value string) []string {
 	}
 	return append(args, flag, value)
 }
-
 func commandOf(args []string) string {
 	out := make([]string, len(args))
 	for i, a := range args {
@@ -1785,14 +1320,12 @@ func commandOf(args []string) string {
 	}
 	return "inferyard " + strings.Join(out, " ")
 }
-
 func (w *viewState) bindTargetBundle() string {
 	if b := w.bindTarget(); b != nil {
 		return b.Bundle
 	}
 	return ""
 }
-
 func (w *viewState) executeBindingFor(target, command string, e *core.ApiError) {
 	if e != nil {
 		w.failBindingFor(target, e)
@@ -1801,11 +1334,8 @@ func (w *viewState) executeBindingFor(target, command string, e *core.ApiError) 
 	if w.busy {
 		return
 	}
-	w.stepConnection()
-	ctx, cancel := context.WithCancel(w.ctx)
-	w.taskCancel = cancel
-	w.guideWork(func() (string, *core.ApiError) {
-		defer cancel()
+	w.bindFailure, w.failedBundle = nil, ""
+	w.dashRunCancellable("", func(ctx context.Context) (string, *core.ApiError) {
 		if e := runWizardCommand(ctx, w.service.WizardExecute, command); e != nil {
 			w.updateView(func() { w.failBindingFor(target, e) })
 			return "", e
@@ -1814,14 +1344,8 @@ func (w *viewState) executeBindingFor(target, command string, e *core.ApiError) 
 		return l10n.TR("dashboard.toast.bind_done"), nil
 	})
 }
-
 func (w *viewState) updateView(fn func()) {
-	run := func() {
-		if fn != nil {
-			fn()
-		}
-		w.notifyAsync()
-	}
+	run := func() { emitIf(fn != nil, fn); w.notifyAsync() }
 	if w.updateWindow != nil {
 		w.updateWindow(run)
 	} else if w.win != nil {
@@ -1830,19 +1354,9 @@ func (w *viewState) updateView(fn func()) {
 		run()
 	}
 }
-
 func (w *viewState) updateViewIfActive(fn func()) {
-	if (w.ctx != nil && w.ctx.Err() != nil) || w.isHeadlessView() {
-		return
-	}
-	w.updateView(func() {
-		if w.ctx == nil || w.ctx.Err() == nil {
-			fn()
-		}
-	})
+	emitIf((w.ctx == nil || w.ctx.Err() == nil) && !w.isHeadlessView(), func() { w.updateView(func() { emitIf(w.ctx == nil || w.ctx.Err() == nil, fn) }) })
 }
-
-func (w *viewState) stepConnection() { w.bindFailure, w.failedBundle = nil, "" }
 func (w *viewState) beginStart() bool {
 	if w.busy || w.running() != nil || w.candidate == "" || w.candidateInvalid || w.active() == nil {
 		return false
@@ -1851,41 +1365,19 @@ func (w *viewState) beginStart() bool {
 	return true
 }
 func (w *viewState) beginAttempt() {
-	if w.bindFailure != nil && w.failure != nil && w.failure.Code == w.bindFailure.Code {
-		w.failure = nil
-	}
+	emitIf(w.bindFailure != nil && w.failure != nil && w.failure.Code == w.bindFailure.Code, func() { w.failure = nil })
 	w.bindFailure, w.failedBundle = nil, ""
 }
-func (w *viewState) failBinding(e *core.ApiError) {
-	if e != nil {
-		w.bindFailure, w.failure = e, e
-	}
-}
 func (w *viewState) failBindingFor(bundle string, e *core.ApiError) {
-	if e != nil {
-		if bundle != "" {
-			w.failedBundle = bundle
-		}
-		w.failBinding(e)
-	}
+	emitIf(e != nil, func() { emitIf(bundle != "", func() { w.failedBundle = bundle }); w.bindFailure, w.failure = e, e })
 }
 func (w *viewState) clearRecoveredBinding() {
 	w.engineFailureCleared, w.bindFailure, w.task.failure, w.failure = w.engineFailureKey(), nil, nil, nil
-	if w.task.stage == "bind" {
-		w.task.stage = ""
-	}
+	emitIf(w.task.stage == "bind", func() { w.task.stage = "" })
 }
-
-func managedOwnsBundle(b inferyard.BundleProgress, state core.EngineState) bool {
-	return state.State == "running" && state.Candidate != "" && b.CandidatePath != nil && state.Candidate == *b.CandidatePath
-}
-
 func executeExistingBundle(ctx context.Context, b inferyard.BundleProgress, workspace string, state core.EngineState, execute func(context.Context, core.WizardRequest) (core.WizardResult, *core.ApiError)) *core.ApiError {
-	if blockedPlan(b) || b.NextAction == "none" {
-		return core.Err("invalid_request")
-	}
 	args, err := inferyard.SplitCommand(emptyText(b.NextCommand))
-	if err != nil {
+	if blockedPlan(b) || b.NextAction == "none" || err != nil {
 		return core.Err("invalid_request")
 	}
 	switch {
@@ -1894,7 +1386,7 @@ func executeExistingBundle(ctx context.Context, b inferyard.BundleProgress, work
 			return core.Err("invalid_request")
 		}
 		args = setArg(setArg(args, "--endpoint-url", state.Endpoint), "--server-pid", strconv.FormatInt(state.Pid, 10))
-	case managedOwnsBundle(b, state):
+	case state.State == "running" && state.Candidate != "" && b.CandidatePath != nil && state.Candidate == *b.CandidatePath:
 		cmd, out, e := benchmarkBindCommand(workspace, b, state)
 		if e != nil {
 			return e
@@ -1921,7 +1413,6 @@ type startChainResult struct {
 	existingService                   *core.EngineState
 	localRequest                      *core.LocalCandidateRequest
 }
-
 type benchmarkBindings struct {
 	pid, startTicks                            int64
 	configs, candidates, localTasks, completed map[string]string
@@ -1929,7 +1420,6 @@ type benchmarkBindings struct {
 	initialExclusivityEvidence                 *core.ExclusivityEvidence
 	isolated, reuseMode                        bool
 }
-
 type benchmarkBackend interface {
 	StartEngine(string) (core.EngineState, *core.ApiError)
 	Engine() core.EngineState
@@ -1938,12 +1428,10 @@ type benchmarkBackend interface {
 	StartRuns(core.StartRunsRequest) ([]core.RunTask, *core.ApiError)
 	RunTasks() []core.RunTask
 }
-
 type localBenchmarkBackend interface {
 	PrepareLocalCandidates(context.Context, core.LocalCandidateRequest) ([]core.CandidateRun, *core.ApiError)
 	StartCandidateRuns(core.CandidateRunsRequest) ([]core.RunTask, *core.ApiError)
 }
-
 type benchmarkFlowRequest struct {
 	backend  benchmarkBackend
 	result   startChainResult
@@ -1952,23 +1440,6 @@ type benchmarkFlowRequest struct {
 	announce func(string)
 	queued   func([]string)
 	report   func([]string, string)
-}
-
-func prepareLocalCombination(ctx context.Context, service *core.Service, request core.LocalCandidateRequest) (startChainResult, *core.ApiError) {
-	cands, err := service.PrepareLocalCandidates(ctx, request)
-	if err != nil {
-		return startChainResult{}, err
-	}
-	settings := service.Settings()
-	res := startChainResult{localCandidates: cands, localRequest: &request, workspace: emptyText(settings.Effective.WorkspaceRoot), reportsRoot: emptyText(settings.Effective.ReportsRoot)}
-	if len(cands) == 0 {
-		return res, core.Err("candidate_mismatch")
-	}
-	res.candidate = cands[0].CandidatePath
-	if request.ServicePID > 0 {
-		res.existingService = &core.EngineState{State: "running", Pid: request.ServicePID, Endpoint: request.Endpoint}
-	}
-	return res, nil
 }
 
 func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, names []string) bool {
@@ -1993,8 +1464,7 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 	if s.win == nil {
 		return checkSync(s.service.ProbeServiceConnections(s.ctx, svc.ServiceID))
 	}
-	s.probingReuse = true
-	s.probeReuseSeq++
+	s.probingReuse, s.probeReuseSeq = true, s.probeReuseSeq+1
 	seq, originNode := s.probeReuseSeq, s.activeNodeID()
 	s.task = benchmarkTask{stage: "prepare_candidate", bundles: slices.Clone(names)}
 	go func() {
@@ -2004,297 +1474,195 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 				return
 			}
 			s.probingReuse = false
-			if checkSync(probe) {
-				return
-			}
-			s.pendingExclusivityMode, s.pendingExclusivity, s.pendingExclusivityEvidence = "reuse", "", nil
-			s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint, s.pendingExclusivityPID = strings.TrimSpace(svc.ServiceID), strings.TrimSpace(svc.Endpoint), svc.Pid
-			s.pendingExclusivityModel, s.pendingExclusivityEngine = modelName, engineName
-			s.startBenchmark()
+			emitIf(!checkSync(probe), func() {
+				s.pendingExclusivityMode, s.pendingExclusivity, s.pendingExclusivityEvidence = "reuse", "", nil
+				s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint, s.pendingExclusivityPID = strings.TrimSpace(svc.ServiceID), strings.TrimSpace(svc.Endpoint), svc.Pid
+				s.pendingExclusivityModel, s.pendingExclusivityEngine = modelName, engineName
+				s.startBenchmark()
+			})
 		})
 	}()
 	return true
 }
-
 func (s *viewState) finishBenchmarkRunUI(e *core.ApiError) {
-	if s.service != nil {
-		s.tasks = s.service.RunTasks()
-	}
+	emitIf(s.service != nil, func() { s.tasks = s.service.RunTasks() })
 	s.task.failure = e
-	if e != nil {
-		s.failedBundle = s.task.bindings.failedBundle
-		if e.Code != "cancelled" && s.task.stage == "report" && !s.onAnyPage("benchmarks") {
-			s.pushNavNotification("benchmark:report-failed", l10n.TR("reports.toast.create_failed"), l10n.TR("notif.run.failed.body"), design.StateDanger, true, l10n.TR("notif.action.troubleshoot"), "benchmarks")
-		}
+	if e == nil {
+		s.dismissNotificationByKey("benchmark:report-failed")
 		return
 	}
-	s.dismissNotificationByKey("benchmark:report-failed")
+	s.failedBundle = s.task.bindings.failedBundle
+	emitIf(e.Code != "cancelled" && s.task.stage == "report" && !s.onAnyPage("benchmarks"), func() {
+		s.pushNavNotification("benchmark:report-failed", l10n.TR("reports.toast.create_failed"), l10n.TR("notif.run.failed.body"), design.StateDanger, true, l10n.TR("notif.action.troubleshoot"), "benchmarks")
+	})
 }
-
 func (s *viewState) canStartLocalBenchmark(names []string) bool {
 	return !s.environmentMissing() && s.preflightReady() && !s.busy && !s.probingReuse && len(names) > 0 && s.model != "" && s.hasSelectedUsableEngine() && s.engineState.State != "orphaned" && s.localSelectionError() == ""
 }
-
-func (s *viewState) resolveStandaloneReuseForStart(names []string, matchesPending bool) (bool, *core.EngineState, bool) {
-	if matchesPending && s.pendingExclusivityMode == "isolated" {
-		return true, nil, false
-	}
-	svc, ok := s.reusableStandaloneService(s.model, s.engine)
-	if !ok {
-		return false, nil, false
-	}
-	if !s.pendingExclusivityMatchesService(&svc) && s.probeReusableStandaloneBeforeStart(svc, names) {
-		return false, nil, true
-	}
-	return true, &svc, false
-}
-
-func (s *viewState) startBenchmark() {
-	names := s.checkedBundles()
-	if !s.canStartLocalBenchmark(names) {
+func (w *viewState) startBenchmark() {
+	names := w.checkedBundles()
+	if !w.canStartLocalBenchmark(names) {
 		return
 	}
-	matchesPending := s.pendingExclusivityMatchesTarget()
-	if !matchesPending && (s.pendingExclusivityMode != "" || s.pendingExclusivity != "") {
-		s.clearPendingExclusivity()
+	matchesPending := w.pendingExclusivityMatchesTarget()
+	emitIf(!matchesPending && (w.pendingExclusivityMode != "" || w.pendingExclusivity != ""), w.clearPendingExclusivity)
+	skipGuard, reusedSvc := matchesPending && w.pendingExclusivityMode == "isolated", (*core.EngineState)(nil)
+	if !skipGuard {
+		if svc, ok := w.reusableStandaloneService(w.model, w.engine); ok {
+			if !w.pendingExclusivityMatchesService(&svc) && w.probeReusableStandaloneBeforeStart(svc, names) {
+				return
+			}
+			skipGuard, reusedSvc = true, &svc
+		}
 	}
-	skipGuard, reusedSvc, waiting := s.resolveStandaloneReuseForStart(names, matchesPending)
-	if waiting || (!skipGuard && !s.guardStandaloneForBenchmark(func() { s.startBenchmark() })) {
+	if !skipGuard && !w.guardStandaloneForBenchmark(w.startBenchmark) {
 		return
 	}
-	reuseMatched := s.pendingExclusivityMatchesService(reusedSvc)
-	initExcl := pick(reuseMatched, s.pendingExclusivity, "")
-	initEv := pick(reuseMatched && initExcl == core.ExclusivityExternal, s.pendingExclusivityEvidence, nil)
-	s.clearPendingExclusivity()
-	s.beginAttempt()
-	localReq := s.localCandidateRequest(names, reusedSvc)
+	reuseMatched := w.pendingExclusivityMatchesService(reusedSvc)
+	initExcl := pick(reuseMatched, w.pendingExclusivity, "")
+	initEv := pick(reuseMatched && initExcl == core.ExclusivityExternal, w.pendingExclusivityEvidence, nil)
+	w.clearPendingExclusivity()
+	w.beginAttempt()
+	localReq := w.localCandidateRequest(names, reusedSvc)
 	if localReq == nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.taskCancel = cancel
-	s.task = benchmarkTask{
-		stage: "prepare_candidate", bundles: names,
-		bindings: &benchmarkBindings{initialExclusivity: initExcl, initialExclusivityEvidence: initEv, isolated: skipGuard && reusedSvc == nil, reuseMode: reusedSvc != nil},
-	}
-	s.guideWorkAs("prepare-benchmark", func() (string, *core.ApiError) {
-		defer cancel()
-		result, e := prepareLocalCombination(ctx, s.service, *localReq)
+	w.task = benchmarkTask{stage: "prepare_candidate", bundles: names, bindings: &benchmarkBindings{initialExclusivity: initExcl, initialExclusivityEvidence: initEv, isolated: skipGuard && reusedSvc == nil, reuseMode: reusedSvc != nil}}
+	w.runBenchmarkAsync(names, func(ctx context.Context) (startChainResult, *core.ApiError) {
+		cands, e := w.service.PrepareLocalCandidates(ctx, *localReq)
+		if e != nil || len(cands) == 0 {
+			return startChainResult{}, cmp.Or(e, core.Err("candidate_mismatch"))
+		}
+		settings := w.service.Settings()
+		res := startChainResult{candidate: cands[0].CandidatePath, localCandidates: cands, localRequest: localReq, workspace: emptyText(settings.Effective.WorkspaceRoot), reportsRoot: emptyText(settings.Effective.ReportsRoot)}
+		emitIf(localReq.ServicePID > 0, func() {
+			res.existingService = &core.EngineState{State: "running", Pid: localReq.ServicePID, Endpoint: localReq.Endpoint}
+		})
+		w.runOnUI(func() { w.task.start = res })
+		return res, nil
+	})
+}
+func (s *viewState) runBenchmarkAsync(names []string, prepare func(context.Context) (startChainResult, *core.ApiError)) {
+	s.dashRunCancellable("prepare-benchmark", func(ctx context.Context) (string, *core.ApiError) {
+		result, e := prepare(ctx)
 		if e == nil {
-			s.runOnUI(func() { s.task.start = result })
-			e = s.runBenchmark(ctx, result, names, func(stage string) { s.runOnUI(func() { s.task.stage = stage }) })
+			e = runBenchmarkFlow(ctx, benchmarkFlowRequest{
+				backend: s.service, result: result, names: names, bindings: s.task.bindings, queued: func([]string) {},
+				announce: func(stage string) { s.runOnUI(func() { s.task.stage = stage }) },
+				report: func(paths []string, out string) {
+					s.runOnUI(func() { s.task.runs, s.task.report, s.task.stage = paths, out, "done" })
+				},
+			})
 		}
 		s.runOnUI(func() { s.finishBenchmarkRunUI(e) })
 		return "", e
 	})
 }
-
-func (s *viewState) runBenchmark(ctx context.Context, result startChainResult, names []string, announce func(string)) *core.ApiError {
-	return runBenchmarkFlow(ctx, benchmarkFlowRequest{
-		backend: s.service, result: result, names: names, bindings: s.task.bindings, announce: announce, queued: func([]string) {},
-		report: func(paths []string, out string) {
-			s.runOnUI(func() { s.task.runs, s.task.report, s.task.stage = paths, out, "done" })
-		},
-	})
-}
-
 func runBenchmarkFlow(ctx context.Context, flow benchmarkFlowRequest) *core.ApiError {
 	if ctx.Err() != nil {
 		return core.Err("cancelled")
 	}
-	if flow.bindings != nil {
-		flow.bindings.failedBundle = ""
-	}
-	return runLocalBenchmarkFlow(ctx, flow)
-}
-
-func pendingLocalCandidates(ctx context.Context, local localBenchmarkBackend, result startChainResult, bindings *benchmarkBindings) ([]core.CandidateRun, *core.ApiError) {
-	var cands []core.CandidateRun
-	for _, c := range result.localCandidates {
-		if bindings.completed[c.Bundle] == "" {
-			cands = append(cands, c)
-		}
-	}
-	if bindings.localTasks == nil || len(cands) == 0 {
-		return cands, nil
-	}
-	if result.localRequest == nil {
-		return nil, core.Err("candidate_mismatch")
-	}
-	req := *result.localRequest
-	req.Bundles = nil
-	for _, c := range cands {
-		req.Bundles = append(req.Bundles, c.Bundle)
-	}
-	return local.PrepareLocalCandidates(ctx, req)
-}
-
-func candidateTaskCompleted(t core.RunTask) bool {
-	return t.State == "done" && t.Error == nil && t.Exit != nil && t.Exit.ExitCode == 0 && emptyText(t.Exit.Completeness) == "complete" && emptyText(t.RunPath) != ""
-}
-
-func causeRank(e *core.ApiError) int {
-	if e == nil {
-		return 0
-	}
-	return pick(e.Code == "previous_scope_incomplete", 1, 2)
-}
-
-func isHigherPriorityFailure(e, best *core.ApiError, order, bestOrder int) bool {
-	if best == nil {
-		return true
-	}
-	r, br := causeRank(e), causeRank(best)
-	return r > br || (r == br && order < bestOrder)
-}
-
-func inspectLocalCandidateTasks(tasks []core.RunTask, bindings *benchmarkBindings, order map[string]int) (int, *core.ApiError, string) {
-	rem, stoppedOrder := len(bindings.localTasks), 0
-	var stopped *core.ApiError
-	var stoppedBundle string
-	for _, task := range tasks {
-		bundle, ok := bindings.localTasks[task.TaskId]
-		if !ok || !terminal(task.State) {
-			continue
-		}
-		rem--
-		if candidateTaskCompleted(task) {
-			bindings.completed[bundle] = *task.RunPath
-			continue
-		}
-		e := task.Error
-		if e == nil {
-			e = core.IncompleteRunError(task)
-		}
-		if isHigherPriorityFailure(e, stopped, order[bundle], stoppedOrder) {
-			stopped, stoppedBundle, stoppedOrder = e, bundle, order[bundle]
-		}
-	}
-	return max(rem, 0), stopped, stoppedBundle
-}
-
-func waitRunEventOrTick(ctx context.Context, wake <-chan struct{}) bool {
-	if wake == nil {
-		return taskWait(ctx)
-	}
-	timer := time.NewTimer(100 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-wake:
-		return true
-	case <-timer.C:
-		return true
-	}
-}
-
-func awaitLocalCandidateRuns(ctx context.Context, backend benchmarkBackend, names []string, bindings *benchmarkBindings) *core.ApiError {
-	order := make(map[string]int, len(names))
-	for i, n := range names {
-		order[n] = i
-	}
-	var wake <-chan struct{}
-	if svc, ok := backend.(*core.Service); ok && svc != nil && svc.Bus != nil {
-		var unsub func()
-		wake, unsub, _ = svc.Bus.Subscribe()
-		defer unsub()
-	}
-	for {
-		if rem, stopped, bundle := inspectLocalCandidateTasks(backend.RunTasks(), bindings, order); rem == 0 {
-			if stopped != nil {
-				bindings.failedBundle = bundle
-			}
-			return stopped
-		}
-		if !waitRunEventOrTick(ctx, wake) {
-			return core.Err("cancelled")
-		}
-	}
-}
-
-func runLocalBenchmarkFlow(ctx context.Context, flow benchmarkFlowRequest) *core.ApiError {
 	local, ok := flow.backend.(localBenchmarkBackend)
 	if !ok || flow.bindings == nil {
 		return core.Err("invalid_request")
 	}
-	if flow.bindings.completed == nil {
-		flow.bindings.completed = map[string]string{}
-	}
-	cands, err := pendingLocalCandidates(ctx, local, flow.result, flow.bindings)
-	if err != nil {
-		return err
+	flow.bindings.failedBundle = ""
+	emitIf(flow.bindings.completed == nil, func() { flow.bindings.completed = map[string]string{} })
+	cands := retainSlice(flow.result.localCandidates, func(c core.CandidateRun) bool { return flow.bindings.completed[c.Bundle] == "" })
+	if flow.bindings.localTasks != nil && len(cands) > 0 {
+		if flow.result.localRequest == nil {
+			return core.Err("candidate_mismatch")
+		}
+		req := *flow.result.localRequest
+		req.Bundles = make([]string, len(cands))
+		for i, c := range cands {
+			req.Bundles[i] = c.Bundle
+		}
+		var err *core.ApiError
+		if cands, err = local.PrepareLocalCandidates(ctx, req); err != nil {
+			return err
+		}
 	}
 	if len(cands) > 0 {
 		flow.announce("run")
 		tasks, startErr := local.StartCandidateRuns(core.CandidateRunsRequest{
 			Candidates: cands, AllowSingleBundle: len(cands) == 1, AutoReport: true,
-			ExistingService: flow.result.existingService, InitialExclusivity: flow.bindings.initialExclusivity,
-			InitialExclusivityEvidence: flow.bindings.initialExclusivityEvidence,
+			ExistingService: flow.result.existingService, InitialExclusivity: flow.bindings.initialExclusivity, InitialExclusivityEvidence: flow.bindings.initialExclusivityEvidence,
 		})
 		if startErr != nil {
 			return startErr
 		}
-		flow.bindings.localTasks = map[string]string{}
-		ids := make([]string, 0, len(tasks))
-		for _, task := range tasks {
-			flow.bindings.localTasks[task.TaskId] = emptyText(task.Bundle)
-			ids = append(ids, task.TaskId)
+		flow.bindings.localTasks = make(map[string]string, len(tasks))
+		ids, order := make([]string, len(tasks)), make(map[string]int, len(flow.names))
+		for i, task := range tasks {
+			flow.bindings.localTasks[task.TaskId], ids[i] = emptyText(task.Bundle), task.TaskId
 		}
 		flow.queued(ids)
-		if waitErr := awaitLocalCandidateRuns(ctx, flow.backend, flow.names, flow.bindings); waitErr != nil {
-			return waitErr
+		for i, n := range flow.names {
+			order[n] = i
+		}
+		var bus *core.EventBus
+		if svc, ok := flow.backend.(*core.Service); ok && svc != nil {
+			bus = svc.Bus
+		}
+		wake, unsub := dashSubscribeBus(bus)
+		defer unsub()
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		rank := func(e *core.ApiError) int {
+			return pick(e == nil, 0, pick(e != nil && e.Code == "previous_scope_incomplete", 1, 2))
+		}
+		for {
+			rem, stoppedOrder, stopped, bundle := len(flow.bindings.localTasks), 0, (*core.ApiError)(nil), ""
+			for _, task := range flow.backend.RunTasks() {
+				b, tracked := flow.bindings.localTasks[task.TaskId]
+				if !tracked || !terminal(task.State) {
+					continue
+				}
+				rem--
+				if task.State == "done" && task.Error == nil && task.Exit != nil && task.Exit.ExitCode == 0 && emptyText(task.Exit.Completeness) == "complete" && emptyText(task.RunPath) != "" {
+					flow.bindings.completed[b] = *task.RunPath
+					continue
+				}
+				e := cmp.Or(task.Error, core.IncompleteRunError(task))
+				if r, br := rank(e), rank(stopped); stopped == nil || r > br || (r == br && order[b] < stoppedOrder) {
+					stopped, bundle, stoppedOrder = e, b, order[b]
+				}
+			}
+			if rem <= 0 {
+				if stopped != nil {
+					flow.bindings.failedBundle = bundle
+					return stopped
+				}
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return core.Err("cancelled")
+			case <-wake:
+			case <-ticker.C:
+			}
 		}
 	}
 	paths := make([]string, 0, len(flow.names))
 	for _, n := range flow.names {
 		p := flow.bindings.completed[n]
-		if p == "" {
+		if info, err := os.Stat(filepath.Join(p, "manifest.json")); p == "" || err != nil || !info.Mode().IsRegular() {
 			return core.Err("run_incomplete")
 		}
 		paths = append(paths, p)
 	}
-	return finishBenchmarkReport(ctx, flow.backend, flow.result.workspace, flow.result.reportsRoot, flow.names, paths, flow.announce, flow.report)
-}
-
-func isSealedRunDir(runPath string) bool {
-	if runPath == "" {
-		return false
-	}
-	info, err := os.Stat(filepath.Join(runPath, "manifest.json"))
-	return err == nil && info.Mode().IsRegular()
-}
-
-func finishBenchmarkReport(ctx context.Context, backend benchmarkBackend, workspace, reportsRoot string, names, paths []string, announce func(string), report func([]string, string)) *core.ApiError {
-	if len(paths) == 0 || len(paths) != len(names) || slices.ContainsFunc(paths, func(p string) bool { return !isSealedRunDir(p) }) {
+	if len(paths) == 0 {
 		return core.Err("run_incomplete")
 	}
-	announce("report")
-	out, e := core.NextOutput(pick(reportsRoot != "", reportsRoot, workspace), pick(reportsRoot != "", "", "reports"), "summary")
-	if e != nil {
-		return e
+	flow.announce("report")
+	out, e := core.NextOutput(cmp.Or(flow.result.reportsRoot, flow.result.workspace), pick(flow.result.reportsRoot != "", "", "reports"), "summary")
+	if e == nil {
+		e = runWizardCommand(ctx, flow.backend.WizardExecute, commandOf(append(append([]string{"report", "--runs"}, paths...), "--out", out)))
 	}
-	if e := runWizardCommand(ctx, backend.WizardExecute, commandOf(append(append([]string{"report", "--runs"}, paths...), "--out", out))); e != nil {
-		return e
-	}
-	report(paths, out)
-	return nil
+	emitIf(e == nil, func() { flow.report(paths, out) })
+	return e
 }
-
-func selectedProgress(p *inferyard.WorkspaceProgress, names []string) *inferyard.WorkspaceProgress {
-	if p == nil {
-		return nil
-	}
-	cp := *p
-	cp.Bundles = nil
-	for _, b := range p.Bundles {
-		if slices.Contains(names, b.Bundle) {
-			cp.Bundles = append(cp.Bundles, b)
-		}
-	}
-	return &cp
-}
-
 func benchmarkBindCommand(workspace string, b inferyard.BundleProgress, state core.EngineState) (string, string, *core.ApiError) {
 	if b.CandidatePath == nil || state.Pid <= 0 || state.Endpoint == "" {
 		return "", "", core.Err("invalid_request")
@@ -2304,74 +1672,31 @@ func benchmarkBindCommand(workspace string, b inferyard.BundleProgress, state co
 		return "", "", e
 	}
 	args, e := core.BindArgs(*b.CandidatePath, out, state.Pid, state.Endpoint)
-	if e != nil {
-		return "", "", e
+	return pick(e == nil, commandOf(args), ""), pick(e == nil, out, ""), e
+}
+func (s *viewState) retryBenchmark() {
+	if s.busy || (s.task.stage != "bind" && len(s.task.start.localCandidates) == 0) || s.task.failure == nil {
+		return
 	}
-	return commandOf(args), out, nil
-}
-
-func (s *viewState) canRetryBenchmark() bool {
-	return !s.busy && (s.task.stage == "bind" || len(s.task.start.localCandidates) > 0) && s.task.failure != nil
-}
-func (s *viewState) beginRetry() bool {
-	if !s.canRetryBenchmark() {
-		return false
+	reuseOK := s.task.bindings != nil && s.task.bindings.isolated
+	if !reuseOK && s.task.bindings != nil && s.task.bindings.reuseMode && s.task.start.localRequest != nil && s.selectedEngineAsset() != nil {
+		if svc, ok := s.reusableStandaloneService(s.model, s.engine); ok {
+			s.task.start.localRequest.ServicePID, s.task.start.localRequest.Endpoint = svc.Pid, svc.Endpoint
+			s.task.start.existingService, reuseOK = &core.EngineState{State: "running", Pid: svc.Pid, Endpoint: svc.Endpoint}, true
+		} else {
+			s.task.start.localRequest.ServicePID, s.task.start.localRequest.Endpoint, s.task.start.existingService = 0, "", nil
+		}
+	}
+	if !reuseOK && !s.guardStandaloneForBenchmark(s.retryBenchmark) {
+		return
 	}
 	s.beginAttempt()
-	return true
+	result := s.task.start
+	s.runBenchmarkAsync(s.task.bundles, func(context.Context) (startChainResult, *core.ApiError) { return result, nil })
 }
-
-func (s *viewState) refreshReusableServiceForRetry() bool {
-	if s.task.bindings == nil {
-		return false
-	}
-	if s.task.bindings.isolated {
-		return true
-	}
-	if !s.task.bindings.reuseMode || s.task.start.localRequest == nil || s.selectedEngineAsset() == nil {
-		return false
-	}
-	if svc, ok := s.reusableStandaloneService(s.model, s.engine); ok {
-		s.task.start.localRequest.ServicePID, s.task.start.localRequest.Endpoint = svc.Pid, svc.Endpoint
-		s.task.start.existingService = &core.EngineState{State: "running", Pid: svc.Pid, Endpoint: svc.Endpoint}
-		return true
-	}
-	s.task.start.localRequest.ServicePID, s.task.start.localRequest.Endpoint, s.task.start.existingService = 0, "", nil
-	return false
-}
-
-func (s *viewState) retryBenchmark() {
-	if !s.canRetryBenchmark() {
-		return
-	}
-	if !s.refreshReusableServiceForRetry() && !s.guardStandaloneForBenchmark(func() { s.retryBenchmark() }) {
-		return
-	}
-	if !s.beginRetry() {
-		return
-	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.taskCancel = cancel
-	result, names := s.task.start, s.task.bundles
-	s.guideWorkAs("prepare-benchmark", func() (string, *core.ApiError) {
-		defer cancel()
-		e := s.runBenchmark(ctx, result, names, func(stage string) { s.runOnUI(func() { s.task.stage = stage }) })
-		s.runOnUI(func() { s.finishBenchmarkRunUI(e) })
-		return "", e
-	})
-}
-
 func (s *viewState) benchmarkDefaultContextForBundles(bundles []string, modelAsset core.ModelAsset, hasModel bool, floor int64) int64 {
 	hasSVG, reasoningOn := slices.Contains(bundles, inferyard.DefaultBundlePelican), s != nil && s.effectiveReasoningMode() == core.ReasoningModeOn
-	var target int64
-	switch {
-	case hasSVG && reasoningOn:
-		target = reasoningSVGDefaultContextSize
-	case hasSVG || (slices.Contains(bundles, inferyard.DefaultBundleOSOps) && reasoningOn):
-		target = defaultBenchmarkContextSize
-	default:
-		return floor
-	}
+	target := pick(hasSVG && reasoningOn, reasoningSVGDefaultContextSize, pick(hasSVG || (slices.Contains(bundles, inferyard.DefaultBundleOSOps) && reasoningOn), defaultBenchmarkContextSize, int64(0)))
 	if target <= floor {
 		return floor
 	}
@@ -2380,72 +1705,46 @@ func (s *viewState) benchmarkDefaultContextForBundles(bundles []string, modelAss
 	}
 	return target
 }
-
 func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel bool, floor int64) int64 {
-	if s == nil {
-		return floor
-	}
-	return s.benchmarkDefaultContextForBundles(s.checkedBundles(), modelAsset, hasModel, floor)
+	return pick(s != nil, func() int64 {
+		return s.benchmarkDefaultContextForBundles(s.checkedBundles(), modelAsset, hasModel, floor)
+	}, func() int64 { return floor })()
 }
-
 func (s *viewState) minReusableStandaloneContext(family string, modelAsset core.ModelAsset, hasModel bool) int64 {
 	return s.benchmarkDefaultContext(modelAsset, hasModel, pick(inferyard.SupportsRuntimeConfig(family), polystrataMinReusableContextSize, defaultBenchmarkContextSize))
 }
-
-func reusableEngineFamily(eng core.EngineAsset) (string, bool) {
-	family := eng.Family
-	if family == "" && eng.Kind != "local_installation" {
-		family = "llama-cpp"
-	}
-	if family == "mlx-lm" || family == "omlx" || family == "ninfer" {
-		return "", false
-	}
-	return family, true
-}
-
 func (s *viewState) reusableStandaloneService(modelName, engineName string) (core.EngineState, bool) {
 	if s == nil || modelName == "" || engineName == "" {
 		return core.EngineState{}, false
 	}
 	eng, hasEng := s.findEngineAsset(engineName)
-	family, ok := reusableEngineFamily(eng)
-	active := s.activeStandaloneServices()
-	if !hasEng || !ok || len(active) != 1 {
+	family, active := cmp.Or(eng.Family, pick(eng.Kind != "local_installation", "llama-cpp", "")), s.activeStandaloneServices()
+	if !hasEng || family == "mlx-lm" || family == "omlx" || family == "ninfer" || len(active) != 1 {
 		return core.EngineState{}, false
 	}
 	modelAsset, hasModel := s.findModelAsset(modelName)
-	st := active[0]
-	if st.State != "running" || st.Pid <= 0 || st.LANAccess || core.HasForbiddenStandaloneExtraArgs(st.ExtraArgs) {
+	svc := active[0]
+	if svc.State != "running" || svc.Pid <= 0 || svc.LANAccess || core.HasForbiddenStandaloneExtraArgs(svc.ExtraArgs) {
 		return core.EngineState{}, false
 	}
-	modelMatch := (st.ModelName != "" && st.ModelName == modelName) || displayName(st.Model) == modelName || (hasModel && standaloneServiceMatchesModel(st, modelAsset))
-	engMatch := st.EngineName == engineName || (st.EngineName == "" && cmp.Or(st.Family, "llama-cpp") == family && (eng.Kind == "local_installation" || eng.Path == "" || st.Executable == "" || filepath.Base(eng.Path) == filepath.Base(st.Executable)))
-	if !modelMatch || !engMatch {
+	modelMatch := (svc.ModelName != "" && svc.ModelName == modelName) || displayName(svc.Model) == modelName || (hasModel && standaloneServiceMatchesModel(svc, modelAsset))
+	engMatch := svc.EngineName == engineName || (svc.EngineName == "" && cmp.Or(svc.Family, "llama-cpp") == family && (eng.Kind == "local_installation" || eng.Path == "" || svc.Executable == "" || filepath.Base(eng.Path) == filepath.Base(svc.Executable)))
+	effCtx := pick(inferyard.SupportsRuntimeConfig(family) && svc.ContextSize <= 0, polystrataMinReusableContextSize, svc.ContextSize)
+	if !modelMatch || !engMatch || effCtx < s.minReusableStandaloneContext(family, modelAsset, hasModel) {
 		return core.EngineState{}, false
 	}
-	effCtx := st.ContextSize
-	if inferyard.SupportsRuntimeConfig(family) && effCtx <= 0 {
-		effCtx = polystrataMinReusableContextSize
-	}
-	if effCtx < s.minReusableStandaloneContext(family, modelAsset, hasModel) {
-		return core.EngineState{}, false
-	}
-	port := st.Port
-	if port <= 0 {
-		if localURL, ok := serviceLocalURL(st); ok {
-			if idx := strings.LastIndex(localURL, ":"); idx >= 0 {
-				port, _ = strconv.Atoi(localURL[idx+1:])
-			}
+	port := svc.Port
+	if localURL, ok := serviceLocalURL(svc); port <= 0 && ok {
+		if idx := strings.LastIndex(localURL, ":"); idx >= 0 {
+			port, _ = strconv.Atoi(localURL[idx+1:])
 		}
 	}
 	if port <= 0 {
 		return core.EngineState{}, false
 	}
-	reused := st
-	reused.Port, reused.Endpoint = port, fmt.Sprintf("http://127.0.0.1:%d", port)
-	return reused, true
+	svc.Port, svc.Endpoint = port, fmt.Sprintf("http://127.0.0.1:%d", port)
+	return svc, true
 }
-
 func (s *viewState) standaloneRunningForBenchmarkConflict() bool {
 	return len(s.activeStandaloneServices()) > 0
 }
@@ -2460,21 +1759,27 @@ func (s *viewState) guardStandaloneForBenchmark(action func()) bool {
 // --- Completion, Onboarding Assets, Resume Dialog & Helpers ---
 
 func (s *viewState) completionView() {
-	t, runs, path := design.TokensOf(), s.completionRuns(), s.completedReportPath()
-	ui.Column().Key("completion-body").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(120), style.Gap(t.Space.Rel.Group), sizeHeightTransition()).Children(func() {
+	t, keys, path := design.TokensOf(), map[string]bool{}, s.task.report
+	for _, p := range pick(len(s.task.runs) == 0 && s.progress != nil, func() []string { return s.progress.Report.Runs }, func() []string { return s.task.runs })() {
+		keys[p] = true
+	}
+	runs := retainSlice(s.historyRuns(), func(r core.RunSummary) bool { return len(keys) > 0 && (keys[r.Path] || keys[r.RunId]) })
+	emitIf(path == "" && s.progress != nil, func() { path = emptyText(s.progress.Report.Path) })
+	keyCol("completion-body", t.Space.Rel.Group, func() {
 		if len(runs) == 0 {
-			ui.Text(tr("dashboard.completion.empty")).Style(style.TextColor(t.Color.FgSecondary))
+			secondaryCaption(tr("dashboard.completion.empty"))
 			return
 		}
 		for _, r := range runs {
-			host := cardInsetWell(ui.Column().Key("completion-run-"+r.Path).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX)))
+			host := cardInsetWell(ui.Column().Key("completion-run-"+r.Path).Style(fillMin0, style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX)))
 			host.Children(func() {
 				hWrap(t.Space.Rel.Tight, func() {
-					ui.Box().Style(style.Grow(1), style.MinWidth(140), style.MaxWidth(style.Percent(100))).Children(func() { truncTextMiddle(completionRunTitle(r), t.Type.Body, 700, t.Color.FgPrimary, false) })
+					title := pick(emptyText(r.ModelName) != "", emptyText(r.ModelName)+" · "+text(r.Bundle), text(r.Bundle))
+					boxOf(func() { truncTextMiddle(title, t.Type.Body, 700, t.Color.FgPrimary, false) }, style.Grow(1), style.MinWidth(140), maxFill)
 					smBadge(stateLabel(r.Status), historyStatusKind(r.Status), badgeDot)
 				})
-				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(contentColumns(200, 2), style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
-					for _, cell := range [][2]string{{tr("common.metric.pass_rate"), runPassRate(r)}, {tr("common.duration"), runDuration(r)}} {
+				gridCols(contentColumns(200, 2), t.Space.Rel.Group).Children(func() {
+					for _, cell := range [2][2]string{{tr("common.metric.pass_rate"), runPassRate(r)}, {tr("common.duration"), runDuration(r)}} {
 						vStack(t.Space.Rel.Atomic, func() {
 							secondaryCaption(cell[0])
 							ui.Text(cell[1]).Style(style.FontWeight(style.Bold), style.FontFeatures("tnum"))
@@ -2484,117 +1789,50 @@ func (s *viewState) completionView() {
 				s.renderRunCommunityShare(host, r)
 			})
 		}
-	})
-	s.completionActions(path)
-}
-
-func (s *viewState) completionActions(path string) {
+	}, style.MinHeight(120), sizeHeightTransition())
 	cardDivider()
-	design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(design.TokensOf().Space.Rel.Tight)), func() {
-		outlineIconButton(remixicon.RotateCw, tr("dashboard.completion.run_again")).OnClick(func() { s.newBenchmark(); s.notify() })
-		if path != "" {
-			primaryButton(tr("common.action.view_report")).OnClick(func() { s.openReport(path); s.notify() })
-		} else {
-			primaryButton(tr("dashboard.completion.view_reports")).OnClick(func() { s.selected = "reports"; s.notify() })
-		}
-	})
+	tipRow(t.Space.Rel.Tight, func() {
+		outlineIconButton(remixicon.RotateCw, tr("dashboard.completion.run_again")).OnClick(s.withNotify(s.newBenchmark))
+		primaryButton(tr(pick(path != "", "common.action.view_report", "dashboard.completion.view_reports"))).OnClick(s.withNotify(func() {
+			if path != "" {
+				s.openReport(path)
+			} else {
+				s.selected = "reports"
+			}
+		}))
+	}, wFill, style.Justify(style.End), style.Wrap(true))
 }
-
-func (s *viewState) completedReportPath() string {
-	if s.task.report != "" {
-		return s.task.report
-	}
-	if s.progress != nil {
-		return emptyText(s.progress.Report.Path)
-	}
-	return ""
-}
-
-func (s *viewState) completionRuns() []core.RunSummary {
-	keys := map[string]bool{}
-	for _, p := range s.task.runs {
-		keys[p] = true
-	}
-	if len(keys) == 0 && s.progress != nil {
-		for _, id := range s.progress.Report.Runs {
-			keys[id] = true
-		}
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	var runs []core.RunSummary
-	for _, run := range s.historyRuns() {
-		if keys[run.Path] || keys[run.RunId] {
-			runs = append(runs, run)
-		}
-	}
-	return runs
-}
-
-func completionRunTitle(run core.RunSummary) string {
-	if model := emptyText(run.ModelName); model != "" {
-		return model + " · " + text(run.Bundle)
-	}
-	return text(run.Bundle)
-}
-
 func runPassRate(run core.RunSummary) string {
 	if run.Score == nil || run.Score.Valid == 0 {
 		return "—"
 	}
-	if gap := run.Score.RateGap(); gap != "" {
-		return l10n.TRf("dashboard.completion.pass_rate_gap", "passed", run.Score.Passed, "valid", run.Score.Valid, "gap", gapDescription(*run.Score, gap))
+	if run.Score.RateGap() != "" {
+		return l10n.TRf("dashboard.completion.pass_rate_gap", "passed", run.Score.Passed, "valid", run.Score.Valid, "gap", gapDescription(*run.Score))
 	}
 	line := fmt.Sprintf("%d / %d", run.Score.Passed, run.Score.Valid)
-	if run.Score.Rate != nil {
-		line += fmt.Sprintf(" · %.1f%%", *run.Score.Rate*100)
-	}
-	return line + failedNote(*run.Score)
+	emitIf(run.Score.Rate != nil, func() { line += fmt.Sprintf(" · %.1f%%", *run.Score.Rate*100) })
+	emitIf(run.Score.Failed > 0, func() { line += l10n.TRf("dashboard.completion.failed_note", "count", run.Score.Failed) })
+	return line
 }
-
-func failedNote(score core.RunScore) string {
-	if score.Failed == 0 {
-		return ""
-	}
-	return l10n.TRf("dashboard.completion.failed_note", "count", score.Failed)
+func gapDescription(score core.RunScore) string {
+	return pick(score.Unscorable > 0, l10n.TRf("dashboard.score.gap_unscorable", "count", score.Unscorable), pick(score.Missing > 0, l10n.TRf("dashboard.score.gap_missing", "count", score.Missing), l10n.TR("dashboard.score.gap_incomplete")))
 }
-
-func gapDescription(score core.RunScore, gap string) string {
-	switch {
-	case score.Unscorable > 0:
-		return l10n.TRf("dashboard.score.gap_unscorable", "count", score.Unscorable)
-	case score.Missing > 0:
-		return l10n.TRf("dashboard.score.gap_missing", "count", score.Missing)
-	default:
-		return l10n.TR("dashboard.score.gap_incomplete")
-	}
-}
-
 func runDuration(run core.RunSummary) string {
 	from, err1 := time.Parse(time.RFC3339Nano, emptyText(run.StartedAt))
 	to, err2 := time.Parse(time.RFC3339Nano, emptyText(run.FinishedAt))
-	if err1 != nil || err2 != nil || to.Before(from) {
-		return "—"
-	}
-	return formatDurationFor(l10n.CurrentLocale(), to.Sub(from))
+	return pick(err1 != nil || err2 != nil || to.Before(from), "—", formatDurationFor(l10n.CurrentLocale(), to.Sub(from)))
 }
-
 func formatDurationFor(loc string, d time.Duration) string {
 	if d < time.Minute {
 		return l10n.Tf(loc, "common.duration.seconds", "seconds", fmt.Sprintf("%.2f", d.Seconds()))
 	}
 	d = d.Round(time.Second)
 	h, m, sec := int(d/time.Hour), int(d/time.Minute)%60, int(d/time.Second)%60
-	if h > 0 {
-		return l10n.Tf(loc, "common.duration.hours_minutes", "hours", h, "minutes", m)
-	}
-	return l10n.Tf(loc, "common.duration.minutes_seconds", "minutes", m, "seconds", sec)
+	return pick(h > 0, l10n.Tf(loc, "common.duration.hours_minutes", "hours", h, "minutes", m), l10n.Tf(loc, "common.duration.minutes_seconds", "minutes", m, "seconds", sec))
 }
 
 type taskAssets struct{ model, engine bool }
 
-func (s *viewState) availableTaskAssets() taskAssets { return registryTaskAssets(s.registry) }
 func registryTaskAssets(reg core.Registry) taskAssets {
 	return taskAssets{engine: len(reg.Engines) > 0, model: slices.ContainsFunc(reg.Models, func(m core.ModelAsset) bool { return m.Available })}
 }
@@ -2608,61 +1846,44 @@ func (s *viewState) reconcileSelectedModel(prevModelPath string) bool {
 	if s.model == "" || slices.ContainsFunc(s.registry.Models, func(m core.ModelAsset) bool { return m.Name == s.model && m.Available }) {
 		return false
 	}
-	if prevModelPath != "" {
-		var matches []string
+	var matches []string
+	emitIf(prevModelPath != "", func() {
 		for _, m := range s.registry.Models {
-			if m.Available && m.Format == "strata_pack" && slices.ContainsFunc(m.CoveredPaths, func(p string) bool { return cleanMatchPath(p) == prevModelPath }) {
-				matches = append(matches, m.Name)
-			}
+			emitIf(m.Available && m.Format == "strata_pack" && slices.ContainsFunc(m.CoveredPaths, func(p string) bool { return cleanMatchPath(p) == prevModelPath }), func() { matches = append(matches, m.Name) })
 		}
-		if len(matches) == 1 {
-			s.model = matches[0]
-			return false
-		}
-		s.model = ""
-		return true
+	})
+	if len(matches) == 1 {
+		s.model = matches[0]
+		return false
 	}
 	s.model = ""
-	return false
+	return prevModelPath != ""
 }
 func (s *viewState) preparingTask() bool {
 	if s.running() != nil || s.binding || s.resumeSource != nil {
 		return false
 	}
-	if s.task.stage != "" {
-		return s.task.stage == "prepare_candidate"
-	}
-	return s.progress != nil && (s.progress.NextAction == "device_check" || s.progress.NextAction == "prepare_candidate")
+	return pick(s.task.stage != "", s.task.stage == "prepare_candidate", s.progress != nil && (s.progress.NextAction == "device_check" || s.progress.NextAction == "prepare_candidate"))
 }
-func (s *viewState) needsTaskAssets() bool {
-	a := s.availableTaskAssets()
-	return s.preparingTask() && (!a.model || !a.engine)
-}
-
 func (s *viewState) taskAssetsView() {
-	assets, t := s.availableTaskAssets(), design.TokensOf()
-	spotOpts := s.modelsCatalogOpts(false, core.NodeSnapshot{})
+	assets, t, spotOpts := registryTaskAssets(s.registry), design.TokensOf(), s.modelsCatalogOpts(false, core.NodeSnapshot{})
 	spotOpts.keyPrefix, spotOpts.showBrowseAll = "dashboard", true
 	spotSnap := s.launchableSpotlight(s.modelCatalogSnapshotFor(spotOpts.nodeKey, spotOpts.rawDeviceJSON))
 	hasSpotlight := spotSnap.Spotlight.Primary != nil || s.isCatalogSpotlightPending(spotOpts)
 	card(tr("onboarding.assets.title"), func() {
 		hWrap(t.Space.Rel.Tight, func() {
-			for _, a := range []struct {
+			for _, a := range [2]struct {
 				kind, label string
 				available   bool
 			}{{"engine", tr("common.engine"), assets.engine}, {"model", tr("common.model"), assets.model}} {
-				st, k := tr("onboarding.assets.pending"), design.StateNeutral
-				if a.available {
-					st, k = tr("onboarding.assets.found"), design.StateSuccess
-				} else if slices.ContainsFunc(s.downloads, func(d core.DownloadTask) bool {
+				dl := !a.available && slices.ContainsFunc(s.downloads, func(d core.DownloadTask) bool {
 					return (d.Kind == a.kind || d.Kind == "polystrata") && d.State == "downloading"
-				}) {
-					st, k = tr("common.state.downloading"), design.StateActive
-				}
-				badge(a.label+" · "+st, k, badgeOptions{Style: badgeDot})
+				})
+				st := tr(pick(a.available, "onboarding.assets.found", pick(dl, "common.state.downloading", "onboarding.assets.pending")))
+				badge(a.label+" · "+st, pick(a.available, design.StateSuccess, pick(dl, design.StateActive, design.StateNeutral)), badgeOptions{Style: badgeDot})
 			}
 		})
-		collapseReveal("onboarding-assets-refreshing", s.registry.Refreshing, 0, func() { ui.Text(tr("onboarding.assets.refreshing")).Style(style.TextColor(t.Color.FgSecondary)) })
+		collapseReveal("onboarding-assets-refreshing", s.registry.Refreshing, 0, func() { secondaryCaption(tr("onboarding.assets.refreshing")) })
 		errorView(s.registry.ModelError)
 		shown := map[string]bool{}
 		for _, b := range s.taskBundles() {
@@ -2671,53 +1892,38 @@ func (s *viewState) taskAssetsView() {
 				shown[r] = true
 			}
 		}
-		collapseReveal("onboarding-stop-orphan", s.engineState.State == "orphaned", 0, func() { s.stopOrphanButton() })
+		collapseReveal("onboarding-stop-orphan", s.engineState.State == "orphaned", 0, s.stopOrphanButton)
 		cardDivider()
-		design.TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
-			outlineIconButton(remixicon.FolderOpen, tr("onboarding.assets.use_existing")).OnClick(func() {
+		tipRow(t.Space.Rel.Tight, func() {
+			outlineIconButton(remixicon.FolderOpen, tr("onboarding.assets.use_existing")).OnClick(s.withNotify(func() {
 				if len(s.registry.Engines) == 0 && len(s.registry.Models) > 0 {
 					s.openLocalEngineWizard("")
 				} else {
 					s.modelsTab = modelsTabInstalled
 					s.navigateTo("models", "")
 				}
-				s.notify()
+			}))
+			emitIf(s.activeDownloadCount() > 0 || !hasSpotlight, func() {
+				hasDL := s.activeDownloadCount() > 0
+				primaryButton(tr(pick(hasDL, "onboarding.assets.view_install", "common.action.go_overview"))).OnClick(s.withNotify(func() {
+					s.navigateTo(pick(hasDL, s.downloadsPage, func() string { return "overview" })(), "")
+				}))
 			})
-			if s.activeDownloadCount() > 0 {
-				primaryButton(tr("onboarding.assets.view_install")).OnClick(func() { s.navigateTo(s.downloadsPage(), ""); s.notify() })
-			} else if !hasSpotlight {
-				primaryButton(tr("common.action.go_overview")).OnClick(func() { s.navigateTo("overview", ""); s.notify() })
-			}
-		})
+		}, wFill, style.Justify(style.End), style.Wrap(true))
 	})
 	collapseReveal("dashboard-starter-panel", hasSpotlight && s.activeDownloadCount() == 0, 0, func() { s.renderCatalogSpotlight(spotSnap, spotOpts) })
 }
-
-func (s *viewState) activeDownloadCount() int { return s.countDownloads("downloading") }
-func (s *viewState) countDownloads(state string) int {
-	n := 0
+func (s *viewState) activeDownloadCount() (n int) {
 	for _, task := range s.downloads {
-		if task.State == state {
-			n++
-		}
+		emitIf(task.State == "downloading", func() { n++ })
 	}
-	return n
+	return
 }
-
 func (s *viewState) downloadResolved(failed core.DownloadTask, failedIndex int) bool {
-	for i, task := range s.downloads {
-		if i >= failedIndex {
-			break
-		}
-		if task.Kind == failed.Kind && task.SourceUrl == failed.SourceUrl && task.TaskId != failed.TaskId &&
-			(failed.Kind != "polystrata" || failed.DisplayName == "" || task.DisplayName == "" || task.DisplayName == failed.DisplayName) &&
-			(task.State == "downloading" || task.State == "done") {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.downloads[:min(failedIndex, len(s.downloads))], func(task core.DownloadTask) bool {
+		return task.Kind == failed.Kind && task.SourceUrl == failed.SourceUrl && task.TaskId != failed.TaskId && (failed.Kind != "polystrata" || failed.DisplayName == "" || task.DisplayName == "" || task.DisplayName == failed.DisplayName) && (task.State == "downloading" || task.State == "done")
+	})
 }
-
 func (s *viewState) liveBundleTask(bundle string) *core.RunTask {
 	for i := range s.tasks {
 		if t := &s.tasks[i]; t.Kind != "context_speed" && !terminal(t.State) && emptyText(t.Bundle) == bundle {
@@ -2726,40 +1932,28 @@ func (s *viewState) liveBundleTask(bundle string) *core.RunTask {
 	}
 	return nil
 }
-
-func missingModelResult(r core.WizardResult) bool {
-	return r.ExitCode == 2 && len(r.Limitations) == 1 && r.Limitations[0] == "no_local_model"
-}
-
 func aggregateStatus(runs []core.RunSummary) string {
 	prio, state := map[string]int{"complete": 1, "partial": 2, "dirty": 3, "cancelled": 4}, ""
 	for _, r := range runs {
-		if prio[r.Status] > prio[state] {
-			state = r.Status
-		}
+		emitIf(prio[r.Status] > prio[state], func() { state = r.Status })
 	}
 	return stateLabel(state)
-}
-
-func (s *viewState) resumeDirty() bool {
-	return strings.TrimSpace(s.endpoint) != "" || strings.TrimSpace(s.pid) != ""
 }
 func (s *viewState) closeResumeDialog() {
 	s.resumeSource, s.resumeDiscardConfirm, s.endpoint, s.pid = nil, false, "", ""
 }
-
 func (s *viewState) resumeDialog() {
+	closeOrConfirm := func(keepOpen func()) {
+		if strings.TrimSpace(s.endpoint) != "" || strings.TrimSpace(s.pid) != "" {
+			s.resumeDiscardConfirm = true
+			emitIf(keepOpen != nil, keepOpen)
+		} else {
+			s.closeResumeDialog()
+		}
+	}
 	openSig := ui.NewSignal(s.resumeSource != nil)
 	ui.Watch(openSig.Get, func(cur, prev bool) {
-		if prev && !cur && s.resumeSource != nil {
-			if s.resumeDirty() {
-				s.resumeDiscardConfirm = true
-				openSig.Set(true)
-			} else {
-				s.closeResumeDialog()
-			}
-			s.notify()
-		}
+		emitIf(prev && !cur && s.resumeSource != nil, func() { closeOrConfirm(func() { openSig.Set(true) }); s.notify() })
 	})
 	studioDialogSig(openSig, design.DialogOptions{Key: "resume-dialog", Label: tr("dashboard.resume.dialog_label"), DisableBackdropClose: s.resumeDiscardConfirm, DisableEscapeClose: s.resumeDiscardConfirm}, currentTheme().Space(115), func(panel ui.Element) {
 		if s.resumeSource == nil {
@@ -2770,28 +1964,19 @@ func (s *viewState) resumeDialog() {
 			func() { heading(trf("dashboard.resume.heading", "id", s.resumeSource.RunId), 2) },
 			func() {
 				p := s.resumeSource.Path
-				el := ui.Text(p).Style(style.MinWidth(0), style.SingleLine(true), style.TextColor(style.Palette.TextMuted)).TruncateMiddle().Selectable()
-				design.TooltipIfTruncated(el, p, p, design.TokensOf().Type.Body, false)
+				tipTrunc(ui.Text(p).Style(singleMin0, style.TextColor(style.Palette.TextMuted)).TruncateMiddle().Selectable(), p, design.TokensOf().Type.Body, false)
 				ee, pe := resumeErrors(s.endpoint, s.pid)
 				monoField(tr("dashboard.resume.endpoint_label"), tr("dashboard.resume.endpoint_desc"), "", ee, &s.endpoint)
 				monoField(tr("dashboard.resume.pid_label"), tr("dashboard.resume.pid_desc"), "", pe, &s.pid)
 			},
 			func() {
-				outlineButton(tr("dashboard.resume.close_button")).OnClick(func() {
-					if s.resumeDirty() {
-						s.resumeDiscardConfirm = true
-					} else {
-						s.closeResumeDialog()
-					}
-					s.notify()
-				})
-				primaryActionButton(tr("dashboard.resume.confirm_button"), s.actionBusy("resume-run")).Disabled(s.busy || s.denied[s.resumeSource.Path]).OnClick(func() { s.resume(); s.notify() })
+				outlineButton(tr("dashboard.resume.close_button")).OnClick(s.withNotify(func() { closeOrConfirm(nil) }))
+				primaryActionButton(tr("dashboard.resume.confirm_button"), s.actionBusy("resume-run")).Disabled(s.busy || s.denied[s.resumeSource.Path]).OnClick(s.withNotify(s.resume))
 			},
 		)
 	})
-	confirmAlertDialog(&s.resumeDiscardConfirm, tr("dashboard.resume.discard_label"), tr("dashboard.resume.discard_title"), tr("dashboard.resume.discard_message"), tr("dashboard.resume.discard_confirm"), tr("dashboard.resume.discard_cancel"), false, func() { s.closeResumeDialog(); s.notify() })
+	confirmAlertDialog(&s.resumeDiscardConfirm, tr("dashboard.resume.discard_label"), tr("dashboard.resume.discard_title"), tr("dashboard.resume.discard_message"), tr("dashboard.resume.discard_confirm"), tr("dashboard.resume.discard_cancel"), false, s.withNotify(s.closeResumeDialog))
 }
-
 func (s *viewState) resume() {
 	if ee, pe := resumeErrors(s.endpoint, s.pid); ee != "" || pe != "" {
 		s.submissionFailed(&core.ApiError{Code: "invalid_request", Message: cmp.Or(pe, ee)})
@@ -2806,22 +1991,17 @@ func (s *viewState) resume() {
 		task, e := s.service.Resume(req)
 		s.updateViewIfActive(func() {
 			if e != nil {
-				if e.Details["reason"] == "not_resumable" {
-					s.denied[req.FromRun] = true
-				}
+				emitIf(e.Details["reason"] == "not_resumable", func() { s.denied[req.FromRun] = true })
 				return
 			}
 			s.closeResumeDialog()
-			if s.task.stage == "done" {
-				s.task.stage = ""
-			}
+			emitIf(s.task.stage == "done", func() { s.task.stage = "" })
 			s.selected = "benchmarks"
 			s.selectTask(task.TaskId)
 		})
 		return l10n.TR("dashboard.toast.resume_queued"), e
 	})
 }
-
 func selectableTable(state *pageTableState, key func(int) any, label func(int) string) {
 	if state.Selected == nil {
 		idx := -1
@@ -2829,201 +2009,167 @@ func selectableTable(state *pageTableState, key func(int) any, label func(int) s
 	}
 	state.Key, state.Label = key, label
 }
-
 func selectedRow(state *pageTableState, count int) int {
 	if state.Selected == nil || *state.Selected < 0 || *state.Selected >= count {
 		return -1
 	}
 	return *state.Selected
 }
-
 func runScore(r core.RunSummary) string {
 	if r.Score == nil {
 		return l10n.TR("dashboard.score.unrecorded")
 	}
 	rate := l10n.TR("dashboard.score.no_valid_cases")
-	switch gap := r.Score.RateGap(); {
-	case gap != "":
-		rate = l10n.TRf("dashboard.score.with_gap", "gap", gapDescription(*r.Score, gap))
+	switch {
+	case r.Score.RateGap() != "":
+		rate = l10n.TRf("dashboard.score.with_gap", "gap", gapDescription(*r.Score))
 	case r.Score.Rate != nil:
 		rate = fmt.Sprintf("%.1f%%", *r.Score.Rate*100)
 	}
-	if r.Score.Failed > 0 {
-		rate += l10n.TRf("dashboard.score.with_failed", "count", r.Score.Failed)
-	}
+	emitIf(r.Score.Failed > 0, func() { rate += l10n.TRf("dashboard.score.with_failed", "count", r.Score.Failed) })
 	return fmt.Sprintf("%d/%d · %s", r.Score.Passed, r.Score.Valid, rate)
 }
-
 func benchmarkTaskTitle(task core.RunTask) string {
 	label := tr("common.context_speed")
-	if speed := task.ContextSpeed; task.Kind == "context_speed" && speed != nil {
-		parts := appendNonEmpty(nil, cmp.Or(strings.TrimSpace(speed.DisplayModel), strings.TrimSpace(speed.Model)))
-		if speed.Context > 0 {
-			parts = append(parts, speedContext(speed.Context))
-		}
-		return strings.Join(append(parts, label), " · ")
+	if sp := task.ContextSpeed; task.Kind == "context_speed" && sp != nil {
+		return joinNonEmptyParts(cmp.Or(strings.TrimSpace(sp.DisplayModel), strings.TrimSpace(sp.Model)), pick(sp.Context > 0, speedContext(sp.Context), ""), label)
 	}
-	bundle, model := strings.TrimSpace(emptyText(task.Bundle)), strings.TrimSpace(task.ModelName)
+	bundle, model, eng, base := strings.TrimSpace(emptyText(task.Bundle)), strings.TrimSpace(task.ModelName), strings.TrimSpace(task.EngineName), displayName(emptyText(task.RunPath))
 	if model != "" {
-		return joinParts(appendNonEmpty(nil, model, bundle))
+		return joinNonEmptyParts(model, bundle)
 	}
-	if eng := strings.TrimSpace(task.EngineName); eng != "" && bundle != "" {
-		return eng + " · " + bundle
-	}
-	if bundle != "" {
-		return bundle
-	}
-	if base := displayName(emptyText(task.RunPath)); base != "" && base != "." && base != "/" {
-		return base
-	}
-	return label
+	return cmp.Or(pick(eng != "" && bundle != "", eng+" · "+bundle, ""), bundle, pick(base != "" && base != "." && base != "/", base, ""), label)
 }
-
-func macOSBatteryWarning(raw json.RawMessage) bool {
-	snap, err := parseDeviceSnapshot(raw)
-	if err != nil || snap == nil {
-		return false
-	}
-	hw := snap.object("hardware")
-	plat, _ := hw["platform"].(string)
-	online, ok := hw["ac_online"].(bool)
-	return plat == "Darwin" && ok && !online
-}
-
 func failureView(title string, e *core.ApiError, next string) {
 	balancedText(title).Style(style.FontWeight(style.Bold), style.TextColor(design.TokensOf().State.ForKind(design.StateDanger)))
-	if e != nil {
-		errorView(e)
-	} else {
-		compactNotice(design.StateDanger, tr("dashboard.failure.no_detail"))
-	}
-	if next != "" {
-		prettyText(next).Style(style.TextColor(design.TokensOf().Color.FgSecondary))
-	}
+	emitIf(e != nil, func() { errorView(e) })
+	emitIf(e == nil, func() { compactNotice(design.StateDanger, tr("dashboard.failure.no_detail")) })
+	emitIf(next != "", func() { prettyText(next).Style(style.TextColor(design.TokensOf().Color.FgSecondary)) })
 }
-
-func localBackendLabel(family string) string {
-	switch family {
-	case "llama-cpp":
-		return pick(runtime.GOOS == "darwin", l10n.TR("dashboard.exec.backend_llamacpp_metal"), "llama.cpp")
-	case "mlx-lm":
-		return l10n.TR("dashboard.exec.backend_mlx_metal")
-	case "omlx":
-		return l10n.TR("dashboard.exec.backend_omlx_metal")
-	case "":
-		return l10n.TR("core.registry.source.local_engine")
-	default:
-		return cmp.Or(engineFamilyTitle(family, ""), family)
-	}
-}
-
 func (w *viewState) selectedModel() *core.ModelAsset {
-	for i := range w.registry.Models {
-		if w.registry.Models[i].Name == w.model {
-			return &w.registry.Models[i]
-		}
+	if idx := slices.IndexFunc(w.registry.Models, func(m core.ModelAsset) bool { return m.Name == w.model }); idx >= 0 {
+		return &w.registry.Models[idx]
 	}
 	return nil
 }
-
-func localSummaryContextSize(w *viewState) int64 {
-	if w == nil {
-		return defaultBenchmarkContextSize
-	}
-	if reused, ok := w.reusableStandaloneService(w.model, w.engine); ok && reused.ContextSize > 0 {
-		return reused.ContextSize
-	}
-	if m := w.selectedModel(); m != nil {
-		return w.benchmarkDefaultContext(*m, true, defaultBenchmarkContextSize)
-	}
-	return w.benchmarkDefaultContext(core.ModelAsset{}, false, defaultBenchmarkContextSize)
-}
-
-func prismBackendLabel(w *viewState) string {
-	if el, ok := w.checks.Engines[w.engine]; ok {
-		if el.Mode == "cpu" {
-			return "CPU"
-		}
-		if label, found := l10nLookupPrefix("", "common.accel.", el.Mode); found {
-			return label
-		}
-		if el.Modes != nil && !el.Modes["metal"] {
-			return "CPU"
-		}
-	}
-	if snap, err := parseDeviceSnapshot(w.device.Snapshot); err == nil && snap != nil {
-		hw := snap.object("hardware")
-		plat, _ := hw["platform"].(string)
-		if as, ok := hw["apple_silicon"].(bool); ok && !as {
-			return "CPU"
-		}
-		if plat == "" || plat == "Darwin" {
-			for _, item := range hw.object("gpu").list("devices") {
-				if deviceItem(item).flag("metal_supported") {
-					return l10n.TR("common.accel.metal")
-				}
-			}
-		}
-		if plat != "" && plat != "Darwin" {
-			return "CPU"
-		}
-	}
-	if el, ok := w.checks.Engines[w.engine]; ok && el.Modes != nil && el.Modes["metal"] {
-		return l10n.TR("common.accel.metal")
-	}
-	return "CPU"
-}
-
 func launchSummaryLine(w *viewState) string {
 	if w == nil || w.engine == "" || w.model == "" {
 		return ""
 	}
-	thinking, backend := reasoningModeSummaryLabel(w.effectiveReasoningMode()), prismBackendLabel(w)
+	thinking, backend := reasoningModeSummaryLabelFor(w.effectiveReasoningMode()), ""
 	if e := w.localEngine(); e != nil {
-		backend = localBackendLabel(e.Family)
+		backend = cmp.Or(map[string]string{
+			"llama-cpp": pick(runtime.GOOS == "darwin", l10n.TR("dashboard.exec.backend_llamacpp_metal"), "llama.cpp"),
+			"mlx-lm":    l10n.TR("dashboard.exec.backend_mlx_metal"), "omlx": l10n.TR("dashboard.exec.backend_omlx_metal"), "": l10n.TR("core.registry.source.local_engine"),
+		}[e.Family], engineFamilyTitle(e.Family, ""), e.Family)
 		if inferyard.SupportsRuntimeConfig(e.Family) {
 			return l10n.TRf("dashboard.exec.summary_polystrata_thinking", "backend", backend, "thinking", thinking)
 		}
+	} else {
+		if el, ok := w.checks.Engines[w.engine]; ok {
+			if el.Mode == "cpu" {
+				backend = "CPU"
+			} else if label, found := l10nLookupPrefix("", "common.accel.", el.Mode); found {
+				backend = label
+			} else if el.Modes != nil && !el.Modes["metal"] {
+				backend = "CPU"
+			}
+		}
+		if backend == "" {
+			if snap, err := parseDeviceSnapshot(w.device.Snapshot); err == nil && snap != nil {
+				hw := snap.object("hardware")
+				plat, _ := hw["platform"].(string)
+				if as, ok := hw["apple_silicon"].(bool); ok && !as {
+					backend = "CPU"
+				} else if (plat == "" || plat == "Darwin") && slices.ContainsFunc(hw.object("gpu").list("devices"), func(it any) bool { return deviceItem(it).flag("metal_supported") }) {
+					backend = l10n.TR("common.accel.metal")
+				} else if plat != "" && plat != "Darwin" {
+					backend = "CPU"
+				}
+			}
+		}
+		backend = cmp.Or(backend, pick(w.checks.Engines[w.engine].Modes["metal"], l10n.TR("common.accel.metal"), "CPU"))
 	}
-	return l10n.TRf("dashboard.exec.summary_local", "backend", backend, "context", localSummaryContextSize(w), "thinking", thinking)
+	ctxSz := defaultBenchmarkContextSize
+	if reused, ok := w.reusableStandaloneService(w.model, w.engine); ok && reused.ContextSize > 0 {
+		ctxSz = reused.ContextSize
+	} else {
+		m := w.selectedModel()
+		ctxSz = w.benchmarkDefaultContext(pick(m != nil, func() core.ModelAsset { return *m }, func() core.ModelAsset { return core.ModelAsset{} })(), m != nil, defaultBenchmarkContextSize)
+	}
+	return l10n.TRf("dashboard.exec.summary_local", "backend", backend, "context", ctxSz, "thinking", thinking)
 }
 
 // --- Local Engine Registration Wizard ---
 
 type localEngineWizardState struct {
-	family, executable, workingDir, dataDir string
-	runtimeRoots                            []string
-	candidateFamily, candidateExec          string
-	detecting, detectedLoaded               bool
-	detectError                             *core.ApiError
-	candidates                              []inferyard.DetectedEngine
+	family, executable, workingDir, dataDir, candidateFamily, candidateExec string
+	runtimeRoots                                                            []string
+	detecting, detectedLoaded                                               bool
+	detectError                                                             *core.ApiError
+	candidates                                                              []inferyard.DetectedEngine
 }
 
-var localEngineFamilyOptions = []design.NativeSelectOption[string]{
-	{Value: "strata", Label: "Strata"}, {Value: "polystrata", Label: "PolyStrata"},
-	{Value: "llama-cpp", Label: "llama.cpp"}, {Value: "mlx-lm", Label: "mlx-lm"},
-	{Value: "omlx", Label: "oMLX"}, {Value: "vllm", Label: "vLLM"},
-}
-
-type localEngineWizardStateKey struct{}
+var (
+	localEngineFamilyOptions = []design.NativeSelectOption[string]{
+		{Value: "strata", Label: "Strata"}, {Value: "polystrata", Label: "PolyStrata"}, {Value: "llama-cpp", Label: "llama.cpp"},
+		{Value: "mlx-lm", Label: "mlx-lm"}, {Value: "omlx", Label: "oMLX"}, {Value: "vllm", Label: "vLLM"},
+	}
+	dashWizardExecKeys = map[string][2]string{
+		"polystrata": {"engine.wizard.exec.polystrata_label", "engine.wizard.exec.polystrata_desc"},
+		"mlx-lm":     {"engine.wizard.exec.venv_label", "engine.wizard.exec.venv_desc"},
+		"omlx":       {"engine.wizard.exec.venv_label", "engine.wizard.exec.venv_desc"},
+		"vllm":       {"engine.wizard.exec.venv_label", "engine.wizard.exec.venv_desc"},
+	}
+)
 
 func (s *viewState) localEngineWizardView() {
-	t := design.TokensOf()
-	w := pageWindowState(localEngineWizardStateKey{}, func() localEngineWizardState { return localEngineWizardState{family: "llama-cpp"} })
-	if w == nil {
-		w = &localEngineWizardState{family: "llama-cpp"}
-	}
-	if s.wizardPresetFamily != "" {
-		if hasSelectOption(localEngineFamilyOptions, s.wizardPresetFamily) {
-			w.family = s.wizardPresetFamily
-		}
+	type wizKey struct{}
+	t, w := design.TokensOf(), pageStateOr(wizKey{}, func() localEngineWizardState { return localEngineWizardState{family: "llama-cpp"} })
+	emitIf(s.wizardPresetFamily != "", func() {
+		emitIf(hasSelectOption(localEngineFamilyOptions, s.wizardPresetFamily), func() { w.family = s.wizardPresetFamily })
 		s.wizardPresetFamily = ""
-	}
+	})
 	w.family = cmp.Or(w.family, "llama-cpp")
-	ui.Column().Key("local-engine-wizard").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(t.Space.Rel.Tight)).Children(func() {
-			ui.Box().Style(style.Grow(1), style.MinWidth(220)).Children(func() { selectField(tr("engine.wizard.family_label"), "", &w.family, localEngineFamilyOptions) })
-			secondaryActionButton(tr("engine.wizard.detect_button"), w.detecting).Disabled(s.busy || w.detecting).OnClick(func() { s.detectWizardEngines(w); s.notify() })
+	canSubmit := func() bool {
+		exe, wd, dd := strings.TrimSpace(w.executable), strings.TrimSpace(w.workingDir), strings.TrimSpace(w.dataDir)
+		return exe != "" && pathError(exe) == "" && (wd == "" || pathError(wd) == "") && (!inferyard.SupportsDataDir(w.family) || dd == "" || pathError(dd) == "")
+	}
+	doSubmit := func() {
+		if !canSubmit() || s.service == nil {
+			return
+		}
+		req := core.InitLocalEngineRequest{Family: w.family, Executable: strings.TrimSpace(w.executable), WorkingDirectory: strings.TrimSpace(w.workingDir)}
+		emitIf(inferyard.SupportsDataDir(w.family), func() { req.DataDir = strings.TrimSpace(w.dataDir) })
+		emitIf(w.family == w.candidateFamily && strings.TrimSpace(w.executable) == w.candidateExec, func() { req.RuntimeRoots = slices.Clone(w.runtimeRoots) })
+		s.workAs("install-init", func() (string, *core.ApiError) {
+			_, err := s.service.InitAndRegisterLocalEngine(s.ctx, req)
+			return l10n.TR("engine.wizard.toast.registered"), err
+		})
+	}
+	keyCol("local-engine-wizard", t.Space.Rel.Group, func() {
+		ui.Row().Style(wFill, style.Wrap(true), style.Align(style.End), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			boxOf(func() { selectField(tr("engine.wizard.family_label"), "", &w.family, localEngineFamilyOptions) }, style.Grow(1), style.MinWidth(220))
+			secondaryActionButton(tr("engine.wizard.detect_button"), w.detecting).Disabled(s.busy || w.detecting).OnClick(s.withNotify(func() {
+				if s.service == nil || w.detecting {
+					return
+				}
+				w.detecting, w.detectError = true, nil
+				ctx := cmp.Or[context.Context](s.ctx, context.Background())
+				run := func() {
+					res, err := s.service.DetectLocalEngines(ctx)
+					emitIf(ctx.Err() == nil, func() {
+						s.runOnUI(func() {
+							w.detecting, w.detectedLoaded, w.detectError, w.candidates = false, true, err, pick[[]inferyard.DetectedEngine](err == nil, res.Candidates, nil)
+						})
+					})
+				}
+				if s.isHeadlessView() {
+					run()
+				} else {
+					go run()
+				}
+			}))
 		})
 		collapseReveal("wizard-detect-error", w.detectError != nil, t.Space.Rel.Atomic, func() { errorView(w.detectError) })
 		collapseReveal("wizard-detect-empty", w.detectError == nil && w.detectedLoaded && len(w.candidates) == 0, t.Space.Rel.Atomic, func() { secondaryCaption(tr("engine.wizard.detect_empty")) })
@@ -3033,90 +2179,23 @@ func (s *viewState) localEngineWizardView() {
 				for _, cand := range w.candidates {
 					cand := cand
 					sel := w.family == cand.Family && strings.TrimSpace(w.executable) == cand.Executable
-					pick(sel, primaryButton, outlineButton)(cand.Label).AccessSelected(sel).Disabled(s.busy).OnClick(func() { applyDetectedEngine(w, cand); s.notify() })
+					pick(sel, primaryButton, outlineButton)(cand.Label).AccessSelected(sel).Disabled(s.busy).OnClick(s.withNotify(func() {
+						w.family, w.executable, w.workingDir, w.runtimeRoots, w.candidateFamily, w.candidateExec, w.dataDir = cand.Family, cand.Executable, cand.WorkingDirectory, slices.Clone(cand.RuntimeRoots), cand.Family, cand.Executable, emptyText(cand.DataDir)
+					}))
 				}
 			})
 		})
-		submit := func() {
-			if !s.busy && wizardCanSubmit(w) {
-				s.initAndRegisterWizardEngine(w)
-				s.notify()
-			}
-		}
-		execLbl, execDesc := wizardExecutableLabels(w.family)
-		validatedPathField(s, execLbl, execDesc, s.browseError(browseExecutable.key, pathError(w.executable)), &w.executable, browseExecutable, submit)
+		submit, ek := s.withNotify(func() { emitIf(!s.busy && canSubmit(), doSubmit) }), dashWizardExecKeys[w.family]
+		emitIf(ek[0] == "", func() { ek = [2]string{"engine.wizard.exec.default_label", "engine.wizard.exec.default_desc"} })
+		validatedPathField(s, l10n.TR(ek[0]), l10n.TR(ek[1]), s.browseError(browseExecutable.key, pathError(w.executable)), &w.executable, browseExecutable, submit)
 		collapseReveal("wizard-polystrata-data-dir", inferyard.SupportsDataDir(w.family), t.Space.Rel.Atomic, func() {
 			monoFieldWithSubmit(tr("engine.wizard.polystrata_data_dir"), tr("engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir, submit)
 		})
 		monoFieldWithSubmit(tr("engine.wizard.working_dir"), tr("engine.wizard.working_dir_desc"), "", pathError(w.workingDir), &w.workingDir, submit)
 		hWrapCenter(t.Space.Rel.Tight, func() {
-			secondaryActionButton(tr("engine.wizard.recheck"), s.actionBusy("install-recheck")).Disabled(s.busy).OnClick(func() { s.changeInstallation("recheck", ""); s.notify() })
+			secondaryActionButton(tr("engine.wizard.recheck"), s.actionBusy("install-recheck")).Disabled(s.busy).OnClick(s.withNotify(func() { s.changeInstallation("recheck", "") }))
 			ui.Box().Style(style.Grow(1))
-			busyHoldButton(design.ButtonPrimary, tr("engine.wizard.submit_visible"), s.actionBusy("install-init")).Label(tr("engine.wizard.submit_accessible")).Disabled(s.busy || !wizardCanSubmit(w)).OnClick(func() { s.initAndRegisterWizardEngine(w); s.notify() })
-		}).Style(style.Width(style.Fill))
-	})
-}
-
-func wizardExecutableLabels(family string) (string, string) {
-	switch family {
-	case "polystrata":
-		return l10n.TR("engine.wizard.exec.polystrata_label"), l10n.TR("engine.wizard.exec.polystrata_desc")
-	case "mlx-lm", "omlx", "vllm":
-		return l10n.TR("engine.wizard.exec.venv_label"), l10n.TR("engine.wizard.exec.venv_desc")
-	default:
-		return l10n.TR("engine.wizard.exec.default_label"), l10n.TR("engine.wizard.exec.default_desc")
-	}
-}
-
-func wizardCanSubmit(w *localEngineWizardState) bool {
-	if exe := strings.TrimSpace(w.executable); exe == "" || pathError(exe) != "" {
-		return false
-	}
-	if wd := strings.TrimSpace(w.workingDir); wd != "" && pathError(wd) != "" {
-		return false
-	}
-	return !inferyard.SupportsDataDir(w.family) || strings.TrimSpace(w.dataDir) == "" || pathError(strings.TrimSpace(w.dataDir)) == ""
-}
-
-func applyDetectedEngine(w *localEngineWizardState, cand inferyard.DetectedEngine) {
-	w.family, w.executable, w.workingDir = cand.Family, cand.Executable, cand.WorkingDirectory
-	w.runtimeRoots, w.candidateFamily, w.candidateExec, w.dataDir = slices.Clone(cand.RuntimeRoots), cand.Family, cand.Executable, emptyText(cand.DataDir)
-}
-
-func (s *viewState) detectWizardEngines(w *localEngineWizardState) {
-	if s.service == nil || w.detecting {
-		return
-	}
-	w.detecting, w.detectError = true, nil
-	ctx := pick(s.ctx != nil, s.ctx, context.Background())
-	run := func() {
-		res, err := s.service.DetectLocalEngines(ctx)
-		if ctx.Err() == nil {
-			s.runOnUI(func() {
-				w.detecting, w.detectedLoaded, w.detectError, w.candidates = false, true, err, pick(err == nil, res.Candidates, nil)
-			})
-		}
-	}
-	if s.isHeadlessView() {
-		run()
-		return
-	}
-	go run()
-}
-
-func (s *viewState) initAndRegisterWizardEngine(w *localEngineWizardState) {
-	if !wizardCanSubmit(w) || s.service == nil {
-		return
-	}
-	req := core.InitLocalEngineRequest{Family: w.family, Executable: strings.TrimSpace(w.executable), WorkingDirectory: strings.TrimSpace(w.workingDir)}
-	if inferyard.SupportsDataDir(w.family) {
-		req.DataDir = strings.TrimSpace(w.dataDir)
-	}
-	if w.family == w.candidateFamily && strings.TrimSpace(w.executable) == w.candidateExec {
-		req.RuntimeRoots = slices.Clone(w.runtimeRoots)
-	}
-	s.workAs("install-init", func() (string, *core.ApiError) {
-		_, err := s.service.InitAndRegisterLocalEngine(s.ctx, req)
-		return l10n.TR("engine.wizard.toast.registered"), err
+			busyHoldButton(design.ButtonPrimary, tr("engine.wizard.submit_visible"), s.actionBusy("install-init")).Label(tr("engine.wizard.submit_accessible")).Disabled(s.busy || !canSubmit()).OnClick(s.withNotify(doSubmit))
+		}).Style(wFill)
 	})
 }

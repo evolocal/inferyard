@@ -17,37 +17,21 @@ var (
 	darwinScutilCachedUntil time.Time
 )
 
-func queryDarwinScutilProxy() string {
-	now := time.Now()
-	darwinScutilMu.Lock()
-	if now.Before(darwinScutilCachedUntil) {
-		raw := darwinScutilCachedRaw
-		darwinScutilMu.Unlock()
-		return raw
-	}
-	darwinScutilMu.Unlock()
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/sbin/scutil", "--proxy")
-	cmd.Stdin = nil
-	out, err := cmd.Output()
-	raw := ""
-	if err == nil {
-		raw = string(out)
-	}
-
-	darwinScutilMu.Lock()
-	darwinScutilCachedRaw = raw
-	darwinScutilCachedUntil = time.Now().Add(darwinScutilCacheTTL)
-	darwinScutilMu.Unlock()
-	return raw
-}
-
 func readOSProxyConfig() (string, []string, bool) {
-	origin, bypass := parseDarwinScutilProxy(queryDarwinScutilProxy())
-	if origin == "" {
-		return "", nil, true
+	darwinScutilMu.Lock()
+	raw, hit := darwinScutilCachedRaw, time.Now().Before(darwinScutilCachedUntil)
+	darwinScutilMu.Unlock()
+	if !hit {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "/usr/sbin/scutil", "--proxy")
+		cmd.Stdin = nil
+		out, err := cmd.Output()
+		raw = pick(err == nil, string(out), "")
+		darwinScutilMu.Lock()
+		darwinScutilCachedRaw, darwinScutilCachedUntil = raw, time.Now().Add(darwinScutilCacheTTL)
+		darwinScutilMu.Unlock()
 	}
-	return origin, bypass, true
+	origin, bypass := parseDarwinScutilProxy(raw)
+	return origin, pick(origin != "", bypass, nil), true
 }

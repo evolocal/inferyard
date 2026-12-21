@@ -1,15 +1,16 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
 )
 
 const (
@@ -21,7 +22,7 @@ const (
 var (
 	tuningScheduleSides            = map[string][]string{TuningScheduleABBA: {"a", "b", "b", "a"}, TuningScheduleABAB: {"a", "b", "a", "b", "a", "b"}}
 	defaultTuningPlanLimitations   = []any{"same_engine_interleaved_tuning_plan", "operator_service_handoff_required_between_blocks"}
-	ignoredTuningStartupValueFlags = map[string]bool{"--host": true, "-H": true, "--port": true, "-p": true, "-m": true, "--model": true, "--model-dir": true, "--model-path": true, "--hf-repo": true, "--served-model-name": true}
+	ignoredTuningStartupValueFlags = wordSet("--host -H --port -p -m --model --model-dir --model-path --hf-repo --served-model-name")
 )
 
 type TuningComparisonSlot struct {
@@ -60,20 +61,14 @@ type FrozenTuningPlan struct {
 	BundleSHA256 string
 }
 
-// NormalizeTuningSchedule validates and normalizes schedule, defaulting empty to "abba".
 func NormalizeTuningSchedule(raw string) (string, []string, error) {
-	norm := strings.ToLower(strings.TrimSpace(raw))
-	if norm == "" {
-		norm = TuningScheduleABBA
+	norm := cmp.Or(strings.ToLower(strings.TrimSpace(raw)), TuningScheduleABBA)
+	if sides, ok := tuningScheduleSides[norm]; ok {
+		return norm, slices.Clone(sides), nil
 	}
-	sides, ok := tuningScheduleSides[norm]
-	if !ok {
-		return "", nil, planContractErr("compare_plan.schedule", fmt.Sprintf("unsupported tuning schedule %q: expected abba or abab", raw))
-	}
-	return norm, slices.Clone(sides), nil
+	return "", nil, planContractErr("compare_plan.schedule", fmt.Sprintf("unsupported tuning schedule %q: expected abba or abab", raw))
 }
 
-// FreezeTuningComparisonPlan validates and freezes one same-engine tuning comparison plan.
 func FreezeTuningComparisonPlan(opts TuningComparisonPlanOptions) (map[string]any, error) {
 	schedule, sides, err := NormalizeTuningSchedule(opts.Schedule)
 	if err != nil {
@@ -82,12 +77,9 @@ func FreezeTuningComparisonPlan(opts TuningComparisonPlanOptions) (map[string]an
 	if len(opts.LeftConfigs) != 1 || len(opts.RightConfigs) != 1 {
 		return nil, planContractErr("compare_plan.config", "tuning comparison requires exactly one --left-config and one --right-config")
 	}
-	leftSide, leftOrder, err := loadComparisonSideConfigs(opts.LeftConfigs)
-	if err != nil {
-		return nil, err
-	}
-	rightSide, rightOrder, err := loadComparisonSideConfigs(opts.RightConfigs)
-	if err != nil {
+	leftSide, leftOrder, e1 := loadComparisonSideConfigs(opts.LeftConfigs)
+	rightSide, rightOrder, e2 := loadComparisonSideConfigs(opts.RightConfigs)
+	if err := firstErr(e1, e2); err != nil {
 		return nil, err
 	}
 	leftKey, rightKey := leftOrder[0], rightOrder[0]
@@ -101,79 +93,61 @@ func FreezeTuningComparisonPlan(opts TuningComparisonPlanOptions) (map[string]an
 		if len(expectedOrder) != 1 {
 			return nil, planContractErr("compare_plan.bundle", "tuning comparison supports exactly one bundle")
 		}
-		if err := requireComparisonCoverage(leftSide, rightSide, expected); err != nil {
+		if err := firstErr(requireComparisonCoverage(leftSide, rightSide, expected), requireComparisonBundleContent(leftSide, rightSide, expected, expectedOrder)); err != nil {
 			return nil, err
 		}
-		if err := requireComparisonBundleContent(leftSide, rightSide, expected, expectedOrder); err != nil {
-			return nil, err
-		}
-	} else if leftKey != rightKey {
-		return nil, planContractErr("compare_plan.bundle", fmt.Sprintf("left and right configs use different bundles: %s vs %s", leftKey, rightKey))
-	} else if evidence.SHA256Bytes(leftEntry.bundleRaw) != evidence.SHA256Bytes(rightEntry.bundleRaw) {
-		return nil, planContractErr("compare_plan.bundle", "left and right config bundle content differs")
+	} else if err := runChecks([]contractCheck{
+		{leftKey == rightKey, "compare_plan.bundle", fmt.Sprintf("left and right configs use different bundles: %s vs %s", leftKey, rightKey)},
+		{evidence.SHA256Bytes(leftEntry.bundleRaw) == evidence.SHA256Bytes(rightEntry.bundleRaw), "compare_plan.bundle", "left and right config bundle content differs"},
+	}); err != nil {
+		return nil, err
 	}
 	if blockers := ValidateTuningConfigPair(leftEntry.loaded.Config, rightEntry.loaded.Config); len(blockers) > 0 {
 		return nil, planContractErr("compare_plan.tuning", strings.Join(blockers, "; "))
 	}
-
-	family := strings.TrimSpace(stringVal(asMapOrEmpty(leftEntry.loaded.Config["engine"])["family"]))
-	cleanedFam := strings.Trim(experimentIDSanitizeRe.ReplaceAllString(family, "-"), "-")
-	if cleanedFam == "" {
-		cleanedFam = "engine"
-	}
-	expID, err := deriveExperimentID(opts.ExperimentID, opts.HasExperimentID, "tuning-compare-"+cleanedFam+"-"+schedule)
+	family := strTrim(mapAt(leftEntry.loaded.Config, "engine"), "family")
+	expID, err := deriveExperimentID(opts.ExperimentID, opts.HasExperimentID, "tuning-compare-"+sanitizeExpIDPart(family)+"-"+schedule)
 	if err != nil {
 		return nil, err
 	}
 	bundlePath, bundleSHA := "bundle-"+leftKey+".json", evidence.SHA256Bytes(leftEntry.bundleRaw)
-	cfgA, rawA, shaA, err := freezeSideConfig(leftEntry.loaded.Config, bundlePath)
-	if err != nil {
+	cfgA, rawA, shaA, e1 := freezeSideConfig(leftEntry.loaded.Config, bundlePath)
+	cfgB, rawB, shaB, e2 := freezeSideConfig(rightEntry.loaded.Config, bundlePath)
+	if err := firstErr(e1, e2); err != nil {
 		return nil, err
 	}
-	cfgB, rawB, shaB, err := freezeSideConfig(rightEntry.loaded.Config, bundlePath)
-	if err != nil {
-		return nil, err
-	}
+	sideRef := map[string][2]string{"a": {"config-a.json", shaA}, "b": {"config-b.json", shaB}}
 	slotList := make([]any, len(sides))
 	for i, side := range sides {
-		cfgPath, cfgSHA := "config-a.json", shaA
-		if side == "b" {
-			cfgPath, cfgSHA = "config-b.json", shaB
-		}
+		sr := sideRef[side]
 		slotList[i] = map[string]any{
 			"block": int64(i + 1), "side": side, "bundle_key": leftKey, "workload_id": ComparisonSlotID(i+1, side, leftKey),
-			"config_path": cfgPath, "config_sha256": cfgSHA, "bundle_path": bundlePath, "bundle_sha256": bundleSHA,
+			"config_path": sr[0], "config_sha256": sr[1], "bundle_path": bundlePath, "bundle_sha256": bundleSHA,
 		}
 	}
 	sideDesc := func(role, cfgPath, cfgSHA string, cfg map[string]any) map[string]any {
-		args, _ := stringSlice(asMapOrEmpty(cfg["engine"])["startup_args"])
+		args, _ := stringSlice(mapAt(cfg, "engine")["startup_args"])
 		var ctxVal any
-		if n, ok := asInt64(asMapOrEmpty(cfg["conditions"])["context_size"]); ok {
+		if n, ok := asInt64(mapAt(cfg, "conditions")["context_size"]); ok {
 			ctxVal = n
 		}
 		return map[string]any{"role": role, "config_path": cfgPath, "config_sha256": cfgSHA, "context_size": ctxVal, "startup_args": stringSliceToAny(args)}
 	}
-	modelDoc := asMapOrEmpty(cfgA["model"])
+	modelDoc := mapAt(cfgA, "model")
 	plan := map[string]any{
 		"schema_version": int64(SchemaVersion), "definition": TuningComparisonPlanDefinition,
 		"plan_sha256": strings.Repeat("0", 64), "experiment_id": expID, "mode": "tuning", "schedule": schedule, "engine_family": family,
-		"model":       map[string]any{"display_name": stringVal(modelDoc["display_name"]), "local_path": stringVal(modelDoc["local_path"]), "repo": stringVal(modelDoc["repo"])},
-		"bundle":      map[string]any{"key": leftKey, "bundle_id": stringVal(leftEntry.bundle["bundle_id"]), "version": stringVal(leftEntry.bundle["version"]), "path": bundlePath, "sha256": bundleSHA},
-		"sides":       map[string]any{"a": sideDesc("baseline", "config-a.json", shaA, cfgA), "b": sideDesc("candidate", "config-b.json", shaB, cfgB)},
-		"slots":       slotList, "limitations": deepCopyValue(defaultTuningPlanLimitations),
+		"model":  map[string]any{"display_name": strAt(modelDoc, "display_name"), "local_path": strAt(modelDoc, "local_path"), "repo": strAt(modelDoc, "repo")},
+		"bundle": map[string]any{"key": leftKey, "bundle_id": strAt(leftEntry.bundle, "bundle_id"), "version": strAt(leftEntry.bundle, "version"), "path": bundlePath, "sha256": bundleSHA},
+		"sides":  map[string]any{"a": sideDesc("baseline", "config-a.json", shaA, cfgA), "b": sideDesc("candidate", "config-b.json", shaB, cfgB)},
+		"slots":  slotList, "limitations": deepCopyValue(defaultTuningPlanLimitations),
 	}
 	if plan["plan_sha256"], err = PlanHash(plan); err != nil {
 		return nil, err
 	}
-	if opts.Destination == "" {
-		return plan, nil
-	}
-	if _, statErr := os.Stat(opts.Destination); statErr == nil {
-		return nil, planContractErr("compare_plan.out", "output directory must not exist")
-	}
-	destPath, err := evidence.ResolvePath(opts.Destination)
-	if err != nil {
-		return nil, err
+	destPath, err := resolveNewPlanDest(opts.Destination, "compare_plan.out")
+	if err != nil || destPath == "" {
+		return plan, err
 	}
 	planBytes, err := canonicaljson.MarshalCompact(plan)
 	if err != nil {
@@ -186,43 +160,40 @@ func FreezeTuningComparisonPlan(opts TuningComparisonPlanOptions) (map[string]an
 	return plan, err
 }
 
-// IsTuningComparisonPlanFile reports whether planPath (or <planPath>/plan.json) is tuning-comparison-plan.v1.
+func resolveTuningPlanFile(planPath string) string {
+	if fileio.IsDir(planPath) {
+		return evidence.JoinRaw(planPath, "plan.json")
+	}
+	return planPath
+}
+
 func IsTuningComparisonPlanFile(planPath string) bool {
 	if strings.TrimSpace(planPath) == "" {
 		return false
 	}
-	file := planPath
-	if info, err := os.Stat(file); err == nil && info.IsDir() {
-		file = filepath.Join(file, "plan.json")
-	}
-	raw, err := os.ReadFile(file)
-	if err != nil || !utf8.Valid(raw) {
+	raw, err := os.ReadFile(resolveTuningPlanFile(planPath))
+	if err != nil {
 		return false
 	}
-	parsed, err := canonicaljson.ParseStrict(raw)
-	return err == nil && stringVal(asMapOrEmpty(parsed)["definition"]) == TuningComparisonPlanDefinition
+	doc, err := ParseJSONObject(raw, "")
+	return err == nil && strAt(doc, "definition") == TuningComparisonPlanDefinition
 }
 
-// ReadFrozenTuningPlan loads, hash-verifies, and validates a frozen tuning-comparison-plan.v1.
 func ReadFrozenTuningPlan(planPath string) (*FrozenTuningPlan, error) {
-	file := planPath
-	if info, err := os.Stat(file); err == nil && info.IsDir() {
-		file = evidence.JoinRaw(file, "plan.json")
-	}
-	resolvedFile, root, plan, err := readVerifiedPlanHeader(file)
+	resolvedFile, root, plan, err := readVerifiedPlanHeader(resolveTuningPlanFile(planPath))
 	if err != nil {
 		return nil, err
 	}
 	if sv, ok := asInt64(plan["schema_version"]); !ok || sv != SchemaVersion {
 		return nil, evidence.NewEvidenceError("invalid_artifact_version")
 	}
-	if stringVal(plan["definition"]) != TuningComparisonPlanDefinition {
+	if strAt(plan, "definition") != TuningComparisonPlanDefinition {
 		return nil, planContractErr("plan.definition", "expected "+TuningComparisonPlanDefinition)
 	}
-	if wantHash, err := PlanHash(plan); err != nil || !isHex64(plan["plan_sha256"]) || plan["plan_sha256"] != wantHash {
-		return nil, evidence.NewEvidenceError("plan_content_hash_mismatch")
+	if err := verifyPlanHash(plan); err != nil {
+		return nil, err
 	}
-	schedule, expectedSides, err := NormalizeTuningSchedule(stringVal(plan["schedule"]))
+	schedule, expectedSides, err := NormalizeTuningSchedule(strAt(plan, "schedule"))
 	if err != nil {
 		return nil, err
 	}
@@ -245,12 +216,9 @@ func ReadFrozenTuningPlan(planPath string) (*FrozenTuningPlan, error) {
 		doc, err := ParseJSONObject(raw, field)
 		return doc, stringVal(shaVal), err
 	}
-	cfgA, shaA, err := readRefJSON(sideA["config_path"], sideA["config_sha256"], "plan.sides.a")
-	if err != nil {
-		return nil, err
-	}
-	cfgB, shaB, err := readRefJSON(sideB["config_path"], sideB["config_sha256"], "plan.sides.b")
-	if err != nil {
+	cfgA, shaA, e1 := readRefJSON(sideA["config_path"], sideA["config_sha256"], "plan.sides.a")
+	cfgB, shaB, e2 := readRefJSON(sideB["config_path"], sideB["config_sha256"], "plan.sides.b")
+	if err := firstErr(e1, e2); err != nil {
 		return nil, err
 	}
 	if blockers := ValidateTuningConfigPair(cfgA, cfgB); len(blockers) > 0 {
@@ -260,124 +228,93 @@ func ReadFrozenTuningPlan(planPath string) (*FrozenTuningPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	bndKey, bndPath := stringVal(bundleMap["key"]), stringVal(bundleMap["path"])
+	bndKey, bndPath := strAt(bundleMap, "key"), strAt(bundleMap, "path")
 	rawSlots, okSlots := toMapSliceStrict(plan["slots"])
 	if !okSlots || len(rawSlots) != len(expectedSides) {
 		return nil, planContractErr("plan.slots", fmt.Sprintf("schedule %s requires %d slots", schedule, len(expectedSides)))
 	}
+	sideRef := map[string][2]string{"a": {strAt(sideA, "config_path"), shaA}, "b": {strAt(sideB, "config_path"), shaB}}
 	slots := make([]TuningComparisonSlot, len(rawSlots))
 	for i, rs := range rawSlots {
 		blockNum, okBlk := asInt64(rs["block"])
-		side, wantSide := stringVal(rs["side"]), expectedSides[i]
-		wantCfgPath, wantCfgSHA := stringVal(sideA["config_path"]), shaA
-		if wantSide == "b" {
-			wantCfgPath, wantCfgSHA = stringVal(sideB["config_path"]), shaB
-		}
-		if !okBlk || int(blockNum) != i+1 || side != wantSide || stringVal(rs["config_path"]) != wantCfgPath || stringVal(rs["config_sha256"]) != wantCfgSHA || stringVal(rs["bundle_path"]) != bndPath || stringVal(rs["bundle_sha256"]) != bndSHA {
+		side, wantSide := strAt(rs, "side"), expectedSides[i]
+		want := sideRef[wantSide]
+		if !okBlk || int(blockNum) != i+1 || side != wantSide || strAt(rs, "config_path") != want[0] || strAt(rs, "config_sha256") != want[1] || strAt(rs, "bundle_path") != bndPath || strAt(rs, "bundle_sha256") != bndSHA {
 			return nil, planContractErr(fmt.Sprintf("plan.slots[%d]", i), "slot does not match frozen schedule or artifact hashes")
 		}
-		slots[i] = TuningComparisonSlot{Block: int(blockNum), Side: side, BundleKey: stringVal(rs["bundle_key"]), WorkloadID: stringVal(rs["workload_id"]), ConfigPath: wantCfgPath, ConfigSHA256: wantCfgSHA, BundlePath: bndPath, BundleSHA256: bndSHA}
+		slots[i] = TuningComparisonSlot{int(blockNum), side, strAt(rs, "bundle_key"), strAt(rs, "workload_id"), want[0], want[1], bndPath, bndSHA}
 	}
-	return &FrozenTuningPlan{Root: root, PlanPath: resolvedFile, Plan: plan, Schedule: schedule, Slots: slots, ConfigA: cfgA, ConfigB: cfgB, ConfigASHA: shaA, ConfigBSHA: shaB, Bundle: bndDoc, BundleKey: bndKey, BundleSHA256: bndSHA}, nil
+	return &FrozenTuningPlan{root, resolvedFile, plan, schedule, slots, cfgA, cfgB, shaA, shaB, bndDoc, bndKey, bndSHA}, nil
 }
 
-// ValidateTuningConfigPair validates comparability for a same-engine tuning comparison pair.
 func ValidateTuningConfigPair(leftCfg, rightCfg map[string]any) []string {
 	if !IsLocalConfig(leftCfg) || !IsLocalConfig(rightCfg) {
 		return []string{"tuning_mode_requires_local_profile"}
 	}
-	le, re := asMapOrEmpty(leftCfg["engine"]), asMapOrEmpty(rightCfg["engine"])
-	lm, rm := asMapOrEmpty(leftCfg["model"]), asMapOrEmpty(rightCfg["model"])
-	lc, rc := asMapOrEmpty(leftCfg["conditions"]), asMapOrEmpty(rightCfg["conditions"])
-	lg, rg := asMapOrEmpty(leftCfg["generation"]), asMapOrEmpty(rightCfg["generation"])
-	lb, rb := asMapOrEmpty(leftCfg["bundle"]), asMapOrEmpty(rightCfg["bundle"])
-
-	blockers := []string{}
-	if lf, rf := strings.TrimSpace(stringVal(le["family"])), strings.TrimSpace(stringVal(re["family"])); lf == "" || rf == "" || lf != rf {
-		blockers = append(blockers, "tuning_mode_requires_same_engine_family")
-	}
-	if !sameTuningModelIdentity(lm, rm) {
-		blockers = append(blockers, "tuning_mode_requires_same_model")
-	}
-	diffTrim := func(a, b any) bool {
-		sa, sb := strings.TrimSpace(stringVal(a)), strings.TrimSpace(stringVal(b))
+	le, re := mapAt(leftCfg, "engine"), mapAt(rightCfg, "engine")
+	lm, rm := mapAt(leftCfg, "model"), mapAt(rightCfg, "model")
+	lc, rc := mapAt(leftCfg, "conditions"), mapAt(rightCfg, "conditions")
+	lg, rg := mapAt(leftCfg, "generation"), mapAt(rightCfg, "generation")
+	lb, rb := mapAt(leftCfg, "bundle"), mapAt(rightCfg, "bundle")
+	diffTrim := func(a, b map[string]any, k string) bool {
+		sa, sb := strTrim(a, k), strTrim(b, k)
 		return sa != "" && sb != "" && sa != sb
 	}
-	for _, check := range []struct {
+	lf, rf, lt, rt := strTrim(le, "family"), strTrim(re, "family"), strTrim(lm, "template_sha256"), strTrim(rm, "template_sha256")
+	lStop, _ := stringSlice(lg["stop"])
+	rStop, _ := stringSlice(rg["stop"])
+	lArgs, _ := stringSlice(le["startup_args"])
+	rArgs, _ := stringSlice(re["startup_args"])
+	blockers := []string{}
+	for _, c := range []struct {
 		fail bool
 		code string
 	}{
-		{diffTrim(lb["version"], rb["version"]), "config.bundle.version:different"},
-		{diffTrim(lb["bundle_id"], rb["bundle_id"]), "config.bundle.suite:different"},
-		{diffTrim(lb["suite"], rb["suite"]), "config.bundle.suite:different"},
-		{strings.ToLower(strings.TrimSpace(stringVal(lg["reasoning_mode"]))) != strings.ToLower(strings.TrimSpace(stringVal(rg["reasoning_mode"]))), "config.generation.reasoning_mode:different"},
+		{lf == "" || rf == "" || lf != rf, "tuning_mode_requires_same_engine_family"},
+		{!sameTuningModelIdentity(lm, rm), "tuning_mode_requires_same_model"},
+		{diffTrim(lb, rb, "version"), "config.bundle.version:different"},
+		{diffTrim(lb, rb, "bundle_id"), "config.bundle.suite:different"},
+		{diffTrim(lb, rb, "suite"), "config.bundle.suite:different"},
+		{!strings.EqualFold(strTrim(lg, "reasoning_mode"), strTrim(rg, "reasoning_mode")), "config.generation.reasoning_mode:different"},
 		{!evidence.ValuesEqual(lg["temperature"], rg["temperature"]), "config.generation.temperature:different"},
 		{!evidence.ValuesEqual(lg["max_tokens"], rg["max_tokens"]), "config.generation.max_tokens:different"},
+		{!slices.Equal(lStop, rStop), "config.generation.stop:different"},
+		{(lt != "" || rt != "") && lt != rt, "config.model.template_sha256:different"},
+		{slices.Equal(normalizedTuningStartupArgs(lArgs), normalizedTuningStartupArgs(rArgs)) && evidence.ValuesEqual(lc["context_size"], rc["context_size"]), "tuning_did_not_change"},
 	} {
-		if check.fail {
-			blockers = append(blockers, check.code)
+		if c.fail {
+			blockers = append(blockers, c.code)
 		}
-	}
-	lStop, _ := stringSlice(lg["stop"])
-	rStop, _ := stringSlice(rg["stop"])
-	if !slices.Equal(lStop, rStop) {
-		blockers = append(blockers, "config.generation.stop:different")
-	}
-	if lt, rt := strings.TrimSpace(stringVal(lm["template_sha256"])), strings.TrimSpace(stringVal(rm["template_sha256"])); (lt != "" || rt != "") && lt != rt {
-		blockers = append(blockers, "config.model.template_sha256:different")
-	}
-	lArgs, _ := stringSlice(le["startup_args"])
-	rArgs, _ := stringSlice(re["startup_args"])
-	if slices.Equal(normalizedTuningStartupArgs(lArgs), normalizedTuningStartupArgs(rArgs)) && evidence.ValuesEqual(lc["context_size"], rc["context_size"]) {
-		blockers = append(blockers, "tuning_did_not_change")
 	}
 	return blockers
 }
 
 func sameTuningModelIdentity(lm, rm map[string]any) bool {
-	lp, rp := strings.TrimSpace(stringVal(lm["local_path"])), strings.TrimSpace(stringVal(rm["local_path"]))
-	if lp != "" || rp != "" {
-		if lp == "" || rp == "" {
-			return false
-		}
+	if lp, rp := strTrim(lm, "local_path"), strTrim(rm, "local_path"); lp != "" || rp != "" {
 		canon := func(raw string) string {
 			c := filepath.Clean(raw)
 			if abs, err := filepath.Abs(c); err == nil {
 				c = filepath.Clean(abs)
 			}
-			if res, err := filepath.EvalSymlinks(c); err == nil {
-				return filepath.Clean(res)
+			if res, ok := safeResolveStrict(c); ok {
+				return res
 			}
 			return c
 		}
-		return canon(lp) == canon(rp)
+		return lp != "" && rp != "" && canon(lp) == canon(rp)
 	}
-	lr, rr := strings.TrimSpace(stringVal(lm["repo"])), strings.TrimSpace(stringVal(rm["repo"]))
-	return lr != "" && rr != "" && !strings.EqualFold(lr, "local") && lr == rr &&
-		strings.TrimSpace(stringVal(lm["revision"])) == strings.TrimSpace(stringVal(rm["revision"])) &&
-		strings.TrimSpace(stringVal(lm["packing"])) == strings.TrimSpace(stringVal(rm["packing"]))
+	lr, rr := strTrim(lm, "repo"), strTrim(rm, "repo")
+	return lr != "" && rr != "" && !strings.EqualFold(lr, "local") && lr == rr && strTrim(lm, "revision") == strTrim(rm, "revision") && strTrim(lm, "packing") == strTrim(rm, "packing")
 }
 
 func normalizedTuningStartupArgs(args []string) []string {
 	out := make([]string, 0, len(args))
-	for i := 0; i < len(args); {
+	for i := 0; i < len(args); i++ {
 		if ignoredTuningStartupValueFlags[args[i]] {
-			i += 2
-			continue
-		}
-		if flagName, _, hasEq := strings.Cut(args[i], "="); hasEq && ignoredTuningStartupValueFlags[flagName] {
 			i++
-			continue
+		} else if flagName, _, hasEq := strings.Cut(args[i], "="); !hasEq || !ignoredTuningStartupValueFlags[flagName] {
+			out = append(out, args[i])
 		}
-		out = append(out, args[i])
-		i++
 	}
 	return out
-}
-
-func asMapOrEmpty(v any) map[string]any {
-	if m, ok := asMap(v); ok {
-		return m
-	}
-	return map[string]any{}
 }

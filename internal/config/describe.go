@@ -1,29 +1,28 @@
 package config
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
 )
 
-// DescribeOptions configures optional runtime paths for DescribeCandidate.
 type DescribeOptions struct {
 	StateDir string
 }
 
-// CandidateDescription is the typed representation of engine-description.v1 and
-// local-engine-description.v2 candidate descriptors.
 type CandidateDescription struct {
 	Definition string              `json:"definition"`
 	Family     string              `json:"family"`
@@ -89,18 +88,22 @@ type CandidateGeneration struct {
 var (
 	errInvalidCandidateDesc = errors.New("invalid candidate description")
 	localDescFamilies       = []string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}
-	pythonInterpreterFlags  = map[string]bool{"-u": true, "-B": true, "-E": true, "-I": true, "-s": true, "-S": true, "-P": true, "-O": true, "-OO": true}
+	pythonInterpreterFlags  = wordSet("-u -B -E -I -s -S -P -O -OO")
 )
 
 func materializeMLXForDescribe(stateDir string) (embedded.MLXMaterialized, error) {
-	resolvedDir := strings.TrimSpace(stateDir)
-	if resolvedDir == "" {
-		var err error
-		if resolvedDir, err = resolveDefaultStateDir(); err != nil {
-			return embedded.MLXMaterialized{}, err
+	dir := strings.TrimSpace(stateDir)
+	if dir == "" {
+		expanded, err := expandHomePath(cmp.Or(strings.TrimSpace(os.Getenv(stateDirEnvVar)), "~/.inferyard/node"))
+		if err != nil {
+			return embedded.MLXMaterialized{}, fmt.Errorf("resolve user home dir: %w", err)
 		}
+		if dir, err = filepath.Abs(expanded); err != nil {
+			return embedded.MLXMaterialized{}, fmt.Errorf("resolve absolute state dir: %w", err)
+		}
+		dir = filepath.Clean(dir)
 	}
-	return embedded.MaterializeMLX(resolvedDir)
+	return embedded.MaterializeMLX(dir)
 }
 
 func normalizeStartupArgsForDescribe(family string, args []string, stateDir string) ([]string, error) {
@@ -118,15 +121,9 @@ func normalizeStartupArgsForDescribe(family string, args []string, stateDir stri
 			return append([]string{"-m", "vllm.entrypoints.openai.api_server"}, rest[2:]...), nil
 		}
 		mat, err := materializeMLXForDescribe(stateDir)
-		if err != nil {
-			return nil, err
-		}
-		return append([]string{mat.FormalPath}, rest[2:]...), nil
+		return append([]string{mat.FormalPath}, rest[2:]...), err
 	}
-	if family == "mlx-lm" && len(rest) >= 1 && strings.HasSuffix(strings.ReplaceAll(rest[0], `\`, "/"), "mlx_server.py") {
-		if info, err := os.Stat(rest[0]); err == nil && !info.IsDir() {
-			return out, nil
-		}
+	if family == "mlx-lm" && len(rest) >= 1 && strings.HasSuffix(strings.ReplaceAll(rest[0], `\`, "/"), "mlx_server.py") && !fileio.IsRegularFile(rest[0]) {
 		if _, managed := embedded.RemapManagedMLXScript(rest[0], embedded.MLXMaterialized{}); managed {
 			mat, err := materializeMLXForDescribe(stateDir)
 			if err != nil {
@@ -138,6 +135,47 @@ func normalizeStartupArgsForDescribe(family string, args []string, stateDir stri
 		}
 	}
 	return out, nil
+}
+
+func legacyCandidateDesc(cfg map[string]any) CandidateDescription {
+	model, eng, ep, cond, gen := mapAt(cfg, "model"), mapAt(cfg, "engine"), mapAt(cfg, "endpoint"), mapAt(cfg, "conditions"), mapAt(cfg, "generation")
+	startupArgs, _ := stringSlice(eng["startup_args"])
+	binPath := strAt(eng, "binary_path")
+	return CandidateDescription{
+		Definition: LegacyDescriptionDefinition, Adapter: strAt(eng, "adapter"),
+		Launch: CandidateLaunch{Kind: "direct_process", Argv: append([]string{binPath}, startupArgs...), Ownership: "operator"},
+		Assets: CandidateAssets{
+			Engine:   &CandidateFileAsset{binPath, strAt(eng, "binary_sha256")},
+			Model:    CandidateModelAsset{strAt(model, "local_path"), cmp.Or(strAt(model, "kind"), "gguf")},
+			Template: CandidateFileAsset{strAt(model, "template_path"), strAt(model, "template_sha256")},
+		},
+		Endpoint:   CandidateEndpoint{strAt(ep, "url"), intAt(ep, "server_pid"), intAt(ep, "process_start_ticks"), strAt(ep, "api_key_env"), strAt(ep, "binding_path"), strAt(ep, "binding_sha256")},
+		Conditions: CandidateConditions{intAt(cond, "context_size")},
+		Generation: CandidateGeneration{intAt(gen, "max_tokens"), floatAt(gen, "temperature"), strAt(gen, "reasoning_mode")},
+	}
+}
+
+func describeToMap(desc CandidateDescription, cfg map[string]any) map[string]any {
+	out := map[string]any{
+		"schema_version": int64(SchemaVersion), "definition": desc.Definition,
+		"generation": deepCopyValue(cfg["generation"]), "conditions": deepCopyValue(cfg["conditions"]),
+		"endpoint": deepCopyValue(cfg["endpoint"]), "model_requests_sent": int64(0),
+	}
+	assets := map[string]any{
+		"model":    map[string]any{"path": desc.Assets.Model.Path, "kind": desc.Assets.Model.Kind},
+		"template": map[string]any{"path": desc.Assets.Template.Path, "sha256": desc.Assets.Template.SHA256},
+	}
+	launch := map[string]any{"kind": "direct_process", "argv": stringSliceToAny(desc.Launch.Argv), "working_directory": nil, "environment": nil, "ownership": "operator"}
+	if desc.Definition == LegacyDescriptionDefinition {
+		out["adapter"], assets["engine"] = mapAt(cfg, "engine")["adapter"], map[string]any{"path": desc.Assets.Engine.Path, "sha256": desc.Assets.Engine.SHA256}
+	} else {
+		out["family"], out["safety"], out["bound"] = desc.Family, deepCopyValue(cfg["safety"]), desc.Bound
+		out["effective_parameters"], out["effective_template"], out["effective_unknown_reason"] = nil, nil, "requires_live_engine_observation"
+		launch["working_directory"], launch["environment"] = *desc.Launch.WorkingDirectory, deepCopyValue(mapAt(cfg, "engine")["environment"])
+		assets["installation"] = map[string]any{"path": desc.Assets.Installation.Path, "sha256": desc.Assets.Installation.SHA256, "declaration_sha256": desc.Assets.Installation.DeclarationSHA256}
+	}
+	out["launch"], out["assets"] = launch, assets
+	return out
 }
 
 func buildDescribedCandidate(ctx context.Context, candidatePath string, opts DescribeOptions) (CandidateDescription, map[string]any, error) {
@@ -152,174 +190,86 @@ func buildDescribedCandidate(ctx context.Context, candidatePath string, opts Des
 		return CandidateDescription{}, nil, ctx.Err()
 	}
 	cfg := loaded.Config
-	model, eng, ep, cond, gen := asMapOrEmpty(cfg["model"]), asMapOrEmpty(cfg["engine"]), asMapOrEmpty(cfg["endpoint"]), asMapOrEmpty(cfg["conditions"]), asMapOrEmpty(cfg["generation"])
-	ctxSize, _ := asInt64(cond["context_size"])
-	maxTok, _ := asInt64(gen["max_tokens"])
-	temp, _ := asFloat64(gen["temperature"])
-	pid, _ := asInt64(ep["server_pid"])
-	ticks, _ := asInt64(ep["process_start_ticks"])
-	startupArgs, _ := stringSlice(eng["startup_args"])
-
-	base := CandidateDescription{
-		Endpoint: CandidateEndpoint{
-			URL: stringVal(ep["url"]), ServerPID: pid, ProcessStartTicks: ticks,
-			APIKeyEnv: stringVal(ep["api_key_env"]), BindingPath: stringVal(ep["binding_path"]), BindingSHA256: stringVal(ep["binding_sha256"]),
-		},
-		Conditions: CandidateConditions{ContextSize: ctxSize},
-		Generation: CandidateGeneration{MaxTokens: maxTok, Temperature: temp, ReasoningMode: stringVal(gen["reasoning_mode"])},
-	}
+	base := legacyCandidateDesc(cfg)
 	if !IsLocalConfig(cfg) {
-		modelKind := stringVal(model["kind"])
-		if modelKind == "" {
-			modelKind = "gguf"
-		}
-		binPath := stringVal(eng["binary_path"])
-		base.Definition, base.Adapter = LegacyDescriptionDefinition, stringVal(eng["adapter"])
-		base.Launch = CandidateLaunch{Kind: "direct_process", Argv: append([]string{binPath}, startupArgs...), Ownership: "operator"}
-		base.Assets = CandidateAssets{
-			Engine:   &CandidateFileAsset{Path: binPath, SHA256: stringVal(eng["binary_sha256"])},
-			Model:    CandidateModelAsset{Path: stringVal(model["local_path"]), Kind: modelKind},
-			Template: CandidateFileAsset{Path: stringVal(model["template_path"]), SHA256: stringVal(model["template_sha256"])},
-		}
 		return base, cfg, nil
 	}
-
 	runtimeDoc, _, _, err := InspectLocalAssets(ctx, cfg)
 	if err != nil {
 		return CandidateDescription{}, nil, err
 	}
-	if ctx != nil && ctx.Err() != nil {
-		return CandidateDescription{}, nil, ctx.Err()
-	}
-	inst := asMapOrEmpty(runtimeDoc["installation"])
-	declBytes, err := canonicaljson.MarshalCompact(inst)
-	if err != nil {
+	eng, model, ep, inst := mapAt(cfg, "engine"), mapAt(cfg, "model"), mapAt(cfg, "endpoint"), mapAt(runtimeDoc, "installation")
+	declBytes, e1 := canonicaljson.MarshalCompact(inst)
+	startupArgs, _ := stringSlice(eng["startup_args"])
+	normArgs, e2 := normalizeStartupArgsForDescribe(strAt(eng, "family"), startupArgs, opts.StateDir)
+	if err := firstErr(e1, e2); err != nil {
 		return CandidateDescription{}, nil, err
 	}
-	normArgs, err := normalizeStartupArgsForDescribe(stringVal(eng["family"]), startupArgs, opts.StateDir)
-	if err != nil {
-		return CandidateDescription{}, nil, err
-	}
-	wd := stringVal(eng["working_directory"])
-	envMap := map[string]string{}
-	for k, v := range asMapOrEmpty(eng["environment"]) {
-		envMap[k] = stringVal(v)
+	wd := strAt(eng, "working_directory")
+	envMap, _ := asStringMap(eng["environment"])
+	if envMap == nil {
+		envMap = map[string]string{}
 	}
 	_, bound := ep["binding_path"]
-	base.Definition, base.Family, base.Bound = LocalDescriptionDefinition, stringVal(eng["family"]), bound
-	base.Launch = CandidateLaunch{Kind: "direct_process", Argv: append([]string{stringVal(inst["executable"])}, normArgs...), WorkingDirectory: &wd, Environment: envMap, Ownership: "operator"}
+	base.Definition, base.Family, base.Adapter, base.Bound = LocalDescriptionDefinition, strAt(eng, "family"), "", bound
+	base.Launch = CandidateLaunch{"direct_process", append([]string{strAt(inst, "executable")}, normArgs...), &wd, envMap, "operator"}
 	base.Assets = CandidateAssets{
-		Installation: &CandidateInstallationAsset{Path: stringVal(eng["installation_path"]), SHA256: stringVal(eng["installation_sha256"]), DeclarationSHA256: evidence.SHA256Bytes(declBytes)},
-		Model:        CandidateModelAsset{Path: stringVal(model["local_path"]), Kind: stringVal(model["kind"])},
-		Template:     CandidateFileAsset{Path: stringVal(model["template_path"]), SHA256: stringVal(model["template_sha256"])},
+		Installation: &CandidateInstallationAsset{strAt(eng, "installation_path"), strAt(eng, "installation_sha256"), evidence.SHA256Bytes(declBytes)},
+		Model:        CandidateModelAsset{strAt(model, "local_path"), strAt(model, "kind")},
+		Template:     base.Assets.Template,
 	}
 	return base, cfg, nil
 }
 
-// DescribeCandidateTyped loads and validates a candidate configuration into a CandidateDescription.
 func DescribeCandidateTyped(ctx context.Context, candidatePath string, opts DescribeOptions) (CandidateDescription, error) {
 	desc, _, err := buildDescribedCandidate(ctx, candidatePath, opts)
 	if err != nil {
 		return CandidateDescription{}, err
 	}
-	if err := desc.validate(); err != nil {
-		return CandidateDescription{}, err
-	}
-	return desc, nil
+	return desc, desc.validate()
 }
 
-// DescribeLegacyConfig builds the exact 9-key engine-description.v1 payload.
 func DescribeLegacyConfig(cfg map[string]any) map[string]any {
-	model, eng := asMapOrEmpty(cfg["model"]), asMapOrEmpty(cfg["engine"])
-	startupArgs, _ := stringSlice(eng["startup_args"])
-	modelKind := stringVal(model["kind"])
-	if modelKind == "" {
-		modelKind = "gguf"
-	}
-	return map[string]any{
-		"schema_version": int64(SchemaVersion), "definition": LegacyDescriptionDefinition, "adapter": eng["adapter"],
-		"launch": map[string]any{"kind": "direct_process", "argv": stringSliceToAny(append([]string{stringVal(eng["binary_path"])}, startupArgs...)), "working_directory": nil, "environment": nil, "ownership": "operator"},
-		"assets": map[string]any{
-			"engine":   map[string]any{"path": eng["binary_path"], "sha256": eng["binary_sha256"]},
-			"model":    map[string]any{"path": model["local_path"], "kind": modelKind},
-			"template": map[string]any{"path": model["template_path"], "sha256": model["template_sha256"]},
-		},
-		"generation": deepCopyValue(cfg["generation"]), "conditions": deepCopyValue(cfg["conditions"]),
-		"endpoint": deepCopyValue(cfg["endpoint"]), "model_requests_sent": int64(0),
-	}
+	return describeToMap(legacyCandidateDesc(cfg), cfg)
 }
 
-// DescribeCandidate returns the exact 14-key local-engine-description.v2 or 9-key engine-description.v1 payload.
 func DescribeCandidate(ctx context.Context, candidatePath string, opts DescribeOptions) (map[string]any, error) {
 	desc, cfg, err := buildDescribedCandidate(ctx, candidatePath, opts)
 	if err != nil {
 		return nil, err
 	}
-	if desc.Definition == LegacyDescriptionDefinition {
-		return DescribeLegacyConfig(cfg), nil
-	}
-	return map[string]any{
-		"schema_version": int64(SchemaVersion), "definition": LocalDescriptionDefinition, "family": desc.Family,
-		"launch": map[string]any{
-			"kind": "direct_process", "working_directory": *desc.Launch.WorkingDirectory,
-			"environment": deepCopyValue(asMapOrEmpty(cfg["engine"])["environment"]),
-			"ownership":   "operator", "argv": stringSliceToAny(desc.Launch.Argv),
-		},
-		"assets": map[string]any{
-			"installation": map[string]any{"path": desc.Assets.Installation.Path, "sha256": desc.Assets.Installation.SHA256, "declaration_sha256": desc.Assets.Installation.DeclarationSHA256},
-			"model":        map[string]any{"path": desc.Assets.Model.Path, "kind": desc.Assets.Model.Kind},
-			"template":     map[string]any{"path": desc.Assets.Template.Path, "sha256": desc.Assets.Template.SHA256},
-		},
-		"generation": deepCopyValue(cfg["generation"]), "conditions": deepCopyValue(cfg["conditions"]),
-		"safety": deepCopyValue(cfg["safety"]), "endpoint": deepCopyValue(cfg["endpoint"]),
-		"bound": desc.Bound, "effective_parameters": nil, "effective_template": nil,
-		"effective_unknown_reason": "requires_live_engine_observation", "model_requests_sent": int64(0),
-	}, nil
+	return describeToMap(desc, cfg), nil
 }
 
-// CandidateDescriptionFromMap converts a serialized candidate description map into a validated CandidateDescription.
 func CandidateDescriptionFromMap(raw map[string]any) (CandidateDescription, error) {
 	sv, okSV := asInt64(raw["schema_version"])
 	reqSent, okReq := asInt64(raw["model_requests_sent"])
-	if raw == nil || !okSV || sv != SchemaVersion || !okReq || reqSent != 0 {
-		return CandidateDescription{}, errInvalidCandidateDesc
-	}
-	buf, err := json.Marshal(raw)
 	var out CandidateDescription
-	if err != nil || json.Unmarshal(buf, &out) != nil {
+	buf, err := json.Marshal(raw)
+	if raw == nil || !okSV || sv != SchemaVersion || !okReq || reqSent != 0 || err != nil || json.Unmarshal(buf, &out) != nil {
 		return CandidateDescription{}, errInvalidCandidateDesc
 	}
 	if out.Definition == LocalDescriptionDefinition {
-		sm, okSM := raw["safety"].(map[string]any)
+		sm, okSM := asMap(raw["safety"])
 		iv, okIV := asFloat64(sm["interval_seconds"])
-		_, okEnv := sm["check_environment"].(bool)
 		if raw["effective_parameters"] != nil || raw["effective_template"] != nil ||
-			stringVal(raw["effective_unknown_reason"]) != "requires_live_engine_observation" || !okSM || !okIV || iv < 0.1 || iv > 5 || !okEnv {
+			strAt(raw, "effective_unknown_reason") != "requires_live_engine_observation" || !okSM || !okIV || iv < 0.1 || iv > 5 || !isBoolVal(sm["check_environment"]) {
 			return CandidateDescription{}, errInvalidCandidateDesc
 		}
 	}
-	if err := out.validate(); err != nil {
-		return CandidateDescription{}, err
-	}
-	return out, nil
+	return out, out.validate()
 }
 
 func (d CandidateDescription) validate() error {
 	local := d.Definition == LocalDescriptionDefinition
-	if (!local && d.Definition != LegacyDescriptionDefinition) || d.Launch.Kind != "direct_process" ||
-		d.Launch.Ownership != "operator" || len(d.Launch.Argv) == 0 || !descPath(d.Launch.Argv[0]) ||
-		!descPath(d.Assets.Model.Path) || !descPath(d.Assets.Template.Path) || !hex64Re.MatchString(d.Assets.Template.SHA256) {
+	if (!local && d.Definition != LegacyDescriptionDefinition) || d.Launch.Kind != "direct_process" || d.Launch.Ownership != "operator" ||
+		len(d.Launch.Argv) == 0 || !descPath(d.Launch.Argv[0]) || !descPath(d.Assets.Model.Path) || !descPath(d.Assets.Template.Path) ||
+		!hex64Re.MatchString(d.Assets.Template.SHA256) || slices.ContainsFunc(d.Launch.Argv, func(a string) bool { return strings.ContainsRune(a, 0) }) {
 		return errInvalidCandidateDesc
-	}
-	for _, a := range d.Launch.Argv {
-		if strings.ContainsRune(a, 0) {
-			return errInvalidCandidateDesc
-		}
 	}
 	if local {
 		if !slices.Contains(localDescFamilies, d.Family) || d.Launch.WorkingDirectory == nil || !descPath(*d.Launch.WorkingDirectory) || d.Launch.Environment == nil ||
-			d.Assets.Installation == nil || !descPath(d.Assets.Installation.Path) ||
-			!hex64Re.MatchString(d.Assets.Installation.SHA256) || !hex64Re.MatchString(d.Assets.Installation.DeclarationSHA256) ||
+			d.Assets.Installation == nil || !descPath(d.Assets.Installation.Path) || !hex64Re.MatchString(d.Assets.Installation.SHA256) || !hex64Re.MatchString(d.Assets.Installation.DeclarationSHA256) ||
 			!slices.Contains([]string{"gguf", "directory", "strata"}, d.Assets.Model.Kind) {
 			return errInvalidCandidateDesc
 		}
@@ -329,12 +279,17 @@ func (d CandidateDescription) validate() error {
 			}
 		}
 	} else if !slices.Contains([]string{"prism_llama_server_v1", "llama_cpp_b11146_v1", "kvmem", "ninfer"}, d.Adapter) ||
-		d.Launch.WorkingDirectory != nil || d.Launch.Environment != nil ||
-		d.Assets.Engine == nil || !descPath(d.Assets.Engine.Path) || !hex64Re.MatchString(d.Assets.Engine.SHA256) ||
-		d.Launch.Argv[0] != d.Assets.Engine.Path || !slices.Contains([]string{"gguf", "ninfer"}, d.Assets.Model.Kind) {
+		d.Launch.WorkingDirectory != nil || d.Launch.Environment != nil || d.Assets.Engine == nil || !descPath(d.Assets.Engine.Path) ||
+		!hex64Re.MatchString(d.Assets.Engine.SHA256) || d.Launch.Argv[0] != d.Assets.Engine.Path || !slices.Contains([]string{"gguf", "ninfer"}, d.Assets.Model.Kind) {
 		return errInvalidCandidateDesc
 	}
-	if !validDescEndpoint(d.Endpoint, local, d.Bound) || d.Conditions.ContextSize <= 0 || d.Generation.MaxTokens <= 0 || d.Generation.MaxTokens > d.Conditions.ContextSize || d.Generation.Temperature < 0 {
+	ep := d.Endpoint
+	u, uErr := url.Parse(ep.URL)
+	hasB := ep.BindingPath != "" || ep.BindingSHA256 != ""
+	if ep.ServerPID <= 0 || ep.ProcessStartTicks <= 0 || ValidateEndpoint(ep.URL) != nil || uErr != nil ||
+		(u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback()) || (ep.APIKeyEnv != "" && !envNameRe.MatchString(ep.APIKeyEnv)) ||
+		(local && d.Bound != hasB) || (hasB && (!descPath(ep.BindingPath) || !hex64Re.MatchString(ep.BindingSHA256))) ||
+		d.Conditions.ContextSize <= 0 || d.Generation.MaxTokens <= 0 || d.Generation.MaxTokens > d.Conditions.ContextSize || d.Generation.Temperature < 0 {
 		return errInvalidCandidateDesc
 	}
 	if local {
@@ -348,29 +303,6 @@ func (d CandidateDescription) validate() error {
 		}
 	}
 	return nil
-}
-
-func validDescEndpoint(ep CandidateEndpoint, local, bound bool) bool {
-	if ep.ServerPID <= 0 || ep.ProcessStartTicks <= 0 {
-		return false
-	}
-	u, err := url.Parse(ep.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
-		(u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback()) ||
-		u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" ||
-		u.ForceQuery || u.Fragment != "" || strings.ContainsAny(ep.URL, "?#\r\n\t ") {
-		return false
-	}
-	if u.Port() != "" {
-		if port, err := strconv.Atoi(u.Port()); err != nil || port < 1 || port > 65535 {
-			return false
-		}
-	}
-	if ep.APIKeyEnv != "" && !envNameRe.MatchString(ep.APIKeyEnv) {
-		return false
-	}
-	hasB := ep.BindingPath != "" || ep.BindingSHA256 != ""
-	return (!local || bound == hasB) && (!hasB || (descPath(ep.BindingPath) && hex64Re.MatchString(ep.BindingSHA256)))
 }
 
 func descPath(v string) bool {

@@ -5,9 +5,9 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -37,28 +37,18 @@ type pageTableState struct {
 }
 
 func (s *pageTableState) scrollState() *ui.ScrollState {
-	if s.scroll == nil {
-		s.scroll = ui.NewScrollState()
-	}
+	emitIf(s.scroll == nil, func() { s.scroll = ui.NewScrollState() })
 	return s.scroll
 }
-
 func (s *pageTableState) selectedSignal() *ui.Signal[int] {
-	if s.selectedSig == nil {
+	emitIf(s.selectedSig == nil, func() {
 		init := -1
-		if s.Selected != nil {
-			init = *s.Selected
-		}
+		emitIf(s.Selected != nil, func() { init = *s.Selected })
 		s.selectedSig = ui.NewSignal(init).OwnedWrite()
-	}
+	})
 	return s.selectedSig
 }
-
-func (s *pageTableState) Focus() {
-	if s.focus.Valid() {
-		s.focus.Focus()
-	}
-}
+func (s *pageTableState) Focus() { emitIf(s.focus.Valid(), func() { s.focus.Focus() }) }
 
 type pageTableViewportSpec struct {
 	least, winW, winH, effectiveW, contentW, padR, padB, fadeFrac float32
@@ -68,19 +58,14 @@ type pageTableViewportSpec struct {
 func pageTableMinColWidth(col ui.TableColumn, minFlex float32) float32 {
 	w := max(col.MinWidth, minFlex)
 	if col.Title != "" {
-		need := cachedMeasureTextWidth(col.Title, design.TokensOf().Type.Body, 600, false) + ui.Untrack(ui.Current().Theme).Space(5) + 8 + pick(col.Sortable, float32(14), float32(0))
-		w = max(w, need)
+		w = max(w, cachedMeasureTextWidth(col.Title, design.TokensOf().Type.Body, 600, false)+ui.Untrack(ui.Current().Theme).Space(5)+8+pick(col.Sortable, float32(14), float32(0)))
 	}
 	return w
 }
-
 func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count int, cell func(int, int)) ui.Element {
 	s.clicked, s.submitted, s.pendingClick, s.pendingSubmit = s.pendingClick, s.pendingSubmit, false, false
-	if s.Selected == nil {
-		idx := -1
-		s.Selected = &idx
-	}
-	if s.selectedKey != nil {
+	emitIf(s.Selected == nil, func() { idx := -1; s.Selected = &idx })
+	emitIf(s.selectedKey != nil, func() {
 		*s.Selected = -1
 		for i := range count {
 			if s.Key(i) == s.selectedKey {
@@ -88,14 +73,12 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 				break
 			}
 		}
-	}
+	})
 	if sig := s.selectedSignal(); sig.Peek() != *s.Selected {
 		sig.Set(*s.Selected)
 	}
 	c, t, scroll := ui.Current(), design.TokensOf(), s.scrollState()
-	minFlex := ui.Untrack(c.Theme).Rem(5.5)
-	normCols := make([]ui.TableColumn, len(columns))
-	var least float32
+	minFlex, normCols, least := ui.Untrack(c.Theme).Rem(5.5), make([]ui.TableColumn, len(columns)), float32(0)
 	for i, col := range columns {
 		if col.Width <= 0 && !col.Fixed {
 			col.MinWidth = pageTableMinColWidth(col, minFlex)
@@ -109,19 +92,12 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 		}
 		least += pick(w > 0, w, pageTableMinColWidth(col, minFlex))
 	}
-	host := ui.Box().Style(style.Width(style.Fill), style.MinWidth(0))
+	host := ui.Box().Style(fillMin0)
 	specFn := func() pageTableViewportSpec {
-		ws, effW := c.Size().Get(), s.lastViewportW
-		if hw := cmp.Or(host.Size().Get().Width, host.LayoutBounds().W); hw > 0 {
-			effW = hw
-		}
-		if s.lastWinW > 0 && s.lastWinW != ws.Width && (effW <= 0 || effW == s.lastViewportW) {
-			if design.HasContainerWidthHint() {
-				effW = estimatedContentWidth()
-			} else if s.lastViewportW > 0 {
-				effW = max(float32(200), s.lastViewportW+(ws.Width-s.lastWinW))
-			}
-		}
+		ws, effW := c.Size().Get(), cmp.Or(host.Size().Get().Width, host.LayoutBounds().W, s.lastViewportW)
+		emitIf(s.lastWinW > 0 && s.lastWinW != ws.Width && (effW <= 0 || effW == s.lastViewportW), func() {
+			effW = pick(design.HasContainerWidthHint(), estimatedContentWidth(), pick(s.lastViewportW > 0, max(float32(200), s.lastViewportW+(ws.Width-s.lastWinW)), effW))
+		})
 		effW = cmp.Or(effW, estimatedContentWidth(), ws.Width)
 		maxY, maxX, curX := scroll.MaxY(), scroll.MaxX(), scroll.X()
 		padR := pick(maxY > 0.5 || (s.lastViewportW == 0 && !s.unboundedVertical && count > 10), scrollbarGutter, float32(0))
@@ -133,8 +109,7 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 	}
 	var viewport ui.Element
 	host.Children(func() {
-		viewport = design.ScrollView(design.ScrollViewOptions{Axes: design.ScrollVertical}).Style(
-			style.Width(style.Fill), style.MinWidth(0),
+		viewport = design.ScrollView(design.ScrollViewOptions{Axes: design.ScrollVertical}).Style(fillMin0,
 			style.Overflow(func() style.OverflowMode { return pick(specFn().scrollBoth, style.ScrollBoth, style.Scroll) }),
 			style.Dynamic(func() style.Attr { sp := specFn(); return style.BorderWidth(style.Pad(0, sp.padR, sp.padB, 0)) }),
 			style.BorderColor(style.Transparent),
@@ -142,16 +117,14 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 		ui.Effect(func() {
 			sp := specFn()
 			s.lastPadR, s.lastPadB = sp.padR, sp.padB
-			if sz := viewport.Size().Get(); sz.Width > 0 {
+			if b := viewport.LayoutBounds(); viewport.Size().Get().Width > 0 {
+				sz := viewport.Size().Get()
 				s.lastViewportW, s.lastWinW, s.lastWinH = sz.Width, sp.winW, sp.winH
-				if sz.Height > 0 {
-					s.lastViewportH = sz.Height
-				}
-			} else if b := viewport.LayoutBounds(); b.W > 0 {
+				emitIf(sz.Height > 0, func() { s.lastViewportH = sz.Height })
+			} else if b.W > 0 {
 				s.lastViewportW, s.lastViewportH, s.lastWinW, s.lastWinH = b.W, b.H, sp.winW, sp.winH
 			}
-			rightClear := pick(sp.padR > 0 && sp.effectiveW > 0, sp.padR/max(1, sp.effectiveW), float32(0))
-			if g, ok := horizontalFadeMaskClearRight(sp.canLeft, sp.canRight, sp.fadeFrac, rightClear); ok {
+			if g, ok := horizontalFadeMaskClearRight(sp.canLeft, sp.canRight, sp.fadeFrac, pick(sp.padR > 0 && sp.effectiveW > 0, sp.padR/max(1, sp.effectiveW), float32(0))); ok {
 				viewport.Mask(ui.Mask{Image: g})
 			} else {
 				viewport.Mask()
@@ -170,64 +143,42 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 			}
 		}
 		viewport.Children(func() {
-			rows, selSig := make([]ui.Element, count), s.selectedSignal()
-			var pendingRow ui.Element
+			rows, selSig, pendingRow := make([]ui.Element, count), s.selectedSignal(), ui.Element{}
 			design.Table(&s.layout, normCols, func() {
 				for i := range count {
 					idx, key := i, s.Key(i)
 					rowLabel := fmt.Sprint(key)
-					if s.Label != nil {
-						rowLabel = s.Label(idx)
-					}
+					emitIf(s.Label != nil, func() { rowLabel = s.Label(idx) })
 					isSel := func() bool { return selSig.Get() == idx }
 					row := design.TableRow(key, rowLabel, *s.Selected == idx, func(col int) { cell(idx, col) }).FocusRingOffset(-2)
 					selectRow := func() { *s.Selected, s.selectedKey = idx, key; selSig.Set(idx); s.focus = row }
-					submitRow := func() { selectRow(); s.submitted, s.pendingSubmit = true, true; notifyActiveView() }
+					submitRow := notifyClick(func() { selectRow(); s.submitted, s.pendingSubmit = true, true })
 					row.Selected(isSel).AccessSelected(isSel).Style(
 						style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)),
 						style.When(isSel, style.Of(style.Background(t.Color.AccentSelection), style.TextColor(t.Color.FgPrimary))),
-					).OnClick(func() { selectRow(); s.clicked, s.pendingClick = true, true; notifyActiveView() }).
-						OnFocus(func(f bool) {
-							if f {
-								selectRow()
-								pendingRow = row
-								clearGutter(row)
-							}
-						}).OnShortcut(0, ui.KeyEnter, submitRow).OnPointer(func(ev ui.PointerEvent) {
-						if ev.Kind == ui.PointerPress && ev.Clicks == 2 && ev.Button == 0 {
-							submitRow()
-						}
+					).OnClick(notifyClick(func() { selectRow(); s.clicked, s.pendingClick = true, true })).
+						OnFocus(func(f bool) { emitIf(f, func() { selectRow(); pendingRow = row; clearGutter(row) }) }).
+						OnShortcut(0, ui.KeyEnter, submitRow).OnPointer(func(ev ui.PointerEvent) {
+						emitIf(ev.Kind == ui.PointerPress && ev.Clicks == 2 && ev.Button == 0, submitRow)
 					})
 					rows[idx] = row
 				}
-			}).Style(style.NoShrink(true), style.Width(func() style.Length {
-				if sp := specFn(); sp.scrollBoth && sp.contentW > 0 {
-					return style.Px(max(sp.contentW, sp.least))
-				}
-				return style.Fill
+			}).Style(noShrink, style.Width(func() style.Length {
+				sp := specFn()
+				return pick(sp.scrollBoth && sp.contentW > 0, style.Px(max(sp.contentW, sp.least)), style.Fill)
 			})).Label(label)
 			watchChanges(scroll.Y, func(_, _ float32) {
-				if pendingRow.Valid() {
-					r := pendingRow
-					pendingRow = ui.Element{}
-					clearGutter(r)
-				}
+				emitIf(pendingRow.Valid(), func() { r := pendingRow; pendingRow = ui.Element{}; clearGutter(r) })
 			})
-			if i := selectedRow(s, count); i >= 0 {
-				rows[i].Ref(&s.focus)
-			}
+			emitIf(selectedRow(s, count) >= 0, func() { rows[selectedRow(s, count)].Ref(&s.focus) })
 		})
 		ui.DynamicOn(func() bool { return s.unboundedVertical || scroll.MaxY() <= 0.5 }, func(sticky bool) {
-			design.RenderOverlayScrollbars(host, viewport, design.OverlayScrollbarOptions{
-				Key: "tbl-" + label, Scroll: scroll, Vertical: true, Horizontal: true, HitZoneWidth: scrollbarGutter, StickyHorizontal: sticky, SurfaceColor: t.Color.Surface,
-			})
+			design.RenderOverlayScrollbars(host, viewport, design.OverlayScrollbarOptions{Key: "tbl-" + label, Scroll: scroll, Vertical: true, Horizontal: true, HitZoneWidth: scrollbarGutter, StickyHorizontal: sticky, SurfaceColor: t.Color.Surface})
 		})
 		renderBtn := func(key string, left bool) {
-			attrs := []style.Attr{style.Position(style.Absolute), style.Top(0), style.Height(func() float32 { return c.Theme().Space(8) }), style.Width(20), style.Align(style.Center), style.Justify(style.Center)}
-			attrs = append(attrs, pick(left, style.Left(0), style.Right(func() float32 { return specFn().padR })))
-			btn := ui.ButtonBase().Key(key).Style(attrs...).Label(tr(pick(left, "common.scroll_left", "common.scroll_right")))
-			btn.Children(func() { drawQuietChevron(left, t.Color.FgSecondary) })
-			btn.OnClick(func() {
+			ui.ButtonBase().Key(key).Style(style.Position(style.Absolute), style.Top(0), style.Height(func() float32 { return c.Theme().Space(8) }),
+				style.Width(20), centerXY, pick(left, style.Left(0), style.Right(func() float32 { return specFn().padR }))).Label(tr(pick(left, "common.scroll_left", "common.scroll_right"))).
+				Children(func() { drawQuietChevron(left, t.Color.FgSecondary) }).OnClick(func() {
 				curX, curY, maxX, step := ui.Untrack(scroll.X), ui.Untrack(scroll.Y), ui.Untrack(scroll.MaxX), max(float32(120), ui.Untrack(specFn).contentW*0.6)
 				scroll.ScrollTo(pick(left, max(0, curX-step), min(maxX, curX+step)), curY, ui.Smooth)
 			})
@@ -237,50 +188,32 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 	})
 	return viewport
 }
-
 func insetTableBox(key string, transition bool, body func()) {
 	t, hc := design.TokensOf(), currentPreferences().HighContrast
-	box := ui.Box()
-	if key != "" {
-		box = box.Key(key)
-	}
-	attrs := []style.Attr{style.Width(style.Fill), style.MinWidth(0), style.Overflow(style.Clip), style.Background(t.Color.Surface), style.Shadow(style.BoxShadow{})}
-	if transition {
-		attrs = append(attrs, sizeHeightTransition())
-	}
+	box := ui.Box().Style(fillMin0, style.Overflow(style.Clip), style.Background(t.Color.Surface), style.Shadow(style.BoxShadow{}), styleIf(transition, sizeHeightTransition()))
+	emitIf(key != "", func() { box.Key(key) })
 	if hc {
-		box.Style(append(attrs, style.Radius(t.Radius.Inset))...)
-		design.ApplyBorderOverlay(box, 1.5, t.Color.BorderStrong, t.Radius.Inset)
+		design.ApplyBorderOverlay(box.Style(style.Radius(t.Radius.Inset)), 1.5, t.Color.BorderStrong, t.Radius.Inset)
 	} else {
-		box.Style(append(attrs, style.Radius(t.Radius.None), style.BorderWidth(t.Card.Border, 0, t.Card.Border, 0), style.BorderColor(t.Color.BorderSubtle))...)
+		box.Style(style.Radius(t.Radius.None), style.BorderWidth(t.Card.Border, 0, t.Card.Border, 0), style.BorderColor(t.Color.BorderSubtle))
 	}
 	box.Children(func() {
 		withContainerWidthHint(max(float32(200), containerWidth(box, 0)-pick(hc, float32(2), float32(0))), body)
 	})
 }
-
 func numericColumnOf(col ui.TableColumn) ui.TableColumn { col.Align = style.End; return col }
-
 func paginateSlice[T any](items []T, page *int, pageSize int) ([]T, int, int) {
-	if pageSize <= 0 {
-		pageSize = 50
-	}
+	pageSize = pick(pageSize > 0, pageSize, 50)
 	totalPages := max(1, (len(items)+pageSize-1)/pageSize)
 	cur := min(max(0, *page), totalPages-1)
 	*page = cur
-	if len(items) == 0 {
-		return nil, 0, 1
-	}
-	return items[cur*pageSize : min((cur+1)*pageSize, len(items))], cur, totalPages
+	return pick[[]T](len(items) > 0, items[cur*pageSize:min((cur+1)*pageSize, len(items))], nil), cur, totalPages
 }
-
 func renderPagerArrows(page *int, totalPages int, prevTip, nextTip string) {
 	pageSig := bindSignal(page, false)
 	step := func(delta int) {
 		if next := pageSig.Peek() + delta; next >= 0 && next < totalPages {
-			if page != nil {
-				*page = next
-			}
+			emitIf(page != nil, func() { *page = next })
 			pageSig.Set(next)
 			notifyActiveView()
 		}
@@ -288,43 +221,22 @@ func renderPagerArrows(page *int, totalPages int, prevTip, nextTip string) {
 	outlineIconButton(remixicon.ArrowLeft, prevTip).Disabled(func() bool { return totalPages <= 1 || pageSig.Get() == 0 }).OnClick(func() { step(-1) })
 	outlineIconButton(remixicon.ArrowRight, nextTip).Disabled(func() bool { return totalPages <= 1 || pageSig.Get() >= totalPages-1 }).OnClick(func() { step(1) })
 }
-
 func renderPagerBar(page *int, totalPages int, statusText, prevTip, nextTip string, minHeight float32) {
-	t := design.TokensOf()
-	attrs := []style.Attr{style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)}
-	if minHeight > 0 {
-		attrs = append(attrs, style.MinHeight(minHeight))
-	}
-	design.TooltipGroup(ui.Row().Style(attrs...), func() {
+	tipRow(design.TokensOf().Space.Rel.Tight, func() {
 		captionNum(statusText).Style(style.SingleLine(true))
 		ui.Box().Style(style.Grow(1))
 		renderPagerArrows(page, totalPages, prevTip, nextTip)
-	})
+	}, wFill, style.Wrap(true), styleIf(minHeight > 0, style.MinHeight(minHeight)))
 }
-
 func searchQueryBox(query *string, placeholder string, width float32) ui.Element {
-	box := studioTextBox(query, design.TextBoxOptions{Placeholder: placeholder}).Style(style.Width(width), style.MaxWidth(style.Percent(100)))
-	if placeholder != "" {
-		box.Label(placeholder)
-	}
-	box.OnShortcut(0, ui.KeyEscape, func() {
-		if query != nil && *query != "" {
-			*query = ""
-			notifyActiveView()
-		}
-	})
-	return box
+	box := studioTextBox(query, design.TextBoxOptions{Placeholder: placeholder}).Style(style.Width(width), maxFill)
+	emitIf(placeholder != "", func() { box.Label(placeholder) })
+	return box.OnShortcut(0, ui.KeyEscape, func() { emitIf(query != nil && *query != "", func() { *query = ""; notifyActiveView() }) })
 }
-
 func tableNoMatchEmptyState(onClear func()) {
-	emptyState(emptyStateOptions{
-		Icon: remixicon.FileSearch, Title: tr("common.table.no_match_title"), Description: tr("common.table.no_match_desc"), Surface: emptySunken,
-		Action: func() {
-			if onClear != nil {
-				ghostButton(tr("common.table.clear_filters")).OnClick(onClear)
-			}
-		},
-	})
+	emptyState(emptyStateOptions{Icon: remixicon.FileSearch, Title: tr("common.table.no_match_title"), Description: tr("common.table.no_match_desc"), Surface: emptySunken, Action: func() {
+		emitIf(onClear != nil, func() { ghostButton(tr("common.table.clear_filters")).OnClick(onClear) })
+	}})
 }
 
 type flexTableCol struct {
@@ -335,40 +247,32 @@ type flexTableCol struct {
 
 func flexTableHeader(padX, colGap float32, roleRow bool, cols []flexTableCol) {
 	t := design.TokensOf()
-	row := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(colGap), style.Padding(t.Space.Inset.NestedY, padX), style.Background(t.Color.Sunken))
-	if roleRow {
-		row.Role(ui.RoleRow)
-	}
 	hdr := func(text string) ui.Element {
-		el := ui.Text(text).Style(style.FontSize(t.Type.ShellLabel), style.FontWeight(600), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
-		if roleRow {
-			el.Role(ui.RoleColumnHeader)
-		}
-		design.TooltipIfTruncated(el, text, text, t.Type.ShellLabel, true)
+		el := shellTxt(text, t.Color.FgTertiary, style.FontWeight(600), singleMin0)
+		emitIf(roleRow, func() { el.Role(ui.RoleColumnHeader) })
+		tipTrunc(el, text, t.Type.ShellLabel, true)
 		return el
 	}
-	row.Children(func() {
+	row := rowOf(colGap, func() {
 		for _, col := range cols {
 			switch {
 			case col.Title == "":
-				ui.Box().Style(style.Width(col.Width), style.NoShrink(true))
+				ui.Box().Style(style.Width(col.Width), noShrink)
 			case col.Width <= 0:
-				hdr(col.Title).Style(style.Grow(1), style.MinWidth(0))
+				hdr(col.Title).Style(growMin0)
 			case col.Right:
-				ui.Row().Style(style.Width(col.Width), style.NoShrink(true), style.Justify(style.End), style.Overflow(style.ClipX)).Children(func() { hdr(col.Title) })
+				rowOf(0, func() { hdr(col.Title) }, style.Width(col.Width), noShrink, style.Justify(style.End), style.Overflow(style.ClipX))
 			default:
-				hdr(col.Title).Style(style.Width(col.Width), style.NoShrink(true))
+				hdr(col.Title).Style(style.Width(col.Width), noShrink)
 			}
 		}
-	})
+	}, wFill, style.Padding(t.Space.Inset.NestedY, padX), style.Background(t.Color.Sunken))
+	emitIf(roleRow, func() { row.Role(ui.RoleRow) })
 }
-
 func secondaryCaption(text string) ui.Element {
-	return ui.Text(text).Style(style.FontSize(design.TokensOf().Type.Caption), style.TextColor(design.TokensOf().Color.FgSecondary))
+	return capTxt(text, design.TokensOf().Color.FgSecondary)
 }
-func tertiaryCaption(text string) ui.Element {
-	return ui.Text(text).Style(style.FontSize(design.TokensOf().Type.Caption), style.TextColor(design.TokensOf().Color.FgTertiary))
-}
+func tertiaryCaption(text string) ui.Element { return capTxt(text, design.TokensOf().Color.FgTertiary) }
 
 type kvTreeState struct {
 	raw  []byte
@@ -382,10 +286,7 @@ func kvview(key string, value any) {
 	if err != nil {
 		return
 	}
-	state := pageWindowState(kvKey{key: key}, func() kvTreeState { return kvTreeState{open: map[string]*ui.Signal[bool]{}} })
-	if state == nil {
-		state = &kvTreeState{open: map[string]*ui.Signal[bool]{}}
-	}
+	state := pageStateOr(kvKey{key}, func() kvTreeState { return kvTreeState{open: map[string]*ui.Signal[bool]{}} })
 	if !bytes.Equal(state.raw, raw) {
 		var data any
 		dec := json.NewDecoder(bytes.NewReader(raw))
@@ -399,89 +300,52 @@ func kvview(key string, value any) {
 		if v == nil {
 			return tr("common.missing")
 		}
-		if strings.HasSuffix(k, "_bytes") || k == "bytes" {
-			if n, ok := v.(json.Number); ok {
-				if sz, err := n.Int64(); err == nil {
-					return formatBytes(&sz)
-				}
+		if n, ok := v.(json.Number); ok && (strings.HasSuffix(k, "_bytes") || k == "bytes") {
+			if sz, err := n.Int64(); err == nil {
+				return formatBytes(&sz)
 			}
 		}
 		return fmt.Sprint(v)
 	}
-	sortedKeys := func(m map[string]any) []string {
-		ks := make([]string, 0, len(m))
-		for k := range m {
-			ks = append(ks, k)
-		}
-		sort.Strings(ks)
-		return ks
-	}
 	var renderChildren func(any, string, int)
 	renderNode := func(label string, v any, parent string, depth int) {
-		c, t := ui.Current(), design.TokensOf()
+		t, theme := design.TokensOf(), currentTheme()
 		enc, _ := json.Marshal(label)
-		p, theme := parent+"/"+string(enc), ui.Untrack(c.Theme)
-		indent := t.Space.Inset.ControlY + t.Space.Scale.S4*float32(depth)
+		p := parent + "/" + string(enc)
+		rowBase := style.Of(wFill, style.MinHeight(t.Control.SM), style.Align(style.Center), style.Padding(0, t.Space.Inset.NestedY, 0, t.Space.Inset.ControlY+t.Space.Scale.S4*float32(depth)), style.Radius(theme.Radius), style.Hover(style.Background(t.Color.SurfaceHover)))
 		switch v.(type) {
 		case map[string]any, []any:
-			if state.open == nil {
-				state.open = map[string]*ui.Signal[bool]{}
-			}
+			emitIf(state.open == nil, func() { state.open = map[string]*ui.Signal[bool]{} })
 			expSig, ok := state.open[p]
-			if !ok {
-				expSig = ui.NewSignal(true)
-				state.open[p] = expSig
-			}
-			row := ui.ButtonBase().Key(p).Role(ui.RoleTreeItem).Expanded(expSig).Style(
-				style.Width(style.Fill), style.MinHeight(t.Control.SM), style.Gap(t.Space.Rel.Atomic),
-				style.Align(style.Center), style.Justify(style.Start), style.Padding(0, t.Space.Inset.NestedY, 0, indent),
-				style.Radius(theme.Radius), style.Hover(style.Background(t.Color.SurfaceHover)),
-			).OnClick(func() { expSig.Set(!expSig.Peek()) })
+			emitIf(!ok, func() { expSig = ui.NewSignal(true); state.open[p] = expSig })
+			row := ui.ButtonBase().Key(p).Role(ui.RoleTreeItem).Expanded(expSig).Style(rowBase, style.Gap(t.Space.Rel.Atomic), style.Justify(style.Start)).OnClick(func() { expSig.Set(!expSig.Peek()) })
 			targetDeg := func() float32 { return pick(expSig.Get(), float32(90), float32(0)) }
 			row.Children(func() {
-				if design.MotionAnimated() {
-					k := design.MotionAccordion
-					design.FoldArrow(0).Style(ui.LivePose(ui.AnimatedPose{Rotate: ui.AnimateTo(targetDeg, k.Curve(k.Tokens().Duration, design.MotionEaseOut))}))
-				} else {
-					design.FoldArrow(0).Style(style.Rotate(targetDeg))
-				}
-				lbl := ui.Text(label).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-				tooltipOnParentIfTruncated(row, lbl, label, t.Type.Caption, 400)
+				k := design.MotionAccordion
+				design.FoldArrow(0).Style(pick(design.MotionAnimated(), ui.LivePose(ui.AnimatedPose{Rotate: ui.AnimateTo(targetDeg, k.Curve(k.Tokens().Duration, design.MotionEaseOut))}), style.Rotate(targetDeg)))
+				tooltipOnParentIfTruncated(row, capTxt(label, t.Color.FgPrimary, growMin0, style.SingleLine(true)), label, t.Type.Caption, 400)
 			})
 			ui.Show(expSig, func() {
-				ui.Column().Style(style.Width(style.Fill), collapseTransition()).Role(ui.RoleGroup).Children(func() { renderChildren(v, p, depth+1) })
+				ui.Column().Style(wFill, collapseTransition()).Role(ui.RoleGroup).Children(func() { renderChildren(v, p, depth+1) })
 			})
 		default:
-			ui.Row().Key(p).Role(ui.RoleTreeItem).Style(
-				style.Width(style.Fill), style.MinHeight(t.Control.SM), style.Gap(t.Space.Rel.Tight),
-				style.Align(style.Center), style.Padding(0, t.Space.Inset.NestedY, 0, indent),
-				style.Radius(theme.Radius), style.Hover(style.Background(t.Color.SurfaceHover)),
-			).Children(func() {
-				ui.Box().Style(style.Width(theme.Space(4)), style.Height(theme.Space(4)), style.NoShrink(true)).Role(ui.RoleNone)
-				el := ui.Text(label).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MaxWidth(style.Percent(45)), style.MinWidth(0), style.SingleLine(true))
-				design.TooltipIfTruncated(el, label, label, t.Type.Caption, false)
+			keyRow(p, t.Space.Rel.Tight, func() {
+				ui.Box().Style(style.Width(theme.Space(4)), style.Height(theme.Space(4)), noShrink).Role(ui.RoleNone)
+				tipTrunc(capTxt(label, t.Color.FgSecondary, style.MaxWidth(style.Percent(45)), singleMin0), label, t.Type.Caption, false)
 				valStr := kvVal(label, v)
-				va := []style.Attr{style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0)}
-				if strings.HasSuffix(label, "_bytes") || label == "bytes" || hasDigit(valStr) {
-					va = append(va, style.FontFeatures("tnum"))
-				}
-				ui.Text(valStr).Style(va...).Selectable()
-			})
+				capTxt(valStr, t.Color.FgPrimary, growMin0, styleIf(strings.HasSuffix(label, "_bytes") || label == "bytes" || hasDigit(valStr), style.FontFeatures("tnum"))).Selectable()
+			}, rowBase).Role(ui.RoleTreeItem)
 		}
 	}
 	renderChildren = func(data any, parent string, depth int) {
 		switch v := data.(type) {
 		case map[string]any:
-			if len(v) == 0 {
-				ui.Text(tr("common.none")).Selectable()
-			}
-			for _, k := range sortedKeys(v) {
+			emitIf(len(v) == 0, func() { ui.Text(tr("common.none")).Selectable() })
+			for _, k := range slices.Sorted(maps.Keys(v)) {
 				renderNode(k, v[k], parent, depth)
 			}
 		case []any:
-			if len(v) == 0 {
-				ui.Text(tr("common.none")).Selectable()
-			}
+			emitIf(len(v) == 0, func() { ui.Text(tr("common.none")).Selectable() })
 			for i, item := range v {
 				renderNode(fmt.Sprintf("[%d]", i), item, parent, depth)
 			}
@@ -489,79 +353,74 @@ func kvview(key string, value any) {
 			ui.Text(kvVal("", v)).Selectable()
 		}
 	}
-	ui.Column().Key(key).Style(style.Width(style.Fill)).Children(func() {
-		if m, ok := state.data.(map[string]any); ok && len(m) > 0 {
-			allStr := true
-			for _, v := range m {
-				if _, ok := v.(string); !ok {
-					allStr = false
-					break
+	ui.Column().Key(key).Style(wFill).Children(func() {
+		if m, ok := state.data.(map[string]any); ok && len(m) > 0 && !slices.ContainsFunc(slices.Collect(maps.Values(m)), func(v any) bool { _, ok := v.(string); return !ok }) {
+			ui.Form(func() {
+				for _, k := range slices.Sorted(maps.Keys(m)) {
+					ui.Field(k, func() { ui.Text(kvVal(k, m[k])).Selectable() }).Key(k)
 				}
-			}
-			if allStr {
-				ui.Form(func() {
-					for _, k := range sortedKeys(m) {
-						ui.Field(k, func() { ui.Text(kvVal(k, m[k])).Selectable() }).Key(k)
-					}
-				})
-				return
-			}
+			})
+			return
 		}
-		ui.Column().Style(style.Width(style.Fill)).Role(ui.RoleTree).Children(func() { renderChildren(state.data, "", 0) })
+		ui.Column().Style(wFill).Role(ui.RoleTree).Children(func() { renderChildren(state.data, "", 0) })
 	})
 }
 
 // --- Shared Table Metric & Formatting Primitives ---
 
+func tblFlexEntry(compact bool, key string, compactGap, wideGap float32) ui.Element {
+	return pick(compact, ui.Column, ui.Row)().Key(key).Style(growMin0, styleIf(!compact, style.Align(style.Center)), style.Gap(pick(compact, compactGap, wideGap)))
+}
+func tblColRow(w float32, gap float32, right bool, fn func(), a ...style.Attr) ui.Element {
+	return ui.Row().Style(append([]style.Attr{style.Width(w), noShrink, style.MinWidth(0), style.Align(style.Center), style.Gap(gap), styleIf(right, style.Justify(style.End))}, a...)...).Children(fn)
+}
+func tblColStack(w float32, gap float32, fn func(), a ...style.Attr) ui.Element {
+	return ui.Column().Style(append([]style.Attr{style.Width(w), noShrink, style.MinWidth(0), style.Gap(gap)}, a...)...).Children(fn)
+}
+func tblOrDash(ok bool, fn func()) {
+	if ok {
+		fn()
+	} else {
+		tertiaryCaption("—")
+	}
+}
+func tblGiB(bytes float64) string { return fmt.Sprintf("%.2f GiB", bytes/(1<<30)) }
 func reportRatioBar(ratio float64, width, height float32, color style.Color) {
 	t, r := design.TokensOf(), max(0, min(1, ratio))
-	ui.Box().Style(style.Width(width), style.Height(height), style.NoShrink(true)).Draw(func(p *ui.Painter, rect ui.Rect) {
+	ui.Box().Style(style.Width(width), style.Height(height), noShrink).Draw(func(p *ui.Painter, rect ui.Rect) {
 		if rect.W > 0 && rect.H > 0 {
 			rad := rect.H / 2
 			p.Fill(rect, t.Color.BorderDefault, rad)
-			if fw := rect.W * float32(r); fw > 0 {
-				p.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: min(rect.W, max(rect.H, fw)), H: rect.H}, color, rad)
-			}
+			emitIf(rect.W*float32(r) > 0, func() {
+				p.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: min(rect.W, max(rect.H, rect.W*float32(r))), H: rect.H}, color, rad)
+			})
 		}
 	})
 }
-
 func reportTruncatedTooltip(el ui.Element, disp, full string, fs float32, w int) {
 	design.TooltipIfTruncatedStyled(el, disp, full, design.TooltipStyleOptions{FontSize: fs, FontWeight: w, AlignStart: true, ShowArrow: true})
 }
-
 func collapseExclusivityBadge(key, status string) {
 	if s := strings.TrimSpace(status); s == core.ExclusivityExclusive || s == core.ExclusivityExternal {
-		ui.Box().Key(key).Style(style.NoShrink(true), collapseTransition()).Children(func() { exclusivityBadge(s) })
+		collapseSlot(key, func() { exclusivityBadge(s) })
 	}
 }
-
 func isElementTextTruncated(el ui.Element, disp, full string, fs float32, w int) bool {
 	return design.ElementTextTruncated(el, disp, full, fs, w)
 }
-
 func appendTruncatedTip(tips *[]string, el ui.Element, text string, fs float32, w int) {
-	if tips != nil && isElementTextTruncated(el, text, text, fs, w) && !slices.Contains(*tips, text) {
-		*tips = append(*tips, text)
-	}
+	emitIf(tips != nil && isElementTextTruncated(el, text, text, fs, w) && !slices.Contains(*tips, text), func() { *tips = append(*tips, text) })
 }
-
 func joinNonEmptyParts(parts ...string) string {
 	return strings.Join(nonEmptyStrings(parts...), " · ")
 }
-
 func reportQualityDotColor(q core.ReportQuality, ratio float64) style.Color {
 	t := design.TokensOf()
 	return pick(!q.Complete, t.Color.Active.Solid, pick(ratio < 0.5, t.Color.Warning.Solid, t.Color.Success.Solid))
 }
-
 func reportListRunTitle(run core.ReportListRun) string {
-	if title := emptyText(run.Title); title != "" {
-		return displayValue(title)
-	}
-	return reportText(run.Model)
+	return pick(emptyText(run.Title) != "", displayValue(emptyText(run.Title)), reportText(run.Model))
 }
-
 func reportDistinctModelCount(report core.ReportSummary) int {
 	seen := map[string]bool{}
 	for _, r := range report.RunSummaries {
@@ -571,7 +430,6 @@ func reportDistinctModelCount(report core.ReportSummary) int {
 	}
 	return len(seen)
 }
-
 func reportSharedBundleLabel(report core.ReportSummary) (string, bool) {
 	if len(report.RunSummaries) == 0 {
 		return "", false
@@ -586,7 +444,6 @@ func reportSharedBundleLabel(report core.ReportSummary) (string, bool) {
 	}
 	return displayValue(shared), true
 }
-
 func reportHeadingFor(report core.ReportSummary) string {
 	if report.Unreadable {
 		return trf("reports.list.unreadable_heading", "id", report.ReportId)
@@ -594,13 +451,9 @@ func reportHeadingFor(report core.ReportSummary) string {
 	if len(report.RunSummaries) == 0 {
 		return report.ReportId
 	}
-	primary := reportListRunTitle(report.RunSummaries[0])
-	if n := reportDistinctModelCount(report); n > 1 {
-		return trf("reports.list.multi_model_heading", "model", primary, "count", n)
-	}
-	return primary
+	primary, n := reportListRunTitle(report.RunSummaries[0]), reportDistinctModelCount(report)
+	return pick(n > 1, trf("reports.list.multi_model_heading", "model", primary, "count", n), primary)
 }
-
 func reportSubheadingFor(report core.ReportSummary) string {
 	var parts []string
 	if len(report.RunSummaries) <= 1 {
@@ -614,18 +467,16 @@ func reportSubheadingFor(report core.ReportSummary) string {
 		parts = appendNonEmpty(parts, shared)
 	}
 	parts = append(parts, trf("reports.list.run_count", "count", len(report.RunIds)))
-	if report.ModifiedAt != nil {
+	emitIf(report.ModifiedAt != nil, func() {
 		parts = append(parts, trf("reports.list.updated_inline", "time", displayValue(formatTimestamp(*report.ModifiedAt))))
-	}
+	})
 	return joinParts(parts)
 }
-
-// renderSpeedTokens renders a tabular "123.4 tok/s" speed cell (used in reports + subrows).
 func renderSpeedTokens(val string, weight style.Weight) {
 	t := design.TokensOf()
 	ui.Row().Style(style.Align(style.Baseline), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-		ui.Text(val).Style(style.FontSize(t.Type.Caption), style.FontWeight(weight), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.NoShrink(true), style.SingleLine(true))
-		ui.Text("tok/s").Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.NoShrink(true), style.SingleLine(true))
+		capTxt(val, t.Color.FgPrimary, style.FontWeight(weight), tnumSingle, noShrink)
+		shellTxt("tok/s", t.Color.FgTertiary, singleEnd)
 	})
 }
 
@@ -641,22 +492,20 @@ type reportTableLayout struct {
 func (s *viewState) reportsTableView() {
 	t := design.TokensOf()
 	if s.reportsError != nil {
-		errorRecoveryBanner(s.reportsError, func() {
-			refreshIconButton(tr("reports.list.retry_load"), false).OnClick(func() { s.refreshAction(); notifyActiveView() })
-		})
+		errorRecoveryBanner(s.reportsError, func() { refreshIconButton(tr("reports.list.retry_load"), false).OnClick(notifyClick(s.refreshAction)) })
 		return
 	}
-	host := ui.Column().Key("reports-table-host").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(240), style.Gap(t.Space.Rel.Group), sizeHeightTransition())
+	host := ui.Column().Key("reports-table-host").Style(fillMin0, style.MinHeight(240), style.Gap(t.Space.Rel.Group), sizeHeightTransition())
 	loading := !s.loaded || s.hydrating
 	showLoading := delayedVisible(host, "reports-table-load", loading)
 	host.Children(func() {
 		if loading {
-			if showLoading {
-				design.ApplyMaterial(ui.Row().Key("reports-table-loading").Style(style.Width(style.Fill), style.MinHeight(240), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.Padding)), design.MaterialCard).Children(func() {
+			emitIf(showLoading, func() {
+				design.ApplyMaterial(rowOf(t.Space.Rel.Tight, func() {
 					activitySpinner(tr("reports.list.loading"))
 					secondaryCaption(tr("reports.list.loading"))
-				})
-			}
+				}, wFill, style.MinHeight(240), centerXY, style.Padding(t.Card.Padding)).Key("reports-table-loading"), design.MaterialCard)
+			})
 			return
 		}
 		reports := s.reportSummaries()
@@ -665,10 +514,10 @@ func (s *viewState) reportsTableView() {
 				Icon: remixicon.FileText, Title: tr("reports.list.empty_title"), Description: tr("reports.list.empty_description"), Surface: emptyCard,
 				Action: func() {
 					hWrapCenter(t.Space.Rel.Tight, func() {
-						primaryButton(tr("shell.nav.new_task")).OnClick(func() { s.newBenchmark(); notifyActiveView() })
-						if len(s.sweeps) > 0 {
-							outlineButton(tr("reports.action.view_batches")).OnClick(func() { s.reportsTab = reportsTabSweeps; notifyActiveView() })
-						}
+						primaryButton(tr("shell.nav.new_task")).OnClick(notifyClick(s.newBenchmark))
+						emitIf(len(s.sweeps) > 0, func() {
+							outlineButton(tr("reports.action.view_batches")).OnClick(notifyClick(func() { s.reportsTab = reportsTabSweeps }))
+						})
 					}).Style(style.Justify(style.Center))
 				},
 			})
@@ -689,85 +538,76 @@ func (s *viewState) reportsTableView() {
 		q := strings.ToLower(strings.TrimSpace(s.reportsUI.query))
 		activeFilter, filtered := q != "" || s.reportsUI.sourceFilter != "", reports
 		if activeFilter {
-			filtered = make([]core.UnifiedReportSummary, 0, len(reports))
-			for _, rep := range reports {
+			filtered = retainSlice(reports, func(rep core.UnifiedReportSummary) bool {
 				sid := sweepByRef[rep.ReportRef]
 				if (s.reportsUI.sourceFilter == "standalone" && sid != "") || (s.reportsUI.sourceFilter == "sweep" && sid == "") {
-					continue
+					return false
 				}
-				if q != "" {
-					parts := []string{rep.ReportId, rep.ReportRef, unifiedReportNodeName(rep), reportHeadingFor(rep.ReportSummary)}
-					if sid != "" {
-						parts = append(parts, "sweep", sid, sweepShortID(sid), tr("sweep.history.badge"))
-					}
-					for _, run := range rep.RunSummaries {
-						parts = append(parts, run.RunID, run.Model, run.Engine, run.BundleLabel, run.Backend, core.ComputeBackendLabel(run.Backend), emptyText(run.Title))
-					}
-					if !strings.Contains(strings.ToLower(strings.Join(parts, " ")), q) {
-						continue
-					}
+				if q == "" {
+					return true
 				}
-				filtered = append(filtered, rep)
-			}
+				parts := []string{rep.ReportId, rep.ReportRef, unifiedReportNodeName(rep), reportHeadingFor(rep.ReportSummary)}
+				emitIf(sid != "", func() { parts = append(parts, "sweep", sid, sweepShortID(sid), tr("sweep.history.badge")) })
+				for _, run := range rep.RunSummaries {
+					parts = append(parts, run.RunID, run.Model, run.Engine, run.BundleLabel, run.Backend, core.ComputeBackendLabel(run.Backend), emptyText(run.Title))
+				}
+				return strings.Contains(strings.ToLower(strings.Join(parts, " ")), q)
+			})
 		}
+		clearFilters := notifyClick(func() { s.reportsUI.query, s.reportsUI.sourceFilter = "", "" })
 		collapseReveal("reports-table-toolbar-wrap", len(reports) >= 2 || hasSweeps || activeFilter, 0, func() {
 			_ = bindSignal(&s.reportsUI.query, true)
-			toolbar := ui.Row().Key("reports-table-toolbar").Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
+			toolbar := ui.Row().Key("reports-table-toolbar").Style(fillMin0, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
 			fullPH := tr("reports.list.search_placeholder")
 			phW := cachedMeasureTextWidth(fullPH, t.Type.Body, 0, false)
 			searchW := min(min(float32(300), max(float32(240), float32(math.Ceil(float64(phW)))+28)), max(float32(180), containerWidth(toolbar, 0)-32))
 			toolbar.Children(func() {
 				searchQueryBox(&s.reportsUI.query, pick(phW+24 > searchW, tr("common.select.search_placeholder"), fullPH), searchW).Label(fullPH)
-				if hasSweeps || s.reportsUI.sourceFilter != "" {
-					ui.Box().Key("reports-source-filter").Style(style.NoShrink(true), collapseTransition()).Children(func() {
+				emitIf(hasSweeps || s.reportsUI.sourceFilter != "", func() {
+					collapseSlot("reports-source-filter", func() {
 						segmentedControl(tr("reports.list.filter_label"), &s.reportsUI.sourceFilter, []design.NativeSelectOption[string]{
 							{Value: "", Label: tr("dashboard.history.filter.all")}, {Value: "standalone", Label: tr("reports.list.filter.standalone")}, {Value: "sweep", Label: tr("sweep.history.badge")},
 						})
 					})
-				}
+				})
 				ui.Box().Style(style.Grow(1))
 				totalTxt := trf("common.table.total_count", "count", len(reports))
 				summary := pick(len(filtered) != len(reports), trf("common.table.filtered_count", "filtered", len(filtered), "total", len(reports)), totalTxt)
 				countMinW := max(tabularSampleWidth(totalTxt, t.Type.Caption, 400), tabularSampleWidth(trf("common.table.filtered_count", "filtered", len(reports), "total", len(reports)), t.Type.Caption, 400))
-				ui.Box().Key("reports-toolbar-count").Style(style.MinWidth(countMinW), style.NoShrink(true), style.Align(style.End), siblingPositionTransition()).Children(func() { captionNum(summary).Style(style.SingleLine(true)) })
-				ui.Box().Key("reports-toolbar-clear").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-					outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Disabled(!activeFilter).OnClick(func() { s.reportsUI.query, s.reportsUI.sourceFilter = "", ""; notifyActiveView() })
+				boxOf(func() { captionNum(summary).Style(style.SingleLine(true)) }, style.MinWidth(countMinW), noShrink, style.Align(style.End), siblingPositionTransition()).Key("reports-toolbar-count")
+				siblingSlot("reports-toolbar-clear", func() {
+					outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Disabled(!activeFilter).OnClick(clearFilters)
 				})
 			})
 		})
-		ui.Box().Key("reports-table-results-slot").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
-			ui.Column().Key("reports-table-results").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(220), sizeHeightTransition()).Children(func() {
+		boxOf(func() {
+			keyCol("reports-table-results", 0, func() {
 				if len(filtered) == 0 {
-					tableNoMatchEmptyState(func() { s.reportsUI.query, s.reportsUI.sourceFilter = "", ""; notifyActiveView() })
+					tableNoMatchEmptyState(clearFilters)
 					return
 				}
 				multiSource := len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
 				responsiveHost(func(w float32) {
 					layout := computeReportTableLayout(reports, sweepByRef, w)
-					design.ApplyMaterial(ui.Column().Key("reports-unified-table").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), design.MaterialCard).Children(func() {
-						if !layout.compact {
+					design.ApplyMaterial(keyCol("reports-unified-table", 0, func() {
+						emitIf(!layout.compact, func() {
 							flexTableHeader(layout.padX, layout.colGap, false, []flexTableCol{
 								{Title: tr("reports.list.col.model")}, {Title: tr("common.engine"), Width: layout.engineW},
-								{Title: tr("reports.metrics.answer_pass"), Width: layout.passW},
-								{Title: tr("reports.list.col.throughput"), Width: layout.throughputW, Right: true},
-								{Title: tr("common.memory"), Width: layout.memoryW, Right: true},
-								{Title: pick(layout.hasActions, tr("reports.list.col.actions"), ""), Width: layout.actionsW, Right: true},
+								{Title: tr("reports.metrics.answer_pass"), Width: layout.passW}, {Title: tr("reports.list.col.throughput"), Width: layout.throughputW, Right: true},
+								{Title: tr("common.memory"), Width: layout.memoryW, Right: true}, {Title: pick(layout.hasActions, tr("reports.list.col.actions"), ""), Width: layout.actionsW, Right: true},
 							})
 							cardDivider()
-						}
+						})
 						for idx, rep := range filtered {
-							if idx > 0 {
-								cardDivider()
-							}
+							emitIf(idx > 0, func() { cardDivider() })
 							s.renderUnifiedReportRow(rep, multiSource, sweepByRef[rep.ReportRef], layout)
 						}
-					})
+					}, style.Overflow(style.Clip)), design.MaterialCard)
 				})
-			})
-		})
+			}, style.MinHeight(220), sizeHeightTransition())
+		}, fillMin0, siblingPositionTransition()).Key("reports-table-results-slot")
 	})
 }
-
 func computeReportTableLayout(reports []core.UnifiedReportSummary, sweepByRef map[string]string, containerW float32) reportTableLayout {
 	t, rem := design.TokensOf(), currentTheme().Rem(1)
 	padX, colGap := t.Card.Padding, t.Space.Rel.Tight
@@ -779,48 +619,37 @@ func computeReportTableLayout(reports []core.UnifiedReportSummary, sweepByRef ma
 	memoryW := max(colW(78, 6.2), max(hdrW("common.memory"), tabularSampleWidth("128.45 GiB", t.Type.Caption, 400)))
 	maxActions := 0
 	for _, rep := range reports {
-		sec := min(2, pick(sweepByRef[rep.ReportRef] != "", 1, 0)+pick(rep.IsRemote && rep.SourceOnline, 2, 0))
-		if sweepByRef[rep.ReportRef] != "" && rep.IsRemote && rep.SourceOnline {
-			sec = 1
-		}
+		hasSw, remote := sweepByRef[rep.ReportRef] != "", rep.IsRemote && rep.SourceOnline
+		sec := pick(hasSw && remote, 1, min(2, pick(hasSw, 1, 0)+pick(remote, 2, 0)))
 		maxActions = max(maxActions, pick(!rep.Unreadable && len(rep.RunSummaries) > 1, 1, 0)+sec)
 	}
 	actionsW := pick(maxActions > 0, max(max(float32(56), hdrW("reports.list.col.actions")), float32(maxActions)*squareIconButtonSize()+float32(max(0, maxActions-1))*t.Space.Rel.Tight), t.Space.Scale.S6)
 	availW := max(float32(0), pick(containerW > 0, containerW, estimatedContentWidth())-2*padX)
 	return reportTableLayout{availW > 0 && availW-(engineW+passW+throughputW+memoryW+actionsW+5*colGap) < 210, maxActions > 0, padX, colGap, engineW, passW, throughputW, memoryW, actionsW}
 }
-
 func (s *viewState) renderUnifiedReportRow(rep core.UnifiedReportSummary, multiSource bool, sweepID string, layout reportTableLayout) {
 	c, t, report := ui.Current(), design.TokensOf(), rep.ReportSummary
 	rowKey, headingText := "unified-report-"+rep.ReportRef, reportHeadingFor(report)
-	totalRuns, expanded := len(report.RunSummaries), s.expandedReportCards["unified-report-"+rep.ReportRef]
-	canToggle := !report.Unreadable && totalRuns > 1
-	exclusivity := pick(rep.IsRemote, rep.Exclusivity, s.reportExclusivity(report.ReportId))
+	totalRuns, expanded := len(report.RunSummaries), s.expandedReportCards[rowKey]
+	canToggle, exclusivity := !report.Unreadable && totalRuns > 1, pick(rep.IsRemote, rep.Exclusivity, s.reportExclusivity(report.ReportId))
 	modelHint := ""
-	if !report.Unreadable {
+	emitIf(!report.Unreadable, func() {
 		modelHint = s.modelIconHint(headingText)
-		if totalRuns > 0 {
-			modelHint += " " + s.modelIconHint(reportText(report.RunSummaries[0].Model))
-		}
-	}
+		emitIf(totalRuns > 0, func() { modelHint += " " + s.modelIconHint(reportText(report.RunSummaries[0].Model)) })
+	})
 	allDecode := totalRuns > 0 && !slices.ContainsFunc(report.RunSummaries, func(r core.ReportListRun) bool { return r.DecodeTPS == nil })
 	speedLabel, engines, firstEng, backend, ctxText := tr(pick(allDecode, "speed.metric.decode", "common.metric.output_throughput")), map[string]bool{}, "", "", ""
 	if bs := reportSummaryBackends(report); len(bs) == 1 {
 		backend = core.ComputeBackendLabel(bs[0])
 	}
-	if totalRuns == 1 && report.RunSummaries[0].ContextSize != nil && *report.RunSummaries[0].ContextSize > 0 {
-		ctxText = formatContextTokens(*report.RunSummaries[0].ContextSize)
-	}
+	emitIf(totalRuns == 1 && report.RunSummaries[0].ContextSize != nil && *report.RunSummaries[0].ContextSize > 0, func() { ctxText = formatContextTokens(*report.RunSummaries[0].ContextSize) })
 	var bestPass, bestSpeed, maxMem float64 = -1, -1, -1
 	var passText, speedVal, memText string
 	var hasPass, hasSpeed, hasMem bool
 	passDot := t.Color.BorderStrong
 	for _, run := range report.RunSummaries {
 		if eng := strings.TrimSpace(run.Engine); eng != "" {
-			if firstEng == "" {
-				firstEng = eng
-			}
-			engines[eng] = true
+			firstEng, engines[eng] = cmp.Or(firstEng, eng), true
 		}
 		if run.Quality.Numerator != nil && run.Quality.Denominator != nil && *run.Quality.Denominator > 0 {
 			if ratio := float64(*run.Quality.Numerator) / float64(*run.Quality.Denominator); !hasPass || ratio > bestPass {
@@ -831,53 +660,39 @@ func (s *viewState) renderUnifiedReportRow(rep core.UnifiedReportSummary, multiS
 			hasSpeed, bestSpeed, speedVal = true, *sp, reportDecimal(*sp)
 		}
 		if run.PeakRSSBytes != nil && (!hasMem || *run.PeakRSSBytes > maxMem) {
-			hasMem, maxMem, memText = true, *run.PeakRSSBytes, fmt.Sprintf("%.2f GiB", *run.PeakRSSBytes/(1<<30))
+			hasMem, maxMem, memText = true, *run.PeakRSSBytes, tblGiB(*run.PeakRSSBytes)
 		}
 	}
 	engCount, passLabel := len(engines), pick(totalRuns != 1, trf("reports.list.best_inline", "value", passText), passText)
 	var extraActions func()
 	if sweepID != "" || (rep.IsRemote && rep.SourceOnline) {
 		var items []moreMenuItem
-		if sweepID != "" {
+		emitIf(sweepID != "", func() {
 			items = append(items, moreMenuItem{Label: tr("sweep.history.open_batch"), Icon: remixicon.SlidersHorizontal, OnClick: func() { s.openSweepFromReports(sweepID, "") }})
-		}
-		if rep.IsRemote && rep.SourceOnline {
-			items = append(items,
-				moreMenuItem{Label: tr("nodes.reports.resume"), Icon: remixicon.Play, Disabled: s.busy || !rep.CanResume, OnClick: func() { s.runRemoteReport(rep, "resume") }},
-				moreMenuItem{Label: tr("nodes.reports.rerun"), Icon: remixicon.RotateCw, Disabled: s.busy || !rep.CanRerun, OnClick: func() { s.runRemoteReport(rep, "rerun") }},
-			)
-		}
-		if len(items) > 2 {
-			extraActions = func() {
+		})
+		emitIf(rep.IsRemote && rep.SourceOnline, func() {
+			items = append(items, moreMenuItem{Label: tr("nodes.reports.resume"), Icon: remixicon.Play, Disabled: s.busy || !rep.CanResume, OnClick: func() { s.runRemoteReport(rep, "resume") }},
+				moreMenuItem{Label: tr("nodes.reports.rerun"), Icon: remixicon.RotateCw, Disabled: s.busy || !rep.CanRerun, OnClick: func() { s.runRemoteReport(rep, "rerun") }})
+		})
+		extraActions = func() {
+			if len(items) > 2 {
 				moreMenuButton(moreMenuOptions{ID: "report-row-" + rep.ReportRef, Items: items}).Style(style.AlignSelf(style.Center))
+				return
 			}
-		} else {
-			extraActions = func() {
-				if sweepID != "" {
-					outlineIconButton(remixicon.SlidersHorizontal, tr("sweep.history.open_batch")).Style(style.AlignSelf(style.Center)).Label(trf("reports.list.open_batch_aria", "id", report.ReportId)).OnClick(func() { s.openSweepFromReports(sweepID, ""); notifyActiveView() })
-				}
-				if rep.IsRemote && rep.SourceOnline {
-					outlineIconButton(remixicon.Play, tr("nodes.reports.resume")).Style(style.AlignSelf(style.Center)).Disabled(s.busy || !rep.CanResume).OnClick(func() { s.runRemoteReport(rep, "resume"); notifyActiveView() })
-					outlineIconButton(remixicon.RotateCw, tr("nodes.reports.rerun")).Style(style.AlignSelf(style.Center)).Disabled(s.busy || !rep.CanRerun).OnClick(func() { s.runRemoteReport(rep, "rerun"); notifyActiveView() })
-				}
+			for _, it := range items {
+				btn := outlineIconButton(it.Icon, it.Label).Style(style.AlignSelf(style.Center)).Disabled(it.Disabled).OnClick(notifyClick(it.OnClick))
+				emitIf(it.Label == tr("sweep.history.open_batch"), func() { btn.Label(trf("reports.list.open_batch_aria", "id", report.ReportId)) })
 			}
 		}
 	}
-	ui.Column().Key(rowKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(pick(layout.compact, style.Start, style.Center)), style.Gap(layout.colGap), style.Padding(t.Space.Inset.NestedX, layout.padX), style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed))).Children(func() {
-			var mainBtn ui.Element
-			if layout.compact {
-				mainBtn = ui.Column().Key("open-"+rowKey).Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic))
-			} else {
-				mainBtn = ui.Row().Key("open-"+rowKey).Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(layout.colGap))
-			}
-			mainBtn.Role(ui.RoleButton).Focusable().Label(trf("reports.list.open_aria", "id", report.ReportId)).OnClick(func() { s.openReport(rep.ReportRef); notifyActiveView() }).Children(func() {
+	keyCol(rowKey, 0, func() {
+		ui.Row().Style(wFill, style.Align(pick(layout.compact, style.Start, style.Center)), style.Gap(layout.colGap), style.Padding(t.Space.Inset.NestedX, layout.padX), hoverSelStyle(false)).Children(func() {
+			tblFlexEntry(layout.compact, "open-"+rowKey, t.Space.Rel.Atomic, layout.colGap).Role(ui.RoleButton).Focusable().
+				Label(trf("reports.list.open_aria", "id", report.ReportId)).OnClick(notifyClick(func() { s.openReport(rep.ReportRef) })).Children(func() {
 				distinctModels := pick(report.Unreadable, 0, reportDistinctModelCount(report))
-				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+				rowOf(t.Space.Rel.Tight, func() {
 					if report.Unreadable {
-						ui.Box().Style(style.Width(30), style.Height(30), style.Radius(t.Radius.SM), style.NoShrink(true), style.Background(t.Color.Danger.SubtleBg), style.BorderWidth(1), style.BorderColor(t.Color.Danger.Border), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-							design.Icon(remixicon.CircleAlert).Style(style.Width(15), style.Height(15), style.TextColor(semanticAccentColor(t.Color.Danger)))
-						})
+						iconTileBox(30, t.Radius.SM, t.Color.Danger.SubtleBg, t.Color.Danger.Border, remixicon.CircleAlert, 15, semanticAccentColor(t.Color.Danger))
 					} else {
 						modelIconBox(modelHint, 30, t.Radius.SM)
 					}
@@ -887,154 +702,116 @@ func (s *viewState) renderUnifiedReportRow(rep core.UnifiedReportSummary, multiS
 							if distinctModels > 1 && totalRuns > 0 {
 								titleStr = reportListRunTitle(report.RunSummaries[0])
 							}
-							design.TooltipIfTruncated(ui.Text(titleStr).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle(), titleStr, headingText, t.Type.Body, true)
-							if distinctModels > 1 {
-								smBadge(trf("common.models_count", "count", distinctModels), design.StateNeutral, badgeSoft)
-							}
-							if sweepID != "" {
-								smBadge(tr("sweep.history.badge"), design.StateInfo, badgeOutline)
-							}
-							if !report.Unreadable && exclusivity == core.ExclusivityExternal {
-								smBadge(tr("reports.exclusivity.external"), design.StateWarning, badgeSoft)
-							}
-						}).Style(style.Width(style.Fill), style.MinWidth(0))
+							design.TooltipIfTruncated(bodyTxt(titleStr, t.Color.FgPrimary, style.FontWeight(600), singleMin0, style.Shrink(1)).TruncateMiddle(), titleStr, headingText, t.Type.Body, true)
+							emitIf(distinctModels > 1, func() { smBadge(trf("common.models_count", "count", distinctModels), design.StateNeutral, badgeSoft) })
+							emitIf(sweepID != "", func() { smBadge(tr("sweep.history.badge"), design.StateInfo, badgeOutline) })
+							emitIf(!report.Unreadable && exclusivity == core.ExclusivityExternal, func() { smBadge(tr("reports.exclusivity.external"), design.StateWarning, badgeSoft) })
+						}).Style(fillMin0)
 						if report.Unreadable {
 							msg := tr("reports.list.unreadable_body")
-							design.TooltipIfTruncated(ui.Text(msg).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.Danger.Fg), style.MinWidth(0), style.SingleLine(true)), msg, msg, t.Type.Caption, false)
+							tipTrunc(capTxt(msg, t.Color.Danger.Fg, singleMin0), msg, t.Type.Caption, false)
 						} else {
 							renderReportRowMetaLine(report, rep.IsRemote || multiSource, rep.IsRemote, unifiedReportNodeName(rep), rep.SourceOnline, rep.VerifiedFromRaw, exclusivity)
-							if totalRuns == 1 {
+							emitIf(totalRuns == 1, func() {
 								if osOps := osOpsBreakdownFromCategories(report.RunSummaries[0].Categories); osOps.Any {
 									renderOSOpsInlineStrip(osOps, true)
 								}
-							}
-						}
-					})
-				})
-				if !report.Unreadable {
-					if layout.compact {
-						engSummary := joinNonEmptyParts(pick(engCount > 1, trf("reports.list.engines_count", "count", engCount), firstEng), backend, pick(engCount > 1, "", ctxText))
-						if engSummary != "" || hasPass || hasSpeed || hasMem {
-							ui.Box().Style(style.Width(style.Fill), style.PaddingStart(t.Space.Scale.S10)).Children(func() {
-								hWrapCenter(t.Space.Rel.Group, func() {
-									if engSummary != "" {
-										hCenter(t.Space.Rel.Atomic, func() {
-											if engCount <= 1 && firstEng != "" {
-												renderBrandEngineIcon(firstEng, 11, t.Color.FgSecondary)
-											}
-											reportTruncatedTooltip(captionNum(engSummary).Style(style.MinWidth(0), style.SingleLine(true)), engSummary, engSummary, t.Type.Caption, 400)
-										}).Style(style.MinWidth(0))
-									}
-									if hasPass {
-										hCenter(t.Space.Rel.Atomic, func() {
-											ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(passDot))
-											ui.Text(passLabel).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.NoShrink(true), style.SingleLine(true))
-											reportRatioBar(bestPass, 44, 4, passDot)
-										})
-									}
-									if hasSpeed {
-										ui.Row().Style(style.Align(style.Baseline), style.Gap(t.Space.Rel.Atomic)).Label(speedLabel + " " + speedVal + " tok/s").Children(func() {
-											renderSpeedTokens(speedVal, 600)
-											ui.Text(speedLabel).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.NoShrink(true), style.SingleLine(true))
-										})
-									}
-									if hasMem {
-										captionNum(memText).Style(style.SingleLine(true))
-									}
-								}).Style(style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, 0, 0, 0))
 							})
 						}
-					} else {
-						ui.Column().Style(style.Width(layout.engineW), style.NoShrink(true), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-							switch {
-							case engCount > 1:
-								et := trf("reports.list.engines_count", "count", engCount)
-								reportTruncatedTooltip(ui.Text(et).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true)), et, et, t.Type.Caption, 400)
-								if backend != "" {
-									truncText(backend, t.Type.ShellLabel, 400, t.Color.FgTertiary, false)
-								}
-							case firstEng != "":
-								hCenter(t.Space.Rel.Atomic, func() {
-									renderBrandEngineIcon(firstEng, 12, t.Color.FgSecondary)
-									reportTruncatedTooltip(ui.Text(firstEng).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle(), firstEng, firstEng, t.Type.Caption, 400)
-								}).Style(style.Width(style.Fill), style.MinWidth(0))
-								if sub := joinNonEmptyParts(backend, ctxText); sub != "" {
-									truncTextMiddle(sub, t.Type.ShellLabel, 400, t.Color.FgTertiary, true)
-								}
-							case backend != "":
-								truncText(backend, t.Type.Caption, 400, t.Color.FgSecondary, false)
-								if ctxText != "" {
-									truncText(ctxText, t.Type.ShellLabel, 400, t.Color.FgTertiary, true)
-								}
-							case ctxText != "":
-								captionNum(ctxText).Style(style.MinWidth(0), style.SingleLine(true))
-							default:
-								tertiaryCaption("—")
-							}
-						})
-						ui.Column().Style(style.Width(layout.passW), style.NoShrink(true), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-							if !hasPass {
-								tertiaryCaption("—")
-								return
-							}
-							hCenter(t.Space.Rel.Atomic, func() {
-								ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(passDot))
-								ui.Text(passLabel).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.NoShrink(true), style.SingleLine(true))
-							}).Style(style.Width(style.Fill))
-							reportRatioBar(bestPass, min(layout.passW-16, 88), 4, passDot)
-						})
-						speedCol := ui.Column().Style(style.Width(layout.throughputW), style.NoShrink(true), style.MinWidth(0), style.Align(style.End), style.Gap(t.Space.Rel.Atomic))
-						if hasSpeed {
-							speedCol.Label(speedLabel + " " + speedVal + " tok/s")
-						}
-						speedCol.Children(func() {
-							if !hasSpeed {
-								tertiaryCaption("—")
-								return
-							}
-							renderSpeedTokens(speedVal, 600)
-							truncText(speedLabel, t.Type.ShellLabel, 400, t.Color.FgTertiary, false).Style(style.MaxWidth(layout.throughputW))
-						})
-						ui.Row().Style(style.Width(layout.memoryW), style.NoShrink(true), style.MinWidth(0), style.Justify(style.End)).Children(func() {
-							if hasMem {
-								captionNum(memText).Style(style.NoShrink(true), style.SingleLine(true))
-							} else {
-								tertiaryCaption("—")
-							}
-						})
-					}
+					})
+				}, growMin0)
+				if report.Unreadable {
+					return
 				}
-			})
-			hasRowActions := extraActions != nil || canToggle
-			if hasRowActions || !layout.compact {
-				aa := []style.Attr{style.NoShrink(true), style.Justify(style.End), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)}
-				if !layout.compact {
-					aa = append(aa, style.Width(layout.actionsW))
+				if layout.compact {
+					engSummary := joinNonEmptyParts(pick(engCount > 1, trf("reports.list.engines_count", "count", engCount), firstEng), backend, pick(engCount > 1, "", ctxText))
+					emitIf(engSummary != "" || hasPass || hasSpeed || hasMem, func() {
+						boxOf(func() {
+							hWrapCenter(t.Space.Rel.Group, func() {
+								emitIf(engSummary != "", func() {
+									hCenter(t.Space.Rel.Atomic, func() {
+										emitIf(engCount <= 1 && firstEng != "", func() { renderBrandEngineIcon(firstEng, 11, t.Color.FgSecondary) })
+										reportTruncatedTooltip(captionNum(engSummary).Style(singleMin0), engSummary, engSummary, t.Type.Caption, 400)
+									}).Style(style.MinWidth(0))
+								})
+								emitIf(hasPass, func() {
+									hCenter(t.Space.Rel.Atomic, func() {
+										colorDot(6, passDot)
+										capTxt(passLabel, t.Color.FgPrimary, style.FontWeight(600), tnumSingle, noShrink)
+										reportRatioBar(bestPass, 44, 4, passDot)
+									})
+								})
+								emitIf(hasSpeed, func() {
+									ui.Row().Style(style.Align(style.Baseline), style.Gap(t.Space.Rel.Atomic)).Label(speedLabel + " " + speedVal + " tok/s").Children(func() {
+										renderSpeedTokens(speedVal, 600)
+										shellTxt(speedLabel, t.Color.FgTertiary, singleEnd)
+									})
+								})
+								emitIf(hasMem, func() { captionNum(memText).Style(style.SingleLine(true)) })
+							}).Style(wFill, style.Padding(t.Space.Inset.ControlY, 0, 0, 0))
+						}, wFill, style.PaddingStart(t.Space.Scale.S10))
+					})
+					return
 				}
-				design.TooltipGroup(ui.Row().Style(aa...), func() {
-					if extraActions != nil {
-						extraActions()
-					}
-					if canToggle {
-						tLbl, tIcon := pick(expanded, tr("reports.list.collapse_runs"), trf("reports.list.expand_runs", "count", totalRuns)), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)
-						btn := outlineIconButton(tIcon, tLbl)
-						if expanded && !c.Preferences().HighContrast {
-							btn = studioSquareIconButton(tIcon, tLbl, design.TactileLightTintedTokens(t.Color.AccentSelection, t.Color.AccentSelection, t.Color.SurfacePressed, t.Color.Accent.Alpha(.38), t.Color.Accent.Alpha(.55), t.Color.Accent.Alpha(.65), t.Color.Accent, c.Theme().Dark))
+				tblColStack(layout.engineW, t.Space.Rel.Atomic, func() {
+					switch {
+					case engCount > 1:
+						et := trf("reports.list.engines_count", "count", engCount)
+						reportTruncatedTooltip(capTxt(et, t.Color.FgPrimary, tnumSingle, style.MinWidth(0)), et, et, t.Type.Caption, 400)
+						emitIf(backend != "", func() { truncText(backend, t.Type.ShellLabel, 400, t.Color.FgTertiary, false) })
+					case firstEng != "":
+						fillRow(t.Space.Rel.Atomic, func() {
+							renderBrandEngineIcon(firstEng, 12, t.Color.FgSecondary)
+							reportTruncatedTooltip(capTxt(firstEng, t.Color.FgPrimary, singleMin0, style.Shrink(1)).TruncateMiddle(), firstEng, firstEng, t.Type.Caption, 400)
+						})
+						if sub := joinNonEmptyParts(backend, ctxText); sub != "" {
+							truncTextMiddle(sub, t.Type.ShellLabel, 400, t.Color.FgTertiary, true)
 						}
-						btn.Style(style.AlignSelf(style.Center)).Expanded(expanded).OnClick(func() { setMap(&s.expandedReportCards, rowKey, !expanded); notifyActiveView() })
-					}
-					if !hasRowActions {
-						design.Icon(remixicon.ChevronRight).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
+					case backend != "":
+						truncText(backend, t.Type.Caption, 400, t.Color.FgSecondary, false)
+						emitIf(ctxText != "", func() { truncText(ctxText, t.Type.ShellLabel, 400, t.Color.FgTertiary, true) })
+					case ctxText != "":
+						captionNum(ctxText).Style(singleMin0)
+					default:
+						tertiaryCaption("—")
 					}
 				})
-			}
+				tblColStack(layout.passW, t.Space.Rel.Atomic, func() {
+					tblOrDash(hasPass, func() {
+						hRow(t.Space.Rel.Atomic, func() {
+							colorDot(6, passDot)
+							capTxt(passLabel, t.Color.FgPrimary, style.FontWeight(600), tnumSingle, noShrink)
+						})
+						reportRatioBar(bestPass, min(layout.passW-16, 88), 4, passDot)
+					})
+				})
+				speedCol := tblColStack(layout.throughputW, t.Space.Rel.Atomic, func() {
+					tblOrDash(hasSpeed, func() {
+						renderSpeedTokens(speedVal, 600)
+						truncText(speedLabel, t.Type.ShellLabel, 400, t.Color.FgTertiary, false).Style(style.MaxWidth(layout.throughputW))
+					})
+				}, style.Align(style.End))
+				emitIf(hasSpeed, func() { speedCol.Label(speedLabel + " " + speedVal + " tok/s") })
+				tblColRow(layout.memoryW, 0, true, func() { tblOrDash(hasMem, func() { captionNum(memText).Style(singleEnd) }) })
+			})
+			hasRowActions := extraActions != nil || canToggle
+			emitIf(hasRowActions || !layout.compact, func() {
+				tipRow(t.Space.Rel.Tight, func() {
+					emitIf(extraActions != nil, extraActions)
+					emitIf(canToggle, func() {
+						tLbl, tIcon := pick(expanded, tr("reports.list.collapse_runs"), trf("reports.list.expand_runs", "count", totalRuns)), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)
+						btn := pick(expanded && !c.Preferences().HighContrast, func() ui.Element {
+							return studioSquareIconButton(tIcon, tLbl, design.TactileLightTintedTokens(t.Color.AccentSelection, t.Color.AccentSelection, t.Color.SurfacePressed, t.Color.Accent.Alpha(.38), t.Color.Accent.Alpha(.55), t.Color.Accent.Alpha(.65), t.Color.Accent, c.Theme().Dark))
+						}, func() ui.Element { return outlineIconButton(tIcon, tLbl) })()
+						btn.Style(style.AlignSelf(style.Center)).Expanded(expanded).OnClick(notifyClick(func() { setMap(&s.expandedReportCards, rowKey, !expanded) }))
+					})
+					emitIf(!hasRowActions, func() { svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary) })
+				}, noShrink, style.Justify(style.End), styleIf(!layout.compact, style.Width(layout.actionsW)))
+			})
 		})
-		if canToggle {
-			s.renderReportExpandedSubRows(rowKey, rep.ReportRef, report, allDecode, expanded, layout)
-		}
+		emitIf(canToggle, func() { s.renderReportExpandedSubRows(rowKey, rep.ReportRef, report, allDecode, expanded, layout) })
 	})
 }
-
 func renderReportRowMetaLine(report core.ReportSummary, showSource, isRemote bool, sourceName string, sourceOnline, verifiedFromRaw bool, exclusivity string) {
 	c, t := ui.Current(), design.TokensOf()
 	fullBundle, runCountText := "", ""
@@ -1056,14 +833,12 @@ func renderReportRowMetaLine(report core.ReportSummary, showSource, isRemote boo
 		bundleLabel = strings.TrimSpace(head)
 	}
 	var shortTS, fullTS string
-	if report.ModifiedAt != nil {
-		if trimmed := strings.TrimSpace(*report.ModifiedAt); trimmed != "" {
-			if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err != nil {
-				shortTS, fullTS = displayValue(trimmed), displayValue(trimmed)
-			} else {
-				loc := parsed.Local()
-				shortTS, fullTS = loc.Format(pick(loc.Year() == time.Now().Year(), "01-02 15:04", "2006-01-02")), loc.Format("2006-01-02 15:04:05")
-			}
+	if trimmed := strings.TrimSpace(emptyText(report.ModifiedAt)); trimmed != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err != nil {
+			shortTS, fullTS = displayValue(trimmed), displayValue(trimmed)
+		} else {
+			loc := parsed.Local()
+			shortTS, fullTS = loc.Format(pick(loc.Year() == time.Now().Year(), "01-02 15:04", "2006-01-02")), loc.Format("2006-01-02 15:04:05")
 		}
 	}
 	showExcl := exclusivity == core.ExclusivityExclusive
@@ -1074,208 +849,144 @@ func renderReportRowMetaLine(report core.ReportSummary, showSource, isRemote boo
 		hasPrev := false
 		emit := func(fn func()) {
 			if hasPrev {
-				hCenter(t.Space.Rel.Atomic, func() { tertiaryCaption("·").Style(style.NoShrink(true), style.SingleLine(true)); fn() }).Style(style.MinWidth(0))
+				hCenter(t.Space.Rel.Atomic, func() { tertiaryCaption("·").Style(singleEnd); fn() }).Style(style.MinWidth(0))
 			} else {
 				fn()
 			}
 			hasPrev = true
 		}
-		if showSource && sourceName != "" {
+		emitIf(showSource && sourceName != "", func() {
 			emit(func() {
 				maxW := c.Theme().Rem(11)
 				if !isRemote {
-					reportTruncatedTooltip(ui.Text(sourceName).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(t.Color.FgSecondary), style.MaxWidth(maxW), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle(), sourceName, sourceName, t.Type.Caption, 500)
+					reportTruncatedTooltip(capTxt(sourceName, t.Color.FgSecondary, style.FontWeight(500), style.MaxWidth(maxW), singleMin0, style.Shrink(1)).TruncateMiddle(), sourceName, sourceName, t.Type.Caption, 500)
 					return
 				}
-				tips := []string{trf("nodes.reports.remote", "node", sourceName), tr(pick(verifiedFromRaw, "nodes.reports.verified", "nodes.reports.unverified"))}
-				if !sourceOnline {
-					tips = append(tips, tr("nodes.reports.offline"))
-				}
-				cluster := ui.Row().Style(style.MinWidth(0), style.Shrink(1), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic))
-				cluster.Children(func() {
-					ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.NoShrink(true), pick(sourceOnline, style.Background(t.Color.Success.Solid), style.Of(style.BorderWidth(1.25), style.BorderColor(t.Color.FgTertiary))))
-					ui.Text(sourceName).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(t.Color.FgSecondary), style.MaxWidth(maxW), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle()
-					design.Icon(pick(verifiedFromRaw, remixicon.CircleCheck, remixicon.Info)).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(pick(verifiedFromRaw, semanticAccentColor(t.Color.Success), t.Color.FgTertiary))).Role(ui.RoleNone)
-				})
+				tips := appendNonEmpty([]string{trf("nodes.reports.remote", "node", sourceName), tr(pick(verifiedFromRaw, "nodes.reports.verified", "nodes.reports.unverified"))}, pick(!sourceOnline, tr("nodes.reports.offline"), ""))
+				cluster := rowOf(t.Space.Rel.Atomic, func() {
+					ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), noShrink, pick(sourceOnline, style.Background(t.Color.Success.Solid), style.Of(style.BorderWidth(1.25), style.BorderColor(t.Color.FgTertiary))))
+					capTxt(sourceName, t.Color.FgSecondary, style.FontWeight(500), style.MaxWidth(maxW), singleMin0, style.Shrink(1)).TruncateMiddle()
+					svgGlyph(pick(verifiedFromRaw, remixicon.CircleCheck, remixicon.Info), 12, pick(verifiedFromRaw, semanticAccentColor(t.Color.Success), t.Color.FgTertiary))
+				}, style.MinWidth(0), style.Shrink(1))
 				design.Tooltip(cluster, strings.Join(tips, " · "))
 			})
-		}
-		if showExcl {
+		})
+		emitIf(showExcl, func() {
+			emit(func() { capTxt(tr("reports.exclusivity.exclusive"), semanticAccentColor(t.Color.Success), singleEnd) })
+		})
+		emitIf(bundleLabel != "", func() {
 			emit(func() {
-				ui.Text(tr("reports.exclusivity.exclusive")).Style(style.FontSize(t.Type.Caption), style.TextColor(semanticAccentColor(t.Color.Success)), style.NoShrink(true), style.SingleLine(true))
+				reportTruncatedTooltip(secondaryCaption(bundleLabel).Style(singleMin0, style.Shrink(1)).TruncateMiddle(), bundleLabel, fullBundle, t.Type.Caption, 400)
 			})
-		}
-		if bundleLabel != "" {
+		})
+		emitIf(runCountText != "", func() { emit(func() { captionNum(runCountText).Style(singleEnd) }) })
+		emitIf(shortTS != "", func() {
 			emit(func() {
-				reportTruncatedTooltip(secondaryCaption(bundleLabel).Style(style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle(), bundleLabel, fullBundle, t.Type.Caption, 400)
+				el := mutedNum(shortTS).Style(singleEnd)
+				emitIf(fullTS != "" && fullTS != shortTS, func() { design.Tooltip(el, fullTS) })
 			})
-		}
-		if runCountText != "" {
-			emit(func() { captionNum(runCountText).Style(style.NoShrink(true), style.SingleLine(true)) })
-		}
-		if shortTS != "" {
-			emit(func() {
-				el := mutedNum(shortTS).Style(style.NoShrink(true), style.SingleLine(true))
-				if fullTS != "" && fullTS != shortTS {
-					design.Tooltip(el, fullTS)
-				}
-			})
-		}
-	}).Style(style.Width(style.Fill), style.MinWidth(0))
+		})
+	}).Style(fillMin0)
 }
-
 func (s *viewState) renderReportExpandedSubRows(rowKey, reportRef string, report core.ReportSummary, allDecode, expanded bool, layout reportTableLayout) {
-	t, totalRuns, multiBackend := design.TokensOf(), len(report.RunSummaries), len(reportSummaryBackends(report)) > 1
+	t, totalRuns, multiBackend, headingText := design.TokensOf(), len(report.RunSummaries), len(reportSummaryBackends(report)) > 1, reportHeadingFor(report)
 	_, sharedBundle := reportSharedBundleLabel(report)
 	seenCtx := map[int64]bool{}
 	for _, r := range report.RunSummaries {
-		if r.ContextSize != nil && *r.ContextSize > 0 {
-			seenCtx[*r.ContextSize] = true
-		}
+		emitIf(r.ContextSize != nil && *r.ContextSize > 0, func() { seenCtx[*r.ContextSize] = true })
 	}
-	multiCtx, headingText := len(seenCtx) > 1, reportHeadingFor(report)
+	multiCtx := len(seenCtx) > 1
 	collapseReveal(rowKey+"-extra-runs", expanded, 0, func() {
 		guideX, guideColor, rtl, leftPad := layout.padX+14, t.Color.BorderDefault, ui.Current().Direction() == ui.RightToLeft, layout.padX+t.Space.Scale.S9
 		numMinW := max(float32(26), tabularSampleWidth(fmt.Sprintf("#%d", max(100, totalRuns)), t.Type.Caption, 400))
-		ui.Column().Style(style.Width(style.Fill), style.Background(t.Color.Sunken)).Children(func() {
+		ui.Column().Style(wFill, style.Background(t.Color.Sunken)).Children(func() {
 			cardDivider()
-			for idx, run := range report.RunSummaries {
-				runIdx, r := idx, run
-				if runIdx > 0 {
-					ui.Box().Style(style.Width(style.Fill), style.PaddingEnd(layout.padX), style.PaddingStart(leftPad)).Draw(func(p *ui.Painter, rect ui.Rect) {
-						if rect.H > 0 {
+			for idx, r := range report.RunSummaries {
+				runIdx, r := idx, r
+				emitIf(runIdx > 0, func() {
+					ui.Box().Style(wFill, style.PaddingEnd(layout.padX), style.PaddingStart(leftPad)).Draw(func(p *ui.Painter, rect ui.Rect) {
+						emitIf(rect.H > 0, func() {
 							p.Fill(ui.Rect{X: pick(rtl, rect.X+rect.W-guideX-2, rect.X+guideX), Y: rect.Y, W: 2, H: rect.H}, guideColor, 0)
-						}
+						})
 					}).Children(func() { cardDivider() })
-				}
-				var pref []string
-				if r.Model != "" && (totalRuns > 1 || reportText(r.Model) != headingText) {
-					pref = append(pref, reportListRunTitle(r))
-				}
-				pref = appendNonEmpty(pref, r.Engine)
-				if r.ContextSize != nil && *r.ContextSize > 0 && multiCtx {
-					pref = append(pref, formatContextTokens(*r.ContextSize))
-				}
-				if !sharedBundle && r.BundleLabel != "" {
-					pref = append(pref, displayValue(r.BundleLabel))
-				}
+				})
+				ctxStr := pick(r.ContextSize != nil && *r.ContextSize > 0, func() string { return formatContextTokens(*r.ContextSize) }, func() string { return "" })()
+				pref := appendNonEmpty(nil, pick(r.Model != "" && (totalRuns > 1 || reportText(r.Model) != headingText), reportListRunTitle(r), ""), r.Engine, pick(multiCtx, ctxStr, ""), pick(!sharedBundle && r.BundleLabel != "", displayValue(r.BundleLabel), ""))
 				pfx := pick(len(pref) > 0, strings.Join(pref, " · ")+" · ", "")
 				rowLine := pfx + tr("reports.list.pass_unrecorded")
-				if r.Quality.Numerator != nil && r.Quality.Denominator != nil {
+				emitIf(r.Quality.Numerator != nil && r.Quality.Denominator != nil, func() {
 					rowLine = pfx + trf("reports.list.pass_rate", "rate", reportRate(r.Quality.StudioCounts))
-					if !r.Quality.Complete {
-						rowLine = trf("reports.list.pass_rate_partial", "line", rowLine)
-					}
-				}
-				hasRatio := r.Quality.Numerator != nil && r.Quality.Denominator != nil && *r.Quality.Denominator > 0
-				ratio, dotColor := 0.0, t.Color.BorderStrong
-				if hasRatio {
+					emitIf(!r.Quality.Complete, func() { rowLine = trf("reports.list.pass_rate_partial", "line", rowLine) })
+				})
+				hasRatio, ratio, dotColor := r.Quality.Numerator != nil && r.Quality.Denominator != nil && *r.Quality.Denominator > 0, 0.0, t.Color.BorderStrong
+				emitIf(hasRatio, func() {
 					ratio = float64(*r.Quality.Numerator) / float64(*r.Quality.Denominator)
 					dotColor = reportQualityDotColor(r.Quality, ratio)
-				}
-				engMeta := strings.TrimSpace(r.Engine)
-				if engMeta == "" && !multiBackend {
-					engMeta = core.ComputeBackendLabel(r.Backend)
-				}
-				if r.ContextSize != nil && *r.ContextSize > 0 {
-					engMeta = joinNonEmptyParts(engMeta, formatContextTokens(*r.ContextSize))
-				}
+				})
+				engMeta := joinNonEmptyParts(cmp.Or(strings.TrimSpace(r.Engine), pick(!multiBackend, core.ComputeBackendLabel(r.Backend), "")), ctxStr)
 				speed, title, osOps := pick(allDecode, r.DecodeTPS, r.OutputTPS), reportListRunTitle(r), osOpsBreakdownFromCategories(r.Categories)
-				var row ui.Element
-				if layout.compact {
-					row = ui.Column().Key(fmt.Sprintf("%s-run-%d", rowKey, runIdx)).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.PaddingY(t.Space.Inset.NestedY), style.PaddingEnd(layout.padX), style.PaddingStart(leftPad))
-				} else {
-					row = ui.Row().Key(fmt.Sprintf("%s-run-%d", rowKey, runIdx)).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(layout.colGap), style.PaddingY(t.Space.Inset.NestedY), style.PaddingEnd(layout.padX), style.PaddingStart(leftPad))
-				}
-				row.Role(ui.RoleButton).Focusable().Label(rowLine).OnClick(func() { s.openReportAtRun(reportRef, runIdx); notifyActiveView() })
-				applyHoverPressBg(row, style.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+				row := pick(layout.compact, ui.Column, ui.Row)().Key(fmt.Sprintf("%s-run-%d", rowKey, runIdx)).Style(wFill, style.PaddingY(t.Space.Inset.NestedY), style.PaddingEnd(layout.padX), style.PaddingStart(leftPad), styleIf(!layout.compact, style.Align(style.Center)), style.Gap(pick(layout.compact, t.Space.Rel.Atomic, layout.colGap)))
+				applyHoverPressBg(row.Role(ui.RoleButton).Focusable().Label(rowLine).OnClick(notifyClick(func() { s.openReportAtRun(reportRef, runIdx) })), style.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 				row.Draw(func(p *ui.Painter, rect ui.Rect) {
-					y0, h := rect.Y+pick(runIdx == 0, float32(6), float32(0)), rect.H-pick(runIdx == 0, float32(6), float32(0))-pick(runIdx == totalRuns-1, float32(6), float32(0))
-					if h > 0 {
-						p.Fill(ui.Rect{X: pick(rtl, rect.X+rect.W-guideX-2, rect.X+guideX), Y: y0, W: 2, H: h}, guideColor, 1)
+					topPad, botPad := pick(runIdx == 0, float32(6), float32(0)), pick(runIdx == totalRuns-1, float32(6), float32(0))
+					if h := rect.H - topPad - botPad; h > 0 {
+						p.Fill(ui.Rect{X: pick(rtl, rect.X+rect.W-guideX-2, rect.X+guideX), Y: rect.Y + topPad, W: 2, H: h}, guideColor, 1)
 					}
 				})
+				titleRow := func(grow, trailChev bool) {
+					rowOf(t.Space.Rel.Tight, func() {
+						mutedNum(fmt.Sprintf("#%d", runIdx+1)).Style(style.MinWidth(numMinW), singleEnd)
+						tooltipOnParentIfTruncated(row, capTxt(title, t.Color.FgPrimary, style.FontWeight(500), growMin0, style.SingleLine(true)).TruncateMiddle(), title, t.Type.Caption, 500)
+						emitIf(trailChev, func() { svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary) })
+					}, style.MinWidth(0), pick(grow, style.Grow(1), wFill))
+				}
 				row.Children(func() {
 					if layout.compact {
-						hCenter(t.Space.Rel.Tight, func() {
-							mutedNum(fmt.Sprintf("#%d", runIdx+1)).Style(style.MinWidth(numMinW), style.NoShrink(true), style.SingleLine(true))
-							tooltipOnParentIfTruncated(row, ui.Text(title).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle(), title, t.Type.Caption, 500)
-							design.Icon(remixicon.ChevronRight).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgTertiary), style.NoShrink(true)).Role(ui.RoleNone)
-						}).Style(style.Width(style.Fill), style.MinWidth(0))
+						titleRow(false, true)
 						hWrapCenter(t.Space.Rel.Tight, func() {
-							if multiBackend {
-								computeBackendBadge(r.Backend)
-							}
-							if engMeta != "" {
-								captionNum(engMeta).Style(style.MinWidth(0), style.SingleLine(true))
-							}
-							if hasRatio {
+							emitIf(multiBackend, func() { computeBackendBadge(r.Backend) })
+							emitIf(engMeta != "", func() { captionNum(engMeta).Style(singleMin0) })
+							emitIf(hasRatio, func() {
 								hCenter(t.Space.Rel.Atomic, func() {
-									ui.Box().Style(style.Width(5), style.Height(5), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(dotColor))
-									ui.Text(reportRate(r.Quality.StudioCounts)).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.NoShrink(true), style.SingleLine(true))
+									colorDot(5, dotColor)
+									capTxt(reportRate(r.Quality.StudioCounts), t.Color.FgPrimary, style.FontWeight(500), tnumSingle, noShrink)
 								})
-							}
-							if speed != nil {
-								renderSpeedTokens(reportDecimal(*speed), 500)
-							}
-							if r.PeakRSSBytes != nil {
-								captionNum(fmt.Sprintf("%.2f GiB", *r.PeakRSSBytes/(1<<30))).Style(style.NoShrink(true), style.SingleLine(true))
-							}
-						}).Style(style.Width(style.Fill), style.PaddingStart(t.Space.Scale.S7))
-						if osOps.Any {
-							ui.Box().Style(style.Width(style.Fill), style.PaddingStart(t.Space.Scale.S7)).Children(func() { renderOSOpsInlineStrip(osOps, true) })
-						}
-						return
-					}
-					titleRow := func(grow bool) {
-						ui.Row().Style(style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), pick(grow, style.Grow(1), style.Width(style.Fill))).Children(func() {
-							mutedNum(fmt.Sprintf("#%d", runIdx+1)).Style(style.MinWidth(numMinW), style.NoShrink(true), style.SingleLine(true))
-							tooltipOnParentIfTruncated(row, ui.Text(title).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle(), title, t.Type.Caption, 500)
+							})
+							emitIf(speed != nil, func() { renderSpeedTokens(reportDecimal(*speed), 500) })
+							emitIf(r.PeakRSSBytes != nil, func() { captionNum(tblGiB(*r.PeakRSSBytes)).Style(singleEnd) })
+						}).Style(wFill, style.PaddingStart(t.Space.Scale.S7))
+						emitIf(osOps.Any, func() {
+							boxOf(func() { renderOSOpsInlineStrip(osOps, true) }, wFill, style.PaddingStart(t.Space.Scale.S7))
 						})
+						return
 					}
 					if osOps.Any {
 						vGrow(t.Space.Rel.Atomic, func() {
-							titleRow(false)
-							ui.Box().Style(style.Width(style.Fill), style.PaddingStart(t.Space.Scale.S7)).Children(func() { renderOSOpsInlineStrip(osOps, true) })
+							titleRow(false, false)
+							boxOf(func() { renderOSOpsInlineStrip(osOps, true) }, wFill, style.PaddingStart(t.Space.Scale.S7))
 						})
 					} else {
-						titleRow(true)
+						titleRow(true, false)
 					}
-					ui.Row().Style(style.Width(layout.engineW), style.NoShrink(true), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+					tblColRow(layout.engineW, t.Space.Rel.Atomic, false, func() {
 						if hasBadge := multiBackend && computeBackendBadge(r.Backend); engMeta != "" || !hasBadge {
-							el := captionNum(nonEmptyOrMissing(engMeta)).Style(style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle()
-							if engMeta != "" {
-								tooltipOnParentIfTruncated(row, el, engMeta, t.Type.Caption, 400)
-							}
+							el := captionNum(nonEmptyOrMissing(engMeta)).Style(singleMin0, style.Shrink(1)).TruncateMiddle()
+							emitIf(engMeta != "", func() { tooltipOnParentIfTruncated(row, el, engMeta, t.Type.Caption, 400) })
 						}
 					})
-					ui.Row().Style(style.Width(layout.passW), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-						if !hasRatio {
-							tertiaryCaption("—")
-							return
-						}
-						rateW := max(float32(72), tabularSampleWidth("120 / 120", t.Type.Caption, 600))
-						ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(dotColor))
-						ui.Text(reportRate(r.Quality.StudioCounts)).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.Width(rateW), style.NoShrink(true), style.SingleLine(true))
-						reportRatioBar(ratio, max(20, layout.passW-rateW-18), 4, dotColor)
+					tblColRow(layout.passW, t.Space.Rel.Atomic, false, func() {
+						tblOrDash(hasRatio, func() {
+							rateW := max(float32(72), tabularSampleWidth("120 / 120", t.Type.Caption, 600))
+							colorDot(6, dotColor)
+							capTxt(reportRate(r.Quality.StudioCounts), t.Color.FgPrimary, tnumSingle, style.Width(rateW), noShrink)
+							reportRatioBar(ratio, max(20, layout.passW-rateW-18), 4, dotColor)
+						})
 					})
-					ui.Row().Style(style.Width(layout.throughputW), style.NoShrink(true), style.Justify(style.End), style.Align(style.Center)).Children(func() {
-						if speed != nil {
-							renderSpeedTokens(reportDecimal(*speed), 600)
-						} else {
-							tertiaryCaption("—")
-						}
+					tblColRow(layout.throughputW, 0, true, func() { tblOrDash(speed != nil, func() { renderSpeedTokens(reportDecimal(*speed), 600) }) })
+					tblColRow(layout.memoryW, 0, true, func() {
+						tblOrDash(r.PeakRSSBytes != nil, func() { captionNum(tblGiB(*r.PeakRSSBytes)).Style(style.SingleLine(true)) })
 					})
-					ui.Row().Style(style.Width(layout.memoryW), style.NoShrink(true), style.Justify(style.End)).Children(func() {
-						if r.PeakRSSBytes != nil {
-							captionNum(fmt.Sprintf("%.2f GiB", *r.PeakRSSBytes/(1<<30))).Style(style.SingleLine(true))
-						} else {
-							tertiaryCaption("—")
-						}
-					})
-					ui.Row().Style(style.Width(layout.actionsW), style.NoShrink(true), style.Justify(style.End), style.PaddingEnd(t.Space.Inset.NestedY)).Children(func() {
-						design.Icon(remixicon.ChevronRight).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
-					})
+					tblColRow(layout.actionsW, 0, true, func() { svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary) }, style.PaddingEnd(t.Space.Inset.NestedY))
 				})
 			}
 		})
@@ -1296,7 +1007,6 @@ type sweepTableLayout struct {
 	compact                                                   bool
 	padX, colGap, idxW, statusW, passW, speedW, memW, toggleW float32
 }
-
 type sweepTableSectionSpec struct {
 	rec      core.SweepRecord
 	kind     sweepTableKind
@@ -1310,11 +1020,9 @@ type sweepTableSectionSpec struct {
 func sweepExcludeSummary(it core.SweepItem) string {
 	return sweepPlanExcludeDetail(it.Status, it.Reason, it.EstimatedGB, it.AvailableGB)
 }
-
 func formatSweepSmokeThresholdPct(rec core.SweepRecord) string {
 	return strconv.FormatFloat(math.Round(pick(rec.SmokeMinPassRate > 0, rec.SmokeMinPassRate, core.SweepDefaultSmokeMinPassRate)*1000)/10, 'f', -1, 64)
 }
-
 func sweepSmokeSummaryText(rec core.SweepRecord, it core.SweepItem) string {
 	threshold := formatSweepSmokeThresholdPct(rec)
 	hasMetrics := it.SmokeMetrics != nil && it.SmokeMetrics.Passed != nil && it.SmokeMetrics.Valid != nil && *it.SmokeMetrics.Valid > 0
@@ -1329,117 +1037,72 @@ func sweepSmokeSummaryText(rec core.SweepRecord, it core.SweepItem) string {
 	}
 	return ""
 }
-
 func formatSweepPairedFlips(pf *tuning.PairedFlips) string {
 	if pf == nil || (pf.NewPass == 0 && pf.NewFail == 0) {
 		return ""
 	}
 	return fmt.Sprintf("+%d / -%d", pf.NewPass, pf.NewFail)
 }
-
 func sweepPairedFlipsColor(pf *tuning.PairedFlips) style.Color {
 	if pf == nil {
 		return design.TokensOf().Color.FgTertiary
 	}
-	if pf.NewFail > 0 {
-		return design.StateScale(pick(pf.NetDelta < 0, design.StateDanger, design.StateWarning)).Fg
-	}
-	return design.StateScale(design.StateSuccess).Fg
+	return design.StateScale(pick(pf.NewFail > 0, pick(pf.NetDelta < 0, design.StateDanger, design.StateWarning), design.StateSuccess)).Fg
 }
-
 func renderSweepTuningBadges(it core.SweepItem) {
-	if it.Lossy {
-		badge(tr("sweep.result.lossy"), design.StateWarning, badgeOptions{Size: design.SizeSM, Style: badgeOutline})
-	}
-	if it.ParamMismatchCount > 0 {
+	emitIf(it.Lossy, func() { smBadge(tr("sweep.result.lossy"), design.StateWarning, badgeOutline) })
+	emitIf(it.ParamMismatchCount > 0, func() {
 		badge(tr("sweep.result.param_mismatch"), design.StateDanger, badgeOptions{Size: design.SizeSM})
-	}
-	if it.NoiseStatus == tuning.NoisePaused {
-		badge(tr("sweep.result.noise_paused"), design.StateDanger, badgeOptions{Size: design.SizeSM})
-	} else if it.NoiseStatus == tuning.NoiseNoisy {
-		badge(tr("sweep.result.noise_noisy"), design.StateWarning, badgeOptions{Size: design.SizeSM})
-	}
+	})
+	emitIf(it.NoiseStatus == tuning.NoisePaused || it.NoiseStatus == tuning.NoiseNoisy, func() {
+		paused := it.NoiseStatus == tuning.NoisePaused
+		badge(tr(pick(paused, "sweep.result.noise_paused", "sweep.result.noise_noisy")), pick(paused, design.StateDanger, design.StateWarning), badgeOptions{Size: design.SizeSM})
+	})
 }
-
 func sweepStatusWarningFlags(rec core.SweepRecord, it core.SweepItem) []string {
-	var flags []string
-	if it.Exclusivity == core.ExclusivityExternal {
-		flags = append(flags, tr("sweep.result.interfered"))
-	}
-	if it.Lossy {
-		flags = append(flags, tr("sweep.result.lossy"))
-	}
-	if it.ParamMismatchCount > 0 {
-		flags = append(flags, tr("sweep.result.param_mismatch"))
-	}
-	if it.NoiseStatus == tuning.NoisePaused {
-		flags = append(flags, tr("sweep.result.noise_paused"))
-	} else if it.NoiseStatus == tuning.NoiseNoisy {
-		flags = append(flags, tr("sweep.result.noise_noisy"))
-	}
-	if core.SweepUnranked(it, core.SweepDisplayMetric(rec)) {
-		flags = append(flags, tr("sweep.result.unranked"))
-	} else if sweepBelowFloor(rec, it) {
-		flags = append(flags, tr("sweep.result.below_floor"))
-	}
-	return flags
+	return appendNonEmpty(nil,
+		pick(it.Exclusivity == core.ExclusivityExternal, tr("sweep.result.interfered"), ""),
+		pick(it.Lossy, tr("sweep.result.lossy"), ""),
+		pick(it.ParamMismatchCount > 0, tr("sweep.result.param_mismatch"), ""),
+		pick(it.NoiseStatus == tuning.NoisePaused, tr("sweep.result.noise_paused"), pick(it.NoiseStatus == tuning.NoiseNoisy, tr("sweep.result.noise_noisy"), "")),
+		pick(core.SweepUnranked(it, core.SweepDisplayMetric(rec)), tr("sweep.result.unranked"), pick(sweepBelowFloor(rec, it), tr("sweep.result.below_floor"), "")),
+	)
 }
-
 func (s *viewState) computeSweepTableLayout() sweepTableLayout {
 	c, t := ui.Current(), design.TokensOf()
 	padX, colGap, rem, badgeFont := t.Card.Padding, t.Space.Rel.Tight, c.Theme().Rem(1), c.Theme().Rem(.86)
 	roundW := func(floor, mult float32) float32 { return max(floor, float32(math.Round(float64(rem*mult)))) }
 	idxW := max(roundW(42, 3.4), tabularSampleWidth("#999", t.Type.Caption, 700)+18)
 	var maxSt float32
-	for _, st := range []string{core.SweepItemRunning, core.SweepItemDone, core.SweepItemFailed, core.SweepItemExcluded, core.SweepItemSkipped, core.SweepItemSmokeBlocked, core.SweepItemPending} {
+	for _, st := range [7]string{core.SweepItemRunning, core.SweepItemDone, core.SweepItemFailed, core.SweepItemExcluded, core.SweepItemSkipped, core.SweepItemSmokeBlocked, core.SweepItemPending} {
 		maxSt = max(maxSt, tabularSampleWidth(sweepItemStatusLabelFor(st), badgeFont, 400))
 	}
 	statusW := max(roundW(96, 7.6), maxSt+max(t.Space.Rel.Tight*2+6, 12+t.Space.Rel.Atomic+4)+tabularSampleWidth("+9", badgeFont, 400)+t.Space.Inset.MicroX*2+t.Space.Rel.Atomic+2)
 	passW := max(roundW(120, 9.6), 20+tabularSampleWidth("100.0%", t.Type.Caption, 600)+tabularSampleWidth("1000/1000", t.Type.ShellLabel, 400))
-	speedW := max(roundW(112, 9.0), tabularSampleWidth("1024.00 tok/s", t.Type.Caption, 700)+4)
-	memW, toggleW := max(roundW(88, 7.2), tabularSampleWidth("1024.00 GiB", t.Type.Caption, 400)+4), float32(28)
+	speedW, memW, toggleW := max(roundW(112, 9.0), tabularSampleWidth("1024.00 tok/s", t.Type.Caption, 700)+4), max(roundW(88, 7.2), tabularSampleWidth("1024.00 GiB", t.Type.Caption, 400)+4), float32(28)
 	availW := c.Size().Get().Width
 	if availW > 0 {
-		if s.shell != nil && s.shell.LeftExpanded() {
-			availW -= reportTableSidebarW
-		}
-		availW -= 2*t.Space.Inset.Page + 2*padX
+		availW -= pick(s.shell != nil && s.shell.LeftExpanded(), reportTableSidebarW, float32(0)) + 2*t.Space.Inset.Page + 2*padX
 	}
-	compact := c.Preferences().TextScale > 1 || (availW > 0 && availW-(idxW+statusW+passW+speedW+memW+toggleW+6*colGap) < 220*fontScaleFactor())
-	return sweepTableLayout{compact, padX, colGap, idxW, statusW, passW, speedW, memW, toggleW}
+	return sweepTableLayout{c.Preferences().TextScale > 1 || (availW > 0 && availW-(idxW+statusW+passW+speedW+memW+toggleW+6*colGap) < 220*fontScaleFactor()), padX, colGap, idxW, statusW, passW, speedW, memW, toggleW}
 }
-
 func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
 	t, r, layout := design.TokensOf(), s.sweepResultUI(), s.computeSweepTableLayout()
-	if spec.table.Selected == nil {
-		idx := -1
-		spec.table.Selected = &idx
-	}
-	if spec.table.selectedKey == nil && !r.dismissedAutoExpand[spec.kind] && (spec.rec.Recommendation == nil || spec.rec.Recommendation.Index == nil) && spec.rec.State != core.SweepStateRunning {
-		for _, it := range spec.items {
-			if it.Status == core.SweepItemFailed {
-				spec.table.selectedKey = it.Index
-				break
-			}
+	emitIf(spec.table.Selected == nil, func() { idx := -1; spec.table.Selected = &idx })
+	emitIf(spec.table.selectedKey == nil && !r.dismissedAutoExpand[spec.kind] && (spec.rec.Recommendation == nil || spec.rec.Recommendation.Index == nil) && spec.rec.State != core.SweepStateRunning, func() {
+		if idx := slices.IndexFunc(spec.items, func(it core.SweepItem) bool { return it.Status == core.SweepItemFailed }); idx >= 0 {
+			spec.table.selectedKey = spec.items[idx].Index
 		}
-	}
-	*spec.table.Selected = -1
-	if spec.table.selectedKey != nil {
-		for i, it := range spec.items {
-			if it.Index == spec.table.selectedKey {
-				*spec.table.Selected = i
-				break
-			}
-		}
-	}
+	})
+	*spec.table.Selected = pick(spec.table.selectedKey != nil, slices.IndexFunc(spec.items, func(it core.SweepItem) bool { return it.Index == spec.table.selectedKey }), -1)
 	idColTitle := pick(spec.kind == sweepTableRound1, tr("common.col.model_engine"), pick(spec.kind == sweepTableRound2, tr("sweep.table.col.combo_params"), tr("sweep.table.col.config")))
 	renderPassVal := func(pass sweepPassRateDisplay) {
 		ui.Row().Style(style.Align(style.Baseline), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.NoShrink(true), style.AlignSelf(style.Center), style.Background(pass.dot))
-			hoverTooltipIfTruncated(ui.Text(pass.primary).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true)), pass.primary, pass.primary, t.Type.Caption, 600)
-			if pass.counts != "" {
-				hoverTooltipIfTruncated(ui.Text(pass.counts).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true)), pass.counts, pass.counts, t.Type.ShellLabel, 400)
-			}
+			colorDot(6, pass.dot).Style(style.AlignSelf(style.Center))
+			hoverTooltipIfTruncated(capTxt(pass.primary, t.Color.FgPrimary, style.FontWeight(600), tnumSingle, style.MinWidth(0)), pass.primary, pass.primary, t.Type.Caption, 600)
+			emitIf(pass.counts != "", func() {
+				hoverTooltipIfTruncated(shellTxt(pass.counts, t.Color.FgTertiary, tnumSingle, style.MinWidth(0)), pass.counts, pass.counts, t.Type.ShellLabel, 400)
+			})
 		})
 	}
 	renderSpeed := func(it core.SweepItem, speedStr string, winner bool, normalW int) {
@@ -1452,104 +1115,64 @@ func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
 		case sweepBelowFloor(spec.rec, it):
 			w, col = 600, design.StateScale(design.StateWarning).Fg
 		}
-		el := ui.Text(speedStr).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Weight(w)), style.FontFeatures("tnum"), style.TextColor(col), style.MinWidth(0), style.SingleLine(true))
-		if speedStr != "—" {
-			hoverTooltipIfTruncated(el, speedStr, speedStr, t.Type.Caption, w)
-		}
+		el := capTxt(speedStr, col, style.FontWeight(style.Weight(w)), tnumSingle, style.MinWidth(0))
+		emitIf(speedStr != "—", func() { hoverTooltipIfTruncated(el, speedStr, speedStr, t.Type.Caption, w) })
 	}
 	vStack(t.Space.Rel.Tight, func() {
 		hWrap(t.Space.Rel.Tight, func() {
-			ui.Row().Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-				if spec.icon != nil {
-					design.Icon(spec.icon).Style(style.Width(15), style.Height(15), style.TextColor(t.Color.FgSecondary), style.NoShrink(true)).Role(ui.RoleNone)
-				}
-				design.TooltipIfTruncated(ui.Text(spec.title).Style(style.FontWeight(600), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true)), spec.title, spec.title, t.Type.Section, true)
-			})
+			hCenter(t.Space.Rel.Tight, func() {
+				emitIf(spec.icon != nil, func() { svgGlyph(spec.icon, 15, t.Color.FgSecondary) })
+				tipTrunc(txtOf(spec.title, t.Type.Section, t.Color.FgPrimary, style.FontWeight(600), singleMin0), spec.title, t.Type.Section, true)
+			}).Style(style.MinWidth(0), maxFill)
 			smBadge(fmt.Sprintf("%d", len(spec.items)), design.StateNeutral, badgeSoft)
-			if spec.kind == sweepTableRound1 && len(spec.promoted) > 0 {
+			emitIf(spec.kind == sweepTableRound1 && len(spec.promoted) > 0, func() {
 				smBadge(trf("sweep.combo.promoted_count", "count", len(spec.promoted)), design.StateSuccess, badgeOutline)
-			}
-			if layout.compact {
+			})
+			emitIf(layout.compact, func() {
 				ui.Spacer()
-				ui.Text(sweepSpeedTitleFor(core.SweepDisplayMetric(spec.rec))).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.NoShrink(true), style.SingleLine(true))
-			}
+				shellTxt(sweepSpeedTitleFor(core.SweepDisplayMetric(spec.rec)), t.Color.FgTertiary, singleEnd)
+			})
 		})
-		tableCard := design.ApplyMaterial(ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), design.MaterialCard)
-		if !layout.compact {
-			tableCard.Role(ui.RoleTable).Label(spec.title)
-		}
+		tableCard := design.ApplyMaterial(ui.Column().Style(fillMin0, style.Gap(0), style.Overflow(style.Clip)), design.MaterialCard)
+		emitIf(!layout.compact, func() { tableCard.Role(ui.RoleTable).Label(spec.title) })
 		rowEls := make([]ui.Element, len(spec.items))
 		tableCard.Children(func() {
-			if !layout.compact {
+			emitIf(!layout.compact, func() {
 				flexTableHeader(layout.padX, layout.colGap, true, []flexTableCol{
 					{Title: "#", Width: layout.idxW}, {Title: idColTitle}, {Title: tr("common.status"), Width: layout.statusW},
-					{Title: tr("common.metric.pass_rate"), Width: layout.passW},
-					{Title: sweepSpeedTitleFor(core.SweepDisplayMetric(spec.rec)), Width: layout.speedW, Right: true},
+					{Title: tr("common.metric.pass_rate"), Width: layout.passW}, {Title: sweepSpeedTitleFor(core.SweepDisplayMetric(spec.rec)), Width: layout.speedW, Right: true},
 					{Title: tr("sweep.table.col.peak_memory"), Width: layout.memW, Right: true}, {Width: layout.toggleW},
 				})
 				cardDivider()
-			}
+			})
 			for i, item := range spec.items {
 				rowIdx, it := i, item
-				if rowIdx > 0 {
-					cardDivider()
-				}
+				emitIf(rowIdx > 0, func() { cardDivider() })
 				selected, winner, excluded := *spec.table.Selected == rowIdx, sweepIsRecommendedItem(spec.rec, it.Index), it.Status == core.SweepItemExcluded
 				vStack(0, func() {
 					restBg := pick(selected, t.Color.AccentSelection, pick(winner, design.StateScale(design.StateSuccess).SubtleBg.Alpha(.38), pick(it.Status == core.SweepItemRunning, t.Color.Active.SubtleBg.Alpha(.32), style.Transparent)))
-					rowAttrs := []style.Attr{
-						style.Width(style.Fill), style.MinHeight(max(float32(48), captionLineHeight()+28)),
+					ui.Row().Style(wFill, style.MinHeight(max(float32(48), captionLineHeight()+28)),
 						style.Align(pick(layout.compact, style.Start, style.Center)), style.Gap(layout.colGap),
-						style.Padding(t.Space.Inset.NestedX, layout.padX), sizeHeightTransition(), style.Background(restBg), style.Pressed(style.Background(t.Color.SurfacePressed)),
-					}
-					if !selected {
-						rowAttrs = append(rowAttrs, style.Hover(style.Background(t.Color.SurfaceHover)))
-					}
-					ui.Row().Style(rowAttrs...).Children(func() {
-						rowKey := fmt.Sprintf("sweep-row-%s-%d", spec.rec.ID, it.Index)
-						var mainBtn ui.Element
-						if layout.compact {
-							mainBtn = ui.Column().Key(rowKey).Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Role(ui.RoleButton)
-						} else {
-							mainBtn = ui.Row().Key(rowKey).Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(layout.colGap)).Role(ui.RoleRow)
-						}
-						selectRow := func() { *spec.table.Selected, spec.table.selectedKey = rowIdx, it.Index; s.notify() }
+						style.Padding(t.Space.Inset.NestedX, layout.padX), sizeHeightTransition(), style.Background(restBg),
+						style.Pressed(style.Background(t.Color.SurfacePressed)), styleIf(!selected, style.Hover(style.Background(t.Color.SurfaceHover))),
+					).Children(func() {
+						mainBtn := tblFlexEntry(layout.compact, fmt.Sprintf("sweep-row-%s-%d", spec.rec.ID, it.Index), t.Space.Rel.Tight, layout.colGap).Role(pick(layout.compact, ui.RoleButton, ui.RoleRow))
+						selectRow := s.withNotify(func() { *spec.table.Selected, spec.table.selectedKey = rowIdx, it.Index })
 						mainBtn.Focusable().Label(fmt.Sprintf("#%d", it.Index+1)).AccessSelected(selected).OnClick(selectRow).OnShortcut(0, ui.KeyEnter, selectRow)
-						if selected {
-							mainBtn.Ref(&spec.table.focus)
-						}
+						emitIf(selected, func() { mainBtn.Ref(&spec.table.focus) })
 						var rowTips []string
 						renderIdx := func(w float32, asCell bool) {
 							lbl, sc := fmt.Sprintf("#%d", it.Index+1), design.StateScale(design.StateSuccess)
-							a := []style.Attr{style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.NoShrink(true)}
-							if w > 0 {
-								a = append(a, style.Width(w))
-							}
-							box := ui.Row().Style(a...)
-							if asCell {
-								box.Role(ui.RoleCell)
-							}
-							box.Children(func() {
-								ui.Box().Style(style.Width(11), style.Height(11), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-									if winner {
-										design.Icon(remixicon.Star).Style(style.Width(11), style.Height(11), style.TextColor(sc.Fg)).Role(ui.RoleNone)
-									}
-								})
-								ui.Box().Style(style.MinWidth(boldStableWidth(lbl, t.Type.Caption)), style.NoShrink(true)).Children(func() {
-									ui.Text(lbl).Style(style.FontWeight(pick(winner, style.Bold, style.Weight(400))), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(pick(winner, sc.Fg, pick(excluded, t.Color.FgTertiary, t.Color.FgSecondary))), style.SingleLine(true))
-								})
-							})
+							box := hShrink(t.Space.Rel.Atomic, func() {
+								centeredSlot(11, 11, func() { emitIf(winner, func() { svgGlyph(remixicon.Star, 11, sc.Fg) }) })
+								boxOf(func() {
+									capTxt(lbl, pick(winner, sc.Fg, pick(excluded, t.Color.FgTertiary, t.Color.FgSecondary)), style.FontWeight(pick(winner, style.Bold, style.Weight(400))), tnumSingle)
+								}, style.MinWidth(boldStableWidth(lbl, t.Type.Caption)), noShrink)
+							}).Style(styleIf(w > 0, style.Width(w)))
+							emitIf(asCell, func() { box.Role(ui.RoleCell) })
 						}
 						renderStatus := func(w float32, asCell bool) {
-							a := []style.Attr{style.NoShrink(true), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Align(style.Center), style.Wrap(true)}
-							if w > 0 {
-								a = append(a, style.Width(w))
-							}
-							rw := ui.Row().Style(a...)
-							if asCell {
-								rw.Role(ui.RoleCell)
-							}
-							rw.Children(func() {
+							rw := rowOf(t.Space.Rel.Atomic, func() {
 								badge(sweepItemStatusLabelFor(it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: spec.rec.State == core.SweepStateRunning && it.Status == core.SweepItemRunning})
 								if flags := sweepStatusWarningFlags(spec.rec, it); len(flags) > 0 {
 									tip := strings.Join(flags, tr("common.list_separator"))
@@ -1557,78 +1180,69 @@ func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
 										chip.Label(fmt.Sprintf("+%d · %s", len(flags), tip))
 									}
 								}
-							})
+							}, noShrink, style.MinWidth(0), style.Wrap(true), styleIf(w > 0, style.Width(w)))
+							emitIf(asCell, func() { rw.Role(ui.RoleCell) })
 						}
 						renderReasons := func() {
-							for _, reason := range []string{sweepExcludeSummary(it), pick(it.Status == core.SweepItemSmokeBlocked, sweepSmokeSummaryText(spec.rec, it), "")} {
-								if reason != "" {
-									appendTruncatedTip(&rowTips, tertiaryCaption(reason).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle(), reason, t.Type.Caption, 400)
-								}
+							for _, reason := range [2]string{sweepExcludeSummary(it), pick(it.Status == core.SweepItemSmokeBlocked, sweepSmokeSummaryText(spec.rec, it), "")} {
+								emitIf(reason != "", func() {
+									appendTruncatedTip(&rowTips, tertiaryCaption(reason).Style(singleMin0).TruncateMiddle(), reason, t.Type.Caption, 400)
+								})
 							}
 						}
 						renderIdentity := func(asCell bool) {
 							titleFg, subFg := pick(excluded, t.Color.FgTertiary, t.Color.FgPrimary), pick(excluded, t.Color.FgTertiary, t.Color.FgSecondary)
 							if spec.kind != sweepTableRound1 && spec.kind != sweepTableRound2 {
-								cell := ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic))
-								if asCell {
-									cell.Role(ui.RoleCell)
-								}
-								cell.Children(func() {
+								cell := vGrow(t.Space.Rel.Atomic, func() {
 									hWrap(t.Space.Rel.Tight, func() { renderSweepParamChipsOn(spec.rec, it, excluded, selected) })
 									renderReasons()
 								})
+								emitIf(asCell, func() { cell.Role(ui.RoleCell) })
 								return
 							}
-							cell := ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
-							if asCell {
-								cell.Role(ui.RoleCell)
-							}
-							cell.Children(func() {
+							cell := rowOf(t.Space.Rel.Tight, func() {
 								modelIconBox(s.modelIconHint(it.Request.Model), 28, t.Radius.SM)
 								vGrow(t.Space.Rel.Atomic, func() {
-									hRow(t.Space.Rel.Tight, func() {
-										appendTruncatedTip(&rowTips, ui.Text(it.Request.Model).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(titleFg), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle(), it.Request.Model, t.Type.Body, 600)
-										if spec.kind == sweepTableRound1 && slices.Contains(spec.promoted, it.Index) {
-											smBadge(tr("sweep.combo.promoted"), design.StateSuccess, badgeOutline)
-										}
-									}).Style(style.MinWidth(0))
-									if spec.kind == sweepTableRound2 {
+									fillRow(t.Space.Rel.Tight, func() {
+										appendTruncatedTip(&rowTips, bodyTxt(it.Request.Model, titleFg, style.FontWeight(600), singleMin0, style.Shrink(1)).TruncateMiddle(), it.Request.Model, t.Type.Body, 600)
+										emitIf(spec.kind == sweepTableRound1 && slices.Contains(spec.promoted, it.Index), func() { smBadge(tr("sweep.combo.promoted"), design.StateSuccess, badgeOutline) })
+									})
+									emitIf(spec.kind == sweepTableRound2, func() {
 										hWrap(t.Space.Rel.Atomic, func() { renderSweepParamChipsOn(spec.rec, it, excluded, selected) })
-									}
+									})
 									isR2 := spec.kind == sweepTableRound2
 									iconSz, engSz, engFg := pick(isR2, float32(11), float32(12)), pick(isR2, t.Type.ShellLabel, t.Type.Caption), pick(isR2, t.Color.FgTertiary, subFg)
-									hRow(t.Space.Rel.Atomic, func() {
+									fillRow(t.Space.Rel.Atomic, func() {
 										renderBrandEngineIcon(s.engineIconHint(it.Request.Engine), iconSz, engFg)
-										appendTruncatedTip(&rowTips, ui.Text(it.Request.Engine).Style(style.FontSize(engSz), style.TextColor(engFg), style.MinWidth(0), style.Shrink(1), style.SingleLine(true)).TruncateMiddle(), it.Request.Engine, engSz, 400)
-									}).Style(style.MinWidth(0))
+										appendTruncatedTip(&rowTips, txtOf(it.Request.Engine, engSz, engFg, singleMin0, style.Shrink(1)).TruncateMiddle(), it.Request.Engine, engSz, 400)
+									})
 									renderReasons()
 								})
-							})
+							}, growMin0)
+							emitIf(asCell, func() { cell.Role(ui.RoleCell) })
 						}
 						pass, flips := summarizeSweepPassRate(it.Metrics), formatSweepPairedFlips(it.PairedFlips)
 						speedStr, memStr := formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(spec.rec)), formatSweepPeakMemory(it.Metrics)
+						renderFlips := func(withTip bool) {
+							emitIf(flips != "", func() {
+								el := shellTxt(flips, sweepPairedFlipsColor(it.PairedFlips), tnumSingle, style.MinWidth(0))
+								emitIf(withTip, func() { hoverTooltipIfTruncated(el, flips, flips, t.Type.ShellLabel, 400) })
+							})
+						}
 						mainBtn.Children(func() {
 							if layout.compact {
-								hRow(layout.colGap, func() { renderIdx(0, false); renderIdentity(false); renderStatus(0, false) }).Style(style.MinWidth(0))
+								fillRow(layout.colGap, func() { renderIdx(0, false); renderIdentity(false); renderStatus(0, false) })
 								collapseReveal(fmt.Sprintf("sweep-compact-metrics-%s-%d", spec.rec.ID, it.Index), pass.hasValue || speedStr != "—" || memStr != "—", 0, func() {
 									hWrap(t.Space.Rel.Group, func() {
-										if pass.hasValue {
+										emitIf(pass.hasValue, func() {
 											hCenter(t.Space.Rel.Atomic, func() {
 												renderPassVal(pass)
-												if flips != "" {
-													ui.Text(flips).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(sweepPairedFlipsColor(it.PairedFlips)), style.MinWidth(0), style.SingleLine(true))
-												}
-												if pass.complete {
-													reportRatioBar(pass.ratio, 44, 4, pass.dot)
-												}
+												renderFlips(false)
+												emitIf(pass.complete, func() { reportRatioBar(pass.ratio, 44, 4, pass.dot) })
 											})
-										}
-										if speedStr != "—" {
-											renderSpeed(it, speedStr, winner, 600)
-										}
-										if memStr != "—" {
-											captionNum(memStr).Style(style.SingleLine(true))
-										}
+										})
+										emitIf(speedStr != "—", func() { renderSpeed(it, speedStr, winner, 600) })
+										emitIf(memStr != "—", func() { captionNum(memStr).Style(style.SingleLine(true)) })
 									}).Style(style.MinHeight(captionLineHeight()))
 								})
 								return
@@ -1637,54 +1251,34 @@ func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
 							renderIdentity(true)
 							renderStatus(layout.statusW, true)
 							lineH := captionLineHeight()
-							ui.Column().Role(ui.RoleCell).Style(style.Width(layout.passW), style.MinHeight(lineH+8), style.NoShrink(true), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Justify(style.Center)).Children(func() {
-								ui.Row().Style(style.MinHeight(lineH), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-									if pass.hasValue {
-										renderPassVal(pass)
-									} else {
-										tertiaryCaption("—").Style(style.SingleLine(true))
-									}
-								})
-								if flips != "" {
-									hoverTooltipIfTruncated(ui.Text(flips).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(sweepPairedFlipsColor(it.PairedFlips)), style.MinWidth(0), style.SingleLine(true)), flips, flips, t.Type.ShellLabel, 400)
-								}
-								ui.Box().Style(style.Width(style.Fill), style.Height(4)).Children(func() {
-									if pass.hasValue && pass.complete {
-										miniProgressBar(pass.ratio, pass.dot, 92)
-									}
-								})
-							})
-							ui.Row().Role(ui.RoleCell).Style(style.Width(layout.speedW), style.NoShrink(true), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center)).Children(func() { renderSpeed(it, speedStr, winner, 500) })
-							ui.Row().Role(ui.RoleCell).Style(style.Width(layout.memW), style.NoShrink(true), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center)).Children(func() {
-								el := ui.Text(memStr).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(pick(memStr == "—", t.Color.FgTertiary, t.Color.FgSecondary)), style.SingleLine(true))
-								if memStr != "—" {
-									hoverTooltipIfTruncated(el, memStr, memStr, t.Type.Caption, 400)
-								}
-							})
+							tblColStack(layout.passW, t.Space.Rel.Atomic, func() {
+								rowOf(t.Space.Rel.Atomic, func() { tblOrDash(pass.hasValue, func() { renderPassVal(pass) }) }, style.MinHeight(lineH), style.MinWidth(0))
+								renderFlips(true)
+								boxOf(func() { emitIf(pass.hasValue && pass.complete, func() { miniProgressBar(pass.ratio, pass.dot, 92) }) }, wFill, style.Height(4))
+							}, style.MinHeight(lineH+8), style.Justify(style.Center)).Role(ui.RoleCell)
+							tblColRow(layout.speedW, 0, true, func() { renderSpeed(it, speedStr, winner, 500) }).Role(ui.RoleCell)
+							tblColRow(layout.memW, 0, true, func() {
+								el := capTxt(memStr, pick(memStr == "—", t.Color.FgTertiary, t.Color.FgSecondary), tnumSingle)
+								emitIf(memStr != "—", func() { hoverTooltipIfTruncated(el, memStr, memStr, t.Type.Caption, 400) })
+							}).Role(ui.RoleCell)
 						})
-						if len(rowTips) > 0 {
-							design.Tooltip(mainBtn, strings.Join(rowTips, " · "))
-						}
+						emitIf(len(rowTips) > 0, func() { design.Tooltip(mainBtn, strings.Join(rowTips, " · ")) })
 						rowEls[rowIdx] = mainBtn
-						toggleBtn := ui.ButtonBase().Key(fmt.Sprintf("sweep-row-toggle-%s-%d", spec.rec.ID, it.Index)).
-							Style(style.Width(layout.toggleW), style.Height(layout.toggleW), style.NoShrink(true), style.Radius(t.Radius.Control), style.Align(style.Center), style.Justify(style.Center)).
-							Label(trf(pick(selected, "sweep.action.collapse_row", "sweep.action.expand_row"), "index", it.Index+1)).Expanded(selected)
-						applyHoverPressBg(toggleBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-						toggleBtn.OnClick(func() {
+						applyHoverPressBg(ui.ButtonBase().Key(fmt.Sprintf("sweep-row-toggle-%s-%d", spec.rec.ID, it.Index)).
+							Style(style.Width(layout.toggleW), style.Height(layout.toggleW), noShrink, style.Radius(t.Radius.Control), centerXY).
+							Label(trf(pick(selected, "sweep.action.collapse_row", "sweep.action.expand_row"), "index", it.Index+1)).Expanded(selected),
+							style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).OnClick(notifyClick(func() {
 							if *spec.table.Selected == rowIdx {
 								*spec.table.Selected, spec.table.selectedKey = -1, nil
 								setMap(&r.dismissedAutoExpand, spec.kind, true)
 							} else {
 								*spec.table.Selected, spec.table.selectedKey = rowIdx, it.Index
 							}
-							notifyActiveView()
-						}).Children(func() {
-							design.Icon(pick(selected, remixicon.ChevronUp, remixicon.ChevronDown)).Style(style.Width(14), style.Height(14), style.TextColor(pick(selected, t.Color.FgPrimary, t.Color.FgTertiary))).Role(ui.RoleNone)
+						})).Children(func() {
+							svgGlyph(pick(selected, remixicon.ChevronUp, remixicon.ChevronDown), 14, pick(selected, t.Color.FgPrimary, t.Color.FgTertiary))
 						})
 					})
-					collapseReveal(fmt.Sprintf("sweep-detail-wrap-%s-%d", spec.rec.ID, it.Index), selected, 0, func() {
-						s.renderSweepItemDetail(spec.rec, it, r, spec.table, layout)
-					})
+					collapseReveal(fmt.Sprintf("sweep-detail-wrap-%s-%d", spec.rec.ID, it.Index), selected, 0, func() { s.renderSweepItemDetail(spec.rec, it, r, spec.table, layout) })
 				}).Key(fmt.Sprintf("sweep-row-wrap-%s-%d", spec.rec.ID, it.Index)).Style(style.MinWidth(0))
 			}
 		})

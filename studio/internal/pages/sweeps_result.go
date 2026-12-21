@@ -27,7 +27,7 @@ type (
 		openedID, returnReportRef, saveNameDraft, saveError, continueConfirmID, continuingID, cancellingID string
 		returnToHistory, returnToReports, recommendCmdExpanded, saveConfirmOverwrite                       bool
 		returnReportsTab, returnReportRun, revealItemIndex, saveItemIndex                                  int
-		loadError                                                                                          *core.ApiError
+		loadError                                                                                          *swpAE
 		table, table2                                                                                      pageTableState
 		staleIDs                                                                                           map[string]bool
 		expandedCmd, expandedLog                                                                           map[int]bool
@@ -45,757 +45,518 @@ type (
 )
 
 var (
-	sweepStateKinds     = map[string]design.StateKind{core.SweepStateRunning: design.StateActive, core.SweepStateCompleted: design.StateSuccess, core.SweepStateInterrupted: design.StateWarning}
-	sweepItemStateKinds = map[string]design.StateKind{core.SweepItemRunning: design.StateActive, core.SweepItemDone: design.StateSuccess, core.SweepItemFailed: design.StateDanger, core.SweepItemExcluded: design.StateWarning, core.SweepItemSkipped: design.StateWarning, core.SweepItemSmokeBlocked: design.StateWarning}
+	swpStateKinds     = map[string]design.StateKind{core.SweepStateRunning: swpSA, core.SweepStateCompleted: swpSS, core.SweepStateInterrupted: swpSW}
+	swpItemStateKinds = map[string]design.StateKind{core.SweepItemRunning: swpSA, core.SweepItemDone: swpSS, core.SweepItemFailed: swpSD, core.SweepItemExcluded: swpSW, core.SweepItemSkipped: swpSW, core.SweepItemSmokeBlocked: swpSW}
+	swpSetRet         = func(r *sweepResultState, h, p bool, t int, f string, n int) {
+		r.returnToHistory, r.returnToReports, r.returnReportsTab, r.returnReportRef, r.returnReportRun = h, p, t, f, n
+	}
+	swpOpenRep = func(v *viewState, id, p string) {
+		emitIf(p != "", func() { v.openReport(p); v.reportReturnSweepID = id })
+	}
+	swpSetReq        = func(v *viewState, id string) { v.detailMu.Lock(); v.requestedSweepID = id; v.detailMu.Unlock() }
+	swpDetailSurface = func(t design.Tokens) s.Attr {
+		return s.Of(s.Radius(t.Radius.Control), s.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.BorderStrong)))
+	}
 )
 
-// --- State, Lifecycle, Preset & Actions ---
-func (r *sweepResultState) resetReturnAndSave() {
-	r.returnToHistory, r.returnToReports, r.returnReportsTab, r.returnReportRef, r.returnReportRun = false, false, 0, "", 0
-	r.saveItemIndex, r.saveNameDraft, r.saveConfirmOverwrite, r.saveError = -1, "", false, ""
-}
-func (vs *viewState) sweepResultUI() *sweepResultState {
-	if vs.sweepResult == nil {
-		vs.sweepResult = &sweepResultState{revealItemIndex: -1, saveItemIndex: -1, expandedCmd: map[int]bool{}, expandedLog: map[int]bool{}}
-	}
-	sweepDoIf(vs.sweepResult.expandedCmd == nil, func() { vs.sweepResult.expandedCmd = map[int]bool{} })
-	sweepDoIf(vs.sweepResult.expandedLog == nil, func() { vs.sweepResult.expandedLog = map[int]bool{} })
-	return vs.sweepResult
-}
-func (vs *viewState) openedSweepID() string {
-	return pick(vs.sweepResult != nil, func() string { return vs.sweepResult.openedID }, func() string { return "" })()
-}
-func (vs *viewState) setRequestedSweepID(id string) {
-	vs.detailMu.Lock()
-	vs.requestedSweepID = id
-	vs.detailMu.Unlock()
-}
-func (vs *viewState) openSweep(id string) {
-	if id = strings.TrimSpace(id); id == "" {
-		return
-	}
-	r := vs.sweepResultUI()
-	if r.openedID != id {
-		r.openedID, r.loadError, r.table, r.table2, r.expandedCmd, r.expandedLog, r.dismissedAutoExpand, r.recommendCmdExpanded, r.revealItemIndex = id, nil, pageTableState{}, pageTableState{}, map[int]bool{}, map[int]bool{}, nil, false, -1
-		vs.setRequestedSweepID(id)
-		r.resetReturnAndSave()
-		sweepDoIf(r.continueConfirmID != id, func() { r.continueConfirmID, r.continueConfirmServices = "", nil })
-	}
-	vs.selected, vs.benchFlowOpen, vs.benchmarksTab = "benchmarks", false, benchmarksTabTasks
-	if vs.service == nil {
-		return
-	}
-	_, wasCached := vs.findSweepRecord(id)
-	if rec, apiErr := vs.service.LoadSweep(id); apiErr == nil {
-		r.loadError = nil
-		setMap(&r.staleIDs, id, rec.State != core.SweepStateRunning && vs.service.SweepHardwareStale(rec))
-		vs.upsertSweepRecord(rec)
-	} else {
-		r.loadError = apiErr
-		vs.sweeps = slices.DeleteFunc(vs.sweeps, func(rec core.SweepRecord) bool { return rec.ID == id })
-		vs.sweepsPartial = vs.sweepsPartial || wasCached || apiErr.Code != "not_found"
+func swpEach[T any](xs []T, fn func(T)) {
+	for _, x := range xs {
+		fn(x)
 	}
 }
-func (vs *viewState) openSweepReport(sweepID, path string) {
-	sweepDoIf(path != "", func() { vs.openReport(path); vs.reportReturnSweepID = sweepID })
+func swpSlice[A, B any](xs []A, fn func(A) B) []B {
+	out := make([]B, len(xs))
+	for i, x := range xs {
+		out[i] = fn(x)
+	}
+	return out
 }
-func (vs *viewState) openSweepFromReports(sweepID, returnReportRef string) {
-	id, ref := strings.TrimSpace(sweepID), strings.TrimSpace(returnReportRef)
-	if id == "" {
-		return
-	}
-	if vs.openedReport != nil && ref != "" && vs.reportReturnSweepID == id {
-		vs.reportReturnSweepID = ""
-		vs.closeOpenedReport()
-		vs.openSweep(id)
-		return
-	}
-	prevTab, prevRun := vs.reportsTab, pick(vs.openedReport != nil && vs.openedReport.reference == ref, func() int { return vs.openedReport.run }, func() int { return 0 })()
-	vs.reportDialogOpen, vs.nodes.compareOpen, vs.nodes.comparePickerOpen, vs.historyDetailPath, vs.reportReturnSweepID = false, false, false, "", ""
-	vs.closeOpenedReport()
-	vs.openSweep(id)
-	r := vs.sweepResultUI()
-	r.returnToHistory, r.returnToReports, r.returnReportsTab, r.returnReportRef, r.returnReportRun = false, true, prevTab, ref, prevRun
+func (v *viewState) sweepResultUI() *sweepResultState {
+	emitIf(v.sweepResult == nil, func() { v.sweepResult = &sweepResultState{revealItemIndex: -1, saveItemIndex: -1} })
+	r := v.sweepResult
+	r.expandedCmd, r.expandedLog = pick(r.expandedCmd == nil, map[int]bool{}, r.expandedCmd), pick(r.expandedLog == nil, map[int]bool{}, r.expandedLog)
+	return r
 }
-func (vs *viewState) closeSweep() {
-	r := vs.sweepResult
-	if r == nil {
-		return
-	}
-	retReports, retTab, retRef, retRun := r.returnToReports, r.returnReportsTab, r.returnReportRef, r.returnReportRun
-	vs.benchmarksTab = pick(r.returnToHistory, benchmarksTabHistory, vs.benchmarksTab)
-	r.resetReturnAndSave()
-	r.openedID, r.loadError, vs.historyDetailPath = "", nil, ""
-	vs.setRequestedSweepID("")
-	if retReports {
-		vs.reportsTab = retTab
-		pick(retRef != "", func() { vs.openReportAtRun(retRef, retRun) }, func() { vs.selected = "reports" })()
+func (v *viewState) openedSweepID() string {
+	return swpMap(v.sweepResult, func(r *sweepResultState) string { return r.openedID })
+}
+func (v *viewState) openSweep(id string) {
+	if id = swpTrim(id); id != "" {
+		r := v.sweepResultUI()
+		if r.openedID != id {
+			r.openedID, r.loadError, r.table, r.table2, r.expandedCmd, r.expandedLog, r.dismissedAutoExpand, r.recommendCmdExpanded, r.revealItemIndex, r.saveItemIndex, r.saveNameDraft, r.saveConfirmOverwrite, r.saveError = id, nil, pageTableState{}, pageTableState{}, map[int]bool{}, map[int]bool{}, nil, false, -1, -1, "", false, ""
+			swpSetRet(r, false, false, 0, "", 0)
+			swpSetReq(v, id)
+			r.continueConfirmID, r.continueConfirmServices = pick(r.continueConfirmID == id, r.continueConfirmID, ""), pick(r.continueConfirmID == id, r.continueConfirmServices, nil)
+		}
+		v.selected, v.benchFlowOpen, v.benchmarksTab = "benchmarks", false, benchmarksTabTasks
+		if v.service != nil {
+			if rec, err := v.service.LoadSweep(id); err == nil {
+				r.loadError = nil
+				setMap(&r.staleIDs, id, rec.State != core.SweepStateRunning && v.service.SweepHardwareStale(rec))
+				v.upsertSweepRecord(rec)
+			} else {
+				has := func(x swpRec) bool { return x.ID == id }
+				v.sweepsPartial, r.loadError, v.sweeps = v.sweepsPartial || err.Code != "not_found" || swpAny(v.sweeps, has), err, slices.DeleteFunc(v.sweeps, has)
+			}
+		}
 	}
 }
-func (vs *viewState) upsertSweepRecord(rec core.SweepRecord) {
-	if rec.ID == "" {
-		return
+func (v *viewState) openSweepFromReports(sweepID, returnReportRef string) {
+	if id, ref := swpTrim(sweepID), swpTrim(returnReportRef); id != "" {
+		back, prevTab, prevRun := v.openedReport != nil && ref != "" && v.reportReturnSweepID == id, v.reportsTab, swpIf(v.openedReport != nil && v.openedReport.reference == ref, func() int { return v.openedReport.run })
+		v.reportDialogOpen, v.nodes.compareOpen, v.nodes.comparePickerOpen, v.historyDetailPath, v.reportReturnSweepID = back && v.reportDialogOpen, back && v.nodes.compareOpen, back && v.nodes.comparePickerOpen, pick(back, v.historyDetailPath, ""), ""
+		v.closeOpenedReport()
+		v.openSweep(id)
+		emitIf(!back, func() { swpSetRet(v.sweepResultUI(), false, true, prevTab, ref, prevRun) })
 	}
-	if i := slices.IndexFunc(vs.sweeps, func(r core.SweepRecord) bool { return r.ID == rec.ID }); i >= 0 {
-		vs.sweeps[i] = rec
-		return
+}
+func (v *viewState) closeSweep() {
+	if r := v.sweepResult; r != nil {
+		retRep, retTab, retRef, retRun := r.returnToReports, r.returnReportsTab, r.returnReportRef, r.returnReportRun
+		v.benchmarksTab, r.openedID, r.loadError, v.historyDetailPath, r.saveItemIndex, r.saveNameDraft, r.saveConfirmOverwrite, r.saveError = pick(r.returnToHistory, benchmarksTabHistory, v.benchmarksTab), "", nil, "", -1, "", false, ""
+		swpSetRet(r, false, false, 0, "", 0)
+		swpSetReq(v, "")
+		emitIf(retRep && retRef != "", func() { v.reportsTab = retTab; v.openReportAtRun(retRef, retRun) })
+		emitIf(retRep && retRef == "", func() { v.reportsTab, v.selected = retTab, "reports" })
 	}
-	vs.sweeps = append(vs.sweeps, rec)
-	slices.SortStableFunc(vs.sweeps, func(a, b core.SweepRecord) int {
-		ta, _ := time.Parse(time.RFC3339Nano, a.CreatedAt)
-		tb, _ := time.Parse(time.RFC3339Nano, b.CreatedAt)
-		return pick(ta.After(tb), -1, pick(tb.After(ta), 1, 0))
-	})
 }
-func (vs *viewState) findSweepRecord(id string) (core.SweepRecord, bool) {
-	i := slices.IndexFunc(vs.sweeps, func(r core.SweepRecord) bool { return r.ID == id })
-	return pick(i >= 0, func() core.SweepRecord { return vs.sweeps[i] }, func() core.SweepRecord { return core.SweepRecord{} })(), i >= 0
-}
-func sweepShortID(id string) string { id = strings.TrimSpace(id); return id[:min(8, len(id))] }
-func sweepDefaultPresetName(id string) string {
-	return pick(sweepShortID(id) == "", "best-config", "best-"+sweepShortID(id))
-}
-func (vs *viewState) sweepPresetExists(nodeID, model, engine, name string) bool {
-	if name = strings.TrimSpace(name); name == "" {
-		return false
+func (v *viewState) upsertSweepRecord(rec core.SweepRecord) {
+	if i := swpIdx(v.sweeps, func(r swpRec) bool { return r.ID == rec.ID }); rec.ID != "" {
+		cmpT := func(a, b swpRec) int { return swpTime(b.CreatedAt).Compare(swpTime(a.CreatedAt)) }
+		swpElse(i >= 0, func() { v.sweeps[i] = rec }, func() { v.sweeps = append(v.sweeps, rec); slices.SortStableFunc(v.sweeps, cmpT) })
 	}
-	presets := pick(vs.service != nil, func() []core.ServicePreset { return vs.service.RecentNodeServices(sweepNodeID(nodeID)) }, func() []core.ServicePreset { return vs.lookupServicePresets(model, engine) })()
-	return slices.ContainsFunc(presets, func(p core.ServicePreset) bool {
-		return p.Model == model && p.Engine == engine && strings.TrimSpace(p.PresetName) == name && sweepNodeID(p.NodeID) == sweepNodeID(nodeID)
+}
+func (v *viewState) findSweepRecord(id string) (core.SweepRecord, bool) {
+	i := swpIdx(v.sweeps, func(r swpRec) bool { return r.ID == id })
+	return swpIf(i >= 0, func() swpRec { return v.sweeps[i] }), i >= 0
+}
+func sweepShortID(id string) string { id = swpTrim(id); return id[:min(8, len(id))] }
+func (v *viewState) swpPresetExists(nodeID, m, e, name string) bool {
+	n, nid := swpTrim(name), swpNodeID(nodeID)
+	ps := swpIf(n != "", pick(v.service != nil, func() []swpSP { return v.service.RecentNodeServices(nid) }, func() []swpSP { return v.lookupServicePresets(m, e) }))
+	return n != "" && swpAny(ps, func(p swpSP) bool {
+		return p.Model == m && p.Engine == e && swpTrim(p.PresetName) == n && swpNodeID(p.NodeID) == nid
 	})
 }
 func buildSweepServicePreset(rec core.SweepRecord, it core.SweepItem, name string) (core.ServicePreset, string) {
-	trimmed, nodeID := strings.TrimSpace(name), sweepNodeID(rec.NodeID)
-	if it.Status != core.SweepItemDone || trimmed == "" {
-		return core.ServicePreset{}, l10n.TR(pick(it.Status != core.SweepItemDone, "sweep.preset.err_not_done", "sweep.preset.err_empty"))
+	trm, nid := swpTrim(name), swpNodeID(rec.NodeID)
+	cleaned, ok := core.SanitizeExtraArgs(it.Request.ExtraArgs)
+	if it.Status != core.SweepItemDone || trm == "" || !ok || pick(nid == core.LocalNodeID, core.HasForbiddenStandaloneExtraArgs(cleaned), core.HasForbiddenRemoteExtraArgs(cleaned)) {
+		return swpSP{}, l10n.TR(pick(it.Status != core.SweepItemDone, "sweep.preset.err_not_done", pick(trm == "", "sweep.preset.err_empty", "sweep.preset.err_forbidden_args")))
 	}
-	cleaned, cleanOK := core.SanitizeExtraArgs(it.Request.ExtraArgs)
-	if !cleanOK || pick(nodeID == core.LocalNodeID, core.HasForbiddenStandaloneExtraArgs(cleaned), core.HasForbiddenRemoteExtraArgs(cleaned)) {
-		return core.ServicePreset{}, l10n.TR("sweep.preset.err_forbidden_args")
-	}
-	family := cmp.Or(strings.TrimSpace(it.Family), strings.TrimSpace(rec.Family))
-	formal := it.Request.Formal && (family == "" || family == "mlx-lm")
-	cleaned = pick(formal, preparation.StripFormalMLXStandaloneArgs(cleaned), cleaned)
-	return core.ServicePreset{NodeID: nodeID, PresetName: trimmed, Model: it.Request.Model, Engine: it.Request.Engine, ContextSize: it.Request.ContextSize, GPULayers: cloneIntPtrUI(it.Request.GPULayers), Threads: cloneIntPtrUI(it.Request.Threads), ExtraArgs: slices.Clone(cleaned), Formal: formal}, ""
+	fam := cmp.Or(swpTrim(it.Family), swpTrim(rec.Family))
+	formal := it.Request.Formal && (fam == "" || fam == "mlx-lm")
+	return swpSP{NodeID: nid, PresetName: trm, Model: it.Request.Model, Engine: it.Request.Engine, ContextSize: it.Request.ContextSize, GPULayers: cloneIntPtrUI(it.Request.GPULayers), Threads: cloneIntPtrUI(it.Request.Threads), ExtraArgs: slices.Clone(pick(formal, preparation.StripFormalMLXStandaloneArgs(cleaned), cleaned)), Formal: formal}, ""
 }
-func (vs *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepItem, name string, overwrite bool) (bool, bool, string) {
-	preset, valErr := buildSweepServicePreset(rec, it, name)
-	if valErr != "" {
-		return false, false, valErr
+func (v *viewState) swpSavePreset(rec swpRec, it swpIt, name string, overwrite bool) (bool, bool, string) {
+	p, errMsg := buildSweepServicePreset(rec, it, name)
+	if errMsg != "" || (v.service == nil && !overwrite && v.swpPresetExists(p.NodeID, p.Model, p.Engine, p.PresetName)) {
+		return false, errMsg == "", errMsg
 	}
-	if vs.service == nil {
-		if vs.sweepPresetExists(preset.NodeID, preset.Model, preset.Engine, preset.PresetName) && !overwrite {
-			return false, true, ""
-		}
-		vs.upsertRecentServiceLocal(preset)
-	} else if err := vs.service.SaveNodeServicePresetChecked(preset.NodeID, preset, overwrite); err != nil {
-		var apiErr *core.ApiError
-		if errors.As(err, &apiErr) && apiErr != nil {
-			if apiErr.Code == "conflict" && apiErr.Details["reason"] == "preset_exists" {
-				return false, true, ""
-			}
-			return false, false, cmp.Or(apiErr.Message, human(apiErr.Code))
-		}
-		return false, false, l10n.TR("services.params.toast.save_failed")
+	if v.service == nil {
+		v.upsertRecentServiceLocal(p)
+	} else if err := v.service.SaveNodeServicePresetChecked(p.NodeID, p, overwrite); err != nil {
+		var ae *swpAE
+		cf := errors.As(err, &ae) && ae != nil && ae.Code == "conflict" && ae.Details["reason"] == "preset_exists"
+		return false, cf, pick(cf, "", pick(ae != nil, swpMap(ae, func(x *swpAE) string { return cmp.Or(x.Message, human(x.Code)) }), l10n.TR("services.params.toast.save_failed")))
 	} else {
-		pick(sweepNodeID(preset.NodeID) == core.LocalNodeID, func() { vs.recentServices = vs.service.RecentServices() }, func() { setMap(&vs.nodes.recentServices, preset.NodeID, vs.service.RecentNodeServices(preset.NodeID)) })()
-		vs.bumpServiceSnapshotSeq()
+		swpElse(swpNodeID(p.NodeID) == core.LocalNodeID, func() { v.recentServices = v.service.RecentServices() }, func() { setMap(&v.nodes.recentServices, p.NodeID, v.service.RecentNodeServices(p.NodeID)) })
+		v.bumpServiceSnapshotSeq()
 	}
-	vs.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
+	v.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
 	return true, false, ""
 }
-func (vs *viewState) cancelSweep(id string) {
-	if id == "" || vs.service == nil {
-		return
-	}
-	r := vs.sweepResultUI()
-	r.cancellingID = id
-	wasCont := r.continuingID == id && r.continueCancel != nil
-	sweepDoIf(wasCont, r.continueCancel)
-	run := func() {
-		e := vs.service.CancelSweep(id)
-		latest, loadErr := vs.service.LoadSweep(id)
-		vs.updateView(func() {
-			r.cancellingID = pick(r.cancellingID == id, "", r.cancellingID)
-			sweepDoIf(loadErr == nil, func() { vs.upsertSweepRecord(latest) })
-			sweepDoIf(e != nil && !(e.Code == "not_found" && wasCont), func() { vs.failure = e })
-		})
-	}
-	pick(vs.win == nil && vs.updateWindow == nil, run, func() { go func() { run(); vs.refresh(true) }() })()
-}
-func (vs *viewState) continueSweep(id string, stopRunning bool) {
-	if id == "" || vs.busy || vs.service == nil {
-		return
-	}
-	r, confirmed := vs.sweepResultUI(), ([]string)(nil)
-	sweepDoIf(stopRunning && r.continueConfirmID == id, func() {
-		confirmed, r.continueConfirmID, r.continueConfirmServices = slices.Clone(r.continueConfirmServices), "", nil
-	})
-	continueCtx, cancel := context.WithCancel(cmp.Or(vs.ctx, context.Background()))
-	r.continuingID, r.continueCancel = id, cancel
-	vs.work(func() (string, *core.ApiError) {
-		defer func() {
-			cancel()
-			vs.updateView(func() { sweepDoIf(r.continuingID == id, func() { r.continuingID, r.continueCancel = "", nil }) })
-		}()
-		rec, e := vs.service.ContinueSweep(continueCtx, id, stopRunning, confirmed...)
-		if continueCtx.Err() != nil {
-			return "", nil
+func (v *viewState) cancelSweep(id string) {
+	if id != "" && v.service != nil {
+		r := v.sweepResultUI()
+		wasCont := r.continuingID == id && r.continueCancel != nil
+		r.cancellingID = id
+		emitIf(wasCont, r.continueCancel)
+		run := func() {
+			e := v.service.CancelSweep(id)
+			latest, lErr := v.service.LoadSweep(id)
+			v.updateView(swpDo(func() { swpSet(&r.cancellingID, r.cancellingID == id, "") }, swpFn(lErr == nil, func() { v.upsertSweepRecord(latest) }), func() { swpSet(&v.failure, e != nil && !(e.Code == "not_found" && wasCont), e) }))
 		}
-		if svcs, ok := sweepConflictServices(e); ok {
-			vs.updateView(func() { r.continueConfirmID, r.continueConfirmServices = id, svcs; vs.openSweep(id) })
-			return "", nil
+		swpElse(v.win == nil && v.updateWindow == nil, run, func() { go func() { run(); v.refresh(true) }() })
+	}
+}
+func (v *viewState) continueSweep(id string, stopRunning bool) {
+	if id != "" && !v.busy && v.service != nil {
+		r, confirmed := v.sweepResultUI(), ([]string)(nil)
+		clrC := func() { r.continueConfirmID, r.continueConfirmServices = "", nil }
+		emitIf(stopRunning && r.continueConfirmID == id, swpDo(func() { confirmed = slices.Clone(r.continueConfirmServices) }, clrC))
+		cctx, cancel := context.WithCancel(cmp.Or(v.ctx, context.Background()))
+		r.continuingID, r.continueCancel = id, cancel
+		run := func() (swpRec, *swpAE, bool) {
+			rec, e := v.service.ContinueSweep(cctx, id, stopRunning, confirmed...)
+			return rec, e, cctx.Err() != nil
 		}
-		if e != nil {
-			return "", e
+		clrS := func() {
+			ok := r.continuingID == id
+			swpSet(&r.continuingID, ok, "")
+			swpSet(&r.continueCancel, ok, nil)
 		}
-		vs.updateView(func() {
-			r.continueConfirmID, r.continueConfirmServices = "", nil
-			vs.upsertSweepRecord(rec)
-			vs.openSweep(rec.ID)
-		})
-		return l10n.TR("sweep.toast.continued"), nil
-	})
+		onCf := func(svcs []string) { r.continueConfirmID, r.continueConfirmServices = id, svcs; v.openSweep(id) }
+		v.swpWorkOp("sweep.toast.continued", run, onCf, clrC, swpDo(cancel, func() { v.updateView(clrS) }))
+	}
 }
-
-// --- Status, Hardware & Param Formatting ---
-func sweepStateKind(state string) design.StateKind      { return sweepStateKinds[state] }
-func sweepItemStateKind(status string) design.StateKind { return sweepItemStateKinds[status] }
-func sweepStateLabelFor(state string) string {
-	return l10n.T(design.ContextLocale(), "sweep.state."+state)
-}
-func sweepItemStatusLabelFor(status string) string {
-	return l10n.T(design.ContextLocale(), "sweep.item.status."+status)
-}
-func sweepRecordTitle(rec core.SweepRecord) string { return sweepRecordTitleFor(rec) }
+func sweepStateKind(x string) design.StateKind     { return swpStateKinds[x] }
+func sweepItemStateKind(x string) design.StateKind { return swpItemStateKinds[x] }
+func sweepStateLabelFor(x string) string           { return tr("sweep.state." + x) }
+func sweepItemStatusLabelFor(x string) string      { return tr("sweep.item.status." + x) }
+func sweepRecordTitle(r core.SweepRecord) string   { return sweepRecordTitleFor(r) }
 func sweepItemCombo(it core.SweepItem) string      { return it.Request.Engine + " · " + it.Request.Model }
-func sweepIsRecommendedItem(rec core.SweepRecord, idx int) bool {
-	return rec.CanRecommend() && rec.Recommendation != nil && rec.Recommendation.Index != nil && *rec.Recommendation.Index == idx
+func sweepIsRecommendedItem(r core.SweepRecord, i int) bool {
+	return r.CanRecommend() && r.Recommendation != nil && r.Recommendation.Index != nil && *r.Recommendation.Index == i
 }
-func sweepBelowFloor(rec core.SweepRecord, it core.SweepItem) bool {
-	sp := core.SweepSpeedTPS(it.Metrics, core.SweepDisplayMetric(rec))
-	return it.Status == core.SweepItemDone && sp != nil && *sp < rec.SpeedFloorTPS
+func sweepBelowFloor(r core.SweepRecord, it core.SweepItem) bool {
+	sp := core.SweepSpeedTPS(it.Metrics, core.SweepDisplayMetric(r))
+	return it.Status == core.SweepItemDone && sp != nil && *sp < r.SpeedFloorTPS
 }
-func sweepRecordTitleFor(rec core.SweepRecord) string {
-	return pick(rec.IsCombo(), func() string {
-		return l10n.Tf(design.ContextLocale(), "sweep.combo.title", "engines", len(rec.Combo.Engines), "models", len(rec.Combo.Models))
-	}, func() string { return rec.Base.Model + " · " + rec.Base.Engine })()
+func sweepRecordTitleFor(r core.SweepRecord) string {
+	c := r.Combo
+	return cmp.Or(swpIf(r.IsCombo(), func() string { return trf("sweep.combo.title", "engines", len(c.Engines), "models", len(c.Models)) }), r.Base.Model+" · "+r.Base.Engine)
 }
 func sweepItemParamSummary(rec core.SweepRecord, it core.SweepItem) string {
 	if len(it.Values) == 0 {
-		return pick(rec.IsCombo(), l10n.T(design.ContextLocale(), "sweep.combo.default_params"), "")
+		return pick(rec.IsCombo(), tr("sweep.combo.default_params"), "")
 	}
-	var parts []string
-	for _, field := range core.SweepAxesForFamily(cmp.Or(it.Family, rec.Family)) {
-		if v, ok := it.Values[field]; ok {
-			parts = append(parts, sweepAxisLabelFor(field)+": "+sweepValueSummaryFor(field, v))
-		}
-	}
-	return strings.Join(parts, " · ")
+	fs := swpKeep(core.SweepAxesForFamily(cmp.Or(it.Family, rec.Family)), func(f swpF) bool { return it.Values[f] != "" })
+	return strings.Join(swpSlice(fs, func(f swpF) string { return sweepAxisLabelFor(f) + ": " + sweepValueSummaryFor(f, it.Values[f]) }), " · ")
 }
 func parseHardwareSnapshot(raw json.RawMessage) deviceObject {
-	if obj, err := parseDeviceSnapshot(raw); err == nil && len(obj) > 0 {
-		return pick(len(obj.object("hardware")) > 0, obj.object("hardware"), obj)
-	}
-	return nil
+	obj, err := parseDeviceSnapshot(raw)
+	return pick(err == nil && len(obj) > 0, pick(len(obj.object("hardware")) > 0, obj.object("hardware"), obj), nil)
 }
-func sweepDeviceBytes(raw any) (int64, bool) {
-	switch v := raw.(type) {
-	case int64:
-		return v, true
-	case float64:
-		return int64(v), true
-	case fmt.Stringer:
-		var n int64
-		_, err := fmt.Sscan(v.String(), &n)
-		return n, err == nil
-	}
-	return 0, false
+func sweepDeviceBytes(raw any) (n int64, ok bool) {
+	i, okI := raw.(int64)
+	f, okF := raw.(float64)
+	st, okS := raw.(fmt.Stringer)
+	okS = okS && swpIf(okS, func() bool { _, err := fmt.Sscan(st.String(), &n); return err == nil })
+	return pick(okI, i, pick(okF, int64(f), n)), okI || okF || okS
 }
-func sweepMachineHardwareParts(loc string, hw core.SweepHardware) []string {
-	var parts []string
+func sweepMachineHardwareParts(loc string, hw core.SweepHardware) (parts []string) {
 	if obj := parseHardwareSnapshot(hw.Hardware); len(obj) > 0 {
 		parts = appendNonEmpty(parts, obj.valueWithMissing("cpu_model", ""))
-		for _, item := range obj.object("gpu").list("devices") {
+		swpEach(obj.object("gpu").list("devices"), func(item any) {
 			g := deviceItem(item)
 			name := g.valueWithMissing("name", "")
 			b, ok := sweepDeviceBytes(g["memory_total_bytes"])
 			vram := pick(ok && b > 0, formatGiB(b)+" GiB", "")
 			parts = appendNonEmpty(parts, pick(name != "" && vram != "", name+" ("+vram+")", cmp.Or(name, pick(vram != "", l10n.Tf(loc, "sweep.hw.vram", "gib", vram), ""))))
-		}
-		if mem, ok := sweepDeviceBytes(obj["memory_total_bytes"]); ok && mem > 0 {
-			parts = append(parts, l10n.Tf(loc, "sweep.hw.ram", "gib", formatGiB(mem)))
-		}
-		parts = appendNonEmpty(parts, pick(obj.flag("apple_silicon"), l10n.T(loc, "sweep.hw.apple_silicon"), ""))
+		})
+		mem, ok := sweepDeviceBytes(obj["memory_total_bytes"])
+		parts = appendNonEmpty(parts, pick(ok && mem > 0, l10n.Tf(loc, "sweep.hw.ram", "gib", formatGiB(mem)), ""), pick(obj.flag("apple_silicon"), l10n.T(loc, "sweep.hw.apple_silicon"), ""))
 	}
-	return appendNonEmpty(parts, strings.Trim(hw.OS+"/"+hw.Arch, "/"), pick(strings.TrimSpace(hw.EngineVersion) != "", l10n.Tf(loc, "sweep.hw.engine_version", "version", strings.TrimSpace(hw.EngineVersion)), ""))
+	ev := swpTrim(hw.EngineVersion)
+	return appendNonEmpty(parts, strings.Trim(hw.OS+"/"+hw.Arch, "/"), pick(ev != "", l10n.Tf(loc, "sweep.hw.engine_version", "version", ev), ""))
 }
-func summarizeSweepPassRate(m *core.ReportCompareMetrics) sweepPassRateDisplay {
-	t := design.TokensOf()
+func swpPassParts(m *core.ReportCompareMetrics) (has, comp bool, prim, cnt string, r float64) {
 	if m == nil || (m.Passed == nil && m.Valid == nil) {
-		return sweepPassRateDisplay{primary: "—", dot: t.Color.BorderStrong}
+		return false, false, "—", "", 0
 	}
 	if m.QualityComplete != nil && *m.QualityComplete && m.Passed != nil && m.Valid != nil && *m.Valid > 0 {
-		ratio := float64(*m.Passed) / float64(*m.Valid)
-		return sweepPassRateDisplay{true, true, fmt.Sprintf("%.1f%%", ratio*100), fmt.Sprintf("%d/%d", *m.Passed, *m.Valid), max(0, min(1, ratio)), pick(ratio < 0.5, t.Color.Warning.Solid, t.Color.Success.Solid)}
+		r = float64(*m.Passed) / float64(*m.Valid)
+		return true, true, swpFmt("%.1f%%", r*100), swpFmt("%d/%d", *m.Passed, *m.Valid), max(0, min(1, r))
 	}
-	return sweepPassRateDisplay{hasValue: true, primary: reportNumber(m.Passed) + " / " + reportNumber(m.Valid), dot: t.Color.Active.Solid}
+	return true, false, reportNumber(m.Passed) + " / " + reportNumber(m.Valid), "", 0
+}
+func summarizeSweepPassRate(m *core.ReportCompareMetrics) sweepPassRateDisplay {
+	c := design.TokensOf().Color
+	has, comp, prim, cnt, r := swpPassParts(m)
+	return sweepPassRateDisplay{has, comp, prim, cnt, r, pick(!has, c.BorderStrong, pick(!comp, c.Active.Solid, pick(r < 0.5, c.Warning.Solid, c.Success.Solid)))}
 }
 func renderSweepParamChipsOn(rec core.SweepRecord, it core.SweepItem, muted, onTinted bool) {
-	t := design.TokensOf()
+	t, clr, in, rel := swpTok()
 	if len(it.Values) == 0 {
-		sweepBadgeIf(rec.IsCombo(), tr("sweep.combo.default_params"), design.StateNeutral, badgeOutline)
-		return
-	}
-	valFg, chipBg, chipSz := pick(muted, t.Color.FgTertiary, t.Color.FgPrimary), pick(onTinted, t.Color.Surface, t.Color.Sunken), currentTheme().Rem(.84)
-	for _, field := range core.SweepAxesForFamily(cmp.Or(it.Family, rec.Family)) {
-		if v, ok := it.Values[field]; ok {
-			lbl, val := sweepAxisLabelFor(field), sweepValueSummaryFor(field, v)
-			full := lbl + " " + val
-			chip := ui.Row().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.AlignSelf(s.Center), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), s.Radius(t.Radius.SM), s.Background(chipBg), s.BorderWidth(1), s.BorderColor(t.Color.BorderSubtle)).Label(full)
-			var lEl, vEl ui.Element
-			chip.Children(func() {
-				lEl = ui.Text(lbl).Style(scFont(chipSz, 400, t.Color.FgTertiary, false), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
-				vEl = ui.Text(val).Style(scFont(chipSz, 600, valFg, true), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
-			})
-			if isElementTextTruncated(lEl, lbl, lbl, chipSz, 400) || isElementTextTruncated(vEl, val, val, chipSz, 600) {
-				chip.Description(full)
-				design.Tooltip(chip, full)
+		swpBadges(swpBadgeSpec{rec.IsCombo(), tr("sweep.combo.default_params"), swpSN, badgeOutline})
+	} else {
+		valFg, bg, sz := pick(muted, clr.FgTertiary, clr.FgPrimary), pick(onTinted, clr.Surface, clr.Sunken), currentTheme().Rem(.84)
+		st := s.Of(swpNoShr, swpMax100, swpMin0, s.AlignSelf(s.Center), s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.SM), s.Background(bg), border1(clr.BorderSubtle))
+		for _, f := range core.SweepAxesForFamily(cmp.Or(it.Family, rec.Family)) {
+			if x, ok := it.Values[f]; ok {
+				lbl, val := sweepAxisLabelFor(f), sweepValueSummaryFor(f, x)
+				full, lEl, vEl := lbl+" "+val, ui.Element{}, ui.Element{}
+				c1, c2 := func() { lEl = swpTxt(lbl, sz, 400, clr.FgTertiary, false, swp1LMin0).TruncateMiddle() }, func() { vEl = swpTxt(val, sz, 600, valFg, true, swp1LMin0).TruncateMiddle() }
+				chip := swpRow("", swpDo(c1, c2), st).Label(full)
+				swpTip(chip, pick(isElementTextTruncated(lEl, lbl, lbl, sz, 400) || isElementTextTruncated(vEl, val, val, sz, 600), full, ""))
 			}
 		}
 	}
 }
-
-// --- Unified Result View, Recommendation & Tables ---
-func (vs *viewState) sweepResultView() {
-	t, r := design.TokensOf(), vs.sweepResultUI()
-	if r.loadError != nil {
-		errorView(r.loadError)
-		return
-	}
-	rec, ok := vs.findSweepRecord(r.openedID)
-	if !ok {
-		pick(vs.sweepsError != nil, func() { errorView(vs.sweepsError) }, func() {
-			ui.Text(tr("sweep.result.not_found")).Style(s.FontSize(t.Type.Body), s.TextColor(t.Color.FgSecondary))
-		})()
-		return
-	}
-	rec.Recommendation = rec.EffectiveRecommendation()
-	hasRecommend := rec.Recommendation != nil && (rec.Recommendation.Index == nil || func() bool { _, ok := rec.ItemByIndex(*rec.Recommendation.Index); return ok }())
-	vStack(t.Space.Rel.Section, func() {
-		sweepConfirmServicesBanner("sweep-continue-confirm-"+rec.ID, r.continueConfirmID == rec.ID && r.continuingID != rec.ID && len(r.continueConfirmServices) > 0, r.continueConfirmServices, "sweep.confirm.stop_and_continue", vs.busy || vs.activeSweepID() != "" || vs.sweepContinueBlocked(rec),
-			func() { r.continueConfirmID, r.continueConfirmServices = "", nil }, func() { vs.continueSweep(rec.ID, true) })
-		vs.renderSweepSummaryCard(rec)
-		collapseReveal("sweep-recommend-"+rec.ID, hasRecommend, 0, func() { vs.renderSweepRecommendation(rec) })
-		pick(!rec.IsCombo(), func() {
-			vs.renderSweepTableSection(sweepTableSectionSpec{rec: rec, kind: sweepTableParams, icon: remixicon.SlidersHorizontal, title: tr("sweep.result.items_title"), items: rec.Items, table: &r.table})
-		}, func() { vs.renderSweepComboTables(rec) })()
-	}).Style(s.MinWidth(0))
+func (v *viewState) swpTbl(rec swpRec, k sweepTableKind, ic func() *ui.SVG, tk string, items []swpIt, prom []int, tbl *pageTableState, revealKey string) {
+	sp := sweepTableSectionSpec{rec: rec, kind: k, icon: ic, title: tr(tk), items: items, promoted: prom, table: tbl}
+	emit := func() { v.renderSweepTableSection(sp) }
+	swpElse(revealKey != "", func() { swpRev(revealKey, len(items) > 0, emit) }, emit)
 }
-func (vs *viewState) renderSweepSummaryCard(rec core.SweepRecord) {
-	t, loc, hw := design.TokensOf(), design.ContextLocale(), rec.Hardware
+func (v *viewState) swpFocusItem(rec swpRec, it swpIt, save bool) {
+	r, sid := v.sweepResultUI(), sweepShortID(rec.ID)
+	pick(rec.IsCombo() && it.Round != 1, &r.table2, &r.table).selectedKey, r.revealItemIndex = it.Index, it.Index
+	def := pick(sid == "", "best-config", "best-"+sid)
+	r.saveItemIndex, r.saveNameDraft, r.saveConfirmOverwrite, r.saveError = pick(save, it.Index, r.saveItemIndex), pick(save, def, r.saveNameDraft), !save && r.saveConfirmOverwrite, pick(save, "", r.saveError)
+}
+func (v *viewState) sweepResultView() {
+	t, r := design.TokensOf(), v.sweepResultUI()
+	rec, ok := v.findSweepRecord(r.openedID)
+	if r.loadError != nil || !ok {
+		nf := func() { bodyTxt(tr("sweep.result.not_found"), t.Color.FgSecondary) }
+		swpElse(r.loadError != nil, func() { errorView(r.loadError) }, pick(v.sweepsError != nil, func() { errorView(v.sweepsError) }, nf))
+	} else {
+		rec.Recommendation = rec.EffectiveRecommendation()
+		hasRec := rec.Recommendation != nil && (rec.Recommendation.Index == nil || func() bool { _, ok := rec.ItemByIndex(*rec.Recommendation.Index); return ok }())
+		cK, cShow, cDis, cSvcs := "sweep-continue-confirm-"+rec.ID, r.continueConfirmID == rec.ID && r.continuingID != rec.ID && len(r.continueConfirmServices) > 0, v.busy || v.activeSweepID() != "" || v.sweepContinueBlocked(rec), r.continueConfirmServices
+		cCan, cGo := func() { r.continueConfirmID, r.continueConfirmServices = "", nil }, func() { v.continueSweep(rec.ID, true) }
+		b1, b3 := func() { swpConfirmBanner(cK, cShow, cSvcs, "sweep.confirm.stop_and_continue", cDis, cCan, cGo) }, func() { swpRev("sweep-recommend-"+rec.ID, hasRec, func() { v.swpRecommendation(rec) }) }
+		itIc, itK := remixicon.SlidersHorizontal, "sweep.result.items_title"
+		b4 := pick(!rec.IsCombo(), func() { v.swpTbl(rec, sweepTableParams, itIc, itK, rec.Items, nil, &r.table, "") }, func() { v.swpComboTables(rec) })
+		vStack(t.Space.Rel.Section, swpDo(b1, func() { v.swpSummaryCard(rec) }, b3, b4)).Style(swpMin0)
+	}
+}
+func (v *viewState) swpSummaryCard(rec swpRec) {
+	t, clr, in, rel := swpTok()
+	loc, hw := uiLang(), rec.Hardware
 	done, failed, blocked, excluded, skipped, active := sweepDetailedCounts(rec)
 	total, finished := len(rec.Items), done+failed+blocked+excluded+skipped
 	breakdown := trf(pick(blocked > 0 && skipped > 0, "sweep.kpi.breakdown_blocked_skipped", pick(blocked > 0, "sweep.kpi.breakdown_blocked", pick(skipped > 0, "sweep.kpi.breakdown_skipped", "sweep.kpi.breakdown"))), "failed", failed, "blocked", blocked, "excluded", excluded, "skipped", skipped)
-	dupVer := !rec.IsCombo() && strings.TrimSpace(hw.EngineVersion) != "" && strings.Contains(strings.ToLower(rec.Base.Engine), strings.ToLower(strings.TrimSpace(hw.EngineVersion)))
+	dupVer := !rec.IsCombo() && swpTrim(hw.EngineVersion) != "" && strings.Contains(strings.ToLower(rec.Base.Engine), strings.ToLower(swpTrim(hw.EngineVersion)))
 	hw.EngineVersion = pick(dupVer, "", hw.EngineVersion)
 	hwParts := sweepMachineHardwareParts(loc, hw)
-	machineHW, fullParts := cmp.Or(strings.Join(hwParts, " · "), "—"), slices.Clone(hwParts)
-	for _, name := range pick(dupVer, nil, slices.Sorted(maps.Keys(rec.Hardware.EngineVersions))) {
-		if v, n := strings.TrimSpace(rec.Hardware.EngineVersions[name]), strings.TrimSpace(name); v != "" {
-			fullParts = append(fullParts, pick(n == "", v, pick(strings.Contains(strings.ToLower(n), strings.ToLower(v)), n, n+" "+v)))
-		}
-	}
-	fullHW := cmp.Or(strings.Join(fullParts, " · "), "—")
-	vStack(t.Space.Rel.Group, func() {
-		vStack(t.Space.Rel.Atomic, func() {
-			hWrap(t.Space.Rel.Tight, func() {
-				ui.Text(trf("sweep.result.summary_title", "id", sweepShortID(rec.ID))).Style(scFont(t.Type.Body, 600, t.Color.FgPrimary, true), s.SingleLine(true))
-				sweepDoIf(!rec.IsCombo() && strings.TrimSpace(rec.Base.Engine) != "", func() { vs.enginePill(rec.Base.Engine) })
-				sweepBadgeIf(strings.TrimSpace(rec.Bundle) != "", trf("sweep.bundle.summary", "bundle", rec.Bundle), design.StateNeutral, badgeOutline)
-				sweepBadgeIf(rec.SmokeEnabled, trf("sweep.smoke.summary_badge", "threshold", formatSweepSmokeThresholdPct(rec)), design.StateInfo, badgeOutline)
-				sweepBadgeIf(rec.ReasoningMode != "", trf("dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(rec.ReasoningMode)), pick(core.NormalizeReasoningMode(rec.ReasoningMode) == core.ReasoningModeOn, design.StateInfo, design.StateNeutral), badgeSoft)
-				sweepBadgeIf(vs.sweepResultUI().staleIDs[rec.ID], tr("sweep.result.stale"), design.StateWarning, badgeSoft)
-			})
-			hRow(t.Space.Rel.Atomic, func() {
-				renderBrandHardwareIcon(fullHW+" "+machineHW, 14, remixicon.Cpu, t.Color.FgTertiary)
-				reportTruncatedTooltip(captionNum(machineHW).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Selectable(), machineHW, fullHW, t.Type.Caption, 400)
-			}).Style(s.MinWidth(0))
-		}).Style(s.MinWidth(0))
-		kpiStrip([]kpiStripItem{
-			{Icon: remixicon.CircleCheck, Label: tr("sweep.kpi.progress"), Value: fmt.Sprintf("%d / %d", done, total), Sub: breakdown},
-			{Icon: remixicon.Gauge, Label: tr("sweep.kpi.speed_floor"), Value: "≥ " + reportDecimal(rec.SpeedFloorTPS), Unit: "tok/s", Sub: sweepSpeedTitleFor(core.SweepDisplayMetric(rec))},
-			{Icon: remixicon.Clock, Label: tr("sweep.kpi.elapsed"), Value: sweepElapsedTextFor(loc, rec, time.Now), Sub: sweepStateLabelFor(rec.State)},
-		})
-		collapseReveal("sweep-summary-progress-"+rec.ID, rec.State == core.SweepStateRunning && total > 0, 0, func() {
-			progLabel := trf("sweep.result.progress", "finished", finished, "total", total, "remaining", active)
-			design.ApplyMaterial(ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.NestedX, t.Card.PaddingX)), design.MaterialCard).Children(func() {
-				hRow(t.Space.Rel.Tight, func() {
-					design.DotMatrix(design.DotMatrixOptions{Key: "sweep-progress-helix-" + rec.ID, Pattern: dots.PatternHelix, Lattice: dots.LatticeRounded, Size: 16, Grid: 5, Color: t.State.ForKind(design.StateActive), Decorative: true})
-					prettyText(progLabel).Style(scFont(t.Type.Caption, 400, t.Color.FgSecondary, true), s.Grow(1), s.MinWidth(0))
-					ui.Row().Style(s.MinWidth(tabularSampleWidth("100%", t.Type.Caption, 700)), s.NoShrink(true), s.Justify(s.End)).Children(func() {
-						ui.Textf("%d%%", finished*100/total).Style(scFont(t.Type.Caption, s.Bold, t.State.ForKind(design.StateActive), true), s.SingleLine(true))
-					})
-				})
-				progressBar(float64(finished)/float64(total), progLabel)
-			})
-		})
-	}).Style(s.MinWidth(0))
-}
-func (vs *viewState) focusSweepItem(rec core.SweepRecord, it core.SweepItem, save bool) {
-	r := vs.sweepResultUI()
-	pick(rec.IsCombo() && it.Round != 1, &r.table2, &r.table).selectedKey, r.revealItemIndex = it.Index, it.Index
-	sweepDoIf(save, func() {
-		r.saveItemIndex, r.saveNameDraft, r.saveConfirmOverwrite, r.saveError = it.Index, sweepDefaultPresetName(rec.ID), false, ""
+	mh, fullParts := cmp.Or(strings.Join(hwParts, " · "), "—"), slices.Clone(hwParts)
+	swpEach(pick(dupVer, nil, slices.Sorted(maps.Keys(rec.Hardware.EngineVersions))), func(name string) {
+		ver, n := swpTrim(rec.Hardware.EngineVersions[name]), swpTrim(name)
+		swpPush(&fullParts, ver != "", pick(n == "", ver, pick(strings.Contains(strings.ToLower(n), strings.ToLower(ver)), n, n+" "+ver)))
 	})
-}
-func (vs *viewState) renderSweepRecommendation(rec core.SweepRecord) {
-	rc := rec.Recommendation
-	if rc == nil {
-		return
-	}
-	if rc.Index == nil {
-		vs.renderSweepNoQualifiedBanner(rec, rc)
-		return
-	}
-	it, ok := rec.ItemByIndex(*rc.Index)
-	if !ok {
-		return
-	}
-	t, r, okScale, hc := design.TokensOf(), vs.sweepResultUI(), design.StateScale(design.StateSuccess), currentPreferences().HighContrast
-	cardEl := ui.Column().Key("sweep-recommend-card").Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0), s.Radius(t.Radius.Surface), s.Background(t.Color.Surface), s.BorderWidth(pick(hc, float32(1.5), t.Card.Edge)), s.BorderColor(pick(hc, okScale.Solid, okScale.Border)), s.Overflow(s.Clip))
-	design.ApplyShadow(cardEl, t.Elevation.XS)
-	cardEl.Children(func() {
-		hWrap(t.Space.Rel.Tight, func() {
-			hWrapCenter(t.Space.Rel.Tight, func() {
-				sweepIcon(remixicon.CircleCheck, 15, semanticAccentColor(okScale)).Role(ui.RoleNone)
-				ui.Text(tr("sweep.recommend.title")).Style(scFont(t.Type.Section, 600, okScale.Fg, false), s.SingleLine(true))
-				smBadge(fmt.Sprintf("#%d", it.Index+1), design.StateSuccess, badgeOutline)
-				sweepBadgeIf(rc.Lossy || it.Lossy, tr("sweep.result.lossy"), design.StateWarning, badgeSoft)
-				sweepBadgeIf(it.NoiseStatus == tuning.NoiseNoisy, tr("sweep.result.noise_noisy"), design.StateWarning, badgeSoft)
-				secondaryCaption(tr("sweep.recommend.reason." + rc.Reason))
-			}).Style(s.Grow(1), s.MinWidth(200))
-			design.TooltipGroup(ui.Row().Style(s.MaxWidth(s.Percent(100)), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)), func() {
-				sweepDoIf(it.ReportPath != "", func() {
-					tactileLabeledButton(labeledActionSecondary, remixicon.Eye, tr("common.action.view_report")).OnClick(func() { vs.openSweepReport(rec.ID, it.ReportPath); vs.notify() })
-				})
-				tactileLabeledButton(labeledActionSecondary, remixicon.FolderPlus, tr("sweep.action.save_preset")).OnClick(func() { vs.focusSweepItem(rec, it, true); vs.notify() })
-				tactileLabeledButton(labeledActionPrimary, remixicon.Play, tr("common.action.run_with_config")).OnClick(func() { vs.openServiceParamsFromSweepItem(rec, it); vs.notify() })
-			})
-		}).Style(s.Padding(t.Space.Inset.NestedX, t.Card.PaddingX), s.Background(okScale.SubtleBg))
-		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(okScale.Border.Alpha(.55)))
-		vStack(t.Space.Rel.Group, func() {
-			hRow(t.Space.Rel.Group, func() {
-				modelIconBox(vs.modelIconHint(it.Request.Model), 36, t.Radius.Control)
-				vGrow(t.Space.Rel.Atomic, func() {
-					reportTruncatedTooltip(ui.Text(it.Request.Model).Style(scFont(t.Type.CardTitle, 600, t.Color.FgPrimary, false), s.SingleLine(true)).TruncateMiddle(), it.Request.Model, it.Request.Model, t.Type.CardTitle, 600)
-					hWrap(t.Space.Rel.Tight, func() { vs.enginePill(it.Request.Engine); renderSweepParamChipsOn(rec, it, false, false) })
-				})
-			}).Style(s.MinWidth(0))
-			vs.renderSweepRecommendMetrics(rec, it, okScale)
-			sweepDoIf(len(it.Command) > 0, func() {
-				vs.renderSweepCommandBar("sweep-recommend-cmd", formatShellCommand(it.Command, strings.EqualFold(rec.Hardware.OS, "windows")), &r.recommendCmdExpanded)
-			})
-		}).Style(s.MinWidth(0), s.Padding(t.Card.PaddingY, t.Card.PaddingX))
-	})
-}
-func (vs *viewState) renderSweepRecommendMetrics(rec core.SweepRecord, it core.SweepItem, okScale design.StateColorScale) {
-	t, pass, metric := design.TokensOf(), summarizeSweepPassRate(it.Metrics), core.SweepDisplayMetric(rec)
-	speedVal, memVal, host := formatSweepSpeed(it.Metrics, metric), formatSweepPeakMemory(it.Metrics), ui.Box().Style(s.Width(s.Fill), s.MinWidth(0))
-	hostW := containerWidth(host, 0)
-	stacked := compactForWidth(hostW, 540)
-	metricSize := fitMetricScale([]string{pass.primary, speedVal, memVal}, t.Type.Metric, 700, max(float32(110), pick(stacked, hostW-32, (hostW-2)/3-32)))
-	tipTxt := func(txt string, sz float32, w s.Weight, fg s.Color, sel bool) {
-		if txt == "" {
-			return
-		}
-		el := ui.Text(txt).Style(scFont(sz, w, fg, true), s.MinWidth(0), s.SingleLine(true))
-		sweepDoIf(sel, func() { el = el.Selectable() })
-		design.TooltipIfTruncated(el, txt, txt, sz, w >= 600)
-	}
-	cell := func(first bool, label string, body func()) {
-		sweepDoIf(!first, func() { pick(stacked, cardDivider, cardVerticalDivider)() })
-		ui.Column().Style(s.MinWidth(0), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), pick(stacked, s.Width(s.Fill), s.Of(s.Grow(1), s.Basis(0)))).Children(func() { tipTxt(label, t.Type.ShellLabel, 400, t.Color.FgTertiary, false); body() })
-	}
-	host.Children(func() {
-		well := pick(stacked, func() ui.Element { return ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0)) }, func() ui.Element { return ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Stretch), s.Gap(0)) })()
-		cardInsetWell(well).Children(func() {
-			cell(true, tr("common.metric.pass_rate"), func() {
-				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Align(s.Baseline), s.Gap(t.Space.Rel.Tight)).Children(func() {
-					sweepDoIf(pass.hasValue, func() {
-						ui.Box().Style(s.Width(7), s.Height(7), s.Radius(t.Radius.Full), s.NoShrink(true), s.AlignSelf(s.Center), s.Background(pass.dot))
-					})
-					tipTxt(pass.primary, metricSize, 600, pick(pass.hasValue, t.Color.FgPrimary, t.Color.FgTertiary), true)
-					tipTxt(pick(pass.counts != "", "("+pass.counts+")", ""), t.Type.Caption, 400, t.Color.FgSecondary, true)
-					tipTxt(formatSweepPairedFlips(it.PairedFlips), t.Type.Caption, 400, sweepPairedFlipsColor(it.PairedFlips), true)
-				})
-				sweepDoIf(pass.complete, func() { miniProgressBar(pass.ratio, pass.dot, 132) })
-			})
-			cell(false, sweepSpeedTitleFor(metric), func() {
-				tipTxt(speedVal, metricSize, s.Bold, pick(speedVal == "—", t.Color.FgTertiary, okScale.Fg), true)
-				tipTxt(trf("sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS)), t.Type.ShellLabel, 400, t.Color.FgTertiary, false)
-			})
-			cell(false, tr("sweep.table.col.peak_memory"), func() {
-				tipTxt(memVal, metricSize, 600, pick(memVal == "—", t.Color.FgTertiary, t.Color.FgPrimary), true)
-			})
+	fh, sumT, capSz := cmp.Or(strings.Join(fullParts, " · "), "—"), trf("sweep.result.summary_title", "id", sweepShortID(rec.ID)), t.Type.Caption
+	bs := []swpBadgeSpec{{swpTrim(rec.Bundle) != "", trf("sweep.bundle.summary", "bundle", rec.Bundle), swpSN, badgeOutline}, {rec.SmokeEnabled, trf("sweep.smoke.summary_badge", "threshold", formatSweepSmokeThresholdPct(rec)), swpSI, badgeOutline}, {rec.ReasoningMode != "", trf("dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(rec.ReasoningMode)), pick(core.NormalizeReasoningMode(rec.ReasoningMode) == core.ReasoningModeOn, swpSI, swpSN), badgeSoft}, {v.sweepResultUI().staleIDs[rec.ID], tr("sweep.result.stale"), swpSW, badgeSoft}}
+	kpis := []kpiStripItem{{Icon: remixicon.CircleCheck, Label: tr("sweep.kpi.progress"), Value: swpFmt("%d / %d", done, total), Sub: breakdown}, {Icon: remixicon.Gauge, Label: tr("sweep.kpi.speed_floor"), Value: "≥ " + reportDecimal(rec.SpeedFloorTPS), Unit: "tok/s", Sub: sweepSpeedTitleFor(core.SweepDisplayMetric(rec))}, {Icon: remixicon.Clock, Label: tr("sweep.kpi.elapsed"), Value: swpElapsedTextFor(loc, rec, time.Now), Sub: sweepStateLabelFor(rec.State)}}
+	e1, e2, e3 := func() { swpTxt(sumT, t.Type.Body, 600, clr.FgPrimary, true, swp1L) }, swpFn(!rec.IsCombo() && swpTrim(rec.Base.Engine) != "", func() { v.enginePill(rec.Base.Engine) }), func() { swpBadges(bs...) }
+	h1, h2 := func() { renderBrandHardwareIcon(fh+" "+mh, 14, remixicon.Cpu, clr.FgTertiary) }, func() { reportTruncatedTooltip(captionNum(mh).Style(swpGrow1L).Selectable(), mh, fh, capSz, 400) }
+	rIn := swpDo(func() { hWrap(rel.Tight, swpDo(e1, e2, e3)) }, func() { fillRow(rel.Atomic, swpDo(h1, h2)) })
+	prog := func() {
+		swpRev("sweep-summary-progress-"+rec.ID, rec.State == core.SweepStateRunning && total > 0, func() {
+			lbl, actFg, pct := trf("sweep.result.progress", "finished", finished, "total", total, "remaining", active), t.State.ForKind(swpSA), swpFmt("%d%%", finished*100/total)
+			pctSt, dm := s.Of(s.MinWidth(tabularSampleWidth("100%", capSz, 700)), swpNoShr, s.Justify(s.End)), design.DotMatrixOptions{Key: "sweep-progress-helix-" + rec.ID, Pattern: dots.PatternHelix, Lattice: dots.LatticeRounded, Size: 16, Grid: 5, Color: actFg, Decorative: true}
+			p1, p2, p3 := func() { design.DotMatrix(dm) }, func() { prettyText(lbl).Style(scFont(capSz, 400, clr.FgSecondary, true), swpGrow0) }, func() { swpRow("", func() { swpTxt(pct, capSz, s.Bold, actFg, true, swp1L) }, pctSt) }
+			design.ApplyMaterial(ui.Column().Style(swpWFill, s.Gap(rel.Atomic), s.Padding(in.NestedX, t.Card.PaddingX)), design.MaterialCard).Children(swpDo(func() { hRow(rel.Tight, swpDo(p1, p2, p3)) }, func() { progressBar(float64(finished)/float64(total), lbl) }))
 		})
-	})
+	}
+	vStack(rel.Group, swpDo(func() { vStack(rel.Atomic, rIn).Style(swpMin0) }, func() { kpiStrip(kpis) }, prog)).Style(swpMin0)
 }
-func (vs *viewState) renderSweepNoQualifiedBanner(rec core.SweepRecord, rc *core.SweepRecommendation) {
-	t, r, warnScale := design.TokensOf(), vs.sweepResultUI(), design.StateScale(design.StateWarning)
-	noticeBanner(noticeBannerOptions{
-		Kind: design.StateWarning, Size: bannerCompact, Title: tr("sweep.recommend.none_title"), Message: trf("sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS)),
-		Details: func() {
-			if len(rc.Nearest) == 0 {
-				return
-			}
-			secondaryCaption(tr("sweep.recommend.nearest"))
-			vStack(t.Space.Rel.Atomic, func() {
-				for _, idx := range rc.Nearest {
-					if it, ok := rec.ItemByIndex(idx); ok {
-						tbl := pick(rec.IsCombo() && it.Round != 1, &r.table2, &r.table)
-						sel, meta, speedTxt, pass := tbl.selectedKey != nil && tbl.selectedKey == it.Index, strings.Join(appendNonEmpty([]string{it.Request.Engine}, pick(len(it.Values) > 0, sweepItemParamSummary(rec, it), "")), " · "), formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec)), summarizeSweepPassRate(it.Metrics)
-						row := ui.ButtonBase().Key(fmt.Sprintf("sweep-nearest-%d", it.Index)).Label(fmt.Sprintf("#%d · %s · %s · %s", it.Index+1, it.Request.Model, meta, speedTxt)).AccessSelected(sel).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), s.Radius(t.Radius.Control)).OnClick(func() { vs.focusSweepItem(rec, it, false); vs.notify() })
-						applySweepSelectableStyle(row, sel, t.Color.BorderStrong, t.Color.BorderSubtle)
-						var mdlEl, metaEl ui.Element
-						row.Children(func() {
-							smBadge(fmt.Sprintf("#%d", it.Index+1), pick(sel, design.StateActive, design.StateNeutral), badgeOutline)
-							modelIconBox(vs.modelIconHint(it.Request.Model), 20, t.Radius.SM)
-							hCenter(t.Space.Rel.Tight, func() {
-								mdlEl = ui.Text(it.Request.Model).Style(scFont(t.Type.Caption, 600, pick(sel, design.StateScale(design.StateActive).Fg, t.Color.FgPrimary), false), s.MinWidth(0), s.Shrink(1), s.SingleLine(true)).TruncateMiddle()
-								metaEl = captionNum("· "+meta).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
-							}).Style(s.Grow(1), s.MinWidth(0))
-							sweepDoIf(pass.hasValue, func() { captionNum(pass.primary).Style(s.NoShrink(true), s.SingleLine(true)) })
-							ui.Text(speedTxt).Style(scFont(t.Type.Caption, s.Bold, warnScale.Fg, true), s.NoShrink(true), s.SingleLine(true))
-						})
-						sweepDoIf(isElementTextTruncated(mdlEl, it.Request.Model, it.Request.Model, t.Type.Caption, 600) || isElementTextTruncated(metaEl, "· "+meta, "· "+meta, t.Type.Caption, 400), func() { tip := it.Request.Model + " · " + meta; row.Description(tip); design.Tooltip(row, tip) })
+func (v *viewState) swpRecommendation(rec swpRec) {
+	if rc := rec.Recommendation; rc != nil {
+		t, clr, in, rel := swpTok()
+		r, capSz, shSz := v.sweepResultUI(), t.Type.Caption, t.Type.ShellLabel
+		if rc.Index == nil {
+			warnFg, actFg, nearT, rowSt := design.StateScale(swpSW).Fg, design.StateScale(swpSA).Fg, tr("sweep.recommend.nearest"), s.Of(swpWFill, s.Align(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedX), s.Radius(t.Radius.Control))
+			near := swpFn(len(rc.Nearest) > 0, swpDo(func() { secondaryCaption(nearT) }, func() {
+				vStack(rel.Atomic, func() {
+					for _, idx := range rc.Nearest {
+						if it, ok := rec.ItemByIndex(idx); ok {
+							tbl := pick(rec.IsCombo() && it.Round != 1, &r.table2, &r.table)
+							sel, meta, spTxt, pass, mdl := tbl.selectedKey != nil && tbl.selectedKey == it.Index, joinNonEmptyParts(it.Request.Engine, pick(len(it.Values) > 0, sweepItemParamSummary(rec, it), "")), formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec)), summarizeSweepPassRate(it.Metrics), it.Request.Model
+							row, mEl, xEl := ui.ButtonBase().Key(swpFmt("sweep-nearest-%d", it.Index)).Label(swpFmt("#%d · %s · %s · %s", it.Index+1, mdl, meta, spTxt)).AccessSelected(sel).Style(rowSt).OnClick(v.withNotify(func() { v.swpFocusItem(rec, it, false) })), ui.Element{}, ui.Element{}
+							applySweepSelectableStyle(row, sel, clr.BorderStrong, clr.BorderSubtle)
+							mFg, nIdx := pick(sel, actFg, clr.FgPrimary), swpFmt("#%d", it.Index+1)
+							c1, c2 := func() { smBadge(nIdx, pick(sel, swpSA, swpSN), badgeOutline) }, func() { modelIconBox(v.modelIconHint(mdl), 20, t.Radius.SM) }
+							m1, m2 := func() { mEl = swpTxt(mdl, capSz, 600, mFg, false, swp1LMin0, s.Shrink(1)).TruncateMiddle() }, func() { xEl = captionNum("· " + meta).Style(swpGrow1L).TruncateMiddle() }
+							c3, c4, c5 := func() { hCenter(rel.Tight, swpDo(m1, m2)).Style(swpGrow0) }, swpFn(pass.hasValue, func() { captionNum(pass.primary).Style(swpFix1L) }), func() { swpTxt(spTxt, capSz, s.Bold, warnFg, true, swpFix1L) }
+							row.Children(swpDo(c1, c2, c3, c4, c5))
+							swpTip(row, pick(isElementTextTruncated(mEl, mdl, mdl, capSz, 600) || isElementTextTruncated(xEl, "· "+meta, "· "+meta, capSz, 400), mdl+" · "+meta, ""))
+						}
 					}
-				}
-			})
-		},
-	})
-}
-func (vs *viewState) renderSweepComboTables(rec core.SweepRecord) {
-	t, r := design.TokensOf(), vs.sweepResultUI()
-	var round1, round2 []core.SweepItem
-	for _, it := range rec.Items {
-		dst := pick(it.Round == 1, &round1, &round2)
-		*dst = append(*dst, it)
+				})
+			}))
+			noticeBanner(noticeBannerOptions{Kind: swpSW, Size: bannerCompact, Title: tr("sweep.recommend.none_title"), Message: trf("sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS)), Details: near})
+		} else if it, ok := rec.ItemByIndex(*rc.Index); ok {
+			okSc, hc := design.StateScale(swpSS), currentPreferences().HighContrast
+			cardEl := ui.Column().Key("sweep-recommend-card").Style(fillMin0, s.Gap(0), s.Radius(t.Radius.Surface), s.Background(clr.Surface), s.BorderWidth(pick(hc, float32(1.5), t.Card.Edge)), s.BorderColor(pick(hc, okSc.Solid, okSc.Border)), s.Overflow(s.Clip))
+			design.ApplyShadow(cardEl, t.Elevation.XS)
+			rT, rR, rA, mdl, ctSz, tt := tr("sweep.recommend.title"), tr("sweep.recommend.reason."+rc.Reason), semanticAccentColor(okSc), it.Request.Model, t.Type.CardTitle, tipTrunc
+			rBs := []swpBadgeSpec{{true, swpFmt("#%d", it.Index+1), swpSS, badgeOutline}, {rc.Lossy || it.Lossy, tr("sweep.result.lossy"), swpSW, badgeSoft}, {it.NoiseStatus == tuning.NoiseNoisy, tr("sweep.result.noise_noisy"), swpSW, badgeSoft}}
+			cRep, cSav, cRun := v.withNotify(func() { swpOpenRep(v, rec.ID, it.ReportPath) }), v.withNotify(func() { v.swpFocusItem(rec, it, true) }), v.withNotify(func() { v.openServiceParamsFromSweepItem(rec, it) })
+			sT, pT, l1, l2, l3 := labeledActionSecondary, labeledActionPrimary, tr("common.action.view_report"), tr("sweep.action.save_preset"), tr("common.action.run_with_config")
+			a1, a2, a3 := swpFn(it.ReportPath != "", func() { tactileLabeledButton(sT, remixicon.Eye, l1).OnClick(cRep) }), func() { tactileLabeledButton(sT, remixicon.FolderPlus, l2).OnClick(cSav) }, func() { tactileLabeledButton(pT, remixicon.Play, l3).OnClick(cRun) }
+			hLIn, hRIn := swpDo(func() { svgGlyph(remixicon.CircleCheck, 15, rA) }, func() { swpTxt(rT, t.Type.Section, 600, okSc.Fg, false, swp1L) }, func() { swpBadges(rBs...) }, func() { secondaryCaption(rR) }), swpDo(a1, a2, a3)
+			hLR, hPSt := swpDo(func() { hWrapCenter(rel.Tight, hLIn).Style(s.Grow(1), s.MinWidth(200)) }, func() {
+				design.TooltipGroup(ui.Row().Style(swpMax100, s.Wrap(true), s.Align(s.Center), s.Gap(rel.Tight)), hRIn)
+			}), s.Of(s.Padding(in.NestedX, t.Card.PaddingX), s.Background(okSc.SubtleBg))
+			hdrRow, hBoth := func() { hWrap(rel.Tight, hLR).Style(hPSt) }, func() { ui.Box().Style(swpWFill, s.Height(1), s.Background(okSc.Border.Alpha(.55))) }
+			pass, metric := summarizeSweepPassRate(it.Metrics), core.SweepDisplayMetric(rec)
+			spVal, memVal, flips, flClr, flrT, cntS := formatSweepSpeed(it.Metrics, metric), formatSweepPeakMemory(it.Metrics), formatSweepPairedFlips(it.PairedFlips), sweepPairedFlipsColor(it.PairedFlips), trf("sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS)), pick(pass.counts != "", "("+pass.counts+")", "")
+			body := func() {
+				vStack(rel.Group, func() {
+					m1 := func() { tt(swpTxt(mdl, ctSz, 600, clr.FgPrimary, false, swp1L).TruncateMiddle(), mdl, ctSz, true) }
+					pIn := swpDo(func() { v.enginePill(it.Request.Engine) }, func() { renderSweepParamChipsOn(rec, it, false, false) })
+					fillRow(rel.Group, swpDo(func() { modelIconBox(v.modelIconHint(mdl), 36, t.Radius.Control) }, func() { vGrow(rel.Atomic, swpDo(m1, func() { hWrap(rel.Tight, pIn) })) }))
+					host := ui.Box().Style(fillMin0)
+					hostW := containerWidth(host, 0)
+					stacked := compactForWidth(hostW, 540)
+					mSz, cSt := fitMetricScale([]string{pass.primary, spVal, memVal}, t.Type.Metric, 700, max(float32(110), pick(stacked, hostW-32, (hostW-2)/3-32))), s.Of(swpMin0, s.Gap(rel.Atomic), s.Padding(in.NestedX, in.Surface), pick(stacked, swpWFill, s.Of(s.Grow(1), s.Basis(0))))
+					tip := func(x string, sz float32, w int, fg s.Color, sel bool) {
+						emitIf(x != "", func() { el := truncText(x, sz, w, fg, true); emitIf(sel, func() { el.Selectable() }) })
+					}
+					cell := func(first bool, lbl string, fn func()) {
+						emitIf(!first, pick(stacked, swpDiv, func() { cardVerticalDivider() }))
+						swpCol("", swpDo(func() { tip(lbl, shSz, 400, clr.FgTertiary, false) }, fn), cSt)
+					}
+					dotSt := s.Of(s.Width(7), s.Height(7), s.Radius(t.Radius.Full), swpNoShr, s.AlignSelf(s.Center), s.Background(pass.dot))
+					c1, c2, c3, c4 := swpFn(pass.hasValue, func() { ui.Box().Style(dotSt) }), func() { tip(pass.primary, mSz, 600, pick(pass.hasValue, clr.FgPrimary, clr.FgTertiary), true) }, func() { tip(cntS, capSz, 400, clr.FgSecondary, true) }, func() { tip(flips, capSz, 400, flClr, true) }
+					pRow, pSt := swpDo(c1, c2, c3, c4), s.Of(fillMin0, s.Wrap(true), s.Align(s.Baseline), s.Gap(rel.Tight))
+					passB := swpDo(func() { swpRow("", pRow, pSt) }, swpFn(pass.complete, func() { miniProgressBar(pass.ratio, pass.dot, 132) }))
+					spB, memB := swpDo(func() { tip(spVal, mSz, 700, pick(spVal == "—", clr.FgTertiary, okSc.Fg), true) }, func() { tip(flrT, shSz, 400, clr.FgTertiary, false) }), func() { tip(memVal, mSz, 600, pick(memVal == "—", clr.FgTertiary, clr.FgPrimary), true) }
+					prL, spL, pmL := tr("common.metric.pass_rate"), sweepSpeedTitleFor(metric), tr("sweep.table.col.peak_memory")
+					wellEl := pick(stacked, func() ui.Element { return ui.Column().Style(fillMin0, s.Gap(0)) }, func() ui.Element { return ui.Row().Style(fillMin0, s.Align(s.Stretch), s.Gap(0)) })()
+					cAll := swpDo(func() { cell(true, prL, passB) }, func() { cell(false, spL, spB) }, func() { cell(false, pmL, memB) })
+					host.Children(func() { cardInsetWell(wellEl).Children(cAll) })
+					v.swpCmdBar("sweep-recommend-cmd", rec.Hardware.OS, it.Command, &r.recommendCmdExpanded)
+				}).Style(swpMin0, s.Padding(t.Card.PaddingY, t.Card.PaddingX))
+			}
+			cardEl.Children(swpDo(hdrRow, hBoth, body))
+		}
 	}
+}
+func (v *viewState) swpComboTables(rec swpRec) {
+	_, clr, in, rel := swpTok()
+	r, r1, r2 := v.sweepResultUI(), []swpIt(nil), []swpIt(nil)
+	swpEach(rec.Items, func(it swpIt) { dst := pick(it.Round == 1, &r1, &r2); *dst = append(*dst, it) })
 	if rec.CanRecommend() && rec.Combo.PromotedAt != "" {
-		ranked, pos := core.RankSweepItemsBy(rec.Items, rec.SpeedFloorTPS, cmp.Or(rec.Combo.PromotedSpeedMetric, core.SweepSpeedOutput), func(it core.SweepItem) bool { return it.Round == 1 }), map[int]int{}
+		ranked, pos := core.RankSweepItemsBy(rec.Items, rec.SpeedFloorTPS, cmp.Or(rec.Combo.PromotedSpeedMetric, core.SweepSpeedOutput), func(it swpIt) bool { return it.Round == 1 }), map[int]int{}
 		for i, idx := range append(ranked.Qualified, ranked.BelowFloor...) {
 			pos[idx] = i + 1
 		}
-		slices.SortStableFunc(round1, func(a, b core.SweepItem) int {
-			pa, pb := pos[a.Index], pos[b.Index]
-			return pick(pa == 0 || pb == 0, pick(pa == pb, 0, pick(pa == 0, 1, -1)), pa-pb)
-		})
+		k := func(x swpIt) int { return cmp.Or(pos[x.Index], len(rec.Items)+1) }
+		slices.SortStableFunc(r1, func(a, b swpIt) int { return k(a) - k(b) })
 	}
-	promoted := pick(rec.CanRecommend(), rec.Combo.Promoted, nil)
-	rank := func(it core.SweepItem) int {
-		return pick(it.Parent != nil && slices.Index(promoted, *it.Parent) >= 0, func() int { return slices.Index(promoted, *it.Parent) }, func() int { return len(promoted) })()
-	}
-	slices.SortStableFunc(round2, func(a, b core.SweepItem) int { return rank(a) - rank(b) })
-	vs.renderSweepTableSection(sweepTableSectionSpec{rec: rec, kind: sweepTableRound1, icon: remixicon.Layers, title: tr("sweep.combo.round1_title"), items: round1, promoted: promoted, table: &r.table})
-	collapseReveal("sweep-combo-r2-pending-"+rec.ID, rec.CanRecommend() && len(round2) == 0 && rec.Combo.PromotedAt == "" && rec.State == core.SweepStateRunning, 0, func() {
-		design.ApplyMaterial(ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), design.MaterialSunken).Children(func() {
-			sweepIcon(remixicon.Clock, 14, t.Color.FgSecondary)
-			secondaryCaption(tr("sweep.combo.round2_pending"))
-		})
-	})
-	collapseReveal("sweep-combo-r2-table-"+rec.ID, len(round2) > 0, 0, func() {
-		vs.renderSweepTableSection(sweepTableSectionSpec{rec: rec, kind: sweepTableRound2, icon: remixicon.SlidersHorizontal, title: tr("sweep.combo.round2_title"), items: round2, table: &r.table2})
-	})
+	prom := pick(rec.CanRecommend(), rec.Combo.Promoted, nil)
+	pIdx := func(p *int) int { return slices.Index(prom, *p) + 1 }
+	rk := func(x swpIt) int { return cmp.Or(swpMap(x.Parent, pIdx), len(prom)+1) }
+	slices.SortStableFunc(r2, func(a, b swpIt) int { return rk(a) - rk(b) })
+	v.swpTbl(rec, sweepTableRound1, remixicon.Layers, "sweep.combo.round1_title", r1, prom, &r.table, "")
+	pT, pSt := tr("sweep.combo.round2_pending"), s.Of(swpWFill, s.Align(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedX))
+	pIn := swpDo(func() { svgGlyph(remixicon.Clock, 14, clr.FgSecondary) }, func() { secondaryCaption(pT) })
+	swpRev("sweep-combo-r2-pending-"+rec.ID, rec.CanRecommend() && len(r2) == 0 && rec.Combo.PromotedAt == "" && rec.State == core.SweepStateRunning, func() { design.ApplyMaterial(ui.Row().Style(pSt), design.MaterialSunken).Children(pIn) })
+	v.swpTbl(rec, sweepTableRound2, remixicon.SlidersHorizontal, "sweep.combo.round2_title", r2, nil, &r.table2, "sweep-combo-r2-table-"+rec.ID)
 }
-
-// --- Sweep Item Detail & Panels ---
-func sweepDetailSurface() s.Attr {
-	t := design.TokensOf()
-	return s.Of(s.Radius(t.Radius.Control), s.Background(t.Color.Surface), pick(currentPreferences().HighContrast, s.Of(s.BorderWidth(1), s.BorderColor(t.Color.BorderStrong)), s.Of()))
-}
-func (vs *viewState) renderSweepCommandBar(key, cmdLine string, collapsible *bool) {
-	t, copyBtn := design.TokensOf(), func() ui.Element {
-		return cardGhostIconButton(remixicon.Copy, tr("services.params.cmd_copy")).OnClick(func() { vs.copyUsageText(cmdLine); vs.notify() })
+func (v *viewState) swpCmdBar(key, osName string, cmd []string, collapsible *bool) {
+	if len(cmd) > 0 {
+		t, clr, in, rel := swpTok()
+		line, cpL := formatShellCommand(cmd, strings.EqualFold(osName, "windows")), tr("services.params.cmd_copy")
+		onCp := v.withNotify(func() { v.copyUsageText(line) })
+		copyBtn, cmdTxt := func() ui.Element { return cardGhostIconButton(remixicon.Copy, cpL).OnClick(onCp) }, func(a ...s.Attr) { swpTxt(line, t.Type.Caption, 400, clr.FgPrimary, true, a...).Selectable() }
+		if collapsible == nil {
+			swpRow(key, swpDo(func() { svgGlyph(remixicon.Code, 14, clr.FgSecondary) }, func() { cmdTxt(swpGrow0) }, func() { copyBtn().Style(swpNoShr) }), fillMin0, s.Align(s.Start), s.Gap(rel.Tight), s.PaddingY(in.NestedY), s.PaddingStart(in.NestedX), s.PaddingEnd(in.NestedY), swpDetailSurface(t))
+		} else {
+			open := *collapsible
+			tIc, tLbl, tSt := pick(open, remixicon.ChevronUp, remixicon.ChevronDown), tr(pick(open, "sweep.action.hide_command", "sweep.action.show_command")), s.Of(swpNoShr, s.Align(s.Center), s.Gap(rel.Atomic))
+			tb1, tb2 := func() { cardGhostIconButton(tIc, tLbl).Expanded(open).OnClick(v.flagClick(collapsible, !open)) }, func() { copyBtn() }
+			f1, f2, f3 := func() { svgGlyph(remixicon.Code, 13, clr.FgTertiary) }, func() { tipTrunc(captionNum(line).Style(swpGrow1L), line, t.Type.Caption, false) }, func() { design.TooltipGroup(ui.Row().Style(tSt), swpDo(tb1, tb2)) }
+			hPad, bSt := s.Of(s.PaddingY(in.ControlY), s.PaddingStart(in.NestedX), s.PaddingEnd(in.ControlY)), s.Of(swpWFill, s.Padding(in.NestedY, in.NestedX), s.Background(clr.Surface))
+			cardInsetWell(ui.Column().Key(key).Style(fillMin0, s.Gap(0), s.Overflow(s.Clip))).Style(s.Radius(t.Radius.Control)).Children(swpDo(func() { fillRow(rel.Tight, swpDo(f1, f2, f3)).Style(hPad) }, func() { swpRev(key+"-full", open, swpDo(swpDiv, func() { swpBox(func() { cmdTxt() }, bSt) })) }))
+		}
 	}
-	if collapsible != nil {
-		open := *collapsible
-		cardInsetWell(ui.Column().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0), s.Overflow(s.Clip))).Style(s.Radius(t.Radius.Control)).Children(func() {
-			hRow(t.Space.Rel.Tight, func() {
-				sweepIcon(remixicon.Code, 13, t.Color.FgTertiary).Role(ui.RoleNone)
-				design.TooltipIfTruncated(captionNum(cmdLine).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0)), cmdLine, cmdLine, t.Type.Caption, false)
-				design.TooltipGroup(ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)), func() {
-					cardGhostIconButton(pick(open, remixicon.ChevronUp, remixicon.ChevronDown), tr(pick(open, "sweep.action.hide_command", "sweep.action.show_command"))).Expanded(open).OnClick(func() { *collapsible = !open; vs.notify() })
-					copyBtn()
-				})
-			}).Style(s.MinWidth(0), s.PaddingY(t.Space.Inset.ControlY), s.PaddingStart(t.Space.Inset.NestedX), s.PaddingEnd(t.Space.Inset.ControlY))
-			collapseReveal(key+"-full", open, 0, func() {
-				cardDivider()
-				ui.Box().Style(s.Width(s.Fill), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), s.Background(t.Color.Surface)).Children(func() { ui.Text(cmdLine).Style(scFont(t.Type.Caption, 400, t.Color.FgPrimary, true)).Selectable() })
-			})
-		})
-		return
-	}
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Start), s.Gap(t.Space.Rel.Tight), s.PaddingY(t.Space.Inset.NestedY), s.PaddingStart(t.Space.Inset.NestedX), s.PaddingEnd(t.Space.Inset.NestedY), sweepDetailSurface()).Children(func() {
-		sweepIcon(remixicon.Code, 14, t.Color.FgSecondary).Role(ui.RoleNone)
-		ui.Text(cmdLine).Style(scFont(t.Type.Caption, 400, t.Color.FgPrimary, true), s.Grow(1), s.MinWidth(0)).Selectable()
-		copyBtn().Style(s.NoShrink(true))
-	})
 }
-func renderSweepDetailLogPanel(key, title, body string) {
-	if body = strings.TrimSpace(body); body == "" {
-		return
+func swpLogPanel(key, title, body string) {
+	if body = swpTrim(body); body != "" {
+		t, clr, in, rel := swpTok()
+		mSt, pSt, hPad := s.Of(s.Font("monospace"), s.FontSize(currentTheme().Rem(0.86)), s.LineHeight(1.5), s.TextColor(clr.FgPrimary)), s.Of(swpWFill, s.PaddingY(in.NestedY), s.PaddingStart(in.NestedX), s.PaddingEnd(max(in.NestedX, scrollbarGutter))), s.Of(swpWFill, s.Padding(in.NestedY, in.NestedX))
+		t1, t2 := func() { svgGlyph(remixicon.Code, 12, clr.FgTertiary) }, func() { swpTxt(title, t.Type.ShellLabel, 500, clr.FgSecondary, false, swp1L) }
+		hdr, tx, hA := swpFn(title != "", swpDo(func() { hCenter(rel.Tight, swpDo(t1, t2)).Style(hPad) }, swpDiv)), func() { ui.Text(body).Style(mSt).Selectable() }, []s.Attr{swpWFill, s.MaxHeight(180)}
+		hk, sk, inner := "sweep-log-scroll-host-"+key, "log-"+key, func() { swpBox(tx, pSt) }
+		swpCol(key, swpDo(hdr, func() { swpScrollBox(false, hk, sk, clr.Surface, false, hA, hA, inner) }), fillMin0, s.Overflow(s.Clip), swpDetailSurface(t))
 	}
-	t := design.TokensOf()
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip), sweepDetailSurface()).Children(func() {
-		sweepDoIf(title != "", func() {
-			hCenter(t.Space.Rel.Tight, func() {
-				sweepIcon(remixicon.Code, 12, t.Color.FgTertiary).Role(ui.RoleNone)
-				ui.Text(title).Style(scFont(t.Type.ShellLabel, 500, t.Color.FgSecondary, false), s.SingleLine(true))
-			}).Style(s.Width(s.Fill), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))
-			cardDivider()
-		})
-		host := ui.Column().Key("sweep-log-scroll-host-"+key).Style(s.Width(s.Fill), s.MaxHeight(180))
-		attachSweepScroll(host, "log-"+key, t.Color.Surface, false, []s.Attr{s.Width(s.Fill), s.MaxHeight(180)}, func() {
-			ui.Box().Style(s.Width(s.Fill), s.PaddingY(t.Space.Inset.NestedY), s.PaddingStart(t.Space.Inset.NestedX), s.PaddingEnd(max(t.Space.Inset.NestedX, scrollbarGutter))).Children(func() {
-				ui.Text(body).Style(s.Font("monospace"), s.FontSize(currentTheme().Rem(0.86)), s.LineHeight(1.5), s.TextColor(t.Color.FgPrimary)).Selectable()
-			})
-		})
-	})
 }
-func (vs *viewState) renderSweepItemDetail(rec core.SweepRecord, item core.SweepItem, r *sweepResultState, table *pageTableState, layout sweepTableLayout) {
-	t, leftPad := design.TokensOf(), pick(layout.compact, layout.padX, layout.padX+layout.idxW+layout.colGap)
-	detailEl := ui.Column().Key(fmt.Sprintf("sweep-detail-%s-%d", rec.ID, item.Index)).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0), s.Background(t.Color.Sunken), sizeHeightTransition())
-	detailEl.Children(func() {
-		ui.Box().Style(s.Width(s.Fill), s.PaddingStart(leftPad), s.PaddingEnd(layout.padX)).Children(func() { cardDivider() })
-		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space.Rel.Tight), s.PaddingTop(t.Space.Inset.NestedY), s.PaddingBottom(t.Space.Inset.NestedX), s.PaddingStart(leftPad), s.PaddingEnd(layout.padX)).Children(func() {
-			vs.renderSweepDetailHeader(rec, item, r)
-			errorLogTail := ""
+func (v *viewState) renderSweepItemDetail(rec core.SweepRecord, item core.SweepItem, r *sweepResultState, table *pageTableState, layout sweepTableLayout) {
+	t, clr, in, rel := swpTok()
+	leftPad, idx, sid := pick(layout.compact, layout.padX, layout.padX+layout.idxW+layout.colGap), item.Index, sweepShortID(rec.ID)
+	inSt := s.Of(fillMin0, s.Gap(rel.Tight), s.PaddingTop(in.NestedY), s.PaddingBottom(in.NestedX), s.PaddingStart(leftPad), s.PaddingEnd(layout.padX))
+	detailEl := swpCol(swpFmt("sweep-detail-%s-%d", rec.ID, idx), func() {
+		swpBox(swpDiv, swpWFill, s.PaddingStart(leftPad), s.PaddingEnd(layout.padX))
+		swpCol("", func() {
+			v.swpDetailHeader(rec, item, r)
+			errTail := ""
 			if (item.Status == core.SweepItemFailed || item.Status == core.SweepItemSmokeBlocked) && item.Error != nil {
 				head, extra, detail, tail := resolveErrorBannerParts(item.Error)
-				danger := t.State.ForKind(design.StateDanger)
-				sweepDoIf(head != "", func() { prettyText(head).Style(scFont(t.Type.Caption, 500, danger, false)) })
-				for _, line := range extra {
-					prettyText(line).Style(s.FontSize(t.Type.Caption), s.TextColor(danger))
-				}
-				if strings.Contains(detail, "\n") {
-					renderSweepDetailLogPanel(fmt.Sprintf("sweep-detail-err-%d", item.Index), "", detail)
-				} else if trimmed := strings.TrimSpace(detail); trimmed != "" {
-					ui.Text(trimmed).Style(s.FontSize(t.Type.Caption), s.LineHeight(1.45), s.TextColor(t.Color.FgPrimary)).Selectable()
-				}
-				errorLogTail = tail
+				danger, d := t.State.ForKind(swpSD), swpTrim(detail)
+				emitIf(head != "", func() { prettyText(head).Style(scFont(t.Type.Caption, 500, danger, false)) })
+				swpEach(extra, func(line string) { prettyText(line).Style(s.FontSize(t.Type.Caption), s.TextColor(danger)) })
+				swpElse(strings.Contains(detail, "\n"), func() { swpLogPanel(swpFmt("sweep-detail-err-%d", idx), "", detail) }, swpFn(d != "", func() { capTxt(d, clr.FgPrimary, s.LineHeight(1.45)).Selectable() }))
+				errTail = tail
 			}
-			hasCmd, hasLog, cmdOpen, logOpen := len(item.Command) > 0, len(item.LogTail) > 0, r.expandedCmd[item.Index], r.expandedLog[item.Index]
-			collapseReveal(fmt.Sprintf("sweep-cmd-wrap-%d", item.Index), hasCmd && cmdOpen, 0, func() {
-				vs.renderSweepCommandBar(fmt.Sprintf("sweep-cmd-%d", item.Index), formatShellCommand(item.Command, strings.EqualFold(rec.Hardware.OS, "windows")), nil)
+			hasCmd, hasLog, cmdOpen, logOpen := len(item.Command) > 0, len(item.LogTail) > 0, r.expandedCmd[idx], r.expandedLog[idx]
+			swpRev(swpFmt("sweep-cmd-wrap-%d", idx), hasCmd && cmdOpen, func() { v.swpCmdBar(swpFmt("sweep-cmd-%d", idx), rec.Hardware.OS, item.Command, nil) })
+			logTitle, logBody := pick(hasLog && logOpen, "", tr("services.exited.log_tail")), pick(hasLog && logOpen, strings.Join(item.LogTail, "\n"), errTail)
+			swpRev(swpFmt("sweep-log-wrap-%d", idx), (hasLog && logOpen) || errTail != "", func() { swpLogPanel(swpFmt("sweep-log-%d", idx), logTitle, logBody) })
+			swpRev(swpFmt("sweep-save-wrap-%d", idx), r.saveItemIndex == idx, func() {
+				swpCol(swpFmt("sweep-save-preset-%d", idx), func() {
+					clrErr := v.withNotify(func() { r.saveConfirmOverwrite, r.saveError = false, "" })
+					draftSig := bindSignal(&r.saveNameDraft, false, func(string) { emitIf(r.saveConfirmOverwrite || r.saveError != "", clrErr) })
+					tbO := design.TextBoxOptions{Placeholder: pick(sid == "", "best-config", "best-"+sid)}
+					validatedField(validatedFieldOptions{Label: tr("common.preset_name"), Error: r.saveError, Input: func() { studioTextBox(&r.saveNameDraft, tbO).Style(swpWFill).Ref(&r.saveInputFocus) }})
+					needsOW := func() bool {
+						trm := swpTrim(draftSig.Get())
+						return trm != "" && r.saveConfirmOverwrite && v.swpPresetExists(rec.NodeID, item.Request.Model, item.Request.Engine, trm)
+					}
+					owKey, canL, bKey, bP, bM := swpFmt("sweep-save-overwrite-%d", idx), tr("common.cancel"), swpFmt("sweep-save-btn-%d", idx), design.ButtonPrimary, design.SizeMD
+					owMsg := func() {
+						noticeBanner(noticeBannerOptions{Key: owKey + "-notice", Kind: swpSW, Size: bannerCompact, Message: trf("sweep.preset.overwrite_prompt", "name", swpTrim(draftSig.Get())), NoTransition: true})
+					}
+					ui.DynamicOn(needsOW, func(show bool) { swpRev(owKey, show, func() { ui.Dynamic(owMsg) }) })
+					onCan := v.withNotify(func() { r.saveItemIndex, r.saveConfirmOverwrite, r.saveError = -1, false, "" })
+					onSav := v.withNotify(func() {
+						sv, nc, em := v.swpSavePreset(rec, item, r.saveNameDraft, r.saveConfirmOverwrite)
+						r.saveItemIndex, r.saveConfirmOverwrite, r.saveError = pick(sv, -1, r.saveItemIndex), !sv && nc, pick(sv || nc, "", em)
+					})
+					b1 := func() { outlineButton(canL).OnClick(onCan) }
+					ui.Dynamic(func() {
+						dis, lbl := swpTrim(draftSig.Get()) == "", tr(pick(needsOW(), "sweep.preset.confirm_overwrite", "sweep.preset.save_button"))
+						dialogActionsRow(swpDo(b1, func() { morphingLabelButton(bKey, bP, bM, lbl).Disabled(dis).OnClick(onSav) }))
+					})
+				}, swpWFill, s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedX), swpDetailSurface(t))
 			})
-			collapseReveal(fmt.Sprintf("sweep-log-wrap-%d", item.Index), (hasLog && logOpen) || errorLogTail != "", 0, func() {
-				renderSweepDetailLogPanel(fmt.Sprintf("sweep-log-%d", item.Index), pick(hasLog && logOpen, "", tr("services.exited.log_tail")), pick(hasLog && logOpen, strings.Join(item.LogTail, "\n"), errorLogTail))
-			})
-			collapseReveal(fmt.Sprintf("sweep-save-wrap-%d", item.Index), r.saveItemIndex == item.Index, 0, func() { vs.renderSweepSavePresetForm(rec, item, r) })
-		})
-	})
-	sweepDoIf(r.revealItemIndex == item.Index, func() {
-		detailEl.ScrollIntoView(ui.ScrollIntoViewOptions{Animation: &ui.Smooth})
-		sweepDoIf(r.saveItemIndex == item.Index && r.saveInputFocus.Valid(), func() { r.saveInputFocus.Focus() })
-		sweepDoIf(r.saveItemIndex != item.Index && table != nil, func() { table.Focus() })
-		r.revealItemIndex = -1
-	})
+		}, inSt)
+	}, fillMin0, s.Gap(0), s.Background(clr.Sunken), sizeHeightTransition())
+	emitIf(r.revealItemIndex == idx, swpDo(func() { detailEl.ScrollIntoView(ui.ScrollIntoViewOptions{Animation: &ui.Smooth}) }, swpFn(r.saveItemIndex == idx && r.saveInputFocus.Valid(), func() { r.saveInputFocus.Focus() }), swpFn(r.saveItemIndex != idx && table != nil, func() { table.Focus() }), func() { r.revealItemIndex = -1 }))
 }
-func (vs *viewState) renderSweepDetailHeader(rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
-	t, facts := design.TokensOf(), []factGridItem(nil)
-	addFact := func(ok bool, f factGridItem) { sweepDoIf(ok, func() { facts = append(facts, f) }) }
-	d, hasDur := sweepTimeRangeDuration(item.StartedAt, item.FinishedAt)
+func (v *viewState) swpDetailHeader(rec swpRec, item swpIt, r *sweepResultState) {
+	t, clr, _, rel := swpTok()
+	var facts []factGridItem
+	d, hasDur := swpTimeRangeDur(item.StartedAt, item.FinishedAt)
 	flips, smoke, reason := formatSweepPairedFlips(item.PairedFlips), sweepSmokeSummaryText(rec, item), pick(item.Status == core.SweepItemExcluded, sweepExcludeSummary(item), "")
-	addFact(item.Request.ContextSize > 0, factGridItem{Label: tr("sweep.axis.context_size"), Value: formatContextTokens(item.Request.ContextSize), Monospace: true})
-	addFact(hasDur, factGridItem{Label: tr("common.duration"), Value: formatDurationFor(design.ContextLocale(), d), Monospace: true})
-	addFact(flips != "", factGridItem{Label: tr("sweep.result.paired_flips"), ValueNode: func() {
-		ui.Text(flips).Style(scFont(t.Type.Body, 500, sweepPairedFlipsColor(item.PairedFlips), true)).Selectable()
-	}})
-	addFact(smoke != "", factGridItem{Label: tr("sweep.smoke.label"), Value: smoke, FullWidth: len(facts) == 0})
-	addFact(reason != "", factGridItem{Label: sweepItemStatusLabelFor(item.Status), Value: reason, FullWidth: true})
-	addFact(len(facts) == 0, factGridItem{Label: tr("common.status"), Value: sweepItemStatusLabelFor(item.Status)})
+	swpPush(&facts, item.Request.ContextSize > 0, factGridItem{Label: tr("sweep.axis.context_size"), Value: formatContextTokens(item.Request.ContextSize), Monospace: true})
+	swpPush(&facts, hasDur, factGridItem{Label: tr("common.duration"), Value: formatDurationFor(uiLang(), d), Monospace: true})
+	swpPush(&facts, flips != "", factGridItem{Label: tr("sweep.result.paired_flips"), ValueNode: func() { swpTxt(flips, t.Type.Body, 500, sweepPairedFlipsColor(item.PairedFlips), true).Selectable() }})
+	swpPush(&facts, smoke != "", factGridItem{Label: tr("sweep.smoke.label"), Value: smoke, FullWidth: len(facts) == 0})
+	swpPush(&facts, reason != "", factGridItem{Label: sweepItemStatusLabelFor(item.Status), Value: reason, FullWidth: true})
+	swpPush(&facts, len(facts) == 0, factGridItem{Label: tr("common.status"), Value: sweepItemStatusLabelFor(item.Status)})
 	hasCmd, hasLog, hasRep, hasSmoke, canSave := len(item.Command) > 0, len(item.LogTail) > 0, item.ReportPath != "", item.SmokeReportPath != "", item.Status == core.SweepItemDone
 	cmdOpen, logOpen, saveOpen := r.expandedCmd[item.Index], r.expandedLog[item.Index], r.saveItemIndex == item.Index
-	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Align(s.Start), s.Gap(t.Space.Rel.Group)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(220), s.Gap(t.Space.Rel.Tight)).Children(func() {
-			factGrid(facts, factGridOptions{MaxCols: 3, MinColWidth: 140})
-			if blocked := item.Status == core.SweepItemSmokeBlocked; len(sweepStatusWarningFlags(rec, item)) > 0 || blocked {
-				hWrapCenter(t.Space.Rel.Atomic, func() {
-					sweepBadgeIf(blocked, sweepItemStatusLabelFor(item.Status), design.StateWarning, badgeDot)
-					sweepBadgeIf(item.Exclusivity == core.ExclusivityExternal, tr("sweep.result.interfered"), design.StateWarning, badgeSoft)
-					renderSweepTuningBadges(item)
-					unranked := core.SweepUnranked(item, core.SweepDisplayMetric(rec))
-					sweepBadgeIf(unranked, tr("sweep.result.unranked"), design.StateNeutral, badgeOutline)
-					sweepBadgeIf(!unranked && sweepBelowFloor(rec, item), tr("sweep.result.below_floor"), design.StateWarning, badgeOutline)
-				})
+	blocked, unranked := item.Status == core.SweepItemSmokeBlocked, core.SweepUnranked(item, core.SweepDisplayMetric(rec))
+	swpRow("", func() {
+		b1, b2 := []swpBadgeSpec{{blocked, sweepItemStatusLabelFor(item.Status), swpSW, badgeDot}, {item.Exclusivity == core.ExclusivityExternal, tr("sweep.result.interfered"), swpSW, badgeSoft}}, []swpBadgeSpec{{unranked, tr("sweep.result.unranked"), swpSN, badgeOutline}, {!unranked && sweepBelowFloor(rec, item), tr("sweep.result.below_floor"), swpSW, badgeOutline}}
+		wIn := swpDo(func() { swpBadges(b1...) }, func() { renderSweepTuningBadges(item) }, func() { swpBadges(b2...) })
+		swpCol("", swpDo(func() { factGrid(facts, factGridOptions{MaxCols: 3, MinColWidth: 140}) }, swpFn(len(sweepStatusWarningFlags(rec, item)) > 0 || blocked, func() { hWrapCenter(rel.Atomic, wIn) })), s.Grow(1), s.MinWidth(220), s.Gap(rel.Tight))
+		if hasCmd || hasLog || hasRep || hasSmoke || canSave {
+			actLbl, sc := func(base string) string { return swpFmt("%s · #%d", base, item.Index+1) }, design.StateScale(swpSA)
+			openSt := cardSquareButtonStyle{size: squareIconButtonSize(), rad: t.Radius.SM, iconSize: 14, bg: sc.SubtleBg, hoverBg: sc.SubtleBg.Mix(clr.SurfaceHover, .35), pressedBg: sc.SubtleBg.Mix(clr.SurfacePressed, .5), border: sc.Border, hoverBorder: sc.Solid, pressedBorder: sc.Solid, fg: sc.Fg, hoverFg: sc.Fg}
+			toggleBtn := func(show bool, ic func() *ui.SVG, open bool, hk, sk string, m map[int]bool) {
+				if show {
+					tip := tr(pick(open, hk, sk))
+					pick(open, func() ui.Element { return cardSquareIconButtonR(ic, tip, openSt) }, func() ui.Element { return outlineIconButton(ic, tip) })().Label(actLbl(tip)).Expanded(open).OnClick(v.withNotify(func() { m[item.Index] = !open }))
+				}
 			}
-		})
-		if !(hasCmd || hasLog || hasRep || hasSmoke || canSave) {
-			return
-		}
-		actLbl, sc := func(base string) string { return fmt.Sprintf("%s · #%d", base, item.Index+1) }, design.StateScale(design.StateActive)
-		toggleBtn := func(show bool, icon func() *ui.SVG, open bool, hk, sk string, m map[int]bool) {
-			sweepDoIf(show, func() {
-				tip := tr(pick(open, hk, sk))
-				btn := pick(open, func() ui.Element {
-					return cardSquareIconButtonR(icon, tip, cardSquareButtonStyle{size: squareIconButtonSize(), rad: t.Radius.SM, iconSize: 14, bg: sc.SubtleBg, hoverBg: sc.SubtleBg.Mix(t.Color.SurfaceHover, .35), pressedBg: sc.SubtleBg.Mix(t.Color.SurfacePressed, .5), border: sc.Border, hoverBorder: sc.Solid, pressedBorder: sc.Solid, fg: sc.Fg, hoverFg: sc.Fg})
-				}, func() ui.Element { return outlineIconButton(icon, tip) })()
-				btn.Label(actLbl(tip)).Expanded(open).OnClick(func() { m[item.Index] = !open; vs.notify() })
+			design.TooltipGroup(ui.Row().Style(swpNoShr, swpMax100, s.Wrap(true), s.Align(s.Center), s.Gap(rel.Atomic)), func() {
+				toggleBtn(hasCmd, remixicon.Code, cmdOpen, "sweep.action.hide_command", "sweep.action.show_command", r.expandedCmd)
+				toggleBtn(hasLog, remixicon.FileText, logOpen, "sweep.action.hide_log", "sweep.action.show_log", r.expandedLog)
+				var overflow []moreMenuItem
+				swpPush(&overflow, hasRep && hasSmoke, moreMenuItem{Label: tr("sweep.action.view_smoke_report"), Icon: remixicon.Eye, OnClick: func() { swpOpenRep(v, rec.ID, item.SmokeReportPath) }})
+				swpPush(&overflow, canSave, moreMenuItem{Label: tr("sweep.action.save_preset"), Icon: remixicon.FolderPlus, OnClick: func() { swpElse(saveOpen, func() { r.saveItemIndex = -1 }, func() { v.swpFocusItem(rec, item, true) }) }})
+				mO := moreMenuOptions{ID: swpFmt("sweep-detail-more-%s-%d", rec.ID, item.Index), Items: overflow}
+				emitIf(len(overflow) > 0, func() { moreMenuButton(mO) })
+				lbl, path, bP, bS, bL := tr(pick(hasRep, "common.action.view_report", "sweep.action.view_smoke_report")), pick(hasRep, item.ReportPath, item.SmokeReportPath), design.ButtonPrimary, design.SizeSM, buttonIconLeading
+				onRep := v.withNotify(func() { swpOpenRep(v, rec.ID, path) })
+				emitIf(hasRep || hasSmoke, func() { sizedIconLabelButton(bP, bS, bL, remixicon.Eye, lbl).Label(actLbl(lbl)).OnClick(onRep) })
 			})
 		}
-		design.TooltipGroup(ui.Row().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100)), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)), func() {
-			toggleBtn(hasCmd, remixicon.Code, cmdOpen, "sweep.action.hide_command", "sweep.action.show_command", r.expandedCmd)
-			toggleBtn(hasLog, remixicon.FileText, logOpen, "sweep.action.hide_log", "sweep.action.show_log", r.expandedLog)
-			var overflow []moreMenuItem
-			sweepDoIf(hasRep && hasSmoke, func() {
-				overflow = append(overflow, moreMenuItem{Label: tr("sweep.action.view_smoke_report"), Icon: remixicon.Eye, OnClick: func() { vs.openSweepReport(rec.ID, item.SmokeReportPath) }})
-			})
-			sweepDoIf(canSave, func() {
-				overflow = append(overflow, moreMenuItem{Label: tr("sweep.action.save_preset"), Icon: remixicon.FolderPlus, OnClick: func() {
-					pick(saveOpen, func() { r.saveItemIndex = -1 }, func() { vs.focusSweepItem(rec, item, true) })()
-				}})
-			})
-			sweepDoIf(len(overflow) > 0, func() {
-				moreMenuButton(moreMenuOptions{ID: fmt.Sprintf("sweep-detail-more-%s-%d", rec.ID, item.Index), Items: overflow})
-			})
-			sweepDoIf(hasRep || hasSmoke, func() {
-				lbl, path := tr(pick(hasRep, "common.action.view_report", "sweep.action.view_smoke_report")), pick(hasRep, item.ReportPath, item.SmokeReportPath)
-				sizedIconLabelButton(design.ButtonPrimary, design.SizeSM, buttonIconLeading, remixicon.Eye, lbl).Label(actLbl(lbl)).OnClick(func() { vs.openSweepReport(rec.ID, path); vs.notify() })
-			})
-		})
-	})
-}
-func (vs *viewState) renderSweepSavePresetForm(rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
-	t := design.TokensOf()
-	ui.Column().Key(fmt.Sprintf("sweep-save-preset-%d", item.Index)).Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), sweepDetailSurface()).Children(func() {
-		draftSig := bindSignal(&r.saveNameDraft, false, func(string) {
-			sweepDoIf(r.saveConfirmOverwrite || r.saveError != "", func() { r.saveConfirmOverwrite, r.saveError = false, ""; vs.notify() })
-		})
-		validatedField(validatedFieldOptions{Label: tr("common.preset_name"), Error: r.saveError, Input: func() {
-			studioTextBox(&r.saveNameDraft, design.TextBoxOptions{Placeholder: sweepDefaultPresetName(rec.ID)}).Style(s.Width(s.Fill)).Ref(&r.saveInputFocus)
-		}})
-		needsOverwrite := func() bool {
-			trm := strings.TrimSpace(draftSig.Get())
-			return trm != "" && r.saveConfirmOverwrite && vs.sweepPresetExists(rec.NodeID, item.Request.Model, item.Request.Engine, trm)
-		}
-		ui.DynamicOn(needsOverwrite, func(show bool) {
-			collapseReveal(fmt.Sprintf("sweep-save-overwrite-%d", item.Index), show, 0, func() {
-				ui.Dynamic(func() {
-					noticeBanner(noticeBannerOptions{Key: fmt.Sprintf("sweep-save-overwrite-%d-notice", item.Index), Kind: design.StateWarning, Size: bannerCompact, Message: trf("sweep.preset.overwrite_prompt", "name", strings.TrimSpace(draftSig.Get())), NoTransition: true})
-				})
-			})
-		})
-		ui.Dynamic(func() {
-			trm, confirm := strings.TrimSpace(draftSig.Get()), needsOverwrite()
-			dialogActionsRow(func() {
-				outlineButton(tr("common.cancel")).OnClick(func() { r.saveItemIndex, r.saveConfirmOverwrite, r.saveError = -1, false, ""; vs.notify() })
-				morphingLabelButton(fmt.Sprintf("sweep-save-btn-%d", item.Index), design.ButtonPrimary, design.SizeMD, tr(pick(confirm, "sweep.preset.confirm_overwrite", "sweep.preset.save_button"))).Disabled(trm == "").OnClick(func() {
-					saved, needConfirm, errMsg := vs.saveSweepItemAsPreset(rec, item, r.saveNameDraft, r.saveConfirmOverwrite)
-					r.saveItemIndex, r.saveConfirmOverwrite, r.saveError = pick(saved, -1, r.saveItemIndex), pick(saved, false, needConfirm), pick(saved || needConfirm, "", errMsg)
-					vs.notify()
-				})
-			})
-		})
-	})
+	}, fillMin0, s.Wrap(true), s.Align(s.Start), s.Gap(rel.Group))
 }

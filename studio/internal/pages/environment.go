@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,162 +28,82 @@ func (s *viewState) applyEnvironmentState(next core.EnvironmentState) {
 		return
 	}
 	s.envState = next
-	if next.Phase == core.EnvPhaseReady {
-		s.envConfigOpen = false
-	}
+	emitIf(next.Phase == core.EnvPhaseReady, func() { s.envConfigOpen = false })
 }
-
 func (s *viewState) localEnvReady() bool {
 	return s.ready.CLI.Status == "ok" && s.ready.Workspace.Initialized && s.ready.Results.Exists && s.ready.Models.Exists
 }
-
 func (s *viewState) environmentMissing() bool { return !s.localEnvReady() }
-
 func (s *viewState) effectiveEnvState() core.EnvironmentState {
 	if s.envState.Phase != "" {
 		return s.envState
 	}
-	r := s.ready
-	stepSt := func(done bool) core.SetupStepStatus { return pick(done, core.StepDone, core.StepPending) }
-	steps := []core.SetupStep{
-		{ID: core.StepDirectories, Status: stepSt(r.Results.Exists && r.Models.Exists), Summary: strings.TrimSpace(emptyText(r.Workspace.Path))},
-		{ID: core.StepWorkspace, Status: stepSt(r.Workspace.Initialized)},
-		{ID: core.StepDeviceScan, Status: stepSt(s.device.CapturedAt != nil && s.device.LastError == nil)},
+	r, stepSt := s.ready, func(done bool) core.SetupStepStatus { return pick(done, core.StepDone, core.StepPending) }
+	return core.EnvironmentState{
+		Phase: pick(s.localEnvReady(), core.EnvPhaseReady, core.EnvPhaseIdle),
+		Steps: []core.SetupStep{
+			{ID: core.StepDirectories, Status: stepSt(r.Results.Exists && r.Models.Exists), Summary: strings.TrimSpace(emptyText(r.Workspace.Path))},
+			{ID: core.StepWorkspace, Status: stepSt(r.Workspace.Initialized)},
+			{ID: core.StepDeviceScan, Status: stepSt(s.device.CapturedAt != nil && s.device.LastError == nil)},
+		},
 	}
-	return core.EnvironmentState{Phase: pick(s.localEnvReady(), core.EnvPhaseReady, core.EnvPhaseIdle), Steps: steps}
 }
-
 func (s *viewState) envStripVisible() bool {
-	if !s.loaded || s.remoteView() {
-		return false
-	}
-	return s.effectiveEnvState().Phase != core.EnvPhaseReady || !s.localEnvReady()
+	return s.loaded && !s.remoteView() && (s.effectiveEnvState().Phase != core.EnvPhaseReady || !s.localEnvReady())
 }
-
 func (s *viewState) suppressOutdatedCLIError(e *core.ApiError) bool {
 	return e != nil && (e.Code == "cli_outdated" || e.Code == "cli_unavailable") && s.envStripVisible()
 }
-
 func (s *viewState) startEnvironmentSetup() {
-	if s.service != nil {
-		s.service.StartEnvironmentSetup()
-	}
+	emitIf(s.service != nil, func() { s.service.StartEnvironmentSetup() })
 }
-
 func (s *viewState) cancelEnvironmentSetup() {
-	if s.service != nil {
-		s.applyEnvironmentState(s.service.CancelEnvironmentSetup())
-	}
+	emitIf(s.service != nil, func() { s.applyEnvironmentState(s.service.CancelEnvironmentSetup()) })
 }
-
 func (s *viewState) envErrorForAnnouncement() *core.ApiError {
-	if st := s.effectiveEnvState(); st.Phase == core.EnvPhaseFailed {
-		return st.Error
-	}
-	return nil
+	return pick[*core.ApiError](s.effectiveEnvState().Phase == core.EnvPhaseFailed, s.effectiveEnvState().Error, nil)
 }
 
-func envStepIndex(steps []core.SetupStep) (int, int) {
-	if len(steps) == 0 {
-		return 1, 3
-	}
-	done := 0
-	for i, step := range steps {
-		if step.Status == core.StepRunning || step.Status == core.StepFailed {
-			return i + 1, len(steps)
-		}
-		if step.Status == core.StepDone || step.Status == core.StepSkipped {
-			done++
-		}
-	}
-	return min(len(steps), done+1), len(steps)
-}
-
-func envStepLabel(id core.SetupStepID) string {
-	switch id {
-	case core.StepDirectories:
-		return tr("env.step.directories")
-	case core.StepWorkspace:
-		return tr("env.step.workspace")
-	case core.StepDeviceScan:
-		return tr("env.step.device_scan")
-	default:
-		return string(id)
-	}
-}
-
-func envActiveStep(steps []core.SetupStep) *core.SetupStep {
-	for _, want := range []core.SetupStepStatus{core.StepRunning, core.StepFailed} {
-		for i := range steps {
-			if steps[i].Status == want {
-				return &steps[i]
-			}
-		}
-	}
-	return nil
-}
+var (
+	envStepLabelKeys  = map[core.SetupStepID]string{core.StepDirectories: "env.step.directories", core.StepWorkspace: "env.step.workspace", core.StepDeviceScan: "env.step.device_scan"}
+	envPhaseStateKind = map[core.EnvironmentPhase]design.StateKind{core.EnvPhaseRunning: design.StateActive, core.EnvPhaseFailed: design.StateDanger, core.EnvPhaseCancelled: design.StateWarning, core.EnvPhaseIdle: design.StateWarning}
+	envStepStateKind  = map[core.SetupStepStatus]design.StateKind{core.StepDone: design.StateSuccess, core.StepSkipped: design.StateSuccess, core.StepRunning: design.StateActive, core.StepFailed: design.StateDanger}
+	envPhaseTitleKeys = map[core.EnvironmentPhase]string{core.EnvPhaseFailed: "env.strip.failed_title", core.EnvPhaseCancelled: "env.strip.cancelled_title"}
+)
 
 func (s *viewState) envStripTitle(st core.EnvironmentState) string {
-	cur, total := envStepIndex(st.Steps)
-	switch st.Phase {
-	case core.EnvPhaseRunning:
-		return trf("env.strip.running_title", "current", cur, "total", total)
-	case core.EnvPhaseFailed:
-		return tr("env.strip.failed_title")
-	case core.EnvPhaseCancelled:
-		return tr("env.strip.cancelled_title")
-	default:
-		return tr("env.strip.idle_title")
-	}
-}
-
-func (s *viewState) envStripStateKind(st core.EnvironmentState) design.StateKind {
-	switch st.Phase {
-	case core.EnvPhaseRunning:
-		return design.StateActive
-	case core.EnvPhaseFailed:
-		return design.StateDanger
-	case core.EnvPhaseCancelled, core.EnvPhaseIdle:
-		return design.StateWarning
-	default:
-		return design.StateSuccess
-	}
-}
-
-func (s *viewState) envStripPrimaryAction(st core.EnvironmentState) (string, design.ButtonVariant, func(), bool) {
-	switch st.Phase {
-	case core.EnvPhaseRunning:
-		if !st.Cancelable {
-			return "", design.ButtonSecondary, nil, false
+	if st.Phase == core.EnvPhaseRunning {
+		cur, total, done := 1, max(3, len(st.Steps)), 0
+		if len(st.Steps) > 0 {
+			total, cur = len(st.Steps), 0
+			for i, step := range st.Steps {
+				if step.Status == core.StepRunning || step.Status == core.StepFailed {
+					cur = i + 1
+					break
+				}
+				emitIf(step.Status == core.StepDone || step.Status == core.StepSkipped, func() { done++ })
+			}
+			cur = cmp.Or(cur, min(total, done+1))
 		}
-		return tr("common.cancel"), design.ButtonSecondary, s.cancelEnvironmentSetup, true
-	case core.EnvPhaseFailed:
-		return tr("common.retry"), design.ButtonPrimary, s.startEnvironmentSetup, true
-	case core.EnvPhaseCancelled:
-		return tr("env.action.resume_setup"), design.ButtonPrimary, s.startEnvironmentSetup, true
-	default:
-		return tr("env.action.start_setup"), design.ButtonPrimary, s.startEnvironmentSetup, true
+		return trf("env.strip.running_title", "current", cur, "total", total)
 	}
+	return tr(cmp.Or(envPhaseTitleKeys[st.Phase], "env.strip.idle_title"))
 }
-
+func envStripStateKind(phase core.EnvironmentPhase) design.StateKind {
+	if k, ok := envPhaseStateKind[phase]; ok {
+		return k
+	}
+	return design.StateSuccess
+}
 func (s *viewState) environmentStrip() {
 	t := design.TokensOf()
 	collapseReveal("environment-setup-strip", s.envStripVisible(), t.Space.Rel.Atomic, func() {
 		st := s.effectiveEnvState()
-		kind, sc := s.envStripStateKind(st), design.StateScale(s.envStripStateKind(st))
-		inSettings, bound, running := canonicalPageID(s.selected) == "settings", s.service != nil && s.service.BoundPaths() != nil, st.Phase == core.EnvPhaseRunning
-		attrs := []style.Attr{
-			style.Width(style.Fill), style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX),
-			style.Gap(t.Space.Rel.Tight), style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), sizeHeightTransition(),
-		}
-		hcFailed := st.Phase == core.EnvPhaseFailed && ui.Current().Preferences().HighContrast
-		if !hcFailed {
-			attrs = append(attrs, style.BorderWidth(t.Card.Edge), style.BorderColor(pick(st.Phase == core.EnvPhaseFailed, sc.Border, t.Color.BorderSubtle)))
-		}
-		host := ui.Column().Key("env-strip-card").Style(attrs...)
-		if hcFailed {
-			applyAccentBorderOverlay(host, sc.Solid, t.Radius.Surface)
-		}
+		sc, inSettings, bound, running := design.StateScale(envStripStateKind(st.Phase)), canonicalPageID(s.selected) == "settings", s.service != nil && s.service.BoundPaths() != nil, st.Phase == core.EnvPhaseRunning
+		hcFailed := st.Phase == core.EnvPhaseFailed && currentPreferences().HighContrast
+		host := ui.Column().Key("env-strip-card").Style(wFill, style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX), style.Gap(t.Space.Rel.Tight), style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), sizeHeightTransition(),
+			styleIf(!hcFailed, style.BorderWidth(t.Card.Edge), style.BorderColor(pick(st.Phase == core.EnvPhaseFailed, sc.Border, t.Color.BorderSubtle))))
+		emitIf(hcFailed, func() { applyAccentBorderOverlay(host, sc.Solid, t.Radius.Surface) })
 		design.ApplyShadow(host, t.Elevation.XS)
 		_, elapsed := delayedElapsed(host, "env-strip-running", running)
 		hostInnerW := max(float32(200), containerWidth(host, 0)-t.Card.PaddingX*2-2)
@@ -190,189 +111,129 @@ func (s *viewState) environmentStrip() {
 			withContainerWidthHint(hostInnerW, func() {
 				hWrapCenter(t.Space.Rel.Tight, func() {
 					hRow(t.Space.Rel.Tight, func() {
-						ui.Box().Style(style.Width(15), style.Height(15), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-							switch st.Phase {
-							case core.EnvPhaseRunning:
+						centeredSlot(15, 15, func() {
+							if running {
 								design.DotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
-							case core.EnvPhaseFailed:
-								design.Icon(remixicon.CircleAlert).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(t.State.ForKind(design.StateDanger))).Role(ui.RoleNone)
-							default:
-								design.Icon(remixicon.SlidersHorizontal).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
+							} else {
+								failed := st.Phase == core.EnvPhaseFailed
+								svgGlyph(pick(failed, remixicon.CircleAlert, remixicon.SlidersHorizontal), 15, pick(failed, t.State.ForKind(design.StateDanger), t.Color.FgSecondary))
 							}
 						})
-						ui.Text(s.envStripTitle(st)).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0))
+						bodyTxt(s.envStripTitle(st), t.Color.FgPrimary, style.FontWeight(600), growMin0)
 					}).Style(style.Grow(1), style.MinWidth(200))
-					design.TooltipGroup(ui.Row().Key("env-strip-actions").Style(style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), siblingPositionTransition()), func() {
-						if !inSettings && !bound {
-							ui.Box().Key("env-strip-cfg-wrap").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+					tipRow(t.Space.Rel.Atomic, func() {
+						emitIf(!inSettings && !bound, func() {
+							siblingSlot("env-strip-cfg-wrap", func() {
 								morphingLabelButton("env-strip-cfg-btn", design.ButtonOutline, design.SizeMD, tr(pick(s.envConfigOpen, "env.action.hide_config", "env.action.config"))).
-									Expanded(s.envConfigOpen).OnClick(func() { s.envConfigOpen = !s.envConfigOpen; s.notify() })
+									Expanded(s.envConfigOpen).OnClick(s.flagClick(&s.envConfigOpen, !s.envConfigOpen))
 							})
-						}
-						if label, variant, onClick, ok := s.envStripPrimaryAction(st); ok {
-							ui.Box().Key("env-strip-primary-wrap").Style(style.NoShrink(true), collapseTransition()).Children(func() {
-								morphingLabelButton("env-strip-primary-btn", variant, design.SizeMD, label).OnClick(func() {
-									if onClick != nil {
-										onClick()
-									}
-									s.notify()
-								})
+						})
+						lbl, variant, onClick, ok := tr(cmp.Or(map[core.EnvironmentPhase]string{core.EnvPhaseRunning: "common.cancel", core.EnvPhaseFailed: "common.retry", core.EnvPhaseCancelled: "env.action.resume_setup"}[st.Phase], "env.action.start_setup")), pick(running, design.ButtonSecondary, design.ButtonPrimary), pick(running, s.cancelEnvironmentSetup, s.startEnvironmentSetup), !running || st.Cancelable
+						emitIf(ok, func() {
+							collapseSlot("env-strip-primary-wrap", func() {
+								morphingLabelButton("env-strip-primary-btn", variant, design.SizeMD, lbl).OnClick(s.withNotify(func() { emitIf(onClick != nil, onClick) }))
 							})
-						}
-					})
+						})
+					}, noShrink, style.Wrap(true), siblingPositionTransition()).Key("env-strip-actions")
 				})
-				row := ui.Row().Key("env-steps-row").Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic))
+				row := ui.Row().Key("env-steps-row").Style(fillMin0, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic))
 				showChev := !compactForWidth(containerWidth(row, 0), 560)
 				row.Children(func() {
 					for i, step := range st.Steps {
-						if i > 0 && showChev {
-							ui.Box().Key("env-step-chev-"+string(step.ID)).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-								design.Icon(remixicon.ChevronRight).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
-							})
-						}
+						emitIf(i > 0 && showChev, func() {
+							siblingSlot("env-step-chev-"+string(step.ID), func() { svgGlyph(remixicon.ChevronRight, 12, t.Color.FgTertiary) })
+						})
 						s.renderEnvStepChip(step)
 					}
 				})
 				collapseReveal("env-strip-running-progress", running, t.Space.Rel.Atomic, func() {
 					progressVal, detail := -1.0, tr("env.status.preparing")
-					if active := envActiveStep(st.Steps); active != nil {
-						if strings.TrimSpace(active.Detail) != "" {
-							detail = active.Detail
-						}
-						if active.Progress != nil {
-							progressVal = *active.Progress
-							detail = fmt.Sprintf("%s (%.0f%%)", detail, progressVal*100)
+					for _, want := range [2]core.SetupStepStatus{core.StepRunning, core.StepFailed} {
+						if idx := slices.IndexFunc(st.Steps, func(it core.SetupStep) bool { return it.Status == want }); idx >= 0 {
+							active := &st.Steps[idx]
+							detail = cmp.Or(strings.TrimSpace(active.Detail), detail)
+							emitIf(active.Progress != nil, func() { progressVal = *active.Progress; detail = fmt.Sprintf("%s (%.0f%%)", detail, progressVal*100) })
+							break
 						}
 					}
 					progressBar(progressVal, tr("env.progress.aria"))
-					ui.Text(detail).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary))
-					collapseReveal("env-strip-slow-notice", elapsed >= loadingSlowThreshold, 0, func() {
-						ui.Text(tr("env.status.slow_notice")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgTertiary))
+					capTxt(detail, t.Color.FgSecondary, style.FontFeatures("tnum"))
+					collapseReveal("env-strip-slow-notice", elapsed >= loadingSlowThreshold, 0, func() { tertiaryCaption(tr("env.status.slow_notice")) })
+				})
+				collapseReveal("env-strip-error-detail", st.Phase == core.EnvPhaseFailed && st.Error != nil, 0, func() {
+					apiErr := st.Error
+					headline, logTail, detailText, restDetails := resolveErrorHeadlineText(apiErr), strings.TrimSpace(stringDetail(apiErr.Details, "log_tail")), strings.TrimSpace(stringDetail(apiErr.Details, "detail")), filterErrorRestDetails(apiErr.Details)
+					emitIf(detailText == headline, func() { detailText = "" })
+					cardInsetWell(ui.Column().Key("env-error-well").Style(wFill, style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Atomic))).Children(func() {
+						hRow(t.Space.Rel.Tight, func() {
+							capTxt(headline, t.State.ForKind(design.StateDanger), style.FontWeight(500), growMin0)
+							if diag := formatErrorDiagnostics(apiErr, headline); diag != "" {
+								outlineIconButton(remixicon.Copy, tr("common.error.copy_diagnostics")).OnClick(func() {
+									s.copyToClipboardKeys(diag, "common.error.diagnostics_copied", "common.error.diagnostics_copy_failed")
+								})
+							}
+						})
+						renderErrorDiagnosticBody("env-error", apiErr, nil, detailText, logTail, restDetails, true, apiErr.Code != "" || len(apiErr.Limitations) > 0 || len(restDetails) > 0)
 					})
 				})
-				collapseReveal("env-strip-error-detail", st.Phase == core.EnvPhaseFailed && st.Error != nil, 0, func() { s.renderEnvErrorDetail(st.Error) })
-				collapseReveal("env-strip-inline-config", s.envConfigOpen && !inSettings && !bound, 0, func() { s.renderEnvInlineConfig() })
+				collapseReveal("env-strip-inline-config", s.envConfigOpen && !inSettings && !bound, 0, func() {
+					effRoot, wsLabel := emptyText(s.settings.Effective.WorkspaceRoot), tr("settings.workspace.label")
+					cardInsetWell(ui.Column().Key("env-inline-config-well").Style(wFill, style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Gap(t.Space.Rel.Group))).Children(func() {
+						vStack(t.Space.Rel.Atomic, func() {
+							hWrap(t.Space.Rel.Tight, func() {
+								tipTrunc(capTxt(wsLabel, t.Color.FgPrimary, style.FontWeight(600), growMin0, style.SingleLine(true)), wsLabel, t.Type.Caption, true)
+								emitIf(s.workspaceEdited(), func() { smBadge(tr("common.unsaved_changes"), design.StateWarning, badgeSoft) })
+							}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
+							s.workspacePathControls(wsLabel, 200)
+							stableFieldMessageSlot("", s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot)))
+						})
+						cardDivider()
+						s.downloadSourceSettingRow()
+						cardDivider()
+						s.proxySettingRows()
+					})
+				})
 			})
 		})
-		_ = kind
 	})
 }
-
 func (s *viewState) renderEnvStepChip(step core.SetupStep) {
 	t := design.TokensOf()
 	bg, fg, border := t.Color.Sunken, t.Color.FgSecondary, t.Color.BorderSubtle
-	switch step.Status {
-	case core.StepDone, core.StepSkipped:
-		sc := design.StateScale(design.StateSuccess)
-		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
-	case core.StepRunning:
-		sc := design.StateScale(design.StateActive)
-		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
-	case core.StepFailed:
-		sc := design.StateScale(design.StateDanger)
+	if k, ok := envStepStateKind[step.Status]; ok {
+		sc := design.StateScale(k)
 		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
 	}
-	label, weight := envStepLabel(step.ID), pick(step.Status == core.StepRunning || step.Status == core.StepFailed, 600, 500)
-	var labelEl ui.Element
-	pill := ui.Row().Key("env-step-"+string(step.ID)).Style(
-		style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Align(style.Center),
-		style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX),
-		style.Radius(t.Radius.Control), style.Background(bg), style.BorderWidth(1), style.BorderColor(border), siblingPositionTransition(),
-	)
-	pill.Children(func() {
-		ui.Box().Style(style.Width(12), style.Height(12), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+	label := pick(envStepLabelKeys[step.ID] != "", func() string { return tr(envStepLabelKeys[step.ID]) }, func() string { return string(step.ID) })()
+	weight, labelEl := pick(step.Status == core.StepRunning || step.Status == core.StepFailed, 600, 500), ui.Element{}
+	pill := keyRow("env-step-"+string(step.ID), t.Space.Rel.Atomic, func() {
+		centeredSlot(12, 12, func() {
 			switch step.Status {
-			case core.StepDone, core.StepSkipped:
-				design.Icon(remixicon.Check).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
+			case core.StepDone, core.StepSkipped, core.StepFailed:
+				svgGlyph(pick(step.Status == core.StepFailed, remixicon.CircleAlert, remixicon.Check), 12, fg)
 			case core.StepRunning:
 				design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
-			case core.StepFailed:
-				design.Icon(remixicon.CircleAlert).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
 			default:
-				ui.Box().Style(style.Width(6), style.Height(6), style.NoShrink(true), style.Radius(t.Radius.Full), style.Background(t.Color.FgTertiary))
+				colorDot(6, t.Color.FgTertiary)
 			}
 		})
-		ui.Box().Style(style.Basis(boldStableWidth(label, t.Type.Caption)), style.Shrink(1), style.MinWidth(0), style.Align(style.Start)).Children(func() {
-			labelEl = ui.Text(label).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Weight(weight)), style.TextColor(fg), style.MinWidth(0), style.SingleLine(true))
-		})
-	})
+		boxOf(func() { labelEl = capTxt(label, fg, style.FontWeight(style.Weight(weight)), singleMin0) }, style.Basis(boldStableWidth(label, t.Type.Caption)), style.Shrink(1), style.MinWidth(0), style.Align(style.Start))
+	}, maxFill, style.MinWidth(0), style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), style.Radius(t.Radius.Control), style.Background(bg), border1(border), siblingPositionTransition())
 	tooltipOnParentIfTruncated(pill, labelEl, label, t.Type.Caption, weight)
 }
-
-func (s *viewState) renderEnvErrorDetail(apiErr *core.ApiError) {
-	t := design.TokensOf()
-	headline, logTail, detailText := resolveErrorHeadlineText(apiErr), strings.TrimSpace(stringDetail(apiErr.Details, "log_tail")), strings.TrimSpace(stringDetail(apiErr.Details, "detail"))
-	var restDetails map[string]any
-	for k, v := range apiErr.Details {
-		if k != "detail" && k != "log_tail" && k != internalErrorScopeKey {
-			if restDetails == nil {
-				restDetails = map[string]any{}
-			}
-			restDetails[k] = v
-		}
-	}
-	cardInsetWell(ui.Column().Key("env-error-well").Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Atomic))).Children(func() {
-		hRow(t.Space.Rel.Tight, func() {
-			ui.Text(headline).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(t.State.ForKind(design.StateDanger)), style.Grow(1), style.MinWidth(0))
-			if diag := formatErrorDiagnostics(apiErr, headline); diag != "" {
-				outlineIconButton(remixicon.Copy, tr("common.error.copy_diagnostics")).OnClick(func() {
-					s.copyToClipboardKeys(diag, "common.error.diagnostics_copied", "common.error.diagnostics_copy_failed")
-				})
-			}
-		})
-		if detailText != "" && detailText != headline {
-			if strings.Contains(detailText, "\n") {
-				diagnosticLogBlock("env-error-detail-"+apiErr.Code, "", detailText, true)
-			} else {
-				diagnosticCalloutLine(detailText, design.StateDanger)
-			}
-		}
-		if logTail != "" {
-			diagnosticLogBlock("env-error-log-"+apiErr.Code, tr("services.exited.log_tail"), logTail, true)
-		}
-		if apiErr.Code != "" || len(apiErr.Limitations) > 0 || len(restDetails) > 0 {
-			diagnosticDetailsFold(apiErr, restDetails)
-		}
-	})
-}
-
-func (s *viewState) renderEnvInlineConfig() {
-	t, effRoot, wsLabel := design.TokensOf(), emptyText(s.settings.Effective.WorkspaceRoot), tr("settings.workspace.label")
-	cardInsetWell(ui.Column().Key("env-inline-config-well").Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Gap(t.Space.Rel.Group))).Children(func() {
-		vStack(t.Space.Rel.Atomic, func() {
-			hWrap(t.Space.Rel.Tight, func() {
-				el := ui.Text(wsLabel).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-				design.TooltipIfTruncated(el, wsLabel, wsLabel, t.Type.Caption, true)
-				if s.workspaceEdited() {
-					smBadge(tr("common.unsaved_changes"), design.StateWarning, badgeSoft)
-				}
-			}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
-			s.workspacePathControls(wsLabel, 200)
-			stableFieldMessageSlot("", s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot)))
-		})
-		cardDivider()
-		s.downloadSourceSettingRow()
-		cardDivider()
-		s.proxySettingRows()
-	})
-}
-
 func (s *viewState) sidebarEnvironmentRow() {
 	if !s.envStripVisible() {
 		return
 	}
 	t, st := design.TokensOf(), s.effectiveEnvState()
-	kind, running, failed, label := s.envStripStateKind(st), st.Phase == core.EnvPhaseRunning, st.Phase == core.EnvPhaseFailed, s.envStripTitle(st)
+	kind, running, failed, label := envStripStateKind(st.Phase), st.Phase == core.EnvPhaseRunning, st.Phase == core.EnvPhaseFailed, s.envStripTitle(st)
 	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-env-status", label: label, ariaLabel: label, dot: !failed, dotPulse: running, kind: kind, highlight: failed, progress: -1, popWidth: currentTheme().Space(80),
 		leadingWith: func(hovered bool) {
-			switch {
-			case failed:
-				design.Icon(remixicon.CircleAlert).Style(style.Width(15), style.Height(15), style.TextColor(t.State.ForKind(kind))).Role(ui.RoleNone)
-			case running:
+			if running {
 				design.DotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
-			default:
-				design.Icon(remixicon.SlidersHorizontal).Style(style.Width(15), style.Height(15), style.TextColor(pick(hovered, t.Color.FgPrimary, t.Color.FgSecondary))).Role(ui.RoleNone)
+			} else {
+				svgGlyph(pick(failed, remixicon.CircleAlert, remixicon.SlidersHorizontal), 15, pick(failed, t.State.ForKind(kind), pick(hovered, t.Color.FgPrimary, t.Color.FgSecondary)))
 			}
 		},
 		open: &s.sidebarEnvOpen,
@@ -382,21 +243,16 @@ func (s *viewState) sidebarEnvironmentRow() {
 				for _, step := range st.Steps {
 					hRow(t.Space.Rel.Atomic, func() {
 						s.renderEnvStepChip(step)
-						if step.Detail != "" {
-							truncText(step.Detail, t.Type.Caption, 400, t.Color.FgSecondary, true).Style(style.Grow(1))
-						}
+						emitIf(step.Detail != "", func() { truncText(step.Detail, t.Type.Caption, 400, t.Color.FgSecondary, true).Style(style.Grow(1)) })
 					}).Style(style.MinWidth(0))
 				}
 				hWrap(t.Space.Rel.Atomic, func() {
-					primaryMinW := buttonMinWidthForLabels(design.SizeMD, tr("common.cancel"), tr("common.retry"), tr("env.action.resume_setup"))
-					lbl, variant, act := tr(pick(st.Phase == core.EnvPhaseFailed, "common.retry", "env.action.resume_setup")), design.ButtonPrimary, s.startEnvironmentSetup
-					if running && st.Cancelable {
-						lbl, variant, act = tr("common.cancel"), design.ButtonSecondary, s.cancelEnvironmentSetup
-					}
-					morphingLabelButton("sidebar-env-primary-btn", variant, design.SizeMD, lbl).Style(style.MinWidth(primaryMinW)).OnClick(func() { act(); close(); s.notify() })
-					if canonicalPageID(s.selected) != "settings" && (s.service == nil || s.service.BoundPaths() == nil) {
-						button(tr("env.action.config")).OnClick(func() { s.envConfigOpen = true; s.pageScroll().ScrollTo(0, 0, ui.Animation{}); close(); s.notify() })
-					}
+					primaryMinW, cancelRun := buttonMinWidthForLabels(design.SizeMD, tr("common.cancel"), tr("common.retry"), tr("env.action.resume_setup")), running && st.Cancelable
+					lbl, variant, act := tr(pick(cancelRun, "common.cancel", pick(failed, "common.retry", "env.action.resume_setup"))), pick(cancelRun, design.ButtonSecondary, design.ButtonPrimary), pick(cancelRun, s.cancelEnvironmentSetup, s.startEnvironmentSetup)
+					morphingLabelButton("sidebar-env-primary-btn", variant, design.SizeMD, lbl).Style(style.MinWidth(primaryMinW)).OnClick(s.withNotify(func() { act(); close() }))
+					emitIf(canonicalPageID(s.selected) != "settings" && (s.service == nil || s.service.BoundPaths() == nil), func() {
+						button(tr("env.action.config")).OnClick(s.withNotify(func() { s.envConfigOpen = true; s.pageScroll().ScrollTo(0, 0, ui.Animation{}); close() }))
+					})
 				})
 			})
 		},
@@ -413,16 +269,14 @@ const (
 )
 
 type interferenceProcessItem struct {
-	Name           string
-	PIDs           []int
-	Reasons        []string
-	RSSBytes       int64
-	GPUMemoryBytes int64
-	CPUPercent     float64
-	Closable       bool
-	Targets        []platforms.ProcessCloseTarget
+	Name                     string
+	PIDs                     []int
+	Reasons                  []string
+	RSSBytes, GPUMemoryBytes int64
+	CPUPercent               float64
+	Closable                 bool
+	Targets                  []platforms.ProcessCloseTarget
 }
-
 type interferenceProcessReport struct {
 	Status       string
 	Processes    []interferenceProcessItem
@@ -433,32 +287,6 @@ type interferenceProcessReport struct {
 func (item interferenceProcessItem) isHighImpact() bool {
 	return slices.Contains(item.Reasons, "ai_runtime") || slices.Contains(item.Reasons, "gpu_memory")
 }
-
-func (r interferenceProcessReport) hasHighImpact() bool {
-	return slices.ContainsFunc(r.Processes, func(it interferenceProcessItem) bool { return it.isHighImpact() })
-}
-
-func deviceInt64Value(v any) int64 {
-	switch x := v.(type) {
-	case json.Number:
-		if n, err := x.Int64(); err == nil {
-			return n
-		}
-		if f, err := x.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return int64(f)
-		}
-	case int:
-		return int64(x)
-	case int64:
-		return x
-	case float64:
-		if !math.IsNaN(x) && !math.IsInf(x, 0) {
-			return int64(x)
-		}
-	}
-	return 0
-}
-
 func deviceFloat64Value(v any) float64 {
 	switch x := v.(type) {
 	case json.Number:
@@ -466,9 +294,7 @@ func deviceFloat64Value(v any) float64 {
 			return f
 		}
 	case float64:
-		if !math.IsNaN(x) && !math.IsInf(x, 0) {
-			return x
-		}
+		return pick(!math.IsNaN(x) && !math.IsInf(x, 0), x, 0)
 	case int:
 		return float64(x)
 	case int64:
@@ -476,24 +302,27 @@ func deviceFloat64Value(v any) float64 {
 	}
 	return 0
 }
-
-func extractProcessInterference(snapshot deviceObject, excludePIDs ...int) interferenceProcessReport {
-	if snapshot == nil {
-		return interferenceProcessReport{}
-	}
-	pi := snapshot.object("process_interference")
-	if len(pi) == 0 {
-		return interferenceProcessReport{}
-	}
-	excluded := make(map[int]bool, len(excludePIDs))
-	for _, pid := range excludePIDs {
-		if pid > 0 {
-			excluded[pid] = true
+func deviceInt64Value(v any) int64 {
+	if n, ok := v.(json.Number); ok {
+		if i, err := n.Int64(); err == nil {
+			return i
 		}
 	}
+	if i, ok := v.(int64); ok {
+		return i
+	}
+	return int64(deviceFloat64Value(v))
+}
+func extractProcessInterference(snapshot deviceObject, excludePIDs ...int) interferenceProcessReport {
+	if snapshot == nil || len(snapshot.object("process_interference")) == 0 {
+		return interferenceProcessReport{}
+	}
+	pi, excluded := snapshot.object("process_interference"), make(map[int]bool, len(excludePIDs))
+	for _, pid := range excludePIDs {
+		emitIf(pid > 0, func() { excluded[pid] = true })
+	}
 	rawList := pi.list("processes")
-	items := make([]interferenceProcessItem, 0, len(rawList))
-	filtered := 0
+	items, filtered := make([]interferenceProcessItem, 0, len(rawList)), 0
 	for _, entry := range rawList {
 		m := deviceItem(entry)
 		name := strings.TrimSpace(m.valueWithMissing("name", ""))
@@ -502,9 +331,7 @@ func extractProcessInterference(snapshot deviceObject, excludePIDs ...int) inter
 		}
 		var pids []int
 		for _, v := range m.list("pids") {
-			if n := deviceInt64Value(v); n > 0 {
-				pids = append(pids, int(n))
-			}
+			emitIf(deviceInt64Value(v) > 0, func() { pids = append(pids, int(deviceInt64Value(v))) })
 		}
 		if len(excluded) > 0 && len(pids) > 0 && !slices.ContainsFunc(pids, func(p int) bool { return !excluded[p] }) {
 			filtered++
@@ -513,8 +340,7 @@ func extractProcessInterference(snapshot deviceObject, excludePIDs ...int) inter
 		var targets []platforms.ProcessCloseTarget
 		for _, te := range m.list("targets") {
 			tm := deviceItem(te)
-			pid, ticks := int(deviceInt64Value(tm["pid"])), deviceInt64Value(tm["start_ticks"])
-			if pid > 1 && ticks > 0 && !excluded[pid] {
+			if pid, ticks := int(deviceInt64Value(tm["pid"])), deviceInt64Value(tm["start_ticks"]); pid > 1 && ticks > 0 && !excluded[pid] {
 				targets = append(targets, platforms.ProcessCloseTarget{PID: pid, StartTicks: ticks})
 			}
 		}
@@ -524,189 +350,120 @@ func extractProcessInterference(snapshot deviceObject, excludePIDs ...int) inter
 				reasons = append(reasons, strings.TrimSpace(rs))
 			}
 		}
-		items = append(items, interferenceProcessItem{
-			Name: name, PIDs: pids, Reasons: reasons, RSSBytes: deviceInt64Value(m["rss_bytes"]),
-			GPUMemoryBytes: deviceInt64Value(m["gpu_memory_bytes"]), CPUPercent: deviceFloat64Value(m["cpu_percent"]),
-			Closable: m.flag("closable") && len(targets) > 0, Targets: targets,
-		})
+		items = append(items, interferenceProcessItem{name, pids, reasons, deviceInt64Value(m["rss_bytes"]), deviceInt64Value(m["gpu_memory_bytes"]), deviceFloat64Value(m["cpu_percent"]), m.flag("closable") && len(targets) > 0, targets})
 	}
 	total := int(deviceInt64Value(pi["total_matched"]))
-	if total > 0 && filtered > 0 {
-		total = max(len(items), total-filtered)
-	}
+	emitIf(total > 0 && filtered > 0, func() { total = max(len(items), total-filtered) })
 	total = max(total, len(items))
-	return interferenceProcessReport{
-		Status: strings.TrimSpace(pi.valueWithMissing("status", "")), Processes: items, TotalMatched: total,
-		Truncated: pi.flag("truncated") || total > len(items),
-	}
+	return interferenceProcessReport{strings.TrimSpace(pi.valueWithMissing("status", "")), items, total, pi.flag("truncated") || total > len(items)}
 }
-
 func formatInterferenceBytesCompact(bytes int64) string {
-	if bytes >= 1<<30 {
-		return fmt.Sprintf("%.2f GiB", float64(bytes)/float64(1<<30))
-	}
-	return fmt.Sprintf("%.0f MiB", float64(bytes)/float64(1<<20))
+	return pick(bytes >= 1<<30, fmt.Sprintf("%.2f GiB", float64(bytes)/float64(1<<30)), fmt.Sprintf("%.0f MiB", float64(bytes)/float64(1<<20)))
 }
-
 func formatInterferenceChipMetric(item interferenceProcessItem) (compact, fullDetail, tooltip string) {
 	hasAI, hasGPU, hasMem, hasCPU := slices.Contains(item.Reasons, "ai_runtime"), slices.Contains(item.Reasons, "gpu_memory"), slices.Contains(item.Reasons, "high_memory"), slices.Contains(item.Reasons, "high_cpu")
 	var shortP, fullP []string
-	if hasAI {
-		lbl := tr("device.interference.reason.ai_runtime")
-		shortP, fullP = append(shortP, lbl), append(fullP, lbl)
-	}
+	addBoth := func(s string) { shortP, fullP = append(shortP, s), append(fullP, s) }
+	emitIf(hasAI, func() { addBoth(tr("device.interference.reason.ai_runtime")) })
 	if item.GPUMemoryBytes > 0 {
-		v := trf("device.interference.metric.vram", "size", formatInterferenceBytesCompact(item.GPUMemoryBytes))
-		shortP, fullP = append(shortP, v), append(fullP, v)
+		addBoth(trf("device.interference.metric.vram", "size", formatInterferenceBytesCompact(item.GPUMemoryBytes)))
 	} else if hasGPU {
-		lbl := tr("device.interference.reason.gpu_memory")
-		shortP, fullP = append(shortP, lbl), append(fullP, lbl)
+		addBoth(tr("device.interference.reason.gpu_memory"))
 	}
 	if item.RSSBytes > 0 && (hasMem || (!hasAI && !hasGPU && !hasCPU) || (hasAI && item.GPUMemoryBytes == 0 && item.RSSBytes >= 512<<20)) {
 		sz := formatInterferenceBytesCompact(item.RSSBytes)
 		shortP, fullP = append(shortP, sz), append(fullP, trf("device.interference.metric.memory", "size", sz))
 	} else if hasMem {
-		lbl := tr("device.interference.reason.high_memory")
-		shortP, fullP = append(shortP, lbl), append(fullP, lbl)
+		addBoth(tr("device.interference.reason.high_memory"))
 	}
 	if item.CPUPercent >= 1 && (hasCPU || item.CPUPercent >= 5) {
-		cpu := trf("device.interference.metric.cpu", "percent", strconv.Itoa(int(math.Round(item.CPUPercent))))
-		shortP, fullP = append(shortP, cpu), append(fullP, cpu)
+		addBoth(trf("device.interference.metric.cpu", "percent", strconv.Itoa(int(math.Round(item.CPUPercent)))))
 	} else if hasCPU {
-		lbl := tr("device.interference.reason.high_cpu")
-		shortP, fullP = append(shortP, lbl), append(fullP, lbl)
+		addBoth(tr("device.interference.reason.high_cpu"))
 	}
 	compact, fullDetail = strings.Join(shortP, " · "), strings.Join(fullP, " · ")
-	tooltip = pick(fullDetail != "", item.Name+" · "+fullDetail, item.Name)
-	return compact, fullDetail, tooltip
+	return compact, fullDetail, pick(fullDetail != "", item.Name+" · "+fullDetail, item.Name)
 }
-
 func (s *viewState) reusableStandalonePIDForBenchmark() int {
 	if svc, ok := s.reusableStandaloneService(s.model, s.engine); ok && svc.Pid > 0 {
 		return int(svc.Pid)
 	}
 	return 0
 }
-
-func (s *viewState) maybeRefreshBenchmarkDeviceSnapshot() {
-	if s.win == nil || s.remoteView() || s.service == nil || s.busy || s.device.Refreshing || s.environmentMissing() {
-		return
-	}
-	now := time.Now()
-	if !s.lastAutoDeviceRefresh.IsZero() && now.Sub(s.lastAutoDeviceRefresh) < autoDeviceRefreshMinInterval {
-		return
-	}
-	if s.device.CapturedAt != nil {
-		if captured, err := time.Parse(time.RFC3339Nano, *s.device.CapturedAt); err == nil && now.Sub(captured) < autoDeviceRefreshMinInterval {
-			return
-		}
-	}
-	s.lastAutoDeviceRefresh = now
-	_ = s.service.RefreshDevice()
-}
-
-func (s *viewState) activeRunEnginePID() int {
-	if s.remoteView() || s.engineState.Pid <= 0 || strings.TrimSpace(s.engineState.Origin) == core.EngineOriginStandalone {
-		return 0
-	}
-	switch strings.TrimSpace(s.engineState.State) {
-	case "", "stopped", "failed":
-		return 0
-	}
-	return int(s.engineState.Pid)
-}
-
 func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, warnScale design.StateColorScale, allowClose bool) {
 	t, theme := design.TokensOf(), currentTheme()
 	metric, fullDetail, tip := formatInterferenceChipMetric(item)
 	high, canClose := item.isHighImpact(), allowClose && item.Closable && len(item.Targets) > 0
-	chip := ui.Row().Style(
-		style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic),
-		style.Padding(t.Space.Inset.MicroY, pick(canClose, t.Space.Inset.MicroY, t.Space.Inset.MicroX), t.Space.Inset.MicroY, t.Space.Inset.MicroX),
-		style.Radius(t.Radius.SM), style.Background(pick(theme.Dark, t.Color.Elevated, t.Color.Surface)),
-		style.BorderWidth(1), style.BorderColor(pick(high, warnScale.Border, t.Color.BorderSubtle)),
-	).Label(tip)
-	chip.Children(func() {
-		ui.Text(item.Name).Style(style.FontSize(theme.Rem(.88)), style.FontWeight(500), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true))
-		if metric != "" {
-			ui.Text("·").Style(style.FontSize(theme.Rem(.84)), style.TextColor(t.Color.FgTertiary), style.NoShrink(true), style.SingleLine(true))
-			ui.Text(metric).Style(style.FontSize(theme.Rem(.86)), style.FontFeatures("tnum"), style.TextColor(pick(high, warnScale.Fg, t.Color.FgSecondary)), style.NoShrink(true), style.SingleLine(true))
-		}
-		if canClose {
+	chip := rowOf(t.Space.Rel.Atomic, func() {
+		txtOf(item.Name, theme.Rem(.88), t.Color.FgPrimary, style.FontWeight(500), singleMin0)
+		emitIf(metric != "", func() {
+			txtOf("·", theme.Rem(.84), t.Color.FgTertiary, singleEnd)
+			txtOf(metric, theme.Rem(.86), pick(high, warnScale.Fg, t.Color.FgSecondary), tnumSingle, noShrink)
+		})
+		emitIf(canClose, func() {
 			closeLabel, dangerScale := trf("device.interference.close.action", "name", item.Name), design.StateScale(design.StateDanger)
-			btnAttrs := []style.Attr{style.Width(16), style.Height(16), style.NoShrink(true), style.Radius(t.Radius.Full), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)}
-			iconAttrs := []style.Attr{style.Width(10), style.Height(10), style.TextColor(t.Color.FgTertiary)}
-			if !s.busy {
-				btnAttrs = append(btnAttrs, style.Hover(style.Background(dangerScale.SubtleBg)))
-				iconAttrs = append(iconAttrs, style.GroupHover(style.TextColor(dangerScale.Fg)))
-			}
-			btn := ui.ButtonBase().Group().Role(ui.RoleButton).Style(btnAttrs...).Label(closeLabel).Disabled(s.busy)
-			btn.Children(func() { design.Icon(remixicon.X).Style(iconAttrs...).Role(ui.RoleNone) })
+			btn := ui.ButtonBase().Group().Role(ui.RoleButton).Style(style.Width(16), style.Height(16), noShrink, style.Radius(t.Radius.Full), centerXY, style.Cursor(style.CursorPointer),
+				styleIf(!s.busy, style.Hover(style.Background(dangerScale.SubtleBg)))).Label(closeLabel).Disabled(s.busy)
+			btn.Children(func() {
+				design.Icon(remixicon.X).Style(style.Width(10), style.Height(10), style.TextColor(t.Color.FgTertiary), styleIf(!s.busy, style.GroupHover(style.TextColor(dangerScale.Fg)))).Role(ui.RoleNone)
+			})
 			design.Tooltip(btn, closeLabel)
-			btn.OnClick(func() { s.requestCloseInterferenceProcess(item, fullDetail); s.notify() })
-		}
-	})
+			btn.OnClick(s.withNotify(func() {
+				emitIf(item.Closable && len(item.Targets) > 0 && !s.busy && !s.remoteView(), func() {
+					s.libraryHwExpanded, s.pendingProcessClose = false, pendingProcessCloseState{true, item.Name, strings.TrimSpace(fullDetail), slices.Clone(item.Targets)}
+				})
+			}))
+		})
+	}, maxFill, style.MinWidth(0), style.Padding(t.Space.Inset.MicroY, pick(canClose, t.Space.Inset.MicroY, t.Space.Inset.MicroX), t.Space.Inset.MicroY, t.Space.Inset.MicroX),
+		style.Radius(t.Radius.SM), style.Background(pick(theme.Dark, t.Color.Elevated, t.Color.Surface)), border1(pick(high, warnScale.Border, t.Color.BorderSubtle))).Label(tip)
 	design.Tooltip(chip, tip)
 }
-
 func (s *viewState) renderProcessInterferenceNotice(key string, show bool, snapshot deviceObject, maxShown int, showRecheck bool, excludePIDs ...int) {
-	c, t := ui.Current(), design.TokensOf()
-	if pid := s.activeRunEnginePID(); pid > 0 {
-		excludePIDs = append(excludePIDs, pid)
-	}
+	t := design.TokensOf()
+	st := strings.TrimSpace(s.engineState.State)
+	emitIf(!s.remoteView() && s.engineState.Pid > 0 && strings.TrimSpace(s.engineState.Origin) != core.EngineOriginStandalone && st != "" && st != "stopped" && st != "failed", func() {
+		excludePIDs = append(excludePIDs, int(s.engineState.Pid))
+	})
 	report := extractProcessInterference(snapshot, excludePIDs...)
-	if maxShown <= 0 {
-		maxShown = benchmarkInterferenceMaxShown
-	}
-	warnScale, elevated := design.StateScale(design.StateWarning), report.hasHighImpact()
+	maxShown = cmp.Or(maxShown, benchmarkInterferenceMaxShown)
+	warnScale, elevated := design.StateScale(design.StateWarning), slices.ContainsFunc(report.Processes, func(it interferenceProcessItem) bool { return it.isHighImpact() })
 	collapseReveal(key, show && len(report.Processes) > 0, t.Space.Rel.Atomic, func() {
-		attrs := []style.Attr{style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control)}
-		switch {
-		case c.Preferences().HighContrast:
-			attrs = append(attrs, style.Background(t.Color.Surface))
-		case elevated:
-			attrs = append(attrs, style.Background(warnScale.SubtleBg), style.BorderWidth(1), style.BorderColor(warnScale.Border))
-		default:
-			attrs = append(attrs, style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle))
-		}
-		row := ui.Row().Key(key + "-card").Style(attrs...)
-		if c.Preferences().HighContrast {
-			design.ApplyBorderOverlay(row, 1.5, pick(elevated, warnScale.Solid, t.Color.BorderStrong), t.Radius.Control)
-		}
+		row := hcBorderOr(ui.Row().Key(key+"-card").Style(fillMin0, style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control)),
+			t.Radius.Control, pick(elevated, warnScale.Solid, t.Color.BorderStrong), pick(elevated, warnScale.SubtleBg, t.Color.Sunken), pick(elevated, warnScale.Border, t.Color.BorderSubtle))
 		row.Children(func() {
 			vGrow(t.Space.Rel.Tight, func() {
 				hWrapCenter(t.Space.Rel.Atomic, func() {
-					design.Icon(defaultStateIcon(design.StateWarning)).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(semanticAccentColor(warnScale))).Role(ui.RoleNone)
-					ui.Text(tr("device.interference.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary)).Role(ui.RoleStatus)
-					if maxShown > sidebarInterferenceMaxShown {
-						ui.Text("· "+tr("device.interference.hint")).Style(style.FontSize(currentTheme().Rem(.86)), style.TextColor(t.Color.FgSecondary))
-					}
-				}).Style(style.Width(style.Fill), style.MinWidth(0))
+					svgGlyph(defaultStateIcon(design.StateWarning), 14, semanticAccentColor(warnScale))
+					capTxt(tr("device.interference.title"), t.Color.FgPrimary, style.FontWeight(600)).Role(ui.RoleStatus)
+					emitIf(maxShown > sidebarInterferenceMaxShown, func() { txtOf("· "+tr("device.interference.hint"), currentTheme().Rem(.86), t.Color.FgSecondary) })
+				}).Style(fillMin0)
 				allowClose, limit := !s.remoteView() && (s.service != nil || s.closeInterferenceProcessFn != nil), min(len(report.Processes), maxShown)
 				hWrapCenter(t.Space.Rel.Atomic, func() {
 					for _, item := range report.Processes[:limit] {
 						s.renderInterferenceProcessChip(item, warnScale, allowClose)
 					}
 					if remaining := max(report.TotalMatched, len(report.Processes)) - limit; remaining > 0 {
-						ui.Text(trf("device.interference.more_count", "count", strconv.Itoa(remaining))).Style(style.FontSize(currentTheme().Rem(.86)), style.FontFeatures("tnum"), style.TextColor(t.Color.FgTertiary), style.Padding(t.Space.Inset.MicroY, t.Space.Rel.Atomic))
+						txtOf(trf("device.interference.more_count", "count", strconv.Itoa(remaining)), currentTheme().Rem(.86), t.Color.FgTertiary, style.FontFeatures("tnum"), style.Padding(t.Space.Inset.MicroY, t.Space.Rel.Atomic))
 					}
-				}).Style(style.Width(style.Fill), style.MinWidth(0))
+				}).Style(fillMin0)
 			})
-			if showRecheck && !s.remoteView() && s.service != nil {
-				refreshIconButton(tr("device.interference.recheck"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice(); s.notify() })
-			}
+			emitIf(showRecheck && !s.remoteView() && s.service != nil, func() {
+				refreshIconButton(tr("device.interference.recheck"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(s.withNotify(s.refreshDevice))
+			})
 		})
 	})
 }
-
 func (s *viewState) renderBenchmarkProcessInterference(key string, show bool, excludePIDs ...int) {
-	if show {
-		s.maybeRefreshBenchmarkDeviceSnapshot()
+	if show && s.win != nil && !s.remoteView() && s.service != nil && !s.busy && !s.device.Refreshing && !s.environmentMissing() {
+		now := time.Now()
+		tooSoon := !s.lastAutoDeviceRefresh.IsZero() && now.Sub(s.lastAutoDeviceRefresh) < autoDeviceRefreshMinInterval
+		if captured, err := time.Parse(time.RFC3339Nano, emptyText(s.device.CapturedAt)); !tooSoon && err == nil && now.Sub(captured) < autoDeviceRefreshMinInterval {
+			tooSoon = true
+		}
+		emitIf(!tooSoon, func() { s.lastAutoDeviceRefresh = now; _ = s.service.RefreshDevice() })
 	}
 	snapshot, err := parseDeviceSnapshot(s.activeDevice().Snapshot)
-	if err != nil {
-		snapshot = nil
-	}
+	emitIf(err != nil, func() { snapshot = nil })
 	s.renderProcessInterferenceNotice(key, show, snapshot, benchmarkInterferenceMaxShown, true, excludePIDs...)
 }
 
@@ -716,14 +473,6 @@ type pendingProcessCloseState struct {
 	targets      []platforms.ProcessCloseTarget
 }
 
-func (s *viewState) requestCloseInterferenceProcess(item interferenceProcessItem, detail string) {
-	if !item.Closable || len(item.Targets) == 0 || s.busy || s.remoteView() {
-		return
-	}
-	s.libraryHwExpanded = false
-	s.pendingProcessClose = pendingProcessCloseState{open: true, name: item.Name, detail: strings.TrimSpace(detail), targets: slices.Clone(item.Targets)}
-}
-
 func (s *viewState) processCloseDialog() {
 	d := s.pendingProcessClose
 	msg := pick(d.detail != "", trf("device.interference.close.dialog_message", "name", d.name, "detail", d.detail), trf("device.interference.close.dialog_message_plain", "name", d.name))
@@ -731,23 +480,20 @@ func (s *viewState) processCloseDialog() {
 		Key: "process-interference-close-dialog", Title: trf("device.interference.close.dialog_title", "name", d.name), WidthSpaces: 120,
 		Body: func() { prettyText(msg).Style(style.TextColor(design.TokensOf().Color.FgSecondary)) },
 		Actions: func() {
-			button(tr("common.cancel")).OnClick(func() { s.pendingProcessClose = pendingProcessCloseState{}; s.notify() })
-			dangerButton(tr("device.interference.close.confirm")).Disabled(s.busy).OnClick(func() { s.confirmCloseInterferenceProcess(); s.notify() })
+			button(tr("common.cancel")).OnClick(s.withNotify(func() { s.pendingProcessClose = pendingProcessCloseState{} }))
+			dangerButton(tr("device.interference.close.confirm")).Disabled(s.busy).OnClick(s.withNotify(s.confirmCloseInterferenceProcess))
 		},
 	})
 }
-
 func (s *viewState) confirmCloseInterferenceProcess() {
 	d := s.pendingProcessClose
 	if !d.open || len(d.targets) == 0 || s.busy || s.remoteView() {
 		return
 	}
 	closeFn := s.closeInterferenceProcessFn
+	emitIf(closeFn == nil && s.service != nil, func() { closeFn = s.service.CloseInterferenceProcess })
 	if closeFn == nil {
-		if s.service == nil {
-			return
-		}
-		closeFn = s.service.CloseInterferenceProcess
+		return
 	}
 	req := platforms.ProcessCloseRequest{Name: d.name, Targets: slices.Clone(d.targets)}
 	s.pendingProcessClose = pendingProcessCloseState{}
@@ -757,26 +503,19 @@ func (s *viewState) confirmCloseInterferenceProcess() {
 		return
 	}
 	s.workAs("close-interference-process", func() (string, *core.ApiError) {
-		ctx := s.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		res, apiErr := closeFn(ctx, req)
+		res, apiErr := closeFn(cmp.Or[context.Context](s.ctx, context.Background()), req)
 		s.updateView(func() { s.applyProcessCloseOutcome(req.Name, res, apiErr) })
 		return "", nil
 	})
 }
-
 func (s *viewState) applyProcessCloseOutcome(name string, res platforms.ProcessCloseResult, apiErr *core.ApiError) {
 	toastID := "interference-close-" + strings.ToLower(strings.TrimSpace(name))
-	if apiErr != nil || len(res.SkippedReasons) > 0 {
+	switch {
+	case apiErr != nil || len(res.SkippedReasons) > 0:
 		s.enqueueErrorToast(l10n.TRf("device.interference.close.toast_blocked", "name", name))
-		return
-	}
-	switch res.Status {
-	case "closed", "already_exited":
+	case res.Status == "closed" || res.Status == "already_exited":
 		s.enqueueStatusToast(l10n.TRf("device.interference.close.toast_closed", "name", name))
-	case "requested":
+	case res.Status == "requested":
 		s.enqueueSimpleToast(toastID, toastKindWarning, l10n.TRf("device.interference.close.toast_requested", "name", name), 5*time.Second)
 	default:
 		s.enqueueErrorToast(l10n.TRf("device.interference.close.toast_blocked", "name", name))

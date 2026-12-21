@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -26,214 +27,206 @@ const (
 
 var (
 	ggufKeepSuffixes = []string{".context_length", ".block_count", ".embedding_length", ".full_attention_interval", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length", ".attention.value_length"}
-	ggufKeepKeys     = map[string]bool{"general.name": true, "general.architecture": true, "general.file_type": true, "split.no": true, "split.count": true, "split.tensors.count": true, "tokenizer.chat_template": true, "tokenizer.chat_template.default": true}
-	ggufScalarSizes  = map[uint32]uint64{0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+	ggufKeepKeys     = wordSet("general.name general.architecture general.file_type split.no split.count split.tensors.count tokenizer.chat_template tokenizer.chat_template.default")
+	ggufScalarSizes  = [13]uint8{1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8}
 )
 
-type ggufReader struct {
-	ctx     context.Context
-	f       *os.File
-	br      *bufio.Reader
-	pos     int64
-	bound   int64
-	scratch [8]byte
+func ggufScalarSize(k uint32) uint64 {
+	if k < uint32(len(ggufScalarSizes)) {
+		return uint64(ggufScalarSizes[k])
+	}
+	return 0
 }
 
-func (r *ggufReader) checkCanceled() error {
-	if r.ctx != nil {
-		return r.ctx.Err()
+type ggufReader struct {
+	ctx        context.Context
+	f          *os.File
+	br         *bufio.Reader
+	pos, bound int64
+	scratch    [8]byte
+	err        error
+}
+
+func (r *ggufReader) fail(msg string) any {
+	if r.err == nil {
+		r.err = errors.New(msg)
 	}
 	return nil
 }
 
-func (r *ggufReader) readInto(buf []byte) error {
-	n := uint64(len(buf))
-	if n > uint64(r.bound) || r.pos > r.bound-int64(n) {
-		return errors.New("gguf_metadata_bounds")
+func (r *ggufReader) checkCanceled() bool {
+	if r.err == nil && r.ctx != nil {
+		r.err = r.ctx.Err()
+	}
+	return r.err != nil
+}
+
+func (r *ggufReader) checkBounds(n uint64) bool {
+	if r.err == nil && (n > uint64(r.bound) || r.pos > r.bound-int64(n)) {
+		r.err = errors.New("gguf_metadata_bounds")
+	}
+	return r.err == nil
+}
+
+func (r *ggufReader) readInto(buf []byte) {
+	if !r.checkBounds(uint64(len(buf))) {
+		return
 	}
 	if _, err := io.ReadFull(r.br, buf); err != nil {
-		return errors.New("truncated_gguf_metadata")
+		r.fail("truncated_gguf_metadata")
+		return
 	}
-	r.pos += int64(n)
-	return nil
+	r.pos += int64(len(buf))
 }
 
-func (r *ggufReader) skipBytes(n uint64) error {
-	if n > uint64(r.bound) || r.pos > r.bound-int64(n) {
-		return errors.New("gguf_metadata_bounds")
-	}
-	if n == 0 {
-		return nil
+func (r *ggufReader) skipBytes(n uint64) {
+	if !r.checkBounds(n) || n == 0 {
+		return
 	}
 	target := r.pos + int64(n)
 	if n <= uint64(r.br.Buffered()) || n <= ggufReadBufferSize {
 		if _, err := r.br.Discard(int(n)); err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				return errors.New("truncated_gguf_metadata")
+				err = errors.New("truncated_gguf_metadata")
 			}
-			return err
+			r.err = err
+			return
 		}
-		r.pos = target
+	} else if _, err := r.f.Seek(target, io.SeekStart); err != nil {
+		r.err = err
+		return
+	} else {
+		r.br.Reset(r.f)
+	}
+	r.pos = target
+}
+
+func (r *ggufReader) u32() uint32 {
+	r.readInto(r.scratch[:4])
+	return binary.LittleEndian.Uint32(r.scratch[:4])
+}
+func (r *ggufReader) u64() uint64 {
+	r.readInto(r.scratch[:8])
+	return binary.LittleEndian.Uint64(r.scratch[:8])
+}
+
+func (r *ggufReader) readScalar(kind uint32, keep bool) any {
+	sz := ggufScalarSize(kind)
+	if sz == 0 {
+		return r.fail("unsupported_gguf_value_type")
+	}
+	if !keep {
+		r.skipBytes(sz)
 		return nil
 	}
-	if _, err := r.f.Seek(target, io.SeekStart); err != nil {
-		return err
-	}
-	r.br.Reset(r.f)
-	r.pos = target
-	return nil
-}
-
-func (r *ggufReader) readU32() (uint32, error) {
-	b := r.scratch[:4]
-	if err := r.readInto(b); err != nil {
-		return 0, err
-	}
-	return binary.LittleEndian.Uint32(b), nil
-}
-
-func (r *ggufReader) readU64() (uint64, error) {
-	b := r.scratch[:8]
-	if err := r.readInto(b); err != nil {
-		return 0, err
-	}
-	return binary.LittleEndian.Uint64(b), nil
-}
-
-func (r *ggufReader) readScalar(kind uint32, keep bool) (any, error) {
-	sz, ok := ggufScalarSizes[kind]
-	if !ok {
-		return nil, errors.New("unsupported_gguf_value_type")
-	}
-	if !keep {
-		return nil, r.skipBytes(sz)
-	}
 	b := r.scratch[:sz]
-	if err := r.readInto(b); err != nil {
-		return nil, err
+	if r.readInto(b); r.err != nil {
+		return nil
+	}
+	var u uint64
+	for i := range sz {
+		u |= uint64(b[i]) << (8 * i)
 	}
 	switch kind {
-	case 0:
-		return int64(b[0]), nil
-	case 1:
-		return int64(int8(b[0])), nil
-	case 2:
-		return int64(binary.LittleEndian.Uint16(b)), nil
-	case 3:
-		return int64(int16(binary.LittleEndian.Uint16(b))), nil
-	case 4:
-		return int64(binary.LittleEndian.Uint32(b)), nil
-	case 5:
-		return int64(int32(binary.LittleEndian.Uint32(b))), nil
+	case 0, 2, 4:
+		return int64(u)
+	case 1, 3, 5, 11:
+		return int64(u<<(64-sz*8)) >> (64 - sz*8)
 	case 6:
-		return float64(math.Float32frombits(binary.LittleEndian.Uint32(b))), nil
+		return float64(math.Float32frombits(uint32(u)))
 	case 7:
-		return b[0] != 0, nil
+		return u != 0
 	case 10:
-		if u := binary.LittleEndian.Uint64(b); u <= math.MaxInt64 {
-			return int64(u), nil
-		} else {
-			return u, nil
+		if u <= math.MaxInt64 {
+			return int64(u)
 		}
-	case 11:
-		return int64(binary.LittleEndian.Uint64(b)), nil
-	case 12:
-		return math.Float64frombits(binary.LittleEndian.Uint64(b)), nil
+		return u
+	default:
+		return math.Float64frombits(u)
 	}
-	return nil, errors.New("unsupported_gguf_value_type")
 }
 
-func (r *ggufReader) readString(keep bool) (string, error) {
-	n, err := r.readU64()
-	if err != nil {
-		return "", err
+func (r *ggufReader) readString(keep bool) string {
+	n := r.u64()
+	if r.err != nil {
+		return ""
 	}
 	if n > ggufMaxStringBytes {
-		return "", errors.New("gguf_string_too_large")
+		r.fail("gguf_string_too_large")
+		return ""
 	}
 	if !keep {
-		return "", r.skipBytes(n)
+		r.skipBytes(n)
+		return ""
 	}
 	raw := make([]byte, n)
-	if err := r.readInto(raw); err != nil {
-		return "", err
+	if r.readInto(raw); r.err != nil {
+		return ""
 	}
 	if !utf8.Valid(raw) {
-		return "", errors.New("invalid_gguf_utf8")
+		r.fail("invalid_gguf_utf8")
+		return ""
 	}
-	return string(raw), nil
+	return string(raw)
 }
 
-func (r *ggufReader) readValue(kind uint32, keep bool) (any, error) {
-	if _, ok := ggufScalarSizes[kind]; ok {
+func (r *ggufReader) readValue(kind uint32, keep bool) any {
+	if ggufScalarSize(kind) > 0 {
 		return r.readScalar(kind, keep)
 	}
 	if kind == 8 {
-		s, err := r.readString(keep)
-		if err != nil || !keep {
-			return nil, err
+		if s := r.readString(keep); r.err == nil && keep {
+			return s
 		}
-		return s, nil
+		return nil
 	}
 	if kind != 9 {
-		return nil, errors.New("unsupported_gguf_value_type")
+		return r.fail("unsupported_gguf_value_type")
 	}
-	itemKind, err := r.readU32()
-	if err != nil {
-		return nil, err
-	}
-	count, err := r.readU64()
-	if err != nil {
-		return nil, err
+	itemKind, count := r.u32(), r.u64()
+	if r.err != nil {
+		return nil
 	}
 	if count > ggufMaxArrayItems || itemKind == 9 {
-		return nil, errors.New("unsupported_gguf_array")
+		return r.fail("unsupported_gguf_array")
 	}
-	if elemSize, ok := ggufScalarSizes[itemKind]; ok {
+	if elemSize := ggufScalarSize(itemKind); elemSize > 0 {
 		if count > 0 && elemSize > uint64(r.bound)/count {
-			return nil, errors.New("gguf_metadata_bounds")
+			return r.fail("gguf_metadata_bounds")
 		}
 		if !keep || count > ggufMaxKeptScalarArrayItems {
-			return nil, r.skipBytes(count * elemSize)
+			r.skipBytes(count * elemSize)
+			return nil
 		}
-		items := make([]any, 0, count)
-		for i := uint64(0); i < count; i++ {
-			if i&255 == 0 {
-				if err := r.checkCanceled(); err != nil {
-					return nil, err
-				}
+		items := make([]any, count)
+		for i := range count {
+			if i&255 == 0 && r.checkCanceled() {
+				return nil
 			}
-			val, err := r.readScalar(itemKind, true)
-			if err != nil {
-				return nil, err
+			if items[i] = r.readScalar(itemKind, true); r.err != nil {
+				return nil
 			}
-			items = append(items, val)
 		}
-		return items, nil
+		return items
 	}
-	if itemKind == 8 {
-		for i := uint64(0); i < count; i++ {
-			if i&255 == 0 {
-				if err := r.checkCanceled(); err != nil {
-					return nil, err
-				}
-			}
-			if _, err := r.readString(false); err != nil {
-				return nil, err
-			}
-		}
-		return nil, nil
+	if itemKind != 8 {
+		return r.fail("unsupported_gguf_value_type")
 	}
-	return nil, errors.New("unsupported_gguf_value_type")
+	for i := range count {
+		if (i&255 == 0 && r.checkCanceled()) || (r.readString(false) == "" && r.err != nil) {
+			return nil
+		}
+	}
+	return nil
 }
 
-func openGGUFHeader(ctx context.Context, path string) (r *ggufReader, tensors, kvCount uint64, err error) {
+func openAndScanGGUF(ctx context.Context, path string, full bool, extraKeys []string) (r *ggufReader, meta map[string]any, tensors uint64, err error) {
 	if ctx != nil && ctx.Err() != nil {
-		return nil, 0, 0, ctx.Err()
+		return nil, nil, 0, ctx.Err()
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, nil, 0, err
 	}
 	defer func() {
 		if err != nil {
@@ -242,156 +235,93 @@ func openGGUFHeader(ctx context.Context, path string) (r *ggufReader, tensors, k
 	}()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, nil, 0, err
 	}
 	r = &ggufReader{ctx: ctx, f: f, br: bufio.NewReaderSize(f, ggufReadBufferSize), bound: min(info.Size(), ggufMetadataLimit)}
-	var magic [4]byte
-	if err = r.readInto(magic[:]); err != nil {
-		return nil, 0, 0, err
+	if r.readInto(r.scratch[:8]); r.err != nil {
+		return nil, nil, 0, r.err
 	}
-	ver, err := r.readU32()
-	if err != nil {
-		return nil, 0, 0, err
+	if ver := binary.LittleEndian.Uint32(r.scratch[4:8]); string(r.scratch[:4]) != "GGUF" || (ver != 2 && ver != 3) {
+		return nil, nil, 0, errors.New("unsupported_gguf_header")
 	}
-	if string(magic[:]) != "GGUF" || (ver != 2 && ver != 3) {
-		return nil, 0, 0, errors.New("unsupported_gguf_header")
-	}
-	if tensors, err = r.readU64(); err != nil {
-		return nil, 0, 0, err
-	}
-	if kvCount, err = r.readU64(); err != nil {
-		return nil, 0, 0, err
+	var kvCount uint64
+	if tensors, kvCount = r.u64(), r.u64(); r.err != nil {
+		return nil, nil, 0, r.err
 	}
 	if kvCount > ggufMaxKVCount {
-		return nil, 0, 0, errors.New("invalid_gguf_header")
+		return nil, nil, 0, errors.New("invalid_gguf_header")
 	}
-	return r, tensors, kvCount, nil
+	extraSet := make(map[string]bool, len(extraKeys))
+	for _, k := range extraKeys {
+		extraSet[k] = true
+	}
+	meta, seen, readKeys := map[string]any{}, map[string]bool{}, full || tensors == 0
+	for i := range kvCount {
+		if (full || i&255 == 0) && r.checkCanceled() {
+			return nil, nil, 0, r.err
+		}
+		key, kind := r.readString(readKeys), r.u32()
+		if r.err != nil {
+			return nil, nil, 0, r.err
+		}
+		keep := readKeys && (key == "split.count" || key == "split.no" || key == "split.tensors.count")
+		if full {
+			if seen[key] {
+				return nil, nil, 0, errors.New("duplicate_gguf_metadata_key")
+			}
+			seen[key] = true
+			if extraSet[key] && kind == 9 {
+				return nil, nil, 0, errors.New("unsupported_gguf_metadata_array")
+			}
+			keep = ggufKeepKeys[key] || extraSet[key] || slices.ContainsFunc(ggufKeepSuffixes, func(s string) bool { return strings.HasSuffix(key, s) })
+		}
+		if val := r.readValue(kind, keep); r.err != nil {
+			return nil, nil, 0, r.err
+		} else if keep && val != nil {
+			meta[key] = val
+		}
+	}
+	if tensors == 0 && !isMetadataOnlyPrimarySplitGGUF(meta) {
+		return nil, nil, 0, errors.New("invalid_gguf_header")
+	}
+	return r, meta, tensors, nil
 }
 
-// ReadGGUFMetadata reads bounded GGUF v2/v3 metadata matching platforms/gguf_metadata.py.
 func ReadGGUFMetadata(path string, extraKeys ...string) (map[string]any, error) {
 	return ReadGGUFMetadataContext(context.Background(), path, extraKeys...)
 }
-
-// ReadGGUFMetadataContext reads bounded GGUF v2/v3 metadata while honoring ctx cancellation.
 func ReadGGUFMetadataContext(ctx context.Context, path string, extraKeys ...string) (map[string]any, error) {
 	meta, _, _, err := ReadGGUFMetadataWithTensorCount(ctx, path, extraKeys...)
 	return meta, err
 }
 
-// ReadGGUFMetadataWithTensorCount reads bounded GGUF v2/v3 metadata and header tensor count in one open.
 func ReadGGUFMetadataWithTensorCount(ctx context.Context, path string, extraKeys ...string) (map[string]any, int64, bool, error) {
-	r, tensors, count, err := openGGUFHeader(ctx, path)
+	r, metadata, tensors, err := openAndScanGGUF(ctx, path, true, extraKeys)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	defer r.f.Close()
-
-	extraSet := make(map[string]bool, len(extraKeys))
-	for _, k := range extraKeys {
-		extraSet[k] = true
-	}
-	metadata, seen := map[string]any{}, make(map[string]bool, int(min(count, 1024)))
-	for i := uint64(0); i < count; i++ {
-		if err := r.checkCanceled(); err != nil {
-			return nil, 0, false, err
-		}
-		key, err := r.readString(true)
-		if err != nil {
-			return nil, 0, false, err
-		}
-		kind, err := r.readU32()
-		if err != nil {
-			return nil, 0, false, err
-		}
-		if seen[key] {
-			return nil, 0, false, errors.New("duplicate_gguf_metadata_key")
-		}
-		seen[key] = true
-		if extraSet[key] && kind == 9 {
-			return nil, 0, false, errors.New("unsupported_gguf_metadata_array")
-		}
-		keep := ggufKeepKeys[key] || extraSet[key]
-		for _, suf := range ggufKeepSuffixes {
-			if keep || strings.HasSuffix(key, suf) {
-				keep = true
-				break
-			}
-		}
-		val, err := r.readValue(kind, keep)
-		if err != nil {
-			return nil, 0, false, err
-		}
-		if keep && val != nil {
-			metadata[key] = val
-		}
-	}
-	if tensors == 0 && !isMetadataOnlyPrimarySplitGGUF(metadata) {
-		return nil, 0, false, errors.New("invalid_gguf_header")
-	}
+	_ = r.f.Close()
 	if tensors > 0 && tensors <= math.MaxInt64 {
 		return metadata, int64(tensors), true, nil
 	}
 	return metadata, 0, false, nil
 }
 
-// GGUFHasTensor checks whether a GGUF v2/v3 file's tensor table contains tensorName.
 func GGUFHasTensor(ctx context.Context, path, tensorName string) (bool, error) {
-	r, tensors, kvCount, err := openGGUFHeader(ctx, path)
+	r, _, tensors, err := openAndScanGGUF(ctx, path, false, nil)
 	if err != nil {
 		return false, err
 	}
 	defer r.f.Close()
-
-	meta := map[string]any{}
-	for i := uint64(0); i < kvCount; i++ {
-		if i&255 == 0 {
-			if err := r.checkCanceled(); err != nil {
-				return false, err
-			}
+	for i := range tensors {
+		if i&255 == 0 && r.checkCanceled() {
+			return false, r.err
 		}
-		key, err := r.readString(tensors == 0)
-		if err != nil {
-			return false, err
+		if name := r.readString(true); r.err != nil || name == tensorName {
+			return name == tensorName && r.err == nil, r.err
 		}
-		kind, err := r.readU32()
-		if err != nil {
-			return false, err
-		}
-		keep := tensors == 0 && (key == "split.count" || key == "split.no" || key == "split.tensors.count")
-		val, err := r.readValue(kind, keep)
-		if err != nil {
-			return false, err
-		}
-		if keep && val != nil {
-			meta[key] = val
-		}
-	}
-	if tensors == 0 {
-		if !isMetadataOnlyPrimarySplitGGUF(meta) {
-			return false, errors.New("invalid_gguf_header")
-		}
-		return false, nil
-	}
-	for i := uint64(0); i < tensors; i++ {
-		if i&255 == 0 {
-			if err := r.checkCanceled(); err != nil {
-				return false, err
-			}
-		}
-		name, err := r.readString(true)
-		if err != nil {
-			return false, err
-		}
-		if name == tensorName {
-			return true, nil
-		}
-		nDims, err := r.readU32()
-		if err != nil {
-			return false, err
-		}
-		if err := r.skipBytes(uint64(nDims)*8 + 12); err != nil {
-			return false, err
+		if r.skipBytes(uint64(r.u32())*8 + 12); r.err != nil {
+			return false, r.err
 		}
 	}
 	return false, nil
@@ -400,17 +330,11 @@ func GGUFHasTensor(ctx context.Context, path, tensorName string) (bool, error) {
 func isMetadataOnlyPrimarySplitGGUF(metadata map[string]any) bool {
 	sc, okC := asInt64(metadata["split.count"])
 	stc, okT := asInt64(metadata["split.tensors.count"])
-	if !isStrictInt(metadata["split.count"]) || !okC || sc <= 1 || !isStrictInt(metadata["split.tensors.count"]) || !okT || stc <= 0 {
-		return false
-	}
-	if snVal, hasNo := metadata["split.no"]; hasNo {
-		sn, okN := asInt64(snVal)
-		return isStrictInt(snVal) && okN && sn == 0
-	}
-	return true
+	sn, okN := asInt64(metadata["split.no"])
+	_, hasNo := metadata["split.no"]
+	return okC && sc > 1 && okT && stc > 0 && (!hasNo || (okN && sn == 0))
 }
 
-// ReadGGUFTensorCount reads the 16-byte GGUF header prefix to obtain declared tensor count.
 func ReadGGUFTensorCount(path string) (int64, bool) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -422,70 +346,49 @@ func ReadGGUFTensorCount(path string) (int64, bool) {
 		return 0, false
 	}
 	ver, tensors := binary.LittleEndian.Uint32(hdr[4:8]), binary.LittleEndian.Uint64(hdr[8:16])
-	if (ver != 2 && ver != 3) || tensors == 0 || tensors > math.MaxInt64 {
-		return 0, false
-	}
-	return int64(tensors), true
+	return int64(tensors), (ver == 2 || ver == 3) && tensors > 0 && tensors <= math.MaxInt64
 }
 
-// IsPrismGGUFFileType reports whether fileType is a PrismML-specific GGUF type (141 or 143).
 func IsPrismGGUFFileType(fileType any) bool {
 	iv, ok := asInt64(fileType)
-	return isStrictInt(fileType) && ok && (iv == 141 || iv == 143)
+	return ok && (iv == 141 || iv == 143)
 }
 
-func sourceJSONHasMTPPath(ggufPath string) bool {
-	sourcePath := filepath.Join(filepath.Dir(ggufPath), "source.json")
+func readSiblingSourceJSON(modelPath string, strictRegular bool, dst any) bool {
+	sourcePath := filepath.Join(filepath.Dir(modelPath), "source.json")
 	info, err := os.Lstat(sourcePath)
-	if err != nil || info.Size() > ggufMaxSourceBytes {
+	if err != nil || info.Size() > ggufMaxSourceBytes || (strictRegular && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0)) {
 		return false
 	}
 	raw, err := os.ReadFile(sourcePath)
+	return err == nil && json.Unmarshal(raw, dst) == nil
+}
+
+func IsAuxiliaryGGUF(ggufPath string, metadata map[string]any, tensorCount *int64) bool {
+	if strings.HasPrefix(strings.ToLower(filepath.Base(ggufPath)), "mtp-") {
+		return true
+	}
 	var doc struct {
 		Path string `json:"path"`
 	}
-	if err != nil || json.Unmarshal(raw, &doc) != nil || doc.Path == "" {
-		return false
-	}
-	var parts []string
-	for _, seg := range strings.Split(strings.ReplaceAll(doc.Path, `\`, "/"), "/") {
-		if seg != "" {
-			parts = append(parts, strings.ToLower(seg))
-		}
-	}
-	if len(parts) == 0 {
-		return false
-	}
-	for _, p := range parts[:len(parts)-1] {
-		if p == "mtp" {
+	if readSiblingSourceJSON(ggufPath, false, &doc) {
+		if parts := strings.FieldsFunc(strings.ToLower(doc.Path), func(r rune) bool { return r == '/' || r == '\\' }); len(parts) > 0 && (slices.Contains(parts[:len(parts)-1], "mtp") || strings.HasPrefix(parts[len(parts)-1], "mtp-")) {
 			return true
 		}
 	}
-	return strings.HasPrefix(parts[len(parts)-1], "mtp-")
-}
-
-// IsAuxiliaryGGUF reports whether ggufPath is an MTP draft/sidecar weight rather than a standalone model.
-func IsAuxiliaryGGUF(ggufPath string, metadata map[string]any, tensorCount *int64) bool {
-	if strings.HasPrefix(strings.ToLower(filepath.Base(ggufPath)), "mtp-") || sourceJSONHasMTPPath(ggufPath) {
-		return true
-	}
-	arch := stringVal(metadata["general.architecture"])
+	arch := strAt(metadata, "general.architecture")
 	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(arch)), "-mtp") {
 		return true
 	}
-	if sc, ok := asInt64(metadata["split.count"]); ok && isStrictInt(metadata["split.count"]) && sc > 1 {
-		return false
-	}
-	if arch == "" || tensorCount == nil {
+	if sc, ok := asInt64(metadata["split.count"]); ok && sc > 1 || arch == "" || tensorCount == nil {
 		return false
 	}
 	bc, ok := asInt64(metadata[arch+".block_count"])
-	return ok && isStrictInt(metadata[arch+".block_count"]) && bc >= 4 && *tensorCount > 0 && *tensorCount < bc
+	return ok && bc >= 4 && *tensorCount > 0 && *tensorCount < bc
 }
 
-// IsSecondarySplitGGUFMetadata reports whether GGUF metadata indicates a non-primary split shard.
 func IsSecondarySplitGGUFMetadata(metadata map[string]any) bool {
 	sc, okC := asInt64(metadata["split.count"])
 	sn, okN := asInt64(metadata["split.no"])
-	return okC && isStrictInt(metadata["split.count"]) && sc > 1 && okN && isStrictInt(metadata["split.no"]) && sn > 0
+	return okC && sc > 1 && okN && sn > 0
 }

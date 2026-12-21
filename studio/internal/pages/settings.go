@@ -28,71 +28,6 @@ import (
 
 const unkKey = "common.unknown"
 
-var (
-	fillMin0 = style.Of(style.Width(style.Fill), style.MinWidth(0))
-	centerXY = style.Of(style.Align(style.Center), style.Justify(style.Center))
-)
-
-func (s *viewState) withNotify(fn func()) func()         { return func() { fn(); s.notify() } }
-func (s *viewState) flagClick(dst *bool, v bool) func()  { return func() { *dst = v; s.notify() } }
-func lockDo(mu *sync.Mutex, fn func())                   { mu.Lock(); defer mu.Unlock(); fn() }
-func styleIf(cond bool, a ...style.Attr) style.Attr      { return pick(cond, style.Of(a...), style.Of()) }
-func border1(c style.Color) style.Attr                   { return style.Of(style.BorderWidth(1), style.BorderColor(c)) }
-func tipTrunc(e ui.Element, s string, z float32, b bool) { design.TooltipIfTruncated(e, s, s, z, b) }
-func emitIf(ok bool, fn func()) {
-	if ok {
-		fn()
-	}
-}
-func retainSlice[T any](in []T, ok func(T) bool) (out []T) {
-	for _, v := range in {
-		if ok(v) {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-func hoverSelStyle(active bool) style.Attr {
-	t := design.TokensOf()
-	return pick(active, style.Background(t.Color.AccentSelection), style.Of(style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed))))
-}
-func svgGlyph(icon func() *ui.SVG, sz float32, fg style.Color) ui.Element {
-	return design.Icon(icon).Style(style.Width(sz), style.Height(sz), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
-}
-func capTxt(s string, fg style.Color, a ...style.Attr) ui.Element {
-	return txtOf(s, design.TokensOf().Type.Caption, fg, a...)
-}
-func bodyTxt(s string, fg style.Color, a ...style.Attr) ui.Element {
-	return txtOf(s, design.TokensOf().Type.Body, fg, a...)
-}
-func shellTxt(s string, fg style.Color, a ...style.Attr) ui.Element {
-	return txtOf(s, design.TokensOf().Type.ShellLabel, fg, a...)
-}
-func txtOf(s string, sz float32, fg style.Color, a ...style.Attr) ui.Element {
-	return ui.Text(s).Style(append([]style.Attr{style.FontSize(sz), style.TextColor(fg)}, a...)...)
-}
-func siblingSlot(k string, fn func()) {
-	ui.Box().Key(k).Style(style.NoShrink(true), siblingPositionTransition()).Children(fn)
-}
-func insetClipBox(fn func()) {
-	design.ApplyMaterial(ui.Box().Style(fillMin0, style.Overflow(style.Clip)), design.MaterialInset).Children(fn)
-}
-func centeredSlot(w, h float32, fn func()) ui.Element {
-	return ui.Box().Style(style.Width(w), style.Height(h), style.NoShrink(true), centerXY).Children(fn)
-}
-func gridCols(cols int, gap float32, a ...style.Attr) ui.Element {
-	return ui.Box().Style(append([]style.Attr{style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(gap)}, a...)...)
-}
-func sunkenBar(gap float32, fn func()) {
-	t := design.TokensOf()
-	design.ApplyMaterial(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(gap), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), design.MaterialSunken).Children(fn)
-}
-func watchDraftSig[T comparable](s *viewState, cur T, onChange func(T)) *ui.Signal[T] {
-	sig := ui.NewSignal(cur)
-	watchChanges(sig.Get, func(next, _ T) { onChange(next); s.notify() })
-	return sig
-}
-
 // --- Device Hardware ---
 
 type deviceObject map[string]any
@@ -103,12 +38,12 @@ func (v deviceObject) flag(k string) bool           { b, _ := v[k].(bool); retur
 func (v deviceObject) value(k string) string        { return v.valueWithMissing(k, l10n.TR(unkKey)) }
 func (v deviceObject) valueFor(k string) string     { return v.valueWithMissing(k, tr(unkKey)) }
 func (v deviceObject) label(k string) string        { return deviceLabel(v.value(k)) }
-func deviceItem(v any) deviceObject                 { m, _ := v.(map[string]any); return m }
-func deviceBytes(v any) string                      { return deviceBytesWithMissing(v, l10n.TR(unkKey)) }
-func deviceBytesFor(v any) string                   { return deviceBytesWithMissing(v, tr(unkKey)) }
 func (v deviceObject) valueWithMissing(k, miss string) string {
 	return pick(v[k] != nil, fmt.Sprint(v[k]), miss)
 }
+func deviceItem(v any) deviceObject { m, _ := v.(map[string]any); return m }
+func deviceBytes(v any) string      { return deviceBytesWithMissing(v, l10n.TR(unkKey)) }
+func deviceBytesFor(v any) string   { return deviceBytesWithMissing(v, tr(unkKey)) }
 func deviceBytesWithMissing(value any, missing string) string {
 	if n, ok := value.(json.Number); ok {
 		if v, err := n.Int64(); err == nil {
@@ -134,10 +69,10 @@ func deviceMeasurementFor(v deviceObject, key string, capacity bool) string {
 func (s *viewState) refreshDevice() {
 	s.workAsWithRefresh("refresh-device", refreshNone, func() (string, *core.ApiError) {
 		apiErr := s.service.RefreshDevice()
-		if apiErr == nil && s.service != nil {
+		emitIf(apiErr == nil && s.service != nil, func() {
 			dev := s.service.Device()
 			s.updateViewIfActive(func() { s.device = dev; s.syncLocalNodeDeviceSnapshot() })
-		}
+		})
 		return l10n.TR("device.action.refreshed"), apiErr
 	})
 }
@@ -160,27 +95,20 @@ func parseDeviceSnapshot(raw json.RawMessage) (deviceObject, error) {
 	}
 	key, cacheable := string(raw), len(raw) <= 512<<10
 	if cacheable {
-		devSnapMu.Lock()
-		e, ok := devSnapCache[key]
-		devSnapMu.Unlock()
+		var hit devSnapEntry
+		var ok bool
+		lockDo(&devSnapMu, func() { hit, ok = devSnapCache[key] })
 		if ok {
-			return e.s, e.e
+			return hit.s, hit.e
 		}
 	}
 	var snap deviceObject
 	err := fmt.Errorf("invalid snapshot")
-	if json.Valid(raw) {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.UseNumber()
-		err = dec.Decode(&snap)
-	}
+	emitIf(json.Valid(raw), func() { dec := json.NewDecoder(bytes.NewReader(raw)); dec.UseNumber(); err = dec.Decode(&snap) })
 	emitIf(cacheable, func() {
 		lockDo(&devSnapMu, func() {
 			if _, exists := devSnapCache[key]; !exists {
-				if len(devSnapOrder) >= 32 {
-					delete(devSnapCache, devSnapOrder[0])
-					devSnapOrder = devSnapOrder[1:]
-				}
+				emitIf(len(devSnapOrder) >= 32, func() { delete(devSnapCache, devSnapOrder[0]); devSnapOrder = devSnapOrder[1:] })
 				devSnapCache[key], devSnapOrder = devSnapEntry{snap, err}, append(devSnapOrder, key)
 			}
 		})
@@ -193,49 +121,40 @@ type hardwareSpecItem struct {
 	icon         func()
 }
 
-func collectDeviceHardwareSpecs(hw deviceObject, pairForGrid bool) []hardwareSpecItem {
+func collectDeviceHardwareSpecs(hw deviceObject, pairForGrid bool) (out []hardwareSpecItem) {
 	t := design.TokensOf()
 	brandIcon := func(hint string) func() {
-		if svg, _ := resolveBrandHardwareIcon(hint); svg != nil {
-			return func() { renderBrandHardwareIcon(hint, 14, remixicon.Cpu, t.Color.FgPrimary) }
-		}
-		return nil
+		svg, _ := resolveBrandHardwareIcon(hint)
+		return pick[func()](svg != nil, func() { renderBrandHardwareIcon(hint, 14, remixicon.Cpu, t.Color.FgPrimary) }, nil)
 	}
 	m := func(k string, c bool) string { return deviceMeasurementFor(hw, k, c) }
 	cpuModel := m("cpu_model", false)
 	cpuSpec := hardwareSpecItem{tr("device.hardware.cpu"), trf("device.hardware.cpu_value", "model", cpuModel, "cores", m("logical_cpus", false)), brandIcon(pick(hw.flag("apple_silicon"), "apple "+cpuModel, cpuModel))}
-	memSpec := hardwareSpecItem{tr("common.memory"), trf("device.hardware.memory_value", "total", m("memory_total_bytes", true), "available", m("memory_available_bytes", true)), nil}
-	diskSpec := hardwareSpecItem{tr("device.hardware.disk_free"), m("disk_free_bytes", true), nil}
+	memSpec, diskSpec := hardwareSpecItem{tr("common.memory"), trf("device.hardware.memory_value", "total", m("memory_total_bytes", true), "available", m("memory_available_bytes", true)), nil}, hardwareSpecItem{tr("device.hardware.disk_free"), m("disk_free_bytes", true), nil}
 	gpu, devices, gpuSpecs := hw.object("gpu"), hw.object("gpu").list("devices"), []hardwareSpecItem(nil)
 	for i, item := range devices {
 		v := deviceItem(item)
 		name, arch, drv := v.valueFor("name"), strings.TrimSpace(v.valueWithMissing("arch_family", "")), strings.TrimSpace(v.valueWithMissing("driver_version", ""))
 		parts := appendNonEmpty([]string{name}, arch, pick(v["cores"] != nil, trf("common.gpu_cores", "cores", v.valueFor("cores")), ""), pick(v.flag("metal_supported"), tr("device.hardware.metal_supported"), ""), pick(drv != "", trf("device.hardware.driver_version", "version", drv), ""))
-		hint := strings.Join(appendNonEmpty([]string{name}, arch, pick(v.flag("metal_supported"), "apple metal", "")), " ")
 		lbl := pick(len(devices) > 1, fmt.Sprintf("GPU %d", i+1), "GPU")
 		vram := pick(v["memory_total_bytes"] == nil && strings.TrimSpace(v.valueWithMissing("memory_kind", "")) == "shared_host", tr("device.label.shared_host_memory"), deviceMeasurementFor(v, "memory_total_bytes", true))
-		gpuSpecs = append(gpuSpecs, hardwareSpecItem{lbl, joinParts(parts), brandIcon(hint)}, hardwareSpecItem{trf("device.hardware.gpu_vram", "label", lbl), vram, nil})
+		gpuSpecs = append(gpuSpecs, hardwareSpecItem{lbl, joinParts(parts), brandIcon(strings.Join(appendNonEmpty([]string{name}, arch, pick(v.flag("metal_supported"), "apple metal", "")), " "))}, hardwareSpecItem{trf("device.hardware.gpu_vram", "label", lbl), vram, nil})
 	}
 	emitIf(len(devices) == 0, func() {
 		gpuSpecs = append(gpuSpecs, hardwareSpecItem{"GPU", cmp.Or(emptyGPUReasonLabel(gpu), "—"), nil})
 	})
-	arch, archIcon := hw.valueFor("architecture"), (func())(nil)
-	emitIf(hw.flag("apple_silicon"), func() {
-		arch, archIcon = trf("device.hardware.architecture_apple_silicon", "arch", arch), func() { renderBrandHardwareIcon("apple", 14, remixicon.Cpu, t.Color.FgPrimary) }
-	})
-	archSpec := hardwareSpecItem{tr("device.hardware.architecture"), arch, archIcon}
+	arch, appleSil := hw.valueFor("architecture"), hw.flag("apple_silicon")
+	archSpec, feats := hardwareSpecItem{tr("device.hardware.architecture"), pick(appleSil, trf("device.hardware.architecture_apple_silicon", "arch", arch), arch), pick[func()](appleSil, func() { renderBrandHardwareIcon("apple", 14, remixicon.Cpu, t.Color.FgPrimary) }, nil)}, hw.object("cpu_features")
 	opt := func(ok bool, l, v string) []hardwareSpecItem {
 		return pick[[]hardwareSpecItem](ok, []hardwareSpecItem{{l, v, nil}}, nil)
 	}
-	feats := hw.object("cpu_features")
 	flags := appendNonEmpty(nil, pick(feats.flag("avx2"), "AVX2", ""), pick(feats.flag("avx512f") || feats.flag("avx512"), "AVX-512", ""))
 	online, hasPower := hw["ac_online"].(bool)
 	phys, instr, power := opt(hw["physical_cpus"] != nil, tr("device.hardware.physical_cores"), m("physical_cpus", false)), opt(len(flags) > 0, tr("device.hardware.instruction_set"), joinParts(flags)), opt(hasPower, tr("device.hardware.power"), tr(pick(online, "device.hardware.power_ac", "device.hardware.power_battery")))
-	var out []hardwareSpecItem
 	for _, g := range pick(pairForGrid, [][]hardwareSpecItem{{cpuSpec, memSpec}, gpuSpecs, {diskSpec, archSpec}, phys, instr, power}, [][]hardwareSpecItem{{cpuSpec}, phys, {memSpec}, gpuSpecs, instr, {diskSpec}, power, {archSpec}}) {
 		out = append(out, g...)
 	}
-	return out
+	return
 }
 func deviceHardwareSpecGrid(hw deviceObject) {
 	t, items := design.TokensOf(), collectDeviceHardwareSpecs(hw, true)
@@ -248,8 +167,8 @@ func deviceHardwareSpecGrid(hw deviceObject) {
 		gridCols(cols, t.Space.Rel.Group).Children(func() {
 			for _, item := range items {
 				aria := trf("device.row.aria_label", "label", item.label, "value", item.value)
-				ui.Column().Style(style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-					tipTrunc(ui.Text(item.label).Style(style.FontSize(lblSize), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true)), item.label, lblSize, false)
+				vStack(t.Space.Rel.Atomic, func() {
+					tipTrunc(txtOf(item.label, lblSize, t.Color.FgTertiary, singleMin0), item.label, lblSize, false)
 					val := func(g style.Attr) {
 						bodyTxt(item.value, t.Color.FgPrimary, style.FontWeight(500), style.FontFeatures("tnum"), style.MinWidth(0), g).Selectable().Label(aria)
 					}
@@ -258,7 +177,7 @@ func deviceHardwareSpecGrid(hw deviceObject) {
 					} else {
 						hRow(t.Space.Rel.Atomic, func() { centeredSlot(14, 14, item.icon); val(style.Grow(1)) }).Style(style.MinWidth(0))
 					}
-				})
+				}).Style(style.MinWidth(0))
 			}
 		})
 	})
@@ -266,10 +185,8 @@ func deviceHardwareSpecGrid(hw deviceObject) {
 func emptyGPUReasonLabel(gpu deviceObject) string {
 	reason := strings.TrimSpace(gpu.valueWithMissing("reason", ""))
 	if reason == "nvidia_smi_not_found" {
-		if amd := strings.TrimSpace(gpu.object("vendor_reasons").valueWithMissing("amd", "")); amd != "" && !strings.Contains(" no_amd_devices unsupported_platform drm_sysfs_unavailable ", " "+amd+" ") {
-			return deviceLabelFor(amd)
-		}
-		return tr("device.label.unsupported_gpu")
+		amd := strings.TrimSpace(gpu.object("vendor_reasons").valueWithMissing("amd", ""))
+		return pick(amd != "" && !strings.Contains(" no_amd_devices unsupported_platform drm_sysfs_unavailable ", " "+amd+" "), deviceLabelFor(amd), tr("device.label.unsupported_gpu"))
 	}
 	return pick(reason != "", deviceLabelFor(reason), "")
 }
@@ -297,7 +214,7 @@ func deviceLabelFor(v string) string { return deviceLabelForLocale(design.Contex
 var (
 	languageOptions         = [][2]string{{core.LanguageSystem, "common.follow_system"}, {core.LanguageEn, "settings.language.en"}, {core.LanguageZhHans, "settings.language.zh_hans"}}
 	notificationModeOptions = [][2]string{{core.NotificationModeAll, "settings.notifications.all"}, {core.NotificationModeErrors, "settings.notifications.errors_only"}, {core.NotificationModeMuted, "settings.notifications.muted"}}
-	downloadSourceOptions   = []struct{ value, label string }{{core.DownloadSourceModelScope, "ModelScope"}, {core.DownloadSourceHuggingFace, "Hugging Face"}}
+	downloadSourceOptions   = [][2]string{{core.DownloadSourceModelScope, "ModelScope"}, {core.DownloadSourceHuggingFace, "Hugging Face"}}
 	strPrefFields           = map[string]func(*core.SettingsResponse) (*string, *string){
 		"theme":     func(r *core.SettingsResponse) (*string, *string) { return &r.Settings.Theme, &r.Effective.Theme },
 		"accent":    func(r *core.SettingsResponse) (*string, *string) { return &r.Settings.Accent, &r.Effective.Accent },
@@ -329,9 +246,8 @@ type settingPersister[T any] struct {
 }
 
 func (p *settingPersister[T]) wait() {
-	p.mu.Lock()
-	done := p.workerDone
-	p.mu.Unlock()
+	var done chan struct{}
+	lockDo(&p.mu, func() { done = p.workerDone })
 	emitIf(done != nil, func() { <-done })
 }
 func (p *settingPersister[T]) persist(s *viewState, spec settingPersistSpec[T]) {
@@ -342,22 +258,26 @@ func (p *settingPersister[T]) persist(s *viewState, spec settingPersistSpec[T]) 
 	}
 	p.saving = true
 	s.bumpSettingsEpoch()
-	p.mu.Lock()
-	p.wantedSeq++
-	p.wanted = spec.value
-	start := !p.workerRunning
-	emitIf(start, func() { p.workerRunning, p.workerDone, p.baseVal = true, make(chan struct{}), spec.fallback })
-	p.mu.Unlock()
+	start := false
+	lockDo(&p.mu, func() {
+		p.wantedSeq++
+		p.wanted = spec.value
+		if start = !p.workerRunning; start {
+			p.workerRunning, p.workerDone, p.baseVal = true, make(chan struct{}), spec.fallback
+		}
+	})
 	emitIf(start, func() { go p.runWorker(s, update, s.selected, spec) })
 }
 func (p *settingPersister[T]) runWorker(s *viewState, update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError), originPage string, spec settingPersistSpec[T]) {
 	var lastSaved *core.SettingsResponse
 	for {
-		p.mu.Lock()
-		val, seq, fallback := p.wanted, p.wantedSeq, p.baseVal
+		var val, fallback T
+		var seq uint64
 		var done chan struct{}
-		emitIf(!spec.flushOnCancel && s.ctx != nil && s.ctx.Err() != nil, func() { done, p.workerRunning, p.workerDone = p.workerDone, false, nil })
-		p.mu.Unlock()
+		lockDo(&p.mu, func() {
+			val, seq, fallback = p.wanted, p.wantedSeq, p.baseVal
+			emitIf(!spec.flushOnCancel && s.ctx != nil && s.ctx.Err() != nil, func() { done, p.workerRunning, p.workerDone = p.workerDone, false, nil })
+		})
 		if done != nil {
 			close(done)
 			return
@@ -365,18 +285,17 @@ func (p *settingPersister[T]) runWorker(s *viewState, update func(map[string]jso
 		raw, _ := json.Marshal(val)
 		resp, apiErr := update(map[string]json.RawMessage{spec.key: raw})
 		emitIf(apiErr == nil, func() { v := resp; lastSaved = &v })
-		p.mu.Lock()
-		emitIf(seq == p.wantedSeq, func() { done, p.workerRunning, p.workerDone = p.workerDone, false, nil })
-		p.mu.Unlock()
+		lockDo(&p.mu, func() {
+			emitIf(seq == p.wantedSeq, func() { done, p.workerRunning, p.workerDone = p.workerDone, false, nil })
+		})
 		if done == nil {
 			continue
 		}
 		emitIf(!spec.flushOnCancel || s.ctx == nil || s.ctx.Err() == nil, func() {
 			s.runOnUI(func() {
 				emitIf(lastSaved != nil && spec.commit != nil, func() { spec.commit(*lastSaved); s.bumpSettingsEpoch() })
-				p.mu.Lock()
-				curSeq := p.wantedSeq
-				p.mu.Unlock()
+				var curSeq uint64
+				lockDo(&p.mu, func() { curSeq = p.wantedSeq })
 				if seq != curSeq {
 					return
 				}
@@ -428,39 +347,35 @@ func bindSettingDraft[T comparable](cur T, onChange func(T)) *T {
 }
 
 type settingsViewState struct {
-	settings                                                                                     core.SettingsResponse
-	settingsLoaded, keepServicesOnQuit, cleanArtifactsConfirm, settingsLeaveConfirm, useHFMirror bool
-	minimizeToTray, appliedMinimizeToTray, trayUnavailable                                       bool
-	envConfigOpen, sidebarEnvOpen, updateDialogOpen, updateRPCBusy                               bool
-	settingsTab                                                                                  int
-	cleanArtifactsSeq                                                                            atomic.Uint64
-	settingsEpochMu                                                                              sync.Mutex
-	settingsEpoch                                                                                uint64
-	workspace, tokenEnv, downloadProxy, downloadSource                                           string
-	themeMode, appliedThemeMode, accentMode, fontSizeMode, languageMode, appliedLanguageMode     string
-	reasoningMode, notificationMode                                                              string
-	downloadSourcePersist, themePersist, accentPersist, fontSizePersist, languagePersist         settingPersister[string]
-	reasoningModePersist, notificationModePersist                                                settingPersister[string]
-	hfMirrorPersist, minimizeToTrayPersist, keepServicesPersist                                  settingPersister[bool]
-	hfMirrorProbe                                                                                hfMirrorProbeState
-	buildInfo                                                                                    func() core.BuildInfo
-	cleanWorkspaceArtifactsFn                                                                    func() (core.WorkspaceCleanupResult, *core.ApiError)
-	applyNativeTheme, applyNativeLocale                                                          func(string)
-	applyMinimizeToTray                                                                          func(bool) error
-	minimizeToTrayNow                                                                            func() error
-	restoreFromTray, updateStartFn                                                               func()
-	updateState                                                                                  core.UpdateState
-	envState                                                                                     core.EnvironmentState
-	updateCheckFn                                                                                func(context.Context) (core.UpdateState, error)
-	updateCancelFn                                                                               func() core.UpdateState
-	updateApplyFn                                                                                func(context.Context, bool) (core.UpdateState, error)
+	settings                                                                                                                            core.SettingsResponse
+	settingsLoaded, keepServicesOnQuit, cleanArtifactsConfirm, settingsLeaveConfirm, useHFMirror                                        bool
+	minimizeToTray, appliedMinimizeToTray, trayUnavailable, envConfigOpen, sidebarEnvOpen, updateDialogOpen, updateRPCBusy              bool
+	settingsTab                                                                                                                         int
+	cleanArtifactsSeq                                                                                                                   atomic.Uint64
+	settingsEpochMu                                                                                                                     sync.Mutex
+	settingsEpoch                                                                                                                       uint64
+	workspace, tokenEnv, downloadProxy, downloadSource, reasoningMode, notificationMode                                                 string
+	themeMode, appliedThemeMode, accentMode, fontSizeMode, languageMode, appliedLanguageMode                                            string
+	downloadSourcePersist, themePersist, accentPersist, fontSizePersist, languagePersist, reasoningModePersist, notificationModePersist settingPersister[string]
+	hfMirrorPersist, minimizeToTrayPersist, keepServicesPersist                                                                         settingPersister[bool]
+	hfMirrorProbe                                                                                                                       hfMirrorProbeState
+	buildInfo                                                                                                                           func() core.BuildInfo
+	cleanWorkspaceArtifactsFn                                                                                                           func() (core.WorkspaceCleanupResult, *core.ApiError)
+	applyNativeTheme, applyNativeLocale                                                                                                 func(string)
+	applyMinimizeToTray                                                                                                                 func(bool) error
+	minimizeToTrayNow                                                                                                                   func() error
+	restoreFromTray, updateStartFn                                                                                                      func()
+	updateState                                                                                                                         core.UpdateState
+	envState                                                                                                                            core.EnvironmentState
+	updateCheckFn                                                                                                                       func(context.Context) (core.UpdateState, error)
+	updateCancelFn                                                                                                                      func() core.UpdateState
+	updateApplyFn                                                                                                                       func(context.Context, bool) (core.UpdateState, error)
 }
 
 func (s *viewState) bumpSettingsEpoch() { lockDo(&s.settingsEpochMu, func() { s.settingsEpoch++ }) }
-func (s *viewState) settingsSequence() uint64 {
-	s.settingsEpochMu.Lock()
-	defer s.settingsEpochMu.Unlock()
-	return s.settingsEpoch
+func (s *viewState) settingsSequence() (n uint64) {
+	lockDo(&s.settingsEpochMu, func() { n = s.settingsEpoch })
+	return
 }
 func (s *viewState) runOnUI(fn func()) { s.updateView(fn) }
 func (s *viewState) applySettingsPatch(key string, patch map[string]json.RawMessage, msg string) {
@@ -480,11 +395,9 @@ func segSettingRow(title, desc, label, selected string, pairs [][2]string, reser
 		ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			balancedText(title).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
 			if reserveDesc {
-				ui.Box().Style(fillMin0, style.MinHeight(captionLineHeight())).Children(func() {
-					emitIf(desc != "", func() {
-						tipTrunc(capTxt(desc, t.Color.FgSecondary, style.MinWidth(0), style.SingleLine(true)), desc, t.Type.Caption, false)
-					})
-				})
+				boxOf(func() {
+					emitIf(desc != "", func() { tipTrunc(capTxt(desc, t.Color.FgSecondary, singleMin0), desc, t.Type.Caption, false) })
+				}, fillMin0, style.MinHeight(captionLineHeight()))
 			} else if desc != "" {
 				balancedText(desc).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 			}
@@ -537,14 +450,11 @@ func (s *viewState) languageSettingRow() {
 		})
 }
 func (s *viewState) downloadSourceSettingRow() {
-	opts := make([]design.NativeSelectOption[string], len(downloadSourceOptions))
-	for i, o := range downloadSourceOptions {
-		opts[i] = design.NativeSelectOption[string]{Label: o.label, Value: o.value}
-	}
+	opts := [2]design.NativeSelectOption[string]{{Label: downloadSourceOptions[0][1], Value: downloadSourceOptions[0][0]}, {Label: downloadSourceOptions[1][1], Value: downloadSourceOptions[1][0]}}
 	draft := bindSettingDraft(s.effectiveDownloadSource(), func(src string) {
 		emitIf(s.saveStrPref(&s.downloadSourcePersist, "download_source", src, s.effectiveDownloadSource(), false, core.NormalizeDownloadSource, s.syncDefaultDownloadSource) && s.downloadsUI != nil, func() { s.downloadsUI.applyDefaultModelSource(s.downloadSource) })
 	})
-	cardSettingRow(tr("settings.download_source.heading"), tr("settings.download_source.description"), func() { segmentedControl(tr("settings.download_source.label"), draft, opts) })
+	cardSettingRow(tr("settings.download_source.heading"), tr("settings.download_source.description"), func() { segmentedControl(tr("settings.download_source.label"), draft, opts[:]) })
 }
 func (s *viewState) changeNotificationMode(mode string) {
 	emitIf(s.saveStrPref(&s.notificationModePersist, "notification_mode", mode, s.notificationMode, true, core.NormalizeNotificationMode, s.applyNotifVal) && core.NormalizeNotificationMode(mode) == core.NotificationModeMuted, func() { s.notifications().hideScreenItems() })
@@ -565,7 +475,7 @@ func (s *viewState) appearanceSettingRows() {
 	}
 	vStack(t.Space.Rel.Group, func() {
 		hRow(t.Space.Rel.Tight, func() {
-			bodyTxt(tr("common.appearance"), t.Color.FgPrimary, style.FontWeight(600), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+			bodyTxt(tr("common.appearance"), t.Color.FgPrimary, style.FontWeight(600), growMin0, style.SingleLine(true))
 			emitIf(selected == core.ThemeSystem, func() {
 				secondaryCaption(tr(pick(currentTheme().Dark, "settings.appearance.current_dark", "settings.appearance.current_light"))).Style(style.SingleLine(true))
 			})
@@ -576,7 +486,7 @@ func (s *viewState) appearanceSettingRows() {
 			})
 		}))
 		estTileW := max(float32(80), (containerWidth(seg.Group, 0)-t.Space.Rel.Group*2)/3)
-		seg.Group.Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Align(style.Stretch)).Label(tr("settings.appearance.mode_label")).Children(func() {
+		seg.Group.Style(wFill, style.Gap(t.Space.Rel.Group), style.Align(style.Stretch)).Label(tr("settings.appearance.mode_label")).Children(func() {
 			for i, opt := range appearanceOptions {
 				active, optLabel, item := i == idx, tr(opt.labelKey), seg.Segment()
 				item.Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(t.Space.Inset.NestedY), style.Radius(t.Radius.Floating),
@@ -590,15 +500,15 @@ func (s *viewState) appearanceSettingRows() {
 				item.Children(func() {
 					vStack(t.Space.Rel.Tight, func() {
 						accent := design.AccentFor()
-						ui.Box().Style(style.Width(style.Fill), style.Height(72), style.Radius(6)).Draw(func(p *ui.Painter, r ui.Rect) { drawThemePreview(p, r, opt.value, accent, t.Color.BorderDefault) })
+						ui.Box().Style(wFill, style.Height(72), style.Radius(6)).Draw(func(p *ui.Painter, r ui.Rect) { drawThemePreview(p, r, opt.value, accent, t.Color.BorderDefault) })
 						hRow(t.Space.Rel.Tight, func() {
 							fg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary)
 							emitIf(!(innerW > 0 && innerW < 115), func() { svgGlyph(opt.icon, 14, fg) })
-							labelEl = ui.Text(optLabel).Style(style.Grow(1), style.MinWidth(0), style.Shrink(1), style.SingleLine(true), style.TextColor(fg), styleIf(active, style.FontWeight(style.Bold)))
+							labelEl = ui.Text(optLabel).Style(growMin0, style.Shrink(1), style.SingleLine(true), style.TextColor(fg), styleIf(active, style.FontWeight(style.Bold)))
 							if active {
 								centeredSlot(16, 16, func() { svgGlyph(remixicon.Check, 10, t.Color.FgOnAccent) }).Style(style.Radius(t.Radius.Full), style.Background(t.Color.Accent))
 							} else {
-								ui.Box().Style(style.Width(16), style.Height(16), style.NoShrink(true), style.Radius(t.Radius.Full), style.BorderWidth(1.5), style.BorderColor(t.Color.BorderStrong))
+								ui.Box().Style(style.Width(16), style.Height(16), noShrink, style.Radius(t.Radius.Full), style.BorderWidth(1.5), style.BorderColor(t.Color.BorderStrong))
 							}
 						}).Style(style.MinWidth(0))
 					}).Style(style.MinWidth(0))
@@ -639,12 +549,11 @@ func (s *viewState) appearanceSettingRows() {
 		for i, sp := range specs {
 			fontOpts[i] = design.NativeSelectOption[string]{Value: sp.ID, Label: tr(sp.LabelKey)}
 		}
-		chosenFont := bindSettingDraft(core.NormalizeFontSize(s.fontSizeMode), func(size string) {
-			emitIf(s.saveStrPref(&s.fontSizePersist, "font_size", size, s.fontSizeMode, false, core.NormalizeFontSize, s.applyFontSizeVal) && s.win != nil, func() { s.win.Update(s.notify) })
-		})
 		hWrap(t.Space.Rel.Tight, func() {
 			tipTrunc(bodyTxt(fieldLabel, t.Color.FgPrimary, style.Grow(1), style.MinWidth(120), style.SingleLine(true)), fieldLabel, t.Type.Body, false)
-			segmentedControl(fieldLabel, chosenFont, fontOpts)
+			segmentedControl(fieldLabel, bindSettingDraft(core.NormalizeFontSize(s.fontSizeMode), func(size string) {
+				emitIf(s.saveStrPref(&s.fontSizePersist, "font_size", size, s.fontSizeMode, false, core.NormalizeFontSize, s.applyFontSizeVal) && s.win != nil, func() { s.win.Update(s.notify) })
+			}), fontOpts)
 		}).Style(style.MinWidth(0), style.Padding(t.Space.Inset.ControlY, 0, 0, 0))
 	}).Style(style.MinWidth(0))
 }
@@ -654,34 +563,36 @@ func drawThemePreview(p *ui.Painter, r ui.Rect, mode, accent string, frameBorder
 	}
 	inner, lightPal, darkPal := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, design.PaletteForAccent(accent, false), design.PaletteForAccent(accent, true)
 	drawMock := func(pal design.PaletteColors) {
-		type rp struct {
-			x, y, w, h, rad float32
-			c               style.Color
-			b               bool
-		}
 		sideW := max(28, r.W*0.24)
-		p.Fill(r, pal.Background, 0)
-		items := []rp{
-			{r.X, r.Y, sideW, r.H, 0, pal.Sunken, false}, {r.X + sideW, r.Y, 1, r.H, 0, pal.Border, false},
-			{r.X + 7, r.Y + 7, 3.5, 3.5, 1.75, pal.BorderStrong, false}, {r.X + 13, r.Y + 7, 3.5, 3.5, 1.75, pal.BorderStrong, false}, {r.X + 19, r.Y + 7, 3.5, 3.5, 1.75, pal.BorderStrong, false},
-			{r.X + 6, r.Y + 17, sideW - 12, 8, 3, pal.Accent, false}, {r.X + 6, r.Y + 30, (sideW - 14) * 0.85, 4, 2, pal.BorderStrong, false}, {r.X + 6, r.Y + 38, (sideW - 14) * 0.70, 4, 2, pal.BorderStrong, false},
+		fill := func(x, y, w, h, rad float32, c style.Color, b bool) {
+			rc := ui.Rect{X: x, Y: y, W: w, H: h}
+			p.Fill(rc, c, rad)
+			emitIf(b, func() { p.Border(rc, pal.Border, 1, rad) })
 		}
+		p.Fill(r, pal.Background, 0)
+		fill(r.X, r.Y, sideW, r.H, 0, pal.Sunken, false)
+		fill(r.X+sideW, r.Y, 1, r.H, 0, pal.Border, false)
+		for i := range 3 {
+			fill(r.X+7+float32(i)*6, r.Y+7, 3.5, 3.5, 1.75, pal.BorderStrong, false)
+		}
+		fill(r.X+6, r.Y+17, sideW-12, 8, 3, pal.Accent, false)
+		fill(r.X+6, r.Y+30, (sideW-14)*0.85, 4, 2, pal.BorderStrong, false)
+		fill(r.X+6, r.Y+38, (sideW-14)*0.70, 4, 2, pal.BorderStrong, false)
 		if cx, cw := r.X+sideW+9, r.W-sideW-17; cw > 16 {
-			items = append(items,
-				rp{cx, r.Y + 7, min(44, cw*0.32), 4.5, 2, pal.Text.Alpha(.82), false}, rp{cx, r.Y + 16, cw, 24, 5, pal.Surface, true},
-				rp{cx + 7, r.Y + 22, cw * 0.42, 4, 2, pal.Text.Alpha(.75), false}, rp{cx + 7, r.Y + 30, cw * 0.56, 3, 1.5, pal.Muted.Alpha(.55), false}, rp{cx + cw - 24, r.Y + 23, 17, 10, 4, pal.Accent, false})
+			fill(cx, r.Y+7, min(44, cw*0.32), 4.5, 2, pal.Text.Alpha(.82), false)
+			fill(cx, r.Y+16, cw, 24, 5, pal.Surface, true)
+			fill(cx+7, r.Y+22, cw*0.42, 4, 2, pal.Text.Alpha(.75), false)
+			fill(cx+7, r.Y+30, cw*0.56, 3, 1.5, pal.Muted.Alpha(.55), false)
+			fill(cx+cw-24, r.Y+23, 17, 10, 4, pal.Accent, false)
 			if kpiY, kpiH, kpiW := r.Y+45, r.H-53, (cw-6)/2; kpiH >= 12 && kpiW > 10 {
 				for i, dot := range [2]style.Color{pal.Info, pal.Success} {
 					kx := cx + float32(i)*(kpiW+6)
-					items = append(items, rp{kx, kpiY, kpiW, kpiH, 4, pal.Surface, true}, rp{kx + 6, kpiY + 5, 4, 4, 2, dot, false},
-						rp{kx + 13, kpiY + 5.5, max(8, kpiW*0.38), 3, 1.5, pal.Muted.Alpha(.55), false}, rp{kx + 6, kpiY + 12, max(12, kpiW*0.52), 4, 2, pal.Text.Alpha(.75), false})
+					fill(kx, kpiY, kpiW, kpiH, 4, pal.Surface, true)
+					fill(kx+6, kpiY+5, 4, 4, 2, dot, false)
+					fill(kx+13, kpiY+5.5, max(8, kpiW*0.38), 3, 1.5, pal.Muted.Alpha(.55), false)
+					fill(kx+6, kpiY+12, max(12, kpiW*0.52), 4, 2, pal.Text.Alpha(.75), false)
 				}
 			}
-		}
-		for _, it := range items {
-			rc := ui.Rect{X: it.x, Y: it.y, W: it.w, H: it.h}
-			p.Fill(rc, it.c, it.rad)
-			emitIf(it.b, func() { p.Border(rc, pal.Border, 1, it.rad) })
 		}
 	}
 	if m := normalizeThemeMode(mode); m == core.ThemeLight || m == core.ThemeDark {
@@ -735,11 +646,9 @@ func cliLinkDisplayProfileFile(st core.CLILinkStatus) string {
 	if h, err := os.UserHomeDir(); err == nil && strings.TrimSpace(h) != "" {
 		homes = append(homes, filepath.Clean(h))
 	}
-	if link := strings.TrimSpace(st.LinkPath); link != "" {
-		if b := filepath.Dir(filepath.Clean(link)); filepath.Base(b) == "bin" && filepath.Base(filepath.Dir(b)) == ".local" {
-			if lh := filepath.Dir(filepath.Dir(b)); lh != "" && lh != filepath.Dir(b) {
-				homes = append(homes, lh)
-			}
+	if b := filepath.Dir(filepath.Clean(strings.TrimSpace(st.LinkPath))); strings.TrimSpace(st.LinkPath) != "" && filepath.Base(b) == "bin" && filepath.Base(filepath.Dir(b)) == ".local" {
+		if lh := filepath.Dir(filepath.Dir(b)); lh != "" && lh != filepath.Dir(b) {
+			homes = append(homes, lh)
 		}
 	}
 	for _, h := range homes {
@@ -769,10 +678,8 @@ func (s *viewState) runCLILinkAction(action func(*core.Service) (core.CLILinkSta
 				s.enqueueStatusToast(pick(f != "", l10n.Tf(loc, "settings.cli.toast.linked_profile_updated", "file", f), l10n.T(loc, "settings.cli.toast.linked")))
 			} else if st.State == core.CLILinkLinkedNotInPATH {
 				s.enqueueStatusToast(l10n.Tf(loc, "settings.cli.toast.linked_not_in_path", "dir", cliLinkDisplayDir(st.LinkPath)))
-			} else if st.State == core.CLILinkConflict {
-				s.enqueueErrorToast(l10n.Tf(loc, "settings.cli.toast.conflict_remains", "path", cliLinkConflictPath(st)))
 			} else {
-				s.enqueueErrorToast(l10n.Tf(loc, "settings.cli.toast.install_failed", "error", string(st.State)))
+				s.enqueueErrorToast(pick(st.State == core.CLILinkConflict, l10n.Tf(loc, "settings.cli.toast.conflict_remains", "path", cliLinkConflictPath(st)), l10n.Tf(loc, "settings.cli.toast.install_failed", "error", string(st.State))))
 			}
 		})
 	}()
@@ -782,21 +689,21 @@ var cliLinkBadges = map[core.CLILinkState]struct {
 	key  string
 	kind design.StateKind
 }{
-	core.CLILinkLinked:          {"settings.cli.badge.linked", design.StateSuccess},
-	core.CLILinkLinkedNotInPATH: {"settings.cli.badge.path_needed", design.StateWarning},
-	core.CLILinkNotInstalled:    {"settings.cli.badge.not_linked", design.StateNeutral},
-	core.CLILinkStaleLink:       {"settings.cli.badge.stale", design.StateWarning},
-	core.CLILinkConflict:        {"settings.cli.badge.conflict", design.StateWarning},
+	core.CLILinkLinked: {"settings.cli.badge.linked", design.StateSuccess}, core.CLILinkLinkedNotInPATH: {"settings.cli.badge.path_needed", design.StateWarning},
+	core.CLILinkNotInstalled: {"settings.cli.badge.not_linked", design.StateNeutral}, core.CLILinkStaleLink: {"settings.cli.badge.stale", design.StateWarning},
+	core.CLILinkConflict: {"settings.cli.badge.conflict", design.StateWarning},
 }
 
 func (s *viewState) cliSettingRow() {
 	t, st, loading := design.TokensOf(), core.CLILinkStatus{State: core.CLILinkNotBundled}, false
 	if s.service != nil {
-		if !s.cliLink.loaded && s.win == nil {
-			s.cliLink.status, s.cliLink.loaded = s.service.CLILinkStatus(), true
-		} else if !s.cliLink.loaded {
-			emitIf(!s.cliLink.loading, s.refreshCLILinkAsync)
-			loading = true
+		if !s.cliLink.loaded {
+			if s.win == nil {
+				s.cliLink.status, s.cliLink.loaded = s.service.CLILinkStatus(), true
+			} else {
+				emitIf(!s.cliLink.loading, s.refreshCLILinkAsync)
+				loading = true
+			}
 		}
 		st = s.cliLink.status
 	}
@@ -809,13 +716,13 @@ func (s *viewState) cliSettingRow() {
 		case core.CLILinkLinked:
 			desc = trf("settings.cli.status.linked", "path", cmp.Or(st.ActivePath, st.LinkPath, st.BundledPath))
 		case core.CLILinkLinkedNotInPATH:
-			path := cmp.Or(st.LinkPath, st.BundledPath)
-			desc = trf("settings.cli.status.linked_not_in_path", "path", path, "dir", cliLinkDisplayDir(path))
+			p := cmp.Or(st.LinkPath, st.BundledPath)
+			desc = trf("settings.cli.status.linked_not_in_path", "path", p, "dir", cliLinkDisplayDir(p))
 		case core.CLILinkNotInstalled, core.CLILinkStaleLink:
 			desc = tr(pick(st.State == core.CLILinkStaleLink, "settings.cli.status.stale", "settings.cli.status.not_installed"))
 		case core.CLILinkConflict:
-			path, v := cliLinkConflictPath(st), strings.TrimPrefix(strings.TrimSpace(st.ActiveVersion), "v")
-			desc = pick(v != "", trf("settings.cli.status.conflict_version", "path", path, "version", v), trf("settings.cli.status.conflict", "path", path))
+			p, v := cliLinkConflictPath(st), strings.TrimPrefix(strings.TrimSpace(st.ActiveVersion), "v")
+			desc = pick(v != "", trf("settings.cli.status.conflict_version", "path", p, "version", v), trf("settings.cli.status.conflict", "path", p))
 		default:
 			desc, descState = tr(pick(isDev, "settings.cli.status.not_bundled", "settings.cli.status.missing_release")), pick(isDev, design.StateNeutral, design.StateWarning)
 		}
@@ -827,11 +734,11 @@ func (s *viewState) cliSettingRow() {
 				emitIf(!loading && bMeta.key != "", func() { smBadge(tr(bMeta.key), bMeta.kind, badgeSoft) })
 			})
 			emitIf(desc != "", func() {
-				prettyText(desc).Style(style.FontSize(t.Type.Caption), style.TextColor(pick(descState != design.StateNeutral, t.State.ForKind(descState), t.Color.FgSecondary)))
+				capTxt(desc, pick(descState != design.StateNeutral, t.State.ForKind(descState), t.Color.FgSecondary), style.Pretty(true))
 			})
 		})
 		emitIf(s.service != nil && !loading && st.State != core.CLILinkNotBundled, func() {
-			ui.Row().Key("settings-cli-actions").Style(style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			keyRow("settings-cli-actions", t.Space.Rel.Tight, func() {
 				act := func(key string, fn func(*core.Service) (core.CLILinkStatus, *core.ApiError)) {
 					primaryActionButton(tr(key), s.cliLink.busy).Disabled(s.cliLink.busy).OnClick(s.withNotify(func() { s.runCLILinkAction(fn) }))
 				}
@@ -849,7 +756,7 @@ func (s *viewState) cliSettingRow() {
 					})
 				}
 				refreshIconButton(tr("settings.cli.action.refresh"), s.cliLink.loading).Disabled(s.cliLink.loading || s.cliLink.busy).OnClick(s.withNotify(s.refreshCLILinkAsync))
-			})
+			}, noShrink, style.Wrap(true))
 		})
 	}).Key("settings-cli-row")
 }
@@ -945,20 +852,20 @@ func (s *viewState) proxySettingRows() {
 	vStack(t.Space.Rel.Tight, func() {
 		vStack(t.Space.Scale.Zero, func() {
 			hWrap(t.Space.Rel.Tight, func() {
-				balancedText(tr("settings.proxy.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0))
+				balancedText(tr("settings.proxy.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), growMin0)
 				emitIf(s.proxyEdited(), func() { smBadge(tr("common.unsaved_changes"), design.StateWarning, badgeSoft) })
 			}).Style(style.MinHeight(badgeRowMinHeight()))
-			prettyText(tr("settings.proxy.description")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+			capTxt(tr("settings.proxy.description"), t.Color.FgSecondary, style.Pretty(true))
 		})
 		hWrap(t.Space.Rel.Tight, func() {
 			studioTextBox(&s.downloadProxy, design.TextBoxOptions{Placeholder: "http://127.0.0.1:7890", OnSubmit: saveProxy}).Style(style.Grow(1), style.MinWidth(220)).Label(tr("settings.proxy.url_label"))
-			button(tr("settings.proxy.clear")).Style(style.NoShrink(true)).Disabled(s.busy || (trimmed == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(s.withNotify(func() {
+			button(tr("settings.proxy.clear")).Style(noShrink).Disabled(s.busy || (trimmed == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(s.withNotify(func() {
 				s.downloadProxy = ""
 				emitIf(s.settings.Settings.DownloadProxy != nil, func() {
 					s.applySettingsPatch("save-proxy", map[string]json.RawMessage{"download_proxy": json.RawMessage("null")}, tr("settings.proxy.cleared"))
 				})
 			}))
-			primaryActionButton(tr("settings.proxy.save"), s.actionBusy("save-proxy")).Style(style.NoShrink(true)).Disabled(!canSave).OnClick(saveProxy)
+			primaryActionButton(tr("settings.proxy.save"), s.actionBusy("save-proxy")).Style(noShrink).Disabled(!canSave).OnClick(saveProxy)
 		})
 		stableFieldMessageSlot("", pick(invalid, l10n.T(design.ContextLocale(), "settings.proxy.invalid"), ""))
 	})
@@ -969,15 +876,14 @@ func (s *viewState) nodeCleanupDangerRows() {
 		isLocal := node.Record.NodeID == core.LocalNodeID
 		row := func(key, title, desc, btn string, disabled bool, click func()) {
 			cardDivider()
-			ui.Column().Key(key).Style(fillMin0, siblingPositionTransition()).Children(func() {
+			keyCol(key, 0, func() {
 				cardSettingRow(title, desc, func() { quietDangerButton(btn).Disabled(disabled).OnClick(click) })
-			})
+			}, siblingPositionTransition())
 		}
-		ui.Column().Key("settings-node-cleanup-rows").Style(fillMin0, style.Gap(design.TokensOf().Space.Rel.Group), sizeHeightTransition()).Children(func() {
-			row("settings-node-cleanup-current", tr("nodes.settings.cleanup_title"), trf("nodes.settings.clean_current_desc", "node", nodeDisplayName(node)), tr("nodes.settings.clean_current"),
-				s.busy || !node.Online || (isLocal && !s.canCleanWorkspaceArtifacts()), s.flagClick(pick(isLocal, &s.cleanArtifactsConfirm, &s.nodes.cleanNodeConfirm), true))
+		keyCol("settings-node-cleanup-rows", design.TokensOf().Space.Rel.Group, func() {
+			row("settings-node-cleanup-current", tr("nodes.settings.cleanup_title"), trf("nodes.settings.clean_current_desc", "node", nodeDisplayName(node)), tr("nodes.settings.clean_current"), s.busy || !node.Online || (isLocal && !s.canCleanWorkspaceArtifacts()), s.flagClick(pick(isLocal, &s.cleanArtifactsConfirm, &s.nodes.cleanNodeConfirm), true))
 			row("settings-node-cleanup-cache", tr("nodes.settings.clean_cache_title"), tr("nodes.settings.clean_cache_desc"), tr("nodes.settings.clean_cache"), s.busy, s.flagClick(&s.nodes.cleanCacheConfirm, true))
-		})
+		}, sizeHeightTransition())
 	})
 }
 func (s *viewState) nodeCleanupDialogs() {
@@ -989,11 +895,7 @@ func (s *viewState) nodeCleanupDialogs() {
 			runClean("clean-remote-node", "nodes.settings.clean_done", func() *core.ApiError {
 				clean := s.nodes.cleanNodeFn
 				emitIf(clean == nil && s.service != nil, func() { clean = s.service.CleanNodeWorkspace })
-				if clean == nil {
-					return core.Err("not_found")
-				}
-				_, err := clean(s.nodeContext(), nodeID)
-				return err
+				return pick(clean != nil, func() *core.ApiError { _, err := clean(s.nodeContext(), nodeID); return err }, func() *core.ApiError { return core.Err("not_found") })()
 			}, func() { s.syncNodeStateFromBG(false) })
 		}
 	})
@@ -1032,33 +934,29 @@ func (s *viewState) cleanWorkspaceArtifacts() {
 		}
 		s.cleanArtifactsSeq.Add(1)
 		s.bumpSettingsEpoch()
-		s.updateView(s.clearCleanedWorkspaceState)
+		s.updateView(func() {
+			s.clearBenchmark()
+			s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
+			s.failure, s.failurePage, s.refreshFailure, s.progress, s.candidate, s.candidateInvalid, s.bindingStale = nil, "", nil, nil, "", false, false
+			s.history, s.historyError, s.tasks, s.reports, s.reportsError = core.RunHistoryResponse{}, nil, nil, nil, nil
+			s.dropLocalUnifiedReports()
+			s.detail, s.detailError, s.detailID = nil, nil, ""
+			lockDo(&s.detailMu, func() { s.requestedDetail = "" })
+			s.resetReportCompare()
+			s.closeOpenedReport()
+		})
 		return doneMsg, nil
 	})
 }
-func (s *viewState) clearCleanedWorkspaceState() {
-	s.clearBenchmark()
-	s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
-	s.failure, s.failurePage, s.refreshFailure, s.progress, s.candidate, s.candidateInvalid, s.bindingStale = nil, "", nil, nil, "", false, false
-	s.history, s.historyError, s.tasks, s.reports, s.reportsError = core.RunHistoryResponse{}, nil, nil, nil, nil
-	s.dropLocalUnifiedReports()
-	s.detail, s.detailError, s.detailID = nil, nil, ""
-	lockDo(&s.detailMu, func() { s.requestedDetail = "" })
-	s.resetReportCompare()
-	s.closeOpenedReport()
-}
 func (s *viewState) aboutBuildInfo() core.BuildInfo {
-	if s.buildInfo != nil {
-		return s.buildInfo()
-	}
-	return core.CurrentBuildInfo()
+	return pick(s.buildInfo != nil, s.buildInfo, core.CurrentBuildInfo)()
 }
 func formatAboutCommit(commit string, dirty bool) string {
 	v := strings.TrimSpace(commit)
 	return pick(v != "" && dirty, v+"-dirty", v)
 }
 func (s *viewState) aboutSettingsView() {
-	info, cli, t := s.aboutBuildInfo(), s.ready.CLI, design.TokensOf()
+	info, cli, t, unk := s.aboutBuildInfo(), s.ready.CLI, design.TokensOf(), tr(unkKey)
 	fmtVer := func(raw string) string {
 		v := strings.TrimSpace(raw)
 		return pick(v == "" || strings.EqualFold(v, "dev"), strings.ToLower(v), "v"+strings.TrimPrefix(v, "v"))
@@ -1067,7 +965,7 @@ func (s *viewState) aboutSettingsView() {
 	if parsed, err := time.Parse(time.RFC3339Nano, buildTime); err == nil {
 		buildTime = parsed.UTC().Format("2006-01-02 15:04:05 UTC")
 	}
-	cliVal, unk := tr(pick(cli.Status == "not_found", "common.not_installed", unkKey)), tr(unkKey)
+	cliVal := tr(pick(cli.Status == "not_found", "common.not_installed", unkKey))
 	if ver := fmtVer(emptyText(cli.Version)); ver != "" {
 		cliVal = pick(cli.Status == "outdated", trf("settings.about.cli_outdated", "version", ver), ver)
 	}
@@ -1095,11 +993,11 @@ func (s *viewState) aboutSettingsView() {
 		if disp := truncateCodeGroups(base, 2, 2) + pick(info.Dirty && base != "", "-dirty", ""); base != "" && disp != rows[3][1] {
 			kvRow := ui.Row().Style(fillMin0, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Section), style.Padding(t.Space.Inset.ControlY, 0))
 			kvRow.Children(func() {
-				ui.Box().Style(style.Width(kvLabelWidthFor(containerWidth(kvRow, 0))), style.NoShrink(true)).Children(func() { secondaryCaption(rows[3][0]) })
+				boxOf(func() { secondaryCaption(rows[3][0]) }, style.Width(kvLabelWidthFor(containerWidth(kvRow, 0))), noShrink)
 				hCenter(t.Space.Rel.Atomic, func() {
-					design.TooltipIfTruncatedStyled(bodyTxt(disp, t.Color.FgPrimary, style.Font("monospace"), style.FontFeatures("tnum"), style.MinWidth(0), style.SingleLine(true)).Selectable(), disp, rows[3][1], design.TooltipStyleOptions{FontSize: t.Type.Body, Monospace: true, AlignStart: true, ShowArrow: true})
+					design.TooltipIfTruncatedStyled(bodyTxt(disp, t.Color.FgPrimary, style.Font("monospace"), tnumSingle, style.MinWidth(0)).Selectable(), disp, rows[3][1], design.TooltipStyleOptions{FontSize: t.Type.Body, Monospace: true, AlignStart: true, ShowArrow: true})
 					outlineIconButton(remixicon.Copy, tr("common.copy")).OnClick(func() { copyAbout(rows[3][1]) })
-				}).Style(style.Grow(1), style.MinWidth(0))
+				}).Style(growMin0)
 			})
 		} else {
 			keyValueRow(rows[3][0], rows[3][1], true)
@@ -1125,10 +1023,9 @@ type hfMirrorProbeState struct {
 func hfMirrorProbeTarget(eff core.EffectiveSettings) string {
 	return pick(eff.HFEndpointSource == core.HFEndpointSourceEnv && strings.TrimSpace(eff.EffectiveHFEndpoint) != "", strings.TrimSpace(eff.EffectiveHFEndpoint), core.HFMirrorEndpoint)
 }
-func (p *hfMirrorProbeState) snapshot() hfMirrorProbeSnapshot {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return hfMirrorProbeSnapshot{p.probing, p.hasResult, p.result}
+func (p *hfMirrorProbeState) snapshot() (s hfMirrorProbeSnapshot) {
+	lockDo(&p.mu, func() { s = hfMirrorProbeSnapshot{p.probing, p.hasResult, p.result} })
+	return
 }
 func (p *hfMirrorProbeState) resetLocked() {
 	emitIf(p.cancel != nil, func() { p.cancel(); p.cancel = nil })
@@ -1139,16 +1036,19 @@ func (s *viewState) clearHFMirrorProbe()  { lockDo(&s.hfMirrorProbe.mu, s.hfMirr
 func (s *viewState) waitHFMirrorPersist() { s.hfMirrorPersist.wait() }
 func (s *viewState) startHFMirrorProbe(requireMirrorOn bool) {
 	p, target, svc := &s.hfMirrorProbe, hfMirrorProbeTarget(s.settings.Effective), s.service
-	p.mu.Lock()
-	p.resetLocked()
+	var reqCtx context.Context
+	var cancel context.CancelFunc
+	var seq uint64
+	lockDo(&p.mu, func() {
+		p.resetLocked()
+		emitIf(svc != nil, func() {
+			reqCtx, cancel = context.WithCancel(cmp.Or[context.Context](s.ctx, context.Background()))
+			seq, p.cancel, p.probing, p.config, p.lastNet, p.lastNetKnown = p.seq, cancel, true, target, target, true
+		})
+	})
 	if svc == nil {
-		p.mu.Unlock()
 		return
 	}
-	reqCtx, cancel := context.WithCancel(cmp.Or[context.Context](s.ctx, context.Background()))
-	seq := p.seq
-	p.cancel, p.probing, p.config, p.lastNet, p.lastNetKnown = cancel, true, target, target, true
-	p.mu.Unlock()
 	go func() {
 		defer cancel()
 		s.hfMirrorPersist.wait()
@@ -1174,65 +1074,62 @@ func (s *viewState) startHFMirrorProbe(requireMirrorOn bool) {
 func (s *viewState) loadHFMirrorSettings(v core.SettingsResponse) {
 	prevUse, nextUse, nextNet, p := s.useHFMirror, v.Effective.UseHFMirror, hfMirrorProbeTarget(v.Effective), &s.hfMirrorProbe
 	emitIf(!s.hfMirrorPersist.saving, func() { s.useHFMirror = nextUse })
-	p.mu.Lock()
-	prevKnown, prevNet, mismatch := p.lastNetKnown, p.lastNet, (p.probing || p.hasResult) && p.config != nextNet
-	p.lastNet, p.lastNetKnown = nextNet, true
-	p.mu.Unlock()
+	var prevKnown, mismatch bool
+	var prevNet string
+	lockDo(&p.mu, func() {
+		prevKnown, prevNet, mismatch, p.lastNet, p.lastNetKnown = p.lastNetKnown, p.lastNet, (p.probing || p.hasResult) && p.config != nextNet, nextNet, true
+	})
 	changedNet := (prevKnown && prevNet != nextNet) || mismatch
 	emitIf(changedNet || (!s.hfMirrorPersist.saving && prevUse && !nextUse), s.clearHFMirrorProbe)
 	emitIf(nextUse && (changedNet || (!s.hfMirrorPersist.saving && prevKnown && !prevUse)), func() { s.startHFMirrorProbe(true) })
 }
-func (p *hfMirrorProbeState) setNet(net string) {
-	lockDo(&p.mu, func() { p.lastNet, p.lastNetKnown = net, true })
-}
 func (s *viewState) hfMirrorSettingRow() {
 	t, eff := design.TokensOf(), &s.settings.Effective
+	setNet := func() {
+		lockDo(&s.hfMirrorProbe.mu, func() { s.hfMirrorProbe.lastNet, s.hfMirrorProbe.lastNetKnown = hfMirrorProbeTarget(*eff), true })
+	}
 	enabledSig := watchDraftSig(s, s.useHFMirror, func(next bool) {
 		emitIf(next != s.useHFMirror, func() {
 			s.useHFMirror = next
-			emitIf(!next, func() { s.clearHFMirrorProbe(); s.hfMirrorProbe.setNet(hfMirrorProbeTarget(*eff)) })
+			emitIf(!next, func() { s.clearHFMirrorProbe(); setNet() })
 			s.saveBoolPref(&s.hfMirrorPersist, "use_hf_mirror", next, func(sv core.SettingsResponse) {
 				s.settings.Settings.UseHFMirror = sv.Settings.UseHFMirror
 				eff.UseHFMirror, eff.EffectiveHFEndpoint, eff.HFEndpointSource, eff.DownloadProxy = sv.Effective.UseHFMirror, sv.Effective.EffectiveHFEndpoint, sv.Effective.HFEndpointSource, sv.Effective.DownloadProxy
-			}, s.loadHFMirrorSettings, func() {
-				s.useHFMirror = eff.UseHFMirror
-				s.hfMirrorProbe.setNet(hfMirrorProbeTarget(*eff))
-				emitIf(!s.useHFMirror, s.clearHFMirrorProbe)
-			})
+			}, s.loadHFMirrorSettings, func() { s.useHFMirror = eff.UseHFMirror; setNet(); emitIf(!s.useHFMirror, s.clearHFMirrorProbe) })
 			emitIf(next, func() { s.startHFMirrorProbe(true) })
 		})
 	})
-	snap, envOverride := s.hfMirrorProbe.snapshot(), eff.HFEndpointSource == core.HFEndpointSourceEnv && strings.TrimSpace(eff.EffectiveHFEndpoint) != ""
+	snap := s.hfMirrorProbe.snapshot()
 	vStack(t.Space.Rel.Atomic, func() {
 		hRow(t.Space.Rel.Section, func() {
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).OnClick(func() { enabledSig.Set(!enabledSig.Peek()) }).Children(func() {
+			ui.Column().Style(growMin0, style.Gap(t.Space.Rel.Atomic)).OnClick(func() { enabledSig.Set(!enabledSig.Peek()) }).Children(func() {
 				bodyTxt(tr("settings.hf_mirror.label"), t.Color.FgPrimary, style.FontWeight(600), style.Pretty(true))
-				prettyText(tr("settings.hf_mirror.description")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+				capTxt(tr("settings.hf_mirror.description"), t.Color.FgSecondary, style.Pretty(true))
 			})
 			hShrink(t.Space.Rel.Tight, func() {
 				sizedButton(design.ButtonOutline, design.SizeSM, tr("settings.hf_mirror.probe_action")).Disabled(snap.probing || s.service == nil).OnClick(s.withNotify(func() { s.startHFMirrorProbe(false) }))
 				design.Switch(enabledSig, tr("settings.hf_mirror.switch_label"), design.SwitchOptions{HideLabel: true})
 			})
 		})
-		emitIf(envOverride, func() {
+		emitIf(eff.HFEndpointSource == core.HFEndpointSourceEnv && strings.TrimSpace(eff.EffectiveHFEndpoint) != "", func() {
 			capTxt(trf("settings.hf_mirror.env_override", "endpoint", eff.EffectiveHFEndpoint), t.Color.FgTertiary, style.Pretty(true))
 		})
-		if snap.probing {
+		emitIf(snap.probing || snap.hasResult, func() {
 			hCenter(t.Space.Rel.Atomic, func() {
-				design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
-				capTxt(tr("settings.hf_mirror.status.probing"), t.Color.FgSecondary)
-			})
-		} else if snap.hasResult {
-			host := provisioning.HFMirrorHost
-			if u, err := url.Parse(strings.TrimSpace(snap.result.Endpoint)); err == nil && u.Host != "" {
-				host = strings.ToLower(u.Host)
-			}
-			active := snap.result.Status == provisioning.HFMirrorProbeActive
-			sc := design.StateScale(pick(active, design.StateSuccess, design.StateDanger))
-			hCenter(t.Space.Rel.Atomic, func() {
+				if snap.probing {
+					design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
+					capTxt(tr("settings.hf_mirror.status.probing"), t.Color.FgSecondary)
+					return
+				}
+				host := provisioning.HFMirrorHost
+				if u, err := url.Parse(strings.TrimSpace(snap.result.Endpoint)); err == nil && u.Host != "" {
+					host = strings.ToLower(u.Host)
+				}
+				active := snap.result.Status == provisioning.HFMirrorProbeActive
+				sc := design.StateScale(pick(active, design.StateSuccess, design.StateDanger))
 				svgGlyph(pick(active, remixicon.CircleCheck, remixicon.CircleAlert), 14, sc.Fg)
 				capTxt(trf(pick(active, "settings.hf_mirror.status.active", "settings.hf_mirror.status.unreachable"), "host", host), sc.Fg, style.Pretty(true))
 			})
-		}
+		})
 	})
 }

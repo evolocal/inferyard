@@ -11,39 +11,24 @@ import (
 
 const winInetSettingsPath = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 
-func queryWindowsInternetSettings() (enabled bool, proxyServer, proxyOverride string) {
+func readOSProxyConfig() (string, []string, bool) {
 	key, err := registry.OpenKey(registry.CURRENT_USER, winInetSettingsPath, registry.QUERY_VALUE)
 	if err != nil {
-		return false, "", ""
+		return "", nil, false
 	}
 	defer key.Close()
-
+	enabled := false
 	if val, _, err := key.GetIntegerValue("ProxyEnable"); err == nil {
-		if val == 0 {
-			return false, "", ""
-		}
-	} else if strVal, _, sErr := key.GetStringValue("ProxyEnable"); sErr == nil {
-		n, pErr := strconv.Atoi(strings.TrimSpace(strVal))
-		if pErr != nil || n == 0 {
-			return false, "", ""
-		}
-	} else {
-		return false, "", ""
+		enabled = val != 0
+	} else if sv, _, err := key.GetStringValue("ProxyEnable"); err == nil {
+		n, pErr := strconv.Atoi(strings.TrimSpace(sv))
+		enabled = pErr == nil && n != 0
 	}
-
-	server, _, _ := key.GetStringValue("ProxyServer")
-	override, _, _ := key.GetStringValue("ProxyOverride")
-	return true, server, override
-}
-
-func readOSProxyConfig() (string, []string, bool) {
-	enabled, serverRaw, overrideRaw := queryWindowsInternetSettings()
-	if !enabled || serverRaw == "" {
-		return "", nil, false
-	}
+	serverRaw, _, _ := key.GetStringValue("ProxyServer")
 	origin := parseWindowsProxyServer(serverRaw)
-	if origin == "" {
+	if !enabled || origin == "" {
 		return "", nil, false
 	}
+	overrideRaw, _, _ := key.GetStringValue("ProxyOverride")
 	return origin, splitNonEmpty(overrideRaw, ";"), false
 }
