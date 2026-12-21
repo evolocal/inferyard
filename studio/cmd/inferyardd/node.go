@@ -51,7 +51,7 @@ func runNodeCommand(args []string, stdout, stderr io.Writer) int {
 func printNodeUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `usage:
   inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]
-  inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]
+  inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--tsnet] [--tsnet-control-url URL] [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]
   inferyardd node connect [--state-dir DIR] [--hub HOST:PORT]
   inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]
 `)
@@ -121,6 +121,7 @@ func runNodeConnect(args []string, stderr io.Writer) int {
 
 var joinValueFlags = map[string]bool{
 	"-code": true, "--code": true, "-hub": true, "--hub": true,
+	"-tsnet-control-url": true, "--tsnet-control-url": true,
 	"-ca-sha256": true, "--ca-sha256": true, "-discover-port": true, "--discover-port": true,
 	"-state-dir": true, "--state-dir": true, "-source-hint": true, "--source-hint": true,
 }
@@ -166,9 +167,9 @@ func resolveJoinCode(positional, flagCode string) (string, error) {
 }
 
 func runNodeJoin(args []string, stdout, stderr io.Writer) int {
-	var code, caSHA256, stateDir, sourceHint string
+	var code, caSHA256, stateDir, sourceHint, tsnetControlURL string
 	var discoverPort int
-	var noAutostart, jsonOutput bool
+	var useTSNet, noAutostart, jsonOutput bool
 	var hubs hubListFlag
 
 	flagArgs, positional := splitJoinArgs(args)
@@ -176,6 +177,8 @@ func runNodeJoin(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.StringVar(&code, "code", "", "six-digit one-time pairing code")
 	fs.Var(&hubs, "hub", "optional Studio hub host:port (repeatable or comma-separated)")
+	fs.BoolVar(&useTSNet, "tsnet", false, "connect across networks using embedded Tailscale (tsnet)")
+	fs.StringVar(&tsnetControlURL, "tsnet-control-url", "", "optional custom Tailscale/Headscale control server URL")
 	fs.StringVar(&caSHA256, "ca-sha256", "", "optional pinned root CA SPKI SHA-256 fingerprint")
 	fs.IntVar(&discoverPort, "discover-port", 0, "optional UDP discovery port override (1..65535)")
 	fs.StringVar(&stateDir, "state-dir", "", "node credential and runtime state directory")
@@ -225,7 +228,11 @@ func runNodeJoin(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	joinOpts := remotenode.JoinOptions{
 		Code: normCode, Hubs: hubs.addrs, CASha256: caSHA256, StateDir: resolvedDir,
+		UseTSNet: useTSNet, TSNetControlURL: strings.TrimSpace(tsnetControlURL),
 		NoAutostart: noAutostart, SourceHint: sourceHint, DiscoverPort: discoverPort, CLIVersion: effectiveVersion(),
+		OnTSNetAuthURL: func(authURL string) {
+			_, _ = fmt.Fprintf(stderr, "Authorize this machine in Tailscale:\n  %s\n", authURL)
+		},
 	}
 	if !noAutostart {
 		joinOpts.AutostartManager = remotenode.NewAutostartManager(resolvedDir)

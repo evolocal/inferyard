@@ -120,7 +120,27 @@ func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOption
 	formatted := code[:3] + "-" + code[3:]
 	version, source, proxy := firstNonEmpty(opts.CLIVersion, h.cfg.CLIVersion, "latest"), firstNonEmpty(opts.DownloadSource, h.cfg.DownloadSource), firstNonEmpty(opts.DownloadProxy, h.cfg.DownloadProxy)
 	now := time.Now()
-	session := PairingSession{Code: code, FormattedCode: formatted, CASha256: h.ca.sha256(), CandidateAddrs: h.candidateAddresses(port), CreatedAt: now, ExpiresAt: now.Add(ttl)}
+	hubSNI := h.ca.hubSNI()
+	tsAddrs, tsControlURL := h.activeTSNetAddresses()
+	session := PairingSession{
+		Code: code, FormattedCode: formatted, CASha256: h.ca.sha256(), HubSNI: hubSNI,
+		CandidateAddrs: h.candidateAddresses(port), TSNetAddrs: tsAddrs, CreatedAt: now, ExpiresAt: now.Add(ttl),
+	}
+	if len(tsAddrs) > 0 {
+		hubArg := tsAddrs[0]
+		if !isSafeBareURL(hubArg) {
+			hubArg = shellQuote(hubArg)
+		}
+		cmd := fmt.Sprintf("inferyardd node join %s --tsnet --hub %s --ca-sha256 %s", formatted, hubArg, session.CASha256)
+		if tsControlURL != "" {
+			ctrlArg := tsControlURL
+			if !isSafeBareURL(ctrlArg) {
+				ctrlArg = shellQuote(ctrlArg)
+			}
+			cmd += " --tsnet-control-url " + ctrlArg
+		}
+		session.TSNetCommand = cmd
+	}
 	if session.JoinScriptUnix, session.JoinScriptWin, err = buildJoinScripts(session, version, source, proxy); err != nil {
 		return PairingSession{}, err
 	}
@@ -235,7 +255,7 @@ func (h *hub) DecidePairing(decision PairingDecision) (PairedNodeCredentials, er
 	return creds, nil
 }
 
-func (h *hub) handlePairing(conn *tls.Conn, reader *bufio.Reader) {
+func (h *hub) handlePairingWithRoute(conn *tls.Conn, reader *bufio.Reader, routeKind, remoteLabel string) {
 	defer conn.Close()
 	line, err := readWireLine(reader, MaxControlLineBytes)
 	var hello pairHello
@@ -255,13 +275,12 @@ func (h *hub) handlePairing(conn *tls.Conn, reader *bufio.Reader) {
 	if err != nil {
 		return
 	}
-	host, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
-	hint := ""
-	if ip := net.ParseIP(host); isTailscaleIP(ip) {
-		hint = "Tailscale"
-	} else if ip != nil && ip.IsPrivate() {
-		hint = "LAN"
+	host := firstNonEmpty(remoteLabel, conn.RemoteAddr().String())
+	if splitHost, _, splitErr := net.SplitHostPort(host); splitErr == nil {
+		host = splitHost
 	}
+	resolvedRoute := classifyRouteKind(routeKind, host)
+	hint := routeKindLabel(resolvedRoute)
 	request := PairingRequest{
 		RequestID: requestID, Code: code, FormattedCode: code[:3] + "-" + code[3:], Hostname: hello.Hostname,
 		OS: hello.OS, Arch: hello.Arch, Platform: hello.Platform, CLIVersion: hello.CLIVersion,
@@ -310,11 +329,21 @@ func (h *hub) handlePairing(conn *tls.Conn, reader *bufio.Reader) {
 			return
 		}
 		issued := result.issued
-		_ = writeJSONLine(conn, map[string]any{
+		tsAddrs, tsControlURL := h.activeTSNetAddresses()
+		respPayload := map[string]any{
 			"ok": true, "decision": PairingApprove, "node_id": issued.NodeID, "ca_cert_pem": string(issued.CAPEM),
 			"client_cert_pem": string(issued.CertPEM), "client_key_pem": string(issued.KeyPEM),
-			"hub_addrs": h.candidateAddresses(listenerPort(h.Addr())), "cert_serial": issued.Serial, "cert_fingerprint": issued.Fingerprint,
-		})
+			"hub_addrs": h.candidateAddresses(listenerPort(h.Addr())), "hub_sni": h.ca.hubSNI(),
+			"cert_serial": issued.Serial, "cert_fingerprint": issued.Fingerprint,
+		}
+		if len(tsAddrs) > 0 {
+			respPayload["tsnet"] = TSNetRouteConfig{
+				Enabled:    true,
+				HubAddrs:   tsAddrs,
+				ControlURL: tsControlURL,
+			}
+		}
+		_ = writeJSONLine(conn, respPayload)
 	case <-pending.disconnected:
 	case <-h.context().Done():
 	}
@@ -398,6 +427,64 @@ func (h *hub) joinHTTPHandler() http.Handler {
 		w.Header().Set("Content-Type", ct)
 		_, _ = w.Write([]byte(body))
 	})
+}
+
+func routeKindLabel(kind string) string {
+	switch kind {
+	case RouteKindTailscale:
+		return "Tailscale"
+	case RouteKindLAN:
+		return "LAN"
+	case RouteKindDirect:
+		return "Direct"
+	default:
+		return ""
+	}
+}
+
+func classifyRouteKind(listenerRoute, remoteAddr string) string {
+	if listenerRoute == RouteKindTailscale {
+		return RouteKindTailscale
+	}
+	host := strings.TrimSpace(remoteAddr)
+	if parsed, _, err := net.SplitHostPort(host); err == nil {
+		host = parsed
+	}
+	host = strings.Trim(host, "[]")
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return RouteKindDirect
+	}
+	if isTailscaleIP(ip) {
+		return RouteKindTailscale
+	}
+	if ip.IsPrivate() || ip.IsLoopback() {
+		return RouteKindLAN
+	}
+	return RouteKindDirect
+}
+
+func (h *hub) activeTSNetAddresses() ([]string, string) {
+	h.mu.RLock()
+	st := h.tsStatus
+	ctrlURL := h.cfg.TSNet.ControlURL
+	h.mu.RUnlock()
+	if st.State != TSNetStateConnected || st.ListenAddr == "" {
+		return nil, ctrlURL
+	}
+	var addrs []string
+	addrs = append(addrs, st.ListenAddr)
+	if st.DNSName != "" {
+		port := listenerPort(st.ListenAddr)
+		if port == 0 {
+			port = DefaultHubPort
+		}
+		dnsAddr := net.JoinHostPort(st.DNSName, fmt.Sprint(port))
+		if !slices.Contains(addrs, dnsAddr) {
+			addrs = append(addrs, dnsAddr)
+		}
+	}
+	return addrs, ctrlURL
 }
 
 func listenerPort(addr string) int {
@@ -529,6 +616,22 @@ func (h *hub) candidateHosts() []string {
 	}
 	hostname, _ := os.Hostname()
 	return collectCandidateHosts(ifaces, hostname)
+}
+
+func (h *hub) certHosts() []string {
+	hosts := h.candidateHosts()
+	h.mu.RLock()
+	tsStatus := h.tsStatus
+	h.mu.RUnlock()
+	if tsStatus.State == TSNetStateConnected {
+		if tsStatus.IPv4 != "" && !slices.Contains(hosts, tsStatus.IPv4) {
+			hosts = append(hosts, tsStatus.IPv4)
+		}
+		if tsStatus.DNSName != "" && validDNSName(tsStatus.DNSName) && !slices.Contains(hosts, tsStatus.DNSName) {
+			hosts = append(hosts, tsStatus.DNSName)
+		}
+	}
+	return hosts
 }
 
 func (h *hub) candidateAddresses(port int) []string {

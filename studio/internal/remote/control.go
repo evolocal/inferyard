@@ -14,6 +14,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -101,6 +102,8 @@ type HubConfig struct {
 	TunnelPortMin, TunnelPortMax                   int
 	CLIVersion, DownloadSource, DownloadProxy      string
 	CandidateHosts                                 []string
+	TSNet                                          TSNetConfig
+	TSNetFactory                                   TSNetBackendFactory
 }
 
 type PairingSessionOptions struct {
@@ -120,7 +123,10 @@ type PairingSession struct {
 	Code           string             `json:"code"`
 	FormattedCode  string             `json:"formatted_code"`
 	CASha256       string             `json:"ca_sha256"`
+	HubSNI         string             `json:"hub_sni,omitempty"`
 	CandidateAddrs []string           `json:"candidate_addrs"`
+	TSNetAddrs     []string           `json:"tsnet_addrs,omitempty"`
+	TSNetCommand   string             `json:"tsnet_command,omitempty"`
 	CLICommand     string             `json:"cli_command"`
 	Candidates     []PairingCandidate `json:"candidates,omitempty"`
 	UnixCommand    string             `json:"unix_command"`
@@ -180,6 +186,7 @@ type NodePeerInfo struct {
 	HardwareSummary    string          `json:"hardware_summary"`
 	RemoteAddr         string          `json:"remote_addr"`
 	Transport          string          `json:"transport"`
+	RouteKind          string          `json:"route_kind,omitempty"`
 	AutostartInstalled bool            `json:"autostart_installed"`
 	ConnectedAt        time.Time       `json:"connected_at"`
 	LastHeartbeatAt    time.Time       `json:"last_heartbeat_at"`
@@ -236,6 +243,7 @@ const (
 	HubEventPeerEvent        HubEventType = "peer.event"
 	HubEventTunnelOpened     HubEventType = "tunnel.opened"
 	HubEventTunnelClosed     HubEventType = "tunnel.closed"
+	HubEventTSNetUpdated     HubEventType = "tsnet.updated"
 	HubEventResyncRequired   HubEventType = "events.resync_required"
 )
 
@@ -246,6 +254,7 @@ type HubEvent struct {
 	Peer      *NodePeerInfo   `json:"peer,omitempty"`
 	Pairing   *PairingRequest `json:"pairing,omitempty"`
 	Tunnel    *TunnelInfo     `json:"tunnel,omitempty"`
+	TSNet     *TSNetStatus    `json:"tsnet,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	Reason    string          `json:"reason,omitempty"`
 	Timestamp time.Time       `json:"timestamp"`
@@ -399,17 +408,25 @@ func WriteControlV2Frame(w io.Writer, frame ControlV2Frame) error {
 }
 
 func DialControlV2(ctx context.Context, addr string, tlsCfg *tls.Config) (*tls.Conn, error) {
-	return dialHubWithHandshake(ctx, addr, tlsCfg, HandshakeControlV2Prefix+"\n")
+	return DialControlV2WithDialer(ctx, nil, addr, tlsCfg)
+}
+
+func DialControlV2WithDialer(ctx context.Context, dialFn func(context.Context, string, string) (net.Conn, error), addr string, tlsCfg *tls.Config) (*tls.Conn, error) {
+	return dialHubWithHandshake(ctx, dialFn, addr, tlsCfg, HandshakeControlV2Prefix+"\n")
 }
 
 func DialTunnelV1(ctx context.Context, addr string, tlsCfg *tls.Config, streamID string) (*tls.Conn, error) {
+	return DialTunnelV1WithDialer(ctx, nil, addr, tlsCfg, streamID)
+}
+
+func DialTunnelV1WithDialer(ctx context.Context, dialFn func(context.Context, string, string) (net.Conn, error), addr string, tlsCfg *tls.Config, streamID string) (*tls.Conn, error) {
 	if !validTokenID(streamID) {
 		return nil, fmt.Errorf("invalid tunnel stream ID")
 	}
-	return dialHubWithHandshake(ctx, addr, tlsCfg, HandshakeTunnelPrefix+streamID+"\n")
+	return dialHubWithHandshake(ctx, dialFn, addr, tlsCfg, HandshakeTunnelPrefix+streamID+"\n")
 }
 
-func dialHubWithHandshake(ctx context.Context, addr string, tlsCfg *tls.Config, line string) (*tls.Conn, error) {
+func dialHubWithHandshake(ctx context.Context, dialFn func(context.Context, string, string) (net.Conn, error), addr string, tlsCfg *tls.Config, line string) (*tls.Conn, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -424,17 +441,26 @@ func dialHubWithHandshake(ctx context.Context, addr string, tlsCfg *tls.Config, 
 	}
 	cfg := tlsCfg.Clone()
 	cfg.MinVersion = max(cfg.MinVersion, tls.VersionTLS13)
-	raw, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: peerWriteTimeout}, Config: cfg}).DialContext(ctx, "tcp", addr)
+	var raw net.Conn
+	var err error
+	if dialFn != nil {
+		raw, err = dialFn(ctx, "tcp", addr)
+	} else {
+		raw, err = (&net.Dialer{Timeout: peerWriteTimeout}).DialContext(ctx, "tcp", addr)
+	}
 	if err != nil {
 		return nil, err
 	}
-	conn, deadline := raw.(*tls.Conn), time.Now().Add(peerWriteTimeout)
+	conn := tls.Client(raw, cfg)
+	deadline := time.Now().Add(peerWriteTimeout)
 	if d, ok := ctx.Deadline(); ok {
 		deadline = d
 	}
-	if err = conn.SetWriteDeadline(deadline); err == nil {
-		if _, err = io.WriteString(conn, line); err == nil {
-			err = conn.SetWriteDeadline(time.Time{})
+	if err = conn.SetDeadline(deadline); err == nil {
+		if err = conn.HandshakeContext(ctx); err == nil {
+			if _, err = io.WriteString(conn, line); err == nil {
+				err = conn.SetDeadline(time.Time{})
+			}
 		}
 	}
 	if err != nil {
@@ -606,6 +632,12 @@ type hub struct {
 	muxHTTP             *chanListener
 	httpSrv             *http.Server
 	udpConn             net.PacketConn
+	tlsCfg              *tls.Config
+	tsOpMu              sync.Mutex
+	tsBackend           TSNetBackend
+	tsListener          net.Listener
+	tsStatus            TSNetStatus
+	tsGen               uint64
 	started, closed     bool
 	ctx                 context.Context
 	cancel              context.CancelFunc
@@ -621,6 +653,8 @@ type hub struct {
 	certHostsKey        string
 	serverCert          tls.Certificate
 }
+
+var _ HubTSNetController = (*hub)(nil)
 
 func NewHub(cfg HubConfig) (Hub, error) {
 	if strings.TrimSpace(cfg.DataDir) == "" {
@@ -640,14 +674,15 @@ func NewHub(cfg HubConfig) (Hub, error) {
 		return nil, err
 	}
 	return &hub{
-		cfg: cfg, ca: ca, pairRequests: map[string]*pendingPairing{}, pendingConns: map[net.Conn]struct{}{},
+		cfg: cfg, ca: ca, tsStatus: TSNetStatus{State: TSNetStateDisabled},
+		pairRequests: map[string]*pendingPairing{}, pendingConns: map[net.Conn]struct{}{},
 		peers: map[string]*controlV2Peer{}, tunnels: map[string]*nodeTunnel{}, pendingStreams: map[string]*pendingTunnelStream{},
 		events: eventBus{subs: map[uint64]*eventSubscriber{}},
 	}, nil
 }
 
 func (h *hub) currentServerCertificate() (*tls.Certificate, error) {
-	hosts := h.candidateHosts()
+	hosts := h.certHosts()
 	key := strings.Join(hosts, "\x00")
 	h.certMu.Lock()
 	defer h.certMu.Unlock()
@@ -707,6 +742,7 @@ func (h *hub) Start(ctx context.Context) error {
 		MinVersion: tls.VersionTLS13, ClientAuth: tls.RequestClientCert,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return h.currentServerCertificate() },
 	}
+	h.tlsCfg = tlsCfg
 	h.wg.Go(func() { h.acceptRawLoop(baseLn, tlsCfg, muxHTTP) })
 	h.wg.Go(func() { _ = h.httpSrv.Serve(muxHTTP) })
 	if httpLn != nil {
@@ -714,6 +750,10 @@ func (h *hub) Start(ctx context.Context) error {
 	}
 	if h.udpConn != nil {
 		h.wg.Go(func() { h.serveDiscoveryUDP(h.udpConn) })
+	}
+	if h.cfg.TSNet.Enabled {
+		tsCfg := h.cfg.TSNet
+		h.wg.Go(func() { _ = h.ConfigureTSNet(tsCfg) })
 	}
 	return nil
 }
@@ -752,6 +792,19 @@ func (h *hub) Close() error {
 	for _, t := range tunnels {
 		_ = t.close()
 	}
+	h.tsOpMu.Lock()
+	h.mu.Lock()
+	tsBackend, tsLn := h.tsBackend, h.tsListener
+	h.tsBackend, h.tsListener = nil, nil
+	h.tsGen++
+	h.mu.Unlock()
+	if tsLn != nil {
+		_ = tsLn.Close()
+	}
+	if tsBackend != nil {
+		_ = tsBackend.Close()
+	}
+	h.tsOpMu.Unlock()
 	h.events.close()
 	h.wg.Wait()
 	return nil
@@ -789,6 +842,262 @@ func lnAddr(ln net.Listener) string {
 	return ""
 }
 
+func (h *hub) TSNetStatus() TSNetStatus {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.tsStatus
+}
+
+func (h *hub) ConfigureTSNet(cfg TSNetConfig) error {
+	controlURL, err := NormalizeTSNetControlURL(cfg.ControlURL)
+	if err != nil {
+		return err
+	}
+	hostname := strings.TrimSpace(cfg.Hostname)
+	if hostname == "" {
+		hostname = DefaultHubTSNetHostname(h.ca.sha256())
+	} else {
+		hostname = SanitizeTSNetHostname(hostname, DefaultHubTSNetHostname(h.ca.sha256()))
+	}
+	cfg.ControlURL = controlURL
+	cfg.Hostname = hostname
+
+	h.tsOpMu.Lock()
+	defer h.tsOpMu.Unlock()
+
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return fmt.Errorf("remote hub is closed")
+	}
+	sameRunning := cfg.Enabled && h.tsBackend != nil && h.cfg.TSNet.Enabled &&
+		h.cfg.TSNet.Hostname == cfg.Hostname && h.cfg.TSNet.ControlURL == cfg.ControlURL &&
+		h.tsStatus.State != TSNetStateError && h.tsStatus.State != TSNetStateDisabled
+	if sameRunning {
+		h.mu.Unlock()
+		return nil
+	}
+	oldBackend, oldLn := h.tsBackend, h.tsListener
+	h.tsBackend, h.tsListener = nil, nil
+	h.cfg.TSNet = cfg
+	h.tsGen++
+	gen := h.tsGen
+	if !cfg.Enabled {
+		h.tsStatus = TSNetStatus{State: TSNetStateDisabled, Hostname: cfg.Hostname, ControlURL: cfg.ControlURL}
+		st := h.tsStatus
+		h.mu.Unlock()
+		if oldLn != nil {
+			_ = oldLn.Close()
+		}
+		if oldBackend != nil {
+			_ = oldBackend.Close()
+		}
+		h.events.emit(HubEvent{Type: HubEventTSNetUpdated, TSNet: &st})
+		return nil
+	}
+	factory := h.cfg.TSNetFactory
+	if factory == nil {
+		factory = NewRealTSNetBackend
+	}
+	started, baseCtx := h.started, h.ctx
+	h.tsStatus = TSNetStatus{Enabled: true, State: TSNetStateStarting, Hostname: cfg.Hostname, ControlURL: cfg.ControlURL}
+	initSt := h.tsStatus
+	h.mu.Unlock()
+
+	if oldLn != nil {
+		_ = oldLn.Close()
+	}
+	if oldBackend != nil {
+		_ = oldBackend.Close()
+	}
+	h.events.emit(HubEvent{Type: HubEventTSNetUpdated, TSNet: &initSt})
+	if !started {
+		return nil
+	}
+
+	backend, err := factory(TSNetBackendOptions{
+		StateDir:   tsnetStateDirForHub(h.cfg.DataDir),
+		Hostname:   cfg.Hostname,
+		ControlURL: cfg.ControlURL,
+		AuthKey:    TSNetAuthKeyFromEnv(),
+	})
+	if err != nil {
+		h.setTSNetStatusIfGen(gen, TSNetStatus{Enabled: true, State: TSNetStateError, Hostname: cfg.Hostname, ControlURL: cfg.ControlURL, Error: err.Error()})
+		return err
+	}
+	h.mu.Lock()
+	if h.closed || h.tsGen != gen {
+		h.mu.Unlock()
+		return nil
+	}
+	h.tsBackend = backend
+	h.mu.Unlock()
+
+	if err := backend.Start(baseCtx, func(st TSNetStatus) {
+		h.handleTSNetStatusUpdate(gen, backend, st)
+	}); err != nil {
+		h.mu.Lock()
+		var ln net.Listener
+		if h.tsGen == gen && h.tsBackend == backend {
+			h.tsBackend = nil
+			ln, h.tsListener = h.tsListener, nil
+		}
+		h.mu.Unlock()
+		if ln != nil {
+			_ = ln.Close()
+		}
+		_ = backend.Close()
+		h.setTSNetStatusIfGen(gen, TSNetStatus{Enabled: true, State: TSNetStateError, Hostname: cfg.Hostname, ControlURL: cfg.ControlURL, Error: err.Error()})
+		return err
+	}
+	h.mu.Lock()
+	aborted := h.closed || h.tsGen != gen
+	var abortLn net.Listener
+	if aborted {
+		if h.tsBackend == backend {
+			h.tsBackend = nil
+		}
+		abortLn, h.tsListener = h.tsListener, nil
+	}
+	h.mu.Unlock()
+	if aborted {
+		if abortLn != nil {
+			_ = abortLn.Close()
+		}
+		_ = backend.Close()
+	}
+	return nil
+}
+
+func (h *hub) LogoutTSNet(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	h.tsOpMu.Lock()
+	defer h.tsOpMu.Unlock()
+	h.mu.Lock()
+	backend, ln := h.tsBackend, h.tsListener
+	h.tsBackend, h.tsListener = nil, nil
+	h.cfg.TSNet.Enabled = false
+	h.tsGen++
+	h.tsStatus = TSNetStatus{State: TSNetStateDisabled}
+	st := h.tsStatus
+	h.mu.Unlock()
+	if ln != nil {
+		_ = ln.Close()
+	}
+	var err error
+	if backend != nil {
+		err = backend.Logout(ctx)
+	} else {
+		_ = os.RemoveAll(tsnetStateDirForHub(h.cfg.DataDir))
+	}
+	h.events.emit(HubEvent{Type: HubEventTSNetUpdated, TSNet: &st})
+	return err
+}
+
+func (h *hub) setTSNetStatusIfGen(gen uint64, st TSNetStatus) {
+	h.mu.Lock()
+	if h.closed || h.tsGen != gen {
+		h.mu.Unlock()
+		return
+	}
+	h.tsStatus = st
+	h.mu.Unlock()
+	cp := st
+	h.events.emit(HubEvent{Type: HubEventTSNetUpdated, TSNet: &cp})
+}
+
+func (h *hub) handleTSNetStatusUpdate(gen uint64, backend TSNetBackend, st TSNetStatus) {
+	h.mu.Lock()
+	if h.closed || h.tsGen != gen || h.tsBackend != backend {
+		h.mu.Unlock()
+		return
+	}
+	needListen := st.State == TSNetStateConnected && h.tsListener == nil
+	existingLn := h.tsListener
+	tlsCfg := h.tlsCfg
+	h.mu.Unlock()
+
+	if needListen {
+		ln, err := backend.Listen("tcp", fmt.Sprintf(":%d", DefaultHubPort))
+		if err != nil {
+			ln, err = backend.Listen("tcp", ":0")
+		}
+		if err != nil {
+			st.State = TSNetStateError
+			st.Error = fmt.Sprintf("tsnet listen failed: %v", err)
+		} else {
+			h.mu.Lock()
+			if h.closed || h.tsGen != gen || h.tsBackend != backend {
+				h.mu.Unlock()
+				_ = ln.Close()
+				return
+			}
+			if h.tsListener != nil {
+				existingLn = h.tsListener
+				h.mu.Unlock()
+				_ = ln.Close()
+			} else {
+				h.tsListener = ln
+				existingLn = ln
+				h.mu.Unlock()
+				h.wg.Go(func() { h.acceptTSNetLoop(ln, tlsCfg) })
+			}
+		}
+	}
+	if existingLn != nil && st.State == TSNetStateConnected {
+		port := listenerPort(existingLn.Addr().String())
+		if port == 0 {
+			port = DefaultHubPort
+		}
+		if st.IPv4 != "" {
+			st.ListenAddr = net.JoinHostPort(st.IPv4, fmt.Sprint(port))
+		} else {
+			st.ListenAddr = existingLn.Addr().String()
+		}
+	}
+	h.setTSNetStatusIfGen(gen, st)
+	if st.State == TSNetStateConnected {
+		_, _ = h.currentServerCertificate()
+	}
+}
+
+func (h *hub) acceptTSNetLoop(ln net.Listener, tlsCfg *tls.Config) {
+	for {
+		raw, err := ln.Accept()
+		if err != nil {
+			h.mu.RLock()
+			stillActive := !h.closed && h.tsListener == ln
+			h.mu.RUnlock()
+			if !stillActive || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				continue
+			}
+			return
+		}
+		h.wg.Go(func() {
+			h.mu.Lock()
+			if h.closed {
+				h.mu.Unlock()
+				_ = raw.Close()
+				return
+			}
+			h.pendingConns[raw] = struct{}{}
+			h.mu.Unlock()
+			defer func() {
+				h.mu.Lock()
+				delete(h.pendingConns, raw)
+				h.mu.Unlock()
+			}()
+			h.handleTLSConnWithRoute(tls.Server(raw, tlsCfg), RouteKindTailscale, raw.RemoteAddr().String())
+		})
+	}
+}
+
 func (h *hub) acceptRawLoop(base net.Listener, tlsCfg *tls.Config, httpSink *chanListener) {
 	for {
 		raw, err := base.Accept()
@@ -820,7 +1129,7 @@ func (h *hub) acceptRawLoop(base net.Listener, tlsCfg *tls.Config, httpSink *cha
 			wrapped := &peekConn{Conn: raw, reader: reader}
 			if first[0] == 0x16 {
 				defer untrack()
-				h.handleTLSConn(tls.Server(wrapped, tlsCfg))
+				h.handleTLSConnWithRoute(tls.Server(wrapped, tlsCfg), "", raw.RemoteAddr().String())
 				return
 			}
 			untrack()
@@ -833,7 +1142,7 @@ func (h *hub) acceptRawLoop(base net.Listener, tlsCfg *tls.Config, httpSink *cha
 	}
 }
 
-func (h *hub) handleTLSConn(tlsConn *tls.Conn) {
+func (h *hub) handleTLSConnWithRoute(tlsConn *tls.Conn, routeKind, remoteLabel string) {
 	ctx, cancel := context.WithTimeout(h.context(), peerWriteTimeout)
 	defer cancel()
 	_ = tlsConn.SetDeadline(time.Now().Add(peerWriteTimeout))
@@ -849,9 +1158,9 @@ func (h *hub) handleTLSConn(tlsConn *tls.Conn) {
 	}
 	switch s := strings.TrimSpace(string(line)); {
 	case s == HandshakePairPrefix:
-		h.handlePairing(tlsConn, reader)
+		h.handlePairingWithRoute(tlsConn, reader, routeKind, remoteLabel)
 	case s == HandshakeControlV2Prefix:
-		h.handleControlV2(tlsConn, reader)
+		h.handleControlV2WithRoute(tlsConn, reader, routeKind, remoteLabel)
 	case strings.HasPrefix(string(line), HandshakeTunnelPrefix):
 		h.handleTunnelStream(tlsConn, reader, strings.TrimSpace(strings.TrimPrefix(string(line), HandshakeTunnelPrefix)))
 	default:
@@ -920,7 +1229,7 @@ func (h *hub) RevokeNode(nodeID string) error {
 
 // --- Control v2 peer ---
 
-func (h *hub) handleControlV2(conn *tls.Conn, reader *bufio.Reader) {
+func (h *hub) handleControlV2WithRoute(conn *tls.Conn, reader *bufio.Reader, routeKind, remoteLabel string) {
 	nodeID, err := h.authenticatedNode(conn)
 	if err != nil {
 		_ = conn.Close()
@@ -943,7 +1252,9 @@ func (h *hub) handleControlV2(conn *tls.Conn, reader *bufio.Reader) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 	now, info := time.Now(), hello.NodePeerInfo
-	info.NodeID, info.RemoteAddr, info.ConnectedAt, info.LastHeartbeatAt, info.Transport = nodeID, conn.RemoteAddr().String(), now, now, firstNonEmpty(info.Transport, "mtls")
+	resolvedAddr := firstNonEmpty(remoteLabel, conn.RemoteAddr().String())
+	info.NodeID, info.RemoteAddr, info.ConnectedAt, info.LastHeartbeatAt, info.Transport = nodeID, resolvedAddr, now, now, firstNonEmpty(info.Transport, "mtls")
+	info.RouteKind = classifyRouteKind(routeKind, resolvedAddr)
 	peer := &controlV2Peer{
 		hub: h, nodeID: nodeID, conn: conn, reader: reader, highTx: make(chan ControlV2Frame, 256),
 		inProgress: map[string]ControlV2Frame{}, inProgressNotify: make(chan struct{}, 1),

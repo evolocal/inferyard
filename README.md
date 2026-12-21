@@ -73,7 +73,7 @@ inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 
 `inferyard clean` defaults to `--scope intermediates` (removing temporary configs, scratch dirs, and stopped engine logs while keeping results, reports, models, and engines); `--scope all --yes` clears benchmark artifacts from an initialized workspace or removes `smoke/`, `trials/`, and `.node-state/` from a completed matrix directory while keeping `matrix-summary.json` and `report/studio.json`. Passing `--prune-raw` to `inferyard matrix run` prunes those raw directories automatically after a complete run writes `report/studio.json` and `matrix-summary.json` (incomplete runs keep raw files for resume).
 
-Prebuilt standalone binaries (5 targets: macOS Apple Silicon/Intel, Linux x64/ARM64, Windows x64) are also available on [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) (see [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1) for options), or build from source with Go `1.27.3+` (`go build -o inferyard ./cmd/inferyard`).
+Prebuilt standalone binaries (5 targets: macOS Apple Silicon/Intel, Linux x64/ARM64, Windows x64) are also available on [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) (see [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1) for options), or build from source with Go `1.27.4+` (`go build -o inferyard ./cmd/inferyard`).
 
 ## Built-in task sets
 

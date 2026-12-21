@@ -359,7 +359,11 @@ func restoreNodeRuntime(rec NodeRecord) *RemoteNodeRuntime {
 }
 func newNodeManager(s *Service, hub remote.Hub) (*NodeManager, error) {
 	u, defaultHub := s.userSettings(), hub == nil
-	hubCfg := remote.HubConfig{DataDir: s.ConfigDir(), TunnelPortMin: remote.DefaultTunnelMin, TunnelPortMax: remote.DefaultTunnelMax, CLIVersion: Version, DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: str(u.DownloadProxy)}
+	hubCfg := remote.HubConfig{
+		DataDir: s.ConfigDir(), TunnelPortMin: remote.DefaultTunnelMin, TunnelPortMax: remote.DefaultTunnelMax,
+		CLIVersion: Version, DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: str(u.DownloadProxy),
+		TSNet: remote.TSNetConfig{Enabled: u.TSNetEnabled, ControlURL: str(u.TSNetControlURL)},
+	}
 	if defaultHub {
 		var err error
 		if hub, err = remote.NewHub(hubCfg); err != nil {
@@ -820,6 +824,8 @@ func (m *NodeManager) listen(events <-chan remote.HubEvent) {
 				m.handlePeerEvent(ev)
 			case remote.HubEventTunnelOpened, remote.HubEventTunnelClosed:
 				m.refreshTunnels(ev.NodeID, ev.Tunnel)
+			case remote.HubEventTSNetUpdated:
+				m.pubNode("node.tsnet.updated", "", "tsnet", ev.TSNet)
 			case remote.HubEventResyncRequired:
 				m.goBackground(func() { m.resyncNodes(ev.NodeID) })
 			}
@@ -878,7 +884,9 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 	if err != nil {
 		host = info.RemoteAddr
 	}
-	if ip, err := netip.ParseAddr(host); err == nil {
+	if info.RouteKind == remote.RouteKindTailscale {
+		rec.NetworkHint = "Tailscale"
+	} else if ip, err := netip.ParseAddr(host); err == nil {
 		ip = ip.Unmap()
 		rec.NetworkHint = pickStr(tailscaleNodeNetwork.Contains(ip), "Tailscale", pickStr(ip.IsPrivate() || ip.IsLoopback(), "LAN", ""))
 	}
