@@ -218,11 +218,12 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		updates, tt := t2BindRefresh(s, nil), renderThemed(s.view, 1280, 2600)
 		defer tt.Close()
 
-		t2Assert(t, s.modelsTab == modelsTabRecommended, "initial tab")
+		t2Assert(t, s.modelsTab == modelsTabInstalled, "initial tab with installed models")
+		requireTexts(t, tt, "Installed-Demo-Q4.gguf")
 		for _, tc := range []struct {
 			k, want string
 			tab     int
-		}{{"models.tab.installed", "Installed-Demo-Q4.gguf", modelsTabInstalled}, {"models.tab.recommended", tr("downloads.models.source_label"), modelsTabRecommended}, {"models.tab.downloadable", tr("library.section.catalog_models"), modelsTabDownloadable}} {
+		}{{"models.tab.recommended", tr("downloads.models.source_label"), modelsTabRecommended}, {"models.tab.installed", "Installed-Demo-Q4.gguf", modelsTabInstalled}, {"models.tab.downloadable", tr("library.section.catalog_models"), modelsTabDownloadable}} {
 			overlayClickSettle(t, tt, tr(tc.k))
 			t2Assert(t, s.modelsTab == tc.tab, "tab %s", tc.k)
 			requireTexts(t, tt, tc.want)
@@ -303,19 +304,20 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		s.ensureDownloadsUI().engineDrawerOpen = false
 		settleFrames(tt)
 
-		// 2. Standalone drawer, Switch Active Model, Benchmark Handoff (single cancel / multi confirm), Stop Standalone.
-		overlayClickSettle(t, tt, tr("common.start")+" · "+models[1].Name)
-		t2PickSelect(t, tt, tr("common.engine"), computeBackendChoiceLabel(engs[3].Name, s.engineComputeBackend(engs[3])))
+		// 2. Configure launch drawer, Switch Active Model, Benchmark Handoff (single cancel / multi confirm), Stop Standalone.
+		overlayClickSettle(t, tt, tr("models.card.configure")+" · "+models[1].Name)
+		t2Assert(t, s.serviceParams.open && s.serviceParams.model == models[1].Name, "service params drawer opened")
+		t2PickSelect(t, tt, tr("common.engine"), engs[3].Name)
 		t2PickSelect(t, tt, tr("common.context_length"), tr("common.custom"))
-		customLbl, startBtn, ctxErr := tr("models.serve.drawer.context_custom_label"), tr("common.action.start_model"), trf("models.serve.drawer.context_invalid", "limit", "32768")
+		customLbl, startBtn, ctxErr := tr("models.serve.drawer.context_custom_label"), tr("common.action.start_service"), trf("models.serve.drawer.context_invalid", "limit", "32768")
 		replaceTextBoxInput(t, tt, customLbl, "999999", true)
 		requireTexts(t, tt, ctxErr)
 		t2Assert(t, requireRole(t, tt, ui.RoleButton, startBtn).Disabled, "invalid ctx")
 		replaceTextBoxInput(t, tt, customLbl, "12288", true)
 		requireNoTexts(t, tt, ctxErr)
-		t2Assert(t, !requireRole(t, tt, ui.RoleButton, startBtn).Disabled && s.standalone.engineName == engs[3].Name, "valid ctx")
+		t2Assert(t, !requireRole(t, tt, ui.RoleButton, startBtn).Disabled && s.serviceParams.engine == engs[3].Name, "valid ctx")
 		overlayClickSettle(t, tt, tr("common.cancel"))
-		t2Assert(t, !s.standalone.drawerOpen, "cancel drawer")
+		t2Assert(t, !s.serviceParams.open, "cancel drawer")
 
 		switched, benchStarted := false, false
 		s.standalone.switchConfirm, s.standalone.switchModel, s.standalone.switchAction = true, models[2].Name, func() { switched = true }

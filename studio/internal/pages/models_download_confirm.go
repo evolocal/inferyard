@@ -30,6 +30,7 @@ const (
 
 type modelDownloadIntent struct {
 	Remote, IsCustom, IsPolystrataPack                                                                  bool
+	Origin                                                                                              downloadOrigin
 	Node                                                                                                core.NodeSnapshot
 	Title, ModelID, Format, Architecture, QuantFormat, PackFamily, PreferredEngine, SourceURL, TokenEnv string
 	PolystrataReq                                                                                       core.PolystrataModelRequest
@@ -123,6 +124,9 @@ func customModelDownloadIntent(node *core.NodeSnapshot, rawURL, fmtH, titleH, to
 }
 
 func (s *viewState) requestModelDownload(intent modelDownloadIntent) {
+	if intent.Origin == downloadOriginUnknown {
+		intent.Origin = s.currentDownloadOrigin()
+	}
 	mdlWhen(intent.Remote, func() { intent.Node = s.mdlLatestNode(intent.Node) })
 	mdlWhen(!intent.Remote && !intent.IsPolystrataPack, func() { intent.SourceURL = strings.TrimSpace(intent.SourceURL) })
 	if s.busy || (intent.Remote && (!intent.Node.Online || strings.TrimSpace(intent.RemoteReq.SourceURL) == "")) || (!intent.Remote && !intent.IsPolystrataPack && (intent.SourceURL == "" || !core.IsSupportedModelURL(intent.SourceURL) || (intent.TokenEnv != "" && !environmentName.MatchString(intent.TokenEnv)))) {
@@ -175,18 +179,29 @@ func (s *viewState) downloadHooks() (h modelDownloadExecHooks) {
 	mdlWhen(s.downloadsUI != nil && s.downloadsUI.execHooks != nil, func() { h = *s.downloadsUI.execHooks })
 	return h
 }
-func mdlDL1[A any](s *core.Service, h func(A) (core.DownloadTask, *core.ApiError), fb func(*core.Service, A) (core.DownloadTask, *core.ApiError), a A) *core.ApiError {
-	return pick(h != nil, func() *core.ApiError { return mdlTaskErr(h(a)) }, func() *core.ApiError {
-		return pick(s == nil, func() *core.ApiError { return core.Err("internal_error") }, func() *core.ApiError { return mdlTaskErr(fb(s, a)) })()
-	})()
+func mdlDL1Task[A any](s *core.Service, h func(A) (core.DownloadTask, *core.ApiError), fb func(*core.Service, A) (core.DownloadTask, *core.ApiError), a A) (core.DownloadTask, *core.ApiError) {
+	if h != nil {
+		return h(a)
+	}
+	if s == nil {
+		return core.DownloadTask{}, core.Err("internal_error")
+	}
+	return fb(s, a)
 }
-func mdlDL2[A, B any](s *core.Service, h func(A, B) (core.DownloadTask, *core.ApiError), fb func(*core.Service, A, B) (core.DownloadTask, *core.ApiError), a A, b B) *core.ApiError {
-	return pick(h != nil, func() *core.ApiError { return mdlTaskErr(h(a, b)) }, func() *core.ApiError {
-		return pick(s == nil, func() *core.ApiError { return core.Err("internal_error") }, func() *core.ApiError { return mdlTaskErr(fb(s, a, b)) })()
-	})()
+func mdlDL2Task[A, B any](s *core.Service, h func(A, B) (core.DownloadTask, *core.ApiError), fb func(*core.Service, A, B) (core.DownloadTask, *core.ApiError), a A, b B) (core.DownloadTask, *core.ApiError) {
+	if h != nil {
+		return h(a, b)
+	}
+	if s == nil {
+		return core.DownloadTask{}, core.Err("internal_error")
+	}
+	return fb(s, a, b)
 }
 func (s *viewState) callRepairMLXVLM(n string) *core.ApiError {
-	return mdlDL1(s.service, s.downloadHooks().repairMLXVLM, (*core.Service).RepairMLXVLM, n)
+	return mdlTaskErr(s.callRepairMLXVLMTask(n))
+}
+func (s *viewState) callRepairMLXVLMTask(n string) (core.DownloadTask, *core.ApiError) {
+	return mdlDL1Task(s.service, s.downloadHooks().repairMLXVLM, (*core.Service).RepairMLXVLM, n)
 }
 func (s *viewState) buildRemoteMLXVLMRepairRequest(node core.NodeSnapshot, eng core.EngineAsset) (core.NodeDownloadStartRequest, *core.ApiError) {
 	if h := s.downloadHooks(); h.buildRemoteMLXVLMRepair != nil {
@@ -238,37 +253,52 @@ func (s *viewState) executeModelDownloadPlan(intent modelDownloadIntent, plan mo
 		return
 	}
 	h, svc, req := s.downloadHooks(), s.service, core.CreateDownloadRequest{SourceUrl: strings.TrimSpace(intent.SourceURL)}
+	origin := cmp.Or(intent.Origin, s.currentDownloadOrigin())
 	toastKey := pick(!includeEngine, "downloads.toast.queued", pick(!intent.IsPolystrataPack && plan.Kind == modelDownloadRepairMLXVLM, "downloads.confirm.toast.repair_and_model_queued", "downloads.confirm.toast.both_queued"))
 	s.workDownload(func() (string, *core.ApiError) {
 		if intent.IsPolystrataPack {
-			err := mdlDL1(svc, h.createPolystrataModel, (*core.Service).CreatePolystrataModelAcquire, intent.PolystrataReq)
+			t, err := mdlDL1Task(svc, h.createPolystrataModel, (*core.Service).CreatePolystrataModelAcquire, intent.PolystrataReq)
+			if err == nil && t.TaskId != "" {
+				s.recordDownloadOrigin(t.TaskId, origin)
+			}
 			return pick(err != nil, "", l10n.TR(toastKey)), err
 		}
 		if includeEngine {
+			var engTask core.DownloadTask
 			var err *core.ApiError
 			switch {
 			case plan.Kind == modelDownloadRepairMLXVLM:
-				err = s.callRepairMLXVLM(plan.RepairEngine.Name)
+				engTask, err = s.callRepairMLXVLMTask(plan.RepairEngine.Name)
 			case plan.Build.AcquireMode == core.EngineAcquireManagedVenv:
-				err = mdlDL2(svc, h.createManagedEngine, (*core.Service).CreateManagedEngineInstall, s.ctx, core.ManagedEngineInstallRequest{Family: plan.Family.ID, ReleaseID: plan.Release.ID, BuildID: plan.Build.ID})
+				engTask, err = mdlDL2Task(svc, h.createManagedEngine, (*core.Service).CreateManagedEngineInstall, s.ctx, core.ManagedEngineInstallRequest{Family: plan.Family.ID, ReleaseID: plan.Release.ID, BuildID: plan.Build.ID})
 			case plan.Build.AcquireMode == core.EngineAcquireDirect:
-				err = mdlDL2(svc, h.createEngineDownload, (*core.Service).CreateEngineDownload, plan.Build.PrimaryURL(), "")
+				engTask, err = mdlDL2Task(svc, h.createEngineDownload, (*core.Service).CreateEngineDownload, plan.Build.PrimaryURL(), "")
 			case plan.Build.AcquireMode == core.EngineAcquireManagedSetup && plan.Family.ID == inferyard.StrataFamily:
-				err = mdlDL1(svc, h.createStrataSetup, mdlStrataSetup, strataEngineRequestForBuild(plan.Release, plan.Build))
+				engTask, err = mdlDL1Task(svc, h.createStrataSetup, mdlStrataSetup, strataEngineRequestForBuild(plan.Release, plan.Build))
 			case plan.Build.AcquireMode == core.EngineAcquireManagedSetup:
-				err = mdlDL1(svc, h.createPolystrataSetup, (*core.Service).CreatePolystrataSetup, polystrataEngineRequestForBuild(plan.Release, plan.Build))
+				engTask, err = mdlDL1Task(svc, h.createPolystrataSetup, (*core.Service).CreatePolystrataSetup, polystrataEngineRequestForBuild(plan.Release, plan.Build))
 			default:
 				err = core.Err("invalid_request")
 			}
 			if err != nil {
 				return "", err
 			}
+			if engTask.TaskId != "" {
+				s.recordDownloadOrigin(engTask.TaskId, origin)
+			}
 		}
-		err := pick(h.createModelDownload != nil, func() *core.ApiError { return mdlTaskErr(h.createModelDownload(s.ctx, req, intent.TokenEnv)) }, func() *core.ApiError {
-			return pick(svc == nil, func() *core.ApiError { return core.Err("internal_error") }, func() *core.ApiError {
-				return mdlTaskErr(svc.CreateOrResolveModelDownload(s.ctx, req, intent.TokenEnv))
-			})()
-		})()
+		var mTask core.DownloadTask
+		var err *core.ApiError
+		if h.createModelDownload != nil {
+			mTask, err = h.createModelDownload(s.ctx, req, intent.TokenEnv)
+		} else if svc == nil {
+			err = core.Err("internal_error")
+		} else {
+			mTask, err = svc.CreateOrResolveModelDownload(s.ctx, req, intent.TokenEnv)
+		}
+		if err == nil && mTask.TaskId != "" {
+			s.recordDownloadOrigin(mTask.TaskId, origin)
+		}
 		return pick(err != nil, "", l10n.TR(toastKey)), err
 	})
 }

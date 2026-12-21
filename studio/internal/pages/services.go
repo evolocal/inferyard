@@ -199,7 +199,7 @@ func (s *viewState) managedServiceSection() {
 			sl, sb, sc, ml, ol, openNew := tr("common.action.start_service"), s.actionBusy("start-engine"), s.act(s.startManagedEngine), tr("common.action.start_model"), !rt.Online || s.busy, s.act(s.openServiceParamsDrawerForNew)
 			nav := func(p string) func() { return s.act(func() { s.navigateTo(p, "") }) }
 			rmB, locB := func() { leadingIconButton(design.ButtonPrimary, remixicon.Plus, ml).Disabled(ol).OnClick(openNew) }, func() { primaryActionButton(sl, sb).Disabled(s.busy).OnClick(sc) }
-			bRow := svcDo(svcFn(rt.IsRemote, rmB), svcFn(!rt.IsRemote && s.canStartManagedEngine(), locB), func() { svcLblBtn(true, button, "overview.action.view_recommendations", false, nav("overview")) }, func() { svcLblBtn(true, button, "common.action.open_models", false, nav("models")) })
+			bRow := svcDo(svcFn(rt.IsRemote, rmB), svcFn(!rt.IsRemote && s.canStartManagedEngine(), locB), func() { svcLblBtn(true, button, "overview.action.view_recommendations", false, nav("overview")) }, func() { svcLblBtn(true, button, "common.action.open_models", false, s.act(func() { s.browseInstalledModels("all", "") })) })
 			emptyGuideCard(emptyGuideOptions{Icon: remixicon.Server, Title: tr("services.empty.title"), Description: tr("services.empty.desc"), Surface: emptySunken, Action: func() { hWrapCenter(g.Tight, bRow) }})
 		}
 	}).Key("managed-service-section").Style(sizeHeightTransition())

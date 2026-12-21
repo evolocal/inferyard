@@ -469,7 +469,7 @@ func (s *viewState) renderModelEngines(m mdlModel, ch modelEngineChoices, entry 
 		g, in, c, ty, infoFg, bm := t.Space.Rel, t.Space.Inset, t.Color, t.Type, mdlStateFg(mdlSI), design.TactileButtonMetricsFor(mdlMD)
 		pad, sh := bm.IconSize+bm.IconGap+bm.PaddingX+bm.IconPaddingX+bm.Border*2, max(float32(72), g.Tight*2+max(squareIconButtonSize(), ty.Body)+g.Atomic+captionLineHeight()+2)
 		slotW := func(l string) float32 {
-			return max(squareIconButtonSize(), float32(math.Ceil(float64(cachedMeasureTextWidth(trf("models.card.launch", "engine", l), bm.LabelSize, 600, false))))+pad)
+			return max(squareIconButtonSize(), float32(math.Ceil(float64(cachedMeasureTextWidth(trf("models.card.launch", "engine", l), bm.LabelSize, 600, false))))+pad+squareIconButtonSize()+g.Atomic)
 		}
 		minTitW := func(ti string) float32 { return max(float32(178), 22+boldStableWidth(ti, ty.Body)) }
 		wellH := func(ti, l string) float32 {
@@ -504,14 +504,16 @@ func (s *viewState) renderModelEngines(m mdlModel, ch modelEngineChoices, entry 
 						mdlIfTip(secondaryCaption(rsn).Style(mdlOneLine).TruncateMiddle(), rsn, ty.Caption)
 					}
 				}).Style(sy.MinWidth(minTitW(title)), mdlFullW)
-				actRow := mdlEndRow(0, t.Control.MD, func() {
+				actRow := mdlEndRow(g.Atomic, t.Control.MD, func() {
 					if !rem && rs != "" && (inst || rs != "failed") {
 						s.renderModelStandalonePrimaryAction(m, inst || ch.checking)
 					} else if !inst {
 						mdlTipVis(sizedIconLabelButton(mdlBP, mdlMD, buttonIconLeading, remixicon.Download, trf("models.card.install_engine", "engine", engLbl)).Style(mdlSelfC).Label(trf("models.card.install_engine_label", "engine", engLbl, "model", m.Name)).Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.withNotify(func() { s.openModelEngineInstall(e, ch.releases[e.Name]) })), computeBackendChoiceLabel(engLbl+" "+core.EngineDisplayVersion(e), e.Backend))
 					} else {
-						rsn, txt, goRem := pick(rem, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), ""))), trf("models.card.launch", "engine", engLbl), func() { s.openServiceParamsDrawerForModel(m); s.navigateTo("services", "") }
-						mdlTipVis(sizedIconLabelButton(mdlBP, mdlMD, buttonIconLeading, remixicon.Play, txt).Style(mdlSelfC).Label(tr(pick(rem, "nodes.lib.serve_on_node", "common.start"))+" · "+m.Name).Description(cmp.Or(rsn, txt)).Disabled(rsn != "" || s.busy || !s.activeNodeOnline()).OnClick(s.withNotify(func() { mdlIf(rem, goRem, func() { s.requestStandaloneStart(m, false) }) })), rsn)
+						rsn, txt, cfgLbl := pick(rem, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), ""))), trf("models.card.launch", "engine", engLbl), tr("models.card.configure")
+						dis := rsn != "" || s.busy || !s.activeNodeOnline()
+						outlineIconButton(remixicon.SlidersHorizontal, cfgLbl).Style(mdlSelfC).Label(cfgLbl + " · " + m.Name).Disabled(dis).OnClick(s.withNotify(func() { s.openServiceParamsDrawerForModelEngine(m, e.Name) }))
+						mdlTipVis(sizedIconLabelButton(mdlBP, mdlMD, buttonIconLeading, remixicon.Play, txt).Style(mdlSelfC).Label(tr(pick(rem, "nodes.lib.serve_on_node", "common.start"))+" · "+m.Name).Description(cmp.Or(rsn, txt)).Disabled(dis).OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, e.Name) })), rsn)
 					}
 				}).Key("model-engine-action-" + mk)
 				mdlStyle(actRow, inst, sy.MinWidth(slotW(engLbl)))
@@ -696,7 +698,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 	params, quant = cmp.Or(params, mdlCond(len(pm) >= 2, func() string { return strings.ToUpper(pm[1]) })), cmp.Or(quant, inferModelQuantBadge(title))
 	sizeVal, ctxVal := mdlCond(mdlPosInt64(m.SizeBytes) > 0, func() string { return pick(isRem, formatDownloadBytes(*m.SizeBytes), compactAssetBytes(*m.SizeBytes)) }), mdlCond(cl > 0, func() string { return starterContextShort(cl) })
 	mk, cardKey := installedModelKey(m), pick(isRem, "remote-inst-model-"+m.Path, "installed-model-card-"+installedModelKey(m))
-	sel, sub, runSvc, remRun := (s.serviceParams.open && s.serviceParams.model == title) || (!isRem && s.standalone.drawerOpen && s.standalone.modelName == m.Name), modelStandaloneSubrow{}, core.EngineState{}, false
+	sel, sub, runSvc, remRun := (s.installedFocusModel != "" && s.installedFocusModel == mk) || (s.serviceParams.open && s.serviceParams.model == title) || (!isRem && s.standalone.drawerOpen && s.standalone.modelName == m.Name), modelStandaloneSubrow{}, core.EngineState{}, false
 	if isRem {
 		svc, ok := s.findRunningServiceByModelEngine(title, "")
 		runSvc, remRun = svc, ok && svc.State == "running"
@@ -1107,7 +1109,14 @@ func (s *viewState) downloadActions(tk core.DownloadTask, cancelling bool, cStor
 	mdlWhen(tk.State == "done" || tk.State == "failed" || tk.State == "cancelled", func() {
 		c, lbl := tk.State == "cancelled", tr("downloads.action.dismiss")
 		rLbl, rMsg := tr(pick(c, "downloads.action.resume", "downloads.action.recreate")), mdlTR(pick(c, "downloads.toast.resumed", "downloads.toast.recreated"))
-		doRetry := func() (string, *mdlErr) { _, e := s.service.RetryDownload(tk.TaskId); return rMsg, e }
+		retryOrigin := cmp.Or(s.downloadOriginForTaskID(tk.TaskId), s.currentDownloadOrigin())
+		doRetry := func() (string, *mdlErr) {
+			nt, e := s.service.RetryDownload(tk.TaskId)
+			if e == nil && nt.TaskId != "" {
+				s.recordDownloadOrigin(nt.TaskId, retryOrigin)
+			}
+			return rMsg, e
+		}
 		goR := s.withNotify(func() { s.workDownload(doRetry) })
 		rBtn := mdlFn(tk.Kind != "engine_update", func() { button(rLbl).Disabled(s.busy || s.downloadRetryActive(tk)).OnClick(goR) })
 		mdlIf(tk.State == "done", func() { s.renderDownloadCompletionAction(tk) }, rBtn)

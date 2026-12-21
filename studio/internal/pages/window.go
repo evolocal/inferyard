@@ -145,8 +145,13 @@ type assetsViewState struct {
 	wizardPresetFamily                                                                 string
 	downloads                                                                          []core.DownloadTask
 	downloadsUI                                                                        *downloadsUIState
+	downloadOrigins                                                                    downloadOriginTracker
 	dismissedDownloadIDs                                                               map[string]string
 	modelsTab                                                                          int
+	modelsTabByNode                                                                    map[string]int
+	modelsTabManual                                                                    map[string]bool
+	modelsTabInitialized                                                               map[string]bool
+	installedFocusModel                                                                string
 	modelLibrary                                                                       modelLibraryUIState
 	modelCatalog                                                                       modelCatalogUIState
 	modelEvidence                                                                      map[string]core.ModelEvidenceSummary
