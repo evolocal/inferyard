@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.68
+
+- fix(ci): avoid pipefail SIGPIPE false negatives in PR scope detection (#707)
+- refactor: cut inferyard codebase by >50% and dismantle transitional abstractions (#706)
+- test(windows): fix Windows CLI suite portability and timing flakes (#705)
+- test(studio): register engine drivers in studio/tests/e2e (#704)
+- docs(readme): refresh English and Chinese READMEs (#703)
+- fix(provisioning): correct pinned SHA-256 for Windows Strata archive (#702)
+- feat(r2,provisioning): add Tier 2 engine R2 mirror with account-wide 9 GB gate and dual GC (#701)
+- test(properties): convert historical bugs into property tests and fix 6 regressions (#700)
+- test(l4): add 3-platform real-machine E2E, Win/Linux UI smoke, and R2 release gate (#699)
+- refactor(engine): complete per-engine driver decoupling and 7-engine upgrade test matrix (#698)
+- refactor(engine,studio): decouple Strata, PolyStrata, and engine drivers (#697)
+- fix(core,studio): resolve audited implicit invariant violations (#696)
+- ci(test): add L0-L4 test tiering, scoped workflows, and opt-in fixture no-sync (#695)
+- feat(tools): add zero-write Go review probe runner with GOCACHE reuse (#694)
+
 ## 0.0.67
 
 - feat(release): host release artifacts on Cloudflare R2 with GitHub fallback (#691)
