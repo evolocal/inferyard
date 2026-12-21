@@ -137,8 +137,52 @@ func TestTSNetHelpersAndValidation(t *testing.T) {
 		t.Fatalf("TSNetAuthKeyFromEnv preferred = %q", got)
 	}
 
-	if h := DefaultHubTSNetHostname(fp); !strings.HasPrefix(h, "inferyard-hub") || !strings.Contains(h, "a1a1a1") {
+	if h := DefaultHubTSNetHostname(fp); !strings.HasPrefix(h, "inferyard-hub") || !strings.Contains(h, "a1a1a1") || len(h) > tsnetMaxHostnameLen {
 		t.Fatalf("DefaultHubTSNetHostname = %q", h)
+	}
+	// Long runner hostnames (e.g. macOS CI VMs) must truncate the host segment
+	// rather than dropping the CA fingerprint disambiguation suffix.
+	for _, tc := range []struct {
+		name    string
+		rawHost string
+		caSHA   string
+		want    string
+	}{
+		{
+			name:    "long_macos_runner_hostname",
+			rawHost: "sat12-bq154-24fc0b73-f44c-4dbd-9850-abcdef123456.local",
+			caSHA:   fp,
+			want:    "inferyard-hub-sat12-bq154-24fc0b73-f44c-4-a1a1a1",
+		},
+		{
+			name:    "dash_at_truncation_boundary",
+			rawHost: "very-long-1234567890123456-trailing-more.local",
+			caSHA:   fp,
+			want:    "inferyard-hub-very-long-1234567890123456-a1a1a1",
+		},
+		{
+			name:    "punctuation_only_hostname",
+			rawHost: "!!!.local",
+			caSHA:   fp,
+			want:    "inferyard-hub-a1a1a1",
+		},
+		{
+			name:    "short_hostname",
+			rawHost: "Studio-Mac.local",
+			caSHA:   fp,
+			want:    "inferyard-hub-studio-mac-a1a1a1",
+		},
+		{
+			name:    "long_hostname_without_ca_suffix",
+			rawHost: "sat12-bq154-24fc0b73-f44c-4dbd-9850-abcdef123456.local",
+			caSHA:   "",
+			want:    "inferyard-hub-sat12-bq154-24fc0b73-f44c-4dbd-985",
+		},
+	} {
+		got := defaultHubTSNetHostnameForHost(tc.rawHost, tc.caSHA)
+		if got != tc.want || len(got) > tsnetMaxHostnameLen || strings.HasSuffix(got, "-") || strings.Contains(got, "--") {
+			t.Fatalf("%s: defaultHubTSNetHostnameForHost(%q, %q) = %q, want %q", tc.name, tc.rawHost, tc.caSHA, got, tc.want)
+		}
 	}
 }
 
