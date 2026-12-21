@@ -351,6 +351,7 @@ def serve_candidate_dir(
     port: int = 0,
     ttl_seconds: int = 1800,
     ready_file: Path | None = None,
+    advertise_ip: str | None = None,
     lan_ip_detector: Callable[[], str] = detect_lan_ipv4,
 ) -> ServeInfo:
     if ttl_seconds <= 0:
@@ -364,6 +365,7 @@ def serve_candidate_dir(
         port=port,
         ttl_seconds=ttl_seconds,
         ready_file=ready_file,
+        advertise_ip=advertise_ip,
         lan_ip_detector=lan_ip_detector,
     )
 
@@ -397,6 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--bind", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
     p_serve.add_argument("--port", type=int, default=0, help="TCP port (default: 0 = auto)")
     p_serve.add_argument("--ttl", type=int, default=1800, help="Auto-shutdown TTL seconds (default: 1800)")
+    p_serve.add_argument("--advertise-ip", default=None, help="Explicit LAN IPv4 to advertise in manifest URLs")
     p_serve.add_argument("--ready-file", type=Path, default=None, help="Optional JSON file written once ready")
     return parser
 
@@ -425,7 +428,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT, runner: Comman
         if args.cmd == "serve":
             serve_candidate_dir(
                 args.dir, bind=args.bind, port=int(args.port),
-                ttl_seconds=int(args.ttl), ready_file=args.ready_file,
+                ttl_seconds=int(args.ttl), ready_file=args.ready_file, advertise_ip=args.advertise_ip,
             )
             return 0
     except CandidateError as exc:

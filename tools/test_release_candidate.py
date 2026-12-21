@@ -18,6 +18,7 @@ from urllib import error as url_error, request as url_request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_candidate as rc
+import release_candidate_server as rcs
 
 _TEST_COMMIT = "1234567890abcdef1234567890abcdef12345678"
 
@@ -32,6 +33,27 @@ def _seed_fake_repo(root: Path, version: str = "0.0.68") -> None:
 
 
 class ReleaseCandidateTests(unittest.TestCase):
+    def test_select_preferred_lan_ipv4_skips_fake_ip_tun_and_loopback(self) -> None:
+        self.assertEqual(
+            rcs.select_preferred_lan_ipv4([
+                ("lo0", "127.0.0.1"),
+                ("utun1", "198.18.0.1"),
+                ("utun3", "100.64.0.2"),
+                ("docker0", "172.17.0.1"),
+                ("en0", "192.168.1.105"),
+                ("en1", "192.168.1.111"),
+            ]),
+            "192.168.1.105",
+        )
+        self.assertIsNone(rcs.select_preferred_lan_ipv4([("utun1", "198.18.0.1"), ("lo0", "127.0.0.1")]))
+        self.assertEqual(
+            rcs._parse_ifconfig_ipv4("utun1: flags=8051\n\tinet 198.18.0.1 --> 198.18.0.1\nen0: flags=8863\n\tinet 192.168.1.105 netmask 0xffffff00\n"),
+            [("utun1", "198.18.0.1"), ("en0", "192.168.1.105")],
+        )
+        self.assertEqual(
+            rcs._parse_ip_addr_ipv4("1: lo    inet 127.0.0.1/8 scope host lo\n2: wlp0s20f3    inet 192.168.6.103/24 brd 192.168.6.255\n"),
+            [("lo", "127.0.0.1"), ("wlp0s20f3", "192.168.6.103")],
+        )
     def test_build_candidate_writes_manifest_sha256sums_and_guards_dirty(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "repo"
