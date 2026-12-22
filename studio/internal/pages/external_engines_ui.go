@@ -243,10 +243,8 @@ func (s *viewState) renderExternalAppsSection(reg core.Registry) {
 							sizedIconLabelButton(mdlBO, mdlSM, buttonIconLeading, remixicon.Layers, tr("engines.external_apps.view_models")).
 								Label(tr("engines.external_apps.view_models") + " · " + app.Name).
 								OnClick(s.withNotify(func() {
+									s.browseInstalledModels("all", "")
 									s.modelLibrary.installedSourceFilter = app.ID
-									s.modelLibrary.installedPage = 0
-									s.modelsTab = modelsTabInstalled
-									s.navigateTo("models", "")
 								}))
 						}
 					}).Style(noShrink)

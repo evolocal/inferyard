@@ -182,7 +182,30 @@ func TestEnginesPageDiscoveredLocalEnginesAndExternalAppsHeadless(t *testing.T) 
 	t2Assert(t, slices.ContainsFunc(svc.Settings().Effective.ExtraModelsRoots, func(r string) bool { return sameModelRoot(r, ollamaDir) }),
 		"expected Ollama dir persisted in ExtraModelsRoots=%v", svc.Settings().Effective.ExtraModelsRoots)
 
-	// 5. Click View Service navigates to Services page.
+	// 5. Mounted external app "View Models" overrides manual Recommended tab and filters to Ollama.
+	viewModelsBtn := tr("engines.external_apps.view_models") + " · Ollama"
+	drainNodeUpdates(t, updates, "external apps refreshed after mount", func() bool {
+		tt.Frame()
+		return tt.HasText(tr("engines.external_apps.view_models"))
+	})
+	s.markModelsTabManual(modelsTabRecommended)
+	s.registry.Models = []core.ModelAsset{
+		{Name: "qwen3:8b", Format: "gguf", Path: filepath.Join(ollamaDir, "blobs", "sha256-aaa"), SourceKind: core.ModelSourceOllama, SourceLabel: "Ollama", Available: true, Deletable: false},
+		{Name: "managed.gguf", Format: "gguf", Path: filepath.Join(dir, "models", "managed.gguf"), SourceKind: core.ModelSourceManaged, SourceLabel: "InferYard", Available: true, Deletable: true},
+	}
+	click(t, tt, viewModelsBtn)
+	tt.Frame()
+	t2Assert(t, s.selected == "models" && s.modelsTab == modelsTabInstalled && s.modelLibrary.installedSourceFilter == "ollama",
+		"expected models installed tab filtered to ollama, got page=%q tab=%d source=%q", s.selected, s.modelsTab, s.modelLibrary.installedSourceFilter)
+	requireTexts(t, tt, "qwen3:8b")
+	if tt.HasText("managed.gguf") {
+		t.Fatalf("View Models for Ollama should filter out managed models")
+	}
+
+	// 6. Navigate back to Engines and click View Service -> Services page.
+	s.navigateTo("engines", "")
+	s.notify()
+	tt.Frame()
 	click(t, tt, viewSvcBtn)
 	tt.Frame()
 	t2Assert(t, s.selected == "services", "expected navigation to services, got %q", s.selected)

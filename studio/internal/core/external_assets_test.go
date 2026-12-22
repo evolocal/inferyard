@@ -222,4 +222,80 @@ func TestFilterUnregisteredLocalEnginesAndDetectExternalApps(t *testing.T) {
 	if !apps[idx].Running || apps[idx].Endpoint != "http://127.0.0.1:11434" || len(apps[idx].RunningModels) != 2 || apps[idx].ModelDirMounted {
 		t.Fatalf("unexpected ollama external app status: %+v", apps[idx])
 	}
+
+	// Shared Python venv: registering mlx-lm must NOT hide unregistered omlx using the same python binary.
+	venvBin := filepath.Join(tmp, "shared-venv", "bin")
+	_ = os.MkdirAll(venvBin, 0o755)
+	pyExe := filepath.Join(venvBin, "python3")
+	_ = os.WriteFile(pyExe, []byte("py"), 0o755)
+	mlxInst := filepath.Join(tmp, "mlx-installation.json")
+	rawMLX, _ := json.Marshal(map[string]any{
+		"schema_version": 3, "definition": "local-engine-installation.v1",
+		"family": "mlx-lm", "executable": pyExe,
+	})
+	_ = os.WriteFile(mlxInst, rawMLX, 0o644)
+	venvFiltered := FilterUnregisteredLocalEngines(
+		[]inferyard.DetectedEngine{
+			{Family: "mlx-lm", Executable: pyExe, Label: "mlx"},
+			{Family: "omlx", Executable: pyExe, Label: "omlx"},
+		},
+		[]EngineAsset{{Name: "mlx-lm", Family: "mlx-lm", Kind: "local_installation", Path: mlxInst}},
+	)
+	if len(venvFiltered) != 1 || venvFiltered[0].Family != "omlx" {
+		t.Fatalf("expected only unregistered omlx from shared venv, got %+v", venvFiltered)
+	}
+
+	// Non-app process on port 1234 (e.g. node returning 4xx / Models==nil) must NOT be misreported as running LM Studio.
+	fakePortDisc := &inferyard.ServiceDiscovery{
+		Status: "complete",
+		Services: []inferyard.DiscoveredService{
+			{
+				PID:         8888,
+				ProcessName: "node",
+				Endpoints:   []inferyard.DiscoveredEndpoint{{URL: "http://127.0.0.1:1234", Models: nil}},
+			},
+		},
+	}
+	for _, a := range DetectExternalApps(context.Background(), nil, fakePortDisc) {
+		if a.ID == "lmstudio" && a.Running {
+			t.Fatalf("unrelated node process on :1234 must not be reported as running LM Studio: %+v", a)
+		}
+	}
+}
+
+func TestNestedExternalModelRootReadOnlyProtection(t *testing.T) {
+	ws := t.TempDir()
+	managedModels := filepath.Join(ws, "models")
+	nestedExt := filepath.Join(managedModels, "external-mount")
+	if err := os.MkdirAll(nestedExt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nestedGGUF := filepath.Join(nestedExt, "nested-ext.gguf")
+	if err := os.WriteFile(nestedGGUF, buildCoreTestGGUF("qwen3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := newTestService(t, ws)
+	if _, err := svc.AddExtraModelsRoot(nestedExt); err != nil {
+		t.Fatalf("AddExtraModelsRoot: %+v", err)
+	}
+	svc.postSetupWG.Wait()
+
+	reg := svc.Registry()
+	idx := slices.IndexFunc(reg.Models, func(m ModelAsset) bool { return m.Name == "nested-ext.gguf" })
+	if idx < 0 {
+		t.Fatalf("nested external model not found in registry: %+v", reg.Models)
+	}
+	if reg.Models[idx].Deletable || reg.Models[idx].SourceKind == ModelSourceManaged {
+		t.Fatalf("nested external model must be read-only and non-managed: %+v", reg.Models[idx])
+	}
+	if _, err := svc.InspectDeleteAsset("model", "nested-ext.gguf"); err == nil {
+		t.Fatalf("InspectDeleteAsset must reject nested external mount")
+	}
+	if err := svc.DeleteManagedAsset("model", "nested-ext.gguf"); err == nil {
+		t.Fatalf("DeleteManagedAsset must reject nested external mount")
+	}
+	if _, err := os.Stat(nestedGGUF); err != nil {
+		t.Fatalf("nested external file must remain intact: %v", err)
+	}
 }

@@ -1,8 +1,8 @@
 package core
 
 import (
+	"cmp"
 	"context"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -127,8 +127,9 @@ func ClassifyModelSource(modelPath string, primaryRoot *string, extraRoots, read
 		return ModelSourceManaged, "InferYard"
 	}
 	inPrimary := primaryRoot != nil && strings.TrimSpace(*primaryRoot) != "" && isPathWithinDir(canon, *primaryRoot)
+	inExtra := slices.ContainsFunc(extraRoots, func(r string) bool { return isPathWithinDir(canon, r) })
 	inRO := slices.ContainsFunc(readOnlyRoots, func(r string) bool { return isPathWithinDir(canon, r) })
-	if inPrimary && !inRO {
+	if inPrimary && !inExtra && !inRO {
 		return ModelSourceManaged, "InferYard"
 	}
 	if platforms.IsOllamaBlobPath(canon) {
@@ -177,21 +178,45 @@ func isHFSnapshotPath(p string) bool {
 	return ok
 }
 
-// RegisteredEngineExecutables collects canonical paths of all registered engine binaries/executables.
+func localEngineIdentityKey(family, executable string) string {
+	fam := strings.ToLower(strings.TrimSpace(family))
+	exe := strings.TrimSpace(executable)
+	if fam == "" || exe == "" {
+		return ""
+	}
+	target := exe
+	base := strings.ToLower(filepath.Base(filepath.Dir(exe)))
+	if (fam == "vllm" || fam == "mlx-lm" || fam == "omlx") && (base == "bin" || base == "scripts") {
+		target = filepath.Dir(filepath.Dir(exe))
+	}
+	canon := cleanOrCanonical(target)
+	if canon == "" {
+		return ""
+	}
+	return fam + "|" + canon
+}
+
+// RegisteredEngineExecutables collects canonical (family, environment/executable) identities of registered engines.
 func RegisteredEngineExecutables(registered []EngineAsset) map[string]bool {
 	out := make(map[string]bool, len(registered)*2)
-	add := func(raw string) {
-		if c := cleanOrCanonical(raw); c != "" {
-			out[c] = true
+	add := func(family, raw string) {
+		if key := localEngineIdentityKey(family, raw); key != "" {
+			out[key] = true
 		}
 	}
 	for _, eng := range registered {
-		add(eng.Path)
+		fam := cmp.Or(strings.TrimSpace(eng.Family), "llama-cpp")
 		if eng.Kind == "local_installation" {
-			if decl, ok := readInstallationDecl(eng.Path); ok {
-				add(decl.Executable)
+			if decl, ok := readInstallationDecl(eng.Path); ok && strings.TrimSpace(decl.Executable) != "" {
+				exe := strings.TrimSpace(decl.Executable)
+				if !filepath.IsAbs(exe) {
+					exe = filepath.Join(filepath.Dir(eng.Path), exe)
+				}
+				add(cmp.Or(strings.TrimSpace(decl.Family), fam), exe)
+				continue
 			}
 		}
+		add(fam, eng.Path)
 	}
 	return out
 }
@@ -204,7 +229,7 @@ func FilterUnregisteredLocalEngines(candidates []inferyard.DetectedEngine, regis
 	known := RegisteredEngineExecutables(registered)
 	out := make([]inferyard.DetectedEngine, 0, len(candidates))
 	for _, c := range candidates {
-		if canon := cleanOrCanonical(c.Executable); canon != "" && !known[canon] {
+		if key := localEngineIdentityKey(c.Family, c.Executable); key != "" && !known[key] {
 			out = append(out, c)
 		}
 	}
@@ -228,32 +253,28 @@ func firstExistingAppPath(paths []string, lookNames ...string) string {
 	return ""
 }
 
-func endpointPort(rawURL string) string {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return ""
-	}
-	return u.Port()
-}
-
 func matchDiscoveredExternalApp(discovered *inferyard.ServiceDiscovery, id string) (running bool, endpoint string, models []string) {
 	if discovered == nil {
 		return false, "", nil
 	}
 	for _, svc := range discovered.Services {
 		proc := strings.ToLower(strings.TrimSpace(svc.ProcessName))
+		procBase := strings.TrimSuffix(filepath.Base(proc), ".exe")
+		var matched bool
+		switch id {
+		case "ollama":
+			matched = procBase == "ollama" || strings.HasPrefix(procBase, "ollama-") || strings.Contains(proc, "ollama")
+		case "lmstudio":
+			matched = procBase == "lms" || procBase == "lmstudio" || strings.Contains(proc, "lm studio") || strings.Contains(proc, "lm-studio")
+		}
+		if !matched {
+			continue
+		}
 		for _, ep := range svc.Endpoints {
-			port := endpointPort(ep.URL)
-			var matched bool
-			switch id {
-			case "ollama":
-				matched = strings.Contains(proc, "ollama") || port == "11434"
-			case "lmstudio":
-				matched = strings.Contains(proc, "lm studio") || strings.Contains(proc, "lm-studio") || proc == "lms" || port == "1234"
+			if ep.Models == nil {
+				continue
 			}
-			if matched {
-				return true, ep.URL, slices.Clone(ep.Models)
-			}
+			return true, ep.URL, slices.Clone(ep.Models)
 		}
 	}
 	return false, "", nil

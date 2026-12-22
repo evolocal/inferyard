@@ -444,18 +444,23 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 	})
 	protectedDataDirs, deletableModels, symlinkRefs := protectedPolystrataDataDirs(data.settings, s.paths, data.wsEngines), collectModelRoots(data.settings, s.paths, false), collectModelSymlinkRefs(data.modelRoots)
 	primaryModelsRoot := derivedModelsRoot(data.settings, s.paths)
-	var roModelRoots []string
+	roModelRoots := readOnlyModelRoots(data.settings, s.paths)
+	var boundROModelRoots []string
 	if s.paths != nil {
-		roModelRoots = s.paths.ReadOnlyModels
+		boundROModelRoots = s.paths.ReadOnlyModels
 	}
 	wg.Wait()
 	for _, e := range data.models {
 		m := e.publicModel()
-		m.SourceKind, m.SourceLabel = ClassifyModelSource(e.path, primaryModelsRoot, data.settings.ExtraModelsRoots, roModelRoots)
+		m.SourceKind, m.SourceLabel = ClassifyModelSource(e.path, primaryModelsRoot, data.settings.ExtraModelsRoots, boundROModelRoots)
 		if m.Format == "strata_pack" {
-			m.Deletable = isManagedPolystrataModelDeletable(e.rawPath, e.path, data.psScope, data.resultsRoot) && !isReadOnlyModelPath(e.rawPath, e.path, s.paths) && !isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
-		} else if isPathDeletableUnderRoots(e.rawPath, e.path, deletableModels, data.resultsRoot) && !isReadOnlyModelPath(e.rawPath, e.path, s.paths) {
-			_, protected := resolveModelDeleteTargetProtected(e.path, m.Format, deletableModels, protectedDataDirs, prot, symlinkRefs)
+			m.Deletable = isManagedPolystrataModelDeletable(e.rawPath, e.path, data.psScope, data.resultsRoot) && !isReadOnlyModelPath(e.rawPath, e.path, data.settings, s.paths) && !isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
+		} else if isPathDeletableUnderRoots(e.rawPath, e.path, deletableModels, data.resultsRoot) && !isReadOnlyModelPath(e.rawPath, e.path, data.settings, s.paths) {
+			target, protected := resolveModelDeleteTargetProtected(e.path, m.Format, deletableModels, protectedDataDirs, prot, symlinkRefs)
+			if !protected {
+				st, serr := os.Lstat(target)
+				protected = serr == nil && targetOverlapsReadOnlyRoots(cleanOrCanonical(target), st.IsDir(), roModelRoots)
+			}
 			m.Deletable = !protected
 		}
 		result.Models = append(result.Models, m)
@@ -1366,11 +1371,53 @@ func collectModelRoots(u UserSettings, paths *BoundPaths, includeReadOnly bool) 
 func activeModelRoots(u UserSettings, paths *BoundPaths) []string {
 	return collectModelRoots(u, paths, true)
 }
-func isPathInReadOnlyRoots(rawPath, canonPath string, roots []string) bool {
-	return len(roots) > 0 && slices.ContainsFunc([]string{canonPath, cleanOrCanonical(rawPath)}, func(c string) bool { _, ok := strictlyInsideAnyRoot(c, roots); return c != "" && ok })
+func readOnlyModelRoots(u UserSettings, paths *BoundPaths) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		if c := cleanOrCanonical(strings.TrimSpace(raw)); c != "" && !seen[c] {
+			seen[c], out = true, append(out, c)
+		}
+	}
+	if paths != nil {
+		for _, r := range paths.ReadOnlyModels {
+			add(r)
+		}
+	}
+	for _, r := range u.ExtraModelsRoots {
+		add(r)
+	}
+	return out
 }
-func isReadOnlyModelPath(raw, canon string, paths *BoundPaths) bool {
-	return paths != nil && isPathInReadOnlyRoots(raw, canon, paths.ReadOnlyModels)
+func targetOverlapsReadOnlyRoots(canonTarget string, targetIsDir bool, roRoots []string) bool {
+	ct := cleanOrCanonical(canonTarget)
+	if ct == "" || len(roRoots) == 0 {
+		return false
+	}
+	return slices.ContainsFunc(roRoots, func(r string) bool {
+		cr := cleanOrCanonical(r)
+		if cr == "" {
+			return false
+		}
+		if sameFileOrPath(ct, cr) || withinCanonicalDir(cr, ct) {
+			return true
+		}
+		return targetIsDir && withinCanonicalDir(ct, cr)
+	})
+}
+func isPathInReadOnlyRoots(rawPath, canonPath string, roots []string) bool {
+	return len(roots) > 0 && slices.ContainsFunc([]string{canonPath, cleanOrCanonical(rawPath)}, func(c string) bool {
+		if c == "" {
+			return false
+		}
+		return slices.ContainsFunc(roots, func(r string) bool {
+			cr := cleanOrCanonical(r)
+			return cr != "" && (sameFileOrPath(c, cr) || withinCanonicalDir(cr, c))
+		})
+	})
+}
+func isReadOnlyModelPath(raw, canon string, u UserSettings, paths *BoundPaths) bool {
+	return isPathInReadOnlyRoots(raw, canon, readOnlyModelRoots(u, paths))
 }
 func isReadOnlyEnginePath(raw, canon string, paths *BoundPaths) bool {
 	return isPathInReadOnlyRoots(raw, canon, readOnlyEngineRoots(paths))
@@ -1720,6 +1767,7 @@ func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (spli
 		return splitGGUFDeletePlan{}, false
 	}
 	wsEngines, resultsRoot := workspaceEnginesRoot(u, paths), derivedResultsRoot(u, paths)
+	roModelRoots := readOnlyModelRoots(u, paths)
 	matchedRoot, _ := strictlyInsideAnyRoot(canonTarget, collectModelRoots(u, paths, false))
 	protectedDataDirs, prot, symlinkRefs := protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""), collectModelSymlinkRefs(activeModelRoots(u, paths))
 	plan, parent := splitGGUFDeletePlan{primaryPath: canonTarget, regularFiles: []string{canonTarget}}, filepath.Dir(canonTarget)
@@ -1732,11 +1780,11 @@ func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (spli
 			return
 		}
 		if sinfo.Mode()&os.ModeSymlink != 0 {
-			if !overlapsResultsRoot(sib, resultsRoot) {
+			if !overlapsResultsRoot(sib, resultsRoot) && !isPathInReadOnlyRoots(sib, cleanOrCanonical(sib), roModelRoots) {
 				plan.symlinkShards = append(plan.symlinkShards, filepath.Clean(sib))
 			}
 		} else if sinfo.Mode().IsRegular() {
-			if cs := cleanOrCanonical(sib); !isSealedEvidenceMarker(filepath.Base(cs)) && !overlapsResultsRoot(cs, resultsRoot) && !isStandardModelProtectedByPolystrata(cs, cs, false, protectedDataDirs, prot) && !isTargetReferencedByOtherModelSymlink(cs, cs, false, symlinkRefs) {
+			if cs := cleanOrCanonical(sib); !isSealedEvidenceMarker(filepath.Base(cs)) && !overlapsResultsRoot(cs, resultsRoot) && !isPathInReadOnlyRoots(sib, cs, roModelRoots) && !isStandardModelProtectedByPolystrata(cs, cs, false, protectedDataDirs, prot) && !isTargetReferencedByOtherModelSymlink(cs, cs, false, symlinkRefs) {
 				plan.regularFiles = append(plan.regularFiles, cs)
 			}
 		}
@@ -1751,7 +1799,7 @@ func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (spli
 			addSib(filepath.Join(parent, rel))
 		}
 	}
-	if matchedRoot != "" && parent != matchedRoot && filepath.Dir(parent) == matchedRoot && !isSymlinkPath(parent) && !overlapsResultsRoot(parent, resultsRoot) && !isProtectedPolystrataContainer(parent, protectedDataDirs) && !slices.ContainsFunc(protectedDataDirs, func(dd string) bool { return touchesSameOrWithin(parent, dd) }) && !prot.touchesDir(parent) && !isTargetReferencedByOtherModelSymlink(parent, parent, true, symlinkRefs) {
+	if matchedRoot != "" && parent != matchedRoot && filepath.Dir(parent) == matchedRoot && !isSymlinkPath(parent) && !overlapsResultsRoot(parent, resultsRoot) && !targetOverlapsReadOnlyRoots(parent, true, roModelRoots) && !isProtectedPolystrataContainer(parent, protectedDataDirs) && !slices.ContainsFunc(protectedDataDirs, func(dd string) bool { return touchesSameOrWithin(parent, dd) }) && !prot.touchesDir(parent) && !isTargetReferencedByOtherModelSymlink(parent, parent, true, symlinkRefs) {
 		if entries, rerr := os.ReadDir(parent); rerr == nil {
 			var cleanup []string
 			ok := true
@@ -1821,6 +1869,11 @@ func (s *Service) InspectDeleteAsset(kind, name string) (AssetDeleteInfo, *ApiEr
 		return AssetDeleteInfo{Kind: "model", Name: name, TargetPath: plan.configPath, Fingerprint: polystrataModelDeleteFingerprint(plan), ReclaimableBytes: ptr(plan.reclaimableBytes), Scope: pickStr(len(plan.files) > 0 || len(plan.dirs) > 0, "polystrata_model", "polystrata_model_config_only"), PreservedShared: plan.preservedShared, PreservedExternal: plan.preservedExternal}, nil
 	}
 	target, protected := resolveModelDeleteTargetProtected(m.Path, m.Format, collectModelRoots(u, paths, false), protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""), collectModelSymlinkRefs(activeModelRoots(u, paths)))
+	if !protected {
+		if st, serr := os.Lstat(target); serr == nil && targetOverlapsReadOnlyRoots(cleanOrCanonical(target), st.IsDir(), readOnlyModelRoots(u, paths)) {
+			protected = true
+		}
+	}
 	if protected {
 		return AssetDeleteInfo{}, errAssetNotDeletable()
 	}
@@ -1884,7 +1937,7 @@ func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, exp
 		var allowedRoots, protectedDataDirs []string
 		var prot protectedPolystrataRefs
 		if kind == "model" {
-			if isReadOnlyModelPath(assetPath, canonAsset, paths) {
+			if isReadOnlyModelPath(assetPath, canonAsset, u, paths) {
 				return errAssetNotDeletable()
 			}
 			allowedRoots, protectedDataDirs, prot = collectModelRoots(u, paths, false), protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, "")
@@ -1906,7 +1959,7 @@ func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, exp
 		}
 		canonDelete = cDel
 		if _, ok := strictlyInsideAnyRoot(canonDelete, allowedRoots); !ok || overlapsResultsRoot(canonDelete, derivedResultsRoot(u, paths)) || verifyAssetTreeSafe(canonDelete, targetInfo.IsDir()) != nil ||
-			(kind == "model" && (isStandardModelProtectedByPolystrata(canonAsset, canonDelete, targetInfo.IsDir(), protectedDataDirs, prot) || isTargetReferencedByOtherModelSymlink(canonAsset, canonDelete, targetInfo.IsDir(), collectModelSymlinkRefs(activeModelRoots(u, paths))))) {
+			(kind == "model" && (targetOverlapsReadOnlyRoots(canonDelete, targetInfo.IsDir(), readOnlyModelRoots(u, paths)) || isStandardModelProtectedByPolystrata(canonAsset, canonDelete, targetInfo.IsDir(), protectedDataDirs, prot) || isTargetReferencedByOtherModelSymlink(canonAsset, canonDelete, targetInfo.IsDir(), collectModelSymlinkRefs(activeModelRoots(u, paths))))) {
 			return errAssetNotDeletable()
 		}
 		if kind == "model" && !targetInfo.IsDir() {

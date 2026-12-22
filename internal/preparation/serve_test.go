@@ -489,3 +489,26 @@ func TestServeParamsAndLaunchEnv(t *testing.T) {
 		t.Fatalf("omlx spec unexpected: %v err=%v", omlxSpec.StartupArgs, err)
 	}
 }
+
+func TestOllamaGGUFBlobServePlanAndCandidateTemplate(t *testing.T) {
+	tmp := t.TempDir()
+	engDir := filepath.Join(tmp, "prep-eng")
+	writeBytes(t, filepath.Join(engDir, "engine", "llama-server"), []byte("bin"), 0o755)
+	blob := writeTestGGUF(t, filepath.Join(tmp, "blobs", "sha256-"+strings.Repeat("a", 64)), 12,
+		ggufKV{"general.name", "Qwen3-8B"},
+		ggufKV{"general.architecture", "qwen3"},
+		ggufKV{"qwen3.context_length", uint32(16384)},
+		ggufKV{"tokenizer.chat_template", "{{ prompt }}"},
+	)
+	svcDir := filepath.Join(tmp, "svc")
+	_ = os.MkdirAll(svcDir, 0o755)
+	if sp, err := PrepareServicePlan(context.Background(), map[string]any{"model_path": blob, "engine_path": engDir, "context_size": 4096}, svcDir, 49002); err != nil || sp["endpoint"] != "http://127.0.0.1:49002" {
+		t.Fatalf("PrepareServicePlan rejected valid Ollama GGUF blob: %v err=%v", sp, err)
+	}
+	if kind, err := candModelKind(blob); err != nil || kind != "gguf" {
+		t.Fatalf("candModelKind(ollama blob) = (%q, %v), want (gguf, nil)", kind, err)
+	}
+	if name, tpl, err := candReadModelTemplate(blob, ""); err != nil || name != "Qwen3-8B" || string(tpl) != "{{ prompt }}" {
+		t.Fatalf("candReadModelTemplate(ollama blob) = (%q, %q, %v)", name, string(tpl), err)
+	}
+}
