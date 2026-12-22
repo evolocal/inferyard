@@ -597,6 +597,12 @@ func (v RecommendedVariant) HardwareFit() FitResult {
 	}
 	return v.Fit
 }
+func (v RecommendedVariant) HardwareFitForInstalled(installed bool) FitResult {
+	if installed && v.installedProfileFit != nil {
+		return *v.installedProfileFit
+	}
+	return v.HardwareFit()
+}
 func (fit FitResult) UsesVRAMBudget() bool {
 	return fit.Level != FitHybrid && (fit.Backend == "cuda" || fit.Backend == "hip")
 }
@@ -618,19 +624,46 @@ func WithLaunchBudget(fit FitResult, estimatedGB, remainingGB float64, known boo
 	return fit
 }
 
-func (v RecommendedVariant) EstimatedLaunchGB() float64 {
+func (v RecommendedVariant) EstimatedLaunchGBFor(contextSize int64, kvFactor float64) float64 {
 	fit := v.HardwareFit()
+	if fit.ReasonCode == "insufficient_disk" && v.installedProfileFit != nil {
+		fit = *v.installedProfileFit
+	}
 	if fit.Level == FitHybrid {
 		resident := float64(fit.MemUsedBytes) / float64(GiB)
-		if v.profileContext > 0 && v.RecommendedContext > v.profileContext {
+		if v.profileContext > 0 && contextSize > v.profileContext {
 			_, base, _, _ := EstimateModelWeightsAndKVGB(fit.MemUsedBytes, v.profileContext, 1)
-			_, target, _, _ := EstimateModelWeightsAndKVGB(fit.MemUsedBytes, v.RecommendedContext, 1)
+			_, target, _, _ := EstimateModelWeightsAndKVGB(fit.MemUsedBytes, contextSize, 1)
 			resident = roundMemoryGB(resident + target - base)
 		}
 		return resident
 	}
-	_, _, total, _ := EstimateModelWeightsAndKVGB(v.DownloadBytes, v.RecommendedContext, ExtraArgsKVFactor(v.Engine, v.RecommendedArgs))
+	if v.profileEstimatedMem > 0 && (v.DownloadBytes <= 0 || v.profileEstimatedMem >= v.DownloadBytes) {
+		baseGB := roundMemoryGB(float64(v.profileEstimatedMem) / float64(GiB))
+		baseCtx := cmp.Or(v.profileContext, defaultRecommendedContext)
+		targetCtx := cmp.Or(contextSize, baseCtx)
+		baseKVFactor := ExtraArgsKVFactor(v.Engine, v.RecommendedArgs)
+		if kvFactor <= 0 {
+			kvFactor = baseKVFactor
+		}
+		if targetCtx == baseCtx && math.Abs(kvFactor-baseKVFactor) < 1e-6 {
+			return baseGB
+		}
+		sizeBytes := cmp.Or(v.DownloadBytes, v.profileEstimatedMem)
+		_, baseKV, _, _ := EstimateModelWeightsAndKVGB(sizeBytes, baseCtx, baseKVFactor)
+		_, targetKV, _, _ := EstimateModelWeightsAndKVGB(sizeBytes, targetCtx, kvFactor)
+		minGB := roundMemoryGB(float64(v.DownloadBytes) / float64(GiB))
+		return roundMemoryGB(max(0.1, max(minGB, baseGB+targetKV-baseKV)))
+	}
+	if kvFactor <= 0 {
+		kvFactor = 1.0
+	}
+	_, _, total, _ := EstimateModelWeightsAndKVGB(v.DownloadBytes, contextSize, kvFactor)
 	return total
+}
+
+func (v RecommendedVariant) EstimatedLaunchGB() float64 {
+	return v.EstimatedLaunchGBFor(v.RecommendedContext, ExtraArgsKVFactor(v.Engine, v.RecommendedArgs))
 }
 
 func (v RecommendedVariant) WithHardwareBudget(hw HardwareProfile) RecommendedVariant {
@@ -642,7 +675,7 @@ func (v RecommendedVariant) WithHardwareBudget(hw HardwareProfile) RecommendedVa
 	if fit.UsesVRAMBudget() {
 		pool = memoryPool(hw.VRAMBytes, hw.VRAMAvailableBytes, false, false)
 	}
-	v.profileFit, v.Fit = &fit, WithLaunchBudget(fit, v.EstimatedLaunchGB(), pool.AvailableGB, pool.Known)
+	v.profileFit, v.Fit = &fit, WithLaunchBudget(fit, v.EstimatedLaunchGB(), pool.CapGB, pool.Known)
 	return v
 }
 

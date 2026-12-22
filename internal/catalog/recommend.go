@@ -231,6 +231,12 @@ func RecommendCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, hw Har
 	if cat == nil {
 		return snap
 	}
+	allIDs := make(map[string]bool, len(cat.Models))
+	for _, fam := range cat.Models {
+		if fam.Status == "" || fam.Status == "active" {
+			allIDs[fam.ID] = true
+		}
+	}
 	for _, fam := range cat.Models {
 		if fam.Status != "" && fam.Status != "active" {
 			continue
@@ -249,7 +255,8 @@ func RecommendCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, hw Har
 			}
 		}
 		snap.Families = append(snap.Families, RecommendedModel{
-			ID: fam.ID, Title: fam.Title, Publisher: fam.Publisher, Architecture: fam.Architecture,
+			baseGroup: resolveBaseModelGroup(fam.ID, allIDs),
+			ID:        fam.ID, Title: fam.Title, Publisher: fam.Publisher, Architecture: fam.Architecture,
 			Params: fam.Params, License: fam.License, MaxContext: fam.MaxContext,
 			Intents: copyStringsOrEmpty(fam.Intents), Capabilities: copyStringsOrEmpty(fam.Capabilities),
 			FeaturedRank: fam.FeaturedRank, Summary: fam.Summary, Variants: variants,
@@ -306,6 +313,13 @@ func evaluateFamilyVariants(fam RawModel, evidence map[string][]RawEvidence, hw 
 
 func evaluateVariant(art RawArtifact, profile RawProfile, evEntries []RawEvidence, hw HardwareProfile, intent string) RecommendedVariant {
 	fit := EvaluateArtifactFit(art, profile, hw)
+	var installedFit *FitResult
+	if fit.ReasonCode == "insufficient_disk" {
+		hwNoDisk := hw
+		hwNoDisk.DiskFreeBytes = nil
+		f := EvaluateArtifactFit(art, profile, hwNoDisk)
+		installedFit = &f
+	}
 	fitBackend, engine, ctx := cmp.Or(fit.Backend, "cpu"), cmp.Or(profile.Engine, "llama-cpp"), profile.EffectiveRecommendedContext()
 	urlStr, mirrorLabel, mirrorURL, homepage := ArtifactURLs(art)
 	psFam, psModel, device := "", "", hw.GPULabel
@@ -316,7 +330,8 @@ func evaluateVariant(art RawArtifact, profile RawProfile, evEntries []RawEvidenc
 		device = hw.cpuLabel
 	}
 	v := RecommendedVariant{
-		profileContext: ctx, measurements: evEntries, device: device,
+		installedProfileFit: installedFit, profileContext: ctx, profileEstimatedMem: profile.EstimatedMemBytes,
+		measurements: evEntries, device: device,
 		ID: art.ID, Title: art.Title, Summary: art.Summary, Note: art.Note, Format: art.Format,
 		Quantization: art.Quantization, Publisher: art.Publisher, Platform: art.Platform,
 		DownloadBytes: art.DownloadBytes, SHA256: art.SHA256, Engine: engine, RecommendedContext: ctx,
@@ -330,9 +345,28 @@ func evaluateVariant(art RawArtifact, profile RawProfile, evEntries []RawEvidenc
 	return v.ForRun(engine, fitBackend, ctx).WithHardwareBudget(hw)
 }
 
+func resolveBaseModelGroup(id string, knownIDs map[string]bool) string {
+	best := id
+	for other := range knownIDs {
+		if len(other) < len(best) && strings.HasPrefix(id, other+"-") {
+			best = other
+		}
+	}
+	return best
+}
+
+func spotlightBaseGroup(fam RecommendedModel, knownIDs map[string]bool) string {
+	if fam.baseGroup != "" {
+		return fam.baseGroup
+	}
+	return resolveBaseModelGroup(fam.ID, knownIDs)
+}
+
 func BuildSpotlight(families []RecommendedModel) Spotlight {
 	eligible := make([]RecommendedModel, 0, len(families))
+	knownIDs := make(map[string]bool, len(families))
 	for _, fam := range families {
+		knownIDs[fam.ID] = true
 		if fam.BestVariant.Fit.Level != FitIncompatible {
 			eligible = append(eligible, fam)
 		}
@@ -340,14 +374,18 @@ func BuildSpotlight(families []RecommendedModel) Spotlight {
 	if len(eligible) == 0 {
 		return Spotlight{SidePicks: []SpotlightPick{}}
 	}
-	used, primary, sidePicks := map[string]bool{eligible[0].ID: true}, SpotlightPick{Role: "primary", FamilyID: eligible[0].ID, ArtifactID: eligible[0].BestVariant.ID}, make([]SpotlightPick, 0, 3)
+	used := map[string]bool{eligible[0].ID: true}
+	usedGroups := map[string]bool{spotlightBaseGroup(eligible[0], knownIDs): true}
+	primary := SpotlightPick{Role: "primary", FamilyID: eligible[0].ID, ArtifactID: eligible[0].BestVariant.ID}
+	sidePicks := make([]SpotlightPick, 0, 3)
 	addPick := func(role string, fam RecommendedModel) {
 		used[fam.ID] = true
+		usedGroups[spotlightBaseGroup(fam, knownIDs)] = true
 		sidePicks = append(sidePicks, SpotlightPick{Role: role, FamilyID: fam.ID, ArtifactID: fam.BestVariant.ID})
 	}
 	pickRole := func(role string, pred func(RecommendedModel) bool) {
 		for _, fam := range eligible {
-			if !used[fam.ID] && pred(fam) {
+			if !used[fam.ID] && !usedGroups[spotlightBaseGroup(fam, knownIDs)] && pred(fam) {
 				addPick(role, fam)
 				return
 			}
@@ -358,6 +396,14 @@ func BuildSpotlight(families []RecommendedModel) Spotlight {
 	pickRole("stretch", func(f RecommendedModel) bool {
 		return f.BestVariant.Fit.Level == FitHybrid || slices.Contains(f.Intents, "quality")
 	})
+	for _, fam := range eligible {
+		if len(sidePicks) >= 3 {
+			break
+		}
+		if !used[fam.ID] && !usedGroups[spotlightBaseGroup(fam, knownIDs)] {
+			addPick("balanced", fam)
+		}
+	}
 	for _, fam := range eligible {
 		if len(sidePicks) >= 3 {
 			break
