@@ -2,8 +2,10 @@ package pages
 
 import (
 	"cmp"
+	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 	"weak"
 
 	s "github.com/egoist/mygo/style"
@@ -11,6 +13,42 @@ import (
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
+
+func formatShellCommandMultiline(args []string, win, placeholders bool) string {
+	mode := pick(win, 1, 0)
+	escaped := make([]string, len(args))
+	for i, a := range args {
+		escaped[i] = formatCommandToken(a, mode, placeholders)
+	}
+	if len(escaped) <= 2 {
+		return strings.Join(escaped, " ")
+	}
+	lines := make([]string, 0, len(escaped))
+	head, i := escaped[0], 1
+	baseBin := strings.ToLower(filepath.Base(strings.ReplaceAll(args[0], "\\", "/")))
+	if strings.HasPrefix(baseBin, "python") && i+1 < len(args) && args[i] == "-m" {
+		head += " " + escaped[i] + " " + escaped[i+1]
+		i += 2
+	} else if i < len(args) && !strings.HasPrefix(args[i], "-") {
+		head += " " + escaped[i]
+		i++
+	}
+	lines = append(lines, head)
+	for i < len(args) {
+		tok := args[i]
+		if strings.HasPrefix(tok, "-") && !strings.Contains(tok, "=") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			lines = append(lines, "  "+escaped[i]+" "+escaped[i+1])
+			i += 2
+			continue
+		}
+		lines = append(lines, "  "+escaped[i])
+		i++
+	}
+	if len(lines) == 1 {
+		return lines[0]
+	}
+	return strings.Join(lines, pick(win, " ^\n", " \\\n"))
+}
 
 type studioCodeBlockOptions struct {
 	Key        string
@@ -274,4 +312,28 @@ func renderStudioCommandStrip(opts studioCommandStripOptions) ui.Element {
 		renderStudioCodeCopyButton("strip-"+opts.Key, opts.CopyLabel, opts.CopyAria, cmd, opts.OnCopy)
 	})
 	return row
+}
+
+func renderStudioStreamCode(key, text, lang string, font ui.Font, lh float32, color s.Color, noWrap bool, buf *design.StreamBuffer) ui.Element {
+	dark := ui.Current() != nil && ui.Current().Theme().Dark
+	spans := highlightStudioCode(strings.ReplaceAll(text, "\t", "    "), lang, dark, color)
+	offs := make([]int, len(spans))
+	cursor := 0
+	for i, sp := range spans {
+		offs[i] = cursor
+		cursor += utf8.RuneCountInString(sp.Text)
+	}
+	return design.StreamRichText(design.StreamTextOptions{
+		Key:             key,
+		Spans:           spans,
+		SpanRuneOffsets: offs,
+		Font:            font,
+		LineHeight:      lh,
+		Color:           color,
+		Dark:            dark,
+		Reduced:         !design.MotionAnimated(),
+		NoWrap:          noWrap,
+		Selectable:      true,
+		Buffer:          buf,
+	})
 }

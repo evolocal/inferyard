@@ -986,7 +986,7 @@ func (w *viewState) engineLogDiagnosticsView() {
 						sc := ui.ScrollView().Key("engine-log-tail-scroll").TrackScroll(follow.scrollState()).Scrollbars(false).Style(wFill, style.MaxHeight(260)).Label(tr("dashboard.engine_log.tail_label"))
 						sc.Children(func() {
 							boxOf(func() {
-								design.StreamText(logBuf.VisibleText(), design.StreamTextOptions{Key: "engine-log-" + logPath, Font: ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, LineHeight: 1.55, Color: t.Color.FgPrimary, Dark: currentTheme().Dark, Reduced: !design.MotionAnimated(), Selectable: true, Buffer: logBuf})
+								renderStudioStreamCode("engine-log-"+logPath, logBuf.VisibleText(), "log", ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, 1.55, t.Color.FgPrimary, false, logBuf)
 							}, wFill, style.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX))
 						})
 						design.RenderOverlayScrollbars(logHost, sc, design.OverlayScrollbarOptions{Key: "engine-log-" + logPath, Scroll: follow.scrollState(), Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: bodyBg})

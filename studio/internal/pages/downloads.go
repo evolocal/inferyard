@@ -1565,9 +1565,11 @@ func (v *viewState) polystrataInstallLogSection(id, lp string, run bool) {
 			lh := ui.Column().Key("polystrata-log-host-"+id).Style(dlFill, s.Height(168)).Busy(st)
 			lh.Children(func() {
 				sc := ui.ScrollView().Key("polystrata-log-scroll-"+id).TrackScroll(fol.scrollState()).Scrollbars(false).Style(dlFill, dlGrow, s.MinHeight(0))
-				emT, sOpt := tr("downloads.polystrata.log.empty"), design.StreamTextOptions{Key: "polystrata-log-" + id, Font: ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, LineHeight: 1.55, Color: fg1, Dark: currentTheme().Dark, Reduced: !design.MotionAnimated(), Selectable: true, Buffer: buf}
+				emT, logFont := tr("downloads.polystrata.log.empty"), ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}
 				sc.Children(func() {
-					ui.Box().Style(dlFill, s.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(dlDo(func() { dlCapIf(sn == "", emT, fg3) }, func() { callIf(sn != "", func() { design.StreamText(buf.VisibleText(), sOpt) }) }))
+					ui.Box().Style(dlFill, s.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(dlDo(func() { dlCapIf(sn == "", emT, fg3) }, func() {
+						callIf(sn != "", func() { renderStudioStreamCode("polystrata-log-"+id, buf.VisibleText(), "log", logFont, 1.55, fg1, false, buf) })
+					}))
 				})
 				design.RenderOverlayScrollbars(lh, sc, design.OverlayScrollbarOptions{Key: "polystrata-log-" + id, Scroll: fol.scrollState(), Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: bodyBg})
 				ui.Show(fol.showJumpButton, func() { renderJumpToLatestPill("jump-polystrata-log-"+id, fol.jumpToLatest) })

@@ -361,9 +361,18 @@ func dismissGetterOnParentScroll(isOpen func() bool, onDismiss func()) {
 }
 func selectPopupWidthAttrs(trigger ui.Element, minPopupW, maxCapW float32) s.Attr {
 	size := ui.Current().Size()
+	var trigSize ui.Reader[ui.Size]
+	if trigger.Valid() {
+		trigSize = trigger.Size()
+	}
 	trigW := func() float32 {
 		if !trigger.Valid() {
 			return 0
+		}
+		if trigSize != nil {
+			if w := trigSize.Get().Width; w > 0 {
+				return w
+			}
 		}
 		return pick(trigger.LayoutBounds().W > 0, trigger.LayoutBounds().W, trigger.Bounds().W)
 	}
@@ -712,13 +721,17 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 			dismissGetterOnParentScroll(cb.Open, cb.Close)
 			cb.Popup(func(panel ui.Element) {
 				popupPad := t.Space.Inset.ControlY
-				dark, hc := c.Theme().Dark, c.Preferences().HighContrast
 				itemRadius := design.ConcentricRadius(t.Radius.Surface, popupPad)
-				panel.Style(wFill, s.Background(t.Color.Elevated), s.Radius(t.Radius.Surface),
-					border1(pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)),
-					design.FloatingMenuShadow(dark, hc),
-					s.MaxHeight(260), s.Padding(popupPad),
-					selectPopupWidthAttrs(cb.Input.Element, 260, 520))
+				panel.Style(s.Dynamic(func() s.Attr {
+					dt := design.TokensOf()
+					dark, hc := c.Theme().Dark, c.Preferences().HighContrast
+					return s.Of(
+						s.Background(dt.Color.Elevated), s.Radius(dt.Radius.Surface),
+						border1(pick(hc, dt.Color.BorderStrong, dt.Color.BorderDefault)),
+						design.FloatingMenuShadow(dark, hc),
+						s.MaxHeight(260), s.Padding(popupPad),
+					)
+				}), selectPopupWidthAttrs(cb.Input.Element, 260, 520))
 				bindPopupPanelLifecycle(panel, &activePanel, reopen, 260, func() {
 					menuVerticalFadeScroll("combo-"+spec.Name, 248, spec.Name, func() {
 						visible := ui.NewMemoFunc(func() []string {
@@ -743,7 +756,15 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 								}).Style(s.Pretty(true), s.TextColor(t.Color.FgSecondary), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY))
 							})
 							ui.For(visible, func(opt string) string { return opt }, func(opt string) {
-								item := cb.Item(opt).Label(opt).Style(wFill, s.MinHeight(t.Control.MD), s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), s.Radius(itemRadius), s.Hover(s.Background(t.Color.SurfaceHover)), s.Focused(s.Background(t.Color.SurfaceHover)), s.Checked(s.Background(t.Color.AccentSelection))).OnClick(func() { selSig.Set(opt) })
+								item := cb.Item(opt).Label(opt).Style(wFill, s.MinHeight(t.Control.MD), s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), s.Radius(itemRadius), s.Dynamic(func() s.Attr {
+									dt := design.TokensOf()
+									active := selSig.Get() == opt
+									return s.Of(
+										styleIf(active, s.Background(dt.Color.AccentSelection)),
+										s.Hover(s.Background(pick(active, dt.Color.AccentSelection, dt.Color.SurfaceHover))),
+										s.Focused(s.Background(pick(active, dt.Color.AccentSelection, dt.Color.SurfaceHover))),
+									)
+								})).OnClick(func() { selSig.Set(opt) })
 								guardElementPress(item)
 								var overflowed bool
 								item.Children(func() {
