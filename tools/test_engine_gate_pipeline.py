@@ -96,6 +96,7 @@ class TestArtifactCacheAndEnv(unittest.TestCase):
             self.assertIn(env["UV_LINK_MODE"], {"clone", "hardlink"})
             self.assertTrue(env["PIP_CACHE_DIR"].endswith("pip-cache"))
             self.assertTrue(env["HF_HUB_CACHE"].endswith("hf-cache"))
+            self.assertTrue(env["INFERYARD_ENGINE_ARCHIVE_CACHE_DIR"].endswith("artifacts"))
 
     def test_build_prepare_command_uses_cached_paths_only_for_supported_families(self) -> None:
         cat = load_catalog(DEFAULT_MANIFEST_PATH)
