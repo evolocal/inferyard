@@ -70,6 +70,8 @@ type (
 		QuantFormat                                       string `json:"quant_format,omitempty"`
 		PackFamily                                        string `json:"pack_family,omitempty"`
 		SourceURL                                         string `json:"source_url,omitempty"`
+		SourceKind                                        string `json:"source_kind,omitempty"`
+		SourceLabel                                       string `json:"source_label,omitempty"`
 		DeletePath                                        string `json:"delete_path,omitempty"`
 		Available, Deletable                              bool
 		CoveredPaths                                      []string `json:"-"`
@@ -101,7 +103,11 @@ type (
 		totalModelBytes            int64
 		diskFree                   *int64
 	}
-	SuggestedModelDir struct{ Label, Path string }
+	SuggestedModelDir struct {
+		Label, Path, Kind string
+		ModelCount        int
+		CountKnown        bool
+	}
 	AssetDeleteInfo   struct {
 		Kind, Name, TargetPath, Fingerprint, Scope string
 		ReclaimableBytes                           *int64
@@ -237,9 +243,13 @@ func (s *Service) registry() registryData {
 		data.modelError, data.scanIncomplete = assets.AssetsError, assets.AssetsError != nil
 		for _, m := range scanned.Models {
 			if p, err := canonical(m.Path); err == nil && filepath.IsAbs(p) && !hasKey(models, p) {
+				disp := ""
+				if trimmed := strings.TrimSpace(m.Name); trimmed != "" && (platforms.IsOllamaBlobPath(m.Path) || platforms.IsOllamaBlobPath(p) || isHFSnapshotPath(m.Path) || isHFSnapshotPath(p)) {
+					disp = trimmed
+				}
 				models[p], data.models = len(data.models), append(data.models, registryEntry{
-					path: p, rawPath: m.Path, source: l10n.TR(pickStr(m.Format == "directory", "core.registry.source.model_directory", "core.registry.source.local_model")),
-					model: ModelAsset{Name: filepath.Base(p), Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat, BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken, Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason)},
+					path: p, rawPath: m.Path, displayName: disp, source: l10n.TR(pickStr(m.Format == "directory", "core.registry.source.model_directory", "core.registry.source.local_model")),
+					model: ModelAsset{Name: cmp.Or(disp, filepath.Base(p)), Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat, BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken, Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason)},
 				})
 			}
 		}
@@ -433,9 +443,15 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 		ApplyDefaultEngineFlags(builtEng, data.settings.DefaultEngines, s.engineCheckStatesByPath())
 	})
 	protectedDataDirs, deletableModels, symlinkRefs := protectedPolystrataDataDirs(data.settings, s.paths, data.wsEngines), collectModelRoots(data.settings, s.paths, false), collectModelSymlinkRefs(data.modelRoots)
+	primaryModelsRoot := derivedModelsRoot(data.settings, s.paths)
+	var roModelRoots []string
+	if s.paths != nil {
+		roModelRoots = s.paths.ReadOnlyModels
+	}
 	wg.Wait()
 	for _, e := range data.models {
 		m := e.publicModel()
+		m.SourceKind, m.SourceLabel = ClassifyModelSource(e.path, primaryModelsRoot, data.settings.ExtraModelsRoots, roModelRoots)
 		if m.Format == "strata_pack" {
 			m.Deletable = isManagedPolystrataModelDeletable(e.rawPath, e.path, data.psScope, data.resultsRoot) && !isReadOnlyModelPath(e.rawPath, e.path, s.paths) && !isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
 		} else if isPathDeletableUnderRoots(e.rawPath, e.path, deletableModels, data.resultsRoot) && !isReadOnlyModelPath(e.rawPath, e.path, s.paths) {
@@ -1337,10 +1353,10 @@ func collectModelRoots(u UserSettings, paths *BoundPaths, includeReadOnly bool) 
 	if m := derivedModelsRoot(u, paths); m != nil {
 		add(*m, !includeReadOnly)
 	}
-	for _, extra := range u.ExtraModelsRoots {
-		add(extra, !includeReadOnly)
-	}
 	if includeReadOnly {
+		for _, extra := range u.ExtraModelsRoots {
+			add(extra, false)
+		}
 		for _, ro := range roRoots {
 			add(ro, false)
 		}
@@ -1393,26 +1409,6 @@ func protectedPolystrataDataDirs(u UserSettings, paths *BoundPaths, wsEnginesRoo
 	}
 	return out
 }
-func SuggestLocalModelDirs(existing []string) []SuggestedModelDir {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return nil
-	}
-	seen := map[string]bool{}
-	for _, raw := range existing {
-		if t := strings.TrimSpace(raw); t != "" {
-			seen[filepath.Clean(t)], seen[cleanOrCanonical(t)] = true, true
-		}
-	}
-	out := []SuggestedModelDir{}
-	for _, c := range []SuggestedModelDir{{"oMLX", filepath.Join(home, ".omlx", "models")}, {"Hugging Face", filepath.Join(home, ".cache", "huggingface", "hub")}, {"Ollama", filepath.Join(home, ".ollama", "models")}, {"~/models", filepath.Join(home, "models")}} {
-		if canon, ok := canonicalNonSymlinkDir(c.Path); ok && !seen[canon] {
-			seen[canon], out = true, append(out, SuggestedModelDir{c.Label, canon})
-		}
-	}
-	return out
-}
-
 func collectModelSymlinkRefs(modelRoots []string) (refs []modelSymlinkRef) {
 	seenRoots := map[string]bool{}
 	for _, rawRoot := range modelRoots {

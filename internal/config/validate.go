@@ -240,7 +240,7 @@ func validateLocalConfig(cfg map[string]any) error {
 			{cfg["definition"] == LocalConfigDefinition, "config.definition", "unsupported definition"},
 			{eng["adapter"] == LocalAdapter, "config.engine.adapter", "profile mismatch"},
 			{allowedKind, "config.model.kind", "engine/model kind mismatch"},
-			{kind != "gguf" || pathSuffixLower(localPath, false) == ".gguf", "config.model.local_path", "single GGUF required"},
+			{kind != "gguf" || IsGGUFPath(localPath), "config.model.local_path", "single GGUF required"},
 			{kind != "strata" || pathSuffixLower(localPath, false) == ".strata", "config.model.local_path", "single Strata model required"},
 			{kind != "ninfer" || pathSuffixLower(localPath, false) == ".ninfer", "config.model.local_path", "single NInfer container required"},
 			{isStrata == hasPSPath, "config.engine.polystrata_config_path", "polystrata_config_path is required for polystrata and strata only"},

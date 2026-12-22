@@ -62,7 +62,7 @@ func validateLabConfig(cfg map[string]any) error {
 		hasKeys(model, "config.model.", "required for a lab adapter", "kind", "bytes", "sha256"),
 		runChecks([]contractCheck{
 			{model["kind"] == expectedKind, "config.model.kind", "engine/asset kind mismatch"},
-			{pathSuffixLower(strAt(model, "local_path"), true) == suffix, "config.model.local_path", "engine/asset extension mismatch"},
+			{pathSuffixLower(strAt(model, "local_path"), true) == suffix || (suffix == ".gguf" && HasGGUFMagic(strAt(model, "local_path"))), "config.model.local_path", "engine/asset extension mismatch"},
 			{backend == "cpu" || backend == "cuda", "config.engine.backend", "Windows CPU/CUDA only"},
 		}),
 		hasKeys(eng, "config.engine.", "required for a lab adapter", "working_directory", "asset_manifest"),

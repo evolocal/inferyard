@@ -317,6 +317,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 			emitIf(len(reg.Models) > 0, func() {
 				keyRow("installed-models-search-wrap", t.Space.Rel.Tight, func() {
 					modelCardSearchControl("installed-models-search", &s.modelLibrary.installedQuery, tr("models.search.installed_placeholder"))
+					emitIf(!isRemote, func() { s.renderInstalledSourceSelect(reg.Models) })
 					s.renderInstalledEngineSelect(reg.Models)
 					s.renderEngineVersionFilterPill(s.modelLibrary.installedEngineName, s.withNotify(func() { s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = "", 0 }))
 				}, noShrink, maxFill, style.Wrap(true), collapseTransition())
@@ -335,6 +336,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 			s.renderRemoteStorageSummary(node, nodeAssetScan(node))
 		} else {
 			s.modelStorageAndRootsView()
+			s.renderInstalledExternalServicesBar()
 		}
 		keyCol("library-installed-models-results-"+node.Record.NodeID, t.Space.Rel.Group, func() {
 			if len(reg.Models) == 0 {
@@ -357,16 +359,17 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 				})
 			})
 			if len(filtered) == 0 {
-				filter, hasQuery := s.modelLibrary.normalizeInstalledEngineFilter(), strings.TrimSpace(s.modelLibrary.installedQuery) != ""
-				if filter == "all" {
+				filter, srcFilter, hasQuery := s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.normalizeInstalledSourceFilter(), strings.TrimSpace(s.modelLibrary.installedQuery) != ""
+				if filter == "all" && srcFilter == installedSourceAll {
 					modelCardSearchNoMatch(s.withNotify(func() { s.modelLibrary.installedQuery = "" }))
 					return
 				}
 				name, clearAll := cmp.Or(s.modelLibrary.installedEngineName, engineFamilyTitle(filter, filter)), s.withNotify(func() {
-					s.modelLibrary.installedQuery, s.modelLibrary.installedLastQuery, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = "", "", "all", "", 0
+					s.modelLibrary.installedQuery, s.modelLibrary.installedLastQuery, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter, s.modelLibrary.installedPage = "", "", "all", "", installedSourceAll, 0
 				})
+				emptyTitle := pick(filter != "all", trf("models.installed.engine.no_matches", "name", name), tr("models.source.no_matches"))
 				emptyGuideCard(emptyGuideOptions{
-					Icon: remixicon.FileSearch, Title: trf("models.installed.engine.no_matches", "name", name), Surface: emptySunken, Description: pick(hasQuery, tr("models.search.no_match_desc"), ""),
+					Icon: remixicon.FileSearch, Title: emptyTitle, Surface: emptySunken, Description: pick(hasQuery, tr("models.search.no_match_desc"), ""),
 					Action: func() {
 						hWrapCenter(t.Space.Rel.Tight, func() {
 							emitIf(hasQuery, func() {
@@ -384,7 +387,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 			pageSize := modelCardPageSize(cols)
 			s.focusInstalledModelPage(filtered, pageSize)
 			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, pageSize)
-			engines, scopeKey := s.modelEngineInventory(reg.Engines), fmt.Sprintf("%s|%s|%s|%s", node.Record.NodeID, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, strings.TrimSpace(s.modelLibrary.installedQuery))
+			engines, scopeKey := s.modelEngineInventory(reg.Engines), fmt.Sprintf("%s|%s|%s|%s|%s", node.Record.NodeID, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter, strings.TrimSpace(s.modelLibrary.installedQuery))
 			renderPaginatedModelGrid(paginatedModelGridOpts{key: "library-installed-models-grid", scopeKey: scopeKey, cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages}, func() {
 				for _, m := range pageItems {
 					pick(isRemote, func() { s.remoteInstalledModelCard(node, engines, m, pending) }, func() { s.installedModelCard(m, engines, pending) })()
@@ -456,6 +459,8 @@ func (s *viewState) enginesPageView() {
 		if isRemote {
 			s.renderRemoteEnginesCatalog(node, nodeAssetScan(node))
 		} else {
+			s.renderDiscoveredLocalEnginesSection(reg)
+			s.renderExternalAppsSection(reg)
 			s.downloadsEnginesTab()
 		}
 	})

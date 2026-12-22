@@ -100,5 +100,18 @@
   "engine.wizard.submit_visible": "生成并注册引擎",
   "engine.wizard.toast.registered": "已生成并注册本地引擎",
   "engine.wizard.working_dir": "工作目录（可选）",
-  "engine.wizard.working_dir_desc": "留空默认使用可执行文件所在目录。"
+  "engine.wizard.working_dir_desc": "留空默认使用可执行文件所在目录。",
+  "engines.discovered.heading": "本机发现的可关联引擎",
+  "engines.discovered.link": "关联",
+  "engines.discovered.link_label": "关联本机引擎 · {label}",
+  "engines.discovered.refresh": "重新探测本机引擎",
+  "engines.external_apps.heading": "本机外部推理应用",
+  "engines.external_apps.running": "运行中",
+  "engines.external_apps.installed": "已安装",
+  "engines.external_apps.models_count": "{count} 个模型",
+  "engines.external_apps.view_service": "查看服务",
+  "engines.external_apps.mount_dir": "挂载模型目录",
+  "engines.external_apps.mount_dir_count": "挂载模型目录（{count}）",
+  "engines.external_apps.view_models": "查看模型",
+  "engines.external_apps.mounted": "已挂载模型目录"
 }
