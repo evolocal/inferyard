@@ -248,9 +248,11 @@ def verify_manifest_upgrade(
     return violations
 
 
-def render_pr_body(report: PromotionReport) -> str:
-    """Render concise English Markdown PR description summarizing promotions and blocks."""
+def render_pr_body(report: PromotionReport, *, heal_notes: str = "") -> str:
+    """Render concise English Markdown PR description summarizing promotions, fixes, and blocks."""
     lines = ["## Why", "", "Promote upstream engine releases verified by the InferYard integration gate.", ""]
+    if heal_notes.strip():
+        lines.extend(["## Compatibility Fixes (Auto-Healed)", "", heal_notes.strip(), ""])
     if report.promoted:
         lines.extend(["## What changed", "", "| Track | Family | Previous | Verified Candidate | Targets |", "| --- | --- | --- | --- | --- |"])
         for p in report.promoted:
@@ -301,6 +303,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--attestations", type=Path, nargs="*", default=[], help="Attestation JSON files or directories")
     p.add_argument("--write-out", type=Path, default=None, help="Write merged promoted verified.json")
     p.add_argument("--pr-body-out", type=Path, default=None, help="Write English Markdown PR description")
+    p.add_argument("--heal-notes", type=Path, default=None, help="Optional Markdown notes describing auto-healed compatibility fixes")
     p.add_argument("--max-age-days", type=int, default=7, help="Maximum attestation age in days")
     p.add_argument("--open-pr", action="store_true", help="Create branch, commit, push, and open PR if promoted")
     p.add_argument("--verify-manifest", type=Path, default=None, help="Verify a PR engines/verified.json against base")
@@ -341,7 +344,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         out_path.write_text(json.dumps(report.merged_catalog.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if args.pr_body_out is not None:
         args.pr_body_out.parent.mkdir(parents=True, exist_ok=True)
-        args.pr_body_out.write_text(render_pr_body(report), encoding="utf-8")
+        notes_text = args.heal_notes.read_text(encoding="utf-8") if args.heal_notes is not None and args.heal_notes.is_file() else ""
+        args.pr_body_out.write_text(render_pr_body(report, heal_notes=notes_text), encoding="utf-8")
 
     for p_track in report.promoted:
         print(f"[PROMOTED] {p_track.track}: {p_track.old_version} -> {p_track.new_version}")

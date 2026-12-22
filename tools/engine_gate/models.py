@@ -371,14 +371,20 @@ class EngineRunResult:
     reason: str = ""
     attestation: Attestation | None = None
     stages: tuple[StageOutcome, ...] = ()
+    diagnosis: dict[str, JsonData] | None = None
+    attempts: int = 1
 
     def to_dict(self) -> dict[str, JsonData]:
-        return {
+        out: dict[str, JsonData] = {
             "track": self.track, "family": self.family, "version": self.version,
             "target": self.target, "status": self.status, "exit_code": self.exit_code,
-            "reason": self.reason, "stages": [s.to_dict() for s in self.stages],
+            "reason": self.reason, "attempts": self.attempts,
+            "stages": [s.to_dict() for s in self.stages],
             "attestation": self.attestation.to_file_dict() if self.attestation is not None else None,
         }
+        if self.diagnosis is not None:
+            out["diagnosis"] = self.diagnosis
+        return out
 
 
 @dataclass(frozen=True)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .contract import ContractOptions, run_engine_contract
+from .diagnose import FailureDiagnosis, classify_failure, redact_text
 from .discover import discover_candidates
 from .engines import (
     EnginePlan,
@@ -11,6 +12,7 @@ from .engines import (
     build_prepare_command,
     plan_track_runs,
 )
+from .healer import HealPlan, HealTask, build_heal_plan, render_heal_markdown, report_blocked_issues
 from .manifest import (
     ManifestError,
     check_host_lock,
@@ -69,6 +71,9 @@ __all__ = [
     "ContractOptions",
     "EnginePlan",
     "EngineRunResult",
+    "FailureDiagnosis",
+    "HealPlan",
+    "HealTask",
     "HostCapabilities",
     "JsonData",
     "LaunchSpec",
@@ -81,9 +86,11 @@ __all__ = [
     "UpstreamSpec",
     "VerificationSpec",
     "VerifiedCatalog",
+    "build_heal_plan",
     "build_launch_spec",
     "build_prepare_command",
     "check_host_lock",
+    "classify_failure",
     "detect_host_capabilities",
     "discover_candidates",
     "evaluate_promotion",
@@ -91,7 +98,10 @@ __all__ = [
     "load_catalog",
     "parse_catalog",
     "plan_track_runs",
+    "redact_text",
+    "render_heal_markdown",
     "render_pr_body",
+    "report_blocked_issues",
     "resolve_builds_for_host",
     "run_engine_contract",
     "verify_manifest_upgrade",

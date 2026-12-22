@@ -213,6 +213,10 @@ run = "python tools/engine_gate/discover.py --base engines/verified.json"
 description = "Evaluate fail-closed engine gate attestations and promote verified upgrades"
 run = "python tools/engine_gate/promote.py"
 
+[tasks."test:engine-gate:heal-plan"]
+description = "Triage engine gate failures into promote, auto-heal fix tasks, and deduplicated upstream blocks"
+run = "python tools/engine_gate/healer.py"
+
 [tasks."check:r2-budget"]
 description = "Audit account-wide Cloudflare R2 total storage across all buckets against 7.5 GB soft / 9.0 GB hard gate"
 run = "python tools/r2_account_budget.py"

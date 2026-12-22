@@ -33,6 +33,7 @@ from .contract_stages import (
     run_vlm_check,
     verify_mlx_joint_imports,
 )
+from .diagnose import capture_failure_diagnostics, is_retryable_failure
 from .engines import (
     EnginePlan,
     LaunchSpec,
@@ -69,6 +70,9 @@ class ContractOptions:
     skip_benchmark: bool = False
     with_vlm: bool = False
     keep_workdir: bool = False
+    diagnostics_dir: Path | None = None
+    manifest_hint: str = "engines/verified.json"
+    retries: int = 0
     prepare_timeout_s: float = 1800.0
     health_timeout_s: float = 180.0
     inference_timeout_s: float = 120.0
@@ -90,7 +94,38 @@ def run_engine_contract(
     launch_builder: LaunchBuilder | None = None,
     prepare_cmd_builder: PrepareBuilder | None = None,
 ) -> EngineRunResult:
-    """Execute the full 5-stage isolated integration contract for a single EnginePlan."""
+    """Execute the 5-stage contract with optional transient-only retries and failure diagnostics."""
+    max_attempts = max(1, 1 + max(0, options.retries))
+    last_result: EngineRunResult | None = None
+    for attempt in range(1, max_attempts + 1):
+        res = _run_engine_contract_once(
+            catalog, plan, host, options, attempt=attempt,
+            model_resolver=model_resolver, launch_builder=launch_builder, prepare_cmd_builder=prepare_cmd_builder,
+        )
+        last_result = res
+        if res.status == STATUS_PASS or attempt >= max_attempts:
+            return res
+        diag = res.diagnosis or {}
+        failed_stage = str(diag.get("failed_stage") or "")
+        log_tail = str(diag.get("server_log_tail") or "")
+        if not is_retryable_failure(failed_stage, res.reason, log_tail):
+            return res
+    assert last_result is not None
+    return last_result
+
+
+def _run_engine_contract_once(
+    catalog: VerifiedCatalog,
+    plan: EnginePlan,
+    host: HostCapabilities,
+    options: ContractOptions,
+    *,
+    attempt: int = 1,
+    model_resolver: ModelResolver | None = None,
+    launch_builder: LaunchBuilder | None = None,
+    prepare_cmd_builder: PrepareBuilder | None = None,
+) -> EngineRunResult:
+    """Execute a single isolated 5-stage contract attempt."""
     total_started = time.perf_counter()
     work_dir = Path(tempfile.mkdtemp(prefix=f"inferyard-gate-{plan.track}-{format_target_slug(plan.target)}-"))
     engine_dir, data_dir, log_path = work_dir / "engine", work_dir / "data", work_dir / "server.log"
@@ -101,6 +136,8 @@ def run_engine_contract(
     port: int | None = None
     tok_per_sec: float | None = None
     failure_reason = ""
+    failed_stage = ""
+    diagnosis_dict: dict[str, JsonData] | None = None
 
     try:
         # Stage 1: prepare
@@ -137,7 +174,7 @@ def run_engine_contract(
             )
             stages.append(StageOutcome("prepare", STATUS_PASS, time.perf_counter() - t0, "prepared", prep_metrics))
         except _STAGE_ERRORS as exc:
-            failure_reason = f"prepare: {exc}"
+            failed_stage, failure_reason = "prepare", f"prepare: {exc}"
             stages.append(StageOutcome("prepare", STATUS_FAIL, time.perf_counter() - t0, str(exc)))
             raise _StageFailed(failure_reason) from exc
 
@@ -170,7 +207,7 @@ def run_engine_contract(
             served_model = poll_server_ready(base_url, server_proc, log_path, options.health_timeout_s, launch.served_model)
             stages.append(StageOutcome("start_health", STATUS_PASS, time.perf_counter() - t0, f"healthy on {base_url}", {"port": port, "served_model": served_model}))
         except _STAGE_ERRORS as exc:
-            failure_reason = f"start_health: {exc}"
+            failed_stage, failure_reason = "start_health", f"start_health: {exc}"
             stages.append(StageOutcome("start_health", STATUS_FAIL, time.perf_counter() - t0, str(exc)))
             raise _StageFailed(failure_reason) from exc
 
@@ -195,7 +232,7 @@ def run_engine_contract(
                 )
             stages.append(StageOutcome("inference", STATUS_PASS, time.perf_counter() - t0, f"reply={reply_text[:48]!r}", {"tok_per_sec": round(tok_per_sec, 3)}))
         except _STAGE_ERRORS as exc:
-            failure_reason = f"inference: {exc}"
+            failed_stage, failure_reason = "inference", f"inference: {exc}"
             if plan.supports_vlm_check and "vlm_check" not in extra_stages:
                 extra_stages["vlm_check"] = STATUS_FAIL
             stages.append(StageOutcome("inference", STATUS_FAIL, time.perf_counter() - t0, str(exc)))
@@ -222,13 +259,13 @@ def run_engine_contract(
                     )
                 stages.append(StageOutcome("mini_benchmark", STATUS_PASS, time.perf_counter() - t0, "verified", bench_metrics))
             except _STAGE_ERRORS as exc:
-                failure_reason = f"mini_benchmark: {exc}"
+                failed_stage, failure_reason = "mini_benchmark", f"mini_benchmark: {exc}"
                 stages.append(StageOutcome("mini_benchmark", STATUS_FAIL, time.perf_counter() - t0, str(exc)))
                 raise _StageFailed(failure_reason) from exc
     except _StageFailed as exc:
         failure_reason = failure_reason or str(exc)
     finally:
-        # Stage 5: teardown (always runs)
+        # Stage 5: teardown (always runs; capture failure diagnostics BEFORE deleting work_dir)
         t0 = time.perf_counter()
         teardown_errors: list[str] = []
         if server_proc is not None:
@@ -241,16 +278,26 @@ def run_engine_contract(
                 time.sleep(0.1)
             if port_is_open("127.0.0.1", port):
                 teardown_errors.append(f"port {port} still open after server teardown")
+        if teardown_errors:
+            td_msg = "; ".join(teardown_errors)
+            stages.append(StageOutcome("teardown", STATUS_FAIL, time.perf_counter() - t0, td_msg))
+            if not failed_stage:
+                failed_stage = "teardown"
+            failure_reason = failure_reason or f"teardown: {td_msg}"
+        else:
+            stages.append(StageOutcome("teardown", STATUS_PASS, time.perf_counter() - t0, "clean"))
+        if failure_reason:
+            diag = capture_failure_diagnostics(
+                diagnostics_dir=options.diagnostics_dir,
+                track=plan.track, family=plan.family, version=plan.version, target=plan.target,
+                failed_stage=failed_stage or "unknown", reason=failure_reason,
+                work_dir=work_dir, log_path=log_path, manifest_hint=options.manifest_hint,
+            )
+            diagnosis_dict = diag.to_dict()
         if plan.cleanup_large_extract and engine_dir.exists():
             shutil.rmtree(engine_dir, ignore_errors=True)
         if not options.keep_workdir:
             shutil.rmtree(work_dir, ignore_errors=True)
-        if teardown_errors:
-            td_msg = "; ".join(teardown_errors)
-            stages.append(StageOutcome("teardown", STATUS_FAIL, time.perf_counter() - t0, td_msg))
-            failure_reason = failure_reason or f"teardown: {td_msg}"
-        else:
-            stages.append(StageOutcome("teardown", STATUS_PASS, time.perf_counter() - t0, "clean"))
 
     stage_map = {s.stage: s.status for s in stages}
     for req in REQUIRED_STAGES:
@@ -274,4 +321,5 @@ def run_engine_contract(
         track=plan.track, family=plan.family, version=plan.version, target=plan.target,
         status=overall_status, exit_code=EXIT_PASS if passed_all else EXIT_FAIL,
         reason=failure_reason, attestation=attestation, stages=tuple(stages),
+        diagnosis=diagnosis_dict, attempts=attempt,
     )

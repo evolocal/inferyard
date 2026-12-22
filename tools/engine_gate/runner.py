@@ -139,6 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--track", action="append", default=[], help="Track ID filter")
     p.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST_PATH, help="Catalog JSON path")
     p.add_argument("--attestation-dir", type=Path, default=None, help="Directory to write attestation JSONs")
+    p.add_argument("--diagnostics-dir", type=Path, default=None, help="Directory to persist redacted failure diagnostic bundles")
+    p.add_argument("--retries", type=int, default=0, help="Transient-failure retry count per track (default 0)")
     p.add_argument("--cache-dir", type=Path, default=None, help="Shared model cache directory")
     p.add_argument("--summary-json", type=Path, default=None, help="Path to write JSON summary report")
     p.add_argument("--inferyard-bin", type=Path, default=None, help="Prebuilt inferyard CLI binary")
@@ -208,7 +210,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         inferyard_bin = resolve_inferyard_binary(args.inferyard_bin, bin_work_dir, repo_root=REPO_ROOT)
         opts = ContractOptions(
             inferyard_bin=inferyard_bin, cache_dir=cache_dir,
-            skip_benchmark=bool(args.skip_benchmark), with_vlm=bool(args.with_vlm), repo_root=REPO_ROOT,
+            skip_benchmark=bool(args.skip_benchmark), with_vlm=bool(args.with_vlm),
+            diagnostics_dir=args.diagnostics_dir.resolve() if args.diagnostics_dir is not None else None,
+            manifest_hint=str(args.manifest), retries=max(0, int(args.retries)),
+            repo_root=REPO_ROOT,
         )
         for plan in plans:
             print(f"\n==> [{plan.track}] target={plan.target} version={plan.version}", flush=True)

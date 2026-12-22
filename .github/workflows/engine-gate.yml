@@ -6,7 +6,7 @@ on:
       - "engines/verified.json"
       - "schemas/engine_verified.schema.json"
       - "tools/engine_gate/**"
-      - "tools/test_engine_gate.py"
+      - "tools/test_engine_gate*.py"
       - ".github/workflows/engine-gate.yml"
   workflow_dispatch:
     inputs:
@@ -78,11 +78,11 @@ jobs:
           --target-version py315
           --line-length 100
           --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE
-          tools/engine_gate tools/test_engine_gate.py
+          tools/engine_gate tools/test_engine_gate.py tools/test_engine_gate_heal.py
 
       - name: Run offline unit tests
         shell: bash
-        run: mise exec -- python -m unittest -v tools/test_engine_gate.py
+        run: mise exec -- python -m unittest -v tools/test_engine_gate.py tools/test_engine_gate_heal.py
 
       - name: Verify PR upgrades to engines/verified.json carry valid attestations
         if: github.event_name == 'pull_request'
@@ -158,6 +158,8 @@ jobs:
               --manifest "${manifest_arg}" \
               --cache-dir /tmp/inferyard-gate-cache \
               --attestation-dir /tmp/attestations \
+              --diagnostics-dir /tmp/attestations/diagnostics \
+              --retries 1 \
               --summary-json /tmp/attestations/summary.json
           else
             mise exec -- python tools/engine_gate/runner.py \
@@ -165,8 +167,24 @@ jobs:
               --manifest "${manifest_arg}" \
               --cache-dir /tmp/inferyard-gate-cache \
               --attestation-dir /tmp/attestations \
+              --diagnostics-dir /tmp/attestations/diagnostics \
+              --retries 1 \
               --summary-json /tmp/attestations/summary.json
           fi
+
+      - name: Build self-healing triage plan on failure
+        if: failure()
+        shell: bash
+        env:
+          INPUT_MANIFEST: ${{ inputs.manifest || 'engines/verified.json' }}
+        run: |
+          mise exec -- python tools/engine_gate/healer.py \
+            --base engines/verified.json \
+            --candidate "${INPUT_MANIFEST}" \
+            --attestations /tmp/attestations \
+            --diagnostics /tmp/attestations/diagnostics \
+            --out-json /tmp/attestations/heal-plan.json \
+            --out-md /tmp/attestations/heal-plan.md || true
 
       - name: Upload attestation artifacts
         if: always()
