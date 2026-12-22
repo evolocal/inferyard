@@ -105,7 +105,7 @@ class ReleaseCandidateTests(unittest.TestCase):
                 self.assertEqual(env.get("CGO_ENABLED"), "0")
 
             verified = rc.verify_candidate_dir(out, expect_commit=_TEST_COMMIT[:10])
-            self.assertEqual(verified["verified_count"], 10)
+            self.assertEqual(verified["verified_count"], 6 + len(rc.SMOKE_SCRIPT_RELPATHS))
             self.assertEqual(verified["source_commit"], _TEST_COMMIT)
 
     def test_verify_candidate_partial_tamper_and_commit_mismatch(self) -> None:
@@ -174,7 +174,8 @@ class ReleaseCandidateTests(unittest.TestCase):
                 root, out, repo="evolocal/inferyard", run_id="999", expect_commit=_TEST_COMMIT, runner=fake_gh
             )
             self.assertEqual(summary["verified_count"], 1)
-            self.assertEqual(len(summary["staged_scripts"]), 4)
+            self.assertEqual(len(summary["staged_scripts"]), len(rc.SMOKE_SCRIPT_RELPATHS))
+            self.assertIn("scripts/release_gate_peer.py", summary["staged_scripts"])
             self.assertTrue((out / "scripts/SHA256SUMS").is_file())
             self.assertIn("release-candidate", seen_cmds[0])
 

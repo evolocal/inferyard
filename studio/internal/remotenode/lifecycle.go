@@ -532,7 +532,12 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 			waitCtx, cancelWait := context.WithTimeout(ctx, durationOr(opts.Timeout, defaultJoinTimeout))
 			waitErr := tsSess.WaitConnected(waitCtx)
 			cancelWait()
-			checkPair(waitErr, "tsnet_login_timeout", "timed out waiting for embedded Tailscale connection")
+			if waitErr != nil {
+				if errors.Is(waitErr, context.DeadlineExceeded) || errors.Is(waitErr, context.Canceled) {
+					checkPair(waitErr, "tsnet_login_timeout", "timed out waiting for embedded Tailscale connection")
+				}
+				checkPair(waitErr, "tsnet_login_failed", "")
+			}
 			dialFn = tsSess.Dial
 		} else if len(opts.Hubs) == 0 {
 			disc, dErr := DiscoverHubLAN(ctx, code, DiscoverOptions{Port: opts.DiscoverPort, Timeout: opts.DiscoverTimeout, Targets: opts.DiscoverTargets})

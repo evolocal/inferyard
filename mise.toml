@@ -181,6 +181,10 @@ run = "python tools/regress_hardware.py"
 description = "L4: Build, fetch from CI, verify, or serve a pre-release 3-platform candidate bundle"
 run = "python tools/release_candidate.py"
 
+[tasks."tsnet:mint-key"]
+description = "L4: Store Tailscale OAuth client credentials or mint short-lived ephemeral tsnet auth keys"
+run = "python tools/mint_tsnet_key.py"
+
 [tasks."test:release:r2-smoke"]
 description = "L4: Verify published R2 latest.json manifest, 3-platform Studio/CLI assets, SHA256SUMS, installers, and GitHub fallback"
 run = "python tools/release_r2_smoke.py"
