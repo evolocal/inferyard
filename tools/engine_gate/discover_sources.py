@@ -149,7 +149,9 @@ def discover_github_release(
         if resolved is None:
             return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, new_version, False, f"missing sha256 digest for {matched.get('name')}")
         fname, dl_url = str(matched["name"]), str(matched["browser_download_url"])
-        updated_art = replace(build.artifacts[0], release_id=new_rel_id, version=new_version, filename=fname, url=dl_url, sha256=resolved[0], bytes=resolved[1])
+        art0 = build.artifacts[0]
+        art_label = art0.label.replace(rel.version, new_version) if art0.label and rel.version in art0.label else art0.label
+        updated_art = replace(art0, release_id=new_rel_id, label=art_label, version=new_version, filename=fname, url=dl_url, sha256=resolved[0], bytes=resolved[1])
         feed_url = f"https://github.com/{rel.upstream.repo}/releases/download/{tag}/strata-feed.json" if rel.family == "strata" else build.feed_url
         title = build.title.replace(rel.version, new_version) if build.title and rel.version in build.title else build.title
         new_builds.append(replace(build, title=title, artifacts=(updated_art,), feed_url=feed_url))
@@ -163,7 +165,8 @@ def discover_github_release(
             return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, new_version, False, "source archive hash requires download")
         src_url = f"https://github.com/{rel.upstream.repo}/archive/refs/tags/{tag}.tar.gz"
         src_sha, src_bytes = hash_downloader(src_url, headers)
-        new_source = replace(rel.source, release_id=new_rel_id, version=new_version, filename=f"{tag}.tar.gz", url=src_url, sha256=src_sha.lower(), bytes=src_bytes, commit="")
+        src_label = rel.source.label.replace(rel.version, new_version) if rel.source.label and rel.version in rel.source.label else rel.source.label
+        new_source = replace(rel.source, release_id=new_rel_id, label=src_label, version=new_version, filename=f"{tag}.tar.gz", url=src_url, sha256=src_sha.lower(), bytes=src_bytes, commit="")
         added_assets.append(f"{tag}.tar.gz")
 
     feed_base = f"https://github.com/{rel.upstream.repo}/releases/download/{tag}" if rel.feed_base_url else ""

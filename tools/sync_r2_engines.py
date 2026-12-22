@@ -9,6 +9,7 @@ import json
 import re
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -258,16 +259,23 @@ def _default_downloader(url: str, dest: Path) -> tuple[str, int]:
         raise EngineSyncError(f"failed to download {clean_url}: {exc}") from exc
     return hasher.hexdigest(), total
 
+_TRANSIENT_UPLOAD_ERRORS = ("invalidpart", "slowdown", "internalerror", "serviceunavailable", "requesttimeout", "connection reset", "broken pipe", "timed out")
+
 def _upload_file(
-    src: Path, *, bucket: str, key: str, endpoint_url: str, content_type: str, cache_control: str, runner: budget.Runner
+    src: Path, *, bucket: str, key: str, endpoint_url: str, content_type: str, cache_control: str,
+    runner: budget.Runner, max_attempts: int = 3, sleep_fn: Callable[[float], None] = time.sleep,
 ) -> None:
     target = f"s3://{bucket}/{key}"
-    res = runner([
-        "aws", "s3", "cp", str(src), target, "--endpoint-url", endpoint_url,
-        "--content-type", content_type, "--cache-control", cache_control, "--no-progress",
-    ])
-    if res.returncode != 0:
-        raise EngineSyncError(f"failed to upload {src.name} to {target}: {(res.stderr or res.stdout or '').strip()}")
+    cmd = ["aws", "s3", "cp", str(src), target, "--endpoint-url", endpoint_url, "--content-type", content_type, "--cache-control", cache_control, "--no-progress"]
+    for attempt in range(1, max(1, max_attempts) + 1):
+        res = runner(cmd)
+        if res.returncode == 0:
+            return
+        err_text = (res.stderr or res.stdout or "").strip()
+        if attempt < max_attempts and any(tok in err_text.lower() for tok in _TRANSIENT_UPLOAD_ERRORS):
+            sleep_fn(2.0 * attempt)
+            continue
+        raise EngineSyncError(f"failed to upload {src.name} to {target}: {err_text}")
 
 def _classify_orphans(
     existing_blobs: list[budget.S3Object], desired_keys: set[str],

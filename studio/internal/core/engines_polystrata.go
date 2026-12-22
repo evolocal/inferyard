@@ -628,7 +628,7 @@ func hasPolystrataRuntimeReceipt(dir string) bool {
 func readPolystrataReceiptVersion(dir string) string {
 	if src, _, ok := readPolystrataRuntimeReceipt(dir); !ok || src == "" {
 		return ""
-	} else if src == polystrataDefaultSourceURL || strings.Contains(src, provisioning.PolystrataPinnedCommit) {
+	} else if src == polystrataDefaultSourceURL || (provisioning.PolystrataPinnedCommit != "" && strings.Contains(src, provisioning.PolystrataPinnedCommit)) {
 		return polystrataPinnedTag
 	} else if m := polystrataArchiveTagPattern.FindStringSubmatch(src); len(m) >= 2 {
 		if _, ok := version.ParseSemverVersion(strings.TrimSpace(m[1])); ok {

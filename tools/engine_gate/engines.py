@@ -239,12 +239,20 @@ def resolve_model_fixture(
         return dst
 
     if plan.model_kind in {"strata", "polystrata"}:
-        for cfg in sorted(cache_dir.rglob("strata-*.json")):
+        fam_cache = cache_dir / plan.model_kind
+        if fam_cache.is_dir():
+            for cfg in sorted(fam_cache.rglob("strata-*.json")):
+                if cfg.is_file():
+                    return cfg
+            for gguf in sorted(fam_cache.rglob("*.gguf")):
+                if gguf.is_file():
+                    return gguf
+        for cfg in sorted(cache_dir.glob("strata-*.json")):
             if cfg.is_file():
                 return cfg
         raise FileNotFoundError(
             f"{plan.family} requires a model fixture: set {plan.model_env_var} "
-            "to a compatible strata-*.json config or supported MoE GGUF (or place strata-*.json under --cache-dir)"
+            f"to a compatible strata-*.json config or supported MoE GGUF (or place it under --cache-dir/{plan.model_kind}/)"
         )
 
     if plan.model_kind == "ninfer":

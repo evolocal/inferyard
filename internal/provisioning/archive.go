@@ -45,13 +45,17 @@ type (
 		ctx context.Context
 		r   io.Reader
 	}
-	pathCollisionSet   struct{ dirs, files map[string]string }
+	pathCollisionSet struct {
+		dirs, files   map[string]string
+		caseSensitive bool
+	}
 	archiveExtractOpts struct {
-		stripRoot  func([]string) string
-		isReserved func(string) bool
-		validate   func(map[string]bool) error
-		forceExec  map[string]bool
-		postStage  func(publishDir string) error
+		stripRoot          func([]string) string
+		isReserved         func(string) bool
+		validate           func(map[string]bool) error
+		forceExec          map[string]bool
+		postStage          func(publishDir string) error
+		allowCaseSensitive bool
 	}
 )
 
@@ -83,17 +87,32 @@ func SafeArchiveMember(name string, directory bool) (string, error) {
 	}
 	return clean, nil
 }
+func isCaseInsensitiveDir(dir string) bool {
+	p1, p2 := filepath.Join(dir, ".iy-case-probe-a"), filepath.Join(dir, ".iy-case-probe-A")
+	f, err := os.OpenFile(p1, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return true
+	}
+	_ = f.Close()
+	defer os.Remove(p1)
+	_, statErr := os.Lstat(p2)
+	return statErr == nil
+}
 func (t *pathCollisionSet) record(safeName string, isDir bool) error {
+	keyOf := foldCase
+	if t.caseSensitive {
+		keyOf = func(s string) string { return s }
+	}
 	parts := strings.Split(safeName, "/")
 	for i := 1; i < len(parts); i++ {
 		p := strings.Join(parts[:i], "/")
-		k := foldCase(p)
+		k := keyOf(p)
 		if t.files[k] != "" || (t.dirs[k] != "" && t.dirs[k] != p) {
 			return prepErr("unsafe_archive_entry")
 		}
 		t.dirs[k] = p
 	}
-	k := foldCase(safeName)
+	k := keyOf(safeName)
 	if (isDir && (t.files[k] != "" || (t.dirs[k] != "" && t.dirs[k] != safeName))) || (!isDir && (t.dirs[k] != "" || t.files[k] != "")) {
 		return prepErr("unsafe_archive_entry")
 	}
@@ -105,7 +124,7 @@ func openZipEntries(archivePath, openErrReason string) (*zip.ReadCloser, map[str
 	if err != nil {
 		return nil, nil, prepErr(openErrReason)
 	}
-	entries, seen := make(map[string]*zip.File, len(zr.File)), pathCollisionSet{map[string]string{}, map[string]string{}}
+	entries, seen := make(map[string]*zip.File, len(zr.File)), pathCollisionSet{dirs: map[string]string{}, files: map[string]string{}}
 	for _, f := range zr.File {
 		isDir := strings.HasSuffix(f.Name, "/")
 		name, err := SafeArchiveMember(f.Name, isDir)
@@ -246,7 +265,12 @@ func extractArchive(ctx context.Context, archivePath, outDir, kind string, opts 
 	return publishStagedDirectory(publishDir, finalOut)
 }
 func extractTarInto(ctx context.Context, archivePath string, root *os.Root, rawDir string, opts archiveExtractOpts) (string, error) {
-	seen, rawFiles := pathCollisionSet{map[string]string{}, map[string]string{}}, map[string]bool{}
+	seen := pathCollisionSet{
+		dirs:          map[string]string{},
+		files:         map[string]string{},
+		caseSensitive: opts.allowCaseSensitive && runtime.GOOS == "linux" && !isCaseInsensitiveDir(rawDir),
+	}
+	rawFiles := map[string]bool{}
 	rawNonDirs, syms := []string(nil), [][2]string(nil)
 	if err := walkTarGz(ctx, archivePath, func(h *tar.Header, tr *tar.Reader) error {
 		isDir := h.Typeflag == tar.TypeDir

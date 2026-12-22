@@ -160,7 +160,9 @@ def _build_heal_task(
 ) -> HealTask:
     action = _pick_track_action(diagnoses, reasons)
     suspects = tuple(dict.fromkeys(f for d in diagnoses for f in d.suspect_files))
-    repros = tuple(dict.fromkeys(d.repro_command for d in diagnoses if d.repro_command))
+    repros = tuple(dict.fromkeys(
+        d.repro_command.replace("/private/tmp/", "/tmp/") for d in diagnoses if d.repro_command
+    ))
     classes = [d.failure_class for d in diagnoses] or ["gate_blocked"]
     fp = compute_fingerprint(track, candidate_version, action, classes)
     return HealTask(
@@ -326,8 +328,18 @@ def report_blocked_issues(
             "### Reasons",
             *[f"- {r}" for r in task.reasons],
         ]
+        if task.diagnoses:
+            body_lines.extend([
+                "",
+                "### Diagnosis",
+                *[
+                    f"- `{d.target}` (`{d.failed_stage}` / `{d.failure_class}`): {d.reason}"
+                    for d in task.diagnoses
+                ],
+            ])
         if task.repro_commands:
-            body_lines.extend(["", "### Repro", *[f"```bash\n{cmd}\n```" for cmd in task.repro_commands]])
+            deduped_repros = tuple(dict.fromkeys(cmd.replace("/private/tmp/", "/tmp/") for cmd in task.repro_commands))
+            body_lines.extend(["", "### Repro", *[f"```bash\n{cmd}\n```" for cmd in deduped_repros]])
         body = redact_text("\n".join(body_lines)) + "\n"
 
         if dry_run:
