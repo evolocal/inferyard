@@ -413,6 +413,7 @@ jobs:
         shell: bash
         run: |
           echo "::warning::One or more engine tracks require InferYard adapter repair (AUTO_HEAL). Inspect heal-plan.md or the filed GitHub issue."
+          exit 1
 
       - name: Clean up ephemeral R2 staging objects
         if: always() && github.ref == 'refs/heads/main'
@@ -437,4 +438,3 @@ jobs:
             args+=(--staged-manifest /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json)
           fi
           mise exec -- python "${args[@]}"
-          exit 1

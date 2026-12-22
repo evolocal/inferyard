@@ -13,6 +13,7 @@ import tempfile
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -23,9 +24,9 @@ if __package__ in (None, ""):
         DEFAULT_PREFETCH_MAX_BYTES,
         ArtifactDownloader,
         _default_download,
+        collect_platform_prefetch_specs,
         default_cache_dir,
         ensure_cached_artifact,
-        prefetch_platform_artifacts,
     )
     from engine_gate.manifest import load_catalog
     from engine_gate.models import ArtifactSpec, JsonData, VerifiedCatalog, utc_now_iso
@@ -35,9 +36,9 @@ else:
         DEFAULT_PREFETCH_MAX_BYTES,
         ArtifactDownloader,
         _default_download,
+        collect_platform_prefetch_specs,
         default_cache_dir,
         ensure_cached_artifact,
-        prefetch_platform_artifacts,
     )
     from .manifest import load_catalog
     from .models import ArtifactSpec, JsonData, VerifiedCatalog, utc_now_iso
@@ -198,50 +199,79 @@ def stage_candidates_to_r2(
     staging_base = _validated_staging_base(public_staging_base, candidate_catalog.mirror_base)
     env = _aws_env()
     staged_items: list[dict[str, JsonData]] = []
-    uploaded_keys: set[str] = set()
-    seen_entries: set[tuple[str, str]] = set()
-    total_bytes = 0
-    dl_deadline = time.monotonic() + max(1.0, float(download_timeout_s))
-    ul_deadline = time.monotonic() + max(1.0, float(download_timeout_s)) + max(1.0, float(upload_timeout_s))
+    planned_specs: list[tuple[str, ArtifactSpec]] = []
+    key_oses: dict[str, list[str]] = {}
+    planned_bytes = 0
 
-    with tempfile.TemporaryDirectory(prefix="inferyard-r2-stage-") as tmp:
-        tmp_root = Path(tmp)
-        for prefix in platform_prefixes:
-            rem_dl = dl_deadline - time.monotonic()
-            if rem_dl <= 2.0:
-                print(f"[r2-stage] download budget exhausted before {prefix}", file=sys.stderr)
-                break
-            paths = prefetch_platform_artifacts(
-                base_catalog, candidate_catalog,
-                platform_prefix=prefix, out_dir=tmp_root, tracks=tracks,
-                changed_tracks=changed_tracks, force_all=force_all,
-                max_bytes=max_file_bytes, workers=workers, timeout_s=rem_dl,
-                downloader=downloader,
-            )
-            host_os = prefix.rstrip("/")
-            for local_path in paths:
-                sha = local_path.parent.name.lower()
-                fname = local_path.name
-                key = f"{STAGING_PREFIX}/{sha}/{fname}"
-                if (host_os, key) in seen_entries or not is_valid_staging_key(key):
-                    continue
+    for prefix in platform_prefixes:
+        host_os = prefix.rstrip("/").lower()
+        specs = collect_platform_prefetch_specs(
+            base_catalog, candidate_catalog,
+            platform_prefix=prefix, tracks=tracks, changed_tracks=changed_tracks,
+            force_all=force_all, max_bytes=max_file_bytes,
+        )
+        for art in specs:
+            sha = art.sha256.strip().lower()
+            fname = Path(art.filename.strip()).name
+            key = f"{STAGING_PREFIX}/{sha}/{fname}"
+            if not is_valid_staging_key(key):
+                continue
+            if key in key_oses:
+                if host_os not in key_oses[key]:
+                    key_oses[key].append(host_os)
+                continue
+            est_size = max(0, int(art.bytes))
+            if est_size > max_file_bytes or (planned_bytes + est_size) > max_total_bytes:
+                print(f"[r2-stage] skipping {fname} ({est_size} B): exceeds total staging cap", file=sys.stderr)
+                continue
+            planned_bytes += est_size
+            key_oses[key] = [host_os]
+            planned_specs.append((key, art))
+
+    dl_budget = max(1.0, float(download_timeout_s))
+    dl_deadline = time.monotonic() + dl_budget
+    ul_deadline = dl_deadline + max(1.0, float(upload_timeout_s))
+    total_uploaded_bytes = 0
+
+    if planned_specs:
+        with tempfile.TemporaryDirectory(prefix="inferyard-r2-stage-") as tmp:
+            tmp_root = Path(tmp)
+            pool_size = max(1, min(int(workers), len(planned_specs)))
+            per_dl_timeout = min(60.0, dl_budget)
+
+            def _fetch_one(pair: tuple[str, ArtifactSpec]) -> tuple[str, Path] | None:
+                key, art = pair
+                try:
+                    path = ensure_cached_artifact(
+                        art.url, sha256=art.sha256, filename=art.filename, cache_dir=tmp_root,
+                        mirror_base=candidate_catalog.mirror_base, tier2_mirror=art.tier2_mirror,
+                        timeout_s=per_dl_timeout, deadline=dl_deadline, downloader=downloader,
+                    )
+                    return key, path
+                except (OSError, RuntimeError, ValueError) as exc:
+                    print(f"[r2-stage] warning: skipped {art.filename}: {exc}", file=sys.stderr)
+                    return None
+
+            with ThreadPoolExecutor(max_workers=pool_size) as pool:
+                fetched = [item for item in pool.map(_fetch_one, planned_specs) if item is not None]
+
+            for key, local_path in fetched:
                 size = local_path.stat().st_size
-                if key not in uploaded_keys:
-                    if size > max_file_bytes or (total_bytes + size) > max_total_bytes:
-                        print(f"[r2-stage] skipping {fname} ({size} B): exceeds total staging cap", file=sys.stderr)
-                        continue
-                    if not _s3_upload_file(
-                        local_path, bucket=bucket, key=key, endpoint_url=endpoint_url,
-                        env=env, deadline=ul_deadline, aws_runner=aws_runner,
-                    ):
-                        continue
-                    uploaded_keys.add(key)
-                    total_bytes += size
-                seen_entries.add((host_os, key))
-                staged_items.append({
-                    "sha256": sha, "filename": fname, "os": host_os,
-                    "key": key, "bytes": size,
-                })
+                if size > max_file_bytes or (total_uploaded_bytes + size) > max_total_bytes:
+                    print(f"[r2-stage] skipping {local_path.name} ({size} B): actual size exceeds cap", file=sys.stderr)
+                    continue
+                if not _s3_upload_file(
+                    local_path, bucket=bucket, key=key, endpoint_url=endpoint_url,
+                    env=env, deadline=ul_deadline, aws_runner=aws_runner,
+                ):
+                    continue
+                total_uploaded_bytes += size
+                sha, fname = local_path.parent.name.lower(), local_path.name
+                for host_os in key_oses[key]:
+                    staged_items.append({
+                        "sha256": sha, "filename": fname, "os": host_os,
+                        "key": key, "bytes": size,
+                    })
 
     out_manifest.parent.mkdir(parents=True, exist_ok=True)
     out_manifest.write_text(
@@ -291,7 +321,7 @@ def warm_host_from_r2_staging(
         if (sha, fname) not in allowed:
             continue
         rem = deadline - time.monotonic()
-        if rem <= 1.0:
+        if rem <= 0.05:
             print(f"[r2-warm] timeout budget exhausted after warming {warmed} artifact(s)", file=sys.stderr)
             break
         url = f"{staging_base}/{sha}/{fname}"

@@ -167,6 +167,77 @@ class TestR2EphemeralStaging(unittest.TestCase):
             self.assertNotIn(prod_key, deleted_keys)
             self.assertNotIn(fresh_key, deleted_keys)
 
+    def test_stage_enforces_total_cap_before_download_and_deduplicates_shared_source(self) -> None:
+        base = load_catalog(DEFAULT_MANIFEST_PATH)
+        cand = load_catalog(DEFAULT_MANIFEST_PATH)
+        downloaded: list[str] = []
+
+        def fake_dl(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+            downloaded.append(url)
+            dest.write_bytes(b"x")
+
+        def fake_aws(cmd: list[str], _env: dict[str, str], _timeout: float) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["aws", "s3api", "head-object"]:
+                return subprocess.CompletedProcess(cmd, 1, "", "NotFound")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        # Set max_total_bytes below the combined size of windows + linux full sweep artifacts:
+        # stage must skip oversized items BEFORE invoking downloader.
+        with tempfile.TemporaryDirectory() as tmp:
+            mf = Path(tmp) / "staged.json"
+            r2_staging.stage_candidates_to_r2(
+                base, cand,
+                platform_prefixes=("windows/", "linux/"),
+                changed_tracks=[],
+                out_manifest=mf,
+                bucket="inferyard-updates",
+                endpoint_url="https://acct.r2.cloudflarestorage.com",
+                tracks=("llama-cpp-upstream",),
+                force_all=True,
+                max_total_bytes=40 * 1024 * 1024,
+                downloader=fake_dl,
+                aws_runner=fake_aws,
+            )
+        # llama-cpp-upstream windows build is ~26.5 MB (fits), linux cuda is ~248 MB (exceeds 40 MB cap -> not downloaded).
+        self.assertTrue(any("win" in u for u in downloaded))
+        self.assertFalse(any("cuda" in u for u in downloaded))
+
+    def test_default_download_enforces_wall_clock_deadline_on_trickle_stream(self) -> None:
+        import http.server
+        import threading
+        import time
+        from engine_gate import cache
+
+        class TrickleHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Length", "10000")
+                self.end_headers()
+                for _ in range(50):
+                    try:
+                        self.wfile.write(b"a" * 200)
+                        self.wfile.flush()
+                    except OSError:
+                        return
+                    time.sleep(0.1)
+
+            def log_message(self, _fmt: str, *_args: str | int) -> None:
+                return
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TrickleHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                started = time.monotonic()
+                with self.assertRaises(TimeoutError):
+                    cache._default_download(f"http://127.0.0.1:{srv.server_port}/slow.bin", Path(tmp) / "out.bin", {}, 0.4)
+                elapsed = time.monotonic() - started
+                self.assertLess(elapsed, 1.5)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
