@@ -156,7 +156,7 @@ jobs:
           mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
 
       - name: Stage changed Windows/Linux candidate artifacts to ephemeral R2 mirror
-        if: github.ref == 'refs/heads/main' && steps.engine.outputs.should_run == 'true' && (steps.engine.outputs.run_windows == 'true' || (steps.engine.outputs.run_linux == 'true' && steps.engine.outputs.linux_runner_json != '"ubuntu-24.04"'))
+        if: github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) && steps.engine.outputs.should_run == 'true' && (steps.engine.outputs.run_windows == 'true' || (steps.engine.outputs.run_linux == 'true' && steps.engine.outputs.linux_runner_json != '"ubuntu-24.04"'))
         shell: bash
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -833,7 +833,7 @@ jobs:
           echo "::warning::One or more engine tracks require InferYard adapter repair (AUTO_HEAL). Inspect heal-plan.md or the filed GitHub issue."
           exit 1
       - name: Clean up ephemeral R2 staging objects
-        if: always() && github.ref == 'refs/heads/main' && needs.plan.outputs.engine_should_run == 'true'
+        if: always() && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) && needs.plan.outputs.engine_should_run == 'true'
         shell: bash
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -914,12 +914,18 @@ jobs:
           SMOKE_CASES: ${{ needs.plan.outputs.linux_self_hosted_online == 'true' && '6' || '2' }}
         run: |
           set -euo pipefail
+          download_atomic() {
+            local dest="$1" url="$2"
+            rm -f "${dest}.part"
+            curl -sSL --fail -o "${dest}.part" "$url"
+            mv -f "${dest}.part" "$dest"
+          }
           mkdir -p e2e-assets
           if [ ! -f "e2e-assets/model.gguf" ]; then
-            curl -sSL --fail -o e2e-assets/model.gguf "$MODEL_URL"
+            download_atomic "e2e-assets/model.gguf" "$MODEL_URL"
           fi
           if [ ! -f "e2e-assets/engine.tar.gz" ]; then
-            curl -sSL --fail -o e2e-assets/engine.tar.gz "$ENGINE_BASE/$ENGINE_NAME"
+            download_atomic "e2e-assets/engine.tar.gz" "$ENGINE_BASE/$ENGINE_NAME"
           fi
           cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
           rm -rf "$RUNNER_TEMP/inferyard-e2e"
@@ -999,7 +1005,11 @@ jobs:
           IS_SELF_HOSTED: ${{ needs.plan.outputs.windows_self_hosted_online }}
           SMOKE_CASES: ${{ needs.plan.outputs.windows_self_hosted_online == 'true' && '6' || '2' }}
           MODEL_MIRROR_URL: https://hf-mirror.com/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf
-          ENGINE_MIRROR_URL: https://updates.evolocal.ai/engines/blobs/d0b3016c9cc4bc1385de68be034adee570277ba952dd94292ba3888b7f18cc44/llama-prism-b10743-adfffbe-bin-win-cpu-x64.zip
+          ENGINE_CPU_MIRROR_URL: https://updates.evolocal.ai/engines/blobs/d0b3016c9cc4bc1385de68be034adee570277ba952dd94292ba3888b7f18cc44/llama-prism-b10743-adfffbe-bin-win-cpu-x64.zip
+          ENGINE_CUDA_NAME: llama-prism-b10743-adfffbe-bin-win-cuda-12.4-x64.zip
+          ENGINE_CUDA_MIRROR_URL: https://updates.evolocal.ai/engines/blobs/1b849f713bee42fda258de83770cd422e8f48dd631ce370eb0641f6458c69d87/llama-prism-b10743-adfffbe-bin-win-cuda-12.4-x64.zip
+          CUDART_NAME: cudart-llama-bin-win-cuda-12.4-x64.zip
+          CUDART_MIRROR_URL: https://updates.evolocal.ai/engines/blobs/8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6/cudart-llama-bin-win-cuda-12.4-x64.zip
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:IS_SELF_HOSTED -eq 'true') {
@@ -1009,11 +1019,10 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
           $modelFile = Join-Path $assetDir 'model.gguf'
-          $engineFile = Join-Path $assetDir 'engine.zip'
           function Download-WithFallback([string]$Dest, [string[]]$Urls) {
             foreach ($u in $Urls) {
               Remove-Item -Force "$Dest.part" -ErrorAction SilentlyContinue
-              & curl.exe -sSL --fail --connect-timeout 20 --max-time 180 -o "$Dest.part" $u
+              & curl.exe -sSL --fail --connect-timeout 20 --max-time 300 -o "$Dest.part" $u
               if ($LASTEXITCODE -eq 0 -and (Test-Path "$Dest.part") -and ((Get-Item "$Dest.part").Length -gt 0)) {
                 Move-Item -Force "$Dest.part" $Dest
                 return
@@ -1026,23 +1035,49 @@ jobs:
             $modelUrls = if ($env:IS_SELF_HOSTED -eq 'true') { @($env:MODEL_MIRROR_URL, $env:MODEL_URL) } else { @($env:MODEL_URL, $env:MODEL_MIRROR_URL) }
             Download-WithFallback $modelFile $modelUrls
           }
-          if (-not (Test-Path $engineFile)) {
-            $engineUpstream = "$($env:ENGINE_BASE)/$($env:ENGINE_NAME)"
-            $engineUrls = if ($env:IS_SELF_HOSTED -eq 'true') { @($env:ENGINE_MIRROR_URL, $engineUpstream) } else { @($engineUpstream, $env:ENGINE_MIRROR_URL) }
-            Download-WithFallback $engineFile $engineUrls
-          }
           $cliDir = Join-Path $env:RUNNER_TEMP 'inferyard-e2e-bin'
           $cliBin = Join-Path $cliDir 'inferyard.exe'
           $outDir = Join-Path $env:RUNNER_TEMP 'inferyard-e2e'
-          Remove-Item -Recurse -Force $outDir -ErrorAction SilentlyContinue
+          $probeDir = Join-Path $env:RUNNER_TEMP 'inferyard-e2e-probe'
+          Remove-Item -Recurse -Force $outDir, $probeDir -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path $cliDir | Out-Null
           mise exec -- go build -o $cliBin ./cmd/inferyard
-          mise exec -- python tools/model_e2e/ci_model_e2e.py `
-            --cli $cliBin `
-            --model $modelFile `
-            --engine-archive $engineFile `
-            --smoke-cases $env:SMOKE_CASES `
-            --out $outDir
+          & $cliBin device-check --model $modelFile --out $probeDir --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "inferyard device-check failed (exit $LASTEXITCODE)" }
+          $preflightDoc = Get-Content (Join-Path $probeDir 'device-preflight.json') -Raw | ConvertFrom-Json
+          $selectedMode = [string]$preflightDoc.recommendation.selected.mode
+          Remove-Item -Recurse -Force $probeDir -ErrorAction SilentlyContinue
+          $e2eArgs = @(
+            'tools/model_e2e/ci_model_e2e.py',
+            '--cli', $cliBin,
+            '--model', $modelFile,
+            '--smoke-cases', $env:SMOKE_CASES,
+            '--out', $outDir
+          )
+          if ($selectedMode -eq 'cuda') {
+            $engineFile = Join-Path $assetDir 'engine-cuda-12.4.zip'
+            $runtimeFile = Join-Path $assetDir 'cudart-cuda-12.4.zip'
+            if (-not (Test-Path $engineFile)) {
+              $cudaUpstream = "$($env:ENGINE_BASE)/$($env:ENGINE_CUDA_NAME)"
+              $cudaUrls = if ($env:IS_SELF_HOSTED -eq 'true') { @($env:ENGINE_CUDA_MIRROR_URL, $cudaUpstream) } else { @($cudaUpstream, $env:ENGINE_CUDA_MIRROR_URL) }
+              Download-WithFallback $engineFile $cudaUrls
+            }
+            if (-not (Test-Path $runtimeFile)) {
+              $cudartUpstream = "$($env:ENGINE_BASE)/$($env:CUDART_NAME)"
+              $cudartUrls = if ($env:IS_SELF_HOSTED -eq 'true') { @($env:CUDART_MIRROR_URL, $cudartUpstream) } else { @($cudartUpstream, $env:CUDART_MIRROR_URL) }
+              Download-WithFallback $runtimeFile $cudartUrls
+            }
+            $e2eArgs += @('--engine-archive', $engineFile, '--runtime-archive', $runtimeFile)
+          } else {
+            $engineFile = Join-Path $assetDir 'engine.zip'
+            if (-not (Test-Path $engineFile)) {
+              $engineUpstream = "$($env:ENGINE_BASE)/$($env:ENGINE_NAME)"
+              $engineUrls = if ($env:IS_SELF_HOSTED -eq 'true') { @($env:ENGINE_CPU_MIRROR_URL, $engineUpstream) } else { @($engineUpstream, $env:ENGINE_CPU_MIRROR_URL) }
+              Download-WithFallback $engineFile $engineUrls
+            }
+            $e2eArgs += @('--engine-archive', $engineFile)
+          }
+          mise exec -- python @e2eArgs
       - name: Collect E2E output
         if: always()
         shell: pwsh
