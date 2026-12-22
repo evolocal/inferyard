@@ -100,9 +100,23 @@ def _public_download_headers(headers: dict[str, str] | None) -> dict[str, str]:
 
 
 def _default_download(url: str, dest: Path, headers: dict[str, str], timeout_s: float) -> None:
+    budget = max(0.05, float(timeout_s))
+    deadline = time.monotonic() + budget
     req = urllib.request.Request(url, headers=_public_download_headers(headers))
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp, dest.open("wb") as out:
-        shutil.copyfileobj(resp, out, length=_CHUNK_SIZE)
+    with urllib.request.urlopen(req, timeout=budget) as resp, dest.open("wb") as out:
+        read_fn = getattr(resp, "read1", resp.read)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"download timed out after {budget:.1f}s: {url}")
+            raw_fp = getattr(resp, "fp", None)
+            raw_sock = getattr(getattr(raw_fp, "raw", None), "_sock", None)
+            if raw_sock is not None and getattr(raw_sock, "fileno", lambda: -1)() >= 0 and hasattr(raw_sock, "settimeout"):
+                raw_sock.settimeout(remaining)
+            chunk = read_fn(65536)
+            if not chunk:
+                break
+            out.write(chunk)
 
 
 def mirror_blob_url(mirror_base: str, sha256: str, filename: str) -> str:
@@ -327,7 +341,7 @@ def resolve_cached_binary(
         return cached.resolve()
 
 
-def _collect_platform_prefetch_specs(
+def collect_platform_prefetch_specs(
     base_catalog: VerifiedCatalog,
     candidate_catalog: VerifiedCatalog,
     *,
@@ -402,7 +416,7 @@ def prefetch_platform_artifacts(
     downloader: ArtifactDownloader = _default_download,
 ) -> list[Path]:
     """Best-effort parallel SHA256-verified prefetch of bounded platform artifacts into out_dir."""
-    specs = _collect_platform_prefetch_specs(
+    specs = collect_platform_prefetch_specs(
         base_catalog, candidate_catalog,
         platform_prefix=platform_prefix, tracks=tracks, changed_tracks=changed_tracks,
         force_all=force_all, max_bytes=max_bytes,

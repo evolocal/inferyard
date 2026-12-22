@@ -34,6 +34,7 @@ jobs:
     name: Discover upstream candidates and plan runner matrix
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    environment: github-release
     outputs:
       should_run: ${{ steps.plan.outputs.should_run }}
       run_mode: ${{ steps.plan.outputs.run_mode }}
@@ -46,7 +47,6 @@ jobs:
       macos_runner_json: ${{ steps.plan.outputs.macos_runner_json }}
       linux_runner_json: ${{ steps.plan.outputs.linux_runner_json }}
       windows_runner_json: ${{ steps.plan.outputs.windows_runner_json }}
-      has_windows_prefetch: ${{ steps.plan.outputs.has_windows_prefetch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -73,7 +73,6 @@ jobs:
             discover
             --base engines/verified.json
             --out-dir /tmp/engine-gate-plan
-            --prefetch-windows-dir /tmp/engine-gate-win-prefetch
             --workers 6
             --github-output "$GITHUB_OUTPUT"
           )
@@ -89,6 +88,41 @@ jobs:
           fi
           mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
 
+      - name: Stage changed Windows/Linux candidate artifacts to ephemeral R2 mirror
+        if: github.ref == 'refs/heads/main' && steps.plan.outputs.should_run == 'true' && (steps.plan.outputs.run_windows == 'true' || (steps.plan.outputs.run_linux == 'true' && steps.plan.outputs.linux_runner_json != '"ubuntu-24.04"'))
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          INPUT_TRACKS: ${{ inputs.tracks || '' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
+            echo "::notice::R2 secrets unavailable; skipping ephemeral R2 staging."
+            exit 0
+          fi
+          args=(
+            tools/engine_gate/r2_staging.py stage
+            --base engines/verified.json
+            --candidate /tmp/engine-gate-plan/candidate.json
+            --diff /tmp/engine-gate-plan/diff.json
+            --dispatch /tmp/engine-gate-plan/dispatch.json
+            --out-manifest /tmp/engine-gate-plan/r2-staged-keys.json
+            --bucket "${R2_BUCKET}"
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            --workers 4
+          )
+          if [ -n "${INPUT_TRACKS}" ]; then
+            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
+            for t in "${track_arr[@]}"; do
+              t="$(echo "$t" | xargs)"
+              [ -n "$t" ] && args+=(--track "$t")
+            done
+          fi
+          mise exec -- python "${args[@]}"
+
       - name: Upload frozen candidate manifest bundle
         if: steps.plan.outputs.should_run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -96,14 +130,6 @@ jobs:
           name: engine-gate-candidate
           path: /tmp/engine-gate-plan
           retention-days: 7
-
-      - name: Upload prefetched Windows candidate artifacts
-        if: steps.plan.outputs.should_run == 'true' && steps.plan.outputs.run_windows == 'true' && steps.plan.outputs.has_windows_prefetch == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: win-prefetch-artifacts
-          path: /tmp/engine-gate-win-prefetch
-          retention-days: 1
 
   gate-macos:
     name: macOS arm64 (Metal) gate
@@ -189,6 +215,20 @@ jobs:
           name: engine-gate-candidate
           path: ${{ runner.temp }}/engine-gate-work/plan
 
+      - name: Warm Linux artifact cache from R2 staging mirror
+        if: needs.discover-and-plan.outputs.linux_runner_json != '"ubuntu-24.04"'
+        shell: bash
+        env:
+          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
+        run: |
+          set -euo pipefail
+          if [ -f "${WORK_ROOT}/plan/r2-staged-keys.json" ]; then
+            mise exec -- python tools/engine_gate/r2_staging.py warm \
+              --candidate "${WORK_ROOT}/plan/candidate.json" \
+              --staged-manifest "${WORK_ROOT}/plan/r2-staged-keys.json" \
+              --timeout 240
+          fi
+
       - name: Run pipelined Linux integration gate
         shell: bash
         env:
@@ -247,12 +287,17 @@ jobs:
           name: engine-gate-candidate
           path: ${{ runner.temp }}/engine-gate-work/plan
 
-      - name: Download prefetched Windows candidate artifacts
-        if: needs.discover-and-plan.outputs.has_windows_prefetch == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: win-prefetch-artifacts
-          path: ${{ runner.temp }}/engine-gate-work/win-prefetch
+      - name: Warm Windows artifact cache from R2 staging mirror
+        shell: pwsh
+        env:
+          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
+        run: |
+          if (Test-Path "$env:WORK_ROOT\plan\r2-staged-keys.json") {
+            mise exec -- python tools/engine_gate/r2_staging.py warm `
+              --candidate "$env:WORK_ROOT\plan\candidate.json" `
+              --staged-manifest "$env:WORK_ROOT\plan\r2-staged-keys.json" `
+              --timeout 240
+          }
 
       - name: Run pipelined Windows integration gate
         shell: pwsh
@@ -266,7 +311,6 @@ jobs:
             "--base", "engines/verified.json",
             "--candidate", "$env:WORK_ROOT\plan\candidate.json",
             "--out-dir", "$env:WORK_ROOT\out",
-            "--prefetch-dir", "$env:WORK_ROOT\win-prefetch",
             "--prepare-workers", "3",
             "--prepare-timeout", "300",
             "--retries", "1",
@@ -296,6 +340,7 @@ jobs:
     if: always() && needs.discover-and-plan.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    environment: github-release
     permissions:
       contents: write
       pull-requests: write
@@ -369,3 +414,27 @@ jobs:
         run: |
           echo "::warning::One or more engine tracks require InferYard adapter repair (AUTO_HEAL). Inspect heal-plan.md or the filed GitHub issue."
           exit 1
+
+      - name: Clean up ephemeral R2 staging objects
+        if: always() && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
+            exit 0
+          fi
+          args=(
+            tools/engine_gate/r2_staging.py cleanup
+            --bucket "${R2_BUCKET}"
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            --max-age-hours 24
+          )
+          if [ -f /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json ]; then
+            args+=(--staged-manifest /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json)
+          fi
+          mise exec -- python "${args[@]}"
