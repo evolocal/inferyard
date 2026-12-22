@@ -201,10 +201,26 @@ class TestPromotionAutoMerge(unittest.TestCase):
             fake_report.promoted = [mock.MagicMock(track="llama-cpp-upstream", new_version="b99999")]
             fake_report.merged_catalog = cat
 
+            # 1. Non-canonical manifest path must be rejected before writing.
             with (
                 mock.patch.object(pipeline, "evaluate_promotion", return_value=fake_report),
                 mock.patch.object(pipeline, "verify_manifest_upgrade", return_value=[]),
-                mock.patch.object(pipeline, "verify_promoted_manifest_local", side_effect=RuntimeError("go test failed")),
+                mock.patch.object(pipeline, "publish_promotion_pr") as pub_non_canon,
+            ):
+                rc_bad = pipeline.main([
+                    "finalize", "--base", str(manifest), "--candidate", str(cand),
+                    "--out-dir", str(root / "out-bad"), "--write-manifest", str(manifest),
+                    "--open-pr", "--auto-merge", "--github-output", str(gh_out),
+                ])
+            self.assertEqual(rc_bad, EXIT_FAIL)
+            pub_non_canon.assert_not_called()
+
+            # 2. Missing go binary (FileNotFoundError / OSError) restores manifest and aborts.
+            with (
+                mock.patch.object(pipeline, "DEFAULT_MANIFEST_PATH", manifest),
+                mock.patch.object(pipeline, "evaluate_promotion", return_value=fake_report),
+                mock.patch.object(pipeline, "verify_manifest_upgrade", return_value=[]),
+                mock.patch.object(pipeline, "verify_promoted_manifest_local", side_effect=FileNotFoundError("go")),
                 mock.patch.object(pipeline, "publish_promotion_pr") as pub_mock,
             ):
                 rc = pipeline.main([
@@ -216,9 +232,36 @@ class TestPromotionAutoMerge(unittest.TestCase):
             pub_mock.assert_not_called()
             self.assertEqual(manifest.read_text(encoding="utf-8"), orig_text)
 
-            # When local verify + publish + auto-merge succeed, pr_merged=true is written to github_output.
+            # 3. When local verify + publish + auto-merge succeed, pr_merged=true is flushed immediately
+            #    even if a subsequent issue-reporting step raises.
             pr_obj = self._pr()
+            gh_out_err = root / "gh_out_err.txt"
+            fake_plan = mock.MagicMock(
+                auto_heal=(), block_and_report=(mock.MagicMock(),), fix_env_fixture=(), awaiting_runner=(),
+            )
+            fake_plan.to_dict.return_value = {}
             with (
+                mock.patch.object(pipeline, "DEFAULT_MANIFEST_PATH", manifest),
+                mock.patch.object(pipeline, "evaluate_promotion", return_value=fake_report),
+                mock.patch.object(pipeline, "build_heal_plan", return_value=fake_plan),
+                mock.patch.object(pipeline, "render_heal_markdown", return_value="# plan\n"),
+                mock.patch.object(pipeline, "verify_manifest_upgrade", return_value=[]),
+                mock.patch.object(pipeline, "verify_promoted_manifest_local", return_value=None),
+                mock.patch.object(pipeline, "publish_promotion_pr", return_value=pr_obj),
+                mock.patch.object(pipeline, "auto_merge_promotion_pr", return_value=(True, False, "auto-merged")),
+                mock.patch.object(pipeline, "report_blocked_issues", side_effect=RuntimeError("HTTP 503")),
+            ):
+                with self.assertRaises(RuntimeError):
+                    pipeline.main([
+                        "finalize", "--base", str(manifest), "--candidate", str(cand),
+                        "--out-dir", str(root / "out-err"), "--write-manifest", str(manifest),
+                        "--open-pr", "--auto-merge", "--report-issues", "--github-output", str(gh_out_err),
+                    ])
+            self.assertIn("pr_merged=true", gh_out_err.read_text(encoding="utf-8"))
+
+            # 4. Clean auto-merge succeeds and writes pr_merged=true once.
+            with (
+                mock.patch.object(pipeline, "DEFAULT_MANIFEST_PATH", manifest),
                 mock.patch.object(pipeline, "evaluate_promotion", return_value=fake_report),
                 mock.patch.object(pipeline, "verify_manifest_upgrade", return_value=[]),
                 mock.patch.object(pipeline, "verify_promoted_manifest_local", return_value=None),
@@ -231,7 +274,64 @@ class TestPromotionAutoMerge(unittest.TestCase):
                     "--open-pr", "--auto-merge", "--github-output", str(gh_out),
                 ])
             self.assertEqual(rc2, EXIT_PASS)
-            self.assertIn("pr_merged=true", gh_out.read_text(encoding="utf-8"))
+            self.assertEqual(gh_out.read_text(encoding="utf-8").count("pr_merged=true"), 1)
+
+    def test_auto_merge_short_timeout_never_truncates_grace_and_mid_poll_drift_fails(self) -> None:
+        pr = self._pr()
+        clock = [0.0]
+
+        def no_checks_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["gh", "pr", "view"]:
+                return _ok(cmd, json.dumps({
+                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
+                    "files": [{"path": "engines/verified.json"}],
+                }))
+            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
+                return _ok(cmd, json.dumps({"workflow_runs": []}))
+            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
+                return _ok(cmd, json.dumps({"check_runs": []}))
+            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
+                return _ok(cmd, json.dumps({"statuses": []}))
+            raise AssertionError(f"must not merge before full grace window: {cmd}")
+
+        merged, ci_failed, msg = pr_publish.auto_merge_promotion_pr(
+            pr, repo="evolocal/inferyard", wait_timeout_s=10.0, grace_period_s=25.0,
+            poll_interval_s=5.0, runner=no_checks_runner,
+            sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s), clock_fn=lambda: clock[0],
+        )
+        self.assertFalse(merged)
+        self.assertFalse(ci_failed)
+        self.assertIn("deferred", msg)
+
+        # Mid-poll SHA drift while pending must fail immediately on the next poll.
+        view_calls = [0]
+        clock[0] = 0.0
+
+        def mid_drift_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["gh", "pr", "view"]:
+                view_calls[0] += 1
+                sha = pr.head_sha if view_calls[0] == 1 else "c" * 40
+                return _ok(cmd, json.dumps({
+                    "state": "OPEN", "headRefOid": sha, "baseRefName": "main",
+                    "files": [{"path": "engines/verified.json"}],
+                }))
+            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
+                return _ok(cmd, json.dumps({"workflow_runs": [{"name": "Engine Gate", "status": "in_progress", "conclusion": None}]}))
+            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
+                return _ok(cmd, json.dumps({"check_runs": []}))
+            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
+                return _ok(cmd, json.dumps({"statuses": []}))
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        merged_d, ci_failed_d, msg_d = pr_publish.auto_merge_promotion_pr(
+            pr, repo="evolocal/inferyard", wait_timeout_s=60.0, grace_period_s=25.0,
+            poll_interval_s=15.0, runner=mid_drift_runner,
+            sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s), clock_fn=lambda: clock[0],
+        )
+        self.assertFalse(merged_d)
+        self.assertTrue(ci_failed_d)
+        self.assertIn("SHA drifted", msg_d)
+        self.assertEqual(clock[0], 15.0)
 
 
 if __name__ == "__main__":

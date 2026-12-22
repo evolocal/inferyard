@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import platform
-import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -17,64 +16,36 @@ from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from engine_gate._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
+    from engine_gate._util import DEFAULT_MANIFEST_PATH
     from engine_gate.cache import default_cache_dir, import_prefetched_artifacts, prefetch_platform_artifacts
     from engine_gate.discover import collect_changed_targets, discover_candidates
     from engine_gate.healer import build_heal_plan, render_heal_markdown, report_blocked_issues
     from engine_gate.manifest import load_catalog
     from engine_gate.models import (
-        EXIT_FAIL,
-        EXIT_PASS,
-        EXIT_SKIPPED_BUSY,
-        EXIT_SKIPPED_UNSUPPORTED,
-        JsonData,
-        VerifiedCatalog,
-        utc_now_iso,
+        EXIT_FAIL, EXIT_PASS, EXIT_SKIPPED_BUSY, EXIT_SKIPPED_UNSUPPORTED,
+        JsonData, VerifiedCatalog, utc_now_iso,
     )
     from engine_gate.pr_publish import (
-        DEFAULT_PR_BRANCH,
-        CommandRunner,
-        auto_merge_promotion_pr,
-        publish_promotion_pr,
-        upsert_promotion_pr,
-        verify_promoted_manifest_local,
+        DEFAULT_PR_BRANCH, CommandRunner, auto_merge_promotion_pr,
+        publish_promotion_pr, upsert_promotion_pr, verify_promoted_manifest_local,
     )
-    from engine_gate.promote import (
-        evaluate_promotion,
-        load_attestations,
-        render_pr_body,
-        verify_manifest_upgrade,
-    )
+    from engine_gate.promote import evaluate_promotion, load_attestations, render_pr_body, verify_manifest_upgrade
     from engine_gate.runner import main as runner_main
 else:
-    from ._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
+    from ._util import DEFAULT_MANIFEST_PATH
     from .cache import default_cache_dir, import_prefetched_artifacts, prefetch_platform_artifacts
     from .discover import collect_changed_targets, discover_candidates
     from .healer import build_heal_plan, render_heal_markdown, report_blocked_issues
     from .manifest import load_catalog
     from .models import (
-        EXIT_FAIL,
-        EXIT_PASS,
-        EXIT_SKIPPED_BUSY,
-        EXIT_SKIPPED_UNSUPPORTED,
-        JsonData,
-        VerifiedCatalog,
-        utc_now_iso,
+        EXIT_FAIL, EXIT_PASS, EXIT_SKIPPED_BUSY, EXIT_SKIPPED_UNSUPPORTED,
+        JsonData, VerifiedCatalog, utc_now_iso,
     )
     from .pr_publish import (
-        DEFAULT_PR_BRANCH,
-        CommandRunner,
-        auto_merge_promotion_pr,
-        publish_promotion_pr,
-        upsert_promotion_pr,
-        verify_promoted_manifest_local,
+        DEFAULT_PR_BRANCH, CommandRunner, auto_merge_promotion_pr,
+        publish_promotion_pr, upsert_promotion_pr, verify_promoted_manifest_local,
     )
-    from .promote import (
-        evaluate_promotion,
-        load_attestations,
-        render_pr_body,
-        verify_manifest_upgrade,
-    )
+    from .promote import evaluate_promotion, load_attestations, render_pr_body, verify_manifest_upgrade
     from .runner import main as runner_main
 
 EXIT_AUTO_HEAL = 2
@@ -367,6 +338,7 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
 
     actions: list[str] = []
     pr_merged = False
+    pr_merged_written = False
     merge_failed = False
     if report.promoted and args.write_manifest is not None:
         violations = verify_manifest_upgrade(base_cat, report.merged_catalog, max_age_days=int(args.max_age_days))
@@ -375,6 +347,10 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
                 print(f"ERROR: fail-closed check rejected merged manifest: {v}", file=sys.stderr)
             return EXIT_FAIL
         target_manifest = args.write_manifest.resolve()
+        canonical_manifest = DEFAULT_MANIFEST_PATH.resolve()
+        if args.auto_merge and not args.dry_run and target_manifest != canonical_manifest:
+            print(f"ERROR: --auto-merge requires --write-manifest to target {canonical_manifest}", file=sys.stderr)
+            return EXIT_FAIL
         prior_bytes = target_manifest.read_bytes() if target_manifest.is_file() else None
         if not args.dry_run:
             tmp_manifest = target_manifest.with_name(f".{target_manifest.name}.{os.getpid()}.tmp")
@@ -383,7 +359,7 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
             if args.auto_merge:
                 try:
                     verify_promoted_manifest_local(target_manifest)
-                except RuntimeError as exc:
+                except (RuntimeError, OSError) as exc:
                     if prior_bytes is not None:
                         target_manifest.write_bytes(prior_bytes)
                     print(f"ERROR: pre-merge local Go verification failed: {exc}", file=sys.stderr)
@@ -393,12 +369,14 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
             pr = publish_promotion_pr(target_manifest, pr_body_path, promoted_summary=promoted_summary, branch=args.pr_branch, repo=args.repo)
             actions.append(pr.message if pr is not None else "no manifest diff to commit")
             if args.auto_merge and pr is not None:
-                rel_manifest = target_manifest.relative_to(REPO_ROOT).as_posix() if target_manifest.is_relative_to(REPO_ROOT) else "engines/verified.json"
                 pr_merged, merge_failed, merge_msg = auto_merge_promotion_pr(
-                    pr, expected_manifest_relpath=rel_manifest, repo=args.repo,
+                    pr, expected_manifest_relpath="engines/verified.json", repo=args.repo,
                     wait_timeout_s=float(args.auto_merge_timeout),
                 )
                 actions.append(merge_msg)
+                if pr_merged and args.github_output is not None:
+                    _write_github_outputs(args.github_output, {"pr_merged": "true"})
+                    pr_merged_written = True
         elif args.open_pr:
             actions.append(f"[dry-run] would upsert PR on {args.pr_branch}: {promoted_summary}")
 
@@ -417,7 +395,7 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
         "fix_env_count": len(plan.fix_env_fixture), "awaiting_runner_count": len(plan.awaiting_runner),
         "actions": list(actions),
     })
-    if args.github_output is not None:
+    if args.github_output is not None and not pr_merged_written:
         _write_github_outputs(args.github_output, {"pr_merged": str(pr_merged).lower()})
     if args.step_summary is not None:
         args.step_summary.parent.mkdir(parents=True, exist_ok=True)

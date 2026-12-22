@@ -420,7 +420,7 @@ jobs:
           retention-days: 14
 
       - name: Sync auto-merged verified engines to Cloudflare R2
-        if: github.ref == 'refs/heads/main' && steps.finalize.outputs.pr_merged == 'true'
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.finalize.outputs.pr_merged == 'true' }}
         shell: bash
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -434,8 +434,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
-            echo "::warning::R2 secrets unavailable; skipping post-merge R2 sync."
-            exit 0
+            echo "::error::Missing required Cloudflare R2 secrets for post-merge R2 sync." >&2
+            exit 1
           fi
           git fetch --no-tags origin main
           git checkout -B main origin/main

@@ -261,18 +261,18 @@ def auto_merge_promotion_pr(
     Returns (merged, ci_failed, message).
     """
     repo_slug = _resolve_repo_slug(repo, runner)
-    if scope_err := _verify_pr_scope(
-        pr, expected_manifest_relpath=expected_manifest_relpath,
-        base_branch=base_branch, repo_slug=repo_slug, runner=runner,
-    ):
-        return False, True, f"auto-merge refused: {scope_err}"
-
     started = clock_fn()
     deadline = started + max(1.0, float(wait_timeout_s))
-    grace_until = min(deadline, started + max(0.0, float(grace_period_s)))
+    grace_until = started + max(0.0, float(grace_period_s))
     interval = max(1.0, float(poll_interval_s))
 
     while True:
+        if scope_err := _verify_pr_scope(
+            pr, expected_manifest_relpath=expected_manifest_relpath,
+            base_branch=base_branch, repo_slug=repo_slug, runner=runner,
+        ):
+            return False, True, f"auto-merge refused: {scope_err}"
+
         state, detail = _evaluate_commit_checks(repo_slug, pr.head_sha, runner=runner)
         if state == "failed":
             return False, True, f"auto-merge blocked for PR #{pr.number}: CI failed ({detail})"
@@ -280,14 +280,18 @@ def auto_merge_promotion_pr(
         if state == "passed":
             if now >= grace_until:
                 break
-            sleep_fn(min(interval, grace_until - now))
+            if now >= deadline:
+                return False, False, f"auto-merge deferred for PR #{pr.number}: grace window incomplete"
+            sleep_fn(min(interval, grace_until - now, deadline - now))
             continue
         if state == "none":
             if now >= grace_until:
                 if allow_no_checks_after_local_verify:
                     break
                 return False, True, f"auto-merge refused for PR #{pr.number}: no CI checks registered"
-            sleep_fn(min(interval, grace_until - now))
+            if now >= deadline:
+                return False, False, f"auto-merge deferred for PR #{pr.number}: no checks before timeout"
+            sleep_fn(min(interval, grace_until - now, deadline - now))
             continue
         if now >= deadline:
             return False, False, f"auto-merge deferred for PR #{pr.number}: CI still pending ({detail})"
