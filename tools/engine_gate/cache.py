@@ -122,6 +122,7 @@ def ensure_cached_artifact(
     tier2_mirror: bool = False,
     headers: dict[str, str] | None = None,
     timeout_s: float = 300.0,
+    deadline: float | None = None,
     downloader: ArtifactDownloader = _default_download,
 ) -> Path:
     """Return a SHA256-verified local cached copy of an engine archive or wheel."""
@@ -149,11 +150,20 @@ def ensure_cached_artifact(
 
         last_err: Exception | None = None
         req_headers = dict(headers or {})
+        budget_exhausted = False
         for src_url, src_timeout, max_attempts in sources:
             for attempt in range(1, max_attempts + 1):
+                attempt_timeout = src_timeout
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        last_err = last_err or TimeoutError(f"download budget exhausted for {safe_name}")
+                        budget_exhausted = True
+                        break
+                    attempt_timeout = min(src_timeout, remaining)
                 tmp = dest.with_name(f".{safe_name}.{os.getpid()}.{threading.get_ident()}.part")
                 try:
-                    downloader(src_url, tmp, req_headers, src_timeout)
+                    downloader(src_url, tmp, req_headers, attempt_timeout)
                     actual = _sha256_file(tmp)
                     if actual != norm_sha:
                         tmp.unlink(missing_ok=True)
@@ -167,7 +177,15 @@ def ensure_cached_artifact(
                     if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
                         break
                     if attempt < max_attempts:
-                        time.sleep(min(2 ** (attempt - 1), 4))
+                        backoff = float(min(2 ** (attempt - 1), 4))
+                        if deadline is not None:
+                            remaining = deadline - time.monotonic()
+                            if remaining <= backoff:
+                                budget_exhausted = True
+                                break
+                        time.sleep(backoff)
+            if budget_exhausted:
+                break
         assert last_err is not None
         raise RuntimeError(f"failed to cache artifact {safe_name} ({norm_sha[:12]}): {last_err}") from last_err
 
@@ -231,6 +249,7 @@ def stage_plan_artifacts(
     cache_dir: Path,
     *,
     headers: dict[str, str] | None = None,
+    deadline: float | None = None,
     downloader: ArtifactDownloader = _default_download,
 ) -> dict[str, Path]:
     """Pre-populate and verify local cached copies of cacheable artifacts keyed by upstream URL."""
@@ -246,6 +265,7 @@ def stage_plan_artifacts(
             mirror_base=catalog.mirror_base,
             tier2_mirror=art.tier2_mirror,
             headers=headers,
+            deadline=deadline,
             downloader=downloader,
         )
     return staged
@@ -378,6 +398,7 @@ def prefetch_platform_artifacts(
     force_all: bool = False,
     max_bytes: int = DEFAULT_PREFETCH_MAX_BYTES,
     workers: int = 4,
+    timeout_s: float = 120.0,
     downloader: ArtifactDownloader = _default_download,
 ) -> list[Path]:
     """Best-effort parallel SHA256-verified prefetch of bounded platform artifacts into out_dir."""
@@ -390,13 +411,16 @@ def prefetch_platform_artifacts(
         return []
     out_dir.mkdir(parents=True, exist_ok=True)
     pool_size = max(1, min(int(workers), len(specs)))
+    budget = max(1.0, float(timeout_s))
+    deadline = time.monotonic() + budget
+    per_attempt_timeout = min(60.0, budget)
 
     def _fetch_one(art: ArtifactSpec) -> Path | None:
         try:
             return ensure_cached_artifact(
                 art.url, sha256=art.sha256, filename=art.filename, cache_dir=out_dir,
                 mirror_base=candidate_catalog.mirror_base, tier2_mirror=art.tier2_mirror,
-                downloader=downloader,
+                timeout_s=per_attempt_timeout, deadline=deadline, downloader=downloader,
             )
         except (OSError, RuntimeError, ValueError) as exc:
             print(f"[prefetch] warning: skipped {art.filename}: {exc}", file=sys.stderr)

@@ -485,6 +485,27 @@ class TestPipelineOrchestrator(unittest.TestCase):
             pf_off.assert_not_called()
             self.assertIn("has_windows_prefetch=false", gh_out_off.read_text(encoding="utf-8"))
 
+    def test_artifact_cache_and_prefetch_enforce_shared_deadline_budget(self) -> None:
+        clock = [1000.0]
+        waits: list[float] = []
+
+        def fake_dl(_url: str, _dest: Path, _headers: dict[str, str], timeout_s: float) -> None:
+            waits.append(timeout_s)
+            clock[0] += timeout_s
+            raise TimeoutError("timed out")
+
+        def advance(secs: float) -> None:
+            clock[0] += secs
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(time, "monotonic", lambda: clock[0]), mock.patch.object(time, "sleep", advance):
+            with self.assertRaises(RuntimeError):
+                cache.ensure_cached_artifact(
+                    "https://example.invalid/a.zip", sha256="a" * 64, filename="a.zip",
+                    cache_dir=Path(tmp), timeout_s=300.0, deadline=clock[0] + 100.0, downloader=fake_dl,
+                )
+        self.assertEqual(waits, [100.0])
+        self.assertLessEqual(clock[0] - 1000.0, 100.0)
+
 
 if __name__ == "__main__":
     unittest.main()
