@@ -174,7 +174,7 @@ func (s *viewState) servicesView() {
 	kpiStrip([]kpiStripItem{{Icon: remixicon.Server, Label: tr("services.kpi.active"), Value: svcFmt("%d", len(act)), Sub: sub, DotKind: dot, ShowDot: true}, uI, aI})
 	s.renderExitedServiceCard()
 	rl, dis, rfA := tr("engine.discovery.refresh"), s.discovering || s.busy, s.act(s.refreshDiscovery)
-	mg, rf := func() { s.renderMagpieConnectTrigger("services-magpie-connect", tr("services.magpie.connect")) }, func() { refreshIconButton(rl, s.discovering).Disabled(dis).OnClick(rfA) }
+	mg, rf := func() { s.renderMagpieConnectTrigger("services-magpie-connect") }, func() { refreshIconButton(rl, s.discovering).Disabled(dis).OnClick(rfA) }
 	sec := func(gap float32, tk string, trl, body func()) {
 		hd := func() { heading(tr(tk), 3).Style(svcGrow0) }
 		svcV(gap, func() { svcH(g.Tight, hd, trl) }, body)

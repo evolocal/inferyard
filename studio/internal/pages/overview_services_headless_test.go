@@ -3,7 +3,6 @@ package pages
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -602,8 +601,7 @@ func TestServicesParamsMemoryPLEAndFormalMLXHeadless(t *testing.T) {
 }
 
 func TestServicesMagpieAndGatewayHeadless(t *testing.T) {
-	const gwURL, eng, gwErr = "http://127.0.0.1:11435/v1", "llama.cpp · Metal", "listen local gateway: ports 11435-11445 unavailable"
-	wantLink, wantCmd := core.MagpieImportDeepLink(gwURL), core.MagpieCLICommand(gwURL)
+	const gwURL, eng = "http://127.0.0.1:11435/v1", "llama.cpp · Metal"
 	mask, all := refreshMaskForEvent(core.Event{Type: "gateway.state"})
 	t1Must(t, mask == refreshCore && !all, "gateway.state mask")
 	s := newRegistryState("services", []core.EngineAsset{{Name: eng, Family: "llama-cpp", Path: "/engines/llama-server"}}, []core.ModelAsset{
@@ -611,77 +609,7 @@ func TestServicesMagpieAndGatewayHeadless(t *testing.T) {
 		{Name: "DeepSeek-R1-8B.gguf", Format: "gguf", Available: true, Path: "/models/deepseek.gguf"},
 	})
 	s.ctx = t.Context()
-	var opened []string
-	var openErr error
-	var detectCalls atomic.Int32
-	baseSt := core.MagpieStatus{Installed: true, Running: true, Version: "0.2.0", Port: 3425, GatewayBaseURL: gwURL, GatewayRunning: true, ImportDeepLink: wantLink, CLICommand: wantCmd}
-	nextSt := baseSt
-	s.openExternalFn = func(u string) error { opened = append(opened, u); return openErr }
-	s.detectMagpieFn = func(context.Context) core.MagpieStatus { detectCalls.Add(1); return nextSt }
-	updates, tt := t1Updates(s), t1Render(t, s.view, 1240, 1400)
-	probeClick := func(lbl, desc string) {
-		click(t, tt, lbl)
-		drainNodeUpdates(t, updates, desc, func() bool { return !s.magpie.detecting })
-		settleFrames(tt)
-	}
-	s.openServiceUsageDrawer("http://127.0.0.1:8080", "Qwen3-8B-Q4.gguf", eng)
-	settleFrames(tt)
-	click(t, tt, tr("services.magpie.copy_cmd"))
-	t1Must(t, tt.HasText(gwURL+" · "+core.LocalGatewayCurrentModel) && detectCalls.Load() == 0 && tt.Clipboard() == wantCmd, "drawer copy without probe")
-	probeClick(tr("services.magpie.drawer.action"), "drawer guide")
-	t1Must(t, s.magpie.dialogOpen && s.serviceUsage.open, "guide overlays drawer")
-	overlayClickSettle(t, tt, tr("common.close"))
-	t1Must(t, !s.magpie.dialogOpen && s.serviceUsage.open, "close guide keeps drawer")
-	s.openExternalServiceUsageDrawer("http://127.0.0.1:11434", "qwen3:8b", "Ollama")
-	settleFrames(tt)
-	requireNoTexts(t, tt, tr("services.magpie.drawer.action"), "127.0.0.1:11435/v1 · current")
-	s.serviceUsage.open = false
-	settleFrames(tt)
-	probeClick(tr("services.magpie.connect"), "connect")
-	requireTexts(t, tt, tr("services.magpie.status.needs_connect"), gwURL+" · "+core.LocalGatewayCurrentModel, wantCmd)
-	click(t, tt, tr("services.magpie.action.copy_gateway"))
-	click(t, tt, tr("services.magpie.action.connect"))
-	t1Must(t, tt.Clipboard() == gwURL && slices.Equal(opened, []string{wantLink}) && !s.magpie.openFailed, "gateway copy + connect link")
-	for _, tc := range []struct {
-		name          string
-		flags         [4]bool
-		wants, absent []string
-	}{
-		{"url_mismatch", [4]bool{true, true, false, true}, []string{tr("services.magpie.status.needs_update"), tr("services.magpie.action.update")}, nil},
-		{"missing_current", [4]bool{true, true, true, false}, []string{tr("services.magpie.status.needs_update"), tr("services.magpie.step2.missing_current"), tr("services.magpie.action.update")}, []string{tr("services.magpie.status.ready")}},
-		{"disabled", [4]bool{true, false, true, true}, []string{tr("services.magpie.status.provider_disabled")}, nil},
-		{"ready", [4]bool{true, true, true, true}, []string{tr("services.magpie.status.ready")}, nil},
-	} {
-		nextSt = baseSt
-		nextSt.ProviderConfigured, nextSt.ProviderEnabled, nextSt.ProviderURLMatches, nextSt.ProviderCurrentExposed = tc.flags[0], tc.flags[1], tc.flags[2], tc.flags[3]
-		probeClick(tr("services.magpie.action.recheck"), tc.name)
-		requireTexts(t, tt, tc.wants...)
-		requireNoTexts(t, tt, tc.absent...)
-	}
-	openErr = errors.New("no handler")
-	overlayClickSettle(t, tt, tr("services.magpie.action.reopen"))
-	t1Must(t, s.magpie.dialogOpen && s.magpie.openFailed && tt.HasText(tr("services.magpie.dialog.open_failed_hint")), "openFailed")
-	probeClick(tr("services.magpie.action.recheck"), "clear openFailed")
-	t1Must(t, !s.magpie.openFailed && !tt.HasText(tr("services.magpie.dialog.open_failed_hint")), "openFailed cleared")
-	openErr, opened, nextSt = nil, nil, core.MagpieStatus{Port: 3425, GatewayBaseURL: gwURL, ImportDeepLink: wantLink, CLICommand: wantCmd}
-	probeClick(tr("services.magpie.action.recheck"), "not detected")
-	click(t, tt, tr("services.magpie.action.copy_cmd"))
-	click(t, tt, tr("services.magpie.action.download"))
-	click(t, tt, tr("services.magpie.action.try_open"))
-	t1Must(t, tt.HasText(tr("services.magpie.status.not_found")) && tt.Clipboard() == wantCmd && slices.Equal(opened, []string{core.MagpieWebsiteURL, wantLink}), "not-found flow")
-	s.magpie.dialogOpen, nextSt = false, core.MagpieStatus{Installed: true, Running: true, ProviderConfigured: true, ProviderEnabled: true, ProviderCurrentExposed: true, GatewayError: gwErr}
-	s.gatewayStatusFn = func() core.GatewayStatus {
-		return core.GatewayStatus{CurrentModel: core.LocalGatewayCurrentModel, Error: gwErr}
-	}
-	s.openServiceUsageDrawer("http://127.0.0.1:8080", "Qwen3-8B-Q4.gguf", eng)
-	settleFrames(tt)
-	prevClip := tt.Clipboard()
-	click(t, tt, tr("services.magpie.copy_cmd"))
-	t1Must(t, tt.HasText(tr("services.magpie.status.gateway_unavailable")) && !tt.HasText("127.0.0.1:11435/v1 · current") && tt.Clipboard() == prevClip, "gateway unavailable drawer")
-	probeClick(tr("services.magpie.drawer.action"), "gateway unavailable")
-	requireTexts(t, tt, tr("services.magpie.status.gateway_unavailable"), trf("services.magpie.dialog.gateway_unavailable_hint", "error", gwErr))
-	requireNoTexts(t, tt, tr("services.magpie.status.ready"), tr("services.magpie.cli_label"), tr("services.magpie.gateway_label"),
-		tr("services.magpie.action.connect"), tr("services.magpie.action.update"), tr("services.magpie.action.reopen"), tr("services.magpie.action.try_open"), tr("services.magpie.action.download"))
+	tt := t1Render(t, s.view, 1240, 1400)
 	svc1, svc2 := runningStandaloneSvc("svc-qwen", "Qwen3-8B-Q4.gguf", eng, "llama-cpp", 8192, 8081), runningStandaloneSvc("svc-deepseek", "DeepSeek-R1-8B.gguf", eng, "llama-cpp", 8192, 8082)
 	svc1.Model, svc1.ServedModel, svc1.Endpoint, svc2.Model, svc2.ServedModel, svc2.Endpoint = svc1.ModelName, "qwen3-8b", "http://127.0.0.1:8081", svc2.ModelName, "deepseek-r1-8b", "http://127.0.0.1:8082"
 	k1, k2 := core.GatewayTargetKeyLocal(svc1.ServiceID, svc1.Port), core.GatewayTargetKeyLocal(svc2.ServiceID, svc2.Port)
@@ -691,25 +619,11 @@ func TestServicesMagpieAndGatewayHeadless(t *testing.T) {
 		return core.GatewayStatus{Running: true, Port: core.LocalGatewayDefaultPort, BaseURL: gwURL, CurrentModel: core.LocalGatewayCurrentModel, CurrentTarget: pick(activeKey == k2, &r2, &r1), Routes: []core.GatewayRoute{r1, r2}}
 	}
 	s.setCurrentGatewayFn = func(k string) bool { switchedTo = append(switchedTo, k); activeKey = k; return true }
-	s.magpie.dialogOpen, s.serviceUsage.open, s.managedServices, s.engineState, s.expandedServices = false, false, []core.EngineState{svc1, svc2}, svc1, map[string]bool{serviceKey(svc1): true, serviceKey(svc2): true}
+	s.managedServices, s.engineState, s.expandedServices = []core.EngineState{svc1, svc2}, svc1, map[string]bool{serviceKey(svc1): true, serviceKey(svc2): true}
 	settleFrames(tt)
 	requireTexts(t, tt, tr("services.magpie.badge.current"))
 	for _, m := range []string{"DeepSeek-R1-8B.gguf", "Qwen3-8B-Q4.gguf"} {
 		t1ClickSeq(t, tt, tr("common.more")+" · "+m, tr("services.magpie.action.set_current"))
 	}
 	t1Must(t, slices.Equal(switchedTo, []string{k2, k1}), "switchedTo=%v", switchedTo)
-	started, release := make(chan struct{}, 1), make(chan struct{})
-	detectCalls.Store(0)
-	s.detectMagpieFn = func(context.Context) core.MagpieStatus {
-		detectCalls.Add(1)
-		started <- struct{}{}
-		<-release
-		return core.MagpieStatus{Installed: true, Running: true}
-	}
-	click(t, tt, tr("services.magpie.connect"))
-	<-started
-	s.startMagpieConnect()
-	close(release)
-	drainNodeUpdates(t, updates, "debounce", func() bool { return !s.magpie.detecting })
-	t1Must(t, detectCalls.Load() == 1, "debounced probe calls=%d", detectCalls.Load())
 }

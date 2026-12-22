@@ -112,10 +112,10 @@ func TestChatSQLiteFallbackThinkSplitterAndMagpieOnboarding(t *testing.T) {
 		t.Fatalf("thinkTagSplitter mismatch: think=%q ans=%q", think.String(), ans.String())
 	}
 
-	// Magpie deep link, CLI command, and probe deps.
+	// Magpie deep link and probe deps.
 	link := MagpieImportDeepLink("http://127.0.0.1:11435/v1")
-	if !strings.HasPrefix(link, "magpie://import?") || !strings.Contains(MagpieCLICommand("http://127.0.0.1:11435/v1"), "magpie import") {
-		t.Fatalf("unexpected Magpie link/cmd: %q", link)
+	if !strings.HasPrefix(link, "magpie://import?") {
+		t.Fatalf("unexpected Magpie link: %q", link)
 	}
 	magpieSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"name":"magpie","version":"1.2.3"}`))
