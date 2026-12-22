@@ -151,7 +151,8 @@ def discover_github_release(
         fname, dl_url = str(matched["name"]), str(matched["browser_download_url"])
         updated_art = replace(build.artifacts[0], release_id=new_rel_id, version=new_version, filename=fname, url=dl_url, sha256=resolved[0], bytes=resolved[1])
         feed_url = f"https://github.com/{rel.upstream.repo}/releases/download/{tag}/strata-feed.json" if rel.family == "strata" else build.feed_url
-        new_builds.append(replace(build, artifacts=(updated_art,), feed_url=feed_url))
+        title = build.title.replace(rel.version, new_version) if build.title and rel.version in build.title else build.title
+        new_builds.append(replace(build, title=title, artifacts=(updated_art,), feed_url=feed_url))
         added_assets.append(fname)
     if not new_builds:
         return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, new_version, False, "no matching release assets")

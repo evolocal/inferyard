@@ -23,6 +23,9 @@ except ImportError:
     _FCNTL = None
 
 _RTX_SERIES_RE = re.compile(r"\bRTX\s*(20|30|40|50)\d{2}\b", re.IGNORECASE)
+_PUBLIC_RUNNER_RE = re.compile(
+    r"^(?:[0-9]+|(?:gha|github-actions)-[0-9]+|local-(?:darwin|linux|windows)-(?:arm64|amd64)|local)$"
+)
 _DEFAULT_HOST_LOCK_DIR = Path("/var/tmp")
 _HOST_LOCK_FILENAME = "inferyard-host.lock"
 _HOST_STATE_FILENAME = "inferyard-host.state.json"
@@ -129,6 +132,25 @@ def check_host_lock(lock_dir: Path | None = None) -> str | None:
     return dirty_reason
 
 
+def sanitize_public_runner_name(
+    raw: str, *, os_name: str = "", arch: str = "", target: str = ""
+) -> str:
+    """Keep only exact numeric CI run IDs or canonical local-<os>-<arch> labels."""
+    clean = raw.strip()
+    if clean and _PUBLIC_RUNNER_RE.fullmatch(clean):
+        return clean
+    norm_os, norm_arch = os_name.strip().lower(), arch.strip().lower()
+    if norm_os in {"darwin", "linux", "windows"} and norm_arch in {"arm64", "amd64"}:
+        return f"local-{norm_os}-{norm_arch}"
+    if target:
+        plat = target.split(":", 1)[0].strip().lower()
+        if "/" in plat:
+            t_os, t_arch = plat.split("/", 1)
+            if t_os in {"darwin", "linux", "windows"} and t_arch in {"arm64", "amd64"}:
+                return f"local-{t_os}-{t_arch}"
+    return "local"
+
+
 def detect_host_capabilities(
     *,
     os_override: str | None = None,
@@ -149,11 +171,11 @@ def detect_host_capabilities(
         gpu_name, gpu_vram, rtx_series = probe_nvidia_gpu()
     has_cuda = bool(gpu_name and gpu_vram > 0)
     busy = check_host_lock(lock_dir) if check_lock else None
-    runner_name = (
+    raw_runner = (
         os.environ.get("INFERYARD_GATE_RUNNER", "").strip()
         or (f"gha-{run_id}" if (run_id := os.environ.get("GITHUB_RUN_ID", "").strip()) else "")
-        or f"local-{host_os}-{host_arch}"
     )
+    runner_name = sanitize_public_runner_name(raw_runner, os_name=host_os, arch=host_arch)
     return HostCapabilities(
         os=host_os,
         arch=host_arch,

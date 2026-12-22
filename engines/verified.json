@@ -151,7 +151,7 @@
               "backend": "metal",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b12973",
+              "title": "llama-server · b13597",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-macos-arm64",
@@ -176,7 +176,7 @@
               "backend": "cpu",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b12973",
+              "title": "llama-server · b13597",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-linux-x64",
@@ -201,7 +201,7 @@
               "backend": "cuda",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b12973 · CUDA 12.8",
+              "title": "llama-server · b13597 · CUDA 12.8",
               "runtime_refs": [
                 "linux-cuda-12.8-cudart",
                 "linux-cuda-12.8-cublas"
@@ -230,7 +230,7 @@
               "backend": "cpu",
               "acquire_mode": "manual_archive",
               "auto_install": false,
-              "title": "llama-server · b12973",
+              "title": "llama-server · b13597",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-linux-arm64",
@@ -255,7 +255,7 @@
               "backend": "cpu",
               "acquire_mode": "manual_archive",
               "auto_install": false,
-              "title": "llama-server · b12973",
+              "title": "llama-server · b13597",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-win-x64",
