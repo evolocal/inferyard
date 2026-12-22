@@ -9,12 +9,14 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ._util import REPO_ROOT, resolve_inferyard_binary
@@ -25,6 +27,7 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _ARTIFACT_LOCKS_GUARD = threading.Lock()
 _ARTIFACT_LOCKS: dict[str, threading.Lock] = {}
 _CHUNK_SIZE = 1024 * 1024
+DEFAULT_PREFETCH_MAX_BYTES = 260 * 1024 * 1024
 
 type ArtifactDownloader = Callable[[str, Path, dict[str, str], float], None]
 
@@ -119,6 +122,7 @@ def ensure_cached_artifact(
     tier2_mirror: bool = False,
     headers: dict[str, str] | None = None,
     timeout_s: float = 300.0,
+    deadline: float | None = None,
     downloader: ArtifactDownloader = _default_download,
 ) -> Path:
     """Return a SHA256-verified local cached copy of an engine archive or wheel."""
@@ -146,11 +150,20 @@ def ensure_cached_artifact(
 
         last_err: Exception | None = None
         req_headers = dict(headers or {})
+        budget_exhausted = False
         for src_url, src_timeout, max_attempts in sources:
             for attempt in range(1, max_attempts + 1):
+                attempt_timeout = src_timeout
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        last_err = last_err or TimeoutError(f"download budget exhausted for {safe_name}")
+                        budget_exhausted = True
+                        break
+                    attempt_timeout = min(src_timeout, remaining)
                 tmp = dest.with_name(f".{safe_name}.{os.getpid()}.{threading.get_ident()}.part")
                 try:
-                    downloader(src_url, tmp, req_headers, src_timeout)
+                    downloader(src_url, tmp, req_headers, attempt_timeout)
                     actual = _sha256_file(tmp)
                     if actual != norm_sha:
                         tmp.unlink(missing_ok=True)
@@ -164,7 +177,15 @@ def ensure_cached_artifact(
                     if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
                         break
                     if attempt < max_attempts:
-                        time.sleep(min(2 ** (attempt - 1), 4))
+                        backoff = float(min(2 ** (attempt - 1), 4))
+                        if deadline is not None:
+                            remaining = deadline - time.monotonic()
+                            if remaining <= backoff:
+                                budget_exhausted = True
+                                break
+                        time.sleep(backoff)
+            if budget_exhausted:
+                break
         assert last_err is not None
         raise RuntimeError(f"failed to cache artifact {safe_name} ({norm_sha[:12]}): {last_err}") from last_err
 
@@ -228,6 +249,7 @@ def stage_plan_artifacts(
     cache_dir: Path,
     *,
     headers: dict[str, str] | None = None,
+    deadline: float | None = None,
     downloader: ArtifactDownloader = _default_download,
 ) -> dict[str, Path]:
     """Pre-populate and verify local cached copies of cacheable artifacts keyed by upstream URL."""
@@ -243,6 +265,7 @@ def stage_plan_artifacts(
             mirror_base=catalog.mirror_base,
             tier2_mirror=art.tier2_mirror,
             headers=headers,
+            deadline=deadline,
             downloader=downloader,
         )
     return staged
@@ -302,3 +325,152 @@ def resolve_cached_binary(
         for stale in existing[3:]:
             stale.unlink(missing_ok=True)
         return cached.resolve()
+
+
+def _collect_platform_prefetch_specs(
+    base_catalog: VerifiedCatalog,
+    candidate_catalog: VerifiedCatalog,
+    *,
+    platform_prefix: str,
+    tracks: Sequence[str] = (),
+    changed_tracks: Sequence[str] = (),
+    force_all: bool = False,
+    max_bytes: int = DEFAULT_PREFETCH_MAX_BYTES,
+) -> list[ArtifactSpec]:
+    """Select bounded candidate artifacts for a target OS prefix to prefetch ahead of self-hosted runs."""
+    track_filter = {t.strip() for t in tracks if t.strip()}
+    changed_set = {t.strip() for t in changed_tracks if t.strip()}
+    specs: list[ArtifactSpec] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(art: ArtifactSpec, *, skip_shas: set[str]) -> None:
+        norm_sha = art.sha256.strip().lower()
+        if not art.url or not _SHA256_RE.fullmatch(norm_sha) or norm_sha in skip_shas:
+            return
+        if art.bytes > max_bytes:
+            return
+        safe_name = _safe_filename(art.filename)
+        key = (norm_sha, safe_name)
+        if key not in seen:
+            seen.add(key)
+            specs.append(art)
+
+    for rel in candidate_catalog.all_releases():
+        if track_filter and rel.track not in track_filter:
+            continue
+        if not force_all and rel.track not in changed_set:
+            continue
+        base_rel = base_catalog.find_track(rel.track)
+        base_shas: set[str] = set()
+        if not force_all and base_rel is not None:
+            for b in base_rel.builds:
+                if b.platform.startswith(platform_prefix):
+                    base_shas.update(a.sha256.strip().lower() for a in b.artifacts if a.sha256)
+            if base_rel.source is not None and base_rel.source.sha256:
+                base_shas.add(base_rel.source.sha256.strip().lower())
+
+        matched_builds = [b for b in rel.builds if b.platform.startswith(platform_prefix)]
+        if not matched_builds:
+            continue
+        if rel.source is not None:
+            _add(rel.source, skip_shas=base_shas)
+        for build in matched_builds:
+            for art in build.artifacts:
+                _add(art, skip_shas=base_shas)
+            for ref in build.runtime_refs:
+                rt = candidate_catalog.shared_runtimes.get(ref)
+                if rt is None:
+                    continue
+                base_rt = base_catalog.shared_runtimes.get(ref)
+                rt_skip = {base_rt.sha256.strip().lower()} if (base_rt is not None and base_rt.sha256) else set()
+                _add(rt, skip_shas=rt_skip)
+    return specs
+
+
+def prefetch_platform_artifacts(
+    base_catalog: VerifiedCatalog,
+    candidate_catalog: VerifiedCatalog,
+    *,
+    platform_prefix: str,
+    out_dir: Path,
+    tracks: Sequence[str] = (),
+    changed_tracks: Sequence[str] = (),
+    force_all: bool = False,
+    max_bytes: int = DEFAULT_PREFETCH_MAX_BYTES,
+    workers: int = 4,
+    timeout_s: float = 120.0,
+    downloader: ArtifactDownloader = _default_download,
+) -> list[Path]:
+    """Best-effort parallel SHA256-verified prefetch of bounded platform artifacts into out_dir."""
+    specs = _collect_platform_prefetch_specs(
+        base_catalog, candidate_catalog,
+        platform_prefix=platform_prefix, tracks=tracks, changed_tracks=changed_tracks,
+        force_all=force_all, max_bytes=max_bytes,
+    )
+    if not specs:
+        return []
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pool_size = max(1, min(int(workers), len(specs)))
+    budget = max(1.0, float(timeout_s))
+    deadline = time.monotonic() + budget
+    per_attempt_timeout = min(60.0, budget)
+
+    def _fetch_one(art: ArtifactSpec) -> Path | None:
+        try:
+            return ensure_cached_artifact(
+                art.url, sha256=art.sha256, filename=art.filename, cache_dir=out_dir,
+                mirror_base=candidate_catalog.mirror_base, tier2_mirror=art.tier2_mirror,
+                timeout_s=per_attempt_timeout, deadline=deadline, downloader=downloader,
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"[prefetch] warning: skipped {art.filename}: {exc}", file=sys.stderr)
+            return None
+
+    with ThreadPoolExecutor(max_workers=pool_size) as pool:
+        paths = [p for p in pool.map(_fetch_one, specs) if p is not None]
+    return paths
+
+
+def import_prefetched_artifacts(src_dir: Path, cache_dir: Path) -> int:
+    """Verify and import prefetched SHA256 artifacts into the persistent local cache directory."""
+    src_root = src_dir / "artifacts"
+    if not src_root.is_dir() or src_root.is_symlink() or (cache_dir / "artifacts").is_symlink():
+        return 0
+    imported = 0
+    for sha_dir in sorted(src_root.iterdir()):
+        if sha_dir.is_symlink() or not sha_dir.is_dir():
+            continue
+        norm_sha = sha_dir.name.strip().lower()
+        if not _SHA256_RE.fullmatch(norm_sha):
+            continue
+        for entry in sorted(sha_dir.iterdir()):
+            if entry.name.startswith(".") or entry.is_symlink() or not entry.is_file():
+                continue
+            try:
+                safe_name = _safe_filename(entry.name)
+            except ValueError:
+                continue
+            dest = cache_dir / "artifacts" / norm_sha / safe_name
+            with _lock_for_digest(f"{norm_sha}:{safe_name}"):
+                if _marker_matches(dest, norm_sha):
+                    imported += 1
+                    continue
+                if dest.parent.is_symlink():
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                tmp = dest.with_name(f".{safe_name}.{os.getpid()}.{threading.get_ident()}.part")
+                try:
+                    hasher = hashlib.sha256()
+                    with entry.open("rb") as src_fh, tmp.open("wb") as dst_fh:
+                        while chunk := src_fh.read(_CHUNK_SIZE):
+                            hasher.update(chunk)
+                            dst_fh.write(chunk)
+                    if hasher.hexdigest() != norm_sha:
+                        tmp.unlink(missing_ok=True)
+                        continue
+                    tmp.replace(dest)
+                    _write_marker(dest, norm_sha)
+                    imported += 1
+                except OSError:
+                    tmp.unlink(missing_ok=True)
+    return imported

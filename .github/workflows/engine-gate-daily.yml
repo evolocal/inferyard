@@ -46,6 +46,7 @@ jobs:
       macos_runner_json: ${{ steps.plan.outputs.macos_runner_json }}
       linux_runner_json: ${{ steps.plan.outputs.linux_runner_json }}
       windows_runner_json: ${{ steps.plan.outputs.windows_runner_json }}
+      has_windows_prefetch: ${{ steps.plan.outputs.has_windows_prefetch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -72,6 +73,7 @@ jobs:
             discover
             --base engines/verified.json
             --out-dir /tmp/engine-gate-plan
+            --prefetch-windows-dir /tmp/engine-gate-win-prefetch
             --workers 6
             --github-output "$GITHUB_OUTPUT"
           )
@@ -94,6 +96,14 @@ jobs:
           name: engine-gate-candidate
           path: /tmp/engine-gate-plan
           retention-days: 7
+
+      - name: Upload prefetched Windows candidate artifacts
+        if: steps.plan.outputs.should_run == 'true' && steps.plan.outputs.run_windows == 'true' && steps.plan.outputs.has_windows_prefetch == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: win-prefetch-artifacts
+          path: /tmp/engine-gate-win-prefetch
+          retention-days: 1
 
   gate-macos:
     name: macOS arm64 (Metal) gate
@@ -220,7 +230,7 @@ jobs:
     needs: discover-and-plan
     if: needs.discover-and-plan.outputs.should_run == 'true' && needs.discover-and-plan.outputs.run_windows == 'true'
     runs-on: ${{ fromJSON(needs.discover-and-plan.outputs.windows_runner_json) }}
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -237,6 +247,13 @@ jobs:
           name: engine-gate-candidate
           path: ${{ runner.temp }}/engine-gate-work/plan
 
+      - name: Download prefetched Windows candidate artifacts
+        if: needs.discover-and-plan.outputs.has_windows_prefetch == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: win-prefetch-artifacts
+          path: ${{ runner.temp }}/engine-gate-work/win-prefetch
+
       - name: Run pipelined Windows integration gate
         shell: pwsh
         env:
@@ -249,7 +266,9 @@ jobs:
             "--base", "engines/verified.json",
             "--candidate", "$env:WORK_ROOT\plan\candidate.json",
             "--out-dir", "$env:WORK_ROOT\out",
+            "--prefetch-dir", "$env:WORK_ROOT\win-prefetch",
             "--prepare-workers", "3",
+            "--prepare-timeout", "300",
             "--retries", "1",
             "--allow-partial-exit"
           )
@@ -293,6 +312,7 @@ jobs:
       - name: Download candidate and all host gate results
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
+          pattern: engine-gate-*
           path: /tmp/engine-gate-artifacts
 
       - name: Promote verified upgrades, upsert PR, and file deduplicated issues

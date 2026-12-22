@@ -154,12 +154,13 @@ def _run_engine_contract_once(
     try:
         # Stage 1: prepare (runs outside gpu_lock for pipelined multi-track parallelism)
         t0 = time.perf_counter()
+        prepare_deadline = time.monotonic() + max(1.0, float(options.prepare_timeout_s))
         try:
             if prepare_cmd_builder is not None:
                 prep_cmd = prepare_cmd_builder(catalog, plan, options.inferyard_bin, engine_dir, data_dir)
             else:
                 cached_arts = (
-                    stage_plan_artifacts(catalog, plan, options.cache_dir)
+                    stage_plan_artifacts(catalog, plan, options.cache_dir, deadline=prepare_deadline)
                     if options.stage_artifacts
                     else None
                 )
@@ -167,7 +168,10 @@ def _run_engine_contract_once(
                     catalog, plan, inferyard_bin=options.inferyard_bin,
                     engine_dir=engine_dir, data_dir=data_dir, cached_artifacts=cached_arts,
                 )
-            rc, prep_doc, err = run_cli(prep_cmd, env=iso_env, timeout_s=options.prepare_timeout_s)
+            remaining = prepare_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"prepare budget ({options.prepare_timeout_s:.0f}s) exhausted before CLI")
+            rc, prep_doc, err = run_cli(prep_cmd, env=iso_env, timeout_s=remaining)
             if rc != 0:
                 raise RuntimeError(f"prepare command failed (exit {rc}): {err}")
             executable, inst_path, receipt_path = discover_executable(plan, extract_details(prep_doc), engine_dir)

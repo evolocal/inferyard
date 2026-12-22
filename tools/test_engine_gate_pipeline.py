@@ -326,6 +326,186 @@ class TestPipelineOrchestrator(unittest.TestCase):
             self.assertEqual(len(plan.block_and_report), 1)
             self.assertEqual([d.target for d in plan.block_and_report[0].diagnoses], ["linux/amd64:cuda"])
 
+    def test_prefetch_platform_artifacts_bounds_size_skips_unchanged_and_tolerates_single_error(self) -> None:
+        base = load_catalog(DEFAULT_MANIFEST_PATH)
+        cand = load_catalog(DEFAULT_MANIFEST_PATH)
+        # Mutate llama-cpp-upstream Windows build (small ~26MB) and ninfer (huge ~1.1GB) in candidate.
+        win_payload = b"windows-llama-new-zip-bytes"
+        win_sha = hashlib.sha256(win_payload).hexdigest()
+        up_rel = cand.find_track("llama-cpp-upstream")
+        assert up_rel is not None
+        new_builds = []
+        for b in up_rel.builds:
+            if b.platform.startswith("windows/"):
+                art0 = replace(b.artifacts[0], sha256=win_sha, filename="llama-new-win-x64.zip", bytes=len(win_payload))
+                new_builds.append(replace(b, artifacts=(art0,)))
+            else:
+                new_builds.append(b)
+        cand_releases = [
+            replace(r, version="b99999", builds=tuple(new_builds)) if r.track == "llama-cpp-upstream" else r
+            for r in cand.engines["llama-cpp"].releases
+        ]
+        cand = replace(cand, engines={**cand.engines, "llama-cpp": replace(cand.engines["llama-cpp"], releases=tuple(cand_releases))})
+
+        seen_urls: list[str] = []
+
+        def fake_download(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+            seen_urls.append(url)
+            if "updates.evolocal.ai" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
+            dest.write_bytes(win_payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "prefetch"
+            # Delta mode with llama-cpp-upstream + ninfer changed: only bounded llama-cpp-upstream Windows zip is fetched.
+            fetched = cache.prefetch_platform_artifacts(
+                base, cand, platform_prefix="windows/", out_dir=out_dir,
+                changed_tracks=["llama-cpp-upstream", "ninfer"],
+                max_bytes=260 * 1024 * 1024, downloader=fake_download,
+            )
+            self.assertEqual(len(fetched), 1)
+            self.assertEqual(fetched[0].name, "llama-new-win-x64.zip")
+            self.assertEqual(fetched[0].parent.name, win_sha)
+            # No-change track skips download completely.
+            empty = cache.prefetch_platform_artifacts(
+                base, base, platform_prefix="windows/", out_dir=Path(tmp) / "empty",
+                changed_tracks=["llama-cpp-upstream"], downloader=fake_download,
+            )
+            self.assertEqual(empty, [])
+
+            # Single download error is logged and skipped without raising.
+            def failing_download(_url: str, _dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+                raise urllib.error.URLError("simulated upstream outage")
+
+            degraded = cache.prefetch_platform_artifacts(
+                base, cand, platform_prefix="windows/", out_dir=Path(tmp) / "degraded",
+                changed_tracks=["llama-cpp-upstream"], downloader=failing_download,
+            )
+            self.assertEqual(degraded, [])
+
+    def test_import_prefetched_artifacts_verifies_sha_and_rejects_corruption_and_symlinks(self) -> None:
+        good_bytes = b"verified-windows-engine-archive"
+        good_sha = hashlib.sha256(good_bytes).hexdigest()
+        bad_sha = "b" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir, cache_dir = root / "src", root / "cache"
+            good_src = src_dir / "artifacts" / good_sha / "engine.zip"
+            good_src.parent.mkdir(parents=True)
+            good_src.write_bytes(good_bytes)
+            bad_src = src_dir / "artifacts" / bad_sha / "corrupt.zip"
+            bad_src.parent.mkdir(parents=True)
+            bad_src.write_bytes(b"tampered-bytes")
+            sym_target = root / "outside.txt"
+            sym_target.write_bytes(good_bytes)
+            sym_sha = "c" * 64
+            sym_dir = src_dir / "artifacts" / sym_sha
+            sym_dir.mkdir(parents=True)
+            (sym_dir / "link.zip").symlink_to(sym_target)
+
+            imported = cache.import_prefetched_artifacts(src_dir, cache_dir)
+            self.assertEqual(imported, 1)
+            dest = cache_dir / "artifacts" / good_sha / "engine.zip"
+            self.assertTrue(dest.is_file())
+            self.assertEqual(dest.read_bytes(), good_bytes)
+            self.assertFalse((cache_dir / "artifacts" / bad_sha / "corrupt.zip").exists())
+            self.assertFalse((cache_dir / "artifacts" / sym_sha / "link.zip").exists())
+            # Second import hits verified marker cleanly.
+            self.assertEqual(cache.import_prefetched_artifacts(src_dir, cache_dir), 1)
+
+    def test_run_host_imports_prefetch_and_forwards_prepare_timeout(self) -> None:
+        payload = b"prefetched-binary-zip"
+        sha = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cand = root / "candidate.json"
+            cand.write_text("{}", encoding="utf-8")
+            prefetch_dir, cache_dir = root / "win-prefetch", root / "cache"
+            art = prefetch_dir / "artifacts" / sha / "llama.zip"
+            art.parent.mkdir(parents=True)
+            art.write_bytes(payload)
+
+            seen_argv: list[str] = []
+
+            def fake_runner(argv: list[str]) -> int:
+                seen_argv.extend(argv)
+                return EXIT_PASS
+
+            with mock.patch.object(pipeline, "runner_main", side_effect=fake_runner):
+                rc = pipeline.main([
+                    "run-host", "--base", str(DEFAULT_MANIFEST_PATH), "--candidate", str(cand),
+                    "--out-dir", str(root / "out"), "--cache-dir", str(cache_dir),
+                    "--prefetch-dir", str(prefetch_dir), "--prepare-timeout", "300",
+                ])
+            self.assertEqual(rc, EXIT_PASS)
+            self.assertTrue((cache_dir / "artifacts" / sha / "llama.zip").is_file())
+            self.assertIn("--prepare-timeout", seen_argv)
+            self.assertEqual(seen_argv[seen_argv.index("--prepare-timeout") + 1], "300.0")
+
+    def test_discover_writes_has_windows_prefetch_output_only_when_windows_runs(self) -> None:
+        cat = load_catalog(DEFAULT_MANIFEST_PATH)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gh_out = root / "gh_out.txt"
+            prefetch_dir = root / "win-prefetch"
+            fake_plan = pipeline.DispatchPlan(
+                True, "delta", False, ("llama-cpp-upstream",), ("darwin/arm64", "windows/amd64:cpu"),
+                True, False, True, list(pipeline.MACOS_SELF_HOSTED_LABELS), "ubuntu-24.04",
+                list(pipeline.WINDOWS_SELF_HOSTED_LABELS), ("test",),
+            )
+            fake_diff = discover.TrackCandidateDiff(
+                track="llama-cpp-upstream", family="llama-cpp", changed=True,
+                old_version="b1", new_version="b2", reason="updated",
+            )
+            with (
+                mock.patch.object(pipeline, "discover_candidates", return_value=(cat, [fake_diff])),
+                mock.patch.object(pipeline, "plan_daily_dispatch", return_value=fake_plan),
+                mock.patch.object(pipeline, "prefetch_platform_artifacts", return_value=[prefetch_dir / "a.zip"]) as pf_mock,
+            ):
+                rc = pipeline.main([
+                    "discover", "--base", str(DEFAULT_MANIFEST_PATH), "--out-dir", str(root / "plan"),
+                    "--prefetch-windows-dir", str(prefetch_dir), "--github-output", str(gh_out),
+                ])
+            self.assertEqual(rc, EXIT_PASS)
+            pf_mock.assert_called_once()
+            self.assertIn("has_windows_prefetch=true", gh_out.read_text(encoding="utf-8"))
+
+            gh_out_off = root / "gh_out_off.txt"
+            off_plan = replace(fake_plan, run_windows=False)
+            with (
+                mock.patch.object(pipeline, "discover_candidates", return_value=(cat, [fake_diff])),
+                mock.patch.object(pipeline, "plan_daily_dispatch", return_value=off_plan),
+                mock.patch.object(pipeline, "prefetch_platform_artifacts") as pf_off,
+            ):
+                rc2 = pipeline.main([
+                    "discover", "--base", str(DEFAULT_MANIFEST_PATH), "--out-dir", str(root / "plan2"),
+                    "--prefetch-windows-dir", str(prefetch_dir), "--github-output", str(gh_out_off),
+                ])
+            self.assertEqual(rc2, EXIT_PASS)
+            pf_off.assert_not_called()
+            self.assertIn("has_windows_prefetch=false", gh_out_off.read_text(encoding="utf-8"))
+
+    def test_artifact_cache_and_prefetch_enforce_shared_deadline_budget(self) -> None:
+        clock = [1000.0]
+        waits: list[float] = []
+
+        def fake_dl(_url: str, _dest: Path, _headers: dict[str, str], timeout_s: float) -> None:
+            waits.append(timeout_s)
+            clock[0] += timeout_s
+            raise TimeoutError("timed out")
+
+        def advance(secs: float) -> None:
+            clock[0] += secs
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(time, "monotonic", lambda: clock[0]), mock.patch.object(time, "sleep", advance):
+            with self.assertRaises(RuntimeError):
+                cache.ensure_cached_artifact(
+                    "https://example.invalid/a.zip", sha256="a" * 64, filename="a.zip",
+                    cache_dir=Path(tmp), timeout_s=300.0, deadline=clock[0] + 100.0, downloader=fake_dl,
+                )
+        self.assertEqual(waits, [100.0])
+        self.assertLessEqual(clock[0] - 1000.0, 100.0)
+
 
 if __name__ == "__main__":
     unittest.main()
