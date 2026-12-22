@@ -201,7 +201,13 @@ func TestDeviceModelDiskAndStarterCatalog(t *testing.T) {
 	}
 	rtx := windowsRTX5090()
 	gpu := rtx["gpu"].(map[string]any)["devices"].([]map[string]any)[0]
+	// Steady-state recommendation does not block on transient zero free VRAM when total VRAM is 32 GiB.
 	rtx["disk_free_bytes"], gpu["memory_free_bytes"] = 500*GIB, int64(0)
+	if rec := RecommendStarter(rtx, nil); rec["status"] != "recommended" {
+		t.Fatalf("expected steady-state recommendation despite transient free VRAM=0, got %+v", rec)
+	}
+	// Truly insufficient total VRAM blocks with insufficient_vram.
+	gpu["memory_total_bytes"], gpu["memory_free_bytes"] = int64(64*1024*1024), int64(64*1024*1024)
 	if rec := RecommendStarter(rtx, nil); rec["status"] != "blocked" || rec["reason"] != "insufficient_vram" {
 		t.Fatalf("expected insufficient_vram, got %+v", rec)
 	}

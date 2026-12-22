@@ -274,10 +274,15 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 		})
 		return
 	}
-	emitIf(opts.source != nil, func() {
-		keyRow("models-rec-source-bar-"+opts.nodeKey, 0, func() {
-			modelSourceSegmented(tr("downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
-		}, fillMin0, style.Justify(style.End))
+	hasBaselineBar := len(s.catalogInstalledBaselineCandidates(snap)) > 0
+	emitIf(opts.source != nil || hasBaselineBar, func() {
+		keyRow("models-rec-source-bar-"+opts.nodeKey, t.Space.Rel.Tight, func() {
+			s.renderRecommendedBaselineBar(snap, opts)
+			ui.Box().Style(style.Grow(1))
+			emitIf(opts.source != nil, func() {
+				modelSourceSegmented(tr("downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
+			})
+		}, fillMin0, style.Wrap(true), style.Align(style.Center))
 	})
 	emitIf(hasPrimary, func() { s.renderCatalogSpotlight(snap, opts) })
 	emitIf(len(more) > 0, func() {

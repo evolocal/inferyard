@@ -114,8 +114,12 @@ func TestRecommendationComparabilityAndBudget(t *testing.T) {
 	check("best")
 	ev["near"][0].HardwareLabel = "Test Mac"
 	check("near")
+	// Transient available RAM dip on a 64 GiB machine must not drift the recommendation.
 	hw.RAMAvailableBytes = ptrInt64(8 * GiB)
 	cat.Models[1].Artifacts[0].DownloadBytes = 12 * GiB
+	check("near")
+	// Steady-state total RAM cap (12 GiB -> 9 GiB cap) eliminates the 12 GiB artifact.
+	hw.RAMTotalBytes, hw.VRAMBytes = 12*GiB, 9*GiB
 	check("best")
 }
 
@@ -130,9 +134,10 @@ func TestRecommendationTargetContextAndCoding(t *testing.T) {
 	if v.ID != "fast" || v.RecommendedContext != LongContext || v.Evidence.context() != LongContext {
 		t.Fatalf("long context did not use the measured preset: %+v", v)
 	}
-	hw.RAMAvailableBytes = ptrInt64(6 * GiB)
-	if snap := RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: "long_context", OnlyCompatible: true}); len(snap.Families) != 0 {
-		t.Fatal("64K must account for the larger cache")
+	hwLow := hw
+	hwLow.RAMTotalBytes, hwLow.VRAMBytes = 8*GiB, 6*GiB
+	if snap := RecommendCatalog(cat, ev, hwLow, RecommendOptions{Intent: "long_context", OnlyCompatible: true}); len(snap.Families) != 0 {
+		t.Fatal("64K must account for the larger cache against steady-state cap")
 	}
 	snap = RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: "coding"})
 	if snap.Families[0].ID != "slow" {
@@ -206,5 +211,125 @@ func TestOnlyThinkingScoresAreRecommended(t *testing.T) {
 	}
 	if order := RankCandidates([]Candidate{{Evidence: &off}, {Evidence: &unknown}, {Evidence: &on}}, "fast"); order[0] != 2 {
 		t.Errorf("engine comparison used disabled scores: %v", order)
+	}
+}
+
+func TestRecommendationSteadyStateCalibratedMemoryAndDiskExempt(t *testing.T) {
+	gib := func(v float64) int64 { return int64(v * float64(GiB)) }
+	// AD-6bit calibrated estimated_mem_bytes=46 GiB (download=43.52 GiB) fits 64 GiB steady-state cap (48 GiB),
+	// whereas RSS-underestimated AD-4bit (estimated_mem_bytes=16.22 GiB < download=33.13 GiB) falls back safely.
+	ad6 := RawArtifact{
+		ID: "ad-6bit", Platform: "darwin", Format: "directory", Quantization: "AD-6bit",
+		DownloadBytes: gib(43.52),
+		Profiles: []RawProfile{{
+			Engine: "mlx-lm", EstimatedMemBytes: 46 * GiB, MinDiskBytes: 48 * GiB, QualityRank: 95,
+		}},
+	}
+	ad4 := RawArtifact{
+		ID: "ad-4bit", Platform: "darwin", Format: "directory", Quantization: "AD-4bit",
+		DownloadBytes: gib(33.13),
+		Profiles: []RawProfile{{
+			Engine: "mlx-lm", EstimatedMemBytes: gib(16.22), MinDiskBytes: 38 * GiB, QualityRank: 90,
+		}},
+	}
+	ad3 := RawArtifact{
+		ID: "ad-3bit", Platform: "darwin", Format: "directory", Quantization: "AD-3bit",
+		DownloadBytes: gib(25.12),
+		Profiles: []RawProfile{{
+			Engine: "mlx-lm", EstimatedMemBytes: gib(19.59), MinDiskBytes: 30 * GiB, QualityRank: 85,
+		}},
+	}
+	cat := &RawCatalog{Models: []RawModel{{
+		ID: "qwen4-35b-a3b-uncensored", Intents: []string{"balanced", "coding", "quality"},
+		Artifacts: []RawArtifact{ad6, ad4, ad3},
+	}}}
+	ev := map[string][]RawEvidence{
+		"ad-6bit": {rankedMeasurement("mlx-lm", 120, 47.0)},
+		"ad-4bit": {rankedMeasurement("mlx-lm", 119, 51.1)},
+		"ad-3bit": {rankedMeasurement("mlx-lm", 115, 53.0)},
+	}
+	hw := HardwareProfile{
+		Platform: "Darwin", Backend: "metal", RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB,
+		RAMAvailableBytes: ptrInt64(31 * GiB), DiskFreeBytes: ptrInt64(60 * GiB),
+	}
+	snap := RecommendCatalog(cat, ev, hw, RecommendOptions{})
+	if got := snap.Families[0].BestVariant; got.ID != "ad-4bit" && got.ID != "ad-6bit" {
+		t.Fatalf("expected steady-state 4bit/6bit choice, got %+v", got)
+	}
+	var got6, got4 RecommendedVariant
+	for _, v := range snap.Families[0].Variants {
+		if v.ID == "ad-6bit" {
+			got6 = v
+		}
+		if v.ID == "ad-4bit" {
+			got4 = v
+		}
+	}
+	if got6.Fit.Level == FitIncompatible || got6.EstimatedLaunchGB() != 46.0 {
+		t.Fatalf("calibrated AD-6bit should fit at 46.0 GiB, got level=%s reason=%s est=%.2f", got6.Fit.Level, got6.Fit.ReasonCode, got6.EstimatedLaunchGB())
+	}
+	if got4.EstimatedLaunchGB() < 33.13 {
+		t.Fatalf("underestimated RSS for AD-4bit must fall back >= download size, got %.2f", got4.EstimatedLaunchGB())
+	}
+
+	// Low disk (25 GiB < 30 GiB min_disk) marks uninstalled AD-3bit insufficient_disk,
+	// while HardwareFitForInstalled(true) recovers the runtime hardware fit.
+	hwLowDisk := hw
+	hwLowDisk.DiskFreeBytes = ptrInt64(25 * GiB)
+	snapLow := RecommendCatalog(cat, ev, hwLowDisk, RecommendOptions{})
+	var low3 RecommendedVariant
+	for _, v := range snapLow.Families[0].Variants {
+		if v.ID == "ad-3bit" {
+			low3 = v
+		}
+	}
+	if low3.Fit.Level != FitIncompatible || low3.Fit.ReasonCode != "insufficient_disk" {
+		t.Fatalf("uninstalled AD-3bit on 25 GiB disk = %+v, want insufficient_disk", low3.Fit)
+	}
+	if instFit := low3.HardwareFitForInstalled(true); instFit.Level == FitIncompatible {
+		t.Fatalf("installed AD-3bit must exempt disk gate, got %+v", instFit)
+	}
+}
+
+func TestBuildSpotlightDeduplicatesBaseModelGroup(t *testing.T) {
+	cat, ev, hw := rankedFixture()
+	mkFam := func(id string, passed int, speed float64, intents []string) RawModel {
+		ev[id] = []RawEvidence{rankedMeasurement("llama-cpp", passed, speed)}
+		return RawModel{ID: id, Intents: intents, Artifacts: []RawArtifact{rankedArtifact(id, "llama-cpp", 90)}}
+	}
+	cat.Models = []RawModel{
+		mkFam("qwen4-35b-a3b", 119, 60, []string{"balanced", "coding", "quality"}),
+		mkFam("qwen4-35b-a3b-uncensored", 119, 58, []string{"balanced", "coding", "quality"}),
+		mkFam("qwen4-35b-a3b-fable-5-coding", 118, 65, []string{"coding"}),
+		mkFam("gemma-4-31b", 114, 42, []string{"balanced", "coding", "quality"}),
+		mkFam("qwen3.5-9b", 104, 95, []string{"fast"}),
+		mkFam("bonsai-2.5-27b", 106, 55, []string{"balanced", "quality"}),
+	}
+	snap := RecommendCatalog(cat, ev, hw, RecommendOptions{})
+	if snap.Spotlight.Primary == nil {
+		t.Fatal("expected non-nil primary")
+	}
+	qwen4Count := 0
+	allPicks := append([]SpotlightPick{*snap.Spotlight.Primary}, snap.Spotlight.SidePicks...)
+	for _, sp := range allPicks {
+		if sp.FamilyID == "qwen4-35b-a3b" || sp.FamilyID == "qwen4-35b-a3b-uncensored" || sp.FamilyID == "qwen4-35b-a3b-fable-5-coding" {
+			qwen4Count++
+		}
+	}
+	if qwen4Count != 1 {
+		t.Fatalf("expected exactly 1 qwen4-35b-a3b base-group pick in spotlight, got %d: %+v", qwen4Count, snap.Spotlight)
+	}
+	if len(snap.Spotlight.SidePicks) != 3 {
+		t.Fatalf("expected 3 distinct side picks, got %+v", snap.Spotlight.SidePicks)
+	}
+
+	// Narrow filter containing only same-base derived families must NOT backfill duplicate base groups.
+	narrowCat := &RawCatalog{Models: []RawModel{
+		mkFam("qwen4-35b-a3b", 119, 60, []string{"coding"}),
+		mkFam("qwen4-35b-a3b-uncensored", 119, 58, []string{"coding"}),
+	}}
+	narrowSnap := RecommendCatalog(narrowCat, ev, hw, RecommendOptions{Intent: "coding"})
+	if narrowSnap.Spotlight.Primary == nil || len(narrowSnap.Spotlight.SidePicks) != 0 {
+		t.Fatalf("expected no same-base backfill in narrow spotlight, got %+v", narrowSnap.Spotlight)
 	}
 }

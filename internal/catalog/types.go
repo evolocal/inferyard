@@ -205,11 +205,13 @@ type FitResult struct {
 	MemRatio     float64 `json:"mem_ratio"`
 }
 type RecommendedVariant struct {
-	Ready              bool `json:"-"`
-	profileFit         *FitResult
-	profileContext     int64
-	measurements       []RawEvidence
-	device             string
+	Ready               bool `json:"-"`
+	profileFit          *FitResult
+	installedProfileFit *FitResult
+	profileContext      int64
+	profileEstimatedMem int64
+	measurements        []RawEvidence
+	device              string
 	ReferenceOnly      bool           `json:"reference_only,omitempty"`
 	ID                 string         `json:"id"`
 	Title              LocalizedText  `json:"title"`
@@ -236,6 +238,7 @@ type RecommendedVariant struct {
 	Evidence           *RawEvidence   `json:"evidence"`
 }
 type RecommendedModel struct {
+	baseGroup    string
 	ID           string               `json:"id"`
 	Title        string               `json:"title"`
 	Publisher    string               `json:"publisher"`

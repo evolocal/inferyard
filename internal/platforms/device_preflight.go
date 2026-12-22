@@ -711,16 +711,20 @@ func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]an
 	}
 	spot := catalog.BuildSpotlight(catalog.RankModels(families, "all"))
 	if spot.Primary == nil {
-		lowDisk := false
+		lowDisk, lowVRAM := false, false
 		for _, fam := range snap.Families {
 			for _, v := range fam.Variants {
 				if v.Fit.ReasonCode == "launch_memory" {
 					return blockedStarterResult(pick(v.HardwareFit().UsesVRAMBudget(), "insufficient_vram", "insufficient_host_memory"), diskFree, notes)
 				}
+				lowVRAM = lowVRAM || v.Fit.ReasonCode == "insufficient_vram"
 				lowDisk = lowDisk || v.Fit.ReasonCode == "insufficient_disk"
 			}
 		}
-		return blockedStarterResult(pick(lowDisk || slices.Contains(polyRejects, "insufficient_disk"), "insufficient_disk_space", "insufficient_host_memory"), diskFree, notes)
+		if lowDisk || slices.Contains(polyRejects, "insufficient_disk") {
+			return blockedStarterResult("insufficient_disk_space", diskFree, notes)
+		}
+		return blockedStarterResult(pick(lowVRAM, "insufficient_vram", "insufficient_host_memory"), diskFree, notes)
 	}
 	chosen := cards[spot.Primary.ArtifactID]
 	if asString(chosen["engine"]) == "polystrata" {
