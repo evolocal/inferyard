@@ -18,7 +18,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from engine_gate._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
-    from engine_gate.cache import default_cache_dir
+    from engine_gate.cache import default_cache_dir, import_prefetched_artifacts, prefetch_platform_artifacts
     from engine_gate.discover import collect_changed_targets, discover_candidates
     from engine_gate.healer import build_heal_plan, render_heal_markdown, report_blocked_issues
     from engine_gate.manifest import load_catalog
@@ -40,7 +40,7 @@ if __package__ in (None, ""):
     from engine_gate.runner import main as runner_main
 else:
     from ._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
-    from .cache import default_cache_dir
+    from .cache import default_cache_dir, import_prefetched_artifacts, prefetch_platform_artifacts
     from .discover import collect_changed_targets, discover_candidates
     from .healer import build_heal_plan, render_heal_markdown, report_blocked_issues
     from .manifest import load_catalog
@@ -298,9 +298,10 @@ def upsert_promotion_pr(
 def _cmd_discover(args: argparse.Namespace) -> int:
     base_path, out_dir = args.base.resolve(), args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    base_cat = load_catalog(base_path)
     cache_dir = args.cache_dir.expanduser().resolve() if args.cache_dir is not None else None
     candidate, diffs = discover_candidates(
-        load_catalog(base_path), tracks=args.track, no_download_hash=bool(args.no_download_hash),
+        base_cat, tracks=args.track, no_download_hash=bool(args.no_download_hash),
         cache_dir=cache_dir, workers=max(1, int(args.workers)),
     )
     cand_path = out_dir / "candidate.json"
@@ -319,9 +320,19 @@ def _cmd_discover(args: argparse.Namespace) -> int:
         repo=args.repo or os.environ.get("GITHUB_REPOSITORY", ""),
         runner_token=os.environ.get(args.runner_token_env, ""),
     )
+    prefetched: list[Path] = []
+    if args.prefetch_windows_dir is not None and dispatch.run_windows:
+        prefetched = prefetch_platform_artifacts(
+            base_cat, candidate, platform_prefix="windows/", out_dir=args.prefetch_windows_dir.resolve(),
+            tracks=args.track, changed_tracks=changed_tracks, force_all=(dispatch.run_mode == "full"),
+            workers=max(1, int(args.workers)),
+        )
+        print(f"[PREFETCH] staged {len(prefetched)} Windows candidate artifact(s)")
     _write_json(out_dir / "dispatch.json", dispatch.to_dict())
     if args.github_output is not None:
-        _write_github_outputs(args.github_output, dispatch.to_github_outputs())
+        outputs = dispatch.to_github_outputs()
+        outputs["has_windows_prefetch"] = str(bool(prefetched)).lower()
+        _write_github_outputs(args.github_output, outputs)
 
     for d in diffs:
         print(f"[{'UPDATE' if d.changed else 'KEEP'}] {d.track}: {d.old_version} -> {d.new_version} ({d.reason})")
@@ -333,6 +344,9 @@ def _cmd_discover(args: argparse.Namespace) -> int:
 def _cmd_run_host(args: argparse.Namespace) -> int:
     out_dir = args.out_dir.resolve()
     cache_dir = args.cache_dir.expanduser().resolve() if args.cache_dir is not None else default_cache_dir()
+    if args.prefetch_dir is not None and args.prefetch_dir.exists():
+        imported = import_prefetched_artifacts(args.prefetch_dir.resolve(), cache_dir)
+        print(f"[run-host] imported {imported} verified prefetched artifact(s)", flush=True)
     argv = [
         "--manifest", str(args.candidate.resolve()),
         "--base", str(args.base.resolve()),
@@ -344,6 +358,8 @@ def _cmd_run_host(args: argparse.Namespace) -> int:
         "--retries", str(max(0, int(args.retries))),
         "--keep-going",
     ]
+    if args.prepare_timeout is not None:
+        argv.extend(["--prepare-timeout", str(args.prepare_timeout)])
     if not args.force_all:
         argv.append("--changed-only")
     for trk in args.track:
@@ -432,6 +448,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--no-download-hash", action="store_true")
     d.add_argument("--repo", default="")
     d.add_argument("--runner-token-env", default="RUNNER_STATUS_TOKEN")
+    d.add_argument("--prefetch-windows-dir", type=Path, default=None)
     d.add_argument("--github-output", type=Path, default=None)
 
     r = sub.add_parser("run-host", help="Run fast pipelined delta/full engine gate on current host.")
@@ -442,6 +459,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--engine", action="append", default=[])
     r.add_argument("--force-all", action="store_true")
     r.add_argument("--prepare-workers", type=int, default=4)
+    r.add_argument("--prepare-timeout", type=float, default=None)
+    r.add_argument("--prefetch-dir", type=Path, default=None)
     r.add_argument("--retries", type=int, default=1)
     r.add_argument("--cache-dir", type=Path, default=None)
     r.add_argument("--inferyard-bin", type=Path, default=None)
