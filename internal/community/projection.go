@@ -74,6 +74,7 @@ type StudioRunInput struct {
 	SampledPeakRSSBytes, SampledPeakGPUBytes         *float64
 	LatencyP50Ms, LatencyP95Ms                       *float64
 	CategoryScores                                   map[string]CategoryScore
+	LaunchConfig                                     *LaunchConfig
 }
 
 type frozenConfigPayload struct {
@@ -92,6 +93,8 @@ type frozenConfigPayload struct {
 	} `json:"conditions"`
 	Engine struct {
 		Family, Name, Adapter, Backend string
+		StartupArgs                    []string `json:"startup_args"`
+		Command                        []string `json:"command"`
 	} `json:"engine"`
 }
 
@@ -737,12 +740,17 @@ func buildSubmission(
 	}
 	hwLabel := formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel)
 	desc := describeModel(modelCandidates)
+	engineName := truncateRunes(cmp.Or(strings.TrimSpace(in.EngineFamily), strings.TrimSpace(in.EngineAdapter), "unknown"), 64)
+	launchCfg := SanitizeLaunchConfig(in.LaunchConfig)
+	if launchCfg == nil {
+		launchCfg = BuildLaunchConfigFromStartupArgs(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, ctx)
+	}
 	return SubmissionPayload{
 		SchemaVersion: SubmissionSchemaVersion, SourceManifestSHA256: manifestSHA,
 		ArtifactID: boundID, ModelSourceRef: safeModelSourceRef(modelCandidates),
 		ModelTitle: desc.title, ModelQuantization: desc.quantization, ModelPublisher: desc.publisher,
 		BindingConfidence: confidence,
-		Engine:            truncateRunes(cmp.Or(strings.TrimSpace(in.EngineFamily), strings.TrimSpace(in.EngineAdapter), "unknown"), 64),
+		Engine:            engineName,
 		Backend:           truncateRunes(cmp.Or(strings.TrimSpace(in.EngineBackend), "unknown"), 64),
 		Suite:             suite, BundleVersion: bver, ScorerVersion: scorerVer, ReasoningMode: reasoning,
 		SpeedMetric: speedMetric, SpeedTPS: speedTPS, Passed: passed, Total: total, PassRate: passRate,
@@ -751,7 +759,7 @@ func buildSubmission(
 		DecodeTPS: finiteFloat(in.DecodeTokensPerSecond, true), OutputTPS: finiteFloat(in.OutputTokensPerSecond, true),
 		LatencyP50Ms: finiteFloat(in.LatencyP50Ms, false), LatencyP95Ms: finiteFloat(in.LatencyP95Ms, false),
 		ContextSize: ctx, HardwareLabel: hwLabel, HardwareClass: NormalizeHardwareClass(hwLabel),
-		Visibility: visibility, Note: note, SVGOutputs: svgOutputs,
+		Visibility: visibility, Note: note, SVGOutputs: svgOutputs, LaunchConfig: launchCfg,
 	}, nil
 }
 
@@ -1017,6 +1025,7 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 	} else if len(cats) == 0 {
 		cats = extractStoreCategoryScores(cases)
 	}
+	engineName := cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family), strings.TrimSpace(run.EngineName), strings.TrimSpace(cfg.Engine.Adapter))
 	in := StudioRunInput{
 		Diagnostic: run.Diagnostic, Model: run.ModelName, BundleLabel: suite + " · " + bundleVer,
 		ScorerVersion: cmp.Or(strings.TrimSpace(run.ScorerVersion), scoring.ScorerVersion),
@@ -1029,6 +1038,7 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 		DecodeTokensPerSecond: run.DecodeTPS, OutputTokensPerSecond: run.OutputTPS,
 		QualityComplete: qualityComplete, QualityNumerator: qNum, QualityDenominator: qDen, CategoryScores: cats,
 		LatencyP50Ms: latP50, LatencyP95Ms: latP95, ContextSize: ctxSize,
+		LaunchConfig: BuildLaunchConfigFromStartupArgs(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, ctxSize),
 	}
 	extraCands := collectNonEmpty(cfg.Model.ArtifactID, cfg.Model.LocalPath, cfg.Model.Path, cfg.Model.Repo, run.ModelPath, run.ModelName, cfg.Model.DisplayName)
 	return buildSubmission(run.RunDigest, "", in, extraCands, nonNegInt64Ptr(run.PeakMemoryBytes), nonNegInt64Ptr(run.PeakGPUMemoryBytes), svgs, visibility, note, opts)

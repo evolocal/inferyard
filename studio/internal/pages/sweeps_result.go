@@ -410,6 +410,7 @@ func (v *viewState) swpRecommendation(rec swpRec) {
 					cAll := swpDo(func() { cell(true, prL, passB) }, func() { cell(false, spL, spB) }, func() { cell(false, pmL, memB) })
 					host.Children(func() { cardInsetWell(wellEl).Children(cAll) })
 					v.swpCmdBar("sweep-recommend-cmd", rec.Hardware.OS, it.Command, &r.recommendCmdExpanded)
+					v.renderSweepItemCommunityShare(rec, it)
 				}).Style(swpMin0, s.Padding(t.Card.PaddingY, t.Card.PaddingX))
 			}
 			cardEl.Children(swpDo(hdrRow, hBoth, body))

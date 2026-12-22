@@ -147,6 +147,10 @@ def assemble_distribution(
                                CFBundleIconFile="AppIcon",
                                CFBundlePackageType="APPL", CFBundleVersion=version,
                                CFBundleShortVersionString=version, LSMinimumSystemVersion="12.0",
+                               CFBundleURLTypes=[dict(
+                                   CFBundleURLName="com.inferyard.studio.deeplink",
+                                   CFBundleURLSchemes=["inferyard"],
+                               )],
                                NSHighResolutionCapable=True, NSPrincipalClass="NSApplication"), output)
         return
     shutil.copy2(binary, directory / executable)
@@ -164,6 +168,17 @@ def assemble_distribution(
         if not ICON_PNG_SOURCE.is_file():
             raise ValueError("icon_png_missing")
         shutil.copy2(ICON_PNG_SOURCE, directory / "icon.png")
+        (directory / "inferyard-studio.desktop").write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=InferYard Studio\n"
+            f"Exec=./{executable} %u\n"
+            "Icon=icon\n"
+            "Terminal=false\n"
+            "Categories=Development;Utility;\n"
+            "MimeType=x-scheme-handler/inferyard;\n",
+            encoding="utf-8",
+        )
         instructions += (
             "Run: ./inferyard-studio\n"
             "CLI: ./inferyard\n"

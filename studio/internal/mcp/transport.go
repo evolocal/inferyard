@@ -29,7 +29,9 @@ const (
 	EndpointEnvVar         = "INFERYARD_STUDIO_MCP_ENDPOINT"
 	EndpointFileName       = "mcp-endpoint.json"
 	MCPHTTPPath            = "/mcp"
+	DeepLinkHTTPPath       = "/deeplink"
 	maxRPCBodyBytes        = 4 << 20
+	maxDeepLinkBodyBytes   = 8 << 10
 	maxBridgeResponseBytes = 32 << 20
 	maxConcurrentRequests  = 32
 	defaultEOFDrainTimeout = 2 * time.Second
@@ -136,6 +138,17 @@ type LocalServer struct {
 	endpointPath string
 	record       EndpointRecord
 	closeOnce    sync.Once
+	deepLinkMu   sync.RWMutex
+	onDeepLink   func(string)
+}
+
+func (s *LocalServer) SetDeepLinkHandler(fn func(string)) {
+	if s == nil {
+		return
+	}
+	s.deepLinkMu.Lock()
+	s.onDeepLink = fn
+	s.deepLinkMu.Unlock()
 }
 
 func StartLocalServer(svc *core.Service, opts ServerOptions) (*LocalServer, error) {
@@ -163,6 +176,7 @@ func StartLocalServer(svc *core.Service, opts ServerOptions) (*LocalServer, erro
 	srv := &LocalServer{handler: NewHandler(svc), port: port, token: rec.Token, endpointPath: ep, record: rec}
 	mux := http.NewServeMux()
 	mux.HandleFunc(MCPHTTPPath, srv.handleMCP)
+	mux.HandleFunc(DeepLinkHTTPPath, srv.handleDeepLink)
 	srv.httpServer = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	if err := WriteEndpointRecord(ep, rec); err != nil {
 		_ = ln.Close()
@@ -196,19 +210,98 @@ func (s *LocalServer) Close(ctx context.Context) error {
 	return closeErr
 }
 
-func (s *LocalServer) handleMCP(w http.ResponseWriter, r *http.Request) {
+func (s *LocalServer) checkLocalAuth(w http.ResponseWriter, r *http.Request) bool {
 	host, portStr, err := net.SplitHostPort(strings.TrimSpace(r.Host))
 	if port, pErr := strconv.Atoi(portStr); err != nil || pErr != nil || port != s.port || !isLoopbackHost(host) {
 		http.Error(w, "forbidden host", http.StatusForbidden)
-		return
+		return false
 	}
 	if strings.TrimSpace(r.Header.Get("Origin")) != "" {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
-		return
+		return false
 	}
 	if auth := r.Header.Get("Authorization"); !strings.HasPrefix(auth, "Bearer ") || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(auth[7:])), []byte(s.token)) != 1 {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="inferyard-studio-mcp"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
+func (s *LocalServer) handleDeepLink(w http.ResponseWriter, r *http.Request) {
+	if !s.checkLocalAuth(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxDeepLinkBodyBytes))
+	if err != nil {
+		http.Error(w, "invalid deeplink body", http.StatusBadRequest)
+		return
+	}
+	var payload struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(payload.URL)), "inferyard://") {
+		http.Error(w, "invalid deeplink url", http.StatusBadRequest)
+		return
+	}
+	s.deepLinkMu.RLock()
+	fn := s.onDeepLink
+	s.deepLinkMu.RUnlock()
+	if fn == nil {
+		http.Error(w, "deeplink handler unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	fn(strings.TrimSpace(payload.URL))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ForwardDeepLink delivers a deep link to an already-running Studio instance for the same config dir.
+func ForwardDeepLink(ctx context.Context, configDir, rawURL string) bool {
+	trimmed := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "inferyard://") {
+		return false
+	}
+	ep, err := resolveEndpointPath("", configDir)
+	if err != nil {
+		return false
+	}
+	rec, err := ReadEndpointRecord(ep)
+	if err != nil {
+		return false
+	}
+	u, err := url.Parse(rec.URL)
+	if err != nil {
+		return false
+	}
+	u.Path = DeepLinkHTTPPath
+	body, err := json.Marshal(map[string]string{"url": trimmed})
+	if err != nil {
+		return false
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, u.String(), bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+rec.Token)
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusNoContent
+}
+
+func (s *LocalServer) handleMCP(w http.ResponseWriter, r *http.Request) {
+	if !s.checkLocalAuth(w, r) {
 		return
 	}
 	if r.Method == http.MethodDelete {

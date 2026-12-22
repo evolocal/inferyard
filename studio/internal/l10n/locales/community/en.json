@@ -145,5 +145,9 @@
   "community.public_user.empty_subs_title": "No Public Runs",
   "community.public_user.empty_subs_desc": "This user has no matching public verified runs yet.",
   "community.public_user.back_leaderboard": "Back to Leaderboard",
-  "community.public_user.back_space": "Back to My Space"
+  "community.public_user.back_space": "Back to My Space",
+  "community.leaderboard.action.copy_cmd": "Copy Launch Command",
+  "community.leaderboard.action.launch": "Launch with Config",
+  "community.leaderboard.launch.missing_model": "{model} not installed. Filtered catalog and saved launch config.",
+  "community.leaderboard.launch.invalid_link": "Invalid or unsafe launch link was ignored."
 }

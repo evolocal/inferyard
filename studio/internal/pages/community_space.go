@@ -60,8 +60,9 @@ type (
 		aggregates                                                                     []csAgg
 		shares                                                                         map[shareKey]*shareState
 		leaderboard                                                                    leaderboardUIState
-		space                                                                          spaceUIState
-		publicUser                                                                     publicUserUIState
+		space               spaceUIState
+		publicUser          publicUserUIState
+		pendingLaunchRecipe *community.DeepLinkLaunchTarget
 	}
 	shareKey   struct{ project, userID, manifest string }
 	shareState struct {
@@ -75,6 +76,7 @@ type (
 		service              *core.Service
 		svg                  bool
 		svgCount             int
+		launchConfig         *community.LaunchConfig
 	}
 	spaceUIState struct {
 		epoch, loadGen, attachmentUseSeq                                                                                                        uint64
@@ -327,7 +329,30 @@ func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW stri
 						hw, eng, met := row.HardwareClass, row.Engine+"/"+row.Backend, lbFmtMetrics(leaderboardRow{SpeedTPS: row.MedianTPS})[1]+pick(row.MedianPassRate != nil, lbFmt(" · %.1f%%", lbPtr(row.MedianPassRate)*100), "")
 						sub := lbFmt("%s@%s · %s", row.Suite, row.BundleVersion, trf("models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount))
 						top := func() { capTxt(hw, c1, w6, lb1Line); lbNeut(eng); ui.Spacer(); lbT(met, mSt) }
-						vStack(rel.Atomic, func() { hWrap(rel.Atomic, top); lbMuted1(sub) }).Key(lbFmt("comm-agg-%s-%s-%s-%s", row.ArtifactID, hw, row.Engine, row.ReasoningMode)).Style(lbMin0, st.Padding(in.NestedY, in.NestedX))
+						cfg := community.SanitizeLaunchConfig(row.RecommendedLaunchConfig)
+						cmdText := pick(cfg != nil, formatLaunchConfigCommand(cfg, row.Engine, nil), "")
+						chips := launchConfigSummaryChips(cfg, nil)
+						aggRow := row
+						vStack(rel.Atomic, func() {
+							hWrap(rel.Atomic, top)
+							lbMuted1(sub)
+							emitIf(cfg != nil, func() {
+								hWrapCenter(rel.Atomic, func() {
+									for _, chip := range chips {
+										smBadge(chip, lbSNeut, badgeOutline)
+									}
+									emitIf(cmdText != "", func() {
+										cpBtn := cardGhostIconButton(remixicon.Copy, tr("community.leaderboard.action.copy_cmd")).Key(lbFmt("comm-agg-copy-%d-%s", i, aggRow.ArtifactID)).OnClick(s.lbN(func() { s.copyUsageText(cmdText) }))
+										design.Tooltip(cpBtn, cmdText)
+									})
+									sizedButton(design.ButtonGhost, design.SizeSM, tr("community.leaderboard.action.launch")).Key(lbFmt("comm-agg-launch-%d-%s", i, aggRow.ArtifactID)).OnClick(s.lbN(func() {
+										s.modelCatalog.drawerOpen = false
+										emitIf(s.downloadsUI != nil, func() { s.downloadsUI.modelDrawerOpen = false })
+										s.launchFromLeaderboardRow(leaderboardRow{ArtifactID: aggRow.ArtifactID, Engine: aggRow.Engine, LaunchConfig: cfg})
+									}))
+								})
+							})
+						}).Key(lbFmt("comm-agg-%s-%s-%s-%s", row.ArtifactID, hw, row.Engine, row.ReasoningMode)).Style(lbMin0, st.Padding(in.NestedY, in.NestedX))
 					}
 				})
 			}
@@ -360,12 +385,59 @@ func (s *viewState) renderRunCommunityShare(_ ui.Element, run core.RunSummary) {
 		}))
 	}
 }
-func (src *shareSource) project(vis, note string) (csPay, error) {
-	if src.reportRun != nil {
-		return buildSubmissionFromReportRunWithService(src.service, src.dir, *src.reportRun, vis, note)
+func buildSweepItemLaunchConfig(rec core.SweepRecord, it core.SweepItem) *community.LaunchConfig {
+	var ctxPtr *int64
+	if it.Request.ContextSize > 0 {
+		v := it.Request.ContextSize
+		ctxPtr = &v
 	}
-	bg, opts := context.Background(), community.ProjectOptions{Visibility: vis, Note: note, RunID: src.runID}
-	return pick(src.service != nil, func() (csPay, error) { return src.service.ProjectRunForCommunity(bg, src.dir, src.runID, opts) }, func() (csPay, error) { return community.ProjectRunDir(src.dir, opts) })()
+	family := cmp.Or(strings.TrimSpace(it.Family), strings.TrimSpace(rec.Family))
+	formal := it.Request.Formal && (family == "" || family == "mlx-lm")
+	return community.SanitizeLaunchConfig(&community.LaunchConfig{
+		Command:     it.Command,
+		StartupArgs: it.Request.ExtraArgs,
+		ContextSize: ctxPtr,
+		GPULayers:   cloneIntPtrUI(it.Request.GPULayers),
+		Threads:     cloneIntPtrUI(it.Request.Threads),
+		Formal:      formal,
+	})
+}
+func (s *viewState) renderSweepItemCommunityShare(rec core.SweepRecord, it core.SweepItem) {
+	if rec.NodeID != "" && rec.NodeID != core.LocalNodeID {
+		return
+	}
+	runPath := strings.TrimSpace(it.RunPath)
+	if runPath == "" || it.Status != core.SweepItemDone {
+		return
+	}
+	s.renderCommunityShare(pageWindowState("sweep-share-"+rec.ID+"-"+runPath, func() shareSource {
+		return shareSource{
+			dir:          runPath,
+			runID:        it.RunID,
+			manifest:     s.resolveShareDigest(runPath, it.RunID),
+			service:      s.service,
+			svg:          community.SharesSVG(rec.Bundle),
+			launchConfig: buildSweepItemLaunchConfig(rec, it),
+		}
+	}))
+}
+func (src *shareSource) project(vis, note string) (csPay, error) {
+	var (
+		p   csPay
+		err error
+	)
+	if src.reportRun != nil {
+		p, err = buildSubmissionFromReportRunWithService(src.service, src.dir, *src.reportRun, vis, note)
+	} else {
+		bg, opts := context.Background(), community.ProjectOptions{Visibility: vis, Note: note, RunID: src.runID}
+		p, err = pick(src.service != nil, func() (csPay, error) { return src.service.ProjectRunForCommunity(bg, src.dir, src.runID, opts) }, func() (csPay, error) { return community.ProjectRunDir(src.dir, opts) })()
+	}
+	if err == nil && src.launchConfig != nil {
+		if sanitized := community.SanitizeLaunchConfig(src.launchConfig); sanitized != nil {
+			p.LaunchConfig = sanitized
+		}
+	}
+	return p, err
 }
 func (s *viewState) submitCommunityShare(src *shareSource, key shareKey, share *shareState) {
 	if !share.busy && share.result.Outcome == "" && key.userID != "" && community.NoteUnits(share.note) <= community.MaxNoteUnits {

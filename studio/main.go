@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -124,7 +125,7 @@ func shutdownStudio(service *core.Service, mcpServer *mcp.LocalServer, localGate
 	return true
 }
 
-func startDesktopUI(ctx context.Context, service *core.Service, status devStatusReporter) {
+func startDesktopUI(ctx context.Context, service *core.Service, mcpServer *mcp.LocalServer, status devStatusReporter, initialDeepLink string) {
 	var (
 		tray        *desktop.TrayController
 		navigate    func(string)
@@ -161,6 +162,17 @@ func startDesktopUI(ctx context.Context, service *core.Service, status devStatus
 			navigate = nav
 			requestQuit = quit
 		},
+		BindDeepLink: func(open func(string)) {
+			if mcpServer != nil {
+				mcpServer.SetDeepLinkHandler(func(rawURL string) {
+					if tray != nil {
+						tray.RestoreWindow()
+					}
+					open(rawURL)
+				})
+			}
+		},
+		InitialDeepLink: initialDeepLink,
 	})
 	desktop.StartTrayStatusBridgeWithOptions(ctx, service, tray, desktop.TrayBridgeOptions{
 		OnNavigate: func(page string) {
@@ -209,6 +221,15 @@ func runMain() (exitCode int) {
 		log.Print(err)
 		return 2
 	}
+	if options.deepLink != "" {
+		cfgDir := ""
+		if boundPaths != nil && strings.TrimSpace(boundPaths.Settings) != "" {
+			cfgDir = filepath.Dir(boundPaths.Settings)
+		}
+		if mcp.ForwardDeepLink(ctx, cfgDir, options.deepLink) {
+			return 0
+		}
+	}
 	coreOpts := core.Options{Paths: boundPaths}
 	applyDevelopmentOptions(&coreOpts)
 	service, err := core.New(ctx, coreOpts)
@@ -235,7 +256,7 @@ func runMain() (exitCode int) {
 	if windowStates != nil {
 		mygo.App.SetWindowStateStore(windowStates)
 	}
-	runApp(ctx, func() { startDesktopUI(ctx, service, status) })
+	runApp(ctx, func() { startDesktopUI(ctx, service, mcpServer, status, options.deepLink) })
 	return exitCode
 }
 
