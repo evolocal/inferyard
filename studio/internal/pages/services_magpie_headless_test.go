@@ -98,7 +98,7 @@ func TestMagpieConnectUpdatesOnReturnHeadless(t *testing.T) {
 	click(t, f.tt, tr("services.magpie.connect"))
 	f.drain(t, "first check opens the dialog")
 	requireTexts(t, f.tt, tr("services.magpie.status.needs_connect"), tr("services.magpie.text.connect"))
-	requireNoTexts(t, f.tt, magpieTestGateway, tr("services.magpie.cli_label"))
+	requireNoTexts(t, f.tt, magpieTestGateway)
 	dumpVisualPNG(t, f.tt, "connect.png")
 
 	f.openErr = errors.New("no handler")
@@ -138,8 +138,7 @@ func TestMagpieAdvancedCopyHeadless(t *testing.T) {
 	overlayClickSettle(t, f.tt, tr("services.magpie.advanced"))
 	click(t, f.tt, tr("services.magpie.action.copy_gateway"))
 	t1Must(t, f.tt.Clipboard() == magpieTestGateway, "gateway copy = %q", f.tt.Clipboard())
-	click(t, f.tt, tr("services.magpie.action.copy_cmd"))
-	t1Must(t, f.tt.Clipboard() == core.MagpieCLICommand(magpieTestGateway), "command copy = %q", f.tt.Clipboard())
+	requireNoTexts(t, f.tt, "magpie import")
 	dumpVisualPNG(t, f.tt, "update-advanced.png")
 }
 

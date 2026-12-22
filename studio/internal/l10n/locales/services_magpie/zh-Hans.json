@@ -8,7 +8,6 @@
   "services.magpie.dialog.open_failed_hint": "没能打开 Magpie。请先手动启动它，再点一次。",
   "services.magpie.advanced": "高级",
   "services.magpie.gateway_label": "本地网关地址",
-  "services.magpie.cli_label": "命令行接入",
   "services.magpie.status.gateway_unavailable": "本地网关不可用",
   "services.magpie.status.not_found": "未检测到 Magpie",
   "services.magpie.status.needs_connect": "待接入",
@@ -30,7 +29,6 @@
   "services.magpie.action.recheck": "重新检测 Magpie 状态",
   "services.magpie.action.download": "下载 Magpie",
   "services.magpie.action.copy_gateway": "复制网关地址",
-  "services.magpie.action.copy_cmd": "复制 CLI 命令",
   "services.magpie.action.connect": "去 Magpie 添加",
   "services.magpie.action.update": "去 Magpie 更新",
   "services.magpie.action.open_plugin": "在 Magpie 中打开插件",
@@ -39,7 +37,6 @@
   "services.magpie.toast.website_opened": "已打开 Magpie 下载页面",
   "services.magpie.toast.website_failed": "打开 Magpie 下载页面失败",
   "services.magpie.toast.gateway_copied": "已复制本地网关地址",
-  "services.magpie.toast.cmd_copied": "已复制 Magpie 接入命令",
   "services.magpie.toast.current_updated": "已切换 current 默认模型",
   "services.magpie.action.done": "完成"
 }

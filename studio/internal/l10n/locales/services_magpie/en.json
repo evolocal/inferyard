@@ -8,7 +8,6 @@
   "services.magpie.dialog.open_failed_hint": "Could not open Magpie. Start it yourself, then try again.",
   "services.magpie.advanced": "Advanced",
   "services.magpie.gateway_label": "Local gateway URL",
-  "services.magpie.cli_label": "CLI Command",
   "services.magpie.status.gateway_unavailable": "Local gateway unavailable",
   "services.magpie.status.not_found": "Magpie not detected",
   "services.magpie.status.needs_connect": "Ready to connect",
@@ -30,7 +29,6 @@
   "services.magpie.action.recheck": "Re-check Magpie status",
   "services.magpie.action.download": "Download Magpie",
   "services.magpie.action.copy_gateway": "Copy Gateway URL",
-  "services.magpie.action.copy_cmd": "Copy CLI Command",
   "services.magpie.action.connect": "Add in Magpie",
   "services.magpie.action.update": "Update in Magpie",
   "services.magpie.action.open_plugin": "Open Plugin in Magpie",
@@ -39,7 +37,6 @@
   "services.magpie.toast.website_opened": "Opened the Magpie download page.",
   "services.magpie.toast.website_failed": "Failed to open the Magpie download page.",
   "services.magpie.toast.gateway_copied": "Local gateway URL copied to clipboard.",
-  "services.magpie.toast.cmd_copied": "Magpie CLI command copied to clipboard.",
   "services.magpie.toast.current_updated": "Switched current gateway model.",
   "services.magpie.action.done": "Done"
 }

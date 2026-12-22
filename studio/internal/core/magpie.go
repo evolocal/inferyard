@@ -47,7 +47,6 @@ type (
 		GatewayRunning         bool   `json:"gateway_running"`
 		GatewayError           string `json:"gateway_error,omitempty"`
 		ImportDeepLink         string `json:"import_deep_link"`
-		CLICommand             string `json:"cli_command"`
 	}
 	magpieProbeDeps struct {
 		goos, gatewayBaseURL, gatewayError string
@@ -85,10 +84,6 @@ func MagpieImportDeepLink(gw string) string {
 	return "magpie://import?" + url.Values{"id": {MagpieProviderID}, "name": {MagpieProviderName}, "chat": {defaultGatewayBaseURL(gw)}, "models": {LocalGatewayCurrentModel}, "icon": {MagpieProviderIconURL}, "website": {MagpieProjectWebsiteURL}}.Encode()
 }
 
-func MagpieCLICommand(gw string) string {
-	return fmt.Sprintf("magpie import %q", MagpieImportDeepLink(gw))
-}
-
 func DetectMagpie(ctx context.Context) MagpieStatus { return (*Service)(nil).DetectMagpie(ctx) }
 
 func (s *Service) DetectMagpie(ctx context.Context) MagpieStatus {
@@ -107,7 +102,7 @@ func detectMagpieWithDeps(ctx context.Context, deps magpieProbeDeps) MagpieStatu
 	st := MagpieStatus{Port: 3425, GatewayRunning: gwErr == "" && deps.gatewayRunning, GatewayError: gwErr}
 	if gwErr == "" {
 		st.GatewayBaseURL = defaultGatewayBaseURL(deps.gatewayBaseURL)
-		st.ImportDeepLink, st.CLICommand = MagpieImportDeepLink(st.GatewayBaseURL), MagpieCLICommand(st.GatewayBaseURL)
+		st.ImportDeepLink = MagpieImportDeepLink(st.GatewayBaseURL)
 	}
 	home, dir := magpieDirs(deps)
 	hasFiles := false

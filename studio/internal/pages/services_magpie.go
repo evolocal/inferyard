@@ -230,21 +230,9 @@ func (s *viewState) magpieConnectDialog() {
 
 func (s *viewState) magpieAdvanced() {
 	t, gw := design.TokensOf(), s.magpieGatewayURL()
-	in, g := t.Space.Inset, t.Space.Rel
-	sunkenColumn(in.NestedY, in.NestedX, g.Tight, func() {
+	in := t.Space.Inset
+	sunkenColumn(in.NestedY, in.NestedX, t.Space.Rel.Tight, func() {
 		s.serviceCopyRow("magpie-gw-row", tr("services.magpie.gateway_label"), gw, "", "magpie-copy-gw", tr("services.magpie.action.copy_gateway"), "", t.Type.Body, t.Color.FgSecondary, s.svcCp(gw, "services.magpie.toast.gateway_copied"))
-		cardDivider()
-		svcV(g.Atomic, func() { svcTxt(tr("services.magpie.cli_label"), t.Type.ShellLabel, t.Color.FgSecondary, svcOneLine) }, func() {
-			renderStudioCommandStrip(studioCommandStripOptions{
-				Key:       "magpie-cli",
-				Command:   core.MagpieCLICommand(gw),
-				Lang:      "sh",
-				CopyLabel: tr("services.magpie.action.copy_cmd"),
-				OnCopy: func(text string) {
-					s.copyToClipboardKeys(text, "services.magpie.toast.cmd_copied", "common.toast.copy_failed")
-				},
-			})
-		}).Key("magpie-cli-row")
 	}).Key("magpie-info-box")
 }
 
