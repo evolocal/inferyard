@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"inferyard/internal/catalog"
@@ -163,5 +164,74 @@ func TestLOCA27FamilyInstalledDiskExemptSteadyStateAndSiblingConfirm(t *testing.
 		t2Assert(t, diffHW.hasQualityDelta && !diffHW.hasSpeedDelta, "differing hardware must not produce speed delta: %+v", diffHW)
 
 		_ = json.RawMessage{}
+	})
+
+	t.Run("custom_tree_main_url_triggers_sibling_confirm_and_preserves_original_url", func(t *testing.T) {
+		s := newLOCA24TestState("models", []core.EngineAsset{mlxEng}, []core.ModelAsset{ad2Model}, testM5Pro64GHealthyDisk)
+		s.checks = eligibleChecks(mlxEng)
+		updates := t2BindRefresh(s, nil)
+		gotURL := ""
+		s.ensureDownloadsUI().execHooks = &modelDownloadExecHooks{
+			createModelDownload: func(_ context.Context, req core.CreateDownloadRequest, _ string) (core.DownloadTask, *core.ApiError) {
+				gotURL = req.SourceUrl
+				return core.DownloadTask{TaskId: "dl-custom-ad3", Kind: "model", State: "downloading"}, nil
+			},
+		}
+		mainURL := strings.Split(ad3Entry.URL, "/tree/")[0] + "/tree/main"
+		s.requestModelDownload(localCustomModelDownloadIntent(mainURL, "", nil))
+		t2Assert(t, s.pendingModelDownload != nil && s.pendingModelDownload.plan.Kind == modelDownloadSiblingExists && gotURL == "", "custom /tree/main URL must trigger sibling confirm")
+
+		tt := renderThemed(s.view, 1280, 1200)
+		defer tt.Close()
+		click(t, tt, tr("downloads.confirm.action.download_alongside"))
+		drainNodeUpdates(t, updates, "custom-sibling-confirm", func() bool { return !s.busy })
+		t2Assert(t, gotURL == mainURL, "confirmed download must preserve original URL %q, got %q", mainURL, gotURL)
+	})
+
+	t.Run("calibrated_ad6_launch_drawer_agrees_with_catalog_budget", func(t *testing.T) {
+		ad6Entry, ok6 := core.CatalogEntryByID("model-qwen4-35b-a3b-uncensored-mlx-ad-6bit")
+		t2Assert(t, ok6, "expected AD-6bit in catalog")
+		ad6Model := core.ModelAsset{
+			Name: ad6Entry.ID, Format: "directory", QuantFormat: "mlx", Architecture: "qwen4_moe",
+			Available: true, SizeBytes: ptr(ad6Entry.Bytes), Path: "/models/" + ad6Entry.ID, SourceURL: ad6Entry.URL,
+		}
+		hwHighFree := strings.Replace(testM5Pro64GHealthyDisk, "33285996544", "55834574848", 1)
+		s := newLOCA24TestState("models", []core.EngineAsset{mlxEng}, []core.ModelAsset{ad6Model}, hwHighFree)
+		s.checks = eligibleChecks(mlxEng)
+		fam, found := findCatalogFamily(s.modelCatalogSnapshotFor("local", s.device.Snapshot).Families, "qwen4-35b-a3b-uncensored")
+		t2Assert(t, found, "expected family")
+		var v6 mdlCatVar
+		for _, v := range fam.Variants {
+			if v.ID == ad6Entry.ID {
+				v6 = v
+				break
+			}
+		}
+		p := s.catalogLaunchFor(fam, v6)
+		t2Assert(t, p.canLaunch() && p.liveBudget.Enough, "expected catalog AD-6bit launchable")
+		s.launchStarterPair(p.opt, ad6Model, mlxEng, true)
+		tt := renderThemed(s.view, 1280, 1800)
+		defer tt.Close()
+		startBtn, okStart := tt.AccessNamed(tr("common.action.start_service"))
+		t2Assert(t, okStart && !startBtn.Disabled, "start button must stay enabled for calibrated AD-6bit")
+	})
+
+	t.Run("engine_filter_keeps_cross_engine_installed_sibling_markers", func(t *testing.T) {
+		s := newLOCA24TestState("models", []core.EngineAsset{mlxEng}, []core.ModelAsset{ad2Model}, testM5Pro64GHealthyDisk)
+		s.checks = eligibleChecks(mlxEng)
+		s.markModelsTabManual(modelsTabDownloadable)
+		s.modelCatalog.engineFilter = "llama-cpp"
+		s.modelLibrary.catalogQuery = "Uncensored"
+
+		tt := renderThemed(s.view, 1280, 1800)
+		defer tt.Close()
+		requireTexts(t, tt, trf("models.catalog.installed_sibling_badge", "quant", "AD-2bit"))
+
+		c, _ := s.filterCatalogFamilies(s.modelCatalogSnapshotFor("local", s.device.Snapshot).Families, &s.modelCatalog, "uncensored", "en")
+		fam, ok := findCatalogFamily(c, "qwen4-35b-a3b-uncensored")
+		t2Assert(t, ok, "expected filtered family")
+		s.mdlOpenDrawer("local", fam.ID, fam.BestVariant.ID)
+		settleFrames(tt)
+		requireTexts(t, tt, "AD-2bit")
 	})
 }

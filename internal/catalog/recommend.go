@@ -404,14 +404,6 @@ func BuildSpotlight(families []RecommendedModel) Spotlight {
 			addPick("balanced", fam)
 		}
 	}
-	for _, fam := range eligible {
-		if len(sidePicks) >= 3 {
-			break
-		}
-		if !used[fam.ID] {
-			addPick("balanced", fam)
-		}
-	}
 	return Spotlight{Primary: &primary, SidePicks: sidePicks}
 }
 

@@ -58,7 +58,7 @@ func (s *viewState) matchInstalledCatalogVariantIn(reg core.Registry, remote boo
 	eURL := pick(isPolystrataCatalogEntry(entry), remoteCatalogModelRequest(entry, remoteSource).SourceURL, entry.URL)
 	f, mu := entry.Format, entry.MirrorURL
 	if found, ok := mdlFind(reg.Models, func(x mdlModel) bool {
-		return x.Available && x.Format == f && x.SourceURL != "" && (x.SourceURL == eURL || (mu != "" && x.SourceURL == mu))
+		return x.Available && x.Format == f && x.SourceURL != "" && core.CatalogURLMatches(eURL, mu, f, x.SourceURL)
 	}); ok {
 		return found, true
 	}
@@ -69,6 +69,14 @@ func (s *viewState) matchInstalledCatalogVariantIn(reg core.Registry, remote boo
 }
 
 func (s *viewState) catalogFamilyInstalled(fam mdlCatFam) catalogFamilyInstalledState {
+	// Always scan the unfiltered family for the active node so engine/intent filters
+	// never hide already-installed sibling variants (e.g. MLX AD-2bit when filtering llama.cpp).
+	opts := s.modelsCatalogOpts(s.remoteView(), s.activeNode())
+	if fullSnap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON); len(fullSnap.Families) > 0 {
+		if fullFam, ok := findCatalogFamily(fullSnap.Families, fam.ID); ok && len(fullFam.Variants) > 0 {
+			fam = fullFam
+		}
+	}
 	vars := pick(len(fam.Variants) == 0 && fam.BestVariant.ID != "", []mdlCatVar{fam.BestVariant}, fam.Variants)
 	var out catalogFamilyInstalledState
 	seen := map[string]bool{}
@@ -326,7 +334,7 @@ func (s *viewState) findInstalledFamilySiblings(intent modelDownloadIntent) *mod
 	found := false
 	for _, fam := range fams {
 		for _, v := range fam.Variants {
-			if (intent.ModelID != "" && v.ID == intent.ModelID) || (srcURL != "" && (v.URL == srcURL || (v.MirrorURL != "" && v.MirrorURL == srcURL))) {
+			if (intent.ModelID != "" && v.ID == intent.ModelID) || (srcURL != "" && core.CatalogURLMatches(v.URL, v.MirrorURL, v.Format, srcURL)) {
 				matchedFam, matchedVar, found = fam, v, true
 				break
 			}
@@ -349,7 +357,7 @@ func (s *viewState) findInstalledFamilySiblings(intent modelDownloadIntent) *mod
 		if !ok {
 			continue
 		}
-		if srcURL != "" && m.SourceURL != "" && m.SourceURL == srcURL {
+		if srcURL != "" && m.SourceURL != "" && core.CatalogURLMatches(matchedVar.URL, matchedVar.MirrorURL, matchedVar.Format, m.SourceURL) {
 			continue
 		}
 		key := cmp.Or(m.Path, m.Name, v.ID)

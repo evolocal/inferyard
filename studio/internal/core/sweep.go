@@ -1936,9 +1936,8 @@ func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError)
 		}
 		out := ServiceMemoryBudget{TotalGB: hw.TotalGB, AvailableGB: avail, RemainingGB: roundMemoryGB(avail), Enough: true}
 		if okM && hw.Known {
-			if sz := m.EffectiveMemoryBytes(); sz != nil && *sz > 0 {
-				_, _, est, ok := EstimateModelWeightsAndKVGBWithArch(*sz, r.ContextSize, ExtraArgsKVFactor(cmp.Or(e.Family, "llama-cpp"), r.ExtraArgs), m.KVArch())
-				out.EstimatedGB, out.Known, out.Enough = est, ok, !ok || est <= avail+1e-6
+			if _, _, est, ok := EstimateModelAssetMemory(m, cmp.Or(e.Family, "llama-cpp"), r.ContextSize, ExtraArgsKVFactor(cmp.Or(e.Family, "llama-cpp"), r.ExtraArgs)); ok {
+				out.EstimatedGB, out.Known, out.Enough = est, ok, est <= avail+1e-6
 			}
 		}
 		return out

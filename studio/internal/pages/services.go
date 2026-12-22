@@ -381,8 +381,8 @@ func (s *viewState) activeLocalServicesMemoryForPool(hw uiHardwareMemoryInfo, ex
 			continue
 		}
 		u := cmp.Or(st.EstimatedMemoryGB, derefOr(st.RuntimeMemoryGB))
-		if m, ok := s.findModelAsset(cmp.Or(trim(st.ModelName), displayName(st.Model))); u <= 0 && ok && derefOr(m.EffectiveMemoryBytes()) > 0 {
-			_, _, u, _ = catalog.EstimateModelMemoryWithArch(*m.EffectiveMemoryBytes(), st.ContextSize, 1.0, m.KVArch())
+		if m, ok := s.findModelAsset(cmp.Or(trim(st.ModelName), displayName(st.Model))); u <= 0 && ok {
+			_, _, u, _ = core.EstimateModelAssetMemory(m, st.Family, st.ContextSize, 1.0)
 		}
 		callIf(u > 0, func() {
 			stT, okS := parseUIMemoryTimestamp(st.StartedAt)
@@ -397,14 +397,25 @@ func (s *viewState) estimateLocalMemoryBudgetWithFactor(m, e string, ctx int64, 
 	return s.modelMemoryBudget(ma.EffectiveMemoryBytes(), m, e, ctx, gpu, kv)
 }
 func (s *viewState) modelMemoryBudget(mb *int64, model, eng string, ctx int64, gpu *int, kv float64) (core.ServiceMemoryBudget, float64, float64) {
-	m, _ := s.findModelAsset(model)
+	m, hasM := s.findModelAsset(model)
 	fh := gpu != nil && *gpu == 0
 	hw := s.localHardwareMemoryBudget(fh)
 	used, ref, excl := s.activeLocalServicesMemoryForPool(hw, pick(trim(model) != "" && trim(eng) != "", core.ServiceIDFor(model, eng), ""))
 	hwK := hw.Known || (!s.remoteView() && !fh && s.memorySummary.Known)
 	tot, av := pick(hw.Known, hw.TotalGB, pick(hwK, s.memorySummary.TotalGB, 0)), pick(hw.Known, uiEffectiveAvailableMemoryGB(hw, ref, excl), pick(hwK, s.memorySummary.AvailableGB, 0))
 	w, k, est, estK := 0.0, 0.0, 0.0, false
-	callIf(derefOr(mb) > 0, func() { w, k, est, estK = catalog.EstimateModelMemoryWithArch(*mb, ctx, kv, m.KVArch()) })
+	if hasM {
+		engFam := ""
+		if ea, okE := s.findEngineAsset(eng); okE {
+			engFam = s.engineCatalogFamilyFor(ea, false)
+		}
+		if derefOr(m.EffectiveMemoryBytes()) == 0 && derefOr(mb) > 0 {
+			m.SizeBytes = mb
+		}
+		w, k, est, estK = core.EstimateModelAssetMemory(m, engFam, ctx, kv)
+	} else if derefOr(mb) > 0 {
+		w, k, est, estK = catalog.EstimateModelMemoryWithArch(*mb, ctx, kv, m.KVArch())
+	}
 	rem, known := roundUIMemoryGB(max(0.0, av-used)), hwK && estK
 	return core.ServiceMemoryBudget{TotalGB: tot, AvailableGB: av, UsedGB: used, EstimatedGB: est, RemainingGB: rem, Enough: !known || est <= rem+1e-6, Known: known}, w, k
 }

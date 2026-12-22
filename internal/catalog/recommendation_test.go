@@ -322,4 +322,14 @@ func TestBuildSpotlightDeduplicatesBaseModelGroup(t *testing.T) {
 	if len(snap.Spotlight.SidePicks) != 3 {
 		t.Fatalf("expected 3 distinct side picks, got %+v", snap.Spotlight.SidePicks)
 	}
+
+	// Narrow filter containing only same-base derived families must NOT backfill duplicate base groups.
+	narrowCat := &RawCatalog{Models: []RawModel{
+		mkFam("qwen4-35b-a3b", 119, 60, []string{"coding"}),
+		mkFam("qwen4-35b-a3b-uncensored", 119, 58, []string{"coding"}),
+	}}
+	narrowSnap := RecommendCatalog(narrowCat, ev, hw, RecommendOptions{Intent: "coding"})
+	if narrowSnap.Spotlight.Primary == nil || len(narrowSnap.Spotlight.SidePicks) != 0 {
+		t.Fatalf("expected no same-base backfill in narrow spotlight, got %+v", narrowSnap.Spotlight)
+	}
 }

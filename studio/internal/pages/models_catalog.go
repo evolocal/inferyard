@@ -812,7 +812,10 @@ func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
 		}
 	}
 	mdlWhen(!installed, func() { m = core.CatalogVariantModel(fam, v) })
-	engines := s.catalogFilterEngines(&modelCatalogUIState{engineFilter: opt.Engine, engineName: pick(s.catalogEngineFilterActive(), s.modelCatalog.engineName, "")})
+	engines := s.catalogFilterEngines(&modelCatalogUIState{
+		engineFilter: opt.Engine,
+		engineName:   pick(s.catalogEngineFilterActive() && s.modelCatalog.engineFilter == opt.Engine, s.modelCatalog.engineName, ""),
+	})
 	mdlWhen(installed && !s.catalogEngineFilterActive(), func() {
 		cand, ok := s.findEngineAsset(s.selectedModelEngine(m, s.standaloneEngineOptionsFor(m, s.modelEngineEvidence(m).AtContext(s.starterContext(opt, m)))))
 		mdlWhen(ok, func() { engines = []mdlEng{s.engineAssetForCompat(cand)} })

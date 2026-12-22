@@ -624,6 +624,35 @@ func WithLaunchBudget(fit FitResult, estimatedGB, remainingGB float64, known boo
 	return fit
 }
 
+func EstimateCalibratedModelMemoryGB(downloadBytes, calibratedMemBytes, baseContext, targetContext int64, baseKVFactor, targetKVFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
+	if calibratedMemBytes <= 0 || (downloadBytes > 0 && calibratedMemBytes < downloadBytes) {
+		return 0, 0, 0, false
+	}
+	baseGB := roundMemoryGB(float64(calibratedMemBytes) / float64(GiB))
+	baseCtx := cmp.Or(baseContext, defaultRecommendedContext)
+	targetCtx := cmp.Or(targetContext, baseCtx)
+	if baseKVFactor <= 0 {
+		baseKVFactor = 1.0
+	}
+	if targetKVFactor <= 0 {
+		targetKVFactor = baseKVFactor
+	}
+	sizeBytes := cmp.Or(downloadBytes, calibratedMemBytes)
+	_, baseKV, _, _ := EstimateModelWeightsAndKVGB(sizeBytes, baseCtx, baseKVFactor)
+	_, targetKV, _, _ := EstimateModelWeightsAndKVGB(sizeBytes, targetCtx, targetKVFactor)
+	minGB := roundMemoryGB(float64(downloadBytes) / float64(GiB))
+	total := baseGB
+	if targetCtx != baseCtx || math.Abs(targetKVFactor-baseKVFactor) >= 1e-6 {
+		total = roundMemoryGB(max(0.1, max(minGB, baseGB+targetKV-baseKV)))
+	}
+	kv := targetKV
+	if kv > total {
+		kv = roundMemoryGB(max(0, total-minGB))
+	}
+	weights := roundMemoryGB(max(0, total-kv))
+	return weights, kv, total, true
+}
+
 func (v RecommendedVariant) EstimatedLaunchGBFor(contextSize int64, kvFactor float64) float64 {
 	fit := v.HardwareFit()
 	if fit.ReasonCode == "insufficient_disk" && v.installedProfileFit != nil {
@@ -638,22 +667,11 @@ func (v RecommendedVariant) EstimatedLaunchGBFor(contextSize int64, kvFactor flo
 		}
 		return resident
 	}
-	if v.profileEstimatedMem > 0 && (v.DownloadBytes <= 0 || v.profileEstimatedMem >= v.DownloadBytes) {
-		baseGB := roundMemoryGB(float64(v.profileEstimatedMem) / float64(GiB))
-		baseCtx := cmp.Or(v.profileContext, defaultRecommendedContext)
-		targetCtx := cmp.Or(contextSize, baseCtx)
-		baseKVFactor := ExtraArgsKVFactor(v.Engine, v.RecommendedArgs)
-		if kvFactor <= 0 {
-			kvFactor = baseKVFactor
-		}
-		if targetCtx == baseCtx && math.Abs(kvFactor-baseKVFactor) < 1e-6 {
-			return baseGB
-		}
-		sizeBytes := cmp.Or(v.DownloadBytes, v.profileEstimatedMem)
-		_, baseKV, _, _ := EstimateModelWeightsAndKVGB(sizeBytes, baseCtx, baseKVFactor)
-		_, targetKV, _, _ := EstimateModelWeightsAndKVGB(sizeBytes, targetCtx, kvFactor)
-		minGB := roundMemoryGB(float64(v.DownloadBytes) / float64(GiB))
-		return roundMemoryGB(max(0.1, max(minGB, baseGB+targetKV-baseKV)))
+	if _, _, total, ok := EstimateCalibratedModelMemoryGB(
+		v.DownloadBytes, v.profileEstimatedMem, v.profileContext, contextSize,
+		ExtraArgsKVFactor(v.Engine, v.RecommendedArgs), kvFactor,
+	); ok {
+		return total
 	}
 	if kvFactor <= 0 {
 		kvFactor = 1.0

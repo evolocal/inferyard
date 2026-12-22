@@ -517,17 +517,14 @@ func int64Val(p *int64) int64 {
 func (m ModelAsset) KVArch() catalog.ModelKVArch {
 	return catalog.ModelKVArch{BlockCount: max(int64(0), int64Val(m.BlockCount)), KVHeadCount: max(int64(0), int64Val(m.HeadCountKV)), HeadDim: max(int64(0), int64Val(m.HeadDim)), KVElementsPerToken: max(int64(0), int64Val(m.KVElementsPerToken))}
 }
-func modelMemInfoFromRegistry(reg registryData, model string) (int64, catalog.ModelKVArch, bool) {
+func modelAssetFromRegistry(reg registryData, model string) (ModelAsset, bool) {
 	target, norm := strings.TrimSpace(model), normalizedPath(strings.TrimSpace(model))
 	for _, e := range reg.models {
 		if target != "" && (e.model.Name == target || e.path == target || (norm != "" && normalizedPath(e.path) == norm)) {
-			if b := e.model.EffectiveMemoryBytes(); b != nil && *b > 0 {
-				return *b, e.model.KVArch(), true
-			}
-			return 0, catalog.ModelKVArch{}, false
+			return e.model, true
 		}
 	}
-	return 0, catalog.ModelKVArch{}, false
+	return ModelAsset{}, false
 }
 func effectiveAvailableMemoryGB(hw catalog.MemoryPool, reflected, excluded float64) float64 {
 	if !hw.Known {
@@ -545,8 +542,8 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw catalog
 		seen[e] = true
 		usage := e.state.EstimatedMemoryGB
 		if usage <= 0 {
-			if sz, arch, ok := modelMemInfoFromRegistry(reg, cmp.Or(e.state.ModelName, e.state.Model)); ok {
-				_, _, usage, _ = EstimateModelWeightsAndKVGBWithArch(sz, e.state.ContextSize, 1.0, arch)
+			if ma, ok := modelAssetFromRegistry(reg, cmp.Or(e.state.ModelName, e.state.Model)); ok {
+				_, _, usage, _ = EstimateModelAssetMemory(ma, e.state.Family, e.state.ContextSize, 1.0)
 			}
 		}
 		if usage <= 0 {
@@ -589,12 +586,12 @@ func (s *Service) checkServiceMemoryBudgetWithArgsLocked(model, engine string, c
 	avail := effectiveAvailableMemoryGB(hw, ref, excl)
 	var est float64
 	var estOK bool
-	if sz, arch, ok := modelMemInfoFromRegistry(reg, model); ok {
+	if ma, ok := modelAssetFromRegistry(reg, model); ok {
 		fam := "llama-cpp"
 		if i := slices.IndexFunc(reg.engines, func(e registryEntry) bool { return e.engine.Name == engine || e.path == engine }); i >= 0 {
 			fam = reg.engines[i].family
 		}
-		_, _, est, estOK = EstimateModelWeightsAndKVGBWithArch(sz, contextSize, ExtraArgsKVFactor(fam, extraArgs), arch)
+		_, _, est, estOK = EstimateModelAssetMemory(ma, fam, contextSize, ExtraArgsKVFactor(fam, extraArgs))
 	}
 	rem, known := roundMemoryGB(max(0, avail-used)), hw.Known && estOK
 	return ServiceMemoryBudget{hw.TotalGB, avail, used, est, rem, !known || est <= rem+1e-6, known}
