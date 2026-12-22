@@ -399,3 +399,83 @@ func TestAgentDirectLANPreferredWhenReachable(t *testing.T) {
 	}
 	t.Fatalf("agent failed to connect via direct LAN")
 }
+
+func TestTSNetJoinFastFailsOnBackendAuthError(t *testing.T) {
+	mesh := &tsnetTestMesh{}
+	nodeFactory := func(remote.TSNetBackendOptions) (remote.TSNetBackend, error) {
+		b := &meshBackend{mesh: mesh}
+		go func() {
+			for range 100 {
+				b.mu.Lock()
+				ready := b.onUpdate != nil
+				b.mu.Unlock()
+				if ready {
+					b.emit(remote.TSNetStatus{
+						Enabled: true,
+						State:   remote.TSNetStateError,
+						Error:   "invalid key: API key kTest123 not valid",
+					})
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
+		return b, nil
+	}
+
+	started := time.Now()
+	_, err := Join(context.Background(), JoinOptions{
+		Code:         "123456",
+		Hubs:         []string{"100.64.10.1:48860"},
+		CASha256:     strings.Repeat("a", 64),
+		StateDir:     t.TempDir(),
+		NoAutostart:  true,
+		UseTSNet:     true,
+		Timeout:      10 * time.Second,
+		TSNetFactory: nodeFactory,
+	})
+	if err == nil {
+		t.Fatalf("expected tsnet join error")
+	}
+	if time.Since(started) > 3*time.Second {
+		t.Fatalf("expected fast fail on auth error, took %v", time.Since(started))
+	}
+	var pairErr *PairingError
+	if !errors.As(err, &pairErr) {
+		t.Fatalf("expected *PairingError, got %T: %v", err, err)
+	}
+	if pairErr.Reason != "tsnet_login_failed" {
+		t.Fatalf("Reason = %q, want %q (err=%v)", pairErr.Reason, "tsnet_login_failed", err)
+	}
+	if !strings.Contains(pairErr.Error(), "invalid key: API key kTest123 not valid") {
+		t.Fatalf("Error() = %q, expected backend error message", pairErr.Error())
+	}
+}
+
+func TestTSNetJoinTimeoutPreservesTimeoutReason(t *testing.T) {
+	mesh := &tsnetTestMesh{}
+	nodeFactory := func(remote.TSNetBackendOptions) (remote.TSNetBackend, error) {
+		return &meshBackend{mesh: mesh}, nil
+	}
+
+	_, err := Join(context.Background(), JoinOptions{
+		Code:         "123456",
+		Hubs:         []string{"100.64.10.1:48860"},
+		CASha256:     strings.Repeat("b", 64),
+		StateDir:     t.TempDir(),
+		NoAutostart:  true,
+		UseTSNet:     true,
+		Timeout:      80 * time.Millisecond,
+		TSNetFactory: nodeFactory,
+	})
+	if err == nil {
+		t.Fatalf("expected tsnet join timeout")
+	}
+	var pairErr *PairingError
+	if !errors.As(err, &pairErr) {
+		t.Fatalf("expected *PairingError, got %T: %v", err, err)
+	}
+	if pairErr.Reason != "tsnet_login_timeout" {
+		t.Fatalf("Reason = %q, want %q (err=%v)", pairErr.Reason, "tsnet_login_timeout", err)
+	}
+}

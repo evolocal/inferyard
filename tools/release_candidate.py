@@ -26,6 +26,7 @@ SMOKE_SCRIPT_RELPATHS = (
     "studio/tests/ui/smoke_linux_atspi.py",
     "studio/tests/ui/smoke_common.py",
     "studio/tests/ui/ui_runner_common.py",
+    "tools/release_gate_peer.py",
 )
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")

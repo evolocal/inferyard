@@ -17,15 +17,15 @@ import regress_hardware as rh
 class RegressHardwareTest(unittest.TestCase):
     def test_platform_selection_and_suite_contracts(self) -> None:
         cases = (
-            ("darwin", "fast", ["lan-e2e", "ui-engines-ci", "ui-full-surface", "ui-remote-node"], ["ui-smoke-windows", "ui-smoke-linux"]),
-            ("linux", "fast", ["lan-e2e", "ui-smoke-linux"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-windows"]),
-            ("windows", "fast", ["lan-e2e", "ui-smoke-windows"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-linux"]),
+            ("darwin", "fast", ["ui-engines-ci", "ui-full-surface", "ui-remote-node"], ["ui-smoke-windows", "ui-smoke-linux"]),
+            ("linux", "fast", ["ui-smoke-linux"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-windows"]),
+            ("windows", "fast", ["ui-smoke-windows"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-linux"]),
             ("darwin", "cross-os", ["lan-e2e", "remote-linux-real", "remote-windows-real", "remote-tsnet-real"], []),
             ("linux", "cross-os", ["lan-e2e", "remote-linux-real", "remote-tsnet-real"], ["remote-windows-real"]),
             ("windows", "cross-os", ["lan-e2e", "remote-windows-real", "remote-tsnet-real"], ["remote-linux-real"]),
-            ("darwin", "release-gate", ["lan-e2e", "ui-engines-ci", "ui-full-surface", "ui-remote-node", "engines-r2-smoke"], ["ui-smoke-windows", "ui-smoke-linux"]),
-            ("linux", "release-gate", ["lan-e2e", "ui-smoke-linux", "engines-r2-smoke"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-windows"]),
-            ("windows", "release-gate", ["lan-e2e", "ui-smoke-windows", "engines-r2-smoke"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-linux"]),
+            ("darwin", "release-gate", ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "engines-r2-smoke"], ["ui-smoke-windows", "ui-smoke-linux"]),
+            ("linux", "release-gate", ["ui-smoke-linux", "engines-r2-smoke"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-windows"]),
+            ("windows", "release-gate", ["ui-smoke-windows", "engines-r2-smoke"], ["ui-engines-ci", "ui-full-surface", "ui-remote-node", "ui-smoke-linux"]),
             ("darwin", "post-release", ["engines-r2-smoke", "release-r2-smoke"], []),
             ("linux", "post-release", ["engines-r2-smoke", "release-r2-smoke"], []),
             ("windows", "post-release", ["engines-r2-smoke", "release-r2-smoke"], []),
@@ -42,7 +42,7 @@ class RegressHardwareTest(unittest.TestCase):
         self.assertEqual(rh.SUITE_BY_NAME["remote-tsnet-real"].task, "test:studio:e2e:tsnet")
 
     def test_four_state_graceful_strict_skips_and_summary_json(self) -> None:
-        exit_map = {"test:studio:e2e:lan": 0, "test:studio-ui:smoke:linux": 75, "test:engines:r2-smoke": 76}
+        exit_map = {"test:studio-ui:smoke:linux": 75, "test:engines:r2-smoke": 76}
         calls: list[str] = []
 
         def fake_runner(task: str) -> int:
@@ -54,12 +54,12 @@ class RegressHardwareTest(unittest.TestCase):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc_g = rh.main(["--profile", "release-gate", "--platform", "linux", "--summary-json", str(gp)], runner=fake_runner)
-            self.assertEqual((rc_g, calls), (0, ["test:studio:e2e:lan", "test:studio-ui:smoke:linux", "test:engines:r2-smoke"]))
+            self.assertEqual((rc_g, calls), (0, ["test:studio-ui:smoke:linux", "test:engines:r2-smoke"]))
             self.assertIn("L4 hardware regression summary:", buf.getvalue())
             doc = json.loads(gp.read_text(encoding="utf-8"))
-            self.assertEqual(doc["counts"], {"pass": 1, "fail": 0, "skipped_busy": 1, "skipped_offline": 1, "skipped_os": 4})
+            self.assertEqual(doc["counts"], {"pass": 0, "fail": 0, "skipped_busy": 1, "skipped_offline": 1, "skipped_os": 4})
             by_name = {e["name"]: e for e in doc["suites"]}
-            self.assertEqual((by_name["lan-e2e"]["status"], by_name["ui-smoke-linux"]["status"], by_name["engines-r2-smoke"]["status"], by_name["ui-smoke-windows"]["status"]), ("PASS", "SKIPPED_BUSY", "SKIPPED_OFFLINE", "SKIPPED_OS"))
+            self.assertEqual((by_name["ui-smoke-linux"]["status"], by_name["engines-r2-smoke"]["status"], by_name["ui-smoke-windows"]["status"]), ("SKIPPED_BUSY", "SKIPPED_OFFLINE", "SKIPPED_OS"))
 
             with contextlib.redirect_stdout(io.StringIO()):
                 rc_s = rh.main(["--profile", "release-gate", "--platform", "linux", "--strict-skips", "--summary-json", str(sp)], runner=fake_runner)
