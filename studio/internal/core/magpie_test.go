@@ -111,8 +111,8 @@ func TestMagpieLaunchCommand(t *testing.T) {
 		running                     bool
 		want                        []string
 	}{
-		{"mac app", "darwin", "/Applications/Magpie.app", "", false, []string{"open", "/Applications/Magpie.app"}},
-		{"mac user app", "darwin", "/home/me/Applications/Magpie.app", "", false, []string{"open", "/home/me/Applications/Magpie.app"}},
+		{"mac app", "darwin", "/Applications/Magpie.app", "", false, []string{"open", filepath.FromSlash("/Applications/Magpie.app")}},
+		{"mac user app", "darwin", "/home/me/Applications/Magpie.app", "", false, []string{"open", filepath.FromSlash("/home/me/Applications/Magpie.app")}},
 		{"mac running elsewhere", "darwin", "", "", true, []string{"open", "-b", magpieBundleID}},
 		{"mac uninstalled", "darwin", "", "", false, nil},
 		{"windows default folder", "windows", winExe, "", false, []string{winExe}},
