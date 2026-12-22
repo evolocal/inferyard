@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -65,5 +66,35 @@ func TestMagpiePluginName(t *testing.T) {
 		if got := magpiePluginName(spec); got != want {
 			t.Errorf("magpiePluginName(%q) = %q, want %q", spec, got, want)
 		}
+	}
+}
+
+func TestMagpieShownModels(t *testing.T) {
+	served := `[{"id":"inferyard","spec":"@magpie-community/inferyard","signedIn":true,"models":[{"id":"a"},{"id":"b"}]}]`
+	for _, tc := range []struct {
+		name, provider string
+		want           []string
+	}{
+		{"no picks shows the list", `{"id":"inferyard"}`, []string{"a", "b"}},
+		{"new model joins full picks", `{"id":"inferyard","models":["a"],"pickedFrom":["a"]}`, []string{"a", "b"}},
+		{"left out model stays out", `{"id":"inferyard","models":["a"],"pickedFrom":["a","b"]}`, []string{"a"}},
+		{"picks alone", `{"id":"inferyard","models":["a"]}`, []string{"a"}},
+		{"stopped pick stays", `{"id":"inferyard","models":["old"],"pickedFrom":["old"]}`, []string{"old", "a", "b"}},
+		{"none selected", `{"id":"inferyard","noModels":true}`, nil},
+	} {
+		st := detectMagpieFiles(t, map[string]string{"providers.json": "[" + tc.provider + "]", "plugin-providers.json": served, "plugins.json": `{"plugins":[{"spec":"@magpie-community/inferyard"}]}`})
+		if !slices.Equal(st.ShownModels, tc.want) {
+			t.Errorf("%s: shown = %v, want %v", tc.name, st.ShownModels, tc.want)
+		}
+	}
+}
+
+func TestMagpiePluginModels(t *testing.T) {
+	st := MagpieStatus{ShownModels: []string{"qwen@llama-cpp", "studio-mac/org/gemma", "old"}}
+	got := st.PluginModels([]GatewayRoute{
+		{Scope: "local", UpstreamModel: "qwen"}, {Scope: "remote", UpstreamModel: "org/gemma"}, {Scope: "local", UpstreamModel: "org/gemma"},
+	})
+	if !slices.Equal(got.Usable, []string{"qwen@llama-cpp", "studio-mac/org/gemma"}) || !slices.Equal(got.Missing, []string{"org/gemma"}) || !slices.Equal(got.Stopped, []string{"old"}) {
+		t.Fatalf("models = %+v", got)
 	}
 }

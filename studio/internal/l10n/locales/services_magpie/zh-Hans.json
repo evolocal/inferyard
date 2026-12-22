@@ -22,8 +22,8 @@
   "services.magpie.text.plugin_sign_in": "Magpie 已安装 InferYard 插件，但还没连接。在 Magpie 里连接后就能用。",
   "services.magpie.text.gateway_unavailable": "InferYard 的本地网关没有启动。请释放被占用的端口，再重启 Studio。",
   "services.magpie.text.no_model": "已接入，但现在没有运行中的模型。启动一个就能用。",
-  "services.magpie.text.ready": "在 Magpie 里选「inferyard/current」，就会使用当前运行的模型。",
-  "services.magpie.text.plugin_ready": "已通过 InferYard 插件接入。在 Magpie 里选 InferYard 下的模型就能用。",
+  "services.magpie.text.ready": "在 Magpie 里选「inferyard/current」，现在用的是 {model}。以后换模型，名字不变，不用重选。",
+  "services.magpie.text.plugin_ready": "已通过插件接入。现在可以在 Magpie 里选：{models}。",
   "services.magpie.badge.current": "current",
   "services.magpie.action.set_current": "设为 current",
   "services.magpie.action.recheck": "重新检测 Magpie 状态",
@@ -38,5 +38,10 @@
   "services.magpie.toast.website_failed": "打开 Magpie 下载页面失败",
   "services.magpie.toast.gateway_copied": "已复制本地网关地址",
   "services.magpie.toast.current_updated": "已切换 current 默认模型",
-  "services.magpie.action.done": "完成"
+  "services.magpie.action.done": "完成",
+  "services.magpie.refresh_models": "刷新 Magpie 模型",
+  "services.magpie.status.models_outdated": "模型列表待刷新",
+  "services.magpie.text.plugin_stale": "{models} 正在运行，但 Magpie 还没列出来。打开 Magpie 的「供应商」→ InferYard，点「重新获取模型」。",
+  "services.magpie.stopped_models": "Magpie 里可能还列着已停止的模型，先别选：{models}",
+  "services.magpie.action.open": "打开 Magpie"
 }

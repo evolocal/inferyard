@@ -31,22 +31,30 @@ type (
 	// MagpieStatus describes how the local Magpie app reaches InferYard. A provider
 	// is either imported from the gateway link or supplied by the community plugin
 	// (ViaPlugin), which finds running services itself and never uses the gateway.
+	// ShownModels are the plugin's models Magpie offers. Magpie lists them again
+	// about hourly, so they can lag behind the services running here.
 	MagpieStatus struct {
-		Installed              bool   `json:"installed"`
-		Running                bool   `json:"running"`
-		Version                string `json:"version,omitempty"`
-		Port                   int    `json:"port"`
-		ViaPlugin              bool   `json:"via_plugin"`
-		PluginSignedIn         bool   `json:"plugin_signed_in"`
-		ProviderConfigured     bool   `json:"provider_configured"`
-		ProviderEnabled        bool   `json:"provider_enabled"`
-		ProviderChatURL        string `json:"provider_chat_url,omitempty"`
-		ProviderURLMatches     bool   `json:"provider_url_matches"`
-		ProviderCurrentExposed bool   `json:"provider_current_exposed"`
-		GatewayBaseURL         string `json:"gateway_base_url"`
-		GatewayRunning         bool   `json:"gateway_running"`
-		GatewayError           string `json:"gateway_error,omitempty"`
-		ImportDeepLink         string `json:"import_deep_link"`
+		Installed              bool     `json:"installed"`
+		Running                bool     `json:"running"`
+		Version                string   `json:"version,omitempty"`
+		Port                   int      `json:"port"`
+		ViaPlugin              bool     `json:"via_plugin"`
+		PluginSignedIn         bool     `json:"plugin_signed_in"`
+		ShownModels            []string `json:"shown_models,omitempty"`
+		ProviderConfigured     bool     `json:"provider_configured"`
+		ProviderEnabled        bool     `json:"provider_enabled"`
+		ProviderChatURL        string   `json:"provider_chat_url,omitempty"`
+		ProviderURLMatches     bool     `json:"provider_url_matches"`
+		ProviderCurrentExposed bool     `json:"provider_current_exposed"`
+		GatewayBaseURL         string   `json:"gateway_base_url"`
+		GatewayRunning         bool     `json:"gateway_running"`
+		GatewayError           string   `json:"gateway_error,omitempty"`
+		ImportDeepLink         string   `json:"import_deep_link"`
+	}
+	// MagpieModels compares the running services with what Magpie shows, by the
+	// ids to look for in Magpie.
+	MagpieModels struct {
+		Usable, Missing, Stopped []string
 	}
 	magpieProbeDeps struct {
 		goos, gatewayBaseURL, gatewayError string
@@ -60,9 +68,9 @@ type (
 		helloURL                           func(port int) string
 	}
 	magpieProvider struct {
-		ID, Chat      string
-		Off, NoModels bool
-		Models        []string
+		ID, Chat           string
+		Off, NoModels      bool
+		Models, PickedFrom []string
 	}
 	magpiePlugin struct {
 		Spec string
@@ -71,6 +79,7 @@ type (
 	magpiePluginProvider struct {
 		ID, Spec string
 		SignedIn bool
+		Models   []struct{ ID string }
 	}
 )
 
@@ -157,14 +166,14 @@ func (st *MagpieStatus) readConfig(dir string, readFile func(string) ([]byte, er
 		st.ProviderURLMatches = st.GatewayError == "" && gw != "" && normalizeGatewayBaseURL(st.ProviderChatURL) == gw
 		st.ProviderCurrentExposed = !provider.NoModels && (len(provider.Models) == 0 || slices.ContainsFunc(provider.Models, func(m string) bool { return strings.TrimSpace(m) == LocalGatewayCurrentModel }))
 	} else {
-		st.readPlugin(read, provider.Off)
+		st.readPlugin(read, provider)
 	}
 	return len(settings) > 0 || i >= 0 || st.ViaPlugin
 }
 
 // readPlugin recognizes the InferYard plugin. Its provider entry has no chat URL,
 // so it must not be mistaken for an outdated gateway import.
-func (st *MagpieStatus) readPlugin(read func(string) []byte, providerOff bool) {
+func (st *MagpieStatus) readPlugin(read func(string) []byte, provider magpieProvider) {
 	var served magpiePluginProvider
 	for _, p := range decodeMagpieList[magpiePluginProvider](read("plugin-providers.json"), "providers") {
 		if strings.EqualFold(strings.TrimSpace(p.ID), MagpieProviderID) {
@@ -174,10 +183,62 @@ func (st *MagpieStatus) readPlugin(read func(string) []byte, providerOff bool) {
 	for _, p := range decodeMagpieList[magpiePlugin](read("plugins.json"), "plugins") {
 		if (served.Spec != "" && p.Spec == served.Spec) || magpiePluginName(p.Spec) == MagpieProviderID {
 			st.ViaPlugin, st.ProviderConfigured = true, true
-			st.PluginSignedIn, st.ProviderEnabled = served.SignedIn, !p.Off && !providerOff
+			st.PluginSignedIn, st.ProviderEnabled = served.SignedIn, !p.Off && !provider.Off
+			st.ShownModels = magpieShownModels(provider, served)
 			return
 		}
 	}
+}
+
+// magpieShownModels follows Magpie's own rule: without picks every listed model is
+// shown; with picks, those plus models listed since, unless a listed one was left out.
+func magpieShownModels(provider magpieProvider, served magpiePluginProvider) []string {
+	if provider.NoModels {
+		return nil
+	}
+	shown, added := slices.Clone(provider.Models), []string(nil)
+	for _, m := range served.Models {
+		switch {
+		case slices.Contains(shown, m.ID):
+		case len(shown) > 0 && (provider.PickedFrom == nil || slices.Contains(provider.PickedFrom, m.ID)):
+			return shown
+		default:
+			added = append(added, m.ID)
+		}
+	}
+	return append(shown, added...)
+}
+
+// PluginModels matches running services with the models Magpie shows.
+func (st MagpieStatus) PluginModels(routes []GatewayRoute) MagpieModels {
+	var out MagpieModels
+	for _, r := range routes {
+		i := slices.IndexFunc(st.ShownModels, func(id string) bool { return magpieServes(id, r) })
+		if i < 0 {
+			out.Missing = append(out.Missing, r.UpstreamModel)
+		} else if !slices.Contains(out.Usable, st.ShownModels[i]) {
+			out.Usable = append(out.Usable, st.ShownModels[i])
+		}
+	}
+	for _, id := range st.ShownModels {
+		if !slices.ContainsFunc(routes, func(r GatewayRoute) bool { return magpieServes(id, r) }) {
+			out.Stopped = append(out.Stopped, id)
+		}
+	}
+	return out
+}
+
+// magpieServes reports whether the plugin's id names the route's model. The plugin
+// prefixes remote models with "<node>/" and adds "@<engine>" when names collide.
+func magpieServes(id string, r GatewayRoute) bool {
+	if r.Scope == "remote" {
+		_, rest, ok := strings.Cut(id, "/")
+		if !ok {
+			return false
+		}
+		id = rest
+	}
+	return id == r.UpstreamModel || strings.HasPrefix(id, r.UpstreamModel+"@")
 }
 
 // magpiePluginName is a plugin spec without its scope and version:

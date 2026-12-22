@@ -27,7 +27,7 @@ type magpieFixture struct {
 func newMagpieFixture(t *testing.T) *magpieFixture {
 	t.Helper()
 	const eng = "llama.cpp · Metal"
-	f := &magpieFixture{status: magpieImported(), routes: []core.GatewayRoute{{ModelID: "qwen3-8b", IsCurrent: true}}}
+	f := &magpieFixture{status: magpieImported(), routes: []core.GatewayRoute{{ModelID: "qwen3-8b", UpstreamModel: "qwen3-8b", DisplayName: "Qwen3 8B", Scope: "local", IsCurrent: true}}}
 	f.s = newRegistryState("services", []core.EngineAsset{{Name: eng, Family: "llama-cpp", Path: "/engines/llama-server"}}, []core.ModelAsset{{Name: "Qwen3-8B-Q4.gguf", Format: "gguf", Available: true, Path: "/models/qwen3.gguf"}})
 	f.s.ctx = t.Context()
 	f.s.openExternalFn = func(u string) error { f.opened = append(f.opened, u); return f.openErr }
@@ -62,8 +62,10 @@ func TestMagpiePhases(t *testing.T) {
 		change(&st)
 		return st
 	}
-	plugin := core.MagpieStatus{Installed: true, ViaPlugin: true, PluginSignedIn: true, ProviderConfigured: true, ProviderEnabled: true}
-	pluginOff, pluginSignedOut, pluginNoGateway := plugin, plugin, plugin
+	plugin := core.MagpieStatus{Installed: true, ViaPlugin: true, PluginSignedIn: true, ShownModels: []string{"qwen3-8b"}, ProviderConfigured: true, ProviderEnabled: true}
+	pluginOff, pluginSignedOut, pluginNoGateway, pluginStale := plugin, plugin, plugin, plugin
+	pluginStale.ShownModels = []string{"smollm2"}
+	routes := []core.GatewayRoute{{UpstreamModel: "qwen3-8b", Scope: "local"}}
 	pluginOff.ProviderEnabled, pluginSignedOut.PluginSignedIn, pluginNoGateway.GatewayError = false, false, "port in use"
 	for _, tc := range []struct {
 		name    string
@@ -82,10 +84,11 @@ func TestMagpiePhases(t *testing.T) {
 		{"plugin", plugin, true, magpiePluginReady},
 		{"plugin ignores gateway", pluginNoGateway, true, magpiePluginReady},
 		{"plugin without model", plugin, false, magpieNoModel},
+		{"plugin list outdated", pluginStale, true, magpiePluginStale},
 		{"plugin off", pluginOff, true, magpiePluginDisabled},
 		{"plugin signed out", pluginSignedOut, true, magpiePluginSignIn},
 	} {
-		if got := magpiePhaseOf(tc.status, tc.running); got != tc.want {
+		if got := magpiePhaseOf(tc.status, pick(tc.running, routes, nil)); got != tc.want {
 			t.Errorf("%s: phase = %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -113,7 +116,7 @@ func TestMagpieConnectUpdatesOnReturnHeadless(t *testing.T) {
 
 	f.status = magpieImported()
 	f.focus(t, "focus after adding in Magpie")
-	requireTexts(t, f.tt, tr("services.magpie.status.ready"), tr("services.magpie.text.ready"), tr("services.magpie.connected"))
+	requireTexts(t, f.tt, tr("services.magpie.status.ready"), trf("services.magpie.text.ready", "model", "Qwen3 8B"), tr("services.magpie.connected"))
 	requireNoTexts(t, f.tt, tr("services.magpie.action.connect"), tr("common.close"))
 	dumpVisualPNG(t, f.tt, "ready.png")
 	overlayClickSettle(t, f.tt, tr("services.magpie.action.done"))
@@ -144,11 +147,11 @@ func TestMagpieAdvancedCopyHeadless(t *testing.T) {
 
 func TestMagpiePluginNeverOffersImportHeadless(t *testing.T) {
 	f := newMagpieFixture(t)
-	f.status = core.MagpieStatus{Installed: true, Running: true, ViaPlugin: true, PluginSignedIn: true, ProviderConfigured: true, ProviderEnabled: true, GatewayBaseURL: magpieTestGateway}
+	f.status = core.MagpieStatus{Installed: true, Running: true, ViaPlugin: true, PluginSignedIn: true, ShownModels: []string{"qwen3-8b"}, ProviderConfigured: true, ProviderEnabled: true, GatewayBaseURL: magpieTestGateway}
 	f.focus(t, "plugin check")
 	click(t, f.tt, tr("services.magpie.connected"))
 	f.drain(t, "plugin dialog")
-	requireTexts(t, f.tt, tr("services.magpie.status.ready"), tr("services.magpie.text.plugin_ready"))
+	requireTexts(t, f.tt, tr("services.magpie.status.ready"), trf("services.magpie.text.plugin_ready", "models", "qwen3-8b"))
 	requireNoTexts(t, f.tt, tr("services.magpie.advanced"), tr("services.magpie.action.update"), tr("services.magpie.action.connect"))
 	dumpVisualPNG(t, f.tt, "plugin-ready.png")
 
@@ -156,6 +159,27 @@ func TestMagpiePluginNeverOffersImportHeadless(t *testing.T) {
 	f.focus(t, "plugin signed out")
 	click(t, f.tt, tr("services.magpie.action.open_plugin"))
 	t1Must(t, slices.Equal(f.opened, []string{core.MagpiePluginLink}), "opened=%v", f.opened)
+}
+
+func TestMagpiePluginModelSwitchHeadless(t *testing.T) {
+	f := newMagpieFixture(t)
+	f.status = core.MagpieStatus{Installed: true, Running: true, ViaPlugin: true, PluginSignedIn: true, ShownModels: []string{"smollm2"}, ProviderConfigured: true, ProviderEnabled: true}
+	f.focus(t, "another model is running than Magpie lists")
+	click(t, f.tt, tr("services.magpie.refresh_models"))
+	f.drain(t, "outdated dialog")
+	stopped := trf("services.magpie.stopped_models", "models", "smollm2")
+	requireTexts(t, f.tt, tr("services.magpie.status.models_outdated"), trf("services.magpie.text.plugin_stale", "models", "qwen3-8b"), stopped)
+	dumpVisualPNG(t, f.tt, "plugin-stale.png")
+
+	f.status.ShownModels = []string{"qwen3-8b"}
+	f.focus(t, "list fetched in Magpie")
+	requireTexts(t, f.tt, trf("services.magpie.text.plugin_ready", "models", "qwen3-8b"), tr("services.magpie.connected"))
+	requireNoTexts(t, f.tt, stopped)
+
+	f.routes = nil
+	f.focus(t, "model stopped")
+	requireTexts(t, f.tt, tr("services.magpie.text.no_model"), trf("services.magpie.stopped_models", "models", "qwen3-8b"))
+	dumpVisualPNG(t, f.tt, "plugin-stopped.png")
 }
 
 func TestMagpieMissingAndNoModelHeadless(t *testing.T) {

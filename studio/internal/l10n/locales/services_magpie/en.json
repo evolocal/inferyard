@@ -22,8 +22,8 @@
   "services.magpie.text.plugin_sign_in": "The InferYard plugin is installed in Magpie but not connected yet. Connect it there to use it.",
   "services.magpie.text.gateway_unavailable": "InferYard's local gateway did not start. Free the port it needs, then restart Studio.",
   "services.magpie.text.no_model": "Connected, but no model is running. Start one to use it.",
-  "services.magpie.text.ready": "Pick inferyard/current in Magpie to use whichever model is running here.",
-  "services.magpie.text.plugin_ready": "Connected through the InferYard plugin. Pick any InferYard model in Magpie.",
+  "services.magpie.text.ready": "Pick inferyard/current in Magpie. It is using {model} now, and the name stays the same when you switch models.",
+  "services.magpie.text.plugin_ready": "Connected through the plugin. You can pick these in Magpie now: {models}.",
   "services.magpie.badge.current": "current",
   "services.magpie.action.set_current": "Set as current",
   "services.magpie.action.recheck": "Re-check Magpie status",
@@ -38,5 +38,10 @@
   "services.magpie.toast.website_failed": "Failed to open the Magpie download page.",
   "services.magpie.toast.gateway_copied": "Local gateway URL copied to clipboard.",
   "services.magpie.toast.current_updated": "Switched current gateway model.",
-  "services.magpie.action.done": "Done"
+  "services.magpie.action.done": "Done",
+  "services.magpie.refresh_models": "Refresh Magpie Models",
+  "services.magpie.status.models_outdated": "Model list outdated",
+  "services.magpie.text.plugin_stale": "{models} is running, but Magpie does not list it yet. In Magpie, open Providers → InferYard and press Fetch models again.",
+  "services.magpie.stopped_models": "Magpie may still list stopped models. Avoid these for now: {models}",
+  "services.magpie.action.open": "Open Magpie"
 }

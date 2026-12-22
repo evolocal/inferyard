@@ -3,6 +3,8 @@ package pages
 import (
 	"cmp"
 	"net/url"
+	"slices"
+	"strings"
 
 	sy "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -36,6 +38,7 @@ const (
 	magpiePluginDisabled magpiePhase = "plugin_disabled"
 	magpiePluginSignIn   magpiePhase = "plugin_sign_in"
 	magpieNoModel        magpiePhase = "no_model"
+	magpiePluginStale    magpiePhase = "plugin_stale"
 	magpieReady          magpiePhase = "ready"
 	magpiePluginReady    magpiePhase = "plugin_ready"
 )
@@ -49,6 +52,7 @@ var magpiePhaseViews = map[magpiePhase]magpiePhaseView{
 	magpiePluginDisabled: {"services.magpie.status.disabled", "services.magpie.text.disabled", design.StateWarning},
 	magpiePluginSignIn:   {"services.magpie.status.needs_sign_in", "services.magpie.text.plugin_sign_in", design.StateWarning},
 	magpieNoModel:        {"services.magpie.status.ready", "services.magpie.text.no_model", design.StateSuccess},
+	magpiePluginStale:    {"services.magpie.status.models_outdated", "services.magpie.text.plugin_stale", design.StateWarning},
 	magpieReady:          {"services.magpie.status.ready", "services.magpie.text.ready", design.StateSuccess},
 	magpiePluginReady:    {"services.magpie.status.ready", "services.magpie.text.plugin_ready", design.StateSuccess},
 }
@@ -61,7 +65,7 @@ func (p magpiePhase) needsRepair() bool {
 	return p == magpieUpdate || p == magpieDisabled || p == magpiePluginDisabled || p == magpiePluginSignIn
 }
 
-func magpiePhaseOf(st core.MagpieStatus, hasRunningModel bool) magpiePhase {
+func magpiePhaseOf(st core.MagpieStatus, routes []core.GatewayRoute) magpiePhase {
 	ready := magpieReady
 	switch {
 	case !st.Installed && !st.Running:
@@ -71,7 +75,7 @@ func magpiePhaseOf(st core.MagpieStatus, hasRunningModel bool) magpiePhase {
 	case st.ViaPlugin && !st.PluginSignedIn:
 		return magpiePluginSignIn
 	case st.ViaPlugin:
-		ready = magpiePluginReady
+		ready = pick(len(st.PluginModels(routes).Missing) > 0, magpiePluginStale, magpiePluginReady)
 	case trim(st.GatewayError) != "":
 		return magpieGatewayDown
 	case !st.ProviderConfigured:
@@ -81,11 +85,36 @@ func magpiePhaseOf(st core.MagpieStatus, hasRunningModel bool) magpiePhase {
 	case !st.ProviderURLMatches || !st.ProviderCurrentExposed:
 		return magpieUpdate
 	}
-	return pick(hasRunningModel, ready, magpieNoModel)
+	return pick(len(routes) > 0, ready, magpieNoModel)
 }
 
 func (s *viewState) magpiePhase() magpiePhase {
-	return magpiePhaseOf(s.magpie.lastStatus, len(s.gatewayStatusSnapshot().Routes) > 0)
+	return magpiePhaseOf(s.magpie.lastStatus, s.gatewayStatusSnapshot().Routes)
+}
+
+// magpieText names the models involved, since what Magpie shows depends on what is
+// running: the gateway always shows "current", the plugin shows real model names.
+func (s *viewState) magpieText(phase magpiePhase) string {
+	key, routes := magpiePhaseViews[phase].text, s.gatewayStatusSnapshot().Routes
+	models := s.magpie.lastStatus.PluginModels(routes)
+	switch phase {
+	case magpieReady:
+		current := max(0, slices.IndexFunc(routes, func(r core.GatewayRoute) bool { return r.IsCurrent }))
+		return trf(key, "model", cmp.Or(trim(routes[current].DisplayName), routes[current].ModelID))
+	case magpiePluginReady:
+		return trf(key, "models", strings.Join(models.Usable, ", "))
+	case magpiePluginStale:
+		return trf(key, "models", strings.Join(models.Missing, ", "))
+	}
+	return tr(key)
+}
+
+// magpieStoppedModels are models Magpie still offers although they no longer run.
+func (s *viewState) magpieStoppedModels(phase magpiePhase) []string {
+	if st := s.magpie.lastStatus; st.ViaPlugin && (phase.connected() || phase == magpiePluginStale) {
+		return st.PluginModels(s.gatewayStatusSnapshot().Routes).Stopped
+	}
+	return nil
 }
 
 // startMagpieConnect opens the dialog: at once when the state is already known,
@@ -174,6 +203,8 @@ func (s *viewState) renderMagpieConnectTrigger(key string) {
 			label, icon = "services.magpie.connected", remixicon.Check
 		} else if phase.needsRepair() {
 			label = "services.magpie.repair"
+		} else if phase == magpiePluginStale {
+			label = "services.magpie.refresh_models"
 		}
 	}
 	leadingIconButton(design.ButtonOutline, icon, tr(label)).Key(key).Style(svcNoShr).OnClick(s.act(s.startMagpieConnect))
@@ -213,7 +244,10 @@ func (s *viewState) magpieConnectDialog() {
 			})
 		}
 		body := func() {
-			prettyText(tr(view.text)).Key("magpie-text").Role(ui.RoleStatus).Style(sy.FontSize(t.Type.Body), sy.TextColor(t.Color.FgPrimary))
+			prettyText(s.magpieText(phase)).Key("magpie-text").Role(ui.RoleStatus).Style(sy.FontSize(t.Type.Body), sy.TextColor(t.Color.FgPrimary))
+			if stopped := s.magpieStoppedModels(phase); len(stopped) > 0 {
+				prettyText(trf("services.magpie.stopped_models", "models", strings.Join(stopped, ", "))).Key("magpie-stopped").Style(sy.FontSize(t.Type.Caption), sy.TextColor(t.Color.FgSecondary))
+			}
 			if phase == magpieGatewayDown {
 				compactNotice(design.StateWarning, trim(s.magpie.lastStatus.GatewayError))
 			}
@@ -257,6 +291,8 @@ func (s *viewState) magpieDialogActions(phase magpiePhase) {
 		leadingIconButton(design.ButtonPrimary, magpieBrandIcon, tr("services.magpie.action.update")).Key("magpie-primary").OnClick(importLink)
 	case magpiePluginDisabled, magpiePluginSignIn:
 		leadingIconButton(design.ButtonPrimary, magpieBrandIcon, tr("services.magpie.action.open_plugin")).Key("magpie-primary").OnClick(s.openInMagpie(core.MagpiePluginLink))
+	case magpiePluginStale:
+		leadingIconButton(design.ButtonPrimary, magpieBrandIcon, tr("services.magpie.action.open")).Key("magpie-primary").OnClick(s.openInMagpie(core.MagpiePluginLink))
 	case magpieNoModel:
 		canOpen, _ := s.activeLauncherStatus()
 		leadingIconButton(design.ButtonPrimary, remixicon.Plus, tr("common.action.start_model")).Key("magpie-primary").Disabled(!canOpen || s.busy).OnClick(s.act(func() {
