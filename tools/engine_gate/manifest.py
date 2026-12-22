@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
+import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 from .host import (
@@ -17,8 +21,6 @@ from .host import (
 )
 from .models import (
     CANDIDATE_VERIFICATION_STATUSES,
-    NINFER_MIN_VRAM_MIB,
-    NINFER_RTX_SERIES,
     VALID_ACQUIRE_MODES,
     VALID_ARTIFACT_ROLES,
     VALID_BACKENDS,
@@ -28,6 +30,7 @@ from .models import (
     ArtifactSpec,
     Attestation,
     BuildSpec,
+    DriverManifest,
     EngineFamilySpec,
     HostCapabilities,
     JsonData,
@@ -41,19 +44,294 @@ from .models import (
 
 __all__ = [
     "CommandRunner",
+    "DriverManifest",
     "ManifestError",
     "check_host_lock",
     "detect_host_capabilities",
+    "driver_manifest_override",
     "find_builds_for_target",
+    "get_driver_manifest",
     "load_catalog",
+    "load_driver_manifest",
     "normalize_arch",
     "normalize_os",
     "parse_catalog",
+    "parse_driver_manifest",
     "parse_rtx_series",
     "probe_nvidia_gpu",
     "resolve_builds_for_host",
+    "set_driver_manifest_override",
     "unsupported_reason",
 ]
+
+# Offline fallback matching `inferyard engine list --json` so unit tests and
+# dry-run planning work without compiling the Go binary every time.
+_FALLBACK_DRIVER_MANIFEST_RAW: tuple[dict[str, JsonData], ...] = (
+    {
+        "id": "llama-cpp",
+        "aliases": ["llama.cpp", "llama_cpp", "llama", "llamacpp", "llama_server_v1"],
+        "display_name": "llama.cpp",
+        "model_formats": ["gguf"],
+        "primary_format": "gguf",
+        "platforms": {
+            "darwin": ["metal"],
+            "linux": ["cpu", "cuda", "hip", "vulkan", "sycl"],
+            "windows": ["cpu", "cuda", "vulkan", "sycl"],
+        },
+        "update_strategy": "direct_binary",
+        "upgrade_platforms": ["darwin/arm64", "linux/amd64", "windows/amd64"],
+        "github_repos": ["ggml-org/llama.cpp", "PrismML-Eng/llama.cpp"],
+        "serve_binary_names": ["llama-server", "llama-server.exe"],
+        "command_preview_prefix": ["llama-server", "-m", "<model>"],
+        "supports_formal_mode": False,
+        "supports_formal_benchmark": True,
+        "supports_context_speed": True,
+        "supports_live_queue": True,
+        "supports_web_ui": True,
+        "requires_runtime_config": False,
+        "timing_contract": "llama_cpp.server.timings.v1",
+        "version_path": "/props",
+    },
+    {
+        "id": "mlx-lm",
+        "aliases": ["mlx_lm", "mlx"],
+        "display_name": "mlx-lm",
+        "model_formats": ["directory"],
+        "primary_format": "directory",
+        "platforms": {"darwin": ["metal"]},
+        "update_strategy": "managed_venv",
+        "upgrade_platforms": ["darwin/arm64"],
+        "venv_package": "mlx-lm",
+        "companion_packages": ["mlx-vlm", "tiktoken"],
+        "pypi_package": "mlx-lm",
+        "command_preview_prefix": ["python", "-m", "mlx_lm.server", "--model", "<model>"],
+        "supports_formal_mode": True,
+        "supports_formal_benchmark": True,
+        "supports_context_speed": False,
+        "supports_live_queue": True,
+        "supports_web_ui": False,
+        "requires_runtime_config": False,
+        "version_path": "/version",
+        "apple_silicon_only": True,
+    },
+    {
+        "id": "omlx",
+        "display_name": "oMLX",
+        "model_formats": ["directory"],
+        "primary_format": "directory",
+        "platforms": {"darwin": ["metal"]},
+        "update_strategy": "managed_venv",
+        "upgrade_platforms": ["darwin/arm64"],
+        "venv_package": "omlx",
+        "github_repos": ["jundot/omlx"],
+        "serve_binary_names": ["omlx", "omlx-cli"],
+        "command_preview_prefix": ["omlx", "serve", "--model-dir", "<model>"],
+        "supports_formal_mode": False,
+        "supports_formal_benchmark": True,
+        "supports_context_speed": False,
+        "supports_live_queue": True,
+        "supports_web_ui": True,
+        "web_ui_path_suffix": "/admin",
+        "requires_runtime_config": False,
+        "timing_contract": "omlx.server.timings.v1",
+        "version_path": "/api/status",
+        "apple_silicon_only": True,
+    },
+    {
+        "id": "vllm",
+        "aliases": ["vllm-metal"],
+        "display_name": "vLLM",
+        "model_formats": ["directory"],
+        "primary_format": "directory",
+        "platforms": {"darwin": ["metal"], "linux": ["cuda"]},
+        "update_strategy": "managed_venv",
+        "upgrade_platforms": ["linux/amd64"],
+        "venv_package": "vllm",
+        "github_repos": ["vllm-project/vllm-metal"],
+        "pypi_package": "vllm",
+        "serve_binary_names": ["vllm"],
+        "command_preview_prefix": ["vllm", "serve", "<model>"],
+        "supports_formal_mode": False,
+        "supports_formal_benchmark": True,
+        "supports_context_speed": False,
+        "supports_live_queue": True,
+        "supports_web_ui": True,
+        "requires_runtime_config": False,
+        "version_path": "/version",
+        "supports_apple_metal_venv": True,
+    },
+    {
+        "id": "strata",
+        "display_name": "Strata",
+        "model_formats": ["strata_pack", "gguf"],
+        "primary_format": "strata_pack",
+        "env_root_var": "STRATA_ROOT",
+        "platforms": {"darwin": ["metal"], "linux": ["cuda", "hip"], "windows": ["cuda"]},
+        "update_strategy": "managed_setup",
+        "upgrade_platforms": ["darwin/arm64", "linux/amd64", "windows/amd64"],
+        "github_repos": ["Niko1221/Strata"],
+        "serve_binary_names": ["strata", "strata.exe"],
+        "command_preview_prefix": ["python", "serve/server.py", "--engine", "strata", "--config", "<config>"],
+        "supports_formal_mode": False,
+        "supports_formal_benchmark": True,
+        "supports_context_speed": False,
+        "supports_live_queue": True,
+        "supports_web_ui": True,
+        "requires_runtime_config": True,
+        "timing_contract": "strata.server.timings.v1",
+        "version_path": "/v1/status",
+    },
+    {
+        "id": "polystrata",
+        "aliases": ["polystrata-server", "strata-poly"],
+        "display_name": "PolyStrata",
+        "model_formats": ["gguf", "strata_pack"],
+        "primary_format": "strata_pack",
+        "env_root_var": "POLYSTRATA_ROOT",
+        "platforms": {"darwin": ["metal"], "linux": ["cuda", "hip"], "windows": ["cuda"]},
+        "update_strategy": "managed_setup",
+        "upgrade_platforms": ["darwin/arm64", "linux/amd64", "windows/amd64"],
+        "github_repos": ["simplexai-labs/PolyStrata"],
+        "serve_binary_names": ["strata-poly", "strata-poly.exe"],
+        "command_preview_prefix": ["python", "serve/server.py", "--engine", "strata", "--config", "<config>"],
+        "supports_formal_mode": False,
+        "supports_formal_benchmark": True,
+        "supports_context_speed": False,
+        "supports_live_queue": True,
+        "supports_web_ui": True,
+        "requires_runtime_config": True,
+        "timing_contract": "strata.server.timings.v1",
+        "version_path": "/v1/status",
+    },
+    {
+        "id": "ninfer",
+        "display_name": "NInfer",
+        "model_formats": ["ninfer"],
+        "primary_format": "ninfer",
+        "platforms": {"windows": ["cuda"]},
+        "update_strategy": "direct_binary",
+        "upgrade_platforms": ["windows/amd64"],
+        "github_repos": ["kvmem/kvmem"],
+        "version_tag_prefix": "v",
+        "serve_binary_names": [
+            "ninfer-serve",
+            "ninfer-serve.exe",
+            "ninfer-kvmem-server",
+            "ninfer-kvmem-server.exe",
+        ],
+        "command_preview_prefix": ["ninfer-serve", "<model>"],
+        "supports_formal_mode": False,
+        "supports_formal_benchmark": False,
+        "supports_context_speed": False,
+        "supports_live_queue": False,
+        "supports_web_ui": True,
+        "requires_runtime_config": False,
+        "version_path": "/lab/v1/info",
+        "min_vram_mib": 7680,
+        "supported_gpu_series": ["gtx16", "rtx20", "rtx30", "rtx40", "rtx50"],
+    },
+)
+
+_FALLBACK_DRIVER_MANIFEST: dict[str, DriverManifest] = {
+    m.id: m for m in (DriverManifest.from_dict(item) for item in _FALLBACK_DRIVER_MANIFEST_RAW)
+}
+_LOADED_DRIVER_MANIFEST_CACHE: dict[str, dict[str, DriverManifest]] = {}
+_ACTIVE_DRIVER_MANIFEST: dict[str, DriverManifest] | None = None
+_OVERRIDE_DRIVER_MANIFEST: dict[str, DriverManifest] | None = None
+
+
+def parse_driver_manifest(raw: JsonData) -> dict[str, DriverManifest]:
+    """Parse JSON output of `inferyard engine list --json` into an id -> DriverManifest map."""
+    if not isinstance(raw, list):
+        raise ManifestError("driver manifest JSON must be a list of driver objects")
+    out: dict[str, DriverManifest] = {}
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise ManifestError(f"driver manifest[{idx}] must be a JSON object")
+        dm = DriverManifest.from_dict(item)
+        if not dm.id:
+            raise ManifestError(f"driver manifest[{idx}].id must be non-empty")
+        out[dm.id] = dm
+    if not out:
+        raise ManifestError("driver manifest must contain at least one driver")
+    return out
+
+
+def set_driver_manifest_override(manifest: dict[str, DriverManifest] | None) -> None:
+    """Inject (or clear when None) an explicit driver manifest map for tests."""
+    global _OVERRIDE_DRIVER_MANIFEST
+    _OVERRIDE_DRIVER_MANIFEST = dict(manifest) if manifest is not None else None
+
+
+@contextlib.contextmanager
+def driver_manifest_override(manifest: dict[str, DriverManifest]) -> Iterator[dict[str, DriverManifest]]:
+    """Temporarily override the active driver manifest (e.g. in unit tests)."""
+    global _OVERRIDE_DRIVER_MANIFEST
+    prev = _OVERRIDE_DRIVER_MANIFEST
+    _OVERRIDE_DRIVER_MANIFEST = dict(manifest)
+    try:
+        yield _OVERRIDE_DRIVER_MANIFEST
+    finally:
+        _OVERRIDE_DRIVER_MANIFEST = prev
+
+
+def load_driver_manifest(
+    inferyard_bin: Path | None = None,
+    *,
+    strict: bool = False,
+    activate: bool = True,
+) -> dict[str, DriverManifest]:
+    """Load driver metadata from `inferyard engine list --json` with safe offline fallback."""
+    global _ACTIVE_DRIVER_MANIFEST
+    if inferyard_bin is None and _OVERRIDE_DRIVER_MANIFEST is not None:
+        return dict(_OVERRIDE_DRIVER_MANIFEST)
+
+    candidate_bin = inferyard_bin
+    if candidate_bin is None:
+        if env_cli := os.environ.get("INFERYARD_CLI", "").strip():
+            p = Path(env_cli).expanduser().resolve()
+            if p.is_file():
+                candidate_bin = p
+
+    if candidate_bin is not None:
+        resolved_key = str(candidate_bin.expanduser().resolve())
+        if resolved_key in _LOADED_DRIVER_MANIFEST_CACHE:
+            loaded = _LOADED_DRIVER_MANIFEST_CACHE[resolved_key]
+            if activate:
+                _ACTIVE_DRIVER_MANIFEST = loaded
+            return dict(loaded)
+        try:
+            proc = subprocess.run(
+                [resolved_key, "engine", "list", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=15.0,
+                check=False,
+            )
+            if proc.returncode != 0:
+                raise ManifestError(
+                    f"`{resolved_key} engine list --json` failed (exit {proc.returncode}): "
+                    f"{(proc.stderr or proc.stdout).strip()}"
+                )
+            parsed = parse_driver_manifest(json.loads(proc.stdout))
+            _LOADED_DRIVER_MANIFEST_CACHE[resolved_key] = parsed
+            if activate:
+                _ACTIVE_DRIVER_MANIFEST = parsed
+            return dict(parsed)
+        except (OSError, subprocess.SubprocessError, ValueError, ManifestError):
+            if strict:
+                raise
+
+    return dict(_ACTIVE_DRIVER_MANIFEST or _FALLBACK_DRIVER_MANIFEST)
+
+
+def get_driver_manifest() -> dict[str, DriverManifest]:
+    """Return the active driver manifest (test override > loaded CLI manifest > built-in fallback)."""
+    if _OVERRIDE_DRIVER_MANIFEST is not None:
+        return dict(_OVERRIDE_DRIVER_MANIFEST)
+    if _ACTIVE_DRIVER_MANIFEST is not None:
+        return dict(_ACTIVE_DRIVER_MANIFEST)
+    return dict(_FALLBACK_DRIVER_MANIFEST)
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _URL_RE = re.compile(r"^https?://")
@@ -319,8 +597,19 @@ def find_builds_for_target(release: ReleaseSpec, target: str) -> tuple[BuildSpec
     )
 
 
-def resolve_builds_for_host(release: ReleaseSpec, host: HostCapabilities) -> list[tuple[str, BuildSpec]]:
+def resolve_builds_for_host(
+    release: ReleaseSpec,
+    host: HostCapabilities,
+    *,
+    driver_manifest: dict[str, DriverManifest] | None = None,
+) -> list[tuple[str, BuildSpec]]:
     """Resolve all (target, BuildSpec) pairs for a release runnable on this host."""
+    manifest = driver_manifest if driver_manifest is not None else get_driver_manifest()
+    driver = manifest.get(release.family)
+    min_vram = driver.min_vram_mib if driver is not None else 0
+    allowed_rtx = driver.rtx_series_set() if driver is not None else frozenset()
+    apple_only = driver.apple_silicon_only if driver is not None else False
+
     all_targets = list(dict.fromkeys((*release.verification.required_targets, *release.verification.optional_targets)))
     resolved: list[tuple[str, BuildSpec]] = []
     for target in all_targets:
@@ -329,18 +618,16 @@ def resolve_builds_for_host(release: ReleaseSpec, host: HostCapabilities) -> lis
             continue
         if (backend == "metal" and not host.has_metal) or (backend == "cuda" and not host.has_cuda):
             continue
-        if release.family == "ninfer" and (
-            host.os != "windows"
-            or host.arch != "amd64"
-            or not host.has_cuda
-            or host.rtx_series not in NINFER_RTX_SERIES
-            or host.gpu_vram_mib < NINFER_MIN_VRAM_MIB
-        ):
+        if apple_only and not (host.os == "darwin" and host.arch == "arm64" and host.has_metal):
+            continue
+        if min_vram > 0 and host.gpu_vram_mib < min_vram:
+            continue
+        if allowed_rtx and host.rtx_series not in allowed_rtx:
             continue
         candidates = find_builds_for_target(release, target)
         if not candidates:
             continue
-        if release.family == "ninfer" or any(b.gpu_series for b in candidates):
+        if allowed_rtx or any(b.gpu_series for b in candidates):
             if (picked := next((b for b in candidates if b.gpu_series == host.rtx_series), None)) is not None:
                 resolved.append((target, picked))
         else:
@@ -348,12 +635,21 @@ def resolve_builds_for_host(release: ReleaseSpec, host: HostCapabilities) -> lis
     return resolved
 
 
-def unsupported_reason(release: ReleaseSpec, host: HostCapabilities) -> str:
+def unsupported_reason(
+    release: ReleaseSpec,
+    host: HostCapabilities,
+    *,
+    driver_manifest: dict[str, DriverManifest] | None = None,
+) -> str:
     """Return a clear diagnostic explanation when a track cannot run on this host."""
+    manifest = driver_manifest if driver_manifest is not None else get_driver_manifest()
+    driver = manifest.get(release.family)
     targets = (*release.verification.required_targets, *release.verification.optional_targets)
-    if release.family == "ninfer":
-        return (
-            f"ninfer requires windows/amd64 + NVIDIA RTX 20/30/40/50 + >= {NINFER_MIN_VRAM_MIB} MiB VRAM "
-            f"(host: {host.platform_key}, gpu={host.gpu_summary()})"
-        )
+    if driver is not None and (driver.min_vram_mib > 0 or driver.rtx_series_set()):
+        reqs = [f"targets {list(targets)}"]
+        if series := sorted(driver.rtx_series_set()):
+            reqs.append(f"NVIDIA RTX {'/'.join(series)}")
+        if driver.min_vram_mib > 0:
+            reqs.append(f">= {driver.min_vram_mib} MiB VRAM")
+        return f"{release.family} requires {' + '.join(reqs)} (host: {host.platform_key}, gpu={host.gpu_summary()})"
     return f"track {release.track} targets {list(targets)} not supported on {host.platform_key} (gpu={host.gpu_summary()})"

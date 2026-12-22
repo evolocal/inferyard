@@ -349,11 +349,8 @@ func (a *LocalEngineAdapter) Discover(ctx context.Context, cfg map[string]any) (
 	eng, _ := asMap(cfg["engine"])
 	execCfg, _ := asMap(cfg["execution"])
 	family := stringVal(eng["family"])
-	if proto, ok := engine.ProtocolOf(family); ok {
-		a.timingDefinition = proto.TimingContract
-	} else {
-		a.timingDefinition = ""
-	}
+	proto, _ := engine.ProtocolOf(family)
+	a.timingDefinition = proto.TimingContract
 	deadline := time.Now().Add(durationFromSeconds(floatSeconds(execCfg["idle_wait_seconds"], 5)))
 	matrix := map[string]any{}
 	verifyStep := a.bound
@@ -366,7 +363,7 @@ func (a *LocalEngineAdapter) Discover(ctx context.Context, cfg map[string]any) (
 	}
 	var props map[string]any
 	switch {
-	case family == "omlx":
+	case proto.Queue.UsesJSONStatus:
 		pid, _ := asStrictInt64(boundSvc["pid"])
 		props, err = a.discoverOMLX(ctx, cfg, deadline, matrix, pid)
 	case IsStrataFamily(family):
@@ -448,13 +445,14 @@ func fetchLocalJSON(path string, rec, matrix map[string]any) (map[string]any, er
 func (a *LocalEngineAdapter) discoverOMLX(ctx context.Context, cfg map[string]any, deadline time.Time, matrix map[string]any, expectedPID int64) (map[string]any, error) {
 	eng, _ := asMap(cfg["engine"])
 	modelCfg, _ := asMap(cfg["model"])
-	served := stringVal(eng["served_model"])
-	recs := a.inspectParallel(ctx, []string{"/v1/models", "/health", "/api/status", "/v1/models/status"}, deadline)
+	family, served := stringVal(eng["family"]), stringVal(eng["served_model"])
+	statusPath := localVersionPath(family)
+	recs := a.inspectParallel(ctx, []string{"/v1/models", "/health", statusPath, "/v1/models/status"}, deadline)
 	modelsBody, err := recordLocalBody("/v1/models", recs[0], matrix)
 	if err != nil {
 		return nil, err
 	}
-	if err := ValidateLocalModels(modelsBody, served, "omlx"); err != nil {
+	if err := ValidateLocalModels(modelsBody, served, family); err != nil {
 		return nil, err
 	}
 	msBody, err := recordLocalBody("/v1/models/status", recs[3], matrix)
@@ -468,15 +466,15 @@ func (a *LocalEngineAdapter) discoverOMLX(ctx context.Context, cfg map[string]an
 	if err != nil {
 		return nil, err
 	}
-	statusObs, err := recordSanitizedStatus("/api/status", recs[2], matrix, SanitizeOMLXStatus, "omlx_status_invalid")
+	statusObs, err := recordSanitizedStatus(statusPath, recs[2], matrix, SanitizeOMLXStatus, "omlx_status_invalid")
 	if err != nil {
 		return nil, err
 	}
-	props, err := ValidateLocalService("omlx", statusObs, cfg, health, &expectedPID)
+	props, err := ValidateLocalService(family, statusObs, cfg, health, &expectedPID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := ValidateLocalQueue("omlx", served, nil, statusObs); err != nil {
+	if _, err := ValidateLocalQueue(family, served, nil, statusObs); err != nil {
 		return nil, err
 	}
 	return props, nil

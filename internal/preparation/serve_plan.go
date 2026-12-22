@@ -15,6 +15,7 @@ import (
 
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
@@ -40,12 +41,16 @@ type ServePlan struct {
 
 var (
 	servePlanModelKinds = []string{"gguf", "ninfer", "directory", "strata_pack"}
-	servePlanFamilies   = []string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}
 	servePlanAdapters   = []string{"local_openai_v1", "prism_llama_server_v1"}
-	ninferBinaryNames   = map[string]bool{
-		"ninfer-kvmem-server": true, "ninfer-kvmem-server.exe": true, "ninfer-serve": true, "ninfer-serve.exe": true,
-	}
+	ninferLegacyBins    = map[string]bool{"ninfer-kvmem-server": true, "ninfer-kvmem-server.exe": true}
 )
+
+func isNInferBinary(exePath string) bool {
+	if fam, ok := engine.InferFamilyFromBinary(exePath); ok && fam == "ninfer" {
+		return true
+	}
+	return ninferLegacyBins[strings.ToLower(pathBaseRaw(exePath))]
+}
 
 func newServePlan(
 	argv []string, env map[string]string, cwd string, port int,
@@ -113,7 +118,7 @@ func isValidLoopbackEndpoint(raw string) bool {
 func (p ServePlan) Validate() error {
 	if p.SchemaVersion != SchemaVersion || len(p.Argv) == 0 || p.Environment == nil ||
 		p.WorkingDirectory == "" || p.ModelPath == "" || p.ContextSize <= 0 ||
-		!slices.Contains(servePlanModelKinds, p.ModelKind) || !slices.Contains(servePlanFamilies, p.Family) ||
+		!slices.Contains(servePlanModelKinds, p.ModelKind) || !engine.Has(p.Family) ||
 		!slices.Contains(servePlanAdapters, p.Adapter) || !isValidLoopbackEndpoint(p.Endpoint) || slices.Contains(p.Argv, "") {
 		return errors.New("invalid serve plan fields")
 	}
@@ -349,7 +354,7 @@ func directoryContextLimit(modelDir string) *int {
 func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model string, port int, system string) (ServePlan, error) {
 	if opts.RuntimeReceiptPath == "" && fileio.IsRegularFile(model) && lowerSuffix(model) == ".ninfer" {
 		exe, err := resolveExistingFile(opts.EnginePath)
-		if err != nil || !ninferBinaryNames[strings.ToLower(pathBaseRaw(exe))] {
+		if err != nil || !isNInferBinary(exe) {
 			return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 		}
 		served, err := validateNinferServeModel(model, opts.ContextSize)
@@ -517,7 +522,8 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 		return ServePlan{}, wrapPrepError(err)
 	}
 	family := strVal(installation["family"])
-	formalMLX := opts.Formal && family == "mlx-lm"
+	caps, _ := engine.CapabilitiesOf(family)
+	formalMLX := opts.Formal && caps.SupportsFormalMode
 	if formalMLX && opts.ContextSize > MaxGenerationTokens {
 		limit := MaxGenerationTokens
 		return ServePlan{}, contextUnsupportedErr(opts.ContextSize, &limit)
@@ -596,7 +602,7 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 	if len(formalExtra) > 0 {
 		argv = MergeExtraServiceFlags(family, argv, formalExtra)
 	}
-	if family == "mlx-lm" || family == "omlx" {
+	if hw, ok := engine.HardwareOf(family); ok && hw.AppleSiliconOnly {
 		if envMap, err = ensureMLXHubCacheEnv(envMap, outDir); err != nil {
 			return ServePlan{}, err
 		}

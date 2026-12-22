@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"inferyard/internal/analysis"
 	"inferyard/internal/catalog"
+	"inferyard/internal/engine"
 	"inferyard/internal/store"
 	"inferyard/internal/tuning"
 	"log"
@@ -317,7 +318,8 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 	if err != nil {
 		return nil, err
 	}
-	base.PresetName, base.Port, base.LANAccess, base.Formal = "", 0, false, family == "mlx-lm"
+	caps, _ := engine.CapabilitiesOf(family)
+	base.PresetName, base.Port, base.LANAccess, base.Formal = "", 0, false, caps.SupportsFormalMode
 	base.ExtraArgs, _ = SanitizeExtraArgs(base.ExtraArgs)
 	baseParams := ParseRunParams(family, base)
 	var changed []RunParamField
@@ -386,10 +388,14 @@ func sweepItemStaticExclusion(family string, extraArgs []string, ctxSize int64, 
 			return SweepExcludeMLXKVMaxConflict
 		}
 	}
+	maxCtx := int64(0)
+	if spec, ok := engine.TuningSpecOf(family); ok {
+		maxCtx = spec.SweepMaxContextSize
+	}
 	switch {
 	case contextLimit != nil && *contextLimit > 0 && ctxSize > *contextLimit:
 		return SweepExcludeContextLimit
-	case family == "mlx-lm" && ctxSize > SweepMLXMaxContextSize:
+	case maxCtx > 0 && ctxSize > maxCtx:
 		return SweepExcludeMLXContextLimit
 	}
 	return ""
@@ -427,9 +433,8 @@ func excludeSweepItems(items []SweepPlanItem, platform string, famOf func(SweepP
 			continue
 		}
 		fam := cmp.Or(famOf(items[i]), "llama-cpp")
-		if platform != "" && platform != "darwin/arm64" &&
-			!((fam == "llama-cpp" || fam == "polystrata") && (platform == "linux/amd64" || platform == "windows/amd64")) &&
-			!(fam == "vllm" && platform == "linux/amd64") {
+		upd, okUpd := engine.UpdateSpecOf(fam)
+		if platform != "" && platform != "darwin/arm64" && (!okUpd || !slices.Contains(upd.UpgradePlatforms, platform)) {
 			items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludePlatform
 			continue
 		}
@@ -481,11 +486,16 @@ func BuildSweepCombos(req SweepComboRequest, engines []EngineAsset, models []Mod
 				ctx = min(ctx, *m.ContextLength)
 			}
 			fam := cmp.Or(eng.Family, "llama-cpp")
-			it := SweepPlanItem{Index: len(items), Family: fam, Status: SweepItemPending, Request: StandaloneStartRequest{Model: m.Name, Engine: eng.Name, ContextSize: ctx, Formal: fam == "mlx-lm"}}
+			caps, _ := engine.CapabilitiesOf(fam)
+			maxCtx := int64(0)
+			if spec, ok := engine.TuningSpecOf(fam); ok {
+				maxCtx = spec.SweepMaxContextSize
+			}
+			it := SweepPlanItem{Index: len(items), Family: fam, Status: SweepItemPending, Request: StandaloneStartRequest{Model: m.Name, Engine: eng.Name, ContextSize: ctx, Formal: caps.SupportsFormalMode}}
 			switch {
 			case !CompatibleStandaloneEngine(m, eng):
 				it.Status, it.Reason = SweepItemExcluded, SweepExcludeIncompatible
-			case fam == "mlx-lm" && ctx > SweepMLXMaxContextSize:
+			case maxCtx > 0 && ctx > maxCtx:
 				it.Status, it.Reason = SweepItemExcluded, SweepExcludeMLXContextLimit
 			}
 			items = append(items, it)

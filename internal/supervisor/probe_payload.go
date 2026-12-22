@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/redaction"
 )
 
@@ -33,9 +34,8 @@ func InspectHealthPayload(body []byte) (handled, ready bool, loadedModel, preloa
 		}
 		return false, false, "", ""
 	}
-	if jsonStringField(fields, "service") == "strata" {
-		loaded, present, valid := jsonBoolField(fields, "loaded")
-		return true, present && valid && loaded, "", ""
+	if matched, ready := matchDriverRequiredHealthFields(fields); matched {
+		return true, ready, "", ""
 	}
 	if raw, hasFailures := fields["preload_failures"]; hasFailures {
 		if detail := FormatPreloadFailures(raw, defaultPreloadDetailMax); detail != "" {
@@ -80,10 +80,56 @@ func parseSpecializedHealthFields(body []byte) (map[string]json.RawMessage, bool
 	_, hasModelReady := fields["model_ready"]
 	_, hasPreloadInProgress := fields["preload_in_progress"]
 	_, hasPreloadFailures := fields["preload_failures"]
-	if hasModelReady || hasPreloadInProgress || hasPreloadFailures || jsonStringField(fields, "service") == "strata" {
+	if matched, _ := matchDriverRequiredHealthFields(fields); hasModelReady || hasPreloadInProgress || hasPreloadFailures || matched {
 		return fields, true
 	}
 	return nil, false
+}
+
+func matchDriverRequiredHealthFields(fields map[string]json.RawMessage) (matched, ready bool) {
+	svc := jsonStringField(fields, "service")
+	if svc == "" {
+		return false, false
+	}
+	for _, drv := range engine.All() {
+		req := drv.Protocol().Health.RequireJSONFields
+		if len(req) == 0 {
+			continue
+		}
+		wantSvc, ok := req["service"].(string)
+		if !ok || wantSvc != svc {
+			continue
+		}
+		allOK := true
+		for k, want := range req {
+			if !jsonFieldMatches(fields, k, want) {
+				allOK = false
+				break
+			}
+		}
+		return true, allOK
+	}
+	return false, false
+}
+
+func jsonFieldMatches(fields map[string]json.RawMessage, key string, want any) bool {
+	switch w := want.(type) {
+	case string:
+		return jsonStringField(fields, key) == w
+	case bool:
+		val, present, valid := jsonBoolField(fields, key)
+		return present && valid && val == w
+	default:
+		raw, ok := fields[key]
+		if !ok {
+			return false
+		}
+		var got any
+		if json.Unmarshal(raw, &got) != nil {
+			return false
+		}
+		return fmt.Sprint(got) == fmt.Sprint(w)
+	}
 }
 
 func jsonBoolField(fields map[string]json.RawMessage, key string) (val, present, valid bool) {

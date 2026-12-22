@@ -456,7 +456,7 @@ func PrepareManagedVenv(ctx context.Context, opts ManagedVenvOptions) (_ map[str
 	}
 	err := proctree.ContextErr(ctx)
 	family := strings.TrimSpace(opts.Family)
-	if err == nil && managedVenvFamilies[family] == "" {
+	if err == nil && managedVenvPackage(family) == "" {
 		err = failCause("invalid_input", "unsupported_family")
 	}
 	wheels := tryGet(&err, func() ([]string, error) { return cleanVenvSpecs(opts.WheelURLs) })

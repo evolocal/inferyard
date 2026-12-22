@@ -11,11 +11,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ._util import REPO_ROOT, ensure_cached_file
-from .manifest import resolve_builds_for_host, unsupported_reason
+from .manifest import (
+    get_driver_manifest,
+    load_driver_manifest,
+    resolve_builds_for_host,
+    unsupported_reason,
+)
 from .models import (
     EXIT_SKIPPED_UNSUPPORTED,
     STATUS_SKIPPED_UNSUPPORTED,
     BuildSpec,
+    DriverManifest,
     EngineRunResult,
     HostCapabilities,
     ReleaseSpec,
@@ -46,15 +52,26 @@ HF_MODEL_FILES: tuple[str, ...] = (
 )
 DEFAULT_SERVED_MODEL = "smollm2-gate"
 _HEALTH_PATHS: tuple[str, ...] = ("/health", "/v1/models")
-_MODEL_SPECS: dict[str, tuple[str, str, str, bool, bool]] = {
-    "llama-cpp": (GGUF_MODEL_ID, "gguf", "INFERYARD_GATE_GGUF_MODEL", False, False),
-    "mlx-lm": (MLX_MODEL_ID, "mlx_dir", "INFERYARD_GATE_MLX_MODEL", False, True),
-    "vllm": (HF_MODEL_ID, "hf_dir", "INFERYARD_GATE_VLLM_MODEL", False, False),
-    "omlx": (MLX_MODEL_ID, "mlx_dir", "INFERYARD_GATE_OMLX_MODEL", False, False),
-    "strata": ("local-strata-fixture", "strata", "INFERYARD_GATE_STRATA_MODEL", False, False),
-    "polystrata": ("local-polystrata-fixture", "polystrata", "INFERYARD_GATE_POLYSTRATA_MODEL", False, False),
-    "ninfer": ("local-ninfer-fixture", "ninfer", "INFERYARD_GATE_NINFER_MODEL", True, False),
-}
+
+
+def _resolve_model_spec(family: str, driver: DriverManifest) -> tuple[str, str, str, bool, bool]:
+    """Derive test fixture model_id, model_kind, env_var, cleanup_large, supports_vlm from DriverManifest."""
+    primary = driver.primary_format
+    has_mlx_vlm = "mlx-vlm" in driver.companion_packages
+    env_slug = "GGUF" if primary == "gguf" else ("MLX" if has_mlx_vlm else family.upper().replace("-", "_"))
+    env_var = f"INFERYARD_GATE_{env_slug}_MODEL"
+
+    if primary == "gguf":
+        return GGUF_MODEL_ID, "gguf", env_var, False, False
+    if primary == "directory":
+        if driver.apple_silicon_only:
+            return MLX_MODEL_ID, "mlx_dir", env_var, False, has_mlx_vlm
+        return HF_MODEL_ID, "hf_dir", env_var, False, False
+    if primary == "strata_pack" or driver.requires_runtime_config:
+        return f"local-{family}-fixture", "strata_pack", env_var, False, False
+    if primary == "ninfer":
+        return f"local-{family}-fixture", "ninfer", env_var, True, False
+    raise ValueError(f"unsupported primary_format {primary!r} for engine family {family!r}")
 
 
 @dataclass(frozen=True)
@@ -71,6 +88,7 @@ class EnginePlan:
     health_paths: tuple[str, ...]
     cleanup_large_extract: bool = False
     supports_vlm_check: bool = False
+    driver: DriverManifest | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +106,7 @@ def plan_track_runs(
     *,
     engines: tuple[str, ...] = (),
     tracks: tuple[str, ...] = (),
+    driver_manifest: dict[str, DriverManifest] | None = None,
 ) -> tuple[list[EnginePlan], list[EngineRunResult]]:
     """Build runnable EnginePlans and skipped-unsupported records for selected tracks."""
     selected_engines = {e.strip().lower() for e in engines if e.strip() and e.strip().lower() != "all"}
@@ -97,24 +116,26 @@ def plan_track_runs(
     if unknown_t := sorted(selected_tracks - {r.track for r in catalog.all_releases()}):
         raise ValueError(f"unknown track: {', '.join(unknown_t)}")
 
+    manifest = driver_manifest if driver_manifest is not None else get_driver_manifest()
     plans: list[EnginePlan] = []
     skipped: list[EngineRunResult] = []
     for rel in catalog.all_releases():
         if (selected_engines and rel.family not in selected_engines) or (selected_tracks and rel.track not in selected_tracks):
             continue
-        matched = resolve_builds_for_host(rel, host)
+        matched = resolve_builds_for_host(rel, host, driver_manifest=manifest)
         if not matched:
             skipped.append(
                 EngineRunResult(
                     track=rel.track, family=rel.family, version=rel.version, target=host.platform_key,
                     status=STATUS_SKIPPED_UNSUPPORTED, exit_code=EXIT_SKIPPED_UNSUPPORTED,
-                    reason=unsupported_reason(rel, host),
+                    reason=unsupported_reason(rel, host, driver_manifest=manifest),
                 )
             )
             continue
-        if rel.family not in _MODEL_SPECS:
+        driver = manifest.get(rel.family)
+        if driver is None:
             raise ValueError(f"unsupported engine family: {rel.family!r}")
-        model_id, model_kind, env_var, cleanup_large, supports_vlm = _MODEL_SPECS[rel.family]
+        model_id, model_kind, env_var, cleanup_large, supports_vlm = _resolve_model_spec(rel.family, driver)
         for target, build in matched:
             plans.append(
                 EnginePlan(
@@ -122,6 +143,7 @@ def plan_track_runs(
                     build=build, release=rel, model_id=model_id, model_kind=model_kind,
                     model_env_var=env_var, health_paths=_HEALTH_PATHS,
                     cleanup_large_extract=cleanup_large, supports_vlm_check=supports_vlm,
+                    driver=driver,
                 )
             )
     return plans, skipped
@@ -134,11 +156,17 @@ def build_prepare_command(
     inferyard_bin: Path,
     engine_dir: Path,
     data_dir: Path,
+    driver_manifest: dict[str, DriverManifest] | None = None,
 ) -> list[str]:
     """Construct the exact `inferyard engine prepare*` command for a given EnginePlan."""
     build, rel, cli = plan.build, plan.release, str(inferyard_bin)
+    manifest = driver_manifest if driver_manifest is not None else get_driver_manifest()
+    driver = plan.driver or manifest.get(plan.family)
+    strategy = driver.update_strategy if driver is not None else ""
+    if not strategy:
+        strategy = {"direct_download": "direct_binary"}.get(build.acquire_mode, build.acquire_mode)
 
-    if plan.family in {"llama-cpp", "ninfer"}:
+    if strategy == "direct_binary":
         if not build.artifacts:
             raise ValueError(f"{plan.track}/{plan.target} missing primary artifact")
         art = build.artifacts[0]
@@ -150,7 +178,7 @@ def build_prepare_command(
             cmd.extend(["--runtime-source", rt.url, "--runtime-expected-sha256", rt.sha256])
         return cmd
 
-    if plan.family in {"mlx-lm", "vllm", "omlx"}:
+    if strategy == "managed_venv":
         mv = build.managed_venv
         cmd = [
             cli, "engine", "prepare-venv", "--family", plan.family, "--out", str(engine_dir),
@@ -164,30 +192,29 @@ def build_prepare_command(
                 cmd.extend(["--package", pkg])
         return cmd
 
-    if plan.family == "strata":
+    if strategy == "managed_setup":
+        if rel.source is not None:
+            if not build.artifacts:
+                raise ValueError(f"{plan.track}/{plan.target} missing prebuilt artifact")
+            prebuilt = build.artifacts[0]
+            return [
+                cli, "engine", f"prepare-{plan.family}", "--engine-only", "--out", str(engine_dir),
+                "--data-dir", str(data_dir), "--backend", build.backend or "metal",
+                "--source", rel.source.url, "--expected-sha256", rel.source.sha256,
+                "--prebuilt-source", prebuilt.url, "--prebuilt-expected-sha256", prebuilt.sha256,
+            ]
         if not build.artifacts:
-            raise ValueError(f"{plan.track}/{plan.target} missing Strata terminal artifact")
+            raise ValueError(f"{plan.track}/{plan.target} missing managed_setup artifact")
         art = build.artifacts[0]
         cmd = [
-            cli, "engine", "prepare-strata", "--out", str(engine_dir), "--data-dir", str(data_dir),
+            cli, "engine", f"prepare-{plan.family}", "--out", str(engine_dir), "--data-dir", str(data_dir),
             "--terminal", art.url, "--expected-sha256", art.sha256, "--release-version", rel.version,
         ]
         if build.feed_url:
             cmd.extend(["--feed", build.feed_url])
         return cmd
 
-    if plan.family == "polystrata":
-        if rel.source is None or not build.artifacts:
-            raise ValueError(f"{plan.track}/{plan.target} missing PolyStrata source or prebuilt artifact")
-        prebuilt = build.artifacts[0]
-        return [
-            cli, "engine", "prepare-polystrata", "--engine-only", "--out", str(engine_dir),
-            "--data-dir", str(data_dir), "--backend", build.backend or "metal",
-            "--source", rel.source.url, "--expected-sha256", rel.source.sha256,
-            "--prebuilt-source", prebuilt.url, "--prebuilt-expected-sha256", prebuilt.sha256,
-        ]
-
-    raise ValueError(f"unsupported engine family for prepare: {plan.family!r}")
+    raise ValueError(f"unsupported engine family for prepare: {plan.family!r} (strategy={strategy!r})")
 
 
 def expected_mlx_versions(build: BuildSpec) -> dict[str, str]:
@@ -208,7 +235,7 @@ def resolve_model_fixture(
 ) -> Path:
     """Locate or download the minimal test model for an EnginePlan without touching ~/.inferyard."""
     override = os.environ.get(plan.model_env_var, "").strip()
-    if not override and plan.family == "omlx":
+    if not override and plan.model_kind == "mlx_dir" and plan.model_env_var != "INFERYARD_GATE_MLX_MODEL":
         override = os.environ.get("INFERYARD_GATE_MLX_MODEL", "").strip()
     if override:
         candidate = Path(override).expanduser().resolve()
@@ -238,8 +265,8 @@ def resolve_model_fixture(
             ensure_cached_file(f"{HF_MODEL_BASE}/{name}", dst / name)
         return dst
 
-    if plan.model_kind in {"strata", "polystrata"}:
-        fam_cache = cache_dir / plan.model_kind
+    if plan.model_kind in {"strata_pack", "strata", "polystrata"}:
+        fam_cache = cache_dir / plan.family
         if fam_cache.is_dir():
             for cfg in sorted(fam_cache.rglob("strata-*.json")):
                 if cfg.is_file():
@@ -344,7 +371,8 @@ def build_launch_spec(
         )
         return LaunchSpec(argv, engine_dir, extra_env, served, model_path)
 
-    if plan.family in {"strata", "polystrata"}:
+    driver = plan.driver or get_driver_manifest().get(plan.family)
+    if driver is not None and driver.requires_runtime_config:
         extra_env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"})
         runtime_cfg = model_path if model_path.suffix.lower() == ".json" else _write_strata_gguf_config(model_path, work_dir, plan.build.backend)
         argv = (str(executable), str(_find_strata_server_script(engine_dir)), "--engine", "strata", "--config", str(runtime_cfg), *host_args)

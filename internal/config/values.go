@@ -122,10 +122,8 @@ func requireInput(value any, artifact string) error {
 }
 
 func isStrataFamily(family string) bool {
-	if caps, ok := engine.CapabilitiesOf(family); ok {
-		return caps.RequiresRuntimeConfig
-	}
-	return family == "polystrata" || family == "strata"
+	caps, ok := engine.CapabilitiesOf(family)
+	return ok && caps.RequiresRuntimeConfig
 }
 
 func wordSet(s string) map[string]bool {

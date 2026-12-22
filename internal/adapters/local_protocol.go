@@ -206,9 +206,12 @@ func ValidateLocalService(family string, payload, cfg, health map[string]any, ex
 	served := stringVal(eng["served_model"])
 	expectedCtx, _ := asStrictInt64(cond["context_size"])
 	verPath := localVersionPath(family)
+	proto, _ := engine.ProtocolOf(family)
+	caps, _ := engine.CapabilitiesOf(family)
 	switch {
-	case IsStrataFamily(family):
-		if health == nil || health["service"] != "strata" || payload["service"] != "strata" {
+	case caps.RequiresRuntimeConfig:
+		expectedSvc := proto.Health.RequireJSONFields["service"]
+		if health == nil || health["service"] != expectedSvc || payload["service"] != expectedSvc {
 			return nil, &FitTransportError{Reason: "polystrata_service_unverified"}
 		}
 		if health["loaded"] != true || (payload["loaded"] != nil && payload["loaded"] != true) {
@@ -239,7 +242,7 @@ func ValidateLocalService(family string, payload, cfg, health map[string]any, ex
 			return nil, &FitTransportError{Reason: "engine_version_unverified"}
 		}
 		return map[string]any{"engine": family, "version": strings.TrimSpace(ver), "served_model": served, "max_context": reportedCtx, "version_source": verPath}, nil
-	case family == "omlx":
+	case proto.Queue.UsesJSONStatus:
 		if health == nil || health["status"] != "healthy" || payload["status"] != "ok" {
 			return nil, &FitTransportError{Reason: "omlx_service_unverified"}
 		}
@@ -252,15 +255,15 @@ func ValidateLocalService(family string, payload, cfg, health map[string]any, ex
 		if !ok || !omlxVerRe.MatchString(strings.TrimSpace(ver)) {
 			return nil, &FitTransportError{Reason: "engine_version_unverified"}
 		}
-		return map[string]any{"engine": "omlx", "version": strings.TrimSpace(ver), "served_model": served, "version_source": verPath}, nil
-	case family == "llama-cpp":
+		return map[string]any{"engine": family, "version": strings.TrimSpace(ver), "served_model": served, "version_source": verPath}, nil
+	case proto.VersionPath == "/props":
 		ver, ok := payload["build_info"].(string)
 		if !ok || !llamaBuildRe.MatchString(ver) {
 			return nil, &FitTransportError{Reason: "engine_version_unverified"}
 		}
 		return map[string]any{"engine": family, "version": ver, "served_model": served, "version_source": verPath}, nil
 	default:
-		if family == "mlx-lm" {
+		if caps.SupportsFormalMode {
 			ml, mlOK := asStrictInt64(payload["max_model_len"])
 			if payload["local_engine_protocol"] != "mlx-lm-formal.v1" || payload["synthetic"] != false || !mlOK || ml != expectedCtx {
 				return nil, &FitTransportError{Reason: "mlx_service_protocol_unverified"}
@@ -276,7 +279,8 @@ func ValidateLocalService(family string, payload, cfg, health map[string]any, ex
 
 // ValidateLocalQueue validates a queue sample and computes idle status for any local engine family.
 func ValidateLocalQueue(family, _ string, rawMetrics *string, observation map[string]any) (map[string]any, error) {
-	if family == "omlx" {
+	proto, _ := engine.ProtocolOf(family)
+	if proto.Queue.UsesJSONStatus {
 		if rawMetrics != nil || observation == nil {
 			return nil, &FitTransportError{Reason: "omlx_status_invalid"}
 		}
@@ -302,7 +306,7 @@ func ValidateLocalQueue(family, _ string, rawMetrics *string, observation map[st
 					}
 				}
 			}
-			return parseIdleMetrics("llama-cpp", *rawMetrics)
+			return parseIdleMetrics(family, *rawMetrics)
 		}
 		if observation == nil {
 			return nil, &FitTransportError{Reason: "polystrata_status_invalid"}

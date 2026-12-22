@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/fileio"
 )
 
@@ -105,20 +106,32 @@ func sitePackagesDirs(venvDir string) []string {
 }
 
 func hasPackageInSite(site, family string) bool {
-	switch family {
-	case "mlx-lm":
-		return fileio.IsRegularFile(filepath.Join(site, "mlx_lm", "__init__.py")) ||
-			fileio.IsRegularFile(filepath.Join(site, "mlx_lm.py"))
-	case "vllm":
-		return fileio.IsRegularFile(filepath.Join(site, "vllm", "entrypoints", "openai", "api_server.py")) ||
-			fileio.IsRegularFile(filepath.Join(site, "vllm", "entrypoints", "openai", "api_server", "__init__.py")) ||
-			fileio.IsRegularFile(filepath.Join(site, "vllm", "__init__.py"))
-	case "omlx":
-		return fileio.IsRegularFile(filepath.Join(site, "omlx", "cli.py")) ||
-			fileio.IsRegularFile(filepath.Join(site, "omlx", "__init__.py"))
-	default:
+	det, ok := engine.DetectionOf(family)
+	if !ok {
 		return false
 	}
+	for _, marker := range det.PythonSiteMarkers {
+		if strings.HasSuffix(marker, ".py") {
+			if fileio.IsRegularFile(filepath.Join(site, filepath.FromSlash(marker))) {
+				return true
+			}
+			stem := strings.TrimSuffix(marker, ".py")
+			if fileio.IsRegularFile(filepath.Join(site, filepath.FromSlash(stem), "__init__.py")) {
+				return true
+			}
+			if top, _, hasSlash := strings.Cut(marker, "/"); hasSlash && top != "" {
+				if fileio.IsRegularFile(filepath.Join(site, top, "__init__.py")) {
+					return true
+				}
+			}
+		} else {
+			if fileio.IsRegularFile(filepath.Join(site, filepath.FromSlash(marker), "__init__.py")) ||
+				fileio.IsRegularFile(filepath.Join(site, filepath.FromSlash(marker)+".py")) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isPythonEnvDir(dir string) bool {
@@ -209,13 +222,6 @@ func shebangVenvTarget(scriptPath string) (string, string, bool) {
 	return "", "", false
 }
 
-var extraStandaloneNames = map[string]string{
-	"llama-server":     "llama-cpp",
-	"llama-server.exe": "llama-cpp",
-	"omlx":             "omlx",
-	"omlx-cli":         "omlx",
-}
-
 func collectExtraTargets(ctx context.Context, extraPaths []string) (llamaPaths, omlxPaths []string, venvTargets []venvTarget) {
 	for _, raw := range extraPaths {
 		if ctxCancelled(ctx) {
@@ -246,10 +252,13 @@ func collectExtraFile(raw string, llamaPaths, omlxPaths *[]string, venvTargets *
 	if hasParent {
 		targetPath = filepath.Join(parentResolved, baseName)
 	}
-	switch extraStandaloneNames[name] {
-	case "llama-cpp":
+	fam, ok := engine.InferFamilyFromBinary(name)
+	caps, _ := engine.CapabilitiesOf(fam)
+	upd, _ := engine.UpdateSpecOf(fam)
+	switch {
+	case ok && upd.Strategy == engine.UpdateStrategyDirectBinary && caps.SupportsContextSpeed:
 		*llamaPaths = append(*llamaPaths, targetPath)
-	case "omlx":
+	case ok && caps.DirectoryModel && hasStandardStandalonePaths(fam):
 		*omlxPaths = append(*omlxPaths, targetPath)
 	default:
 		if !hasParent {
@@ -277,8 +286,10 @@ func collectExtraDir(ctx context.Context, p string, llamaPaths, omlxPaths *[]str
 	if !collectExtraDirStandalone(ctx, p, llamaPaths, omlxPaths) {
 		return
 	}
-	if appCLI := filepath.Join(p, "Contents", "MacOS", "omlx-cli"); fileio.IsRegularFile(appCLI) {
-		*omlxPaths = append(*omlxPaths, appCLI)
+	if det, ok := engine.DetectionOf("omlx"); ok && det.MacAppBundleRelPath != "" {
+		if appCLI := filepath.Join(p, filepath.FromSlash(det.MacAppBundleRelPath)); fileio.IsRegularFile(appCLI) {
+			*omlxPaths = append(*omlxPaths, appCLI)
+		}
 	}
 	for _, pyCand := range []string{
 		filepath.Join(p, "python"),
@@ -300,21 +311,25 @@ func collectExtraDir(ctx context.Context, p string, llamaPaths, omlxPaths *[]str
 }
 
 func collectExtraDirStandalone(ctx context.Context, p string, llamaPaths, omlxPaths *[]string) bool {
-	for _, item := range []struct {
-		rel  string
-		dest *[]string
+	for _, spec := range []struct {
+		family string
+		dest   *[]string
 	}{
-		{"llama-server", llamaPaths},
-		{"llama-server.exe", llamaPaths},
+		{"llama-cpp", llamaPaths},
 		{"omlx", omlxPaths},
-		{"omlx-cli", omlxPaths},
 	} {
-		if ctxCancelled(ctx) {
-			return false
+		det, ok := engine.DetectionOf(spec.family)
+		if !ok {
+			continue
 		}
-		for _, cand := range []string{filepath.Join(p, item.rel), filepath.Join(p, "bin", item.rel)} {
-			if fileio.IsRegularFile(cand) {
-				*item.dest = append(*item.dest, cand)
+		for _, binName := range det.ServeBinaryNames {
+			if ctxCancelled(ctx) {
+				return false
+			}
+			for _, cand := range []string{filepath.Join(p, binName), filepath.Join(p, "bin", binName)} {
+				if fileio.IsRegularFile(cand) {
+					*spec.dest = append(*spec.dest, cand)
+				}
 			}
 		}
 	}
@@ -338,11 +353,15 @@ func omlxScriptVenv(p, resolved string) (venvTarget, bool) {
 
 func collectWhichVenvTargets(ctx context.Context, env detectEnv) []venvTarget {
 	var targets []venvTarget
-	for _, toolCmd := range []string{"mlx_lm.server", "vllm", "omlx"} {
+	for _, fam := range pythonPackageFamilies {
 		if ctxCancelled(ctx) {
 			return nil
 		}
-		cmdPath := env.lookPath(toolCmd)
+		proto, ok := engine.ProtocolOf(fam)
+		if !ok || proto.ServeBinaryHint == "" {
+			continue
+		}
+		cmdPath := env.lookPath(proto.ServeBinaryHint)
 		if cmdPath == "" {
 			continue
 		}

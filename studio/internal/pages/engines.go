@@ -13,6 +13,7 @@ import (
 
 	sy "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/engine"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -24,9 +25,8 @@ import (
 const engineRowIconSize float32 = 34
 
 var (
-	engineFamilyTitles = map[string]string{"llama-cpp": "llama.cpp", "polystrata": "PolyStrata", "strata": "Strata", "mlx-lm": "mlx-lm", "omlx": "oMLX", "vllm": "vLLM", "ninfer": "NInfer"}
-	engineStateKinds   = map[string]design.StateKind{"running": svcSS, "starting": svcSA, "stopping": svcSA, "failed": svcSD, "orphaned": svcSW}
-	pep440CandRe       = regexp.MustCompile(`(?i)^(v?\d+\.\d+(?:\.\d+)?)(a|b|rc)(\d+)$`)
+	engineStateKinds = map[string]design.StateKind{"running": svcSS, "starting": svcSA, "stopping": svcSA, "failed": svcSD, "orphaned": svcSW}
+	pep440CandRe     = regexp.MustCompile(`(?i)^(v?\d+\.\d+(?:\.\d+)?)(a|b|rc)(\d+)$`)
 )
 
 type (
@@ -55,7 +55,10 @@ type (
 func engTrackKey(e svcEA) string                 { return cmp.Or(trim(e.TrackKey), core.EngineDefaultTrackKey(e)) }
 func engineStateKind(st string) design.StateKind { return engineStateKinds[st] }
 func engineFamilyTitle(f, a string) string {
-	return cmp.Or(engineFamilyTitles[f], pick(a == "prism_llama_server_v1" || a == "llama_cpp_b11146_v1", "llama.cpp", a))
+	if d, ok := engine.Lookup(f); ok {
+		return d.Meta().DisplayName
+	}
+	return pick(a == "prism_llama_server_v1" || a == "llama_cpp_b11146_v1", engine.DisplayName("llama-cpp"), a)
 }
 func formatContextTokens(n int64) string {
 	return pick(n <= 0, "", pick(n >= 1024 && n%1024 == 0, svcFmt("%dK", n/1024), groupedInt(n)))
@@ -69,12 +72,19 @@ func engineWebUIInfo(st svcES) (string, bool, string) {
 	return webUIInfoForURL(st, u, ok)
 }
 func webUIInfoForURL(st core.EngineState, u string, ok bool) (string, bool, string) {
-	off := !ok || st.WebUIDisabled || st.Family == "mlx-lm"
-	return pick(off, pick(ok, u, ""), pick(st.Family == "omlx", strings.TrimRight(u, "/")+"/admin", u)), !off && st.State == "running", pick(off && ok, l10n.TR(pick(st.WebUIDisabled, "engine.webui.disabled", "engine.webui.api_only")), "")
+	caps, known := engine.CapabilitiesOf(st.Family)
+	apiOnly := known && !caps.SupportsWebUI
+	off := !ok || st.WebUIDisabled || apiOnly
+	webURL := u
+	if !off && known {
+		webURL = engine.WebUIURL(st.Family, u, st.WebUIDisabled)
+	}
+	return pick(off, pick(ok, u, ""), webURL), !off && st.State == "running", pick(off && ok, l10n.TR(pick(st.WebUIDisabled, "engine.webui.disabled", "engine.webui.api_only")), "")
 }
 func compatibleBenchmarkEngine(m core.ModelAsset, e core.EngineAsset) bool {
 	g := m.Format != "directory" && m.Format != "strata_pack" && m.Format != "ninfer"
-	return pick(core.IsPrismOnlyGGUF(m), g && (e.Family == "" || e.Family == "llama-cpp") && !core.IsNonPrismLlamaEngine(e), pick(core.IsQwen4GGUF(m), pick(e.Family == inferyard.StrataFamily, core.CompatibleStrataQwen4GGUF(m, e), g && (e == (svcEA{}) || core.SupportsQwen4LlamaEngine(e))), pick(e.Family == "" || e.Family == "llama-cpp", g, e.Family != "ninfer" && core.CompatibleStandaloneEngine(m, e))))
+	caps, known := engine.CapabilitiesOf(e.Family)
+	return pick(core.IsPrismOnlyGGUF(m), g && (e.Family == "" || e.Family == "llama-cpp") && !core.IsNonPrismLlamaEngine(e), pick(core.IsQwen4GGUF(m), pick(e.Family == inferyard.StrataFamily, core.CompatibleStrataQwen4GGUF(m, e), g && (e == (svcEA{}) || core.SupportsQwen4LlamaEngine(e))), pick(e.Family == "" || e.Family == "llama-cpp", g, (!known || caps.SupportsFormalBenchmark) && core.CompatibleStandaloneEngine(m, e))))
 }
 func (s *viewState) findEngineAsset(n string) (core.EngineAsset, bool) {
 	if s != nil && n != "" {

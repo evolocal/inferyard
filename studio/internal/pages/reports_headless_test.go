@@ -511,7 +511,7 @@ func TestOSOpsBreakdownDisplayIncompleteAndStudioHeadless(t *testing.T) {
 		s.selectedBundles, s.settings.Effective.ReasoningMode = map[string]bool{inferyard.DefaultBundleCore: false, inferyard.DefaultBundlePelican: false, inferyard.DefaultBundleOSOps: true}, core.ReasoningModeOn
 		t3Assert(t, s.minReusableStandaloneContext("polystrata", core.ModelAsset{}, false) == defaultBenchmarkContextSize, "reasoning on ctx")
 		s.settings.Effective.ReasoningMode = core.ReasoningModeOff
-		t3Assert(t, s.minReusableStandaloneContext("polystrata", core.ModelAsset{}, false) == polystrataMinReusableContextSize, "reasoning off ctx")
+		t3Assert(t, s.minReusableStandaloneContext("polystrata", core.ModelAsset{}, false) == engineMinReusableContext("polystrata"), "reasoning off ctx")
 		mkRemote := func() (*viewState, chan func(), **core.RemoteCandidateBenchmarkRequest) {
 			sr, u := seedHeadlessNodesState("benchmarks", true), make(chan func(), 32)
 			var capReq *core.RemoteCandidateBenchmarkRequest

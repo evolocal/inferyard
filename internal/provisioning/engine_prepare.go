@@ -26,9 +26,11 @@ import (
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/enginecatalog"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
+	"inferyard/internal/platforms"
 	"inferyard/internal/redaction"
 	"inferyard/internal/supervisor/proctree"
 )
@@ -197,7 +199,10 @@ func stageEngineArchives(ctx context.Context, source engineSource, outPath, expe
 	}()
 	if resume {
 		allowed := stringSet(append([]string{partName}, rtParts...)...)
-		finals := stringSet("engine-prepare.json", "runtime-receipt.json", "installation.json", ManagedEngineReceiptName, source.Filename, "llama-server", "llama-server.exe", "ninfer-kvmem-server", "ninfer-kvmem-server.exe", "ninfer-serve", "ninfer-serve.exe")
+		finals := stringSet("engine-prepare.json", "runtime-receipt.json", "installation.json", ManagedEngineReceiptName, source.Filename)
+		for bin := range platforms.EngineBinaryNames {
+			finals[bin] = true
+		}
 		if resumeDir, err = openOutputDirectoryChecked(outPath, true, allowed, finals); err != nil {
 			return nil, err
 		}
@@ -296,7 +301,7 @@ func PrepareEngine(ctx context.Context, opts EnginePrepareOptions) (map[string]a
 			kind = "tar_gz"
 		case strings.HasSuffix(low, ".zip"):
 			kind = "zip"
-		case source.Filename == "llama-server" || source.Filename == "llama-server.exe" || ninferBinaryNames[source.Filename]:
+		case platforms.EngineBinaryNames[strings.ToLower(source.Filename)]:
 			kind = "binary"
 		default:
 			err = prepErr("engine_binary_missing")
@@ -411,7 +416,8 @@ func PrepareEngine(ctx context.Context, opts EnginePrepareOptions) (map[string]a
 	if runtime.GOOS != "windows" {
 		err = wrapDiskErr(os.Chmod(stagedEngine, 0o755))
 	}
-	isNInfer := ninferBinaryNames[strings.ToLower(filepath.Base(stagedEngine))]
+	inferredFam, _ := engine.InferFamilyFromBinary(stagedEngine)
+	isNInfer := inferredFam == "ninfer" || ninferLegacyBinaryNames[strings.ToLower(filepath.Base(stagedEngine))]
 	if err == nil && isNInfer {
 		err = finalizeNInferBundle(root, stagedOut, stagedEngine, outPath)
 	}

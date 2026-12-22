@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/version"
@@ -2166,7 +2167,7 @@ func (s *Service) CheckNodeEngineUpdates(ctx context.Context, nodeID string) (En
 		dist, pyMinor := "", ""
 		if fam == "llama-cpp" {
 			dist = remoteLlamaDistribution(e, cmp.Or(strings.TrimSpace(verByName[e.engine.Name]), strings.TrimSpace(e.engine.Version)))
-		} else if fam == "vllm" || fam == "omlx" {
+		} else if spec, ok := engine.UpdateSpecOf(fam); ok && spec.Strategy == engine.UpdateStrategyManagedVenv && len(spec.GitHubRepos) > 0 {
 			pyMinor = cmp.Or(version.ParsePythonMinor(e.engine.Python), "12")
 		}
 		addEngineUpstreamTarget(seen, fam, dist, platform, pyMinor)

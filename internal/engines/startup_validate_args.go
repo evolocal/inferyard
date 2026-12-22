@@ -87,7 +87,7 @@ func extractDirectoryModel(family string, args []string, bootstrapPath string) (
 	if err != nil {
 		return "", err
 	}
-	if family == "vllm" && len(tail) > 0 && !strings.HasPrefix(tail[0], "-") {
+	if det, ok := engine.DetectionOf(family); ok && det.AllowsPositionalModel && len(tail) > 0 && !strings.HasPrefix(tail[0], "-") {
 		if err := RejectCredentialArguments(tail[1:]); err != nil {
 			return "", err
 		}
@@ -137,7 +137,7 @@ func validateLocalParameters(family string, args []string, contextSize int) erro
 	if found && obsCtx != strconv.Itoa(contextSize) {
 		return &evidence.PreflightError{Code: "local_engine_context_argument_mismatch"}
 	}
-	if family == "mlx-lm" {
+	if caps, ok := engine.CapabilitiesOf(family); ok && caps.SupportsFormalMode {
 		return evidence.ValidateFormalMLXStartupFlags(args)
 	}
 	return nil
@@ -282,44 +282,51 @@ func stripPythonEntrypoint(family string, args []string, bootstrapPath string) (
 		}
 		return rest[2:], nil
 	}
-	var stripped []string
-	var ok bool
-	switch family {
-	case "mlx-lm":
-		if len(rest) >= 2 && rest[0] == "-m" && (rest[1] == "mlx_lm.server" || rest[1] == "mlx_lm" || rest[1] == "mlx_vlm.server") {
-			stripped, ok = rest[2:], true
-		} else if strings.HasSuffix(rest[0], ".py") {
-			stripped, ok = rest[1:], true
-		}
-	case "vllm":
-		if len(rest) >= 2 && rest[0] == "-m" && rest[1] == "vllm.entrypoints.openai.api_server" {
-			stripped, ok = rest[2:], true
-		} else if len(rest) >= 2 && rest[1] == "serve" {
-			if _, base := splitParentBaseRaw(rest[0]); base == "vllm" {
-				stripped, ok = rest[2:], true
-			}
-		}
-	case "omlx":
-		stripped, ok = stripOMLXEntrypoint(rest)
-	}
-	if !ok {
+	det, okDet := engine.DetectionOf(family)
+	if !okDet {
 		return nil, mismatch
 	}
-	return stripped, nil
+	caps, _ := engine.CapabilitiesOf(family)
+	if len(det.RewrittenProcessTitles) > 0 {
+		if stripped, ok := stripServeSubcommandEntrypoint(family, rest); ok {
+			return stripped, nil
+		}
+		return nil, mismatch
+	}
+	if len(rest) >= 2 && rest[0] == "-m" {
+		mod := rest[1]
+		if slices.Contains(det.PythonEntrypointModules, mod) ||
+			(caps.SupportsFormalMode && mod == strings.ReplaceAll(family, "-", "_")) {
+			return rest[2:], nil
+		}
+	}
+	if caps.SupportsFormalMode && strings.HasSuffix(rest[0], ".py") {
+		return rest[1:], nil
+	}
+	if len(rest) >= 2 && rest[1] == "serve" && len(det.ServeBinaryNames) > 0 {
+		if _, base := splitParentBaseRaw(rest[0]); slices.Contains(det.ServeBinaryNames, base) {
+			return rest[2:], nil
+		}
+	}
+	return nil, mismatch
 }
 
-func stripOMLXEntrypoint(rest []string) ([]string, bool) {
+func stripServeSubcommandEntrypoint(family string, rest []string) ([]string, bool) {
 	if len(rest) == 0 {
 		return nil, false
 	}
-	if len(rest) >= 3 && rest[0] == "-m" && (rest[1] == "omlx.cli" || rest[1] == "omlx") && rest[2] == "serve" {
+	det, ok := engine.DetectionOf(family)
+	if !ok {
+		return nil, false
+	}
+	if len(rest) >= 3 && rest[0] == "-m" && slices.Contains(det.PythonEntrypointModules, rest[1]) && rest[2] == "serve" {
 		return rest[3:], true
 	}
 	if rest[0] == "serve" {
 		return rest[1:], true
 	}
 	if len(rest) >= 2 && rest[1] == "serve" {
-		if _, base := splitParentBaseRaw(rest[0]); strings.EqualFold(base, "omlx") || strings.EqualFold(base, "omlx-cli") {
+		if _, base := splitParentBaseRaw(rest[0]); slices.ContainsFunc(det.ServeBinaryNames, func(name string) bool { return strings.EqualFold(base, name) }) {
 			return rest[2:], true
 		}
 	}

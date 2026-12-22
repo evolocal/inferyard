@@ -11,12 +11,12 @@ import (
 
 	"inferyard/internal/config"
 	"inferyard/internal/embedded"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
 )
 
 const (
-	omlxProcessTitle            = "omlx-server"
 	managedMLXFormalCanonical   = "<managed:local_engine/mlx_server.py>"
 	managedMLXDiagCanonical     = "<managed:engine_fit/mlx_server.py>"
 	legacyArgMismatchReasonCode = "startup_arguments_mismatch"
@@ -62,7 +62,7 @@ func ValidateLocalStartup(in StartupValidationInput) error {
 	if len(in.Argv) == 0 {
 		return mismatch
 	}
-	if in.Family == "omlx" && IsOMLXRewrittenArgv(in.Argv) {
+	if isRewrittenProcessArgv(in.Family, in.Argv) {
 		if in.RejectOMLXRewrittenArgv {
 			return mismatch
 		}
@@ -79,7 +79,15 @@ func ValidateLocalStartup(in StartupValidationInput) error {
 // IsOMLXRewrittenArgv reports whether argv was overwritten by oMLX's
 // setproctitle("omlx-server"), including Darwin's trailing empty argv slots.
 func IsOMLXRewrittenArgv(argv []string) bool {
-	if len(argv) == 0 || argv[0] != omlxProcessTitle {
+	return isRewrittenProcessArgv("omlx", argv)
+}
+
+func isRewrittenProcessArgv(family string, argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	det, ok := engine.DetectionOf(family)
+	if !ok || len(det.RewrittenProcessTitles) == 0 || !slices.Contains(det.RewrittenProcessTitles, argv[0]) {
 		return false
 	}
 	for _, arg := range argv[1:] {
@@ -145,25 +153,29 @@ func venvBasePython(declared, system string) string {
 }
 
 func comparableStartupArgs(family string, args []string, materialized *embedded.MLXMaterialized, bootstrapPath string) []string {
-	if family == "omlx" {
-		if stripped, ok := stripOMLXEntrypoint(args[skipPythonFlags(args):]); ok {
-			return append([]string{"serve"}, stripped...)
-		}
+	if !isDirectoryFamily(family) {
 		return slices.Clone(args)
 	}
-	if family != "mlx-lm" && family != "vllm" {
+	caps, _ := engine.CapabilitiesOf(family)
+	det, _ := engine.DetectionOf(family)
+	if len(det.RewrittenProcessTitles) > 0 {
+		if stripped, ok := stripServeSubcommandEntrypoint(family, args[skipPythonFlags(args):]); ok {
+			return append([]string{"serve"}, stripped...)
+		}
 		return slices.Clone(args)
 	}
 	start := skipPythonFlags(args)
 	rest := args[start:]
 	if len(rest) >= 2 && isLegacyBootstrapPath(rest[0], bootstrapPath) && rest[1] == family {
 		tail := rest[2:]
-		if family == "mlx-lm" {
+		if caps.SupportsFormalMode {
 			return append([]string{effectiveMLXMaterialized(materialized).FormalPath}, tail...)
 		}
-		return append([]string{"-m", "vllm.entrypoints.openai.api_server"}, tail...)
+		if len(det.PythonEntrypointModules) > 0 {
+			return append([]string{"-m", det.PythonEntrypointModules[0]}, tail...)
+		}
 	}
-	if family == "mlx-lm" && len(rest) >= 1 {
+	if caps.SupportsFormalMode && len(rest) >= 1 {
 		if remapped, ok := remapMLXScriptArg(rest[0], materialized); ok {
 			out := slices.Clone(args)
 			out[start] = remapped

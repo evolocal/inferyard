@@ -11,6 +11,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/engine"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -146,7 +147,8 @@ func (v *viewState) chatTargets() []chatTarget {
 	}
 	addSvc := func(kind chatTargetKind, id, nodeID, machine, ep string, port int, remote, tunOpen, busy bool, svc swpES) {
 		mdl := cmp.Or(svc.ModelName, displayName(svc.Model))
-		push(chatTarget{ID: id, Kind: kind, NodeID: nodeID, ServiceID: svc.ServiceID, MachineName: machine, ModelName: mdl, ServedModel: cmp.Or(swpTrim(svc.ServedModel), mdl), EngineName: cmp.Or(svc.EngineName, svc.Family), EngineFamily: svc.Family, ContextLength: int(svc.ContextSize), Endpoint: ep, IsRemote: remote, NeedsTunnel: remote, TunnelOpened: tunOpen, TunnelLocalPort: port, WebUIUnavailable: !remote && (svc.WebUIDisabled || svc.Family == "mlx-lm"), BusyBenchmark: busy})
+		caps, known := engine.CapabilitiesOf(svc.Family)
+		push(chatTarget{ID: id, Kind: kind, NodeID: nodeID, ServiceID: svc.ServiceID, MachineName: machine, ModelName: mdl, ServedModel: cmp.Or(swpTrim(svc.ServedModel), mdl), EngineName: cmp.Or(svc.EngineName, svc.Family), EngineFamily: svc.Family, ContextLength: int(svc.ContextSize), Endpoint: ep, IsRemote: remote, NeedsTunnel: remote, TunnelOpened: tunOpen, TunnelLocalPort: port, WebUIUnavailable: !remote && (svc.WebUIDisabled || (known && !caps.SupportsWebUI)), BusyBenchmark: busy})
 	}
 	localBusy := v.queueActivity().active() || (v.localSpeedCurrent() != nil && v.localSpeedCurrent().active())
 	for _, svc := range v.managedServices {

@@ -35,6 +35,115 @@ NINFER_MIN_VRAM_MIB = 7680
 NINFER_RTX_SERIES: frozenset[str] = frozenset({"20", "30", "40", "50"})
 
 
+@dataclass(frozen=True)
+class DriverManifest:
+    """Declarative engine driver metadata exported by `inferyard engine list --json`."""
+
+    id: str
+    display_name: str
+    description: str = ""
+    aliases: tuple[str, ...] = ()
+    model_formats: tuple[str, ...] = ()
+    primary_format: str = ""
+    env_root_var: str = ""
+    platforms: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    update_strategy: str = ""
+    upgrade_platforms: tuple[str, ...] = ()
+    venv_package: str = ""
+    companion_packages: tuple[str, ...] = ()
+    github_repos: tuple[str, ...] = ()
+    pypi_package: str = ""
+    version_tag_prefix: str = ""
+    serve_binary_names: tuple[str, ...] = ()
+    command_preview_prefix: tuple[str, ...] = ()
+    supports_formal_mode: bool = False
+    supports_formal_benchmark: bool = False
+    supports_context_speed: bool = False
+    supports_live_queue: bool = False
+    supports_web_ui: bool = False
+    web_ui_path_suffix: str = ""
+    requires_runtime_config: bool = False
+    timing_contract: str = ""
+    version_path: str = ""
+    min_vram_mib: int = 0
+    supported_gpu_series: tuple[str, ...] = ()
+    apple_silicon_only: bool = False
+    supports_apple_metal_venv: bool = False
+
+    def rtx_series_set(self) -> frozenset[str]:
+        """Return normalized RTX series tokens (e.g. {'20', '30', '40', '50'}) from supported_gpu_series."""
+        out: set[str] = set()
+        for raw in self.supported_gpu_series:
+            token = raw.strip().lower()
+            if token.startswith("rtx") and token[3:].isdigit():
+                out.add(token[3:])
+            elif token.isdigit():
+                out.add(token)
+        return frozenset(out)
+
+    @classmethod
+    def from_dict(cls, doc: dict[str, JsonData]) -> DriverManifest:
+        def _str(key: str) -> str:
+            val = doc.get(key)
+            return val.strip() if isinstance(val, str) else ""
+
+        def _bool(key: str) -> bool:
+            val = doc.get(key)
+            return val if isinstance(val, bool) else False
+
+        def _int(key: str) -> int:
+            val = doc.get(key)
+            return val if isinstance(val, int) and not isinstance(val, bool) else 0
+
+        def _str_tuple(key: str) -> tuple[str, ...]:
+            raw = doc.get(key)
+            if not isinstance(raw, list):
+                return ()
+            return tuple(x.strip() for x in raw if isinstance(x, str) and x.strip())
+
+        raw_plats = doc.get("platforms")
+        platforms: dict[str, tuple[str, ...]] = {}
+        if isinstance(raw_plats, dict):
+            for k, v in raw_plats.items():
+                if isinstance(k, str) and isinstance(v, list):
+                    platforms[k.strip().lower()] = tuple(
+                        x.strip().lower() for x in v if isinstance(x, str) and x.strip()
+                    )
+
+        return cls(
+            id=_str("id"),
+            display_name=_str("display_name") or _str("id"),
+            description=_str("description"),
+            aliases=_str_tuple("aliases"),
+            model_formats=_str_tuple("model_formats"),
+            primary_format=_str("primary_format"),
+            env_root_var=_str("env_root_var"),
+            platforms=platforms,
+            update_strategy=_str("update_strategy"),
+            upgrade_platforms=_str_tuple("upgrade_platforms"),
+            venv_package=_str("venv_package"),
+            companion_packages=_str_tuple("companion_packages"),
+            github_repos=_str_tuple("github_repos"),
+            pypi_package=_str("pypi_package"),
+            version_tag_prefix=_str("version_tag_prefix"),
+            serve_binary_names=_str_tuple("serve_binary_names"),
+            command_preview_prefix=_str_tuple("command_preview_prefix"),
+            supports_formal_mode=_bool("supports_formal_mode"),
+            supports_formal_benchmark=_bool("supports_formal_benchmark"),
+            supports_context_speed=_bool("supports_context_speed"),
+            supports_live_queue=_bool("supports_live_queue"),
+            supports_web_ui=_bool("supports_web_ui"),
+            web_ui_path_suffix=_str("web_ui_path_suffix"),
+            requires_runtime_config=_bool("requires_runtime_config"),
+            timing_contract=_str("timing_contract"),
+            version_path=_str("version_path"),
+            min_vram_mib=_int("min_vram_mib"),
+            supported_gpu_series=_str_tuple("supported_gpu_series"),
+            apple_silicon_only=_bool("apple_silicon_only"),
+            supports_apple_metal_venv=_bool("supports_apple_metal_venv"),
+        )
+
+
 def utc_now_iso() -> str:
     """Return current UTC timestamp formatted as ISO-8601 Z string."""
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

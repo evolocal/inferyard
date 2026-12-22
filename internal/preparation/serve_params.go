@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
 	"inferyard/internal/provisioning"
@@ -361,7 +362,7 @@ func ApplyServiceParamsTyped(plan ServePlan, outDir string, params ServiceApplyP
 	}
 	fam := firstNonEmpty(strings.ToLower(strings.TrimSpace(params.Family)), strings.ToLower(strings.TrimSpace(plan.Family)))
 	updated := append([]string(nil), plan.Argv...)
-	if fam == "mlx-lm" && (params.Formal || IsFormalMLXArgv(plan.Argv)) {
+	if caps, ok := engine.CapabilitiesOf(fam); ok && caps.SupportsFormalMode && (params.Formal || IsFormalMLXArgv(plan.Argv)) {
 		if extraArgs, err = PrepareFormalMLXExtraArgs(extraArgs); err != nil {
 			return ServePlan{}, err
 		}
@@ -439,9 +440,10 @@ func ResolveEngineDirBinary(engineDir string) string {
 			return strVal(doc["engine"])
 		}
 	}
-	exeNames := []string{"llama-server", "llama-server.exe"}
+	det, _ := engine.DetectionOf("llama-cpp")
+	exeNames := slices.Clone(det.ServeBinaryNames)
 	if runtime.GOOS == "windows" {
-		exeNames = []string{"llama-server.exe", "llama-server"}
+		slices.Reverse(exeNames)
 	}
 	for _, base := range []string{evidence.JoinRaw(engineDir, "engine"), engineDir} {
 		for _, name := range exeNames {

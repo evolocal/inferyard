@@ -17,6 +17,7 @@ import (
 
 	"inferyard/internal/catalog"
 	"inferyard/internal/embedded"
+	"inferyard/internal/engine"
 	"inferyard/internal/enginecatalog"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
@@ -44,7 +45,7 @@ func init() {
 					})
 				}),
 		}),
-		"engine": sub("engine", "acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation | mirror-manifest | verify-catalog", map[string]func([]string) int{
+		"engine": sub("engine", "acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation | list | mirror-manifest | verify-catalog", map[string]func([]string) int{
 			"acquire": prepCmd("engine acquire", "source! out!@ proxy-origin* resume:b+ progress-stream:b+ timeout-seconds:f=1800",
 				cmdErrCfg{label: "engine acquisition failed", successStatus: "prepared", includeCause: true}, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
 					return provisioning.AcquireEngine(ctx, provisioning.EngineAcquireOptions{Source: a.s("source"), OutDir: a.s("out"), ProxyOrigin: a.s("proxy-origin"), Resume: a.b("resume"), Timeout: parseTransferTimeout(a.f("timeout-seconds")), Emitter: progressEmitterIfEnabled(a.b("progress-stream"))})
@@ -61,7 +62,7 @@ func init() {
 						Resume: a.b("resume"), Timeout: parseTransferTimeout(a.f("timeout-seconds")), Emitter: progressEmitterIfEnabled(a.b("progress-stream")),
 					})
 				}),
-			"prepare-venv": prepCmd("engine prepare-venv", "family!{mlx-lm|vllm|omlx} out!@ package:ss wheel-url:ss python=3.12 version release-id build-id upgrade:b+ proxy-origin progress-stream:b+",
+			"prepare-venv": prepCmd("engine prepare-venv", "family!{"+strings.Join(engine.IDsByStrategy(engine.UpdateStrategyManagedVenv), "|")+"} out!@ package:ss wheel-url:ss python=3.12 version release-id build-id upgrade:b+ proxy-origin progress-stream:b+",
 				cmdErrCfg{label: "engine venv preparation failed", successStatus: "prepared", includeCause: true, catchOSError: true}, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
 					return provisioning.PrepareManagedVenv(ctx, provisioning.ManagedVenvOptions{
 						OutDir: a.s("out"), Family: a.s("family"), Packages: a.ss("package"), WheelURLs: a.ss("wheel-url"), Python: a.s("python"),
@@ -89,7 +90,8 @@ func init() {
 				}),
 			"detect":            optCmd("engine detect", "extra-path:ss", handleEngineDetect),
 			"check":             optCmdEx("engine check", "engine@ runtime-receipt@ installation@", 0, "engine check failed: io_error", handleEngineCheck),
-			"init-installation": optCmdEx("engine init-installation", "family!{llama-cpp|mlx-lm|vllm|omlx|polystrata|strata|ninfer} executable!@ out!@ working-directory@ runtime-root:ss data-dir@", 0, "engine installation init failed: io_error", handleEngineInitInstallation),
+			"init-installation": optCmdEx("engine init-installation", "family!{"+strings.Join(engine.IDs(), "|")+"} executable!@ out!@ working-directory@ runtime-root:ss data-dir@", 0, "engine installation init failed: io_error", handleEngineInitInstallation),
+			"list":              optCmd("engine list", "json:b+", handleEngineList),
 			"mirror-manifest":   optCmd("engine mirror-manifest", "mirror-base="+provisioning.DefaultEngineMirrorBase+" out~", handleEngineMirrorManifest),
 			"verify-catalog":    optCmd("engine verify-catalog", "file@", handleEngineVerifyCatalog),
 		}),
@@ -180,6 +182,29 @@ func handleEngineInitInstallation(a *parsedOpts) int {
 	} else {
 		return emitExecStatus(cmd, ioMsg, ctx, err, exec.ExitCode, exec.Status, exec.Completeness, nil, exec.Limitations, exec.Details, true)
 	}
+}
+
+func handleEngineList(a *parsedOpts) int {
+	manifest := engine.ExportManifest()
+	if a.b("json") {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(manifest); err != nil {
+			return emitIOError("engine list", err)
+		}
+		if _, err := os.Stdout.Write(buf.Bytes()); err != nil {
+			return emitIOError("engine list", err)
+		}
+		return exitOK
+	}
+	for _, m := range manifest {
+		if _, err := fmt.Fprintf(os.Stdout, "%-12s  %-12s  %-14s  %s\n", m.ID, m.DisplayName, m.UpdateStrategy, m.Description); err != nil {
+			return emitIOError("engine list", err)
+		}
+	}
+	return exitOK
 }
 
 func handleEngineMirrorManifest(a *parsedOpts) int {

@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable
 from dataclasses import replace
 
+from .manifest import get_driver_manifest
 from .models import (
     ArtifactSpec,
     BuildSpec,
@@ -133,7 +134,9 @@ def discover_github_release(
 
     raw_assets = latest.get("assets")
     assets = [a for a in raw_assets if isinstance(a, dict)] if isinstance(raw_assets, list) else []
-    new_version = tag.lstrip("v") if rel.family == "ninfer" else tag
+    driver = get_driver_manifest().get(rel.family)
+    tag_prefix = driver.version_tag_prefix if driver is not None else ""
+    new_version = tag.removeprefix(tag_prefix) if tag_prefix else tag
     new_rel_id = f"{rel.family}-{new_version}" if rel.track == rel.family else f"{rel.track}-{new_version}"
     new_builds: list[BuildSpec] = []
     added_assets: list[str] = []
@@ -152,7 +155,11 @@ def discover_github_release(
         art0 = build.artifacts[0]
         art_label = art0.label.replace(rel.version, new_version) if art0.label and rel.version in art0.label else art0.label
         updated_art = replace(art0, release_id=new_rel_id, label=art_label, version=new_version, filename=fname, url=dl_url, sha256=resolved[0], bytes=resolved[1])
-        feed_url = f"https://github.com/{rel.upstream.repo}/releases/download/{tag}/strata-feed.json" if rel.family == "strata" else build.feed_url
+        feed_url = (
+            f"https://github.com/{rel.upstream.repo}/releases/download/{tag}/{build.feed_url.rsplit('/', 1)[-1]}"
+            if build.feed_url
+            else ""
+        )
         title = build.title.replace(rel.version, new_version) if build.title and rel.version in build.title else build.title
         new_builds.append(replace(build, title=title, artifacts=(updated_art,), feed_url=feed_url))
         added_assets.append(fname)
@@ -293,7 +300,8 @@ def discover_paired_wheels(
             a1 = replace(build.artifacts[1], release_id=new_rel_id, version=chosen_ver, filename=str(comp_whl["name"]), url=str(comp_whl["browser_download_url"]), sha256=res_comp[0], bytes=res_comp[1])
             new_builds.append(replace(build, artifacts=(a0, a1)))
         elif build.platform == "linux/amd64" and build.managed_venv is not None:
-            pkg_name = rel.upstream.package or "vllm"
+            driver = get_driver_manifest().get(rel.family)
+            pkg_name = rel.upstream.package or (driver.venv_package if driver is not None and driver.venv_package else rel.family)
             new_builds.append(replace(build, managed_venv=ManagedVenvSpec(build.managed_venv.python, (f"{pkg_name}=={chosen_ver}",), build.managed_venv.companion_packages)))
         else:
             new_builds.append(build)

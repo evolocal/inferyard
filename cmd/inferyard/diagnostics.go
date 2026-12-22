@@ -22,6 +22,7 @@ import (
 	"inferyard/internal/bundles"
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 	"inferyard/internal/progress"
@@ -49,7 +50,6 @@ var (
 		"insufficient_vram_for_polystrata": "显存不足以运行 PolyStrata 模型，自动回退至 llama.cpp",
 	}
 	dcStatusZH      = map[string]string{"inspected": "完成", "recommended": "完成", "blocked": "阻断", "error": "错误", "interrupted": "已取消"}
-	dcEngines       = map[string]string{"polystrata": "PolyStrata", "vllm": "vLLM", "omlx": "oMLX", "ninfer": "NInfer", "llama-cpp": "llama.cpp"}
 	dcInterfReasons = map[string]string{"ai_runtime": "其他 AI/推理服务", "gpu_memory": "占用显存", "high_memory": "高内存占用", "high_cpu": "高 CPU 占用"}
 	dcBackends      = [][2]string{{"cuda", "GPU · CUDA"}, {"rocm", "GPU · HIP"}, {"hip", "GPU · HIP"}, {"vulkan", "GPU · Vulkan"}, {"sycl", "GPU · SYCL"}, {"metal", "GPU · Metal"}, {"gpu", "GPU"}, {"cpu", "CPU"}}
 )
@@ -577,7 +577,7 @@ func formatDeviceHuman(res commandResult) string {
 			add("默认推荐：阻断 — %s", dcReason(reason))
 		} else if status == "recommended" {
 			eng, back := stringField(st, "engine"), stringField(st, "backend")
-			name := pick(eng == "vllm" && back == "metal", "vllm-metal", cmp.Or(dcEngines[eng], eng, "未知引擎"))
+			name := cmp.Or(engine.BackendDisplayName(eng, back), "未知引擎")
 			var bench []string
 			if b := dcMap(st["benchmark"]); b != nil {
 				if p, ok := dcNum(b["passed"]); ok {

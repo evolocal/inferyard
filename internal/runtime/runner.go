@@ -32,6 +32,7 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/timing"
 	"inferyard/internal/embedded"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
@@ -2484,11 +2485,15 @@ func (tr *trialRun) sealWorkspaceRun(td *analysis.TrialData) {
 }
 
 var (
-	liveQueueFamilies = []string{"llama-cpp"}
 	labUsageFieldKeys = [4]string{"prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens"}
 	timingIntKeys     = [3]string{"cache_n", "prompt_n", "predicted_n"}
 	timingFloatKeys   = [2]string{"prompt_ms", "predicted_ms"}
 )
+
+func hasLiveQueue(family string) bool {
+	caps, ok := engine.CapabilitiesOf(family)
+	return ok && caps.SupportsLiveQueue
+}
 
 type requestGuardFunc func(ctx context.Context, cfg M, files []config.FileIdentity, checkService bool) error
 
@@ -3396,7 +3401,7 @@ func observeRequestClean(lock *hostlock.Lock, adapter adapters.Adapter, store *e
 		return nil, nil
 	case !isNative || asBool(recovery["old_process_gone"]):
 		return nil, lock.MarkClean()
-	case runID == "" && adapter.LocalProfile() && adapter.QueueReady() && !adapter.NativeUncertain() && slices.Contains(liveQueueFamilies, asString(adapter.CapabilityEvidence()["family"])):
+	case runID == "" && adapter.LocalProfile() && adapter.QueueReady() && !adapter.NativeUncertain() && hasLiveQueue(asString(adapter.CapabilityEvidence()["family"])):
 		return M{"dirty_token": st.DirtyToken, "old_run_id": st.RunID, "old_process_gone": false, "completion_scope": "native_queue_idle"}, lock.MarkClean()
 	}
 	state := adapter.LastState()

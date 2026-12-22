@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"inferyard/internal/bundles"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
 
@@ -20,14 +21,13 @@ var (
 	categoryScoreKeyRE     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	evidenceReasoningModes = map[string]string{"off": "off", "on": "on"}
 	evidenceBackends       = map[string]string{"metal": "metal", "cuda": "cuda", "hip": "hip", "rocm": "hip", "cpu": "cpu"}
-	evidenceEngineAliases  = map[string]string{
-		"llama-cpp": "llama-cpp", "llama.cpp": "llama-cpp", "llama_cpp": "llama-cpp",
-		"llama_server_v1": "llama-cpp", "prism_llama_server_v1": "llama-cpp",
-		"llama_cpp_b11146_v1": "llama-cpp", "ik-llama": "llama-cpp",
-		"mlx-lm": "mlx-lm", "mlx_lm": "mlx-lm", "mlx_lm_v1": "mlx-lm",
-		"vllm": "vllm", "vllm-metal": "vllm", "vllm_v1": "vllm",
-		"omlx": "omlx", "omlx_v1": "omlx", "ninfer": "ninfer",
-		"strata": "strata", "polystrata": "strata-poly", "strata-poly": "strata-poly",
+	legacyEvidenceEngineAliases = map[string]string{
+		"prism_llama_server_v1": "llama-cpp",
+		"llama_cpp_b11146_v1":   "llama-cpp",
+		"ik-llama":              "llama-cpp",
+		"mlx_lm_v1":             "mlx-lm",
+		"vllm_v1":               "vllm",
+		"omlx_v1":               "omlx",
 	}
 )
 
@@ -62,7 +62,22 @@ func defaultBundleVersion(suite string) string {
 func normLower(v any) string   { return strings.ToLower(strings.TrimSpace(fmt.Sprint(v))) }
 func round2(v float64) float64 { return math.RoundToEven(v*100) / 100 }
 func normalizeEvidenceEngine(cands ...any) string {
-	return firstMapped(evidenceEngineAliases, cands...)
+	for _, raw := range cands {
+		if raw == nil {
+			continue
+		}
+		key := normLower(raw)
+		if d, ok := engine.Lookup(key); ok {
+			if d.ID() == "polystrata" {
+				return "strata-poly"
+			}
+			return d.ID()
+		}
+		if v := legacyEvidenceEngineAliases[key]; v != "" {
+			return v
+		}
+	}
+	return ""
 }
 func normalizeReasoningMode(cands ...any) string {
 	return firstMapped(evidenceReasoningModes, cands...)
@@ -95,12 +110,12 @@ func firstTruthy(values ...any) any {
 	}
 	return nil
 }
-func resolveEvidenceBackend(raw any, engine string) string {
+func resolveEvidenceBackend(raw any, engineName string) string {
 	if b := firstMapped(evidenceBackends, raw); b != "" {
 		return b
 	}
-	if engine == "mlx-lm" || engine == "omlx" {
-		return "metal"
+	if hw, ok := engine.HardwareOf(engineName); ok && hw.AppleSiliconOnly && hw.DefaultBackend != "" {
+		return hw.DefaultBackend
 	}
 	return ""
 }

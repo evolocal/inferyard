@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"inferyard/internal/engine"
 )
 
 const (
@@ -484,39 +486,42 @@ func (v RecommendedVariant) ForRun(engine, backend string, context int64) Recomm
 }
 
 func (v RecommendedVariant) DirectoryQuant() string {
+	hw, hasHW := engine.HardwareOf(v.Engine)
 	switch quant := strings.ToLower(v.Quantization); {
 	case quant == "pytorch_bin":
 		return "pytorch_bin"
 	case quant == "hf_quant", strings.Contains(quant, "awq"), strings.Contains(quant, "gptq"):
 		return "hf_quant"
-	case v.Engine == "mlx-lm", v.Engine == "omlx", v.Publisher == "mlx-community", quant == "mlx":
+	case (hasHW && hw.AppleSiliconOnly), v.Publisher == "mlx-community", quant == "mlx":
 		return "mlx"
 	}
 	return ""
 }
-func DirectoryEngineCompatible(quant, engine string, metal bool) bool {
-	switch engine {
-	case "mlx-lm", "omlx":
+func DirectoryEngineCompatible(quant, engineName string, metal bool) bool {
+	caps, ok := engine.CapabilitiesOf(engineName)
+	if !ok || !caps.DirectoryModel {
+		return false
+	}
+	hw, _ := engine.HardwareOf(engineName)
+	if hw.AppleSiliconOnly {
 		return quant != "hf_quant" && quant != "pytorch_bin"
-	case "vllm":
-		return quant != "mlx" || metal
 	}
-	return false
+	return quant != "mlx" || (metal && hw.SupportsAppleMetalVenv)
 }
-func (v RecommendedVariant) forEngine(engine string, hw HardwareProfile) (RecommendedVariant, bool) {
-	if engine == "all" || engine == v.Engine {
+func (v RecommendedVariant) forEngine(engineName string, hw HardwareProfile) (RecommendedVariant, bool) {
+	if engineName == "all" || engineName == v.Engine {
 		return v, true
 	}
-	if engine == "polystrata" && (v.Engine == "strata-poly" || (v.Engine == "strata" && v.PolystrataFamily != "")) {
-		v.Engine = engine
+	if engine.CanonicalID(engineName) == engine.CanonicalID(v.Engine) || (engineName == "polystrata" && v.Engine == "strata" && v.PolystrataFamily != "") {
+		v.Engine = engineName
 		return v, true
 	}
-	if v.Format != "directory" || !DirectoryEngineCompatible(v.DirectoryQuant(), engine, v.Fit.Backend == "metal") {
+	if v.Format != "directory" || !DirectoryEngineCompatible(v.DirectoryQuant(), engineName, v.Fit.Backend == "metal") {
 		return v, false
 	}
 	ctx := defaultRecommendedContext
 	if v.RecommendedContext >= LongContext {
 		ctx = v.RecommendedContext
 	}
-	return v.ForRun(engine, v.Fit.Backend, ctx).WithHardwareBudget(hw), true
+	return v.ForRun(engineName, v.Fit.Backend, ctx).WithHardwareBudget(hw), true
 }

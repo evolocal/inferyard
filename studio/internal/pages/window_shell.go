@@ -489,7 +489,7 @@ func (s *viewState) roundWorkActive() bool {
 func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core.SweepItem) {
 	emitIf(rec.NodeID != "" && rec.NodeID != s.activeNodeID(), func() { s.selectViewNode(rec.NodeID) })
 	family := cmp.Or(strings.TrimSpace(it.Family), strings.TrimSpace(rec.Family), s.serviceParamsEngineFamily(it.Request.Engine))
-	formal, extraArgs := it.Request.Formal && family == "mlx-lm", append([]string(nil), it.Request.ExtraArgs...)
+	formal, extraArgs := it.Request.Formal && engineSupportsFormalMode(family), append([]string(nil), it.Request.ExtraArgs...)
 	emitIf(formal, func() { extraArgs = preparation.StripFormalMLXStandaloneArgs(extraArgs) })
 	s.navigateTo("services", "")
 	s.openServiceParamsDrawerForPreset(core.ServicePreset{

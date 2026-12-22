@@ -30,6 +30,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	embeddeddata "inferyard/internal/embedded/data"
+	iyengine "inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
@@ -900,7 +901,8 @@ func reqServicePlanDirect(ctx context.Context, params map[string]any, parsed par
 			resolved.ContextSize = int64(ctxSize)
 		}
 	}
-	effExtra := pick(parsed.formal && strings.EqualFold(fam, "mlx-lm"), preparation.StripFormalMLXStandaloneArgs(parsed.extraArgs), parsed.extraArgs)
+	caps, _ := iyengine.CapabilitiesOf(fam)
+	effExtra := pick(parsed.formal && caps.SupportsFormalMode, preparation.StripFormalMLXStandaloneArgs(parsed.extraArgs), parsed.extraArgs)
 	return servicePlanResult{
 		ServePlan: resolved, ExtraArgs: slices.Clone(effExtra), Command: encodeDisplayCommand(resolved.Argv),
 		Engine: engine, EnginePath: firstNonEmptyString(params["installation"], params["runtime_receipt"], params["engine_path"], params["engine"], resolved.Argv[0]),

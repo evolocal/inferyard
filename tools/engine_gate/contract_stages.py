@@ -19,6 +19,7 @@ from ._util import (
     tiny_png_data_uri,
 )
 from .engines import DEFAULT_SERVED_MODEL, VLM_MODEL_SOURCE, EnginePlan, LaunchSpec, expected_mlx_versions
+from .manifest import get_driver_manifest
 from .models import STATUS_PASS, JsonData
 
 _MLX_JOINT_CHECK_PY = """
@@ -88,15 +89,14 @@ def discover_executable(
             exe_path = Path(raw_exe)
 
     if exe_path is None:
-        if plan.family in {"mlx-lm", "vllm", "omlx"}:
+        driver = plan.driver or get_driver_manifest().get(plan.family)
+        if driver is not None and driver.update_strategy == "managed_venv":
             for rel in ("venv/bin/python3", "venv/bin/python", "venv/Scripts/python.exe"):
                 if (cand := engine_dir / rel).is_file():
                     exe_path = cand
                     break
-        elif plan.family == "llama-cpp":
-            exe_path = next((c for c in sorted(engine_dir.rglob("llama-server*")) if c.is_file() and c.stem == "llama-server"), None)
-        elif plan.family == "ninfer":
-            for name in ("ninfer-kvmem-server.exe", "ninfer-serve.exe", "ninfer-kvmem-server", "ninfer-serve"):
+        elif driver is not None and driver.serve_binary_names:
+            for name in driver.serve_binary_names:
                 if (cand := next((c for c in sorted(engine_dir.rglob(name)) if c.is_file()), None)) is not None:
                     exe_path = cand
                     break
@@ -305,7 +305,10 @@ def prepare_benchmark_candidate(
         "--bundle", str(bundle_path), "--results", str(results_dir), "--port", str(port),
         "--out", str(cand_dir),
     ]
-    if plan.family not in {"omlx", "strata", "polystrata"}:
+    driver = plan.driver or get_driver_manifest().get(plan.family)
+    requires_rt_cfg = driver is not None and driver.requires_runtime_config
+    uses_model_dir = driver is not None and "--model-dir" in driver.command_preview_prefix
+    if not requires_rt_cfg and not uses_model_dir:
         create_cmd.extend(["--served-model", DEFAULT_SERVED_MODEL])
     rc, _, err = run_cli(create_cmd, env=iso_env, timeout_s=60.0)
     if rc != 0:

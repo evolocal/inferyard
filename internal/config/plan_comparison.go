@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"inferyard/internal/bundles"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
 
@@ -271,8 +272,8 @@ func ConfigPairBlockers(leftCfg, rightCfg map[string]any) []string {
 	}
 	lfVal, rfVal := mapAt(leftCfg, "engine")["family"], mapAt(rightCfg, "engine")["family"]
 	lf, rf := stringVal(lfVal), stringVal(rfVal)
-	sameAsset := (lf == "mlx-lm" && rf == "omlx") || (lf == "omlx" && rf == "mlx-lm")
-	crossFmt := (lf == "llama-cpp" && (rf == "mlx-lm" || rf == "omlx")) || (rf == "llama-cpp" && (lf == "mlx-lm" || lf == "omlx"))
+	sameAsset := engine.IsSameAssetPair(lf, rf)
+	crossFmt := engine.IsCrossFormatPair(lf, rf)
 	blockers := []string{}
 	if evidence.ValuesEqual(lfVal, rfVal) {
 		blockers = append(blockers, "engine_family_did_not_change")

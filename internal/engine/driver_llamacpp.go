@@ -33,32 +33,41 @@ var (
 	reLlamaDraftMaxKV      = regexp.MustCompile(`(?i)\b(?:spec_draft_n_max|draft_n_max|draft_max)\s*=\s*(\d+)`)
 )
 
-func (*llamaCppDriver) ID() string        { return "llama-cpp" }
-func (*llamaCppDriver) Aliases() []string { return []string{"llama.cpp", "llama_cpp"} }
+func (*llamaCppDriver) ID() string { return "llama-cpp" }
+func (*llamaCppDriver) Aliases() []string {
+	return []string{"llama.cpp", "llama_cpp", "llama", "llamacpp", "llama_server_v1"}
+}
 
 func (*llamaCppDriver) Meta() Metadata {
 	return Metadata{
-		ID:            "llama-cpp",
-		DisplayName:   "llama.cpp",
-		Description:   "Native GGUF inference server (official ggml-org & PrismML builds)",
-		ModelFormats:  []ModelFormat{ModelFormatGGUF},
-		PrimaryFormat: ModelFormatGGUF,
-		HomepageURL:   "https://github.com/ggml-org/llama.cpp",
-		ReleasesURL:   "https://github.com/ggml-org/llama.cpp/releases",
+		ID:               "llama-cpp",
+		DisplayName:      "llama.cpp",
+		Description:      "Native GGUF inference server (official ggml-org & PrismML builds)",
+		ModelFormats:     []ModelFormat{ModelFormatGGUF},
+		PrimaryFormat:    ModelFormatGGUF,
+		HomepageURL:      "https://github.com/ggml-org/llama.cpp",
+		ReleasesURL:      "https://github.com/ggml-org/llama.cpp/releases",
+		CatalogSortOrder: 10,
 		Platforms: map[string][]string{
 			"darwin":  {"metal"},
-			"linux":   {"cpu", "cuda", "hip"},
-			"windows": {"cpu", "cuda"},
+			"linux":   {"cpu", "cuda", "hip", "vulkan", "sycl"},
+			"windows": {"cpu", "cuda", "vulkan", "sycl"},
 		},
 	}
 }
 
 func (*llamaCppDriver) Capabilities() Capabilities {
 	return Capabilities{
-		SupportsLiveQueue:    true,
-		SupportsContextSpeed: true,
-		SupportsExtraArgs:    true,
-		SupportsParamTuning:  true,
+		SupportsLiveQueue:       true,
+		SupportsContextSpeed:    true,
+		SupportsExtraArgs:       true,
+		SupportsFormalExtraArgs: true,
+		SupportsFormalBenchmark: true,
+		SupportsParamTuning:     true,
+		SupportsContextTuning:   true,
+		SupportsMemoryBarKV:     true,
+		SupportsServiceReuse:    true,
+		SupportsWebUI:           true,
 	}
 }
 
@@ -116,7 +125,28 @@ func (*llamaCppDriver) UpdateSpec() UpdateSpec {
 }
 
 func (*llamaCppDriver) TuningSpec() TuningSpec {
-	return TuningSpec{Supported: true, SectionTitleKey: "services.params.tuning.llama_title"}
+	return TuningSpec{
+		Supported:                   true,
+		SectionTitleKey:             "services.params.tuning.llama_title",
+		SupportsStartupArgsFallback: true,
+		KVQuantRules: []KVQuantRule{
+			{Flags: []string{"-ctk", "--cache-type-k"}, ObservedKey: "kv_cache_type_k", ReasonPrefix: "kv_cache_quantized:k=", LosslessValues: []string{"f16", "bf16", "f32"}},
+			{Flags: []string{"-ctv", "--cache-type-v"}, ObservedKey: "kv_cache_type_v", ReasonPrefix: "kv_cache_quantized:v=", LosslessValues: []string{"f16", "bf16", "f32"}},
+		},
+	}
+}
+
+func (*llamaCppDriver) DetectionSpec() DetectionSpec {
+	return DetectionSpec{
+		ServeBinaryNames:     []string{"llama-server", "llama-server.exe"},
+		CommandPreviewPrefix: []string{"llama-server", "-m", "<model>"},
+		PreviewGPULayersFlag: "--n-gpu-layers",
+		PreviewThreadsFlag:   "--threads",
+	}
+}
+
+func (*llamaCppDriver) HardwareSpec() HardwareSpec {
+	return HardwareSpec{}
 }
 
 func (*llamaCppDriver) ExtractRequestedParams(in RequestedParamsInput) map[string]string {

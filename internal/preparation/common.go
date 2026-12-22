@@ -199,17 +199,34 @@ func ggufMaxContext(md map[string]any) int64 {
 func resolveStrictOrEmpty(p string) string { res, _ := evidence.ResolvePathStrict(p); return res }
 
 func isStrataFamily(family string) bool {
-	if caps, ok := engine.CapabilitiesOf(family); ok {
-		return caps.RequiresRuntimeConfig
-	}
-	return family == "polystrata" || family == "strata"
+	caps, ok := engine.CapabilitiesOf(family)
+	return ok && caps.RequiresRuntimeConfig
 }
 
 func isDirectoryFamily(family string) bool {
-	if caps, ok := engine.CapabilitiesOf(family); ok {
-		return caps.DirectoryModel
+	caps, ok := engine.CapabilitiesOf(family)
+	return ok && caps.DirectoryModel
+}
+
+func allowedCandidatePlatforms(family string) []provisioning.PlatformPair {
+	drv, ok := engine.Lookup(family)
+	if !ok {
+		return []provisioning.PlatformPair{{System: "Darwin", Arch: "arm64"}}
 	}
-	return family == "mlx-lm" || family == "vllm" || family == "omlx"
+	var out []provisioning.PlatformPair
+	for _, entry := range []struct {
+		goos string
+		pair provisioning.PlatformPair
+	}{
+		{"darwin", provisioning.PlatformPair{System: "Darwin", Arch: "arm64"}},
+		{"linux", provisioning.PlatformPair{System: "Linux", Arch: "x64"}},
+		{"windows", provisioning.PlatformPair{System: "Windows", Arch: "x64"}},
+	} {
+		if len(drv.Meta().Platforms[entry.goos]) > 0 {
+			out = append(out, entry.pair)
+		}
+	}
+	return out
 }
 
 func wrapPrepError(err error) error {

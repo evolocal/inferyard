@@ -17,6 +17,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
@@ -831,7 +832,11 @@ func modelCatalogFormat(e core.CatalogEntry) string {
 	return pick(e.Format == "directory" || e.Format == "ninfer" || e.Format == "strata_pack", e.Format, "gguf")
 }
 func modelCatalogEngineLabel(e core.CatalogEntry) string {
-	return pick(e.Family == "vllm", pick(e.Platform == "darwin/arm64", "vllm-metal", "vLLM"), pick(e.Family == "llama-cpp", pick(hasAnySubstring(dlLow(e.URL), "ptq1_0", "pq2_0"), dlTR("downloads.engine.label.llama_prismml"), "llama.cpp"), engineFamilyTitle(e.Family, e.Family)))
+	if e.Family == "llama-cpp" && hasAnySubstring(dlLow(e.URL), "ptq1_0", "pq2_0") {
+		return dlTR("downloads.engine.label.llama_prismml")
+	}
+	backend := pick(e.Platform == "darwin/arm64", "metal", "")
+	return cmp.Or(engine.BackendDisplayName(e.Family, backend), engineFamilyTitle(e.Family, e.Family))
 }
 func modelCatalogRepoURL(raw string) string {
 	uP, err := url.Parse(raw)
@@ -1097,7 +1102,9 @@ func (v *viewState) dlFindStrataModel(reg core.Registry, fam, sz string, chkDL b
 	return pick(ok, avail[mP(t)], dlMod{}), ok
 }
 func (v *viewState) matchStarterEngineIn(reg core.Registry, opt starterOption, chkLoc, matchNP bool) (dlEng, bool) {
-	wantB, mHay, dir := lowerTrim(opt.Backend), dlLow(opt.ModelID+" "+opt.ModelTitle), opt.Engine == "polystrata" || opt.Engine == "mlx-lm" || opt.Engine == "omlx" || opt.Engine == "vllm" || opt.Engine == "ninfer"
+	wantB, mHay := lowerTrim(opt.Backend), dlLow(opt.ModelID+" "+opt.ModelTitle)
+	drv, drvOK := engine.Lookup(opt.Engine)
+	dir := drvOK && drv.Meta().PrimaryFormat != engine.ModelFormatGGUF
 	return findOne(orderEnginesWithinTracks(reg.Engines), func(e dlEng) bool {
 		if dir {
 			return (e.Family == opt.Engine || (matchNP && dlHas(dlLow(e.Name+" "+e.Path), opt.Engine))) && !(opt.Engine == "vllm" && wantB == "metal" && core.NormalizeComputeBackend(e.Backend) == "cpu") && !(opt.Engine == "mlx-lm" && engines.ModelNeedsMLXVLMByMeta(opt.ModelID, opt.ModelTitle, "") && core.EngineNeedsMLXVLMRepair(e))
@@ -1151,7 +1158,8 @@ func (v *viewState) matchStarterModelIn(reg core.Registry, opt starterOption, ch
 		return v.matchPolystrataStarterModel(reg, opt, chkDL)
 	}
 	if e, ok := core.CatalogEntryByID(opt.ModelID); ok {
-		isDir := opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "omlx" || opt.Engine == "vllm"
+		caps, _ := engine.CapabilitiesOf(opt.Engine)
+		isDir := opt.ModelFormat == "directory" || caps.DirectoryModel
 		if u, err := url.Parse(trim(e.URL)); err != nil {
 			if !fuzzy && isDir {
 				return dlMod{}, false

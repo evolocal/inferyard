@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
 )
@@ -186,7 +187,7 @@ func localEngineIdentityKey(family, executable string) string {
 	}
 	target := exe
 	base := strings.ToLower(filepath.Base(filepath.Dir(exe)))
-	if (fam == "vllm" || fam == "mlx-lm" || fam == "omlx") && (base == "bin" || base == "scripts") {
+	if spec, ok := engine.UpdateSpecOf(fam); ok && spec.Strategy == engine.UpdateStrategyManagedVenv && (base == "bin" || base == "scripts") {
 		target = filepath.Dir(filepath.Dir(exe))
 	}
 	canon := cleanOrCanonical(target)

@@ -178,7 +178,7 @@ def _run_engine_contract_once(
                 raise RuntimeError(f"inferyard engine check failed (exit {rc}): {err}")
 
             prep_metrics: dict[str, JsonData] = {"executable": redact_text(str(executable))}
-            if plan.family == "mlx-lm":
+            if plan.supports_vlm_check:
                 prep_metrics["mlx_packages"] = dict(verify_mlx_joint_imports(executable, plan, iso_env))
             model_path = (
                 model_resolver(plan, options.cache_dir, options.inferyard_bin, iso_env)

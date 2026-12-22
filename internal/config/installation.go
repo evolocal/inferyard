@@ -9,7 +9,9 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/fileio"
 )
 
@@ -61,22 +63,19 @@ func CheckFamilyPlatform(family string) (string, string, error) {
 
 func checkFamilyPlatformFor(family, sys, arch string) (string, string, error) {
 	darwinArm := sys == "Darwin" && arch == "arm64"
-	switch {
-	case isStrataFamily(family) || family == "llama-cpp" || family == "ninfer":
-		if darwinArm || ((sys == "Linux" || sys == "Windows") && arch == "x64") {
+	if hw, ok := engine.HardwareOf(family); ok && hw.AppleSiliconOnly {
+		if darwinArm {
 			return sys, arch, nil
 		}
-		return "", "", pfErr("local_engine_platform_unsupported")
-	case family == "vllm":
-		if darwinArm || (sys == "Linux" && arch == "x64") {
-			return sys, arch, nil
-		}
-		return "", "", pfErr("local_engine_platform_unsupported")
-	case darwinArm:
-		return sys, arch, nil
-	default:
 		return "", "", pfErr("local_engine_requires_darwin_arm64")
 	}
+	goos := strings.ToLower(sys)
+	if engine.SupportsPlatform(family, goos, "") {
+		if (goos == "darwin" && arch == "arm64") || ((goos == "linux" || goos == "windows") && arch == "x64") {
+			return sys, arch, nil
+		}
+	}
+	return "", "", pfErr("local_engine_platform_unsupported")
 }
 
 func ValidateInstallationDeclaration(value map[string]any) (map[string]any, error) {
@@ -127,7 +126,7 @@ func ValidateInstallationDeclaration(value map[string]any) (map[string]any, erro
 		return nil, pfErr("local_engine_executable_invalid")
 	}
 	if dd, exists := result["data_dir"]; exists {
-		if !isStrataFamily(strAt(result, "family")) {
+		if caps, ok := engine.CapabilitiesOf(strAt(result, "family")); !ok || !caps.SupportsDataDir {
 			return nil, pfErr("local_engine_data_dir_polystrata_only")
 		}
 		if !fileio.IsDir(stringVal(dd)) {
@@ -168,7 +167,7 @@ func FreezeValidatedInstallation(ctx context.Context, decl map[string]any) (map[
 	if _, _, err := CheckFamilyPlatform(fam); err != nil {
 		return nil, nil, err
 	}
-	if fam == "strata" || fam == "polystrata" {
+	if isStrataFamily(fam) {
 		if _, err := validateStrataFamilyLayout(strAt(decl, "working_directory"), strAt(decl, "executable"), "", fam+".py", fam == "polystrata"); err != nil {
 			return nil, nil, err
 		}

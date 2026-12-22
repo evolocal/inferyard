@@ -17,6 +17,8 @@ import (
 	"time"
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
+
+	"inferyard/internal/engine"
 )
 
 const (
@@ -352,8 +354,9 @@ func (c fitContext) result(level FitTier, reasonCode string, reasonBytes *int64,
 }
 
 func buildFitContext(art RawArtifact, profile RawProfile, hw HardwareProfile) fitContext {
-	backend, engine := cmp.Or(hw.Backend, "cpu"), cmp.Or(profile.Engine, "llama-cpp")
-	isHybrid := engine == "strata" || engine == "strata-poly"
+	backend, eng := cmp.Or(hw.Backend, "cpu"), cmp.Or(profile.Engine, "llama-cpp")
+	caps, _ := engine.CapabilitiesOf(eng)
+	isHybrid := caps.SupportsCustomSizing
 	estMem, capBytes := cmp.Or(profile.EstimatedMemBytes, EstimateMemoryBytes(art.DownloadBytes)), hw.VRAMBytes
 	if isHybrid || backend == "cpu" {
 		capBytes = hw.RAMTotalBytes

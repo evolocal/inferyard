@@ -5,9 +5,11 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/preparation"
 )
 
@@ -218,21 +220,40 @@ func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
 	return out
 }
 
-func stripDriverSubcommandPrefix(engine string, args []string) []string {
+func isDriverPythonEntrypointModule(mod string) bool {
+	if mod == "" {
+		return false
+	}
+	for _, drv := range engine.All() {
+		if det, ok := engine.As[engine.DetectionSpecProvider](drv); ok {
+			for _, em := range det.DetectionSpec().PythonEntrypointModules {
+				if strings.EqualFold(em, mod) {
+					return true
+				}
+			}
+			if len(det.DetectionSpec().PythonEntrypointModules) > 0 && strings.HasPrefix(mod, drv.ID()+".") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func stripDriverSubcommandPrefix(family string, args []string) []string {
 	if len(args) == 0 {
 		return args
 	}
-	eng := strings.ToLower(strings.TrimSpace(engine))
 	out := args
-	// Strip Python module launch prefixes like: -m omlx.cli serve, -m mlx_lm.server, -m mlx_vlm.server, -m vllm.entrypoints.openai.api_server
+	// Strip Python module launch prefixes declared by driver DetectionSpec.
 	if len(out) >= 2 && out[0] == "-m" {
-		mod := strings.ToLower(strings.TrimSpace(out[1]))
-		if mod == "omlx.cli" || mod == "mlx_lm.server" || mod == "mlx_vlm.server" || strings.HasPrefix(mod, "vllm.") {
+		if isDriverPythonEntrypointModule(strings.ToLower(strings.TrimSpace(out[1]))) {
 			out = out[2:]
 		}
 	}
-	if len(out) > 0 && strings.EqualFold(strings.TrimSpace(out[0]), "serve") && (eng == "omlx" || eng == "vllm") {
-		out = out[1:]
+	if len(out) > 0 && strings.EqualFold(strings.TrimSpace(out[0]), "serve") {
+		if det, ok := engine.DetectionOf(family); ok && len(det.CommandPreviewPrefix) >= 2 && strings.EqualFold(det.CommandPreviewPrefix[1], "serve") {
+			out = out[1:]
+		}
 	}
 	return out
 }
@@ -301,35 +322,43 @@ func BuildLaunchConfigFromStartupArgs(engine string, command, startupArgs []stri
 	return SanitizeLaunchConfig(cfg)
 }
 
-func synthesizeLaunchCommand(engine string, cfg *LaunchConfig) []string {
-	eng := strings.ToLower(strings.TrimSpace(engine))
-	if eng == "" {
+func preferredContextFlag(drv engine.Driver) string {
+	b, ok := engine.As[engine.LaunchArgBuilder](drv)
+	if !ok {
+		return ""
+	}
+	flags := b.ContextFlags()
+	for _, f := range flags {
+		if strings.HasPrefix(f, "--") {
+			return f
+		}
+	}
+	if len(flags) > 0 {
+		return flags[0]
+	}
+	return ""
+}
+
+func synthesizeLaunchCommand(family string, cfg *LaunchConfig) []string {
+	drv, ok := engine.Lookup(family)
+	if !ok {
 		return nil
 	}
-	var cmd []string
-	switch {
-	case strings.Contains(eng, "llama"):
-		cmd = append(cmd, "llama-server", "-m", "<model>")
-		if cfg.ContextSize != nil && *cfg.ContextSize > 0 {
-			cmd = append(cmd, "--ctx-size", strconv.FormatInt(*cfg.ContextSize, 10))
-		}
-		if cfg.GPULayers != nil {
-			cmd = append(cmd, "--n-gpu-layers", strconv.Itoa(*cfg.GPULayers))
-		}
-		if cfg.Threads != nil {
-			cmd = append(cmd, "--threads", strconv.Itoa(*cfg.Threads))
-		}
-	case eng == "mlx-lm" || eng == "mlx":
-		cmd = append(cmd, "mlx_lm.server", "--model", "<model>")
-	case eng == "omlx":
-		cmd = append(cmd, "omlx", "serve", "--model-dir", "<model>")
-	case eng == "vllm":
-		cmd = append(cmd, "vllm", "serve", "<model>")
-		if cfg.ContextSize != nil && *cfg.ContextSize > 0 {
-			cmd = append(cmd, "--max-model-len", strconv.FormatInt(*cfg.ContextSize, 10))
-		}
-	default:
+	det, ok := engine.DetectionOf(drv.ID())
+	if !ok || len(det.CommandPreviewPrefix) == 0 {
 		return nil
+	}
+	cmd := slices.Clone(det.CommandPreviewPrefix)
+	if cfg.ContextSize != nil && *cfg.ContextSize > 0 && drv.Capabilities().SupportsContextTuning {
+		if flag := preferredContextFlag(drv); flag != "" {
+			cmd = append(cmd, flag, strconv.FormatInt(*cfg.ContextSize, 10))
+		}
+	}
+	if cfg.GPULayers != nil && det.PreviewGPULayersFlag != "" {
+		cmd = append(cmd, det.PreviewGPULayersFlag, strconv.Itoa(*cfg.GPULayers))
+	}
+	if cfg.Threads != nil && det.PreviewThreadsFlag != "" {
+		cmd = append(cmd, det.PreviewThreadsFlag, strconv.Itoa(*cfg.Threads))
 	}
 	cmd = append(cmd, cfg.StartupArgs...)
 	return cmd

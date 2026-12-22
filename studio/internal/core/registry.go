@@ -10,6 +10,7 @@ import (
 	"fmt"
 	iyconfig "inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
@@ -126,7 +127,7 @@ var (
 	scanAssets               = platforms.ScanAssets
 	scanAssetsStubbed        bool
 	llamaCppBuildPattern     = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?(?:-\d+)?$`)
-	validLocalEngineFamilies = []string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}
+	validLocalEngineFamilies = engine.IDs()
 	errUnsafeAssetTree       = errors.New("unsafe asset tree")
 )
 
@@ -410,7 +411,7 @@ func (e registryEntry) publicEngine() EngineAsset {
 					break
 				}
 			}
-		} else if eng.Family == "vllm" && runtime.GOOS+"/"+runtime.GOARCH == "darwin/arm64" {
+		} else if hw, ok := engine.HardwareOf(eng.Family); ok && hw.SupportsAppleMetalVenv && runtime.GOOS+"/"+runtime.GOARCH == "darwin/arm64" {
 			if vr := venvRootFromExecutablePath(cmp.Or(e.installation, eng.Path)); vr != "" {
 				eng.Backend = pickStr(engines.HasVenvPackage(vr, "vllm-metal"), "metal", pickStr(engines.HasVenvPackage(vr, "vllm"), "cpu", ""))
 			}
@@ -614,8 +615,10 @@ func installationDisplayName(instPath string, decl installationDecl) string {
 			}
 		}
 		ver = cmp.Or(ver, strings.TrimSpace(decl.Version))
-		if ver == "" && (fam == "vllm" || fam == "mlx-lm" || fam == "omlx") {
-			ver = readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: fam}, fam)
+		if ver == "" {
+			if spec, ok := engine.UpdateSpecOf(fam); ok && spec.Strategy == engine.UpdateStrategyManagedVenv {
+				ver = readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: fam}, fam)
+			}
 		}
 		if ver != "" {
 			return title + " · " + ver
@@ -792,7 +795,7 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 		if !matched {
 			if e.engine.Kind != "local_installation" && inWS {
 				e.engine.Managed, e.engine.InstallMode = true, "binary"
-			} else if e.installation != "" && slices.Contains([]string{"vllm", "mlx-lm", "omlx"}, e.family) {
+			} else if spec, ok := engine.UpdateSpecOf(e.family); e.installation != "" && ok && spec.Strategy == engine.UpdateStrategyManagedVenv {
 				e.engine.Version = cmp.Or(e.engine.Version, readVenvPackageVersion(*e, e.family))
 				if inWS && isSelfContainedEngineInstallation(filepath.Dir(e.path), e.path) {
 					e.engine.Managed, e.engine.InstallMode = true, managedEngineVenvInstallMode
