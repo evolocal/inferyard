@@ -226,7 +226,16 @@ func stageEngineArchives(ctx context.Context, source engineSource, outPath, expe
 				return err
 			}
 		}
-		res, err := downloadFile(dlCtx, downloadFileOpts{URL: j.url, DestPath: dest, ExpectedSHA256: j.sha, ExpectedSize: j.size, ProxyOrigin: proxyOrigin, Resume: resume, Timeout: timeout, Emitter: pick(len(jobs) > 1, agg.workerEmitter(idx), emitter), Client: client, IncompleteReason: engineAcquireIncomplete, ChecksumMismatchReason: engineChecksumMismatch, CombinedTotal: combinedTotal, UseFileTotal: &useFileTotal})
+		var res downloadFileResult
+		var err error
+		if cachedRes, hit := loadCachedEngineArchive(j.url, j.sha, path.Base(j.rel), dest, j.size); hit {
+			res = cachedRes
+		} else {
+			res, err = downloadFile(dlCtx, downloadFileOpts{URL: j.url, DestPath: dest, ExpectedSHA256: j.sha, ExpectedSize: j.size, ProxyOrigin: proxyOrigin, Resume: resume, Timeout: timeout, Emitter: pick(len(jobs) > 1, agg.workerEmitter(idx), emitter), Client: client, IncompleteReason: engineAcquireIncomplete, ChecksumMismatchReason: engineChecksumMismatch, CombinedTotal: combinedTotal, UseFileTotal: &useFileTotal})
+			if err == nil && j.sha != "" && res.SHA256 != "" {
+				storeCachedEngineArchive(res.SHA256, path.Base(j.rel), dest)
+			}
+		}
 		results[idx] = res
 		if err == nil && len(jobs) > 1 {
 			agg.finish(idx, res.Bytes)

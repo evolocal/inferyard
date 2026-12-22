@@ -109,26 +109,27 @@ jobs:
 
       - name: Clean previous workspace artifacts
         shell: bash
-        run: rm -rf .engine-gate-work
+        run: rm -rf "${{ runner.temp }}/engine-gate-work"
 
       - name: Download frozen candidate bundle
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: engine-gate-candidate
-          path: .engine-gate-work/plan
+          path: ${{ runner.temp }}/engine-gate-work/plan
 
       - name: Run pipelined macOS integration gate
         shell: bash
         env:
           RUN_MODE: ${{ needs.discover-and-plan.outputs.run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
+          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
         run: |
           set -euo pipefail
           args=(
             run-host
             --base engines/verified.json
-            --candidate .engine-gate-work/plan/candidate.json
-            --out-dir .engine-gate-work/out
+            --candidate "${WORK_ROOT}/plan/candidate.json"
+            --out-dir "${WORK_ROOT}/out"
             --prepare-workers 4
             --retries 1
             --allow-partial-exit
@@ -148,7 +149,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: engine-gate-results-macos
-          path: .engine-gate-work/out
+          path: ${{ runner.temp }}/engine-gate-work/out
           if-no-files-found: warn
           retention-days: 7
 
@@ -170,26 +171,27 @@ jobs:
 
       - name: Clean previous workspace artifacts
         shell: bash
-        run: rm -rf .engine-gate-work
+        run: rm -rf "${{ runner.temp }}/engine-gate-work"
 
       - name: Download frozen candidate bundle
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: engine-gate-candidate
-          path: .engine-gate-work/plan
+          path: ${{ runner.temp }}/engine-gate-work/plan
 
       - name: Run pipelined Linux integration gate
         shell: bash
         env:
           RUN_MODE: ${{ needs.discover-and-plan.outputs.run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
+          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
         run: |
           set -euo pipefail
           args=(
             run-host
             --base engines/verified.json
-            --candidate .engine-gate-work/plan/candidate.json
-            --out-dir .engine-gate-work/out
+            --candidate "${WORK_ROOT}/plan/candidate.json"
+            --out-dir "${WORK_ROOT}/out"
             --prepare-workers 4
             --retries 1
             --allow-partial-exit
@@ -209,7 +211,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: engine-gate-results-linux
-          path: .engine-gate-work/out
+          path: ${{ runner.temp }}/engine-gate-work/out
           if-no-files-found: warn
           retention-days: 7
 
@@ -227,25 +229,26 @@ jobs:
 
       - name: Clean previous workspace artifacts
         shell: pwsh
-        run: Remove-Item -Recurse -Force .engine-gate-work -ErrorAction SilentlyContinue
+        run: Remove-Item -Recurse -Force "$env:RUNNER_TEMP\engine-gate-work" -ErrorAction SilentlyContinue
 
       - name: Download frozen candidate bundle
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: engine-gate-candidate
-          path: .engine-gate-work/plan
+          path: ${{ runner.temp }}/engine-gate-work/plan
 
       - name: Run pipelined Windows integration gate
         shell: pwsh
         env:
           RUN_MODE: ${{ needs.discover-and-plan.outputs.run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
+          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
         run: |
           $argsList = @(
             "tools/engine_gate/pipeline.py", "run-host",
             "--base", "engines/verified.json",
-            "--candidate", ".engine-gate-work/plan/candidate.json",
-            "--out-dir", ".engine-gate-work/out",
+            "--candidate", "$env:WORK_ROOT\plan\candidate.json",
+            "--out-dir", "$env:WORK_ROOT\out",
             "--prepare-workers", "3",
             "--retries", "1",
             "--allow-partial-exit"
@@ -264,7 +267,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: engine-gate-results-windows
-          path: .engine-gate-work/out
+          path: ${{ runner.temp }}/engine-gate-work/out
           if-no-files-found: warn
           retention-days: 7
 

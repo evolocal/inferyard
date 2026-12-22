@@ -138,13 +138,15 @@ def isolated_env(
         uv_py = cache_dir / "uv-python"
         pip_cache = cache_dir / "pip-cache"
         hf_cache = cache_dir / "hf-cache"
-        for cdir in (uv_cache, uv_py, pip_cache, hf_cache):
+        artifacts_cache = cache_dir / "artifacts"
+        for cdir in (uv_cache, uv_py, pip_cache, hf_cache, artifacts_cache):
             cdir.mkdir(parents=True, exist_ok=True)
         env.setdefault("UV_CACHE_DIR", str(uv_cache))
         env.setdefault("UV_PYTHON_INSTALL_DIR", str(uv_py))
         env.setdefault("UV_LINK_MODE", "clone" if platform.system() == "Darwin" else "hardlink")
         env.setdefault("PIP_CACHE_DIR", str(pip_cache))
         env.setdefault("HF_HUB_CACHE", str(hf_cache))
+        env.setdefault("INFERYARD_ENGINE_ARCHIVE_CACHE_DIR", str(artifacts_cache))
     env.update(
         {
             "HOME": str(home_dir),
