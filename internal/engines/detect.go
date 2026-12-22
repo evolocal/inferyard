@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/fileio"
 )
 
@@ -57,13 +58,9 @@ var (
 		"/opt/homebrew/bin/llama-server",
 		"/usr/local/bin/llama-server",
 	}
-	defaultStandardOMLXPaths = []string{
-		"/Applications/oMLX.app/Contents/MacOS/omlx-cli",
-		"/opt/homebrew/bin/omlx",
-		"/usr/local/bin/omlx",
-	}
-	pythonPackageFamilies = []string{"mlx-lm", "vllm", "omlx"}
-	toolVenvRoots         = [][]string{
+	defaultStandardOMLXPaths = standardPathsForDriver("omlx", "darwin")
+	pythonPackageFamilies    = engine.IDsByStrategy(engine.UpdateStrategyManagedVenv)
+	toolVenvRoots            = [][]string{
 		{".local", "share", "uv", "tools"},
 		{".local", "pipx", "venvs"},
 		{"Library", "Application Support", "pipx", "venvs"},
@@ -132,7 +129,11 @@ func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv)
 	seenBinaries := map[dedupeKey]bool{}
 
 	llamaList := append(append([]string(nil), env.stdLlama...), extraLlama...)
-	scanStandaloneFamily(ctx, "llama-cpp", llamaList, "llama-server", env, seenBinaries, &candidates)
+	llamaWhich := ""
+	if proto, ok := engine.ProtocolOf("llama-cpp"); ok {
+		llamaWhich = proto.ServeBinaryHint
+	}
+	scanStandaloneFamily(ctx, "llama-cpp", llamaList, llamaWhich, env, seenBinaries, &candidates)
 
 	venvTargets := append(make([]venvTarget, 0, len(extraVenvs)+16), extraVenvs...)
 	for _, k := range []string{"VIRTUAL_ENV", "CONDA_PREFIX"} {
@@ -252,9 +253,11 @@ func partitionOMLXCandidates(
 	rawPaths = append(rawPaths, filepath.Join(env.home, ".omlx", "bin", "omlx"))
 	rawPaths = append(rawPaths, env.stdOMLX...)
 	rawPaths = append(rawPaths, extraOMLX...)
-	for _, cmdName := range []string{"omlx", "omlx-cli"} {
-		if wp := env.lookPath(cmdName); wp != "" {
-			rawPaths = append(rawPaths, wp)
+	if det, ok := engine.DetectionOf("omlx"); ok {
+		for _, cmdName := range det.ServeBinaryNames {
+			if wp := env.lookPath(cmdName); wp != "" {
+				rawPaths = append(rawPaths, wp)
+			}
 		}
 	}
 	var standalone []string

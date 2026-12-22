@@ -24,24 +24,30 @@ func (*omlxDriver) Aliases() []string { return nil }
 
 func (*omlxDriver) Meta() Metadata {
 	return Metadata{
-		ID:            "omlx",
-		DisplayName:   "oMLX",
-		Description:   "Apple Silicon oMLX inference server",
-		ModelFormats:  []ModelFormat{ModelFormatDirectory},
-		PrimaryFormat: ModelFormatDirectory,
-		HomepageURL:   "https://github.com/jundot/omlx",
-		ReleasesURL:   "https://github.com/jundot/omlx/releases",
-		Platforms:     map[string][]string{"darwin": {"metal"}},
+		ID:               "omlx",
+		DisplayName:      "oMLX",
+		Description:      "Apple Silicon oMLX inference server",
+		ModelFormats:     []ModelFormat{ModelFormatDirectory},
+		PrimaryFormat:    ModelFormatDirectory,
+		HomepageURL:      "https://github.com/jundot/omlx",
+		ReleasesURL:      "https://github.com/jundot/omlx/releases",
+		CatalogSortOrder: 30,
+		Platforms:        map[string][]string{"darwin": {"metal"}},
 	}
 }
 
 func (*omlxDriver) Capabilities() Capabilities {
 	return Capabilities{
-		DirectoryModel:      true,
-		SupportsLiveQueue:   true,
-		SupportsExtraArgs:   false,
-		SupportsParamTuning: true,
-		OfflineHubEnv:       true,
+		DirectoryModel:          true,
+		SupportsLiveQueue:       true,
+		SupportsExtraArgs:       false,
+		SupportsFormalExtraArgs: false,
+		SupportsFormalBenchmark: true,
+		SupportsParamTuning:     true,
+		SupportsContextTuning:   false,
+		SupportsWebUI:           true,
+		WebUIPathSuffix:         "/admin",
+		OfflineHubEnv:           true,
 	}
 }
 
@@ -95,7 +101,37 @@ func (*omlxDriver) UpdateSpec() UpdateSpec {
 }
 
 func (*omlxDriver) TuningSpec() TuningSpec {
-	return TuningSpec{Supported: true, SectionTitleKey: "services.params.tuning.omlx_title"}
+	return TuningSpec{
+		Supported:                 true,
+		SectionTitleKey:           "services.params.tuning.omlx_title",
+		StructuralColdCacheReason: "formal_server_no_prompt_cache_reuse",
+	}
+}
+
+func (*omlxDriver) DetectionSpec() DetectionSpec {
+	return DetectionSpec{
+		ServeBinaryNames: []string{"omlx", "omlx-cli"},
+		StandardPaths: map[string][]string{
+			"darwin": {
+				"/Applications/oMLX.app/Contents/MacOS/omlx-cli",
+				"/Applications/oMLX.app/Contents/MacOS/omlx",
+				"/opt/homebrew/bin/omlx",
+				"/usr/local/bin/omlx",
+			},
+		},
+		MacAppBundleRelPath:     "Contents/MacOS/omlx-cli",
+		PythonSiteMarkers:       []string{"omlx/cli.py"},
+		PythonEntrypointModules: []string{"omlx.cli", "omlx"},
+		RewrittenProcessTitles:  []string{"omlx-server"},
+		CommandPreviewPrefix:    []string{"omlx", "serve", "--model-dir", "<model>"},
+	}
+}
+
+func (*omlxDriver) HardwareSpec() HardwareSpec {
+	return HardwareSpec{
+		AppleSiliconOnly: true,
+		DefaultBackend:   "metal",
+	}
 }
 
 func (*omlxDriver) ExtractRequestedParams(in RequestedParamsInput) map[string]string {

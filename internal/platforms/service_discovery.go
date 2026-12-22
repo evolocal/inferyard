@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 )
 
 const (
@@ -92,7 +93,6 @@ var (
 	errInvalidServiceDiscovery  = errors.New("invalid service discovery result")
 	allowedDiscoveryLimitations = stringSet("listener_table_incomplete", "listener_ownership_incomplete", "process_identity_unavailable", "listener_enumeration_failed", "service_discovery_unsupported_platform", "service_discovery_error")
 	discoveryReasons            = []string{"models_timeout", "models_unreachable", "models_http_1xx", "models_http_3xx", "models_http_4xx", "models_http_5xx", "models_invalid_response", "models_empty", "models_response_too_large", "health_timeout", "health_unreachable"}
-	discoveryFamilies           = []string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}
 )
 
 func IsLoopbackAddr(addr netip.Addr) bool { return addr.IsValid() && addr.Unmap().IsLoopback() }
@@ -108,7 +108,7 @@ func validDiscoveryEndpoint(e DiscoveredEndpoint) bool {
 	if err != nil || u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		(e.Health != nil && !slices.Contains([]string{"1xx", "2xx", "3xx", "4xx", "5xx"}, *e.Health)) ||
 		(e.Reason != nil && !slices.Contains(discoveryReasons, *e.Reason)) ||
-		(e.EngineFamily != nil && !slices.Contains(discoveryFamilies, *e.EngineFamily)) ||
+		(e.EngineFamily != nil && !engine.Has(*e.EngineFamily)) ||
 		(e.MaxContext != nil && *e.MaxContext <= 0) {
 		return false
 	}

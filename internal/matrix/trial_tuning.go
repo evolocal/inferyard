@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"inferyard/internal/analysis"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
+	"inferyard/internal/preparation"
 	"inferyard/internal/tuning"
 )
 
@@ -187,8 +189,10 @@ func readBatchEvidenceForTuning(batchDir string) (map[string]any, string, []stri
 			if observedFamily == "" {
 				if eng := asMap(td.Config["engine"]); eng != nil {
 					observedFamily = strings.TrimSpace(asString(eng["family"]))
-					if observedFamily == "" && asString(eng["adapter"]) == "prism_llama_server_v1" {
-						observedFamily = "llama-cpp"
+					if observedFamily == "" && asString(eng["adapter"]) == preparation.PrismLlamaServerAdapter {
+						if ids := engine.IDsByCapability(func(c engine.Capabilities) bool { return c.SupportsContextSpeed }); len(ids) > 0 {
+							observedFamily = ids[0]
+						}
 					}
 				}
 			}

@@ -21,6 +21,7 @@ import (
 
 	"inferyard/internal/community"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/matrix"
 	"inferyard/internal/platforms"
@@ -367,4 +368,16 @@ func TestFeedbackCLIScreenshotDryRunValidationAndMultipartSubmit(t *testing.T) {
 	code, env = runFB("--title", "CLI multipart upload", "--attach-env=false", "--screenshot", mkImg("bug.png", 90, 60, true))
 	det := env["details"].(M)
 	want(t, code == exitOK && env["status"] == "created" && strings.HasPrefix(gotCT, "multipart/form-data;") && len(gotFiles) == 1 && gotFiles[0] == "bug.png" && int(det["ticket_id"].(float64)) == 77 && int(det["attachments_count"].(float64)) == 1, "live submit: code=%d ct=%q files=%v env=%+v", code, gotCT, gotFiles, env)
+}
+
+func TestEngineListCLIManifestContract(t *testing.T) {
+	code, out, errOut := captureStdio(t, func() int { return run([]string{"engine", "list", "--json"}) })
+	want(t, code == exitOK && errOut == "", "engine list --json: code=%d err=%q", code, errOut)
+	var manifest []engine.DriverManifest
+	noErr(t, json.Unmarshal([]byte(out), &manifest))
+	want(t, len(manifest) == len(engine.ExportManifest()), "manifest len=%d want %d", len(manifest), len(engine.ExportManifest()))
+	want(t, manifest[0].ID == engine.ExportManifest()[0].ID, "first driver mismatch: %+v", manifest[0])
+
+	code, humanOut, errOut := captureStdio(t, func() int { return run([]string{"engine", "list"}) })
+	want(t, code == exitOK && errOut == "" && strings.Contains(humanOut, "llama-cpp") && strings.Contains(humanOut, "mlx-lm"), "engine list human: code=%d err=%q out=%q", code, errOut, humanOut)
 }

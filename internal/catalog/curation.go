@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"inferyard/internal/embedded"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
 
@@ -789,17 +790,20 @@ func BuildNewCatalogArtifact(resolved map[string]any, modelID string, opts Catal
 	} else if mb := optInt64(mirrorResolved["bytes"]); mb != nil && *mb > 0 {
 		sizeBytes = *mb
 	}
-	engine := cmp.Or(opts.Engine, "llama-cpp")
-	isAppleOnly := engine == "vllm-metal" || engine == "mlx-lm" || engine == "omlx"
-	if engine == "vllm-metal" {
-		engine = "vllm"
+	rawEngine := cmp.Or(opts.Engine, "llama-cpp")
+	canonEngine := engine.CanonicalID(rawEngine)
+	hw, _ := engine.HardwareOf(canonEngine)
+	isAppleOnly := hw.AppleSiliconOnly || (hw.SupportsAppleMetalVenv && engine.NormalizeID(rawEngine) != canonEngine)
+	engName := rawEngine
+	if hw.SupportsAppleMetalVenv && engine.NormalizeID(rawEngine) != canonEngine {
+		engName = canonEngine
 	}
 	estMem, platform := 4*GiB, "any"
 	if sizeBytes > 0 {
 		estMem = EstimateMemoryBytes(sizeBytes)
 	}
 	profile := map[string]any{
-		"engine": engine, "min_ram_bytes": max(estMem, 2*GiB), "min_disk_bytes": DefaultMinDiskBytes(sizeBytes),
+		"engine": engName, "min_ram_bytes": max(estMem, 2*GiB), "min_disk_bytes": DefaultMinDiskBytes(sizeBytes),
 		"estimated_mem_bytes": estMem, "recommended_context": defaultRecommendedContext, "quality_rank": 50,
 	}
 	if isAppleOnly {
@@ -1100,10 +1104,7 @@ func PlanPendingMatrixFromProfile(cat *RawCatalog, evMap map[string][]RawEvidenc
 		if len(plan.Groups) >= maxModels {
 			return false
 		}
-		engineFamily := cmp.Or(profile.Engine, "llama-cpp")
-		if engineFamily == "strata-poly" {
-			engineFamily = "polystrata"
-		}
+		engineFamily := engine.CanonicalID(cmp.Or(profile.Engine, "llama-cpp"))
 		if fit := EvaluateArtifactFit(art, profile, hw); fit.Level == FitIncompatible {
 			skipped = append(skipped, SkippedArtifact{ArtifactID: art.ID, Reason: fit.ReasonCode})
 			return true

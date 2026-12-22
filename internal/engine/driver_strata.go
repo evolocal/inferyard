@@ -31,15 +31,16 @@ var (
 	strataDriver = &strataFamilyDriver{
 		id: "strata",
 		meta: Metadata{
-			ID:             "strata",
-			DisplayName:    "Strata",
-			Description:    "Official Strata Terminal inference runtime",
-			ModelFormats:   []ModelFormat{ModelFormatStrataPack, ModelFormatGGUF},
-			PrimaryFormat:  ModelFormatStrataPack,
-			HomepageURL:    "https://github.com/Niko1221/Strata",
-			ReleasesURL:    "https://github.com/Niko1221/Strata/releases",
-			EnvRootVar:     "STRATA_ROOT",
-			SupportsWizard: true,
+			ID:               "strata",
+			DisplayName:      "Strata",
+			Description:      "Official Strata Terminal inference runtime",
+			ModelFormats:     []ModelFormat{ModelFormatStrataPack, ModelFormatGGUF},
+			PrimaryFormat:    ModelFormatStrataPack,
+			HomepageURL:      "https://github.com/Niko1221/Strata",
+			ReleasesURL:      "https://github.com/Niko1221/Strata/releases",
+			EnvRootVar:       "STRATA_ROOT",
+			SupportsWizard:   true,
+			CatalogSortOrder: 50,
 			Platforms: map[string][]string{
 				"darwin":  {"metal"},
 				"linux":   {"cuda", "hip"},
@@ -54,15 +55,16 @@ var (
 		id:      "polystrata",
 		aliases: []string{"polystrata-server", "strata-poly"},
 		meta: Metadata{
-			ID:             "polystrata",
-			DisplayName:    "PolyStrata",
-			Description:    "Community PolyStrata multi-architecture inference runtime",
-			ModelFormats:   []ModelFormat{ModelFormatGGUF, ModelFormatStrataPack},
-			PrimaryFormat:  ModelFormatStrataPack,
-			HomepageURL:    "https://github.com/simplexai-labs/PolyStrata",
-			ReleasesURL:    "https://github.com/simplexai-labs/PolyStrata/releases",
-			EnvRootVar:     "POLYSTRATA_ROOT",
-			SupportsWizard: true,
+			ID:               "polystrata",
+			DisplayName:      "PolyStrata",
+			Description:      "Community PolyStrata multi-architecture inference runtime",
+			ModelFormats:     []ModelFormat{ModelFormatGGUF, ModelFormatStrataPack},
+			PrimaryFormat:    ModelFormatStrataPack,
+			HomepageURL:      "https://github.com/simplexai-labs/PolyStrata",
+			ReleasesURL:      "https://github.com/simplexai-labs/PolyStrata/releases",
+			EnvRootVar:       "POLYSTRATA_ROOT",
+			SupportsWizard:   true,
+			CatalogSortOrder: 60,
 			Platforms: map[string][]string{
 				"darwin":  {"metal"},
 				"linux":   {"cuda", "hip"},
@@ -84,10 +86,15 @@ func (*strataFamilyDriver) Capabilities() Capabilities {
 		SupportsDataDir:          true,
 		SupportsLiveQueue:        true,
 		SupportsExtraArgs:        true,
+		SupportsFormalExtraArgs:  true,
+		SupportsFormalBenchmark:  true,
 		SupportsParamTuning:      false,
+		SupportsContextTuning:    true,
 		SupportsGracefulUnload:   true,
 		SupportsModelPreparation: true,
 		SupportsCustomSizing:     true,
+		SupportsServiceReuse:     true,
+		SupportsWebUI:            true,
 		OfflineHubEnv:            true,
 	}
 }
@@ -147,7 +154,19 @@ func (d *strataFamilyDriver) UpdateSpec() UpdateSpec {
 }
 
 func (*strataFamilyDriver) TuningSpec() TuningSpec {
-	return TuningSpec{Supported: false, MinReusableContext: 8192}
+	return TuningSpec{Supported: false, MinReusableContext: 4096}
+}
+
+func (d *strataFamilyDriver) DetectionSpec() DetectionSpec {
+	bins := []string{d.serveBinaryHint, d.serveBinaryHint + ".exe"}
+	return DetectionSpec{
+		ServeBinaryNames:     bins,
+		CommandPreviewPrefix: []string{"python", "serve/server.py", "--engine", "strata", "--config", "<config>"},
+	}
+}
+
+func (*strataFamilyDriver) HardwareSpec() HardwareSpec {
+	return HardwareSpec{}
 }
 
 func (*strataFamilyDriver) ExtractRequestedParams(in RequestedParamsInput) map[string]string {

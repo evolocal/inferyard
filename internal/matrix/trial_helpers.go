@@ -73,13 +73,16 @@ func resolveEngineFamily(params map[string]any) string {
 func UnsupportedTrialReason(params map[string]any) string {
 	fam := resolveEngineFamily(params)
 	if args, ok := asStringSlice(params["extra_args"]); ok && len(args) > 0 {
-		if fam == "mlx-lm" {
-			if err := evidence.ValidateFormalMLXExtraArgs(args); err != nil {
-				return "mlx_lm_extra_args_unsupported"
+		if caps, ok := engine.CapabilitiesOf(fam); ok {
+			canon := strings.ReplaceAll(engine.CanonicalID(fam), "-", "_")
+			if !caps.SupportsExtraArgs {
+				return canon + "_extra_args_unsupported"
 			}
-		}
-		if caps, ok := engine.CapabilitiesOf(fam); ok && !caps.SupportsExtraArgs {
-			return strings.ReplaceAll(fam, "-", "_") + "_extra_args_unsupported"
+			if !caps.SupportsFormalExtraArgs {
+				if !caps.SupportsFormalMode || evidence.ValidateFormalMLXExtraArgs(args) != nil {
+					return canon + "_extra_args_unsupported"
+				}
+			}
 		}
 	}
 	return ""
@@ -235,7 +238,11 @@ func resolveInstallationForCandidate(ctx context.Context, params map[string]any,
 	}
 	family := strings.TrimSpace(asString(params["engine_family"]))
 	if family == "" {
-		family = "llama-cpp"
+		if inferred, ok := engine.InferFamilyFromBinary(exePath); ok {
+			family = inferred
+		} else if ids := engine.CatalogOrderedIDs(); len(ids) > 0 {
+			family = ids[0]
+		}
 	}
 	instFile := filepath.Join(opsDir, "auto-installation", "installation.json")
 	execRes, err := engines.InitInstallation(ctx, engines.InitInstallationOptions{

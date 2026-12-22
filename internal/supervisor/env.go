@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/preparation"
 	"inferyard/internal/supervisor/proctree"
 )
@@ -101,7 +102,7 @@ func SanitizeProcessEnv(opts EnvOptions) []string {
 	applyScrubbedEnvPairs(environment, opts.ExtraPairs, true)
 
 	family := strings.TrimSpace(opts.Family)
-	if strings.EqualFold(family, "vllm") && !opts.LANAccess {
+	if caps, ok := engine.CapabilitiesOf(family); ok && caps.RequiresLoopbackHostIP && !opts.LANAccess {
 		injectVLLMLoopbackIPC(environment)
 	}
 	if opts.ApplyFastStart && family != "" {

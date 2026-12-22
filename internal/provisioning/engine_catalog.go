@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/enginecatalog"
 	"inferyard/internal/engines"
 )
@@ -175,7 +176,7 @@ type (
 var (
 	pyDistNamePrefixRE, nvidiaRTXSeriesRE = regexp.MustCompile(`^[A-Za-z0-9._-]+`), regexp.MustCompile(`(?i)\brtx\s*(50|40|30|20)(?:\d{2}|\b)`)
 	llamaBuildNumRE, llamaVerSemverRE     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{4,6})(?:$|[^a-z0-9])`), regexp.MustCompile(`(?i)(?:^|[^a-z0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?:$|[^a-z0-9])`)
-	directoryAutoEngines                  = stringSet("mlx-lm", "omlx", "vllm")
+	directoryAutoEngines                  = stringSet(engine.IDsByCapability(func(c engine.Capabilities) bool { return c.DirectoryModel })...)
 )
 
 func activeBuildForTrack(track, platform, backend string) (enginecatalog.EngineRelease, enginecatalog.EngineBuild, bool) {
@@ -211,8 +212,22 @@ func ManagedVenvUpgradePackages(family, targetVersion string) []string {
 		return nil
 	}
 	ver := strings.TrimPrefix(strings.TrimSpace(targetVersion), "v")
-	primary := fam + pick(ver != "", "=="+ver, "")
-	return pick(fam == "mlx-lm", append([]string{primary, "mlx-vlm>=" + engines.MinMLXVLMVersion}, ManagedVenvInstallPackages(fam)...), []string{primary})
+	upd, ok := engine.UpdateSpecOf(fam)
+	pkgName := fam
+	if ok && upd.VenvPackage != "" {
+		pkgName = upd.VenvPackage
+	}
+	primary := pkgName + pick(ver != "", "=="+ver, "")
+	out := []string{primary}
+	if ok && len(upd.MinCompanionVersions) > 0 {
+		for _, comp := range upd.CompanionPackages {
+			if minVer := upd.MinCompanionVersions[comp]; minVer != "" {
+				out = append(out, comp+">="+minVer)
+			}
+		}
+		out = append(out, ManagedVenvInstallPackages(fam)...)
+	}
+	return out
 }
 
 func MLXVLMRepairWheelURLs() []string {
@@ -278,8 +293,7 @@ func ResolveAutoInstallEngine(req AutoEngineResolveRequest) AutoEngineResolution
 			}
 		}
 	}
-	pref := normLower(req.PreferredEngine)
-	pref = pick(pref == "strata-poly", "polystrata", pref)
+	pref := engine.CanonicalID(req.PreferredEngine)
 	family := pref
 	switch format {
 	case "gguf":
@@ -355,7 +369,7 @@ func resolveAutoBuildForFamily(platform string, req AutoEngineResolveRequest, re
 		return AutoEngineBuildSpec{Family: res.Family, Platform: platform, InstallMode: AutoEngineInstallManual, ManualOnly: true, ManualReason: "no direct auto-install llama.cpp build available on " + platform, ReleaseURL: upRel.ReleaseURL}
 	case "mlx-lm", "omlx":
 		_, rel := cat.MustTrack(res.Family)
-		label := pick(res.Family == "omlx", "oMLX", "mlx-lm")
+		label := engine.DisplayName(res.Family)
 		if b, ok := rel.FindBuild(platform, ""); ok && b.AutoInstall && b.ManagedVenv != nil {
 			spec := mk(rel, b, AutoEngineInstallManagedVenv)
 			spec.Python, spec.WheelURLs, spec.Packages = b.ManagedVenv.Python, b.WheelURLs(), slices.Clone(b.ManagedVenv.CompanionPackages)

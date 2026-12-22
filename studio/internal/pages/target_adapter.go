@@ -11,6 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/bundles"
+	"inferyard/internal/engine"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -222,9 +223,11 @@ func (v *viewState) startRemoteBenchmark(isSpeed bool) {
 			if ex, ok := v.findRunningServiceByModelEngine(v.model, v.engine); ok && ex.State == "running" {
 				eng, hasE := v.findEngineAsset(v.engine)
 				m, hasM := v.findModelAsset(v.model)
-				rtCfg := inferyard.SupportsRuntimeConfig(cmp.Or(ex.Family, eng.Family, pick(hasE && eng.Kind != "local_installation", "llama-cpp", "")))
-				cSz := pick(rtCfg && ex.ContextSize <= 0, polystrataMinReusableContextSize, ex.ContextSize)
-				setIf(&reuseID, cSz <= 0 || cSz >= v.benchmarkDefaultContextForBundles(bnds, m, hasM, pick(rtCfg, polystrataMinReusableContextSize, defaultBenchmarkContextSize)), ex.ServiceID)
+				fam := cmp.Or(ex.Family, eng.Family, pick(hasE && eng.Kind != "local_installation", "llama-cpp", ""))
+				caps, _ := engine.CapabilitiesOf(fam)
+				minCtx := engineMinReusableContext(fam)
+				cSz := pick(caps.RequiresRuntimeConfig && ex.ContextSize <= 0, minCtx, ex.ContextSize)
+				setIf(&reuseID, cSz <= 0 || cSz >= v.benchmarkDefaultContextForBundles(bnds, m, hasM, minCtx), ex.ServiceID)
 			}
 			req := core.RemoteCandidateBenchmarkRequest{ModelName: v.model, EngineName: v.engine, Bundles: bnds, ReasoningMode: v.effectiveReasoningMode(), ReuseServiceID: reuseID, InitialExclusivity: v.pendingExclusivity}
 			v.clearPendingExclusivity()

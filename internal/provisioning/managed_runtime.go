@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"inferyard/internal/config"
+	"inferyard/internal/engine"
 	"inferyard/internal/enginecatalog"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
@@ -78,9 +79,20 @@ var (
 	receiptBuildVerRE, receiptSemverRE              = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(b\d{3,6})(?:$|[^a-z0-9])`), regexp.MustCompile(`(?:^|[^a-z0-9])v?(\d+\.\d+\.\d+(?:[.+_-][0-9A-Za-z]+)*)(?:$|[^a-z0-9])`)
 	receiptPkgPinRE, receiptWheelNameRE             = regexp.MustCompile(`^\s*([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?\s*==\s*([0-9A-Za-z._+-]+)`), regexp.MustCompile(`^([A-Za-z0-9_]+)-([0-9][0-9A-Za-z._+-]*?)-`)
 	strataTerminalVersionRE, strataReleaseVersionRE = regexp.MustCompile(`^strata-control-(\d+(?:\.\d+)+)-[a-z0-9_-]+\.(?:tar\.gz|zip)$`), regexp.MustCompile(`^v?\d+(?:\.\d+)+$`)
-	managedVenvFamilies  = map[string]string{"mlx-lm": "mlx-lm", "vllm": "vllm", "omlx": "omlx"}
-	managedReservedNames = stringSet(strings.ToLower(SetupLogName), strings.ToLower(InstallationFileName), strings.ToLower(RuntimeReceiptName), strings.ToLower(ConfigDirName))
+	managedReservedNames                            = stringSet(strings.ToLower(SetupLogName), strings.ToLower(InstallationFileName), strings.ToLower(RuntimeReceiptName), strings.ToLower(ConfigDirName))
 )
+
+func managedVenvPackage(family string) string {
+	fam := normLower(family)
+	if !engine.Has(fam) {
+		return ""
+	}
+	upd, ok := engine.UpdateSpecOf(fam)
+	if !ok || upd.Strategy != engine.UpdateStrategyManagedVenv {
+		return ""
+	}
+	return upd.VenvPackage
+}
 
 func ptr[T any](v T) *T { return &v }
 func derefOr[T any](p *T, fallback T) T {
@@ -104,7 +116,8 @@ func sanitizeReceiptSourceURL(raw string) string {
 }
 func matchesManagedFamilyDist(distName, family string) bool {
 	fam := normLower(family)
-	return fam == "" || managedVenvFamilies[fam] == "" || strings.ReplaceAll(normLower(distName), "-", "_") == strings.ReplaceAll(fam, "-", "_")
+	pkg := managedVenvPackage(fam)
+	return fam == "" || pkg == "" || strings.ReplaceAll(normLower(distName), "-", "_") == strings.ReplaceAll(pkg, "-", "_")
 }
 func wheelBaseName(wheel string) string {
 	w := strings.TrimSpace(wheel)
@@ -176,7 +189,7 @@ func writeManagedEngineReceipt(installDir string, opts managedEngineReceiptOpts)
 	return target, err
 }
 func findVenvDistInfos(venvDir, family string) []string {
-	pkg := managedVenvFamilies[normLower(family)]
+	pkg := managedVenvPackage(family)
 	if pkg == "" || !isRegularDir(venvDir) {
 		return nil
 	}

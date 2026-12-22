@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/internal/engine"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -25,10 +26,16 @@ import (
 )
 
 const (
-	defaultBenchmarkContextSize      int64 = 8192
-	reasoningSVGDefaultContextSize   int64 = 32768
-	polystrataMinReusableContextSize int64 = 4096
+	defaultBenchmarkContextSize    int64 = 8192
+	reasoningSVGDefaultContextSize int64 = 32768
 )
+
+func engineMinReusableContext(family string) int64 {
+	if ts, ok := engine.TuningSpecOf(family); ok && ts.MinReusableContext > 0 {
+		return ts.MinReusableContext
+	}
+	return defaultBenchmarkContextSize
+}
 
 // --- Refresh Mask & Feedback / Reasoning Mode ---
 
@@ -1720,7 +1727,7 @@ func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel
 	}, func() int64 { return floor })()
 }
 func (s *viewState) minReusableStandaloneContext(family string, modelAsset core.ModelAsset, hasModel bool) int64 {
-	return s.benchmarkDefaultContext(modelAsset, hasModel, pick(inferyard.SupportsRuntimeConfig(family), polystrataMinReusableContextSize, defaultBenchmarkContextSize))
+	return s.benchmarkDefaultContext(modelAsset, hasModel, engineMinReusableContext(family))
 }
 func (s *viewState) reusableStandaloneService(modelName, engineName string) (core.EngineState, bool) {
 	if s == nil || modelName == "" || engineName == "" {
@@ -1728,7 +1735,8 @@ func (s *viewState) reusableStandaloneService(modelName, engineName string) (cor
 	}
 	eng, hasEng := s.findEngineAsset(engineName)
 	family, active := cmp.Or(eng.Family, pick(eng.Kind != "local_installation", "llama-cpp", "")), s.activeStandaloneServices()
-	if !hasEng || family == "mlx-lm" || family == "omlx" || family == "ninfer" || len(active) != 1 {
+	caps, known := engine.CapabilitiesOf(family)
+	if !hasEng || (known && !caps.SupportsServiceReuse) || len(active) != 1 {
 		return core.EngineState{}, false
 	}
 	modelAsset, hasModel := s.findModelAsset(modelName)
@@ -1738,7 +1746,7 @@ func (s *viewState) reusableStandaloneService(modelName, engineName string) (cor
 	}
 	modelMatch := (svc.ModelName != "" && svc.ModelName == modelName) || displayName(svc.Model) == modelName || (hasModel && standaloneServiceMatchesModel(svc, modelAsset))
 	engMatch := svc.EngineName == engineName || (svc.EngineName == "" && cmp.Or(svc.Family, "llama-cpp") == family && (eng.Kind == "local_installation" || eng.Path == "" || svc.Executable == "" || filepath.Base(eng.Path) == filepath.Base(svc.Executable)))
-	effCtx := pick(inferyard.SupportsRuntimeConfig(family) && svc.ContextSize <= 0, polystrataMinReusableContextSize, svc.ContextSize)
+	effCtx := pick(caps.RequiresRuntimeConfig && svc.ContextSize <= 0, engineMinReusableContext(family), svc.ContextSize)
 	if !modelMatch || !engMatch || effCtx < s.minReusableStandaloneContext(family, modelAsset, hasModel) {
 		return core.EngineState{}, false
 	}
@@ -2070,7 +2078,7 @@ func launchSummaryLine(w *viewState) string {
 			"llama-cpp": pick(runtime.GOOS == "darwin", l10n.TR("dashboard.exec.backend_llamacpp_metal"), "llama.cpp"),
 			"mlx-lm":    l10n.TR("dashboard.exec.backend_mlx_metal"), "omlx": l10n.TR("dashboard.exec.backend_omlx_metal"), "": l10n.TR("core.registry.source.local_engine"),
 		}[e.Family], engineFamilyTitle(e.Family, ""), e.Family)
-		if inferyard.SupportsRuntimeConfig(e.Family) {
+		if caps, _ := engine.CapabilitiesOf(e.Family); caps.RequiresRuntimeConfig {
 			return l10n.TRf("dashboard.exec.summary_polystrata_thinking", "backend", backend, "thinking", thinking)
 		}
 	} else {
@@ -2118,18 +2126,25 @@ type localEngineWizardState struct {
 	candidates                                                              []inferyard.DetectedEngine
 }
 
-var (
-	localEngineFamilyOptions = []design.NativeSelectOption[string]{
-		{Value: "strata", Label: "Strata"}, {Value: "polystrata", Label: "PolyStrata"}, {Value: "llama-cpp", Label: "llama.cpp"},
-		{Value: "mlx-lm", Label: "mlx-lm"}, {Value: "omlx", Label: "oMLX"}, {Value: "vllm", Label: "vLLM"},
+var localEngineFamilyOptions = func() []design.NativeSelectOption[string] {
+	var out []design.NativeSelectOption[string]
+	for _, d := range engine.All() {
+		if m := d.Meta(); m.SupportsWizard || (!m.ExternalApp && d.Capabilities().SupportsFormalBenchmark) {
+			out = append(out, design.NativeSelectOption[string]{Value: d.ID(), Label: m.DisplayName})
+		}
 	}
-	dashWizardExecKeys = map[string][2]string{
-		"polystrata": {"engine.wizard.exec.polystrata_label", "engine.wizard.exec.polystrata_desc"},
-		"mlx-lm":     {"engine.wizard.exec.venv_label", "engine.wizard.exec.venv_desc"},
-		"omlx":       {"engine.wizard.exec.venv_label", "engine.wizard.exec.venv_desc"},
-		"vllm":       {"engine.wizard.exec.venv_label", "engine.wizard.exec.venv_desc"},
+	return out
+}()
+
+func wizardExecCopyKeys(family string) [2]string {
+	if upd, ok := engine.UpdateSpecOf(family); ok && upd.Strategy == engine.UpdateStrategyManagedVenv {
+		return [2]string{"engine.wizard.exec.venv_label", "engine.wizard.exec.venv_desc"}
 	}
-)
+	if family == inferyard.PolystrataFamily {
+		return [2]string{"engine.wizard.exec.polystrata_label", "engine.wizard.exec.polystrata_desc"}
+	}
+	return [2]string{"engine.wizard.exec.default_label", "engine.wizard.exec.default_desc"}
+}
 
 func (s *viewState) localEngineWizardView() {
 	type wizKey struct{}
@@ -2193,8 +2208,7 @@ func (s *viewState) localEngineWizardView() {
 				}
 			})
 		})
-		submit, ek := s.withNotify(func() { emitIf(!s.busy && canSubmit(), doSubmit) }), dashWizardExecKeys[w.family]
-		emitIf(ek[0] == "", func() { ek = [2]string{"engine.wizard.exec.default_label", "engine.wizard.exec.default_desc"} })
+		submit, ek := s.withNotify(func() { emitIf(!s.busy && canSubmit(), doSubmit) }), wizardExecCopyKeys(w.family)
 		validatedPathField(s, l10n.TR(ek[0]), l10n.TR(ek[1]), s.browseError(browseExecutable.key, pathError(w.executable)), &w.executable, browseExecutable, submit)
 		collapseReveal("wizard-polystrata-data-dir", inferyard.SupportsDataDir(w.family), t.Space.Rel.Atomic, func() {
 			monoFieldWithSubmit(tr("engine.wizard.polystrata_data_dir"), tr("engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir, submit)

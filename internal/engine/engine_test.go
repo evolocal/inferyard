@@ -73,6 +73,20 @@ func TestBuiltinDriversConformance(t *testing.T) {
 			if !ok {
 				t.Fatalf("driver %q must implement TuningSpecProvider", id)
 			}
+			detector, ok := drv.(DetectionSpecProvider)
+			if !ok {
+				t.Fatalf("driver %q must implement DetectionSpecProvider", id)
+			}
+			if _, ok := drv.(HardwareSpecProvider); !ok {
+				t.Fatalf("driver %q must implement HardwareSpecProvider", id)
+			}
+			det := detector.DetectionSpec()
+			if len(det.CommandPreviewPrefix) == 0 {
+				t.Fatalf("driver %q DetectionSpec.CommandPreviewPrefix must be non-empty", id)
+			}
+			if meta.CatalogSortOrder <= 0 {
+				t.Fatalf("driver %q Meta.CatalogSortOrder must be > 0", id)
+			}
 
 			upd := updater.UpdateSpec()
 			if upd.Strategy == "" || len(upd.UpgradePlatforms) == 0 || (len(upd.GitHubRepos) == 0 && upd.PyPIPackage == "") {

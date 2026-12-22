@@ -16,6 +16,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/timing"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
 
@@ -65,7 +66,6 @@ var (
 	engineDifferences      = []string{"config.engine.family", "config.engine.installation_sha256", "config.engine.startup_args", "identity.runtime_library_hashes"}
 	modelFormatDifferences = []string{"config.model.kind", "config.model.local_path", "config.model.repo", "config.model.revision", "config.model.packing", "config.model.template_sha256"}
 	engineTuningKeys       = []string{"flash_attention", "batch_size", "ubatch_size", "kv_cache_type_k", "kv_cache_type_v", "gpu_layers"}
-	mlxTuningKeys          = []string{"kv_bits", "kv_group_size", "quantized_kv_start", "prefill_step_size", "max_kv_size"}
 	llamaOptionKey         = map[string]string{
 		"-fa": "flash_attention", "--flash-attn": "flash_attention", "-b": "batch_size", "--batch-size": "batch_size",
 		"-ub": "ubatch_size", "--ubatch-size": "ubatch_size", "-ctk": "kv_cache_type_k", "--cache-type-k": "kv_cache_type_k",
@@ -88,7 +88,6 @@ var (
 	localIdentityPaths  = []string{"config.definition", "config.engine.family", "config.engine.installation_sha256", "config.model.kind", "config.model.local_path"}
 	modelCheckKeys      = []string{"repo", "revision", "local_path", "packing", "template_sha256"}
 	engineSideScopeKeys = []string{"model", "engine", "generation", "conditions", "execution", "safety"}
-	structuralColdCache = map[string]string{"mlx-lm": "formal_server_no_prompt_cache_reuse", "omlx": "formal_server_no_prompt_cache_reuse"}
 	engineBlockMetrics  = []engineMetricSpec{
 		{"first_content_ms", "L01", "display_only_first_output_token_not_aligned", false, false},
 		{"first_body_text_ms", "L09", "", false, true},
@@ -189,70 +188,6 @@ func trialWorkload(td *TrialData) (dict, bool) {
 		}
 	}
 	return nil, false
-}
-
-func isSameAssetPair(lf, rf string) bool {
-	return (lf == "mlx-lm" && rf == "omlx") || (lf == "omlx" && rf == "mlx-lm")
-}
-func isCrossFormatPair(lf, rf string) bool {
-	return (lf == "llama-cpp" && strIn(rf, "mlx-lm", "omlx")) || (rf == "llama-cpp" && strIn(lf, "mlx-lm", "omlx"))
-}
-func enginePairBlockers(leftCfg, rightCfg dict) []string {
-	if !evidence.IsLocalConfig(leftCfg) || !evidence.IsLocalConfig(rightCfg) {
-		return []string{"engine_mode_requires_local_profile"}
-	}
-	lf, rf := asMap(leftCfg["engine"])["family"], asMap(rightCfg["engine"])["family"]
-	ls, rs, same := asString(lf), asString(rf), deepEqualJSON(lf, rf)
-	return appendConds(nil,
-		condTag{same, "engine_family_did_not_change"},
-		condTag{!same && !isSameAssetPair(ls, rs) && !isCrossFormatPair(ls, rs), "unsupported_engine_pair"},
-		condTag{isSameAssetPair(ls, rs) && (asString(asMap(leftCfg["model"])["kind"]) != "directory" || asString(asMap(rightCfg["model"])["kind"]) != "directory"), "engine_mode_requires_directory_model"},
-		condTag{true, engineComparisonPending},
-	)
-}
-
-func observeEngineTuningForTrial(td *TrialData, keys []string) (map[string]dict, error) {
-	eng := asMap(td.Config["engine"])
-	family, observed := asString(eng["family"]), map[string]string{}
-	if family == "llama-cpp" {
-		args := stringSlice(eng["startup_args"])
-		for idx, arg := range args {
-			name, inline, hasEq := strings.Cut(arg, "=")
-			if key, ok := llamaOptionKey[name]; ok {
-				if hasEq && inline != "" {
-					observed[key] = inline
-				} else if !hasEq && idx+1 < len(args) {
-					observed[key] = args[idx+1]
-				} else {
-					return nil, &ContractError{Field: "config.engine.startup_args", Reason: key + " without value"}
-				}
-			}
-		}
-	}
-	var obsParams dict
-	if td != nil && td.Evidence != nil {
-		if obs, err := optionalObservation(td.Evidence, "startup_parameters", "pre_idle"); err == nil {
-			obsParams = asMap(obs["parameters"])
-		}
-	}
-	out := make(map[string]dict, len(keys))
-	for _, k := range keys {
-		entry := asMap(obsParams[k])
-		if st := asString(entry["status"]); entry["observed"] != nil || entry["requested"] != nil {
-			row := pick(entry["observed"] != nil,
-				dict{"value": entry["observed"], "source": entry["source"], "missing_reason": nil},
-				dict{"value": nil, "source": nil, "missing_reason": "startup_parameter_unverified", "requested": entry["requested"]},
-			)
-			setIf(row, entry["observed"] != nil && st == "mismatch" && entry["requested"] != nil, "requested", entry["requested"])
-			setIf(row, st != "", "verification", st)
-			out[k] = row
-		} else if family == "llama-cpp" && slices.Contains(engineTuningKeys, k) {
-			out[k] = dict{"value": firstStr(observed[k], "engine_default"), "source": "verified_startup_args", "missing_reason": nil}
-		} else {
-			out[k] = dict{"value": nil, "source": nil, "missing_reason": family + "_load_parameters_not_exposed"}
-		}
-	}
-	return out, nil
 }
 
 func classifyStartupStatus(verified, observed, mismatch, unverified int64) string {
@@ -1109,7 +1044,8 @@ func ComparePairedBlocks(blocks []*TrialData) (map[string]any, error) {
 			}
 			checkCache := func(name string, td *TrialData, row dict) {
 				cached, hasC := strictInt(asMap(row["usage_detail"])["cached_tokens"])
-				structural := structuralColdCache[asString(asMap(td.Config["engine"])["family"])]
+				spec, _ := engine.TuningSpecOf(asString(asMap(td.Config["engine"])["family"]))
+				structural := spec.StructuralColdCacheReason
 				if !hasC && structural != "" {
 					cacheEv[name].add(structural)
 				} else if !hasC || cached > 0 {
@@ -1152,7 +1088,7 @@ func ComparePairedBlocks(blocks []*TrialData) (map[string]any, error) {
 		}
 	}
 	blockers = dedupeStrings(blockers)
-	keys := pick(famL == "mlx-lm" || famR == "mlx-lm", append(slices.Clone(engineTuningKeys), mlxTuningKeys...), engineTuningKeys)
+	keys := compareTuningKeys(families)
 	tL, err1 := observeEngineTuningForTrial(left[0], keys)
 	tR, err2 := observeEngineTuningForTrial(right[0], keys)
 	if err := firstErr(err1, err2); err != nil {

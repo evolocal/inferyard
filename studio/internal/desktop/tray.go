@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	"inferyard/internal/engine"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -466,7 +467,7 @@ func trayServiceCopyEndpoint(st core.EngineState) string {
 }
 
 func trayServiceWebUIURL(st core.EngineState) string {
-	if st.State != "running" || st.WebUIDisabled || st.Family == "mlx-lm" {
+	if st.State != "running" || st.WebUIDisabled {
 		return ""
 	}
 	base, raw := "", strings.TrimSpace(st.Endpoint)
@@ -481,10 +482,13 @@ func trayServiceWebUIURL(st core.EngineState) string {
 			base = u.Scheme + "://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(st.Port))
 		}
 	}
-	if base != "" && st.Family == "omlx" {
-		return strings.TrimRight(base, "/") + "/admin"
+	if base == "" {
+		return ""
 	}
-	return base
+	if strings.TrimSpace(st.Family) == "" {
+		return base
+	}
+	return engine.WebUIURL(st.Family, base, st.WebUIDisabled)
 }
 
 func projectDownloads(tasks []core.DownloadTask) (active, progressPct int, primary string) {

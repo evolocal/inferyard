@@ -12,6 +12,7 @@ import (
 	sy "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/catalog"
+	"inferyard/internal/engine"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -85,7 +86,14 @@ func svcFilterMap[T, U any](in []T, fn func(T) (U, bool)) (out []U) {
 func defaultServiceContextSize(v int64) int64   { return cmp.Or(v, int64(8192)) }
 func nonEmptyOrMissing(v string) string         { return pick(trim(v) == "", "—", v) }
 func roundUIMemoryGB(v float64) float64         { return pick(v <= 0, 0.0, math.Round(v*100)/100) }
-func engineSupportsContextTuning(f string) bool { return !strings.EqualFold(trim(f), "mlx-lm") }
+func engineSupportsContextTuning(f string) bool {
+	caps, ok := engine.CapabilitiesOf(f)
+	return !ok || caps.SupportsContextTuning
+}
+func engineSupportsFormalMode(f string) bool {
+	caps, ok := engine.CapabilitiesOf(f)
+	return ok && caps.SupportsFormalMode
+}
 func applyAccentBorderOverlay(e ui.Element, a sy.Color, r float32) {
 	design.ApplyBorderOverlay(e, 1.5, a, r)
 }
@@ -512,7 +520,8 @@ func (s *viewState) isRecentPresetSelected(p svcSP) bool {
 }
 func (s *viewState) recentPresetTuningChips(family string, preset svcSP) []string {
 	p, fam := core.ParseDrawerRunParams(family, core.StandaloneStartRequest{ExtraArgs: preset.ExtraArgs}), trim(family)
-	kv, conc, gpu := pick(fam == "vllm", p.KVCacheDtype, pick(p.KVCacheType != "f16", p.KVCacheType, "")), cmp.Or(p.MaxNumSeqs, pick(p.OMLXMaxConc != "1", p.OMLXMaxConc, ""), pick(p.ParallelSlots != "1", p.ParallelSlots, "")), fam != "vllm" && fam != "mlx-lm" && fam != "omlx" && preset.GPULayers != nil && *preset.GPULayers >= 0
+	caps, _ := engine.CapabilitiesOf(fam)
+	kv, conc, gpu := pick(fam == "vllm", p.KVCacheDtype, pick(p.KVCacheType != "f16", p.KVCacheType, "")), cmp.Or(p.MaxNumSeqs, pick(p.OMLXMaxConc != "1", p.OMLXMaxConc, ""), pick(p.ParallelSlots != "1", p.ParallelSlots, "")), !caps.DirectoryModel && preset.GPULayers != nil && *preset.GPULayers >= 0
 	chips := appendNonEmpty(nil, pick(kv != "", trf("services.recent.chip.kv", "value", kv), ""), pick(p.TensorParallel != "" && p.TensorParallel != "1", trf("services.recent.chip.tp", "count", p.TensorParallel), ""), pick(p.MaxTokens != "", trf("services.recent.chip.max_tokens", "count", p.MaxTokens), ""), pick(p.OMLXMemGuard != "", trf("services.recent.chip.mem_guard", "value", p.OMLXMemGuard), ""), pick(conc != "", trf("services.recent.chip.parallel", "count", conc), ""), pick(p.OMLXHotCache != "", trf("services.recent.chip.hot_cache", "value", p.OMLXHotCache), ""), pick(p.OMLXNoCache == "on", tr("services.recent.chip.no_cache"), ""), pick(gpu, pick(derefOr(preset.GPULayers) == 0, tr("services.recent.chip.cpu_only"), trf("services.recent.chip.gpu_layers", "count", svcFmt("%d", derefOr(preset.GPULayers)))), ""), pick(p.FlashAttn == "on", tr("common.flash_attn"), ""))
 	return chips[:min(2, len(chips))]
 }

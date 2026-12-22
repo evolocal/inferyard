@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/preparation"
 	"inferyard/internal/store"
@@ -1444,12 +1445,13 @@ type StandaloneStartRequest struct {
 	Formal      bool     `json:"formal,omitempty"`
 }
 
-func buildServicePreset(req StandaloneStartRequest, model, engine, family string, extraArgs []string) ServicePreset {
+func buildServicePreset(req StandaloneStartRequest, model, engName, family string, extraArgs []string) ServicePreset {
+	caps, _ := engine.CapabilitiesOf(family)
 	return ServicePreset{
-		PresetName: strings.TrimSpace(req.PresetName), Model: model, Engine: engine, Port: req.Port,
+		PresetName: strings.TrimSpace(req.PresetName), Model: model, Engine: engName, Port: req.Port,
 		LANAccess: req.LANAccess, ContextSize: req.ContextSize, GPULayers: cloneValPtr(req.GPULayers),
 		Threads: cloneValPtr(req.Threads), ExtraArgs: slices.Clone(extraArgs),
-		Formal: req.Formal && strings.TrimSpace(family) == "mlx-lm", LastStartedAt: now(),
+		Formal: req.Formal && caps.SupportsFormalMode, LastStartedAt: now(),
 	}
 }
 func sanitizeSlugPart(raw string, limit int) string {
@@ -1545,7 +1547,8 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		earlySt, earlyErr = clone(s.orphanedServices[serviceID].state), Err("engine_orphaned")
 	case s.services[serviceID] != nil && isActiveServiceState(s.services[serviceID].state.State):
 		earlySt = clone(s.services[serviceID].state)
-		formalOK := earlySt.Family != "mlx-lm" || len(earlySt.Command) <= 1 || preparation.IsFormalMLXStartupArgs(earlySt.Command[1:]) == req.Formal
+		earlyCaps, _ := engine.CapabilitiesOf(earlySt.Family)
+		formalOK := !earlyCaps.SupportsFormalMode || len(earlySt.Command) <= 1 || preparation.IsFormalMLXStartupArgs(earlySt.Command[1:]) == req.Formal
 		if !(formalOK && earlySt.Candidate == slug && earlySt.LANAccess == req.LANAccess && (req.Port == 0 || req.Port == cmp.Or(earlySt.Port, portFromEndpoint(earlySt.Endpoint)))) {
 			earlyErr = Err("engine_candidate_mismatch")
 		}
@@ -1619,7 +1622,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		WebUIDisabled: slices.ContainsFunc(args, func(a string) bool { return a == "--no-webui" || strings.HasPrefix(a, "--no-webui=") }),
 	}
 	reqApply := req
-	if req.Formal && strings.TrimSpace(st.Family) == "mlx-lm" {
+	if stCaps, _ := engine.CapabilitiesOf(st.Family); req.Formal && stCaps.SupportsFormalMode {
 		cleaned, _ := SanitizeExtraArgs(req.ExtraArgs)
 		formalExtra, fErr := preparation.PrepareFormalMLXExtraArgs(cleaned)
 		if fErr != nil {

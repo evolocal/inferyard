@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"inferyard/internal/catalog"
+	"inferyard/internal/engine"
 	"inferyard/internal/enginecatalog"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/version"
@@ -160,7 +161,10 @@ func BundledCatalogData() (*catalog.RawCatalog, map[string][]catalog.RawEvidence
 	return doc, ev
 }
 func CatalogVariantEngineFamily(v inferyard.ModelCatalogVariant) string {
-	return pickStr(v.PolystrataFamily != "" || v.Engine == "strata-poly", inferyard.PolystrataFamily, v.Engine)
+	if v.PolystrataFamily != "" {
+		return inferyard.PolystrataFamily
+	}
+	return engine.CanonicalID(v.Engine)
 }
 func (ev ModelEvidenceSummary) AtContext(ctx int64) ModelEvidenceSummary {
 	ev.targetContext = ctx
@@ -268,7 +272,7 @@ func catalogEngineEntries() []CatalogEntry {
 			entries = append(entries, ce(rt.ID, tr(rtRef.titleKey), rt.Family, rt.URL, rt.Bytes, rt.SHA256, rt.Version, rt.Platform, cudaPrep))
 		}
 	}
-	for _, famID := range []string{"mlx-lm", "vllm", "omlx"} {
+	for _, famID := range engine.IDsByStrategy(engine.UpdateStrategyManagedVenv) {
 		if _, rel, ok := cat.Track(famID); ok {
 			if b, found := rel.FindBuild("darwin/arm64", ""); found {
 				for _, a := range b.Artifacts {
@@ -389,7 +393,7 @@ func (b EnginePlatformBuild) TotalBytes() (total int64) {
 	return total
 }
 func EngineFamilyHomepageURL(family, name, ver, dist string) string {
-	cat, fid := DefaultEngineCatalog(), strings.ToLower(strings.TrimSpace(family))
+	cat, fid := DefaultEngineCatalog(), engine.CanonicalID(family)
 	fam, ok := cat.FamilyByID(fid)
 	if !ok {
 		fid = version.NormalizeCatalogFamilyID(family, name)
@@ -520,24 +524,28 @@ func DefaultEngineCatalog() *EngineCatalogRegistry {
 	if vllmLinux.ManagedVenv != nil && len(vllmLinux.ManagedVenv.Packages) > 0 {
 		vllmLinuxPkgs = slices.Clone(vllmLinux.ManagedVenv.Packages)
 	}
-	fam := func(id, name, descKey, fmtName, home, rels string, releases ...EngineRelease) EngineCatalogProvider {
-		return StaticEngineProvider{EngineFamilyCatalog{ID: id, Name: name, Description: l10n.TR(descKey), ModelFormat: fmtName, HomepageURL: home, ReleasesURL: rels, SupportsWizard: true, Releases: releases}}
+	fam := func(id, descKey, fmtName, relsOverride string, releases ...EngineRelease) EngineCatalogProvider {
+		var meta engine.Metadata
+		if d, ok := engine.Lookup(id); ok {
+			meta = d.Meta()
+		}
+		return StaticEngineProvider{EngineFamilyCatalog{ID: id, Name: cmp.Or(meta.DisplayName, id), Description: l10n.TR(descKey), ModelFormat: fmtName, HomepageURL: meta.HomepageURL, ReleasesURL: cmp.Or(relsOverride, meta.ReleasesURL), SupportsWizard: true, Releases: releases}}
 	}
-	fam1 := func(id, name, descKey, fmtName, home, rels string, rel enginecatalog.EngineRelease, builds ...EnginePlatformBuild) EngineCatalogProvider {
-		return fam(id, name, descKey, fmtName, home, rels, EngineRelease{ID: rel.ID, Version: rel.Version, Revision: rel.Revision, Distribution: rel.Distribution, Channel: ReleaseChannel(rel.Channel), Recommended: rel.Recommended, ReleaseURL: rel.ReleaseURL, Builds: builds})
+	fam1 := func(id, descKey, fmtName, relsOverride string, rel enginecatalog.EngineRelease, builds ...EnginePlatformBuild) EngineCatalogProvider {
+		return fam(id, descKey, fmtName, relsOverride, EngineRelease{ID: rel.ID, Version: rel.Version, Revision: rel.Revision, Distribution: rel.Distribution, Channel: ReleaseChannel(rel.Channel), Recommended: rel.Recommended, ReleaseURL: rel.ReleaseURL, Builds: builds})
 	}
 	return NewEngineCatalogRegistry(
-		fam1("polystrata", "PolyStrata", "core.engine_catalog.description.polystrata", "gguf", "https://github.com/simplexai-labs/PolyStrata", "https://github.com/simplexai-labs/PolyStrata/releases", psRel, psBuilds...),
-		fam1("strata", "Strata", "core.engine_catalog.description.strata", "strata", "https://github.com/Niko1221/Strata", "https://github.com/Niko1221/Strata/releases", strataRel, strataBuilds...),
-		fam("llama-cpp", "llama.cpp", "core.engine_catalog.description.llama_cpp", "gguf", "https://github.com/ggml-org/llama.cpp", "https://github.com/ggml-org/llama.cpp/releases",
+		fam1("polystrata", "core.engine_catalog.description.polystrata", "gguf", "", psRel, psBuilds...),
+		fam1("strata", "core.engine_catalog.description.strata", "strata", "", strataRel, strataBuilds...),
+		fam("llama-cpp", "core.engine_catalog.description.llama_cpp", "gguf", "",
 			buildLlamaRelease(upLlama, true),
 			EngineRelease{ID: "llama-cpp-upstream-v1.0.0", Version: "v1.0.0", Revision: "v1.0.0", Distribution: "ggml-org", Channel: ReleaseStable, ReleaseURL: v100URL, Builds: rTable("llama-upstream-v1.0.0-", "v1.0.0", v100URL, [5]string{"brew install llama.cpp", "brew install llama.cpp", "irm https://llama.app/install.ps1 | iex", "curl -LsSf https://llama.app/install.sh | sh", "curl -LsSf https://llama.app/install.sh | sh"}, [5]string{"core.engine_catalog.note.homebrew_or_release_register", "core.engine_catalog.note.homebrew_or_release_register", "core.engine_catalog.note.script_or_release_register", "core.engine_catalog.note.script_or_release_register", ""})},
 			EngineRelease{ID: "llama-cpp-upstream-b11146", Version: "b11146", Revision: "b11146-7fe450e19", Distribution: "ggml-org", Channel: ReleaseSnapshot, ReleaseURL: b11146URL, Builds: rTable("llama-upstream-b11146-", "b11146", b11146URL, [5]string{}, [5]string{dlNote, dlNote, "core.engine_catalog.note.gpu_archive_register", dlNote, ""})},
 			buildLlamaRelease(prismLlama, false),
 			buildLlamaRelease(prismWinLlama, false)),
-		fam1("mlx-lm", "mlx-lm", "core.engine_catalog.description.mlx_lm", "directory", "https://github.com/ml-explore/mlx-lm", "https://pypi.org/project/mlx-lm/#history", mlxRel, EnginePlatformBuild{ID: mlxBuild.ID, Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv, Artifacts: mlxArts, ManagedSpec: &EngineManagedVenvSpec{Python: mlxPy, WheelURLs: mlxBuild.WheelURLs(), Packages: extraMLX}, InstallCommand: strings.TrimSpace("uv venv ~/.venvs/mlx-lm --python " + mlxPy + " && uv pip install --python ~/.venvs/mlx-lm/bin/python mlx-lm==" + mlxRel.Version + " mlx==" + cmp.Or(mlxVerMap["runtime-mlx"], provisioning.MLXRuntimeVersion) + " mlx-vlm==" + cmp.Or(mlxVerMap["runtime-mlx-vlm"], provisioning.MLXVLMVersion) + " " + strings.Join(extraMLX, " ")), Note: venvNote}),
-		fam1("omlx", "oMLX", "core.engine_catalog.description.omlx", "directory", "https://github.com/jundot/omlx", "https://github.com/jundot/omlx/releases", omlxRel, EnginePlatformBuild{ID: omlxBuild.ID, Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv, Artifacts: []EngineArtifact{omlxArt}, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", WheelURLs: omlxBuild.WheelURLs()}, InstallCommand: "uv venv ~/.venvs/omlx --python 3.12 && uv pip install --python ~/.venvs/omlx/bin/python " + omlxPrimary.URL, Note: venvNote}),
-		fam1("vllm", "vLLM", "core.engine_catalog.description.vllm", "directory", "https://github.com/vllm-project/vllm", "https://github.com/vllm-project/vllm/releases", vllmRel,
+		fam1("mlx-lm", "core.engine_catalog.description.mlx_lm", "directory", "https://pypi.org/project/mlx-lm/#history", mlxRel, EnginePlatformBuild{ID: mlxBuild.ID, Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv, Artifacts: mlxArts, ManagedSpec: &EngineManagedVenvSpec{Python: mlxPy, WheelURLs: mlxBuild.WheelURLs(), Packages: extraMLX}, InstallCommand: strings.TrimSpace("uv venv ~/.venvs/mlx-lm --python " + mlxPy + " && uv pip install --python ~/.venvs/mlx-lm/bin/python mlx-lm==" + mlxRel.Version + " mlx==" + cmp.Or(mlxVerMap["runtime-mlx"], provisioning.MLXRuntimeVersion) + " mlx-vlm==" + cmp.Or(mlxVerMap["runtime-mlx-vlm"], provisioning.MLXVLMVersion) + " " + strings.Join(extraMLX, " ")), Note: venvNote}),
+		fam1("omlx", "core.engine_catalog.description.omlx", "directory", "", omlxRel, EnginePlatformBuild{ID: omlxBuild.ID, Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv, Artifacts: []EngineArtifact{omlxArt}, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", WheelURLs: omlxBuild.WheelURLs()}, InstallCommand: "uv venv ~/.venvs/omlx --python 3.12 && uv pip install --python ~/.venvs/omlx/bin/python " + omlxPrimary.URL, Note: venvNote}),
+		fam1("vllm", "core.engine_catalog.description.vllm", "directory", "", vllmRel,
 			EnginePlatformBuild{ID: vllmMac.ID, Platform: "darwin/arm64", Variant: vllmMac.Variant, AcquireMode: EngineAcquireManagedVenv, Artifacts: vllmMacArts, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", WheelURLs: vllmMac.WheelURLs()}, InstallCommand: "uv venv ~/.venvs/vllm --python 3.12 && uv pip install --python ~/.venvs/vllm/bin/python " + strings.Join(func() []string {
 				names := make([]string, 0, len(vllmMac.Artifacts))
 				for _, a := range vllmMac.Artifacts {
@@ -547,7 +555,7 @@ func DefaultEngineCatalog() *EngineCatalogRegistry {
 			}(), " "), Note: venvNote},
 			EnginePlatformBuild{ID: vllmLinux.ID, Platform: "linux/amd64", Variant: vllmLinux.Variant, AcquireMode: EngineAcquireManagedVenv, Artifacts: vllmRelArt, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", Packages: vllmLinuxPkgs}, InstallCommand: vllmLinuxCmd},
 			EnginePlatformBuild{ID: "engine-vllm-linux-arm64", Platform: "linux/arm64", Variant: "CUDA / CPU", AcquireMode: EngineAcquireExternalPage, Artifacts: vllmRelArt, InstallCommand: vllmLinuxCmd}),
-		fam1("ninfer", "NInfer", "core.engine_catalog.description.ninfer", "ninfer", "https://github.com/kvmem/kvmem", "https://github.com/kvmem/kvmem/releases", ninferRel, ninferBuilds...),
+		fam1("ninfer", "core.engine_catalog.description.ninfer", "ninfer", "", ninferRel, ninferBuilds...),
 	)
 }
 

@@ -539,7 +539,7 @@ func (v *viewState) swpComboSelection() {
 	for _, eng := range engines {
 		if fam := eng.Family; len(core.SweepAxesForFamily(fam)) > 0 && !seenFam[fam] {
 			seenFam[fam] = true
-			active, r2T, ic := thinking && swpAny(engines, func(e swpEA) bool { return e.Family == fam && cl.engines[e.Name] }), trf("sweep.combo.round2_family", "family", pick(fam == "vllm", "vLLM", starterEngineLabel(fam))), func() { engineIconBox(fam, 20, t.Radius.SM) }
+			active, r2T, ic := thinking && swpAny(engines, func(e swpEA) bool { return e.Family == fam && cl.engines[e.Name] }), trf("sweep.combo.round2_family", "family", starterEngineLabel(fam)), func() { engineIconBox(fam, 20, t.Radius.SM) }
 			swpRev("sweep-combo-r2-"+fam, active, func() {
 				vals, cust := cl.familyState(fam)
 				swpRenderAxisSection("combo-"+fam+"-", r2T, ic, fam, vals, cust, swpMA{}, false)

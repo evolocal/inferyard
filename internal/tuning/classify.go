@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"inferyard/internal/engine"
 )
 
 type LossyClassification struct {
@@ -12,50 +14,26 @@ type LossyClassification struct {
 	Reasons []string `json:"reasons,omitempty"`
 }
 
-type kvRule struct {
-	flags    []string
-	obsKey   string
-	prefix   string
-	lossless []string
-}
-
-var familyKVRules = map[string][]kvRule{
-	"llama-cpp": {
-		{[]string{"-ctk", "--cache-type-k"}, "kv_cache_type_k", "kv_cache_quantized:k=", []string{"f16", "bf16", "f32"}},
-		{[]string{"-ctv", "--cache-type-v"}, "kv_cache_type_v", "kv_cache_quantized:v=", []string{"f16", "bf16", "f32"}},
-	},
-	"vllm":   {{[]string{"--kv-cache-dtype"}, "kv_cache_dtype", "kv_cache_quantized:", []string{"auto", "fp16", "bfloat16", "bf16", "float16", "f16", "f32", "float32"}}},
-	"mlx-lm": {{[]string{"--kv-bits"}, "kv_bits", "mlx_kv_bits:", nil}},
-	"ninfer": {{[]string{"--kv-dtype"}, "kv_dtype", "kv_cache_quantized:", []string{"f16", "fp16", "bf16", "f32"}}},
-}
-
 func ClassifyArgs(family string, extraArgs []string) LossyClassification {
 	return ClassifyObserved(family, extraArgs, nil)
 }
 
 func ClassifyObserved(family string, extraArgs []string, observedParams map[string]any) LossyClassification {
+	spec, ok := engine.TuningSpecOf(engine.CanonicalID(family))
+	if !ok {
+		return LossyClassification{}
+	}
 	var reasons []string
-	for _, rule := range familyKVRules[normalizeFamily(family)] {
-		argVal := lastFlagValue(extraArgs, rule.flags...)
-		for _, raw := range []string{argVal, observedParamValue(observedParams, rule.obsKey)} {
-			if val := strings.ToLower(strings.TrimSpace(raw)); val != "" && !slices.Contains(rule.lossless, val) {
-				reasons = append(reasons, rule.prefix+val)
+	for _, rule := range spec.KVQuantRules {
+		argVal := lastFlagValue(extraArgs, rule.Flags...)
+		for _, raw := range []string{argVal, observedParamValue(observedParams, rule.ObservedKey)} {
+			if val := strings.ToLower(strings.TrimSpace(raw)); val != "" && !slices.Contains(rule.LosslessValues, val) {
+				reasons = append(reasons, rule.ReasonPrefix+val)
 			}
 		}
 	}
 	reasons = sortedUniqueStrings(reasons)
 	return LossyClassification{Lossy: len(reasons) > 0, Reasons: reasons}
-}
-
-func normalizeFamily(family string) string {
-	switch norm := strings.ToLower(strings.TrimSpace(family)); {
-	case norm == "llama-cpp", norm == "llama", norm == "llama.cpp", norm == "llamacpp", norm == "llama_cpp", strings.HasPrefix(norm, "llama-"):
-		return "llama-cpp"
-	case norm == "mlx-lm", norm == "mlx", norm == "mlx_lm":
-		return "mlx-lm"
-	default:
-		return norm
-	}
 }
 
 func lastFlagValue(extraArgs []string, names ...string) string {

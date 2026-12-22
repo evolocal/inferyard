@@ -210,30 +210,48 @@ func validateTuning(eng map[string]any) error {
 	return nil
 }
 
+func configKindToModelFormat(kind string) engine.ModelFormat {
+	if kind == "strata" {
+		return engine.ModelFormatStrataPack
+	}
+	return engine.ModelFormat(kind)
+}
+
+func familySupportsBackend(family, backend string) bool {
+	d, ok := engine.Lookup(family)
+	if !ok {
+		return backend == "metal"
+	}
+	if d.Capabilities().RequiresRuntimeConfig {
+		return true
+	}
+	b := strings.ToLower(strings.TrimSpace(backend))
+	for _, backends := range d.Meta().Platforms {
+		if slices.Contains(backends, b) {
+			return true
+		}
+	}
+	if b == "cpu" {
+		if hw, hasHW := engine.HardwareOf(family); !hasHW || !hw.AppleSiliconOnly {
+			return true
+		}
+	}
+	return false
+}
+
 func validateLocalConfig(cfg map[string]any) error {
 	eng, model, ep, cond, gen := mapAt(cfg, "engine"), mapAt(cfg, "model"), mapAt(cfg, "endpoint"), mapAt(cfg, "conditions"), mapAt(cfg, "generation")
 	family, kind, localPath, backend := strAt(eng, "family"), strAt(model, "kind"), strAt(model, "local_path"), strAt(eng, "backend")
-	isStrata, isDirFam := isStrataFamily(family), family == "mlx-lm" || family == "vllm" || family == "omlx"
-	if caps, ok := engine.CapabilitiesOf(family); ok {
-		isDirFam = caps.DirectoryModel
-	}
-	allowedKind := kind == "gguf"
-	switch {
-	case isDirFam:
-		allowedKind = kind == "directory"
-	case isStrata:
-		allowedKind = kind == "gguf" || kind == "directory" || kind == "strata"
-	case family == "ninfer":
-		allowedKind = kind == "ninfer"
-	}
+	isStrata := isStrataFamily(family)
+	allowedKind := engine.SupportsFormat(family, configKindToModelFormat(kind)) || (isStrata && kind == "directory")
 	_, hasPSPath := eng["polystrata_config_path"]
 	_, hasPSSHA := eng["polystrata_config_sha256"]
 	_, hasBindPath := ep["binding_path"]
 	_, hasBindSHA := ep["binding_sha256"]
-	backendAllowed := isStrata || family == "llama-cpp" || backend == "metal" || ((family == "vllm" || family == "ninfer") && (backend == "cuda" || backend == "cpu"))
-	backendReason := "non-polystrata local profiles require metal backend"
-	if family == "vllm" || family == "ninfer" {
-		backendReason = family + " local profiles require metal, cuda, or cpu backend"
+	backendAllowed := familySupportsBackend(family, backend)
+	backendReason := family + " local profiles require a supported backend"
+	if hw, ok := engine.HardwareOf(family); ok && hw.AppleSiliconOnly {
+		backendReason = "non-polystrata local profiles require metal backend"
 	}
 	return firstErr(
 		runChecks([]contractCheck{

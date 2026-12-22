@@ -32,17 +32,19 @@ const (
 
 // Metadata holds immutable descriptive facts owned by one engine driver.
 type Metadata struct {
-	ID             string
-	DisplayName    string
-	Description    string
-	ModelFormats   []ModelFormat
-	PrimaryFormat  ModelFormat
-	HomepageURL    string
-	ReleasesURL    string
-	EnvRootVar     string // e.g. STRATA_ROOT, POLYSTRATA_ROOT
-	SupportsWizard bool
-	ExternalApp    bool
-	Platforms      map[string][]string // GOOS -> supported backends (metal/cuda/hip/cpu)
+	ID                  string
+	DisplayName         string
+	Description         string
+	ModelFormats        []ModelFormat
+	PrimaryFormat       ModelFormat
+	HomepageURL         string
+	ReleasesURL         string
+	EnvRootVar          string // e.g. STRATA_ROOT, POLYSTRATA_ROOT
+	SupportsWizard      bool
+	ExternalApp         bool
+	CatalogSortOrder    int
+	Platforms           map[string][]string // GOOS -> supported backends (metal/cuda/hip/cpu)
+	BackendDisplayNames map[string]string   // optional backend -> display name override (e.g. metal -> vllm-metal)
 }
 
 // Capabilities declares opt-in runtime and lifecycle behaviors so callers
@@ -54,11 +56,20 @@ type Capabilities struct {
 	SupportsLiveQueue        bool
 	SupportsContextSpeed     bool
 	SupportsExtraArgs        bool
+	SupportsFormalExtraArgs  bool // whether formal benchmark runs accept extra_args
+	SupportsFormalMode       bool // e.g. mlx-lm formal wrapper mode
+	SupportsFormalBenchmark  bool // whether formal benchmark runs are supported
 	SupportsParamTuning      bool
+	SupportsContextTuning    bool
+	SupportsMemoryBarKV      bool // show KV-cache memory bar in Studio param drawer
 	SupportsGracefulUnload   bool
 	SupportsModelPreparation bool
 	SupportsCustomSizing     bool
-	OfflineHubEnv            bool // inject HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE by default
+	SupportsServiceReuse     bool
+	SupportsWebUI            bool
+	WebUIPathSuffix          string // optional path suffix for WebUI URL (e.g. "/admin")
+	RequiresLoopbackHostIP   bool   // inject loopback IPC env (e.g. VLLM_HOST_IP) when non-LAN
+	OfflineHubEnv            bool   // inject HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE by default
 }
 
 // HealthProbeSpec declares how supervisor probes determine engine readiness.
@@ -157,22 +168,68 @@ const (
 // UpdateSpec declares an engine driver's self-contained upgrade contract.
 type UpdateSpec struct {
 	Strategy             UpdateStrategy
-	UpgradePlatforms     []string // e.g. ["darwin/arm64", "linux/amd64", "windows/amd64"]
-	VenvPackage          string   // primary pip package for UpdateStrategyManagedVenv
-	CompanionPackages    []string // e.g. ["mlx-vlm", "tiktoken"]
-	ReleaseDistributions []string // e.g. ["official", "PrismML"] for llama-cpp
-	GitHubRepos          []string // upstream release repos queried for update checks
-	PyPIPackage          string   // upstream PyPI package queried for update checks
-	RequiresInUseGuard   bool     // block in-place upgrade when service is running
+	UpgradePlatforms     []string          // e.g. ["darwin/arm64", "linux/amd64", "windows/amd64"]
+	VenvPackage          string            // primary pip package for UpdateStrategyManagedVenv
+	CompanionPackages    []string          // e.g. ["mlx-vlm", "tiktoken"]
+	MinCompanionVersions map[string]string // e.g. {"mlx-vlm": "0.8.4"}
+	ReleaseDistributions []string          // e.g. ["official", "PrismML"] for llama-cpp
+	GitHubRepos          []string          // upstream release repos queried for update checks
+	PyPIPackage          string            // upstream PyPI package queried for update checks
+	VersionTagPrefix     string            // optional git tag prefix to strip (e.g. "v")
+	RequiresInUseGuard   bool              // block in-place upgrade when service is running
 }
 
-// TuningSpec declares Studio UI tuning metadata owned by each driver.
+// KVQuantRule declares how one CLI flag / observed parameter classifies lossy KV-cache quantization.
+type KVQuantRule struct {
+	Flags          []string
+	ObservedKey    string
+	ReasonPrefix   string
+	LosslessValues []string
+}
+
+// TuningSpec declares Studio UI tuning, sweep, and trial comparison metadata owned by each driver.
 type TuningSpec struct {
-	Supported             bool
-	SectionTitleKey       string // l10n key for tuning card title
-	HideInFormalMode      bool   // e.g. mlx-lm formal benchmark mode
-	MinReusableContext    int64  // 0 uses global default
-	DefaultContextIfUnset int64  // 0 leaves unset
+	Supported                   bool
+	SectionTitleKey             string // l10n key for tuning card title
+	HideInFormalMode            bool   // e.g. mlx-lm formal benchmark mode
+	MinReusableContext          int64  // 0 uses global default
+	DefaultContextIfUnset       int64  // 0 leaves unset
+	SweepMaxContextSize         int64  // 0 means no engine-specific cap
+	StructuralColdCacheReason   string // non-empty when formal server cannot reuse prompt cache
+	KVQuantRules                []KVQuantRule
+	ExtraCompareKeys            []string // additional tuning keys to include in trial comparison
+	SupportsStartupArgsFallback bool     // fall back to parsed startup_args when pre_idle observation is absent
+}
+
+// DetectionSpec declares binary names, install layouts, Python markers, and command previews.
+type DetectionSpec struct {
+	ServeBinaryNames        []string
+	StandardPaths           map[string][]string // GOOS -> candidate paths
+	MacAppBundleRelPath     string              // relative path inside .app bundle on macOS
+	PythonSiteMarkers       []string            // relative paths under site-packages
+	PythonEntrypointModules []string            // python -m <module> entrypoints
+	RewrittenProcessTitles  []string            // setproctitle binary aliases (e.g. omlx-server)
+	AllowsPositionalModel   bool                // accepts positional <model> argument
+	CommandPreviewPrefix    []string            // tokens preceding model/flags in copy-paste previews
+}
+
+// HardwareSpec declares hardware/platform constraints owned by one engine driver.
+type HardwareSpec struct {
+	AppleSiliconOnly       bool
+	MinVRAMMiB             int
+	SupportedGPUSeries     []string
+	SupportsAppleMetalVenv bool
+	DefaultBackend         string
+}
+
+// DetectionSpecProvider exposes a driver's installation and process detection metadata.
+type DetectionSpecProvider interface {
+	DetectionSpec() DetectionSpec
+}
+
+// HardwareSpecProvider exposes a driver's hardware/platform requirements.
+type HardwareSpecProvider interface {
+	HardwareSpec() HardwareSpec
 }
 
 // Driver is the core lifecycle contract implemented by every built-in engine driver.

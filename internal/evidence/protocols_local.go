@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 )
 
 var (
@@ -23,18 +24,14 @@ var (
 	promPrefixRe      = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*`)
 	promSampleRe      = regexp.MustCompile(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?[ \t]+(\S+)(?:[ \t]+(\S+))?$`)
 	promLabelRe       = regexp.MustCompile(`^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\[\\"n])*)"\s*`)
-	strataLoadedRe    = regexp.MustCompile(`^strata:model_loaded(?:\{[^}]*\})?\s+(\S+)(?:\s+\S+)?$`)
-	localVersionPaths = map[string]string{
-		"llama-cpp": "/props", "mlx-lm": "/version", "vllm": "/version",
-		"omlx": "/api/status", "polystrata": "/v1/status", "strata": "/v1/status",
+	strataLoadedRe         = regexp.MustCompile(`^strata:model_loaded(?:\{[^}]*\})?\s+(\S+)(?:\s+\S+)?$`)
+	prefixRequiredMetrics  = map[string][]string{
+		"llamacpp:":   {"llamacpp:requests_processing", "llamacpp:requests_deferred"},
+		"engine_fit:": {"engine_fit:num_requests_running", "engine_fit:num_requests_waiting", "engine_fit:poisoned"},
+		"vllm:":       {"vllm:num_requests_running", "vllm:num_requests_waiting"},
 	}
-	localRequiredMetrics = map[string][]string{
-		"llama-cpp": {"llamacpp:requests_processing", "llamacpp:requests_deferred"},
-		"mlx-lm":    {"engine_fit:num_requests_running", "engine_fit:num_requests_waiting", "engine_fit:poisoned"},
-		"vllm":      {"vllm:num_requests_running", "vllm:num_requests_waiting"},
-	}
-	localOptionalMetrics = map[string][]string{"vllm": {"vllm:num_requests_swapped"}}
-	localBindKeys        = []string{"schema_version", "definition", "installation_sha256", "service"}
+	prefixOptionalMetrics = map[string][]string{"vllm:": {"vllm:num_requests_swapped"}}
+	localBindKeys         = []string{"schema_version", "definition", "installation_sha256", "service"}
 	localSvcKeys         = []string{"pid", "start_ticks", "origin", "address", "port", "executable_sha256", "argv_sha256", "cwd_sha256", "listener_inode", "listener_identity", "listener_source", "model_binding", "workers"}
 	localWorkerKeys      = []string{"pid", "parent_pid", "start_ticks", "executable_sha256", "argv_sha256", "cwd_sha256"}
 	localSnapKeys        = []string{"definition", "family", "served_model", "binding", "source", "raw_metrics", "observation", "client_uncertain", "missing_reason"}
@@ -124,19 +121,42 @@ func parseEndpointJSON(eps map[string]any, key string) (map[string]any, error) {
 	return nil, NewEvidenceError("local_engine_queue_evidence_invalid")
 }
 
+func localVersionPath(family string) string {
+	if proto, ok := engine.ProtocolOf(family); ok {
+		return proto.VersionPath
+	}
+	return ""
+}
+
+func localMetricsForFamily(family string) ([]string, []string, bool) {
+	proto, ok := engine.ProtocolOf(family)
+	if !ok {
+		return nil, nil, false
+	}
+	for _, prefix := range proto.Queue.MetricPrefixes {
+		if req, found := prefixRequiredMetrics[prefix]; found {
+			return req, prefixOptionalMetrics[prefix], true
+		}
+	}
+	return nil, nil, false
+}
+
 func ParseLocalService(family string, payload, config, health map[string]any, expectedPID *int64) (map[string]any, error) {
 	served := strAt(mapAt(config, "engine"), "served_model")
 	expectedCtx, _ := asInt64(mapAt(config, "conditions")["context_size"])
 	inv := NewEvidenceError("local_engine_queue_evidence_invalid")
+	proto, _ := engine.ProtocolOf(family)
+	caps, _ := engine.CapabilitiesOf(family)
 	mk := func(eng, ver string) map[string]any {
-		return map[string]any{"engine": eng, "version": ver, "served_model": served, "version_source": localVersionPaths[family]}
+		return map[string]any{"engine": eng, "version": ver, "served_model": served, "version_source": proto.VersionPath}
 	}
 	switch {
-	case isEvidenceRuntimeConfigFamily(family):
+	case caps.RequiresRuntimeConfig:
+		expectedSvc := proto.Health.RequireJSONFields["service"]
 		hc, hcOk := asInt64(health["max_context"])
-		if health["service"] != "strata" || health["loaded"] != true || (health["model"] != nil && health["model"] != served) ||
+		if health["service"] != expectedSvc || health["loaded"] != true || (health["model"] != nil && health["model"] != served) ||
 			(health["max_context"] != nil && (!hcOk || hc != expectedCtx)) ||
-			payload["service"] != "strata" || payload["model"] != served || (payload["loaded"] != nil && payload["loaded"] != true) {
+			payload["service"] != expectedSvc || payload["model"] != served || (payload["loaded"] != nil && payload["loaded"] != true) {
 			return nil, inv
 		}
 		ctxMap, reportedCtx := mapAt(payload, "context"), int64(0)
@@ -151,19 +171,19 @@ func ParseLocalService(family string, payload, config, health map[string]any, ex
 			out["max_context"] = reportedCtx
 			return out, nil
 		}
-	case family == "omlx":
+	case proto.Queue.UsesJSONStatus:
 		ver := strings.TrimSpace(strAt(payload, "version"))
 		pid, pidOk := asInt64(health["pid"])
 		if health["status"] == "healthy" && payload["status"] == "ok" && omlxVerRe.MatchString(ver) && (expectedPID == nil || (pidOk && pid == *expectedPID)) {
-			return mk("omlx", ver), nil
+			return mk(family, ver), nil
 		}
-	case family == "llama-cpp":
+	case proto.VersionPath == "/props":
 		if ver := strAt(payload, "build_info"); llamaBuildRe.MatchString(ver) {
 			return mk(family, ver), nil
 		}
 	default:
 		ml, mlOk := asInt64(payload["max_model_len"])
-		if family == "mlx-lm" && (payload["local_engine_protocol"] != "mlx-lm-formal.v1" || payload["synthetic"] != false || !mlOk || ml != expectedCtx) {
+		if caps.SupportsFormalMode && (payload["local_engine_protocol"] != "mlx-lm-formal.v1" || payload["synthetic"] != false || !mlOk || ml != expectedCtx) {
 			return nil, inv
 		}
 		if ver := strAt(payload, "version"); semverRe.MatchString(ver) {
@@ -175,11 +195,11 @@ func ParseLocalService(family string, payload, config, health map[string]any, ex
 
 func ParseLocalIdleMetrics(engineName, text string) (map[string]any, error) {
 	inv := NewEvidenceError("local_engine_queue_evidence_invalid")
-	req, ok := localRequiredMetrics[engineName]
+	req, opt, ok := localMetricsForFamily(engineName)
 	if !ok {
 		return nil, inv
 	}
-	relevant := append(append([]string(nil), req...), localOptionalMetrics[engineName]...)
+	relevant := append(append([]string(nil), req...), opt...)
 	byMetric := make(map[string]map[string]map[string]any, len(relevant))
 	for _, n := range relevant {
 		byMetric[n] = map[string]map[string]any{}
@@ -236,8 +256,10 @@ func ParseLocalIdleMetrics(engineName, text string) (map[string]any, error) {
 
 func VerifyLocalQueue(family, _ string, rawMetrics *string, observation map[string]any) (map[string]any, error) {
 	inv := NewEvidenceError("local_engine_queue_evidence_invalid")
+	proto, _ := engine.ProtocolOf(family)
+	caps, _ := engine.CapabilitiesOf(family)
 	switch {
-	case family == "omlx":
+	case proto.Queue.UsesJSONStatus:
 		a, aOk := asNonNegInt(observation["active_requests"])
 		w, wOk := asNonNegInt(observation["waiting_requests"])
 		l, lOk := asNonNegInt(observation["models_loading"])
@@ -245,7 +267,7 @@ func VerifyLocalQueue(family, _ string, rawMetrics *string, observation map[stri
 			return nil, inv
 		}
 		return map[string]any{"idle": a == 0 && w == 0 && l == 0, "active_requests": a, "waiting_requests": w, "models_loading": l}, nil
-	case isEvidenceRuntimeConfigFamily(family):
+	case caps.RequiresRuntimeConfig:
 		if rawMetrics != nil {
 			for _, line := range strings.Split(*rawMetrics, "\n") {
 				if m := strataLoadedRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
@@ -254,7 +276,7 @@ func VerifyLocalQueue(family, _ string, rawMetrics *string, observation map[stri
 					}
 				}
 			}
-			return ParseLocalIdleMetrics("llama-cpp", *rawMetrics)
+			return ParseLocalIdleMetrics(family, *rawMetrics)
 		}
 		busy, bOk := observation["busy"].(bool)
 		queued, qOk := asNonNegInt(observation["queued"])
@@ -277,6 +299,8 @@ func verifyLocalBoundService(trial *TrialEvidence, config map[string]any) (map[s
 	svc, bErr := ValidateLocalBinding(binding, config)
 	eng, epCfg := mapAt(config, "engine"), mapAt(config, "endpoint")
 	family, served, inst := strAt(eng, "family"), strAt(eng, "served_model"), mapAt(rtMap, "installation")
+	caps, _ := engine.CapabilitiesOf(family)
+	proto, _ := engine.ProtocolOf(family)
 	startupArgs, argsOk := stringSliceField(eng, "startup_args")
 	argvBytes := []byte(strings.Join(append([]string{strAt(inst, "executable")}, startupArgs...), "\x00") + "\x00")
 	rtRaw, e1 := canonicaljson.MarshalCompact(rtMap)
@@ -284,7 +308,7 @@ func verifyLocalBoundService(trial *TrialEvidence, config map[string]any) (map[s
 	if firstErr(err, bErr, e1, e2) != nil || rtMap == nil || binding == nil || !argsOk || inst["family"] != family ||
 		SHA256Bytes(rtRaw) != eng["installation_sha256"] || SHA256Bytes(bRaw) != epCfg["binding_sha256"] ||
 		svc["argv_sha256"] != SHA256Bytes(argvBytes) || svc["cwd_sha256"] != SHA256Bytes([]byte(strAt(eng, "working_directory"))) ||
-		(family == "mlx-lm" && ValidateFormalMLXStartupFlags(startupArgs) != nil) {
+		(caps.SupportsFormalMode && ValidateFormalMLXStartupFlags(startupArgs) != nil) {
 		return nil, inv
 	}
 	capObs, err := trial.Observation("engine_capabilities", "", "")
@@ -295,16 +319,16 @@ func verifyLocalBoundService(trial *TrialEvidence, config map[string]any) (map[s
 		return nil, NewEvidenceError("local_engine_capability_binding_mismatch")
 	}
 	eps := mapAt(capObs, "endpoints")
-	payload, err := parseEndpointJSON(eps, localVersionPaths[family])
+	payload, err := parseEndpointJSON(eps, localVersionPath(family))
 	var health map[string]any
-	if err == nil && (isEvidenceRuntimeConfigFamily(family) || family == "omlx") {
+	if err == nil && proto.Health.StatusEndpoint != "" {
 		health, err = parseEndpointJSON(eps, "/health")
 	}
 	if err != nil {
 		return nil, err
 	}
 	var expPID *int64
-	if family == "omlx" {
+	if proto.Queue.UsesJSONStatus {
 		pid, _ := asInt64(svc["pid"])
 		expPID = &pid
 		body, err := parseEndpointJSON(eps, "/v1/models/status")

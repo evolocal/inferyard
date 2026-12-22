@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -123,7 +124,7 @@ func messageFor(event core.Event) (Message, bool) {
 		case "engine_update":
 			return Message{l10n.TR("notif.engine_update." + t.State + ".title"), l10n.TRf("notif.engine_update."+t.State+".body", "target", firstNonEmpty(t.DisplayName, t.OutName, l10n.TR("desktop.notif.download.kind_engine")))}, true
 		case "polystrata":
-			return Message{l10n.TR("desktop.notif.download.polystrata." + t.State + ".title"), l10n.TRf("desktop.notif.download.polystrata."+t.State+".body", "label", firstNonEmpty(t.DisplayName, "PolyStrata"))}, true
+			return Message{l10n.TR("desktop.notif.download.polystrata." + t.State + ".title"), l10n.TRf("desktop.notif.download.polystrata."+t.State+".body", "label", firstNonEmpty(t.DisplayName, engine.DisplayName(t.Kind)))}, true
 		default:
 			kind := l10n.TR("desktop.notif.download.kind_model")
 			if core.IsEngineDownloadKind(t.Kind) {

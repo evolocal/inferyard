@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+
+	"inferyard/internal/engine"
 )
 
 var (
@@ -177,24 +180,48 @@ func CompareEngineVersions(installed, latest string) (int, bool) {
 }
 
 func NormalizeCatalogFamilyID(candidates ...string) string {
+	type tokenEntry struct {
+		token string
+		id    string
+	}
+	var tokens []tokenEntry
 	for _, raw := range candidates {
-		lower := strings.ToLower(strings.TrimSpace(raw))
-		switch {
-		case lower == "":
-		case strings.Contains(lower, "llama"):
-			return "llama-cpp"
-		case strings.Contains(lower, "polystrata"):
-			return "polystrata"
-		case strings.Contains(lower, "strata"):
-			return "strata"
-		case strings.Contains(lower, "omlx"):
-			return "omlx"
-		case strings.Contains(lower, "mlx"):
-			return "mlx-lm"
-		case strings.Contains(lower, "vllm"):
-			return "vllm"
-		case strings.Contains(lower, "ninfer"):
-			return "ninfer"
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if d, ok := engine.Lookup(trimmed); ok {
+			return d.ID()
+		}
+		if fam, ok := engine.InferFamilyFromBinary(trimmed); ok {
+			return fam
+		}
+		if tokens == nil {
+			for _, d := range engine.All() {
+				id := d.ID()
+				add := func(s string) {
+					if t := strings.ToLower(strings.TrimSpace(s)); t != "" {
+						tokens = append(tokens, tokenEntry{token: t, id: id})
+					}
+				}
+				add(id)
+				add(d.Meta().DisplayName)
+				for _, a := range d.Aliases() {
+					add(a)
+				}
+			}
+			slices.SortStableFunc(tokens, func(a, b tokenEntry) int {
+				if len(a.token) != len(b.token) {
+					return len(b.token) - len(a.token)
+				}
+				return strings.Compare(a.token, b.token)
+			})
+		}
+		lower := strings.ToLower(trimmed)
+		for _, tok := range tokens {
+			if strings.Contains(lower, tok.token) {
+				return tok.id
+			}
 		}
 	}
 	return ""

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
@@ -28,7 +29,7 @@ const (
 
 var (
 	SkipDirectories     = stringSet("venv", "env", "node_modules", "site-packages", "__pycache__")
-	EngineBinaryNames   = stringSet("llama-server", "llama-server.exe", "ninfer-kvmem-server", "ninfer-kvmem-server.exe", "ninfer-serve", "ninfer-serve.exe")
+	EngineBinaryNames   = buildDirectEngineBinaryNames()
 	errInvalidAssetScan = errors.New("invalid asset scan result")
 	errRootNotDirectory = errors.New("not a directory")
 	releaseTagRE        = regexp.MustCompile(`(?i)/releases/download/([^/?#]+)/`)
@@ -46,8 +47,19 @@ var (
 		{"sycl", regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(sycl)(?:$|[^a-z0-9])`)},
 		{"cpu", regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(cpu)(?:$|[^a-z0-9])`)},
 	}
-	venvPackageByFamily = map[string]string{"mlx-lm": "mlx-lm", "vllm": "vllm", "omlx": "omlx"}
 )
+
+func buildDirectEngineBinaryNames() map[string]bool {
+	out := stringSet("ninfer-kvmem-server", "ninfer-kvmem-server.exe")
+	for _, id := range engine.IDsByStrategy(engine.UpdateStrategyDirectBinary) {
+		if det, ok := engine.DetectionOf(id); ok {
+			for _, name := range det.ServeBinaryNames {
+				out[strings.ToLower(name)] = true
+			}
+		}
+	}
+	return out
+}
 
 type (
 	ScanAssetsOptions struct {
@@ -564,10 +576,11 @@ func venvSiteDirs(venvDir string) []string {
 	return sites
 }
 func readVenvPackageVersion(venvDir, family string) string {
-	pkg := venvPackageByFamily[strings.ToLower(strings.TrimSpace(family))]
-	if pkg == "" || !isDirNoSymlink(venvDir) {
+	upd, ok := engine.UpdateSpecOf(family)
+	if !ok || upd.Strategy != engine.UpdateStrategyManagedVenv || upd.VenvPackage == "" || !isDirNoSymlink(venvDir) {
 		return ""
 	}
+	pkg := upd.VenvPackage
 	pUnder, pDash := strings.ReplaceAll(pkg, "-", "_")+"-", pkg+"-"
 	for _, site := range venvSiteDirs(venvDir) {
 		entries, _ := os.ReadDir(site)
@@ -599,7 +612,8 @@ func envRootForPython(executable string) string {
 }
 func vllmInstallationBackend(instDir string, instDoc map[string]any, family string) string {
 	exe := strings.TrimSpace(asString(instDoc["executable"]))
-	if family != "vllm" || PlatformName() != "Darwin" || exe == "" {
+	hw, okHW := engine.HardwareOf(family)
+	if !okHW || !hw.SupportsAppleMetalVenv || PlatformName() != "Darwin" || exe == "" {
 		return ""
 	}
 	if !filepath.IsAbs(exe) {
@@ -627,9 +641,22 @@ func vllmInstallationBackend(instDir string, instDoc map[string]any, family stri
 			return "metal"
 		}
 	}
-	for _, site := range sites {
-		if slices.ContainsFunc([]string{"vllm/entrypoints/openai/api_server.py", "vllm/entrypoints/openai/api_server/__init__.py", "vllm/__init__.py"}, func(rel string) bool { return fileio.IsRegularFile(filepath.Join(site, filepath.FromSlash(rel))) }) {
-			return "cpu"
+	if det, ok := engine.DetectionOf(family); ok {
+		for _, site := range sites {
+			for _, marker := range det.PythonSiteMarkers {
+				if fileio.IsRegularFile(filepath.Join(site, filepath.FromSlash(marker))) {
+					return "cpu"
+				}
+				if strings.HasSuffix(marker, ".py") {
+					stem := strings.TrimSuffix(marker, ".py")
+					if fileio.IsRegularFile(filepath.Join(site, filepath.FromSlash(stem), "__init__.py")) {
+						return "cpu"
+					}
+					if top, _, hasSlash := strings.Cut(marker, "/"); hasSlash && fileio.IsRegularFile(filepath.Join(site, top, "__init__.py")) {
+						return "cpu"
+					}
+				}
+			}
 		}
 	}
 	return ""
@@ -645,8 +672,10 @@ func applyBinaryEngineMeta(eng *ScannedEngine, binaryPath, entryPath, receiptPat
 			managedDoc = readManagedEngineReceipt(parent)
 		}
 	}
-	binLow := strings.ToLower(pathBaseName(binaryPath))
-	inferred := pick(strings.HasPrefix(binLow, "llama-server"), "llama-cpp", pick(strings.HasPrefix(binLow, "ninfer-"), "ninfer", ""))
+	inferred, ok := engine.InferFamilyFromBinary(binaryPath)
+	if !ok && strings.HasPrefix(strings.ToLower(pathBaseName(binaryPath)), "ninfer-") {
+		inferred = "ninfer"
+	}
 	family := strings.TrimSpace(firstTruthyStr(receiptDoc["family"], managedDoc["family"], prepareDoc["family"], inferred))
 	var common []string
 	for _, m := range asMapSlice(receiptDoc["archives"]) {
@@ -817,7 +846,8 @@ func sortScannedEngines(list []ScannedEngine) {
 }
 func annotateScannedEnginePackages(list []ScannedEngine) {
 	for i := range list {
-		if !strings.EqualFold(strings.TrimSpace(list[i].Family), "mlx-lm") {
+		upd, ok := engine.UpdateSpecOf(list[i].Family)
+		if !ok || len(upd.CompanionPackages) == 0 {
 			continue
 		}
 		var venvDir string
@@ -852,7 +882,7 @@ func annotateScannedEnginePackages(list []ScannedEngine) {
 			continue
 		}
 		pkgs := map[string]string{}
-		for _, pkg := range []string{"mlx-vlm", "tiktoken"} {
+		for _, pkg := range upd.CompanionPackages {
 			if ver := engines.VenvPackageVersion(venvDir, pkg); ver != "" {
 				pkgs[pkg] = ver
 			}

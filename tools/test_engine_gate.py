@@ -495,5 +495,97 @@ class TestDiscoverAndPromote(unittest.TestCase):
             with patch.object(contract_stages, "run_cli", side_effect=_fake_cli):
                 contract_stages.prepare_benchmark_candidate(by_t["omlx"], inferyard_bin=Path("/bin/iy"), executable=Path("/bin/py"), inst_path=cfg, engine_dir=root, model_path=root / "m", port=18080, work_dir=root / "o", iso_env={})
             self.assertNotIn("--served-model", next(c for c in seen_cmds if c[1:3] == ["config", "create"]))
+
+    def test_driver_manifest_loading_and_custom_engine_decoupling(self) -> None:
+        from engine_gate.contract_stages import discover_executable
+        from engine_gate.manifest import (
+            driver_manifest_override,
+            load_driver_manifest,
+            resolve_builds_for_host,
+        )
+        from engine_gate.models import DriverManifest, EngineFamilySpec
+
+        # 1) load_driver_manifest parses live `engine list --json` output and falls back on non-zero exit
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_cli = _write_exec_script(
+                root / "fake_list_cli.py",
+                """
+                import json, sys
+                if sys.argv[1:4] == ["engine", "list", "--json"]:
+                    print(json.dumps([{
+                        "id": "custom-bin",
+                        "display_name": "CustomBin",
+                        "primary_format": "gguf",
+                        "update_strategy": "direct_binary",
+                        "serve_binary_names": ["custom-server"],
+                        "version_tag_prefix": "v",
+                        "min_vram_mib": 12000,
+                        "supported_gpu_series": ["rtx40", "rtx50"]
+                    }]))
+                    sys.exit(0)
+                sys.exit(2)
+                """,
+            )
+            loaded = load_driver_manifest(fake_cli, strict=True, activate=False)
+            self.assertIn("custom-bin", loaded)
+            dm = loaded["custom-bin"]
+            self.assertEqual(dm.update_strategy, "direct_binary")
+            self.assertEqual(dm.serve_binary_names, ("custom-server",))
+            self.assertEqual(dm.rtx_series_set(), frozenset({"40", "50"}))
+            self.assertEqual(dm.min_vram_mib, 12000)
+
+            failing_cli = _write_exec_script(root / "fail_cli.py", "import sys\nsys.exit(2)\n")
+            fallback = load_driver_manifest(failing_cli, strict=False, activate=False)
+            self.assertIn("llama-cpp", fallback)
+
+            # 2) A brand-new engine family works through planning, prepare, hardware gating,
+            # and executable discovery purely via DriverManifest without hardcoded family checks.
+            custom_dm = DriverManifest(
+                id="custom-bin",
+                display_name="CustomBin",
+                primary_format="gguf",
+                update_strategy="direct_binary",
+                serve_binary_names=("custom-server",),
+                min_vram_mib=12000,
+                supported_gpu_series=("rtx40", "rtx50"),
+            )
+            base_rel = self.base_catalog.get_track("llama-cpp-upstream")
+            cuda_build = next(b for b in base_rel.builds if b.backend == "cuda")
+            custom_build = replace(cuda_build, id="custom-bin-cuda-40", gpu_series="40")
+            custom_rel = replace(
+                base_rel,
+                family="custom-bin",
+                track="custom-bin",
+                id="custom-bin-1.0",
+                verification=VerificationSpec("pending", "2026-12-22T00:00:00Z", ("linux/amd64:cuda",), (), ()),
+                builds=(custom_build,),
+            )
+            custom_cat = replace(
+                self.base_catalog,
+                engines={
+                    "custom-bin": EngineFamilySpec("custom-bin", "CustomBin", "gguf", "https://example.com", "https://example.com/r", (custom_rel,)),
+                },
+            )
+            with driver_manifest_override({"custom-bin": custom_dm}):
+                low_vram_host = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4060", vram=8192, rtx="40")
+                self.assertEqual(resolve_builds_for_host(custom_rel, low_vram_host), [])
+
+                good_host = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+                plans, skipped = plan_track_runs(custom_cat, good_host)
+                self.assertEqual(skipped, [])
+                self.assertEqual(len(plans), 1)
+                plan = plans[0]
+                cmd = build_prepare_command(custom_cat, plan, inferyard_bin=Path("/bin/iy"), engine_dir=root / "eng", data_dir=root / "data")
+                self.assertEqual(cmd[1:3], ["engine", "prepare"])
+
+                eng_dir = root / "eng"
+                eng_dir.mkdir()
+                srv = eng_dir / "custom-server"
+                srv.write_text("#!/bin/sh\n", encoding="utf-8")
+                exe, _, _ = discover_executable(plan, {}, eng_dir)
+                self.assertEqual(exe, srv)
+
+
 if __name__ == "__main__":
     unittest.main()

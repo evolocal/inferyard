@@ -249,7 +249,7 @@ func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunc
 	engAsset, engFound := s.resolveInstalledEngineAssetForRecipe(target.Engine)
 	engineName := cmp.Or(engAsset.Name, target.Engine)
 	family := cmp.Or(engAsset.Family, s.serviceParamsEngineFamily(engineName))
-	formal := target.Formal && (family == "" || family == "mlx-lm")
+	formal := target.Formal && (family == "" || engineSupportsFormalMode(family))
 	extraArgs := slices.Clone(target.ExtraArgs)
 	if cleaned, err := preparation.SanitizeExtraArgs(extraArgs); err == nil {
 		extraArgs = cleaned

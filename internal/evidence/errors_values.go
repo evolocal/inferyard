@@ -318,13 +318,11 @@ func deepCopyMap(m map[string]any) map[string]any {
 }
 
 func isEvidenceLocalFamily(f string) bool {
-	return engine.Has(f) || f == "llama-cpp" || f == "mlx-lm" || f == "vllm" || f == "omlx" || f == "polystrata" || f == "strata" || f == "ninfer"
+	return engine.Has(f)
 }
 func isEvidenceRuntimeConfigFamily(f string) bool {
-	if caps, ok := engine.CapabilitiesOf(f); ok {
-		return caps.RequiresRuntimeConfig
-	}
-	return f == "polystrata" || f == "strata"
+	caps, ok := engine.CapabilitiesOf(f)
+	return ok && caps.RequiresRuntimeConfig
 }
 func evidenceUsesReasoningEffort(f string) bool {
 	if proto, ok := engine.ProtocolOf(f); ok {
@@ -495,7 +493,8 @@ func PromptCacheDisabled(config map[string]any) bool {
 }
 
 func FormatLocalListenerIdentity(system, family, address string, port, ownerPID int, rawListenerID string) (string, string) {
-	if strings.EqualFold(system, "darwin") || (!isEvidenceRuntimeConfigFamily(family) && family != "llama-cpp" && family != "vllm") {
+	hw, ok := engine.HardwareOf(family)
+	if strings.EqualFold(system, "darwin") || !ok || hw.AppleSiliconOnly {
 		return "lsof:TCP:LISTEN:pid", fmt.Sprintf("macos:tcp:%s:%d:pid:%d", address, port, ownerPID)
 	}
 	return "psutil:TCP:LISTEN:pid", rawListenerID

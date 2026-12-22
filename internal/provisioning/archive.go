@@ -36,7 +36,7 @@ const zipModeMask, zipModeReg, zipModeDir = 0o170000, 0o100000, 0o040000
 
 var (
 	winReservedDeviceRE     = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|COM[1-9\x{00b9}\x{00b2}\x{00b3}]|LPT[1-9\x{00b9}\x{00b2}\x{00b3}])(?:\..*)?$`)
-	ninferBinaryNames       = stringSet("ninfer-kvmem-server", "ninfer-kvmem-server.exe", "ninfer-serve", "ninfer-serve.exe")
+	ninferLegacyBinaryNames = stringSet("ninfer-kvmem-server", "ninfer-kvmem-server.exe")
 	engineReservedBasenames = stringSet("engine-prepare.json", "runtime-receipt.json", ".inferyard-managed-engine.json")
 )
 

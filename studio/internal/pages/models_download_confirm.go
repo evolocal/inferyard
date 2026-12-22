@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
@@ -458,6 +459,6 @@ func (s *viewState) resolveModelDownloadPlan(intent modelDownloadIntent) modelDo
 		mdlWhen(kind == modelDownloadInstallEngine, func() { plan.Family, plan.Release, plan.Build = c.Family, c.Release, c.Build })
 		return plan
 	}
-	plan.EngineLabel = cmp.Or(pick(needsMLXVLM, "mlx-lm", ""), pick(pref != "", engineFamilyTitle(pref, pref), ""), map[string]string{"gguf": pick(core.IsPrismOnlyGGUF(model), l10n.TR("downloads.engine.label.llama_prismml"), "llama.cpp"), "strata_pack": engineFamilyTitle(cmp.Or(model.PackFamily, inferyard.PolystrataFamily), "PolyStrata"), "ninfer": "NInfer", "directory": pick(model.QuantFormat == "mlx", "mlx-lm", "vLLM")}[model.Format], l10n.TR("common.engine"))
+	plan.EngineLabel = cmp.Or(pick(needsMLXVLM, engine.DisplayName("mlx-lm"), ""), pick(pref != "", engineFamilyTitle(pref, pref), ""), map[string]string{"gguf": pick(core.IsPrismOnlyGGUF(model), l10n.TR("downloads.engine.label.llama_prismml"), engine.DisplayName("llama-cpp")), "strata_pack": engineFamilyTitle(cmp.Or(model.PackFamily, inferyard.PolystrataFamily), engine.DisplayName(inferyard.PolystrataFamily)), "ninfer": engine.DisplayName("ninfer"), "directory": pick(model.QuantFormat == "mlx", engine.DisplayName("mlx-lm"), engine.DisplayName("vllm"))}[model.Format], l10n.TR("common.engine"))
 	return plan
 }

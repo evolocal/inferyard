@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
@@ -209,7 +210,7 @@ func (e *NodeTrialExecutor) RunTrial(ctx context.Context, jobDir string, params 
 	}
 
 	if reusedEP == nil {
-		if fam := resolveEngineFamily(params); fam != "mlx-lm" && fam != "omlx" {
+		if caps, ok := engine.CapabilitiesOf(resolveEngineFamily(params)); !ok || caps.SupportsServiceReuse {
 			opsDir := filepath.Join(jobDir, "ops")
 			for _, dir := range []string{filepath.Join(opsDir, "candidates"), filepath.Join(opsDir, "bound"), filepath.Join(jobDir, "results")} {
 				if err := os.MkdirAll(dir, 0o755); err != nil {

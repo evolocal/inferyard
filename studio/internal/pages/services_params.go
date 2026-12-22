@@ -11,12 +11,12 @@ import (
 	sy "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/config"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/preparation"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -85,7 +85,7 @@ func (s *viewState) svcCompatModels(en string) []svcMA {
 	return keepWhere(s.activeRegistry().Models, func(m svcMA) bool { return m.Available && (!ok || s.compatibleStandaloneEngine(m, eng)) })
 }
 func svcFormalMLX(fam string, f bool, ex []string) (bool, []string) {
-	ok := f && fam == "mlx-lm"
+	ok := f && engineSupportsFormalMode(fam)
 	return ok, pick(ok, func() []string { return preparation.StripFormalMLXStandaloneArgs(ex) }, func() []string { return ex })()
 }
 func (s *viewState) serviceParamsEngineFamily(en string) string {
@@ -133,7 +133,7 @@ func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
 	ps := s.lookupServicePresets(mn, en)
 	setIf(&rp, rp == 0 && st.Origin != core.EngineOriginStandalone && len(ps) > 0, orDefault(ps, func(p svcSP) bool { return trim(p.PresetName) == "" }).Port)
 	p, hit := findOne(ps, func(p svcSP) bool { return pn == "" && presetMatchesServiceState(p, st, rp) })
-	s.openServiceParamsDrawerForPreset(svcSP{PresetName: pick(hit, p.PresetName, pn), Model: mn, Engine: en, Port: rp, LANAccess: st.LANAccess, ContextSize: defaultServiceContextSize(st.ContextSize), GPULayers: cloneIntPtrUI(st.GPULayers), Threads: cloneIntPtrUI(st.Threads), ExtraArgs: append([]string(nil), st.ExtraArgs...), Formal: trim(st.Family) == "mlx-lm" && preparation.IsFormalMLXArgv(st.Command)})
+	s.openServiceParamsDrawerForPreset(svcSP{PresetName: pick(hit, p.PresetName, pn), Model: mn, Engine: en, Port: rp, LANAccess: st.LANAccess, ContextSize: defaultServiceContextSize(st.ContextSize), GPULayers: cloneIntPtrUI(st.GPULayers), Threads: cloneIntPtrUI(st.Threads), ExtraArgs: append([]string(nil), st.ExtraArgs...), Formal: engineSupportsFormalMode(st.Family) && preparation.IsFormalMLXArgv(st.Command)})
 	s.serviceParams.mode, s.serviceParams.serviceID = serviceParamsModeRunning, st.ServiceID
 }
 func (s *viewState) applyPresetForSelection(m, e string) {
@@ -337,8 +337,9 @@ func (s *viewState) serviceParamsDrawer() {
 			ux, _ := splitExtraArgs(st.extraArgsText)
 			b, wGB, kvGB := s.estimateLocalMemoryBudgetWithFactor(st.model, st.engine, defaultServiceContextSize(req.ContextSize), req.GPULayers, core.ExtraArgsKVFactor(fam, svcRunParams(st, ux).ComposeExtraArgs(fam)))
 			b.Known = b.Known && hm
-			s.serviceMemoryBudgetBarWithOptions(b, serviceMemoryBarOptions{wGB, kvGB, fam == "llama-cpp" || fam == "vllm", engineSupportsContextTuning(fam) && wGB <= b.RemainingGB+1e-6, nil})
-			tuning := inferyard.TuningSpecOf(fam)
+			famCaps, _ := engine.CapabilitiesOf(fam)
+			s.serviceMemoryBudgetBarWithOptions(b, serviceMemoryBarOptions{wGB, kvGB, famCaps.SupportsMemoryBarKV, engineSupportsContextTuning(fam) && wGB <= b.RemainingGB+1e-6, nil})
+			tuning, _ := engine.TuningSpecOf(fam)
 			collapseReveal("service-engine-tuning", tuning.Supported && !(tuning.HideInFormalMode && st.formal), g.Group, func() {
 				cardDivider()
 				svcCol("service-engine-tuning-card", g.Tight, func() {
@@ -397,7 +398,7 @@ func (s *viewState) serviceParamsDrawer() {
 }
 func presetMatchesServiceState(p core.ServicePreset, st core.EngineState, rp int) bool {
 	eq := func(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
-	return !(trim(st.Family) == "mlx-lm" && len(st.Command) > 1 && p.Formal != preparation.IsFormalMLXArgv(st.Command)) && defaultServiceContextSize(p.ContextSize) == defaultServiceContextSize(st.ContextSize) && p.Port == rp && p.LANAccess == st.LANAccess && eq(p.GPULayers, st.GPULayers) && eq(p.Threads, st.Threads) && slices.Equal(p.ExtraArgs, st.ExtraArgs)
+	return !(engineSupportsFormalMode(st.Family) && len(st.Command) > 1 && p.Formal != preparation.IsFormalMLXArgv(st.Command)) && defaultServiceContextSize(p.ContextSize) == defaultServiceContextSize(st.ContextSize) && p.Port == rp && p.LANAccess == st.LANAccess && eq(p.GPULayers, st.GPULayers) && eq(p.Threads, st.Threads) && slices.Equal(p.ExtraArgs, st.ExtraArgs)
 }
 func stripTierManagedExtraArgs(fam, tier, raw string) string {
 	toks, ok := splitExtraArgs(raw)
@@ -405,9 +406,34 @@ func stripTierManagedExtraArgs(fam, tier, raw string) string {
 	kept := core.StripTierManagedArgs(fam, tier, cln)
 	return pick(ok && cok && len(toks) > 0 && !slices.Equal(kept, cln), formatCommand(kept, 2, false), raw)
 }
+func expandCommandPreviewPrefix(fam, modelArg, configArg, exeOverride string) []string {
+	det, ok := engine.DetectionOf(fam)
+	if !ok || len(det.CommandPreviewPrefix) == 0 {
+		return nil
+	}
+	out := make([]string, len(det.CommandPreviewPrefix))
+	for i, tok := range det.CommandPreviewPrefix {
+		switch tok {
+		case "<model>":
+			out[i] = modelArg
+		case "<config>":
+			out[i] = configArg
+		default:
+			out[i] = tok
+		}
+	}
+	if exeOverride != "" && len(out) > 0 {
+		out[0] = exeOverride
+	}
+	return out
+}
 func buildLlamaPreviewTokens(p previewTokenArgs) []string {
 	loc := p.hasEng && p.engAsset.Kind == "local_installation"
-	toks := []string{pick(p.hasEng && !loc && trim(p.engAsset.Path) != "", p.engAsset.Path, "llama-server"), "-m", p.modelArg}
+	exe := pick(p.hasEng && !loc && trim(p.engAsset.Path) != "", p.engAsset.Path, "")
+	toks := expandCommandPreviewPrefix("llama-cpp", p.modelArg, "", exe)
+	if len(toks) == 0 {
+		toks = []string{cmp.Or(exe, "llama-server"), "-m", p.modelArg}
+	}
 	for _, ple := range pick(p.hasModel, func() []string { return config.ResolveModelCompanions(p.modelAsset.Path).PLEPaths }, func() []string { return nil })() {
 		toks = append(toks, "--ple", ple)
 	}
@@ -426,16 +452,32 @@ func (s *viewState) buildServiceParamsCommandTokens(m core.ModelAsset, hm bool, 
 	ext := filepath.Ext(b)
 	b = pick(strings.EqualFold(ext, ".gguf") || strings.EqualFold(ext, ".ninfer"), b[:len(b)-len(ext)], b)
 	p := previewTokenArgs{ma, cmp.Or(sn, pick(b == "" || b == "." || b == "/" || b == string(filepath.Separator), "model", b)), strconv.FormatInt(defaultServiceContextSize(req.ContextSize), 10), pick(st.lanAccess, "0.0.0.0", "127.0.0.1"), ps, m, ea, hm, he, req}
-	stToks := []string{"python", "serve/server.py", "--engine", "strata", "--config", previewStrataConfigSentinel}
-	toks := map[string][]string{"vllm": {"python", "-m", "vllm.entrypoints.openai.api_server", "--model", p.modelArg, "--max-model-len", p.ctxVal, "--gpu-memory-utilization", "0.40", "--served-model-name", p.servedName}, "omlx": {"omlx", "serve", "--model-dir", p.modelArg}, "polystrata": stToks, "strata": stToks, "ninfer": {pick(he && ea.Kind != "local_installation" && trim(ea.Path) != "", ea.Path, "ninfer-kvmem-server"), p.modelArg, "--max-context", p.ctxVal, "--model-id", p.servedName, "--kv-dtype", "int8"}}[fam]
-	if toks == nil && fam == "mlx-lm" {
+	var toks []string
+	caps, _ := engine.CapabilitiesOf(fam)
+	switch {
+	case caps.SupportsFormalMode:
 		vlm := engines.ModelNeedsMLXVLMByMeta("", cmp.Or(pick(hm, trim(m.Name), ""), req.Model), pick(hm, trim(m.Architecture), ""))
 		if _, _, ok := engines.ReadDirectoryModelType(p.modelArg); !p.req.Formal && p.modelArg != "" && p.modelArg != previewModelSentinel && ok {
 			pl := engines.ResolveMLXStandaloneServer(p.modelArg, pick(he, trim(ea.Path), ""))
 			vlm = pl.Module == "mlx_vlm.server" || pl.NeedsVLM
 		}
-		toks = pick(p.req.Formal, []string{"python", "mlx_server.py", "--model", p.modelArg, "--max-model-len", p.ctxVal, "--served-model-name", p.servedName}, []string{"python", "-m", pick(vlm, "mlx_vlm.server", "mlx_lm.server"), "--model", p.modelArg})
-	} else if toks == nil {
+		if p.req.Formal {
+			toks = []string{"python", "mlx_server.py", "--model", p.modelArg, "--max-model-len", p.ctxVal, "--served-model-name", p.servedName}
+		} else if vlm {
+			toks = []string{"python", "-m", "mlx_vlm.server", "--model", p.modelArg}
+		} else {
+			toks = expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, "")
+		}
+	case caps.RequiresRuntimeConfig:
+		toks = expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, "")
+	case fam == "vllm":
+		toks = append(expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, ""), "--max-model-len", p.ctxVal, "--gpu-memory-utilization", "0.40", "--served-model-name", p.servedName)
+	case fam == "omlx":
+		toks = expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, "")
+	case fam == "ninfer":
+		exe := pick(he && ea.Kind != "local_installation" && trim(ea.Path) != "", ea.Path, "")
+		toks = append(expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, exe), "--max-context", p.ctxVal, "--model-id", p.servedName, "--kv-dtype", "int8")
+	default:
 		toks = buildLlamaPreviewTokens(p)
 	}
 	callIf(len(toks) >= 2 && toks[len(toks)-2] != "--port", func() { toks = append(toks, "--host", p.host, "--port", p.portStr) })

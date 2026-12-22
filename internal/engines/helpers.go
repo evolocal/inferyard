@@ -49,6 +49,24 @@ func isStrataFamily(family string) bool {
 	return ok && caps.RequiresRuntimeConfig
 }
 
+func supportsDataDir(family string) bool {
+	caps, ok := engine.CapabilitiesOf(family)
+	return ok && caps.SupportsDataDir
+}
+
+func hasStandardStandalonePaths(family string) bool {
+	det, ok := engine.DetectionOf(family)
+	return ok && len(det.StandardPaths) > 0
+}
+
+func standardPathsForDriver(family, goos string) []string {
+	det, ok := engine.DetectionOf(family)
+	if !ok {
+		return nil
+	}
+	return append([]string(nil), det.StandardPaths[goos]...)
+}
+
 func caseFold(s string) string   { return cases.Fold().String(s) }
 func ctxCancelled(c context.Context) bool { return c != nil && c.Err() != nil }
 

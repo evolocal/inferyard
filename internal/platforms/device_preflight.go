@@ -13,6 +13,7 @@ import (
 
 	"inferyard/internal/catalog"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
 
@@ -30,13 +31,28 @@ var (
 	MinNVIDIACompute          = []int{7, 5}
 	MinMacOSMetal             = []int{15, 0}
 	SupportedAMDArch          = stringSet("gfx1030", "gfx1100", "gfx1101", "gfx1151", "gfx1200", "gfx1201")
-	ninferNameTags            = []string{"rtx 20", "rtx 30", "rtx 40", "rtx 50", "gtx 16"}
+	ninferNameTags            = buildNInferGPUNameTags()
 	blockedNullKeys           = []string{"engine", "backend", "model_id", "model_title", "family", "size", "engine_core", "model_format", "fit_level", "recommended_context", "estimated_download_bytes", "estimated_ram_bytes", "gpu"}
 	recommendationLimitations = []string{"memory_estimates_require_live_preflight", "runtime_backend_and_model_compatibility_require_verification", "accelerator_execution_requires_verified_backend_and_service_binding"}
 	starterCatMu              sync.Mutex
 	starterCatFP              string
 	starterCatValue           *starterCatalog
 )
+
+func buildNInferGPUNameTags() []string {
+	var tags []string
+	if hw, ok := engine.HardwareOf("ninfer"); ok {
+		for _, s := range hw.SupportedGPUSeries {
+			low := strings.ToLower(strings.TrimSpace(s))
+			if strings.HasPrefix(low, "rtx") && len(low) > 3 {
+				tags = append(tags, "rtx "+low[3:])
+			} else if low != "" {
+				tags = append(tags, low)
+			}
+		}
+	}
+	return append(tags, "gtx 16")
+}
 
 type (
 	starterCatalog struct {
@@ -368,7 +384,7 @@ func loadStarterCatalog() (*starterCatalog, error) {
 		}
 		for _, art := range fam.Artifacts {
 			for _, prof := range art.Profiles {
-				if art.Sources.Polystrata != nil && (prof.Engine == "strata" || prof.Engine == "strata-poly") {
+				if caps, ok := engine.CapabilitiesOf(prof.Engine); art.Sources.Polystrata != nil && ok && caps.SupportsCustomSizing {
 					cat.polyModels = append(cat.polyModels, projectPolystrataModel(art, prof))
 				}
 			}
@@ -679,16 +695,18 @@ func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]an
 			}
 			device := pick(v.Fit.Backend == "cpu", nil, gpu)
 			var item map[string]any
-			switch v.Engine {
-			case "strata", "strata-poly":
+			caps, _ := engine.CapabilitiesOf(v.Engine)
+			hwSpec, _ := engine.HardwareOf(v.Engine)
+			switch {
+			case caps.RequiresRuntimeConfig:
 				if item = packs[v.ID]; item == nil || asString(item["backend"]) != v.Fit.Backend {
 					continue
 				}
-			case "mlx-lm", "omlx", "vllm":
+			case caps.DirectoryModel:
 				if v.Fit.Backend == "metal" && !metalReady {
 					continue
 				}
-			case "ninfer":
+			case hwSpec.MinVRAMMiB > 0:
 				if ninfer == nil {
 					continue
 				}

@@ -102,8 +102,9 @@ func CheckDirectoryEngineCompat(family, modelDir, hostOS string, hasVLLMMetal bo
 	if quant == "" && hasBin && !hasSt {
 		quant = "pytorch_bin"
 	}
-	if ((family == "mlx-lm" || family == "omlx") && (quant == "hf_quant" || quant == "pytorch_bin")) ||
-		(family == "vllm" && quant == "mlx" && (normalizeHostOS(hostOS) != "Darwin" || !hasVLLMMetal)) {
+	hw, _ := engine.HardwareOf(family)
+	if (hw.AppleSiliconOnly && (quant == "hf_quant" || quant == "pytorch_bin")) ||
+		(hw.SupportsAppleMetalVenv && quant == "mlx" && (normalizeHostOS(hostOS) != "Darwin" || !hasVLLMMetal)) {
 		return provisioning.NewPrepError("directory_quant_incompatible", 2, nil)
 	}
 	return nil

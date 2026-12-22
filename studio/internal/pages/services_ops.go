@@ -361,7 +361,7 @@ func (s *viewState) handleExitNoticeAction(n svcEN, edit bool) {
 		return
 	}
 	fp, fOK := findOne(ps, func(p svcSP) bool { return trim(p.PresetName) == name })
-	setIf(&pr.Formal, fOK && s.serviceParamsEngineFamily(n.Engine) == "mlx-lm", fp.Formal)
+	setIf(&pr.Formal, fOK && engineSupportsFormalMode(s.serviceParamsEngineFamily(n.Engine)), fp.Formal)
 	s.openServiceParamsDrawerForPreset(pr)
 }
 func (s *viewState) dismissExitedServiceNoticeByID(id string) {

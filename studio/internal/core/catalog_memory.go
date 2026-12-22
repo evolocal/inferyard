@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"inferyard/internal/catalog"
+	"inferyard/internal/engine"
 )
 
 // NormalizeModelSourceKey extracts a canonical (repoKey, relPath, isDir) tuple for supported
@@ -149,7 +150,7 @@ func matchCatalogProfileForAsset(m ModelAsset, engineFamily string) (catalog.Raw
 		hasFallback := false
 		for _, p := range art.Profiles {
 			pe := strings.ToLower(strings.TrimSpace(p.Engine))
-			if pe == "strata" || pe == "strata-poly" {
+			if caps, ok := engine.CapabilitiesOf(pe); ok && caps.RequiresRuntimeConfig {
 				continue
 			}
 			if normEngine != "" && pe == normEngine {

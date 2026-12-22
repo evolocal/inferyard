@@ -15,6 +15,7 @@ import (
 
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/embedded"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
 )
@@ -87,7 +88,7 @@ type CandidateGeneration struct {
 
 var (
 	errInvalidCandidateDesc = errors.New("invalid candidate description")
-	localDescFamilies       = []string{"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"}
+	localDescFamilies       = engine.IDs()
 	pythonInterpreterFlags  = wordSet("-u -B -E -I -s -S -P -O -OO")
 )
 
@@ -108,7 +109,9 @@ func materializeMLXForDescribe(stateDir string) (embedded.MLXMaterialized, error
 
 func normalizeStartupArgsForDescribe(family string, args []string, stateDir string) ([]string, error) {
 	out := slices.Clone(args)
-	if family != "mlx-lm" && family != "vllm" {
+	det, hasDet := engine.DetectionOf(family)
+	caps, _ := engine.CapabilitiesOf(family)
+	if !caps.SupportsFormalMode && (!hasDet || len(det.PythonEntrypointModules) == 0) {
 		return out, nil
 	}
 	skip := 0
@@ -117,13 +120,15 @@ func normalizeStartupArgsForDescribe(family string, args []string, stateDir stri
 	}
 	rest := out[skip:]
 	if len(rest) >= 2 && strings.HasSuffix(strings.ReplaceAll(rest[0], `\`, "/"), "/data/local_engine/bootstrap.py") && rest[1] == family {
-		if family == "vllm" {
-			return append([]string{"-m", "vllm.entrypoints.openai.api_server"}, rest[2:]...), nil
+		if caps.SupportsFormalMode {
+			mat, err := materializeMLXForDescribe(stateDir)
+			return append([]string{mat.FormalPath}, rest[2:]...), err
 		}
-		mat, err := materializeMLXForDescribe(stateDir)
-		return append([]string{mat.FormalPath}, rest[2:]...), err
+		if hasDet && len(det.PythonEntrypointModules) > 0 {
+			return append([]string{"-m", det.PythonEntrypointModules[0]}, rest[2:]...), nil
+		}
 	}
-	if family == "mlx-lm" && len(rest) >= 1 && strings.HasSuffix(strings.ReplaceAll(rest[0], `\`, "/"), "mlx_server.py") && !fileio.IsRegularFile(rest[0]) {
+	if caps.SupportsFormalMode && len(rest) >= 1 && strings.HasSuffix(strings.ReplaceAll(rest[0], `\`, "/"), "mlx_server.py") && !fileio.IsRegularFile(rest[0]) {
 		if _, managed := embedded.RemapManagedMLXScript(rest[0], embedded.MLXMaterialized{}); managed {
 			mat, err := materializeMLXForDescribe(stateDir)
 			if err != nil {

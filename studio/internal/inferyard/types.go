@@ -101,7 +101,6 @@ var (
 	bundleAliases  = map[string]string{"zh-core-v3": DefaultBundleCore, "zh-svg-pelican-v1": DefaultBundlePelican, "zh-os-ops-v1": DefaultBundleOSOps}
 )
 
-func isStrata(f string) bool { return f == PolystrataFamily || f == StrataFamily }
 func ValidContextSpeedContext(c int) bool {
 	return c == ContextSpeed64K || c == ContextSpeed128K || c == ContextSpeed256K
 }
@@ -118,42 +117,29 @@ func CanonicalBundleName(id string) string {
 	return id
 }
 func SupportsRuntimeConfig(f string) bool {
-	if c, ok := engine.CapabilitiesOf(f); ok {
-		return c.RequiresRuntimeConfig
-	}
-	return isStrata(f)
+	c, ok := engine.CapabilitiesOf(f)
+	return ok && c.RequiresRuntimeConfig
 }
 func SupportsDataDir(f string) bool {
-	if c, ok := engine.CapabilitiesOf(f); ok {
-		return c.SupportsDataDir
-	}
-	return isStrata(f)
+	c, ok := engine.CapabilitiesOf(f)
+	return ok && c.SupportsDataDir
 }
 func UsesReasoningEffort(f string) bool {
-	if p, ok := engine.ProtocolOf(f); ok {
-		return p.Reasoning == engine.ReasoningStyleReasoningEffort
-	}
-	return isStrata(f)
+	p, ok := engine.ProtocolOf(f)
+	return ok && p.Reasoning == engine.ReasoningStyleReasoningEffort
 }
 func TuningSpecOf(f string) engine.TuningSpec {
-	if d, ok := engine.Lookup(f); ok {
-		if p, ok := d.(engine.TuningSpecProvider); ok {
-			return p.TuningSpec()
-		}
+	if spec, ok := engine.TuningSpecOf(f); ok {
+		return spec
 	}
-	sup := !isStrata(f) && f != "ninfer"
+	sup := strings.TrimSpace(f) == ""
 	if c, ok := engine.CapabilitiesOf(f); ok {
 		sup = c.SupportsParamTuning
 	}
 	return engine.TuningSpec{Supported: sup, SectionTitleKey: "services.params.tuning.llama_title"}
 }
 func UpdateSpecOf(f string) (engine.UpdateSpec, bool) {
-	if d, ok := engine.Lookup(f); ok {
-		if p, ok := d.(engine.UpdateStrategyProvider); ok {
-			return p.UpdateSpec(), true
-		}
-	}
-	return engine.UpdateSpec{}, false
+	return engine.UpdateSpecOf(f)
 }
 
 func SplitCommand(command string) ([]string, error) {

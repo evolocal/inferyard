@@ -230,7 +230,7 @@ func buildInstallation(opts InitInstallationOptions, system string) (map[string]
 
 	parentRaw, exeBase := splitParentBaseRaw(exePath)
 	isPythonDirFamily := isDirectoryFamily(opts.Family) &&
-		(opts.Family != "omlx" || isPythonBinaryName(strings.ToLower(exeBase)))
+		(!hasStandardStandalonePaths(opts.Family) || isPythonBinaryName(strings.ToLower(exeBase)))
 	declaredExecutable := filepath.Clean(exePath)
 	if isPythonDirFamily || isStrataFamily(opts.Family) {
 		parentResolved, ok := safeResolve(parentRaw)
@@ -248,7 +248,7 @@ func buildInstallation(opts InitInstallationOptions, system string) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	if opts.DataDir != "" && !isStrataFamily(opts.Family) {
+	if opts.DataDir != "" && !supportsDataDir(opts.Family) {
 		return nil, &evidence.PreflightError{Code: "local_engine_data_dir_polystrata_only"}
 	}
 

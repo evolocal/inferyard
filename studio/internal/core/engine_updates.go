@@ -156,7 +156,7 @@ func engineDisplayTitle(famID, fallback string) string {
 	if drv, ok := engine.Lookup(famID); ok && strings.TrimSpace(drv.Meta().DisplayName) != "" {
 		return strings.TrimSpace(drv.Meta().DisplayName)
 	}
-	return cmp.Or(map[string]string{"llama-cpp": "llama.cpp", "polystrata": "PolyStrata", "strata": "Strata", "mlx-lm": "mlx-lm", "omlx": "oMLX", "vllm": "vLLM", "ninfer": "NInfer"}[famID], strings.TrimSpace(fallback), famID)
+	return cmp.Or(strings.TrimSpace(fallback), famID)
 }
 func newEngineUpdateManager(s *Service, opts EngineUpdateOptions) *engineUpdateManager {
 	opts.GitHubAPIBase, opts.PyPIAPIBase = cmp.Or(strings.TrimSpace(opts.GitHubAPIBase), strings.TrimSpace(os.Getenv("INFERYARD_ENGINE_UPDATE_GITHUB_API")), "https://api.github.com"), cmp.Or(strings.TrimSpace(opts.PyPIAPIBase), strings.TrimSpace(os.Getenv("INFERYARD_ENGINE_UPDATE_PYPI_API")), "https://pypi.org")
@@ -252,13 +252,27 @@ func (s *Service) publishEngineUpdatesEvent(manual bool) {
 	s.Bus.Publish("engine.updates", map[string]any{"status": s.EngineUpdateStatus(), "manual": manual})
 }
 func addEngineUpstreamTarget(seen map[string]engineCheckUpstreamTarget, family, dist, platform, pyMinor string) {
-	if family == "llama-cpp" {
+	spec, ok := engine.UpdateSpecOf(family)
+	if !ok {
+		return
+	}
+	switch {
+	case len(spec.ReleaseDistributions) > 0:
 		dist = cmp.Or(dist, "ggml-org")
-		seen["llama-cpp:"+dist] = engineCheckUpstreamTarget{"llama-cpp:" + dist, family, dist, platform, ""}
-	} else if d, ok := map[string]string{"polystrata": "simplexai-labs", "strata": "Niko1221", "mlx-lm": "PyPI", "ninfer": "KVMem"}[family]; ok {
-		seen[family] = engineCheckUpstreamTarget{family, family, d, platform, ""}
-	} else if k := pickStr(family == "omlx", version.OMLXCacheKey(platform, pyMinor), pickStr(family == "vllm", version.VLLMCacheKey(platform, pyMinor), "")); k != "" {
-		seen[k] = engineCheckUpstreamTarget{k, family, pickStr(family == "omlx", "GitHub", "PyPI"), platform, pyMinor}
+		seen[family+":"+dist] = engineCheckUpstreamTarget{family + ":" + dist, family, dist, platform, ""}
+	case spec.Strategy == engine.UpdateStrategyManagedVenv && len(spec.GitHubRepos) > 0:
+		if spec.PyPIPackage == "" {
+			if k := version.OMLXCacheKey(platform, pyMinor); k != "" {
+				seen[k] = engineCheckUpstreamTarget{k, family, "GitHub", platform, pyMinor}
+			}
+		} else if k := version.VLLMCacheKey(platform, pyMinor); k != "" {
+			seen[k] = engineCheckUpstreamTarget{k, family, "PyPI", platform, pyMinor}
+		}
+	case spec.Strategy == engine.UpdateStrategyManagedVenv && spec.PyPIPackage != "":
+		seen[family] = engineCheckUpstreamTarget{family, family, "PyPI", platform, ""}
+	case len(spec.GitHubRepos) > 0:
+		owner, _, _ := strings.Cut(spec.GitHubRepos[0], "/")
+		seen[family] = engineCheckUpstreamTarget{family, family, cmp.Or(dist, owner), platform, ""}
 	}
 }
 func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (EngineUpdatesStatus, *ApiError) {
@@ -302,11 +316,16 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 		}
 	} else {
 		regEngines, checks, platform := s.registryEngines(), s.EngineChecks(), cmp.Or(strings.TrimSpace(m.opts.Platform), CurrentPlatform())
-		defMinors, seen := map[string]string{"vllm": detectInstalledVenvPythonMinorFromEntries(regEngines, "vllm"), "omlx": detectInstalledVenvPythonMinorFromEntries(regEngines, "omlx")}, map[string]engineCheckUpstreamTarget{}
+		defMinors, seen := map[string]string{}, map[string]engineCheckUpstreamTarget{}
+		for _, id := range engine.IDsByStrategy(engine.UpdateStrategyManagedVenv) {
+			defMinors[id] = detectInstalledVenvPythonMinorFromEntries(regEngines, id)
+		}
 		for _, e := range regEngines {
-			if fam := version.NormalizeCatalogFamilyID(e.engine.Family, e.family, e.engine.Name, e.path); fam == "llama-cpp" {
+			fam := version.NormalizeCatalogFamilyID(e.engine.Family, e.family, e.engine.Name, e.path)
+			spec, hasSpec := engine.UpdateSpecOf(fam)
+			if fam == "llama-cpp" {
 				addEngineUpstreamTarget(seen, fam, detectLlamaDistribution(e, s.extractInstalledVersion(ctx, e, fam, true), pickStr(checks.Engines[e.engine.Name].State == EngineCheckEligible, checks.Engines[e.engine.Name].Release, "")), platform, "")
-			} else if fam == "omlx" || fam == "vllm" {
+			} else if hasSpec && spec.Strategy == engine.UpdateStrategyManagedVenv && len(spec.GitHubRepos) > 0 {
 				addEngineUpstreamTarget(seen, fam, "", platform, cmp.Or(venvPythonMinorFromEntry(e), defMinors[fam]))
 			} else if fam != "" {
 				addEngineUpstreamTarget(seen, fam, "", platform, "")
@@ -451,40 +470,60 @@ func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *ht
 }
 func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *http.Client, target engineCheckUpstreamTarget) (remoteEngineRelease, error) {
 	plat := cmp.Or(strings.TrimSpace(target.platform), strings.TrimSpace(m.opts.Platform), CurrentPlatform())
-	switch target.family {
-	case "llama-cpp", "strata", "polystrata", "ninfer":
-		prism := target.family == "llama-cpp" && strings.EqualFold(target.distribution, "PrismML")
-		spec := map[string][2]string{"llama-cpp": {pickStr(prism, "PrismML", "ggml-org"), pickStr(prism, "PrismML-Eng/llama.cpp", "ggml-org/llama.cpp")}, "strata": {"Niko1221", strataGitHubRepo}, "polystrata": {"simplexai-labs", "simplexai-labs/PolyStrata"}, "ninfer": {"KVMem", "kvmem/kvmem"}}[target.family]
-		rel, err := m.fetchGitHubRelease(ctx, client, target.key, target.family, spec[0], spec[1], target.family != "llama-cpp")
+	spec, ok := engine.UpdateSpecOf(target.family)
+	if !ok {
+		return remoteEngineRelease{}, fmt.Errorf("unsupported engine target: %s (%s)", target.family, target.platform)
+	}
+	switch spec.Strategy {
+	case engine.UpdateStrategyDirectBinary, engine.UpdateStrategyManagedSetup:
+		if len(spec.GitHubRepos) == 0 {
+			return remoteEngineRelease{}, fmt.Errorf("no github repo configured for %s", target.family)
+		}
+		repo := spec.GitHubRepos[0]
+		dist, _, _ := strings.Cut(repo, "/")
+		if len(spec.ReleaseDistributions) > 0 && strings.EqualFold(target.distribution, "PrismML") {
+			dist = "PrismML"
+			for _, candidate := range spec.GitHubRepos {
+				if strings.Contains(strings.ToLower(candidate), "prism") {
+					repo = candidate
+					break
+				}
+			}
+		} else if target.family == "ninfer" {
+			dist = "KVMem"
+		}
+		rel, err := m.fetchGitHubRelease(ctx, client, target.key, target.family, dist, repo, len(spec.ReleaseDistributions) == 0)
 		if tag := strings.TrimSpace(rel.Version); err == nil && target.family == "polystrata" && tag != "" && !strings.ContainsAny(tag, "/\\ \t\r\n?#") && tag != "." && tag != ".." {
-			rel.DownloadURL = "https://github.com/simplexai-labs/PolyStrata/archive/refs/tags/" + tag + ".tar.gz"
+			rel.DownloadURL = "https://github.com/" + repo + "/archive/refs/tags/" + tag + ".tar.gz"
 		}
 		return rel, err
-	case "vllm", "mlx-lm":
-		if target.family == "vllm" && plat == "darwin/arm64" {
+	case engine.UpdateStrategyManagedVenv:
+		if plat == "darwin/arm64" && len(spec.GitHubRepos) > 0 && spec.PyPIPackage != "" {
 			minorStr, _ := version.DefaultPyMinor(target.pyMinor)
 			norm := func(t string) string { return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(t)), "v") }
+			metalRepo := spec.GitHubRepos[0]
+			coreRepo := "vllm-project/vllm"
 			matchPair := func(vr, mr remoteEngineRelease) (remoteEngineRelease, bool) {
 				cw, ok1 := matchMacOSWheel(vr.Assets, "vllm-", "_arm64.whl", minorStr, false)
 				mw, ok2 := matchMacOSWheel(mr.Assets, "vllm_metal-", "_arm64.whl", minorStr, false)
 				vr.Distribution, vr.WheelURLs = "GitHub", []string{cw.URL, mw.URL}
 				return vr, norm(vr.Version) != "" && norm(vr.Version) == norm(mr.Version) && ok1 && ok2
 			}
-			vr, err := m.fetchGitHubRelease(ctx, client, target.key, "vllm", "GitHub", "vllm-project/vllm", false)
+			vr, err := m.fetchGitHubRelease(ctx, client, target.key, target.family, "GitHub", coreRepo, false)
 			var mr remoteEngineRelease
 			if err == nil {
-				mr, err = m.fetchGitHubRelease(ctx, client, target.key+":metal", "vllm", "GitHub", "vllm-project/vllm-metal", false)
+				mr, err = m.fetchGitHubRelease(ctx, client, target.key+":metal", target.family, "GitHub", metalRepo, false)
 			}
 			if err != nil {
 				return remoteEngineRelease{}, err
 			} else if rel, ok := matchPair(vr, mr); ok {
 				return rel, nil
 			} else if c, ok := version.CompareEngineVersions(vr.Version, mr.Version); ok && c != 0 {
-				repo, k, t := pickStr(c > 0, "vllm-project/vllm", "vllm-project/vllm-metal"), pickStr(c > 0, target.key, target.key+":metal"), strings.TrimSpace(pickStr(c > 0, mr.Version, vr.Version))
+				repo, k, t := pickStr(c > 0, coreRepo, metalRepo), pickStr(c > 0, target.key, target.key+":metal"), strings.TrimSpace(pickStr(c > 0, mr.Version, vr.Version))
 				for _, cand := range []string{t, pickStr(strings.HasPrefix(strings.ToLower(t), "v"), t[min(1, len(t)):], "v"+t)} {
 					var p githubReleasePayload
 					if st, gerr := m.ghGetJSON(ctx, client, "/repos/"+repo+"/releases/tags/"+url.PathEscape(cand), &p); gerr == nil && !p.Draft && strings.TrimSpace(p.TagName) != "" {
-						al := m.releaseFromGitHubPayload(k, "vllm", "GitHub", p)
+						al := m.releaseFromGitHubPayload(k, target.family, "GitHub", p)
 						if rel, matched := matchPair(pick(c > 0, al, vr), pick(c > 0, mr, al)); matched {
 							return rel, nil
 						}
@@ -494,8 +533,8 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 					}
 				}
 			}
-			vList, _ := m.listGHReleases(ctx, client, "vllm-project/vllm", target.key, "vllm", "GitHub", 10, true)
-			mList, _ := m.listGHReleases(ctx, client, "vllm-project/vllm-metal", target.key+":metal", "vllm", "GitHub", 10, true)
+			vList, _ := m.listGHReleases(ctx, client, coreRepo, target.key, target.family, "GitHub", 10, true)
+			mList, _ := m.listGHReleases(ctx, client, metalRepo, target.key+":metal", target.family, "GitHub", 10, true)
 			for _, r := range vList {
 				for _, mr := range mList {
 					if matched, ok := matchPair(r, mr); ok {
@@ -505,28 +544,29 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 			}
 			return remoteEngineRelease{}, fmt.Errorf("missing matched macOS arm64 wheels for vllm %s / vllm-metal %s", vr.Version, mr.Version)
 		}
-		var doc struct{ Info struct{ Version string } }
-		spec, _ := inferyard.UpdateSpecOf(target.family)
-		pkg := cmp.Or(spec.VenvPackage, target.family)
-		if _, err := httpGetJSON(ctx, client, strings.TrimRight(m.opts.PyPIAPIBase, "/")+"/pypi/"+pkg+"/json", "application/json", "InferYard-Studio/"+Version, 4<<20, &doc); err != nil {
-			return remoteEngineRelease{}, err
+		if spec.PyPIPackage != "" {
+			var doc struct{ Info struct{ Version string } }
+			pkg := cmp.Or(spec.PyPIPackage, spec.VenvPackage, target.family)
+			if _, err := httpGetJSON(ctx, client, strings.TrimRight(m.opts.PyPIAPIBase, "/")+"/pypi/"+pkg+"/json", "application/json", "InferYard-Studio/"+Version, 4<<20, &doc); err != nil {
+				return remoteEngineRelease{}, err
+			}
+			ver := strings.TrimSpace(doc.Info.Version)
+			return remoteEngineRelease{Key: target.key, Family: target.family, Distribution: "PyPI", Version: ver, ReleaseURL: fmt.Sprintf("https://pypi.org/project/%s/%s/", pkg, ver)}, pick(ver == "", fmt.Errorf("empty pypi version for %s", pkg), error(nil))
 		}
-		ver := strings.TrimSpace(doc.Info.Version)
-		return remoteEngineRelease{Key: target.key, Family: target.family, Distribution: "PyPI", Version: ver, ReleaseURL: fmt.Sprintf("https://pypi.org/project/%s/%s/", pkg, ver)}, pick(ver == "", fmt.Errorf("empty pypi version for %s", pkg), error(nil))
-	case "omlx":
-		if plat == "darwin/arm64" {
+		if plat == "darwin/arm64" && len(spec.GitHubRepos) > 0 {
 			minorStr, _ := version.DefaultPyMinor(target.pyMinor)
-			rels, err := m.listGHReleases(ctx, client, "jundot/omlx", target.key, "omlx", "GitHub", 10, true)
+			pkgPrefix := cmp.Or(spec.VenvPackage, target.family) + "-"
+			rels, err := m.listGHReleases(ctx, client, spec.GitHubRepos[0], target.key, target.family, "GitHub", 10, true)
 			for _, rel := range rels {
 				l := strings.ToLower(strings.TrimSpace(rel.Version))
 				sv, svOK := version.ParseSemverVersion(l)
 				_, cliPre, cliOK := version.ParseCLISemver(l)
-				if w, ok := matchMacOSWheel(rel.Assets, "omlx-", ".whl", minorStr, true); !containsAnySub(l, "rc", "dev", "alpha", "beta") && !(cliOK && cliPre) && !(svOK && sv.Pre != "") && ok {
-					rel.Version, rel.WheelURLs = strings.TrimPrefix(strings.TrimSpace(rel.Version), "v"), []string{w.URL}
+				if w, ok := matchMacOSWheel(rel.Assets, pkgPrefix, ".whl", minorStr, true); !containsAnySub(l, "rc", "dev", "alpha", "beta") && !(cliOK && cliPre) && !(svOK && sv.Pre != "") && ok {
+					rel.Version, rel.WheelURLs = strings.TrimPrefix(strings.TrimSpace(rel.Version), cmp.Or(spec.VersionTagPrefix, "v")), []string{w.URL}
 					return rel, nil
 				}
 			}
-			return remoteEngineRelease{}, cmp.Or(err, fmt.Errorf("missing stable macOS wheel for omlx (cp3%s)", minorStr))
+			return remoteEngineRelease{}, cmp.Or(err, fmt.Errorf("missing stable macOS wheel for %s (cp3%s)", target.family, minorStr))
 		}
 	}
 	return remoteEngineRelease{}, fmt.Errorf("unsupported engine target: %s (%s)", target.family, target.platform)
@@ -627,8 +667,8 @@ func venvRootFromEntry(e registryEntry) string {
 	return venvRootFromExecutablePath(resolveEngineExecutablePath(e))
 }
 func readVenvPackageVersion(e registryEntry, fam string) string {
-	if slices.Contains([]string{"mlx-lm", "omlx", "vllm"}, fam) {
-		return engines.VenvPackageVersion(venvRootFromEntry(e), fam)
+	if spec, ok := engine.UpdateSpecOf(fam); ok && spec.Strategy == engine.UpdateStrategyManagedVenv {
+		return engines.VenvPackageVersion(venvRootFromEntry(e), cmp.Or(spec.VenvPackage, fam))
 	}
 	return ""
 }
@@ -690,7 +730,7 @@ func (s *Service) extractInstalledVersion(ctx context.Context, e registryEntry, 
 	fam = cmp.Or(fam, version.NormalizeCatalogFamilyID(e.engine.Family, e.family, e.engine.Name, e.path))
 	if v := readVenvPackageVersion(e, fam); v != "" {
 		return v
-	} else if (fam == "llama-cpp" || fam == "ninfer") && readLlamaPrepareSourceVersion(e) != "" {
+	} else if spec, ok := engine.UpdateSpecOf(fam); ok && spec.Strategy == engine.UpdateStrategyDirectBinary && readLlamaPrepareSourceVersion(e) != "" {
 		return readLlamaPrepareSourceVersion(e)
 	}
 	if e.installation != "" {
@@ -957,6 +997,10 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 		appVer = s.engineUpdater.currentAppVersion()
 		verifiedCat = s.engineUpdater.activeCatalog()
 	}
+	defaultPyMinors := map[string]string{}
+	for _, id := range engine.IDsByStrategy(engine.UpdateStrategyManagedVenv) {
+		defaultPyMinors[id] = detectInstalledVenvPythonMinorFromEntries(regEngines, id)
+	}
 	updates := evaluateEngineUpdates(engineUpdateEvalInput{
 		engines:            regEngines,
 		versionByName:      verByName,
@@ -966,7 +1010,7 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 		appVersion:         appVer,
 		verifiedCatalog:    verifiedCat,
 		defaultVLLMPyMinor: vllmPy,
-		defaultPyMinors:    map[string]string{"vllm": vllmPy, "omlx": detectInstalledVenvPythonMinorFromEntries(regEngines, "omlx")},
+		defaultPyMinors:    defaultPyMinors,
 	})
 	for _, e := range regEngines {
 		if info, ok := updates[e.engine.Name]; s.paths != nil && len(s.paths.ReadOnlyEngines) > 0 && ok && info.Action == EngineUpdateActionVenv && isReadOnlyEnginePath(e.rawPath, e.path, s.paths) {
@@ -1082,7 +1126,8 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 		}
 		return s.createEngineDownloadTask(info.DownloadURL, "", sanitizeEngineUpdateOutName(pickStr(strings.EqualFold(info.Distribution, "PrismML"), "llama-cpp-prism", "llama-cpp"), info.LatestVersion), fmt.Sprintf("%s · %s", title, info.LatestVersion), info.AssetBytes, info.ArchiveSHA256, replaced)
 	case EngineUpdateActionManaged:
-		if strings.TrimSpace(info.DownloadURL) == "" || (info.Family != "strata" && info.Family != "polystrata") || (info.Family == "strata" && !isHex64(info.ArchiveSHA256)) || (info.Family == "polystrata" && strings.TrimSpace(info.PrebuiltURL) == "") {
+		spec, okSpec := engine.UpdateSpecOf(info.Family)
+		if strings.TrimSpace(info.DownloadURL) == "" || !okSpec || spec.Strategy != engine.UpdateStrategyManagedSetup || (info.Family == "strata" && !isHex64(info.ArchiveSHA256)) || (info.Family == "polystrata" && strings.TrimSpace(info.PrebuiltURL) == "") {
 			return DownloadTask{}, engineUpdateManualRequiredErr()
 		}
 		dd, backend, isStrata, replaced := "", "", info.Family == "strata", (*replacedEngineTarget)(nil)
@@ -1114,8 +1159,8 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 		} else if !hasEntry {
 			return DownloadTask{}, Err("not_found")
 		}
-		spec, _ := inferyard.UpdateSpecOf(info.Family)
-		if venvPy, pkg := venvPythonPath(entry), cmp.Or(spec.VenvPackage, pickStr(info.Family == "mlx-lm" || info.Family == "omlx" || info.Family == "vllm", info.Family, "")); !isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) && venvPy != "" && (pkg != "" || len(info.WheelURLs) > 0) {
+		spec, _ := engine.UpdateSpecOf(info.Family)
+		if venvPy, pkg := venvPythonPath(entry), spec.VenvPackage; !isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) && venvPy != "" && (pkg != "" || len(info.WheelURLs) > 0) {
 			return s.startVenvEngineUpgrade(name, entry, info, venvPy, pkg, pickStr(info.InstalledVersion != "" && info.LatestVersion != "", fmt.Sprintf("%s · %s -> %s", title, info.InstalledVersion, info.LatestVersion), fmt.Sprintf("%s · %s", title, info.LatestVersion)))
 		}
 	}

@@ -10,6 +10,7 @@ import (
 
 	"inferyard/internal/analysis"
 	"inferyard/internal/config"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
@@ -52,10 +53,16 @@ func (e *NodeTrialExecutor) runContextSpeedTrial(ctx context.Context, jobDir str
 	if err != nil {
 		return mapJobFailure(ctx, err)
 	}
-	tempPlan["family"], tempPlan["adapter"] = "llama-cpp", preparation.PrismLlamaServerAdapter
+	family := resolveEngineFamily(params)
+	if family == "" {
+		if ids := engine.IDsByCapability(func(c engine.Capabilities) bool { return c.SupportsContextSpeed }); len(ids) > 0 {
+			family = ids[0]
+		}
+	}
+	tempPlan["family"], tempPlan["adapter"] = family, preparation.PrismLlamaServerAdapter
 	ep, err := e.Supervisor.StartAndWait(ctx, map[string]any{
 		"plan": tempPlan, "port": port, "model_name": asString(params["model_name"]),
-		"engine_name": asString(params["engine_name"]), "engine_family": "llama-cpp",
+		"engine_name": asString(params["engine_name"]), "engine_family": family,
 	})
 	if err != nil {
 		return mapJobFailure(ctx, err)
@@ -101,17 +108,17 @@ func (e *NodeTrialExecutor) runContextSpeedTrial(ctx context.Context, jobDir str
 		if len(res.Limitations) > 0 && res.Limitations[0] != "" {
 			reason = res.Limitations[0]
 		}
-		return TrialOutcome{State: "failed", Reason: reason, RunPath: batchDir, Tuning: collectTrialTuningEvidence("llama-cpp", extraArgs, batchDir, nil)}, nil
+		return TrialOutcome{State: "failed", Reason: reason, RunPath: batchDir, Tuning: collectTrialTuningEvidence(family, extraArgs, batchDir, nil)}, nil
 	}
-	return finalizeContextSpeedTrial(ctx, batchDir, asString(params["context_speed_report_dir"]), filepath.Base(filepath.Dir(jobDir)), extraArgs)
+	return finalizeContextSpeedTrial(ctx, family, batchDir, asString(params["context_speed_report_dir"]), filepath.Base(filepath.Dir(jobDir)), extraArgs)
 }
 
-func finalizeContextSpeedTrial(ctx context.Context, batchDir, reportDir, trialID string, extraArgs []string) (TrialOutcome, error) {
+func finalizeContextSpeedTrial(ctx context.Context, family, batchDir, reportDir, trialID string, extraArgs []string) (TrialOutcome, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	fail := func(reason string) (TrialOutcome, error) {
-		return TrialOutcome{State: "failed", Reason: reason, RunPath: batchDir, Tuning: collectTrialTuningEvidence("llama-cpp", extraArgs, batchDir, nil)}, nil
+		return TrialOutcome{State: "failed", Reason: reason, RunPath: batchDir, Tuning: collectTrialTuningEvidence(family, extraArgs, batchDir, nil)}, nil
 	}
 	inputs, err := analysis.ReadContextSpeedInputs(ctx, batchDir)
 	if err != nil {
@@ -137,7 +144,7 @@ func finalizeContextSpeedTrial(ctx context.Context, batchDir, reportDir, trialID
 		}
 		return fail(failReason)
 	}
-	return TrialOutcome{State: "done", RunPath: batchDir, Metrics: metrics, Tuning: collectTrialTuningEvidence("llama-cpp", extraArgs, batchDir, nil)}, nil
+	return TrialOutcome{State: "done", RunPath: batchDir, Metrics: metrics, Tuning: collectTrialTuningEvidence(family, extraArgs, batchDir, nil)}, nil
 }
 
 // ExtractContextSpeedMetrics maps a projected context_speed_result.v1 doc into matrix_summary trial metrics.

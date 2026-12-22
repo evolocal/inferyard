@@ -26,6 +26,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/embedded"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
@@ -787,7 +788,7 @@ func verifyLabProcess(cfg M, modelID, engineID config.FileIdentity, origin, addr
 		}
 		workDir = cmp.Or(workDir, snap.CWD)
 		var models []string
-		if asString(eng["adapter"]) == "ninfer" && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		if det, ok := engine.DetectionOf(asString(eng["adapter"])); ok && det.AllowsPositionalModel && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 			models = append(models, args[0])
 		}
 		for i := 0; i < len(args); i++ {

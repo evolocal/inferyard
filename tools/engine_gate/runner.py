@@ -25,6 +25,7 @@ if __package__ in (None, ""):
     from engine_gate.manifest import (
         detect_host_capabilities,
         load_catalog,
+        load_driver_manifest,
         resolve_builds_for_host,
     )
     from engine_gate.models import (
@@ -55,6 +56,7 @@ else:
     from .manifest import (
         detect_host_capabilities,
         load_catalog,
+        load_driver_manifest,
         resolve_builds_for_host,
     )
     from .models import (
@@ -218,6 +220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     results: list[EngineRunResult] = []
     try:
         inferyard_bin = resolve_inferyard_binary(args.inferyard_bin, bin_work_dir, repo_root=REPO_ROOT)
+        load_driver_manifest(inferyard_bin)
         opts = ContractOptions(
             inferyard_bin=inferyard_bin, cache_dir=cache_dir,
             skip_benchmark=bool(args.skip_benchmark), with_vlm=bool(args.with_vlm),

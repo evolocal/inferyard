@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/supervisor"
 	"inferyard/internal/supervisor/proctree"
@@ -733,15 +734,29 @@ func resolveFamily(family, cmd string, args []string) string {
 	if fam := strings.TrimSpace(family); fam != "" {
 		return fam
 	}
-	base := strings.ToLower(strings.TrimSuffix(filepath.Base(strings.TrimSpace(cmd)), ".exe"))
-	if fam := map[string]string{"llama-server": "llama-cpp", "omlx": "omlx", "vllm": "vllm", "polystrata": "polystrata", "polystrata-server": "polystrata"}[base]; fam != "" {
+	argv := make([]string, 0, 1+len(args))
+	argv = append(argv, cmd)
+	argv = append(argv, args...)
+	if fam, ok := engine.InferFamilyFromArgv(argv); ok {
 		return fam
 	}
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(strings.TrimSpace(cmd)), ".exe"))
+	if d, ok := engine.Lookup(base); ok {
+		return d.ID()
+	}
 	joined := " " + strings.ToLower(strings.Join(args, " ")) + " "
-	for _, m := range [][2]string{{"-m mlx_lm", "mlx-lm"}, {"-m mlx_vlm", "mlx-lm"}, {"-m omlx", "omlx"}, {"-m vllm", "vllm"}, {"--engine strata", "polystrata"}, {"--engine=strata", "polystrata"}, {"polystrata", "polystrata"}} {
-		if strings.Contains(joined, m[0]) {
-			return m[1]
+	for _, d := range engine.All() {
+		if det, ok := engine.DetectionOf(d.ID()); ok {
+			for _, mod := range det.PythonEntrypointModules {
+				rootMod := strings.SplitN(strings.ToLower(mod), ".", 2)[0]
+				if rootMod != "" && strings.Contains(joined, " -m "+rootMod) {
+					return d.ID()
+				}
+			}
 		}
+	}
+	if strings.Contains(joined, "--engine strata") || strings.Contains(joined, "--engine=strata") || strings.Contains(joined, "polystrata") {
+		return "polystrata"
 	}
 	return ""
 }

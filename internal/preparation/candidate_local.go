@@ -15,6 +15,7 @@ import (
 	"inferyard/internal/bundles"
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
@@ -456,10 +457,12 @@ func candAdoptRunningManagedService(bctx *candBatchContext, spec candPreparedLau
 		if rtInst, ok := asMap(bctx.runtime["installation"]); ok && cwd != strVal(rtInst["working_directory"]) {
 			rtInst["working_directory"], bctx.installation["working_directory"] = cwd, cwd
 		}
-		ctxFlags := map[string][]string{"llama-cpp": {"-c", "--ctx-size"}, "mlx-lm": {"--max-model-len"}, "vllm": {"--max-model-len"}}[bctx.family]
-		if ctxFlags == nil && bctx.family != "omlx" {
+		drv, okDrv := engine.Lookup(bctx.family)
+		lb, okLB := engine.As[engine.LaunchArgBuilder](drv)
+		if !okDrv || !okLB {
 			return nil, provisioning.NewPrepError("local_engine_family_unsupported", 2, nil)
 		}
+		ctxFlags := lb.ContextFlags()
 		adoptedCtx := spec.context
 		if len(ctxFlags) > 0 {
 			if obsCtx, found, err := engines.OptionalStartupArgValue(args, ctxFlags); err != nil {
@@ -633,7 +636,7 @@ func candResolveTargetLaunch(ctx context.Context, bctx *candBatchContext, out st
 		if cleanErr != nil {
 			return candPreparedLaunch{}, cachedAdopted, provisioning.NewPrepError(cleanErr.Error(), 2, nil)
 		}
-		if bctx.family == "mlx-lm" && evidence.ValidateFormalMLXExtraArgs(cleaned) != nil {
+		if caps, ok := engine.CapabilitiesOf(bctx.family); ok && caps.SupportsFormalMode && !caps.SupportsFormalExtraArgs && evidence.ValidateFormalMLXExtraArgs(cleaned) != nil {
 			return candPreparedLaunch{}, cachedAdopted, provisioning.NewPrepError("mlx_lm_extra_args_unsupported", 2, nil)
 		}
 		spec.args = MergeExtraServiceFlags(bctx.family, spec.args, cleaned)
@@ -763,12 +766,7 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 		return nil, err
 	}
 	family := strVal(inst["family"])
-	allowed := []provisioning.PlatformPair{{System: "Darwin", Arch: "arm64"}}
-	if isStrataFamily(family) || family == "llama-cpp" {
-		allowed = append(allowed, provisioning.PlatformPair{System: "Linux", Arch: "x64"}, provisioning.PlatformPair{System: "Windows", Arch: "x64"})
-	} else if family == "vllm" {
-		allowed = append(allowed, provisioning.PlatformPair{System: "Linux", Arch: "x64"})
-	}
+	allowed := allowedCandidatePlatforms(family)
 	plat, err := candRequirePlatform(opts.System, opts.Arch, allowed...)
 	if err != nil {
 		return nil, err

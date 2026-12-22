@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"github.com/BurntSushi/toml"
 	"inferyard/internal/catalog"
+	"inferyard/internal/engine"
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
 	"inferyard/internal/provisioning"
@@ -722,9 +723,20 @@ func DetectEngineBackend(q EngineBackendQuery) string {
 			return "cpu"
 		}
 	}
+	fam := engine.CanonicalID(q.Family)
+	if hw, ok := engine.HardwareOf(fam); ok && hw.DefaultBackend != "" {
+		return hw.DefaultBackend
+	}
 	plat := pickStr(q.Platform != "", q.Platform, pickStr(q.CheckLocalFS, runtime.GOOS+"/"+runtime.GOARCH, ""))
-	metal := pickStr(plat == "darwin/arm64", "metal", "")
-	return map[string]string{"mlx-lm": "metal", "omlx": "metal", "ninfer": "cuda", "vllm": metal, "polystrata": metal, "strata": metal, "llama-cpp": cmp.Or(metal, pickStr(q.CheckLocalFS && q.EnginePath != "" && plat != "", "cpu", ""))}[strings.ToLower(strings.TrimSpace(q.Family))]
+	if plat == "darwin/arm64" && engine.SupportsPlatform(fam, "darwin", "metal") {
+		return "metal"
+	}
+	if q.CheckLocalFS && q.EnginePath != "" && plat != "" {
+		if goos, _, ok := strings.Cut(plat, "/"); ok && engine.SupportsPlatform(fam, goos, "cpu") {
+			return "cpu"
+		}
+	}
+	return ""
 }
 func DetectServiceBackend(state EngineState, asset *EngineAsset, el *EngineEligibility) string {
 	if state.GPULayers != nil && *state.GPULayers == 0 && (state.Family == "llama-cpp" || state.Family == "") {
@@ -806,20 +818,31 @@ func engineUsesMetalBackend(eng EngineAsset) bool {
 	return cmp.Or(NormalizeComputeBackend(eng.Backend), DetectEngineBackend(EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution})) == "metal"
 }
 func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
+	fam := cmp.Or(engine.CanonicalID(eng.Family), "llama-cpp")
 	if IsPrismOnlyGGUF(model) {
-		return model.Format == "gguf" && (eng.Family == "" || eng.Family == "llama-cpp") && !IsNonPrismLlamaEngine(eng)
+		return model.Format == string(engine.ModelFormatGGUF) && fam == "llama-cpp" && !IsNonPrismLlamaEngine(eng)
 	}
 	if IsQwen4GGUF(model) {
-		return pick(eng.Family == inferyard.StrataFamily, CompatibleStrataQwen4GGUF(model, eng), model.Format == "gguf" && SupportsQwen4LlamaEngine(eng))
+		return pick(fam == inferyard.StrataFamily, CompatibleStrataQwen4GGUF(model, eng), model.Format == string(engine.ModelFormatGGUF) && SupportsQwen4LlamaEngine(eng))
 	}
-	return map[string]bool{
-		"": model.Format == "gguf", "llama-cpp": model.Format == "gguf", "ninfer": model.Format == "ninfer",
-		inferyard.StrataFamily:     model.Format == "strata_pack" && (model.PackFamily == "" || model.PackFamily == eng.Family),
-		inferyard.PolystrataFamily: pick(model.Format == "strata_pack", model.PackFamily == "" || model.PackFamily == eng.Family, model.Format == "gguf" && slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)),
-		"mlx-lm":                   model.Format == "directory" && catalog.DirectoryEngineCompatible(model.QuantFormat, eng.Family, engineUsesMetalBackend(eng)),
-		"omlx":                     model.Format == "directory" && catalog.DirectoryEngineCompatible(model.QuantFormat, eng.Family, engineUsesMetalBackend(eng)),
-		"vllm":                     model.Format == "directory" && catalog.DirectoryEngineCompatible(model.QuantFormat, eng.Family, engineUsesMetalBackend(eng)),
-	}[eng.Family]
+	mf := engine.ModelFormat(model.Format)
+	if !engine.SupportsFormat(fam, mf) {
+		return false
+	}
+	caps, _ := engine.CapabilitiesOf(fam)
+	switch mf {
+	case engine.ModelFormatDirectory:
+		return caps.DirectoryModel && catalog.DirectoryEngineCompatible(model.QuantFormat, fam, engineUsesMetalBackend(eng))
+	case engine.ModelFormatStrataPack:
+		return model.PackFamily == "" || model.PackFamily == fam
+	case engine.ModelFormatGGUF:
+		if caps.RequiresRuntimeConfig {
+			return fam == inferyard.PolystrataFamily && slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)
+		}
+		return true
+	default:
+		return true
+	}
 }
 
 func MagpieImportDeepLink(gw string) string {

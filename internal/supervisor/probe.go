@@ -101,7 +101,13 @@ func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptio
 		return probeModelsEndpoint(ctx, client, base, opts.Timeout, true)
 	}
 
-	status, body, truncated, ok := probeHTTPGet(ctx, client, base+"/health", opts.Timeout)
+	healthPath := "/health"
+	if opts.Family != "" {
+		if proto, ok := engine.ProtocolOf(opts.Family); ok && proto.Health.Path != "" {
+			healthPath = proto.Health.Path
+		}
+	}
+	status, body, truncated, ok := probeHTTPGet(ctx, client, base+"/"+strings.TrimLeft(healthPath, "/"), opts.Timeout)
 	if ok && status >= 200 && status < 300 {
 		if truncated && (looksLikeJSONBody(body) || hasTruncatedHealthErrorIndicator(body)) {
 			return HealthProbeResult{}
@@ -171,7 +177,13 @@ func resolveStrictHealthSpec(opts HealthProbeOptions) (string, map[string]any, b
 		}
 	}
 	if opts.RequireStrata {
-		return "/health", map[string]any{"service": "strata", "loaded": true}, true
+		if proto, ok := engine.ProtocolOf("strata"); ok && len(proto.Health.RequireJSONFields) > 0 {
+			path := proto.Health.Path
+			if path == "" {
+				path = "/health"
+			}
+			return path, proto.Health.RequireJSONFields, true
+		}
 	}
 	return "", nil, false
 }
@@ -263,6 +275,7 @@ func probeHTTPGet(ctx context.Context, client *http.Client, rawURL string, timeo
 // WaitReadyOptions configures WaitForReady polling for a starting engine.
 type WaitReadyOptions struct {
 	Endpoint            string
+	Family              string
 	Timeout             time.Duration
 	Interval            time.Duration
 	AllowModelsFallback bool
@@ -319,6 +332,7 @@ func WaitForReady(ctx context.Context, client *http.Client, opts WaitReadyOption
 		reqTimeout := min(defaultProbeReqTimeout, max(remaining, 100*time.Millisecond))
 		res := ProbeHealth(ctx, client, HealthProbeOptions{
 			Endpoint:            opts.Endpoint,
+			Family:              opts.Family,
 			AllowModelsFallback: opts.AllowModelsFallback,
 			UseModelsFallback:   useModelsFallback,
 			RequireMLXVLM:       opts.RequireMLXVLM,

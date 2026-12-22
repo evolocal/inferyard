@@ -146,7 +146,7 @@ func buildSweepServicePreset(rec core.SweepRecord, it core.SweepItem, name strin
 		return swpSP{}, l10n.TR(pick(it.Status != core.SweepItemDone, "sweep.preset.err_not_done", pick(trm == "", "sweep.preset.err_empty", "sweep.preset.err_forbidden_args")))
 	}
 	fam := cmp.Or(swpTrim(it.Family), swpTrim(rec.Family))
-	formal := it.Request.Formal && (fam == "" || fam == "mlx-lm")
+	formal := it.Request.Formal && (fam == "" || engineSupportsFormalMode(fam))
 	return swpSP{NodeID: nid, PresetName: trm, Model: it.Request.Model, Engine: it.Request.Engine, ContextSize: it.Request.ContextSize, GPULayers: cloneIntPtrUI(it.Request.GPULayers), Threads: cloneIntPtrUI(it.Request.Threads), ExtraArgs: slices.Clone(pick(formal, preparation.StripFormalMLXStandaloneArgs(cleaned), cleaned)), Formal: formal}, ""
 }
 func (v *viewState) swpSavePreset(rec swpRec, it swpIt, name string, overwrite bool) (bool, bool, string) {

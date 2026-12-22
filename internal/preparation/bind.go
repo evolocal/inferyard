@@ -18,6 +18,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/embedded"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
@@ -332,7 +333,7 @@ func bindLocalServiceDoc(ctx context.Context, cfg map[string]any, opts BindServi
 	}
 	contextSize, _ := strictInt(conditions["context_size"])
 	var matMLX *embedded.MLXMaterialized
-	if family == "mlx-lm" {
+	if caps, ok := engine.CapabilitiesOf(family); ok && caps.SupportsFormalMode {
 		mat, mErr := MaterializeFormalMLXScript(opts.MLXStateDir)
 		if mErr != nil {
 			return nil, bindMapLocalServiceErr(mErr)

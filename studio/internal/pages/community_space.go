@@ -392,7 +392,7 @@ func buildSweepItemLaunchConfig(rec core.SweepRecord, it core.SweepItem) *commun
 		ctxPtr = &v
 	}
 	family := cmp.Or(strings.TrimSpace(it.Family), strings.TrimSpace(rec.Family))
-	formal := it.Request.Formal && (family == "" || family == "mlx-lm")
+	formal := it.Request.Formal && (family == "" || engineSupportsFormalMode(family))
 	return community.SanitizeLaunchConfig(&community.LaunchConfig{
 		Command:     it.Command,
 		StartupArgs: it.Request.ExtraArgs,

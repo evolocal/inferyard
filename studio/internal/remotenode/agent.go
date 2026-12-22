@@ -33,6 +33,7 @@ import (
 	"inferyard/internal/analysis"
 	"inferyard/internal/cleanup"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
 	"inferyard/internal/platforms"
@@ -914,16 +915,22 @@ func readManagedEngineFamily(unitDir string) string {
 			return fam
 		}
 		if raw := firstTrimmed(doc["engine"], doc["engine_binary"]); i > 0 && raw != "" {
-			if base := strings.ToLower(raw[strings.LastIndexAny(raw, `/\`)+1:]); strings.HasPrefix(base, "llama-server") {
-				return "llama-cpp"
-			} else if strings.HasPrefix(base, "ninfer-") {
-				return "ninfer"
+			if fam, ok := engine.InferFamilyFromBinary(raw); ok {
+				return fam
 			}
 		}
 	}
 	for _, sub := range []string{"", "engine", "bin"} {
-		if isPlainRegularFile(filepath.Join(unitDir, sub, "llama-server")) || isPlainRegularFile(filepath.Join(unitDir, sub, "llama-server.exe")) {
-			return "llama-cpp"
+		for _, id := range engine.IDs() {
+			det, ok := engine.DetectionOf(id)
+			if !ok {
+				continue
+			}
+			for _, bin := range det.ServeBinaryNames {
+				if isPlainRegularFile(filepath.Join(unitDir, sub, bin)) {
+					return id
+				}
+			}
 		}
 	}
 	return ""
