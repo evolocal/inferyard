@@ -863,9 +863,19 @@ func (v *viewState) reportSVGSection(rep *reportViewState, run core.ReportRun) {
 			design.ApplyMaterial(stageBox.Style(rptWFill, stH, rptCenter, s.Padding(in.Surface)), design.MaterialSunken).Children(pick(!validSVG, func() { compactNotice(rptSW, msg) }, func() { infoBanner(unav) }))
 		}
 		collapseReveal("report-svg-source-wrap", validSVG, 0, func() {
-			id, pad, mono := run.Source.RunID+"-"+item.CaseID, s.Padding(in.NestedX, in.ControlY, in.ControlY, in.NestedX), s.Of(s.Font("monospace"), s.FontSize(ty.Caption), s.TextColor(c.FgPrimary), s.NoWrap(true))
-			src, sK := func() { ui.Text(rptPtr(item.SVG)).Style(mono).Selectable() }, "report-svg-source-scroll-"+id
-			design.FoldKeyed("svg-source-"+id, tr("reports.svg.source_fold"), func() { rptSunkenScroll("svg-src-frame-"+id, sK, "", 260, 0, true, pad, src) })
+			id := run.Source.RunID + "-" + item.CaseID
+			design.FoldKeyed("svg-source-"+id, tr("reports.svg.source_fold"), func() {
+				v.studioCodeBlock(studioCodeBlockOptions{
+					Key:       "svg-src-" + id,
+					Title:     item.CaseID + ".svg",
+					Lang:      "xml",
+					LangLabel: "svg",
+					Code:      rptPtr(item.SVG),
+					CopyLabel: tr("common.copy"),
+					MaxHeight: 260,
+					Compact:   true,
+				})
+			})
 		})
 	})
 }

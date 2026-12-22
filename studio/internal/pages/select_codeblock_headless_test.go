@@ -118,6 +118,57 @@ func TestCodeBlockFormatAndSyntaxHighlight(t *testing.T) {
 			joined.WriteString(sp.Text)
 		}
 		t1Must(t, joined.String() == py && len(pySpans) >= 5, "python highlight mismatch: len=%d", len(pySpans))
+
+		svg := `<svg viewBox="0 0 100 100"><!-- icon --><path d="M0 0h10" fill="#1d5bbf"/></svg>`
+		svgSpans := highlightStudioCode(svg, "xml", false, studioCodePalette(false)[0])
+		joined.Reset()
+		for _, sp := range svgSpans {
+			joined.WriteString(sp.Text)
+		}
+		t1Must(t, joined.String() == svg && len(svgSpans) >= 12, "svg highlight mismatch: len=%d", len(svgSpans))
+
+		logTxt := "2026-12-22T10:00:00Z INFO server ready at http://127.0.0.1:8080\n2026-12-22T10:00:01Z ERROR failed to load /models/a.gguf"
+		logSpans := highlightStudioCode(logTxt, "log", true, studioCodePalette(true)[0])
+		joined.Reset()
+		for _, sp := range logSpans {
+			joined.WriteString(sp.Text)
+		}
+		t1Must(t, joined.String() == logTxt && len(logSpans) >= 8, "log highlight mismatch: len=%d", len(logSpans))
+
+		diagJSON := "{\n  \"engine\": \"llama-cpp\",\n  \"exit_code\": 1\n}"
+		t1Must(t, detectCodeLanguage(diagJSON, "log") == "json", "expected JSON auto-detection for diagnostic log")
+	})
+
+	t.Run("popover_dismisses_on_parent_scroll_and_command_strip_renders", func(t *testing.T) {
+		s := readyState("overview")
+		tt := t1Render(t, func() {
+			s.bindFrameViewState()
+			vStack(12, func() {
+				renderStudioCommandStrip(studioCommandStripOptions{
+					Key:       "test-join-cmd",
+					Command:   "curl -fsSL https://inferyard.dev/install.sh | sh",
+					Lang:      "sh",
+					CopyLabel: tr("common.copy"),
+				})
+				diagnosticLogBlock("test-diag-json", "diagnostics.json", "{\n  \"status\": \"ok\",\n  \"port\": 8080\n}", false)
+				diagnosticLogBlock("test-diag-log", tr("services.exited.log_tail"), "2026-12-22 10:12:01 INFO boot ok\n2026-12-22 10:12:02 WARN low memory\n2026-12-22 10:12:03 ERROR bind failed on /tmp/sock", false)
+			})
+		}, 620, 460)
+		requireTexts(t, tt, "diagnostics.json", tr("services.exited.log_tail"))
+		if dir := strings.TrimSpace(os.Getenv("STUDIO_VISUAL_DUMP_DIR")); dir != "" {
+			_ = os.MkdirAll(dir, 0o755)
+			for _, mode := range []struct {
+				name string
+				dark bool
+			}{{"all_blocks_light.png", false}, {"all_blocks_dark.png", true}} {
+				tt.SetDark(mode.dark)
+				settleFrames(tt)
+				f, err := os.Create(filepath.Join(dir, mode.name))
+				t1Must(t, err == nil, "create %s: %v", mode.name, err)
+				t1Must(t, png.Encode(f, tt.Image()) == nil, "encode %s", mode.name)
+				_ = f.Close()
+			}
+		}
 	})
 
 	t.Run("usage_drawer_code_block_renders_and_dumps", func(t *testing.T) {

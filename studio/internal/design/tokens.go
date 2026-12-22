@@ -191,6 +191,22 @@ func ApplyShadow(el ui.Element, s ShadowSpec) ui.Element {
 	return el.Style(style.Shadow(style.BoxShadow{X: s.X, Y: s.Y, Blur: s.Blur, Spread: s.Spread, Color: s.Color}))
 }
 
+func FloatingMenuShadow(dark, highContrast bool) style.Attr {
+	if highContrast {
+		return style.Shadow(style.BoxShadow{})
+	}
+	if dark {
+		return style.Shadow([]style.BoxShadow{
+			{Y: 2, Blur: 6, Color: style.RGBA(0, 0, 0, .28)},
+			{Y: 10, Blur: 26, Spread: -4, Color: style.RGBA(0, 0, 0, .48)},
+		})
+	}
+	return style.Shadow([]style.BoxShadow{
+		{Y: 1, Blur: 3, Color: style.RGBA(15, 23, 42, .06)},
+		{Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(15, 23, 42, .14)},
+	})
+}
+
 func ApplyMaterial(el ui.Element, kind MaterialKind) ui.Element {
 	t := TokensOf()
 	switch kind {

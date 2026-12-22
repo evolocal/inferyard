@@ -667,27 +667,16 @@ func diagnosticLogBlock(key, title, body string, onSunken bool) {
 	if body = strings.TrimSpace(body); body == "" {
 		return
 	}
-	c, t := ui.Current(), design.TokensOf()
-	bg, bdr := pick(onSunken, t.Color.Surface, t.Color.Sunken), pick(c.Theme().Dark && !c.Preferences().HighContrast, t.Color.BorderSubtle, t.Color.BorderDefault)
-	keyCol(key, 0, func() {
-		emitIf(title != "", func() {
-			rowOf(t.Space.Rel.Tight, func() {
-				svgGlyph(remixicon.Code, 12, t.Color.FgTertiary)
-				shellTxt(title, t.Color.FgSecondary, s.FontWeight(500), s.SingleLine(true))
-			}, wFill, s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))
-			cardDivider()
-		})
-		scrollHost, scrollSt := ui.Column().Key("err-diag-scroll-host-"+key).Style(wFill, s.MaxHeight(180)), ui.NewScrollState()
-		scrollHost.Children(func() {
-			sc := design.ScrollView(design.ScrollViewOptions{}).Key("err-diag-scroll-"+key).Style(wFill, s.MaxHeight(180)).TrackScroll(scrollSt).Scrollbars(false).Children(func() {
-				boxOf(func() {
-					txtOf(body, currentTheme().Rem(0.86), t.Color.FgPrimary, s.Font("monospace"), s.LineHeight(1.5)).Selectable()
-				},
-					wFill, s.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX))
-			})
-			design.RenderOverlayScrollbars(scrollHost, sc, design.OverlayScrollbarOptions{Key: "err-diag-" + key, Scroll: scrollSt, Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: bg})
-		})
-	}, s.Radius(t.Radius.Control), s.Background(bg), border1(bdr))
+	renderStudioCodeBlock(studioCodeBlockOptions{
+		Key:       "diag-" + key,
+		Title:     title,
+		Lang:      "log",
+		Code:      body,
+		CopyLabel: tr("common.copy"),
+		OnCanvas:  onSunken,
+		MaxHeight: 180,
+		Compact:   true,
+	}).Key(key)
 }
 func diagnosticDetailsFold(e *core.ApiError, restDetails map[string]any) {
 	t, bdr := design.TokensOf(), pick(currentTheme().Dark && !currentPreferences().HighContrast, design.TokensOf().Color.BorderSubtle, design.TokensOf().Color.BorderDefault)

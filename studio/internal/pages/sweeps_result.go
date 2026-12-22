@@ -478,12 +478,15 @@ func (v *viewState) swpCmdBar(key, osName string, cmd []string, collapsible *boo
 }
 func swpLogPanel(key, title, body string) {
 	if body = swpTrim(body); body != "" {
-		t, clr, in, rel := swpTok()
-		mSt, pSt, hPad := s.Of(s.Font("monospace"), s.FontSize(currentTheme().Rem(0.86)), s.LineHeight(1.5), s.TextColor(clr.FgPrimary)), s.Of(swpWFill, s.PaddingY(in.NestedY), s.PaddingStart(in.NestedX), s.PaddingEnd(max(in.NestedX, scrollbarGutter))), s.Of(swpWFill, s.Padding(in.NestedY, in.NestedX))
-		t1, t2 := func() { svgGlyph(remixicon.Code, 12, clr.FgTertiary) }, func() { swpTxt(title, t.Type.ShellLabel, 500, clr.FgSecondary, false, swp1L) }
-		hdr, tx, hA := swpFn(title != "", swpDo(func() { hCenter(rel.Tight, swpDo(t1, t2)).Style(hPad) }, swpDiv)), func() { ui.Text(body).Style(mSt).Selectable() }, []s.Attr{swpWFill, s.MaxHeight(180)}
-		hk, sk, inner := "sweep-log-scroll-host-"+key, "log-"+key, func() { swpBox(tx, pSt) }
-		swpCol(key, swpDo(hdr, func() { swpScrollBox(false, hk, sk, clr.Surface, false, hA, hA, inner) }), fillMin0, s.Overflow(s.Clip), swpDetailSurface(t))
+		renderStudioCodeBlock(studioCodeBlockOptions{
+			Key:       "sweep-log-" + key,
+			Title:     title,
+			Lang:      "log",
+			Code:      body,
+			CopyLabel: tr("common.copy"),
+			MaxHeight: 180,
+			Compact:   true,
+		}).Key(key)
 	}
 }
 func (v *viewState) renderSweepItemDetail(rec core.SweepRecord, item core.SweepItem, r *sweepResultState, table *pageTableState, layout sweepTableLayout) {

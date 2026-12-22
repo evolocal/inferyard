@@ -651,8 +651,56 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 			c, t := ui.Current(), design.TokensOf()
 			cb := ui.ComboboxBase(st.query)
 			cb.Input.Placeholder(spec.Placeholder)
-			design.ApplyMaterial(cb.Input.Element, design.MaterialControl).Label(spec.Name).
-				Style(wFill, s.MinHeight(t.Control.MD), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX), s.Focused(s.BorderColor(t.Color.BorderFocus)))
+			chev := remixicon.ChevronDown()
+			chevRot := ui.NewAnimated(pick(ui.Untrack(cb.Open), float32(180), float32(0)), ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonColorDuration), Ease: design.MotionEaseOut})
+			ui.Watch(cb.Open, func(isOpen, _ bool) {
+				target := pick(isOpen, float32(180), float32(0))
+				if design.MotionAnimated() {
+					chevRot.Set(target)
+				} else {
+					chevRot.Jump(target)
+				}
+			})
+			ui.Effect(func() {
+				_ = chevRot.Get()
+				cb.Input.Element.Repaint()
+			})
+			cb.Input.Element.Label(spec.Name).Style(s.Dynamic(func() s.Attr {
+				dt := design.TokensOf()
+				hc, isOpen := c.Preferences().HighContrast, cb.Open()
+				restBdr := pick(isOpen, pick(hc, dt.Color.Accent, dt.Color.Accent.Alpha(.55)), dt.Color.BorderDefault)
+				sh := s.Shadow(s.BoxShadow{})
+				if !hc && dt.Elevation.XS.Color.A > 0 {
+					sh = s.Shadow(s.BoxShadow{X: dt.Elevation.XS.X, Y: dt.Elevation.XS.Y, Blur: dt.Elevation.XS.Blur, Spread: dt.Elevation.XS.Spread, Color: dt.Elevation.XS.Color})
+				}
+				attrs := []s.Attr{
+					wFill, s.MinHeight(dt.Control.MD),
+					s.Padding(dt.Space.Inset.NestedY, dt.Space.Scale.S7, dt.Space.Inset.NestedY, dt.Space.Inset.ControlX),
+					s.Radius(dt.Radius.Control), s.Background(dt.Color.Surface),
+					border1(restBdr), sh,
+					s.Hover(s.BorderColor(pick(isOpen, restBdr, dt.Color.BorderStrong))),
+					s.Focused(s.BorderColor(dt.Color.BorderFocus)),
+				}
+				if !design.MotionInstant() {
+					attrs = append(attrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonColorDuration), Ease: design.MotionEaseOut}, Colors: true}))
+				}
+				return s.Of(attrs...)
+			})).DrawOver(func(p *ui.Painter, r ui.Rect) {
+				if chev == nil || r.W <= 0 || r.H <= 0 {
+					return
+				}
+				th := p.Theme()
+				sz := min(float32(14), max(float32(12), th.Rem(1.1)))
+				iconR := ui.Rect{X: r.X + r.W - th.Space(2) - sz, Y: r.Y + (r.H-sz)/2, W: sz, H: sz}
+				fg := pick(p.Disabled(), th.Text.Alpha(.38), pick(ui.Untrack(cb.Open) || p.Hovered() || p.Pressed(), th.Text, th.TextMuted))
+				if deg := chevRot.Peek(); deg > 0.5 {
+					p.Transform(ui.Rotation(deg).Around(iconR.X+iconR.W/2, iconR.Y+iconR.H/2), func() {
+						p.Icon(chev, iconR, fg)
+					})
+					return
+				}
+				p.Icon(chev, iconR, fg)
+			})
 			if reopen {
 				if reopenFilter {
 					cb.Suggest()
@@ -664,8 +712,12 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 			dismissGetterOnParentScroll(cb.Open, cb.Close)
 			cb.Popup(func(panel ui.Element) {
 				popupPad := t.Space.Inset.ControlY
+				dark, hc := c.Theme().Dark, c.Preferences().HighContrast
 				itemRadius := design.ConcentricRadius(t.Radius.Surface, popupPad)
-				design.ApplyMaterial(panel, design.MaterialFloating).Style(wFill, s.Radius(t.Radius.Surface), s.MaxHeight(260), s.Padding(popupPad),
+				panel.Style(wFill, s.Background(t.Color.Elevated), s.Radius(t.Radius.Surface),
+					border1(pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)),
+					design.FloatingMenuShadow(dark, hc),
+					s.MaxHeight(260), s.Padding(popupPad),
 					selectPopupWidthAttrs(cb.Input.Element, 260, 520))
 				bindPopupPanelLifecycle(panel, &activePanel, reopen, 260, func() {
 					menuVerticalFadeScroll("combo-"+spec.Name, 248, spec.Name, func() {
@@ -903,9 +955,11 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 		ui.Watch(open.Get, func(v, _ bool) { emitIf(!v, reset) })
 	}
 	ui.Effect(func() { emitIf(open.Get(), func() { design.SuppressTooltipFor(anchor) }) })
-	pl := ui.Placement{EdgeMargin: t.Space.Rel.Group}
+	dismissGetterOnParentScroll(open.Get, func() { open.Set(false) })
+	pl := ui.Placement{Offset: t.Space.Rel.Atomic, EdgeMargin: t.Space.Rel.Group}
 	if len(place) > 0 {
 		pl = place[0]
+		pl.Offset = cmp.Or(pl.Offset, t.Space.Rel.Atomic)
 		pl.EdgeMargin = cmp.Or(pl.EdgeMargin, t.Space.Rel.Group)
 	}
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
@@ -917,7 +971,14 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 			st.shown, st.activePanel = true, panel
 			ui.OnCleanup(func() { emitIf(st.activePanel == panel, func() { st.activePanel = ui.Element{} }) })
 		}
-		design.ApplyMaterial(panel.Lang(uiLang()).Style(s.Direction(s.Vertical), s.Padding(t.Card.Padding), s.Gap(t.Space.Rel.Group), s.Margin(t.Space.Rel.Tight, 0, 0, 0), s.TextColor(t.Color.FgPrimary), s.Overflow(s.Clip)), design.MaterialFloating).Style(s.Radius(t.Radius.Surface))
+		dark, hc := ui.Current().Theme().Dark, currentPreferences().HighContrast
+		panel.Lang(uiLang()).Style(
+			s.Direction(s.Vertical), s.Padding(t.Card.Padding), s.Gap(t.Space.Rel.Group),
+			s.Background(t.Color.Elevated), s.Radius(t.Radius.Surface),
+			border1(pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)),
+			design.FloatingMenuShadow(dark, hc),
+			s.TextColor(t.Color.FgPrimary), s.Overflow(s.Clip),
+		)
 		if store := popoverMotionStore(); store != nil {
 			(*store)[panel] = popoverPanelMeta{motion, animateEnter}
 			ui.OnCleanup(func() { delete(*store, panel) })
@@ -989,7 +1050,14 @@ func moreMenuButton(opts moreMenuOptions) ui.Element {
 		sz, t.Radius.SM, iconSz, trp, t.Color.SurfaceHover, t.Color.SurfacePressed,
 		pick(currentPreferences().HighContrast, t.Color.BorderDefault, trp), t.Color.BorderDefault, t.Color.BorderStrong, t.Color.FgSecondary, t.Color.FgPrimary,
 	})
-	trigger.Key("more-menu-btn-" + key).Expanded(openSig).OnClick(func() { openSig.Set(!openSig.Peek()) })
+	trigger.Key("more-menu-btn-" + key).Expanded(openSig).Style(s.Dynamic(func() s.Attr {
+		isOpen := openSig.Get()
+		if !isOpen {
+			return s.Of()
+		}
+		hc := currentPreferences().HighContrast
+		return s.Of(s.Background(t.Color.SurfaceHover), border1(pick(hc, t.Color.Accent, t.Color.BorderDefault)))
+	})).OnClick(func() { openSig.Set(!openSig.Peek()) })
 	trigger.Children(func() {
 		if opts.Icon != nil {
 			svgGlyph(opts.Icon, iconSz, t.Color.FgSecondary)
@@ -997,11 +1065,12 @@ func moreMenuButton(opts moreMenuOptions) ui.Element {
 		}
 		hovered, box := false, ui.Box().Style(s.Width(14), s.Height(14), noShrink).Role(ui.RoleNone)
 		trigger.OnHover(func(in bool) { hovered = in; box.Repaint() })
+		ui.Effect(func() { _ = openSig.Get(); box.Repaint() })
 		box.Draw(func(p *ui.Painter, r ui.Rect) {
 			if r.W <= 0 || r.H <= 0 {
 				return
 			}
-			col, cx, cy := pick(!p.Disabled() && (hovered || p.Hovered() || p.Pressed()), t.Color.FgPrimary, t.Color.FgSecondary), r.X+r.W/2, r.Y+r.H/2-1.2
+			col, cx, cy := pick(!p.Disabled() && (openSig.Peek() || hovered || p.Hovered() || p.Pressed()), t.Color.FgPrimary, t.Color.FgSecondary), r.X+r.W/2, r.Y+r.H/2-1.2
 			for _, dx := range [3]float32{-4.2, 0, 4.2} {
 				p.Fill(ui.Rect{X: cx + dx - 1.2, Y: cy, W: 2.4, H: 2.4}, col, 1.2)
 			}
@@ -1009,7 +1078,7 @@ func moreMenuButton(opts moreMenuOptions) ui.Element {
 	})
 	minW, pl := pick(opts.MinWidth > 0, opts.MinWidth, defaultMoreMenuMinWidth), opts.Placement
 	if pl.Side == 0 && pl.Align == 0 {
-		pl = ui.Placement{Side: ui.SideBottom, Align: s.End, EdgeMargin: t.Space.Rel.Group}
+		pl = ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: t.Space.Rel.Atomic, EdgeMargin: t.Space.Rel.Group}
 	}
 	hasIcon, itemRadius := slices.ContainsFunc(opts.Items, func(it moreMenuItem) bool { return it.Icon != nil }), design.ConcentricRadius(t.Radius.Surface, t.Space.Inset.ControlY)
 	studioPopoverSig(trigger, openSig, popoverMotion{design.MotionMenu, minW}, func(panel ui.Element) {
@@ -1021,11 +1090,15 @@ func moreMenuButton(opts moreMenuOptions) ui.Element {
 					fg, iconFg := pick(item.Danger, t.Color.Danger.Fg, t.Color.FgPrimary), pick(item.Danger, t.Color.Danger.Fg, t.Color.FgSecondary)
 					hovBg, prsBg := pick(item.Danger, t.Color.Danger.SubtleBg, t.Color.SurfaceHover), pick(item.Danger, t.Color.Danger.Border.Alpha(0.24), t.Color.SurfacePressed)
 					it := item
-					ui.ButtonBase().Key(fmt.Sprintf("more-menu-item-%s-%d", key, i)).Role(ui.RoleMenuItem).Label(it.Label).Disabled(it.Disabled).Style(
+					menuItemAttrs := []s.Attr{
 						fillMin0, s.MinHeight(t.Control.SM), s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), s.Radius(itemRadius),
 						s.Align(s.Center), s.Justify(s.Start), s.Gap(t.Space.Rel.Tight), s.Background(s.Transparent), s.TextColor(fg),
-						s.Hover(s.Background(hovBg)), s.Pressed(s.Background(prsBg)), s.Disabled(s.Background(s.Transparent), s.Opacity(0.45)),
-					).OnClick(func() {
+						s.Hover(s.Background(hovBg)), s.Focused(s.Background(hovBg)), s.Pressed(s.Background(prsBg)), s.Disabled(s.Background(s.Transparent), s.Opacity(0.45)),
+					}
+					if !design.MotionInstant() {
+						menuItemAttrs = append(menuItemAttrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonColorDuration), Ease: design.MotionEaseOut}, Colors: true}))
+					}
+					ui.ButtonBase().Key(fmt.Sprintf("more-menu-item-%s-%d", key, i)).Role(ui.RoleMenuItem).Label(it.Label).Disabled(it.Disabled).Style(menuItemAttrs...).OnClick(func() {
 						emitIf(!it.Disabled, func() { openSig.Set(false); emitIf(it.OnClick != nil, it.OnClick); notifyActiveView() })
 					}).Children(func() {
 						emitIf(hasIcon, func() {

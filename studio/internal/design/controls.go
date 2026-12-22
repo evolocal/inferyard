@@ -126,19 +126,6 @@ func (sp *SelectParts[T]) Popup(build func(ui.Element), place ...ui.Placement) {
 			t := TokensOf()
 			dark, hc := c.Theme().Dark, c.Preferences().HighContrast
 			bdr := pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)
-			sh := s.Shadow(s.BoxShadow{})
-			if !hc {
-				sh = pick(dark,
-					s.Shadow([]s.BoxShadow{
-						{Y: 2, Blur: 6, Color: s.RGBA(0, 0, 0, .28)},
-						{Y: 10, Blur: 26, Spread: -4, Color: s.RGBA(0, 0, 0, .48)},
-					}),
-					s.Shadow([]s.BoxShadow{
-						{Y: 1, Blur: 3, Color: s.RGBA(15, 23, 42, .06)},
-						{Y: 8, Blur: 24, Spread: -4, Color: s.RGBA(15, 23, 42, .14)},
-					}),
-				)
-			}
 			return s.Of(
 				s.Padding(t.Space.Inset.ControlY),
 				s.Radius(t.Radius.Surface),
@@ -146,7 +133,7 @@ func (sp *SelectParts[T]) Popup(build func(ui.Element), place ...ui.Placement) {
 				s.BorderWidth(1),
 				s.BorderColor(bdr),
 				s.TextColor(t.Color.FgPrimary),
-				sh,
+				FloatingMenuShadow(dark, hc),
 			)
 		}))
 		if build != nil {

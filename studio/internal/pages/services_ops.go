@@ -515,7 +515,15 @@ func (s *viewState) magpieConnectDialog() {
 				sunkenColumn(in.NestedY, in.NestedX, g.Tight, func() {
 					s.serviceCopyRow("magpie-gw-row", tr("services.magpie.gateway_label"), gwURL+" · "+core.LocalGatewayCurrentModel, "", "magpie-copy-gw", tr("services.magpie.action.copy_gateway"), "", ty.Body, c.FgSecondary, s.svcCp(gwURL, "services.magpie.toast.gateway_copied"))
 					cardDivider()
-					s.serviceCopyRow("magpie-cli-row", tr("services.magpie.cli_label"), cliCmd, "", "magpie-copy-cli", tr("services.magpie.action.copy_cmd"), "", ty.Caption, c.FgSecondary, s.svcCp(cliCmd, "services.magpie.toast.cmd_copied"))
+					svcV(g.Atomic, func() { svcTxt(tr("services.magpie.cli_label"), ty.ShellLabel, c.FgSecondary, svcOneLine) }, func() {
+						renderStudioCommandStrip(studioCommandStripOptions{
+							Key:       "magpie-cli",
+							Command:   cliCmd,
+							Lang:      "sh",
+							CopyLabel: tr("services.magpie.action.copy_cmd"),
+							OnCopy:    func(text string) { s.copyToClipboardKeys(text, "services.magpie.toast.cmd_copied", "common.toast.copy_failed") },
+						})
+					}).Key("magpie-cli-row")
 				}).Key("magpie-info-box")
 				callIf(s.magpie.openFailed, func() { compactNotice(svcSW, tr("services.magpie.dialog.open_failed_hint")) })
 			})
