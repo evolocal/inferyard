@@ -84,8 +84,35 @@ func TestPrepareEngineArchiveCacheHitCorruptionRecoveryAndSymlinkRejection(t *te
 		}
 	}
 
-	// Missing expected SHA must never hit cache.
+	// Missing expected SHA must never hit or populate cache.
 	if _, hit := loadCachedEngineArchive(srcURL, "", "llama-b9999-bin-linux-x64.tar.gz", filepath.Join(t.TempDir(), "dest2"), nil); hit {
 		t.Fatal("empty expected SHA must never hit archive cache")
+	}
+	noSHACache := t.TempDir()
+	t.Setenv(engineArchiveCacheDirEnv, noSHACache)
+	if _, err := PrepareEngine(context.Background(), EnginePrepareOptions{
+		Source: srcURL, OutDir: filepath.Join(t.TempDir(), "eng-nosha"), Client: hc,
+	}); err != nil {
+		t.Fatalf("PrepareEngine without ExpectedSHA256 failed: %v", err)
+	}
+	if entries, err := os.ReadDir(noSHACache); err != nil || len(entries) != 0 {
+		t.Fatalf("expected empty cache when ExpectedSHA256 is omitted, got entries=%v err=%v", entries, err)
+	}
+
+	// Corrupt cache entry must not clobber an existing partial resume file at dest.
+	t.Setenv(engineArchiveCacheDirEnv, cacheDir)
+	_ = os.Remove(cachedFile)
+	if err := os.WriteFile(cachedFile, []byte("bad-cache"), 0o600); err != nil {
+		t.Fatalf("write bad cache: %v", err)
+	}
+	resumePart := filepath.Join(t.TempDir(), "existing.part")
+	if err := os.WriteFile(resumePart, []byte("0123456789abcdef"), 0o600); err != nil {
+		t.Fatalf("write resume part: %v", err)
+	}
+	if _, hit := loadCachedEngineArchive(srcURL, tarSHA, "llama-b9999-bin-linux-x64.tar.gz", resumePart, nil); hit {
+		t.Fatal("expected corrupt cache miss")
+	}
+	if got, err := os.ReadFile(resumePart); err != nil || string(got) != "0123456789abcdef" {
+		t.Fatalf("corrupt cache must preserve existing resume part, got %q err=%v", string(got), err)
 	}
 }

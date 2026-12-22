@@ -232,7 +232,7 @@ func stageEngineArchives(ctx context.Context, source engineSource, outPath, expe
 			res = cachedRes
 		} else {
 			res, err = downloadFile(dlCtx, downloadFileOpts{URL: j.url, DestPath: dest, ExpectedSHA256: j.sha, ExpectedSize: j.size, ProxyOrigin: proxyOrigin, Resume: resume, Timeout: timeout, Emitter: pick(len(jobs) > 1, agg.workerEmitter(idx), emitter), Client: client, IncompleteReason: engineAcquireIncomplete, ChecksumMismatchReason: engineChecksumMismatch, CombinedTotal: combinedTotal, UseFileTotal: &useFileTotal})
-			if err == nil && res.SHA256 != "" {
+			if err == nil && j.sha != "" && res.SHA256 != "" {
 				storeCachedEngineArchive(res.SHA256, path.Base(j.rel), dest)
 			}
 		}

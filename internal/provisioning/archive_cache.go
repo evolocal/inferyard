@@ -59,21 +59,26 @@ func loadCachedEngineArchive(sourceURL, expectedSHA, filename, dest string, expe
 	if err := mkdirDisk(filepath.Dir(dest)); err != nil {
 		return downloadFileResult{}, false
 	}
-	dst, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".archive-cache-stage-*.part")
 	if err != nil {
 		return downloadFileResult{}, false
 	}
+	tmpPath := tmp.Name()
 	hasher := sha256.New()
-	written, copyErr := io.Copy(dst, io.TeeReader(src, hasher))
-	closeErr := dst.Close()
+	written, copyErr := io.Copy(tmp, io.TeeReader(src, hasher))
+	closeErr := tmp.Close()
 	actualSHA := hex.EncodeToString(hasher.Sum(nil))
 	wantSHA := normLower(expectedSHA)
 	sizeMismatch := expectedSize != nil && *expectedSize > 0 && written != *expectedSize
 	if copyErr != nil || closeErr != nil || actualSHA != wantSHA || sizeMismatch {
-		_ = os.Remove(dest)
+		_ = os.Remove(tmpPath)
 		if actualSHA != wantSHA || sizeMismatch {
 			_ = os.Remove(cachedPath)
 		}
+		return downloadFileResult{}, false
+	}
+	if err := renamePathWithRetry(tmpPath, dest, false); err != nil {
+		_ = os.Remove(tmpPath)
 		return downloadFileResult{}, false
 	}
 	return downloadFileResult{Bytes: written, SHA256: actualSHA, FinalURL: sourceURL}, true
