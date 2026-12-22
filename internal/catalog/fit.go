@@ -638,7 +638,10 @@ func EstimateCalibratedModelMemoryGB(downloadBytes, calibratedMemBytes, baseCont
 		targetKVFactor = baseKVFactor
 	}
 	sizeBytes := cmp.Or(downloadBytes, calibratedMemBytes)
-	_, baseKV, _, _ := EstimateModelWeightsAndKVGB(sizeBytes, baseCtx, baseKVFactor)
+	_, baseKV, heuristicBaseTotal, _ := EstimateModelWeightsAndKVGB(sizeBytes, baseCtx, baseKVFactor)
+	if downloadBytes > 0 && heuristicBaseTotal > 0 && baseGB > heuristicBaseTotal {
+		return 0, 0, 0, false
+	}
 	_, targetKV, _, _ := EstimateModelWeightsAndKVGB(sizeBytes, targetCtx, targetKVFactor)
 	minGB := roundMemoryGB(float64(downloadBytes) / float64(GiB))
 	total := baseGB

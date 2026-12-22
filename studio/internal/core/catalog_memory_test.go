@@ -94,6 +94,19 @@ func TestEstimateModelAssetMemoryMatchesCatalogCalibration(t *testing.T) {
 		t.Fatalf("remote sourceless AD-6bit calibrated total = (%.2f, %v), want (46.00, true)", totRemote, okRemote)
 	}
 
+	// Legacy overestimated profile (e.g. Qwen3-14B Q4_K_M: 8.38 GiB file with 14.30 GiB static estimate)
+	// must fall back to the weight+KV heuristic instead of inflating launch requirements.
+	q14, ok := CatalogEntryByID("model-qwen3-14b-q4km")
+	if !ok {
+		t.Fatal("missing Qwen3-14B Q4_K_M in bundled catalog")
+	}
+	m14 := ModelAsset{Name: "Qwen3-14B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(q14.Bytes)}
+	_, _, tot14, ok14 := EstimateModelAssetMemory(m14, "llama-cpp", 8192, 1.0)
+	_, _, heur14, _ := catalog.EstimateModelWeightsAndKVGB(q14.Bytes, 8192, 1.0)
+	if !ok14 || tot14 != heur14 {
+		t.Fatalf("overestimated Qwen3-14B profile = (%.2f, %v), want heuristic %.2f", tot14, ok14, heur14)
+	}
+
 	// Unknown model without SourceURL must fall back safely to generic weight+KV estimate.
 	unknown := ModelAsset{
 		Name: "Custom-Unknown-Model", Format: "directory", QuantFormat: "mlx",
