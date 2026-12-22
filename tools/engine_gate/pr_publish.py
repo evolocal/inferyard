@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -54,6 +55,7 @@ def verify_promoted_manifest_local(
         ["go", "run", "./cmd/export-schemas", "--check"],
         ["go", "run", "./cmd/pack-embedded", "--check"],
         ["go", "test", "-short", "./internal/enginecatalog", "./internal/provisioning", "./studio/internal/core"],
+        [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools", "-p", "test_engine_gate*.py"],
     )
     for cmd in checks:
         _must(runner, cmd)
@@ -200,6 +202,20 @@ def _evaluate_commit_checks(
 
     if not wf_runs and not check_runs and not statuses:
         return "none", "no CI checks registered on commit"
+
+    if (
+        wf_runs
+        and not check_runs
+        and not statuses
+        and all(
+            isinstance(wf, dict)
+            and str(wf.get("conclusion") or "").lower() == "action_required"
+            and isinstance(wf.get("triggering_actor"), dict)
+            and str(wf["triggering_actor"].get("login") or "").lower() == "github-actions[bot]"
+            for wf in wf_runs
+        )
+    ):
+        return "none", "bot-triggered workflows blocked by GitHub anti-recursion (0 check-runs)"
 
     failed: list[str] = []
     pending: list[str] = []
