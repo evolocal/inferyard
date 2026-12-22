@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -25,6 +26,9 @@ const (
 	MagpiePluginLink        = "magpie://plugin?name=%40magpie-community%2Finferyard"
 	MagpieProviderIconURL   = "https://raw.githubusercontent.com/evolocal/inferyard/3576eaefc7f728c259cf9262e10a6177f546da52/assets/logo-icon.svg"
 	magpieProbeTimeout      = 600 * time.Millisecond
+	magpieBundleID          = "com.yetone.magpie"
+	// The gateway ignores keys. A placeholder keeps Magpie's import from asking for one.
+	magpiePlaceholderKey = "not-needed"
 )
 
 type (
@@ -34,7 +38,11 @@ type (
 	// ShownModels are the plugin's models Magpie offers. Magpie lists them again
 	// about hourly, so they can lag behind the services running here.
 	MagpieStatus struct {
-		Installed              bool     `json:"installed"`
+		// Installed means the app was found or answers. Settings left behind by an
+		// uninstalled Magpie do not count.
+		Installed bool `json:"installed"`
+		// LaunchCommand opens Magpie's window; empty when the app was not found.
+		LaunchCommand          []string `json:"-"`
 		Running                bool     `json:"running"`
 		Version                string   `json:"version,omitempty"`
 		Port                   int      `json:"port"`
@@ -90,7 +98,7 @@ var magpieProbeHTTPClient = &http.Client{
 }
 
 func MagpieImportDeepLink(gw string) string {
-	return "magpie://import?" + url.Values{"id": {MagpieProviderID}, "name": {MagpieProviderName}, "chat": {defaultGatewayBaseURL(gw)}, "models": {LocalGatewayCurrentModel}, "icon": {MagpieProviderIconURL}, "website": {MagpieProjectWebsiteURL}}.Encode()
+	return "magpie://import?" + url.Values{"id": {MagpieProviderID}, "name": {MagpieProviderName}, "chat": {defaultGatewayBaseURL(gw)}, "key": {magpiePlaceholderKey}, "models": {LocalGatewayCurrentModel}, "icon": {MagpieProviderIconURL}, "website": {MagpieProjectWebsiteURL}}.Encode()
 }
 
 func DetectMagpie(ctx context.Context) MagpieStatus { return (*Service)(nil).DetectMagpie(ctx) }
@@ -114,15 +122,12 @@ func detectMagpieWithDeps(ctx context.Context, deps magpieProbeDeps) MagpieStatu
 		st.ImportDeepLink = MagpieImportDeepLink(st.GatewayBaseURL)
 	}
 	home, dir := magpieDirs(deps)
-	hasFiles := false
 	if dir != "" && deps.readFile != nil {
-		hasFiles = st.readConfig(dir, deps.readFile)
+		st.readConfig(dir, deps.readFile)
 	}
-	if version, ok := probeMagpieHello(ctx, deps, st.Port); ok {
-		st.Installed, st.Running, st.Version = true, true, version
-		return st
-	}
-	st.Installed = hasFiles || magpieBinaryPresent(deps, home)
+	st.Version, st.Running = probeMagpieHello(ctx, deps, st.Port)
+	st.LaunchCommand = magpieLaunchCommand(deps, home, st.Running)
+	st.Installed = st.Running || len(st.LaunchCommand) > 0
 	return st
 }
 
@@ -142,13 +147,11 @@ func magpieDirs(deps magpieProbeDeps) (home, config string) {
 	return home, filepath.Join(home, ".config", "magpie")
 }
 
-// readConfig fills the port and provider state from Magpie's own files and
-// reports whether Magpie has settings or an InferYard provider here.
-func (st *MagpieStatus) readConfig(dir string, readFile func(string) ([]byte, error)) bool {
+// readConfig fills the port and provider state from Magpie's own files.
+func (st *MagpieStatus) readConfig(dir string, readFile func(string) ([]byte, error)) {
 	read := func(name string) []byte { raw, _ := readFile(filepath.Join(dir, name)); return raw }
-	settings := read("settings.json")
 	var cfg struct{ Port int }
-	if json.Unmarshal(settings, &cfg) == nil && cfg.Port >= 1 && cfg.Port <= 65535 {
+	if json.Unmarshal(read("settings.json"), &cfg) == nil && cfg.Port >= 1 && cfg.Port <= 65535 {
 		st.Port = cfg.Port
 	}
 	var provider magpieProvider
@@ -168,7 +171,6 @@ func (st *MagpieStatus) readConfig(dir string, readFile func(string) ([]byte, er
 	} else {
 		st.readPlugin(read, provider)
 	}
-	return len(settings) > 0 || i >= 0 || st.ViaPlugin
 }
 
 // readPlugin recognizes the InferYard plugin. Its provider entry has no chat URL,
@@ -285,22 +287,59 @@ func probeMagpieHello(ctx context.Context, deps magpieProbeDeps, port int) (stri
 	return strings.TrimSpace(hello.Version), true
 }
 
-func magpieBinaryPresent(deps magpieProbeDeps, home string) bool {
-	if deps.lookPath != nil {
-		if _, err := deps.lookPath("magpie"); err == nil {
-			return true
+// magpieLaunchCommand finds the installed app. A running macOS app outside the usual
+// folders can still be opened by its bundle ID.
+func magpieLaunchCommand(deps magpieProbeDeps, home string, running bool) []string {
+	exists := func(p string) bool {
+		if deps.stat == nil {
+			return false
+		}
+		_, err := deps.stat(p)
+		return err == nil
+	}
+	if deps.goos == "darwin" {
+		dirs := []string{"/Applications"}
+		if home != "" {
+			dirs = append(dirs, filepath.Join(home, "Applications"))
+		}
+		for _, dir := range dirs {
+			for _, name := range []string{"Magpie.app", "magpie.app"} {
+				if app := filepath.Join(dir, name); exists(app) {
+					return []string{"open", app}
+				}
+			}
+		}
+		if running {
+			return []string{"open", "-b", magpieBundleID}
 		}
 	}
-	if deps.goos != "darwin" || deps.stat == nil {
-		return false
+	if deps.lookPath != nil {
+		if bin, err := deps.lookPath("magpie"); err == nil {
+			return []string{bin}
+		}
 	}
-	dirs := []string{"/Applications"}
-	if home != "" {
-		dirs = append(dirs, filepath.Join(home, "Applications"))
+	if deps.goos == "windows" && deps.getenv != nil {
+		if local := strings.TrimSpace(deps.getenv("LOCALAPPDATA")); local != "" {
+			if bin := filepath.Join(local, "Programs", "magpie", "magpie.exe"); exists(bin) {
+				return []string{bin}
+			}
+		}
 	}
-	return slices.ContainsFunc(dirs, func(dir string) bool {
-		_, lower := deps.stat(filepath.Join(dir, "magpie.app"))
-		_, upper := deps.stat(filepath.Join(dir, "Magpie.app"))
-		return lower == nil || upper == nil
-	})
+	return nil
+}
+
+// LaunchMagpie opens Magpie's window, starting the app when needed.
+func LaunchMagpie(command []string) error {
+	if len(command) == 0 {
+		return errors.New("magpie app not found")
+	}
+	cmd := exec.Command(command[0], command[1:]...)
+	if command[0] == "open" {
+		return cmd.Run()
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }

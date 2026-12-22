@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,22 +37,25 @@ func TestDetectMagpiePlugin(t *testing.T) {
 		added    = `{"plugins":[{"spec":"@magpie-community/inferyard@latest"}]}`
 	)
 	for _, tc := range []struct {
-		name                                                            string
-		files                                                           map[string]string
-		installed, viaPlugin, configured, enabled, signedIn, urlMatches bool
+		name                                                 string
+		files                                                map[string]string
+		viaPlugin, configured, enabled, signedIn, urlMatches bool
 	}{
-		{"plugin in use", map[string]string{"providers.json": picks, "plugin-providers.json": signedIn, "plugins.json": added}, true, true, true, true, true, false},
-		{"plugin without picks", map[string]string{"plugin-providers.json": signedIn, "plugins.json": added}, true, true, true, true, true, false},
-		{"plugin not signed in", map[string]string{"plugins.json": added}, true, true, true, true, false, false},
-		{"plugin turned off", map[string]string{"plugin-providers.json": signedIn, "plugins.json": `{"plugins":[{"spec":"@magpie-community/inferyard@latest","off":true}]}`}, true, true, true, false, true, false},
-		{"plugin from a path", map[string]string{"plugin-providers.json": `[{"id":"inferyard","spec":"./local.js","signedIn":true}]`, "plugins.json": `{"plugins":[{"spec":"./local.js"}]}`}, true, true, true, true, true, false},
-		{"plugin removed", map[string]string{"providers.json": picks, "plugin-providers.json": signedIn, "plugins.json": `{"plugins":[]}`}, true, false, false, false, false, false},
-		{"gateway import wins", map[string]string{"providers.json": `[{"id":"inferyard","chat":"http://127.0.0.1:11435/v1","models":["current"]}]`, "plugin-providers.json": signedIn, "plugins.json": added}, true, false, true, true, false, true},
-		{"nothing here", nil, false, false, false, false, false, false},
+		{"plugin in use", map[string]string{"providers.json": picks, "plugin-providers.json": signedIn, "plugins.json": added}, true, true, true, true, false},
+		{"plugin without picks", map[string]string{"plugin-providers.json": signedIn, "plugins.json": added}, true, true, true, true, false},
+		{"plugin not signed in", map[string]string{"plugins.json": added}, true, true, true, false, false},
+		{"plugin turned off", map[string]string{"plugin-providers.json": signedIn, "plugins.json": `{"plugins":[{"spec":"@magpie-community/inferyard@latest","off":true}]}`}, true, true, false, true, false},
+		{"plugin from a path", map[string]string{"plugin-providers.json": `[{"id":"inferyard","spec":"./local.js","signedIn":true}]`, "plugins.json": `{"plugins":[{"spec":"./local.js"}]}`}, true, true, true, true, false},
+		{"plugin removed", map[string]string{"providers.json": picks, "plugin-providers.json": signedIn, "plugins.json": `{"plugins":[]}`}, false, false, false, false, false},
+		{"gateway import wins", map[string]string{"providers.json": `[{"id":"inferyard","chat":"http://127.0.0.1:11435/v1","models":["current"]}]`, "plugin-providers.json": signedIn, "plugins.json": added}, false, true, true, false, true},
+		{"nothing here", nil, false, false, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := detectMagpieFiles(t, tc.files)
-			if st.Installed != tc.installed || st.ViaPlugin != tc.viaPlugin || st.ProviderConfigured != tc.configured || st.ProviderEnabled != tc.enabled || st.PluginSignedIn != tc.signedIn || st.ProviderURLMatches != tc.urlMatches {
+			if st.Installed {
+				t.Error("settings alone must not count as an installed app")
+			}
+			if st.ViaPlugin != tc.viaPlugin || st.ProviderConfigured != tc.configured || st.ProviderEnabled != tc.enabled || st.PluginSignedIn != tc.signedIn || st.ProviderURLMatches != tc.urlMatches {
 				t.Fatalf("status = %+v", st)
 			}
 		})
@@ -96,5 +100,50 @@ func TestMagpiePluginModels(t *testing.T) {
 	})
 	if !slices.Equal(got.Usable, []string{"qwen@llama-cpp", "studio-mac/org/gemma"}) || !slices.Equal(got.Missing, []string{"org/gemma"}) || !slices.Equal(got.Stopped, []string{"old"}) {
 		t.Fatalf("models = %+v", got)
+	}
+}
+
+func TestMagpieLaunchCommand(t *testing.T) {
+	const local = "/users/me/AppData/Local"
+	winExe := filepath.Join(local, "Programs", "magpie", "magpie.exe")
+	for _, tc := range []struct {
+		name, goos, present, onPath string
+		running                     bool
+		want                        []string
+	}{
+		{"mac app", "darwin", "/Applications/Magpie.app", "", false, []string{"open", "/Applications/Magpie.app"}},
+		{"mac user app", "darwin", "/home/me/Applications/Magpie.app", "", false, []string{"open", "/home/me/Applications/Magpie.app"}},
+		{"mac running elsewhere", "darwin", "", "", true, []string{"open", "-b", magpieBundleID}},
+		{"mac uninstalled", "darwin", "", "", false, nil},
+		{"windows default folder", "windows", winExe, "", false, []string{winExe}},
+		{"on path", "linux", "", "/usr/bin/magpie", false, []string{"/usr/bin/magpie"}},
+		{"linux uninstalled", "linux", "", "", false, nil},
+	} {
+		deps := magpieProbeDeps{
+			goos:   tc.goos,
+			getenv: func(k string) string { return map[string]string{"LOCALAPPDATA": local}[k] },
+			stat: func(p string) (os.FileInfo, error) {
+				if tc.present != "" && p == filepath.FromSlash(tc.present) {
+					return nil, nil
+				}
+				return nil, os.ErrNotExist
+			},
+			lookPath: func(string) (string, error) {
+				if tc.onPath == "" {
+					return "", os.ErrNotExist
+				}
+				return tc.onPath, nil
+			},
+		}
+		if got := magpieLaunchCommand(deps, "/home/me", tc.running); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: command = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestMagpieImportLinkNeedsNoKey(t *testing.T) {
+	u, err := url.Parse(MagpieImportDeepLink("http://127.0.0.1:11435/v1"))
+	if err != nil || u.Query().Get("key") == "" || u.Query().Get("models") != LocalGatewayCurrentModel {
+		t.Fatalf("link = %v, err = %v", u, err)
 	}
 }

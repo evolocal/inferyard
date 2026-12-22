@@ -40,7 +40,7 @@ func newMagpieFixture(t *testing.T) *magpieFixture {
 }
 
 func magpieImported() core.MagpieStatus {
-	return core.MagpieStatus{Installed: true, Running: true, GatewayBaseURL: magpieTestGateway, GatewayRunning: true, ProviderConfigured: true, ProviderEnabled: true, ProviderURLMatches: true, ProviderCurrentExposed: true}
+	return core.MagpieStatus{Installed: true, Running: true, LaunchCommand: []string{"open", "/Applications/Magpie.app"}, GatewayBaseURL: magpieTestGateway, GatewayRunning: true, ProviderConfigured: true, ProviderEnabled: true, ProviderURLMatches: true, ProviderCurrentExposed: true}
 }
 
 func (f *magpieFixture) drain(t *testing.T, desc string) {
@@ -62,7 +62,7 @@ func TestMagpiePhases(t *testing.T) {
 		change(&st)
 		return st
 	}
-	plugin := core.MagpieStatus{Installed: true, ViaPlugin: true, PluginSignedIn: true, ShownModels: []string{"qwen3-8b"}, ProviderConfigured: true, ProviderEnabled: true}
+	plugin := core.MagpieStatus{Installed: true, Running: true, ViaPlugin: true, PluginSignedIn: true, ShownModels: []string{"qwen3-8b"}, ProviderConfigured: true, ProviderEnabled: true}
 	pluginOff, pluginSignedOut, pluginNoGateway, pluginStale := plugin, plugin, plugin, plugin
 	pluginStale.ShownModels = []string{"smollm2"}
 	routes := []core.GatewayRoute{{UpstreamModel: "qwen3-8b", Scope: "local"}}
@@ -81,6 +81,7 @@ func TestMagpiePhases(t *testing.T) {
 		{"current hidden", with(func(s *core.MagpieStatus) { s.ProviderCurrentExposed = false }), true, magpieUpdate},
 		{"ready", magpieImported(), true, magpieReady},
 		{"ready without model", magpieImported(), false, magpieNoModel},
+		{"added but not running", with(func(s *core.MagpieStatus) { s.Running = false }), true, magpieNotRunning},
 		{"plugin", plugin, true, magpiePluginReady},
 		{"plugin ignores gateway", pluginNoGateway, true, magpiePluginReady},
 		{"plugin without model", plugin, false, magpieNoModel},
@@ -100,7 +101,7 @@ func TestMagpieConnectUpdatesOnReturnHeadless(t *testing.T) {
 	f.status.ProviderConfigured = false
 	click(t, f.tt, tr("services.magpie.connect"))
 	f.drain(t, "first check opens the dialog")
-	requireTexts(t, f.tt, tr("services.magpie.status.needs_connect"), tr("services.magpie.text.connect"))
+	requireTexts(t, f.tt, tr("services.magpie.status.needs_connect"), tr("services.magpie.purpose"), tr("services.magpie.text.connect"))
 	requireNoTexts(t, f.tt, magpieTestGateway)
 	dumpVisualPNG(t, f.tt, "connect.png")
 
@@ -163,7 +164,7 @@ func TestMagpiePluginNeverOffersImportHeadless(t *testing.T) {
 
 func TestMagpiePluginModelSwitchHeadless(t *testing.T) {
 	f := newMagpieFixture(t)
-	f.status = core.MagpieStatus{Installed: true, Running: true, ViaPlugin: true, PluginSignedIn: true, ShownModels: []string{"smollm2"}, ProviderConfigured: true, ProviderEnabled: true}
+	f.status = core.MagpieStatus{Installed: true, Running: true, ViaPlugin: true, PluginSignedIn: true, ShownModels: []string{"smollm2"}, LaunchCommand: []string{"open", "/Applications/Magpie.app"}, ProviderConfigured: true, ProviderEnabled: true}
 	f.focus(t, "another model is running than Magpie lists")
 	click(t, f.tt, tr("services.magpie.refresh_models"))
 	f.drain(t, "outdated dialog")
@@ -182,12 +183,89 @@ func TestMagpiePluginModelSwitchHeadless(t *testing.T) {
 	dumpVisualPNG(t, f.tt, "plugin-stopped.png")
 }
 
+func TestMagpieNotRunningAndDisabledOpenAppHeadless(t *testing.T) {
+	f := newMagpieFixture(t)
+	launched := make(chan []string, 1)
+	f.s.launchMagpieFn = func(cmd []string) error { launched <- cmd; return nil }
+	open := func(desc string) {
+		t.Helper()
+		click(t, f.tt, tr("services.magpie.action.open"))
+		got := <-launched
+		t1Must(t, slices.Equal(got, f.status.LaunchCommand), "%s: launched %v", desc, got)
+		(<-f.updates)()
+		settleFrames(f.tt)
+	}
+	f.status.Running = false
+	f.focus(t, "added, Magpie closed")
+	requireNoTexts(t, f.tt, tr("services.magpie.connected"))
+	click(t, f.tt, tr("services.magpie.not_running"))
+	f.drain(t, "not running dialog")
+	requireTexts(t, f.tt, tr("services.magpie.text.not_running"))
+	dumpVisualPNG(t, f.tt, "not-running.png")
+	command := f.status.LaunchCommand
+	f.status.LaunchCommand = nil
+	f.focus(t, "app path unknown")
+	requireNoTexts(t, f.tt, tr("services.magpie.action.open"))
+	f.status.LaunchCommand = command
+	f.focus(t, "app path known")
+	open("open from not running")
+
+	f.status.ProviderEnabled = false
+	f.focus(t, "disabled in Magpie")
+	requireTexts(t, f.tt, tr("services.magpie.text.disabled"))
+	open("open from disabled")
+}
+
+func TestMagpieCurrentModelSwitchNoticeHeadless(t *testing.T) {
+	f := newMagpieFixture(t)
+	f.focus(t, "connected")
+	a, b := core.GatewayRoute{ModelID: "a", TargetKey: "local:a"}, core.GatewayRoute{ModelID: "b", TargetKey: "local:b"}
+	moved := trf("services.magpie.toast.current_moved", "model", "b")
+	onA := core.GatewayStatus{CurrentTarget: &a, Routes: []core.GatewayRoute{a}}
+	f.s.noteCurrentModelSwitch(onA, core.GatewayStatus{CurrentTarget: &b, Routes: []core.GatewayRoute{b}})
+	f.s.noteCurrentModelSwitch(onA, core.GatewayStatus{CurrentTarget: &a, Routes: []core.GatewayRoute{a, b}})
+	settleFrames(f.tt)
+	requireNoTexts(t, f.tt, moved)
+	f.s.noteCurrentModelSwitch(onA, core.GatewayStatus{CurrentTarget: &b, Routes: []core.GatewayRoute{a, b}})
+	settleFrames(f.tt)
+	requireTexts(t, f.tt, moved)
+	dumpVisualPNG(t, f.tt, "current-moved.png")
+}
+
+func TestMagpieQuitHintHeadless(t *testing.T) {
+	f := newMagpieFixture(t)
+	svc := runningStandaloneSvc("svc-qwen", "Qwen3-8B-Q4.gguf", "llama.cpp · Metal", "llama-cpp", 8192, 8081)
+	f.s.managedServices, f.s.engineState = []core.EngineState{svc}, svc
+	f.s.quitDialog.open = true
+	settleFrames(f.tt)
+	requireNoTexts(t, f.tt, tr("services.magpie.quit_hint"))
+	f.focus(t, "connected")
+	requireTexts(t, f.tt, tr("services.magpie.quit_hint"))
+	f.status.ViaPlugin = true
+	f.focus(t, "plugin calls services directly")
+	requireNoTexts(t, f.tt, tr("services.magpie.quit_hint"))
+	f.status.ViaPlugin = false
+	f.focus(t, "gateway again")
+	dumpVisualPNG(t, f.tt, "quit.png")
+}
+
+func TestMagpieDrawerChecksOnOtherPagesHeadless(t *testing.T) {
+	f := newMagpieFixture(t)
+	f.focus(t, "initial check")
+	calls := f.calls.Load()
+	f.s.selected = "overview"
+	f.s.openServiceUsageDrawer("http://127.0.0.1:8080", "Qwen3-8B-Q4.gguf", "llama.cpp · Metal")
+	f.drain(t, "drawer check")
+	t1Must(t, f.calls.Load() == calls+1, "opening the drawer checks Magpie")
+}
+
 func TestMagpieMissingAndNoModelHeadless(t *testing.T) {
 	f := newMagpieFixture(t)
 	f.status = core.MagpieStatus{GatewayBaseURL: magpieTestGateway}
 	click(t, f.tt, tr("services.magpie.connect"))
 	f.drain(t, "missing")
-	requireTexts(t, f.tt, tr("services.magpie.text.missing"))
+	requireTexts(t, f.tt, tr("services.magpie.purpose"), tr("services.magpie.text.missing"))
+	requireNoTexts(t, f.tt, tr("services.magpie.advanced"))
 	dumpVisualPNG(t, f.tt, "missing.png")
 	click(t, f.tt, tr("services.magpie.action.download"))
 	t1Must(t, slices.Equal(f.opened, []string{core.MagpieWebsiteURL}), "opened=%v", f.opened)
@@ -207,7 +285,7 @@ func TestMagpieDrawerEntryHeadless(t *testing.T) {
 	f.focus(t, "initial check")
 	f.s.openServiceUsageDrawer("http://127.0.0.1:8080", "Qwen3-8B-Q4.gguf", "llama.cpp · Metal")
 	settleFrames(f.tt)
-	requireTexts(t, f.tt, tr("services.magpie.drawer.title"), tr("services.magpie.drawer.desc"))
+	requireTexts(t, f.tt, tr("services.magpie.drawer.title"), tr("services.magpie.purpose"))
 	dumpVisualPNG(t, f.tt, "drawer.png")
 	f.s.startMagpieConnect()
 	f.drain(t, "dialog over drawer")
