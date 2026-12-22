@@ -77,10 +77,10 @@ var (
 	defaultStorageHTTPClient   = &http.Client{Timeout: 30 * time.Second, Transport: sharedHTTPTransport}
 	defaultFeedbackHTTPClient  = &http.Client{Timeout: 60 * time.Second, Transport: sharedHTTPTransport}
 
-	aggregateProjections        = []string{aggMetricCols + ",median_category_pass_rates", aggMetricCols, aggBaseCols}
-	publicSubmissionProjections = []string{pubSubFullCols + ",category_scores", pubSubFullCols, pubSubMetCols, pubSubBaseCols}
+	aggregateProjections        = []string{aggMetricCols + ",median_category_pass_rates,recommended_launch_config", aggMetricCols + ",median_category_pass_rates", aggMetricCols, aggBaseCols}
+	publicSubmissionProjections = []string{pubSubFullCols + ",category_scores,launch_config", pubSubFullCols + ",category_scores", pubSubFullCols, pubSubMetCols, pubSubBaseCols}
 	svgGalleryProjections       = []string{svgBaseCols + ",model_title,model_quantization,model_publisher", svgBaseCols}
-	mySubmissionProjections     = []string{mySubMetCols + ",category_scores", mySubMetCols, mySubBaseCols}
+	mySubmissionProjections     = []string{mySubMetCols + ",category_scores,launch_config", mySubMetCols + ",category_scores", mySubMetCols, mySubBaseCols}
 	myFeedbackProjections       = []string{myFbBaseCols + ",attachments", myFbBaseCols}
 )
 
@@ -152,6 +152,7 @@ type AggregateEntry struct {
 	MedianPeakGPUMemBytes   *int64             `json:"median_peak_gpu_mem_bytes,omitempty"`
 	MedianLatencyP50Ms      *float64           `json:"median_latency_p50_ms,omitempty"`
 	MedianCategoryPassRates map[string]float64 `json:"median_category_pass_rates,omitempty"`
+	RecommendedLaunchConfig *LaunchConfig      `json:"recommended_launch_config,omitempty"`
 }
 
 type SubmissionPayload struct {
@@ -187,6 +188,7 @@ type SubmissionPayload struct {
 	Visibility           string                   `json:"visibility"`
 	Note                 string                   `json:"note"`
 	SVGOutputs           []SubmissionSVG          `json:"svg_outputs,omitempty"`
+	LaunchConfig         *LaunchConfig            `json:"launch_config,omitempty"`
 }
 
 type SubmitResult struct {
@@ -255,6 +257,7 @@ type PublicSubmission struct {
 	ModelTitle         string                   `json:"model_title"`
 	ModelQuantization  string                   `json:"model_quantization"`
 	ModelPublisher     string                   `json:"model_publisher"`
+	LaunchConfig       *LaunchConfig            `json:"launch_config,omitempty"`
 }
 
 type PublicSVGEntry struct {
@@ -348,6 +351,7 @@ type MySubmission struct {
 	RejectReason      string                   `json:"reject_reason"`
 	ReviewedAt        string                   `json:"reviewed_at"`
 	CreatedAt         string                   `json:"created_at"`
+	LaunchConfig      *LaunchConfig            `json:"launch_config,omitempty"`
 }
 
 type MyFeedbackTicket struct {

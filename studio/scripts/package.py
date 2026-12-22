@@ -147,6 +147,10 @@ def assemble_distribution(
                                CFBundleIconFile="AppIcon",
                                CFBundlePackageType="APPL", CFBundleVersion=version,
                                CFBundleShortVersionString=version, LSMinimumSystemVersion="12.0",
+                               CFBundleURLTypes=[dict(
+                                   CFBundleURLName="com.inferyard.studio.deeplink",
+                                   CFBundleURLSchemes=["inferyard"],
+                               )],
                                NSHighResolutionCapable=True, NSPrincipalClass="NSApplication"), output)
         return
     shutil.copy2(binary, directory / executable)

@@ -38,6 +38,7 @@ type (
 		PeakMemBytes, PeakGPUMemBytes, ContextSize                                                                                                                                       *int64
 		CategoryScores                                                                                                                                                                   map[string]catalog.CategoryScore
 		MedianCategoryPassRates                                                                                                                                                          map[string]float64
+		LaunchConfig                                                                                                                                                                     *community.LaunchConfig
 		SampleCount, ContributorCount                                                                                                                                                    int
 	}
 	leaderboardGroup struct {
@@ -240,7 +241,7 @@ func (h hardwareIndex) label(k string) string { return cmp.Or(h.labels[k], forma
 func submissionToLeaderboardRow(sub community.PublicSubmission, m map[string]leaderboardArtifactMeta, hw hardwareIndex, hideSub bool) leaderboardRow {
 	title, quant, pub := resolveModelMeta(m, sub.ArtifactID, sub.ModelTitle, sub.ModelQuantization, sub.ModelPublisher)
 	hk := hw.resolve(cmp.Or(lbTrim(sub.HardwareLabel), sub.HardwareClass))
-	return leaderboardRow{Key: lbFmt("sub:%d", sub.ID), ArtifactID: sub.ArtifactID, ModelTitle: title, Quantization: quant, Publisher: pub, HardwareKey: hk, HardwareLabel: cmp.Or(lbTrim(sub.HardwareLabel), hw.label(hk)), Engine: sub.Engine, Backend: sub.Backend, Suite: sub.Suite, BundleVersion: sub.BundleVersion, ReasoningMode: pick(strings.EqualFold(sub.ReasoningMode, "on"), leaderboardReasonOn, leaderboardReasonOff), PassRate: sub.PassRate, Passed: sub.Passed, Total: sub.Total, CategoryScores: sub.CategoryScores, SpeedTPS: sub.SpeedTPS, SpeedMetric: sub.SpeedMetric, PeakMemBytes: sub.PeakMemBytes, PeakGPUMemBytes: sub.PeakGPUMemBytes, LatencyP50Ms: sub.LatencyP50Ms, ContextSize: sub.ContextSize, Date: cmp.Or(lbTrim(sub.VerifiedAt), lbTrim(sub.CreatedAt)), Submitter: pick(hideSub, "", lbTrim(sub.SubmitterLogin))}
+	return leaderboardRow{Key: lbFmt("sub:%d", sub.ID), ArtifactID: sub.ArtifactID, ModelTitle: title, Quantization: quant, Publisher: pub, HardwareKey: hk, HardwareLabel: cmp.Or(lbTrim(sub.HardwareLabel), hw.label(hk)), Engine: sub.Engine, Backend: sub.Backend, Suite: sub.Suite, BundleVersion: sub.BundleVersion, ReasoningMode: pick(strings.EqualFold(sub.ReasoningMode, "on"), leaderboardReasonOn, leaderboardReasonOff), PassRate: sub.PassRate, Passed: sub.Passed, Total: sub.Total, CategoryScores: sub.CategoryScores, LaunchConfig: sub.LaunchConfig, SpeedTPS: sub.SpeedTPS, SpeedMetric: sub.SpeedMetric, PeakMemBytes: sub.PeakMemBytes, PeakGPUMemBytes: sub.PeakGPUMemBytes, LatencyP50Ms: sub.LatencyP50Ms, ContextSize: sub.ContextSize, Date: cmp.Or(lbTrim(sub.VerifiedAt), lbTrim(sub.CreatedAt)), Submitter: pick(hideSub, "", lbTrim(sub.SubmitterLogin))}
 }
 func matchesHandleOrFields(login, q string, fields ...string) bool {
 	s := lbLow(login)
@@ -515,7 +516,7 @@ func (s *viewState) renderLeaderboardTableTab(lb *leaderboardUIState) {
 			rawRows = lbFilterMap(lb.aggregates, func(a community.AggregateEntry) (leaderboardRow, bool) {
 				title, quant, pub := resolveModelMeta(lb.metaIdx, a.ArtifactID, "", "", "")
 				hk, rsn := hw.resolve(a.HardwareClass), pick(strings.EqualFold(a.ReasoningMode, "on"), leaderboardReasonOn, leaderboardReasonOff)
-				return leaderboardRow{Key: lbFmt("agg|%s|%s|%s|%s|%s|%s|%s", a.ArtifactID, a.HardwareClass, a.Engine, a.Backend, a.Suite, a.BundleVersion, rsn), ArtifactID: a.ArtifactID, ModelTitle: title, Quantization: quant, Publisher: pub, HardwareKey: hk, HardwareLabel: hw.label(hk), Engine: a.Engine, Backend: a.Backend, Suite: a.Suite, BundleVersion: a.BundleVersion, ReasoningMode: rsn, PassRate: a.MedianPassRate, MedianCategoryPassRates: a.MedianCategoryPassRates, SpeedTPS: a.MedianTPS, SpeedMetric: a.SpeedMetric, SpeedRange: pick(a.SampleCount > 1 && a.P25TPS != nil && a.P75TPS != nil, lbFmt("%.0f-%.0f", lbPtr(a.P25TPS), lbPtr(a.P75TPS)), ""), PeakMemBytes: a.MedianPeakMemBytes, PeakGPUMemBytes: a.MedianPeakGPUMemBytes, LatencyP50Ms: a.MedianLatencyP50Ms, Date: a.UpdatedAt, SampleCount: a.SampleCount, ContributorCount: a.ContributorCount}, a.Suite != community.SVGSuite
+				return leaderboardRow{Key: lbFmt("agg|%s|%s|%s|%s|%s|%s|%s", a.ArtifactID, a.HardwareClass, a.Engine, a.Backend, a.Suite, a.BundleVersion, rsn), ArtifactID: a.ArtifactID, ModelTitle: title, Quantization: quant, Publisher: pub, HardwareKey: hk, HardwareLabel: hw.label(hk), Engine: a.Engine, Backend: a.Backend, Suite: a.Suite, BundleVersion: a.BundleVersion, ReasoningMode: rsn, PassRate: a.MedianPassRate, MedianCategoryPassRates: a.MedianCategoryPassRates, LaunchConfig: a.RecommendedLaunchConfig, SpeedTPS: a.MedianTPS, SpeedMetric: a.SpeedMetric, SpeedRange: pick(a.SampleCount > 1 && a.P25TPS != nil && a.P75TPS != nil, lbFmt("%.0f-%.0f", lbPtr(a.P25TPS), lbPtr(a.P75TPS)), ""), PeakMemBytes: a.MedianPeakMemBytes, PeakGPUMemBytes: a.MedianPeakGPUMemBytes, LatencyP50Ms: a.MedianLatencyP50Ms, Date: a.UpdatedAt, SampleCount: a.SampleCount, ContributorCount: a.ContributorCount}, a.Suite != community.SVGSuite
 			})
 		} else {
 			rawRows = lbFilterMap(lb.submissions, func(sub community.PublicSubmission) (leaderboardRow, bool) {
@@ -684,6 +685,22 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 			}
 		})
 		emitIf(!osOpsCols && osOps.Any, func() { renderOSOpsInlineStrip(osOps, false) })
+		cmdText := formatLaunchConfigCommand(row.LaunchConfig, row.Engine, row.ContextSize)
+		chips := launchConfigSummaryChips(row.LaunchConfig, row.ContextSize)
+		emitIf(cmdText != "" || row.ArtifactID != "", func() {
+			hWrapCenter(t.Space.Rel.Atomic, func() {
+				for _, chip := range chips {
+					smBadge(chip, lbSNeut, badgeOutline)
+				}
+				emitIf(cmdText != "", func() {
+					copyBtn := cardGhostIconButton(remixicon.Copy, tr("community.leaderboard.action.copy_cmd")).Key("lb-copy-" + row.Key).OnClick(s.lbN(func() { s.copyUsageText(cmdText) }))
+					design.Tooltip(copyBtn, cmdText)
+				})
+				emitIf(row.ArtifactID != "", func() {
+					sizedButton(design.ButtonGhost, design.SizeSM, tr("community.leaderboard.action.launch")).Key("lb-launch-" + row.Key).OnClick(s.lbN(func() { s.launchFromLeaderboardRow(row) }))
+				})
+			})
+		})
 	})
 }
 func (s *viewState) renderLeaderboardRow(row leaderboardRow, lay leaderboardTableLayout, extra int, grouped bool, exp *bool, onToggle func()) {

@@ -10,7 +10,9 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -124,7 +126,40 @@ func shutdownStudio(service *core.Service, mcpServer *mcp.LocalServer, localGate
 	return true
 }
 
-func startDesktopUI(ctx context.Context, service *core.Service, status devStatusReporter) {
+type deepLinkDispatcher struct {
+	mu      sync.Mutex
+	handler func(string)
+	pending string
+}
+
+func (d *deepLinkDispatcher) Deliver(rawURL string) {
+	trimmed := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "inferyard://") {
+		return
+	}
+	d.mu.Lock()
+	fn := d.handler
+	if fn == nil {
+		d.pending = trimmed
+		d.mu.Unlock()
+		return
+	}
+	d.mu.Unlock()
+	fn(trimmed)
+}
+
+func (d *deepLinkDispatcher) Bind(fn func(string)) {
+	d.mu.Lock()
+	d.handler = fn
+	pending := d.pending
+	d.pending = ""
+	d.mu.Unlock()
+	if pending != "" && fn != nil {
+		fn(pending)
+	}
+}
+
+func startDesktopUI(ctx context.Context, service *core.Service, mcpServer *mcp.LocalServer, links *deepLinkDispatcher, status devStatusReporter, initialDeepLink string) {
 	var (
 		tray        *desktop.TrayController
 		navigate    func(string)
@@ -161,6 +196,21 @@ func startDesktopUI(ctx context.Context, service *core.Service, status devStatus
 			navigate = nav
 			requestQuit = quit
 		},
+		BindDeepLink: func(open func(string)) {
+			dispatch := func(rawURL string) {
+				if tray != nil {
+					tray.RestoreWindow()
+				}
+				open(rawURL)
+			}
+			if mcpServer != nil {
+				mcpServer.SetDeepLinkHandler(dispatch)
+			}
+			if links != nil {
+				links.Bind(dispatch)
+			}
+		},
+		InitialDeepLink: initialDeepLink,
 	})
 	desktop.StartTrayStatusBridgeWithOptions(ctx, service, tray, desktop.TrayBridgeOptions{
 		OnNavigate: func(page string) {
@@ -209,6 +259,15 @@ func runMain() (exitCode int) {
 		log.Print(err)
 		return 2
 	}
+	if options.deepLink != "" {
+		cfgDir := ""
+		if boundPaths != nil && strings.TrimSpace(boundPaths.Settings) != "" {
+			cfgDir = filepath.Dir(boundPaths.Settings)
+		}
+		if mcp.ForwardDeepLink(ctx, cfgDir, options.deepLink) {
+			return 0
+		}
+	}
 	coreOpts := core.Options{Paths: boundPaths}
 	applyDevelopmentOptions(&coreOpts)
 	service, err := core.New(ctx, coreOpts)
@@ -227,6 +286,7 @@ func runMain() (exitCode int) {
 	}
 	service.StartAutoEnvironmentSetup()
 	service.StartBackgroundCLILinkRepair()
+	go func() { _ = desktop.RegisterURLScheme() }()
 	defer func() {
 		if !shutdownStudio(service, mcpServer, localGateway, status) {
 			exitCode = 1
@@ -235,7 +295,9 @@ func runMain() (exitCode int) {
 	if windowStates != nil {
 		mygo.App.SetWindowStateStore(windowStates)
 	}
-	runApp(ctx, func() { startDesktopUI(ctx, service, status) })
+	links := &deepLinkDispatcher{}
+	mygo.App.OnOpenURL(links.Deliver)
+	runApp(ctx, func() { startDesktopUI(ctx, service, mcpServer, links, status, options.deepLink) })
 	return exitCode
 }
 

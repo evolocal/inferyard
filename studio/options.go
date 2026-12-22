@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 )
 
 type startupOptions struct {
@@ -11,6 +12,7 @@ type startupOptions struct {
 	mcpEndpointFile string
 	internalMode    bool
 	internalArgs    []string
+	deepLink        string
 	devProfile      string
 	devAssets       string
 	devROModels     []string
@@ -38,7 +40,9 @@ func parseOptions(args []string, output io.Writer) (startupOptions, error) {
 	if err := flags.Parse(args); err != nil {
 		return options, err
 	}
-	if flags.NArg() != 0 {
+	if flags.NArg() == 1 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(flags.Arg(0))), "inferyard://") {
+		options.deepLink = strings.TrimSpace(flags.Arg(0))
+	} else if flags.NArg() != 0 {
 		return options, fmt.Errorf("unexpected argument: %s", flags.Arg(0))
 	}
 	return options, validateDevelopmentFlags(flags, options)
@@ -73,7 +77,9 @@ func parseMCPOptions(args []string, output io.Writer) (startupOptions, error) {
 	if err := flags.Parse(args); err != nil {
 		return options, err
 	}
-	if flags.NArg() != 0 {
+	if flags.NArg() == 1 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(flags.Arg(0))), "inferyard://") {
+		options.deepLink = strings.TrimSpace(flags.Arg(0))
+	} else if flags.NArg() != 0 {
 		return options, fmt.Errorf("unexpected argument: %s", flags.Arg(0))
 	}
 	return options, nil

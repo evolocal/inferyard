@@ -190,6 +190,12 @@ Source: "{inno_path(distribution / "catalog.bundle.json")}"; DestDir: "{{app}}";
 [Icons]
 Name: "{{group}}\\InferYard Studio"; Filename: "{{app}}\\inferyard-studio.exe"; IconFilename: "{{app}}\\icon.ico"
 
+[Registry]
+Root: HKCU; Subkey: "Software\\Classes\\inferyard"; ValueType: string; ValueName: ""; ValueData: "URL:InferYard Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\\Classes\\inferyard"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\\Classes\\inferyard\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{{app}}\\icon.ico,0"
+Root: HKCU; Subkey: "Software\\Classes\\inferyard\\shell\\open\\command"; ValueType: string; ValueName: ""; ValueData: "\"\"{{app}}\\inferyard-studio.exe\"\" \"\"%1\"\""
+
 [UninstallDelete]
 Type: filesandordirs; Name: "{{app}}"
 """

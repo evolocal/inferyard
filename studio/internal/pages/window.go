@@ -30,17 +30,31 @@ type WindowHooks struct {
 	RestoreFromTray  func()
 	OnLocaleChanged  func(locale string)
 	BindTrayControls func(navigate func(page string), requestQuit func())
+	BindDeepLink     func(open func(rawURL string))
+	InitialDeepLink  string
 }
 
 func New(ctx context.Context, service *core.Service, page string, hooks ...WindowHooks) func(core.Event) bool {
 	ctx, cancel := context.WithCancel(ctx)
 	s, title, initTray := newViewState(ctx, service, page)
 	s.bindWindowLifecycle(title, hooks, initTray, cancel)
+	initialDeepLink := ""
+	if len(hooks) > 0 {
+		initialDeepLink = hooks[0].InitialDeepLink
+		if hooks[0].BindDeepLink != nil {
+			hooks[0].BindDeepLink(func(rawURL string) {
+				s.updateView(func() { s.handleLaunchDeepLink(rawURL) })
+			})
+		}
+	}
 	wake, off, cursor := s.service.Bus.Subscribe()
 	go func() {
 		defer off()
 		s.bootstrap()
 		s.hydrateAfterBootstrap()
+		if initialDeepLink != "" {
+			s.updateView(func() { s.handleLaunchDeepLink(initialDeepLink) })
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -1431,6 +1445,7 @@ func (s *viewState) applyRefreshRegistry(b refreshBatch) {
 		s.reconcileSelectedModel(prevModelPath)
 		emitIf(s.engine == "", func() { s.model = "" })
 	})
+	s.consumePendingDeepLinkRecipeIfReady()
 }
 func (s *viewState) applyRefreshNodeAndProgress(b refreshBatch, mask refreshMask) {
 	s.applyEngineUpdateStatus(b.engineUpdates, b.engineUpdateStatus)
