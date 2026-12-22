@@ -600,7 +600,7 @@ func TestServicesParamsMemoryPLEAndFormalMLXHeadless(t *testing.T) {
 	})
 }
 
-func TestServicesGatewayCurrentHeadless(t *testing.T) {
+func TestServicesMagpieAndGatewayHeadless(t *testing.T) {
 	const gwURL, eng = "http://127.0.0.1:11435/v1", "llama.cpp · Metal"
 	mask, all := refreshMaskForEvent(core.Event{Type: "gateway.state"})
 	t1Must(t, mask == refreshCore && !all, "gateway.state mask")
