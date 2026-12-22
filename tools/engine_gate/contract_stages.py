@@ -181,7 +181,7 @@ def poll_server_ready(
                     return default_model
             except (OSError, ValueError):
                 pass
-        time.sleep(0.5)
+        time.sleep(0.1)
     raise TimeoutError(f"server at {base_url} did not become ready within {timeout_s:.1f}s")
 
 

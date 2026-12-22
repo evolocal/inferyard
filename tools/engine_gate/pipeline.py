@@ -1,0 +1,480 @@
+"""Fixed deterministic orchestrator for InferYard's daily multi-host engine integration gate."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from engine_gate._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
+    from engine_gate.cache import default_cache_dir
+    from engine_gate.discover import collect_changed_targets, discover_candidates
+    from engine_gate.healer import build_heal_plan, render_heal_markdown, report_blocked_issues
+    from engine_gate.manifest import load_catalog
+    from engine_gate.models import (
+        EXIT_FAIL,
+        EXIT_PASS,
+        EXIT_SKIPPED_BUSY,
+        EXIT_SKIPPED_UNSUPPORTED,
+        JsonData,
+        VerifiedCatalog,
+        utc_now_iso,
+    )
+    from engine_gate.promote import (
+        evaluate_promotion,
+        load_attestations,
+        render_pr_body,
+        verify_manifest_upgrade,
+    )
+    from engine_gate.runner import main as runner_main
+else:
+    from ._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
+    from .cache import default_cache_dir
+    from .discover import collect_changed_targets, discover_candidates
+    from .healer import build_heal_plan, render_heal_markdown, report_blocked_issues
+    from .manifest import load_catalog
+    from .models import (
+        EXIT_FAIL,
+        EXIT_PASS,
+        EXIT_SKIPPED_BUSY,
+        EXIT_SKIPPED_UNSUPPORTED,
+        JsonData,
+        VerifiedCatalog,
+        utc_now_iso,
+    )
+    from .promote import (
+        evaluate_promotion,
+        load_attestations,
+        render_pr_body,
+        verify_manifest_upgrade,
+    )
+    from .runner import main as runner_main
+
+EXIT_AUTO_HEAL = 2
+DEFAULT_PR_BRANCH = "chore/engine-gate-promote"
+MACOS_SELF_HOSTED_LABELS: tuple[str, ...] = ("self-hosted", "macOS", "ARM64")
+LINUX_SELF_HOSTED_LABELS: tuple[str, ...] = ("self-hosted", "Linux", "X64")
+WINDOWS_SELF_HOSTED_LABELS: tuple[str, ...] = ("self-hosted", "Windows", "X64")
+
+type RunnersFetcher = Callable[[str, str], list[dict[str, JsonData]]]
+type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
+
+
+@dataclass(frozen=True)
+class DispatchPlan:
+    should_run: bool
+    run_mode: str
+    is_weekly_sweep: bool
+    changed_tracks: tuple[str, ...]
+    scope_targets: tuple[str, ...]
+    run_macos: bool
+    run_linux: bool
+    run_windows: bool
+    macos_runner: str | list[str]
+    linux_runner: str | list[str]
+    windows_runner: str | list[str]
+    notes: tuple[str, ...]
+
+    def to_github_outputs(self) -> dict[str, str]:
+        return {
+            "should_run": str(self.should_run).lower(),
+            "run_mode": self.run_mode,
+            "is_weekly_sweep": str(self.is_weekly_sweep).lower(),
+            "changed_count": str(len(self.changed_tracks)),
+            "changed_tracks": ",".join(self.changed_tracks),
+            "run_macos": str(self.run_macos).lower(),
+            "run_linux": str(self.run_linux).lower(),
+            "run_windows": str(self.run_windows).lower(),
+            "macos_runner_json": json.dumps(self.macos_runner),
+            "linux_runner_json": json.dumps(self.linux_runner),
+            "windows_runner_json": json.dumps(self.windows_runner),
+        }
+
+    def to_dict(self) -> dict[str, JsonData]:
+        def _val(v: str | list[str]) -> JsonData:
+            return list(v) if isinstance(v, list) else v
+
+        return {
+            "should_run": self.should_run, "run_mode": self.run_mode, "is_weekly_sweep": self.is_weekly_sweep,
+            "changed_tracks": list(self.changed_tracks), "scope_targets": list(self.scope_targets),
+            "run_macos": self.run_macos, "run_linux": self.run_linux, "run_windows": self.run_windows,
+            "macos_runner": _val(self.macos_runner), "linux_runner": _val(self.linux_runner),
+            "windows_runner": _val(self.windows_runner), "notes": list(self.notes),
+        }
+
+
+def _fetch_repo_runners(repo: str, token: str) -> list[dict[str, JsonData]]:
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/actions/runners?per_page=100",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "inferyard-engine-gate-pipeline/1.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    raw = payload.get("runners") if isinstance(payload, dict) else []
+    return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+
+
+def _has_online_runner(runners: Sequence[dict[str, JsonData]], required_labels: Sequence[str]) -> bool:
+    want = {lbl.lower() for lbl in required_labels}
+    for r in runners:
+        if str(r.get("status") or "").lower() != "online" or not isinstance(r.get("labels"), list):
+            continue
+        have = {str(item.get("name") or "").lower() for item in r["labels"] if isinstance(item, dict)}
+        if want.issubset(have):
+            return True
+    return False
+
+
+def _env_truthy(name: str, env: dict[str, str]) -> bool:
+    return env.get(name, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _all_catalog_targets(catalog: VerifiedCatalog, tracks: Sequence[str] = ()) -> list[str]:
+    selected = {t.strip() for t in tracks if t.strip()}
+    targets: set[str] = set()
+    for rel in catalog.all_releases():
+        if selected and rel.track not in selected:
+            continue
+        targets.update(rel.verification.required_targets)
+        targets.update(rel.verification.optional_targets)
+    return sorted(targets)
+
+
+def plan_daily_dispatch(
+    candidate: VerifiedCatalog,
+    changed_tracks: Sequence[str],
+    changed_targets: Sequence[str],
+    *,
+    tracks_filter: Sequence[str] = (),
+    force_all: bool = False,
+    weekly_day: int = 6,
+    now: datetime | None = None,
+    repo: str = "",
+    runner_token: str = "",
+    env: dict[str, str] | None = None,
+    runners_fetcher: RunnersFetcher = _fetch_repo_runners,
+) -> DispatchPlan:
+    """Compute minimal matrix dispatch plan while gracefully skipping offline self-hosted runners."""
+    now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
+    env_map = env if env is not None else dict(os.environ)
+    is_weekly = weekly_day >= 0 and now_dt.isoweekday() == weekly_day
+    changed = tuple(changed_tracks)
+    notes: list[str] = []
+
+    if force_all or is_weekly:
+        run_mode = "full"
+        scope_targets = tuple(_all_catalog_targets(candidate, tracks_filter))
+        should_run = bool(scope_targets)
+        notes.append("full sweep requested" if force_all else f"weekly full sweep (UTC weekday {now_dt.isoweekday()})")
+    elif changed:
+        run_mode = "delta"
+        scope_targets = tuple(sorted(set(changed_targets)))
+        should_run = bool(scope_targets)
+        notes.append(f"delta run for {len(changed)} changed track(s): {', '.join(changed)}")
+    else:
+        return DispatchPlan(
+            False, "noop", False, (), (), False, False, False,
+            list(MACOS_SELF_HOSTED_LABELS), "ubuntu-24.04", list(WINDOWS_SELF_HOSTED_LABELS),
+            ("no upstream changes detected; skipping all hardware runners",),
+        )
+
+    need_macos = any(t.startswith("darwin/") for t in scope_targets)
+    need_linux_cuda, need_linux_cpu = "linux/amd64:cuda" in scope_targets, "linux/amd64:cpu" in scope_targets
+    need_windows = any(t.startswith("windows/") for t in scope_targets)
+
+    macos_online = _env_truthy("ENGINE_GATE_MACOS_RUNNER", env_map)
+    linux_online = _env_truthy("ENGINE_GATE_LINUX_RUNNER", env_map)
+    windows_online = _env_truthy("ENGINE_GATE_WINDOWS_RUNNER", env_map)
+
+    if runner_token.strip() and repo.strip():
+        try:
+            runners = runners_fetcher(repo.strip(), runner_token.strip())
+            macos_online = _has_online_runner(runners, MACOS_SELF_HOSTED_LABELS)
+            linux_online = _has_online_runner(runners, LINUX_SELF_HOSTED_LABELS)
+            windows_online = _has_online_runner(runners, WINDOWS_SELF_HOSTED_LABELS)
+            notes.append(
+                f"runner API probe: macOS={'online' if macos_online else 'offline'}, "
+                f"Linux={'online' if linux_online else 'offline'}, Windows={'online' if windows_online else 'offline'}"
+            )
+        except (OSError, urllib.error.URLError, ValueError, KeyError, TypeError) as exc:
+            notes.append(f"runner API probe failed ({type(exc).__name__}); using repo var fallback")
+
+    run_macos = need_macos and macos_online
+    if need_macos and not macos_online:
+        notes.append("macOS self-hosted runner offline/unconfigured; skipping macOS job")
+
+    linux_runner: str | list[str]
+    if (need_linux_cuda or need_linux_cpu) and linux_online:
+        run_linux, linux_runner = True, list(LINUX_SELF_HOSTED_LABELS)
+    elif need_linux_cpu:
+        run_linux, linux_runner = True, "ubuntu-24.04"
+        notes.append("Linux GPU self-hosted runner offline; falling back to ubuntu-24.04 for CPU tracks")
+    else:
+        run_linux, linux_runner = False, "ubuntu-24.04"
+        if need_linux_cuda:
+            notes.append("Linux GPU self-hosted runner offline/unconfigured; skipping CUDA-only Linux job")
+
+    run_windows = need_windows and windows_online
+    if need_windows and not windows_online:
+        notes.append("Windows self-hosted runner offline/unconfigured; deferring Windows tracks")
+
+    return DispatchPlan(
+        should_run, run_mode, is_weekly, changed, scope_targets,
+        run_macos, run_linux, run_windows,
+        list(MACOS_SELF_HOSTED_LABELS), linux_runner, list(WINDOWS_SELF_HOSTED_LABELS), tuple(notes),
+    )
+
+
+def _write_json(path: Path, payload: dict[str, JsonData]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _write_github_outputs(path: Path, outputs: dict[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        for k, v in outputs.items():
+            fh.write(f"{k}={v}\n")
+
+
+def _default_cmd_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+
+
+def upsert_promotion_pr(
+    manifest_path: Path,
+    pr_body_path: Path,
+    *,
+    promoted_summary: str,
+    branch: str = DEFAULT_PR_BRANCH,
+    base_branch: str = "main",
+    repo: str = "",
+    runner: CommandRunner = _default_cmd_runner,
+) -> str:
+    """Create or update a single idempotent promotion PR without creating duplicate PRs."""
+    title = f"chore(engines): promote verified upgrades ({promoted_summary})"
+    repo_flags = ["--repo", repo] if repo.strip() else []
+
+    def _must(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        res = runner(cmd)
+        if res.returncode != 0:
+            raise RuntimeError(f"command {' '.join(cmd)} failed: {(res.stderr or res.stdout).strip()}")
+        return res
+
+    runner(["git", "fetch", "--no-tags", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"])
+    _must(["git", "checkout", "-B", branch])
+    _must(["git", "add", str(manifest_path)])
+    if runner(["git", "diff", "--cached", "--quiet"]).returncode == 0:
+        return "no manifest diff to commit"
+    _must(["git", "commit", "-m", title])
+    _must(["git", "push", "--force-with-lease", "-u", "origin", branch])
+
+    list_res = _must(["gh", "pr", "list", *repo_flags, "--head", branch, "--base", base_branch, "--state", "open", "--json", "number,url"])
+    existing = json.loads(list_res.stdout) if list_res.stdout.strip() else []
+    if isinstance(existing, list) and existing and isinstance(existing[0], dict) and isinstance(existing[0].get("number"), int):
+        pr_num = str(existing[0]["number"])
+        _must(["gh", "pr", "edit", pr_num, *repo_flags, "--title", title, "--body-file", str(pr_body_path)])
+        return f"updated PR #{pr_num}: {existing[0].get('url', '')}"
+    created = _must(["gh", "pr", "create", *repo_flags, "--base", base_branch, "--head", branch, "--title", title, "--body-file", str(pr_body_path)])
+    return f"created PR: {created.stdout.strip()}"
+
+
+def _cmd_discover(args: argparse.Namespace) -> int:
+    base_path, out_dir = args.base.resolve(), args.out_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = args.cache_dir.expanduser().resolve() if args.cache_dir is not None else None
+    candidate, diffs = discover_candidates(
+        load_catalog(base_path), tracks=args.track, no_download_hash=bool(args.no_download_hash),
+        cache_dir=cache_dir, workers=max(1, int(args.workers)),
+    )
+    cand_path = out_dir / "candidate.json"
+    _write_json(cand_path, candidate.to_dict())
+
+    changed_tracks = [d.track for d in diffs if d.changed]
+    changed_targets = collect_changed_targets(candidate, diffs)
+    _write_json(out_dir / "diff.json", {
+        "generated_at": utc_now_iso(), "base": str(base_path), "candidate": str(cand_path),
+        "changed_count": len(changed_tracks), "changed_tracks": list(changed_tracks),
+        "changed_targets": list(changed_targets), "tracks": [d.to_dict() for d in diffs],
+    })
+    dispatch = plan_daily_dispatch(
+        candidate, changed_tracks, changed_targets,
+        tracks_filter=args.track, force_all=bool(args.force_all), weekly_day=int(args.weekly_day),
+        repo=args.repo or os.environ.get("GITHUB_REPOSITORY", ""),
+        runner_token=os.environ.get(args.runner_token_env, ""),
+    )
+    _write_json(out_dir / "dispatch.json", dispatch.to_dict())
+    if args.github_output is not None:
+        _write_github_outputs(args.github_output, dispatch.to_github_outputs())
+
+    for d in diffs:
+        print(f"[{'UPDATE' if d.changed else 'KEEP'}] {d.track}: {d.old_version} -> {d.new_version} ({d.reason})")
+    for note in dispatch.notes:
+        print(f"[DISPATCH] {note}")
+    return EXIT_PASS
+
+
+def _cmd_run_host(args: argparse.Namespace) -> int:
+    out_dir = args.out_dir.resolve()
+    cache_dir = args.cache_dir.expanduser().resolve() if args.cache_dir is not None else default_cache_dir()
+    argv = [
+        "--manifest", str(args.candidate.resolve()),
+        "--base", str(args.base.resolve()),
+        "--cache-dir", str(cache_dir),
+        "--attestation-dir", str(out_dir / "attestations"),
+        "--diagnostics-dir", str(out_dir / "diagnostics"),
+        "--summary-json", str(out_dir / f"summary-{platform.system().lower()}-{platform.machine().lower()}.json"),
+        "--prepare-workers", str(max(1, int(args.prepare_workers))),
+        "--retries", str(max(0, int(args.retries))),
+        "--keep-going",
+    ]
+    if not args.force_all:
+        argv.append("--changed-only")
+    for trk in args.track:
+        argv.extend(["--track", trk])
+    for eng in args.engine:
+        argv.extend(["--engine", eng])
+    if args.inferyard_bin is not None:
+        argv.extend(["--inferyard-bin", str(args.inferyard_bin.resolve())])
+
+    rc = runner_main(argv)
+    if args.allow_partial_exit and rc in {EXIT_PASS, EXIT_FAIL, EXIT_SKIPPED_BUSY, EXIT_SKIPPED_UNSUPPORTED}:
+        print(f"[run-host] completed with runner exit={rc} (partial results preserved for finalize)")
+        return EXIT_PASS
+    return rc
+
+
+def _cmd_finalize(args: argparse.Namespace) -> int:
+    base_cat = load_catalog(args.base.resolve(), allow_candidate_status=False)
+    cand_cat = load_catalog(args.candidate.resolve(), allow_candidate_status=True)
+    out_dir = args.out_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    att_paths = [p.resolve() for p in args.attestations if p.exists()]
+    diag_paths = [p.resolve() for p in args.diagnostics if p.exists()]
+    report = evaluate_promotion(base_cat, cand_cat, load_attestations(att_paths), max_age_days=int(args.max_age_days))
+    plan = build_heal_plan(base_cat, cand_cat, attestation_paths=att_paths, diagnostic_paths=diag_paths, max_age_days=int(args.max_age_days))
+
+    pr_body_path = out_dir / "promote-pr-body.md"
+    pr_body_path.write_text(render_pr_body(report), encoding="utf-8")
+    heal_md = render_heal_markdown(plan)
+    _write_json(out_dir / "heal-plan.json", plan.to_dict())
+    (out_dir / "heal-plan.md").write_text(heal_md, encoding="utf-8")
+
+    actions: list[str] = []
+    if report.promoted and args.write_manifest is not None:
+        violations = verify_manifest_upgrade(base_cat, report.merged_catalog, max_age_days=int(args.max_age_days))
+        if violations:
+            for v in violations:
+                print(f"ERROR: fail-closed check rejected merged manifest: {v}", file=sys.stderr)
+            return EXIT_FAIL
+        target_manifest = args.write_manifest.resolve()
+        if not args.dry_run:
+            tmp_manifest = target_manifest.with_name(f".{target_manifest.name}.{os.getpid()}.tmp")
+            tmp_manifest.write_text(json.dumps(report.merged_catalog.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            tmp_manifest.replace(target_manifest)
+        promoted_summary = ", ".join(f"{p.track} {p.new_version}" for p in report.promoted)
+        if args.open_pr and not args.dry_run:
+            actions.append(upsert_promotion_pr(target_manifest, pr_body_path, promoted_summary=promoted_summary, branch=args.pr_branch, repo=args.repo))
+        elif args.open_pr:
+            actions.append(f"[dry-run] would upsert PR on {args.pr_branch}: {promoted_summary}")
+
+    if args.report_issues:
+        issue_targets = [*plan.block_and_report, *plan.fix_env_fixture, *(plan.auto_heal if args.report_auto_heal_issues else ())]
+        if issue_targets:
+            actions.extend(report_blocked_issues(issue_targets, repo=args.repo, dry_run=bool(args.dry_run)))
+
+    exit_code = EXIT_AUTO_HEAL if plan.auto_heal else EXIT_PASS
+    summary_md = heal_md + ("\n## Pipeline Actions\n\n" + "\n".join(f"- {a}" for a in actions) + "\n" if actions else "")
+    (out_dir / "finalize-summary.md").write_text(summary_md, encoding="utf-8")
+    _write_json(out_dir / "finalize-summary.json", {
+        "generated_at": utc_now_iso(), "exit_code": exit_code, "promoted_count": len(report.promoted),
+        "auto_heal_count": len(plan.auto_heal), "blocked_count": len(plan.block_and_report),
+        "fix_env_count": len(plan.fix_env_fixture), "awaiting_runner_count": len(plan.awaiting_runner),
+        "actions": list(actions),
+    })
+    if args.step_summary is not None:
+        args.step_summary.parent.mkdir(parents=True, exist_ok=True)
+        with args.step_summary.open("a", encoding="utf-8") as fh:
+            fh.write(summary_md + "\n")
+    print(summary_md)
+    return exit_code
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Fixed deterministic daily engine integration gate pipeline.")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    d = sub.add_parser("discover", help="Probe upstreams in parallel and compute minimal runner matrix.")
+    d.add_argument("--base", type=Path, default=DEFAULT_MANIFEST_PATH)
+    d.add_argument("--out-dir", type=Path, required=True)
+    d.add_argument("--track", action="append", default=[])
+    d.add_argument("--cache-dir", type=Path, default=None)
+    d.add_argument("--force-all", action="store_true")
+    d.add_argument("--weekly-day", type=int, default=6)
+    d.add_argument("--workers", type=int, default=6)
+    d.add_argument("--no-download-hash", action="store_true")
+    d.add_argument("--repo", default="")
+    d.add_argument("--runner-token-env", default="RUNNER_STATUS_TOKEN")
+    d.add_argument("--github-output", type=Path, default=None)
+
+    r = sub.add_parser("run-host", help="Run fast pipelined delta/full engine gate on current host.")
+    r.add_argument("--base", type=Path, default=DEFAULT_MANIFEST_PATH)
+    r.add_argument("--candidate", type=Path, required=True)
+    r.add_argument("--out-dir", type=Path, required=True)
+    r.add_argument("--track", action="append", default=[])
+    r.add_argument("--engine", action="append", default=[])
+    r.add_argument("--force-all", action="store_true")
+    r.add_argument("--prepare-workers", type=int, default=4)
+    r.add_argument("--retries", type=int, default=1)
+    r.add_argument("--cache-dir", type=Path, default=None)
+    r.add_argument("--inferyard-bin", type=Path, default=None)
+    r.add_argument("--allow-partial-exit", action="store_true")
+
+    f = sub.add_parser("finalize", help="Promote verified tracks, upsert PR, file deduplicated Issues, exit 2 on AUTO_HEAL.")
+    f.add_argument("--base", type=Path, default=DEFAULT_MANIFEST_PATH)
+    f.add_argument("--candidate", type=Path, required=True)
+    f.add_argument("--attestations", type=Path, action="append", default=[])
+    f.add_argument("--diagnostics", type=Path, action="append", default=[])
+    f.add_argument("--out-dir", type=Path, required=True)
+    f.add_argument("--write-manifest", type=Path, default=None)
+    f.add_argument("--open-pr", action="store_true")
+    f.add_argument("--pr-branch", default=DEFAULT_PR_BRANCH)
+    f.add_argument("--report-issues", action="store_true")
+    f.add_argument("--report-auto-heal-issues", action="store_true")
+    f.add_argument("--repo", default="")
+    f.add_argument("--max-age-days", type=int, default=7)
+    f.add_argument("--dry-run", action="store_true")
+    f.add_argument("--step-summary", type=Path, default=None)
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(list(argv) if argv is not None else None)
+    if args.command == "discover":
+        return _cmd_discover(args)
+    if args.command == "run-host":
+        return _cmd_run_host(args)
+    if args.command == "finalize":
+        return _cmd_finalize(args)
+    return EXIT_FAIL
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

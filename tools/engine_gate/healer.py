@@ -24,7 +24,7 @@ if __package__ in (None, ""):
         redact_text,
     )
     from engine_gate.manifest import load_catalog
-    from engine_gate.models import JsonData, VerifiedCatalog, utc_now_iso
+    from engine_gate.models import STATUS_PASS, JsonData, VerifiedCatalog, utc_now_iso
     from engine_gate.promote import BlockedTrack, PromotedTrack, evaluate_promotion, load_attestations
 else:
     from ._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
@@ -37,7 +37,7 @@ else:
         redact_text,
     )
     from .manifest import load_catalog
-    from .models import JsonData, VerifiedCatalog, utc_now_iso
+    from .models import STATUS_PASS, JsonData, VerifiedCatalog, utc_now_iso
     from .promote import BlockedTrack, PromotedTrack, evaluate_promotion, load_attestations
 
 type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
@@ -193,8 +193,15 @@ def build_heal_plan(
     diagnostics = load_diagnostics(diagnostic_paths)
     report = evaluate_promotion(base_catalog, candidate_catalog, attestations, max_age_days=max_age_days, now=now)
 
+    passed_keys = {
+        (att.track, att.version, att.target)
+        for att in attestations
+        if att.status == STATUS_PASS
+    }
     diag_by_track: dict[str, list[FailureDiagnosis]] = {}
     for diag in diagnostics:
+        if (diag.track, diag.version, diag.target) in passed_keys:
+            continue
         diag_by_track.setdefault(diag.track, []).append(diag)
 
     auto_heal: list[HealTask] = []

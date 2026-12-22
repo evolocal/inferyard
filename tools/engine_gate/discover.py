@@ -6,14 +6,17 @@ import argparse
 import hashlib
 import json
 import sys
+import urllib.parse
 import urllib.request
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from engine_gate._util import DEFAULT_MANIFEST_PATH
+    from engine_gate.cache import store_verified_bytes_stream
     from engine_gate.discover_sources import (
         HashDownloader,
         JsonFetcher,
@@ -33,6 +36,7 @@ if __package__ in (None, ""):
     )
 else:
     from ._util import DEFAULT_MANIFEST_PATH
+    from .cache import store_verified_bytes_stream
     from .discover_sources import (
         HashDownloader,
         JsonFetcher,
@@ -71,58 +75,114 @@ def _default_hash_download(url: str, headers: dict[str, str]) -> tuple[str, int]
     return hasher.hexdigest(), total
 
 
+def _caching_hash_downloader(cache_dir: Path) -> HashDownloader:
+    def _download(url: str, headers: dict[str, str]) -> tuple[str, int]:
+        parsed = urllib.parse.urlparse(url)
+        fname = Path(urllib.parse.unquote(parsed.path)).name or "archive.bin"
+        digest, total, _ = store_verified_bytes_stream(url, filename=fname, cache_dir=cache_dir, headers=headers)
+        return digest, total
+
+    return _download
+
+
+def _discover_one_release(
+    rel: ReleaseSpec,
+    *,
+    selected: set[str],
+    no_download_hash: bool,
+    fetch_json: JsonFetcher,
+    hash_downloader: HashDownloader,
+) -> tuple[ReleaseSpec, TrackCandidateDiff | None]:
+    if selected and rel.track not in selected:
+        return rel, None
+    kind = rel.upstream.kind
+    if kind == "pinned_manual":
+        return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, rel.version, False, "pinned_manual")
+    if kind == "github_release":
+        return discover_github_release(
+            rel, fetch_json=fetch_json, hash_downloader=hash_downloader, no_download_hash=no_download_hash
+        )
+    if kind == "pypi_package":
+        return discover_pypi_package(rel, fetch_json=fetch_json)
+    if kind == "github_paired_wheels":
+        return discover_paired_wheels(
+            rel, fetch_json=fetch_json, hash_downloader=hash_downloader, no_download_hash=no_download_hash
+        )
+    if kind == "github_wheel":
+        return discover_github_wheel(
+            rel, fetch_json=fetch_json, hash_downloader=hash_downloader, no_download_hash=no_download_hash
+        )
+    return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, rel.version, False, f"unsupported kind {kind}")
+
+
 def discover_candidates(
     base_catalog: VerifiedCatalog,
     *,
     tracks: Sequence[str] = (),
     no_download_hash: bool = False,
     fetch_json: JsonFetcher = _default_fetch_json,
-    hash_downloader: HashDownloader = _default_hash_download,
+    hash_downloader: HashDownloader | None = None,
+    cache_dir: Path | None = None,
+    workers: int = 6,
 ) -> tuple[VerifiedCatalog, list[TrackCandidateDiff]]:
-    """Probe upstream registries and return an updated candidate catalog + diff list without mutating base."""
+    """Probe upstream registries in parallel and return an updated candidate catalog + diff list."""
     selected = {t.strip() for t in tracks if t.strip()}
-    new_engines: dict[str, EngineFamilySpec] = {}
+    eff_downloader = (
+        hash_downloader
+        if hash_downloader is not None
+        else (_caching_hash_downloader(cache_dir) if cache_dir is not None else _default_hash_download)
+    )
+    ordered_items: list[tuple[str, ReleaseSpec]] = [
+        (fam_id, rel) for fam_id, family in base_catalog.engines.items() for rel in family.releases
+    ]
+    max_workers = max(1, min(int(workers), len(ordered_items) or 1))
+    if max_workers == 1:
+        resolved = [
+            _discover_one_release(
+                rel, selected=selected, no_download_hash=no_download_hash,
+                fetch_json=fetch_json, hash_downloader=eff_downloader,
+            )
+            for _, rel in ordered_items
+        ]
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [
+                pool.submit(
+                    _discover_one_release,
+                    rel,
+                    selected=selected,
+                    no_download_hash=no_download_hash,
+                    fetch_json=fetch_json,
+                    hash_downloader=eff_downloader,
+                )
+                for _, rel in ordered_items
+            ]
+            resolved = [fut.result() for fut in futures]
+
+    grouped: dict[str, list[ReleaseSpec]] = {fam_id: [] for fam_id in base_catalog.engines}
     diffs: list[TrackCandidateDiff] = []
+    for (fam_id, _), (updated_rel, diff) in zip(ordered_items, resolved, strict=True):
+        grouped[fam_id].append(updated_rel)
+        if diff is not None:
+            diffs.append(diff)
 
-    for fam_id, family in base_catalog.engines.items():
-        new_releases: list[ReleaseSpec] = []
-        for rel in family.releases:
-            if selected and rel.track not in selected:
-                new_releases.append(rel)
-                continue
-            kind = rel.upstream.kind
-            if kind == "pinned_manual":
-                new_releases.append(rel)
-                diffs.append(TrackCandidateDiff(rel.track, rel.family, rel.version, rel.version, False, "pinned_manual"))
-            elif kind == "github_release":
-                updated, diff = discover_github_release(
-                    rel, fetch_json=fetch_json, hash_downloader=hash_downloader, no_download_hash=no_download_hash
-                )
-                new_releases.append(updated)
-                diffs.append(diff)
-            elif kind == "pypi_package":
-                updated, diff = discover_pypi_package(rel, fetch_json=fetch_json)
-                new_releases.append(updated)
-                diffs.append(diff)
-            elif kind == "github_paired_wheels":
-                updated, diff = discover_paired_wheels(
-                    rel, fetch_json=fetch_json, hash_downloader=hash_downloader, no_download_hash=no_download_hash
-                )
-                new_releases.append(updated)
-                diffs.append(diff)
-            elif kind == "github_wheel":
-                updated, diff = discover_github_wheel(
-                    rel, fetch_json=fetch_json, hash_downloader=hash_downloader, no_download_hash=no_download_hash
-                )
-                new_releases.append(updated)
-                diffs.append(diff)
-            else:
-                new_releases.append(rel)
-                diffs.append(TrackCandidateDiff(rel.track, rel.family, rel.version, rel.version, False, f"unsupported kind {kind}"))
-        new_engines[fam_id] = replace(family, releases=tuple(new_releases))
-
+    new_engines: dict[str, EngineFamilySpec] = {
+        fam_id: replace(family, releases=tuple(grouped[fam_id]))
+        for fam_id, family in base_catalog.engines.items()
+    }
     candidate = replace(base_catalog, generated_at=utc_now_iso(), engines=new_engines)
     return candidate, diffs
+
+
+def collect_changed_targets(candidate: VerifiedCatalog, diffs: Sequence[TrackCandidateDiff]) -> list[str]:
+    """Return sorted deduplicated required+optional targets across all changed tracks."""
+    changed_tracks = {d.track for d in diffs if d.changed}
+    targets: set[str] = set()
+    for rel in candidate.all_releases():
+        if rel.track in changed_tracks:
+            targets.update(rel.verification.required_targets)
+            targets.update(rel.verification.optional_targets)
+    return sorted(targets)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -131,6 +191,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--out-candidate", type=Path, required=True, help="Output candidate-verified.json path")
     p.add_argument("--out-diff", type=Path, default=None, help="Optional diff.json output path")
     p.add_argument("--track", action="append", default=[], help="Limit discovery to specific track(s)")
+    p.add_argument("--cache-dir", type=Path, default=None, help="Optional persistent cache dir for hashed source downloads")
+    p.add_argument("--workers", type=int, default=6, help="Parallel upstream probe workers (default 6)")
     p.add_argument("--no-download-hash", action="store_true", help="Skip streaming downloads when API omits digest")
     args = p.parse_args(list(argv) if argv is not None else None)
 
@@ -141,15 +203,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     base_catalog = load_catalog(base_path)
-    candidate, diffs = discover_candidates(base_catalog, tracks=args.track, no_download_hash=bool(args.no_download_hash))
+    cache_dir = args.cache_dir.expanduser().resolve() if args.cache_dir is not None else None
+    candidate, diffs = discover_candidates(
+        base_catalog,
+        tracks=args.track,
+        no_download_hash=bool(args.no_download_hash),
+        cache_dir=cache_dir,
+        workers=max(1, int(args.workers)),
+    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(candidate.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
+    changed_tracks = [d.track for d in diffs if d.changed]
     diff_doc: dict[str, JsonData] = {
         "generated_at": utc_now_iso(),
         "base": str(base_path),
         "candidate": str(out_path),
-        "changed_count": sum(d.changed for d in diffs),
+        "changed_count": len(changed_tracks),
+        "changed_tracks": list(changed_tracks),
+        "changed_targets": list(collect_changed_targets(candidate, diffs)),
         "tracks": [d.to_dict() for d in diffs],
     }
     if args.out_diff is not None:

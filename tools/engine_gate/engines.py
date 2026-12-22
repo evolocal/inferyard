@@ -7,6 +7,7 @@ import os
 import platform
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -51,6 +52,17 @@ HF_MODEL_FILES: tuple[str, ...] = (
     "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json",
 )
 DEFAULT_SERVED_MODEL = "smollm2-gate"
+_MODEL_LOCKS_GUARD = threading.Lock()
+_MODEL_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _model_cache_lock(key: str) -> threading.Lock:
+    with _MODEL_LOCKS_GUARD:
+        lock = _MODEL_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _MODEL_LOCKS[key] = lock
+        return lock
 _HEALTH_PATHS: tuple[str, ...] = ("/health", "/v1/models")
 
 
@@ -157,9 +169,11 @@ def build_prepare_command(
     engine_dir: Path,
     data_dir: Path,
     driver_manifest: dict[str, DriverManifest] | None = None,
+    cached_artifacts: dict[str, Path] | None = None,
 ) -> list[str]:
     """Construct the exact `inferyard engine prepare*` command for a given EnginePlan."""
     build, rel, cli = plan.build, plan.release, str(inferyard_bin)
+    local_map = cached_artifacts or {}
     manifest = driver_manifest if driver_manifest is not None else get_driver_manifest()
     driver = plan.driver or manifest.get(plan.family)
     strategy = driver.update_strategy if driver is not None else ""
@@ -186,7 +200,8 @@ def build_prepare_command(
             "--version", rel.version, "--release-id", rel.id, "--build-id", build.id,
         ]
         for art in build.artifacts:
-            cmd.extend(["--wheel-url", art.url])
+            wheel_ref = str(local_map[art.url]) if art.url in local_map else art.url
+            cmd.extend(["--wheel-url", wheel_ref])
         if mv is not None:
             for pkg in (*mv.packages, *mv.companion_packages):
                 cmd.extend(["--package", pkg])
@@ -197,18 +212,21 @@ def build_prepare_command(
             if not build.artifacts:
                 raise ValueError(f"{plan.track}/{plan.target} missing prebuilt artifact")
             prebuilt = build.artifacts[0]
+            src_ref = str(local_map[rel.source.url]) if rel.source.url in local_map else rel.source.url
+            pre_ref = str(local_map[prebuilt.url]) if prebuilt.url in local_map else prebuilt.url
             return [
                 cli, "engine", f"prepare-{plan.family}", "--engine-only", "--out", str(engine_dir),
                 "--data-dir", str(data_dir), "--backend", build.backend or "metal",
-                "--source", rel.source.url, "--expected-sha256", rel.source.sha256,
-                "--prebuilt-source", prebuilt.url, "--prebuilt-expected-sha256", prebuilt.sha256,
+                "--source", src_ref, "--expected-sha256", rel.source.sha256,
+                "--prebuilt-source", pre_ref, "--prebuilt-expected-sha256", prebuilt.sha256,
             ]
         if not build.artifacts:
             raise ValueError(f"{plan.track}/{plan.target} missing managed_setup artifact")
         art = build.artifacts[0]
+        term_ref = str(local_map[art.url]) if art.url in local_map else art.url
         cmd = [
             cli, "engine", f"prepare-{plan.family}", "--out", str(engine_dir), "--data-dir", str(data_dir),
-            "--terminal", art.url, "--expected-sha256", art.sha256, "--release-version", rel.version,
+            "--terminal", term_ref, "--expected-sha256", art.sha256, "--release-version", rel.version,
         ]
         if build.feed_url:
             cmd.extend(["--feed", build.feed_url])
@@ -244,25 +262,29 @@ def resolve_model_fixture(
         return candidate
 
     if plan.model_kind == "gguf":
-        return ensure_cached_file(GGUF_MODEL_URL, cache_dir / "gguf" / GGUF_MODEL_FILENAME)
+        dst = cache_dir / "gguf" / GGUF_MODEL_FILENAME
+        with _model_cache_lock(f"gguf:{dst}"):
+            return ensure_cached_file(GGUF_MODEL_URL, dst)
 
     if plan.model_kind == "mlx_dir":
         dst = cache_dir / "mlx" / "smollm2-135m-8bit"
-        if not (dst / "config.json").is_file():
-            shutil.rmtree(dst, ignore_errors=True)
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            res = subprocess.run(
-                [str(inferyard_bin), "model", "acquire", "--kind", "directory", "--source", MLX_MODEL_SOURCE, "--out", str(dst)],
-                env=env, capture_output=True, text=True, check=False,
-            )
-            if res.returncode != 0:
-                raise RuntimeError(f"failed to acquire MLX test model: {(res.stderr or res.stdout).strip()}")
+        with _model_cache_lock(f"mlx:{dst}"):
+            if not (dst / "config.json").is_file():
+                shutil.rmtree(dst, ignore_errors=True)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                res = subprocess.run(
+                    [str(inferyard_bin), "model", "acquire", "--kind", "directory", "--source", MLX_MODEL_SOURCE, "--out", str(dst)],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                if res.returncode != 0:
+                    raise RuntimeError(f"failed to acquire MLX test model: {(res.stderr or res.stdout).strip()}")
         return dst
 
     if plan.model_kind == "hf_dir":
         dst = cache_dir / "hf" / "smollm2-135m-instruct"
-        for name in HF_MODEL_FILES:
-            ensure_cached_file(f"{HF_MODEL_BASE}/{name}", dst / name)
+        with _model_cache_lock(f"hf:{dst}"):
+            for name in HF_MODEL_FILES:
+                ensure_cached_file(f"{HF_MODEL_BASE}/{name}", dst / name)
         return dst
 
     if plan.model_kind in {"strata_pack", "strata", "polystrata"}:
@@ -279,7 +301,7 @@ def resolve_model_fixture(
                 return cfg
         raise FileNotFoundError(
             f"{plan.family} requires a model fixture: set {plan.model_env_var} "
-            f"to a compatible strata-*.json config or supported MoE GGUF (or place it under --cache-dir/{plan.model_kind}/)"
+            f"to a compatible strata-*.json config or supported MoE GGUF (or place it under --cache-dir/{plan.family}/)"
         )
 
     if plan.model_kind == "ninfer":

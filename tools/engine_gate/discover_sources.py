@@ -44,6 +44,9 @@ def _extract_github_digest(asset: dict[str, JsonData]) -> str:
     return ""
 
 
+_PUBLIC_DOWNLOAD_HEADERS: dict[str, str] = {"User-Agent": "inferyard-engine-gate/1.0"}
+
+
 def _resolve_asset_hash_and_size(
     asset: dict[str, JsonData], *, no_download_hash: bool, hash_downloader: HashDownloader, headers: dict[str, str]
 ) -> tuple[str, int] | None:
@@ -54,7 +57,7 @@ def _resolve_asset_hash_and_size(
         return digest, size
     if no_download_hash or not url:
         return None
-    dl_sha, dl_size = hash_downloader(url, headers)
+    dl_sha, dl_size = hash_downloader(url, _PUBLIC_DOWNLOAD_HEADERS)
     return (dl_sha.lower(), dl_size) if (_SHA256_HEX_RE.fullmatch(dl_sha.lower()) and dl_size > 0) else None
 
 
@@ -171,7 +174,7 @@ def discover_github_release(
         if no_download_hash:
             return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, new_version, False, "source archive hash requires download")
         src_url = f"https://github.com/{rel.upstream.repo}/archive/refs/tags/{tag}.tar.gz"
-        src_sha, src_bytes = hash_downloader(src_url, headers)
+        src_sha, src_bytes = hash_downloader(src_url, _PUBLIC_DOWNLOAD_HEADERS)
         src_label = rel.source.label.replace(rel.version, new_version) if rel.source.label and rel.version in rel.source.label else rel.source.label
         new_source = replace(rel.source, release_id=new_rel_id, label=src_label, version=new_version, filename=f"{tag}.tar.gz", url=src_url, sha256=src_sha.lower(), bytes=src_bytes, commit="")
         added_assets.append(f"{tag}.tar.gz")
