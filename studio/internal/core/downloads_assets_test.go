@@ -164,3 +164,80 @@ func TestAssetDeleteSafetyAndPolystrataGuards(t *testing.T) {
 		t.Fatal("expected linux/amd64 strata terminal artifact")
 	}
 }
+
+func TestStrataSetupRetryReusesOutDirWithoutSuffixAccumulation(t *testing.T) {
+	ws := initTestWorkspace(t)
+	s := newTestService(t, ws)
+
+	req := StrataSetupRequest{
+		DisplayVersion: "v0.2.26",
+		TerminalURL:    "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-control-0.1.74-macos-arm64.tar.gz",
+		TerminalSHA256: strings.Repeat("d", 64),
+		FeedURL:        "https://github.com/Niko1221/Strata/releases/download/v0.2.26",
+	}
+
+	var calls []provisioning.StrataPrepareOptions
+	t.Cleanup(swapHook(&prepareStrata, func(_ context.Context, opts provisioning.StrataPrepareOptions) (map[string]any, error) {
+		calls = append(calls, opts)
+		switch len(calls) {
+		case 1:
+			// Simulate feed anti-replay failure during runtime stage (no leftover empty dir).
+			return nil, provisioning.NewPrepError("strata_feed_replayed", 2, provisioning.FailureDetails("downloading_runtime", "strata_feed_replayed"))
+		case 2:
+			// Simulate runtime staged & receipt written, then engine component failure.
+			mustWriteFile(t, filepath.Join(opts.OutDir, "terminal", "0.1.74", "serve", "server.py"), []byte("# serve"), 0o644)
+			receipt := `{"definition":"strata-runtime.v1","source":"` + req.TerminalURL + `","archive_sha256":"` + req.TerminalSHA256 + `","feed":"` + req.FeedURL + `","release_version":"v0.2.26","terminal_version":"0.1.74"}`
+			mustWriteFile(t, filepath.Join(opts.OutDir, ".inferyard-runtime.json"), []byte(receipt), 0o600)
+			return nil, provisioning.NewPrepError("strata_engine_install_failed", 2, provisioning.FailureDetails("setup_engine", "strata_engine_install_failed"))
+		default:
+			return nil, provisioning.NewPrepError("strata_engine_install_failed", 2, provisioning.FailureDetails("setup_engine", "strata_engine_install_failed"))
+		}
+	}))
+
+	waitFailed := func(taskID string) DownloadTask {
+		t.Helper()
+		var got DownloadTask
+		pollUntilCond(t, 5*time.Second, func() bool {
+			for _, d := range s.Downloads() {
+				if d.TaskId == taskID && d.State == "failed" {
+					got = d
+					return true
+				}
+			}
+			return false
+		})
+		return got
+	}
+
+	t1, apiErr := s.CreateStrataSetup(req, nil)
+	if apiErr != nil {
+		t.Fatalf("CreateStrataSetup: %+v", apiErr)
+	}
+	f1 := waitFailed(t1.TaskId)
+	if f1.OutName != "strata-v0.2.26" || f1.Error == nil || len(f1.Error.Limitations) == 0 || f1.Error.Limitations[0] != "strata_feed_replayed" || f1.Error.Details["failure_stage"] != "downloading_runtime" {
+		t.Fatalf("unexpected first failure: %+v err=%+v", f1, f1.Error)
+	}
+
+	// Retry 1: directory was cleaned up -> must reuse strata-v0.2.26 (no -2).
+	t2, apiErr := s.RetryDownload(t1.TaskId)
+	if apiErr != nil {
+		t.Fatalf("RetryDownload #1: %+v", apiErr)
+	}
+	f2 := waitFailed(t2.TaskId)
+	if f2.OutName != "strata-v0.2.26" || f2.OutDir != f1.OutDir {
+		t.Fatalf("expected retry #1 to reuse %s (%s), got %s (%s)", f1.OutName, f1.OutDir, f2.OutName, f2.OutDir)
+	}
+
+	// Retry 2: runtime receipt + terminal staged from attempt #2 -> must still reuse strata-v0.2.26 with Resume=true (no -2/-3).
+	t3, apiErr := s.RetryDownload(t2.TaskId)
+	if apiErr != nil {
+		t.Fatalf("RetryDownload #2: %+v", apiErr)
+	}
+	f3 := waitFailed(t3.TaskId)
+	if f3.OutName != "strata-v0.2.26" || f3.OutDir != f1.OutDir {
+		t.Fatalf("expected retry #2 to reuse %s (%s), got %s (%s)", f1.OutName, f1.OutDir, f3.OutName, f3.OutDir)
+	}
+	if len(calls) != 3 || !calls[1].Resume || !calls[2].Resume {
+		t.Fatalf("expected 3 prepareStrata calls with Resume=true on retries, got %+v", calls)
+	}
+}

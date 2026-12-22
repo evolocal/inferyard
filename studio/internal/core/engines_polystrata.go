@@ -530,7 +530,7 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 		if prev, err := Resolve(root, retry.prevOutDir); err == nil && ValidDownloadName(retry.prevOutName) && retry.prevOutName == filepath.Base(prev) && !s.isEngineDirInUseLocked(prev) && !slices.ContainsFunc(s.downloads, func(o *downloadEntry) bool {
 			return sameFileOrPath(o.Task.OutDir, prev) && (o.Task.State == "downloading" || o.Task.State == "done")
 		}) {
-			if ok, _ := inspectResumeDirectory(prev); ok {
+			if ok, _ := inspectResumeDirectory(prev); ok || isResumableStrataDir(prev, u, req) {
 				outName, outDir, resume = retry.prevOutName, prev, true
 			}
 		}
@@ -571,6 +571,22 @@ func readRuntimeReceiptFile(dir, wantDef string) (r strataRuntimeReceipt, ok boo
 func readStrataRuntimeReceipt(dir string) (strataRuntimeReceipt, bool) {
 	r, ok := readRuntimeReceiptFile(dir, "strata-runtime.v1")
 	return r, ok && isHex64(r.ArchiveSHA256) && strings.TrimSpace(r.TerminalVersion) != ""
+}
+func isResumableStrataDir(dir string, u UserSettings, req StrataSetupRequest) bool {
+	target := cleanOrCanonical(dir)
+	if target == "" || !isNonSymlinkDir(target) || isRegularNonSymlink(filepath.Join(target, "installation.json")) {
+		return false
+	}
+	if slices.ContainsFunc(u.EngineInstallations, func(r string) bool { return sameFileOrPath(filepath.Dir(cleanOrCanonical(r)), target) }) {
+		return false
+	}
+	r, ok := readStrataRuntimeReceipt(target)
+	if !ok {
+		return false
+	}
+	wantURL, wantSHA, wantFeed := strings.TrimSpace(req.TerminalURL), strings.ToLower(strings.TrimSpace(req.TerminalSHA256)), strings.TrimRight(strings.TrimSpace(req.FeedURL), "/")
+	termDir := filepath.Join(target, "terminal", r.TerminalVersion)
+	return strings.TrimSpace(r.Source) == wantURL && strings.EqualFold(strings.TrimSpace(r.ArchiveSHA256), wantSHA) && strings.TrimRight(strings.TrimSpace(r.Feed), "/") == wantFeed && isNonSymlinkDir(termDir) && isRegularNonSymlink(filepath.Join(termDir, "serve", "server.py"))
 }
 func readPolystrataRuntimeReceipt(dir string) (string, string, bool) {
 	r, ok := readRuntimeReceiptFile(dir, provisioning.PolystrataRuntimeReceiptDef)

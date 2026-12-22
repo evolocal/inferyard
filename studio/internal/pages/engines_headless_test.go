@@ -474,3 +474,28 @@ func TestEngineVersionsAndDrawerAlignment(t *testing.T) {
 		})
 	}
 }
+
+func TestStrataFeedReplayedErrorAndPhaseDisplay(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+	if idx, ok := polystrataStageIndex(core.ManagedStrataInstallMode, "downloading_runtime"); !ok || idx != 1 {
+		t.Fatalf("expected downloading_runtime at step index 1, got idx=%d ok=%v", idx, ok)
+	}
+	const rawDetail = "feed sequence is 143, the accepted one is 159; refusing a replayed feed"
+	step2, stepTotal := 2, 4
+	s := &viewState{downloads: []core.DownloadTask{{
+		TaskId: "strata-fail-1", Kind: core.ManagedStrataInstallMode, DisplayName: "Strata · v0.2.26",
+		OutName: "strata-v0.2.26", State: "failed", Stage: "downloading_runtime", Step: &step2, StepTotal: &stepTotal,
+		Error: &core.ApiError{
+			Code:        "cli_blocked",
+			Limitations: []string{"strata_feed_replayed"},
+			Details: map[string]any{
+				"failure_stage": "downloading_runtime",
+				"failure_cause": "strata_feed_replayed",
+				"detail":        rawDetail,
+			},
+		},
+	}}}
+	tt := renderThemed(func() { s.downloadsView(downloadsScopeAll) }, 960, 720)
+	requireTexts(t, tt, tr("err.strata_feed_replayed"), rawDetail)
+	requireNoTexts(t, tt, "strata_feed_replayed", "strata_feed_signature_invalid")
+}

@@ -271,8 +271,21 @@ func managedStageArchiveFile(ctx context.Context, stagingDir string, remote *eng
 	res, err := downloadFile(ctx, downloadFileOpts{URL: remote.URL, DestPath: dst, ExpectedSHA256: expectedSHA, ProxyOrigin: proxyOrigin, Timeout: timeout, Stage: stage, VerifyStage: stage, Detail: dlDetail, Step: &step, StepTotal: &stepTotal, Emitter: emitter, Client: client, IncompleteReason: engineAcquireIncomplete, ChecksumMismatchReason: engineChecksumMismatch})
 	return dst, res.Bytes, res.SHA256, err
 }
+func cleanupEmptyCreatedDirs(extractParent, outDir string, extractParentExisted, outExisted bool) {
+	if !extractParentExisted {
+		parentStop := filepath.Dir(outDir)
+		for cur := filepath.Clean(extractParent); cur != parentStop && cur != outDir && cur != filepath.Dir(cur); cur = filepath.Dir(cur) {
+			if os.Remove(cur) != nil {
+				break
+			}
+		}
+	}
+	if !outExisted {
+		_ = os.Remove(outDir)
+	}
+}
 func stageManagedRuntimeArchive(ctx context.Context, o managedRuntimeStageOpts) (bool, string, map[string]any, error) {
-	if err := mkdirDisk(filepath.Dir(o.extractDir)); err != nil {
+	if err := mkdirDisk(filepath.Dir(o.outDir)); err != nil {
 		return false, "", nil, err
 	}
 	var receipt map[string]any
@@ -345,7 +358,17 @@ func stageManagedRuntimeArchive(ctx context.Context, o managedRuntimeStageOpts) 
 	if fileio.ExistsLstat(o.extractDir) {
 		return false, "", nil, prepErr("output_exists")
 	}
-	return false, digest, receipt, extractArchive(ctx, archivePath, o.extractDir, o.kind, o.extractOpts)
+	extractParent, outExisted := filepath.Dir(o.extractDir), fileio.ExistsLstat(o.outDir)
+	extractParentExisted := fileio.ExistsLstat(extractParent)
+	if err := mkdirDisk(extractParent); err != nil {
+		cleanupEmptyCreatedDirs(extractParent, o.outDir, extractParentExisted, outExisted)
+		return false, "", nil, err
+	}
+	err = extractArchive(ctx, archivePath, o.extractDir, o.kind, o.extractOpts)
+	if err != nil {
+		cleanupEmptyCreatedDirs(extractParent, o.outDir, extractParentExisted, outExisted)
+	}
+	return false, digest, receipt, err
 }
 func managedWriteInstallationFile(target string, payload map[string]any, resume bool) (string, error) {
 	validated, err := config.ValidateInstallationDeclaration(payload)
@@ -396,6 +419,16 @@ func defaultStrataTerminal(platformKey string) (string, strataTerminalSpec, bool
 func strataErr(stage, reason, out string) *PreparationError {
 	return stageErr(reason, stage, reason, tailLog(out, 300), "", 2, nil)
 }
+func classifyStrataFeedCheckFailure(outText string) string {
+	low := strings.ToLower(outText)
+	if strings.Contains(low, "replayed feed") || (strings.Contains(low, "replay") && strings.Contains(low, "feed")) {
+		return "strata_feed_replayed"
+	}
+	if strings.Contains(low, "signature") || strings.Contains(low, "ed25519") || strings.Contains(low, "public key") || strings.Contains(low, "untrusted") {
+		return "strata_feed_signature_invalid"
+	}
+	return "strata_feed_check_failed"
+}
 func strataCheckFeed(ctx context.Context, terminalPath, feedURL string, timeout time.Duration, proxyOrigin string, runner func(context.Context, []string) (int, string, error)) error {
 	binary := ""
 	for _, n := range pick(fileio.IsWindowsRuntime(), []string{"strata.cmd", "strata.exe", "strata"}, []string{"strata"}) {
@@ -405,14 +438,14 @@ func strataCheckFeed(ctx context.Context, terminalPath, feedURL string, timeout 
 		}
 	}
 	if binary == "" {
-		return strataErr("verifying", "strata_terminal_invalid", "")
+		return strataErr("downloading_runtime", "strata_terminal_invalid", "")
 	}
 	cmdArgs := []string{binary, "update", "--check", "--no-engine", "--feed", feedURL}
 	rc, outText := 0, ""
 	if runner != nil {
 		var err error
 		if rc, outText, err = runner(ctx, cmdArgs); err != nil {
-			return strataErr("verifying", "strata_feed_check_failed", "")
+			return strataErr("downloading_runtime", "strata_feed_check_failed", "")
 		}
 	} else {
 		env, err := applySubprocessProxyEnv(os.Environ(), proxyOrigin, feedURL)
@@ -421,12 +454,13 @@ func strataCheckFeed(ctx context.Context, terminalPath, feedURL string, timeout 
 		}
 		var stdout, stderr string
 		if rc, stdout, stderr, err = runManagedCmd(ctx, cmdArgs, "", env, min(timeout, strataSignCheckTimeout), nil, nil, false, true); err != nil {
-			return cmp.Or(proctree.ContextErr(ctx), error(strataErr("verifying", "strata_feed_check_failed", "")))
+			return cmp.Or(proctree.ContextErr(ctx), error(strataErr("downloading_runtime", "strata_feed_check_failed", "")))
 		}
-		outText = cmp.Or(stderr, stdout)
+		se, so := strings.TrimSpace(stderr), strings.TrimSpace(stdout)
+		outText = pick(se != "" && so != "", se+"\n"+so, cmp.Or(se, so))
 	}
 	if rc != 0 {
-		return strataErr("verifying", "strata_feed_signature_invalid", outText)
+		return strataErr("downloading_runtime", classifyStrataFeedCheckFailure(outText), outText)
 	}
 	return nil
 }
@@ -529,7 +563,7 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 	}
 	pyExec := pickVenvPython(filepath.Join(terminalPath, "python"), "", system)
 	if pyExec == "" {
-		return nil, strataErr("verifying", "strata_terminal_invalid", "")
+		return nil, strataErr("downloading_runtime", "strata_terminal_invalid", "")
 	}
 	engineComponent := ""
 	if !opts.SkipEngine {

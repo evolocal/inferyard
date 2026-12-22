@@ -275,14 +275,27 @@ func TestPolystrataAndStrataEndToEnd(t *testing.T) {
 	if err != nil || sRes["terminal_version"] != "0.1.74" {
 		t.Fatalf("PrepareStrata=%v err=%v", sRes, err)
 	}
-	requirePrepReason(t, func() error {
+	for _, tc := range []struct {
+		name, outDir, signOut, wantReason string
+	}{
+		{"bad-sig", "strata-bad-sig", "bad signature", "strata_feed_signature_invalid"},
+		{"replayed", "strata-replayed", "feed sequence is 143, the accepted one is 159; refusing a replayed feed", "strata_feed_replayed"},
+		{"check-failed", "strata-check-failed", "http 503 service unavailable", "strata_feed_check_failed"},
+	} {
+		outDir := filepath.Join(dir, tc.outDir)
 		_, e := PrepareStrata(context.Background(), StrataPrepareOptions{
-			OutDir: filepath.Join(dir, "strata-bad-sig"), TerminalSource: strataTar, SkipEngine: true,
+			OutDir: outDir, TerminalSource: strataTar, SkipEngine: true,
 			PlatformInfo: &[2]string{"Darwin", "arm64"}, DiskFreeFn: func(string) (int64, error) { return 200 << 30, nil },
-			SignRunner: func(context.Context, []string) (int, string, error) { return 1, "bad signature", nil },
+			SignRunner: func(context.Context, []string) (int, string, error) { return 1, tc.signOut, nil },
 		})
-		return e
-	}(), "strata_feed_signature_invalid")
+		requirePrepReason(t, e, tc.wantReason)
+		if pe, ok := e.(*PreparationError); !ok || pe.Details["failure_stage"] != "downloading_runtime" {
+			t.Fatalf("%s: expected failure_stage=downloading_runtime, got %+v", tc.name, e)
+		}
+		if _, statErr := os.Lstat(outDir); !os.IsNotExist(statErr) {
+			t.Fatalf("%s: expected failed fresh outDir %s cleaned up, statErr=%v", tc.name, outDir, statErr)
+		}
+	}
 	winDir := filepath.Join(dir, "win-strata")
 	_ = os.MkdirAll(filepath.Join(winDir, "terminal"), 0o755)
 	strataLinkCurrent(winDir, "0.1.74", "Windows")
