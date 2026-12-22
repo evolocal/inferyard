@@ -23,6 +23,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"inferyard/internal/enginecatalog"
 )
 
 type tarSpec struct {
@@ -589,8 +591,8 @@ func TestAutoEngineCatalogAndTier2Mirror(t *testing.T) {
 		t.Fatal("LlamaVersionSupportsQwen4 mismatch")
 	}
 	manifest := BuildTier2MirrorManifest("")
-	if len(manifest.Assets) != 29 || manifest.TotalBytes <= 0 || manifest.MirrorBase != DefaultEngineMirrorBase {
-		t.Fatalf("manifest count=%d total=%d base=%q", len(manifest.Assets), manifest.TotalBytes, manifest.MirrorBase)
+	if wantCount := len(enginecatalog.Embedded().Tier2Artifacts()); len(manifest.Assets) != wantCount || manifest.TotalBytes <= 0 || manifest.MirrorBase != DefaultEngineMirrorBase {
+		t.Fatalf("manifest count=%d want=%d total=%d base=%q", len(manifest.Assets), wantCount, manifest.TotalBytes, manifest.MirrorBase)
 	}
 	if _, ok := ValidateEngineMirrorBase("https://updates.evolocal.ai/"); !ok {
 		t.Fatal("expected valid mirror base")

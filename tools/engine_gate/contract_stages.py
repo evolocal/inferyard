@@ -295,15 +295,15 @@ def prepare_benchmark_candidate(
             raise RuntimeError(f"inferyard engine init-installation failed: {err}")
 
     cand_dir, bundle_path = bench_ops / "candidate", bench_ops / "bundles" / "zh-svg-pelican.json"
-    rc, _, err = run_cli(
-        [
-            str(inferyard_bin), "config", "create", "--installation", str(resolved_inst),
-            "--model", str(model_path), "--context-size", "2048", "--max-tokens", "64",
-            "--served-model", DEFAULT_SERVED_MODEL, "--bundle", str(bundle_path),
-            "--results", str(results_dir), "--port", str(port), "--out", str(cand_dir),
-        ],
-        env=iso_env, timeout_s=60.0,
-    )
+    create_cmd = [
+        str(inferyard_bin), "config", "create", "--installation", str(resolved_inst),
+        "--model", str(model_path), "--context-size", "2048", "--max-tokens", "64",
+        "--bundle", str(bundle_path), "--results", str(results_dir), "--port", str(port),
+        "--out", str(cand_dir),
+    ]
+    if plan.family not in {"omlx", "strata", "polystrata"}:
+        create_cmd.extend(["--served-model", DEFAULT_SERVED_MODEL])
+    rc, _, err = run_cli(create_cmd, env=iso_env, timeout_s=60.0)
     if rc != 0:
         raise RuntimeError(f"inferyard config create failed: {err}")
 

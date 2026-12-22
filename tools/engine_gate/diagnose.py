@@ -54,10 +54,11 @@ _DEP_HINTS: tuple[str, ...] = (
 _FIXTURE_HINTS: tuple[str, ...] = (
     "requires a model fixture", "requires a .ninfer model fixture", "path does not exist",
     "inferred model fixture missing", "no space left on device", "disk_full",
+    "polystrata_gguf_architecture_unsupported",
 )
 _CHECKSUM_HINTS: tuple[str, ...] = (
     "checksum", "sha256", "engine_checksum_mismatch", "engine_acquire_incomplete",
-    "http error 404", "404 not found", "missing primary artifact",
+    "http error 404", "404 not found", "missing primary artifact", "unsafe_archive_entry",
 )
 _CLI_FLAG_HINTS: tuple[str, ...] = (
     "unrecognized arguments", "unknown option", "invalid argument", "error while parsing arguments",

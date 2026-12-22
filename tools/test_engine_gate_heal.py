@@ -23,6 +23,7 @@ from engine_gate.diagnose import (
     CLASS_API_CONTRACT,
     CLASS_CLI_OR_STARTUP,
     CLASS_DEPENDENCY_CONFLICT,
+    CLASS_DOWNLOAD_OR_CHECKSUM,
     CLASS_INFRA_TRANSIENT,
     CLASS_MISSING_FIXTURE,
     CLASS_UPSTREAM_CRASH,
@@ -143,6 +144,14 @@ class TestDiagnoseAndRedaction(unittest.TestCase):
         self.assertEqual(
             classify_failure("prepare", "ninfer requires a .ninfer model fixture"),
             (CLASS_MISSING_FIXTURE, ACTION_FIX_ENV_FIXTURE),
+        )
+        self.assertEqual(
+            classify_failure("start_health", "inferyard config create failed: preparation failed: polystrata_gguf_architecture_unsupported"),
+            (CLASS_MISSING_FIXTURE, ACTION_FIX_ENV_FIXTURE),
+        )
+        self.assertEqual(
+            classify_failure("prepare", "Strata preparation failed: unsafe_archive_entry"),
+            (CLASS_DOWNLOAD_OR_CHECKSUM, ACTION_BLOCK_AND_REPORT),
         )
 
         raw = "token ghp_abcdef1234567890 hf_xyz1234567890 Authorization: Bearer secret123 /Users/alice/repo C:\\Users\\bob\\bin"
@@ -265,7 +274,7 @@ class TestHealerAndIssueDeduplication(unittest.TestCase):
             ))
             _write_diag("strata", FailureDiagnosis(
                 track="strata", family="strata", version="v0.2.99", target="darwin/arm64",
-                failed_stage="start_health", failure_class=CLASS_UPSTREAM_CRASH, recommended_action=ACTION_BLOCK_AND_REPORT,
+                failed_stage="start_health", failure_class=CLASS_CLI_OR_STARTUP, recommended_action=ACTION_AUTO_HEAL,
                 reason="Segmentation fault", captured_at=now_iso, suspect_files=("internal/engine/driver_strata.go",),
             ))
             # Unchanged baseline track regression (mlx-lm current pinned release broke externally)
@@ -458,9 +467,10 @@ class TestReviewHardeningRegressions(unittest.TestCase):
             _pass_att(up_rel, tgt, cand_cat.build_verification_digest(up_rel, manifest.find_builds_for_target(up_rel, tgt)[0]), now_iso)
             for tgt in up_rel.verification.required_targets
         ]
-        atts.append(_pass_att(omlx_cand, "darwin/arm64", _SHA_B, now_iso))
+        atts.append(replace(_pass_att(omlx_cand, "darwin/arm64", _SHA_B, now_iso), runner="Private-Mac.local"))
         promo = evaluate_promotion(base_cat, cand_cat, atts, now=now)
         self.assertEqual([p.track for p in promo.promoted], ["omlx"])
+        self.assertEqual(promo.promoted[0].attestations[0].runner, "local-darwin-arm64")
         self.assertEqual({b.track for b in promo.blocked}, {"llama-cpp-upstream", "llama-cpp-prism"})
         self.assertEqual(promo.merged_catalog.shared_runtimes[rt_key].sha256, base_cat.shared_runtimes[rt_key].sha256)
         self.assertEqual(verify_manifest_upgrade(base_cat, promo.merged_catalog, now=now), [])

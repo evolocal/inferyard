@@ -7,7 +7,6 @@ import json
 import os
 import platform
 import re
-import socket
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -150,7 +149,11 @@ def detect_host_capabilities(
         gpu_name, gpu_vram, rtx_series = probe_nvidia_gpu()
     has_cuda = bool(gpu_name and gpu_vram > 0)
     busy = check_host_lock(lock_dir) if check_lock else None
-    runner_name = os.environ.get("GITHUB_RUN_ID") or socket.gethostname()
+    runner_name = (
+        os.environ.get("INFERYARD_GATE_RUNNER", "").strip()
+        or (f"gha-{run_id}" if (run_id := os.environ.get("GITHUB_RUN_ID", "").strip()) else "")
+        or f"local-{host_os}-{host_arch}"
+    )
     return HostCapabilities(
         os=host_os,
         arch=host_arch,

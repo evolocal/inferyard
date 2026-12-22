@@ -463,6 +463,37 @@ class TestDiscoverAndPromote(unittest.TestCase):
         cuda_build = next(b for b in up_rel.builds if b.backend == "cuda")
         self.assertEqual(_asset_pattern("llama-cpp-upstream", cuda_build), "llama-*-bin-ubuntu-cuda-12.8-x64.tar.gz")
 
-
+    def test_isolated_env_preserves_lody_git_and_strata_rejects_smollm_fallback(self) -> None:
+        from unittest.mock import patch
+        from engine_gate import contract_stages
+        from engine_gate._util import isolated_env
+        from engine_gate.engines import GGUF_MODEL_FILENAME, resolve_model_fixture
+        with tempfile.TemporaryDirectory() as tmp:
+            root, cache = Path(tmp), Path(tmp) / "cache"
+            with patch.dict("os.environ", {"LODY_GIT_CRED_CONTEXT_FILE": "/tmp/ctx", "UNRELATED_SECRET": "drop"}, clear=False):
+                env = isolated_env(root / "work", cache_dir=cache)
+            self.assertEqual((env.get("LODY_GIT_CRED_CONTEXT_FILE"), "UNRELATED_SECRET" in env, env["HOME"]), ("/tmp/ctx", False, str(root / "work" / "home")))
+            (cache / "gguf").mkdir(parents=True, exist_ok=True)
+            (cache / "gguf" / GGUF_MODEL_FILENAME).write_bytes(b"GGUF")
+            mac_plans, _ = plan_track_runs(self.base_catalog, _host("darwin", "arm64", metal=True), tracks=("strata", "polystrata", "omlx"))
+            by_t = {p.track: p for p in mac_plans}
+            for t in ("strata", "polystrata"):
+                with self.assertRaises(FileNotFoundError):
+                    resolve_model_fixture(by_t[t], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
+            cfg = cache / "strata-qwen4.json"
+            cfg.write_text("{}", encoding="utf-8")
+            self.assertEqual(resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env), cfg)
+            seen_cmds: list[list[str]] = []
+            def _fake_cli(cmd: list[str], *, env: dict[str, str], timeout_s: float, cwd: Path | None = None) -> tuple[int, dict[str, JsonData], str]:
+                del env, timeout_s, cwd
+                seen_cmds.append(cmd)
+                if cmd[1:3] == ["config", "create"]:
+                    cand = Path(cmd[cmd.index("--out") + 1]) / "candidate.toml"
+                    cand.parent.mkdir(parents=True, exist_ok=True)
+                    cand.write_text('[engine]\nbinary_path = "/bin/py"\nserved_model = "m"\nstartup_args = []\n', encoding="utf-8")
+                return 0, {}, ""
+            with patch.object(contract_stages, "run_cli", side_effect=_fake_cli):
+                contract_stages.prepare_benchmark_candidate(by_t["omlx"], inferyard_bin=Path("/bin/iy"), executable=Path("/bin/py"), inst_path=cfg, engine_dir=root, model_path=root / "m", port=18080, work_dir=root / "o", iso_env={})
+            self.assertNotIn("--served-model", next(c for c in seen_cmds if c[1:3] == ["config", "create"]))
 if __name__ == "__main__":
     unittest.main()

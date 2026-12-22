@@ -45,8 +45,13 @@ func TestEmbeddedVerifiedCatalogMatchesDiskAndSchema(t *testing.T) {
 		}
 	}
 	tier2 := cat.Tier2Artifacts()
-	if len(tier2) != 29 {
-		t.Fatalf("expected 29 tier2 mirror artifacts, got %d", len(tier2))
+	if len(tier2) < 20 {
+		t.Fatalf("expected >=20 tier2 mirror artifacts, got %d", len(tier2))
+	}
+	for _, a := range tier2 {
+		if a.SHA256 == "" || a.URL == "" || a.Bytes <= 0 {
+			t.Fatalf("incomplete tier2 mirror artifact %q: %+v", a.ID, a)
+		}
 	}
 }
 

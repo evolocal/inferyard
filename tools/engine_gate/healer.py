@@ -8,7 +8,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -20,6 +20,7 @@ if __package__ in (None, ""):
         ACTION_BLOCK_AND_REPORT,
         ACTION_FIX_ENV_FIXTURE,
         FailureDiagnosis,
+        classify_failure,
         redact_text,
     )
     from engine_gate.manifest import load_catalog
@@ -32,6 +33,7 @@ else:
         ACTION_BLOCK_AND_REPORT,
         ACTION_FIX_ENV_FIXTURE,
         FailureDiagnosis,
+        classify_failure,
         redact_text,
     )
     from .manifest import load_catalog
@@ -120,7 +122,11 @@ def load_diagnostics(paths: Sequence[Path]) -> list[FailureDiagnosis]:
     for file_path in files:
         raw = json.loads(file_path.read_text(encoding="utf-8"))
         if isinstance(raw, dict) and "failure_class" in raw and "track" in raw:
-            out.append(FailureDiagnosis.from_dict(raw))
+            diag = FailureDiagnosis.from_dict(raw)
+            if diag.failed_stage and diag.reason:
+                fclass, action = classify_failure(diag.failed_stage, diag.reason, diag.server_log_tail)
+                diag = replace(diag, failure_class=fclass, recommended_action=action)
+            out.append(diag)
     return out
 
 

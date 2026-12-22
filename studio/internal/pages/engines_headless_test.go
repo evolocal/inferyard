@@ -289,7 +289,10 @@ func TestEnginesLocalWizardAndDrawerHeadless(t *testing.T) {
 		st.hostPlatform = "darwin/arm64"
 		updates := t2BindRefresh(s, nil)
 		fam, _ := core.DefaultEngineCatalog().FamilyByID("llama-cpp")
-		prismRel := fam.Releases[slices.IndexFunc(fam.Releases, func(r core.EngineRelease) bool { return r.ID == "llama-cpp-prism-b12232" })]
+		upstreamRel := fam.Releases[slices.IndexFunc(fam.Releases, func(r core.EngineRelease) bool { return r.Distribution == "ggml-org" && r.Channel == "snapshot" })]
+		prismRel := fam.Releases[slices.IndexFunc(fam.Releases, func(r core.EngineRelease) bool {
+			return r.Distribution == "PrismML" && slices.ContainsFunc(r.Builds, func(b core.EnginePlatformBuild) bool { return b.ID == "engine-linux-cuda-x64" })
+		})]
 		cudaBuild := prismRel.Builds[slices.IndexFunc(prismRel.Builds, func(b core.EnginePlatformBuild) bool { return b.ID == "engine-linux-cuda-x64" })]
 		tt := renderThemed(s.view, 1280, 2200)
 		defer tt.Close()
@@ -312,7 +315,7 @@ func TestEnginesLocalWizardAndDrawerHeadless(t *testing.T) {
 		overlayClickSettle(t, tt, trf("downloads.engines.versions_urls_label", "id", "llama-cpp"))
 		clickMatchedRole(t, tt, ui.RoleSwitch, tr("downloads.engine_drawer.stable_only"), true)
 		settleMotion(tt)
-		t2Assert(t, st.drawerStableOnly && st.selectedRelease["llama-cpp"] != "llama-cpp-upstream-b12973", "stable only")
+		t2Assert(t, st.drawerStableOnly && st.selectedRelease["llama-cpp"] != upstreamRel.ID, "stable only")
 		clickMatchedRole(t, tt, ui.RoleSwitch, tr("downloads.engine_drawer.stable_only"), true)
 		settleMotion(tt)
 		t2PickSelect(t, tt, tr("downloads.engine_drawer.select_version"), engineReleaseOptionLabel(prismRel))

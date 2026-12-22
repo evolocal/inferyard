@@ -44,6 +44,14 @@ else:
 _MAX_FUTURE_SKEW = timedelta(minutes=10)
 
 
+def _sanitize_public_runner(att: Attestation) -> Attestation:
+    raw = att.runner.strip()
+    if raw and (raw.isdigit() or raw.startswith(("gha-", "ci-", "local-", "test-", "github-"))):
+        return att
+    suffix = f"{att.os}-{att.arch}" if att.os and att.arch else att.target.replace("/", "-").replace(":", "-")
+    return replace(att, runner=f"local-{suffix}" if suffix else "local")
+
+
 @dataclass(frozen=True)
 class PromotedTrack:
     track: str
@@ -237,7 +245,7 @@ def evaluate_promotion(
                 )
                 if not opt_errs and opt_att is not None:
                     accepted.append(opt_att)
-            sorted_atts = tuple(sorted(accepted, key=lambda a: a.target))
+            sorted_atts = tuple(sorted((_sanitize_public_runner(a) for a in accepted), key=lambda a: a.target))
             verified_rel_map[cand_rel.track] = replace(
                 cand_rel,
                 verification=VerificationSpec(
