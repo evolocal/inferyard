@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 import zlib
 from pathlib import Path
+from typing import Protocol
 
 from .models import JsonData
 
@@ -163,31 +164,41 @@ def _posix_pgid_alive(pgid: int) -> bool:
         return True
 
 
+class _ManagedProcess(Protocol):
+    pid: int
+    def poll(self) -> int | None: ...
+    def wait(self, timeout: float | None = None) -> int: ...
+    def terminate(self) -> None: ...
+    def kill(self) -> None: ...
+
+
 def terminate_process_tree(
-    proc: subprocess.Popen[bytes] | subprocess.Popen[str],
+    proc: _ManagedProcess,
     timeout_s: float = 10.0,
 ) -> bool:
     """Terminate a child process and its entire own process group, even if the parent exited early."""
     is_windows = platform.system() == "Windows"
     if is_windows:
+        try:
+            tk = subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                check=False,
+            )
+            tk_ok = tk.returncode == 0
+        except OSError:
+            tk_ok = False
         if proc.poll() is None:
-            proc.terminate()
             try:
-                proc.wait(timeout=timeout_s)
+                proc.wait(timeout=min(timeout_s, 5.0))
             except subprocess.TimeoutExpired:
-                pass
-        subprocess.run(
-            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-            capture_output=True,
-            check=False,
-        )
-        if proc.poll() is None:
-            proc.kill()
-            try:
-                proc.wait(timeout=5.0)
-            except subprocess.TimeoutExpired:
-                pass
-        return proc.poll() is not None
+                proc.kill()
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    pass
+                return False
+        return tk_ok and proc.poll() is not None
 
     # Child processes are started with start_new_session=True, so proc.pid is their dedicated PGID.
     pgid = proc.pid

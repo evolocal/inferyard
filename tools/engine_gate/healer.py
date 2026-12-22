@@ -20,6 +20,7 @@ if __package__ in (None, ""):
         ACTION_BLOCK_AND_REPORT,
         ACTION_FIX_ENV_FIXTURE,
         FailureDiagnosis,
+        redact_text,
     )
     from engine_gate.manifest import load_catalog
     from engine_gate.models import JsonData, VerifiedCatalog, utc_now_iso
@@ -31,6 +32,7 @@ else:
         ACTION_BLOCK_AND_REPORT,
         ACTION_FIX_ENV_FIXTURE,
         FailureDiagnosis,
+        redact_text,
     )
     from .manifest import load_catalog
     from .models import JsonData, VerifiedCatalog, utc_now_iso
@@ -302,7 +304,7 @@ def report_blocked_issues(
         ]
         if task.repro_commands:
             body_lines.extend(["", "### Repro", *[f"```bash\n{cmd}\n```" for cmd in task.repro_commands]])
-        body = "\n".join(body_lines) + "\n"
+        body = redact_text("\n".join(body_lines)) + "\n"
 
         if dry_run:
             actions.append(f"[dry-run] issue {marker}: {title}")

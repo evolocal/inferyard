@@ -420,6 +420,60 @@ class TestReviewHardeningRegressions(unittest.TestCase):
                         data = b""
                     self.assertEqual(data, b"", "orphan child process remained alive after teardown")
 
+    def test_shared_runtime_atomic_promotion_relative_diag_hints_and_windows_teardown(self) -> None:
+        from unittest.mock import patch
+        from engine_gate import _util, manifest
+        from engine_gate.promote import verify_manifest_upgrade
+
+        base_cat = load_catalog(DEFAULT_MANIFEST_PATH)
+        now = datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC)
+        now_iso = "2026-12-22T12:00:00Z"
+
+        # 1) Changed CUDA runtime with only upstream attested holds back BOTH upstream and prism,
+        # preserves old runtime, produces verify_manifest_upgrade-clean output, and still promotes unrelated omlx.
+        rt_key = "linux-cuda-12.8-cudart"
+        mut_rt = replace(base_cat.shared_runtimes[rt_key], sha256=_SHA_A)
+        omlx_base = base_cat.get_track("omlx")
+        omlx_cand = replace(
+            omlx_base, id="omlx-0.9.1", version="0.9.1", revision="0.9.1",
+            verification=VerificationSpec("pending", now_iso, ("darwin/arm64",), (), ()),
+            builds=(replace(omlx_base.builds[0], artifacts=(replace(omlx_base.builds[0].artifacts[0], version="0.9.1", sha256=_SHA_B),)),),
+        )
+        cand_cat = replace(
+            base_cat,
+            shared_runtimes={**base_cat.shared_runtimes, rt_key: mut_rt},
+            engines={**base_cat.engines, "omlx": replace(base_cat.engines["omlx"], releases=(omlx_cand,))},
+        )
+        up_rel = cand_cat.get_track("llama-cpp-upstream")
+        atts = [
+            _pass_att(up_rel, tgt, cand_cat.build_verification_digest(up_rel, manifest.find_builds_for_target(up_rel, tgt)[0]), now_iso)
+            for tgt in up_rel.verification.required_targets
+        ]
+        atts.append(_pass_att(omlx_cand, "darwin/arm64", _SHA_B, now_iso))
+        promo = evaluate_promotion(base_cat, cand_cat, atts, now=now)
+        self.assertEqual([p.track for p in promo.promoted], ["omlx"])
+        self.assertEqual({b.track for b in promo.blocked}, {"llama-cpp-upstream", "llama-cpp-prism"})
+        self.assertEqual(promo.merged_catalog.shared_runtimes[rt_key].sha256, base_cat.shared_runtimes[rt_key].sha256)
+        self.assertEqual(verify_manifest_upgrade(base_cat, promo.merged_catalog, now=now), [])
+
+        # 2) Windows terminate_process_tree fails closed when parent already exited and taskkill returns 128.
+        class _FakeProc:
+            def __init__(self, rc: int | None) -> None:
+                self.pid = 4242
+                self._rc = rc
+            def poll(self) -> int | None: return self._rc
+            def wait(self, timeout: float | None = None) -> int:
+                self._rc = 0
+                return 0
+            def terminate(self) -> None: self._rc = 0
+            def kill(self) -> None: self._rc = -9
+
+        with patch.object(_util.platform, "system", return_value="Windows"):
+            with patch.object(_util.subprocess, "run", return_value=subprocess.CompletedProcess([], 128, "", "not found")):
+                self.assertFalse(_util.terminate_process_tree(_FakeProc(1)))
+            with patch.object(_util.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "ok", "")):
+                self.assertTrue(_util.terminate_process_tree(_FakeProc(None)))
+
 
 if __name__ == "__main__":
     unittest.main()

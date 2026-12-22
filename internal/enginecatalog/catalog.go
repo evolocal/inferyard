@@ -319,53 +319,6 @@ func (c *VerifiedCatalog) buildIndex() error {
 	return nil
 }
 
-// FilterCompatible returns a copy of c where any release failing isCompatible falls back
-// to the corresponding track in fallback (typically Embedded()).
-func (c *VerifiedCatalog) FilterCompatible(fallback *VerifiedCatalog, isCompatible func(minVer string) bool) (*VerifiedCatalog, error) {
-	if c == nil || fallback == nil || isCompatible == nil {
-		return c, nil
-	}
-	filtered := &VerifiedCatalog{
-		SchemaVersion:  c.SchemaVersion,
-		GeneratedAt:    c.GeneratedAt,
-		MirrorBase:     c.MirrorBase,
-		SharedRuntimes: make(map[string]Artifact, len(c.SharedRuntimes)+len(fallback.SharedRuntimes)),
-		Engines:        make(map[string]EngineFamily, len(c.Engines)),
-	}
-	for k, rt := range fallback.SharedRuntimes {
-		filtered.SharedRuntimes[k] = rt
-	}
-	for k, rt := range c.SharedRuntimes {
-		filtered.SharedRuntimes[k] = rt
-	}
-	for fk, fam := range c.Engines {
-		outRels := make([]EngineRelease, 0, len(fam.Releases))
-		for _, rel := range fam.Releases {
-			if isCompatible(rel.MinInferYardVersion) {
-				outRels = append(outRels, rel)
-				continue
-			}
-			if _, fbRel, ok := fallback.Track(rel.Track); ok {
-				outRels = append(outRels, fbRel)
-				for _, b := range fbRel.Builds {
-					for _, ref := range b.RuntimeRefs {
-						if fbRT, hasRT := fallback.SharedRuntimes[ref]; hasRT {
-							filtered.SharedRuntimes[ref] = fbRT
-						}
-					}
-				}
-			}
-		}
-		famCopy := fam
-		famCopy.Releases = outRels
-		filtered.Engines[fk] = famCopy
-	}
-	if err := filtered.buildIndex(); err != nil {
-		return nil, err
-	}
-	return filtered, nil
-}
-
 func orderedKeys[V any](m map[string]V, preferred []string) []string {
 	out := make([]string, 0, len(m))
 	seen := make(map[string]bool, len(m))

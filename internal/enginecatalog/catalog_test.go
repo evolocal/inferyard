@@ -126,4 +126,40 @@ func TestParseRejectsMissingRequiredTrackAndFilterCompatibleFallsBack(t *testing
 	if gotRel.Version != wantRel.Version {
 		t.Fatalf("expected incompatible release to fall back to %q, got %q", wantRel.Version, gotRel.Version)
 	}
+
+	// Shared runtime cohort atomicity: if a differing CUDA runtime is referenced by an incompatible
+	// track (llama-cpp-prism), sibling tracks sharing that runtime (llama-cpp-upstream) fall back too,
+	// while unrelated compatible tracks (omlx) keep their upgraded release.
+	var cohortDoc map[string]any
+	if err := json.Unmarshal(embedded.VerifiedEnginesJSON(), &cohortDoc); err != nil {
+		t.Fatalf("unmarshal cohort: %v", err)
+	}
+	cudart := cohortDoc["shared_runtimes"].(map[string]any)["linux-cuda-12.8-cudart"].(map[string]any)
+	cudart["sha256"] = "7777777777777777777777777777777777777777777777777777777777777777"
+	llamaRels := cohortDoc["engines"].(map[string]any)["llama-cpp"].(map[string]any)["releases"].([]any)
+	llamaRels[0].(map[string]any)["version"] = "b13900"
+	llamaRels[1].(map[string]any)["min_inferyard_version"] = "9.9.9"
+	omlxRel := cohortDoc["engines"].(map[string]any)["omlx"].(map[string]any)["releases"].([]any)[0].(map[string]any)
+	omlxRel["version"] = "0.9.9"
+	cohortRaw, err := json.Marshal(cohortDoc)
+	if err != nil {
+		t.Fatalf("marshal cohort: %v", err)
+	}
+	cohortParsed, err := Parse(cohortRaw)
+	if err != nil {
+		t.Fatalf("Parse cohort: %v", err)
+	}
+	cohortFiltered, err := cohortParsed.FilterCompatible(Embedded(), func(minVer string) bool { return minVer != "9.9.9" })
+	if err != nil {
+		t.Fatalf("FilterCompatible cohort: %v", err)
+	}
+	if _, upGot, _ := cohortFiltered.Track("llama-cpp-upstream"); upGot.Version != wantRel.Version {
+		t.Fatalf("expected llama-cpp-upstream held back with shared CUDA runtime, got %q", upGot.Version)
+	}
+	if cohortFiltered.SharedRuntimes["linux-cuda-12.8-cudart"].SHA256 != Embedded().SharedRuntimes["linux-cuda-12.8-cudart"].SHA256 {
+		t.Fatal("expected shared CUDA runtime reverted to fallback when prism was incompatible")
+	}
+	if _, omlxGot, _ := cohortFiltered.Track("omlx"); omlxGot.Version != "0.9.9" {
+		t.Fatalf("expected unrelated compatible omlx upgraded to 0.9.9, got %q", omlxGot.Version)
+	}
 }

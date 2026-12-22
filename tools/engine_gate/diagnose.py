@@ -271,18 +271,19 @@ def capture_failure_diagnostics(
     clean_reason = redact_text(reason)
     fclass, action = classify_failure(failed_stage, clean_reason, log_tail)
     suspects = suspect_files_for(family, failed_stage)
-    repro = (
-        f"mise exec -- python tools/engine_gate/runner.py --manifest {manifest_hint} "
+    clean_manifest_hint = redact_text(manifest_hint)
+    repro = redact_text(
+        f"mise exec -- python tools/engine_gate/runner.py --manifest {clean_manifest_hint} "
         f"--track {track} --diagnostics-dir /tmp/engine-gate-diag"
     )
-    verify = f"mise run regress:fast && {repro}"
+    verify = redact_text(f"mise run regress:fast && {repro}")
 
     out_dir_str = ""
     if diagnostics_dir is not None:
         slug = f"{track}__{format_target_slug(target)}"
         bundle_dir = diagnostics_dir / slug
         bundle_dir.mkdir(parents=True, exist_ok=True)
-        out_dir_str = str(bundle_dir)
+        out_dir_str = redact_text(str(bundle_dir))
         if log_tail:
             (bundle_dir / "server.log").write_text(log_tail + "\n", encoding="utf-8")
         if cand_text:

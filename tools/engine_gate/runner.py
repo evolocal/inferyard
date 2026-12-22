@@ -113,6 +113,13 @@ def _write_attestation(attestation_dir: Path, result: EngineRunResult) -> Path |
     return out
 
 
+def _display_manifest_path(manifest_path: Path) -> str:
+    resolved = manifest_path.resolve()
+    if resolved.is_relative_to(REPO_ROOT):
+        return resolved.relative_to(REPO_ROOT).as_posix()
+    return redact_text(str(resolved))
+
+
 def _build_summary(
     *, host: HostCapabilities, manifest_path: Path, results: Sequence[EngineRunResult],
     exit_code: int, busy_reason: str | None = None,
@@ -124,7 +131,7 @@ def _build_summary(
         "skipped_unsupported": sum(r.status == STATUS_SKIPPED_UNSUPPORTED for r in results),
     }
     return {
-        "schema_version": 1, "generated_at": utc_now_iso(), "manifest": redact_text(str(manifest_path)),
+        "schema_version": 1, "generated_at": utc_now_iso(), "manifest": _display_manifest_path(manifest_path),
         "exit_code": exit_code,
         "host": {
             "os": host.os, "arch": host.arch, "platform": host.platform_key,
@@ -215,7 +222,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             inferyard_bin=inferyard_bin, cache_dir=cache_dir,
             skip_benchmark=bool(args.skip_benchmark), with_vlm=bool(args.with_vlm),
             diagnostics_dir=args.diagnostics_dir.resolve() if args.diagnostics_dir is not None else None,
-            manifest_hint=str(args.manifest), retries=max(0, int(args.retries)),
+            manifest_hint=_display_manifest_path(manifest_path), retries=max(0, int(args.retries)),
             repo_root=REPO_ROOT,
         )
         for plan in plans:

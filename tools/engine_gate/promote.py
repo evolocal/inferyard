@@ -199,66 +199,106 @@ def evaluate_promotion(
     base_catalog: VerifiedCatalog, candidate_catalog: VerifiedCatalog, attestations: Sequence[Attestation],
     *, max_age_days: int = 7, now: datetime | None = None,
 ) -> PromotionReport:
-    """Evaluate candidate tracks fail-closed; promote only fully verified tracks."""
+    """Evaluate candidate tracks fail-closed; promote only fully verified tracks and atomic shared_runtime cohorts."""
     now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
     now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     base_by_track = {r.track: r for r in base_catalog.all_releases()}
-    promoted: list[PromotedTrack] = []
-    blocked: list[BlockedTrack] = []
+    cand_by_track = {r.track: r for r in candidate_catalog.all_releases()}
+    track_order = [r.track for r in candidate_catalog.all_releases()]
+    promoted_map: dict[str, PromotedTrack] = {}
+    verified_rel_map: dict[str, ReleaseSpec] = {}
+    blocked_map: dict[str, BlockedTrack] = {}
     unchanged: list[str] = []
+
+    for cand_rel in candidate_catalog.all_releases():
+        base_rel = base_by_track.get(cand_rel.track)
+        if not track_changed(base_catalog, base_rel, candidate_catalog, cand_rel):
+            assert base_rel is not None
+            unchanged.append(cand_rel.track)
+            continue
+
+        accepted: list[Attestation] = []
+        reasons: list[str] = []
+        for req_target in cand_rel.verification.required_targets:
+            att, errs = _pick_best_attestation(
+                candidate_catalog, cand_rel, req_target, attestations,
+                now=now_dt, max_age_days=max_age_days, base_catalog=base_catalog, base_release=base_rel,
+            )
+            if errs:
+                reasons.extend(errs)
+            elif att is not None:
+                accepted.append(att)
+
+        if not reasons:
+            for opt_target in cand_rel.verification.optional_targets:
+                opt_att, opt_errs = _pick_best_attestation(
+                    candidate_catalog, cand_rel, opt_target, attestations,
+                    now=now_dt, max_age_days=max_age_days, base_catalog=base_catalog, base_release=base_rel,
+                )
+                if not opt_errs and opt_att is not None:
+                    accepted.append(opt_att)
+            sorted_atts = tuple(sorted(accepted, key=lambda a: a.target))
+            verified_rel_map[cand_rel.track] = replace(
+                cand_rel,
+                verification=VerificationSpec(
+                    "verified", now_iso, cand_rel.verification.required_targets,
+                    cand_rel.verification.optional_targets, sorted_atts,
+                ),
+            )
+            promoted_map[cand_rel.track] = PromotedTrack(
+                cand_rel.track, cand_rel.family, base_rel.version if base_rel else "<new>", cand_rel.version, sorted_atts,
+            )
+        else:
+            blocked_map[cand_rel.track] = BlockedTrack(
+                cand_rel.track, cand_rel.family, base_rel.version if base_rel else "<none>", cand_rel.version, tuple(reasons),
+            )
+
+    changed_rts = {
+        ref for ref, rt in candidate_catalog.shared_runtimes.items()
+        if ref not in base_catalog.shared_runtimes or base_catalog.shared_runtimes[ref].to_dict() != rt.to_dict()
+    }
+    rt_refs_by_track = {
+        rel.track: {ref for b in rel.builds for ref in b.runtime_refs}
+        for rel in candidate_catalog.all_releases()
+    }
+    while changed_rts:
+        reverted_any = False
+        for ref in sorted(changed_rts):
+            peers = [t for t in track_order if ref in rt_refs_by_track[t]]
+            blocking_peers = [t for t in peers if t not in promoted_map]
+            if not blocking_peers:
+                continue
+            for t in peers:
+                if t in promoted_map:
+                    promoted_map.pop(t)
+                    verified_rel_map.pop(t, None)
+                    cand_rel = cand_by_track[t]
+                    base_rel = base_by_track.get(t)
+                    blocked_map[t] = BlockedTrack(
+                        t, cand_rel.family, base_rel.version if base_rel else "<none>", cand_rel.version,
+                        (f"shared_runtime {ref!r} held back because referencing track(s) {blocking_peers} were blocked",),
+                    )
+                    reverted_any = True
+        if not reverted_any:
+            break
+
     merged_engines: dict[str, EngineFamilySpec] = {}
     merged_runtimes = dict(base_catalog.shared_runtimes)
-
     for fam_id, cand_fam in candidate_catalog.engines.items():
         merged_releases: list[ReleaseSpec] = []
         for cand_rel in cand_fam.releases:
-            base_rel = base_by_track.get(cand_rel.track)
-            if not track_changed(base_catalog, base_rel, candidate_catalog, cand_rel):
-                assert base_rel is not None
-                merged_releases.append(base_rel)
-                unchanged.append(cand_rel.track)
-                continue
-
-            accepted: list[Attestation] = []
-            reasons: list[str] = []
-            for req_target in cand_rel.verification.required_targets:
-                att, errs = _pick_best_attestation(
-                    candidate_catalog, cand_rel, req_target, attestations,
-                    now=now_dt, max_age_days=max_age_days, base_catalog=base_catalog, base_release=base_rel,
-                )
-                if errs:
-                    reasons.extend(errs)
-                elif att is not None:
-                    accepted.append(att)
-
-            if not reasons:
-                for opt_target in cand_rel.verification.optional_targets:
-                    opt_att, opt_errs = _pick_best_attestation(
-                        candidate_catalog, cand_rel, opt_target, attestations,
-                        now=now_dt, max_age_days=max_age_days, base_catalog=base_catalog, base_release=base_rel,
-                    )
-                    if not opt_errs and opt_att is not None:
-                        accepted.append(opt_att)
-                sorted_atts = tuple(sorted(accepted, key=lambda a: a.target))
-                verified_rel = replace(
-                    cand_rel,
-                    verification=VerificationSpec(
-                        "verified", now_iso, cand_rel.verification.required_targets,
-                        cand_rel.verification.optional_targets, sorted_atts,
-                    ),
-                )
-                merged_releases.append(verified_rel)
+            if cand_rel.track in verified_rel_map:
+                merged_releases.append(verified_rel_map[cand_rel.track])
                 for b in cand_rel.builds:
                     for ref in b.runtime_refs:
                         if ref in candidate_catalog.shared_runtimes:
                             merged_runtimes[ref] = candidate_catalog.shared_runtimes[ref]
-                promoted.append(PromotedTrack(cand_rel.track, cand_rel.family, base_rel.version if base_rel else "<new>", cand_rel.version, sorted_atts))
-            else:
-                if base_rel is not None:
-                    merged_releases.append(base_rel)
-                blocked.append(BlockedTrack(cand_rel.track, cand_rel.family, base_rel.version if base_rel else "<none>", cand_rel.version, tuple(reasons)))
+            elif (base_rel := base_by_track.get(cand_rel.track)) is not None:
+                merged_releases.append(base_rel)
         merged_engines[fam_id] = replace(cand_fam, releases=tuple(merged_releases))
 
+    promoted = [promoted_map[t] for t in track_order if t in promoted_map]
+    blocked = [blocked_map[t] for t in track_order if t in blocked_map]
     merged = replace(
         base_catalog,
         generated_at=now_iso if promoted else base_catalog.generated_at,
