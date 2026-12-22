@@ -73,7 +73,11 @@ _FALLBACK_DRIVER_MANIFEST_RAW: tuple[dict[str, JsonData], ...] = (
         "display_name": "llama.cpp",
         "model_formats": ["gguf"],
         "primary_format": "gguf",
-        "platforms": {"darwin": ["metal"], "linux": ["cpu", "cuda", "hip"], "windows": ["cpu", "cuda"]},
+        "platforms": {
+            "darwin": ["metal"],
+            "linux": ["cpu", "cuda", "hip", "vulkan", "sycl"],
+            "windows": ["cpu", "cuda", "vulkan", "sycl"],
+        },
         "update_strategy": "direct_binary",
         "upgrade_platforms": ["darwin/arm64", "linux/amd64", "windows/amd64"],
         "github_repos": ["ggml-org/llama.cpp", "PrismML-Eng/llama.cpp"],

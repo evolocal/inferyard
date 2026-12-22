@@ -8,24 +8,12 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func formalBenchmarkDriver(family string) (engine.Driver, bool) {
-	d, ok := engine.Lookup(family)
-	if !ok || !d.Capabilities().SupportsFormalBenchmark {
-		return nil, false
-	}
-	return d, true
-}
-
 func isSameAssetPair(lf, rf string) bool {
-	da, okA := formalBenchmarkDriver(lf)
-	db, okB := formalBenchmarkDriver(rf)
-	return okA && okB && da.ID() != db.ID() && engine.SamePrimaryFormat(da.ID(), db.ID())
+	return engine.IsSameAssetPair(lf, rf)
 }
 
 func isCrossFormatPair(lf, rf string) bool {
-	da, okA := formalBenchmarkDriver(lf)
-	db, okB := formalBenchmarkDriver(rf)
-	return okA && okB && da.ID() != db.ID() && !engine.SamePrimaryFormat(da.ID(), db.ID())
+	return engine.IsCrossFormatPair(lf, rf)
 }
 
 func enginePairBlockers(leftCfg, rightCfg dict) []string {

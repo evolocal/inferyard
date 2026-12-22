@@ -272,13 +272,8 @@ func ConfigPairBlockers(leftCfg, rightCfg map[string]any) []string {
 	}
 	lfVal, rfVal := mapAt(leftCfg, "engine")["family"], mapAt(rightCfg, "engine")["family"]
 	lf, rf := stringVal(lfVal), stringVal(rfVal)
-	lCaps, lOK := engine.CapabilitiesOf(lf)
-	rCaps, rOK := engine.CapabilitiesOf(rf)
-	sameAsset := lOK && rOK && lf != rf && engine.SamePrimaryFormat(lf, rf) && lCaps.DirectoryModel && rCaps.DirectoryModel
-	crossFmt := lOK && rOK && lf != rf && !engine.SamePrimaryFormat(lf, rf) &&
-		lCaps.SupportsFormalBenchmark && rCaps.SupportsFormalBenchmark &&
-		!lCaps.RequiresRuntimeConfig && !rCaps.RequiresRuntimeConfig &&
-		(lCaps.DirectoryModel != rCaps.DirectoryModel)
+	sameAsset := engine.IsSameAssetPair(lf, rf)
+	crossFmt := engine.IsCrossFormatPair(lf, rf)
 	blockers := []string{}
 	if evidence.ValuesEqual(lfVal, rfVal) {
 		blockers = append(blockers, "engine_family_did_not_change")

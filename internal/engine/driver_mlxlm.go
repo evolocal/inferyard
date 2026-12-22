@@ -41,7 +41,7 @@ func (*mlxLMDriver) Capabilities() Capabilities {
 		SupportsFormalMode:      true,
 		SupportsFormalBenchmark: true,
 		SupportsParamTuning:     true,
-		SupportsContextTuning:   true,
+		SupportsContextTuning:   false,
 		SupportsServiceReuse:    false,
 		SupportsWebUI:           false,
 		OfflineHubEnv:           true,

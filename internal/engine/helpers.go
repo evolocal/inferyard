@@ -158,6 +158,36 @@ func SamePrimaryFormat(idA, idB string) bool {
 	return da.Meta().PrimaryFormat != "" && da.Meta().PrimaryFormat == db.Meta().PrimaryFormat
 }
 
+// IsSameAssetPair reports whether two distinct formal-benchmark drivers share the
+// same directory model asset (e.g. mlx-lm vs omlx).
+func IsSameAssetPair(idA, idB string) bool {
+	da, okA := Lookup(idA)
+	db, okB := Lookup(idB)
+	if !okA || !okB || da.ID() == db.ID() {
+		return false
+	}
+	ca, cb := da.Capabilities(), db.Capabilities()
+	return ca.SupportsFormalBenchmark && cb.SupportsFormalBenchmark &&
+		ca.DirectoryModel && cb.DirectoryModel &&
+		!ca.RequiresRuntimeConfig && !cb.RequiresRuntimeConfig &&
+		SamePrimaryFormat(da.ID(), db.ID())
+}
+
+// IsCrossFormatPair reports whether two distinct formal-benchmark drivers can be
+// compared across formats (e.g. GGUF vs directory, excluding runtime-config engines).
+func IsCrossFormatPair(idA, idB string) bool {
+	da, okA := Lookup(idA)
+	db, okB := Lookup(idB)
+	if !okA || !okB || da.ID() == db.ID() {
+		return false
+	}
+	ca, cb := da.Capabilities(), db.Capabilities()
+	return ca.SupportsFormalBenchmark && cb.SupportsFormalBenchmark &&
+		!ca.RequiresRuntimeConfig && !cb.RequiresRuntimeConfig &&
+		!SamePrimaryFormat(da.ID(), db.ID()) &&
+		(ca.DirectoryModel != cb.DirectoryModel)
+}
+
 // CatalogOrderedIDs returns all canonical driver IDs sorted by Meta().CatalogSortOrder.
 func CatalogOrderedIDs() []string {
 	drivers := All()

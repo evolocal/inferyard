@@ -349,16 +349,16 @@ func synthesizeLaunchCommand(family string, cfg *LaunchConfig) []string {
 		return nil
 	}
 	cmd := slices.Clone(det.CommandPreviewPrefix)
-	if cfg.ContextSize != nil && *cfg.ContextSize > 0 {
+	if cfg.ContextSize != nil && *cfg.ContextSize > 0 && drv.Capabilities().SupportsContextTuning {
 		if flag := preferredContextFlag(drv); flag != "" {
 			cmd = append(cmd, flag, strconv.FormatInt(*cfg.ContextSize, 10))
 		}
 	}
-	if cfg.GPULayers != nil {
-		cmd = append(cmd, "--n-gpu-layers", strconv.Itoa(*cfg.GPULayers))
+	if cfg.GPULayers != nil && det.PreviewGPULayersFlag != "" {
+		cmd = append(cmd, det.PreviewGPULayersFlag, strconv.Itoa(*cfg.GPULayers))
 	}
-	if cfg.Threads != nil {
-		cmd = append(cmd, "--threads", strconv.Itoa(*cfg.Threads))
+	if cfg.Threads != nil && det.PreviewThreadsFlag != "" {
+		cmd = append(cmd, det.PreviewThreadsFlag, strconv.Itoa(*cfg.Threads))
 	}
 	cmd = append(cmd, cfg.StartupArgs...)
 	return cmd

@@ -209,8 +209,10 @@ type DetectionSpec struct {
 	PythonSiteMarkers       []string            // relative paths under site-packages
 	PythonEntrypointModules []string            // python -m <module> entrypoints
 	RewrittenProcessTitles  []string            // setproctitle binary aliases (e.g. omlx-server)
-	AllowsPositionalModel   bool                // accepts positional <model> argument
-	CommandPreviewPrefix    []string            // tokens preceding model/flags in copy-paste previews
+	AllowsPositionalModel   bool     // accepts positional <model> argument
+	CommandPreviewPrefix    []string // tokens preceding model/flags in copy-paste previews
+	PreviewGPULayersFlag    string   // optional standalone CLI flag for GPU layers (e.g. "--n-gpu-layers")
+	PreviewThreadsFlag      string   // optional standalone CLI flag for CPU threads (e.g. "--threads")
 }
 
 // HardwareSpec declares hardware/platform constraints owned by one engine driver.

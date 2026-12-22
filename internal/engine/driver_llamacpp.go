@@ -50,8 +50,8 @@ func (*llamaCppDriver) Meta() Metadata {
 		CatalogSortOrder: 10,
 		Platforms: map[string][]string{
 			"darwin":  {"metal"},
-			"linux":   {"cpu", "cuda", "hip"},
-			"windows": {"cpu", "cuda"},
+			"linux":   {"cpu", "cuda", "hip", "vulkan", "sycl"},
+			"windows": {"cpu", "cuda", "vulkan", "sycl"},
 		},
 	}
 }
@@ -140,6 +140,8 @@ func (*llamaCppDriver) DetectionSpec() DetectionSpec {
 	return DetectionSpec{
 		ServeBinaryNames:     []string{"llama-server", "llama-server.exe"},
 		CommandPreviewPrefix: []string{"llama-server", "-m", "<model>"},
+		PreviewGPULayersFlag: "--n-gpu-layers",
+		PreviewThreadsFlag:   "--threads",
 	}
 }
 
