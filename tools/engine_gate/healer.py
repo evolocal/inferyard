@@ -40,6 +40,8 @@ else:
 
 type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
+ACTION_AWAIT_RUNNER = "AWAIT_RUNNER"
+
 
 @dataclass(frozen=True)
 class HealTask:
@@ -76,6 +78,7 @@ class HealPlan:
     auto_heal: tuple[HealTask, ...]
     block_and_report: tuple[HealTask, ...]
     fix_env_fixture: tuple[HealTask, ...]
+    awaiting_runner: tuple[HealTask, ...] = ()
 
     def to_dict(self) -> dict[str, JsonData]:
         return {
@@ -86,6 +89,7 @@ class HealPlan:
                 "auto_heal": len(self.auto_heal),
                 "block_and_report": len(self.block_and_report),
                 "fix_env_fixture": len(self.fix_env_fixture),
+                "awaiting_runner": len(self.awaiting_runner),
             },
             "promote": [
                 {
@@ -100,6 +104,7 @@ class HealPlan:
             "auto_heal": [t.to_dict() for t in self.auto_heal],
             "block_and_report": [t.to_dict() for t in self.block_and_report],
             "fix_env_fixture": [t.to_dict() for t in self.fix_env_fixture],
+            "awaiting_runner": [t.to_dict() for t in self.awaiting_runner],
         }
 
 
@@ -125,8 +130,10 @@ def compute_fingerprint(track: str, version: str, action: str, classes: Sequence
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
 
-def _pick_track_action(diagnoses: Sequence[FailureDiagnosis]) -> str:
+def _pick_track_action(diagnoses: Sequence[FailureDiagnosis], reasons: Sequence[str]) -> str:
     if not diagnoses:
+        if reasons and all(r.endswith(": missing attestation") for r in reasons):
+            return ACTION_AWAIT_RUNNER
         return ACTION_BLOCK_AND_REPORT
     actions = {d.recommended_action for d in diagnoses}
     if ACTION_AUTO_HEAL in actions:
@@ -145,7 +152,7 @@ def _build_heal_task(
     reasons: Sequence[str],
     diagnoses: Sequence[FailureDiagnosis],
 ) -> HealTask:
-    action = _pick_track_action(diagnoses)
+    action = _pick_track_action(diagnoses, reasons)
     suspects = tuple(dict.fromkeys(f for d in diagnoses for f in d.suspect_files))
     repros = tuple(dict.fromkeys(d.repro_command for d in diagnoses if d.repro_command))
     classes = [d.failure_class for d in diagnoses] or ["gate_blocked"]
@@ -185,6 +192,7 @@ def build_heal_plan(
     auto_heal: list[HealTask] = []
     block_report: list[HealTask] = []
     fix_env: list[HealTask] = []
+    awaiting_runner: list[HealTask] = []
     handled_tracks: set[str] = {p.track for p in report.promoted}
 
     def _route(task: HealTask) -> None:
@@ -192,6 +200,8 @@ def build_heal_plan(
             auto_heal.append(task)
         elif task.action == ACTION_FIX_ENV_FIXTURE:
             fix_env.append(task)
+        elif task.action == ACTION_AWAIT_RUNNER:
+            awaiting_runner.append(task)
         else:
             block_report.append(task)
 
@@ -235,6 +245,7 @@ def build_heal_plan(
         auto_heal=tuple(auto_heal),
         block_and_report=tuple(block_report),
         fix_env_fixture=tuple(fix_env),
+        awaiting_runner=tuple(awaiting_runner),
     )
 
 
@@ -247,6 +258,7 @@ def render_heal_markdown(plan: HealPlan) -> str:
         f"- Auto-heal required: **{len(plan.auto_heal)}**",
         f"- Blocked upstream/checksum: **{len(plan.block_and_report)}**",
         f"- Environment/fixture gaps: **{len(plan.fix_env_fixture)}**",
+        f"- Awaiting hardware runner: **{len(plan.awaiting_runner)}**",
         "",
     ]
     if plan.promote:
@@ -278,6 +290,12 @@ def render_heal_markdown(plan: HealPlan) -> str:
         lines.extend(["## Environment / Fixture Action Needed", ""])
         for t in plan.fix_env_fixture:
             lines.append(f"- `{t.track}` (`{t.candidate_version}`, `fp:{t.fingerprint}`): {'; '.join(t.reasons)}")
+        lines.append("")
+
+    if plan.awaiting_runner:
+        lines.extend(["## Awaiting Hardware Runner (Offline / Deferred)", ""])
+        for t in plan.awaiting_runner:
+            lines.append(f"- `{t.track}` (`{t.old_version}` -> `{t.candidate_version}`): {'; '.join(t.reasons)}")
         lines.append("")
     return "\n".join(lines)
 

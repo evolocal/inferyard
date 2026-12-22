@@ -233,10 +233,17 @@ class TestHealerAndIssueDeduplication(unittest.TestCase):
             verification=VerificationSpec("pending", now_iso, ("darwin/arm64",), (), ()),
             builds=(replace(strata_base.builds[0], artifacts=(replace(strata_base.builds[0].artifacts[0], version="v0.2.99", sha256=_SHA_C),)),),
         )
+        ninfer_base = base_cat.get_track("ninfer")
+        ninfer_cand = replace(
+            ninfer_base, id="ninfer-0.20.0", version="0.20.0", revision="v0.20.0",
+            verification=VerificationSpec("pending", now_iso, ("windows/amd64:cuda",), (), ()),
+            builds=(replace(ninfer_base.builds[0], artifacts=(replace(ninfer_base.builds[0].artifacts[0], version="0.20.0", sha256=_SHA_C),)),),
+        )
         cand_engines = dict(base_cat.engines)
         cand_engines["omlx"] = replace(cand_engines["omlx"], releases=(omlx_cand,))
         cand_engines["vllm"] = replace(cand_engines["vllm"], releases=(vllm_cand,))
         cand_engines["strata"] = replace(cand_engines["strata"], releases=(strata_cand,))
+        cand_engines["ninfer"] = replace(cand_engines["ninfer"], releases=(ninfer_cand,))
         cand_cat: VerifiedCatalog = replace(base_cat, engines=cand_engines)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -273,11 +280,13 @@ class TestHealerAndIssueDeduplication(unittest.TestCase):
             self.assertEqual([p.track for p in plan.promote], ["omlx"])
             self.assertEqual({t.track for t in plan.auto_heal}, {"vllm", "mlx-lm"})
             self.assertEqual([t.track for t in plan.block_and_report], ["strata"])
+            self.assertEqual([t.track for t in plan.awaiting_runner], ["ninfer"])
 
             md = render_heal_markdown(plan)
             self.assertIn("Auto-Heal Tasks", md)
             self.assertIn("baseline regression", md)
             self.assertIn("internal/engine/drivers_python_ninfer.go", md)
+            self.assertIn("Awaiting Hardware Runner", md)
 
             # Deduplicated GitHub issue reporting: creates when absent, comments when open issue exists.
             calls: list[list[str]] = []
