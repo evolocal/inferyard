@@ -4,7 +4,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/icons/kubai"
@@ -118,11 +117,25 @@ type (
 
 func (sp *SelectParts[T]) Popup(build func(ui.Element), place ...ui.Placement) {
 	c := ui.Current()
+	if len(place) == 0 {
+		t := TokensOf()
+		place = []ui.Placement{{Offset: t.Space.Rel.Atomic, EdgeMargin: t.Space.Rel.Group}}
+	}
 	sp.SelectParts.Popup(func(panel ui.Element) {
 		panel.Style(s.Dynamic(func() s.Attr {
-			t := c.Theme()
-			return s.Of(s.Padding(t.Space(1)), s.Radius(t.Radius*1.5), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: t.Space(1), Blur: t.Space(4), Color: s.RGBA(0, 0, 0, 0.14)}))
-		})).MaterialFunc(func() ui.Material { return glass.Glass{Tint: c.Theme().Background.Alpha(.92)} })
+			t := TokensOf()
+			dark, hc := c.Theme().Dark, c.Preferences().HighContrast
+			bdr := pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)
+			return s.Of(
+				s.Padding(t.Space.Inset.ControlY),
+				s.Radius(t.Radius.Surface),
+				s.Background(t.Color.Elevated),
+				s.BorderWidth(1),
+				s.BorderColor(bdr),
+				s.TextColor(t.Color.FgPrimary),
+				FloatingMenuShadow(dark, hc),
+			)
+		}))
 		if build != nil {
 			build(panel)
 		}
@@ -130,19 +143,45 @@ func (sp *SelectParts[T]) Popup(build func(ui.Element), place ...ui.Placement) {
 }
 
 func (sp *SelectParts[T]) Item(value T) ui.Element {
-	c := ui.Current()
-	return sp.SelectParts.Item(value).Style(
-		s.Padding(func() s.Edges { t := c.Theme(); return s.Pad(t.Space(2), t.Space(3)) }),
-		s.Radius(func() float32 { return c.Theme().Radius }), s.Background(s.Transparent), s.TextColor(s.Palette.Text),
-		s.Hover(s.Background(s.Palette.Text.Alpha(.04))), s.Focused(s.Background(s.Palette.Text.Alpha(.04))), s.Checked(s.Background(s.Palette.Text.Alpha(.1))),
-	)
+	return sp.SelectParts.Item(value).Style(s.Dynamic(func() s.Attr {
+		t := TokensOf()
+		itemRad := ConcentricRadius(t.Radius.Surface, t.Space.Inset.ControlY)
+		attrs := []s.Attr{
+			s.MinHeight(t.Control.MD),
+			s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY),
+			s.Radius(itemRad),
+			s.Background(s.Transparent),
+			s.TextColor(t.Color.FgPrimary),
+			s.Hover(s.Background(t.Color.SurfaceHover)),
+			s.Focused(s.Background(t.Color.SurfaceHover)),
+			s.Pressed(s.Background(t.Color.SurfacePressed)),
+			s.Checked(s.Background(t.Color.AccentSelection)),
+			s.Disabled(s.Background(s.Transparent), s.Opacity(0.45)),
+		}
+		if !MotionInstant() {
+			attrs = append(attrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: ScaledButtonDuration(ButtonColorDuration), Ease: MotionEaseOut}, Colors: true}))
+		}
+		return s.Of(attrs...)
+	}))
 }
 
 func (sp *SelectParts[T]) SearchField(query *ui.Signal[string]) *ui.TextInputElement {
-	c := ui.Current()
 	in := ui.TextInputBase(query)
 	styleTextBox(in.Element, TextBoxOptions{LeadingIcon: kubai.Search()})
-	in.Style(s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(func() float32 { return c.Theme().Radius }), s.Margin(func() s.Edges { return s.Pad(0, 0, c.Theme().Space(2), 0) })).
+	in.Style(s.Dynamic(func() s.Attr {
+		t := TokensOf()
+		itemRad := ConcentricRadius(t.Radius.Surface, t.Space.Inset.ControlY)
+		return s.Of(
+			s.Width(s.Fill),
+			s.MinHeight(t.Control.SM),
+			s.Background(t.Color.Sunken),
+			s.BorderWidth(1),
+			s.BorderColor(t.Color.BorderSubtle),
+			s.Focused(s.BorderColor(t.Color.Accent)),
+			s.Radius(itemRad),
+			s.Margin(0, 0, t.Space.Rel.Atomic, 0),
+		)
+	})).
 		AutoFocus().OnShortcut(0, ui.KeyDown, func() { sp.Trigger.Focus() }).OnShortcut(0, ui.KeyUp, func() { sp.Trigger.Focus() })
 	return in
 }
@@ -154,16 +193,63 @@ func Select[T comparable](selected *ui.Signal[T]) *SelectParts[T] {
 func SelectOpen[T comparable](selected *ui.Signal[T], open *ui.Signal[bool]) *SelectParts[T] {
 	c := ui.Current()
 	sel := ui.SelectBaseOpen(selected, open)
-	dimmed(sel.Trigger.Style(
-		s.Padding(func() s.Edges { t := c.Theme(); return s.Pad(t.Space(1), t.Space(6), t.Space(1), t.Space(3)) }),
-		s.Radius(func() float32 { return c.Theme().Radius }), s.Justify(s.Start), s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)), s.Disabled(s.Background(s.Palette.Surface)),
-	).DrawOver(func(p *ui.Painter, r ui.Rect) {
-		t := p.Theme()
-		sz, cx, cy := t.Space(2), r.X+r.W-t.Space(3), r.Y+r.H/2
-		var path ui.Path
-		path.MoveTo(cx-sz*0.35, cy-sz*0.15).LineTo(cx, cy+sz*0.2).LineTo(cx+sz*0.35, cy-sz*0.15)
-		p.StrokePath(&path, 1.5, s.Palette.TextMuted)
+	chev := kubai.ChevronDown()
+	chevRot := ui.NewAnimated(pick(open.Peek(), float32(180), float32(0)), ui.Animation{Duration: ScaledButtonDuration(ButtonColorDuration), Ease: MotionEaseOut})
+	ui.Watch(open.Get, func(isOpen, _ bool) {
+		target := pick(isOpen, float32(180), float32(0))
+		if MotionAnimated() {
+			chevRot.Set(target)
+		} else {
+			chevRot.Jump(target)
+		}
+	})
+	ui.Effect(func() {
+		_ = chevRot.Get()
+		sel.Trigger.Repaint()
+	})
+	dimmed(sel.Trigger.Style(s.Dynamic(func() s.Attr {
+		t := TokensOf()
+		hc, isOpen := c.Preferences().HighContrast, open.Get()
+		restBdr := pick(isOpen, pick(hc, t.Color.Accent, t.Color.Accent.Alpha(.55)), t.Color.BorderDefault)
+		hovBdr := pick(isOpen, restBdr, t.Color.BorderStrong)
+		restBg := pick(isOpen && !hc, t.Color.SurfaceHover.Mix(t.Color.Surface, .55), t.Color.Surface)
+		sh := s.Shadow(s.BoxShadow{})
+		if !hc && t.Elevation.XS.Color.A > 0 {
+			sh = s.Shadow(s.BoxShadow{X: t.Elevation.XS.X, Y: t.Elevation.XS.Y, Blur: t.Elevation.XS.Blur, Spread: t.Elevation.XS.Spread, Color: t.Elevation.XS.Color})
+		}
+		attrs := []s.Attr{
+			s.Padding(t.Space.Inset.ControlY, t.Space.Scale.S7, t.Space.Inset.ControlY, t.Space.Inset.ControlX),
+			s.Radius(t.Radius.Control),
+			s.Justify(s.Start),
+			s.Background(restBg),
+			s.TextColor(t.Color.FgPrimary),
+			s.BorderWidth(1),
+			s.BorderColor(restBdr),
+			sh,
+			s.Hover(s.Background(t.Color.SurfaceHover), s.BorderColor(hovBdr)),
+			s.Pressed(s.Background(t.Color.SurfacePressed), s.BorderColor(t.Color.BorderStrong)),
+			s.Disabled(s.Background(t.Color.Surface), s.BorderColor(t.Color.BorderSubtle)),
+		}
+		if !MotionInstant() {
+			attrs = append(attrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: ScaledButtonDuration(ButtonColorDuration), Ease: MotionEaseOut}, Colors: true}))
+		}
+		return s.Of(attrs...)
+	})).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if chev == nil || r.W <= 0 || r.H <= 0 {
+			return
+		}
+		th := p.Theme()
+		sz := min(float32(14), max(float32(12), th.Rem(1.1)))
+		rightPad := th.Space(2)
+		iconR := ui.Rect{X: r.X + r.W - rightPad - sz, Y: r.Y + (r.H-sz)/2, W: sz, H: sz}
+		fg := pick(p.Disabled(), th.Text.Alpha(.38), pick(open.Peek() || p.Hovered() || p.Pressed(), th.Text, th.TextMuted))
+		if deg := chevRot.Peek(); deg > 0.5 {
+			p.Transform(ui.Rotation(deg).Around(iconR.X+iconR.W/2, iconR.Y+iconR.H/2), func() {
+				p.Icon(chev, iconR, fg)
+			})
+			return
+		}
+		p.Icon(chev, iconR, fg)
 	}))
 	return &SelectParts[T]{SelectParts: sel}
 }

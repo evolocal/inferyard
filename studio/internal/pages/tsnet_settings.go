@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"context"
 	"strings"
-	"time"
-	"weak"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -243,34 +241,12 @@ func (s *viewState) tsnetSettingRow() {
 }
 
 func (v *viewState) tsnetCopyCommandStrip(cmd, tipKey string) {
-	c, t, nd, rem := safeCurrentContext(), design.TokensOf(), &v.nodes, v.nodes.copiedUntil.Sub(v.currentTime())
-	copied, fg2 := cmd != "" && nd.copiedCommand == cmd && rem > 0, t.Color.FgSecondary
-	sig, cancel, wp := ui.NewSignal(copied), ndF(nil), weak.Pointer[ui.Context]{}
-	callIf(c != nil, func() { wp = weak.Make(c) })
-	stop, done := func() { callIf(cancel != nil, func() { cancel(); cancel = nil }) }, func() { cancel = nil; sig.Set(false) }
-	sched := func(d time.Duration) {
-		stop()
-		if ctx := wp.Value(); ctx != nil {
-			cancel = ctx.After(d+10*time.Millisecond, done)
-		}
-	}
-	dlDo(func() { callIf(copied, func() { sched(rem) }) }, func() { ui.OnCleanup(stop) })()
-	cardInsetWell(ui.Row().Style(dlFM, style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Style(style.Radius(t.Radius.Control)).Children(func() {
-		disp := pick(cmd != "", cmd, "—")
-		iOk := func() { decorIcon(remixicon.Check, 14, fg2) }
-		iCp := func() { decorIcon(remixicon.Copy, 14, fg2) }
-		onCp := func() { v.copyNodeText(cmd); sig.Set(true); sched(1500 * time.Millisecond) }
-		el := ui.Text(disp).Style(
-			style.Font("monospace"),
-			style.FontSize(t.Type.Caption),
-			style.TextColor(pick(cmd != "", t.Color.FgPrimary, t.Color.FgTertiary)),
-			dlTN,
-			dlGrow,
-			dlMin0,
-			dlSingle,
-		).Selectable()
-		callIf(cmd != "", func() { ndTip(el, disp, cmd, t.Type.Caption, false) })
-		cardGhostIconButton(nil, tr(tipKey)).Style(dlNoSh).Disabled(cmd == "").Children(func() { ui.Show(sig.Get, iOk, iCp) }).OnClick(onCp)
+	renderStudioCommandStrip(studioCommandStripOptions{
+		Key:       "tsnet-" + tipKey,
+		Command:   cmd,
+		Lang:      "sh",
+		CopyLabel: tr(tipKey),
+		OnCopy:    v.copyNodeText,
 	})
 }
 

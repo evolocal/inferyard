@@ -975,14 +975,23 @@ func (w *viewState) engineLogDiagnosticsView() {
 					activeFn := func() bool { return logBuf.Streaming() || !logBuf.Settled() }
 					follow.sync(activeFn())
 					follow.watchScroll(activeFn)
-					boxOf(func() {
-						design.ApplyMaterial(ui.ScrollView().Key("engine-log-tail-scroll").TrackScroll(follow.scrollState()).Style(wFill, style.MaxHeight(260)), design.MaterialSunken).Label(tr("dashboard.engine_log.tail_label")).Children(func() {
+					_, bodyBg, bdrCol := studioCodeSurfaceColors(false)
+					logHost := ui.Column().Key("engine-log-tail-host").Style(wFill, style.MaxHeight(260), style.Radius(t.Radius.Floating), style.Overflow(style.Clip), style.Background(bodyBg)).Busy(activeFn())
+					if currentPreferences().HighContrast {
+						design.ApplyBorderOverlay(logHost, 1.5, bdrCol, t.Radius.Floating)
+					} else {
+						logHost.Style(border1(bdrCol))
+					}
+					logHost.Children(func() {
+						sc := ui.ScrollView().Key("engine-log-tail-scroll").TrackScroll(follow.scrollState()).Scrollbars(false).Style(wFill, style.MaxHeight(260)).Label(tr("dashboard.engine_log.tail_label"))
+						sc.Children(func() {
 							boxOf(func() {
-								design.StreamText(logBuf.VisibleText(), design.StreamTextOptions{Key: "engine-log-" + logPath, Font: ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, Color: t.Color.FgPrimary, Dark: currentTheme().Dark, Reduced: !design.MotionAnimated(), Selectable: true, Buffer: logBuf})
-							}, wFill, style.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedY))
+								renderStudioStreamCode("engine-log-"+logPath, logBuf.VisibleText(), "log", ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, 1.55, t.Color.FgPrimary, false, logBuf)
+							}, wFill, style.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX))
 						})
+						design.RenderOverlayScrollbars(logHost, sc, design.OverlayScrollbarOptions{Key: "engine-log-" + logPath, Scroll: follow.scrollState(), Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: bodyBg})
 						ui.Show(follow.showJumpButton, func() { renderJumpToLatestPill("jump-engine-log", follow.jumpToLatest) })
-					}, wFill, style.MaxHeight(260)).Busy(activeFn())
+					})
 				}
 			}, sizeHeightTransition(), styleIf(!loaded, style.MinHeight(120), centerXY))
 		})

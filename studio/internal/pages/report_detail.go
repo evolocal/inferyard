@@ -413,12 +413,10 @@ func (r *reportViewState) runPicker(facets reportBatchFacets) {
 		sel.Trigger.Children(func() { fillRow(g.Tight, trigRow) })
 		tooltipOnParentIfTruncated(sel.Trigger, trigEl, curTitle, ty.Caption, 700)
 		sel.Popup(func(panel ui.Element) {
-			winW := ui.Current().Size().Get().Width
-			maxW := pick(winW > 0, min(float32(560), max(float32(260), winW-32)), float32(560))
-			panel.Style(s.MinWidth(min(float32(440), maxW)), s.MaxWidth(maxW))
+			panel.Style(selectPopupWidthAttrs(sel.Trigger, 440, 560))
 			srchP, srchA, emptyM := tr("reports.detail.search_runs_placeholder"), tr("reports.detail.search_runs_aria"), tr("reports.detail.search_runs_empty")
 			vStack(g.Atomic, rptDo(rptFn(len(runs) >= 6, func() { sel.SelectParts.SearchField(qSig).Placeholder(srchP).Label(srchA) }), func() {
-				verticalFadeScroll("report-run-picker", 320, pickerLabel, func() {
+				menuVerticalFadeScroll("report-run-picker", 320, pickerLabel, func() {
 					ui.Dynamic(func() {
 						q, matched := qSig.Get(), 0
 						vStack(g.Atomic, func() {
@@ -865,9 +863,19 @@ func (v *viewState) reportSVGSection(rep *reportViewState, run core.ReportRun) {
 			design.ApplyMaterial(stageBox.Style(rptWFill, stH, rptCenter, s.Padding(in.Surface)), design.MaterialSunken).Children(pick(!validSVG, func() { compactNotice(rptSW, msg) }, func() { infoBanner(unav) }))
 		}
 		collapseReveal("report-svg-source-wrap", validSVG, 0, func() {
-			id, pad, mono := run.Source.RunID+"-"+item.CaseID, s.Padding(in.NestedX, in.ControlY, in.ControlY, in.NestedX), s.Of(s.Font("monospace"), s.FontSize(ty.Caption), s.TextColor(c.FgPrimary), s.NoWrap(true))
-			src, sK := func() { ui.Text(rptPtr(item.SVG)).Style(mono).Selectable() }, "report-svg-source-scroll-"+id
-			design.FoldKeyed("svg-source-"+id, tr("reports.svg.source_fold"), func() { rptSunkenScroll("svg-src-frame-"+id, sK, "", 260, 0, true, pad, src) })
+			id := run.Source.RunID + "-" + item.CaseID
+			design.FoldKeyed("svg-source-"+id, tr("reports.svg.source_fold"), func() {
+				v.studioCodeBlock(studioCodeBlockOptions{
+					Key:       "svg-src-" + id,
+					Title:     item.CaseID + ".svg",
+					Lang:      "xml",
+					LangLabel: "svg",
+					Code:      rptPtr(item.SVG),
+					CopyLabel: tr("common.copy"),
+					MaxHeight: 260,
+					Compact:   true,
+				})
+			})
 		})
 	})
 }

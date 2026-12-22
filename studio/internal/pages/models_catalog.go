@@ -724,7 +724,7 @@ func (s *viewState) renderModelFamilyDrawer() {
 		Label: fam.Title, Title: fam.Title, Subtitle: joinNonEmptyParts(fam.Publisher, fam.Params, fam.Architecture), ID: sel.ID, CopyableID: true, ScrollKey: "unified-family-drawer-scroll", Width: 460,
 		HeaderTools: func() { s.modelCardHomepageButtons(fam.Title, links) }, Footer: mdlDo(func() { button(tr("common.close")).Style(mdlSelfC).OnClick(cls) }, func() { mdlGrow(); cta() }),
 	}, func(ui.Element) {
-		hfMsg, argsTxt, aH3, mono := tr("downloads.model_drawer.hf_only_notice"), sel.Engine+" "+strings.Join(sel.RecommendedArgs, " "), tr("models.catalog.drawer.args_heading"), sy.Of(sy.Font("monospace"), mdlTnum, mdlMin0)
+		hfMsg, argsTxt, aH3 := tr("downloads.model_drawer.hf_only_notice"), sel.Engine+" "+strings.Join(sel.RecommendedArgs, " "), tr("models.catalog.drawer.args_heading")
 		hfFn := func() { compactNotice(mdlSW, hfMsg) }
 		s1, s2, s3, s4 := func() { hRow(0, func() { mdlCurBadge(sel.CurationTier) }) }, func() { prettyText(fam.Summary.ForLocale(loc)) }, func() { renderCatalogMemoryBar(s.catalogLaunchFor(fam, sel).fit) }, func() { mdlRev("catalog-drawer-hf-only", isHuggingFaceOnlyVariant(sel), hfFn) }
 		vStack(g.Section, func() {
@@ -753,8 +753,19 @@ func (s *viewState) renderModelFamilyDrawer() {
 					})
 				}))
 			}).Key("fam-drawer-variants").Style(siblingPositionTransition())
-			aTxt := func() { mdlTxt(argsTxt, ty.ShellDetail, 400, c.FgSecondary, mono).Selectable() }
-			collapseReveal("catalog-drawer-args", len(sel.RecommendedArgs) > 0, g.Atomic, mdlDo(func() { heading(aH3, 3) }, func() { mdlSunk(aTxt) }))
+			argsToks := append([]string{sel.Engine}, sel.RecommendedArgs...)
+			collapseReveal("catalog-drawer-args", len(sel.RecommendedArgs) > 0, g.Atomic, func() {
+				s.studioCodeBlock(studioCodeBlockOptions{
+					Key:       "catalog-drawer-args-" + sel.ID,
+					Title:     aH3,
+					Lang:      "sh",
+					Code:      formatShellCommandMultiline(argsToks, false, false),
+					CopyText:  argsTxt,
+					CopyLabel: tr("common.copy"),
+					OnCopy:    s.copyUsageText,
+					Compact:   true,
+				})
+			})
 			s.renderDrawerCommunityBenchmarks(sel.ID, snap.Hardware.GPULabel)
 		})
 	})

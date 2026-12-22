@@ -892,8 +892,7 @@ func collectDownloadErrorLines(e *core.ApiError, headline string, bCodes, bLines
 	return out
 }
 func (v *viewState) renderDownloadPreflightBlockers(blockers []preflightBlockerItem, shown map[string]bool) {
-	t, seen, idx := design.TokensOf(), map[string]bool{}, 0
-	cap, at, sdC := t.Type.Caption, t.Space.Rel.Atomic, stateCol(dlSD)
+	seen, idx, sdC := map[string]bool{}, 0, stateCol(dlSD)
 	for _, it := range blockers {
 		txt := trim(formatPreflightBlockerText(it))
 		dedup := txt + "\x00" + it.fixCommand
@@ -901,9 +900,19 @@ func (v *viewState) renderDownloadPreflightBlockers(blockers []preflightBlockerI
 			continue
 		}
 		seen[dedup], shown[txt], idx = true, true, idx+1
-		i, cpF, bL, bA := idx-1, func() { v.copyDownloadText(tr("downloads.copy_subject.fix_cmd"), it.fixCommand) }, tr("downloads.error.copy_fix_cmd"), trf("downloads.error.copy_fix_cmd_label", "index", strconv.Itoa(idx-1))
-		fixR := dlDo(func() { ui.Text(it.fixCommand).Style(dlGrow, dlMin0, s.FontSize(cap)).Selectable() }, func() { dlActBtn(true, outlineButton, bL, bA, false, cpF) })
-		insetColumn(dlFmt("download-blocker-%d-%s", i, it.code), dlDo(func() { dlCapIf(true, txt, sdC) }, func() { callIf(it.fixCommand != "", func() { hWrapCenter(at, fixR).Style(dlFill) }) }))
+		i, cpF, bL, bA := idx-1, func(cmd string) { v.copyDownloadText(tr("downloads.copy_subject.fix_cmd"), cmd) }, tr("downloads.error.copy_fix_cmd"), trf("downloads.error.copy_fix_cmd_label", "index", strconv.Itoa(idx-1))
+		insetColumn(dlFmt("download-blocker-%d-%s", i, it.code), dlDo(func() { dlCapIf(true, txt, sdC) }, func() {
+			callIf(it.fixCommand != "", func() {
+				renderStudioCommandStrip(studioCommandStripOptions{
+					Key:       dlFmt("dl-fix-%d-%s", i, it.code),
+					Command:   it.fixCommand,
+					Lang:      "sh",
+					CopyLabel: bL,
+					CopyAria:  bA,
+					OnCopy:    cpF,
+				})
+			})
+		}))
 	}
 }
 func renderDownloadErrorSnippets(e *core.ApiError, matched bool, shown map[string]bool) {
@@ -1543,25 +1552,35 @@ func (v *viewState) polystrataInstallLogSection(id, lp string, run bool) {
 	logBody := func() {
 		sn := v.readDownloadLogSnippet(id, lp)
 		buf := v.streams.Sync("log-polystrata-"+id, sn, run)
-		st, lb, sz, cL := buf.Streaming() || !buf.Settled(), filepath.Base(lp), max(11, t.Type.Caption-1), tr("common.copy")
+		st, lb, sz := buf.Streaming() || !buf.Settled(), filepath.Base(lp), max(11, t.Type.Caption-1)
 		dlDo(func() { fol.sync(st) }, func() { fol.watchScroll(func() bool { return st }) })()
-		cSt, cpOn := append([]s.Attr{s.FontSize(sz), s.TextColor(fg3), dlSingle}, hoverPressFg(fg2)...), v.act(func() { v.copyDownloadText(tr("downloads.copy_subject.install_log"), sn) })
-		cpC := dlDo(func() { decorIcon(remixicon.Copy, 11, fg3).Style(hoverPressFg(fg2)...) }, func() { ui.Text(cL).Style(cSt...) })
-		cpBtn := func() {
-			applyHoverPressBg(ui.ButtonBase().Style(dlNoSh, s.MinHeight(24), s.Padding(cy), s.Radius(t.Radius.XS)).Group().Label(tr("downloads.polystrata.log.copy_label")), s.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() { hCenter(at, cpC) }).OnClick(cpOn)
-		}
-		hdrC := dlDo(func() { ndTipTxt(lb, lp, sz, fg3, true, dlGrow) }, func() { callIf(sn != "", cpBtn) })
+		headBg, bodyBg, bdrCol := studioCodeSurfaceColors(false)
+		cpOn := func(text string) { v.copyDownloadText(tr("downloads.copy_subject.install_log"), text) }
+		hdrC := dlDo(func() { decorIcon(remixicon.Code, 13, fg3) }, func() { ndTipTxt(lb, lp, sz, fg2, true, dlGrow, s.Font("monospace")) }, func() {
+			callIf(sn != "", func() {
+				renderStudioCodeCopyButton("polystrata-log-"+id, tr("common.copy"), tr("downloads.polystrata.log.copy_label"), sn, cpOn)
+			})
+		})
 		logBox := func() {
 			lh := ui.Column().Key("polystrata-log-host-"+id).Style(dlFill, s.Height(168)).Busy(st)
 			lh.Children(func() {
-				sc := ui.ScrollView().Key("polystrata-log-scroll-"+id).TrackScroll(fol.scrollState()).Scrollbars(false).Style(dlFill, dlGrow, s.MinHeight(0), s.Padding(0, scrollbarGutter, 0, 0))
-				emT, sOpt := tr("downloads.polystrata.log.empty"), design.StreamTextOptions{Key: "polystrata-log-" + id, Font: ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, Color: fg2, Dark: currentTheme().Dark, Reduced: !design.MotionAnimated(), Selectable: true, Buffer: buf}
-				sc.Children(dlDo(func() { dlCapIf(sn == "", emT, fg3) }, func() { callIf(sn != "", func() { design.StreamText(buf.VisibleText(), sOpt) }) }))
-				design.RenderOverlayScrollbars(lh, sc, design.OverlayScrollbarOptions{Key: "polystrata-log-" + id, Scroll: fol.scrollState(), Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: t.Color.Sunken})
+				sc := ui.ScrollView().Key("polystrata-log-scroll-"+id).TrackScroll(fol.scrollState()).Scrollbars(false).Style(dlFill, dlGrow, s.MinHeight(0))
+				emT, logFont := tr("downloads.polystrata.log.empty"), ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}
+				sc.Children(func() {
+					ui.Box().Style(dlFill, s.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(dlDo(func() { dlCapIf(sn == "", emT, fg3) }, func() {
+						callIf(sn != "", func() { renderStudioStreamCode("polystrata-log-"+id, buf.VisibleText(), "log", logFont, 1.55, fg1, false, buf) })
+					}))
+				})
+				design.RenderOverlayScrollbars(lh, sc, design.OverlayScrollbarOptions{Key: "polystrata-log-" + id, Scroll: fol.scrollState(), Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: bodyBg})
 				ui.Show(fol.showJumpButton, func() { renderJumpToLatestPill("jump-polystrata-log-"+id, fol.jumpToLatest) })
 			})
 		}
-		ndCol("", at, dlDo(func() { fillRow(t.Space.Rel.Tight, hdrC).Style(s.MinHeight(24), s.Justify(s.SpaceBetween)) }, logBox), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), s.Radius(t.Radius.SM), s.Background(t.Color.Sunken), s.BorderWidth(1), s.BorderColor(t.Color.BorderSubtle))
+		box := ndCol("", t.Space.Scale.Zero, dlDo(func() { fillRow(t.Space.Rel.Tight, hdrC).Style(s.MinHeight(t.Control.MD), s.Background(headBg), s.Padding(cy, t.Space.Inset.NestedY, cy, t.Space.Inset.NestedX)) }, func() { cardDivider() }, logBox), s.Radius(t.Radius.Floating), s.Overflow(s.Clip), s.Background(bodyBg))
+		if currentPreferences().HighContrast {
+			design.ApplyBorderOverlay(box, 1.5, bdrCol, t.Radius.Floating)
+		} else {
+			box.Style(border1(bdrCol))
+		}
 	}
 	togK, togSt, togCh := "polystrata-log-toggle-"+id, s.Of(s.AlignSelf(s.Start), s.MinHeight(24), s.Padding(cy, cy, cy, 0)), func() { hCenter(at, togC) }
 	ndCol("polystrata-live-log-"+id, at, dlDo(func() { ui.ButtonBase().Key(togK).Style(togSt).Group().Label(togL).OnClick(togOn).Children(togCh) }, func() { dlRev("polystrata-live-log-body-"+id, *open, logBody) }))

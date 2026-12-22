@@ -515,7 +515,15 @@ func (s *viewState) magpieConnectDialog() {
 				sunkenColumn(in.NestedY, in.NestedX, g.Tight, func() {
 					s.serviceCopyRow("magpie-gw-row", tr("services.magpie.gateway_label"), gwURL+" · "+core.LocalGatewayCurrentModel, "", "magpie-copy-gw", tr("services.magpie.action.copy_gateway"), "", ty.Body, c.FgSecondary, s.svcCp(gwURL, "services.magpie.toast.gateway_copied"))
 					cardDivider()
-					s.serviceCopyRow("magpie-cli-row", tr("services.magpie.cli_label"), cliCmd, "", "magpie-copy-cli", tr("services.magpie.action.copy_cmd"), "", ty.Caption, c.FgSecondary, s.svcCp(cliCmd, "services.magpie.toast.cmd_copied"))
+					svcV(g.Atomic, func() { svcTxt(tr("services.magpie.cli_label"), ty.ShellLabel, c.FgSecondary, svcOneLine) }, func() {
+						renderStudioCommandStrip(studioCommandStripOptions{
+							Key:       "magpie-cli",
+							Command:   cliCmd,
+							Lang:      "sh",
+							CopyLabel: tr("services.magpie.action.copy_cmd"),
+							OnCopy:    func(text string) { s.copyToClipboardKeys(text, "services.magpie.toast.cmd_copied", "common.toast.copy_failed") },
+						})
+					}).Key("magpie-cli-row")
 				}).Key("magpie-info-box")
 				callIf(s.magpie.openFailed, func() { compactNotice(svcSW, tr("services.magpie.dialog.open_failed_hint")) })
 			})
@@ -555,12 +563,24 @@ func (s *viewState) serviceUsageDrawer() {
 						s.serviceCopyRow("service-usage-row-"+r[0], lbl, val, r[3], "", cpT, cpT+" "+lbl, ty.Body, c.FgTertiary, func() { s.copyUsageText(val) })
 					}
 				}).Key("service-usage-credentials")
-				snip, hOpt := buildUsageSnippet(st.tab, st.baseURL, st.model), horizontalOverlayOptions{SurfaceColor: c.Sunken, StickyHorizontal: true, ReserveBottomPad: true}
-				segL, cpL, cpA, panS, tabs, tabK, tabI := tr("services.usage.snippet_label"), tr("services.usage.copy_code"), func() { s.copyUsageText(snip) }, sy.Of(sy.MinHeight(260), sizeHeightTransition()), []selectOpt{svcOpt("curl", tr("services.usage.tab.curl")), svcOpt("python", tr("services.usage.tab.python")), svcOpt("env", tr("services.usage.tab.env"))}, "usage-snippet-"+st.tab, max(0, slices.Index([]string{"curl", "python", "env"}, st.tab))
-				codeFn, segF, cpF := func() { svcTxt(snip, ty.Caption, c.FgPrimary, mono, sy.NoWrap(true)).Selectable() }, func() { segmentedControl(segL, &st.tab, tabs) }, func() { cardGhostIconButton(remixicon.Copy, cpL).OnClick(cpA) }
-				scrFn := func() { studioHorizontalOverlayScroll(tabK, hOpt, codeFn) }
-				pan := func() { sunkenColumn(in.NestedX, in.NestedX, 0, scrFn).Style(panS) }
-				svcV(g.Tight, func() { svcW(g.Tight, segF, func() { ui.Box().Style(svcG1) }, cpF) }, func() { design.TabPanel("usage-snippet", tabI, 0, pan) })
+				snip := buildUsageSnippet(st.tab, st.baseURL, st.model)
+				segL, cpL, tabs, tabK, tabI := tr("services.usage.snippet_label"), tr("services.usage.copy_code"), []selectOpt{svcOpt("curl", tr("services.usage.tab.curl")), svcOpt("python", tr("services.usage.tab.python")), svcOpt("env", tr("services.usage.tab.env"))}, "usage-snippet-"+st.tab, max(0, slices.Index([]string{"curl", "python", "env"}, st.tab))
+				codeLang := pick(st.tab == "python", "python", pick(st.tab == "env", "env", "sh"))
+				codeTitle := tr("services.usage.tab." + st.tab)
+				segF := func() { segmentedControl(segL, &st.tab, tabs) }
+				pan := func() {
+					s.studioCodeBlock(studioCodeBlockOptions{
+						Key:       tabK,
+						Title:     codeTitle,
+						Lang:      codeLang,
+						Code:      snip,
+						CopyLabel: cpL,
+						OnCopy:    s.copyUsageText,
+						MinHeight: 220,
+						MaxHeight: 340,
+					}).Style(sizeHeightTransition())
+				}
+				svcV(g.Tight, func() { svcW(g.Tight, segF) }, func() { design.TabPanel("usage-snippet", tabI, 0, pan) })
 				cardDivider()
 				tTitle, tAct, tDis, tRun := tr("services.usage.test.title"), tr("services.usage.test.action"), st.testing || trim(st.baseURL) == "", s.act(func() {
 					callIf(!st.testing && trim(st.baseURL) != "", func() {

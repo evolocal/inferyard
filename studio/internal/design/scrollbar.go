@@ -57,6 +57,7 @@ type (
 		rect    ui.Rect
 		scrollY float32
 		active  bool
+		scroll  *ui.ScrollState
 	}
 	overlayAxisKey struct {
 		key        string
@@ -178,8 +179,28 @@ func WithParentScrollViewport(viewport ui.Rect, scrollY float32, fn func()) {
 	if slot := windowState("design.parent_scroll_viewport", func() parentViewportSlot { return parentViewportSlot{} }); slot != nil {
 		prev := *slot
 		if viewport.W > 0 && viewport.H > 0 {
-			*slot = parentViewportSlot{viewport, scrollY, true}
+			*slot = parentViewportSlot{rect: viewport, scrollY: scrollY, active: true, scroll: prev.scroll}
 		}
+		defer func() { *slot = prev }()
+	}
+	fn()
+}
+
+func WithParentScroll(viewport ui.Rect, scroll *ui.ScrollState, fn func()) {
+	if slot := windowState("design.parent_scroll_viewport", func() parentViewportSlot { return parentViewportSlot{} }); slot != nil {
+		prev := *slot
+		var scrollY float32
+		if scroll != nil {
+			scrollY = ui.Untrack(scroll.Y)
+		}
+		next := parentViewportSlot{rect: viewport, scrollY: scrollY, active: viewport.W > 0 && viewport.H > 0, scroll: scroll}
+		if !next.active && prev.active {
+			next.rect, next.scrollY, next.active = prev.rect, prev.scrollY, prev.active
+		}
+		if next.scroll == nil {
+			next.scroll = prev.scroll
+		}
+		*slot = next
 		defer func() { *slot = prev }()
 	}
 	fn()
@@ -190,6 +211,13 @@ func ParentScrollViewport() (ui.Rect, float32, bool) {
 		return slot.rect, slot.scrollY, true
 	}
 	return ui.Rect{}, 0, false
+}
+
+func ParentScrollState() *ui.ScrollState {
+	if slot := windowState("design.parent_scroll_viewport", func() parentViewportSlot { return parentViewportSlot{} }); slot != nil {
+		return slot.scroll
+	}
+	return nil
 }
 
 func (st *overlayAxisState) syncGeometry(sc ui.Element, trackLen float32, horizontal bool) bool {

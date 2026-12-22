@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"weak"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -855,24 +854,14 @@ func (v *viewState) copyNodeText(val string) {
 		v.copyToClipboardKeys(val, "nodes.copied", "nodes.copy_failed")
 	}
 }
-func (v *viewState) nodeCopyCommandStrip(cmd, tipK string, padY float32, mid bool) {
-	c, t, nd, rem := safeCurrentContext(), design.TokensOf(), &v.nodes, v.nodes.copiedUntil.Sub(v.currentTime())
-	copied, fg2, bSz := cmd != "" && nd.copiedCommand == cmd && rem > 0, t.Color.FgSecondary, t.Type.Body
-	sig, cancel, wp := ui.NewSignal(copied), ndF(nil), weak.Pointer[ui.Context]{}
-	callIf(c != nil, func() { wp = weak.Make(c) })
-	stop, done := func() { callIf(cancel != nil, func() { cancel(); cancel = nil }) }, func() { cancel = nil; sig.Set(false) }
-	sched := func(d time.Duration) {
-		stop()
-		if ctx := wp.Value(); ctx != nil {
-			cancel = ctx.After(d+10*time.Millisecond, done)
-		}
-	}
-	dlDo(func() { callIf(copied, func() { sched(rem) }) }, func() { ui.OnCleanup(stop) })()
-	cardInsetWell(ui.Row().Style(dlFM, s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(padY, t.Space.Inset.NestedX))).Style(s.Radius(t.Radius.Control)).Children(func() {
-		disp, iOk, iCp, onCp := pick(cmd != "", cmd, "—"), func() { decorIcon(remixicon.Check, 14, fg2) }, func() { decorIcon(remixicon.Copy, 14, fg2) }, func() { v.copyNodeText(cmd); sig.Set(true); sched(1500 * time.Millisecond) }
-		val := ndTxt(disp, bSz, pick(cmd != "", t.Color.FgPrimary, t.Color.FgTertiary), s.Font("monospace"), dlTN, dlGrow).Selectable()
-		dlDo(func() { callIf(mid, func() { val.TruncateMiddle() }) }, func() { callIf(cmd != "", func() { ndTip(val, disp, cmd, bSz, false) }) })()
-		cardGhostIconButton(nil, tr(tipK)).Disabled(cmd == "").Children(func() { ui.Show(sig.Get, iOk, iCp) }).OnClick(onCp)
+func (v *viewState) nodeCopyCommandStrip(cmd, tipK string, padY float32, _ bool) {
+	renderStudioCommandStrip(studioCommandStripOptions{
+		Key:       tipK,
+		Command:   cmd,
+		Lang:      "sh",
+		CopyLabel: tr(tipK),
+		OnCopy:    v.copyNodeText,
+		PadY:      padY,
 	})
 }
 func warnNoticeStrip(gap float32, body func(accent s.Color)) {
@@ -992,7 +981,7 @@ func (v *viewState) pairingNetworkPicker(cands []remote.PairingCandidate, candSi
 	if len(cands) == 0 {
 		return
 	}
-	c, t, nd, lbl := ui.Current(), design.TokensOf(), &v.nodes, tr("nodes.pairing.network_label")
+	t, nd, lbl := design.TokensOf(), &v.nodes, tr("nodes.pairing.network_label")
 	clampIdx := func(i int) int { return max(0, min(i, len(cands)-1)) }
 	nd.pairCandidateIdx = clampIdx(nd.pairCandidateIdx)
 	if cur := clampIdx(candSig.Peek()); candSig.Peek() != cur {
@@ -1013,8 +1002,8 @@ func (v *viewState) pairingNetworkPicker(cands []remote.PairingCandidate, candSi
 		sel.Trigger.Key("pairing-network-picker").Style(s.Width(220), s.Shrink(1), dlMin0, dlMaxW).Label(lbl).Value(curLabel).Children(func() { hRow(at, dlDo(tIc, tTxt)).Style(dlMin0) })
 		design.TooltipOnParentIfTruncatedDynamic(sel.Trigger, curTxt, curLabel, design.TooltipStyleOptions{FontSize: cap, FontWeight: 400})
 		sel.Popup(func(panel dlEl) {
-			panel.Style(s.MinWidth(180), s.MaxWidth(max(float32(220), min(float32(420), c.Size().Get().Width-32))))
-			verticalFadeScroll("pairing-network", 220, lbl, func() {
+			panel.Style(selectPopupWidthAttrs(sel.Trigger, 220, 420))
+			menuVerticalFadeScroll("pairing-network", 220, lbl, func() {
 				ui.Dynamic(func() {
 					curIdx := clampIdx(candSig.Get())
 					for i, cd := range cands {
@@ -1114,11 +1103,27 @@ func (v *viewState) remoteLogDialog() {
 		lh0 := min(float32(420), max(float32(220), wh*0.52))
 		lh := pick(wh > 0, min(lh0, max(float32(140), wh-160)), lh0)
 		ndCol("", 0, func() { ndHdr2(nd.logTitle, dlFill) }, dlNoSh)
-		frame := design.ApplyMaterial(ui.Column().Key("remote-log-scroll-frame").Style(dlFill, dlGrow, s.Height(lh), s.MinHeight(lh), s.Overflow(s.Clip)), design.MaterialSunken)
+		_, bodyBg, bdrCol := studioCodeSurfaceColors(false)
+		frame := ui.Column().Key("remote-log-scroll-frame").Style(dlFill, dlGrow, s.Height(lh), s.MinHeight(lh), s.Radius(t.Radius.Floating), s.Overflow(s.Clip), s.Background(bodyBg))
+		if currentPreferences().HighContrast {
+			design.ApplyBorderOverlay(frame, 1.5, bdrCol, t.Radius.Floating)
+		} else {
+			frame.Style(border1(bdrCol))
+		}
+		spans := highlightStudioCode(strings.ReplaceAll(nd.logText, "\t", "    "), "log", currentTheme().Dark, t.Color.FgPrimary)
 		frame.Children(func() {
-			pSt, tSt, dynB := s.Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.NestedX), s.Of(s.Font("monospace"), s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgPrimary), s.NoWrap(true)), s.Dynamic(func() s.Attr { return s.BorderWidth(s.Pad(0, sb(ls.MaxY() > 0.5), sb(ls.MaxX() > 0.5), 0)) })
-			sc := ui.ScrollView().Style(s.Overflow(s.ScrollBoth), dlFill, dlGrow, s.MinHeight(0), dynB, s.BorderColor(s.Transparent)).Key("remote-log-scroll").TrackScroll(ls).Scrollbars(false).Children(func() { ui.Column().Style(pSt).Children(func() { ui.Text(nd.logText).Style(tSt).Selectable() }) })
-			design.RenderOverlayScrollbars(frame, sc, design.OverlayScrollbarOptions{Key: "remote-log", Scroll: ls, Vertical: true, Horizontal: true, HitZoneWidth: scrollbarGutter, SurfaceColor: t.Color.Sunken})
+			pSt, tSt, dynB := s.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), s.Of(s.Font("monospace"), s.FontSize(t.Type.Caption), s.LineHeight(1.55), s.FontFeatures("tnum"), s.TextColor(t.Color.FgPrimary), s.NoWrap(true)), s.Dynamic(func() s.Attr { return s.BorderWidth(s.Pad(0, sb(ls.MaxY() > 0.5), sb(ls.MaxX() > 0.5), 0)) })
+			sc := ui.ScrollView().Style(s.Overflow(s.ScrollBoth), dlFill, dlGrow, s.MinHeight(0), dynB, s.BorderColor(s.Transparent)).Key("remote-log-scroll").TrackScroll(ls).Scrollbars(false)
+			ui.Effect(func() {
+				x, maxX, hostW := ls.X(), ls.MaxX(), frame.Size().Get().Width
+				if g, ok := horizontalFadeMask(x > 1, maxX > 1 && x < maxX-1, pick(hostW > 0, min(0.14, max(0.04, 24/max(1, hostW))), float32(0.08))); ok {
+					sc.Mask(ui.Mask{Image: g})
+				} else {
+					sc.Mask()
+				}
+			})
+			sc.Children(func() { ui.Column().Style(pSt).Children(func() { ui.Spans(spans).Style(tSt).Selectable() }) })
+			design.RenderOverlayScrollbars(frame, sc, design.OverlayScrollbarOptions{Key: "remote-log", Scroll: ls, Vertical: true, Horizontal: true, HitZoneWidth: scrollbarGutter, SurfaceColor: bodyBg})
 		})
 		cardDivider()
 		dialogActionsRow(dlDo(func() { ndBtn(outlineButton, tr("common.copy"), nd.logText == "", onCp) }, func() { button(tr("common.close")).OnClick(v.ndClose(&nd.logOpen)) })).Style(dlNoSh)
@@ -1294,15 +1299,30 @@ func (v *viewState) nodeSwitcher() {
 	vStack(at, func() {
 		ndIB, onCfg, onAdd, actChk, actNm, actHW := func(ic ndIc, l string, fn ndF) { iconButton(ic, l, design.IconButtonCompact).Style(icSt).OnClick(fn) }, closeSw(func() { v.openNodeConfig(active.Record.NodeID) }), closeSw(v.openAddNodeDialog), v.nodeChecking(active.Record.NodeID), v.nodeName(active), v.nodeHardwareLabel(active)
 		ndTipGrp(dlDo(func() { ndTxt(tr("nodes.switcher.label"), shSz, fg3, dlGrow) }, func() { ndIB(remixicon.Eye, tr("nodes.action.config_current"), onCfg) }, func() { ndIB(remixicon.Plus, tr("nodes.dialog.title"), onAdd) }), dlFill, s.Align(s.Center), s.Padding(0, t.Space.Inset.ControlY), s.Gap(at))
-		trigger := ui.Row().Key("node-switcher-trigger").Style(dlFM, s.Align(s.Center), s.Gap(at), s.Padding(ny, nx), s.Radius(r), s.Background(t.Color.Surface), s.BorderWidth(1), s.BorderColor(pick(nd.switcherOpen, t.Color.BorderStrong, t.Color.BorderDefault)), s.Hover(s.BorderColor(t.Color.BorderStrong)), s.Pressed(s.Background(t.Color.SurfacePressed), s.BorderColor(t.Color.BorderStrong))).Role(ui.RolePopUpButton).Focusable().Expanded(nd.switcherOpen).Label(tr("nodes.switcher.list_aria")).Value(actNm).OnClick(v.act(func() { next := !nd.switcherOpen; v.closeSidebarPopoversExcept(nil); nd.switcherOpen = next }))
+		hc := currentPreferences().HighContrast
+		trigBdr := pick(nd.switcherOpen, pick(hc, t.Color.Accent, t.Color.Accent.Alpha(.55)), t.Color.BorderDefault)
+		trigBg := pick(nd.switcherOpen && !hc, t.Color.SurfaceHover.Mix(t.Color.Surface, .55), t.Color.Surface)
+		trigAttrs := []s.Attr{
+			dlFM, s.Align(s.Center), s.Gap(at), s.Padding(ny, nx), s.Radius(r),
+			s.Background(trigBg), s.BorderWidth(1), s.BorderColor(trigBdr),
+			s.Hover(s.Background(t.Color.SurfaceHover), s.BorderColor(pick(nd.switcherOpen, trigBdr, t.Color.BorderStrong))),
+			s.Pressed(s.Background(t.Color.SurfacePressed), s.BorderColor(t.Color.BorderStrong)),
+		}
+		if !hc && t.Elevation.XS.Color.A > 0 {
+			trigAttrs = append(trigAttrs, s.Shadow(s.BoxShadow{X: t.Elevation.XS.X, Y: t.Elevation.XS.Y, Blur: t.Elevation.XS.Blur, Spread: t.Elevation.XS.Spread, Color: t.Elevation.XS.Color}))
+		}
+		if !design.MotionInstant() {
+			trigAttrs = append(trigAttrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonColorDuration), Ease: design.MotionEaseOut}, Colors: true}))
+		}
+		trigger := ui.Row().Key("node-switcher-trigger").Style(trigAttrs...).Role(ui.RolePopUpButton).Focusable().Expanded(nd.switcherOpen).Label(tr("nodes.switcher.list_aria")).Value(actNm).OnClick(v.act(func() { next := !nd.switcherOpen; v.closeSidebarPopoversExcept(nil); nd.switcherOpen = next }))
 		nameEl, hwEl, aGH, bSt, chev := dlEl{}, dlEl{}, distinctNodeGPUHint(active, actHW), s.Of(s.FontWeight(s.Bold), s.FontSize(bodySz), dlGrow, dlMin0, dlSingle), pick(nd.switcherOpen, remixicon.ChevronUp, remixicon.ChevronDown)
 		d1, d2, oIc, nT, hF := func() { ndDot(dots.PatternRadar, 12, stateCol(dlSA)) }, func() { statusDot(7, dotK(false, active.Online)) }, func() { renderBrandOSIcon(nodeOSHint(active), 13, fg2) }, func() { nameEl = ui.Text(actNm).Style(bSt).TruncateMiddle() }, func() { hwEl = renderHardwareCaptionLine(aGH, actHW, false) }
 		c1, c2 := func() { centerBox(12, 12, func() { ndIf(actChk, d1, d2) }) }, func() { centerBox(14, 14, oIc) }
 		tTop, tHW := func() { fillRow(at, dlDo(c1, c2, nT)) }, func() { ndBox(func() { callIf(actHW != "", hF) }, dlFM, s.MinHeight(mH)) }
-		trigger.Children(dlDo(func() { vGrow(at, dlDo(tTop, tHW)) }, func() { decorIcon(chev, 14, fg2) }))
+		trigger.Children(dlDo(func() { vGrow(at, dlDo(tTop, tHW)) }, func() { decorIcon(chev, 14, pick(nd.switcherOpen, fg1, fg2)) }))
 		tooltipIfAnyTruncated(trigger, nameEl, actNm, bodySz, 700, hwEl, actHW, cap, 400)
 		studioPopover(trigger, &nd.switcherOpen, popoverMotion{kind: design.MotionMenu, width: popW}, func(panel dlEl) {
-			panel.Style(s.Margin(at, 0, 0, 0), s.Width(popW), s.MaxWidth(s.Percent(96))).Label(tr("nodes.switcher.list_aria"))
+			panel.Style(s.Width(popW), s.MaxWidth(s.Percent(96))).Label(tr("nodes.switcher.list_aria"))
 			popoverBody(panel, func() {
 				online, hasRem, hasUpg, sSt, slotW := countWhere(nodes, func(n ndSnap) bool { return n.Online }), dlAny(nodes, func(n ndSnap) bool { return n.Record.NodeID != core.LocalNodeID }), dlAny(nodes, func(n ndSnap) bool { vis, _ := v.nodeUpgradeVisible(n); return vis }), cmp.Or(pageWindowState("node-switcher-search", func() selectSearchState { return selectSearchState{} }), &selectSearchState{}), float32(0)
 				popT, chkL, ckL, cfL, rmL, saC, sdC, sumT, chkDis, onChkAll, zC, ph, q := tr("nodes.popover.title"), tr("nodes.popover.check_all"), tr("nodes.action.check"), tr("nodes.action.config"), tr("nodes.action.remove"), stateCol(dlSA), stateCol(dlSD), trf("nodes.popover.summary", "online", online, "total", len(nodes)), v.busy || nd.checkAllBusy || len(nd.checking) > 0, v.act(func() { v.probeNodes("", false) }), s.Color{}, tr("common.select.search_placeholder"), &sSt.query

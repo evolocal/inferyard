@@ -442,29 +442,51 @@ func (v *viewState) swpComboTables(rec swpRec) {
 func (v *viewState) swpCmdBar(key, osName string, cmd []string, collapsible *bool) {
 	if len(cmd) > 0 {
 		t, clr, in, rel := swpTok()
-		line, cpL := formatShellCommand(cmd, strings.EqualFold(osName, "windows")), tr("services.params.cmd_copy")
-		onCp := v.withNotify(func() { v.copyUsageText(line) })
-		copyBtn, cmdTxt := func() ui.Element { return cardGhostIconButton(remixicon.Copy, cpL).OnClick(onCp) }, func(a ...s.Attr) { swpTxt(line, t.Type.Caption, 400, clr.FgPrimary, true, a...).Selectable() }
+		isWin := strings.EqualFold(osName, "windows")
+		line, multi, cpL := formatShellCommand(cmd, isWin), formatShellCommandMultiline(cmd, isWin, false), tr("services.params.cmd_copy")
+		lang := pick(isWin, "cmd", "sh")
 		if collapsible == nil {
-			swpRow(key, swpDo(func() { svgGlyph(remixicon.Code, 14, clr.FgSecondary) }, func() { cmdTxt(swpGrow0) }, func() { copyBtn().Style(swpNoShr) }), fillMin0, s.Align(s.Start), s.Gap(rel.Tight), s.PaddingY(in.NestedY), s.PaddingStart(in.NestedX), s.PaddingEnd(in.NestedY), swpDetailSurface(t))
+			v.studioCodeBlock(studioCodeBlockOptions{
+				Key:       key,
+				Title:     tr("services.params.cmd_preview_label"),
+				Lang:      lang,
+				Code:      multi,
+				CopyText:  line,
+				CopyLabel: cpL,
+				OnCopy:    v.copyUsageText,
+				Compact:   true,
+			}).Key(key)
 		} else {
 			open := *collapsible
 			tIc, tLbl, tSt := pick(open, remixicon.ChevronUp, remixicon.ChevronDown), tr(pick(open, "sweep.action.hide_command", "sweep.action.show_command")), s.Of(swpNoShr, s.Align(s.Center), s.Gap(rel.Atomic))
-			tb1, tb2 := func() { cardGhostIconButton(tIc, tLbl).Expanded(open).OnClick(v.flagClick(collapsible, !open)) }, func() { copyBtn() }
-			f1, f2, f3 := func() { svgGlyph(remixicon.Code, 13, clr.FgTertiary) }, func() { tipTrunc(captionNum(line).Style(swpGrow1L), line, t.Type.Caption, false) }, func() { design.TooltipGroup(ui.Row().Style(tSt), swpDo(tb1, tb2)) }
-			hPad, bSt := s.Of(s.PaddingY(in.ControlY), s.PaddingStart(in.NestedX), s.PaddingEnd(in.ControlY)), s.Of(swpWFill, s.Padding(in.NestedY, in.NestedX), s.Background(clr.Surface))
-			cardInsetWell(ui.Column().Key(key).Style(fillMin0, s.Gap(0), s.Overflow(s.Clip))).Style(s.Radius(t.Radius.Control)).Children(swpDo(func() { fillRow(rel.Tight, swpDo(f1, f2, f3)).Style(hPad) }, func() { swpRev(key+"-full", open, swpDo(swpDiv, func() { swpBox(func() { cmdTxt() }, bSt) })) }))
+			tb1, tb2 := func() { cardGhostIconButton(tIc, tLbl).Expanded(open).OnClick(v.flagClick(collapsible, !open)) }, func() { v.studioCodeCopyButton(key, cpL, line, v.copyUsageText) }
+			f1, f2, f3 := func() { svgGlyph(remixicon.Code, 13, clr.FgTertiary) }, func() { tipTrunc(captionNum(line).Style(swpGrow1L, s.Font("monospace")), line, t.Type.Caption, false) }, func() { design.TooltipGroup(ui.Row().Style(tSt), swpDo(tb1, tb2)) }
+			headBg, bodyBg, bdrCol := studioCodeSurfaceColors(false)
+			hPad := s.Of(s.PaddingY(in.ControlY), s.PaddingStart(in.NestedX), s.PaddingEnd(in.NestedY), s.Background(headBg))
+			spans := highlightStudioCode(multi, lang, currentTheme().Dark, clr.FgPrimary)
+			bodyFn := func() {
+				studioHorizontalOverlayScroll("swp-cmd-"+key, horizontalOverlayOptions{SurfaceColor: bodyBg, StickyHorizontal: true, ReserveBottomPad: true}, func() {
+					boxOf(func() {
+						ui.Spans(spans).Style(s.Font("monospace"), s.FontSize(t.Type.Caption), s.LineHeight(1.58), s.FontFeatures("tnum"), s.TextColor(clr.FgPrimary), s.NoWrap(true)).Selectable()
+					}, noShrink, s.Padding(in.NestedY, in.NestedX))
+				})
+			}
+			col := ui.Column().Key(key).Style(fillMin0, s.Gap(t.Space.Scale.Zero), s.Radius(t.Radius.Floating), s.Overflow(s.Clip), s.Background(bodyBg), border1(bdrCol))
+			col.Children(swpDo(func() { fillRow(rel.Tight, swpDo(f1, f2, f3)).Style(hPad) }, func() { swpRev(key+"-full", open, swpDo(swpDiv, bodyFn)) }))
 		}
 	}
 }
 func swpLogPanel(key, title, body string) {
 	if body = swpTrim(body); body != "" {
-		t, clr, in, rel := swpTok()
-		mSt, pSt, hPad := s.Of(s.Font("monospace"), s.FontSize(currentTheme().Rem(0.86)), s.LineHeight(1.5), s.TextColor(clr.FgPrimary)), s.Of(swpWFill, s.PaddingY(in.NestedY), s.PaddingStart(in.NestedX), s.PaddingEnd(max(in.NestedX, scrollbarGutter))), s.Of(swpWFill, s.Padding(in.NestedY, in.NestedX))
-		t1, t2 := func() { svgGlyph(remixicon.Code, 12, clr.FgTertiary) }, func() { swpTxt(title, t.Type.ShellLabel, 500, clr.FgSecondary, false, swp1L) }
-		hdr, tx, hA := swpFn(title != "", swpDo(func() { hCenter(rel.Tight, swpDo(t1, t2)).Style(hPad) }, swpDiv)), func() { ui.Text(body).Style(mSt).Selectable() }, []s.Attr{swpWFill, s.MaxHeight(180)}
-		hk, sk, inner := "sweep-log-scroll-host-"+key, "log-"+key, func() { swpBox(tx, pSt) }
-		swpCol(key, swpDo(hdr, func() { swpScrollBox(false, hk, sk, clr.Surface, false, hA, hA, inner) }), fillMin0, s.Overflow(s.Clip), swpDetailSurface(t))
+		renderStudioCodeBlock(studioCodeBlockOptions{
+			Key:       "sweep-log-" + key,
+			Title:     title,
+			Lang:      "log",
+			Code:      body,
+			CopyLabel: tr("common.copy"),
+			MaxHeight: 180,
+			Compact:   true,
+		}).Key(key)
 	}
 }
 func (v *viewState) renderSweepItemDetail(rec core.SweepRecord, item core.SweepItem, r *sweepResultState, table *pageTableState, layout sweepTableLayout) {
