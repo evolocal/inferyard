@@ -210,6 +210,13 @@ class TestR2EphemeralStaging(unittest.TestCase):
 
         class TrickleHandler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:
+                if self.path == "/fast.bin":
+                    payload = b"verified-fixed-length-body" * 100
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
                 self.send_response(200)
                 self.send_header("Content-Length", "10000")
                 self.end_headers()
@@ -229,6 +236,9 @@ class TestR2EphemeralStaging(unittest.TestCase):
         t.start()
         try:
             with tempfile.TemporaryDirectory() as tmp:
+                fast_out = Path(tmp) / "fast.bin"
+                cache._default_download(f"http://127.0.0.1:{srv.server_port}/fast.bin", fast_out, {}, 5.0)
+                self.assertEqual(fast_out.read_bytes(), b"verified-fixed-length-body" * 100)
                 started = time.monotonic()
                 with self.assertRaises(TimeoutError):
                     cache._default_download(f"http://127.0.0.1:{srv.server_port}/slow.bin", Path(tmp) / "out.bin", {}, 0.4)

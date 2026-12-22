@@ -104,14 +104,14 @@ def _default_download(url: str, dest: Path, headers: dict[str, str], timeout_s: 
     deadline = time.monotonic() + budget
     req = urllib.request.Request(url, headers=_public_download_headers(headers))
     with urllib.request.urlopen(req, timeout=budget) as resp, dest.open("wb") as out:
-        raw_fp = getattr(resp, "fp", None)
-        raw_sock = getattr(getattr(raw_fp, "raw", None), "_sock", None)
         read_fn = getattr(resp, "read1", resp.read)
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError(f"download timed out after {budget:.1f}s: {url}")
-            if raw_sock is not None and hasattr(raw_sock, "settimeout"):
+            raw_fp = getattr(resp, "fp", None)
+            raw_sock = getattr(getattr(raw_fp, "raw", None), "_sock", None)
+            if raw_sock is not None and getattr(raw_sock, "fileno", lambda: -1)() >= 0 and hasattr(raw_sock, "settimeout"):
                 raw_sock.settimeout(remaining)
             chunk = read_fn(65536)
             if not chunk:
