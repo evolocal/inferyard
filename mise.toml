@@ -217,6 +217,18 @@ run = "python tools/engine_gate/promote.py"
 description = "Triage engine gate failures into promote, auto-heal fix tasks, and deduplicated upstream blocks"
 run = "python tools/engine_gate/healer.py"
 
+[tasks."engine-gate:discover"]
+description = "Parallel upstream discovery and runner matrix dispatch planner"
+run = "python tools/engine_gate/pipeline.py discover"
+
+[tasks."engine-gate:run-host"]
+description = "Run fast pipelined delta/full engine integration gate on this host"
+run = "python tools/engine_gate/pipeline.py run-host"
+
+[tasks."engine-gate:finalize"]
+description = "Deterministically promote verified upgrades, upsert PR, and file deduplicated issues"
+run = "python tools/engine_gate/pipeline.py finalize"
+
 [tasks."check:r2-budget"]
 description = "Audit account-wide Cloudflare R2 total storage across all buckets against 7.5 GB soft / 9.0 GB hard gate"
 run = "python tools/r2_account_budget.py"

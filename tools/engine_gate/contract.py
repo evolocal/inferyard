@@ -6,6 +6,7 @@ import platform
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from ._util import (
     port_is_open,
     terminate_process_tree,
 )
+from .cache import stage_plan_artifacts
 from .contract_stages import (
     discover_executable,
     execute_bound_benchmark,
@@ -34,6 +36,7 @@ from .contract_stages import (
     verify_mlx_joint_imports,
 )
 from .diagnose import capture_failure_diagnostics, is_retryable_failure, redact_text
+from .discover_sources import github_headers
 from .engines import (
     EnginePlan,
     LaunchSpec,
@@ -70,6 +73,8 @@ class ContractOptions:
     skip_benchmark: bool = False
     with_vlm: bool = False
     keep_workdir: bool = False
+    stage_artifacts: bool = True
+    gpu_lock: threading.Lock | None = None
     diagnostics_dir: Path | None = None
     manifest_hint: str = "engines/verified.json"
     retries: int = 0
@@ -138,16 +143,24 @@ def _run_engine_contract_once(
     failure_reason = ""
     failed_stage = ""
     diagnosis_dict: dict[str, JsonData] | None = None
+    gpu_locked = False
 
     try:
-        # Stage 1: prepare
+        # Stage 1: prepare (runs outside gpu_lock for pipelined multi-track parallelism)
         t0 = time.perf_counter()
         try:
-            prep_cmd = (
-                prepare_cmd_builder(catalog, plan, options.inferyard_bin, engine_dir, data_dir)
-                if prepare_cmd_builder is not None
-                else build_prepare_command(catalog, plan, inferyard_bin=options.inferyard_bin, engine_dir=engine_dir, data_dir=data_dir)
-            )
+            if prepare_cmd_builder is not None:
+                prep_cmd = prepare_cmd_builder(catalog, plan, options.inferyard_bin, engine_dir, data_dir)
+            else:
+                cached_arts = (
+                    stage_plan_artifacts(catalog, plan, options.cache_dir, headers=github_headers())
+                    if options.stage_artifacts
+                    else None
+                )
+                prep_cmd = build_prepare_command(
+                    catalog, plan, inferyard_bin=options.inferyard_bin,
+                    engine_dir=engine_dir, data_dir=data_dir, cached_artifacts=cached_arts,
+                )
             rc, prep_doc, err = run_cli(prep_cmd, env=iso_env, timeout_s=options.prepare_timeout_s)
             if rc != 0:
                 raise RuntimeError(f"prepare command failed (exit {rc}): {err}")
@@ -191,6 +204,11 @@ def _run_engine_contract_once(
             failed_stage, failure_reason = "prepare", f"prepare: {clean_msg}"
             stages.append(StageOutcome("prepare", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
             raise _StageFailed(failure_reason) from exc
+
+        # Acquire exclusive GPU/runtime lock before Stage 2 so concurrent prepares never contend on VRAM or ports
+        if options.gpu_lock is not None:
+            options.gpu_lock.acquire()
+            gpu_locked = True
 
         # Stage 2: start_health
         t0 = time.perf_counter()
@@ -303,6 +321,9 @@ def _run_engine_contract_once(
             failure_reason = failure_reason or f"teardown: {td_msg}"
         else:
             stages.append(StageOutcome("teardown", STATUS_PASS, time.perf_counter() - t0, "clean"))
+        if gpu_locked and options.gpu_lock is not None:
+            options.gpu_lock.release()
+            gpu_locked = False
         if failure_reason:
             diag = capture_failure_diagnostics(
                 diagnostics_dir=options.diagnostics_dir,

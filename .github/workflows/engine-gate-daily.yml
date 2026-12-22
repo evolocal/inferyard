@@ -1,0 +1,348 @@
+name: Daily Engine Integration Gate
+
+on:
+  schedule:
+    # 01:00 Asia/Shanghai daily (Saturday 17:00 UTC = Sunday 01:00 BJT triggers weekly full sweep)
+    - cron: "0 17 * * *"
+  workflow_dispatch:
+    inputs:
+      force_all:
+        description: Test all supported tracks even if upstream versions have not changed
+        type: boolean
+        default: false
+      tracks:
+        description: Optional comma-separated track filter (empty = all)
+        type: string
+        default: ""
+      dry_run:
+        description: Evaluate promotions and issues without opening PRs or creating GitHub issues
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  discover-and-plan:
+    name: Discover upstream candidates and plan runner matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      should_run: ${{ steps.plan.outputs.should_run }}
+      run_mode: ${{ steps.plan.outputs.run_mode }}
+      is_weekly_sweep: ${{ steps.plan.outputs.is_weekly_sweep }}
+      changed_count: ${{ steps.plan.outputs.changed_count }}
+      changed_tracks: ${{ steps.plan.outputs.changed_tracks }}
+      run_macos: ${{ steps.plan.outputs.run_macos }}
+      run_linux: ${{ steps.plan.outputs.run_linux }}
+      run_windows: ${{ steps.plan.outputs.run_windows }}
+      macos_runner_json: ${{ steps.plan.outputs.macos_runner_json }}
+      linux_runner_json: ${{ steps.plan.outputs.linux_runner_json }}
+      windows_runner_json: ${{ steps.plan.outputs.windows_runner_json }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Setup mise toolchain
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+
+      - name: Discover upstream candidates and check runner availability
+        id: plan
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          ENGINE_GATE_MACOS_RUNNER: ${{ vars.ENGINE_GATE_MACOS_RUNNER || vars.MACOS_SELF_HOSTED_RUNNER }}
+          ENGINE_GATE_LINUX_RUNNER: ${{ vars.ENGINE_GATE_LINUX_RUNNER }}
+          ENGINE_GATE_WINDOWS_RUNNER: ${{ vars.ENGINE_GATE_WINDOWS_RUNNER }}
+          INPUT_FORCE_ALL: ${{ inputs.force_all || false }}
+          INPUT_TRACKS: ${{ inputs.tracks || '' }}
+        run: |
+          set -euo pipefail
+          args=(
+            discover
+            --base engines/verified.json
+            --out-dir /tmp/engine-gate-plan
+            --workers 6
+            --github-output "$GITHUB_OUTPUT"
+          )
+          if [ "${INPUT_FORCE_ALL}" = "true" ]; then
+            args+=(--force-all)
+          fi
+          if [ -n "${INPUT_TRACKS}" ]; then
+            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
+            for t in "${track_arr[@]}"; do
+              t="$(echo "$t" | xargs)"
+              [ -n "$t" ] && args+=(--track "$t")
+            done
+          fi
+          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
+
+      - name: Upload frozen candidate manifest bundle
+        if: steps.plan.outputs.should_run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-candidate
+          path: /tmp/engine-gate-plan
+          retention-days: 7
+
+  gate-macos:
+    name: macOS arm64 (Metal) gate
+    needs: discover-and-plan
+    if: needs.discover-and-plan.outputs.should_run == 'true' && needs.discover-and-plan.outputs.run_macos == 'true'
+    runs-on: ${{ fromJSON(needs.discover-and-plan.outputs.macos_runner_json) }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Clean previous workspace artifacts
+        shell: bash
+        run: rm -rf .engine-gate-work
+
+      - name: Download frozen candidate bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: engine-gate-candidate
+          path: .engine-gate-work/plan
+
+      - name: Run pipelined macOS integration gate
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_MODE: ${{ needs.discover-and-plan.outputs.run_mode }}
+          INPUT_TRACKS: ${{ inputs.tracks || '' }}
+        run: |
+          set -euo pipefail
+          args=(
+            run-host
+            --base engines/verified.json
+            --candidate .engine-gate-work/plan/candidate.json
+            --out-dir .engine-gate-work/out
+            --prepare-workers 4
+            --retries 1
+            --allow-partial-exit
+          )
+          [ "${RUN_MODE}" = "full" ] && args+=(--force-all)
+          if [ -n "${INPUT_TRACKS}" ]; then
+            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
+            for t in "${track_arr[@]}"; do
+              t="$(echo "$t" | xargs)"
+              [ -n "$t" ] && args+=(--track "$t")
+            done
+          fi
+          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
+
+      - name: Upload macOS attestations and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-results-macos
+          path: .engine-gate-work/out
+          if-no-files-found: warn
+          retention-days: 7
+
+  gate-linux:
+    name: Linux x64 gate
+    needs: discover-and-plan
+    if: needs.discover-and-plan.outputs.should_run == 'true' && needs.discover-and-plan.outputs.run_linux == 'true'
+    runs-on: ${{ fromJSON(needs.discover-and-plan.outputs.linux_runner_json) }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Setup mise toolchain (GitHub-hosted fallback only)
+        if: needs.discover-and-plan.outputs.linux_runner_json == '"ubuntu-24.04"'
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+
+      - name: Clean previous workspace artifacts
+        shell: bash
+        run: rm -rf .engine-gate-work
+
+      - name: Download frozen candidate bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: engine-gate-candidate
+          path: .engine-gate-work/plan
+
+      - name: Run pipelined Linux integration gate
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_MODE: ${{ needs.discover-and-plan.outputs.run_mode }}
+          INPUT_TRACKS: ${{ inputs.tracks || '' }}
+        run: |
+          set -euo pipefail
+          args=(
+            run-host
+            --base engines/verified.json
+            --candidate .engine-gate-work/plan/candidate.json
+            --out-dir .engine-gate-work/out
+            --prepare-workers 4
+            --retries 1
+            --allow-partial-exit
+          )
+          [ "${RUN_MODE}" = "full" ] && args+=(--force-all)
+          if [ -n "${INPUT_TRACKS}" ]; then
+            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
+            for t in "${track_arr[@]}"; do
+              t="$(echo "$t" | xargs)"
+              [ -n "$t" ] && args+=(--track "$t")
+            done
+          fi
+          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
+
+      - name: Upload Linux attestations and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-results-linux
+          path: .engine-gate-work/out
+          if-no-files-found: warn
+          retention-days: 7
+
+  gate-windows:
+    name: Windows x64 (RTX) gate
+    needs: discover-and-plan
+    if: needs.discover-and-plan.outputs.should_run == 'true' && needs.discover-and-plan.outputs.run_windows == 'true'
+    runs-on: ${{ fromJSON(needs.discover-and-plan.outputs.windows_runner_json) }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Clean previous workspace artifacts
+        shell: pwsh
+        run: Remove-Item -Recurse -Force .engine-gate-work -ErrorAction SilentlyContinue
+
+      - name: Download frozen candidate bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: engine-gate-candidate
+          path: .engine-gate-work/plan
+
+      - name: Run pipelined Windows integration gate
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_MODE: ${{ needs.discover-and-plan.outputs.run_mode }}
+          INPUT_TRACKS: ${{ inputs.tracks || '' }}
+        run: |
+          $argsList = @(
+            "tools/engine_gate/pipeline.py", "run-host",
+            "--base", "engines/verified.json",
+            "--candidate", ".engine-gate-work/plan/candidate.json",
+            "--out-dir", ".engine-gate-work/out",
+            "--prepare-workers", "3",
+            "--retries", "1",
+            "--allow-partial-exit"
+          )
+          if ($env:RUN_MODE -eq "full") { $argsList += "--force-all" }
+          if ($env:INPUT_TRACKS) {
+            foreach ($t in ($env:INPUT_TRACKS -split ",")) {
+              $trimmed = $t.Trim()
+              if ($trimmed) { $argsList += @("--track", $trimmed) }
+            }
+          }
+          mise exec -- python @argsList
+
+      - name: Upload Windows attestations and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-results-windows
+          path: .engine-gate-work/out
+          if-no-files-found: warn
+          retention-days: 7
+
+  finalize-and-promote:
+    name: Promote verified upgrades and triage failures
+    needs: [discover-and-plan, gate-macos, gate-linux, gate-windows]
+    if: always() && needs.discover-and-plan.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup mise toolchain
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+
+      - name: Download candidate and all host gate results
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          path: /tmp/engine-gate-artifacts
+
+      - name: Promote verified upgrades, upsert PR, and file deduplicated issues
+        id: finalize
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=(
+            finalize
+            --base engines/verified.json
+            --candidate /tmp/engine-gate-artifacts/engine-gate-candidate/candidate.json
+            --out-dir /tmp/engine-gate-finalize
+            --write-manifest engines/verified.json
+            --open-pr
+            --report-issues
+            --report-auto-heal-issues
+            --repo "${GITHUB_REPOSITORY}"
+            --step-summary "${GITHUB_STEP_SUMMARY}"
+          )
+          for d in /tmp/engine-gate-artifacts/engine-gate-results-*; do
+            [ -d "$d/attestations" ] && args+=(--attestations "$d/attestations")
+            [ -d "$d/diagnostics" ] && args+=(--diagnostics "$d/diagnostics")
+          done
+          [ "${INPUT_DRY_RUN}" = "true" ] && args+=(--dry-run)
+          set +e
+          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
+          rc=$?
+          set -e
+          echo "finalize_exit=${rc}" >> "$GITHUB_OUTPUT"
+          if [ "${rc}" -eq 1 ]; then
+            exit 1
+          fi
+
+      - name: Upload finalize summary and heal plan
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-finalize
+          path: /tmp/engine-gate-finalize
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Surface AUTO_HEAL action required (exit 2)
+        if: steps.finalize.outputs.finalize_exit == '2'
+        shell: bash
+        run: |
+          echo "::warning::One or more engine tracks require InferYard adapter repair (AUTO_HEAL). Inspect heal-plan.md or the filed GitHub issue."
+          exit 1

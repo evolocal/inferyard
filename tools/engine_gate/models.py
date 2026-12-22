@@ -18,6 +18,7 @@ STATUS_PASS = "PASS"
 STATUS_FAIL = "FAIL"
 STATUS_SKIPPED_BUSY = "SKIPPED_BUSY"
 STATUS_SKIPPED_UNSUPPORTED = "SKIPPED_UNSUPPORTED"
+STATUS_SKIPPED_UNCHANGED = "SKIPPED_UNCHANGED"
 
 REQUIRED_STAGES: tuple[str, ...] = ("prepare", "start_health", "inference", "mini_benchmark", "teardown")
 VALID_ARTIFACT_ROLES: frozenset[str] = frozenset({"engine", "runtime", "wheel", "plugin", "source"})
@@ -418,6 +419,9 @@ class VerifiedCatalog:
 
     def all_releases(self) -> tuple[ReleaseSpec, ...]:
         return tuple(rel for fam in self.engines.values() for rel in fam.releases)
+
+    def find_track(self, track: str) -> ReleaseSpec | None:
+        return next((rel for rel in self.all_releases() if rel.track == track), None)
 
     def build_verification_digest(self, release: ReleaseSpec, build: BuildSpec) -> str:
         """Compute canonical verification digest binding all build artifacts, runtimes, source, and venv pins."""
