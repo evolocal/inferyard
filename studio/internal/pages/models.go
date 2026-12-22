@@ -82,7 +82,9 @@ type (
 		compareKey                                                                                                     modelEngineKey
 		compareOpen                                                                                                    bool
 		recommendedPage, installedPage, catalogPage                                                                    int
-		installedQuery, installedLastQuery, installedEngineFilter, installedEngineName, catalogQuery, catalogLastQuery string
+		suggestedDirsGen                                                                                               int
+		installedQuery, installedLastQuery, installedEngineFilter, installedEngineName, installedSourceFilter          string
+		catalogQuery, catalogLastQuery                                                                                 string
 	}
 	paginatedGridHeightState struct {
 		fullPageH, lastMeasuredW float32
@@ -366,7 +368,7 @@ func (s *viewState) engineFit() string {
 	return pick(chk == 0 && unv > 0, sum+" · "+mdlTRf("engine.fit.unverified_part", "count", strconv.Itoa(unv)), sum)
 }
 func (s *viewState) refreshAssetsAction() {
-	r1, r2 := func() { s.refreshing = true; _ = s.service.RefreshAssets(); _ = s.service.RefreshDevice() }, func() { go s.service.VerifyEngines(); go s.refresh(true) }
+	r1, r2 := func() { s.refreshing = true; s.modelLibrary.suggestedDirsGen++; _ = s.service.RefreshAssets(); _ = s.service.RefreshDevice() }, func() { go s.service.VerifyEngines(); go s.refresh(true) }
 	mdlWhen(!s.refreshing && !s.busy && s.service != nil, mdlDo(r1, r2))
 }
 func (s *viewState) localEngineAssetForCompat(eng core.EngineAsset) core.EngineAsset {
@@ -748,12 +750,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 			mdlMinRow(max(18, ty.Caption*1.55), 0, func() { mdlIfTip(mdlTxt(sumTxt, ty.Caption, 400, sc, mdlGrow0, sy.MaxLines(2)), sumTxt, ty.Caption) })
 		}
 		locPath := func() {
-			d := path.Dir(strings.TrimRight(strings.ReplaceAll(mdlTrim(m.Path), `\`, "/"), "/"))
-			b := path.Base(d)
-			lbl := pick(d != "" && d != "." && d != "/" && b != "" && b != "." && b != "/", trf("models.card.local_badge_dir", "dir", b), tr("models.card.local_file"))
-			var el ui.Element
-			row := rowOf(g.Atomic, mdlDo(func() { mdlIcon(remixicon.HardDrive, 13, c.FgTertiary) }, func() { el = secondaryCaption(lbl).Style(mdlOneLine).TruncateMiddle() }), mdlMin0, mdlFullW, sy.MinHeight(t.Control.SM))
-			tooltipOnParentIfCut(row, el, lbl, cmp.Or(mdlTrim(m.Path), lbl), ty.Caption)
+			s.renderInstalledModelSourceFooter(isRem, m)
 		}
 		benchBtn := mdlFn(!isRem && m.Available, func() {
 			rsn := pick(s.environmentMissing(), tr("shell.nav.new_task_hint.env_missing"), pick(s.busy, tr("models.action.blocked.busy"), pick(s.roundWorkActive(), tr("models.action.benchmark_blocked_hint"), "")))
@@ -925,17 +922,20 @@ func (s *viewState) renderInstalledEngineSelect(models []core.ModelAsset) {
 	renderEngineFilterSelect("installed-engine-select", fams, &ml.installedEngineFilter, func(string) { ml.installedEngineName, ml.installedPage = "", 0 })
 }
 func (s *viewState) filterInstalledModelsWithEngine(models []core.ModelAsset, query, fam, engName string) []core.ModelAsset {
-	fam, q := cmp.Or(mdlTrim(fam), "all"), strings.ToLower(mdlTrim(query))
-	if fam == "all" && q == "" {
+	fam, src, q := cmp.Or(mdlTrim(fam), "all"), s.modelLibrary.normalizeInstalledSourceFilter(), strings.ToLower(mdlTrim(query))
+	if fam == "all" && src == installedSourceAll && q == "" {
 		return models
 	}
 	engs, def := []mdlEng(nil), mdlCond(fam != "all", func() string { return uninstalledEngineBackend(fam, "", s.activeTargetIsDarwin()) })
 	mdlWhen(fam != "all", func() { engs, _ = s.resolveFilterEngines(fam, engName) })
 	return retainSlice(models, func(m mdlModel) bool {
+		if !installedModelMatchesSource(m, src) {
+			return false
+		}
 		if okM := fam == "all" || installedModelMatchesEngine(m, fam, def, engs); !okM || q == "" {
 			return okM
 		}
-		ps := []string{m.Name, modelLabel(m), m.Format, core.ModelFormatLabel(m.Format), m.Architecture, formatModelBrandArch(m.Architecture), inferModelQuantBadge(m.Name), m.Path}
+		ps := []string{m.Name, modelLabel(m), m.Format, core.ModelFormatLabel(m.Format), m.Architecture, formatModelBrandArch(m.Architecture), inferModelQuantBadge(m.Name), m.Path, modelSourceDisplayLabel(m)}
 		if e, ok := s.matchCatalogEntryForModel(m); ok {
 			ps = append(ps, e.Publisher, e.Parameters, e.Quantization, e.Summary, modelCatalogEngineLabel(e))
 		}
@@ -1293,7 +1293,7 @@ func (s *viewState) mutateExtraModelsRoot(dir string, rm bool) {
 	mdlWhen(mdlTrim(dir) != "" && s.service != nil, func() {
 		dir = mdlTrim(dir)
 		eq := func(r string) bool { return sameModelRoot(r, dir) }
-		apply := pick(rm, func() { s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, eq) }, func() { mdlAddIf(&s.registry.ModelRoots, !slices.ContainsFunc(s.registry.ModelRoots, eq), dir) })
+		apply := pick(rm, func() { s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, eq); s.modelLibrary.suggestedDirsGen++ }, func() { mdlAddIf(&s.registry.ModelRoots, !slices.ContainsFunc(s.registry.ModelRoots, eq), dir); s.modelLibrary.suggestedDirsGen++ })
 		act, toast, call := pick(rm, "remove-models-root", "add-models-root"), mdlTRf(pick(rm, "models.roots.toast.removed", "models.roots.toast.added"), "dir", dir), pick(rm, s.service.RemoveExtraModelsRoot, s.service.AddExtraModelsRoot)
 		run := func() (string, *mdlErr) {
 			v, err := call(dir)
@@ -1321,7 +1321,7 @@ func (s *viewState) modelStorageAndRootsView() {
 	t, prim := design.TokensOf(), emptyText(s.settings.Effective.ModelsRoot)
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	extra := slices.DeleteFunc(slices.Clone(s.registry.ModelRoots), func(d string) bool { return mdlTrim(prim) != "" && sameModelRoot(d, prim) })
-	free, sug := cmp.Or(mdlCond(s.registry.DiskFreeBytes != nil, func() string { return compactAssetBytes(*s.registry.DiskFreeBytes) }), "—"), mdlCond(s.service != nil, func() []core.SuggestedModelDir { return core.SuggestLocalModelDirs(s.registry.ModelRoots) })
+	free, sug := cmp.Or(mdlCond(s.registry.DiskFreeBytes != nil, func() string { return compactAssetBytes(*s.registry.DiskFreeBytes) }), "—"), s.suggestedDirsForView()
 	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(26), sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.Full), sy.Background(c.Sunken), sy.BorderWidth(1), sy.BorderColor(c.BorderSubtle)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
 	sumT, szH := mdlTRf("models.storage.summary", "used", compactAssetBytes(s.registry.TotalModelBytes), "free", free), sizeHeightTransition()
 	extFn := func() {
@@ -1334,7 +1334,8 @@ func (s *viewState) modelStorageAndRootsView() {
 	sugFn := func() {
 		secondaryCaption(tr("models.roots.suggested"))
 		for _, d := range sug {
-			mdlTip(sizedButton(mdlBO, mdlSM, "+ "+d.Label).Label(trf("models.roots.add_suggested_label", "label", d.Label)).Description(d.Path).Disabled(s.busy).OnClick(s.withNotify(func() { s.addExtraModelsRoot(d.Path) })), d.Path)
+			d := d
+			mdlTip(sizedButton(mdlBO, mdlSM, suggestedDirButtonText(d)).Label(trf("models.roots.add_suggested_label", "label", d.Label)).Description(d.Path).Disabled(s.busy).OnClick(s.withNotify(func() { s.addExtraModelsRoot(d.Path) })), d.Path)
 		}
 	}
 	vStack(g.Tight, func() {

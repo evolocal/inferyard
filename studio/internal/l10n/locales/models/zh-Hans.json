@@ -251,5 +251,15 @@
   "models.catalog.spot.download_size": "下载模型 {size}",
   "models.catalog.engine.switch": "切换版本",
   "models.back.benchmarks": "返回测评",
-  "models.back.services": "返回服务"
+  "models.back.services": "返回服务",
+  "models.source.label": "按来源筛选",
+  "models.source.all": "全部来源",
+  "models.source.managed": "InferYard",
+  "models.source.external_all": "全部外部目录",
+  "models.source.external_other": "其他外部目录",
+  "models.source.readonly_badge": "只读",
+  "models.source.no_matches": "当前来源筛选下没有已安装模型",
+  "models.external_services.summary": "检测到本机运行中的外部服务：{summary}",
+  "models.external_services.item": "{name}（{count} 个模型）",
+  "models.external_services.view": "前往服务"
 }

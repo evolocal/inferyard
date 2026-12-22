@@ -100,5 +100,18 @@
   "engine.wizard.submit_visible": "Generate & Register Engine",
   "engine.wizard.toast.registered": "Local engine generated and registered",
   "engine.wizard.working_dir": "Working Directory (Optional)",
-  "engine.wizard.working_dir_desc": "Leave blank to use the executable directory."
+  "engine.wizard.working_dir_desc": "Leave blank to use the executable directory.",
+  "engines.discovered.heading": "Detected on This Machine",
+  "engines.discovered.link": "Link",
+  "engines.discovered.link_label": "Link local engine · {label}",
+  "engines.discovered.refresh": "Rescan local engines",
+  "engines.external_apps.heading": "External Inference Apps",
+  "engines.external_apps.running": "Running",
+  "engines.external_apps.installed": "Installed",
+  "engines.external_apps.models_count": "{count} models",
+  "engines.external_apps.view_service": "View Service",
+  "engines.external_apps.mount_dir": "Mount Models",
+  "engines.external_apps.mount_dir_count": "Mount Models ({count})",
+  "engines.external_apps.view_models": "View Models",
+  "engines.external_apps.mounted": "Model directory mounted"
 }

@@ -102,7 +102,7 @@ func resolveStrataOrPolyWithMode(opts PolystrataResolveOptions, isStrata bool) (
 	if cfgFile := selectPolystrataConfig(opts.ModelInput); cfgFile != "" {
 		return resolveExistingStrataOrPolyJSON(opts, cfgFile, system, includeVision, isStrata)
 	}
-	if fileio.IsRegularFile(opts.ModelInput) && lowerSuffix(opts.ModelInput) == ".gguf" {
+	if fileio.IsRegularFile(opts.ModelInput) && config.IsGGUFPath(opts.ModelInput) {
 		return resolveDirectStrataOrPolyGGUF(opts, system, port, isStrata)
 	}
 	if fileio.IsDir(opts.ModelInput) || (fileio.IsRegularFile(opts.ModelInput) && lowerSuffix(opts.ModelInput) == ".strata") {
@@ -131,7 +131,7 @@ func resolveExistingStrataOrPolyJSON(opts PolystrataResolveOptions, configFile, 
 		return strataErr("polystrata_model_unsupported")
 	}
 	isPoly := !isStrata && isPolyConfig(payload)
-	if isPoly && fileio.IsRegularFile(modelAsset) && lowerSuffix(modelAsset) == ".gguf" {
+	if isPoly && fileio.IsRegularFile(modelAsset) && config.IsGGUFPath(modelAsset) {
 		if md, rErr := config.ReadGGUFMetadata(modelAsset); rErr != nil {
 			return strataErr("invalid_input")
 		} else if !config.PolystrataSupportedGGUFArchs[strVal(md["general.architecture"])] {
@@ -536,7 +536,7 @@ func raiseContextForTarget(baseCtx int, targetTokens *int, modelPath string) int
 		return baseCtx
 	}
 	needed, modelCtx := min(*targetTokens, MaxGenerationTokens), 0
-	if fileio.IsRegularFile(modelPath) && lowerSuffix(modelPath) == ".gguf" {
+	if fileio.IsRegularFile(modelPath) && config.IsGGUFPath(modelPath) {
 		if md, err := config.ReadGGUFMetadata(modelPath); err == nil {
 			modelCtx = int(ggufMaxContext(md))
 		}

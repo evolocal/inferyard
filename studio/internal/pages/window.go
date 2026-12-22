@@ -1476,7 +1476,7 @@ func (s *viewState) applyRefreshNodeAndProgress(b refreshBatch, mask refreshMask
 	s.applyEnvironmentState(b.envState)
 }
 func (s *viewState) pageNeedsDiscovery() bool {
-	return slices.Contains([]string{"services", "benchmarks", "chat"}, canonicalPageID(s.selected))
+	return slices.Contains([]string{"services", "benchmarks", "chat", "models", "engines"}, canonicalPageID(s.selected))
 }
 func (s *viewState) syncDiscoveryForReadyCLI(ready core.Readiness) {
 	emitIf(emptyText(ready.CLI.Path)+"|"+emptyText(ready.CLI.Version)+"|"+ready.CLI.Status != s.discoveryCLI, func() {

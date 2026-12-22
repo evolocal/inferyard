@@ -236,8 +236,13 @@ func candModelKind(modelPath string) (string, error) {
 	if err == nil && info.IsDir() {
 		return "directory", nil
 	}
-	if k := map[string]string{".gguf": "gguf", ".strata": "strata", ".ninfer": "ninfer"}[lowerSuffix(modelPath)]; err == nil && info.Mode().IsRegular() && k != "" {
-		return k, nil
+	if err == nil && info.Mode().IsRegular() {
+		if k := map[string]string{".gguf": "gguf", ".strata": "strata", ".ninfer": "ninfer"}[lowerSuffix(modelPath)]; k != "" {
+			return k, nil
+		}
+		if config.HasGGUFMagic(modelPath) {
+			return "gguf", nil
+		}
 	}
 	return "", provisioning.NewPrepError("local_engine_model_unreadable", 2, nil)
 }
@@ -379,7 +384,7 @@ func candQwen4PreparedReasoningMode(modelInput string) string {
 }
 
 func candReadModelTemplate(modelPath, fallbackTokenizer string) (string, []byte, error) {
-	if fileio.IsRegularFile(modelPath) && lowerSuffix(modelPath) == ".gguf" {
+	if fileio.IsRegularFile(modelPath) && config.IsGGUFPath(modelPath) {
 		md, raw, err := candReadGGUFTemplate(modelPath)
 		if err != nil {
 			return "", nil, err

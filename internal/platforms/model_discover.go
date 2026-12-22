@@ -440,8 +440,22 @@ func DiscoverModels(ctx context.Context, roots []string, modelPath string) ([]ma
 		}
 	} else {
 		found := map[string]bool{}
+		ollamaNames := map[string]string{}
 		for _, root := range roots {
+			isOllama := IsOllamaModelsDir(root)
+			if isOllama {
+				for _, cand := range DiscoverOllamaModels(ctx, root) {
+					found[cand.BlobPath] = true
+					ollamaNames[safeResolveText(cand.BlobPath)] = cand.DisplayName
+				}
+			}
 			_ = walkBounded(ctx, root, ModelScanDepth, func(w walkedDir) error {
+				if isOllama {
+					base := pathBaseName(w.currentDir)
+					if base == "manifests" || base == "blobs" {
+						return nil
+					}
+				}
 				for _, ent := range w.files {
 					if strings.HasSuffix(strings.ToLower(ent.Name()), ".gguf") {
 						if cand := evidence.JoinRaw(w.currentDir, ent.Name()); !IsPolystrataAuxiliaryGGUF(cand) {
@@ -456,6 +470,13 @@ func DiscoverModels(ctx context.Context, roots []string, modelPath string) ([]ma
 			}
 		}
 		paths = slices.Sorted(maps.Keys(found))
+		out := mapSlice(inspectGGUFEntriesDetailedCtx(ctx, paths, true), func(e ggufInspectedEntry) map[string]any {
+			if dn, ok := ollamaNames[safeResolveText(asString(e.info["path"]))]; ok && dn != "" {
+				e.info["name"] = dn
+			}
+			return e.info
+		})
+		return out, nil
 	}
 	return mapSlice(inspectGGUFEntriesDetailedCtx(ctx, paths, modelPath == ""), func(e ggufInspectedEntry) map[string]any { return e.info }), nil
 }

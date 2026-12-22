@@ -392,3 +392,35 @@ func IsSecondarySplitGGUFMetadata(metadata map[string]any) bool {
 	sn, okN := asInt64(metadata["split.no"])
 	return okC && sc > 1 && okN && sn > 0
 }
+
+// HasGGUFMagic reports whether path resolves to a readable regular file starting with a GGUF v2/v3 header.
+func HasGGUFMagic(path string) bool {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return false
+	}
+	info, err := os.Stat(p)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 8 {
+		return false
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var hdr [8]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil || string(hdr[:4]) != "GGUF" {
+		return false
+	}
+	ver := binary.LittleEndian.Uint32(hdr[4:8])
+	return ver == 2 || ver == 3
+}
+
+// IsGGUFPath reports whether raw either carries a .gguf suffix or points to a valid GGUF file on disk
+// (such as an Ollama content-addressed sha256-* blob).
+func IsGGUFPath(raw string) bool {
+	if pathSuffixLower(raw, false) == ".gguf" {
+		return true
+	}
+	return HasGGUFMagic(raw)
+}

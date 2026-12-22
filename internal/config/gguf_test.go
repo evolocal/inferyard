@@ -217,3 +217,56 @@ func TestGGUFHasTensor(t *testing.T) {
 		t.Fatalf("canceled err = %v", err)
 	}
 }
+
+func TestHasGGUFMagicAndIsGGUFPath(t *testing.T) {
+	tmp := t.TempDir()
+	blob := filepath.Join(tmp, "sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err := os.WriteFile(blob, buildSyntheticGGUF(t, 3, 12, []ggufKV{
+		{"general.architecture", 8, "qwen3"},
+	}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !HasGGUFMagic(blob) || !IsGGUFPath(blob) {
+		t.Fatalf("expected Ollama GGUF blob without .gguf suffix to pass HasGGUFMagic and IsGGUFPath")
+	}
+
+	plain := filepath.Join(tmp, "sha256-not-gguf")
+	if err := os.WriteFile(plain, []byte("plain text not gguf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if HasGGUFMagic(plain) || IsGGUFPath(plain) {
+		t.Fatalf("expected non-GGUF extensionless file to fail GGUF check")
+	}
+	if !IsGGUFPath(filepath.Join(tmp, "future.gguf")) {
+		t.Fatalf("expected .gguf suffix to pass IsGGUFPath even before file creation")
+	}
+
+	cfg := map[string]any{
+		"definition": LocalConfigDefinition,
+		"model": map[string]any{
+			"kind":       "gguf",
+			"local_path": blob,
+		},
+		"engine": map[string]any{
+			"adapter":     LocalAdapter,
+			"family":      "llama-cpp",
+			"backend":     "metal",
+			"environment": map[string]any{},
+		},
+		"endpoint": map[string]any{},
+		"conditions": map[string]any{
+			"model_loaded": true,
+			"context_size": int64(4096),
+		},
+		"generation": map[string]any{
+			"max_tokens": int64(256),
+		},
+	}
+	if err := validateLocalConfig(cfg); err != nil {
+		t.Fatalf("validateLocalConfig rejected valid Ollama GGUF blob: %v", err)
+	}
+	cfg["model"].(map[string]any)["local_path"] = plain
+	if err := validateLocalConfig(cfg); err == nil {
+		t.Fatalf("validateLocalConfig should reject non-GGUF extensionless file")
+	}
+}

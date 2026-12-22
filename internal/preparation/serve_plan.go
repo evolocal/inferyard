@@ -282,7 +282,7 @@ func checkGGUFContext(ctx context.Context, model string, contextSize int, capLim
 }
 
 func validateGGUFServeModel(ctx context.Context, rawPath, model string, contextSize int) (string, []string, error) {
-	if !fileio.IsRegularFile(model) || lowerSuffix(model) != ".gguf" {
+	if !fileio.IsRegularFile(model) || !config.IsGGUFPath(model) {
 		return "", nil, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	if rawPath != "" {
@@ -418,7 +418,7 @@ func prepareStrataModel(
 	if err != nil {
 		return "", "", "", "", err
 	}
-	if fileio.IsRegularFile(resolved.ModelAsset) && lowerSuffix(resolved.ModelAsset) == ".gguf" {
+	if fileio.IsRegularFile(resolved.ModelAsset) && config.IsGGUFPath(resolved.ModelAsset) {
 		if _, err := checkGGUFContext(ctx, resolved.ModelAsset, contextSize, declCtx); err != nil {
 			return "", "", "", "", err
 		}
@@ -440,7 +440,7 @@ func prepareStrataModel(
 		}
 	}
 	modelKind = "strata_pack"
-	if fileio.IsRegularFile(model) && lowerSuffix(model) == ".gguf" {
+	if fileio.IsRegularFile(model) && config.IsGGUFPath(model) {
 		modelKind = "gguf"
 	}
 	cfgPath = resolved.ConfigPath

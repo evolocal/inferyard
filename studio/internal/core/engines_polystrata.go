@@ -1159,7 +1159,8 @@ func isProtectedPolystrataContainer(canonDir string, managedDataDirs []string) b
 }
 func planPolystrataModelDelete(u UserSettings, paths *BoundPaths, wsEnginesRoot string, input polystrataModelDeleteInput) (polystrataModelDeletePlan, *ApiError) {
 	resultsRoot, scope := derivedResultsRoot(u, paths), polystrataManagedScopeFor(u, paths, wsEnginesRoot)
-	if !isManagedPolystrataModelDeletable(input.rawCfgPath, input.canonCfgPath, scope, resultsRoot) {
+	roModelRoots := readOnlyModelRoots(u, paths)
+	if !isManagedPolystrataModelDeletable(input.rawCfgPath, input.canonCfgPath, scope, resultsRoot) || isReadOnlyModelPath(input.rawCfgPath, input.canonCfgPath, u, paths) {
 		return polystrataModelDeletePlan{}, errAssetNotDeletable()
 	} else if cfgInfo, err := os.Lstat(input.canonCfgPath); err != nil || !cfgInfo.Mode().IsRegular() || isSealedEvidenceMarker(filepath.Base(input.canonCfgPath)) {
 		return polystrataModelDeletePlan{}, pick(err != nil && os.IsNotExist(err), Err("not_found"), errAssetNotDeletable())
@@ -1181,7 +1182,7 @@ func planPolystrataModelDelete(u UserSettings, paths *BoundPaths, wsEnginesRoot 
 	}
 	modelRoots, prot := activeModelRoots(u, paths), collectOtherPolystrataProtectedRefs(u, paths, wsEnginesRoot, input.canonCfgPath)
 	addNonStrataProtectedRefs(&prot, input.models, modelRoots, scope.dataDirs)
-	protectedPaths, symlinkRefs, inManagedInstall := registeredInstallationProtectedPaths(u, paths, wsEnginesRoot), collectModelSymlinkRefs(uniqueCleanPaths(append(slices.Clone(modelRoots), scope.dataDirs...))), pathStrictlyInsideAnySameFS(input.canonCfgPath, scope.installDirs)
+	protectedPaths, symlinkRefs, inManagedInstall := append(registeredInstallationProtectedPaths(u, paths, wsEnginesRoot), roModelRoots...), collectModelSymlinkRefs(uniqueCleanPaths(append(slices.Clone(modelRoots), scope.dataDirs...))), pathStrictlyInsideAnySameFS(input.canonCfgPath, scope.installDirs)
 	plan := polystrataModelDeletePlan{configPath: input.canonCfgPath, dataDirs: scope.dataDirs, protectedPaths: append(slices.Clone(protectedPaths), prot.dirs...)}
 	targets := append(slices.Clone(targetDirs), make([]string, len(targetFiles))...)
 	for i, f := range targetFiles {
@@ -1191,7 +1192,7 @@ func planPolystrataModelDelete(u UserSettings, paths *BoundPaths, wsEnginesRoot 
 		isDir := i < len(targetDirs)
 		if anyDirContains(plan.dirs, p) || (isDir && isProtectedPolystrataContainer(p, scope.dataDirs)) {
 			continue
-		} else if !pathStrictlyInsideAnySameFS(p, scope.dataDirs) {
+		} else if !pathStrictlyInsideAnySameFS(p, scope.dataDirs) || targetOverlapsReadOnlyRoots(p, isDir, roModelRoots) {
 			plan.preservedExternal = plan.preservedExternal || !(isDir && len(targetFiles) == 0 && len(targetDirs) == 1 && sameFileOrPath(p, cfgDir) && inManagedInstall)
 		} else if pick(isDir, prot.touchesDir, prot.touchesFile)(p) || slices.ContainsFunc(protectedPaths, func(pp string) bool { return pick(isDir, touchesSameOrWithin, sameFileOrPath)(p, pp) }) || isTargetReferencedByOtherModelSymlink(p, p, isDir, symlinkRefs) {
 			plan.preservedShared = true

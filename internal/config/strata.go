@@ -426,7 +426,7 @@ func ValidateQwen4Assets(payload map[string]any, modelAsset string, bases []stri
 		if err := validateQwen4Experts(payload, modelAsset, nil); err != nil {
 			return err
 		}
-	case suffix == ".gguf" && fileio.IsRegularFile(modelAsset):
+	case (suffix == ".gguf" || HasGGUFMagic(modelAsset)) && fileio.IsRegularFile(modelAsset):
 		md, err := ReadGGUFMetadata(modelAsset, "qwen4exp.strata_experts", "qwen4exp.strata_tier")
 		if err != nil {
 			return newPreparationError("invalid_input")
