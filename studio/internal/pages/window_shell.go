@@ -217,6 +217,7 @@ func (s *viewState) navigateToNow(page, detail string) {
 	s.pendingDestructive, s.pendingModelDownload, s.selected, s.detailID, s.promptPage = destructiveRequest{}, nil, resolved, detail, resolved
 	s.recordFeedbackEventForNode(s.requestedNodeID(), "nav", resolved)
 	s.rememberPageForWorkspace(resolved)
+	s.refreshVisibleMagpieStatus()
 	emitIf(!s.isHeadlessView() && s.loaded && s.service != nil && !s.discoveryLoaded && !s.discovering && s.pageNeedsDiscovery(), func() { s.syncDiscoveryForReadyCLI(s.ready) })
 }
 func (s *viewState) navigateTo(page, detail string) {

@@ -70,33 +70,6 @@ type (
 		Family, EnginePath, Name, Distribution, Variant, Platform string
 		CheckLocalFS                                              bool
 	}
-	MagpieStatus struct {
-		Installed              bool   `json:"installed"`
-		Running                bool   `json:"running"`
-		Version                string `json:"version,omitempty"`
-		Port                   int    `json:"port"`
-		ProviderConfigured     bool   `json:"provider_configured"`
-		ProviderEnabled        bool   `json:"provider_enabled"`
-		ProviderChatURL        string `json:"provider_chat_url,omitempty"`
-		ProviderURLMatches     bool   `json:"provider_url_matches"`
-		ProviderCurrentExposed bool   `json:"provider_current_exposed"`
-		GatewayBaseURL         string `json:"gateway_base_url"`
-		GatewayRunning         bool   `json:"gateway_running"`
-		GatewayError           string `json:"gateway_error,omitempty"`
-		ImportDeepLink         string `json:"import_deep_link"`
-		CLICommand             string `json:"cli_command"`
-	}
-	magpieProbeDeps struct {
-		goos, gatewayBaseURL, gatewayError string
-		gatewayRunning                     bool
-		getenv                             func(string) string
-		userHomeDir                        func() (string, error)
-		readFile                           func(string) ([]byte, error)
-		stat                               func(string) (os.FileInfo, error)
-		lookPath                           func(string) (string, error)
-		httpClient                         *http.Client
-		helloURL                           func(port int) string
-	}
 	WizardRequest struct {
 		PreflightPath string `json:"preflight_path,omitempty"`
 		ModelName     string `json:"model_name,omitempty"`
@@ -168,8 +141,7 @@ const (
 	StepPending, StepRunning, StepDone, StepFailed, StepSkipped                       SetupStepStatus  = "pending", "running", "done", "failed", "skipped"
 	HFEndpointSourceMirrorSetting, HFEndpointSourceEnv, HFEndpointSourceDefaultMirror                  = "mirror_setting", "env", "default_mirror"
 	HFEndpointSourceOfficialSetting, StarterRecommendationDefinition, uvRelease                        = "official_setting", "starter-recommendation.v1", "0.13.6"
-	MagpieProviderID, MagpieProviderName, MagpieProjectWebsiteURL, MagpieWebsiteURL                    = "inferyard", "InferYard", "https://github.com/evolocal/inferyard", "https://usemagpie.ai"
-	MagpieProviderIconURL, defaultHFMirrorProbeTimeout, qwen4MinLlamaBuild                             = "https://raw.githubusercontent.com/evolocal/inferyard/3576eaefc7f728c259cf9262e10a6177f546da52/assets/logo-icon.svg", 8 * time.Second, 12969
+	defaultHFMirrorProbeTimeout, qwen4MinLlamaBuild                                                    = 8 * time.Second, 12969
 )
 
 var (
@@ -196,7 +168,6 @@ var (
 	llamaReportedBuildPattern    = regexp.MustCompile(`(?i)\bbuild\s+(\d{4,})\b`)
 	embeddedSemverTokenPattern   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])v?(\d+\.\d+(?:\.\d+)?)(?:[^0-9]|$)`)
 	polystrataSupportedGGUFArchs = []string{"qwen35moe", "gemma4", "lfm2moe", "flint", "glm5-next", "glm5next", "deepseek4", "kolibri1", "clover_moe"}
-	magpieProbeHTTPClient        = &http.Client{Timeout: 600 * time.Millisecond, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	envName, fixedReason         = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`), regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 	wizardSpecs                  = map[string][2]string{
 		"init": {"--out", "--out"}, "model acquire": {"--source --out --token-env --timeout-seconds", "--source --out"},
@@ -845,92 +816,6 @@ func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 	}
 }
 
-func MagpieImportDeepLink(gw string) string {
-	return "magpie://import?" + url.Values{"id": {MagpieProviderID}, "name": {MagpieProviderName}, "chat": {defaultGatewayBaseURL(gw)}, "models": {LocalGatewayCurrentModel}, "icon": {MagpieProviderIconURL}, "website": {MagpieProjectWebsiteURL}}.Encode()
-}
-func MagpieCLICommand(gw string) string {
-	return fmt.Sprintf("magpie import %q", MagpieImportDeepLink(gw))
-}
-func (s *Service) DetectMagpie(ctx context.Context) MagpieStatus {
-	deps := magpieProbeDeps{goos: runtime.GOOS, getenv: os.Getenv, userHomeDir: os.UserHomeDir, readFile: os.ReadFile, stat: os.Stat, lookPath: exec.LookPath, httpClient: magpieProbeHTTPClient, helloURL: func(port int) string { return fmt.Sprintf("http://127.0.0.1:%d/api/hello", port) }}
-	if s != nil {
-		gw := s.GatewayStatus()
-		deps.gatewayBaseURL, deps.gatewayRunning, deps.gatewayError = gw.BaseURL, gw.Running, strings.TrimSpace(gw.Error)
-	}
-	return detectMagpieWithDeps(ctx, deps)
-}
-func DetectMagpie(ctx context.Context) MagpieStatus { return (*Service)(nil).DetectMagpie(ctx) }
-func detectMagpieWithDeps(ctx context.Context, deps magpieProbeDeps) MagpieStatus {
-	ctx, gwErr := normalizeProgressCtx(ctx), strings.TrimSpace(deps.gatewayError)
-	st := MagpieStatus{Port: 3425, GatewayRunning: gwErr == "" && deps.gatewayRunning, GatewayError: gwErr}
-	if gwErr == "" {
-		st.GatewayBaseURL = defaultGatewayBaseURL(deps.gatewayBaseURL)
-		st.ImportDeepLink, st.CLICommand = MagpieImportDeepLink(st.GatewayBaseURL), MagpieCLICommand(st.GatewayBaseURL)
-	}
-	home, xdg, settingsExists := "", "", false
-	if deps.userHomeDir != nil {
-		h, _ := deps.userHomeDir()
-		home = strings.TrimSpace(h)
-	}
-	if deps.getenv != nil {
-		xdg = strings.TrimSpace(deps.getenv("XDG_CONFIG_HOME"))
-	}
-	settingsPath := pickStr(xdg != "", filepath.Join(xdg, "magpie", "settings.json"), pickStr(home != "", filepath.Join(home, ".config", "magpie", "settings.json"), ""))
-	if settingsPath != "" && deps.readFile != nil {
-		if raw, err := deps.readFile(settingsPath); err == nil {
-			settingsExists = true
-			var cfg struct{ Port int }
-			if json.Unmarshal(raw, &cfg) == nil && cfg.Port >= 1 && cfg.Port <= 65535 {
-				st.Port = cfg.Port
-			}
-		}
-		if raw, err := deps.readFile(filepath.Join(filepath.Dir(settingsPath), "providers.json")); err == nil {
-			type prov struct {
-				ID, Chat      string
-				Off, NoModels bool
-				Models        []string
-			}
-			var w struct{ Providers []prov }
-			var list []prov
-			if json.Unmarshal(raw, &w) != nil || w.Providers == nil {
-				_ = json.Unmarshal(raw, &list)
-			} else {
-				list = w.Providers
-			}
-			if i := slices.IndexFunc(list, func(p prov) bool { return strings.EqualFold(strings.TrimSpace(p.ID), MagpieProviderID) }); i >= 0 {
-				p, normGW := list[i], normalizeGatewayBaseURL(st.GatewayBaseURL)
-				st.ProviderConfigured, st.ProviderEnabled, st.ProviderChatURL = true, !p.Off, strings.TrimSpace(p.Chat)
-				st.ProviderURLMatches = gwErr == "" && normGW != "" && normalizeGatewayBaseURL(st.ProviderChatURL) == normGW
-				st.ProviderCurrentExposed = !p.NoModels && (len(p.Models) == 0 || slices.ContainsFunc(p.Models, func(m string) bool { return strings.TrimSpace(m) == LocalGatewayCurrentModel }))
-			}
-		}
-	}
-	endpoint, client := pick(deps.helloURL != nil, deps.helloURL, func(p int) string { return fmt.Sprintf("http://127.0.0.1:%d/api/hello", p) })(st.Port), magpieProbeHTTPClient
-	if deps.httpClient != nil {
-		c := *deps.httpClient
-		c.Timeout, c.CheckRedirect = min(cmp.Or(c.Timeout, 600*time.Millisecond), 600*time.Millisecond), magpieProbeHTTPClient.CheckRedirect
-		client = &c
-	}
-	pCtx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
-	defer cancel()
-	if code, body, err := httpGetBounded(pCtx, client, endpoint, "application/json", "", 64*1024); err == nil && code == http.StatusOK {
-		var p struct{ Name, Version string }
-		if json.Unmarshal(body, &p) == nil && strings.TrimSpace(p.Name) == "magpie" {
-			st.Installed, st.Running, st.Version = true, true, strings.TrimSpace(p.Version)
-			return st
-		}
-	}
-	has := func(p string) bool { _, err := deps.stat(p); return err == nil }
-	st.Installed = st.ProviderConfigured || settingsExists || (deps.stat != nil && settingsPath != "" && has(settingsPath))
-	if !st.Installed && deps.lookPath != nil {
-		_, err := deps.lookPath("magpie")
-		st.Installed = err == nil
-	}
-	if !st.Installed && deps.goos == "darwin" && deps.stat != nil {
-		st.Installed = slices.ContainsFunc(append([]string{"/Applications/magpie.app", "/Applications/Magpie.app"}, pick(home != "", []string{filepath.Join(home, "Applications", "magpie.app"), filepath.Join(home, "Applications", "Magpie.app")}, nil)...), has)
-	}
-	return st
-}
 func ParseStarterRecommendation(snapshot json.RawMessage) (StarterRecommendation, bool) {
 	var w struct {
 		StarterRecommendation json.RawMessage `json:"starter_recommendation"`

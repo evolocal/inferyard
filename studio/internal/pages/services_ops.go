@@ -37,11 +37,6 @@ type (
 		engine  core.EngineState
 		gateway core.GatewayStatus
 	}
-	magpieConnectState struct {
-		detecting, dialogOpen, openFailed bool
-		seq                               uint64
-		lastStatus                        core.MagpieStatus
-	}
 	serviceUsageDrawerState struct {
 		open, external, testing     bool
 		baseURL, model, engine, tab string
@@ -117,7 +112,6 @@ func (s *viewState) filterActiveExitNotices(ns []svcEN) []svcEN {
 func (s *viewState) effectiveExitedNotices() []core.ServiceExitNotice {
 	return s.filterActiveExitNotices(s.activeRuntimeSlice().ExitNotices)
 }
-func (s *viewState) startMagpieConnect() { s.probeMagpieStatus(true) }
 func (s *viewState) copyUsageText(t string) {
 	s.copyToClipboardKeys(t, "services.usage.toast.copied", "services.usage.toast.copy_failed")
 }
@@ -446,39 +440,6 @@ func (s *viewState) setCurrentGatewayTarget(tk string) {
 		s.enqueueStatusToast(l10n.TR("services.magpie.toast.current_updated"))
 	})
 }
-func (s *viewState) effectiveMagpieGatewayURL(st core.MagpieStatus) string {
-	gw := s.gatewayStatusSnapshot()
-	return pick(trim(st.GatewayError) != "" || trim(gw.Error) != "", "", cmp.Or(trim(st.GatewayBaseURL), trim(gw.BaseURL), svcFmt("http://127.0.0.1:%d/v1", core.LocalGatewayDefaultPort)))
-}
-func (s *viewState) probeMagpieStatus(open bool) {
-	if mp := &s.magpie; !mp.detecting {
-		mp.detecting, mp.openFailed, mp.seq = true, false, mp.seq+1
-		seq, det := mp.seq, s.detectMagpieFn
-		callIf(det == nil && s.service != nil, func() { det = s.service.DetectMagpie })
-		callIf(det == nil, func() { det = core.DetectMagpie })
-		runAsyncUI(s, s.ctx, det, func(st core.MagpieStatus) {
-			callIf(mp.seq == seq, func() { mp.detecting, mp.lastStatus, mp.dialogOpen = false, st, mp.dialogOpen || open })
-		})
-	}
-}
-func (s *viewState) svcOpenMagpie(rawURL, okK, errK string, track bool) func() {
-	return func() {
-		raw := trim(rawURL)
-		if u, err := url.Parse(raw); err != nil || (u.Scheme != "magpie" && (u.Scheme != "https" || u.Host == "")) {
-			return
-		}
-		done := func(err error) {
-			setIf(&s.magpie.openFailed, track, err != nil)
-			pick(err != nil, s.enqueueErrorToast, s.enqueueStatusToast)(l10n.TR(pick(err != nil, errK, okK)))
-			s.notify()
-		}
-		svcIf(s.openExternalFn != nil, func() { done(s.openExternalFn(raw)) }, func() { ui.Current().OpenURLThen(raw, done) })
-	}
-}
-func (s *viewState) renderMagpieConnectTrigger(kp, lbl string) {
-	bo, st := design.ButtonOutline, s.act(s.startMagpieConnect)
-	svcIf(s.magpie.detecting && !s.magpie.dialogOpen, func() { secondaryActionButton(lbl, true).Key(kp + "-busy").Style(svcNoShr).Disabled(true) }, func() { leadingIconButton(bo, magpieBrandIcon, lbl).Key(kp).Style(svcNoShr).OnClick(st) })
-}
 func (s *viewState) serviceCopyRow(rk, lbl, val, hint, bk, tip, aria string, sz float32, lc sy.Color, onCopy func()) {
 	t := design.TokensOf()
 	g, c, ty, m := t.Space.Rel, t.Color, t.Type, sy.Font("monospace")
@@ -488,58 +449,6 @@ func (s *viewState) serviceCopyRow(rk, lbl, val, hint, bk, tip, aria string, sz 
 		callIf(aria != "", func() { b.Label(aria) })
 	}
 	svcV(g.Atomic, func() { svcH(g.Tight, func() { vGrow(g.Atomic, txtCol) }, btnFn) }, svcFn(hint != "", func() { prettyText(hint).Style(sy.TextColor(c.FgSecondary), sy.FontSize(ty.Caption)) })).Key(rk)
-}
-func (s *viewState) magpieConnectDialog() {
-	title := tr("services.magpie.dialog.title")
-	studioDialogWidth(&s.magpie.dialogOpen, design.DialogOptions{Label: title}, currentTheme().Space(132), func(panel ui.Element) {
-		panel.Key("magpie-connect-dialog")
-		t, st := design.TokensOf(), s.magpie.lastStatus
-		g, in, c, ty, sc := t.Space.Rel, t.Space.Inset, t.Color, t.Type, design.StateScale(svcSS)
-		gwErr, hasM, gwURL := trim(st.GatewayError), st.Installed || st.Running, s.effectiveMagpieGatewayURL(st)
-		ready, badU := gwErr == "" && st.ProviderConfigured && st.ProviderEnabled && st.ProviderURLMatches && st.ProviderCurrentExposed, st.ProviderConfigured && (!st.ProviderURLMatches || !st.ProviderCurrentExposed)
-		impLink, cliCmd := pick(gwErr == "" && gwURL != "", cmp.Or(trim(st.ImportDeepLink), core.MagpieImportDeepLink(gwURL)), ""), pick(gwErr == "" && gwURL != "", cmp.Or(trim(st.CLICommand), core.MagpieCLICommand(gwURL)), "")
-		bk := pick(gwErr != "", "services.magpie.status.gateway_unavailable", pick(!hasM, "services.magpie.status.not_found", pick(ready, "services.magpie.status.ready", pick(st.ProviderConfigured && !st.ProviderEnabled, "services.magpie.status.provider_disabled", pick(badU, "services.magpie.status.needs_update", "services.magpie.status.needs_connect")))))
-		sk := pick(gwErr != "", "services.magpie.step2.gateway_unavailable", pick(!hasM, "services.magpie.step2.after_download", pick(ready, "services.magpie.step2.ready", pick(st.ProviderConfigured && !st.ProviderEnabled, "services.magpie.step2.disabled", pick(badU, pick(!st.ProviderURLMatches, "services.magpie.step2.update", "services.magpie.step2.missing_current"), "services.magpie.step2.connect")))))
-		skK, icoA, rLbl, rAct, det := pick(gwErr != "" || !hasM || (st.ProviderConfigured && !ready), svcSW, pick(ready, svcSS, svcSI)), sy.Of(sy.Width(20), sy.Height(20), svcNoShr, sy.TextColor(c.FgPrimary)), tr("services.magpie.action.recheck"), s.act(func() { s.probeMagpieStatus(false) }), s.magpie.detecting
-		icoFn, titF, recF := func() { ui.Icon(magpieBrandIcon()).Style(icoA) }, svcDo(func() { heading(title, 2) }, func() { smBadge(tr(bk), skK, badgeSoft) }), func() { refreshIconButton(rLbl, det).Key("magpie-recheck").Disabled(det).OnClick(rAct) }
-		boxF, wrapF := func() { brandIconBox(32, t.Radius.SM, icoFn) }, func() { hWrap(g.Tight, titF).Style(svcGrow0) }
-		body := func() {
-			step := func(num string, done bool, txt string) {
-				fg, tc, as := pick(done, sc.Fg, c.FgSecondary), pick(done, c.FgPrimary, c.FgSecondary), []sy.Attr{sy.Radius(t.Radius.Full), sy.Background(pick(done, sc.SubtleBg, brandIconTileBg()))}
-				dot := pick(done, func() { design.Icon(remixicon.Check).Style(sy.Width(12), sy.Height(12), sy.TextColor(fg)) }, func() { svcTxt(num, ty.Caption, fg, sy.FontWeight(600), svcTNum) })
-				svcH(g.Tight, func() { centerBox(20, 20, dot).Style(pick(done, as, svcHCBorder(as, c.BorderDefault))...) }, func() { prettyText(txt).Style(sy.FontSize(ty.Body), sy.TextColor(tc), svcGrow0) })
-			}
-			s1 := pick(!hasM, tr("services.magpie.step1.missing"), pick(trim(st.Version) != "", trf("services.magpie.step1.found_version", "version", trim(st.Version)), tr("services.magpie.step1.found")))
-			svcV(g.Tight, func() { step("1", hasM, s1) }, func() { step("2", ready, tr(sk)) }, func() { step("3", false, tr("services.magpie.step3.use_current")) }).Key("magpie-steps")
-			svcIf(gwErr != "", func() { compactNotice(svcSW, trf("services.magpie.dialog.gateway_unavailable_hint", "error", gwErr)) }, func() {
-				sunkenColumn(in.NestedY, in.NestedX, g.Tight, func() {
-					s.serviceCopyRow("magpie-gw-row", tr("services.magpie.gateway_label"), gwURL+" · "+core.LocalGatewayCurrentModel, "", "magpie-copy-gw", tr("services.magpie.action.copy_gateway"), "", ty.Body, c.FgSecondary, s.svcCp(gwURL, "services.magpie.toast.gateway_copied"))
-					cardDivider()
-					svcV(g.Atomic, func() { svcTxt(tr("services.magpie.cli_label"), ty.ShellLabel, c.FgSecondary, svcOneLine) }, func() {
-						renderStudioCommandStrip(studioCommandStripOptions{
-							Key:       "magpie-cli",
-							Command:   cliCmd,
-							Lang:      "sh",
-							CopyLabel: tr("services.magpie.action.copy_cmd"),
-							OnCopy:    func(text string) { s.copyToClipboardKeys(text, "services.magpie.toast.cmd_copied", "common.toast.copy_failed") },
-						})
-					}).Key("magpie-cli-row")
-				}).Key("magpie-info-box")
-				callIf(s.magpie.openFailed, func() { compactNotice(svcSW, tr("services.magpie.dialog.open_failed_hint")) })
-			})
-		}
-		ftr := func() {
-			button(tr("common.close")).Key("magpie-close").OnClick(s.act(func() { s.magpie.dialogOpen = false }))
-			callIf(gwErr == "" && impLink != "", func() {
-				openImp, dlA, pr, pL := s.svcOpenMagpie(impLink, "services.magpie.toast.opened", "services.magpie.toast.open_failed", true), s.svcOpenMagpie(core.MagpieWebsiteURL, "services.magpie.toast.website_opened", "services.magpie.toast.website_failed", false), design.ButtonPrimary, tr(pick(badU, "services.magpie.action.update", pick(st.ProviderConfigured, "services.magpie.action.reopen", "services.magpie.action.connect")))
-				svcIf(!hasM, func() {
-					outlineButton(tr("services.magpie.action.try_open")).Key("magpie-try-open").OnClick(openImp)
-					trailingIconButton(pr, tr("services.magpie.action.download"), remixicon.ArrowUpRight).Key("magpie-download").OnClick(dlA)
-				}, func() { leadingIconButton(pr, magpieBrandIcon, pL).Key("magpie-primary").OnClick(openImp) })
-			})
-		}
-		design.DialogScrollScaffold("dlg-scroll-magpie-connect", func() { svcH(g.Group, boxF, wrapF, recF) }, body, ftr)
-	})
 }
 func (s *viewState) openServiceUsageDrawer(ep, m, e string) {
 	su := &s.serviceUsage
@@ -552,7 +461,7 @@ func (s *viewState) openExternalServiceUsageDrawer(ep, m, e string) {
 func (s *viewState) serviceUsageDrawer() {
 	drawer(&s.serviceUsage.open, drawerOptions{Title: tr("common.usage_examples"), Subtitle: s.serviceUsage.engine, Width: currentTheme().Space(140)}, func(_ ui.Element) {
 		t, st := design.TokensOf(), &s.serviceUsage
-		g, in, c, ty, mono, cpT := t.Space.Rel, t.Space.Inset, t.Color, t.Type, sy.Font("monospace"), tr("common.copy")
+		g, in, c, ty, cpT := t.Space.Rel, t.Space.Inset, t.Color, t.Type, tr("common.copy")
 		st.tab = cmp.Or(st.tab, "curl")
 		drawerScrollScaffold("service-usage-scroll", func() {
 			vStack(g.Section, func() {
@@ -616,16 +525,7 @@ func (s *viewState) serviceUsageDrawer() {
 				}, sizeHeightTransition())
 				callIf(!st.external, func() {
 					cardDivider()
-					gwURL := s.effectiveMagpieGatewayURL(s.magpie.lastStatus)
-					gwDown, cmd, mT, mA, mcL, uk := gwURL == "", cmp.Or(trim(s.magpie.lastStatus.CLICommand), core.MagpieCLICommand(gwURL)), tr("services.magpie.drawer.title"), tr("services.magpie.drawer.action"), tr("services.magpie.copy_cmd"), "usage-magpie-copy"
-					subTxt, cpFn := pick(gwDown, tr("services.magpie.status.gateway_unavailable"), gwURL+" · "+core.LocalGatewayCurrentModel), func() { callIf(!gwDown && cmd != "", s.svcCp(cmd, "services.magpie.toast.cmd_copied")) }
-					subF, mcB := func() {
-						el := svcTxt(subTxt, ty.Caption, c.FgSecondary, svcMin0, svcAttr(!gwDown, mono))
-						callIf(!gwDown, func() { el.Selectable() })
-					}, func() { cardGhostIconButton(remixicon.Copy, mcL).Key(uk).Disabled(gwDown).OnClick(cpFn) }
-					lCol, rBtn := svcDo(func() { heading(mT, 3).Style(svcMin0) }, subF), svcDo(mcB, func() { s.renderMagpieConnectTrigger("usage-magpie-connect", mA) })
-					lF, rF := func() { vGrow(g.Atomic, lCol).Style(svcMin0) }, func() { hShrink(g.Tight, rBtn) }
-					svcCol("service-usage-magpie", g.Atomic, func() { svcH(g.Tight, lF, rF) }, sizeHeightTransition())
+					s.magpieDrawerSection()
 				})
 			})
 		}, nil)

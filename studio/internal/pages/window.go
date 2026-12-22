@@ -484,7 +484,7 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 	offs := [14]func(){
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { s.quitDialog.appQuitting = true }),
 		mygo.App.OnQuitCanceled(func() { s.quitDialog.appQuitting = false }),
-		w.OnClose(s.handleWindowClose), w.OnFocus(refreshScrollbars), offHide, offShow, s.closeOpenedReport, offLocale,
+		w.OnClose(s.handleWindowClose), w.OnFocus(func() { refreshScrollbars(); s.runOnUI(s.refreshVisibleMagpieStatus) }), offHide, offShow, s.closeOpenedReport, offLocale,
 		s.clearHFMirrorProbe, cancel, s.waitHFMirrorPersist, s.waitMinimizeToTrayPersist, s.waitKeepServicesPersist, s.waitNotificationModePersist,
 	}
 	w.OnClosed(func() {
