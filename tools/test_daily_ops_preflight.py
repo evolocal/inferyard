@@ -157,6 +157,18 @@ class DailyOpsPreflightTests(unittest.TestCase):
             self.assertEqual(len(seen_out), 1)
             self.assertFalse(seen_out[0].exists())
 
+            secret = "UNTRUSTED_DIAG_SECRET_TOKEN"
+            def fail_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                if cmd[:2] == ["node", str(mjs_script)]:
+                    return _cp(f"out {secret}", f"err {secret}", 2)
+                return _cp("[]")
+
+            rep = preflight.run_preflight(feedback_script=mjs_script, runner=fail_runner)
+            self.assertEqual((rep.feedback.status, rep.feedback.open_count), ("skipped", None))
+            self.assertEqual(rep.feedback.detail, "unavailable (exit 2)")
+            self.assertNotIn(secret, preflight.render_markdown(rep))
+            self.assertNotIn(secret, json.dumps(rep.to_dict()))
+
 
 if __name__ == "__main__":
     unittest.main()

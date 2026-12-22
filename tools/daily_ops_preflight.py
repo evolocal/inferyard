@@ -225,8 +225,7 @@ def inspect_feedback(
             except OSError as exc:
                 return FeedbackSummary("skipped", None, f"execution failed: {exc}")
             if res.returncode != 0:
-                first = ((res.stderr or res.stdout).strip().splitlines() or [f"exit {res.returncode}"])[0]
-                return FeedbackSummary("skipped", None, f"unavailable ({first})")
+                return FeedbackSummary("skipped", None, f"unavailable (exit {res.returncode})")
             index_file = Path(tmp) / "index.json"
             if not index_file.is_file():
                 return FeedbackSummary("skipped", None, "missing index.json from feedback pull")
