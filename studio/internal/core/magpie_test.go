@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func detectMagpieFiles(t *testing.T, files map[string]string) MagpieStatus {
@@ -45,6 +46,7 @@ func TestDetectMagpiePlugin(t *testing.T) {
 		{"plugin without picks", map[string]string{"plugin-providers.json": signedIn, "plugins.json": added}, true, true, true, true, false},
 		{"plugin not signed in", map[string]string{"plugins.json": added}, true, true, true, false, false},
 		{"plugin turned off", map[string]string{"plugin-providers.json": signedIn, "plugins.json": `{"plugins":[{"spec":"@magpie-community/inferyard@latest","off":true}]}`}, true, true, false, true, false},
+		{"provider removed in Magpie", map[string]string{"providers.json": `[{"id":"inferyard","hidden":true}]`, "plugin-providers.json": signedIn, "plugins.json": added}, true, true, false, true, false},
 		{"plugin from a path", map[string]string{"plugin-providers.json": `[{"id":"inferyard","spec":"./local.js","signedIn":true}]`, "plugins.json": `{"plugins":[{"spec":"./local.js"}]}`}, true, true, true, true, false},
 		{"plugin removed", map[string]string{"providers.json": picks, "plugin-providers.json": signedIn, "plugins.json": `{"plugins":[]}`}, false, false, false, false, false},
 		{"gateway import wins", map[string]string{"providers.json": `[{"id":"inferyard","chat":"http://127.0.0.1:11435/v1","models":["current"]}]`, "plugin-providers.json": signedIn, "plugins.json": added}, false, true, true, false, true},
@@ -84,6 +86,8 @@ func TestMagpieShownModels(t *testing.T) {
 		{"left out model stays out", `{"id":"inferyard","models":["a"],"pickedFrom":["a","b"]}`, []string{"a"}},
 		{"picks alone", `{"id":"inferyard","models":["a"]}`, []string{"a"}},
 		{"stopped pick stays", `{"id":"inferyard","models":["old"],"pickedFrom":["old"]}`, []string{"old", "a", "b"}},
+		{"picks just left the list", `{"id":"inferyard","delisted":["old"],"delistedAt":"` + time.Now().Format(time.RFC3339) + `"}`, nil},
+		{"picks left long ago", `{"id":"inferyard","delisted":["old"],"delistedAt":"` + time.Now().Add(-2*time.Hour).Format(time.RFC3339) + `"}`, []string{"a", "b"}},
 		{"none selected", `{"id":"inferyard","noModels":true}`, nil},
 	} {
 		st := detectMagpieFiles(t, map[string]string{"providers.json": "[" + tc.provider + "]", "plugin-providers.json": served, "plugins.json": `{"plugins":[{"spec":"@magpie-community/inferyard"}]}`})
@@ -96,9 +100,9 @@ func TestMagpieShownModels(t *testing.T) {
 func TestMagpiePluginModels(t *testing.T) {
 	st := MagpieStatus{ShownModels: []string{"qwen@llama-cpp", "studio-mac/org/gemma", "old"}}
 	got := st.PluginModels([]GatewayRoute{
-		{Scope: "local", UpstreamModel: "qwen"}, {Scope: "remote", UpstreamModel: "org/gemma"}, {Scope: "local", UpstreamModel: "org/gemma"},
+		{Scope: "local", UpstreamModel: "qwen"}, {Scope: "remote", NodeName: "Studio Mac", UpstreamModel: "org/gemma"}, {Scope: "remote", NodeName: "Mac B", UpstreamModel: "org/gemma"}, {Scope: "local", UpstreamModel: "org/gemma"},
 	})
-	if !slices.Equal(got.Usable, []string{"qwen@llama-cpp", "studio-mac/org/gemma"}) || !slices.Equal(got.Missing, []string{"org/gemma"}) || !slices.Equal(got.Stopped, []string{"old"}) {
+	if !slices.Equal(got.Usable, []string{"qwen@llama-cpp", "studio-mac/org/gemma"}) || !slices.Equal(got.Missing, []string{"mac-b/org/gemma", "org/gemma"}) || !slices.Equal(got.Stopped, []string{"old"}) {
 		t.Fatalf("models = %+v", got)
 	}
 }

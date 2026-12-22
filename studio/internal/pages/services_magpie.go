@@ -51,7 +51,7 @@ var magpiePhaseViews = map[magpiePhase]magpiePhaseView{
 	magpieConnect:        {"services.magpie.status.needs_connect", "services.magpie.text.connect", design.StateInfo},
 	magpieUpdate:         {"services.magpie.status.needs_update", "services.magpie.text.update", design.StateWarning},
 	magpieDisabled:       {"services.magpie.status.disabled", "services.magpie.text.disabled", design.StateWarning},
-	magpiePluginDisabled: {"services.magpie.status.disabled", "services.magpie.text.disabled", design.StateWarning},
+	magpiePluginDisabled: {"services.magpie.status.disabled", "services.magpie.text.plugin_disabled", design.StateWarning},
 	magpiePluginSignIn:   {"services.magpie.status.needs_sign_in", "services.magpie.text.plugin_sign_in", design.StateWarning},
 	magpieNotRunning:     {"services.magpie.status.not_running", "services.magpie.text.not_running", design.StateWarning},
 	magpieNoModel:        {"services.magpie.status.ready", "services.magpie.text.no_model", design.StateSuccess},
@@ -75,7 +75,7 @@ func magpiePhaseOf(st core.MagpieStatus, routes []core.GatewayRoute) magpiePhase
 	switch {
 	case !st.Installed && !st.Running:
 		return magpieMissing
-	case st.ViaPlugin && !st.ProviderEnabled:
+	case st.PluginOff:
 		return magpiePluginDisabled
 	case st.ViaPlugin && !st.PluginSignedIn:
 		return magpiePluginSignIn
@@ -129,6 +129,13 @@ func gatewayRouteName(r core.GatewayRoute) string {
 func (s *viewState) magpieUsesGateway() bool {
 	st := s.magpie.lastStatus
 	return st.ProviderConfigured && st.ProviderEnabled && !st.ViaPlugin
+}
+
+// setGatewayStatus is the one way a refresh replaces the gateway state, so a switch is
+// noticed whichever refresh sees it first.
+func (s *viewState) setGatewayStatus(next core.GatewayStatus) {
+	s.noteCurrentModelSwitch(s.gatewayStatus, next)
+	s.gatewayStatus = next
 }
 
 // noteCurrentModelSwitch tells the user when "current" moved to another model on its

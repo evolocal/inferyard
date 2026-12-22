@@ -29,6 +29,8 @@ const (
 	magpieBundleID          = "com.yetone.magpie"
 	// The gateway ignores keys. A placeholder keeps Magpie's import from asking for one.
 	magpiePlaceholderKey = "not-needed"
+	// Magpie offers nothing for this long after every picked model left the list.
+	magpiePickWait = time.Hour
 )
 
 type (
@@ -47,6 +49,7 @@ type (
 		Version                string   `json:"version,omitempty"`
 		Port                   int      `json:"port"`
 		ViaPlugin              bool     `json:"via_plugin"`
+		PluginOff              bool     `json:"plugin_off"`
 		PluginSignedIn         bool     `json:"plugin_signed_in"`
 		ShownModels            []string `json:"shown_models,omitempty"`
 		ProviderConfigured     bool     `json:"provider_configured"`
@@ -76,9 +79,11 @@ type (
 		helloURL                           func(port int) string
 	}
 	magpieProvider struct {
-		ID, Chat           string
-		Off, NoModels      bool
-		Models, PickedFrom []string
+		ID, Chat string
+		// Hidden marks a plugin's provider the user removed; its sign-in stays.
+		Off, Hidden, NoModels        bool
+		Models, PickedFrom, Delisted []string
+		DelistedAt                   time.Time
 	}
 	magpiePlugin struct {
 		Spec string
@@ -185,7 +190,8 @@ func (st *MagpieStatus) readPlugin(read func(string) []byte, provider magpieProv
 	for _, p := range decodeMagpieList[magpiePlugin](read("plugins.json"), "plugins") {
 		if (served.Spec != "" && p.Spec == served.Spec) || magpiePluginName(p.Spec) == MagpieProviderID {
 			st.ViaPlugin, st.ProviderConfigured = true, true
-			st.PluginSignedIn, st.ProviderEnabled = served.SignedIn, !p.Off && !provider.Off
+			st.PluginOff, st.PluginSignedIn = p.Off, served.SignedIn
+			st.ProviderEnabled = !p.Off && !provider.Off && !provider.Hidden
 			st.ShownModels = magpieShownModels(provider, served)
 			return
 		}
@@ -195,7 +201,8 @@ func (st *MagpieStatus) readPlugin(read func(string) []byte, provider magpieProv
 // magpieShownModels follows Magpie's own rule: without picks every listed model is
 // shown; with picks, those plus models listed since, unless a listed one was left out.
 func magpieShownModels(provider magpieProvider, served magpiePluginProvider) []string {
-	if provider.NoModels {
+	waiting := len(provider.Models) == 0 && len(provider.Delisted) > 0 && time.Since(provider.DelistedAt) < magpiePickWait
+	if provider.NoModels || waiting {
 		return nil
 	}
 	shown, added := slices.Clone(provider.Models), []string(nil)
@@ -217,7 +224,7 @@ func (st MagpieStatus) PluginModels(routes []GatewayRoute) MagpieModels {
 	for _, r := range routes {
 		i := slices.IndexFunc(st.ShownModels, func(id string) bool { return magpieServes(id, r) })
 		if i < 0 {
-			out.Missing = append(out.Missing, r.UpstreamModel)
+			out.Missing = append(out.Missing, magpieModelID(r))
 		} else if !slices.Contains(out.Usable, st.ShownModels[i]) {
 			out.Usable = append(out.Usable, st.ShownModels[i])
 		}
@@ -231,16 +238,22 @@ func (st MagpieStatus) PluginModels(routes []GatewayRoute) MagpieModels {
 }
 
 // magpieServes reports whether the plugin's id names the route's model. The plugin
-// prefixes remote models with "<node>/" and adds "@<engine>" when names collide.
+// adds "@<engine>" when names collide.
 func magpieServes(id string, r GatewayRoute) bool {
-	if r.Scope == "remote" {
-		_, rest, ok := strings.Cut(id, "/")
-		if !ok {
-			return false
-		}
-		id = rest
+	want := magpieModelID(r)
+	return id == want || strings.HasPrefix(id, want+"@")
+}
+
+// magpieModelID is the plugin's id for a route: remote models start with their node's
+// name, so the same model on two machines stays apart.
+func magpieModelID(r GatewayRoute) string {
+	if r.Scope != "remote" {
+		return r.UpstreamModel
 	}
-	return id == r.UpstreamModel || strings.HasPrefix(id, r.UpstreamModel+"@")
+	slug := func(name string) string {
+		return strings.Join(strings.FieldsFunc(strings.ToLower(name), func(c rune) bool { return (c < 'a' || c > 'z') && (c < '0' || c > '9') }), "-")
+	}
+	return cmp.Or(slug(r.NodeName), slug(r.NodeID), "node") + "/" + r.UpstreamModel
 }
 
 // magpiePluginName is a plugin spec without its scope and version:

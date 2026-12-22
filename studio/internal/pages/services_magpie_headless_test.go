@@ -66,7 +66,10 @@ func TestMagpiePhases(t *testing.T) {
 	pluginOff, pluginSignedOut, pluginNoGateway, pluginStale := plugin, plugin, plugin, plugin
 	pluginStale.ShownModels = []string{"smollm2"}
 	routes := []core.GatewayRoute{{UpstreamModel: "qwen3-8b", Scope: "local"}}
-	pluginOff.ProviderEnabled, pluginSignedOut.PluginSignedIn, pluginNoGateway.GatewayError = false, false, "port in use"
+	pluginRemoved := plugin
+	pluginRemoved.ProviderEnabled = false
+	pluginOff.ProviderEnabled, pluginOff.PluginOff = false, true
+	pluginSignedOut.PluginSignedIn, pluginNoGateway.GatewayError = false, "port in use"
 	for _, tc := range []struct {
 		name    string
 		status  core.MagpieStatus
@@ -87,6 +90,7 @@ func TestMagpiePhases(t *testing.T) {
 		{"plugin without model", plugin, false, magpieNoModel},
 		{"plugin list outdated", pluginStale, true, magpiePluginStale},
 		{"plugin off", pluginOff, true, magpiePluginDisabled},
+		{"plugin provider removed", pluginRemoved, true, magpieDisabled},
 		{"plugin signed out", pluginSignedOut, true, magpiePluginSignIn},
 	} {
 		if got := magpiePhaseOf(tc.status, pick(tc.running, routes, nil)); got != tc.want {
@@ -226,7 +230,11 @@ func TestMagpieCurrentModelSwitchNoticeHeadless(t *testing.T) {
 	f.s.noteCurrentModelSwitch(onA, core.GatewayStatus{CurrentTarget: &a, Routes: []core.GatewayRoute{a, b}})
 	settleFrames(f.tt)
 	requireNoTexts(t, f.tt, moved)
-	f.s.noteCurrentModelSwitch(onA, core.GatewayStatus{CurrentTarget: &b, Routes: []core.GatewayRoute{a, b}})
+	// A refresh applies the node snapshot first, then the services one.
+	onB := core.GatewayStatus{CurrentTarget: &b, Routes: []core.GatewayRoute{a, b}}
+	f.s.gatewayStatus = onA
+	f.s.applyNodeStateSnapshot(nodeStateSnapshot{valid: true, hasNodeState: true, gateway: onB})
+	f.s.applyServiceStateSnapshot(serviceStateSnapshot{seq: f.s.appliedSnapshotSeq + 1, gateway: onB})
 	settleFrames(f.tt)
 	requireTexts(t, f.tt, moved)
 	dumpVisualPNG(t, f.tt, "current-moved.png")
