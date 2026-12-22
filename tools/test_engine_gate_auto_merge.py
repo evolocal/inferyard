@@ -333,6 +333,70 @@ class TestPromotionAutoMerge(unittest.TestCase):
         self.assertIn("SHA drifted", msg_d)
         self.assertEqual(clock[0], 15.0)
 
+    def test_auto_merge_allows_bot_anti_recursion_action_required_but_blocks_human_action_required(self) -> None:
+        pr = self._pr()
+        clock = [0.0]
+        merged_calls = [0]
+
+        def bot_ar_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["gh", "pr", "view"]:
+                return _ok(cmd, json.dumps({
+                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
+                    "files": [{"path": "engines/verified.json"}],
+                }))
+            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
+                return _ok(cmd, json.dumps({
+                    "workflow_runs": [{
+                        "name": "Engine Integration Gate", "status": "completed", "conclusion": "action_required",
+                        "triggering_actor": {"login": "github-actions[bot]"},
+                    }]
+                }))
+            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
+                return _ok(cmd, json.dumps({"check_runs": []}))
+            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
+                return _ok(cmd, json.dumps({"statuses": []}))
+            if cmd[:3] == ["gh", "pr", "merge"]:
+                merged_calls[0] += 1
+                return _ok(cmd, "Merged")
+            raise AssertionError(cmd)
+
+        merged, ci_failed, _ = pr_publish.auto_merge_promotion_pr(
+            pr, repo="evolocal/inferyard", grace_period_s=25.0, poll_interval_s=15.0,
+            allow_no_checks_after_local_verify=True, runner=bot_ar_runner,
+            sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s), clock_fn=lambda: clock[0],
+        )
+        self.assertTrue(merged)
+        self.assertFalse(ci_failed)
+        self.assertEqual(merged_calls[0], 1)
+        self.assertGreaterEqual(clock[0], 25.0)
+
+        # Non-bot action_required (or action_required with check_runs present) must still block!
+        def human_ar_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["gh", "pr", "view"]:
+                return _ok(cmd, json.dumps({
+                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
+                    "files": [{"path": "engines/verified.json"}],
+                }))
+            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
+                return _ok(cmd, json.dumps({
+                    "workflow_runs": [{
+                        "name": "Engine Integration Gate", "status": "completed", "conclusion": "action_required",
+                        "triggering_actor": {"login": "contributor"},
+                    }]
+                }))
+            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
+                return _ok(cmd, json.dumps({"check_runs": []}))
+            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
+                return _ok(cmd, json.dumps({"statuses": []}))
+            raise AssertionError(f"must not merge: {cmd}")
+
+        merged2, ci_failed2, msg2 = pr_publish.auto_merge_promotion_pr(
+            pr, repo="evolocal/inferyard", runner=human_ar_runner, sleep_fn=lambda _: None,
+        )
+        self.assertFalse(merged2)
+        self.assertTrue(ci_failed2)
+        self.assertIn("action_required", msg2)
+
 
 if __name__ == "__main__":
     unittest.main()
