@@ -31,6 +31,14 @@ if __package__ in (None, ""):
         VerifiedCatalog,
         utc_now_iso,
     )
+    from engine_gate.pr_publish import (
+        DEFAULT_PR_BRANCH,
+        CommandRunner,
+        auto_merge_promotion_pr,
+        publish_promotion_pr,
+        upsert_promotion_pr,
+        verify_promoted_manifest_local,
+    )
     from engine_gate.promote import (
         evaluate_promotion,
         load_attestations,
@@ -53,6 +61,14 @@ else:
         VerifiedCatalog,
         utc_now_iso,
     )
+    from .pr_publish import (
+        DEFAULT_PR_BRANCH,
+        CommandRunner,
+        auto_merge_promotion_pr,
+        publish_promotion_pr,
+        upsert_promotion_pr,
+        verify_promoted_manifest_local,
+    )
     from .promote import (
         evaluate_promotion,
         load_attestations,
@@ -62,13 +78,11 @@ else:
     from .runner import main as runner_main
 
 EXIT_AUTO_HEAL = 2
-DEFAULT_PR_BRANCH = "chore/engine-gate-promote"
 MACOS_SELF_HOSTED_LABELS: tuple[str, ...] = ("self-hosted", "macOS", "ARM64")
 LINUX_SELF_HOSTED_LABELS: tuple[str, ...] = ("self-hosted", "Linux", "X64")
 WINDOWS_SELF_HOSTED_LABELS: tuple[str, ...] = ("self-hosted", "Windows", "X64")
 
 type RunnersFetcher = Callable[[str, str], list[dict[str, JsonData]]]
-type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
 
 @dataclass(frozen=True)
@@ -253,48 +267,6 @@ def _write_github_outputs(path: Path, outputs: dict[str, str]) -> None:
             fh.write(f"{k}={v}\n")
 
 
-def _default_cmd_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, check=False)
-
-
-def upsert_promotion_pr(
-    manifest_path: Path,
-    pr_body_path: Path,
-    *,
-    promoted_summary: str,
-    branch: str = DEFAULT_PR_BRANCH,
-    base_branch: str = "main",
-    repo: str = "",
-    runner: CommandRunner = _default_cmd_runner,
-) -> str:
-    """Create or update a single idempotent promotion PR without creating duplicate PRs."""
-    title = f"chore(engines): promote verified upgrades ({promoted_summary})"
-    repo_flags = ["--repo", repo] if repo.strip() else []
-
-    def _must(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-        res = runner(cmd)
-        if res.returncode != 0:
-            raise RuntimeError(f"command {' '.join(cmd)} failed: {(res.stderr or res.stdout).strip()}")
-        return res
-
-    runner(["git", "fetch", "--no-tags", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"])
-    _must(["git", "checkout", "-B", branch])
-    _must(["git", "add", str(manifest_path)])
-    if runner(["git", "diff", "--cached", "--quiet"]).returncode == 0:
-        return "no manifest diff to commit"
-    _must(["git", "commit", "-m", title])
-    _must(["git", "push", "--force-with-lease", "-u", "origin", branch])
-
-    list_res = _must(["gh", "pr", "list", *repo_flags, "--head", branch, "--base", base_branch, "--state", "open", "--json", "number,url"])
-    existing = json.loads(list_res.stdout) if list_res.stdout.strip() else []
-    if isinstance(existing, list) and existing and isinstance(existing[0], dict) and isinstance(existing[0].get("number"), int):
-        pr_num = str(existing[0]["number"])
-        _must(["gh", "pr", "edit", pr_num, *repo_flags, "--title", title, "--body-file", str(pr_body_path)])
-        return f"updated PR #{pr_num}: {existing[0].get('url', '')}"
-    created = _must(["gh", "pr", "create", *repo_flags, "--base", base_branch, "--head", branch, "--title", title, "--body-file", str(pr_body_path)])
-    return f"created PR: {created.stdout.strip()}"
-
-
 def _cmd_discover(args: argparse.Namespace) -> int:
     base_path, out_dir = args.base.resolve(), args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -394,6 +366,8 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
     (out_dir / "heal-plan.md").write_text(heal_md, encoding="utf-8")
 
     actions: list[str] = []
+    pr_merged = False
+    merge_failed = False
     if report.promoted and args.write_manifest is not None:
         violations = verify_manifest_upgrade(base_cat, report.merged_catalog, max_age_days=int(args.max_age_days))
         if violations:
@@ -401,13 +375,30 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
                 print(f"ERROR: fail-closed check rejected merged manifest: {v}", file=sys.stderr)
             return EXIT_FAIL
         target_manifest = args.write_manifest.resolve()
+        prior_bytes = target_manifest.read_bytes() if target_manifest.is_file() else None
         if not args.dry_run:
             tmp_manifest = target_manifest.with_name(f".{target_manifest.name}.{os.getpid()}.tmp")
             tmp_manifest.write_text(json.dumps(report.merged_catalog.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             tmp_manifest.replace(target_manifest)
+            if args.auto_merge:
+                try:
+                    verify_promoted_manifest_local(target_manifest)
+                except RuntimeError as exc:
+                    if prior_bytes is not None:
+                        target_manifest.write_bytes(prior_bytes)
+                    print(f"ERROR: pre-merge local Go verification failed: {exc}", file=sys.stderr)
+                    return EXIT_FAIL
         promoted_summary = ", ".join(f"{p.track} {p.new_version}" for p in report.promoted)
         if args.open_pr and not args.dry_run:
-            actions.append(upsert_promotion_pr(target_manifest, pr_body_path, promoted_summary=promoted_summary, branch=args.pr_branch, repo=args.repo))
+            pr = publish_promotion_pr(target_manifest, pr_body_path, promoted_summary=promoted_summary, branch=args.pr_branch, repo=args.repo)
+            actions.append(pr.message if pr is not None else "no manifest diff to commit")
+            if args.auto_merge and pr is not None:
+                rel_manifest = target_manifest.relative_to(REPO_ROOT).as_posix() if target_manifest.is_relative_to(REPO_ROOT) else "engines/verified.json"
+                pr_merged, merge_failed, merge_msg = auto_merge_promotion_pr(
+                    pr, expected_manifest_relpath=rel_manifest, repo=args.repo,
+                    wait_timeout_s=float(args.auto_merge_timeout),
+                )
+                actions.append(merge_msg)
         elif args.open_pr:
             actions.append(f"[dry-run] would upsert PR on {args.pr_branch}: {promoted_summary}")
 
@@ -416,15 +407,18 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
         if issue_targets:
             actions.extend(report_blocked_issues(issue_targets, repo=args.repo, dry_run=bool(args.dry_run)))
 
-    exit_code = EXIT_AUTO_HEAL if plan.auto_heal else EXIT_PASS
+    exit_code = EXIT_FAIL if merge_failed else (EXIT_AUTO_HEAL if plan.auto_heal else EXIT_PASS)
     summary_md = heal_md + ("\n## Pipeline Actions\n\n" + "\n".join(f"- {a}" for a in actions) + "\n" if actions else "")
     (out_dir / "finalize-summary.md").write_text(summary_md, encoding="utf-8")
     _write_json(out_dir / "finalize-summary.json", {
         "generated_at": utc_now_iso(), "exit_code": exit_code, "promoted_count": len(report.promoted),
+        "pr_merged": pr_merged,
         "auto_heal_count": len(plan.auto_heal), "blocked_count": len(plan.block_and_report),
         "fix_env_count": len(plan.fix_env_fixture), "awaiting_runner_count": len(plan.awaiting_runner),
         "actions": list(actions),
     })
+    if args.github_output is not None:
+        _write_github_outputs(args.github_output, {"pr_merged": str(pr_merged).lower()})
     if args.step_summary is not None:
         args.step_summary.parent.mkdir(parents=True, exist_ok=True)
         with args.step_summary.open("a", encoding="utf-8") as fh:
@@ -474,12 +468,15 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--out-dir", type=Path, required=True)
     f.add_argument("--write-manifest", type=Path, default=None)
     f.add_argument("--open-pr", action="store_true")
+    f.add_argument("--auto-merge", action="store_true")
+    f.add_argument("--auto-merge-timeout", type=float, default=480.0)
     f.add_argument("--pr-branch", default=DEFAULT_PR_BRANCH)
     f.add_argument("--report-issues", action="store_true")
     f.add_argument("--report-auto-heal-issues", action="store_true")
     f.add_argument("--repo", default="")
     f.add_argument("--max-age-days", type=int, default=7)
     f.add_argument("--dry-run", action="store_true")
+    f.add_argument("--github-output", type=Path, default=None)
     f.add_argument("--step-summary", type=Path, default=None)
     return p
 

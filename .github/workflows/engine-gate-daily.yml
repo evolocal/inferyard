@@ -339,7 +339,7 @@ jobs:
     needs: [discover-and-plan, gate-macos, gate-linux, gate-windows]
     if: always() && needs.discover-and-plan.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     environment: github-release
     permissions:
       contents: write
@@ -353,6 +353,16 @@ jobs:
 
       - name: Setup mise toolchain
         uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
 
       - name: Download candidate and all host gate results
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -378,6 +388,7 @@ jobs:
             --out-dir /tmp/engine-gate-finalize
             --write-manifest engines/verified.json
             --repo "${GITHUB_REPOSITORY}"
+            --github-output "${GITHUB_OUTPUT}"
             --step-summary "${GITHUB_STEP_SUMMARY}"
           )
           for d in /tmp/engine-gate-artifacts/engine-gate-results-*; do
@@ -385,7 +396,7 @@ jobs:
             [ -d "$d/diagnostics" ] && args+=(--diagnostics "$d/diagnostics")
           done
           if [ "${IS_MAIN_REF}" = "true" ] && [ "${INPUT_DRY_RUN}" != "true" ]; then
-            args+=(--open-pr --report-issues --report-auto-heal-issues)
+            args+=(--open-pr --auto-merge --report-issues --report-auto-heal-issues)
           else
             echo "Non-main ref or dry_run=true: forcing --dry-run (no PR/issue writes)."
             args+=(--dry-run)
@@ -407,6 +418,39 @@ jobs:
           path: /tmp/engine-gate-finalize
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Sync auto-merged verified engines to Cloudflare R2
+        if: github.ref == 'refs/heads/main' && steps.finalize.outputs.pr_merged == 'true'
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
+            echo "::warning::R2 secrets unavailable; skipping post-merge R2 sync."
+            exit 0
+          fi
+          git fetch --no-tags origin main
+          git checkout -B main origin/main
+          mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
+          mise exec -- go run ./cmd/inferyard engine mirror-manifest --out /tmp/engine-mirror-manifest.json
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          mise exec -- python tools/sync_r2_engines.py \
+            --manifest-json /tmp/engine-mirror-manifest.json \
+            --verified-json engines/verified.json \
+            --bucket "${R2_BUCKET}" --account-id "${R2_ACCOUNT_ID}" --endpoint-url "${ENDPOINT}" \
+            --soft-gb 7.5 --hard-gb 9.0 --grace-days 14 --keep-releases 5 --prune
+          mise exec -- python tools/release_r2_smoke.py \
+            --engines-only \
+            --expected-engines-json /tmp/engine-mirror-manifest.json \
+            --expected-verified-json engines/verified.json
 
       - name: Surface AUTO_HEAL action required (exit 2)
         if: steps.finalize.outputs.finalize_exit == '2'

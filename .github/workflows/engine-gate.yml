@@ -78,11 +78,11 @@ jobs:
           --target-version py315
           --line-length 100
           --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE
-          tools/engine_gate tools/test_engine_gate.py tools/test_engine_gate_heal.py tools/test_engine_gate_privacy.py tools/test_engine_gate_pipeline.py
+          tools/engine_gate tools/test_engine_gate*.py
 
       - name: Run offline unit tests
         shell: bash
-        run: mise exec -- python -m unittest -v tools/test_engine_gate.py tools/test_engine_gate_heal.py tools/test_engine_gate_privacy.py tools/test_engine_gate_pipeline.py
+        run: mise exec -- python -m unittest discover -s tools -p 'test_engine_gate*.py' -v
 
       - name: Verify PR upgrades to engines/verified.json carry valid attestations
         if: github.event_name == 'pull_request'
