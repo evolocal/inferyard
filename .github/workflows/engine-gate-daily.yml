@@ -120,7 +120,6 @@ jobs:
       - name: Run pipelined macOS integration gate
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ needs.discover-and-plan.outputs.run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
         run: |
@@ -182,7 +181,6 @@ jobs:
       - name: Run pipelined Linux integration gate
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ needs.discover-and-plan.outputs.run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
         run: |
@@ -240,7 +238,6 @@ jobs:
       - name: Run pipelined Windows integration gate
         shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ needs.discover-and-plan.outputs.run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
         run: |
@@ -301,6 +298,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
+          IS_MAIN_REF: ${{ github.ref == 'refs/heads/main' }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -311,9 +309,6 @@ jobs:
             --candidate /tmp/engine-gate-artifacts/engine-gate-candidate/candidate.json
             --out-dir /tmp/engine-gate-finalize
             --write-manifest engines/verified.json
-            --open-pr
-            --report-issues
-            --report-auto-heal-issues
             --repo "${GITHUB_REPOSITORY}"
             --step-summary "${GITHUB_STEP_SUMMARY}"
           )
@@ -321,7 +316,12 @@ jobs:
             [ -d "$d/attestations" ] && args+=(--attestations "$d/attestations")
             [ -d "$d/diagnostics" ] && args+=(--diagnostics "$d/diagnostics")
           done
-          [ "${INPUT_DRY_RUN}" = "true" ] && args+=(--dry-run)
+          if [ "${IS_MAIN_REF}" = "true" ] && [ "${INPUT_DRY_RUN}" != "true" ]; then
+            args+=(--open-pr --report-issues --report-auto-heal-issues)
+          else
+            echo "Non-main ref or dry_run=true: forcing --dry-run (no PR/issue writes)."
+            args+=(--dry-run)
+          fi
           set +e
           mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
           rc=$?

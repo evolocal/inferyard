@@ -288,6 +288,43 @@ class TestPipelineOrchestrator(unittest.TestCase):
             summary = json.loads((root / "out-heal" / "finalize-summary.json").read_text(encoding="utf-8"))
             self.assertEqual(summary["auto_heal_count"], 1)
 
+    def test_public_downloads_and_child_env_strip_github_token_and_retry_pass_drops_stale_diag(self) -> None:
+        from engine_gate.healer import build_heal_plan
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "secret-placeholder"}):
+                self.assertNotIn("GITHUB_TOKEN", isolated_env(root / "work", cache_dir=root / "cache"))
+            cleaned = cache._public_download_headers({"Authorization": "Bearer secret", "Accept": "*/*"})
+            self.assertNotIn("Authorization", cleaned)
+            self.assertEqual(cleaned["Accept"], "*/*")
+
+            # Passing attestation for linux/amd64:cpu ignores stale diagnosis for that exact target,
+            # while preserving a real failure on sibling target linux/amd64:cuda.
+            cat = load_catalog(DEFAULT_MANIFEST_PATH)
+            rel = cat.find_track("llama-cpp-upstream")
+            assert rel is not None
+            att_dir, diag_dir = root / "att", root / "diag"
+            att_dir.mkdir()
+            (att_dir / "cpu.json").write_text(json.dumps(Attestation(
+                track=rel.track, family=rel.family, version=rel.version, target="linux/amd64:cpu",
+                status=STATUS_PASS, os="linux", arch="amd64", gpu="CPU", model="m",
+                artifact_sha256="a" * 64, tok_per_sec=100.0, elapsed_s=1.0, tested_at=utc_now_iso(),
+                runner="gha", stages={"prepare": STATUS_PASS, "start_health": STATUS_PASS, "inference": STATUS_PASS, "mini_benchmark": STATUS_PASS, "teardown": STATUS_PASS},
+            ).to_file_dict()), encoding="utf-8")
+            for slug, tgt in (("cpu", "linux/amd64:cpu"), ("cuda", "linux/amd64:cuda")):
+                p = diag_dir / slug / "diagnosis.json"
+                p.parent.mkdir(parents=True)
+                p.write_text(json.dumps({
+                    "track": rel.track, "family": rel.family, "version": rel.version, "target": tgt,
+                    "failed_stage": "inference", "failure_class": "upstream_engine_crash",
+                    "recommended_action": "BLOCK_AND_REPORT", "reason": f"Segmentation fault on {tgt}",
+                    "captured_at": utc_now_iso(), "suspect_files": [], "repro_command": "",
+                }), encoding="utf-8")
+            plan = build_heal_plan(cat, cat, attestation_paths=[att_dir], diagnostic_paths=[diag_dir])
+            self.assertEqual(len(plan.block_and_report), 1)
+            self.assertEqual([d.target for d in plan.block_and_report[0].diagnoses], ["linux/amd64:cuda"])
+
 
 if __name__ == "__main__":
     unittest.main()

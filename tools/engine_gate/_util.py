@@ -46,7 +46,6 @@ _PRESERVED_ENV_KEYS: tuple[str, ...] = (
     "CUDA_VISIBLE_DEVICES",
     "LD_LIBRARY_PATH",
     "DYLD_LIBRARY_PATH",
-    "GITHUB_TOKEN",
     "HF_TOKEN",
     "HTTP_PROXY",
     "HTTPS_PROXY",

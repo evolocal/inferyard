@@ -36,7 +36,6 @@ from .contract_stages import (
     verify_mlx_joint_imports,
 )
 from .diagnose import capture_failure_diagnostics, is_retryable_failure, redact_text
-from .discover_sources import github_headers
 from .engines import (
     EnginePlan,
     LaunchSpec,
@@ -108,7 +107,14 @@ def run_engine_contract(
             model_resolver=model_resolver, launch_builder=launch_builder, prepare_cmd_builder=prepare_cmd_builder,
         )
         last_result = res
-        if res.status == STATUS_PASS or attempt >= max_attempts:
+        if res.status == STATUS_PASS:
+            if attempt > 1 and options.diagnostics_dir is not None:
+                slug_dir = options.diagnostics_dir / f"{plan.track}__{format_target_slug(plan.target)}"
+                stale_diag = slug_dir / "diagnosis.json"
+                if stale_diag.is_file():
+                    stale_diag.replace(slug_dir / f"attempt-{attempt - 1}-diagnosis.json")
+            return res
+        if attempt >= max_attempts:
             return res
         diag = res.diagnosis or {}
         failed_stage = str(diag.get("failed_stage") or "")
@@ -153,7 +159,7 @@ def _run_engine_contract_once(
                 prep_cmd = prepare_cmd_builder(catalog, plan, options.inferyard_bin, engine_dir, data_dir)
             else:
                 cached_arts = (
-                    stage_plan_artifacts(catalog, plan, options.cache_dir, headers=github_headers())
+                    stage_plan_artifacts(catalog, plan, options.cache_dir)
                     if options.stage_artifacts
                     else None
                 )

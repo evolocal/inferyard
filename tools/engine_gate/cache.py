@@ -87,8 +87,17 @@ def _write_marker(dest: Path, sha: str) -> None:
     _marker_path(dest).write_text(f"{sha}:{st.st_size}:{st.st_mtime_ns}\n", encoding="utf-8")
 
 
+def _public_download_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    out = {"User-Agent": "inferyard-engine-gate/1.0"}
+    if headers:
+        for k, v in headers.items():
+            if k.lower() != "authorization":
+                out[k] = v
+    return out
+
+
 def _default_download(url: str, dest: Path, headers: dict[str, str], timeout_s: float) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "inferyard-engine-gate/1.0", **headers})
+    req = urllib.request.Request(url, headers=_public_download_headers(headers))
     with urllib.request.urlopen(req, timeout=timeout_s) as resp, dest.open("wb") as out:
         shutil.copyfileobj(resp, out, length=_CHUNK_SIZE)
 
@@ -176,7 +185,7 @@ def store_verified_bytes_stream(
     os.close(fd)
     tmp = Path(raw_tmp)
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "inferyard-engine-gate/1.0", **(headers or {})})
+        req = urllib.request.Request(url, headers=_public_download_headers(headers))
         hasher, total = hashlib.sha256(), 0
         with urllib.request.urlopen(req, timeout=timeout_s) as resp, tmp.open("wb") as out:
             while chunk := resp.read(_CHUNK_SIZE):
