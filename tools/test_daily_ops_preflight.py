@@ -138,6 +138,37 @@ class DailyOpsPreflightTests(unittest.TestCase):
             self.assertIn("missing SUPABASE_SERVICE_ROLE_KEY", report.feedback.detail)
             self.assertFalse(report.needs_attention)
 
+    def test_inspect_feedback_invokes_node_pull_for_mjs_script_and_cleans_tempdir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            mjs_script = Path(td) / "feedback-triage.mjs"
+            mjs_script.write_text("// stub\n", encoding="utf-8")
+            seen_out: list[Path] = []
+
+            def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                self.assertEqual(cmd[:3], ["node", str(mjs_script), "pull"])
+                self.assertIn("--project-ref", cmd)
+                out_dir = Path(cmd[cmd.index("--out") + 1])
+                seen_out.append(out_dir)
+                (out_dir / "index.json").write_text(json.dumps({"count": 3, "tickets": [{"id": 1}]}), encoding="utf-8")
+                return _cp("pulled 3 tickets")
+
+            fb = preflight.inspect_feedback(mjs_script, project_ref="proj123", runner=fake_runner)
+            self.assertEqual((fb.status, fb.open_count), ("ok", 3))
+            self.assertEqual(len(seen_out), 1)
+            self.assertFalse(seen_out[0].exists())
+
+            secret = "UNTRUSTED_DIAG_SECRET_TOKEN"
+            def fail_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                if cmd[:2] == ["node", str(mjs_script)]:
+                    return _cp(f"out {secret}", f"err {secret}", 2)
+                return _cp("[]")
+
+            rep = preflight.run_preflight(feedback_script=mjs_script, runner=fail_runner)
+            self.assertEqual((rep.feedback.status, rep.feedback.open_count), ("skipped", None))
+            self.assertEqual(rep.feedback.detail, "unavailable (exit 2)")
+            self.assertNotIn(secret, preflight.render_markdown(rep))
+            self.assertNotIn(secret, json.dumps(rep.to_dict()))
+
 
 if __name__ == "__main__":
     unittest.main()

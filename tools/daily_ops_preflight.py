@@ -7,6 +7,7 @@ import argparse
 import json
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -18,6 +19,7 @@ type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
 DEFAULT_INFERYARD_REPO = "evolocal/inferyard"
 DEFAULT_WEBSITE_REPO = "evolocal/website"
+DEFAULT_FEEDBACK_PROJECT_REF = "qyztxpuzteyninwldgps"
 TRIAGE_WARNING_STEP = "surface ai triage failure warning"
 _FAILED = frozenset({"failure", "timed_out", "cancelled", "action_required", "startup_failure"})
 
@@ -189,12 +191,48 @@ def inspect_auto_heal_issues(repo: str, *, runner: CommandRunner = default_runne
     return tuple(matched), ""
 
 
-def inspect_feedback(script_path: Path | None, *, runner: CommandRunner = default_runner) -> FeedbackSummary:
+def _parse_feedback_count(raw: str) -> int | None:
+    doc, err = _parse_json(raw.strip())
+    if err:
+        return None
+    if isinstance(doc, list):
+        return len(doc)
+    if isinstance(doc, dict):
+        for key in ("open_count", "count"):
+            if isinstance(val := doc.get(key), int) and not isinstance(val, bool):
+                return val
+        if isinstance(tickets := doc.get("tickets"), list):
+            return len(tickets)
+    return None
+
+
+def inspect_feedback(
+    script_path: Path | None,
+    *,
+    project_ref: str = DEFAULT_FEEDBACK_PROJECT_REF,
+    runner: CommandRunner = default_runner,
+) -> FeedbackSummary:
     if script_path is None:
         return FeedbackSummary("skipped", None, "no --feedback-script provided")
     resolved = script_path.expanduser()
     if not resolved.is_file():
         return FeedbackSummary("skipped", None, f"script not found: {resolved}")
+    if resolved.suffix in {".mjs", ".js", ".cjs"}:
+        with tempfile.TemporaryDirectory(prefix="inferyard-preflight-fb-") as tmp:
+            cmd = ["node", str(resolved), "pull", "--project-ref", project_ref, "--out", tmp]
+            try:
+                res = runner(cmd)
+            except OSError as exc:
+                return FeedbackSummary("skipped", None, f"execution failed: {exc}")
+            if res.returncode != 0:
+                return FeedbackSummary("skipped", None, f"unavailable (exit {res.returncode})")
+            index_file = Path(tmp) / "index.json"
+            if not index_file.is_file():
+                return FeedbackSummary("skipped", None, "missing index.json from feedback pull")
+            count = _parse_feedback_count(index_file.read_text(encoding="utf-8"))
+            if count is None:
+                return FeedbackSummary("skipped", None, "unparseable index.json from feedback pull")
+            return FeedbackSummary("ok", count, f"{count} open ticket(s)")
     cmd = [sys.executable, str(resolved)] if resolved.suffix == ".py" else ["bash", str(resolved)]
     try:
         res = runner(cmd)
@@ -203,16 +241,8 @@ def inspect_feedback(script_path: Path | None, *, runner: CommandRunner = defaul
     if res.returncode != 0:
         first = ((res.stderr or res.stdout).strip().splitlines() or [f"exit {res.returncode}"])[0]
         return FeedbackSummary("skipped", None, f"unavailable ({first})")
-    doc, err = _parse_json(res.stdout.strip())
-    if not err:
-        if isinstance(doc, list):
-            return FeedbackSummary("ok", len(doc), f"{len(doc)} open ticket(s)")
-        if isinstance(doc, dict):
-            for key in ("open_count", "count"):
-                if isinstance(val := doc.get(key), int) and not isinstance(val, bool):
-                    return FeedbackSummary("ok", val, f"{val} open ticket(s)")
-            if isinstance(tickets := doc.get("tickets"), list):
-                return FeedbackSummary("ok", len(tickets), f"{len(tickets)} open ticket(s)")
+    if (count := _parse_feedback_count(res.stdout)) is not None:
+        return FeedbackSummary("ok", count, f"{count} open ticket(s)")
     nonempty = [ln for ln in res.stdout.splitlines() if ln.strip()]
     return FeedbackSummary("ok", len(nonempty), f"{len(nonempty)} line(s)")
 
@@ -220,6 +250,7 @@ def inspect_feedback(script_path: Path | None, *, runner: CommandRunner = defaul
 def run_preflight(
     *, inferyard_repo: str = DEFAULT_INFERYARD_REPO, website_repo: str = DEFAULT_WEBSITE_REPO,
     branch: str = "main", feedback_script: Path | None = None,
+    feedback_project_ref: str = DEFAULT_FEEDBACK_PROJECT_REF,
     now: datetime | None = None, runner: CommandRunner = default_runner,
 ) -> PreflightReport:
     curfew = compute_curfew(now)
@@ -227,7 +258,7 @@ def run_preflight(
     auto_heal, auto_heal_err = inspect_auto_heal_issues(inferyard_repo, runner=runner)
     ingest = inspect_workflow(website_repo, "ingest-and-deploy.yml", branch=branch, check_triage_warning=True, runner=runner)
     web_ci = inspect_workflow(website_repo, "ci.yml", branch=branch, runner=runner)
-    feedback = inspect_feedback(feedback_script, runner=runner)
+    feedback = inspect_feedback(feedback_script, project_ref=feedback_project_ref, runner=runner)
     reasons: list[str] = []
     for wf in (daily, ingest, web_ci):
         if wf.error:
@@ -278,12 +309,14 @@ def main(argv: Sequence[str] | None = None, *, runner: CommandRunner = default_r
     p.add_argument("--website-repo", default=DEFAULT_WEBSITE_REPO)
     p.add_argument("--branch", default="main")
     p.add_argument("--feedback-script", type=Path, default=None)
+    p.add_argument("--feedback-project-ref", default=DEFAULT_FEEDBACK_PROJECT_REF)
     p.add_argument("--json", dest="as_json", action="store_true")
     p.add_argument("--fail-on-attention", action="store_true")
     args = p.parse_args(list(argv) if argv is not None else None)
     report = run_preflight(
         inferyard_repo=str(args.inferyard_repo), website_repo=str(args.website_repo),
-        branch=str(args.branch), feedback_script=args.feedback_script, runner=runner,
+        branch=str(args.branch), feedback_script=args.feedback_script,
+        feedback_project_ref=str(args.feedback_project_ref), runner=runner,
     )
     print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2) if args.as_json else render_markdown(report))
     return 1 if (args.fail_on_attention and report.needs_attention) else 0
