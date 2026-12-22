@@ -549,7 +549,11 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	if !reused {
+	if reused {
+		if err := strataCheckFeed(ctx, terminalPath, feedURL, timeout, opts.ProxyOrigin, opts.SignRunner); err != nil {
+			return nil, err
+		}
+	} else {
 		strataLinkCurrent(outPath, termVer, system)
 	}
 	effRelease := cmp.Or(releaseVer, pick(reused && receipt != nil, strVal(receipt, "release_version"), ""))
