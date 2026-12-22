@@ -172,13 +172,13 @@ func TestCodeBlockWCAGContrastMatrix(t *testing.T) {
 func TestSelectPopupWidthAndParentScrollDismissHeadless(t *testing.T) {
 	s := newRegistryState("overview",
 		[]core.EngineAsset{
-			{Name: "llama.cpp · PrismML · b12368", Family: "llama-cpp", Backend: "metal", Path: "/Users/test/.inferyard/engines/llama-cpp-prism-b12368/llama-server"},
+			{Name: "llama.cpp · PrismML · b12368", Family: "llama-cpp", Backend: "metal", Path: "/opt/inferyard/engines/llama-cpp-prism-b12368/llama-server"},
 		},
 		[]core.ModelAsset{
-			{Name: "SmolLM2-135M-Instruct-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(105 << 20)), ContextLength: ptr(int64(8192)), Path: "/Users/test/.inferyard/models/SmolLM2-135M-Instruct-Q4_K_M/SmolLM2-135M-Instruct-Q4_K_M.gguf"},
-			{Name: "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(4 << 30)), ContextLength: ptr(int64(32768)), Path: "/Users/test/.inferyard/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"},
-			{Name: "qwen2.5-0.5b-instruct-q4_k_m.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(420 << 20)), ContextLength: ptr(int64(32768)), Path: "/Users/test/.inferyard/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"},
-			{Name: "Qwen3-0.6B-Q8_0.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(640 << 20)), ContextLength: ptr(int64(32768)), Path: "/Users/test/.inferyard/models/Qwen3-0.6B-Q8_0.gguf"},
+			{Name: "SmolLM2-135M-Instruct-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(105 << 20)), ContextLength: ptr(int64(8192)), Path: "/opt/inferyard/models/SmolLM2-135M-Instruct-Q4_K_M/SmolLM2-135M-Instruct-Q4_K_M.gguf"},
+			{Name: "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(4 << 30)), ContextLength: ptr(int64(32768)), Path: "/opt/inferyard/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"},
+			{Name: "qwen2.5-0.5b-instruct-q4_k_m.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(420 << 20)), ContextLength: ptr(int64(32768)), Path: "/opt/inferyard/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"},
+			{Name: "Qwen3-0.6B-Q8_0.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(640 << 20)), ContextLength: ptr(int64(32768)), Path: "/opt/inferyard/models/Qwen3-0.6B-Q8_0.gguf"},
 		},
 	)
 	s.memorySummary = core.ServiceMemoryBudget{TotalGB: 16, AvailableGB: 3.5, RemainingGB: 3.2, Enough: true, Known: true}
@@ -250,9 +250,9 @@ func TestSelectPopupWidthAndParentScrollDismissHeadless(t *testing.T) {
 func TestCodeBlockFormatAndSyntaxHighlight(t *testing.T) {
 	t.Run("multiline_shell_formatting_preserves_flags", func(t *testing.T) {
 		toks := []string{
-			"/Users/test/.inferyard/engines/llama-cpp/llama-server",
-			"-m", "/Users/test/.inferyard/models/SmolLM2.gguf",
-			"--n-gpu-layers", "99",
+			"/opt/inferyard/engines/llama-cpp/llama-server",
+			"-m", "/opt/inferyard/models/SmolLM2.gguf",
+			"--n-gpu-layers", "-1",
 			"-c", "8192",
 			"--metrics",
 			"--jinja",
@@ -263,7 +263,7 @@ func TestCodeBlockFormatAndSyntaxHighlight(t *testing.T) {
 		lines := strings.Split(posix, "\n")
 		t1Must(t, len(lines) == 8, "posix lines=%d:\n%s", len(lines), posix)
 		t1Must(t, strings.HasSuffix(lines[0], ` \`), "line 0 continuation: %q", lines[0])
-		t1Must(t, strings.Contains(posix, "  --n-gpu-layers 99 \\\n"), "paired flag/value missing:\n%s", posix)
+		t1Must(t, strings.Contains(posix, "  --n-gpu-layers -1 \\\n"), "paired negative flag/value missing:\n%s", posix)
 		t1Must(t, strings.Contains(posix, "  --metrics \\\n"), "boolean flag missing:\n%s", posix)
 		t1Must(t, strings.HasSuffix(posix, "  --port <auto-port>"), "placeholder tail missing:\n%s", posix)
 

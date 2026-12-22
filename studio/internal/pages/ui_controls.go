@@ -348,13 +348,26 @@ func dismissGetterOnParentScroll(isOpen func() bool, onDismiss func()) {
 		open bool
 		x, y float32
 	}
+	var anchorX, anchorY float32
+	var anchored bool
 	ui.Watch(func() scrollSnap {
 		if !isOpen() {
 			return scrollSnap{}
 		}
 		return scrollSnap{open: true, x: parentScroll.X(), y: parentScroll.Y()}
 	}, func(cur, prev scrollSnap) {
-		if cur.open && prev.open && (math.Abs(float64(cur.y-prev.y)) > 1 || math.Abs(float64(cur.x-prev.x)) > 1) {
+		if !cur.open {
+			anchored = false
+			return
+		}
+		if !prev.open || !anchored {
+			anchorX, anchorY, anchored = prev.x, prev.y, true
+			if !prev.open {
+				anchorX, anchorY = cur.x, cur.y
+				return
+			}
+		}
+		if math.Abs(float64(cur.y-anchorY)) > 1 || math.Abs(float64(cur.x-anchorX)) > 1 {
 			onDismiss()
 		}
 	})
@@ -763,6 +776,7 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 										styleIf(active, s.Background(dt.Color.AccentSelection)),
 										s.Hover(s.Background(pick(active, dt.Color.AccentSelection, dt.Color.SurfaceHover))),
 										s.Focused(s.Background(pick(active, dt.Color.AccentSelection, dt.Color.SurfaceHover))),
+										s.Checked(s.Background(pick(active, dt.Color.AccentSelection, dt.Color.SurfaceHover))),
 									)
 								})).OnClick(func() { selSig.Set(opt) })
 								guardElementPress(item)

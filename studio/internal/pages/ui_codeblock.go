@@ -34,9 +34,12 @@ func formatShellCommandMultiline(args []string, win, placeholders bool) string {
 		i++
 	}
 	lines = append(lines, head)
+	isFlagValue := func(tok string) bool {
+		return !strings.HasPrefix(tok, "-") || (len(tok) >= 2 && tok[0] == '-' && tok[1] >= '0' && tok[1] <= '9')
+	}
 	for i < len(args) {
 		tok := args[i]
-		if strings.HasPrefix(tok, "-") && !strings.Contains(tok, "=") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		if strings.HasPrefix(tok, "-") && !strings.Contains(tok, "=") && i+1 < len(args) && isFlagValue(args[i+1]) {
 			lines = append(lines, "  "+escaped[i]+" "+escaped[i+1])
 			i += 2
 			continue
@@ -316,7 +319,7 @@ func renderStudioCommandStrip(opts studioCommandStripOptions) ui.Element {
 
 func renderStudioStreamCode(key, text, lang string, font ui.Font, lh float32, color s.Color, noWrap bool, buf *design.StreamBuffer) ui.Element {
 	dark := ui.Current() != nil && ui.Current().Theme().Dark
-	spans := highlightStudioCode(strings.ReplaceAll(text, "\t", "    "), lang, dark, color)
+	spans := highlightStudioCode(text, lang, dark, color)
 	offs := make([]int, len(spans))
 	cursor := 0
 	for i, sp := range spans {
