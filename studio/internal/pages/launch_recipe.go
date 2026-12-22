@@ -100,29 +100,30 @@ func findCatalogArtifactByID(artifactID string) (*catalog.RawModel, *catalog.Raw
 	return nil, nil
 }
 
-func catalogArtifactHints(art *catalog.RawArtifact) (repos []string, fileNames []string) {
+func catalogArtifactFileNames(art *catalog.RawArtifact) []string {
 	if art == nil {
-		return nil, nil
+		return nil
 	}
+	var fileNames []string
 	addSrc := func(src *catalog.RawSource) {
 		if src == nil {
 			return
 		}
-		if repo := strings.TrimSpace(src.Repo); repo != "" {
-			repos = append(repos, repo)
-			if base := strings.TrimSpace(path.Base(repo)); base != "" && base != "." && base != "/" {
-				fileNames = append(fileNames, base)
-			}
-		}
 		if p := strings.TrimSpace(src.Path); p != "" {
 			if base := strings.TrimSpace(path.Base(p)); base != "" && base != "." && base != "/" {
+				fileNames = append(fileNames, base)
+			}
+			return
+		}
+		if repo := strings.TrimSpace(src.Repo); repo != "" {
+			if base := strings.TrimSpace(path.Base(repo)); base != "" && base != "." && base != "/" {
 				fileNames = append(fileNames, base)
 			}
 		}
 	}
 	addSrc(art.Sources.HF)
 	addSrc(art.Sources.ModelScope)
-	return repos, fileNames
+	return fileNames
 }
 
 func modelMatchesArtifactFormat(m core.ModelAsset, artFormat string) bool {
@@ -145,30 +146,21 @@ func (s *viewState) resolveInstalledModelForRecipe(artifactID, title string) (co
 		return core.ModelAsset{}, false
 	}
 
-	// 1. Catalog-aware exact match by artifact_id (download receipt -> source repo/filename -> format-checked tokens).
+	// 1. Catalog-aware exact match by artifact_id (exact download receipt -> exact source filename -> format-checked ID).
 	if _, art := findCatalogArtifactByID(artifactID); art != nil {
-		repos, fileNames := catalogArtifactHints(art)
-		// Match completed download tasks whose source URL contains this artifact's repo/filename.
-		for _, dl := range s.downloads {
-			if dl.State != "done" || strings.TrimSpace(dl.OutDir) == "" {
-				continue
-			}
-			dlURL := strings.ToLower(strings.TrimSpace(dl.SourceUrl))
-			if dlURL == "" {
-				continue
-			}
-			urlMatch := slices.ContainsFunc(repos, func(r string) bool { return strings.Contains(dlURL, strings.ToLower(r)) })
-			if !urlMatch {
-				continue
-			}
-			for _, m := range reg.Models {
-				if modelMatchesArtifactFormat(m, art.Format) && modelAssetMatchesOutDir(m.Path, dl.OutDir) {
-					return m, true
+		if entry, ok := core.CatalogEntryByID(artifactID); ok {
+			for _, dl := range s.downloads {
+				if dl.State != "done" || strings.TrimSpace(dl.OutDir) == "" || !modelTaskMatchesEntry(dl, entry) {
+					continue
+				}
+				for _, m := range reg.Models {
+					if modelMatchesArtifactFormat(m, art.Format) && modelAssetMatchesOutDir(m.Path, dl.OutDir) {
+						return m, true
+					}
 				}
 			}
 		}
-		// Match by exact filename from artifact source path or repo basename.
-		for _, fn := range fileNames {
+		for _, fn := range catalogArtifactFileNames(art) {
 			wantFN := normalizeRecipeMatchToken(fn)
 			for _, m := range reg.Models {
 				if !modelMatchesArtifactFormat(m, art.Format) {
