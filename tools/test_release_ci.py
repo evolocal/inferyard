@@ -95,6 +95,58 @@ class ReleaseCITests(unittest.TestCase):
         self.assertEqual(err_out["is_self_hosted"], "false")
         self.assertIn("runner API check failed", err_reason)
 
+    def test_probe_all_runners_single_api_call_and_fallbacks(self) -> None:
+        calls: list[str] = []
+        payload = json.dumps({
+            "runners": [
+                {"status": "online", "busy": False, "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]},
+                {"status": "online", "busy": True, "labels": [{"name": "self-hosted"}, {"name": "Linux"}, {"name": "X64"}]},
+                {"status": "offline", "busy": False, "labels": [{"name": "self-hosted"}, {"name": "Windows"}, {"name": "X64"}]},
+            ]
+        }).encode("utf-8")
+
+        def fake_open(req: urllib.request.Request, *, timeout: float = 10) -> _FakeResp:
+            calls.append(req.full_url)
+            return _FakeResp(payload)
+
+        out, reason = release_ci.probe_all_runners("tok", "evolocal/inferyard", {}, fake_open)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("/repos/evolocal/inferyard/actions/runners?per_page=100", calls[0])
+        self.assertEqual(out["darwin_is_self_hosted"], "true")
+        self.assertEqual(json.loads(out["darwin_runner_json"]), ["self-hosted", "macOS", "ARM64"])
+        self.assertEqual(out["linux_is_self_hosted"], "true")
+        self.assertEqual(json.loads(out["linux_runner_json"]), ["self-hosted", "Linux", "X64"])
+        self.assertEqual(out["windows_is_self_hosted"], "false")
+        self.assertEqual(json.loads(out["windows_runner_json"]), "windows-2025")
+        self.assertIn("API probe", reason)
+
+        busy_mac = json.dumps({
+            "runners": [
+                {"status": "online", "busy": True, "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]},
+                {"status": "online", "busy": False, "labels": [{"name": "self-hosted"}, {"name": "Windows"}, {"name": "X64"}]},
+            ]
+        }).encode("utf-8")
+        out_busy, reason_busy = release_ci.probe_all_runners(
+            "tok", "o/r", {}, lambda _r, *, timeout=10: _FakeResp(busy_mac)
+        )
+        self.assertEqual((out_busy["darwin_is_self_hosted"], json.loads(out_busy["darwin_runner_json"])), ("false", "macos-15"))
+        self.assertEqual((out_busy["linux_is_self_hosted"], json.loads(out_busy["linux_runner_json"])), ("false", "ubuntu-24.04"))
+        self.assertEqual((out_busy["windows_is_self_hosted"], json.loads(out_busy["windows_runner_json"])), ("true", ["self-hosted", "Windows", "X64"]))
+        self.assertIn("busy->macos-15", reason_busy)
+
+        env_out, env_reason = release_ci.probe_all_runners(
+            "", "o/r", {"MACOS_SELF_HOSTED_RUNNER": "true", "ENGINE_GATE_LINUX_RUNNER": "1", "ENGINE_GATE_WINDOWS_RUNNER": "false"}
+        )
+        self.assertEqual((env_out["darwin_is_self_hosted"], env_out["linux_is_self_hosted"], env_out["windows_is_self_hosted"]), ("true", "true", "false"))
+        self.assertIn("env var fallback", env_reason)
+
+        def broken(_req: urllib.request.Request, *, timeout: float = 10) -> _FakeResp:
+            raise OSError("network down")
+
+        err_out, err_reason = release_ci.probe_all_runners("tok", "o/r", {"ENGINE_GATE_WINDOWS_RUNNER": "true"}, broken)
+        self.assertEqual((err_out["darwin_is_self_hosted"], err_out["linux_is_self_hosted"], err_out["windows_is_self_hosted"]), ("false", "false", "true"))
+        self.assertIn("runner API check failed", err_reason)
+
     def test_verify_cli_smoke_dmg_and_sha256sums(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

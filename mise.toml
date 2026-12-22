@@ -302,3 +302,7 @@ run = "python tests/ui/smoke_linux_atspi.py"
 [tasks.release]
 description = "Fast release: bump version, open/merge release PR, push tag, and watch release CI"
 run = "python tools/release.py"
+
+[tasks."ops:preflight"]
+description = "Inspect latest InferYard daily CI, website deploy/CI, AUTO_HEAL issues, and 06:30 BJT curfew"
+run = "python tools/daily_ops_preflight.py"

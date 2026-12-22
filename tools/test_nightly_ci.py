@@ -158,7 +158,16 @@ class NightlyCITests(unittest.TestCase):
                 body.append(line[indent:] if len(line) >= indent else "")
             return "\n".join(body) + "\n"
 
-        def run_scope(rel_path: str, step_name: str, changed_lines: list[str]) -> dict[str, str]:
+        def run_scope(
+            rel_path: str,
+            step_name: str,
+            changed_lines: list[str],
+            *,
+            event_name: str = "pull_request",
+            pr_base_sha: str = "abc123",
+            pr_labels: str = "",
+            push_before_sha: str = "",
+        ) -> dict[str, str]:
             script = extract_step_script(rel_path, step_name)
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -179,10 +188,10 @@ class NightlyCITests(unittest.TestCase):
                 env.update({
                     "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
                     "GITHUB_OUTPUT": str(out_file),
-                    "EVENT_NAME": "pull_request",
-                    "PR_BASE_SHA": "abc123",
-                    "PR_LABELS": "",
-                    "PUSH_BEFORE_SHA": "",
+                    "EVENT_NAME": event_name,
+                    "PR_BASE_SHA": pr_base_sha,
+                    "PR_LABELS": pr_labels,
+                    "PUSH_BEFORE_SHA": push_before_sha,
                     "STUB_DIFF_FILE": str(diff_file),
                 })
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
@@ -200,29 +209,59 @@ class NightlyCITests(unittest.TestCase):
             "studio/internal/core/service.go",
             "studio/internal/pages/dashboard.go",
             "studio/scripts/build.py",
-            "scripts/install.sh",
+            "scripts/install.ps1",
             "models/catalog.json",
             "studio/VERSION",
             *[f"docs/padding/file_{i:04d}_with_extra_segment_to_exceed_pipe_buffer.md" for i in range(2500)],
         ]
+        all_flags = (
+            "run_pluvy", "run_core", "run_studio", "run_studio_scripts", "run_python",
+            "run_contracts", "run_version", "run_race", "run_pages_race", "run_cross",
+            "windows_go", "windows_pages", "windows_install",
+        )
         studio_out = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", large_diff)
         self.assertEqual(studio_out.get("full_ci"), "false")
-        for key in ("run_pluvy", "run_core", "run_studio", "run_studio_scripts", "run_race", "run_pages_race", "run_cross", "windows_go", "windows_pages"):
+        for key in all_flags:
             self.assertEqual(studio_out.get(key), "true", msg=f"studio-check {key}={studio_out.get(key)!r}")
         self.assertIn("./cmd/inferyard", studio_out.get("core_l2_pkgs", "").split())
         self.assertIn("./internal/core", studio_out.get("studio_l2_pkgs", "").split())
 
-        pkg_out = run_scope(".github/workflows/package-check.yml", "Determine package check scope", large_diff)
-        for key in ("run_python", "run_contracts", "run_version", "run_windows_install"):
-            self.assertEqual(pkg_out.get(key), "true", msg=f"package-check {key}={pkg_out.get(key)!r}")
-
         empty_studio = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", [])
-        for key in ("run_pluvy", "run_core", "run_studio", "run_studio_scripts", "run_race", "run_pages_race", "run_cross", "windows_go", "windows_pages"):
+        for key in all_flags:
             self.assertEqual(empty_studio.get(key), "false", msg=f"empty studio-check {key}={empty_studio.get(key)!r}")
 
-        empty_pkg = run_scope(".github/workflows/package-check.yml", "Determine package check scope", [])
-        for key in ("run_python", "run_contracts", "run_version", "run_windows_install"):
-            self.assertEqual(empty_pkg.get(key), "false", msg=f"empty package-check {key}={empty_pkg.get(key)!r}")
+        verified_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["engines/verified.json"])
+        self.assertEqual(verified_only.get("run_contracts"), "true")
+        for key in (k for k in all_flags if k != "run_contracts"):
+            self.assertEqual(verified_only.get(key), "false", msg=f"verified-only {key}={verified_only.get(key)!r}")
+
+        tools_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["tools/daily_ops_preflight.py"])
+        self.assertEqual((tools_only.get("run_python"), tools_only.get("run_pluvy"), tools_only.get("windows_install")), ("true", "true", "false"))
+
+        push_inc = run_scope(
+            ".github/workflows/studio-check.yml", "Determine tiered CI scope", ["studio/VERSION"],
+            event_name="push", pr_base_sha="", push_before_sha="deadbeef",
+        )
+        self.assertEqual((push_inc.get("full_ci"), push_inc.get("run_version"), push_inc.get("run_core")), ("false", "true", "false"))
+
+        dispatch_full = run_scope(
+            ".github/workflows/studio-check.yml", "Determine tiered CI scope", [],
+            event_name="workflow_dispatch", pr_base_sha="",
+        )
+        self.assertEqual((dispatch_full.get("full_ci"), dispatch_full.get("run_core"), dispatch_full.get("windows_install")), ("true", "true", "true"))
+
+    def test_unified_workflow_topology_invariants(self) -> None:
+        wf_dir = REPO_ROOT / ".github/workflows"
+        for removed in ("package-check.yml", "nightly.yml", "nightly-macos.yml", "engine-gate-daily.yml"):
+            self.assertFalse((wf_dir / removed).exists(), msg=f"legacy workflow should be removed: {removed}")
+        daily_text = (wf_dir / "daily.yml").read_text(encoding="utf-8")
+        self.assertEqual(daily_text.count('cron: "37 17 * * *"'), 1)
+        self.assertIn("./.github/actions/macos-xcuitest", daily_text)
+        self.assertTrue((REPO_ROOT / ".github/actions/macos-xcuitest/action.yml").is_file())
+        sync_text = (wf_dir / "sync-r2-engines.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", sync_text)
+        self.assertNotIn("schedule:", sync_text)
+        self.assertNotIn("\n  push:", sync_text)
 
 
 if __name__ == "__main__":

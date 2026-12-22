@@ -8,12 +8,19 @@ set -euo pipefail
 : "${ENGINE_NAME:?ENGINE_NAME is required}"
 : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
 
+download_atomic() {
+  local dest="$1" url="$2"
+  rm -f "${dest}.part"
+  curl -sSL --fail -o "${dest}.part" "$url"
+  mv -f "${dest}.part" "$dest"
+}
+
 mkdir -p e2e-assets
 if [ ! -f "e2e-assets/model.gguf" ]; then
-  curl -sSL --fail -o e2e-assets/model.gguf "$MODEL_URL"
+  download_atomic "e2e-assets/model.gguf" "$MODEL_URL"
 fi
 if [ ! -f "e2e-assets/engine.tar.gz" ]; then
-  curl -sSL --fail -o e2e-assets/engine.tar.gz "$ENGINE_BASE/$ENGINE_NAME"
+  download_atomic "e2e-assets/engine.tar.gz" "$ENGINE_BASE/$ENGINE_NAME"
 fi
 
 collect_output() {
