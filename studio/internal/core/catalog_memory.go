@@ -88,6 +88,54 @@ func CatalogURLMatches(urlStr, mirrorURL, format, rawURL string) bool {
 	return catalogSourceKeyMatches(urlStr, format, rawURL) || catalogSourceKeyMatches(mirrorURL, format, rawURL)
 }
 
+func catalogArtifactAssetBasenames(art catalog.RawArtifact, urlStr, mirrorURL string) []string {
+	var out []string
+	add := func(s string) {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s != "" && s != "." && s != "/" && !catalogContainsFold(out, s) {
+			out = append(out, s)
+		}
+	}
+	for _, raw := range []string{urlStr, mirrorURL} {
+		repoKey, relPath, isDir, ok := NormalizeModelSourceKey(raw)
+		if !ok {
+			continue
+		}
+		if art.Format == "directory" || isDir {
+			if _, repo, okRepo := strings.Cut(repoKey, "/"); okRepo {
+				add(repo)
+			}
+		} else if relPath != "" {
+			add(path.Base(relPath))
+		}
+	}
+	return out
+}
+
+func catalogContainsFold(items []string, target string) bool {
+	for _, item := range items {
+		if strings.EqualFold(item, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func modelAssetCandidateNames(m ModelAsset) []string {
+	var out []string
+	add := func(s string) {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s != "" && s != "." && s != "/" && !catalogContainsFold(out, s) {
+			out = append(out, s)
+		}
+	}
+	add(m.Name)
+	if p := strings.ReplaceAll(strings.TrimSpace(m.Path), "\\", "/"); p != "" {
+		add(path.Base(strings.TrimRight(p, "/")))
+	}
+	return out
+}
+
 func matchCatalogProfileForAsset(m ModelAsset, engineFamily string) (catalog.RawArtifact, catalog.RawProfile, bool) {
 	repo, _ := BundledCatalogData()
 	if repo == nil {
@@ -125,6 +173,44 @@ func matchCatalogProfileForAsset(m ModelAsset, engineFamily string) (catalog.Raw
 				return art, prof, true
 			}
 		}
+	}
+	// Remote node projections and directory-scanned assets may omit SourceURL and use
+	// the upstream repo name (directory) or filename (single-file). Require an unambiguous match.
+	candNames := modelAssetCandidateNames(m)
+	if len(candNames) == 0 {
+		return catalog.RawArtifact{}, catalog.RawProfile{}, false
+	}
+	var uniqueArt catalog.RawArtifact
+	var uniqueProf catalog.RawProfile
+	matches := 0
+	for _, fam := range repo.Models {
+		for _, art := range fam.Artifacts {
+			if m.Format != "" && art.Format != "" && !strings.EqualFold(m.Format, art.Format) {
+				continue
+			}
+			urlStr, _, mirrorURL, _ := catalog.ArtifactURLs(art)
+			bases := catalogArtifactAssetBasenames(art, urlStr, mirrorURL)
+			matched := false
+			for _, cn := range candNames {
+				if catalogContainsFold(bases, cn) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+			if prof, ok := pickProfile(art); ok {
+				uniqueArt, uniqueProf = art, prof
+				matches++
+				if matches > 1 {
+					return catalog.RawArtifact{}, catalog.RawProfile{}, false
+				}
+			}
+		}
+	}
+	if matches == 1 {
+		return uniqueArt, uniqueProf, true
 	}
 	return catalog.RawArtifact{}, catalog.RawProfile{}, false
 }

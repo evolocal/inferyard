@@ -83,4 +83,25 @@ func TestEstimateModelAssetMemoryMatchesCatalogCalibration(t *testing.T) {
 	if !b.Known || !b.Enough || b.EstimatedGB != 46.0 {
 		t.Fatalf("backend AD-6bit budget = %+v, want Known=true Enough=true EstimatedGB=46.0", b)
 	}
+
+	// Remote node / scanned directory asset without SourceURL matches unambiguously by repo directory name.
+	m6Remote := ModelAsset{
+		Name: "Qwen4-35B-A3B-Uncensored-MLX-AD-6bit", Format: "directory", QuantFormat: "mlx",
+		Available: true, SizeBytes: ptr(ad6.Bytes), Path: "/remote/models/Qwen4-35B-A3B-Uncensored-MLX-AD-6bit",
+	}
+	_, _, totRemote, okRemote := EstimateModelAssetMemory(m6Remote, "mlx-lm", 8192, 1.0)
+	if !okRemote || totRemote != 46.0 {
+		t.Fatalf("remote sourceless AD-6bit calibrated total = (%.2f, %v), want (46.00, true)", totRemote, okRemote)
+	}
+
+	// Unknown model without SourceURL must fall back safely to generic weight+KV estimate.
+	unknown := ModelAsset{
+		Name: "Custom-Unknown-Model", Format: "directory", QuantFormat: "mlx",
+		Available: true, SizeBytes: ptr(int64(10 * catalog.GiB)),
+	}
+	_, _, totUnk, okUnk := EstimateModelAssetMemory(unknown, "mlx-lm", 8192, 1.0)
+	_, _, wantUnk, _ := catalog.EstimateModelWeightsAndKVGB(10*catalog.GiB, 8192, 1.0)
+	if !okUnk || totUnk != wantUnk {
+		t.Fatalf("unknown model estimate = (%.2f, %v), want (%.2f, true)", totUnk, okUnk, wantUnk)
+	}
 }
