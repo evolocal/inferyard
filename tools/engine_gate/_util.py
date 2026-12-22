@@ -1,0 +1,319 @@
+"""Low-level stdlib utilities for isolation, networking, TOML patching, and process cleanup."""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import json
+import os
+import platform
+import re
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import time
+import tomllib
+import urllib.error
+import urllib.request
+import zlib
+from pathlib import Path
+
+from .models import JsonData
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_MANIFEST_PATH = REPO_ROOT / "engines" / "verified.json"
+_BARE_TOML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_PRESERVED_ENV_KEYS: tuple[str, ...] = (
+    "PATH",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "WINDIR",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "USER",
+    "USERNAME",
+    "LANG",
+    "LC_ALL",
+    "TERM",
+    "CUDA_PATH",
+    "CUDA_HOME",
+    "CUDA_VISIBLE_DEVICES",
+    "LD_LIBRARY_PATH",
+    "DYLD_LIBRARY_PATH",
+    "GITHUB_TOKEN",
+    "HF_TOKEN",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "UV_CACHE_DIR",
+    "UV_PYTHON_INSTALL_DIR",
+    "GOTOOLCHAIN",
+    "GOPATH",
+    "GOMODCACHE",
+    "GOCACHE",
+    "GOPROXY",
+)
+
+
+def pick_free_port(host: str = "127.0.0.1") -> int:
+    """Allocate an ephemeral free TCP port on the loopback interface."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind((host, 0))
+        return int(sock.getsockname()[1])
+
+
+def port_is_open(host: str, port: int, timeout_s: float = 0.25) -> bool:
+    """Return True if a TCP connection succeeds on (host, port)."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout_s):
+            return True
+    except OSError:
+        return False
+
+
+def format_target_slug(target: str) -> str:
+    """Convert target key like 'linux/amd64:cuda' to a safe filename slug."""
+    return target.replace("/", "_").replace(":", "_")
+
+
+def _resolve_real_tool_dirs() -> list[str]:
+    """Resolve real binary directories for uv/python so isolated HOME never hits mise shims."""
+    dirs: list[str] = []
+    seen: set[str] = set()
+    for tool in ("uv", "python3"):
+        resolved = ""
+        if shutil.which("mise"):
+            proc = subprocess.run(["mise", "which", tool], capture_output=True, text=True, check=False)
+            if proc.returncode == 0 and proc.stdout.strip():
+                resolved = proc.stdout.strip()
+        if not resolved:
+            resolved = shutil.which(tool) or ""
+        if resolved:
+            parent = str(Path(resolved).resolve().parent)
+            if parent not in seen:
+                seen.add(parent)
+                dirs.append(parent)
+    return dirs
+
+
+def _sanitize_isolated_path(raw_path: str) -> str:
+    prefix = _resolve_real_tool_dirs()
+    kept = [p for p in raw_path.split(os.pathsep) if p and "mise/shims" not in p.replace("\\", "/") and p not in prefix]
+    return os.pathsep.join([*prefix, *kept])
+
+
+def isolated_env(
+    work_dir: Path, extra: dict[str, str] | None = None, *, cache_dir: Path | None = None
+) -> dict[str, str]:
+    """Build an isolated subprocess environment that never touches ~/.inferyard."""
+    home_dir = work_dir / "home"
+    xdg_data = work_dir / "xdg-data"
+    xdg_config = work_dir / "xdg-config"
+    xdg_cache = work_dir / "xdg-cache"
+    host_lock_dir = work_dir / "host-lock"
+    appdata = work_dir / "appdata"
+    localappdata = work_dir / "localappdata"
+    for directory in (home_dir, xdg_data, xdg_config, xdg_cache, host_lock_dir, appdata, localappdata):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    env: dict[str, str] = {}
+    for key in _PRESERVED_ENV_KEYS:
+        if val := os.environ.get(key):
+            env[key] = val
+    if "PATH" in env:
+        env["PATH"] = _sanitize_isolated_path(env["PATH"])
+    if cache_dir is not None:
+        uv_cache = cache_dir / "uv-cache"
+        uv_py = cache_dir / "uv-python"
+        uv_cache.mkdir(parents=True, exist_ok=True)
+        uv_py.mkdir(parents=True, exist_ok=True)
+        env.setdefault("UV_CACHE_DIR", str(uv_cache))
+        env.setdefault("UV_PYTHON_INSTALL_DIR", str(uv_py))
+    env.update(
+        {
+            "HOME": str(home_dir),
+            "USERPROFILE": str(home_dir),
+            "XDG_DATA_HOME": str(xdg_data),
+            "XDG_CONFIG_HOME": str(xdg_config),
+            "XDG_CACHE_HOME": str(xdg_cache),
+            "APPDATA": str(appdata),
+            "LOCALAPPDATA": str(localappdata),
+            "INFERYARD_HOST_LOCK_DIR": str(host_lock_dir),
+        }
+    )
+    if extra:
+        env.update(extra)
+    return env
+
+
+def terminate_process_tree(
+    proc: subprocess.Popen[bytes] | subprocess.Popen[str],
+    timeout_s: float = 10.0,
+) -> None:
+    """Gracefully terminate a child process and its process group, force-killing on timeout."""
+    if proc.poll() is not None:
+        return
+    is_windows = platform.system() == "Windows"
+    if not is_windows:
+        try:
+            pgid = os.getpgid(proc.pid)
+            os.killpg(pgid, signal.SIGTERM)
+        except OSError:
+            proc.terminate()
+    else:
+        proc.terminate()
+
+    try:
+        proc.wait(timeout=timeout_s)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+
+    if not is_windows:
+        try:
+            pgid = os.getpgid(proc.pid)
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+    else:
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            capture_output=True,
+            check=False,
+        )
+        proc.kill()
+    try:
+        proc.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def tiny_png_data_uri() -> str:
+    """Generate a valid 16x16 RGB PNG data URI using only Python stdlib."""
+    width, height = 16, 16
+    raw_rows = b"".join(b"\x00" + bytes([32, 128, 224]) * width for _ in range(height))
+
+    def _chunk(chunk_type: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(raw_rows, level=9))
+        + _chunk(b"IEND", b"")
+    )
+    encoded = base64.b64encode(png_bytes).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
+
+
+def _toml_key(key: str) -> str:
+    return key if _BARE_TOML_KEY_RE.fullmatch(key) else json.dumps(key, ensure_ascii=False)
+
+
+def _toml_value(value: JsonData) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        pairs = ", ".join(f"{_toml_key(str(k))} = {_toml_value(v)}" for k, v in value.items())
+        return "{" + pairs + "}"
+    raise TypeError(f"unsupported TOML value: {type(value).__name__}")
+
+
+def _render_toml_table(doc: dict[str, JsonData], prefix: list[str], lines: list[str]) -> None:
+    scalars = [(k, v) for k, v in doc.items() if not isinstance(v, dict)]
+    tables = [(k, v) for k, v in doc.items() if isinstance(v, dict)]
+    if prefix and (scalars or not tables):
+        if lines:
+            lines.append("")
+        lines.append("[" + ".".join(_toml_key(p) for p in prefix) + "]")
+    for k, v in scalars:
+        lines.append(f"{_toml_key(k)} = {_toml_value(v)}")
+    for k, v in tables:
+        _render_toml_table(v, [*prefix, k], lines)
+
+
+def patch_linux_env_admission(candidate_toml: Path) -> None:
+    """Relax sysfs environment_admission fields so VM runners can execute mini benchmarks."""
+    parsed = tomllib.loads(candidate_toml.read_text(encoding="utf-8"))
+    raw_cond = parsed.get("conditions")
+    if isinstance(raw_cond, dict):
+        raw_cond["environment_admission"] = {
+            "definition": "environment-admission.v2",
+            "required_fields": [],
+        }
+    lines: list[str] = []
+    _render_toml_table(parsed, [], lines)
+    candidate_toml.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def resolve_inferyard_binary(
+    explicit: Path | None,
+    work_root: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> Path:
+    """Resolve the Go inferyard CLI binary from flag, env var, or fresh go build."""
+    if explicit is not None:
+        resolved = explicit.expanduser().resolve()
+        if not resolved.is_file():
+            raise FileNotFoundError(f"--inferyard-bin not found: {resolved}")
+        return resolved
+    if env_cli := os.environ.get("INFERYARD_CLI", "").strip():
+        resolved = Path(env_cli).expanduser().resolve()
+        if not resolved.is_file():
+            raise FileNotFoundError(f"INFERYARD_CLI not found: {resolved}")
+        return resolved
+    ext = ".exe" if platform.system() == "Windows" else ""
+    built = work_root / "bin" / f"inferyard{ext}"
+    built.parent.mkdir(parents=True, exist_ok=True)
+    go_bin = shutil.which("go") or "go"
+    res = subprocess.run(
+        [go_bin, "build", "-o", str(built), "./cmd/inferyard"],
+        cwd=repo_root,
+        env={**os.environ, "CGO_ENABLED": "0"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(
+            f"failed to build cmd/inferyard (exit {res.returncode}): "
+            f"{(res.stderr or res.stdout).strip()}"
+        )
+    return built.resolve()
+
+
+def ensure_cached_file(url: str, dest: Path, *, timeout_s: float = 300.0) -> Path:
+    """Download a file atomically into dest if missing, retrying transient failures."""
+    if dest.is_file() and dest.stat().st_size > 0:
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".{dest.name}.part")
+    req = urllib.request.Request(url, headers={"User-Agent": "inferyard-engine-gate/1.0"})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp, tmp.open("wb") as out:
+                shutil.copyfileobj(resp, out)
+            tmp.replace(dest)
+            return dest
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+            tmp.unlink(missing_ok=True)
+            if attempt == 3:
+                raise
+            time.sleep(min(2**attempt, 8))
+    return dest

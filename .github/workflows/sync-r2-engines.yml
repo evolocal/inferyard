@@ -4,14 +4,13 @@ on:
   push:
     branches: [main]
     paths:
-      - "internal/provisioning/engine_mirror.go"
+      - "engines/verified.json"
+      - "schemas/engine_verified.schema.json"
+      - "internal/enginecatalog/**"
       - "internal/provisioning/engine_catalog.go"
-      - "internal/provisioning/linux_cuda_runtime.go"
-      - "internal/provisioning/engine_prepare_profiles.go"
-      - "internal/provisioning/polystrata_constants.go"
-      - "internal/provisioning/strata_terminal*.go"
       - "tools/sync_r2_engines.py"
       - "tools/r2_account_budget.py"
+      - "tools/release_r2_smoke.py"
   schedule:
     # Weekly Sunday 04:00 BJT (Saturday 20:00 UTC) — non-overlapping with 03:15 Nightly and 04:45 Lody
     - cron: "0 20 * * 6"
@@ -67,6 +66,10 @@ jobs:
           restore-keys: |
             go-${{ runner.os }}-
 
+      - name: Verify single-source-of-truth engine catalog
+        shell: bash
+        run: mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
+
       - name: Export desired Tier 2 engine mirror manifest
         shell: bash
         run: mise exec -- go run ./cmd/inferyard engine mirror-manifest --out /tmp/engine-mirror-manifest.json
@@ -105,6 +108,7 @@ jobs:
           case "$GRACE_DAYS" in ''|*[!0-9]*) echo "Invalid grace_days: $GRACE_DAYS" >&2; exit 1 ;; esac
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           args=(tools/sync_r2_engines.py --manifest-json /tmp/engine-mirror-manifest.json
+            --verified-json engines/verified.json
             --bucket "$R2_BUCKET" --account-id "$R2_ACCOUNT_ID" --endpoint-url "$ENDPOINT"
             --soft-gb 7.5 --hard-gb 9.0 --grace-days "$GRACE_DAYS" --keep-releases "$KEEP_RELEASES")
           if [ "$PRUNE" = "true" ]; then args+=(--prune); fi
@@ -125,4 +129,4 @@ jobs:
       - name: Verify published R2 Tier 2 engine mirror health
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
         shell: bash
-        run: mise exec -- python tools/release_r2_smoke.py --engines-only --expected-engines-json /tmp/engine-mirror-manifest.json
+        run: mise exec -- python tools/release_r2_smoke.py --engines-only --expected-engines-json /tmp/engine-mirror-manifest.json --expected-verified-json engines/verified.json

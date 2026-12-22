@@ -15,22 +15,32 @@ import (
 	"time"
 
 	"inferyard/internal/config"
+	"inferyard/internal/enginecatalog"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
 	"inferyard/internal/supervisor/proctree"
 )
 
 const (
-	ManagedEngineReceiptName, ManagedEngineDefinition            = ".inferyard-managed-engine.json", "inferyard-managed-engine.v1"
-	ManagedVenvInstallMode, ManagedBinaryInstallMode             = "managed_venv", "binary"
-	SetupLogName, InstallationFileName, RuntimeReceiptName       = ".inferyard-setup.log", "installation.json", ".inferyard-runtime.json"
-	ConfigDirName, maxManagedReceiptBytes                        = ".inferyard-config", 1 << 20
-	StrataPinnedRelease, StrataRuntimeReceiptDefinition          = "v0.2.26", "strata-runtime.v1"
-	StrataPinnedFeed                                             = "https://github.com/Niko1221/Strata/releases/download/v0.2.26"
-	strataMinDiskHeadroom                                  int64 = 2 * 1024 * 1024 * 1024
-	strataSignCheckTimeout                                       = 120 * time.Second
-	strataEnsureShapePy                                          = "import sys\nfrom strata_control import shape_engine\nexe = shape_engine.ensure(sys.argv[1], sys.argv[2], components=sys.argv[3], emit=lambda message: None)\nprint(exe or '')\n"
+	ManagedEngineReceiptName, ManagedEngineDefinition      = ".inferyard-managed-engine.json", "inferyard-managed-engine.v1"
+	ManagedVenvInstallMode, ManagedBinaryInstallMode       = "managed_venv", "binary"
+	SetupLogName, InstallationFileName, RuntimeReceiptName = ".inferyard-setup.log", "installation.json", ".inferyard-runtime.json"
+	ConfigDirName, maxManagedReceiptBytes                  = ".inferyard-config", 1 << 20
+	StrataRuntimeReceiptDefinition                         = "strata-runtime.v1"
+	strataMinDiskHeadroom                            int64 = 2 * 1024 * 1024 * 1024
+	strataSignCheckTimeout                                 = 120 * time.Second
+	strataEnsureShapePy                                    = "import sys\nfrom strata_control import shape_engine\nexe = shape_engine.ensure(sys.argv[1], sys.argv[2], components=sys.argv[3], emit=lambda message: None)\nprint(exe or '')\n"
 )
+
+var (
+	StrataPinnedRelease, StrataPinnedFeed string
+)
+
+func init() {
+	_, rel := enginecatalog.Embedded().MustTrack("strata")
+	StrataPinnedRelease = rel.Version
+	StrataPinnedFeed = strings.TrimRight(rel.FeedBaseURL, "/")
+}
 
 type (
 	managedEngineReceiptOpts struct {
@@ -68,13 +78,8 @@ var (
 	receiptBuildVerRE, receiptSemverRE              = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(b\d{3,6})(?:$|[^a-z0-9])`), regexp.MustCompile(`(?:^|[^a-z0-9])v?(\d+\.\d+\.\d+(?:[.+_-][0-9A-Za-z]+)*)(?:$|[^a-z0-9])`)
 	receiptPkgPinRE, receiptWheelNameRE             = regexp.MustCompile(`^\s*([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?\s*==\s*([0-9A-Za-z._+-]+)`), regexp.MustCompile(`^([A-Za-z0-9_]+)-([0-9][0-9A-Za-z._+-]*?)-`)
 	strataTerminalVersionRE, strataReleaseVersionRE = regexp.MustCompile(`^strata-control-(\d+(?:\.\d+)+)-[a-z0-9_-]+\.(?:tar\.gz|zip)$`), regexp.MustCompile(`^v?\d+(?:\.\d+)+$`)
-	managedVenvFamilies                             = map[string]string{"mlx-lm": "mlx-lm", "vllm": "vllm", "omlx": "omlx"}
-	managedReservedNames                            = stringSet(strings.ToLower(SetupLogName), strings.ToLower(InstallationFileName), strings.ToLower(RuntimeReceiptName), strings.ToLower(ConfigDirName))
-	strataTerminalArchives                          = map[string]strataTerminalSpec{
-		"darwin/arm64":  {"strata-control-0.1.74-macos-arm64.tar.gz", "2af3bf02d75b07cbc6f9ec0cea8fac41ffafb486ee0f50b91d7567affb8b1bc9", 43619808},
-		"linux/amd64":   {"strata-control-0.1.74.1-linux-x86_64.tar.gz", "62de4006570bc270df2aae22432e78506812d99f9cfd2062d8d7d6798b12f7bd", 96458643},
-		"windows/amd64": {"strata-control-0.1.74.1-windows-x86_64.zip", "ffc4848e65bacccc64487d9a1e0db330e5406edf2dfc8371828b916585f8cc68", 63424306},
-	}
+	managedVenvFamilies  = map[string]string{"mlx-lm": "mlx-lm", "vllm": "vllm", "omlx": "omlx"}
+	managedReservedNames = stringSet(strings.ToLower(SetupLogName), strings.ToLower(InstallationFileName), strings.ToLower(RuntimeReceiptName), strings.ToLower(ConfigDirName))
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -390,8 +395,19 @@ func buildRuntimeInstallation(family, executable, workingDir, dataDir string, ca
 	return config.ValidateInstallationDeclaration(payload)
 }
 func defaultStrataTerminal(platformKey string) (string, strataTerminalSpec, bool) {
-	spec, ok := strataTerminalArchives[platformKey]
-	return pick(ok, StrataPinnedFeed+"/"+spec.filename, ""), spec, ok
+	_, rel, ok := enginecatalog.Active().Track("strata")
+	if !ok {
+		return "", strataTerminalSpec{}, false
+	}
+	b, found := rel.FindBuild(platformKey, "")
+	if !found {
+		return "", strataTerminalSpec{}, false
+	}
+	art, hasArt := b.PrimaryArtifact()
+	if !hasArt {
+		return "", strataTerminalSpec{}, false
+	}
+	return art.URL, strataTerminalSpec{filename: art.Filename, sha256: art.SHA256, bytes: art.Bytes}, true
 }
 func strataErr(stage, reason, out string) *PreparationError {
 	return stageErr(reason, stage, reason, tailLog(out, 300), "", 2, nil)

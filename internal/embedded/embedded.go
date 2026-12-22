@@ -49,9 +49,10 @@ type MLXMaterialized struct {
 	BundleSHA256     string
 }
 
-func BenchmarksFS() fs.FS { return embeddedbenchmarks.FS() }
-func ModelsFS() fs.FS     { return embeddedmodels.FS() }
-func SchemasFS() fs.FS    { return embeddedschemas.FS() }
+func BenchmarksFS() fs.FS       { return embeddedbenchmarks.FS() }
+func ModelsFS() fs.FS           { return embeddedmodels.FS() }
+func SchemasFS() fs.FS          { return embeddedschemas.FS() }
+func VerifiedEnginesJSON() []byte { return rootassets.VerifiedEnginesRaw }
 
 // DataFS returns a view rooted at the runtime data assets directory
 // (engine_fit/, local_engine/, methods.json, metrics.json, community/).

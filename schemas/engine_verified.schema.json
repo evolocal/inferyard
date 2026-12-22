@@ -1,0 +1,291 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inferyard.evolocal.ai/schemas/engine_verified.schema.json",
+  "title": "InferYard Verified Engine Catalog",
+  "description": "Single source of truth for verified local inference engine builds, dependencies, R2 mirror eligibility, and integration-gate attestations.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "mirror_base",
+    "shared_runtimes",
+    "engines"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "minLength": 20
+    },
+    "mirror_base": {
+      "type": "string",
+      "pattern": "^https?://"
+    },
+    "shared_runtimes": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/artifact"
+      }
+    },
+    "engines": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/engine_family"
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "family",
+        "release_id",
+        "platform",
+        "role",
+        "filename",
+        "url",
+        "sha256",
+        "bytes",
+        "tier2_mirror"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "family": { "type": "string", "minLength": 1 },
+        "release_id": { "type": "string", "minLength": 1 },
+        "platform": { "type": "string", "minLength": 1 },
+        "role": {
+          "type": "string",
+          "enum": ["engine", "runtime", "wheel", "plugin", "source"]
+        },
+        "label": { "type": "string" },
+        "version": { "type": "string" },
+        "filename": { "type": "string", "minLength": 1 },
+        "url": { "type": "string", "pattern": "^https?://" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "tier2_mirror": { "type": "boolean" },
+        "commit": { "type": "string" }
+      }
+    },
+    "upstream_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "github_release",
+            "github_wheel",
+            "github_paired_wheels",
+            "pypi_package",
+            "pinned_manual"
+          ]
+        },
+        "repo": { "type": "string" },
+        "companion_repo": { "type": "string" },
+        "package": { "type": "string" },
+        "companions": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "allow_prerelease": { "type": "boolean" }
+      }
+    },
+    "attestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "status",
+        "tested_at",
+        "runner",
+        "stages"
+      ],
+      "properties": {
+        "target": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "enum": ["PASS", "FAIL"] },
+        "os": { "type": "string" },
+        "arch": { "type": "string" },
+        "gpu": { "type": "string" },
+        "model": { "type": "string" },
+        "artifact_sha256": { "type": "string" },
+        "tok_per_sec": { "type": ["number", "null"] },
+        "elapsed_s": { "type": "number", "minimum": 0 },
+        "tested_at": { "type": "string", "minLength": 20 },
+        "runner": { "type": "string", "minLength": 1 },
+        "stages": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "verified_at",
+        "required_targets",
+        "attestations"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["verified", "baseline_pinned"]
+        },
+        "verified_at": { "type": "string", "minLength": 20 },
+        "required_targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "optional_targets": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "attestations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/attestation" }
+        }
+      }
+    },
+    "managed_venv": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["python"],
+      "properties": {
+        "python": { "type": "string", "minLength": 1 },
+        "packages": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "companion_packages": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "min_mlx_vlm_version": { "type": "string" }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "platform",
+        "variant",
+        "acquire_mode",
+        "auto_install"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "platform": { "type": "string", "minLength": 1 },
+        "variant": { "type": "string" },
+        "backend": {
+          "type": "string",
+          "enum": ["", "cpu", "metal", "cuda", "hip"]
+        },
+        "gpu_series": { "type": "string" },
+        "acquire_mode": {
+          "type": "string",
+          "enum": [
+            "direct_download",
+            "managed_venv",
+            "managed_setup",
+            "manual_archive",
+            "external_page"
+          ]
+        },
+        "auto_install": { "type": "boolean" },
+        "profile": { "type": "string" },
+        "feed_url": { "type": "string" },
+        "title": { "type": "string" },
+        "artifacts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/artifact" }
+        },
+        "runtime_refs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "managed_venv": { "$ref": "#/$defs/managed_venv" }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "track",
+        "id",
+        "version",
+        "revision",
+        "distribution",
+        "channel",
+        "release_url",
+        "min_inferyard_version",
+        "upstream",
+        "verification",
+        "builds"
+      ],
+      "properties": {
+        "track": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "revision": { "type": "string", "minLength": 1 },
+        "distribution": { "type": "string", "minLength": 1 },
+        "channel": {
+          "type": "string",
+          "enum": ["stable", "latest", "prerelease", "snapshot"]
+        },
+        "recommended": { "type": "boolean" },
+        "release_url": { "type": "string", "pattern": "^https?://" },
+        "feed_base_url": { "type": "string", "pattern": "^https?://" },
+        "min_inferyard_version": { "type": "string", "minLength": 1 },
+        "upstream": { "$ref": "#/$defs/upstream_source" },
+        "source": { "$ref": "#/$defs/artifact" },
+        "verification": { "$ref": "#/$defs/verification" },
+        "builds": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/build" }
+        }
+      }
+    },
+    "engine_family": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "model_format",
+        "homepage_url",
+        "releases_url",
+        "releases"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "model_format": { "type": "string", "minLength": 1 },
+        "homepage_url": { "type": "string", "pattern": "^https?://" },
+        "releases_url": { "type": "string", "pattern": "^https?://" },
+        "releases": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/release" }
+        }
+      }
+    }
+  }
+}

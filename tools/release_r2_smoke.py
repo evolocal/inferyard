@@ -9,7 +9,7 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -18,6 +18,7 @@ from urllib import error as url_error, parse as url_parse, request as url_reques
 DEFAULT_MANIFEST_URL = "https://updates.evolocal.ai/latest.json"
 DEFAULT_FALLBACK_URL = "https://api.github.com/repos/evolocal/inferyard/releases/latest"
 DEFAULT_ENGINES_MANIFEST_URL = "https://updates.evolocal.ai/engines/manifest.json"
+DEFAULT_VERIFIED_ENGINES_URL = "https://updates.evolocal.ai/engines/verified.json"
 MANIFEST_URL_ENV = "INFERYARD_RELEASE_MANIFEST_URL"
 ENGINES_MANIFEST_URL_ENV = "INFERYARD_ENGINE_MANIFEST_URL"
 EXIT_PASS, EXIT_FAIL, EXIT_SKIPPED_OFFLINE = 0, 1, 76
@@ -81,6 +82,22 @@ def derive_update_base(manifest_url: str) -> str:
     p = url_parse.urlsplit(manifest_url)
     parent = p.path.rsplit("/", 1)[0] if "/" in p.path else ""
     return url_parse.urlunsplit((p.scheme, p.netloc, parent, "", "")).rstrip("/")
+
+
+def derive_verified_engines_url(
+    *, verified_engines_url: str | None, update_base: str | None, engines_manifest_url: str, manifest_url: str, engines_only: bool
+) -> str:
+    if verified_engines_url and verified_engines_url.strip():
+        return verified_engines_url.strip()
+    if update_base and update_base.strip():
+        return f"{update_base.strip().rstrip('/')}/engines/verified.json"
+    if engines_only or engines_manifest_url != DEFAULT_ENGINES_MANIFEST_URL:
+        p = url_parse.urlsplit(engines_manifest_url)
+        if p.path.endswith("/engines/manifest.json"):
+            prefix = p.path[: -len("/engines/manifest.json")]
+            return url_parse.urlunsplit((p.scheme, p.netloc, f"{prefix}/engines/verified.json", "", ""))
+        return f"{derive_update_base(engines_manifest_url)}/verified.json"
+    return f"{derive_update_base(manifest_url)}/engines/verified.json"
 
 
 def _http_request(
@@ -267,21 +284,102 @@ def _verify_engines(
             errors.append(f"engine asset unreachable ({aid}): {reason}" if not ok else f"engine asset Content-Length mismatch ({aid}): expected={sz} actual={'missing' if clen is None else clen}")
 
 
+def parse_verified_catalog(doc: JsonData, label: str = "verified engine catalog") -> tuple[str, dict[str, str], dict[str, str], list[str]]:
+    if not isinstance(doc, dict):
+        return "", {}, {}, [f"{label} root must be a JSON object"]
+    errs, tracks, tier2_shas = list[str](), dict[str, str](), dict[str, str]()
+    if isinstance(sv := doc.get("schema_version"), bool) or sv != 1:
+        errs.append(f"{label} invalid schema_version (expected 1): {sv!r}")
+    if not (gen_at := _s(doc.get("generated_at"))):
+        errs.append(f"{label} missing generated_at")
+
+    def _rec(art: JsonData, ctx: str) -> None:
+        if not isinstance(art, dict):
+            errs.append(f"{label} {ctx} is not an object"); return
+        if art.get("tier2_mirror") is not True:
+            return
+        aid, sha = _s(art.get("id")), _s(art.get("sha256")).lower()
+        if not aid or aid in tier2_shas:
+            errs.append(f"{label} {'duplicate tier2 asset id: ' + aid if aid else f'{ctx} missing id'}")
+        if not _SHA256_HEX_RE.fullmatch(sha):
+            errs.append(f"{label} invalid tier2 sha256 for {aid or ctx}")
+        if aid:
+            tier2_shas[aid] = sha
+
+    if (runtimes := doc.get("shared_runtimes")) is not None:
+        if isinstance(runtimes, dict):
+            for rk, rart in runtimes.items(): _rec(rart, f"shared_runtimes[{rk}]")
+        else:
+            errs.append(f"{label} shared_runtimes must be a JSON object")
+    if not isinstance(engines := doc.get("engines"), dict) or not engines:
+        return gen_at, tracks, tier2_shas, [*errs, f"{label} engines must be a non-empty JSON object"]
+    for fk, fam in engines.items():
+        if not isinstance(fam, dict) or not isinstance(rels := fam.get("releases"), list) or not rels:
+            errs.append(f"{label} engines[{fk}] missing non-empty releases list"); continue
+        for r_idx, rel in enumerate(rels):
+            r_ctx = f"engines[{fk}].releases[{r_idx}]"
+            if not isinstance(rel, dict):
+                errs.append(f"{label} {r_ctx} is not an object"); continue
+            track, ver = _s(rel.get("track")), _s(rel.get("version"))
+            if not track or not ver or track in tracks:
+                errs.append(f"{label} {'duplicate track: ' + track if track in tracks else f'{r_ctx} missing track or version'}")
+            else:
+                tracks[track] = ver
+            if (src := rel.get("source")) is not None: _rec(src, f"{r_ctx}.source")
+            if not isinstance(builds := rel.get("builds"), list) or not builds:
+                errs.append(f"{label} {r_ctx}.builds must be a non-empty list"); continue
+            for b_idx, build in enumerate(builds):
+                b_ctx = f"{r_ctx}.builds[{b_idx}]"
+                if not isinstance(build, dict) or ((arts := build.get("artifacts")) is not None and not isinstance(arts, list)):
+                    errs.append(f"{label} invalid build or artifacts at {b_ctx}"); continue
+                for a_idx, art in enumerate(arts or []): _rec(art, f"{b_ctx}.artifacts[{a_idx}]")
+    return gen_at, tracks, tier2_shas, errs
+
+
+def _verify_verified_catalog(
+    verified_url: str, expected_verified_json: Path, timeout: float, allow_offline: bool, opener: UrlOpener | None, errors: list[str],
+) -> None:
+    if not is_safe_url(verified_url):
+        errors.append(f"unsafe verified engines URL: {verified_url!r}"); return
+    res = _http_request(verified_url, "GET", timeout, {"User-Agent": _USER_AGENT, "Accept": "application/json"}, allow_offline=allow_offline, label="verified engine catalog", opener=opener)
+    r2_doc, err = _decode_json(res.body, "verified engine catalog") if res.status == 200 else (None, f"failed to fetch verified engine catalog: {res.error or res.status}")
+    if err:
+        errors.append(err); return
+    r2_gen, r2_tracks, r2_shas, r2_errs = parse_verified_catalog(r2_doc, "verified engine catalog")
+    errors.extend(r2_errs)
+    try:
+        exp_doc, exp_err = _decode_json(expected_verified_json.read_bytes(), "expected verified engine catalog")
+    except OSError as exc:
+        exp_doc, exp_err = None, f"failed to read expected verified engine catalog ({expected_verified_json}): {exc}"
+    if exp_err:
+        errors.append(exp_err); return
+    exp_gen, exp_tracks, exp_shas, exp_errs = parse_verified_catalog(exp_doc, "expected verified engine catalog")
+    errors.extend(exp_errs)
+    if r2_gen != exp_gen: errors.append(f"verified catalog generated_at mismatch: expected={exp_gen!r} actual={r2_gen!r}")
+    for kind, fld, exp_map, r2_map in (("track", "version", exp_tracks, r2_tracks), ("tier2 asset", "sha256", exp_shas, r2_shas)):
+        for k, want in exp_map.items():
+            if (got := r2_map.get(k)) is None: errors.append(f"verified catalog missing expected {kind}: {k}")
+            elif got != want: errors.append(f"verified catalog {kind} {fld} mismatch ({k}): expected={want!r} actual={got!r}")
+        for extra in sorted(k for k in r2_map if k not in exp_map): errors.append(f"verified catalog has unexpected extra {kind}: {extra}")
+
+
 def run_smoke(
     *, manifest_url: str = DEFAULT_MANIFEST_URL, fallback_url: str = DEFAULT_FALLBACK_URL, skip_fallback: bool = False,
     check_fallback_urls: bool = False, update_base: str | None = None, skip_installers: bool = False,
     check_engines: bool = False, engines_only: bool = False, engines_manifest_url: str = DEFAULT_ENGINES_MANIFEST_URL,
-    expected_engines_json: Path | None = None, timeout: float = 15.0, allow_offline: bool = False, opener: UrlOpener | None = None,
+    expected_engines_json: Path | None = None, verified_engines_url: str | None = None,
+    expected_verified_json: Path | None = None, timeout: float = 15.0, allow_offline: bool = False, opener: UrlOpener | None = None,
 ) -> dict[str, JsonData]:
     started = time.perf_counter()
     checked, checked_eng, missing, unreachable, errors = list[str](), list[str](), list[str](), list[str](), list[str]()
-    fallback_checked, engines_checked, version = False, False, ""
+    fallback_checked, engines_checked, verified_checked, version = False, False, False, ""
 
     def finish(status: str, override: list[str] | None = None) -> dict[str, JsonData]:
         return {
             "status": status, "version": version, "checked_assets": checked, "missing_assets": missing,
             "unreachable_assets": unreachable, "fallback_checked": fallback_checked,
-            "engines_checked": engines_checked, "checked_engine_assets": checked_eng,
+            "engines_checked": engines_checked, "verified_engines_checked": verified_checked,
+            "checked_engine_assets": checked_eng,
             "elapsed_seconds": round(time.perf_counter() - started, 3), "errors": list(override if override is not None else errors),
         }
 
@@ -351,6 +449,13 @@ def run_smoke(
         if check_engines or engines_only or expected_engines_json is not None:
             engines_checked = True
             _verify_engines(engines_manifest_url, expected_engines_json, timeout, allow_offline, opener, checked_eng, missing, unreachable, errors)
+        if expected_verified_json is not None:
+            verified_checked = True
+            v_url = derive_verified_engines_url(
+                verified_engines_url=verified_engines_url, update_base=update_base,
+                engines_manifest_url=engines_manifest_url, manifest_url=manifest_url, engines_only=engines_only,
+            )
+            _verify_verified_catalog(v_url, expected_verified_json, timeout, allow_offline, opener, errors)
     except _OfflineSkip as exc:
         return finish(STATUS_SKIPPED_OFFLINE, [str(exc)])
     return finish(STATUS_PASS if not errors else STATUS_FAIL)
@@ -363,6 +468,8 @@ def main(argv: Sequence[str] | None = None, *, opener: UrlOpener | None = None) 
     p.add_argument("--update-base", default=None)
     p.add_argument("--engines-manifest-url", default=os.environ.get(ENGINES_MANIFEST_URL_ENV) or DEFAULT_ENGINES_MANIFEST_URL)
     p.add_argument("--expected-engines-json", type=Path, default=None)
+    p.add_argument("--verified-engines-url", default=None)
+    p.add_argument("--expected-verified-json", type=Path, default=None)
     p.add_argument("--timeout", type=float, default=15.0)
     p.add_argument("--summary-json", type=Path, default=None)
     for flag in ("--skip-fallback", "--check-fallback-urls", "--skip-installers", "--allow-offline", "--check-engines", "--engines-only"):
@@ -372,7 +479,8 @@ def main(argv: Sequence[str] | None = None, *, opener: UrlOpener | None = None) 
         manifest_url=str(args.manifest_url), fallback_url=str(args.fallback_url), skip_fallback=bool(args.skip_fallback),
         check_fallback_urls=bool(args.check_fallback_urls), update_base=args.update_base, skip_installers=bool(args.skip_installers),
         check_engines=bool(args.check_engines), engines_only=bool(args.engines_only), engines_manifest_url=str(args.engines_manifest_url),
-        expected_engines_json=args.expected_engines_json, timeout=float(args.timeout), allow_offline=bool(args.allow_offline), opener=opener,
+        expected_engines_json=args.expected_engines_json, verified_engines_url=args.verified_engines_url,
+        expected_verified_json=args.expected_verified_json, timeout=float(args.timeout), allow_offline=bool(args.allow_offline), opener=opener,
     )
     if args.summary_json is not None:
         args.summary_json.parent.mkdir(parents=True, exist_ok=True)

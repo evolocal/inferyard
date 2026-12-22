@@ -1,0 +1,364 @@
+"""Fail-closed promotion gate and PR manifest verifier for engines/verified.json."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from engine_gate._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
+    from engine_gate.manifest import find_builds_for_target, load_catalog, parse_catalog
+    from engine_gate.models import (
+        REQUIRED_STAGES,
+        STATUS_PASS,
+        Attestation,
+        EngineFamilySpec,
+        JsonData,
+        ReleaseSpec,
+        VerificationSpec,
+        VerifiedCatalog,
+        parse_utc,
+    )
+else:
+    from ._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
+    from .manifest import find_builds_for_target, load_catalog, parse_catalog
+    from .models import (
+        REQUIRED_STAGES,
+        STATUS_PASS,
+        Attestation,
+        EngineFamilySpec,
+        JsonData,
+        ReleaseSpec,
+        VerificationSpec,
+        VerifiedCatalog,
+        parse_utc,
+    )
+
+_MAX_FUTURE_SKEW = timedelta(minutes=10)
+
+
+@dataclass(frozen=True)
+class PromotedTrack:
+    track: str
+    family: str
+    old_version: str
+    new_version: str
+    attestations: tuple[Attestation, ...]
+
+
+@dataclass(frozen=True)
+class BlockedTrack:
+    track: str
+    family: str
+    old_version: str
+    candidate_version: str
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PromotionReport:
+    merged_catalog: VerifiedCatalog
+    promoted: tuple[PromotedTrack, ...]
+    blocked: tuple[BlockedTrack, ...]
+    unchanged: tuple[str, ...]
+
+
+def _release_content_signature(rel: ReleaseSpec) -> dict[str, JsonData]:
+    doc = rel.to_dict()
+    doc.pop("verification", None)
+    return doc
+
+
+def track_changed(base_rel: ReleaseSpec | None, cand_rel: ReleaseSpec) -> bool:
+    """Return True when release version, builds, artifacts, or source differ from base."""
+    return base_rel is None or _release_content_signature(base_rel) != _release_content_signature(cand_rel)
+
+
+def validate_target_attestation(
+    release: ReleaseSpec, target: str, att: Attestation, *, now: datetime, max_age_days: int, require_version_match: bool
+) -> list[str]:
+    """Fail-closed validation of a single target attestation against a candidate release."""
+    errors: list[str] = []
+    if att.target != target:
+        errors.append(f"{target}: attestation target mismatch ({att.target!r})")
+    if att.status != STATUS_PASS:
+        errors.append(f"{target}: status is {att.status!r} (expected PASS)")
+    if require_version_match and att.version != release.version:
+        errors.append(f"{target}: version mismatch ({att.version!r} != {release.version!r})")
+
+    for stage in REQUIRED_STAGES:
+        if (stage_status := att.stages.get(stage)) != STATUS_PASS:
+            errors.append(f"{target}: required stage {stage!r} is {stage_status!r} (expected PASS)")
+
+    expected_ids = {b.expected_artifact_id() for b in find_builds_for_target(release, target) if b.expected_artifact_id()}
+    if not expected_ids:
+        errors.append(f"{target}: no build in release defines an expected artifact sha256 or pip pin")
+    elif att.artifact_sha256.lower() not in {eid.lower() for eid in expected_ids}:
+        errors.append(f"{target}: artifact_sha256 {att.artifact_sha256!r} does not match expected {sorted(expected_ids)}")
+
+    try:
+        tested_dt = parse_utc(att.tested_at)
+    except ValueError as exc:
+        errors.append(f"{target}: invalid tested_at timestamp {att.tested_at!r}: {exc}")
+    else:
+        if tested_dt < now - timedelta(days=max_age_days):
+            errors.append(f"{target}: attestation expired ({att.tested_at} older than {max_age_days} days)")
+        if tested_dt > now + _MAX_FUTURE_SKEW:
+            errors.append(f"{target}: attestation timestamp is in the future ({att.tested_at})")
+    return errors
+
+
+def load_attestations(paths: Sequence[Path]) -> list[Attestation]:
+    """Load standalone attestation JSON files from file or directory paths."""
+    files: list[Path] = []
+    for path in paths:
+        if path.is_dir():
+            files.extend(sorted(p for p in path.rglob("*.json") if p.is_file()))
+        elif path.is_file():
+            files.append(path)
+    out: list[Attestation] = []
+    for file_path in files:
+        raw = json.loads(file_path.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            out.extend(Attestation.from_dict(item) for item in raw if isinstance(item, dict))
+        elif isinstance(raw, dict):
+            if isinstance(raw.get("attestations"), list):
+                out.extend(Attestation.from_dict(item) for item in raw["attestations"] if isinstance(item, dict))
+            elif "target" in raw and "stages" in raw:
+                out.append(Attestation.from_dict(raw))
+    return out
+
+
+def _pick_best_attestation(
+    release: ReleaseSpec, target: str, pool: Sequence[Attestation], *, now: datetime, max_age_days: int
+) -> tuple[Attestation | None, list[str]]:
+    candidates = [a for a in pool if a.target == target and (not a.track or a.track == release.track)]
+    if not candidates:
+        return None, [f"{target}: missing attestation"]
+
+    ordered = sorted(candidates, key=lambda a: (1 if a.version == release.version else 0, a.tested_at), reverse=True)
+    last_errors: list[str] = []
+    for att in ordered:
+        errs = validate_target_attestation(release, target, att, now=now, max_age_days=max_age_days, require_version_match=True)
+        if not errs:
+            return att, []
+        if not last_errors:
+            last_errors = errs
+    return ordered[0], last_errors
+
+
+def evaluate_promotion(
+    base_catalog: VerifiedCatalog, candidate_catalog: VerifiedCatalog, attestations: Sequence[Attestation],
+    *, max_age_days: int = 7, now: datetime | None = None,
+) -> PromotionReport:
+    """Evaluate candidate tracks fail-closed; promote only fully verified tracks."""
+    now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    base_by_track = {r.track: r for r in base_catalog.all_releases()}
+    promoted: list[PromotedTrack] = []
+    blocked: list[BlockedTrack] = []
+    unchanged: list[str] = []
+    merged_engines: dict[str, EngineFamilySpec] = {}
+
+    for fam_id, cand_fam in candidate_catalog.engines.items():
+        merged_releases: list[ReleaseSpec] = []
+        for cand_rel in cand_fam.releases:
+            base_rel = base_by_track.get(cand_rel.track)
+            if not track_changed(base_rel, cand_rel):
+                assert base_rel is not None
+                merged_releases.append(base_rel)
+                unchanged.append(cand_rel.track)
+                continue
+
+            accepted: list[Attestation] = []
+            reasons: list[str] = []
+            for req_target in cand_rel.verification.required_targets:
+                att, errs = _pick_best_attestation(cand_rel, req_target, attestations, now=now_dt, max_age_days=max_age_days)
+                if errs:
+                    reasons.extend(errs)
+                elif att is not None:
+                    accepted.append(att)
+
+            if not reasons:
+                for opt_target in cand_rel.verification.optional_targets:
+                    opt_att, opt_errs = _pick_best_attestation(cand_rel, opt_target, attestations, now=now_dt, max_age_days=max_age_days)
+                    if not opt_errs and opt_att is not None:
+                        accepted.append(opt_att)
+                sorted_atts = tuple(sorted(accepted, key=lambda a: a.target))
+                verified_rel = replace(
+                    cand_rel,
+                    verification=VerificationSpec(
+                        "verified", now_iso, cand_rel.verification.required_targets,
+                        cand_rel.verification.optional_targets, sorted_atts,
+                    ),
+                )
+                merged_releases.append(verified_rel)
+                promoted.append(PromotedTrack(cand_rel.track, cand_rel.family, base_rel.version if base_rel else "<new>", cand_rel.version, sorted_atts))
+            else:
+                if base_rel is not None:
+                    merged_releases.append(base_rel)
+                blocked.append(BlockedTrack(cand_rel.track, cand_rel.family, base_rel.version if base_rel else "<none>", cand_rel.version, tuple(reasons)))
+        merged_engines[fam_id] = replace(cand_fam, releases=tuple(merged_releases))
+
+    merged = replace(base_catalog, generated_at=now_iso if promoted else base_catalog.generated_at, engines=merged_engines)
+    return PromotionReport(merged, tuple(promoted), tuple(blocked), tuple(unchanged))
+
+
+def verify_manifest_upgrade(
+    base_catalog: VerifiedCatalog, head_catalog: VerifiedCatalog, *, max_age_days: int = 7, now: datetime | None = None
+) -> list[str]:
+    """Verify every changed track in head_catalog carries valid fail-closed attestations."""
+    now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
+    base_by_track = {r.track: r for r in base_catalog.all_releases()}
+    violations: list[str] = []
+
+    for head_rel in head_catalog.all_releases():
+        if not track_changed(base_by_track.get(head_rel.track), head_rel):
+            continue
+        if head_rel.verification.status != "verified":
+            violations.append(
+                f"{head_rel.track}: version changed to {head_rel.version} but verification.status is {head_rel.verification.status!r} (must be 'verified')"
+            )
+            continue
+        by_target: dict[str, list[Attestation]] = {}
+        for att in head_rel.verification.attestations:
+            by_target.setdefault(att.target, []).append(att)
+        for req_target in head_rel.verification.required_targets:
+            atts = by_target.get(req_target, [])
+            if not atts:
+                violations.append(f"{head_rel.track}: missing attestation for required target {req_target!r}")
+                continue
+            last_errs: list[str] = []
+            valid_found = False
+            for att in atts:
+                errs = validate_target_attestation(head_rel, req_target, att, now=now_dt, max_age_days=max_age_days, require_version_match=False)
+                if not errs:
+                    valid_found = True
+                    break
+                last_errs = errs
+            if not valid_found:
+                violations.extend(f"{head_rel.track}: {e}" for e in last_errs)
+    return violations
+
+
+def render_pr_body(report: PromotionReport) -> str:
+    """Render concise English Markdown PR description summarizing promotions and blocks."""
+    lines = ["## Why", "", "Promote upstream engine releases verified by the InferYard integration gate.", ""]
+    if report.promoted:
+        lines.extend(["## What changed", "", "| Track | Family | Previous | Verified Candidate | Targets |", "| --- | --- | --- | --- | --- |"])
+        for p in report.promoted:
+            targets = ", ".join(a.target for a in p.attestations)
+            lines.append(f"| `{p.track}` | `{p.family}` | `{p.old_version}` | `{p.new_version}` | {targets} |")
+        lines.extend(["", "## Verification", "", "| Track | Target | Hardware | Model | tok/s | Elapsed (s) | Runner |", "| --- | --- | --- | --- | --- | --- | --- |"])
+        for p in report.promoted:
+            for a in p.attestations:
+                tps = f"{a.tok_per_sec:.2f}" if a.tok_per_sec is not None else "n/a"
+                lines.append(f"| `{p.track}` | `{a.target}` | {a.gpu or a.os} | `{a.model}` | {tps} | {a.elapsed_s:.1f} | `{a.runner}` |")
+    if report.blocked:
+        lines.extend(["", "## Blocked Candidates (Held Back)", ""])
+        for b in report.blocked:
+            lines.append(f"- `{b.track}` (`{b.old_version}` -> `{b.candidate_version}`): {'; '.join(b.reasons)}")
+    return "\n".join(lines).strip() + "\n"
+
+
+def _load_catalog_from_git_ref(git_ref: str, rel_path: str, repo_root: Path = REPO_ROOT) -> VerifiedCatalog | None:
+    res = subprocess.run(["git", "show", f"{git_ref}:{rel_path}"], cwd=repo_root, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return None
+    raw = json.loads(res.stdout)
+    if not isinstance(raw, dict):
+        raise TypeError(f"git {git_ref}:{rel_path} must contain a JSON object")
+    return parse_catalog(raw, allow_candidate_status=False)
+
+
+def _open_upgrade_pr(write_out: Path, pr_body_path: Path, *, repo_root: Path = REPO_ROOT) -> None:
+    date_tag = datetime.now(UTC).strftime("%Y%m%d")
+    branch, title = f"chore/engine-upgrade-{date_tag}", f"chore(engines): upgrade verified engines ({date_tag})"
+    for cmd in (
+        ["git", "checkout", "-B", branch],
+        ["git", "add", str(write_out)],
+        ["git", "commit", "-m", title],
+        ["git", "push", "-u", "origin", branch],
+        ["gh", "pr", "create", "--title", title, "--body-file", str(pr_body_path)],
+    ):
+        res = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(f"command {' '.join(cmd)} failed: {(res.stderr or res.stdout).strip()}")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="Fail-closed engine promotion gate and PR manifest verifier.")
+    p.add_argument("--base", type=Path, default=DEFAULT_MANIFEST_PATH, help="Base verified.json path")
+    p.add_argument("--base-ref", default="", help="Git ref for base verified.json (used with --verify-manifest)")
+    p.add_argument("--candidate", type=Path, default=None, help="Candidate manifest from discover.py")
+    p.add_argument("--attestations", type=Path, nargs="*", default=[], help="Attestation JSON files or directories")
+    p.add_argument("--write-out", type=Path, default=None, help="Write merged promoted verified.json")
+    p.add_argument("--pr-body-out", type=Path, default=None, help="Write English Markdown PR description")
+    p.add_argument("--max-age-days", type=int, default=7, help="Maximum attestation age in days")
+    p.add_argument("--open-pr", action="store_true", help="Create branch, commit, push, and open PR if promoted")
+    p.add_argument("--verify-manifest", type=Path, default=None, help="Verify a PR engines/verified.json against base")
+    args = p.parse_args(list(argv) if argv is not None else None)
+
+    if args.verify_manifest is not None:
+        head_path = args.verify_manifest.resolve()
+        head_catalog = load_catalog(head_path, allow_candidate_status=False)
+        if args.base_ref:
+            rel_path = head_path.relative_to(REPO_ROOT).as_posix() if head_path.is_relative_to(REPO_ROOT) else "engines/verified.json"
+            base_catalog = _load_catalog_from_git_ref(args.base_ref, rel_path, repo_root=REPO_ROOT)
+            if base_catalog is None:
+                print(f"note: {args.base_ref}:{rel_path} not present in base ref; validating catalog schema only.")
+                return 0
+        else:
+            base_catalog = load_catalog(args.base.resolve(), allow_candidate_status=False)
+        violations = verify_manifest_upgrade(base_catalog, head_catalog, max_age_days=int(args.max_age_days))
+        if violations:
+            for item in violations:
+                print(f"ERROR: {item}", file=sys.stderr)
+            return 1
+        print(f"OK: verified manifest {head_path} ({len(head_catalog.all_releases())} tracks)")
+        return 0
+
+    if args.candidate is None:
+        print("error: --candidate is required unless --verify-manifest is specified", file=sys.stderr)
+        return 2
+
+    report = evaluate_promotion(
+        load_catalog(args.base.resolve(), allow_candidate_status=False),
+        load_catalog(args.candidate.resolve(), allow_candidate_status=True),
+        load_attestations(args.attestations),
+        max_age_days=int(args.max_age_days),
+    )
+    if args.write_out is not None:
+        out_path = args.write_out.resolve()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report.merged_catalog.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if args.pr_body_out is not None:
+        args.pr_body_out.parent.mkdir(parents=True, exist_ok=True)
+        args.pr_body_out.write_text(render_pr_body(report), encoding="utf-8")
+
+    for p_track in report.promoted:
+        print(f"[PROMOTED] {p_track.track}: {p_track.old_version} -> {p_track.new_version}")
+    for b_track in report.blocked:
+        print(f"[BLOCKED]  {b_track.track}: {'; '.join(b_track.reasons)}", file=sys.stderr)
+
+    if args.open_pr:
+        if not report.promoted:
+            print("No tracks promoted; skipping --open-pr.")
+        elif args.write_out is None or args.pr_body_out is None:
+            print("error: --open-pr requires --write-out and --pr-body-out", file=sys.stderr)
+            return 2
+        else:
+            _open_upgrade_pr(args.write_out.resolve(), args.pr_body_out.resolve())
+
+    return 0 if (report.promoted or not report.blocked) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

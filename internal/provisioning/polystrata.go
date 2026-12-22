@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"inferyard/internal/config"
+	"inferyard/internal/enginecatalog"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
 	"inferyard/internal/platforms"
@@ -31,12 +32,26 @@ import (
 )
 
 const (
-	PolystrataPinnedTag, PolystrataPinnedCommit       = "v0.2.20-poly.5", "d62dfacbe185dfbb447e79c5fb1091ae189afc64"
-	DefaultPolystrataSourceURL                        = "https://github.com/simplexai-labs/PolyStrata/archive/d62dfacbe185dfbb447e79c5fb1091ae189afc64.tar.gz"
-	DefaultPolystrataSourceBytes                int64 = 50443059
-	DefaultPolystrataSourceSHA256                     = "7618eb62d56daec9b3d4d41155d5e5c1f90f0b3278616e3cc18a38d87c753dbf"
-	PolystrataRuntimeReceiptDef, psMaxLogBytes        = "polystrata-runtime.v1", 16 * 1024 * 1024
+	PolystrataRuntimeReceiptDef, psMaxLogBytes = "polystrata-runtime.v1", 16 * 1024 * 1024
 )
+
+var (
+	PolystrataPinnedTag, PolystrataPinnedCommit string
+	DefaultPolystrataSourceURL                  string
+	DefaultPolystrataSourceBytes                int64
+	DefaultPolystrataSourceSHA256               string
+)
+
+func init() {
+	_, rel := enginecatalog.Embedded().MustTrack("polystrata")
+	PolystrataPinnedTag = rel.Version
+	if rel.Source != nil {
+		PolystrataPinnedCommit = rel.Source.Commit
+		DefaultPolystrataSourceURL = rel.Source.URL
+		DefaultPolystrataSourceBytes = rel.Source.Bytes
+		DefaultPolystrataSourceSHA256 = rel.Source.SHA256
+	}
+}
 
 type (
 	PolystrataPrepareOptions struct {

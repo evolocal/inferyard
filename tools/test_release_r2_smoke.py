@@ -113,6 +113,85 @@ def _engine_routes(
     return routes, json.dumps({"schema_version": 1, "mirror_base": base_url, "total_bytes": sum(int(a["bytes"]) for a in exp_assets), "assets": exp_assets}).encode()
 
 
+def _verified_catalog_bytes(
+    *,
+    generated_at: str = "2026-12-22T03:00:00Z",
+    llama_version: str = "b12973",
+    llama_sha: str | None = None,
+    runtime_sha: str | None = None,
+    schema_version: int = 1,
+    omit_track: bool = False,
+) -> bytes:
+    eng_sha = llama_sha or hashlib.sha256(b"llama-engine-payload-0123456789").hexdigest()
+    rt_sha = runtime_sha or hashlib.sha256(b"cuda-runtime-payload").hexdigest()
+    releases: list[dict[str, smoke.JsonData]] = [
+        {
+            "track": "llama-cpp-upstream",
+            "id": f"llama-cpp-upstream-{llama_version}",
+            "version": llama_version,
+            "revision": llama_version,
+            "distribution": "ggml-org",
+            "channel": "snapshot",
+            "release_url": f"https://github.com/ggml-org/llama.cpp/releases/tag/{llama_version}",
+            "min_inferyard_version": "0.0.1",
+            "upstream": {"kind": "github_release", "repo": "ggml-org/llama.cpp"},
+            "verification": {"status": "baseline_pinned", "verified_at": generated_at, "required_targets": ["darwin/arm64"], "attestations": []},
+            "builds": [
+                {
+                    "id": "llama-cpp-darwin-arm64",
+                    "platform": "darwin/arm64",
+                    "variant": "Metal / CPU",
+                    "acquire_mode": "direct_download",
+                    "auto_install": True,
+                    "artifacts": [
+                        {
+                            "id": "llama-cpp-darwin-arm64",
+                            "family": "llama-cpp",
+                            "release_id": f"llama-cpp-upstream-{llama_version}",
+                            "platform": "darwin/arm64",
+                            "role": "engine",
+                            "filename": "llama-b1000.tar.gz",
+                            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b1000/llama-b1000.tar.gz",
+                            "sha256": eng_sha,
+                            "bytes": 31,
+                            "tier2_mirror": True,
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    engines: dict[str, smoke.JsonData] = {"llama-cpp": {"id": "llama-cpp", "name": "llama.cpp", "model_format": "gguf", "homepage_url": "https://github.com/ggml-org/llama.cpp", "releases_url": "https://github.com/ggml-org/llama.cpp/releases", "releases": releases}}
+    if not omit_track:
+        engines["mlx-lm"] = {
+            "id": "mlx-lm", "name": "mlx-lm", "model_format": "directory",
+            "homepage_url": "https://github.com/ml-explore/mlx-lm", "releases_url": "https://pypi.org/project/mlx-lm/#history",
+            "releases": [
+                {
+                    "track": "mlx-lm", "id": "mlx-lm-0.32.2", "version": "0.32.2", "revision": "0.32.2",
+                    "distribution": "PyPI", "channel": "stable", "release_url": "https://pypi.org/project/mlx-lm/0.32.2/",
+                    "min_inferyard_version": "0.0.1", "upstream": {"kind": "pypi_package", "package": "mlx-lm"},
+                    "verification": {"status": "baseline_pinned", "verified_at": generated_at, "required_targets": ["darwin/arm64"], "attestations": []},
+                    "builds": [{"id": "engine-mlx-lm-macos-arm64", "platform": "darwin/arm64", "variant": "Python venv", "acquire_mode": "managed_venv", "auto_install": True, "artifacts": []}],
+                }
+            ],
+        }
+    doc: dict[str, smoke.JsonData] = {
+        "schema_version": schema_version,
+        "generated_at": generated_at,
+        "mirror_base": "https://updates.evolocal.ai",
+        "shared_runtimes": {
+            "linux-cuda-12.8-cudart": {
+                "id": "runtime-linux-cuda-cudart", "family": "llama-cpp", "release_id": "cuda-12.8",
+                "platform": "linux/amd64", "role": "runtime", "filename": "cudart.whl",
+                "url": "https://files.pythonhosted.org/packages/cudart.whl", "sha256": rt_sha, "bytes": 20, "tier2_mirror": True,
+            }
+        },
+        "engines": engines,
+    }
+    return json.dumps(doc).encode()
+
+
 class ReleaseR2SmokeTest(unittest.TestCase):
     def test_release_happy_path_head_405_fallback_and_combined_engines(self) -> None:
         dmg_path = "/releases/v0.12.3/inferyard-studio-v0.12.3-darwin-arm64.dmg"
@@ -215,6 +294,53 @@ class ReleaseR2SmokeTest(unittest.TestCase):
                 errs = rep["errors"]
                 assert isinstance(errs, list)
                 self.assertTrue(any(needle in str(e) for e in errs))
+
+    def test_verified_engines_parity_and_mismatch_failures(self) -> None:
+        exp_verified = _verified_catalog_bytes()
+
+        def run_verified(remote_verified: bytes, *, explicit_url: bool = False) -> tuple[int, dict[str, smoke.JsonData]]:
+            with _FixtureServer({}) as srv:
+                routes, exp_eng = _engine_routes(srv.base_url)
+                routes["/engines/verified.json"] = remote_verified
+                routes["/custom/verified.json"] = remote_verified
+                srv.routes.update(routes)
+                with tempfile.TemporaryDirectory() as tmp:
+                    ep, vp, sp = Path(tmp) / "eng.json", Path(tmp) / "verified.json", Path(tmp) / "summary.json"
+                    ep.write_bytes(exp_eng)
+                    vp.write_bytes(exp_verified)
+                    argv = [
+                        "--engines-only",
+                        "--engines-manifest-url", f"{srv.base_url}/engines/manifest.json",
+                        "--expected-engines-json", str(ep),
+                        "--expected-verified-json", str(vp),
+                        "--summary-json", str(sp),
+                    ]
+                    if explicit_url:
+                        argv.extend(["--verified-engines-url", f"{srv.base_url}/custom/verified.json"])
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                        rc = smoke.main(argv)
+                    return rc, json.loads(sp.read_text(encoding="utf-8"))
+
+        # Default derived <base>/engines/verified.json and explicit --verified-engines-url both pass.
+        for explicit in (False, True):
+            rc, rep = run_verified(exp_verified, explicit_url=explicit)
+            self.assertEqual((rc, rep["status"], rep["verified_engines_checked"], rep["errors"]), (smoke.EXIT_PASS, "PASS", True, []))
+
+        bad_sha = "a" * 64
+        for label, payload, needle in (
+            ("generated_at", _verified_catalog_bytes(generated_at="2026-12-23T00:00:00Z"), "generated_at mismatch"),
+            ("track_version", _verified_catalog_bytes(llama_version="b13500"), "track version mismatch (llama-cpp-upstream)"),
+            ("missing_track", _verified_catalog_bytes(omit_track=True), "missing expected track: mlx-lm"),
+            ("engine_sha", _verified_catalog_bytes(llama_sha=bad_sha), "tier2 asset sha256 mismatch (llama-cpp-darwin-arm64)"),
+            ("runtime_sha", _verified_catalog_bytes(runtime_sha=bad_sha), "tier2 asset sha256 mismatch (runtime-linux-cuda-cudart)"),
+            ("schema_version", _verified_catalog_bytes(schema_version=2), "invalid schema_version"),
+        ):
+            with self.subTest(case=label):
+                rc, rep = run_verified(payload)
+                self.assertEqual((rc, rep["status"]), (smoke.EXIT_FAIL, "FAIL"))
+                errs = rep["errors"]
+                assert isinstance(errs, list)
+                self.assertTrue(any(needle in str(e) for e in errs), f"{label}: {errs}")
 
 
 if __name__ == "__main__":

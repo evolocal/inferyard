@@ -19,12 +19,13 @@ import (
 // Draft202012SchemaURI is the required JSON Schema meta-schema URI for all managed contracts.
 const Draft202012SchemaURI = "https://json-schema.org/draft/2020-12/schema"
 
-// ExportedSchemas lists the 10 external JSON Schema contracts in canonical sorted order.
+// ExportedSchemas lists the external JSON Schema contracts in canonical sorted order.
 var ExportedSchemas = []string{
 	"bundle",
 	"config_input",
 	"context_speed_result",
 	"engine_check",
+	"engine_verified",
 	"manifest",
 	"matrix_plan",
 	"matrix_summary",

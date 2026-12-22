@@ -29,6 +29,9 @@ class RegressHardwareTest(unittest.TestCase):
             ("darwin", "post-release", ["engines-r2-smoke", "release-r2-smoke"], []),
             ("linux", "post-release", ["engines-r2-smoke", "release-r2-smoke"], []),
             ("windows", "post-release", ["engines-r2-smoke", "release-r2-smoke"], []),
+            ("darwin", "engine-gate", ["engine-gate"], []),
+            ("linux", "engine-gate", ["engine-gate"], []),
+            ("windows", "engine-gate", ["engine-gate"], []),
         )
         for plat, prof, want_run, want_skip in cases:
             sel, skp = rh.select_suites(prof, None, plat)
@@ -37,6 +40,7 @@ class RegressHardwareTest(unittest.TestCase):
             sel, skp = rh.select_suites("all", None, plat)
             self.assertEqual(len(sel) + len(skp), len(rh.SUITES))
         self.assertEqual(rh.SUITE_BY_NAME["engines-r2-smoke"].task, "test:engines:r2-smoke")
+        self.assertEqual(rh.SUITE_BY_NAME["engine-gate"].task, "test:engine-gate:local")
         self.assertEqual(rh.SUITE_BY_NAME["release-r2-smoke"].task, "test:release:r2-smoke")
         self.assertEqual(rh.SUITE_BY_NAME["remote-linux-real"].invariants, ("INV-NODE-03", "INV-ENG-03"))
         self.assertEqual(rh.SUITE_BY_NAME["remote-tsnet-real"].task, "test:studio:e2e:tsnet")

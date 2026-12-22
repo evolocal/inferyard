@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"inferyard/internal/catalog"
+	"inferyard/internal/enginecatalog"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
 	"inferyard/internal/supervisor/proctree"
@@ -27,9 +28,12 @@ import (
 )
 
 const (
+	ManagedStrataInstallMode, strataGitHubRepo = "strata", "Niko1221/Strata"
+	maxBuildJSONBytes, maxStrataConfigBytes    = 64 << 10, 16 << 20
+)
+
+var (
 	polystrataDefaultSourceURL, polystrataDefaultSourceBytes, polystrataDefaultSourceSHA256, polystrataPinnedTag = provisioning.DefaultPolystrataSourceURL, provisioning.DefaultPolystrataSourceBytes, provisioning.DefaultPolystrataSourceSHA256, provisioning.PolystrataPinnedTag
-	ManagedStrataInstallMode, strataGitHubRepo                                                                   = "strata", "Niko1221/Strata"
-	maxBuildJSONBytes, maxStrataConfigBytes                                                                      = 64 << 10, 16 << 20
 )
 
 type (
@@ -129,11 +133,6 @@ var (
 	polystrataPythonTargetName    = regexp.MustCompile(`(?i)^python(\d+(\.\d+)*)?(\.exe)?$`)
 	polystrataBenchSamplePrefixes = []string{"docs/bench-results/", "bench/results/", "terminal/bench/results/"}
 	polystrataBackends            = map[string]string{"metal": "metal", "apple": "metal", "cuda": "cuda", "nvidia": "cuda", "hip": "hip", "rocm": "hip", "amd": "hip"}
-	polystrataPinnedPrebuilts     = map[string]polystrataPrebuiltSpec{
-		"darwin/arm64":  {"darwin/arm64", "metal", "strata-poly-macos-arm64-f05645dc3b8f77a0.tar.gz", "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-macos-arm64-f05645dc3b8f77a0.tar.gz", "8d71039a152699770d402d32f94925a0b9e00d50479c92689f3ed8d9ff5505b5", 1221526},
-		"linux/amd64":   {"linux/amd64", "cuda", "strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz", "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz", "780bf3d2314dae06e9f42d459e7dfe2a2e476a0459a766fc8ac2410932df98bc", 81212258},
-		"windows/amd64": {"windows/amd64", "cuda", "strata-poly-windows-x64-adf95bbb55348db7.zip", "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-windows-x64-adf95bbb55348db7.zip", "e019563d6945737b75228b6e04d5cde5a33730c7ebfbd791a0d8f368688f5724", 81166456},
-	}
 )
 
 func pick[T any](cond bool, a, b T) T {
@@ -143,8 +142,22 @@ func pick[T any](cond bool, a, b T) T {
 	return b
 }
 func defaultPolystrataPrebuilt(plat string) (polystrataPrebuiltSpec, bool) {
-	spec, ok := polystrataPinnedPrebuilts[strings.TrimSpace(plat)]
-	return spec, ok
+	_, rel, ok := enginecatalog.Active().Track("polystrata")
+	if !ok {
+		return polystrataPrebuiltSpec{}, false
+	}
+	b, found := rel.FindBuild(strings.TrimSpace(plat), "")
+	if !found {
+		return polystrataPrebuiltSpec{}, false
+	}
+	art, hasArt := b.PrimaryArtifact()
+	if !hasArt {
+		return polystrataPrebuiltSpec{}, false
+	}
+	return polystrataPrebuiltSpec{
+		Platform: b.Platform, Backend: b.Backend, Filename: art.Filename,
+		URL: art.URL, SHA256: art.SHA256, Bytes: art.Bytes,
+	}, true
 }
 func isHex64(v string) bool {
 	s := strings.TrimSpace(strings.ToLower(v))
@@ -162,11 +175,23 @@ func matchPolystrataPrebuiltAsset(assets []remoteReleaseAsset, platform, backend
 	return remoteReleaseAsset{}, false
 }
 func strataTerminalArtifact(platform string) (EngineArtifact, bool) {
-	a, ok := strataPinnedTerminals[strings.TrimSpace(platform)]
-	if ok {
-		a.Label, a.URL = l10n.TR("core.engine_catalog.artifact.strata_terminal"), strataCatalogDownload+a.Filename
+	_, rel, ok := enginecatalog.Active().Track("strata")
+	if !ok {
+		return EngineArtifact{}, false
 	}
-	return a, ok
+	b, found := rel.FindBuild(strings.TrimSpace(platform), "")
+	if !found {
+		return EngineArtifact{}, false
+	}
+	art, hasArt := b.PrimaryArtifact()
+	if !hasArt {
+		return EngineArtifact{}, false
+	}
+	return EngineArtifact{
+		Role: art.Role, Label: l10n.TR("core.engine_catalog.artifact.strata_terminal"),
+		Version: cmp.Or(art.Version, rel.Version), Filename: art.Filename,
+		URL: art.URL, Bytes: art.Bytes, SHA256: art.SHA256,
+	}, true
 }
 func matchStrataTerminalAsset(assets []remoteReleaseAsset, platform string) (best remoteReleaseAsset, ok bool) {
 	marker := map[string]string{"darwin/arm64": "macos-arm64", "linux/amd64": "linux-x86_64", "windows/amd64": "windows-x86_64"}[strings.TrimSpace(platform)]
@@ -508,7 +533,11 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 	if a, ok := strataTerminalArtifact(CurrentPlatform()); strings.TrimSpace(req.TerminalURL) == "" && ok {
 		req.TerminalURL, req.TerminalSHA256, req.DisplayVersion = a.URL, a.SHA256, cmp.Or(req.DisplayVersion, StrataCatalogVersion)
 	}
-	if req.FeedURL = cmp.Or(strings.TrimSpace(req.FeedURL), strataCatalogDownload); req.TerminalURL == "" || !isHex64(req.TerminalSHA256) {
+	defaultFeed := strings.TrimRight(provisioning.StrataPinnedFeed, "/") + "/"
+	if _, sRel, ok := enginecatalog.Active().Track("strata"); ok && strings.TrimSpace(sRel.FeedBaseURL) != "" {
+		defaultFeed = strings.TrimRight(sRel.FeedBaseURL, "/") + "/"
+	}
+	if req.FeedURL = cmp.Or(strings.TrimSpace(req.FeedURL), defaultFeed); req.TerminalURL == "" || !isHex64(req.TerminalSHA256) {
 		return DownloadTask{}, engineUpdateManualRequiredErr()
 	} else if (req.OutName != "" && !ValidDownloadName(req.OutName)) || strings.ContainsAny(req.DisplayVersion+req.FeedURL, "\x00\r\n") || !validEngineSource(req.TerminalURL) || (req.FeedURL != "" && !validEngineSource(req.FeedURL)) || (req.DataDir != "" && (!filepath.IsAbs(req.DataDir) || strings.ContainsAny(req.DataDir, "\x00\r\n"))) {
 		return DownloadTask{}, Err("invalid_request")

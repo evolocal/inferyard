@@ -1,0 +1,375 @@
+"""Stage helper implementations for InferYard's 5-stage engine integration contract."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import subprocess
+import time
+import tomllib
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from ._util import (
+    patch_linux_env_admission,
+    pick_free_port,
+    terminate_process_tree,
+    tiny_png_data_uri,
+)
+from .engines import DEFAULT_SERVED_MODEL, VLM_MODEL_SOURCE, EnginePlan, LaunchSpec, expected_mlx_versions
+from .models import STATUS_PASS, JsonData
+
+_MLX_JOINT_CHECK_PY = """
+import importlib.metadata as md, json
+import mlx, mlx_lm, mlx_vlm, tiktoken
+def ver(pkg, mod):
+    try:
+        return md.version(pkg)
+    except md.PackageNotFoundError:
+        return str(getattr(mod, "__version__", ""))
+print(json.dumps({"mlx": ver("mlx", mlx), "mlx-lm": ver("mlx-lm", mlx_lm), "mlx-vlm": ver("mlx-vlm", mlx_vlm), "tiktoken": ver("tiktoken", tiktoken)}))
+""".strip()
+
+
+def parse_json_stdout(raw: str) -> dict[str, JsonData]:
+    text = raw.strip()
+    if not text:
+        return {}
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else {}
+    except ValueError:
+        for line in reversed(text.splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                parsed = json.loads(line)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                continue
+    return {}
+
+
+def run_cli(
+    cmd: list[str], *, env: dict[str, str], timeout_s: float, cwd: Path | None = None
+) -> tuple[int, dict[str, JsonData], str]:
+    res = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout_s, check=False)
+    return res.returncode, parse_json_stdout(res.stdout), (res.stderr or res.stdout).strip()
+
+
+def extract_details(payload: dict[str, JsonData]) -> dict[str, JsonData]:
+    raw = payload.get("details")
+    return raw if isinstance(raw, dict) else payload
+
+
+def discover_executable(
+    plan: EnginePlan, details: dict[str, JsonData], engine_dir: Path
+) -> tuple[Path, Path | None, Path | None]:
+    inst_raw = details.get("installation_path")
+    inst_path = Path(inst_raw) if isinstance(inst_raw, str) and inst_raw.strip() else None
+    if inst_path is None and (engine_dir / "installation.json").is_file():
+        inst_path = engine_dir / "installation.json"
+    receipt_raw = details.get("runtime_receipt")
+    receipt_path = Path(receipt_raw) if isinstance(receipt_raw, str) and receipt_raw.strip() else None
+
+    exe_path: Path | None = None
+    if isinstance(details.get("engine"), str) and str(details["engine"]).strip():
+        exe_path = Path(str(details["engine"]))
+    elif inst_path is not None and inst_path.is_file():
+        inst_doc = parse_json_stdout(inst_path.read_text(encoding="utf-8"))
+        nested = inst_doc.get("installation")
+        source_doc = nested if isinstance(nested, dict) else inst_doc
+        raw_exe = source_doc.get("executable")
+        if isinstance(raw_exe, str) and raw_exe.strip():
+            exe_path = Path(raw_exe)
+
+    if exe_path is None:
+        if plan.family in {"mlx-lm", "vllm", "omlx"}:
+            for rel in ("venv/bin/python3", "venv/bin/python", "venv/Scripts/python.exe"):
+                if (cand := engine_dir / rel).is_file():
+                    exe_path = cand
+                    break
+        elif plan.family == "llama-cpp":
+            exe_path = next((c for c in sorted(engine_dir.rglob("llama-server*")) if c.is_file() and c.stem == "llama-server"), None)
+        elif plan.family == "ninfer":
+            for name in ("ninfer-kvmem-server.exe", "ninfer-serve.exe", "ninfer-kvmem-server", "ninfer-serve"):
+                if (cand := next((c for c in sorted(engine_dir.rglob(name)) if c.is_file()), None)) is not None:
+                    exe_path = cand
+                    break
+    if exe_path is None or not exe_path.is_file():
+        raise RuntimeError(f"could not locate prepared executable for {plan.track} under {engine_dir}")
+    return exe_path, inst_path, receipt_path
+
+
+def verify_mlx_joint_imports(executable: Path, plan: EnginePlan, env: dict[str, str]) -> dict[str, str]:
+    res = subprocess.run([str(executable), "-c", _MLX_JOINT_CHECK_PY], env=env, capture_output=True, text=True, timeout=60, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"mlx joint import check failed: {(res.stderr or res.stdout).strip()}")
+    installed = {k: str(v) for k, v in parse_json_stdout(res.stdout).items() if isinstance(v, str)}
+    mismatches = [
+        f"{pkg}: expected {want}, got {installed.get(pkg, '')}"
+        for pkg, want in expected_mlx_versions(plan.build).items()
+        if installed.get(pkg) != want
+    ]
+    if mismatches:
+        raise RuntimeError("mlx joint version mismatch: " + "; ".join(mismatches))
+    return installed
+
+
+def http_get_json(url: str, timeout_s: float = 5.0) -> tuple[int, JsonData]:
+    req = urllib.request.Request(url, method="GET", headers={"User-Agent": "inferyard-engine-gate/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            parsed: JsonData = json.loads(body) if body.strip() else None
+            return int(resp.status), parsed
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        exc.close()
+        return code, None
+
+
+def http_post_json(url: str, payload: dict[str, JsonData], timeout_s: float) -> tuple[int, dict[str, JsonData]]:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=data, method="POST",
+        headers={"Content-Type": "application/json", "User-Agent": "inferyard-engine-gate/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            parsed = json.loads(body) if body.strip() else {}
+            return int(resp.status), parsed if isinstance(parsed, dict) else {}
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        code = int(exc.code)
+        exc.close()
+        raise RuntimeError(f"POST {url} returned HTTP {code}: {body[:300]}") from exc
+
+
+def _tail_log(path: Path, lines: int = 20) -> str:
+    return "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]) if path.is_file() else ""
+
+
+def poll_server_ready(
+    base_url: str, proc: subprocess.Popen[str], log_path: Path, timeout_s: float, default_model: str
+) -> str:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"server exited early (code {proc.returncode}):\n{_tail_log(log_path)}")
+        health_ok = True
+        try:
+            h_status, _ = http_get_json(f"{base_url}/health", timeout_s=3.0)
+            if h_status not in (200, 404):
+                health_ok = False
+        except (OSError, ValueError):
+            health_ok = False
+        if health_ok:
+            try:
+                m_status, m_doc = http_get_json(f"{base_url}/v1/models", timeout_s=3.0)
+                if m_status == 200 and isinstance(m_doc, dict):
+                    raw_data = m_doc.get("data")
+                    if isinstance(raw_data, list) and raw_data and isinstance(raw_data[0], dict):
+                        mid = raw_data[0].get("id")
+                        if isinstance(mid, str) and mid.strip():
+                            return mid.strip()
+                    return default_model
+            except (OSError, ValueError):
+                pass
+        time.sleep(0.5)
+    raise TimeoutError(f"server at {base_url} did not become ready within {timeout_s:.1f}s")
+
+
+def extract_chat_metrics(resp: dict[str, JsonData], elapsed_s: float) -> tuple[str, float]:
+    choices = resp.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise RuntimeError("chat/completions response missing non-empty choices")
+    first = choices[0]
+    if not isinstance(first, dict):
+        raise TypeError("chat/completions choices[0] must be a JSON object")
+    msg = first.get("message")
+    if not isinstance(msg, dict):
+        raise TypeError("chat/completions choices[0].message must be a JSON object")
+    content = msg.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError("chat/completions returned empty assistant content")
+
+    timings = resp.get("timings")
+    if isinstance(timings, dict):
+        pps = timings.get("predicted_per_second")
+        if isinstance(pps, (int, float)) and not isinstance(pps, bool) and pps > 0:
+            return content.strip(), float(pps)
+    usage = resp.get("usage")
+    if isinstance(usage, dict):
+        ct = usage.get("completion_tokens")
+        if isinstance(ct, (int, float)) and not isinstance(ct, bool) and ct > 0:
+            return content.strip(), float(ct) / max(elapsed_s, 0.001)
+    return content.strip(), float(max(1, len(content.split()))) / max(elapsed_s, 0.001)
+
+
+def run_vlm_check(
+    executable: Path, work_dir: Path, *, inferyard_bin: Path, cache_dir: Path,
+    with_vlm: bool, inference_timeout_s: float, iso_env: dict[str, str],
+) -> str:
+    vlm_override = os.environ.get("INFERYARD_GATE_VLM_MODEL", "").strip()
+    vlm_model: Path | None = None
+    if vlm_override:
+        cand = Path(vlm_override).expanduser().resolve()
+        if not cand.exists():
+            raise FileNotFoundError(f"INFERYARD_GATE_VLM_MODEL missing: {cand}")
+        vlm_model = cand
+    elif with_vlm:
+        dst = cache_dir / "mlx-vlm" / "smolvlm-256m"
+        if not (dst / "config.json").is_file():
+            rc, _, err = run_cli(
+                [str(inferyard_bin), "model", "acquire", "--kind", "directory", "--source", VLM_MODEL_SOURCE, "--out", str(dst)],
+                env=iso_env, timeout_s=600.0,
+            )
+            if rc != 0:
+                raise RuntimeError(f"failed to acquire VLM model: {err}")
+        vlm_model = dst
+
+    if vlm_model is None:
+        res = subprocess.run([str(executable), "-c", "import mlx_vlm, mlx_vlm.server"], env=iso_env, capture_output=True, text=True, timeout=30, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(f"mlx_vlm import check failed: {(res.stderr or res.stdout).strip()}")
+        return "IMPORT_ONLY"
+
+    vlm_port = pick_free_port("127.0.0.1")
+    vlm_log = work_dir / "mlx-vlm-server.log"
+    vlm_env = {**iso_env, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    with vlm_log.open("w", encoding="utf-8") as log_fh:
+        vlm_proc = subprocess.Popen(
+            [str(executable), "-m", "mlx_vlm.server", "--model", str(vlm_model), "--host", "127.0.0.1", "--port", str(vlm_port)],
+            cwd=work_dir, env=vlm_env, stdout=log_fh, stderr=subprocess.STDOUT, text=True,
+            start_new_session=(platform.system() != "Windows"),
+        )
+        try:
+            base = f"http://127.0.0.1:{vlm_port}"
+            vlm_served = poll_server_ready(base, vlm_proc, vlm_log, 120.0, str(vlm_model))
+            payload: dict[str, JsonData] = {
+                "model": vlm_served,
+                "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": "Describe the color of this image in one word."},
+                    {"type": "image_url", "image_url": {"url": tiny_png_data_uri()}},
+                ]}],
+                "max_tokens": 16, "temperature": 0,
+            }
+            status, body = http_post_json(f"{base}/v1/chat/completions", payload, inference_timeout_s)
+            if status != 200:
+                raise RuntimeError(f"VLM chat/completions HTTP {status}")
+            extract_chat_metrics(body, 0.1)
+            return STATUS_PASS
+        finally:
+            terminate_process_tree(vlm_proc, timeout_s=10.0)
+
+
+def prepare_benchmark_candidate(
+    plan: EnginePlan, *, inferyard_bin: Path, executable: Path, inst_path: Path | None,
+    engine_dir: Path, model_path: Path, port: int, work_dir: Path, iso_env: dict[str, str],
+) -> tuple[Path, Path, LaunchSpec]:
+    """Create candidate.toml via InferYard CLI and extract its authoritative LaunchSpec."""
+    bench_ops, results_dir = work_dir / "bench-ops", work_dir / "bench-results"
+    rc, _, err = run_cli([str(inferyard_bin), "init", "--out", str(bench_ops), "--bundle", "zh-svg-pelican"], env=iso_env, timeout_s=60.0)
+    if rc != 0:
+        raise RuntimeError(f"inferyard init failed: {err}")
+
+    resolved_inst = inst_path
+    if resolved_inst is None or not resolved_inst.is_file():
+        resolved_inst = work_dir / "gate-installation.json"
+        rc, _, err = run_cli(
+            [str(inferyard_bin), "engine", "init-installation", "--family", plan.family, "--executable", str(executable), "--working-directory", str(engine_dir), "--out", str(resolved_inst)],
+            env=iso_env, timeout_s=60.0,
+        )
+        if rc != 0:
+            raise RuntimeError(f"inferyard engine init-installation failed: {err}")
+
+    cand_dir, bundle_path = bench_ops / "candidate", bench_ops / "bundles" / "zh-svg-pelican.json"
+    rc, _, err = run_cli(
+        [
+            str(inferyard_bin), "config", "create", "--installation", str(resolved_inst),
+            "--model", str(model_path), "--context-size", "2048", "--max-tokens", "64",
+            "--served-model", DEFAULT_SERVED_MODEL, "--bundle", str(bundle_path),
+            "--results", str(results_dir), "--port", str(port), "--out", str(cand_dir),
+        ],
+        env=iso_env, timeout_s=60.0,
+    )
+    if rc != 0:
+        raise RuntimeError(f"inferyard config create failed: {err}")
+
+    cand_toml = cand_dir / "candidate.toml"
+    if platform.system() == "Linux" and cand_toml.is_file():
+        patch_linux_env_admission(cand_toml)
+
+    parsed = tomllib.loads(cand_toml.read_text(encoding="utf-8"))
+    eng = parsed.get("engine")
+    if not isinstance(eng, dict):
+        raise RuntimeError(f"candidate.toml missing [engine] section: {cand_toml}")
+    raw_args = eng.get("startup_args")
+    if not isinstance(raw_args, list) or not all(isinstance(x, str) for x in raw_args):
+        raise RuntimeError(f"candidate.toml missing valid engine.startup_args: {cand_toml}")
+    bin_raw = eng.get("binary_path")
+    cwd_raw = eng.get("working_directory")
+    if not isinstance(bin_raw, str) or not bin_raw.strip():
+        inst_file = Path(str(eng.get("installation_path") or resolved_inst))
+        inst_doc = parse_json_stdout(inst_file.read_text(encoding="utf-8"))
+        nested = inst_doc.get("installation")
+        src_doc = nested if isinstance(nested, dict) else inst_doc
+        bin_raw = str(src_doc.get("executable") or executable)
+        if not isinstance(cwd_raw, str) or not cwd_raw.strip():
+            cwd_raw = str(src_doc.get("working_directory") or engine_dir)
+    raw_env = eng.get("environment")
+    extra_env = {str(k): str(v) for k, v in raw_env.items()} if isinstance(raw_env, dict) else {}
+    served = str(eng.get("served_model") or DEFAULT_SERVED_MODEL)
+    cwd_path = Path(str(cwd_raw)).resolve() if isinstance(cwd_raw, str) and cwd_raw.strip() else engine_dir
+    launch = LaunchSpec(
+        argv=(str(bin_raw), *(str(a) for a in raw_args)),
+        cwd=cwd_path, env=extra_env, served_model=served, model_for_benchmark=model_path,
+    )
+    return bench_ops, cand_toml, launch
+
+
+def execute_bound_benchmark(
+    bench_ops: Path, cand_toml: Path, *, inferyard_bin: Path, server_pid: int,
+    base_url: str, iso_env: dict[str, str], timeout_s: float,
+) -> dict[str, JsonData]:
+    """Bind the live engine PID to candidate.toml, run zh-svg-pelican, and verify sealed evidence."""
+    bound_dir = bench_ops / "bound" / "gate-run"
+    rc, bound_doc, err = run_cli(
+        [str(inferyard_bin), "config", "bind", "--candidate", str(cand_toml), "--pid", str(server_pid), "--endpoint", base_url, "--out", str(bound_dir)],
+        env=iso_env, timeout_s=60.0,
+    )
+    if rc != 0 or bound_doc.get("status") != "prepared":
+        raise RuntimeError(f"inferyard config bind failed (rc={rc}): {bound_doc or err}")
+
+    rc, run_doc, err = run_cli([str(inferyard_bin), "run", "--config", str(bound_dir / "config.toml")], env=iso_env, timeout_s=timeout_s)
+    if rc != 0 or run_doc.get("status") != "finished" or run_doc.get("completeness") != "complete":
+        raise RuntimeError(f"inferyard run failed (rc={rc}): {run_doc or err}")
+    evidence_dir = str(run_doc.get("evidence_dir") or "")
+    if not evidence_dir:
+        raise RuntimeError("inferyard run response missing evidence_dir")
+
+    rc, verify_doc, err = run_cli([str(inferyard_bin), "verify", "--path", evidence_dir], env=iso_env, timeout_s=60.0)
+    if rc != 0 or verify_doc.get("status") != "verified" or verify_doc.get("completeness") != "complete":
+        raise RuntimeError(f"inferyard verify failed (rc={rc}): {verify_doc or err}")
+    return {"evidence_dir": evidence_dir, "verify_status": str(verify_doc.get("status") or "")}
+
+
+def run_mini_benchmark(
+    plan: EnginePlan, *, inferyard_bin: Path, executable: Path, inst_path: Path | None,
+    engine_dir: Path, model_path: Path, served_model: str, server_pid: int,
+    base_url: str, port: int, work_dir: Path, iso_env: dict[str, str], timeout_s: float,
+) -> dict[str, JsonData]:
+    bench_ops, cand_toml, _ = prepare_benchmark_candidate(
+        plan, inferyard_bin=inferyard_bin, executable=executable, inst_path=inst_path,
+        engine_dir=engine_dir, model_path=model_path, port=port, work_dir=work_dir, iso_env=iso_env,
+    )
+    return execute_bound_benchmark(
+        bench_ops, cand_toml, inferyard_bin=inferyard_bin, server_pid=server_pid,
+        base_url=base_url, iso_env=iso_env, timeout_s=timeout_s,
+    )

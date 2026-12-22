@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -64,6 +66,127 @@ def _manifest_doc(assets: list[dict[str, budget.JsonData]]) -> dict[str, budget.
         "total_bytes": total,
         "assets": assets_list,
         "retired": [],
+    }
+
+
+def _verified_doc(
+    *,
+    tier2_asset: dict[str, budget.JsonData],
+    runtime_asset: dict[str, budget.JsonData] | None = None,
+    include_non_tier2: bool = True,
+) -> dict[str, budget.JsonData]:
+    shared: dict[str, budget.JsonData] = {}
+    if runtime_asset is not None:
+        shared["rt-cuda"] = {
+            "id": str(runtime_asset["id"]),
+            "family": "llama-cpp",
+            "release_id": "cuda-12.8",
+            "platform": "linux/amd64",
+            "role": "runtime",
+            "filename": str(runtime_asset["filename"]),
+            "url": str(runtime_asset["upstream_url"]),
+            "sha256": str(runtime_asset["sha256"]),
+            "bytes": int(runtime_asset["bytes"]) if isinstance(runtime_asset["bytes"], int) else 1,
+            "tier2_mirror": True,
+        }
+    builds: list[budget.JsonData] = [
+        {
+            "id": str(tier2_asset["id"]),
+            "platform": "darwin/arm64",
+            "variant": "Metal / CPU",
+            "acquire_mode": "direct_download",
+            "auto_install": True,
+            "artifacts": [
+                {
+                    "id": str(tier2_asset["id"]),
+                    "family": "llama-cpp",
+                    "release_id": "llama-cpp-b5000",
+                    "platform": "darwin/arm64",
+                    "role": "engine",
+                    "filename": str(tier2_asset["filename"]),
+                    "url": str(tier2_asset["upstream_url"]),
+                    "sha256": str(tier2_asset["sha256"]),
+                    "bytes": int(tier2_asset["bytes"]) if isinstance(tier2_asset["bytes"], int) else 1,
+                    "tier2_mirror": True,
+                }
+            ],
+        }
+    ]
+    engines: dict[str, budget.JsonData] = {
+        "llama-cpp": {
+            "id": "llama-cpp",
+            "name": "llama.cpp",
+            "model_format": "gguf",
+            "homepage_url": "https://github.com/ggml-org/llama.cpp",
+            "releases_url": "https://github.com/ggml-org/llama.cpp/releases",
+            "releases": [
+                {
+                    "track": "llama-cpp-upstream",
+                    "id": "llama-cpp-b5000",
+                    "version": "b5000",
+                    "revision": "b5000",
+                    "distribution": "ggml-org",
+                    "channel": "snapshot",
+                    "release_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b5000",
+                    "min_inferyard_version": "0.0.1",
+                    "upstream": {"kind": "github_release", "repo": "ggml-org/llama.cpp"},
+                    "verification": {"status": "baseline_pinned", "verified_at": "2026-12-22T03:00:00Z", "required_targets": ["darwin/arm64"], "attestations": []},
+                    "builds": builds,
+                }
+            ],
+        }
+    }
+    if include_non_tier2:
+        engines["ninfer"] = {
+            "id": "ninfer",
+            "name": "NInfer",
+            "model_format": "ninfer",
+            "homepage_url": "https://github.com/kvmem/kvmem",
+            "releases_url": "https://github.com/kvmem/kvmem/releases",
+            "releases": [
+                {
+                    "track": "ninfer",
+                    "id": "ninfer-0.19.ninfer1",
+                    "version": "0.19.ninfer1",
+                    "revision": "v0.19.1",
+                    "distribution": "KVMem",
+                    "channel": "stable",
+                    "release_url": "https://github.com/kvmem/kvmem/releases/tag/v0.19.1",
+                    "min_inferyard_version": "0.0.1",
+                    "upstream": {"kind": "github_release", "repo": "kvmem/kvmem"},
+                    "verification": {"status": "baseline_pinned", "verified_at": "2026-12-22T03:00:00Z", "required_targets": ["windows/amd64:cuda"], "attestations": []},
+                    "builds": [
+                        {
+                            "id": "ninfer-rtx40",
+                            "platform": "windows/amd64",
+                            "variant": "RTX 40",
+                            "acquire_mode": "direct_download",
+                            "auto_install": True,
+                            "artifacts": [
+                                {
+                                    "id": "ninfer-rtx40",
+                                    "family": "ninfer",
+                                    "release_id": "ninfer-0.19.ninfer1",
+                                    "platform": "windows/amd64",
+                                    "role": "engine",
+                                    "filename": "kvmem-rtx40.zip",
+                                    "url": "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-rtx40.zip",
+                                    "sha256": "f" * 64,
+                                    "bytes": 999999,
+                                    "tier2_mirror": False,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    return {
+        "schema_version": 1,
+        "generated_at": "2026-12-22T03:00:00Z",
+        "mirror_base": "https://updates.evolocal.ai",
+        "shared_runtimes": shared,
+        "engines": engines,
     }
 
 
@@ -403,6 +526,120 @@ class SyncR2EnginesTests(unittest.TestCase):
                         runner=fake_runner,
                     )
         self.assertEqual(uploads, [])
+
+    def test_verified_json_uploaded_strictly_after_blobs_and_manifest(self) -> None:
+        payload_eng = b"verified-llama-tar"
+        payload_rt = b"verified-cuda-rt-whl"
+        a_eng = _make_asset("a-eng", "llama.tar.gz", payload_eng)
+        a_rt = _make_asset("a-rt", "cudart.whl", payload_rt)
+        uploads: list[tuple[str, str, str]] = []
+
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["aws", "s3api", "list-buckets"]:
+                return _cp(0, json.dumps({"Buckets": [{"Name": BUCKET}]}))
+            if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                return _cp(0, json.dumps({"Contents": [], "IsTruncated": False}))
+            if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
+                return _cp(1, stderr="404 Not Found")
+            if cmd[:3] == ["aws", "s3", "cp"]:
+                uploads.append((cmd[4], _flag_value(cmd, "--content-type"), _flag_value(cmd, "--cache-control")))
+                return _cp(0)
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        by_url = {str(a_eng["upstream_url"]): payload_eng, str(a_rt["upstream_url"]): payload_rt}
+
+        def fake_downloader(url: str, dest: Path) -> tuple[str, int]:
+            data = by_url[url]
+            dest.write_bytes(data)
+            return _sha(data), len(data)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mpath = Path(tmp) / "manifest.json"
+            vpath = Path(tmp) / "verified.json"
+            spath = Path(tmp) / "summary.json"
+            mpath.write_text(json.dumps(_manifest_doc([a_eng, a_rt])), encoding="utf-8")
+            vpath.write_text(json.dumps(_verified_doc(tier2_asset=a_eng, runtime_asset=a_rt)), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}, clear=False):
+                rc = sync_mod.sync_r2_engines(
+                    bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath,
+                    verified_json=vpath, summary_json=spath,
+                    runner=fake_runner, downloader=fake_downloader,
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(
+                uploads,
+                [
+                    (f"s3://{BUCKET}/{a_eng['r2_key']}", "application/gzip", sync_mod.IMMUTABLE_CACHE_CONTROL),
+                    (f"s3://{BUCKET}/{a_rt['r2_key']}", "application/octet-stream", sync_mod.IMMUTABLE_CACHE_CONTROL),
+                    (f"s3://{BUCKET}/engines/manifest.json", sync_mod.JSON_CONTENT_TYPE, sync_mod.MUTABLE_CACHE_CONTROL),
+                    (f"s3://{BUCKET}/engines/verified.json", sync_mod.JSON_CONTENT_TYPE, sync_mod.MUTABLE_CACHE_CONTROL),
+                ],
+            )
+            summary = json.loads(spath.read_text(encoding="utf-8"))
+            self.assertIs(summary["verified_uploaded"], True)
+
+    def test_verified_json_rejects_broken_tier2_link_before_any_upload(self) -> None:
+        a_manifest = _make_asset("a-eng", "llama.tar.gz", b"in-manifest")
+        a_missing_rt = _make_asset("a-rt", "missing-rt.whl", b"not-in-manifest")
+        uploads: list[list[str]] = []
+
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            uploads.append(cmd)
+            return _cp(0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mpath = Path(tmp) / "manifest.json"
+            vpath = Path(tmp) / "verified.json"
+            mpath.write_text(json.dumps(_manifest_doc([a_manifest])), encoding="utf-8")
+            vpath.write_text(json.dumps(_verified_doc(tier2_asset=a_manifest, runtime_asset=a_missing_rt)), encoding="utf-8")
+            with self.assertRaisesRegex(sync_mod.EngineSyncError, "missing from mirror manifest"):
+                sync_mod.sync_r2_engines(
+                    bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath,
+                    verified_json=vpath, runner=fake_runner,
+                )
+            bad_schema = Path(tmp) / "bad.json"
+            bad_schema.write_text(json.dumps({"schema_version": 2, "engines": {}}), encoding="utf-8")
+            with self.assertRaisesRegex(sync_mod.EngineSyncError, "schema_version"):
+                sync_mod.sync_r2_engines(
+                    bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath,
+                    verified_json=bad_schema, runner=fake_runner,
+                )
+        self.assertEqual(uploads, [])
+
+    def test_verified_json_dry_run_prints_target_and_uploads_nothing(self) -> None:
+        a_eng = _make_asset("a-eng", "llama.tar.gz", b"dry-run-payload")
+        uploads: list[list[str]] = []
+
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["aws", "s3api", "list-buckets"]:
+                return _cp(0, json.dumps({"Buckets": [{"Name": BUCKET}]}))
+            if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                return _cp(0, json.dumps({"Contents": [], "IsTruncated": False}))
+            if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
+                return _cp(1, stderr="404 Not Found")
+            if cmd[:3] == ["aws", "s3", "cp"]:
+                uploads.append(cmd)
+                return _cp(0)
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mpath = Path(tmp) / "manifest.json"
+            vpath = Path(tmp) / "verified.json"
+            spath = Path(tmp) / "summary.json"
+            mpath.write_text(json.dumps(_manifest_doc([a_eng])), encoding="utf-8")
+            vpath.write_text(json.dumps(_verified_doc(tier2_asset=a_eng)), encoding="utf-8")
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}, clear=False), contextlib.redirect_stdout(out):
+                rc = sync_mod.sync_r2_engines(
+                    bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath,
+                    verified_json=vpath, dry_run=True, summary_json=spath,
+                    runner=fake_runner,
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(uploads, [])
+            self.assertIn(f"[dry-run] Would upload s3://{BUCKET}/engines/verified.json", out.getvalue())
+            summary = json.loads(spath.read_text(encoding="utf-8"))
+            self.assertIs(summary["verified_uploaded"], False)
 
 
 if __name__ == "__main__":
