@@ -247,7 +247,7 @@ def resolve_model_fixture(
             for gguf in sorted(fam_cache.rglob("*.gguf")):
                 if gguf.is_file():
                     return gguf
-        for cfg in sorted(cache_dir.rglob("strata-*.json")):
+        for cfg in sorted(cache_dir.glob("strata-*.json")):
             if cfg.is_file():
                 return cfg
         raise FileNotFoundError(

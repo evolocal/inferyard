@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"inferyard/internal/enginecatalog"
+	"inferyard/internal/provisioning"
 )
 
 func TestVerifiedFeedCompatibilityGatePreservesLiveCatalogAndRejectsMissingTrack(t *testing.T) {
@@ -153,5 +154,36 @@ func TestVerifiedCatalogBuildTitlesMatchReleaseVersion(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("expected at least one direct-download llama-cpp-upstream build")
+	}
+}
+
+func TestReadPolystrataReceiptVersionIgnoresEmptyPinnedCommit(t *testing.T) {
+	writeReceipt := func(dir, source string) {
+		t.Helper()
+		raw, err := json.Marshal(strataRuntimeReceipt{
+			Definition:    provisioning.PolystrataRuntimeReceiptDef,
+			Source:        source,
+			ArchiveSHA256: "7618eb62d56daec9b3d4d41155d5e5c1f90f0b3278616e3cc18a38d87c753dbf",
+		})
+		must(t, err)
+		mustWriteFile(t, filepath.Join(dir, ".inferyard-runtime.json"), raw, 0o600)
+	}
+
+	oldCommitDir := t.TempDir()
+	writeReceipt(oldCommitDir, "https://github.com/simplexai-labs/PolyStrata/archive/d62dfacbe185dfbb447e79c5fb1091ae189afc64.tar.gz")
+	if got := readPolystrataReceiptVersion(oldCommitDir); got != "" {
+		t.Fatalf("old commit receipt must not match latest tag when pinned commit is empty, got %q", got)
+	}
+
+	oldTagDir := t.TempDir()
+	writeReceipt(oldTagDir, "https://github.com/simplexai-labs/PolyStrata/archive/refs/tags/v0.2.20-poly.5.tar.gz")
+	if got := readPolystrataReceiptVersion(oldTagDir); got != "v0.2.20-poly.5" {
+		t.Fatalf("expected historical tag version v0.2.20-poly.5, got %q", got)
+	}
+
+	curDir := t.TempDir()
+	writeReceipt(curDir, polystrataDefaultSourceURL)
+	if got := readPolystrataReceiptVersion(curDir); got != polystrataPinnedTag {
+		t.Fatalf("expected current default source URL to match %q, got %q", polystrataPinnedTag, got)
 	}
 }

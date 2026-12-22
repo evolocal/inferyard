@@ -131,6 +131,14 @@ class TestBuildTitleAndRunnerPrivacy(unittest.TestCase):
         plan = engines.plan_track_runs(cat, host, tracks=("polystrata",))[0][0]
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp)
+            strata_dir = cache / "strata"
+            strata_dir.mkdir(parents=True)
+            (strata_dir / "strata-qwen4.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(FileNotFoundError):
+                engines.resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+            shared = cache / "strata-shared.json"
+            shared.write_text("{}", encoding="utf-8")
+            self.assertEqual(engines.resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={}), shared)
             poly_dir = cache / "polystrata"
             poly_dir.mkdir(parents=True)
             model = poly_dir / "LFM2-8B-A1B.gguf"
