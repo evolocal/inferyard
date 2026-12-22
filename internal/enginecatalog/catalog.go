@@ -165,6 +165,17 @@ var (
 		"linux-cuda-12.8-cudart",
 		"linux-cuda-12.8-cublas",
 	}
+	requiredTrackIDs = []string{
+		"llama-cpp-upstream",
+		"llama-cpp-prism",
+		"llama-cpp-prism-win",
+		"mlx-lm",
+		"omlx",
+		"vllm",
+		"polystrata",
+		"strata",
+		"ninfer",
+	}
 )
 
 func getCompiledSchema() (*jsonschema.Schema, error) {
@@ -300,7 +311,59 @@ func (c *VerifiedCatalog) buildIndex() error {
 			return err
 		}
 	}
+	for _, trackID := range requiredTrackIDs {
+		if _, ok := c.byTrack[trackID]; !ok {
+			return fmt.Errorf("missing required engine track %q", trackID)
+		}
+	}
 	return nil
+}
+
+// FilterCompatible returns a copy of c where any release failing isCompatible falls back
+// to the corresponding track in fallback (typically Embedded()).
+func (c *VerifiedCatalog) FilterCompatible(fallback *VerifiedCatalog, isCompatible func(minVer string) bool) (*VerifiedCatalog, error) {
+	if c == nil || fallback == nil || isCompatible == nil {
+		return c, nil
+	}
+	filtered := &VerifiedCatalog{
+		SchemaVersion:  c.SchemaVersion,
+		GeneratedAt:    c.GeneratedAt,
+		MirrorBase:     c.MirrorBase,
+		SharedRuntimes: make(map[string]Artifact, len(c.SharedRuntimes)+len(fallback.SharedRuntimes)),
+		Engines:        make(map[string]EngineFamily, len(c.Engines)),
+	}
+	for k, rt := range fallback.SharedRuntimes {
+		filtered.SharedRuntimes[k] = rt
+	}
+	for k, rt := range c.SharedRuntimes {
+		filtered.SharedRuntimes[k] = rt
+	}
+	for fk, fam := range c.Engines {
+		outRels := make([]EngineRelease, 0, len(fam.Releases))
+		for _, rel := range fam.Releases {
+			if isCompatible(rel.MinInferYardVersion) {
+				outRels = append(outRels, rel)
+				continue
+			}
+			if _, fbRel, ok := fallback.Track(rel.Track); ok {
+				outRels = append(outRels, fbRel)
+				for _, b := range fbRel.Builds {
+					for _, ref := range b.RuntimeRefs {
+						if fbRT, hasRT := fallback.SharedRuntimes[ref]; hasRT {
+							filtered.SharedRuntimes[ref] = fbRT
+						}
+					}
+				}
+			}
+		}
+		famCopy := fam
+		famCopy.Releases = outRels
+		filtered.Engines[fk] = famCopy
+	}
+	if err := filtered.buildIndex(); err != nil {
+		return nil, err
+	}
+	return filtered, nil
 }
 
 func orderedKeys[V any](m map[string]V, preferred []string) []string {

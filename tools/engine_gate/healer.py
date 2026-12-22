@@ -309,8 +309,10 @@ def report_blocked_issues(
             continue
 
         list_res = runner(["gh", "issue", "list", *repo_flags, "--state", "open", "--search", marker, "--json", "number"])
+        if list_res.returncode != 0:
+            raise RuntimeError(f"gh issue list failed for {marker}: {(list_res.stderr or list_res.stdout).strip()}")
         existing_num: int | None = None
-        if list_res.returncode == 0 and list_res.stdout.strip():
+        if list_res.stdout.strip():
             parsed = json.loads(list_res.stdout)
             if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict) and isinstance(parsed[0].get("number"), int):
                 existing_num = int(parsed[0]["number"])

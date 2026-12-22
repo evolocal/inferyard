@@ -70,21 +70,55 @@ class PromotionReport:
     unchanged: tuple[str, ...]
 
 
-def _release_content_signature(rel: ReleaseSpec) -> dict[str, JsonData]:
+def _release_content_signature(catalog: VerifiedCatalog, rel: ReleaseSpec) -> dict[str, JsonData]:
     doc = rel.to_dict()
     doc.pop("verification", None)
+    refs = sorted({ref for b in rel.builds for ref in b.runtime_refs})
+    if refs:
+        doc["_shared_runtimes"] = {
+            ref: catalog.shared_runtimes[ref].to_dict()
+            for ref in refs
+            if ref in catalog.shared_runtimes
+        }
     return doc
 
 
-def track_changed(base_rel: ReleaseSpec | None, cand_rel: ReleaseSpec) -> bool:
-    """Return True when release version, builds, artifacts, or source differ from base."""
-    return base_rel is None or _release_content_signature(base_rel) != _release_content_signature(cand_rel)
+def track_changed(
+    base_catalog: VerifiedCatalog, base_rel: ReleaseSpec | None, cand_catalog: VerifiedCatalog, cand_rel: ReleaseSpec
+) -> bool:
+    """Return True when release version, builds, artifacts, source, or referenced shared_runtimes differ."""
+    if base_rel is None:
+        return True
+    return _release_content_signature(base_catalog, base_rel) != _release_content_signature(cand_catalog, cand_rel)
+
+
+def _expected_digests_for_target(
+    catalog: VerifiedCatalog, release: ReleaseSpec, target: str,
+    *, base_catalog: VerifiedCatalog | None = None, base_release: ReleaseSpec | None = None,
+) -> set[str]:
+    cand_builds = find_builds_for_target(release, target)
+    cand_digests = {
+        b.id: digest
+        for b in cand_builds
+        if (digest := catalog.build_verification_digest(release, b))
+    }
+    if base_catalog is not None and base_release is not None and len(cand_builds) > 1:
+        base_digests = {
+            b.id: base_catalog.build_verification_digest(base_release, b)
+            for b in find_builds_for_target(base_release, target)
+        }
+        changed = {d for bid, d in cand_digests.items() if base_digests.get(bid) != d}
+        if changed:
+            return changed
+    return set(cand_digests.values())
 
 
 def validate_target_attestation(
-    release: ReleaseSpec, target: str, att: Attestation, *, now: datetime, max_age_days: int, require_version_match: bool
+    catalog: VerifiedCatalog, release: ReleaseSpec, target: str, att: Attestation,
+    *, now: datetime, max_age_days: int, require_version_match: bool,
+    base_catalog: VerifiedCatalog | None = None, base_release: ReleaseSpec | None = None,
 ) -> list[str]:
-    """Fail-closed validation of a single target attestation against a candidate release."""
+    """Fail-closed validation of a single target attestation against a candidate release and all dependencies."""
     errors: list[str] = []
     if att.target != target:
         errors.append(f"{target}: attestation target mismatch ({att.target!r})")
@@ -97,7 +131,9 @@ def validate_target_attestation(
         if (stage_status := att.stages.get(stage)) != STATUS_PASS:
             errors.append(f"{target}: required stage {stage!r} is {stage_status!r} (expected PASS)")
 
-    expected_ids = {b.expected_artifact_id() for b in find_builds_for_target(release, target) if b.expected_artifact_id()}
+    expected_ids = _expected_digests_for_target(
+        catalog, release, target, base_catalog=base_catalog, base_release=base_release,
+    )
     if not expected_ids:
         errors.append(f"{target}: no build in release defines an expected artifact sha256 or pip pin")
     elif att.artifact_sha256.lower() not in {eid.lower() for eid in expected_ids}:
@@ -137,7 +173,9 @@ def load_attestations(paths: Sequence[Path]) -> list[Attestation]:
 
 
 def _pick_best_attestation(
-    release: ReleaseSpec, target: str, pool: Sequence[Attestation], *, now: datetime, max_age_days: int
+    catalog: VerifiedCatalog, release: ReleaseSpec, target: str, pool: Sequence[Attestation],
+    *, now: datetime, max_age_days: int,
+    base_catalog: VerifiedCatalog | None = None, base_release: ReleaseSpec | None = None,
 ) -> tuple[Attestation | None, list[str]]:
     candidates = [a for a in pool if a.target == target and (not a.track or a.track == release.track)]
     if not candidates:
@@ -146,7 +184,10 @@ def _pick_best_attestation(
     ordered = sorted(candidates, key=lambda a: (1 if a.version == release.version else 0, a.tested_at), reverse=True)
     last_errors: list[str] = []
     for att in ordered:
-        errs = validate_target_attestation(release, target, att, now=now, max_age_days=max_age_days, require_version_match=True)
+        errs = validate_target_attestation(
+            catalog, release, target, att, now=now, max_age_days=max_age_days,
+            require_version_match=True, base_catalog=base_catalog, base_release=base_release,
+        )
         if not errs:
             return att, []
         if not last_errors:
@@ -166,12 +207,13 @@ def evaluate_promotion(
     blocked: list[BlockedTrack] = []
     unchanged: list[str] = []
     merged_engines: dict[str, EngineFamilySpec] = {}
+    merged_runtimes = dict(base_catalog.shared_runtimes)
 
     for fam_id, cand_fam in candidate_catalog.engines.items():
         merged_releases: list[ReleaseSpec] = []
         for cand_rel in cand_fam.releases:
             base_rel = base_by_track.get(cand_rel.track)
-            if not track_changed(base_rel, cand_rel):
+            if not track_changed(base_catalog, base_rel, candidate_catalog, cand_rel):
                 assert base_rel is not None
                 merged_releases.append(base_rel)
                 unchanged.append(cand_rel.track)
@@ -180,7 +222,10 @@ def evaluate_promotion(
             accepted: list[Attestation] = []
             reasons: list[str] = []
             for req_target in cand_rel.verification.required_targets:
-                att, errs = _pick_best_attestation(cand_rel, req_target, attestations, now=now_dt, max_age_days=max_age_days)
+                att, errs = _pick_best_attestation(
+                    candidate_catalog, cand_rel, req_target, attestations,
+                    now=now_dt, max_age_days=max_age_days, base_catalog=base_catalog, base_release=base_rel,
+                )
                 if errs:
                     reasons.extend(errs)
                 elif att is not None:
@@ -188,7 +233,10 @@ def evaluate_promotion(
 
             if not reasons:
                 for opt_target in cand_rel.verification.optional_targets:
-                    opt_att, opt_errs = _pick_best_attestation(cand_rel, opt_target, attestations, now=now_dt, max_age_days=max_age_days)
+                    opt_att, opt_errs = _pick_best_attestation(
+                        candidate_catalog, cand_rel, opt_target, attestations,
+                        now=now_dt, max_age_days=max_age_days, base_catalog=base_catalog, base_release=base_rel,
+                    )
                     if not opt_errs and opt_att is not None:
                         accepted.append(opt_att)
                 sorted_atts = tuple(sorted(accepted, key=lambda a: a.target))
@@ -200,6 +248,10 @@ def evaluate_promotion(
                     ),
                 )
                 merged_releases.append(verified_rel)
+                for b in cand_rel.builds:
+                    for ref in b.runtime_refs:
+                        if ref in candidate_catalog.shared_runtimes:
+                            merged_runtimes[ref] = candidate_catalog.shared_runtimes[ref]
                 promoted.append(PromotedTrack(cand_rel.track, cand_rel.family, base_rel.version if base_rel else "<new>", cand_rel.version, sorted_atts))
             else:
                 if base_rel is not None:
@@ -207,44 +259,66 @@ def evaluate_promotion(
                 blocked.append(BlockedTrack(cand_rel.track, cand_rel.family, base_rel.version if base_rel else "<none>", cand_rel.version, tuple(reasons)))
         merged_engines[fam_id] = replace(cand_fam, releases=tuple(merged_releases))
 
-    merged = replace(base_catalog, generated_at=now_iso if promoted else base_catalog.generated_at, engines=merged_engines)
+    merged = replace(
+        base_catalog,
+        generated_at=now_iso if promoted else base_catalog.generated_at,
+        shared_runtimes=merged_runtimes,
+        engines=merged_engines,
+    )
     return PromotionReport(merged, tuple(promoted), tuple(blocked), tuple(unchanged))
 
 
 def verify_manifest_upgrade(
     base_catalog: VerifiedCatalog, head_catalog: VerifiedCatalog, *, max_age_days: int = 7, now: datetime | None = None
 ) -> list[str]:
-    """Verify every changed track in head_catalog carries valid fail-closed attestations."""
+    """Verify every changed track (and shared_runtime change) in head_catalog carries valid fail-closed attestations."""
     now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
     base_by_track = {r.track: r for r in base_catalog.all_releases()}
     violations: list[str] = []
+    verified_runtime_refs: set[str] = set()
 
     for head_rel in head_catalog.all_releases():
-        if not track_changed(base_by_track.get(head_rel.track), head_rel):
+        base_rel = base_by_track.get(head_rel.track)
+        if not track_changed(base_catalog, base_rel, head_catalog, head_rel):
             continue
         if head_rel.verification.status != "verified":
             violations.append(
-                f"{head_rel.track}: version changed to {head_rel.version} but verification.status is {head_rel.verification.status!r} (must be 'verified')"
+                f"{head_rel.track}: release or runtime dependencies changed to {head_rel.version} but verification.status is {head_rel.verification.status!r} (must be 'verified')"
             )
             continue
         by_target: dict[str, list[Attestation]] = {}
         for att in head_rel.verification.attestations:
             by_target.setdefault(att.target, []).append(att)
+        track_ok = True
         for req_target in head_rel.verification.required_targets:
             atts = by_target.get(req_target, [])
             if not atts:
                 violations.append(f"{head_rel.track}: missing attestation for required target {req_target!r}")
+                track_ok = False
                 continue
             last_errs: list[str] = []
             valid_found = False
             for att in atts:
-                errs = validate_target_attestation(head_rel, req_target, att, now=now_dt, max_age_days=max_age_days, require_version_match=False)
+                errs = validate_target_attestation(
+                    head_catalog, head_rel, req_target, att, now=now_dt, max_age_days=max_age_days,
+                    require_version_match=False, base_catalog=base_catalog, base_release=base_rel,
+                )
                 if not errs:
                     valid_found = True
                     break
                 last_errs = errs
             if not valid_found:
                 violations.extend(f"{head_rel.track}: {e}" for e in last_errs)
+                track_ok = False
+        if track_ok:
+            for b in head_rel.builds:
+                verified_runtime_refs.update(b.runtime_refs)
+
+    for ref, head_rt in sorted(head_catalog.shared_runtimes.items()):
+        base_rt = base_catalog.shared_runtimes.get(ref)
+        if base_rt is None or base_rt.to_dict() != head_rt.to_dict():
+            if ref not in verified_runtime_refs:
+                violations.append(f"shared_runtimes.{ref}: changed without verified attestation on any referencing track")
     return violations
 
 

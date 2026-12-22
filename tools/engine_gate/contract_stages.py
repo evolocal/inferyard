@@ -185,7 +185,7 @@ def poll_server_ready(
     raise TimeoutError(f"server at {base_url} did not become ready within {timeout_s:.1f}s")
 
 
-def extract_chat_metrics(resp: dict[str, JsonData], elapsed_s: float) -> tuple[str, float]:
+def extract_chat_metrics(resp: dict[str, JsonData], elapsed_s: float) -> tuple[str, float | None]:
     choices = resp.get("choices")
     if not isinstance(choices, list) or not choices:
         raise RuntimeError("chat/completions response missing non-empty choices")
@@ -209,7 +209,7 @@ def extract_chat_metrics(resp: dict[str, JsonData], elapsed_s: float) -> tuple[s
         ct = usage.get("completion_tokens")
         if isinstance(ct, (int, float)) and not isinstance(ct, bool) and ct > 0:
             return content.strip(), float(ct) / max(elapsed_s, 0.001)
-    return content.strip(), float(max(1, len(content.split()))) / max(elapsed_s, 0.001)
+    return content.strip(), None
 
 
 def run_vlm_check(
@@ -249,6 +249,7 @@ def run_vlm_check(
             cwd=work_dir, env=vlm_env, stdout=log_fh, stderr=subprocess.STDOUT, text=True,
             start_new_session=(platform.system() != "Windows"),
         )
+        vlm_err: BaseException | None = None
         try:
             base = f"http://127.0.0.1:{vlm_port}"
             vlm_served = poll_server_ready(base, vlm_proc, vlm_log, 120.0, str(vlm_model))
@@ -265,8 +266,12 @@ def run_vlm_check(
                 raise RuntimeError(f"VLM chat/completions HTTP {status}")
             extract_chat_metrics(body, 0.1)
             return STATUS_PASS
+        except BaseException as exc:
+            vlm_err = exc
+            raise
         finally:
-            terminate_process_tree(vlm_proc, timeout_s=10.0)
+            if not terminate_process_tree(vlm_proc, timeout_s=10.0) and vlm_err is None:
+                raise RuntimeError("failed to terminate mlx_vlm server process tree")
 
 
 def prepare_benchmark_candidate(

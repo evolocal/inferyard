@@ -2,6 +2,7 @@ package enginecatalog
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -80,5 +81,49 @@ func TestActiveLiveCatalogOverrideAndReset(t *testing.T) {
 	SetLive(nil)
 	if Active() != Embedded() {
 		t.Fatal("expected Active() to reset to Embedded()")
+	}
+}
+
+func TestParseRejectsMissingRequiredTrackAndFilterCompatibleFallsBack(t *testing.T) {
+	var missingDoc map[string]any
+	if err := json.Unmarshal(embedded.VerifiedEnginesJSON(), &missingDoc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	delete(missingDoc["engines"].(map[string]any), "polystrata")
+	missingRaw, err := json.Marshal(missingDoc)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if _, err := Parse(missingRaw); err == nil {
+		t.Fatal("expected Parse to reject catalog missing required track polystrata")
+	}
+
+	var incompatDoc map[string]any
+	if err := json.Unmarshal(embedded.VerifiedEnginesJSON(), &incompatDoc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	llamaFam := incompatDoc["engines"].(map[string]any)["llama-cpp"].(map[string]any)
+	upstreamRel := llamaFam["releases"].([]any)[0].(map[string]any)
+	upstreamRel["version"] = "b99999"
+	upstreamRel["min_inferyard_version"] = "9.9.9"
+	incompatRaw, err := json.Marshal(incompatDoc)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	parsed, err := Parse(incompatRaw)
+	if err != nil {
+		t.Fatalf("Parse valid incompat catalog: %v", err)
+	}
+	filtered, err := parsed.FilterCompatible(Embedded(), func(minVer string) bool { return minVer != "9.9.9" })
+	if err != nil {
+		t.Fatalf("FilterCompatible: %v", err)
+	}
+	_, gotRel, ok := filtered.Track("llama-cpp-upstream")
+	if !ok {
+		t.Fatal("expected llama-cpp-upstream track after FilterCompatible")
+	}
+	_, wantRel, _ := Embedded().Track("llama-cpp-upstream")
+	if gotRel.Version != wantRel.Version {
+		t.Fatalf("expected incompatible release to fall back to %q, got %q", wantRel.Version, gotRel.Version)
 	}
 }

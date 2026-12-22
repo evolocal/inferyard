@@ -20,6 +20,7 @@ if __package__ in (None, ""):
         resolve_inferyard_binary,
     )
     from engine_gate.contract import ContractOptions, run_engine_contract
+    from engine_gate.diagnose import redact_text
     from engine_gate.engines import build_prepare_command, plan_track_runs
     from engine_gate.manifest import (
         detect_host_capabilities,
@@ -49,6 +50,7 @@ else:
         resolve_inferyard_binary,
     )
     from .contract import ContractOptions, run_engine_contract
+    from .diagnose import redact_text
     from .engines import build_prepare_command, plan_track_runs
     from .manifest import (
         detect_host_capabilities,
@@ -122,11 +124,12 @@ def _build_summary(
         "skipped_unsupported": sum(r.status == STATUS_SKIPPED_UNSUPPORTED for r in results),
     }
     return {
-        "schema_version": 1, "generated_at": utc_now_iso(), "manifest": str(manifest_path),
+        "schema_version": 1, "generated_at": utc_now_iso(), "manifest": redact_text(str(manifest_path)),
         "exit_code": exit_code,
         "host": {
             "os": host.os, "arch": host.arch, "platform": host.platform_key,
-            "gpu": host.gpu_summary(), "runner": host.runner_name, "busy_reason": busy_reason,
+            "gpu": host.gpu_summary(), "runner": host.runner_name,
+            "busy_reason": redact_text(busy_reason) if busy_reason else None,
         },
         "counts": counts, "results": [r.to_dict() for r in results],
     }

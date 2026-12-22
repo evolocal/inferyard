@@ -410,9 +410,10 @@ class TestDiscoverAndPromote(unittest.TestCase):
         self.assertEqual(evaluate_promotion(self.base_catalog, cand_catalog, [_pass_attestation(omlx_cand, "darwin/arm64", _SHA_A, future_iso)], now=now).promoted, ())
 
         # 2) Partial promotion: omlx passes, vllm missing linux/amd64:cuda -> omlx promoted, vllm stays base
+        vllm_mac_digest = cand_catalog.build_verification_digest(vllm_cand, vllm_cand.builds[0])
         partial = evaluate_promotion(
             self.base_catalog, cand_catalog,
-            [_pass_attestation(omlx_cand, "darwin/arm64", _SHA_A, now_iso), _pass_attestation(vllm_cand, "darwin/arm64", _SHA_B, now_iso)],
+            [_pass_attestation(omlx_cand, "darwin/arm64", _SHA_A, now_iso), _pass_attestation(vllm_cand, "darwin/arm64", vllm_mac_digest, now_iso)],
             now=now,
         )
         self.assertEqual([p.track for p in partial.promoted], ["omlx"])
@@ -425,12 +426,12 @@ class TestDiscoverAndPromote(unittest.TestCase):
         reparsed = parse_catalog(partial.merged_catalog.to_dict(), allow_candidate_status=False)
         self.assertEqual(verify_manifest_upgrade(self.base_catalog, reparsed, now=now), [])
 
-        # 3) Full vllm promotion with pip pin attestation succeeds
+        # 3) Full vllm promotion with bundle digest + pip pin attestation succeeds
         full = evaluate_promotion(
             self.base_catalog, cand_catalog,
             [
                 _pass_attestation(omlx_cand, "darwin/arm64", _SHA_A, now_iso),
-                _pass_attestation(vllm_cand, "darwin/arm64", _SHA_B, now_iso),
+                _pass_attestation(vllm_cand, "darwin/arm64", vllm_mac_digest, now_iso),
                 _pass_attestation(vllm_cand, "linux/amd64:cuda", "pip:vllm==0.32.0", now_iso),
             ],
             now=now,

@@ -246,6 +246,18 @@ func (m *engineUpdateManager) activeCatalog() *enginecatalog.VerifiedCatalog {
 	return enginecatalog.Active()
 }
 
+func (m *engineUpdateManager) applyCompatibleCatalog(cat *enginecatalog.VerifiedCatalog) (*enginecatalog.VerifiedCatalog, error) {
+	appVer := m.currentAppVersion()
+	compat, err := cat.FilterCompatible(enginecatalog.Active(), func(minVer string) bool {
+		return minInferYardVersionSatisfied(appVer, minVer)
+	})
+	if err != nil {
+		return nil, err
+	}
+	enginecatalog.SetLive(compat)
+	return compat, nil
+}
+
 func (m *engineUpdateManager) loadVerifiedFeedCache() {
 	if isVerifiedFeedDisabled(m.opts.VerifiedFeedURL) {
 		return
@@ -265,8 +277,11 @@ func (m *engineUpdateManager) loadVerifiedFeedCache() {
 	if err != nil {
 		return
 	}
-	enginecatalog.SetLive(cat)
-	mapped := verifiedCatalogToRemoteReleases(cat, m.opts.Platform, m.currentAppVersion(), doc.FetchedAt)
+	compat, err := m.applyCompatibleCatalog(cat)
+	if err != nil {
+		return
+	}
+	mapped := verifiedCatalogToRemoteReleases(compat, m.opts.Platform, m.currentAppVersion(), doc.FetchedAt)
 	m.mu.Lock()
 	m.feedETag, m.feedFetchedAt, m.feedPayload, m.remote = strings.TrimSpace(doc.ETag), doc.FetchedAt, slices.Clone(doc.Payload), mapped
 	m.remoteVersion.Add(1)
@@ -379,8 +394,11 @@ func (m *engineUpdateManager) refreshVerifiedFeed(ctx context.Context, nowTime t
 	if err != nil {
 		return err, nil
 	}
-	enginecatalog.SetLive(cat)
-	mapped := verifiedCatalogToRemoteReleases(cat, m.opts.Platform, m.currentAppVersion(), nowTime)
+	compat, err := m.applyCompatibleCatalog(cat)
+	if err != nil {
+		return err, nil
+	}
+	mapped := verifiedCatalogToRemoteReleases(compat, m.opts.Platform, m.currentAppVersion(), nowTime)
 	doc := verifiedEngineFeedCacheDoc{Version: 1, FeedURL: m.opts.VerifiedFeedURL, ETag: respETag, FetchedAt: nowTime, Payload: json.RawMessage(slices.Clone(body))}
 	m.mu.Lock()
 	m.feedETag, m.feedFetchedAt, m.feedPayload, m.remote = respETag, nowTime, slices.Clone(body), mapped

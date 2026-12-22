@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -307,6 +309,35 @@ class VerifiedCatalog:
 
     def all_releases(self) -> tuple[ReleaseSpec, ...]:
         return tuple(rel for fam in self.engines.values() for rel in fam.releases)
+
+    def build_verification_digest(self, release: ReleaseSpec, build: BuildSpec) -> str:
+        """Compute canonical verification digest binding all build artifacts, runtimes, source, and venv pins."""
+        has_extra_pkgs = bool(
+            build.managed_venv is not None
+            and (build.managed_venv.packages or build.managed_venv.companion_packages)
+        )
+        if not build.artifacts and build.managed_venv is not None and build.managed_venv.packages:
+            if len(build.managed_venv.packages) == 1 and not build.managed_venv.companion_packages and not build.runtime_refs and release.source is None:
+                return f"pip:{build.managed_venv.packages[0]}"
+        if len(build.artifacts) == 1 and not build.runtime_refs and release.source is None and not has_extra_pkgs:
+            return build.artifacts[0].sha256.lower()
+
+        parts: list[str] = []
+        for art in sorted(build.artifacts, key=lambda a: (a.id, a.filename)):
+            parts.append(f"artifact:{art.id}:{art.sha256.lower()}")
+        for ref in sorted(build.runtime_refs):
+            rt = self.shared_runtimes.get(ref)
+            rt_sha = rt.sha256.lower() if rt is not None else "missing"
+            parts.append(f"runtime:{ref}:{rt_sha}")
+        if release.source is not None:
+            parts.append(f"source:{release.source.id}:{release.source.sha256.lower()}")
+        if build.managed_venv is not None:
+            mv = build.managed_venv
+            parts.append(f"venv:{mv.python}:{','.join(sorted(mv.packages))}:{','.join(sorted(mv.companion_packages))}")
+        if not parts:
+            return ""
+        raw = json.dumps(parts, separators=(",", ":")).encode("utf-8")
+        return "bundle:" + hashlib.sha256(raw).hexdigest()
 
     def get_track(self, track: str) -> ReleaseSpec:
         for rel in self.all_releases():

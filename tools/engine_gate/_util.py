@@ -153,46 +153,89 @@ def isolated_env(
     return env
 
 
+def _posix_pgid_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
 def terminate_process_tree(
     proc: subprocess.Popen[bytes] | subprocess.Popen[str],
     timeout_s: float = 10.0,
-) -> None:
-    """Gracefully terminate a child process and its process group, force-killing on timeout."""
-    if proc.poll() is not None:
-        return
+) -> bool:
+    """Terminate a child process and its entire own process group, even if the parent exited early."""
     is_windows = platform.system() == "Windows"
-    if not is_windows:
-        try:
-            pgid = os.getpgid(proc.pid)
-            os.killpg(pgid, signal.SIGTERM)
-        except OSError:
+    if is_windows:
+        if proc.poll() is None:
             proc.terminate()
-    else:
-        proc.terminate()
-
-    try:
-        proc.wait(timeout=timeout_s)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-
-    if not is_windows:
-        try:
-            pgid = os.getpgid(proc.pid)
-            os.killpg(pgid, signal.SIGKILL)
-        except OSError:
-            proc.kill()
-    else:
+            try:
+                proc.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                pass
         subprocess.run(
             ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
             capture_output=True,
             check=False,
         )
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                pass
+        return proc.poll() is not None
+
+    # Child processes are started with start_new_session=True, so proc.pid is their dedicated PGID.
+    pgid = proc.pid
+    own_pgid = pgid > 0 and pgid != os.getpgrp()
+    if own_pgid:
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            if proc.poll() is None:
+                proc.terminate()
+    elif proc.poll() is None:
+        proc.terminate()
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=min(0.1, max(0.01, deadline - time.monotonic())))
+            except subprocess.TimeoutExpired:
+                pass
+        if proc.poll() is not None and (not own_pgid or not _posix_pgid_alive(pgid)):
+            return True
+        time.sleep(0.05)
+
+    if own_pgid:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            if proc.poll() is None:
+                proc.kill()
+    elif proc.poll() is None:
         proc.kill()
-    try:
-        proc.wait(timeout=5.0)
-    except subprocess.TimeoutExpired:
-        pass
+
+    kill_deadline = time.monotonic() + 5.0
+    while time.monotonic() < kill_deadline:
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                pass
+        if proc.poll() is not None and (not own_pgid or not _posix_pgid_alive(pgid)):
+            return True
+        time.sleep(0.05)
+    return proc.poll() is not None and (not own_pgid or not _posix_pgid_alive(pgid))
 
 
 def tiny_png_data_uri() -> str:

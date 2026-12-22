@@ -33,7 +33,7 @@ from .contract_stages import (
     run_vlm_check,
     verify_mlx_joint_imports,
 )
-from .diagnose import capture_failure_diagnostics, is_retryable_failure
+from .diagnose import capture_failure_diagnostics, is_retryable_failure, redact_text
 from .engines import (
     EnginePlan,
     LaunchSpec,
@@ -153,6 +153,19 @@ def _run_engine_contract_once(
                 raise RuntimeError(f"prepare command failed (exit {rc}): {err}")
             executable, inst_path, receipt_path = discover_executable(plan, extract_details(prep_doc), engine_dir)
 
+            if inst_path is None and receipt_path is None:
+                inst_path = work_dir / "gate-installation.json"
+                rc, _, err = run_cli(
+                    [
+                        str(options.inferyard_bin), "engine", "init-installation",
+                        "--family", plan.family, "--executable", str(executable),
+                        "--working-directory", str(engine_dir), "--out", str(inst_path),
+                    ],
+                    env=iso_env, timeout_s=60.0,
+                )
+                if rc != 0:
+                    raise RuntimeError(f"inferyard engine init-installation failed (exit {rc}): {err}")
+
             check_cmd = [str(options.inferyard_bin), "engine", "check"]
             if inst_path is not None and inst_path.is_file():
                 check_cmd.extend(["--installation", str(inst_path)])
@@ -164,7 +177,7 @@ def _run_engine_contract_once(
             if rc != 0:
                 raise RuntimeError(f"inferyard engine check failed (exit {rc}): {err}")
 
-            prep_metrics: dict[str, JsonData] = {"executable": str(executable)}
+            prep_metrics: dict[str, JsonData] = {"executable": redact_text(str(executable))}
             if plan.family == "mlx-lm":
                 prep_metrics["mlx_packages"] = dict(verify_mlx_joint_imports(executable, plan, iso_env))
             model_path = (
@@ -174,8 +187,9 @@ def _run_engine_contract_once(
             )
             stages.append(StageOutcome("prepare", STATUS_PASS, time.perf_counter() - t0, "prepared", prep_metrics))
         except _STAGE_ERRORS as exc:
-            failed_stage, failure_reason = "prepare", f"prepare: {exc}"
-            stages.append(StageOutcome("prepare", STATUS_FAIL, time.perf_counter() - t0, str(exc)))
+            clean_msg = redact_text(str(exc))
+            failed_stage, failure_reason = "prepare", f"prepare: {clean_msg}"
+            stages.append(StageOutcome("prepare", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
             raise _StageFailed(failure_reason) from exc
 
         # Stage 2: start_health
@@ -207,8 +221,9 @@ def _run_engine_contract_once(
             served_model = poll_server_ready(base_url, server_proc, log_path, options.health_timeout_s, launch.served_model)
             stages.append(StageOutcome("start_health", STATUS_PASS, time.perf_counter() - t0, f"healthy on {base_url}", {"port": port, "served_model": served_model}))
         except _STAGE_ERRORS as exc:
-            failed_stage, failure_reason = "start_health", f"start_health: {exc}"
-            stages.append(StageOutcome("start_health", STATUS_FAIL, time.perf_counter() - t0, str(exc)))
+            clean_msg = redact_text(str(exc))
+            failed_stage, failure_reason = "start_health", f"start_health: {clean_msg}"
+            stages.append(StageOutcome("start_health", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
             raise _StageFailed(failure_reason) from exc
 
         # Stage 3: inference
@@ -230,12 +245,14 @@ def _run_engine_contract_once(
                     executable, work_dir, inferyard_bin=options.inferyard_bin, cache_dir=options.cache_dir,
                     with_vlm=options.with_vlm, inference_timeout_s=options.inference_timeout_s, iso_env=iso_env,
                 )
-            stages.append(StageOutcome("inference", STATUS_PASS, time.perf_counter() - t0, f"reply={reply_text[:48]!r}", {"tok_per_sec": round(tok_per_sec, 3)}))
+            inf_metrics: dict[str, JsonData] = {"tok_per_sec": round(tok_per_sec, 3) if tok_per_sec is not None else None}
+            stages.append(StageOutcome("inference", STATUS_PASS, time.perf_counter() - t0, f"reply={reply_text[:48]!r}", inf_metrics))
         except _STAGE_ERRORS as exc:
-            failed_stage, failure_reason = "inference", f"inference: {exc}"
+            clean_msg = redact_text(str(exc))
+            failed_stage, failure_reason = "inference", f"inference: {clean_msg}"
             if plan.supports_vlm_check and "vlm_check" not in extra_stages:
                 extra_stages["vlm_check"] = STATUS_FAIL
-            stages.append(StageOutcome("inference", STATUS_FAIL, time.perf_counter() - t0, str(exc)))
+            stages.append(StageOutcome("inference", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
             raise _StageFailed(failure_reason) from exc
 
         # Stage 4: mini_benchmark
@@ -259,19 +276,19 @@ def _run_engine_contract_once(
                     )
                 stages.append(StageOutcome("mini_benchmark", STATUS_PASS, time.perf_counter() - t0, "verified", bench_metrics))
             except _STAGE_ERRORS as exc:
-                failed_stage, failure_reason = "mini_benchmark", f"mini_benchmark: {exc}"
-                stages.append(StageOutcome("mini_benchmark", STATUS_FAIL, time.perf_counter() - t0, str(exc)))
+                clean_msg = redact_text(str(exc))
+                failed_stage, failure_reason = "mini_benchmark", f"mini_benchmark: {clean_msg}"
+                stages.append(StageOutcome("mini_benchmark", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
                 raise _StageFailed(failure_reason) from exc
     except _StageFailed as exc:
-        failure_reason = failure_reason or str(exc)
+        failure_reason = failure_reason or redact_text(str(exc))
     finally:
         # Stage 5: teardown (always runs; capture failure diagnostics BEFORE deleting work_dir)
         t0 = time.perf_counter()
         teardown_errors: list[str] = []
         if server_proc is not None:
-            terminate_process_tree(server_proc, timeout_s=10.0)
-            if server_proc.poll() is None:
-                teardown_errors.append(f"process pid={server_proc.pid} still alive after force kill")
+            if not terminate_process_tree(server_proc, timeout_s=10.0):
+                teardown_errors.append(f"process group pid={server_proc.pid} still alive after force kill")
         if port is not None:
             deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline and port_is_open("127.0.0.1", port):
@@ -313,7 +330,7 @@ def _run_engine_contract_once(
     attestation = Attestation(
         track=plan.track, family=plan.family, version=plan.version, target=plan.target, status=overall_status,
         os=host.os, arch=host.arch, gpu=host.gpu_summary(), model=plan.model_id,
-        artifact_sha256=plan.build.expected_artifact_id(), tok_per_sec=tok_per_sec,
+        artifact_sha256=catalog.build_verification_digest(plan.release, plan.build), tok_per_sec=tok_per_sec,
         elapsed_s=time.perf_counter() - total_started, tested_at=utc_now_iso(),
         runner=host.runner_name or "local", stages=stage_map,
     )

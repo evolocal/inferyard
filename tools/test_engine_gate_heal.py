@@ -93,6 +93,9 @@ if args[:2] == ["engine", "prepare"]:
     out = pathlib.Path(flag("--out")); out.mkdir(parents=True, exist_ok=True)
     srv = out / "llama-server"; shutil.copy2(pathlib.Path(__file__).with_name("flaky_server.py"), srv); srv.chmod(0o755)
     emit({"status": "prepared", "details": {"engine": str(srv)}})
+elif args[:2] == ["engine", "init-installation"]:
+    out = pathlib.Path(flag("--out")); out.write_text(json.dumps({"family": flag("--family"), "executable": flag("--executable")}), encoding="utf-8")
+    emit({"status": "prepared", "details": {"installation_path": str(out)}})
 elif args[:2] == ["engine", "check"]:
     emit({"status": "checked", "details": {"eligible": True}})
 else:
@@ -307,6 +310,115 @@ class TestHealerAndIssueDeduplication(unittest.TestCase):
             pr_body = render_pr_body(promo, heal_notes="- Updated vllm startup flags for 0.32.0")
             self.assertIn("## Compatibility Fixes (Auto-Healed)", pr_body)
             self.assertIn("Updated vllm startup flags", pr_body)
+
+            # gh issue list failure must fail closed and never fall through to gh issue create.
+            calls.clear()
+
+            def fake_list_fail_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 1 if cmd[:3] == ["gh", "issue", "list"] else 0, "", "gh unavailable")
+
+            with self.assertRaisesRegex(RuntimeError, "gh issue list failed"):
+                report_blocked_issues(plan.block_and_report, dry_run=False, runner=fake_list_fail_runner)
+            self.assertEqual([c[:3] for c in calls], [["gh", "issue", "list"]])
+
+
+class TestReviewHardeningRegressions(unittest.TestCase):
+    def test_promotion_blocks_untested_companion_wheel_cuda_runtime_and_partial_rtx_change(self) -> None:
+        from engine_gate.promote import verify_manifest_upgrade
+
+        base_cat = load_catalog(DEFAULT_MANIFEST_PATH)
+        now = datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC)
+        now_iso = "2026-12-22T12:00:00Z"
+
+        # 1) Updating mlx companion wheel invalidates old single-artifact and old bundle digests.
+        mlx_base = base_cat.get_track("mlx-lm")
+        old_bundle = base_cat.build_verification_digest(mlx_base, mlx_base.builds[0])
+        mlx_arts = mlx_base.builds[0].artifacts
+        mlx_cand = replace(
+            mlx_base,
+            builds=(replace(mlx_base.builds[0], artifacts=(mlx_arts[0], replace(mlx_arts[1], sha256=_SHA_A), mlx_arts[2])),),
+        )
+        cand_mlx_cat = replace(base_cat, engines={**base_cat.engines, "mlx-lm": replace(base_cat.engines["mlx-lm"], releases=(mlx_cand,))})
+        old_atts = [
+            _pass_att(mlx_cand, "darwin/arm64", mlx_arts[0].sha256, now_iso),
+            _pass_att(mlx_cand, "darwin/arm64", old_bundle, now_iso),
+        ]
+        self.assertEqual(evaluate_promotion(base_cat, cand_mlx_cat, old_atts, now=now).promoted, ())
+        new_bundle = cand_mlx_cat.build_verification_digest(mlx_cand, mlx_cand.builds[0])
+        self.assertEqual([p.track for p in evaluate_promotion(base_cat, cand_mlx_cat, [_pass_att(mlx_cand, "darwin/arm64", new_bundle, now_iso)], now=now).promoted], ["mlx-lm"])
+
+        # 2) Mutating a shared CUDA runtime without verified attestation fails verify_manifest_upgrade.
+        rt_key = "linux-cuda-12.8-cudart"
+        mut_rt = replace(base_cat.shared_runtimes[rt_key], sha256=_SHA_B)
+        cand_rt_cat = replace(base_cat, shared_runtimes={**base_cat.shared_runtimes, rt_key: mut_rt})
+        violations = verify_manifest_upgrade(base_cat, cand_rt_cat, now=now)
+        self.assertTrue(any("llama-cpp-upstream" in v for v in violations), violations)
+        self.assertTrue(any(f"shared_runtimes.{rt_key}" in v for v in violations), violations)
+
+        # 3) Mutating only NInfer RTX 50 rejects an untouched RTX 40 attestation and accepts RTX 50 digest.
+        ninfer_base = base_cat.get_track("ninfer")
+        rtx40_build, rtx50_build = ninfer_base.builds[0], ninfer_base.builds[1]
+        rtx50_mut = replace(rtx50_build, artifacts=(replace(rtx50_build.artifacts[0], sha256=_SHA_C),))
+        ninfer_cand = replace(ninfer_base, builds=(rtx40_build, rtx50_mut, *ninfer_base.builds[2:]))
+        cand_nf_cat = replace(base_cat, engines={**base_cat.engines, "ninfer": replace(base_cat.engines["ninfer"], releases=(ninfer_cand,))})
+        self.assertEqual(evaluate_promotion(base_cat, cand_nf_cat, [_pass_att(ninfer_cand, "windows/amd64:cuda", rtx40_build.primary_sha256(), now_iso)], now=now).promoted, ())
+        self.assertEqual([p.track for p in evaluate_promotion(base_cat, cand_nf_cat, [_pass_att(ninfer_cand, "windows/amd64:cuda", _SHA_C, now_iso)], now=now).promoted], ["ninfer"])
+
+    def test_redacted_summary_orphan_process_group_cleanup_and_null_tok_per_sec(self) -> None:
+        import socket
+        from engine_gate import contract_stages, runner
+
+        # 1) Missing timings and usage yields tok_per_sec = None (no word-count fabrication).
+        txt, tps = contract_stages.extract_chat_metrics({"choices": [{"message": {"content": "hello world"}}]}, 0.5)
+        self.assertEqual((txt, tps), ("hello world", None))
+
+        catalog = load_catalog(DEFAULT_MANIFEST_PATH)
+        host = HostCapabilities("linux", "amd64", "linux/amd64", False, False, "", 0, "", None, "ci-box")
+        plan = plan_track_runs(catalog, host, tracks=("llama-cpp-upstream",))[0][0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 2) Prepare failure redacts raw user path from both r.reason and runner summary.
+            marker = "secret_user_r1"
+            res = run_engine_contract(
+                catalog, plan, host, ContractOptions(Path(sys.executable), root),
+                prepare_cmd_builder=lambda *_a: [sys.executable, "-B", "-c", f'import sys; sys.exit("/Users/{marker}/dir")'],
+            )
+            self.assertEqual(res.status, STATUS_FAIL)
+            self.assertNotIn(marker, res.reason)
+            summary = runner._build_summary(host=host, manifest_path=DEFAULT_MANIFEST_PATH, results=[res], exit_code=1)
+            self.assertNotIn(marker, json.dumps(summary))
+
+            # 3) Parent exiting early after spawning child in its process group still reaps orphan.
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                sock.listen()
+                sock.settimeout(3.0)
+                child_code = f"import socket; s=socket.create_connection({sock.getsockname()!r}, timeout=10); s.recv(1)"
+                server_code = f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-B', '-c', {child_code!r}])\nsys.exit(1)\n"
+                _write_exec(root / "flaky_server.py", server_code)
+                cli = _write_exec(root / "fake_cli.py", _MINI_CLI_BODY)
+                model = root / "m.gguf"
+                model.write_bytes(b"GGUF")
+                res_tree = run_engine_contract(
+                    catalog, plan, host, ContractOptions(cli, root / "cache", health_timeout_s=4.0, skip_benchmark=True),
+                    model_resolver=lambda *_a: model,
+                )
+                self.assertEqual(res_tree.status, STATUS_FAIL)
+                assert res_tree.attestation is not None
+                self.assertEqual(res_tree.attestation.stages["teardown"], STATUS_PASS)
+                try:
+                    conn, _ = sock.accept()
+                except TimeoutError:
+                    return
+                with conn:
+                    conn.settimeout(0.5)
+                    try:
+                        data = conn.recv(1)
+                    except ConnectionResetError:
+                        data = b""
+                    self.assertEqual(data, b"", "orphan child process remained alive after teardown")
 
 
 if __name__ == "__main__":
