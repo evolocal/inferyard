@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-22T07:06:29Z",
+  "generated_at": "2026-12-22T08:07:06Z",
   "mirror_base": "https://updates.evolocal.ai",
   "shared_runtimes": {
     "windows-cuda-12.4-cudart": {
@@ -885,13 +885,13 @@
       "releases": [
         {
           "track": "polystrata",
-          "id": "polystrata-v0.2.20-poly.5",
-          "version": "v0.2.20-poly.5",
-          "revision": "v0.2.20-poly.5",
+          "id": "polystrata-v0.2.20-poly.16",
+          "version": "v0.2.20-poly.16",
+          "revision": "v0.2.20-poly.16",
           "distribution": "simplexai-labs",
           "channel": "stable",
           "recommended": true,
-          "release_url": "https://github.com/simplexai-labs/PolyStrata/releases/tag/v0.2.20-poly.5",
+          "release_url": "https://github.com/simplexai-labs/PolyStrata/releases/tag/v0.2.20-poly.16",
           "min_inferyard_version": "0.0.1",
           "upstream": {
             "kind": "github_release",
@@ -901,21 +901,20 @@
           "source": {
             "id": "engine-polystrata",
             "family": "polystrata",
-            "release_id": "polystrata-v0.2.20-poly.5",
+            "release_id": "polystrata-v0.2.20-poly.16",
             "platform": "any",
             "role": "source",
-            "label": "PolyStrata v0.2.20-poly.5",
-            "version": "v0.2.20-poly.5",
-            "commit": "d62dfacbe185dfbb447e79c5fb1091ae189afc64",
-            "filename": "d62dfacbe185dfbb447e79c5fb1091ae189afc64.tar.gz",
-            "url": "https://github.com/simplexai-labs/PolyStrata/archive/d62dfacbe185dfbb447e79c5fb1091ae189afc64.tar.gz",
-            "sha256": "7618eb62d56daec9b3d4d41155d5e5c1f90f0b3278616e3cc18a38d87c753dbf",
-            "bytes": 50443059,
+            "label": "PolyStrata v0.2.20-poly.16",
+            "version": "v0.2.20-poly.16",
+            "filename": "v0.2.20-poly.16.tar.gz",
+            "url": "https://github.com/simplexai-labs/PolyStrata/archive/refs/tags/v0.2.20-poly.16.tar.gz",
+            "sha256": "ce2ec18dddfc0a6de8d6602dd9611b7ddd84de0148c0f23f189ba93deab7fad5",
+            "bytes": 58070172,
             "tier2_mirror": true
           },
           "verification": {
-            "status": "baseline_pinned",
-            "verified_at": "2026-12-22T03:00:00Z",
+            "status": "verified",
+            "verified_at": "2026-12-22T08:07:06Z",
             "required_targets": [
               "darwin/arm64"
             ],
@@ -923,7 +922,28 @@
               "linux/amd64:cuda",
               "windows/amd64:cuda"
             ],
-            "attestations": []
+            "attestations": [
+              {
+                "target": "darwin/arm64",
+                "status": "PASS",
+                "os": "darwin",
+                "arch": "arm64",
+                "gpu": "Apple Silicon Metal",
+                "model": "local-polystrata-fixture",
+                "artifact_sha256": "bundle:af84c2a789fe8db5f2fd3f947102f46e340d3293f0a2e4cd821c8ab6b757d964",
+                "tok_per_sec": 303.0,
+                "elapsed_s": 20.534,
+                "tested_at": "2026-12-22T08:06:44Z",
+                "runner": "local-darwin-arm64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              }
+            ]
           },
           "builds": [
             {
@@ -937,15 +957,15 @@
                 {
                   "id": "engine-polystrata-macos-arm64",
                   "family": "polystrata",
-                  "release_id": "polystrata-v0.2.20-poly.5",
+                  "release_id": "polystrata-v0.2.20-poly.16",
                   "platform": "darwin/arm64",
                   "role": "engine",
                   "label": "PolyStrata (macOS arm64)",
-                  "version": "v0.2.20-poly.5",
-                  "filename": "strata-poly-macos-arm64-f05645dc3b8f77a0.tar.gz",
-                  "url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-macos-arm64-f05645dc3b8f77a0.tar.gz",
-                  "sha256": "8d71039a152699770d402d32f94925a0b9e00d50479c92689f3ed8d9ff5505b5",
-                  "bytes": 1221526,
+                  "version": "v0.2.20-poly.16",
+                  "filename": "strata-poly-macos-arm64-5b8b827ef8390f97.tar.gz",
+                  "url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.16/strata-poly-macos-arm64-5b8b827ef8390f97.tar.gz",
+                  "sha256": "393d94665fb16d4554007edf55a891947b821bae7d7dd1cb95e4aa87c52aa22b",
+                  "bytes": 3826959,
                   "tier2_mirror": true
                 }
               ]
@@ -961,15 +981,15 @@
                 {
                   "id": "engine-polystrata-linux-x64",
                   "family": "polystrata",
-                  "release_id": "polystrata-v0.2.20-poly.5",
+                  "release_id": "polystrata-v0.2.20-poly.16",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "PolyStrata (Linux x64)",
-                  "version": "v0.2.20-poly.5",
-                  "filename": "strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz",
-                  "url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz",
-                  "sha256": "780bf3d2314dae06e9f42d459e7dfe2a2e476a0459a766fc8ac2410932df98bc",
-                  "bytes": 81212258,
+                  "version": "v0.2.20-poly.16",
+                  "filename": "strata-poly-linux-x64-cuda13-5b8b827ef8390f97.tar.gz",
+                  "url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.16/strata-poly-linux-x64-cuda13-5b8b827ef8390f97.tar.gz",
+                  "sha256": "bbf278341a361c2d1399981ae3252365093c50b4821887df05f1066b27eb4404",
+                  "bytes": 152430133,
                   "tier2_mirror": true
                 }
               ]
@@ -985,15 +1005,15 @@
                 {
                   "id": "engine-polystrata-win-x64",
                   "family": "polystrata",
-                  "release_id": "polystrata-v0.2.20-poly.5",
+                  "release_id": "polystrata-v0.2.20-poly.16",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "PolyStrata (Windows x64)",
-                  "version": "v0.2.20-poly.5",
-                  "filename": "strata-poly-windows-x64-adf95bbb55348db7.zip",
-                  "url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-windows-x64-adf95bbb55348db7.zip",
-                  "sha256": "e019563d6945737b75228b6e04d5cde5a33730c7ebfbd791a0d8f368688f5724",
-                  "bytes": 81166456,
+                  "version": "v0.2.20-poly.16",
+                  "filename": "strata-poly-windows-x64-5b8b827ef8390f97.zip",
+                  "url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.16/strata-poly-windows-x64-5b8b827ef8390f97.zip",
+                  "sha256": "0c88edbc21f0799761a8595c37563d5f97d3b65fa5aa2673dd0377ed8925df5e",
+                  "bytes": 121854879,
                   "tier2_mirror": true
                 }
               ]

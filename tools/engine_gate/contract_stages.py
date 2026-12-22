@@ -196,20 +196,24 @@ def extract_chat_metrics(resp: dict[str, JsonData], elapsed_s: float) -> tuple[s
     if not isinstance(msg, dict):
         raise TypeError("chat/completions choices[0].message must be a JSON object")
     content = msg.get("content")
-    if not isinstance(content, str) or not content.strip():
+    text = content.strip() if isinstance(content, str) else ""
+    if not text:
+        reasoning = msg.get("reasoning_content")
+        text = reasoning.strip() if isinstance(reasoning, str) else ""
+    if not text:
         raise RuntimeError("chat/completions returned empty assistant content")
 
     timings = resp.get("timings")
     if isinstance(timings, dict):
         pps = timings.get("predicted_per_second")
         if isinstance(pps, (int, float)) and not isinstance(pps, bool) and pps > 0:
-            return content.strip(), float(pps)
+            return text, float(pps)
     usage = resp.get("usage")
     if isinstance(usage, dict):
         ct = usage.get("completion_tokens")
         if isinstance(ct, (int, float)) and not isinstance(ct, bool) and ct > 0:
-            return content.strip(), float(ct) / max(elapsed_s, 0.001)
-    return content.strip(), None
+            return text, float(ct) / max(elapsed_s, 0.001)
+    return text, None
 
 
 def run_vlm_check(

@@ -552,8 +552,9 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 			return r["terminal_version"] == termVer && fileio.IsDir(terminalPath) && fileio.IsRegularFile(filepath.Join(terminalPath, "serve", "server.py"))
 		},
 		extractOpts: archiveExtractOpts{
-			stripRoot:  func(names []string) string { return stripSingleRootDir(names, "setup.py", "terminal/setup.py") },
-			isReserved: func(n string) bool { return managedReservedNames[strings.ToLower(n)] },
+			stripRoot:          func(names []string) string { return stripSingleRootDir(names, "setup.py", "terminal/setup.py") },
+			isReserved:         func(n string) bool { return managedReservedNames[strings.ToLower(n)] },
+			allowCaseSensitive: true,
 			validate: func(e map[string]bool) error {
 				return errIf(!((e["bin/strata"] || e["bin/strata.exe"] || e["bin/strata.cmd"]) && e["serve/server.py"]), "strata_terminal_invalid")
 			},

@@ -77,6 +77,90 @@ class TestBuildTitleAndRunnerPrivacy(unittest.TestCase):
         self.assertEqual(report.promoted[0].attestations[0].runner, "local-darwin-arm64")
         self.assertNotIn("ci-mac-01.local", render_pr_body(report))
 
+    def test_blocked_issue_body_includes_diagnosis_root_cause_and_dedups_private_tmp(self) -> None:
+        import subprocess
+        from engine_gate.diagnose import ACTION_BLOCK_AND_REPORT, CLASS_UPSTREAM_CRASH, FailureDiagnosis
+        from engine_gate.healer import HealTask, report_blocked_issues
+
+        captured: list[str] = []
+
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["gh", "issue", "list"]:
+                return subprocess.CompletedProcess(cmd, 0, "[]", "")
+            captured.append(cmd[cmd.index("--body") + 1])
+            return subprocess.CompletedProcess(cmd, 0, "https://github.com/evolocal/inferyard/issues/999\n", "")
+
+        diag = FailureDiagnosis(
+            track="strata", family="strata", version="v0.2.37", target="linux/amd64:cuda",
+            failed_stage="prepare", failure_class=CLASS_UPSTREAM_CRASH, recommended_action=ACTION_BLOCK_AND_REPORT,
+            reason="prepare: Strata preparation failed: unsafe_archive_entry", captured_at="2026-12-22T15:00:00Z",
+            suspect_files=("internal/provisioning/archive.go",),
+            repro_command="mise exec -- python tools/engine_gate/runner.py --manifest /private/tmp/c.json --track strata",
+        )
+        task = HealTask(
+            track="strata", family="strata", old_version="v0.2.26", candidate_version="v0.2.37",
+            action=ACTION_BLOCK_AND_REPORT, reasons=("linux/amd64:cuda: required stage 'prepare' is 'FAIL'",),
+            diagnoses=(diag,), suspect_files=(),
+            repro_commands=(
+                "mise exec -- python tools/engine_gate/runner.py --manifest /private/tmp/c.json --track strata",
+                "mise exec -- python tools/engine_gate/runner.py --manifest /tmp/c.json --track strata",
+            ),
+            fingerprint="deadbeef1234",
+        )
+        report_blocked_issues([task], dry_run=False, runner=fake_runner)
+        self.assertEqual(len(captured), 1)
+        self.assertIn("### Diagnosis", captured[0])
+        self.assertIn("unsafe_archive_entry", captured[0])
+        self.assertEqual(captured[0].count("```bash"), 1)
+
+    def test_extract_chat_metrics_falls_back_to_reasoning_content_and_discovers_family_cache_gguf(self) -> None:
+        import tempfile
+        from engine_gate import contract_stages, engines
+
+        txt, tps = contract_stages.extract_chat_metrics(
+            {
+                "choices": [{"message": {"role": "assistant", "content": "", "reasoning_content": "OK"}}],
+                "timings": {"predicted_per_second": 303.0},
+            },
+            0.1,
+        )
+        self.assertEqual((txt, tps), ("OK", 303.0))
+
+        cat = load_catalog(DEFAULT_MANIFEST_PATH)
+        host = detect_host_capabilities(os_override="darwin", arch_override="arm64", check_lock=False)
+        plan = engines.plan_track_runs(cat, host, tracks=("polystrata",))[0][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            poly_dir = cache / "polystrata"
+            poly_dir.mkdir(parents=True)
+            model = poly_dir / "LFM2-8B-A1B.gguf"
+            model.write_bytes(b"GGUF")
+            got = engines.resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+            self.assertEqual(got, model)
+
+    def test_discover_github_release_updates_source_label(self) -> None:
+        from engine_gate.discover_sources import discover_github_release
+
+        cat = load_catalog(DEFAULT_MANIFEST_PATH)
+        rel = next(r for r in cat.engines["polystrata"].releases if r.track == "polystrata")
+        new_tag = "v0.2.20-poly.99"
+        sha = "a" * 64
+        assets = [
+            {"name": "strata-poly-macos-arm64-deadbeef.tar.gz", "browser_download_url": "https://example.invalid/m.tar.gz", "digest": f"sha256:{sha}", "size": 100},
+            {"name": "strata-poly-linux-x64-cuda13-deadbeef.tar.gz", "browser_download_url": "https://example.invalid/l.tar.gz", "digest": f"sha256:{sha}", "size": 200},
+            {"name": "strata-poly-windows-x64-deadbeef.zip", "browser_download_url": "https://example.invalid/w.zip", "digest": f"sha256:{sha}", "size": 300},
+        ]
+        updated, diff = discover_github_release(
+            rel,
+            fetch_json=lambda _u, _h: [{"tag_name": new_tag, "draft": False, "prerelease": False, "assets": assets}],
+            hash_downloader=lambda _u, _h: (sha, 400),
+            no_download_hash=False,
+        )
+        self.assertTrue(diff.changed)
+        self.assertIsNotNone(updated.source)
+        assert updated.source is not None
+        self.assertEqual(updated.source.label, f"PolyStrata {new_tag}")
+
 
 if __name__ == "__main__":
     unittest.main()
