@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-22T03:00:00Z",
+  "generated_at": "2026-12-22T07:06:29Z",
   "mirror_base": "https://updates.evolocal.ai",
   "shared_runtimes": {
     "windows-cuda-12.4-cudart": {
@@ -56,13 +56,13 @@
       "releases": [
         {
           "track": "llama-cpp-upstream",
-          "id": "llama-cpp-upstream-b12973",
-          "version": "b12973",
-          "revision": "b12973-59b716523",
+          "id": "llama-cpp-upstream-b13597",
+          "version": "b13597",
+          "revision": "b13597",
           "distribution": "ggml-org",
           "channel": "snapshot",
           "recommended": true,
-          "release_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b12973",
+          "release_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b13597",
           "min_inferyard_version": "0.0.1",
           "upstream": {
             "kind": "github_release",
@@ -70,8 +70,8 @@
             "allow_prerelease": true
           },
           "verification": {
-            "status": "baseline_pinned",
-            "verified_at": "2026-12-22T03:00:00Z",
+            "status": "verified",
+            "verified_at": "2026-12-22T07:06:29Z",
             "required_targets": [
               "darwin/arm64",
               "linux/amd64:cpu",
@@ -80,7 +80,68 @@
             "optional_targets": [
               "windows/amd64:cpu"
             ],
-            "attestations": []
+            "attestations": [
+              {
+                "target": "darwin/arm64",
+                "status": "PASS",
+                "os": "darwin",
+                "arch": "arm64",
+                "gpu": "Apple Silicon Metal",
+                "model": "unsloth/SmolLM2-135M-Instruct-GGUF",
+                "artifact_sha256": "3bbd1c19990ab24a46a4b1642ccaf8cb4aacd15b8ec00cf941d77dc30fb7d2d9",
+                "tok_per_sec": 520.256,
+                "elapsed_s": 42.411,
+                "tested_at": "2026-12-22T05:22:26Z",
+                "runner": "local-darwin-arm64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              },
+              {
+                "target": "linux/amd64:cpu",
+                "status": "PASS",
+                "os": "linux",
+                "arch": "amd64",
+                "gpu": "NVIDIA GeForce MX550 (2048 MiB)",
+                "model": "unsloth/SmolLM2-135M-Instruct-GGUF",
+                "artifact_sha256": "293962eee48528f6db337469c03056ab02c59c910e8951a18ba9022d304470d5",
+                "tok_per_sec": 146.999,
+                "elapsed_s": 40.493,
+                "tested_at": "2026-12-22T05:24:31Z",
+                "runner": "local-linux-amd64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              },
+              {
+                "target": "linux/amd64:cuda",
+                "status": "PASS",
+                "os": "linux",
+                "arch": "amd64",
+                "gpu": "NVIDIA GeForce MX550 (2048 MiB)",
+                "model": "unsloth/SmolLM2-135M-Instruct-GGUF",
+                "artifact_sha256": "bundle:3034a6d661c76c3af6017157f339fc2915bbce14ef4b3e0159d969af17688ae1",
+                "tok_per_sec": 229.94,
+                "elapsed_s": 317.258,
+                "tested_at": "2026-12-22T05:29:48Z",
+                "runner": "local-linux-amd64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              }
+            ]
           },
           "builds": [
             {
@@ -90,45 +151,20 @@
               "backend": "metal",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b12973",
+              "title": "llama-server · b13597",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-macos-arm64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b12973",
+                  "release_id": "llama-cpp-upstream-b13597",
                   "platform": "darwin/arm64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b12973",
-                  "filename": "llama-b12973-bin-macos-arm64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-macos-arm64.tar.gz",
-                  "sha256": "532a020383a8f6a6431a5ea84bf8c65e5cfa8e6be6a89d1f6ef40d5a283b366e",
-                  "bytes": 17065928,
-                  "tier2_mirror": true
-                }
-              ]
-            },
-            {
-              "id": "engine-upstream-b12973-macos-x64",
-              "platform": "darwin/amd64",
-              "variant": "CPU",
-              "backend": "cpu",
-              "acquire_mode": "manual_archive",
-              "auto_install": false,
-              "title": "llama-server · b12973",
-              "artifacts": [
-                {
-                  "id": "engine-upstream-b12973-macos-x64",
-                  "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b12973",
-                  "platform": "darwin/amd64",
-                  "role": "engine",
-                  "label": "llama-server",
-                  "version": "b12973",
-                  "filename": "llama-b12973-bin-macos-x64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-macos-x64.tar.gz",
-                  "sha256": "2a80b40f2e5aab0fea20d3bd06e9ab3cae88188d15dcc2d5957609b08b2365b3",
-                  "bytes": 12778121,
+                  "version": "b13597",
+                  "filename": "llama-b13597-bin-macos-arm64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13597/llama-b13597-bin-macos-arm64.tar.gz",
+                  "sha256": "3bbd1c19990ab24a46a4b1642ccaf8cb4aacd15b8ec00cf941d77dc30fb7d2d9",
+                  "bytes": 17895380,
                   "tier2_mirror": true
                 }
               ]
@@ -140,20 +176,20 @@
               "backend": "cpu",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b12973",
+              "title": "llama-server · b13597",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-linux-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b12973",
+                  "release_id": "llama-cpp-upstream-b13597",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b12973",
-                  "filename": "llama-b12973-bin-ubuntu-x64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-ubuntu-x64.tar.gz",
-                  "sha256": "ab43171d0d7abe93d89c5eb87f4e0979ed1f576a151e60ffda3562d6fd347b04",
-                  "bytes": 23770836,
+                  "version": "b13597",
+                  "filename": "llama-b13597-bin-ubuntu-x64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13597/llama-b13597-bin-ubuntu-x64.tar.gz",
+                  "sha256": "293962eee48528f6db337469c03056ab02c59c910e8951a18ba9022d304470d5",
+                  "bytes": 24794785,
                   "tier2_mirror": true
                 }
               ]
@@ -165,7 +201,7 @@
               "backend": "cuda",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b12973 · CUDA 12.8",
+              "title": "llama-server · b13597 · CUDA 12.8",
               "runtime_refs": [
                 "linux-cuda-12.8-cudart",
                 "linux-cuda-12.8-cublas"
@@ -174,15 +210,15 @@
                 {
                   "id": "engine-upstream-b12973-linux-cuda-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b12973",
+                  "release_id": "llama-cpp-upstream-b13597",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "llama-server (CUDA 12.8)",
-                  "version": "b12973",
-                  "filename": "llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                  "sha256": "82b3f9079add7d141315bb194bd8b2e875b8c00f1960f9e16227be2a38733f36",
-                  "bytes": 229761544,
+                  "version": "b13597",
+                  "filename": "llama-b13597-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13597/llama-b13597-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                  "sha256": "0cb679f32be951cf3778ae05bcf9dc86129203de52454c26c42ce8fea7a59cac",
+                  "bytes": 253985999,
                   "tier2_mirror": true
                 }
               ]
@@ -194,20 +230,20 @@
               "backend": "cpu",
               "acquire_mode": "manual_archive",
               "auto_install": false,
-              "title": "llama-server · b12973",
+              "title": "llama-server · b13597",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-linux-arm64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b12973",
+                  "release_id": "llama-cpp-upstream-b13597",
                   "platform": "linux/arm64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b12973",
-                  "filename": "llama-b12973-bin-ubuntu-arm64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-ubuntu-arm64.tar.gz",
-                  "sha256": "465f5a667489d0f5505cafe40157e19b85d41cc1850cf3cac4d8e5189933d265",
-                  "bytes": 19311484,
+                  "version": "b13597",
+                  "filename": "llama-b13597-bin-ubuntu-arm64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13597/llama-b13597-bin-ubuntu-arm64.tar.gz",
+                  "sha256": "a4e8c22931fdd87fcc7b726be1a3a68105f482279c33df319bf70dbc49a8aa4a",
+                  "bytes": 20220658,
                   "tier2_mirror": true
                 }
               ]
@@ -219,20 +255,20 @@
               "backend": "cpu",
               "acquire_mode": "manual_archive",
               "auto_install": false,
-              "title": "llama-server · b12973",
+              "title": "llama-server · b13597",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-win-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b12973",
+                  "release_id": "llama-cpp-upstream-b13597",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b12973",
-                  "filename": "llama-b12973-bin-win-cpu-x64.zip",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-win-cpu-x64.zip",
-                  "sha256": "617e10f8d9ad0029660fa2507c330e2141f98fb29c8712af6f4e4af7a2b3785f",
-                  "bytes": 25598826,
+                  "version": "b13597",
+                  "filename": "llama-b13597-bin-win-cpu-x64.zip",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13597/llama-b13597-bin-win-cpu-x64.zip",
+                  "sha256": "3a8c3b12644b3a8ad30b72eab46c876f9cb96cfffc7fdec5f1503ba9573794f2",
+                  "bytes": 27749835,
                   "tier2_mirror": true
                 }
               ]
@@ -241,13 +277,13 @@
         },
         {
           "track": "llama-cpp-prism",
-          "id": "llama-cpp-prism-b12232",
-          "version": "prism-b12232-f702476",
-          "revision": "prism-b12232-f702476",
+          "id": "llama-cpp-prism-prism-b12387-38ae4ab",
+          "version": "prism-b12387-38ae4ab",
+          "revision": "prism-b12387-38ae4ab",
           "distribution": "PrismML",
           "channel": "stable",
           "recommended": false,
-          "release_url": "https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12232-f702476",
+          "release_url": "https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12387-38ae4ab",
           "min_inferyard_version": "0.0.1",
           "upstream": {
             "kind": "github_release",
@@ -255,14 +291,75 @@
             "allow_prerelease": false
           },
           "verification": {
-            "status": "baseline_pinned",
-            "verified_at": "2026-12-22T03:00:00Z",
+            "status": "verified",
+            "verified_at": "2026-12-22T07:06:29Z",
             "required_targets": [
               "darwin/arm64",
               "linux/amd64:cpu",
               "linux/amd64:cuda"
             ],
-            "attestations": []
+            "attestations": [
+              {
+                "target": "darwin/arm64",
+                "status": "PASS",
+                "os": "darwin",
+                "arch": "arm64",
+                "gpu": "Apple Silicon Metal",
+                "model": "unsloth/SmolLM2-135M-Instruct-GGUF",
+                "artifact_sha256": "e1673fe2afdef071361bbd7315e066b500b4e654dcf0c6493ab57eef0486ad52",
+                "tok_per_sec": 383.199,
+                "elapsed_s": 9.923,
+                "tested_at": "2026-12-22T05:22:36Z",
+                "runner": "local-darwin-arm64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              },
+              {
+                "target": "linux/amd64:cpu",
+                "status": "PASS",
+                "os": "linux",
+                "arch": "amd64",
+                "gpu": "NVIDIA GeForce MX550 (2048 MiB)",
+                "model": "unsloth/SmolLM2-135M-Instruct-GGUF",
+                "artifact_sha256": "a1b2d155d5a8df32cf7685631eff61925163910bd85eb00329ea8d4bfbbb5326",
+                "tok_per_sec": 146.911,
+                "elapsed_s": 14.301,
+                "tested_at": "2026-12-22T05:30:02Z",
+                "runner": "local-linux-amd64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              },
+              {
+                "target": "linux/amd64:cuda",
+                "status": "PASS",
+                "os": "linux",
+                "arch": "amd64",
+                "gpu": "NVIDIA GeForce MX550 (2048 MiB)",
+                "model": "unsloth/SmolLM2-135M-Instruct-GGUF",
+                "artifact_sha256": "bundle:97139eeb10134258c5d9535bada3c1392d83e5e4c799d08020d5cf1e31669f45",
+                "tok_per_sec": 239.138,
+                "elapsed_s": 242.699,
+                "tested_at": "2026-12-22T05:34:05Z",
+                "runner": "local-linux-amd64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              }
+            ]
           },
           "builds": [
             {
@@ -277,15 +374,15 @@
                 {
                   "id": "engine-macos-arm64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-prism-b12232",
+                  "release_id": "llama-cpp-prism-prism-b12387-38ae4ab",
                   "platform": "darwin/arm64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "prism-b12232-f702476",
-                  "filename": "llama-prism-b12232-f702476-bin-macos-arm64.tar.gz",
-                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-macos-arm64.tar.gz",
-                  "sha256": "d39332891793dfcaf690ed86a783bd3eda30c5a855c453c179a197236243e19d",
-                  "bytes": 13217281,
+                  "version": "prism-b12387-38ae4ab",
+                  "filename": "llama-prism-b12387-38ae4ab-bin-macos-arm64.tar.gz",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12387-38ae4ab/llama-prism-b12387-38ae4ab-bin-macos-arm64.tar.gz",
+                  "sha256": "e1673fe2afdef071361bbd7315e066b500b4e654dcf0c6493ab57eef0486ad52",
+                  "bytes": 13240331,
                   "tier2_mirror": true
                 }
               ]
@@ -302,15 +399,15 @@
                 {
                   "id": "engine-macos-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-prism-b12232",
+                  "release_id": "llama-cpp-prism-prism-b12387-38ae4ab",
                   "platform": "darwin/amd64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "prism-b12232-f702476",
-                  "filename": "llama-prism-b12232-f702476-bin-macos-x64.tar.gz",
-                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-macos-x64.tar.gz",
-                  "sha256": "cd690318a3cc0418f723ceb31d162307835433d028cac371aaebebf16a2d9a58",
-                  "bytes": 12636129,
+                  "version": "prism-b12387-38ae4ab",
+                  "filename": "llama-prism-b12387-38ae4ab-bin-macos-x64.tar.gz",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12387-38ae4ab/llama-prism-b12387-38ae4ab-bin-macos-x64.tar.gz",
+                  "sha256": "c6edd4b2ff0265806c4a7944e051e7c2dd311f4080ea407c986a0aa86b3d5dd2",
+                  "bytes": 12648350,
                   "tier2_mirror": true
                 }
               ]
@@ -327,15 +424,15 @@
                 {
                   "id": "engine-linux-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-prism-b12232",
+                  "release_id": "llama-cpp-prism-prism-b12387-38ae4ab",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "prism-b12232-f702476",
-                  "filename": "llama-prism-b12232-f702476-bin-ubuntu-x64.tar.gz",
-                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-ubuntu-x64.tar.gz",
-                  "sha256": "c768a086d35baebcd836c68d4eeecf12c5221b6c6123aeed3c8d9b15e9dedbea",
-                  "bytes": 19834002,
+                  "version": "prism-b12387-38ae4ab",
+                  "filename": "llama-prism-b12387-38ae4ab-bin-ubuntu-x64.tar.gz",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12387-38ae4ab/llama-prism-b12387-38ae4ab-bin-ubuntu-x64.tar.gz",
+                  "sha256": "a1b2d155d5a8df32cf7685631eff61925163910bd85eb00329ea8d4bfbbb5326",
+                  "bytes": 19831541,
                   "tier2_mirror": true
                 }
               ]
@@ -356,15 +453,15 @@
                 {
                   "id": "engine-linux-cuda-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-prism-b12232",
+                  "release_id": "llama-cpp-prism-prism-b12387-38ae4ab",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "llama-server (CUDA 12.8)",
-                  "version": "prism-b12232-f702476",
-                  "filename": "llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz",
-                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz",
-                  "sha256": "5aeef1a6c543765a488920a771c4cde0931b95f4cb52dfa9aa3c7e0e106d329f",
-                  "bytes": 227998718,
+                  "version": "prism-b12387-38ae4ab",
+                  "filename": "llama-prism-b12387-38ae4ab-bin-linux-cuda-12.8-x64.tar.gz",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12387-38ae4ab/llama-prism-b12387-38ae4ab-bin-linux-cuda-12.8-x64.tar.gz",
+                  "sha256": "4c6122e368b8904e2c9515e0c3cf3801f85d52d0ce0e15d6fb93fdfc466504d1",
+                  "bytes": 235220479,
                   "tier2_mirror": true
                 }
               ]
@@ -381,15 +478,15 @@
                 {
                   "id": "engine-linux-arm64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-prism-b12232",
+                  "release_id": "llama-cpp-prism-prism-b12387-38ae4ab",
                   "platform": "linux/arm64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "prism-b12232-f702476",
-                  "filename": "llama-prism-b12232-f702476-bin-ubuntu-arm64.tar.gz",
-                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-ubuntu-arm64.tar.gz",
-                  "sha256": "fd96b0a238c8efe51abfe1f27d025d83db80583761efa860c2ac3faab5f0b3de",
-                  "bytes": 15091998,
+                  "version": "prism-b12387-38ae4ab",
+                  "filename": "llama-prism-b12387-38ae4ab-bin-ubuntu-arm64.tar.gz",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12387-38ae4ab/llama-prism-b12387-38ae4ab-bin-ubuntu-arm64.tar.gz",
+                  "sha256": "6b7aff939cffb609433d40c47d88e3c39ad6c4f989afdbb5ccef2236c0e59f33",
+                  "bytes": 15096819,
                   "tier2_mirror": true
                 }
               ]
@@ -500,13 +597,40 @@
           "upstream": {
             "kind": "pypi_package",
             "package": "mlx-lm",
-            "companions": ["mlx", "mlx-vlm"]
+            "companions": [
+              "mlx",
+              "mlx-vlm"
+            ]
           },
           "verification": {
-            "status": "baseline_pinned",
-            "verified_at": "2026-12-22T03:00:00Z",
-            "required_targets": ["darwin/arm64"],
-            "attestations": []
+            "status": "verified",
+            "verified_at": "2026-12-22T07:06:29Z",
+            "required_targets": [
+              "darwin/arm64"
+            ],
+            "attestations": [
+              {
+                "target": "darwin/arm64",
+                "status": "PASS",
+                "os": "darwin",
+                "arch": "arm64",
+                "gpu": "Apple Silicon Metal",
+                "model": "mlx-community/SmolLM2-135M-Instruct-8bit",
+                "artifact_sha256": "bundle:09953eab6775ea5ad634e13591d905b1e62664db9e86a79ecfa4891d5d5be2b7",
+                "tok_per_sec": 18.989,
+                "elapsed_s": 305.025,
+                "tested_at": "2026-12-22T05:27:41Z",
+                "runner": "local-darwin-arm64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS",
+                  "vlm_check": "IMPORT_ONLY"
+                }
+              }
+            ]
           },
           "builds": [
             {
@@ -519,8 +643,10 @@
               "managed_venv": {
                 "python": "3.12",
                 "packages": [],
-                "companion_packages": ["tiktoken"],
-                "min_mlx_vlm_version": "0.8.4"
+                "companion_packages": [
+                  "tiktoken"
+                ],
+                "min_mlx_vlm_version": "0.8.6"
               },
               "artifacts": [
                 {
@@ -540,29 +666,29 @@
                 {
                   "id": "runtime-mlx",
                   "family": "mlx-lm",
-                  "release_id": "mlx-0.32.4",
+                  "release_id": "mlx-0.33.0",
                   "platform": "darwin/arm64",
                   "role": "wheel",
                   "label": "mlx",
-                  "version": "0.32.4",
-                  "filename": "mlx-0.32.4-cp312-cp312-macosx_15_0_arm64.whl",
-                  "url": "https://files.pythonhosted.org/packages/6d/92/7a999dcf6460525a31e555905cdca2f835ec0d786c528e969e04cd00d158/mlx-0.32.4-cp312-cp312-macosx_15_0_arm64.whl",
-                  "sha256": "f0604cb3015091f285c79c7b7dbfcabcfa9948248728c7bab6e0263513c3d3fe",
-                  "bytes": 667599,
+                  "version": "0.33.0",
+                  "filename": "mlx-0.33.0-cp312-cp312-macosx_15_0_arm64.whl",
+                  "url": "https://files.pythonhosted.org/packages/8a/c0/3a36d97dac560ffd1fb7d36d4ffd702c1808881fb0a2b9dedeede2f2aadb/mlx-0.33.0-cp312-cp312-macosx_15_0_arm64.whl",
+                  "sha256": "974ab0b9e187299e15bae3d12faf7978d6980e062e4df0bceb66fdb7981144ce",
+                  "bytes": 688576,
                   "tier2_mirror": true
                 },
                 {
                   "id": "runtime-mlx-vlm",
                   "family": "mlx-lm",
-                  "release_id": "mlx-vlm-0.8.4",
+                  "release_id": "mlx-vlm-0.8.6",
                   "platform": "darwin/arm64",
                   "role": "wheel",
                   "label": "mlx-vlm",
-                  "version": "0.8.4",
-                  "filename": "mlx_vlm-0.8.4-py3-none-any.whl",
-                  "url": "https://files.pythonhosted.org/packages/45/0e/dec0256c4f14ad3dd09a063da7d70336a21ef2f32d10be7f68f2eba0e91c/mlx_vlm-0.8.4-py3-none-any.whl",
-                  "sha256": "0cd209b4917207dbbb60cfd8fb51ab5c48de3fd8410975c023f983c223acbe17",
-                  "bytes": 4040174,
+                  "version": "0.8.6",
+                  "filename": "mlx_vlm-0.8.6-py3-none-any.whl",
+                  "url": "https://files.pythonhosted.org/packages/81/40/9d7618fe842666b934eaf6393e0d7eb32f1caf044be511f7603b18a77efe/mlx_vlm-0.8.6-py3-none-any.whl",
+                  "sha256": "96b50f5ee39253498aef57fd5ae76c029422df498e103646a4b5780a4f94b8c6",
+                  "bytes": 4124597,
                   "tier2_mirror": true
                 }
               ]
@@ -580,13 +706,13 @@
       "releases": [
         {
           "track": "omlx",
-          "id": "omlx-0.8.5",
-          "version": "0.8.5",
-          "revision": "0.8.5",
+          "id": "omlx-0.8.8",
+          "version": "0.8.8",
+          "revision": "0.8.8",
           "distribution": "GitHub",
           "channel": "stable",
           "recommended": true,
-          "release_url": "https://github.com/jundot/omlx/releases/tag/v0.8.5",
+          "release_url": "https://github.com/jundot/omlx/releases/tag/v0.8.8",
           "min_inferyard_version": "0.0.1",
           "upstream": {
             "kind": "github_wheel",
@@ -594,10 +720,33 @@
             "allow_prerelease": false
           },
           "verification": {
-            "status": "baseline_pinned",
-            "verified_at": "2026-12-22T03:00:00Z",
-            "required_targets": ["darwin/arm64"],
-            "attestations": []
+            "status": "verified",
+            "verified_at": "2026-12-22T07:06:29Z",
+            "required_targets": [
+              "darwin/arm64"
+            ],
+            "attestations": [
+              {
+                "target": "darwin/arm64",
+                "status": "PASS",
+                "os": "darwin",
+                "arch": "arm64",
+                "gpu": "Apple Silicon Metal",
+                "model": "mlx-community/SmolLM2-135M-Instruct-8bit",
+                "artifact_sha256": "93dad182762a12e8a756d4c28f3a04929bbc722c925b129d799f432b7f1b2d48",
+                "tok_per_sec": 12.211,
+                "elapsed_s": 18.849,
+                "tested_at": "2026-12-22T07:00:38Z",
+                "runner": "local-darwin-arm64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              }
+            ]
           },
           "builds": [
             {
@@ -615,15 +764,15 @@
                 {
                   "id": "engine-omlx",
                   "family": "omlx",
-                  "release_id": "omlx-0.8.5",
+                  "release_id": "omlx-0.8.8",
                   "platform": "darwin/arm64",
                   "role": "wheel",
                   "label": "oMLX",
-                  "version": "0.8.5",
-                  "filename": "omlx-0.8.5-cp312-cp312-macosx_15_0_universal2.whl",
-                  "url": "https://github.com/jundot/omlx/releases/download/v0.8.5/omlx-0.8.5-cp312-cp312-macosx_15_0_universal2.whl",
-                  "sha256": "97b89298d279ee1cad8b501cea2da539cce828d95f7faace339030a921a907cf",
-                  "bytes": 41764404,
+                  "version": "0.8.8",
+                  "filename": "omlx-0.8.8-cp312-cp312-macosx_15_0_universal2.whl",
+                  "url": "https://github.com/jundot/omlx/releases/download/v0.8.8/omlx-0.8.8-cp312-cp312-macosx_15_0_universal2.whl",
+                  "sha256": "93dad182762a12e8a756d4c28f3a04929bbc722c925b129d799f432b7f1b2d48",
+                  "bytes": 42123605,
                   "tier2_mirror": true
                 }
               ]
@@ -717,7 +866,9 @@
               "auto_install": true,
               "managed_venv": {
                 "python": "3.12",
-                "packages": ["vllm==0.31.0"]
+                "packages": [
+                  "vllm==0.31.0"
+                ]
               },
               "artifacts": []
             }
@@ -765,7 +916,9 @@
           "verification": {
             "status": "baseline_pinned",
             "verified_at": "2026-12-22T03:00:00Z",
-            "required_targets": ["darwin/arm64"],
+            "required_targets": [
+              "darwin/arm64"
+            ],
             "optional_targets": [
               "linux/amd64:cuda",
               "windows/amd64:cuda"
@@ -989,7 +1142,9 @@
           "verification": {
             "status": "baseline_pinned",
             "verified_at": "2026-12-22T03:00:00Z",
-            "required_targets": ["windows/amd64:cuda"],
+            "required_targets": [
+              "windows/amd64:cuda"
+            ],
             "attestations": []
           },
           "builds": [

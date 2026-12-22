@@ -14,6 +14,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from engine_gate._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
+    from engine_gate.host import sanitize_public_runner_name
     from engine_gate.manifest import find_builds_for_target, load_catalog, parse_catalog
     from engine_gate.models import (
         REQUIRED_STAGES,
@@ -28,6 +29,7 @@ if __package__ in (None, ""):
     )
 else:
     from ._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
+    from .host import sanitize_public_runner_name
     from .manifest import find_builds_for_target, load_catalog, parse_catalog
     from .models import (
         REQUIRED_STAGES,
@@ -42,6 +44,11 @@ else:
     )
 
 _MAX_FUTURE_SKEW = timedelta(minutes=10)
+
+
+def _sanitize_public_runner(att: Attestation) -> Attestation:
+    safe = sanitize_public_runner_name(att.runner, os_name=att.os, arch=att.arch, target=att.target)
+    return att if safe == att.runner else replace(att, runner=safe)
 
 
 @dataclass(frozen=True)
@@ -237,7 +244,7 @@ def evaluate_promotion(
                 )
                 if not opt_errs and opt_att is not None:
                     accepted.append(opt_att)
-            sorted_atts = tuple(sorted(accepted, key=lambda a: a.target))
+            sorted_atts = tuple(sorted((_sanitize_public_runner(a) for a in accepted), key=lambda a: a.target))
             verified_rel_map[cand_rel.track] = replace(
                 cand_rel,
                 verification=VerificationSpec(

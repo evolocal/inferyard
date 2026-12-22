@@ -470,8 +470,9 @@ func TestVerifiedFeedMinInferYardVersionFilterAndAllEngineMapping(t *testing.T) 
 			t.Fatalf("missing or invalid verified mapping for %q: ok=%v rel=%+v", key, ok, rel)
 		}
 	}
-	if !strings.Contains(macRem["llama-cpp:PrismML"].Version, "b12232") {
-		t.Fatalf("expected unix prism track on darwin/arm64, got %+v", macRem["llama-cpp:PrismML"])
+	_, unixPrism := emb.MustTrack("llama-cpp-prism")
+	if macRem["llama-cpp:PrismML"].Version != unixPrism.Version {
+		t.Fatalf("expected unix prism track %q on darwin/arm64, got %+v", unixPrism.Version, macRem["llama-cpp:PrismML"])
 	}
 	if len(macRem["vllm:darwin/arm64:cp312"].WheelURLs) != 2 || len(macRem["vllm:pypi"].Packages) == 0 {
 		t.Fatalf("expected vllm dual wheels + linux packages, got mac=%+v linux=%+v", macRem["vllm:darwin/arm64:cp312"], macRem["vllm:pypi"])
@@ -480,8 +481,9 @@ func TestVerifiedFeedMinInferYardVersionFilterAndAllEngineMapping(t *testing.T) 
 		t.Fatalf("unexpected omlx/polystrata/strata/ninfer verified mappings")
 	}
 	winRem := verifiedCatalogToRemoteReleases(emb, "windows/amd64", "0.0.69", now)
-	if !strings.Contains(winRem["llama-cpp:PrismML"].Version, "b10743") {
-		t.Fatalf("expected windows prism track on windows/amd64, got %+v", winRem["llama-cpp:PrismML"])
+	_, winPrism := emb.MustTrack("llama-cpp-prism-win")
+	if winRem["llama-cpp:PrismML"].Version != winPrism.Version {
+		t.Fatalf("expected windows prism track %q on windows/amd64, got %+v", winPrism.Version, winRem["llama-cpp:PrismML"])
 	}
 
 	// 2) Release with min_inferyard_version > CurrentAppVersion must be filtered out and never prompted.
@@ -504,11 +506,13 @@ func TestVerifiedFeedMinInferYardVersionFilterAndAllEngineMapping(t *testing.T) 
 	defer srv.Close()
 
 	ws := initTestWorkspace(t)
-	setupTestLlamaEngine(t, ws, "llama-cpp-b12973", "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-macos-arm64.tar.gz")
-	setupTestMLXVenvEngine(t, ws, "mlx-lm-0.32.2", "0.32.2")
+	_, embUp := emb.MustTrack("llama-cpp-upstream")
+	setupTestLlamaEngine(t, ws, "llama-cpp-"+embUp.Version, fmt.Sprintf("https://github.com/ggml-org/llama.cpp/releases/download/%s/llama-%s-bin-macos-arm64.tar.gz", embUp.Version, embUp.Version))
+	_, embMLX := emb.MustTrack("mlx-lm")
+	setupTestMLXVenvEngine(t, ws, "mlx-lm-"+embMLX.Version, embMLX.Version)
 	// Add mlx-vlm and tiktoken metadata so mlx-lm has no missing-component repair flag.
-	site := filepath.Join(ws, "engines", "mlx-lm-0.32.2", "venv", "lib", "python3.12", "site-packages")
-	mustWriteFile(t, filepath.Join(site, "mlx_vlm-0.8.4.dist-info", "METADATA"), []byte("Name: mlx-vlm\nVersion: 0.8.4\n"), 0o600)
+	site := filepath.Join(ws, "engines", "mlx-lm-"+embMLX.Version, "venv", "lib", "python3.12", "site-packages")
+	mustWriteFile(t, filepath.Join(site, "mlx_vlm-"+provisioning.MLXVLMVersion+".dist-info", "METADATA"), []byte("Name: mlx-vlm\nVersion: "+provisioning.MLXVLMVersion+"\n"), 0o600)
 	mustWriteFile(t, filepath.Join(site, "tiktoken-0.9.0.dist-info", "METADATA"), []byte("Name: tiktoken\nVersion: 0.9.0\n"), 0o600)
 
 	s := newTestService(t, ws, func(o *Options) {
@@ -614,8 +618,9 @@ func TestVerifiedFeedInvalidPayloadRejectedAndDisabledMode(t *testing.T) {
 	if hits.Load() != hitsBefore {
 		t.Fatalf("VerifiedFeedURL=off must not make network calls")
 	}
-	if _, rel, ok := enginecatalog.Active().Track("llama-cpp-upstream"); !ok || rel.Version != "b12973" {
-		t.Fatalf("expected embedded b12973 when feed disabled, got %q", rel.Version)
+	_, embUpstream := enginecatalog.Embedded().MustTrack("llama-cpp-upstream")
+	if _, rel, ok := enginecatalog.Active().Track("llama-cpp-upstream"); !ok || rel.Version != embUpstream.Version {
+		t.Fatalf("expected embedded %q when feed disabled, got %q", embUpstream.Version, rel.Version)
 	}
 }
 

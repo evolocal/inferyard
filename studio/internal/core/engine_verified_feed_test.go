@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -124,5 +125,33 @@ func TestVerifiedFeedCompatibilityGatePreservesLiveCatalogAndRejectsMissingTrack
 	_ = newSvc()
 	if _, ok := CatalogEntryByURL(badURL); ok {
 		t.Fatalf("cached incompatible URL %q must not leak into live catalog", badURL)
+	}
+}
+
+func TestVerifiedCatalogBuildTitlesMatchReleaseVersion(t *testing.T) {
+	_, up := enginecatalog.Embedded().MustTrack("llama-cpp-upstream")
+	fam, ok := DefaultEngineCatalog().FamilyByID("llama-cpp")
+	if !ok {
+		t.Fatal("missing llama-cpp family in DefaultEngineCatalog")
+	}
+	verRe := regexp.MustCompile(`\bb[0-9]+\b`)
+	checked := 0
+	for _, rel := range fam.ReleasesForPlatform("darwin/arm64", false) {
+		if rel.ID != up.ID {
+			continue
+		}
+		for _, b := range rel.BuildsForPlatform("darwin/arm64") {
+			if !b.CanDirectDownloadOn("darwin/arm64") || !validEngineSource(b.PrimaryURL()) {
+				continue
+			}
+			checked++
+			name := ResolveDownloadDisplayName("engine", b.PrimaryURL())
+			if gotVer := verRe.FindString(name); gotVer != "" && gotVer != up.Version {
+				t.Fatalf("stale release version in download display name: release=%s name=%q", up.Version, name)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one direct-download llama-cpp-upstream build")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"inferyard/internal/enginecatalog"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
 )
@@ -89,8 +90,9 @@ func TestModelAcquireWithEngineLifecycle(t *testing.T) {
 		initOK = o.Family == "llama-cpp" && o.OutPath == filepath.Join(customOut, "installation.json")
 		return &engines.InitInstallationExecution{}, nil
 	}
+	_, upstreamRel := enginecatalog.Embedded().MustTrack("llama-cpp-upstream")
 	c, d, _, _ = acq("model-qwen4-35b-a3b-q4km", filepath.Join(tmp, "models", "q4"), "--engine-out", customOut, "--yes")
-	want(t, c == exitOK && initOK && gotPrep.OutDir == customOut && strings.Contains(gotPrep.Source, "b12973") && engOf(d)["status"] == "installed", "direct: %d %+v", c, d)
+	want(t, c == exitOK && initOK && gotPrep.OutDir == customOut && strings.Contains(gotPrep.Source, upstreamRel.Version) && engOf(d)["status"] == "installed", "direct: %d %+v", c, d)
 
 	// Fresh mlx-lm venv + in-place mlx-vlm repair.
 	var gotVenv provisioning.ManagedVenvOptions

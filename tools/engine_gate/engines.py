@@ -51,8 +51,8 @@ _MODEL_SPECS: dict[str, tuple[str, str, str, bool, bool]] = {
     "mlx-lm": (MLX_MODEL_ID, "mlx_dir", "INFERYARD_GATE_MLX_MODEL", False, True),
     "vllm": (HF_MODEL_ID, "hf_dir", "INFERYARD_GATE_VLLM_MODEL", False, False),
     "omlx": (MLX_MODEL_ID, "mlx_dir", "INFERYARD_GATE_OMLX_MODEL", False, False),
-    "strata": (GGUF_MODEL_ID, "strata", "INFERYARD_GATE_STRATA_MODEL", False, False),
-    "polystrata": (GGUF_MODEL_ID, "polystrata", "INFERYARD_GATE_POLYSTRATA_MODEL", False, False),
+    "strata": ("local-strata-fixture", "strata", "INFERYARD_GATE_STRATA_MODEL", False, False),
+    "polystrata": ("local-polystrata-fixture", "polystrata", "INFERYARD_GATE_POLYSTRATA_MODEL", False, False),
     "ninfer": ("local-ninfer-fixture", "ninfer", "INFERYARD_GATE_NINFER_MODEL", True, False),
 }
 
@@ -242,11 +242,9 @@ def resolve_model_fixture(
         for cfg in sorted(cache_dir.rglob("strata-*.json")):
             if cfg.is_file():
                 return cfg
-        if (gguf := cache_dir / "gguf" / GGUF_MODEL_FILENAME).is_file():
-            return gguf
         raise FileNotFoundError(
             f"{plan.family} requires a model fixture: set {plan.model_env_var} "
-            f"to a strata-*.json config or cached {GGUF_MODEL_FILENAME}"
+            "to a compatible strata-*.json config or supported MoE GGUF (or place strata-*.json under --cache-dir)"
         )
 
     if plan.model_kind == "ninfer":
