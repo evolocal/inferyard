@@ -12,9 +12,12 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import ModuleType, TracebackType
 from typing import Protocol
+
+type _JsonData = str | int | float | bool | None | list[_JsonData] | dict[str, _JsonData]
 
 _FCNTL: ModuleType | None
 try:
@@ -94,59 +97,97 @@ def validate_version(
     }
 
 
+_MACOS_RUNNER_LABELS = ["self-hosted", "macOS", "ARM64"]
+_LINUX_RUNNER_LABELS = ["self-hosted", "Linux", "X64"]
+_WINDOWS_RUNNER_LABELS = ["self-hosted", "Windows", "X64"]
+_RUNNER_API_ERRORS = (OSError, urllib.error.URLError, ValueError, KeyError, TypeError, AttributeError)
+
+
+def _is_truthy(raw: str) -> bool:
+    return raw.strip().lower() in {"1", "true", "yes"}
+
+
+def _fetch_repo_runners(token: str, repo: str, opener: UrlOpener) -> list[dict[str, _JsonData]]:
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/actions/runners?per_page=100",
+        headers={
+            "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "inferyard-release-workflow",
+        },
+    )
+    with opener(req, timeout=10) as resp:
+        payload: _JsonData = json.loads(resp.read().decode("utf-8"))
+    raw = payload.get("runners") if isinstance(payload, dict) else None
+    return [r for r in raw if isinstance(r, dict)] if isinstance(raw, list) else []
+
+
+def _matching_online_runners(
+    runners: Sequence[dict[str, _JsonData]], required_labels: Sequence[str]
+) -> list[dict[str, _JsonData]]:
+    want = {lbl.lower() for lbl in required_labels}
+    return [
+        r for r in runners
+        if str(r.get("status") or "").lower() == "online"
+        and isinstance(raw_labels := r.get("labels"), list)
+        and want.issubset({str(lbl.get("name") or "").lower() for lbl in raw_labels if isinstance(lbl, dict)})
+    ]
+
+
 def select_darwin_runner(
-    *,
-    token: str,
-    repo: str,
-    self_hosted_var: str,
-    opener: UrlOpener = urllib.request.urlopen,
+    *, token: str, repo: str, self_hosted_var: str, opener: UrlOpener = urllib.request.urlopen
 ) -> tuple[dict[str, str], str]:
-    use_self_hosted = False
-    selected_labels = ["self-hosted", "macOS", "ARM64"]
-    reason = "default macos-15"
-    token = token.strip()
+    use_self_hosted, reason, token = False, "default macos-15", token.strip()
     if token:
-        url = f"https://api.github.com/repos/{repo}/actions/runners"
-        req = urllib.request.Request(
-            url,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "inferyard-release-workflow",
-            },
-        )
         try:
-            with opener(req, timeout=10) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-            runners = payload.get("runners") or []
-            required_labels = {"self-hosted", "macOS", "ARM64"}
-            matching_online = [
-                r
-                for r in runners
-                if r.get("status") == "online"
-                and required_labels.issubset({lbl.get("name") for lbl in (r.get("labels") or [])})
-            ]
-            idle_runners = [r for r in matching_online if not r.get("busy", False)]
-            if idle_runners:
-                use_self_hosted = True
-                reason = "self-hosted macOS ARM64 runner is online and idle (API check)"
+            matching_online = _matching_online_runners(_fetch_repo_runners(token, repo.strip(), opener), _MACOS_RUNNER_LABELS)
+            if any(not bool(r.get("busy", False)) for r in matching_online):
+                use_self_hosted, reason = True, "self-hosted macOS ARM64 runner is online and idle (API check)"
             elif matching_online:
-                reason = (
-                    "self-hosted macOS ARM64 runner is busy (API check); falling back to macos-15"
-                )
+                reason = "self-hosted macOS ARM64 runner is busy (API check); falling back to macos-15"
             else:
-                reason = (
-                    "self-hosted macOS ARM64 runner is offline (API check); falling back to macos-15"
-                )
-        except (OSError, urllib.error.URLError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                reason = "self-hosted macOS ARM64 runner is offline (API check); falling back to macos-15"
+        except _RUNNER_API_ERRORS as exc:
             reason = f"runner API check failed ({exc}); falling back to macos-15"
     elif self_hosted_var.strip().lower() == "true":
-        use_self_hosted = True
-        reason = "vars.MACOS_SELF_HOSTED_RUNNER=true"
+        use_self_hosted, reason = True, "vars.MACOS_SELF_HOSTED_RUNNER=true"
+    return {
+        "runner_json": json.dumps(_MACOS_RUNNER_LABELS if use_self_hosted else "macos-15"),
+        "is_self_hosted": str(use_self_hosted).lower(),
+    }, reason
 
-    runner_json = json.dumps(selected_labels if use_self_hosted else "macos-15")
-    return {"runner_json": runner_json, "is_self_hosted": str(use_self_hosted).lower()}, reason
+
+def probe_all_runners(
+    token: str,
+    repo: str,
+    env: Mapping[str, str] | None = None,
+    opener: UrlOpener = urllib.request.urlopen,
+) -> tuple[dict[str, str], str]:
+    env_map = os.environ if env is None else env
+    darwin_self = _is_truthy(env_map.get("MACOS_SELF_HOSTED_RUNNER", "")) or _is_truthy(env_map.get("ENGINE_GATE_MACOS_RUNNER", ""))
+    linux_self = _is_truthy(env_map.get("ENGINE_GATE_LINUX_RUNNER", ""))
+    windows_self = _is_truthy(env_map.get("ENGINE_GATE_WINDOWS_RUNNER", ""))
+    clean_tok, clean_repo = token.strip(), repo.strip()
+    if clean_tok and clean_repo:
+        try:
+            runners = _fetch_repo_runners(clean_tok, clean_repo, opener)
+            darwin_online = _matching_online_runners(runners, _MACOS_RUNNER_LABELS)
+            darwin_self = any(not bool(r.get("busy", False)) for r in darwin_online)
+            linux_self = bool(_matching_online_runners(runners, _LINUX_RUNNER_LABELS))
+            windows_self = bool(_matching_online_runners(runners, _WINDOWS_RUNNER_LABELS))
+            d_st = "self-hosted(idle)" if darwin_self else ("busy->macos-15" if darwin_online else "offline->macos-15")
+            reason = f"API probe: darwin={d_st}, linux={'self-hosted' if linux_self else 'ubuntu-24.04'}, windows={'self-hosted' if windows_self else 'windows-2025'}"
+        except _RUNNER_API_ERRORS as exc:
+            reason = f"runner API check failed ({exc}); using env var fallback"
+    else:
+        reason = "no token/repo; using env var fallback"
+    return {
+        "darwin_runner_json": json.dumps(_MACOS_RUNNER_LABELS if darwin_self else "macos-15"),
+        "darwin_is_self_hosted": str(darwin_self).lower(),
+        "linux_runner_json": json.dumps(_LINUX_RUNNER_LABELS if linux_self else "ubuntu-24.04"),
+        "linux_is_self_hosted": str(linux_self).lower(),
+        "windows_runner_json": json.dumps(_WINDOWS_RUNNER_LABELS if windows_self else "windows-2025"),
+        "windows_is_self_hosted": str(windows_self).lower(),
+    }, reason
 
 
 def _describe_host_state(state_path: Path) -> tuple[bool, str]:
@@ -360,6 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("validate-version")
     sub.add_parser("select-darwin-runner")
+    sub.add_parser("probe-runners")
     lock_p = sub.add_parser("check-host-lock")
     lock_p.add_argument("--lock-dir", type=Path, default=None)
     sub.add_parser("verify-cli-smoke")
@@ -392,6 +434,15 @@ def main(argv: list[str] | None = None) -> int:
             self_hosted_var=os.environ.get("MACOS_SELF_HOSTED_RUNNER", ""),
         )
         print(f"Selected darwin-arm64 runner: {outputs['runner_json']} ({reason})")
+        _write_github_output(outputs)
+        return 0
+    if args.cmd == "probe-runners":
+        outputs, reason = probe_all_runners(
+            token=os.environ.get("RUNNER_STATUS_TOKEN", ""),
+            repo=os.environ.get("REPOSITORY") or os.environ.get("GITHUB_REPOSITORY", ""),
+            env=os.environ,
+        )
+        print(f"Probed runners ({reason}): {json.dumps(outputs, sort_keys=True)}")
         _write_github_output(outputs)
         return 0
     if args.cmd == "check-host-lock":

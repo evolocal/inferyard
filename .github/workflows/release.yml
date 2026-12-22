@@ -81,28 +81,39 @@ jobs:
           - os: ubuntu-24.04
             target: linux-amd64
     steps:
+      - name: Exclude CI workspace and Go caches from Windows Defender
+        if: matrix.target == 'windows-amd64'
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           install: ${{ !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
+          cache: ${{ !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
       - name: Install mise tools (self-hosted macOS)
         if: ${{ matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true' }}
         shell: bash
         run: mise install
-      - name: Cache Go modules and build cache
+      - name: Cache Go modules
         if: ${{ !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Cache Go build (release)
+        if: ${{ matrix.target != 'windows-amd64' && !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
           path: |
-            ~/go/pkg/mod
             ~/.cache/go-build
             ~/Library/Caches/go-build
-            ~/AppData/Local/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          key: go-build-${{ runner.os }}-release-${{ github.sha }}
           restore-keys: |
-            go-${{ runner.os }}-
+            go-build-${{ runner.os }}-release-
       - name: Check Studio unit tests, release packaging, and debug exclusion
         shell: bash
         run: |
@@ -435,3 +446,43 @@ jobs:
           python3 tools/ensure_r2_cors.py \
             --bucket "$R2_BUCKET" \
             --endpoint-url "$ENDPOINT"
+
+  post-release-verify:
+    name: Post-release R2 & CDN verification
+    needs: [metadata, github-release]
+    if: needs.github-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.draft == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      MISE_DISABLE_TOOLS: go,uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            mise.toml
+            tools/release_r2_smoke.py
+          sparse-checkout-cone-mode: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: true
+      - name: Wait for Cloudflare R2/CDN propagation and verify release + engines
+        shell: bash
+        env:
+          EXPECTED_TAG: ${{ needs.metadata.outputs.tag }}
+        run: |
+          set -euo pipefail
+          sleep 15
+          mise exec -- python tools/release_r2_smoke.py --summary-json /tmp/r2-release-smoke.json
+          mise exec -- python - <<'PY'
+          import json, os, pathlib, sys
+          doc = json.loads(pathlib.Path("/tmp/r2-release-smoke.json").read_text(encoding="utf-8"))
+          expected = os.environ["EXPECTED_TAG"]
+          actual = f"v{doc.get('version', '')}"
+          if actual != expected:
+              sys.exit(f"R2 latest.json tag mismatch: expected={expected!r} actual={actual!r}")
+          print(f"Verified published R2 latest.json tag: {actual}")
+          PY
+          mise exec -- python tools/release_r2_smoke.py --engines-only

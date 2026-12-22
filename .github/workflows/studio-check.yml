@@ -4,51 +4,55 @@ on:
   push:
     branches: [main]
     paths:
+      - "README.md"
+      - "README.zh-CN.md"
+      - "DESIGN.md"
+      - "CONTRIBUTING.md"
+      - "CHANGELOG.md"
+      - "LICENSE"
       - "go.mod"
       - "go.sum"
       - "assets_embed.go"
       - "cmd/**"
       - "internal/**"
+      - "report/**"
       - "benchmarks/**"
-      - "!benchmarks/**/*.md"
       - "engines/**"
       - "models/**"
-      - "!models/**/*.md"
       - "schemas/**"
       - "scripts/**"
-      - "studio/**"
-      - "!studio/README.md"
-      - "!studio/VERSION"
-      - "!studio/**/*.md"
       - "tools/**"
-      - "!tools/README.md"
+      - "studio/**"
       - "mise.toml"
       - ".pluvy/**"
-      - ".github/workflows/studio-check.yml"
+      - ".github/workflows/**"
+      - ".github/actions/**"
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     paths:
+      - "README.md"
+      - "README.zh-CN.md"
+      - "DESIGN.md"
+      - "CONTRIBUTING.md"
+      - "CHANGELOG.md"
+      - "LICENSE"
       - "go.mod"
       - "go.sum"
       - "assets_embed.go"
       - "cmd/**"
       - "internal/**"
+      - "report/**"
       - "benchmarks/**"
-      - "!benchmarks/**/*.md"
       - "engines/**"
       - "models/**"
-      - "!models/**/*.md"
       - "schemas/**"
       - "scripts/**"
-      - "studio/**"
-      - "!studio/README.md"
-      - "!studio/VERSION"
-      - "!studio/**/*.md"
       - "tools/**"
-      - "!tools/README.md"
+      - "studio/**"
       - "mise.toml"
       - ".pluvy/**"
-      - ".github/workflows/studio-check.yml"
+      - ".github/workflows/**"
+      - ".github/actions/**"
 permissions:
   contents: read
 concurrency:
@@ -70,11 +74,15 @@ jobs:
       run_studio: ${{ steps.changes.outputs.run_studio }}
       studio_l2_pkgs: ${{ steps.changes.outputs.studio_l2_pkgs }}
       run_studio_scripts: ${{ steps.changes.outputs.run_studio_scripts }}
+      run_python: ${{ steps.changes.outputs.run_python }}
+      run_contracts: ${{ steps.changes.outputs.run_contracts }}
+      run_version: ${{ steps.changes.outputs.run_version }}
       run_race: ${{ steps.changes.outputs.run_race }}
       run_pages_race: ${{ steps.changes.outputs.run_pages_race }}
       run_cross: ${{ steps.changes.outputs.run_cross }}
       windows_go: ${{ steps.changes.outputs.windows_go }}
       windows_pages: ${{ steps.changes.outputs.windows_pages }}
+      windows_install: ${{ steps.changes.outputs.windows_install }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -90,21 +98,28 @@ jobs:
           PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          full_all() {
-            echo "full_ci=true" >> "$GITHUB_OUTPUT"
-            echo "run_pluvy=true" >> "$GITHUB_OUTPUT"
-            echo "run_core=true" >> "$GITHUB_OUTPUT"
-            echo "core_l2_pkgs=" >> "$GITHUB_OUTPUT"
-            echo "run_studio=true" >> "$GITHUB_OUTPUT"
-            echo "studio_l2_pkgs=" >> "$GITHUB_OUTPUT"
-            echo "run_studio_scripts=true" >> "$GITHUB_OUTPUT"
-            echo "run_race=true" >> "$GITHUB_OUTPUT"
-            echo "run_pages_race=true" >> "$GITHUB_OUTPUT"
-            echo "run_cross=true" >> "$GITHUB_OUTPUT"
-            echo "windows_go=true" >> "$GITHUB_OUTPUT"
-            echo "windows_pages=true" >> "$GITHUB_OUTPUT"
+          emit_outputs() {
+            echo "full_ci=$1" >> "$GITHUB_OUTPUT"
+            echo "run_pluvy=$2" >> "$GITHUB_OUTPUT"
+            echo "run_core=$3" >> "$GITHUB_OUTPUT"
+            echo "core_l2_pkgs=$4" >> "$GITHUB_OUTPUT"
+            echo "run_studio=$5" >> "$GITHUB_OUTPUT"
+            echo "studio_l2_pkgs=$6" >> "$GITHUB_OUTPUT"
+            echo "run_studio_scripts=$7" >> "$GITHUB_OUTPUT"
+            echo "run_python=$8" >> "$GITHUB_OUTPUT"
+            echo "run_contracts=$9" >> "$GITHUB_OUTPUT"
+            echo "run_version=${10}" >> "$GITHUB_OUTPUT"
+            echo "run_race=${11}" >> "$GITHUB_OUTPUT"
+            echo "run_pages_race=${12}" >> "$GITHUB_OUTPUT"
+            echo "run_cross=${13}" >> "$GITHUB_OUTPUT"
+            echo "windows_go=${14}" >> "$GITHUB_OUTPUT"
+            echo "windows_pages=${15}" >> "$GITHUB_OUTPUT"
+            echo "windows_install=${16}" >> "$GITHUB_OUTPUT"
           }
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$EVENT_NAME" = "push" ]; then
+          full_all() {
+            emit_outputs true true true "" true "" true true true true true true true true true true
+          }
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             full_all
             exit 0
           fi
@@ -114,7 +129,12 @@ jobs:
               exit 0
               ;;
           esac
-          base_sha="$PR_BASE_SHA"
+          base_sha=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            base_sha="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          fi
           if [ -z "$base_sha" ]; then
             full_all
             exit 0
@@ -128,15 +148,25 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only "$base_sha" HEAD)"
+          changed_nonempty="$(printf '%s\n' "$changed" | sed '/^$/d')"
+          if [ "$changed_nonempty" = "engines/verified.json" ]; then
+            echo "engines/verified.json-only fast path: running contracts check only."
+            emit_outputs false false false "" false "" false false true false false false false false false false
+            exit 0
+          fi
           run_pluvy=false
           run_core=false
           run_studio=false
           run_studio_scripts=false
+          run_python=false
+          run_contracts=false
+          run_version=false
           run_race=false
           run_pages_race=false
           run_cross=false
           win_go=false
           win_pages=false
+          win_install=false
           if grep -Eq '(\.go$|\.py$|^\.pluvy/|^mise\.toml$|^\.github/workflows/studio-check\.yml$)' <<<"$changed"; then
             run_pluvy=true
           fi
@@ -148,6 +178,15 @@ jobs:
           fi
           if grep -Eq '^studio/scripts/' <<<"$changed"; then
             run_studio_scripts=true
+          fi
+          if grep -Eq '^(scripts/|tools/|studio/scripts/|studio/tests/ui/|mise\.toml|\.github/workflows/|\.github/actions/)' <<<"$changed"; then
+            run_python=true
+          fi
+          if grep -Eq '^(benchmarks/|engines/|models/|schemas/|studio/internal/l10n/|mise\.toml|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
+            run_contracts=true
+          fi
+          if grep -Eq '^studio/VERSION$' <<<"$changed"; then
+            run_version=true
           fi
           if grep -Eq '^(go\.mod|go\.sum|internal/(hostlock|runtime|store|evidence)/|studio/internal/(core|localnode|remotenode|transfer|mcp|remote)/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             run_race=true
@@ -164,6 +203,9 @@ jobs:
           if grep -Eq '^(go\.mod|go\.sum|studio/[^/]+\.go$|studio/internal/(pages|design|icons|dots|l10n)/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             win_pages=true
           fi
+          if grep -Eq '^(scripts/install\.ps1$|scripts/test_.*\.py$|studio/scripts/|studio/tests/ui/|mise\.toml$|\.github/workflows/studio-check\.yml$)' <<<"$changed"; then
+            win_install=true
+          fi
           core_l2_pkgs="$(printf '%s\n' "$changed" | awk -F/ '
             ($1 == "cmd" && $2 == "inferyard") { pkgs["./cmd/inferyard"] = 1 }
             ($1 == "internal" && $2 ~ /^(matrix|analysis|runtime|platforms|progress|store|evidence|provisioning|preparation|reporting|cleanup)$/) { pkgs["./internal/" $2] = 1 }
@@ -173,18 +215,7 @@ jobs:
             ($1 == "studio" && $2 == "internal" && $3 ~ /^(core|remote|mcp|remotenode)$/) { pkgs["./internal/" $3] = 1 }
             END { for (p in pkgs) print p }
           ' | sort | paste -sd' ' -)"
-          echo "full_ci=false" >> "$GITHUB_OUTPUT"
-          echo "run_pluvy=$run_pluvy" >> "$GITHUB_OUTPUT"
-          echo "run_core=$run_core" >> "$GITHUB_OUTPUT"
-          echo "core_l2_pkgs=$core_l2_pkgs" >> "$GITHUB_OUTPUT"
-          echo "run_studio=$run_studio" >> "$GITHUB_OUTPUT"
-          echo "studio_l2_pkgs=$studio_l2_pkgs" >> "$GITHUB_OUTPUT"
-          echo "run_studio_scripts=$run_studio_scripts" >> "$GITHUB_OUTPUT"
-          echo "run_race=$run_race" >> "$GITHUB_OUTPUT"
-          echo "run_pages_race=$run_pages_race" >> "$GITHUB_OUTPUT"
-          echo "run_cross=$run_cross" >> "$GITHUB_OUTPUT"
-          echo "windows_go=$win_go" >> "$GITHUB_OUTPUT"
-          echo "windows_pages=$win_pages" >> "$GITHUB_OUTPUT"
+          emit_outputs false "$run_pluvy" "$run_core" "$core_l2_pkgs" "$run_studio" "$studio_l2_pkgs" "$run_studio_scripts" "$run_python" "$run_contracts" "$run_version" "$run_race" "$run_pages_race" "$run_cross" "$win_go" "$win_pages" "$win_install"
 
   unit:
     name: studio lint & build (ubuntu-24.04)
@@ -196,41 +227,76 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
-      - name: Studio packaging script tests
-        if: needs.scope.outputs.run_studio_scripts == 'true'
-        run: python3 -m unittest discover -s studio/scripts -p 'test_*.py'
+      - name: Verify studio/VERSION semver format
+        if: needs.scope.outputs.run_version == 'true'
+        run: |
+          python3 -c "import re, pathlib; v = pathlib.Path('studio/VERSION').read_text(encoding='utf-8').strip(); assert re.fullmatch(r'\d+\.\d+\.\d+', v), f'invalid studio/VERSION: {v!r}'; print(f'studio/VERSION OK: {v}')"
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-        if: needs.scope.outputs.run_pluvy == 'true' || needs.scope.outputs.run_core == 'true' || needs.scope.outputs.run_studio == 'true'
-      - name: Cache Go modules and build cache
-        if: needs.scope.outputs.run_core == 'true' || needs.scope.outputs.run_studio == 'true'
+        if: needs.scope.outputs.run_pluvy == 'true' || needs.scope.outputs.run_core == 'true' || needs.scope.outputs.run_studio == 'true' || needs.scope.outputs.run_python == 'true' || needs.scope.outputs.run_contracts == 'true'
+        with:
+          cache: true
+      - name: Cache Go modules
+        if: needs.scope.outputs.run_core == 'true' || needs.scope.outputs.run_studio == 'true' || needs.scope.outputs.run_contracts == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
-            go-${{ runner.os }}-
-      - name: Cache uv (Pluvy)
-        if: needs.scope.outputs.run_pluvy == 'true'
+            go-mod-${{ runner.os }}-
+      - name: Cache Go build (nocgo)
+        if: needs.scope.outputs.run_core == 'true' || needs.scope.outputs.run_studio == 'true' || needs.scope.outputs.run_contracts == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-nocgo-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-
+      - name: Cache uv (Pluvy & Ruff)
+        if: needs.scope.outputs.run_pluvy == 'true' || needs.scope.outputs.run_python == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
-          key: uv-pluvy-${{ runner.os }}-0.0.7
+          key: uv-tools-${{ runner.os }}-pluvy-0.0.7-ruff-0.17.3
           restore-keys: |
-            uv-pluvy-${{ runner.os }}-
+            uv-tools-${{ runner.os }}-
+      - name: Packaging, installer, and release tooling tests
+        if: needs.scope.outputs.run_python == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- python3 -m unittest discover -s tools -p 'test_*.py'
+          mise exec -- python3 -m unittest discover -s studio/scripts -p 'test_*.py'
+          mise exec -- python3 -m unittest discover -s studio/tests/ui -p 'test_*.py'
+          if [ -d scripts ]; then
+            mise exec -- python3 -m unittest discover -s scripts -p 'test_*.py'
+          fi
+      - name: Lint Python tooling (Ruff)
+        if: needs.scope.outputs.run_python == 'true'
+        run: >-
+          mise exec -- uvx ruff==0.17.3 check
+          --target-version py315
+          --line-length 100
+          --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE
+          scripts tools studio/scripts studio/tests/ui
+      - name: Verify exported schemas, benchmark bundles, model catalog, and verified engine catalog
+        if: needs.scope.outputs.run_contracts == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- go run ./cmd/export-schemas --check
+          mise exec -- go run ./cmd/inferyard bundles verify
+          mise exec -- go run ./cmd/inferyard catalog verify
+          mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
       - name: Architecture, suppression, and test-deletion gates (Pluvy)
         if: needs.scope.outputs.run_pluvy == 'true'
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ needs.scope.outputs.full_ci }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          mise exec -- uvx --python 3.13 --from pluvy==0.0.7 pluvy --all
-          mise exec -- uvx --python 3.13 --from pluvy==0.0.7 pluvy --config .pluvy/python.json --all
-
           base_sha=""
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
             base_sha="$PR_BASE_SHA"
@@ -238,9 +304,18 @@ jobs:
             base_sha="$PUSH_BEFORE_SHA"
           fi
           if [ -n "$base_sha" ]; then
-            git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
+            git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha" || true
+          fi
+          if [ "$FULL_CI" != "true" ] && [ -n "$base_sha" ] && git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
             mise exec -- uvx --python 3.13 --from pluvy==0.0.7 pluvy --base "$base_sha"
             mise exec -- uvx --python 3.13 --from pluvy==0.0.7 pluvy --config .pluvy/python.json --base "$base_sha"
+          else
+            mise exec -- uvx --python 3.13 --from pluvy==0.0.7 pluvy --all
+            mise exec -- uvx --python 3.13 --from pluvy==0.0.7 pluvy --config .pluvy/python.json --all
+            if [ -n "$base_sha" ] && git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              mise exec -- uvx --python 3.13 --from pluvy==0.0.7 pluvy --base "$base_sha"
+              mise exec -- uvx --python 3.13 --from pluvy==0.0.7 pluvy --config .pluvy/python.json --base "$base_sha"
+            fi
           fi
       - name: Go core vet, schema export, and unit tests
         if: needs.scope.outputs.run_core == 'true'
@@ -299,15 +374,22 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-      - name: Cache Go modules and build cache
+        with:
+          cache: true
+      - name: Cache Go modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
-            go-${{ runner.os }}-
+            go-mod-${{ runner.os }}-
+      - name: Cache Go build (nocgo)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-nocgo-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-
       - name: Fast Studio Go unit tests (CGO_ENABLED=0)
         shell: bash
         env:
@@ -352,15 +434,22 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-      - name: Cache Go modules and build cache
+        with:
+          cache: true
+      - name: Cache Go modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
-            go-${{ runner.os }}-
+            go-mod-${{ runner.os }}-
+      - name: Cache Go build (race)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-race-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-race-
       - name: Studio Go race-detector tests (core and services)
         working-directory: studio
         env:
@@ -371,51 +460,59 @@ jobs:
           -timeout 10m
 
   cross-compile:
-    name: studio cross-compile (ubuntu-24.04)
+    name: studio cross-compile (${{ matrix.name }})
     needs: scope
     if: needs.scope.outputs.run_cross == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-amd64
+            goos: linux
+            goarch: amd64
+          - name: darwin-arm64
+            goos: darwin
+            goarch: arm64
+          - name: windows-amd64
+            goos: windows
+            goarch: amd64
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: python,uv
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-      - name: Cache Go modules and build cache
+        with:
+          cache: true
+      - name: Cache Go modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
-            go-${{ runner.os }}-
-      - name: Cross-compile all release targets
+            go-mod-${{ runner.os }}-
+      - name: Cache Go build (cross-${{ matrix.name }})
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-cross-${{ matrix.name }}-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-cross-${{ matrix.name }}-
+      - name: Cross-compile release targets (${{ matrix.name }})
         working-directory: studio
         shell: bash
         run: |
           set -euo pipefail
-          pids=(); logs=(); rc=0
-          for target in linux/amd64 darwin/arm64 windows/amd64; do
-            goos="${target%/*}"
-            goarch="${target#*/}"
-            log=$(mktemp); logs+=("$log")
-            (
-              echo "Building $goos/$goarch (default, release, and inferyardd)..."
-              GOOS="$goos" GOARCH="$goarch" mise exec -- go build -o /dev/null .
-              GOOS="$goos" GOARCH="$goarch" mise exec -- go build -tags release,mygo_noinspector -o /dev/null .
-              GOOS="$goos" GOARCH="$goarch" mise exec -- go build -o /dev/null ./cmd/inferyardd
-            ) >"$log" 2>&1 &
-            pids+=($!)
-          done
-          for i in "${!pids[@]}"; do
-            if ! wait "${pids[$i]}"; then rc=1; fi
-            cat "${logs[$i]}"; rm -f "${logs[$i]}"
-          done
-          exit "$rc"
+          echo "Building ${GOOS}/${GOARCH} (default, release, and inferyardd)..."
+          mise exec -- go build -o /dev/null .
+          mise exec -- go build -tags release,mygo_noinspector -o /dev/null .
+          mise exec -- go build -o /dev/null ./cmd/inferyardd
 
   pages-race:
     name: studio pages race (ubuntu-24.04)
@@ -430,15 +527,22 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-      - name: Cache Go modules and build cache
+        with:
+          cache: true
+      - name: Cache Go modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
-            go-${{ runner.os }}-
+            go-mod-${{ runner.os }}-
+      - name: Cache Go build (pages-race)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-pages-race-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-pages-race-
       - name: Studio pages race-detector tests
         shell: bash
         env:
@@ -454,26 +558,30 @@ jobs:
   windows-fast:
     name: studio windows fast (windows-2025)
     needs: scope
-    if: needs.scope.outputs.windows_go == 'true' || needs.scope.outputs.windows_pages == 'true'
+    if: needs.scope.outputs.windows_go == 'true' || needs.scope.outputs.windows_pages == 'true' || needs.scope.outputs.windows_install == 'true'
     runs-on: windows-2025
     timeout-minutes: 15
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
     steps:
+      - name: Exclude CI workspace and Go caches from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-      - name: Cache Go modules and build cache
+        with:
+          cache: true
+      - name: Cache Go modules
+        if: needs.scope.outputs.windows_go == 'true' || needs.scope.outputs.windows_pages == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/AppData/Local/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
-            go-${{ runner.os }}-
+            go-mod-${{ runner.os }}-
       - name: Mark toolchain ready
         id: env_ready
         shell: bash
@@ -491,3 +599,10 @@ jobs:
         run: >-
           mise exec -- python scripts/run_go_test_parallel.py
           --package ./internal/pages
+      - name: Windows PowerShell install.ps1 and UI tooling tests
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' && needs.scope.outputs.windows_install == 'true' }}
+        shell: pwsh
+        run: |
+          mise exec -- python -m unittest discover -s scripts -p 'test_*.py' -v
+          mise exec -- python -m unittest discover -s studio/scripts -p 'test_*.py' -v
+          mise exec -- python -m unittest discover -s studio/tests/ui -p 'test_*.py' -v
