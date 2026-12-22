@@ -1,0 +1,342 @@
+"""Unified 5-stage isolated integration contract executor for InferYard engines."""
+
+from __future__ import annotations
+
+import platform
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.error
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from ._util import (
+    REPO_ROOT,
+    format_target_slug,
+    isolated_env,
+    pick_free_port,
+    port_is_open,
+    terminate_process_tree,
+)
+from .contract_stages import (
+    discover_executable,
+    execute_bound_benchmark,
+    extract_chat_metrics,
+    extract_details,
+    http_post_json,
+    poll_server_ready,
+    prepare_benchmark_candidate,
+    run_cli,
+    run_mini_benchmark,
+    run_vlm_check,
+    verify_mlx_joint_imports,
+)
+from .diagnose import capture_failure_diagnostics, is_retryable_failure, redact_text
+from .engines import (
+    EnginePlan,
+    LaunchSpec,
+    build_launch_spec,
+    build_prepare_command,
+    resolve_model_fixture,
+)
+from .models import (
+    EXIT_FAIL,
+    EXIT_PASS,
+    REQUIRED_STAGES,
+    STATUS_FAIL,
+    STATUS_PASS,
+    Attestation,
+    EngineRunResult,
+    HostCapabilities,
+    JsonData,
+    StageOutcome,
+    VerifiedCatalog,
+    utc_now_iso,
+)
+
+type ModelResolver = Callable[[EnginePlan, Path, Path, dict[str, str]], Path]
+type LaunchBuilder = Callable[[EnginePlan, Path, Path, Path, int, Path], LaunchSpec]
+type PrepareBuilder = Callable[[VerifiedCatalog, EnginePlan, Path, Path, Path], list[str]]
+
+_STAGE_ERRORS = (OSError, RuntimeError, TimeoutError, TypeError, ValueError, subprocess.SubprocessError, urllib.error.URLError)
+
+
+@dataclass(frozen=True)
+class ContractOptions:
+    inferyard_bin: Path
+    cache_dir: Path
+    skip_benchmark: bool = False
+    with_vlm: bool = False
+    keep_workdir: bool = False
+    diagnostics_dir: Path | None = None
+    manifest_hint: str = "engines/verified.json"
+    retries: int = 0
+    prepare_timeout_s: float = 1800.0
+    health_timeout_s: float = 180.0
+    inference_timeout_s: float = 120.0
+    benchmark_timeout_s: float = 300.0
+    repo_root: Path = REPO_ROOT
+
+
+class _StageFailed(RuntimeError):
+    """Sentinel raised to abort remaining stages cleanly and trigger finally teardown."""
+
+
+def run_engine_contract(
+    catalog: VerifiedCatalog,
+    plan: EnginePlan,
+    host: HostCapabilities,
+    options: ContractOptions,
+    *,
+    model_resolver: ModelResolver | None = None,
+    launch_builder: LaunchBuilder | None = None,
+    prepare_cmd_builder: PrepareBuilder | None = None,
+) -> EngineRunResult:
+    """Execute the 5-stage contract with optional transient-only retries and failure diagnostics."""
+    max_attempts = max(1, 1 + max(0, options.retries))
+    last_result: EngineRunResult | None = None
+    for attempt in range(1, max_attempts + 1):
+        res = _run_engine_contract_once(
+            catalog, plan, host, options, attempt=attempt,
+            model_resolver=model_resolver, launch_builder=launch_builder, prepare_cmd_builder=prepare_cmd_builder,
+        )
+        last_result = res
+        if res.status == STATUS_PASS or attempt >= max_attempts:
+            return res
+        diag = res.diagnosis or {}
+        failed_stage = str(diag.get("failed_stage") or "")
+        log_tail = str(diag.get("server_log_tail") or "")
+        if not is_retryable_failure(failed_stage, res.reason, log_tail):
+            return res
+    assert last_result is not None
+    return last_result
+
+
+def _run_engine_contract_once(
+    catalog: VerifiedCatalog,
+    plan: EnginePlan,
+    host: HostCapabilities,
+    options: ContractOptions,
+    *,
+    attempt: int = 1,
+    model_resolver: ModelResolver | None = None,
+    launch_builder: LaunchBuilder | None = None,
+    prepare_cmd_builder: PrepareBuilder | None = None,
+) -> EngineRunResult:
+    """Execute a single isolated 5-stage contract attempt."""
+    total_started = time.perf_counter()
+    work_dir = Path(tempfile.mkdtemp(prefix=f"inferyard-gate-{plan.track}-{format_target_slug(plan.target)}-"))
+    engine_dir, data_dir, log_path = work_dir / "engine", work_dir / "data", work_dir / "server.log"
+    iso_env = isolated_env(work_dir, cache_dir=options.cache_dir)
+    stages: list[StageOutcome] = []
+    extra_stages: dict[str, str] = {}
+    server_proc: subprocess.Popen[str] | None = None
+    port: int | None = None
+    tok_per_sec: float | None = None
+    failure_reason = ""
+    failed_stage = ""
+    diagnosis_dict: dict[str, JsonData] | None = None
+
+    try:
+        # Stage 1: prepare
+        t0 = time.perf_counter()
+        try:
+            prep_cmd = (
+                prepare_cmd_builder(catalog, plan, options.inferyard_bin, engine_dir, data_dir)
+                if prepare_cmd_builder is not None
+                else build_prepare_command(catalog, plan, inferyard_bin=options.inferyard_bin, engine_dir=engine_dir, data_dir=data_dir)
+            )
+            rc, prep_doc, err = run_cli(prep_cmd, env=iso_env, timeout_s=options.prepare_timeout_s)
+            if rc != 0:
+                raise RuntimeError(f"prepare command failed (exit {rc}): {err}")
+            executable, inst_path, receipt_path = discover_executable(plan, extract_details(prep_doc), engine_dir)
+
+            if inst_path is None and receipt_path is None:
+                inst_path = work_dir / "gate-installation.json"
+                rc, _, err = run_cli(
+                    [
+                        str(options.inferyard_bin), "engine", "init-installation",
+                        "--family", plan.family, "--executable", str(executable),
+                        "--working-directory", str(engine_dir), "--out", str(inst_path),
+                    ],
+                    env=iso_env, timeout_s=60.0,
+                )
+                if rc != 0:
+                    raise RuntimeError(f"inferyard engine init-installation failed (exit {rc}): {err}")
+
+            check_cmd = [str(options.inferyard_bin), "engine", "check"]
+            if inst_path is not None and inst_path.is_file():
+                check_cmd.extend(["--installation", str(inst_path)])
+            elif receipt_path is not None and receipt_path.is_file():
+                check_cmd.extend(["--runtime-receipt", str(receipt_path)])
+            else:
+                check_cmd.extend(["--engine", str(executable)])
+            rc, _, err = run_cli(check_cmd, env=iso_env, timeout_s=60.0)
+            if rc != 0:
+                raise RuntimeError(f"inferyard engine check failed (exit {rc}): {err}")
+
+            prep_metrics: dict[str, JsonData] = {"executable": redact_text(str(executable))}
+            if plan.family == "mlx-lm":
+                prep_metrics["mlx_packages"] = dict(verify_mlx_joint_imports(executable, plan, iso_env))
+            model_path = (
+                model_resolver(plan, options.cache_dir, options.inferyard_bin, iso_env)
+                if model_resolver is not None
+                else resolve_model_fixture(plan, cache_dir=options.cache_dir, inferyard_bin=options.inferyard_bin, env=iso_env)
+            )
+            stages.append(StageOutcome("prepare", STATUS_PASS, time.perf_counter() - t0, "prepared", prep_metrics))
+        except _STAGE_ERRORS as exc:
+            clean_msg = redact_text(str(exc))
+            failed_stage, failure_reason = "prepare", f"prepare: {clean_msg}"
+            stages.append(StageOutcome("prepare", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
+            raise _StageFailed(failure_reason) from exc
+
+        # Stage 2: start_health
+        t0 = time.perf_counter()
+        prepared_bench: tuple[Path, Path] | None = None
+        try:
+            port = pick_free_port("127.0.0.1")
+            if launch_builder is not None:
+                launch = launch_builder(plan, executable, engine_dir, model_path, port, work_dir)
+            elif not options.skip_benchmark:
+                bench_ops, cand_toml, launch = prepare_benchmark_candidate(
+                    plan, inferyard_bin=options.inferyard_bin, executable=executable, inst_path=inst_path,
+                    engine_dir=engine_dir, model_path=model_path, port=port, work_dir=work_dir, iso_env=iso_env,
+                )
+                prepared_bench = (bench_ops, cand_toml)
+            else:
+                launch = build_launch_spec(
+                    plan, executable=executable, engine_dir=engine_dir, model_path=model_path,
+                    port=port, work_dir=work_dir, repo_root=options.repo_root,
+                )
+            creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if platform.system() == "Windows" else 0
+            with log_path.open("w", encoding="utf-8") as log_fh:
+                server_proc = subprocess.Popen(
+                    list(launch.argv), cwd=launch.cwd, env={**iso_env, **launch.env},
+                    stdout=log_fh, stderr=subprocess.STDOUT, text=True,
+                    start_new_session=(platform.system() != "Windows"), creationflags=creationflags,
+                )
+            base_url = f"http://127.0.0.1:{port}"
+            served_model = poll_server_ready(base_url, server_proc, log_path, options.health_timeout_s, launch.served_model)
+            stages.append(StageOutcome("start_health", STATUS_PASS, time.perf_counter() - t0, f"healthy on {base_url}", {"port": port, "served_model": served_model}))
+        except _STAGE_ERRORS as exc:
+            clean_msg = redact_text(str(exc))
+            failed_stage, failure_reason = "start_health", f"start_health: {clean_msg}"
+            stages.append(StageOutcome("start_health", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
+            raise _StageFailed(failure_reason) from exc
+
+        # Stage 3: inference
+        t0 = time.perf_counter()
+        try:
+            req_payload: dict[str, JsonData] = {
+                "model": served_model,
+                "messages": [{"role": "user", "content": "Reply with the single word OK."}],
+                "max_tokens": 32, "temperature": 0, "stream": False,
+            }
+            inf_start = time.perf_counter()
+            status_code, resp_doc = http_post_json(f"{base_url}/v1/chat/completions", req_payload, options.inference_timeout_s)
+            inf_elapsed = time.perf_counter() - inf_start
+            if status_code != 200:
+                raise RuntimeError(f"chat/completions returned HTTP {status_code}")
+            reply_text, tok_per_sec = extract_chat_metrics(resp_doc, inf_elapsed)
+            if plan.supports_vlm_check:
+                extra_stages["vlm_check"] = run_vlm_check(
+                    executable, work_dir, inferyard_bin=options.inferyard_bin, cache_dir=options.cache_dir,
+                    with_vlm=options.with_vlm, inference_timeout_s=options.inference_timeout_s, iso_env=iso_env,
+                )
+            inf_metrics: dict[str, JsonData] = {"tok_per_sec": round(tok_per_sec, 3) if tok_per_sec is not None else None}
+            stages.append(StageOutcome("inference", STATUS_PASS, time.perf_counter() - t0, f"reply={reply_text[:48]!r}", inf_metrics))
+        except _STAGE_ERRORS as exc:
+            clean_msg = redact_text(str(exc))
+            failed_stage, failure_reason = "inference", f"inference: {clean_msg}"
+            if plan.supports_vlm_check and "vlm_check" not in extra_stages:
+                extra_stages["vlm_check"] = STATUS_FAIL
+            stages.append(StageOutcome("inference", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
+            raise _StageFailed(failure_reason) from exc
+
+        # Stage 4: mini_benchmark
+        t0 = time.perf_counter()
+        if options.skip_benchmark:
+            stages.append(StageOutcome("mini_benchmark", "SKIPPED", 0.0, "skipped via --skip-benchmark"))
+        else:
+            try:
+                if prepared_bench is not None:
+                    bench_metrics = execute_bound_benchmark(
+                        prepared_bench[0], prepared_bench[1], inferyard_bin=options.inferyard_bin,
+                        server_pid=server_proc.pid, base_url=base_url, iso_env=iso_env,
+                        timeout_s=options.benchmark_timeout_s,
+                    )
+                else:
+                    bench_metrics = run_mini_benchmark(
+                        plan, inferyard_bin=options.inferyard_bin, executable=executable, inst_path=inst_path,
+                        engine_dir=engine_dir, model_path=launch.model_for_benchmark, served_model=served_model,
+                        server_pid=server_proc.pid, base_url=base_url, port=port,
+                        work_dir=work_dir, iso_env=iso_env, timeout_s=options.benchmark_timeout_s,
+                    )
+                stages.append(StageOutcome("mini_benchmark", STATUS_PASS, time.perf_counter() - t0, "verified", bench_metrics))
+            except _STAGE_ERRORS as exc:
+                clean_msg = redact_text(str(exc))
+                failed_stage, failure_reason = "mini_benchmark", f"mini_benchmark: {clean_msg}"
+                stages.append(StageOutcome("mini_benchmark", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
+                raise _StageFailed(failure_reason) from exc
+    except _StageFailed as exc:
+        failure_reason = failure_reason or redact_text(str(exc))
+    finally:
+        # Stage 5: teardown (always runs; capture failure diagnostics BEFORE deleting work_dir)
+        t0 = time.perf_counter()
+        teardown_errors: list[str] = []
+        if server_proc is not None:
+            if not terminate_process_tree(server_proc, timeout_s=10.0):
+                teardown_errors.append(f"process group pid={server_proc.pid} still alive after force kill")
+        if port is not None:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and port_is_open("127.0.0.1", port):
+                time.sleep(0.1)
+            if port_is_open("127.0.0.1", port):
+                teardown_errors.append(f"port {port} still open after server teardown")
+        if teardown_errors:
+            td_msg = "; ".join(teardown_errors)
+            stages.append(StageOutcome("teardown", STATUS_FAIL, time.perf_counter() - t0, td_msg))
+            if not failed_stage:
+                failed_stage = "teardown"
+            failure_reason = failure_reason or f"teardown: {td_msg}"
+        else:
+            stages.append(StageOutcome("teardown", STATUS_PASS, time.perf_counter() - t0, "clean"))
+        if failure_reason:
+            diag = capture_failure_diagnostics(
+                diagnostics_dir=options.diagnostics_dir,
+                track=plan.track, family=plan.family, version=plan.version, target=plan.target,
+                failed_stage=failed_stage or "unknown", reason=failure_reason,
+                work_dir=work_dir, log_path=log_path, manifest_hint=options.manifest_hint,
+            )
+            diagnosis_dict = diag.to_dict()
+        if plan.cleanup_large_extract and engine_dir.exists():
+            shutil.rmtree(engine_dir, ignore_errors=True)
+        if not options.keep_workdir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+    stage_map = {s.stage: s.status for s in stages}
+    for req in REQUIRED_STAGES:
+        stage_map.setdefault(req, "NOT_RUN")
+    stage_map.update(extra_stages)
+
+    passed_all = (
+        not failure_reason
+        and all(stage_map[s] == STATUS_PASS for s in ("prepare", "start_health", "inference", "teardown"))
+        and (stage_map["mini_benchmark"] == STATUS_PASS or (options.skip_benchmark and stage_map["mini_benchmark"] == "SKIPPED"))
+    )
+    overall_status = STATUS_PASS if passed_all else STATUS_FAIL
+    attestation = Attestation(
+        track=plan.track, family=plan.family, version=plan.version, target=plan.target, status=overall_status,
+        os=host.os, arch=host.arch, gpu=host.gpu_summary(), model=plan.model_id,
+        artifact_sha256=catalog.build_verification_digest(plan.release, plan.build), tok_per_sec=tok_per_sec,
+        elapsed_s=time.perf_counter() - total_started, tested_at=utc_now_iso(),
+        runner=host.runner_name or "local", stages=stage_map,
+    )
+    return EngineRunResult(
+        track=plan.track, family=plan.family, version=plan.version, target=plan.target,
+        status=overall_status, exit_code=EXIT_PASS if passed_all else EXIT_FAIL,
+        reason=failure_reason, attestation=attestation, stages=tuple(stages),
+        diagnosis=diagnosis_dict, attempts=attempt,
+    )

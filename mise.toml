@@ -132,6 +132,10 @@ run = "go run ./cmd/inferyard bundles verify"
 description = "Verify root models/ catalog schema, pinned revisions, and evidence refs"
 run = "go run ./cmd/inferyard catalog verify"
 
+[tasks."check:engines"]
+description = "Verify root engines/verified.json schema, references, and Tier 2 asset integrity"
+run = "go run ./cmd/inferyard engine verify-catalog --file engines/verified.json"
+
 [tasks."test:go-core"]
 description = "Run root Go core vet, schema export check, boundary, and unit tests (cached)"
 run = [
@@ -149,8 +153,8 @@ run = [
 ]
 
 [tasks."check:fast"]
-description = "L1: Run PR-equivalent fast lint, architecture, schema, benchmark, model catalog, Studio boundary, and -short Go checks"
-depends = ["lint", "lint:arch", "schemas", "check:benchmarks", "check:models", "lint:studio", "test:go-core:short", "test:studio:short"]
+description = "L1: Run PR-equivalent fast lint, architecture, schema, benchmark, model/engine catalog, Studio boundary, and -short Go checks"
+depends = ["lint", "lint:arch", "schemas", "check:benchmarks", "check:models", "check:engines", "lint:studio", "test:go-core:short", "test:studio:short"]
 
 [tasks."test:tools"]
 description = "Run release, packaging, installer, and Nightly UI runner Python tests"
@@ -192,6 +196,26 @@ run = "python tools/release_r2_smoke.py"
 [tasks."test:engines:r2-smoke"]
 description = "L4: Verify published R2 Tier 2 engine mirror manifest and blob Content-Length reachability"
 run = "python tools/release_r2_smoke.py --engines-only"
+
+[tasks."test:engine-gate:list"]
+description = "L4: List all 7-engine integration gate tracks and host hardware support"
+run = "python tools/engine_gate/runner.py --list"
+
+[tasks."test:engine-gate:local"]
+description = "L4: Run real-hardware 5-stage integration gate across host-compatible engines"
+run = "python tools/engine_gate/runner.py"
+
+[tasks."test:engine-gate:discover"]
+description = "Discover upstream engine release candidates without modifying engines/verified.json"
+run = "python tools/engine_gate/discover.py --base engines/verified.json"
+
+[tasks."test:engine-gate:promote"]
+description = "Evaluate fail-closed engine gate attestations and promote verified upgrades"
+run = "python tools/engine_gate/promote.py"
+
+[tasks."test:engine-gate:heal-plan"]
+description = "Triage engine gate failures into promote, auto-heal fix tasks, and deduplicated upstream blocks"
+run = "python tools/engine_gate/healer.py"
 
 [tasks."check:r2-budget"]
 description = "Audit account-wide Cloudflare R2 total storage across all buckets against 7.5 GB soft / 9.0 GB hard gate"

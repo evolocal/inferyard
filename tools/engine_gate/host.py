@@ -1,0 +1,165 @@
+"""Host OS, architecture, Metal/CUDA GPU, and host lock detection."""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import platform
+import re
+import socket
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+
+from .models import HostCapabilities
+
+_FCNTL: ModuleType | None
+try:
+    import fcntl as _fcntl_mod
+
+    _FCNTL = _fcntl_mod
+except ImportError:
+    _FCNTL = None
+
+_RTX_SERIES_RE = re.compile(r"\bRTX\s*(20|30|40|50)\d{2}\b", re.IGNORECASE)
+_DEFAULT_HOST_LOCK_DIR = Path("/var/tmp")
+_HOST_LOCK_FILENAME = "inferyard-host.lock"
+_HOST_STATE_FILENAME = "inferyard-host.state.json"
+
+type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
+
+
+def normalize_os(raw: str | None = None) -> str:
+    val = (raw if raw is not None else platform.system()).strip().lower()
+    if val.startswith("darwin") or val == "macos":
+        return "darwin"
+    if val.startswith("linux"):
+        return "linux"
+    if val.startswith("win"):
+        return "windows"
+    return val or "unknown"
+
+
+def normalize_arch(raw: str | None = None) -> str:
+    val = (raw if raw is not None else platform.machine()).strip().lower()
+    if val in {"arm64", "aarch64"}:
+        return "arm64"
+    if val in {"x86_64", "amd64", "x64"}:
+        return "amd64"
+    return val or "unknown"
+
+
+def parse_rtx_series(gpu_name: str) -> str:
+    """Extract NVIDIA GeForce RTX 20/30/40/50 series string from a GPU name."""
+    match = _RTX_SERIES_RE.search(gpu_name)
+    return match.group(1) if match else ""
+
+
+def _default_cmd_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
+
+
+def probe_nvidia_gpu(runner: CommandRunner = _default_cmd_runner) -> tuple[str, int, str]:
+    """Query nvidia-smi for GPU name, VRAM in MiB, and RTX series (20/30/40/50)."""
+    try:
+        res = runner(
+            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "", 0, ""
+    if res.returncode != 0 or not res.stdout.strip():
+        return "", 0, ""
+    best_name, best_vram = "", 0
+    for line in res.stdout.splitlines():
+        parts = [p.strip() for p in line.split(",", 1)]
+        if len(parts) != 2 or not parts[0]:
+            continue
+        try:
+            vram = int(float(parts[1]))
+        except ValueError:
+            vram = 0
+        if not best_name or vram > best_vram:
+            best_name, best_vram = parts[0], vram
+    return best_name, best_vram, parse_rtx_series(best_name)
+
+
+def check_host_lock(lock_dir: Path | None = None) -> str | None:
+    """Return a non-empty busy reason when /var/tmp/inferyard-host.lock is held or dirty."""
+    if _FCNTL is None:
+        return None
+    env_dir = os.environ.get("INFERYARD_HOST_LOCK_DIR", "").strip()
+    target_dir = (
+        lock_dir
+        if lock_dir is not None
+        else (Path(env_dir) if env_dir else _DEFAULT_HOST_LOCK_DIR)
+    )
+    lock_path = target_dir / _HOST_LOCK_FILENAME
+    state_path = target_dir / _HOST_STATE_FILENAME
+
+    dirty_reason: str | None = None
+    if state_path.is_file():
+        try:
+            doc = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and doc.get("dirty") is True:
+                dirty_reason = f"dirty host lock state at {state_path}"
+        except (OSError, ValueError) as exc:
+            dirty_reason = f"unreadable host lock state ({exc})"
+
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(lock_path, flags)
+    except FileNotFoundError:
+        return dirty_reason
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return f"unsafe host lock symlink at {lock_path}"
+        return f"cannot inspect host lock ({exc})"
+
+    try:
+        try:
+            _FCNTL.flock(fd, _FCNTL.LOCK_EX | _FCNTL.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+                return f"host lock held at {lock_path}"
+            return f"host lock error ({exc})"
+        _FCNTL.flock(fd, _FCNTL.LOCK_UN)
+    finally:
+        os.close(fd)
+    return dirty_reason
+
+
+def detect_host_capabilities(
+    *,
+    os_override: str | None = None,
+    arch_override: str | None = None,
+    lock_dir: Path | None = None,
+    check_lock: bool = True,
+    gpu_probe: Callable[[], tuple[str, int, str]] | None = None,
+) -> HostCapabilities:
+    """Detect current host OS, architecture, Metal/CUDA GPU, and host lock status."""
+    host_os = normalize_os(os_override)
+    host_arch = normalize_arch(arch_override)
+    platform_key = f"{host_os}/{host_arch}"
+    has_metal = host_os == "darwin" and host_arch == "arm64"
+    gpu_name, gpu_vram, rtx_series = ("", 0, "")
+    if gpu_probe is not None:
+        gpu_name, gpu_vram, rtx_series = gpu_probe()
+    elif host_os in {"linux", "windows"} and os_override is None:
+        gpu_name, gpu_vram, rtx_series = probe_nvidia_gpu()
+    has_cuda = bool(gpu_name and gpu_vram > 0)
+    busy = check_host_lock(lock_dir) if check_lock else None
+    runner_name = os.environ.get("GITHUB_RUN_ID") or socket.gethostname()
+    return HostCapabilities(
+        os=host_os,
+        arch=host_arch,
+        platform_key=platform_key,
+        has_metal=has_metal,
+        has_cuda=has_cuda,
+        gpu_name=gpu_name,
+        gpu_vram_mib=gpu_vram,
+        rtx_series=rtx_series,
+        host_busy_reason=busy,
+        runner_name=runner_name,
+    )

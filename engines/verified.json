@@ -1,0 +1,1105 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-22T03:00:00Z",
+  "mirror_base": "https://updates.evolocal.ai",
+  "shared_runtimes": {
+    "windows-cuda-12.4-cudart": {
+      "id": "runtime-windows-cuda-cudart",
+      "family": "llama-cpp",
+      "release_id": "llama-cpp-prism-b10743",
+      "platform": "windows/amd64",
+      "role": "runtime",
+      "label": "CUDA 12.4 (cudart)",
+      "version": "12.4",
+      "filename": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+      "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/cudart-llama-bin-win-cuda-12.4-x64.zip",
+      "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+      "bytes": 391443627,
+      "tier2_mirror": true
+    },
+    "linux-cuda-12.8-cudart": {
+      "id": "runtime-linux-cuda-cudart",
+      "family": "llama-cpp",
+      "release_id": "cuda-runtime-12.8.90",
+      "platform": "linux/amd64",
+      "role": "runtime",
+      "label": "CUDA 12.8 (cudart)",
+      "version": "12.8.90",
+      "filename": "nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "sha256": "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90",
+      "bytes": 954765,
+      "tier2_mirror": true
+    },
+    "linux-cuda-12.8-cublas": {
+      "id": "runtime-linux-cuda-cublas",
+      "family": "llama-cpp",
+      "release_id": "cuda-cublas-12.8.5.5",
+      "platform": "linux/amd64",
+      "role": "runtime",
+      "label": "CUDA 12.8 (cuBLAS)",
+      "version": "12.8.5.5",
+      "filename": "nvidia_cublas_cu12-12.8.5.5-py3-none-manylinux_2_27_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/8f/b0/343560086301700f0009f8155413771e775e6e2af5bb8d73e2b895c08159/nvidia_cublas_cu12-12.8.5.5-py3-none-manylinux_2_27_x86_64.whl",
+      "sha256": "9dfc0b26e565683cb15b7e273a0757ea4237948291036710a41e42207eba3e0b",
+      "bytes": 594346061,
+      "tier2_mirror": true
+    }
+  },
+  "engines": {
+    "llama-cpp": {
+      "id": "llama-cpp",
+      "name": "llama.cpp",
+      "model_format": "gguf",
+      "homepage_url": "https://github.com/ggml-org/llama.cpp",
+      "releases_url": "https://github.com/ggml-org/llama.cpp/releases",
+      "releases": [
+        {
+          "track": "llama-cpp-upstream",
+          "id": "llama-cpp-upstream-b12973",
+          "version": "b12973",
+          "revision": "b12973-59b716523",
+          "distribution": "ggml-org",
+          "channel": "snapshot",
+          "recommended": true,
+          "release_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b12973",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "github_release",
+            "repo": "ggml-org/llama.cpp",
+            "allow_prerelease": true
+          },
+          "verification": {
+            "status": "baseline_pinned",
+            "verified_at": "2026-12-22T03:00:00Z",
+            "required_targets": [
+              "darwin/arm64",
+              "linux/amd64:cpu",
+              "linux/amd64:cuda"
+            ],
+            "optional_targets": [
+              "windows/amd64:cpu"
+            ],
+            "attestations": []
+          },
+          "builds": [
+            {
+              "id": "engine-upstream-b12973-macos-arm64",
+              "platform": "darwin/arm64",
+              "variant": "Metal / CPU",
+              "backend": "metal",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "llama-server · b12973",
+              "artifacts": [
+                {
+                  "id": "engine-upstream-b12973-macos-arm64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-upstream-b12973",
+                  "platform": "darwin/arm64",
+                  "role": "engine",
+                  "label": "llama-server",
+                  "version": "b12973",
+                  "filename": "llama-b12973-bin-macos-arm64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-macos-arm64.tar.gz",
+                  "sha256": "532a020383a8f6a6431a5ea84bf8c65e5cfa8e6be6a89d1f6ef40d5a283b366e",
+                  "bytes": 17065928,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-upstream-b12973-macos-x64",
+              "platform": "darwin/amd64",
+              "variant": "CPU",
+              "backend": "cpu",
+              "acquire_mode": "manual_archive",
+              "auto_install": false,
+              "title": "llama-server · b12973",
+              "artifacts": [
+                {
+                  "id": "engine-upstream-b12973-macos-x64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-upstream-b12973",
+                  "platform": "darwin/amd64",
+                  "role": "engine",
+                  "label": "llama-server",
+                  "version": "b12973",
+                  "filename": "llama-b12973-bin-macos-x64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-macos-x64.tar.gz",
+                  "sha256": "2a80b40f2e5aab0fea20d3bd06e9ab3cae88188d15dcc2d5957609b08b2365b3",
+                  "bytes": 12778121,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-upstream-b12973-linux-x64",
+              "platform": "linux/amd64",
+              "variant": "CPU",
+              "backend": "cpu",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "llama-server · b12973",
+              "artifacts": [
+                {
+                  "id": "engine-upstream-b12973-linux-x64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-upstream-b12973",
+                  "platform": "linux/amd64",
+                  "role": "engine",
+                  "label": "llama-server",
+                  "version": "b12973",
+                  "filename": "llama-b12973-bin-ubuntu-x64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-ubuntu-x64.tar.gz",
+                  "sha256": "ab43171d0d7abe93d89c5eb87f4e0979ed1f576a151e60ffda3562d6fd347b04",
+                  "bytes": 23770836,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-upstream-b12973-linux-cuda-x64",
+              "platform": "linux/amd64",
+              "variant": "CUDA 12.8",
+              "backend": "cuda",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "llama-server · b12973 · CUDA 12.8",
+              "runtime_refs": [
+                "linux-cuda-12.8-cudart",
+                "linux-cuda-12.8-cublas"
+              ],
+              "artifacts": [
+                {
+                  "id": "engine-upstream-b12973-linux-cuda-x64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-upstream-b12973",
+                  "platform": "linux/amd64",
+                  "role": "engine",
+                  "label": "llama-server (CUDA 12.8)",
+                  "version": "b12973",
+                  "filename": "llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                  "sha256": "82b3f9079add7d141315bb194bd8b2e875b8c00f1960f9e16227be2a38733f36",
+                  "bytes": 229761544,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-upstream-b12973-linux-arm64",
+              "platform": "linux/arm64",
+              "variant": "CPU",
+              "backend": "cpu",
+              "acquire_mode": "manual_archive",
+              "auto_install": false,
+              "title": "llama-server · b12973",
+              "artifacts": [
+                {
+                  "id": "engine-upstream-b12973-linux-arm64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-upstream-b12973",
+                  "platform": "linux/arm64",
+                  "role": "engine",
+                  "label": "llama-server",
+                  "version": "b12973",
+                  "filename": "llama-b12973-bin-ubuntu-arm64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-ubuntu-arm64.tar.gz",
+                  "sha256": "465f5a667489d0f5505cafe40157e19b85d41cc1850cf3cac4d8e5189933d265",
+                  "bytes": 19311484,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-upstream-b12973-win-x64",
+              "platform": "windows/amd64",
+              "variant": "CPU",
+              "backend": "cpu",
+              "acquire_mode": "manual_archive",
+              "auto_install": false,
+              "title": "llama-server · b12973",
+              "artifacts": [
+                {
+                  "id": "engine-upstream-b12973-win-x64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-upstream-b12973",
+                  "platform": "windows/amd64",
+                  "role": "engine",
+                  "label": "llama-server",
+                  "version": "b12973",
+                  "filename": "llama-b12973-bin-win-cpu-x64.zip",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-win-cpu-x64.zip",
+                  "sha256": "617e10f8d9ad0029660fa2507c330e2141f98fb29c8712af6f4e4af7a2b3785f",
+                  "bytes": 25598826,
+                  "tier2_mirror": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "track": "llama-cpp-prism",
+          "id": "llama-cpp-prism-b12232",
+          "version": "prism-b12232-f702476",
+          "revision": "prism-b12232-f702476",
+          "distribution": "PrismML",
+          "channel": "stable",
+          "recommended": false,
+          "release_url": "https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12232-f702476",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "github_release",
+            "repo": "PrismML-Eng/llama.cpp",
+            "allow_prerelease": false
+          },
+          "verification": {
+            "status": "baseline_pinned",
+            "verified_at": "2026-12-22T03:00:00Z",
+            "required_targets": [
+              "darwin/arm64",
+              "linux/amd64:cpu",
+              "linux/amd64:cuda"
+            ],
+            "attestations": []
+          },
+          "builds": [
+            {
+              "id": "engine-macos-arm64",
+              "platform": "darwin/arm64",
+              "variant": "Metal / CPU",
+              "backend": "metal",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "llama-server",
+              "artifacts": [
+                {
+                  "id": "engine-macos-arm64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-prism-b12232",
+                  "platform": "darwin/arm64",
+                  "role": "engine",
+                  "label": "llama-server",
+                  "version": "prism-b12232-f702476",
+                  "filename": "llama-prism-b12232-f702476-bin-macos-arm64.tar.gz",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-macos-arm64.tar.gz",
+                  "sha256": "d39332891793dfcaf690ed86a783bd3eda30c5a855c453c179a197236243e19d",
+                  "bytes": 13217281,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-macos-x64",
+              "platform": "darwin/amd64",
+              "variant": "CPU",
+              "backend": "cpu",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "llama-server",
+              "artifacts": [
+                {
+                  "id": "engine-macos-x64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-prism-b12232",
+                  "platform": "darwin/amd64",
+                  "role": "engine",
+                  "label": "llama-server",
+                  "version": "prism-b12232-f702476",
+                  "filename": "llama-prism-b12232-f702476-bin-macos-x64.tar.gz",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-macos-x64.tar.gz",
+                  "sha256": "cd690318a3cc0418f723ceb31d162307835433d028cac371aaebebf16a2d9a58",
+                  "bytes": 12636129,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-linux-x64",
+              "platform": "linux/amd64",
+              "variant": "CPU",
+              "backend": "cpu",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "llama-server",
+              "artifacts": [
+                {
+                  "id": "engine-linux-x64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-prism-b12232",
+                  "platform": "linux/amd64",
+                  "role": "engine",
+                  "label": "llama-server",
+                  "version": "prism-b12232-f702476",
+                  "filename": "llama-prism-b12232-f702476-bin-ubuntu-x64.tar.gz",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-ubuntu-x64.tar.gz",
+                  "sha256": "c768a086d35baebcd836c68d4eeecf12c5221b6c6123aeed3c8d9b15e9dedbea",
+                  "bytes": 19834002,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-linux-cuda-x64",
+              "platform": "linux/amd64",
+              "variant": "CUDA 12.8",
+              "backend": "cuda",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "llama-server · CUDA 12.8",
+              "runtime_refs": [
+                "linux-cuda-12.8-cudart",
+                "linux-cuda-12.8-cublas"
+              ],
+              "artifacts": [
+                {
+                  "id": "engine-linux-cuda-x64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-prism-b12232",
+                  "platform": "linux/amd64",
+                  "role": "engine",
+                  "label": "llama-server (CUDA 12.8)",
+                  "version": "prism-b12232-f702476",
+                  "filename": "llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz",
+                  "sha256": "5aeef1a6c543765a488920a771c4cde0931b95f4cb52dfa9aa3c7e0e106d329f",
+                  "bytes": 227998718,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-linux-arm64",
+              "platform": "linux/arm64",
+              "variant": "CPU",
+              "backend": "cpu",
+              "acquire_mode": "manual_archive",
+              "auto_install": false,
+              "title": "llama-server",
+              "artifacts": [
+                {
+                  "id": "engine-linux-arm64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-prism-b12232",
+                  "platform": "linux/arm64",
+                  "role": "engine",
+                  "label": "llama-server",
+                  "version": "prism-b12232-f702476",
+                  "filename": "llama-prism-b12232-f702476-bin-ubuntu-arm64.tar.gz",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/llama-prism-b12232-f702476-bin-ubuntu-arm64.tar.gz",
+                  "sha256": "fd96b0a238c8efe51abfe1f27d025d83db80583761efa860c2ac3faab5f0b3de",
+                  "bytes": 15091998,
+                  "tier2_mirror": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "track": "llama-cpp-prism-win",
+          "id": "llama-cpp-prism-b10743",
+          "version": "prism-b10743-adfffbe",
+          "revision": "prism-b10743-adfffbe",
+          "distribution": "PrismML",
+          "channel": "stable",
+          "recommended": false,
+          "release_url": "https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b10743-adfffbe",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "pinned_manual",
+            "repo": "PrismML-Eng/llama.cpp",
+            "allow_prerelease": false
+          },
+          "verification": {
+            "status": "baseline_pinned",
+            "verified_at": "2026-12-22T03:00:00Z",
+            "required_targets": [
+              "windows/amd64:cpu",
+              "windows/amd64:cuda"
+            ],
+            "attestations": []
+          },
+          "builds": [
+            {
+              "id": "engine-windows-x64",
+              "platform": "windows/amd64",
+              "variant": "CPU",
+              "backend": "cpu",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "profile": "prism-b10743-adfffbe-win-cpu-x64",
+              "title": "llama-server",
+              "artifacts": [
+                {
+                  "id": "engine-windows-x64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-prism-b10743",
+                  "platform": "windows/amd64",
+                  "role": "engine",
+                  "label": "llama-server",
+                  "version": "prism-b10743-adfffbe",
+                  "filename": "llama-prism-b10743-adfffbe-bin-win-cpu-x64.zip",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/llama-prism-b10743-adfffbe-bin-win-cpu-x64.zip",
+                  "sha256": "d0b3016c9cc4bc1385de68be034adee570277ba952dd94292ba3888b7f18cc44",
+                  "bytes": 19441568,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-windows-cuda-x64",
+              "platform": "windows/amd64",
+              "variant": "CUDA 12.4",
+              "backend": "cuda",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "profile": "prism-b10743-adfffbe-win-cuda-12.4-x64",
+              "title": "llama-server · CUDA 12.4",
+              "runtime_refs": [
+                "windows-cuda-12.4-cudart"
+              ],
+              "artifacts": [
+                {
+                  "id": "engine-windows-cuda-x64",
+                  "family": "llama-cpp",
+                  "release_id": "llama-cpp-prism-b10743",
+                  "platform": "windows/amd64",
+                  "role": "engine",
+                  "label": "llama-server (CUDA 12.4)",
+                  "version": "prism-b10743-adfffbe",
+                  "filename": "llama-prism-b10743-adfffbe-bin-win-cuda-12.4-x64.zip",
+                  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/llama-prism-b10743-adfffbe-bin-win-cuda-12.4-x64.zip",
+                  "sha256": "1b849f713bee42fda258de83770cd422e8f48dd631ce370eb0641f6458c69d87",
+                  "bytes": 257322810,
+                  "tier2_mirror": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mlx-lm": {
+      "id": "mlx-lm",
+      "name": "mlx-lm",
+      "model_format": "directory",
+      "homepage_url": "https://github.com/ml-explore/mlx-lm",
+      "releases_url": "https://pypi.org/project/mlx-lm/#history",
+      "releases": [
+        {
+          "track": "mlx-lm",
+          "id": "mlx-lm-0.32.2",
+          "version": "0.32.2",
+          "revision": "0.32.2",
+          "distribution": "PyPI",
+          "channel": "stable",
+          "recommended": true,
+          "release_url": "https://pypi.org/project/mlx-lm/0.32.2/",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "pypi_package",
+            "package": "mlx-lm",
+            "companions": ["mlx", "mlx-vlm"]
+          },
+          "verification": {
+            "status": "baseline_pinned",
+            "verified_at": "2026-12-22T03:00:00Z",
+            "required_targets": ["darwin/arm64"],
+            "attestations": []
+          },
+          "builds": [
+            {
+              "id": "engine-mlx-lm-macos-arm64",
+              "platform": "darwin/arm64",
+              "variant": "Python venv",
+              "backend": "metal",
+              "acquire_mode": "managed_venv",
+              "auto_install": true,
+              "managed_venv": {
+                "python": "3.12",
+                "packages": [],
+                "companion_packages": ["tiktoken"],
+                "min_mlx_vlm_version": "0.8.4"
+              },
+              "artifacts": [
+                {
+                  "id": "engine-mlx-lm",
+                  "family": "mlx-lm",
+                  "release_id": "mlx-lm-0.32.2",
+                  "platform": "darwin/arm64",
+                  "role": "wheel",
+                  "label": "mlx-lm",
+                  "version": "0.32.2",
+                  "filename": "mlx_lm-0.32.2-py3-none-any.whl",
+                  "url": "https://files.pythonhosted.org/packages/d1/4f/000eefdeb41388782b47e7f39904cf2d9e7e49a60df5e172097c358dba8e/mlx_lm-0.32.2-py3-none-any.whl",
+                  "sha256": "5c0991248cfff5872503d74f466d2532dd8cb7fb3670cb9be7a06d7305dadc04",
+                  "bytes": 546040,
+                  "tier2_mirror": true
+                },
+                {
+                  "id": "runtime-mlx",
+                  "family": "mlx-lm",
+                  "release_id": "mlx-0.32.4",
+                  "platform": "darwin/arm64",
+                  "role": "wheel",
+                  "label": "mlx",
+                  "version": "0.32.4",
+                  "filename": "mlx-0.32.4-cp312-cp312-macosx_15_0_arm64.whl",
+                  "url": "https://files.pythonhosted.org/packages/6d/92/7a999dcf6460525a31e555905cdca2f835ec0d786c528e969e04cd00d158/mlx-0.32.4-cp312-cp312-macosx_15_0_arm64.whl",
+                  "sha256": "f0604cb3015091f285c79c7b7dbfcabcfa9948248728c7bab6e0263513c3d3fe",
+                  "bytes": 667599,
+                  "tier2_mirror": true
+                },
+                {
+                  "id": "runtime-mlx-vlm",
+                  "family": "mlx-lm",
+                  "release_id": "mlx-vlm-0.8.4",
+                  "platform": "darwin/arm64",
+                  "role": "wheel",
+                  "label": "mlx-vlm",
+                  "version": "0.8.4",
+                  "filename": "mlx_vlm-0.8.4-py3-none-any.whl",
+                  "url": "https://files.pythonhosted.org/packages/45/0e/dec0256c4f14ad3dd09a063da7d70336a21ef2f32d10be7f68f2eba0e91c/mlx_vlm-0.8.4-py3-none-any.whl",
+                  "sha256": "0cd209b4917207dbbb60cfd8fb51ab5c48de3fd8410975c023f983c223acbe17",
+                  "bytes": 4040174,
+                  "tier2_mirror": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "omlx": {
+      "id": "omlx",
+      "name": "oMLX",
+      "model_format": "directory",
+      "homepage_url": "https://github.com/jundot/omlx",
+      "releases_url": "https://github.com/jundot/omlx/releases",
+      "releases": [
+        {
+          "track": "omlx",
+          "id": "omlx-0.8.5",
+          "version": "0.8.5",
+          "revision": "0.8.5",
+          "distribution": "GitHub",
+          "channel": "stable",
+          "recommended": true,
+          "release_url": "https://github.com/jundot/omlx/releases/tag/v0.8.5",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "github_wheel",
+            "repo": "jundot/omlx",
+            "allow_prerelease": false
+          },
+          "verification": {
+            "status": "baseline_pinned",
+            "verified_at": "2026-12-22T03:00:00Z",
+            "required_targets": ["darwin/arm64"],
+            "attestations": []
+          },
+          "builds": [
+            {
+              "id": "engine-omlx-macos-arm64",
+              "platform": "darwin/arm64",
+              "variant": "Python venv",
+              "backend": "metal",
+              "acquire_mode": "managed_venv",
+              "auto_install": true,
+              "managed_venv": {
+                "python": "3.12",
+                "packages": []
+              },
+              "artifacts": [
+                {
+                  "id": "engine-omlx",
+                  "family": "omlx",
+                  "release_id": "omlx-0.8.5",
+                  "platform": "darwin/arm64",
+                  "role": "wheel",
+                  "label": "oMLX",
+                  "version": "0.8.5",
+                  "filename": "omlx-0.8.5-cp312-cp312-macosx_15_0_universal2.whl",
+                  "url": "https://github.com/jundot/omlx/releases/download/v0.8.5/omlx-0.8.5-cp312-cp312-macosx_15_0_universal2.whl",
+                  "sha256": "97b89298d279ee1cad8b501cea2da539cce828d95f7faace339030a921a907cf",
+                  "bytes": 41764404,
+                  "tier2_mirror": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "vllm": {
+      "id": "vllm",
+      "name": "vLLM",
+      "model_format": "directory",
+      "homepage_url": "https://github.com/vllm-project/vllm",
+      "releases_url": "https://github.com/vllm-project/vllm/releases",
+      "releases": [
+        {
+          "track": "vllm",
+          "id": "vllm-0.31.0",
+          "version": "0.31.0",
+          "revision": "0.31.0",
+          "distribution": "GitHub",
+          "channel": "stable",
+          "recommended": true,
+          "release_url": "https://github.com/vllm-project/vllm/releases/tag/v0.31.0",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "github_paired_wheels",
+            "repo": "vllm-project/vllm",
+            "companion_repo": "vllm-project/vllm-metal",
+            "package": "vllm",
+            "allow_prerelease": false
+          },
+          "verification": {
+            "status": "baseline_pinned",
+            "verified_at": "2026-12-22T03:00:00Z",
+            "required_targets": [
+              "darwin/arm64",
+              "linux/amd64:cuda"
+            ],
+            "attestations": []
+          },
+          "builds": [
+            {
+              "id": "engine-vllm-macos-arm64",
+              "platform": "darwin/arm64",
+              "variant": "CPU + vllm-metal",
+              "backend": "metal",
+              "acquire_mode": "managed_venv",
+              "auto_install": true,
+              "managed_venv": {
+                "python": "3.12",
+                "packages": []
+              },
+              "artifacts": [
+                {
+                  "id": "engine-vllm",
+                  "family": "vllm",
+                  "release_id": "vllm-0.31.0",
+                  "platform": "darwin/arm64",
+                  "role": "wheel",
+                  "label": "vLLM (CPU)",
+                  "version": "v0.31.0",
+                  "filename": "vllm-0.31.0+cpu-cp312-cp312-macosx_11_0_arm64.whl",
+                  "url": "https://github.com/vllm-project/vllm/releases/download/v0.31.0/vllm-0.31.0%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl",
+                  "sha256": "21378516a51ff15029f71168e827b94660e21b39484eb52277166f01ac7dd686",
+                  "bytes": 29500084,
+                  "tier2_mirror": true
+                },
+                {
+                  "id": "engine-vllm-metal",
+                  "family": "vllm",
+                  "release_id": "vllm-0.31.0",
+                  "platform": "darwin/arm64",
+                  "role": "wheel",
+                  "label": "vllm-metal",
+                  "version": "0.31.0",
+                  "filename": "vllm_metal-0.31.0-cp312-cp312-macosx_15_0_arm64.whl",
+                  "url": "https://github.com/vllm-project/vllm-metal/releases/download/v0.31.0/vllm_metal-0.31.0-cp312-cp312-macosx_15_0_arm64.whl",
+                  "sha256": "e2ab31296f8c42d8b65c8d5f5490f160087d1070178444870a5672e44aaacf6e",
+                  "bytes": 4290205,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-vllm-linux-x64",
+              "platform": "linux/amd64",
+              "variant": "CUDA",
+              "backend": "cuda",
+              "acquire_mode": "managed_venv",
+              "auto_install": true,
+              "managed_venv": {
+                "python": "3.12",
+                "packages": ["vllm==0.31.0"]
+              },
+              "artifacts": []
+            }
+          ]
+        }
+      ]
+    },
+    "polystrata": {
+      "id": "polystrata",
+      "name": "PolyStrata",
+      "model_format": "gguf",
+      "homepage_url": "https://github.com/simplexai-labs/PolyStrata",
+      "releases_url": "https://github.com/simplexai-labs/PolyStrata/releases",
+      "releases": [
+        {
+          "track": "polystrata",
+          "id": "polystrata-v0.2.20-poly.5",
+          "version": "v0.2.20-poly.5",
+          "revision": "v0.2.20-poly.5",
+          "distribution": "simplexai-labs",
+          "channel": "stable",
+          "recommended": true,
+          "release_url": "https://github.com/simplexai-labs/PolyStrata/releases/tag/v0.2.20-poly.5",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "github_release",
+            "repo": "simplexai-labs/PolyStrata",
+            "allow_prerelease": true
+          },
+          "source": {
+            "id": "engine-polystrata",
+            "family": "polystrata",
+            "release_id": "polystrata-v0.2.20-poly.5",
+            "platform": "any",
+            "role": "source",
+            "label": "PolyStrata v0.2.20-poly.5",
+            "version": "v0.2.20-poly.5",
+            "commit": "d62dfacbe185dfbb447e79c5fb1091ae189afc64",
+            "filename": "d62dfacbe185dfbb447e79c5fb1091ae189afc64.tar.gz",
+            "url": "https://github.com/simplexai-labs/PolyStrata/archive/d62dfacbe185dfbb447e79c5fb1091ae189afc64.tar.gz",
+            "sha256": "7618eb62d56daec9b3d4d41155d5e5c1f90f0b3278616e3cc18a38d87c753dbf",
+            "bytes": 50443059,
+            "tier2_mirror": true
+          },
+          "verification": {
+            "status": "baseline_pinned",
+            "verified_at": "2026-12-22T03:00:00Z",
+            "required_targets": ["darwin/arm64"],
+            "optional_targets": [
+              "linux/amd64:cuda",
+              "windows/amd64:cuda"
+            ],
+            "attestations": []
+          },
+          "builds": [
+            {
+              "id": "engine-polystrata-macos-arm64",
+              "platform": "darwin/arm64",
+              "variant": "Apple Silicon (Metal)",
+              "backend": "metal",
+              "acquire_mode": "managed_setup",
+              "auto_install": true,
+              "artifacts": [
+                {
+                  "id": "engine-polystrata-macos-arm64",
+                  "family": "polystrata",
+                  "release_id": "polystrata-v0.2.20-poly.5",
+                  "platform": "darwin/arm64",
+                  "role": "engine",
+                  "label": "PolyStrata (macOS arm64)",
+                  "version": "v0.2.20-poly.5",
+                  "filename": "strata-poly-macos-arm64-f05645dc3b8f77a0.tar.gz",
+                  "url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-macos-arm64-f05645dc3b8f77a0.tar.gz",
+                  "sha256": "8d71039a152699770d402d32f94925a0b9e00d50479c92689f3ed8d9ff5505b5",
+                  "bytes": 1221526,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-polystrata-linux-x64",
+              "platform": "linux/amd64",
+              "variant": "NVIDIA CUDA",
+              "backend": "cuda",
+              "acquire_mode": "managed_setup",
+              "auto_install": true,
+              "artifacts": [
+                {
+                  "id": "engine-polystrata-linux-x64",
+                  "family": "polystrata",
+                  "release_id": "polystrata-v0.2.20-poly.5",
+                  "platform": "linux/amd64",
+                  "role": "engine",
+                  "label": "PolyStrata (Linux x64)",
+                  "version": "v0.2.20-poly.5",
+                  "filename": "strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz",
+                  "url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz",
+                  "sha256": "780bf3d2314dae06e9f42d459e7dfe2a2e476a0459a766fc8ac2410932df98bc",
+                  "bytes": 81212258,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-polystrata-win-x64",
+              "platform": "windows/amd64",
+              "variant": "NVIDIA CUDA",
+              "backend": "cuda",
+              "acquire_mode": "managed_setup",
+              "auto_install": true,
+              "artifacts": [
+                {
+                  "id": "engine-polystrata-win-x64",
+                  "family": "polystrata",
+                  "release_id": "polystrata-v0.2.20-poly.5",
+                  "platform": "windows/amd64",
+                  "role": "engine",
+                  "label": "PolyStrata (Windows x64)",
+                  "version": "v0.2.20-poly.5",
+                  "filename": "strata-poly-windows-x64-adf95bbb55348db7.zip",
+                  "url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-windows-x64-adf95bbb55348db7.zip",
+                  "sha256": "e019563d6945737b75228b6e04d5cde5a33730c7ebfbd791a0d8f368688f5724",
+                  "bytes": 81166456,
+                  "tier2_mirror": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "strata": {
+      "id": "strata",
+      "name": "Strata",
+      "model_format": "strata",
+      "homepage_url": "https://github.com/Niko1221/Strata",
+      "releases_url": "https://github.com/Niko1221/Strata/releases",
+      "releases": [
+        {
+          "track": "strata",
+          "id": "strata-v0.2.26",
+          "version": "v0.2.26",
+          "revision": "v0.2.26",
+          "distribution": "Niko1221",
+          "channel": "stable",
+          "recommended": true,
+          "release_url": "https://github.com/Niko1221/Strata/releases/tag/v0.2.26",
+          "feed_base_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "github_release",
+            "repo": "Niko1221/Strata",
+            "allow_prerelease": true
+          },
+          "verification": {
+            "status": "baseline_pinned",
+            "verified_at": "2026-12-22T03:00:00Z",
+            "required_targets": [
+              "darwin/arm64",
+              "linux/amd64:cuda"
+            ],
+            "optional_targets": [
+              "windows/amd64:cuda"
+            ],
+            "attestations": []
+          },
+          "builds": [
+            {
+              "id": "engine-strata-darwin-arm64",
+              "platform": "darwin/arm64",
+              "variant": "Apple Silicon (Metal)",
+              "backend": "metal",
+              "acquire_mode": "managed_setup",
+              "auto_install": true,
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-feed.json",
+              "artifacts": [
+                {
+                  "id": "engine-strata-darwin-arm64",
+                  "family": "strata",
+                  "release_id": "strata-v0.2.26",
+                  "platform": "darwin/arm64",
+                  "role": "engine",
+                  "label": "Strata Terminal",
+                  "version": "v0.2.26",
+                  "filename": "strata-control-0.1.74-macos-arm64.tar.gz",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-control-0.1.74-macos-arm64.tar.gz",
+                  "sha256": "2af3bf02d75b07cbc6f9ec0cea8fac41ffafb486ee0f50b91d7567affb8b1bc9",
+                  "bytes": 43619808,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-strata-linux-amd64",
+              "platform": "linux/amd64",
+              "variant": "Linux x64",
+              "backend": "cuda",
+              "acquire_mode": "managed_setup",
+              "auto_install": true,
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-feed.json",
+              "artifacts": [
+                {
+                  "id": "engine-strata-linux-amd64",
+                  "family": "strata",
+                  "release_id": "strata-v0.2.26",
+                  "platform": "linux/amd64",
+                  "role": "engine",
+                  "label": "Strata Terminal",
+                  "version": "v0.2.26",
+                  "filename": "strata-control-0.1.74.1-linux-x86_64.tar.gz",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-control-0.1.74.1-linux-x86_64.tar.gz",
+                  "sha256": "62de4006570bc270df2aae22432e78506812d99f9cfd2062d8d7d6798b12f7bd",
+                  "bytes": 96458643,
+                  "tier2_mirror": true
+                }
+              ]
+            },
+            {
+              "id": "engine-strata-windows-amd64",
+              "platform": "windows/amd64",
+              "variant": "Windows x64",
+              "backend": "cuda",
+              "acquire_mode": "managed_setup",
+              "auto_install": true,
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-feed.json",
+              "artifacts": [
+                {
+                  "id": "engine-strata-windows-amd64",
+                  "family": "strata",
+                  "release_id": "strata-v0.2.26",
+                  "platform": "windows/amd64",
+                  "role": "engine",
+                  "label": "Strata Terminal",
+                  "version": "v0.2.26",
+                  "filename": "strata-control-0.1.74.1-windows-x86_64.zip",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-control-0.1.74.1-windows-x86_64.zip",
+                  "sha256": "ffc4848e65bacccc64487d9a1e0db330e5406edf2dfc8371828b916585f8cc68",
+                  "bytes": 63424306,
+                  "tier2_mirror": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "ninfer": {
+      "id": "ninfer",
+      "name": "NInfer",
+      "model_format": "ninfer",
+      "homepage_url": "https://github.com/kvmem/kvmem",
+      "releases_url": "https://github.com/kvmem/kvmem/releases",
+      "releases": [
+        {
+          "track": "ninfer",
+          "id": "ninfer-0.19.ninfer1",
+          "version": "0.19.ninfer1",
+          "revision": "v0.19.1",
+          "distribution": "KVMem",
+          "channel": "stable",
+          "recommended": true,
+          "release_url": "https://github.com/kvmem/kvmem/releases/tag/v0.19.1",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "github_release",
+            "repo": "kvmem/kvmem",
+            "allow_prerelease": true
+          },
+          "verification": {
+            "status": "baseline_pinned",
+            "verified_at": "2026-12-22T03:00:00Z",
+            "required_targets": ["windows/amd64:cuda"],
+            "attestations": []
+          },
+          "builds": [
+            {
+              "id": "engine-ninfer-win-cuda-rtx40-x64",
+              "platform": "windows/amd64",
+              "variant": "CUDA 13.2 · RTX 40 (sm_89)",
+              "backend": "cuda",
+              "gpu_series": "40",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "NInfer 0.19.ninfer1 · RTX 40 (CUDA 13.2)",
+              "artifacts": [
+                {
+                  "id": "engine-ninfer-win-cuda-rtx40-x64",
+                  "family": "ninfer",
+                  "release_id": "ninfer-0.19.ninfer1",
+                  "platform": "windows/amd64",
+                  "role": "engine",
+                  "label": "ninfer-kvmem-server (RTX 40)",
+                  "version": "0.19.ninfer1",
+                  "filename": "kvmem-v0.19.1-windows-x64-nvidia-40-unified.zip",
+                  "url": "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-40-unified.zip",
+                  "sha256": "9af7f0e7c51a77c452b66e176d9ae50a7a5c13f1bafc3dd242fb86395a796ecd",
+                  "bytes": 1163191191,
+                  "tier2_mirror": false
+                }
+              ]
+            },
+            {
+              "id": "engine-ninfer-win-cuda-rtx50-x64",
+              "platform": "windows/amd64",
+              "variant": "CUDA 13.2 · RTX 50 (sm_120)",
+              "backend": "cuda",
+              "gpu_series": "50",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "NInfer 0.19.ninfer1 · RTX 50 (CUDA 13.2)",
+              "artifacts": [
+                {
+                  "id": "engine-ninfer-win-cuda-rtx50-x64",
+                  "family": "ninfer",
+                  "release_id": "ninfer-0.19.ninfer1",
+                  "platform": "windows/amd64",
+                  "role": "engine",
+                  "label": "ninfer-kvmem-server (RTX 50)",
+                  "version": "0.19.ninfer1",
+                  "filename": "kvmem-v0.19.1-windows-x64-nvidia-50-unified.zip",
+                  "url": "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-50-unified.zip",
+                  "sha256": "822b18bd904e3b04a015c56cc0ca4aaef04499e3e801548dd9cd9e2656528854",
+                  "bytes": 1069379363,
+                  "tier2_mirror": false
+                }
+              ]
+            },
+            {
+              "id": "engine-ninfer-win-cuda-rtx30-x64",
+              "platform": "windows/amd64",
+              "variant": "CUDA 13.2 · RTX 30 (sm_86)",
+              "backend": "cuda",
+              "gpu_series": "30",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "NInfer 0.19.ninfer1 · RTX 30 (CUDA 13.2)",
+              "artifacts": [
+                {
+                  "id": "engine-ninfer-win-cuda-rtx30-x64",
+                  "family": "ninfer",
+                  "release_id": "ninfer-0.19.ninfer1",
+                  "platform": "windows/amd64",
+                  "role": "engine",
+                  "label": "ninfer-kvmem-server (RTX 30)",
+                  "version": "0.19.ninfer1",
+                  "filename": "kvmem-v0.19.1-windows-x64-nvidia-30-unified.zip",
+                  "url": "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-30-unified.zip",
+                  "sha256": "9dbfdcf1e893cd60ba05a7f8b5a60522a472c1a2a5772bcbcfcf6a2650c0ea9c",
+                  "bytes": 1169737483,
+                  "tier2_mirror": false
+                }
+              ]
+            },
+            {
+              "id": "engine-ninfer-win-cuda-rtx20-x64",
+              "platform": "windows/amd64",
+              "variant": "CUDA 13.2 · RTX 20 (sm_75)",
+              "backend": "cuda",
+              "gpu_series": "20",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "NInfer 0.19.ninfer1 · RTX 20 (CUDA 13.2)",
+              "artifacts": [
+                {
+                  "id": "engine-ninfer-win-cuda-rtx20-x64",
+                  "family": "ninfer",
+                  "release_id": "ninfer-0.19.ninfer1",
+                  "platform": "windows/amd64",
+                  "role": "engine",
+                  "label": "ninfer-kvmem-server (RTX 20)",
+                  "version": "0.19.ninfer1",
+                  "filename": "kvmem-v0.19.1-windows-x64-nvidia-20-unified.zip",
+                  "url": "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-20-unified.zip",
+                  "sha256": "98afb7e9d851cda935b440a9d2a9bbf74cdedc5754ce01aee358187447f46f20",
+                  "bytes": 1359916065,
+                  "tier2_mirror": false
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

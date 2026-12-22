@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/internal/enginecatalog"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/inferyard"
@@ -40,6 +41,7 @@ type (
 		Task                           DownloadTask
 		cancel                         context.CancelFunc
 		tokenEnv, retryOf, dataDir     string
+		expectedSHA256                 string
 		resume, commitSealed           bool
 		polystrata                     *PolystrataSetupRequest
 		polystrataModel, followUpModel *PolystrataModelRequest
@@ -449,7 +451,7 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		s.mu.Unlock()
 		return DownloadTask{}, apiErr
 	}
-	task, strata, ps, psModel, followUp, tokenEnv, replaced := clone(orig.Task), clone(orig.strata), clone(orig.polystrata), clone(orig.polystrataModel), clone(orig.followUpModel), orig.tokenEnv, orig.replacedEngine
+	task, strata, ps, psModel, followUp, tokenEnv, expectedSHA, replaced := clone(orig.Task), clone(orig.strata), clone(orig.polystrata), clone(orig.polystrataModel), clone(orig.followUpModel), orig.tokenEnv, orig.expectedSHA256, orig.replacedEngine
 	retry := &downloadRetrySpec{retryOf: taskID, prevOutName: task.OutName, prevOutDir: task.OutDir, displayName: task.DisplayName, totalBytes: task.TotalBytes, dataDir: orig.dataDir, modelSource: strings.TrimSpace(task.ModelSource)}
 	s.mu.Unlock()
 	switch task.Kind {
@@ -470,9 +472,9 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		if managedReq, ok := managedEngineRequestFromTask(task); ok {
 			return s.createManagedEngineInstallWithRetry(s.ctx, managedReq, retry)
 		}
-		return s.startTransferDownload("engine", task.SourceUrl, "", "", "", task.DisplayName, "", 0, replaced, retry, s.downloadEngine)
+		return s.startTransferDownload("engine", task.SourceUrl, "", "", "", task.DisplayName, "", 0, expectedSHA, replaced, retry, s.downloadEngine)
 	default:
-		return s.startTransferDownload("model", task.SourceUrl, task.RequestedSourceUrl, "", "", "", tokenEnv, 0, nil, retry, s.download)
+		return s.startTransferDownload("model", task.SourceUrl, task.RequestedSourceUrl, "", "", "", tokenEnv, 0, "", nil, retry, s.download)
 	}
 }
 func (s *Service) Downloads() []DownloadTask {
@@ -511,15 +513,15 @@ func (s *Service) CreateModelDownload(r CreateDownloadRequest, tok string) (Down
 	return s.createModelDownload(r, "", tok)
 }
 func (s *Service) createModelDownload(r CreateDownloadRequest, reqSrc, tok string) (DownloadTask, *ApiError) {
-	return s.startTransferDownload("model", r.SourceUrl, reqSrc, r.OutName, "", "", tok, 0, nil, nil, s.download)
+	return s.startTransferDownload("model", r.SourceUrl, reqSrc, r.OutName, "", "", tok, 0, "", nil, nil, s.download)
 }
 func (s *Service) CreateEngineDownload(src, out string) (DownloadTask, *ApiError) {
-	return s.createEngineDownloadTask(src, out, "", "", 0, nil)
+	return s.createEngineDownloadTask(src, out, "", "", 0, "", nil)
 }
-func (s *Service) createEngineDownloadTask(src, out, base, name string, bytes int64, rep *replacedEngineTarget) (DownloadTask, *ApiError) {
-	return s.startTransferDownload("engine", src, "", out, base, name, "", bytes, rep, nil, s.downloadEngine)
+func (s *Service) createEngineDownloadTask(src, out, base, name string, bytes int64, expectedSHA256 string, rep *replacedEngineTarget) (DownloadTask, *ApiError) {
+	return s.startTransferDownload("engine", src, "", out, base, name, "", bytes, expectedSHA256, rep, nil, s.downloadEngine)
 }
-func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, preferredBase, displayName, tokenEnv string, knownBytes int64, replaced *replacedEngineTarget, retry *downloadRetrySpec, run func(context.Context, *downloadEntry)) (DownloadTask, *ApiError) {
+func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, preferredBase, displayName, tokenEnv string, knownBytes int64, expectedSHA256 string, replaced *replacedEngineTarget, retry *downloadRetrySpec, run func(context.Context, *downloadEntry)) (DownloadTask, *ApiError) {
 	if (reqOutName != "" && !ValidDownloadName(reqOutName)) || (kind == "engine" && !validEngineSource(sourceURL)) || (kind == "model" && ((!validSource(sourceURL) && !validDirectorySource(sourceURL)) || (tokenEnv != "" && !envName.MatchString(tokenEnv)))) {
 		return DownloadTask{}, Err("invalid_request")
 	}
@@ -548,7 +550,7 @@ func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, 
 	}
 	totalBytes = cmp.Or(totalBytes, pick(knownBytes > 0, ptr(knownBytes), (*int64)(nil)))
 	ctx, cancel := context.WithCancel(s.ctx)
-	d := &downloadEntry{Task: DownloadTask{Kind: kind, DisplayName: cmp.Or(strings.TrimSpace(displayName), ResolveDownloadDisplayName(kind, sourceURL)), TaskId: uuid(), State: "downloading", SourceUrl: sourceURL, RequestedSourceUrl: reqSource, OutName: outName, OutDir: dir, DownloadedBytes: partBytes, TotalBytes: totalBytes, StartedAt: now(), ProgressReason: pick(kind == "engine" && partBytes == 0, ptr("engine_transfer_progress_unavailable"), (*string)(nil))}, cancel: cancel, tokenEnv: tokenEnv, resume: resume, retryOf: retryOf, replacedEngine: replaced}
+	d := &downloadEntry{Task: DownloadTask{Kind: kind, DisplayName: cmp.Or(strings.TrimSpace(displayName), ResolveDownloadDisplayName(kind, sourceURL)), TaskId: uuid(), State: "downloading", SourceUrl: sourceURL, RequestedSourceUrl: reqSource, OutName: outName, OutDir: dir, DownloadedBytes: partBytes, TotalBytes: totalBytes, StartedAt: now(), ProgressReason: pick(kind == "engine" && partBytes == 0, ptr("engine_transfer_progress_unavailable"), (*string)(nil))}, cancel: cancel, tokenEnv: tokenEnv, expectedSHA256: strings.TrimSpace(expectedSHA256), resume: resume, retryOf: retryOf, replacedEngine: replaced}
 	snap := s.registerDownloadLocked(d)
 	go run(ctx, d)
 	return snap, nil
@@ -625,18 +627,38 @@ func (s *Service) download(ctx context.Context, d *downloadEntry) {
 		}
 	}
 }
+func resolveEnginePrepareOptions(sourceURL, expectedSHA256 string) (sha256Hex, profile string, runtimes []provisioning.RuntimeSourceSpec) {
+	sha256Hex = strings.TrimSpace(expectedSHA256)
+	cat := enginecatalog.Active()
+	if _, _, build, ok := cat.BuildByURL(sourceURL); ok {
+		if art, hasArt := build.PrimaryArtifact(); hasArt {
+			sha256Hex = cmp.Or(strings.TrimSpace(art.SHA256), sha256Hex)
+		}
+		profile = strings.TrimSpace(build.Profile)
+		for _, rt := range cat.RuntimesForBuild(build) {
+			runtimes = append(runtimes, provisioning.RuntimeSourceSpec{URL: rt.URL, ExpectedSHA256: rt.SHA256})
+		}
+		return sha256Hex, profile, runtimes
+	}
+	if art, ok := cat.ArtifactByURL(sourceURL); ok {
+		sha256Hex = cmp.Or(strings.TrimSpace(art.SHA256), sha256Hex)
+	}
+	if entry, ok := CatalogEntryByURL(sourceURL); ok {
+		sha256Hex = cmp.Or(sha256Hex, strings.TrimSpace(entry.SHA256))
+		profile = cmp.Or(profile, strings.TrimSpace(entry.Profile))
+		for _, rt := range entry.AllRuntimeArchives() {
+			runtimes = append(runtimes, provisioning.RuntimeSourceSpec{URL: rt.URL, ExpectedSHA256: rt.SHA256})
+		}
+	}
+	return sha256Hex, profile, runtimes
+}
 func (s *Service) downloadEngine(ctx context.Context, d *downloadEntry) {
 	defer d.cancel()
 	if d.Task.ProgressReason != nil {
 		s.Bus.Publish("download.progress", map[string]any{"task_id": d.Task.TaskId, "downloaded_bytes": nil, "bytes_per_second": nil, "total_bytes": d.Task.TotalBytes, "progress_reason": d.Task.ProgressReason, "utc": now()})
 	}
 	opts := provisioning.EnginePrepareOptions{Source: d.Task.SourceUrl, OutDir: d.Task.OutDir, ProxyOrigin: s.downloadProxy(), Resume: d.resume, OnProgress: s.newTransferProgressCallback(d, nil)}
-	if entry, ok := CatalogEntryByURL(d.Task.SourceUrl); ok {
-		opts.ExpectedSHA256, opts.Profile = entry.SHA256, entry.Profile
-		for _, rt := range entry.AllRuntimeArchives() {
-			opts.RuntimeSources = append(opts.RuntimeSources, provisioning.RuntimeSourceSpec{URL: rt.URL, ExpectedSHA256: rt.SHA256})
-		}
-	}
+	opts.ExpectedSHA256, opts.Profile, opts.RuntimeSources = resolveEnginePrepareOptions(d.Task.SourceUrl, d.expectedSHA256)
 	details, prepErr := runTrackedExec(s, ctx, func(c context.Context) (map[string]any, error) { return prepareEngine(c, opts) })
 	var pd struct {
 		Engine, Sha256 string

@@ -1,0 +1,195 @@
+name: Engine Integration Gate
+
+on:
+  pull_request:
+    paths:
+      - "engines/verified.json"
+      - "schemas/engine_verified.schema.json"
+      - "tools/engine_gate/**"
+      - "tools/test_engine_gate*.py"
+      - ".github/workflows/engine-gate.yml"
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: Engine family to test on Linux CPU runner (default llama-cpp)
+        type: string
+        default: "llama-cpp"
+      manifest:
+        description: Catalog manifest path to validate and test
+        type: string
+        default: "engines/verified.json"
+      run_discover:
+        description: Probe upstream candidate releases before running the gate
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  validate-and-unit:
+    name: Validate catalog schema, lint, unit tests, and PR attestation gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Setup mise toolchain
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+
+      - name: Cache uv (Ruff)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/uv
+          key: uv-tools-${{ runner.os }}-ruff-0.17.3
+          restore-keys: |
+            uv-tools-${{ runner.os }}-
+
+      - name: Verify schemas and verified engine catalog
+        shell: bash
+        run: |
+          mise exec -- go run ./cmd/export-schemas --check
+          mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
+
+      - name: Lint engine_gate Python package (Ruff)
+        shell: bash
+        run: >-
+          mise exec -- uvx ruff==0.17.3 check
+          --target-version py315
+          --line-length 100
+          --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE
+          tools/engine_gate tools/test_engine_gate.py tools/test_engine_gate_heal.py
+
+      - name: Run offline unit tests
+        shell: bash
+        run: mise exec -- python -m unittest -v tools/test_engine_gate.py tools/test_engine_gate_heal.py
+
+      - name: Verify PR upgrades to engines/verified.json carry valid attestations
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_BRANCH: ${{ github.base_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}"
+          mise exec -- python tools/engine_gate/promote.py \
+            --verify-manifest engines/verified.json \
+            --base-ref "origin/${BASE_BRANCH}"
+
+  cpu-integration-gate:
+    name: Linux CPU 5-stage integration gate (llama-cpp-upstream)
+    needs: validate-and-unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup mise toolchain
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+
+      - name: Cache SmolLM2-135M GGUF test model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /tmp/inferyard-gate-cache/gguf
+          key: engine-gate-gguf-smollm2-135m-q4km-v1
+
+      - name: Discover upstream candidates (optional dispatch)
+        if: github.event_name == 'workflow_dispatch' && inputs.run_discover == true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mise exec -- python tools/engine_gate/discover.py \
+            --base "${{ inputs.manifest || 'engines/verified.json' }}" \
+            --out-candidate /tmp/candidate-verified.json \
+            --out-diff /tmp/attestations/candidate-diff.json \
+            --track llama-cpp-upstream \
+            --no-download-hash
+
+      - name: Run 5-stage isolated CPU integration gate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENGINE: ${{ inputs.engine || 'llama-cpp' }}
+          INPUT_MANIFEST: ${{ inputs.manifest || 'engines/verified.json' }}
+          RUN_DISCOVER: ${{ inputs.run_discover || false }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/attestations
+          manifest_arg="${INPUT_MANIFEST}"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${RUN_DISCOVER}" = "true" ]; then
+            manifest_arg="/tmp/candidate-verified.json"
+          fi
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_ENGINE}" != "llama-cpp" ]; then
+            mise exec -- python tools/engine_gate/runner.py \
+              --engine "${INPUT_ENGINE}" \
+              --manifest "${manifest_arg}" \
+              --cache-dir /tmp/inferyard-gate-cache \
+              --attestation-dir /tmp/attestations \
+              --diagnostics-dir /tmp/attestations/diagnostics \
+              --retries 1 \
+              --summary-json /tmp/attestations/summary.json
+          else
+            mise exec -- python tools/engine_gate/runner.py \
+              --track llama-cpp-upstream \
+              --manifest "${manifest_arg}" \
+              --cache-dir /tmp/inferyard-gate-cache \
+              --attestation-dir /tmp/attestations \
+              --diagnostics-dir /tmp/attestations/diagnostics \
+              --retries 1 \
+              --summary-json /tmp/attestations/summary.json
+          fi
+
+      - name: Build self-healing triage plan on failure
+        if: failure()
+        shell: bash
+        env:
+          INPUT_MANIFEST: ${{ inputs.manifest || 'engines/verified.json' }}
+        run: |
+          mise exec -- python tools/engine_gate/healer.py \
+            --base engines/verified.json \
+            --candidate "${INPUT_MANIFEST}" \
+            --attestations /tmp/attestations \
+            --diagnostics /tmp/attestations/diagnostics \
+            --out-json /tmp/attestations/heal-plan.json \
+            --out-md /tmp/attestations/heal-plan.md || true
+
+      - name: Upload attestation artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-attestations-linux-cpu
+          path: /tmp/attestations
+          if-no-files-found: warn

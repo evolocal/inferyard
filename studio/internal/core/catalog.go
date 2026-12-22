@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"inferyard/internal/catalog"
+	"inferyard/internal/enginecatalog"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
@@ -15,9 +16,7 @@ import (
 	"io"
 	"maps"
 	"math"
-	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -98,9 +97,9 @@ const (
 	CatalogEngine, CatalogModel                                                                                                     CatalogKind       = "engine", "model"
 	EngineAcquireDirect, EngineAcquireManagedSetup, EngineAcquireManagedVenv, EngineAcquireManualArchive, EngineAcquireExternalPage EngineAcquireMode = "direct_download", "managed_setup", "managed_venv", "manual_archive", "external_page"
 	ReleaseStable, ReleaseLatest, ReleasePreRelease, ReleaseSnapshot                                                                ReleaseChannel    = "stable", "latest", "prerelease", "snapshot"
-	catalogEngineBase, catalogEngineWindowsBase, catalogEngineUpstreamB12973Base                                                                      = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/", "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/", "https://github.com/ggml-org/llama.cpp/releases/download/b12973/"
-	StrataCatalogVersion, strataCatalogDownload                                                                                                       = "v0.2.26", "https://github.com/Niko1221/Strata/releases/download/v0.2.26/"
 )
+
+var StrataCatalogVersion = provisioning.StrataPinnedRelease
 
 var (
 	liveCatalogGen                                           atomic.Uint64
@@ -110,15 +109,7 @@ var (
 	cachedCatalogRaw                                         *catalog.RawCatalog
 	cachedEvidenceRaw                                        map[string][]catalog.RawEvidence
 	bundledBundleFileOnce                                    sync.Once
-	linuxCUDA128Cudart                                       = CatalogRuntimeArchive{"https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90", 954765}
-	linuxCUDA128Cublas                                       = CatalogRuntimeArchive{"https://files.pythonhosted.org/packages/8f/b0/343560086301700f0009f8155413771e775e6e2af5bb8d73e2b895c08159/nvidia_cublas_cu12-12.8.5.5-py3-none-manylinux_2_27_x86_64.whl", "9dfc0b26e565683cb15b7e273a0757ea4237948291036710a41e42207eba3e0b", 594346061}
-	winCUDA124Cudart                                         = CatalogRuntimeArchive{catalogEngineWindowsBase + "cudart-llama-bin-win-cuda-12.4-x64.zip", "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6", 391443627}
-	strataPinnedTerminals                                    = map[string]EngineArtifact{
-		"darwin/arm64":  {Role: "engine", Version: StrataCatalogVersion, Filename: "strata-control-0.1.74-macos-arm64.tar.gz", Bytes: 43619808, SHA256: "2af3bf02d75b07cbc6f9ec0cea8fac41ffafb486ee0f50b91d7567affb8b1bc9"},
-		"linux/amd64":   {Role: "engine", Version: StrataCatalogVersion, Filename: "strata-control-0.1.74.1-linux-x86_64.tar.gz", Bytes: 96458643, SHA256: "62de4006570bc270df2aae22432e78506812d99f9cfd2062d8d7d6798b12f7bd"},
-		"windows/amd64": {Role: "engine", Version: StrataCatalogVersion, Filename: "strata-control-0.1.74.1-windows-x86_64.zip", Bytes: 63424306, SHA256: "ffc4848e65bacccc64487d9a1e0db330e5406edf2dfc8371828b916585f8cc68"},
-	}
-	evidenceEngineRules = []struct {
+	evidenceEngineRules                                      = []struct {
 		key, display                 string
 		tokens, binaryOnly, textOnly []string
 	}{
@@ -236,36 +227,69 @@ func DefaultModelURL() string {
 }
 
 func catalogEngineEntries() []CatalogEntry {
-	linuxCUDA, tr := []CatalogRuntimeArchive{linuxCUDA128Cudart, linuxCUDA128Cublas}, l10n.TR
-	linuxCUDANote, linuxManual, manualReg, cudaPrep, pyVenv, ninferNote := tr("core.catalog.engine.linux_cuda.note"), tr("core.catalog.reason.linux_manual_engine"), tr("core.catalog.reason.manual_engine_register"), tr("core.catalog.reason.cuda_runtime_prepare"), tr("core.catalog.reason.python_wheel_venv"), tr("core.catalog.engine.ninfer_win_cuda.note")
-	const b12232, b10743, b12973 = "prism-b12232-f702476", "prism-b10743-adfffbe", "b12973-59b716523"
+	cat, tr := enginecatalog.Active(), l10n.TR
+	linuxCUDANote, winCUDANote, linuxManual, manualReg, cudaPrep, pyVenv, ninferNote := tr("core.catalog.engine.linux_cuda.note"), tr("core.catalog.engine.win_cuda.note"), tr("core.catalog.reason.linux_manual_engine"), tr("core.catalog.reason.manual_engine_register"), tr("core.catalog.reason.cuda_runtime_prepare"), tr("core.catalog.reason.python_wheel_venv"), tr("core.catalog.engine.ninfer_win_cuda.note")
 	ce := func(id, title, fam, u string, bytes int64, sha, rev, plat, reason string) CatalogEntry {
 		return CatalogEntry{ID: id, Kind: CatalogEngine, Title: title, Family: fam, URL: u, Bytes: bytes, SHA256: sha, Revision: rev, Platform: plat, Reason: reason}
 	}
-	entries := []CatalogEntry{
-		ce("engine-macos-arm64", "llama-server", "llama-cpp", catalogEngineBase+"llama-prism-b12232-f702476-bin-macos-arm64.tar.gz", 13217281, "d39332891793dfcaf690ed86a783bd3eda30c5a855c453c179a197236243e19d", b12232, "darwin/arm64", ""), ce("engine-macos-x64", "llama-server", "llama-cpp", catalogEngineBase+"llama-prism-b12232-f702476-bin-macos-x64.tar.gz", 12636129, "cd690318a3cc0418f723ceb31d162307835433d028cac371aaebebf16a2d9a58", b12232, "darwin/amd64", ""),
-		ce("engine-linux-x64", "llama-server", "llama-cpp", catalogEngineBase+"llama-prism-b12232-f702476-bin-ubuntu-x64.tar.gz", 19834002, "c768a086d35baebcd836c68d4eeecf12c5221b6c6123aeed3c8d9b15e9dedbea", b12232, "linux/amd64", ""), ce("engine-linux-arm64", "llama-server", "llama-cpp", catalogEngineBase+"llama-prism-b12232-f702476-bin-ubuntu-arm64.tar.gz", 15091998, "fd96b0a238c8efe51abfe1f27d025d83db80583761efa860c2ac3faab5f0b3de", b12232, "linux/arm64", linuxManual),
-		{ID: "engine-linux-cuda-x64", Kind: CatalogEngine, Title: "llama-server · CUDA 12.8", Family: "llama-cpp", URL: catalogEngineBase + "llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz", Bytes: 227998718, SHA256: "5aeef1a6c543765a488920a771c4cde0931b95f4cb52dfa9aa3c7e0e106d329f", RuntimeArchives: linuxCUDA, Revision: b12232, Platform: "linux/amd64", Note: linuxCUDANote},
-		{ID: "engine-windows-x64", Kind: CatalogEngine, Title: "llama-server", Family: "llama-cpp", URL: catalogEngineWindowsBase + "llama-prism-b10743-adfffbe-bin-win-cpu-x64.zip", Bytes: 19441568, SHA256: "d0b3016c9cc4bc1385de68be034adee570277ba952dd94292ba3888b7f18cc44", Profile: "prism-b10743-adfffbe-win-cpu-x64", Revision: b10743, Platform: "windows/amd64"},
-		{ID: "engine-windows-cuda-x64", Kind: CatalogEngine, Title: "llama-server · CUDA 12.4", Family: "llama-cpp", URL: catalogEngineWindowsBase + "llama-prism-b10743-adfffbe-bin-win-cuda-12.4-x64.zip", Bytes: 257322810, SHA256: "1b849f713bee42fda258de83770cd422e8f48dd631ce370eb0641f6458c69d87", Profile: "prism-b10743-adfffbe-win-cuda-12.4-x64", RuntimeURL: winCUDA124Cudart.URL, RuntimeBytes: winCUDA124Cudart.Bytes, RuntimeSHA256: winCUDA124Cudart.SHA256, Revision: b10743, Platform: "windows/amd64", Note: tr("core.catalog.engine.win_cuda.note")},
-		ce("runtime-windows-cuda-cudart", tr("core.catalog.runtime.win_cuda.title"), "llama-cpp", winCUDA124Cudart.URL, winCUDA124Cudart.Bytes, winCUDA124Cudart.SHA256, b10743, "windows/amd64", cudaPrep),
-		ce("engine-upstream-b12973-macos-arm64", "llama-server · b12973", "llama-cpp", catalogEngineUpstreamB12973Base+"llama-b12973-bin-macos-arm64.tar.gz", 17065928, "532a020383a8f6a6431a5ea84bf8c65e5cfa8e6be6a89d1f6ef40d5a283b366e", b12973, "darwin/arm64", ""), ce("engine-upstream-b12973-macos-x64", "llama-server · b12973", "llama-cpp", catalogEngineUpstreamB12973Base+"llama-b12973-bin-macos-x64.tar.gz", 12778121, "2a80b40f2e5aab0fea20d3bd06e9ab3cae88188d15dcc2d5957609b08b2365b3", b12973, "darwin/amd64", manualReg),
-		ce("engine-upstream-b12973-linux-x64", "llama-server · b12973", "llama-cpp", catalogEngineUpstreamB12973Base+"llama-b12973-bin-ubuntu-x64.tar.gz", 23770836, "ab43171d0d7abe93d89c5eb87f4e0979ed1f576a151e60ffda3562d6fd347b04", b12973, "linux/amd64", ""), ce("engine-upstream-b12973-linux-arm64", "llama-server · b12973", "llama-cpp", catalogEngineUpstreamB12973Base+"llama-b12973-bin-ubuntu-arm64.tar.gz", 19311484, "465f5a667489d0f5505cafe40157e19b85d41cc1850cf3cac4d8e5189933d265", b12973, "linux/arm64", linuxManual),
-		{ID: "engine-upstream-b12973-linux-cuda-x64", Kind: CatalogEngine, Title: "llama-server · b12973 · CUDA 12.8", Family: "llama-cpp", URL: catalogEngineUpstreamB12973Base + "llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz", Bytes: 229761544, SHA256: "82b3f9079add7d141315bb194bd8b2e875b8c00f1960f9e16227be2a38733f36", RuntimeArchives: linuxCUDA, Revision: b12973, Platform: "linux/amd64", Note: linuxCUDANote},
-		ce("engine-upstream-b12973-win-x64", "llama-server · b12973", "llama-cpp", catalogEngineUpstreamB12973Base+"llama-b12973-bin-win-cpu-x64.zip", 25598826, "617e10f8d9ad0029660fa2507c330e2141f98fb29c8712af6f4e4af7a2b3785f", b12973, "windows/amd64", manualReg),
-		ce("runtime-linux-cuda-cudart", tr("core.catalog.runtime.linux_cuda_cudart.title"), "llama-cpp", linuxCUDA128Cudart.URL, linuxCUDA128Cudart.Bytes, linuxCUDA128Cudart.SHA256, "12.8.90", "linux/amd64", cudaPrep), ce("runtime-linux-cuda-cublas", tr("core.catalog.runtime.linux_cuda_cublas.title"), "llama-cpp", linuxCUDA128Cublas.URL, linuxCUDA128Cublas.Bytes, linuxCUDA128Cublas.SHA256, "12.8.5.5", "linux/amd64", cudaPrep),
-		ce("engine-mlx-lm", "mlx-lm "+provisioning.MLXLMVersion, "mlx-lm", provisioning.MLXLMWheelURL, provisioning.MLXLMWheelBytes, provisioning.MLXLMWheelSHA256, provisioning.MLXLMVersion, "darwin/arm64", pyVenv), ce("runtime-mlx", "mlx "+provisioning.MLXRuntimeVersion, "mlx-lm", provisioning.MLXRuntimeWheelURL, provisioning.MLXRuntimeWheelBytes, provisioning.MLXRuntimeWheelSHA256, provisioning.MLXRuntimeVersion, "darwin/arm64", pyVenv),
-		ce("runtime-mlx-vlm", "mlx-vlm "+provisioning.MLXVLMVersion, "mlx-lm", provisioning.MLXVLMWheelURL, provisioning.MLXVLMWheelBytes, provisioning.MLXVLMWheelSHA256, provisioning.MLXVLMVersion, "darwin/arm64", pyVenv), ce("engine-vllm", "vLLM "+provisioning.VLLMVersion+" (CPU)", "vllm", provisioning.VLLMDarwinWheelURL, provisioning.VLLMDarwinWheelBytes, provisioning.VLLMDarwinWheelSHA256, "v"+provisioning.VLLMVersion, "darwin/arm64", pyVenv),
-		ce("engine-vllm-metal", "vllm-metal "+provisioning.VLLMVersion, "vllm", provisioning.VLLMMetalWheelURL, provisioning.VLLMMetalWheelBytes, provisioning.VLLMMetalWheelSHA256, "v"+provisioning.VLLMVersion, "darwin/arm64", pyVenv), ce("engine-omlx", "oMLX "+provisioning.OMLXVersion, "omlx", provisioning.OMLXWheelURL, provisioning.OMLXWheelBytes, provisioning.OMLXWheelSHA256, provisioning.OMLXVersion, "darwin/arm64", pyVenv),
-		ce("engine-polystrata", "PolyStrata v0.2.20-poly.5", "polystrata", polystrataDefaultSourceURL, polystrataDefaultSourceBytes, polystrataDefaultSourceSHA256, "v0.2.20-poly.5", "any", tr("core.catalog.reason.polystrata_managed")),
+	var entries []CatalogEntry
+	if fam, ok := cat.Family("llama-cpp"); ok {
+		for _, rel := range fam.Releases {
+			for _, b := range rel.Builds {
+				art, hasArt := b.PrimaryArtifact()
+				if !hasArt {
+					continue
+				}
+				reason := ""
+				if b.AcquireMode == "manual_archive" {
+					reason = pickStr(b.Platform == "linux/arm64", linuxManual, manualReg)
+				}
+				e := ce(b.ID, cmp.Or(b.Title, "llama-server"), fam.ID, art.URL, art.Bytes, art.SHA256, rel.Revision, b.Platform, reason)
+				e.Profile = b.Profile
+				rts := cat.RuntimesForBuild(b)
+				if len(rts) == 1 && b.Platform == "windows/amd64" {
+					e.RuntimeURL, e.RuntimeBytes, e.RuntimeSHA256, e.Note = rts[0].URL, rts[0].Bytes, rts[0].SHA256, winCUDANote
+				} else if len(rts) > 0 {
+					for _, rt := range rts {
+						e.RuntimeArchives = append(e.RuntimeArchives, CatalogRuntimeArchive{URL: rt.URL, SHA256: rt.SHA256, Bytes: rt.Bytes})
+					}
+					e.Note = linuxCUDANote
+				}
+				entries = append(entries, e)
+			}
+		}
 	}
-	for _, g := range []struct {
-		s, h string
-		b    int64
-	}{{"40", "9af7f0e7c51a77c452b66e176d9ae50a7a5c13f1bafc3dd242fb86395a796ecd", 1163191191}, {"50", "822b18bd904e3b04a015c56cc0ca4aaef04499e3e801548dd9cd9e2656528854", 1069379363}, {"30", "9dbfdcf1e893cd60ba05a7f8b5a60522a472c1a2a5772bcbcfcf6a2650c0ea9c", 1169737483}, {"20", "98afb7e9d851cda935b440a9d2a9bbf74cdedc5754ce01aee358187447f46f20", 1359916065}} {
-		e := ce("engine-ninfer-win-cuda-rtx"+g.s+"-x64", "NInfer 0.19.ninfer1 · RTX "+g.s+" (CUDA 13.2)", "ninfer", "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-"+g.s+"-unified.zip", g.b, g.h, "0.19.ninfer1", "windows/amd64", "")
-		e.Note = ninferNote
-		entries = append(entries, e)
+	for _, rtRef := range []struct{ key, titleKey string }{
+		{"windows-cuda-12.4-cudart", "core.catalog.runtime.win_cuda.title"},
+		{"linux-cuda-12.8-cudart", "core.catalog.runtime.linux_cuda_cudart.title"},
+		{"linux-cuda-12.8-cublas", "core.catalog.runtime.linux_cuda_cublas.title"},
+	} {
+		if rt, ok := cat.Runtime(rtRef.key); ok {
+			entries = append(entries, ce(rt.ID, tr(rtRef.titleKey), rt.Family, rt.URL, rt.Bytes, rt.SHA256, rt.Version, rt.Platform, cudaPrep))
+		}
+	}
+	for _, famID := range []string{"mlx-lm", "vllm", "omlx"} {
+		if _, rel, ok := cat.Track(famID); ok {
+			if b, found := rel.FindBuild("darwin/arm64", ""); found {
+				for _, a := range b.Artifacts {
+					title := strings.TrimSpace(cmp.Or(a.Label, a.ID) + " " + cmp.Or(a.Version, rel.Version))
+					entries = append(entries, ce(a.ID, title, famID, a.URL, a.Bytes, a.SHA256, cmp.Or(a.Version, rel.Version), a.Platform, pyVenv))
+				}
+			}
+		}
+	}
+	if _, psRel, ok := cat.Track("polystrata"); ok && psRel.Source != nil {
+		s := psRel.Source
+		entries = append(entries, ce(s.ID, cmp.Or(s.Label, "PolyStrata "+psRel.Version), "polystrata", s.URL, s.Bytes, s.SHA256, psRel.Version, s.Platform, tr("core.catalog.reason.polystrata_managed")))
+	}
+	if _, nRel, ok := cat.Track("ninfer"); ok {
+		for _, b := range nRel.Builds {
+			if art, hasArt := b.PrimaryArtifact(); hasArt {
+				e := ce(b.ID, cmp.Or(b.Title, "NInfer "+nRel.Version), "ninfer", art.URL, art.Bytes, art.SHA256, nRel.Version, b.Platform, "")
+				e.Note = ninferNote
+				entries = append(entries, e)
+			}
+		}
 	}
 	return entries
 }
@@ -375,23 +399,9 @@ func EngineFamilyHomepageURL(family, name, ver, dist string) string {
 }
 
 func DefaultEngineCatalog() *EngineCatalogRegistry {
-	entryByID := map[string]CatalogEntry{}
-	for _, e := range catalogEngineEntries() {
-		entryByID[e.ID] = e
-	}
-	urlFile := func(raw string) string {
-		if u, err := url.Parse(raw); err == nil && u.Path != "" && path.Base(u.Path) != "." && path.Base(u.Path) != "/" {
-			return path.Base(u.Path)
-		}
-		return ""
-	}
-	art := func(id, role, label, ver string) EngineArtifact {
-		e := entryByID[id]
-		return EngineArtifact{Role: role, Label: label, Version: cmp.Or(ver, e.Revision), Filename: urlFile(e.URL), URL: e.URL, Bytes: e.Bytes, SHA256: e.SHA256}
-	}
-	cBuild := func(id, variant string, mode EngineAcquireMode, label, ver, noteKey string, extra ...EngineArtifact) EnginePlatformBuild {
-		e := entryByID[id]
-		return EnginePlatformBuild{ID: id, Platform: e.Platform, Variant: variant, AcquireMode: mode, Profile: e.Profile, Artifacts: append([]EngineArtifact{art(id, "engine", cmp.Or(label, "llama-server"), ver)}, extra...), Note: pickStr(noteKey != "", l10n.TR(noteKey), "")}
+	cat := enginecatalog.Active()
+	toArt := func(a enginecatalog.Artifact) EngineArtifact {
+		return EngineArtifact{Role: a.Role, Label: cmp.Or(a.Label, a.ID), Version: a.Version, Filename: a.Filename, URL: a.URL, Bytes: a.Bytes, SHA256: a.SHA256}
 	}
 	rBuild := func(id, plat, variant, ver, relURL, cmd, noteKey string) EnginePlatformBuild {
 		return EnginePlatformBuild{ID: id, Platform: plat, Variant: variant, AcquireMode: EngineAcquireExternalPage, Artifacts: []EngineArtifact{{Role: "release_page", Label: l10n.TRf("core.engine_catalog.artifact.release_page", "version", ver), Version: ver, URL: relURL}}, InstallCommand: cmd, Note: pickStr(noteKey != "", l10n.TR(noteKey), "")}
@@ -402,59 +412,142 @@ func DefaultEngineCatalog() *EngineCatalogRegistry {
 		}
 		return out
 	}
-	linuxCUDA, psSrc := []EngineArtifact{art("runtime-linux-cuda-cudart", "runtime", "CUDA 12.8 (cudart)", "12.8.90"), art("runtime-linux-cuda-cublas", "runtime", "CUDA 12.8 (cuBLAS)", "12.8.5.5")}, art("engine-polystrata", "source", "PolyStrata v0.2.20-poly.5", "v0.2.20-poly.5")
-	var psBuilds, strataBuilds, ninferBuilds []EnginePlatformBuild
-	for _, r := range [][6]string{{"engine-polystrata-macos-arm64", "darwin/arm64", "Apple Silicon (Metal)", "./polystrata", "metal", "core.engine_catalog.note.polystrata_macos"}, {"engine-polystrata-win-x64", "windows/amd64", "NVIDIA CUDA", `.\polystrata`, "cuda", "core.engine_catalog.note.polystrata_win"}, {"engine-polystrata-linux-x64", "linux/amd64", "NVIDIA CUDA", "./polystrata", "cuda", "core.engine_catalog.note.polystrata_linux"}} {
-		arts, cmd := []EngineArtifact{psSrc}, "inferyard engine prepare-polystrata --engine-only --out "+r[3]+" --backend "+r[4]
-		if spec, ok := defaultPolystrataPrebuilt(r[1]); ok {
-			arts, cmd = append(arts, EngineArtifact{Role: "engine", Label: "PolyStrata (" + PlatformLabel(r[1]) + ")", Version: polystrataPinnedTag, Filename: spec.Filename, URL: spec.URL, Bytes: spec.Bytes, SHA256: spec.SHA256}), cmd+" --prebuilt-source "+spec.URL
+	const v100URL, b11146URL, manualNote, dlNote = "https://github.com/ggml-org/llama.cpp/releases/tag/v1.0.0", "https://github.com/ggml-org/llama.cpp/releases/tag/b11146", "core.engine_catalog.note.download_extract_register", "core.engine_catalog.note.download_and_extract_register"
+	venvNote := l10n.TR("core.engine_catalog.note.python_venv_register")
+	buildLlamaRelease := func(rel enginecatalog.EngineRelease, addWinCUDAExt bool) EngineRelease {
+		var builds []EnginePlatformBuild
+		for _, b := range rel.Builds {
+			arts := make([]EngineArtifact, 0, len(b.Artifacts)+len(b.RuntimeRefs))
+			for _, a := range b.Artifacts {
+				arts = append(arts, toArt(a))
+			}
+			for _, rt := range cat.RuntimesForBuild(b) {
+				arts = append(arts, toArt(rt))
+			}
+			noteKey := ""
+			if b.AcquireMode == "manual_archive" {
+				noteKey = manualNote
+			} else if b.Backend == "cuda" && b.Platform == "linux/amd64" {
+				noteKey = "core.engine_catalog.note.llama_linux_cuda"
+			} else if b.Backend == "cuda" && b.Platform == "windows/amd64" {
+				noteKey = "core.engine_catalog.note.llama_win_cuda"
+			}
+			builds = append(builds, EnginePlatformBuild{
+				ID: b.ID, Platform: b.Platform, Variant: b.Variant, Profile: b.Profile,
+				AcquireMode: EngineAcquireMode(b.AcquireMode), Artifacts: arts,
+				Note: pickStr(noteKey != "", l10n.TR(noteKey), ""),
+			})
 		}
-		psBuilds = append(psBuilds, EnginePlatformBuild{ID: r[0], Platform: r[1], Variant: r[2], AcquireMode: EngineAcquireManagedSetup, Artifacts: arts, InstallCommand: cmd, Note: l10n.TR(r[5])})
+		if addWinCUDAExt {
+			builds = append(builds, rBuild("llama-upstream-"+rel.Version+"-win-cuda-x64", "windows/amd64", "CUDA 12.4", rel.Version, rel.ReleaseURL, "", "core.engine_catalog.note.gpu_archive_register"))
+		}
+		return EngineRelease{ID: rel.ID, Version: rel.Version, Revision: rel.Revision, Distribution: rel.Distribution, Channel: ReleaseChannel(rel.Channel), Recommended: rel.Recommended, ReleaseURL: rel.ReleaseURL, Builds: builds}
 	}
-	for _, r := range [][3]string{{"darwin/arm64", "core.engine_catalog.variant.strata_macos", "core.engine_catalog.note.strata_macos"}, {"linux/amd64", "core.engine_catalog.variant.strata_linux", "core.engine_catalog.note.strata_linux"}, {"windows/amd64", "core.engine_catalog.variant.strata_windows", "core.engine_catalog.note.strata_win"}} {
-		a, ok := strataPinnedTerminals[r[0]]
-		a.Label, a.URL = l10n.TR("core.engine_catalog.artifact.strata_terminal"), strataCatalogDownload+a.Filename
-		strataBuilds = append(strataBuilds, EnginePlatformBuild{ID: "engine-strata-" + strings.ReplaceAll(r[0], "/", "-"), Platform: r[0], Variant: l10n.TR(r[1]), AcquireMode: EngineAcquireManagedSetup, Artifacts: pick(ok, []EngineArtifact{a, {Role: "update_feed", Label: l10n.TR("core.engine_catalog.artifact.strata_feed"), Version: StrataCatalogVersion, Filename: "strata-feed.json", URL: strataCatalogDownload + "strata-feed.json"}}, nil), InstallCommand: "inferyard engine prepare-strata --out ./strata", Note: l10n.TR(r[2])})
+	_, psRel := cat.MustTrack("polystrata")
+	var psBuilds []EnginePlatformBuild
+	psNoteByPlat := map[string][2]string{"darwin/arm64": {"./polystrata", "core.engine_catalog.note.polystrata_macos"}, "windows/amd64": {`.\polystrata`, "core.engine_catalog.note.polystrata_win"}, "linux/amd64": {"./polystrata", "core.engine_catalog.note.polystrata_linux"}}
+	for _, b := range psRel.Builds {
+		meta := psNoteByPlat[b.Platform]
+		arts := []EngineArtifact{}
+		if psRel.Source != nil {
+			arts = append(arts, toArt(*psRel.Source))
+		}
+		cmd := "inferyard engine prepare-polystrata --engine-only --out " + cmp.Or(meta[0], "./polystrata") + " --backend " + cmp.Or(b.Backend, "auto")
+		if pb, ok := b.PrimaryArtifact(); ok {
+			arts = append(arts, EngineArtifact{Role: "engine", Label: "PolyStrata (" + PlatformLabel(b.Platform) + ")", Version: psRel.Version, Filename: pb.Filename, URL: pb.URL, Bytes: pb.Bytes, SHA256: pb.SHA256})
+			cmd += " --prebuilt-source " + pb.URL
+		}
+		psBuilds = append(psBuilds, EnginePlatformBuild{ID: b.ID, Platform: b.Platform, Variant: b.Variant, AcquireMode: EngineAcquireManagedSetup, Artifacts: arts, InstallCommand: cmd, Note: pickStr(meta[1] != "", l10n.TR(meta[1]), "")})
 	}
-	for _, g := range [][2]string{{"40", "sm_89"}, {"50", "sm_120"}, {"30", "sm_86"}, {"20", "sm_75"}} {
-		ninferBuilds = append(ninferBuilds, cBuild("engine-ninfer-win-cuda-rtx"+g[0]+"-x64", "CUDA 13.2 · RTX "+g[0]+" ("+g[1]+")", EngineAcquireDirect, "ninfer-kvmem-server (RTX "+g[0]+")", "0.19.ninfer1", "core.engine_catalog.note.ninfer_win_cuda"))
+	_, strataRel := cat.MustTrack("strata")
+	strataLabels := map[string][2]string{"darwin/arm64": {"core.engine_catalog.variant.strata_macos", "core.engine_catalog.note.strata_macos"}, "linux/amd64": {"core.engine_catalog.variant.strata_linux", "core.engine_catalog.note.strata_linux"}, "windows/amd64": {"core.engine_catalog.variant.strata_windows", "core.engine_catalog.note.strata_win"}}
+	var strataBuilds []EnginePlatformBuild
+	for _, b := range strataRel.Builds {
+		lbl := strataLabels[b.Platform]
+		var arts []EngineArtifact
+		if a, ok := b.PrimaryArtifact(); ok {
+			ea := toArt(a)
+			ea.Label = l10n.TR("core.engine_catalog.artifact.strata_terminal")
+			feedURL := cmp.Or(b.FeedURL, strings.TrimRight(strataRel.FeedBaseURL, "/")+"/strata-feed.json")
+			arts = []EngineArtifact{ea, {Role: "update_feed", Label: l10n.TR("core.engine_catalog.artifact.strata_feed"), Version: strataRel.Version, Filename: "strata-feed.json", URL: feedURL}}
+		}
+		strataBuilds = append(strataBuilds, EnginePlatformBuild{ID: b.ID, Platform: b.Platform, Variant: pickStr(lbl[0] != "", l10n.TR(lbl[0]), b.Variant), AcquireMode: EngineAcquireManagedSetup, Artifacts: arts, InstallCommand: "inferyard engine prepare-strata --out ./strata", Note: pickStr(lbl[1] != "", l10n.TR(lbl[1]), "")})
 	}
-	const b12232, b10743, b12973URL, v100URL, b11146URL, vllmTag, manualNote, dlNote = "prism-b12232-f702476", "prism-b10743-adfffbe", "https://github.com/ggml-org/llama.cpp/releases/tag/b12973", "https://github.com/ggml-org/llama.cpp/releases/tag/v1.0.0", "https://github.com/ggml-org/llama.cpp/releases/tag/b11146", "https://github.com/vllm-project/vllm/releases/tag/v0.31.0", "core.engine_catalog.note.download_extract_register", "core.engine_catalog.note.download_and_extract_register"
-	winCUDA, extraMLX, omlxURL, vllmLinuxCmd := entryByID["engine-windows-cuda-x64"], provisioning.ManagedVenvInstallPackages("mlx-lm"), entryByID["engine-omlx"].URL, "uv venv ~/.venvs/vllm --python 3.12 && uv pip install --python ~/.venvs/vllm/bin/python vllm==0.31.0"
-	vllmRelArt, venvNote := []EngineArtifact{{Role: "release_page", Label: l10n.TRf("core.engine_catalog.artifact.release_page", "version", "vLLM v0.31.0"), Version: "v0.31.0", URL: vllmTag}}, l10n.TR("core.engine_catalog.note.python_venv_register")
+	_, ninferRel := cat.MustTrack("ninfer")
+	var ninferBuilds []EnginePlatformBuild
+	for _, b := range ninferRel.Builds {
+		var arts []EngineArtifact
+		for _, a := range b.Artifacts {
+			arts = append(arts, toArt(a))
+		}
+		ninferBuilds = append(ninferBuilds, EnginePlatformBuild{ID: b.ID, Platform: b.Platform, Variant: b.Variant, AcquireMode: EngineAcquireDirect, Artifacts: arts, Note: l10n.TR("core.engine_catalog.note.ninfer_win_cuda")})
+	}
+	_, upLlama := cat.MustTrack("llama-cpp-upstream")
+	_, prismLlama := cat.MustTrack("llama-cpp-prism")
+	_, prismWinLlama := cat.MustTrack("llama-cpp-prism-win")
+	_, mlxRel := cat.MustTrack("mlx-lm")
+	mlxBuild, _ := mlxRel.FindBuild("darwin/arm64", "")
+	mlxArts := make([]EngineArtifact, 0, len(mlxBuild.Artifacts))
+	mlxVerMap := map[string]string{}
+	for _, a := range mlxBuild.Artifacts {
+		ea := toArt(a)
+		ea.Role = pickStr(a.ID == "engine-mlx-lm", "engine", "runtime")
+		mlxArts = append(mlxArts, ea)
+		mlxVerMap[a.ID] = a.Version
+	}
+	extraMLX := provisioning.ManagedVenvInstallPackages("mlx-lm")
+	mlxPy := provisioning.DefaultManagedVenvPython
+	if mlxBuild.ManagedVenv != nil {
+		mlxPy = cmp.Or(mlxBuild.ManagedVenv.Python, mlxPy)
+	}
+	_, omlxRel := cat.MustTrack("omlx")
+	omlxBuild, _ := omlxRel.FindBuild("darwin/arm64", "")
+	omlxPrimary, _ := omlxBuild.PrimaryArtifact()
+	omlxArt := toArt(omlxPrimary)
+	omlxArt.Role = "engine"
+	_, vllmRel := cat.MustTrack("vllm")
+	vllmMac, _ := vllmRel.FindBuild("darwin/arm64", "metal")
+	vllmLinux, _ := vllmRel.FindBuild("linux/amd64", "cuda")
+	var vllmMacArts []EngineArtifact
+	for _, a := range vllmMac.Artifacts {
+		ea := toArt(a)
+		ea.Role = pickStr(a.ID == "engine-vllm", "engine", "plugin")
+		vllmMacArts = append(vllmMacArts, ea)
+	}
+	vllmLinuxCmd := "uv venv ~/.venvs/vllm --python 3.12 && uv pip install --python ~/.venvs/vllm/bin/python vllm==" + vllmRel.Version
+	vllmRelArt := []EngineArtifact{{Role: "release_page", Label: l10n.TRf("core.engine_catalog.artifact.release_page", "version", "vLLM v"+vllmRel.Version), Version: "v" + vllmRel.Version, URL: vllmRel.ReleaseURL}}
+	vllmLinuxPkgs := []string{"vllm==" + vllmRel.Version}
+	if vllmLinux.ManagedVenv != nil && len(vllmLinux.ManagedVenv.Packages) > 0 {
+		vllmLinuxPkgs = slices.Clone(vllmLinux.ManagedVenv.Packages)
+	}
 	fam := func(id, name, descKey, fmtName, home, rels string, releases ...EngineRelease) EngineCatalogProvider {
 		return StaticEngineProvider{EngineFamilyCatalog{ID: id, Name: name, Description: l10n.TR(descKey), ModelFormat: fmtName, HomepageURL: home, ReleasesURL: rels, SupportsWizard: true, Releases: releases}}
 	}
-	fam1 := func(id, name, descKey, fmtName, home, rels, relID, ver, rev, dist, relURL string, builds ...EnginePlatformBuild) EngineCatalogProvider {
-		return fam(id, name, descKey, fmtName, home, rels, EngineRelease{ID: relID, Version: ver, Revision: rev, Distribution: dist, Channel: ReleaseStable, Recommended: true, ReleaseURL: relURL, Builds: builds})
+	fam1 := func(id, name, descKey, fmtName, home, rels string, rel enginecatalog.EngineRelease, builds ...EnginePlatformBuild) EngineCatalogProvider {
+		return fam(id, name, descKey, fmtName, home, rels, EngineRelease{ID: rel.ID, Version: rel.Version, Revision: rel.Revision, Distribution: rel.Distribution, Channel: ReleaseChannel(rel.Channel), Recommended: rel.Recommended, ReleaseURL: rel.ReleaseURL, Builds: builds})
 	}
 	return NewEngineCatalogRegistry(
-		fam1("polystrata", "PolyStrata", "core.engine_catalog.description.polystrata", "gguf", "https://github.com/simplexai-labs/PolyStrata", "https://github.com/simplexai-labs/PolyStrata/releases", "polystrata-v0.2.20-poly.5", "v0.2.20-poly.5", "v0.2.20-poly.5", "simplexai-labs", "https://github.com/simplexai-labs/PolyStrata/releases/tag/v0.2.20-poly.5", psBuilds...),
-		fam1("strata", "Strata", "core.engine_catalog.description.strata", "strata", "https://github.com/Niko1221/Strata", "https://github.com/Niko1221/Strata/releases", "strata-v0.2.26", StrataCatalogVersion, StrataCatalogVersion, "Niko1221", "https://github.com/Niko1221/Strata/releases/tag/v0.2.26", strataBuilds...),
+		fam1("polystrata", "PolyStrata", "core.engine_catalog.description.polystrata", "gguf", "https://github.com/simplexai-labs/PolyStrata", "https://github.com/simplexai-labs/PolyStrata/releases", psRel, psBuilds...),
+		fam1("strata", "Strata", "core.engine_catalog.description.strata", "strata", "https://github.com/Niko1221/Strata", "https://github.com/Niko1221/Strata/releases", strataRel, strataBuilds...),
 		fam("llama-cpp", "llama.cpp", "core.engine_catalog.description.llama_cpp", "gguf", "https://github.com/ggml-org/llama.cpp", "https://github.com/ggml-org/llama.cpp/releases",
-			EngineRelease{ID: "llama-cpp-upstream-b12973", Version: "b12973", Revision: "b12973-59b716523", Distribution: "ggml-org", Channel: ReleaseSnapshot, Recommended: true, ReleaseURL: b12973URL, Builds: []EnginePlatformBuild{
-				cBuild("engine-upstream-b12973-macos-arm64", "Metal / CPU", EngineAcquireDirect, "", "b12973", ""), cBuild("engine-upstream-b12973-macos-x64", "CPU", EngineAcquireManualArchive, "", "b12973", manualNote),
-				cBuild("engine-upstream-b12973-linux-x64", "CPU", EngineAcquireDirect, "", "b12973", ""), cBuild("engine-upstream-b12973-linux-cuda-x64", "CUDA 12.8", EngineAcquireDirect, "llama-server (CUDA 12.8)", "b12973", "core.engine_catalog.note.llama_linux_cuda", linuxCUDA...),
-				cBuild("engine-upstream-b12973-linux-arm64", "CPU", EngineAcquireManualArchive, "", "b12973", manualNote), cBuild("engine-upstream-b12973-win-x64", "CPU", EngineAcquireManualArchive, "", "b12973", manualNote),
-				rBuild("llama-upstream-b12973-win-cuda-x64", "windows/amd64", "CUDA 12.4", "b12973", b12973URL, "", "core.engine_catalog.note.gpu_archive_register"),
-			}},
+			buildLlamaRelease(upLlama, true),
 			EngineRelease{ID: "llama-cpp-upstream-v1.0.0", Version: "v1.0.0", Revision: "v1.0.0", Distribution: "ggml-org", Channel: ReleaseStable, ReleaseURL: v100URL, Builds: rTable("llama-upstream-v1.0.0-", "v1.0.0", v100URL, [5]string{"brew install llama.cpp", "brew install llama.cpp", "irm https://llama.app/install.ps1 | iex", "curl -LsSf https://llama.app/install.sh | sh", "curl -LsSf https://llama.app/install.sh | sh"}, [5]string{"core.engine_catalog.note.homebrew_or_release_register", "core.engine_catalog.note.homebrew_or_release_register", "core.engine_catalog.note.script_or_release_register", "core.engine_catalog.note.script_or_release_register", ""})},
 			EngineRelease{ID: "llama-cpp-upstream-b11146", Version: "b11146", Revision: "b11146-7fe450e19", Distribution: "ggml-org", Channel: ReleaseSnapshot, ReleaseURL: b11146URL, Builds: rTable("llama-upstream-b11146-", "b11146", b11146URL, [5]string{}, [5]string{dlNote, dlNote, "core.engine_catalog.note.gpu_archive_register", dlNote, ""})},
-			EngineRelease{ID: "llama-cpp-prism-b12232", Version: b12232, Revision: b12232, Distribution: "PrismML", Channel: ReleaseStable, ReleaseURL: "https://github.com/PrismML-Eng/llama.cpp/releases/tag/" + b12232, Builds: []EnginePlatformBuild{
-				cBuild("engine-macos-arm64", "Metal / CPU", EngineAcquireDirect, "", b12232, ""), cBuild("engine-macos-x64", "CPU", EngineAcquireDirect, "", b12232, ""), cBuild("engine-linux-x64", "CPU", EngineAcquireDirect, "", b12232, ""),
-				cBuild("engine-linux-cuda-x64", "CUDA 12.8", EngineAcquireDirect, "llama-server (CUDA 12.8)", b12232, "core.engine_catalog.note.llama_linux_cuda", linuxCUDA...), cBuild("engine-linux-arm64", "CPU", EngineAcquireManualArchive, "", b12232, manualNote),
-			}},
-			EngineRelease{ID: "llama-cpp-prism-b10743", Version: b10743, Revision: b10743, Distribution: "PrismML", Channel: ReleaseStable, ReleaseURL: "https://github.com/PrismML-Eng/llama.cpp/releases/tag/" + b10743, Builds: []EnginePlatformBuild{
-				cBuild("engine-windows-x64", "CPU", EngineAcquireDirect, "", b10743, ""),
-				cBuild("engine-windows-cuda-x64", "CUDA 12.4", EngineAcquireDirect, "llama-server (CUDA 12.4)", b10743, "core.engine_catalog.note.llama_win_cuda", EngineArtifact{Role: "runtime", Label: "CUDA 12.4 (cudart)", Version: "12.4", Filename: urlFile(winCUDA.RuntimeURL), URL: winCUDA.RuntimeURL, Bytes: winCUDA.RuntimeBytes, SHA256: winCUDA.RuntimeSHA256}),
-			}}),
-		fam1("mlx-lm", "mlx-lm", "core.engine_catalog.description.mlx_lm", "directory", "https://github.com/ml-explore/mlx-lm", "https://pypi.org/project/mlx-lm/#history", "mlx-lm-0.32.2", provisioning.MLXLMVersion, provisioning.MLXLMVersion, "PyPI", "https://pypi.org/project/mlx-lm/"+provisioning.MLXLMVersion+"/", EnginePlatformBuild{ID: "engine-mlx-lm-macos-arm64", Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv, Artifacts: []EngineArtifact{art("engine-mlx-lm", "engine", "mlx-lm", provisioning.MLXLMVersion), art("runtime-mlx", "runtime", "mlx", provisioning.MLXRuntimeVersion), art("runtime-mlx-vlm", "runtime", "mlx-vlm", provisioning.MLXVLMVersion)}, ManagedSpec: &EngineManagedVenvSpec{Python: provisioning.DefaultManagedVenvPython, WheelURLs: provisioning.ManagedVenvInstallWheelURLs("mlx-lm"), Packages: extraMLX}, InstallCommand: strings.TrimSpace("uv venv ~/.venvs/mlx-lm --python " + provisioning.DefaultManagedVenvPython + " && uv pip install --python ~/.venvs/mlx-lm/bin/python mlx-lm==" + provisioning.MLXLMVersion + " mlx==" + provisioning.MLXRuntimeVersion + " mlx-vlm==" + provisioning.MLXVLMVersion + " " + strings.Join(extraMLX, " ")), Note: venvNote}),
-		fam1("omlx", "oMLX", "core.engine_catalog.description.omlx", "directory", "https://github.com/jundot/omlx", "https://github.com/jundot/omlx/releases", "omlx-0.8.5", "0.8.5", "0.8.5", "GitHub", "https://github.com/jundot/omlx/releases/tag/v0.8.5", EnginePlatformBuild{ID: "engine-omlx-macos-arm64", Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv, Artifacts: []EngineArtifact{art("engine-omlx", "engine", "oMLX", "0.8.5")}, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", WheelURLs: []string{omlxURL}}, InstallCommand: "uv venv ~/.venvs/omlx --python 3.12 && uv pip install --python ~/.venvs/omlx/bin/python " + omlxURL, Note: venvNote}),
-		fam1("vllm", "vLLM", "core.engine_catalog.description.vllm", "directory", "https://github.com/vllm-project/vllm", "https://github.com/vllm-project/vllm/releases", "vllm-0.31.0", "0.31.0", "0.31.0", "GitHub", vllmTag,
-			EnginePlatformBuild{ID: "engine-vllm-macos-arm64", Platform: "darwin/arm64", Variant: "CPU + vllm-metal", AcquireMode: EngineAcquireManagedVenv, Artifacts: []EngineArtifact{art("engine-vllm", "engine", "vLLM (CPU)", "v0.31.0"), art("engine-vllm-metal", "plugin", "vllm-metal", "0.31.0")}, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", WheelURLs: []string{entryByID["engine-vllm"].URL, entryByID["engine-vllm-metal"].URL}}, InstallCommand: "uv venv ~/.venvs/vllm --python 3.12 && uv pip install --python ~/.venvs/vllm/bin/python vllm-0.31.0+cpu-cp312-cp312-macosx_11_0_arm64.whl vllm_metal-0.31.0-cp312-cp312-macosx_15_0_arm64.whl", Note: venvNote},
-			EnginePlatformBuild{ID: "engine-vllm-linux-x64", Platform: "linux/amd64", Variant: "CUDA", AcquireMode: EngineAcquireManagedVenv, Artifacts: vllmRelArt, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", Packages: []string{"vllm==0.31.0"}}, InstallCommand: vllmLinuxCmd},
+			buildLlamaRelease(prismLlama, false),
+			buildLlamaRelease(prismWinLlama, false)),
+		fam1("mlx-lm", "mlx-lm", "core.engine_catalog.description.mlx_lm", "directory", "https://github.com/ml-explore/mlx-lm", "https://pypi.org/project/mlx-lm/#history", mlxRel, EnginePlatformBuild{ID: mlxBuild.ID, Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv, Artifacts: mlxArts, ManagedSpec: &EngineManagedVenvSpec{Python: mlxPy, WheelURLs: mlxBuild.WheelURLs(), Packages: extraMLX}, InstallCommand: strings.TrimSpace("uv venv ~/.venvs/mlx-lm --python " + mlxPy + " && uv pip install --python ~/.venvs/mlx-lm/bin/python mlx-lm==" + mlxRel.Version + " mlx==" + cmp.Or(mlxVerMap["runtime-mlx"], provisioning.MLXRuntimeVersion) + " mlx-vlm==" + cmp.Or(mlxVerMap["runtime-mlx-vlm"], provisioning.MLXVLMVersion) + " " + strings.Join(extraMLX, " ")), Note: venvNote}),
+		fam1("omlx", "oMLX", "core.engine_catalog.description.omlx", "directory", "https://github.com/jundot/omlx", "https://github.com/jundot/omlx/releases", omlxRel, EnginePlatformBuild{ID: omlxBuild.ID, Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv, Artifacts: []EngineArtifact{omlxArt}, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", WheelURLs: omlxBuild.WheelURLs()}, InstallCommand: "uv venv ~/.venvs/omlx --python 3.12 && uv pip install --python ~/.venvs/omlx/bin/python " + omlxPrimary.URL, Note: venvNote}),
+		fam1("vllm", "vLLM", "core.engine_catalog.description.vllm", "directory", "https://github.com/vllm-project/vllm", "https://github.com/vllm-project/vllm/releases", vllmRel,
+			EnginePlatformBuild{ID: vllmMac.ID, Platform: "darwin/arm64", Variant: vllmMac.Variant, AcquireMode: EngineAcquireManagedVenv, Artifacts: vllmMacArts, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", WheelURLs: vllmMac.WheelURLs()}, InstallCommand: "uv venv ~/.venvs/vllm --python 3.12 && uv pip install --python ~/.venvs/vllm/bin/python " + strings.Join(func() []string {
+				names := make([]string, 0, len(vllmMac.Artifacts))
+				for _, a := range vllmMac.Artifacts {
+					names = append(names, a.Filename)
+				}
+				return names
+			}(), " "), Note: venvNote},
+			EnginePlatformBuild{ID: vllmLinux.ID, Platform: "linux/amd64", Variant: vllmLinux.Variant, AcquireMode: EngineAcquireManagedVenv, Artifacts: vllmRelArt, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", Packages: vllmLinuxPkgs}, InstallCommand: vllmLinuxCmd},
 			EnginePlatformBuild{ID: "engine-vllm-linux-arm64", Platform: "linux/arm64", Variant: "CUDA / CPU", AcquireMode: EngineAcquireExternalPage, Artifacts: vllmRelArt, InstallCommand: vllmLinuxCmd}),
-		fam1("ninfer", "NInfer", "core.engine_catalog.description.ninfer", "ninfer", "https://github.com/kvmem/kvmem", "https://github.com/kvmem/kvmem/releases", "ninfer-0.19.ninfer1", "0.19.ninfer1", "v0.19.1", "KVMem", "https://github.com/kvmem/kvmem/releases/tag/v0.19.1", ninferBuilds...),
+		fam1("ninfer", "NInfer", "core.engine_catalog.description.ninfer", "ninfer", "https://github.com/kvmem/kvmem", "https://github.com/kvmem/kvmem/releases", ninferRel, ninferBuilds...),
 	)
 }
 

@@ -10,6 +10,7 @@ on:
       - "CHANGELOG.md"
       - "report/**"
       - "benchmarks/**"
+      - "engines/**"
       - "models/**"
       - "schemas/**"
       - "scripts/**"
@@ -31,6 +32,7 @@ on:
       - "CHANGELOG.md"
       - "report/**"
       - "benchmarks/**"
+      - "engines/**"
       - "models/**"
       - "schemas/**"
       - "scripts/**"
@@ -111,7 +113,7 @@ jobs:
             run_python=true
             run_windows_install=true
           fi
-          if grep -Eq '^(benchmarks/|models/|schemas/|studio/internal/l10n/|mise\.toml|\.github/workflows/)' <<<"$changed"; then
+          if grep -Eq '^(benchmarks/|engines/|models/|schemas/|studio/internal/l10n/|mise\.toml|\.github/workflows/)' <<<"$changed"; then
             run_contracts=true
           fi
           if grep -Eq '^studio/VERSION$' <<<"$changed"; then
@@ -173,12 +175,13 @@ jobs:
           --line-length 100
           --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE
           scripts tools studio/scripts studio/tests/ui
-      - name: Verify exported schemas, benchmark bundles, and model catalog
+      - name: Verify exported schemas, benchmark bundles, model catalog, and verified engine catalog
         if: needs.scope.outputs.run_contracts == 'true'
         run: |
           mise exec -- go run ./cmd/export-schemas --check
           mise exec -- go run ./cmd/inferyard bundles verify
           mise exec -- go run ./cmd/inferyard catalog verify
+          mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
 
   windows-install:
     name: Windows CLI installer and UI staging tests (windows-2025)

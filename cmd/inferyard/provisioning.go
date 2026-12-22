@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"inferyard/internal/catalog"
+	"inferyard/internal/embedded"
+	"inferyard/internal/enginecatalog"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/provisioning"
@@ -42,7 +44,7 @@ func init() {
 					})
 				}),
 		}),
-		"engine": sub("engine", "acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation | mirror-manifest", map[string]func([]string) int{
+		"engine": sub("engine", "acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation | mirror-manifest | verify-catalog", map[string]func([]string) int{
 			"acquire": prepCmd("engine acquire", "source! out!@ proxy-origin* resume:b+ progress-stream:b+ timeout-seconds:f=1800",
 				cmdErrCfg{label: "engine acquisition failed", successStatus: "prepared", includeCause: true}, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
 					return provisioning.AcquireEngine(ctx, provisioning.EngineAcquireOptions{Source: a.s("source"), OutDir: a.s("out"), ProxyOrigin: a.s("proxy-origin"), Resume: a.b("resume"), Timeout: parseTransferTimeout(a.f("timeout-seconds")), Emitter: progressEmitterIfEnabled(a.b("progress-stream"))})
@@ -89,6 +91,7 @@ func init() {
 			"check":             optCmdEx("engine check", "engine@ runtime-receipt@ installation@", 0, "engine check failed: io_error", handleEngineCheck),
 			"init-installation": optCmdEx("engine init-installation", "family!{llama-cpp|mlx-lm|vllm|omlx|polystrata|strata|ninfer} executable!@ out!@ working-directory@ runtime-root:ss data-dir@", 0, "engine installation init failed: io_error", handleEngineInitInstallation),
 			"mirror-manifest":   optCmd("engine mirror-manifest", "mirror-base="+provisioning.DefaultEngineMirrorBase+" out~", handleEngineMirrorManifest),
+			"verify-catalog":    optCmd("engine verify-catalog", "file@", handleEngineVerifyCatalog),
 		}),
 	})
 }
@@ -205,6 +208,35 @@ func handleEngineMirrorManifest(a *parsedOpts) int {
 		return emitIOError(cmd, err)
 	}
 	return exitOK
+}
+
+func handleEngineVerifyCatalog(a *parsedOpts) int {
+	const cmd = "engine verify-catalog"
+	var (
+		cat    *enginecatalog.VerifiedCatalog
+		err    error
+		source = "embedded"
+	)
+	if p := strings.TrimSpace(a.s("file")); p != "" {
+		source = p
+		var raw []byte
+		if raw, err = os.ReadFile(p); err != nil {
+			return emitIOError(cmd, err)
+		}
+		cat, err = enginecatalog.Parse(raw)
+	} else {
+		cat, err = enginecatalog.Parse(embedded.VerifiedEnginesJSON())
+	}
+	if err != nil {
+		return emitStatus(exitBlocked, cmd, "invalid", "", nil, []string{err.Error()}, map[string]any{"source": source})
+	}
+	return emitStatus(exitOK, cmd, "verified", "", nil, nil, map[string]any{
+		"source":         source,
+		"schema_version": cat.SchemaVersion,
+		"generated_at":   cat.GeneratedAt,
+		"families":       len(cat.Engines),
+		"tier2_assets":   len(cat.Tier2Artifacts()),
+	})
 }
 
 // --- Auto-engine provisioning (--with-engine) ---

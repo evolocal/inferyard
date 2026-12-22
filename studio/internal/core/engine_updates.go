@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/internal/embedded"
 	"inferyard/internal/engine"
+	"inferyard/internal/enginecatalog"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/sysproxy"
@@ -61,8 +63,10 @@ type (
 	EngineUpdateOptions struct {
 		HTTPClient                                      *http.Client
 		GitHubAPIBase, PyPIAPIBase, CachePath, Platform string
+		VerifiedFeedURL, CurrentAppVersion              string
 		StartupDelay, CacheTTL                          time.Duration
 		DisableBackgroundCheck, AllowInsecureHTTP       bool
+		AllowUnverifiedUpstream                         bool
 		Now                                             func() time.Time
 		ExecUpgrade                                     func(ctx context.Context, name string, args ...string) (CommandOutput, error)
 	}
@@ -83,11 +87,14 @@ type (
 		Key          string               `json:"key"`
 		Family       string               `json:"family"`
 		Distribution string               `json:"distribution,omitempty"`
+		ReleaseID    string               `json:"release_id,omitempty"`
 		Version      string               `json:"version"`
 		ReleaseURL   string               `json:"release_url,omitempty"`
 		DownloadURL  string               `json:"download_url,omitempty"`
 		WheelURLs    []string             `json:"wheel_urls,omitempty"`
+		Packages     []string             `json:"packages,omitempty"`
 		Assets       []remoteReleaseAsset `json:"assets,omitempty"`
+		Source       string               `json:"source,omitempty"`
 		FetchedAt    time.Time            `json:"fetched_at"`
 	}
 	engineUpdateCacheDoc struct {
@@ -105,6 +112,8 @@ type (
 		checks                         EngineCheckOverview
 		remote                         map[string]remoteEngineRelease
 		platform, defaultVLLMPyMinor   string
+		appVersion                     string
+		verifiedCatalog                *enginecatalog.VerifiedCatalog
 		remoteNode                     bool
 	}
 	engineUpdateManager struct {
@@ -119,6 +128,9 @@ type (
 		remote                map[string]remoteEngineRelease
 		remoteVersion         atomic.Uint64
 		binaryVersions        map[string][2]string
+		feedETag              string
+		feedFetchedAt         time.Time
+		feedPayload           []byte
 		startupOnce           sync.Once
 	}
 )
@@ -148,7 +160,9 @@ func engineDisplayTitle(famID, fallback string) string {
 }
 func newEngineUpdateManager(s *Service, opts EngineUpdateOptions) *engineUpdateManager {
 	opts.GitHubAPIBase, opts.PyPIAPIBase = cmp.Or(strings.TrimSpace(opts.GitHubAPIBase), strings.TrimSpace(os.Getenv("INFERYARD_ENGINE_UPDATE_GITHUB_API")), "https://api.github.com"), cmp.Or(strings.TrimSpace(opts.PyPIAPIBase), strings.TrimSpace(os.Getenv("INFERYARD_ENGINE_UPDATE_PYPI_API")), "https://pypi.org")
-	opts.AllowInsecureHTTP = opts.AllowInsecureHTTP || strings.HasPrefix(opts.GitHubAPIBase, "http://127.0.0.1:") || strings.HasPrefix(opts.GitHubAPIBase, "http://localhost:") || strings.HasPrefix(opts.PyPIAPIBase, "http://127.0.0.1:") || strings.HasPrefix(opts.PyPIAPIBase, "http://localhost:")
+	opts.VerifiedFeedURL = cmp.Or(strings.TrimSpace(opts.VerifiedFeedURL), strings.TrimSpace(os.Getenv("INFERYARD_ENGINE_FEED_URL")), enginecatalog.DefaultVerifiedFeedURL)
+	opts.AllowUnverifiedUpstream = opts.AllowUnverifiedUpstream || strings.TrimSpace(os.Getenv("INFERYARD_ALLOW_UNVERIFIED_ENGINE_UPDATES")) == "1"
+	opts.AllowInsecureHTTP = opts.AllowInsecureHTTP || isLocalHTTPURL(opts.GitHubAPIBase) || isLocalHTTPURL(opts.PyPIAPIBase) || isLocalHTTPURL(opts.VerifiedFeedURL)
 	opts.StartupDelay, opts.CacheTTL, opts.Platform = cmp.Or(opts.StartupDelay, 3*time.Second), cmp.Or(opts.CacheTTL, 6*time.Hour), cmp.Or(strings.TrimSpace(opts.Platform), CurrentPlatform())
 	if opts.Now == nil {
 		opts.Now = func() time.Time { return time.Now().UTC() }
@@ -159,6 +173,13 @@ func (m *engineUpdateManager) loadCacheOnce() {
 	m.cacheLoadMu.Lock()
 	defer m.cacheLoadMu.Unlock()
 	if withMu(&m.mu, func() bool { return m.cacheLoaded }) {
+		return
+	}
+	if !m.opts.AllowUnverifiedUpstream {
+		m.loadVerifiedFeedCache()
+		m.mu.Lock()
+		m.cacheLoaded = true
+		m.mu.Unlock()
 		return
 	}
 	var raw []byte
@@ -183,6 +204,10 @@ func (m *engineUpdateManager) loadCacheOnce() {
 }
 func (m *engineUpdateManager) remoteSnapshot() map[string]remoteEngineRelease {
 	m.loadCacheOnce()
+	if !m.opts.AllowUnverifiedUpstream {
+		fetchedAt := withMu(&m.mu, func() time.Time { return m.feedFetchedAt })
+		return verifiedCatalogToRemoteReleases(m.activeCatalog(), m.opts.Platform, m.currentAppVersion(), fetchedAt)
+	}
 	return withMu(&m.mu, func() map[string]remoteEngineRelease { return maps.Clone(m.remote) })
 }
 func (m *engineUpdateManager) clearBinaryVersion(p string) {
@@ -266,36 +291,46 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 		m.checking, m.checkDone = false, nil
 		m.mu.Unlock()
 	}()
-	regEngines, checks, platform := s.registryEngines(), s.EngineChecks(), cmp.Or(strings.TrimSpace(m.opts.Platform), CurrentPlatform())
-	defMinors, seen := map[string]string{"vllm": detectInstalledVenvPythonMinorFromEntries(regEngines, "vllm"), "omlx": detectInstalledVenvPythonMinorFromEntries(regEngines, "omlx")}, map[string]engineCheckUpstreamTarget{}
-	for _, e := range regEngines {
-		if fam := version.NormalizeCatalogFamilyID(e.engine.Family, e.family, e.engine.Name, e.path); fam == "llama-cpp" {
-			addEngineUpstreamTarget(seen, fam, detectLlamaDistribution(e, s.extractInstalledVersion(ctx, e, fam, true), pickStr(checks.Engines[e.engine.Name].State == EngineCheckEligible, checks.Engines[e.engine.Name].Release, "")), platform, "")
-		} else if fam == "omlx" || fam == "vllm" {
-			addEngineUpstreamTarget(seen, fam, "", platform, cmp.Or(venvPythonMinorFromEntry(e), defMinors[fam]))
-		} else if fam != "" {
-			addEngineUpstreamTarget(seen, fam, "", platform, "")
-		}
-	}
-	for name, el := range checks.Engines {
-		if fam := version.NormalizeCatalogFamilyID(el.Family, name); fam != "" {
-			addEngineUpstreamTarget(seen, fam, pickStr(fam == "llama-cpp" && ((el.State == EngineCheckEligible && strings.Contains(strings.ToLower(el.Release), "prism")) || strings.Contains(strings.ToLower(name), "prism")), "PrismML", ""), platform, defMinors[fam])
-		}
-	}
-	nowTime, toFetch := m.opts.Now().UTC(), []engineCheckUpstreamTarget(nil)
-	m.mu.Lock()
-	for _, t := range seen {
-		cached, ok := m.remote[t.key]
-		if a, matched := matchPolystrataPrebuiltAsset(cached.Assets, t.platform, ""); manual || !ok || (t.family == "polystrata" && (!matched || !isHex64(a.SHA256))) || nowTime.Sub(cached.FetchedAt) >= m.opts.CacheTTL {
-			toFetch = append(toFetch, t)
-		}
-	}
-	m.mu.Unlock()
-	slices.SortFunc(toFetch, func(a, b engineCheckUpstreamTarget) int { return cmp.Compare(a.key, b.key) })
+	nowTime := m.opts.Now().UTC()
 	var checkErr *ApiError
-	if len(toFetch) > 0 {
-		if succeeded, firstErr, apiErr := m.fetchAndMergeTargets(ctx, toFetch, nowTime); apiErr != nil || (succeeded == 0 && firstErr != nil) {
+	if !m.opts.AllowUnverifiedUpstream {
+		if fetchErr, apiErr := m.refreshVerifiedFeed(ctx, nowTime, manual); apiErr != nil || fetchErr != nil {
+			if apiErr != nil && apiErr.Code == "invalid_proxy" {
+				apiErr = errWithMsg("invalid_proxy", l10n.TR("core.update.err.invalid_proxy"))
+			}
 			checkErr = cmp.Or(apiErr, errWithMsg("engine_update_check_failed", l10n.TR("core.engine_update.err.check_failed")))
+		}
+	} else {
+		regEngines, checks, platform := s.registryEngines(), s.EngineChecks(), cmp.Or(strings.TrimSpace(m.opts.Platform), CurrentPlatform())
+		defMinors, seen := map[string]string{"vllm": detectInstalledVenvPythonMinorFromEntries(regEngines, "vllm"), "omlx": detectInstalledVenvPythonMinorFromEntries(regEngines, "omlx")}, map[string]engineCheckUpstreamTarget{}
+		for _, e := range regEngines {
+			if fam := version.NormalizeCatalogFamilyID(e.engine.Family, e.family, e.engine.Name, e.path); fam == "llama-cpp" {
+				addEngineUpstreamTarget(seen, fam, detectLlamaDistribution(e, s.extractInstalledVersion(ctx, e, fam, true), pickStr(checks.Engines[e.engine.Name].State == EngineCheckEligible, checks.Engines[e.engine.Name].Release, "")), platform, "")
+			} else if fam == "omlx" || fam == "vllm" {
+				addEngineUpstreamTarget(seen, fam, "", platform, cmp.Or(venvPythonMinorFromEntry(e), defMinors[fam]))
+			} else if fam != "" {
+				addEngineUpstreamTarget(seen, fam, "", platform, "")
+			}
+		}
+		for name, el := range checks.Engines {
+			if fam := version.NormalizeCatalogFamilyID(el.Family, name); fam != "" {
+				addEngineUpstreamTarget(seen, fam, pickStr(fam == "llama-cpp" && ((el.State == EngineCheckEligible && strings.Contains(strings.ToLower(el.Release), "prism")) || strings.Contains(strings.ToLower(name), "prism")), "PrismML", ""), platform, defMinors[fam])
+			}
+		}
+		toFetch := []engineCheckUpstreamTarget(nil)
+		m.mu.Lock()
+		for _, t := range seen {
+			cached, ok := m.remote[t.key]
+			if a, matched := matchPolystrataPrebuiltAsset(cached.Assets, t.platform, ""); manual || !ok || (t.family == "polystrata" && (!matched || !isHex64(a.SHA256))) || nowTime.Sub(cached.FetchedAt) >= m.opts.CacheTTL {
+				toFetch = append(toFetch, t)
+			}
+		}
+		m.mu.Unlock()
+		slices.SortFunc(toFetch, func(a, b engineCheckUpstreamTarget) int { return cmp.Compare(a.key, b.key) })
+		if len(toFetch) > 0 {
+			if succeeded, firstErr, apiErr := m.fetchAndMergeTargets(ctx, toFetch, nowTime); apiErr != nil || (succeeded == 0 && firstErr != nil) {
+				checkErr = cmp.Or(apiErr, errWithMsg("engine_update_check_failed", l10n.TR("core.engine_update.err.check_failed")))
+			}
 		}
 	}
 	m.mu.Lock()
@@ -306,6 +341,19 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 	return st, pick(manual, checkErr, (*ApiError)(nil))
 }
 func (m *engineUpdateManager) fetchAndMergeTargets(ctx context.Context, targets []engineCheckUpstreamTarget, nowTime time.Time) (int, error, *ApiError) {
+	if !m.opts.AllowUnverifiedUpstream {
+		fetchErr, apiErr := m.refreshVerifiedFeed(ctx, nowTime, true)
+		if apiErr != nil {
+			if apiErr.Code == "invalid_proxy" {
+				apiErr = errWithMsg("invalid_proxy", l10n.TR("core.update.err.invalid_proxy"))
+			}
+			return 0, nil, apiErr
+		}
+		if fetchErr != nil {
+			return 0, fetchErr, nil
+		}
+		return 1, nil, nil
+	}
 	client, cErr := m.opts.HTTPClient, error(nil)
 	if client == nil {
 		if client, cErr = newProxyHTTPClient(m.service.downloadProxy(), 15*time.Second); cErr != nil {
@@ -504,7 +552,7 @@ func matchLlamaReleaseAsset(assets []remoteReleaseAsset, platform string, wantCU
 		"linux/arm64":        {{anyOf: []string{"ubuntu-arm64", "linux-arm64"}}},
 		"windows/amd64:cuda": {{allOf: []string{"win-cuda-12.4", "x64"}}, {allOf: []string{"win-cuda-12", "x64"}}, {allOf: []string{"win-cuda", "x64"}}},
 		"windows/amd64:cpu":  {{allOf: []string{"win-cpu-x64"}}, {allOf: []string{"win-avx2-x64"}}, {allOf: []string{"win-vulkan-x64"}}},
-		"linux/amd64:cuda":   {{anyOf: []string{"ubuntu-x64", "linux-x64"}, allOf: []string{"cuda-12.4"}}, {anyOf: []string{"ubuntu-x64", "linux-x64"}, allOf: []string{"cuda-12"}}, {anyOf: []string{"ubuntu-x64", "linux-x64"}, allOf: []string{"cuda"}}},
+		"linux/amd64:cuda":   {{anyOf: []string{"ubuntu", "linux"}, allOf: []string{"cuda-12.8", "x64"}, noneOf: []string{"arm64"}}, {anyOf: []string{"ubuntu", "linux"}, allOf: []string{"cuda-12.4", "x64"}, noneOf: []string{"arm64"}}, {anyOf: []string{"ubuntu", "linux"}, allOf: []string{"cuda-12", "x64"}, noneOf: []string{"arm64"}}, {anyOf: []string{"ubuntu", "linux"}, allOf: []string{"cuda", "x64"}, noneOf: []string{"arm64"}}},
 		"linux/amd64:cpu":    {{anyOf: []string{"ubuntu-x64", "linux-x64"}, noneOf: []string{"rocm", "sycl", "vulkan", "cuda"}}, {anyOf: []string{"ubuntu-x64", "linux-x64"}, noneOf: []string{"cuda", "rocm", "sycl"}}},
 	}[pickStr(platform == "windows/amd64" || platform == "linux/amd64", platform+pickStr(wantCUDA, ":cuda", ":cpu"), platform)]
 	for _, r := range rules {
@@ -721,7 +769,7 @@ func countUpdatableEngineTargets(updates map[string]EngineUpdateInfo) (n int) {
 	return n
 }
 func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo {
-	cat, entryByName, eligs := DefaultEngineCatalog(), make(map[string]registryEntry, len(in.engines)), pick(len(in.checks.Engines) > 0, maps.Clone(in.checks.Engines), map[string]EngineEligibility{})
+	cat, activeCat, appVer, entryByName, eligs := DefaultEngineCatalog(), cmp.Or(in.verifiedCatalog, enginecatalog.Active()), cmp.Or(strings.TrimSpace(in.appVersion), embedded.ToolVersion()), make(map[string]registryEntry, len(in.engines)), pick(len(in.checks.Engines) > 0, maps.Clone(in.checks.Engines), map[string]EngineEligibility{})
 	for _, e := range in.engines {
 		entryByName[e.engine.Name] = e
 		if e.engine.Name != "" && !hasKey(eligs, e.engine.Name) {
@@ -751,8 +799,13 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 			pyMinor = venvPythonMinorFromEntry(entry)
 		}
 		pyMinor = cmp.Or(pyMinor, strings.TrimSpace(in.defaultPyMinors[famID]), pickStr(famID == "vllm" || len(in.defaultPyMinors) == 0, strings.TrimSpace(in.defaultVLLMPyMinor), ""), "12")
-		cands, platRels := []string{strings.TrimSpace(elig.Version), strings.TrimSpace(in.versionByName[name]), strings.TrimSpace(entry.engine.Version), verRel}, fam.ReleasesForPlatform(in.platform, false)
-		catRels := pick(len(platRels) > 0, platRels, fam.Releases)
+		filterCompatRels := func(rels []EngineRelease) []EngineRelease {
+			return slices.DeleteFunc(slices.Clone(rels), func(r EngineRelease) bool {
+				return !minInferYardVersionSatisfied(appVer, releaseMinInferYardVersion(activeCat, famID, r.ID))
+			})
+		}
+		cands, platRels := []string{strings.TrimSpace(elig.Version), strings.TrimSpace(in.versionByName[name]), strings.TrimSpace(entry.engine.Version), verRel}, filterCompatRels(fam.ReleasesForPlatform(in.platform, false))
+		catRels := pick(len(platRels) > 0, platRels, filterCompatRels(fam.Releases))
 		if f := slices.DeleteFunc(slices.Clone(catRels), func(r EngineRelease) bool {
 			return dist == "" || !strings.EqualFold(strings.TrimSpace(r.Distribution), dist)
 		}); len(f) > 0 {
@@ -776,7 +829,9 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 		}
 		info := EngineUpdateInfo{Engine: name, Family: famID, InstalledVersion: installed, LatestVersion: latest, ReleaseID: relID, ReleaseURL: fam.ReleasesURL, Distribution: dist, Variant: pickStr(famID == "llama-cpp", pickStr(wantCUDA, "cuda", "cpu"), ""), Source: "catalog", HasUpdate: hasUpdate}
 		var catWheels []string
-		if i := slices.IndexFunc(fam.Releases, func(r EngineRelease) bool { return relID == "" || r.ID == relID }); i >= 0 {
+		if i := slices.IndexFunc(fam.Releases, func(r EngineRelease) bool {
+			return (relID != "" && r.ID == relID) || (relID == "" && minInferYardVersionSatisfied(appVer, releaseMinInferYardVersion(activeCat, famID, r.ID)))
+		}); i >= 0 {
 			info.ReleaseURL = fam.Releases[i].ReleaseURL
 			for _, b := range fam.Releases[i].Builds {
 				if len(catWheels) == 0 && b.CanManagedVenvInstallOn(in.platform) && b.ManagedSpec != nil && len(b.ManagedSpec.WheelURLs) > 0 {
@@ -784,6 +839,9 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 				}
 				if info.DownloadURL == "" && (b.CanDirectDownloadOn(in.platform) || b.AcquireMode == EngineAcquireManagedSetup) && (b.Platform == in.platform || b.Platform == "any") && (fam.ID != "llama-cpp" || wantCUDA == strings.Contains(strings.ToLower(b.Variant+b.Profile), "cuda")) && len(b.Artifacts) > 0 {
 					info.DownloadURL, info.AssetName, info.AssetBytes = b.Artifacts[0].URL, b.Artifacts[0].Filename, b.TotalBytes()
+					if b.AcquireMode == EngineAcquireDirect && isHex64(b.Artifacts[0].SHA256) {
+						info.ArchiveSHA256 = b.Artifacts[0].SHA256
+					}
 				}
 			}
 		}
@@ -808,7 +866,14 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 		} else if (famID == "vllm" || famID == "omlx") && info.HasUpdate && ((famID == "vllm" && in.platform != "darwin/arm64") || (in.platform == "darwin/arm64" && pyMinor == "12")) {
 			info.WheelURLs = catWheels
 		}
-		rem, hasRem := in.remote[pickStr(famID == "vllm", version.VLLMCacheKey(in.platform, pyMinor), pickStr(famID == "omlx", version.OMLXCacheKey(in.platform, pyMinor), remKey))]
+		lookupKey := pickStr(famID == "vllm", version.VLLMCacheKey(in.platform, pyMinor), pickStr(famID == "omlx", version.OMLXCacheKey(in.platform, pyMinor), remKey))
+		rem, hasRem := in.remote[lookupKey]
+		if famID == "llama-cpp" && strings.EqualFold(dist, "PrismML") {
+			platKey := pickStr(in.platform == "windows/amd64", "llama-cpp:PrismML:windows/amd64", "llama-cpp:PrismML:unix")
+			if pRem, okP := in.remote[platKey]; okP {
+				rem, hasRem = pRem, true
+			}
+		}
 		if lRem, hasL := in.remote["vllm"]; famID == "vllm" && hasL && ((in.platform == "darwin/arm64" && len(lRem.WheelURLs) > 0 && version.WheelsMatchPythonMinor(lRem.WheelURLs, pyMinor)) || (in.platform != "darwin/arm64" && len(lRem.WheelURLs) == 0)) && (!hasRem || lRem.FetchedAt.After(rem.FetchedAt)) {
 			rem, hasRem = lRem, true
 		}
@@ -824,18 +889,30 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 			if ci := slices.IndexFunc(cands, func(c string) bool { _, ok := version.CompareEngineVersions(c, remVer); return c != "" && ok }); (famID != "llama-cpp" || hasLlama || isHB) && ci >= 0 {
 				cmpVal, _ := version.CompareEngineVersions(cands[ci], remVer)
 				if rc, rcOK := version.CompareEngineVersions(info.LatestVersion, remVer); !matchedCat || (info.LatestVersion != "" && rcOK && rc <= 0) {
-					info.InstalledVersion, info.LatestVersion, info.HasUpdate, info.Source, info.ReleaseID, info.ReleaseURL, info.Distribution, info.WheelURLs = cands[ci], remVer, cmpVal < 0, "remote", "", cmp.Or(strings.TrimSpace(rem.ReleaseURL), info.ReleaseURL), cmp.Or(strings.TrimSpace(rem.Distribution), info.Distribution), pick(len(rem.WheelURLs) > 0 && in.platform == "darwin/arm64", slices.Clone(rem.WheelURLs), info.WheelURLs)
+					info.InstalledVersion, info.LatestVersion, info.HasUpdate, info.Source, info.ReleaseID, info.ReleaseURL, info.Distribution = cands[ci], remVer, cmpVal < 0, cmp.Or(strings.TrimSpace(rem.Source), "remote"), strings.TrimSpace(rem.ReleaseID), cmp.Or(strings.TrimSpace(rem.ReleaseURL), info.ReleaseURL), cmp.Or(strings.TrimSpace(rem.Distribution), info.Distribution)
+					if len(rem.WheelURLs) > 0 && in.platform == "darwin/arm64" && wheelsCompatibleWithPythonMinor(rem.WheelURLs, pyMinor) {
+						info.WheelURLs = slices.Clone(rem.WheelURLs)
+						if len(rem.Packages) > 0 {
+							info.Packages = slices.Clone(rem.Packages)
+						}
+					} else if len(rem.WheelURLs) == 0 && len(rem.Packages) > 0 {
+						info.Packages = slices.Clone(rem.Packages)
+					}
 					if rIdx := slices.IndexFunc(platRels, func(r EngineRelease) bool { return strings.EqualFold(strings.TrimSpace(r.Version), remVer) }); rIdx >= 0 {
 						info.ReleaseID = platRels[rIdx].ID
 					}
 					if famID == "llama-cpp" {
-						info.DownloadURL, info.AssetName, info.AssetBytes = llamaAsset.URL, llamaAsset.Name, llamaAsset.Bytes
-					} else if dl := strings.TrimSpace(rem.DownloadURL); famID == "polystrata" && info.ReleaseID == "" && dl != "" {
+						info.DownloadURL, info.AssetName, info.AssetBytes, info.ArchiveSHA256 = llamaAsset.URL, llamaAsset.Name, llamaAsset.Bytes, llamaAsset.SHA256
+					} else if dl := strings.TrimSpace(rem.DownloadURL); famID == "polystrata" && dl != "" && (info.ReleaseID == "" || info.Source == verifiedFeedSource) {
 						pb, ok := matchPolystrataPrebuiltAsset(rem.Assets, in.platform, installedBackend)
 						info.DownloadURL, info.PrebuiltURL, info.PrebuiltSHA256, info.AssetName, info.AssetBytes = dl, pickStr(ok, pb.URL, ""), pickStr(ok, pb.SHA256, ""), pickStr(ok, pb.Name, filepath.Base(dl)), pick(ok, pb.Bytes, int64(0))
 					} else if famID == "strata" {
 						a, ok := matchStrataTerminalAsset(rem.Assets, in.platform)
 						info.DownloadURL, info.AssetName, info.AssetBytes, info.ArchiveSHA256 = pickStr(ok, a.URL, info.DownloadURL), pickStr(ok, a.Name, info.AssetName), pick(ok, a.Bytes, info.AssetBytes), pickStr(ok, a.SHA256, "")
+					} else if famID == "ninfer" {
+						if a, ok := matchNInferReleaseAsset(rem.Assets, entry); ok {
+							info.DownloadURL, info.AssetName, info.AssetBytes, info.ArchiveSHA256 = a.URL, a.Name, a.Bytes, a.SHA256
+						}
 					}
 				}
 			}
@@ -871,11 +948,26 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 	for _, e := range regEngines {
 		verByName[e.engine.Name] = s.extractInstalledVersion(probeCtx, e, "", false)
 	}
-	rem, platform, vllmPy := map[string]remoteEngineRelease(nil), CurrentPlatform(), detectInstalledVenvPythonMinorFromEntries(regEngines, "vllm")
+	rem, platform, appVer := map[string]remoteEngineRelease(nil), CurrentPlatform(), embedded.ToolVersion()
+	var verifiedCat *enginecatalog.VerifiedCatalog
+	vllmPy := detectInstalledVenvPythonMinorFromEntries(regEngines, "vllm")
 	if s != nil && s.engineUpdater != nil {
-		rem, platform = s.engineUpdater.remoteSnapshot(), cmp.Or(strings.TrimSpace(s.engineUpdater.opts.Platform), platform)
+		rem = s.engineUpdater.remoteSnapshot()
+		platform = cmp.Or(strings.TrimSpace(s.engineUpdater.opts.Platform), platform)
+		appVer = s.engineUpdater.currentAppVersion()
+		verifiedCat = s.engineUpdater.activeCatalog()
 	}
-	updates := evaluateEngineUpdates(engineUpdateEvalInput{engines: regEngines, versionByName: verByName, checks: checks, remote: rem, platform: platform, defaultVLLMPyMinor: vllmPy, defaultPyMinors: map[string]string{"vllm": vllmPy, "omlx": detectInstalledVenvPythonMinorFromEntries(regEngines, "omlx")}})
+	updates := evaluateEngineUpdates(engineUpdateEvalInput{
+		engines:            regEngines,
+		versionByName:      verByName,
+		checks:             checks,
+		remote:             rem,
+		platform:           platform,
+		appVersion:         appVer,
+		verifiedCatalog:    verifiedCat,
+		defaultVLLMPyMinor: vllmPy,
+		defaultPyMinors:    map[string]string{"vllm": vllmPy, "omlx": detectInstalledVenvPythonMinorFromEntries(regEngines, "omlx")},
+	})
 	for _, e := range regEngines {
 		if info, ok := updates[e.engine.Name]; s.paths != nil && len(s.paths.ReadOnlyEngines) > 0 && ok && info.Action == EngineUpdateActionVenv && isReadOnlyEnginePath(e.rawPath, e.path, s.paths) {
 			info.Action = EngineUpdateActionDrawer
@@ -988,7 +1080,7 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 				}
 			}
 		}
-		return s.createEngineDownloadTask(info.DownloadURL, "", sanitizeEngineUpdateOutName(pickStr(strings.EqualFold(info.Distribution, "PrismML"), "llama-cpp-prism", "llama-cpp"), info.LatestVersion), fmt.Sprintf("%s · %s", title, info.LatestVersion), info.AssetBytes, replaced)
+		return s.createEngineDownloadTask(info.DownloadURL, "", sanitizeEngineUpdateOutName(pickStr(strings.EqualFold(info.Distribution, "PrismML"), "llama-cpp-prism", "llama-cpp"), info.LatestVersion), fmt.Sprintf("%s · %s", title, info.LatestVersion), info.AssetBytes, info.ArchiveSHA256, replaced)
 	case EngineUpdateActionManaged:
 		if strings.TrimSpace(info.DownloadURL) == "" || (info.Family != "strata" && info.Family != "polystrata") || (info.Family == "strata" && !isHex64(info.ArchiveSHA256)) || (info.Family == "polystrata" && strings.TrimSpace(info.PrebuiltURL) == "") {
 			return DownloadTask{}, engineUpdateManualRequiredErr()

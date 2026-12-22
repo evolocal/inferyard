@@ -22,7 +22,7 @@ if _TOOLS_DIR not in sys.path:
 import r2_account_budget as budget
 
 DEFAULT_PUBLIC_BASE, DEFAULT_GRACE_DAYS = "https://updates.evolocal.ai", 14
-MANIFEST_R2_KEY, BLOBS_PREFIX = "engines/manifest.json", "engines/blobs/"
+MANIFEST_R2_KEY, VERIFIED_R2_KEY, BLOBS_PREFIX = "engines/manifest.json", "engines/verified.json", "engines/blobs/"
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 MUTABLE_CACHE_CONTROL = "public, max-age=300"
 JSON_CONTENT_TYPE = "application/json; charset=utf-8"
@@ -154,6 +154,59 @@ def parse_manifest(doc: dict[str, budget.JsonData], *, public_base: str | None =
         ))
     return EngineMirrorManifest(1, clean_tier, effective_base, sum(a.bytes for a in assets), tuple(assets), _parse_retired(doc.get("retired")))
 
+def validate_verified_catalog(verified_json: Path, manifest: EngineMirrorManifest) -> None:
+    """Validate verified.json structure and verify every tier2_mirror asset is present in manifest."""
+    if not verified_json.is_file():
+        raise EngineSyncError(f"verified catalog file not found: {verified_json}")
+    try:
+        parsed: budget.JsonData = json.loads(verified_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise EngineSyncError(f"invalid verified catalog JSON ({verified_json}): {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise EngineSyncError(f"verified catalog root must be a JSON object: {verified_json}")
+    if isinstance(ver := parsed.get("schema_version"), bool) or ver != 1:
+        raise EngineSyncError(f"unsupported verified catalog schema_version: {ver!r}")
+    if not isinstance(engines := parsed.get("engines"), dict) or not engines:
+        raise EngineSyncError("verified catalog must contain a non-empty 'engines' object")
+    manifest_pairs = {(a.sha256.lower(), a.filename) for a in manifest.assets}
+
+    def _check_artifact(art: budget.JsonData, ctx: str) -> None:
+        if not isinstance(art, dict):
+            raise EngineSyncError(f"{ctx} must be a JSON object")
+        if art.get("tier2_mirror") is not True:
+            return
+        sha, filename = _req_str(art, "sha256", ctx).lower(), _req_str(art, "filename", ctx)
+        if _SHA256_RE.fullmatch(sha) is None:
+            raise EngineSyncError(f"{ctx} has invalid sha256: {sha!r}")
+        if (sha, filename) not in manifest_pairs:
+            raise EngineSyncError(f"verified catalog tier2_mirror asset {ctx} ({filename}, sha256={sha}) is missing from mirror manifest")
+
+    if (shared_runtimes := parsed.get("shared_runtimes")) is not None:
+        if not isinstance(shared_runtimes, dict):
+            raise EngineSyncError("verified catalog 'shared_runtimes' must be a JSON object")
+        for rt_key, rt_art in shared_runtimes.items():
+            _check_artifact(rt_art, f"shared_runtimes[{rt_key}]")
+    for fam_key, fam_obj in engines.items():
+        if not isinstance(fam_obj, dict) or not isinstance(releases := fam_obj.get("releases"), list) or not releases:
+            raise EngineSyncError(f"engines[{fam_key}].releases must be a non-empty list")
+        for r_idx, rel in enumerate(releases):
+            r_ctx = f"engines[{fam_key}].releases[{r_idx}]"
+            if not isinstance(rel, dict) or not isinstance(builds := rel.get("builds"), list) or not builds:
+                raise EngineSyncError(f"{r_ctx}.builds must be a non-empty list")
+            if (src := rel.get("source")) is not None:
+                _check_artifact(src, f"{r_ctx}.source")
+            for b_idx, build in enumerate(builds):
+                b_ctx = f"{r_ctx}.builds[{b_idx}]"
+                if not isinstance(build, dict):
+                    raise EngineSyncError(f"{b_ctx} must be a JSON object")
+                if (arts := build.get("artifacts")) is None:
+                    continue
+                if not isinstance(arts, list):
+                    raise EngineSyncError(f"{b_ctx}.artifacts must be a list")
+                for a_idx, art in enumerate(arts):
+                    _check_artifact(art, f"{b_ctx}.artifacts[{a_idx}]")
+
+
 def load_desired_manifest(
     *, manifest_json: Path | None, public_base: str | None = None, runner: budget.Runner = budget._default_runner
 ) -> EngineMirrorManifest:
@@ -253,6 +306,7 @@ def sync_r2_engines(
     bucket: str,
     endpoint_url: str,
     manifest_json: Path | None = None,
+    verified_json: Path | None = None,
     account_id: str | None = None,
     api_token: str | None = None,
     public_base: str = DEFAULT_PUBLIC_BASE,
@@ -275,6 +329,8 @@ def sync_r2_engines(
     current_time = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
 
     manifest = load_desired_manifest(manifest_json=manifest_json, public_base=public_base, runner=runner)
+    if verified_json is not None:
+        validate_verified_catalog(verified_json, manifest)
     existing_blobs = budget.list_bucket_objects(clean_bucket, clean_ep, prefix=BLOBS_PREFIX, runner=runner)
     prev_doc = budget.read_s3_json_object(clean_bucket, clean_ep, MANIFEST_R2_KEY, runner=runner)
     prev_retired = {r.r2_key: r for r in _parse_retired(prev_doc.get("retired") if prev_doc else None)}
@@ -314,6 +370,8 @@ def sync_r2_engines(
         verdict = budget.evaluate_budget(usage, net_delta_bytes=upload_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb)
 
     published_retired = tuple(active_retired if (prune and not dry_run) else all_retired)
+    verified_uploaded = False
+
     def _write_summary(final_status: str, uploaded_keys: list[str], final_bytes: int) -> None:
         if summary_json is None:
             return
@@ -324,7 +382,7 @@ def sync_r2_engines(
         del_orphans: list[budget.JsonData] = list(deleted_orphans)
         del_releases: list[budget.JsonData] = list(deleted_releases)
         summary_doc: dict[str, budget.JsonData] = {
-            "status": final_status, "dry_run": dry_run,
+            "status": final_status, "dry_run": dry_run, "verified_uploaded": verified_uploaded,
             "uploaded_keys": uploaded_list, "skipped_keys": skipped_list, "retired_keys": retired_list,
             "deleted_orphan_keys": del_orphans, "deleted_release_keys": del_releases,
             "uploaded_bytes": upload_bytes if (not dry_run and final_status != budget.STATUS_BLOCKED) else 0,
@@ -344,6 +402,8 @@ def sync_r2_engines(
         for asset in missing:
             print(f"[dry-run] Would upload s3://{clean_bucket}/{asset.r2_key} ({asset.bytes} B)")
         print(f"[dry-run] Would upload s3://{clean_bucket}/{MANIFEST_R2_KEY} (assets={len(manifest.assets)}, retired={len(published_retired)})")
+        if verified_json is not None:
+            print(f"[dry-run] Would upload s3://{clean_bucket}/{VERIFIED_R2_KEY}")
     else:
         with tempfile.TemporaryDirectory(prefix="inferyard-r2-sync-") as tmp:
             tmp_dir = Path(tmp)
@@ -370,6 +430,13 @@ def sync_r2_engines(
                 content_type=JSON_CONTENT_TYPE, cache_control=MUTABLE_CACHE_CONTROL, runner=runner,
             )
             print(f"Uploaded {MANIFEST_R2_KEY} (assets={len(manifest.assets)}, retired={len(published_retired)})")
+            if verified_json is not None:
+                _upload_file(
+                    verified_json, bucket=clean_bucket, key=VERIFIED_R2_KEY, endpoint_url=clean_ep,
+                    content_type=JSON_CONTENT_TYPE, cache_control=MUTABLE_CACHE_CONTROL, runner=runner,
+                )
+                verified_uploaded = True
+                print(f"Uploaded {VERIFIED_R2_KEY}")
 
     post_freed = 0
     if prune and not pruned_pre_upload:
@@ -390,6 +457,7 @@ def sync_r2_engines(
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--manifest-json", type=Path, default=None)
+    p.add_argument("--verified-json", type=Path, default=None)
     p.add_argument("--bucket", required=True)
     p.add_argument("--account-id", default=None)
     p.add_argument("--endpoint-url", required=True)
@@ -405,7 +473,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return sync_r2_engines(
             bucket=args.bucket, endpoint_url=args.endpoint_url, manifest_json=args.manifest_json,
-            account_id=args.account_id, public_base=args.public_base,
+            verified_json=args.verified_json, account_id=args.account_id, public_base=args.public_base,
             soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb,
             grace_days=args.grace_days, keep_releases=args.keep_releases,
             prune=args.prune, dry_run=args.dry_run, summary_json=args.summary_json,

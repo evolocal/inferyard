@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/enginecatalog"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
 	"inferyard/internal/redaction"
@@ -35,24 +36,44 @@ import (
 const (
 	engineSourceDefinition, engineSourceParser      = "remote_engine_source.v1", "remote-engine-source-parser.v1"
 	engineAcquireIncomplete, engineChecksumMismatch = "engine_acquire_incomplete", "engine_checksum_mismatch"
-	pinnedWinRelease, pinnedWinVersionPattern       = "prism-b10743-adfffbe", `\b10743\b.*\badfffbe(?:41)?\b`
-	pinnedWinBaseURL                                = "https://github.com/PrismML-Eng/llama.cpp/releases/download/" + pinnedWinRelease + "/"
+	pinnedWinVersionPattern                         = `\b10743\b.*\badfffbe(?:41)?\b`
 )
 
 var (
-	engineHostRE      = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
-	pinnedWinArchives = map[string]struct {
+	engineHostRE                  = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
+	pinnedWinRelease              = initPinnedWinRelease()
+	pinnedWinArchives             = initPinnedWinArchives()
+	supportedRuntimeProfiles      = map[string]string{pinnedWinRelease + "-win-cpu-x64": "cpu", pinnedWinRelease + "-win-cuda-12.4-x64": "cuda"}
+	loadProfileFn, queryVersionFn = loadRuntimeProfile, queryEngineVersion
+)
+
+func initPinnedWinRelease() string {
+	_, rel := enginecatalog.Embedded().MustTrack("llama-cpp-prism-win")
+	return rel.Version
+}
+
+func initPinnedWinArchives() map[string]struct {
+	name   string
+	bytes  int64
+	sha256 string
+} {
+	cat := enginecatalog.Embedded()
+	_, rel := cat.MustTrack("llama-cpp-prism-win")
+	cpuBuild, _ := rel.FindBuild("windows/amd64", "cpu")
+	cudaBuild, _ := rel.FindBuild("windows/amd64", "cuda")
+	cpuArt, _ := cpuBuild.PrimaryArtifact()
+	cudaArt, _ := cudaBuild.PrimaryArtifact()
+	rtArt := cat.MustRuntime("windows-cuda-12.4-cudart")
+	return map[string]struct {
 		name   string
 		bytes  int64
 		sha256 string
 	}{
-		"cpu":     {"llama-" + pinnedWinRelease + "-bin-win-cpu-x64.zip", 19441568, "d0b3016c9cc4bc1385de68be034adee570277ba952dd94292ba3888b7f18cc44"},
-		"cuda":    {"llama-" + pinnedWinRelease + "-bin-win-cuda-12.4-x64.zip", 257322810, "1b849f713bee42fda258de83770cd422e8f48dd631ce370eb0641f6458c69d87"},
-		"runtime": {"cudart-llama-bin-win-cuda-12.4-x64.zip", 391443627, "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"},
+		"cpu":     {cpuArt.Filename, cpuArt.Bytes, cpuArt.SHA256},
+		"cuda":    {cudaArt.Filename, cudaArt.Bytes, cudaArt.SHA256},
+		"runtime": {rtArt.Filename, rtArt.Bytes, rtArt.SHA256},
 	}
-	supportedRuntimeProfiles      = map[string]string{pinnedWinRelease + "-win-cpu-x64": "cpu", pinnedWinRelease + "-win-cuda-12.4-x64": "cuda"}
-	loadProfileFn, queryVersionFn = loadRuntimeProfile, queryEngineVersion
-)
+}
 
 type (
 	engineSource         struct{ URL, Filename string }
