@@ -92,5 +92,10 @@
   "err.polystrata.venv_invalid": "PolyStrata 虚拟环境无效，请重新准备环境。",
   "err.polystrata.venv_missing": "缺少 PolyStrata 虚拟环境，请先准备环境。",
   "err.polystrata.xcode_clt_missing": "缺少 Xcode Command Line Tools，请先安装。",
+  "err.strata_engine_install_failed": "Strata 引擎组件安装失败，请查看下方详情后重试。",
+  "err.strata_feed_check_failed": "Strata 更新源检查失败，请检查网络或代理设置后重试。",
+  "err.strata_feed_replayed": "本机已接受过更新版本的 Strata 更新源，Strata 防回放保护已拒绝此旧版本更新源，请改用更新版本的 Strata。",
+  "err.strata_feed_signature_invalid": "Strata 更新源签名校验失败，请检查更新源后重试。",
+  "err.strata_terminal_invalid": "Strata Terminal 安装包不完整或无效，请检查来源后重试。",
   "err.unsafe_archive_entry": "引擎压缩包包含不安全条目，已阻止解包，请检查来源后重试。"
 }

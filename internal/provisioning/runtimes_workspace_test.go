@@ -267,22 +267,67 @@ func TestPolystrataAndStrataEndToEnd(t *testing.T) {
 	strataTar := writeTestTarGz(t, filepath.Join(dir, "strata-control-0.1.74-macos-arm64.tar.gz"), []tarSpec{
 		{name: "bin/strata", body: "#!/bin/sh\nexit 0\n", mode: 0o755}, {name: "serve/server.py", body: "# serve"}, {name: "python/bin/python3", body: "#!/bin/sh\nexit 0\n", mode: 0o755},
 	})
+	strataOut := filepath.Join(dir, "strata-out")
 	sRes, err := PrepareStrata(context.Background(), StrataPrepareOptions{
-		OutDir: filepath.Join(dir, "strata-out"), TerminalSource: strataTar, SkipEngine: true,
+		OutDir: strataOut, TerminalSource: strataTar, SkipEngine: true,
 		PlatformInfo: &[2]string{"Darwin", "arm64"}, DiskFreeFn: func(string) (int64, error) { return 200 << 30, nil },
 		SignRunner: func(context.Context, []string) (int, string, error) { return 0, "ok", nil },
 	})
 	if err != nil || sRes["terminal_version"] != "0.1.74" {
 		t.Fatalf("PrepareStrata=%v err=%v", sRes, err)
 	}
-	requirePrepReason(t, func() error {
+	// Resume reuse must still enforce strataCheckFeed (e.g. anti-replay) without deleting existing dir.
+	resumeCheckCalls := 0
+	_, replayResumeErr := PrepareStrata(context.Background(), StrataPrepareOptions{
+		OutDir: strataOut, TerminalSource: strataTar, SkipEngine: true, Resume: true,
+		PlatformInfo: &[2]string{"Darwin", "arm64"}, DiskFreeFn: func(string) (int64, error) { return 200 << 30, nil },
+		SignRunner: func(context.Context, []string) (int, string, error) {
+			resumeCheckCalls++
+			return 1, "feed sequence is 143, the accepted one is 159; refusing a replayed feed", nil
+		},
+	})
+	requirePrepReason(t, replayResumeErr, "strata_feed_replayed")
+	if resumeCheckCalls != 1 {
+		t.Fatalf("expected strataCheckFeed called once on resume, got %d", resumeCheckCalls)
+	}
+	if pe, ok := replayResumeErr.(*PreparationError); !ok || pe.Details["failure_stage"] != "downloading_runtime" {
+		t.Fatalf("resume replay: expected failure_stage=downloading_runtime, got %+v", replayResumeErr)
+	}
+	if _, statErr := os.Lstat(filepath.Join(strataOut, RuntimeReceiptName)); statErr != nil {
+		t.Fatalf("resume replay must preserve existing directory and receipt: %v", statErr)
+	}
+	okResumeRes, okResumeErr := PrepareStrata(context.Background(), StrataPrepareOptions{
+		OutDir: strataOut, TerminalSource: strataTar, SkipEngine: true, Resume: true,
+		PlatformInfo: &[2]string{"Darwin", "arm64"}, DiskFreeFn: func(string) (int64, error) { return 200 << 30, nil },
+		SignRunner: func(context.Context, []string) (int, string, error) {
+			resumeCheckCalls++
+			return 0, "ok", nil
+		},
+	})
+	if okResumeErr != nil || okResumeRes["resumed"] != true || resumeCheckCalls != 2 {
+		t.Fatalf("expected resumed PrepareStrata ok with check call #2, res=%v err=%v calls=%d", okResumeRes, okResumeErr, resumeCheckCalls)
+	}
+	for _, tc := range []struct {
+		name, outDir, signOut, wantReason string
+	}{
+		{"bad-sig", "strata-bad-sig", "bad signature", "strata_feed_signature_invalid"},
+		{"replayed", "strata-replayed", "feed sequence is 143, the accepted one is 159; refusing a replayed feed", "strata_feed_replayed"},
+		{"check-failed", "strata-check-failed", "http 503 service unavailable", "strata_feed_check_failed"},
+	} {
+		outDir := filepath.Join(dir, tc.outDir)
 		_, e := PrepareStrata(context.Background(), StrataPrepareOptions{
-			OutDir: filepath.Join(dir, "strata-bad-sig"), TerminalSource: strataTar, SkipEngine: true,
+			OutDir: outDir, TerminalSource: strataTar, SkipEngine: true,
 			PlatformInfo: &[2]string{"Darwin", "arm64"}, DiskFreeFn: func(string) (int64, error) { return 200 << 30, nil },
-			SignRunner: func(context.Context, []string) (int, string, error) { return 1, "bad signature", nil },
+			SignRunner: func(context.Context, []string) (int, string, error) { return 1, tc.signOut, nil },
 		})
-		return e
-	}(), "strata_feed_signature_invalid")
+		requirePrepReason(t, e, tc.wantReason)
+		if pe, ok := e.(*PreparationError); !ok || pe.Details["failure_stage"] != "downloading_runtime" {
+			t.Fatalf("%s: expected failure_stage=downloading_runtime, got %+v", tc.name, e)
+		}
+		if _, statErr := os.Lstat(outDir); !os.IsNotExist(statErr) {
+			t.Fatalf("%s: expected failed fresh outDir %s cleaned up, statErr=%v", tc.name, outDir, statErr)
+		}
+	}
 	winDir := filepath.Join(dir, "win-strata")
 	_ = os.MkdirAll(filepath.Join(winDir, "terminal"), 0o755)
 	strataLinkCurrent(winDir, "0.1.74", "Windows")

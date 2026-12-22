@@ -92,5 +92,10 @@
   "err.polystrata.venv_invalid": "PolyStrata virtual environment is invalid. Prepare the environment again.",
   "err.polystrata.venv_missing": "PolyStrata virtual environment is missing. Prepare the environment first.",
   "err.polystrata.xcode_clt_missing": "Xcode Command Line Tools are missing. Please install them first.",
+  "err.strata_engine_install_failed": "Failed to install the Strata engine component. Check the details below and retry.",
+  "err.strata_feed_check_failed": "Failed to check the Strata update feed. Check the network or proxy settings and retry.",
+  "err.strata_feed_replayed": "Strata rejected this older update feed because this machine has already accepted a newer Strata feed. Install a newer Strata release instead.",
+  "err.strata_feed_signature_invalid": "Strata update feed signature verification failed. Check the feed source and retry.",
+  "err.strata_terminal_invalid": "Strata Terminal archive is incomplete or invalid. Check the source and retry.",
   "err.unsafe_archive_entry": "Engine archive contains an unsafe entry and was blocked. Check the source and retry."
 }
