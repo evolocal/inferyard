@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
@@ -360,7 +359,7 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 }
 func (v *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *chatTarget) {
 	if len(targets) > 0 && target != nil {
-		c, ch, curLbl, pLbl := ui.Current(), &v.chat, target.displayLabel(), tr("chat.target.label")
+		ch, curLbl, pLbl := &v.chat, target.displayLabel(), tr("chat.target.label")
 		t, clr, in, rel := swpTok()
 		maxW := max(float32(160), min(float32(380), estimatedContentWidth()*0.42))
 		bindSignal(&ch.selectedTargetID, true, func(next string) {
@@ -374,14 +373,12 @@ func (v *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *ch
 		sel.Trigger.Key("chat-target-picker").Style(s.MinHeight(t.Control.SM), swpMin0, s.MaxWidth(maxW), s.Padding(in.ControlY, t.Space.Scale.S7, in.ControlY, in.ControlX), s.Radius(t.Radius.Control), siblingPositionTransition()).Label(pLbl).Value(curLbl).Children(func() { trigTxt = capTxt(curLbl, clr.FgPrimary, swpGrow1L).TruncateMiddle() })
 		tooltipOnParentIfTruncated(sel.Trigger, trigTxt, curLbl, t.Type.Caption, 400)
 		sel.Popup(func(panel ui.Element) {
-			winSize := c.Size()
-			maxPW := func() float32 { return max(float32(220), min(float32(420), winSize.Get().Width-32)) }
-			panel.Style(s.MinWidth(func() float32 { return min(maxW, maxPW()) }), s.MaxWidth(maxPW))
-			verticalFadeScroll("chat-target-list", 280, pLbl, func() {
+			panel.Style(selectPopupWidthAttrs(sel.Trigger, min(maxW, 240), 420))
+			menuVerticalFadeScroll("chat-target-list", 280, pLbl, func() {
 				for _, cand := range targets {
 					lbl, active, ov := cand.displayLabel(), cand.ID == ch.selectedTargetID, false
-					r1, r2 := func() { _, ov = fadedMenuText(lbl, t.Type.Caption, pick(active, 500, 400), clr.FgPrimary) }, func() {
-						centeredSlot(13, 13, func() { emitIf(active, func() { svgGlyph(remixicon.Check, 13, clr.Accent) }) })
+					r1, r2 := func() { _, ov = fadedMenuText(lbl, t.Type.Caption, pick(active, 600, 400), clr.FgPrimary) }, func() {
+						centeredSlot(14, 14, func() { emitIf(active, func() { svgGlyph(remixicon.Check, 14, clr.Accent) }) })
 					}
 					item := sel.Item(cand.ID).Label(lbl).Children(func() { fillRow(rel.Tight, swpDo(r1, r2)) })
 					emitIf(ov, func() { design.Tooltip(item, lbl) })
@@ -739,7 +736,7 @@ func (v *viewState) chatMessagesStage() {
 		scRect := sc.Bounds()
 		scRect = pick(scRect.W <= 0 || scRect.H <= 0, sc.LayoutBounds(), scRect)
 		sc.Children(func() {
-			design.WithParentScrollViewport(scRect, ui.Untrack(scSt.Y), func() {
+			design.WithParentScroll(scRect, scSt, func() {
 				chatCol := ui.Column().Style(swpWFill, s.MaxWidth(760), s.AlignSelf(s.Center), s.Padding(in.Surface, in.Page, t.Space.Scale.S7, in.Page), s.Gap(rel.Group))
 				chatInnerW := max(float32(220), containerWidth(chatCol, min(float32(760), v.shellContentAreaWidth()))-in.Page*2)
 				chatCol.Children(func() {
@@ -918,8 +915,12 @@ func (v *viewState) chatMarkdownBlocks(msgID, raw string, buf *design.StreamBuff
 				swpKBox("md-hr-"+key, swpDiv, swpWFill, s.Padding(in.ControlY, 0))
 			case mdCode:
 				lang, dark, cpL := swpTrim(blk.lang), currentTheme().Dark, tr("chat.action.copy_code")
-				disp, codeBg, headBg, mSt := pick(lang != "", lang, tr("chat.code.plain")), pick(dark, clr.Sunken, clr.Surface), pick(dark, clr.Surface, clr.Sunken), s.Of(s.Font("monospace"), s.FontWeight(500), swpGrow1L)
-				h1, hSt := func() { tipTrunc(shellTxt(disp, clr.FgSecondary, mSt), disp, t.Type.ShellLabel, false) }, s.Of(fillMin0, s.MinHeight(32), s.Align(s.Center), s.Background(headBg), s.Padding(in.ControlY, in.NestedY, in.ControlY, in.NestedX), s.Gap(rel.Tight))
+				headBg, codeBg, bdrCol := studioCodeSurfaceColors(true)
+				disp, mSt := pick(lang != "", lang, tr("chat.code.plain")), s.Of(s.Font("monospace"), s.FontWeight(500), swpGrow1L)
+				h1, hSt := func() {
+					svgGlyph(remixicon.Code, 13, clr.FgTertiary)
+					tipTrunc(shellTxt(disp, clr.FgSecondary, mSt), disp, t.Type.ShellLabel, false)
+				}, s.Of(fillMin0, s.MinHeight(t.Control.MD), s.Align(s.Center), s.Background(headBg), s.Padding(in.ControlY, in.NestedY, in.ControlY, in.NestedX), s.Gap(rel.Tight))
 				hIn := swpDo(h1, func() { v.chatCopyBtn("code-"+key, cpL, blk.text) })
 				codeInner := func() {
 					spans, off, spanOffs := chatHighlightCode(strings.ReplaceAll(blk.text, "\t", "    "), lang, dark, clr.FgPrimary), 0, []int(nil)
@@ -939,7 +940,12 @@ func (v *viewState) chatMarkdownBlocks(msgID, raw string, buf *design.StreamBuff
 				}
 				cPad, hO := func() { swpBox(codeInner, swpNoShr, s.Padding(in.NestedX, in.Surface)) }, horizontalOverlayOptions{SurfaceColor: codeBg, StickyHorizontal: true, ReserveBottomPad: true}
 				hdr, body := func() { swpRow("", hIn, hSt) }, func() { hSc("md-code-"+key, hO, cPad) }
-				swpCol("chat-code-"+key, swpDo(hdr, swpDiv, body), fillMin0, s.Radius(10), s.Overflow(s.Clip), s.Background(codeBg), border1(clr.BorderSubtle))
+				codeCol := swpCol("chat-code-"+key, swpDo(hdr, swpDiv, body), fillMin0, s.Radius(t.Radius.Floating), s.Overflow(s.Clip), s.Background(codeBg))
+				if currentPreferences().HighContrast {
+					design.ApplyBorderOverlay(codeCol, 1.5, bdrCol, t.Radius.Floating)
+				} else {
+					codeCol.Style(border1(bdrCol))
+				}
 			}
 		}, fillMin0)
 	}
@@ -1055,45 +1061,5 @@ func chatInlineSpans(raw string, streaming bool, base int) ([]ui.Span, []int) {
 	return pick(len(spans) == 0 && !streaming, []ui.Span{{Text: raw}}, spans), pick(len(spans) == 0 && !streaming, []int{base}, offs)
 }
 func chatHighlightCode(code, lang string, dark bool, baseFg s.Color) []ui.Span {
-	pal := pick(dark, [6]s.Color{s.Hex("#c4b5fd"), s.Hex("#6ee7b7"), s.Hex("#fcd34d"), s.Hex("#93c5fd"), s.Hex("#6c7789"), s.Hex("#93c5fd")}, [6]s.Color{s.Hex("#6d28d9"), s.Hex("#0f766e"), s.Hex("#b45309"), s.Hex("#1d4ed8"), s.Hex("#64748b"), s.Hex("#1d4ed8")})
-	l, spans, i, baseSt := strings.ToLower(swpTrim(lang)), []ui.Span(nil), 0, s.TextColor(baseFg)
-	isJSON, isHash := l == "json", slices.Contains([]string{"python", "py", "bash", "sh", "yaml"}, l)
-	isSt := func(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' }
-	isId := func(b byte) bool { return isSt(b) || (b >= '0' && b <= '9') }
-	var plain strings.Builder
-	doFl := func() { spans = append(spans, ui.Span{Text: plain.String(), Style: baseSt}); plain.Reset() }
-	flush := func() { emitIf(plain.Len() > 0, doFl) }
-	emit := func(st s.Attr, j int) { flush(); spans, i = append(spans, ui.Span{Text: code[i:j], Style: st}), j }
-	for i < len(code) {
-		b, j := code[i], i+1
-		switch {
-		case (!isJSON && j < len(code) && b == '/' && code[j] == '/') || (isHash && b == '#'):
-			end := strings.IndexByte(code[i:], '\n')
-			emit(s.Of(s.TextColor(pal[4]), s.Italic(true)), i+pick(end < 0, len(code)-i, end))
-		case b == '"' || b == '\'' || b == '`':
-			for j < len(code) && (code[j] != '\n' || b == '`') {
-				if code[j] == '\\' && b != '`' && j+1 < len(code) {
-					j += 2
-				} else if j++; code[j-1] == b {
-					break
-				}
-			}
-			emit(s.TextColor(pick(isJSON && b == '"' && strings.HasPrefix(strings.TrimLeft(code[j:], " \t"), ":"), pal[5], pal[1])), j)
-		case b >= '0' && b <= '9' && (i == 0 || !isId(code[i-1])):
-			for ; j < len(code) && ((code[j] >= '0' && code[j] <= '9') || code[j] == '.' || code[j] == '_'); j++ {
-			}
-			emit(s.TextColor(pal[2]), j)
-		case isSt(b):
-			for ; j < len(code) && isId(code[j]); j++ {
-			}
-			w := code[i:j]
-			kw, ty := strings.Contains(chatKWSet, " "+w+" "), strings.Contains(chatTypeSet, " "+w+" ") || (len(w) > 1 && unicode.IsUpper(rune(w[0])) && !isJSON)
-			st := pick(kw, s.Of(s.TextColor(pal[0]), s.FontWeight(500)), s.TextColor(pal[3]))
-			swpElse(kw || ty, func() { emit(st, j) }, func() { plain.WriteString(w); i = j })
-		default:
-			_, i = plain.WriteByte(b), i+1
-		}
-	}
-	flush()
-	return pick(len(spans) > 0, spans, []ui.Span{{Text: code, Style: baseSt}})
+	return highlightStudioCode(code, lang, dark, baseFg)
 }

@@ -600,13 +600,23 @@ func horizontalFadeStrip(key string, opts fadeStripOptions, build func()) ui.Ele
 func verticalFadeScroll(key string, maxH float32, label string, build func()) ui.Element {
 	return verticalFadeScrollBleed(key, maxH, label, 0, build)
 }
+func menuVerticalFadeScroll(key string, maxH float32, label string, build func()) ui.Element {
+	return verticalFadeScrollInternal(key, maxH, label, 0, true, build)
+}
 func verticalFadeScrollBleed(key string, maxH float32, label string, bleed float32, build func()) ui.Element {
+	return verticalFadeScrollInternal(key, maxH, label, bleed, false, build)
+}
+func verticalFadeScrollInternal(key string, maxH float32, label string, bleed float32, dynamicGutter bool, build func()) ui.Element {
 	type vfadeKey struct{ key string }
 	bleeding, st := bleed >= scrollbarGutter, *pageStateOr(vfadeKey{key}, ui.NewScrollState)
 	host := ui.Column().Key("vfade-host-"+key).Style(style.MinWidth(0), pick(bleeding, style.Of(style.AlignSelf(style.Stretch), style.Margin(0, -bleed, 0, 0)), wFill), styleIf(maxH > 0, style.MaxHeight(maxH)))
 	rightPad := pick(bleeding, bleed, scrollbarGutter)
+	padAttr := pick(dynamicGutter && !bleeding,
+		style.Padding(func() style.Edges { return pick(st.MaxY() > 0.5, style.Pad(0, rightPad, 0, 0), style.Edges{}) }),
+		style.Padding(0, rightPad, 0, 0),
+	)
 	host.Children(func() {
-		sv := design.ScrollView(design.ScrollViewOptions{}).Key("vfade-sv-"+key).Style(fillMin0, style.MinHeight(0), style.Padding(0, rightPad, 0, 0), styleIf(maxH > 0, style.MaxHeight(maxH))).TrackScroll(st).Scrollbars(false)
+		sv := design.ScrollView(design.ScrollViewOptions{}).Key("vfade-sv-"+key).Style(fillMin0, style.MinHeight(0), padAttr, styleIf(maxH > 0, style.MaxHeight(maxH))).TrackScroll(st).Scrollbars(false)
 		emitIf(label != "", func() { sv.Label(label) })
 		ui.Effect(func() {
 			y, maxY, hostH := st.Y(), st.MaxY(), pick(host.Size().Get().Height > 0, host.Size().Get().Height, maxH)

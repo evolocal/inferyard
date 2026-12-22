@@ -413,12 +413,10 @@ func (r *reportViewState) runPicker(facets reportBatchFacets) {
 		sel.Trigger.Children(func() { fillRow(g.Tight, trigRow) })
 		tooltipOnParentIfTruncated(sel.Trigger, trigEl, curTitle, ty.Caption, 700)
 		sel.Popup(func(panel ui.Element) {
-			winW := ui.Current().Size().Get().Width
-			maxW := pick(winW > 0, min(float32(560), max(float32(260), winW-32)), float32(560))
-			panel.Style(s.MinWidth(min(float32(440), maxW)), s.MaxWidth(maxW))
+			panel.Style(selectPopupWidthAttrs(sel.Trigger, 440, 560))
 			srchP, srchA, emptyM := tr("reports.detail.search_runs_placeholder"), tr("reports.detail.search_runs_aria"), tr("reports.detail.search_runs_empty")
 			vStack(g.Atomic, rptDo(rptFn(len(runs) >= 6, func() { sel.SelectParts.SearchField(qSig).Placeholder(srchP).Label(srchA) }), func() {
-				verticalFadeScroll("report-run-picker", 320, pickerLabel, func() {
+				menuVerticalFadeScroll("report-run-picker", 320, pickerLabel, func() {
 					ui.Dynamic(func() {
 						q, matched := qSig.Get(), 0
 						vStack(g.Atomic, func() {

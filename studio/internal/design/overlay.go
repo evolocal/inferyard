@@ -412,7 +412,7 @@ func renderBledOverlayScroll(overlayKey, scrollKey string, parentPad float32, op
 	host.Children(func() {
 		sc := ui.ScrollView().Key(scrollKey).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.PaddingEnd(max(ScrollbarGutter, parentPad))).TrackScroll(st).Scrollbars(false)
 		sc.Children(func() {
-			WithParentScrollViewport(elementRect(sc), ui.Untrack(st.Y), func() { ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space.Rel.Group)).Children(body) })
+			WithParentScroll(elementRect(sc), st, func() { ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space.Rel.Group)).Children(body) })
 		})
 		RenderOverlayScrollbars(host, sc, OverlayScrollbarOptions{Key: overlayKey, Scroll: st, Vertical: true, SurfaceColor: t.Color.Elevated, Landmarks: opts.Landmarks, GroupLabel: opts.GroupLabel})
 	})

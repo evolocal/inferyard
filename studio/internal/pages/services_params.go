@@ -235,7 +235,7 @@ func (s *viewState) serviceParamsDrawer() {
 	dOpt := drawerOptions{Title: tr(pick(st.mode == serviceParamsModePreset, "services.params.title.preset", pick(st.mode == serviceParamsModeRunning, "services.params.title.running", "common.action.start_model_service"))), Width: currentTheme().Space(142), ScrollKey: "service-params-scroll", HeaderTools: hdrT, Footer: ftr}
 	drawer(&st.open, dOpt, func(_ ui.Element) {
 		t, eOpts, valErr := design.TokensOf(), s.svcEngOpts(), ""
-		g, in, c, ty, fgO := t.Space.Rel, t.Space.Inset, t.Color, t.Type, factGridOptions{MaxCols: 2, MinColWidth: 180}
+		g, c, ty, fgO := t.Space.Rel, t.Color, t.Type, factGridOptions{MaxCols: 2, MinColWidth: 180}
 		cols, gT := sy.Columns(sy.Repeat(contentColumns(210, 2), sy.Fr(1))), sy.Gap(g.Tight)
 		twoCol := func(fn func()) { svcBox("", fn, svcFill0, gT, cols) }
 		callIf(!s.remoteView(), s.verifyTaskEngines)
@@ -363,11 +363,24 @@ func (s *viewState) serviceParamsDrawer() {
 			})
 			cardDivider()
 			vStack(g.Group, func() {
-				tl, td, el, ed, exOpt, cmd, mono, cmdL, advL, scrK := tr("services.params.threads_label"), tr("services.params.threads_desc"), tr("services.params.extra_args_label"), tr("services.params.extra_args_desc"), design.TextBoxOptions{Placeholder: "--temp 0.6"}, s.buildServiceParamsCommandPreview(ma, hm, req), sy.Font("monospace"), tr("services.params.cmd_preview_label"), tr("services.params.advanced_fold"), "service-params-cmd-scroll"
-				tF, exF, thOn, tFn := func() { field(tl, &st.threadsText).Description(td) }, func() { ui.Field(el, func() { studioTextBox(&st.extraArgsText, exOpt) }).Description(ed) }, fam == "" || fam == "llama-cpp", func() { svcTxt(cmd, ty.Caption, c.FgPrimary, mono, svcTNum, svcMin0).Selectable() }
-				thF, scrA, vFn := func() { svcRev("service-params-threads", thOn, tF) }, []sy.Attr{svcFill0, sy.MinHeight(64), sy.MaxHeight(104), sy.PaddingEnd(scrollbarGutter), sizeHeightTransition()}, func() { vStack(0, tFn).Style(svcMin0) }
+				tl, td, el, ed, exOpt, advL := tr("services.params.threads_label"), tr("services.params.threads_desc"), tr("services.params.extra_args_label"), tr("services.params.extra_args_desc"), design.TextBoxOptions{Placeholder: "--temp 0.6"}, tr("services.params.advanced_fold")
+				cmdToks, cmdWin := s.buildServiceParamsCommandTokens(ma, hm, req)
+				cmd, cmdDisp, cmdL := formatCommand(cmdToks, pick(cmdWin, 1, 0), true), formatShellCommandMultiline(cmdToks, cmdWin, true), tr("services.params.cmd_preview_label")
+				tF, exF, thOn := func() { field(tl, &st.threadsText).Description(td) }, func() { ui.Field(el, func() { studioTextBox(&st.extraArgsText, exOpt) }).Description(ed) }, fam == "" || fam == "llama-cpp"
+				thF := func() { svcRev("service-params-threads", thOn, tF) }
 				design.FoldKeyed("service-params-advanced", advL, func() { svcV(g.Group, thF, exF) })
-				sunkenColumn(in.NestedY, in.NestedX, g.Atomic, svcDo(func() { svcTxt(cmdL, ty.ShellLabel, c.FgTertiary, svcOneLine) }, func() { ui.ScrollView().Key(scrK).Style(scrA...).Children(vFn) })).Key("service-params-cmd-preview")
+				s.studioCodeBlock(studioCodeBlockOptions{
+					Key:       "service-params-cmd-preview",
+					Title:     cmdL,
+					Lang:      pick(cmdWin, "cmd", "sh"),
+					Code:      cmdDisp,
+					CopyText:  cmd,
+					CopyLabel: tr("common.copy"),
+					OnCopy:    s.copyUsageText,
+					MinHeight: 80,
+					MaxHeight: 240,
+					Compact:   true,
+				}).Key("service-params-cmd-preview")
 				confs, memErr := svcFilterMap(fields, func(f svcTF) (string, bool) {
 					return l10n.TR(f.l), slices.ContainsFunc(ux, func(tk string) bool { return slices.Contains(strings.Fields(f.fl), strings.Split(tk, "=")[0]) })
 				}), pick(hm && !b.Known, s.standaloneMemoryShortfall(ma), "")
@@ -401,7 +414,7 @@ func buildLlamaPreviewTokens(p previewTokenArgs) []string {
 	toks = append(appendNonEmpty(append(toks, "--n-gpu-layers", pick(p.req.GPULayers != nil, formatOptInt(p.req.GPULayers), "99"), "-c", p.ctxVal, "--metrics"), pick(!loc, "--jinja", "")), "--alias", p.servedName)
 	return append(append(toks, pick(p.req.Threads != nil, []string{"--threads", formatOptInt(p.req.Threads)}, nil)...), "--host", p.host, "--port", p.portStr)
 }
-func (s *viewState) buildServiceParamsCommandPreview(m core.ModelAsset, hm bool, req core.StandaloneStartRequest) string {
+func (s *viewState) buildServiceParamsCommandTokens(m core.ModelAsset, hm bool, req core.StandaloneStartRequest) ([]string, bool) {
 	st, fam := &s.serviceParams, s.serviceParamsEngineFamily(s.serviceParams.engine)
 	ea, he := s.findEngineAsset(st.engine)
 	ux, _ := splitExtraArgs(st.extraArgsText)
@@ -428,20 +441,25 @@ func (s *viewState) buildServiceParamsCommandPreview(m core.ModelAsset, hm bool,
 	callIf(len(toks) >= 2 && toks[len(toks)-2] != "--port", func() { toks = append(toks, "--host", p.host, "--port", p.portStr) })
 	_, ex := svcFormalMLX(fam, req.Formal, svcRunParams(st, ux).ComposeExtraArgs(fam))
 	callIf(len(ex) > 0 && len(toks) > 0, func() { toks = append([]string{toks[0]}, core.MergeExtraFlags(fam, toks[1:], ex)...) })
-	return formatCommand(toks, pick(strings.HasPrefix(strings.ToLower(nodeTargetPlatform(s.activeNode())), "windows"), 1, 0), true)
+	return toks, strings.HasPrefix(strings.ToLower(nodeTargetPlatform(s.activeNode())), "windows")
+}
+func (s *viewState) buildServiceParamsCommandPreview(m core.ModelAsset, hm bool, req core.StandaloneStartRequest) string {
+	toks, isWin := s.buildServiceParamsCommandTokens(m, hm, req)
+	return formatCommand(toks, pick(isWin, 1, 0), true)
 }
 func svcWinEsc(m string, unq bool) string {
 	q, n := m[len(m)-1] == '"', len(m)
 	return strings.Repeat(`\`, pick(unq, (n-pick(q, 1, 0))/2, 2*n-pick(q, 1, 0))) + pick(q, `"`, "")
 }
+func formatCommandToken(a string, mode int, ph bool) string { // 0=posix, 1=win, 2=extraArgs
+	if pv := previewPlaceholders[a]; (ph && pv != "") || mode == 0 {
+		return pick(ph && pv != "", pv, pick(rePosixSafe.MatchString(a), a, "'"+strings.ReplaceAll(a, "'", `'\''`)+"'"))
+	}
+	q := `"` + reWinQuote.ReplaceAllStringFunc(a, func(m string) string { return svcWinEsc(m, false) }) + `"`
+	return pick(a != "" && !strings.ContainsAny(a, pick(mode == 2, " \t\n\r\"'", " \t\n\r\"'&|<>()^%!;,")) && !strings.HasSuffix(a, `\`), a, pick(mode == 1 && strings.ContainsAny(a, `"%`), cmdMetaEscaper.Replace(q), q))
+}
 func formatCommand(args []string, mode int, ph bool) string { // 0=posix, 1=win, 2=extraArgs
-	return strings.Join(mapTo(args, func(a string) string {
-		if pv := previewPlaceholders[a]; (ph && pv != "") || mode == 0 {
-			return pick(ph && pv != "", pv, pick(rePosixSafe.MatchString(a), a, "'"+strings.ReplaceAll(a, "'", `'\''`)+"'"))
-		}
-		q := `"` + reWinQuote.ReplaceAllStringFunc(a, func(m string) string { return svcWinEsc(m, false) }) + `"`
-		return pick(a != "" && !strings.ContainsAny(a, pick(mode == 2, " \t\n\r\"'", " \t\n\r\"'&|<>()^%!;,")) && !strings.HasSuffix(a, `\`), a, pick(mode == 1 && strings.ContainsAny(a, `"%`), cmdMetaEscaper.Replace(q), q))
-	}), " ")
+	return strings.Join(mapTo(args, func(a string) string { return formatCommandToken(a, mode, ph) }), " ")
 }
 func splitExtraArgs(raw string) ([]string, bool) {
 	s, pos, inTok, tok, out, cur := trim(raw), 0, false, "", []string(nil), strings.Builder{}

@@ -992,7 +992,7 @@ func (v *viewState) pairingNetworkPicker(cands []remote.PairingCandidate, candSi
 	if len(cands) == 0 {
 		return
 	}
-	c, t, nd, lbl := ui.Current(), design.TokensOf(), &v.nodes, tr("nodes.pairing.network_label")
+	t, nd, lbl := design.TokensOf(), &v.nodes, tr("nodes.pairing.network_label")
 	clampIdx := func(i int) int { return max(0, min(i, len(cands)-1)) }
 	nd.pairCandidateIdx = clampIdx(nd.pairCandidateIdx)
 	if cur := clampIdx(candSig.Peek()); candSig.Peek() != cur {
@@ -1013,8 +1013,8 @@ func (v *viewState) pairingNetworkPicker(cands []remote.PairingCandidate, candSi
 		sel.Trigger.Key("pairing-network-picker").Style(s.Width(220), s.Shrink(1), dlMin0, dlMaxW).Label(lbl).Value(curLabel).Children(func() { hRow(at, dlDo(tIc, tTxt)).Style(dlMin0) })
 		design.TooltipOnParentIfTruncatedDynamic(sel.Trigger, curTxt, curLabel, design.TooltipStyleOptions{FontSize: cap, FontWeight: 400})
 		sel.Popup(func(panel dlEl) {
-			panel.Style(s.MinWidth(180), s.MaxWidth(max(float32(220), min(float32(420), c.Size().Get().Width-32))))
-			verticalFadeScroll("pairing-network", 220, lbl, func() {
+			panel.Style(selectPopupWidthAttrs(sel.Trigger, 220, 420))
+			menuVerticalFadeScroll("pairing-network", 220, lbl, func() {
 				ui.Dynamic(func() {
 					curIdx := clampIdx(candSig.Get())
 					for i, cd := range cands {

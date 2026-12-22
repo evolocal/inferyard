@@ -333,11 +333,51 @@ func renderSelectItemRow(label string, active, disabled bool, leading, trailing 
 	t, txt, overflowed := design.TokensOf(), ui.Element{}, false
 	fillRow(t.Space.Rel.Tight, func() {
 		emitIf(leading != nil, leading)
-		txt, overflowed = fadedMenuText(label, t.Type.Body, pick(active, 500, 400), pick(disabled, t.Color.FgTertiary, t.Color.FgPrimary))
+		txt, overflowed = fadedMenuText(label, t.Type.Body, pick(active, 600, 400), pick(disabled, t.Color.FgTertiary, t.Color.FgPrimary))
 		emitIf(trailing != nil, trailing)
 		centeredSlot(14, 14, func() { emitIf(active, func() { svgGlyph(remixicon.Check, 14, t.Color.Accent) }) })
 	})
 	return txt, overflowed
+}
+func dismissGetterOnParentScroll(isOpen func() bool, onDismiss func()) {
+	parentScroll := design.ParentScrollState()
+	if isOpen == nil || onDismiss == nil || parentScroll == nil {
+		return
+	}
+	type scrollSnap struct {
+		open bool
+		x, y float32
+	}
+	ui.Watch(func() scrollSnap {
+		if !isOpen() {
+			return scrollSnap{}
+		}
+		return scrollSnap{open: true, x: parentScroll.X(), y: parentScroll.Y()}
+	}, func(cur, prev scrollSnap) {
+		if cur.open && prev.open && (math.Abs(float64(cur.y-prev.y)) > 1 || math.Abs(float64(cur.x-prev.x)) > 1) {
+			onDismiss()
+		}
+	})
+}
+func selectPopupWidthAttrs(trigger ui.Element, minPopupW, maxCapW float32) s.Attr {
+	size := ui.Current().Size()
+	trigW := func() float32 {
+		if !trigger.Valid() {
+			return 0
+		}
+		return pick(trigger.LayoutBounds().W > 0, trigger.LayoutBounds().W, trigger.Bounds().W)
+	}
+	minW := func() float32 {
+		winW := size.Get().Width
+		winMax := pick(winW > 0, max(float32(200), winW-32), max(minPopupW, maxCapW))
+		return min(winMax, max(minPopupW, trigW()))
+	}
+	maxW := func() float32 {
+		winW := size.Get().Width
+		winMax := pick(winW > 0, max(float32(280), winW-32), max(minPopupW, maxCapW))
+		return max(minW(), min(max(trigW(), maxCapW), winMax))
+	}
+	return s.Of(s.MinWidth(minW), s.MaxWidth(maxW))
 }
 func studioSelectNoMatch(query string, total int) {
 	t := design.TokensOf()
@@ -372,12 +412,9 @@ type studioSelectParts[T comparable] struct {
 }
 
 func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
-	t, activePanel := design.TokensOf(), ui.Element{}
+	activePanel := ui.Element{}
 	sel.SelectParts.Popup(func(panel ui.Element) {
-		panel.Lang(uiLang()).Style(s.Padding(t.Space.Inset.ControlY), s.Radius(t.Radius.Floating),
-			ui.GradientFill(ui.LinearGradient{From: t.Color.Elevated, To: t.Color.Elevated, Angle: 0}),
-			s.Background(t.Color.Elevated), border1(t.Color.BorderDefault), s.TextColor(t.Color.FgPrimary))
-		panel = design.ApplyShadow(panel, t.Elevation.MD)
+		panel.Lang(uiLang())
 		bindPopupPanelLifecycle(panel, &activePanel, sel.reopen, 220, func() { emitIf(build != nil, func() { build(panel) }) })
 	})
 	ui.Effect(func() {
@@ -405,6 +442,7 @@ func studioSelectSig[T comparable](selected *T, sig *ui.Signal[T]) *studioSelect
 	sel.Trigger.Style(s.MinHeight(max(t.Control.MD, singleLineTextHeight(t.Type.Body)+t.Space.Inset.ControlY*2+4)),
 		s.Padding(t.Space.Inset.ControlY, t.Space.Scale.S7, t.Space.Inset.ControlY, t.Space.Inset.ControlX), s.Radius(t.Radius.Control))
 	parts := &studioSelectParts[T]{sel, sig, open, query, reopen}
+	dismissGetterOnParentScroll(open.Get, func() { open.Set(false) })
 	ui.Watch(sel.Open, func(isOpen, _ bool) {
 		if !isOpen {
 			parts.reopen = false
@@ -461,15 +499,12 @@ func renderStudioSelect[T comparable](spec studioSelectSpec[T]) {
 	})
 	emitIf(!spec.Rich, func() { tooltipOnParentIfCut(sel.Trigger, triggerTxt, curDisp, curVal, t.Type.Body) })
 	sel.Popup(func(panel ui.Element) {
-		size := ui.Current().Size()
-		panel.Style(s.MinWidth(spec.MinPopupW), s.MaxWidth(func() float32 {
-			return max(spec.MinPopupW, min(max(sel.Trigger.LayoutBounds().W, float32(420)), max(float32(280), size.Get().Width-32)))
-		}))
+		panel.Style(selectPopupWidthAttrs(sel.Trigger, spec.MinPopupW, 420))
 		emitIf(len(spec.Options) >= selectSearchThreshold, func() {
 			ph := tr("common.select.search_placeholder")
 			sel.SelectParts.SearchField(sel.query).Placeholder(ph).Label(spec.Name + " · " + ph)
 		})
-		verticalFadeScroll("sel-"+spec.Key+"-"+spec.Name, 280, spec.Name, func() {
+		menuVerticalFadeScroll("sel-"+spec.Key+"-"+spec.Name, 280, spec.Name, func() {
 			ui.Dynamic(func() {
 				q, curSel, matched := sel.query.Get(), sel.selected.Get(), 0
 				for _, opt := range spec.Options {
@@ -626,13 +661,14 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 				}
 			}
 			var activePanel ui.Element
+			dismissGetterOnParentScroll(cb.Open, cb.Close)
 			cb.Popup(func(panel ui.Element) {
-				popupPad, size := t.Space.Inset.ControlY, c.Size()
-				itemRadius := design.ConcentricRadius(t.Radius.Floating, popupPad)
-				design.ApplyMaterial(panel, design.MaterialFloating).Style(wFill, s.MinWidth(260), s.MaxHeight(260), s.Padding(popupPad),
-					s.MaxWidth(func() float32 { return max(float32(280), min(float32(520), size.Get().Width-32)) }))
+				popupPad := t.Space.Inset.ControlY
+				itemRadius := design.ConcentricRadius(t.Radius.Surface, popupPad)
+				design.ApplyMaterial(panel, design.MaterialFloating).Style(wFill, s.Radius(t.Radius.Surface), s.MaxHeight(260), s.Padding(popupPad),
+					selectPopupWidthAttrs(cb.Input.Element, 260, 520))
 				bindPopupPanelLifecycle(panel, &activePanel, reopen, 260, func() {
-					verticalFadeScroll("combo-"+spec.Name, 248, spec.Name, func() {
+					menuVerticalFadeScroll("combo-"+spec.Name, 248, spec.Name, func() {
 						visible := ui.NewMemoFunc(func() []string {
 							q := strings.ToLower(strings.TrimSpace(cb.Filter()))
 							if !cb.Filtering() || q == "" {
@@ -648,22 +684,22 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 							}
 							return append(pref, cont...)
 						}, nil)
-						vStack(t.Space.Rel.Atomic, func() {
+						vStack(t.Space.Scale.Zero, func() {
 							cb.Empty(func() {
 								ui.Text(func() string {
 									return pick(len(spec.Options) > 0, fmt.Sprintf(spec.EmptyFormat, strings.TrimSpace(st.query.Get())), tr("common.select.empty"))
 								}).Style(s.Pretty(true), s.TextColor(t.Color.FgSecondary), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY))
 							})
 							ui.For(visible, func(opt string) string { return opt }, func(opt string) {
-								item := cb.Item(opt).Label(opt).Style(wFill, s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY), s.Radius(itemRadius), s.Checked(s.Background(t.Color.SurfaceHover))).OnClick(func() { selSig.Set(opt) })
+								item := cb.Item(opt).Label(opt).Style(wFill, s.MinHeight(t.Control.MD), s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), s.Radius(itemRadius), s.Hover(s.Background(t.Color.SurfaceHover)), s.Focused(s.Background(t.Color.SurfaceHover)), s.Checked(s.Background(t.Color.AccentSelection))).OnClick(func() { selSig.Set(opt) })
 								guardElementPress(item)
 								var overflowed bool
 								item.Children(func() {
 									fillRow(t.Space.Rel.Tight, func() {
+										_, overflowed = fadedMenuText(opt, t.Type.Body, pick(selSig.Peek() == opt, 600, 400), t.Color.FgPrimary)
 										centeredSlot(14, 14, func() {
-											ui.Show(func() bool { return selSig.Get() == opt }, func() { svgGlyph(remixicon.Check, 13, t.Color.FgPrimary) })
+											ui.Show(func() bool { return selSig.Get() == opt }, func() { svgGlyph(remixicon.Check, 14, t.Color.Accent) })
 										})
-										_, overflowed = fadedMenuText(opt, t.Type.Body, pick(selSig.Peek() == opt, 700, 400), t.Color.FgPrimary)
 									})
 								})
 								emitIf(overflowed, func() { design.Tooltip(item, opt) })

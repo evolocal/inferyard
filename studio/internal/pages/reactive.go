@@ -901,7 +901,7 @@ func renderPageScrollOverlay(page string, pageSt *ui.ScrollState, swap design.Vi
 			reg.scrollEl, reg.scrollSt, reg.building = scroll, pageSt, true
 			ui.OnCleanup(func() { emitIf(reg.scrollEl == scroll, func() { reg.scrollEl = ui.Element{} }) })
 		})
-		scroll.Children(func() { design.WithParentScrollViewport(scrollRect, ui.Untrack(pageSt.Y), body) })
+		scroll.Children(func() { design.WithParentScroll(scrollRect, pageSt, body) })
 		emitIf(reg != nil, func() { reg.building = false })
 		ui.Dynamic(func() {
 			var landmarks []design.ScrollbarLandmark
