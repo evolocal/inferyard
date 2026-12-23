@@ -799,6 +799,10 @@ func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
 	waitRemoteDownloadDone(t, svc, nodeID, dlTask.TaskID, agentOut)
 	_, statErr := os.Stat(oldDir)
 	require(t, os.IsNotExist(statErr), "expected replaced engine dir %s cleaned up", oldDir)
+	waitNode(t, svc, nodeID, 10*time.Second, 50*time.Millisecond, "post-upgrade assets refresh (llama-cpp · b9000)\nagent:\n"+agentOut.String(), func(s core.NodeSnapshot) bool {
+		proj := core.ProjectNodeRegistry(s)
+		return len(proj.Engines) == 1 && proj.Engines[0].Name == "llama-cpp · b9000"
+	})
 	snap, _ = svc.Node(nodeID)
 	reg = core.ProjectNodeRegistry(snap)
 	require(t, len(reg.Engines) == 1 && reg.Engines[0].Name == "llama-cpp · b9000", "expected llama-cpp · b9000: %+v", reg.Engines)
