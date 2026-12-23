@@ -24,7 +24,7 @@ import (
 	"inferyard/internal/supervisor/proctree"
 )
 
-const versionQueryTimeout = 30 * time.Second
+const versionQueryTimeout = 60 * time.Second
 
 var ineligibleReasons = map[string]bool{
 	"invalid_library_manifest":                            true,

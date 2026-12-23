@@ -863,7 +863,7 @@ class TestSplashIntegration(unittest.TestCase):
             self.catalog, plan, inferyard_bin=Path("/bin/inferyard"),
             engine_dir=Path("/tmp/eng"), data_dir=Path("/tmp/data"),
         )
-        self.assertEqual(prep_cmd[:4], ["/bin/inferyard", "engine", "prepare", "--source"])
+        self.assertEqual(prep_cmd[:4], [str(Path("/bin/inferyard")), "engine", "prepare", "--source"])
         self.assertIn(plan.build.artifacts[0].sha256, prep_cmd)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1038,9 +1038,15 @@ def log_event(ev):
 if args[:2] == ["engine", "prepare"]:
     out = pathlib.Path(flag("--out"))
     out.mkdir(parents=True, exist_ok=True)
-    srv = out / "llama-server"
-    shutil.copy2(here / "fake_server.py", srv)
-    srv.chmod(0o755)
+    if sys.platform == "win32":
+        py_srv = out / "llama-server.py"
+        shutil.copy2(here / "fake_server.py", py_srv)
+        srv = out / "llama-server.cmd"
+        srv.write_text(f'@echo off\\r\\n"{sys.executable}" "{py_srv}" %*\\r\\n', encoding="utf-8")
+    else:
+        srv = out / "llama-server"
+        shutil.copy2(here / "fake_server.py", srv)
+        srv.chmod(0o755)
     emit({"status": "prepared", "details": {"engine": str(srv)}})
 elif args[:2] == ["engine", "prepare-venv"]:
     out = pathlib.Path(flag("--out"))

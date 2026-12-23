@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/engines"
 	"inferyard/internal/supervisor/proctree"
 )
 
@@ -203,5 +204,33 @@ func TestMultiServiceKeepOnShutdownAndAdoption(t *testing.T) {
 	}
 	if strings.TrimSpace(detectServiceExitHint([]string{"address already in use"})) != ExitHintPortInUse {
 		t.Fatal("expected ExitHintPortInUse")
+	}
+}
+
+func TestRunEngineCheckOptsDistinguishesCancelAndTimeout(t *testing.T) {
+	if legacyEngineCheckTimeout <= 60*time.Second {
+		t.Fatalf("legacyEngineCheckTimeout (%v) must exceed inner version query timeout (60s)", legacyEngineCheckTimeout)
+	}
+
+	cancelCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, apiErr := runEngineCheckOpts(cancelCtx, func(context.Context, engines.CheckOptions) (*engines.CheckExecution, error) {
+		return nil, nil
+	}, engines.CheckOptions{}); apiErr == nil || apiErr.Code != "cancelled" {
+		t.Fatalf("expected cancelled on pre-canceled ctx, got %+v", apiErr)
+	}
+
+	if _, apiErr := runEngineCheckOpts(t.Context(), func(context.Context, engines.CheckOptions) (*engines.CheckExecution, error) {
+		return nil, context.DeadlineExceeded
+	}, engines.CheckOptions{}); apiErr == nil || apiErr.Code != "engine_check_error" {
+		t.Fatalf("expected engine_check_error on deadline exceeded, got %+v", apiErr)
+	}
+
+	expiredCtx, expireCancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer expireCancel()
+	if _, apiErr := runEngineCheckOpts(expiredCtx, func(context.Context, engines.CheckOptions) (*engines.CheckExecution, error) {
+		return nil, nil
+	}, engines.CheckOptions{}); apiErr == nil || apiErr.Code != "engine_check_error" {
+		t.Fatalf("expected engine_check_error on expired deadline ctx, got %+v", apiErr)
 	}
 }

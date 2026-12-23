@@ -31,6 +31,7 @@ import (
 )
 
 const EngineCheckChecking, EngineCheckEligible, EngineCheckIneligible, EngineCheckUnknown = "checking", "eligible", "ineligible", "unknown"
+const legacyEngineCheckTimeout = 75 * time.Second
 const managedEngineDefinition, managedEngineReceiptName, managedEngineVenvInstallMode = provisioning.ManagedEngineDefinition, provisioning.ManagedEngineReceiptName, provisioning.ManagedVenvInstallMode
 
 type (
@@ -133,11 +134,12 @@ func libraryFingerprint(enginePath string) string {
 }
 func runEngineCheckOpts(ctx context.Context, fn func(context.Context, engines.CheckOptions) (*engines.CheckExecution, error), opts engines.CheckOptions) (inferyard.EngineCheck, *ApiError) {
 	if ctx = normalizeProgressCtx(ctx); ctx.Err() != nil {
-		return inferyard.EngineCheck{}, Err("cancelled")
+		return inferyard.EngineCheck{}, Err(pickStr(errors.Is(ctx.Err(), context.Canceled), "cancelled", "engine_check_error"))
 	}
 	execRes, err := fn(ctx, opts)
 	if isContextCancelled(ctx, err) || err != nil || execRes == nil {
-		return inferyard.EngineCheck{}, Err(pickStr(isContextCancelled(ctx, err), "cancelled", "engine_check_error"))
+		cancelled := errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)
+		return inferyard.EngineCheck{}, Err(pickStr(cancelled, "cancelled", "engine_check_error"))
 	}
 	result, err := execRes.TypedResult()
 	if err != nil {
@@ -215,7 +217,7 @@ func (s *Service) runEngineCheck(t engineCheckTarget) {
 	}
 	el, verified := EngineEligibility{State: EngineCheckUnknown, Reason: "runtime_receipt_missing"}, false
 	if t.installation != "" || runtime.GOOS != "windows" || t.receipt != "" {
-		ctx, cancel := context.WithTimeout(normalizeProgressCtx(s.ctx), pick(t.installation != "", installationCheckTimeout, 30*time.Second))
+		ctx, cancel := context.WithTimeout(normalizeProgressCtx(s.ctx), pick(t.installation != "", installationCheckTimeout, legacyEngineCheckTimeout))
 		fn, res, e := pick(t.checkFn != nil, t.checkFn, currentCheckEngine()), inferyard.EngineCheck{}, (*ApiError)(nil)
 		if t.installation != "" {
 			res, e = checkInstallationDirect(ctx, fn, t.installation)
