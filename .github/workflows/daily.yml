@@ -61,6 +61,8 @@ jobs:
       linux_self_hosted_json: ${{ steps.runners.outputs.linux_runner_json }}
       windows_self_hosted_online: ${{ steps.runners.outputs.windows_is_self_hosted }}
       windows_self_hosted_json: ${{ steps.runners.outputs.windows_runner_json }}
+      source_sha256: ${{ steps.source_stage.outputs.source_sha256 || '' }}
+      source_r2_url: ${{ steps.source_stage.outputs.source_r2_url || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -189,6 +191,44 @@ jobs:
             done
           fi
           mise exec -- python "${args[@]}"
+
+      - name: Package and stage source archive for no-proxy Windows self-hosted runners
+        id: source_stage
+        if: steps.engine.outputs.run_windows == 'true' || (steps.nightly.outputs.nightly_should_run == 'true' && steps.runners.outputs.windows_is_self_hosted == 'true')
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/daily-source
+          mkdir -p /tmp/daily-source
+          git archive --format=tar.gz --output /tmp/daily-source/repo-source.tar.gz HEAD
+          sha="$(sha256sum /tmp/daily-source/repo-source.tar.gz | awk '{print $1}')"
+          echo "source_sha256=${sha}" >> "$GITHUB_OUTPUT"
+          r2_url=""
+          if [ "${GITHUB_REF}" = "refs/heads/main" ] && [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
+            key="engines/staging/${sha}/repo-source.tar.gz"
+            if AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
+              aws s3 cp /tmp/daily-source/repo-source.tar.gz "s3://${R2_BUCKET}/${key}" \
+              --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+              --no-progress --cache-control "public, max-age=86400"; then
+              r2_url="https://updates.evolocal.ai/${key}"
+            else
+              echo "::warning::Failed to stage repo-source.tar.gz to R2; Windows self-hosted will fall back to Actions artifact."
+            fi
+          fi
+          echo "source_r2_url=${r2_url}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload source archive artifact for no-proxy Windows fallback
+        if: steps.source_stage.outputs.source_sha256 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: daily-repo-source
+          path: /tmp/daily-source/repo-source.tar.gz
+          retention-days: 1
 
       - name: Upload frozen candidate manifest bundle
         if: steps.engine.outputs.should_run == 'true'
@@ -613,7 +653,60 @@ jobs:
     runs-on: ${{ fromJSON(needs.plan.outputs.windows_runner_json) }}
     timeout-minutes: 15
     steps:
+      - name: Fetch verified source archive from R2 staging (no-proxy Windows)
+        id: source_r2
+        if: needs.plan.outputs.source_r2_url != '' && needs.plan.outputs.source_sha256 != ''
+        shell: pwsh
+        env:
+          SOURCE_R2_URL: ${{ needs.plan.outputs.source_r2_url }}
+          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'daily-source'
+          Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $tarball = Join-Path $dir 'repo-source.tar.gz'
+          $ok = $false
+          if ($env:SOURCE_R2_URL.StartsWith('https://updates.evolocal.ai/engines/staging/')) {
+            & curl.exe -sSL --fail --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 -o $tarball $env:SOURCE_R2_URL
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $tarball)) {
+              $actual = (Get-FileHash -Algorithm SHA256 -Path $tarball).Hash.ToLowerInvariant()
+              if ($actual -eq $env:SOURCE_SHA256.ToLowerInvariant()) {
+                $ok = $true
+              } else {
+                Remove-Item -Force $tarball -ErrorAction SilentlyContinue
+              }
+            }
+          }
+          "ready=$($ok.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Download source archive artifact (fallback)
+        if: steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: daily-repo-source
+          path: ${{ runner.temp }}/daily-source
+      - name: Verify and extract no-proxy source archive
+        if: needs.plan.outputs.source_sha256 != ''
+        shell: pwsh
+        env:
+          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tarball = Join-Path $env:RUNNER_TEMP 'daily-source\repo-source.tar.gz'
+          if (-not (Test-Path $tarball)) { throw "Missing source archive at $tarball" }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $tarball).Hash.ToLowerInvariant()
+          if ($actual -ne $env:SOURCE_SHA256.ToLowerInvariant()) {
+            throw "Source archive SHA-256 mismatch: expected $($env:SOURCE_SHA256) got $actual"
+          }
+          if (Test-Path '.git') {
+            Get-ChildItem -Path '.git' -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Attributes = 'Normal' }
+          }
+          Get-ChildItem -Force | Remove-Item -Recurse -Force
+          & tar.exe -xzf $tarball -C $PWD
+          if ($LASTEXITCODE -ne 0) { throw "tar.exe extraction failed (exit $LASTEXITCODE)" }
+          Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'daily-source') -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: needs.plan.outputs.source_sha256 == ''
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -978,7 +1071,60 @@ jobs:
         if: needs.plan.outputs.windows_self_hosted_online != 'true'
         shell: pwsh
         run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
+      - name: Fetch verified source archive from R2 staging (no-proxy Windows self-hosted)
+        id: source_r2
+        if: needs.plan.outputs.windows_self_hosted_online == 'true' && needs.plan.outputs.source_r2_url != '' && needs.plan.outputs.source_sha256 != ''
+        shell: pwsh
+        env:
+          SOURCE_R2_URL: ${{ needs.plan.outputs.source_r2_url }}
+          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'daily-source'
+          Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $tarball = Join-Path $dir 'repo-source.tar.gz'
+          $ok = $false
+          if ($env:SOURCE_R2_URL.StartsWith('https://updates.evolocal.ai/engines/staging/')) {
+            & curl.exe -sSL --fail --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 -o $tarball $env:SOURCE_R2_URL
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $tarball)) {
+              $actual = (Get-FileHash -Algorithm SHA256 -Path $tarball).Hash.ToLowerInvariant()
+              if ($actual -eq $env:SOURCE_SHA256.ToLowerInvariant()) {
+                $ok = $true
+              } else {
+                Remove-Item -Force $tarball -ErrorAction SilentlyContinue
+              }
+            }
+          }
+          "ready=$($ok.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Download source archive artifact (no-proxy Windows fallback)
+        if: needs.plan.outputs.windows_self_hosted_online == 'true' && steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: daily-repo-source
+          path: ${{ runner.temp }}/daily-source
+      - name: Verify and extract no-proxy source archive (self-hosted Windows)
+        if: needs.plan.outputs.windows_self_hosted_online == 'true' && needs.plan.outputs.source_sha256 != ''
+        shell: pwsh
+        env:
+          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tarball = Join-Path $env:RUNNER_TEMP 'daily-source\repo-source.tar.gz'
+          if (-not (Test-Path $tarball)) { throw "Missing source archive at $tarball" }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $tarball).Hash.ToLowerInvariant()
+          if ($actual -ne $env:SOURCE_SHA256.ToLowerInvariant()) {
+            throw "Source archive SHA-256 mismatch: expected $($env:SOURCE_SHA256) got $actual"
+          }
+          if (Test-Path '.git') {
+            Get-ChildItem -Path '.git' -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Attributes = 'Normal' }
+          }
+          Get-ChildItem -Force | Remove-Item -Recurse -Force
+          & tar.exe -xzf $tarball -C $PWD
+          if ($LASTEXITCODE -ne 0) { throw "tar.exe extraction failed (exit $LASTEXITCODE)" }
+          Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'daily-source') -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: needs.plan.outputs.windows_self_hosted_online != 'true' || needs.plan.outputs.source_sha256 == ''
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
@@ -1425,7 +1571,60 @@ jobs:
     timeout-minutes: 15
     continue-on-error: true
     steps:
+      - name: Fetch verified source archive from R2 staging (no-proxy Windows)
+        id: source_r2
+        if: needs.plan.outputs.source_r2_url != '' && needs.plan.outputs.source_sha256 != ''
+        shell: pwsh
+        env:
+          SOURCE_R2_URL: ${{ needs.plan.outputs.source_r2_url }}
+          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'daily-source'
+          Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $tarball = Join-Path $dir 'repo-source.tar.gz'
+          $ok = $false
+          if ($env:SOURCE_R2_URL.StartsWith('https://updates.evolocal.ai/engines/staging/')) {
+            & curl.exe -sSL --fail --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 -o $tarball $env:SOURCE_R2_URL
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $tarball)) {
+              $actual = (Get-FileHash -Algorithm SHA256 -Path $tarball).Hash.ToLowerInvariant()
+              if ($actual -eq $env:SOURCE_SHA256.ToLowerInvariant()) {
+                $ok = $true
+              } else {
+                Remove-Item -Force $tarball -ErrorAction SilentlyContinue
+              }
+            }
+          }
+          "ready=$($ok.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Download source archive artifact (fallback)
+        if: steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: daily-repo-source
+          path: ${{ runner.temp }}/daily-source
+      - name: Verify and extract no-proxy source archive
+        if: needs.plan.outputs.source_sha256 != ''
+        shell: pwsh
+        env:
+          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tarball = Join-Path $env:RUNNER_TEMP 'daily-source\repo-source.tar.gz'
+          if (-not (Test-Path $tarball)) { throw "Missing source archive at $tarball" }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $tarball).Hash.ToLowerInvariant()
+          if ($actual -ne $env:SOURCE_SHA256.ToLowerInvariant()) {
+            throw "Source archive SHA-256 mismatch: expected $($env:SOURCE_SHA256) got $actual"
+          }
+          if (Test-Path '.git') {
+            Get-ChildItem -Path '.git' -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Attributes = 'Normal' }
+          }
+          Get-ChildItem -Force | Remove-Item -Recurse -Force
+          & tar.exe -xzf $tarball -C $PWD
+          if ($LASTEXITCODE -ne 0) { throw "tar.exe extraction failed (exit $LASTEXITCODE)" }
+          Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'daily-source') -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: needs.plan.outputs.source_sha256 == ''
         with:
           persist-credentials: false
       - name: Build release Studio binary and run Windows UIA smoke

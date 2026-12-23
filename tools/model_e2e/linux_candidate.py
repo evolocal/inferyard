@@ -185,6 +185,7 @@ def fill_linux_template(
             (out_dir / "bundles" / f"{bundle}.json").read_text(encoding="utf-8")
         )["version"],
         "REPLACE_ACTUAL_BACKGROUND_LOAD": "ci disposable runner",
+        'reasoning_mode = "on"': 'reasoning_mode = "off"',
         "\nthreads = 1": "\nthreads = 4",
         "\nthreads_batch = 1": "\nthreads_batch = 4",
         '"../results"': json.dumps(str(results)),

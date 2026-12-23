@@ -138,6 +138,14 @@ class TestDiagnoseAndRedaction(unittest.TestCase):
             (CLASS_DEPENDENCY_CONFLICT, ACTION_AUTO_HEAL),
         )
         self.assertEqual(
+            classify_failure("prepare", "Strata preparation failed: strata_feed_check_failed"),
+            (CLASS_INFRA_TRANSIENT, ACTION_RETRY_TRANSIENT),
+        )
+        self.assertEqual(
+            classify_failure("prepare", "Strata preparation failed: strata_feed_signature_invalid"),
+            (CLASS_DEPENDENCY_CONFLICT, ACTION_AUTO_HEAL),
+        )
+        self.assertEqual(
             classify_failure("inference", "POST returned HTTP 400: invalid_request"),
             (CLASS_API_CONTRACT, ACTION_AUTO_HEAL),
         )

@@ -39,6 +39,7 @@ _TRANSIENT_HINTS: tuple[str, ...] = (
     "timed out", "timeout", "connection reset", "temporary failure in name resolution",
     "remote end closed connection", "http 429", "http 502", "http 503", "http 504",
     "rate limit exceeded", "unexpected eof", "broken pipe", "network is unreachable",
+    "strata_feed_check_failed",
 )
 _CRASH_HINTS: tuple[str, ...] = (
     "segmentation fault", "sigsegv", "sigabrt", "sigill", "illegal instruction",
