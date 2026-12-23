@@ -276,7 +276,11 @@ func RecommendWithContext(hardware map[string]any, models []map[string]any, mode
 		if targetContext > 0 {
 			gpuEstimate = max(gpuEstimate, startup)
 		}
-		reserve := max(MinAvailableMemoryBytes, min(8*GIB, pick(hasAvail, availVal, int64(0))-startup-GIB/2))
+		runtimeHeadroom := int64(GIB / 2)
+		if !modelLoaded && hasAvail {
+			runtimeHeadroom = max(runtimeHeadroom, min(2*GIB, availVal/3))
+		}
+		reserve := max(MinAvailableMemoryBytes, min(8*GIB, pick(hasAvail, availVal, int64(0))-startup-runtimeHeadroom))
 		needed, freeNeed := pick(modelLoaded, reserve, startup+reserve), pick(modelLoaded, GIB/2, gpuEstimate)
 		hostFits := hasAvail && availVal >= needed
 		var gpu map[string]any

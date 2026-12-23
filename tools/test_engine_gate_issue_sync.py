@@ -176,6 +176,37 @@ class TestEngineGateIssueSync(unittest.TestCase):
         resolve_healed_issues(stale_resolved, repo="evolocal/inferyard", dry_run=False, runner=_stale_runner)
         self.assertEqual([c for c in stale_calls if c[:3] == ["gh", "issue", "close"]], [])
 
+    def test_strata_cuda_min_vram_skips_low_vram_hosts_while_allowing_metal_and_high_vram_cuda(self) -> None:
+        from engine_gate.engines import plan_track_runs
+        from engine_gate.models import HostCapabilities, STATUS_SKIPPED_UNSUPPORTED
+
+        cat = load_catalog(DEFAULT_MANIFEST_PATH)
+        strata_rel = cat.get_track("strata")
+        self.assertEqual(strata_rel.verification.required_targets, ("darwin/arm64",))
+        self.assertIn("linux/amd64:cuda", strata_rel.verification.optional_targets)
+
+        mac_host = HostCapabilities("darwin", "arm64", "darwin/arm64", True, False, "", 0, "", None, "local-darwin-arm64")
+        mac_plans, mac_skipped = plan_track_runs(cat, mac_host, tracks=("strata",))
+        self.assertEqual([(p.track, p.target) for p in mac_plans], [("strata", "darwin/arm64")])
+        self.assertEqual(mac_skipped, [])
+
+        mx550 = HostCapabilities("linux", "amd64", "linux/amd64", False, True, "NVIDIA GeForce MX550", 2048, "", None, "local-linux-amd64")
+        mx_plans, mx_skipped = plan_track_runs(cat, mx550, tracks=("strata",))
+        self.assertEqual(mx_plans, [])
+        self.assertEqual(len(mx_skipped), 1)
+        self.assertEqual(mx_skipped[0].status, STATUS_SKIPPED_UNSUPPORTED)
+        self.assertIn("12288 MiB VRAM", mx_skipped[0].reason)
+
+        rtx4060 = HostCapabilities("windows", "amd64", "windows/amd64", False, True, "NVIDIA GeForce RTX 4060", 8188, "40", None, "local-windows-amd64")
+        w_plans, w_skipped = plan_track_runs(cat, rtx4060, tracks=("strata",))
+        self.assertEqual(w_plans, [])
+        self.assertEqual(len(w_skipped), 1)
+
+        rtx4080 = HostCapabilities("linux", "amd64", "linux/amd64", False, True, "NVIDIA GeForce RTX 4080", 16384, "40", None, "local-linux-amd64")
+        hi_plans, hi_skipped = plan_track_runs(cat, rtx4080, tracks=("strata",))
+        self.assertEqual([(p.track, p.target) for p in hi_plans], [("strata", "linux/amd64:cuda")])
+        self.assertEqual(hi_skipped, [])
+
     def test_resolve_healed_issues_refuses_stale_rerun_version_mismatch_and_unmanaged_issues(self) -> None:
         calls: list[list[str]] = []
         open_issues = [

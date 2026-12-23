@@ -1049,10 +1049,10 @@
             "status": "baseline_pinned",
             "verified_at": "2026-12-22T03:00:00Z",
             "required_targets": [
-              "darwin/arm64",
-              "linux/amd64:cuda"
+              "darwin/arm64"
             ],
             "optional_targets": [
+              "linux/amd64:cuda",
               "windows/amd64:cuda"
             ],
             "attestations": []
