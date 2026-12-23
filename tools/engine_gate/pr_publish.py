@@ -61,6 +61,35 @@ def verify_promoted_manifest_local(
         _must(runner, cmd)
 
 
+def _checkout_latest_base_for_manifest(
+    manifest_path: Path,
+    *,
+    branch: str,
+    base_branch: str,
+    runner: CommandRunner,
+    on_rebased: Callable[[Path], None] | None = None,
+) -> None:
+    """Base the promotion branch on latest origin/<base_branch>, failing closed on manifest drift."""
+    base_ref = f"refs/remotes/origin/{base_branch}"
+    orig_head = _must(runner, ["git", "rev-parse", "HEAD"]).stdout.strip()
+    _must(runner, ["git", "fetch", "--no-tags", "origin", f"refs/heads/{base_branch}:{base_ref}"])
+    base_sha = _must(runner, ["git", "rev-parse", base_ref]).stdout.strip()
+    manifest_diff = runner(["git", "diff", "--quiet", "HEAD", base_ref, "--", str(manifest_path)])
+    if manifest_diff.returncode == 1:
+        raise RuntimeError(
+            f"{manifest_path} changed on origin/{base_branch} while engine gate was running; "
+            "refusing stale manifest overwrite"
+        )
+    if manifest_diff.returncode != 0:
+        raise RuntimeError(
+            f"command git diff --quiet HEAD {base_ref} -- {manifest_path} failed: "
+            f"{(manifest_diff.stderr or manifest_diff.stdout).strip()}"
+        )
+    _must(runner, ["git", "checkout", "-B", branch, base_ref])
+    if orig_head != base_sha and on_rebased is not None:
+        on_rebased(manifest_path)
+
+
 def publish_promotion_pr(
     manifest_path: Path,
     pr_body_path: Path,
@@ -70,13 +99,16 @@ def publish_promotion_pr(
     base_branch: str = "main",
     repo: str = "",
     runner: CommandRunner = default_cmd_runner,
+    on_rebased: Callable[[Path], None] | None = None,
 ) -> PromotionPR | None:
     """Create or update a single idempotent promotion PR and return its number and commit SHA."""
     title = f"chore(engines): promote verified upgrades ({promoted_summary})"
     repo_flags = ["--repo", repo] if repo.strip() else []
 
     runner(["git", "fetch", "--no-tags", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"])
-    _must(runner, ["git", "checkout", "-B", branch])
+    _checkout_latest_base_for_manifest(
+        manifest_path, branch=branch, base_branch=base_branch, runner=runner, on_rebased=on_rebased,
+    )
     _must(runner, ["git", "add", str(manifest_path)])
     if runner(["git", "diff", "--cached", "--quiet"]).returncode == 0:
         return None

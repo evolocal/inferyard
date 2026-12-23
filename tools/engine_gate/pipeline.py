@@ -365,23 +365,25 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
             print(f"ERROR: --auto-merge requires --write-manifest to target {canonical_manifest}", file=sys.stderr)
             return EXIT_FAIL
         prior_bytes = target_manifest.read_bytes() if target_manifest.is_file() else None
+        promoted_summary = ", ".join(f"{p.track} {p.new_version}" for p in report.promoted)
         if not args.dry_run:
             tmp_manifest = target_manifest.with_name(f".{target_manifest.name}.{os.getpid()}.tmp")
             tmp_manifest.write_text(json.dumps(report.merged_catalog.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             tmp_manifest.replace(target_manifest)
-            if args.auto_merge:
-                try:
+            pr = None
+            try:
+                if args.auto_merge:
                     verify_promoted_manifest_local(target_manifest)
-                except (RuntimeError, OSError) as exc:
-                    if prior_bytes is not None:
-                        target_manifest.write_bytes(prior_bytes)
-                    print(f"ERROR: pre-merge local Go verification failed: {exc}", file=sys.stderr)
-                    return EXIT_FAIL
-        promoted_summary = ", ".join(f"{p.track} {p.new_version}" for p in report.promoted)
-        if args.open_pr and not args.dry_run:
-            pr = publish_promotion_pr(target_manifest, pr_body_path, promoted_summary=promoted_summary, branch=args.pr_branch, repo=args.repo)
-            actions.append(pr.message if pr is not None else "no manifest diff to commit")
-            if args.auto_merge and pr is not None:
+                if args.open_pr:
+                    rebased_verify = verify_promoted_manifest_local if args.auto_merge else None
+                    pr = publish_promotion_pr(target_manifest, pr_body_path, promoted_summary=promoted_summary, branch=args.pr_branch, repo=args.repo, on_rebased=rebased_verify)
+                    actions.append(pr.message if pr is not None else "no manifest diff to commit")
+            except (RuntimeError, OSError) as exc:
+                if prior_bytes is not None:
+                    target_manifest.write_bytes(prior_bytes)
+                print(f"ERROR: pre-merge local Go verification or PR publish failed: {exc}", file=sys.stderr)
+                return EXIT_FAIL
+            if args.open_pr and args.auto_merge and pr is not None:
                 pr_merged, merge_failed, merge_msg = auto_merge_promotion_pr(
                     pr, expected_manifest_relpath="engines/verified.json", repo=args.repo,
                     wait_timeout_s=float(args.auto_merge_timeout),
