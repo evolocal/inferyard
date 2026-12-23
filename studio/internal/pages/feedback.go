@@ -648,12 +648,12 @@ func renderAttachmentThumbTile(k string, tileW, previewH float32, filename, subt
 			rmL, rmK, onRm := trf("feedback.attachments.remove_aria", "name", filename), k+"-remove", guardClick(removeDis, onRemove)
 			emitIf(onRemove != nil, func() { cardGhostIconButton(remixicon.X, rmL).Key(rmK).Disabled(removeDis).OnClick(onRm) })
 		})
-	}, st.Width(tileW), st.Padding(t.Space.Scale.S1), st.Gap(t.Space.Rel.Atomic), st.Radius(t.Radius.Control), st.Background(t.Color.Sunken), border1(t.Color.BorderSubtle)).Key(k)
+	}, st.Width(tileW), st.Padding(t.Space.Scale.S1), st.Gap(t.Space.Rel.Atomic), st.Radius(t.Radius.Control), st.Background(t.Color.Sunken)).Key(k)
 }
 func (s *viewState) renderFeedbackAttachmentsSection(d *feedbackDialogState) {
 	c, t, busy, atLimit := ui.Current(), lbTok(), d.submitting || d.capturingWindow, len(d.attachments) >= community.MaxFeedbackAttachments
 	tb := func(k string, ic func() *ui.SVG, lK string, dis bool, fn func()) {
-		sizedIconLabelButton(lbBSec, design.SizeSM, buttonIconLeading, ic, tr(lK)).Key(k).Disabled(dis).OnClick(guardClick(dis, fn))
+		sizedIconLabelButton(lbBGhost, design.SizeSM, buttonIconLeading, ic, tr(lK)).Key(k).Disabled(dis).OnClick(guardClick(dis, fn))
 	}
 	vStack(t.Space.Rel.Tight, func() {
 		toolbarRow(func() {
@@ -668,7 +668,7 @@ func (s *viewState) renderFeedbackAttachmentsSection(d *feedbackDialogState) {
 		})
 		if len(d.attachments) == 0 {
 			hint, hCol := tr(pick(d.dragOver, "feedback.attachments.drop_hint", "feedback.attachments.empty_hint")), pick(d.dragOver, t.Color.Accent, t.Color.FgTertiary)
-			lbBox(func() { capTxt(hint, hCol, lb1Line) }, lbFill, st.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), st.Radius(t.Radius.Control), st.Background(pick(d.dragOver, t.Color.AccentSelection, t.Color.Sunken)), border1(pick(d.dragOver, t.Color.Accent, t.Color.BorderSubtle)), centerXY).Key("feedback-attach-dropzone")
+			lbBox(func() { capTxt(hint, hCol, lb1Line) }, lbFill, st.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), st.Radius(t.Radius.Control), st.Background(pick(d.dragOver, t.Color.AccentSelection, t.Color.Sunken)), border1(pick(d.dragOver, t.Color.Accent, t.Color.BorderSubtle.Alpha(0.5))), centerXY).Key("feedback-attach-dropzone")
 		} else {
 			lbRow(func() {
 				for i, att := range d.attachments {

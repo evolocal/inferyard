@@ -270,7 +270,7 @@ func (s *viewState) localEngineRegistrationView() {
 					items.Item("inst-"+p, svcDo(func() { svcDiv(i > 0) }, func() { fillRow(g.Tight, rowFn).Style(pad) }))
 				}
 			})
-		}).Key("engine-installations-box").Style(sy.BorderWidth(1), sy.BorderColor(c.BorderSubtle))
+		}).Key("engine-installations-box")
 	})
 }
 func (s *viewState) removeInstallationWithUndo(p string) {
@@ -613,7 +613,14 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 		row.Children(svcDo(func() { ui.Row().Style(lA...).Children(lFn) }, func() { svcTipRow(g.Tight, acts, rA...) }))
 	}
 	rBadges := func(e svcEA, wUpd bool) {
-		callIf(!st.isRemote, func() { l, k := s.engineBadgeState(e); inlineBadge(l, k, bOpt).Style(eW) })
+		callIf(!st.isRemote, func() {
+			l, k := s.engineBadgeState(e)
+			if s.eligibility(e.Name).State == core.EngineCheckEligible {
+				capTxt(l, c.FgTertiary, noShrink)
+			} else {
+				inlineBadge(l, k, bOpt).Style(eW)
+			}
+		})
 		callIf(wUpd, func() { s.renderEngineUpdateBadge(e) })
 	}
 	hasUpd := func(e svcEA) bool { return hasActionableEngineUpdate(s.activeEngineUpdateMap(), e.Name) }
@@ -650,14 +657,13 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 					svcCol("eng-grp-col-"+grp.FamilyID, 0, func() {
 						rRow("eng-grp-hdr-"+grp.FamilyID, grp, false, svcDo(func() { hWrapCenter(g.Tight, hdrB).Style(svcMin0) }, func() { rSub(subP) }), hActs)
 						collapseReveal("eng-grp-versions-"+pick(st.isRemote, nid+"-", "local-")+grp.FamilyID, exp, 0, func() {
-							cardDivider()
 							svcCol("", 0, func() {
 								ccs, cDis := strconv.Itoa(grp.CleanableCount), s.busy || st.cleanupPending.inspecting
 								cSum, cBtn, cAria, cA := trf("models.engine.cleanup.bar_summary", "count", grp.CleanableCount), trf("models.engine.action.cleanup_old", "count", ccs), trf("models.engine.action.cleanup_old_label", "name", grp.Title, "count", ccs), s.act(func() { s.engCleanupConfirm(st.cleanupPending, grp.FamilyID, grp.Title) })
 								mkC := func() { tactileLabeledButton(qd, icT, cBtn).Style(cS).Label(cAria).Disabled(cDis).OnClick(cA) }
-								collapseReveal("eng-grp-cleanup-"+grp.FamilyID, !st.isRemote && grp.CleanableCount > 0, 0, svcDo(func() { svcH(g.Tight, func() { secondaryCaption(cSum).Style(svcGrow0) }, mkC).Style(pN) }, func() { cardDivider() }))
-								for si, e := range grp.Engines {
-									ui.Column().Key("eng-sub-item-"+pick(st.isRemote, e.Path, e.Name)).Style(svcWFill, sy.Gap(0), siblingPositionTransition()).Children(func() { svcDiv(si > 0); rLeaf(grp, e, true) })
+								collapseReveal("eng-grp-cleanup-"+grp.FamilyID, !st.isRemote && grp.CleanableCount > 0, 0, func() { svcH(g.Tight, func() { secondaryCaption(cSum).Style(svcGrow0) }, mkC).Style(pN) })
+								for _, e := range grp.Engines {
+									ui.Column().Key("eng-sub-item-"+pick(st.isRemote, e.Path, e.Name)).Style(svcWFill, sy.Gap(0), siblingPositionTransition()).Children(func() { rLeaf(grp, e, true) })
 								}
 							}, sy.Background(c.Sunken), sy.PaddingStart(t.Card.PaddingX+engineRowIconSize+g.Group), sy.PaddingEnd(t.Card.PaddingX), sy.PaddingY(in.ControlY), sizeHeightTransition())
 						})
@@ -741,13 +747,13 @@ func (s *viewState) engineStatusPanel(runActive bool, close func()) {
 	olL, olF, hdrT := tr("common.action.open_log"), func() { s.openEngineCardLog(st.LogPath) }, tr("engine.card.title")
 	logBtn := func() { outlineIconButton(remixicon.FileText, olL).OnClick(olF) }
 	ui.Column().Key("engine-status-panel").Style(svcWFill, sy.Gap(g.Group), sizeHeightTransition()).Children(func() {
-		pS, pC, icS := []sy.Attr{sy.MinWidth(engPillMinW()), sy.MinHeight(t.Control.SM), sy.Justify(sy.Center), sy.Padding(0, in.ControlCompact), sy.Radius(t.Radius.Full), sy.Background(sc.SubtleBg), sy.BorderWidth(1), sy.BorderColor(pick(hc, sc.Border, sc.Solid.Alpha(.18)))}, svcDo(func() { statusDot(6, kind) }, func() { svcTxt(sTxt, ty.Caption, sc.Fg, svc1L) }), []sy.Attr{sy.Radius(t.Radius.Control), sy.Background(sc.SubtleBg), sy.BorderWidth(1), sy.BorderColor(pick(hc, sc.Border, sc.Solid.Alpha(.16)))}
+		pS, pC := []sy.Attr{sy.MinWidth(engPillMinW()), sy.MinHeight(t.Control.SM), sy.Justify(sy.Center), sy.Padding(0, in.ControlCompact), sy.Radius(t.Radius.Full), sy.Background(sc.SubtleBg), sy.BorderWidth(1), sy.BorderColor(pick(hc, sc.Border, sc.Solid.Alpha(.18)))}, svcDo(func() { statusDot(6, kind) }, func() { svcTxt(sTxt, ty.Caption, sc.Fg, svc1L) })
 		actF, pillF := func() { btn := engHeaderActBtn(*act); callIf(onClick != nil, func() { btn.OnClick(onClick) }) }, func() { hCenter(g.Atomic, pC).Style(pS...).Label(sTxt) }
-		hCenter(g.Tight, svcDo(func() { centerBox(30, 30, func() { decorIcon(remixicon.Server, 15, sc.Fg) }).Style(icS...) }, func() { heading(hdrT, 3).Style(svcGrow0) }, func() { svcIf(act != nil, actF, pillF) })).Key("engine-card-header").Style(svcWFill, siblingPositionTransition())
+		hCenter(g.Tight, svcDo(func() { decorIcon(remixicon.Server, 15, sc.Fg) }, func() { heading(hdrT, 3).Style(svcGrow0) }, func() { svcIf(act != nil, actF, pillF) })).Key("engine-card-header").Style(svcWFill, siblingPositionTransition())
 		svcRev("engine-status-kv", len(items) > 0, func() {
 			k, fg := design.MotionAccordion, func() { factGrid(items, factGridOptions{MaxCols: 2, MinColWidth: 132}) }
-			well := cardInsetWell(ui.Column().Key("engine-status-kv-box").Style(svcFill0, sy.Padding(in.NestedX, in.Surface), svcAttr(design.MotionAnimated(), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: max(k.Dur(k.Tokens().Duration), time.Millisecond), Ease: design.MotionEaseOut}, Height: true, Position: true}))))
-			well.Children(func() { withContainerWidthHint(max(float32(160), containerWidth(well, 0)-in.Surface*2), fg) })
+			well := ui.Column().Key("engine-status-kv-box").Style(svcFill0, svcAttr(design.MotionAnimated(), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: max(k.Dur(k.Tokens().Duration), time.Millisecond), Ease: design.MotionEaseOut}, Height: true, Position: true})))
+			well.Children(func() { withContainerWidthHint(max(float32(160), containerWidth(well, 0)), fg) })
 		})
 		svcRev("engine-status-endpoint", st.Endpoint != "", func() {
 			vURL, hasL := validLoopbackURL(st.Endpoint)
@@ -763,7 +769,7 @@ func (s *viewState) engineStatusPanel(runActive bool, close func()) {
 					design.Tooltip(lb, tr("engine.tooltip.open_webui")+"\n"+uiURL)
 				}, func() { design.Tooltip(ui.Row().Key("engine-ep-plain").Style(epPad, plG).Children(plIn), plTip) })
 				callIf(hasL, svcDo(func() { svcBox("", nil, sy.Width(1), sy.Height(16), sy.Background(c.BorderSubtle)) }, func() { iconButton(remixicon.Copy, cpL, design.IconButtonCompact).OnClick(cpA) }))
-			}).Key("engine-endpoint-bar").Style(sy.MinHeight(rmh+in.NestedY+2), sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Inset), sy.Background(c.Surface), sy.BorderWidth(1), sy.BorderColor(c.BorderDefault))
+			}).Key("engine-endpoint-bar").Style(sy.MinHeight(rmh+in.NestedY+2), sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Inset), sy.Background(c.Surface))
 		})
 		svcRev("engine-status-progress", st.State == "starting" || st.State == "stopping", func() { progressBar(-1, tr("engine.status.transitioning")) })
 		svcRev("engine-status-active-log", isAct && st.Origin == core.EngineOriginStandalone && st.LogPath != "", logBtn)

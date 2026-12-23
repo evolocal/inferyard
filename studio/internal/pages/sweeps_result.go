@@ -53,10 +53,7 @@ var (
 	swpOpenRep = func(v *viewState, id, p string) {
 		emitIf(p != "", func() { v.openReport(p); v.reportReturnSweepID = id })
 	}
-	swpSetReq        = func(v *viewState, id string) { v.detailMu.Lock(); v.requestedSweepID = id; v.detailMu.Unlock() }
-	swpDetailSurface = func(t design.Tokens) s.Attr {
-		return s.Of(s.Radius(t.Radius.Control), s.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.BorderStrong)))
-	}
+	swpSetReq = func(v *viewState, id string) { v.detailMu.Lock(); v.requestedSweepID = id; v.detailMu.Unlock() }
 )
 
 func swpEach[T any](xs []T, fn func(T)) {
@@ -369,19 +366,18 @@ func (v *viewState) swpRecommendation(rec swpRec) {
 			}))
 			noticeBanner(noticeBannerOptions{Kind: swpSW, Size: bannerCompact, Title: tr("sweep.recommend.none_title"), Message: trf("sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS)), Details: near})
 		} else if it, ok := rec.ItemByIndex(*rc.Index); ok {
-			okSc, hc := design.StateScale(swpSS), currentPreferences().HighContrast
-			cardEl := ui.Column().Key("sweep-recommend-card").Style(fillMin0, s.Gap(0), s.Radius(t.Radius.Surface), s.Background(clr.Surface), s.BorderWidth(pick(hc, float32(1.5), t.Card.Edge)), s.BorderColor(pick(hc, okSc.Solid, okSc.Border)), s.Overflow(s.Clip))
-			design.ApplyShadow(cardEl, t.Elevation.XS)
-			rT, rR, rA, mdl, ctSz, tt := tr("sweep.recommend.title"), tr("sweep.recommend.reason."+rc.Reason), semanticAccentColor(okSc), it.Request.Model, t.Type.CardTitle, tipTrunc
+			okSc := design.StateScale(swpSS)
+			cardEl := design.ApplyMaterial(ui.Column().Key("sweep-recommend-card").Style(fillMin0, s.Gap(rel.Group), s.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
+			rT, rR, mdl, ctSz, tt := tr("sweep.recommend.title"), tr("sweep.recommend.reason."+rc.Reason), it.Request.Model, t.Type.CardTitle, tipTrunc
 			rBs := []swpBadgeSpec{{true, swpFmt("#%d", it.Index+1), swpSS, badgeOutline}, {rc.Lossy || it.Lossy, tr("sweep.result.lossy"), swpSW, badgeSoft}, {it.NoiseStatus == tuning.NoiseNoisy, tr("sweep.result.noise_noisy"), swpSW, badgeSoft}}
 			cRep, cSav, cRun := v.withNotify(func() { swpOpenRep(v, rec.ID, it.ReportPath) }), v.withNotify(func() { v.swpFocusItem(rec, it, true) }), v.withNotify(func() { v.openServiceParamsFromSweepItem(rec, it) })
-			sT, pT, l1, l2, l3 := labeledActionSecondary, labeledActionPrimary, tr("common.action.view_report"), tr("sweep.action.save_preset"), tr("common.action.run_with_config")
-			a1, a2, a3 := swpFn(it.ReportPath != "", func() { tactileLabeledButton(sT, remixicon.Eye, l1).OnClick(cRep) }), func() { tactileLabeledButton(sT, remixicon.FolderPlus, l2).OnClick(cSav) }, func() { tactileLabeledButton(pT, remixicon.Play, l3).OnClick(cRun) }
-			hLIn, hRIn := swpDo(func() { svgGlyph(remixicon.CircleCheck, 15, rA) }, func() { swpTxt(rT, t.Type.Section, 600, okSc.Fg, false, swp1L) }, func() { swpBadges(rBs...) }, func() { secondaryCaption(rR) }), swpDo(a1, a2, a3)
-			hLR, hPSt := swpDo(func() { hWrapCenter(rel.Tight, hLIn).Style(s.Grow(1), s.MinWidth(200)) }, func() {
+			pT, l1, l2, l3 := labeledActionPrimary, tr("common.action.view_report"), tr("sweep.action.save_preset"), tr("common.action.run_with_config")
+			a1, a2, a3 := swpFn(it.ReportPath != "", func() { leadingIconButton(design.ButtonGhost, remixicon.Eye, l1).OnClick(cRep) }), func() { leadingIconButton(design.ButtonOutline, remixicon.FolderPlus, l2).OnClick(cSav) }, func() { tactileLabeledButton(pT, remixicon.Play, l3).OnClick(cRun) }
+			hLIn, hRIn := swpDo(func() { smBadge(rT, swpSS, badgeSoft) }, func() { swpBadges(rBs...) }, func() { secondaryCaption(rR) }), swpDo(a1, a2, a3)
+			hLR := swpDo(func() { hWrapCenter(rel.Tight, hLIn).Style(s.Grow(1), s.MinWidth(200)) }, func() {
 				design.TooltipGroup(ui.Row().Style(swpMax100, s.Wrap(true), s.Align(s.Center), s.Gap(rel.Tight)), hRIn)
-			}), s.Of(s.Padding(in.NestedX, t.Card.PaddingX), s.Background(okSc.SubtleBg))
-			hdrRow, hBoth := func() { hWrap(rel.Tight, hLR).Style(hPSt) }, func() { ui.Box().Style(swpWFill, s.Height(1), s.Background(okSc.Border.Alpha(.55))) }
+			})
+			hdrRow := func() { hWrap(rel.Tight, hLR) }
 			pass, metric := summarizeSweepPassRate(it.Metrics), core.SweepDisplayMetric(rec)
 			spVal, memVal, flips, flClr, flrT, cntS := formatSweepSpeed(it.Metrics, metric), formatSweepPeakMemory(it.Metrics), formatSweepPairedFlips(it.PairedFlips), sweepPairedFlipsColor(it.PairedFlips), trf("sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS)), pick(pass.counts != "", "("+pass.counts+")", "")
 			body := func() {
@@ -392,28 +388,26 @@ func (v *viewState) swpRecommendation(rec swpRec) {
 					host := ui.Box().Style(fillMin0)
 					hostW := containerWidth(host, 0)
 					stacked := compactForWidth(hostW, 540)
-					mSz, cSt := fitMetricScale([]string{pass.primary, spVal, memVal}, t.Type.Metric, 700, max(float32(110), pick(stacked, hostW-32, (hostW-2)/3-32))), s.Of(swpMin0, s.Gap(rel.Atomic), s.Padding(in.NestedX, in.Surface), pick(stacked, swpWFill, s.Of(s.Grow(1), s.Basis(0))))
+					mSz, cSt := fitMetricScale([]string{pass.primary, spVal, memVal}, t.Type.Metric, 700, max(float32(110), pick(stacked, hostW-32, (hostW-2)/3-32))), s.Of(swpMin0, s.Gap(rel.Atomic), s.Padding(in.NestedY, 0), pick(stacked, swpWFill, s.Of(s.Grow(1), s.Basis(0))))
 					tip := func(x string, sz float32, w int, fg s.Color, sel bool) {
 						emitIf(x != "", func() { el := truncText(x, sz, w, fg, true); emitIf(sel, func() { el.Selectable() }) })
 					}
-					cell := func(first bool, lbl string, fn func()) {
-						emitIf(!first, pick(stacked, swpDiv, func() { cardVerticalDivider() }))
+					cell := func(lbl string, fn func()) {
 						swpCol("", swpDo(func() { tip(lbl, shSz, 400, clr.FgTertiary, false) }, fn), cSt)
 					}
-					dotSt := s.Of(s.Width(7), s.Height(7), s.Radius(t.Radius.Full), swpNoShr, s.AlignSelf(s.Center), s.Background(pass.dot))
-					c1, c2, c3, c4 := swpFn(pass.hasValue, func() { ui.Box().Style(dotSt) }), func() { tip(pass.primary, mSz, 600, pick(pass.hasValue, clr.FgPrimary, clr.FgTertiary), true) }, func() { tip(cntS, capSz, 400, clr.FgSecondary, true) }, func() { tip(flips, capSz, 400, flClr, true) }
-					pRow, pSt := swpDo(c1, c2, c3, c4), s.Of(fillMin0, s.Wrap(true), s.Align(s.Baseline), s.Gap(rel.Tight))
+					c2, c3, c4 := func() { tip(pass.primary, mSz, 600, pick(pass.hasValue, clr.FgPrimary, clr.FgTertiary), true) }, func() { tip(cntS, capSz, 400, clr.FgSecondary, true) }, func() { tip(flips, capSz, 400, flClr, true) }
+					pRow, pSt := swpDo(c2, c3, c4), s.Of(fillMin0, s.Wrap(true), s.Align(s.Baseline), s.Gap(rel.Tight))
 					passB := swpDo(func() { swpRow("", pRow, pSt) }, swpFn(pass.complete, func() { miniProgressBar(pass.ratio, pass.dot, 132) }))
 					spB, memB := swpDo(func() { tip(spVal, mSz, 700, pick(spVal == "—", clr.FgTertiary, okSc.Fg), true) }, func() { tip(flrT, shSz, 400, clr.FgTertiary, false) }), func() { tip(memVal, mSz, 600, pick(memVal == "—", clr.FgTertiary, clr.FgPrimary), true) }
 					prL, spL, pmL := tr("common.metric.pass_rate"), sweepSpeedTitleFor(metric), tr("sweep.table.col.peak_memory")
-					wellEl := pick(stacked, func() ui.Element { return ui.Column().Style(fillMin0, s.Gap(0)) }, func() ui.Element { return ui.Row().Style(fillMin0, s.Align(s.Stretch), s.Gap(0)) })()
-					cAll := swpDo(func() { cell(true, prL, passB) }, func() { cell(false, spL, spB) }, func() { cell(false, pmL, memB) })
-					host.Children(func() { cardInsetWell(wellEl).Children(cAll) })
+					wellEl := pick(stacked, func() ui.Element { return ui.Column().Style(fillMin0, s.Gap(rel.Group)) }, func() ui.Element { return ui.Row().Style(fillMin0, s.Align(s.Stretch), s.Gap(rel.Group)) })()
+					cAll := swpDo(func() { cell(prL, passB) }, func() { cell(spL, spB) }, func() { cell(pmL, memB) })
+					host.Children(func() { wellEl.Children(cAll) })
 					v.swpCmdBar("sweep-recommend-cmd", rec.Hardware.OS, it.Command, &r.recommendCmdExpanded)
 					v.renderSweepItemCommunityShare(rec, it)
-				}).Style(swpMin0, s.Padding(t.Card.PaddingY, t.Card.PaddingX))
+				}).Style(swpMin0)
 			}
-			cardEl.Children(swpDo(hdrRow, hBoth, body))
+			cardEl.Children(swpDo(hdrRow, body))
 		}
 	}
 }
@@ -535,7 +529,7 @@ func (v *viewState) renderSweepItemDetail(rec core.SweepRecord, item core.SweepI
 						dis, lbl := swpTrim(draftSig.Get()) == "", tr(pick(needsOW(), "sweep.preset.confirm_overwrite", "sweep.preset.save_button"))
 						dialogActionsRow(swpDo(b1, func() { morphingLabelButton(bKey, bP, bM, lbl).Disabled(dis).OnClick(onSav) }))
 					})
-				}, swpWFill, s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedX), swpDetailSurface(t))
+				}, swpWFill, s.Gap(rel.Tight), s.Padding(in.NestedY, 0))
 			})
 		}, inSt)
 	}, fillMin0, s.Gap(0), s.Background(clr.Sunken), sizeHeightTransition())

@@ -183,12 +183,10 @@ func (s *viewState) tsnetSettingRow() {
 
 		switch st.State {
 		case remote.TSNetStateStarting:
-			sunkenColumn(t.Space.Inset.NestedX, t.Space.Inset.NestedY, ti, func() {
-				hRow(ti, func() {
-					ndDot(dots.PatternRadar, 14, stateCol(dlSI))
-					mutedCaption(tr("nodes.pairing.tsnet_starting")).Style(dlGrow, dlMin0)
-				})
-			}).Style(style.Radius(t.Radius.Control))
+			hRow(ti, func() {
+				ndDot(dots.PatternRadar, 14, stateCol(dlSI))
+				mutedCaption(tr("nodes.pairing.tsnet_starting")).Style(dlGrow, dlMin0)
+			})
 		case remote.TSNetStateNeedsLogin:
 			if strings.TrimSpace(st.AuthURL) != "" {
 				warnNoticeStrip(ti, func(acc style.Color) {
@@ -213,7 +211,7 @@ func (s *viewState) tsnetSettingRow() {
 				subParts = append(subParts, tn)
 			}
 			secondaryMeta := joinParts(subParts)
-			cardInsetWell(ui.Row().Style(dlFM, style.Align(style.Center), style.Gap(ti), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Style(style.Radius(t.Radius.Control)).Children(func() {
+			ui.Row().Style(dlFM, style.Align(style.Center), style.Gap(ti), style.Padding(t.Space.Inset.ControlY, 0)).Children(func() {
 				ui.Column().Style(dlGrow, dlMin0, style.Gap(at)).Children(func() {
 					if primaryMeta != "" {
 						el := ui.Text(primaryMeta).Style(style.Font("monospace"), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), dlMin0, dlSingle).TruncateMiddle().Selectable()
@@ -286,12 +284,10 @@ func (v *viewState) addNodeTSNetBody(sess *remote.PairingSession, active bool) {
 			}
 		})
 	case remote.TSNetStateStarting:
-		sunkenColumn(t.Space.Inset.NestedX, t.Space.Inset.NestedY, ti, func() {
-			hRow(ti, func() {
-				ndDot(dots.PatternRadar, 14, stateCol(dlSI))
-				mutedCaption(tr("nodes.pairing.tsnet_starting")).Style(dlGrow, dlMin0)
-			})
-		}).Style(style.Radius(t.Radius.Control))
+		hRow(ti, func() {
+			ndDot(dots.PatternRadar, 14, stateCol(dlSI))
+			mutedCaption(tr("nodes.pairing.tsnet_starting")).Style(dlGrow, dlMin0)
+		})
 	default:
 		if st.State == remote.TSNetStateError && strings.TrimSpace(st.Error) != "" {
 			dangerNoticeStrip(ti, func(acc style.Color) {
@@ -305,11 +301,11 @@ func (v *viewState) addNodeTSNetBody(sess *remote.PairingSession, active bool) {
 			})
 			return
 		}
-		sunkenColumn(t.Space.Inset.NestedX, t.Space.Inset.NestedY, ti, func() {
+		vStack(ti, func() {
 			prettyText(tr("nodes.pairing.tsnet_enable_prompt")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 			primaryActionButton(tr("nodes.pairing.tsnet_enable_action"), v.nodes.tsnetBusy).Key("pairing-tsnet-enable").OnClick(v.act(func() {
 				v.setTSNetEnabled(true)
 			}))
-		}).Style(style.Radius(t.Radius.Control))
+		})
 	}
 }

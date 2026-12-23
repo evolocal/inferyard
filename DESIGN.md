@@ -8,19 +8,19 @@
 
 ## 2. 视觉、色彩与表面层级
 - 保留 5 套低饱和专业主题色板（工程钴蓝默认、深曜靛蓝、石墨松石、暖纸陶土、克制黑白），支持浅色 / 深色 / 跟随系统。
-- 保持 `Canvas → Sunken → Surface → Elevated` 表面层次、克制的微阴影（`Elevation.XS`）与清晰的三级文字灰（`FgPrimary` / `FgSecondary` / `FgTertiary`）。
-- 禁止装饰性彩色渐变、高饱和霓虹色与厚重投影（按钮触感键帽允许克制的微明度高光与底缘落差）。
+- 保持 `Canvas → Sunken → Surface → Elevated` 表面层次与清晰的三级文字灰（`FgPrimary` / `FgSecondary` / `FgTertiary`）；常规卡片（`MaterialCard`）与表单控件默认采用无阴影扁平表面配极浅描边（`BorderSubtle`），仅浮层菜单与弹窗保留单层克制投影（`Elevation.MD` / `Elevation.LG`），避免卡片内套小卡片与装饰性彩边。
+- 禁止装饰性彩色渐变、背景光晕、高饱和霓虹色与厚重多段投影。
 
 ## 3. 字体、字阶与可调字号
 - **字体**：全局内置并使用 **Geist** 静态字体（400 / 500 / 600 / 700），数值统一开启 `tnum` 等宽数字特性。
-- **字阶体系**：采用比例 `Rem` 字阶（`PageTitle 1.57rem`、`MetricLarge 1.71rem`、`Metric 1.29rem`、`HeaderTitle / CardTitle 1.14rem`、`Section / Body 1.0rem`、`Caption ~0.96rem`、`ShellLabel 0.75rem`、`ShellDetail 0.68rem`）；顶部内容标题栏使用 `HeaderTitle`（`600` 半粗）与 48px 窗口顶栏高度匹配，小标签紧凑衬托核心指标。
+- **字阶体系**：采用比例 `Rem` 字阶（`PageTitle 1.57rem`、`MetricLarge 1.71rem`、`Metric 1.29rem`、`HeaderTitle / CardTitle 1.14rem`、`Section / Body 1.0rem`、`Caption ~0.96rem`、`ShellLabel 0.84rem`、`ShellDetail 0.80rem`）；顶部内容标题栏使用 `HeaderTitle`（`600` 半粗）与 48px 窗口顶栏高度匹配，收敛过小角落辅助字。
 - **五档字号设置**：「设置 → 外观 → 字号」提供 **更小 / 小 / 默认 / 大 / 更大** 五档等距缩放；其中「默认」对齐 `t.FontSize × 0.96`（macOS 为 `12.48px`），「更大」对应 `14.0px`。
 
 ## 4. 栅格、控件与图标
 - **格式塔 4px 间距体系与控件**：以 `4px` 为严格整数步长（`studio/internal/design/spacing.go` 统一定义 `SpaceTokens`，全仓间距零非 4px 字面量），按格式塔原则分为 **接近性关系层（`Space.Rel.*`）** 与 **共同区域嵌套内边距层（`Space.Inset.*`）**：接近性严格递增（`Atomic = 4px` 不可分单元内部、`Tight = 8px` 同组相邻项、`Group = 12px` 容器内子块/卡片栅格、`Section = 16px` 独立功能分区、`Chapter = 24px` 主结构分隔）；嵌套内边距随层级递减且满足外包内不倒挂（`Page = 24px` → `Surface = 16px` 统一主表面/卡片/弹窗/抽屉内边距 → `NestedX = 12px / NestedY = 8px` 浅凹槽与列表行 → `ControlLargeX = 16px / ControlX = 12px / ControlCompact = 8px / ControlY = 4px` 控件 → `MicroX = 8px / MicroY = 4px` 徽标胶囊，空状态垂直留白 `Empty = 32px`）。标准控件高度采用 `Control` 标尺（`Control.XS = 24px`、`SM = 28px`、`MD = 32px`、`LG = 36px`），同心圆角按层级紧凑收敛（`4px–16px`，其中控件 `8px`、卡片 `12px`、弹窗 `16px`）。
 - **图标**：统一使用 **Kubai Icons** Line 风格线性图标库（`https://icons.kubai.design/`，24×24 网格、2px 圆端描边），按桌面控件语境采用紧凑尺寸（常规按钮与行内图标 `14–16px`），避免大图标压过正文。
-- **点阵状态与加载指示（Dots Engine）**：异步加载、运行中活动（测评/长上下文测速/调优/下载进度/资源等待采样）、远端机器配对与探测/升级、应用更新多阶段流转、服务过渡与连通性探测等活跃态反馈统一使用基于 `studio/internal/dots` 与 `studio/internal/design/dots_matrix.go` 的原生点阵组件（`dotMatrix` / `dotLoader` / `dotStatusMorph` / `dotProgressMorph` / `dotProgressRing` 以及 `badgeOptions{Live: true}`），按语境选用克制尺寸（按钮与活跃徽标 `12–14px`、列表/卡片/弹窗/Toast `14–20px`）与主题语义色，静态/历史/稳态保持静止点阵零动画开销，并在「减少动效」下静帧展示、在「高对比度」下增强底点并收敛光晕。
-- **按钮表面与工具按钮**：常规按钮按强到弱分为五档中性灰触感键帽变体（`ButtonPrimary` 近黑板岩 `#404859 → #273042`、`ButtonSecondary` 白色键帽 `#FFFFFF → #F4F5F7`、`ButtonOutline` 柔和浅灰三级键帽 `#F3F4F6 → #E7E9EC`、`ButtonGhost` 悬停微灰/按压凹槽、`ButtonLink` 细下划线配悬停右移箭头），在 `studio/internal/design/button_tokens.go` 与 `studio/internal/design/button_material.go` 统一以五层材质 Token（180° 顶光微渐变、1px 边框、2 层内阴影置前于 2 层外投影并按态补零平滑过渡，投影按 `u = Height / 56` 克制收敛）驱动；按钮尺寸对齐桌面 `Control` 栅格并随五档字号与系统 `TextScale` 联动——常规 `MD` 全站统一高度 `28px`（`Control.SM`、`Caption` 字号、圆角 `6px`、水平内边距 `12px / 8px`、图标 `14px`，覆盖顶栏主 CTA、页面/卡片/表单/弹窗按钮、受管服务卡片底栏 `tactileLabeledButton` 与方形工具图标按钮）、行内微操 `SM` 高度 `24px`（`Control.XS`、`0.92rem` 字号、圆角 `6px`、水平内边距 `8px / 8px`、图标 `13px`，用于分区标题行与行内快捷操作）、大号 `LG` 高度 `32px`（`Control.MD`、`Body` 字号、圆角 `8px`、水平内边距 `16px / 12px`、图标 `14px`），字重统一 `600`，动效时长由 `studio/internal/design/motion_layout.go` 统一提供（位移 120ms、阴影 140ms、颜色 160ms）。轻量红框危险（Quiet Danger）、实心危险与工具栏方形按钮复用同一套材质与尺寸引擎；全站纯图标操作按钮（顶栏、工具栏、表格行、模型与服务卡片及诊断复制）默认采用 `28×28`（`Control.SM`）配悬停 Tooltip 与完整无障碍标签；与 `Control.MD`（`32px`）搜索/下拉筛选控件同行的工具栏按钮与纯图标按钮可采用 `LG`（`32px` / `32×32`、圆角 `8px`、`AlignSelf(Center)`）以与同行输入控件齐平。
+- **点阵状态与加载指示（Dots Engine）**：异步加载与运行中活跃态（测评/长上下文测速/调优/下载进度/远端探测/服务过渡）反馈统一使用基于 `studio/internal/dots` 与 `studio/internal/design/dots.go` 的原生点阵组件（默认关闭彩色光晕 `glow = 0`），按语境选用克制尺寸（按钮与活跃徽标 `12–14px`、列表/弹窗 `14–20px`）与主题语义色，稳态/已完成项不堆砌装饰圆点，并在「减少动效」下静帧展示、在「高对比度」下增强底点。
+- **按钮表面与工具按钮**：常规按钮按强到弱形成清晰的四级主次——`ButtonPrimary` 采用当前主题 `Accent` 实心纯色突出页面唯一主角，`ButtonSecondary` 采用无渐变无投影的扁平中性面，`ButtonOutline` 采用透明底配极浅细框的轻轮廓，`ButtonGhost` 与 `ButtonLink` 无框无投影退为次级辅助操作；在 `studio/internal/design/buttons.go` 统一管理颜色与尺寸 Token，禁止在网格卡片或列表每行重复放置多个 `ButtonPrimary`。按钮尺寸对齐桌面 `Control` 栅格并随五档字号与系统 `TextScale` 联动——常规 `MD` 全站统一高度 `28px`（`Control.SM`、`Caption` 字号、圆角 `6px`、水平内边距 `12px / 8px`、图标 `14px`）、行内微操 `SM` 高度 `24px`（`Control.XS`、`0.92rem` 字号、圆角 `6px`、水平内边距 `8px / 8px`、图标 `13px`）、大号 `LG` 高度 `32px`（`Control.MD`、`Body` 字号、圆角 `8px`、水平内边距 `16px / 12px`、图标 `14px`），字重统一 `600`，动效时长由 `studio/internal/design/motion.go` 统一提供。品牌图标直接裸排展示，不再套额外方框与描边。
 - **按钮摆放层级**：
   - 页面级标题、机器/状态徽标与工具/新增按钮统一置于顶部内容标题栏（`ContentTitle`，与侧栏返回/折叠按钮同行对齐）；卡片或折叠区块的辅助按钮（刷新、复制、探测、收起）置于对应标题行右侧，不另起独立按钮行。
   - 表单、抽屉、弹窗底栏统一左次要/关闭、右主操作（右对齐）；破坏性清理动作集中放置于页面底部的独立红色 `危险操作` 区块（`dangerSection`），与常规保存控件物理隔离。

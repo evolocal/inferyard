@@ -37,11 +37,11 @@ type PipelineCardOptions struct {
 
 type pipelineAnimKey string
 type pipelineAnimState struct {
-	initialized, hasPointer bool
-	lastN                   int
-	weights                 []float32
-	fillValue, pointerX     float32
-	lastAt                  time.Time
+	initialized bool
+	lastN       int
+	weights     []float32
+	fillValue   float32
+	lastAt      time.Time
 }
 
 func StaticStatusDot(color s.Color) {
@@ -81,7 +81,7 @@ func PipelineCard(spec PipelineCardOptions) {
 			})
 			CollapseReveal("pipeline-rail-wrap-"+spec.Key, len(spec.Steps) > 0, 0, func() { renderPipelineRail(spec) })
 			CollapseReveal("pipeline-subheader-wrap-"+spec.Key, spec.SubHeader != nil, 0, func() {
-				InsetWell(ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Section), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(spec.SubHeader)
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Section)).Children(spec.SubHeader)
 			})
 			if spec.Body != nil {
 				var bodyTr s.Attr
@@ -106,7 +106,7 @@ func renderPipelineRail(spec PipelineCardOptions) {
 	for i := range n {
 		targetW[i] = pick(i == spec.Current, float32(2.6), float32(1.0))
 	}
-	reduced, dark, highContrast := !MotionAnimated(), ui.Untrack(c.Theme).Dark, ui.Untrack(c.Preferences).HighContrast
+	reduced, highContrast := !MotionAnimated(), ui.Untrack(c.Preferences).HighContrast
 	activeScale := pick(spec.Failed, t.Color.Danger, t.Color.Active)
 	hostKey := pick(spec.Key != "", spec.Key, spec.RowLabel)
 	host := ui.Column().Key("pipeline-rail-"+hostKey).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic)).Label(spec.RowLabel)
@@ -122,7 +122,7 @@ func renderPipelineRail(spec PipelineCardOptions) {
 	}
 	reset := !anim.initialized || anim.lastN != n || len(anim.weights) != n
 	if reset {
-		anim.initialized, anim.lastN, anim.weights, anim.fillValue, anim.hasPointer = true, n, append([]float32(nil), targetW...), float32(max(0, min(1, spec.Progress.Value))), false
+		anim.initialized, anim.lastN, anim.weights, anim.fillValue = true, n, append([]float32(nil), targetW...), float32(max(0, min(1, spec.Progress.Value)))
 	}
 	k := MotionAccordion
 	wAnim := k.Curve(k.Tokens().Duration, MotionEaseOut)
@@ -205,7 +205,7 @@ func renderPipelineRail(spec PipelineCardOptions) {
 			}
 		})
 
-		rail := ui.Box().Style(s.Width(s.Fill), s.Height(24))
+		rail := ui.Box().Style(s.Width(s.Fill), s.Height(12))
 		if spec.Progress.Active {
 			rail.Role(ui.RoleProgress).Range(0, 1, spec.Progress.Value).Label(pick(spec.Progress.AriaLabel != "", spec.Progress.AriaLabel, spec.RowLabel))
 		}
@@ -237,81 +237,46 @@ func renderPipelineRail(spec PipelineCardOptions) {
 					anim.fillValue = float32(val)
 				}
 			}
-			insetRing := s.RGBA(255, 255, 255, pick(dark, float32(.12), float32(.18)))
-			sheenCol := activeScale.Solid.Mix(s.RGB(255, 255, 255), pick(dark, float32(.20), float32(.26)))
 			var tw float32
 			for i := range n {
 				tw += weightAt(i)
 			}
-			avail, x, ptrX := max(float32(0), rect.W-4*float32(n-1)), rect.X, float32(-1)
-			const barH = float32(12)
+			avail, x := max(float32(0), rect.W-4*float32(n-1)), rect.X
+			const barH = float32(6)
+			barY := rect.Y + (rect.H-barH)/2
 			for i := range n {
 				segW := avail * (weightAt(i) / tw)
-				seg := ui.Rect{X: x, Y: rect.Y + 1, W: max(6, segW), H: barH}
-				in := ui.Rect{X: seg.X + 1, Y: seg.Y + 1, W: max(0, seg.W-2), H: max(0, seg.H-2)}
-				inR := in.H / 2
+				seg := ui.Rect{X: x, Y: barY, W: max(6, segW), H: barH}
+				segR := barH / 2
 				switch {
 				case i < spec.Current:
-					p.Fill(seg, t.Color.Success.Solid, barH/2)
-					if !highContrast {
-						p.Border(in, insetRing, 1, inR)
-					}
+					p.Fill(seg, t.Color.Success.Solid, segR)
 				case i == spec.Current:
-					ptrX = seg.X + seg.W/2
-					p.Fill(seg, pick(highContrast, activeScale.Solid, activeScale.Border), barH/2)
-					p.Fill(in, t.Color.Sunken, inR)
+					p.Fill(seg, t.Color.Sunken, segR)
 					switch {
 					case spec.Failed:
-						p.Fill(in, t.Color.Danger.Solid, inR)
+						p.Fill(seg, t.Color.Danger.Solid, segR)
 					case !spec.Progress.Active:
-						p.Fill(in, activeScale.SubtleBg, inR)
-						p.Fill(ui.Rect{X: in.X, Y: in.Y, W: max(in.H, min(in.W*0.26, 40)), H: in.H}, activeScale.Solid, inR)
+						p.Fill(seg, activeScale.SubtleBg, segR)
+						p.Fill(ui.Rect{X: seg.X, Y: seg.Y, W: max(seg.H, min(seg.W*0.26, 40)), H: seg.H}, activeScale.Solid, segR)
 					case val < 0:
 						phase := 0.25
 						if !reduced && !spec.Progress.Static {
 							p.AnimationFrame()
 							phase = float64(now.UnixMilli()%1400) / 1400
 						}
-						fw := in.W * 0.34
-						fx := in.X + (in.W-fw)*float32((1-math.Cos(phase*2*math.Pi))/2)
-						p.Clip(in, inR, func() { p.Fill(ui.Rect{X: fx, Y: in.Y, W: fw, H: in.H}, activeScale.Solid, inR) })
+						fw := seg.W * 0.34
+						fx := seg.X + (seg.W-fw)*float32((1-math.Cos(phase*2*math.Pi))/2)
+						p.Clip(seg, segR, func() { p.Fill(ui.Rect{X: fx, Y: seg.Y, W: fw, H: seg.H}, activeScale.Solid, segR) })
 					case anim.fillValue > 0:
-						fw := min(in.W, max(in.H, in.W*anim.fillValue))
-						fr := ui.Rect{X: in.X, Y: in.Y, W: fw, H: in.H}
-						p.Clip(in, inR, func() {
-							p.Fill(fr, activeScale.Solid, inR)
-							if !highContrast {
-								p.Border(fr, insetRing, 1, inR)
-							}
-							if anim.fillValue < 0.995 && !reduced && !spec.Progress.Static && fw >= 24 {
-								p.AnimationFrame()
-								phase := float32(now.UnixMilli()%1800) / 1800
-								bw := max(18, fw*0.35)
-								p.Clip(fr, inR, func() { p.Fill(ui.Rect{X: in.X - bw + (fw+bw*2)*phase, Y: in.Y, W: bw, H: in.H}, sheenCol, inR) })
-							}
-						})
+						fw := min(seg.W, max(seg.H, seg.W*anim.fillValue))
+						fr := ui.Rect{X: seg.X, Y: seg.Y, W: fw, H: seg.H}
+						p.Clip(seg, segR, func() { p.Fill(fr, activeScale.Solid, segR) })
 					}
 				default:
-					p.Fill(seg, pick(highContrast, t.Color.BorderDefault, t.Color.BorderSubtle), barH/2)
-					p.Fill(in, t.Color.Sunken, inR)
+					p.Fill(seg, pick(highContrast, t.Color.BorderDefault, t.Color.Sunken), segR)
 				}
 				x += segW + 4
-			}
-			lineY := rect.Y + rect.H - 1
-			p.Fill(ui.Rect{X: rect.X, Y: lineY, W: rect.W, H: 1}, t.Color.BorderSubtle, 0)
-			if ptrX >= 0 {
-				if !anim.hasPointer || reduced {
-					anim.pointerX, anim.hasPointer = ptrX, true
-				} else if absDiff(ptrX, anim.pointerX) > 0.5 {
-					anim.pointerX += (ptrX - anim.pointerX) * alpha
-					stillMoving = true
-				} else {
-					anim.pointerX = ptrX
-				}
-				neckTop := rect.Y + 2 + barH
-				p.Fill(ui.Rect{X: anim.pointerX - 1, Y: neckTop, W: 2, H: max(2, lineY-neckTop)}, activeScale.Solid.Alpha(.45), 1)
-				footW := pick(highContrast, float32(36), float32(28))
-				p.Fill(ui.Rect{X: anim.pointerX - footW/2, Y: lineY - 1, W: footW, H: 2.5}, activeScale.Solid, 1.25)
 			}
 			if stillMoving && !reduced {
 				p.AnimationFrame()

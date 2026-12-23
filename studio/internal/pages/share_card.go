@@ -433,7 +433,7 @@ func (pal shareCardPalette) paintBars(p *ui.Painter, r ui.Rect, c scVBarChart) {
 		if val > 0 {
 			hPx, col := max(float32(1), float32(math.Round(float64(scF(val/c.maxVal))*float64(bh)))), pick(len(c.entries) > 0 && i < len(pal.bars), pal.bars[min(i, len(pal.bars)-1)], pal.accent)
 			topY, rad, lr := baseY-hPx, max(float32(0), min(colRad, barW/2, hPx)), scRect(bx+(barW-20)/2, baseY-hPx+4, 20, 20)
-			p.FillPathGradient((&ui.Path{}).MoveTo(bx, baseY).LineTo(bx, topY+rad).QuadTo(bx, topY, bx+rad, topY).LineTo(bx+barW-rad, topY).QuadTo(bx+barW, topY, bx+barW, topY+rad).LineTo(bx+barW, baseY).Close(), ui.LinearGradient{From: col, To: col.Mix(pal.bg, .4), Angle: 180, Oklab: true})
+			p.FillPath((&ui.Path{}).MoveTo(bx, baseY).LineTo(bx, topY+rad).QuadTo(bx, topY, bx+rad, topY).LineTo(bx+barW-rad, topY).QuadTo(bx+barW, topY, bx+barW, topY+rad).LineTo(bx+barW, baseY).Close(), col)
 			rptWhen(!hasX && !c.compact && i < len(c.entries) && barW >= 24 && hPx >= 28, func() { p.Fill(lr, pal.logoBg, 5); scDrawBrandIcon(p, lr, 14, c.entries[i].BrandHint, bk) })
 		}
 		rptWhen(!c.checkCrowd || vx >= lastR+4, func() { p.RichText(vx, topY-vh-4, 0, ui.Span{Text: txt, Style: st}); lastR = vx + vw })
@@ -455,7 +455,7 @@ func renderShareCardView(spec shareCardSpec, opts shareCardOptions, onM func(flo
 		padH, hdrSt, showB := pick(portrait, in.Page, sc.S9), s.Of(rptWFill, pick(portrait, s.Gap(g.Tight), s.Of(s.Align(s.End), s.Justify(s.SpaceBetween), s.Gap(g.Section)))), opts.Template == shareTemplateSingle && len(spec.Entries) > 0
 		titleTxt, subTxt := pick(showB, func() string { return spec.Entries[0].Name }, func() string { return spec.Title })(), pick(showB, func() string { return cmp.Or(spec.Entries[0].Subtitle, spec.Subtitle) }, func() string { return spec.Subtitle })()
 		tplFns := [4]func(){func() { renderShareCardQwenGrid(pal, spec, loc, portrait) }, func() { drawParetoScatterChart(pal, spec.Entries, loc, metric, portrait) }, func() { renderShareCardSingle(pal, spec, loc, portrait) }, func() { renderShareCardLeaderboard(pal, spec, metric, portrait) }}
-		hdrBody := rptDo(scLay(hCenter, g.Group, s.Of(rptM0, pick(!portrait, rptG1, s.Of())), rptFn(showB, func() { pal.brandBox(44, 11, 26, spec.Entries[0].BrandHint) }), scLay(vStack, g.Atomic, rptM0, scOpt(spec.Kicker, 12, 700, pal.accent, false, rpt1L, s.LetterSpacing(0.3)), scBal(titleTxt, pick(portrait, float32(22), float32(26)), 750, pal.ink, 2, true), scOpt(subTxt, 13, 400, pal.muted, true, rpt1L))), scOpt(shareCardHardwareText(spec, opts), pick(portrait, float32(12), float32(12.5)), 500, pal.muted, true, s.MaxWidth(pick(portrait, float32(9999), float32(360))), rptM0, rpt1L))
+		hdrBody := rptDo(scLay(hCenter, g.Group, s.Of(rptM0, pick(!portrait, rptG1, s.Of())), rptFn(showB, func() { pal.brandBox(44, 11, 26, spec.Entries[0].BrandHint) }), scLay(vStack, g.Atomic, rptM0, scBal(titleTxt, pick(portrait, float32(22), float32(26)), 750, pal.ink, 2, true), scOpt(subTxt, 13, 400, pal.muted, true, rpt1L))), scOpt(shareCardHardwareText(spec, opts), pick(portrait, float32(12), float32(12.5)), 500, pal.muted, true, s.MaxWidth(pick(portrait, float32(9999), float32(360))), rptM0, rpt1L))
 		foot := scLay(vStack, g.Group, s.Of(), func() { scRule(pal.rule) }, scLay(fillRow, g.Group, s.Justify(s.SpaceBetween), scLay(hCenter, g.Tight, s.Of(rptM0, s.Shrink(1)), func() { scBox(18, 18, 5, pal.ink).Children(func() { scLine("IY", 9, 800, pal.bg, false) }) }, scOpt(joinNonEmptyParts(l10n.T(loc, "share_card.footer.brand"), spec.BundleLabel), 12.5, 600, pal.muted, false, rptM0, s.Shrink(1), rpt1L)), scOpt(spec.DateLabel, 12.5, 400, pal.faint, true, rptM0, s.Shrink(1), rpt1L)))
 		ui.Column().Lang(loc).Style(rptWFill, s.Background(pal.bg), s.TextColor(pal.ink), s.Padding(pick(portrait, sc.S7, sc.S8), padH, pick(portrait, in.Page, sc.S7), padH), s.Gap(g.Chapter), pick(portrait, s.Of(s.MinHeight(636), s.Justify(s.SpaceBetween)), s.Of())).Draw(func(_ *ui.Painter, r ui.Rect) { rptWhen(onM != nil && r.H > 0, func() { onM(r.Y + r.H) }) }).Children(rptDo(func() { pick(portrait, ui.Column, ui.Row)().Style(hdrSt).Children(hdrBody) }, rptFn(len(spec.Entries) > 0, tplFns[pick(int(opts.Template) < 4, int(opts.Template), 0)]), foot))
 	})
@@ -570,7 +570,7 @@ func renderShareCardLeaderboard(pal shareCardPalette, spec shareCardSpec, metric
 		drawB := func(p *ui.Painter, rect ui.Rect) {
 			if row.ratio > 0 && rect.W > 0 {
 				rect.W *= min(float32(1), row.ratio/scaleV)
-				p.FillGradient(rect, ui.LinearGradient{From: row.color.Mix(pal.bg, .46), To: row.color, Angle: 90, Oklab: true}, min(5, rect.W/2))
+				p.Fill(rect, row.color, min(5, rect.W/2))
 			}
 		}
 		bar := func() { ui.Box().Style(s.Height(20), s.Radius(5), s.Background(pal.soft), barSt).Draw(drawB) }
@@ -616,9 +616,8 @@ func drawParetoScatterChart(pal shareCardPalette, entries []shareCardEntry, loc,
 			}
 			slices.SortFunc(fr, func(a, b scPt) int { return cmp.Compare(a.sp, b.sp) })
 			if len(fr) >= 2 {
-				lp, ap, mA, mB, tSt, tTxt := (&ui.Path{}).MoveTo(fr[0].x, fr[0].y), (&ui.Path{}).MoveTo(fr[0].x, fr[0].y), fr[len(fr)/2-1], fr[len(fr)/2], scFont(11, 700, pal.accent, false), l10n.T(loc, "share_card.frontier")
-				rptEach(fr[1:], func(_ int, q scPt) { lp, ap = lp.LineTo(q.x, q.y), ap.LineTo(q.x, q.y) })
-				p.FillPathGradient(ap.LineTo(fr[len(fr)-1].x, sy(yMin)).LineTo(fr[0].x, sy(yMin)).Close(), ui.LinearGradient{From: pal.accent.Alpha(0.14), To: pal.accent.Alpha(0), Angle: 180})
+				lp, mA, mB, tSt, tTxt := (&ui.Path{}).MoveTo(fr[0].x, fr[0].y), fr[len(fr)/2-1], fr[len(fr)/2], scFont(11, 700, pal.accent, false), l10n.T(loc, "share_card.frontier")
+				rptEach(fr[1:], func(_ int, q scPt) { lp = lp.LineTo(q.x, q.y) })
 				p.StrokePath(lp.Dash(0, 6, 5), 2, pal.accent.Alpha(0.85))
 				tw, th := scMeasure(p, tTxt, tSt, 0)
 				bx, by, dys := scClamp((mA.x+mB.x)/2-tw/2, px+4, px+pw-tw-4), max(py+4, min(mA.y, mB.y)-24), [5]float32{0, -16, 16, -32, 32}
@@ -722,7 +721,6 @@ func (vs *viewState) shareCardDialog() {
 					if bw, bh := ui.ImageSize(st.preview); bw > 0 && bh > 0 && r.W > 0 && r.H > 0 {
 						sc := min(r.W/bw, r.H/bh)
 						dst := scRect(r.X+(r.W-bw*sc)/2, r.Y+(r.H-bh*sc)/2, bw*sc, bh*sc)
-						rptWhen(!st.zoomed, func() { p.Shadow(dst, 5, 0, 3, 10, 0, s.RGBA(0, 0, 0, 0.12)) })
 						p.Image(st.preview, dst, ui.Contain)
 					}
 				})

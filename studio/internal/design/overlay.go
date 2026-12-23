@@ -388,8 +388,8 @@ func DialogScrollScaffold(scrollKey string, header, body, footer func()) {
 }
 func renderOverlayFooter(footer func()) {
 	if footer != nil {
-		Divider()
-		TooltipGroup(ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Wrap(true), s.Align(s.Center), s.Justify(s.End), s.Gap(TokensOf().Space.Rel.Tight)), footer)
+		t := TokensOf()
+		TooltipGroup(ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Wrap(true), s.Align(s.Center), s.Justify(s.End), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Rel.Tight, 0, 0, 0)), footer)
 	}
 }
 func renderBledOverlayScroll(overlayKey, scrollKey string, parentPad float32, opts DrawerScrollOptions, body func()) {

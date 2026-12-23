@@ -327,11 +327,9 @@ func dangerSection(title string, body func()) {
 			tipTrunc(txtOf(title, t.Type.Section, t.Color.Danger.Fg, style.FontWeight(600), singleMin0), title, t.Type.Section, true)
 		})
 		box := ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX),
-			style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.Danger.Border), sizeHeightTransition())
+			style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderSubtle), sizeHeightTransition())
 		if currentPreferences().HighContrast {
 			design.ApplyBorderOverlay(box, 1.5, t.Color.Danger.Solid, t.Radius.Surface)
-		} else {
-			design.ApplyShadow(box, t.Elevation.XS)
 		}
 		withCardInnerWidth(box, t.Card.PaddingX, body)
 	})
@@ -911,7 +909,8 @@ func badge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
 		return row
 	}
 	outlined := opts.Style == badgeOutline || c.Preferences().HighContrast
-	return pillTextBadge(label, fontSize, padY, padX, pick(outlined, t.Color.Surface, scale.SubtleBg), pick(outlined, scale.Border, style.Transparent), scale.Fg, nil)
+	bdrCol := pick(c.Preferences().HighContrast, scale.Border, pick(outlined, t.Color.BorderSubtle, style.Transparent))
+	return pillTextBadge(label, fontSize, padY, padX, pick(outlined, t.Color.Surface, scale.SubtleBg), bdrCol, scale.Fg, nil)
 }
 func inlineBadge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
 	return badge(label, kind, opts).Style(style.AlignSelf(style.Center))
@@ -1025,8 +1024,6 @@ func noticeBanner(opts noticeBannerOptions) {
 		row.Children(func() {
 			if opts.Kind == design.StateSuccess || opts.Icon != nil {
 				boxOf(func() { svgGlyph(icon, 14, semanticAccentColor(scale)) }, noShrink)
-			} else {
-				boxOf(func() { colorDot(7, scale.Solid) }, style.Padding(pick(opts.Title != "", t.Space.Inset.ControlY, float32(0)), 0, 0, 0), noShrink)
 			}
 			vGrow(t.Space.Rel.Atomic, func() { renderNoticeBodyText(opts, compact, opts.Kind != design.StateSuccess) })
 		})
@@ -1040,11 +1037,11 @@ func noticeBanner(opts noticeBannerOptions) {
 		if c.Preferences().HighContrast {
 			design.ApplyBorderOverlay(col.Style(style.Background(t.Color.Surface)), 1.5, scale.Solid, t.Radius.Surface)
 		} else {
-			design.ApplyShadow(col.Style(style.Background(t.Color.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(pick(isAlert, scale.Border, t.Color.BorderDefault))), t.Elevation.XS)
+			col.Style(style.Background(t.Color.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(pick(opts.Kind == design.StateDanger, scale.Border, t.Color.BorderSubtle)))
 		}
 	} else {
 		padY, padX, rad := pick(compact, t.Space.Inset.NestedY, t.Space.Inset.NestedX), pick(compact, t.Space.Inset.NestedX, t.Space.Inset.Surface), pick(compact, t.Radius.Control, t.Radius.Inset)
-		hcBorderOr(col.Style(style.Padding(padY, padX), style.Radius(rad)), rad, scale.Solid, pick(isAlert, scale.SubtleBg, t.Color.Sunken), pick(isAlert, scale.Border, t.Color.BorderSubtle))
+		hcBorderOr(col.Style(style.Padding(padY, padX), style.Radius(rad)), rad, scale.Solid, pick(isAlert, scale.SubtleBg, t.Color.Sunken), pick(opts.Kind == design.StateDanger, scale.Border, style.Transparent))
 	}
 	boxedIcon := hasDetails || (!compact && opts.Title != "")
 	col.Children(func() {
@@ -1075,11 +1072,11 @@ func compactNoticeReveal(key string, show bool, gap float32, kind design.StateKi
 	})
 }
 func noticeIconBadge(icon func() *ui.SVG, scale design.StateColorScale) {
-	iconTileBox(28, design.TokensOf().Radius.Control, scale.SubtleBg, pick(currentPreferences().HighContrast, scale.Solid, style.Transparent), icon, 15, semanticAccentColor(scale))
+	boxOf(func() { svgGlyph(icon, 16, semanticAccentColor(scale)) }, noShrink)
 }
 func applyNeutralNoticeStrip(el ui.Element, scale design.StateColorScale, compact bool) ui.Element {
 	t := design.TokensOf()
-	return hcBorderOr(el.Style(style.Padding(pick(compact, t.Space.Inset.NestedY, t.Space.Inset.NestedX), pick(compact, t.Space.Inset.NestedX, t.Space.Inset.Surface)), style.Radius(t.Radius.Inset)), t.Radius.Inset, scale.Solid, t.Color.Sunken, t.Color.BorderSubtle)
+	return hcBorderOr(el.Style(style.Padding(pick(compact, t.Space.Inset.NestedY, t.Space.Inset.NestedX), pick(compact, t.Space.Inset.NestedX, t.Space.Inset.Surface)), style.Radius(t.Radius.Inset)), t.Radius.Inset, scale.Solid, t.Color.Sunken, style.Transparent)
 }
 func errorView(e *core.ApiError) { errorRecoveryBanner(e, nil) }
 func apiErrorSummary(e *core.ApiError) string {
@@ -1142,16 +1139,14 @@ func kpiStrip(items []kpiStripItem) {
 	host.Children(func() {
 		gridCols(cols, t.Space.Rel.Group).Children(func() {
 			for _, item := range items {
-				tile := ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Radius(t.Radius.Floating), style.Background(t.Color.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderSubtle))
+				tile := ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Radius(t.Radius.Floating), style.Background(t.Color.Surface))
 				emitIf(currentPreferences().HighContrast, func() { design.ApplyBorderOverlay(tile, 1.5, t.Color.BorderDefault, t.Radius.Floating) })
 				tile.Children(func() {
 					hRow(t.Space.Rel.Atomic, func() {
-						emitIf(item.Icon != nil, func() { svgGlyph(item.Icon, 13, t.Color.FgTertiary) })
 						tipTrunc(capTxt(item.Label, t.Color.FgSecondary, singleMin0), item.Label, t.Type.Caption, false)
 					})
 					fullVal, valEl := strings.TrimSpace(item.Value+" "+item.Unit), ui.Element{}
 					ui.Row().Style(fillMin0, style.MinHeight(valRowMinH), style.Align(style.Baseline), style.Gap(t.Space.Rel.Atomic)).Label(fullVal).Children(func() {
-						emitIf(item.ShowDot, func() { colorDot(7, design.StateScale(item.DotKind).Solid).Style(style.AlignSelf(style.Center)) })
 						valEl = txtOf(item.Value, metricSize, t.Color.FgPrimary, style.FontWeight(600), tnumSingle, style.MinWidth(0))
 						emitIf(item.Unit != "", func() { capTxt(item.Unit, t.Color.FgTertiary, tnumSingle, noShrink) })
 					})

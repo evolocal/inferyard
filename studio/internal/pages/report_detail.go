@@ -260,17 +260,14 @@ func (v *viewState) reportHeaderCard(rep *reportViewState, facets reportBatchFac
 				addB := func(ok bool, l, k string, fn func()) {
 					rptWhen(ok, func() { ls, bs = append(ls, l), append(bs, rptKBox(k, fn, rptNS, sib)) })
 				}
-				stop, dLbl, swLbl, swOn := run.Summary.StopReason, tr("reports.detail.diagnostic_badge"), tr("sweep.history.badge"), func() { v.openSweepFromReports(sweepID, ref); notifyActiveView() }
-				addB(stop != "", stopReasonLabelFor(stop), "report-hdr-stop", func() { rptDotB(stopReasonLabelFor(stop), stopReasonStateKind(stop)) })
+				stop, dLbl, swLbl, swOn := rptTrim(run.Summary.StopReason), tr("reports.detail.diagnostic_badge"), tr("sweep.history.badge"), func() { v.openSweepFromReports(sweepID, ref); notifyActiveView() }
+				showStop := stop != "" && stop != "plan_finished" && stop != "completed"
+				addB(showStop, stopReasonLabelFor(stop), "report-hdr-stop", func() { rptDotB(stopReasonLabelFor(stop), stopReasonStateKind(stop)) })
 				addB(run.Diagnostic, dLbl, "report-hdr-diag", func() { rptSoft(dLbl, rptSW) })
 				addB(sweepID != "", swLbl, "report-hdr-sweep", func() { reportSweepHistoryBadge("report-detail-sweep-"+ref, swOn) })
 				if excl := rptTrim(v.reportExclusivity(ref)); excl == core.ExclusivityExclusive || excl == core.ExclusivityExternal {
 					ls, bs = append(ls, tr(pick(excl == core.ExclusivityExclusive, "reports.exclusivity.exclusive", "reports.exclusivity.external"))), append(bs, func() { collapseExclusivityBadge("report-hdr-excl-"+ref, excl) })
 				}
-				rptWhen(len(bs) > 0, func() {
-					ov := strings.Join(pick(len(ls) > 3, ls[min(3, len(ls)):], []string(nil)), tr("common.list_separator"))
-					hWrapCenter(g.Tight, func() { capBadges(bs, 3, ov) }).Style(s.MinHeight(badgeRowMinHeight()))
-				})
 				id, eng, backend, cpu, bundle, rawRID := displayName(ref), reportRunEngine(run), core.ComputeBackendLabel(run.Profile.Engine.Backend), rptTrim(emptyText(run.Profile.Machine.CPU)), rptTrim(run.Facets.BundleLabel), rptTrim(run.Source.RunID)
 				rid, fg2, capP := pick(len(rep.index.Runs) == 1 && rawRID != "" && rawRID != id, rawRID, ""), c.FgSecondary, func(x string) func() { return func() { captionNum(x).Style(rptM0, rpt1L) } }
 				emitID := func(x string) func() {
@@ -279,17 +276,27 @@ func (v *viewState) reportHeaderCard(rep *reportViewState, facets reportBatchFac
 				engI := func() { renderBrandEngineIcon(eng, 12, fg2) }
 				engP := func() { hCenter(g.Atomic, rptDo(engI, capP(eng))).Style(rptM0) }
 				parts := rptPushIf(rptPushIf(rptPushIf(nil, bundle != "", capP(reportText(bundle))), eng != "", engP), backend != "", capP(backend))
-				rptDotJoin(rptPushIf(rptPushIf(append(parts, emitID(id)), rid != "", emitID(rid)), cpu != "", func() { captionNum(cpu).Style(rptM0).Selectable() })...)
+				metaItems := rptPushIf(rptPushIf(append(parts, emitID(id)), rid != "", emitID(rid)), cpu != "", func() { captionNum(cpu).Style(rptM0).Selectable() })
+				hWrapCenter(g.Tight, func() {
+					dot := func() { tertiaryCaption("·").Style(rptNS) }
+					for i, fn := range metaItems {
+						pick(i == 0, fn, func() { hCenter(g.Atomic, rptDo(dot, fn)).Style(rptM0, rptMaxW) })()
+					}
+					rptWhen(len(bs) > 0, func() {
+						ov := strings.Join(pick(len(ls) > 3, ls[min(3, len(ls)):], []string(nil)), tr("common.list_separator"))
+						capBadges(bs, 3, ov)
+					})
+				}).Style(rptFill)
 			})
 			rptWhen(len(rep.index.Runs) > 1, func() { rep.runPicker(facets) })
 		})
 		v.renderReportCommunityShare(header, ref, &rep.index.Runs[rep.run])
 	})
 }
-func reportSectionCard(icon func() *ui.SVG, title string, trailing, body func()) {
+func reportSectionCard(_ func() *ui.SVG, title string, trailing, body func()) {
 	t := design.TokensOf()
-	g, fg := t.Space.Rel, t.Color.FgSecondary
-	hdr := rptDo(rptFn(icon != nil, func() { rptIcon(icon, 15, fg) }), func() { heading(title, 2) }, rptFn(trailing != nil, func() { ui.Spacer(); trailing() }))
+	g := t.Space.Rel
+	hdr := rptDo(func() { heading(title, 2) }, rptFn(trailing != nil, func() { ui.Spacer(); trailing() }))
 	cardColumn(g.Group, rptDo(func() { hWrap(g.Tight, hdr) }, body))
 }
 func reportProfileView(run core.ReportRun) {
@@ -395,7 +402,6 @@ func (r *reportViewState) runPicker(facets reportBatchFacets) {
 	tParts := rptPushIf(rptPushIf(rptPushIf([]string{reportModel(cur)}, reportRunEngine(cur) != "" && (facets.multiEngine || !facets.multiModel), reportRunEngine(cur)), rptPtr(cur.ContextSize) > 0 && facets.multiContext, formatContextTokens(rptPtr(cur.ContextSize))), facets.multiBundle && rptTrim(cur.Facets.BundleLabel) != "", displayValue(cur.Facets.BundleLabel))
 	curTitle, curMetric := strings.Join(pick(facets.comboCounts[reportRunComboKey(cur)] > 1, appendNonEmpty(tParts, shortRunIDTime(cur.Source.RunID)), tParts), " · "), reportRunCompactMetricFor(cur, facets.allDecodeSpeed)
 	leadRun := func(run core.ReportRun, idx int, iconSz float32) {
-		rptDot(reportRunDotColor(run))
 		mutedNum(rptFmt("#%d", idx+1)).Style(s.MinWidth(currentTheme().Rem(2.4)), rpt1L, rptNS)
 		rptBox(iconSz+1, iconSz+1, func() { renderBrandModelIcon(reportModel(run), iconSz) })
 	}
@@ -481,7 +487,7 @@ func (r *reportViewState) batchOverviewView(facets reportBatchFacets) {
 					idx, run := ordered[row], runs[ordered[row]]
 					switch {
 					case col == 0:
-						hCenter(g.Atomic, func() { rptDot(reportRunDotColor(run)); rptCap(rptFmt("#%d", idx+1)) })
+						rptCap(rptFmt("#%d", idx+1))
 					case col == 1:
 						base := reportModel(run)
 						name := base + pick(facets.comboCounts[reportRunComboKey(run)] > 1 && shortRunIDTime(run.Source.RunID) != "", " · "+shortRunIDTime(run.Source.RunID), "")
@@ -557,13 +563,13 @@ func reportMetrics(run core.ReportRun) {
 	renderD := func(txt string) { prettyText(txt).Style(scFont(ty.Caption, 400, c.FgSecondary, hasDigit(txt))) }
 	renderCell := func(i int) {
 		m := metrics[i]
-		miss, icC := m.value == "—" || m.value == "— / —", pick(!(m.value == "—" || m.value == "— / —") && m.ak != rptSN, semanticAccentColor(design.StateScale(m.ak)), c.FgTertiary)
+		miss := m.value == "—" || m.value == "— / —"
 		nFg, ml2 := pick(m.nk != rptSN, design.StateScale(m.nk).Fg, c.FgSecondary), s.MaxLines(2)
 		longN := func() {
 			design.TooltipIfTruncated(scTxt(m.note, ty.Caption, 400, nFg, false, rptM0, ml2), m.note, m.note, ty.Caption, false)
 		}
 		detRow := rptDo(rptFn(m.detail != "", func() { renderD(m.detail) }), rptFn(m.detail != "" && m.subDetail != "", func() { tertiaryCaption("·").Style(rptNS, rpt1L) }), rptFn(m.subDetail != "", func() { renderD(m.subDetail) }), rptFn(m.note != "", pick(ctx.ShapeText(m.note, s.FontSize(ty.Caption), 0).Width > 110, longN, func() { rptSoft(m.note, m.nk) })))
-		hdrRow := rptDo(rptWrap(func() { rptIcon(m.ic, 13, icC) }, rptNS), func() { rptTip(m.label, 2, rptG1) })
+		hdrRow := func() { rptTip(m.label, 2, rptG1) }
 		vGrow(g.Tight, rptDo(func() { ui.Row().Style(rptFill, s.Align(s.Start), s.Gap(g.Atomic)).Children(hdrRow) }, func() { rptNum(m.value, ty.MetricLarge, true, miss).Selectable() }, rptFn(m.hasRatio, func() { renderHorizontalRatioBar(m.ratio, t.State.ForKind(m.rk)) }), rptFn(m.detail != "" || m.subDetail != "" || m.note != "", func() { hWrapCenter(g.Atomic, detRow).Style(rptFill) }))).Style(s.Padding(in.Surface))
 	}
 	osOps, card := osOpsBreakdownFromCategories(d.Categories), design.ApplyMaterial(rptCol("", s.Gap(0)), design.MaterialCard)
@@ -852,7 +858,7 @@ func (v *viewState) reportSVGSection(rep *reportViewState, run core.ReportRun) {
 		metaS := trf("reports.svg.meta_bytes", "bytes", item.Bytes) + pick(lat != nil, " · "+trf("reports.svg.meta_latency", "latency", reportScaled(lat, 1000, "s")), "")
 		hdr := rptDo(func() { truncText(item.CaseID, ty.Body, 700, c.FgPrimary, true) }, func() { rptSoft(stLbl, pick(item.Status == "ok", rptSS, rptSW)); ui.Spacer(); rptCap(metaS) })
 		prA, prT := s.Of(s.MinHeight(captionLineHeight()), sizeHeightTransition()), func() { prettyText(item.Prompt).Style(s.FontSize(ty.Caption), s.TextColor(c.FgSecondary)).Selectable() }
-		sunkenColumn(in.NestedY, in.NestedX, g.Atomic, rptDo(func() { hWrap(g.Tight, hdr) }, func() { rptCol("report-svg-prompt", prA).Children(func() { rptWhen(item.Prompt != "", prT) }) }))
+		rptCol("", s.Gap(g.Atomic), s.Padding(in.NestedY, 0)).Children(rptDo(func() { hWrap(g.Tight, hdr) }, func() { rptCol("report-svg-prompt", prA).Children(func() { rptWhen(item.Prompt != "", prT) }) }))
 		validSVG, stageBox, stH, rad := item.Status == "ok" && item.SVG != nil, ui.Box().Key("report-svg-stage"), s.Height(svgStageHeight), s.Radius(t.Radius.Inset)
 		if validSVG && v.ensureSVGStage(rep, item) {
 			aria, wv := trf("reports.svg.stage_aria", "case_id", item.CaseID), rep.svgStage.native()

@@ -446,11 +446,14 @@ func (v *viewState) sweepModeSwitchWithParams(paramsBody func()) bool {
 	l, ml := v.sweepState(), tr("sweep.mode.label")
 	t, clr, in, rel := swpTok()
 	opts, idx := []swpOpt{{Value: sweepModeCombo, Label: tr("sweep.mode.combo")}, {Value: sweepModeParams, Label: tr("sweep.mode.params")}}, pick(l.mode == sweepModeCombo, 0, 1)
-	bt, pSt := trf("sweep.bundle.summary", "bundle", core.SweepBundle), s.Of(swpMax100, swpMin0, s.Padding(in.ControlY, in.NestedX), s.Radius(t.Radius.Full), s.Background(clr.Sunken), styleIf(currentPreferences().HighContrast, border1(clr.BorderStrong)))
+	bt := trf("sweep.bundle.summary", "bundle", core.SweepBundle)
 	l1, l2 := func() { secondaryCaption(ml).Style(s.FontWeight(s.Bold), swp1L) }, func() { segmentedControl(ml, &l.mode, opts) }
 	var txtEl ui.Element
 	pIn, lIn := swpDo(func() { svgGlyph(remixicon.SlidersHorizontal, 13, clr.FgSecondary) }, func() { txtEl = captionNum(bt).Style(swp1LMin0).TruncateMiddle() }), swpDo(l1, l2)
-	topIn := swpDo(func() { hWrapCenter(rel.Tight, lIn).Style(swpMax100) }, func() { ui.Box().Style(s.Grow(1)) }, func() { hCenter(rel.Atomic, pIn).Style(pSt).Label(bt); tipTrunc(txtEl, bt, t.Type.Caption, false) })
+	topIn := swpDo(func() { hWrapCenter(rel.Tight, lIn).Style(swpMax100) }, func() { ui.Box().Style(s.Grow(1)) }, func() {
+		hCenter(rel.Atomic, pIn).Style(swpMax100, swpMin0).Label(bt)
+		tipTrunc(txtEl, bt, t.Type.Caption, false)
+	})
 	swap, body, pk, panSt := design.BeginViewSwapKeyed("pages.sweep.mode", strconv.Itoa(idx), idx, true), pick(l.mode == sweepModeCombo, v.swpComboSelection, paramsBody), swpFmt("sweep-mode-panel-%d", idx), s.Of(swpWFill, s.Gap(rel.Group), s.PaddingTop(in.NestedX))
 	pFn := swpFn(body != nil, func() { p := ui.Column().Key(pk).Style(panSt); swap.Enter(p); p.Children(body) })
 	vStack(0, swpDo(func() { hWrap(rel.Group, topIn) }, func() { swpCol("sweep-mode-panels", pFn, swpWFill, sizeHeightTransition()) }))
@@ -590,9 +593,9 @@ func (v *viewState) swpRenderPlanPreview(combo bool, pickedEng, pickedMdl int) {
 			summary = trf("sweep.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending) + pick(eta > 0, " · "+trf("sweep.preview.eta", "duration", formatDurationFor(uiLang(), eta)), "")
 		}
 	}
-	pTitle, pendLbl, hcBdr, exSz := tr("sweep.section.preview"), tr("sweep.item.status.pending"), styleIf(currentPreferences().HighContrast, border1(clr.BorderStrong)), currentTheme().Rem(.86)
+	pTitle, exSz := tr("sweep.section.preview"), currentTheme().Rem(.86)
 	h1, h2, h3, h4 := func() { svgGlyph(remixicon.List, 14, clr.FgSecondary) }, func() { swpTxt(pTitle, t.Type.Caption, s.Bold, clr.FgPrimary, false, swpFix1L) }, func() { ui.Box().Style(s.Grow(1)) }, func() { prettyText(summary).Style(scFont(t.Type.Caption, 400, clr.FgSecondary, true)) }
-	hdrRow, rowPad, exSt := func() { hWrap(rel.Tight, swpDo(h1, h2, h3, h4)).Style(s.PaddingY(in.ControlY)) }, s.Of(s.Padding(in.ControlY, in.NestedY), s.Radius(t.Radius.SM)), s.Of(swpMax100, swpMin0, s.Padding(in.ControlY, in.NestedY), s.Radius(t.Radius.Control), s.Background(clr.Surface), hcBdr)
+	hdrRow, rowPad := func() { hWrap(rel.Tight, swpDo(h1, h2, h3, h4)).Style(s.PaddingY(in.ControlY)) }, s.Of(s.Padding(in.ControlY, in.NestedY), s.Radius(t.Radius.SM))
 	axL, axV := sweepAxisLabelFor, sweepValueSummaryFor
 	listBody := func() {
 		swpScrollBox(true, "sweep-preview-scroll-host-"+pKey, "preview-"+pKey, clr.Sunken, true, []s.Attr{swpWFill, s.MinHeight(120), s.MaxHeight(220), s.Overflow(s.Clip)}, []s.Attr{swpWFill, s.MaxHeight(220)}, func() {
@@ -603,8 +606,8 @@ func (v *viewState) swpRenderPlanPreview(combo bool, pickedEng, pickedMdl int) {
 					c1, c2 := func() { engineIconBox(v.engineIconHint(it.Request.Engine), 18, t.Radius.SM) }, func() { capTxt(it.Request.Engine+" · "+it.Request.Model, fg, s.Grow(1), s.MinWidth(120)) }
 					axFn := func(a swpAx) string { return axL(a.Field) + ": " + axV(a.Field, it.Values[a.Field]) }
 					pTxt, det := strings.Join(swpSlice(axes, axFn), " · "), swpIf(excl, func() string { return sweepPlanExcludeDetail(it.Status, it.Reason, it.EstimatedGB, it.AvailableGB) })
-					pB, exF := func() { swpTxt(pTxt, t.Type.Caption, 400, fg, true, s.Grow(1), s.MinWidth(120)) }, func() { prettyText(det).Style(scFont(exSz, 400, clr.FgSecondary, true), swpMin0) }
-					hWrap(rel.Tight, swpDo(idxB, pick(combo, swpDo(c1, c2), pB), pick(excl, func() { swpBox(exF, exSt) }, func() { smBadge(pendLbl, swpSA, badgeDot) }))).Style(rowPad)
+					pB, exF := func() { swpTxt(pTxt, t.Type.Caption, 400, fg, true, s.Grow(1), s.MinWidth(120)) }, func() { prettyText(det).Style(scFont(exSz, 400, clr.FgTertiary, true), swpMin0) }
+					hWrap(rel.Tight, swpDo(idxB, pick(combo, swpDo(c1, c2), pB), swpFn(excl, exF))).Style(rowPad)
 				}
 			}).Style(s.PaddingY(in.ControlY), s.PaddingStart(in.NestedY), s.PaddingEnd(max(in.NestedX, scrollbarGutter)))
 		})
@@ -644,7 +647,6 @@ func swpPick(kind, short, title string, icon func() *ui.SVG, items []swpPickItem
 				vStack(0, func() {
 					for _, it := range items {
 						if selectQueryMatches(q, it.name, it.a11y) {
-							emitIf(matched > 0, swpDiv)
 							matched++
 							on, name, txt := sel[it.name], it.name, ui.Element{}
 							w, fg := s.Weight(pick(on, 700, 400)), pick(on, clr.FgPrimary, clr.FgSecondary)
@@ -672,7 +674,6 @@ func swpRenderAxisSection(kp, title string, leading func(), fam string, values s
 			cardDivider()
 			swpSectionHeader(title, leading, nil)
 			for idx, f := range fields {
-				emitIf(idx > 0, swpDiv)
 				values[f] = pick(values[f] == nil, map[string]bool{}, values[f])
 				vf, axisTitle, lblEl := values[f], sweepAxisLabelFor(f), func() { balancedText(sweepAxisLabelFor(f)).Style(scFont(t.Type.Caption, s.Bold, clr.FgPrimary, false)) }
 				optsF := func() {

@@ -204,6 +204,13 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunL
 		}
 	})
 	pFn := func() { lbBox(func() { progressBar(liveProg, title).Style(st.Height(4)) }, lbFill, pPad) }
+	smB := func(k bmKind, lbl string, dot bool) {
+		if !dot && k == lbSSuc {
+			capTxt(lbl, t.Color.Success.Fg, lbTnum, lb1Line, st.MinWidth(stW)).Label(lbl)
+			return
+		}
+		smBadge(lbl, k, pick(dot, badgeDot, badgeSoft)).Style(st.MinWidth(stW))
+	}
 	compactListRowCard("bench-task-"+tk.TaskId, func(iconR float32) listRowOptions {
 		return listRowOptions{
 			Leading: func() { engineIconBox(s.engineIconHint(iconEng), 32, iconR) }, Title: title, Subtitle: sub, SubtitleSignal: subSig, MiddleTruncate: true, OnClick: onClick,
@@ -211,7 +218,7 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunL
 				bmSib("bench-task-backend-"+tk.TaskId, core.ComputeBackendLabel(be) != "", func() { computeBackendBadge(be) })
 				bmSib("bench-task-sweep-wrap-"+tk.TaskId, sweepID != "", func() { sweepHistoryBadge("bench-task-sweep-"+tk.TaskId, swClick) })
 				collapseExclusivityBadge("bench-task-excl-"+tk.TaskId, tk.Exclusivity)
-				bmSib("bench-task-status-"+tk.TaskId, true, func() { smBadge(stLbl, stKind, badgeDot).Style(st.MinWidth(stW)) })
+				bmSib("bench-task-status-"+tk.TaskId, true, func() { smB(stKind, stLbl, isLive) })
 			},
 		}
 	}, func(float32) { collapseReveal("bench-task-progress-"+tk.TaskId, isLive, 0, pFn) })
@@ -291,10 +298,9 @@ func (s *viewState) renderSpeedConfigPanel(spec speedConfigPanelSpec) {
 	t, w, spTxt, stLbl := lbTok(), s.ensureSpeedWorkspace(), trf("speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples), tr("speed.action.start")
 	col, cs := t.Color, t.Type.Caption
 	contextSpeedTierField(&w.context, spec.maxCtx)
-	sunkenBar(t.Space.Rel.Tight, func() { svgGlyph(remixicon.Gauge, 14, col.FgSecondary); lbPre(spTxt, cs, col.FgPrimary) })
+	hWrap(t.Space.Rel.Tight, func() { svgGlyph(remixicon.Gauge, 14, col.FgSecondary); lbPre(spTxt, cs, col.FgSecondary) })
 	collapseReveal(spec.noticeKey, spec.reason != "" || spec.stopAction != nil, 0, func() { lbNotice(spec.noticeKey+"-notice", lbSWarn, spec.reason, spec.stopAction) })
 	s.renderBenchmarkProcessInterference(spec.noticeKey+"-process-interference", true)
-	cardDivider()
 	lbRow(func() { primaryActionButton(stLbl, spec.busy).Disabled(spec.reason != "").OnClick(spec.onStart) }, lbFill, st.Justify(st.End), st.Align(st.Center))
 }
 func (s *viewState) speedSelection() bool {
@@ -342,7 +348,7 @@ func (s *viewState) speedTaskView() {
 				hWrapCenter(rel.Tight, func() {
 					balancedText(lbFmt("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Style(st.FontWeight(st.Bold), st.FontSize(t.Type.Body), lbTnum, st.TextColor(col.FgPrimary), lbMin0)
 					computeBackendBadge(s.speedTaskBackend(r))
-					smBadge(tr(speedStageKeys[r.stage]), stKind, badgeDot).Style(st.MinWidth(stMinW))
+					smBadge(tr(speedStageKeys[r.stage]), stKind, pick(r.active(), badgeDot, badgeSoft)).Style(st.MinWidth(stMinW))
 				})
 				hWrapCenter(rel.Tight, func() {
 					captionNum(inferyard.ContextSpeedBundleID + " · " + r.id)
@@ -367,7 +373,7 @@ func (s *viewState) speedTaskView() {
 			emitIf(embedBar, func() { ui.Spacer(); lbEndCell(pW, func() { ui.Textf("%d%%", pct).Style(pSt) }) })
 		}).Key("speed-elapsed-" + r.id)
 		emitIf(embedBar, func() { progressBar(barVal, tr("speed.task.progress_bar_label")) })
-		hc, pal := currentPreferences().HighContrast, [3][3]st.Color{{col.Sunken, col.BorderSubtle, col.FgTertiary}, {col.Active.SubtleBg, col.Active.Border, col.Active.Fg}, {col.Success.SubtleBg, col.Success.Border, col.Success.Fg}}
+		hc, pal := currentPreferences().HighContrast, [3][3]st.Color{{st.Transparent, col.BorderSubtle, col.FgTertiary}, {st.Transparent, col.Active.Border, col.Active.Fg}, {st.Transparent, col.Success.Border, col.Success.Fg}}
 		gridCols(5, rel.Tight).Children(func() {
 			for idx := range 5 {
 				lbl, done, act := lbFmt("#%d", idx+1), idx < r.completed, idx == r.completed && r.stage == speedMeasuring
@@ -375,13 +381,12 @@ func (s *viewState) speedTaskView() {
 				lbRow(func() {
 					centeredSlot(14, 14, func() { emitIf(done || act, func() { design.DotStatusMorph(sk, pat, 14, fg, "") }) })
 					lbBox(func() { capTxt(lbl, c[2], lbTnum, lb1Line, styleIf(done || act, st.FontWeight(st.Bold))) }, st.MinWidth(boldStableWidth(lbl, t.Type.Caption)), centerXY)
-				}, lbFill, centerXY, st.Gap(rel.Atomic), st.Padding(t.Space.Inset.NestedY), st.Radius(t.Radius.Control), st.Background(c[0]), styleIf(hc, border1(c[1])))
+				}, lbFill, centerXY, st.Gap(rel.Atomic), st.Padding(t.Space.Inset.MicroY, t.Space.Inset.NestedY), styleIf(hc, border1(c[1])))
 			}
 		})
 		rsnSpec := errorRecoveryBannerSpec{customHeadline: r.reason, targetNodeID: r.nodeID, err: r.apiErr}
 		collapseReveal("speed-reason-"+r.id, r.apiErr != nil || r.reason != "", 0, pick(r.apiErr != nil, func() { renderErrorRecoveryBanner(rsnSpec) }, func() { lbNotice("speed-reason-notice-"+r.id, lbSWarn, r.reason, nil) }))
 		collapseReveal("speed-actions-"+r.id, !r.active(), rel.Group, func() {
-			cardDivider()
 			design.TooltipGroup(ui.Row().Style(lbFill, st.Justify(st.End), st.Wrap(true), st.Align(st.Center), st.Gap(rel.Tight)), func() {
 				outlineIconButton(remixicon.RotateCw, tr("speed.action.new_with_combo")).Disabled(s.busy).OnClick(s.lbN(func() { s.newSpeedTask(r) }))
 				primaryIconButton(remixicon.Eye, tr("speed.action.view_result")).OnClick(s.lbN(func() { s.openSpeed(r.id) }))
@@ -562,7 +567,14 @@ func (s *viewState) speedHistoryView() {
 			insetClipBox(func() {
 				pageTable(&w.historyTable, tr("speed.history.table_label"), cols, len(w.history), func(row, col int) {
 					r := w.history[row]
-					[4]func(){func() { truncTextMiddle(r.id, t.Type.Body, 400, t.Color.FgPrimary, true) }, func() { speedIdentity(r) }, func() { lbT(speedContext(r.context), lbTnum, lb1Line) }, func() { smBadge(tr(speedStageKeys[r.stage]), speedBadgeKind(r.stage), badgeDot) }}[col]()
+					[4]func(){func() { truncTextMiddle(r.id, t.Type.Body, 400, t.Color.FgPrimary, true) }, func() { speedIdentity(r) }, func() { lbT(speedContext(r.context), lbTnum, lb1Line) }, func() {
+						lbl, k := tr(speedStageKeys[r.stage]), speedBadgeKind(r.stage)
+						if r.stage == speedDone {
+							capTxt(lbl, t.Color.Success.Fg, lb1Line).Label(lbl)
+						} else {
+							smBadge(lbl, k, pick(r.active(), badgeDot, badgeSoft))
+						}
+					}}[col]()
 				}).Style(st.MaxHeight(rem(4) * 6))
 			})
 			i := selectedRow(&w.historyTable, len(w.history))
@@ -573,7 +585,7 @@ func (s *viewState) speedHistoryView() {
 func (s *viewState) speedResultView() {
 	t, w, r := lbTok(), s.speed, s.speed.opened
 	rel, col, stageLbl := t.Space.Rel, t.Color, tr(speedStageKeys[r.stage])
-	sunkenBar(rel.Group, func() {
+	hWrap(rel.Group, func() {
 		modelIconBox(s.modelIconHint(r.model), 32, t.Radius.SM)
 		vGrow(rel.Atomic, func() {
 			truncTextMiddle(r.model+" · "+r.engine+" · "+inferyard.ContextSpeedBundleID, t.Type.Body, 700, col.FgPrimary, false).Selectable()
@@ -581,7 +593,7 @@ func (s *viewState) speedResultView() {
 		})
 		computeBackendBadge(s.speedTaskBackend(r))
 		lbSoft(stageLbl, speedBadgeKind(r.stage))
-	})
+	}).Style(lbFill, st.Align(st.Center), st.Padding(t.Space.Inset.NestedY, 0))
 	lbCol(func() {
 		if w.reading {
 			host, ct, lt := ui.Column().Key("speed-result-loading-"+r.id).Style(lbFill, st.MinHeight(260)), tr("speed.result.card_title"), tr("speed.result.loading_label")
@@ -602,7 +614,7 @@ func (s *viewState) speedResultView() {
 					if r.result != nil && r.result.Summary != nil {
 						v := r.result.Summary.Columns
 						rng, rSt := trf("speed.result.range", "time_min", lbFmt("%.2f", v.Time.Min), "time_max", lbFmt("%.2f", v.Time.Max), "prefill_min", lbFmt("%.2f", v.Prefill.Min), "prefill_max", lbFmt("%.2f", v.Prefill.Max), "decode_min", lbFmt("%.2f", v.Decode.Min), "decode_max", lbFmt("%.2f", v.Decode.Max)), st.Of(st.FontSize(t.Type.Caption), lbTnum, st.TextColor(col.FgSecondary), st.Grow(1), lbMin0)
-						sunkenBar(rel.Tight, func() { prettyText(rng).Style(rSt).Selectable() })
+						hRow(rel.Tight, func() { prettyText(rng).Style(rSt).Selectable() })
 					}
 					speedTable(&w.table, tr("speed.table.summary_label"), r, []speedSample{*r.summary})
 				} else {
@@ -714,7 +726,12 @@ func (s *viewState) historyView() {
 					emitIf(disp != "—", func() { tipTrunc(el, disp, t.Type.Body, false) })
 				case 2:
 					lbRow(func() {
-						smBadge(stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot)
+						stLbl := stateLabelFor(loc, r.Status)
+						if bmRunDone(r.Status) {
+							capTxt(stLbl, t.Color.Success.Fg, lb1Line).Label(stLbl)
+						} else {
+							smBadge(stLbl, historyStatusKind(r.Status), badgeSoft)
+						}
 						sid := lookup.sweepIDForRun(r)
 						swClick := s.lbN(func() { openedSweep = true; s.openSweepFromHistory(sid, true) })
 						emitIf(sid != "", func() { sweepHistoryBadge("history-sweep-"+r.Path, swClick) })
@@ -801,22 +818,25 @@ func (s *viewState) historyRunDrawer() {
 			t, loc, stacked := lbTok(), design.ContextLocale(), contentColumns(180, 2) == 1
 			sealedLbl, openSw := tr(pick(run.Sealed, "dashboard.history.sealed", "dashboard.history.unsealed")), s.lbN(func() { s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory) })
 			hWrapCenter(t.Space.Rel.Atomic, func() {
-				smBadge(stateLabelFor(loc, run.Status), historyStatusKind(run.Status), badgeDot)
+				stLbl := stateLabelFor(loc, run.Status)
+				if bmRunDone(run.Status) {
+					capTxt(stLbl, t.Color.Success.Fg, lb1Line).Label(stLbl)
+				} else {
+					smBadge(stLbl, historyStatusKind(run.Status), badgeSoft)
+				}
 				lbSoft(sealedLbl, pick(run.Sealed, lbSInfo, lbSWarn))
 				emitIf(sweepID != "", func() { sweepHistoryBadge("history-drawer-sweep-"+run.Path, openSw) })
 			})
-			div, well := pick(stacked, cardDivider, cardVerticalDivider), cardInsetWell(pick(stacked, func() ui.Element { return ui.Column().Style(fillMin0, st.Gap(0)) }, func() ui.Element { return ui.Row().Style(fillMin0, st.Align(st.Stretch), st.Gap(0)) })())
+			well := pick(stacked, func() ui.Element { return ui.Column().Style(fillMin0, st.Gap(t.Space.Rel.Group)) }, func() ui.Element { return ui.Row().Style(fillMin0, st.Align(st.Stretch), st.Gap(t.Space.Rel.Group)) })()
 			well.Children(func() {
-				for i, m := range [2][2]string{{tr("common.metric.score"), runScore(run)}, {tr("common.duration"), runDuration(run)}} {
-					emitIf(i > 0, func() { div() })
+				for _, m := range [2][2]string{{tr("common.metric.score"), runScore(run)}, {tr("common.duration"), runDuration(run)}} {
 					lbCol(func() {
 						tipTrunc(capTxt(m[0], t.Color.FgTertiary, lbMin0, lb1Line), m[0], t.Type.Caption, false)
 						tipTrunc(lbT(m[1], st.FontWeight(st.Bold), st.FontSize(t.Type.Metric), lbTnum, st.TextColor(pick(m[1] == "—", t.Color.FgTertiary, t.Color.FgPrimary)), lbMin0, lb1Line).Selectable(), m[1], t.Type.Metric, true)
-					}, lbMin0, st.Gap(t.Space.Rel.Atomic), st.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), pick(stacked, lbFill, st.Of(st.Grow(1), st.Basis(0))))
+					}, lbMin0, st.Gap(t.Space.Rel.Atomic), st.Padding(t.Space.Inset.NestedY, 0), pick(stacked, lbFill, st.Of(st.Grow(1), st.Basis(0))))
 				}
 			})
 			s.renderRunCommunityShare(well, run)
-			cardDivider()
 			comp, engLbl, fin, sr, modeVal, modeTip := bmTextPtr(run.Completeness, ""), bmTextPtr(run.Engine, ""), bmTextPtr(run.FinishedAt, ""), bmTextPtr(run.StopReason, ""), tr("dashboard.history.mode_standalone"), ""
 			if sweepID != "" {
 				modeVal, modeTip = trf("sweep.history.mode", "id", truncateCodeGroups(sweepID, 1, 1)), sweepID

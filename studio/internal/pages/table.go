@@ -150,16 +150,43 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 					rowLabel := fmt.Sprint(key)
 					emitIf(s.Label != nil, func() { rowLabel = s.Label(idx) })
 					isSel := func() bool { return selSig.Get() == idx }
-					row := design.TableRow(key, rowLabel, *s.Selected == idx, func(col int) { cell(idx, col) }).FocusRingOffset(-2)
+					row := design.TableRow(key, rowLabel, false, func(col int) { cell(idx, col) })
 					selectRow := func() { *s.Selected, s.selectedKey = idx, key; selSig.Set(idx); s.focus = row }
 					submitRow := notifyClick(func() { selectRow(); s.submitted, s.pendingSubmit = true, true })
-					row.Selected(isSel).AccessSelected(isSel).Style(
-						style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)),
-						style.When(isSel, style.Of(style.Background(t.Color.AccentSelection), style.TextColor(t.Color.FgPrimary))),
-					).OnClick(notifyClick(func() { selectRow(); s.clicked, s.pendingClick = true, true })).
+					rowFv := false
+					row.AccessSelected(isSel).Style(
+						style.Radius(0),
+						style.TextColor(t.Color.FgPrimary),
+						style.Dynamic(func() style.Attr {
+							if isSel() {
+								return style.Of(
+									style.Background(t.Color.AccentSelection),
+									style.Hover(style.Background(t.Color.AccentSelection)),
+									style.Pressed(style.Background(t.Color.SurfacePressed)),
+								)
+							}
+							return style.Of(
+								style.Background(style.Transparent),
+								style.Hover(style.Background(t.Color.SurfaceHover)),
+								style.Pressed(style.Background(t.Color.SurfacePressed)),
+							)
+						}),
+					).DrawOver(func(p *ui.Painter, r ui.Rect) {
+						if selSig.Peek() == idx && r.H > 0 {
+							p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, design.TokensOf().Color.Accent, 0)
+						}
+						if rowFv && r.W > 4 && r.H > 4 {
+							p.FocusRing(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, 2)
+						}
+					}).OnClick(notifyClick(func() { selectRow(); s.clicked, s.pendingClick = true, true })).
 						OnFocus(func(f bool) { emitIf(f, func() { selectRow(); pendingRow = row; clearGutter(row) }) }).
 						OnShortcut(0, ui.KeyEnter, submitRow).OnPointer(func(ev ui.PointerEvent) {
 						emitIf(ev.Kind == ui.PointerPress && ev.Clicks == 2 && ev.Button == 0, submitRow)
+					})
+					ui.Effect(func() {
+						_ = selSig.Get()
+						rowFv = row.FocusVisible()
+						row.Repaint()
 					})
 					rows[idx] = row
 				}
@@ -692,7 +719,7 @@ func (s *viewState) renderUnifiedReportRow(rep core.UnifiedReportSummary, multiS
 				distinctModels := pick(report.Unreadable, 0, reportDistinctModelCount(report))
 				rowOf(t.Space.Rel.Tight, func() {
 					if report.Unreadable {
-						iconTileBox(30, t.Radius.SM, t.Color.Danger.SubtleBg, t.Color.Danger.Border, remixicon.CircleAlert, 15, semanticAccentColor(t.Color.Danger))
+						centeredSlot(30, 30, func() { svgGlyph(remixicon.CircleAlert, 16, semanticAccentColor(t.Color.Danger)) })
 					} else {
 						modelIconBox(modelHint, 30, t.Radius.SM)
 					}
@@ -736,7 +763,6 @@ func (s *viewState) renderUnifiedReportRow(rep core.UnifiedReportSummary, multiS
 								})
 								emitIf(hasPass, func() {
 									hCenter(t.Space.Rel.Atomic, func() {
-										colorDot(6, passDot)
 										capTxt(passLabel, t.Color.FgPrimary, style.FontWeight(600), tnumSingle, noShrink)
 										reportRatioBar(bestPass, 44, 4, passDot)
 									})
@@ -778,10 +804,7 @@ func (s *viewState) renderUnifiedReportRow(rep core.UnifiedReportSummary, multiS
 				})
 				tblColStack(layout.passW, t.Space.Rel.Atomic, func() {
 					tblOrDash(hasPass, func() {
-						hRow(t.Space.Rel.Atomic, func() {
-							colorDot(6, passDot)
-							capTxt(passLabel, t.Color.FgPrimary, style.FontWeight(600), tnumSingle, noShrink)
-						})
+						capTxt(passLabel, t.Color.FgPrimary, style.FontWeight(600), tnumSingle, noShrink)
 						reportRatioBar(bestPass, min(layout.passW-16, 88), 4, passDot)
 					})
 				})
@@ -1120,13 +1143,10 @@ func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
 	}
 	vStack(t.Space.Rel.Tight, func() {
 		hWrap(t.Space.Rel.Tight, func() {
-			hCenter(t.Space.Rel.Tight, func() {
-				emitIf(spec.icon != nil, func() { svgGlyph(spec.icon, 15, t.Color.FgSecondary) })
-				tipTrunc(txtOf(spec.title, t.Type.Section, t.Color.FgPrimary, style.FontWeight(600), singleMin0), spec.title, t.Type.Section, true)
-			}).Style(style.MinWidth(0), maxFill)
-			smBadge(fmt.Sprintf("%d", len(spec.items)), design.StateNeutral, badgeSoft)
+			tipTrunc(txtOf(spec.title, t.Type.Section, t.Color.FgPrimary, style.FontWeight(600), singleMin0), spec.title, t.Type.Section, true)
+			mutedNum(fmt.Sprintf("%d", len(spec.items))).Style(noShrink)
 			emitIf(spec.kind == sweepTableRound1 && len(spec.promoted) > 0, func() {
-				smBadge(trf("sweep.combo.promoted_count", "count", len(spec.promoted)), design.StateSuccess, badgeOutline)
+				smBadge(trf("sweep.combo.promoted_count", "count", len(spec.promoted)), design.StateSuccess, badgeSoft)
 			})
 			emitIf(layout.compact, func() {
 				ui.Spacer()
@@ -1151,14 +1171,22 @@ func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
 				selected, winner, excluded := *spec.table.Selected == rowIdx, sweepIsRecommendedItem(spec.rec, it.Index), it.Status == core.SweepItemExcluded
 				vStack(0, func() {
 					restBg := pick(selected, t.Color.AccentSelection, pick(winner, design.StateScale(design.StateSuccess).SubtleBg.Alpha(.38), pick(it.Status == core.SweepItemRunning, t.Color.Active.SubtleBg.Alpha(.32), style.Transparent)))
-					ui.Row().Style(wFill, style.MinHeight(max(float32(48), captionLineHeight()+28)),
+					rowEl := ui.Row().Style(wFill, style.MinHeight(max(float32(48), captionLineHeight()+28)),
 						style.Align(pick(layout.compact, style.Start, style.Center)), style.Gap(layout.colGap),
 						style.Padding(t.Space.Inset.NestedX, layout.padX), sizeHeightTransition(), style.Background(restBg),
 						style.Pressed(style.Background(t.Color.SurfacePressed)), styleIf(!selected, style.Hover(style.Background(t.Color.SurfaceHover))),
-					).Children(func() {
+					)
+					emitIf(selected, func() {
+						rowEl.DrawOver(func(p *ui.Painter, r ui.Rect) {
+							if r.H > 0 {
+								p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, design.TokensOf().Color.Accent, 0)
+							}
+						})
+					})
+					rowEl.Children(func() {
 						mainBtn := tblFlexEntry(layout.compact, fmt.Sprintf("sweep-row-%s-%d", spec.rec.ID, it.Index), t.Space.Rel.Tight, layout.colGap).Role(pick(layout.compact, ui.RoleButton, ui.RoleRow))
 						selectRow := s.withNotify(func() { *spec.table.Selected, spec.table.selectedKey = rowIdx, it.Index })
-						mainBtn.Focusable().Label(fmt.Sprintf("#%d", it.Index+1)).AccessSelected(selected).OnClick(selectRow).OnShortcut(0, ui.KeyEnter, selectRow)
+						mainBtn.Focusable().FocusRing(false).Label(fmt.Sprintf("#%d", it.Index+1)).AccessSelected(selected).OnClick(selectRow).OnShortcut(0, ui.KeyEnter, selectRow)
 						emitIf(selected, func() { mainBtn.Ref(&spec.table.focus) })
 						var rowTips []string
 						renderIdx := func(w float32, asCell bool) {

@@ -104,7 +104,6 @@ func (s *viewState) environmentStrip() {
 		host := ui.Column().Key("env-strip-card").Style(wFill, style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX), style.Gap(t.Space.Rel.Tight), style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), sizeHeightTransition(),
 			styleIf(!hcFailed, style.BorderWidth(t.Card.Edge), style.BorderColor(pick(st.Phase == core.EnvPhaseFailed, sc.Border, t.Color.BorderSubtle))))
 		emitIf(hcFailed, func() { applyAccentBorderOverlay(host, sc.Solid, t.Radius.Surface) })
-		design.ApplyShadow(host, t.Elevation.XS)
 		_, elapsed := delayedElapsed(host, "env-strip-running", running)
 		hostInnerW := max(float32(200), containerWidth(host, 0)-t.Card.PaddingX*2-2)
 		host.Children(func() {
@@ -164,7 +163,7 @@ func (s *viewState) environmentStrip() {
 					apiErr := st.Error
 					headline, logTail, detailText, restDetails := resolveErrorHeadlineText(apiErr), strings.TrimSpace(stringDetail(apiErr.Details, "log_tail")), strings.TrimSpace(stringDetail(apiErr.Details, "detail")), filterErrorRestDetails(apiErr.Details)
 					emitIf(detailText == headline, func() { detailText = "" })
-					cardInsetWell(ui.Column().Key("env-error-well").Style(wFill, style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Atomic))).Children(func() {
+					ui.Column().Key("env-error-well").Style(wFill, style.Padding(t.Space.Inset.NestedY, 0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 						hRow(t.Space.Rel.Tight, func() {
 							capTxt(headline, t.State.ForKind(design.StateDanger), style.FontWeight(500), growMin0)
 							if diag := formatErrorDiagnostics(apiErr, headline); diag != "" {
@@ -178,7 +177,7 @@ func (s *viewState) environmentStrip() {
 				})
 				collapseReveal("env-strip-inline-config", s.envConfigOpen && !inSettings && !bound, 0, func() {
 					effRoot, wsLabel := emptyText(s.settings.Effective.WorkspaceRoot), tr("settings.workspace.label")
-					cardInsetWell(ui.Column().Key("env-inline-config-well").Style(wFill, style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Gap(t.Space.Rel.Group))).Children(func() {
+					ui.Column().Key("env-inline-config-well").Style(wFill, style.Padding(t.Space.Inset.NestedY, 0), style.Gap(t.Space.Rel.Group)).Children(func() {
 						vStack(t.Space.Rel.Atomic, func() {
 							hWrap(t.Space.Rel.Tight, func() {
 								tipTrunc(capTxt(wsLabel, t.Color.FgPrimary, style.FontWeight(600), growMin0, style.SingleLine(true)), wsLabel, t.Type.Caption, true)
@@ -199,26 +198,25 @@ func (s *viewState) environmentStrip() {
 }
 func (s *viewState) renderEnvStepChip(step core.SetupStep) {
 	t := design.TokensOf()
-	bg, fg, border := t.Color.Sunken, t.Color.FgSecondary, t.Color.BorderSubtle
+	bg, fg := t.Color.Sunken, t.Color.FgSecondary
 	if k, ok := envStepStateKind[step.Status]; ok {
 		sc := design.StateScale(k)
-		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
+		bg, fg = sc.SubtleBg, sc.Fg
 	}
 	label := pick(envStepLabelKeys[step.ID] != "", func() string { return tr(envStepLabelKeys[step.ID]) }, func() string { return string(step.ID) })()
 	weight, labelEl := pick(step.Status == core.StepRunning || step.Status == core.StepFailed, 600, 500), ui.Element{}
 	pill := keyRow("env-step-"+string(step.ID), t.Space.Rel.Atomic, func() {
-		centeredSlot(12, 12, func() {
-			switch step.Status {
-			case core.StepDone, core.StepSkipped, core.StepFailed:
-				svgGlyph(pick(step.Status == core.StepFailed, remixicon.CircleAlert, remixicon.Check), 12, fg)
-			case core.StepRunning:
-				design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
-			default:
-				colorDot(6, t.Color.FgTertiary)
-			}
+		emitIf(step.Status == core.StepDone || step.Status == core.StepSkipped || step.Status == core.StepFailed || step.Status == core.StepRunning, func() {
+			centeredSlot(12, 12, func() {
+				if step.Status == core.StepRunning {
+					design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
+				} else {
+					svgGlyph(pick(step.Status == core.StepFailed, remixicon.CircleAlert, remixicon.Check), 12, fg)
+				}
+			})
 		})
 		boxOf(func() { labelEl = capTxt(label, fg, style.FontWeight(style.Weight(weight)), singleMin0) }, style.Basis(boldStableWidth(label, t.Type.Caption)), style.Shrink(1), style.MinWidth(0), style.Align(style.Start))
-	}, maxFill, style.MinWidth(0), style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), style.Radius(t.Radius.Control), style.Background(bg), border1(border), siblingPositionTransition())
+	}, maxFill, style.MinWidth(0), style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), style.Radius(t.Radius.Control), style.Background(bg), siblingPositionTransition())
 	tooltipOnParentIfTruncated(pill, labelEl, label, t.Type.Caption, weight)
 }
 func (s *viewState) sidebarEnvironmentRow() {
@@ -415,7 +413,7 @@ func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, 
 			}))
 		})
 	}, maxFill, style.MinWidth(0), style.Padding(t.Space.Inset.MicroY, pick(canClose, t.Space.Inset.MicroY, t.Space.Inset.MicroX), t.Space.Inset.MicroY, t.Space.Inset.MicroX),
-		style.Radius(t.Radius.SM), style.Background(pick(theme.Dark, t.Color.Elevated, t.Color.Surface)), border1(pick(high, warnScale.Border, t.Color.BorderSubtle))).Label(tip)
+		style.Radius(t.Radius.SM), style.Background(pick(theme.Dark, t.Color.Elevated, t.Color.Surface))).Label(tip)
 	design.Tooltip(chip, tip)
 }
 func (s *viewState) renderProcessInterferenceNotice(key string, show bool, snapshot deviceObject, maxShown int, showRecheck bool, excludePIDs ...int) {

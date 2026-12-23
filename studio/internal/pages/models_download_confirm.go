@@ -172,7 +172,7 @@ func (s *viewState) modelDownloadConfirmDialog() {
 			mdlWhen(pending != nil, func() {
 				t, p, isRep := design.TokensOf(), pending.plan, pending.plan.Kind == modelDownloadRepairMLXVLM
 				prettyText(body).Style(style.TextColor(t.Color.FgSecondary))
-				sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
+				ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
 					if p.Sibling != nil {
 						keyValueRow(tr("downloads.confirm.field.existing_variant"), p.Sibling.ExistingSummary, true)
 						keyValueRow(tr("downloads.confirm.field.target_variant"), p.Sibling.TargetSummary, true)

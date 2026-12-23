@@ -324,13 +324,9 @@ func (v *viewState) renderChatNavRow() {
 	}
 }
 func (v *viewState) chatPageHeader() pageHeaderSpec {
-	targets, target, tight := v.chatTargets(), v.activeChatTarget(), compactForWidth(estimatedContentWidth(), 680)
+	targets, target := v.chatTargets(), v.activeChatTarget()
 	badges := func() {
 		v.renderChatHeaderModelPicker(targets, target)
-		if st, un := v.chatIsStreaming() && v.chat.streamingSessionID == v.chat.activeSessionID, target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened; st || un {
-			o, bTxt, bK := badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: st}, tr(pick(st, "chat.status.streaming", "chat.badge.unmapped")), pick(st, swpSA, swpSW)
-			swpRow(pick(st, "chat-header-status-streaming", "chat-header-status-unmapped"), func() { adaptiveStatusBadge(bTxt, bK, o, tight) }, swpNoShr, s.Align(s.Center), collapseTransition())
-		}
 	}
 	actions := func() {
 		t, clr, in, _ := swpTok()
@@ -354,8 +350,7 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 		}
 		headerPlainIconButton(remixicon.History, tr("chat.action.history")).OnClick(v.flagClick(&v.chat.historyOpen, true))
 		headerPlainIconButton(remixicon.SlidersHorizontal, tr("chat.action.params")).OnClick(v.chatOpenParams())
-		ui.Box().Style(s.Width(1), s.Height(16), swpNoShr, s.Background(clr.BorderSubtle))
-		headerPrimaryCTAButton(remixicon.Plus, tr("chat.action.new_chat"), "").OnClick(v.withNotify(v.chatNewSession))
+		headerPlainIconButton(remixicon.Plus, tr("chat.action.new_chat")).OnClick(v.withNotify(v.chatNewSession))
 	}
 	return pageHeaderSpec{title: tr("chat.nav.label"), badges: badges, actions: actions}
 }
@@ -397,8 +392,7 @@ func (v *viewState) chatUserMsg(msg *core.ChatMessage, idx int, target *ui.Eleme
 	col.Children(func() {
 		if c.editingMsgID == msg.ID {
 			editSig, clrEd := bindSignal(&c.editingDraft, false), func() { c.editingMsgID, c.editingDraft = "", "" }
-			card := ui.Column().Key("chat-edit-"+msg.ID).Style(swpWFill, s.Gap(rel.Tight), s.Padding(in.NestedX, in.NestedX), s.Radius(16), s.Background(clr.Surface), border1(clr.Accent.Alpha(.55)))
-			design.ApplyShadow(card, t.Elevation.XS)
+			card := ui.Column().Key("chat-edit-"+msg.ID).Style(swpWFill, s.Gap(rel.Tight), s.Padding(in.NestedX, in.NestedX), s.Radius(16), s.Background(clr.Surface), border1(clr.BorderStrong))
 			commit := v.withNotify(func() {
 				s, tx := v.activeChatSession(), swpTrim(c.editingDraft)
 				emitIf(s != nil && c.editingMsgID != "" && tx != "" && v.chatSubmitTurn(s, 1, c.editingMsgID, tx), clrEd)
@@ -515,7 +509,7 @@ func (v *viewState) chatComposer() {
 			var composer ui.Element
 			bdrC := func() s.Color {
 				f := ready && composer.Valid() && composer.FocusWithin()
-				return pick(c.Preferences().HighContrast, pick(f, clr.Accent, clr.BorderStrong), pick(f, clr.Accent.Alpha(.58), clr.BorderDefault))
+				return pick(c.Preferences().HighContrast, pick(f, clr.Accent, clr.BorderStrong), pick(f, clr.BorderStrong, clr.BorderDefault))
 			}
 			composer = ui.Column().Key("chat-composer").Style(swpWFill, s.MaxWidth(760), s.AlignSelf(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedX, in.NestedX, in.NestedX, in.Surface), s.Radius(20), s.Background(clr.Surface), s.BorderWidth(1), s.BorderColor(bdrC))
 			design.ApplyShadow(composer, t.Elevation.XS)
@@ -530,7 +524,6 @@ func (v *viewState) chatComposer() {
 				design.TooltipGroup(ui.Row().Key("chat-composer-toolbar").Style(fillMin0, s.Wrap(true), s.Align(s.Center), s.Gap(rel.Tight)), func() {
 					if sess != nil {
 						design.Switch(bindSignal(&sess.Params.ThinkingMode, true, func(bool) { v.chatSaveParams() }), tr("chat.thinking.label")).Key("chat-thinking-switch")
-						ui.Box().Style(s.Width(1), s.Height(14), swpNoShr, s.Background(clr.BorderSubtle))
 						summary, pLbl, slIc, fg := trf("chat.composer.params_chip", "temp", swpFmt("%.2g", sess.Params.Temperature), "max", sess.Params.MaxTokens), tr("chat.action.params"), remixicon.SlidersHorizontal, s.Of(s.TextColor(clr.FgSecondary), s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary)))
 						p1, p2 := func() { design.Icon(slIc).Style(s.Width(12), s.Height(12), swpNoShr, fg).Role(ui.RoleNone) }, func() { ui.Text(summary).Style(s.FontSize(t.Type.ShellLabel), s.FontFeatures("tnum"), fg, swp1LMin0) }
 						chip := ui.Row().Key("chat-composer-params").Group().Style(s.MinHeight(26), swpMax100, swpMin0, s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.Full), s.Hover(s.Background(clr.SurfaceHover)), s.Pressed(s.Background(clr.SurfacePressed))).Role(ui.RoleButton).Focusable().Label(pLbl).OnClick(v.chatOpenParams()).Children(swpDo(p1, p2))
@@ -613,7 +606,9 @@ func (v *viewState) chatHistoryDrawer() {
 							}
 						}
 					})
-					swpRev("chat-history-empty", shown == 0, func() { sunkenColumn(in.Surface, in.NestedX, rel.Atomic, func() { capTxt(empL, clr.FgSecondary) }) })
+					swpRev("chat-history-empty", shown == 0, func() {
+						ui.Column().Style(swpWFill, s.Gap(rel.Atomic), s.Padding(in.Surface, in.NestedX)).Children(func() { capTxt(empL, clr.FgSecondary) })
+					})
 				})
 				groupFn = buildGroupLabelLookupFromParent(anchors)
 			})
@@ -626,58 +621,61 @@ func (v *viewState) chatParamsDrawer() {
 		drawer(&c.paramsOpen, drawerOptions{Title: tr("chat.params.title"), Width: currentTheme().Space(108)}, func(_ ui.Element) {
 			drawerScrollScaffold("chat-params-scroll", func() {
 				t, clr, in, rel := swpTok()
-				if target != nil {
-					atL, meta := tr("chat.params.active_target"), target.EngineName+" · "+chatFormatK(target.ContextLength)
-					t2 := func() { truncTextMiddle(target.ModelName, t.Type.Body, 600, clr.FgPrimary, false).Style(swpWFill) }
-					mIn := swpDo(func() { swpBox(t2, s.Grow(1), s.MinWidth(120), swpMax100) }, func() { truncTextMiddle(meta, t.Type.Caption, 400, clr.FgSecondary, true).Style(swpNoShr, swpMax100) })
-					sunkenColumn(in.NestedY, in.NestedX, rel.Atomic, swpDo(func() { shellTxt(atL, clr.FgTertiary, swp1L) }, func() { hWrap(rel.Tight, mIn).Style(swpMin0) })).Key("chat-params-target")
-				}
-				sysL, thL, thD, sK := tr("chat.params.system_title"), tr("chat.thinking.label"), tr("chat.params.thinking_desc"), "chat-params-system"
-				sysO, swO, sysSt := design.TextBoxOptions{Multiline: true, Placeholder: tr("chat.params.system_placeholder")}, design.SwitchOptions{HideLabel: true}, s.Of(swpWFill, s.MinHeight(88), s.MaxHeight(168))
-				bindSignal(&sess.Params.SystemPrompt, false, func(string) { v.chatSaveParams() })
-				vStack(rel.Atomic, swpDo(func() { capTxt(sysL, clr.FgSecondary, s.FontWeight(600), swp1L) }, func() { studioTextBox(&sess.Params.SystemPrompt, sysO).Key(sK).Style(sysSt).Label(sysL) }))
-				cardDivider()
-				cardSettingRow(thL, thD, func() {
-					design.Switch(bindSignal(&sess.Params.ThinkingMode, true, func(bool) { v.chatSaveParams() }), thL, swO).Key("chat-params-thinking-switch")
-				})
-				cardDivider()
-				sp, curPair, presetOpts := &sess.Params, swpFmt("%.2g/%.2g", sess.Params.Temperature, sess.Params.TopP), make([]swpOpt, len(chatSamplingPresets))
-				c.samplingPreset = "custom"
-				for i, p := range chatSamplingPresets {
-					presetOpts[i] = swpOpt{Value: p.id, Label: tr(p.key)}
-					swpSet(&c.samplingPreset, curPair == swpFmt("%.2g/%.2g", p.temp, p.p), p.id)
-				}
-				bindSignal(&c.samplingPreset, true, func(next string) {
-					for _, p := range chatSamplingPresets {
-						emitIf(p.id == next, func() { sp.Temperature, sp.TopP = p.temp, p.p; v.chatSyncParamInputs(); v.chatSaveParams() })
+				vStack(rel.Section, func() {
+					if target != nil {
+						atL, meta := tr("chat.params.active_target"), target.EngineName+" · "+chatFormatK(target.ContextLength)
+						t2 := func() { truncTextMiddle(target.ModelName, t.Type.Body, 600, clr.FgPrimary, false).Style(swpWFill) }
+						mIn := swpDo(func() { swpBox(t2, s.Grow(1), s.MinWidth(120), swpMax100) }, func() { truncTextMiddle(meta, t.Type.Caption, 400, clr.FgSecondary, true).Style(swpNoShr, swpMax100) })
+						ui.Column().Key("chat-params-target").Style(fillMin0, s.Gap(rel.Atomic), s.Padding(in.NestedY, 0)).Children(swpDo(func() { shellTxt(atL, clr.FgTertiary, swp1L) }, func() { hWrap(rel.Tight, mIn).Style(swpMin0) }))
 					}
-				})
-				pLbl, custL, bH, segK, aS := tr("chat.params.preset_label"), tr("chat.params.custom"), s.MinHeight(badgeRowMinHeight()), "chat-sampling-preset", s.AlignSelf(s.Start)
-				pIn := swpDo(func() { secondaryCaption(pLbl).Style(s.FontWeight(600), swpFix1L) }, func() { swpBadges(swpBadgeSpec{c.samplingPreset == "custom", custL, swpSN, badgeSoft}) })
-				vStack(rel.Atomic, swpDo(func() { hRow(rel.Tight, pIn).Style(bH) }, func() { segmentedControlNoClamp(segK, pLbl, &c.samplingPreset, presetOpts).Style(aS) }))
-				host := ui.Box().Key("chat-param-numeric-host").Style(fillMin0)
-				cols := gridColumnsForWidth(containerWidth(host, 0), 136, rel.Tight, 3)
-				nf := func(lk, k string, p *string, lo, hi float64, ex bool, df *float64, di *int) {
-					lbl := tr(lk)
-					ui.Field(lbl, func() {
-						bindSignal(p, false, func(val string) {
-							if di != nil {
-								n, err := strconv.Atoi(swpTrim(val))
-								emitIf(err == nil && n >= int(lo) && n <= int(hi), func() { *di = n; v.chatSaveParams() })
-							} else if n, err := strconv.ParseFloat(swpTrim(val), 64); err == nil && (n > lo || (!ex && n >= lo)) && n <= hi {
-								*df = n
-								v.chatSaveParams()
-							}
-						})
-						studioTextBox(p).Key(k).Style(swpWFill).Label(lbl)
+					sysL, thL, thD, sK := tr("chat.params.system_title"), tr("chat.thinking.label"), tr("chat.params.thinking_desc"), "chat-params-system"
+					sysO, swO, sysSt := design.TextBoxOptions{Multiline: true, Placeholder: tr("chat.params.system_placeholder")}, design.SwitchOptions{HideLabel: true}, s.Of(swpWFill, s.MinHeight(88), s.MaxHeight(168))
+					bindSignal(&sess.Params.SystemPrompt, false, func(string) { v.chatSaveParams() })
+					vStack(rel.Atomic, swpDo(func() { capTxt(sysL, clr.FgSecondary, s.FontWeight(600), swp1L) }, func() { studioTextBox(&sess.Params.SystemPrompt, sysO).Key(sK).Style(sysSt).Label(sysL) }))
+					cardSettingRow(thL, thD, func() {
+						design.Switch(bindSignal(&sess.Params.ThinkingMode, true, func(bool) { v.chatSaveParams() }), thL, swO).Key("chat-params-thinking-switch")
 					})
-				}
-				grid := func() {
-					nf("chat.params.temperature", "chat-params-temp", &c.tempInput, 0, 2, false, &sp.Temperature, nil)
-					nf("chat.params.top_p", "chat-params-top-p", &c.topPInput, 0, 1, true, &sp.TopP, nil)
-					nf("chat.params.max_tokens", "chat-params-max-tokens", &c.maxTokensInput, 64, 65536, false, nil, &sp.MaxTokens)
-				}
-				host.Children(func() { gridCols(cols, rel.Tight, s.Align(s.End)).Children(grid) })
+					sp, curPair, presetOpts := &sess.Params, swpFmt("%.2g/%.2g", sess.Params.Temperature, sess.Params.TopP), make([]swpOpt, len(chatSamplingPresets))
+					c.samplingPreset = "custom"
+					for i, p := range chatSamplingPresets {
+						presetOpts[i] = swpOpt{Value: p.id, Label: tr(p.key)}
+						swpSet(&c.samplingPreset, curPair == swpFmt("%.2g/%.2g", p.temp, p.p), p.id)
+					}
+					bindSignal(&c.samplingPreset, true, func(next string) {
+						for _, p := range chatSamplingPresets {
+							emitIf(p.id == next, func() { sp.Temperature, sp.TopP = p.temp, p.p; v.chatSyncParamInputs(); v.chatSaveParams() })
+						}
+					})
+					pLbl, bH, segK, aS := tr("chat.params.preset_label"), s.MinHeight(badgeRowMinHeight()), "chat-sampling-preset", s.AlignSelf(s.Start)
+					pIn := func() {
+						secondaryCaption(pLbl).Style(s.FontWeight(600), swpFix1L)
+						emitIf(c.samplingPreset == "custom", func() { tertiaryCaption(tr("chat.params.custom")).Style(swpFix1L) })
+					}
+					vStack(rel.Atomic, swpDo(func() { hRow(rel.Tight, pIn).Style(bH) }, func() { segmentedControlNoClamp(segK, pLbl, &c.samplingPreset, presetOpts).Style(aS) }))
+					host := ui.Box().Key("chat-param-numeric-host").Style(fillMin0)
+					cols := gridColumnsForWidth(containerWidth(host, 0), 136, rel.Tight, 3)
+					nf := func(lk, k string, p *string, lo, hi float64, ex bool, df *float64, di *int) {
+						lbl := tr(lk)
+						ui.Field(lbl, func() {
+							bindSignal(p, false, func(val string) {
+								if di != nil {
+									n, err := strconv.Atoi(swpTrim(val))
+									emitIf(err == nil && n >= int(lo) && n <= int(hi), func() { *di = n; v.chatSaveParams() })
+								} else if n, err := strconv.ParseFloat(swpTrim(val), 64); err == nil && (n > lo || (!ex && n >= lo)) && n <= hi {
+									*df = n
+									v.chatSaveParams()
+								}
+							})
+							studioTextBox(p).Key(k).Style(swpWFill).Label(lbl)
+						})
+					}
+					grid := func() {
+						nf("chat.params.temperature", "chat-params-temp", &c.tempInput, 0, 2, false, &sp.Temperature, nil)
+						nf("chat.params.top_p", "chat-params-top-p", &c.topPInput, 0, 1, true, &sp.TopP, nil)
+						nf("chat.params.max_tokens", "chat-params-max-tokens", &c.maxTokensInput, 64, 65536, false, nil, &sp.MaxTokens)
+					}
+					host.Children(func() { gridCols(cols, rel.Tight, s.Align(s.End)).Children(grid) })
+				})
 			}, func() {
 				onRst := v.withNotify(func() { sess.Params = core.DefaultChatParams(); v.chatSyncParamInputs(); v.chatSaveParams() })
 				outlineButton(tr("chat.params.reset")).OnClick(onRst)

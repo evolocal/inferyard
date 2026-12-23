@@ -163,7 +163,7 @@ func (s *viewState) workspaceModeSwitcher() {
 				tooltipOnParentIfTruncated(item, txt, mode.label, t.Type.Caption, pick(selected, 700, 400))
 			}
 		}
-	}).Key("workspace-mode-switcher").Style(style.Direction(style.Horizontal), wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(trackPad), style.Radius(trackR), style.Background(t.Color.Canvas), border1(t.Color.BorderDefault)).Label(tr("workspace.switcher.aria"))
+	}).Key("workspace-mode-switcher").Style(style.Direction(style.Horizontal), wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(trackPad), style.Radius(trackR), style.Background(t.Color.Canvas), styleIf(currentPreferences().HighContrast, border1(t.Color.BorderDefault))).Label(tr("workspace.switcher.aria"))
 }
 func renderPulsingCornerDot(key string, size, offset float32, baseColor style.Color, pulse bool, minAlpha float32) {
 	dot := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Top(offset), style.Right(offset), style.Width(size), style.Height(size), noShrink, style.Radius(design.TokensOf().Radius.Full)).PassThrough(true)
@@ -421,8 +421,6 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 			txt = bodyTxt(spec.label, fg, growMin0, style.SingleLine(true), styleIf(active, style.FontWeight(style.Bold)), styleIf(!active, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary))))
 			if spec.activity != "" {
 				collapseSlot("nav-act-"+spec.id, func() { design.DotLoader(dots.PatternSpinner, 12, t.Color.Active.Fg, "") })
-			} else if spec.updateHint != "" {
-				design.Tooltip(centeredSlot(14, 14, func() { colorDot(6, t.Color.Active.Solid) }).Key("nav-upd-"+spec.id).Style(collapseTransition()), spec.updateHint)
 			}
 			renderSidebarCountPill(spec.countText, spec.countLive)
 		})
@@ -1588,9 +1586,9 @@ func (s *viewState) updateDialog() {
 					tipTrunc(heading(title, 2).Style(growMin0, style.SingleLine(true)), title, t.Type.CardTitle, true)
 					curVer := "v" + strings.TrimPrefix(st.CurrentVersion, "v")
 					if st.Release != nil {
-						smBadge(curVer+" → v"+st.Release.Version, design.StateActive, badgeSoft)
+						capTxt(curVer+" → v"+st.Release.Version, t.Color.Active.Fg, tnumSingle, noShrink)
 					} else {
-						smBadge(curVer, design.StateNeutral, badgeSoft)
+						captionNum(curVer).Style(noShrink)
 					}
 				}).Style(style.MinWidth(0))
 			},
@@ -1603,7 +1601,7 @@ func (s *viewState) updateDialog() {
 					}
 					cTitle := pick(ver != "", trf("update.changelog.title_version", "version", ver), tr("update.changelog.title"))
 					cSub := pick(published != "", trf("update.changelog.subtitle_dated", "date", published), tr("update.changelog.subtitle"))
-					design.ApplyMaterial(ui.Row().Key("update-changelog-card").Style(wFill, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX)), design.MaterialSunken).Children(func() {
+					ui.Row().Key("update-changelog-card").Style(wFill, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, 0)).Children(func() {
 						rowOf(t.Space.Rel.Tight, func() {
 							svgGlyph(remixicon.FileText, 15, t.Color.FgSecondary)
 							vGrow(t.Space.Rel.Atomic, func() {

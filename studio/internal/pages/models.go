@@ -78,13 +78,13 @@ type (
 		evidence       core.ModelEvidenceSummary
 	}
 	modelLibraryUIState struct {
-		enginePicks                                                                                                    map[modelEngineKey]string
-		compareKey                                                                                                     modelEngineKey
-		compareOpen                                                                                                    bool
-		recommendedPage, installedPage, catalogPage                                                                    int
-		suggestedDirsGen                                                                                               int
-		installedQuery, installedLastQuery, installedEngineFilter, installedEngineName, installedSourceFilter          string
-		catalogQuery, catalogLastQuery                                                                                 string
+		enginePicks                                                                                           map[modelEngineKey]string
+		compareKey                                                                                            modelEngineKey
+		compareOpen                                                                                           bool
+		recommendedPage, installedPage, catalogPage                                                           int
+		suggestedDirsGen                                                                                      int
+		installedQuery, installedLastQuery, installedEngineFilter, installedEngineName, installedSourceFilter string
+		catalogQuery, catalogLastQuery                                                                        string
 	}
 	paginatedGridHeightState struct {
 		fullPageH, lastMeasuredW float32
@@ -368,7 +368,12 @@ func (s *viewState) engineFit() string {
 	return pick(chk == 0 && unv > 0, sum+" · "+mdlTRf("engine.fit.unverified_part", "count", strconv.Itoa(unv)), sum)
 }
 func (s *viewState) refreshAssetsAction() {
-	r1, r2 := func() { s.refreshing = true; s.modelLibrary.suggestedDirsGen++; _ = s.service.RefreshAssets(); _ = s.service.RefreshDevice() }, func() { go s.service.VerifyEngines(); go s.refresh(true) }
+	r1, r2 := func() {
+		s.refreshing = true
+		s.modelLibrary.suggestedDirsGen++
+		_ = s.service.RefreshAssets()
+		_ = s.service.RefreshDevice()
+	}, func() { go s.service.VerifyEngines(); go s.refresh(true) }
 	mdlWhen(!s.refreshing && !s.busy && s.service != nil, mdlDo(r1, r2))
 }
 func (s *viewState) localEngineAssetForCompat(eng core.EngineAsset) core.EngineAsset {
@@ -477,7 +482,7 @@ func (s *viewState) renderModelEngines(m mdlModel, ch modelEngineChoices, entry 
 		wellH := func(ti, l string) float32 {
 			return pick(l != "" && cw > 0 && cw < minTitW(ti)+g.Tight+slotW(l)+g.Group*2, max(sh, sh+g.Tight+t.Control.MD), sh)
 		}
-		baseW := sy.Of(mdlMin0, sy.Padding(in.NestedY, in.NestedX), sy.Radius(t.Radius.Inset))
+		baseW := sy.Of(mdlMin0, sy.Padding(in.NestedY, 0))
 		mdlFillCol(g.Group, func() {
 			if len(ch.ready)+len(ch.install) == 0 {
 				hasCE := ch.checking && ch.checkingEngine != nil
@@ -485,7 +490,7 @@ func (s *viewState) renderModelEngines(m mdlModel, ch modelEngineChoices, entry 
 				mdlWhen(hasCE, func() { ct = trf("models.card.recommended_engine", "engine", cl) })
 				chkB, noE, pAct := func() { inlineBadge(tr("engine.badge.checking"), mdlSA, badgeOptions{Size: mdlSM, Live: true}) }, func() { secondaryCaption(tr("models.card.no_compatible_engine")) }, func() { s.renderModelStandalonePrimaryAction(m, ch.checking) }
 				act := func() { mdlEndRow(0, t.Control.MD, pAct).Key("model-engine-action-" + mk) }
-				fillRow(g.Tight, mdlDo(func() { vGrow(g.Atomic, pick(ch.checking, chkB, noE)).Style(sy.Align(sy.Start)) }, mdlFn(!rem, act))).Key("model-engine-well-"+mk).Style(baseW, sy.MinHeight(wellH(ct, cl)), mdlSpBet, sy.Background(pick(ch.checking, c.AccentSubtleBg, c.Sunken)))
+				fillRow(g.Tight, mdlDo(func() { vGrow(g.Atomic, pick(ch.checking, chkB, noE)).Style(sy.Align(sy.Start)) }, mdlFn(!rem, act))).Key("model-engine-well-"+mk).Style(baseW, sy.MinHeight(wellH(ct, cl)), mdlSpBet)
 				return
 			}
 			e, manual := s.cardEngine(m, ch)
@@ -510,7 +515,7 @@ func (s *viewState) renderModelEngines(m mdlModel, ch modelEngineChoices, entry 
 					if !rem && rs != "" && (inst || rs != "failed") {
 						s.renderModelStandalonePrimaryAction(m, inst || ch.checking)
 					} else if !inst {
-						mdlTipVis(sizedIconLabelButton(mdlBP, mdlMD, buttonIconLeading, remixicon.Download, trf("models.card.install_engine", "engine", engLbl)).Style(mdlSelfC).Label(trf("models.card.install_engine_label", "engine", engLbl, "model", m.Name)).Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.withNotify(func() { s.openModelEngineInstall(e, ch.releases[e.Name]) })), computeBackendChoiceLabel(engLbl+" "+core.EngineDisplayVersion(e), e.Backend))
+						mdlTipVis(sizedIconLabelButton(mdlBS, mdlMD, buttonIconLeading, remixicon.Download, trf("models.card.install_engine", "engine", engLbl)).Style(mdlSelfC).Label(trf("models.card.install_engine_label", "engine", engLbl, "model", m.Name)).Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.withNotify(func() { s.openModelEngineInstall(e, ch.releases[e.Name]) })), computeBackendChoiceLabel(engLbl+" "+core.EngineDisplayVersion(e), e.Backend))
 					} else if rem && s.isModelEngineServiceRunning(m.Name, e.Name) {
 						cfgLbl := tr("models.card.configure")
 						dis := s.busy || !s.activeNodeOnline()
@@ -520,11 +525,11 @@ func (s *viewState) renderModelEngines(m mdlModel, ch modelEngineChoices, entry 
 						rsn, txt, cfgLbl := pick(rem, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), ""))), trf("models.card.launch", "engine", engLbl), tr("models.card.configure")
 						dis := rsn != "" || s.busy || !s.activeNodeOnline()
 						outlineIconButton(remixicon.SlidersHorizontal, cfgLbl).Style(mdlSelfC).Label(cfgLbl + " · " + m.Name).Disabled(dis).OnClick(s.withNotify(func() { s.openServiceParamsDrawerForModelEngine(m, e.Name) }))
-						mdlTipVis(sizedIconLabelButton(mdlBP, mdlMD, buttonIconLeading, remixicon.Play, txt).Style(mdlSelfC).Label(tr(pick(rem, "nodes.lib.serve_on_node", "common.start"))+" · "+m.Name).Description(cmp.Or(rsn, txt)).Disabled(dis).OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, e.Name) })), rsn)
+						mdlTipVis(sizedIconLabelButton(mdlBS, mdlMD, buttonIconLeading, remixicon.Play, txt).Style(mdlSelfC).Label(tr(pick(rem, "nodes.lib.serve_on_node", "common.start"))+" · "+m.Name).Description(cmp.Or(rsn, txt)).Disabled(dis).OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, e.Name) })), rsn)
 					}
 				}).Key("model-engine-action-" + mk)
 				mdlStyle(actRow, inst, sy.MinWidth(slotW(engLbl)))
-			}).Key("model-engine-well-"+mk).Style(baseW, sy.MinHeight(wellH(title, pick(inst, engLbl, ""))), mdlJustEnd, sy.Background(c.AccentSubtleBg))
+			}).Key("model-engine-well-"+mk).Style(baseW, sy.MinHeight(wellH(title, pick(inst, engLbl, ""))), mdlJustEnd)
 			bBs, hid := []func(){}, []string{}
 			for i, a := range append(slices.Clone(ch.ready), ch.install...) {
 				if a.Name != e.Name {
@@ -664,8 +669,8 @@ func modelCardGridColumns(n int) int {
 func modelCardShellLabeled(key, ariaLabel string, sel bool, body func()) ui.Element {
 	dk, t := ui.Current().Theme().Dark, design.TokensOf()
 	c := t.Color
-	box := ui.Column().Key(key).Style(fillMin0, sy.Gap(t.Space.Rel.Group), sy.Padding(t.Card.PaddingY, t.Card.PaddingX), sy.Radius(t.Radius.Surface), sy.Background(pick(sel && dk, c.Elevated, c.Surface)), styleIf(!sel, border1(c.BorderDefault), sy.Hover(sy.BorderColor(c.BorderStrong), styleIf(dk, sy.Background(c.Elevated)))))
-	mdlDo(mdlFn(ariaLabel != "", func() { box.Role(ui.RoleGroup).Label(ariaLabel) }), mdlFn(sel, func() { applyAccentBorderOverlay(box, c.Accent, t.Radius.Surface) }), func() { design.ApplyShadow(box, t.Elevation.XS) })()
+	box := ui.Column().Key(key).Style(fillMin0, sy.Gap(t.Space.Rel.Group), sy.Padding(t.Card.PaddingY, t.Card.PaddingX), sy.Radius(t.Radius.Surface), sy.Background(pick(sel && dk, c.Elevated, c.Surface)), styleIf(sel, border1(c.BorderStrong)), styleIf(!sel, border1(c.BorderSubtle), sy.Hover(sy.BorderColor(c.BorderStrong), styleIf(dk, sy.Background(c.Elevated)))))
+	mdlWhen(ariaLabel != "", func() { box.Role(ui.RoleGroup).Label(ariaLabel) })
 	return withCardInnerWidth(box, t.Card.PaddingX, body)
 }
 func (s *viewState) modelCardHomepageButtons(title string, links []modelHomepageLink) {
@@ -760,9 +765,9 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 			}))
 		})
 		mOpt := moreMenuOptions{ID: pick(isRem, "remote-model-"+node.Record.NodeID+"-"+m.Path, "installed-model-"+mk), Tooltip: tr("common.more") + " · " + title, Items: s.installedModelMoreItemsUnified(isRem, node, m, title, engines, homepages, sub, pending)}
-		mdlCol(g.Tight, mdlDo(mdlDiv, func() {
+		mdlCol(g.Tight, func() {
 			fillRow(g.Tight, mdlDo(func() { boxOf(locPath, growMin0) }, func() { tipRow(g.Atomic, mdlDo(benchBtn, func() { moreMenuButton(mOpt) }), noShrink) }))
-		}), wFill, mdlGrow1, mdlJustEnd).Key("installed-card-footer-" + cardKey)
+		}, wFill, mdlGrow1, mdlJustEnd).Key("installed-card-footer-" + cardKey)
 	})
 }
 func (s *viewState) installedModelMoreItemsUnified(isRem bool, node core.NodeSnapshot, m mdlModel, title string, engines modelEngineChoices, homepages []modelHomepageLink, sub modelStandaloneSubrow, pending *pendingAssetDelete) (items []moreMenuItem) {
@@ -868,7 +873,7 @@ func (s *viewState) renderEngineUpdateAction(e core.EngineAsset) {
 		}
 		onClk := s.withNotify(pick(oneC, func() { s.updateActiveEngine(e, upd) }, pick(hint, func() { s.copyDownloadText(tr("downloads.copy_subject.install_cmd"), upd.HintCommand) }, pick(upd.Source == "remote" && mdlTrim(upd.ReleaseID) == "" && mdlTrim(upd.ReleaseURL) != "", func() { s.openDownloadURL(e.Name, upd.ReleaseURL) }, pick(s.remoteView(), remUpd, func() { s.triggerEngineUpdate(e, upd) })))))
 		boxOf(func() {
-			btn := pick(!act && oneC, primaryIconButton, outlineIconButton)(pick(!act && !oneC && hint, remixicon.Copy, remixicon.CircleArrowUp), tip).Label(uLbl).Description(tLbl).Disabled(act || s.busy || !s.activeNodeOnline())
+			btn := outlineIconButton(pick(!act && !oneC && hint, remixicon.Copy, remixicon.CircleArrowUp), tip).Label(uLbl).Description(tLbl).Disabled(act || s.busy || !s.activeNodeOnline())
 			mdlWhen(!act, func() { btn.OnClick(onClk) })
 		}, mdlNoShr, mdlSelfC).Label(tip)
 	})
@@ -986,7 +991,7 @@ func modelCardPaginationBar(key string, page *int, totalPages, totalCount int) {
 		g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 		*page = cur
 		scope, status := tr(pick(strings.Contains(key, "catalog"), "library.section.catalog_models", pick(strings.Contains(key, "recommended"), "models.recommended.more_heading", "models.section.installed_models"))), trf("models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount)
-		baseS, ellS := sy.Of(sy.MinWidth(t.Control.SM), sy.MinHeight(t.Control.SM), sy.Padding(0, in.ControlCompact), sy.Radius(t.Radius.SM), mdlCtrAll, sy.BorderWidth(1)), sy.Of(sy.MinWidth(18), sy.MinHeight(t.Control.SM), mdlCtrAll)
+		baseS, ellS := sy.Of(sy.MinWidth(t.Control.SM), sy.MinHeight(t.Control.SM), sy.Padding(0, in.ControlCompact), sy.Radius(t.Radius.SM), mdlCtrAll), sy.Of(sy.MinWidth(18), sy.MinHeight(t.Control.SM), mdlCtrAll)
 		actTS, idlTS := sy.Of(sy.FontSize(ty.Caption), mdlTnum, mdlOneLn, sy.TextColor(c.FgPrimary), sy.FontWeight(sy.Bold)), sy.Of(sy.FontSize(ty.Caption), mdlTnum, mdlOneLn, sy.TextColor(c.FgSecondary), sy.GroupHover(sy.TextColor(c.FgPrimary)), sy.GroupPressed(sy.TextColor(c.FgPrimary)))
 		hWrap(g.Tight, func() {
 			mdlDo(func() { captionNum(status) }, func() { mdlGrow() })()
@@ -1004,7 +1009,7 @@ func modelCardPaginationBar(key string, page *int, totalPages, totalCount int) {
 						continue
 					}
 					act, ps, tgt := idx == cur, strconv.Itoa(idx+1), idx
-					btn := ui.Box().Style(baseS, sy.BorderColor(pick(act, c.Accent, sy.Transparent)), styleIf(act, sy.Background(c.AccentSubtleBg))).Key(key + "-p-" + strconv.Itoa(idx)).Role(ui.RoleButton).Focusable().AccessSelected(act).Label(trf("models.pagination.page_btn_label", "page", idx+1) + " · " + scope)
+					btn := ui.Box().Style(baseS, styleIf(act, border1(c.Accent), sy.Background(c.AccentSubtleBg))).Key(key + "-p-" + strconv.Itoa(idx)).Role(ui.RoleButton).Focusable().AccessSelected(act).Label(trf("models.pagination.page_btn_label", "page", idx+1) + " · " + scope)
 					mdlWhen(!act, func() { mdlHoverBg(btn.Group(), sy.Transparent) })
 					ta, bw := pick(act, actTS, idlTS), sy.MinWidth(boldStableWidth(ps, ty.Caption))
 					btn.Children(func() { boxOf(func() { ui.Text(ps).Style(ta) }, bw, centerXY) }).OnClick(notifyClick(func() { *page = tgt }))
@@ -1027,12 +1032,14 @@ func formatDownloadETA(sec float64) string {
 func downloadStageLabel(stage string) string {
 	return pick(stage == "downloading", mdlTR("common.state.downloading"), mdlCond(stage != "downloading", func() string { m, _ := l10nLookupPrefix("", "downloads.stage.", stage); return m }))
 }
-func renderDownloadIconAndDot(dotKey, kind, hint, stage, state string, spin bool, prog float64) {
+func renderDownloadIconAndDot(dotKey, kind, hint, stage, _ string, spin bool, prog float64) {
 	t := design.TokensOf()
 	pick(kind == "engine" || kind == "engine_update", engineIconBox, modelIconBox)(hint, 22, t.Radius.XS)
 	actC := t.Color.Active.Solid
 	f1, f2 := func() { design.DotProgressMorph(dotKey, dots.PatternScan, 0, 14, actC, "") }, func() { design.DotProgressRing(dotKey, prog, 14, actC, "") }
-	centeredSlot(14, 14, pick(!spin, func() { colorDot(6, design.StateScale(downloadStateKind(state)).Solid) }, pick(stage == "verifying" || stage == "verifying_installation", f1, f2)))
+	mdlWhen(spin, func() {
+		centeredSlot(14, 14, pick(stage == "verifying" || stage == "verifying_installation", f1, f2))
+	})
 }
 func (s *viewState) downloadsView(scope downloadsScope) {
 	var ranked []mdlRankedDL
@@ -1169,6 +1176,7 @@ func (s *viewState) downloadErrorForTask(t core.DownloadTask) (*mdlErr, string) 
 	}
 	return t.Error, ""
 }
+
 type downloadErrorHint struct {
 	text, actionLabel, ariaLabel string
 	onAction                     func()
@@ -1357,7 +1365,13 @@ func (s *viewState) mutateExtraModelsRoot(dir string, rm bool) {
 	mdlWhen(mdlTrim(dir) != "" && s.service != nil, func() {
 		dir = mdlTrim(dir)
 		eq := func(r string) bool { return sameModelRoot(r, dir) }
-		apply := pick(rm, func() { s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, eq); s.modelLibrary.suggestedDirsGen++ }, func() { mdlAddIf(&s.registry.ModelRoots, !slices.ContainsFunc(s.registry.ModelRoots, eq), dir); s.modelLibrary.suggestedDirsGen++ })
+		apply := pick(rm, func() {
+			s.registry.ModelRoots = slices.DeleteFunc(s.registry.ModelRoots, eq)
+			s.modelLibrary.suggestedDirsGen++
+		}, func() {
+			mdlAddIf(&s.registry.ModelRoots, !slices.ContainsFunc(s.registry.ModelRoots, eq), dir)
+			s.modelLibrary.suggestedDirsGen++
+		})
 		act, toast, call := pick(rm, "remove-models-root", "add-models-root"), mdlTRf(pick(rm, "models.roots.toast.removed", "models.roots.toast.added"), "dir", dir), pick(rm, s.service.RemoveExtraModelsRoot, s.service.AddExtraModelsRoot)
 		run := func() (string, *mdlErr) {
 			v, err := call(dir)
@@ -1386,7 +1400,7 @@ func (s *viewState) modelStorageAndRootsView() {
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	extra := slices.DeleteFunc(slices.Clone(s.registry.ModelRoots), func(d string) bool { return mdlTrim(prim) != "" && sameModelRoot(d, prim) })
 	free, sug := cmp.Or(mdlCond(s.registry.DiskFreeBytes != nil, func() string { return compactAssetBytes(*s.registry.DiskFreeBytes) }), "—"), s.suggestedDirsForView()
-	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(26), sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.Full), sy.Background(c.Sunken), sy.BorderWidth(1), sy.BorderColor(c.BorderSubtle)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
+	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(26), sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.Full), sy.Background(c.Sunken)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
 	sumT, szH := mdlTRf("models.storage.summary", "used", compactAssetBytes(s.registry.TotalModelBytes), "free", free), sizeHeightTransition()
 	extFn := func() {
 		for _, d := range extra {

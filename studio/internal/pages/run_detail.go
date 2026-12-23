@@ -165,9 +165,9 @@ func detailOutcomeBadges(o caseOutcomes, total *int64) {
 }
 func detailRunPathRow(key, raw string) {
 	t := design.TokensOf()
-	g, in, fg, sz, lbl := t.Space.Rel, t.Space.Inset, t.Color.FgSecondary, t.Type.Caption, trf("detail.run_dir", "path", raw)
-	row, pd := rptDo(func() { rptIcon(remixicon.Folder, 14, fg) }, func() { rptCell(lbl, sz, fg, false, false, true, true, raw).Style(rptG1) }), s.Padding(in.NestedY, in.NestedX)
-	collapseReveal(key, raw != "", 0, func() { design.ApplyMaterial(hRow(g.Tight, row).Style(pd), design.MaterialSunken) })
+	g, fg, sz, lbl := t.Space.Rel, t.Color.FgSecondary, t.Type.Caption, trf("detail.run_dir", "path", raw)
+	row := rptDo(func() { rptIcon(remixicon.Folder, 14, fg) }, func() { rptCell(lbl, sz, fg, false, false, true, true, raw).Style(rptG1) })
+	collapseReveal(key, raw != "", 0, func() { hRow(g.Tight, row) })
 }
 func detailWaitingProgressRow(key string, live bool) {
 	t := design.TokensOf()
@@ -189,12 +189,11 @@ func (v *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 	lbl, rm, whole := taskLabelFor(design.ContextLocale(), t), currentTheme().Rem(.86), !v.remoteView() && v.task.stage != ""
 	dotB := rptDo(func() { rptBox(10, 10, func() { design.StaticStatusDot(scale.Solid) }) }, func() { scLine(lbl, rm, 400, scale.Fg, true) })
 	opt := destructiveOption{kind: destructiveCancelRun, id: t.TaskId, label: tr("common.confirm.cancel_run.label"), confirmLabel: tr("common.confirm.cancel_run.confirm"), prompt: cancelRunPrompt(whole), disabled: (v.remoteView() && !v.activeNodeOnline()) || (v.busy && v.task.stage == "") || terminal(t.State) || t.State == "cancelling"}
-	icA := rptPushIf([]s.Attr{s.Width(36), s.Height(36), s.Radius(tok.Radius.Inset), rptNS, s.Background(scale.SubtleBg), rptCenter}, hc, s.BorderWidth(1), s.BorderColor(scale.Border))
 	pillA := []s.Attr{s.MinWidth(taskStatusBadgeMinWidth()), s.AlignSelf(s.Center), s.Justify(s.Center), s.Padding(in.ControlY, in.NestedY), s.Radius(tok.Radius.Full), s.Background(pick(hc, c.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, s.Transparent))}
 	midCol := rptDo(func() {
 		hWrapCenter(g.Tight, rptDo(func() { heading(benchmarkTaskTitle(t), 2) }, func() { hShrink(g.Atomic, dotB).Style(pillA...).Label(lbl) }))
 	}, func() { rptCell(t.TaskId, ty.Caption, c.FgSecondary, false, true, true, true, t.TaskId) })
-	hdr := rptDo(func() { ui.Box().Style(icA...).Children(badgeIcon) }, func() { ui.Column().Style(rptG1, s.MinWidth(180), s.Gap(g.Atomic)).Children(midCol) }, func() {
+	hdr := rptDo(func() { rptBox(20, 20, badgeIcon) }, func() { ui.Column().Style(rptG1, s.MinWidth(180), s.Gap(g.Atomic)).Children(midCol) }, func() {
 		pick(whole, v.dangerIconDestructiveDialog, v.dangerIconDestructiveAction)(remixicon.Square, opt, onCancel)
 	})
 	cardColumn(g.Group, rptDo(func() { hWrap(g.Group, hdr) }, func() { detailRunPathRow("detail-run-path-"+t.TaskId, emptyText(t.RunPath)) }, func() {
@@ -204,7 +203,7 @@ func (v *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 
 func (v *viewState) detailView() {
 	tok := design.TokensOf()
-	g, in, c, ty, rLbl := tok.Space.Rel, tok.Space.Inset, tok.Color, tok.Type, tr("detail.retry_load")
+	g, c, ty, rLbl := tok.Space.Rel, tok.Color, tok.Type, tr("detail.retry_load")
 	rptWhen(v.remoteView(), v.refreshRemoteViewedDetail)
 	retry := func() { rptClick(refreshIconButton(rLbl, false), func() { v.selectTask(v.detailID) }) }
 	collapseReveal("detail-error-banner", v.detailError != nil, 0, func() { errorRecoveryBanner(v.detailError, retry) })
@@ -223,7 +222,7 @@ func (v *viewState) detailView() {
 			st, ew := scFont(ty.Caption, 400, c.FgPrimary, true), elapsedPillMinWidth()
 			elTxt := pick(elSig != nil, func() { ui.Textf("%s", elSig).Style(st, rpt1L) }, func() { ui.Text(elStatic).Style(st, rpt1L) })
 			pill := rptDo(func() { rptIcon(remixicon.Clock, 12, c.FgSecondary) }, func() { ui.Box().Style(s.MinWidth(ew)).Children(elTxt) })
-			cardInsetWell(hCenter(g.Atomic, pill).Style(s.Padding(in.ControlY, in.NestedY)))
+			hCenter(g.Atomic, pill)
 		})
 		rptProgressCard("detail-progress-card-"+d.Task.TaskId, "detail-progress-body-"+d.Task.TaskId, elTrail, nil, func() { v.detailProgress(d) })
 		v.resourceViewForTask(d.Task, d.Resources)
@@ -273,7 +272,7 @@ func (v *viewState) detailProgress(d *core.RunTaskDetail) {
 	progressBar(val, tr("detail.progress_bar_label")).Style(s.Height(10))
 	leadIcon := pick(live, func() { design.DotLoader(dots.PatternOrbit, 14, c.Active.Solid, "") }, func() { rptIcon(remixicon.Play, 13, c.FgTertiary) })
 	curLbl := trf("detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId)))
-	cardInsetWell(hWrap(g.Tight, rptDo(func() { rptBox(14, 14, leadIcon) }, func() { truncTextMiddle(curLbl, ty.Caption, 400, c.FgPrimary, true).Style(rptG1, rptMaxW) }, func() { detailOutcomeBadges(countCaseOutcomes(p.Cases), p.Total) })).Style(s.Padding(in.NestedY, in.NestedX)))
+	hWrap(g.Tight, rptDo(func() { rptBox(14, 14, leadIcon) }, func() { truncTextMiddle(curLbl, ty.Caption, 400, c.FgPrimary, true).Style(rptG1, rptMaxW) }, func() { detailOutcomeBadges(countCaseOutcomes(p.Cases), p.Total) })).Style(s.Padding(in.NestedY, 0))
 	v.detailCasesTable(p, live)
 }
 
@@ -369,7 +368,7 @@ func (v *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 				v.copyToClipboardKeys(p.body, "detail.case_drawer.copied", "detail.case_drawer.copy_failed")
 				notifyActiveView()
 			}
-			hdr := rptDo(func() { rptIcon(p.ic, 13, p.col).Role(ui.RoleNone) }, func() { truncText(trd(p.title), ty.Caption, 700, c.FgSecondary, false).Style(rptG1) }, func() { caseModalIconButton(design.ButtonGhost, remixicon.Copy, 14, trd(p.copyK), dis, cp) })
+			hdr := rptDo(func() { truncText(trd(p.title), ty.Caption, 700, c.FgSecondary, false).Style(rptG1) }, func() { caseModalIconButton(design.ButtonGhost, remixicon.Copy, 14, trd(p.copyK), dis, cp) })
 			hRow(g.Tight, hdr).Style(s.PaddingTop(sIn), s.PaddingBottom(in.NestedX), s.PaddingStart(pS), s.PaddingEnd(pE))
 			scrollPane(sKey, p.buf, func() {
 				col, fg, fnt, wait := ui.Column().Style(rptWFill, s.PaddingStart(pS), s.PaddingEnd(pE), s.PaddingBottom(pB)), pick(p.muted, c.FgTertiary, c.FgPrimary), ui.Font{Family: geistFontFamily, Size: ty.Body, Lang: uiLang()}, tr("chat.wait.thinking")

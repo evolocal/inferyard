@@ -45,8 +45,8 @@ type (
 	ndF           = func()
 	nodeViewState struct {
 		switcherOpen, checkAllBusy, configOpen, configCleanConfirm, removeOpen, removeCleanCache, addDirOpen, hwExpanded, remoteEngineUpgradeExplicit, tunnelsOpen, addOpen bool
-		pairingLoading, reportsLoaded, comparePickerOpen, compareOpen, compareLoading, cleanNodeConfirm, cleanCacheConfirm, logOpen, reportSyncOpen, tsnetBusy bool
-		tsnetStatus                                                                                                                                             remote.TSNetStatus
+		pairingLoading, reportsLoaded, comparePickerOpen, compareOpen, compareLoading, cleanNodeConfirm, cleanCacheConfirm, logOpen, reportSyncOpen, tsnetBusy              bool
+		tsnetStatus                                                                                                                                                         remote.TSNetStatus
 		pairMode, pairOS, pairCandidateIdx                                                                                                                                  int
 		pairingSeq, logReqSeq                                                                                                                                               uint64
 		configNodeID, configNameDraft, configWorkspaceDraft, removeTargetID, addDirNodeID, addDirDraft, remoteModelSource, remoteCustomURL                                  string
@@ -651,7 +651,7 @@ func (v *viewState) remoteTunnelBar(nid, sid string, _ int) {
 	oT, cT := func() { x, ok := findOne(node.Services, isS); callIf(ok, func() { v.openServiceTunnel(node, x) }) }, func() { c := v.tunnelForService(nid, sid); callIf(c != nil, func() { v.closeTunnel(c.TunnelID) }) }
 	en, uT, cpB, uSt := bindSettingDraft(tun != nil, func(next bool) { ndIf(next && hasNode, oT, func() { callIf(!next, cT) }) }), func() { truncText(tun.LocalURL, cap, 400, fg1, true).Style(dlGrow).TruncateMiddle().Selectable() }, func() { ndOIB(remixicon.Copy, tr("nodes.tunnels.copy"), false, cpF) }, s.Of(s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), s.Radius(t.Radius.Control))
 	urlBar, sw := func() { design.ApplyMaterial(hRow(ti, dlDo(uT, cpB)).Style(uSt), design.MaterialControl) }, func() { labeledSwitchRowDisabledKeyed("remote-tunnel-"+kBase, mL, dL, mL, offL, en, !on || v.busy) }
-	ndSunken("remote-tunnel-bar-"+kBase, ti, t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Radius.Inset, dlDo(sw, func() { dlRev("remote-tunnel-url-"+kBase, tun != nil, urlBar) }), sizeHeightTransition())
+	ndCol("remote-tunnel-bar-"+kBase, ti, dlDo(sw, func() { dlRev("remote-tunnel-url-"+kBase, tun != nil, urlBar) }), sizeHeightTransition())
 }
 func visibleRemoteDownloads(tasks []core.RemoteDownloadTask, tg map[string]string) []core.RemoteDownloadTask {
 	kOf, lat := func(t dlRemTask) string {
@@ -971,19 +971,24 @@ func (v *viewState) renderNodeConfigDrawer() {
 					})
 				})
 				collapseReveal("node-config-hw-"+id, len(hw) > 0 && parseErr == nil, g, func() {
-					cardDivider()
-					cpuM, cores, gObj, av, rad, host := deviceMeasurementFor(hw, "cpu_model", false), hw.valueWithMissing("logical_cpus", ""), hw.object("gpu"), deviceBytesFor(hw["memory_available_bytes"]), t.Radius.Inset, ui.Box().Key("node-config-metric-tiles").Style(dlFM)
+					cpuM, cores, gObj, av, host := deviceMeasurementFor(hw, "cpu_model", false), hw.valueWithMissing("logical_cpus", ""), hw.object("gpu"), deviceBytesFor(hw["memory_available_bytes"]), ui.Box().Key("node-config-metric-tiles").Style(dlFM)
 					devs, mV, dV, mL, dL := gObj.list("devices"), deviceMeasurementFor(hw, "memory_total_bytes", true), deviceMeasurementFor(hw, "disk_free_bytes", true), tr("nodes.config.tile.memory"), tr("nodes.config.tile.disk")
 					d0 := pick(len(devs) > 0, func() deviceObject { return deviceItem(devs[0]) }, func() deviceObject { return deviceObject{} })()
 					vr, hIc := deviceBytesFor(d0["memory_total_bytes"]), func(h string) ndF { return func() { renderBrandHardwareIcon(h, 15, remixicon.Cpu, fg1) } }
 					gTit, gSub, bIcon := pick(len(devs) == 0, "—", pick(len(devs) > 1, dlFmt("%d× %s", len(devs), d0.valueFor("name")), d0.valueFor("name"))), pick(len(devs) == 0, emptyGPUReasonLabel(gObj), pick(vr != miss, pick(len(devs) > 1, dlFmt("%d × %s", len(devs), vr), vr), pick(d0.flag("metal_supported") || hw.flag("apple_silicon"), tr("nodes.config.tile.unified_metal"), ""))), func(h string) ndF { return pick(ndHasHW(h), hIc(h), ndF(nil)) }
 					cpuH, gpuH, cols, mS := pick(hw.flag("apple_silicon"), "apple "+cpuM, cpuM), pick(len(devs) > 0 && (d0.flag("metal_supported") || hw.flag("apple_silicon")), "apple "+gTit, gTit), gridColumnsForWidth(containerWidth(host, 512), 200, ti, 2), pick(av != miss, av, "")
-					cT, gT, hwF := serviceMetricTileSpec{Radius: rad, Label: tr("nodes.config.tile.cpu"), Value: cpuM, Sub: pick(cores != "", trf("common.gpu_cores", "cores", cores), ""), Icon: bIcon(cpuH)}, serviceMetricTileSpec{Radius: rad, Label: tr("nodes.config.tile.gpu"), Value: gTit, Sub: gSub, Tabular: true, Icon: bIcon(gpuH)}, mapTo(collectDeviceHardwareSpecs(hw, true), func(sp hardwareSpecItem) dlFG { return dlFG{Label: sp.label, Value: sp.value, Leading: sp.icon} })
-					tiles := dlDo(func() { serviceMetricTileWithIcon(cT) }, func() { serviceMetricTileWithIcon(gT) }, func() { serviceMetricTile(rad, mL, mV, mS, true) }, func() { serviceMetricTile(rad, dL, dV, "", true) })
+					cT, gT, hwF := serviceMetricTileSpec{Label: tr("nodes.config.tile.cpu"), Value: cpuM, Sub: pick(cores != "", trf("common.gpu_cores", "cores", cores), ""), Icon: bIcon(cpuH)}, serviceMetricTileSpec{Label: tr("nodes.config.tile.gpu"), Value: gTit, Sub: gSub, Tabular: true, Icon: bIcon(gpuH)}, mapTo(collectDeviceHardwareSpecs(hw, true), func(sp hardwareSpecItem) dlFG { return dlFG{Label: sp.label, Value: sp.value, Leading: sp.icon} })
+					flatTile := func(sp serviceMetricTileSpec) {
+						vRow := dlDo(func() { callIf(sp.Icon != nil, func() { centerBox(16, 16, sp.Icon) }) }, func() { truncTextMiddle(sp.Value, t.Type.Section, 600, fg1, sp.Tabular).Style(dlGrow) })
+						sRow := func() {
+							callIf(sp.Sub != "", func() { truncTextMiddle(sp.Sub, cap, 400, t.Color.FgSecondary, hasDigit(sp.Sub)) })
+						}
+						vGrow(at, dlDo(func() { ui.Text(sp.Label).Style(s.FontSize(t.Type.ShellLabel), s.TextColor(t.Color.FgTertiary)) }, func() { hRow(at, vRow).Style(dlMin0) }, func() { hRow(0, sRow).Style(s.MinHeight(t.Control.SM)) })).Style(s.Padding(t.Space.Inset.NestedY, 0))
+					}
+					tiles := dlDo(func() { flatTile(cT) }, func() { flatTile(gT) }, func() { flatTile(serviceMetricTileSpec{Label: mL, Value: mV, Sub: mS, Tabular: true}) }, func() { flatTile(serviceMetricTileSpec{Label: dL, Value: dV, Tabular: true}) })
 					host.Children(func() { ndBox(tiles, s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(ti)) })
 					design.FoldKeyed("node-config-hw-details-"+id, tr("device.hardware.title"), func() { factGrid(hwF, factGridOptions{MaxCols: 2, MinColWidth: 180}) })
 				})
-				cardDivider()
 				ndCol("node-config-conn-"+id, g, func() {
 					osH, ep, capAt, seen := nodeOSHint(node), cmp.Or(node.Record.LastRemoteAddr, node.Record.SSHCommandSafe), emptyTrim(node.DeviceSnapshot.CapturedAt), pick(node.Record.LastSeenAt != nil && !derefOr(node.Record.LastSeenAt).IsZero(), v.formatNodeAgo(derefOr(node.Record.LastSeenAt))+" ("+derefOr(node.Record.LastSeenAt).UTC().Format("2006-01-02 15:04 UTC")+")", miss)
 					heading(tr("nodes.config.section.conn"), 3)
@@ -1316,16 +1321,13 @@ func (v *viewState) nodeSwitcher() {
 		ndIB, onCfg, onAdd, actChk, actNm, actHW := func(ic ndIc, l string, fn ndF) { iconButton(ic, l, design.IconButtonCompact).Style(icSt).OnClick(fn) }, closeSw(func() { v.openNodeConfig(active.Record.NodeID) }), closeSw(v.openAddNodeDialog), v.nodeChecking(active.Record.NodeID), v.nodeName(active), v.nodeHardwareLabel(active)
 		ndTipGrp(dlDo(func() { ndTxt(tr("nodes.switcher.label"), shSz, fg3, dlGrow) }, func() { ndIB(remixicon.Eye, tr("nodes.action.config_current"), onCfg) }, func() { ndIB(remixicon.Plus, tr("nodes.dialog.title"), onAdd) }), dlFill, s.Align(s.Center), s.Padding(0, t.Space.Inset.ControlY), s.Gap(at))
 		hc := currentPreferences().HighContrast
-		trigBdr := pick(nd.switcherOpen, pick(hc, t.Color.Accent, t.Color.Accent.Alpha(.55)), t.Color.BorderDefault)
+		trigBdr := pick(nd.switcherOpen, t.Color.BorderStrong, t.Color.BorderDefault)
 		trigBg := pick(nd.switcherOpen && !hc, t.Color.SurfaceHover.Mix(t.Color.Surface, .55), t.Color.Surface)
 		trigAttrs := []s.Attr{
 			dlFM, s.Align(s.Center), s.Gap(at), s.Padding(ny, nx), s.Radius(r),
 			s.Background(trigBg), s.BorderWidth(1), s.BorderColor(trigBdr),
-			s.Hover(s.Background(t.Color.SurfaceHover), s.BorderColor(pick(nd.switcherOpen, trigBdr, t.Color.BorderStrong))),
+			s.Hover(s.Background(t.Color.SurfaceHover), s.BorderColor(t.Color.BorderStrong)),
 			s.Pressed(s.Background(t.Color.SurfacePressed), s.BorderColor(t.Color.BorderStrong)),
-		}
-		if !hc && t.Elevation.XS.Color.A > 0 {
-			trigAttrs = append(trigAttrs, s.Shadow(s.BoxShadow{X: t.Elevation.XS.X, Y: t.Elevation.XS.Y, Blur: t.Elevation.XS.Blur, Spread: t.Elevation.XS.Spread, Color: t.Elevation.XS.Color}))
 		}
 		if !design.MotionInstant() {
 			trigAttrs = append(trigAttrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonColorDuration), Ease: design.MotionEaseOut}, Colors: true}))
