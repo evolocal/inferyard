@@ -43,7 +43,7 @@ extension FullSurfaceUITests {
             _ = selectSegment(tier, reveal: true, timeout: 10)
         }
 
-        selectTab("最佳配置", timeout: 15)
+        selectTab("调优", timeout: 15)
         _ = selectSegment("调参数", reveal: true, timeout: 10)
         _ = selectSegment("选组合", reveal: true, timeout: 10)
 
@@ -72,13 +72,13 @@ extension FullSurfaceUITests {
             click("返回历史任务", timeout: 15)
         }
 
-        selectTab("最佳配置", timeout: 15)
+        selectTab("调优", timeout: 15)
         let sweepBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", Self.smallModelName, Self.smallModelName)).firstMatch
         if poll(timeout: 10.0, condition: { sweepBtn.exists }) {
             revealIfNeeded(sweepBtn)
             sweepBtn.click()
-            expectExists(buttonMatching("返回最佳配置批次"), timeout: 15)
-            click("返回最佳配置批次", timeout: 15)
+            expectExists(buttonMatching("返回调优批次"), timeout: 15)
+            click("返回调优批次", timeout: 15)
         }
 
         selectTab("测评报告", timeout: 15)

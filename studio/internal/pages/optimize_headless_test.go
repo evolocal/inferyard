@@ -48,7 +48,7 @@ func TestOptimizePageProminentEntriesHeadless(t *testing.T) {
 		bumpTestTester(ttOv)
 		settleFrames(ttOv)
 		t3Assert(t, s.selected == "optimize" && s.engine == eng.Name && s.model == mod.Name && s.sweepState().mode == sweepModeParams,
-			"overview Best Config click failed: page=%q eng=%q mod=%q mode=%q", s.selected, s.engine, s.model, s.sweepState().mode)
+			"overview Tune click failed: page=%q eng=%q mod=%q mode=%q", s.selected, s.engine, s.model, s.sweepState().mode)
 
 		// Services Params drawer exposes Strata Auto-Tune shortcut and closes drawer on click.
 		s.selected, s.uiWorkspace = "services", workspaceInference

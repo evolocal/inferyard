@@ -26,7 +26,7 @@
 
 - **Know what fits your machine:** Recommends compatible models and engines for your hardware, installs or upgrades engines in one click via the Cloudflare R2 mirror (with upstream fallback), and downloads models from Hugging Face (`hf-mirror` by default, with automatic official fallback) or ModelScope.
 - **Trustworthy, reproducible benchmarks:** Evaluates local models on frozen, human-reviewed task sets with deterministic rules—never another model's opinion. Quality, speed, and live resource curves stay separate, and every raw answer stays on disk for verification.
-- **Find the best setup automatically:** Runs standard quality tests, **Long-Context Speed** (`64K`–`256K`), and **Best Config** comparisons so you can quickly find the fastest, most accurate combination for your hardware.
+- **Find the best setup automatically:** Runs standard quality tests, **Long-Context Speed** (`64K`–`256K`), and **Tune** comparisons so you can quickly find the fastest, most accurate combination for your hardware.
 - **Run and chat in one workbench:** Runs local OpenAI-compatible model services side by side behind a unified local gateway (`127.0.0.1:11435/v1`) with one-click Magpie setup, live resource monitoring, and a built-in **Chat** supporting **Thinking Mode**.
 - **Native and ready out of the box:** Ships as a lightweight native desktop app ([InferYard Studio](studio/README.md)) bundled with the matching `inferyard` CLI, plus a standalone headless CLI for servers and CI—no Python setup needed to get started.
 - **Scale across multiple machines:** Pairs remote macOS, Windows, and Linux machines in one workspace, exposes remote model services locally, and compares reports across hardware.
