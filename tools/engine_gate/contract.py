@@ -272,6 +272,7 @@ def _run_engine_contract_once(
                 extra_stages["vlm_check"] = run_vlm_check(
                     executable, work_dir, inferyard_bin=options.inferyard_bin, cache_dir=options.cache_dir,
                     with_vlm=options.with_vlm, inference_timeout_s=options.inference_timeout_s, iso_env=iso_env,
+                    inst_path=inst_path,
                 )
             inf_metrics: dict[str, JsonData] = {"tok_per_sec": round(tok_per_sec, 3) if tok_per_sec is not None else None}
             stages.append(StageOutcome("inference", STATUS_PASS, time.perf_counter() - t0, f"reply={reply_text[:48]!r}", inf_metrics))

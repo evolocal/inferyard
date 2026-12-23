@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,7 +13,63 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"inferyard/internal/embedded"
+	"inferyard/internal/enginecatalog"
 )
+
+func TestPrepareStrataReceiptUsesPromotedRelease(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("macOS fixture uses POSIX executables")
+	}
+	t.Setenv(EngineMirrorBaseEnvVar, "off")
+	root := t.TempDir()
+	_, rel := enginecatalog.Embedded().MustTrack("strata")
+	build, _ := rel.FindBuild("darwin/arm64", "")
+	artifact, _ := build.PrimaryArtifact()
+	path := writeTestTarGz(t, filepath.Join(root, artifact.Filename), []tarSpec{
+		{name: "bin/strata", body: "#!/bin/sh\nexit 0\n", mode: 0o755},
+		{name: "serve/server.py", body: "# serve"},
+		{name: "python/bin/python3", body: "#!/bin/sh\nexit 0\n", mode: 0o755},
+	})
+	archive, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const promoted = "v9.2.40"
+	wantSHA := sha256Hex(archive)
+	wantURL := strings.Replace(artifact.URL, "/"+rel.Version+"/", "/"+promoted+"/", 1)
+	raw := bytes.ReplaceAll(embedded.VerifiedEnginesJSON(), []byte(artifact.URL), []byte(wantURL))
+	raw = bytes.ReplaceAll(raw, []byte(artifact.SHA256), []byte(wantSHA))
+	raw = bytes.ReplaceAll(raw, []byte(`"version": "`+rel.Version+`"`), []byte(`"version": "`+promoted+`"`))
+	live, err := enginecatalog.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enginecatalog.SetLive(live)
+	t.Cleanup(func() { enginecatalog.SetLive(nil) })
+
+	out := filepath.Join(root, "install")
+	_, err = PrepareStrata(t.Context(), StrataPrepareOptions{
+		OutDir: out, TerminalSource: wantURL, ExpectedSHA256: wantSHA, SkipEngine: true,
+		PlatformInfo: &[2]string{"Darwin", "arm64"},
+		DiskFreeFn:   func(string) (int64, error) { return 200 << 30, nil },
+		SignRunner:   func(context.Context, []string) (int, string, error) { return 0, "", nil },
+		Client: newMockClient(t, func(req *http.Request) (*http.Response, error) {
+			if req.URL.String() != wantURL {
+				t.Errorf("archive source = %q, want %q", req.URL, wantURL)
+			}
+			return httpResp(req, http.StatusOK, string(archive), nil), nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := readStrictJSONMap(filepath.Join(out, RuntimeReceiptName))
+	if receipt["release_version"] != promoted || receipt["source"] != wantURL || receipt["archive_sha256"] != wantSHA {
+		t.Fatalf("receipt = %v; want release %q, source %q, SHA-256 %q", receipt, promoted, wantURL, wantSHA)
+	}
+}
 
 func writeFakeScript(t *testing.T, p, body string) string {
 	t.Helper()

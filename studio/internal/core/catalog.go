@@ -100,8 +100,6 @@ const (
 	ReleaseStable, ReleaseLatest, ReleasePreRelease, ReleaseSnapshot                                                                ReleaseChannel    = "stable", "latest", "prerelease", "snapshot"
 )
 
-var StrataCatalogVersion = provisioning.StrataPinnedRelease
-
 var (
 	liveCatalogGen                                           atomic.Uint64
 	liveCatalogMu, cachedCatalogMu                           sync.RWMutex

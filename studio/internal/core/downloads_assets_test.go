@@ -2,15 +2,67 @@ package core
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"inferyard/internal/enginecatalog"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 )
+
+func TestStrataSetupUsesPromotedReleaseDefaults(t *testing.T) {
+	_, embedded := enginecatalog.Embedded().MustTrack("strata")
+	const promoted = "v9.2.40"
+	platform := CurrentPlatform()
+	build, ok := embedded.FindBuild(platform, "")
+	if !ok {
+		t.Skipf("Strata build unavailable for %s", platform)
+	}
+	original, ok := build.PrimaryArtifact()
+	if !ok {
+		t.Fatal("missing embedded Strata archive")
+	}
+	wantURL := strings.Replace(original.URL, "/"+embedded.Version+"/", "/"+promoted+"/", 1)
+	wantSHA := strings.Repeat("e", 64)
+	raw := mutateEmbeddedVerifiedJSON(t, func(doc map[string]any) {
+		setReleaseField(t, doc, "strata", "strata", func(rel map[string]any) {
+			rel["version"] = promoted
+			for _, value := range rel["builds"].([]any) {
+				build := value.(map[string]any)
+				if build["platform"] == platform {
+					archive := build["artifacts"].([]any)[0].(map[string]any)
+					archive["url"], archive["sha256"] = wantURL, wantSHA
+				}
+			}
+		})
+	})
+	live, err := enginecatalog.Parse(raw)
+	must(t, err)
+	enginecatalog.SetLive(live)
+	t.Cleanup(func() { enginecatalog.SetLive(nil) })
+
+	captured := make(chan provisioning.StrataPrepareOptions, 1)
+	t.Cleanup(swapHook(&prepareStrata, func(_ context.Context, opts provisioning.StrataPrepareOptions) (map[string]any, error) {
+		captured <- opts
+		return nil, errors.New("stop after capturing Strata options")
+	}))
+	s := newTestService(t, initTestWorkspace(t))
+	if _, apiErr := s.CreateStrataSetup(StrataSetupRequest{}, nil); apiErr != nil {
+		t.Fatalf("CreateStrataSetup: %+v", apiErr)
+	}
+	select {
+	case got := <-captured:
+		if got.TerminalSource != wantURL || got.ExpectedSHA256 != wantSHA || got.ReleaseVersion != promoted {
+			t.Fatalf("installer received %q, %q, %q; want %q, %q, %q", got.TerminalSource, got.ExpectedSHA256, got.ReleaseVersion, wantURL, wantSHA, promoted)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("installer did not receive Strata options")
+	}
+}
 
 func TestDownloadURLValidationAndProgressMerging(t *testing.T) {
 	rev := strings.Repeat("a", 40)

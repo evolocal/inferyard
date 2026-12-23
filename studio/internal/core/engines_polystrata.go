@@ -189,7 +189,7 @@ func strataTerminalArtifact(platform string) (EngineArtifact, bool) {
 	}
 	return EngineArtifact{
 		Role: art.Role, Label: l10n.TR("core.engine_catalog.artifact.strata_terminal"),
-		Version: cmp.Or(art.Version, rel.Version), Filename: art.Filename,
+		Version: rel.Version, Filename: art.Filename,
 		URL: art.URL, Bytes: art.Bytes, SHA256: art.SHA256,
 	}, true
 }
@@ -531,7 +531,7 @@ func (s *Service) CreateStrataSetup(req StrataSetupRequest, replaced *replacedEn
 }
 func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEngineTarget, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
 	if a, ok := strataTerminalArtifact(CurrentPlatform()); strings.TrimSpace(req.TerminalURL) == "" && ok {
-		req.TerminalURL, req.TerminalSHA256, req.DisplayVersion = a.URL, a.SHA256, cmp.Or(req.DisplayVersion, StrataCatalogVersion)
+		req.TerminalURL, req.TerminalSHA256, req.DisplayVersion = a.URL, a.SHA256, cmp.Or(req.DisplayVersion, a.Version)
 	}
 	defaultFeed := strings.TrimRight(provisioning.StrataPinnedFeed, "/") + "/"
 	if _, sRel, ok := enginecatalog.Active().Track("strata"); ok && strings.TrimSpace(sRel.FeedBaseURL) != "" {
