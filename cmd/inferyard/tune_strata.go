@@ -10,7 +10,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -23,19 +22,6 @@ import (
 )
 
 const tuneStrataSpec = "engine-dir@ model!@ context:i plan:b+ mode{quick|thorough}=quick goal~=speed leave-ram:i=0 use{chat|coding}=chat concurrency:i=1 allow-small-differences:b+ allow-not-repeatable:b+ minutes:f=0 no-quiet-check:b+ out@ json:b+"
-
-var (
-	tuneGoalRoomRe = regexp.MustCompile(`^room:[1-9][0-9]{0,7}$`)
-	tuneSlugRe     = regexp.MustCompile(`[^a-z0-9]+`)
-)
-
-func init() {
-	registerCmds(map[string]func([]string) int{
-		"tune": sub("tune", "strata", map[string]func([]string) int{
-			"strata": handleTuneStrata,
-		}),
-	})
-}
 
 func handleTuneStrata(args []string) int {
 	const cmd = "tune strata"
@@ -132,7 +118,7 @@ func handleTuneStrata(args []string) int {
 	var onProgress func(tuning.StrataTuneProgress)
 	if !a.b("json") {
 		onProgress = func(p tuning.StrataTuneProgress) {
-			printStrataTuneProgress(os.Stderr, p)
+			printAutoTuneProgress(os.Stderr, p)
 		}
 	}
 	res, rErr := tuning.RunStrataTune(ctx, inst, baseCfgPath, tuneOpts, onProgress)
@@ -200,9 +186,9 @@ func handleTuneStrata(args []string) int {
 }
 
 func resolveNativeAutoTuneInstallation(ctx context.Context, engineDir string) (map[string]any, string, error) {
-	isNativeAutoTune := func(fam string) bool {
-		caps, ok := engine.CapabilitiesOf(fam)
-		return ok && caps.SupportsNativeAutoTune
+	isOverlayAutoTune := func(fam string) bool {
+		spec, ok := engine.AutoTuneSpecOf(fam)
+		return ok && spec.Supported && spec.UsesOverlayConfig
 	}
 	if engineDir != "" {
 		instPath := engineDir
@@ -214,7 +200,7 @@ func resolveNativeAutoTuneInstallation(ctx context.Context, engineDir string) (m
 			if err != nil {
 				return nil, "", err
 			}
-			if !isNativeAutoTune(stringField(inst, "family")) {
+			if !isOverlayAutoTune(stringField(inst, "family")) {
 				return nil, "", errors.New("installation does not support native Strata auto-tune")
 			}
 			return config.WithStrataComponentsEnvironment(inst), instPath, nil
@@ -224,7 +210,7 @@ func resolveNativeAutoTuneInstallation(ctx context.Context, engineDir string) (m
 			return nil, "", errors.New("unable to inspect --engine-dir")
 		}
 		for _, c := range execRes.Result.Candidates {
-			if isNativeAutoTune(c.Family) && (isSubpath(c.WorkingDirectory, engineDir) || isSubpath(engineDir, c.WorkingDirectory)) {
+			if isOverlayAutoTune(c.Family) && (isSubpath(c.WorkingDirectory, engineDir) || isSubpath(engineDir, c.WorkingDirectory)) {
 				return config.WithStrataComponentsEnvironment(detectedEngineToInstMap(c)), "", nil
 			}
 		}
@@ -238,7 +224,7 @@ func resolveNativeAutoTuneInstallation(ctx context.Context, engineDir string) (m
 	var fallback *engines.DetectedEngine
 	for i := range execRes.Result.Candidates {
 		c := &execRes.Result.Candidates[i]
-		if !isNativeAutoTune(c.Family) {
+		if !isOverlayAutoTune(c.Family) {
 			continue
 		}
 		if _, cliErr := tuning.ResolveStrataCLICommand(c.WorkingDirectory, c.Executable); cliErr == nil {
@@ -252,57 +238,6 @@ func resolveNativeAutoTuneInstallation(ctx context.Context, engineDir string) (m
 		return config.WithStrataComponentsEnvironment(detectedEngineToInstMap(*fallback)), "", nil
 	}
 	return nil, "", errors.New("no official Strata engine detected")
-}
-
-func detectedEngineToInstMap(c engines.DetectedEngine) map[string]any {
-	inst := map[string]any{
-		"family":            c.Family,
-		"executable":        c.Executable,
-		"working_directory": c.WorkingDirectory,
-		"runtime_roots":     c.RuntimeRoots,
-		"environment":       map[string]any{},
-	}
-	if c.DataDir != nil && *c.DataDir != "" {
-		inst["data_dir"] = *c.DataDir
-	}
-	return inst
-}
-
-func tuneConfigSlug(raw string) string {
-	base := filepath.Base(strings.TrimSpace(raw))
-	base = strings.TrimSuffix(base, filepath.Ext(base))
-	slug := strings.Trim(tuneSlugRe.ReplaceAllString(strings.ToLower(base), "-"), "-")
-	if len(slug) > 48 {
-		slug = strings.TrimRight(slug[:48], "-")
-	}
-	return cmp.Or(slug, "model")
-}
-
-func formatElapsedBracket(sec float64) string {
-	if sec < 60 {
-		return fmt.Sprintf("[%2ds]", int(math.Round(sec)))
-	}
-	return fmt.Sprintf("[%2dm]", int(math.Round(sec/60.0)))
-}
-
-func printStrataTuneProgress(w io.Writer, p tuning.StrataTuneProgress) {
-	parts := []string{formatElapsedBracket(p.ElapsedSeconds)}
-	if p.Step > 0 && p.TotalSteps > 0 {
-		parts = append(parts, fmt.Sprintf("(%d/%d)", p.Step, p.TotalSteps))
-	}
-	if p.Phase != "" {
-		parts = append(parts, p.Phase)
-	}
-	if p.CurrentArm != "" {
-		parts = append(parts, "arm="+p.CurrentArm)
-	}
-	if p.BestGainPct != nil {
-		parts = append(parts, fmt.Sprintf("best=%+.1f%%", *p.BestGainPct))
-	}
-	if p.Message != "" {
-		parts = append(parts, "-", p.Message)
-	}
-	_, _ = fmt.Fprintln(w, strings.Join(parts, " "))
 }
 
 func printStrataTunePlanHuman(w io.Writer, modelArg, modelName string, plan tuning.StrataTunePlan, engineDir string) {

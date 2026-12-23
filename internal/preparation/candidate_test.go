@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
+	"inferyard/internal/tuning"
 )
 
 func TestCandidateCreateLocalBatchFamiliesAndGuards(t *testing.T) {
@@ -623,5 +625,148 @@ func TestContextSpeedCandidateAndVariantArgs(t *testing.T) {
 		System: "Windows", Arch: "x64", EnvSnapshot: fakeEnv, VersionProbe: fakeVer,
 	}); err == nil {
 		t.Fatal("expected model_context_unsupported for 32K model at 64K")
+	}
+}
+
+func TestCandBuildLocalConfigAutoTuneProvenance(t *testing.T) {
+	tmp := t.TempDir()
+	gguf := candTestGGUFWithTemplate(t, filepath.Join(tmp, "qwen3.gguf"), "Qwen3-Splash", 32768)
+	results := filepath.Join(tmp, "results")
+	_, bndRaw, bndDoc, err := candResolveRegisteredBundle("zh-smoke")
+	if err != nil {
+		t.Fatalf("candResolveRegisteredBundle: %v", err)
+	}
+	bndPath := filepath.Join(tmp, "zh-smoke.json")
+	if err := os.WriteFile(bndPath, bndRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	splashInst := map[string]any{
+		"schema_version": int64(SchemaVersion), "definition": "local-engine-installation.v1", "family": "splash",
+		"executable": filepath.Join(tmp, "splash"), "working_directory": tmp, "runtime_roots": []any{tmp}, "environment": map[string]any{},
+	}
+	gain := 18.4
+	candOut := filepath.Join(tmp, "splash-out")
+	if err := os.MkdirAll(candOut, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, _, err := candBuildLocalConfig(
+		&candBatchContext{
+			opts: CreateCandidateOptions{
+				AutoTune: &tuning.AutoTuneOverlay{
+					Source:      " splash_auto ",
+					AnswerClass: "PLACEMENT",
+					Mode:        "QUICK",
+					GainPct:     &gain,
+					Args:        map[string]any{"--kv-format": "bf16", "--disable-ane": true},
+				},
+			},
+			family: "splash", system: "Darwin", results: results, port: 48857,
+			environment: map[string]any{}, installation: splashInst, runtime: map[string]any{"installation": splashInst},
+		},
+		candBundleTarget{resolvedPath: bndPath, bundle: bndDoc, out: candOut},
+		candPreparedLaunch{
+			model: gguf, cwd: tmp, context: 8192, served: "local/qwen3", backend: "metal",
+			args: []string{"serve", "--model", "local/qwen3", "--model-dir", gguf, "--max-context", "8192", "--kv-format", "bf16", "--disable-ane", "--host", "127.0.0.1", "--port", "48857"},
+		},
+		"Qwen3-Splash", evidence.SHA256Bytes([]byte("tpl")),
+	)
+	if err != nil {
+		t.Fatalf("candBuildLocalConfig(splash with AutoTune): %v", err)
+	}
+	candPath := filepath.Join(candOut, "candidate.toml")
+	if err := config.WriteVerifiedTOML(candPath, cfg); err != nil {
+		t.Fatalf("WriteVerifiedTOML: %v", err)
+	}
+	loaded, err := config.LoadConfig(candPath)
+	if err != nil {
+		t.Fatalf("LoadConfig(candidate.toml): %v", err)
+	}
+	tuneMap, ok := loaded["engine"].(map[string]any)["tuning"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing engine.tuning after LoadConfig: %+v", loaded["engine"])
+	}
+	if tuneMap["source"] != "splash_auto" || tuneMap["answer_class"] != "placement" || tuneMap["mode"] != "quick" || tuneMap["gain_pct"] != 18.4 {
+		t.Fatalf("unexpected round-tripped engine.tuning: %+v", tuneMap)
+	}
+
+	// Zero gain_pct and invalid/NaN gain_pct sanitization + preserving existing prompt_cache.
+	zeroGain := 0.0
+	nanGain := math.NaN()
+	engSec := map[string]any{"tuning": map[string]any{"prompt_cache": "disabled"}}
+	applyAutoTuneProvenance(engSec, &tuning.AutoTuneOverlay{Source: "splash_auto", AnswerClass: "exact", GainPct: &nanGain})
+	gotSec := engSec["tuning"].(map[string]any)
+	if gotSec["prompt_cache"] != "disabled" || gotSec["source"] != "splash_auto" || gotSec["answer_class"] != "exact" {
+		t.Fatalf("applyAutoTuneProvenance did not preserve prompt_cache: %+v", gotSec)
+	}
+	if _, hasGain := gotSec["gain_pct"]; hasGain {
+		t.Fatalf("expected NaN gain_pct to be omitted, got %+v", gotSec)
+	}
+	engZero := map[string]any{}
+	applyAutoTuneProvenance(engZero, &tuning.AutoTuneOverlay{Source: "splash_auto", GainPct: &zeroGain})
+	if engZero["tuning"].(map[string]any)["gain_pct"] != 0.0 {
+		t.Fatalf("expected 0.0 gain_pct, got %+v", engZero["tuning"])
+	}
+
+	// Engines that do not support CLI-flag AutoTune (e.g. llama-cpp) must not get AutoTune provenance injected.
+	llamaInst := map[string]any{
+		"schema_version": int64(SchemaVersion), "definition": "local-engine-installation.v1", "family": "llama-cpp",
+		"executable": filepath.Join(tmp, "llama-server"), "working_directory": tmp, "runtime_roots": []any{tmp}, "environment": map[string]any{},
+	}
+	llamaCfg, _, _, err := candBuildLocalConfig(
+		&candBatchContext{
+			opts:   CreateCandidateOptions{AutoTune: &tuning.AutoTuneOverlay{Source: "splash_auto", AnswerClass: "exact"}},
+			family: "llama-cpp", system: "Darwin", results: results, port: 48857,
+			environment: map[string]any{}, installation: llamaInst, runtime: map[string]any{"installation": llamaInst},
+		},
+		candBundleTarget{resolvedPath: bndPath, bundle: bndDoc, out: filepath.Join(tmp, "llama-out")},
+		candPreparedLaunch{model: gguf, cwd: tmp, context: 8192, served: "m", backend: "metal", args: []string{"-m", gguf, "-c", "8192"}},
+		"Qwen3", evidence.SHA256Bytes([]byte("tpl")),
+	)
+	if err != nil {
+		t.Fatalf("candBuildLocalConfig(llama-cpp): %v", err)
+	}
+	if _, hasTuning := llamaCfg["engine"].(map[string]any)["tuning"]; hasTuning {
+		t.Fatalf("expected no engine.tuning for llama-cpp AutoTune, got %+v", llamaCfg["engine"])
+	}
+}
+
+func TestCreateLocalCandidatesSplashAutoTuneProvenance(t *testing.T) {
+	if _, _, err := config.CheckFamilyPlatform("splash"); err != nil {
+		t.Skipf("splash host platform guard: %v", err)
+	}
+	tmp := t.TempDir()
+	splashDir := filepath.Join(tmp, "splash-bin")
+	splashExe := writeBytes(t, filepath.Join(splashDir, "splash"), []byte("#!/bin/sh\n"), 0o755)
+	gguf := candTestGGUFWithTemplate(t, filepath.Join(tmp, "qwen3.gguf"), "Qwen3-Splash-Auto", 32768)
+	results := filepath.Join(tmp, "results")
+	outDir := filepath.Join(tmp, "cand-splash-autotune")
+	gain := 18.4
+
+	if _, err := CreateLocalCandidates(context.Background(), CreateCandidateOptions{
+		Engine: splashExe, Model: gguf, Results: results, Bundle: "zh-smoke", Out: outDir,
+		ContextSize: IntPtr(8192), ExtraArgs: []string{"--kv-format", "bf16", "--disable-ane"},
+		AutoTune: &tuning.AutoTuneOverlay{
+			Source: "splash_auto", AnswerClass: "placement", Mode: "quick", GainPct: &gain,
+			Args: map[string]any{"--kv-format": "bf16", "--disable-ane": true},
+		},
+		System: "Darwin", Arch: "arm64", EnvSnapshot: candStubEnv,
+	}); err != nil {
+		t.Fatalf("CreateLocalCandidates(splash autotune): %v", err)
+	}
+	cfg, err := config.LoadConfig(filepath.Join(outDir, "candidate.toml"))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	eng := cfg["engine"].(map[string]any)
+	args, _ := stringSliceFromAny(eng["startup_args"])
+	for _, want := range []string{"--kv-format", "bf16", "--disable-ane"} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("startup_args %v missing %q", args, want)
+		}
+	}
+	tuneMap, ok := eng["tuning"].(map[string]any)
+	if !ok || tuneMap["source"] != "splash_auto" || tuneMap["answer_class"] != "placement" || tuneMap["mode"] != "quick" || tuneMap["gain_pct"] != 18.4 {
+		t.Fatalf("unexpected persisted splash engine.tuning: %+v", eng["tuning"])
 	}
 }

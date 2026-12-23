@@ -20,7 +20,7 @@ const (
 )
 
 type LaunchTuning struct {
-	Source      string   `json:"source"`                 // "strata_auto" | "inferyard_sweep" | "manual"
+	Source      string   `json:"source"`                 // "strata_auto" | "splash_auto" | "inferyard_sweep" | "manual"
 	AnswerClass string   `json:"answer_class,omitempty"` // "exact" | "placement" | "nonrepeatable" | "quality"
 	Mode        string   `json:"mode,omitempty"`         // "quick" | "thorough"
 	GainPct     *float64 `json:"gain_pct,omitempty"`     // finite in [-100, 10000]
@@ -312,6 +312,12 @@ func BuildLaunchConfigFromStartupArgs(engineName string, command, startupArgs []
 
 // BuildLaunchConfigFromRunEngine extracts structured launch parameters including runtime-config artifacts.
 func BuildLaunchConfigFromRunEngine(engineName string, command, startupArgs []string, runtimeConfigPath string, ctxSize *int64) *LaunchConfig {
+	return BuildLaunchConfigFromRunEngineWithTuning(engineName, command, startupArgs, runtimeConfigPath, ctxSize, nil)
+}
+
+// BuildLaunchConfigFromRunEngineWithTuning extracts structured launch parameters including
+// runtime-config artifacts or CLI-flag engine.tuning provenance metadata.
+func BuildLaunchConfigFromRunEngineWithTuning(engineName string, command, startupArgs []string, runtimeConfigPath string, ctxSize *int64, engineTuning map[string]any) *LaunchConfig {
 	if caps, ok := engine.CapabilitiesOf(engineName); ok && caps.RequiresRuntimeConfig {
 		return buildRuntimeConfigLaunchConfig(engineName, command, startupArgs, runtimeConfigPath, ctxSize)
 	}
@@ -382,6 +388,9 @@ func BuildLaunchConfigFromRunEngine(engineName string, command, startupArgs []st
 	}
 	if len(extra) > 0 {
 		cfg.StartupArgs = extra
+	}
+	if tune := extractLaunchTuningFromMap(engineTuning); tune != nil {
+		cfg.Tuning = tune
 	}
 	if len(cfg.Command) == 0 {
 		cfg.Command = synthesizeLaunchCommand(engineName, cfg)

@@ -60,7 +60,7 @@ func TestTuneStrataHelpAndFlagValidation(t *testing.T) {
 	want(t, code == 0 && strings.Contains(out, "tune"), "root --help missing tune: code=%d out=%s", code, out)
 
 	code, out, _ = captureStdio(t, func() int { return run([]string{"tune", "--help"}) })
-	want(t, code == 0 && strings.Contains(out, "usage: inferyard tune <strata>"), "tune --help: code=%d out=%s", code, out)
+	want(t, code == 0 && strings.Contains(out, "usage: inferyard tune <strata|splash>"), "tune --help: code=%d out=%s", code, out)
 
 	code, out, _ = captureStdio(t, func() int { return run([]string{"tune", "strata", "--help"}) })
 	want(t, code == 0 && strings.Contains(out, "usage: inferyard tune strata") && strings.Contains(out, "-plan"), "tune strata --help: code=%d out=%s", code, out)

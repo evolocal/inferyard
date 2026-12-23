@@ -102,6 +102,7 @@ type CreateCandidateOptions struct {
 	Port, ContextSize, MaxTokens, ServicePID                                   *int
 	TimeoutSeconds, Temperature                                                *float64
 	DarwinNoMetal                                                              *bool
+	AutoTune                                                                   *tuning.AutoTuneOverlay
 	EnvSnapshot                                                                func(ctx context.Context) (map[string]any, error)
 	HardwareProbe                                                              func(ctx context.Context, diskPath string) (map[string]any, error)
 	GPUProbe                                                                   func(ctx context.Context, system string) map[string]any

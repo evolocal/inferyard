@@ -19,7 +19,11 @@ var (
 	secretKeyRe        = regexp.MustCompile(`(?:PASSWORD|PASSWD|SECRET|API_?KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|BEARER|MYSQL_PWD)|(?:^|_)TOKEN(?:$|_)`)
 	credentialFlags    = wordSet("--api-key --api-key-file --password --token -hft --hf-token")
 	powerPolicySources = wordSet("macos.iokit.power-policy.v1 macos.pmset.power-policy.v1")
-	llamaTuningKeys    = wordSet("flash_attention batch_size ubatch_size kv_cache_type_k kv_cache_type_v gpu_layers")
+	llamaTuningKeys      = wordSet("flash_attention batch_size ubatch_size kv_cache_type_k kv_cache_type_v gpu_layers")
+	tuningProvenanceKeys = wordSet("source answer_class mode gain_pct")
+	tuningSources        = wordSet("strata_auto splash_auto inferyard_sweep manual")
+	tuningAnswerClasses  = wordSet("exact placement nonrepeatable quality")
+	tuningModes          = wordSet("quick thorough")
 	llamaOptKey        = map[string]string{
 		"-fa": "flash_attention", "--flash-attn": "flash_attention", "-b": "batch_size", "--batch-size": "batch_size",
 		"-ub": "ubatch_size", "--ubatch-size": "ubatch_size", "-ctk": "kv_cache_type_k", "--cache-type-k": "kv_cache_type_k",
@@ -164,6 +168,45 @@ func validateEnvMap(raw any) error {
 	return nil
 }
 
+func familySupportsTuningProvenance(family string) bool {
+	if spec, ok := engine.AutoTuneSpecOf(family); ok && spec.Supported {
+		return true
+	}
+	if spec, ok := engine.TuningSpecOf(family); ok && spec.Supported {
+		return true
+	}
+	return false
+}
+
+func validateTuningProvenanceValue(key string, val any) error {
+	switch key {
+	case "source":
+		if s, ok := val.(string); !ok || !tuningSources[s] {
+			return planContractErr("config.engine.tuning.source", "unsupported enum value")
+		}
+	case "answer_class":
+		if s, ok := val.(string); !ok || !tuningAnswerClasses[s] {
+			return planContractErr("config.engine.tuning.answer_class", "unsupported enum value")
+		}
+	case "mode":
+		if s, ok := val.(string); !ok || !tuningModes[s] {
+			return planContractErr("config.engine.tuning.mode", "unsupported enum value")
+		}
+	case "gain_pct":
+		f, ok := asFloat64(val)
+		if !ok {
+			return planContractErr("config.engine.tuning.gain_pct", "invalid type or non-finite number")
+		}
+		if f < -100 {
+			return planContractErr("config.engine.tuning.gain_pct", "violates minimum")
+		}
+		if f > 10000 {
+			return planContractErr("config.engine.tuning.gain_pct", "violates maximum")
+		}
+	}
+	return nil
+}
+
 func validateTuning(eng map[string]any) error {
 	rawTuning, exists := eng["tuning"]
 	if !exists || rawTuning == nil {
@@ -174,12 +217,20 @@ func validateTuning(eng map[string]any) error {
 		return planContractErr("config.engine.tuning", "invalid type or non-finite number")
 	}
 	family := strAt(eng, "family")
-	for k := range tuning {
-		if k == "prompt_cache" {
+	for _, k := range sortedKeys(tuning) {
+		switch {
+		case k == "prompt_cache":
 			if family != "llama-cpp" {
 				return planContractErr("config.engine.tuning.prompt_cache", "not controllable for "+family)
 			}
-		} else if family != "llama-cpp" || !llamaTuningKeys[k] {
+		case tuningProvenanceKeys[k]:
+			if !familySupportsTuningProvenance(family) {
+				return planContractErr("config.engine.tuning", "tuning not observable for "+family)
+			}
+			if err := validateTuningProvenanceValue(k, tuning[k]); err != nil {
+				return err
+			}
+		case family != "llama-cpp" || !llamaTuningKeys[k]:
 			return planContractErr("config.engine.tuning", "tuning not observable for "+family)
 		}
 	}
@@ -203,7 +254,7 @@ func validateTuning(eng map[string]any) error {
 		}
 	}
 	for _, k := range sortedKeys(tuning) {
-		if k != "prompt_cache" && observed[k] != strAt(tuning, k) {
+		if llamaTuningKeys[k] && observed[k] != strAt(tuning, k) {
 			return planContractErr("config.engine.tuning."+k, "differs from startup_args")
 		}
 	}

@@ -93,9 +93,10 @@ type frozenConfigPayload struct {
 	} `json:"conditions"`
 	Engine struct {
 		Family, Name, Adapter, Backend string
-		PolystrataConfigPath           string   `json:"polystrata_config_path"`
-		StartupArgs                    []string `json:"startup_args"`
-		Command                        []string `json:"command"`
+		PolystrataConfigPath           string         `json:"polystrata_config_path"`
+		StartupArgs                    []string       `json:"startup_args"`
+		Command                        []string       `json:"command"`
+		Tuning                         map[string]any `json:"tuning"`
 	} `json:"engine"`
 }
 
@@ -744,7 +745,7 @@ func buildSubmission(
 	engineName := truncateRunes(cmp.Or(strings.TrimSpace(in.EngineFamily), strings.TrimSpace(in.EngineAdapter), "unknown"), 64)
 	launchCfg := SanitizeLaunchConfig(in.LaunchConfig)
 	if launchCfg == nil {
-		launchCfg = BuildLaunchConfigFromRunEngine(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, cfg.Engine.PolystrataConfigPath, ctx)
+		launchCfg = BuildLaunchConfigFromRunEngineWithTuning(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, cfg.Engine.PolystrataConfigPath, ctx, cfg.Engine.Tuning)
 	}
 	return SubmissionPayload{
 		SchemaVersion: SubmissionSchemaVersion, SourceManifestSHA256: manifestSHA,
@@ -1039,7 +1040,7 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 		DecodeTokensPerSecond: run.DecodeTPS, OutputTokensPerSecond: run.OutputTPS,
 		QualityComplete: qualityComplete, QualityNumerator: qNum, QualityDenominator: qDen, CategoryScores: cats,
 		LatencyP50Ms: latP50, LatencyP95Ms: latP95, ContextSize: ctxSize,
-		LaunchConfig: BuildLaunchConfigFromRunEngine(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, cfg.Engine.PolystrataConfigPath, ctxSize),
+		LaunchConfig: BuildLaunchConfigFromRunEngineWithTuning(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, cfg.Engine.PolystrataConfigPath, ctxSize, cfg.Engine.Tuning),
 	}
 	extraCands := collectNonEmpty(cfg.Model.ArtifactID, cfg.Model.LocalPath, cfg.Model.Path, cfg.Model.Repo, run.ModelPath, run.ModelName, cfg.Model.DisplayName)
 	return buildSubmission(run.RunDigest, "", in, extraCands, nonNegInt64Ptr(run.PeakMemoryBytes), nonNegInt64Ptr(run.PeakGPUMemoryBytes), svgs, visibility, note, opts)

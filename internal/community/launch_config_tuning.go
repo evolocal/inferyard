@@ -39,7 +39,7 @@ var (
 		"LD_PRELOAD": true, "PYTHONINSPECT": true, "PYTHONSTARTUP": true,
 	}
 	validLaunchTuningSources = map[string]bool{
-		"strata_auto": true, "inferyard_sweep": true, "manual": true,
+		"strata_auto": true, "splash_auto": true, "inferyard_sweep": true, "manual": true,
 	}
 	validLaunchAnswerClasses = map[string]bool{
 		"exact": true, "placement": true, "nonrepeatable": true, "quality": true,
@@ -201,6 +201,47 @@ func sanitizeLaunchTuning(in *LaunchTuning) *LaunchTuning {
 		out.GainPct = &v
 	}
 	return out
+}
+
+func extractLaunchTuningFromMap(raw map[string]any) *LaunchTuning {
+	if len(raw) == 0 {
+		return nil
+	}
+	src, _ := raw["source"].(string)
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return nil
+	}
+	tune := &LaunchTuning{Source: src}
+	if cls, ok := raw["answer_class"].(string); ok {
+		tune.AnswerClass = strings.TrimSpace(cls)
+	}
+	if mode, ok := raw["mode"].(string); ok {
+		tune.Mode = strings.TrimSpace(mode)
+	}
+	if g, ok := parseLaunchTuningFloat(raw["gain_pct"]); ok {
+		tune.GainPct = &g
+	}
+	return sanitizeLaunchTuning(tune)
+}
+
+func parseLaunchTuningFloat(raw any) (float64, bool) {
+	switch v := raw.(type) {
+	case float64:
+		return v, !math.IsNaN(v) && !math.IsInf(v, 0)
+	case float32:
+		f := float64(v)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case json.Number:
+		f, err := v.Float64()
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+	default:
+		return 0, false
+	}
 }
 
 func buildRuntimeConfigLaunchConfig(engineName string, command, startupArgs []string, runtimeConfigPath string, ctxSize *int64) *LaunchConfig {

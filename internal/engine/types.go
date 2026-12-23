@@ -202,6 +202,16 @@ type TuningSpec struct {
 	SupportsStartupArgsFallback bool     // fall back to parsed startup_args when pre_idle observation is absent
 }
 
+// AutoTuneSpec declares declarative native auto-tuning capabilities owned by a driver.
+type AutoTuneSpec struct {
+	Supported               bool
+	SourceID                string // e.g. "strata_auto", "splash_auto"
+	UsesOverlayConfig       bool   // true: JSON runtime overlay (Strata); false: direct CLI flags (Splash)
+	SupportsAllowSmallDiffs bool
+	SupportsAllowLossy      bool
+	DefaultPresetName       string // e.g. "strata-tuned", "splash-tuned"
+}
+
 // DetectionSpec declares binary names, install layouts, Python markers, and command previews.
 type DetectionSpec struct {
 	ServeBinaryNames        []string
@@ -284,6 +294,11 @@ type UpdateStrategyProvider interface {
 // TuningSpecProvider exposes a driver's Studio UI tuning metadata.
 type TuningSpecProvider interface {
 	TuningSpec() TuningSpec
+}
+
+// AutoTuneSpecProvider exposes a driver's declarative native auto-tuning specification.
+type AutoTuneSpecProvider interface {
+	AutoTuneSpec() AutoTuneSpec
 }
 
 // canonicalIDPattern matches the cross-repo canonical engine identifier contract

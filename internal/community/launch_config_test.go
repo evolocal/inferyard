@@ -1,10 +1,13 @@
 package community
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"inferyard/internal/store"
 )
 
 func TestSanitizeLaunchCommandRedactsPathsAndCredentials(t *testing.T) {
@@ -267,5 +270,144 @@ func TestSplashLaunchConfigRetainsWeightsModeAndDropsLocalPaths(t *testing.T) {
 	})
 	if sanPath == nil || !slices.Equal(sanPath.StartupArgs, []string{"--kv-format", "bf16"}) {
 		t.Fatalf("SanitizeLaunchConfig(--weights <path>) = %+v, want [--kv-format bf16]", sanPath)
+	}
+}
+
+func TestSplashAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
+	ctx := int64(16384)
+	splashArgs := []string{
+		"serve", "--model", "local/qwen", "--model-dir", "/Users/alice/models/qwen.gguf",
+		"--max-context", "16384", "--kv-format", "bf16", "--disable-ane",
+	}
+	splashTuning := map[string]any{
+		"source":       "splash_auto",
+		"answer_class": "placement",
+		"mode":         "quick",
+		"gain_pct":     18.4,
+	}
+
+	// 1. Direct BuildLaunchConfigFromRunEngineWithTuning + SanitizeLaunchConfig validation.
+	lc := BuildLaunchConfigFromRunEngineWithTuning("splash", nil, splashArgs, "", &ctx, splashTuning)
+	if lc == nil || lc.Tuning == nil {
+		t.Fatalf("expected non-nil Splash LaunchConfig with Tuning, got %+v", lc)
+	}
+	if !slices.Equal(lc.StartupArgs, []string{"--kv-format", "bf16", "--disable-ane"}) {
+		t.Fatalf("StartupArgs = %v", lc.StartupArgs)
+	}
+	if lc.Tuning.Source != "splash_auto" || lc.Tuning.AnswerClass != "placement" || lc.Tuning.Mode != "quick" || lc.Tuning.GainPct == nil || *lc.Tuning.GainPct != 18.4 {
+		t.Fatalf("unexpected Splash Tuning: %+v", lc.Tuning)
+	}
+	if reSan := SanitizeLaunchConfig(lc); reSan == nil || reSan.Tuning == nil || reSan.Tuning.Source != "splash_auto" || *reSan.Tuning.GainPct != 18.4 {
+		t.Fatalf("SanitizeLaunchConfig dropped Splash tuning: %+v", reSan)
+	}
+
+	// Invalid source or out-of-range gain_pct is sanitized cleanly.
+	lcBadSrc := BuildLaunchConfigFromRunEngineWithTuning("splash", nil, splashArgs, "", &ctx, map[string]any{"source": "bogus", "gain_pct": 12.0})
+	if lcBadSrc == nil || lcBadSrc.Tuning != nil {
+		t.Fatalf("expected invalid source tuning to be dropped, got %+v", lcBadSrc)
+	}
+	lcBadGain := BuildLaunchConfigFromRunEngineWithTuning("splash", nil, splashArgs, "", &ctx, map[string]any{"source": "splash_auto", "gain_pct": 99999.0})
+	if lcBadGain == nil || lcBadGain.Tuning == nil || lcBadGain.Tuning.Source != "splash_auto" || lcBadGain.Tuning.GainPct != nil {
+		t.Fatalf("expected out-of-range gain_pct to be stripped while keeping valid source, got %+v", lcBadGain)
+	}
+
+	// 2. Sealed ProjectRunDir projection for a Splash run with engine.tuning.
+	tmp := t.TempDir()
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "empty-cache"))
+	runDir := filepath.Join(tmp, "run-splash-tuned")
+	writeTestSealedRun(t, runDir, testSealedRunOpts{
+		artifactID:  "Qwen3-8B-Q4_K_M.gguf",
+		bundleLabel: "zh-core-v3 · 3.1.0",
+		complete:    true,
+		inputsDoc: map[string]any{
+			"documents": map[string]any{
+				"config": map[string]any{
+					"payload": map[string]any{
+						"conditions": map[string]any{"context_size": int64(16384)},
+						"engine": map[string]any{
+							"family":       "splash",
+							"backend":      "metal",
+							"startup_args": splashArgs,
+							"tuning":       splashTuning,
+						},
+					},
+				},
+			},
+		},
+		runExtra: map[string]any{
+			"profile": map[string]any{
+				"engine":  map[string]any{"family": "splash", "backend": "metal"},
+				"machine": map[string]any{"gpu": "Apple M4 Max", "memory_total_bytes": int64(64) << 30},
+			},
+		},
+	})
+	sub, err := ProjectRunDir(runDir, ProjectOptions{Visibility: "public"})
+	if err != nil {
+		t.Fatalf("ProjectRunDir(splash tuned): %v", err)
+	}
+	if sub.LaunchConfig == nil || sub.LaunchConfig.Tuning == nil ||
+		sub.LaunchConfig.Tuning.Source != "splash_auto" ||
+		sub.LaunchConfig.Tuning.AnswerClass != "placement" ||
+		sub.LaunchConfig.Tuning.Mode != "quick" ||
+		sub.LaunchConfig.Tuning.GainPct == nil || *sub.LaunchConfig.Tuning.GainPct != 18.4 {
+		t.Fatalf("unexpected projected splash launch_config: %+v", sub.LaunchConfig)
+	}
+	if !slices.Equal(sub.LaunchConfig.StartupArgs, []string{"--kv-format", "bf16", "--disable-ane"}) {
+		t.Fatalf("projected splash StartupArgs = %v", sub.LaunchConfig.StartupArgs)
+	}
+
+	// 3. Sealed ProjectStoreRun projection from WorkspaceDB with Splash engine.tuning.
+	ws := t.TempDir()
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+	cfgJSON := `{
+		"model": {"display_name": "Qwen3-8B-Q4_K_M", "artifact_id": "Qwen3-8B-Q4_K_M.gguf"},
+		"engine": {
+			"adapter": "local_openai_v1", "family": "splash", "backend": "metal",
+			"startup_args": ["serve", "--model", "local/qwen", "--model-dir", "/Users/alice/qwen.gguf", "--max-context", "16384", "--kv-format", "bf16", "--disable-ane"],
+			"tuning": {"source": "splash_auto", "answer_class": "placement", "mode": "quick", "gain_pct": 18.4}
+		},
+		"conditions": {"context_size": 16384},
+		"generation": {"reasoning_mode": "off"}
+	}`
+	if err := wdb.BeginRun(context.Background(), store.RunRecord{
+		RunID: "db-splash-tuned", RunPath: "db://runs/db-splash-tuned",
+		BundleID: "zh-smoke-v3", BundleVersion: "3.0.0", ModelName: "Qwen3-8B-Q4_K_M",
+		EngineFamily: "splash", Backend: "metal", ContextSize: 16384, TotalCases: 1,
+		ConfigSnapshotJSON: cfgJSON, EnvSnapshotJSON: `{"gpu_model": "Apple M4 Max", "memory_total_bytes": 68719476736}`,
+	}); err != nil {
+		t.Fatalf("BeginRun: %v", err)
+	}
+	decodeTPS, latP50 := 82.0, 14.5
+	if _, err := wdb.SealRun(context.Background(), store.RunSealParams{
+		RunID: "db-splash-tuned", Status: "complete", Completeness: "complete", StopReason: "plan_finished",
+		ScorerVersion: "phase2.v3", BundleVersion: "3.0.0", PassedCases: 1, ValidCases: 1, TotalCases: 1,
+		DecodeTPS: &decodeTPS, LatencyP50MS: &latP50, CategoryScoresJSON: `{"math":{"passed":1,"total":1,"pass_rate":1}}`,
+		ConfigSnapshotJSON: cfgJSON, EnvSnapshotJSON: `{"gpu_model": "Apple M4 Max", "memory_total_bytes": 68719476736}`,
+	}); err != nil {
+		t.Fatalf("SealRun: %v", err)
+	}
+	dbSub, err := ProjectStoreRun(context.Background(), wdb, "db-splash-tuned", ProjectOptions{Visibility: "public"})
+	if err != nil {
+		t.Fatalf("ProjectStoreRun(splash tuned): %v", err)
+	}
+	if dbSub.LaunchConfig == nil || dbSub.LaunchConfig.Tuning == nil ||
+		dbSub.LaunchConfig.Tuning.Source != "splash_auto" || dbSub.LaunchConfig.Tuning.AnswerClass != "placement" ||
+		dbSub.LaunchConfig.Tuning.Mode != "quick" || dbSub.LaunchConfig.Tuning.GainPct == nil || *dbSub.LaunchConfig.Tuning.GainPct != 18.4 {
+		t.Fatalf("unexpected store-projected splash launch_config: %+v", dbSub.LaunchConfig)
+	}
+
+	// 4. Deep link round-trip with splash_auto.
+	rawURL := BuildLaunchDeepLink(DeepLinkLaunchTarget{
+		ArtifactID: "qwen3-8b-q4-k-m", Engine: "splash", ContextSize: 16384,
+		ExtraArgs: []string{"--kv-format", "bf16", "--disable-ane"},
+		Tuning:    &LaunchTuning{Source: "splash_auto", AnswerClass: "placement", Mode: "quick"},
+	})
+	parsed, err := ParseLaunchDeepLink(rawURL)
+	if err != nil || parsed.Tuning == nil || parsed.Tuning.Source != "splash_auto" || parsed.Tuning.AnswerClass != "placement" || parsed.Tuning.Mode != "quick" {
+		t.Fatalf("ParseLaunchDeepLink(splash_auto) = %+v err=%v", parsed, err)
 	}
 }

@@ -49,6 +49,7 @@ func (*splashDriver) Capabilities() Capabilities {
 		SupportsFormalExtraArgs: true,
 		SupportsFormalBenchmark: true,
 		SupportsParamTuning:     true,
+		SupportsNativeAutoTune:  true,
 		SupportsContextTuning:   true,
 		SupportsMemoryBarKV:     true,
 		SupportsServiceReuse:    true,
@@ -186,6 +187,17 @@ func (*splashDriver) TuningSpec() TuningSpec {
 			},
 		},
 		ExtraCompareKeys: splashCompareKeys,
+	}
+}
+
+func (*splashDriver) AutoTuneSpec() AutoTuneSpec {
+	return AutoTuneSpec{
+		Supported:               true,
+		SourceID:                "splash_auto",
+		UsesOverlayConfig:       false,
+		SupportsAllowSmallDiffs: true,
+		SupportsAllowLossy:      true,
+		DefaultPresetName:       "splash-tuned",
 	}
 }
 

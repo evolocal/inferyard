@@ -537,6 +537,36 @@
                     "enabled",
                     "disabled"
                   ]
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "strata_auto",
+                    "splash_auto",
+                    "inferyard_sweep",
+                    "manual"
+                  ]
+                },
+                "answer_class": {
+                  "type": "string",
+                  "enum": [
+                    "exact",
+                    "placement",
+                    "nonrepeatable",
+                    "quality"
+                  ]
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "quick",
+                    "thorough"
+                  ]
+                },
+                "gain_pct": {
+                  "type": "number",
+                  "minimum": -100,
+                  "maximum": 10000
                 }
               },
               "required": [],

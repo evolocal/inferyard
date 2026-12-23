@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 
@@ -173,5 +174,97 @@ func TestSplashHardwareOSGateAndRuntimeConfig(t *testing.T) {
 	badKind["model"].(map[string]any)["kind"] = "ninfer"
 	if err := ValidateRuntimeConfig(badKind); err == nil {
 		t.Fatal("splash/metal/ninfer should fail schema validation")
+	}
+}
+
+func TestValidateTuningAutoTuneProvenance(t *testing.T) {
+	splashCfg := func(tuning map[string]any) map[string]any {
+		cfg := sampleLocalDirectoryConfig("splash", "metal")
+		cfg["engine"].(map[string]any)["startup_args"] = []any{
+			"serve", "--model", "local/qwen", "--model-dir", "/tmp/model", "--max-context", "8192", "--kv-format", "bf16",
+		}
+		cfg["engine"].(map[string]any)["tuning"] = tuning
+		return cfg
+	}
+
+	// Valid Splash auto-tune provenance (float and boundary int/float gain_pct).
+	for _, validTuning := range []map[string]any{
+		{"source": "splash_auto", "answer_class": "placement", "mode": "quick", "gain_pct": 18.4},
+		{"source": "splash_auto", "answer_class": "exact", "mode": "thorough", "gain_pct": int64(0)},
+		{"source": "manual", "answer_class": "quality", "gain_pct": -100.0},
+		{"source": "inferyard_sweep", "answer_class": "nonrepeatable", "mode": "quick", "gain_pct": 10000.0},
+	} {
+		cfg := splashCfg(validTuning)
+		if err := ValidateRuntimeConfig(cfg); err != nil {
+			t.Fatalf("ValidateRuntimeConfig(splash tuning=%v) failed: %v", validTuning, err)
+		}
+		rendered, err := RenderTOML(cfg)
+		if err != nil {
+			t.Fatalf("RenderTOML(splash tuning=%v) failed: %v", validTuning, err)
+		}
+		decoded, err := ParseTOML([]byte(rendered), "config", "decode")
+		if err != nil {
+			t.Fatalf("ParseTOML(splash tuning=%v) failed: %v", validTuning, err)
+		}
+		if err := ValidateRuntimeConfig(decoded); err != nil {
+			t.Fatalf("ValidateRuntimeConfig(round-tripped splash tuning=%v) failed: %v", validTuning, err)
+		}
+	}
+
+	// llama-cpp preserves existing startup_args cross-check and prompt_cache alongside provenance keys.
+	llamaCfg := sampleLocalDirectoryConfig("llama-cpp", "metal")
+	llamaCfg["model"].(map[string]any)["kind"] = "gguf"
+	llamaCfg["model"].(map[string]any)["local_path"] = "/tmp/model.gguf"
+	llamaCfg["engine"].(map[string]any)["startup_args"] = []any{"-m", "/tmp/model.gguf", "-fa", "on", "-c", "8192"}
+	llamaCfg["engine"].(map[string]any)["tuning"] = map[string]any{
+		"prompt_cache": "disabled", "flash_attention": "on",
+		"source": "inferyard_sweep", "answer_class": "exact", "mode": "thorough", "gain_pct": 6.2,
+	}
+	if err := ValidateRuntimeConfig(llamaCfg); err != nil {
+		t.Fatalf("llama-cpp tuning + provenance failed: %v", err)
+	}
+	llamaBad := deepCopyMap(llamaCfg)
+	llamaBad["engine"].(map[string]any)["tuning"].(map[string]any)["flash_attention"] = "off"
+	var ce *evidence.ContractError
+	if err := ValidateRuntimeConfig(llamaBad); !errors.As(err, &ce) || ce.Field != "config.engine.tuning.flash_attention" {
+		t.Fatalf("llama-cpp mismatched flash_attention err = %v, want flash_attention ContractError", err)
+	}
+
+	// Invalid provenance values must fail both full runtime validation and direct validateTuning.
+	for _, tc := range []struct {
+		name      string
+		tuning    map[string]any
+		wantField string
+	}{
+		{"invalid_source", map[string]any{"source": "bogus"}, "config.engine.tuning.source"},
+		{"non_string_source", map[string]any{"source": int64(1)}, "config.engine.tuning.source"},
+		{"invalid_answer_class", map[string]any{"source": "splash_auto", "answer_class": "lossy"}, "config.engine.tuning.answer_class"},
+		{"invalid_mode", map[string]any{"source": "splash_auto", "mode": "fast"}, "config.engine.tuning.mode"},
+		{"gain_below_min", map[string]any{"source": "splash_auto", "gain_pct": -100.1}, "config.engine.tuning.gain_pct"},
+		{"gain_above_max", map[string]any{"source": "splash_auto", "gain_pct": 10000.1}, "config.engine.tuning.gain_pct"},
+		{"gain_nan", map[string]any{"source": "splash_auto", "gain_pct": math.NaN()}, "config.engine.tuning.gain_pct"},
+		{"gain_inf", map[string]any{"source": "splash_auto", "gain_pct": math.Inf(1)}, "config.engine.tuning.gain_pct"},
+		{"gain_string", map[string]any{"source": "splash_auto", "gain_pct": "18.4"}, "config.engine.tuning.gain_pct"},
+		{"splash_prompt_cache", map[string]any{"prompt_cache": "disabled"}, "config.engine.tuning.prompt_cache"},
+		{"splash_llama_key", map[string]any{"flash_attention": "on"}, "config.engine.tuning"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := splashCfg(tc.tuning)
+			if err := ValidateRuntimeConfig(cfg); err == nil {
+				t.Fatalf("ValidateRuntimeConfig(%s) succeeded, want error", tc.name)
+			}
+			var gotCE *evidence.ContractError
+			if err := validateTuning(cfg["engine"].(map[string]any)); !errors.As(err, &gotCE) || gotCE.Field != tc.wantField {
+				t.Fatalf("validateTuning(%s) err = %v, want ContractError on %q", tc.name, err, tc.wantField)
+			}
+		})
+	}
+
+	// Engine without TuningSpec or AutoTuneSpec support rejects provenance.
+	ninferCfg := sampleLocalDirectoryConfig("ninfer", "cuda")
+	ninferCfg["model"].(map[string]any)["kind"], ninferCfg["model"].(map[string]any)["local_path"] = "ninfer", "/tmp/model.ninfer"
+	ninferCfg["engine"].(map[string]any)["tuning"] = map[string]any{"source": "manual"}
+	if err := validateTuning(ninferCfg["engine"].(map[string]any)); !errors.As(err, &ce) || ce.Field != "config.engine.tuning" {
+		t.Fatalf("ninfer provenance err = %v, want config.engine.tuning ContractError", err)
 	}
 }

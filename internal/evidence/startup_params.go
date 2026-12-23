@@ -61,6 +61,18 @@ func VerifyStartupParameters(cfg, capabilities map[string]any, rawLog string) ma
 	} else if hasCtx && expectedCtx > 0 {
 		requested["context_size"] = strconv.FormatInt(expectedCtx, 10)
 	}
+	if tuneMap := mapAt(eng, "tuning"); len(tuneMap) > 0 {
+		if requested["tuning_source"] == "" {
+			if src := strings.TrimSpace(strAt(tuneMap, "source")); src != "" {
+				requested["tuning_source"] = src
+			}
+		}
+		if requested["tuning_answer_class"] == "" {
+			if cls := strings.ToLower(strings.TrimSpace(strAt(tuneMap, "answer_class"))); cls != "" {
+				requested["tuning_answer_class"] = cls
+			}
+		}
+	}
 	keySet := make(map[string]bool, len(requested)+len(observed))
 	for k := range requested {
 		keySet[k] = true
