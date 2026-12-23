@@ -54,7 +54,8 @@ func ParseLocalJSONBody(text string) (map[string]any, error) {
 	return obj, nil
 }
 
-// ValidateLocalModels validates /v1/models against servedModel (allowing alias_of entries for Strata).
+// ValidateLocalModels validates /v1/models against servedModel (allowing alias_of entries for Strata
+// and OpenAI root alias entries for /status protocol engines).
 func ValidateLocalModels(raw, servedModel, family string) error {
 	body, err := ParseLocalJSONBody(raw)
 	if err != nil {
@@ -73,26 +74,33 @@ func ValidateLocalModels(raw, servedModel, family string) error {
 		items[i] = m
 	}
 	if IsStrataFamily(family) {
-		var primary, aliases []map[string]any
-		for _, item := range items {
-			if _, hasAlias := item["alias_of"]; hasAlias {
-				aliases = append(aliases, item)
-			} else {
-				primary = append(primary, item)
-			}
-		}
-		if len(primary) != 1 || primary[0]["id"] != servedModel {
-			return &FitTransportError{Reason: "served_model_unverified"}
-		}
-		for _, a := range aliases {
-			if id, ok := a["id"].(string); !ok || strings.TrimSpace(id) == "" || a["alias_of"] != servedModel {
-				return &FitTransportError{Reason: "served_model_unverified"}
-			}
-		}
-		return nil
+		return validateLocalModelsWithAliasKey(items, servedModel, "alias_of")
+	}
+	if proto, ok := engine.ProtocolOf(family); ok && proto.VersionPath == "/status" {
+		return validateLocalModelsWithAliasKey(items, servedModel, "root")
 	}
 	if len(items) != 1 || items[0]["id"] != servedModel {
 		return &FitTransportError{Reason: "served_model_unverified"}
+	}
+	return nil
+}
+
+func validateLocalModelsWithAliasKey(items []map[string]any, servedModel, aliasKey string) error {
+	var primary, aliases []map[string]any
+	for _, item := range items {
+		if _, hasAlias := item[aliasKey]; hasAlias {
+			aliases = append(aliases, item)
+		} else {
+			primary = append(primary, item)
+		}
+	}
+	if len(primary) != 1 || primary[0]["id"] != servedModel {
+		return &FitTransportError{Reason: "served_model_unverified"}
+	}
+	for _, a := range aliases {
+		if id, ok := a["id"].(string); !ok || strings.TrimSpace(id) == "" || a[aliasKey] != servedModel {
+			return &FitTransportError{Reason: "served_model_unverified"}
+		}
 	}
 	return nil
 }

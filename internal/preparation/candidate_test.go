@@ -18,6 +18,7 @@ import (
 
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
@@ -252,6 +253,143 @@ func TestCandidateCreateLocalAdoptionAndStrataQwen4Effort(t *testing.T) {
 	qCfg, _ := config.LoadConfig(filepath.Join(q4Out, "candidate.toml"))
 	if gen := qCfg["generation"].(map[string]any); gen["reasoning_mode"] != nil || gen["max_tokens"] != int64(512) {
 		t.Fatalf("expected Qwen4 reasoning_effort preserved and budget_mode=off, got %+v", gen)
+	}
+}
+
+func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "splash-runtime")
+	mkBin := func(rel string) string { return writeBytes(t, filepath.Join(root, rel), []byte("#!/bin/sh\n"), 0o755) }
+	wrapper := mkBin("splash")
+	py := mkBin(filepath.Join("python", "bin", "python3"))
+	core := mkBin(filepath.Join("engine", "splash"))
+	writeBytes(t, filepath.Join(root, "install", "launcher.py"), []byte("# launcher\n"), 0o644)
+	outsideBin := writeBytes(t, filepath.Join(tmp, "evil", "splash"), []byte("#!/bin/sh\n"), 0o755)
+
+	gguf := candTestGGUFWithTemplate(t, filepath.Join(tmp, "qwen3.gguf"), "Qwen3-Splash", 32768)
+	ggufReal, err := evidence.ResolvePathStrict(gguf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := filepath.Join(tmp, "results")
+
+	// 1. Valid stage-2 adoption with alias, --max-context, and tuning flags.
+	liveArgv := []string{
+		py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"),
+		"--model", "local/qwen", "--served-model-name", "qwen-alias", "--announce-served-name",
+		"--binary", core, "--host", "127.0.0.1", "--port", "48857", "--max-context", "16384",
+		"--no-webui", "--kv-format", "q8_0", "--weights", "bf16", "--max-concurrent-requests", "2",
+	}
+	outDir := filepath.Join(tmp, "cand-splash-adopt")
+	if _, err := CreateLocalCandidates(context.Background(), CreateCandidateOptions{
+		Engine: wrapper, Model: gguf, Results: results, Bundle: "zh-smoke", Out: outDir,
+		Port: IntPtr(48857), ContextSize: IntPtr(8192), ServicePID: IntPtr(4242),
+		System: "Darwin", Arch: "arm64", EnvSnapshot: candStubEnv,
+		ProcessProbe: func(pid int) (platforms.LiveProcessSnapshot, error) {
+			return platforms.LiveProcessSnapshot{
+				PID: pid, StartTicks: 100, Executable: py, CWD: root, SameUser: true, Argv: liveArgv,
+			}, nil
+		},
+	}); err != nil {
+		t.Fatalf("valid splash stage-2 adoption failed: %v", err)
+	}
+	cfg, err := config.LoadConfig(filepath.Join(outDir, "candidate.toml"))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	eng := cfg["engine"].(map[string]any)
+	cond := cfg["conditions"].(map[string]any)
+	gotArgs, ok := stringSliceFromAny(eng["startup_args"])
+	if !ok || len(gotArgs) == 0 || gotArgs[0] != "serve" {
+		t.Fatalf("expected stage-1 serve startup_args, got %v", eng["startup_args"])
+	}
+	if cond["context_size"] != int64(16384) || eng["served_model"] != "qwen-alias" {
+		t.Fatalf("unexpected adopted context/served: ctx=%v served=%v", cond["context_size"], eng["served_model"])
+	}
+	for _, want := range []string{"--model", "local/qwen", "--model-dir", ggufReal, "--served-model-name", "qwen-alias", "--announce-served-name", "--max-context", "16384", "--kv-format", "q8_0", "--weights", "bf16", "--max-concurrent-requests", "2"} {
+		if !slices.Contains(gotArgs, want) {
+			t.Fatalf("adopted startup_args %v missing %q", gotArgs, want)
+		}
+	}
+	for _, forbid := range []string{"-m", "server.server", "--binary", "--no-webui"} {
+		if slices.Contains(gotArgs, forbid) {
+			t.Fatalf("adopted startup_args %v must not contain %q", gotArgs, forbid)
+		}
+	}
+	// Downstream ValidateLocalStartup must accept the adopted config against live stage-2 process.
+	if err := engines.ValidateLocalStartup(engines.StartupValidationInput{
+		Family: "splash", ExpectedExecutable: wrapper, ExpectedCWD: strVal(eng["working_directory"]),
+		DeclarationCWD: strVal(eng["working_directory"]), StartupArgs: gotArgs,
+		ModelPath: ggufReal, ContextSize: 16384, Executable: py, Argv: liveArgv, CWD: root, PlatformSystem: "Darwin",
+	}); err != nil {
+		t.Fatalf("downstream ValidateLocalStartup failed: %v", err)
+	}
+
+	// 2. Valid stage-2 adoption where --served-model-name is a valid owner/repo alias distinct from --model.
+	aliasArgv := []string{
+		py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"),
+		"--model", "local/qwen", "--served-model-name", "org/custom-qwen", "--binary", core, "--port", "48857",
+	}
+	aliasOut := filepath.Join(tmp, "cand-splash-repo-alias")
+	if _, err := CreateLocalCandidates(context.Background(), CreateCandidateOptions{
+		Engine: wrapper, Model: gguf, Results: results, Bundle: "zh-smoke", Out: aliasOut,
+		Port: IntPtr(48857), ContextSize: IntPtr(8192), ServicePID: IntPtr(4243),
+		System: "Darwin", Arch: "arm64", EnvSnapshot: candStubEnv,
+		ProcessProbe: func(pid int) (platforms.LiveProcessSnapshot, error) {
+			return platforms.LiveProcessSnapshot{
+				PID: pid, StartTicks: 100, Executable: py, CWD: root, SameUser: true, Argv: aliasArgv,
+			}, nil
+		},
+	}); err != nil {
+		t.Fatalf("valid splash repo alias adoption failed: %v", err)
+	}
+	aliasCfg, _ := config.LoadConfig(filepath.Join(aliasOut, "candidate.toml"))
+	aliasEng := aliasCfg["engine"].(map[string]any)
+	aliasArgs, _ := stringSliceFromAny(aliasEng["startup_args"])
+	if aliasEng["served_model"] != "org/custom-qwen" || !slices.Contains(aliasArgs, "--served-model-name") || !slices.Contains(aliasArgs, "--announce-served-name") {
+		t.Fatalf("expected repo alias flags preserved, got eng=%+v", aliasEng)
+	}
+
+	// 3. Tamper guards: outside-root --binary, mismatched --port, embedded --api-key, invalid --max-context.
+	for _, tc := range []struct {
+		name   string
+		argv   []string
+		reason string
+	}{
+		{
+			name:   "outside_root_binary",
+			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"), "--model", "local/qwen", "--binary", outsideBin, "--port", "48857"},
+			reason: "local_engine_startup_mismatch",
+		},
+		{
+			name:   "mismatched_port",
+			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"), "--model", "local/qwen", "--binary", core, "--port", "49999"},
+			reason: "local_engine_startup_mismatch",
+		},
+		{
+			name:   "embedded_api_key",
+			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"), "--model", "local/qwen", "--binary", core, "--port", "48857", "--api-key", "secret"},
+			reason: "engine_credentials_forbidden",
+		},
+		{
+			name:   "invalid_max_context",
+			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"), "--model", "local/qwen", "--binary", core, "--port", "48857", "--max-context", "0"},
+			reason: "invalid_input",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := CreateLocalCandidates(context.Background(), CreateCandidateOptions{
+				Engine: wrapper, Model: gguf, Results: results, Bundle: "zh-smoke", Out: filepath.Join(tmp, "cand-tamper-"+tc.name),
+				Port: IntPtr(48857), ContextSize: IntPtr(8192), ServicePID: IntPtr(4250),
+				System: "Darwin", Arch: "arm64", EnvSnapshot: candStubEnv,
+				ProcessProbe: func(pid int) (platforms.LiveProcessSnapshot, error) {
+					return platforms.LiveProcessSnapshot{
+						PID: pid, StartTicks: 100, Executable: py, CWD: root, SameUser: true, Argv: tc.argv,
+					}, nil
+				},
+			})
+			assertPrepReason(t, err, tc.reason)
+		})
 	}
 }
 

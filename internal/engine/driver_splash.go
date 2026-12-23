@@ -12,9 +12,10 @@ var (
 	reSplashRepoID = regexp.MustCompile(
 		`^[A-Za-z0-9_](?:[A-Za-z0-9._-]*[A-Za-z0-9_])?/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,94}[A-Za-z0-9_])?(?::[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$`,
 	)
-	reSplashRuntimePrecisionLine = regexp.MustCompile(`(?i)Runtime precision on GPU family[^\r\n]*`)
-	reSplashRuntimePrecisionKV   = regexp.MustCompile(`(?i)\b(activations|kv(?:_format)?|state(?:_format)?|weights|verify_rows)\s*[=:]\s*([A-Za-z0-9_.-]+)`)
-	splashCompareKeys            = []string{
+	reSplashRuntimePrecisionLine  = regexp.MustCompile(`(?i)Runtime precision on GPU family[^\r\n]*`)
+	reSplashRuntimePrecisionKV    = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_-])(activations|kv(?:_format|\s+cache)?|state(?:_format|\s+format)?|cached(?:_|\s+)states|weights|verify(?:_|\s+)rows)\s*[=:]\s*([A-Za-z0-9][A-Za-z0-9_.-]*)`)
+	reSplashRuntimePrecisionSpace = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_-])(weights|kv\s+cache|cached\s+states|state\s+format|activations|verify\s+rows)\s+([A-Za-z0-9][A-Za-z0-9_.-]*)`)
+	splashCompareKeys             = []string{
 		"kv_format", "state_format", "activations", "weights",
 		"verify_rows", "max_concurrent_requests", "disable_ane",
 	}
@@ -304,24 +305,32 @@ func (*splashDriver) ExtractLogObservedParams(in LogObservedInput) map[string]Ob
 		return out
 	}
 	lastLine := lines[len(lines)-1]
-	for _, m := range reSplashRuntimePrecisionKV.FindAllStringSubmatch(lastLine, -1) {
-		k := strings.ToLower(strings.TrimSpace(m[1]))
-		v := strings.ToLower(strings.TrimSpace(m[2]))
+	apply := func(rawKey, rawVal string) {
+		k := strings.Join(strings.Fields(strings.ToLower(rawKey)), " ")
+		v := strings.TrimRight(strings.ToLower(strings.TrimSpace(rawVal)), ".")
 		if v == "" {
-			continue
+			return
 		}
 		switch k {
-		case "kv", "kv_format":
+		case "kv", "kv_format", "kv cache":
 			out["kv_format"] = ObservedParam{Value: v, Source: "startup_log"}
-		case "state", "state_format":
+		case "state", "state_format", "state format":
 			out["state_format"] = ObservedParam{Value: v, Source: "startup_log"}
+		case "cached_states", "cached states":
+			out["cached_states"] = ObservedParam{Value: v, Source: "startup_log"}
 		case "activations":
 			out["activations"] = ObservedParam{Value: v, Source: "startup_log"}
 		case "weights":
 			out["weights"] = ObservedParam{Value: v, Source: "startup_log"}
-		case "verify_rows":
+		case "verify_rows", "verify rows":
 			out["verify_rows"] = ObservedParam{Value: v, Source: "startup_log"}
 		}
+	}
+	for _, m := range reSplashRuntimePrecisionSpace.FindAllStringSubmatch(lastLine, -1) {
+		apply(m[1], m[2])
+	}
+	for _, m := range reSplashRuntimePrecisionKV.FindAllStringSubmatch(lastLine, -1) {
+		apply(m[1], m[2])
 	}
 	return out
 }

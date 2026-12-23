@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"inferyard/internal/config"
@@ -219,4 +220,45 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 	badExe := stage1
 	badExe.Executable = unrelatedSh
 	assertPreflightCode(t, ValidateLocalStartup(badExe), "local_engine_executable_mismatch")
+
+	// 4. InspectBundledServeRuntimeExec parses stage-2 metadata & safe extra args,
+	// ignores stage-1 launcher argv, and rejects credentials / outside-root --binary.
+	if _, isBundled, err := InspectBundledServeRuntimeExec("splash", wrapper, stage1.Argv); err != nil || isBundled {
+		t.Fatalf("stage1 should not match bundled stage-2 exec: isBundled=%v err=%v", isBundled, err)
+	}
+	richArgv := []string{
+		bundledPy, "-B", "-s", "-P", "-m", "server.server", "/tmp/prepared",
+		"--model", "local/qwen", "--served-model-name", "qwen-alias", "--announce-served-name",
+		"--binary", coreBinRes, "--host", "127.0.0.1", "--port", "48857", "--max-context", "8192",
+		"--no-webui", "--kv-format", "q8_0", "--weights=bf16", "--max-concurrent-requests", "2", "--disable-ane",
+	}
+	info, isBundled, err := InspectBundledServeRuntimeExec("splash", wrapper, richArgv)
+	if err != nil || !isBundled {
+		t.Fatalf("InspectBundledServeRuntimeExec(richArgv) = (%+v, %v, %v)", info, isBundled, err)
+	}
+	wantExtra := []string{"--kv-format", "q8_0", "--weights=bf16", "--max-concurrent-requests", "2", "--disable-ane"}
+	if info.Model != "local/qwen" || info.ServedModelName != "qwen-alias" || !info.HasPort || info.Port != 48857 ||
+		!info.HasMaxContext || info.MaxContext != "8192" || !slices.Equal(info.ExtraArgs, wantExtra) {
+		t.Fatalf("unexpected BundledServeRuntimeInfo: %+v", info)
+	}
+
+	// Stage-2 with embedded credentials must be rejected by both helpers.
+	credStage2 := stage2
+	credStage2.Argv = append(slices.Clone(stage2.Argv), "--api-key", "secret")
+	_, _, credErr := InspectBundledServeRuntimeExec("splash", wrapper, credStage2.Argv)
+	assertPreflightCode(t, credErr, "engine_credentials_forbidden")
+	assertPreflightCode(t, ValidateLocalStartup(credStage2), "engine_credentials_forbidden")
+
+	// Stage-2 with --binary outside runtime root must be rejected.
+	outsideBin := writeTestFile(t, filepath.Join(tmp, "evil", "splash"), []byte("evil"), 0o755)
+	badBinStage2 := stage2
+	badBinStage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", "/tmp/prepared", "--model", "local/qwen", "--binary", outsideBin, "--port", "48857"}
+	_, _, badBinErr := InspectBundledServeRuntimeExec("splash", wrapper, badBinStage2.Argv)
+	assertPreflightCode(t, badBinErr, "local_engine_startup_mismatch")
+	assertPreflightCode(t, ValidateLocalStartup(badBinStage2), "local_engine_startup_mismatch")
+
+	// Stage-2 with mismatched --port must be rejected by ValidateLocalStartup.
+	badPortStage2 := stage2
+	badPortStage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", "/tmp/prepared", "--model", "local/qwen", "--binary", coreBinRes, "--port", "49999"}
+	assertPreflightCode(t, ValidateLocalStartup(badPortStage2), "local_engine_startup_mismatch")
 }

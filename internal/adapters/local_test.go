@@ -348,3 +348,108 @@ func TestSplashProtocolStatusAndMetricsEdgeCases(t *testing.T) {
 		t.Fatal("expected splash /status fallback with ready=false to fail")
 	}
 }
+
+func TestValidateLocalModelsRootAlias(t *testing.T) {
+	splashRealPayload := `{
+		"object": "list",
+		"data": [
+			{"id": "smollm2-gate", "object": "model", "owned_by": "splash", "max_model_len": 2048},
+			{"id": "local/smollm2-gate", "object": "model", "owned_by": "splash", "root": "smollm2-gate", "max_model_len": 2048}
+		]
+	}`
+
+	// 1. Splash primary + root alias passes (and single primary without root still passes).
+	if err := ValidateLocalModels(splashRealPayload, "smollm2-gate", "splash"); err != nil {
+		t.Fatalf("ValidateLocalModels(splash primary+root alias) = %v, want nil", err)
+	}
+	splashSingle := `{"object":"list","data":[{"id":"Qwen/Qwen3-8B:Q4_K_M","object":"model","owned_by":"splash"}]}`
+	if err := ValidateLocalModels(splashSingle, "Qwen/Qwen3-8B:Q4_K_M", "splash"); err != nil {
+		t.Fatalf("ValidateLocalModels(splash single primary) = %v, want nil", err)
+	}
+
+	// 2. Splash failure modes: mismatched root, 2 primary entries, 0 primary entries, wrong primary id, blank alias id.
+	splashFailCases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "mismatched_root",
+			raw: `{
+				"object": "list",
+				"data": [
+					{"id": "smollm2-gate", "object": "model"},
+					{"id": "local/smollm2-gate", "object": "model", "root": "other-model"}
+				]
+			}`,
+		},
+		{
+			name: "two_primary_models",
+			raw: `{
+				"object": "list",
+				"data": [
+					{"id": "smollm2-gate", "object": "model"},
+					{"id": "local/smollm2-gate", "object": "model"}
+				]
+			}`,
+		},
+		{
+			name: "wrong_primary_id",
+			raw: `{
+				"object": "list",
+				"data": [
+					{"id": "other-model", "object": "model"},
+					{"id": "local/smollm2-gate", "object": "model", "root": "smollm2-gate"}
+				]
+			}`,
+		},
+		{
+			name: "only_root_alias_without_primary",
+			raw: `{
+				"object": "list",
+				"data": [
+					{"id": "local/smollm2-gate", "object": "model", "root": "smollm2-gate"}
+				]
+			}`,
+		},
+		{
+			name: "blank_alias_id",
+			raw: `{
+				"object": "list",
+				"data": [
+					{"id": "smollm2-gate", "object": "model"},
+					{"id": "   ", "object": "model", "root": "smollm2-gate"}
+				]
+			}`,
+		},
+	}
+	for _, tc := range splashFailCases {
+		t.Run("splash/"+tc.name, func(t *testing.T) {
+			err := ValidateLocalModels(tc.raw, "smollm2-gate", "splash")
+			var ft *FitTransportError
+			if !errors.As(err, &ft) || ft.Reason != "served_model_unverified" {
+				t.Fatalf("ValidateLocalModels(splash, %s) = %v, want FitTransportError(served_model_unverified)", tc.name, err)
+			}
+		})
+	}
+
+	// 3. Non-alias engines still reject 2-entry /v1/models payloads (even with root).
+	for _, fam := range []string{"llama-cpp", "mlx-lm", "vllm", "omlx"} {
+		t.Run("non_alias/"+fam, func(t *testing.T) {
+			err := ValidateLocalModels(splashRealPayload, "smollm2-gate", fam)
+			var ft *FitTransportError
+			if !errors.As(err, &ft) || ft.Reason != "served_model_unverified" {
+				t.Fatalf("ValidateLocalModels(%s, 2 entries) = %v, want FitTransportError(served_model_unverified)", fam, err)
+			}
+		})
+	}
+
+	// 4. Strata keeps alias_of behavior and rejects root-only 2-entry payloads.
+	strataPayload := `{"data":[{"id":"smollm2-gate"},{"id":"alias-1","alias_of":"smollm2-gate"}]}`
+	if err := ValidateLocalModels(strataPayload, "smollm2-gate", "strata"); err != nil {
+		t.Fatalf("ValidateLocalModels(strata alias_of) = %v, want nil", err)
+	}
+	var ft *FitTransportError
+	if err := ValidateLocalModels(splashRealPayload, "smollm2-gate", "strata"); !errors.As(err, &ft) || ft.Reason != "served_model_unverified" {
+		t.Fatalf("ValidateLocalModels(strata root-only) = %v, want FitTransportError(served_model_unverified)", err)
+	}
+}

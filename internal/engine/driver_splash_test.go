@@ -258,6 +258,43 @@ func TestSplashStartupEvidenceParsing(t *testing.T) {
 			t.Errorf("ExtractLogObservedParams[%q] = %+v, want {%q, startup_log}", k, got, want)
 		}
 	}
+
+	// 4. Real Splash 1.9.1 space-separated Runtime precision startup log line (Apple M5 Pro).
+	realSplashLine := "18:31:11 Runtime precision on GPU family 10 with 16 cores: weights original, as their files store them (--weights), KV cache int8 (--kv-format), cached states int8 (--cached-states), activations bf16 (--activations).\n"
+	realObs := parser.ExtractLogObservedParams(LogObservedInput{RawLog: realSplashLine})
+	wantReal := map[string]string{
+		"weights":       "original",
+		"kv_format":     "int8",
+		"cached_states": "int8",
+		"activations":   "bf16",
+	}
+	if len(realObs) != len(wantReal) {
+		t.Fatalf("ExtractLogObservedParams(real Splash 1.9.1) returned %d keys (%+v), want %d", len(realObs), realObs, len(wantReal))
+	}
+	for k, want := range wantReal {
+		got, ok := realObs[k]
+		if !ok || got.Value != want || got.Source != "startup_log" {
+			t.Errorf("ExtractLogObservedParams(real Splash 1.9.1)[%q] = %+v, want {%q, startup_log}", k, got, want)
+		}
+	}
+
+	// 5. Colon-separated key: val format and trailing period handling.
+	colonObs := parser.ExtractLogObservedParams(LogObservedInput{
+		RawLog: "info: Runtime precision on GPU family 10: weights: original, kv_format: int8, cached_states: int8, state_format: fp16, activations: bf16, verify_rows: 16.\n",
+	})
+	for k, want := range map[string]string{
+		"weights":       "original",
+		"kv_format":     "int8",
+		"cached_states": "int8",
+		"state_format":  "fp16",
+		"activations":   "bf16",
+		"verify_rows":   "16",
+	} {
+		got, ok := colonObs[k]
+		if !ok || got.Value != want || got.Source != "startup_log" {
+			t.Errorf("ExtractLogObservedParams(colon)[%q] = %+v, want {%q, startup_log}", k, got, want)
+		}
+	}
 }
 
 func TestDarwinHardwareGateHelpers(t *testing.T) {

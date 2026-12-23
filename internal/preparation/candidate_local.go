@@ -1,6 +1,7 @@
 package preparation
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -461,6 +462,11 @@ func candAdoptRunningManagedService(bctx *candBatchContext, spec candPreparedLau
 		if rtInst, ok := asMap(bctx.runtime["installation"]); ok && cwd != strVal(rtInst["working_directory"]) {
 			rtInst["working_directory"], bctx.installation["working_directory"] = cwd, cwd
 		}
+		if info, isBundled, err := engines.InspectBundledServeRuntimeExec(bctx.family, strVal(bctx.installation["executable"]), snap.Argv); err != nil {
+			return nil, wrapPrepError(err)
+		} else if isBundled {
+			return candAdoptBundledServeRuntime(bctx, spec, snap, cwd, info)
+		}
 		drv, okDrv := engine.Lookup(bctx.family)
 		lb, okLB := engine.As[engine.LaunchArgBuilder](drv)
 		if !okDrv || !okLB {
@@ -527,6 +533,114 @@ func candAdoptRunningManagedService(bctx *candBatchContext, spec candPreparedLau
 		args: args, cwd: cwd, context: adoptedCtx, served: firstNonEmpty(strings.TrimSpace(strVal(payload["model_name"])), spec.served),
 		fallbackTokenizer: firstNonEmpty(spec.fallbackTokenizer, runningTok), polystrataCfgPath: psCfgPath, polystrataCfgSHA: evidence.SHA256Bytes(rawBytes),
 	}, nil
+}
+
+func candAdoptBundledServeRuntime(
+	bctx *candBatchContext, spec candPreparedLaunch, snap platforms.LiveProcessSnapshot, cwd string, info engines.BundledServeRuntimeInfo,
+) (*candAdoptedService, error) {
+	if info.Port > 0 && bctx.port > 0 && info.Port != bctx.port {
+		return nil, provisioning.NewPrepError("local_engine_startup_mismatch", 2, nil)
+	}
+	adoptedCtx := spec.context
+	if info.HasMaxContext {
+		parsed, pErr := strconv.Atoi(strings.TrimSpace(info.MaxContext))
+		if pErr != nil || parsed <= 0 {
+			return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+		}
+		adoptedCtx = parsed
+	}
+	liveModel := strings.TrimSpace(info.Model)
+	if info.HasModel && liveModel == "" {
+		return nil, provisioning.NewPrepError("local_engine_startup_mismatch", 2, nil)
+	}
+	adoptedServed := firstNonEmpty(strings.TrimSpace(info.ServedModelName), liveModel, spec.served)
+	launch, err := BuildLocalLaunchSpec(LocalLaunchOptions{
+		Installation: bctx.installation,
+		ModelPath:    spec.model,
+		ServedModel:  adoptedServed,
+		ContextSize:  adoptedCtx,
+		Port:         cmp.Or(bctx.port, info.Port),
+		Backend:      spec.backend,
+		System:       bctx.system,
+		Standalone:   true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	rebuiltArgs := append([]string(nil), launch.StartupArgs...)
+	if liveModel != "" {
+		builtModel, hasBuiltModel, mErr := engines.OptionalStartupArgValue(rebuiltArgs, []string{"--model"})
+		if mErr != nil {
+			return nil, wrapPrepError(mErr)
+		}
+		if !hasBuiltModel || builtModel != liveModel {
+			rebuiltArgs = rewriteStartupOption(rebuiltArgs, []string{"--model"}, "--model", liveModel)
+		}
+		if adoptedServed != "" && adoptedServed != liveModel {
+			rebuiltArgs = rewriteStartupOption(rebuiltArgs, []string{"--served-model-name"}, "--served-model-name", adoptedServed)
+			if !slices.Contains(rebuiltArgs, "--announce-served-name") {
+				rebuiltArgs = append(rebuiltArgs, "--announce-served-name")
+			}
+		}
+	}
+	if len(info.ExtraArgs) > 0 {
+		rebuiltArgs = appendNonConflictingBundledExtraArgs(bctx.family, rebuiltArgs, info.ExtraArgs)
+	}
+	if err := engines.ValidateLocalStartup(engines.StartupValidationInput{
+		Family:             bctx.family,
+		ExpectedExecutable: strVal(bctx.installation["executable"]),
+		ExpectedCWD:        cwd,
+		DeclarationCWD:     strVal(bctx.installation["working_directory"]),
+		StartupArgs:        rebuiltArgs,
+		ModelPath:          spec.model,
+		ContextSize:        adoptedCtx,
+		Executable:         snap.Executable,
+		Argv:               snap.Argv,
+		CWD:                snap.CWD,
+		PlatformSystem:     bctx.system,
+	}); err != nil {
+		return nil, wrapPrepError(err)
+	}
+	return &candAdoptedService{
+		args:              rebuiltArgs,
+		cwd:               cwd,
+		context:           adoptedCtx,
+		served:            adoptedServed,
+		fallbackTokenizer: spec.fallbackTokenizer,
+	}, nil
+}
+
+func appendNonConflictingBundledExtraArgs(family string, base, extra []string) []string {
+	var modelFlags []string
+	if drv, ok := engine.Lookup(family); ok {
+		if lb, ok := engine.As[engine.LaunchArgBuilder](drv); ok {
+			modelFlags = lb.ModelOptionFlags()
+		}
+	}
+	existing := make(map[string]bool, len(base))
+	for _, tok := range base {
+		opt, _, _ := strings.Cut(tok, "=")
+		if strings.HasPrefix(opt, "-") && !slices.Contains(modelFlags, opt) {
+			existing[opt] = true
+		}
+	}
+	out := append([]string(nil), base...)
+	for i := 0; i < len(extra); {
+		opt, _, hasEq := strings.Cut(extra[i], "=")
+		if strings.HasPrefix(opt, "-") && existing[opt] {
+			if hasEq {
+				i++
+			} else if i+1 < len(extra) && isValueToken(extra[i+1]) {
+				i += 2
+			} else {
+				i++
+			}
+			continue
+		}
+		out = append(out, extra[i])
+		i++
+	}
+	return out
 }
 
 func candInferLlamaCppBackend(ctx context.Context, args []string, system, exePath string, opts CreateCandidateOptions) string {

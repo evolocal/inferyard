@@ -66,7 +66,9 @@ func ValidateLocalStartup(in StartupValidationInput) error {
 		if in.RejectOMLXRewrittenArgv {
 			return mismatch
 		}
-	} else if isBundledServeRuntimeExec(in) {
+	} else if ok, err := isBundledServeRuntimeExec(in); err != nil {
+		return err
+	} else if ok {
 		// Verified bundled python3 -m server.server exec from the same runtime root.
 	} else {
 		liveComp := comparableStartupArgs(in.Family, in.Argv[1:], in.MaterializedMLX, in.BootstrapPath)
@@ -178,34 +180,78 @@ func bundledServeRuntimeRoot(declared, declaredRes string) string {
 	return ""
 }
 
-func isBundledServeRuntimeExec(in StartupValidationInput) bool {
-	if isDirectoryFamily(in.Family) || isStrataFamily(in.Family) || !usesServeSubcommand(in.Family) || len(in.Argv) < 4 {
-		return false
+// BundledServeRuntimeInfo describes a verified stage-2 bundled runtime process
+// (python3 -m server.server <prepared_dir> --binary <root>/engine/<bin> ...).
+type BundledServeRuntimeInfo struct {
+	RootDir         string
+	BinaryPath      string
+	Model           string
+	HasModel        bool
+	ServedModelName string
+	Port            int
+	HasPort         bool
+	MaxContext      string
+	HasMaxContext   bool
+	ExtraArgs       []string
+}
+
+var (
+	bundledServeSkippedValueFlags = map[string]bool{
+		"--binary":            true,
+		"--host":              true,
+		"--port":              true,
+		"--model":             true,
+		"--served-model-name": true,
+		"--max-context":       true,
 	}
-	declRes, err := evidence.ResolvePath(in.ExpectedExecutable)
+	bundledServeSkippedBoolFlags = map[string]bool{
+		"--announce-served-name": true,
+		"--no-webui":             true,
+	}
+)
+
+// InspectBundledServeRuntimeExec verifies whether argv is a trusted stage-2
+// bundled runtime exec (python3 -m server.server) for family under the same
+// runtime root as expectedExecutable, returning parsed metadata and safe extra
+// tuning arguments. It returns (zero, false, nil) when argv is not a stage-2
+// bundled runtime exec, and a non-nil PreflightError when a stage-2 exec fails
+// credential, binary-root, or flag validation.
+func InspectBundledServeRuntimeExec(family, expectedExecutable string, argv []string) (BundledServeRuntimeInfo, bool, error) {
+	if isDirectoryFamily(family) || isStrataFamily(family) || !usesServeSubcommand(family) || len(argv) < 3 {
+		return BundledServeRuntimeInfo{}, false, nil
+	}
+	declRes, err := evidence.ResolvePath(expectedExecutable)
 	if err != nil {
-		return false
+		return BundledServeRuntimeInfo{}, false, nil
 	}
-	rootDir := bundledServeRuntimeRoot(in.ExpectedExecutable, declRes)
+	rootDir := bundledServeRuntimeRoot(expectedExecutable, declRes)
 	if rootDir == "" {
-		return false
+		return BundledServeRuntimeInfo{}, false, nil
 	}
-	rest := in.Argv[1:]
+	rest := argv[1:]
 	rest = rest[skipPythonFlags(rest):]
 	if len(rest) < 2 || rest[0] != "-m" || rest[1] != "server.server" {
-		return false
+		return BundledServeRuntimeInfo{}, false, nil
 	}
-	det, ok := engine.DetectionOf(in.Family)
+	if err := RejectCredentialArguments(argv[1:]); err != nil {
+		return BundledServeRuntimeInfo{}, false, err
+	}
+	mismatch := &evidence.PreflightError{Code: "local_engine_startup_mismatch"}
+	det, ok := engine.DetectionOf(family)
 	if !ok || len(det.ServeBinaryNames) == 0 {
-		return false
+		return BundledServeRuntimeInfo{}, false, mismatch
 	}
-	obsBin, hasBin, err := OptionalStartupArgValue(rest[2:], []string{"--binary"})
-	if err != nil || !hasBin || obsBin == "" {
-		return false
+	tail := rest[2:]
+	obsBin, hasBin, err := OptionalStartupArgValue(tail, []string{"--binary"})
+	if err != nil {
+		return BundledServeRuntimeInfo{}, false, err
+	}
+	if !hasBin || obsBin == "" || !filepath.IsAbs(obsBin) {
+		return BundledServeRuntimeInfo{}, false, mismatch
 	}
 	obsBinRes, err := evidence.ResolvePath(obsBin)
 	if err != nil {
-		return false
+		return BundledServeRuntimeInfo{}, false, mismatch
 	}
 	binMatch := false
 	for _, name := range det.ServeBinaryNames {
@@ -215,26 +261,99 @@ func isBundledServeRuntimeExec(in StartupValidationInput) bool {
 		}
 	}
 	if !binMatch {
-		return false
+		return BundledServeRuntimeInfo{}, false, mismatch
 	}
-	if obsModel, hasObsM, err := OptionalStartupArgValue(rest[2:], []string{"--model"}); err != nil {
-		return false
-	} else if hasObsM {
-		if declModel, hasDeclM, err := OptionalStartupArgValue(in.StartupArgs, []string{"--model"}); err != nil || (hasDeclM && obsModel != declModel) {
-			return false
+	model, hasModel, err := OptionalStartupArgValue(tail, []string{"--model"})
+	if err != nil {
+		return BundledServeRuntimeInfo{}, false, err
+	}
+	servedModel, _, err := OptionalStartupArgValue(tail, []string{"--served-model-name"})
+	if err != nil {
+		return BundledServeRuntimeInfo{}, false, err
+	}
+	if _, _, err := OptionalStartupArgValue(tail, []string{"--host"}); err != nil {
+		return BundledServeRuntimeInfo{}, false, err
+	}
+	portRaw, hasPort, err := OptionalStartupArgValue(tail, []string{"--port"})
+	if err != nil {
+		return BundledServeRuntimeInfo{}, false, err
+	}
+	port := 0
+	if hasPort {
+		parsedPort, pErr := strconv.Atoi(strings.TrimSpace(portRaw))
+		if pErr != nil || parsedPort < 1 || parsedPort > 65535 {
+			return BundledServeRuntimeInfo{}, false, mismatch
+		}
+		port = parsedPort
+	}
+	maxCtx, hasMaxCtx, err := OptionalStartupArgValue(tail, []string{"--max-context"})
+	if err != nil {
+		return BundledServeRuntimeInfo{}, false, err
+	}
+	return BundledServeRuntimeInfo{
+		RootDir:         rootDir,
+		BinaryPath:      obsBinRes,
+		Model:           model,
+		HasModel:        hasModel,
+		ServedModelName: servedModel,
+		Port:            port,
+		HasPort:         hasPort,
+		MaxContext:      maxCtx,
+		HasMaxContext:   hasMaxCtx,
+		ExtraArgs:       extractBundledServeExtraArgs(tail),
+	}, true, nil
+}
+
+func extractBundledServeExtraArgs(tail []string) []string {
+	start := 0
+	if len(tail) > 0 && !strings.HasPrefix(tail[0], "-") {
+		start = 1
+	}
+	var extra []string
+	for i := start; i < len(tail); {
+		opt, _, hasEq := strings.Cut(tail[i], "=")
+		if bundledServeSkippedValueFlags[opt] {
+			if hasEq {
+				i++
+			} else {
+				i += min(2, len(tail)-i)
+			}
+			continue
+		}
+		if bundledServeSkippedBoolFlags[opt] {
+			i++
+			continue
+		}
+		extra = append(extra, tail[i])
+		i++
+	}
+	return extra
+}
+
+func isBundledServeRuntimeExec(in StartupValidationInput) (bool, error) {
+	info, ok, err := InspectBundledServeRuntimeExec(in.Family, in.ExpectedExecutable, in.Argv)
+	if err != nil || !ok {
+		return false, err
+	}
+	if info.HasModel {
+		if declModel, hasDeclM, err := OptionalStartupArgValue(in.StartupArgs, []string{"--model"}); err != nil || (hasDeclM && info.Model != declModel) {
+			return false, nil
 		}
 	}
-	if obsPort, hasObsP, err := OptionalStartupArgValue(rest[2:], []string{"--port"}); err != nil {
-		return false
-	} else if hasObsP {
-		if declPort, hasDeclP, err := OptionalStartupArgValue(in.StartupArgs, []string{"--port"}); err != nil || (hasDeclP && obsPort != declPort) {
-			return false
+	if info.ServedModelName != "" {
+		if declServed, hasDeclS, err := OptionalStartupArgValue(in.StartupArgs, []string{"--served-model-name"}); err != nil || (hasDeclS && info.ServedModelName != declServed) {
+			return false, nil
 		}
 	}
-	if obsCtx, hasObsCtx, err := OptionalStartupArgValue(rest[2:], []string{"--max-context"}); err != nil || (hasObsCtx && obsCtx != strconv.Itoa(in.ContextSize)) {
-		return false
+	if info.HasPort {
+		if declPort, hasDeclP, err := OptionalStartupArgValue(in.StartupArgs, []string{"--port"}); err != nil || (hasDeclP && strconv.Itoa(info.Port) != declPort) {
+			return false, nil
+		}
 	}
-	return true
+	if info.HasMaxContext && info.MaxContext != strconv.Itoa(in.ContextSize) {
+		return false, nil
+	}
+	return true, nil
 }
 
 func comparableStartupArgs(family string, args []string, materialized *embedded.MLXMaterialized, bootstrapPath string) []string {
