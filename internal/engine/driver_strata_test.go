@@ -2,7 +2,45 @@ package engine
 
 import "testing"
 
-func TestAllEnginesAutoTuneSpecs(t *testing.T) {
+func TestStrataAndPolystrataAutoTuneSpec(t *testing.T) {
+	strataSpec, ok := AutoTuneSpecOf("strata")
+	wantStrata := AutoTuneSpec{
+		Supported:               true,
+		SourceID:                "strata_auto",
+		UsesOverlayConfig:       true,
+		SupportsAllowSmallDiffs: true,
+		SupportsAllowLossy:      false,
+		DefaultPresetName:       "strata-tuned",
+	}
+	if !ok || strataSpec != wantStrata {
+		t.Fatalf("AutoTuneSpecOf(strata) = (%+v, %v), want (%+v, true)", strataSpec, ok, wantStrata)
+	}
+
+	polySpec, ok := AutoTuneSpecOf("polystrata")
+	if !ok || polySpec != (AutoTuneSpec{}) {
+		t.Fatalf("AutoTuneSpecOf(polystrata) = (%+v, %v), want zero AutoTuneSpec", polySpec, ok)
+	}
+	if polyAlias, aliasOK := AutoTuneSpecOf("polystrata-server"); !aliasOK || polyAlias.Supported {
+		t.Fatalf("AutoTuneSpecOf(polystrata-server) = (%+v, %v), want unsupported", polyAlias, aliasOK)
+	}
+
+	if omlxSpec, omlxOK := AutoTuneSpecOf("omlx"); omlxOK || omlxSpec.Supported {
+		t.Fatalf("AutoTuneSpecOf(omlx) = (%+v, %v), want (zero, false)", omlxSpec, omlxOK)
+	}
+	if unkSpec, unkOK := AutoTuneSpecOf("nonexistent-engine"); unkOK || unkSpec.Supported {
+		t.Fatalf("AutoTuneSpecOf(nonexistent) = (%+v, %v), want (zero, false)", unkSpec, unkOK)
+	}
+
+	for _, drv := range All() {
+		spec, _ := AutoTuneSpecOf(drv.ID())
+		if spec.Supported != drv.Capabilities().SupportsNativeAutoTune {
+			t.Errorf("driver %q AutoTuneSpec.Supported (%v) != Capabilities.SupportsNativeAutoTune (%v)",
+				drv.ID(), spec.Supported, drv.Capabilities().SupportsNativeAutoTune)
+		}
+	}
+}
+
+func TestAllDriversAutoTuneSpec(t *testing.T) {
 	wantByEngine := map[string]struct {
 		spec AutoTuneSpec
 		ok   bool

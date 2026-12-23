@@ -1333,6 +1333,7 @@ func parseSSEProbeStream(body io.Reader, tSend time.Time) (decodeTokS, promptTok
 	var completionTokens float64
 	var chunkTokens int
 	var timingsDecode, timingsPrompt float64
+	sawDone := false
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -1347,6 +1348,7 @@ func parseSSEProbeStream(body io.Reader, tSend time.Time) (decodeTokS, promptTok
 			continue
 		}
 		if data == "[DONE]" {
+			sawDone = true
 			tEnd = time.Now()
 			break
 		}
@@ -1355,6 +1357,9 @@ func parseSSEProbeStream(body io.Reader, tSend time.Time) (decodeTokS, promptTok
 		dec.UseNumber()
 		if err := dec.Decode(&doc); err != nil || doc == nil {
 			continue
+		}
+		if errField, hasErr := doc["error"]; hasErr && errField != nil {
+			return 0, 0, fmt.Errorf("SSE stream returned error: %v", errField)
 		}
 		if choices, ok := doc["choices"].([]any); ok && len(choices) > 0 {
 			if ch0, ok := choices[0].(map[string]any); ok {
@@ -1392,6 +1397,9 @@ func parseSSEProbeStream(body io.Reader, tSend time.Time) (decodeTokS, promptTok
 	}
 	if scanErr := scanner.Err(); scanErr != nil {
 		return 0, 0, fmt.Errorf("read SSE stream: %w", scanErr)
+	}
+	if !sawDone {
+		return 0, 0, errors.New("SSE stream ended before [DONE]")
 	}
 	if tEnd.IsZero() {
 		tEnd = time.Now()

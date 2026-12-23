@@ -336,3 +336,100 @@ func TestTuneCLIPlanRunAndOutArtifactForAllEngines(t *testing.T) {
 		})
 	}
 }
+
+func TestTuneCLIClampsContextSizeByTuningSpec(t *testing.T) {
+	const GiB = int64(1024 * 1024 * 1024)
+
+	_, _, mlxInst, mlxModel := makeFakePythonVenvLayout(t, "mlx-lm", "mlx_lm/__init__.py")
+	_, _, llamaInst, llamaModel := makeFakeLlamaCLILayout(t)
+
+	origPlan := cliTunePlanFn
+	origRun := cliTuneRunFn
+	t.Cleanup(func() {
+		cliTunePlanFn = origPlan
+		cliTuneRunFn = origRun
+	})
+
+	cases := []struct {
+		family    string
+		sourceID  string
+		instFile  string
+		modelPath string
+		facts     any
+		wantCtx   int
+	}{
+		{
+			family:    "mlx-lm",
+			sourceID:  "mlx_lm_auto",
+			instFile:  mlxInst,
+			modelPath: mlxModel,
+			facts:     &tuning.MLXModelFacts{ModelPath: mlxModel, ModelName: "Demo-MLX", Arch: "llama", ModelSizeBytes: 5 * GiB, TotalRAMBytes: 32 * GiB},
+			wantCtx:   32768,
+		},
+		{
+			family:    "llama-cpp",
+			sourceID:  "llama_cpp_auto",
+			instFile:  llamaInst,
+			modelPath: llamaModel,
+			facts:     &tuning.LlamaModelFacts{ModelPath: llamaModel, ModelName: "Demo-8B", Arch: "llama", ModelSizeBytes: 5 * GiB, Backend: "cuda", System: "Linux", NumCPU: 12, TotalRAMBytes: 64 * GiB},
+			wantCtx:   65536,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.family, func(t *testing.T) {
+			var capturedPlanCtx, capturedRunCtx int
+			cliTunePlanFn = func(ctx context.Context, req tuning.CLITuneRequest) (tuning.AutoTunePlan, error) {
+				capturedPlanCtx = req.ContextSize
+				req.FactsOverride = tc.facts
+				return tuning.PlanCLITune(ctx, req)
+			}
+			cliTuneRunFn = func(_ context.Context, req tuning.CLITuneRequest, _ func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
+				capturedRunCtx = req.ContextSize
+				return tuning.AutoTuneResult{
+					Outcome:   "no_gain",
+					Supported: true,
+					Overlay:   tuning.AutoTuneOverlay{Source: tc.sourceID},
+				}, nil
+			}
+
+			code, planOut, errOut := captureStdio(t, func() int {
+				return run([]string{
+					"tune", tc.family,
+					"--installation", tc.instFile,
+					"--model", tc.modelPath,
+					"--context", "65536",
+					"--plan", "--json",
+				})
+			})
+			want(t, code == 0, "%s plan json failed: code=%d err=%s out=%s", tc.family, code, errOut, planOut)
+			want(t, capturedPlanCtx == tc.wantCtx, "%s captured plan ContextSize = %d, want %d", tc.family, capturedPlanCtx, tc.wantCtx)
+			planEnv := decodeJSONEnv(t, planOut)
+			planDet, _ := planEnv["details"].(map[string]any)
+			want(t, int(planDet["context_size"].(float64)) == tc.wantCtx, "%s plan JSON context_size = %v, want %d", tc.family, planDet["context_size"], tc.wantCtx)
+
+			outFile := filepath.Join(t.TempDir(), tc.family+"-ctx.json")
+			code, runOut, errOut := captureStdio(t, func() int {
+				return run([]string{
+					"tune", tc.family,
+					"--installation", tc.instFile,
+					"--model", tc.modelPath,
+					"--context", "65536",
+					"--out", outFile,
+					"--json",
+				})
+			})
+			want(t, code == 0, "%s run json failed: code=%d err=%s out=%s", tc.family, code, errOut, runOut)
+			want(t, capturedRunCtx == tc.wantCtx, "%s captured run ContextSize = %d, want %d", tc.family, capturedRunCtx, tc.wantCtx)
+			runEnv := decodeJSONEnv(t, runOut)
+			runDet, _ := runEnv["details"].(map[string]any)
+			want(t, int(runDet["context_size"].(float64)) == tc.wantCtx, "%s run JSON context_size = %v, want %d", tc.family, runDet["context_size"], tc.wantCtx)
+
+			raw, err := os.ReadFile(outFile)
+			noErr(t, err)
+			var artifact map[string]any
+			noErr(t, json.Unmarshal(raw, &artifact))
+			want(t, int(artifact["context_size"].(float64)) == tc.wantCtx, "%s artifact context_size = %v, want %d", tc.family, artifact["context_size"], tc.wantCtx)
+		})
+	}
+}

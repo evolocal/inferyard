@@ -103,6 +103,9 @@ func handleTuneCLI(
 	if ctxSize <= 0 {
 		ctxSize = 8192
 	}
+	if ts, ok := engine.TuningSpecOf(fam); ok && ts.SweepMaxContextSize > 0 && int64(ctxSize) > ts.SweepMaxContextSize {
+		ctxSize = int(ts.SweepMaxContextSize)
+	}
 	servedModel := strings.TrimSuffix(filepath.Base(modelPath), filepath.Ext(modelPath))
 
 	var baseExtraArgs []string

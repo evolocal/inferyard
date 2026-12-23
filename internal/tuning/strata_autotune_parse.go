@@ -34,6 +34,9 @@ var (
 		"KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD",
 		"AUTH", "CREDENTIAL", "COOKIE", "PRIVATE", "BEARER",
 	}
+	strataSafeNonCredentialTokenFlags = map[string]bool{
+		"--max-num-batched-tokens": true,
+	}
 	strataBlockedLoaderEnv = map[string]bool{
 		"DYLD_INSERT_LIBRARIES": true, "DYLD_LIBRARY_PATH": true, "DYLD_FRAMEWORK_PATH": true,
 		"LD_PRELOAD": true, "PYTHONINSPECT": true, "PYTHONSTARTUP": true,
@@ -373,6 +376,9 @@ func isForbiddenStrataFlag(flag string) bool {
 			if strings.Contains(up, "API-KEY") || strings.Contains(up, "API_KEY") || strings.Contains(up, "PRIVATE-KEY") || strings.Contains(up, "ACCESS-KEY") {
 				return true
 			}
+			continue
+		}
+		if w == "TOKEN" && strataSafeNonCredentialTokenFlags[low] {
 			continue
 		}
 		if strings.Contains(up, w) {

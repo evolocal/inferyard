@@ -915,3 +915,189 @@ func TestMergeCLIFlagsAliasesAndNegativeNumbers(t *testing.T) {
 		t.Fatalf("missing --no-mmap: %v", merged)
 	}
 }
+
+func TestSanitizeVLLMTuneOverlayMaxBatchedTokensAndCredentials(t *testing.T) {
+	ov, err := SanitizeVLLMTuneOverlay(AutoTuneOverlay{
+		Source: "vllm_auto",
+		Args: map[string]any{
+			"--max-num-batched-tokens": "8192",
+			"--gpu-memory-utilization": "0.90",
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected --max-num-batched-tokens to be preserved, got error: %v", err)
+	}
+	if ov.Args["--max-num-batched-tokens"] != "8192" {
+		t.Fatalf("--max-num-batched-tokens = %v, want 8192", ov.Args["--max-num-batched-tokens"])
+	}
+
+	for _, credFlag := range []string{"--api-token", "--hf-token", "--token", "--auth-token", "--api-key", "--secret", "--password"} {
+		if _, err := SanitizeVLLMTuneOverlay(AutoTuneOverlay{
+			Source: "vllm_auto",
+			Args:   map[string]any{credFlag: "secret-val"},
+		}); err == nil {
+			t.Errorf("expected SanitizeVLLMTuneOverlay to reject credential flag %q", credFlag)
+		}
+	}
+}
+
+func TestParseSSEProbeStreamRejectsTruncatedAndErrorStreams(t *testing.T) {
+	// 1. Truncated SSE stream (EOF before [DONE]) must be rejected.
+	truncSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"fast\"}}]}\n\n"))
+		_, _ = w.Write([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":32,\"completion_tokens\":8}}\n\n"))
+	}))
+	defer truncSrv.Close()
+
+	if dec, pmt, err := sendOpenAIProbeRequest(context.Background(), truncSrv.Client(), truncSrv.URL, openAIProbeOptions{
+		Model:     "m",
+		Prompt:    "hi",
+		MaxTokens: 16,
+		Stream:    true,
+	}); err == nil || !strings.Contains(err.Error(), "[DONE]") {
+		t.Fatalf("truncated SSE stream: got dec=%v pmt=%v err=%v, want [DONE] error", dec, pmt, err)
+	}
+
+	// 2. SSE stream containing an "error" chunk must be rejected even if [DONE] follows.
+	for _, tc := range []struct {
+		name    string
+		payload string
+	}{
+		{
+			name:    "object_error_before_done",
+			payload: "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: {\"error\":{\"message\":\"OOM\",\"code\":500}}\n\ndata: [DONE]\n\n",
+		},
+		{
+			name:    "string_error",
+			payload: "data: {\"error\":\"backend crashed\"}\n\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte(tc.payload))
+			}))
+			defer errSrv.Close()
+
+			if dec, pmt, err := sendOpenAIProbeRequest(context.Background(), errSrv.Client(), errSrv.URL, openAIProbeOptions{
+				Model:     "m",
+				Prompt:    "hi",
+				MaxTokens: 16,
+				Stream:    true,
+			}); err == nil || !strings.Contains(err.Error(), "error") {
+				t.Fatalf("error SSE stream (%s): got dec=%v pmt=%v err=%v, want error", tc.name, dec, pmt, err)
+			}
+		})
+	}
+
+	// 3. Normal SSE stream ending with [DONE] accurately measures TTFT-derived promptTokS and decodeTokS.
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		time.Sleep(25 * time.Millisecond)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"tok1\"}}]}\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		time.Sleep(50 * time.Millisecond)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"tok2\"}}]}\n\n"))
+		_, _ = w.Write([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":11}}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}))
+	defer okSrv.Close()
+
+	decTokS, pmtTokS, err := sendOpenAIProbeRequest(context.Background(), okSrv.Client(), okSrv.URL, openAIProbeOptions{
+		Model:     "m",
+		Prompt:    "hi",
+		MaxTokens: 16,
+		Stream:    true,
+	})
+	if err != nil {
+		t.Fatalf("normal SSE stream failed: %v", err)
+	}
+	if decTokS <= 0 || decTokS > 500 {
+		t.Fatalf("unexpected decode tok/s for 10 tokens over ~50ms: %v", decTokS)
+	}
+	if pmtTokS <= 0 || pmtTokS > 5000 {
+		t.Fatalf("unexpected prompt tok/s for 50 tokens over ~25ms TTFT: %v", pmtTokS)
+	}
+
+	// 4. End-to-end RunCLITune must NOT accept a truncated or erroring SSE candidate as winner.
+	streamMode := ""
+	candSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		switch streamMode {
+		case "truncated":
+			// Emits 1 token immediately and closes without [DONE].
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return
+		case "error":
+			_, _ = w.Write([]byte("data: {\"error\":{\"message\":\"kv cache crash\"}}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			return
+		case "slower":
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			time.Sleep(45 * time.Millisecond)
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":11}}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		default: // baseline
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			time.Sleep(25 * time.Millisecond)
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":11}}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		}
+	}))
+	defer candSrv.Close()
+
+	facts := MLXModelFacts{ModelPath: "/models/demo-mlx", ModelName: "Demo-MLX", Arch: "llama"}
+	res, err := RunCLITune(context.Background(), CLITuneRequest{
+		Family:        "mlx-lm",
+		ModelPath:     facts.ModelPath,
+		FactsOverride: &facts,
+		Options:       AutoTuneOptions{Mode: "quick", Goal: "speed"},
+		ProbeFn: func(ctx context.Context, _ CLITuneRequest, armName string, _ map[string]any, _ int) (CLITuneProbeResult, error) {
+			switch armName {
+			case "prefill_step_512":
+				streamMode = "truncated"
+			case "prefill_step_2048":
+				streamMode = "error"
+			case "prefill_step_4096":
+				streamMode = "slower"
+			default:
+				streamMode = "baseline"
+			}
+			d, p, pErr := sendOpenAIProbeRequest(ctx, candSrv.Client(), candSrv.URL, openAIProbeOptions{
+				Model:     "demo-mlx",
+				Prompt:    "hi",
+				MaxTokens: 16,
+				Stream:    true,
+			})
+			if pErr != nil {
+				return CLITuneProbeResult{}, pErr
+			}
+			return CLITuneProbeResult{DecodeTokS: d, PromptTokS: p, DecodeSamples: []float64{d}}, nil
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("RunCLITune with broken candidate streams failed: %v", err)
+	}
+	if res.Outcome != "no_gain" || len(res.Overlay.Args) != 0 {
+		t.Fatalf("broken SSE candidate must not win: outcome=%q overlay=%+v", res.Outcome, res.Overlay)
+	}
+}
