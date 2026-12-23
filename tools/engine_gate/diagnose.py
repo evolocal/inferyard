@@ -58,6 +58,12 @@ _FIXTURE_HINTS: tuple[str, ...] = (
     "requires a model fixture", "requires a .ninfer model fixture", "path does not exist",
     "inferred model fixture missing", "no space left on device", "disk_full",
     "polystrata_gguf_architecture_unsupported",
+    "polystrata_disk_insufficient",
+    "polystrata_nvidia_driver_too_old",
+    "polystrata_nvidia_driver_unverified",
+    "polystrata_build_tools_missing",
+    "polystrata_macos_too_old",
+    "polystrata_xcode_clt_missing",
 )
 _CHECKSUM_HINTS: tuple[str, ...] = (
     "checksum", "sha256", "engine_checksum_mismatch", "engine_acquire_incomplete",

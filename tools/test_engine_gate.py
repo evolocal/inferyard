@@ -336,13 +336,22 @@ class TestContractExecution(unittest.TestCase):
             fake_model.write_bytes(b"GGUF")
             opts = ContractOptions(inferyard_bin=fake_cli, cache_dir=root / "cache", health_timeout_s=15.0, inference_timeout_s=15.0)
 
+            seen_work_dirs: list[Path] = []
+            def _capture_launch(_p: EnginePlan, exe: Path, _ed: Path, mdl: Path, port: int, wd: Path) -> LaunchSpec:
+                seen_work_dirs.append(wd)
+                return LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl)
+
             res = run_engine_contract(
                 catalog, plan, host, opts,
                 model_resolver=lambda _p, _c, _b, _e: fake_model,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl),
+                launch_builder=_capture_launch,
             )
             self.assertEqual(res.status, STATUS_PASS, res.reason)
             self.assertEqual(res.exit_code, EXIT_PASS)
+            self.assertEqual(len(seen_work_dirs), 1)
+            self.assertTrue(seen_work_dirs[0].is_relative_to(root / "cache" / "w"))
+            self.assertFalse(seen_work_dirs[0].exists())
+            self.assertEqual(list((root / "cache" / "w").iterdir()), [])
             assert res.attestation is not None
             for stage in REQUIRED_STAGES:
                 self.assertEqual(res.attestation.stages.get(stage), STATUS_PASS)
@@ -522,9 +531,23 @@ class TestDiscoverAndPromote(unittest.TestCase):
         from engine_gate.engines import GGUF_MODEL_FILENAME, resolve_model_fixture
         with tempfile.TemporaryDirectory() as tmp:
             root, cache = Path(tmp), Path(tmp) / "cache"
-            with patch.dict("os.environ", {"LODY_GIT_CRED_CONTEXT_FILE": "/tmp/ctx", "UNRELATED_SECRET": "drop"}, clear=False):
+            with patch.dict(
+                "os.environ",
+                {
+                    "LODY_GIT_CRED_CONTEXT_FILE": "/tmp/ctx",
+                    "PROGRAMFILES": "C:\\Program Files",
+                    "PROGRAMDATA": "C:\\ProgramData",
+                    "SYSTEMDRIVE": "C:",
+                    "UNRELATED_SECRET": "drop",
+                },
+                clear=False,
+            ):
                 env = isolated_env(root / "work", cache_dir=cache)
             self.assertEqual((env.get("LODY_GIT_CRED_CONTEXT_FILE"), "UNRELATED_SECRET" in env, env["HOME"]), ("/tmp/ctx", False, str(root / "work" / "home")))
+            self.assertEqual((env.get("PROGRAMFILES"), env.get("PROGRAMDATA"), env.get("SYSTEMDRIVE")), ("C:\\Program Files", "C:\\ProgramData", "C:"))
+            expected_tmp = str(root / "work" / "tmp")
+            self.assertEqual((env.get("TMPDIR"), env.get("TEMP"), env.get("TMP")), (expected_tmp, expected_tmp, expected_tmp))
+            self.assertTrue((root / "work" / "tmp").is_dir())
             (cache / "gguf").mkdir(parents=True, exist_ok=True)
             (cache / "gguf" / GGUF_MODEL_FILENAME).write_bytes(b"GGUF")
             mac_plans, _ = plan_track_runs(self.base_catalog, _host("darwin", "arm64", metal=True), tracks=("strata", "polystrata", "omlx"))
@@ -1552,10 +1575,13 @@ class TestAutoTuneStage(unittest.TestCase):
         from engine_gate import runner
         from engine_gate.diagnose import (
             ACTION_AUTO_HEAL,
+            ACTION_FIX_ENV_FIXTURE,
             ACTION_RETRY_TRANSIENT,
             CLASS_AUTO_TUNE,
             CLASS_CLI_OR_STARTUP,
+            CLASS_DEPENDENCY_CONFLICT,
             CLASS_INFRA_TRANSIENT,
+            CLASS_MISSING_FIXTURE,
             classify_failure,
             suspect_files_for,
         )
@@ -1608,6 +1634,14 @@ class TestAutoTuneStage(unittest.TestCase):
         self.assertEqual(
             classify_failure("auto_tune", "auto_tune: CLI command 'inferyard tune llama-cpp' timed out after 300.0s"),
             (CLASS_INFRA_TRANSIENT, ACTION_RETRY_TRANSIENT),
+        )
+        self.assertEqual(
+            classify_failure("prepare", "prepare: PolyStrata preparation failed: polystrata_nvidia_driver_too_old"),
+            (CLASS_MISSING_FIXTURE, ACTION_FIX_ENV_FIXTURE),
+        )
+        self.assertEqual(
+            classify_failure("prepare", "prepare: PolyStrata preparation failed: polystrata_nvidia_gpu_missing"),
+            (CLASS_DEPENDENCY_CONFLICT, ACTION_AUTO_HEAL),
         )
         suspects = suspect_files_for("llama-cpp", "auto_tune")
         self.assertIn("internal/tuning/", suspects)

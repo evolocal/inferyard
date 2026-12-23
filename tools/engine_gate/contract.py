@@ -142,7 +142,14 @@ def _run_engine_contract_once(
 ) -> EngineRunResult:
     """Execute a single isolated 5-stage contract attempt."""
     total_started = time.perf_counter()
-    work_dir = Path(tempfile.mkdtemp(prefix=f"inferyard-gate-{plan.track}-{format_target_slug(plan.target)}-"))
+    work_parent = options.cache_dir / "w"
+    work_parent.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(
+        tempfile.mkdtemp(
+            prefix=f"inferyard-gate-{plan.track}-{format_target_slug(plan.target)}-",
+            dir=work_parent,
+        )
+    )
     engine_dir, data_dir, log_path = work_dir / "engine", work_dir / "data", work_dir / "server.log"
     iso_env = isolated_env(work_dir, cache_dir=options.cache_dir)
     stages: list[StageOutcome] = []
