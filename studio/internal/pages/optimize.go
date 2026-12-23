@@ -121,6 +121,9 @@ func (s *viewState) openOptimizePage(engineName, modelName string, preferParams 
 	}
 	s.autoSelectOptimizeEngineModel(engineName, modelName)
 	s.applyOptimizePreferredMode(preferParams)
+	if s.strataTune != nil && engineSupportsNativeAutoTune(s.serviceParamsEngineFamily(s.engine)) {
+		s.strataTune.useManualSweep = false
+	}
 	s.navigateTo("optimize", "")
 }
 

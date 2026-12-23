@@ -94,3 +94,30 @@ func TestDeepLinkLaunchStrataOverlayAndDrawerClear(t *testing.T) {
 		t.Fatalf("expected untuned Strata deep link to keep empty Source and --prefill=4096, got %+v", plain)
 	}
 }
+
+func TestDeepLinkLaunchSplashHydratesDrawerControlsNotStrataOverlay(t *testing.T) {
+	s := newRegistryState("overview",
+		[]core.EngineAsset{{Name: "Splash · 1.9.1", Family: "splash", Backend: "metal", Path: "/engines/splash-1.9.1/splash"}},
+		[]core.ModelAsset{{Name: "Qwen3-8B-Q4_K_M.gguf", Format: "gguf", Available: true, Path: "/models/Qwen3-8B-Q4_K_M.gguf"}},
+	)
+	s.handleLaunchDeepLink("inferyard://launch?artifact_id=Qwen3-8B-Q4_K_M.gguf&engine=splash&context_size=16384&arg=--kv-format&arg=bf16&arg=--state-format&arg=bf16&arg=--disable-ane&arg=--ple-memory&arg=off&tune_source=splash_auto&tune_class=placement&tune_mode=quick")
+	if s.selected != "services" || !s.serviceParams.open {
+		t.Fatalf("expected services page with params drawer open, got page=%q open=%v", s.selected, s.serviceParams.open)
+	}
+	if s.serviceParams.strataTuning != nil {
+		t.Fatalf("expected Splash deep link NOT to populate strataTuning overlay, got %+v", s.serviceParams.strataTuning)
+	}
+	if s.serviceParams.engine != "Splash · 1.9.1" || s.serviceParams.model != "Qwen3-8B-Q4_K_M.gguf" {
+		t.Fatalf("unexpected prefilled Splash engine/model: engine=%q model=%q", s.serviceParams.engine, s.serviceParams.model)
+	}
+	if s.serviceParams.contextPreset != "16384" && s.serviceParams.customContext != "16384" {
+		t.Fatalf("unexpected prefilled context: preset=%q custom=%q", s.serviceParams.contextPreset, s.serviceParams.customContext)
+	}
+	if s.serviceParams.splashKVFormat != "bf16" || s.serviceParams.splashStateFormat != "bf16" || !s.serviceParams.splashDisableANE {
+		t.Fatalf("expected Splash drawer controls hydrated from ExtraArgs, got kv=%q state=%q disableANE=%v",
+			s.serviceParams.splashKVFormat, s.serviceParams.splashStateFormat, s.serviceParams.splashDisableANE)
+	}
+	if s.serviceParams.extraArgsText != "--ple-memory off" {
+		t.Fatalf("expected non-drawer Splash flag preserved in extraArgsText, got %q", s.serviceParams.extraArgsText)
+	}
+}

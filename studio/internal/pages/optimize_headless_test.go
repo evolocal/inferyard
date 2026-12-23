@@ -31,7 +31,7 @@ func TestOptimizePageProminentEntriesHeadless(t *testing.T) {
 		t3Assert(t, s.selected == "optimize", "expected sidebar click to navigate to optimize, got %q", s.selected)
 
 		ttPage := t3Render(t, func() { s.optimizeView() }, 1200, 1000)
-		requireTexts(t, ttPage, tr("sweep.page.subtitle"), "Keep more KV in GPU", tr("sweep.strata.action.start"))
+		requireTexts(t, ttPage, tr("sweep.page.subtitle"), "Keep more KV in GPU", trf("sweep.strata.action.start", "engine", "Strata"))
 		t3Assert(t, s.engine == eng.Name && s.model == mod.Name && s.sweepState().mode == sweepModeParams,
 			"expected auto-selection of Strata engine/model in params mode, got eng=%q mod=%q mode=%q", s.engine, s.model, s.sweepState().mode)
 	})
@@ -54,12 +54,31 @@ func TestOptimizePageProminentEntriesHeadless(t *testing.T) {
 		s.selected, s.uiWorkspace = "services", workspaceInference
 		s.openServiceParamsDrawerForModelEngine(mod, eng.Name)
 		ttDrawer := t3Render(t, func() { s.serviceParamsDrawer() }, 1200, 960)
-		requireTexts(t, ttDrawer, tr("sweep.entry.params_drawer_strata"))
-		click(t, ttDrawer, tr("sweep.entry.params_drawer_strata"))
+		strataCTA := trf("sweep.entry.params_drawer_strata", "engine", "Strata")
+		requireTexts(t, ttDrawer, strataCTA)
+		click(t, ttDrawer, strataCTA)
 		bumpTestTester(ttDrawer)
 		settleFrames(ttDrawer)
 		t3Assert(t, s.selected == "optimize" && !s.serviceParams.open && s.engine == eng.Name && s.model == mod.Name,
 			"services drawer optimize click failed: page=%q drawerOpen=%v eng=%q mod=%q", s.selected, s.serviceParams.open, s.engine, s.model)
+
+		// Services Params drawer for Splash exposes Splash Auto-Tune shortcut and lands on Splash Auto-Tune (not Manual Sweep).
+		splashEng := core.EngineAsset{Name: "Splash · 1.9.1", Family: "splash", Backend: "metal", Path: "/engines/splash-1.9.1/splash"}
+		ggufMod := core.ModelAsset{Name: "Qwen3-8B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(5 << 30)), ContextLength: ptr(int64(32768)), Path: "/models/Qwen3-8B-Q4_K_M.gguf"}
+		sSplash := t3SweepState(splashEng, ggufMod)
+		sSplash.ready.Workspace.Initialized = true
+		sSplash.strataTuneState().useManualSweep = true
+		sSplash.selected, sSplash.uiWorkspace = "services", workspaceInference
+		sSplash.openServiceParamsDrawerForModelEngine(ggufMod, splashEng.Name)
+		ttSplashDrawer := t3Render(t, func() { sSplash.serviceParamsDrawer() }, 1200, 960)
+		splashCTA := trf("sweep.entry.params_drawer_strata", "engine", "Splash")
+		requireTexts(t, ttSplashDrawer, splashCTA)
+		click(t, ttSplashDrawer, splashCTA)
+		bumpTestTester(ttSplashDrawer)
+		settleFrames(ttSplashDrawer)
+		t3Assert(t, sSplash.selected == "optimize" && !sSplash.serviceParams.open && sSplash.engine == splashEng.Name && sSplash.model == ggufMod.Name && !sSplash.strataTuneState().useManualSweep,
+			"services drawer splash optimize click failed: page=%q open=%v eng=%q mod=%q manual=%v",
+			sSplash.selected, sSplash.serviceParams.open, sSplash.engine, sSplash.model, sSplash.strataTuneState().useManualSweep)
 	})
 
 	t.Run("leaderboard_and_benchmarks_empty_entries_and_live_workspace_dot", func(t *testing.T) {

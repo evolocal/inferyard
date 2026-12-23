@@ -142,7 +142,8 @@ func (v *viewState) renderStrataAutoTuneProgressCard(job *core.StrataAutoTuneJob
 	t, clr, in, rel := swpTok()
 	actSc := design.StateScale(swpSA)
 	isBench := job.State == core.StrataTuneStateBenchmarking
-	title := tr(pick(isBench, "sweep.strata.progress.benchmarking", "sweep.strata.progress.title"))
+	engDisplay := autoTuneEngineDisplayName(v.autoTuneJobFamily(job, v.engine))
+	title := pick(isBench, tr("sweep.strata.progress.benchmarking"), trf("sweep.strata.progress.title", "engine", engDisplay))
 	frac := -1.0
 	if !isBench && job.Progress.Step > 0 && job.Progress.TotalSteps > 0 {
 		frac = min(1.0, float64(job.Progress.Step)/float64(job.Progress.TotalSteps))
@@ -190,9 +191,9 @@ func (v *viewState) renderStrataAutoTuneProgressCard(job *core.StrataAutoTuneJob
 	})
 }
 
-func strataTuneOutcomeHeadline(res *tuning.StrataTuneResult) string {
+func strataTuneOutcomeHeadline(res *tuning.StrataTuneResult, engDisplay string) string {
 	if res == nil {
-		return tr("sweep.strata.result.title")
+		return trf("sweep.strata.result.title", "engine", engDisplay)
 	}
 	if core.IsStrataTuneDefaultConfirmed(res.Outcome) {
 		return tr("sweep.strata.result.default_confirmed")
@@ -221,12 +222,15 @@ func humanizeStrataErr(raw string) string {
 func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) {
 	st := v.strataTuneState()
 	t, clr, in, rel := swpTok()
+	jobFam := v.autoTuneJobFamily(job, v.engine)
+	engDisplay := autoTuneEngineDisplayName(jobFam)
+	defPreset := autoTuneDefaultPresetName(jobFam)
 	switch {
 	case job.State == core.StrataTuneStateCancelled:
-		noticeBanner(noticeBannerOptions{Key: "strata-res-cancelled", Kind: swpSN, Size: bannerCompact, NoTransition: true, Message: tr("sweep.strata.result.cancelled")})
+		noticeBanner(noticeBannerOptions{Key: "strata-res-cancelled", Kind: swpSN, Size: bannerCompact, NoTransition: true, Message: trf("sweep.strata.result.cancelled", "engine", engDisplay)})
 		return
 	case job.State == core.StrataTuneStateFailed && job.Result == nil:
-		noticeBanner(noticeBannerOptions{Key: "strata-res-failed", Kind: swpSD, Size: bannerCompact, NoTransition: true, Message: trf("sweep.strata.result.failed", "error", cmp.Or(humanizeStrataErr(job.Error), "unknown error"))})
+		noticeBanner(noticeBannerOptions{Key: "strata-res-failed", Kind: swpSD, Size: bannerCompact, NoTransition: true, Message: trf("sweep.strata.result.failed", "engine", engDisplay, "error", cmp.Or(humanizeStrataErr(job.Error), "unknown error"))})
 		return
 	case job.Result != nil && (!job.Result.Supported || job.Result.Outcome == "unsupported"):
 		noticeBanner(noticeBannerOptions{Key: "strata-res-unsupported", Kind: swpSI, Size: bannerCompact, NoTransition: true, Title: tr("sweep.strata.result.unsupported"), Message: job.Result.Message})
@@ -240,7 +244,7 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 	cardEl.Children(func() {
 		hWrap(rel.Tight, func() {
 			svgGlyph(remixicon.CircleCheck, 15, semanticAccentColor(okSc))
-			swpTxt(strataTuneOutcomeHeadline(res), t.Type.Section, 600, okSc.Fg, true, s.Grow(1), s.MinWidth(180))
+			swpTxt(strataTuneOutcomeHeadline(res, engDisplay), t.Type.Section, 600, okSc.Fg, true, s.Grow(1), s.MinWidth(180))
 			renderStrataAnswerClassBadge(res.AnswerClass)
 		}).Style(s.Padding(in.NestedX, in.Surface), s.Background(okSc.SubtleBg))
 		ui.Box().Style(swpWFill, s.Height(1), s.Background(okSc.Border.Alpha(.55)))
@@ -283,7 +287,7 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 				tactileLabeledButton(labeledActionSecondary, remixicon.FolderPlus, tr("sweep.action.save_preset")).Key("strata-res-save-toggle").OnClick(v.withNotify(func() {
 					st.saveOpen = !st.saveOpen
 					if st.saveOpen && swpTrim(st.saveNameDraft) == "" {
-						st.saveNameDraft = "strata-tuned"
+						st.saveNameDraft = defPreset
 					}
 					st.saveConfirmOW, st.saveError = false, ""
 				}))
@@ -295,7 +299,7 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 					draftSig := bindSignal(&st.saveNameDraft, false, func(string) { st.saveConfirmOW, st.saveError = false, "" })
 					validatedField(validatedFieldOptions{
 						Label: tr("common.preset_name"), Error: st.saveError,
-						Input: func() { studioTextBox(&st.saveNameDraft, design.TextBoxOptions{Placeholder: "strata-tuned"}).Style(swpWFill) },
+						Input: func() { studioTextBox(&st.saveNameDraft, design.TextBoxOptions{Placeholder: defPreset}).Style(swpWFill) },
 					})
 					if st.saveConfirmOW {
 						noticeBanner(noticeBannerOptions{

@@ -209,7 +209,7 @@ var sweepFamilyAxesTable = map[string][]RunParamField{
 	"vllm":      {SweepAxisContextSize, RunParamGPUMemoryUtil, RunParamKVCacheDtype},
 	"mlx-lm":    {SweepAxisContextSize, RunParamMLXKVBits, RunParamMLXKVGroupSize, RunParamMLXQuantizedKVStart, RunParamMLXPrefillStepSize, RunParamMLXMaxKVSize},
 	"omlx":      {SweepAxisContextSize, RunParamOMLXMaxConc, RunParamOMLXMemGuard},
-	"splash":    {SweepAxisContextSize, RunParamSplashKVFormat, RunParamSplashWeights, RunParamSplashActivations, RunParamSplashMaxConc},
+	"splash":    {SweepAxisContextSize, RunParamSplashKVFormat, RunParamSplashStateFormat, RunParamSplashWeights, RunParamSplashActivations, RunParamSplashVerifyRows, RunParamSplashMaxConc, RunParamSplashDisableANE},
 }
 
 func SweepAxesForFamily(family string) []RunParamField {
@@ -243,7 +243,7 @@ func ValidSweepValue(field RunParamField, v string) bool {
 		return inRange(1, 128)
 	case RunParamSplashMaxConc:
 		return inRange(1, 64)
-	case RunParamFlashAttn:
+	case RunParamFlashAttn, RunParamSplashDisableANE:
 		return v == "on" || v == "off"
 	case RunParamKVCacheType:
 		return v == "f16" || v == "q8_0" || v == "q4_0"
@@ -2172,7 +2172,11 @@ func (t nodeSweepTarget) LogTail(serviceID string) []string {
 func (t nodeSweepTarget) StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, bundle, reasoning string) (string, *ApiError) {
 	b := cmp.Or(strings.TrimSpace(bundle), SweepBundle)
 	if t.local() {
-		cands, err := t.s.PrepareLocalCandidates(ctx, LocalCandidateRequest{ModelName: req.Model, EngineName: req.Engine, Bundles: []string{b}, ServicePID: svc.Pid, Endpoint: svc.Endpoint, ReasoningMode: reasoning})
+		cands, err := t.s.PrepareLocalCandidates(ctx, LocalCandidateRequest{
+			ModelName: req.Model, EngineName: req.Engine, Bundles: []string{b},
+			ServicePID: svc.Pid, Endpoint: svc.Endpoint, ReasoningMode: reasoning,
+			ExtraArgs: slices.Clone(req.ExtraArgs), AutoTune: cloneStrataTuneOverlay(req.AutoTune),
+		})
 		if err != nil {
 			return "", err
 		}

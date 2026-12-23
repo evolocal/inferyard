@@ -41,9 +41,9 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 			return tuning.StrataTunePlan{Supported: false, UnsupportedReason: "Hy4-Flash needs no tuning on this device"}, nil
 		}
 		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1200)
-		requireTexts(t, tt, tr("sweep.strata.section.options"), tr("sweep.strata.plan.ineligible"), "Hy4-Flash needs no tuning on this device")
-		requireNoTexts(t, tt, tr("sweep.block.engine_unsupported"))
-		startBtn := requireRole(t, tt, ui.RoleButton, tr("sweep.strata.action.start"))
+		requireTexts(t, tt, trf("sweep.strata.section.options", "engine", "Strata"), tr("sweep.strata.plan.ineligible"), "Hy4-Flash needs no tuning on this device")
+		requireNoTexts(t, tt, tr("sweep.block.engine_unsupported"), tr("sweep.strata.allow_lossy"), tr("sweep.autotune.toggle.manual"))
+		startBtn := requireRole(t, tt, ui.RoleButton, trf("sweep.strata.action.start", "engine", "Strata"))
 		t3Assert(t, startBtn.Disabled, "expected Start Strata Auto-Tune to be disabled when plan is ineligible")
 	})
 
@@ -71,7 +71,7 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		}
 		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1400)
 		requireTexts(t, tt, trf("sweep.strata.plan.summary_eta", "count", 2, "minutes", "12"), "kv_grow", "prefill_8k · Placement", trf("sweep.strata.plan.skipped", "count", 1))
-		startBtn := requireRole(t, tt, ui.RoleButton, tr("sweep.strata.action.start"))
+		startBtn := requireRole(t, tt, ui.RoleButton, trf("sweep.strata.action.start", "engine", "Strata"))
 		t3Assert(t, !startBtn.Disabled, "expected Start Strata Auto-Tune to be enabled for eligible plan")
 
 		// Expand Skipped fold and verify reason appears.
@@ -81,11 +81,11 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		requireTexts(t, tt, "kv_q8: requires allow-small-differences")
 
 		// Clicking Start launches the job and transitions to running state.
-		click(t, tt, tr("sweep.strata.action.start"))
+		click(t, tt, trf("sweep.strata.action.start", "engine", "Strata"))
 		bumpTestTester(tt)
 		settleFrames(tt)
 		t3Assert(t, startedReq != nil && startedReq.AutoBenchmark, "expected StartStrataAutoTune with AutoBenchmark=true by default")
-		requireTexts(t, tt, tr("sweep.strata.progress.title"), trf("sweep.strata.progress.step", "step", 1, "total", 4), "measuring baseline")
+		requireTexts(t, tt, trf("sweep.strata.progress.title", "engine", "Strata"), trf("sweep.strata.progress.step", "step", 1, "total", 4), "measuring baseline")
 	})
 
 	t.Run("running_progress_shows_eta_best_gain_and_cancel_works", func(t *testing.T) {
@@ -109,7 +109,7 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		}
 		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1200)
 		requireTexts(t, tt,
-			tr("sweep.strata.progress.title"),
+			trf("sweep.strata.progress.title", "engine", "Strata"),
 			trf("sweep.strata.progress.step", "step", 2, "total", 5),
 			trf("sweep.strata.progress.best_gain", "gain", "+9.4%"),
 			trf("sweep.strata.progress.eta", "minutes", 7),
@@ -119,7 +119,7 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		bumpTestTester(tt)
 		settleFrames(tt)
 		t3Assert(t, cancelledID == "job-run", "expected CancelStrataAutoTune called with job-run, got %q", cancelledID)
-		requireTexts(t, tt, tr("sweep.strata.result.cancelled"))
+		requireTexts(t, tt, trf("sweep.strata.result.cancelled", "engine", "Strata"))
 	})
 
 	t.Run("completed_result_exact_and_placement_save_benchmark_launch_and_share", func(t *testing.T) {
@@ -256,7 +256,160 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		}
 		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1400)
 		requireTexts(t, tt, trf("sweep.strata.plan.summary_defaults_eta", "minutes", "2"))
-		t3Assert(t, !requireRole(t, tt, ui.RoleButton, tr("sweep.strata.action.start")).Disabled,
+		t3Assert(t, !requireRole(t, tt, ui.RoleButton, trf("sweep.strata.action.start", "engine", "Strata")).Disabled,
 			"expected Start button enabled when Metal plan is supported even with empty try list")
+	})
+}
+
+func newSplashSweepTestState(t *testing.T) (*viewState, core.EngineAsset, core.ModelAsset) {
+	t.Helper()
+	t.Cleanup(core.SetTestHostDarwinHardware(func() (string, string) { return "26.4", "Apple M4 Pro" }))
+	eng := core.EngineAsset{Name: "Splash · 1.9.1", Family: "splash", Backend: "metal", Path: "/engines/splash-1.9.1/splash"}
+	mod := core.ModelAsset{Name: "Qwen3-8B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(5 << 30)), ContextLength: ptr(int64(32768)), Path: "/models/Qwen3-8B-Q4_K_M.gguf"}
+	s := t3SweepState(eng, mod)
+	s.ready.Workspace.Initialized = true
+	s.progress = &inferyard.WorkspaceProgress{}
+	return s, eng, mod
+}
+
+func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+
+	t.Run("plan_allow_lossy_toggle_manual_sweep_and_result_scoping", func(t *testing.T) {
+		s, eng, mod := newSplashSweepTestState(t)
+		est := 5.0
+		var seenAllowLossy []bool
+		var startedReq *core.StrataAutoTuneRequest
+
+		// Finished Strata job must NOT leak into Splash's Auto-Tune panel.
+		strataGain := 11.0
+		st := s.strataTuneState()
+		st.job = &core.StrataAutoTuneJob{
+			ID: "old-strata", Family: "strata", Engine: "strata-v0.2.40", Model: "Qwen4-35B-A3B", State: core.StrataTuneStateDone,
+			Result: &tuning.AutoTuneResult{Outcome: "tuned", Supported: true, GainPct: &strataGain, AnswerClass: "exact"},
+		}
+		st.planFn = func(_ context.Context, _, _ string, _ int64, opts tuning.AutoTuneOptions) (tuning.AutoTunePlan, *core.ApiError) {
+			seenAllowLossy = append(seenAllowLossy, opts.AllowLossy)
+			arms := []tuning.AutoTunePlanArm{{Name: "kv_bf16", Knob: "--kv-format", Value: "bf16", AnswerClass: "exact"}}
+			if opts.AllowLossy {
+				arms = append(arms, tuning.AutoTunePlanArm{Name: "weights_auto", Knob: "--weights", Value: "auto", AnswerClass: "quality"})
+			}
+			return tuning.AutoTunePlan{Supported: true, Mode: opts.Mode, Use: opts.Use, Goal: opts.Goal, EstimatedMinutes: &est, Try: arms}, nil
+		}
+		st.startFn = func(_ context.Context, req core.StrataAutoTuneRequest) (core.StrataAutoTuneJob, *core.ApiError) {
+			cp := req
+			startedReq = &cp
+			return core.StrataAutoTuneJob{
+				ID: "splash-job-1", Family: "splash", State: core.StrataTuneStateRunning, Engine: req.Engine, Model: req.Model, ContextSize: req.ContextSize,
+				Progress: tuning.AutoTuneProgress{Step: 1, TotalSteps: 3, Message: "measuring baseline"},
+			}, nil
+		}
+
+		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1600)
+		requireTexts(t, tt,
+			tr("sweep.autotune.toggle.auto"), tr("sweep.autotune.toggle.manual"),
+			trf("sweep.strata.section.options", "engine", "Splash"),
+			tr("sweep.strata.allow_lossy"),
+			trf("sweep.strata.action.start", "engine", "Splash"),
+			"kv_bf16",
+		)
+		requireNoTexts(t, tt, "+11.0% faster")
+
+		// Toggling "Allow quantized tuning" re-runs plan with AllowLossy=true.
+		click(t, tt, tr("sweep.strata.allow_lossy"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, len(seenAllowLossy) >= 2 && !seenAllowLossy[0] && seenAllowLossy[len(seenAllowLossy)-1],
+			"expected toggling allow_lossy to re-plan with AllowLossy=true, got %v", seenAllowLossy)
+		requireTexts(t, tt, "weights_auto · Lossy")
+
+		// Switching to Manual Sweep shows Splash's manual axes including the 3 newly added axes.
+		click(t, tt, tr("sweep.autotune.toggle.manual"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, st.useManualSweep, "expected useManualSweep=true after clicking Manual Sweep")
+		requireTexts(t, tt,
+			tr("sweep.axis.splash_kv_format"),
+			tr("sweep.axis.splash_state_format"),
+			tr("sweep.axis.splash_verify_rows"),
+			tr("sweep.axis.splash_disable_ane"),
+		)
+
+		// Switching back to Auto-Tune restores Splash Auto-Tune and Start passes AllowLossy=true.
+		click(t, tt, tr("sweep.autotune.toggle.auto"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, !st.useManualSweep, "expected useManualSweep=false after clicking Auto-Tune")
+		click(t, tt, trf("sweep.strata.action.start", "engine", "Splash"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, startedReq != nil && startedReq.AllowLossy && startedReq.Options.AllowLossy,
+			"expected Splash StartStrataAutoTune with AllowLossy=true, got %+v", startedReq)
+		requireTexts(t, tt, trf("sweep.strata.progress.title", "engine", "Splash"))
+		// While running, the Manual Sweep toggle is hidden.
+		requireNoTexts(t, tt, tr("sweep.autotune.toggle.manual"))
+
+		// Completed Splash result card: Save Preset defaults to "splash-tuned" with ExtraArgs, and Launch Service hydrates Splash drawer controls!
+		gain, baseTok, tunedTok := 16.4, 40.0, 46.56
+		runDir := makeSealedRunDirForShareTest(t)
+		st.job = &core.StrataAutoTuneJob{
+			ID: "splash-done", Family: "splash", State: core.StrataTuneStateDone, Engine: eng.Name, Model: mod.Name, ContextSize: 16384,
+			RunID: "run-splash-1", RunPath: runDir, ReportPath: filepath.Join(runDir, "studio.json"),
+			Metrics: &core.ReportCompareMetrics{
+				Passed: ptr(int64(110)), Valid: ptr(int64(120)), QualityComplete: ptr(true),
+				DecodeTokensPerSecond: ptr(46.56), PeakMemoryBytes: ptr(9.2 * float64(1<<30)),
+			},
+			Result: &tuning.AutoTuneResult{
+				Outcome: "tuned", Supported: true, GainPct: &gain, BaseDecodeTokS: &baseTok, ChosenDecodeTokS: &tunedTok,
+				AnswerClass: "placement",
+				Overlay: tuning.AutoTuneOverlay{
+					Source: "splash_auto", AnswerClass: "placement", Mode: "quick", GainPct: &gain,
+					Args: map[string]any{"--kv-format": "bf16", "--state-format": "bf16", "--disable-ane": true},
+				},
+			},
+		}
+		bumpTestTester(tt)
+		settleFrames(tt)
+		requireTexts(t, tt, tr("sweep.strata.answer.placement"), "--kv-format=bf16", "--state-format=bf16", "--disable-ane", "91.7% (110/120)", tr("reports.community.heading"))
+
+		// Save as Preset defaults to "splash-tuned" with ExtraArgs (no StrataTuning).
+		click(t, tt, tr("sweep.action.save_preset"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		click(t, tt, tr("sweep.preset.save_button"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, len(s.recentServices) == 1 && s.recentServices[0].PresetName == "splash-tuned" && s.recentServices[0].StrataTuning == nil && len(s.recentServices[0].ExtraArgs) == 5,
+			"expected saved Splash preset with ExtraArgs and nil StrataTuning, got %+v", s.recentServices)
+
+		// Launch Service opens Services Params drawer with Splash native controls hydrated!
+		click(t, tt, tr("sweep.strata.action.launch"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, s.selected == "services" && s.serviceParams.open && s.serviceParams.strataTuning == nil &&
+			s.serviceParams.splashKVFormat == "bf16" && s.serviceParams.splashStateFormat == "bf16" && s.serviceParams.splashDisableANE,
+			"expected Splash Launch Service to hydrate drawer controls, got page=%q open=%v tuning=%+v kv=%q state=%q ane=%v",
+			s.selected, s.serviceParams.open, s.serviceParams.strataTuning, s.serviceParams.splashKVFormat, s.serviceParams.splashStateFormat, s.serviceParams.splashDisableANE)
+	})
+
+	t.Run("splash_zh_hans_labels_and_manual_sweep_axes", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		s, _, _ := newSplashSweepTestState(t)
+		est := 3.0
+		s.strataTuneState().planFn = func(_ context.Context, _, _ string, _ int64, _ tuning.AutoTuneOptions) (tuning.AutoTunePlan, *core.ApiError) {
+			return tuning.AutoTunePlan{Supported: true, EstimatedMinutes: &est, Try: []tuning.AutoTunePlanArm{{Name: "kv_bf16"}}}, nil
+		}
+		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1600)
+		requireTexts(t, tt,
+			"Splash 自动调优",
+			"开始 Splash 自动调优",
+			"允许量化调优",
+			"自动调优",
+			"手动扫参",
+		)
+		click(t, tt, "手动扫参")
+		bumpTestTester(tt)
+		settleFrames(tt)
+		requireTexts(t, tt, "状态缓存格式", "推测验证行数", "禁用 ANE")
 	})
 }
