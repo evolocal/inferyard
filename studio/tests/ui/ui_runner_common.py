@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import ctypes
 import json
 import os
 import plistlib
@@ -11,8 +13,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol, TextIO, Union
 
@@ -79,6 +82,189 @@ def desktop_preflight_error(check_fn: Callable[[], None] | None = None) -> str |
     except _DESKTOP_ERRORS as exc:
         return str(exc)
     return None
+
+
+class _DarwinTIS:
+    """Thin Carbon HIToolbox wrapper that switches via TISSelectInputSource only."""
+
+    _UTF8_ENCODING = 0x08000100
+    _PREFERRED_LAYOUT_IDS = ("com.apple.keylayout.ABC", "com.apple.keylayout.US")
+
+    def __init__(self, carbon: ctypes.CDLL, cf: ctypes.CDLL) -> None:
+        self._carbon = carbon
+        self._cf = cf
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRetain.argtypes = [ctypes.c_void_p]
+        cf.CFRetain.restype = ctypes.c_void_p
+        cf.CFEqual.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFEqual.restype = ctypes.c_bool
+        cf.CFBooleanGetValue.argtypes = [ctypes.c_void_p]
+        cf.CFBooleanGetValue.restype = ctypes.c_bool
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+        cf.CFArrayGetCount.restype = ctypes.c_long
+        cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+        cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+        cf.CFRunLoopRunInMode.argtypes = [ctypes.c_void_p, ctypes.c_double, ctypes.c_bool]
+        cf.CFRunLoopRunInMode.restype = ctypes.c_int32
+
+        carbon.TISCopyCurrentKeyboardInputSource.restype = ctypes.c_void_p
+        carbon.TISCopyCurrentKeyboardLayoutInputSource.restype = ctypes.c_void_p
+        carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource.restype = ctypes.c_void_p
+        carbon.TISCreateInputSourceList.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+        carbon.TISCreateInputSourceList.restype = ctypes.c_void_p
+        carbon.TISGetInputSourceProperty.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        carbon.TISGetInputSourceProperty.restype = ctypes.c_void_p
+        carbon.TISSelectInputSource.argtypes = [ctypes.c_void_p]
+        carbon.TISSelectInputSource.restype = ctypes.c_int32
+
+        self._run_loop_default_mode = ctypes.c_void_p.in_dll(cf, "kCFRunLoopDefaultMode").value
+        self._k_id = ctypes.c_void_p.in_dll(carbon, "kTISPropertyInputSourceID").value
+        self._k_cat = ctypes.c_void_p.in_dll(carbon, "kTISPropertyInputSourceCategory").value
+        self._k_type = ctypes.c_void_p.in_dll(carbon, "kTISPropertyInputSourceType").value
+        self._k_ascii = ctypes.c_void_p.in_dll(carbon, "kTISPropertyInputSourceIsASCIICapable").value
+        self._k_select = ctypes.c_void_p.in_dll(carbon, "kTISPropertyInputSourceIsSelectCapable").value
+        self._k_enabled = ctypes.c_void_p.in_dll(carbon, "kTISPropertyInputSourceIsEnabled").value
+        self._k_cat_keyboard = ctypes.c_void_p.in_dll(carbon, "kTISCategoryKeyboardInputSource").value
+        self._k_type_layout = ctypes.c_void_p.in_dll(carbon, "kTISTypeKeyboardLayout").value
+
+    def _str_prop(self, src: int, key: int | None) -> str | None:
+        raw = self._carbon.TISGetInputSourceProperty(src, key)
+        if not raw:
+            return None
+        buf = ctypes.create_string_buffer(256)
+        return buf.value.decode("utf-8") if self._cf.CFStringGetCString(raw, buf, 256, self._UTF8_ENCODING) else None
+
+    def _bool_prop(self, src: int, key: int | None) -> bool:
+        raw = self._carbon.TISGetInputSourceProperty(src, key)
+        return bool(self._cf.CFBooleanGetValue(raw)) if raw else False
+
+    def _prop_equals(self, src: int, key: int | None, expected: int | None) -> bool:
+        raw = self._carbon.TISGetInputSourceProperty(src, key)
+        return bool(raw and expected and self._cf.CFEqual(raw, expected))
+
+    def _is_safe_ascii_layout(self, src: int) -> bool:
+        return self._prop_equals(src, self._k_type, self._k_type_layout) and self._bool_prop(src, self._k_ascii)
+
+    def _is_selectable_enabled(self, src: int) -> bool:
+        return self._bool_prop(src, self._k_enabled) and self._bool_prop(src, self._k_select)
+
+    def _is_current_safe_ascii_layout(self) -> bool:
+        current = self._carbon.TISCopyCurrentKeyboardInputSource()
+        if not current:
+            return False
+        layout = self._carbon.TISCopyCurrentKeyboardLayoutInputSource()
+        try:
+            matches_layout = bool(self._cf.CFEqual(current, layout)) if layout else True
+            return self._is_safe_ascii_layout(current) and matches_layout
+        finally:
+            if layout:
+                self._cf.CFRelease(layout)
+            self._cf.CFRelease(current)
+
+    def _pick_ascii_layout(self) -> int | None:
+        ascii_layout = self._carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource()
+        if ascii_layout:
+            if self._is_safe_ascii_layout(ascii_layout) and self._is_selectable_enabled(ascii_layout):
+                return int(ascii_layout)
+            self._cf.CFRelease(ascii_layout)
+        arr = self._carbon.TISCreateInputSourceList(None, False)
+        if not arr:
+            return None
+        try:
+            candidates: list[tuple[str | None, int]] = []
+            for idx in range(self._cf.CFArrayGetCount(arr)):
+                src = self._cf.CFArrayGetValueAtIndex(arr, idx)
+                if not src:
+                    continue
+                if (
+                    self._prop_equals(src, self._k_cat, self._k_cat_keyboard)
+                    and self._is_safe_ascii_layout(src)
+                    and self._is_selectable_enabled(src)
+                ):
+                    candidates.append((self._str_prop(src, self._k_id), int(src)))
+            chosen: int | None = None
+            for preferred in self._PREFERRED_LAYOUT_IDS:
+                for sid, src in candidates:
+                    if sid == preferred:
+                        chosen = src
+                        break
+                if chosen is not None:
+                    break
+            if chosen is None and candidates:
+                chosen = candidates[0][1]
+            return int(self._cf.CFRetain(chosen)) if chosen is not None else None
+        finally:
+            self._cf.CFRelease(arr)
+
+    def switch_to_ascii_layout(self) -> int | None:
+        current = self._carbon.TISCopyCurrentKeyboardInputSource()
+        if not current:
+            return None
+        layout = self._carbon.TISCopyCurrentKeyboardLayoutInputSource()
+        try:
+            matches_layout = bool(self._cf.CFEqual(current, layout)) if layout else True
+            if self._is_safe_ascii_layout(current) and matches_layout:
+                self._cf.CFRelease(current)
+                return None
+        finally:
+            if layout:
+                self._cf.CFRelease(layout)
+        target = self._pick_ascii_layout()
+        if not target:
+            self._cf.CFRelease(current)
+            return None
+        try:
+            rc = int(self._carbon.TISSelectInputSource(target))
+        finally:
+            self._cf.CFRelease(target)
+        if rc != 0:
+            self._cf.CFRelease(current)
+            return None
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline and not self._is_current_safe_ascii_layout():
+            self._cf.CFRunLoopRunInMode(self._run_loop_default_mode, 0.02, False)
+        return int(current)
+
+    def restore(self, saved: int) -> None:
+        try:
+            if self._is_selectable_enabled(saved):
+                # Select only — never call TISEnableInputSource.
+                self._carbon.TISSelectInputSource(saved)
+                self._cf.CFRunLoopRunInMode(self._run_loop_default_mode, 0.02, False)
+        finally:
+            self._cf.CFRelease(saved)
+
+
+def _load_darwin_tis() -> _DarwinTIS | None:
+    if sys.platform != "darwin" or threading.current_thread() is not threading.main_thread():
+        return None
+    try:
+        carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        return _DarwinTIS(carbon, cf)
+    except (OSError, AttributeError):
+        return None
+
+
+@contextlib.contextmanager
+def temporary_ascii_keyboard_layout() -> Iterator[None]:
+    """Switch to an enabled ASCII keyboard layout (e.g. ABC) for the duration of a UI test run.
+
+    Prevents macOS testmanagerd from calling TISEnableInputSource while restoring a third-party
+    IME after synthesized keystrokes, which otherwise opens System Settings' consent sheet.
+    """
+    tis = _load_darwin_tis()
+    if tis is None:
+        yield
+        return
+    saved = tis.switch_to_ascii_layout()
+    try:
+        yield
+    finally:
+        if saved is not None:
+            tis.restore(saved)
 
 
 def preflight_desktop(parser: argparse.ArgumentParser, check_fn: Callable[[], None] | None = None) -> None:
@@ -300,7 +486,7 @@ def execute_xcode_suite(
     on_failure: Callable[[str], None] | None = None, elapsed_label: str = "build and test",
 ) -> int:
     log = output / "xcodebuild.log"
-    with log.open("w", encoding="utf-8") as stream:
+    with temporary_ascii_keyboard_layout(), log.open("w", encoding="utf-8") as stream:
         started = time.perf_counter()
         result = runner(command, stdout=stream, stderr=subprocess.STDOUT, check=False, env=env)
         elapsed = time.perf_counter() - started

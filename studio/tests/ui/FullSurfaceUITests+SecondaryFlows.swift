@@ -99,7 +99,7 @@ extension FullSurfaceUITests {
             revealIfNeeded(anyCheck)
             anyCheck.click()
             if !clickOptionalButton("关闭", timeout: 5) && !clickOptionalButton("取消", timeout: 3) {
-                app.typeKey(.escape, modifierFlags: [])
+                sendKey(app, .escape)
             }
             if clickOptionalButton("放弃选择", timeout: 8) {
                 wait("Create-report drawer dismissed after discard confirm", timeout: 10) {
@@ -107,7 +107,7 @@ extension FullSurfaceUITests {
                 }
             }
         } else {
-            app.typeKey(.escape, modifierFlags: [])
+            sendKey(app, .escape)
         }
     }
 
@@ -136,7 +136,7 @@ extension FullSurfaceUITests {
             revealIfNeeded(caseRow)
             caseRow.click()
             _ = poll(timeout: 5.0) { self.anyTextContains("请用两句话总结") || self.anyTextContains("本地推理可保护隐私") }
-            app.typeKey(.escape, modifierFlags: [])
+            sendKey(app, .escape)
             _ = poll(timeout: 5.0) { self.app.dialogs.allElementsBoundByIndex.filter({ $0.exists && !$0.frame.isEmpty }).isEmpty }
         }
 
@@ -160,9 +160,9 @@ extension FullSurfaceUITests {
         }
         click("放大预览", timeout: 10)
         expectExists(buttonMatching("返回设置"), timeout: 10)
-        app.typeKey(.escape, modifierFlags: [])
+        sendKey(app, .escape)
         expectExists(buttonMatching("放大预览"), timeout: 10)
-        app.typeKey(.escape, modifierFlags: [])
+        sendKey(app, .escape)
         wait("Share card dialog closes on second Escape", timeout: 10) { !self.buttonMatching("放大预览").exists }
 
         click("返回报告列表", timeout: 15)
@@ -201,7 +201,7 @@ extension FullSurfaceUITests {
         expectExists(buttonMatching("复制 SVG"), timeout: 15)
         click("复制 SVG", timeout: 10)
         if !clickOptionalButton("关闭", timeout: 5) {
-            app.typeKey(.escape, modifierFlags: [])
+            sendKey(app, .escape)
         }
         wait("Pelican lightbox closes", timeout: 10) { !self.buttonMatching("复制 SVG").exists }
 
@@ -257,7 +257,7 @@ extension FullSurfaceUITests {
         }) {
             previewBtn.click()
             _ = poll(timeout: 5.0) { self.textExists("sample.png") }
-            app.typeKey(.escape, modifierFlags: [])
+            sendKey(app, .escape)
         }
         keepScreenshot("11-My-Space")
     }
@@ -279,7 +279,7 @@ extension FullSurfaceUITests {
 
         clickFirstMatching(prefix: "通知", timeout: 10)
         _ = poll(timeout: 3.0) { self.textExists("通知") }
-        app.typeKey(.escape, modifierFlags: [])
+        sendKey(app, .escape)
     }
 
     private func verifySettingsAndAppUpdate() {
@@ -307,7 +307,7 @@ extension FullSurfaceUITests {
         if let wsField = optionalInputField(labeled: "工作区目录", timeout: 10) {
             revealIfNeeded(wsField)
             wsField.click()
-            wsField.typeKey(.rightArrow, modifierFlags: .command)
+            sendKey(wsField, .rightArrow, modifierFlags: .command)
             typeLiteralText(wsField, "-dirty")
             click(buttonMatching("总览").exists ? "总览" : "报告", timeout: 15)
             expectExists(buttonMatching("放弃修改并离开"), timeout: 15)
@@ -325,7 +325,7 @@ extension FullSurfaceUITests {
         keepScreenshot("13-App-Update-Dialog")
         if !clickOptionalButton("稍后", timeout: 5) {
             if !clickOptionalButton("关闭", timeout: 5) {
-                app.typeKey(.escape, modifierFlags: [])
+                sendKey(app, .escape)
             }
         }
     }

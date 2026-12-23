@@ -116,8 +116,8 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
             return nameField.isHittable
         }
         nameField.click()
-        nameField.typeKey("a", modifierFlags: .command)
-        nameField.typeKey(.delete, modifierFlags: [])
+        sendKey(nameField, "a", modifierFlags: .command)
+        sendKey(nameField, .delete)
         typeLiteralText(nameField, Self.remoteDisplayName)
         wait("Pairing display name reflects \(Self.remoteDisplayName)", timeout: 5) {
             (nameField.value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) == Self.remoteDisplayName
@@ -233,7 +233,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
                 && self.anyTextContains("关闭映射")
         }
         keepScreenshot("09-port-tunnels-popover")
-        app.typeKey(.escape, modifierFlags: [])
+        sendKey(app, .escape)
         wait("Port Tunnels popover closes", timeout: 10) { !self.textExists("本地映射端口") }
 
         // Open Remote Service Log Dialog via overflow menu ("更多" -> "日志") & close.
@@ -297,7 +297,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
                 && self.textExists("1/1 在线")
         }
         keepScreenshot("13-remote-node-removed")
-        app.typeKey(.escape, modifierFlags: [])
+        sendKey(app, .escape)
     }
 
     // MARK: - Helpers

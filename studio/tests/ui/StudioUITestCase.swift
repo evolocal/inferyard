@@ -1,9 +1,11 @@
 import AppKit
+import Carbon
 import XCTest
 
 @MainActor
 class StudioUITestCase: XCTestCase {
     var app: XCUIApplication!
+    private var savedInputSourceBeforeTest: TISInputSource?
 
     var mainWindow: XCUIElement {
         app.windows.matching(NSPredicate(format: "title CONTAINS %@", "InferYard Studio")).firstMatch
@@ -43,9 +45,11 @@ class StudioUITestCase: XCTestCase {
         if activate { app.activate() }
         expectExists(exactWindowTitle.map { app.windows[$0] } ?? mainWindow, timeout: windowTimeout)
         XCTAssertFalse(app.windows["InferYard Studio · UI 调试"].exists)
+        ensureASCIIKeyboardLayoutInputSource()
     }
 
     override func tearDownWithError() throws {
+        defer { restoreInputSourceIfNeeded() }
         guard let app, app.state != .notRunning else { return }
         if let testRun, testRun.totalFailureCount > 0 {
             if screenshotWindow.exists { keepScreenshot(failureScreenshotName) }
@@ -221,6 +225,89 @@ class StudioUITestCase: XCTestCase {
         }
     }
 
+    private static func tisStringProperty(_ source: TISInputSource, _ key: CFString) -> String? {
+        guard let raw = TISGetInputSourceProperty(source, key) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
+
+    private static func tisBoolProperty(_ source: TISInputSource, _ key: CFString) -> Bool {
+        guard let raw = TISGetInputSourceProperty(source, key) else { return false }
+        return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(raw).takeUnretainedValue())
+    }
+
+    private static func isSafeASCIIKeyboardLayout(_ source: TISInputSource) -> Bool {
+        tisStringProperty(source, kTISPropertyInputSourceType) == (kTISTypeKeyboardLayout as String)
+            && tisBoolProperty(source, kTISPropertyInputSourceIsASCIICapable)
+    }
+
+    private static func isSelectableEnabledASCIIKeyboardLayout(_ source: TISInputSource) -> Bool {
+        isSafeASCIIKeyboardLayout(source)
+            && tisBoolProperty(source, kTISPropertyInputSourceIsEnabled)
+            && tisBoolProperty(source, kTISPropertyInputSourceIsSelectCapable)
+    }
+
+    private static func selectableASCIIKeyboardLayout() -> TISInputSource? {
+        if let ascii = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+           isSelectableEnabledASCIIKeyboardLayout(ascii) {
+            return ascii
+        }
+        let filter: CFDictionary = [
+            kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String,
+            kTISPropertyInputSourceType as String: kTISTypeKeyboardLayout as String,
+            kTISPropertyInputSourceIsASCIICapable as String: kCFBooleanTrue as Any,
+            kTISPropertyInputSourceIsSelectCapable as String: kCFBooleanTrue as Any,
+            kTISPropertyInputSourceIsEnabled as String: kCFBooleanTrue as Any,
+        ] as CFDictionary
+        guard let list = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource] else {
+            return nil
+        }
+        for preferredID in ["com.apple.keylayout.ABC", "com.apple.keylayout.US"] {
+            if let match = list.first(where: { tisStringProperty($0, kTISPropertyInputSourceID) == preferredID }) {
+                return match
+            }
+        }
+        return list.first
+    }
+
+    /// Switch to an already-enabled ASCII keyboard layout (e.g. ABC) before synthesizing
+    /// keystrokes so testmanagerd never sees a third-party IME as currentInputSource and
+    /// never calls TISEnableInputSource (which triggers System Settings' IME consent sheet).
+    func ensureASCIIKeyboardLayoutInputSource() {
+        guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return }
+        let currentLayout = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
+        let matchesLayout = currentLayout.map { CFEqual(current, $0) } ?? true
+        if Self.isSafeASCIIKeyboardLayout(current) && matchesLayout { return }
+        if savedInputSourceBeforeTest == nil {
+            savedInputSourceBeforeTest = current
+        }
+        guard let target = Self.selectableASCIIKeyboardLayout() else { return }
+        guard TISSelectInputSource(target) == noErr else { return }
+        _ = poll(timeout: 0.5, pollInterval: 0.02) {
+            guard let now = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return false }
+            let nowLayout = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
+            return Self.isSafeASCIIKeyboardLayout(now) && (nowLayout.map { CFEqual(now, $0) } ?? true)
+        }
+    }
+
+    func restoreInputSourceIfNeeded() {
+        guard let saved = savedInputSourceBeforeTest else { return }
+        savedInputSourceBeforeTest = nil
+        guard Self.tisBoolProperty(saved, kTISPropertyInputSourceIsEnabled),
+              Self.tisBoolProperty(saved, kTISPropertyInputSourceIsSelectCapable) else { return }
+        // Select only — never call TISEnableInputSource.
+        _ = TISSelectInputSource(saved)
+    }
+
+    @nonobjc func sendKey(_ element: XCUIElement, _ key: String, modifierFlags: XCUIElement.KeyModifierFlags = []) {
+        ensureASCIIKeyboardLayoutInputSource()
+        element.typeKey(key, modifierFlags: modifierFlags)
+    }
+
+    @nonobjc func sendKey(_ element: XCUIElement, _ key: XCUIKeyboardKey, modifierFlags: XCUIElement.KeyModifierFlags = []) {
+        ensureASCIIKeyboardLayoutInputSource()
+        element.typeKey(key, modifierFlags: modifierFlags)
+    }
+
     func typeLiteralText(_ element: XCUIElement, _ value: String) {
         let pb = NSPasteboard.general
         let savedItems = (pb.pasteboardItems ?? []).map { item in item.types.compactMap { t in item.data(forType: t).map { (t, $0) } } }
@@ -235,7 +322,7 @@ class StudioUITestCase: XCTestCase {
             if !restored.isEmpty { pb.writeObjects(restored) }
         }
         pb.clearContents(); pb.setString(value, forType: .string)
-        element.typeKey("v", modifierFlags: .command)
+        sendKey(element, "v", modifierFlags: .command)
         if poll(timeout: 1.5, condition: { (element.value as? String)?.contains(value) == true }) { return }
         let editMenu = app.menuBarItems.matching(NSPredicate(format: "title IN %@", ["编辑", "Edit"])).firstMatch
         if editMenu.exists {
@@ -255,7 +342,7 @@ class StudioUITestCase: XCTestCase {
             if !closeBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
             return closeBtn.isHittable
         }
-        if ready { closeBtn.click() } else { app.typeKey(.escape, modifierFlags: []) }
+        if ready { closeBtn.click() } else { sendKey(app, .escape) }
         wait("Drawer closes (\(markerText))", timeout: 10) { !self.textExists(markerText) }
     }
 
