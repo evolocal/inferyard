@@ -117,6 +117,8 @@
   "services.params.tuning.vllm_title": "vLLM 核心调优",
   "services.params.tuning.mlx_title": "mlx-lm 核心调优",
   "services.params.tuning.omlx_title": "oMLX 核心调优",
+  "services.params.strata_tuning.title": "Strata 自动调优",
+  "services.params.strata_tuning.clear": "清除调优",
   "services.params.opt.engine_default": "引擎默认",
   "services.params.kv_cache_label": "KV 缓存精度",
   "services.params.kv_f16": "f16（无损默认）",

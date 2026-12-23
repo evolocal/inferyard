@@ -301,6 +301,7 @@ type DriverManifest struct {
 	SupportsWebUI          bool                `json:"supports_web_ui"`
 	WebUIPathSuffix        string              `json:"web_ui_path_suffix,omitempty"`
 	RequiresRuntimeConfig  bool                `json:"requires_runtime_config"`
+	SupportsNativeAutoTune bool                `json:"supports_native_auto_tune,omitempty"`
 	TimingContract         string              `json:"timing_contract,omitempty"`
 	VersionPath            string              `json:"version_path,omitempty"`
 	MinVRAMMiB             int                 `json:"min_vram_mib,omitempty"`
@@ -346,6 +347,7 @@ func ExportManifest() []DriverManifest {
 			SupportsWebUI:          caps.SupportsWebUI,
 			WebUIPathSuffix:        caps.WebUIPathSuffix,
 			RequiresRuntimeConfig:  caps.RequiresRuntimeConfig,
+			SupportsNativeAutoTune: caps.SupportsNativeAutoTune,
 			TimingContract:         proto.TimingContract,
 			VersionPath:            proto.VersionPath,
 			MinVRAMMiB:             hw.MinVRAMMiB,

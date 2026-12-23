@@ -19,29 +19,45 @@ const (
 	MaxLaunchTokenLen      = 256
 )
 
+type LaunchTuning struct {
+	Source      string   `json:"source"`                 // "strata_auto" | "inferyard_sweep" | "manual"
+	AnswerClass string   `json:"answer_class,omitempty"` // "exact" | "placement" | "nonrepeatable" | "quality"
+	Mode        string   `json:"mode,omitempty"`         // "quick" | "thorough"
+	GainPct     *float64 `json:"gain_pct,omitempty"`     // finite in [-100, 10000]
+}
+
 type LaunchConfig struct {
-	Command     []string `json:"command,omitempty"`
-	StartupArgs []string `json:"startup_args,omitempty"`
-	ContextSize *int64   `json:"context_size,omitempty"`
-	GPULayers   *int     `json:"gpu_layers,omitempty"`
-	Threads     *int     `json:"threads,omitempty"`
-	Formal      bool     `json:"formal,omitempty"`
+	Command       []string          `json:"command,omitempty"`
+	StartupArgs   []string          `json:"startup_args,omitempty"`
+	ContextSize   *int64            `json:"context_size,omitempty"`
+	GPULayers     *int              `json:"gpu_layers,omitempty"`
+	Threads       *int              `json:"threads,omitempty"`
+	Formal        bool              `json:"formal,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
+	RequestParams map[string]any    `json:"request_params,omitempty"`
+	Tuning        *LaunchTuning     `json:"tuning,omitempty"`
 }
 
 type DeepLinkLaunchTarget struct {
-	ArtifactID  string
-	Title       string
-	Engine      string
-	ContextSize int64
-	GPULayers   *int
-	Threads     *int
-	ExtraArgs   []string
-	Formal      bool
+	ArtifactID    string
+	Title         string
+	Engine        string
+	ContextSize   int64
+	GPULayers     *int
+	Threads       *int
+	ExtraArgs     []string
+	Formal        bool
+	Env           map[string]string
+	RequestParams map[string]any
+	Tuning        *LaunchTuning
 }
 
 var (
 	modelPathFlags = map[string]bool{
 		"-m": true, "--model": true, "--model-path": true, "--model-dir": true, "--weights": true,
+	}
+	configPathFlags = map[string]bool{
+		"--config": true,
 	}
 	dropLocalPathFlags = map[string]bool{
 		"--paged-ssd-cache-dir": true, "--base-path": true, "--log-file": true, "--mmproj": true, "--lora": true,
@@ -51,6 +67,7 @@ var (
 	}
 	ctxFlags = map[string]bool{
 		"-c": true, "--ctx-size": true, "--context-length": true, "--max-model-len": true,
+		"--max-context": true, "--max-ctx": true,
 	}
 	gpuLayerFlags = map[string]bool{
 		"--n-gpu-layers": true, "-ngl": true, "--gpu-layers": true,
@@ -71,7 +88,7 @@ func hasControlRunes(s string) bool {
 
 func looksLikeLocalPath(s string) bool {
 	trimmed := strings.TrimSpace(s)
-	if trimmed == "" || trimmed == "<model>" {
+	if trimmed == "" || trimmed == "<model>" || trimmed == "<config>" {
 		return false
 	}
 	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `\\`) {
@@ -135,10 +152,14 @@ func SanitizeLaunchCommand(argv []string) []string {
 			}
 			continue
 		}
-		if modelPathFlags[lowKey] {
+		if configPathFlags[lowKey] || modelPathFlags[lowKey] {
+			placeholder := "<model>"
+			if configPathFlags[lowKey] {
+				placeholder = "<config>"
+			}
 			if hasEq {
 				if looksLikeLocalPath(val) {
-					out = append(out, key+"=<model>")
+					out = append(out, key+"="+placeholder)
 				} else {
 					out = append(out, tok)
 				}
@@ -147,13 +168,17 @@ func SanitizeLaunchCommand(argv []string) []string {
 				if i+1 < len(safe) && len(out) < MaxLaunchCommandTokens {
 					next := strings.TrimSpace(safe[i+1])
 					if looksLikeLocalPath(next) {
-						out = append(out, "<model>")
+						out = append(out, placeholder)
 					} else if next != "" && len(next) <= MaxLaunchTokenLen && !hasControlRunes(next) {
 						out = append(out, next)
 					}
 					i++
 				}
 			}
+			continue
+		}
+		if isServerPyScriptToken(tok) {
+			out = append(out, "serve/server.py")
 			continue
 		}
 		if looksLikeLocalPath(tok) {
@@ -186,13 +211,13 @@ func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
 				}
 				key, _, hasEq := strings.Cut(tok, "=")
 				lowKey := strings.ToLower(key)
-				if dropLocalPathFlags[lowKey] || portOrHostFlags[lowKey] || modelPathFlags[lowKey] {
+				if dropLocalPathFlags[lowKey] || portOrHostFlags[lowKey] || modelPathFlags[lowKey] || configPathFlags[lowKey] {
 					if !hasEq && i+1 < len(cleaned) {
 						i++
 					}
 					continue
 				}
-				if looksLikeLocalPath(tok) {
+				if isServerPyScriptToken(tok) || looksLikeLocalPath(tok) {
 					continue
 				}
 				filtered = append(filtered, tok)
@@ -214,7 +239,12 @@ func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
 		v := *cfg.Threads
 		out.Threads = &v
 	}
-	if len(out.Command) == 0 && len(out.StartupArgs) == 0 && out.ContextSize == nil && out.GPULayers == nil && out.Threads == nil && !out.Formal {
+	out.Env = sanitizeLaunchEnv(cfg.Env)
+	out.RequestParams = sanitizeLaunchRequestParams(cfg.RequestParams)
+	out.Tuning = sanitizeLaunchTuning(cfg.Tuning)
+	if len(out.Command) == 0 && len(out.StartupArgs) == 0 && out.ContextSize == nil &&
+		out.GPULayers == nil && out.Threads == nil && !out.Formal &&
+		len(out.Env) == 0 && len(out.RequestParams) == 0 && out.Tuning == nil {
 		return nil
 	}
 	return out
@@ -259,13 +289,21 @@ func stripDriverSubcommandPrefix(family string, args []string) []string {
 }
 
 // BuildLaunchConfigFromStartupArgs extracts structured launch parameters from frozen startup_args / command.
-func BuildLaunchConfigFromStartupArgs(engine string, command, startupArgs []string, ctxSize *int64) *LaunchConfig {
+func BuildLaunchConfigFromStartupArgs(engineName string, command, startupArgs []string, ctxSize *int64) *LaunchConfig {
+	return BuildLaunchConfigFromRunEngine(engineName, command, startupArgs, "", ctxSize)
+}
+
+// BuildLaunchConfigFromRunEngine extracts structured launch parameters including runtime-config artifacts.
+func BuildLaunchConfigFromRunEngine(engineName string, command, startupArgs []string, runtimeConfigPath string, ctxSize *int64) *LaunchConfig {
+	if caps, ok := engine.CapabilitiesOf(engineName); ok && caps.RequiresRuntimeConfig {
+		return buildRuntimeConfigLaunchConfig(engineName, command, startupArgs, runtimeConfigPath, ctxSize)
+	}
 	cfg := &LaunchConfig{Command: command, ContextSize: ctxSize}
 	source := startupArgs
 	if len(source) == 0 && len(command) > 1 {
 		source = command[1:]
 	}
-	source = stripDriverSubcommandPrefix(engine, source)
+	source = stripDriverSubcommandPrefix(engineName, source)
 	var extra []string
 	for i := 0; i < len(source); i++ {
 		tok := strings.TrimSpace(source[i])
@@ -303,12 +341,12 @@ func BuildLaunchConfigFromStartupArgs(engine string, command, startupArgs []stri
 					cfg.Threads = &n
 				}
 			}
-		case modelPathFlags[lowKey], portOrHostFlags[lowKey], dropLocalPathFlags[lowKey]:
+		case modelPathFlags[lowKey], configPathFlags[lowKey], portOrHostFlags[lowKey], dropLocalPathFlags[lowKey]:
 			if !hasEq && i+1 < len(source) {
 				i++
 			}
 		default:
-			if !looksLikeLocalPath(tok) {
+			if !isServerPyScriptToken(tok) && !looksLikeLocalPath(tok) {
 				extra = append(extra, tok)
 			}
 		}
@@ -317,7 +355,7 @@ func BuildLaunchConfigFromStartupArgs(engine string, command, startupArgs []stri
 		cfg.StartupArgs = extra
 	}
 	if len(cfg.Command) == 0 {
-		cfg.Command = synthesizeLaunchCommand(engine, cfg)
+		cfg.Command = synthesizeLaunchCommand(engineName, cfg)
 	}
 	return SanitizeLaunchConfig(cfg)
 }
@@ -417,6 +455,9 @@ func ParseLaunchDeepLink(rawURL string) (DeepLinkLaunchTarget, error) {
 		}
 		target.ExtraArgs = cleaned
 	}
+	if err := parseDeepLinkTuningFields(q, &target); err != nil {
+		return DeepLinkLaunchTarget{}, err
+	}
 	return target, nil
 }
 
@@ -448,5 +489,6 @@ func BuildLaunchDeepLink(target DeepLinkLaunchTarget) string {
 			q.Add("arg", trimmed)
 		}
 	}
+	appendDeepLinkTuningFields(q, target)
 	return "inferyard://launch?" + q.Encode()
 }

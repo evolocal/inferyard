@@ -414,7 +414,8 @@ func prepareStrataModel(
 	}
 	resolved, err := ResolvePolystrataModel(PolystrataResolveOptions{
 		Ctx: ctx, Installation: installation, ModelInput: model, OutDir: outDir, ContextSize: &contextSize,
-		System: system, Port: port, IncludeVision: BoolPtr(true), ManagedLogPath: filepath.Join(outDir, "strata-engine.log"), GPUProbe: opts.GPUProbe,
+		System: system, Port: port, IncludeVision: BoolPtr(true), ManagedLogPath: filepath.Join(outDir, "strata-engine.log"),
+		StrataTune: opts.StrataTune, GPUProbe: opts.GPUProbe,
 	})
 	if err != nil {
 		return "", "", "", "", err

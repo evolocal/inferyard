@@ -1814,7 +1814,7 @@ func (s *Service) claimSweepOn(id, nodeID string, stopRunning bool, confirmedSto
 	switch {
 	case s.closing:
 		return nil, Err("service_closing")
-	case s.activeSweep != "":
+	case s.activeSweep != "" || (local && s.activeStrataTuneID != ""):
 		return nil, Conflict("sweep_active")
 	case local && s.runsActiveLocked(), remoteRuns:
 		return nil, Err("run_active")

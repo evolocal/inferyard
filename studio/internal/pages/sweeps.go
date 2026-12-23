@@ -472,6 +472,10 @@ func (v *viewState) sweepSelection() bool {
 	v.swpSyncSelection()
 	l, fam := v.sweepState(), v.serviceParamsEngineFamily(v.engine)
 	t, clr, in, rel := swpTok()
+	if v.engine != "" && engineSupportsNativeAutoTune(fam) {
+		v.renderStrataAutoTunePanel(v.engine, v.model)
+		return true
+	}
 	if v.engine != "" && len(core.SweepAxesForFamily(fam)) == 0 {
 		compactNotice(swpSW, tr("sweep.block.engine_unsupported"))
 		return true

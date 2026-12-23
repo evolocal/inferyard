@@ -200,6 +200,7 @@ type sweepsViewState struct {
 	sweepsError                           *core.ApiError
 	sweepsPartial                         bool
 	sweepResult                           *sweepResultState
+	strataTune                            *strataTuneUIState
 	requestedSweepID, reportReturnSweepID string
 }
 type reportsViewState struct {

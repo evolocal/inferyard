@@ -421,6 +421,24 @@ func (s *viewState) renderSweepItemCommunityShare(rec core.SweepRecord, it core.
 		}
 	}))
 }
+func (s *viewState) renderStrataTuneCommunityShare(job *core.StrataAutoTuneJob) {
+	if job == nil || s.remoteView() {
+		return
+	}
+	runPath := strings.TrimSpace(job.RunPath)
+	if runPath == "" {
+		return
+	}
+	s.renderCommunityShare(pageWindowState("strata-tune-share-"+job.ID+"-"+runPath, func() shareSource {
+		return shareSource{
+			dir:      runPath,
+			runID:    job.RunID,
+			manifest: s.resolveShareDigest(runPath, job.RunID),
+			service:  s.service,
+			svg:      community.SharesSVG(cmp.Or(job.Bundle, core.SweepBundle)),
+		}
+	}))
+}
 func (src *shareSource) project(vis, note string) (csPay, error) {
 	var (
 		p   csPay

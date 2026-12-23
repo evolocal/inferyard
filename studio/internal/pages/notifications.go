@@ -310,7 +310,7 @@ func (s *viewState) pushNavNotification(key, title, body string, kind design.Sta
 	s.pushActionNotification(key, title, body, kind, needsDecision, actionLabel, func() { s.navigateTo(page, "") })
 }
 func (s *viewState) ingestCoreEvents(events []core.Event) {
-	syncRuns, syncDownloads, syncChecks, syncChat, deltaOnly, deltaSess := false, false, false, false, true, ""
+	syncRuns, syncDownloads, syncChecks, syncChat, syncStrataTune, deltaOnly, deltaSess := false, false, false, false, false, true, ""
 	for _, ev := range events {
 		switch ev.Type {
 		case "chat.updated":
@@ -333,10 +333,13 @@ func (s *viewState) ingestCoreEvents(events []core.Event) {
 			syncDownloads = true
 		case "engine.check":
 			syncChecks = true
+		case "strata_tune.updated":
+			syncStrataTune = true
 		}
 		s.ingestCoreEvent(ev)
 	}
 	s.syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat, deltaSess)
+	emitIf(syncStrataTune, s.syncStrataAutoTuneJob)
 }
 func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat bool, deltaSess string) {
 	emitIf(syncRuns, s.syncLiveRunState)

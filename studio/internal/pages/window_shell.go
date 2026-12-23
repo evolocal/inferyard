@@ -501,7 +501,7 @@ func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core
 func (s *viewState) resetWorkspace() {
 	s.clearBenchmark()
 	s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
-	s.sweeps, s.sweepResult, s.deviceChecked, s.model, s.registry = nil, nil, "", "", core.Registry{}
+	s.sweeps, s.sweepResult, s.strataTune, s.deviceChecked, s.model, s.registry = nil, nil, nil, "", "", core.Registry{}
 	s.initDir, s.engine, s.process, s.bindEndpoint, s.candidate = "", "", "", "", ""
 	s.candidateInvalid, s.bindingStale, s.cleanArtifactsConfirm = false, false, false
 	s.engineState, s.startup, s.processes, s.refreshFailure = core.EngineState{}, core.Startup{}, nil, nil

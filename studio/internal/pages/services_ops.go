@@ -387,7 +387,7 @@ func (s *viewState) dismissExitedServiceNoticeByID(id string) {
 }
 func (s *viewState) startRequestFromPreset(p core.ServicePreset) core.StandaloneStartRequest {
 	f, ex := svcFormalMLX(s.serviceParamsEngineFamily(p.Engine), p.Formal, append([]string(nil), p.ExtraArgs...))
-	return core.StandaloneStartRequest{PresetName: trim(p.PresetName), Model: p.Model, Engine: p.Engine, ContextSize: defaultServiceContextSize(p.ContextSize), Port: p.Port, LANAccess: p.LANAccess, GPULayers: cloneIntPtrUI(p.GPULayers), Threads: cloneIntPtrUI(p.Threads), ExtraArgs: ex, Formal: f}
+	return core.StandaloneStartRequest{PresetName: trim(p.PresetName), Model: p.Model, Engine: p.Engine, ContextSize: defaultServiceContextSize(p.ContextSize), Port: p.Port, LANAccess: p.LANAccess, GPULayers: cloneIntPtrUI(p.GPULayers), Threads: cloneIntPtrUI(p.Threads), ExtraArgs: ex, Formal: f, StrataTuning: cloneStrataOverlayUI(p.StrataTuning)}
 }
 func (s *viewState) requestDeleteRecentPreset(p svcSP) {
 	dk := destructiveRequest{kind: string(destructiveDeletePreset), id: recentPresetUniqueID(p)}

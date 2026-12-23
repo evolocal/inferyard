@@ -80,6 +80,12 @@ func refreshMaskForEvent(event core.Event) (refreshMask, bool) {
 		return pick(ok && st == "done", refreshCore|refreshRegistry|refreshEngineVfy, refreshNone), false
 	case "run.state":
 		return pick(ok && st != "" && !terminal(st), refreshCore, refreshCore|refreshHistory|refreshProgress), false
+	case "strata_tune.updated":
+		var sp struct{ Job struct{ State string } }
+		if json.Unmarshal(event.Data, &sp) == nil && (sp.Job.State == core.StrataTuneStateRunning || sp.Job.State == core.StrataTuneStateBenchmarking) {
+			return refreshNone, false
+		}
+		return refreshCore | refreshHistory | refreshReports, false
 	}
 	return refreshCore | refreshProgress, false
 }

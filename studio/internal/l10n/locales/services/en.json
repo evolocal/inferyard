@@ -117,6 +117,8 @@
   "services.params.tuning.vllm_title": "vLLM Tuning",
   "services.params.tuning.mlx_title": "mlx-lm Tuning",
   "services.params.tuning.omlx_title": "oMLX Tuning",
+  "services.params.strata_tuning.title": "Strata Auto-Tune",
+  "services.params.strata_tuning.clear": "Clear Tuning",
   "services.params.opt.engine_default": "Engine default",
   "services.params.kv_cache_label": "KV Cache Precision",
   "services.params.kv_f16": "f16 (Lossless default)",

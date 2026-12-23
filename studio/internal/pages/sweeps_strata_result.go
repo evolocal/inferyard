@@ -1,0 +1,284 @@
+package pages
+
+import (
+	"cmp"
+	"maps"
+	"math"
+	"sort"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"inferyard/internal/tuning"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
+	"inferyard/studio/internal/dots"
+	remixicon "inferyard/studio/internal/icons/kubai"
+)
+
+func cloneStrataOverlayUI(ov *tuning.StrataTuneOverlay) *tuning.StrataTuneOverlay {
+	if ov == nil {
+		return nil
+	}
+	cp := *ov
+	if ov.GainPct != nil {
+		v := *ov.GainPct
+		cp.GainPct = &v
+	}
+	if ov.BaseDecodeTokS != nil {
+		v := *ov.BaseDecodeTokS
+		cp.BaseDecodeTokS = &v
+	}
+	if ov.ChosenDecodeTokS != nil {
+		v := *ov.ChosenDecodeTokS
+		cp.ChosenDecodeTokS = &v
+	}
+	cp.Args, cp.Env, cp.PerRequest = maps.Clone(ov.Args), maps.Clone(ov.Env), maps.Clone(ov.PerRequest)
+	return &cp
+}
+
+func strataAnswerClassMeta(cls string) (string, design.StateKind) {
+	switch strings.ToLower(strings.TrimSpace(cls)) {
+	case "exact":
+		return tr("sweep.strata.answer.exact"), swpSS
+	case "placement":
+		return tr("sweep.strata.answer.placement"), swpSI
+	case "nonrepeatable":
+		return tr("sweep.strata.answer.nonrepeatable"), swpSW
+	case "quality":
+		return tr("sweep.strata.answer.quality"), swpSW
+	default:
+		return "", swpSN
+	}
+}
+
+func renderStrataAnswerClassBadge(cls string) {
+	if lbl, kind := strataAnswerClassMeta(cls); lbl != "" {
+		smBadge(lbl, kind, badgeSoft)
+	}
+}
+
+func strataOverlayChips(ov *tuning.StrataTuneOverlay) []string {
+	if ov == nil {
+		return nil
+	}
+	var out []string
+	if len(ov.Args) > 0 {
+		keys := make([]string, 0, len(ov.Args))
+		for k := range ov.Args {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			switch val := ov.Args[k].(type) {
+			case nil:
+				out = append(out, k+"=off")
+			case bool:
+				out = append(out, pick(val, k, k+"=false"))
+			default:
+				out = append(out, swpFmt("%s=%v", k, val))
+			}
+		}
+	}
+	if len(ov.Env) > 0 {
+		keys := make([]string, 0, len(ov.Env))
+		for k := range ov.Env {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			out = append(out, k+"="+ov.Env[k])
+		}
+	}
+	if len(ov.PerRequest) > 0 {
+		keys := make([]string, 0, len(ov.PerRequest))
+		for k := range ov.PerRequest {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			out = append(out, swpFmt("%s=%v", k, ov.PerRequest[k]))
+		}
+	}
+	return out
+}
+
+func renderStrataOverlayChips(ov *tuning.StrataTuneOverlay) {
+	chips := strataOverlayChips(ov)
+	if len(chips) == 0 {
+		return
+	}
+	t, clr, in, rel := swpTok()
+	sz := currentTheme().Rem(.84)
+	chipSt := s.Of(swpNoShr, swpMax100, swpMin0, s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.SM), s.Background(clr.Sunken), border1(clr.BorderSubtle))
+	hWrap(rel.Atomic, func() {
+		for _, ch := range chips {
+			var el ui.Element
+			swpBox(func() {
+				el = swpTxt(ch, sz, 500, clr.FgPrimary, true, s.Font("monospace"), swp1LMin0).TruncateMiddle()
+			}, chipSt).Label(ch)
+			tipTrunc(el, ch, sz, false)
+		}
+	})
+}
+
+func (v *viewState) renderStrataAutoTuneProgressCard(job *core.StrataAutoTuneJob) {
+	st := v.strataTuneState()
+	t, clr, in, rel := swpTok()
+	actSc := design.StateScale(swpSA)
+	isBench := job.State == core.StrataTuneStateBenchmarking
+	title := tr(pick(isBench, "sweep.strata.progress.benchmarking", "sweep.strata.progress.title"))
+	frac := -1.0
+	if !isBench && job.Progress.Step > 0 && job.Progress.TotalSteps > 0 {
+		frac = min(1.0, float64(job.Progress.Step)/float64(job.Progress.TotalSteps))
+	}
+	cardEl := ui.Column().Key("strata-progress-card").Style(fillMin0, s.Gap(rel.Tight), s.Padding(in.Surface), s.Radius(t.Radius.Surface), s.Background(clr.Surface), border1(actSc.Border))
+	design.ApplyShadow(cardEl, t.Elevation.XS)
+	cardEl.Children(func() {
+		hWrap(rel.Tight, func() {
+			if frac >= 0 {
+				design.DotProgressMorph("strata-prog-dots-"+job.ID, dots.PatternProgressRing, frac, 16, actSc.Solid, title)
+			} else {
+				design.DotLoader(dots.PatternOrbit, 16, actSc.Solid, title)
+			}
+			swpTxt(title, t.Type.Section, 600, clr.FgPrimary, false, s.Grow(1), s.MinWidth(160))
+			if !isBench && job.Progress.Step > 0 && job.Progress.TotalSteps > 0 {
+				smBadge(trf("sweep.strata.progress.step", "step", job.Progress.Step, "total", job.Progress.TotalSteps), swpSA, badgeSoft)
+			}
+			if job.Progress.BestGainPct != nil && *job.Progress.BestGainPct > 0 {
+				smBadge(trf("sweep.strata.progress.best_gain", "gain", swpFmt("+%.1f%%", *job.Progress.BestGainPct)), swpSS, badgeSoft)
+			}
+			outlineButton(tr("sweep.strata.action.cancel")).Key("strata-autotune-cancel").Disabled(st.cancelling).OnClick(v.withNotify(func() { v.cancelStrataAutoTune(job.ID) }))
+		})
+		detail := cmp.Or(job.Progress.Message, job.Progress.CurrentArm, job.Progress.Phase)
+		var etaText string
+		if !isBench && job.Plan != nil && job.Plan.EstimatedMinutes != nil && *job.Plan.EstimatedMinutes > 0 {
+			rem := max(1, int(math.Ceil(*job.Plan.EstimatedMinutes-job.Progress.ElapsedSeconds/60.0)))
+			etaText = trf("sweep.strata.progress.eta", "minutes", rem)
+		}
+		if detail != "" || etaText != "" {
+			hWrap(rel.Tight, func() {
+				if detail != "" {
+					secondaryCaption(detail).Style(s.Grow(1), s.MinWidth(140))
+				}
+				if etaText != "" {
+					mutedNum(etaText).Style(swpFix1L)
+				}
+			})
+		}
+		progressBar(frac, title)
+	})
+}
+
+func strataTuneOutcomeHeadline(res *tuning.StrataTuneResult) string {
+	if res == nil {
+		return tr("sweep.strata.result.title")
+	}
+	if core.IsStrataTuneDefaultConfirmed(res.Outcome) {
+		return tr("sweep.strata.result.default_confirmed")
+	}
+	gain := "+0.0%"
+	if res.GainPct != nil {
+		gain = swpFmt("%+.1f%%", *res.GainPct)
+	}
+	if res.BaseDecodeTokS != nil && res.ChosenDecodeTokS != nil {
+		return trf("sweep.strata.result.faster_detail", "gain", gain, "base", reportDecimal(*res.BaseDecodeTokS), "tuned", reportDecimal(*res.ChosenDecodeTokS))
+	}
+	return trf("sweep.strata.result.faster", "gain", gain)
+}
+
+func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) {
+	st := v.strataTuneState()
+	t, clr, in, rel := swpTok()
+	switch {
+	case job.State == core.StrataTuneStateCancelled:
+		noticeBanner(noticeBannerOptions{Key: "strata-res-cancelled", Kind: swpSN, Size: bannerCompact, NoTransition: true, Message: tr("sweep.strata.result.cancelled")})
+		return
+	case job.State == core.StrataTuneStateFailed && job.Result == nil:
+		noticeBanner(noticeBannerOptions{Key: "strata-res-failed", Kind: swpSD, Size: bannerCompact, NoTransition: true, Message: trf("sweep.strata.result.failed", "error", cmp.Or(job.Error, "unknown error"))})
+		return
+	case job.Result != nil && (!job.Result.Supported || job.Result.Outcome == "unsupported"):
+		noticeBanner(noticeBannerOptions{Key: "strata-res-unsupported", Kind: swpSI, Size: bannerCompact, NoTransition: true, Title: tr("sweep.strata.result.unsupported"), Message: job.Result.Message})
+		return
+	case job.Result == nil:
+		return
+	}
+	res, okSc := job.Result, design.StateScale(swpSS)
+	cardEl := ui.Column().Key("strata-result-card").Style(fillMin0, s.Gap(0), s.Radius(t.Radius.Surface), s.Background(clr.Surface), border1(okSc.Border), s.Overflow(s.Clip))
+	design.ApplyShadow(cardEl, t.Elevation.XS)
+	cardEl.Children(func() {
+		hWrap(rel.Tight, func() {
+			svgGlyph(remixicon.CircleCheck, 15, semanticAccentColor(okSc))
+			swpTxt(strataTuneOutcomeHeadline(res), t.Type.Section, 600, okSc.Fg, true, s.Grow(1), s.MinWidth(180))
+			renderStrataAnswerClassBadge(res.AnswerClass)
+		}).Style(s.Padding(in.NestedX, in.Surface), s.Background(okSc.SubtleBg))
+		ui.Box().Style(swpWFill, s.Height(1), s.Background(okSc.Border.Alpha(.55)))
+		vStack(rel.Group, func() {
+			if res.AnswerNotice != "" {
+				secondaryCaption(res.AnswerNotice)
+			}
+			renderStrataOverlayChips(&res.Overlay)
+			if job.Error != "" {
+				compactNotice(swpSD, trf("sweep.strata.result.benchmark_failed", "error", job.Error))
+			}
+			if job.Metrics != nil {
+				pass := summarizeSweepPassRate(job.Metrics)
+				spVal := formatSweepSpeed(job.Metrics, core.SweepSpeedDecode)
+				if spVal == "—" {
+					spVal = formatSweepSpeed(job.Metrics, core.SweepSpeedOutput)
+				}
+				memVal := formatSweepPeakMemory(job.Metrics)
+				factGridWell([]factGridItem{
+					{Label: tr("common.metric.pass_rate"), Value: pick(pass.counts != "", pass.primary+" ("+pass.counts+")", pass.primary), Monospace: true},
+					{Label: tr("common.metric.decode_speed"), Value: spVal, Monospace: true},
+					{Label: tr("sweep.table.col.peak_memory"), Value: memVal, Monospace: true},
+				}, factGridOptions{MaxCols: 3, MinColWidth: 140})
+			}
+			if job.RunPath != "" {
+				v.renderStrataTuneCommunityShare(job)
+			}
+			swpConfirmBanner("strata-bench-confirm", st.confirmForBench && len(st.confirmServices) > 0, st.confirmServices, "sweep.confirm.stop_and_start", false,
+				v.withNotify(func() { st.confirmServices, st.confirmForBench = nil, false }),
+				v.withNotify(func() { v.benchmarkStrataAutoTune(job.ID, true) }))
+			hWrap(rel.Tight, func() {
+				if job.ReportPath != "" {
+					tactileLabeledButton(labeledActionSecondary, remixicon.Eye, tr("common.action.view_report")).OnClick(v.withNotify(func() { v.openReport(job.ReportPath) }))
+				}
+				if job.RunPath == "" && core.IsStrataTuneBenchmarkable(res) {
+					tactileLabeledButton(labeledActionSecondary, remixicon.Activity, tr("sweep.strata.action.benchmark")).Key("strata-res-bench-btn").OnClick(v.withNotify(func() { v.benchmarkStrataAutoTune(job.ID, false) }))
+				}
+				tactileLabeledButton(labeledActionSecondary, remixicon.FolderPlus, tr("sweep.action.save_preset")).Key("strata-res-save-toggle").OnClick(v.withNotify(func() {
+					st.saveOpen = !st.saveOpen
+					if st.saveOpen && swpTrim(st.saveNameDraft) == "" {
+						st.saveNameDraft = "strata-tuned"
+					}
+					st.saveConfirmOW, st.saveError = false, ""
+				}))
+				tactileLabeledButton(labeledActionPrimary, remixicon.Play, tr("sweep.strata.action.launch")).Key("strata-res-launch-btn").OnClick(v.withNotify(func() { v.launchFromStrataTuneJob(job) }))
+			}).Style(s.Justify(s.End))
+			swpRev("strata-save-preset-wrap", st.saveOpen, func() {
+				swpCol("strata-save-preset-box", func() {
+					draftSig := bindSignal(&st.saveNameDraft, false, func(string) { st.saveConfirmOW, st.saveError = false, "" })
+					validatedField(validatedFieldOptions{
+						Label: tr("common.preset_name"), Error: st.saveError,
+						Input: func() { studioTextBox(&st.saveNameDraft, design.TextBoxOptions{Placeholder: "strata-tuned"}).Style(swpWFill) },
+					})
+					if st.saveConfirmOW {
+						noticeBanner(noticeBannerOptions{
+							Key: "strata-save-ow-notice", Kind: swpSW, Size: bannerCompact, NoTransition: true,
+							Message: trf("sweep.preset.overwrite_prompt", "name", swpTrim(st.saveNameDraft)),
+						})
+					}
+					ui.Dynamic(func() {
+						dis := swpTrim(draftSig.Get()) == ""
+						lbl := tr(pick(st.saveConfirmOW, "sweep.preset.confirm_overwrite", "sweep.preset.save_button"))
+						dialogActionsRow(func() {
+							outlineButton(tr("common.cancel")).OnClick(v.withNotify(func() { st.saveOpen, st.saveConfirmOW, st.saveError = false, false, "" }))
+							primaryButton(lbl).Key("strata-save-preset-submit").Disabled(dis).OnClick(v.withNotify(func() { v.saveStrataTunePreset(job, st.saveNameDraft, st.saveConfirmOW) }))
+						})
+					})
+				}, swpWFill, s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedX), swpDetailSurface(t))
+			})
+		}).Style(swpMin0, s.Padding(in.Surface))
+	})
+}

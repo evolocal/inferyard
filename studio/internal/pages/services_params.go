@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/preparation"
+	"inferyard/internal/tuning"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -34,6 +36,7 @@ type (
 		portText, contextPreset, customContext, gpuOffloadMode, gpuLayersText, threadsText, extraArgsText, saveError string
 		kvCacheType, parallelSlots, vllmMemUtil, vllmTP, vllmKVDtype, vllmMaxSeqs, mlxMaxTokens                      string
 		omlxMaxConc, omlxMemGuard, omlxHotCache, omlxSSDCache                                                        string
+		strataTuning                                                                                                 *tuning.StrataTuneOverlay
 	}
 	previewTokenArgs struct {
 		modelArg, servedName, ctxVal, host, portStr string
@@ -133,7 +136,7 @@ func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
 	ps := s.lookupServicePresets(mn, en)
 	setIf(&rp, rp == 0 && st.Origin != core.EngineOriginStandalone && len(ps) > 0, orDefault(ps, func(p svcSP) bool { return trim(p.PresetName) == "" }).Port)
 	p, hit := findOne(ps, func(p svcSP) bool { return pn == "" && presetMatchesServiceState(p, st, rp) })
-	s.openServiceParamsDrawerForPreset(svcSP{PresetName: pick(hit, p.PresetName, pn), Model: mn, Engine: en, Port: rp, LANAccess: st.LANAccess, ContextSize: defaultServiceContextSize(st.ContextSize), GPULayers: cloneIntPtrUI(st.GPULayers), Threads: cloneIntPtrUI(st.Threads), ExtraArgs: append([]string(nil), st.ExtraArgs...), Formal: engineSupportsFormalMode(st.Family) && preparation.IsFormalMLXArgv(st.Command)})
+	s.openServiceParamsDrawerForPreset(svcSP{PresetName: pick(hit, p.PresetName, pn), Model: mn, Engine: en, Port: rp, LANAccess: st.LANAccess, ContextSize: defaultServiceContextSize(st.ContextSize), GPULayers: cloneIntPtrUI(st.GPULayers), Threads: cloneIntPtrUI(st.Threads), ExtraArgs: append([]string(nil), st.ExtraArgs...), Formal: engineSupportsFormalMode(st.Family) && preparation.IsFormalMLXArgv(st.Command), StrataTuning: cloneStrataOverlayUI(st.StrataTuning)})
 	s.serviceParams.mode, s.serviceParams.serviceID = serviceParamsModeRunning, st.ServiceID
 }
 func (s *viewState) applyPresetForSelection(m, e string) {
@@ -152,7 +155,7 @@ func (s *viewState) svcPopulatePreset(pr svcSP) {
 	m, hm := s.findModelAsset(pr.Model)
 	f, ex := svcFormalMLX(fam, pr.Formal, pr.ExtraArgs)
 	p := core.ParseDrawerRunParams(fam, core.StandaloneStartRequest{ExtraArgs: ex})
-	st.portText, st.lanAccess, st.gpuLayersText, st.threadsText, st.formal = pick(pr.Port > 0, strconv.Itoa(pr.Port), ""), pr.LANAccess, formatOptInt(pr.GPULayers), formatOptInt(pr.Threads), f
+	st.portText, st.lanAccess, st.gpuLayersText, st.threadsText, st.formal, st.strataTuning = pick(pr.Port > 0, strconv.Itoa(pr.Port), ""), pr.LANAccess, formatOptInt(pr.GPULayers), formatOptInt(pr.Threads), f, cloneStrataOverlayUI(pr.StrataTuning)
 	s.svcSetCtx(m, hm, defaultServiceContextSize(pr.ContextSize))
 	svcSetTun(st, p)
 	st.gpuOffloadMode, st.extraArgsText = cmp.Or(gpuLayersToOffload[trim(st.gpuLayersText)], "custom"), formatCommand(p.ExtraArgs, 2, false)
@@ -169,7 +172,7 @@ func (s *viewState) svcApplyTier(tier string) {
 }
 func (s *viewState) resetServiceParamsToDefault() {
 	st := &s.serviceParams
-	st.portText, st.lanAccess, st.formal, st.gpuLayersText, st.gpuOffloadMode, st.threadsText, st.extraArgsText, st.savingNamedPreset, st.namedPresetDraft, st.saveError, st.presetChoice = "", false, false, "", "default", "", "", false, "", "", pick(st.mode == serviceParamsModePreset, st.presetChoice, "")
+	st.portText, st.lanAccess, st.formal, st.gpuLayersText, st.gpuOffloadMode, st.threadsText, st.extraArgsText, st.strataTuning, st.savingNamedPreset, st.namedPresetDraft, st.saveError, st.presetChoice = "", false, false, "", "default", "", "", nil, false, "", "", pick(st.mode == serviceParamsModePreset, st.presetChoice, "")
 	s.svcApplyTier(serviceParamsTierBalanced)
 }
 func (s *viewState) parseServiceParamsRequest(m core.ModelAsset, hm bool) (core.StandaloneStartRequest, string) {
@@ -189,11 +192,11 @@ func (s *viewState) parseServiceParamsRequest(m core.ModelAsset, hm bool) (core.
 	cln, cok := core.SanitizeExtraArgs(ux)
 	setIf(&errMsg, errMsg == "", pick(!ok, l10n.TR("services.params.err.extra_args"), pick(len(ux) > 0 && (!cok || pick(s.remoteView(), core.HasForbiddenRemoteExtraArgs(cln), core.HasForbiddenStandaloneExtraArgs(cln))), l10n.TR("services.params.err.extra_network_flags"), "")))
 	f, ex := svcFormalMLX(fam, st.formal, svcRunParams(st, ux).ComposeExtraArgs(fam))
-	return pick(errMsg != "", core.StandaloneStartRequest{}, core.StandaloneStartRequest{PresetName: trim(st.presetChoice), Model: st.model, Engine: st.engine, ContextSize: ctxV, Port: derefOr(portP), LANAccess: st.lanAccess, GPULayers: gpu, Threads: thr, ExtraArgs: ex, Formal: f}), errMsg
+	return pick(errMsg != "", core.StandaloneStartRequest{}, core.StandaloneStartRequest{PresetName: trim(st.presetChoice), Model: st.model, Engine: st.engine, ContextSize: ctxV, Port: derefOr(portP), LANAccess: st.lanAccess, GPULayers: gpu, Threads: thr, ExtraArgs: ex, Formal: f, StrataTuning: cloneStrataOverlayUI(st.strataTuning)}), errMsg
 }
 func (s *viewState) saveServicePresetWithName(req core.StandaloneStartRequest, pn string) bool {
 	f, ex := svcFormalMLX(s.serviceParamsEngineFamily(req.Engine), req.Formal, append([]string(nil), req.ExtraArgs...))
-	p, fk := svcSP{PresetName: trim(pn), Model: req.Model, Engine: req.Engine, Port: req.Port, LANAccess: req.LANAccess, ContextSize: req.ContextSize, GPULayers: cloneIntPtrUI(req.GPULayers), Threads: cloneIntPtrUI(req.Threads), ExtraArgs: ex, Formal: f}, l10n.TR("services.params.toast.save_failed")
+	p, fk := svcSP{PresetName: trim(pn), Model: req.Model, Engine: req.Engine, Port: req.Port, LANAccess: req.LANAccess, ContextSize: req.ContextSize, GPULayers: cloneIntPtrUI(req.GPULayers), Threads: cloneIntPtrUI(req.Threads), ExtraArgs: ex, Formal: f, StrataTuning: cloneStrataOverlayUI(req.StrataTuning)}, l10n.TR("services.params.toast.save_failed")
 	if s.service != nil {
 		if err := s.service.SaveNodeServicePreset(s.activeNodeID(), p); err != nil {
 			ae := asApiErr(err)
@@ -339,11 +342,27 @@ func (s *viewState) serviceParamsDrawer() {
 			b.Known = b.Known && hm
 			famCaps, _ := engine.CapabilitiesOf(fam)
 			s.serviceMemoryBudgetBarWithOptions(b, serviceMemoryBarOptions{wGB, kvGB, famCaps.SupportsMemoryBarKV, engineSupportsContextTuning(fam) && wGB <= b.RemainingGB+1e-6, nil})
-			tuning, _ := engine.TuningSpecOf(fam)
-			collapseReveal("service-engine-tuning", tuning.Supported && !(tuning.HideInFormalMode && st.formal), g.Group, func() {
+			hasStrataTune := st.strataTuning != nil && !st.strataTuning.IsEmpty()
+			collapseReveal("service-strata-tuning", hasStrataTune, g.Group, func() {
+				cardDivider()
+				svcCol("service-strata-tuning-card", g.Tight, func() {
+					hWrap(g.Tight, func() {
+						balancedText(tr("services.params.strata_tuning.title")).Style(sy.FontWeight(sy.Bold), sy.FontSize(ty.Section), sy.TextColor(c.FgPrimary))
+						renderStrataAnswerClassBadge(st.strataTuning.AnswerClass)
+						if st.strataTuning.GainPct != nil && *st.strataTuning.GainPct > 0 {
+							smBadge(swpFmt("+%.1f%%", *st.strataTuning.GainPct), swpSS, badgeSoft)
+						}
+						ui.Spacer()
+						sizedButton(design.ButtonGhost, design.SizeSM, tr("services.params.strata_tuning.clear")).Key("service-params-clear-strata-tuning").OnClick(s.act(func() { st.strataTuning = nil }))
+					})
+					renderStrataOverlayChips(st.strataTuning)
+				}, sizeHeightTransition())
+			})
+			tuningSpec, _ := engine.TuningSpecOf(fam)
+			collapseReveal("service-engine-tuning", tuningSpec.Supported && !(tuningSpec.HideInFormalMode && st.formal), g.Group, func() {
 				cardDivider()
 				svcCol("service-engine-tuning-card", g.Tight, func() {
-					balancedText(tr(cmp.Or(tuning.SectionTitleKey, "services.params.tuning.llama_title"))).Style(sy.FontWeight(sy.Bold), sy.FontSize(ty.Section), sy.TextColor(c.FgPrimary))
+					balancedText(tr(cmp.Or(tuningSpec.SectionTitleKey, "services.params.tuning.llama_title"))).Style(sy.FontWeight(sy.Bold), sy.FontSize(ty.Section), sy.TextColor(c.FgPrimary))
 					tf, def, off, gl, gd := pick(fam == "vllm" || fam == "omlx" || fam == "mlx-lm", fam, "llama-cpp"), tr("services.params.opt.engine_default"), cmp.Or(gpuLayersToOffload[trim(st.gpuLayersText)], "custom"), tr("services.params.gpu_custom_layers_label"), tr("services.params.gpu_layers_desc")
 					setIf(&st.gpuOffloadMode, tf == "llama-cpp" && (st.gpuOffloadMode != "custom" || off != "default"), off)
 					setCus, setCusB, mkSel, gF := func(string) { st.tier = serviceParamsTierCustom }, func(bool) { st.tier = serviceParamsTierCustom }, pick(tf == "llama-cpp", selectField[string], segmentedField[string]), func() { field(gl, &st.gpuLayersText).Description(gd) }
@@ -398,7 +417,7 @@ func (s *viewState) serviceParamsDrawer() {
 }
 func presetMatchesServiceState(p core.ServicePreset, st core.EngineState, rp int) bool {
 	eq := func(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
-	return !(engineSupportsFormalMode(st.Family) && len(st.Command) > 1 && p.Formal != preparation.IsFormalMLXArgv(st.Command)) && defaultServiceContextSize(p.ContextSize) == defaultServiceContextSize(st.ContextSize) && p.Port == rp && p.LANAccess == st.LANAccess && eq(p.GPULayers, st.GPULayers) && eq(p.Threads, st.Threads) && slices.Equal(p.ExtraArgs, st.ExtraArgs)
+	return !(engineSupportsFormalMode(st.Family) && len(st.Command) > 1 && p.Formal != preparation.IsFormalMLXArgv(st.Command)) && defaultServiceContextSize(p.ContextSize) == defaultServiceContextSize(st.ContextSize) && p.Port == rp && p.LANAccess == st.LANAccess && eq(p.GPULayers, st.GPULayers) && eq(p.Threads, st.Threads) && slices.Equal(p.ExtraArgs, st.ExtraArgs) && reflect.DeepEqual(p.StrataTuning, st.StrataTuning)
 }
 func stripTierManagedExtraArgs(fam, tier, raw string) string {
 	toks, ok := splitExtraArgs(raw)

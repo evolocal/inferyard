@@ -314,10 +314,11 @@ type Startup struct {
 	SweepID           string            `json:"-"`
 	RequestedPort     int               `json:"requested_port,omitempty"`
 	LANAccess         bool              `json:"lan_access,omitempty"`
-	EstimatedMemoryGB float64           `json:"estimated_memory_gb,omitempty"`
-	GPULayers         *int              `json:"gpu_layers,omitempty"`
-	Threads           *int              `json:"threads,omitempty"`
-	ExtraArgs         []string          `json:"extra_args,omitempty"`
+	EstimatedMemoryGB float64                   `json:"estimated_memory_gb,omitempty"`
+	GPULayers         *int                      `json:"gpu_layers,omitempty"`
+	Threads           *int                      `json:"threads,omitempty"`
+	ExtraArgs         []string                  `json:"extra_args,omitempty"`
+	StrataTuning      *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
 }
 type ProcessCandidate struct {
 	PID  int64  `json:"pid"`
@@ -361,13 +362,13 @@ type Service struct {
 	mu, settingsMu, checkMu, envExecMu, envMu, progressExecMu, exclusivityMu, presetsMu                                                                                          sync.Mutex
 	sweepIOMu                                                                                                                                                                    sync.RWMutex
 	ctx                                                                                                                                                                          context.Context
-	cancel, envCancel, sweepCancel                                                                                                                                               context.CancelFunc
+	cancel, envCancel, sweepCancel, strataTuneCancel                                                                                                                             context.CancelFunc
 	closing, updateApplying, exitNoticesLoaded, checkSupported, envAutoEnabled, sweepUserCancelled, rebuilding, batchDeleteRefreshPending, batchDeletePublishUpdates, execClosed bool
 	shutdownErr                                                                                                                                                                  error
 	shutdownOnce, envAutoOnce                                                                                                                                                    sync.Once
-	shutdownDone, queueDone, envDone, sweepDone, wake, checkSem, reportSem                                                                                                       chan struct{}
+	shutdownDone, queueDone, envDone, sweepDone, strataTuneDone, wake, checkSem, reportSem                                                                                       chan struct{}
 	settings                                                                                                                                                                     UserSettings
-	settingsPath, preferredCurrentTarget, localGatewayErr, checkCLI, activeSweep, activeSweepNode, hostStatePath                                                                 string
+	settingsPath, preferredCurrentTarget, localGatewayErr, checkCLI, activeSweep, activeSweepNode, activeStrataTuneID, hostStatePath                                             string
 	services                                                                                                                                                                     map[string]*engineEntry
 	orphanedServices                                                                                                                                                             map[string]*orphanEngine
 	reservedPorts                                                                                                                                                                map[int]bool
@@ -387,6 +388,8 @@ type Service struct {
 	envState                                                                                                                                                                     EnvironmentState
 	envWaitHook                                                                                                                                                                  func(uint64)
 	sweepTarget                                                                                                                                                                  sweepTarget
+	strataTuneJob                                                                                                                                                                *StrataAutoTuneJob
+	strataTuneHooks                                                                                                                                                              *StrataAutoTuneHooks
 	noiseAssessor                                                                                                                                                                func(tuning.NoiseSignals) tuning.NoiseAssessment
 	device                                                                                                                                                                       DeviceResponse
 	assets                                                                                                                                                                       AssetsState
@@ -562,7 +565,7 @@ func (s *Service) beginShutdown() {
 func (s *Service) finishShutdown() {
 	s.speedPreparing.Wait()
 	<-s.queueDone
-	for _, c := range []chan struct{}{withMu(&s.mu, func() chan struct{} { return s.sweepDone }), withMu(&s.envMu, func() chan struct{} { return s.envDone })} {
+	for _, c := range []chan struct{}{withMu(&s.mu, func() chan struct{} { return s.sweepDone }), withMu(&s.mu, func() chan struct{} { return s.strataTuneDone }), withMu(&s.envMu, func() chan struct{} { return s.envDone })} {
 		if c != nil {
 			<-c
 		}
@@ -636,7 +639,8 @@ func (s *Service) finishShutdown() {
 
 func (s *Service) admitRunLocked() *ApiError { return s.admitRunForLocked("") }
 func (s *Service) localSweepBlocksLocked(sweepID string) bool {
-	return s.activeSweep != "" && s.activeSweepNode == LocalNodeID && sweepID != s.activeSweep
+	return (s.activeSweep != "" && s.activeSweepNode == LocalNodeID && sweepID != s.activeSweep) ||
+		(s.activeStrataTuneID != "" && sweepID != s.activeStrataTuneID)
 }
 func (s *Service) sweepBlocksLocked(sweepID string) *ApiError {
 	return pick(s.localSweepBlocksLocked(sweepID), Conflict("sweep_active"), (*ApiError)(nil))
