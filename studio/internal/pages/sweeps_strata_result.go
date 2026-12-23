@@ -42,13 +42,28 @@ func strataAnswerClassMeta(cls string) (string, design.StateKind) {
 	case "exact":
 		return tr("sweep.strata.answer.exact"), swpSS
 	case "placement":
-		return tr("sweep.strata.answer.placement"), swpSI
+		return tr("sweep.strata.answer.placement"), swpSW
 	case "nonrepeatable":
 		return tr("sweep.strata.answer.nonrepeatable"), swpSW
 	case "quality":
-		return tr("sweep.strata.answer.quality"), swpSW
+		return tr("sweep.strata.answer.quality"), swpSD
 	default:
 		return "", swpSN
+	}
+}
+
+func strataAnswerClassDesc(cls, fallback string) string {
+	switch strings.ToLower(strings.TrimSpace(cls)) {
+	case "exact":
+		return tr("sweep.strata.answer.desc.exact")
+	case "placement":
+		return tr("sweep.strata.answer.desc.placement")
+	case "nonrepeatable":
+		return tr("sweep.strata.answer.desc.nonrepeatable")
+	case "quality":
+		return tr("sweep.strata.answer.desc.quality")
+	default:
+		return strings.TrimSpace(fallback)
 	}
 }
 
@@ -214,8 +229,8 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 		}).Style(s.Padding(in.NestedX, in.Surface), s.Background(okSc.SubtleBg))
 		ui.Box().Style(swpWFill, s.Height(1), s.Background(okSc.Border.Alpha(.55)))
 		vStack(rel.Group, func() {
-			if res.AnswerNotice != "" {
-				secondaryCaption(res.AnswerNotice)
+			if desc := strataAnswerClassDesc(res.AnswerClass, res.AnswerNotice); desc != "" {
+				secondaryCaption(desc)
 			}
 			renderStrataOverlayChips(&res.Overlay)
 			if job.Error != "" {
@@ -236,10 +251,12 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 			}
 			if job.RunPath != "" {
 				v.renderStrataTuneCommunityShare(job)
+				cardDivider()
 			}
 			swpConfirmBanner("strata-bench-confirm", st.confirmForBench && len(st.confirmServices) > 0, st.confirmServices, "sweep.confirm.stop_and_start", false,
 				v.withNotify(func() { st.confirmServices, st.confirmForBench = nil, false }),
 				v.withNotify(func() { v.benchmarkStrataAutoTune(job.ID, true) }))
+			launchRole := pick(job.RunPath != "", labeledActionSecondary, labeledActionPrimary)
 			hWrap(rel.Tight, func() {
 				if job.ReportPath != "" {
 					tactileLabeledButton(labeledActionSecondary, remixicon.Eye, tr("common.action.view_report")).OnClick(v.withNotify(func() { v.openReport(job.ReportPath) }))
@@ -254,9 +271,10 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 					}
 					st.saveConfirmOW, st.saveError = false, ""
 				}))
-				tactileLabeledButton(labeledActionPrimary, remixicon.Play, tr("sweep.strata.action.launch")).Key("strata-res-launch-btn").OnClick(v.withNotify(func() { v.launchFromStrataTuneJob(job) }))
+				tactileLabeledButton(launchRole, remixicon.Play, tr("sweep.strata.action.launch")).Key("strata-res-launch-btn").OnClick(v.withNotify(func() { v.launchFromStrataTuneJob(job) }))
 			}).Style(s.Justify(s.End))
 			swpRev("strata-save-preset-wrap", st.saveOpen, func() {
+				cardDivider()
 				swpCol("strata-save-preset-box", func() {
 					draftSig := bindSignal(&st.saveNameDraft, false, func(string) { st.saveConfirmOW, st.saveError = false, "" })
 					validatedField(validatedFieldOptions{

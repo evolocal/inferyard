@@ -444,16 +444,18 @@ func (v *viewState) renderStrataAutoTunePlanPreview(eng, mod string) {
 		hWrapCenter(rel.Tight, func() { smBadge(summary, swpSA, badgeSoft) })
 		hWrap(rel.Atomic, func() {
 			for _, arm := range plan.Try {
-				lbl := cmp.Or(arm.Name, arm.Knob)
+				lbl := cmp.Or(arm.Description, arm.Name, arm.Knob)
 				if lbl == "" {
 					continue
 				}
+				badgeKind := swpSN
 				if arm.AnswerClass != "" && arm.AnswerClass != "exact" {
-					if clsLbl, _ := strataAnswerClassMeta(arm.AnswerClass); clsLbl != "" {
+					if clsLbl, kind := strataAnswerClassMeta(arm.AnswerClass); clsLbl != "" {
 						lbl += " · " + clsLbl
+						badgeKind = kind
 					}
 				}
-				smBadge(lbl, swpSN, badgeOutline)
+				smBadge(lbl, badgeKind, pick(badgeKind == swpSN, badgeOutline, badgeSoft))
 			}
 		})
 		if len(plan.Skipped) > 0 {

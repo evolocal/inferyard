@@ -240,7 +240,7 @@ func parseStrataPlanObj(planObj map[string]any, opts StrataTuneOptions) StrataTu
 			case map[string]any:
 				plan.Try = append(plan.Try, StrataTunePlanArm{
 					Name:        firstStr(x, "name", "id", "arm", "knob"),
-					Description: firstStr(x, "description", "summary"),
+					Description: firstStr(x, "label", "description", "summary"),
 					Knob:        firstStr(x, "knob", "flag"),
 					Value:       x["value"],
 					AnswerClass: strings.ToLower(firstStr(x, "answer_class", "class")),
@@ -248,18 +248,20 @@ func parseStrataPlanObj(planObj map[string]any, opts StrataTuneOptions) StrataTu
 			}
 		}
 	}
-	if rawSkip, ok := planObj["skipped"].([]any); ok {
-		for _, item := range rawSkip {
-			switch x := item.(type) {
-			case string:
-				if t := strings.TrimSpace(x); t != "" {
-					plan.Skipped = append(plan.Skipped, StrataTunePlanSkipped{Name: t})
+	for _, skipKey := range []string{"skipped", "left_out"} {
+		if rawSkip, ok := planObj[skipKey].([]any); ok {
+			for _, item := range rawSkip {
+				switch x := item.(type) {
+				case string:
+					if t := strings.TrimSpace(x); t != "" {
+						plan.Skipped = append(plan.Skipped, StrataTunePlanSkipped{Name: t})
+					}
+				case map[string]any:
+					plan.Skipped = append(plan.Skipped, StrataTunePlanSkipped{
+						Name:   firstStr(x, "label", "name", "id", "arm", "knob"),
+						Reason: firstStr(x, "reason", "why", "message"),
+					})
 				}
-			case map[string]any:
-				plan.Skipped = append(plan.Skipped, StrataTunePlanSkipped{
-					Name:   firstStr(x, "name", "id", "arm", "knob"),
-					Reason: firstStr(x, "reason", "why", "message"),
-				})
 			}
 		}
 	}

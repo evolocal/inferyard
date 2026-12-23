@@ -124,6 +124,20 @@ exit 1
 	if unsup.Supported || unsup.ErrorCode != "no_tuning_needed" || !strings.Contains(unsup.UnsupportedReason, "needs no tuning") {
 		t.Fatalf("unexpected unsupported plan: %+v", unsup)
 	}
+
+	// Upstream Strata v0.2.40 shape: `try[].label` + `left_out[].label` + `minutes`.
+	instUp, cfgUp := makeFakeStrataEnv(t, `
+cat <<'EOF'
+{"schema_version":1,"ok":true,"plan":{"model":"Qwen3.8-Flash-Next","mode":"quick","minutes":14,"try":[{"id":"kv_resident_64k","label":"Keep more of the conversation in graphics memory"}],"left_out":[{"label":"Trim stage weights on two cards","reason":"needs two GPUs"}]}}
+EOF
+`)
+	upPlan, err := PlanStrataTune(context.Background(), instUp, cfgUp, StrataTuneOptions{Mode: "quick"})
+	if err != nil {
+		t.Fatalf("PlanStrataTune upstream shape: %v", err)
+	}
+	if !upPlan.Supported || len(upPlan.Try) != 1 || upPlan.Try[0].Description != "Keep more of the conversation in graphics memory" || len(upPlan.Skipped) != 1 || upPlan.Skipped[0].Name != "Trim stage weights on two cards" || upPlan.Skipped[0].Reason != "needs two GPUs" {
+		t.Fatalf("unexpected upstream plan parse: %+v", upPlan)
+	}
 }
 
 func TestRunStrataTuneProgressOverlayAndCancellation(t *testing.T) {
