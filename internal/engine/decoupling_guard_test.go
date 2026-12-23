@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-var reHardcodedEngineBranch = regexp.MustCompile(`(?:==|!=|case)\s*"(llama-cpp|mlx-lm|vllm|omlx|strata|polystrata|ninfer)"`)
+var reHardcodedEngineBranch = regexp.MustCompile(`(?:==|!=|case)\s*"(llama-cpp|mlx-lm|vllm|omlx|strata|polystrata|ninfer|splash)"`)
 
 // zeroCouplingPaths lists packages and files that have been completely decoupled
 // from built-in engine-name branching and must remain at 0 occurrences.

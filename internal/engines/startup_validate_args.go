@@ -43,7 +43,14 @@ func validateLocalArguments(family string, startupArgs []string, modelPath strin
 		if len(opts) == 0 {
 			return &evidence.PreflightError{Code: "local_engine_direct_family_invalid"}
 		}
-		observedModel, err = extractModelOption(startupArgs, opts, true)
+		argsForModel := startupArgs
+		if usesServeSubcommand(family) {
+			argsForModel, err = stripDirectServeSubcommand(family, startupArgs)
+			if err != nil {
+				return err
+			}
+		}
+		observedModel, err = extractModelOption(argsForModel, opts, true)
 	}
 	if err != nil {
 		return err
@@ -307,6 +314,21 @@ func stripPythonEntrypoint(family string, args []string, bootstrapPath string) (
 		if _, base := splitParentBaseRaw(rest[0]); slices.Contains(det.ServeBinaryNames, base) {
 			return rest[2:], nil
 		}
+	}
+	return nil, mismatch
+}
+
+func stripDirectServeSubcommand(family string, args []string) ([]string, error) {
+	mismatch := &evidence.PreflightError{Code: "local_engine_entrypoint_mismatch"}
+	rest := args[skipPythonFlags(args):]
+	if len(rest) == 0 {
+		return nil, mismatch
+	}
+	if len(rest) >= 2 && strings.HasSuffix(strings.ReplaceAll(rest[0], `\`, "/"), "/install/launcher.py") && rest[1] == "serve" {
+		return rest[2:], nil
+	}
+	if stripped, ok := stripServeSubcommandEntrypoint(family, rest); ok {
+		return stripped, nil
 	}
 	return nil, mismatch
 }

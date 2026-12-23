@@ -3349,14 +3349,14 @@ func (e *osOpsEpisodeEmitter) emitCompletedClose(now, sendNS int64, rawFinish st
 				"cache_n": e.timingsInts[0], "prompt_n": e.timingsInts[1], "predicted_n": e.timingsInts[2],
 				"prompt_ms": e.timingsFloats[0], "predicted_ms": e.timingsFloats[1],
 			}
-			if e.timingsTurns > 1 && def != timing.StrataDefinition && def != timing.OMLXDefinition {
+			if e.timingsTurns > 1 && def != timing.StrataDefinition && def != timing.OMLXDefinition && def != timing.SplashDefinition {
 				rec["decode_steps"] = e.timingsDecodeSteps
 			}
 			rate := func(n int64, ms float64) any { return pick[any](ms > 0, float64(n)/(ms/1000.0), nil) }
-			if e.timingsHasPredPS || def == timing.StrataDefinition || def == timing.OMLXDefinition {
+			if e.timingsHasPredPS || def == timing.StrataDefinition || def == timing.OMLXDefinition || def == timing.SplashDefinition {
 				rec["predicted_per_second"] = rate(e.timingsInts[2], e.timingsFloats[1])
 			}
-			if e.timingsHasPromptPS || def == timing.OMLXDefinition {
+			if e.timingsHasPromptPS || def == timing.OMLXDefinition || def == timing.SplashDefinition {
 				rec["prompt_per_second"] = rate(e.timingsInts[1], e.timingsFloats[0])
 			}
 		}

@@ -66,6 +66,8 @@ func ValidateLocalStartup(in StartupValidationInput) error {
 		if in.RejectOMLXRewrittenArgv {
 			return mismatch
 		}
+	} else if isBundledServeRuntimeExec(in) {
+		// Verified bundled python3 -m server.server exec from the same runtime root.
 	} else {
 		liveComp := comparableStartupArgs(in.Family, in.Argv[1:], in.MaterializedMLX, in.BootstrapPath)
 		declComp := comparableStartupArgs(in.Family, in.StartupArgs, in.MaterializedMLX, in.BootstrapPath)
@@ -115,6 +117,11 @@ func executableMatches(family, actual, declared, system string) bool {
 	if sameResolvedPath(actualRes, declaredRes) {
 		return true
 	}
+	if rootDir := bundledServeRuntimeRoot(declared, declaredRes); rootDir != "" {
+		if pyRes, err := evidence.ResolvePath(filepath.Join(rootDir, "python", "bin", "python3")); err == nil && sameResolvedPath(actualRes, pyRes) {
+			return true
+		}
+	}
 	if isDirectoryFamily(family) || isStrataFamily(family) {
 		if basePy := venvBasePython(declared, system); basePy != "" && sameResolvedPath(actualRes, basePy) {
 			return true
@@ -152,8 +159,91 @@ func venvBasePython(declared, system string) string {
 	return ""
 }
 
+func bundledServeRuntimeRoot(declared, declaredRes string) string {
+	candidates := []string{filepath.Dir(declaredRes), filepath.Dir(declared)}
+	for _, dir := range append([]string(nil), candidates...) {
+		if strings.EqualFold(filepath.Base(dir), "bin") {
+			candidates = append(candidates, filepath.Join(filepath.Dir(dir), "libexec"))
+		}
+	}
+	for _, dir := range candidates {
+		if dir == "" {
+			continue
+		}
+		if fileio.IsRegularFile(filepath.Join(dir, "python", "bin", "python3")) &&
+			fileio.IsRegularFile(filepath.Join(dir, "install", "launcher.py")) {
+			return dir
+		}
+	}
+	return ""
+}
+
+func isBundledServeRuntimeExec(in StartupValidationInput) bool {
+	if isDirectoryFamily(in.Family) || isStrataFamily(in.Family) || !usesServeSubcommand(in.Family) || len(in.Argv) < 4 {
+		return false
+	}
+	declRes, err := evidence.ResolvePath(in.ExpectedExecutable)
+	if err != nil {
+		return false
+	}
+	rootDir := bundledServeRuntimeRoot(in.ExpectedExecutable, declRes)
+	if rootDir == "" {
+		return false
+	}
+	rest := in.Argv[1:]
+	rest = rest[skipPythonFlags(rest):]
+	if len(rest) < 2 || rest[0] != "-m" || rest[1] != "server.server" {
+		return false
+	}
+	det, ok := engine.DetectionOf(in.Family)
+	if !ok || len(det.ServeBinaryNames) == 0 {
+		return false
+	}
+	obsBin, hasBin, err := OptionalStartupArgValue(rest[2:], []string{"--binary"})
+	if err != nil || !hasBin || obsBin == "" {
+		return false
+	}
+	obsBinRes, err := evidence.ResolvePath(obsBin)
+	if err != nil {
+		return false
+	}
+	binMatch := false
+	for _, name := range det.ServeBinaryNames {
+		if expBinRes, err := evidence.ResolvePath(filepath.Join(rootDir, "engine", name)); err == nil && sameResolvedPath(obsBinRes, expBinRes) {
+			binMatch = true
+			break
+		}
+	}
+	if !binMatch {
+		return false
+	}
+	if obsModel, hasObsM, err := OptionalStartupArgValue(rest[2:], []string{"--model"}); err != nil {
+		return false
+	} else if hasObsM {
+		if declModel, hasDeclM, err := OptionalStartupArgValue(in.StartupArgs, []string{"--model"}); err != nil || (hasDeclM && obsModel != declModel) {
+			return false
+		}
+	}
+	if obsPort, hasObsP, err := OptionalStartupArgValue(rest[2:], []string{"--port"}); err != nil {
+		return false
+	} else if hasObsP {
+		if declPort, hasDeclP, err := OptionalStartupArgValue(in.StartupArgs, []string{"--port"}); err != nil || (hasDeclP && obsPort != declPort) {
+			return false
+		}
+	}
+	if obsCtx, hasObsCtx, err := OptionalStartupArgValue(rest[2:], []string{"--max-context"}); err != nil || (hasObsCtx && obsCtx != strconv.Itoa(in.ContextSize)) {
+		return false
+	}
+	return true
+}
+
 func comparableStartupArgs(family string, args []string, materialized *embedded.MLXMaterialized, bootstrapPath string) []string {
 	if !isDirectoryFamily(family) {
+		if usesServeSubcommand(family) {
+			if stripped, err := stripDirectServeSubcommand(family, args); err == nil {
+				return append([]string{"serve"}, stripped...)
+			}
+		}
 		return slices.Clone(args)
 	}
 	caps, _ := engine.CapabilitiesOf(family)

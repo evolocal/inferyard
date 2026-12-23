@@ -10,7 +10,7 @@ import (
 
 func TestBuiltinDriversConformance(t *testing.T) {
 	drivers := All()
-	wantIDs := []string{"llama-cpp", "mlx-lm", "ninfer", "omlx", "polystrata", "strata", "vllm"}
+	wantIDs := []string{"llama-cpp", "mlx-lm", "ninfer", "omlx", "polystrata", "splash", "strata", "vllm"}
 	if got := IDs(); !slices.Equal(got, wantIDs) {
 		t.Fatalf("IDs() = %v, want %v", got, wantIDs)
 	}

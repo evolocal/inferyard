@@ -24,6 +24,8 @@ func detectLocalHardwarePlatform(diskPath string) HardwareProfile {
 	}
 	osVer, _ := unix.Sysctl("kern.osproductversion")
 	brand, _ := unix.Sysctl("machdep.cpu.brand_string")
+	hw.OSVersion = strings.TrimSpace(osVer)
+	hw.cpuLabel = strings.TrimSpace(brand)
 	isArm64 := runtime.GOARCH == "arm64"
 	if !isArm64 {
 		v, err := unix.SysctlUint32("hw.optional.arm64")

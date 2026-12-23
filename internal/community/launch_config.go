@@ -61,6 +61,7 @@ var (
 	}
 	dropLocalPathFlags = map[string]bool{
 		"--paged-ssd-cache-dir": true, "--base-path": true, "--log-file": true, "--mmproj": true, "--lora": true,
+		"--cache-dir": true, "--chat-template-file": true,
 	}
 	portOrHostFlags = map[string]bool{
 		"--port": true, "-p": true, "--host": true, "-H": true,
@@ -209,8 +210,24 @@ func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
 				if len(tok) > MaxLaunchTokenLen || hasControlRunes(tok) {
 					continue
 				}
-				key, _, hasEq := strings.Cut(tok, "=")
+				key, val, hasEq := strings.Cut(tok, "=")
 				lowKey := strings.ToLower(key)
+				if lowKey == "--weights" {
+					if hasEq {
+						if !looksLikeLocalPath(val) {
+							filtered = append(filtered, tok)
+						}
+						continue
+					}
+					if i+1 < len(cleaned) {
+						next := cleaned[i+1]
+						i++
+						if !looksLikeLocalPath(next) && len(next) <= MaxLaunchTokenLen && !hasControlRunes(next) && len(filtered)+2 <= MaxLaunchStartupArgs {
+							filtered = append(filtered, tok, next)
+						}
+					}
+					continue
+				}
 				if dropLocalPathFlags[lowKey] || portOrHostFlags[lowKey] || modelPathFlags[lowKey] || configPathFlags[lowKey] {
 					if !hasEq && i+1 < len(cleaned) {
 						i++
@@ -339,6 +356,18 @@ func BuildLaunchConfigFromRunEngine(engineName string, command, startupArgs []st
 			if vStr, ok := nextVal(); ok {
 				if n, err := strconv.Atoi(vStr); err == nil {
 					cfg.Threads = &n
+				}
+			}
+		case lowKey == "--weights":
+			if hasEq {
+				if !looksLikeLocalPath(val) {
+					extra = append(extra, tok)
+				}
+			} else if i+1 < len(source) {
+				next := strings.TrimSpace(source[i+1])
+				i++
+				if next != "" && !looksLikeLocalPath(next) {
+					extra = append(extra, tok, next)
 				}
 			}
 		case modelPathFlags[lowKey], configPathFlags[lowKey], portOrHostFlags[lowKey], dropLocalPathFlags[lowKey]:

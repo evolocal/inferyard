@@ -14,12 +14,12 @@ import (
 )
 
 var (
-	llamaBuildRe   = regexp.MustCompile(`^b[0-9]{1,12}-(?:[a-fA-F0-9]{7,40}|unknown)$`)
-	semverRe       = regexp.MustCompile(`^[0-9][A-Za-z0-9.+_-]{0,127}$`)
-	omlxVerRe      = regexp.MustCompile(`^v?[0-9][A-Za-z0-9.+_-]{0,127}$`)
-	strataVerRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_/\- ]{0,127}$`)
-	winAbsDriveRe  = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-	strataLoadedRe = regexp.MustCompile(`^strata:model_loaded(?:\{[^}]*\})?\s+(\S+)(?:\s+\S+)?$`)
+	llamaBuildRe  = regexp.MustCompile(`^b[0-9]{1,12}-(?:[a-fA-F0-9]{7,40}|unknown)$`)
+	semverRe      = regexp.MustCompile(`^[0-9][A-Za-z0-9.+_-]{0,127}$`)
+	omlxVerRe     = regexp.MustCompile(`^v?[0-9][A-Za-z0-9.+_-]{0,127}$`)
+	strataVerRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_/\- ]{0,127}$`)
+	winAbsDriveRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	promSampleRe  = regexp.MustCompile(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{[^}]*\})?[ \t]+(\S+)(?:[ \t]+\S+)?$`)
 )
 
 // IsStrataFamily reports whether family declares a Strata-style runtime-config server contract.
@@ -138,6 +138,104 @@ func SanitizeOMLXStatus(rawBody string) (map[string]any, error) {
 		out["version"] = strings.TrimSpace(ver)
 	}
 	return out, nil
+}
+
+func SanitizeStatusQueueSnapshot(rawBody string) (map[string]any, error) {
+	payload, err := ParseLocalJSONBody(rawBody)
+	if err != nil {
+		return nil, err
+	}
+	ready, rOK := payload["ready"].(bool)
+	frontend, fOK := asMap(payload["frontend"])
+	scheduler, sOK := asMap(payload["scheduler"])
+	if !rOK || !fOK || !sOK {
+		return nil, &FitTransportError{Reason: "local_status_invalid"}
+	}
+	active, aOK := asNonNegInt(frontend["active"])
+	waiting, wOK := asNonNegInt(frontend["waiting"])
+	queued, qOK := asNonNegInt(scheduler["queued"])
+	prefilling, pOK := asNonNegInt(scheduler["prefilling"])
+	decoding, dOK := asNonNegInt(scheduler["decoding"])
+	if !aOK || !wOK || !qOK || !pOK || !dOK {
+		return nil, &FitTransportError{Reason: "local_status_invalid"}
+	}
+	return map[string]any{
+		"ready": ready,
+		"frontend": map[string]any{
+			"active":  active,
+			"waiting": waiting,
+		},
+		"scheduler": map[string]any{
+			"queued":     queued,
+			"prefilling": prefilling,
+			"decoding":   decoding,
+		},
+	}, nil
+}
+
+func resolveStatusServiceVersion(payload, cfg map[string]any) string {
+	for _, cand := range []any{
+		payload["version"],
+		func() any {
+			if c, ok := asMap(payload["config"]); ok {
+				if e, ok := asMap(c["engine"]); ok {
+					return e["version"]
+				}
+			}
+			return nil
+		}(),
+		func() any {
+			if e, ok := asMap(cfg["engine"]); ok {
+				return e["version"]
+			}
+			return nil
+		}(),
+	} {
+		if s, ok := cand.(string); ok {
+			trimmed := strings.TrimSpace(s)
+			if trimmed != "" && (omlxVerRe.MatchString(trimmed) || strataVerRe.MatchString(trimmed)) {
+				return trimmed
+			}
+		}
+	}
+	if sv, exists := payload["schema_version"]; exists && sv != nil {
+		if n, ok := asPosInt(sv); ok {
+			return "status-v" + strconv.FormatInt(n, 10)
+		}
+		if s, ok := sv.(string); ok {
+			if trimmed := strings.TrimPrefix(strings.TrimSpace(s), "v"); trimmed != "" && strataVerRe.MatchString(trimmed) {
+				return "status-v" + trimmed
+			}
+		}
+	}
+	return ""
+}
+
+func checkLoadedGaugeMetric(rawMetrics, gaugeName string) (present, loaded, valid bool) {
+	valid = true
+	loaded = true
+	if gaugeName == "" {
+		return false, true, true
+	}
+	for _, line := range strings.Split(rawMetrics, "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" || s[0] == '#' {
+			continue
+		}
+		m := promSampleRe.FindStringSubmatch(s)
+		if m == nil || m[1] != gaugeName {
+			continue
+		}
+		v, err := strconv.ParseFloat(m[2], 64)
+		if err != nil {
+			return true, false, false
+		}
+		present = true
+		if v != 1.0 {
+			loaded = false
+		}
+	}
+	return present, loaded, valid
 }
 
 func ValidateOMLXModelsStatus(raw, servedModel, expectedModelPath string, resolveLocal bool) error {
@@ -262,6 +360,35 @@ func ValidateLocalService(family string, payload, cfg, health map[string]any, ex
 			return nil, &FitTransportError{Reason: "engine_version_unverified"}
 		}
 		return map[string]any{"engine": family, "version": ver, "served_model": served, "version_source": verPath}, nil
+	case proto.VersionPath == "/status":
+		if payload["ready"] != true {
+			return nil, &FitTransportError{Reason: "local_service_not_ready"}
+		}
+		if expectedPID != nil {
+			inst, _ := asMap(payload["instance"])
+			if pid, ok := asStrictInt64(inst["pid"]); !ok || pid != *expectedPID {
+				return nil, &FitTransportError{Reason: "local_service_unverified"}
+			}
+		}
+		var reportedCtx int64
+		if capsMap, ok := asMap(payload["capabilities"]); ok {
+			if rawCtx, exists := capsMap["max_context_tokens"]; exists && rawCtx != nil {
+				n, ok := asPosInt(rawCtx)
+				if !ok || (expectedCtx > 0 && n != expectedCtx) {
+					return nil, &FitTransportError{Reason: "local_service_context_mismatch"}
+				}
+				reportedCtx = n
+			}
+		}
+		ver := resolveStatusServiceVersion(payload, cfg)
+		if ver == "" {
+			return nil, &FitTransportError{Reason: "engine_version_unverified"}
+		}
+		out := map[string]any{"engine": family, "version": ver, "served_model": served, "version_source": verPath}
+		if reportedCtx > 0 {
+			out["max_context"] = reportedCtx
+		}
+		return out, nil
 	default:
 		if caps.SupportsFormalMode {
 			ml, mlOK := asStrictInt64(payload["max_model_len"])
@@ -292,22 +419,22 @@ func ValidateLocalQueue(family, _ string, rawMetrics *string, observation map[st
 		}
 		return map[string]any{"idle": active == 0 && waiting == 0 && loading == 0, "active_requests": active, "waiting_requests": waiting, "models_loading": loading}, nil
 	}
-	if IsStrataFamily(family) {
-		if rawMetrics != nil {
-			for _, line := range strings.Split(*rawMetrics, "\n") {
-				s := strings.TrimSpace(line)
-				if m := strataLoadedRe.FindStringSubmatch(s); m != nil {
-					v, err := strconv.ParseFloat(m[1], 64)
-					if err != nil {
-						return nil, &FitTransportError{Reason: "invalid_metrics_value"}
-					}
-					if v != 1.0 {
-						return nil, &FitTransportError{Reason: "polystrata_model_not_loaded"}
-					}
-				}
+	if rawMetrics != nil {
+		if proto.Queue.LoadedGaugeName != "" {
+			present, loaded, valid := checkLoadedGaugeMetric(*rawMetrics, proto.Queue.LoadedGaugeName)
+			if !valid {
+				return nil, &FitTransportError{Reason: "invalid_metrics_value"}
 			}
-			return parseIdleMetrics(family, *rawMetrics)
+			if present && !loaded {
+				if IsStrataFamily(family) {
+					return nil, &FitTransportError{Reason: "polystrata_model_not_loaded"}
+				}
+				return nil, &FitTransportError{Reason: "local_service_not_ready"}
+			}
 		}
+		return parseIdleMetrics(family, *rawMetrics)
+	}
+	if IsStrataFamily(family) {
 		if observation == nil {
 			return nil, &FitTransportError{Reason: "polystrata_status_invalid"}
 		}
@@ -324,10 +451,34 @@ func ValidateLocalQueue(family, _ string, rawMetrics *string, observation map[st
 		}
 		return map[string]any{"idle": !busy && queued == 0, "busy": busy, "queued": queued}, nil
 	}
-	if rawMetrics == nil {
-		return nil, &FitTransportError{Reason: "missing_idle_metrics"}
+	if proto.Queue.StatusFallback == "/status" && observation != nil {
+		if observation["ready"] != true {
+			return nil, &FitTransportError{Reason: "local_service_not_ready"}
+		}
+		frontend, fOK := asMap(observation["frontend"])
+		scheduler, sOK := asMap(observation["scheduler"])
+		if !fOK || !sOK {
+			return nil, &FitTransportError{Reason: "local_status_invalid"}
+		}
+		active, aOK := asNonNegInt(frontend["active"])
+		waiting, wOK := asNonNegInt(frontend["waiting"])
+		queued, qOK := asNonNegInt(scheduler["queued"])
+		prefilling, pOK := asNonNegInt(scheduler["prefilling"])
+		decoding, dOK := asNonNegInt(scheduler["decoding"])
+		if !aOK || !wOK || !qOK || !pOK || !dOK {
+			return nil, &FitTransportError{Reason: "local_status_invalid"}
+		}
+		idle := active == 0 && waiting == 0 && queued == 0 && prefilling == 0 && decoding == 0
+		return map[string]any{
+			"idle":                 idle,
+			"frontend_active":      active,
+			"frontend_waiting":     waiting,
+			"scheduler_queued":     queued,
+			"scheduler_prefilling": prefilling,
+			"scheduler_decoding":   decoding,
+		}, nil
 	}
-	return parseIdleMetrics(family, *rawMetrics)
+	return nil, &FitTransportError{Reason: "missing_idle_metrics"}
 }
 
 func parseIdleMetrics(family, text string) (map[string]any, error) {

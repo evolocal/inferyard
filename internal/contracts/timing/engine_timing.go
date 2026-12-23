@@ -14,13 +14,14 @@ const (
 	ServerDefinition   = "llama_cpp.server.timings.v1"
 	StrataDefinition   = "strata.server.timings.v1"
 	OMLXDefinition     = "omlx.server.timings.v1"
+	SplashDefinition   = "splash.server.timings.v1"
 	maxDurationAndRate = 1e15
 )
 
 var (
-	Definitions             = []string{Definition, ServerDefinition, StrataDefinition, OMLXDefinition}
-	nativeDecodeDefinitions = []string{StrataDefinition, OMLXDefinition}
-	serverDefinitions       = []string{ServerDefinition, StrataDefinition, OMLXDefinition}
+	Definitions             = []string{Definition, ServerDefinition, StrataDefinition, OMLXDefinition, SplashDefinition}
+	nativeDecodeDefinitions = []string{StrataDefinition, OMLXDefinition, SplashDefinition}
+	serverDefinitions       = []string{ServerDefinition, StrataDefinition, OMLXDefinition, SplashDefinition}
 	Counts                  = []string{"cache_n", "prompt_n", "predicted_n"}
 	Durations               = []string{"prompt_ms", "predicted_ms"}
 )
@@ -81,7 +82,7 @@ func CaptureTimings(raw any, final bool, definition ...string) map[string]any {
 	if slices.Contains(nativeDecodeDefinitions, def) {
 		attachRate("predicted_per_second")
 	}
-	if def == OMLXDefinition {
+	if def == OMLXDefinition || def == SplashDefinition {
 		attachRate("prompt_per_second")
 	}
 	return result
@@ -139,7 +140,7 @@ func timingFailureReason(row map[string]any, records, finals []map[string]any, r
 	if mr, ok := rec["missing_reason"].(string); ok && mr != "" {
 		return mr
 	}
-	if isTruthy(rec["speculative"]) && def != StrataDefinition {
+	if isTruthy(rec["speculative"]) && def != StrataDefinition && def != SplashDefinition {
 		return "speculative_timing_scope_unverified"
 	}
 	return ""
@@ -185,7 +186,7 @@ func computeRate(code string, rec map[string]any, countKey string, sec float64) 
 		}
 		return nil, "", nil, false
 	}
-	if code == "L07" && def == StrataDefinition {
+	if code == "L07" && (def == StrataDefinition || def == SplashDefinition) {
 		if v, m, c, ok := posRate("predicted_per_second", "nonpositive_engine_decode_rate", nil); ok {
 			return v, m, c
 		}
@@ -210,7 +211,7 @@ func computeRate(code string, rec map[string]any, countKey string, sec float64) 
 		}
 		return nil, "no_decode_steps_after_first_token", count
 	}
-	if code == "L06" && def == OMLXDefinition {
+	if code == "L06" && (def == OMLXDefinition || def == SplashDefinition) {
 		if v, m, c, ok := posRate("prompt_per_second", "nonpositive_engine_duration", count); ok {
 			return v, m, c
 		}

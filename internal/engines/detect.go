@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"inferyard/internal/engine"
 	"inferyard/internal/fileio"
@@ -29,13 +30,14 @@ type DetectExecution struct {
 }
 
 type detectEnv struct {
-	home     string
-	cwd      string
-	system   string
-	getenv   func(string) string
-	lookPath func(string) string
-	stdLlama []string
-	stdOMLX  []string
+	home      string
+	cwd       string
+	system    string
+	getenv    func(string) string
+	lookPath  func(string) string
+	stdLlama  []string
+	stdOMLX   []string
+	stdSplash []string
 }
 
 type venvTarget struct {
@@ -58,7 +60,8 @@ var (
 		"/opt/homebrew/bin/llama-server",
 		"/usr/local/bin/llama-server",
 	}
-	defaultStandardOMLXPaths = standardPathsForDriver("omlx", "darwin")
+	defaultStandardOMLXPaths   = standardPathsForDriver("omlx", "darwin")
+	defaultStandardSplashPaths = standardPathsForDriver("splash", "darwin")
 	pythonPackageFamilies    = engine.IDsByStrategy(engine.UpdateStrategyManagedVenv)
 	toolVenvRoots            = [][]string{
 		{".local", "share", "uv", "tools"},
@@ -91,6 +94,7 @@ func Detect(ctx context.Context, opts DetectOptions) (*DetectExecution, error) {
 		home: home, cwd: cwd, system: sys,
 		getenv: os.Getenv, lookPath: defaultLookPath,
 		stdLlama: defaultStandardLlamaPaths, stdOMLX: defaultStandardOMLXPaths,
+		stdSplash: defaultStandardSplashPaths,
 	}
 	res, err := detectLocalEngines(ctx, opts.ExtraPaths, env)
 	if err != nil || ctxCancelled(ctx) {
@@ -124,7 +128,9 @@ func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv)
 	if ctxCancelled(ctx) {
 		return EngineDetectResult{}, ctx.Err()
 	}
-	extraLlama, extraOMLX, extraVenvs := collectExtraTargets(ctx, extraPaths)
+	standaloneByFamily, extraVenvs := collectExtraTargets(ctx, extraPaths)
+	extraLlama := standaloneByFamily["llama-cpp"]
+	extraOMLX := standaloneByFamily["omlx"]
 	candidates := make([]DetectedEngine, 0)
 	seenBinaries := map[dedupeKey]bool{}
 
@@ -134,6 +140,23 @@ func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv)
 		llamaWhich = proto.ServeBinaryHint
 	}
 	scanStandaloneFamily(ctx, "llama-cpp", llamaList, llamaWhich, env, seenBinaries, &candidates)
+
+	for _, drv := range engine.All() {
+		fam := drv.ID()
+		upd, _ := engine.UpdateSpecOf(fam)
+		if upd.Strategy != engine.UpdateStrategyDirectBinary || fam == "llama-cpp" {
+			continue
+		}
+		paths := append([]string(nil), standaloneByFamily[fam]...)
+		whichName := ""
+		if engine.SupportsPlatform(fam, strings.ToLower(env.system), "") {
+			if hw, ok := engine.HardwareOf(fam); ok && hw.AppleSiliconOnly {
+				paths = append(append([]string(nil), env.stdSplash...), paths...)
+			}
+			whichName = drv.Protocol().ServeBinaryHint
+		}
+		scanStandaloneFamily(ctx, fam, paths, whichName, env, seenBinaries, &candidates)
+	}
 
 	venvTargets := append(make([]venvTarget, 0, len(extraVenvs)+16), extraVenvs...)
 	for _, k := range []string{"VIRTUAL_ENV", "CONDA_PREFIX"} {

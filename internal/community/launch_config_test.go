@@ -233,3 +233,39 @@ func TestLaunchDeepLinkRoundTripAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestSplashLaunchConfigRetainsWeightsModeAndDropsLocalPaths(t *testing.T) {
+	ctx := int64(16384)
+
+	// 1. BuildLaunchConfigFromStartupArgs retains --weights auto / original and drops local path flags.
+	cfgAuto := BuildLaunchConfigFromStartupArgs("splash", nil, []string{
+		"serve", "--model", "local/qwen", "--model-dir", "/Users/alice/models/qwen.gguf",
+		"--max-context", "16384",
+		"--kv-format", "bf16",
+		"--weights", "auto",
+		"--cache-dir", "/Users/alice/.cache/splash",
+		"--chat-template-file", "/Users/alice/templates/chat.jinja",
+		"--disable-ane",
+	}, &ctx)
+	if cfgAuto == nil {
+		t.Fatal("expected non-nil splash launch config")
+	}
+	wantAuto := []string{"--kv-format", "bf16", "--weights", "auto", "--disable-ane"}
+	if !slices.Equal(cfgAuto.StartupArgs, wantAuto) {
+		t.Fatalf("StartupArgs(auto) = %v, want %v", cfgAuto.StartupArgs, wantAuto)
+	}
+
+	// 2. SanitizeLaunchConfig retains --weights original and strips --weights /local/path.safetensors.
+	sanOrig := SanitizeLaunchConfig(&LaunchConfig{
+		StartupArgs: []string{"--weights", "original", "--kv-format", "q8_0"},
+	})
+	if sanOrig == nil || !slices.Equal(sanOrig.StartupArgs, []string{"--weights", "original", "--kv-format", "q8_0"}) {
+		t.Fatalf("SanitizeLaunchConfig(--weights original) = %+v", sanOrig)
+	}
+	sanPath := SanitizeLaunchConfig(&LaunchConfig{
+		StartupArgs: []string{"--weights", "/Users/alice/weights.safetensors", "--weights=/tmp/other.gguf", "--kv-format", "bf16"},
+	})
+	if sanPath == nil || !slices.Equal(sanPath.StartupArgs, []string{"--kv-format", "bf16"}) {
+		t.Fatalf("SanitizeLaunchConfig(--weights <path>) = %+v, want [--kv-format bf16]", sanPath)
+	}
+}

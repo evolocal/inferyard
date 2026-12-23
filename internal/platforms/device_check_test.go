@@ -239,3 +239,34 @@ func TestDeviceModelDiskAndStarterCatalog(t *testing.T) {
 		t.Fatalf("24 GiB RAM fit = %q, want tight", got)
 	}
 }
+
+func TestSplashHardwareSupportAndProcessInterference(t *testing.T) {
+	if aiRuntimeByName["splash"] != "Splash" {
+		t.Fatalf("aiRuntimeByName[splash] = %q, want Splash", aiRuntimeByName["splash"])
+	}
+
+	// M5 Pro on macOS 26.4 -> supported.
+	if reason, ok := CheckEngineHardwareSupport("splash", darwinM5Pro64G()); !ok || reason != "" {
+		t.Fatalf("expected M5 Pro / macOS 26.4 supported, got reason=%q ok=%v", reason, ok)
+	}
+
+	// M2 on macOS 26.4 -> apple_silicon_gen_unsupported.
+	m2 := darwinM5Pro64G()
+	m2["cpu_model"] = "Apple M2 Max"
+	m2["gpu"] = map[string]any{"devices": []map[string]any{{"name": "Apple M2 Max", "vendor": "apple", "metal_supported": true}}}
+	if reason, ok := CheckEngineHardwareSupport("splash", m2); ok || reason != "apple_silicon_gen_unsupported" {
+		t.Fatalf("expected M2 apple_silicon_gen_unsupported, got reason=%q ok=%v", reason, ok)
+	}
+
+	// M3 on macOS 26.3 -> macos_version_unsupported.
+	oldOS := darwinM5Pro64G()
+	oldOS["os_version"] = "26.3"
+	if reason, ok := CheckEngineHardwareSupport("splash", oldOS); ok || reason != "macos_version_unsupported" {
+		t.Fatalf("expected macOS 26.3 macos_version_unsupported, got reason=%q ok=%v", reason, ok)
+	}
+
+	// Windows RTX 5090 -> apple_silicon_required.
+	if reason, ok := CheckEngineHardwareSupport("splash", windowsRTX5090()); ok || reason != "apple_silicon_required" {
+		t.Fatalf("expected Windows apple_silicon_required, got reason=%q ok=%v", reason, ok)
+	}
+}

@@ -392,12 +392,27 @@ func PrepareEngine(ctx context.Context, opts EnginePrepareOptions) (map[string]a
 	err = proctree.ContextErr(ctx)
 	stagedOut, engineRel := filepath.Join(staged.stagingDir, "output"), source.Filename
 	if kind != "binary" && err == nil {
+		isSplashRuntime := false
 		err = extractArchive(ctx, staged.archivePath, stagedOut, kind, archiveExtractOpts{
+			stripRoot:  stripSplashSingleRootDir,
 			isReserved: func(s string) bool { return engineReservedBasenames[foldCase(path.Base(s))] },
 			validate: func(files map[string]bool) error {
+				keys := slices.Collect(maps.Keys(files))
+				if isSplashRuntimeFiles(files) {
+					isSplashRuntime = true
+					if !files["splash"] {
+						keys = append(keys, "splash")
+					}
+				}
 				var vErr error
-				engineRel, vErr = selectEngineBinary(slices.Collect(maps.Keys(files)))
+				engineRel, vErr = selectEngineBinary(keys)
 				return vErr
+			},
+			postStage: func(publishDir string) error {
+				if !isSplashRuntime {
+					return nil
+				}
+				return writeSplashWrapper(publishDir)
 			},
 		})
 	}
@@ -427,13 +442,14 @@ func PrepareEngine(ctx context.Context, opts EnginePrepareOptions) (map[string]a
 	}
 	inferredFam, _ := engine.InferFamilyFromBinary(stagedEngine)
 	isNInfer := inferredFam == "ninfer" || ninferLegacyBinaryNames[strings.ToLower(filepath.Base(stagedEngine))]
+	family := cmp.Or(inferredFam, pick(isNInfer, "ninfer", "llama-cpp"))
 	if err == nil && isNInfer {
 		err = finalizeNInferBundle(root, stagedOut, stagedEngine, outPath)
 	}
 	details := map[string]any{"out": outPath, "engine": filepath.Join(outPath, filepath.FromSlash(engineRel)), "source_record": filepath.Join(outPath, "engine-prepare.json"), "bytes": staged.engineBytes, "sha256": staged.engineSHA, "runtime_receipt": nil, "ready_to_run": false, "model_requests_sent": 0}
 	doc := map[string]any{"kind": "engine_prepare.v1", "schema_version": evidence.SchemaVersion, "definition": engineSourceDefinition, "parser": engineSourceParser, "source_url": source.URL, "retrieved_at": utcNowISO()}
 	maps.Copy(doc, details)
-	setIf(doc, isNInfer, "family", "ninfer")
+	setIf(doc, family != "llama-cpp", "family", family)
 	setIf(doc, len(staged.runtimeRecords) > 0, "runtime_archives", staged.runtimeRecords)
 	if err == nil {
 		_, err = rootWriteJSON(root, stagedOut, "engine-prepare.json", doc)
@@ -442,12 +458,20 @@ func PrepareEngine(ctx context.Context, opts EnginePrepareOptions) (map[string]a
 		return nil, err
 	}
 	_ = root.Close()
-	if _, err = writeManagedEngineReceipt(stagedOut, managedEngineReceiptOpts{Family: pick(isNInfer, "ninfer", "llama-cpp"), InstallMode: ManagedBinaryInstallMode, Version: inferManagedVersion("", "", source.URL, nil, nil, filepath.Base(outPath)), SourceURL: source.URL}); err == nil {
+	releaseVer := readReleaseJSONVersion(stagedOut)
+	if _, err = writeManagedEngineReceipt(stagedOut, managedEngineReceiptOpts{Family: family, InstallMode: ManagedBinaryInstallMode, Version: inferManagedVersion(family, releaseVer, source.URL, nil, nil, filepath.Base(outPath)), SourceURL: source.URL}); err == nil {
 		if err = proctree.ContextErr(ctx); err == nil {
 			err = publishStagedDirectory(stagedOut, outPath)
 		}
 	}
 	return details, err
+}
+func readReleaseJSONVersion(dir string) string {
+	doc := readJSONMap(filepath.Join(dir, "release.json"), false)
+	if doc == nil {
+		return ""
+	}
+	return trimVal(doc, "version")
 }
 func installRuntimeSharedLibs(ctx context.Context, archivePaths []string, root *os.Root, baseDir, engineRel string) error {
 	parent, seen, written := path.Dir(engineRel), map[string]string{}, map[string]bool{}

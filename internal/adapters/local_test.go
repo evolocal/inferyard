@@ -61,6 +61,7 @@ func TestLocalEngineAdapterAllSixFamiliesDiscoveryQueueAndTimings(t *testing.T) 
 		{family: "llama-cpp", wantTiming: timing.ServerDefinition},
 		{family: "mlx-lm", wantTiming: ""},
 		{family: "vllm", wantTiming: ""},
+		{family: "splash", wantTiming: timing.SplashDefinition},
 	}
 
 	for _, tc := range families {
@@ -109,7 +110,18 @@ func TestLocalEngineAdapterAllSixFamiliesDiscoveryQueueAndTimings(t *testing.T) 
 					}
 					_, _ = w.Write([]byte("strata:model_loaded 1\nllamacpp:requests_processing 0\nllamacpp:requests_deferred 0\n"))
 				case "/status":
-					_ = json.NewEncoder(w).Encode(map[string]any{"busy": false, "queued": 0, "loaded": true, "extra": "drop"})
+					if tc.family == "splash" {
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"ready":          true,
+							"schema_version": 1,
+							"instance":       map[string]any{"pid": 4242, "model": served, "host": "127.0.0.1", "port": 8080},
+							"capabilities":   map[string]any{"max_context_tokens": 8192},
+							"frontend":       map[string]any{"active": 0, "waiting": 0},
+							"scheduler":      map[string]any{"queued": 0, "prefilling": 0, "decoding": 0},
+						})
+					} else {
+						_ = json.NewEncoder(w).Encode(map[string]any{"busy": false, "queued": 0, "loaded": true, "extra": "drop"})
+					}
 				case "/props":
 					_ = json.NewEncoder(w).Encode(map[string]any{"build_info": "b11200-deadbeef"})
 				case "/version":
@@ -132,12 +144,18 @@ func TestLocalEngineAdapterAllSixFamiliesDiscoveryQueueAndTimings(t *testing.T) 
 						_, _ = w.Write([]byte("engine_fit:num_requests_running 0\nengine_fit:num_requests_waiting 0\nengine_fit:poisoned 0\n"))
 					case "vllm":
 						_, _ = w.Write([]byte("vllm:num_requests_running 0\nvllm:num_requests_waiting 0\nvllm:num_requests_swapped 0\n"))
+					case "splash":
+						_, _ = w.Write([]byte("splash_ready 1\nsplash_frontend_active 0\nsplash_frontend_waiting 0\nsplash_scheduler_queued 0\nsplash_scheduler_prefilling 0\nsplash_scheduler_decoding 0\n"))
 					}
 				case "/v1/chat/completions":
 					w.Header().Set("Content-Type", "text/event-stream")
 					if tc.family == "omlx" {
 						_, _ = w.Write([]byte(
 							"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"generation_duration\":0.5,\"generation_tokens_per_second\":10.0}}\n\ndata: [DONE]\n\n",
+						))
+					} else if tc.family == "splash" {
+						_, _ = w.Write([]byte(
+							"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"timings\":{\"cache_n\":0,\"prompt_n\":10,\"prompt_ms\":50.0,\"predicted_n\":5,\"predicted_ms\":100.0,\"prompt_per_second\":200.0,\"predicted_per_second\":50.0,\"draft_n\":4,\"draft_n_accepted\":3}}\n\ndata: [DONE]\n\n",
 						))
 					} else {
 						_, _ = w.Write([]byte(
@@ -267,5 +285,66 @@ func TestLocalEngineWorkerIncarnationChangeAndRegistryDispatch(t *testing.T) {
 	var ce *evidence.ContractError
 	if !errors.As(err, &ce) || ce.Field != "config.engine.adapter" {
 		t.Fatalf("expected ContractError for unknown adapter, got %v", err)
+	}
+}
+
+func TestSplashProtocolStatusAndMetricsEdgeCases(t *testing.T) {
+	cfg := sampleLocalConfig("splash", "demo-splash", "/models/demo.gguf")
+	expPID := int64(4242)
+
+	// 1. Version resolution priority: payload["version"] -> config.engine.version -> schema_version ("status-v1").
+	baseStatus := map[string]any{
+		"ready":          true,
+		"schema_version": int64(1),
+		"instance":       map[string]any{"pid": int64(4242)},
+		"capabilities":   map[string]any{"max_context_tokens": int64(8192)},
+	}
+	svc, err := ValidateLocalService("splash", baseStatus, cfg, nil, &expPID)
+	if err != nil || svc["version"] != "status-v1" || svc["max_context"] != int64(8192) {
+		t.Fatalf("ValidateLocalService(splash schema_version) = (%+v, %v)", svc, err)
+	}
+	cfgWithVer := deepCopyMap(cfg)
+	cfgWithVer["engine"].(map[string]any)["version"] = "1.9.1"
+	if svc, err := ValidateLocalService("splash", baseStatus, cfgWithVer, nil, &expPID); err != nil || svc["version"] != "1.9.1" {
+		t.Fatalf("ValidateLocalService(splash config version) = (%+v, %v)", svc, err)
+	}
+
+	// 2. Reject ready:false, PID mismatch, and max_context_tokens mismatch.
+	notReady := deepCopyMap(baseStatus)
+	notReady["ready"] = false
+	if _, err := ValidateLocalService("splash", notReady, cfg, nil, &expPID); err == nil {
+		t.Fatal("expected ready=false to fail")
+	}
+	wrongPID := int64(9999)
+	if _, err := ValidateLocalService("splash", baseStatus, cfg, nil, &wrongPID); err == nil {
+		t.Fatal("expected instance.pid mismatch to fail")
+	}
+	wrongCtx := deepCopyMap(baseStatus)
+	wrongCtx["capabilities"] = map[string]any{"max_context_tokens": int64(4096)}
+	if _, err := ValidateLocalService("splash", wrongCtx, cfg, nil, &expPID); err == nil {
+		t.Fatal("expected max_context_tokens mismatch to fail")
+	}
+
+	// 3. Queue metrics: splash_ready=0 fails, splash_ready=1 with all 5 gauges idle passes, /status fallback works.
+	notLoaded := "splash_ready 0\nsplash_frontend_active 0\nsplash_frontend_waiting 0\nsplash_scheduler_queued 0\nsplash_scheduler_prefilling 0\nsplash_scheduler_decoding 0\n"
+	if _, err := ValidateLocalQueue("splash", "demo-splash", &notLoaded, nil); err == nil {
+		t.Fatal("expected splash_ready 0 to fail")
+	}
+	busy := "splash_ready 1\nsplash_frontend_active 1\nsplash_frontend_waiting 0\nsplash_scheduler_queued 0\nsplash_scheduler_prefilling 0\nsplash_scheduler_decoding 0\n"
+	if q, err := ValidateLocalQueue("splash", "demo-splash", &busy, nil); err != nil || q["idle"] != false {
+		t.Fatalf("expected busy splash queue idle=false, got (%+v, %v)", q, err)
+	}
+	statusIdle := map[string]any{
+		"ready":     true,
+		"frontend":  map[string]any{"active": int64(0), "waiting": int64(0)},
+		"scheduler": map[string]any{"queued": int64(0), "prefilling": int64(0), "decoding": int64(0)},
+	}
+	if q, err := ValidateLocalQueue("splash", "demo-splash", nil, statusIdle); err != nil || q["idle"] != true {
+		t.Fatalf("expected splash /status queue fallback idle=true, got (%+v, %v)", q, err)
+	}
+	statusNotReady := deepCopyMap(statusIdle)
+	statusNotReady["ready"] = false
+	if _, err := ValidateLocalQueue("splash", "demo-splash", nil, statusNotReady); err == nil {
+		t.Fatal("expected splash /status fallback with ready=false to fail")
 	}
 }

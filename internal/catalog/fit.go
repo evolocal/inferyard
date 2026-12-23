@@ -92,6 +92,7 @@ func ExtractHardwareProfileFromMap(doc map[string]any) HardwareProfile {
 	}
 	return HardwareProfile{
 		cpuLabel: asString(hw["cpu_model"]), Platform: cmp.Or(system, "Unknown"), Backend: backend,
+		OSVersion:     strings.TrimSpace(asString(hw["os_version"])),
 		RAMTotalBytes: ramTotal, RAMAvailableBytes: firstBytes(false, hw["memory_available_bytes"], mem["available_bytes"]),
 		VRAMBytes: vramBytes, VRAMAvailableBytes: freeVRAM, GPULabel: gpuLabel,
 		DiskFreeBytes: firstNonnegInt(hw["models_disk_free_bytes"], hw["disk_free_bytes"], storage["models_disk_free_bytes"], storage["disk_free_bytes"]),
@@ -478,10 +479,34 @@ func evaluateStandardFit(ctx fitContext) FitResult {
 	return ctx.result(tier, reason, nil, "")
 }
 
+func checkEngineHardwareGate(eng string, hw HardwareProfile, fit FitResult) (FitResult, bool) {
+	hwSpec, ok := engine.HardwareOf(eng)
+	if !ok || !hwSpec.AppleSiliconOnly {
+		return fit, true
+	}
+	if hw.Platform != "Darwin" {
+		fit.Level, fit.ReasonCode, fit.ReasonText = FitIncompatible, "platform_unsupported", "Darwin"
+		return fit, false
+	}
+	if cmp.Or(fit.Backend, hw.Backend) != "metal" {
+		fit.Level, fit.ReasonCode, fit.ReasonText = FitIncompatible, "backend_unsupported", "metal"
+		return fit, false
+	}
+	chipBrand := cmp.Or(hw.cpuLabel, hw.GPULabel)
+	if reason, detail := hwSpec.DarwinHardwareIncompatReason(hw.OSVersion, chipBrand, false); reason != "" {
+		fit.Level, fit.ReasonCode, fit.ReasonText = FitIncompatible, reason, detail
+		return fit, false
+	}
+	return fit, true
+}
+
 func EvaluateArtifactFit(art RawArtifact, profile RawProfile, hw HardwareProfile) FitResult {
 	gated, rejected := applyPlatformGate(art, profile, buildFitContext(art, profile, hw))
 	if rejected != nil {
 		return *rejected
+	}
+	if fit, ok := checkEngineHardwareGate(cmp.Or(profile.Engine, "llama-cpp"), hw, gated.result(FitFits, "", nil, "")); !ok {
+		return fit
 	}
 	if gated.diskFree != nil && *gated.diskFree < gated.minDisk {
 		return gated.result(FitIncompatible, "insufficient_disk", &gated.minDisk, "")

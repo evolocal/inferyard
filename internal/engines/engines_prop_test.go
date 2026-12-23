@@ -31,20 +31,21 @@ func TestPropExtraPathWindowsBinaryDetectionAndPathResolution(t *testing.T) {
 			rt.Fatalf("mkdir: %v", err)
 		}
 
-		// Sub-property 1: collectExtraFile & collectExtraDirStandalone detect both
-		// llama-server and llama-server.exe (and omlx/omlx-cli) in root and bin/.
+		// Sub-property 1: collectExtraFile & collectExtraDirStandalone detect
+		// llama-server/llama-server.exe, omlx/omlx-cli, and splash in root and bin/.
 		type spec struct {
-			name    string
-			isLlama bool
+			name   string
+			family string
 		}
 		candidates := []spec{
-			{"llama-server", true},
-			{"llama-server.exe", true},
-			{"omlx", false},
-			{"omlx-cli", false},
+			{"llama-server", "llama-cpp"},
+			{"llama-server.exe", "llama-cpp"},
+			{"omlx", "omlx"},
+			{"omlx-cli", "omlx"},
+			{"splash", "splash"},
 		}
 
-		var wantLlama, wantOMLX []string
+		wantByFam := map[string][]string{}
 		for _, c := range candidates {
 			inRoot := rapid.Bool().Draw(rt, "inRoot_"+c.name)
 			inBin := rapid.Bool().Draw(rt, "inBin_"+c.name)
@@ -66,38 +67,27 @@ func TestPropExtraPathWindowsBinaryDetectionAndPathResolution(t *testing.T) {
 				if err := os.WriteFile(p, []byte("stub"), mode); err != nil {
 					rt.Fatalf("write %s: %v", p, err)
 				}
-				if c.isLlama {
-					wantLlama = append(wantLlama, p)
-				} else {
-					wantOMLX = append(wantOMLX, p)
-				}
+				wantByFam[c.family] = append(wantByFam[c.family], p)
 
 				// Direct file collection must classify into the matching bucket.
-				var fLlama, fOMLX []string
+				fByFam := map[string][]string{}
 				var fVenv []venvTarget
-				collectExtraFile(p, &fLlama, &fOMLX, &fVenv)
-				if c.isLlama {
-					if len(fLlama) != 1 || len(fOMLX) != 0 {
-						rt.Fatalf("collectExtraFile(%q) got llama=%v omlx=%v, want 1 llama", p, fLlama, fOMLX)
-					}
-				} else {
-					if len(fOMLX) != 1 || len(fLlama) != 0 {
-						rt.Fatalf("collectExtraFile(%q) got llama=%v omlx=%v, want 1 omlx", p, fLlama, fOMLX)
-					}
+				collectExtraFile(p, fByFam, &fVenv)
+				if len(fByFam[c.family]) != 1 || len(fByFam) != 1 {
+					rt.Fatalf("collectExtraFile(%q) got %v, want 1 entry in %q", p, fByFam, c.family)
 				}
 			}
 		}
 
-		var gotLlama, gotOMLX []string
-		ok := collectExtraDirStandalone(context.Background(), root, &gotLlama, &gotOMLX)
+		gotByFam := map[string][]string{}
+		ok := collectExtraDirStandalone(context.Background(), root, gotByFam)
 		if !ok {
 			rt.Fatalf("collectExtraDirStandalone returned false on active context")
 		}
-		if !slices.Equal(gotLlama, wantLlama) {
-			rt.Fatalf("llama paths mismatch: got %v, want %v", gotLlama, wantLlama)
-		}
-		if !slices.Equal(gotOMLX, wantOMLX) {
-			rt.Fatalf("omlx paths mismatch: got %v, want %v", gotOMLX, wantOMLX)
+		for _, fam := range []string{"llama-cpp", "omlx", "splash"} {
+			if !slices.Equal(gotByFam[fam], wantByFam[fam]) {
+				rt.Fatalf("%s paths mismatch: got %v, want %v", fam, gotByFam[fam], wantByFam[fam])
+			}
 		}
 
 		// Sub-property 2: isUsableBinary on regular files, directories, and missing paths.

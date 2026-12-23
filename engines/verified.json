@@ -896,6 +896,66 @@
         }
       ]
     },
+    "splash": {
+      "id": "splash",
+      "name": "Splash",
+      "model_format": "gguf",
+      "homepage_url": "https://github.com/incoai/splash",
+      "releases_url": "https://github.com/incoai/splash/releases",
+      "releases": [
+        {
+          "track": "splash",
+          "id": "splash-1.9.1",
+          "version": "1.9.1",
+          "revision": "1.9.1",
+          "distribution": "incoai",
+          "channel": "stable",
+          "recommended": true,
+          "release_url": "https://github.com/incoai/splash/releases/tag/1.9.1",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "github_release",
+            "repo": "incoai/splash",
+            "allow_prerelease": false
+          },
+          "verification": {
+            "status": "baseline_pinned",
+            "verified_at": "2026-12-23T08:00:00Z",
+            "required_targets": [
+              "darwin/arm64"
+            ],
+            "attestations": []
+          },
+          "builds": [
+            {
+              "id": "engine-splash-macos-arm64",
+              "platform": "darwin/arm64",
+              "variant": "Apple Silicon M3+ (macOS 26.4+)",
+              "backend": "metal",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "Splash · 1.9.1",
+              "artifacts": [
+                {
+                  "id": "engine-splash-macos-arm64",
+                  "family": "splash",
+                  "release_id": "splash-1.9.1",
+                  "platform": "darwin/arm64",
+                  "role": "engine",
+                  "label": "Splash",
+                  "version": "1.9.1",
+                  "filename": "splash-1.9.1-arm64-macos26.tar.gz",
+                  "url": "https://github.com/incoai/splash/releases/download/1.9.1/splash-1.9.1-arm64-macos26.tar.gz",
+                  "sha256": "67166819ab453bf2ffa222d77ff50bfbe1e08e7b7c54a100a3606fe1c158df94",
+                  "bytes": 126209372,
+                  "tier2_mirror": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
     "polystrata": {
       "id": "polystrata",
       "name": "PolyStrata",

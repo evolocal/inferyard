@@ -59,6 +59,11 @@ func hasStandardStandalonePaths(family string) bool {
 	return ok && len(det.StandardPaths) > 0
 }
 
+func usesServeSubcommand(family string) bool {
+	det, ok := engine.DetectionOf(family)
+	return ok && len(det.CommandPreviewPrefix) >= 2 && strings.EqualFold(det.CommandPreviewPrefix[1], "serve")
+}
+
 func standardPathsForDriver(family, goos string) []string {
 	det, ok := engine.DetectionOf(family)
 	if !ok {

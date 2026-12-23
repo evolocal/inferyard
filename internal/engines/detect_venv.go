@@ -222,26 +222,32 @@ func shebangVenvTarget(scriptPath string) (string, string, bool) {
 	return "", "", false
 }
 
-func collectExtraTargets(ctx context.Context, extraPaths []string) (llamaPaths, omlxPaths []string, venvTargets []venvTarget) {
+func collectExtraTargets(ctx context.Context, extraPaths []string) (standaloneByFamily map[string][]string, venvTargets []venvTarget) {
+	standaloneByFamily = map[string][]string{}
 	for _, raw := range extraPaths {
 		if ctxCancelled(ctx) {
-			return nil, nil, nil
+			return nil, nil
 		}
 		if raw == "" {
 			continue
 		}
 		if fileio.IsRegularFile(raw) {
-			collectExtraFile(raw, &llamaPaths, &omlxPaths, &venvTargets)
+			collectExtraFile(raw, standaloneByFamily, &venvTargets)
 		} else if fileio.IsDir(raw) {
 			if dirResolved, ok := safeResolve(raw); ok {
-				collectExtraDir(ctx, dirResolved, &llamaPaths, &omlxPaths, &venvTargets)
+				collectExtraDir(ctx, dirResolved, standaloneByFamily, &venvTargets)
 			}
 		}
 	}
-	return llamaPaths, omlxPaths, venvTargets
+	return standaloneByFamily, venvTargets
 }
 
-func collectExtraFile(raw string, llamaPaths, omlxPaths *[]string, venvTargets *[]venvTarget) {
+func isBundledInternalEngineHelper(parentResolved string) bool {
+	return strings.EqualFold(filepath.Base(parentResolved), "engine") &&
+		fileio.IsRegularFile(filepath.Join(filepath.Dir(parentResolved), "install", "launcher.py"))
+}
+
+func collectExtraFile(raw string, standaloneByFamily map[string][]string, venvTargets *[]venvTarget) {
 	parentRaw, baseName := splitParentBaseRaw(raw)
 	if baseName == "" || baseName == "." || baseName == ".." {
 		return
@@ -255,11 +261,14 @@ func collectExtraFile(raw string, llamaPaths, omlxPaths *[]string, venvTargets *
 	fam, ok := engine.InferFamilyFromBinary(name)
 	caps, _ := engine.CapabilitiesOf(fam)
 	upd, _ := engine.UpdateSpecOf(fam)
+	if ok && hasParent && isBundledInternalEngineHelper(parentResolved) {
+		return
+	}
 	switch {
-	case ok && upd.Strategy == engine.UpdateStrategyDirectBinary && caps.SupportsContextSpeed:
-		*llamaPaths = append(*llamaPaths, targetPath)
+	case ok && upd.Strategy == engine.UpdateStrategyDirectBinary:
+		standaloneByFamily[fam] = append(standaloneByFamily[fam], targetPath)
 	case ok && caps.DirectoryModel && hasStandardStandalonePaths(fam):
-		*omlxPaths = append(*omlxPaths, targetPath)
+		standaloneByFamily[fam] = append(standaloneByFamily[fam], targetPath)
 	default:
 		if !hasParent {
 			return
@@ -275,7 +284,7 @@ func collectExtraFile(raw string, llamaPaths, omlxPaths *[]string, venvTargets *
 	}
 }
 
-func collectExtraDir(ctx context.Context, p string, llamaPaths, omlxPaths *[]string, venvTargets *[]venvTarget) {
+func collectExtraDir(ctx context.Context, p string, standaloneByFamily map[string][]string, venvTargets *[]venvTarget) {
 	if ctxCancelled(ctx) {
 		return
 	}
@@ -283,13 +292,8 @@ func collectExtraDir(ctx context.Context, p string, llamaPaths, omlxPaths *[]str
 		*venvTargets = append(*venvTargets, venvTarget{dir: p})
 		return
 	}
-	if !collectExtraDirStandalone(ctx, p, llamaPaths, omlxPaths) {
+	if !collectExtraDirStandalone(ctx, p, standaloneByFamily) {
 		return
-	}
-	if det, ok := engine.DetectionOf("omlx"); ok && det.MacAppBundleRelPath != "" {
-		if appCLI := filepath.Join(p, filepath.FromSlash(det.MacAppBundleRelPath)); fileio.IsRegularFile(appCLI) {
-			*omlxPaths = append(*omlxPaths, appCLI)
-		}
 	}
 	for _, pyCand := range []string{
 		filepath.Join(p, "python"),
@@ -310,15 +314,15 @@ func collectExtraDir(ctx context.Context, p string, llamaPaths, omlxPaths *[]str
 	}
 }
 
-func collectExtraDirStandalone(ctx context.Context, p string, llamaPaths, omlxPaths *[]string) bool {
-	for _, spec := range []struct {
-		family string
-		dest   *[]string
-	}{
-		{"llama-cpp", llamaPaths},
-		{"omlx", omlxPaths},
-	} {
-		det, ok := engine.DetectionOf(spec.family)
+func collectExtraDirStandalone(ctx context.Context, p string, standaloneByFamily map[string][]string) bool {
+	for _, drv := range engine.All() {
+		fam := drv.ID()
+		upd, _ := engine.UpdateSpecOf(fam)
+		caps := drv.Capabilities()
+		if upd.Strategy != engine.UpdateStrategyDirectBinary && !(caps.DirectoryModel && hasStandardStandalonePaths(fam)) {
+			continue
+		}
+		det, ok := engine.DetectionOf(fam)
 		if !ok {
 			continue
 		}
@@ -328,8 +332,13 @@ func collectExtraDirStandalone(ctx context.Context, p string, llamaPaths, omlxPa
 			}
 			for _, cand := range []string{filepath.Join(p, binName), filepath.Join(p, "bin", binName)} {
 				if fileio.IsRegularFile(cand) {
-					*spec.dest = append(*spec.dest, cand)
+					standaloneByFamily[fam] = append(standaloneByFamily[fam], cand)
 				}
+			}
+		}
+		if det.MacAppBundleRelPath != "" {
+			if appCLI := filepath.Join(p, filepath.FromSlash(det.MacAppBundleRelPath)); fileio.IsRegularFile(appCLI) {
+				standaloneByFamily[fam] = append(standaloneByFamily[fam], appCLI)
 			}
 		}
 	}

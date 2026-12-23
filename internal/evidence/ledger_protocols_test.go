@@ -224,4 +224,44 @@ func TestLabAndLocalProtocolsAndMLXArgs(t *testing.T) {
 	if err := ValidateFormalMLXStartupFlags([]string{"--model", "foo", "--kv-bits", "8"}); err != nil {
 		t.Fatalf("startup flags allow non-KV flags: %v", err)
 	}
+
+	// Splash /status service parsing and /metrics + /status queue verification.
+	splashCfg := map[string]any{
+		"definition": LocalConfigDefinition,
+		"engine":     map[string]any{"adapter": LocalAdapter, "family": "splash", "served_model": "m-splash", "installation_sha256": sha},
+		"endpoint":   map[string]any{"url": "http://127.0.0.1:8080", "server_pid": int64(200), "process_start_ticks": int64(600)},
+		"model":      map[string]any{"local_path": "/models/m.gguf"},
+		"conditions": map[string]any{"context_size": int64(8192)},
+		"generation": map[string]any{"temperature": 0.0, "max_tokens": int64(64), "reasoning_mode": "off"},
+	}
+	splashPID := int64(200)
+	splashStatus := map[string]any{
+		"ready":          true,
+		"schema_version": int64(1),
+		"instance":       map[string]any{"pid": int64(200)},
+		"capabilities":   map[string]any{"max_context_tokens": int64(8192)},
+	}
+	if svc, err := ParseLocalService("splash", splashStatus, splashCfg, nil, &splashPID); err != nil || svc["version"] != "status-v1" {
+		t.Fatalf("ParseLocalService(splash) = (%+v, %v)", svc, err)
+	}
+	badPID := int64(999)
+	if _, err := ParseLocalService("splash", splashStatus, splashCfg, nil, &badPID); err == nil {
+		t.Fatal("expected ParseLocalService(splash) to reject PID mismatch")
+	}
+	splashMetrics := "splash_ready 1\nsplash_frontend_active 0\nsplash_frontend_waiting 0\nsplash_scheduler_queued 0\nsplash_scheduler_prefilling 0\nsplash_scheduler_decoding 0\n"
+	if q, err := VerifyLocalQueue("splash", "m-splash", &splashMetrics, nil); err != nil || q["idle"] != true {
+		t.Fatalf("VerifyLocalQueue(splash) = (%+v, %v)", q, err)
+	}
+	splashUnready := "splash_ready 0\nsplash_frontend_active 0\nsplash_frontend_waiting 0\nsplash_scheduler_queued 0\nsplash_scheduler_prefilling 0\nsplash_scheduler_decoding 0\n"
+	if _, err := VerifyLocalQueue("splash", "m-splash", &splashUnready, nil); err == nil {
+		t.Fatal("expected VerifyLocalQueue(splash) to reject splash_ready 0")
+	}
+	splashStatusQueue := map[string]any{
+		"ready":     true,
+		"frontend":  map[string]any{"active": int64(0), "waiting": int64(0)},
+		"scheduler": map[string]any{"queued": int64(0), "prefilling": int64(0), "decoding": int64(0)},
+	}
+	if q, err := VerifyLocalQueue("splash", "m-splash", nil, splashStatusQueue); err != nil || q["idle"] != true {
+		t.Fatalf("VerifyLocalQueue(splash status fallback) = (%+v, %v)", q, err)
+	}
 }

@@ -149,3 +149,74 @@ func TestStartupValidateOfflineEndpointAndLegacyArgs(t *testing.T) {
 		t.Fatalf("empty live err = %v", err)
 	}
 }
+
+func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
+	mDir, mGGUF := "/models/qwen-mlx", "/models/qwen.gguf"
+
+	// Valid Splash arguments for both GGUF and MLX directory models.
+	for _, tc := range []struct {
+		model string
+		ctx   int
+		args  []string
+	}{
+		{mGGUF, 8192, []string{"serve", "--model", "local/qwen", "--model-dir", mGGUF, "--max-context", "8192", "--host", "127.0.0.1", "--port", "48857"}},
+		{mDir, 16384, []string{"serve", "--model", "Qwen/Qwen3-8B", "--model-dir=" + mDir, "--max-context=16384"}},
+	} {
+		if err := ValidateLocalArguments("splash", tc.args, tc.model, tc.ctx, ""); err != nil {
+			t.Fatalf("valid splash args %v failed: %v", tc.args, err)
+		}
+	}
+
+	// Invalid Splash arguments: missing serve subcommand, mismatched context, mismatched model-dir, forbidden credentials.
+	for _, tc := range []struct {
+		want string
+		args []string
+	}{
+		{"local_engine_entrypoint_mismatch", []string{"--model", "local/qwen", "--model-dir", mGGUF, "--max-context", "8192"}},
+		{"local_engine_context_argument_mismatch", []string{"serve", "--model", "local/qwen", "--model-dir", mGGUF, "--max-context", "4096"}},
+		{"local_engine_model_argument_mismatch", []string{"serve", "--model", "local/qwen", "--model-dir", "/models/other.gguf", "--max-context", "8192"}},
+		{"engine_credentials_forbidden", []string{"serve", "--model", "local/qwen", "--model-dir", mGGUF, "--api-key", "secret"}},
+	} {
+		assertPreflightCode(t, ValidateLocalArguments("splash", tc.args, mGGUF, 8192, ""), tc.want)
+	}
+
+	// ValidateLocalStartup with packaged Splash wrapper -> bundled python/bin/python3.
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "splash-1.9.1")
+	wrapper := writeTestFile(t, filepath.Join(root, "splash"), []byte("#!/bin/sh\n"), 0o755)
+	bundledPy := writeTestFile(t, filepath.Join(root, "python", "bin", "python3"), []byte("#!/bin/sh\n"), 0o755)
+	launcher := writeTestFile(t, filepath.Join(root, "install", "launcher.py"), []byte("# launcher\n"), 0o644)
+	coreBin := writeTestFile(t, filepath.Join(root, "engine", "splash"), []byte("bin"), 0o755)
+	unrelatedSh := writeTestFile(t, filepath.Join(tmp, "other", "sh"), []byte("#!/bin/sh\n"), 0o755)
+	workDir, err := evidence.ResolvePath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreBinRes, _ := evidence.ResolvePath(coreBin)
+
+	startupArgs := []string{"serve", "--model", "local/qwen", "--model-dir", mGGUF, "--max-context", "8192", "--host", "127.0.0.1", "--port", "48857"}
+	base := StartupValidationInput{
+		Family: "splash", ExpectedExecutable: wrapper, ExpectedCWD: workDir, DeclarationCWD: workDir,
+		StartupArgs: startupArgs, ModelPath: mGGUF, ContextSize: 8192,
+		Executable: bundledPy, CWD: workDir,
+	}
+
+	// 1. First-stage exec: python3 -s -u <root>/install/launcher.py serve ...
+	stage1 := base
+	stage1.Argv = append([]string{bundledPy, "-s", "-u", launcher}, startupArgs...)
+	if err := ValidateLocalStartup(stage1); err != nil {
+		t.Fatalf("splash stage1 launcher argv failed: %v", err)
+	}
+
+	// 2. Second-stage exec: python3 -B -s -P -m server.server <prepared_dir> --model local/qwen --binary <root>/engine/splash ...
+	stage2 := base
+	stage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", "/tmp/prepared", "--model", "local/qwen", "--binary", coreBinRes, "--port", "48857"}
+	if err := ValidateLocalStartup(stage2); err != nil {
+		t.Fatalf("splash stage2 server.server argv failed: %v", err)
+	}
+
+	// 3. Unrelated executable must still be rejected.
+	badExe := stage1
+	badExe.Executable = unrelatedSh
+	assertPreflightCode(t, ValidateLocalStartup(badExe), "local_engine_executable_mismatch")
+}

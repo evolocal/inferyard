@@ -98,6 +98,30 @@ func TestEngineRatesCases(t *testing.T) {
 			l07:  metricExpect{reason: "nonpositive_engine_decode_rate", source: StrataDefinition},
 		},
 		{
+			name: "splash_native_rates_with_speculative",
+			row:  map[string]any{"execution_state": "completed", "engine_build_verified": false, "engine_timings": []any{CaptureTimings(map[string]any{"cache_n": 12, "prompt_n": 64, "prompt_ms": 200, "predicted_n": 32, "predicted_ms": 400, "prompt_per_second": 325.5, "predicted_per_second": 88.25, "draft_n": 16, "draft_n_accepted": 11}, true, SplashDefinition)}},
+			l06:  metricExpect{val: f64(325.5), source: SplashDefinition},
+			l07:  metricExpect{val: f64(88.25), source: SplashDefinition},
+		},
+		{
+			name: "splash_prompt_fallback_to_duration",
+			row:  map[string]any{"execution_state": "completed", "engine_build_verified": false, "engine_timings": []any{CaptureTimings(map[string]any{"cache_n": 0, "prompt_n": 80, "prompt_ms": 400, "predicted_n": 20, "predicted_ms": 500, "predicted_per_second": 64.0}, true, SplashDefinition)}},
+			l06:  metricExpect{val: f64(200), source: SplashDefinition},
+			l07:  metricExpect{val: f64(64.0), source: SplashDefinition},
+		},
+		{
+			name: "splash_missing_decode_rate",
+			row:  map[string]any{"execution_state": "completed", "engine_build_verified": false, "engine_timings": []any{CaptureTimings(rawValid, true, SplashDefinition)}},
+			l06:  metricExpect{val: f64(200), source: SplashDefinition},
+			l07:  metricExpect{reason: "engine_decode_rate_missing", source: SplashDefinition},
+		},
+		{
+			name: "splash_zero_decode_rate",
+			row:  map[string]any{"execution_state": "completed", "engine_build_verified": false, "engine_timings": []any{CaptureTimings(map[string]any{"cache_n": 0, "prompt_n": 10, "prompt_ms": 100, "predicted_n": 5, "predicted_ms": 50, "predicted_per_second": 0}, true, SplashDefinition)}},
+			l06:  metricExpect{val: f64(100), source: SplashDefinition},
+			l07:  metricExpect{reason: "nonpositive_engine_decode_rate", source: SplashDefinition},
+		},
+		{
 			name: "omlx_native_rates",
 			row:  map[string]any{"execution_state": "completed", "engine_build_verified": false, "engine_timings": []any{CaptureTimings(map[string]any{"cache_n": 2, "prompt_n": 40, "prompt_ms": 0, "predicted_n": 20, "predicted_ms": 0, "prompt_per_second": 200.0, "predicted_per_second": 55.5}, true, OMLXDefinition)}},
 			l06:  metricExpect{val: f64(200), source: OMLXDefinition},

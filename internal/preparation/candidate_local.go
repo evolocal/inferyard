@@ -278,8 +278,12 @@ func candBuildLlamaCppInstallation(exePath string) (map[string]any, error) {
 			}
 		}
 	}
+	family := "llama-cpp"
+	if inferred, ok := engine.InferFamilyFromBinary(exePath); ok {
+		family = inferred
+	}
 	return config.ValidateInstallationDeclaration(map[string]any{
-		"schema_version": int64(SchemaVersion), "definition": "local-engine-installation.v1", "family": "llama-cpp",
+		"schema_version": int64(SchemaVersion), "definition": "local-engine-installation.v1", "family": family,
 		"executable": filepath.Clean(exePath), "working_directory": cwdResolved, "runtime_roots": roots, "environment": map[string]any{},
 	})
 }
@@ -478,6 +482,12 @@ func candAdoptRunningManagedService(bctx *candBatchContext, spec candPreparedLau
 		obsServed, found, err := engines.OptionalStartupArgValue(args, []string{"-a", "--alias", "--served-model-name"})
 		if err != nil {
 			return nil, wrapPrepError(err)
+		}
+		if !found && slices.Contains(lb.ModelOptionFlags(), "--model-dir") {
+			obsServed, found, err = engines.OptionalStartupArgValue(args, []string{"--model"})
+			if err != nil {
+				return nil, wrapPrepError(err)
+			}
 		}
 		return &candAdoptedService{
 			args: args, cwd: cwd, context: adoptedCtx,

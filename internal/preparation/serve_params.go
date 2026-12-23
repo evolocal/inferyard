@@ -61,6 +61,31 @@ var (
 			{[]string{"--paged-ssd-cache-max-size"}, "--paged-ssd-cache-max-size"},
 			{[]string{"--paged-ssd-cache-dir"}, "--paged-ssd-cache-dir"}, {[]string{"--base-path"}, "--base-path"},
 		},
+		"splash": {
+			{[]string{"--max-context"}, "--max-context"},
+			{[]string{"--host"}, "--host"},
+			{[]string{"--port"}, "--port"},
+			{[]string{"--model"}, "--model"},
+			{[]string{"--model-dir"}, "--model-dir"},
+			{[]string{"--served-model-name"}, "--served-model-name"},
+			{[]string{"--kv-format"}, "--kv-format"},
+			{[]string{"--state-format"}, "--state-format"},
+			{[]string{"--cached-states"}, "--cached-states"},
+			{[]string{"--activations"}, "--activations"},
+			{[]string{"--weights"}, "--weights"},
+			{[]string{"--verify-rows"}, "--verify-rows"},
+			{[]string{"--max-memory"}, "--max-memory"},
+			{[]string{"--max-concurrent-requests"}, "--max-concurrent-requests"},
+			{[]string{"--reasoning-effort"}, "--reasoning-effort"},
+			{[]string{"--default-reasoning-effort"}, "--default-reasoning-effort"},
+			{[]string{"--gpu-share"}, "--gpu-share"},
+			{[]string{"--idle-release"}, "--idle-release"},
+			{[]string{"--max-cache-disk"}, "--max-cache-disk"},
+			{[]string{"--ple-memory"}, "--ple-memory"},
+			{[]string{"--expert-memory"}, "--expert-memory"},
+			{[]string{"--draft-model"}, "--draft-model"},
+			{[]string{"--mmproj"}, "--mmproj"},
+		},
 	}
 )
 
@@ -432,7 +457,7 @@ func FindBinaryRuntimeReceipt(engineBinary string) string {
 	return ""
 }
 
-// ResolveEngineDirBinary resolves the llama-server executable inside a prepared engine directory.
+// ResolveEngineDirBinary resolves the serve executable inside a prepared direct-binary engine directory.
 func ResolveEngineDirBinary(engineDir string) string {
 	if raw, err := os.ReadFile(evidence.JoinRaw(engineDir, "engine-prepare.json")); err == nil {
 		var doc map[string]any
@@ -440,12 +465,29 @@ func ResolveEngineDirBinary(engineDir string) string {
 			return strVal(doc["engine"])
 		}
 	}
-	det, _ := engine.DetectionOf("llama-cpp")
-	exeNames := slices.Clone(det.ServeBinaryNames)
-	if runtime.GOOS == "windows" {
-		slices.Reverse(exeNames)
+	isSplashLayout := fileio.IsRegularFile(evidence.JoinRaw(evidence.JoinRaw(engineDir, "install"), "launcher.py"))
+	var exeNames []string
+	seen := map[string]bool{}
+	for _, id := range engine.IDsByStrategy(engine.UpdateStrategyDirectBinary) {
+		det, ok := engine.DetectionOf(id)
+		if !ok {
+			continue
+		}
+		names := slices.Clone(det.ServeBinaryNames)
+		if runtime.GOOS == "windows" {
+			slices.Reverse(names)
+		}
+		for _, name := range names {
+			if !seen[name] {
+				seen[name] = true
+				exeNames = append(exeNames, name)
+			}
+		}
 	}
-	for _, base := range []string{evidence.JoinRaw(engineDir, "engine"), engineDir} {
+	for _, base := range []string{engineDir, evidence.JoinRaw(engineDir, "engine")} {
+		if isSplashLayout && base != engineDir {
+			continue
+		}
 		for _, name := range exeNames {
 			if cand := evidence.JoinRaw(base, name); fileio.IsRegularFile(cand) {
 				return cand

@@ -168,3 +168,61 @@ func TestClassifyArtifactFit(t *testing.T) {
 		t.Fatalf("cpu32 30GiB = %q, want incompatible", got)
 	}
 }
+
+func TestSplashHardwareGateAndDualFormatRecommendation(t *testing.T) {
+	artGGUF := RawArtifact{
+		ID: "qwen-gguf", Format: "gguf", Platform: "any", DownloadBytes: 4 * GiB,
+		Profiles: []RawProfile{{Engine: "llama-cpp", EstimatedMemBytes: 6 * GiB, QualityRank: 80}},
+	}
+	artMLX := RawArtifact{
+		ID: "qwen-mlx", Format: "directory", Platform: "darwin/arm64", DownloadBytes: 4 * GiB,
+		Profiles: []RawProfile{{Engine: "mlx-lm", EstimatedMemBytes: 6 * GiB, QualityRank: 90}},
+	}
+	artStrata := RawArtifact{
+		ID: "qwen-strata", Format: "strata_pack", Platform: "any", DownloadBytes: 4 * GiB,
+		Profiles: []RawProfile{{Engine: "strata", EstimatedMemBytes: 6 * GiB, QualityRank: 95}},
+	}
+	splashProf := RawProfile{Engine: "splash", EstimatedMemBytes: 6 * GiB, Platforms: map[string][]string{"Darwin": {"metal"}}}
+
+	m3OK := HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "26.4", GPULabel: "Apple M3 Max", RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB}
+	m2Bad := HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "26.4", GPULabel: "Apple M2 Max", RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB}
+	osBad := HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "26.3", GPULabel: "Apple M4 Pro", RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB}
+
+	if fit := EvaluateArtifactFit(artGGUF, splashProf, m3OK); fit.Level == FitIncompatible {
+		t.Fatalf("expected M3/26.4 splash fit, got %+v", fit)
+	}
+	if fit := EvaluateArtifactFit(artGGUF, splashProf, m2Bad); fit.Level != FitIncompatible || fit.ReasonCode != "apple_silicon_gen_unsupported" {
+		t.Fatalf("expected M2 apple_silicon_gen_unsupported, got %+v", fit)
+	}
+	if fit := EvaluateArtifactFit(artGGUF, splashProf, osBad); fit.Level != FitIncompatible || fit.ReasonCode != "macos_version_unsupported" {
+		t.Fatalf("expected macOS 26.3 macos_version_unsupported, got %+v", fit)
+	}
+
+	// RecommendCatalog with Engine: "splash" matches BOTH GGUF and MLX directory variants (not strata_pack).
+	cat := &RawCatalog{Models: []RawModel{{
+		ID: "qwen3", FeaturedRank: 100, MaxContext: 32768,
+		Artifacts: []RawArtifact{artGGUF, artMLX, artStrata},
+	}}}
+	snapOK := RecommendCatalog(cat, nil, m3OK, RecommendOptions{Engine: "splash", OnlyCompatible: true})
+	if len(snapOK.Families) != 1 || len(snapOK.Families[0].Variants) != 2 {
+		t.Fatalf("expected splash to match both GGUF and MLX directory variants (2 total), got %+v", snapOK.Families)
+	}
+	gotIDs := map[string]bool{}
+	for _, v := range snapOK.Families[0].Variants {
+		gotIDs[v.ID] = true
+		if v.Engine != "splash" {
+			t.Fatalf("variant %s engine = %q, want splash", v.ID, v.Engine)
+		}
+	}
+	if !gotIDs["qwen-gguf"] || !gotIDs["qwen-mlx"] || gotIDs["qwen-strata"] {
+		t.Fatalf("unexpected matched splash variants: %v", gotIDs)
+	}
+
+	// On M2 or macOS 26.3, OnlyCompatible filters out all splash variants.
+	if snapM2 := RecommendCatalog(cat, nil, m2Bad, RecommendOptions{Engine: "splash", OnlyCompatible: true}); len(snapM2.Families) != 0 {
+		t.Fatalf("expected 0 splash families on M2, got %d", len(snapM2.Families))
+	}
+	if snapOldOS := RecommendCatalog(cat, nil, osBad, RecommendOptions{Engine: "splash", OnlyCompatible: true}); len(snapOldOS.Families) != 0 {
+		t.Fatalf("expected 0 splash families on macOS 26.3, got %d", len(snapOldOS.Families))
+	}
+}

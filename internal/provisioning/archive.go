@@ -32,7 +32,10 @@ import (
 	"inferyard/internal/supervisor/proctree"
 )
 
-const zipModeMask, zipModeReg, zipModeDir = 0o170000, 0o100000, 0o040000
+const (
+	zipModeMask, zipModeReg, zipModeDir = 0o170000, 0o100000, 0o040000
+	splashWrapperScript                 = "#!/bin/sh\nset -eu\nROOT=$(CDPATH= cd -P -- \"$(dirname -- \"$0\")\" && pwd -P)\nexport PYTHONDONTWRITEBYTECODE=1\nexec \"$ROOT/python/bin/python3\" -s -u \"$ROOT/install/launcher.py\" \"$@\"\n"
+)
 
 var (
 	winReservedDeviceRE     = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|COM[1-9\x{00b9}\x{00b2}\x{00b3}]|LPT[1-9\x{00b9}\x{00b2}\x{00b3}])(?:\..*)?$`)
@@ -151,8 +154,64 @@ func selectEngineBinary(relativePaths []string) (string, error) {
 		return "", prepErr("engine_binary_missing")
 	}
 	chosen := pick(len(pref) > 0, pref, all)
-	sort.Strings(chosen)
+	sort.Slice(chosen, func(i, j int) bool {
+		di, dj := strings.Count(chosen[i], "/"), strings.Count(chosen[j], "/")
+		if di != dj {
+			return di < dj
+		}
+		return chosen[i] < chosen[j]
+	})
 	return chosen[0], nil
+}
+func hasSplashPythonMember(members []string, prefix string) bool {
+	exact := prefix + "python/bin/python3"
+	verPrefix := exact + "."
+	return slices.ContainsFunc(members, func(m string) bool {
+		return m == exact || strings.HasPrefix(m, verPrefix)
+	})
+}
+func stripSplashSingleRootDir(names []string) string {
+	prefix := stripSingleRootDir(names, "install/launcher.py")
+	if prefix == "" {
+		return ""
+	}
+	if !slices.Contains(names, prefix+"engine/splash") || !hasSplashPythonMember(names, prefix) {
+		return ""
+	}
+	return prefix
+}
+func isSplashRuntimeFiles(files map[string]bool) bool {
+	if !files["install/launcher.py"] || !files["engine/splash"] {
+		return false
+	}
+	if files["python/bin/python3"] {
+		return true
+	}
+	for name := range files {
+		if strings.HasPrefix(name, "python/bin/python3.") {
+			return true
+		}
+	}
+	return false
+}
+func writeSplashWrapper(publishDir string) error {
+	pyPath := filepath.Join(publishDir, "python", "bin", "python3")
+	launcherPath := filepath.Join(publishDir, "install", "launcher.py")
+	if !fileio.IsRegularFile(pyPath) || !fileio.IsRegularFile(launcherPath) {
+		return prepErr("engine_binary_missing")
+	}
+	wrapperPath := filepath.Join(publishDir, "splash")
+	if _, err := os.Lstat(wrapperPath); errors.Is(err, os.ErrNotExist) {
+		if err := os.WriteFile(wrapperPath, []byte(splashWrapperScript), 0o755); err != nil {
+			return wrapDiskErr(err)
+		}
+		chmodPosix(wrapperPath, 0o755)
+	} else if err != nil {
+		return wrapDiskErr(err)
+	}
+	chmodPosix(pyPath, 0o755)
+	chmodPosix(filepath.Join(publishDir, "engine", "splash"), 0o755)
+	return nil
 }
 func normalizeTarName(rawName string, isDir bool) (string, bool, error) {
 	for strings.HasPrefix(rawName, "./") {

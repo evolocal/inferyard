@@ -43,6 +43,7 @@ type HardwareProfile struct {
 	cpuLabel           string
 	Platform           string `json:"platform"`
 	Backend            string `json:"backend"`
+	OSVersion          string `json:"os_version,omitempty"`
 	RAMTotalBytes      int64  `json:"ram_total_bytes"`
 	RAMAvailableBytes  *int64 `json:"ram_available_bytes"`
 	VRAMBytes          int64  `json:"vram_bytes"`

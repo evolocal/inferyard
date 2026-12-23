@@ -297,9 +297,13 @@ func ResolveAutoInstallEngine(req AutoEngineResolveRequest) AutoEngineResolution
 	family := pref
 	switch format {
 	case "gguf":
-		family = pick(pref == "polystrata", pref, "llama-cpp")
+		if pref == "polystrata" || (pref != "" && engine.SupportsFormat(pref, engine.ModelFormatGGUF) && pref != "strata") {
+			family = pref
+		} else {
+			family = "llama-cpp"
+		}
 	case "directory":
-		if !directoryAutoEngines[pref] {
+		if !directoryAutoEngines[pref] && !(pref != "" && engine.SupportsFormat(pref, engine.ModelFormatDirectory)) {
 			family = pick(platform == "darwin/arm64", "mlx-lm", "vllm")
 		}
 	case "ninfer":
@@ -387,6 +391,17 @@ func resolveAutoBuildForFamily(platform string, req AutoEngineResolveRequest, re
 			}
 		}
 		return manual(rel, pick(platform == "linux/amd64", "vLLM auto-install on linux/amd64 requires an NVIDIA CUDA GPU", "no auto-installable vLLM build available on "+platform))
+	case "splash":
+		_, rel := cat.MustTrack("splash")
+		if hw, ok := engine.HardwareOf("splash"); ok && strings.TrimSpace(req.GPUName) != "" {
+			if _, detail := hw.DarwinHardwareIncompatReason("", req.GPUName, false); detail != "" {
+				return manual(rel, "Splash requires "+detail+" on macOS "+hw.MinMacOSVersion+"+ (darwin/arm64)")
+			}
+		}
+		if b, ok := rel.FindBuild(platform, ""); ok && b.AutoInstall {
+			return buildDirect(rel, b)
+		}
+		return manual(rel, "Splash requires Apple Silicon M3+ on macOS 26.4+ (darwin/arm64)")
 	case "ninfer":
 		_, rel := cat.MustTrack("ninfer")
 		if platform != "windows/amd64" {

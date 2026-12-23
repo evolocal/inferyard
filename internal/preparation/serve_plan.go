@@ -351,6 +351,48 @@ func directoryContextLimit(modelDir string) *int {
 	return nil
 }
 
+func prepareCommunityDirectFamily(ctx context.Context, opts ServePrepareOptions, family, exe, model string, port int, system string) (ServePlan, error) {
+	var served, modelKind string
+	var err error
+	if fileio.IsDir(model) {
+		if !engine.SupportsFormat(family, engine.ModelFormatDirectory) {
+			return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
+		}
+		if err = CheckDirectoryEngineCompat(family, model, system, system == "Darwin"); err != nil {
+			return ServePlan{}, err
+		}
+		if maximum := directoryContextLimit(model); maximum == nil || opts.ContextSize > *maximum {
+			return ServePlan{}, contextUnsupportedErr(opts.ContextSize, maximum)
+		}
+		served, modelKind = pathBaseRaw(model), "directory"
+	} else if fileio.IsRegularFile(model) && config.IsGGUFPath(model) {
+		if !engine.SupportsFormat(family, engine.ModelFormatGGUF) {
+			return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
+		}
+		served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+		if err != nil {
+			return ServePlan{}, err
+		}
+		modelKind = "gguf"
+	} else {
+		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
+	}
+	backend := ""
+	if hw, ok := engine.HardwareOf(family); ok && hw.DefaultBackend != "" {
+		backend = hw.DefaultBackend
+	}
+	exeDir, _ := splitRawParentBase(exe)
+	spec, err := BuildLocalLaunchSpec(LocalLaunchOptions{
+		Installation: map[string]any{"family": family, "executable": exe, "working_directory": exeDir},
+		ModelPath:    model, ServedModel: served, ContextSize: opts.ContextSize, Port: port,
+		Standalone: !opts.Formal, Backend: backend, System: system,
+	})
+	if err != nil {
+		return ServePlan{}, err
+	}
+	return newServePlan(spec.Argv, nil, spec.WorkingDirectory, port, model, modelKind, opts.ContextSize, family, LocalAdapter, false), nil
+}
+
 func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model string, port int, system string) (ServePlan, error) {
 	if opts.RuntimeReceiptPath == "" && fileio.IsRegularFile(model) && lowerSuffix(model) == ".ninfer" {
 		exe, err := resolveExistingFile(opts.EnginePath)
@@ -370,6 +412,13 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 			return ServePlan{}, err
 		}
 		return newServePlan(spec.Argv, nil, spec.WorkingDirectory, port, model, "ninfer", opts.ContextSize, "ninfer", LocalAdapter, false), nil
+	}
+	if opts.RuntimeReceiptPath == "" && opts.EnginePath != "" {
+		if exe, eErr := resolveExistingFile(opts.EnginePath); eErr == nil {
+			if inferredFam, ok := engine.InferFamilyFromBinary(exe); ok && inferredFam != "llama-cpp" && inferredFam != "ninfer" {
+				return prepareCommunityDirectFamily(ctx, opts, inferredFam, exe, model, port, system)
+			}
+		}
 	}
 	alias, plePaths, err := validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
 	if err != nil {
@@ -581,6 +630,24 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 	case family == "ninfer":
 		served, err = validateNinferServeModel(model, opts.ContextSize)
 		modelKind = "ninfer"
+	case engine.SupportsFormat(family, engine.ModelFormatGGUF) && engine.SupportsFormat(family, engine.ModelFormatDirectory):
+		if fileio.IsDir(model) {
+			if err = CheckDirectoryEngineCompat(family, model, system, system == "Darwin"); err == nil {
+				if maximum := directoryContextLimit(model); maximum == nil || opts.ContextSize > *maximum {
+					err = contextUnsupportedErr(opts.ContextSize, maximum)
+				} else {
+					served, modelKind = pathBaseRaw(model), "directory"
+				}
+			}
+		} else {
+			served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+			modelKind = "gguf"
+		}
+		if err == nil {
+			if hw, ok := engine.HardwareOf(family); ok && hw.DefaultBackend != "" {
+				backend = hw.DefaultBackend
+			}
+		}
 	case isDirectoryFamily(family):
 		if !fileio.IsDir(model) {
 			err = provisioning.NewPrepError("invalid_input", 2, nil)

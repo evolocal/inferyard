@@ -255,6 +255,7 @@
                 "mlx-lm",
                 "vllm",
                 "omlx",
+                "splash",
                 "polystrata",
                 "strata",
                 "ninfer"
