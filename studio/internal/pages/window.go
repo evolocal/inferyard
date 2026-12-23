@@ -558,7 +558,7 @@ func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint
 
 var canonicalPageMap = map[string]string{
 	"overview": "overview", "chat": "chat", "services": "services", "models": "models", "engines": "engines",
-	"benchmarks": "benchmarks", "reports": "reports", "leaderboard": "leaderboard", "space": "space", "settings": "settings",
+	"benchmarks": "benchmarks", "optimize": "optimize", "reports": "reports", "leaderboard": "leaderboard", "space": "space", "settings": "settings",
 	"me": "space", "dashboard": "benchmarks", "library": "models", "downloads": "models",
 }
 
@@ -890,7 +890,7 @@ func (s *viewState) renderContentView(withRecede bool) {
 					}
 					pageViews := map[string]func(){
 						"services": s.servicesView, "models": s.modelsPageView, "engines": s.enginesPageView,
-						"reports": s.reportsView, "leaderboard": s.leaderboardView, "space": s.spaceView, "settings": s.settingsView,
+						"optimize": s.optimizeView, "reports": s.reportsView, "leaderboard": s.leaderboardView, "space": s.spaceView, "settings": s.settingsView,
 					}
 					if fn := pageViews[page]; fn != nil {
 						fn()
@@ -956,6 +956,10 @@ func (s *viewState) activeBackAction() (string, func()) {
 				return tr("onboarding.guide.back_dashboard"), func() { s.historyFromFlow, s.benchFlowOpen, s.benchmarksTab = false, true, benchmarksTabTasks }
 			}
 			return tr("benchmarks.action.back_list"), func() { s.benchmarksTab = benchmarksTabTasks }
+		}
+	case "optimize":
+		if s.openedSweepID() != "" {
+			return tr("benchmarks.action.back_list"), func() { s.closeSweep() }
 		}
 	case "reports":
 		if s.nodes.compareOpen {
@@ -1334,7 +1338,7 @@ func (s *viewState) scheduleStaleRefreshRetry(mask refreshMask) {
 }
 func (s *viewState) engineVerifyVisible() bool {
 	switch canonicalPageID(s.selected) {
-	case "overview", "models", "engines":
+	case "overview", "models", "engines", "optimize":
 		return true
 	case "services":
 		return s.serviceParams.open || s.standalone.drawerOpen || hasUnverifiedLocalEngine(s.registry, s.checks)

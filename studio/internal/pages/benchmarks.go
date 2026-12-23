@@ -145,7 +145,8 @@ func (s *viewState) benchmarksTasksTabView() {
 			} else if !found {
 				em := func() {
 					svgGlyph(remixicon.Play, 14, col.FgTertiary)
-					secondaryCaption(tr("benchmarks.group.running_empty"))
+					secondaryCaption(tr("benchmarks.group.running_empty")).Style(st.Grow(1), lbMin0)
+					trailingIconButton(lbBGhost, tr("sweep.entry.benchmarks_empty_cta"), remixicon.ArrowRight).Key("benchmarks-empty-optimize").Style(lbNoShr).OnClick(s.lbN(func() { s.openOptimizePage("", "", false) }))
 				}
 				items.Item("running-empty", func() { sunkenBar(rel.Tight, em) })
 			}

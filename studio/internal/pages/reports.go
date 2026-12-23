@@ -195,22 +195,11 @@ func (v *viewState) findSweepIDForOpenedReport() string {
 	return cmp.Or(pick(i >= 0, func() string { return lu.sweepIDForUnifiedReport(rs[i]) }, func() string { return "" })(), lu.byReportPath.get(normalizeReportLookupKey(ref)), pick(!lu.partial && nodeID == core.LocalNodeID, lu.byReportID.get(displayName(ref)), ""), runID)
 }
 func (v *viewState) openNewSweepBenchmark() {
-	if v.remoteView() {
-		if !v.activeNode().Online || v.busy {
-			return
-		}
-		rptWhen(v.sweepResult != nil, func() { sr := v.sweepResult; sr.returnToReports, sr.returnReportRef, sr.returnReportRun = false, "", 0 })
-		v.closeSweep()
-		v.closeOpenedReport()
-		v.openRemoteNewBenchmark()
-		v.navigateToNow("benchmarks", "")
-	} else if v.newTaskEntryHint() != "" {
+	if v.remoteView() && (!v.activeNode().Online || v.busy) {
 		return
-	} else {
-		v.newBenchmark()
 	}
-	w := v.ensureSpeedWorkspace()
-	w.selected, w.sweep, w.typeTab, w.typeTabSeen = false, true, 2, 2
+	v.closeOpenedReport()
+	v.openOptimizePage("", "", false)
 }
 func (v *viewState) sweepsReportsTabView() {
 	t, loadTxt := design.TokensOf(), tr("reports.list.loading")

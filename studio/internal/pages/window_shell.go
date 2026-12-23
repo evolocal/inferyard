@@ -41,8 +41,8 @@ var (
 	navigation = []navItem{
 		{"overview", "nav.overview", remixicon.Star}, {"services", "nav.services", remixicon.Server},
 		{"models", "nav.models", remixicon.Box}, {"engines", "nav.engines", remixicon.Cpu},
-		{"benchmarks", "nav.benchmarks", remixicon.Play}, {"reports", "nav.reports", remixicon.FileText},
-		{"leaderboard", "shell.nav.leaderboard", remixicon.Globe},
+		{"benchmarks", "nav.benchmarks", remixicon.Play}, {"optimize", "nav.optimize", remixicon.SlidersHorizontal},
+		{"reports", "nav.reports", remixicon.FileText}, {"leaderboard", "shell.nav.leaderboard", remixicon.Globe},
 	}
 	inferenceNavigation = navigation[:4]
 	benchmarkNavigation = navigation[4:]
@@ -54,7 +54,7 @@ func isGlobalShellPage(page string) bool {
 	return slices.Contains([]string{"settings", "space"}, canonicalPageID(page))
 }
 func workspaceForPage(page string) string {
-	return pick(slices.Contains([]string{"benchmarks", "reports", "leaderboard"}, canonicalPageID(page)), workspaceBenchmark, workspaceInference)
+	return pick(slices.Contains([]string{"benchmarks", "optimize", "reports", "leaderboard"}, canonicalPageID(page)), workspaceBenchmark, workspaceInference)
 }
 func (s *viewState) activeWorkspace() string {
 	page := canonicalPageID(s.selected)
@@ -78,7 +78,7 @@ func (s *viewState) switchWorkspace(ws string) {
 	target := "overview"
 	if ws == workspaceBenchmark {
 		p := canonicalPageID(s.lastBenchmarkPage)
-		target = pick(slices.Contains([]string{"benchmarks", "reports", "leaderboard"}, p), p, "benchmarks")
+		target = pick(slices.Contains([]string{"benchmarks", "optimize", "reports", "leaderboard"}, p), p, "benchmarks")
 	} else if p := canonicalPageID(s.lastInferencePage); p == "chat" {
 		target = pick(s.hasRunningChatTargets(), p, "overview")
 	} else if slices.Contains([]string{"overview", "services", "models", "engines"}, p) {
@@ -90,7 +90,7 @@ func (s *viewState) inferenceWorkspaceActive() bool {
 	return len(s.activeManagedServices()) > 0 || len(s.pendingStandalonePreparations()) > 0 || s.activeDownloadCount() > 0 || s.chatIsStreaming()
 }
 func (s *viewState) benchmarkWorkspaceActive() bool {
-	return s.activeQueueActivity().active() || s.activeSweepID() != "" || (s.activeSpeedCurrent() != nil && s.activeSpeedCurrent().active()) || (!s.remoteView() && s.binding)
+	return s.activeQueueActivity().active() || s.optimizeWorkspaceActive() || (s.activeSpeedCurrent() != nil && s.activeSpeedCurrent().active()) || (!s.remoteView() && s.binding)
 }
 func (s *viewState) sidebarNavCount(id string) (string, bool) {
 	n, live := 0, false
@@ -266,6 +266,8 @@ func (s *viewState) resetActivePage(resolved string) {
 		s.benchmarksTab, s.historyFromFlow, s.historyDetailPath = benchmarksTabTasks, false, ""
 		emitIf(!s.newTaskPending, func() { s.benchFlowOpen = false })
 		clearSpeedAndReport()
+	case "optimize":
+		s.closeSweep()
 	case "reports":
 		s.historyDetailPath, s.nodes.compareOpen, s.nodes.comparePickerOpen, s.nodes.reportSyncOpen = "", false, false, false
 		emitIf(s.openedReport != nil, func() { s.closeOpenedReport(); s.reportsTab = reportsTabList })
@@ -334,6 +336,8 @@ func (s *viewState) leftNav() {
 								} else if !s.remoteView() && s.engineUpdateStatus.UpdatableCount > 0 {
 									upd = trf("nav.engines.updates_available", "count", s.engineUpdateStatus.UpdatableCount)
 								}
+							} else if n.id == "optimize" && s.optimizeWorkspaceActive() {
+								act = tr("sweep.nav.running")
 							}
 							s.sidebarNavRow(sidebarNavRowSpec{n.id, tr(n.labelKey), countText, act, upd, n.icon, countLive, trailing})
 							emitIf(n.id == "overview" && activeWS == workspaceInference, s.renderChatNavRow)
@@ -727,7 +731,7 @@ func (s *viewState) activePageHeader() pageHeaderSpec {
 		},
 		"services": s.servicesPageHeader, "models": func() pageHeaderSpec { return s.assetPageHeader("nav.models") },
 		"engines": func() pageHeaderSpec { return s.assetPageHeader("nav.engines") }, "benchmarks": s.benchmarksPageHeader,
-		"reports": s.reportsPageHeader, "leaderboard": s.leaderboardPageHeader, "space": s.spacePageHeader,
+		"optimize": s.optimizePageHeader, "reports": s.reportsPageHeader, "leaderboard": s.leaderboardPageHeader, "space": s.spacePageHeader,
 		"settings": func() pageHeaderSpec { return pageHeaderSpec{title: tr("nav.settings")} },
 	}
 	return pick(headers[page] != nil, headers[page], s.overviewPageHeader)()
@@ -813,6 +817,7 @@ func (s *viewState) benchmarksListPageHeader() pageHeaderSpec {
 					headerActionDivider()
 				}, collapseTransition())
 			})
+			leadingIconButton(design.ButtonOutline, remixicon.SlidersHorizontal, tr("nav.optimize")).Key("benchmarks-header-optimize").Style(style.AlignSelf(style.Center)).OnClick(s.withNotify(func() { s.openOptimizePage("", "", false) }))
 			s.headerNewBenchmarkCTA(tr("benchmarks.action.new"), s.newBenchmark, s.openRemoteNewBenchmark)
 		},
 	}
