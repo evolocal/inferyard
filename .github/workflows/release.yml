@@ -83,6 +83,7 @@ jobs:
     steps:
       - name: Exclude CI workspace and Go caches from Windows Defender
         if: matrix.target == 'windows-amd64'
+        working-directory: .
         shell: pwsh
         run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

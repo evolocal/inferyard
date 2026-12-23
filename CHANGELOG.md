@@ -2,6 +2,7 @@
 
 ## 0.0.70
 
+- fix(engine-gate,platforms): gate strata CUDA by 12 GiB VRAM and widen unloaded 16 GiB RAM headroom (#751)
 - fix(ci): harden daily preflight, single-active engine-gate issue lifecycle, and redaction (#750)
 - fix(studio): keep download task actions right-aligned and unify error banner (LOCA-32) (#749)
 - feat(studio): let the Magpie plugin offer the current model (#748)
