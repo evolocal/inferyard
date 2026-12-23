@@ -1461,11 +1461,14 @@ class TestAutoTuneStage(unittest.TestCase):
                 self.catalog, plan, host,
                 ContractOptions(inferyard_bin=fake_cli, cache_dir=root / "cache", with_tune=True, gpu_lock=lock, health_timeout_s=15.0, inference_timeout_s=15.0, stage_artifacts=False),
                 model_resolver=lambda _p, _c, _b, _e: fake_model,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {"FAKE_FAIL_CHAT": "1"}, "smollm2-gate", mdl),
+                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((str(exe), "--port", str(port)), wd, {"FAKE_FAIL_CHAT": "1"}, "smollm2-gate", mdl),
             )
             self.assertFalse(lock.locked())
             self.assertEqual(res_inf_fail.status, STATUS_FAIL)
             assert res_inf_fail.attestation is not None
+            self.assertEqual(res_inf_fail.attestation.stages["start_health"], STATUS_PASS)
+            self.assertEqual(res_inf_fail.attestation.stages["inference"], STATUS_FAIL)
+            self.assertEqual(res_inf_fail.attestation.stages["teardown"], STATUS_PASS)
             self.assertNotIn("auto_tune", res_inf_fail.attestation.stages)
             self.assertEqual([s.stage for s in res_inf_fail.stages].count("teardown"), 1)
             self.assertFalse(events_path.exists())
