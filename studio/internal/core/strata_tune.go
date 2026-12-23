@@ -18,6 +18,7 @@ import (
 	"inferyard/internal/engines"
 	"inferyard/internal/preparation"
 	"inferyard/internal/tuning"
+	"inferyard/studio/internal/l10n"
 )
 
 const (
@@ -28,13 +29,14 @@ const (
 	StrataTuneStateCancelled    = "cancelled"
 )
 
-// StrataAutoTuneRequest starts a local Strata native auto-tune job.
+// StrataAutoTuneRequest starts a local native auto-tune job (Strata or Splash).
 type StrataAutoTuneRequest struct {
 	NodeID                string                   `json:"node_id,omitempty"`
 	Engine                string                   `json:"engine"`
 	Model                 string                   `json:"model"`
 	ContextSize           int64                    `json:"context_size,omitempty"`
 	Options               tuning.StrataTuneOptions `json:"options"`
+	AllowLossy            bool                     `json:"allow_lossy,omitempty"`
 	AutoBenchmark         bool                     `json:"auto_benchmark"`
 	Bundle                string                   `json:"bundle,omitempty"`
 	ReasoningMode         string                   `json:"reasoning_mode,omitempty"`
@@ -42,11 +44,12 @@ type StrataAutoTuneRequest struct {
 	ConfirmedStopServices []string                 `json:"confirmed_stop_services,omitempty"`
 }
 
-// StrataAutoTuneJob captures the live and final state of a Strata native auto-tune run.
+// StrataAutoTuneJob captures the live and final state of a native auto-tune run.
 type StrataAutoTuneJob struct {
 	ID              string                    `json:"id"`
 	State           string                    `json:"state"` // running | benchmarking | done | failed | cancelled
 	Engine          string                    `json:"engine"`
+	Family          string                    `json:"family,omitempty"`
 	Model           string                    `json:"model"`
 	ContextSize     int64                     `json:"context_size"`
 	Options         tuning.StrataTuneOptions  `json:"options"`
@@ -66,11 +69,13 @@ type StrataAutoTuneJob struct {
 	FinishedAt      string                    `json:"finished_at,omitempty"`
 }
 
-// StrataAutoTuneHooks allows unit tests to stub Strata subprocess and benchmark steps.
+// StrataAutoTuneHooks allows unit tests to stub native auto-tune subprocess and benchmark steps.
 type StrataAutoTuneHooks struct {
 	ResolveBaseConfig  func(ctx context.Context, inst map[string]any, modelPath string, contextSize int64, outDir string) (string, int64, error)
 	PlanTune           func(ctx context.Context, inst map[string]any, configPath string, opts tuning.StrataTuneOptions) (tuning.StrataTunePlan, error)
 	RunTune            func(ctx context.Context, inst map[string]any, configPath string, opts tuning.StrataTuneOptions, onProgress func(tuning.StrataTuneProgress)) (tuning.StrataTuneResult, error)
+	PlanSplash         func(ctx context.Context, req tuning.SplashTuneRequest) (tuning.AutoTunePlan, error)
+	RunSplash          func(ctx context.Context, req tuning.SplashTuneRequest, onProgress func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error)
 	WriteTunedConfig   func(ctx context.Context, baseConfigPath, outPath string, overlay tuning.StrataTuneOverlay) (string, error)
 	RunFormalBenchmark func(ctx context.Context, job StrataAutoTuneJob) (runID, runPath, reportPath string, metrics *ReportCompareMetrics, err *ApiError)
 }
@@ -106,37 +111,76 @@ func (s *Service) strataAutoTuneHooksSnapshot() StrataAutoTuneHooks {
 		return StrataAutoTuneHooks{}
 	})
 }
-func (s *Service) resolveStrataTuneAssets(engineName, modelRef string) (map[string]any, string, string, int64, *ApiError) {
+func (s *Service) autoTuneJobFamily(job StrataAutoTuneJob) string {
+	if f := strings.TrimSpace(job.Family); f != "" {
+		return f
+	}
+	if eng, ok := findRegistryEntry(s.registry().engines, strings.TrimSpace(job.Engine)); ok {
+		return s.resolveEngineFamilyFast(&eng)
+	}
+	return ""
+}
+
+func (s *Service) resolveNativeAutoTuneAssets(engineName, modelRef string) (map[string]any, string, engine.AutoTuneSpec, string, string, int64, *ApiError) {
 	reg := s.registry()
 	eng, okE := findRegistryEntry(reg.engines, strings.TrimSpace(engineName))
 	if !okE {
-		return nil, "", "", 0, Err("not_found")
+		return nil, "", engine.AutoTuneSpec{}, "", "", 0, Err("not_found")
 	}
 	fam := s.resolveEngineFamilyFast(&eng)
-	if caps, _ := engine.CapabilitiesOf(fam); !caps.SupportsNativeAutoTune {
-		return nil, "", "", 0, Err("sweep_engine_unsupported")
+	spec, okSpec := engine.AutoTuneSpecOf(fam)
+	if !okSpec || !spec.Supported {
+		return nil, "", engine.AutoTuneSpec{}, "", "", 0, Err("sweep_engine_unsupported")
 	}
-	inst := map[string]any{"family": fam, "executable": eng.path, "working_directory": filepath.Dir(eng.path)}
+	exePath := cmp.Or(eng.path, eng.engine.Path)
+	inst := map[string]any{"family": fam, "executable": exePath, "working_directory": filepath.Dir(exePath)}
 	if strings.TrimSpace(eng.installation) != "" {
 		loaded, err := engines.ReadInstallation(eng.installation)
 		if err != nil {
-			return nil, "", "", 0, apiErrorWithDetail("not_found", err.Error())
+			return nil, "", engine.AutoTuneSpec{}, "", "", 0, apiErrorWithDetail("not_found", err.Error())
 		}
-		inst = config.WithStrataComponentsEnvironment(loaded)
+		if spec.UsesOverlayConfig {
+			inst = config.WithStrataComponentsEnvironment(loaded)
+		} else {
+			inst = loaded
+			if exe, _ := inst["executable"].(string); strings.TrimSpace(exe) == "" {
+				inst["executable"] = exePath
+			}
+			if wd, _ := inst["working_directory"].(string); strings.TrimSpace(wd) == "" && exePath != "" {
+				inst["working_directory"] = filepath.Dir(exePath)
+			}
+		}
 	}
 	trimmed := strings.TrimSpace(modelRef)
 	if mod, okM := findRegistryEntry(reg.models, trimmed); okM {
 		if !mod.model.Available {
-			return nil, "", "", 0, Err("model_unavailable")
+			return nil, "", engine.AutoTuneSpec{}, "", "", 0, Err("model_unavailable")
 		}
 		ctxSz := pick(mod.model.ContextLength != nil && *mod.model.ContextLength > 0 && *mod.model.ContextLength < 8192, int64Val(mod.model.ContextLength), int64(8192))
-		return inst, cmp.Or(mod.path, mod.model.Path), mod.model.Name, ctxSz, nil
+		return inst, fam, spec, cmp.Or(mod.path, mod.model.Path), mod.model.Name, ctxSz, nil
 	}
 	if _, err := os.Stat(trimmed); trimmed != "" && err == nil {
-		return inst, trimmed, filepath.Base(trimmed), 8192, nil
+		return inst, fam, spec, trimmed, filepath.Base(trimmed), 8192, nil
 	}
-	return nil, "", "", 0, Err("not_found")
+	return nil, "", engine.AutoTuneSpec{}, "", "", 0, Err("not_found")
 }
+
+func buildSplashTuneRequest(inst map[string]any, modelPath, servedModel string, contextSize int64, opts tuning.StrataTuneOptions) tuning.SplashTuneRequest {
+	exe, _ := inst["executable"].(string)
+	wd, _ := inst["working_directory"].(string)
+	if strings.TrimSpace(wd) == "" && strings.TrimSpace(exe) != "" {
+		wd = filepath.Dir(exe)
+	}
+	return tuning.SplashTuneRequest{
+		Executable:  strings.TrimSpace(exe),
+		WorkingDir:  strings.TrimSpace(wd),
+		ModelPath:   modelPath,
+		ServedModel: servedModel,
+		ContextSize: int(cmp.Or(contextSize, int64(8192))),
+		Options:     opts,
+	}
+}
+
 func defaultResolveStrataBaseConfig(ctx context.Context, inst map[string]any, modelPath string, contextSize int64, outDir string) (string, int64, error) {
 	ctxPtr := pick(contextSize > 0, ptr(int(contextSize)), (*int)(nil))
 	resolved, err := preparation.ResolveStrataModel(preparation.PolystrataResolveOptions{
@@ -157,23 +201,33 @@ func defaultResolveStrataBaseConfig(ctx context.Context, inst map[string]any, mo
 	return cfgPath, int64(cmp.Or(resolved.ContextSize, int(contextSize), 8192)), nil
 }
 
-// PlanStrataAutoTune resolves the base Strata config and runs `strata tune auto --plan`.
+// PlanStrataAutoTune inspects native auto-tune options for Strata or Splash.
 func (s *Service) PlanStrataAutoTune(ctx context.Context, engineName, modelPath string, contextSize int64, opts tuning.StrataTuneOptions) (tuning.StrataTunePlan, *ApiError) {
 	if ctx = cmp.Or[context.Context](ctx, s.ctx, context.Background()); ctx.Err() != nil {
 		return tuning.StrataTunePlan{}, Err("cancelled")
 	}
-	inst, resolvedPath, _, defaultCtx, apiErr := s.resolveStrataTuneAssets(engineName, modelPath)
+	inst, _, spec, resolvedPath, modelName, defaultCtx, apiErr := s.resolveNativeAutoTuneAssets(engineName, modelPath)
 	if apiErr != nil {
 		return tuning.StrataTunePlan{}, apiErr
+	}
+	hooks := s.strataAutoTuneHooksSnapshot()
+	effectiveCtx := cmp.Or(contextSize, defaultCtx, int64(8192))
+	if !spec.UsesOverlayConfig {
+		req := buildSplashTuneRequest(inst, resolvedPath, modelName, effectiveCtx, opts)
+		planFn := pick(hooks.PlanSplash != nil, hooks.PlanSplash, tuning.PlanSplashTune)
+		plan, err := planFn(ctx, req)
+		if err != nil {
+			return tuning.StrataTunePlan{}, pick(ctx.Err() != nil || errors.Is(err, context.Canceled), Err("cancelled"), apiErrorWithDetail("strata_tune_plan_failed", err.Error()))
+		}
+		return plan, nil
 	}
 	tmpDir, err := os.MkdirTemp("", "inferyard-strata-plan-*")
 	if err != nil {
 		return tuning.StrataTunePlan{}, Err("io_error")
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
-	hooks := s.strataAutoTuneHooksSnapshot()
 	resolveFn := pick(hooks.ResolveBaseConfig != nil, hooks.ResolveBaseConfig, defaultResolveStrataBaseConfig)
-	baseCfg, _, err := resolveFn(ctx, inst, resolvedPath, cmp.Or(contextSize, defaultCtx, int64(8192)), tmpDir)
+	baseCfg, _, err := resolveFn(ctx, inst, resolvedPath, effectiveCtx, tmpDir)
 	if err != nil {
 		return tuning.StrataTunePlan{}, pick(ctx.Err() != nil, Err("cancelled"), apiErrorWithDetail("strata_tune_plan_failed", err.Error()))
 	}
@@ -270,29 +324,36 @@ func (s *Service) StartStrataAutoTune(ctx context.Context, req StrataAutoTuneReq
 		return StrataAutoTuneJob{}, Err("cancelled")
 	}
 	if !isLocalNode(req.NodeID) {
-		return StrataAutoTuneJob{}, apiErrTR("strata_tune_local_only", "sweep.strata.err.local_only")
+		fam := ""
+		if eng, okE := findRegistryEntry(s.registry().engines, strings.TrimSpace(req.Engine)); okE {
+			fam = s.resolveEngineFamilyFast(&eng)
+		}
+		disp := cmp.Or(engine.DisplayName(fam), "Auto-Tune")
+		return StrataAutoTuneJob{}, &ApiError{Code: "strata_tune_local_only", Message: l10n.TRf("sweep.strata.err.local_only", "engine", disp)}
 	}
-	inst, modelPath, modelName, defaultCtx, apiErr := s.resolveStrataTuneAssets(req.Engine, req.Model)
+	inst, fam, spec, modelPath, modelName, defaultCtx, apiErr := s.resolveNativeAutoTuneAssets(req.Engine, req.Model)
 	if apiErr != nil {
 		return StrataAutoTuneJob{}, apiErr
 	}
-	jobID, jobCtx, cancel, done, claimErr := s.claimStrataTuneSlot(ctx, "strata-tune-"+uuid()[:8], req.StopRunningServices, req.ConfirmedStopServices, nil)
+	jobID, jobCtx, cancel, done, claimErr := s.claimStrataTuneSlot(ctx, cmp.Or(fam, "strata")+"-tune-"+uuid()[:8], req.StopRunningServices, req.ConfirmedStopServices, nil)
 	if claimErr != nil {
 		return StrataAutoTuneJob{}, claimErr
 	}
+	opts := req.Options
+	opts.AllowLossy = opts.AllowLossy || req.AllowLossy
 	job := StrataAutoTuneJob{
-		ID: jobID, State: StrataTuneStateRunning, Engine: strings.TrimSpace(req.Engine),
+		ID: jobID, State: StrataTuneStateRunning, Engine: strings.TrimSpace(req.Engine), Family: fam,
 		Model: cmp.Or(modelName, strings.TrimSpace(req.Model)), ContextSize: cmp.Or(req.ContextSize, defaultCtx, int64(8192)),
-		Options: req.Options, Bundle: cmp.Or(strings.TrimSpace(req.Bundle), SweepBundle),
+		Options: opts, Bundle: cmp.Or(strings.TrimSpace(req.Bundle), SweepBundle),
 		ReasoningMode: cmp.Or(strings.TrimSpace(req.ReasoningMode), s.ReasoningMode()),
 		AutoBenchmark: req.AutoBenchmark, StartedAt: now(),
 	}
 	s.withLock(func() { cp := clone(job); s.strataTuneJob = &cp; s.publishStrataTuneJobLocked() })
-	go s.runStrataAutoTuneWorker(jobCtx, cancel, done, job, inst, modelPath)
+	go s.runStrataAutoTuneWorker(jobCtx, cancel, done, job, inst, spec, modelPath)
 	return job, nil
 }
 
-func (s *Service) runStrataAutoTuneWorker(ctx context.Context, cancel context.CancelFunc, done chan struct{}, job StrataAutoTuneJob, inst map[string]any, modelPath string) {
+func (s *Service) runStrataAutoTuneWorker(ctx context.Context, cancel context.CancelFunc, done chan struct{}, job StrataAutoTuneJob, inst map[string]any, spec engine.AutoTuneSpec, modelPath string) {
 	defer s.releaseStrataTuneClaim(job.ID, cancel, done)
 	workDir, cleanup := "", func() {}
 	if ws := s.currentWorkspaceRoot(); ws != "" {
@@ -311,34 +372,49 @@ func (s *Service) runStrataAutoTuneWorker(ctx context.Context, cancel context.Ca
 	defer cleanup()
 
 	hooks := s.strataAutoTuneHooksSnapshot()
-	resolveFn := pick(hooks.ResolveBaseConfig != nil, hooks.ResolveBaseConfig, defaultResolveStrataBaseConfig)
-	baseCfg, resolvedCtx, err := resolveFn(ctx, inst, modelPath, job.ContextSize, workDir)
-	if err != nil {
-		st := pickStr(ctx.Err() != nil, StrataTuneStateCancelled, StrataTuneStateFailed)
-		s.finishStrataTuneJob(job.ID, st, pickStr(st == StrataTuneStateFailed, err.Error(), ""))
-		return
-	}
-	if resolvedCtx > 0 && resolvedCtx != job.ContextSize {
-		job.ContextSize = resolvedCtx
-		s.updateStrataTuneJob(job.ID, func(j *StrataAutoTuneJob) { j.ContextSize = resolvedCtx })
-	}
 	opts := job.Options
 	opts.WorkDir = cmp.Or(strings.TrimSpace(opts.WorkDir), filepath.Join(workDir, "run"))
-	runFn := pick(hooks.RunTune != nil, hooks.RunTune, tuning.RunStrataTune)
-	res, runErr := runFn(ctx, inst, baseCfg, opts, func(prog tuning.StrataTuneProgress) {
+	onProg := func(prog tuning.AutoTuneProgress) {
 		s.updateStrataTuneJob(job.ID, func(j *StrataAutoTuneJob) { j.Progress = prog })
-	})
+	}
+
+	var (
+		baseCfg string
+		res     tuning.AutoTuneResult
+		runErr  error
+	)
+	if !spec.UsesOverlayConfig {
+		splashReq := buildSplashTuneRequest(inst, modelPath, job.Model, job.ContextSize, opts)
+		runFn := pick(hooks.RunSplash != nil, hooks.RunSplash, tuning.RunSplashTune)
+		res, runErr = runFn(ctx, splashReq, onProg)
+	} else {
+		resolveFn := pick(hooks.ResolveBaseConfig != nil, hooks.ResolveBaseConfig, defaultResolveStrataBaseConfig)
+		var resolvedCtx int64
+		var err error
+		baseCfg, resolvedCtx, err = resolveFn(ctx, inst, modelPath, job.ContextSize, workDir)
+		if err != nil {
+			st := pickStr(ctx.Err() != nil, StrataTuneStateCancelled, StrataTuneStateFailed)
+			s.finishStrataTuneJob(job.ID, st, pickStr(st == StrataTuneStateFailed, err.Error(), ""))
+			return
+		}
+		if resolvedCtx > 0 && resolvedCtx != job.ContextSize {
+			job.ContextSize = resolvedCtx
+			s.updateStrataTuneJob(job.ID, func(j *StrataAutoTuneJob) { j.ContextSize = resolvedCtx })
+		}
+		runFn := pick(hooks.RunTune != nil, hooks.RunTune, tuning.RunStrataTune)
+		res, runErr = runFn(ctx, inst, baseCfg, opts, onProg)
+	}
 	if ctx.Err() != nil || res.Outcome == "cancelled" {
 		s.finishStrataTuneJob(job.ID, StrataTuneStateCancelled, "")
 		return
 	}
 	if runErr != nil || res.Outcome == "failed" {
-		msg := cmp.Or(strings.TrimSpace(res.Message), pick(runErr != nil, func() string { return runErr.Error() }, func() string { return "strata auto-tune failed" })())
+		msg := cmp.Or(strings.TrimSpace(res.Message), pick(runErr != nil, func() string { return runErr.Error() }, func() string { return "auto-tune failed" })())
 		s.finishStrataTuneJob(job.ID, StrataTuneStateFailed, msg)
 		return
 	}
 	resCopy, tunedPath := res, ""
-	if IsStrataTuneImproved(res.Outcome) && res.Overlay.HasChanges() {
+	if spec.UsesOverlayConfig && IsStrataTuneImproved(res.Outcome) && res.Overlay.HasChanges() {
 		writeFn := pick(hooks.WriteTunedConfig != nil, hooks.WriteTunedConfig, preparation.WriteTunedStrataConfig)
 		written, wErr := writeFn(ctx, baseCfg, filepath.Join(workDir, "strata-tuned.json"), res.Overlay)
 		if wErr != nil {
@@ -379,8 +455,15 @@ func (s *Service) executeStrataTuneBenchmark(ctx context.Context, jobID string) 
 func (s *Service) defaultRunStrataTuneBenchmark(ctx context.Context, job StrataAutoTuneJob) (string, string, string, *ReportCompareMetrics, *ApiError) {
 	target := s.sweepTargetFor(LocalNodeID)
 	req := StandaloneStartRequest{Model: job.Model, Engine: job.Engine, ContextSize: max(job.ContextSize, int64(8192))}
+	spec, _ := engine.AutoTuneSpecOf(s.autoTuneJobFamily(job))
+	var autoTune *tuning.AutoTuneOverlay
 	if job.Result != nil && !job.Result.Overlay.IsEmpty() {
-		req.StrataTuning = cloneStrataTuneOverlay(&job.Result.Overlay)
+		if spec.UsesOverlayConfig {
+			req.StrataTuning = cloneStrataTuneOverlay(&job.Result.Overlay)
+		} else {
+			req.ExtraArgs = tuning.OverlayArgsToCLI(job.Result.Overlay.Args)
+			autoTune = cloneStrataTuneOverlay(&job.Result.Overlay)
+		}
 	}
 	svc, _, err := target.StartService(ctx, job.ID, req)
 	if err != nil {
@@ -395,7 +478,9 @@ func (s *Service) defaultRunStrataTuneBenchmark(ctx context.Context, job StrataA
 	if err != nil {
 		return "", "", "", nil, err
 	}
-	taskID, err := target.StartRun(ctx, job.ID, readySvc, req, cmp.Or(job.Bundle, SweepBundle), job.ReasoningMode)
+	runReq := req
+	runReq.AutoTune = autoTune
+	taskID, err := target.StartRun(ctx, job.ID, readySvc, runReq, cmp.Or(job.Bundle, SweepBundle), job.ReasoningMode)
 	if err != nil {
 		return "", "", "", nil, err
 	}
@@ -471,20 +556,26 @@ func (s *Service) CancelStrataAutoTune(jobID string) *ApiError {
 	return nil
 }
 
-// SaveStrataAutoTunePreset persists a named ServicePreset carrying the job's tuned Strata overlay.
+// SaveStrataAutoTunePreset persists a named ServicePreset carrying the job's tuned settings.
 func (s *Service) SaveStrataAutoTunePreset(jobID, presetName string, overwrite bool) (ServicePreset, *ApiError) {
-	name, job := strings.TrimSpace(presetName), s.StrataAutoTuneJobState()
+	job := s.StrataAutoTuneJobState()
 	switch {
-	case name == "":
-		return ServicePreset{}, Err("invalid_input")
 	case job == nil || (strings.TrimSpace(jobID) != "" && job.ID != strings.TrimSpace(jobID)):
 		return ServicePreset{}, Err("not_found")
 	case job.Result == nil || !job.Result.Supported:
 		return ServicePreset{}, Err("invalid_request")
 	}
+	spec, _ := engine.AutoTuneSpecOf(s.autoTuneJobFamily(*job))
+	name := cmp.Or(strings.TrimSpace(presetName), spec.DefaultPresetName, "auto-tuned")
 	preset := ServicePreset{
 		PresetName: name, Model: job.Model, Engine: job.Engine, ContextSize: max(job.ContextSize, int64(8192)),
-		StrataTuning: pick(!job.Result.Overlay.IsEmpty(), cloneStrataTuneOverlay(&job.Result.Overlay), (*tuning.StrataTuneOverlay)(nil)),
+	}
+	if !job.Result.Overlay.IsEmpty() {
+		if spec.UsesOverlayConfig {
+			preset.StrataTuning = cloneStrataTuneOverlay(&job.Result.Overlay)
+		} else {
+			preset.ExtraArgs = tuning.OverlayArgsToCLI(job.Result.Overlay.Args)
+		}
 	}
 	if err := s.SaveServicePresetChecked(preset, overwrite); err != nil {
 		if ae, ok := errors.AsType[*ApiError](err); ok && ae != nil {

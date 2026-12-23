@@ -185,6 +185,20 @@ func (*strataFamilyDriver) TuningSpec() TuningSpec {
 	}
 }
 
+func (d *strataFamilyDriver) AutoTuneSpec() AutoTuneSpec {
+	if !d.supportsNativeAutoTune {
+		return AutoTuneSpec{}
+	}
+	return AutoTuneSpec{
+		Supported:               true,
+		SourceID:                "strata_auto",
+		UsesOverlayConfig:       true,
+		SupportsAllowSmallDiffs: true,
+		SupportsAllowLossy:      false,
+		DefaultPresetName:       "strata-tuned",
+	}
+}
+
 func (d *strataFamilyDriver) DetectionSpec() DetectionSpec {
 	bins := []string{d.serveBinaryHint, d.serveBinaryHint + ".exe"}
 	return DetectionSpec{

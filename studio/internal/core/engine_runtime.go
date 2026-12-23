@@ -1447,6 +1447,7 @@ type StandaloneStartRequest struct {
 	ExtraArgs    []string                  `json:"extra_args,omitempty"`
 	Formal       bool                      `json:"formal,omitempty"`
 	StrataTuning *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
+	AutoTune     *tuning.AutoTuneOverlay   `json:"-"`
 }
 
 func buildServicePreset(req StandaloneStartRequest, model, engName, family string, extraArgs []string) ServicePreset {

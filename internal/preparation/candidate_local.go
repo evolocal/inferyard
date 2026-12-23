@@ -22,9 +22,15 @@ import (
 	"inferyard/internal/fileio"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
+	"inferyard/internal/tuning"
 )
 
-var candDeviceIDs = map[string]string{"Darwin": "LAB-MACOS-001", "Linux": "LAB-LINUX-001", "Windows": "LAB-WINDOWS-001"}
+var (
+	candDeviceIDs              = map[string]string{"Darwin": "LAB-MACOS-001", "Linux": "LAB-LINUX-001", "Windows": "LAB-WINDOWS-001"}
+	validAutoTuneSources       = map[string]bool{"strata_auto": true, "splash_auto": true, "inferyard_sweep": true, "manual": true}
+	validAutoTuneAnswerClasses = map[string]bool{"exact": true, "placement": true, "nonrepeatable": true, "quality": true}
+	validAutoTuneModes         = map[string]bool{"quick": true, "thorough": true}
+)
 
 // CreateCandidate routes `inferyard config create` between local-engine batch creation and community/context-speed creation.
 func CreateCandidate(ctx context.Context, opts CreateCandidateOptions) (map[string]any, error) {
@@ -798,6 +804,10 @@ func candBuildLocalConfig(
 	if bctx.opts.PromptCache != "" {
 		engineSection["tuning"] = map[string]any{"prompt_cache": bctx.opts.PromptCache}
 	}
+	if spec, ok := engine.AutoTuneSpecOf(bctx.family); ok && spec.Supported && !spec.UsesOverlayConfig &&
+		bctx.opts.AutoTune != nil && !bctx.opts.AutoTune.IsEmpty() {
+		applyAutoTuneProvenance(engineSection, bctx.opts.AutoTune)
+	}
 	acOnline, hasAC := bctx.environment["ac_online"].(bool)
 	if !hasAC {
 		acOnline = true
@@ -864,6 +874,35 @@ func candBuildLocalConfig(
 		}
 	}
 	return cfg, runtimeBytes, evidence.SHA256Bytes(declBytes), nil
+}
+
+func applyAutoTuneProvenance(engineSection map[string]any, ov *tuning.AutoTuneOverlay) {
+	if ov == nil || ov.IsEmpty() {
+		return
+	}
+	tuningMap, _ := asMap(engineSection["tuning"])
+	if tuningMap == nil {
+		tuningMap = map[string]any{}
+	}
+	if src := strings.TrimSpace(ov.Source); validAutoTuneSources[src] {
+		tuningMap["source"] = src
+	}
+	if cls := strings.ToLower(strings.TrimSpace(ov.AnswerClass)); validAutoTuneAnswerClasses[cls] {
+		tuningMap["answer_class"] = cls
+	}
+	if mode := strings.ToLower(strings.TrimSpace(ov.Mode)); validAutoTuneModes[mode] {
+		tuningMap["mode"] = mode
+	}
+	if ov.GainPct != nil && !math.IsNaN(*ov.GainPct) && !math.IsInf(*ov.GainPct, 0) && *ov.GainPct >= -100 && *ov.GainPct <= 10000 {
+		v := *ov.GainPct
+		if v == 0 {
+			v = 0
+		}
+		tuningMap["gain_pct"] = v
+	}
+	if len(tuningMap) > 0 {
+		engineSection["tuning"] = tuningMap
+	}
 }
 
 // CreateLocalCandidates creates one or more unbound local-engine candidate directories.

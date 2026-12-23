@@ -52,7 +52,7 @@ var (
 		"exact": true, "placement": true, "nonrepeatable": true, "quality": true,
 	}
 	validStrataTuneSources = map[string]bool{
-		"strata_auto": true, "inferyard_sweep": true, "manual": true,
+		"strata_auto": true, "splash_auto": true, "inferyard_sweep": true, "manual": true,
 	}
 	validStrataTuneModes = map[string]bool{"quick": true, "thorough": true}
 	validStrataTuneUses  = map[string]bool{"chat": true, "coding": true}

@@ -358,3 +358,220 @@ PRAGMA user_version = 1;`)
 		t.Fatalf("expected 2 presets after v2 save, got %+v err=%v", presets2, err)
 	}
 }
+
+func setupSplashTestWorkspace(t *testing.T) (ws string, s *Service, engName, modelName, splashBin, modelPath string) {
+	t.Helper()
+	ws = initTestWorkspace(t)
+	engDir := filepath.Join(ws, "engines", "splash-1.9.1")
+	must(t, os.MkdirAll(engDir, 0o755))
+	splashBin = filepath.Join(engDir, "splash")
+	mustWriteFile(t, splashBin, []byte("#!/bin/sh\necho 'Splash 1.9.1'\n"), 0o755)
+	mustWriteFile(t, filepath.Join(engDir, "release.json"), []byte(`{"version":"1.9.1"}`), 0o600)
+	mustWriteFile(t, filepath.Join(engDir, "runtime-receipt.json"), []byte(`{"engine_binary":"splash"}`), 0o600)
+
+	modelDir := filepath.Join(ws, "models")
+	must(t, os.MkdirAll(modelDir, 0o755))
+	modelPath = filepath.Join(modelDir, "Qwen3-8B-Q4_K_M.gguf")
+	mustWriteFile(t, modelPath, buildCoreTestGGUF("qwen3"), 0o600)
+
+	s = newTestService(t, ws)
+	s.postSetupWG.Wait()
+	reg := s.Registry()
+	for _, e := range reg.Engines {
+		if e.Family == "splash" {
+			engName = e.Name
+			splashBin = e.Path
+			break
+		}
+	}
+	for _, m := range reg.Models {
+		if strings.Contains(m.Name, "Qwen3-8B") {
+			modelName = m.Name
+			modelPath = m.Path
+			break
+		}
+	}
+	if engName == "" || modelName == "" {
+		t.Fatalf("failed to discover test splash assets: eng=%q model=%q reg=%+v", engName, modelName, reg)
+	}
+	return ws, s, engName, modelName, splashBin, modelPath
+}
+
+func TestSplashAutoTunePlanRunBenchmarkPresetAndCancel(t *testing.T) {
+	_, s, engName, modelName, splashBin, modelPath := setupSplashTestWorkspace(t)
+
+	// Remote node rejected with friendly local-only error naming Splash.
+	if _, err := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{NodeID: "remote-1", Engine: engName, Model: modelName}); err == nil || err.Code != "strata_tune_local_only" || !strings.Contains(err.Message, "Splash") {
+		t.Fatalf("expected strata_tune_local_only mentioning Splash, got %+v", err)
+	}
+
+	ft := &fakeSweepTarget{online: true, runPassRate: 0.92, decodeTPS: 48.5}
+	s.sweepTarget = ft
+
+	estMin := 4.0
+	gain := 12.5
+	baseTok, tunedTok := 43.1, 48.5
+	var plannedReq tuning.SplashTuneRequest
+	var runReq tuning.SplashTuneRequest
+	var progressSeen []tuning.AutoTuneProgress
+	var progMu sync.Mutex
+
+	restore := s.SetTestStrataAutoTuneHooks(&StrataAutoTuneHooks{
+		ResolveBaseConfig: func(context.Context, map[string]any, string, int64, string) (string, int64, error) {
+			t.Fatal("ResolveBaseConfig must not be called for Splash auto-tune")
+			return "", 0, nil
+		},
+		PlanSplash: func(_ context.Context, req tuning.SplashTuneRequest) (tuning.AutoTunePlan, error) {
+			plannedReq = req
+			return tuning.AutoTunePlan{
+				Supported: true, Mode: req.Options.Mode, Use: req.Options.Use, Goal: req.Options.Goal, EstimatedMinutes: &estMin,
+				Try: []tuning.AutoTunePlanArm{
+					{Name: "kv_bf16", Knob: "--kv-format", Value: "bf16", AnswerClass: "exact"},
+					{Name: "disable_ane", Knob: "--disable-ane", Value: true, AnswerClass: "placement"},
+				},
+				Skipped: []tuning.AutoTunePlanSkipped{{Name: "kv_nvfp4", Reason: "Qwen4-35B-A3B only"}},
+			}, nil
+		},
+		RunSplash: func(_ context.Context, req tuning.SplashTuneRequest, onProgress func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
+			runReq = req
+			p1 := tuning.AutoTuneProgress{Phase: "baseline", Step: 1, TotalSteps: 3, ElapsedSeconds: 4, Message: "measuring baseline"}
+			onProgress(p1)
+			progMu.Lock()
+			progressSeen = append(progressSeen, p1)
+			progMu.Unlock()
+			p2 := tuning.AutoTuneProgress{Phase: "evaluating", Step: 2, TotalSteps: 3, ElapsedSeconds: 9, CurrentArm: "kv_bf16", BestGainPct: &gain}
+			onProgress(p2)
+			progMu.Lock()
+			progressSeen = append(progressSeen, p2)
+			progMu.Unlock()
+			return tuning.AutoTuneResult{
+				Outcome: "tuned", Supported: true, GainPct: &gain, BaseDecodeTokS: &baseTok, ChosenDecodeTokS: &tunedTok,
+				AnswerClass: "placement",
+				Overlay: tuning.AutoTuneOverlay{
+					Source: "splash_auto", AnswerClass: "placement", Mode: "quick", GainPct: &gain,
+					Args: map[string]any{"--kv-format": "bf16", "--disable-ane": true},
+				},
+			}, nil
+		},
+	})
+	defer restore()
+
+	// 1. PlanStrataAutoTune dispatches to Splash without Strata runtime config.
+	plan, apiErr := s.PlanStrataAutoTune(t.Context(), engName, modelName, 16384, tuning.AutoTuneOptions{Mode: "quick", Use: "coding", Goal: "speed", AllowSmallDifferences: true, AllowLossy: true})
+	if apiErr != nil || !plan.Supported || len(plan.Try) != 2 || len(plan.Skipped) != 1 {
+		t.Fatalf("PlanStrataAutoTune(splash): plan=%+v err=%+v", plan, apiErr)
+	}
+	if plannedReq.Executable != splashBin || plannedReq.ModelPath != modelPath || plannedReq.ContextSize != 16384 || !plannedReq.Options.AllowLossy {
+		t.Fatalf("unexpected SplashTuneRequest in plan: %+v", plannedReq)
+	}
+
+	// 2. StartStrataAutoTune runs Splash worker, propagates Family & AllowLossy, skips Strata JSON write.
+	started, apiErr := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{
+		Engine: engName, Model: modelName, ContextSize: 16384,
+		Options: tuning.AutoTuneOptions{Mode: "quick", Use: "chat", Goal: "speed", AllowSmallDifferences: true},
+		AllowLossy: true, AutoBenchmark: false,
+	})
+	if apiErr != nil || started.State != StrataTuneStateRunning || started.Family != "splash" {
+		t.Fatalf("StartStrataAutoTune(splash): job=%+v err=%+v", started, apiErr)
+	}
+	tuned := waitStrataJobTerminal(t, s, 5*time.Second)
+	if tuned.State != StrataTuneStateDone || tuned.Family != "splash" || tuned.TunedConfigPath != "" || tuned.Result == nil {
+		t.Fatalf("unexpected Splash tuned job: %+v", tuned)
+	}
+	if !runReq.Options.AllowLossy || runReq.Executable != splashBin || runReq.ModelPath != modelPath {
+		t.Fatalf("unexpected SplashTuneRequest in run: %+v", runReq)
+	}
+	progMu.Lock()
+	gotProg := len(progressSeen)
+	progMu.Unlock()
+	if gotProg < 2 {
+		t.Fatalf("expected >= 2 Splash progress updates, got %d", gotProg)
+	}
+
+	// 3. BenchmarkStrataAutoTuneJob starts Splash with CLI ExtraArgs (no StrataTuning) and forwards AutoTune provenance to StartRun.
+	if _, err := s.BenchmarkStrataAutoTuneJob(t.Context(), tuned.ID, false); err != nil {
+		t.Fatalf("BenchmarkStrataAutoTuneJob(splash): %+v", err)
+	}
+	benched := waitStrataJobTerminal(t, s, 5*time.Second)
+	if benched.State != StrataTuneStateDone || benched.RunPath == "" || benched.Metrics == nil || *benched.Metrics.DecodeTokensPerSecond != 48.5 {
+		t.Fatalf("unexpected Splash benchmarked job: %+v", benched)
+	}
+	wantCLI := []string{"--disable-ane", "--kv-format", "bf16"}
+	if ft.lastStartServiceReq.StrataTuning != nil || !slices.Equal(ft.lastStartServiceReq.ExtraArgs, wantCLI) {
+		t.Fatalf("StartService req for Splash mismatch: ExtraArgs=%v StrataTuning=%+v", ft.lastStartServiceReq.ExtraArgs, ft.lastStartServiceReq.StrataTuning)
+	}
+	if !slices.Equal(ft.lastStartRunReq.ExtraArgs, wantCLI) || ft.lastStartRunReq.AutoTune == nil ||
+		ft.lastStartRunReq.AutoTune.Source != "splash_auto" || ft.lastStartRunReq.AutoTune.AnswerClass != "placement" ||
+		ft.lastStartRunReq.AutoTune.Mode != "quick" || ft.lastStartRunReq.AutoTune.GainPct == nil || *ft.lastStartRunReq.AutoTune.GainPct != 12.5 {
+		t.Fatalf("StartRun req for Splash missing ExtraArgs/AutoTune provenance: %+v", ft.lastStartRunReq)
+	}
+
+	// 4. SaveStrataAutoTunePreset defaults to "splash-tuned" and persists ExtraArgs cleanly into SQLite & drawer parser.
+	saved, apiErr := s.SaveStrataAutoTunePreset(tuned.ID, "", false)
+	if apiErr != nil || saved.PresetName != "splash-tuned" || saved.StrataTuning != nil || !slices.Equal(saved.ExtraArgs, wantCLI) {
+		t.Fatalf("SaveStrataAutoTunePreset(splash): %+v err=%+v", saved, apiErr)
+	}
+	reloaded := s.RecentServices()
+	idx := slices.IndexFunc(reloaded, func(p ServicePreset) bool { return p.PresetName == "splash-tuned" })
+	if idx < 0 || reloaded[idx].StrataTuning != nil || !slices.Equal(reloaded[idx].ExtraArgs, wantCLI) {
+		t.Fatalf("reloaded Splash preset mismatch: %+v", reloaded)
+	}
+	parsed := ParseDrawerRunParams("splash", StandaloneStartRequest{ExtraArgs: reloaded[idx].ExtraArgs})
+	if parsed.SplashKVFormat != "bf16" || parsed.SplashDisableANE != "on" || len(parsed.ExtraArgs) != 0 {
+		t.Fatalf("Splash saved preset did not round-trip into drawer params: %+v", parsed)
+	}
+
+	// 5. CancelStrataAutoTune cancels an in-flight Splash job cleanly.
+	startedCh := make(chan struct{})
+	restoreCancel := s.SetTestStrataAutoTuneHooks(&StrataAutoTuneHooks{
+		RunSplash: func(ctx context.Context, _ tuning.SplashTuneRequest, _ func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
+			close(startedCh)
+			<-ctx.Done()
+			return tuning.AutoTuneResult{Outcome: "cancelled", Supported: true}, nil
+		},
+	})
+	defer restoreCancel()
+	cancelJob, apiErr := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{Engine: engName, Model: modelName, ContextSize: 8192})
+	if apiErr != nil {
+		t.Fatalf("start cancel splash job: %+v", apiErr)
+	}
+	<-startedCh
+	if err := s.CancelStrataAutoTune(cancelJob.ID); err != nil {
+		t.Fatalf("CancelStrataAutoTune(splash): %+v", err)
+	}
+	cancelled := waitStrataJobTerminal(t, s, 5*time.Second)
+	if cancelled.State != StrataTuneStateCancelled {
+		t.Fatalf("expected cancelled Splash job, got %+v", cancelled)
+	}
+}
+
+func TestPrepareLocalCandidatesForwardsAutoTuneProvenance(t *testing.T) {
+	ws, s, engName, modelName, _, _ := setupSplashTestWorkspace(t)
+	bundlePath := filepath.Join(ws, "bundles", "zh-core.json")
+	mustWriteFile(t, bundlePath, []byte(`{"bundle_id":"zh-core","version":"1","cases":[]}`), 0o600)
+
+	origCreate := createLocalCandidates
+	var capturedOpts preparation.CreateCandidateOptions
+	createLocalCandidates = func(_ context.Context, opts preparation.CreateCandidateOptions) (map[string]any, error) {
+		capturedOpts = opts
+		return nil, context.Canceled
+	}
+	t.Cleanup(func() { createLocalCandidates = origCreate })
+
+	gain := 9.5
+	_, _ = s.PrepareLocalCandidates(t.Context(), LocalCandidateRequest{
+		ModelName:  modelName,
+		EngineName: engName,
+		Bundles:    []string{"zh-core"},
+		ExtraArgs:  []string{"--kv-format", "bf16"},
+		AutoTune: &tuning.AutoTuneOverlay{
+			Source: "splash_auto", AnswerClass: "exact", Mode: "quick", GainPct: &gain,
+		},
+	})
+	if !slices.Equal(capturedOpts.ExtraArgs, []string{"--kv-format", "bf16"}) {
+		t.Fatalf("PrepareLocalCandidates ExtraArgs = %v, want [--kv-format bf16]", capturedOpts.ExtraArgs)
+	}
+	if capturedOpts.AutoTune == nil || capturedOpts.AutoTune.Source != "splash_auto" || capturedOpts.AutoTune.AnswerClass != "exact" || capturedOpts.AutoTune.Mode != "quick" || capturedOpts.AutoTune.GainPct == nil || *capturedOpts.AutoTune.GainPct != 9.5 {
+		t.Fatalf("PrepareLocalCandidates did not forward AutoTune provenance: %+v", capturedOpts.AutoTune)
+	}
+}

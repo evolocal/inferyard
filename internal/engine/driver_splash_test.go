@@ -28,7 +28,7 @@ func TestSplashDriverContractAndManifestExport(t *testing.T) {
 
 	caps := drv.Capabilities()
 	if caps.DirectoryModel || caps.RequiresRuntimeConfig || !caps.SupportsLiveQueue ||
-		!caps.SupportsFormalBenchmark || !caps.SupportsParamTuning || !caps.SupportsWebUI || !caps.OfflineHubEnv {
+		!caps.SupportsFormalBenchmark || !caps.SupportsParamTuning || !caps.SupportsNativeAutoTune || !caps.SupportsWebUI || !caps.OfflineHubEnv {
 		t.Fatalf("unexpected splash Capabilities: %+v", caps)
 	}
 
@@ -57,6 +57,22 @@ func TestSplashDriverContractAndManifestExport(t *testing.T) {
 	}
 	if !slices.Equal(tun.KVQuantRules[0].Flags, []string{"--kv-format"}) || !slices.Contains(tun.KVQuantRules[0].LosslessValues, "bf16") {
 		t.Fatalf("unexpected splash KVQuantRule: %+v", tun.KVQuantRules[0])
+	}
+
+	autoSpec, ok := AutoTuneSpecOf("splash")
+	wantAuto := AutoTuneSpec{
+		Supported:               true,
+		SourceID:                "splash_auto",
+		UsesOverlayConfig:       false,
+		SupportsAllowSmallDiffs: true,
+		SupportsAllowLossy:      true,
+		DefaultPresetName:       "splash-tuned",
+	}
+	if !ok || autoSpec != wantAuto {
+		t.Fatalf("AutoTuneSpecOf(splash) = (%+v, %v), want (%+v, true)", autoSpec, ok, wantAuto)
+	}
+	if aliasSpec, aliasOK := AutoTuneSpecOf("splash-cli"); !aliasOK || aliasSpec != wantAuto {
+		t.Fatalf("AutoTuneSpecOf(splash-cli) = (%+v, %v), want (%+v, true)", aliasSpec, aliasOK, wantAuto)
 	}
 
 	// Verify ExportManifest surfaces min_macos_version and min_apple_silicon_gen.

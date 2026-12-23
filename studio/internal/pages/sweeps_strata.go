@@ -21,24 +21,55 @@ import (
 )
 
 type strataTuneUIState struct {
-	mode, use, goal, planKey, planErr, saveNameDraft, saveError string
-	allowSmallDiffs, autoBenchmark, planLoading, cancelling     bool
-	confirmForBench, saveOpen, saveConfirmOW                    bool
-	plan                                                        *tuning.StrataTunePlan
-	planCancel                                                  context.CancelFunc
-	planTimer                                                   *time.Timer
-	job                                                         *core.StrataAutoTuneJob
-	confirmServices                                             []string
-	planFn                                                      func(context.Context, string, string, int64, tuning.StrataTuneOptions) (tuning.StrataTunePlan, *core.ApiError)
-	startFn                                                     func(context.Context, core.StrataAutoTuneRequest) (core.StrataAutoTuneJob, *core.ApiError)
-	benchFn                                                     func(context.Context, string, bool, ...string) (core.StrataAutoTuneJob, *core.ApiError)
-	cancelFn                                                    func(string) *core.ApiError
-	savePresetFn                                                func(string, string, bool) (core.ServicePreset, *core.ApiError)
+	mode, use, goal, planKey, planErr, saveNameDraft, saveError          string
+	allowSmallDiffs, allowLossy, autoBenchmark, planLoading, cancelling  bool
+	useManualSweep, confirmForBench, saveOpen, saveConfirmOW             bool
+	plan                                                                 *tuning.StrataTunePlan
+	planCancel                                                           context.CancelFunc
+	planTimer                                                            *time.Timer
+	job                                                                  *core.StrataAutoTuneJob
+	confirmServices                                                      []string
+	planFn                                                               func(context.Context, string, string, int64, tuning.StrataTuneOptions) (tuning.StrataTunePlan, *core.ApiError)
+	startFn                                                              func(context.Context, core.StrataAutoTuneRequest) (core.StrataAutoTuneJob, *core.ApiError)
+	benchFn                                                              func(context.Context, string, bool, ...string) (core.StrataAutoTuneJob, *core.ApiError)
+	cancelFn                                                             func(string) *core.ApiError
+	savePresetFn                                                         func(string, string, bool) (core.ServicePreset, *core.ApiError)
 }
 
 func engineSupportsNativeAutoTune(fam string) bool {
-	caps, ok := engine.CapabilitiesOf(fam)
-	return ok && caps.SupportsNativeAutoTune
+	spec, ok := engine.AutoTuneSpecOf(fam)
+	return ok && spec.Supported
+}
+
+func autoTuneEngineDisplayName(fam string) string {
+	if d, ok := engine.Lookup(fam); ok {
+		if name := swpTrim(d.Meta().DisplayName); name != "" {
+			return name
+		}
+	}
+	return "Auto-Tune"
+}
+
+func autoTuneDefaultPresetName(fam string) string {
+	if spec, ok := engine.AutoTuneSpecOf(fam); ok && swpTrim(spec.DefaultPresetName) != "" {
+		return swpTrim(spec.DefaultPresetName)
+	}
+	return "auto-tuned"
+}
+
+func (v *viewState) autoTuneJobFamily(job *core.StrataAutoTuneJob, fallbackEng string) string {
+	if job != nil {
+		if f := swpTrim(job.Family); f != "" {
+			return f
+		}
+		if e := swpTrim(job.Engine); e != "" {
+			return v.serviceParamsEngineFamily(e)
+		}
+	}
+	if e := swpTrim(fallbackEng); e != "" {
+		return v.serviceParamsEngineFamily(e)
+	}
+	return ""
 }
 
 func (v *viewState) strataTuneState() *strataTuneUIState {
@@ -59,12 +90,14 @@ func (v *viewState) syncStrataAutoTuneJob() {
 	}
 }
 
-func (st *strataTuneUIState) buildOptions() tuning.StrataTuneOptions {
+func (st *strataTuneUIState) buildOptions(fam string) tuning.StrataTuneOptions {
+	spec, _ := engine.AutoTuneSpecOf(fam)
 	return tuning.StrataTuneOptions{
 		Mode:                  cmp.Or(st.mode, "quick"),
 		Use:                   cmp.Or(st.use, "chat"),
 		Goal:                  cmp.Or(st.goal, "speed"),
 		AllowSmallDifferences: st.allowSmallDiffs,
+		AllowLossy:            spec.SupportsAllowLossy && st.allowLossy,
 	}
 }
 
@@ -81,8 +114,9 @@ func (v *viewState) ensureStrataTunePlan(eng, mod string) {
 		st.planKey, st.plan, st.planErr, st.planLoading = "", nil, "", false
 		return
 	}
-	ctxSz, opts := v.strataTuneContextFor(mod), st.buildOptions()
-	key := swpFmt("%s|%s|%d|%s|%s|%s|%t", eng, mod, ctxSz, opts.Mode, opts.Use, opts.Goal, opts.AllowSmallDifferences)
+	fam := v.serviceParamsEngineFamily(eng)
+	ctxSz, opts := v.strataTuneContextFor(mod), st.buildOptions(fam)
+	key := swpFmt("%s|%s|%d|%s|%s|%s|%t|%t", eng, mod, ctxSz, opts.Mode, opts.Use, opts.Goal, opts.AllowSmallDifferences, opts.AllowLossy)
 	if st.planKey == key {
 		return
 	}
@@ -141,11 +175,13 @@ func (v *viewState) ensureStrataTunePlan(eng, mod string) {
 
 func (v *viewState) strataTuneStartBlockReason(eng, mod string) string {
 	st := v.strataTuneState()
+	fam := v.serviceParamsEngineFamily(eng)
+	engDisplay := autoTuneEngineDisplayName(fam)
 	hasO := func(e swpES, ss []swpES) bool {
 		return e.State == "orphaned" || swpAny(ss, func(x swpES) bool { return x.State == "orphaned" })
 	}
 	if v.remoteView() {
-		return l10n.TR("sweep.strata.err.local_only")
+		return l10n.TRf("sweep.strata.err.local_only", "engine", engDisplay)
 	}
 	if k := cmp.Or(
 		pick(v.environmentMissing() || !v.preflightReady(), "speed.block.preflight", ""),
@@ -157,10 +193,10 @@ func (v *viewState) strataTuneStartBlockReason(eng, mod string) string {
 	}
 	m, ok := v.findModelAsset(mod)
 	if eng == "" || mod == "" || !ok || !m.Available || !v.compatibleModel(m) {
-		return l10n.TR("sweep.strata.plan.select_model")
+		return l10n.TRf("sweep.strata.plan.select_model", "engine", engDisplay)
 	}
 	if st.planLoading {
-		return l10n.TR("sweep.strata.plan.checking")
+		return l10n.TRf("sweep.strata.plan.checking", "engine", engDisplay)
 	}
 	if st.planErr != "" {
 		return st.planErr
@@ -195,9 +231,11 @@ func (v *viewState) startStrataAutoTune(eng, mod string, stopRunning bool) {
 	if startFn == nil {
 		return
 	}
+	fam := v.serviceParamsEngineFamily(eng)
+	opts := st.buildOptions(fam)
 	req := core.StrataAutoTuneRequest{
 		Engine: eng, Model: mod, ContextSize: v.strataTuneContextFor(mod),
-		Options: st.buildOptions(), AutoBenchmark: st.autoBenchmark,
+		Options: opts, AllowLossy: opts.AllowLossy, AutoBenchmark: st.autoBenchmark,
 		Bundle: core.SweepBundle, ReasoningMode: v.effectiveReasoningMode(),
 		StopRunningServices: stopRunning, ConfirmedStopServices: pick(stopRunning, slices.Clone(st.confirmServices), nil),
 	}
@@ -214,12 +252,15 @@ func (v *viewState) startStrataAutoTune(eng, mod string, stopRunning bool) {
 				return
 			}
 			cp := job
+			if cp.Family == "" {
+				cp.Family = fam
+			}
 			if st.plan != nil {
 				pcp := *st.plan
 				cp.Plan = &pcp
 			}
-			st.job, st.confirmServices, st.saveOpen, st.saveError = &cp, nil, false, ""
-			v.enqueueStatusToast(l10n.TR("sweep.strata.toast.started"))
+			st.job, st.confirmServices, st.saveOpen, st.saveNameDraft, st.saveError = &cp, nil, false, "", ""
+			v.enqueueStatusToast(l10n.TRf("sweep.strata.toast.started", "engine", autoTuneEngineDisplayName(fam)))
 		}
 	})
 }
@@ -248,7 +289,8 @@ func (v *viewState) benchmarkStrataAutoTune(jobID string, stopRunning bool) {
 			}
 			cp := job
 			st.job, st.confirmServices, st.confirmForBench = &cp, nil, false
-			v.enqueueStatusToast(l10n.TR("sweep.strata.toast.bench_started"))
+			fam := v.autoTuneJobFamily(&cp, v.engine)
+			v.enqueueStatusToast(l10n.TRf("sweep.strata.toast.bench_started", "engine", autoTuneEngineDisplayName(fam)))
 		}
 	})
 }
@@ -312,14 +354,20 @@ func (v *viewState) saveStrataTunePreset(job *core.StrataAutoTuneJob, name strin
 			st.saveConfirmOW, st.saveError = true, ""
 			return
 		}
-		var ov *tuning.StrataTuneOverlay
-		if job.Result != nil && !job.Result.Overlay.IsEmpty() {
-			ov = cloneStrataOverlayUI(&job.Result.Overlay)
-		}
-		v.upsertRecentServiceLocal(core.ServicePreset{
+		jobFam := v.autoTuneJobFamily(job, v.engine)
+		spec, _ := engine.AutoTuneSpecOf(jobFam)
+		preset := core.ServicePreset{
 			PresetName: trimmed, Model: job.Model, Engine: job.Engine,
-			ContextSize: max(job.ContextSize, int64(8192)), StrataTuning: ov,
-		})
+			ContextSize: max(job.ContextSize, int64(8192)),
+		}
+		if job.Result != nil && !job.Result.Overlay.IsEmpty() {
+			if spec.UsesOverlayConfig {
+				preset.StrataTuning = cloneStrataOverlayUI(&job.Result.Overlay)
+			} else {
+				preset.ExtraArgs = tuning.OverlayArgsToCLI(job.Result.Overlay.Args)
+			}
+		}
+		v.upsertRecentServiceLocal(preset)
 	} else {
 		if _, err := v.service.SaveStrataAutoTunePreset(job.ID, trimmed, overwrite); err != nil && handleErr(err) {
 			return
@@ -335,15 +383,21 @@ func (v *viewState) launchFromStrataTuneJob(job *core.StrataAutoTuneJob) {
 	if job == nil {
 		return
 	}
-	var ov *tuning.StrataTuneOverlay
+	jobFam := v.autoTuneJobFamily(job, v.engine)
+	spec, _ := engine.AutoTuneSpecOf(jobFam)
+	preset := core.ServicePreset{
+		Model: job.Model, Engine: job.Engine,
+		ContextSize: max(job.ContextSize, int64(8192)),
+	}
 	if job.Result != nil && !job.Result.Overlay.IsEmpty() {
-		ov = cloneStrataOverlayUI(&job.Result.Overlay)
+		if spec.UsesOverlayConfig {
+			preset.StrataTuning = cloneStrataOverlayUI(&job.Result.Overlay)
+		} else {
+			preset.ExtraArgs = tuning.OverlayArgsToCLI(job.Result.Overlay.Args)
+		}
 	}
 	v.navigateTo("services", "")
-	v.openServiceParamsDrawerForPreset(core.ServicePreset{
-		Model: job.Model, Engine: job.Engine,
-		ContextSize: max(job.ContextSize, int64(8192)), StrataTuning: ov,
-	})
+	v.openServiceParamsDrawerForPreset(preset)
 }
 
 func (v *viewState) renderStrataAutoTunePanel(eng, mod string) {
@@ -352,8 +406,11 @@ func (v *viewState) renderStrataAutoTunePanel(eng, mod string) {
 		st.job = v.service.StrataAutoTuneJobState()
 	}
 	_, clr, in, rel := swpTok()
+	fam := v.serviceParamsEngineFamily(eng)
+	engDisplay := autoTuneEngineDisplayName(fam)
+	spec, _ := engine.AutoTuneSpecOf(fam)
 	if v.remoteView() {
-		compactNotice(swpSI, tr("sweep.strata.err.local_only"))
+		compactNotice(swpSI, trf("sweep.strata.err.local_only", "engine", engDisplay))
 		return
 	}
 	job := st.job
@@ -363,11 +420,11 @@ func (v *viewState) renderStrataAutoTunePanel(eng, mod string) {
 			v.renderStrataAutoTuneProgressCard(job)
 			return
 		}
-		if job != nil {
+		if job != nil && (job.Family == "" || job.Family == fam || job.Engine == eng) {
 			v.renderStrataAutoTuneResultCard(job)
 		}
 		swpDiv()
-		swpSectionHeader(tr("sweep.strata.section.options"), func() { svgGlyph(remixicon.SlidersHorizontal, 14, clr.FgSecondary) }, nil)
+		swpSectionHeader(trf("sweep.strata.section.options", "engine", engDisplay), func() { svgGlyph(remixicon.SlidersHorizontal, 14, clr.FgSecondary) }, nil)
 		modeOpts := []swpOpt{{Value: "quick", Label: tr("sweep.strata.mode.quick")}, {Value: "thorough", Label: tr("sweep.strata.mode.thorough")}}
 		useOpts := []swpOpt{{Value: "chat", Label: tr("sweep.strata.use.chat")}, {Value: "coding", Label: tr("sweep.strata.use.coding")}}
 		goalOpts := []swpOpt{{Value: "speed", Label: tr("sweep.strata.goal.speed")}, {Value: "room", Label: tr("sweep.strata.goal.room")}}
@@ -378,6 +435,9 @@ func (v *viewState) renderStrataAutoTunePanel(eng, mod string) {
 		})
 		vStack(rel.Tight, func() {
 			labeledCheckboxRow(tr("sweep.strata.allow_small_diffs"), tr("sweep.strata.allow_small_diffs_desc"), &st.allowSmallDiffs)
+			if spec.SupportsAllowLossy {
+				labeledCheckboxRow(tr("sweep.strata.allow_lossy"), tr("sweep.strata.allow_lossy_desc"), &st.allowLossy)
+			}
 			labeledCheckboxRow(tr("sweep.strata.auto_benchmark"), tr("sweep.strata.auto_benchmark_desc"), &st.autoBenchmark)
 		}).Style(s.PaddingY(in.ControlY))
 
@@ -392,7 +452,7 @@ func (v *viewState) renderStrataAutoTunePanel(eng, mod string) {
 		if !showConf {
 			swpDiv()
 			swpRow("", func() {
-				btn := leadingIconButton(design.ButtonPrimary, remixicon.Play, tr("sweep.strata.action.start")).Key("strata-autotune-start").Disabled(reason != "").OnClick(v.withNotify(func() { v.startStrataAutoTune(eng, mod, false) }))
+				btn := leadingIconButton(design.ButtonPrimary, remixicon.Play, trf("sweep.strata.action.start", "engine", engDisplay)).Key("strata-autotune-start").Disabled(reason != "").OnClick(v.withNotify(func() { v.startStrataAutoTune(eng, mod, false) }))
 				swpTip(btn, reason)
 			}, swpWFill, s.Justify(s.End), s.Align(s.Center))
 		}
@@ -402,13 +462,14 @@ func (v *viewState) renderStrataAutoTunePanel(eng, mod string) {
 func (v *viewState) renderStrataAutoTunePlanPreview(eng, mod string) {
 	st := v.strataTuneState()
 	t, clr, in, rel := swpTok()
+	engDisplay := autoTuneEngineDisplayName(v.serviceParamsEngineFamily(eng))
 	m, ok := v.findModelAsset(mod)
 	if eng == "" || mod == "" || !ok || !m.Available || !v.compatibleModel(m) {
-		compactNotice(swpSI, tr("sweep.strata.plan.select_model"))
+		compactNotice(swpSI, trf("sweep.strata.plan.select_model", "engine", engDisplay))
 		return
 	}
 	if st.planLoading {
-		msg := tr("sweep.strata.plan.checking")
+		msg := trf("sweep.strata.plan.checking", "engine", engDisplay)
 		cardInsetWell(ui.Row().Key("strata-plan-loading").Style(fillMin0, s.Align(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedX))).Children(func() {
 			design.DotLoader(dots.PatternSpinner, 14, clr.Accent, msg)
 			secondaryCaption(msg)
@@ -418,7 +479,7 @@ func (v *viewState) renderStrataAutoTunePlanPreview(eng, mod string) {
 	if st.planErr != "" {
 		noticeBanner(noticeBannerOptions{
 			Key: "strata-plan-error", Kind: swpSW, Size: bannerCompact, NoTransition: true,
-			Message: trf("sweep.strata.plan.failed", "error", st.planErr),
+			Message: trf("sweep.strata.plan.failed", "engine", engDisplay, "error", st.planErr),
 			Actions: func() {
 				outlineButton(tr("sweep.strata.action.retry_plan")).OnClick(v.withNotify(func() { st.planKey = "" }))
 			},

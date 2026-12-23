@@ -63,7 +63,7 @@ func (o StrataTuneOverlay) HasChanges() bool {
 	return len(o.Args) > 0 || len(o.Env) > 0 || len(o.PerRequest) > 0
 }
 
-// StrataTuneOptions configures `strata tune auto`.
+// StrataTuneOptions configures native engine auto-tuning (`strata tune auto` / Splash auto-tune).
 type StrataTuneOptions struct {
 	Mode                  string  // quick | thorough
 	Goal                  string  // speed | room | room:<MiB>
@@ -71,8 +71,9 @@ type StrataTuneOptions struct {
 	Use                   string  // chat | coding
 	Concurrency           int     // 1..8
 	AllowSmallDifferences bool
+	AllowLossy            bool
 	AllowNotRepeatable    bool
-	Minutes               float64 // >0 passes --time
+	Minutes               float64 // >0 passes --time / time budget
 	NoQuietCheck          bool
 	BootTimeoutSeconds    int    // >0 passes --boot-timeout
 	WorkDir               string // optional work directory for status/presets/runs

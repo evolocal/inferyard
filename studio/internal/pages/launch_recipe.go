@@ -336,7 +336,7 @@ func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunc
 		extraArgs = preparation.StripFormalMLXStandaloneArgs(extraArgs)
 	}
 	var strataTuning *tuning.StrataTuneOverlay
-	if caps, _ := engine.CapabilitiesOf(family); caps.SupportsNativeAutoTune {
+	if spec, ok := engine.AutoTuneSpecOf(family); ok && spec.Supported && spec.UsesOverlayConfig {
 		if ov := buildStrataOverlayFromDeepLink(target); ov != nil {
 			strataTuning = ov
 			extraArgs = nil

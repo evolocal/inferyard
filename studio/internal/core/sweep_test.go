@@ -11,14 +11,16 @@ import (
 )
 
 type fakeSweepTarget struct {
-	online        bool
-	smokePassRate float64
-	runPassRate   float64
-	decodeTPS     float64
-	cancelAfter   int
-	runsStarted   int
-	stopped       []string
-	cancelFunc    context.CancelFunc
+	online              bool
+	smokePassRate       float64
+	runPassRate         float64
+	decodeTPS           float64
+	cancelAfter         int
+	runsStarted         int
+	stopped             []string
+	cancelFunc          context.CancelFunc
+	lastStartServiceReq StandaloneStartRequest
+	lastStartRunReq     StandaloneStartRequest
 }
 
 func (f *fakeSweepTarget) Online() bool                                   { return f.online }
@@ -27,13 +29,15 @@ func (f *fakeSweepTarget) PlanItems(base StandaloneStartRequest, axes []SweepAxi
 	return BuildSweepItems("llama-cpp", base, axes, nil)
 }
 func (f *fakeSweepTarget) StartService(_ context.Context, _ string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
+	f.lastStartServiceReq = clone(req)
 	return EngineState{ServiceID: "svc-sweep", State: "running", ModelName: req.Model, EngineName: req.Engine, Endpoint: "http://127.0.0.1:18080"}, []string{"llama-server"}, nil
 }
 func (f *fakeSweepTarget) WaitReady(_ context.Context, serviceID string) (EngineState, *ApiError) {
 	return EngineState{ServiceID: serviceID, State: "running", Endpoint: "http://127.0.0.1:18080"}, nil
 }
 func (f *fakeSweepTarget) LogTail(string) []string { return []string{"ready"} }
-func (f *fakeSweepTarget) StartRun(_ context.Context, _ string, _ EngineState, _ StandaloneStartRequest, bundle, _ string) (string, *ApiError) {
+func (f *fakeSweepTarget) StartRun(_ context.Context, _ string, _ EngineState, req StandaloneStartRequest, bundle, _ string) (string, *ApiError) {
+	f.lastStartRunReq = clone(req)
 	f.runsStarted++
 	if f.cancelAfter > 0 && f.runsStarted == f.cancelAfter && f.cancelFunc != nil {
 		f.cancelFunc()
@@ -187,5 +191,83 @@ func TestSweepStoreSQLiteFallbackAndRunnerSmokeGate(t *testing.T) {
 	_ = s.runSweepItem(ctx, tgt2, okRec, 0)
 	if okRec.Items[0].Status != "done" || okRec.Items[0].Metrics == nil || *okRec.Items[0].Metrics.DecodeTokensPerSecond != 50 {
 		t.Fatalf("expected done item with decodeTPS=50, got %+v", okRec.Items[0])
+	}
+}
+
+func TestSplashSweepExpandedAxesValidationAndBuild(t *testing.T) {
+	axes := SweepAxesForFamily("splash")
+	for _, want := range []RunParamField{
+		SweepAxisContextSize,
+		RunParamSplashKVFormat,
+		RunParamSplashStateFormat,
+		RunParamSplashWeights,
+		RunParamSplashActivations,
+		RunParamSplashVerifyRows,
+		RunParamSplashMaxConc,
+		RunParamSplashDisableANE,
+	} {
+		found := false
+		for _, a := range axes {
+			if a == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("SweepAxesForFamily(splash) missing %q: %v", want, axes)
+		}
+	}
+
+	for _, tc := range []struct {
+		field RunParamField
+		val   string
+		want  bool
+	}{
+		{RunParamSplashStateFormat, "fp32", true},
+		{RunParamSplashStateFormat, "bf16", true},
+		{RunParamSplashStateFormat, "int8", false},
+		{RunParamSplashVerifyRows, "auto", true},
+		{RunParamSplashVerifyRows, "all", true},
+		{RunParamSplashVerifyRows, "none", false},
+		{RunParamSplashDisableANE, "on", true},
+		{RunParamSplashDisableANE, "off", true},
+		{RunParamSplashDisableANE, "true", false},
+	} {
+		if got := ValidSweepValue(tc.field, tc.val); got != tc.want {
+			t.Errorf("ValidSweepValue(%q, %q) = %v, want %v", tc.field, tc.val, got, tc.want)
+		}
+	}
+
+	// Base preset carrying --disable-ane must cleanly strip it for the "off" variant and keep it for "on".
+	base := StandaloneStartRequest{
+		Model:       "Qwen3-8B.gguf",
+		Engine:      "Splash · 1.9.1",
+		ContextSize: 8192,
+		ExtraArgs:   []string{"--disable-ane"},
+	}
+	items, apiErr := BuildSweepItems("splash", base, []SweepAxis{
+		{Field: RunParamSplashStateFormat, Values: []string{"fp32", "bf16"}},
+		{Field: RunParamSplashVerifyRows, Values: []string{"auto", "all"}},
+		{Field: RunParamSplashDisableANE, Values: []string{"off", "on"}},
+	}, nil)
+	if apiErr != nil || len(items) != 8 {
+		t.Fatalf("BuildSweepItems(splash expanded) = len %d err=%+v", len(items), apiErr)
+	}
+	hasDisableANE := func(args []string) bool {
+		for _, a := range args {
+			if a == "--disable-ane" {
+				return true
+			}
+		}
+		return false
+	}
+	for _, it := range items {
+		if it.Status != SweepItemPending {
+			t.Fatalf("expected pending Splash sweep item, got %+v", it)
+		}
+		wantANE := it.Values[RunParamSplashDisableANE] == "on"
+		if got := hasDisableANE(it.Request.ExtraArgs); got != wantANE {
+			t.Fatalf("item %d (%v): has --disable-ane = %v, want %v (args=%v)", it.Index, it.Values, got, wantANE, it.Request.ExtraArgs)
+		}
 	}
 }

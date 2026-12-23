@@ -343,7 +343,7 @@ func (s *viewState) serviceParamsDrawer() {
 				optBtn := func() {
 					emitIf(hm && st.engine != "" && engineSupportsOptimization(fam, s.remoteView()), func() {
 						ui.Spacer()
-						optLbl := tr(pick(!s.remoteView() && engineSupportsNativeAutoTune(fam), "sweep.entry.params_drawer_strata", "sweep.entry.params_drawer_sweep"))
+						optLbl := pick(!s.remoteView() && engineSupportsNativeAutoTune(fam), trf("sweep.entry.params_drawer_strata", "engine", autoTuneEngineDisplayName(fam)), tr("sweep.entry.params_drawer_sweep"))
 						trailingIconButton(design.ButtonGhost, optLbl, remixicon.ArrowRight).Key("service-params-open-optimize").Style(svcNoShr).OnClick(s.act(func() {
 							s.openOptimizePage(st.engine, st.model, true)
 						}))

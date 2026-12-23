@@ -20,6 +20,7 @@ import (
 	iyruntime "inferyard/internal/runtime"
 	"inferyard/internal/store"
 	"inferyard/internal/supervisor/proctree"
+	"inferyard/internal/tuning"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
@@ -190,6 +191,8 @@ type LocalCandidateRequest struct {
 	ModelName, EngineName, Endpoint, ReasoningMode string
 	Bundles                                        []string
 	ServicePID                                     int64
+	ExtraArgs                                      []string
+	AutoTune                                       *tuning.AutoTuneOverlay
 }
 type CandidateRun struct {
 	CandidatePath, Bundle, Family string
@@ -1683,7 +1686,12 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 		port = allocated
 	}
 	syncWorkspaceBundles(*ws)
-	opts := preparation.CreateCandidateOptions{Model: model, Results: *results, Port: &port, ReasoningMode: normalizedMode, Installation: selected.installation, Bundles: make([]string, 0, len(req.Bundles)), Outs: make([]string, 0, len(req.Bundles))}
+	opts := preparation.CreateCandidateOptions{
+		Model: model, Results: *results, Port: &port, ReasoningMode: normalizedMode,
+		Installation: selected.installation, Bundles: make([]string, 0, len(req.Bundles)),
+		Outs: make([]string, 0, len(req.Bundles)), ExtraArgs: slices.Clone(req.ExtraArgs),
+		AutoTune: cloneStrataTuneOverlay(req.AutoTune),
+	}
 	if selected.installation == "" {
 		if runtime.GOOS == "windows" {
 			if selected.receipt == "" {

@@ -77,3 +77,68 @@ func TestVerifyStartupParametersAndLogExcerpt(t *testing.T) {
 		t.Fatalf("mlx-lm summary = %#v", mlxRes["summary"])
 	}
 }
+
+func TestVerifyStartupParametersEngineTuningProvenance(t *testing.T) {
+	// 1. CLI-flag engine (Splash) records tuning_source and tuning_answer_class from engine.tuning.
+	splashCfg := map[string]any{
+		"engine": map[string]any{
+			"family":       "splash",
+			"startup_args": []any{"serve", "--model", "local/qwen", "--max-context", "8192", "--kv-format", "bf16"},
+			"tuning": map[string]any{
+				"source":       "splash_auto",
+				"answer_class": "PLACEMENT",
+				"mode":         "quick",
+				"gain_pct":     18.4,
+			},
+		},
+		"conditions": map[string]any{"context_size": int64(8192)},
+	}
+	splashCaps := map[string]any{
+		"endpoints": map[string]any{
+			"/status": map[string]any{
+				"available": true,
+				"body":      `{"capabilities":{"max_context_tokens":8192},"identity":{"kv":{"format":"bf16"}}}`,
+			},
+		},
+	}
+	res := VerifyStartupParameters(splashCfg, splashCaps, "")
+	if mapAt(res, "summary")["mismatch_count"] != 0 {
+		t.Fatalf("splash summary = %#v", res["summary"])
+	}
+	params := mapAt(res, "parameters")
+	if got := mapAt(params, "tuning_source")["requested"]; got != "splash_auto" {
+		t.Fatalf("tuning_source requested = %#v, want splash_auto", got)
+	}
+	if got := mapAt(params, "tuning_answer_class")["requested"]; got != "placement" {
+		t.Fatalf("tuning_answer_class requested = %#v, want placement", got)
+	}
+
+	// 2. Runtime config extraction (Strata inferyard_tuning) takes precedence over engine.tuning.
+	strataCfgPath := filepath.Join(t.TempDir(), "strata-tuned.json")
+	if err := os.WriteFile(strataCfgPath, []byte(`{
+		"args": ["--max-context", "8192"],
+		"inferyard_tuning": {"source": "strata_auto", "answer_class": "exact"}
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	strataRes := VerifyStartupParameters(
+		map[string]any{
+			"engine": map[string]any{
+				"family":                 "strata",
+				"polystrata_config_path": strataCfgPath,
+				"startup_args":           []any{"serve/server.py", "--engine", "strata", "--config", strataCfgPath},
+				"tuning":                 map[string]any{"source": "manual", "answer_class": "quality"},
+			},
+			"conditions": map[string]any{"context_size": int64(8192)},
+		},
+		nil,
+		"",
+	)
+	strataParams := mapAt(strataRes, "parameters")
+	if got := mapAt(strataParams, "tuning_source")["requested"]; got != "strata_auto" {
+		t.Fatalf("strata tuning_source = %#v, want strata_auto (runtime config precedence)", got)
+	}
+	if got := mapAt(strataParams, "tuning_answer_class")["requested"]; got != "exact" {
+		t.Fatalf("strata tuning_answer_class = %#v, want exact (runtime config precedence)", got)
+	}
+}
