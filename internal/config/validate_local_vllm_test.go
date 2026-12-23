@@ -215,7 +215,9 @@ func TestValidateTuningAutoTuneProvenance(t *testing.T) {
 	llamaCfg := sampleLocalDirectoryConfig("llama-cpp", "metal")
 	llamaCfg["model"].(map[string]any)["kind"] = "gguf"
 	llamaCfg["model"].(map[string]any)["local_path"] = "/tmp/model.gguf"
-	llamaCfg["engine"].(map[string]any)["startup_args"] = []any{"-m", "/tmp/model.gguf", "-fa", "on", "-c", "8192"}
+	llamaCfg["engine"].(map[string]any)["startup_args"] = []any{
+		"-m", "/tmp/model.gguf", "-fa", "on", "-b", "2048", "-ub", "512", "-ctk", "q8_0", "-ctv", "q8_0", "-ngl", "99", "-c", "8192",
+	}
 	llamaCfg["engine"].(map[string]any)["tuning"] = map[string]any{
 		"prompt_cache": "disabled", "flash_attention": "on",
 		"source": "inferyard_sweep", "answer_class": "exact", "mode": "thorough", "gain_pct": 6.2,
@@ -223,11 +225,73 @@ func TestValidateTuningAutoTuneProvenance(t *testing.T) {
 	if err := ValidateRuntimeConfig(llamaCfg); err != nil {
 		t.Fatalf("llama-cpp tuning + provenance failed: %v", err)
 	}
-	llamaBad := deepCopyMap(llamaCfg)
+	llamaAutoCfg := deepCopyMap(llamaCfg)
+	llamaAutoCfg["engine"].(map[string]any)["tuning"] = map[string]any{
+		"prompt_cache":    "disabled",
+		"flash_attention": "on",
+		"batch_size":      "2048",
+		"ubatch_size":     "512",
+		"kv_cache_type_k": "q8_0",
+		"kv_cache_type_v": "q8_0",
+		"gpu_layers":      "99",
+		"source":          "llama_cpp_auto",
+		"answer_class":    "quality",
+		"mode":            "thorough",
+		"gain_pct":        12.5,
+	}
+	if err := ValidateRuntimeConfig(llamaAutoCfg); err != nil {
+		t.Fatalf("llama-cpp llama_cpp_auto + prompt_cache + llamaTuningKeys failed: %v", err)
+	}
+	if rendered, err := RenderTOML(llamaAutoCfg); err != nil {
+		t.Fatalf("RenderTOML(llama_cpp_auto) failed: %v", err)
+	} else if decoded, err := ParseTOML([]byte(rendered), "config", "decode"); err != nil {
+		t.Fatalf("ParseTOML(llama_cpp_auto) failed: %v", err)
+	} else if err := ValidateRuntimeConfig(decoded); err != nil {
+		t.Fatalf("ValidateRuntimeConfig(round-tripped llama_cpp_auto) failed: %v", err)
+	}
+	llamaBad := deepCopyMap(llamaAutoCfg)
 	llamaBad["engine"].(map[string]any)["tuning"].(map[string]any)["flash_attention"] = "off"
 	var ce *evidence.ContractError
 	if err := ValidateRuntimeConfig(llamaBad); !errors.As(err, &ce) || ce.Field != "config.engine.tuning.flash_attention" {
 		t.Fatalf("llama-cpp mismatched flash_attention err = %v, want flash_attention ContractError", err)
+	}
+
+	// mlx-lm and vllm auto-tune provenance (with TOML round-trip).
+	mlxCfg := sampleLocalDirectoryConfig("mlx-lm", "metal")
+	mlxCfg["engine"].(map[string]any)["startup_args"] = []any{
+		"/tmp/formal_mlx.py", "--model", "/tmp/model", "--max-model-len", "8192", "--prefill-step-size", "1024", "--kv-bits", "8",
+	}
+	mlxCfg["engine"].(map[string]any)["tuning"] = map[string]any{
+		"source": "mlx_lm_auto", "answer_class": "quality", "mode": "quick", "gain_pct": 14.2,
+	}
+	vllmCfg := sampleLocalDirectoryConfig("vllm", "cuda")
+	vllmCfg["engine"].(map[string]any)["startup_args"] = []any{
+		"-m", "vllm.entrypoints.openai.api_server", "--model", "/tmp/model", "--max-model-len", "8192", "--gpu-memory-utilization", "0.85", "--kv-cache-dtype", "fp8",
+	}
+	vllmCfg["engine"].(map[string]any)["tuning"] = map[string]any{
+		"source": "vllm_auto", "answer_class": "quality", "mode": "thorough", "gain_pct": 22.8,
+	}
+	for _, tc := range []struct {
+		name string
+		cfg  map[string]any
+	}{
+		{"mlx_lm_auto", mlxCfg},
+		{"vllm_auto", vllmCfg},
+	} {
+		if err := ValidateRuntimeConfig(tc.cfg); err != nil {
+			t.Fatalf("ValidateRuntimeConfig(%s) failed: %v", tc.name, err)
+		}
+		rendered, err := RenderTOML(tc.cfg)
+		if err != nil {
+			t.Fatalf("RenderTOML(%s) failed: %v", tc.name, err)
+		}
+		decoded, err := ParseTOML([]byte(rendered), "config", "decode")
+		if err != nil {
+			t.Fatalf("ParseTOML(%s) failed: %v", tc.name, err)
+		}
+		if err := ValidateRuntimeConfig(decoded); err != nil {
+			t.Fatalf("ValidateRuntimeConfig(round-tripped %s) failed: %v", tc.name, err)
+		}
 	}
 
 	// Invalid provenance values must fail both full runtime validation and direct validateTuning.

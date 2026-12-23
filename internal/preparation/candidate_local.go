@@ -27,7 +27,7 @@ import (
 
 var (
 	candDeviceIDs              = map[string]string{"Darwin": "LAB-MACOS-001", "Linux": "LAB-LINUX-001", "Windows": "LAB-WINDOWS-001"}
-	validAutoTuneSources       = map[string]bool{"strata_auto": true, "splash_auto": true, "inferyard_sweep": true, "manual": true}
+	validAutoTuneSources       = map[string]bool{"strata_auto": true, "splash_auto": true, "llama_cpp_auto": true, "mlx_lm_auto": true, "vllm_auto": true, "inferyard_sweep": true, "manual": true}
 	validAutoTuneAnswerClasses = map[string]bool{"exact": true, "placement": true, "nonrepeatable": true, "quality": true}
 	validAutoTuneModes         = map[string]bool{"quick": true, "thorough": true}
 )

@@ -39,7 +39,7 @@ var (
 		"LD_PRELOAD": true, "PYTHONINSPECT": true, "PYTHONSTARTUP": true,
 	}
 	validLaunchTuningSources = map[string]bool{
-		"strata_auto": true, "splash_auto": true, "inferyard_sweep": true, "manual": true,
+		"strata_auto": true, "splash_auto": true, "llama_cpp_auto": true, "mlx_lm_auto": true, "vllm_auto": true, "inferyard_sweep": true, "manual": true,
 	}
 	validLaunchAnswerClasses = map[string]bool{
 		"exact": true, "placement": true, "nonrepeatable": true, "quality": true,

@@ -28,17 +28,21 @@ const (
 var (
 	strataEnvKeyRe    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
 	strataReqKeyRe    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
-	strataFlagNameRe  = regexp.MustCompile(`^--[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	strataFlagNameRe  = regexp.MustCompile(`^--?[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 	strataRoomGoalRe  = regexp.MustCompile(`^room:[1-9][0-9]{0,7}$`)
 	strataSecretWords = []string{
 		"KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD",
 		"AUTH", "CREDENTIAL", "COOKIE", "PRIVATE", "BEARER",
+	}
+	strataSafeNonCredentialTokenFlags = map[string]bool{
+		"--max-num-batched-tokens": true,
 	}
 	strataBlockedLoaderEnv = map[string]bool{
 		"DYLD_INSERT_LIBRARIES": true, "DYLD_LIBRARY_PATH": true, "DYLD_FRAMEWORK_PATH": true,
 		"LD_PRELOAD": true, "PYTHONINSPECT": true, "PYTHONSTARTUP": true,
 	}
 	strataForbiddenOverlayFlags = map[string]bool{
+		"-m": true, "-c": true, "-md": true, "-np": true,
 		"--port": true, "--host": true, "--model": true, "--native": true,
 		"--native-dense-gguf": true, "--ple-gguf": true, "--embd-gguf": true,
 		"--expert-profile": true, "--loop-adapter": true, "--draft-model": true, "--mmproj": true,
@@ -52,7 +56,13 @@ var (
 		"exact": true, "placement": true, "nonrepeatable": true, "quality": true,
 	}
 	validStrataTuneSources = map[string]bool{
-		"strata_auto": true, "splash_auto": true, "inferyard_sweep": true, "manual": true,
+		"strata_auto":     true,
+		"splash_auto":     true,
+		"llama_cpp_auto":  true,
+		"mlx_lm_auto":     true,
+		"vllm_auto":       true,
+		"inferyard_sweep": true,
+		"manual":          true,
 	}
 	validStrataTuneModes = map[string]bool{"quick": true, "thorough": true}
 	validStrataTuneUses  = map[string]bool{"chat": true, "coding": true}
@@ -366,6 +376,9 @@ func isForbiddenStrataFlag(flag string) bool {
 			if strings.Contains(up, "API-KEY") || strings.Contains(up, "API_KEY") || strings.Contains(up, "PRIVATE-KEY") || strings.Contains(up, "ACCESS-KEY") {
 				return true
 			}
+			continue
+		}
+		if w == "TOKEN" && strataSafeNonCredentialTokenFlags[low] {
 			continue
 		}
 		if strings.Contains(up, w) {

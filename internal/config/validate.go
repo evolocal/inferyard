@@ -21,7 +21,7 @@ var (
 	powerPolicySources = wordSet("macos.iokit.power-policy.v1 macos.pmset.power-policy.v1")
 	llamaTuningKeys      = wordSet("flash_attention batch_size ubatch_size kv_cache_type_k kv_cache_type_v gpu_layers")
 	tuningProvenanceKeys = wordSet("source answer_class mode gain_pct")
-	tuningSources        = wordSet("strata_auto splash_auto inferyard_sweep manual")
+	tuningSources        = wordSet("strata_auto splash_auto llama_cpp_auto mlx_lm_auto vllm_auto inferyard_sweep manual")
 	tuningAnswerClasses  = wordSet("exact placement nonrepeatable quality")
 	tuningModes          = wordSet("quick thorough")
 	llamaOptKey        = map[string]string{

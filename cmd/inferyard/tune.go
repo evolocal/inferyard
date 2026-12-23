@@ -20,9 +20,12 @@ var (
 
 func init() {
 	registerCmds(map[string]func([]string) int{
-		"tune": sub("tune", "strata|splash", map[string]func([]string) int{
-			"strata": handleTuneStrata,
-			"splash": handleTuneSplash,
+		"tune": sub("tune", "strata|splash|llama-cpp|mlx-lm|vllm", map[string]func([]string) int{
+			"strata":    handleTuneStrata,
+			"splash":    handleTuneSplash,
+			"llama-cpp": handleTuneCLIFamily("llama-cpp"),
+			"mlx-lm":    handleTuneCLIFamily("mlx-lm"),
+			"vllm":      handleTuneCLIFamily("vllm"),
 		}),
 	})
 }

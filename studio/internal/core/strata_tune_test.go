@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -573,5 +574,399 @@ func TestPrepareLocalCandidatesForwardsAutoTuneProvenance(t *testing.T) {
 	}
 	if capturedOpts.AutoTune == nil || capturedOpts.AutoTune.Source != "splash_auto" || capturedOpts.AutoTune.AnswerClass != "exact" || capturedOpts.AutoTune.Mode != "quick" || capturedOpts.AutoTune.GainPct == nil || *capturedOpts.AutoTune.GainPct != 9.5 {
 		t.Fatalf("PrepareLocalCandidates did not forward AutoTune provenance: %+v", capturedOpts.AutoTune)
+	}
+}
+
+func TestSplitOverlayPresetArgs(t *testing.T) {
+	ngl, thr, rem := SplitOverlayPresetArgs([]string{"-b", "2048", "-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on", "-ngl", "99", "-t", "8"})
+	if ngl == nil || *ngl != 99 || thr == nil || *thr != 8 || !slices.Equal(rem, []string{"-b", "2048", "-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on"}) {
+		t.Fatalf("SplitOverlayPresetArgs separate forms: ngl=%v thr=%v rem=%v", ngl, thr, rem)
+	}
+
+	ngl, thr, rem = SplitOverlayPresetArgs([]string{"--n-gpu-layers=-1", "--threads=16", "--no-mmap"})
+	if ngl == nil || *ngl != -1 || thr == nil || *thr != 16 || !slices.Equal(rem, []string{"--no-mmap"}) {
+		t.Fatalf("SplitOverlayPresetArgs equals forms: ngl=%v thr=%v rem=%v", ngl, thr, rem)
+	}
+
+	ngl, thr, rem = SplitOverlayPresetArgs([]string{"--gpu-layers", "0"})
+	if ngl == nil || *ngl != 0 || thr != nil || rem != nil {
+		t.Fatalf("SplitOverlayPresetArgs cpu offload: ngl=%v thr=%v rem=%v", ngl, thr, rem)
+	}
+
+	// Non-integer or out-of-range values remain untouched in remaining.
+	ngl, thr, rem = SplitOverlayPresetArgs([]string{"-ngl", "auto", "-t", "0", "--prefill-step-size", "2048"})
+	if ngl != nil || thr != nil || !slices.Equal(rem, []string{"-ngl", "auto", "-t", "0", "--prefill-step-size", "2048"}) {
+		t.Fatalf("SplitOverlayPresetArgs non-int fallback: ngl=%v thr=%v rem=%v", ngl, thr, rem)
+	}
+
+	// Non-llama CLI flags pass through unchanged.
+	ngl, thr, rem = SplitOverlayPresetArgs([]string{"--gpu-memory-utilization", "0.90", "--kv-cache-dtype", "fp8"})
+	if ngl != nil || thr != nil || !slices.Equal(rem, []string{"--gpu-memory-utilization", "0.90", "--kv-cache-dtype", "fp8"}) {
+		t.Fatalf("SplitOverlayPresetArgs pass-through: ngl=%v thr=%v rem=%v", ngl, thr, rem)
+	}
+}
+
+func setupLlamaCppTestWorkspace(t *testing.T) (ws string, s *Service, engName, modelName, llamaBin, modelPath string) {
+	t.Helper()
+	ws = initTestWorkspace(t)
+	engDir := filepath.Join(ws, "engines", "llama-cpp-b5000")
+	must(t, os.MkdirAll(engDir, 0o755))
+	binName := "llama-server"
+	if runtime.GOOS == "windows" {
+		binName = "llama-server.exe"
+	}
+	llamaBin = filepath.Join(engDir, binName)
+	mustWriteFile(t, llamaBin, []byte("#!/bin/sh\necho 'llama-server b5000'\n"), 0o755)
+	mustWriteFile(t, filepath.Join(engDir, "runtime-receipt.json"), []byte(fmt.Sprintf(`{"engine_binary":%q}`, binName)), 0o600)
+
+	modelDir := filepath.Join(ws, "models")
+	must(t, os.MkdirAll(modelDir, 0o755))
+	modelPath = filepath.Join(modelDir, "Qwen3-8B-Q4_K_M.gguf")
+	mustWriteFile(t, modelPath, buildCoreTestGGUF("qwen3"), 0o600)
+
+	s = newTestService(t, ws)
+	s.postSetupWG.Wait()
+	reg := s.Registry()
+	for _, e := range reg.Engines {
+		if e.Family == "llama-cpp" {
+			engName = e.Name
+			llamaBin = e.Path
+			break
+		}
+	}
+	for _, m := range reg.Models {
+		if strings.Contains(m.Name, "Qwen3-8B") {
+			modelName = m.Name
+			modelPath = m.Path
+			break
+		}
+	}
+	if engName == "" || modelName == "" {
+		t.Fatalf("failed to discover test llama-cpp assets: eng=%q model=%q reg=%+v", engName, modelName, reg)
+	}
+	return ws, s, engName, modelName, llamaBin, modelPath
+}
+
+func setupVenvCLIEngineTestWorkspace(t *testing.T, family, dirName, modelDirName string) (ws string, s *Service, engName, engBackend, modelName, pyExe, modelPath string) {
+	t.Helper()
+	ws = initTestWorkspace(t)
+	engDir := filepath.Join(ws, "engines", dirName)
+	venv := filepath.Join(engDir, "venv")
+	binDir := filepath.Join(venv, "bin")
+	pyName := "python"
+	if runtime.GOOS == "windows" {
+		binDir = filepath.Join(venv, "Scripts")
+		pyName = "python.exe"
+	}
+	pyExe = filepath.Join(binDir, pyName)
+	mustWriteFile(t, pyExe, []byte("#!/bin/sh\nexit 0\n"), 0o755)
+
+	instDoc := map[string]any{
+		"definition":        config.LocalInstallationDefinition,
+		"schema_version":    3,
+		"family":            family,
+		"executable":        pyExe,
+		"working_directory": engDir,
+		"runtime_roots":     []string{venv},
+		"environment":       map[string]string{},
+	}
+	rawInst, err := json.Marshal(instDoc)
+	must(t, err)
+	mustWriteFile(t, filepath.Join(engDir, "installation.json"), rawInst, 0o600)
+
+	modelPath = filepath.Join(ws, "models", modelDirName)
+	must(t, os.MkdirAll(modelPath, 0o755))
+	mustWriteFile(t, filepath.Join(modelPath, "config.json"), []byte(`{"model_type":"qwen3","max_position_embeddings":65536}`), 0o600)
+	mustWriteFile(t, filepath.Join(modelPath, "tokenizer_config.json"), []byte(`{"chat_template":"{{ prompt }}"}`), 0o600)
+	mustWriteFile(t, filepath.Join(modelPath, "model.safetensors"), []byte("weights"), 0o600)
+
+	s = newTestService(t, ws)
+	s.postSetupWG.Wait()
+	reg := s.Registry()
+	for _, e := range reg.Engines {
+		if e.Family == family {
+			engName = e.Name
+			engBackend = e.Backend
+			break
+		}
+	}
+	for _, m := range reg.Models {
+		if strings.Contains(m.Name, modelDirName) || strings.Contains(m.Path, modelDirName) {
+			modelName = m.Name
+			modelPath = m.Path
+			break
+		}
+	}
+	if engName == "" || modelName == "" {
+		t.Fatalf("failed to discover test %s assets: eng=%q model=%q reg=%+v", family, engName, modelName, reg)
+	}
+	return ws, s, engName, engBackend, modelName, pyExe, modelPath
+}
+
+func TestLlamaCppAutoTunePlanRunBenchmarkAndPreset(t *testing.T) {
+	_, s, engName, modelName, llamaBin, modelPath := setupLlamaCppTestWorkspace(t)
+
+	ft := &fakeSweepTarget{online: true, runPassRate: 0.91, decodeTPS: 62.4}
+	s.sweepTarget = ft
+
+	estMin := 3.5
+	gain := 18.0
+	baseTok, tunedTok := 52.9, 62.4
+	var plannedReq, runReq tuning.CLITuneRequest
+
+	restore := s.SetTestStrataAutoTuneHooks(&StrataAutoTuneHooks{
+		ResolveBaseConfig: func(context.Context, map[string]any, string, int64, string) (string, int64, error) {
+			t.Fatal("ResolveBaseConfig must not be called for llama-cpp auto-tune")
+			return "", 0, nil
+		},
+		PlanCLI: func(_ context.Context, req tuning.CLITuneRequest) (tuning.AutoTunePlan, error) {
+			plannedReq = req
+			return tuning.AutoTunePlan{
+				Supported: true, Mode: req.Options.Mode, Use: req.Options.Use, Goal: req.Options.Goal, EstimatedMinutes: &estMin,
+				Try: []tuning.AutoTunePlanArm{
+					{Name: "flash_attn_on", Knob: "-fa", Value: "on", AnswerClass: "exact"},
+					{Name: "kv_q8_0", Knob: "-ctk", Value: "q8_0", AnswerClass: "quality"},
+				},
+			}, nil
+		},
+		RunCLI: func(_ context.Context, req tuning.CLITuneRequest, onProgress func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
+			runReq = req
+			onProgress(tuning.AutoTuneProgress{Phase: "evaluating", Step: 2, TotalSteps: 3, CurrentArm: "kv_q8_0", BestGainPct: &gain})
+			return tuning.AutoTuneResult{
+				Outcome: "tuned", Supported: true, GainPct: &gain, BaseDecodeTokS: &baseTok, ChosenDecodeTokS: &tunedTok,
+				AnswerClass: "quality",
+				Overlay: tuning.AutoTuneOverlay{
+					Source: "llama_cpp_auto", AnswerClass: "quality", Mode: "quick", GainPct: &gain,
+					Args: map[string]any{"-ngl": 99, "-t": 8, "-fa": "on", "-ctk": "q8_0", "-ctv": "q8_0"},
+				},
+			}, nil
+		},
+	})
+	defer restore()
+
+	plan, apiErr := s.PlanStrataAutoTune(t.Context(), engName, modelName, 16384, tuning.AutoTuneOptions{Mode: "quick", Use: "coding", Goal: "speed", AllowLossy: true})
+	if apiErr != nil || !plan.Supported || len(plan.Try) != 2 {
+		t.Fatalf("PlanStrataAutoTune(llama-cpp): plan=%+v err=%+v", plan, apiErr)
+	}
+	if plannedReq.Family != "llama-cpp" || plannedReq.Executable != llamaBin || plannedReq.ModelPath != modelPath || plannedReq.ContextSize != 16384 || plannedReq.System == "" || !plannedReq.Options.AllowLossy {
+		t.Fatalf("unexpected CLITuneRequest in plan(llama-cpp): %+v", plannedReq)
+	}
+
+	started, apiErr := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{
+		Engine: engName, Model: modelName, ContextSize: 16384,
+		Options: tuning.AutoTuneOptions{Mode: "quick", Use: "chat", Goal: "speed"}, AllowLossy: true, AutoBenchmark: false,
+	})
+	if apiErr != nil || started.Family != "llama-cpp" {
+		t.Fatalf("StartStrataAutoTune(llama-cpp): job=%+v err=%+v", started, apiErr)
+	}
+	tuned := waitStrataJobTerminal(t, s, 5*time.Second)
+	if tuned.State != StrataTuneStateDone || tuned.TunedConfigPath != "" || tuned.Result == nil || runReq.Family != "llama-cpp" {
+		t.Fatalf("unexpected llama-cpp tuned job=%+v runReq=%+v", tuned, runReq)
+	}
+
+	if _, err := s.BenchmarkStrataAutoTuneJob(t.Context(), tuned.ID, false); err != nil {
+		t.Fatalf("BenchmarkStrataAutoTuneJob(llama-cpp): %+v", err)
+	}
+	benched := waitStrataJobTerminal(t, s, 5*time.Second)
+	if benched.State != StrataTuneStateDone || benched.RunPath == "" || benched.Metrics == nil {
+		t.Fatalf("unexpected llama-cpp benchmarked job: %+v", benched)
+	}
+	wantExtra := []string{"-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on"}
+	if ft.lastStartServiceReq.Formal || ft.lastStartServiceReq.StrataTuning != nil ||
+		ft.lastStartServiceReq.GPULayers == nil || *ft.lastStartServiceReq.GPULayers != 99 ||
+		ft.lastStartServiceReq.Threads == nil || *ft.lastStartServiceReq.Threads != 8 ||
+		!slices.Equal(ft.lastStartServiceReq.ExtraArgs, wantExtra) {
+		t.Fatalf("StartService req for llama-cpp mismatch: %+v", ft.lastStartServiceReq)
+	}
+	if ft.lastStartRunReq.GPULayers == nil || *ft.lastStartRunReq.GPULayers != 99 ||
+		ft.lastStartRunReq.Threads == nil || *ft.lastStartRunReq.Threads != 8 ||
+		!slices.Equal(ft.lastStartRunReq.ExtraArgs, wantExtra) ||
+		ft.lastStartRunReq.AutoTune == nil || ft.lastStartRunReq.AutoTune.Source != "llama_cpp_auto" {
+		t.Fatalf("StartRun req for llama-cpp mismatch: %+v", ft.lastStartRunReq)
+	}
+
+	saved, apiErr := s.SaveStrataAutoTunePreset(tuned.ID, "", false)
+	if apiErr != nil || saved.PresetName != "llama-cpp-tuned" || saved.Formal || saved.StrataTuning != nil ||
+		saved.GPULayers == nil || *saved.GPULayers != 99 ||
+		saved.Threads == nil || *saved.Threads != 8 ||
+		!slices.Equal(saved.ExtraArgs, wantExtra) {
+		t.Fatalf("SaveStrataAutoTunePreset(llama-cpp): %+v err=%+v", saved, apiErr)
+	}
+	reloaded := s.RecentServices()
+	idx := slices.IndexFunc(reloaded, func(p ServicePreset) bool { return p.PresetName == "llama-cpp-tuned" })
+	if idx < 0 || reloaded[idx].GPULayers == nil || *reloaded[idx].GPULayers != 99 || reloaded[idx].Threads == nil || *reloaded[idx].Threads != 8 || !slices.Equal(reloaded[idx].ExtraArgs, wantExtra) {
+		t.Fatalf("reloaded llama-cpp preset mismatch: %+v", reloaded)
+	}
+	parsed := ParseDrawerRunParams("llama-cpp", StandaloneStartRequest{GPULayers: reloaded[idx].GPULayers, Threads: reloaded[idx].Threads, ExtraArgs: reloaded[idx].ExtraArgs})
+	if parsed.FlashAttn != "on" || parsed.KVCacheType != "q8_0" || len(parsed.ExtraArgs) != 0 {
+		t.Fatalf("llama-cpp saved preset did not round-trip into drawer params: %+v", parsed)
+	}
+}
+
+func TestMLXLMAutoTunePlanRunBenchmarkAndPreset(t *testing.T) {
+	_, s, engName, _, modelName, pyExe, modelPath := setupVenvCLIEngineTestWorkspace(t, "mlx-lm", "mlx-lm-0.32.2", "Qwen3-8B-MLX")
+
+	ft := &fakeSweepTarget{online: true, runPassRate: 0.90, decodeTPS: 55.0}
+	s.sweepTarget = ft
+
+	estMin := 4.0
+	gain := 9.2
+	baseTok, tunedTok := 50.4, 55.0
+	var plannedReq, runReq tuning.CLITuneRequest
+
+	restore := s.SetTestStrataAutoTuneHooks(&StrataAutoTuneHooks{
+		PlanCLI: func(_ context.Context, req tuning.CLITuneRequest) (tuning.AutoTunePlan, error) {
+			plannedReq = req
+			return tuning.AutoTunePlan{
+				Supported: true, Mode: req.Options.Mode, Use: req.Options.Use, Goal: req.Options.Goal, EstimatedMinutes: &estMin,
+				Try: []tuning.AutoTunePlanArm{{Name: "prefill_step_2048", Knob: "--prefill-step-size", Value: "2048", AnswerClass: "exact"}},
+			}, nil
+		},
+		RunCLI: func(_ context.Context, req tuning.CLITuneRequest, _ func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
+			runReq = req
+			return tuning.AutoTuneResult{
+				Outcome: "tuned", Supported: true, GainPct: &gain, BaseDecodeTokS: &baseTok, ChosenDecodeTokS: &tunedTok,
+				AnswerClass: "exact",
+				Overlay: tuning.AutoTuneOverlay{
+					Source: "mlx_lm_auto", AnswerClass: "exact", Mode: "quick", GainPct: &gain,
+					Args: map[string]any{"--prefill-step-size": "2048"},
+				},
+			}, nil
+		},
+	})
+	defer restore()
+
+	// ContextSize > 32768 must be clamped to mlx-lm's 32768 formal limit in plan, run, benchmark, and preset!
+	plan, apiErr := s.PlanStrataAutoTune(t.Context(), engName, modelName, 65536, tuning.AutoTuneOptions{Mode: "quick", Use: "chat", Goal: "speed"})
+	if apiErr != nil || !plan.Supported {
+		t.Fatalf("PlanStrataAutoTune(mlx-lm): plan=%+v err=%+v", plan, apiErr)
+	}
+	if plannedReq.Family != "mlx-lm" || plannedReq.Executable != pyExe || plannedReq.ModelPath != modelPath ||
+		plannedReq.ContextSize != 32768 || plannedReq.Backend != "metal" || strings.TrimSpace(plannedReq.StateDir) == "" {
+		t.Fatalf("unexpected CLITuneRequest in plan(mlx-lm): %+v", plannedReq)
+	}
+
+	started, apiErr := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{
+		Engine: engName, Model: modelName, ContextSize: 65536,
+		Options: tuning.AutoTuneOptions{Mode: "quick", Use: "chat", Goal: "speed"}, AutoBenchmark: false,
+	})
+	if apiErr != nil || started.Family != "mlx-lm" || started.ContextSize != 32768 {
+		t.Fatalf("StartStrataAutoTune(mlx-lm): job=%+v err=%+v", started, apiErr)
+	}
+	tuned := waitStrataJobTerminal(t, s, 5*time.Second)
+	if tuned.State != StrataTuneStateDone || tuned.Result == nil || runReq.ContextSize != 32768 || runReq.Backend != "metal" || strings.TrimSpace(runReq.StateDir) == "" {
+		t.Fatalf("unexpected mlx-lm tuned job=%+v runReq=%+v", tuned, runReq)
+	}
+
+	if _, err := s.BenchmarkStrataAutoTuneJob(t.Context(), tuned.ID, false); err != nil {
+		t.Fatalf("BenchmarkStrataAutoTuneJob(mlx-lm): %+v", err)
+	}
+	benched := waitStrataJobTerminal(t, s, 5*time.Second)
+	if benched.State != StrataTuneStateDone || benched.RunPath == "" {
+		t.Fatalf("unexpected mlx-lm benchmarked job: %+v", benched)
+	}
+	wantExtra := []string{"--prefill-step-size", "2048"}
+	if !ft.lastStartServiceReq.Formal || ft.lastStartServiceReq.ContextSize != 32768 || !slices.Equal(ft.lastStartServiceReq.ExtraArgs, wantExtra) {
+		t.Fatalf("StartService req for mlx-lm mismatch (expected Formal=true & ContextSize<=32768): %+v", ft.lastStartServiceReq)
+	}
+	if !ft.lastStartRunReq.Formal || ft.lastStartRunReq.ContextSize != 32768 || !slices.Equal(ft.lastStartRunReq.ExtraArgs, wantExtra) ||
+		ft.lastStartRunReq.AutoTune == nil || ft.lastStartRunReq.AutoTune.Source != "mlx_lm_auto" {
+		t.Fatalf("StartRun req for mlx-lm mismatch: %+v", ft.lastStartRunReq)
+	}
+
+	saved, apiErr := s.SaveStrataAutoTunePreset(tuned.ID, "", false)
+	if apiErr != nil || saved.PresetName != "mlx-lm-tuned" || !saved.Formal || saved.ContextSize != 32768 || saved.StrataTuning != nil || !slices.Equal(saved.ExtraArgs, wantExtra) {
+		t.Fatalf("SaveStrataAutoTunePreset(mlx-lm): %+v err=%+v", saved, apiErr)
+	}
+	reloaded := s.RecentServices()
+	idx := slices.IndexFunc(reloaded, func(p ServicePreset) bool { return p.PresetName == "mlx-lm-tuned" })
+	if idx < 0 || !reloaded[idx].Formal || reloaded[idx].ContextSize != 32768 || !slices.Equal(reloaded[idx].ExtraArgs, wantExtra) {
+		t.Fatalf("reloaded mlx-lm preset mismatch: %+v", reloaded)
+	}
+}
+
+func TestVLLMAutoTunePlanRunBenchmarkAndPreset(t *testing.T) {
+	_, s, engName, engBackend, modelName, pyExe, modelPath := setupVenvCLIEngineTestWorkspace(t, "vllm", "vllm-0.8.5-cuda", "Qwen3-8B-HF")
+
+	ft := &fakeSweepTarget{online: true, runPassRate: 0.93, decodeTPS: 88.2}
+	s.sweepTarget = ft
+
+	estMin := 4.5
+	gain := 21.5
+	baseTok, tunedTok := 72.6, 88.2
+	var plannedReq, runReq tuning.CLITuneRequest
+
+	restore := s.SetTestStrataAutoTuneHooks(&StrataAutoTuneHooks{
+		PlanCLI: func(_ context.Context, req tuning.CLITuneRequest) (tuning.AutoTunePlan, error) {
+			plannedReq = req
+			return tuning.AutoTunePlan{
+				Supported: true, Mode: req.Options.Mode, Use: req.Options.Use, Goal: req.Options.Goal, EstimatedMinutes: &estMin,
+				Try: []tuning.AutoTunePlanArm{
+					{Name: "gpu_mem_90", Knob: "--gpu-memory-utilization", Value: "0.90", AnswerClass: "exact"},
+					{Name: "kv_fp8", Knob: "--kv-cache-dtype", Value: "fp8", AnswerClass: "quality"},
+				},
+			}, nil
+		},
+		RunCLI: func(_ context.Context, req tuning.CLITuneRequest, _ func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
+			runReq = req
+			return tuning.AutoTuneResult{
+				Outcome: "tuned", Supported: true, GainPct: &gain, BaseDecodeTokS: &baseTok, ChosenDecodeTokS: &tunedTok,
+				AnswerClass: "quality",
+				Overlay: tuning.AutoTuneOverlay{
+					Source: "vllm_auto", AnswerClass: "quality", Mode: "thorough", GainPct: &gain,
+					Args: map[string]any{"--gpu-memory-utilization": "0.90", "--kv-cache-dtype": "fp8"},
+				},
+			}, nil
+		},
+	})
+	defer restore()
+
+	plan, apiErr := s.PlanStrataAutoTune(t.Context(), engName, modelName, 16384, tuning.AutoTuneOptions{Mode: "thorough", Use: "coding", Goal: "speed", AllowLossy: true})
+	if apiErr != nil || !plan.Supported || len(plan.Try) != 2 {
+		t.Fatalf("PlanStrataAutoTune(vllm): plan=%+v err=%+v", plan, apiErr)
+	}
+	if plannedReq.Family != "vllm" || plannedReq.Executable != pyExe || plannedReq.ModelPath != modelPath || plannedReq.Backend != engBackend || !plannedReq.Options.AllowLossy {
+		t.Fatalf("unexpected CLITuneRequest in plan(vllm): %+v (want backend=%q)", plannedReq, engBackend)
+	}
+
+	started, apiErr := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{
+		Engine: engName, Model: modelName, ContextSize: 16384,
+		Options: tuning.AutoTuneOptions{Mode: "thorough", Use: "coding", Goal: "speed"}, AllowLossy: true, AutoBenchmark: false,
+	})
+	if apiErr != nil || started.Family != "vllm" {
+		t.Fatalf("StartStrataAutoTune(vllm): job=%+v err=%+v", started, apiErr)
+	}
+	tuned := waitStrataJobTerminal(t, s, 5*time.Second)
+	if tuned.State != StrataTuneStateDone || tuned.Result == nil || runReq.Family != "vllm" || runReq.Backend != engBackend {
+		t.Fatalf("unexpected vllm tuned job=%+v runReq=%+v (want backend=%q)", tuned, runReq, engBackend)
+	}
+
+	if _, err := s.BenchmarkStrataAutoTuneJob(t.Context(), tuned.ID, false); err != nil {
+		t.Fatalf("BenchmarkStrataAutoTuneJob(vllm): %+v", err)
+	}
+	benched := waitStrataJobTerminal(t, s, 5*time.Second)
+	if benched.State != StrataTuneStateDone || benched.RunPath == "" {
+		t.Fatalf("unexpected vllm benchmarked job: %+v", benched)
+	}
+	wantExtra := []string{"--gpu-memory-utilization", "0.90", "--kv-cache-dtype", "fp8"}
+	if ft.lastStartServiceReq.Formal || ft.lastStartServiceReq.StrataTuning != nil || !slices.Equal(ft.lastStartServiceReq.ExtraArgs, wantExtra) {
+		t.Fatalf("StartService req for vllm mismatch: %+v", ft.lastStartServiceReq)
+	}
+	if !slices.Equal(ft.lastStartRunReq.ExtraArgs, wantExtra) || ft.lastStartRunReq.AutoTune == nil || ft.lastStartRunReq.AutoTune.Source != "vllm_auto" {
+		t.Fatalf("StartRun req for vllm mismatch: %+v", ft.lastStartRunReq)
+	}
+
+	saved, apiErr := s.SaveStrataAutoTunePreset(tuned.ID, "", false)
+	if apiErr != nil || saved.PresetName != "vllm-tuned" || saved.Formal || saved.StrataTuning != nil || !slices.Equal(saved.ExtraArgs, wantExtra) {
+		t.Fatalf("SaveStrataAutoTunePreset(vllm): %+v err=%+v", saved, apiErr)
+	}
+	reloaded := s.RecentServices()
+	idx := slices.IndexFunc(reloaded, func(p ServicePreset) bool { return p.PresetName == "vllm-tuned" })
+	if idx < 0 || !slices.Equal(reloaded[idx].ExtraArgs, wantExtra) {
+		t.Fatalf("reloaded vllm preset mismatch: %+v", reloaded)
+	}
+	parsed := ParseDrawerRunParams("vllm", StandaloneStartRequest{ExtraArgs: reloaded[idx].ExtraArgs})
+	if parsed.GPUMemoryUtil != "0.90" || parsed.KVCacheDtype != "fp8" || len(parsed.ExtraArgs) != 0 {
+		t.Fatalf("vllm saved preset did not round-trip into drawer params: %+v", parsed)
 	}
 }

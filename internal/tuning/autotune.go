@@ -11,7 +11,8 @@ import (
 )
 
 // Engine-agnostic auto-tune aliases sharing the wire/runtime contract across
-// Strata and Splash while keeping 100% source compatibility with existing callers.
+// Strata, Splash, llama.cpp, mlx-lm, and vLLM while keeping 100% source
+// compatibility with existing callers.
 type (
 	AutoTuneOverlay     = StrataTuneOverlay
 	AutoTuneOptions     = StrataTuneOptions

@@ -41,6 +41,7 @@ func (*mlxLMDriver) Capabilities() Capabilities {
 		SupportsFormalMode:      true,
 		SupportsFormalBenchmark: true,
 		SupportsParamTuning:     true,
+		SupportsNativeAutoTune:  true,
 		SupportsContextTuning:   false,
 		SupportsServiceReuse:    false,
 		SupportsWebUI:           false,
@@ -109,6 +110,17 @@ func (*mlxLMDriver) TuningSpec() TuningSpec {
 		KVQuantRules: []KVQuantRule{
 			{Flags: []string{"--kv-bits"}, ObservedKey: "kv_bits", ReasonPrefix: "mlx_kv_bits:"},
 		},
+	}
+}
+
+func (*mlxLMDriver) AutoTuneSpec() AutoTuneSpec {
+	return AutoTuneSpec{
+		Supported:               true,
+		SourceID:                "mlx_lm_auto",
+		UsesOverlayConfig:       false,
+		SupportsAllowSmallDiffs: false,
+		SupportsAllowLossy:      true,
+		DefaultPresetName:       "mlx-lm-tuned",
 	}
 }
 

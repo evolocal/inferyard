@@ -79,6 +79,44 @@ func TestOptimizePageProminentEntriesHeadless(t *testing.T) {
 		t3Assert(t, sSplash.selected == "optimize" && !sSplash.serviceParams.open && sSplash.engine == splashEng.Name && sSplash.model == ggufMod.Name && !sSplash.strataTuneState().useManualSweep,
 			"services drawer splash optimize click failed: page=%q open=%v eng=%q mod=%q manual=%v",
 			sSplash.selected, sSplash.serviceParams.open, sSplash.engine, sSplash.model, sSplash.strataTuneState().useManualSweep)
+
+		// Services Params drawer for llama-cpp, mlx-lm, and vllm exposes engine-aware Auto-Tune shortcut and resets useManualSweep.
+		for _, tc := range []struct {
+			eng  core.EngineAsset
+			mod  core.ModelAsset
+			disp string
+		}{
+			{
+				eng:  core.EngineAsset{Name: "llama.cpp · b5000", Family: "llama-cpp", Backend: "metal", Path: "/engines/llama/llama-server"},
+				mod:  ggufMod,
+				disp: "llama.cpp",
+			},
+			{
+				eng:  core.EngineAsset{Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Kind: "local_installation", Backend: "metal", Path: "/engines/mlx-lm/installation.json"},
+				mod:  core.ModelAsset{Name: "Qwen3-8B-MLX", Format: "directory", QuantFormat: "mlx", Available: true, SizeBytes: ptr(int64(5 << 30)), ContextLength: ptr(int64(32768)), Path: "/models/Qwen3-8B-MLX"},
+				disp: "mlx-lm",
+			},
+			{
+				eng:  core.EngineAsset{Name: "vLLM · 0.8.5", Family: "vllm", Kind: "local_installation", Backend: "cuda", Path: "/engines/vllm/installation.json"},
+				mod:  core.ModelAsset{Name: "Qwen3-8B-HF", Format: "directory", Available: true, SizeBytes: ptr(int64(16 << 30)), ContextLength: ptr(int64(32768)), Path: "/models/Qwen3-8B-HF"},
+				disp: "vLLM",
+			},
+		} {
+			sEng := t3SweepState(tc.eng, tc.mod)
+			sEng.ready.Workspace.Initialized = true
+			sEng.strataTuneState().useManualSweep = true
+			sEng.selected, sEng.uiWorkspace = "services", workspaceInference
+			sEng.openServiceParamsDrawerForModelEngine(tc.mod, tc.eng.Name)
+			ttEngDrawer := t3Render(t, func() { sEng.serviceParamsDrawer() }, 1200, 960)
+			cta := trf("sweep.entry.params_drawer_strata", "engine", tc.disp)
+			requireTexts(t, ttEngDrawer, cta)
+			click(t, ttEngDrawer, cta)
+			bumpTestTester(ttEngDrawer)
+			settleFrames(ttEngDrawer)
+			t3Assert(t, sEng.selected == "optimize" && !sEng.serviceParams.open && sEng.engine == tc.eng.Name && sEng.model == tc.mod.Name && !sEng.strataTuneState().useManualSweep,
+				"services drawer %s optimize click failed: page=%q open=%v eng=%q mod=%q manual=%v",
+				tc.disp, sEng.selected, sEng.serviceParams.open, sEng.engine, sEng.model, sEng.strataTuneState().useManualSweep)
+		}
 	})
 
 	t.Run("leaderboard_and_benchmarks_empty_entries_and_live_workspace_dot", func(t *testing.T) {

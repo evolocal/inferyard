@@ -708,26 +708,166 @@ func TestCandBuildLocalConfigAutoTuneProvenance(t *testing.T) {
 		t.Fatalf("expected 0.0 gain_pct, got %+v", engZero["tuning"])
 	}
 
-	// Engines that do not support CLI-flag AutoTune (e.g. llama-cpp) must not get AutoTune provenance injected.
-	llamaInst := map[string]any{
-		"schema_version": int64(SchemaVersion), "definition": "local-engine-installation.v1", "family": "llama-cpp",
-		"executable": filepath.Join(tmp, "llama-server"), "working_directory": tmp, "runtime_roots": []any{tmp}, "environment": map[string]any{},
+	// Multi-engine CLI-flag AutoTune provenance persistence + ValidateRuntimeConfig + TOML round-trip
+	// for llama-cpp, mlx-lm, and vllm.
+	dirModel := writeTestDirModel(t, filepath.Join(tmp, "dir-model"), map[string]any{"max_position_embeddings": 32768}, nil)
+	llamaGain, mlxGain, vllmGain := 11.5, 14.2, 22.8
+	for _, tc := range []struct {
+		name        string
+		family      string
+		system      string
+		backend     string
+		executable  string
+		modelPath   string
+		served      string
+		args        []string
+		promptCache string
+		overlay     *tuning.AutoTuneOverlay
+		wantSource  string
+		wantClass   string
+		wantMode    string
+		wantGain    float64
+	}{
+		{
+			name:        "llama-cpp",
+			family:      "llama-cpp",
+			system:      "Darwin",
+			backend:     "metal",
+			executable:  filepath.Join(tmp, "llama-server"),
+			modelPath:   gguf,
+			served:      "inferyard-local-model",
+			args:        []string{"-m", gguf, "-c", "8192", "-ngl", "99", "-t", "8", "-fa", "on", "--host", "127.0.0.1", "--port", "48857"},
+			promptCache: "disabled",
+			overlay: &tuning.AutoTuneOverlay{
+				Source:      " llama_cpp_auto ",
+				AnswerClass: "EXACT",
+				Mode:        "THOROUGH",
+				GainPct:     &llamaGain,
+				Args:        map[string]any{"-ngl": "99", "-t": "8", "-fa": "on"},
+			},
+			wantSource: "llama_cpp_auto",
+			wantClass:  "exact",
+			wantMode:   "thorough",
+			wantGain:   11.5,
+		},
+		{
+			name:       "mlx-lm",
+			family:     "mlx-lm",
+			system:     "Darwin",
+			backend:    "metal",
+			executable: filepath.Join(tmp, "mlx-python3"),
+			modelPath:  dirModel,
+			served:     "inferyard-local-model",
+			args:       []string{"/tmp/formal_mlx.py", "--model", dirModel, "--max-model-len", "8192", "--prefill-step-size", "1024", "--kv-bits", "8", "--host", "127.0.0.1", "--port", "48857"},
+			overlay: &tuning.AutoTuneOverlay{
+				Source:      " mlx_lm_auto ",
+				AnswerClass: "QUALITY",
+				Mode:        "QUICK",
+				GainPct:     &mlxGain,
+				Args:        map[string]any{"--prefill-step-size": "1024", "--kv-bits": "8"},
+			},
+			wantSource: "mlx_lm_auto",
+			wantClass:  "quality",
+			wantMode:   "quick",
+			wantGain:   14.2,
+		},
+		{
+			name:       "vllm",
+			family:     "vllm",
+			system:     "Linux",
+			backend:    "cuda",
+			executable: filepath.Join(tmp, "vllm-python3"),
+			modelPath:  dirModel,
+			served:     "inferyard-local-model",
+			args:       []string{"-m", "vllm.entrypoints.openai.api_server", "--model", dirModel, "--max-model-len", "8192", "--gpu-memory-utilization", "0.85", "--kv-cache-dtype", "fp8", "--host", "127.0.0.1", "--port", "48857"},
+			overlay: &tuning.AutoTuneOverlay{
+				Source:      " vllm_auto ",
+				AnswerClass: "QUALITY",
+				Mode:        "THOROUGH",
+				GainPct:     &vllmGain,
+				Args:        map[string]any{"--gpu-memory-utilization": "0.85", "--kv-cache-dtype": "fp8"},
+			},
+			wantSource: "vllm_auto",
+			wantClass:  "quality",
+			wantMode:   "thorough",
+			wantGain:   22.8,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := map[string]any{
+				"schema_version": int64(SchemaVersion), "definition": "local-engine-installation.v1", "family": tc.family,
+				"executable": tc.executable, "working_directory": tmp, "runtime_roots": []any{tmp}, "environment": map[string]any{},
+			}
+			outDir := filepath.Join(tmp, tc.name+"-out")
+			if err := os.MkdirAll(outDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gotCfg, _, _, err := candBuildLocalConfig(
+				&candBatchContext{
+					opts:         CreateCandidateOptions{PromptCache: tc.promptCache, AutoTune: tc.overlay},
+					family:       tc.family,
+					system:       tc.system,
+					results:      results,
+					port:         48857,
+					environment:  map[string]any{},
+					installation: inst,
+					runtime:      map[string]any{"installation": inst},
+				},
+				candBundleTarget{resolvedPath: bndPath, bundle: bndDoc, out: outDir},
+				candPreparedLaunch{model: tc.modelPath, cwd: tmp, context: 8192, served: tc.served, backend: tc.backend, args: tc.args},
+				"Qwen3-"+tc.name, evidence.SHA256Bytes([]byte("tpl")),
+			)
+			if err != nil {
+				t.Fatalf("candBuildLocalConfig(%s): %v", tc.name, err)
+			}
+			if err := config.ValidateRuntimeConfig(gotCfg); err != nil {
+				t.Fatalf("ValidateRuntimeConfig(%s): %v", tc.name, err)
+			}
+			outToml := filepath.Join(outDir, "candidate.toml")
+			if err := config.WriteVerifiedTOML(outToml, gotCfg); err != nil {
+				t.Fatalf("WriteVerifiedTOML(%s): %v", tc.name, err)
+			}
+			reloaded, err := config.LoadConfig(outToml)
+			if err != nil {
+				t.Fatalf("LoadConfig(%s): %v", tc.name, err)
+			}
+			if err := config.ValidateRuntimeConfig(reloaded); err != nil {
+				t.Fatalf("ValidateRuntimeConfig(reloaded %s): %v", tc.name, err)
+			}
+			gotTune, ok := reloaded["engine"].(map[string]any)["tuning"].(map[string]any)
+			if !ok {
+				t.Fatalf("missing engine.tuning after TOML round-trip for %s: %+v", tc.name, reloaded["engine"])
+			}
+			if gotTune["source"] != tc.wantSource || gotTune["answer_class"] != tc.wantClass || gotTune["mode"] != tc.wantMode || gotTune["gain_pct"] != tc.wantGain {
+				t.Fatalf("unexpected %s engine.tuning after round-trip: %+v", tc.name, gotTune)
+			}
+			if tc.promptCache != "" && gotTune["prompt_cache"] != tc.promptCache {
+				t.Fatalf("expected %s prompt_cache=%q preserved alongside provenance, got %+v", tc.name, tc.promptCache, gotTune)
+			}
+		})
 	}
-	llamaCfg, _, _, err := candBuildLocalConfig(
+
+	// Engines that do not support CLI-flag AutoTune (e.g. ninfer) must not get AutoTune provenance injected.
+	nfPath := writeBytes(t, filepath.Join(tmp, "m.ninfer"), []byte("nf"), 0o644)
+	nfInst := map[string]any{
+		"schema_version": int64(SchemaVersion), "definition": "local-engine-installation.v1", "family": "ninfer",
+		"executable": filepath.Join(tmp, "ninfer-serve"), "working_directory": tmp, "runtime_roots": []any{tmp}, "environment": map[string]any{},
+	}
+	nfCfg, _, _, err := candBuildLocalConfig(
 		&candBatchContext{
 			opts:   CreateCandidateOptions{AutoTune: &tuning.AutoTuneOverlay{Source: "splash_auto", AnswerClass: "exact"}},
-			family: "llama-cpp", system: "Darwin", results: results, port: 48857,
-			environment: map[string]any{}, installation: llamaInst, runtime: map[string]any{"installation": llamaInst},
+			family: "ninfer", system: "Linux", results: results, port: 48857,
+			environment: map[string]any{}, installation: nfInst, runtime: map[string]any{"installation": nfInst},
 		},
-		candBundleTarget{resolvedPath: bndPath, bundle: bndDoc, out: filepath.Join(tmp, "llama-out")},
-		candPreparedLaunch{model: gguf, cwd: tmp, context: 8192, served: "m", backend: "metal", args: []string{"-m", gguf, "-c", "8192"}},
-		"Qwen3", evidence.SHA256Bytes([]byte("tpl")),
+		candBundleTarget{resolvedPath: bndPath, bundle: bndDoc, out: filepath.Join(tmp, "nf-out")},
+		candPreparedLaunch{model: nfPath, cwd: tmp, context: 8192, served: "nf", backend: "cuda", args: []string{nfPath, "--max-context", "8192", "--model-id", "nf", "--host", "127.0.0.1", "--port", "48857"}},
+		"NInfer", evidence.SHA256Bytes([]byte("tpl")),
 	)
 	if err != nil {
-		t.Fatalf("candBuildLocalConfig(llama-cpp): %v", err)
+		t.Fatalf("candBuildLocalConfig(ninfer): %v", err)
 	}
-	if _, hasTuning := llamaCfg["engine"].(map[string]any)["tuning"]; hasTuning {
-		t.Fatalf("expected no engine.tuning for llama-cpp AutoTune, got %+v", llamaCfg["engine"])
+	if _, hasTuning := nfCfg["engine"].(map[string]any)["tuning"]; hasTuning {
+		t.Fatalf("expected no engine.tuning for ninfer AutoTune, got %+v", nfCfg["engine"])
 	}
 }
 

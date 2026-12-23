@@ -311,7 +311,7 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 						dis := swpTrim(draftSig.Get()) == ""
 						lbl := tr(pick(st.saveConfirmOW, "sweep.preset.confirm_overwrite", "sweep.preset.save_button"))
 						dialogActionsRow(func() {
-							outlineButton(tr("common.cancel")).OnClick(v.withNotify(func() { st.saveOpen, st.saveConfirmOW, st.saveError = false, false, "" }))
+							outlineButton(tr("common.cancel")).OnClick(v.withNotify(func() { st.saveOpen, st.saveConfirmOW, st.saveNameDraft, st.saveError = false, false, "", "" }))
 							primaryButton(lbl).Key("strata-save-preset-submit").Disabled(dis).OnClick(v.withNotify(func() { v.saveStrataTunePreset(job, st.saveNameDraft, st.saveConfirmOW) }))
 						})
 					})
