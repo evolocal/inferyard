@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.0.70
+
+- fix(ci): harden daily preflight, single-active engine-gate issue lifecycle, and redaction (#750)
+- fix(studio): keep download task actions right-aligned and unify error banner (LOCA-32) (#749)
+- feat(studio): let the Magpie plugin offer the current model (#748)
+- fix(e2e): wait for async post-upgrade asset refresh in TestRemoteNodeUnifiedUXLifecycle (#747)
+- fix(ci): harden no-proxy Windows checkout, Linux E2E reasoning mode, strata triage, and UI E2E (#745)
+- fix(ci): resolve daily CI regressions on Windows tests, Linux E2E, and macOS mise (#743)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13638, llama-cpp-prism prism-b12389-d9963a7) (#741)
+- fix(studio): make connecting to Magpie accurate and easy to follow (#739)
+- fix(ci): invoke node pull for .mjs feedback scripts in daily_ops_preflight (#740)
+- ci: unify daily big CI, speed up PR caching, and add preflight ops helper (#738)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13604) (#733)
+- fix(engines): handle bot anti-recursion action_required checks during auto-merge (#737)
+- feat(engines): auto-merge verified manifest promotion PRs and sync R2 immediately (#736)
+- perf(engines): stage changed Windows/Linux candidate artifacts via ephemeral R2 mirror (#735)
+- perf(engines): prefetch bounded Windows candidate artifacts and cap prepare timeout (#734)
+- perf(engines): add verified SHA256 archive cache for PrepareEngine and keep runner worktrees clean (#732)
+- feat(engines): 10x+ faster pipelined engine gate and zero-agent fixed daily GitHub workflow (#731)
+- refactor(engine): decouple engine integrations via unified driver contract and manifest (#730)
+- fix(engines): harden Linux Strata extraction, R2 retries, issue diagnostics, and promote polystrata v0.2.20-poly.16 (#729)
+- chore(engines): upgrade verified engines and harden integration gate (2026-12-22) (#726)
+- fix(catalog,studio): stabilize recommendations and add same-family awareness (LOCA-27) (#725)
+- feat(platforms,studio): discover external Ollama/HF/LM Studio models and local engines (LOCA-25) (#724)
+- fix(strata): clean up failed install dirs and classify feed check errors (#723)
+- feat(engines): add verified engine catalog, 7-engine integration gate, and self-healing upgrade workflow (#722)
+- style(studio): unify dropdowns, popovers, and syntax-highlighted code blocks (#721)
+- feat(community,studio): share sanitized launch configs and add one-click inferyard:// launch (#720)
+- chore(release-gate): harden L4 peer runner, OAuth tsnet key minting, and join error reporting (#719)
+
 ## 0.0.69
 
 - fix(test): restore Windows community profile JSON tags and portable TMPDIR assertion (#717)
