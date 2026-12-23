@@ -379,7 +379,8 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
                     return EXIT_FAIL
         promoted_summary = ", ".join(f"{p.track} {p.new_version}" for p in report.promoted)
         if args.open_pr and not args.dry_run:
-            pr = publish_promotion_pr(target_manifest, pr_body_path, promoted_summary=promoted_summary, branch=args.pr_branch, repo=args.repo)
+            rebased_verify = verify_promoted_manifest_local if args.auto_merge else None
+            pr = publish_promotion_pr(target_manifest, pr_body_path, promoted_summary=promoted_summary, branch=args.pr_branch, repo=args.repo, on_rebased=rebased_verify)
             actions.append(pr.message if pr is not None else "no manifest diff to commit")
             if args.auto_merge and pr is not None:
                 pr_merged, merge_failed, merge_msg = auto_merge_promotion_pr(

@@ -397,6 +397,88 @@ class TestPromotionAutoMerge(unittest.TestCase):
         self.assertTrue(ci_failed2)
         self.assertIn("action_required", msg2)
 
+    def test_publish_promotion_pr_rebases_onto_latest_main_and_rejects_manifest_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            bare, peer, work = root / "origin.git", root / "peer", root / "work"
+
+            def run_git(cwd: Path, *args: str) -> str:
+                res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
+                return res.stdout.strip()
+
+            run_git(root, "init", "--bare", "--initial-branch=main", str(bare))
+            run_git(root, "clone", str(bare), str(peer))
+            for repo_dir in (peer,):
+                run_git(repo_dir, "config", "user.name", "Test Bot")
+                run_git(repo_dir, "config", "user.email", "bot@example.com")
+            (peer / "engines").mkdir()
+            (peer / ".github" / "workflows").mkdir(parents=True)
+            (peer / "engines" / "verified.json").write_text('{"version": 1}\n', encoding="utf-8")
+            (peer / ".github" / "workflows" / "release.yml").write_text("name: release-v1\n", encoding="utf-8")
+            run_git(peer, "add", ".")
+            run_git(peer, "commit", "-m", "initial")
+            run_git(peer, "push", "-u", "origin", "main")
+
+            run_git(root, "clone", str(bare), str(work))
+            run_git(work, "config", "user.name", "Test Bot")
+            run_git(work, "config", "user.email", "bot@example.com")
+
+            # Mid-run: another PR updates .github/workflows/release.yml on origin/main.
+            (peer / ".github" / "workflows" / "release.yml").write_text("name: release-v2\n", encoding="utf-8")
+            run_git(peer, "add", ".github/workflows/release.yml")
+            run_git(peer, "commit", "-m", "update workflow")
+            run_git(peer, "push", "origin", "main")
+            latest_main = run_git(peer, "rev-parse", "HEAD")
+
+            # Runner writes promoted engines/verified.json on stale checkout HEAD.
+            manifest = work / "engines" / "verified.json"
+            manifest.write_text('{"version": 2}\n', encoding="utf-8")
+            pr_body = root / "pr.md"
+            pr_body.write_text("promote strata\n", encoding="utf-8")
+            rebased_paths: list[Path] = []
+
+            def hybrid_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                if cmd[0] == "git":
+                    return subprocess.run(cmd, cwd=work, capture_output=True, text=True, check=False)
+                if cmd[:3] == ["gh", "pr", "list"]:
+                    return _ok(cmd, "[]")
+                if cmd[:3] == ["gh", "pr", "create"]:
+                    return _ok(cmd, "https://github.com/evolocal/inferyard/pull/901\n")
+                raise AssertionError(f"unexpected cmd: {cmd}")
+
+            pr = pr_publish.publish_promotion_pr(
+                manifest, pr_body, promoted_summary="strata v0.2.40",
+                repo="evolocal/inferyard", runner=hybrid_runner,
+                on_rebased=rebased_paths.append,
+            )
+            self.assertIsNotNone(pr)
+            assert pr is not None
+            self.assertEqual(pr.number, 901)
+            self.assertEqual(rebased_paths, [manifest])
+            self.assertEqual(run_git(work, "rev-parse", "HEAD^"), latest_main)
+            changed = run_git(work, "diff", "--name-only", f"{latest_main}..origin/{pr_publish.DEFAULT_PR_BRANCH}")
+            self.assertEqual(changed.splitlines(), ["engines/verified.json"])
+            self.assertEqual(
+                (work / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"),
+                "name: release-v2\n",
+            )
+
+            # Mid-run manifest drift on origin/main must fail closed without committing or pushing.
+            run_git(work, "checkout", latest_main)
+            (peer / "engines" / "verified.json").write_text('{"version": 99}\n', encoding="utf-8")
+            run_git(peer, "add", "engines/verified.json")
+            run_git(peer, "commit", "-m", "concurrent manifest edit")
+            run_git(peer, "push", "origin", "main")
+            manifest.write_text('{"version": 3}\n', encoding="utf-8")
+            prev_remote = run_git(bare, "rev-parse", f"refs/heads/{pr_publish.DEFAULT_PR_BRANCH}")
+
+            with self.assertRaisesRegex(RuntimeError, "changed on origin/main"):
+                pr_publish.publish_promotion_pr(
+                    manifest, pr_body, promoted_summary="strata v0.2.41",
+                    repo="evolocal/inferyard", runner=hybrid_runner,
+                )
+            self.assertEqual(run_git(bare, "rev-parse", f"refs/heads/{pr_publish.DEFAULT_PR_BRANCH}"), prev_remote)
+
 
 if __name__ == "__main__":
     unittest.main()
