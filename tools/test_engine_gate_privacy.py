@@ -201,6 +201,12 @@ class TestBuildTitleAndRunnerPrivacy(unittest.TestCase):
         self.assertIn("inferyard.exe engine prepare-strata", msg)
         self.assertEqual(classify_failure("prepare", msg), (CLASS_INFRA_TRANSIENT, ACTION_RETRY_TRANSIENT))
 
+        spaced = r"C:\Users\First Last\AppData\Local\Temp\inferyard-gate-cli-abc12345\bin\inferyard.exe"
+        for variant in (spaced, repr(spaced), spaced.replace("\\", "/")):
+            cleaned = redact_text(variant)
+            self.assertNotIn("First Last", cleaned)
+            self.assertEqual(redact_text(cleaned), cleaned)
+
 
 if __name__ == "__main__":
     unittest.main()

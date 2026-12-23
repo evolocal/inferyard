@@ -32,7 +32,7 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?i)(api[_-]?key\s*[:=]\s*)\S+"), r"\1<redacted-key>"),
     (re.compile(r"/Users/[^/\s\"']+/"), "/Users/<user>/"),
     (re.compile(r"/home/[^/\s\"']+/"), "/home/<user>/"),
-    (re.compile(r"(?i)[A-Za-z]:(?:\\+|/)Users(?:\\+|/)[^\\/\s\"']+(?:\\+|/)"), r"C:\\Users\\<user>\\"),
+    (re.compile(r"(?i)[A-Za-z]:(?:\\+|/)Users(?:\\+|/)[^\\/\r\n\"'<>|]+?(?:\\+|/)"), r"C:\\Users\\<user>\\"),
     (re.compile(r"inferyard-gate-(?:cli|[a-z0-9_-]+)-[A-Za-z0-9_]{6,}"), "inferyard-gate-<tmp>"),
 )
 

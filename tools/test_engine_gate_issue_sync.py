@@ -141,6 +141,41 @@ class TestEngineGateIssueSync(unittest.TestCase):
         )
         self.assertEqual([(r.track, r.kind, r.version) for r in merged], [("omlx", "promoted", "0.9.9")])
 
+        # Stale attestation tested 2h earlier must use tested_at (not now) so a 1h-old issue is NOT closed.
+        older_iso = "2026-12-23T01:00:00Z"
+        stale_atts = [
+            _pass_att(omlx_cand, "darwin/arm64", _SHA_A, older_iso),
+            _pass_att(mlx_base, "darwin/arm64", mlx_digest, older_iso),
+        ]
+        stale_promo = evaluate_promotion(base_cat, cand_cat, stale_atts, now=now)
+        stale_resolved = collect_verified_tracks(
+            base_cat, stale_promo, stale_atts, blocked_tracks=set(), awaiting_tracks=set(), pr_merged=True, now=now,
+        )
+        self.assertEqual({r.track: r.verified_at for r in stale_resolved}, {"omlx": older_iso, "mlx-lm": older_iso})
+        newer_issues = {
+            "omlx": [{
+                "number": 810, "title": "[engine-gate] omlx 0.9.10 blocked (auto_heal)",
+                "body": "<!-- engine-gate-track:omlx -->\n<!-- engine-gate-fp:fp10 -->\n<!-- engine-gate-version:0.9.10 -->",
+                "updatedAt": "2026-12-23T02:00:00Z",
+            }],
+            "mlx-lm": [{
+                "number": 811, "title": f"[engine-gate] mlx-lm {mlx_base.version} blocked (auto_heal)",
+                "body": f"<!-- engine-gate-track:mlx-lm -->\n<!-- engine-gate-fp:fpmlx -->\n<!-- engine-gate-version:{mlx_base.version} -->",
+                "updatedAt": "2026-12-23T02:00:00Z",
+            }],
+        }
+        stale_calls: list[list[str]] = []
+
+        def _stale_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            stale_calls.append(cmd)
+            if cmd[:3] == ["gh", "issue", "list"]:
+                q = cmd[cmd.index("--search") + 1]
+                return _cp(json.dumps(newer_issues["omlx"] if "omlx" in q else newer_issues["mlx-lm"]))
+            return _cp("")
+
+        resolve_healed_issues(stale_resolved, repo="evolocal/inferyard", dry_run=False, runner=_stale_runner)
+        self.assertEqual([c for c in stale_calls if c[:3] == ["gh", "issue", "close"]], [])
+
     def test_resolve_healed_issues_refuses_stale_rerun_version_mismatch_and_unmanaged_issues(self) -> None:
         calls: list[list[str]] = []
         open_issues = [

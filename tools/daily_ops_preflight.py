@@ -193,8 +193,9 @@ def inspect_workflow(
     stale = False
     if (created_dt := _parse_utc_timestamp(created_at)) is not None:
         now_utc = (datetime.now(UTC) if now is None else now).astimezone(UTC)
-        age_hours = round(max(0.0, (now_utc - created_dt).total_seconds() / 3600.0), 2)
-        if max_age_hours is not None and age_hours > max_age_hours:
+        raw_age_hours = max(0.0, (now_utc - created_dt).total_seconds() / 3600.0)
+        age_hours = round(raw_age_hours, 2)
+        if max_age_hours is not None and raw_age_hours > max_age_hours:
             stale = True
     failed_jobs, triage_triggered, job_err = (), False, ""
     if run_id is not None and (check_triage_warning or status != "completed" or conclusion in _FAILED):

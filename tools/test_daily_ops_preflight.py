@@ -186,6 +186,22 @@ class DailyOpsPreflightTests(unittest.TestCase):
         self.assertTrue(dep_rep.needs_attention)
         self.assertTrue(any("deploy-static.yml" in r for r in dep_rep.attention_reasons))
 
+        for wf_name, max_h in (("daily.yml", 20), ("ingest-and-deploy.yml", 28)):
+            for extra_s, expect_stale in ((0, False), (10, True)):
+                target_ts = (now.astimezone(UTC) - timedelta(hours=max_h, seconds=extra_s)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                fresh_ts = (now.astimezone(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+                def _bound_runner(cmd: list[str], wf_t: str = wf_name, ts_t: str = target_ts, ts_f: str = fresh_ts) -> subprocess.CompletedProcess[str]:
+                    if cmd[:2] == ["gh", "api"]:
+                        return _cp(json.dumps({"jobs": []}))
+                    if cmd[:3] == ["gh", "issue", "list"]:
+                        return _cp("[]")
+                    wf = cmd[cmd.index("--workflow") + 1]
+                    return _cp(json.dumps([{"databaseId": 500, "status": "completed", "conclusion": "success", "createdAt": ts_t if wf == wf_t else ts_f, "url": "u"}]))
+
+                bound_rep = preflight.run_preflight(now=now, runner=_bound_runner)
+                self.assertEqual(bound_rep.needs_attention, expect_stale, f"{wf_name} +{extra_s}s")
+
     def test_inspect_feedback_invokes_node_pull_for_mjs_script_and_cleans_tempdir(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             mjs_script = Path(td) / "feedback-triage.mjs"

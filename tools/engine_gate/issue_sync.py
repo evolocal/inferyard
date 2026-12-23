@@ -191,6 +191,10 @@ def report_blocked_issues(
     return actions
 
 
+def _earliest_tested_at(attestations: Sequence[Attestation]) -> str:
+    return min(parse_utc(att.tested_at) for att in attestations).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def collect_verified_tracks(
     base_catalog: VerifiedCatalog,
     report: PromotionReport,
@@ -204,16 +208,20 @@ def collect_verified_tracks(
 ) -> list[ResolvedTrack]:
     """Return tracks verified cleanly enough to close their managed engine-gate issue."""
     now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
-    verified_at = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     resolved: list[ResolvedTrack] = []
 
     if pr_merged:
         for promo in report.promoted:
             if promo.track in blocked_tracks or promo.track in awaiting_tracks:
                 continue
+            merged_rel = report.merged_catalog.get_track(promo.track)
+            req_targets = set(merged_rel.verification.required_targets)
+            req_atts = [att for att in promo.attestations if att.target in req_targets] or list(promo.attestations)
+            if not req_atts:
+                continue
             resolved.append(ResolvedTrack(
                 track=promo.track, kind="promoted", version=promo.new_version,
-                old_version=promo.old_version, verified_at=verified_at,
+                old_version=promo.old_version, verified_at=_earliest_tested_at(req_atts),
             ))
 
     base_by_track = {rel.track: rel for rel in base_catalog.all_releases()}
@@ -223,22 +231,24 @@ def collect_verified_tracks(
         base_rel = base_by_track.get(track)
         if base_rel is None or not base_rel.verification.required_targets:
             continue
-        all_targets_verified = True
+        verified_atts: list[Attestation] = []
         for req_target in base_rel.verification.required_targets:
             pool = [a for a in attestations if a.target == req_target and a.track in ("", track)]
-            if not any(
-                not validate_target_attestation(
+            valid = [
+                att for att in pool
+                if not validate_target_attestation(
                     base_catalog, base_rel, req_target, att,
                     now=now_dt, max_age_days=max_age_days, require_version_match=True,
                 )
-                for att in pool
-            ):
-                all_targets_verified = False
+            ]
+            if not valid:
+                verified_atts.clear()
                 break
-        if all_targets_verified:
+            verified_atts.append(max(valid, key=lambda att: parse_utc(att.tested_at)))
+        if verified_atts:
             resolved.append(ResolvedTrack(
                 track=track, kind="baseline", version=base_rel.version,
-                old_version=base_rel.version, verified_at=verified_at,
+                old_version=base_rel.version, verified_at=_earliest_tested_at(verified_atts),
             ))
     return resolved
 
@@ -277,8 +287,8 @@ def resolve_healed_issues(
                 if issue_updated is not None and issue_updated > verified_dt:
                     actions.append(f"skipped #{issue.number} ({item.track}: stale baseline rerun older than issue update)")
                     continue
-            elif issue_updated is not None and issue_updated > verified_dt and issue_ver not in ("", item.version, item.old_version):
-                actions.append(f"skipped #{issue.number} ({item.track}: stale promotion rerun older than {issue_ver})")
+            elif issue_updated is not None and issue_updated > verified_dt:
+                actions.append(f"skipped #{issue.number} ({item.track}: stale promotion rerun older than {issue_ver or 'issue update'})")
                 continue
 
             if item.kind == "promoted":
