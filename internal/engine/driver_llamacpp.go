@@ -64,6 +64,7 @@ func (*llamaCppDriver) Capabilities() Capabilities {
 		SupportsFormalExtraArgs: true,
 		SupportsFormalBenchmark: true,
 		SupportsParamTuning:     true,
+		SupportsNativeAutoTune:  true,
 		SupportsContextTuning:   true,
 		SupportsMemoryBarKV:     true,
 		SupportsServiceReuse:    true,
@@ -133,6 +134,17 @@ func (*llamaCppDriver) TuningSpec() TuningSpec {
 			{Flags: []string{"-ctk", "--cache-type-k"}, ObservedKey: "kv_cache_type_k", ReasonPrefix: "kv_cache_quantized:k=", LosslessValues: []string{"f16", "bf16", "f32"}},
 			{Flags: []string{"-ctv", "--cache-type-v"}, ObservedKey: "kv_cache_type_v", ReasonPrefix: "kv_cache_quantized:v=", LosslessValues: []string{"f16", "bf16", "f32"}},
 		},
+	}
+}
+
+func (*llamaCppDriver) AutoTuneSpec() AutoTuneSpec {
+	return AutoTuneSpec{
+		Supported:               true,
+		SourceID:                "llama_cpp_auto",
+		UsesOverlayConfig:       false,
+		SupportsAllowSmallDiffs: false,
+		SupportsAllowLossy:      true,
+		DefaultPresetName:       "llama-cpp-tuned",
 	}
 }
 

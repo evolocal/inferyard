@@ -45,7 +45,7 @@ func makeFakeSplashCLILayout(t *testing.T) (instFile, splashBin, modelDir string
 
 func TestTuneSplashHelpAndFlagValidation(t *testing.T) {
 	code, out, _ := captureStdio(t, func() int { return run([]string{"tune", "--help"}) })
-	want(t, code == 0 && strings.Contains(out, "usage: inferyard tune <strata|splash>"), "tune --help: code=%d out=%s", code, out)
+	want(t, code == 0 && strings.Contains(out, "usage: inferyard tune <strata|splash|llama-cpp|mlx-lm|vllm>"), "tune --help: code=%d out=%s", code, out)
 
 	code, out, _ = captureStdio(t, func() int { return run([]string{"tune", "splash", "--help"}) })
 	for _, flag := range []string{"usage: inferyard tune splash", "-plan", "-mode", "-goal", "-use", "-allow-small-differences", "-allow-lossy", "-minutes", "-boot-timeout", "-out", "-json", "-engine", "-installation"} {

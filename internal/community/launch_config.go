@@ -20,7 +20,7 @@ const (
 )
 
 type LaunchTuning struct {
-	Source      string   `json:"source"`                 // "strata_auto" | "splash_auto" | "inferyard_sweep" | "manual"
+	Source      string   `json:"source"`                 // "strata_auto" | "splash_auto" | "llama_cpp_auto" | "mlx_lm_auto" | "vllm_auto" | "inferyard_sweep" | "manual"
 	AnswerClass string   `json:"answer_class,omitempty"` // "exact" | "placement" | "nonrepeatable" | "quality"
 	Mode        string   `json:"mode,omitempty"`         // "quick" | "thorough"
 	GainPct     *float64 `json:"gain_pct,omitempty"`     // finite in [-100, 10000]

@@ -543,6 +543,9 @@
                   "enum": [
                     "strata_auto",
                     "splash_auto",
+                    "llama_cpp_auto",
+                    "mlx_lm_auto",
+                    "vllm_auto",
                     "inferyard_sweep",
                     "manual"
                   ]

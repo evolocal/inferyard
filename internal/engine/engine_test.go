@@ -100,6 +100,14 @@ func TestBuiltinDriversConformance(t *testing.T) {
 			if tuning.Supported && tuning.SectionTitleKey == "" {
 				t.Fatalf("driver %q supports param tuning but TuningSpec.SectionTitleKey is empty", id)
 			}
+			autoSpec, _ := AutoTuneSpecOf(id)
+			if autoSpec.Supported != drv.Capabilities().SupportsNativeAutoTune {
+				t.Fatalf("driver %q AutoTuneSpec.Supported (%v) != Capabilities.SupportsNativeAutoTune (%v)",
+					id, autoSpec.Supported, drv.Capabilities().SupportsNativeAutoTune)
+			}
+			if autoSpec.Supported && (autoSpec.SourceID == "" || autoSpec.DefaultPresetName == "") {
+				t.Fatalf("driver %q AutoTuneSpec missing SourceID or DefaultPresetName: %+v", id, autoSpec)
+			}
 
 			assertLaunchAndEvidenceRoundTrip(t, id, drv, builder, parser)
 		})

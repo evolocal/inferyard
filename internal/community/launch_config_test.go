@@ -411,3 +411,179 @@ func TestSplashAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 		t.Fatalf("ParseLaunchDeepLink(splash_auto) = %+v err=%v", parsed, err)
 	}
 }
+
+func TestMultiEngineAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
+	ctx := int64(16384)
+	tmp := t.TempDir()
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "empty-cache"))
+
+	wantNGL := 99
+	wantThreads := 8
+	for _, tc := range []struct {
+		name            string
+		engine          string
+		backend         string
+		gpu             string
+		artifactID      string
+		startupArgs     []string
+		wantStartupArgs []string
+		wantGPULayers   *int
+		wantThreads     *int
+		source          string
+		answerClass     string
+		mode            string
+		gainPct         float64
+	}{
+		{
+			name:            "llama_cpp_auto",
+			engine:          "llama-cpp",
+			backend:         "metal",
+			gpu:             "Apple M4 Max",
+			artifactID:      "Qwen3-8B-Q4_K_M.gguf",
+			startupArgs:     []string{"-m", "/Users/alice/models/qwen.gguf", "-c", "16384", "-ngl", "99", "-t", "8", "-fa", "on", "--host", "127.0.0.1", "--port", "48857"},
+			wantStartupArgs: []string{"-fa", "on"},
+			wantGPULayers:   &wantNGL,
+			wantThreads:     &wantThreads,
+			source:          "llama_cpp_auto",
+			answerClass:     "exact",
+			mode:            "thorough",
+			gainPct:         11.5,
+		},
+		{
+			name:            "mlx_lm_auto",
+			engine:          "mlx-lm",
+			backend:         "metal",
+			gpu:             "Apple M4 Max",
+			artifactID:      "Qwen3-8B-4bit",
+			startupArgs:     []string{"/Users/alice/.inferyard/mlx_server.py", "--model", "/Users/alice/models/qwen3-8b-4bit", "--max-model-len", "16384", "--prefill-step-size", "1024", "--kv-bits", "8", "--host", "127.0.0.1", "--port", "48857"},
+			wantStartupArgs: []string{"--prefill-step-size", "1024", "--kv-bits", "8"},
+			source:          "mlx_lm_auto",
+			answerClass:     "quality",
+			mode:            "quick",
+			gainPct:         14.2,
+		},
+		{
+			name:            "vllm_auto",
+			engine:          "vllm",
+			backend:         "cuda",
+			gpu:             "RTX 4090",
+			artifactID:      "Qwen3-8B-FP8",
+			startupArgs:     []string{"-m", "vllm.entrypoints.openai.api_server", "--model", "/Users/alice/models/qwen3-8b", "--max-model-len", "16384", "--gpu-memory-utilization", "0.85", "--kv-cache-dtype", "fp8", "--host", "127.0.0.1", "--port", "48857"},
+			wantStartupArgs: []string{"--gpu-memory-utilization", "0.85", "--kv-cache-dtype", "fp8"},
+			source:          "vllm_auto",
+			answerClass:     "quality",
+			mode:            "thorough",
+			gainPct:         22.8,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tuningMap := map[string]any{
+				"source":       tc.source,
+				"answer_class": tc.answerClass,
+				"mode":         tc.mode,
+				"gain_pct":     tc.gainPct,
+			}
+
+			// 1. Direct BuildLaunchConfigFromRunEngineWithTuning + SanitizeLaunchConfig.
+			lc := BuildLaunchConfigFromRunEngineWithTuning(tc.engine, nil, tc.startupArgs, "", &ctx, tuningMap)
+			if lc == nil || lc.Tuning == nil {
+				t.Fatalf("expected non-nil LaunchConfig with Tuning, got %+v", lc)
+			}
+			if !slices.Equal(lc.StartupArgs, tc.wantStartupArgs) {
+				t.Fatalf("StartupArgs = %v, want %v", lc.StartupArgs, tc.wantStartupArgs)
+			}
+			if tc.wantGPULayers != nil && (lc.GPULayers == nil || *lc.GPULayers != *tc.wantGPULayers) {
+				t.Fatalf("GPULayers = %v, want %d", lc.GPULayers, *tc.wantGPULayers)
+			}
+			if tc.wantThreads != nil && (lc.Threads == nil || *lc.Threads != *tc.wantThreads) {
+				t.Fatalf("Threads = %v, want %d", lc.Threads, *tc.wantThreads)
+			}
+			if lc.Tuning.Source != tc.source || lc.Tuning.AnswerClass != tc.answerClass || lc.Tuning.Mode != tc.mode || lc.Tuning.GainPct == nil || *lc.Tuning.GainPct != tc.gainPct {
+				t.Fatalf("unexpected Tuning: %+v", lc.Tuning)
+			}
+			reSan := SanitizeLaunchConfig(lc)
+			if reSan == nil || reSan.Tuning == nil || reSan.Tuning.Source != tc.source || reSan.Tuning.AnswerClass != tc.answerClass || reSan.Tuning.Mode != tc.mode || reSan.Tuning.GainPct == nil || *reSan.Tuning.GainPct != tc.gainPct {
+				t.Fatalf("SanitizeLaunchConfig altered tuning: %+v", reSan)
+			}
+			if !slices.Equal(reSan.StartupArgs, tc.wantStartupArgs) {
+				t.Fatalf("SanitizeLaunchConfig StartupArgs = %v, want %v", reSan.StartupArgs, tc.wantStartupArgs)
+			}
+
+			// 2. Sealed ProjectRunDir projection.
+			runDir := filepath.Join(tmp, "run-"+tc.name)
+			writeTestSealedRun(t, runDir, testSealedRunOpts{
+				artifactID:  tc.artifactID,
+				bundleLabel: "zh-core-v3 · 3.1.0",
+				complete:    true,
+				inputsDoc: map[string]any{
+					"documents": map[string]any{
+						"config": map[string]any{
+							"payload": map[string]any{
+								"conditions": map[string]any{"context_size": ctx},
+								"engine": map[string]any{
+									"family":       tc.engine,
+									"backend":      tc.backend,
+									"startup_args": tc.startupArgs,
+									"tuning":       tuningMap,
+								},
+							},
+						},
+					},
+				},
+				runExtra: map[string]any{
+					"profile": map[string]any{
+						"engine":  map[string]any{"family": tc.engine, "backend": tc.backend},
+						"machine": map[string]any{"gpu": tc.gpu, "memory_total_bytes": int64(64) << 30},
+					},
+				},
+			})
+			sub, err := ProjectRunDir(runDir, ProjectOptions{Visibility: "public"})
+			if err != nil {
+				t.Fatalf("ProjectRunDir(%s): %v", tc.name, err)
+			}
+			if sub.LaunchConfig == nil || sub.LaunchConfig.Tuning == nil ||
+				sub.LaunchConfig.Tuning.Source != tc.source ||
+				sub.LaunchConfig.Tuning.AnswerClass != tc.answerClass ||
+				sub.LaunchConfig.Tuning.Mode != tc.mode ||
+				sub.LaunchConfig.Tuning.GainPct == nil || *sub.LaunchConfig.Tuning.GainPct != tc.gainPct {
+				t.Fatalf("unexpected projected launch_config: %+v", sub.LaunchConfig)
+			}
+			if !slices.Equal(sub.LaunchConfig.StartupArgs, tc.wantStartupArgs) {
+				t.Fatalf("projected StartupArgs = %v, want %v", sub.LaunchConfig.StartupArgs, tc.wantStartupArgs)
+			}
+			if tc.wantGPULayers != nil && (sub.LaunchConfig.GPULayers == nil || *sub.LaunchConfig.GPULayers != *tc.wantGPULayers) {
+				t.Fatalf("projected GPULayers = %v, want %d", sub.LaunchConfig.GPULayers, *tc.wantGPULayers)
+			}
+			if tc.wantThreads != nil && (sub.LaunchConfig.Threads == nil || *sub.LaunchConfig.Threads != *tc.wantThreads) {
+				t.Fatalf("projected Threads = %v, want %d", sub.LaunchConfig.Threads, *tc.wantThreads)
+			}
+
+			// 3. Deep link round-trip.
+			rawURL := BuildLaunchDeepLink(DeepLinkLaunchTarget{
+				ArtifactID:  tc.artifactID,
+				Engine:      tc.engine,
+				ContextSize: ctx,
+				GPULayers:   tc.wantGPULayers,
+				Threads:     tc.wantThreads,
+				ExtraArgs:   tc.wantStartupArgs,
+				Tuning:      &LaunchTuning{Source: tc.source, AnswerClass: tc.answerClass, Mode: tc.mode},
+			})
+			parsed, err := ParseLaunchDeepLink(rawURL)
+			if err != nil {
+				t.Fatalf("ParseLaunchDeepLink(%q): %v", rawURL, err)
+			}
+			if parsed.Engine != tc.engine || parsed.ContextSize != ctx || !slices.Equal(parsed.ExtraArgs, tc.wantStartupArgs) {
+				t.Fatalf("unexpected deep link target: %+v", parsed)
+			}
+			if tc.wantGPULayers != nil && (parsed.GPULayers == nil || *parsed.GPULayers != *tc.wantGPULayers) {
+				t.Fatalf("deep link GPULayers = %v, want %d", parsed.GPULayers, *tc.wantGPULayers)
+			}
+			if tc.wantThreads != nil && (parsed.Threads == nil || *parsed.Threads != *tc.wantThreads) {
+				t.Fatalf("deep link Threads = %v, want %d", parsed.Threads, *tc.wantThreads)
+			}
+			if parsed.Tuning == nil || parsed.Tuning.Source != tc.source || parsed.Tuning.AnswerClass != tc.answerClass || parsed.Tuning.Mode != tc.mode {
+				t.Fatalf("unexpected deep link tuning: %+v", parsed.Tuning)
+			}
+		})
+	}
+}

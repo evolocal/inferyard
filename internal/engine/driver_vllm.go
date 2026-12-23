@@ -42,6 +42,7 @@ func (*vllmDriver) Capabilities() Capabilities {
 		SupportsFormalExtraArgs: true,
 		SupportsFormalBenchmark: true,
 		SupportsParamTuning:     true,
+		SupportsNativeAutoTune:  true,
 		SupportsContextTuning:   true,
 		SupportsMemoryBarKV:     true,
 		SupportsServiceReuse:    true,
@@ -112,6 +113,17 @@ func (*vllmDriver) TuningSpec() TuningSpec {
 				LosslessValues: []string{"auto", "fp16", "bfloat16", "bf16", "float16", "f16", "f32", "float32"},
 			},
 		},
+	}
+}
+
+func (*vllmDriver) AutoTuneSpec() AutoTuneSpec {
+	return AutoTuneSpec{
+		Supported:               true,
+		SourceID:                "vllm_auto",
+		UsesOverlayConfig:       false,
+		SupportsAllowSmallDiffs: false,
+		SupportsAllowLossy:      true,
+		DefaultPresetName:       "vllm-tuned",
 	}
 }
 
