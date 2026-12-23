@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-23T17:43:28Z",
+  "generated_at": "2026-12-23T20:38:51Z",
   "mirror_base": "https://updates.evolocal.ai",
   "shared_runtimes": {
     "windows-cuda-12.4-cudart": {
@@ -56,13 +56,13 @@
       "releases": [
         {
           "track": "llama-cpp-upstream",
-          "id": "llama-cpp-upstream-b13665",
-          "version": "b13665",
-          "revision": "b13665",
+          "id": "llama-cpp-upstream-b13666",
+          "version": "b13666",
+          "revision": "b13666",
           "distribution": "ggml-org",
           "channel": "snapshot",
           "recommended": true,
-          "release_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b13665",
+          "release_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b13666",
           "min_inferyard_version": "0.0.1",
           "upstream": {
             "kind": "github_release",
@@ -71,7 +71,7 @@
           },
           "verification": {
             "status": "verified",
-            "verified_at": "2026-12-23T17:43:28Z",
+            "verified_at": "2026-12-23T20:38:51Z",
             "required_targets": [
               "darwin/arm64",
               "linux/amd64:cpu",
@@ -88,11 +88,11 @@
                 "arch": "arm64",
                 "gpu": "Apple Silicon Metal",
                 "model": "unsloth/SmolLM2-135M-Instruct-GGUF",
-                "artifact_sha256": "14bbc8c4fb70ce519b6c3b6483284b8b55bf2faafe376ef278155960573b4fb7",
-                "tok_per_sec": 404.083,
-                "elapsed_s": 7.055,
-                "tested_at": "2026-12-23T17:38:22Z",
-                "runner": "gha-51396284524",
+                "artifact_sha256": "5b579b9e17f45783a264d96a03cd6109625d64bfa00308f564f6956984b18e90",
+                "tok_per_sec": 403.325,
+                "elapsed_s": 27.465,
+                "tested_at": "2026-12-23T20:28:11Z",
+                "runner": "gha-51430511480",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -108,11 +108,11 @@
                 "arch": "amd64",
                 "gpu": "NVIDIA GeForce MX550 (2048 MiB)",
                 "model": "unsloth/SmolLM2-135M-Instruct-GGUF",
-                "artifact_sha256": "d1e44bf679332f12a788d4bd10206e906450feccfdfdfe1c046895f321b47b40",
-                "tok_per_sec": 92.065,
-                "elapsed_s": 2.247,
-                "tested_at": "2026-12-23T17:39:54Z",
-                "runner": "gha-51396284524",
+                "artifact_sha256": "febb5d1569e6fbafeddab4710b64d7f62cb1269246a443f13f02f5cf8070ad57",
+                "tok_per_sec": 112.959,
+                "elapsed_s": 4.37,
+                "tested_at": "2026-12-23T20:27:58Z",
+                "runner": "gha-51430511480",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -128,11 +128,11 @@
                 "arch": "amd64",
                 "gpu": "NVIDIA GeForce MX550 (2048 MiB)",
                 "model": "unsloth/SmolLM2-135M-Instruct-GGUF",
-                "artifact_sha256": "bundle:cd75d02c06d340c9f29ef25c4f69bac0dba0137128232e7aa7d44259da956c24",
-                "tok_per_sec": 228.99,
-                "elapsed_s": 78.668,
-                "tested_at": "2026-12-23T17:41:10Z",
-                "runner": "gha-51396284524",
+                "artifact_sha256": "bundle:d3b3745ea723c797479bc717f57a5527cadac11ca4c04cca415b567dec66a472",
+                "tok_per_sec": 229.243,
+                "elapsed_s": 150.381,
+                "tested_at": "2026-12-23T20:30:24Z",
+                "runner": "gha-51430511480",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -148,11 +148,11 @@
                 "arch": "amd64",
                 "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU (8188 MiB)",
                 "model": "unsloth/SmolLM2-135M-Instruct-GGUF",
-                "artifact_sha256": "9a0ff002897762f7b34addbd3db21062c21d794197024d5fc8156325374348be",
-                "tok_per_sec": 234.522,
-                "elapsed_s": 8.088,
-                "tested_at": "2026-12-23T17:40:36Z",
-                "runner": "gha-51396284524",
+                "artifact_sha256": "7f37f17c0c78190e7a4218defa0074f942daa6b7708e2deacf2f7d759dbe3efb",
+                "tok_per_sec": 211.685,
+                "elapsed_s": 7.831,
+                "tested_at": "2026-12-23T20:28:02Z",
+                "runner": "gha-51430511480",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -171,20 +171,20 @@
               "backend": "metal",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b13665",
+              "title": "llama-server · b13666",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-macos-arm64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b13665",
+                  "release_id": "llama-cpp-upstream-b13666",
                   "platform": "darwin/arm64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b13665",
-                  "filename": "llama-b13665-bin-macos-arm64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13665/llama-b13665-bin-macos-arm64.tar.gz",
-                  "sha256": "14bbc8c4fb70ce519b6c3b6483284b8b55bf2faafe376ef278155960573b4fb7",
-                  "bytes": 17904872,
+                  "version": "b13666",
+                  "filename": "llama-b13666-bin-macos-arm64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13666/llama-b13666-bin-macos-arm64.tar.gz",
+                  "sha256": "5b579b9e17f45783a264d96a03cd6109625d64bfa00308f564f6956984b18e90",
+                  "bytes": 17904900,
                   "tier2_mirror": true
                 }
               ]
@@ -196,20 +196,20 @@
               "backend": "cpu",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b13665",
+              "title": "llama-server · b13666",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-linux-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b13665",
+                  "release_id": "llama-cpp-upstream-b13666",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b13665",
-                  "filename": "llama-b13665-bin-ubuntu-x64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13665/llama-b13665-bin-ubuntu-x64.tar.gz",
-                  "sha256": "d1e44bf679332f12a788d4bd10206e906450feccfdfdfe1c046895f321b47b40",
-                  "bytes": 24810187,
+                  "version": "b13666",
+                  "filename": "llama-b13666-bin-ubuntu-x64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13666/llama-b13666-bin-ubuntu-x64.tar.gz",
+                  "sha256": "febb5d1569e6fbafeddab4710b64d7f62cb1269246a443f13f02f5cf8070ad57",
+                  "bytes": 24810341,
                   "tier2_mirror": true
                 }
               ]
@@ -221,7 +221,7 @@
               "backend": "cuda",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b13665 · CUDA 12.8",
+              "title": "llama-server · b13666 · CUDA 12.8",
               "runtime_refs": [
                 "linux-cuda-12.8-cudart",
                 "linux-cuda-12.8-cublas"
@@ -230,15 +230,15 @@
                 {
                   "id": "engine-upstream-b12973-linux-cuda-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b13665",
+                  "release_id": "llama-cpp-upstream-b13666",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "llama-server (CUDA 12.8)",
-                  "version": "b13665",
-                  "filename": "llama-b13665-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13665/llama-b13665-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                  "sha256": "5f9818eed194044349fd0e690f27b42ad8a9f0b3a733b974d6a6cd821c6868f8",
-                  "bytes": 255003801,
+                  "version": "b13666",
+                  "filename": "llama-b13666-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13666/llama-b13666-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                  "sha256": "3755fa2c67f4caafd1be5c6f430fad1ab810260f1a738d9a50a15f9751085172",
+                  "bytes": 254999516,
                   "tier2_mirror": true
                 }
               ]
@@ -250,20 +250,20 @@
               "backend": "cpu",
               "acquire_mode": "manual_archive",
               "auto_install": false,
-              "title": "llama-server · b13665",
+              "title": "llama-server · b13666",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-linux-arm64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b13665",
+                  "release_id": "llama-cpp-upstream-b13666",
                   "platform": "linux/arm64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b13665",
-                  "filename": "llama-b13665-bin-ubuntu-arm64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13665/llama-b13665-bin-ubuntu-arm64.tar.gz",
-                  "sha256": "aa9e7530260006892eace86dabbd4b881f402108525eebbd0729190b499edba7",
-                  "bytes": 20240839,
+                  "version": "b13666",
+                  "filename": "llama-b13666-bin-ubuntu-arm64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13666/llama-b13666-bin-ubuntu-arm64.tar.gz",
+                  "sha256": "26df86628ebcf7a0a2d0741f9d83b9eb9dc181f2c31404f0573743547b07a5eb",
+                  "bytes": 20239179,
                   "tier2_mirror": true
                 }
               ]
@@ -275,20 +275,20 @@
               "backend": "cpu",
               "acquire_mode": "manual_archive",
               "auto_install": false,
-              "title": "llama-server · b13665",
+              "title": "llama-server · b13666",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-win-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b13665",
+                  "release_id": "llama-cpp-upstream-b13666",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b13665",
-                  "filename": "llama-b13665-bin-win-cpu-x64.zip",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13665/llama-b13665-bin-win-cpu-x64.zip",
-                  "sha256": "9a0ff002897762f7b34addbd3db21062c21d794197024d5fc8156325374348be",
-                  "bytes": 27763191,
+                  "version": "b13666",
+                  "filename": "llama-b13666-bin-win-cpu-x64.zip",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13666/llama-b13666-bin-win-cpu-x64.zip",
+                  "sha256": "7f37f17c0c78190e7a4218defa0074f942daa6b7708e2deacf2f7d759dbe3efb",
+                  "bytes": 27763079,
                   "tier2_mirror": true
                 }
               ]
@@ -1132,14 +1132,14 @@
       "releases": [
         {
           "track": "strata",
-          "id": "strata-v0.2.40",
-          "version": "v0.2.40",
-          "revision": "v0.2.40",
+          "id": "strata-v0.2.41",
+          "version": "v0.2.41",
+          "revision": "v0.2.41",
           "distribution": "Niko1221",
           "channel": "stable",
           "recommended": true,
-          "release_url": "https://github.com/Niko1221/Strata/releases/tag/v0.2.40",
-          "feed_base_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.40",
+          "release_url": "https://github.com/Niko1221/Strata/releases/tag/v0.2.41",
+          "feed_base_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41",
           "min_inferyard_version": "0.0.1",
           "upstream": {
             "kind": "github_release",
@@ -1148,7 +1148,7 @@
           },
           "verification": {
             "status": "verified",
-            "verified_at": "2026-12-23T04:50:50Z",
+            "verified_at": "2026-12-23T20:38:51Z",
             "required_targets": [
               "darwin/arm64"
             ],
@@ -1164,11 +1164,11 @@
                 "arch": "arm64",
                 "gpu": "Apple Silicon Metal",
                 "model": "local-strata-fixture",
-                "artifact_sha256": "c77be6608f26c6378c0c3e46d376bbc68e08eb54eeed5a753733c93a64c70dd5",
-                "tok_per_sec": 66.0,
-                "elapsed_s": 29.771,
-                "tested_at": "2026-12-23T04:48:03Z",
-                "runner": "gha-51249940696",
+                "artifact_sha256": "310d33c79d46d0215c77169ff301e255fc6ea81ce05d4952e5992903e424d80c",
+                "tok_per_sec": 66.2,
+                "elapsed_s": 82.256,
+                "tested_at": "2026-12-23T20:29:37Z",
+                "runner": "gha-51430511480",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -1187,20 +1187,20 @@
               "backend": "metal",
               "acquire_mode": "managed_setup",
               "auto_install": true,
-              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.40/strata-feed.json",
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-feed.json",
               "artifacts": [
                 {
                   "id": "engine-strata-darwin-arm64",
                   "family": "strata",
-                  "release_id": "strata-v0.2.40",
+                  "release_id": "strata-v0.2.41",
                   "platform": "darwin/arm64",
                   "role": "engine",
                   "label": "Strata Terminal",
-                  "version": "v0.2.40",
-                  "filename": "strata-control-0.1.92-macos-arm64.tar.gz",
-                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.40/strata-control-0.1.92-macos-arm64.tar.gz",
-                  "sha256": "c77be6608f26c6378c0c3e46d376bbc68e08eb54eeed5a753733c93a64c70dd5",
-                  "bytes": 44283726,
+                  "version": "v0.2.41",
+                  "filename": "strata-control-0.1.93-macos-arm64.tar.gz",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-control-0.1.93-macos-arm64.tar.gz",
+                  "sha256": "310d33c79d46d0215c77169ff301e255fc6ea81ce05d4952e5992903e424d80c",
+                  "bytes": 44342471,
                   "tier2_mirror": true
                 }
               ]
@@ -1212,20 +1212,20 @@
               "backend": "cuda",
               "acquire_mode": "managed_setup",
               "auto_install": true,
-              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.40/strata-feed.json",
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-feed.json",
               "artifacts": [
                 {
                   "id": "engine-strata-linux-amd64",
                   "family": "strata",
-                  "release_id": "strata-v0.2.40",
+                  "release_id": "strata-v0.2.41",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "Strata Terminal",
-                  "version": "v0.2.40",
-                  "filename": "strata-control-0.1.92-linux-x86_64.tar.gz",
-                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.40/strata-control-0.1.92-linux-x86_64.tar.gz",
-                  "sha256": "bf4d707dd44727da0789d29b1146a1c6cbb96d2cb8ae969b940d916c6e0277c5",
-                  "bytes": 97113663,
+                  "version": "v0.2.41",
+                  "filename": "strata-control-0.1.93-linux-x86_64.tar.gz",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-control-0.1.93-linux-x86_64.tar.gz",
+                  "sha256": "eb37a1659b203476f105cb4e023d47969affa92e31d10fe1b9c85b37beecaf59",
+                  "bytes": 97170233,
                   "tier2_mirror": true
                 }
               ]
@@ -1237,20 +1237,20 @@
               "backend": "cuda",
               "acquire_mode": "managed_setup",
               "auto_install": true,
-              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.40/strata-feed.json",
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-feed.json",
               "artifacts": [
                 {
                   "id": "engine-strata-windows-amd64",
                   "family": "strata",
-                  "release_id": "strata-v0.2.40",
+                  "release_id": "strata-v0.2.41",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "Strata Terminal",
-                  "version": "v0.2.40",
-                  "filename": "strata-control-0.1.92-windows-x86_64.zip",
-                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.40/strata-control-0.1.92-windows-x86_64.zip",
-                  "sha256": "2e32eba634c24df6b058022f2693489569bd74461e1c0f1db8ea35aa9cb2abf7",
-                  "bytes": 64121522,
+                  "version": "v0.2.41",
+                  "filename": "strata-control-0.1.93-windows-x86_64.zip",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-control-0.1.93-windows-x86_64.zip",
+                  "sha256": "837af644822d3b7ce0fd92d50ce27867bf37b4dcb275dc14329c38dbe2f618e2",
+                  "bytes": 65514340,
                   "tier2_mirror": true
                 }
               ]
