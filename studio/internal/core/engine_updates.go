@@ -611,6 +611,22 @@ func matchLlamaReleaseAsset(assets []remoteReleaseAsset, platform string, wantCU
 	}
 	return remoteReleaseAsset{}, false
 }
+func matchSplashReleaseAsset(assets []remoteReleaseAsset, platform string) (remoteReleaseAsset, bool) {
+	if platform != "darwin/arm64" {
+		return remoteReleaseAsset{}, false
+	}
+	var first remoteReleaseAsset
+	for _, a := range assets {
+		l := strings.ToLower(strings.TrimSpace(a.Name))
+		if isEngineArchive(l) && strings.Contains(l, "splash") && strings.Contains(l, "arm64") && strings.Contains(l, "macos") {
+			if strings.HasSuffix(l, ".tar.gz") || strings.HasSuffix(l, ".tgz") {
+				return a, true
+			}
+			first = cmp.Or(first, a)
+		}
+	}
+	return first, first.Name != ""
+}
 func resolveEngineExecutablePath(e registryEntry) string {
 	if decl, ok := readInstallationDecl(e.installation); e.installation != "" && ok && strings.TrimSpace(decl.Executable) != "" {
 		return filepath.Clean(strings.TrimSpace(decl.Executable))
@@ -742,6 +758,12 @@ func (s *Service) extractInstalledVersion(ctx context.Context, e registryEntry, 
 			if r, ok := readManagedEngineReceipt(dir); ok && strings.TrimSpace(r.Version) != "" {
 				return strings.TrimSpace(r.Version)
 			}
+			var rj struct {
+				Version string `json:"version"`
+			}
+			if readJSONFile(filepath.Join(dir, "release.json"), &rj) && strings.TrimSpace(rj.Version) != "" {
+				return strings.TrimSpace(rj.Version)
+			}
 		}
 	}
 	if rdoc := map[string]any(nil); e.receipt != "" && readJSONFile(e.receipt, &rdoc) && strings.TrimSpace(str(text(rdoc["engine_release"]))) != "" {
@@ -754,7 +776,9 @@ func (s *Service) extractInstalledVersion(ctx context.Context, e registryEntry, 
 	}
 	bp := resolveEngineExecutablePath(e)
 	info, err := os.Stat(bp)
-	if (fam != "llama-cpp" && fam != "omlx") || bp == "" || err != nil || (fam == "omlx" && strings.HasPrefix(strings.ToLower(filepath.Base(bp)), "python")) {
+	updSpec, hasUpdSpec := engine.UpdateSpecOf(fam)
+	canProbeBinary := (hasUpdSpec && updSpec.Strategy == engine.UpdateStrategyDirectBinary) || fam == "omlx"
+	if !canProbeBinary || bp == "" || err != nil || (fam == "omlx" && strings.HasPrefix(strings.ToLower(filepath.Base(bp)), "python")) {
 		return ""
 	}
 	fp := fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
@@ -770,9 +794,12 @@ func (s *Service) extractInstalledVersion(ctx context.Context, e registryEntry, 
 	defer cancel()
 	raw, _ := exec.CommandContext(pctx, bp, "--version").CombinedOutput()
 	ver := ""
-	if fam == "llama-cpp" {
+	switch fam {
+	case "llama-cpp":
 		ver = version.ParseLlamaServerVersionOutput(string(raw))
-	} else {
+	case "splash":
+		ver, _ = engines.ParseSplashVersion(string(raw))
+	default:
 		for line := range strings.SplitSeq(string(raw), "\n") {
 			for _, f := range strings.Fields(pickStr(!strings.Contains(strings.ToLower(line), "python"), line, "")) {
 				if _, ok := version.ParseSemverVersion(strings.Trim(f, "(),;:")); ver == "" && ok {
@@ -922,11 +949,12 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 			bp := resolveEngineExecutablePath(entry)
 			res, _ := filepath.EvalSymlinks(bp)
 			p1, p2 := filepath.ToSlash(strings.ToLower(filepath.Clean(bp))), pickStr(res != "", filepath.ToSlash(strings.ToLower(filepath.Clean(res))), "")
-			isHB = bp != "" && (strings.HasPrefix(p1, "/opt/homebrew/") || strings.HasPrefix(p2, "/opt/homebrew/") || containsAnySub(p1+"\x00"+p2, "/cellar/llama.cpp/", "/homebrew/cellar/"))
+			isHB = bp != "" && (strings.HasPrefix(p1, "/opt/homebrew/") || strings.HasPrefix(p2, "/opt/homebrew/") || containsAnySub(p1+"\x00"+p2, "/cellar/llama.cpp/", "/cellar/splash/", "/homebrew/cellar/"))
 		}
 		if remVer := strings.TrimSpace(rem.Version); hasRem && remVer != "" && !(in.platform == "darwin/arm64" && len(rem.WheelURLs) == 0 && (famID == "vllm" || (famID == "omlx" && !isHB))) {
 			llamaAsset, hasLlama := matchLlamaReleaseAsset(rem.Assets, in.platform, wantCUDA)
-			if ci := slices.IndexFunc(cands, func(c string) bool { _, ok := version.CompareEngineVersions(c, remVer); return c != "" && ok }); (famID != "llama-cpp" || hasLlama || isHB) && ci >= 0 {
+			splashAsset, hasSplash := matchSplashReleaseAsset(rem.Assets, in.platform)
+			if ci := slices.IndexFunc(cands, func(c string) bool { _, ok := version.CompareEngineVersions(c, remVer); return c != "" && ok }); (famID != "llama-cpp" || hasLlama || isHB) && (famID != "splash" || hasSplash || isHB) && ci >= 0 {
 				cmpVal, _ := version.CompareEngineVersions(cands[ci], remVer)
 				if rc, rcOK := version.CompareEngineVersions(info.LatestVersion, remVer); !matchedCat || (info.LatestVersion != "" && rcOK && rc <= 0) {
 					info.InstalledVersion, info.LatestVersion, info.HasUpdate, info.Source, info.ReleaseID, info.ReleaseURL, info.Distribution = cands[ci], remVer, cmpVal < 0, cmp.Or(strings.TrimSpace(rem.Source), "remote"), strings.TrimSpace(rem.ReleaseID), cmp.Or(strings.TrimSpace(rem.ReleaseURL), info.ReleaseURL), cmp.Or(strings.TrimSpace(rem.Distribution), info.Distribution)
@@ -943,6 +971,8 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 					}
 					if famID == "llama-cpp" {
 						info.DownloadURL, info.AssetName, info.AssetBytes, info.ArchiveSHA256 = llamaAsset.URL, llamaAsset.Name, llamaAsset.Bytes, llamaAsset.SHA256
+					} else if famID == "splash" && hasSplash {
+						info.DownloadURL, info.AssetName, info.AssetBytes, info.ArchiveSHA256 = splashAsset.URL, splashAsset.Name, splashAsset.Bytes, splashAsset.SHA256
 					} else if dl := strings.TrimSpace(rem.DownloadURL); famID == "polystrata" && dl != "" && (info.ReleaseID == "" || info.Source == verifiedFeedSource) {
 						pb, ok := matchPolystrataPrebuiltAsset(rem.Assets, in.platform, installedBackend)
 						info.DownloadURL, info.PrebuiltURL, info.PrebuiltSHA256, info.AssetName, info.AssetBytes = dl, pickStr(ok, pb.URL, ""), pickStr(ok, pb.SHA256, ""), pickStr(ok, pb.Name, filepath.Base(dl)), pick(ok, pb.Bytes, int64(0))
@@ -960,9 +990,12 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 		info.HasUpdate, info.ReleaseVersion = info.HasUpdate || (len(info.MissingComponents) > 0 && venvReady), info.LatestVersion
 		if info.HasUpdate && !info.LatestInstalled {
 			info.Action = EngineUpdateActionDrawer
-			if isHB && (famID == "llama-cpp" || famID == "omlx") {
-				info.HintCommand = "brew upgrade " + pickStr(famID == "llama-cpp", "llama.cpp", "omlx")
+			updSpec, hasUpdSpec := engine.UpdateSpecOf(famID)
+			if isHB && (famID == "llama-cpp" || famID == "omlx" || famID == "splash") {
+				info.HintCommand = "brew upgrade " + map[string]string{"llama-cpp": "llama.cpp", "omlx": "omlx", "splash": "splash"}[famID]
 			} else if ce, ok := CatalogEntryByURL(info.DownloadURL); famID == "llama-cpp" && strings.TrimSpace(info.DownloadURL) != "" && (in.platform != "windows/amd64" || (ok && strings.TrimSpace(ce.Profile) != "")) {
+				info.Action = EngineUpdateActionDownload
+			} else if famID != "llama-cpp" && hasUpdSpec && updSpec.Strategy == engine.UpdateStrategyDirectBinary && slices.Contains(updSpec.UpgradePlatforms, in.platform) && strings.TrimSpace(info.DownloadURL) != "" {
 				info.Action = EngineUpdateActionDownload
 			} else if !in.remoteNode && strings.TrimSpace(info.DownloadURL) != "" && ((famID == "polystrata" && strings.TrimSpace(info.PrebuiltURL) != "" && isHex64(info.PrebuiltSHA256)) || (famID == "strata" && isHex64(info.ArchiveSHA256))) {
 				info.Action = EngineUpdateActionManaged
@@ -1095,6 +1128,10 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 			return DownloadTask{}, engineUpdateManualRequiredErr()
 		}
 		s.mu.Lock()
+		if spec, okSpec := engine.UpdateSpecOf(info.Family); okSpec && spec.RequiresInUseGuard && hasEntry && s.isEngineActiveLocked(name, entry) {
+			s.mu.Unlock()
+			return DownloadTask{}, errWithMsg("engine_in_use", l10n.TR("core.engine_update.err.engine_in_use"))
+		}
 		for _, d := range s.downloads {
 			if d.Task.Kind == "engine" && d.Task.State == "downloading" && d.Task.SourceUrl == info.DownloadURL {
 				snap := clone(d.Task)
@@ -1124,7 +1161,8 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 				}
 			}
 		}
-		return s.createEngineDownloadTask(info.DownloadURL, "", sanitizeEngineUpdateOutName(pickStr(strings.EqualFold(info.Distribution, "PrismML"), "llama-cpp-prism", "llama-cpp"), info.LatestVersion), fmt.Sprintf("%s · %s", title, info.LatestVersion), info.AssetBytes, info.ArchiveSHA256, replaced)
+		outPrefix := pickStr(info.Family == "llama-cpp", pickStr(strings.EqualFold(info.Distribution, "PrismML"), "llama-cpp-prism", "llama-cpp"), cmp.Or(info.Family, "llama-cpp"))
+		return s.createEngineDownloadTask(info.DownloadURL, "", sanitizeEngineUpdateOutName(outPrefix, info.LatestVersion), fmt.Sprintf("%s · %s", title, info.LatestVersion), info.AssetBytes, info.ArchiveSHA256, replaced)
 	case EngineUpdateActionManaged:
 		spec, okSpec := engine.UpdateSpecOf(info.Family)
 		if strings.TrimSpace(info.DownloadURL) == "" || !okSpec || spec.Strategy != engine.UpdateStrategyManagedSetup || (info.Family == "strata" && !isHex64(info.ArchiveSHA256)) || (info.Family == "polystrata" && strings.TrimSpace(info.PrebuiltURL) == "") {

@@ -1,4 +1,4 @@
-"""Integration test specifications and launch builders for all 7 InferYard engine families."""
+"""Integration test specifications and launch builders for all InferYard engine families."""
 
 from __future__ import annotations
 
@@ -64,10 +64,14 @@ def _model_cache_lock(key: str) -> threading.Lock:
             _MODEL_LOCKS[key] = lock
         return lock
 _HEALTH_PATHS: tuple[str, ...] = ("/health", "/v1/models")
+_SPLASH_HEALTH_PATHS: tuple[str, ...] = ("/ready", "/health", "/v1/models")
 
 
 def _resolve_model_spec(family: str, driver: DriverManifest) -> tuple[str, str, str, bool, bool]:
     """Derive test fixture model_id, model_kind, env_var, cleanup_large, supports_vlm from DriverManifest."""
+    if family == "splash":
+        return "local-splash-fixture", "splash", "INFERYARD_GATE_SPLASH_MODEL", False, False
+
     primary = driver.primary_format
     has_mlx_vlm = "mlx-vlm" in driver.companion_packages
     env_slug = "GGUF" if primary == "gguf" else ("MLX" if has_mlx_vlm else family.upper().replace("-", "_"))
@@ -148,12 +152,13 @@ def plan_track_runs(
         if driver is None:
             raise ValueError(f"unsupported engine family: {rel.family!r}")
         model_id, model_kind, env_var, cleanup_large, supports_vlm = _resolve_model_spec(rel.family, driver)
+        health_paths = _SPLASH_HEALTH_PATHS if rel.family == "splash" else _HEALTH_PATHS
         for target, build in matched:
             plans.append(
                 EnginePlan(
                     track=rel.track, family=rel.family, version=rel.version, target=target,
                     build=build, release=rel, model_id=model_id, model_kind=model_kind,
-                    model_env_var=env_var, health_paths=_HEALTH_PATHS,
+                    model_env_var=env_var, health_paths=health_paths,
                     cleanup_large_extract=cleanup_large, supports_vlm_check=supports_vlm,
                     driver=driver,
                 )
@@ -304,6 +309,22 @@ def resolve_model_fixture(
             f"to a compatible strata-*.json config or supported MoE GGUF (or place it under --cache-dir/{plan.family}/)"
         )
 
+    if plan.model_kind == "splash":
+        fam_cache = cache_dir / "splash"
+        if fam_cache.is_dir():
+            for gguf in sorted(fam_cache.rglob("*.gguf")):
+                if gguf.is_file():
+                    return gguf
+            for cfg in sorted(fam_cache.rglob("config.json")):
+                if cfg.is_file():
+                    return cfg.parent
+        raise FileNotFoundError(
+            "splash requires a model fixture: set INFERYARD_GATE_SPLASH_MODEL "
+            "to a compatible GGUF file or MLX directory (optionally set "
+            "INFERYARD_GATE_SPLASH_DRAFT_MODEL for a DFlash2 draft model, "
+            "or place a .gguf / MLX directory under --cache-dir/splash/)"
+        )
+
     if plan.model_kind == "ninfer":
         for nf in sorted(cache_dir.rglob("*.ninfer")):
             if nf.is_file():
@@ -399,6 +420,19 @@ def build_launch_spec(
         runtime_cfg = model_path if model_path.suffix.lower() == ".json" else _write_strata_gguf_config(model_path, work_dir, plan.build.backend)
         argv = (str(executable), str(_find_strata_server_script(engine_dir)), "--engine", "strata", "--config", str(runtime_cfg), *host_args)
         return LaunchSpec(argv, engine_dir, extra_env, served, runtime_cfg)
+
+    if plan.family == "splash":
+        extra_env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"})
+        args = [
+            str(executable), "serve", "--model", "local/splash-gate", "--model-dir", str(model_path),
+            "--served-model-name", served, "--announce-served-name",
+            "--max-context", "2048", "--max-concurrent-requests", "1", "--no-webui",
+        ]
+        if draft_raw := os.environ.get("INFERYARD_GATE_SPLASH_DRAFT_MODEL", "").strip():
+            draft_val = str(Path(draft_raw).expanduser()) if draft_raw.startswith("~") else draft_raw
+            args.extend(["--draft-model", draft_val])
+        args.extend(host_args)
+        return LaunchSpec(tuple(args), engine_dir, extra_env, served, model_path)
 
     if plan.family == "ninfer":
         argv = (str(executable), str(model_path), "--max-context", "2048", "--model-id", served, "--kv-dtype", "int8", *host_args)

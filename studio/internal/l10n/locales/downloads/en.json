@@ -42,6 +42,8 @@
   "downloads.engine_drawer.install_version_label": "Install This Version · {id}",
   "downloads.engine_drawer.open_link_label": "Open Link · {buildId} · {index}",
   "downloads.engine_drawer.open_release_page": "Open Release Page",
+  "downloads.engine_drawer.hardware_badge": "Requires {requirement}",
+  "downloads.engine_drawer.hardware_mismatch": "This device does not meet this engine's requirement ({requirement}) and cannot run it directly.",
   "downloads.engine_drawer.platform_mismatch": "The selected platform differs from this device ({platform}) and cannot run directly here.",
   "downloads.engine_drawer.register_local_label": "Register Local Engine · {id}",
   "downloads.engine_drawer.release_recommended": "{label} · Recommended",

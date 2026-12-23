@@ -246,7 +246,10 @@ def _run_engine_contract_once(
                     start_new_session=(platform.system() != "Windows"), creationflags=creationflags,
                 )
             base_url = f"http://127.0.0.1:{port}"
-            served_model = poll_server_ready(base_url, server_proc, log_path, options.health_timeout_s, launch.served_model)
+            served_model = poll_server_ready(
+                base_url, server_proc, log_path, options.health_timeout_s, launch.served_model,
+                health_paths=plan.health_paths,
+            )
             stages.append(StageOutcome("start_health", STATUS_PASS, time.perf_counter() - t0, f"healthy on {base_url}", {"port": port, "served_model": served_model}))
         except _STAGE_ERRORS as exc:
             clean_msg = redact_text(str(exc))

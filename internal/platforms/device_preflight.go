@@ -424,6 +424,29 @@ func NVIDIAGPUSummary(dev map[string]any, vram *int64) map[string]any {
 	}
 	return out
 }
+// CheckEngineHardwareSupport evaluates engine HardwareSpec requirements (Apple Silicon,
+// minimum macOS version, minimum Apple Silicon generation) against a hardware snapshot map.
+func CheckEngineHardwareSupport(family string, hardware map[string]any) (string, bool) {
+	hwSpec, ok := engine.HardwareOf(family)
+	if !ok {
+		return "", true
+	}
+	if hwSpec.AppleSiliconOnly {
+		if asString(hardware["platform"]) != "Darwin" || hardware["apple_silicon"] != true {
+			return "apple_silicon_required", false
+		}
+		gpu := AppleMetalGPUSummary(hardware)
+		if gpu == nil {
+			return "metal_not_supported", false
+		}
+		chipBrand := firstNonBlankText(hardware["cpu_model"], gpu["name"])
+		if reason, _ := hwSpec.DarwinHardwareIncompatReason(asString(hardware["os_version"]), chipBrand, false); reason != "" {
+			return reason, false
+		}
+	}
+	return "", true
+}
+
 func AppleMetalGPUSummary(hardware map[string]any) map[string]any {
 	if asString(hardware["platform"]) != "Darwin" || hardware["apple_silicon"] != true {
 		return nil
@@ -708,6 +731,13 @@ func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]an
 				}
 			case caps.DirectoryModel:
 				if v.Fit.Backend == "metal" && !metalReady {
+					continue
+				}
+			case hwSpec.AppleSiliconOnly:
+				if v.Fit.Backend == "metal" && !metalReady {
+					continue
+				}
+				if _, ok := CheckEngineHardwareSupport(v.Engine, hardware); !ok {
 					continue
 				}
 			case hwSpec.MinVRAMMiB > 0:

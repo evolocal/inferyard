@@ -728,6 +728,10 @@ func scanAllEngineRoots(ctx context.Context, rawRoots []string, includeMeta bool
 				if !EngineBinaryNames[strings.ToLower(ent.Name())] {
 					continue
 				}
+				if strings.EqualFold(filepath.Base(w.currentDir), "engine") &&
+					fileio.IsRegularFile(filepath.Join(filepath.Dir(w.currentDir), "install", "launcher.py")) {
+					continue
+				}
 				entryPath := evidence.JoinRaw(w.currentDir, ent.Name())
 				resolved, okR := resolveControlledFile(entryPath, allowed)
 				st, okX := isRegExec(resolved)

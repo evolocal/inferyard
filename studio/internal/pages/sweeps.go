@@ -100,6 +100,7 @@ var (
 		core.SweepAxisContextSize: {"2048, 6144", ""}, core.RunParamGPULayers: {"24, 48", "-1 0 16 32 64"}, core.RunParamThreads: {"1, 2", ""}, core.RunParamFlashAttn: {"", "on off"}, core.RunParamKVCacheType: {"", "f16 q8_0 q4_0"}, core.RunParamBatchSize: {"256, 8192", "512 1024 2048 4096"},
 		core.RunParamUBatchSize: {"128, 2048", "256 512 1024"}, core.RunParamSpecDraftMax: {"6, 12", "1 2 4 8"}, core.RunParamGPUMemoryUtil: {"0.75, 0.80", ""}, core.RunParamKVCacheDtype: {"", "auto fp8 fp8_e4m3 fp8_e5m2"}, core.RunParamMLXKVBits: {"", "off 8 4"}, core.RunParamMLXKVGroupSize: {"32, 64", "32 64 128"},
 		core.RunParamMLXQuantizedKVStart: {"0, 1024", "0 512 1024 2048"}, core.RunParamMLXPrefillStepSize: {"512, 2048", "512 1024 2048 4096"}, core.RunParamMLXMaxKVSize: {"4096, 16384", "4096 8192 16384"}, core.RunParamOMLXMemGuard: {"", "safe balanced aggressive"}, core.RunParamOMLXMaxConc: {"2, 6", "1 4 8 16"},
+		core.RunParamSplashKVFormat: {"", "int8 bf16 nvfp4 q4_gs32_zpf16"}, core.RunParamSplashWeights: {"", "original auto"}, core.RunParamSplashActivations: {"", "auto bf16"}, core.RunParamSplashMaxConc: {"2, 6", "1 2 4 8 16"},
 	}
 	swpTime   = func(x string) time.Time { t, _ := time.Parse(time.RFC3339Nano, swpTrim(x)); return t }
 	swpNodeID = func(raw string) string { return cmp.Or(swpTrim(raw), core.LocalNodeID) }

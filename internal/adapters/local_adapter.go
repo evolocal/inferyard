@@ -251,7 +251,13 @@ func (a *LocalEngineAdapter) readQueueSample(ctx context.Context, family string,
 			return promPath, &body, nil, nil
 		}
 		fb := proto.Queue.StatusFallback
-		obs, err := recordSanitizedStatus(fb, a.InspectEndpoint(ctx, fb, deadline), signals, SanitizePolystrataStatus, "polystrata_status_invalid")
+		sanitize := SanitizeStatusQueueSnapshot
+		invalidReason := "local_status_invalid"
+		if IsStrataFamily(family) {
+			sanitize = SanitizePolystrataStatus
+			invalidReason = "polystrata_status_invalid"
+		}
+		obs, err := recordSanitizedStatus(fb, a.InspectEndpoint(ctx, fb, deadline), signals, sanitize, invalidReason)
 		return fb, nil, obs, err
 	}
 	body, err := recordLocalBody(promPath, a.InspectEndpoint(ctx, promPath, deadline), signals)
@@ -369,7 +375,13 @@ func (a *LocalEngineAdapter) Discover(ctx context.Context, cfg map[string]any) (
 	case IsStrataFamily(family):
 		props, err = a.discoverStrata(ctx, cfg, deadline, matrix)
 	default:
-		props, err = a.discoverStandard(ctx, cfg, deadline, matrix)
+		var expPID *int64
+		if proto.VersionPath == "/status" {
+			if pid, ok := asStrictInt64(boundSvc["pid"]); ok {
+				expPID = &pid
+			}
+		}
+		props, err = a.discoverStandard(ctx, cfg, deadline, matrix, expPID)
 	}
 	if err != nil {
 		return nil, wrapDiscoveryErr(err)
@@ -517,7 +529,7 @@ func (a *LocalEngineAdapter) discoverStrata(ctx context.Context, cfg map[string]
 	return props, nil
 }
 
-func (a *LocalEngineAdapter) discoverStandard(ctx context.Context, cfg map[string]any, deadline time.Time, matrix map[string]any) (map[string]any, error) {
+func (a *LocalEngineAdapter) discoverStandard(ctx context.Context, cfg map[string]any, deadline time.Time, matrix map[string]any, expectedPID *int64) (map[string]any, error) {
 	eng, _ := asMap(cfg["engine"])
 	family, served := stringVal(eng["family"]), stringVal(eng["served_model"])
 	verPath := localVersionPath(family)
@@ -533,7 +545,7 @@ func (a *LocalEngineAdapter) discoverStandard(ctx context.Context, cfg map[strin
 	if err != nil {
 		return nil, err
 	}
-	props, err := ValidateLocalService(family, verPayload, cfg, nil, nil)
+	props, err := ValidateLocalService(family, verPayload, cfg, nil, expectedPID)
 	if err != nil {
 		return nil, err
 	}

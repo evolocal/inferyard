@@ -307,6 +307,8 @@ type DriverManifest struct {
 	MinVRAMMiB             int                 `json:"min_vram_mib,omitempty"`
 	SupportedGPUSeries     []string            `json:"supported_gpu_series,omitempty"`
 	AppleSiliconOnly       bool                `json:"apple_silicon_only,omitempty"`
+	MinMacOSVersion        string              `json:"min_macos_version,omitempty"`
+	MinAppleSiliconGen     int                 `json:"min_apple_silicon_gen,omitempty"`
 	SupportsAppleMetalVenv bool                `json:"supports_apple_metal_venv,omitempty"`
 }
 
@@ -353,6 +355,8 @@ func ExportManifest() []DriverManifest {
 			MinVRAMMiB:             hw.MinVRAMMiB,
 			SupportedGPUSeries:     hw.SupportedGPUSeries,
 			AppleSiliconOnly:       hw.AppleSiliconOnly,
+			MinMacOSVersion:        hw.MinMacOSVersion,
+			MinAppleSiliconGen:     hw.MinAppleSiliconGen,
 			SupportsAppleMetalVenv: hw.SupportsAppleMetalVenv,
 		})
 	}

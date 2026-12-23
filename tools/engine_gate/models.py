@@ -70,6 +70,8 @@ class DriverManifest:
     supported_gpu_series: tuple[str, ...] = ()
     apple_silicon_only: bool = False
     supports_apple_metal_venv: bool = False
+    min_macos_version: str = ""
+    min_apple_silicon_gen: int = 0
 
     def rtx_series_set(self) -> frozenset[str]:
         """Return normalized RTX series tokens (e.g. {'20', '30', '40', '50'}) from supported_gpu_series."""
@@ -142,6 +144,8 @@ class DriverManifest:
             supported_gpu_series=_str_tuple("supported_gpu_series"),
             apple_silicon_only=_bool("apple_silicon_only"),
             supports_apple_metal_venv=_bool("supports_apple_metal_venv"),
+            min_macos_version=_str("min_macos_version"),
+            min_apple_silicon_gen=_int("min_apple_silicon_gen"),
         )
 
 
@@ -479,6 +483,8 @@ class HostCapabilities:
     rtx_series: str
     host_busy_reason: str | None = None
     runner_name: str = ""
+    macos_version: str = ""
+    apple_silicon_gen: int = 0
 
     def gpu_summary(self) -> str:
         if self.has_metal:

@@ -3,6 +3,8 @@ package evidence
 import (
 	"slices"
 	"strings"
+
+	"inferyard/internal/contracts/timing"
 )
 
 var (
@@ -14,7 +16,6 @@ var (
 	validPhases          = []string{"probe", "warmup", "baseline", "formal", "scoring", "residual", "finalizing"}
 	validExecStates      = []string{"completed", "failed", "cancelled", "invalid"}
 	validDurationReasons = []string{"duration_elapsed", "request_limit_reached", "drain_deadline_exceeded", "interrupted"}
-	validTimingDefs      = []string{"prism.adfffbe41.timings.v1", "llama_cpp.server.timings.v1", "strata.server.timings.v1", "omlx.server.timings.v1"}
 	validScoreCategories = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "performance", "svg", "os_windows", "os_linux", "os_macos"}
 	validScoreQuality    = []string{"pass", "fail", "unscorable", "not_applicable"}
 	eventBaseKeys        = []string{"schema_version", "experiment_id", "trial_id", "run_id", "seq", "phase", "request_id", "monotonic_ns", "clock_id", "utc", "event_type", "data"}
@@ -92,7 +93,7 @@ func validateEventDocumentWithTrustedIDs(event map[string]any, trustedIDs bool) 
 		ch := strAt(data, "channel")
 		valid = len(data) == 2 && isPos(data["index"]) && (ch == "content" || ch == "reasoning")
 	case "engine_timings":
-		valid = isBool(data["final"]) && isBool(data["speculative"]) && slices.Contains(validTimingDefs, strAt(data, "definition"))
+		valid = isBool(data["final"]) && isBool(data["speculative"]) && slices.Contains(timing.Definitions, strAt(data, "definition"))
 	case "score":
 		sv, svOk := asInt64(data["schema_version"])
 		cat, qs := strAt(data, "category"), strAt(data, "quality_state")

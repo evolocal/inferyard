@@ -120,3 +120,58 @@ func TestValidateLabManifestBoundsAndSchemaParity(t *testing.T) {
 		t.Fatal("lab ninfer above 64GiB should fail")
 	}
 }
+
+func TestSplashHardwareOSGateAndRuntimeConfig(t *testing.T) {
+	// Hardware / OS platform gate tests.
+	for _, tc := range []struct {
+		sys, arch, osVer, cpuBrand, wantCode string
+	}{
+		{"Linux", "x64", "", "", "local_engine_requires_darwin_arm64"},
+		{"Windows", "x64", "", "", "local_engine_requires_darwin_arm64"},
+		{"Darwin", "arm64", "26.4", "Apple M1 Max", "local_engine_apple_silicon_gen_unsupported"},
+		{"Darwin", "arm64", "26.4", "Apple M2 Ultra", "local_engine_apple_silicon_gen_unsupported"},
+		{"Darwin", "arm64", "26.3", "Apple M3", "local_engine_macos_version_unsupported"},
+		{"Darwin", "arm64", "15.4", "Apple M4 Pro", "local_engine_macos_version_unsupported"},
+		{"Darwin", "arm64", "26.4", "Apple M3", ""},
+		{"Darwin", "arm64", "27.2.1", "Apple M5 Pro", ""},
+	} {
+		_, _, err := checkFamilyPlatformWithHost("splash", tc.sys, tc.arch, tc.osVer, tc.cpuBrand)
+		var pf *evidence.PreflightError
+		if tc.wantCode == "" {
+			if err != nil {
+				t.Fatalf("checkFamilyPlatformWithHost(splash, %q, %q, %q, %q) unexpected err: %v",
+					tc.sys, tc.arch, tc.osVer, tc.cpuBrand, err)
+			}
+		} else if !errors.As(err, &pf) || pf.Code != tc.wantCode {
+			t.Fatalf("checkFamilyPlatformWithHost(splash, %q, %q, %q, %q) err=%v, want %q",
+				tc.sys, tc.arch, tc.osVer, tc.cpuBrand, err, tc.wantCode)
+		}
+	}
+
+	// Runtime config validation: splash + metal + directory AND splash + metal + gguf are both valid.
+	splashDirCfg := sampleLocalDirectoryConfig("splash", "metal")
+	splashDirCfg["engine"].(map[string]any)["startup_args"] = []any{"serve", "--model", "local/qwen", "--model-dir", "/tmp/model", "--max-context", "8192"}
+	if err := ValidateRuntimeConfig(splashDirCfg); err != nil {
+		t.Fatalf("splash/metal/directory failed: %v", err)
+	}
+
+	splashGGUFCfg := sampleLocalDirectoryConfig("splash", "metal")
+	splashGGUFCfg["model"].(map[string]any)["kind"] = "gguf"
+	splashGGUFCfg["model"].(map[string]any)["local_path"] = "/tmp/model.gguf"
+	splashGGUFCfg["model"].(map[string]any)["packing"] = "single_file"
+	splashGGUFCfg["engine"].(map[string]any)["startup_args"] = []any{"serve", "--model", "local/qwen", "--model-dir", "/tmp/model.gguf", "--max-context", "8192"}
+	if err := ValidateRuntimeConfig(splashGGUFCfg); err != nil {
+		t.Fatalf("splash/metal/gguf failed: %v", err)
+	}
+
+	// Non-metal backend and unsupported model kind must be rejected.
+	var ce *evidence.ContractError
+	if err := ValidateRuntimeConfig(sampleLocalDirectoryConfig("splash", "cuda")); !errors.As(err, &ce) || ce.Field != "config.engine.backend" {
+		t.Fatalf("splash/cuda err = %v, want config.engine.backend ContractError", err)
+	}
+	badKind := sampleLocalDirectoryConfig("splash", "metal")
+	badKind["model"].(map[string]any)["kind"] = "ninfer"
+	if err := ValidateRuntimeConfig(badKind); err == nil {
+		t.Fatal("splash/metal/ninfer should fail schema validation")
+	}
+}

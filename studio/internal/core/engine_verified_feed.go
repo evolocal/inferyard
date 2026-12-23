@@ -232,6 +232,9 @@ func verifiedCatalogToRemoteReleases(cat *enginecatalog.VerifiedCatalog, platfor
 	if _, rel, ok := cat.Track("ninfer"); ok && compat(rel) {
 		out["ninfer"] = mkRel("ninfer", "ninfer", "KVMem", rel, "", nil, nil, primaryBuildAssets(rel))
 	}
+	if _, rel, ok := cat.Track("splash"); ok && compat(rel) {
+		out["splash"] = mkRel("splash", "splash", "incoai", rel, "", nil, nil, primaryBuildAssets(rel))
+	}
 	return out
 }
 

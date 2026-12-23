@@ -17,6 +17,7 @@ import (
 
 	"inferyard/internal/config"
 	embeddeddata "inferyard/internal/embedded/data"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
 	"inferyard/internal/redaction"
@@ -130,6 +131,28 @@ func verifyLegacy(ctx context.Context, opts CheckOptions, env legacyEnv) (*Engin
 		enginePath, err := inputFile(opts.EnginePath, true)
 		if err != nil {
 			return nil, err
+		}
+		fam, okFam := engine.InferFamilyFromBinary(opts.EnginePath)
+		if !okFam {
+			fam, okFam = engine.InferFamilyFromBinary(enginePath)
+		}
+		if okFam {
+			if hw, okHW := engine.HardwareOf(fam); okHW && hw.AppleSiliconOnly {
+				ver, err := queryVersion(ctx, enginePath, splashVersionRe, env)
+				if err != nil {
+					return nil, err
+				}
+				relVer, okVer := ParseSplashVersion(ver.stdout + "\n" + ver.stderr)
+				if !okVer {
+					return nil, &preparationError{reason: "unsupported_engine_build_requires_adapter_validation", code: 2}
+				}
+				return &EngineCheck{
+					Eligible:        true,
+					ReportedVersion: strPtr(reportedVersionLine(ver)),
+					ExpectedRelease: relVer,
+					Modes:           &EngineCheckModes{CPU: false, Metal: true},
+				}, nil
+			}
 		}
 		libMap, err := collectLibraries(ctx, enginePath, []string{"*.dylib"})
 		if err != nil {
@@ -357,6 +380,14 @@ func reportedVersionLine(ver versionOutput) string {
 		}
 	}
 	return ""
+}
+
+// ParseSplashVersion parses a `Splash <version>` output string (e.g., "Splash 1.9.1").
+func ParseSplashVersion(output string) (string, bool) {
+	if m := splashVersionRe.FindStringSubmatch(output); len(m) >= 2 {
+		return strings.TrimSpace(m[1]), true
+	}
+	return "", false
 }
 
 func resolveLlamaServerRelease(ver versionOutput) (string, error) {

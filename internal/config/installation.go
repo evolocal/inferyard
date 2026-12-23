@@ -58,16 +58,24 @@ var (
 
 func currentPlatformSystem() string { return cmp.Or(platformSystems[runtime.GOOS], runtime.GOOS) }
 func CheckFamilyPlatform(family string) (string, string, error) {
-	return checkFamilyPlatformFor(family, currentPlatformSystem(), cmp.Or(platformArches[runtime.GOARCH], runtime.GOARCH))
+	osVer, cpuBrand := hostDarwinHardwareInfo()
+	return checkFamilyPlatformWithHost(family, currentPlatformSystem(), cmp.Or(platformArches[runtime.GOARCH], runtime.GOARCH), osVer, cpuBrand)
 }
 
 func checkFamilyPlatformFor(family, sys, arch string) (string, string, error) {
+	return checkFamilyPlatformWithHost(family, sys, arch, "", "")
+}
+
+func checkFamilyPlatformWithHost(family, sys, arch, osVer, cpuBrand string) (string, string, error) {
 	darwinArm := sys == "Darwin" && arch == "arm64"
 	if hw, ok := engine.HardwareOf(family); ok && hw.AppleSiliconOnly {
-		if darwinArm {
-			return sys, arch, nil
+		if !darwinArm {
+			return "", "", pfErr("local_engine_requires_darwin_arm64")
 		}
-		return "", "", pfErr("local_engine_requires_darwin_arm64")
+		if reason, _ := hw.DarwinHardwareIncompatReason(osVer, cpuBrand, false); reason != "" {
+			return "", "", pfErr("local_engine_" + reason)
+		}
+		return sys, arch, nil
 	}
 	goos := strings.ToLower(sys)
 	if engine.SupportsPlatform(family, goos, "") {

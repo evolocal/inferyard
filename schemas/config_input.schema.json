@@ -452,6 +452,7 @@
                 "mlx-lm",
                 "vllm",
                 "omlx",
+                "splash",
                 "polystrata",
                 "strata",
                 "ninfer"
@@ -926,6 +927,46 @@
                       "gguf",
                       "directory",
                       "strata"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "family": {
+                    "const": "splash"
+                  }
+                },
+                "required": [
+                  "family"
+                ]
+              }
+            },
+            "required": [
+              "engine"
+            ]
+          },
+          "then": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "backend": {
+                    "const": "metal"
+                  }
+                }
+              },
+              "model": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "gguf",
+                      "directory"
                     ]
                   }
                 }

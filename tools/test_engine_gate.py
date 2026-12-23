@@ -74,9 +74,21 @@ _SHA_D, _SHA_E, _SHA_F = "d" * 64, "e" * 64, "f" * 64
 
 
 def _host(
-    os_name: str, arch: str, *, metal: bool = False, cuda: bool = False, gpu: str = "", vram: int = 0, rtx: str = ""
+    os_name: str,
+    arch: str,
+    *,
+    metal: bool = False,
+    cuda: bool = False,
+    gpu: str = "",
+    vram: int = 0,
+    rtx: str = "",
+    macos_version: str = "",
+    apple_silicon_gen: int = 0,
 ) -> HostCapabilities:
-    return HostCapabilities(os_name, arch, f"{os_name}/{arch}", metal, cuda, gpu, vram, rtx, None, "test-runner")
+    return HostCapabilities(
+        os_name, arch, f"{os_name}/{arch}", metal, cuda, gpu, vram, rtx, None, "test-runner",
+        macos_version, apple_silicon_gen,
+    )
 
 
 def _pass_attestation(
@@ -171,8 +183,11 @@ class TestManifestAndHost(unittest.TestCase):
     def test_load_real_verified_catalog(self) -> None:
         cat = load_catalog(DEFAULT_MANIFEST_PATH)
         self.assertEqual(cat.schema_version, 1)
-        self.assertEqual(set(cat.engines.keys()), {"llama-cpp", "mlx-lm", "omlx", "vllm", "polystrata", "strata", "ninfer"})
-        self.assertEqual(len(cat.all_releases()), 9)
+        self.assertEqual(
+            set(cat.engines.keys()),
+            {"llama-cpp", "mlx-lm", "omlx", "vllm", "splash", "polystrata", "strata", "ninfer"},
+        )
+        self.assertEqual(len(cat.all_releases()), 10)
         self.assertEqual(len(cat.shared_runtimes), 3)
 
     def test_rejects_invalid_sha256_unknown_runtime_ref_and_schema_version(self) -> None:
@@ -233,14 +248,30 @@ class TestEnginePlanning(unittest.TestCase):
         self.catalog = load_catalog(DEFAULT_MANIFEST_PATH)
 
     def test_macos_linux_windows_matrix_and_hardware_gating(self) -> None:
-        mac_plans, mac_skipped = plan_track_runs(self.catalog, _host("darwin", "arm64", metal=True))
-        self.assertEqual({p.track for p in mac_plans}, {"llama-cpp-upstream", "llama-cpp-prism", "mlx-lm", "omlx", "vllm", "polystrata", "strata"})
+        mac_plans, mac_skipped = plan_track_runs(
+            self.catalog,
+            _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=3),
+        )
+        self.assertEqual(
+            {p.track for p in mac_plans},
+            {"llama-cpp-upstream", "llama-cpp-prism", "mlx-lm", "omlx", "vllm", "splash", "polystrata", "strata"},
+        )
         self.assertEqual({s.track for s in mac_skipped}, {"llama-cpp-prism-win", "ninfer"})
         self.assertTrue(all(s.exit_code == EXIT_SKIPPED_UNSUPPORTED for s in mac_skipped))
 
+        m2_plans, m2_skipped = plan_track_runs(
+            self.catalog,
+            _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=2),
+            tracks=("splash",),
+        )
+        self.assertEqual(m2_plans, [])
+        self.assertEqual(m2_skipped[0].status, STATUS_SKIPPED_UNSUPPORTED)
+        self.assertIn("Apple M3+", m2_skipped[0].reason)
+        self.assertIn("macOS 26.4+", m2_skipped[0].reason)
+
         cpu_plans, cpu_skipped = plan_track_runs(self.catalog, _host("linux", "amd64"))
         self.assertEqual([(p.track, p.target) for p in cpu_plans], [("llama-cpp-upstream", "linux/amd64:cpu"), ("llama-cpp-prism", "linux/amd64:cpu")])
-        self.assertTrue({"mlx-lm", "omlx", "vllm", "ninfer"}.issubset({s.track for s in cpu_skipped}))
+        self.assertTrue({"mlx-lm", "omlx", "vllm", "splash", "ninfer"}.issubset({s.track for s in cpu_skipped}))
 
         cuda_plans, _ = plan_track_runs(self.catalog, _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40"))
         cuda_pairs = {(p.track, p.target) for p in cuda_plans}
@@ -258,7 +289,10 @@ class TestEnginePlanning(unittest.TestCase):
 
     def test_prepare_and_launch_commands_across_all_families(self) -> None:
         cli_bin, eng_dir, data_dir = Path("/bin/inferyard"), Path("/tmp/eng"), Path("/tmp/data")
-        mac_plans, _ = plan_track_runs(self.catalog, _host("darwin", "arm64", metal=True))
+        mac_plans, _ = plan_track_runs(
+            self.catalog,
+            _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=4),
+        )
         by_track = {p.track: p for p in mac_plans}
 
         mlx_cmd = build_prepare_command(self.catalog, by_track["mlx-lm"], inferyard_bin=cli_bin, engine_dir=eng_dir, data_dir=data_dir)
@@ -675,6 +709,309 @@ class TestDiscoverAndPromote(unittest.TestCase):
             run_fake_server(apc_enabled=False, cached_turn2=80)
         with self.assertRaisesRegex(RuntimeError, "did not reuse shared prefix"):
             run_fake_server(apc_enabled=True, cached_turn2=0)
+
+
+class TestSplashIntegration(unittest.TestCase):
+    def setUp(self) -> None:
+        self.catalog = load_catalog(DEFAULT_MANIFEST_PATH)
+        self.splash_rel = self.catalog.get_track("splash")
+
+    def test_splash_manifest_fallback_sync_and_darwin_hardware_probing(self) -> None:
+        from engine_gate.host import detect_host_capabilities, parse_apple_silicon_gen, probe_darwin_hardware
+        from engine_gate.manifest import (
+            compare_dot_version,
+            get_driver_manifest,
+            parse_driver_manifest,
+            resolve_builds_for_host,
+            unsupported_reason,
+        )
+
+        # Fallback driver manifest covers every family in engines/verified.json including Splash metadata.
+        manifest = get_driver_manifest()
+        self.assertTrue(set(self.catalog.engines.keys()).issubset(set(manifest.keys())))
+        splash_dm = manifest["splash"]
+        self.assertEqual(splash_dm.update_strategy, "direct_binary")
+        self.assertEqual(splash_dm.serve_binary_names, ("splash",))
+        self.assertTrue(splash_dm.apple_silicon_only)
+        self.assertEqual(splash_dm.min_macos_version, "26.4")
+        self.assertEqual(splash_dm.min_apple_silicon_gen, 3)
+        self.assertEqual(splash_dm.version_path, "/status")
+
+        # parse_driver_manifest parses min_macos_version and min_apple_silicon_gen from CLI JSON.
+        parsed = parse_driver_manifest([{
+            "id": "splash",
+            "display_name": "Splash",
+            "primary_format": "gguf",
+            "update_strategy": "direct_binary",
+            "serve_binary_names": ["splash"],
+            "apple_silicon_only": True,
+            "min_macos_version": "26.4",
+            "min_apple_silicon_gen": 3,
+        }])
+        self.assertEqual(parsed["splash"].min_macos_version, "26.4")
+        self.assertEqual(parsed["splash"].min_apple_silicon_gen, 3)
+
+        # Apple Silicon brand parsing, dot-version comparator, and Darwin hardware probe.
+        self.assertEqual(parse_apple_silicon_gen("Apple M5 Pro"), 5)
+        self.assertEqual(parse_apple_silicon_gen("Apple M3"), 3)
+        self.assertEqual(parse_apple_silicon_gen("Apple M2 Max"), 2)
+        self.assertEqual(parse_apple_silicon_gen("Intel(R) Core(TM) i9"), 0)
+        self.assertEqual(compare_dot_version("26.4", "26.4"), 0)
+        self.assertEqual(compare_dot_version("27.2.1", "26.4"), 1)
+        self.assertEqual(compare_dot_version("26.3.9", "26.4"), -1)
+        self.assertEqual(compare_dot_version("15.7", "26.4"), -1)
+        self.assertIsNone(compare_dot_version("", "26.4"))
+
+        def fake_darwin_cmd(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd == ["sw_vers", "-productVersion"]:
+                return subprocess.CompletedProcess(cmd, 0, "27.2.1\n", "")
+            if cmd == ["sysctl", "-n", "machdep.cpu.brand_string"]:
+                return subprocess.CompletedProcess(cmd, 0, "Apple M5 Pro\n", "")
+            return subprocess.CompletedProcess(cmd, 1, "", "unsupported")
+
+        self.assertEqual(probe_darwin_hardware(fake_darwin_cmd), ("27.2.1", 5))
+        probed_host = detect_host_capabilities(
+            os_override="darwin", arch_override="arm64", check_lock=False,
+            darwin_probe=lambda: ("26.4", 3),
+        )
+        self.assertEqual((probed_host.macos_version, probed_host.apple_silicon_gen), ("26.4", 3))
+
+        # Hardware gating matrix: M3+/26.4+ accepted; M2, macOS <26.4, unknown Darwin, Linux, Windows skipped.
+        for ok_host in (
+            _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=3),
+            _host("darwin", "arm64", metal=True, macos_version="27.2.1", apple_silicon_gen=5),
+        ):
+            matched = resolve_builds_for_host(self.splash_rel, ok_host)
+            self.assertEqual(len(matched), 1)
+            self.assertEqual(matched[0][0], "darwin/arm64")
+            self.assertEqual(matched[0][1].id, "engine-splash-macos-arm64")
+
+        for bad_host, expected_hint in (
+            (_host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=2), "Apple M2"),
+            (_host("darwin", "arm64", metal=True, macos_version="15.7", apple_silicon_gen=4), "macOS=15.7"),
+            (_host("darwin", "arm64", metal=True, macos_version="26.3", apple_silicon_gen=3), "macOS=26.3"),
+            (_host("darwin", "arm64", metal=True), "unknown Apple Silicon"),
+            (_host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40"), "linux/amd64"),
+            (_host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40"), "windows/amd64"),
+        ):
+            self.assertEqual(resolve_builds_for_host(self.splash_rel, bad_host), [])
+            reason = unsupported_reason(self.splash_rel, bad_host)
+            self.assertIn("Apple M3+", reason)
+            self.assertIn("macOS 26.4+", reason)
+            self.assertIn(expected_hint, reason)
+
+    def test_splash_asset_pattern_and_github_release_discovery(self) -> None:
+        from engine_gate.discover_sources import _asset_pattern, _matches_asset_pattern, discover_github_release
+
+        build = self.splash_rel.builds[0]
+        pattern = _asset_pattern("splash", build)
+        self.assertEqual(pattern, "splash-*-arm64-macos*.tar.gz")
+        self.assertTrue(_matches_asset_pattern("splash-1.9.1-arm64-macos26.tar.gz", pattern))
+        self.assertTrue(_matches_asset_pattern("splash-1.10.0-arm64-macos27.tar.gz", pattern))
+        for rejected in (
+            "splash-1.9.1-arm64-macos26.tar.gz.sha256",
+            "splash-1.9.1.arm64_tahoe.bottle.tar.gz",
+            "splash-1.9.1-arm64-macos26.bottle.tar.gz",
+            "Splash-1.9.1.dmg",
+        ):
+            self.assertFalse(_matches_asset_pattern(rejected, pattern), f"must reject {rejected}")
+
+        def fake_fetch(url: str, _headers: dict[str, str]) -> JsonData:
+            self.assertIn("incoai/splash/releases", url)
+            return [{
+                "tag_name": "1.10.0",
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    _gh_asset("Splash-1.10.0.dmg", "https://example.com/Splash-1.10.0.dmg", 900, _SHA_B),
+                    _gh_asset("splash-1.10.0.arm64_tahoe.bottle.tar.gz", "https://example.com/bottle.tar.gz", 910, _SHA_C),
+                    _gh_asset("splash-1.10.0-arm64-macos26.bottle.tar.gz", "https://example.com/bottle2.tar.gz", 915, _SHA_D),
+                    _gh_asset("splash-1.10.0-arm64-macos26.tar.gz.sha256", "https://example.com/tar.sha256", 96, _SHA_E),
+                    _gh_asset("splash-1.10.0-arm64-macos26.tar.gz", "https://example.com/splash-1.10.0-arm64-macos26.tar.gz", 128000000, _SHA_A),
+                ],
+            }]
+
+        updated, diff = discover_github_release(
+            self.splash_rel, fetch_json=fake_fetch, hash_downloader=lambda _u, _h: (_SHA_F, 1), no_download_hash=False,
+        )
+        self.assertTrue(diff.changed)
+        self.assertEqual((updated.id, updated.version, updated.revision), ("splash-1.10.0", "1.10.0", "1.10.0"))
+        self.assertEqual(updated.verification.status, "pending")
+        self.assertEqual(updated.builds[0].title, "Splash · 1.10.0")
+        self.assertEqual(updated.builds[0].artifacts[0].filename, "splash-1.10.0-arm64-macos26.tar.gz")
+        self.assertEqual(updated.builds[0].artifacts[0].sha256, _SHA_A)
+
+    def test_splash_plan_prepare_fixture_launch_and_wrapper_discovery(self) -> None:
+        from unittest.mock import patch
+        from engine_gate.contract_stages import discover_executable, poll_server_ready
+        from engine_gate.diagnose import ACTION_FIX_ENV_FIXTURE, CLASS_MISSING_FIXTURE, classify_failure
+        from engine_gate.engines import GGUF_MODEL_FILENAME, resolve_model_fixture
+
+        m5_host = _host("darwin", "arm64", metal=True, macos_version="27.2.1", apple_silicon_gen=5)
+        plans, skipped = plan_track_runs(self.catalog, m5_host, tracks=("splash",))
+        self.assertEqual(skipped, [])
+        self.assertEqual(len(plans), 1)
+        plan = plans[0]
+        self.assertEqual(plan.model_id, "local-splash-fixture")
+        self.assertEqual(plan.model_kind, "splash")
+        self.assertEqual(plan.model_env_var, "INFERYARD_GATE_SPLASH_MODEL")
+        self.assertEqual(plan.health_paths, ("/ready", "/health", "/v1/models"))
+
+        prep_cmd = build_prepare_command(
+            self.catalog, plan, inferyard_bin=Path("/bin/inferyard"),
+            engine_dir=Path("/tmp/eng"), data_dir=Path("/tmp/data"),
+        )
+        self.assertEqual(prep_cmd[:4], ["/bin/inferyard", "engine", "prepare", "--source"])
+        self.assertIn(plan.build.artifacts[0].sha256, prep_cmd)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / "cache"
+            # SmolLM2 GGUF in cache/gguf must NEVER be used as fallback for Splash.
+            (cache / "gguf").mkdir(parents=True)
+            (cache / "gguf" / GGUF_MODEL_FILENAME).write_bytes(b"GGUF")
+            with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_MODEL": "", "INFERYARD_GATE_SPLASH_DRAFT_MODEL": ""}, clear=False):
+                with self.assertRaises(FileNotFoundError) as missing_ctx:
+                    resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+                self.assertIn("INFERYARD_GATE_SPLASH_MODEL", str(missing_ctx.exception))
+                self.assertIn("INFERYARD_GATE_SPLASH_DRAFT_MODEL", str(missing_ctx.exception))
+                self.assertEqual(
+                    classify_failure("prepare", str(missing_ctx.exception)),
+                    (CLASS_MISSING_FIXTURE, ACTION_FIX_ENV_FIXTURE),
+                )
+
+                # Cache MLX directory under cache/splash/
+                mlx_dir = cache / "splash" / "qwen3.8-mlx"
+                mlx_dir.mkdir(parents=True)
+                (mlx_dir / "config.json").write_text("{}", encoding="utf-8")
+                self.assertEqual(
+                    resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={}),
+                    mlx_dir,
+                )
+
+                # Cache GGUF under cache/splash/ takes precedence over MLX dir.
+                gguf_file = cache / "splash" / "qwen3.8.gguf"
+                gguf_file.write_bytes(b"GGUF")
+                self.assertEqual(
+                    resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={}),
+                    gguf_file,
+                )
+
+            # Explicit INFERYARD_GATE_SPLASH_MODEL env override works for both GGUF and MLX dir.
+            ext_mlx = root / "custom-mlx"
+            ext_mlx.mkdir()
+            (ext_mlx / "config.json").write_text("{}", encoding="utf-8")
+            with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_MODEL": str(ext_mlx)}, clear=False):
+                self.assertEqual(
+                    resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={}),
+                    ext_mlx.resolve(),
+                )
+
+            # build_launch_spec without and with INFERYARD_GATE_SPLASH_DRAFT_MODEL.
+            wrapper = root / "splash-eng" / "splash"
+            with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_DRAFT_MODEL": ""}, clear=False):
+                launch_no_draft = build_launch_spec(
+                    plan, executable=wrapper, engine_dir=wrapper.parent,
+                    model_path=gguf_file, port=19123, work_dir=root,
+                )
+            self.assertEqual(
+                launch_no_draft.argv,
+                (
+                    str(wrapper), "serve", "--model", "local/splash-gate", "--model-dir", str(gguf_file),
+                    "--served-model-name", "smollm2-gate", "--announce-served-name",
+                    "--max-context", "2048", "--max-concurrent-requests", "1", "--no-webui",
+                    "--host", "127.0.0.1", "--port", "19123",
+                ),
+            )
+            self.assertEqual(launch_no_draft.env.get("HF_HUB_OFFLINE"), "1")
+            self.assertNotIn("--draft-model", launch_no_draft.argv)
+
+            draft_path = str(root / "dflash2-draft.gguf")
+            with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_DRAFT_MODEL": draft_path}, clear=False):
+                launch_draft = build_launch_spec(
+                    plan, executable=wrapper, engine_dir=wrapper.parent,
+                    model_path=gguf_file, port=19124, work_dir=root,
+                )
+            self.assertIn("--draft-model", launch_draft.argv)
+            self.assertEqual(launch_draft.argv[launch_draft.argv.index("--draft-model") + 1], draft_path)
+
+            # discover_executable picks root splash wrapper, NEVER internal engine/splash.
+            eng_dir = root / "splash-pkg"
+            (eng_dir / "install").mkdir(parents=True)
+            (eng_dir / "engine").mkdir(parents=True)
+            (eng_dir / "install" / "launcher.py").write_text("# launcher\n", encoding="utf-8")
+            (eng_dir / "engine" / "splash").write_bytes(b"macho")
+            with self.assertRaises(RuntimeError):
+                discover_executable(plan, {}, eng_dir)
+            root_wrapper = eng_dir / "splash"
+            root_wrapper.write_text("#!/bin/sh\n", encoding="utf-8")
+            exe, _, _ = discover_executable(plan, {}, eng_dir)
+            self.assertEqual(exe, root_wrapper)
+
+            # poll_server_ready honors Splash's /ready probe (waits on 503 even when /health is 404).
+            ready_calls = [0]
+
+            class SplashHandler(BaseHTTPRequestHandler):
+                def log_message(self, _fmt: str, *_args: str | int) -> None:
+                    return
+
+                def do_GET(self) -> None:
+                    if self.path == "/ready":
+                        ready_calls[0] += 1
+                        code = 503 if ready_calls[0] == 1 else 200
+                        body = json.dumps({"ready": code == 200}).encode("utf-8")
+                        self.send_response(code)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(body)
+                    elif self.path == "/v1/models":
+                        body = json.dumps({"data": [{"id": "smollm2-gate"}]}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(body)
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+
+            srv = HTTPServer(("127.0.0.1", 0), SplashHandler)
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            try:
+                fake_proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+                try:
+                    served_id = poll_server_ready(
+                        f"http://127.0.0.1:{srv.server_port}", fake_proc, root / "s.log", 5.0, "fallback",
+                        health_paths=plan.health_paths,
+                    )
+                    self.assertEqual(served_id, "smollm2-gate")
+                    self.assertGreaterEqual(ready_calls[0], 2)
+                finally:
+                    fake_proc.terminate()
+                    fake_proc.wait(timeout=5.0)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                thread.join(timeout=2.0)
+
+    def test_splash_promote_verify_manifest_and_fail_closed_upgrade(self) -> None:
+        self.assertEqual(promote_main(["--verify-manifest", str(DEFAULT_MANIFEST_PATH)]), 0)
+        now = datetime(2026, 12, 23, 12, 0, 0, tzinfo=UTC)
+        now_iso = "2026-12-23T12:00:00Z"
+        splash_cand = replace(
+            self.splash_rel, id="splash-1.10.0", version="1.10.0", revision="1.10.0",
+            verification=VerificationSpec("pending", now_iso, ("darwin/arm64",), (), ()),
+            builds=(replace(self.splash_rel.builds[0], artifacts=(replace(self.splash_rel.builds[0].artifacts[0], version="1.10.0", sha256=_SHA_A),)),),
+        )
+        cand_cat = replace(
+            self.catalog,
+            engines={**self.catalog.engines, "splash": replace(self.catalog.engines["splash"], releases=(splash_cand,))},
+        )
+        self.assertEqual(evaluate_promotion(self.catalog, cand_cat, [], now=now).promoted, ())
+        att = _pass_attestation(splash_cand, "darwin/arm64", _SHA_A, now_iso)
+        report = evaluate_promotion(self.catalog, cand_cat, [att], now=now)
+        self.assertEqual([p.track for p in report.promoted], ["splash"])
+        self.assertEqual(verify_manifest_upgrade(self.catalog, report.merged_catalog, now=now), [])
 
 
 if __name__ == "__main__":

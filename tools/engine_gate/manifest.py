@@ -16,7 +16,9 @@ from .host import (
     detect_host_capabilities,
     normalize_arch,
     normalize_os,
+    parse_apple_silicon_gen,
     parse_rtx_series,
+    probe_darwin_hardware,
     probe_nvidia_gpu,
 )
 from .models import (
@@ -47,6 +49,7 @@ __all__ = [
     "DriverManifest",
     "ManifestError",
     "check_host_lock",
+    "compare_dot_version",
     "detect_host_capabilities",
     "driver_manifest_override",
     "find_builds_for_target",
@@ -55,9 +58,12 @@ __all__ = [
     "load_driver_manifest",
     "normalize_arch",
     "normalize_os",
+    "parse_apple_silicon_gen",
     "parse_catalog",
+    "parse_dot_version",
     "parse_driver_manifest",
     "parse_rtx_series",
+    "probe_darwin_hardware",
     "probe_nvidia_gpu",
     "resolve_builds_for_host",
     "set_driver_manifest_override",
@@ -159,6 +165,31 @@ _FALLBACK_DRIVER_MANIFEST_RAW: tuple[dict[str, JsonData], ...] = (
         "requires_runtime_config": False,
         "version_path": "/version",
         "supports_apple_metal_venv": True,
+    },
+    {
+        "id": "splash",
+        "aliases": ["splash-cli", "incoai-splash"],
+        "display_name": "Splash",
+        "description": "Apple Silicon Metal native LLM inference engine (GGUF & MLX)",
+        "model_formats": ["gguf", "directory"],
+        "primary_format": "gguf",
+        "platforms": {"darwin": ["metal"]},
+        "update_strategy": "direct_binary",
+        "upgrade_platforms": ["darwin/arm64"],
+        "github_repos": ["incoai/splash"],
+        "serve_binary_names": ["splash"],
+        "command_preview_prefix": ["splash", "serve", "--model", "<model>"],
+        "supports_formal_mode": False,
+        "supports_formal_benchmark": True,
+        "supports_context_speed": True,
+        "supports_live_queue": True,
+        "supports_web_ui": True,
+        "requires_runtime_config": False,
+        "timing_contract": "splash.server.timings.v1",
+        "version_path": "/status",
+        "apple_silicon_only": True,
+        "min_macos_version": "26.4",
+        "min_apple_silicon_gen": 3,
     },
     {
         "id": "strata",
@@ -336,6 +367,31 @@ def get_driver_manifest() -> dict[str, DriverManifest]:
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _URL_RE = re.compile(r"^https?://")
+_LEADING_DOT_VER_RE = re.compile(r"^v?(\d+(?:\.\d+)*)")
+
+
+def parse_dot_version(raw: str) -> tuple[int, ...] | None:
+    """Parse a leading numeric dot-separated version such as '26.4' or '27.2.1'."""
+    match = _LEADING_DOT_VER_RE.match(raw.strip())
+    if match is None:
+        return None
+    return tuple(int(part) for part in match.group(1).split("."))
+
+
+def compare_dot_version(a: str, b: str) -> int | None:
+    """Compare two dot-separated numeric versions (-1, 0, 1), or None if either fails to parse."""
+    va = parse_dot_version(a)
+    vb = parse_dot_version(b)
+    if va is None or vb is None:
+        return None
+    width = max(len(va), len(vb))
+    pa = va + (0,) * (width - len(va))
+    pb = vb + (0,) * (width - len(vb))
+    if pa < pb:
+        return -1
+    if pa > pb:
+        return 1
+    return 0
 
 
 class ManifestError(ValueError):
@@ -610,6 +666,8 @@ def resolve_builds_for_host(
     min_vram = driver.min_vram_mib if driver is not None else 0
     allowed_rtx = driver.rtx_series_set() if driver is not None else frozenset()
     apple_only = driver.apple_silicon_only if driver is not None else False
+    min_macos = driver.min_macos_version.strip() if driver is not None else ""
+    min_apple_gen = driver.min_apple_silicon_gen if driver is not None else 0
 
     all_targets = list(dict.fromkeys((*release.verification.required_targets, *release.verification.optional_targets)))
     resolved: list[tuple[str, BuildSpec]] = []
@@ -621,6 +679,12 @@ def resolve_builds_for_host(
             continue
         if apple_only and not (host.os == "darwin" and host.arch == "arm64" and host.has_metal):
             continue
+        if min_apple_gen > 0 and host.apple_silicon_gen < min_apple_gen:
+            continue
+        if min_macos:
+            cmp_val = compare_dot_version(host.macos_version, min_macos)
+            if cmp_val is None or cmp_val < 0:
+                continue
         if min_vram > 0 and backend == "cuda" and host.gpu_vram_mib < min_vram:
             continue
         if allowed_rtx and host.rtx_series not in allowed_rtx:
@@ -646,6 +710,18 @@ def unsupported_reason(
     manifest = driver_manifest if driver_manifest is not None else get_driver_manifest()
     driver = manifest.get(release.family)
     targets = (*release.verification.required_targets, *release.verification.optional_targets)
+    if driver is not None and (driver.min_macos_version or driver.min_apple_silicon_gen > 0):
+        reqs = [f"targets {list(targets)}"]
+        if driver.min_apple_silicon_gen > 0:
+            reqs.append(f"Apple M{driver.min_apple_silicon_gen}+")
+        if driver.min_macos_version:
+            reqs.append(f"macOS {driver.min_macos_version}+")
+        host_details = [host.platform_key, f"gpu={host.gpu_summary()}"]
+        if host.os == "darwin":
+            chip = f"Apple M{host.apple_silicon_gen}" if host.apple_silicon_gen > 0 else "unknown Apple Silicon"
+            host_details.append(f"chip={chip}")
+            host_details.append(f"macOS={host.macos_version or 'unknown'}")
+        return f"{release.family} requires {' + '.join(reqs)} (host: {', '.join(host_details)})"
     if driver is not None and (driver.min_vram_mib > 0 or driver.rtx_series_set()):
         reqs = [f"targets {list(targets)}"]
         if series := sorted(driver.rtx_series_set()):

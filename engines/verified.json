@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-23T04:50:50Z",
+  "generated_at": "2026-12-23T10:37:42Z",
   "mirror_base": "https://updates.evolocal.ai",
   "shared_runtimes": {
     "windows-cuda-12.4-cudart": {
@@ -171,7 +171,7 @@
               "backend": "metal",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b13642",
+              "title": "llama-server \u00b7 b13642",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-macos-arm64",
@@ -196,7 +196,7 @@
               "backend": "cpu",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b13642",
+              "title": "llama-server \u00b7 b13642",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-linux-x64",
@@ -221,7 +221,7 @@
               "backend": "cuda",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b13642 · CUDA 12.8",
+              "title": "llama-server \u00b7 b13642 \u00b7 CUDA 12.8",
               "runtime_refs": [
                 "linux-cuda-12.8-cudart",
                 "linux-cuda-12.8-cublas"
@@ -250,7 +250,7 @@
               "backend": "cpu",
               "acquire_mode": "manual_archive",
               "auto_install": false,
-              "title": "llama-server · b13642",
+              "title": "llama-server \u00b7 b13642",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-linux-arm64",
@@ -275,7 +275,7 @@
               "backend": "cpu",
               "acquire_mode": "manual_archive",
               "auto_install": false,
-              "title": "llama-server · b13642",
+              "title": "llama-server \u00b7 b13642",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-win-x64",
@@ -464,7 +464,7 @@
               "backend": "cuda",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · CUDA 12.8",
+              "title": "llama-server \u00b7 CUDA 12.8",
               "runtime_refs": [
                 "linux-cuda-12.8-cudart",
                 "linux-cuda-12.8-cublas"
@@ -572,7 +572,7 @@
               "acquire_mode": "direct_download",
               "auto_install": true,
               "profile": "prism-b10743-adfffbe-win-cuda-12.4-x64",
-              "title": "llama-server · CUDA 12.4",
+              "title": "llama-server \u00b7 CUDA 12.4",
               "runtime_refs": [
                 "windows-cuda-12.4-cudart"
               ],
@@ -896,6 +896,87 @@
         }
       ]
     },
+    "splash": {
+      "id": "splash",
+      "name": "Splash",
+      "model_format": "gguf",
+      "homepage_url": "https://github.com/incoai/splash",
+      "releases_url": "https://github.com/incoai/splash/releases",
+      "releases": [
+        {
+          "track": "splash",
+          "id": "splash-1.9.1",
+          "version": "1.9.1",
+          "revision": "1.9.1",
+          "distribution": "incoai",
+          "channel": "stable",
+          "recommended": true,
+          "release_url": "https://github.com/incoai/splash/releases/tag/1.9.1",
+          "min_inferyard_version": "0.0.1",
+          "upstream": {
+            "kind": "github_release",
+            "repo": "incoai/splash",
+            "allow_prerelease": false
+          },
+          "verification": {
+            "status": "verified",
+            "verified_at": "2026-12-23T10:37:42Z",
+            "required_targets": [
+              "darwin/arm64"
+            ],
+            "attestations": [
+              {
+                "target": "darwin/arm64",
+                "status": "PASS",
+                "os": "darwin",
+                "arch": "arm64",
+                "gpu": "Apple Silicon Metal",
+                "model": "local-splash-fixture",
+                "artifact_sha256": "67166819ab453bf2ffa222d77ff50bfbe1e08e7b7c54a100a3606fe1c158df94",
+                "tok_per_sec": 133.709,
+                "elapsed_s": 23.879,
+                "tested_at": "2026-12-23T10:37:42Z",
+                "runner": "local-darwin-arm64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              }
+            ]
+          },
+          "builds": [
+            {
+              "id": "engine-splash-macos-arm64",
+              "platform": "darwin/arm64",
+              "variant": "Apple Silicon M3+ (macOS 26.4+)",
+              "backend": "metal",
+              "acquire_mode": "direct_download",
+              "auto_install": true,
+              "title": "Splash \u00b7 1.9.1",
+              "artifacts": [
+                {
+                  "id": "engine-splash-macos-arm64",
+                  "family": "splash",
+                  "release_id": "splash-1.9.1",
+                  "platform": "darwin/arm64",
+                  "role": "engine",
+                  "label": "Splash",
+                  "version": "1.9.1",
+                  "filename": "splash-1.9.1-arm64-macos26.tar.gz",
+                  "url": "https://github.com/incoai/splash/releases/download/1.9.1/splash-1.9.1-arm64-macos26.tar.gz",
+                  "sha256": "67166819ab453bf2ffa222d77ff50bfbe1e08e7b7c54a100a3606fe1c158df94",
+                  "bytes": 126209372,
+                  "tier2_mirror": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
     "polystrata": {
       "id": "polystrata",
       "name": "PolyStrata",
@@ -1212,12 +1293,12 @@
             {
               "id": "engine-ninfer-win-cuda-rtx40-x64",
               "platform": "windows/amd64",
-              "variant": "CUDA 13.2 · RTX 40 (sm_89)",
+              "variant": "CUDA 13.2 \u00b7 RTX 40 (sm_89)",
               "backend": "cuda",
               "gpu_series": "40",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 0.19.ninfer1 · RTX 40 (CUDA 13.2)",
+              "title": "NInfer 0.19.ninfer1 \u00b7 RTX 40 (CUDA 13.2)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx40-x64",
@@ -1238,12 +1319,12 @@
             {
               "id": "engine-ninfer-win-cuda-rtx50-x64",
               "platform": "windows/amd64",
-              "variant": "CUDA 13.2 · RTX 50 (sm_120)",
+              "variant": "CUDA 13.2 \u00b7 RTX 50 (sm_120)",
               "backend": "cuda",
               "gpu_series": "50",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 0.19.ninfer1 · RTX 50 (CUDA 13.2)",
+              "title": "NInfer 0.19.ninfer1 \u00b7 RTX 50 (CUDA 13.2)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx50-x64",
@@ -1264,12 +1345,12 @@
             {
               "id": "engine-ninfer-win-cuda-rtx30-x64",
               "platform": "windows/amd64",
-              "variant": "CUDA 13.2 · RTX 30 (sm_86)",
+              "variant": "CUDA 13.2 \u00b7 RTX 30 (sm_86)",
               "backend": "cuda",
               "gpu_series": "30",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 0.19.ninfer1 · RTX 30 (CUDA 13.2)",
+              "title": "NInfer 0.19.ninfer1 \u00b7 RTX 30 (CUDA 13.2)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx30-x64",
@@ -1290,12 +1371,12 @@
             {
               "id": "engine-ninfer-win-cuda-rtx20-x64",
               "platform": "windows/amd64",
-              "variant": "CUDA 13.2 · RTX 20 (sm_75)",
+              "variant": "CUDA 13.2 \u00b7 RTX 20 (sm_75)",
               "backend": "cuda",
               "gpu_series": "20",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 0.19.ninfer1 · RTX 20 (CUDA 13.2)",
+              "title": "NInfer 0.19.ninfer1 \u00b7 RTX 20 (CUDA 13.2)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx20-x64",

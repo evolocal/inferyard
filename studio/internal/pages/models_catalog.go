@@ -30,7 +30,7 @@ const catalogFingerprintStatInterval = 500 * time.Millisecond
 var (
 	catalogEngineFilterOrder = engine.CatalogOrderedIDs()
 	mdlFitKind               = map[mdlFitTier]design.StateKind{"optimal": mdlSS, "fits": mdlSI, "tight": mdlSW, "hybrid": mdlSA}
-	mdlFitReasonKind         = map[string]int{"optimal_headroom": 1, "fits_recommended_context": 1, "tight_memory": 1, "hybrid_offload": 1, "cpu_runs": 1, "smaller_tier_available": 1, "platform_unsupported": 2, "backend_unsupported": 2, "insufficient_vram": 3, "insufficient_ram": 3, "insufficient_disk": 3, "launch_memory": 4}
+	mdlFitReasonKind         = map[string]int{"optimal_headroom": 1, "fits_recommended_context": 1, "tight_memory": 1, "hybrid_offload": 1, "cpu_runs": 1, "smaller_tier_available": 1, "platform_unsupported": 2, "backend_unsupported": 2, "apple_silicon_gen_unsupported": 2, "macos_version_unsupported": 2, "insufficient_vram": 3, "insufficient_ram": 3, "insufficient_disk": 3, "launch_memory": 4}
 	mdlCatCurations          = [][2]string{{"all", "models.catalog.curation.all"}, {"verified", "models.catalog.curation.verified"}, {"pending", "models.catalog.curation.pending"}}
 	mdlCatIntents            = [][2]string{{"all", "models.catalog.intent.all"}, {"balanced", "models.catalog.intent.balanced"}, {"coding", "models.catalog.intent.coding"}, {"fast", "models.catalog.intent.fast"}, {"quality", "models.catalog.intent.quality"}, {"long_context", "models.catalog.intent.long_context"}}
 	mdlSpeedMetricKeys       = map[string]string{"decode_tps": "models.catalog.metric.decode", "output_tps": "models.catalog.metric.output"}

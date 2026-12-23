@@ -191,6 +191,8 @@
   "models.catalog.reason.hybrid_offload": "CPU+GPU 混合运行",
   "models.catalog.reason.cpu_runs": "使用系统内存运行",
   "models.catalog.reason.smaller_tier_available": "可顺畅运行",
+  "models.catalog.reason.apple_silicon_gen_unsupported": "需要 {val}",
+  "models.catalog.reason.macos_version_unsupported": "需要 {val}",
   "models.catalog.reason.platform_unsupported": "仅支持 {val}",
   "models.catalog.reason.backend_unsupported": "需要 {val} 后端",
   "models.catalog.reason.insufficient_vram": "需 {val} 显存或统一内存",

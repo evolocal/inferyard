@@ -41,6 +41,7 @@
   "dashboard.exec.backend_llamacpp_metal": "llama.cpp（Metal 加速）",
   "dashboard.exec.backend_mlx_metal": "mlx-lm（Metal 加速）",
   "dashboard.exec.backend_omlx_metal": "oMLX（Metal 加速）",
+  "dashboard.exec.backend_splash_metal": "Splash（Metal 加速）",
   "dashboard.exec.summary_local": "运行条件：{backend} · 上下文 {context} · 思考模式：{thinking}",
   "dashboard.exec.summary_polystrata_thinking": "运行条件：{backend} · 思考模式：{thinking}",
   "dashboard.exec.thinking_badge": "思考：{state}",

@@ -41,6 +41,7 @@
   "dashboard.exec.backend_llamacpp_metal": "llama.cpp (Metal Acceleration)",
   "dashboard.exec.backend_mlx_metal": "mlx-lm (Metal)",
   "dashboard.exec.backend_omlx_metal": "oMLX (Metal)",
+  "dashboard.exec.backend_splash_metal": "Splash (Metal)",
   "dashboard.exec.summary_local": "Runtime: {backend} · Context {context} · Thinking: {thinking}",
   "dashboard.exec.summary_polystrata_thinking": "Runtime: {backend} · Thinking: {thinking}",
   "dashboard.exec.thinking_badge": "Thinking: {state}",

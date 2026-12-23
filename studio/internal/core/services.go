@@ -504,6 +504,21 @@ func EstimateModelWeightsAndKVGBWithArch(sz, ctx int64, kv float64, a catalog.Mo
 	return catalog.EstimateModelMemoryWithArch(sz, ctx, kv, a)
 }
 func ExtraArgsKVFactor(fam string, extra []string) float64 {
+	if strings.TrimSpace(fam) == "splash" {
+		if spans := collectRunParamSpans(extra, splashSpecs); len(spans["--kv-format"]) > 0 {
+			if raw, ok := effectiveRunParamValue(spans["--kv-format"]); ok {
+				switch strings.ToLower(strings.TrimSpace(raw)) {
+				case "int8":
+					return 0.55
+				case "nvfp4", "q4_gs32_zpf16":
+					return 0.32
+				case "bf16":
+					return 1.0
+				}
+			}
+		}
+		return 0.55
+	}
 	return catalog.ExtraArgsKVFactor(fam, extra)
 }
 func (m ModelAsset) EffectiveMemoryBytes() *int64 {
@@ -590,7 +605,7 @@ func (s *Service) checkServiceMemoryBudgetWithArgsLocked(model, engine string, c
 	if ma, ok := modelAssetFromRegistry(reg, model); ok {
 		fam := "llama-cpp"
 		if i := slices.IndexFunc(reg.engines, func(e registryEntry) bool { return e.engine.Name == engine || e.path == engine }); i >= 0 {
-			fam = reg.engines[i].family
+			fam = cmp.Or(reg.engines[i].family, reg.engines[i].engine.Family, "llama-cpp")
 		}
 		_, _, est, estOK = EstimateModelAssetMemory(ma, fam, contextSize, ExtraArgsKVFactor(fam, extraArgs))
 	}

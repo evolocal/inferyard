@@ -37,6 +37,7 @@ var (
 			`|\bversion:\s*\d+\s*\([0-9a-f]{7,40}\)` +
 			`|\(\s*build\s+\d+\s*,\s*commit\s+[0-9a-f]{7,40}\s*\)|\bb\d+-[0-9a-f]{7,40}\b)`,
 	)
+	splashVersionRe = regexp.MustCompile(`(?i)\bSplash\s+v?([0-9]+(?:\.[0-9]+)+(?:[A-Za-z0-9._+-]*)?)`)
 	digestHexRe         = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	windowsDeviceNameRe = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|COM[1-9\x{00b9}\x{00b2}\x{00b3}]|LPT[1-9\x{00b9}\x{00b2}\x{00b3}])(?:\..*)?$`)
 

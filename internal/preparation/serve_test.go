@@ -586,3 +586,77 @@ func TestMLXVLMStandaloneAPCEnvDefaults(t *testing.T) {
 		t.Fatalf("host APC_DISK_ENABLED=1 should not be overwritten in plan env: %v", hostEnvPlan.Environment)
 	}
 }
+
+func TestServePlanSplashGGUFAndDirectoryAndFlags(t *testing.T) {
+	tmp := t.TempDir()
+	gguf := writeTestGGUF(t, filepath.Join(tmp, "models", "qwen3.gguf"), 12,
+		ggufKV{"general.name", "Qwen3-Splash"}, ggufKV{"general.architecture", "qwen3"},
+		ggufKV{"qwen3.context_length", uint32(16384)}, ggufKV{"qwen3.block_count", uint32(8)},
+	)
+	mlxDir := writeTestDirModel(t, filepath.Join(tmp, "models", "qwen3-mlx"), map[string]any{
+		"model_type": "qwen3", "max_position_embeddings": 32768,
+		"quantization": map[string]any{"bits": 4, "group_size": 64},
+	}, nil)
+
+	// Packaged Splash root with root wrapper AND internal engine/splash + install/launcher.py.
+	splashDir := filepath.Join(tmp, "engines", "splash-1.9.1")
+	splashExe := writeBytes(t, filepath.Join(splashDir, "splash"), []byte("#!/bin/sh\n"), 0o755)
+	writeBytes(t, filepath.Join(splashDir, "install", "launcher.py"), []byte("# launcher\n"), 0o644)
+	writeBytes(t, filepath.Join(splashDir, "engine", "splash"), []byte("macho"), 0o755)
+
+	// ResolveEngineDirBinary must select root wrapper, NOT engine/splash.
+	resolvedExe := ResolveEngineDirBinary(splashDir)
+	if resolvedExe == "" {
+		t.Fatalf("ResolveEngineDirBinary(splashDir) returned empty")
+	}
+	wantSplashExe, _ := evidence.ResolvePathStrict(splashExe)
+	gotSplashExe, _ := evidence.ResolvePathStrict(resolvedExe)
+	if gotSplashExe != wantSplashExe {
+		t.Fatalf("ResolveEngineDirBinary(splashDir) = %q (%q), want %q", resolvedExe, gotSplashExe, wantSplashExe)
+	}
+
+	// Community EnginePath mode: both GGUF and MLX directory models.
+	commGGUF := verifyServePlanSchema(t, "community-splash-gguf", ServePrepareOptions{
+		ModelPath: gguf, EnginePath: splashExe, ContextSize: 4096, Port: IntPtr(48930),
+		OutDir: filepath.Join(tmp, "out-comm-splash-gguf"), System: "Darwin", DarwinNoMetal: BoolPtr(false),
+	}, "splash", false)
+	if commGGUF.Argv[1] != "serve" || !slices.Contains(commGGUF.Argv, "--model-dir") || !slices.Contains(commGGUF.Argv, "--max-context") {
+		t.Fatalf("unexpected community splash GGUF argv: %v", commGGUF.Argv)
+	}
+
+	commMLX := verifyServePlanSchema(t, "community-splash-mlx", ServePrepareOptions{
+		ModelPath: mlxDir, EnginePath: splashExe, ContextSize: 8192, Port: IntPtr(48931),
+		OutDir: filepath.Join(tmp, "out-comm-splash-mlx"), System: "Darwin", DarwinNoMetal: BoolPtr(false),
+	}, "splash", false)
+	if commMLX.Argv[1] != "serve" || !slices.Contains(commMLX.Argv, "--model-dir") || !slices.Contains(commMLX.Argv, "--max-context") {
+		t.Fatalf("unexpected community splash MLX argv: %v", commMLX.Argv)
+	}
+
+	// Local InstallationPath mode: both GGUF and MLX directory models (only runs platform check cleanly on Darwin M3+ 26.4+).
+	if runtime.GOOS == "darwin" {
+		splashInst := writeTestInstallation(t, filepath.Join(splashDir, "installation.json"), "splash", splashExe, splashDir, []string{splashDir}, "", nil)
+		verifyServePlanSchema(t, "local-splash-gguf", ServePrepareOptions{
+			ModelPath: gguf, InstallationPath: splashInst, ContextSize: 4096, Port: IntPtr(48932),
+			OutDir: filepath.Join(tmp, "out-local-splash-gguf"),
+		}, "splash", false)
+		verifyServePlanSchema(t, "local-splash-mlx", ServePrepareOptions{
+			ModelPath: mlxDir, InstallationPath: splashInst, ContextSize: 8192, Port: IntPtr(48933),
+			OutDir: filepath.Join(tmp, "out-local-splash-mlx"),
+		}, "splash", false)
+	}
+
+	// MergeExtraServiceFlags must replace Splash replaceable flags cleanly.
+	merged := MergeExtraServiceFlags("splash",
+		[]string{"serve", "--model", "local/q", "--model-dir", "/m.gguf", "--max-context", "4096", "--kv-format", "bf16"},
+		[]string{"--max-context", "16384", "--kv-format", "q8_0", "--weights", "auto"},
+	)
+	if idx := slices.Index(merged, "--max-context"); idx < 0 || merged[idx+1] != "16384" {
+		t.Fatalf("--max-context not replaced: %v", merged)
+	}
+	if idx := slices.Index(merged, "--kv-format"); idx < 0 || merged[idx+1] != "q8_0" {
+		t.Fatalf("--kv-format not replaced: %v", merged)
+	}
+	if idx := slices.Index(merged, "--weights"); idx < 0 || merged[idx+1] != "auto" {
+		t.Fatalf("--weights auto not appended: %v", merged)
+	}
+}

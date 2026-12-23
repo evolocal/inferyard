@@ -476,6 +476,17 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 func isLlamaServerBinary(bin string) bool {
 	return strings.EqualFold(strings.TrimSuffix(strings.ToLower(bin), ".exe"), "llama-server")
 }
+func directBinaryServeFamily(bin string) (string, bool) {
+	if isLlamaServerBinary(bin) {
+		return "llama-cpp", true
+	}
+	if fam, ok := engine.InferFamilyFromBinary(bin); ok {
+		if spec, okSpec := engine.UpdateSpecOf(fam); okSpec && spec.Strategy == engine.UpdateStrategyDirectBinary {
+			return fam, true
+		}
+	}
+	return "", false
+}
 func scanEngineBinaries(roots ...string) []registryEntry {
 	entries, seen := []registryEntry{}, map[string]bool{}
 	for _, root := range roots {
@@ -494,10 +505,21 @@ func scanEngineBinaries(roots ...string) []registryEntry {
 				}
 				return nil
 			}
-			if depth <= 4 && isLlamaServerBinary(d.Name()) {
+			if fam, ok := directBinaryServeFamily(d.Name()); depth <= 4 && ok {
+				dir := filepath.Dir(p)
+				if !isLlamaServerBinary(d.Name()) {
+					// Skip binaries managed by an installation.json manifest (e.g. ninfer)
+					// and skip internal <outDir>/engine/<bin> payloads when a root wrapper exists.
+					if isRegularNonSymlink(filepath.Join(dir, "installation.json")) || isRegularNonSymlink(filepath.Join(filepath.Dir(dir), "installation.json")) {
+						return nil
+					}
+					if strings.EqualFold(filepath.Base(dir), "engine") && regularFileExists(filepath.Join(filepath.Dir(dir), d.Name())) {
+						return nil
+					}
+				}
 				if info, ierr := d.Info(); ierr == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0) {
 					if id, cerr := canonical(p); cerr == nil && !seen[id] {
-						seen[id], entries = true, append(entries, registryEntry{path: id, source: root, receipt: engineReceipt(id), displayName: engineReadableName(id, "", ""), modified: info.ModTime()})
+						seen[id], entries = true, append(entries, registryEntry{path: id, family: fam, source: root, receipt: engineReceipt(id), displayName: engineReadableName(id, "", ""), modified: info.ModTime()})
 					}
 				}
 			}
@@ -536,6 +558,15 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 		if meta, ok := readEnginePrepareMetaCached(filepath.Join(root, "engine-prepare.json")); ok && (meta.sourceURL != "" || meta.out != "") {
 			prepareURL, folder = meta.sourceURL, cmp.Or(folder, pickStr(meta.out != "", filepath.Base(meta.out), filepath.Base(root)))
 		}
+		if r, ok := readManagedEngineReceipt(root); ok && strings.TrimSpace(r.Version) != "" {
+			release, folder = cmp.Or(release, strings.TrimSpace(r.Version)), cmp.Or(folder, filepath.Base(root))
+		}
+		var rj struct {
+			Version string `json:"version"`
+		}
+		if readJSONFile(filepath.Join(root, "release.json"), &rj) && strings.TrimSpace(rj.Version) != "" {
+			release, folder = cmp.Or(release, strings.TrimSpace(rj.Version)), cmp.Or(folder, filepath.Base(root))
+		}
 	}
 	if sourceURL = cmp.Or(sourceURL, prepareURL); folder == "" && sourceURL == "" {
 		return ""
@@ -552,6 +583,36 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 	if isLlamaServerBinary(bin) {
 		if label, ok := llamaCppReadableLabel(prefix); ok {
 			prefix, bin = label, ""
+		}
+	} else if fam, ok := directBinaryServeFamily(bin); ok && fam != "llama-cpp" {
+		title := engineDisplayTitle(fam, fam)
+		ver := ""
+		for _, root := range []string{dir, filepath.Dir(dir)} {
+			if r, ok := readManagedEngineReceipt(root); ok && strings.TrimSpace(r.Version) != "" {
+				ver = strings.TrimSpace(r.Version)
+				break
+			}
+			var rj struct {
+				Version string `json:"version"`
+			}
+			if readJSONFile(filepath.Join(root, "release.json"), &rj) && strings.TrimSpace(rj.Version) != "" {
+				ver = strings.TrimSpace(rj.Version)
+				break
+			}
+		}
+		if ver == "" && inCatalog && strings.TrimSpace(entry.Revision) != "" {
+			ver = strings.TrimSpace(entry.Revision)
+		}
+		if ver == "" {
+			lowPref := strings.ToLower(strings.TrimSpace(prefix))
+			if rest, okP := strings.CutPrefix(lowPref, fam+"-"); okP && rest != "" {
+				ver = strings.TrimSpace(prefix[len(fam)+1:])
+			}
+		}
+		if ver != "" {
+			prefix, bin = title+" · "+ver, ""
+		} else {
+			prefix, bin = title, ""
 		}
 	}
 	parts := []string{prefix}
@@ -630,12 +691,16 @@ func installationDisplayName(instPath string, decl installationDecl) string {
 	}
 	return title
 }
-func nameEntries(entries []registryEntry, engine bool) {
+func inferEngineFamilyFromPath(p string) string {
+	fam, _ := engine.InferFamilyFromBinary(p)
+	return fam
+}
+func nameEntries(entries []registryEntry, isEngine bool) {
 	counts := map[string]int{}
 	for i := range entries {
 		e := &entries[i]
 		name := cmp.Or(e.displayName, filepath.Base(e.path))
-		if engine {
+		if isEngine {
 			if e.displayName == "" {
 				if e.installation != "" {
 					name = e.family + " · " + filepath.Base(e.installation)
@@ -646,10 +711,19 @@ func nameEntries(entries []registryEntry, engine bool) {
 						if l, ok := llamaCppReadableLabel(pickStr(strings.EqualFold(dirName, "bin"), filepath.Base(filepath.Dir(filepath.Dir(e.path))), dirName)); ok {
 							name = l
 						}
+					} else if fam, ok := directBinaryServeFamily(binName); ok && fam != "llama-cpp" {
+						title := engineDisplayTitle(fam, fam)
+						ver := ""
+						if rest, okP := strings.CutPrefix(strings.ToLower(strings.TrimSpace(dirName)), fam+"-"); okP && rest != "" {
+							ver = strings.TrimSpace(dirName[len(fam)+1:])
+						}
+						name = pickStr(ver != "", title+" · "+ver, title)
 					}
 				}
 			}
-			e.engine = EngineAsset{Name: name, Source: e.source, Kind: pickStr(e.installation != "", "local_installation", "legacy_binary"), Family: pickStr(e.installation != "", e.family, "llama-cpp")}
+			fam := cmp.Or(e.family, inferEngineFamilyFromPath(e.path), "llama-cpp")
+			e.family = fam
+			e.engine = EngineAsset{Name: name, Source: e.source, Kind: pickStr(e.installation != "", "local_installation", "legacy_binary"), Family: fam}
 		} else {
 			e.model.Name = name
 		}
@@ -657,9 +731,9 @@ func nameEntries(entries []registryEntry, engine bool) {
 	}
 	labels, dups, finalDups := make([]string, len(entries)), map[string]int{}, map[string]int{}
 	for i, e := range entries {
-		name := pickStr(engine, e.engine.Name, e.model.Name)
+		name := pickStr(isEngine, e.engine.Name, e.model.Name)
 		if counts[name] > 1 {
-			if !engine {
+			if !isEngine {
 				name += " · " + e.source
 			} else if slug := EngineDisambiguatorLabel(EngineAsset{Path: e.path}); slug != "" && !strings.EqualFold(slug, name) {
 				name += " · " + slug
@@ -670,7 +744,7 @@ func nameEntries(entries []registryEntry, engine bool) {
 		labels[i], dups[name] = name, dups[name]+1
 	}
 	for i := range entries {
-		if dups[labels[i]] > 1 && engine && entries[i].source != "" && !strings.HasSuffix(labels[i], " · "+entries[i].source) {
+		if dups[labels[i]] > 1 && isEngine && entries[i].source != "" && !strings.HasSuffix(labels[i], " · "+entries[i].source) {
 			labels[i] += " · " + entries[i].source
 		}
 		finalDups[labels[i]]++
@@ -679,9 +753,9 @@ func nameEntries(entries []registryEntry, engine bool) {
 		name := labels[i]
 		if finalDups[name] > 1 {
 			sum := sha256.Sum256([]byte(entries[i].path))
-			name += fmt.Sprintf(" · %x", sum[:pick(engine, 3, 6)])
+			name += fmt.Sprintf(" · %x", sum[:pick(isEngine, 3, 6)])
 		}
-		if engine {
+		if isEngine {
 			entries[i].engine.Name = name
 		} else {
 			entries[i].model.Name = name
@@ -704,7 +778,13 @@ func downloadedEngineEntry(task DownloadTask, root string) (registryEntry, strin
 		return registryEntry{}, "", false
 	}
 	completed, _ := time.Parse(time.RFC3339Nano, str(task.FinishedAt))
-	return registryEntry{path: p, rawPath: str(task.EnginePath), source: l10n.TRf("core.registry.source.engine_download", "dir", filepath.Base(task.OutDir)), receipt: engineReceipt(p), displayName: engineReadableName(p, filepath.Base(task.OutDir), task.SourceUrl), modified: info.ModTime(), downloaded: completed}, p, true
+	fam := ""
+	if r, ok := readManagedEngineReceipt(task.OutDir); ok && strings.TrimSpace(r.Family) != "" {
+		fam = strings.TrimSpace(r.Family)
+	} else if inferred, ok := engine.InferFamilyFromBinary(p); ok {
+		fam = inferred
+	}
+	return registryEntry{path: p, rawPath: str(task.EnginePath), family: fam, source: l10n.TRf("core.registry.source.engine_download", "dir", filepath.Base(task.OutDir)), receipt: engineReceipt(p), displayName: engineReadableName(p, filepath.Base(task.OutDir), task.SourceUrl), modified: info.ModTime(), downloaded: completed}, p, true
 }
 func appendDownloadedModelEntries(outDir string, modelsRoot *string, models map[string]int, dest *[]registryEntry) {
 	if modelsRoot == nil {

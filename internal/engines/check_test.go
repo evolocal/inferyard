@@ -256,3 +256,34 @@ func TestCheckLegacyDarwinEngineAndSubprocessErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckLegacyDarwinSplashVersion(t *testing.T) {
+	if v, ok := ParseSplashVersion("Splash 1.9.1\n"); !ok || v != "1.9.1" {
+		t.Fatalf("ParseSplashVersion(Splash 1.9.1) = (%q, %v)", v, ok)
+	}
+	if _, ok := ParseSplashVersion("unrelated 1.0"); ok {
+		t.Fatal("expected non-Splash version string to fail")
+	}
+
+	tmp := t.TempDir()
+	splashBin := writeTestFile(t, filepath.Join(tmp, "splash"), []byte("#!/bin/sh\n"), 0o755)
+	env := legacyEnv{
+		platformFn: func() (string, string) { return "Darwin", "arm64" },
+		runVersion: func(context.Context, string, time.Duration) (versionOutput, error) {
+			return versionOutput{stdout: "Splash 1.9.1\n"}, nil
+		},
+		useVersionCache: false,
+	}
+	res, err := checkLegacyWithEnv(context.Background(), CheckOptions{EnginePath: splashBin}, env)
+	if err != nil {
+		t.Fatalf("checkLegacyWithEnv(splash): %v", err)
+	}
+	validateEngineCheckSchema(t, res)
+	modes := res.Details["modes"].(map[string]any)
+	if res.ExitCode != 0 || res.Details["eligible"] != true ||
+		res.Details["expected_release"] != "1.9.1" ||
+		res.Details["reported_version"] != "Splash 1.9.1" ||
+		modes["metal"] != true || modes["cpu"] != false {
+		t.Fatalf("unexpected splash legacy check result: %+v", res)
+	}
+}

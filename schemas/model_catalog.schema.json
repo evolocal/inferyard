@@ -291,6 +291,7 @@
                           "mlx-lm",
                           "vllm",
                           "omlx",
+                          "splash",
                           "ninfer",
                           "strata",
                           "strata-poly"

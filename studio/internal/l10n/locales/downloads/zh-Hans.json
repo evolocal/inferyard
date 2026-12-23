@@ -42,6 +42,8 @@
   "downloads.engine_drawer.install_version_label": "安装此版本 · {id}",
   "downloads.engine_drawer.open_link_label": "打开链接 · {buildId} · {index}",
   "downloads.engine_drawer.open_release_page": "打开发布页",
+  "downloads.engine_drawer.hardware_badge": "需 {requirement}",
+  "downloads.engine_drawer.hardware_mismatch": "当前设备不满足此引擎要求（{requirement}），无法在本机直接运行。",
   "downloads.engine_drawer.platform_mismatch": "当前所选平台与本机（{platform}）不同，无法在本机直接运行。",
   "downloads.engine_drawer.register_local_label": "注册本地引擎 · {id}",
   "downloads.engine_drawer.release_recommended": "{label} · 推荐",

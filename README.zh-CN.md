@@ -91,7 +91,7 @@ inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 
 | 平台 | 分发形态 | 支持引擎 |
 | --- | --- | --- |
-| macOS（Apple Silicon） | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp)、[`mlx-lm`](https://github.com/ml-explore/mlx-lm) *（含 `mlx-vlm`）*、[`oMLX`](https://github.com/jundot/omlx)、[`vllm-metal`](https://github.com/vllm-project/vllm-metal)、[`PolyStrata`](https://github.com/simplexai-labs/PolyStrata)、[`Strata`](https://github.com/Niko1221/Strata) |
+| macOS（Apple Silicon） | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp)、[`mlx-lm`](https://github.com/ml-explore/mlx-lm) *（含 `mlx-vlm`）*、[`oMLX`](https://github.com/jundot/omlx)、[`Splash`](https://github.com/incoai/splash) *（Apple M3+，macOS 26.4+）*、[`vllm-metal`](https://github.com/vllm-project/vllm-metal)、[`PolyStrata`](https://github.com/simplexai-labs/PolyStrata)、[`Strata`](https://github.com/Niko1221/Strata) |
 | Windows（x64） | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp)、[`PolyStrata`](https://github.com/simplexai-labs/PolyStrata)、[`Strata`](https://github.com/Niko1221/Strata)、[`NInfer`](https://github.com/kvmem/kvmem) |
 | Linux（x64） | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp)、[`vLLM`](https://github.com/vllm-project/vllm)、[`PolyStrata`](https://github.com/simplexai-labs/PolyStrata)、[`Strata`](https://github.com/Niko1221/Strata) |
 | macOS（Intel）/ Linux（ARM64） | 独立 CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp) *（CPU 构建）* |
@@ -115,6 +115,7 @@ inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) / [PrismML-Eng/llama.cpp](https://github.com/PrismML-Eng/llama.cpp)
 - [mlx-lm](https://github.com/ml-explore/mlx-lm)
 - [oMLX](https://github.com/jundot/omlx)
+- [Splash](https://github.com/incoai/splash) *（Apache-2.0）*
 - [vLLM](https://github.com/vllm-project/vllm) / [vllm-metal](https://github.com/vllm-project/vllm-metal)
 - [KVMem / NInfer](https://github.com/kvmem/kvmem)
 - [MyGo](https://github.com/egoist/mygo)

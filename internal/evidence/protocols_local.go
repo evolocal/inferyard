@@ -24,11 +24,11 @@ var (
 	promPrefixRe      = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*`)
 	promSampleRe      = regexp.MustCompile(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?[ \t]+(\S+)(?:[ \t]+(\S+))?$`)
 	promLabelRe       = regexp.MustCompile(`^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\[\\"n])*)"\s*`)
-	strataLoadedRe         = regexp.MustCompile(`^strata:model_loaded(?:\{[^}]*\})?\s+(\S+)(?:\s+\S+)?$`)
-	prefixRequiredMetrics  = map[string][]string{
+	prefixRequiredMetrics = map[string][]string{
 		"llamacpp:":   {"llamacpp:requests_processing", "llamacpp:requests_deferred"},
 		"engine_fit:": {"engine_fit:num_requests_running", "engine_fit:num_requests_waiting", "engine_fit:poisoned"},
 		"vllm:":       {"vllm:num_requests_running", "vllm:num_requests_waiting"},
+		"splash_":     {"splash_frontend_active", "splash_frontend_waiting", "splash_scheduler_queued", "splash_scheduler_prefilling", "splash_scheduler_decoding"},
 	}
 	prefixOptionalMetrics = map[string][]string{"vllm:": {"vllm:num_requests_swapped"}}
 	localBindKeys         = []string{"schema_version", "definition", "installation_sha256", "service"}
@@ -141,6 +141,56 @@ func localMetricsForFamily(family string) ([]string, []string, bool) {
 	return nil, nil, false
 }
 
+func resolveStatusServiceVersion(payload, config map[string]any) string {
+	for _, cand := range []any{
+		payload["version"],
+		mapAt(mapAt(payload, "config"), "engine")["version"],
+		mapAt(config, "engine")["version"],
+	} {
+		if s, ok := cand.(string); ok {
+			trimmed := strings.TrimSpace(s)
+			if trimmed != "" && (omlxVerRe.MatchString(trimmed) || strataVerRe.MatchString(trimmed)) {
+				return trimmed
+			}
+		}
+	}
+	if sv, exists := payload["schema_version"]; exists && sv != nil {
+		if n, ok := asPosInt(sv); ok {
+			return "status-v" + strconv.FormatInt(n, 10)
+		}
+		if s := strings.TrimPrefix(strings.TrimSpace(strAt(payload, "schema_version")), "v"); s != "" && strataVerRe.MatchString(s) {
+			return "status-v" + s
+		}
+	}
+	return ""
+}
+
+func checkLoadedGaugeMetric(text, gaugeName string) (present, loaded, valid bool) {
+	valid, loaded = true, true
+	if gaugeName == "" {
+		return false, true, true
+	}
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		m := promSampleRe.FindStringSubmatch(line)
+		if m == nil || m[1] != gaugeName {
+			continue
+		}
+		v, err := strconv.ParseFloat(m[3], 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return true, false, false
+		}
+		present = true
+		if v != 1.0 {
+			loaded = false
+		}
+	}
+	return present, loaded, valid
+}
+
 func ParseLocalService(family string, payload, config, health map[string]any, expectedPID *int64) (map[string]any, error) {
 	served := strAt(mapAt(config, "engine"), "served_model")
 	expectedCtx, _ := asInt64(mapAt(config, "conditions")["context_size"])
@@ -181,6 +231,33 @@ func ParseLocalService(family string, payload, config, health map[string]any, ex
 		if ver := strAt(payload, "build_info"); llamaBuildRe.MatchString(ver) {
 			return mk(family, ver), nil
 		}
+	case proto.VersionPath == "/status":
+		if payload["ready"] != true {
+			return nil, inv
+		}
+		if expectedPID != nil {
+			inst := mapAt(payload, "instance")
+			if pid, ok := asInt64(inst["pid"]); !ok || pid != *expectedPID {
+				return nil, inv
+			}
+		}
+		var reportedCtx int64
+		if capsMap := mapAt(payload, "capabilities"); len(capsMap) > 0 {
+			if rawCtx, exists := capsMap["max_context_tokens"]; exists && rawCtx != nil {
+				n, ok := asPosInt(rawCtx)
+				if !ok || (expectedCtx > 0 && n != expectedCtx) {
+					return nil, inv
+				}
+				reportedCtx = n
+			}
+		}
+		if ver := resolveStatusServiceVersion(payload, config); ver != "" {
+			out := mk(family, ver)
+			if reportedCtx > 0 {
+				out["max_context"] = reportedCtx
+			}
+			return out, nil
+		}
 	default:
 		ml, mlOk := asInt64(payload["max_model_len"])
 		if caps.SupportsFormalMode && (payload["local_engine_protocol"] != "mlx-lm-formal.v1" || payload["synthetic"] != false || !mlOk || ml != expectedCtx) {
@@ -198,6 +275,12 @@ func ParseLocalIdleMetrics(engineName, text string) (map[string]any, error) {
 	req, opt, ok := localMetricsForFamily(engineName)
 	if !ok {
 		return nil, inv
+	}
+	if proto, hasProto := engine.ProtocolOf(engineName); hasProto && proto.Queue.LoadedGaugeName != "" {
+		present, loaded, valid := checkLoadedGaugeMetric(text, proto.Queue.LoadedGaugeName)
+		if !valid || (present && !loaded) {
+			return nil, inv
+		}
 	}
 	relevant := append(append([]string(nil), req...), opt...)
 	byMetric := make(map[string]map[string]map[string]any, len(relevant))
@@ -267,27 +350,38 @@ func VerifyLocalQueue(family, _ string, rawMetrics *string, observation map[stri
 			return nil, inv
 		}
 		return map[string]any{"idle": a == 0 && w == 0 && l == 0, "active_requests": a, "waiting_requests": w, "models_loading": l}, nil
+	case rawMetrics != nil:
+		return ParseLocalIdleMetrics(family, *rawMetrics)
 	case caps.RequiresRuntimeConfig:
-		if rawMetrics != nil {
-			for _, line := range strings.Split(*rawMetrics, "\n") {
-				if m := strataLoadedRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-					if v, err := strconv.ParseFloat(m[1], 64); err != nil || v != 1.0 {
-						return nil, inv
-					}
-				}
-			}
-			return ParseLocalIdleMetrics(family, *rawMetrics)
-		}
 		busy, bOk := observation["busy"].(bool)
 		queued, qOk := asNonNegInt(observation["queued"])
 		if !bOk || !qOk || (observation["loaded"] != nil && observation["loaded"] != true) {
 			return nil, inv
 		}
 		return map[string]any{"idle": !busy && queued == 0, "busy": busy, "queued": queued}, nil
-	case rawMetrics == nil:
-		return nil, inv
+	case proto.Queue.StatusFallback == "/status" && observation != nil:
+		if observation["ready"] != true {
+			return nil, inv
+		}
+		frontend, scheduler := mapAt(observation, "frontend"), mapAt(observation, "scheduler")
+		a, aOk := asNonNegInt(frontend["active"])
+		w, wOk := asNonNegInt(frontend["waiting"])
+		q, qOk := asNonNegInt(scheduler["queued"])
+		p, pOk := asNonNegInt(scheduler["prefilling"])
+		d, dOk := asNonNegInt(scheduler["decoding"])
+		if !aOk || !wOk || !qOk || !pOk || !dOk {
+			return nil, inv
+		}
+		return map[string]any{
+			"idle":                 a == 0 && w == 0 && q == 0 && p == 0 && d == 0,
+			"frontend_active":      a,
+			"frontend_waiting":     w,
+			"scheduler_queued":     q,
+			"scheduler_prefilling": p,
+			"scheduler_decoding":   d,
+		}, nil
 	default:
-		return ParseLocalIdleMetrics(family, *rawMetrics)
+		return nil, inv
 	}
 }
 
@@ -321,16 +415,18 @@ func verifyLocalBoundService(trial *TrialEvidence, config map[string]any) (map[s
 	eps := mapAt(capObs, "endpoints")
 	payload, err := parseEndpointJSON(eps, localVersionPath(family))
 	var health map[string]any
-	if err == nil && proto.Health.StatusEndpoint != "" {
+	if err == nil && (caps.RequiresRuntimeConfig || proto.Queue.UsesJSONStatus) {
 		health, err = parseEndpointJSON(eps, "/health")
 	}
 	if err != nil {
 		return nil, err
 	}
 	var expPID *int64
-	if proto.Queue.UsesJSONStatus {
+	if proto.Queue.UsesJSONStatus || proto.VersionPath == "/status" {
 		pid, _ := asInt64(svc["pid"])
 		expPID = &pid
+	}
+	if proto.Queue.UsesJSONStatus {
 		body, err := parseEndpointJSON(eps, "/v1/models/status")
 		entries, ok := asSlice(body["models"])
 		if err != nil || !ok || len(entries) != 1 {

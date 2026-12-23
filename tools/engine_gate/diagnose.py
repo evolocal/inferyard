@@ -98,6 +98,14 @@ _SUSPECT_FILES_BY_FAMILY: dict[str, tuple[str, ...]] = {
         "internal/preparation/",
         "engines/verified.json",
     ),
+    "splash": (
+        "internal/engine/driver_splash.go",
+        "internal/adapters/local_adapter.go",
+        "internal/adapters/local_protocol.go",
+        "internal/preparation/",
+        "internal/provisioning/archive.go",
+        "engines/verified.json",
+    ),
     "strata": (
         "internal/engine/driver_strata.go",
         "internal/provisioning/managed_runtime.go",

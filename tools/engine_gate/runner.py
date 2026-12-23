@@ -1,4 +1,4 @@
-"""CLI runner for InferYard's 7-engine integration gate."""
+"""CLI runner for InferYard's engine integration gate."""
 
 from __future__ import annotations
 

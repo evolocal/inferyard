@@ -499,7 +499,7 @@ func (v RecommendedVariant) DirectoryQuant() string {
 }
 func DirectoryEngineCompatible(quant, engineName string, metal bool) bool {
 	caps, ok := engine.CapabilitiesOf(engineName)
-	if !ok || !caps.DirectoryModel {
+	if !ok || caps.RequiresRuntimeConfig || !engine.SupportsFormat(engineName, engine.ModelFormatDirectory) {
 		return false
 	}
 	hw, _ := engine.HardwareOf(engineName)
@@ -516,12 +516,31 @@ func (v RecommendedVariant) forEngine(engineName string, hw HardwareProfile) (Re
 		v.Engine = engineName
 		return v, true
 	}
-	if v.Format != "directory" || !DirectoryEngineCompatible(v.DirectoryQuant(), engineName, v.Fit.Backend == "metal") {
+	caps, hasCaps := engine.CapabilitiesOf(engineName)
+	origCaps, _ := engine.CapabilitiesOf(v.Engine)
+	ctx := defaultRecommendedContext
+	switch v.Format {
+	case "directory":
+		if !DirectoryEngineCompatible(v.DirectoryQuant(), engineName, v.Fit.Backend == "metal") {
+			return v, false
+		}
+		if v.RecommendedContext >= LongContext {
+			ctx = v.RecommendedContext
+		}
+	case "gguf":
+		if !hasCaps || caps.RequiresRuntimeConfig || origCaps.RequiresRuntimeConfig || v.PolystrataFamily != "" ||
+			!engine.SupportsFormat(engineName, engine.ModelFormatGGUF) {
+			return v, false
+		}
+		ctx = cmp.Or(v.RecommendedContext, defaultRecommendedContext)
+	default:
 		return v, false
 	}
-	ctx := defaultRecommendedContext
-	if v.RecommendedContext >= LongContext {
-		ctx = v.RecommendedContext
+	adapted := v.ForRun(engineName, v.Fit.Backend, ctx).WithHardwareBudget(hw)
+	if adapted.Fit.Level != FitIncompatible {
+		if gated, ok := checkEngineHardwareGate(engineName, hw, adapted.Fit); !ok {
+			adapted.Fit = gated
+		}
 	}
-	return v.ForRun(engineName, v.Fit.Backend, ctx).WithHardwareBudget(hw), true
+	return adapted, true
 }

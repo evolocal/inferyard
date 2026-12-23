@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/sysproxy"
@@ -160,7 +161,7 @@ func checkInstallationDirect(ctx context.Context, fn func(context.Context, engin
 	return res, err
 }
 func eligibleFromCheckResult(res inferyard.EngineCheck, inst bool) EngineEligibility {
-	el := EngineEligibility{State: EngineCheckEligible, Version: str(res.ReportedVersion), Release: res.ExpectedRelease, Mode: str(res.Mode), Family: pickStr(inst, str(res.Family), ""), DeclarationSHA256: pick(inst, res.DeclarationSHA256, (*string)(nil)), VerificationScope: pickStr(inst, "installation_runtime_closure_only", "")}
+	el := EngineEligibility{State: EngineCheckEligible, Version: str(res.ReportedVersion), Release: res.ExpectedRelease, Mode: str(res.Mode), Family: str(res.Family), DeclarationSHA256: pick(inst, res.DeclarationSHA256, (*string)(nil)), VerificationScope: pickStr(inst, "installation_runtime_closure_only", "")}
 	if res.Modes != nil {
 		el.Modes = map[string]bool{"cpu": res.Modes.CPU, "metal": res.Modes.Metal}
 	}
@@ -568,15 +569,28 @@ func discoverManagedEngineInstallations(root string) (out []string) {
 	entries, _ := os.ReadDir(strings.TrimSpace(root))
 	for _, entry := range entries {
 		dir, p := filepath.Join(root, entry.Name()), filepath.Join(root, entry.Name(), "installation.json")
-		if r, ok := readManagedEngineReceipt(dir); entry.IsDir() && entry.Type()&os.ModeSymlink == 0 && isRegularNonSymlink(p) && ((ok && (r.InstallMode == provisioning.ManagedVenvInstallMode || r.Family == "ninfer" || r.Family == "polystrata" || r.Family == "strata")) || isSelfContainedEngineInstallation(dir, p)) {
+		if r, ok := readManagedEngineReceipt(dir); entry.IsDir() && entry.Type()&os.ModeSymlink == 0 && isRegularNonSymlink(p) && ((ok && (r.InstallMode == provisioning.ManagedVenvInstallMode || engine.Has(r.Family))) || isSelfContainedEngineInstallation(dir, p)) {
 			out = append(out, p)
 		}
 	}
 	return out
 }
+func inferDirectBinaryFamilyFromURL(sourceURL string) string {
+	lower := strings.ToLower(sourceURL)
+	for _, id := range engine.IDsByStrategy(engine.UpdateStrategyDirectBinary) {
+		if spec, ok := engine.UpdateSpecOf(id); ok {
+			for _, repo := range spec.GitHubRepos {
+				if repo != "" && strings.Contains(lower, strings.ToLower(repo)) {
+					return id
+				}
+			}
+		}
+	}
+	return "llama-cpp"
+}
 func managedBinaryReceipt(sourceURL string) managedEngineReceipt {
 	sourceURL = sanitizeReceiptSourceURL(sourceURL)
-	rec := managedEngineReceipt{Definition: managedEngineDefinition, Family: pickStr(strings.Contains(strings.ToLower(sourceURL), "kvmem/kvmem"), "ninfer", "llama-cpp"), InstallMode: "binary", SourceURL: sourceURL, InstalledAt: now()}
+	rec := managedEngineReceipt{Definition: managedEngineDefinition, Family: inferDirectBinaryFamilyFromURL(sourceURL), InstallMode: "binary", SourceURL: sourceURL, InstalledAt: now()}
 	for _, fam := range DefaultEngineCatalog().Families() {
 		for _, rel := range fam.Releases {
 			if bi := slices.IndexFunc(rel.Builds, func(b EnginePlatformBuild) bool {

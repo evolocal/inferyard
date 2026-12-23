@@ -131,3 +131,59 @@ func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 		t.Fatalf("unexpected strata model_configs: %v (want [%s])", strataCfgs, cfgRes)
 	}
 }
+
+func TestDetectSplashAndSkipInternalEngineBinary(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	cwd := filepath.Join(tmp, "cwd")
+	_ = os.MkdirAll(home, 0o755)
+	_ = os.MkdirAll(cwd, 0o755)
+
+	// Packaged Splash root with wrapper + internal engine/splash + install/launcher.py.
+	splashRoot := filepath.Join(tmp, "splash-1.9.1")
+	splashWrapper := writeTestFile(t, filepath.Join(splashRoot, "splash"), []byte("#!/bin/sh\n"), 0o755)
+	writeTestFile(t, filepath.Join(splashRoot, "install", "launcher.py"), []byte("# launcher\n"), 0o644)
+	internalBin := writeTestFile(t, filepath.Join(splashRoot, "engine", "splash"), []byte("macho"), 0o755)
+
+	// Direct Homebrew-style splash binary discovered via lookPath on Darwin.
+	brewSplash := writeTestFile(t, filepath.Join(tmp, "brew", "bin", "splash"), []byte("#!/bin/sh\n"), 0o755)
+
+	env := detectEnv{
+		home: home, cwd: cwd, system: "Darwin",
+		getenv: func(string) string { return "" },
+		lookPath: func(name string) string {
+			if name == "splash" {
+				return brewSplash
+			}
+			return ""
+		},
+	}
+	res, err := detectLocalEngines(context.Background(), []string{splashRoot, internalBin}, env)
+	if err != nil {
+		t.Fatalf("detectLocalEngines(splash): %v", err)
+	}
+	cands := res.toDetails()["candidates"].([]map[string]any)
+	var splashExes, llamaExes []string
+	for _, c := range cands {
+		switch c["family"].(string) {
+		case "splash":
+			splashExes = append(splashExes, c["executable"].(string))
+		case "llama-cpp":
+			llamaExes = append(llamaExes, c["executable"].(string))
+		}
+	}
+	if len(llamaExes) != 0 {
+		t.Fatalf("splash binary must NOT be classified as llama-cpp, got %v", llamaExes)
+	}
+	wantWrapper, _ := safeResolve(splashWrapper)
+	wantBrew, _ := safeResolve(brewSplash)
+	wantInternal, _ := safeResolve(internalBin)
+	gotSet := map[string]bool{}
+	for _, exe := range splashExes {
+		gotSet[exe] = true
+	}
+	if !gotSet[wantWrapper] || !gotSet[wantBrew] || gotSet[wantInternal] {
+		t.Fatalf("unexpected splash candidates: got=%v wantWrapper=%q wantBrew=%q mustExclude=%q",
+			splashExes, wantWrapper, wantBrew, wantInternal)
+	}
+}

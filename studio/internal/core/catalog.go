@@ -115,12 +115,13 @@ var (
 		{"polystrata", "PolyStrata", []string{"polystrata", "strata-poly"}, nil, nil}, {"strata", "Strata", []string{"strata-q4-lite", "strata-v"}, []string{"/strata/"}, nil},
 		{"ninfer", "NInfer", []string{"ninfer"}, nil, nil}, {"kvmem", "KVMem", []string{"kvmem"}, nil, nil},
 		{"llama.cpp", "llama.cpp", []string{"llama-server", "llama.cpp", "llama-cpp"}, nil, []string{"llama_cpp", "prism_llama_server_v1", "llama_cpp_b11146_v1", "llama"}},
+		{"splash", "Splash", []string{"splash"}, nil, nil},
 		{"omlx", "oMLX", []string{"omlx"}, nil, nil}, {"mlx-lm", "mlx-lm", []string{"mlx_lm", "mlx-lm"}, nil, []string{"mlx"}},
 		{"vllm", "vLLM", []string{"vllm"}, nil, nil}, {"ollama", "Ollama", []string{"ollama"}, nil, nil},
 	}
 	catalogLabelKeys = map[string]string{
 		"ch:stable": "core.engine_catalog.channel.stable", "ch:latest": "core.engine_catalog.channel.latest", "ch:prerelease": "core.engine_catalog.channel.prerelease", "ch:snapshot": "core.engine_catalog.channel.snapshot", "d:ggml-org": "core.engine_catalog.distribution.ggml_org", "d:prismml": "core.engine_catalog.distribution.prismml",
-		"a:direct_download": "core.engine_catalog.acquire.direct", "a:managed_setup": "core.engine_catalog.acquire.managed_setup", "a:managed_venv": "core.engine_catalog.acquire.managed_venv", "a:manual_archive": "core.engine_catalog.acquire.manual_archive", "a:external_page": "core.engine_catalog.acquire.external_page", "f:directory": "core.engine_catalog.model_format.directory", "f:strata_pack": "core.engine_catalog.model_format.polystrata_pack", "f:strata": "core.engine_catalog.model_format.strata", "f:ninfer": "core.engine_catalog.model_format.ninfer",
+		"a:direct_download": "core.engine_catalog.acquire.direct", "a:managed_setup": "core.engine_catalog.acquire.managed_setup", "a:managed_venv": "core.engine_catalog.acquire.managed_venv", "a:manual_archive": "core.engine_catalog.acquire.manual_archive", "a:external_page": "core.engine_catalog.acquire.external_page", "f:directory": "core.engine_catalog.model_format.directory", "f:gguf_mlx": "core.engine_catalog.model_format.gguf_mlx", "f:strata_pack": "core.engine_catalog.model_format.polystrata_pack", "f:strata": "core.engine_catalog.model_format.strata", "f:ninfer": "core.engine_catalog.model_format.ninfer",
 	}
 )
 
@@ -191,7 +192,31 @@ func (e CatalogEntry) Downloadable() bool {
 	}
 	if e.Kind == CatalogEngine {
 		lower := strings.ToLower(e.URL)
-		return (strings.Contains(lower, "/llama.cpp/releases/") || strings.Contains(lower, "/kvmem/kvmem/releases/")) && isEngineArchive(lower) && validEngineSource(e.URL)
+		if !isEngineArchive(lower) || !validEngineSource(e.URL) {
+			return false
+		}
+		if strings.Contains(lower, "/llama.cpp/releases/") {
+			return true
+		}
+		if fam := engine.CanonicalID(e.Family); fam != "" {
+			if spec, ok := engine.UpdateSpecOf(fam); ok && spec.Strategy == engine.UpdateStrategyDirectBinary {
+				for _, repo := range spec.GitHubRepos {
+					if repo != "" && strings.Contains(lower, "/"+strings.ToLower(repo)+"/releases/") {
+						return true
+					}
+				}
+			}
+		}
+		for _, id := range engine.IDsByStrategy(engine.UpdateStrategyDirectBinary) {
+			if spec, ok := engine.UpdateSpecOf(id); ok {
+				for _, repo := range spec.GitHubRepos {
+					if repo != "" && strings.Contains(lower, "/"+strings.ToLower(repo)+"/releases/") {
+						return true
+					}
+				}
+			}
+		}
+		return false
 	}
 	if e.Kind != CatalogModel {
 		return false
@@ -289,6 +314,20 @@ func catalogEngineEntries() []CatalogEntry {
 			if art, hasArt := b.PrimaryArtifact(); hasArt {
 				e := ce(b.ID, cmp.Or(b.Title, "NInfer "+nRel.Version), "ninfer", art.URL, art.Bytes, art.SHA256, nRel.Version, b.Platform, "")
 				e.Note = ninferNote
+				entries = append(entries, e)
+			}
+		}
+	}
+	if _, spRel, ok := cat.Track("splash"); ok {
+		splashNote := tr("core.catalog.engine.splash_macos.note")
+		splashReason := ""
+		if _, detail := HostEngineHardwareIncompatReason("splash"); detail != "" {
+			splashReason = l10n.TRf("core.catalog.reason.splash_hw_unsupported", "requirement", detail)
+		}
+		for _, b := range spRel.Builds {
+			if art, hasArt := b.PrimaryArtifact(); hasArt {
+				e := ce(b.ID, cmp.Or(b.Title, "Splash "+spRel.Version), "splash", art.URL, art.Bytes, art.SHA256, spRel.Version, b.Platform, splashReason)
+				e.Note = splashNote
 				entries = append(entries, e)
 			}
 		}
@@ -484,6 +523,20 @@ func DefaultEngineCatalog() *EngineCatalogRegistry {
 		}
 		ninferBuilds = append(ninferBuilds, EnginePlatformBuild{ID: b.ID, Platform: b.Platform, Variant: b.Variant, AcquireMode: EngineAcquireDirect, Artifacts: arts, Note: l10n.TR("core.engine_catalog.note.ninfer_win_cuda")})
 	}
+	_, splashRel := cat.MustTrack("splash")
+	var splashBuilds []EnginePlatformBuild
+	for _, b := range splashRel.Builds {
+		var arts []EngineArtifact
+		for _, a := range b.Artifacts {
+			arts = append(arts, toArt(a))
+		}
+		splashBuilds = append(splashBuilds, EnginePlatformBuild{
+			ID: b.ID, Platform: b.Platform, Variant: b.Variant,
+			AcquireMode: EngineAcquireDirect, Artifacts: arts,
+			InstallCommand: "brew install incoai/tap/splash",
+			Note:           l10n.TR("core.engine_catalog.note.splash_macos"),
+		})
+	}
 	_, upLlama := cat.MustTrack("llama-cpp-upstream")
 	_, prismLlama := cat.MustTrack("llama-cpp-prism")
 	_, prismWinLlama := cat.MustTrack("llama-cpp-prism-win")
@@ -543,6 +596,7 @@ func DefaultEngineCatalog() *EngineCatalogRegistry {
 			buildLlamaRelease(prismWinLlama, false)),
 		fam1("mlx-lm", "core.engine_catalog.description.mlx_lm", "directory", "https://pypi.org/project/mlx-lm/#history", mlxRel, EnginePlatformBuild{ID: mlxBuild.ID, Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv, Artifacts: mlxArts, ManagedSpec: &EngineManagedVenvSpec{Python: mlxPy, WheelURLs: mlxBuild.WheelURLs(), Packages: extraMLX}, InstallCommand: strings.TrimSpace("uv venv ~/.venvs/mlx-lm --python " + mlxPy + " && uv pip install --python ~/.venvs/mlx-lm/bin/python mlx-lm==" + mlxRel.Version + " mlx==" + cmp.Or(mlxVerMap["runtime-mlx"], provisioning.MLXRuntimeVersion) + " mlx-vlm==" + cmp.Or(mlxVerMap["runtime-mlx-vlm"], provisioning.MLXVLMVersion) + " " + strings.Join(extraMLX, " ")), Note: venvNote}),
 		fam1("omlx", "core.engine_catalog.description.omlx", "directory", "", omlxRel, EnginePlatformBuild{ID: omlxBuild.ID, Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv, Artifacts: []EngineArtifact{omlxArt}, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", WheelURLs: omlxBuild.WheelURLs()}, InstallCommand: "uv venv ~/.venvs/omlx --python 3.12 && uv pip install --python ~/.venvs/omlx/bin/python " + omlxPrimary.URL, Note: venvNote}),
+		fam1("splash", "core.engine_catalog.description.splash", "gguf_mlx", "", splashRel, splashBuilds...),
 		fam1("vllm", "core.engine_catalog.description.vllm", "directory", "", vllmRel,
 			EnginePlatformBuild{ID: vllmMac.ID, Platform: "darwin/arm64", Variant: vllmMac.Variant, AcquireMode: EngineAcquireManagedVenv, Artifacts: vllmMacArts, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", WheelURLs: vllmMac.WheelURLs()}, InstallCommand: "uv venv ~/.venvs/vllm --python 3.12 && uv pip install --python ~/.venvs/vllm/bin/python " + strings.Join(func() []string {
 				names := make([]string, 0, len(vllmMac.Artifacts))

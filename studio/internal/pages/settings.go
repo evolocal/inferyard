@@ -193,7 +193,7 @@ func emptyGPUReasonLabel(gpu deviceObject) string {
 
 var deviceLabelAliases = map[string]string{
 	"metal": "common.accel.metal", "cuda": "common.accel.cuda", "hip": "common.accel.hip",
-	"llama-cpp": "device.label.llama_cpp", "mlx-lm": "device.label.mlx_lm", "omlx": "device.label.omlx",
+	"llama-cpp": "device.label.llama_cpp", "mlx-lm": "device.label.mlx_lm", "omlx": "device.label.omlx", "splash": "device.label.splash",
 	"insufficient_disk_space": "device.label.insufficient_disk", "disk_usage_unavailable": "device.label.disk_space_unavailable", "unavailable": "common.unavailable",
 }
 

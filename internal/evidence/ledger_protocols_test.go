@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"inferyard/internal/contracts/timing"
 )
 
 func TestReduceEventsStateMachineAndRegressions(t *testing.T) {
@@ -90,6 +92,63 @@ func TestReduceEventsStateMachineAndRegressions(t *testing.T) {
 	}
 	if err := ValidateCapacityStop(exp, []map[string]any{{"execution_state": "completed", "request_id": "r1"}}, "capacity_scan_failed_request"); !IsEvidenceCode(err, "capacity_stop_without_failed_request") {
 		t.Fatalf("capacity stop without failure got %v", err)
+	}
+}
+
+func TestReduceEventsEngineTimingsDefinitions(t *testing.T) {
+	baseEv := func(seq int64, phase, reqID, kind string, mono int64, data map[string]any) map[string]any {
+		return map[string]any{
+			"schema_version": int64(3), "experiment_id": "exp1", "trial_id": "t1", "run_id": "r1",
+			"seq": seq, "phase": phase, "request_id": nilIfEmpty(reqID), "monotonic_ns": mono,
+			"clock_id": "clk1", "utc": "2026-10-12T00:00:00Z", "event_type": kind, "data": data,
+		}
+	}
+	startData := map[string]any{
+		"case_id": "c0", "plan_index": int64(0), "attempt": int64(1),
+		"body": map[string]any{
+			"model": "m", "stream": true,
+			"messages":   []any{map[string]any{"role": "user", "content": "hi"}},
+			"generation": map[string]any{"max_tokens": int64(8), "temperature": 0.0},
+		},
+	}
+	opts := ReduceOptions{
+		Run:       map[string]any{"run_id": "r1", "experiment_id": "exp1", "trial_id": "t1", "kind": "run"},
+		Selection: map[string]any{"case_ids": []any{"c0"}, "scorer_sha256": strings.Repeat("a", 64)},
+		Cases:     map[string]map[string]any{"c0": {"case_id": "c0", "category": "qa"}},
+	}
+	makeEvents := func(def string) []map[string]any {
+		timingsData := timing.CaptureTimings(map[string]any{
+			"cache_n": int64(0), "prompt_n": int64(12), "predicted_n": int64(3),
+			"prompt_ms": 10.0, "predicted_ms": 20.0,
+		}, true, def)
+		return []map[string]any{
+			baseEv(1, "formal", "req-1", "request_started", 10, startData),
+			baseEv(2, "formal", "req-1", "arrival_capture", 11, map[string]any{"streaming": true, "source": "decoded_delta"}),
+			baseEv(3, "formal", "req-1", "http_response", 12, map[string]any{"status_code": int64(200)}),
+			baseEv(4, "formal", "req-1", "content", 13, map[string]any{"text": "ok"}),
+			baseEv(5, "formal", "req-1", "finish", 14, map[string]any{"raw_finish_reason": "stop"}),
+			baseEv(6, "formal", "req-1", "engine_timings", 15, timingsData),
+			baseEv(7, "formal", "req-1", "protocol_end", 16, map[string]any{}),
+			baseEv(8, "formal", "req-1", "request_finished", 17, map[string]any{
+				"execution_state": "completed", "raw_finish_reason": "stop", "budget_exhausted": false,
+				"error_category": nil, "protocol_complete": true,
+				"t_send_ns": int64(10), "t_first_content_ns": nil, "t_first_answer_ns": nil, "t_terminal_ns": int64(17),
+				"content": "ok", "reasoning": "", "completion_tokens": nil, "token_source": nil, "token_scope": nil,
+			}),
+		}
+	}
+
+	res, err := ReduceEvents(makeEvents(timing.SplashDefinition), opts)
+	if err != nil {
+		t.Fatalf("ReduceEvents(%s) failed: %v", timing.SplashDefinition, err)
+	}
+	gotTimings, ok := res.Requests[0]["engine_timings"].([]map[string]any)
+	if !ok || len(gotTimings) != 1 || gotTimings[0]["definition"] != timing.SplashDefinition {
+		t.Fatalf("unexpected reduced engine_timings: %#v", res.Requests[0]["engine_timings"])
+	}
+
+	if _, err := ReduceEvents(makeEvents("unknown.server.timings.v1"), opts); !IsEvidenceCode(err, "invalid_event") {
+		t.Fatalf("unknown timing definition got %v, want invalid_event", err)
 	}
 }
 
@@ -223,5 +282,45 @@ func TestLabAndLocalProtocolsAndMLXArgs(t *testing.T) {
 	}
 	if err := ValidateFormalMLXStartupFlags([]string{"--model", "foo", "--kv-bits", "8"}); err != nil {
 		t.Fatalf("startup flags allow non-KV flags: %v", err)
+	}
+
+	// Splash /status service parsing and /metrics + /status queue verification.
+	splashCfg := map[string]any{
+		"definition": LocalConfigDefinition,
+		"engine":     map[string]any{"adapter": LocalAdapter, "family": "splash", "served_model": "m-splash", "installation_sha256": sha},
+		"endpoint":   map[string]any{"url": "http://127.0.0.1:8080", "server_pid": int64(200), "process_start_ticks": int64(600)},
+		"model":      map[string]any{"local_path": "/models/m.gguf"},
+		"conditions": map[string]any{"context_size": int64(8192)},
+		"generation": map[string]any{"temperature": 0.0, "max_tokens": int64(64), "reasoning_mode": "off"},
+	}
+	splashPID := int64(200)
+	splashStatus := map[string]any{
+		"ready":          true,
+		"schema_version": int64(1),
+		"instance":       map[string]any{"pid": int64(200)},
+		"capabilities":   map[string]any{"max_context_tokens": int64(8192)},
+	}
+	if svc, err := ParseLocalService("splash", splashStatus, splashCfg, nil, &splashPID); err != nil || svc["version"] != "status-v1" {
+		t.Fatalf("ParseLocalService(splash) = (%+v, %v)", svc, err)
+	}
+	badPID := int64(999)
+	if _, err := ParseLocalService("splash", splashStatus, splashCfg, nil, &badPID); err == nil {
+		t.Fatal("expected ParseLocalService(splash) to reject PID mismatch")
+	}
+	splashMetrics := "splash_ready 1\nsplash_frontend_active 0\nsplash_frontend_waiting 0\nsplash_scheduler_queued 0\nsplash_scheduler_prefilling 0\nsplash_scheduler_decoding 0\n"
+	if q, err := VerifyLocalQueue("splash", "m-splash", &splashMetrics, nil); err != nil || q["idle"] != true {
+		t.Fatalf("VerifyLocalQueue(splash) = (%+v, %v)", q, err)
+	}
+	splashUnready := "splash_ready 0\nsplash_frontend_active 0\nsplash_frontend_waiting 0\nsplash_scheduler_queued 0\nsplash_scheduler_prefilling 0\nsplash_scheduler_decoding 0\n"
+	if _, err := VerifyLocalQueue("splash", "m-splash", &splashUnready, nil); err == nil {
+		t.Fatal("expected VerifyLocalQueue(splash) to reject splash_ready 0")
+	}
+	splashStatusQueue := map[string]any{
+		"ready":     true,
+		"frontend":  map[string]any{"active": int64(0), "waiting": int64(0)},
+		"scheduler": map[string]any{"queued": int64(0), "prefilling": int64(0), "decoding": int64(0)},
+	}
+	if q, err := VerifyLocalQueue("splash", "m-splash", nil, splashStatusQueue); err != nil || q["idle"] != true {
+		t.Fatalf("VerifyLocalQueue(splash status fallback) = (%+v, %v)", q, err)
 	}
 }

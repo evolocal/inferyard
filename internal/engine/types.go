@@ -219,6 +219,8 @@ type DetectionSpec struct {
 // HardwareSpec declares hardware/platform constraints owned by one engine driver.
 type HardwareSpec struct {
 	AppleSiliconOnly       bool
+	MinMacOSVersion        string
+	MinAppleSiliconGen     int
 	MinVRAMMiB             int
 	SupportedGPUSeries     []string
 	SupportsAppleMetalVenv bool
@@ -343,6 +345,7 @@ var (
 		&mlxLMDriver{},
 		&vllmDriver{},
 		&omlxDriver{},
+		&splashDriver{},
 		polystrataDriver,
 		strataDriver,
 		&ninferDriver{},
