@@ -72,7 +72,7 @@ final class ReleaseUITests: StudioUITestCase {
         addBtn.click()
         let closeBtn = app.buttons["关闭"].firstMatch
         expectExists(closeBtn, timeout: 10)
-        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        sendKey(app, XCUIKeyboardKey.escape)
         wait("Pairing modal closes on Escape", timeout: 10) { !closeBtn.exists }
     }
 
@@ -102,9 +102,9 @@ final class ReleaseUITests: StudioUITestCase {
             click("放大预览")
             expectExists(app.buttons["返回设置"], timeout: 10)
             keepScreenshot("Production enlarged share card")
-            app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+            sendKey(app, XCUIKeyboardKey.escape)
             expectExists(app.buttons["放大预览"], timeout: 10)
-            app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+            sendKey(app, XCUIKeyboardKey.escape)
             wait("Share card modal closes on Escape", timeout: 10) { !copyImg.exists }
         }
         keepScreenshot("Production real report")

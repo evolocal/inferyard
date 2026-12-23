@@ -82,8 +82,8 @@ final class FullSurfaceUITests: StudioUITestCase {
         }
         element.click()
         if clearFirst {
-            element.typeKey("a", modifierFlags: .command)
-            element.typeKey(.delete, modifierFlags: [])
+            sendKey(element, "a", modifierFlags: .command)
+            sendKey(element, .delete)
         }
         if !value.isEmpty {
             typeLiteralText(element, value)
@@ -283,7 +283,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         if clickOptionalButton("接入 Magpie", timeout: 8) {
             expectText("接入 Magpie", timeout: 10)
             if !clickOptionalButton("关闭", timeout: 5) {
-                app.typeKey(.escape, modifierFlags: [])
+                sendKey(app, .escape)
             }
         }
     }
@@ -358,7 +358,7 @@ final class FullSurfaceUITests: StudioUITestCase {
                 click("取消", timeout: 10)
                 wait("Delete confirm dialog closes safely", timeout: 10) { !self.buttonMatching("确认删除").exists }
             } else {
-                app.typeKey(.escape, modifierFlags: [])
+                sendKey(app, .escape)
             }
         }
 
@@ -389,7 +389,7 @@ final class FullSurfaceUITests: StudioUITestCase {
             toggleCheckbox("仅正式版", timeout: 5)
             toggleCheckbox("仅正式版", timeout: 5)
         }
-        app.typeKey(.escape, modifierFlags: [])
+        sendKey(app, .escape)
         keepScreenshot("5-Engines-Verified")
     }
 }
