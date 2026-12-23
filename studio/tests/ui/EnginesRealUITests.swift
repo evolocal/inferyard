@@ -162,11 +162,6 @@ final class EnginesRealUITests: StudioUITestCase {
     }
 
     private func verifyManagedServiceConnectivity(label: String, timeout: TimeInterval = 120) {
-        let direct = buttonMatching("调用示例")
-        if direct.exists && direct.isEnabled {
-            verifyServiceConnectivity(label: label, timeout: timeout)
-            return
-        }
         let moreBtn = app.buttons.matching(
             NSPredicate(format: "title == %@ OR label == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@",
                         "更多", "更多", "更多 · ", "更多 · ")
@@ -183,7 +178,7 @@ final class EnginesRealUITests: StudioUITestCase {
         click("发一条测试请求", timeout: 15)
         let okLine = descendantStartingWith("HTTP 200 · 延迟 "), replyLine = descendantStartingWith("回复：")
         wait("Connectivity test on \(label) returns HTTP 200 and non-empty reply", timeout: timeout) {
-            if self.anyTextContains("请求失败：") {
+            if self.anyTextContains("请求失败：") || self.anyTextContains("HTTP 4") || self.anyTextContains("HTTP 5") {
                 XCTFail("Connectivity test failed on running \(label) service")
                 return true
             }
