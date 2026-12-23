@@ -153,7 +153,6 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 					row := design.TableRow(key, rowLabel, false, func(col int) { cell(idx, col) })
 					selectRow := func() { *s.Selected, s.selectedKey = idx, key; selSig.Set(idx); s.focus = row }
 					submitRow := notifyClick(func() { selectRow(); s.submitted, s.pendingSubmit = true, true })
-					rowFv := false
 					row.AccessSelected(isSel).Style(
 						style.Radius(0),
 						style.TextColor(t.Color.FgPrimary),
@@ -175,9 +174,6 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 						if selSig.Peek() == idx && r.H > 0 {
 							p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, design.TokensOf().Color.Accent, 0)
 						}
-						if rowFv && r.W > 4 && r.H > 4 {
-							p.FocusRing(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, 2)
-						}
 					}).OnClick(notifyClick(func() { selectRow(); s.clicked, s.pendingClick = true, true })).
 						OnFocus(func(f bool) { emitIf(f, func() { selectRow(); pendingRow = row; clearGutter(row) }) }).
 						OnShortcut(0, ui.KeyEnter, submitRow).OnPointer(func(ev ui.PointerEvent) {
@@ -185,7 +181,6 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 					})
 					ui.Effect(func() {
 						_ = selSig.Get()
-						rowFv = row.FocusVisible()
 						row.Repaint()
 					})
 					rows[idx] = row
@@ -1186,7 +1181,7 @@ func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
 					rowEl.Children(func() {
 						mainBtn := tblFlexEntry(layout.compact, fmt.Sprintf("sweep-row-%s-%d", spec.rec.ID, it.Index), t.Space.Rel.Tight, layout.colGap).Role(pick(layout.compact, ui.RoleButton, ui.RoleRow))
 						selectRow := s.withNotify(func() { *spec.table.Selected, spec.table.selectedKey = rowIdx, it.Index })
-						mainBtn.Focusable().FocusRing(false).Label(fmt.Sprintf("#%d", it.Index+1)).AccessSelected(selected).OnClick(selectRow).OnShortcut(0, ui.KeyEnter, selectRow)
+						mainBtn.Focusable().FocusRingOffset(-2).Label(fmt.Sprintf("#%d", it.Index+1)).AccessSelected(selected).OnClick(selectRow).OnShortcut(0, ui.KeyEnter, selectRow)
 						emitIf(selected, func() { mainBtn.Ref(&spec.table.focus) })
 						var rowTips []string
 						renderIdx := func(w float32, asCell bool) {

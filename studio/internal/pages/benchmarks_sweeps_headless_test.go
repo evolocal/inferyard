@@ -608,3 +608,39 @@ func TestSweepsResultTuningSmokeAndActionsHeadless(t *testing.T) {
 		t3Assert(t, s.selected == "services" && s.serviceParams.open && s.serviceParams.model == model.Name && s.serviceParams.engine == t3LlamaEng.Name, "run with config failed")
 	})
 }
+
+func TestSweepTableRowKeyboardFocusVisible(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+	model := t3LlamaModel(32768)
+	rec := t3SweepRecord("sw-focus-1", []core.SweepItem{
+		t3SweepDoneItem(0, "q8_0", 110, 52.0, 6.2),
+		t3SweepDoneItem(1, "f16", 108, 48.0, 7.1),
+	}, &core.SweepRecommendation{Index: ptr(0), Reason: core.SweepReasonOnlyQualified})
+	s := newRegistryState("benchmarks", []core.EngineAsset{t3LlamaEng}, []core.ModelAsset{model})
+	s.sweeps = []core.SweepRecord{rec}
+	s.openSweep(rec.ID)
+	tt := t3Render(t, s.view, 1280, 1800)
+	_ = requireRole(t, tt, ui.RoleRow, "#1")
+	tt.Click("#1")
+	settleFrames(tt)
+	before := tt.Image()
+	for range 20 {
+		tt.Key(0, ui.KeyTab)
+		settleFrames(tt)
+		if tt.Focused("#2") {
+			break
+		}
+	}
+	t3Assert(t, tt.Focused("#2"), "Tab did not reach sweep row #2")
+	b2 := requireRole(t, tt, ui.RoleRow, "#2").Bounds
+	after := tt.Image()
+	diff := 0
+	for y := max(0, int(b2.Y)); y < min(after.Bounds().Max.Y, int(b2.Y+b2.H)); y++ {
+		for x := max(0, int(b2.X)); x < min(after.Bounds().Max.X, int(b2.X+b2.W)); x++ {
+			if before.At(x, y) != after.At(x, y) {
+				diff++
+			}
+		}
+	}
+	t3Assert(t, diff > 0, "keyboard Tab focus on sweep row #2 rendered 0 changed pixels (bounds=%+v, img=%+v)", b2, after.Bounds())
+}

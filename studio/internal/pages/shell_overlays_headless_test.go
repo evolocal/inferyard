@@ -556,3 +556,30 @@ func TestShellOverlaysToastsAndUpdateHeaderHeadless(t *testing.T) {
 		t1Must(t, applyCalls == 3 && !gotConfirm && !s.updateDialogOpen, "direct idle apply after download failure")
 	})
 }
+
+func TestSidebarEngineUpdateIndicatorVisible(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+	s := readyState("overview")
+	s.engineUpdateStatus = core.EngineUpdatesStatus{State: core.EngineUpdateCheckReady}
+	tt := t1Render(t, s.view, 1120, 820)
+	navBtn := requireRole(t, tt, ui.RoleButton, tr("nav.engines"))
+	before := tt.Image()
+	b := navBtn.Bounds
+	s.engineUpdateStatus = core.EngineUpdatesStatus{
+		State:          core.EngineUpdateCheckReady,
+		UpdatableCount: 1,
+		Updates:        map[string]core.EngineUpdateInfo{"llama-cpp": {Engine: "llama-cpp", HasUpdate: true}},
+	}
+	s.notify()
+	settleFrames(tt)
+	after := tt.Image()
+	diff := 0
+	for y := max(0, int(b.Y)); y < min(after.Bounds().Max.Y, int(b.Y+b.H)); y++ {
+		for x := max(0, int(b.X)); x < min(after.Bounds().Max.X, int(b.X+b.W)); x++ {
+			if before.At(x, y) != after.At(x, y) {
+				diff++
+			}
+		}
+	}
+	t1Must(t, diff > 0, "sidebar engines nav row rendered 0 changed pixels when engine update became available")
+}

@@ -421,6 +421,8 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 			txt = bodyTxt(spec.label, fg, growMin0, style.SingleLine(true), styleIf(active, style.FontWeight(style.Bold)), styleIf(!active, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary))))
 			if spec.activity != "" {
 				collapseSlot("nav-act-"+spec.id, func() { design.DotLoader(dots.PatternSpinner, 12, t.Color.Active.Fg, "") })
+			} else if spec.updateHint != "" {
+				design.Tooltip(centeredSlot(14, 14, func() { colorDot(6, t.Color.Active.Solid) }).Key("nav-upd-"+spec.id).Style(collapseTransition()), spec.updateHint)
 			}
 			renderSidebarCountPill(spec.countText, spec.countLive)
 		})

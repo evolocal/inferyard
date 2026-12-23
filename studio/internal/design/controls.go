@@ -667,23 +667,18 @@ func TableRow(key any, label string, selected bool, cell func(int)) ui.Element {
 	sc := *slot
 	bg := pick(selected, s.Palette.Selection, s.Transparent)
 	hovBg := pick(selected, s.Palette.Selection, s.Palette.SurfaceHover)
-	fv := false
 	e := ui.ButtonBase().Key(key).Label(label).Role(ui.RoleRow).Style(
 		s.Width(s.Fill), s.MinWidth(0), s.MinHeight(func() float32 { return c.Theme().Space(8) }),
 		s.Justify(s.Start), s.Align(s.Stretch), s.Gap(0), s.Radius(0),
 		s.Background(bg), s.TextColor(s.Palette.Text),
 		s.Hover(s.Background(hovBg)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed)),
-	).FocusRing(false).AccessSelected(selected)
+	).FocusRing(true).FocusRingOffset(-2).AccessSelected(selected)
 	e.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if selected && r.H > 0 {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, s.Palette.Accent, 0)
 		}
-		if fv && r.W > 4 && r.H > 4 {
-			p.FocusRing(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, 2)
-		}
 	})
-	ui.Effect(func() { fv = e.FocusVisible(); e.Repaint() })
 	sc.rows = append(sc.rows, e)
 	e.Children(func() { sc.cells(ui.RoleCell, cell) })
 	return e
