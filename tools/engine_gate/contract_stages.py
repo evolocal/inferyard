@@ -55,10 +55,27 @@ def parse_json_stdout(raw: str) -> dict[str, JsonData]:
     return {}
 
 
+def _summarize_cli_cmd(cmd: list[str]) -> str:
+    if not cmd:
+        return "cli"
+    prog = Path(cmd[0].replace("\\", "/")).name or "cli"
+    subcommands: list[str] = []
+    for tok in cmd[1:]:
+        if tok.startswith("-") or "/" in tok or "\\" in tok or ":" in tok:
+            break
+        subcommands.append(tok)
+        if len(subcommands) >= 3:
+            break
+    return " ".join([prog, *subcommands])
+
+
 def run_cli(
     cmd: list[str], *, env: dict[str, str], timeout_s: float, cwd: Path | None = None
 ) -> tuple[int, dict[str, JsonData], str]:
-    res = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout_s, check=False)
+    try:
+        res = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout_s, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError(f"CLI command '{_summarize_cli_cmd(cmd)}' timed out after {timeout_s:.1f}s") from exc
     return res.returncode, parse_json_stdout(res.stdout), (res.stderr or res.stdout).strip()
 
 

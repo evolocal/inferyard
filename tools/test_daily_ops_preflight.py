@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -37,13 +37,15 @@ class DailyOpsPreflightTests(unittest.TestCase):
         self.assertEqual(after.minutes_until_curfew, 0)
 
     def test_all_green_preflight_outputs_5_line_markdown_and_json(self) -> None:
+        fresh_ts = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
         def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "run", "list"]:
                 wf = cmd[cmd.index("--workflow") + 1]
-                run_id = {"daily.yml": 101, "ingest-and-deploy.yml": 202, "ci.yml": 303}[wf]
+                run_id = {"daily.yml": 101, "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404}[wf]
                 return _cp(json.dumps([{
                     "databaseId": run_id, "status": "completed", "conclusion": "success",
-                    "url": f"https://example.test/{run_id}", "createdAt": "2026-12-21T18:00:00Z",
+                    "url": f"https://example.test/{run_id}", "createdAt": fresh_ts,
                 }]))
             if cmd[:2] == ["gh", "api"] and "202/jobs" in cmd[2]:
                 return _cp(json.dumps({
@@ -53,17 +55,22 @@ class DailyOpsPreflightTests(unittest.TestCase):
                     }]
                 }))
             if cmd[:3] == ["gh", "issue", "list"]:
-                return _cp(json.dumps([{"number": 9, "title": "unrelated bug", "labels": [], "url": "https://example.test/i/9"}]))
+                return _cp(json.dumps([
+                    {"number": 9, "title": "unrelated bug", "labels": [], "url": "https://example.test/i/9"},
+                    {"number": 746, "title": "[engine-gate] strata v0.2.39 blocked (fix_env_fixture)", "labels": [], "url": "https://example.test/i/746"},
+                ]))
             raise AssertionError(f"unexpected cmd: {cmd}")
 
-        bjt = timezone(timedelta(hours=8))
-        report = preflight.run_preflight(now=datetime(2026, 12, 22, 5, 0, 0, tzinfo=bjt), runner=fake_runner)
+        report = preflight.run_preflight(now=datetime.now(UTC), runner=fake_runner)
         self.assertFalse(report.needs_attention)
         self.assertEqual(report.attention_reasons, ())
+        self.assertEqual(len(report.blocked_engine_gate_issues), 1)
+        self.assertEqual(report.blocked_engine_gate_issues[0].number, 746)
         self.assertEqual(report.feedback.status, "skipped")
         md_lines = preflight.render_markdown(report).splitlines()
         self.assertEqual(len(md_lines), 5)
         self.assertIn("needs_attention: **NO**", md_lines[0])
+        self.assertIn("ENGINE_GATE blocked=1", md_lines[1])
 
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -72,6 +79,7 @@ class DailyOpsPreflightTests(unittest.TestCase):
         parsed = json.loads(buf.getvalue())
         self.assertFalse(parsed["needs_attention"])
         self.assertEqual(parsed["inferyard_daily"]["conclusion"], "success")
+        self.assertEqual(len(parsed["blocked_engine_gate_issues"]), 1)
 
     def test_detects_failed_jobs_auto_heal_triage_warning_and_feedback(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -136,7 +144,63 @@ class DailyOpsPreflightTests(unittest.TestCase):
             self.assertEqual(report.inferyard_daily.status, "not_found")
             self.assertEqual(report.feedback.status, "skipped")
             self.assertIn("missing SUPABASE_SERVICE_ROLE_KEY", report.feedback.detail)
-            self.assertFalse(report.needs_attention)
+            self.assertTrue(report.needs_attention)
+            self.assertTrue(any("daily.yml missing (not_found)" in r for r in report.attention_reasons))
+
+    def test_flags_missing_in_progress_stale_daily_and_deploy_static_failure(self) -> None:
+        now = datetime(2026, 12, 23, 4, 45, 0, tzinfo=timezone(timedelta(hours=8)))
+        for state in ("none", "queued", "in_progress", "not_found", "stale"):
+            def _runner(cmd: list[str], st: str = state) -> subprocess.CompletedProcess[str]:
+                if cmd[:2] == ["gh", "api"]:
+                    return _cp(json.dumps({"jobs": []}))
+                if cmd[:3] == ["gh", "issue", "list"]:
+                    return _cp("[]")
+                wf = cmd[cmd.index("--workflow") + 1]
+                if wf == "daily.yml" and st == "not_found":
+                    return _cp("", "HTTP 404", 1)
+                if wf == "daily.yml" and st == "none":
+                    return _cp("[]")
+                status = st if wf == "daily.yml" and st in ("queued", "in_progress") else "completed"
+                created = "2026-12-21T17:35:00Z" if wf == "daily.yml" and st == "stale" else "2026-12-22T19:35:00Z"
+                return _cp(json.dumps([{
+                    "databaseId": 123, "status": status,
+                    "conclusion": "success" if status == "completed" else "",
+                    "createdAt": created, "url": "",
+                }]))
+
+            rep = preflight.run_preflight(now=now, runner=_runner)
+            self.assertTrue(rep.needs_attention, f"expected attention for daily state={state}")
+            self.assertNotIn("all green", preflight.render_markdown(rep).lower())
+
+        def _deploy_fail_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:2] == ["gh", "api"]:
+                return _cp(json.dumps({"jobs": [{"name": "deploy", "conclusion": "failure"}]} if "404/jobs" in cmd[2] else {"jobs": []}))
+            if cmd[:3] == ["gh", "issue", "list"]:
+                return _cp("[]")
+            wf = cmd[cmd.index("--workflow") + 1]
+            if wf == "deploy-static.yml":
+                return _cp(json.dumps([{"databaseId": 404, "status": "completed", "conclusion": "failure", "createdAt": "2026-12-22T19:00:00Z", "url": "u"}]))
+            return _cp(json.dumps([{"databaseId": 100, "status": "completed", "conclusion": "success", "createdAt": "2026-12-22T19:35:00Z", "url": "u"}]))
+
+        dep_rep = preflight.run_preflight(now=now, runner=_deploy_fail_runner)
+        self.assertTrue(dep_rep.needs_attention)
+        self.assertTrue(any("deploy-static.yml" in r for r in dep_rep.attention_reasons))
+
+        for wf_name, max_h in (("daily.yml", 20), ("ingest-and-deploy.yml", 28)):
+            for extra_s, expect_stale in ((0, False), (10, True)):
+                target_ts = (now.astimezone(UTC) - timedelta(hours=max_h, seconds=extra_s)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                fresh_ts = (now.astimezone(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+                def _bound_runner(cmd: list[str], wf_t: str = wf_name, ts_t: str = target_ts, ts_f: str = fresh_ts) -> subprocess.CompletedProcess[str]:
+                    if cmd[:2] == ["gh", "api"]:
+                        return _cp(json.dumps({"jobs": []}))
+                    if cmd[:3] == ["gh", "issue", "list"]:
+                        return _cp("[]")
+                    wf = cmd[cmd.index("--workflow") + 1]
+                    return _cp(json.dumps([{"databaseId": 500, "status": "completed", "conclusion": "success", "createdAt": ts_t if wf == wf_t else ts_f, "url": "u"}]))
+
+                bound_rep = preflight.run_preflight(now=now, runner=_bound_runner)
+                self.assertEqual(bound_rep.needs_attention, expect_stale, f"{wf_name} +{extra_s}s")
 
     def test_inspect_feedback_invokes_node_pull_for_mjs_script_and_cleans_tempdir(self) -> None:
         with tempfile.TemporaryDirectory() as td:

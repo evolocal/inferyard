@@ -19,7 +19,13 @@ if __package__ in (None, ""):
     from engine_gate._util import DEFAULT_MANIFEST_PATH
     from engine_gate.cache import default_cache_dir, import_prefetched_artifacts, prefetch_platform_artifacts
     from engine_gate.discover import collect_changed_targets, discover_candidates
-    from engine_gate.healer import build_heal_plan, render_heal_markdown, report_blocked_issues
+    from engine_gate.healer import (
+        build_heal_plan,
+        collect_verified_tracks,
+        render_heal_markdown,
+        report_blocked_issues,
+        resolve_healed_issues,
+    )
     from engine_gate.manifest import load_catalog
     from engine_gate.models import (
         EXIT_FAIL, EXIT_PASS, EXIT_SKIPPED_BUSY, EXIT_SKIPPED_UNSUPPORTED,
@@ -35,7 +41,13 @@ else:
     from ._util import DEFAULT_MANIFEST_PATH
     from .cache import default_cache_dir, import_prefetched_artifacts, prefetch_platform_artifacts
     from .discover import collect_changed_targets, discover_candidates
-    from .healer import build_heal_plan, render_heal_markdown, report_blocked_issues
+    from .healer import (
+        build_heal_plan,
+        collect_verified_tracks,
+        render_heal_markdown,
+        report_blocked_issues,
+        resolve_healed_issues,
+    )
     from .manifest import load_catalog
     from .models import (
         EXIT_FAIL, EXIT_PASS, EXIT_SKIPPED_BUSY, EXIT_SKIPPED_UNSUPPORTED,
@@ -327,7 +339,8 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
 
     att_paths = [p.resolve() for p in args.attestations if p.exists()]
     diag_paths = [p.resolve() for p in args.diagnostics if p.exists()]
-    report = evaluate_promotion(base_cat, cand_cat, load_attestations(att_paths), max_age_days=int(args.max_age_days))
+    attestations = load_attestations(att_paths)
+    report = evaluate_promotion(base_cat, cand_cat, attestations, max_age_days=int(args.max_age_days))
     plan = build_heal_plan(base_cat, cand_cat, attestation_paths=att_paths, diagnostic_paths=diag_paths, max_age_days=int(args.max_age_days))
 
     pr_body_path = out_dir / "promote-pr-body.md"
@@ -384,6 +397,14 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
         issue_targets = [*plan.block_and_report, *plan.fix_env_fixture, *(plan.auto_heal if args.report_auto_heal_issues else ())]
         if issue_targets:
             actions.extend(report_blocked_issues(issue_targets, repo=args.repo, dry_run=bool(args.dry_run)))
+        resolved_tracks = collect_verified_tracks(
+            base_cat, report, attestations,
+            blocked_tracks={t.track for t in (*plan.auto_heal, *plan.block_and_report, *plan.fix_env_fixture)},
+            awaiting_tracks={t.track for t in plan.awaiting_runner},
+            pr_merged=pr_merged, max_age_days=int(args.max_age_days),
+        )
+        if resolved_tracks:
+            actions.extend(resolve_healed_issues(resolved_tracks, repo=args.repo, dry_run=bool(args.dry_run)))
 
     exit_code = EXIT_FAIL if merge_failed else (EXIT_AUTO_HEAL if plan.auto_heal else EXIT_PASS)
     summary_md = heal_md + ("\n## Pipeline Actions\n\n" + "\n".join(f"- {a}" for a in actions) + "\n" if actions else "")

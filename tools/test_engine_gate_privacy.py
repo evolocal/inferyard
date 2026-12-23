@@ -169,6 +169,44 @@ class TestBuildTitleAndRunnerPrivacy(unittest.TestCase):
         assert updated.source is not None
         self.assertEqual(updated.source.label, f"PolyStrata {new_tag}")
 
+    def test_timeout_expired_redacts_double_backslash_windows_username_and_run_cli_strips_temp_paths(self) -> None:
+        import subprocess
+        from engine_gate import contract_stages
+        from engine_gate.diagnose import ACTION_RETRY_TRANSIENT, CLASS_INFRA_TRANSIENT, classify_failure, redact_text
+
+        raw_timeout = str(subprocess.TimeoutExpired(
+            [r"C:\Users\ExampleReviewer\AppData\Local\Temp\inferyard-gate-cli-pprvf4_d\bin\inferyard.exe", "engine", "prepare-strata"],
+            300,
+        ))
+        redacted_once = redact_text(raw_timeout)
+        redacted_twice = redact_text(redacted_once)
+        self.assertNotIn("ExampleReviewer", redacted_once)
+        self.assertNotIn("ExampleReviewer", redacted_twice)
+        self.assertNotIn("pprvf4_d", redacted_once)
+        self.assertEqual(redacted_once, redacted_twice)
+
+        cmd = [
+            r"C:\Users\SecretOwner\AppData\Local\Temp\inferyard-gate-cli-abc12345\bin\inferyard.exe",
+            "engine", "prepare-strata", "--out", r"C:\Users\SecretOwner\AppData\Local\Temp\inferyard-gate-strata-xyz98765\engine",
+        ]
+        with patch.object(
+            contract_stages.subprocess, "run",
+            side_effect=subprocess.TimeoutExpired(cmd, 300.0),
+        ):
+            with self.assertRaises(TimeoutError) as ctx:
+                contract_stages.run_cli(cmd, env={}, timeout_s=300.0)
+        msg = str(ctx.exception)
+        self.assertNotIn("SecretOwner", msg)
+        self.assertNotIn("abc12345", msg)
+        self.assertIn("inferyard.exe engine prepare-strata", msg)
+        self.assertEqual(classify_failure("prepare", msg), (CLASS_INFRA_TRANSIENT, ACTION_RETRY_TRANSIENT))
+
+        spaced = r"C:\Users\First Last\AppData\Local\Temp\inferyard-gate-cli-abc12345\bin\inferyard.exe"
+        for variant in (spaced, repr(spaced), spaced.replace("\\", "/")):
+            cleaned = redact_text(variant)
+            self.assertNotIn("First Last", cleaned)
+            self.assertEqual(redact_text(cleaned), cleaned)
+
 
 if __name__ == "__main__":
     unittest.main()

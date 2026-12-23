@@ -21,6 +21,8 @@ DEFAULT_INFERYARD_REPO = "evolocal/inferyard"
 DEFAULT_WEBSITE_REPO = "evolocal/website"
 DEFAULT_FEEDBACK_PROJECT_REF = "qyztxpuzteyninwldgps"
 TRIAGE_WARNING_STEP = "surface ai triage failure warning"
+DAILY_MAX_AGE_HOURS = 20.0
+INGEST_MAX_AGE_HOURS = 28.0
 _FAILED = frozenset({"failure", "timed_out", "cancelled", "action_required", "startup_failure"})
 
 
@@ -47,12 +49,15 @@ class WorkflowSummary:
     failed_jobs: tuple[str, ...]
     triage_warning_triggered: bool
     error: str = ""
+    age_hours: float | None = None
+    stale: bool = False
 
     def to_dict(self) -> dict[str, JsonData]:
         return {
             "repo": self.repo, "workflow": self.workflow, "status": self.status, "conclusion": self.conclusion,
             "run_id": self.run_id, "url": self.url, "created_at": self.created_at,
-            "failed_jobs": list(self.failed_jobs), "triage_warning_triggered": self.triage_warning_triggered, "error": self.error,
+            "failed_jobs": list(self.failed_jobs), "triage_warning_triggered": self.triage_warning_triggered,
+            "error": self.error, "age_hours": self.age_hours, "stale": self.stale,
         }
 
 
@@ -81,9 +86,11 @@ class PreflightReport:
     curfew: CurfewStatus
     inferyard_daily: WorkflowSummary
     auto_heal_issues: tuple[IssueSummary, ...]
+    blocked_engine_gate_issues: tuple[IssueSummary, ...]
     auto_heal_error: str
     website_ingest: WorkflowSummary
     website_ci: WorkflowSummary
+    website_deploy: WorkflowSummary
     feedback: FeedbackSummary
     needs_attention: bool
     attention_reasons: tuple[str, ...]
@@ -91,8 +98,11 @@ class PreflightReport:
     def to_dict(self) -> dict[str, JsonData]:
         return {
             "curfew": self.curfew.to_dict(), "inferyard_daily": self.inferyard_daily.to_dict(),
-            "auto_heal_issues": [i.to_dict() for i in self.auto_heal_issues], "auto_heal_error": self.auto_heal_error,
+            "auto_heal_issues": [i.to_dict() for i in self.auto_heal_issues],
+            "blocked_engine_gate_issues": [i.to_dict() for i in self.blocked_engine_gate_issues],
+            "auto_heal_error": self.auto_heal_error,
             "website_ingest": self.website_ingest.to_dict(), "website_ci": self.website_ci.to_dict(),
+            "website_deploy": self.website_deploy.to_dict(),
             "feedback": self.feedback.to_dict(), "needs_attention": self.needs_attention,
             "attention_reasons": list(self.attention_reasons),
         }
@@ -124,6 +134,17 @@ def _parse_json(raw: str) -> tuple[JsonData, str]:
         return None, f"invalid JSON: {exc}"
 
 
+def _parse_utc_timestamp(raw: str) -> datetime | None:
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
 def _inspect_run_jobs(
     repo: str, run_id: int, *, check_triage_warning: bool, runner: CommandRunner
 ) -> tuple[tuple[str, ...], bool, str]:
@@ -150,7 +171,8 @@ def _inspect_run_jobs(
 
 def inspect_workflow(
     repo: str, workflow: str, *, branch: str = "main",
-    check_triage_warning: bool = False, runner: CommandRunner = default_runner,
+    check_triage_warning: bool = False, max_age_hours: float | None = None,
+    now: datetime | None = None, runner: CommandRunner = default_runner,
 ) -> WorkflowSummary:
     res = runner(["gh", "run", "list", "--repo", repo, "--workflow", workflow, "--branch", branch, "--limit", "1", "--json", "databaseId,status,conclusion,url,createdAt"])
     if res.returncode != 0:
@@ -166,29 +188,54 @@ def inspect_workflow(
     row = doc[0]
     run_id = int(raw_id) if isinstance(raw_id := row.get("databaseId"), int) and not isinstance(raw_id, bool) else None
     status, conclusion = str(row.get("status") or "").lower(), str(row.get("conclusion") or "").lower()
+    created_at = str(row.get("createdAt") or "")
+    age_hours: float | None = None
+    stale = False
+    if (created_dt := _parse_utc_timestamp(created_at)) is not None:
+        now_utc = (datetime.now(UTC) if now is None else now).astimezone(UTC)
+        raw_age_hours = max(0.0, (now_utc - created_dt).total_seconds() / 3600.0)
+        age_hours = round(raw_age_hours, 2)
+        if max_age_hours is not None and raw_age_hours > max_age_hours:
+            stale = True
     failed_jobs, triage_triggered, job_err = (), False, ""
     if run_id is not None and (check_triage_warning or status != "completed" or conclusion in _FAILED):
         failed_jobs, triage_triggered, job_err = _inspect_run_jobs(repo, run_id, check_triage_warning=check_triage_warning, runner=runner)
-    return WorkflowSummary(repo, workflow, status, conclusion, run_id, str(row.get("url") or ""), str(row.get("createdAt") or ""), failed_jobs, triage_triggered, job_err)
+    return WorkflowSummary(
+        repo, workflow, status, conclusion, run_id, str(row.get("url") or ""), created_at,
+        failed_jobs, triage_triggered, job_err, age_hours=age_hours, stale=stale,
+    )
 
 
-def inspect_auto_heal_issues(repo: str, *, runner: CommandRunner = default_runner) -> tuple[tuple[IssueSummary, ...], str]:
+def inspect_engine_gate_issues(
+    repo: str, *, runner: CommandRunner = default_runner
+) -> tuple[tuple[IssueSummary, ...], tuple[IssueSummary, ...], str]:
     res = runner(["gh", "issue", "list", "--repo", repo, "--state", "open", "--limit", "100", "--json", "number,title,labels,url"])
     if res.returncode != 0:
-        return (), (res.stderr or res.stdout).strip() or f"gh issue list exit {res.returncode}"
+        return (), (), (res.stderr or res.stdout).strip() or f"gh issue list exit {res.returncode}"
     doc, err = _parse_json(res.stdout or "[]")
     if err or not isinstance(doc, list):
-        return (), err or "unexpected issue list JSON"
-    matched: list[IssueSummary] = []
+        return (), (), err or "unexpected issue list JSON"
+    auto_heal: list[IssueSummary] = []
+    blocked: list[IssueSummary] = []
     for item in doc:
         if not isinstance(item, dict):
             continue
+        if not isinstance(num := item.get("number"), int) or isinstance(num, bool):
+            continue
         title = str(item.get("title") or "")
+        title_low = title.lower()
         labels = [str(lb.get("name") or "").lower() for lb in (item.get("labels") if isinstance(item.get("labels"), list) else []) if isinstance(lb, dict)]
-        if any(k in title.lower() for k in ("auto_heal", "auto-heal")) or any("auto_heal" in lb or "auto-heal" in lb for lb in labels):
-            if isinstance(num := item.get("number"), int) and not isinstance(num, bool):
-                matched.append(IssueSummary(num, title, str(item.get("url") or "")))
-    return tuple(matched), ""
+        summary = IssueSummary(num, title, str(item.get("url") or ""))
+        if any(k in title_low for k in ("auto_heal", "auto-heal")) or any("auto_heal" in lb or "auto-heal" in lb for lb in labels):
+            auto_heal.append(summary)
+        elif "[engine-gate]" in title_low or any("engine-gate" in lb for lb in labels):
+            blocked.append(summary)
+    return tuple(auto_heal), tuple(blocked), ""
+
+
+def inspect_auto_heal_issues(repo: str, *, runner: CommandRunner = default_runner) -> tuple[tuple[IssueSummary, ...], str]:
+    auto_heal, _, err = inspect_engine_gate_issues(repo, runner=runner)
+    return auto_heal, err
 
 
 def _parse_feedback_count(raw: str) -> int | None:
@@ -247,6 +294,27 @@ def inspect_feedback(
     return FeedbackSummary("ok", len(nonempty), f"{len(nonempty)} line(s)")
 
 
+def _collect_workflow_reasons(
+    wf: WorkflowSummary, *, require_present: bool, require_completed: bool
+) -> list[str]:
+    reasons: list[str] = []
+    if wf.error:
+        reasons.append(f"{wf.repo}/{wf.workflow}: {wf.error}")
+    elif require_present and wf.status in ("none", "not_found"):
+        reasons.append(f"{wf.repo}/{wf.workflow} missing ({wf.status})")
+    elif require_completed and wf.status != "completed":
+        reasons.append(f"{wf.repo}/{wf.workflow} not completed ({wf.status})")
+    elif wf.failed_jobs:
+        reasons.append(f"{wf.repo}/{wf.workflow} failed jobs: {', '.join(wf.failed_jobs)}")
+    elif wf.conclusion in _FAILED:
+        reasons.append(f"{wf.repo}/{wf.workflow} conclusion={wf.conclusion}")
+    if wf.stale:
+        reasons.append(f"{wf.repo}/{wf.workflow} stale ({wf.age_hours}h old)")
+    if wf.triage_warning_triggered:
+        reasons.append(f"{wf.repo}/{wf.workflow} triggered AI triage failure warning")
+    return reasons
+
+
 def run_preflight(
     *, inferyard_repo: str = DEFAULT_INFERYARD_REPO, website_repo: str = DEFAULT_WEBSITE_REPO,
     branch: str = "main", feedback_script: Path | None = None,
@@ -254,34 +322,41 @@ def run_preflight(
     now: datetime | None = None, runner: CommandRunner = default_runner,
 ) -> PreflightReport:
     curfew = compute_curfew(now)
-    daily = inspect_workflow(inferyard_repo, "daily.yml", branch=branch, runner=runner)
-    auto_heal, auto_heal_err = inspect_auto_heal_issues(inferyard_repo, runner=runner)
-    ingest = inspect_workflow(website_repo, "ingest-and-deploy.yml", branch=branch, check_triage_warning=True, runner=runner)
+    daily = inspect_workflow(
+        inferyard_repo, "daily.yml", branch=branch, max_age_hours=DAILY_MAX_AGE_HOURS, now=now, runner=runner,
+    )
+    auto_heal, blocked_eg, auto_heal_err = inspect_engine_gate_issues(inferyard_repo, runner=runner)
+    ingest = inspect_workflow(
+        website_repo, "ingest-and-deploy.yml", branch=branch,
+        check_triage_warning=True, max_age_hours=INGEST_MAX_AGE_HOURS, now=now, runner=runner,
+    )
     web_ci = inspect_workflow(website_repo, "ci.yml", branch=branch, runner=runner)
+    web_deploy = inspect_workflow(website_repo, "deploy-static.yml", branch=branch, runner=runner)
     feedback = inspect_feedback(feedback_script, project_ref=feedback_project_ref, runner=runner)
-    reasons: list[str] = []
-    for wf in (daily, ingest, web_ci):
-        if wf.error:
-            reasons.append(f"{wf.repo}/{wf.workflow}: {wf.error}")
-        elif wf.failed_jobs:
-            reasons.append(f"{wf.repo}/{wf.workflow} failed jobs: {', '.join(wf.failed_jobs)}")
-        elif wf.conclusion in _FAILED:
-            reasons.append(f"{wf.repo}/{wf.workflow} conclusion={wf.conclusion}")
-        if wf.triage_warning_triggered:
-            reasons.append(f"{wf.repo}/{wf.workflow} triggered AI triage failure warning")
+    reasons: list[str] = [
+        *_collect_workflow_reasons(daily, require_present=True, require_completed=True),
+        *_collect_workflow_reasons(ingest, require_present=True, require_completed=False),
+        *_collect_workflow_reasons(web_ci, require_present=False, require_completed=False),
+        *_collect_workflow_reasons(web_deploy, require_present=False, require_completed=False),
+    ]
     if auto_heal_err:
         reasons.append(f"{inferyard_repo} AUTO_HEAL query error: {auto_heal_err}")
     if auto_heal:
         reasons.append(f"{inferyard_repo} open AUTO_HEAL issues: {', '.join(f'#{i.number}' for i in auto_heal)}")
     if feedback.status == "ok" and (feedback.open_count or 0) > 0:
         reasons.append(f"feedback open tickets: {feedback.open_count}")
-    return PreflightReport(curfew, daily, auto_heal, auto_heal_err, ingest, web_ci, feedback, bool(reasons), tuple(reasons))
+    return PreflightReport(
+        curfew, daily, auto_heal, blocked_eg, auto_heal_err, ingest, web_ci, web_deploy,
+        feedback, bool(reasons), tuple(reasons),
+    )
 
 
 def _fmt_wf(wf: WorkflowSummary) -> str:
     parts = [f"{wf.workflow}={wf.conclusion or wf.status}"]
     if wf.failed_jobs:
         parts.append(f"failed=[{', '.join(wf.failed_jobs)}]")
+    if wf.stale and wf.age_hours is not None:
+        parts.append(f"stale={wf.age_hours}h")
     if wf.triage_warning_triggered:
         parts.append("ai_triage_warning=true")
     if wf.error:
@@ -296,9 +371,9 @@ def render_markdown(report: PreflightReport) -> str:
     reasons = "; ".join(report.attention_reasons) if report.attention_reasons else "all green"
     return "\n".join([
         f"- **Preflight** (`{c.bjt_now}` | curfew: {curfew_txt} | needs_attention: **{'YES' if report.needs_attention else 'NO'}**)",
-        f"- **{report.inferyard_daily.repo}**: {_fmt_wf(report.inferyard_daily)} | AUTO_HEAL {heal_txt}",
+        f"- **{report.inferyard_daily.repo}**: {_fmt_wf(report.inferyard_daily)} | AUTO_HEAL {heal_txt} | ENGINE_GATE blocked={len(report.blocked_engine_gate_issues)}",
         f"- **{report.website_ingest.repo}**: {_fmt_wf(report.website_ingest)}",
-        f"- **{report.website_ci.repo}**: {_fmt_wf(report.website_ci)}",
+        f"- **{report.website_ci.repo}**: {_fmt_wf(report.website_ci)} | {_fmt_wf(report.website_deploy)}",
         f"- **Feedback**: {report.feedback.status} ({report.feedback.detail}) | **Reasons**: {reasons}",
     ])
 

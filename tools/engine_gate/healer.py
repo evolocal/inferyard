@@ -5,42 +5,39 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from engine_gate._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
+    from engine_gate._util import DEFAULT_MANIFEST_PATH
     from engine_gate.diagnose import (
         ACTION_AUTO_HEAL,
         ACTION_BLOCK_AND_REPORT,
         ACTION_FIX_ENV_FIXTURE,
         FailureDiagnosis,
         classify_failure,
-        redact_text,
     )
+    from engine_gate.issue_sync import ResolvedTrack, collect_verified_tracks, report_blocked_issues, resolve_healed_issues
     from engine_gate.manifest import load_catalog
     from engine_gate.models import STATUS_PASS, JsonData, VerifiedCatalog, utc_now_iso
     from engine_gate.promote import BlockedTrack, PromotedTrack, evaluate_promotion, load_attestations
 else:
-    from ._util import DEFAULT_MANIFEST_PATH, REPO_ROOT
+    from ._util import DEFAULT_MANIFEST_PATH
     from .diagnose import (
         ACTION_AUTO_HEAL,
         ACTION_BLOCK_AND_REPORT,
         ACTION_FIX_ENV_FIXTURE,
         FailureDiagnosis,
         classify_failure,
-        redact_text,
     )
+    from .issue_sync import ResolvedTrack, collect_verified_tracks, report_blocked_issues, resolve_healed_issues
     from .manifest import load_catalog
     from .models import STATUS_PASS, JsonData, VerifiedCatalog, utc_now_iso
     from .promote import BlockedTrack, PromotedTrack, evaluate_promotion, load_attestations
-
-type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
 ACTION_AWAIT_RUNNER = "AWAIT_RUNNER"
 
@@ -315,64 +312,19 @@ def render_heal_markdown(plan: HealPlan) -> str:
     return "\n".join(lines)
 
 
-def _default_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, check=False)
-
-
-def report_blocked_issues(
-    tasks: Sequence[HealTask], *, repo: str = "", dry_run: bool = True, runner: CommandRunner = _default_runner
-) -> list[str]:
-    """Create or update deduplicated GitHub issues for blocked/unfixable engine gate failures."""
-    actions: list[str] = []
-    repo_flags = ["--repo", repo] if repo.strip() else []
-    for task in tasks:
-        marker = f"engine-gate-fp:{task.fingerprint}"
-        title = f"[engine-gate] {task.track} {task.candidate_version} blocked ({task.action.lower()})"
-        body_lines = [
-            f"<!-- {marker} -->",
-            f"Engine gate blocked `{task.track}` (`{task.old_version}` -> `{task.candidate_version}`).",
-            "",
-            "### Reasons",
-            *[f"- {r}" for r in task.reasons],
-        ]
-        if task.diagnoses:
-            body_lines.extend([
-                "",
-                "### Diagnosis",
-                *[
-                    f"- `{d.target}` (`{d.failed_stage}` / `{d.failure_class}`): {d.reason}"
-                    for d in task.diagnoses
-                ],
-            ])
-        if task.repro_commands:
-            deduped_repros = tuple(dict.fromkeys(cmd.replace("/private/tmp/", "/tmp/") for cmd in task.repro_commands))
-            body_lines.extend(["", "### Repro", *[f"```bash\n{cmd}\n```" for cmd in deduped_repros]])
-        body = redact_text("\n".join(body_lines)) + "\n"
-
-        if dry_run:
-            actions.append(f"[dry-run] issue {marker}: {title}")
-            continue
-
-        list_res = runner(["gh", "issue", "list", *repo_flags, "--state", "open", "--search", marker, "--json", "number"])
-        if list_res.returncode != 0:
-            raise RuntimeError(f"gh issue list failed for {marker}: {(list_res.stderr or list_res.stdout).strip()}")
-        existing_num: int | None = None
-        if list_res.stdout.strip():
-            parsed = json.loads(list_res.stdout)
-            if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict) and isinstance(parsed[0].get("number"), int):
-                existing_num = int(parsed[0]["number"])
-
-        if existing_num is not None:
-            upd = runner(["gh", "issue", "comment", str(existing_num), *repo_flags, "--body", body])
-            if upd.returncode != 0:
-                raise RuntimeError(f"gh issue comment #{existing_num} failed: {(upd.stderr or upd.stdout).strip()}")
-            actions.append(f"commented #{existing_num} ({marker})")
-        else:
-            crt = runner(["gh", "issue", "create", *repo_flags, "--title", title, "--body", body])
-            if crt.returncode != 0:
-                raise RuntimeError(f"gh issue create failed: {(crt.stderr or crt.stdout).strip()}")
-            actions.append(f"created {crt.stdout.strip()} ({marker})")
-    return actions
+__all__ = [
+    "ACTION_AWAIT_RUNNER",
+    "HealPlan",
+    "HealTask",
+    "ResolvedTrack",
+    "build_heal_plan",
+    "collect_verified_tracks",
+    "compute_fingerprint",
+    "load_diagnostics",
+    "render_heal_markdown",
+    "report_blocked_issues",
+    "resolve_healed_issues",
+]
 
 
 def build_parser() -> argparse.ArgumentParser:

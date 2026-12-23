@@ -255,7 +255,8 @@ class NightlyCITests(unittest.TestCase):
         for removed in ("package-check.yml", "nightly.yml", "nightly-macos.yml", "engine-gate-daily.yml"):
             self.assertFalse((wf_dir / removed).exists(), msg=f"legacy workflow should be removed: {removed}")
         daily_text = (wf_dir / "daily.yml").read_text(encoding="utf-8")
-        self.assertEqual(daily_text.count('cron: "37 17 * * *"'), 1)
+        self.assertIn("workflow_dispatch:", daily_text)
+        self.assertNotIn("\n  schedule:", daily_text)
         self.assertIn("./.github/actions/macos-xcuitest", daily_text)
         self.assertTrue((REPO_ROOT / ".github/actions/macos-xcuitest/action.yml").is_file())
         sync_text = (wf_dir / "sync-r2-engines.yml").read_text(encoding="utf-8")
