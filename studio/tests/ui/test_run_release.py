@@ -30,6 +30,7 @@ class TestReleaseRunner(unittest.TestCase):
             patch.object(sys, "argv", argv),
             patch.object(run_release.sys, "platform", "darwin"),
             patch.object(run_release, "require_unlocked_desktop"),
+            patch.object(ui_runner_common, "_load_darwin_tis", return_value=None),
             patch.object(run_release.subprocess, "run", side_effect=fake_run) as launch,
             contextlib.redirect_stdout(io.StringIO()),
         ):

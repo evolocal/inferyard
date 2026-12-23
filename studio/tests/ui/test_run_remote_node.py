@@ -16,6 +16,7 @@ from typing import TextIO
 from unittest.mock import Mock, patch
 
 import run_remote_node
+import ui_runner_common
 
 LLAMA_VERSION_RE = re.compile(r"(?:\b10743\b.*\badfffbe(?:41)?\b|\bprism-b\d+-[0-9a-f]{7,40}\b|\bversion:\s*\d+\s*\([0-9a-f]{7,40}\))")
 
@@ -49,6 +50,7 @@ class TestRemoteNodeRunner(unittest.TestCase):
         with (
             patch.object(run_remote_node.sys, "platform", "darwin"),
             patch.object(run_remote_node, "require_unlocked_desktop"),
+            patch.object(ui_runner_common, "_load_darwin_tis", return_value=None),
             patch.object(run_remote_node, "stage_fake_llama_server", side_effect=fake_stage_llama),
             patch.object(run_remote_node, "terminate_run_processes") as cleanup_m,
             patch.object(run_remote_node.subprocess, "run", side_effect=fake_run) as run_m,

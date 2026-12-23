@@ -25,6 +25,7 @@ from unittest.mock import Mock, patch
 import full_surface_stage
 import full_surface_stub
 import run_full_surface
+import ui_runner_common
 from ui_runner_common import JsonData
 
 
@@ -157,6 +158,7 @@ class TestFullSurfaceUI(unittest.TestCase):
             with (
                 patch.object(run_full_surface.sys, "platform", "darwin"),
                 patch.object(run_full_surface, "require_unlocked_desktop"),
+                patch.object(ui_runner_common, "_load_darwin_tis", return_value=None),
                 patch.object(run_full_surface, "_snapshot_host_inferyard", return_value=None),
                 patch.object(run_full_surface, "stage_full_surface_environment", side_effect=lambda o, *, supabase_url: full_surface_stage.stage_full_surface_environment(o, supabase_url=supabase_url, build_engine=False)),
                 patch.object(run_full_surface, "terminate_workspace_processes"),
