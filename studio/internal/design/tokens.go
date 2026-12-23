@@ -156,7 +156,7 @@ func ControlTokensFor(t *ui.Theme) ControlTokens {
 }
 
 func TypeTokensFor(t *ui.Theme) TypeTokens {
-	return TypeTokens{t.Rem(1.57), t.Rem(1.14), t.Rem(1.14), t.Rem(1.0), t.Rem(1.29), t.Rem(1.71), t.Rem(1.0), t.Rem(12.0 / (13.0 * 0.96)), t.Rem(.75), t.Rem(.68)}
+	return TypeTokens{t.Rem(1.57), t.Rem(1.14), t.Rem(1.14), t.Rem(1.0), t.Rem(1.29), t.Rem(1.71), t.Rem(1.0), t.Rem(12.0 / (13.0 * 0.96)), t.Rem(.84), t.Rem(.80)}
 }
 
 func ConcentricRadius(outer, padding float32) float32 {
@@ -179,9 +179,9 @@ func SurfaceTokensFor(t *ui.Theme) (RadiusTokens, CardTokens, MetricTokens) {
 
 func ElevationTokensFor(dark bool) ElevationTokens {
 	if dark {
-		return ElevationTokens{XS: ShadowSpec{Y: 1, Blur: 3, Color: style.RGBA(0, 0, 0, .26)}, MD: ShadowSpec{Y: 6, Blur: 16, Spread: -2, Color: style.RGBA(0, 0, 0, .36)}, LG: ShadowSpec{Y: 12, Blur: 30, Spread: -4, Color: style.RGBA(0, 0, 0, .48)}}
+		return ElevationTokens{MD: ShadowSpec{Y: 4, Blur: 12, Spread: -2, Color: style.RGBA(0, 0, 0, .24)}, LG: ShadowSpec{Y: 8, Blur: 20, Spread: -4, Color: style.RGBA(0, 0, 0, .32)}}
 	}
-	return ElevationTokens{XS: ShadowSpec{Y: 1, Blur: 3, Color: style.RGBA(15, 23, 42, .06)}, MD: ShadowSpec{Y: 4, Blur: 14, Spread: -2, Color: style.RGBA(15, 23, 42, .10)}, LG: ShadowSpec{Y: 12, Blur: 28, Spread: -4, Color: style.RGBA(15, 23, 42, .16)}}
+	return ElevationTokens{MD: ShadowSpec{Y: 4, Blur: 12, Spread: -2, Color: style.RGBA(15, 23, 42, .08)}, LG: ShadowSpec{Y: 8, Blur: 20, Spread: -4, Color: style.RGBA(15, 23, 42, .12)}}
 }
 
 func ApplyShadow(el ui.Element, s ShadowSpec) ui.Element {
@@ -196,26 +196,22 @@ func FloatingMenuShadow(dark, highContrast bool) style.Attr {
 		return style.Shadow(style.BoxShadow{})
 	}
 	if dark {
-		return style.Shadow([]style.BoxShadow{
-			{Y: 2, Blur: 6, Color: style.RGBA(0, 0, 0, .28)},
-			{Y: 10, Blur: 26, Spread: -4, Color: style.RGBA(0, 0, 0, .48)},
-		})
+		return style.Shadow(style.BoxShadow{Y: 4, Blur: 14, Spread: -2, Color: style.RGBA(0, 0, 0, .28)})
 	}
-	return style.Shadow([]style.BoxShadow{
-		{Y: 1, Blur: 3, Color: style.RGBA(15, 23, 42, .06)},
-		{Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(15, 23, 42, .14)},
-	})
+	return style.Shadow(style.BoxShadow{Y: 4, Blur: 14, Spread: -2, Color: style.RGBA(15, 23, 42, .09)})
 }
 
 func ApplyMaterial(el ui.Element, kind MaterialKind) ui.Element {
-	t := TokensOf()
+	c, t := safeCurrentContext(), TokensOf()
+	hc := c != nil && ui.Untrack(c.Preferences).HighContrast
 	switch kind {
 	case MaterialCanvas:
 		return el.Style(style.Background(t.Color.Canvas), style.Radius(t.Radius.None), style.Shadow(style.BoxShadow{}))
 	case MaterialSunken, MaterialInset:
 		return InsetWell(el)
 	case MaterialCard:
-		return ApplyShadow(el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderDefault)), t.Elevation.XS)
+		bdr := pick(hc, t.Color.BorderDefault, t.Color.BorderSubtle)
+		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(bdr), style.Shadow(style.BoxShadow{}))
 	case MaterialControl:
 		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Control), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault), style.Shadow(style.BoxShadow{}))
 	case MaterialFloating:

@@ -113,6 +113,19 @@ func TestTableSortAndKeyboard(t *testing.T) {
 	if !tt.Focused("Row 1") {
 		t.Fatal("KeyDown did not move focus to Row 1")
 	}
+	if tt.Checked("Row 0") {
+		t.Fatal("TableRow must not use Checked/Selected white-text styling")
+	}
+	for _, dark := range []bool{false, true} {
+		p := PaletteForAccent(AccentCobalt, dark)
+		th := BasePalette(dark)
+		ApplyPalette(th, p)
+		tok := ColorTokensFor(th, AccentCobalt, false)
+		blended := tok.Surface.Mix(tok.Accent, float32(tok.AccentSelection.A)/255.0)
+		if cr := contrastRatio(tok.FgPrimary, blended); cr < 7.0 {
+			t.Fatalf("dark=%v selected table row text contrast = %.2f, want >= 7.0", dark, cr)
+		}
+	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
 	if !tt.Focused("Row 2") {

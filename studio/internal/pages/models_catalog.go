@@ -196,6 +196,32 @@ func renderCatalogMemoryBar(fit mdlCatFit) {
 	trk := func() { ui.Row().Style(mdlGrow1, sy.MinWidth(32), sy.Height(5), rad, bg).Children(bar) }
 	mdlTip(mdlMinRow(slotH, t.Space.Rel.Tight, mdlDo(trk, func() { mdlDetailNum(mem) })), mem)
 }
+func renderCatalogCardFitBar(fit mdlCatFit, extra func()) {
+	t, dSz := design.TokensOf(), mdlDetailSz()
+	g, fitFg := t.Space.Rel, design.StateScale(mdlFitKind[fit.Level]).Fg
+	hasMem := fit.MemUsedBytes > 0 && fit.MemCapBytes > 0
+	mem := ""
+	if hasMem {
+		mem = trf("models.catalog.mem_bar", "used", mdlFmt("%.1f", float64(fit.MemUsedBytes)/float64(1<<30)), "cap", mdlFmt("%.1f", float64(fit.MemCapBytes)/float64(1<<30)))
+	}
+	vStack(g.Atomic, func() {
+		fillRow(g.Tight, func() {
+			hWrapCenter(g.Atomic, func() {
+				mdlT(mdlFitLbl(fit.Level), dSz, 500, fitFg, false, false, mdlNoShr)
+				mdlWhen(extra != nil, extra)
+			}).Style(mdlGrow1, mdlMin0)
+			mdlWhen(mem != "", func() { mdlDetailNum(mem) })
+		})
+		if hasMem {
+			fill := min(max(float32(fit.MemRatio), 0.04), 1)
+			col, rad, hF, bg := mdlStateCol(mdlFitKind[fit.Level]), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
+			bar := mdlDo(func() { ui.Box().Style(sy.Grow(fill), hF, rad, sy.Background(col)) }, mdlFn(1-fill > 0.005, func() { ui.Box().Style(sy.Grow(1-fill), hF) }))
+			mdlTip(ui.Row().Style(mdlFill, sy.Height(4), rad, bg).Children(bar), mem)
+		} else {
+			ui.Box().Style(mdlFill, sy.Height(4))
+		}
+	})
+}
 func (s *viewState) catalogEngineFilterActive() bool {
 	return s.selected == "models" && s.modelsTab == modelsTabDownloadable && s.modelCatalog.engineFilter != "" && s.modelCatalog.engineFilter != "all"
 }
@@ -515,7 +541,11 @@ func (s *viewState) renderCatalogChipGroup(keyPrefix string, items [][2]string, 
 		for _, it := range items {
 			id, lbl, act := it[0], tr(it[1]), *target == it[0]
 			chip := ui.Row().Key(keyPrefix+id).Style(sy.Align(sy.Center), cs).Role(ui.RoleButton).Focusable().Label(lbl).Checked(act)
-			applySweepSelectableStyle(chip, act, c.BorderStrong, c.BorderDefault)
+			if act {
+				applySweepSelectableStyle(chip, true, c.BorderStrong, c.BorderDefault)
+			} else {
+				chip.Style(sy.Background(c.Sunken), sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed)), styleIf(currentPreferences().HighContrast, border1(c.BorderDefault)))
+			}
 			fg, w, tab, sw := pick(act, mdlStateFg(mdlSA), c.FgSecondary), pick(act, 600, 500), tabularNonAll && id != "all", sy.MinWidth(boldStableWidth(lbl, ty.Caption))
 			txt := func() { truncText(lbl, ty.Caption, w, fg, tab) }
 			chip.Children(func() { boxOf(txt, sw, mdlCtrAll) }).OnClick(s.withNotify(func() { *target, s.modelLibrary.catalogPage = id, 0 }))
@@ -548,32 +578,60 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 	bestPlan, famInst := s.catalogLaunchFor(fam, v), s.catalogFamilyInstalled(fam)
 	v.Fit = bestPlan.fit
 	g, c, ty, dSz, h2 := t.Space.Rel, t.Color, t.Type, mdlDetailSz(), sy.MinHeight(captionLineHeight()*2)
-	bestEntry, unm := core.CatalogEntryFromVariant(fam, v, loc), tr("models.catalog.unmeasured")
-	links, fitW := modelCatalogHomepages(bestEntry, catalogSourcePref(opts)), dotBadgeMinWidth(dSz, 2*g.Tight+2, mdlFitLbl("optimal"), mdlFitLbl("fits"), mdlFitLbl("tight"), mdlFitLbl("hybrid"), mdlFitLbl("incompatible"))
-	meta, varLbl := mdlJoin(" / ", fam.Publisher, fam.Params, fam.Architecture), joinNonEmptyParts(trf("models.catalog.variants_count", "count", len(fam.Variants)), pick(v.DownloadBytes > 0, catalogHumanSize(v.DownloadBytes), ""))
+	unm := tr("models.catalog.unmeasured")
+	engS, szS, hf := starterEngineLabel(core.CatalogVariantEngineFamily(v)), catalogHumanSize(v.DownloadBytes), isHuggingFaceOnlyVariant(v)
+	specLine := joinNonEmptyParts(fam.Publisher, fam.Params, v.Quantization, engS)
+	varLbl := joinNonEmptyParts(pick(v.DownloadBytes > 0, szS, ""), trf("models.catalog.variants_count", "count", len(fam.Variants)))
 	score, okEv := mdlEvScore(v)
-	engS, szS, rsnS, hf := starterEngineLabel(core.CatalogVariantEngineFamily(v)), catalogHumanSize(v.DownloadBytes), catalogFitReasonText(v.Fit), isHuggingFaceOnlyVariant(v)
-	evTop := mdlDo(func() { mdlT(score, ty.Caption, 600, c.FgPrimary, true, false) }, mdlFn(okEv && v.Evidence.SpeedTPS != nil, func() { mdlDetailNum(compactCatalogSpeed(v)) }))
-	evUnm := mdlDo(func() { secondaryCaption(unm).Style(mdlOneLn) }, func() { tertiaryCaption("—").Style(mdlOneLn) })
-	vMeta := mdlDo(func() { mdlT(engS, dSz, 500, c.FgSecondary, false, false, mdlNoShr) }, func() { mdlDetailNum(szS) }, func() { mdlT(rsnS, dSz, 400, c.FgTertiary, false, true, mdlGrow1) })
-	hp, cta := func() { mdlSwallow(func() { s.modelCardHomepageButtons(modelCatalogTitle(bestEntry), links) }) }, func() { mdlSwallow(func() { s.renderCatalogVariantCTAWithKey(fam, v, opts, true, "") }) }
-	qCol, evCol := mdlDo(func() { mdlT(v.Quantization, ty.Caption, 600, c.FgPrimary, false, true, mdlFill) }, func() { fillRow(g.Tight, vMeta) }), func() { mdlCol(g.Atomic, pick(okEv, evTop, evUnm), sy.Align(sy.End), mdlNoShr, h2) }
-	vRow := mdlDo(func() { mdlT(varLbl, ty.Caption, 500, c.FgSecondary, true, false) }, func() { mdlChev(13, c.FgTertiary).Role(ui.RoleNone) })
-	instB := mdlFn(bestPlan.installed || famInst.best != nil, func() {
-		if bestPlan.installed {
-			mdlBadge("downloads.badge.installed", mdlSS, badgeSoft)
-			return
-		}
-		smBadge(trf("models.catalog.installed_sibling_badge", "quant", cmp.Or(famInst.best.variant.Quantization, famInst.best.variant.ID)), mdlSI, badgeSoft)
-	})
-	r1, r2, r3 := mdlDo(func() { mdlT(fam.Title, ty.Body, 600, c.FgPrimary, false, true, mdlGrow1) }, mdlFn(len(links) > 0, hp)), mdlDo(func() { mdlCurBadge(fam.CurationTier) }, func() { mdlFitBadge(v.Fit.Level).Style(sy.MinWidth(fitW)) }, instB, mdlFn(hf, renderHuggingFaceOnlyBadge)), mdlFn(meta != "", func() { mdlT(meta, dSz, 400, c.FgSecondary, true, true, mdlGrow1) })
-	hBody := mdlDo(func() { mdlMinRow(t.Control.SM, g.Atomic, r1) }, func() { mdlMinRow(badgeRowMinHeight(), g.Atomic, r2) }, func() { mdlMinRow(shellLabelLineHeight(), 0, r3) })
-	sRow := func() { fillRow(g.Tight, mdlDo(func() { vGrow(g.Atomic, qCol) }, evCol)) }
+	curLbl := tr(pick(fam.CurationTier == "verified", "models.catalog.curation_badge.verified", "models.catalog.curation_badge.pending"))
+	curFg := pick(fam.CurationTier == "verified", c.FgTertiary, c.Warning.Fg)
+	cta := func() { mdlSwallow(func() { s.renderCatalogVariantCTAWithKey(fam, v, opts, true, "") }) }
+	vRow := mdlDo(func() { mdlT(varLbl, dSz, 500, c.FgSecondary, true, false) }, func() { mdlChev(13, c.FgTertiary).Role(ui.RoleNone) })
+	scoreBlock := func() {
+		mdlCol(g.Atomic, func() {
+			if okEv {
+				mdlT(score, ty.Body, 600, c.FgPrimary, true, false, mdlNoShr)
+				if catalogSpeedAtContext(v) {
+					mdlDetailNum(compactCatalogSpeed(v))
+				} else {
+					mdlT(curLbl, dSz, 400, curFg, false, false, mdlNoShr)
+				}
+				return
+			}
+			mdlT(curLbl, dSz, 500, curFg, false, false, mdlNoShr)
+			mdlWhen(fam.CurationTier == "verified", func() { mdlT(unm, dSz, 400, c.FgTertiary, false, false, mdlNoShr) })
+		}, sy.Align(sy.End), mdlNoShr)
+	}
+	header := func() {
+		fillRow(g.Tight, func() {
+			mdlIconGrow(g.Tight, sy.Center, func() { modelIconBox(fam.Title, 28, t.Radius.Control) }, func() {
+				mdlT(fam.Title, ty.Body, 600, c.FgPrimary, false, true, mdlFill)
+				mdlWhen(specLine != "", func() { mdlT(specLine, dSz, 400, c.FgSecondary, true, true, mdlFill) })
+			})
+			scoreBlock()
+		})
+	}
+	fitExtra := func() {
+		mdlWhen(bestPlan.installed || famInst.best != nil, func() {
+			mdlT("·", dSz, 400, c.FgTertiary, false, false, mdlNoShr)
+			if bestPlan.installed {
+				mdlT(tr("downloads.badge.installed"), dSz, 500, c.Success.Fg, false, false, mdlNoShr)
+			} else {
+				mdlT(trf("models.catalog.installed_sibling_badge", "quant", cmp.Or(famInst.best.variant.Quantization, famInst.best.variant.ID)), dSz, 500, c.Info.Fg, false, false, mdlNoShr)
+			}
+		})
+		mdlWhen(hf, func() {
+			mdlT("·", dSz, 400, c.FgTertiary, false, false, mdlNoShr)
+			design.Tooltip(mdlT(tr("models.catalog.hf_only_badge"), dSz, 400, c.Warning.Fg, false, false, mdlNoShr), tr("models.catalog.hf_only_tooltip"))
+		})
+	}
 	modelCardShellLabeled(cmp.Or(opts.keyPrefix, "cat")+"-fam-"+opts.nodeKey+"-"+fam.ID, fam.Title, s.modelCatalog.drawerOpen && s.modelCatalog.drawerFamilyID == fam.ID, func() {
-		mdlIconGrow(g.Tight, sy.Start, func() { modelIconBox(fam.Title, 32, t.Radius.Control) }, hBody)
+		header()
 		secondaryCaption(cmp.Or(mdlTrim(v.Summary.ForLocale(loc)), fam.Summary.ForLocale(loc))).Style(sy.MaxLines(2), h2)
-		mdlCol(g.Tight, mdlDo(func() { renderCatalogMemoryBar(v.Fit) }, func() { mdlSunk(sRow) }), mdlFill, mdlGrow1, sy.Justify(sy.End))
-		fillRow(g.Tight, mdlDo(func() { fillRow(g.Atomic, vRow).Style(mdlGrow1) }, cta))
+		mdlCol(g.Group, func() {
+			renderCatalogCardFitBar(v.Fit, fitExtra)
+			fillRow(g.Tight, mdlDo(func() { fillRow(g.Atomic, vRow).Style(mdlGrow1) }, cta))
+		}, mdlFill, mdlGrow1, sy.Justify(sy.End))
 	}).Role(ui.RoleGroup).Focusable().Label(trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))).Style(sy.Cursor(sy.CursorPointer)).OnClick(func() { s.mdlOpenDrawer(opts.nodeKey, fam.ID, v.ID) })
 }
 func catalogSourcePref(o unifiedCatalogOpts) string {
@@ -664,7 +722,7 @@ func (s *viewState) renderCatalogVariantCTAWithKey(fam mdlCatFam, v mdlCatVar, o
 				if p.canLaunch() {
 					rsn := pick(opts.isRemote, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), "")))
 					dis := rsn != "" || s.busy || !s.activeNodeOnline()
-					mdlTipVis(sizedIconLabelButton(design.ButtonPrimary, design.SizeSM, buttonIconLeading, remixicon.Play, tr("common.start")).Style(mdlSelfC).Label(tr("common.start")+" · "+fam.Title).Disabled(dis).OnClick(s.withNotify(func() {
+					mdlTipVis(sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Play, tr("common.start")).Style(mdlSelfC).Label(tr("common.start")+" · "+fam.Title).Disabled(dis).OnClick(s.withNotify(func() {
 						st.drawerOpen = false
 						s.launchModelWithBudgetFallback(p.model, p.engine.Name)
 					})), rsn)
@@ -743,7 +801,9 @@ func (s *viewState) renderModelFamilyDrawer() {
 		cmpFn := mdlFn(!selPlan.installed && famInst.best != nil, func() {
 			renderCatalogComparisonStrip(computeCatalogVariantDelta(*famInst.best, fam, sel, selPlan), false)
 		})
-		s1, s2, s3, s4 := func() { hRow(g.Atomic, mdlDo(func() { mdlCurBadge(sel.CurationTier) }, mdlFn(selPlan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }))) }, func() { prettyText(fam.Summary.ForLocale(loc)) }, func() { renderCatalogMemoryBar(selPlan.fit) }, func() { mdlRev("catalog-drawer-hf-only", isHuggingFaceOnlyVariant(sel), hfFn) }
+		s1, s2, s3, s4 := func() {
+			hRow(g.Atomic, mdlDo(func() { mdlCurBadge(sel.CurationTier) }, mdlFn(selPlan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) })))
+		}, func() { prettyText(fam.Summary.ForLocale(loc)) }, func() { renderCatalogMemoryBar(selPlan.fit) }, func() { mdlRev("catalog-drawer-hf-only", isHuggingFaceOnlyVariant(sel), hfFn) }
 		vStack(g.Section, func() {
 			vStack(g.Atomic, mdlDo(s1, s2, s3, cmpFn, func() { renderLiveMemoryBudgetHint(selPlan) }, s4))
 			vStack(g.Tight, func() {
@@ -874,9 +934,10 @@ func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
 }
 func (s *viewState) renderCatalogNextAction(fam mdlCatFam, v mdlCatVar, opts unifiedCatalogOpts, plan catalogLaunch) {
 	ctaKey := "spot-next-cta-" + opts.nodeKey
+	heroVar := pick(opts.showBrowseAll, design.ButtonSecondary, design.ButtonPrimary)
 	cta := func(vr mdlBtnV, l string) ui.Element { return morphingLabelButton(ctaKey, vr, design.SizeMD, l) }
 	if !plan.installed {
-		s.renderCatalogVariantCTAWithKey(fam, v, opts, false, ctaKey)
+		s.renderCatalogVariantCTAWithKey(fam, v, opts, opts.showBrowseAll, ctaKey)
 	} else if !plan.ready && plan.checking {
 		cta(design.ButtonSecondary, tr("engine.badge.checking")).Disabled(true)
 	} else if !plan.ready {
@@ -885,13 +946,13 @@ func (s *viewState) renderCatalogNextAction(fam mdlCatFam, v mdlCatVar, opts uni
 		chkLbl := tr(pick(ch.checking, "engine.badge.checking", "models.catalog.spot.check_engine"))
 		mdlIf(ok, func() {
 			lbl := modelEngineLabel(b)
-			mdlTipVis(cta(design.ButtonPrimary, trf("models.card.install_engine", "engine", lbl)).Label(trf("models.card.install_engine_label", "engine", lbl, "model", plan.model.Name)).Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.withNotify(func() { s.openModelEngineInstall(b, ch.releases[b.Name]) })), computeBackendChoiceLabel(lbl+" "+core.EngineDisplayVersion(b), b.Backend))
+			mdlTipVis(cta(heroVar, trf("models.card.install_engine", "engine", lbl)).Label(trf("models.card.install_engine_label", "engine", lbl, "model", plan.model.Name)).Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.withNotify(func() { s.openModelEngineInstall(b, ch.releases[b.Name]) })), computeBackendChoiceLabel(lbl+" "+core.EngineDisplayVersion(b), b.Backend))
 		}, func() { cta(design.ButtonSecondary, chkLbl).Disabled(ch.checking).OnClick(s.mdlNav("engines")) })
 	} else if svc, running := s.findRunningServiceByModelEngine(plan.model.Name, plan.engine.Name); running {
 		dis, goChat := svc.State != "running" || s.busy || s.chatTargetSwitchBlocked(s.chatServiceTargetID(svc)), s.withNotify(func() { s.openChatForService(svc) })
-		hCenter(design.TokensOf().Space.Rel.Tight, mdlDo(func() { outlineButton(tr("overview.rec.action.view_service")).OnClick(s.mdlNav("services")) }, func() { cta(design.ButtonPrimary, tr("models.serve.action.chat")).Disabled(dis).OnClick(goChat) }))
+		hCenter(design.TokensOf().Space.Rel.Tight, mdlDo(func() { outlineButton(tr("overview.rec.action.view_service")).OnClick(s.mdlNav("services")) }, func() { cta(heroVar, tr("models.serve.action.chat")).Disabled(dis).OnClick(goChat) }))
 	} else {
-		cta(design.ButtonPrimary, trf("models.card.launch", "engine", modelEngineLabel(plan.engine))).Disabled(s.busy || !s.activeNodeOnline()).OnClick(s.withNotify(func() { s.launchStarterPair(plan.opt, plan.model, plan.engine, true) }))
+		cta(heroVar, trf("models.card.launch", "engine", modelEngineLabel(plan.engine))).Disabled(s.busy || !s.activeNodeOnline()).OnClick(s.withNotify(func() { s.launchStarterPair(plan.opt, plan.model, plan.engine, true) }))
 	}
 }
 func (s *viewState) filterCatalogFamilies(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) (compatible, excluded []inferyard.ModelCatalogFamily) {
@@ -1048,10 +1109,12 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam mdlCatFam, opts unifiedCat
 	}
 	badgeTxt, vCnt, vAria := tr(badgeKey), trf("models.catalog.variants_count", "count", len(fam.Variants)), trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))
 	openD, showFit := func() { s.mdlOpenDrawer(opts.nodeKey, fam.ID, fam.BestVariant.ID) }, plan.fit.Level == "tight" || plan.fit.Level == "hybrid" || plan.fit.Level == "incompatible"
-	subMeta := mdlDo(func() { secondaryCaption(fam.BestVariant.Quantization) }, func() { renderBrandEngineIcon(plan.opt.Engine, 16, c.FgSecondary) }, func() { mdlTxt(engLbl, ty.Caption, 600, c.FgSecondary) }, mdlFn(plan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }), mdlFn(showFit, func() { mdlFitBadge(plan.fit.Level) }))
+	subMeta := mdlDo(func() { secondaryCaption(fam.BestVariant.Quantization) }, func() { renderBrandEngineIcon(plan.opt.Engine, 16, c.FgSecondary) }, func() { mdlTxt(engLbl, ty.Caption, 600, c.FgSecondary) }, func() { tertiaryCaption("·") }, func() { tertiaryCaption(badgeTxt) }, mdlFn(plan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }), mdlFn(showFit, func() { mdlFitBadge(plan.fit.Level) }))
 	chv, chk, gb, sm, trl := remixicon.ChevronRight, func() { mdlIcon(remixicon.Check, 13, c.Success.Solid) }, design.ButtonGhost, design.SizeSM, buttonIconTrailing
-	titB, vBtn := mdlDo(func() { truncTextMiddle(fam.Title, ty.PageTitle, 700, c.FgPrimary, false) }, func() { toolbarRow(subMeta) }), func() { sizedIconLabelButton(gb, sm, trl, chv, vCnt).Label(vAria).OnClick(openD) }
-	hdrR := mdlDo(func() { mdlIcon(remixicon.Star, 16, infoFg) }, func() { mdlTxt(badgeTxt, ty.Caption, 600, infoFg, mdlMin0) }, func() { mdlGrow() }, vBtn)
+	vBtn := func() { sizedIconLabelButton(gb, sm, trl, chv, vCnt).Label(vAria).OnClick(openD) }
+	titB := mdlDo(func() {
+		hRow(g.Tight, mdlDo(func() { truncTextMiddle(fam.Title, ty.PageTitle, 700, c.FgPrimary, false).Style(mdlGrow1) }, vBtn))
+	}, func() { toolbarRow(subMeta) })
 	drawStep := func(sep, done, act bool, txt string) {
 		mdlDo(mdlFn(sep, func() { mdlChev(13, c.FgTertiary) }), mdlFn(done, func() { centeredSlot(13, 13, chk).Key("spot-step-done-" + txt).Style(collapseTransition()) }))()
 		fg, w, mw := pick(act, infoFg, c.FgSecondary), pick(act, 600, 400), float32(math.Ceil(float64(cachedMeasureTextWidth(txt, ty.Caption, 600, false))))
@@ -1059,8 +1122,7 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam mdlCatFam, opts unifiedCat
 	}
 	engSt := pick(plan.checking, tr("engine.badge.checking"), trf("models.card.install_engine", "engine", starterEngineLabel(plan.opt.Engine)))
 	stepsFn := mdlDo(func() { drawStep(false, plan.installed, !plan.installed, tr("models.catalog.spot.download")) }, mdlFn(!plan.ready, func() { drawStep(true, false, plan.installed, engSt) }), func() { drawStep(true, false, plan.installed && plan.ready, tr("models.catalog.spot.confirm")) })
-	modelCardShellLabeled("spot-primary-card-"+opts.nodeKey, fam.Title, true, func() {
-		hRow(g.Atomic, hdrR)
+	modelCardShellLabeled("spot-primary-card-"+opts.nodeKey, fam.Title, false, func() {
 		mdlIconGrow(g.Group, sy.Center, func() { modelIconBox(fam.Title, 42, t.Radius.Control) }, titB)
 		mdlDo(
 			func() { captionNum(reason) },
@@ -1092,13 +1154,11 @@ func renderCatalogSpotlightMetrics(v mdlCatVar, localSpeed float64) {
 		vRow, lEl := mdlDo(func() { mdlT(val, ty.CardTitle, 600, c.FgPrimary, true, false) }, mdlFn(unit != "", func() { mutedNum(unit).Style(mdlNoShr, mdlOneLn) })), func() { secondaryCaption(label).Style(lblS, mdlOneLn) }
 		mdlCol(g.Atomic, mdlDo(lEl, func() { ui.Row().Style(mdlMin0, sy.Align(sy.Baseline), sy.Gap(g.Atomic)).Label(value).Children(vRow) }), sy.Align(sy.Start), mdlGrow1, sy.MinWidth(92))
 	}
-	mdlSunk(func() {
-		row := mdlStartRow(g.Section, nil).Style(mdlWrap)
-		mdlStyle(row, compactForWidth(containerWidth(row, max(float32(180), estimatedContentWidth()-g.Group*2-2)), 420), sy.Gap(g.Tight))
-		memH := pick(v.Fit.MemUsedBytes > 0 && v.Fit.MemCapBytes > 0, func() { secondaryCaption(memLbl).Style(lblS) }, func() { ui.Box().Style(mdlFill, sy.MinHeight(shH)) })
-		m1, m2, m3 := func() { metric(scoreVal, trf("models.catalog.metric.score", "suite", suite)); metric(tpsVal, tpsLabel) }, func() { metric(catalogHumanSize(v.DownloadBytes), tr("models.catalog.metric.size")) }, mdlDo(memH, func() { renderCatalogMemoryBar(v.Fit) })
-		row.Children(mdlDo(m1, m2, func() { mdlCol(g.Atomic, m3, sy.Grow(2), sy.MinWidth(182), mdlFullW) }))
-	})
+	row := mdlStartRow(g.Section, nil).Style(mdlWrap)
+	mdlStyle(row, compactForWidth(containerWidth(row, max(float32(180), estimatedContentWidth()-g.Group*2-2)), 420), sy.Gap(g.Tight))
+	memH := pick(v.Fit.MemUsedBytes > 0 && v.Fit.MemCapBytes > 0, func() { secondaryCaption(memLbl).Style(lblS) }, func() { ui.Box().Style(mdlFill, sy.MinHeight(shH)) })
+	m1, m2, m3 := func() { metric(scoreVal, trf("models.catalog.metric.score", "suite", suite)); metric(tpsVal, tpsLabel) }, func() { metric(catalogHumanSize(v.DownloadBytes), tr("models.catalog.metric.size")) }, mdlDo(memH, func() { renderCatalogMemoryBar(v.Fit) })
+	row.Children(mdlDo(m1, m2, func() { mdlCol(g.Atomic, m3, sy.Grow(2), sy.MinWidth(182), mdlFullW) }))
 }
 func spotlightCompactSizeColWidth(t design.Tokens) float32 {
 	return tabularSampleWidth("999.99 MiB", t.Type.Caption, 400)
@@ -1110,7 +1170,7 @@ func (s *viewState) renderCatalogSpotlightSidePicks(snap mdlCatSnap, opts unifie
 	rStyle := sy.Of(sy.Padding(t.Space.Inset.NestedY, t.Card.PaddingX), sy.Radius(t.Radius.Inset), sy.Hover(sy.Background(c.SurfaceHover)))
 	items := retainSlice(snap.Spotlight.SidePicks, func(sp mdlCatPick) bool { _, ok := findCatalogFamily(snap.Families, sp.FamilyID); return ok })
 	mdlFillCol(0, func() {
-		mdlDivList(items, func(sp mdlCatPick) {
+		mdlEach(items, func(sp mdlCatPick) {
 			fam, _ := findCatalogFamily(snap.Families, sp.FamilyID)
 			v, role := fam.BestVariant, tr("models.catalog.spot."+sp.Role)
 			plan, famInst := s.catalogLaunchFor(fam, v), s.catalogFamilyInstalled(fam)

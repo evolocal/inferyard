@@ -291,15 +291,13 @@ func renderCatalogComparisonStrip(d catalogVariantDelta, includeEngineReuse bool
 		incomp := tr("models.catalog.compare.not_comparable")
 		deltaTxt = pick(deltaTxt != "", deltaTxt+" · "+incomp, incomp)
 	}
-	mdlSunk(func() {
-		vStack(g.Atomic, func() {
-			hWrapCenter(g.Tight, func() {
-				mdlIcon(remixicon.Layers, 14, mdlStateFg(mdlSI))
-				mdlT(headline, ty.Caption, 600, c.FgPrimary, true, false)
-			})
-			mdlWhen(deltaTxt != "", func() {
-				captionNum(deltaTxt).Style(sy.TextColor(c.FgSecondary))
-			})
+	vStack(g.Atomic, func() {
+		hWrapCenter(g.Tight, func() {
+			mdlIcon(remixicon.Layers, 14, mdlStateFg(mdlSI))
+			mdlT(headline, ty.Caption, 600, c.FgPrimary, true, false)
+		})
+		mdlWhen(deltaTxt != "", func() {
+			captionNum(deltaTxt).Style(sy.TextColor(c.FgSecondary))
 		})
 	})
 }

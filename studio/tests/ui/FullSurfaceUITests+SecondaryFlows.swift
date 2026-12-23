@@ -138,6 +138,7 @@ extension FullSurfaceUITests {
             _ = poll(timeout: 5.0) { self.anyTextContains("请用两句话总结") || self.anyTextContains("本地推理可保护隐私") }
             sendKey(app, .escape)
             _ = poll(timeout: 5.0) { self.app.dialogs.allElementsBoundByIndex.filter({ $0.exists && !$0.frame.isEmpty }).isEmpty }
+            keepScreenshot("8b-Report-Table-Selected")
         }
 
         click("推送到社区", timeout: 20)

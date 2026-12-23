@@ -439,7 +439,7 @@ func (v *viewState) renderServiceCardActionsAndTunnel(st core.EngineState, model
 		v.renderServiceEndpointCopyChip(st, innerR)
 		ui.Box().Style(dlGrow)
 		tooltipRow(t.Space.Rel.Atomic, func() {
-			tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, tr("chat.nav.label")).Label(act.aria(tr("services.card.action.chat"))).Disabled(!canChat).OnClick(v.act(func() { v.openChatForService(st) }))
+			tactileLabeledButton(labeledActionSecondary, remixicon.MessageSquare, tr("chat.nav.label")).Label(act.aria(tr("services.card.action.chat"))).Disabled(!canChat).OnClick(v.act(func() { v.openChatForService(st) }))
 			ndTipCardBtn(false, remixicon.ExternalLink, cmp.Or(webReason, tr("common.action.open_web_ui")), act.aria(tr("common.action.open_web_ui")), !canWeb, v.act(func() { callIf(canWeb, func() { v.openEngineWebUI(uiURL) }) }))
 			pT, pA, pD, pC := tr("common.params"), act.aria(tr("services.card.action.params")), rt.IsRemote && !rt.Online, v.act(func() { v.openServiceParamsDrawerForService(st) })
 			dlKeyed(rt.IsRemote || st.Origin == core.EngineOriginStandalone || v.serveSupported, "svc-act-params-"+svcKey, collapseTransition(), func() { cardGhostIconButton(remixicon.SlidersHorizontal, pT).Label(pA).Disabled(pD).OnClick(pC) })

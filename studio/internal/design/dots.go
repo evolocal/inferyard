@@ -165,7 +165,7 @@ func DotMatrix(opts DotMatrixOptions) ui.Element {
 	}
 	box, pitch := dots.BoxOf(lattice, float64(size)), dots.PitchOf(lattice, float64(size))
 	shape, dotSpec := dots.LookupDot(opts.Dot)
-	glow, floorScale, speed, active, input := 0.72, 1.0, pick(opts.Speed > 0, opts.Speed, 1.0), true, dots.Clamp01(opts.Value)
+	glow, floorScale, speed, active, input := 0.0, 1.0, pick(opts.Speed > 0, opts.Speed, 1.0), true, dots.Clamp01(opts.Value)
 	if opts.Glow != nil {
 		glow = dots.Clamp01(*opts.Glow)
 	}

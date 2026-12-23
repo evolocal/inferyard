@@ -60,9 +60,9 @@ type (
 		aggregates                                                                     []csAgg
 		shares                                                                         map[shareKey]*shareState
 		leaderboard                                                                    leaderboardUIState
-		space               spaceUIState
-		publicUser          publicUserUIState
-		pendingLaunchRecipe *community.DeepLinkLaunchTarget
+		space                                                                          spaceUIState
+		publicUser                                                                     publicUserUIState
+		pendingLaunchRecipe                                                            *community.DeepLinkLaunchTarget
 	}
 	shareKey   struct{ project, userID, manifest string }
 	shareState struct {
@@ -708,7 +708,9 @@ func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
 				}).Key(ek)
 			} else {
 				nk, vis := k+"-note", pick(sub.Visibility == "anonymous", "anonymous", "public")
-				emitIf(note != "", func() { sunkenColumn(in.ControlY, in.NestedY, 0, func() { secondaryCaption(note) }).Key(nk) })
+				emitIf(note != "", func() {
+					lbCol(func() { secondaryCaption(note) }, fillMin0, st.Padding(in.ControlY, 0), st.PaddingStart(in.NestedY)).Key(nk)
+				})
 				hWrap(rel.Atomic, func() {
 					ask := func(c spaceConfirmAction) func() { return s.lbN(func() { sp.confirmKind, sp.confirmID = c, sub.ID }) }
 					onEdit := s.lbN(func() { sp.editSubID, sp.draftSubVis, sp.draftSubNote, sp.subActionErr = sub.ID, vis, sub.Note, "" })
@@ -752,10 +754,10 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 			}
 			if reply := lbTrim(tk.AdminReply); reply != "" {
 				rm, rT := joinNonEmptyParts(pick(tk.AdminRepliedBy != "", "@"+tk.AdminRepliedBy, ""), pick(tk.AdminRepliedAt != "", formatShortISODate(tk.AdminRepliedAt), "")), tr("community.space.feedback.admin_reply")
-				sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, rel.Atomic, func() {
+				lbCol(func() {
 					hCenter(rel.Atomic, func() { capTxt(rT, col.FgPrimary, w6, lb1Line); emitIf(rm != "", func() { lbMuted1(rm) }) })
 					lbPre(reply, t.Type.Caption, col.FgPrimary)
-				}).Key(k + "-admin-reply")
+				}, fillMin0, st.Gap(rel.Atomic), st.Padding(t.Space.Inset.NestedY, 0), st.PaddingStart(t.Space.Inset.NestedX)).Key(k + "-admin-reply")
 			}
 			if trimmed := bytes.TrimSpace(tk.Diagnostics); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("{}")) {
 				exp := sp.expandedDiag[tk.ID]
@@ -773,7 +775,7 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 				}
 				ui.Spacer()
 				rpc, match, setC := func(x context.Context, u string) error { return cls(x, u, tk.ID, nil) }, func(x csTick) bool { return x.ID == tk.ID }, func(x *csTick) { x.Status = "closed" }
-				csBtn(tk.Status != "closed", lbBSec, k+"-close", "community.space.feedback.close", busy, func() {
+				csBtn(tk.Status != "closed", lbBGhost, k+"-close", "community.space.feedback.close", busy, func() {
 					s.runSpaceItemAction(true, tk.ID, tK, rpc, func(cur *spaceUIState) { csUpdateFirst(cur.tickets, match, setC) })
 				})
 				csBtn(true, lbBDng, k+"-delete", "community.space.feedback.delete", busy, s.lbN(func() { sp.confirmKind, sp.confirmID = spaceConfirmDeleteFeedback, tk.ID }))

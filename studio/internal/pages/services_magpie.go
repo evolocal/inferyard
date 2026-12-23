@@ -303,10 +303,10 @@ func (s *viewState) magpieConnectDialog() {
 					ui.Icon(magpieBrandIcon()).Style(sy.Width(20), sy.Height(20), svcNoShr, sy.TextColor(t.Color.FgPrimary))
 				})
 			}, func() {
-				hWrap(g.Tight, func() {
+				vGrow(g.Atomic, func() {
 					heading(title, 2)
-					smBadge(tr(view.badge), view.kind, badgeSoft)
-				}).Style(svcGrow0)
+					svcTxt(tr(view.badge), t.Type.Caption, design.StateScale(view.kind).Fg)
+				})
 			}, func() {
 				refreshIconButton(tr("services.magpie.action.recheck"), s.magpie.detecting).Key("magpie-recheck").Disabled(s.magpie.detecting).OnClick(s.act(s.recheckMagpie))
 			})
@@ -335,10 +335,9 @@ func (s *viewState) magpieConnectDialog() {
 
 func (s *viewState) magpieAdvanced() {
 	t, gw := design.TokensOf(), s.magpieGatewayURL()
-	in := t.Space.Inset
-	sunkenColumn(in.NestedY, in.NestedX, t.Space.Rel.Tight, func() {
+	ui.Column().Key("magpie-info-box").Style(svcFill0, sy.Gap(t.Space.Rel.Tight), sy.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
 		s.serviceCopyRow("magpie-gw-row", tr("services.magpie.gateway_label"), gw, "", "magpie-copy-gw", tr("services.magpie.action.copy_gateway"), "", t.Type.Body, t.Color.FgSecondary, s.svcCp(gw, "services.magpie.toast.gateway_copied"))
-	}).Key("magpie-info-box")
+	})
 }
 
 // magpieDialogActions offers the phase's one next step beside closing the dialog.

@@ -160,7 +160,7 @@
   "sweep.section.axes": "对比参数",
   "sweep.section.base": "基准与门槛",
   "sweep.section.preview": "候选预览",
-  "sweep.smoke.label": "快速检查初筛（zh-smoke）",
+  "sweep.smoke.label": "快速初筛",
   "sweep.smoke.min_pass_rate": "最低通过率（%）",
   "sweep.smoke.reason.below_threshold": "快速检查 {passed}/{valid}（{rate}%）< {threshold}%",
   "sweep.smoke.reason.passed": "快速检查 {passed}/{valid}（{rate}%）≥ {threshold}%",

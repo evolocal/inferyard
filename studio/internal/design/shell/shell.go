@@ -204,7 +204,7 @@ func (s *Shell) build() {
 					}
 				})
 				ui.Show(func() bool { return leftProgress.Get() > 0 }, func() {
-					ui.Box().Key("separator").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(1), style.Background(style.Palette.Border))
+					ui.Box().Key("separator").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(1), style.Background(style.Palette.Border.Alpha(.35)))
 				})
 			})
 		})

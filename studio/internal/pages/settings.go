@@ -491,11 +491,8 @@ func (s *viewState) appearanceSettingRows() {
 				active, optLabel, item := i == idx, tr(opt.labelKey), seg.Segment()
 				item.Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(t.Space.Inset.NestedY), style.Radius(t.Radius.Floating),
 					style.Background(pick(active, pick(currentTheme().Dark, t.Color.Elevated, t.Color.Surface), t.Color.Sunken)),
-					styleIf(!active, border1(pick(currentPreferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle)), style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong)))).Label(optLabel)
-				emitIf(active, func() {
-					applyAccentBorderOverlay(item, t.Color.Accent, t.Radius.Floating)
-					design.ApplyShadow(item, t.Elevation.XS)
-				})
+					border1(pick(active, t.Color.Accent, pick(currentPreferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle))),
+					styleIf(!active, style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong)))).Label(optLabel)
 				innerW, labelEl := containerWidth(item, estTileW)-t.Space.Rel.Tight*2, ui.Element{}
 				item.Children(func() {
 					vStack(t.Space.Rel.Tight, func() {
@@ -516,7 +513,6 @@ func (s *viewState) appearanceSettingRows() {
 				tooltipOnParentIfTruncated(item, labelEl, optLabel, t.Type.Body, pick(active, 700, 400))
 			}
 		})
-		cardDivider()
 		selAccent, dark := core.NormalizeAccent(s.accentMode), currentTheme().Dark
 		rim := t.Color.FgPrimary.Alpha(pick(dark, float32(.20), float32(.12)))
 		hWrap(t.Space.Rel.Tight, func() {
@@ -543,7 +539,6 @@ func (s *viewState) appearanceSettingRows() {
 				}).Style(style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Label(tr("settings.appearance.accent_label"))
 			})
 		}).Style(style.Padding(t.Space.Inset.ControlY, 0, 0, 0))
-		cardDivider()
 		fieldLabel, specs := tr("settings.appearance.font_size_label"), design.AllFontSizeSpecs()
 		fontOpts := make([]design.NativeSelectOption[string], len(specs))
 		for i, sp := range specs {
@@ -750,7 +745,7 @@ func (s *viewState) cliSettingRow() {
 				case core.CLILinkLinkedNotInPATH:
 					emitIf(st.CanAutoConfigurePATH, func() { act("settings.cli.action.configure_path", (*core.Service).InstallCLILink) })
 					emitIf(strings.TrimSpace(st.PathExportHint) != "", func() {
-						inlineButton(design.ButtonOutline, tr("settings.cli.action.copy_path")).OnClick(func() {
+						inlineButton(design.ButtonGhost, tr("settings.cli.action.copy_path")).OnClick(func() {
 							s.copyToClipboardKeys(st.PathExportHint, "settings.cli.toast.path_copied", "settings.cli.toast.path_copy_failed")
 						})
 					})
@@ -808,7 +803,6 @@ func (s *viewState) traySettingRows() {
 			func(r core.SettingsResponse) { setTray(r.Settings.MinimizeToTray) }, func() { setTray(s.settings.Settings.MinimizeToTray) })
 	})
 	labeledSwitchRowDisabledKeyed("settings-minimize-to-tray", tr("settings.tray.minimize_label"), tr("settings.tray.minimize_desc"), tr("settings.tray.switch_label"), pick(s.trayUnavailable, tr("settings.tray.unavailable"), ""), enabled, s.trayUnavailable)
-	cardDivider()
 	keep := bindSettingDraft(s.keepServicesOnQuit, func(next bool) {
 		emitIf(next != s.keepServicesOnQuit, func() {
 			s.keepServicesOnQuit = next
@@ -820,7 +814,6 @@ func (s *viewState) traySettingRows() {
 		})
 	})
 	labeledSwitchRowKeyed("settings-keep-services-on-quit", tr("settings.keep_services.label"), tr("settings.keep_services.desc"), tr("settings.keep_services.switch_label"), keep)
-	cardDivider()
 	segSettingRow(tr("settings.notifications.heading"), tr("settings.notifications.desc"), tr("settings.notifications.label"), core.NormalizeNotificationMode(s.notificationMode), notificationModeOptions, false, s.changeNotificationMode)
 }
 func (s *viewState) waitMinimizeToTrayPersist() { s.minimizeToTrayPersist.wait() }
@@ -875,7 +868,6 @@ func (s *viewState) nodeCleanupDangerRows() {
 		node := s.activeNode()
 		isLocal := node.Record.NodeID == core.LocalNodeID
 		row := func(key, title, desc, btn string, disabled bool, click func()) {
-			cardDivider()
 			keyCol(key, 0, func() {
 				cardSettingRow(title, desc, func() { quietDangerButton(btn).Disabled(disabled).OnClick(click) })
 			}, siblingPositionTransition())
@@ -981,8 +973,8 @@ func (s *viewState) aboutSettingsView() {
 	cardColumn(t.Space.Rel.Group, func() {
 		hRow(t.Space.Rel.Tight, func() {
 			heading(tr("settings.about.title"), 2).Style(style.Grow(1))
-			leadingIconButton(design.ButtonOutline, remixicon.MessageSquare, tr("feedback.action.send")).OnClick(s.withNotify(s.openFeedbackDialogGeneral))
-			outlineIconButton(remixicon.Copy, tr("settings.about.copy")).OnClick(func() {
+			leadingIconButton(design.ButtonGhost, remixicon.MessageSquare, tr("feedback.action.send")).OnClick(s.withNotify(s.openFeedbackDialogGeneral))
+			cardGhostIconButton(remixicon.Copy, tr("settings.about.copy")).OnClick(func() {
 				copyAbout(fmt.Sprintf("InferYard Studio (%s/%s)\n%s: %s\n%s: %s\n%s: %s\n%s: %s", runtime.GOOS, runtime.GOARCH, rows[0][0], rows[0][1], rows[1][0], rows[1][1], rows[2][0], rows[2][1], rows[3][0], rows[3][1]))
 			})
 		})
@@ -996,7 +988,7 @@ func (s *viewState) aboutSettingsView() {
 				boxOf(func() { secondaryCaption(rows[3][0]) }, style.Width(kvLabelWidthFor(containerWidth(kvRow, 0))), noShrink)
 				hCenter(t.Space.Rel.Atomic, func() {
 					design.TooltipIfTruncatedStyled(bodyTxt(disp, t.Color.FgPrimary, style.Font("monospace"), tnumSingle, style.MinWidth(0)).Selectable(), disp, rows[3][1], design.TooltipStyleOptions{FontSize: t.Type.Body, Monospace: true, AlignStart: true, ShowArrow: true})
-					outlineIconButton(remixicon.Copy, tr("common.copy")).OnClick(func() { copyAbout(rows[3][1]) })
+					cardGhostIconButton(remixicon.Copy, tr("common.copy")).OnClick(func() { copyAbout(rows[3][1]) })
 				}).Style(growMin0)
 			})
 		} else {
@@ -1107,7 +1099,7 @@ func (s *viewState) hfMirrorSettingRow() {
 				capTxt(tr("settings.hf_mirror.description"), t.Color.FgSecondary, style.Pretty(true))
 			})
 			hShrink(t.Space.Rel.Tight, func() {
-				sizedButton(design.ButtonOutline, design.SizeSM, tr("settings.hf_mirror.probe_action")).Disabled(snap.probing || s.service == nil).OnClick(s.withNotify(func() { s.startHFMirrorProbe(false) }))
+				sizedButton(design.ButtonGhost, design.SizeSM, tr("settings.hf_mirror.probe_action")).Disabled(snap.probing || s.service == nil).OnClick(s.withNotify(func() { s.startHFMirrorProbe(false) }))
 				design.Switch(enabledSig, tr("settings.hf_mirror.switch_label"), design.SwitchOptions{HideLabel: true})
 			})
 		})

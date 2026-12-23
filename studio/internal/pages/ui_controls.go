@@ -690,7 +690,7 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 			cb.Input.Element.Label(spec.Name).Style(s.Dynamic(func() s.Attr {
 				dt := design.TokensOf()
 				hc, isOpen := c.Preferences().HighContrast, cb.Open()
-				restBdr := pick(isOpen, pick(hc, dt.Color.Accent, dt.Color.Accent.Alpha(.55)), dt.Color.BorderDefault)
+				restBdr := pick(isOpen, pick(hc, dt.Color.Accent, dt.Color.BorderStrong), dt.Color.BorderDefault)
 				sh := s.Shadow(s.BoxShadow{})
 				if !hc && dt.Elevation.XS.Color.A > 0 {
 					sh = s.Shadow(s.BoxShadow{X: dt.Elevation.XS.X, Y: dt.Elevation.XS.Y, Blur: dt.Elevation.XS.Blur, Spread: dt.Elevation.XS.Spread, Color: dt.Elevation.XS.Color})
@@ -1180,7 +1180,7 @@ func studioSquareIconButton(icon func() *ui.SVG, label string, vt design.Tactile
 	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) { b.Children(func() { svgGlyph(icon, 14, fg) }) })
 }
 func outlineIconButton(icon func() *ui.SVG, label string) ui.Element {
-	return studioSquareIconButton(icon, label, neutralTactileIconFace())
+	return studioSquareIconButton(icon, label, design.TactileTertiaryTokens(ui.Current().Theme().Dark))
 }
 func primaryIconButton(icon func() *ui.SVG, label string) ui.Element {
 	return studioSquareIconButton(icon, label, design.TactilePrimaryTokens(ui.Current().Theme().Dark))
@@ -1211,9 +1211,9 @@ func cardSquareIconButton(icon func() *ui.SVG, label string, st cardSquareButton
 }
 func cardPrimaryIconButton(icon func() *ui.SVG, label string) ui.Element {
 	c, t := ui.Current(), design.TokensOf()
-	bg, bdr, fg := pick(c.Theme().Dark, t.Color.Accent.Alpha(.16), t.Color.AccentSubtleBg), pick(c.Theme().Dark, t.Color.Accent.Alpha(.42), t.Color.Accent.Alpha(.28)), pick(c.Theme().Dark, t.Color.Accent.Mix(t.Color.FgPrimary, .42), t.Color.Accent)
-	emitIf(c.Preferences().HighContrast, func() { bdr, fg = t.Color.Accent, t.Color.FgPrimary })
-	return cardSquareIconButton(icon, label, cardSquareButtonStyle{0, 0, 14, bg, t.Color.Accent, t.Color.AccentPressed, bdr, t.Color.Accent, t.Color.AccentPressed, fg, t.Color.FgOnAccent})
+	trp := s.RGBA(0, 0, 0, 0)
+	bdr, fg := pick(c.Preferences().HighContrast, t.Color.Accent, trp), pick(c.Preferences().HighContrast, t.Color.FgPrimary, t.Color.Accent)
+	return cardSquareIconButton(icon, label, cardSquareButtonStyle{0, 0, 14, trp, t.Color.Accent, t.Color.AccentPressed, bdr, t.Color.Accent, t.Color.AccentPressed, fg, t.Color.FgOnAccent})
 }
 func cardGhostIconButton(icon func() *ui.SVG, label string) ui.Element {
 	t, trp := design.TokensOf(), s.RGBA(0, 0, 0, 0)
@@ -1263,8 +1263,7 @@ func headerHeading(title string) ui.Element {
 	return el
 }
 func headerActionDivider() {
-	t := design.TokensOf()
-	ui.Box().Style(s.Width(1), s.Height(16), noShrink, s.AlignSelf(s.Center), s.Background(t.Color.BorderSubtle), s.Margin(0, t.Space.Rel.Atomic, 0, t.Space.Rel.Atomic))
+	ui.Box().Style(s.Width(design.TokensOf().Space.Rel.Atomic), s.Height(1), noShrink)
 }
 func headerPlainIconButtonBase(label string) (ui.Element, float32) {
 	t, trp, hc := design.TokensOf(), s.RGBA(0, 0, 0, 0), currentPreferences().HighContrast
@@ -1395,8 +1394,8 @@ func factGridWell(items []factGridItem, opts ...factGridOptions) {
 		return
 	}
 	t := design.TokensOf()
-	well := cardInsetWell(ui.Column().Style(fillMin0, s.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)))
-	innerW := max(float32(160), containerWidth(well, 0)-t.Space.Inset.Surface*2)
+	well := ui.Column().Style(fillMin0, s.Padding(t.Space.Inset.NestedY, 0))
+	innerW := max(float32(160), containerWidth(well, 0))
 	well.Children(func() { withContainerWidthHint(innerW, func() { factGrid(items, opts...) }) })
 }
 

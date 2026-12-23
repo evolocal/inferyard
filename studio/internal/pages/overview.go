@@ -47,7 +47,7 @@ func (s *viewState) overviewLiveServicesSection(active []core.EngineState, prepa
 		hRow(t.Space.Rel.Tight, func() {
 			hRow(t.Space.Rel.Tight, func() {
 				heading(tr("services.section.managed"), 3)
-				emitIf(total > 1, func() { smBadge(fmt.Sprintf("%d", total), design.StateNeutral, badgeSoft) })
+				emitIf(total > 1, func() { mutedNum(fmt.Sprintf("%d", total)) })
 			}).Style(growMin0)
 			trailingIconButton(design.ButtonGhost, tr("overview.live.manage_services"), remixicon.ArrowRight).OnClick(s.withNotify(func() { s.navigateTo("services", "") }))
 		}).Style(style.MinHeight(badgeRowMinHeight()))
@@ -108,7 +108,7 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 	strip.Children(func() {
 		withContainerWidthHint(stripInnerW, func() {
 			rowOf(t.Space.Rel.Group, func() {
-				centeredSlot(36, 36, func() { renderBrandHardwareIcon(hwHint, 18, remixicon.Cpu, t.Color.Accent) }).Style(style.Radius(t.Radius.Control), style.Background(t.Color.Sunken), border1(t.Color.BorderSubtle))
+				centeredSlot(36, 36, func() { renderBrandHardwareIcon(hwHint, 18, remixicon.Cpu, t.Color.Accent) }).Style(style.Radius(t.Radius.Control), style.Background(t.Color.Sunken))
 				hwCol := ui.Column().Style(style.Grow(1), style.MinWidth(180), maxFill, style.Gap(t.Space.Rel.Atomic))
 				tightHw := compactForWidth(containerWidth(hwCol, max(float32(180), estimatedContentWidth()-36-t.Space.Rel.Group*2-pick(isRemote, float32(220), float32(130)))), 340)
 				hwCol.Children(func() {
@@ -122,13 +122,13 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 				})
 				tipRow(t.Space.Rel.Atomic, func() {
 					emitIf(len(reg.Models) > 0, func() {
-						leadingIconButton(design.ButtonOutline, remixicon.Box, trf("overview.hw.open_installed_models", "count", len(reg.Models))).OnClick(s.withNotify(func() { s.browseInstalledModels("all", "") }))
+						leadingIconButton(design.ButtonGhost, remixicon.Box, trf("overview.hw.open_installed_models", "count", len(reg.Models))).OnClick(s.withNotify(func() { s.browseInstalledModels("all", "") }))
 					})
 					emitIf(isRemote, func() {
-						outlineButton(tr("nodes.action.config")).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
+						ghostButton(tr("nodes.action.config")).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
 					})
 					emitIf(canExpand, func() {
-						trailingIconButton(design.ButtonOutline, tr("downloads.starter.device_details"), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)).Expanded(expanded).OnClick(s.flagClick(&s.overviewHwExpanded, !expanded))
+						trailingIconButton(design.ButtonGhost, tr("downloads.starter.device_details"), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)).Expanded(expanded).OnClick(s.flagClick(&s.overviewHwExpanded, !expanded))
 					})
 				}, maxFill, style.Wrap(true))
 			}, fillMin0, style.Wrap(true))
@@ -139,9 +139,9 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 	})
 }
 func (s *viewState) renderOverviewHardwareDetails(isRemote bool, snapshot, remoteHW deviceObject, parseErr error) {
-	t, wellInnerW := design.TokensOf(), max(float32(200), estimatedContentWidth()-design.TokensOf().Space.Rel.Section*2-2)
+	wellInnerW := max(float32(200), estimatedContentWidth()-design.TokensOf().Space.Rel.Section*2-2)
 	renderWell := func(hw deviceObject, suffix string) {
-		cardInsetWell(ui.Column().Style(wFill, style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface))).Children(func() { withContainerWidthHint(wellInnerW, func() { deviceHardwareSpecGrid(hw) }) })
+		ui.Column().Style(wFill).Children(func() { withContainerWidthHint(wellInnerW, func() { deviceHardwareSpecGrid(hw) }) })
 		s.renderProcessInterferenceNotice("overview-hw-interference-"+suffix, true, snapshot, deviceDetailInterferenceMaxShown, false)
 	}
 	if isRemote {
@@ -290,7 +290,7 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 			rowOf(t.Space.Rel.Tight, func() {
 				hCenter(t.Space.Rel.Tight, func() {
 					heading(tr("models.recommended.more_heading"), 2)
-					smBadge(fmt.Sprintf("%d", len(more)), design.StateNeutral, badgeSoft)
+					mutedNum(fmt.Sprintf("%d", len(more)))
 				}).Style(style.MinWidth(0))
 				inlineButton(design.ButtonGhost, tr("models.catalog.browse_all")+" →").Style(noShrink).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
 			}, fillMin0, style.Wrap(true), style.Justify(style.SpaceBetween))

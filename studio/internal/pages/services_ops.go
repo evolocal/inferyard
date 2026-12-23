@@ -463,17 +463,16 @@ func (s *viewState) openExternalServiceUsageDrawer(ep, m, e string) {
 func (s *viewState) serviceUsageDrawer() {
 	drawer(&s.serviceUsage.open, drawerOptions{Title: tr("common.usage_examples"), Subtitle: s.serviceUsage.engine, Width: currentTheme().Space(140)}, func(_ ui.Element) {
 		t, st := design.TokensOf(), &s.serviceUsage
-		g, in, c, ty, cpT := t.Space.Rel, t.Space.Inset, t.Color, t.Type, tr("common.copy")
+		g, c, ty, cpT := t.Space.Rel, t.Color, t.Type, tr("common.copy")
 		st.tab = cmp.Or(st.tab, "curl")
 		drawerScrollScaffold("service-usage-scroll", func() {
 			vStack(g.Section, func() {
-				sunkenColumn(in.NestedY, in.NestedX, g.Tight, func() {
-					for i, r := range [][4]string{{"base-url", "services.usage.base_url", st.baseURL, ""}, {"model", "services.usage.model", st.model, ""}, {"api-key", "services.usage.api_key", serviceUsageDefaultAPIKey, tr("services.usage.api_key_hint")}} {
-						svcDiv(i > 0)
+				ui.Column().Key("service-usage-credentials").Style(svcFill0, sy.Gap(g.Group)).Children(func() {
+					for _, r := range [][4]string{{"base-url", "services.usage.base_url", st.baseURL, ""}, {"model", "services.usage.model", st.model, ""}, {"api-key", "services.usage.api_key", serviceUsageDefaultAPIKey, tr("services.usage.api_key_hint")}} {
 						lbl, val := tr(r[1]), r[2]
 						s.serviceCopyRow("service-usage-row-"+r[0], lbl, val, r[3], "", cpT, cpT+" "+lbl, ty.Body, c.FgTertiary, func() { s.copyUsageText(val) })
 					}
-				}).Key("service-usage-credentials")
+				})
 				snip := buildUsageSnippet(st.tab, st.baseURL, st.model)
 				segL, cpL, tabs, tabK, tabI := tr("services.usage.snippet_label"), tr("services.usage.copy_code"), []selectOpt{svcOpt("curl", tr("services.usage.tab.curl")), svcOpt("python", tr("services.usage.tab.python")), svcOpt("env", tr("services.usage.tab.env"))}, "usage-snippet-"+st.tab, max(0, slices.Index([]string{"curl", "python", "env"}, st.tab))
 				codeLang := pick(st.tab == "python", "python", pick(st.tab == "env", "env", "sh"))
@@ -492,7 +491,6 @@ func (s *viewState) serviceUsageDrawer() {
 					}).Style(sizeHeightTransition())
 				}
 				svcV(g.Tight, func() { svcW(g.Tight, segF) }, func() { design.TabPanel("usage-snippet", tabI, 0, pan) })
-				cardDivider()
 				tTitle, tAct, tDis, tRun := tr("services.usage.test.title"), tr("services.usage.test.action"), st.testing || trim(st.baseURL) == "", s.act(func() {
 					callIf(!st.testing && trim(st.baseURL) != "", func() {
 						st.testing, st.testResult, st.testSeq = true, nil, st.testSeq+1
@@ -506,7 +504,7 @@ func (s *viewState) serviceUsageDrawer() {
 					})
 				})
 				svcCol("service-usage-test", g.Tight, func() {
-					svcH(g.Tight, func() { heading(tTitle, 3).Style(svcGrow0) }, func() { primaryActionButton(tAct, st.testing).Disabled(tDis).OnClick(tRun) })
+					svcH(g.Tight, func() { heading(tTitle, 3).Style(svcGrow0) }, func() { secondaryActionButton(tAct, st.testing).Disabled(tDis).OnClick(tRun) })
 					vStack(g.Atomic, func() {
 						if !st.testing && st.testResult == nil {
 							return
@@ -516,8 +514,8 @@ func (s *viewState) serviceUsageDrawer() {
 							okR, sc, rep = r.OK, design.StateScale(pick(r.OK, svcSS, svcSD)), pick(r.OK, trim(r.Reply), "")
 							hl = pick(r.OK, trf("services.usage.test.ok", "code", strconv.Itoa(r.StatusCode), "ms", strconv.FormatInt(r.LatencyMs, 10)), pick(r.StatusCode > 0, trf("services.usage.test.failed_status", "code", strconv.Itoa(r.StatusCode), "ms", strconv.FormatInt(r.LatencyMs, 10), "error", r.Error), trf("services.usage.test.failed", "error", r.Error)))
 						}
-						dotA, repTxt, tSt := []sy.Attr{sy.Width(8), sy.Height(8), sy.Radius(t.Radius.Full), svcNoShr, sy.Background(sc.Solid)}, pick(rep != "", trf("services.usage.test.reply", "reply", rep), ""), []sy.Attr{sy.Pretty(true), sy.FontWeight(sy.Weight(pick(okR, 700, 400))), svcGrow0, svcAttr(hasDigit(hl), svcTNum)}
-						dot := pick(st.testing, func() { design.DotLoader(dots.PatternRadar, 14, sc.Solid, "") }, func() { svcBox("", nil, dotA...).Role(ui.RoleNone) })
+						repTxt, tSt := pick(rep != "", trf("services.usage.test.reply", "reply", rep), ""), []sy.Attr{sy.Pretty(true), sy.FontWeight(sy.Weight(pick(okR, 700, 400))), svcGrow0, svcAttr(hasDigit(hl), svcTNum)}
+						dot := svcFn(st.testing, func() { design.DotLoader(dots.PatternRadar, 14, sc.Solid, "") })
 						stFn := func() {
 							txt := svcTxt(hl, ty.Caption, sc.Fg, tSt...).Key("service-usage-probe-status").Role(ui.RoleStatus)
 							callIf(!st.testing && !okR, func() { txt.Selectable() })
@@ -526,7 +524,6 @@ func (s *viewState) serviceUsageDrawer() {
 					}).Key("service-usage-probe-wrap").Style(sy.MinHeight(32), sizeHeightTransition())
 				}, sizeHeightTransition())
 				callIf(!st.external, func() {
-					cardDivider()
 					s.magpieDrawerSection()
 				})
 			})
@@ -639,7 +636,9 @@ func (s *viewState) extConnCheckDialog() {
 			}
 		}
 		vf, okM, noM := func() { verticalFadeScroll("ext-check-clients-scroll", 160, lbl, func() { vStack(g.Atomic, list) }) }, trf("services.ext_check.memory_enough", "remaining", rem, "est", est), trf("services.ext_check.memory_insufficient", "remaining", rem, "est", est)
-		callIf(len(d.probe.Clients) > 0, func() { sunkenColumn(in.NestedY, in.NestedX, 0, vf).Key(ck) })
+		callIf(len(d.probe.Clients) > 0, func() {
+			ui.Column().Key(ck).Style(svcFill0, sy.Padding(in.NestedY, 0)).Children(vf)
+		})
 		callIf(d.hasBudget, func() { svcIf(canDed, func() { prettyText(okM).Style(fg) }, func() { compactNotice(svcSW, noM) }) })
 	}
 	apply := func(mode, excl string, ev *core.ExclusivityEvidence) {
@@ -692,7 +691,9 @@ func (s *viewState) serviceDrawersAndDialogs() {
 	qBody := func() {
 		act := s.localStandaloneServices()
 		prettyText(pick(len(act) == 1, func() string { return trf("services.quit_dialog.message", "model", s.serviceModelTitle(act[0])) }, func() string { return trf("services.quit_dialog.message_multi", "count", max(1, len(act))) })()).Style(sy.TextColor(design.TokensOf().Color.FgSecondary))
-		callIf(s.magpieUsesGateway(), func() { prettyText(tr("services.magpie.quit_hint")).Key("quit-magpie-hint").Style(sy.TextColor(design.TokensOf().Color.FgSecondary)) })
+		callIf(s.magpieUsesGateway(), func() {
+			prettyText(tr("services.magpie.quit_hint")).Key("quit-magpie-hint").Style(sy.TextColor(design.TokensOf().Color.FgSecondary))
+		})
 	}
 	qActs := func() {
 		svcLblBtn(true, button, "common.cancel", false, s.act(func() { s.quitDialog.open, s.quitDialog.quitApp, s.quitDialog.appQuitting = false, false, false }))

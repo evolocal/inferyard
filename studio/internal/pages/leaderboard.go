@@ -453,8 +453,7 @@ func (s *viewState) renderLeaderboardResultsCard(listK, head string, groups []le
 					flexTableHeader(lay.padX, lay.colGap, true, lbPush(append([]flexTableCol{{Title: tr("common.model")}}, lbMetricCols(lay)...), lay.hasToggle, flexTableCol{Width: lay.toggleW, Right: true}))
 					cardDivider()
 				}
-				for i, grp := range pgs {
-					lbDiv(i)
+				for _, grp := range pgs {
 					if !grouped {
 						s.renderLeaderboardRow(grp.Lead, lay, 0, false, nil, nil)
 					} else {
@@ -464,10 +463,9 @@ func (s *viewState) renderLeaderboardResultsCard(listK, head string, groups []le
 							if exp && len(grp.Rest) > 0 {
 								lbCol(func() {
 									for _, sub := range grp.Rest {
-										cardDivider()
 										s.renderLeaderboardRow(sub, lay, 0, false, nil, nil)
 									}
-								}, fillMin0, st.Gap(0), st.Background(t.Color.Sunken)).Key("lb-grp-rest-" + k)
+								}, fillMin0, st.Gap(0), st.PaddingStart(t.Space.Rel.Section)).Key("lb-grp-rest-" + k)
 							}
 						}, fillMin0, st.Gap(0)).Key("lb-grp-" + k)
 						anchors = lbPush(anchors, withAnchors, scrollGroupAnchor{cmp.Or(lbTrim(grp.Label), grp.Lead.ModelTitle), col})
@@ -723,7 +721,7 @@ func (s *viewState) renderLeaderboardRow(row leaderboardRow, lay leaderboardTabl
 				items[i] = factGridItem{Label: cols[i].Title, Value: v, Monospace: true, SingleLine: true}
 			}
 			factGrid(items, factGridOptions{MaxCols: 3, MinColWidth: 110, Gap: t.Space.Rel.Tight})
-		}).Key("lb-row-"+row.Key).Style(lbMin0, st.Padding(t.Space.Inset.NestedX, lay.padX))
+		}).Key("lb-row-"+row.Key).Style(lbMin0, st.Padding(t.Space.Inset.NestedX, lay.padX), st.Hover(st.Background(t.Color.SurfaceHover)))
 	} else {
 		fillRow(lay.colGap, func() {
 			s.renderLeaderboardRowIdentity(row, osOps, lay.osOpsCols)
@@ -731,7 +729,7 @@ func (s *viewState) renderLeaderboardRow(row leaderboardRow, lay leaderboardTabl
 				lbEndCell(c.Width, func() { lbMetricTxt(vals[i]) })
 			}
 			emitIf(lay.hasToggle, func() { lbEndCell(lay.toggleW, tog) })
-		}).Key("lb-row-" + row.Key).Style(st.Padding(t.Space.Inset.NestedX, lay.padX))
+		}).Key("lb-row-"+row.Key).Style(st.Padding(t.Space.Inset.NestedX, lay.padX), st.Hover(st.Background(t.Color.SurfaceHover)))
 	}
 }
 func (s *viewState) renderPelicanGallery() {
@@ -762,7 +760,7 @@ func (s *viewState) renderPelicanGallery() {
 					title, quant, _ := resolveModelMeta(lb.metaIdx, item.ArtifactID, item.ModelTitle, item.ModelQuantization, "")
 					k, svg := lbFmt("pelican-%d-%s", item.SubmissionID, item.CaseID), lb.cachedPelicanSVG(item)
 					design.ApplyMaterial(lbCol(func() {
-						ui.Box().Key(k+"-preview").Style(lbFill, st.Height(164), st.Radius(t.Radius.Control), st.Background(st.Hex("#ffffff")), border1(col.BorderSubtle), centerXY, st.Overflow(st.Clip), st.Cursor(st.CursorZoomIn)).Role(ui.RoleButton).Focusable().Label(trf("community.pelican.preview_aria", "model", title)).
+						ui.Box().Key(k+"-preview").Style(lbFill, st.Height(164), st.Radius(t.Radius.Control), st.Background(st.Hex("#ffffff")), centerXY, st.Overflow(st.Clip), st.Cursor(st.CursorZoomIn)).Role(ui.RoleButton).Focusable().Label(trf("community.pelican.preview_aria", "model", title)).
 							OnClick(s.lbN(func() { cp := item; lb.lightboxItem, lb.lightboxOpen = &cp, true })).Children(func() {
 							if svg != nil {
 								ui.Box().Style(lbFill, st.Height(st.Fill), st.Padding(t.Space.Inset.ControlY)).Draw(func(p *ui.Painter, r ui.Rect) { p.Image(svg, r, ui.Contain) })

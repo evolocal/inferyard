@@ -16,8 +16,8 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"inferyard/studio/internal/core"
 	"inferyard/internal/engine"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -608,7 +608,7 @@ func (s *viewState) renderStageBody(action string, embedBar bool) {
 	case "bind":
 		s.serviceViewWithBar(embedBar)
 	case "run", "resume":
-		collapseReveal("dashboard-run-service-view", s.serviceCardVisible(), t.Space.Rel.Group, func() { s.serviceViewWithBar(embedBar); cardDivider() })
+		collapseReveal("dashboard-run-service-view", s.serviceCardVisible(), t.Space.Rel.Group, func() { s.serviceViewWithBar(embedBar) })
 		collapseReveal("run-step-failed", s.stepFailed() && s.running() == nil && !s.serviceCardVisible(), t.Space.Rel.Atomic, func() {
 			heading(tr("dashboard.run.heading"), 3)
 			failureView(tr("common.state.run_incomplete"), s.activeTaskFailure(), tr("dashboard.retry.completed_kept"))
@@ -628,7 +628,6 @@ func (s *viewState) renderStageBody(action string, embedBar bool) {
 			return
 		}
 		keyCol("dashboard-run-actions", t.Space.Rel.Group, func() {
-			cardDivider()
 			dialogActionsRow(func() {
 				ready := s.engineState.State == "running" || (b.NextAction == "run" && b.BoundPath != nil)
 				morphingLabelButton("dashboard-run-cta", design.ButtonPrimary, design.SizeMD, tr(pick(b.NextAction == "resume", "dashboard.run.resume_button", "dashboard.run.start_button"))).Disabled(s.busy || !ready).OnClick(s.withNotify(func() {
@@ -660,7 +659,7 @@ func (s *viewState) renderStageBody(action string, embedBar bool) {
 func candidateHintStrip(key string, show bool, body func()) {
 	t := design.TokensOf()
 	collapseReveal(key, show, t.Space.Rel.Atomic, func() {
-		cardInsetWell(ui.Row().Style(wFill, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(body)
+		ui.Row().Style(wFill, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, 0)).Children(body)
 	})
 }
 func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core.ModelAsset) {
@@ -785,7 +784,6 @@ func (w *viewState) candidateFields() {
 	}
 	compactNoticeReveal("candidate-battery-warning", onBat, t.Space.Rel.Atomic, design.StateWarning, tr("dashboard.candidate.macos_battery_warning"))
 	w.renderBenchmarkProcessInterference("candidate-process-interference", true, w.reusableStandalonePIDForBenchmark())
-	cardDivider()
 	dialogActionsRow(func() {
 		primaryButton(tr("dashboard.candidate.start")).Disabled(createDisabled).OnClick(w.withNotify(w.startBenchmark))
 	})
@@ -837,7 +835,7 @@ func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 	var elapsedSig *ui.Signal[string]
 	var elapsedStatic string
 	emitIf(liveRun, func() { elapsedSig, elapsedStatic = w.taskElapsedSignal(emptyText(task.StartedAt), "· ") })
-	cardInsetWell(keyRow("run-elapsed-"+id, t.Space.Rel.Tight, func() {
+	keyRow("run-elapsed-"+id, t.Space.Rel.Tight, func() {
 		centeredSlot(14, 14, func() {
 			if liveRun {
 				design.DotLoader(dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
@@ -867,7 +865,7 @@ func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 				})
 			}, style.MinWidth(tabularSampleWidth("100%", t.Type.Section, 700)), noShrink, style.Justify(style.End))
 		})
-	}, wFill, style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)))
+	}, wFill, style.Padding(t.Space.Inset.NestedY, 0))
 }
 
 var dashBundleDescKeys = map[string]string{
@@ -890,9 +888,9 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 						emitIf(s.selectedBundles[name] != v, func() { s.selectedBundles[name] = v; s.notify() })
 					})
 					tile := ui.Column().Key(keyPrefix+name).Style(fillMin0, style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Control),
-						style.Background(pick(checked, pick(currentTheme().Dark, t.Color.Elevated, t.Color.Surface), t.Color.Sunken)),
-						styleIf(!checked, border1(t.Color.BorderSubtle), style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong))))
-					emitIf(checked, func() { applyAccentBorderOverlay(tile, t.Color.Accent, t.Radius.Control) })
+						style.Background(pick(checked, t.Color.AccentSubtleBg, t.Color.Sunken)),
+						border1(pick(checked, t.Color.BorderStrong, t.Color.BorderSubtle)),
+						styleIf(!checked, style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong))))
 					tile.OnClick(s.withNotify(func() { next := !s.selectedBundles[name]; s.selectedBundles[name] = next; cbSig.Set(next) })).Children(func() {
 						hWrap(t.Space.Rel.Tight, func() {
 							design.Checkbox(cbSig, name)
@@ -1089,7 +1087,6 @@ func (w *viewState) serviceViewWithBar(embedBar bool) {
 		})
 	})
 	startable, showRebind := w.engineState.State == "" || w.engineState.State == "stopped" || w.engineState.State == "failed", w.engineState.State == "running" && w.failure != nil
-	cardDivider()
 	dialogActionsRow(func() {
 		b := w.bindTarget()
 		rebindLbl := tr(pick(b != nil && b.BoundPath != nil, "dashboard.service.rebind_button", "dashboard.service.rebind_failed_button"))
@@ -1796,7 +1793,7 @@ func (s *viewState) completionView() {
 			return
 		}
 		for _, r := range runs {
-			host := cardInsetWell(ui.Column().Key("completion-run-"+r.Path).Style(fillMin0, style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX)))
+			host := ui.Column().Key("completion-run-"+r.Path).Style(fillMin0, style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedY, 0))
 			host.Children(func() {
 				hWrap(t.Space.Rel.Tight, func() {
 					title := pick(emptyText(r.ModelName) != "", emptyText(r.ModelName)+" · "+text(r.Bundle), text(r.Bundle))
@@ -1815,7 +1812,6 @@ func (s *viewState) completionView() {
 			})
 		}
 	}, style.MinHeight(120), sizeHeightTransition())
-	cardDivider()
 	tipRow(t.Space.Rel.Tight, func() {
 		outlineIconButton(remixicon.RotateCw, tr("dashboard.completion.run_again")).OnClick(s.withNotify(s.newBenchmark))
 		primaryButton(tr(pick(path != "", "common.action.view_report", "dashboard.completion.view_reports"))).OnClick(s.withNotify(func() {
@@ -1918,7 +1914,6 @@ func (s *viewState) taskAssetsView() {
 			}
 		}
 		collapseReveal("onboarding-stop-orphan", s.engineState.State == "orphaned", 0, s.stopOrphanButton)
-		cardDivider()
 		tipRow(t.Space.Rel.Tight, func() {
 			outlineIconButton(remixicon.FolderOpen, tr("onboarding.assets.use_existing")).OnClick(s.withNotify(func() {
 				if len(s.registry.Engines) == 0 && len(s.registry.Models) > 0 {

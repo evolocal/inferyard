@@ -191,7 +191,7 @@ func (s *viewState) renderInstalledModelSourceFooter(isRem bool, m core.ModelAss
 	row := rowOf(g.Atomic, mdlDo(
 		func() { mdlIcon(icon, 13, c.FgTertiary) },
 		func() { el = secondaryCaption(lbl).Style(mdlOneLine).TruncateMiddle() },
-		mdlFn(ext && !m.Deletable, func() { smBadge(tr("models.source.readonly_badge"), mdlSN, badgeSoft) }),
+		mdlFn(ext && !m.Deletable, func() { tertiaryCaption(tr("models.source.readonly_badge")).Style(noShrink) }),
 	), mdlMin0, mdlFullW, sy.MinHeight(t.Control.SM))
 	tip := cmp.Or(mdlTrim(m.Path), lbl)
 	tooltipOnParentIfCut(row, el, lbl, tip, ty.Caption)
@@ -269,7 +269,7 @@ func (s *viewState) renderInstalledExternalServicesBar() {
 		return
 	}
 	summary := trf("models.external_services.summary", "summary", strings.Join(parts, " · "))
-	rowS := sy.Of(wFill, sy.MinWidth(0), sy.Padding(in.NestedY, in.NestedX), sy.Radius(t.Radius.Inset), sy.Background(c.Sunken), sy.BorderWidth(1), sy.BorderColor(c.BorderSubtle), sy.Wrap(true), sy.Align(sy.Center), sy.Justify(sy.SpaceBetween))
+	rowS := sy.Of(wFill, sy.MinWidth(0), sy.Padding(in.NestedY, in.NestedX), sy.Radius(t.Radius.Inset), sy.Background(c.Sunken), sy.Wrap(true), sy.Align(sy.Center), sy.Justify(sy.SpaceBetween))
 	rowOf(g.Tight, func() {
 		hCenter(g.Atomic, func() {
 			mdlIcon(remixicon.Server, 14, c.FgSecondary)

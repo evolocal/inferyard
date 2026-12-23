@@ -234,7 +234,7 @@ func (s *viewState) serviceParamsDrawer() {
 		svcIconBtn(fn != nil, cardGhostIconButton, remixicon.RefreshCw, "services.params.memory.refresh", false, s.act(fn))
 		svcIconBtn(true, cardGhostIconButton, remixicon.Copy, "services.params.cmd_copy", false, func() { s.copyUsageText(s.buildServiceParamsCommandPreview(ma, hm, req)) })
 	}
-	ftr := svcDo(func() { svcLblBtn(true, outlineButton, "common.cancel", false, s.act(func() { st.open = false })) }, func() { svcLblBtn(true, outlineButton, "services.params.action.save_only", !valid, sub(false)) }, func() { svcLblBtn(true, primaryButton, runK, !canStart, sub(true)) })
+	ftr := svcDo(func() { svcLblBtn(true, ghostButton, "common.cancel", false, s.act(func() { st.open = false })) }, func() { svcLblBtn(true, outlineButton, "services.params.action.save_only", !valid, sub(false)) }, func() { svcLblBtn(true, primaryButton, runK, !canStart, sub(true)) })
 	dOpt := drawerOptions{Title: tr(pick(st.mode == serviceParamsModePreset, "services.params.title.preset", pick(st.mode == serviceParamsModeRunning, "services.params.title.running", "common.action.start_model_service"))), Width: currentTheme().Space(142), ScrollKey: "service-params-scroll", HeaderTools: hdrT, Footer: ftr}
 	drawer(&st.open, dOpt, func(_ ui.Element) {
 		t, eOpts, valErr := design.TokensOf(), s.svcEngOpts(), ""
@@ -320,14 +320,13 @@ func (s *viewState) serviceParamsDrawer() {
 				})
 				req.PresetName = trim(st.presetChoice)
 			})
-			cardDivider()
 			fam := s.serviceParamsEngineFamily(st.engine)
 			vStack(g.Group, func() {
 				bindSignal(&st.tier, true, s.svcApplyTier)
 				bindSignal(&st.contextPreset, true, func(string) { st.tier = serviceParamsTierCustom })
-				tLbl, cus, pLbl, pDesc, cLbl, ctxL, lanL, lanD, lanW := tr("services.params.tier.label"), tr("common.custom"), tr("services.params.port_label"), tr("services.params.port_desc"), tr("common.context_length"), tr("models.serve.drawer.context_custom_label"), tr("services.params.lan_label"), tr("services.params.lan_desc"), tr("services.params.lan_warning")
-				tOpts, pOpt, ch, cOpts, tk, stS, mh := svcTuningOpts(st, serviceParamsTierBalanced+"=@services.params.tier.balanced|"+serviceParamsTierMemory+"=@services.params.tier.memory|"+serviceParamsTierThroughput+"=@services.params.tier.throughput", ""), design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")}, pick(hm && derefOr(ma.ContextLength) > 0, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(ma.ContextLength))), ""), standaloneContextOptions(ma), "service-params-tier", sy.AlignSelf(sy.Start), sy.MinHeight(badgeRowMinHeight())
-				t1, t2, tS, pBox := func() { secondaryCaption(tLbl).Style(sy.FontWeight(500), svcNoShr, svc1L) }, func() { svcBadge(st.tier == serviceParamsTierCustom, cus, svcSN, badgeSoft) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt) }
+				tLbl, pLbl, pDesc, cLbl, ctxL, lanL, lanD, lanW := tr("services.params.tier.label"), tr("services.params.port_label"), tr("services.params.port_desc"), tr("common.context_length"), tr("models.serve.drawer.context_custom_label"), tr("services.params.lan_label"), tr("services.params.lan_desc"), tr("services.params.lan_warning")
+				tOpts, pOpt, ch, cOpts, tk, stS := svcTuningOpts(st, serviceParamsTierBalanced+"=@services.params.tier.balanced|"+serviceParamsTierMemory+"=@services.params.tier.memory|"+serviceParamsTierThroughput+"=@services.params.tier.throughput", ""), design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")}, pick(hm && derefOr(ma.ContextLength) > 0, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(ma.ContextLength))), ""), standaloneContextOptions(ma), "service-params-tier", sy.AlignSelf(sy.Start)
+				t1, tS, pBox := func() { secondaryCaption(tLbl).Style(sy.FontWeight(500), svcNoShr, svc1L) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt) }
 				optBtn := func() {
 					emitIf(hm && st.engine != "" && engineSupportsOptimization(fam, s.remoteView()), func() {
 						ui.Spacer()
@@ -337,7 +336,7 @@ func (s *viewState) serviceParamsDrawer() {
 						}))
 					})
 				}
-				svcV(g.Atomic, func() { ui.Row().Style(svcWFill, sy.Align(sy.Center), sy.Gap(g.Tight), mh).Children(svcDo(t1, t2, optBtn)) }, tS)
+				svcV(g.Atomic, func() { ui.Row().Style(svcWFill, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(svcDo(t1, optBtn)) }, tS)
 				twoCol(svcDo(func() { selectFieldStableHint(cLbl, ch, &st.contextPreset, cOpts) }, func() { ui.Field(pLbl, pBox).Description(pDesc) }))
 				svcRev("service-params-custom-ctx", st.contextPreset == standaloneCustomContext, func() { field(ctxL, &st.customContext) })
 				svcV(g.Atomic, func() { labeledCheckboxRow(lanL, lanD, &st.lanAccess) }, func() { compactNoticeReveal("service-params-lan-warn", st.lanAccess, g.Atomic, svcSW, lanW) })
@@ -354,7 +353,6 @@ func (s *viewState) serviceParamsDrawer() {
 			s.serviceMemoryBudgetBarWithOptions(b, serviceMemoryBarOptions{wGB, kvGB, famCaps.SupportsMemoryBarKV, engineSupportsContextTuning(fam) && wGB <= b.RemainingGB+1e-6, nil})
 			hasStrataTune := st.strataTuning != nil && !st.strataTuning.IsEmpty()
 			collapseReveal("service-strata-tuning", hasStrataTune, g.Group, func() {
-				cardDivider()
 				svcCol("service-strata-tuning-card", g.Tight, func() {
 					hWrap(g.Tight, func() {
 						balancedText(tr("services.params.strata_tuning.title")).Style(sy.FontWeight(sy.Bold), sy.FontSize(ty.Section), sy.TextColor(c.FgPrimary))
@@ -370,7 +368,6 @@ func (s *viewState) serviceParamsDrawer() {
 			})
 			tuningSpec, _ := engine.TuningSpecOf(fam)
 			collapseReveal("service-engine-tuning", tuningSpec.Supported && !(tuningSpec.HideInFormalMode && st.formal), g.Group, func() {
-				cardDivider()
 				svcCol("service-engine-tuning-card", g.Tight, func() {
 					balancedText(tr(cmp.Or(tuningSpec.SectionTitleKey, "services.params.tuning.llama_title"))).Style(sy.FontWeight(sy.Bold), sy.FontSize(ty.Section), sy.TextColor(c.FgPrimary))
 					tf, def, off, gl, gd := pick(fam == "vllm" || fam == "omlx" || fam == "mlx-lm", fam, "llama-cpp"), tr("services.params.opt.engine_default"), cmp.Or(gpuLayersToOffload[trim(st.gpuLayersText)], "custom"), tr("services.params.gpu_custom_layers_label"), tr("services.params.gpu_layers_desc")
@@ -391,7 +388,6 @@ func (s *viewState) serviceParamsDrawer() {
 					svcIf(tf == "llama-cpp", svcDo(func() { twoCol(func() { emit(1) }) }, func() { emit(2) }, func() { svcRev("service-params-gpu-custom", st.gpuOffloadMode == "custom", gF) }), func() { vStack(g.Tight, func() { emit(0) }) })
 				}, sizeHeightTransition())
 			})
-			cardDivider()
 			vStack(g.Group, func() {
 				tl, td, el, ed, exOpt, advL := tr("services.params.threads_label"), tr("services.params.threads_desc"), tr("services.params.extra_args_label"), tr("services.params.extra_args_desc"), design.TextBoxOptions{Placeholder: "--temp 0.6"}, tr("services.params.advanced_fold")
 				cmdToks, cmdWin := s.buildServiceParamsCommandTokens(ma, hm, req)

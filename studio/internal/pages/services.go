@@ -83,9 +83,9 @@ func svcFilterMap[T, U any](in []T, fn func(T) (U, bool)) (out []U) {
 	}
 	return
 }
-func defaultServiceContextSize(v int64) int64   { return cmp.Or(v, int64(8192)) }
-func nonEmptyOrMissing(v string) string         { return pick(trim(v) == "", "—", v) }
-func roundUIMemoryGB(v float64) float64         { return pick(v <= 0, 0.0, math.Round(v*100)/100) }
+func defaultServiceContextSize(v int64) int64 { return cmp.Or(v, int64(8192)) }
+func nonEmptyOrMissing(v string) string       { return pick(trim(v) == "", "—", v) }
+func roundUIMemoryGB(v float64) float64       { return pick(v <= 0, 0.0, math.Round(v*100)/100) }
 func engineSupportsContextTuning(f string) bool {
 	caps, ok := engine.CapabilitiesOf(f)
 	return !ok || caps.SupportsContextTuning
@@ -207,7 +207,9 @@ func (s *viewState) managedServiceSection() {
 			sl, sb, sc, ml, ol, openNew := tr("common.action.start_service"), s.actionBusy("start-engine"), s.act(s.startManagedEngine), tr("common.action.start_model"), !rt.Online || s.busy, s.act(s.openServiceParamsDrawerForNew)
 			nav := func(p string) func() { return s.act(func() { s.navigateTo(p, "") }) }
 			rmB, locB := func() { leadingIconButton(design.ButtonPrimary, remixicon.Plus, ml).Disabled(ol).OnClick(openNew) }, func() { primaryActionButton(sl, sb).Disabled(s.busy).OnClick(sc) }
-			bRow := svcDo(svcFn(rt.IsRemote, rmB), svcFn(!rt.IsRemote && s.canStartManagedEngine(), locB), func() { svcLblBtn(true, button, "overview.action.view_recommendations", false, nav("overview")) }, func() { svcLblBtn(true, button, "common.action.open_models", false, s.act(func() { s.browseInstalledModels("all", "") })) })
+			bRow := svcDo(svcFn(rt.IsRemote, rmB), svcFn(!rt.IsRemote && s.canStartManagedEngine(), locB), func() { svcLblBtn(true, button, "overview.action.view_recommendations", false, nav("overview")) }, func() {
+				svcLblBtn(true, button, "common.action.open_models", false, s.act(func() { s.browseInstalledModels("all", "") }))
+			})
 			emptyGuideCard(emptyGuideOptions{Icon: remixicon.Server, Title: tr("services.empty.title"), Description: tr("services.empty.desc"), Surface: emptySunken, Action: func() { hWrapCenter(g.Tight, bRow) }})
 		}
 	}).Key("managed-service-section").Style(sizeHeightTransition())
@@ -254,8 +256,8 @@ func (s *viewState) renderRunningServiceCard(st core.EngineState, idx int, multi
 		}).Style(sy.MinHeight(40))
 		collapseReveal("svc-body-"+sk, exp, g.Group, func() {
 			pCtx, src := nonEmptyOrMissing(joinParts(appendNonEmpty(nil, pick(st.Port > 0, trf("services.recent.port_fixed", "port", svcFmt("%d", st.Port)), ""), ctxStr))), pick(rt.IsRemote, s.nodeName(s.runtimeNodeSnapshot(rt)), pick(st.Adopted, tr("services.card.source.adopted"), tr("services.card.source.managed")))
-			src, well := pick(st.Pid > 0, svcFmt("PID %d · %s", st.Pid, src), src), cardInsetWell(ui.Box().Style(svcFill0, sy.Padding(in.NestedX, in.Surface))).Style(sy.Radius(innerR))
-			cols := gridColumnsForWidth(max(float32(160), containerWidth(well, 0)-in.Surface*2), 172, g.Section, 3)
+			src, well := pick(st.Pid > 0, svcFmt("PID %d · %s", st.Pid, src), src), ui.Box().Style(svcFill0)
+			cols := gridColumnsForWidth(max(float32(160), containerWidth(well, 0)), 172, g.Section, 3)
 			col := func(k string, fn func()) {
 				ui.Column().Style(svcMin0, sy.Gap(g.Atomic)).Children(svcDo(func() { svcTipCap(tr(k), ty.ShellLabel, c.FgTertiary) }, fn))
 			}
@@ -281,10 +283,10 @@ func (s *viewState) renderRunningServiceCard(st core.EngineState, idx int, multi
 			rtm := svcDo(func() { truncText(pCtx, ty.Section, 600, c.FgPrimary, true) }, func() { truncText(src, ty.Caption, 400, c.FgSecondary, true) })
 			well.Style(sy.Columns(sy.Repeat(cols, sy.Fr(1))), sy.Gap(g.Section)).Children(svcDo(func() { col("services.card.metric.speed", spd) }, func() { col("services.card.metric.memory", mem) }, func() { col("services.card.metric.runtime", rtm) }))
 			svcRev("svc-progress-"+sk, st.State == "starting" || st.State == "stopping", func() { progressBar(-1, tr("engine.status.transitioning")) })
-			svcCol("svc-footer-"+sk, g.Group, func() { cardDivider(); s.renderServiceCardActionsAndTunnel(st, mn, et, innerR, multi) }, siblingPositionTransition())
+			svcCol("svc-footer-"+sk, g.Group, func() { s.renderServiceCardActionsAndTunnel(st, mn, et, innerR, multi) }, siblingPositionTransition())
 		})
 	}).Key("managed-service-card-" + sk).Style(sy.Radius(outerR))
-	callIf(act, func() { applyAccentBorderOverlay(cb, c.Accent, outerR) })
+	callIf(act, func() { design.ApplyBorderOverlay(cb, 1.5, c.BorderStrong, outerR) })
 }
 func (s *viewState) renderOrphanedServiceCard(st core.EngineState) {
 	ep, ok := serviceEndpointDisplay(st)
@@ -338,7 +340,7 @@ func (s *viewState) renderExitedServiceCard() {
 			for i, n := range ns {
 				ck, mn := cmp.Or(n.ID, svcFmt("idx-%d", i)), cmp.Or(trim(n.Model), tr("engine.card.title"))
 				items.Item("exited-notice-"+ck, func() {
-					box := ui.Column().Key("service-exited-notice-card-"+ck).Style(svcWFill, sy.Padding(t.Card.PaddingY, t.Card.PaddingX), sy.Radius(t.Radius.Surface), sy.Gap(g.Group), sy.Background(c.Surface), sy.BorderWidth(pick(hc, float32(1.5), t.Card.Edge)), sy.BorderColor(pick(hc, sc.Solid, sc.Border)))
+					box := ui.Column().Key("service-exited-notice-card-"+ck).Style(svcWFill, sy.Padding(t.Card.PaddingY, t.Card.PaddingX), sy.Radius(t.Radius.Surface), sy.Gap(g.Group), sy.Background(c.Surface), sy.BorderWidth(pick(hc, float32(1.5), t.Card.Edge)), sy.BorderColor(pick(hc, sc.Solid, c.BorderSubtle)))
 					callIf(!hc, func() { design.ApplyShadow(box, t.Elevation.XS) })
 					tm := pick(n.ExitedAt != "", trf("services.exited.exited_at", "time", formatTimestampShort(n.ExitedAt)), pick(n.DetectedAt != "", trf("services.exited.detected_at", "time", formatTimestampShort(n.DetectedAt)), ""))
 					meta, hint, lt, can, mh, waB, ecB := joinParts(appendNonEmpty([]string{mn}, trim(n.Engine), pick(n.Port > 0, trf("services.recent.port_fixed", "port", svcFmt("%d", n.Port)), ""), tm)), pick(trim(n.Hint) == core.ExitHintOOM, tr("core.service.exit_hint.oom"), trim(n.Hint)), strings.Join(n.LogTail, "\n"), !s.standalone.isPreparing(n.Model) && s.activeCanLaunchService(), s.modelIconHint(n.Model), tr("services.exited.while_away_badge"), trf("services.exited.exit_code", "code", svcFmt("%d", derefOr(n.ExitCode)))
@@ -353,9 +355,8 @@ func (s *viewState) renderExitedServiceCard() {
 						callIf(n.WhileAway, func() { prettyText(waDesc).Style(sy.TextColor(c.FgSecondary), sy.FontSize(ty.Caption)) })
 						callIf(hint != "", func() { diagnosticCalloutLine(hint, svcSD) })
 						callIf(len(n.LogTail) > 0, func() { diagnosticLogBlock("exited-log-"+ck, logT, lt, false) })
-						cardDivider()
 						svcTipRow(g.Tight, func() {
-							act(true, primaryIconButton, remixicon.RotateCw, "services.exited.action.restart_same", !can || n.Model == "" || n.Engine == "", func() { s.handleExitNoticeAction(n, false) })
+							act(true, outlineIconButton, remixicon.RotateCw, "services.exited.action.restart_same", !can || n.Model == "" || n.Engine == "", func() { s.handleExitNoticeAction(n, false) })
 							act(true, outlineIconButton, remixicon.SlidersHorizontal, "services.exited.action.adjust_params", !can, func() { s.handleExitNoticeAction(n, true) })
 							act(!s.remoteView(), outlineIconButton, remixicon.FileText, "services.exited.action.view_log", trim(n.LogPath) == "", func() { s.openEngineCardLog(n.LogPath) })
 							ui.Box().Style(svcG1)
@@ -475,7 +476,7 @@ func (s *viewState) serviceMemoryBudgetBarWithOptions(b core.ServiceMemoryBudget
 		}
 		hdr := svcDo(func() { svcTxt(mt, ty.ShellLabel, c.FgTertiary, svcOneLine, svcG1) }, svcFn(o.OnRefresh != nil, func() { cardGhostIconButton(remixicon.RefreshCw, rl).Style(svcNoShr).OnClick(s.act(o.OnRefresh)) }), func() { badge(lbl, kind, badgeOptions{Size: design.SizeSM}).Style(sy.MinWidth(minW)) })
 		barSt, bar := []sy.Attr{svcWFill, sy.Height(6), sy.Radius(t.Radius.Full), sy.Overflow(sy.Clip), sy.Background(c.BorderSubtle)}, svcDo(func() { seg(up, c.FgTertiary.Alpha(0.45), false); seg(wp, c.Accent, false) }, func() { seg(pick(hasBD, min(100-up-wp, (kv/b.AvailableGB)*100), r*100), kvC, !hasBD) })
-		sunkenColumn(in.NestedY, in.NestedX, g.Atomic, svcDo(func() { hRow(g.Atomic, hdr) }, func() { ui.Row().Style(barSt...).Children(bar) }, func() { svcBox("", func() { captionNum(sum) }, svcFill0, ch) })).Key("service-memory-budget-card").Style(sizeHeightTransition())
+		ui.Column().Key("service-memory-budget-card").Style(svcFill0, sy.Gap(g.Atomic), sy.Padding(in.NestedY, 0), sizeHeightTransition()).Children(svcDo(func() { hRow(g.Atomic, hdr) }, func() { ui.Row().Style(barSt...).Children(bar) }, func() { svcBox("", func() { captionNum(sum) }, svcFill0, ch) }))
 		nk := pick(o.HasLowMemoryTier, "services.params.memory.insufficient", pick(b.UsedGB > 0 && o.CanLowerContext, "services.params.memory.insufficient_ctx_stop", pick(b.UsedGB > 0, "services.params.memory.insufficient_stop", pick(o.CanLowerContext, "services.params.memory.insufficient_ctx", "services.params.memory.insufficient_free_ram"))))
 		compactNoticeReveal("service-memory-over-budget", !b.Enough, g.Atomic, svcSD, trf(nk, "remaining", svcFmt("%.1f", b.RemainingGB), "est", svcFmt("%.1f", b.EstimatedGB)))
 	})
@@ -569,23 +570,16 @@ func (s *viewState) renderRecentServicesBlock() {
 			capBtn(len(unavail) > 0, "", trf("services.recent.action.prune_unavailable", "count", len(unavail)), sy.Transparent, nil, func() { s.deleteRecentPresets(unavail, false, "services.recent.toast.pruned_unavailable") }, svcNoShr, sy.MinHeight(24), sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.XS))
 		}).Style(sy.MinHeight(badgeRowMinHeight()))
 		surf := design.ApplyMaterial(ui.Column().Key("recent-services-surface").Style(svcWFill, sy.Padding(pad), sy.Radius(outerR)), design.MaterialCard)
-		compact, divA := isCompactContainer(surf, 0) || isCompactContent(0), []sy.Attr{svcWFill, sy.PaddingStart(t.Space.Scale.S12), sy.PaddingEnd(in.NestedX)}
+		compact := isCompactContainer(surf, 0) || isCompactContent(0)
 		agoW := svcMaxSampleW(68, ty.Caption, 400, true, tr("services.recent.time.yesterday"), trf("common.time.minutes_ago", "count", 59), trf("common.time.hours_ago", "count", 23), trf("nodes.time.days_ago", "count", 29), "2026/12/31")
 		surf.Children(func() {
 			staggerColumn("recent-services-list", 0, func(items *design.StaggerList) {
-				for i, e := range entries[:vis] {
-					bg := pick(i > 0 && (s.isRecentPresetSelected(e.preset) || s.isRecentPresetSelected(entries[i-1].preset)), sy.Transparent, c.BorderSubtle)
-					line := func() { svcBox("", func() { svcBox("", nil, svcWFill, sy.Height(1), sy.Background(bg)) }, divA...) }
-					items.Item("recent-row-"+recentPresetUniqueID(e.preset), svcDo(svcFn(i > 0, line), func() {
+				for _, e := range entries[:vis] {
+					items.Item("recent-row-"+recentPresetUniqueID(e.preset), func() {
 						p, pName, title, uid := e.preset, trim(e.preset.PresetName), recentPresetDisplayTitle(e.preset.Model), recentPresetUniqueID(e.preset)
 						bodyLbl, rowKey, sel, prep := p.Model+pick(pName != "", " · "+pName, ""), "recent-svc-"+uid, s.isRecentPresetSelected(p), s.standalone.isPreparing(p.Model)
 						ago, fullTS := s.formatRecentStartedAgo(p.LastStartedAt, compact)
-						row := ui.Row().Key(rowKey).Style(svcWFill, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX), sy.Radius(rowR), sy.MinHeight(54), pick(sel, sy.Background(c.AccentSelection), sy.Hover(sy.Background(c.SurfaceHover))))
-						callIf(sel, func() {
-							row.Draw(func(pt *ui.Painter, r ui.Rect) {
-								callIf(r.H > 20, func() { pt.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 10, W: 3, H: r.H - 20}, c.Accent, 1.5) })
-							})
-						})
+						row := ui.Row().Key(rowKey).Style(svcWFill, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX), sy.Radius(rowR), sy.MinHeight(54), pick(sel, sy.Background(c.SurfaceHover), sy.Hover(sy.Background(c.SurfaceHover))))
 						row.Children(func() {
 							body := ui.Row().Key("body-"+rowKey).Style(svcGrow0, sy.Overflow(sy.ClipX), sy.Align(sy.Center), sy.Gap(g.Group)).Role(ui.RoleButton).Focusable().Label(tr("common.params") + " · " + bodyLbl).OnClick(s.act(func() { s.openServiceParamsDrawerForPreset(p) }))
 							av, tw, mh, tFg := e.modelAvailable, pick(e.modelAvailable, 700, 400), s.modelIconHint(p.Model), pick(e.modelAvailable, c.FgPrimary, c.FgTertiary)
@@ -596,12 +590,22 @@ func (s *viewState) renderRecentServicesBlock() {
 							icoFn := pick(av, func() { modelIconBox(mh, 32, t.Radius.SM) }, func() { centerBox(32, 32, func() { renderBrandModelIcon(mh, 20) }).Style(icoA...) })
 							topB := svcDo(func() { titleEl = truncTextMiddleNoFocus(title, ty.Body, tw, tFg, false).Style(tMin, svcMax100) }, svcFn(av, func() { s.enginePill(p.Engine) }), svcFn(pName != "", func() { presetEl = smBadge(pName, svcSN, badgeOutline) }), func() { svcBadge(p.LANAccess && av, tr("common.lan"), svcSW, badgeSoft) }, func() { svcBadge(!av, tr("services.recent.badge.model_missing"), svcSN, badgeOutline) })
 							metaR := func() {
-								recentMetaChip(formatContextTokens(defaultServiceContextSize(p.ContextSize)), false)
+								metaCount := 0
+								emitMeta := func(l string, danger bool) {
+									callIf(l != "", func() {
+										callIf(metaCount > 0, func() { svcTxt("·", ty.Caption, c.FgTertiary) })
+										metaCount++
+										fg, w := pick(danger, c.Danger.Fg, c.FgSecondary), pick(danger, 700, 400)
+										txt := svcTxt(l, ty.Caption, fg, svcTNum, sy.FontWeight(sy.Weight(w)), svcOneLine, svcMax100)
+										design.TooltipIfTruncated(txt, l, l, ty.Caption, w >= 600)
+									})
+								}
+								emitMeta(formatContextTokens(defaultServiceContextSize(p.ContextSize)), false)
 								callIf(av, func() {
 									for _, chip := range s.recentPresetTuningChips(s.serviceParamsEngineFamily(p.Engine), p) {
-										recentMetaChip(chip, false)
+										emitMeta(chip, false)
 									}
-									recentMetaChip(pick(e.memBlocked, trf("services.recent.chip.memory_shortfall", "est", svcFmt("%.1f", e.budget.EstimatedGB), "remaining", svcFmt("%.1f", e.budget.RemainingGB)), pick(e.budget.Known && e.budget.EstimatedGB > 0, trf("services.recent.chip.memory_est", "est", svcFmt("%.1f", e.budget.EstimatedGB)), "")), e.memBlocked)
+									emitMeta(pick(e.memBlocked, trf("services.recent.chip.memory_shortfall", "est", svcFmt("%.1f", e.budget.EstimatedGB), "remaining", svcFmt("%.1f", e.budget.RemainingGB)), pick(e.budget.Known && e.budget.EstimatedGB > 0, trf("services.recent.chip.memory_est", "est", svcFmt("%.1f", e.budget.EstimatedGB)), "")), e.memBlocked)
 								})
 								callIf(tailText != "", func() { tailEl = truncTextNoFocus(tailText, ty.Caption, 400, tc, true).Style(svcMax100) })
 							}
@@ -627,22 +631,12 @@ func (s *viewState) renderRecentServicesBlock() {
 								iconButtonWithTooltip(dis, func() ui.Element { return cardPrimaryIconButton(ic, tip).Label(aria).Disabled(disB) }).OnClick(s.act(func() { s.startFromPresetWithRestart(p, pick(e.siblingRunning, e.runningSvc.ServiceID, "")) }))
 							}, svcNoShr)
 						})
-					}))
+					})
 				}
 			})
 			capBtn(coll, "recent-services-toggle-expand", pick(exp, tr("services.recent.action.collapse"), trf("services.recent.action.expand_more", "count", len(entries)-vis)), c.Sunken, pick(exp, remixicon.ChevronUp, remixicon.ChevronDown), func() { setMap(&s.recentServicesExpanded, s.activeNodeID(), !exp) }, svcWFill, sy.MinHeight(30), sy.Margin(g.Atomic, 0, 0, 0), sy.Padding(in.ControlY, in.NestedX), sy.Radius(max(t.Radius.SM, rowR-2)))
 		})
 	}).Key("recent-services-block")
-}
-func recentMetaChip(l string, danger bool) {
-	callIf(l != "", func() {
-		t, w := design.TokensOf(), pick(danger, 700, 400)
-		c, fg := t.Color, pick(danger, t.Color.Danger.Fg, t.Color.FgSecondary)
-		var txt ui.Element
-		chip := ui.Row().Style(svcHCBorder([]sy.Attr{svcNoShr, svcMax100, svcMin0, sy.AlignSelf(sy.Center), sy.Align(sy.Center), sy.MinHeight(max(float32(18), currentTheme().Rem(1.4))), sy.Padding(0, t.Space.Inset.MicroX), sy.Radius(t.Radius.XS), sy.Background(pick(danger, c.Danger.SubtleBg, c.Sunken))}, pick(danger, c.Danger.Border, c.BorderDefault))...)
-		chip.Children(func() { txt = svcTxt(l, t.Type.ShellLabel, fg, svcTNum, sy.FontWeight(sy.Weight(w)), svcOneLine) })
-		tooltipOnParentIfTruncated(chip, txt, l, t.Type.ShellLabel, w)
-	})
 }
 func (s *viewState) refreshDiscovery() {
 	callIf(!s.discovering, func() {
@@ -737,8 +731,7 @@ func (s *viewState) discoveredServicesSection() {
 	svcRev("discovered-svc-err", s.discoveryError != nil, func() { errorView(s.discoveryError) })
 	collapseReveal("discovered-svc-list", len(entries) > 0, g.Group, func() {
 		cardColumn(g.Group, func() {
-			for idx, entry := range entries {
-				svcDiv(idx > 0)
+			for _, entry := range entries {
 				svc, ep, name, id := entry.s, entry.e, displayName(entry.s.ProcessName), svcFmt("%d-%s", entry.s.PID, entry.e.URL)
 				vu, hasU := validLoopbackURL(ep.URL)
 				bg, badgeTxt, fm, tid := pick(s.serviceUsage.open && hasU && normalizeOpenAIBaseURL(vu) == s.serviceUsage.baseURL, c.Sunken, sy.Transparent), tr("services.discovered.external_badge")+" · "+trf("common.models_count", "count", len(ep.Models)), trim(orDefault(ep.Models, nil)), chatDiscoveredTargetID(ep.URL)
@@ -747,7 +740,7 @@ func (s *viewState) discoveredServicesSection() {
 				acts := func() {
 					cL, cA, cD, cFn := tr("chat.nav.label"), tr("services.card.action.chat")+" · "+name, s.busy || s.chatTargetSwitchBlocked(tid), s.act(func() { s.openChatForTargetID(tid) })
 					callIf(hasU && fm != "", func() {
-						tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, cL).Label(cA).Disabled(cD).OnClick(cFn)
+						tactileLabeledButton(labeledActionSecondary, remixicon.MessageSquare, cL).Label(cA).Disabled(cD).OnClick(cFn)
 					})
 					callIf(hasU, func() {
 						outlineIconButton(remixicon.Copy, tr("common.copy_url")).OnClick(func() { s.copyEngineEndpoint(vu) })

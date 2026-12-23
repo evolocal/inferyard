@@ -103,11 +103,11 @@ type (
 )
 
 const (
-	dlSN, dlSS, dlSW, dlSD, dlSI, dlSA                                                       = design.StateNeutral, design.StateSuccess, design.StateWarning, design.StateDanger, design.StateInfo, design.StateActive
-	downloadsScopeAll, downloadsScopeModels                                                  = downloadsScope(0), downloadsScope(1)
-	hfMirrorOff, hfMirrorBySetting, hfMirrorByEnv                                            = hfMirrorMode(0), hfMirrorMode(1), hfMirrorMode(2)
+	dlSN, dlSS, dlSW, dlSD, dlSI, dlSA                                                                             = design.StateNeutral, design.StateSuccess, design.StateWarning, design.StateDanger, design.StateInfo, design.StateActive
+	downloadsScopeAll, downloadsScopeModels                                                                        = downloadsScope(0), downloadsScope(1)
+	hfMirrorOff, hfMirrorBySetting, hfMirrorByEnv                                                                  = hfMirrorMode(0), hfMirrorMode(1), hfMirrorMode(2)
 	completionNone, completionGoBenchmark, completionDownloadModels, completionViewInstalled, completionStartModel = downloadCompletionMode(0), downloadCompletionMode(1), downloadCompletionMode(2), downloadCompletionMode(3), downloadCompletionMode(4)
-	taskSelectionKindEngine, taskSelectionKindModel                                          = taskSelectionKind(0), taskSelectionKind(1)
+	taskSelectionKindEngine, taskSelectionKindModel                                                                = taskSelectionKind(0), taskSelectionKind(1)
 )
 
 var (
@@ -238,7 +238,7 @@ func (v *viewState) downloadsPage() string {
 func (v *viewState) renderActiveDownloadsCard(scope downloadsScope) {
 	dls, t, tt, n := keepWhere(v.activeDownloads(), func(t dlRemTask) bool { return scope.includes(t.Kind) }), design.TokensOf(), tr("downloads.section.tasks"), v.activeNode()
 	hdr := dlDo(func() { ndTxt(tt, t.Type.Section, t.Color.FgPrimary, s.FontWeight(s.Bold)) }, func() { dlSoft(strconv.Itoa(len(dls)), dlSN) })
-	body := dlDo(func() { hRow(t.Space.Rel.Atomic, hdr); cardDivider() }, func() { vStack(0, func() { v.downloadsView(scope) }) })
+	body := dlDo(func() { hRow(t.Space.Rel.Atomic, hdr) }, func() { vStack(0, func() { v.downloadsView(scope) }) })
 	dlRev(pick(v.remoteView(), "active-downloads-card-"+n.Record.NodeID, "active-downloads-card-local"), len(dls) > 0, pick(v.remoteView(), func() { v.renderRemoteDownloadsCard(n, dls) }, func() { cardColumn(t.Space.Rel.Tight, body).Key("library-downloads-card") }))
 }
 func (v *viewState) renderActiveLibraryDrawers() {
@@ -459,7 +459,7 @@ func (v *viewState) catalogHomepageBtn(fam dlFam, rel dlRel) {
 }
 func (v *viewState) renderCatalogEngineRow(sp catalogEngineRowSpec) {
 	t, canO := design.TokensOf(), sp.onOpen != nil
-	row := ui.Row().Key(sp.key).Style(dlFill, s.Align(s.Center), s.Gap(t.Space.Rel.Group), s.Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY), s.Radius(t.Radius.Control))
+	row := ui.Row().Key(sp.key).Style(dlFill, s.Align(s.Center), s.Gap(t.Space.Rel.Group), s.Padding(t.Space.Inset.NestedX, t.Space.Inset.NestedX), s.Radius(t.Radius.Control))
 	hov, bSt, trFn, recL, oLbl := s.Of(s.Cursor(s.CursorPointer), s.Hover(s.Background(t.Color.SurfaceHover)), s.Pressed(s.Background(t.Color.SurfacePressed))), s.Of(dlGrow, dlMin0, s.Gap(t.Space.Rel.Atomic), sizeHeightTransition()), pick(canO, truncTextNoFocus, truncText), tr("engines.badge.recommended"), cmp.Or(sp.openLabel, sp.fam.Name)
 	dlDo(func() { callIf(sp.selected, func() { row.Style(s.Background(t.Color.AccentSelection)) }) }, func() { callIf(!sp.selected && canO, func() { row.Style(hov) }) }, func() { callIf(canO, func() { row.Role(ui.RoleGroup).Focusable().Label(oLbl).OnClick(sp.onOpen) }) })()
 	titleFn := func() { trFn(sp.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false) }
@@ -489,7 +489,7 @@ func (v *viewState) renderManagedCatalogEngineRow(isRem bool, node ndSnap, asset
 	}
 	meta := pick(isRem, engineCatalogMeta(fam, rel, b), engineCatalogMeta(fam, rel, b, core.ChannelLabel(rel.Channel), pick(b.TotalBytes() > 0, catalogHumanSize(b.TotalBytes()), "")))
 	onRemO := dlDo(func() { nd.remoteEngineDetails, nd.remoteEngineUpgradeExplicit = fam.ID, false }, func() { nd.remoteEngineUpgradePath = "" }, func() { st.selectedRelease[fam.ID], st.selectedBuild[fam.ID] = rel.ID, b.ID })
-	remL, remF, pIB, oIB, rD := remoteEngineActionLabel(isUpg), v.act(func() { v.requestNodeDownloadWithTarget(node, req, targetName, nil) }), primaryIconButton, outlineIconButton, !node.Online || v.busy || installing || exactInst
+	remL, remF, pIB, oIB, rD := remoteEngineActionLabel(isUpg), v.act(func() { v.requestNodeDownloadWithTarget(node, req, targetName, nil) }), pick(showRec, primaryIconButton, outlineIconButton), outlineIconButton, !node.Online || v.busy || installing || exactInst
 	lP, lI, lD, lF, lOn, rA := trf("downloads.action.open_download_page_label", "id", fam.ID), trf("downloads.engines.install_label", "id", fam.ID), locAct || installed || v.busy, v.act(locRun), pick(!locAct && !installed, v.act(locRun), (func())(nil)), remL+" · "+fam.Name
 	remA, locA := func() { dlIconBtn(installable, pIB, remixicon.Download, remL, rA, rD, remF) }, dlDo(func() { dlIconBtn(locKind == "link", oIB, remixicon.ExternalLink, lP, "", false, lF) }, func() { dlIconBtn(locKind != "" && locKind != "link", pIB, remixicon.Download, lI, "", lD, lOn) })
 	stB := func() {
@@ -520,9 +520,9 @@ func (v *viewState) downloadsEnginesTab() {
 		cP := s.Of(dlFM, s.Padding(t.Space.Inset.ControlY, t.Card.PaddingX), s.Gap(0))
 		mCol := func() {
 			staggerColumn("downloads-catalog-engines-list", 0, func(items *design.StaggerList) {
-				for i, fc := range managed {
-					idx, fam := i, fc
-					items.Item("cat-eng-"+fam.ID, dlDo(func() { ndDiv(idx > 0) }, func() { v.renderManagedCatalogEngineRow(false, zS, zA, st, fam, host, prefCUDA, rec[fam.ID]) }))
+				for _, fc := range managed {
+					fam := fc
+					items.Item("cat-eng-"+fam.ID, func() { v.renderManagedCatalogEngineRow(false, zS, zA, st, fam, host, prefCUDA, rec[fam.ID]) })
 				}
 			})
 		}
@@ -530,8 +530,7 @@ func (v *viewState) downloadsEnginesTab() {
 		dlSecIf(len(managed) == 0 && !hasSupp, tr("downloads.engines.none_available"))
 		extRows := func() {
 			bw, lk := dlEngBadgeW(), tr("common.badge.linked")
-			for i, fam := range extApps {
-				ndDiv(i > 0)
+			for _, fam := range extApps {
 				rel := resolveEngineRelease(st.selectedRelease[fam.ID], fam.ReleasesForPlatform(host, false))
 				b := pickEngineBuildForPlatform(st, fam.ID, rel, host)
 				wL, lL, inst, u := trf("downloads.engines.open_website_label", "id", fam.ID), trf("downloads.engines.link_label", "id", fam.ID), v.isEngineFamilyInstalled(fam.ID), b.PrimaryURL()
@@ -541,8 +540,7 @@ func (v *viewState) downloadsEnginesTab() {
 		}
 		callIf(len(extApps) > 0, func() { groupedSection(tr("downloads.engines.external_apps"), nil, func() { vStack(0, extRows) }) })
 		othRows := func() {
-			for i, fam := range otherPlat {
-				ndDiv(i > 0)
+			for _, fam := range otherPlat {
 				rel := resolveEngineRelease(st.selectedRelease[fam.ID], fam.Releases)
 				plat := cmp.Or(orDefault(rel.Platforms(), nil), "any")
 				b := orDefault(rel.BuildsForPlatform(plat), nil)
@@ -906,7 +904,7 @@ func (v *viewState) renderDownloadPreflightBlockers(blockers []preflightBlockerI
 		}
 		seen[dedup], shown[txt], idx = true, true, idx+1
 		i, cpF, bL, bA := idx-1, func(cmd string) { v.copyDownloadText(tr("downloads.copy_subject.fix_cmd"), cmd) }, tr("downloads.error.copy_fix_cmd"), trf("downloads.error.copy_fix_cmd_label", "index", strconv.Itoa(idx-1))
-		insetColumn(dlFmt("download-blocker-%d-%s", i, it.code), dlDo(func() { dlCapIf(true, txt, sdC) }, func() {
+		ui.Column().Key(dlFmt("download-blocker-%d-%s", i, it.code)).Style(dlFill, s.Gap(design.TokensOf().Space.Rel.Atomic)).Children(dlDo(func() { dlCapIf(true, txt, sdC) }, func() {
 			callIf(it.fixCommand != "", func() {
 				renderStudioCommandStrip(studioCommandStripOptions{
 					Key:       dlFmt("dl-fix-%d-%s", i, it.code),
@@ -996,12 +994,16 @@ func (v *viewState) modelMirrorFallbackNotice(t dlTask) {
 		code := cmp.Or(trim(t.Result.MirrorFallbackCause), "-")
 		k := "downloads.model.mirror_fallback_cause." + code
 		hint := trf("downloads.model.mirror_fallback_hint", "cause", pick(code != "-" && tr(k) != k, tr(k), code))
-		dlRev("model-mirror-fallback-"+t.TaskId, hint != "", func() { insetColumn("model-mirror-fallback-"+t.TaskId, func() { secondaryCaption(hint) }) })
+		dlRev("model-mirror-fallback-"+t.TaskId, hint != "", func() {
+			ui.Column().Key("model-mirror-fallback-"+t.TaskId).Style(dlFill, s.Gap(design.TokensOf().Space.Rel.Atomic)).Children(func() { secondaryCaption(hint) })
+		})
 	})
 }
 func (v *viewState) dlSettingsHint(pfx, id, hint, btnK, ariaK string, fn func()) {
 	b := dlDo(func() { secondaryCaption(hint) }, func() { outlineButton(tr(btnK)).Label(trf(ariaK, "taskId", id)).OnClick(fn) })
-	dlRev(pfx+"-reveal-"+id, hint != "", func() { insetColumn(pfx+"-"+id, b) })
+	dlRev(pfx+"-reveal-"+id, hint != "", func() {
+		ui.Column().Key(pfx+"-"+id).Style(dlFill, s.Gap(design.TokensOf().Space.Rel.Atomic)).Children(b)
+	})
 }
 func (v *viewState) modelDownloadErrorHint(t core.DownloadTask) downloadErrorHint {
 	mm := effectiveHFMirrorMode(v.settings)
@@ -1608,14 +1610,18 @@ func (v *viewState) polystrataInstallLogSection(id, lp string, run bool) {
 				emT, logFont := tr("downloads.polystrata.log.empty"), ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}
 				sc.Children(func() {
 					ui.Box().Style(dlFill, s.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(dlDo(func() { dlCapIf(sn == "", emT, fg3) }, func() {
-						callIf(sn != "", func() { renderStudioStreamCode("polystrata-log-"+id, buf.VisibleText(), "log", logFont, 1.55, fg1, false, buf) })
+						callIf(sn != "", func() {
+							renderStudioStreamCode("polystrata-log-"+id, buf.VisibleText(), "log", logFont, 1.55, fg1, false, buf)
+						})
 					}))
 				})
 				design.RenderOverlayScrollbars(lh, sc, design.OverlayScrollbarOptions{Key: "polystrata-log-" + id, Scroll: fol.scrollState(), Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: bodyBg})
 				ui.Show(fol.showJumpButton, func() { renderJumpToLatestPill("jump-polystrata-log-"+id, fol.jumpToLatest) })
 			})
 		}
-		box := ndCol("", t.Space.Scale.Zero, dlDo(func() { fillRow(t.Space.Rel.Tight, hdrC).Style(s.MinHeight(t.Control.MD), s.Background(headBg), s.Padding(cy, t.Space.Inset.NestedY, cy, t.Space.Inset.NestedX)) }, func() { cardDivider() }, logBox), s.Radius(t.Radius.Floating), s.Overflow(s.Clip), s.Background(bodyBg))
+		box := ndCol("", t.Space.Scale.Zero, dlDo(func() {
+			fillRow(t.Space.Rel.Tight, hdrC).Style(s.MinHeight(t.Control.MD), s.Background(headBg), s.Padding(cy, t.Space.Inset.NestedY, cy, t.Space.Inset.NestedX))
+		}, func() { cardDivider() }, logBox), s.Radius(t.Radius.Floating), s.Overflow(s.Clip), s.Background(bodyBg))
 		if currentPreferences().HighContrast {
 			design.ApplyBorderOverlay(box, 1.5, bdrCol, t.Radius.Floating)
 		} else {
@@ -1643,6 +1649,7 @@ func (c *cancellingDownloadsState) has(id string) bool {
 func cancellingDownloadsStore() *cancellingDownloadsState {
 	return pageWindowState("pages.cancelling_downloads", func() cancellingDownloadsState { return cancellingDownloadsState{ids: map[string]bool{}} })
 }
+
 const downloadTaskStackWidth float32 = 560
 
 func downloadTaskLead(dotKey, kind, hint, stage, state string, spin bool, prog float64, name string, titleSize float32) {
@@ -1700,7 +1707,9 @@ func (v *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 				if retryMeta.origin == downloadOriginUnknown {
 					retryMeta = v.currentDownloadOriginMeta()
 				}
-				onR := v.act(func() { v.dlTaskToastWithOrigin(rK, retryMeta, func() (dlTask, *core.ApiError) { return v.service.RetryDownload(id) }) })
+				onR := v.act(func() {
+					v.dlTaskToastWithOrigin(rK, retryMeta, func() (dlTask, *core.ApiError) { return v.service.RetryDownload(id) })
+				})
 				dlActBtn((task.State == "failed" || cn) && task.Kind != "engine_update", button, tr(pick(cn, "downloads.polystrata.resume_install", "downloads.polystrata.retry_install")), "", v.busy || v.downloadRetryActive(task), onR)
 				dlIconBtn(task.State == "done" || task.State == "failed" || cn, outlineIconButton, remixicon.X, dl, dl+" · "+name, false, v.act(func() { v.dismissDownloadTask(task) }))
 			}

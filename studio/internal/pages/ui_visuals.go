@@ -168,7 +168,7 @@ func resolveBrandModelIcon(modelName string) (*ui.SVG, bool) {
 	if hasAnySubstring(strings.ReplaceAll(lower, "ollama", ""), "llama", "codellama", "vicuna") {
 		return svgBrandMeta.get(), false
 	}
-	return svgBrandHuggingFace.get(), false
+	return remixicon.Cpu(), true
 }
 func renderBrandModelIcon(modelName string, size float32) {
 	svg, mono := resolveBrandModelIcon(modelName)
@@ -277,16 +277,14 @@ func brandIconTileBg() style.Color {
 	c, t := ui.Current(), design.TokensOf()
 	return pick(c != nil && c.Theme().Dark, t.Color.Elevated, t.Color.Sunken)
 }
-func brandIconBox(size, radius float32, render func()) {
-	t := design.TokensOf()
-	centeredSlot(size, size, render).Style(style.Radius(pick(radius > 0, radius, t.Radius.SM)), style.Background(brandIconTileBg),
-		style.BorderWidth(1), style.BorderColor(func() style.Color { return design.TokensOf().Color.BorderSubtle }))
+func brandIconBox(size, _ float32, render func()) {
+	centeredSlot(size, size, render)
 }
 func modelIconBox(modelName string, size, radius float32) {
-	brandIconBox(size, radius, func() { renderBrandModelIcon(modelName, size*0.64) })
+	brandIconBox(size, radius, func() { renderBrandModelIcon(modelName, size*0.72) })
 }
 func engineIconBox(name string, size, radius float32) {
-	brandIconBox(size, radius, func() { renderBrandEngineIcon(name, size*0.62, design.TokensOf().Color.FgPrimary) })
+	brandIconBox(size, radius, func() { renderBrandEngineIcon(name, size*0.72, design.TokensOf().Color.FgPrimary) })
 }
 func engineBadge(label, hint string, kind design.StateKind, weight int) ui.Element {
 	c, t, scale, txtEl := ui.Current(), design.TokensOf(), design.StateScale(kind), ui.Element{}
@@ -420,11 +418,10 @@ func (s *viewState) resourceViewForTask(task core.RunTask, samples []core.Resour
 		for _, sr := range series {
 			byMetric[sr.source.Metric] = append(byMetric[sr.source.Metric], sr)
 		}
-		sampleBadgeMinW := tabularSampleWidth(trf("chart.resource.sample_count", "count", 9999), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2 + 2
 		hWrapCenter(t.Space.Rel.Tight, func() {
 			heading(tr("common.loading.resource_chart_title"), 2)
 			ui.Box().Style(style.Grow(1))
-			smBadge(trf("chart.resource.sample_count", "count", pick(len(series) == 0, len(samples), len(selected))), design.StateNeutral, badgeSoft).Style(style.MinWidth(sampleBadgeMinW))
+			captionNum(trf("chart.resource.sample_count", "count", pick(len(series) == 0, len(samples), len(selected))))
 		}).Style(wFill)
 		colors := design.ColorTokensFor(c.Theme(), design.AccentFor(), false).Chart
 		type metricDef struct {
@@ -467,9 +464,8 @@ func (s *viewState) resourceViewForTask(task core.RunTask, samples []core.Resour
 					}
 					state := pageStateOr(chartKey{metric.id}, func() resourceChartState { return resourceChartState{chart: design.ChartState{Index: -1}} })
 					emitIf(state.source != chosen.id, func() { state.source, state.chart.Index = chosen.id, -1 })
-					cardInsetWell(ui.Column().Key("resource-metric-"+metric.id).Style(wFill, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX))).Children(func() {
+					ui.Column().Key("resource-metric-"+metric.id).Style(wFill, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
 						hCenter(t.Space.Rel.Atomic, func() {
-							colorDot(7, metric.color)
 							truncText(metricLabel, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.Grow(1))
 							rowOf(0, func() {
 								for i := len(chosen.points) - 1; i >= 0; i-- {

@@ -262,7 +262,7 @@ func (v *viewState) renderReportSweepCard(rec core.SweepRecord, multiNode bool) 
 		collapseReveal("reports-sweep-footer-"+rec.ID, showProg || rc != nil, 0, func() {
 			pLbl := trf("sweep.result.progress", "finished", finished, "total", total, "remaining", active)
 			recWell := func() {
-				cardInsetWell(hWrap(g.Tight, func() {
+				hWrap(g.Tight, func() {
 					w, hasW := rec.ItemByIndex(rptPtr(rc.Index))
 					if rc.Index == nil || !hasW {
 						rptIcon(remixicon.TriangleAlert, 14, t.State.ForKind(rptSW))
@@ -277,7 +277,7 @@ func (v *viewState) renderReportSweepCard(rec core.SweepRecord, multiNode bool) 
 					rptWhen(pSub != "", func() { rptCell("· "+pSub, ty.Caption, c.FgSecondary, false, true, false, false, pSub) })
 					ui.Spacer()
 					hWrapCenter(g.Tight, rptDo(rptFn(pass != "—", func() { rptNum(pass, ty.Caption, true, false) }), rptFn(spd != "—", func() { design.Tooltip(smBadge(spd, rptSN, badgeOutline), mLbl+" · "+spd) }), rptFn(mem != "—", func() { rptCap(mem) }))).Style(rptNS)
-				}).Style(s.Padding(in.NestedY, in.NestedX)))
+				}).Style(s.Padding(in.NestedY, 0))
 			}
 			rptCol("", s.MinHeight(40), s.Justify(s.Center), sizeHeightTransition()).Children(pick(showProg, func() { progressBar(float64(finished)/float64(total), pLbl).Style(s.Height(5)) }, recWell))
 		})
@@ -687,9 +687,9 @@ func renderOSOpsInlineStrip(bd osOpsBreakdown, compact bool) {
 		g, in, c, sz := t.Space.Rel.Atomic, t.Space.Inset, t.Color, t.Type.ShellLabel
 		hWrapCenter(g, func() {
 			for _, it := range bd.Items {
-				val, dc, lbl := formatOSOps(it, !compact), osOpsRateDotColor(it), tr(it.LabelKey)
+				val, lbl := formatOSOps(it, !compact), tr(it.LabelKey)
 				fg := pick(!it.HasValue || val == "—", c.FgTertiary, c.FgPrimary)
-				hShrink(g, rptDo(func() { rptDot(dc); scLine(lbl, sz, 400, c.FgSecondary, false) }, func() { scLine(val, sz, 600, fg, true) })).Style(s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.SM), s.Background(c.Sunken))
+				hShrink(g, rptDo(func() { scLine(lbl, sz, 400, c.FgSecondary, false) }, func() { scLine(val, sz, 600, fg, true) })).Style(s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.SM), s.Background(c.Sunken))
 			}
 		}).Style(rptFill)
 	})
@@ -703,7 +703,7 @@ func renderReportOSOpsSummaryBand(bd osOpsBreakdown, complete bool) {
 				it := bd.Items[i]
 				miss, dc, lbl := !it.HasValue || it.PassRate == nil, osOpsRateDotColor(it), tr(it.LabelKey)
 				val, pct := pick(!miss && it.Passed != nil && rptPtr(it.Total) > 0, rptFmt("%d / %d", rptPtr(it.Passed), rptPtr(it.Total)), "—"), pick(!miss && complete, rptFmt("%.0f%%", rptPtr(it.PassRate)*100), "")
-				top, fg := rptDo(func() { rptDot(dc); secondaryCaption(lbl).Style(rptG1, rptM0, rpt1L) }, rptFn(pct != "", func() { rptCap(pct).Style(rptNS) })), pick(miss, c.FgTertiary, c.FgPrimary)
+				top, fg := rptDo(func() { secondaryCaption(lbl).Style(rptG1, rptM0, rpt1L) }, rptFn(pct != "", func() { rptCap(pct).Style(rptNS) })), pick(miss, c.FgTertiary, c.FgPrimary)
 				vGrow(g, rptDo(func() { hRow(g, top) }, func() { scLine(val, ty.Metric, 600, fg, true).Selectable() }, rptFn(!miss && complete, func() { renderHorizontalRatioBar(*it.PassRate, dc) }))).Style(s.Padding(in.NestedX, in.Surface))
 			})
 		})

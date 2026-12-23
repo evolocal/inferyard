@@ -210,7 +210,7 @@ func SelectOpen[T comparable](selected *ui.Signal[T], open *ui.Signal[bool]) *Se
 	dimmed(sel.Trigger.Style(s.Dynamic(func() s.Attr {
 		t := TokensOf()
 		hc, isOpen := c.Preferences().HighContrast, open.Get()
-		restBdr := pick(isOpen, pick(hc, t.Color.Accent, t.Color.Accent.Alpha(.55)), t.Color.BorderDefault)
+		restBdr := pick(isOpen, pick(hc, t.Color.Accent, t.Color.BorderStrong), t.Color.BorderDefault)
 		hovBdr := pick(isOpen, restBdr, t.Color.BorderStrong)
 		restBg := pick(isOpen && !hc, t.Color.SurfaceHover.Mix(t.Color.Surface, .55), t.Color.Surface)
 		sh := s.Shadow(s.BoxShadow{})
@@ -665,13 +665,20 @@ func TableRow(key any, label string, selected bool, cell func(int)) ui.Element {
 		panic("design.TableRow: outside Table")
 	}
 	sc := *slot
-	bg := pick(selected, s.Palette.Text.Alpha(.1), pick(len(sc.rows)%2 == 1, s.Palette.Text.Alpha(.025), s.Transparent))
+	bg := pick(selected, s.Palette.Selection, s.Transparent)
+	hovBg := pick(selected, s.Palette.Selection, s.Palette.SurfaceHover)
 	e := ui.ButtonBase().Key(key).Label(label).Role(ui.RoleRow).Style(
 		s.Width(s.Fill), s.MinWidth(0), s.MinHeight(func() float32 { return c.Theme().Space(8) }),
-		s.Justify(s.Start), s.Align(s.Stretch), s.Gap(0), s.Radius(func() float32 { return c.Theme().Radius }),
-		s.Background(bg), s.TextColor(s.Palette.Text), s.Hover(s.Background(s.Palette.SurfaceHover)),
-		s.Pressed(s.Background(s.Palette.SurfacePressed)), s.Checked(s.Background(s.Palette.Text.Alpha(.1))),
-	).FocusRing(true).Selected(selected)
+		s.Justify(s.Start), s.Align(s.Stretch), s.Gap(0), s.Radius(0),
+		s.Background(bg), s.TextColor(s.Palette.Text),
+		s.Hover(s.Background(hovBg)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	).FocusRing(true).FocusRingOffset(-2).AccessSelected(selected)
+	e.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if selected && r.H > 0 {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, s.Palette.Accent, 0)
+		}
+	})
 	sc.rows = append(sc.rows, e)
 	e.Children(func() { sc.cells(ui.RoleCell, cell) })
 	return e

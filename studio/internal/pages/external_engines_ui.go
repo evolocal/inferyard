@@ -95,7 +95,7 @@ func (s *viewState) renderDiscoveredLocalEnginesSection(reg core.Registry) {
 	keyCol("engines-discovered-local-section", g.Tight, func() {
 		tipRow(g.Tight, func() {
 			heading(tr("engines.discovered.heading"), 2)
-			smBadge(strconv.Itoa(len(unregistered)), design.StateNeutral, badgeSoft)
+			mutedNum(strconv.Itoa(len(unregistered)))
 			ui.Box().Style(sy.Grow(1))
 			refreshIconButton(tr("engines.discovered.refresh"), st.detecting).Disabled(st.detecting || s.busy).OnClick(s.withNotify(func() {
 				s.triggerAutoDetectLocalEngines(st, true)
@@ -189,7 +189,7 @@ func (s *viewState) renderExternalAppsSection(reg core.Registry) {
 	keyCol("engines-external-apps-section", g.Tight, func() {
 		tipRow(g.Tight, func() {
 			heading(tr("engines.external_apps.heading"), 2)
-			smBadge(strconv.Itoa(len(apps)), design.StateNeutral, badgeSoft)
+			mutedNum(strconv.Itoa(len(apps)))
 		}, wFill, sy.Wrap(true))
 		cardColumn(0, func() {
 			for idx, app := range apps {
