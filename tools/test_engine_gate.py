@@ -352,6 +352,49 @@ class TestContractExecution(unittest.TestCase):
             self.assertTrue(seen_work_dirs[0].is_relative_to(root / "cache" / "w"))
             self.assertFalse(seen_work_dirs[0].exists())
             self.assertEqual(list((root / "cache" / "w").iterdir()), [])
+
+            # vLLM on POSIX gets a short exclusive VLLM_RPC_BASE_PATH (safe for AF_UNIX sun_path) that cleans up.
+            if sys.platform != "win32":
+                import os
+
+                vllm_host = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+                vllm_plan = plan_track_runs(catalog, vllm_host, tracks=("vllm",))[0][0]
+                rpc_record = root / "vllm_rpc_path.txt"
+                vllm_srv_body = (
+                    "import os, pathlib, socket, tempfile, uuid\n"
+                    "base = os.getenv('VLLM_RPC_BASE_PATH', tempfile.gettempdir())\n"
+                    f"pathlib.Path({str(rpc_record)!r}).write_text(base, encoding='utf-8')\n"
+                    "sock_path = f'{base}/{uuid.uuid4()}'\n"
+                    "with socket.socket(socket.AF_UNIX) as sock:\n"
+                    "    sock.bind(sock_path)\n"
+                    "os.unlink(sock_path)\n"
+                ) + _FAKE_SERVER_BODY
+                vllm_dir = root / "vllm-case"
+                vllm_dir.mkdir()
+                _write_exec_script(vllm_dir / "fake_server.py", vllm_srv_body)
+                vllm_cli = _write_exec_script(
+                    vllm_dir / "fake_vllm_cli.py",
+                    _FAKE_CLI_BODY.replace('["engine", "prepare"]', '["engine", "prepare-venv"]'),
+                )
+                vllm_model = vllm_dir / "hf"
+                vllm_model.mkdir()
+                vllm_res = run_engine_contract(
+                    catalog,
+                    vllm_plan,
+                    vllm_host,
+                    ContractOptions(
+                        inferyard_bin=vllm_cli,
+                        cache_dir=root / "cache",
+                        stage_artifacts=False,
+                        health_timeout_s=15.0,
+                        inference_timeout_s=15.0,
+                    ),
+                    model_resolver=lambda _p, _c, _b, _e: vllm_model,
+                )
+                self.assertEqual(vllm_res.status, STATUS_PASS, vllm_res.reason)
+                recorded_rpc = Path(rpc_record.read_text(encoding="utf-8").strip())
+                self.assertLessEqual(len(os.fsencode(str(recorded_rpc))), 64)
+                self.assertFalse(recorded_rpc.exists())
             assert res.attestation is not None
             for stage in REQUIRED_STAGES:
                 self.assertEqual(res.attestation.stages.get(stage), STATUS_PASS)
