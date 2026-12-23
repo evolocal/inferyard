@@ -195,7 +195,7 @@ func handleTuneStrata(args []string) int {
 			"installation":  strPtrIf(instPath),
 		})
 	}
-	printStrataTuneResultHuman(os.Stdout, resolved.ServedModel, resolved.ContextSize, res, writtenPath, cmp.Or(instPath, stringField(inst, "working_directory")), cmp.Or(resolved.ConfigPath, a.s("model")))
+	printStrataTuneResultHuman(os.Stdout, resolved.ServedModel, resolved.ContextSize, res, writtenPath, cmp.Or(instPath, stringField(inst, "working_directory")), a.s("model"))
 	return exitOK
 }
 

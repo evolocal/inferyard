@@ -132,4 +132,12 @@ printf '{"ok":true,"result":{"gain_pct":15.4,"pairs":4,"faster_pairs":4,"base":{
 	want(t, prov != nil && prov["source"] == "strata_auto" && prov["answer_class"] == "exact", "missing provenance: %+v", doc)
 	envMap, _ := doc["env"].(map[string]any)
 	want(t, envMap["STRATA_CUDA_GRAPHS"] == "1", "missing env override: %+v", envMap)
+
+	// 3. default_confirmed with --context override must point next-step --model at original persistent modelCfg, not temp prepDir.
+	instDef, modelDef := makeFakeStrataCLILayout(t, `printf '{"ok":true,"result":{"outcome":"default_confirmed","settings":{}}}\n'`)
+	code, defOut, defErr := captureStdio(t, func() int {
+		return run([]string{"tune", "strata", "--engine-dir", instDef, "--model", modelDef, "--context", "8192"})
+	})
+	want(t, code == 0 && strings.Contains(defOut, modelDef) && !strings.Contains(defOut, "inferyard-tune-base-"),
+		"default_confirmed next-step should reference persistent model path: code=%d out=%s err=%s", code, defOut, defErr)
 }
