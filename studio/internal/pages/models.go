@@ -1077,7 +1077,10 @@ func (s *viewState) downloadTaskCard(tk core.DownloadTask) {
 		mS := sy.Of(mdlTnum, mdlOneLine)
 		hRow(0, mdlDo(mdlFn(meta != "", func() { mdlIfTip(mdlTxt(meta, ty.ShellLabel, 400, c.FgSecondary, mS), meta, ty.ShellLabel) }))).Style(mdlMin0, sy.MinHeight(shellLabelLineHeight()))
 		mdlRev("dl-progress-"+tk.TaskId, tk.State == "downloading" && tk.TotalBytes != nil, func() { progressBar(pVal, pLbl).Style(sy.Height(4)) })
-		mdlRev("dl-error-"+tk.TaskId, tk.Error != nil, func() { e, pk := s.downloadErrorForTask(tk); s.downloadErrorViewWithOptions(e, true, directHF, pk) })
+		mdlRev("dl-error-"+tk.TaskId, tk.Error != nil, func() {
+			e, pk := s.downloadErrorForTask(tk)
+			s.downloadErrorViewWithOptions(e, true, directHF, pk, s.modelDownloadErrorHint(tk))
+		})
 		s.modelDownloadSourceGuidance(tk)
 	}, mdlFill, sy.Padding(in.NestedY, 0)).Key(tk.TaskId)
 }
@@ -1166,20 +1169,87 @@ func (s *viewState) downloadErrorForTask(t core.DownloadTask) (*mdlErr, string) 
 	}
 	return t.Error, ""
 }
-func (s *viewState) downloadErrorViewWithOptions(e *mdlErr, showStage, directMirror bool, pendingLogKey string) {
+type downloadErrorHint struct {
+	text, actionLabel, ariaLabel string
+	onAction                     func()
+}
+
+func renderDownloadErrorSurface(key string, topLeft, topRight, body func()) {
+	t, sc := design.TokensOf(), design.StateScale(mdlSD)
+	g, in := t.Space.Rel, t.Space.Inset
+	col := ui.Column().Key(key).Style(mdlFill0, sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX), sy.Radius(t.Radius.Control))
+	hcBorderOr(col, t.Radius.Control, sc.Solid, sc.SubtleBg, sc.Border)
+	col.Children(func() {
+		ui.Row().Style(mdlFill0, sy.Align(sy.Center), sy.Wrap(true), sy.Gap(g.Tight)).Children(func() {
+			ui.Row().Style(mdlGrow0, sy.MinWidth(180), sy.Align(sy.Start), sy.Gap(g.Tight)).Children(func() {
+				boxOf(func() { svgGlyph(remixicon.CircleAlert, 16, semanticAccentColor(sc)) }, noShrink)
+				ui.Column().Style(mdlGrow0, sy.Gap(g.Atomic)).Children(topLeft)
+			})
+			design.TooltipGroup(ui.Row().Style(sy.Align(sy.Center), sy.Gap(g.Atomic), sy.Justify(sy.End), mdlFullW, mdlWrap), topRight)
+		})
+		mdlWhen(body != nil, func() {
+			ui.Column().Style(mdlFill0, sy.Gap(g.Tight), sy.PaddingStart(t.Space.Scale.S6)).Children(body)
+		})
+	})
+}
+
+func downloadErrorHasBody(e *mdlErr, matched, hasBlockers bool, shown map[string]bool, hintText string) bool {
+	if hasBlockers || hintText != "" {
+		return true
+	}
+	det := mdlTrim(stringDetail(e.Details, "detail"))
+	if det == "" && matched && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details) {
+		det = mdlTrim(e.Message)
+	}
+	for _, s := range []string{det, mdlTrim(stringDetail(e.Details, "log_tail")), cmp.Or(mdlTrim(stringDetail(e.Details, "output_tail")), mdlTrim(stringDetail(e.Details, "output")))} {
+		if s != "" && !shown[s] {
+			return true
+		}
+	}
+	fs := stringDetail(e.Details, "failure_stage")
+	for k, val := range e.Details {
+		sv, isStr := val.(string)
+		if !dlSkipErrorDetailKeys[k] && !(k == "stage" && fs != "" && isStr && sv == fs) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *viewState) downloadErrorViewWithOptions(e *mdlErr, showStage, directMirror bool, pendingLogKey string, hint downloadErrorHint) {
 	mdlWhen(e != nil, func() {
-		t, stage, blk := design.TokensOf(), mdlTrim(stringDetail(e.Details, "failure_stage")), extractPreflightBlockers(e.Details)
+		t, sc, stage, blk := design.TokensOf(), design.StateScale(mdlSD), mdlTrim(stringDetail(e.Details, "failure_stage")), extractPreflightBlockers(e.Details)
 		bC, bL := buildPreflightBlockerIndex(blk)
 		msg, matched := resolveDownloadErrorHeadline(e, blk, bC, stage, directMirror)
 		lines := collectDownloadErrorLines(e, msg, bC, bL, directMirror)
 		shown := make(map[string]bool, len(lines))
-		mdlEach(lines, func(l string) { prettyText(l).Style(sy.TextColor(mdlStateCol(mdlSD))); shown[l] = true })
-		if showStage && stage != "" {
-			prettyText(trf("downloads.error.failure_stage", "stage", downloadFailureStageLabel(stage))).Style(sy.FontSize(t.Type.Caption), sy.TextColor(t.Color.FgSecondary))
+		mdlEach(lines, func(l string) { shown[l] = true })
+		var bodyFn func()
+		if downloadErrorHasBody(e, matched, len(blk) > 0, shown, hint.text) {
+			bodyFn = func() {
+				s.renderDownloadPreflightBlockers(blk, shown)
+				renderDownloadErrorSnippets(e, matched, shown)
+				mdlWhen(hint.text != "", func() { secondaryCaption(hint.text).Style(sy.LineHeight(1.45)) })
+			}
 		}
-		s.renderDownloadPreflightBlockers(blk, shown)
-		renderDownloadErrorSnippets(e, matched, shown)
-		hWrapCenter(t.Space.Rel.Tight, func() { renderErrorFeedbackActionsWithLogKey(s, "", e, msg, pendingLogKey) })
+		renderDownloadErrorSurface("dl-err-box-"+cmp.Or(pendingLogKey, e.Code), func() {
+			for i, l := range lines {
+				if i == 0 {
+					prettyText(l).Style(sy.FontSize(t.Type.Caption), sy.FontWeight(600), sy.TextColor(sc.Fg), sy.LineHeight(1.42))
+				} else {
+					prettyText(l).Style(sy.FontSize(t.Type.Caption), sy.TextColor(sc.Fg), sy.LineHeight(1.42))
+				}
+			}
+			if showStage && stage != "" {
+				prettyText(trf("downloads.error.failure_stage", "stage", downloadFailureStageLabel(stage))).Style(sy.FontSize(t.Type.ShellLabel), sy.TextColor(t.Color.FgSecondary))
+			}
+		}, func() {
+			mdlWhen(hint.actionLabel != "" && hint.onAction != nil, func() {
+				btn := outlineButton(hint.actionLabel).OnClick(hint.onAction)
+				mdlWhen(hint.ariaLabel != "", func() { btn.Label(hint.ariaLabel) })
+			})
+			renderErrorFeedbackActionsWithLogKey(s, "", e, msg, pendingLogKey)
+		}, bodyFn)
 	})
 }
 func downloadTaskMetaLine(t core.DownloadTask, indet bool) string {

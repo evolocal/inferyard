@@ -922,7 +922,14 @@ func (v *viewState) renderDownloadPreflightBlockers(blockers []preflightBlockerI
 }
 func renderDownloadErrorSnippets(e *core.ApiError, matched bool, shown map[string]bool) {
 	show, det, fs, extra, fT := func(c, x string) {
-		callIf(x != "" && !shown[x], func() { renderDownloadLogSnippet(c, x); shown[x] = true })
+		callIf(x != "" && !shown[x], func() {
+			if c == "" && !strings.Contains(x, "\n") {
+				diagnosticCalloutLine(x, dlSD)
+			} else {
+				renderDownloadLogSnippet(c, x)
+			}
+			shown[x] = true
+		})
 	}, trim(stringDetail(e.Details, "detail")), stringDetail(e.Details, "failure_stage"), map[string]any{}, tr("common.error.details")
 	setIf(&det, det == "" && matched && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details), trim(e.Message))
 	dlEach([][2]string{{"", det}, {tr("services.exited.log_tail"), trim(stringDetail(e.Details, "log_tail"))}, {tr("downloads.error.output_tail"), cmp.Or(trim(stringDetail(e.Details, "output_tail")), trim(stringDetail(e.Details, "output")))}}, func(p [2]string) { show(p[0], p[1]) })
@@ -996,8 +1003,36 @@ func (v *viewState) dlSettingsHint(pfx, id, hint, btnK, ariaK string, fn func())
 	b := dlDo(func() { secondaryCaption(hint) }, func() { outlineButton(tr(btnK)).Label(trf(ariaK, "taskId", id)).OnClick(fn) })
 	dlRev(pfx+"-reveal-"+id, hint != "", func() { insetColumn(pfx+"-"+id, b) })
 }
+func (v *viewState) modelDownloadErrorHint(t core.DownloadTask) downloadErrorHint {
+	mm := effectiveHFMirrorMode(v.settings)
+	hint := modelDownloadSourceHint(t, emptyTrim(v.settings.Settings.DownloadProxy) != "", mm)
+	if hint == "" {
+		return downloadErrorHint{}
+	}
+	btnK := pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action", "downloads.polystrata.proxy_hint.action")
+	ariaK := pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action_label", "downloads.polystrata.proxy_hint.action_label")
+	return downloadErrorHint{text: hint, actionLabel: tr(btnK), ariaLabel: trf(ariaK, "taskId", t.TaskId), onAction: v.openGeneralSettings}
+}
+func (v *viewState) polystrataProxyErrorHint(task core.DownloadTask) downloadErrorHint {
+	if task.Kind != "polystrata" || task.State != "failed" || task.Error == nil {
+		return downloadErrorHint{}
+	}
+	st, ca, lims := stringDetail(task.Error.Details, "failure_stage"), stringDetail(task.Error.Details, "failure_cause"), task.Error.Limitations
+	inR := task.Stage == "downloading_runtime" || st == "downloading_runtime" || st == "download_open" || st == "download_body" || slices.Contains(lims, "engine_acquire_incomplete")
+	if !inR || (ca != "connection_error" && ca != "network_timeout") {
+		return downloadErrorHint{}
+	}
+	hint := dlTR(pick(emptyTrim(v.settings.Settings.DownloadProxy) != "", "downloads.polystrata.proxy_hint.configured", "downloads.polystrata.proxy_hint.unconfigured"))
+	if hint == "" {
+		return downloadErrorHint{}
+	}
+	return downloadErrorHint{text: hint, actionLabel: tr("downloads.polystrata.proxy_hint.action"), ariaLabel: trf("downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId), onAction: v.act(v.openGeneralSettings)}
+}
 func (v *viewState) modelDownloadSourceGuidance(t core.DownloadTask) {
 	v.modelMirrorFallbackNotice(t)
+	if t.Error != nil {
+		return
+	}
 	mm := effectiveHFMirrorMode(v.settings)
 	v.dlSettingsHint("model-source-guidance", t.TaskId, modelDownloadSourceHint(t, emptyTrim(v.settings.Settings.DownloadProxy) != "", mm), pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action", "downloads.polystrata.proxy_hint.action"), pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action_label", "downloads.polystrata.proxy_hint.action_label"), v.openGeneralSettings)
 }
@@ -1695,15 +1730,11 @@ func (v *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 			callIf(task.Error != nil, func() { idx, ok = polystrataStageIndex(task.Kind, stringDetail(task.Error.Details, "failure_stage")) })
 			phaseProgress(phaseProgressOptions{Labels: pLbls, Current: pick(ok, idx, fi), Failed: true, RowLabel: tr("downloads.polystrata.phase_row_label")})
 		})
-		dlRev("polystrata-error-"+id, task.Error != nil, func() { err, k := v.downloadErrorForTask(task); v.downloadErrorViewWithOptions(err, false, false, k) })
-		dlRev("polystrata-log-"+id, lp != "" && (run || task.State == "failed") && v.readDownloadLogSnippet(id, lp) != "", func() { v.polystrataInstallLogSection(id, lp, run) })
-		callIf(task.Kind == "polystrata", func() {
-			st, ca, lims, e := "", "", ([]string)(nil), task.Error
-			callIf(task.State == "failed" && e != nil, dlDo(func() { st, ca = stringDetail(e.Details, "failure_stage"), stringDetail(e.Details, "failure_cause") }, func() { lims = e.Limitations }))
-			inR := task.Stage == "downloading_runtime" || st == "downloading_runtime" || st == "download_open" || st == "download_body" || slices.Contains(lims, "engine_acquire_incomplete")
-			hint := pick(inR && (ca == "connection_error" || ca == "network_timeout"), dlTR(pick(emptyTrim(v.settings.Settings.DownloadProxy) != "", "downloads.polystrata.proxy_hint.configured", "downloads.polystrata.proxy_hint.unconfigured")), "")
-			v.dlSettingsHint("polystrata-proxy-guidance", id, hint, "downloads.polystrata.proxy_hint.action", "downloads.polystrata.proxy_hint.action_label", v.act(v.openGeneralSettings))
+		dlRev("polystrata-error-"+id, task.Error != nil, func() {
+			err, k := v.downloadErrorForTask(task)
+			v.downloadErrorViewWithOptions(err, false, false, k, v.polystrataProxyErrorHint(task))
 		})
+		dlRev("polystrata-log-"+id, lp != "" && (run || task.State == "failed") && v.readDownloadLogSnippet(id, lp) != "", func() { v.polystrataInstallLogSection(id, lp, run) })
 		v.modelMirrorFallbackNotice(task)
 	})
 }

@@ -734,11 +734,27 @@ func (v *viewState) renderRemoteDownloadRow(node core.NodeSnapshot, dl core.Remo
 			}, func() { v.destructiveAction(cOpt, func() { v.cancelRemoteDownload(node, id) }) })
 		})
 		dlRev("remote-dl-err-"+id, dl.State == "failed" && dl.Error != nil, func() {
-			errText, dCol := remoteDownloadErrorText(dl.Error, dirMir), stateCol(dlSD)
-			verticalFadeScroll("remote-dl-err-scroll-"+id, 160, tr("common.error.details"), func() { ui.Text(errText).Style(s.FontSize(cap), s.TextColor(dCol), dlMin0).Selectable() })
+			errText, sc := remoteDownloadErrorText(dl.Error, dirMir), design.StateScale(dlSD)
 			e, ok := lookupCatalogModelEntry(dl.SourceURL)
-			dlSecIf(dl.Kind == "model" && isModelNetworkFailure(dl.Error) && (dl.Source == core.DownloadSourceHuggingFace || isHuggingFaceURL(dl.SourceURL)) && ok && e.Kind == core.CatalogModel && e.Format != "strata_pack" && trim(e.MirrorURL) == "" && isHuggingFaceURL(e.URL), dlTR(pick(dirMir, "downloads.model.hf_only_remote_mirror_hint", "downloads.model.hf_only_remote_hint")))
-			hWrapCenter(ti, func() { renderErrorFeedbackActions(v, nid, dl.Error, errText) })
+			showHFHint := dl.Kind == "model" && isModelNetworkFailure(dl.Error) && (dl.Source == core.DownloadSourceHuggingFace || isHuggingFaceURL(dl.SourceURL)) && ok && e.Kind == core.CatalogModel && e.Format != "strata_pack" && trim(e.MirrorURL) == "" && isHuggingFaceURL(e.URL)
+			hfHint := pick(showHFHint, dlTR(pick(dirMir, "downloads.model.hf_only_remote_mirror_hint", "downloads.model.hf_only_remote_hint")), "")
+			multiLine := strings.Contains(errText, "\n")
+			var bodyFn func()
+			if multiLine || hfHint != "" {
+				bodyFn = func() {
+					callIf(multiLine, func() {
+						verticalFadeScroll("remote-dl-err-scroll-"+id, 160, tr("common.error.details"), func() { ui.Text(errText).Style(s.FontSize(cap), s.TextColor(sc.Fg), dlMin0).Selectable() })
+					})
+					dlSecIf(hfHint != "", hfHint)
+				}
+			}
+			renderDownloadErrorSurface("remote-dl-err-box-"+id, func() {
+				if !multiLine {
+					prettyText(errText).Style(s.FontSize(cap), s.FontWeight(600), s.TextColor(sc.Fg), s.LineHeight(1.42))
+				} else {
+					prettyText(tr("common.error.details")).Style(s.FontSize(cap), s.FontWeight(600), s.TextColor(sc.Fg))
+				}
+			}, func() { renderErrorFeedbackActions(v, nid, dl.Error, errText) }, bodyFn)
 		})
 		progressBar(ratio, dl.Title).Key("remote-dl-progress-" + id).Style(siblingPositionTransition())
 	}, s.Padding(t.Space.Inset.NestedY, 0))

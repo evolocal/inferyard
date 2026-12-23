@@ -247,8 +247,8 @@ func renderStudioCodeBlock(opts studioCodeBlockOptions) ui.Element {
 	}
 
 	langTag := cmp.Or(strings.TrimSpace(opts.LangLabel), resolvedLang)
-	showLangPill := langTag != "" && !strings.EqualFold(langTag, strings.TrimSpace(opts.Title))
 	headerText := cmp.Or(strings.TrimSpace(opts.Title), langTag)
+	showLangPill := langTag != "" && !strings.EqualFold(langTag, headerText)
 	showCopy := strings.TrimSpace(copyPayload) != "" && (opts.CopyLabel != "" || opts.OnCopy != nil || !opts.HideHeader)
 
 	col.Children(func() {

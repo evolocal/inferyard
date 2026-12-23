@@ -245,6 +245,13 @@ func TestDownloadTaskHeaderLayoutEnglishLongActionsAndStates(t *testing.T) {
 		t2Assert(t, activeTxt.W >= 80 && activeTxt.X+activeTxt.W < cancelBtn.X, "active title layout invalid: title=%+v btn=%+v", activeTxt, cancelBtn)
 		t2Assert(t, engineTxt.W >= 80 && engineTxt.X+engineTxt.W < compatBtn.X, "engine title layout invalid: title=%+v btn=%+v", engineTxt, compatBtn)
 
+		// Single-line download error details must not wrap in a redundant "log" code block header,
+		// and recovery/feedback actions must sit on the same row as the error headline.
+		requireNoTexts(t, tt, "log")
+		errHeadline := requireTextNode(t, tt, tr("err.network_timeout")).Bounds
+		proxyBtn := requireRole(t, tt, ui.RoleButton, trf("downloads.polystrata.proxy_hint.action_label", "taskId", "dl-failed")).Bounds
+		assertSameLine(t, "error headline vs Configure Proxy", errHeadline, proxyBtn)
+
 		// Verify dismiss action remains interactive on completed engine download.
 		t2Assert(t, tt.Click(tr("downloads.action.dismiss")+" · "+engineTitle) == nil, "click dismiss failed")
 		settleFrames(tt)
