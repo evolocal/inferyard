@@ -64,6 +64,7 @@ class DriverManifest:
     supports_web_ui: bool = False
     web_ui_path_suffix: str = ""
     requires_runtime_config: bool = False
+    supports_native_auto_tune: bool = False
     timing_contract: str = ""
     version_path: str = ""
     min_vram_mib: int = 0
@@ -138,6 +139,7 @@ class DriverManifest:
             supports_web_ui=_bool("supports_web_ui"),
             web_ui_path_suffix=_str("web_ui_path_suffix"),
             requires_runtime_config=_bool("requires_runtime_config"),
+            supports_native_auto_tune=_bool("supports_native_auto_tune"),
             timing_contract=_str("timing_contract"),
             version_path=_str("version_path"),
             min_vram_mib=_int("min_vram_mib"),

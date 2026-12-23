@@ -108,7 +108,7 @@ jobs:
     name: Linux CPU 5-stage integration gate (llama-cpp-upstream)
     needs: validate-and-unit
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -180,6 +180,7 @@ jobs:
           else
             mise exec -- python tools/engine_gate/runner.py \
               --track llama-cpp-upstream \
+              --with-tune \
               --manifest "${manifest_arg}" \
               --cache-dir /tmp/inferyard-gate-cache \
               --attestation-dir /tmp/attestations \

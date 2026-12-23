@@ -45,6 +45,7 @@ extension FullSurfaceUITests {
 
         selectTab("调优", timeout: 15)
         _ = selectSegment("调参数", reveal: true, timeout: 10)
+        expectText("llama.cpp 自动调优", timeout: 10)
         _ = selectSegment("选组合", reveal: true, timeout: 10)
 
         selectTab("常规测评", timeout: 15)
@@ -181,6 +182,213 @@ extension FullSurfaceUITests {
         expectText("逐题明细并排核对", timeout: 15)
         keepScreenshot("9-Report-Compare")
         click("返回报告列表", timeout: 15)
+    }
+
+    // MARK: - Phase 3b: Optimize & Auto-Tune
+
+    private func waitForSegmentControl(_ name: String, timeout: TimeInterval = 10) -> XCUIElement {
+        let pred = NSPredicate(format: "title == %@ OR label == %@", name, name)
+        let candidates = [
+            app.radioButtons.matching(pred).firstMatch,
+            app.tabs.matching(pred).firstMatch,
+            app.buttons.matching(pred).firstMatch,
+        ]
+        var found = candidates[0]
+        wait("Segment \(name) exists", timeout: timeout) {
+            for candidate in candidates where candidate.exists {
+                found = candidate
+                return true
+            }
+            return false
+        }
+        return found
+    }
+
+    private func toggleControlElement(_ label: String, in scope: XCUIElement? = nil) -> XCUIElement {
+        let root = scope ?? app!
+        let pred = NSPredicate(format: "title == %@ OR label == %@", label, label)
+        let box = root.checkBoxes.matching(pred).firstMatch
+        if box.exists { return box }
+        return root.switches.matching(pred).firstMatch
+    }
+
+    private func setToggleControl(_ label: String, checked: Bool, timeout: TimeInterval = 10) {
+        let pred = NSPredicate(format: "title == %@ OR label == %@", label, label)
+        let box = app.checkBoxes.matching(pred).firstMatch
+        let sw = app.switches.matching(pred).firstMatch
+        var target = box
+        wait("Toggle \(label) exists and becomes hittable", timeout: timeout) {
+            if box.exists && box.isEnabled { target = box }
+            else if sw.exists && sw.isEnabled { target = sw }
+            else { return false }
+            self.revealIfNeeded(target)
+            if !target.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return target.isHittable
+        }
+        if isControlSelected(target) != checked {
+            waitForElementFrameToSettle(target)
+            target.click()
+            wait("Toggle \(label) becomes \(checked ? "checked" : "unchecked")", timeout: timeout) {
+                self.isControlSelected(target) == checked
+            }
+        }
+    }
+
+    func verifyOptimizeAutoTunePage() {
+        navigateSidebar("调优", workspace: "测评工作区")
+        expectText("自动为当前设备寻找更快、更稳的启动参数；完成正式测评后可一键上传社区榜单。", timeout: 15)
+
+        _ = selectSegment("选组合", reveal: true, timeout: 10)
+        _ = selectSegment("调参数", reveal: true, timeout: 10)
+
+        let engMenu = app.popUpButtons["引擎"].firstMatch
+        wait("Optimize engine menu is ready", timeout: 20) { engMenu.exists && engMenu.isEnabled }
+        if !String(describing: engMenu.value ?? "").contains(Self.fakeEngineName) {
+            chooseMenuPrefixOption(
+                menuLabel: "引擎",
+                prefix: Self.fakeEngineName,
+                expectedBackendBadge: { _ in "GPU · Metal" },
+                timeout: 20
+            )
+        }
+        let modelMenu = app.popUpButtons["测评模型"].firstMatch
+        wait("Optimize model menu is ready", timeout: 20) { modelMenu.exists && modelMenu.isEnabled }
+        if String(describing: modelMenu.value ?? "") != Self.smallModelOption {
+            chooseMenuOption(menuLabel: "测评模型", exactItem: Self.smallModelOption, timeout: 20)
+        }
+
+        let autoSeg = waitForSegmentControl("自动调优", timeout: 10)
+        let manualSeg = waitForSegmentControl("手动扫参", timeout: 10)
+        wait("Auto-Tune segment is active by default for llama-cpp-fake", timeout: 10) {
+            self.isControlSelected(autoSeg) && !self.isControlSelected(manualSeg)
+        }
+
+        _ = selectSegment("手动扫参", reveal: true, timeout: 10)
+        expectText("对比参数", timeout: 10)
+        expectText("批处理大小", timeout: 10)
+        _ = selectSegment("自动调优", reveal: true, timeout: 10)
+
+        expectText("llama.cpp 自动调优", timeout: 15)
+        expectText("调优深度", timeout: 10)
+        expectText("使用场景", timeout: 10)
+        expectText("优化目标", timeout: 10)
+        XCTAssertFalse(
+            app.checkBoxes["允许轻微回答差异"].firstMatch.exists || textExists("允许轻微回答差异"),
+            "llama.cpp Auto-Tune must not render Allow small differences option"
+        )
+
+        let startAutoTuneBtn = buttonMatching("开始 llama.cpp 自动调优")
+        wait("llama.cpp Auto-Tune plan preview loads candidate items", timeout: 20) {
+            if self.textExists("当前设备与模型无需额外的引擎级调优") || self.anyTextContains("无法检查 llama.cpp 调优项") {
+                XCTFail("llama.cpp Auto-Tune plan unexpectedly reported unsupported or failed")
+                return true
+            }
+            return self.descendantStartingWith("待测试 ").exists
+                && self.anyTextContains("Enable Flash Attention")
+                && startAutoTuneBtn.exists
+                && startAutoTuneBtn.isEnabled
+        }
+
+        setToggleControl("允许量化调优", checked: true, timeout: 10)
+        wait("Plan re-check includes lossy Q8_0 KV cache candidate", timeout: 15) {
+            self.anyTextContains("Quantize K/V cache to Q8_0")
+                && self.anyTextContains("· 有损")
+                && startAutoTuneBtn.exists
+                && startAutoTuneBtn.isEnabled
+        }
+        setToggleControl("允许量化调优", checked: false, timeout: 10)
+        wait("Plan re-check restores lossless candidate set", timeout: 15) {
+            !self.anyTextContains("Quantize K/V cache to Q8_0")
+                && self.anyTextContains("Enable Flash Attention")
+                && startAutoTuneBtn.exists
+                && startAutoTuneBtn.isEnabled
+        }
+
+        setToggleControl("调优后自动运行正式测评", checked: false, timeout: 10)
+
+        click("开始 llama.cpp 自动调优", timeout: 15)
+        let stopAndStartBtn = buttonMatching("停止并开始")
+        let savePresetBtn = buttonMatching("存为预设")
+        let launchServiceBtn = buttonMatching("启动服务")
+        var handledStopConfirm = false
+        wait("llama.cpp Auto-Tune completes and renders Result card", timeout: 90) {
+            if !handledStopConfirm && stopAndStartBtn.exists && stopAndStartBtn.isEnabled {
+                self.revealIfNeeded(stopAndStartBtn)
+                if !stopAndStartBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
+                if stopAndStartBtn.isHittable {
+                    self.waitForElementFrameToSettle(stopAndStartBtn)
+                    stopAndStartBtn.click()
+                    handledStopConfirm = true
+                }
+                return false
+            }
+            if self.anyTextContains("llama.cpp 自动调优失败")
+                || self.textExists("llama.cpp 自动调优已取消。")
+                || self.textExists("当前设备与模型不适用引擎自动调优。")
+                || self.textExists("当前默认配置已是最快方案") {
+                XCTFail("llama.cpp Auto-Tune did not produce a tuned speedup result")
+                return true
+            }
+            return self.anyTextContains("提速 +")
+                && self.textExists("无损一致")
+                && savePresetBtn.exists
+                && launchServiceBtn.exists
+        }
+        expectTextContaining("-fa=on", timeout: 10)
+        expectExists(buttonMatching("运行正式测评"), timeout: 10)
+        revealIfNeeded(launchServiceBtn)
+        keepScreenshot("9b-Optimize-AutoTune-Result")
+
+        waitForElementFrameToSettle(savePresetBtn)
+        click("存为预设", timeout: 15)
+        expectText("预设名称", timeout: 10)
+        let savePresetSubmitBtn = buttonMatching("保存预设")
+        expectExists(savePresetSubmitBtn, timeout: 10)
+        waitForElementFrameToSettle(savePresetSubmitBtn)
+        click("保存预设", timeout: 15)
+        let overwriteBtn = buttonMatching("确认覆盖")
+        var confirmedOverwrite = false
+        var sawSavedToast = false
+        wait("Save preset inline form closes cleanly after persisting preset", timeout: 15) {
+            if self.anyTextContains("保存启动参数失败") {
+                XCTFail("Saving Auto-Tune preset failed")
+                return true
+            }
+            if !confirmedOverwrite && overwriteBtn.exists && overwriteBtn.isEnabled {
+                self.revealIfNeeded(overwriteBtn)
+                if !overwriteBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
+                if overwriteBtn.isHittable {
+                    self.waitForElementFrameToSettle(overwriteBtn)
+                    overwriteBtn.click()
+                    confirmedOverwrite = true
+                }
+                return false
+            }
+            if self.textExists("已保存启动参数") {
+                sawSavedToast = true
+            }
+            return !savePresetSubmitBtn.exists && !overwriteBtn.exists
+        }
+        if !sawSavedToast {
+            _ = poll(timeout: 2.0) { self.textExists("已保存启动参数") }
+        }
+
+        dismissFloatingNotificationsIfPresent()
+        waitForElementFrameToSettle(launchServiceBtn)
+        click("启动服务", timeout: 15)
+        expectText("编辑启动参数", timeout: 15)
+        expectText("llama.cpp 核心调优", timeout: 15)
+        wait("Service Params drawer hydrates Flash Attention enabled from Auto-Tune result", timeout: 15) {
+            let drawer = self.app.dialogs["编辑启动参数"].firstMatch
+            let scope: XCUIElement = drawer.exists ? drawer : self.app!
+            let toggle = self.toggleControlElement("Flash Attention", in: scope)
+            guard toggle.exists else { return false }
+            self.revealIfNeeded(toggle)
+            return self.isControlSelected(toggle)
+        }
+        keepScreenshot("9c-Services-AutoTune-Drawer-Hydrated")
+        closeDrawer(closeLabel: "关闭编辑启动参数", markerText: "编辑启动参数")
+        expectText("受管服务", timeout: 15)
     }
 
     // MARK: - Phase 4: Leaderboard, My Space, Feedback, Bell, Settings & App Update
