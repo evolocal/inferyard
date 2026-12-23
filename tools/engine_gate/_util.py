@@ -31,9 +31,18 @@ _BARE_TOML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _PRESERVED_ENV_KEYS: tuple[str, ...] = (
     "PATH",
     "SYSTEMROOT",
+    "SYSTEMDRIVE",
     "COMSPEC",
     "WINDIR",
     "PATHEXT",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMDATA",
+    "COMMONPROGRAMFILES",
+    "ALLUSERSPROFILE",
+    "OS",
+    "PROCESSOR_ARCHITECTURE",
+    "NUMBER_OF_PROCESSORS",
     "TEMP",
     "TMP",
     "TMPDIR",
@@ -122,7 +131,8 @@ def isolated_env(
     host_lock_dir = work_dir / "host-lock"
     appdata = work_dir / "appdata"
     localappdata = work_dir / "localappdata"
-    for directory in (home_dir, xdg_data, xdg_config, xdg_cache, host_lock_dir, appdata, localappdata):
+    tmp_dir = work_dir / "tmp"
+    for directory in (home_dir, xdg_data, xdg_config, xdg_cache, host_lock_dir, appdata, localappdata, tmp_dir):
         directory.mkdir(parents=True, exist_ok=True)
 
     env: dict[str, str] = {}
@@ -157,6 +167,9 @@ def isolated_env(
             "XDG_CACHE_HOME": str(xdg_cache),
             "APPDATA": str(appdata),
             "LOCALAPPDATA": str(localappdata),
+            "TMPDIR": str(tmp_dir),
+            "TEMP": str(tmp_dir),
+            "TMP": str(tmp_dir),
             "INFERYARD_HOST_LOCK_DIR": str(host_lock_dir),
         }
     )

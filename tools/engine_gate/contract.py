@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import shutil
 import subprocess
@@ -142,9 +143,22 @@ def _run_engine_contract_once(
 ) -> EngineRunResult:
     """Execute a single isolated 5-stage contract attempt."""
     total_started = time.perf_counter()
-    work_dir = Path(tempfile.mkdtemp(prefix=f"inferyard-gate-{plan.track}-{format_target_slug(plan.target)}-"))
+    work_parent = options.cache_dir / "w"
+    work_parent.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(
+        tempfile.mkdtemp(
+            prefix=f"inferyard-gate-{plan.track}-{format_target_slug(plan.target)}-",
+            dir=work_parent,
+        )
+    )
     engine_dir, data_dir, log_path = work_dir / "engine", work_dir / "data", work_dir / "server.log"
-    iso_env = isolated_env(work_dir, cache_dir=options.cache_dir)
+    vllm_rpc_dir: Path | None = None
+    extra_env: dict[str, str] | None = None
+    if plan.family == "vllm" and platform.system() != "Windows":
+        rpc_parent = "/tmp" if len(os.fsencode(tempfile.gettempdir())) > 32 and Path("/tmp").is_dir() else None
+        vllm_rpc_dir = Path(tempfile.mkdtemp(prefix="iy-rpc-", dir=rpc_parent))
+        extra_env = {"VLLM_RPC_BASE_PATH": str(vllm_rpc_dir)}
+    iso_env = isolated_env(work_dir, extra=extra_env, cache_dir=options.cache_dir)
     stages: list[StageOutcome] = []
     extra_stages: dict[str, str] = {}
     server_proc: subprocess.Popen[str] | None = None
@@ -413,6 +427,8 @@ def _run_engine_contract_once(
             shutil.rmtree(engine_dir, ignore_errors=True)
         if not options.keep_workdir:
             shutil.rmtree(work_dir, ignore_errors=True)
+            if vllm_rpc_dir is not None:
+                shutil.rmtree(vllm_rpc_dir, ignore_errors=True)
 
     stage_map = {s.stage: s.status for s in stages}
     for req in REQUIRED_STAGES:

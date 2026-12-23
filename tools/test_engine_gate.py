@@ -336,13 +336,65 @@ class TestContractExecution(unittest.TestCase):
             fake_model.write_bytes(b"GGUF")
             opts = ContractOptions(inferyard_bin=fake_cli, cache_dir=root / "cache", health_timeout_s=15.0, inference_timeout_s=15.0)
 
+            seen_work_dirs: list[Path] = []
+            def _capture_launch(_p: EnginePlan, exe: Path, _ed: Path, mdl: Path, port: int, wd: Path) -> LaunchSpec:
+                seen_work_dirs.append(wd)
+                return LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl)
+
             res = run_engine_contract(
                 catalog, plan, host, opts,
                 model_resolver=lambda _p, _c, _b, _e: fake_model,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl),
+                launch_builder=_capture_launch,
             )
             self.assertEqual(res.status, STATUS_PASS, res.reason)
             self.assertEqual(res.exit_code, EXIT_PASS)
+            self.assertEqual(len(seen_work_dirs), 1)
+            self.assertTrue(seen_work_dirs[0].is_relative_to(root / "cache" / "w"))
+            self.assertFalse(seen_work_dirs[0].exists())
+            self.assertEqual(list((root / "cache" / "w").iterdir()), [])
+
+            # vLLM on POSIX gets a short exclusive VLLM_RPC_BASE_PATH (safe for AF_UNIX sun_path) that cleans up.
+            if sys.platform != "win32":
+                import os
+
+                vllm_host = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+                vllm_plan = plan_track_runs(catalog, vllm_host, tracks=("vllm",))[0][0]
+                rpc_record = root / "vllm_rpc_path.txt"
+                vllm_srv_body = (
+                    "import os, pathlib, socket, tempfile, uuid\n"
+                    "base = os.getenv('VLLM_RPC_BASE_PATH', tempfile.gettempdir())\n"
+                    f"pathlib.Path({str(rpc_record)!r}).write_text(base, encoding='utf-8')\n"
+                    "sock_path = f'{base}/{uuid.uuid4()}'\n"
+                    "with socket.socket(socket.AF_UNIX) as sock:\n"
+                    "    sock.bind(sock_path)\n"
+                    "os.unlink(sock_path)\n"
+                ) + _FAKE_SERVER_BODY
+                vllm_dir = root / "vllm-case"
+                vllm_dir.mkdir()
+                _write_exec_script(vllm_dir / "fake_server.py", vllm_srv_body)
+                vllm_cli = _write_exec_script(
+                    vllm_dir / "fake_vllm_cli.py",
+                    _FAKE_CLI_BODY.replace('["engine", "prepare"]', '["engine", "prepare-venv"]'),
+                )
+                vllm_model = vllm_dir / "hf"
+                vllm_model.mkdir()
+                vllm_res = run_engine_contract(
+                    catalog,
+                    vllm_plan,
+                    vllm_host,
+                    ContractOptions(
+                        inferyard_bin=vllm_cli,
+                        cache_dir=root / "cache",
+                        stage_artifacts=False,
+                        health_timeout_s=15.0,
+                        inference_timeout_s=15.0,
+                    ),
+                    model_resolver=lambda _p, _c, _b, _e: vllm_model,
+                )
+                self.assertEqual(vllm_res.status, STATUS_PASS, vllm_res.reason)
+                recorded_rpc = Path(rpc_record.read_text(encoding="utf-8").strip())
+                self.assertLessEqual(len(os.fsencode(str(recorded_rpc))), 64)
+                self.assertFalse(recorded_rpc.exists())
             assert res.attestation is not None
             for stage in REQUIRED_STAGES:
                 self.assertEqual(res.attestation.stages.get(stage), STATUS_PASS)
@@ -522,9 +574,23 @@ class TestDiscoverAndPromote(unittest.TestCase):
         from engine_gate.engines import GGUF_MODEL_FILENAME, resolve_model_fixture
         with tempfile.TemporaryDirectory() as tmp:
             root, cache = Path(tmp), Path(tmp) / "cache"
-            with patch.dict("os.environ", {"LODY_GIT_CRED_CONTEXT_FILE": "/tmp/ctx", "UNRELATED_SECRET": "drop"}, clear=False):
+            with patch.dict(
+                "os.environ",
+                {
+                    "LODY_GIT_CRED_CONTEXT_FILE": "/tmp/ctx",
+                    "PROGRAMFILES": "C:\\Program Files",
+                    "PROGRAMDATA": "C:\\ProgramData",
+                    "SYSTEMDRIVE": "C:",
+                    "UNRELATED_SECRET": "drop",
+                },
+                clear=False,
+            ):
                 env = isolated_env(root / "work", cache_dir=cache)
             self.assertEqual((env.get("LODY_GIT_CRED_CONTEXT_FILE"), "UNRELATED_SECRET" in env, env["HOME"]), ("/tmp/ctx", False, str(root / "work" / "home")))
+            self.assertEqual((env.get("PROGRAMFILES"), env.get("PROGRAMDATA"), env.get("SYSTEMDRIVE")), ("C:\\Program Files", "C:\\ProgramData", "C:"))
+            expected_tmp = str(root / "work" / "tmp")
+            self.assertEqual((env.get("TMPDIR"), env.get("TEMP"), env.get("TMP")), (expected_tmp, expected_tmp, expected_tmp))
+            self.assertTrue((root / "work" / "tmp").is_dir())
             (cache / "gguf").mkdir(parents=True, exist_ok=True)
             (cache / "gguf" / GGUF_MODEL_FILENAME).write_bytes(b"GGUF")
             mac_plans, _ = plan_track_runs(self.base_catalog, _host("darwin", "arm64", metal=True), tracks=("strata", "polystrata", "omlx"))
@@ -1552,10 +1618,13 @@ class TestAutoTuneStage(unittest.TestCase):
         from engine_gate import runner
         from engine_gate.diagnose import (
             ACTION_AUTO_HEAL,
+            ACTION_FIX_ENV_FIXTURE,
             ACTION_RETRY_TRANSIENT,
             CLASS_AUTO_TUNE,
             CLASS_CLI_OR_STARTUP,
+            CLASS_DEPENDENCY_CONFLICT,
             CLASS_INFRA_TRANSIENT,
+            CLASS_MISSING_FIXTURE,
             classify_failure,
             suspect_files_for,
         )
@@ -1608,6 +1677,14 @@ class TestAutoTuneStage(unittest.TestCase):
         self.assertEqual(
             classify_failure("auto_tune", "auto_tune: CLI command 'inferyard tune llama-cpp' timed out after 300.0s"),
             (CLASS_INFRA_TRANSIENT, ACTION_RETRY_TRANSIENT),
+        )
+        self.assertEqual(
+            classify_failure("prepare", "prepare: PolyStrata preparation failed: polystrata_nvidia_driver_too_old"),
+            (CLASS_MISSING_FIXTURE, ACTION_FIX_ENV_FIXTURE),
+        )
+        self.assertEqual(
+            classify_failure("prepare", "prepare: PolyStrata preparation failed: polystrata_nvidia_gpu_missing"),
+            (CLASS_DEPENDENCY_CONFLICT, ACTION_AUTO_HEAL),
         )
         suspects = suspect_files_for("llama-cpp", "auto_tune")
         self.assertIn("internal/tuning/", suspects)
