@@ -33,13 +33,10 @@ const (
 	strataEnsureShapePy                                    = "import sys\nfrom strata_control import shape_engine\nexe = shape_engine.ensure(sys.argv[1], sys.argv[2], components=sys.argv[3], emit=lambda message: None)\nprint(exe or '')\n"
 )
 
-var (
-	StrataPinnedRelease, StrataPinnedFeed string
-)
+var StrataPinnedFeed string
 
 func init() {
 	_, rel := enginecatalog.Embedded().MustTrack("strata")
-	StrataPinnedRelease = rel.Version
 	StrataPinnedFeed = strings.TrimRight(rel.FeedBaseURL, "/")
 }
 
@@ -59,8 +56,8 @@ type (
 		extractOpts                                                                                                    archiveExtractOpts
 	}
 	strataTerminalSpec struct {
-		filename, sha256 string
-		bytes            int64
+		filename, sha256, releaseVersion string
+		bytes                            int64
 	}
 	StrataPrepareOptions struct {
 		OutDir, DataDir, TerminalSource, ExpectedSHA256, FeedURL, ReleaseVersion, TerminalVersion, ProxyOrigin string
@@ -443,7 +440,7 @@ func defaultStrataTerminal(platformKey string) (string, strataTerminalSpec, bool
 	if !hasArt {
 		return "", strataTerminalSpec{}, false
 	}
-	return art.URL, strataTerminalSpec{filename: art.Filename, sha256: art.SHA256, bytes: art.Bytes}, true
+	return art.URL, strataTerminalSpec{filename: art.Filename, sha256: art.SHA256, releaseVersion: rel.Version, bytes: art.Bytes}, true
 }
 func strataErr(stage, reason, out string) *PreparationError {
 	return stageErr(reason, stage, reason, tailLog(out, 300), "", 2, nil)
@@ -523,7 +520,7 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 			if expectedSHA != "" && expectedSHA != pinnedSpec.sha256 {
 				err = dlErr(engineChecksumMismatch, "verify", engineChecksumMismatch)
 			} else {
-				expectedSHA, releaseVer = pinnedSpec.sha256, cmp.Or(releaseVer, StrataPinnedRelease)
+				expectedSHA, releaseVer = pinnedSpec.sha256, cmp.Or(releaseVer, pinnedSpec.releaseVersion)
 			}
 		} else if expectedSHA == "" {
 			err = prepErr("invalid_input")
