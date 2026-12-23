@@ -181,9 +181,15 @@ def poll_server_ready(
             raise RuntimeError(f"server exited early (code {proc.returncode}):\n{_tail_log(log_path)}")
         health_ok = True
         try:
-            h_status, _ = http_get_json(f"{base_url}/health", timeout_s=3.0)
+            h_status, h_doc = http_get_json(f"{base_url}/health", timeout_s=3.0)
             if h_status not in (200, 404):
                 health_ok = False
+            elif h_status == 200 and isinstance(h_doc, dict):
+                failures = h_doc.get("preload_failures")
+                if isinstance(failures, dict) and failures:
+                    raise RuntimeError(f"server preload failed: {failures!r}")
+                if h_doc.get("model_ready") is False or h_doc.get("preload_in_progress") is True:
+                    health_ok = False
         except (OSError, ValueError):
             health_ok = False
         if health_ok:
@@ -233,9 +239,78 @@ def extract_chat_metrics(resp: dict[str, JsonData], elapsed_s: float) -> tuple[s
     return text, None
 
 
+_VLM_APC_SYSTEM_PROMPT = "You are a concise assistant. " + ("Always answer briefly and accurately. " * 12)
+
+
+def _prepare_vlm_launch(
+    executable: Path, vlm_model: Path, vlm_port: int, work_dir: Path, *,
+    inferyard_bin: Path, inst_path: Path | None, iso_env: dict[str, str],
+) -> tuple[list[str], dict[str, str], Path]:
+    base_env = {**iso_env, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    if inst_path is not None and inst_path.is_file():
+        serve_dir = work_dir / "mlx-vlm-serve"
+        rc, _, err = run_cli(
+            [
+                str(inferyard_bin), "serve", "prepare",
+                "--model", str(vlm_model),
+                "--installation", str(inst_path),
+                "--context-size", "2048",
+                "--port", str(vlm_port),
+                "--out", str(serve_dir),
+            ],
+            env=iso_env, timeout_s=60.0,
+        )
+        if rc != 0:
+            raise RuntimeError(f"inferyard serve prepare for VLM failed (exit {rc}): {err}")
+        plan_path = serve_dir / "serve-plan.json"
+        plan_doc = parse_json_stdout(plan_path.read_text(encoding="utf-8"))
+        raw_argv = plan_doc.get("argv")
+        argv = [str(tok) for tok in raw_argv] if isinstance(raw_argv, list) and raw_argv else []
+        if "mlx_vlm.server" not in argv:
+            raise RuntimeError(f"expected mlx_vlm.server in VLM serve plan, got {argv!r}")
+        raw_env = plan_doc.get("environment")
+        plan_env = {str(k): str(v) for k, v in raw_env.items()} if isinstance(raw_env, dict) else {}
+        cwd_raw = plan_doc.get("working_directory")
+        cwd = Path(cwd_raw) if isinstance(cwd_raw, str) and cwd_raw.strip() else work_dir
+        return argv, {**base_env, **plan_env}, cwd
+    return (
+        [str(executable), "-m", "mlx_vlm.server", "--model", str(vlm_model), "--host", "127.0.0.1", "--port", str(vlm_port)],
+        {**base_env, "APC_ENABLED": "1", "APC_DISK_ENABLED": "0"},
+        work_dir,
+    )
+
+
+def _verify_vlm_apc(base: str, vlm_served: str, inference_timeout_s: float) -> None:
+    h_status, health = http_get_json(f"{base}/health", timeout_s=5.0)
+    if h_status != 200 or not isinstance(health, dict) or health.get("apc_enabled") is not True:
+        raise RuntimeError(f"mlx_vlm.server /health expected apc_enabled=true, got status={h_status} body={health!r}")
+    cached_second = 0
+    for idx, prompt in enumerate(("Reply with OK.", "Reply with YES."), start=1):
+        req_payload: dict[str, JsonData] = {
+            "model": vlm_served,
+            "messages": [
+                {"role": "system", "content": _VLM_APC_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            "max_tokens": 16, "temperature": 0, "stream": False,
+        }
+        status, body = http_post_json(f"{base}/v1/chat/completions", req_payload, inference_timeout_s)
+        if status != 200:
+            raise RuntimeError(f"VLM APC probe turn {idx} returned HTTP {status}")
+        if idx == 2:
+            usage = body.get("usage")
+            details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
+            raw_cached = details.get("cached_tokens") if isinstance(details, dict) else None
+            if isinstance(raw_cached, (int, float)) and not isinstance(raw_cached, bool):
+                cached_second = int(raw_cached)
+    if cached_second <= 0:
+        raise RuntimeError(f"mlx_vlm.server APC did not reuse shared prefix on turn 2 (cached_tokens={cached_second})")
+
+
 def run_vlm_check(
     executable: Path, work_dir: Path, *, inferyard_bin: Path, cache_dir: Path,
     with_vlm: bool, inference_timeout_s: float, iso_env: dict[str, str],
+    inst_path: Path | None = None,
 ) -> str:
     vlm_override = os.environ.get("INFERYARD_GATE_VLM_MODEL", "").strip()
     vlm_model: Path | None = None
@@ -263,17 +338,21 @@ def run_vlm_check(
 
     vlm_port = pick_free_port("127.0.0.1")
     vlm_log = work_dir / "mlx-vlm-server.log"
-    vlm_env = {**iso_env, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    vlm_argv, vlm_env, vlm_cwd = _prepare_vlm_launch(
+        executable, vlm_model, vlm_port, work_dir,
+        inferyard_bin=inferyard_bin, inst_path=inst_path, iso_env=iso_env,
+    )
     with vlm_log.open("w", encoding="utf-8") as log_fh:
         vlm_proc = subprocess.Popen(
-            [str(executable), "-m", "mlx_vlm.server", "--model", str(vlm_model), "--host", "127.0.0.1", "--port", str(vlm_port)],
-            cwd=work_dir, env=vlm_env, stdout=log_fh, stderr=subprocess.STDOUT, text=True,
+            vlm_argv,
+            cwd=vlm_cwd, env=vlm_env, stdout=log_fh, stderr=subprocess.STDOUT, text=True,
             start_new_session=(platform.system() != "Windows"),
         )
         vlm_err: BaseException | None = None
         try:
             base = f"http://127.0.0.1:{vlm_port}"
             vlm_served = poll_server_ready(base, vlm_proc, vlm_log, 120.0, str(vlm_model))
+            _verify_vlm_apc(base, vlm_served, inference_timeout_s)
             payload: dict[str, JsonData] = {
                 "model": vlm_served,
                 "messages": [{"role": "user", "content": [
