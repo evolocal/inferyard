@@ -113,6 +113,7 @@ type StrataTuneProgress struct {
 	Step           int      `json:"step,omitempty"`
 	TotalSteps     int      `json:"total_steps,omitempty"`
 	ElapsedSeconds float64  `json:"elapsed_seconds,omitempty"`
+	ETASeconds     float64  `json:"eta_seconds,omitempty"`
 	CurrentArm     string   `json:"current_arm,omitempty"`
 	Message        string   `json:"message,omitempty"`
 	BestGainPct    *float64 `json:"best_gain_pct,omitempty"`
@@ -447,13 +448,16 @@ func readStrataStatusFile(path string) (StrataTuneProgress, string, bool) {
 	}
 	prog := StrataTuneProgress{
 		Phase:      firstStr(doc, "phase", "stage", "state"),
-		Step:       int(firstInt(doc, "step", "done", "completed")),
-		TotalSteps: int(firstInt(doc, "total_steps", "total")),
+		Step:       int(firstInt(doc, "step", "runs_done", "done", "completed")),
+		TotalSteps: int(firstInt(doc, "total_steps", "runs_planned", "total")),
 		CurrentArm: firstStr(doc, "current_arm", "arm", "trying"),
 		Message:    redaction.RedactSensitiveText(firstStr(doc, "message", "status", "detail")),
 	}
 	if el, ok := firstFloat(doc, "elapsed_seconds", "elapsed_s", "elapsed"); ok {
 		prog.ElapsedSeconds = el
+	}
+	if eta, ok := firstFloat(doc, "eta_seconds", "eta_s", "remaining_seconds", "remaining_s"); ok && eta > 0 {
+		prog.ETASeconds = eta
 	}
 	if g, ok := firstFloat(doc, "best_gain_pct", "gain_pct"); ok {
 		prog.BestGainPct = &g

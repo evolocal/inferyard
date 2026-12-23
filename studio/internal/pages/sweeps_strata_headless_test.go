@@ -219,4 +219,28 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		t3Assert(t, len(seenAllowDiffs) >= 2 && !seenAllowDiffs[0] && seenAllowDiffs[len(seenAllowDiffs)-1],
 			"expected toggling allow_small_diffs to re-run plan preview, got %v", seenAllowDiffs)
 	})
+
+	t.Run("progress_uses_eta_seconds_and_humanizes_known_benchmark_error_code", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		s, eng, mod := newStrataSweepTestState()
+		best := 9.4
+		s.strataTuneState().job = &core.StrataAutoTuneJob{
+			ID: "job-eta", State: core.StrataTuneStateRunning, Engine: eng.Name, Model: mod.Name, ContextSize: 8192,
+			Progress: tuning.StrataTuneProgress{Step: 3, TotalSteps: 4, ETASeconds: 240, BestGainPct: &best, Message: "Testing prefill"},
+		}
+		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1400)
+		requireTexts(t, tt, trf("sweep.strata.progress.eta", "minutes", 4), "+9.4%")
+
+		gain := 14.2
+		s.strataTuneState().job = &core.StrataAutoTuneJob{
+			ID: "job-err", State: core.StrataTuneStateFailed, Engine: eng.Name, Model: mod.Name, ContextSize: 8192,
+			Error:  "local_engine_installation_rejected",
+			Result: &tuning.StrataTuneResult{Outcome: "tuned", Supported: true, GainPct: &gain, AnswerClass: "placement"},
+		}
+		bumpTestTester(tt)
+		settleFrames(tt)
+		requireTexts(t, tt, tr("err.local.installation_invalid"))
+		t3Assert(t, !hasTextContaining(tt, "local_engine_installation_rejected"),
+			"expected known benchmark error code to be humanized instead of leaking raw code")
+	})
 }

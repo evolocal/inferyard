@@ -167,9 +167,14 @@ func (v *viewState) renderStrataAutoTuneProgressCard(job *core.StrataAutoTuneJob
 		})
 		detail := cmp.Or(job.Progress.Message, job.Progress.CurrentArm, job.Progress.Phase)
 		var etaText string
-		if !isBench && job.Plan != nil && job.Plan.EstimatedMinutes != nil && *job.Plan.EstimatedMinutes > 0 {
-			rem := max(1, int(math.Ceil(*job.Plan.EstimatedMinutes-job.Progress.ElapsedSeconds/60.0)))
-			etaText = trf("sweep.strata.progress.eta", "minutes", rem)
+		if !isBench {
+			if job.Progress.ETASeconds > 0 {
+				rem := max(1, int(math.Ceil(job.Progress.ETASeconds/60.0)))
+				etaText = trf("sweep.strata.progress.eta", "minutes", rem)
+			} else if job.Plan != nil && job.Plan.EstimatedMinutes != nil && *job.Plan.EstimatedMinutes > 0 {
+				rem := max(1, int(math.Ceil(*job.Plan.EstimatedMinutes-job.Progress.ElapsedSeconds/60.0)))
+				etaText = trf("sweep.strata.progress.eta", "minutes", rem)
+			}
 		}
 		if detail != "" || etaText != "" {
 			hWrap(rel.Tight, func() {
@@ -202,6 +207,17 @@ func strataTuneOutcomeHeadline(res *tuning.StrataTuneResult) string {
 	return trf("sweep.strata.result.faster", "gain", gain)
 }
 
+func humanizeStrataErr(raw string) string {
+	code := strings.TrimSpace(raw)
+	if code == "" {
+		return ""
+	}
+	if msg, ok := humanKnown(code); ok {
+		return msg
+	}
+	return code
+}
+
 func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) {
 	st := v.strataTuneState()
 	t, clr, in, rel := swpTok()
@@ -210,7 +226,7 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 		noticeBanner(noticeBannerOptions{Key: "strata-res-cancelled", Kind: swpSN, Size: bannerCompact, NoTransition: true, Message: tr("sweep.strata.result.cancelled")})
 		return
 	case job.State == core.StrataTuneStateFailed && job.Result == nil:
-		noticeBanner(noticeBannerOptions{Key: "strata-res-failed", Kind: swpSD, Size: bannerCompact, NoTransition: true, Message: trf("sweep.strata.result.failed", "error", cmp.Or(job.Error, "unknown error"))})
+		noticeBanner(noticeBannerOptions{Key: "strata-res-failed", Kind: swpSD, Size: bannerCompact, NoTransition: true, Message: trf("sweep.strata.result.failed", "error", cmp.Or(humanizeStrataErr(job.Error), "unknown error"))})
 		return
 	case job.Result != nil && (!job.Result.Supported || job.Result.Outcome == "unsupported"):
 		noticeBanner(noticeBannerOptions{Key: "strata-res-unsupported", Kind: swpSI, Size: bannerCompact, NoTransition: true, Title: tr("sweep.strata.result.unsupported"), Message: job.Result.Message})
@@ -234,7 +250,7 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 			}
 			renderStrataOverlayChips(&res.Overlay)
 			if job.Error != "" {
-				compactNotice(swpSD, trf("sweep.strata.result.benchmark_failed", "error", job.Error))
+				compactNotice(swpSD, trf("sweep.strata.result.benchmark_failed", "error", humanizeStrataErr(job.Error)))
 			}
 			if job.Metrics != nil {
 				pass := summarizeSweepPassRate(job.Metrics)

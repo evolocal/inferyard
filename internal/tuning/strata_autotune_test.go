@@ -236,3 +236,18 @@ func TestSanitizeStrataTuneOverlayRejectsSecretsAndForbiddenFlags(t *testing.T) 
 		}
 	}
 }
+
+func TestReadStrataStatusFileParsesUpstreamProgressAndETA(t *testing.T) {
+	statusPath := filepath.Join(t.TempDir(), "status.json")
+	raw := `{"stage":"evaluating","runs_done":3,"runs_planned":4,"elapsed_s":210,"eta_s":240,"best_gain_pct":9.4,"message":"Testing prefill"}`
+	if err := os.WriteFile(statusPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prog, _, ok := readStrataStatusFile(statusPath)
+	if !ok {
+		t.Fatal("expected status file to parse")
+	}
+	if prog.Step != 3 || prog.TotalSteps != 4 || prog.ElapsedSeconds != 210 || prog.ETASeconds != 240 || prog.BestGainPct == nil || *prog.BestGainPct != 9.4 {
+		t.Fatalf("unexpected parsed progress: %+v", prog)
+	}
+}
