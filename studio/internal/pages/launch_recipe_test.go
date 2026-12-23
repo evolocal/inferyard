@@ -58,3 +58,39 @@ func TestDeepLinkLaunchPrefillsSearchAndHandoffsWhenModelArrives(t *testing.T) {
 		t.Fatal("expected pendingLaunchRecipe to be cleared after consumption")
 	}
 }
+
+func TestDeepLinkLaunchStrataOverlayAndDrawerClear(t *testing.T) {
+	s := newRegistryState("overview",
+		[]core.EngineAsset{{Name: "strata-v0.2.40", Family: "strata", Backend: "metal"}},
+		[]core.ModelAsset{{Name: "qwen4-35b-a3b-strata", Format: "strata_pack", Available: true, Path: "/models/qwen4/strata-qwen4.json"}},
+	)
+	s.handleLaunchDeepLink("inferyard://launch?artifact_id=qwen4-35b-a3b-strata&engine=strata&context_size=32768&arg=--kv-grow&arg=--prefill&arg=8192&env=STRATA_CUDA_GRAPHS%3D1&req_param=draft_len%3D4&tune_source=strata_auto&tune_class=placement&tune_mode=quick")
+	if s.selected != "services" || !s.serviceParams.open {
+		t.Fatalf("expected services page with params drawer open, got page=%q open=%v", s.selected, s.serviceParams.open)
+	}
+	ov := s.serviceParams.strataTuning
+	if ov == nil || ov.Source != "strata_auto" || ov.AnswerClass != "placement" || ov.Mode != "quick" {
+		t.Fatalf("unexpected strata tuning provenance: %+v", ov)
+	}
+	if ov.Args["--kv-grow"] != true || ov.Args["--prefill"] != int64(8192) || ov.Env["STRATA_CUDA_GRAPHS"] != "1" || ov.PerRequest["draft_len"] != int64(4) {
+		t.Fatalf("unexpected strata tuning payload: %+v", ov)
+	}
+	if s.serviceParams.extraArgsText != "" {
+		t.Fatalf("expected Strata engine flags moved into StrataTuning rather than extraArgsText, got %q", s.serviceParams.extraArgsText)
+	}
+
+	// Render Service Params Drawer: shows Strata Auto-Tune badge, changed chips, and Clear Tuning removes overlay.
+	tt := t3Render(t, func() { s.serviceParamsDrawer() }, 1200, 1200)
+	requireTexts(t, tt, tr("services.params.strata_tuning.title"), tr("sweep.strata.answer.placement"), "--kv-grow", "--prefill=8192", "STRATA_CUDA_GRAPHS=1", "draft_len=4")
+	click(t, tt, tr("services.params.strata_tuning.clear"))
+	if s.serviceParams.strataTuning != nil {
+		t.Fatalf("expected Clear Tuning to clear serviceParams.strataTuning, got %+v", s.serviceParams.strataTuning)
+	}
+
+	// Plain Strata deep link without tune_source preserves args without forging strata_auto provenance.
+	s.handleLaunchDeepLink("inferyard://launch?artifact_id=qwen4-35b-a3b-strata&engine=strata&context_size=32768&arg=--prefill&arg=4096")
+	plain := s.serviceParams.strataTuning
+	if plain == nil || plain.Source != "" || plain.Args["--prefill"] != int64(4096) {
+		t.Fatalf("expected untuned Strata deep link to keep empty Source and --prefill=4096, got %+v", plain)
+	}
+}

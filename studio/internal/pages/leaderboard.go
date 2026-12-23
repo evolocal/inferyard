@@ -490,7 +490,14 @@ func (s *viewState) leaderboardPageHeader() pageHeaderSpec {
 	pel := lb.tab == leaderboardTabPelican
 	busy := (pel && lb.pelicanFetching) || ((lb.tab == leaderboardTabAggregates || lb.tab == leaderboardTabSubmissions) && lb.publicFetching)
 	onRef := pick(pel, func() { s.loadPelicanSVGs(true, true) }, func() { lb.officialLoaded = false; s.ensureLeaderboardPublicLoaded(true) })
-	return communityPageHeader(tr("community.leaderboard.title"), true, busy, s.lbN(onRef), pick(pel, community.PelicanWebURL(), community.BenchmarksWebURL()))
+	base := communityPageHeader(tr("community.leaderboard.title"), true, busy, s.lbN(onRef), pick(pel, community.PelicanWebURL(), community.BenchmarksWebURL()))
+	origActions := base.actions
+	base.actions = func() {
+		emitIf(origActions != nil, origActions)
+		headerActionDivider()
+		headerPrimaryCTAButton(remixicon.SlidersHorizontal, tr("sweep.entry.leaderboard_cta"), "").Key("leaderboard-header-optimize").OnClick(s.lbN(func() { s.openOptimizePage("", "", false) }))
+	}
+	return base
 }
 func (s *viewState) leaderboardView() {
 	if s.isViewingPublicUserFrom("leaderboard") {

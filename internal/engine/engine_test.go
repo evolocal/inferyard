@@ -189,6 +189,92 @@ func TestStrataAndPolystrataIndependenceAndCapabilities(t *testing.T) {
 			t.Fatal("llama-cpp must not implement GracefulUnloader")
 		}
 	}
+	if !strataDrv.Capabilities().SupportsNativeAutoTune || polyDrv.Capabilities().SupportsNativeAutoTune {
+		t.Fatalf("unexpected SupportsNativeAutoTune: strata=%v poly=%v",
+			strataDrv.Capabilities().SupportsNativeAutoTune, polyDrv.Capabilities().SupportsNativeAutoTune)
+	}
+	for _, d := range []Driver{strataDrv, polyDrv} {
+		envHook, ok := As[EnvHookProvider](d)
+		if !ok {
+			t.Fatalf("%s must implement EnvHookProvider", d.ID())
+		}
+		env := envHook.DefaultLaunchEnv()
+		if env["STRATA_NO_PRESET"] != "1" || env["HF_HUB_OFFLINE"] != "1" {
+			t.Fatalf("%s DefaultLaunchEnv = %+v, want STRATA_NO_PRESET=1 and offline hub env", d.ID(), env)
+		}
+		ts := d.(TuningSpecProvider).TuningSpec()
+		if ts.Supported || len(ts.KVQuantRules) != 1 || !slices.Equal(ts.KVQuantRules[0].Flags, []string{"--kv"}) {
+			t.Fatalf("%s TuningSpec = %+v", d.ID(), ts)
+		}
+	}
+
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "strata-tuned.json")
+	cfgJSON := `{
+		"exe": "/opt/bin/strata",
+		"args": [
+			"--max-context", "32768", "--kv", "Q8_0", "--kv-resident", "16", "--prefill", "8192",
+			"--spec", "4", "--adapt-every", "8", "--adapt-swaps", "2", "--adapt-decay", "0.9",
+			"--adapt-async", "1", "--pcie-frac", "0.75", "--pool-workers", "6", "--hybrid-rows", "12",
+			"--host-core", "2", "--kv-grow", "--trim-stage-weights", "--vram-reserve-mib", "768",
+			"--expert-cache", "24576"
+		],
+		"env": {
+			"STRATA_CUDA_GRAPHS": "1",
+			"OPENAI_API_KEY": "sk-secret",
+			"HF_TOKEN": "hf_secret"
+		},
+		"sampling": {
+			"strata_tune": {"draft_len": 4, "fast_path": true}
+		},
+		"inferyard_tuning": {
+			"source": "strata_auto",
+			"answer_class": "placement"
+		}
+	}`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parser := strataDrv.(StartupEvidenceParser)
+	got := parser.ExtractRequestedParams(RequestedParamsInput{
+		EngineConfig: map[string]any{"polystrata_config_path": cfgPath},
+		Args:         []string{"serve/server.py", "--engine", "strata", "--config", cfgPath},
+	})
+	want := map[string]string{
+		"context_size":          "32768",
+		"kv_cache":              "q8_0",
+		"kv_resident":           "16",
+		"prefill":               "8192",
+		"spec":                  "4",
+		"adapt_every":           "8",
+		"adapt_swaps":           "2",
+		"adapt_decay":           "0.9",
+		"adapt_async":           "1",
+		"pcie_frac":             "0.75",
+		"pool_workers":          "6",
+		"hybrid_rows":           "12",
+		"host_core":             "2",
+		"kv_grow":               "on",
+		"trim_stage_weights":    "on",
+		"vram_reserve_mib":      "768",
+		"expert_cache":          "24576",
+		"env.STRATA_CUDA_GRAPHS": "1",
+		"per_request.draft_len": "4",
+		"per_request.fast_path": "true",
+		"tuning_source":         "strata_auto",
+		"tuning_answer_class":   "placement",
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("ExtractRequestedParams[%q] = %q, want %q (all=%+v)", k, got[k], w, got)
+		}
+	}
+	if _, leaked := got["env.OPENAI_API_KEY"]; leaked {
+		t.Fatalf("secret env leaked: %+v", got)
+	}
+	if _, leaked := got["env.HF_TOKEN"]; leaked {
+		t.Fatalf("secret token env leaked: %+v", got)
+	}
 }
 
 func TestFlagParseAndLoopbackHelpers(t *testing.T) {

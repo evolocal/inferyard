@@ -15,6 +15,7 @@ import (
 	"inferyard/internal/store"
 	"inferyard/internal/supervisor"
 	"inferyard/internal/supervisor/proctree"
+	"inferyard/internal/tuning"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/localnode"
 	"io"
@@ -78,10 +79,11 @@ type EngineState struct {
 	EstimatedMemoryGB float64   `json:"estimated_memory_gb,omitempty"`
 	RuntimeMemoryGB   *float64  `json:"runtime_memory_gb,omitempty"`
 	ContextSize       int64     `json:"context_size,omitempty"`
-	GPULayers         *int      `json:"gpu_layers,omitempty"`
-	Threads           *int      `json:"threads,omitempty"`
-	ExtraArgs         []string  `json:"extra_args,omitempty"`
-	Command           []string  `json:"command,omitempty"`
+	GPULayers         *int                      `json:"gpu_layers,omitempty"`
+	Threads           *int                      `json:"threads,omitempty"`
+	ExtraArgs         []string                  `json:"extra_args,omitempty"`
+	StrataTuning      *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
+	Command           []string                  `json:"command,omitempty"`
 	StartedAt         string    `json:"started_at,omitempty"`
 	WebUIDisabled     bool      `json:"webui_disabled,omitempty"`
 	State             string    `json:"state"`
@@ -311,7 +313,7 @@ func (s *Service) startEngineEntry(st Startup, origin, ref, serviceID string, re
 						Model: st.ModelPath, ModelName: st.ModelName, PresetName: st.PresetName, ModelKind: st.ModelKind,
 						ServedModel: st.ServedModel, Port: port, RequestedPort: st.RequestedPort, LANAccess: st.LANAccess,
 						EstimatedMemoryGB: st.EstimatedMemoryGB, ContextSize: st.ContextSize, GPULayers: cloneValPtr(st.GPULayers),
-						Threads: cloneValPtr(st.Threads), ExtraArgs: slices.Clone(st.ExtraArgs),
+						Threads: cloneValPtr(st.Threads), ExtraArgs: slices.Clone(st.ExtraArgs), StrataTuning: cloneStrataTuneOverlay(st.StrataTuning),
 						Command: preparation.DisplayCommand(append([]string{st.Path}, st.Args...)), StartedAt: now(),
 						WebUIDisabled: st.WebUIDisabled, Pid: int64(cmd.Process.Pid), Endpoint: "http://" + addr, LogPath: logPath, Candidate: ref,
 					},
@@ -598,10 +600,11 @@ type engineOwner struct {
 	LANAccess         bool                    `json:"lan_access,omitempty"`
 	EstimatedMemoryGB float64                 `json:"estimated_memory_gb,omitempty"`
 	ContextSize       int64                   `json:"context_size,omitempty"`
-	GPULayers         *int                    `json:"gpu_layers,omitempty"`
-	Threads           *int                    `json:"threads,omitempty"`
-	ExtraArgs         []string                `json:"extra_args,omitempty"`
-	WebURL            string                  `json:"web_url,omitempty"`
+	GPULayers         *int                      `json:"gpu_layers,omitempty"`
+	Threads           *int                      `json:"threads,omitempty"`
+	ExtraArgs         []string                  `json:"extra_args,omitempty"`
+	StrataTuning      *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
+	WebURL            string                    `json:"web_url,omitempty"`
 	StartedAt         string                  `json:"started_at,omitempty"`
 	ProcessGroup      int64                   `json:"process_group,omitempty"`
 	Workers           []engineProcessIdentity `json:"workers,omitempty"`
@@ -645,7 +648,7 @@ func ownerToEngineState(o engineOwner, state, origin, serviceID, logPath string,
 		Model: o.Model, ModelName: o.ModelName, ModelKind: o.ModelKind, ServedModel: o.ServedModel,
 		Port: port, RequestedPort: o.RequestedPort, LANAccess: o.LANAccess, EstimatedMemoryGB: o.EstimatedMemoryGB,
 		ContextSize: o.ContextSize, GPULayers: cloneValPtr(o.GPULayers), Threads: cloneValPtr(o.Threads),
-		ExtraArgs: slices.Clone(o.ExtraArgs), StartedAt: o.StartedAt, Pid: o.PID, StartTicks: o.StartTicks,
+		ExtraArgs: slices.Clone(o.ExtraArgs), StrataTuning: cloneStrataTuneOverlay(o.StrataTuning), StartedAt: o.StartedAt, Pid: o.PID, StartTicks: o.StartTicks,
 		Endpoint: o.Endpoint, LogPath: logPath, Candidate: o.Candidate, Error: failure,
 	}
 }
@@ -657,7 +660,7 @@ func (s *Service) persistEngineOwner(e *engineEntry, ref engineOwnerRef) *ApiErr
 		Model: st.Model, ModelName: st.ModelName, ModelKind: st.ModelKind, ServedModel: st.ServedModel,
 		Port: st.Port, RequestedPort: st.RequestedPort, LANAccess: st.LANAccess, EstimatedMemoryGB: st.EstimatedMemoryGB,
 		ContextSize: st.ContextSize, GPULayers: cloneValPtr(st.GPULayers), Threads: cloneValPtr(st.Threads),
-		ExtraArgs: slices.Clone(st.ExtraArgs), WebURL: pickStr(!st.WebUIDisabled, st.Endpoint, ""),
+		ExtraArgs: slices.Clone(st.ExtraArgs), StrataTuning: cloneStrataTuneOverlay(st.StrataTuning), WebURL: pickStr(!st.WebUIDisabled, st.Endpoint, ""),
 		StartedAt: st.StartedAt, Endpoint: st.Endpoint, LogFile: filepath.Base(st.LogPath), Candidate: filepath.Base(st.Candidate),
 		ProcessGroup: pick(st.Local, st.Pid, int64(0)),
 	}
@@ -1433,16 +1436,17 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 }
 
 type StandaloneStartRequest struct {
-	PresetName  string   `json:"preset_name,omitempty"`
-	Model       string   `json:"model"`
-	Engine      string   `json:"engine"`
-	ContextSize int64    `json:"context_size"`
-	Port        int      `json:"port,omitempty"`
-	LANAccess   bool     `json:"lan_access,omitempty"`
-	GPULayers   *int     `json:"gpu_layers,omitempty"`
-	Threads     *int     `json:"threads,omitempty"`
-	ExtraArgs   []string `json:"extra_args,omitempty"`
-	Formal      bool     `json:"formal,omitempty"`
+	PresetName   string                    `json:"preset_name,omitempty"`
+	Model        string                    `json:"model"`
+	Engine       string                    `json:"engine"`
+	ContextSize  int64                     `json:"context_size"`
+	Port         int                       `json:"port,omitempty"`
+	LANAccess    bool                      `json:"lan_access,omitempty"`
+	GPULayers    *int                      `json:"gpu_layers,omitempty"`
+	Threads      *int                      `json:"threads,omitempty"`
+	ExtraArgs    []string                  `json:"extra_args,omitempty"`
+	Formal       bool                      `json:"formal,omitempty"`
+	StrataTuning *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
 }
 
 func buildServicePreset(req StandaloneStartRequest, model, engName, family string, extraArgs []string) ServicePreset {
@@ -1451,7 +1455,8 @@ func buildServicePreset(req StandaloneStartRequest, model, engName, family strin
 		PresetName: strings.TrimSpace(req.PresetName), Model: model, Engine: engName, Port: req.Port,
 		LANAccess: req.LANAccess, ContextSize: req.ContextSize, GPULayers: cloneValPtr(req.GPULayers),
 		Threads: cloneValPtr(req.Threads), ExtraArgs: slices.Clone(extraArgs),
-		Formal: req.Formal && caps.SupportsFormalMode, LastStartedAt: now(),
+		Formal: req.Formal && caps.SupportsFormalMode, StrataTuning: cloneStrataTuneOverlay(req.StrataTuning),
+		LastStartedAt: now(),
 	}
 }
 func sanitizeSlugPart(raw string, limit int) string {
@@ -1503,7 +1508,13 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 	if err := cmp.Or(validateStandaloneStartRequest(req), pick(ctx.Err() != nil, Err("cancelled"), (*ApiError)(nil))); err != nil {
 		return EngineState{}, Startup{}, err
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", req.Model, req.Engine, req.ContextSize)))
+	slugSeed := fmt.Sprintf("%s\x00%s\x00%d", req.Model, req.Engine, req.ContextSize)
+	if req.StrataTuning != nil && !req.StrataTuning.IsEmpty() {
+		if rawTune, err := json.Marshal(req.StrataTuning); err == nil {
+			slugSeed += "\x00" + string(rawTune)
+		}
+	}
+	sum := sha256.Sum256([]byte(slugSeed))
 	slug, serviceID := fmt.Sprintf("%s-%s-%d-%s", sanitizeSlugPart(req.Model, 32), sanitizeSlugPart(req.Engine, 24), req.ContextSize, hex.EncodeToString(sum[:4])), ServiceIDFor(req.Model, req.Engine)
 	s.settingsMu.Lock()
 	w, reg := workspaceRoot(s.userSettings()), s.registry()
@@ -1593,7 +1604,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 			s.releaseReservedPort(reservedPort)
 		}
 	}()
-	opts := preparation.ServePrepareOptions{ModelPath: mod.path, ContextSize: int(req.ContextSize), Port: &reservedPort, OutDir: serveDir, Formal: req.Formal, SkipWritePlan: true, InstallationPath: eng.installation}
+	opts := preparation.ServePrepareOptions{ModelPath: mod.path, ContextSize: int(req.ContextSize), Port: &reservedPort, OutDir: serveDir, Formal: req.Formal, SkipWritePlan: true, InstallationPath: eng.installation, StrataTune: cloneStrataTuneOverlay(req.StrataTuning)}
 	if eng.installation == "" {
 		if runtime.GOOS == "windows" {
 			if eng.receipt == "" {

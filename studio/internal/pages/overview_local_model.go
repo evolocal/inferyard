@@ -152,6 +152,9 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 					case hasReady:
 						rsn := pick(isRemote, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), "")))
 						dis := rsn != "" || s.busy || !s.activeNodeOnline()
+						emitIf(engineSupportsOptimization(chosenEng.Family, isRemote), func() {
+							leadingIconButton(design.ButtonOutline, remixicon.SlidersHorizontal, tr("sweep.entry.overview_action")).Key("overview-local-optimize").Style(noShrink).Disabled(s.busy || !s.activeNodeOnline()).OnClick(s.withNotify(func() { s.openOptimizePage(chosenEng.Name, m.Name, true) }))
+						})
 						outlineButton(tr("overview.rec.action.configure_run")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.openServiceParamsDrawerForModelEngine(m, chosenEng.Name) }))
 						btn := sizedIconLabelButton(design.ButtonPrimary, design.SizeMD, buttonIconLeading, remixicon.Play, tr("common.action.start_model")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, chosenEng.Name) }))
 						design.WithDisabledTooltip(rsn, func() ui.Element { return btn })

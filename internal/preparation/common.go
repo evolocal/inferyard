@@ -25,6 +25,7 @@ import (
 	"inferyard/internal/fileio"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
+	"inferyard/internal/tuning"
 )
 
 const (
@@ -46,6 +47,7 @@ type ServePrepareOptions struct {
 	Port                                                                                  *int
 	Formal, SkipWritePlan                                                                 bool
 	ExtraArgs                                                                             []string
+	StrataTune                                                                            *tuning.StrataTuneOverlay
 	DarwinNoMetal                                                                         *bool
 	GPUProbe                                                                              func(ctx context.Context, system string) map[string]any
 	NVIDIAProbe                                                                           func(ctx context.Context) map[string]any
@@ -73,6 +75,7 @@ type PolystrataResolveOptions struct {
 	ContextSize, MinContext                                 *int
 	Port                                                    int
 	IncludeVision                                           *bool
+	StrataTune                                              *tuning.StrataTuneOverlay
 	GPUProbe                                                func(ctx context.Context, system string) map[string]any
 }
 

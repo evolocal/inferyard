@@ -80,6 +80,12 @@ func refreshMaskForEvent(event core.Event) (refreshMask, bool) {
 		return pick(ok && st == "done", refreshCore|refreshRegistry|refreshEngineVfy, refreshNone), false
 	case "run.state":
 		return pick(ok && st != "" && !terminal(st), refreshCore, refreshCore|refreshHistory|refreshProgress), false
+	case "strata_tune.updated":
+		var sp struct{ Job struct{ State string } }
+		if json.Unmarshal(event.Data, &sp) == nil && (sp.Job.State == core.StrataTuneStateRunning || sp.Job.State == core.StrataTuneStateBenchmarking) {
+			return refreshNone, false
+		}
+		return refreshCore | refreshHistory | refreshReports, false
 	}
 	return refreshCore | refreshProgress, false
 }
@@ -657,80 +663,82 @@ func candidateHintStrip(key string, show bool, body func()) {
 		cardInsetWell(ui.Row().Style(wFill, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(body)
 	})
 }
-func (w *viewState) candidateFields() {
-	w.verifyTaskEngines()
-	w.reconcileCandidateSelection()
+func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core.ModelAsset) {
 	t := design.TokensOf()
 	opt := func(v, l string, dis bool) design.NativeSelectOption[string] {
 		return design.NativeSelectOption[string]{Value: v, Label: l, Disabled: dis}
 	}
-	renderSel := func() (bool, bool, bool, []core.ModelAsset) {
-		var eligible []string
-		for _, e := range orderEnginesWithinTracks(w.registry.Engines) {
-			if el := w.eligibility(e.Name); el.State == core.EngineCheckEligible || (!w.checks.Supported && el.State != core.EngineCheckIneligible) {
-				eligible = append(eligible, e.Name)
-			}
+	var eligible []string
+	for _, e := range orderEnginesWithinTracks(w.registry.Engines) {
+		if el := w.eligibility(e.Name); el.State == core.EngineCheckEligible || (!w.checks.Supported && el.State != core.EngineCheckIneligible) {
+			eligible = append(eligible, e.Name)
 		}
-		var engOpts []design.NativeSelectOption[string]
-		emitIf(w.engine == "" && len(eligible) > 0, func() { engOpts = append(engOpts, opt("", tr("dashboard.candidate.select_engine"), true)) })
-		listed := false
-		for _, name := range eligible {
-			engOpts = append(engOpts, opt(name, computeBackendChoiceLabel(name, w.engineComputeBackendByName(name)), false))
-			listed = listed || name == w.engine
-		}
-		revoked := w.engine != "" && !listed && w.eligibility(w.engine).State == core.EngineCheckIneligible
-		emitIf(w.engine != "" && !listed, func() {
-			engOpts = append(engOpts, opt(w.engine, computeBackendChoiceLabel(w.engine, w.engineComputeBackendByName(w.engine))+tr(pick(revoked, "dashboard.engine.ineligible_suffix", "dashboard.engine.checking_suffix")), true))
-		})
-		hasEligible, engHint := len(eligible) > 0, pick(!w.checks.Supported, tr("common.cli_outdated_verify_hint"), "")
-		var engineReady bool
-		var compatModels []core.ModelAsset
-		gridCols(contentColumns(260, 2), t.Space.Rel.Group).Children(func() {
-			if len(engOpts) == 0 {
-				disabledSelectFieldStableHint(tr("common.engine"), engHint, tr("dashboard.candidate.select_engine"))
-			} else {
-				bindSignal(&w.engine, true, func(string) { w.skipAutoModelAdopt = false })
-				w.engineSelectField("candidate-engine-select", tr("common.engine"), engHint, &w.engine, engOpts)
-			}
-			engineReady, compatModels = w.hasSelectedUsableEngine(), w.compatibleModelsForSelectedEngine()
-			if !engineReady || len(compatModels) == 0 {
-				disabledSelectFieldStableHint(tr("dashboard.candidate.model"), "", tr(pick(!engineReady, "dashboard.candidate.select_engine_first", "dashboard.candidate.no_compatible_models")))
-			} else {
-				mOpts := make([]design.NativeSelectOption[string], 0, len(compatModels)+1)
-				emitIf(w.model == "", func() { mOpts = append(mOpts, opt("", tr("dashboard.candidate.select_model"), true)) })
-				for _, m := range compatModels {
-					mOpts = append(mOpts, opt(m.Name, modelLabel(m), false))
-				}
-				w.modelSelectField("candidate-model-select", tr("dashboard.candidate.model"), "", &w.model, mOpts)
-			}
-		})
-		w.recordCandidateSelection()
-		collapseReveal("candidate-verifying-engines", w.checks.Checking > 0, t.Space.Rel.Atomic, func() {
-			capTxt(trf("dashboard.candidate.verifying_engines", "count", w.checks.Checking), t.Color.FgSecondary, style.Pretty(true))
-		})
-		meta := ""
-		if m := w.selectedModel(); m != nil {
-			var sizePart string
-			emitIf(m.SizeBytes != nil, func() {
-				sizePart = l10n.TRf("dashboard.model_meta.size_gib", "gib", fmt.Sprintf("%.1f", float64(*m.SizeBytes)/(1<<30)))
-			})
-			meta = joinNonEmptyParts(pick(m.Architecture != "", l10n.TRf("dashboard.model_meta.arch", "arch", m.Architecture), ""), sizePart)
-		}
-		summary := pick(w.speed == nil || (!w.speed.selected && !w.speed.sweep), launchSummaryLine(w), "")
-		candidateHintStrip("candidate-meta-strip", meta != "" || summary != "", func() {
-			emitIf(w.model != "", func() { modelIconBox(w.modelIconHint(w.model), 28, t.Radius.SM) })
-			emitIf(meta != "", func() { capTxt(meta, t.Color.FgPrimary, style.FontFeatures("tnum")) })
-			emitIf(summary != "", func() {
-				emitIf(meta != "", func() { tertiaryCaption("·").Style(singleEnd) })
-				capTxt(summary, t.Color.FgSecondary, style.Pretty(true))
-			})
-		})
-		return revoked, hasEligible, engineReady, compatModels
 	}
-	if w.sweepModeSwitchWithParams(func() { renderSel(); w.sweepSelection() }) {
+	var engOpts []design.NativeSelectOption[string]
+	emitIf(w.engine == "" && len(eligible) > 0, func() { engOpts = append(engOpts, opt("", tr("dashboard.candidate.select_engine"), true)) })
+	listed := false
+	for _, name := range eligible {
+		engOpts = append(engOpts, opt(name, computeBackendChoiceLabel(name, w.engineComputeBackendByName(name)), false))
+		listed = listed || name == w.engine
+	}
+	revoked := w.engine != "" && !listed && w.eligibility(w.engine).State == core.EngineCheckIneligible
+	emitIf(w.engine != "" && !listed, func() {
+		engOpts = append(engOpts, opt(w.engine, computeBackendChoiceLabel(w.engine, w.engineComputeBackendByName(w.engine))+tr(pick(revoked, "dashboard.engine.ineligible_suffix", "dashboard.engine.checking_suffix")), true))
+	})
+	hasEligible, engHint := len(eligible) > 0, pick(!w.checks.Supported, tr("common.cli_outdated_verify_hint"), "")
+	var engineReady bool
+	var compatModels []core.ModelAsset
+	gridCols(contentColumns(260, 2), t.Space.Rel.Group).Children(func() {
+		if len(engOpts) == 0 {
+			disabledSelectFieldStableHint(tr("common.engine"), engHint, tr("dashboard.candidate.select_engine"))
+		} else {
+			bindSignal(&w.engine, true, func(string) { w.skipAutoModelAdopt = false })
+			w.engineSelectField("candidate-engine-select", tr("common.engine"), engHint, &w.engine, engOpts)
+		}
+		engineReady, compatModels = w.hasSelectedUsableEngine(), w.compatibleModelsForSelectedEngine()
+		if !engineReady || len(compatModels) == 0 {
+			disabledSelectFieldStableHint(tr("dashboard.candidate.model"), "", tr(pick(!engineReady, "dashboard.candidate.select_engine_first", "dashboard.candidate.no_compatible_models")))
+		} else {
+			mOpts := make([]design.NativeSelectOption[string], 0, len(compatModels)+1)
+			emitIf(w.model == "", func() { mOpts = append(mOpts, opt("", tr("dashboard.candidate.select_model"), true)) })
+			for _, m := range compatModels {
+				mOpts = append(mOpts, opt(m.Name, modelLabel(m), false))
+			}
+			w.modelSelectField("candidate-model-select", tr("dashboard.candidate.model"), "", &w.model, mOpts)
+		}
+	})
+	w.recordCandidateSelection()
+	collapseReveal("candidate-verifying-engines", w.checks.Checking > 0, t.Space.Rel.Atomic, func() {
+		capTxt(trf("dashboard.candidate.verifying_engines", "count", w.checks.Checking), t.Color.FgSecondary, style.Pretty(true))
+	})
+	meta := ""
+	if m := w.selectedModel(); m != nil {
+		var sizePart string
+		emitIf(m.SizeBytes != nil, func() {
+			sizePart = l10n.TRf("dashboard.model_meta.size_gib", "gib", fmt.Sprintf("%.1f", float64(*m.SizeBytes)/(1<<30)))
+		})
+		meta = joinNonEmptyParts(pick(m.Architecture != "", l10n.TRf("dashboard.model_meta.arch", "arch", m.Architecture), ""), sizePart)
+	}
+	summary := pick(w.speed == nil || (!w.speed.selected && !w.speed.sweep), launchSummaryLine(w), "")
+	candidateHintStrip("candidate-meta-strip", meta != "" || summary != "", func() {
+		emitIf(w.model != "", func() { modelIconBox(w.modelIconHint(w.model), 28, t.Radius.SM) })
+		emitIf(meta != "", func() { capTxt(meta, t.Color.FgPrimary, style.FontFeatures("tnum")) })
+		emitIf(summary != "", func() {
+			emitIf(meta != "", func() { tertiaryCaption("·").Style(singleEnd) })
+			capTxt(summary, t.Color.FgSecondary, style.Pretty(true))
+		})
+	})
+	return revoked, hasEligible, engineReady, compatModels
+}
+
+func (w *viewState) candidateFields() {
+	w.verifyTaskEngines()
+	w.reconcileCandidateSelection()
+	t := design.TokensOf()
+	if w.sweepModeSwitchWithParams(func() { _, _, _, _ = w.renderCandidateEngineModelPicker(); w.sweepSelection() }) {
 		return
 	}
-	revoked, hasEligible, engineReady, compatModels := renderSel()
+	revoked, hasEligible, engineReady, compatModels := w.renderCandidateEngineModelPicker()
 	if w.speedSelection() {
 		return
 	}

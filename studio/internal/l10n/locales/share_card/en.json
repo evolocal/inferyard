@@ -30,7 +30,7 @@
   "share_card.toast.save_failed": "Could not save benchmark image",
   "share_card.kicker.single": "Single Run Benchmark",
   "share_card.kicker.compare": "Report Comparison",
-  "share_card.kicker.sweep": "Best Config Benchmark",
+  "share_card.kicker.sweep": "Tune Benchmark",
   "share_card.title.batch": "Benchmark Comparison",
   "share_card.title.sweep_combo": "Configuration Comparison",
   "share_card.subtitle.batch": "{count} runs",

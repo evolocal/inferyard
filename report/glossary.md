@@ -17,8 +17,8 @@
 | **测评题集** | **Task Set** | 人工审核并冻结的测试题目集合（仅 CLI 命令、文件名与 Schema 字段名保留 `bundle`；不称“题库”“题包”“套题”）。 |
 | **测评配置** | **Benchmark Config** | 声明目标引擎、模型、启动参数与生成条件的配置文件（`config.toml`）。 |
 | **长上下文速度** | **Long-Context Speed** | 固定 `64K / 128K / 256K` 档位测量预填充速度、解码速度与输入耗时的测试模式（题集标识 `zh-context-speed`；界面不简称“专项”或“专项测评”）。 |
-| **最佳配置** | **Best Config** | Studio 中自动对比多套候选组合并推荐最优配置的模式，包含 **选组合**（**Pick Combo**）与 **调参数**（**Tune Parameters**）两种方式；运行历史归属徽章称 **优选批次**（**Config Batch**），结果状态含 **速度下限**（**Speed Floor**）、**低于下限**（**Below Floor**）、**第一轮晋级**（**Promoted**）、**未参与排名**（**Unranked**）与 **硬件已变化**（**Hardware Changed**）。 |
-| **矩阵测评** | **Matrix Run** | CLI 无人值守批量执行「引擎 × 模型 × 上下文长度 × 启动参数变体」的自动化命令（`inferyard matrix run`），与 Studio 的 **最佳配置** 定位对应。 |
+| **调优** | **Tune** | Studio 中自动对比多套候选组合或启动参数并推荐最优配置的模式，包含 **选组合**（**Pick Combo**）与 **调参数**（**Tune Parameters**）两种方式；运行历史归属徽章称 **优选批次**（**Config Batch**），结果状态含 **速度下限**（**Speed Floor**）、**低于下限**（**Below Floor**）、**第一轮晋级**（**Promoted**）、**未参与排名**（**Unranked**）与 **硬件已变化**（**Hardware Changed**）。 |
+| **矩阵测评** | **Matrix Run** | CLI 无人值守批量执行「引擎 × 模型 × 上下文长度 × 启动参数变体」的自动化命令（`inferyard matrix run`），与 Studio 的 **调优** 定位对应。 |
 | **`zh-core`**（**中文综合能力**） | **`zh-core`** (**Chinese Core**) | 内置 120 题中文综合测评题集，含以下 6 个固定类别（每类 20 题）：<br>• **指令遵循** ↔ **Instruction Following** (`instruction`)<br>• **信息提取** ↔ **Information Extraction** (`extraction`)<br>• **知识问答** ↔ **Grounded Q&A** (`qa`)<br>• **数学计算** ↔ **Math & Logic** (`math`)<br>• **文本分类** ↔ **Text Classification** (`classification`)<br>• **结构化输出** ↔ **Structured Output** (`structured`) |
 | **`zh-core` 得分** | **`zh-core` Score** | `zh-core` 120 道题中回答通过的题数与通过率（如 `98/120 (81.7%)`；通用比率称 **通过率** / **Pass Rate**，不混用 `zh-core accuracy`）。 |
 | **六类分项得分** | **Category Breakdown** | 按“指令遵循 / 信息提取 / 知识问答 / 数学计算 / 文本分类 / 结构化输出”顺序排列的单类通过题数（每项满分 `20`）。 |

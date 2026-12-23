@@ -15,6 +15,7 @@ import (
 	"inferyard/internal/preparation"
 	"inferyard/internal/supervisor"
 	"inferyard/internal/supervisor/proctree"
+	"inferyard/internal/tuning"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"io"
@@ -793,18 +794,19 @@ func applyLANAccess(startup Startup, serveDir string, lanAccess bool) (Startup, 
 }
 
 type ServicePreset struct {
-	NodeID        string   `json:"node_id,omitempty"`
-	PresetName    string   `json:"preset_name,omitempty"`
-	Model         string   `json:"model"`
-	Engine        string   `json:"engine"`
-	Port          int      `json:"port,omitempty"`
-	LANAccess     bool     `json:"lan_access,omitempty"`
-	ContextSize   int64    `json:"context_size"`
-	GPULayers     *int     `json:"gpu_layers,omitempty"`
-	Threads       *int     `json:"threads,omitempty"`
-	ExtraArgs     []string `json:"extra_args,omitempty"`
-	Formal        bool     `json:"formal,omitempty"`
-	LastStartedAt string   `json:"last_started_at,omitempty"`
+	NodeID        string                    `json:"node_id,omitempty"`
+	PresetName    string                    `json:"preset_name,omitempty"`
+	Model         string                    `json:"model"`
+	Engine        string                    `json:"engine"`
+	Port          int                       `json:"port,omitempty"`
+	LANAccess     bool                      `json:"lan_access,omitempty"`
+	ContextSize   int64                     `json:"context_size"`
+	GPULayers     *int                      `json:"gpu_layers,omitempty"`
+	Threads       *int                      `json:"threads,omitempty"`
+	ExtraArgs     []string                  `json:"extra_args,omitempty"`
+	Formal        bool                      `json:"formal,omitempty"`
+	StrataTuning  *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
+	LastStartedAt string                    `json:"last_started_at,omitempty"`
 }
 type ServicePresetKey struct{ Model, Engine, PresetName string }
 
@@ -829,6 +831,15 @@ func (s *Service) saveServicePreset(p ServicePreset, allowOverwrite bool) error 
 	}
 	if p.Formal {
 		cleaned = preparation.StripFormalMLXStandaloneArgs(cleaned)
+	}
+	if p.StrataTuning != nil && !p.StrataTuning.IsEmpty() {
+		sanitized, err := tuning.SanitizeStrataTuneOverlay(*p.StrataTuning)
+		if err != nil {
+			return Err("invalid_input")
+		}
+		p.StrataTuning = &sanitized
+	} else {
+		p.StrataTuning = nil
 	}
 	p.LastStartedAt, p.GPULayers, p.Threads, p.ExtraArgs = cmp.Or(p.LastStartedAt, now()), cloneValPtr(p.GPULayers), cloneValPtr(p.Threads), cleaned
 	s.presetsMu.Lock()
@@ -901,6 +912,11 @@ func validateServiceLaunchParams(port int, gpuLayers, threads *int, extraArgs []
 func validateStoredSweepRequest(req StandaloneStartRequest) *ApiError {
 	if strings.TrimSpace(req.Model) == "" || strings.TrimSpace(req.Engine) == "" || req.ContextSize <= 0 {
 		return Err("invalid_input")
+	}
+	if req.StrataTuning != nil && !req.StrataTuning.IsEmpty() {
+		if _, err := tuning.SanitizeStrataTuneOverlay(*req.StrataTuning); err != nil {
+			return Err("invalid_input")
+		}
 	}
 	_, err := validateServiceLaunchParams(req.Port, req.GPULayers, req.Threads, req.ExtraArgs)
 	return err
@@ -995,6 +1011,7 @@ func applyStandaloneArgs(startup Startup, req StandaloneStartRequest) Startup {
 	}
 	startup.Args, startup.EngineName, startup.ModelName, startup.PresetName, startup.RequestedPort = args, req.Engine, req.Model, strings.TrimSpace(req.PresetName), req.Port
 	startup.GPULayers, startup.Threads = cloneValPtr(req.GPULayers), cloneValPtr(req.Threads)
+	startup.StrataTuning = cloneStrataTuneOverlay(req.StrataTuning)
 	if ok {
 		startup.ExtraArgs = cleaned
 	}

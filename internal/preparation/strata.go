@@ -46,6 +46,7 @@ var (
 		"tool_call_recovery", "sampling", "vision", "env", "reasoning_budget_tokens", "reasoning_close_retry",
 		"reasoning_loop_recovery", "effort_position", "anthropic_thinking", "arch", "effort", "thinking",
 		"reasoning_effort", "drafting", "shape_title", "qwen4_mtp", "qwen4_mtp_mode", "qwen4_mtp_spec", "qwen4_loop", "loop_direct_t1",
+		"inferyard_tuning",
 	}
 	rebindPathFlags = map[string]bool{"--model": true, "--native": true, "--native-dense-gguf": true, "--loop-adapter": true, "--pack": true, "--ple-gguf": true, "--embd-gguf": true, "--draft-model": true, "--mmproj": true}
 	derivedPathKeys = []string{"qwen4_mtp", "qwen4_loop", "gguf", "gguf_path", "model_path", "weights_path", "model_dir", "pack_dir", "weights_dir", "tokenizer", "tokenizer_path", "tokenizer_dir"}
@@ -207,10 +208,11 @@ func resolveExistingStrataOrPolyJSON(opts PolystrataResolveOptions, configFile, 
 	_, hasVision := payload["vision"]
 	winNeedsLibs := system == "Windows" && len(existingLibs) == 0 && len(discoveredLibs) > 0
 	backend := selectPolystrataBackend(opts.Installation, system, exeDir, strings.ToLower(strings.TrimSpace(strVal(payload["backend"]))), opts.GPUProbe)
+	hasStrataTune := opts.StrataTune != nil && !opts.StrataTune.IsEmpty()
 	if !((effOverride != nil && (existingCtx64 == nil || int(*existingCtx64) != *effOverride)) ||
 		(opts.ServedModel != "" && opts.ServedModel != jsonModelName) || exeRebound || visionRebound || epRebound ||
 		(!includeVision && (hasVision || argVisionStripped)) ||
-		(opts.ManagedLogPath != "" && strVal(payload["log"]) != opts.ManagedLogPath) || cwdOutside || winNeedsLibs) {
+		(opts.ManagedLogPath != "" && strVal(payload["log"]) != opts.ManagedLogPath) || cwdOutside || winNeedsLibs || hasStrataTune) {
 		return PolystrataResolvedModel{ModelAsset: modelAsset, ConfigPath: configFile, ContextSize: resolvedCtx, FallbackTokenizer: fallbackTok, ServedModel: resolvedServed, Backend: backend}, nil
 	}
 	derived := map[string]any{}
@@ -274,6 +276,12 @@ func resolveExistingStrataOrPolyJSON(opts PolystrataResolveOptions, configFile, 
 			if (key == "tokenizer" || key == "tokenizer_path" || key == "tokenizer_dir") && derived["tokenizer"] == nil {
 				derived["tokenizer"] = res
 			}
+		}
+	}
+	if hasStrataTune {
+		derived, err = ApplyStrataTuneOverlay(derived, *opts.StrataTune)
+		if err != nil {
+			return PolystrataResolvedModel{}, wrapPrepError(err)
 		}
 	}
 	return PolystrataResolvedModel{
@@ -987,7 +995,7 @@ func resolveDirectStrataQwen4GGUF(ctx context.Context, opts PolystrataResolveOpt
 		}
 	}
 	trunkPath, packDir := filepath.Join(prepDir, "trunk40.gguf"), filepath.Join(prepDir, "pack")
-	return finalizeDirectStrataDerived(opts, md, trunkPath, resolvedBin, filepath.Join(packDir, "tokenizer"), system, map[string]any{
+	res := finalizeDirectStrataDerived(opts, md, trunkPath, resolvedBin, filepath.Join(packDir, "tokenizer"), system, map[string]any{
 		"exe": "component:strata-q4-lite", "arch": "qwen4exp_q4_lite",
 		"args": []string{
 			"--pack", packDir, "--native", trunkPath, "--native-dense-gguf", trunkPath,
@@ -995,5 +1003,13 @@ func resolveDirectStrataQwen4GGUF(ctx context.Context, opts PolystrataResolveOpt
 			"--prefill", "4096", "--vram-reserve-mib", "512", "--spec", "2",
 		},
 		"cwd": termDir, "port": port, "drafting": "off", "effort": "off", "thinking": "off",
-	}, false), nil
+	}, false)
+	if opts.StrataTune != nil && !opts.StrataTune.IsEmpty() {
+		tuned, tErr := ApplyStrataTuneOverlay(res.DerivedConfig, *opts.StrataTune)
+		if tErr != nil {
+			return PolystrataResolvedModel{}, wrapPrepError(tErr)
+		}
+		res.DerivedConfig = tuned
+	}
+	return res, nil
 }

@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,18 +17,24 @@ const (
 	strataMaxConfigBytes = 256 * 1024
 )
 
-var errStrataConfigRequired = errors.New("polystrata_config_required")
+var (
+	errStrataConfigRequired = errors.New("polystrata_config_required")
+	reStrataEnvKey          = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
+	reStrataReqParamKey     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	strataSecretSubstrings  = []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "AUTH", "CREDENTIAL", "COOKIE", "PRIVATE", "BEARER"}
+)
 
 // strataFamilyDriver shares the common runtime config, HTTP unload, launch,
 // and evidence protocol between official Strata and PolyStrata while keeping
 // their metadata, aliases, binary hints, and upstream repos distinct.
 type strataFamilyDriver struct {
-	id              string
-	aliases         []string
-	meta            Metadata
-	serveBinaryHint string
-	githubRepo      string
-	minVRAMMiB      int
+	id                     string
+	aliases                []string
+	meta                   Metadata
+	serveBinaryHint        string
+	githubRepo             string
+	minVRAMMiB             int
+	supportsNativeAutoTune bool
 }
 
 var (
@@ -48,9 +57,10 @@ var (
 				"windows": {"cuda"},
 			},
 		},
-		serveBinaryHint: "strata",
-		githubRepo:      "Niko1221/Strata",
-		minVRAMMiB:      12288,
+		serveBinaryHint:        "strata",
+		githubRepo:             "Niko1221/Strata",
+		minVRAMMiB:             12288,
+		supportsNativeAutoTune: true,
 	}
 
 	polystrataDriver = &strataFamilyDriver{
@@ -82,7 +92,7 @@ func (d *strataFamilyDriver) ID() string        { return d.id }
 func (d *strataFamilyDriver) Aliases() []string { return d.aliases }
 func (d *strataFamilyDriver) Meta() Metadata    { return d.meta }
 
-func (*strataFamilyDriver) Capabilities() Capabilities {
+func (d *strataFamilyDriver) Capabilities() Capabilities {
 	return Capabilities{
 		RequiresRuntimeConfig:    true,
 		SupportsDataDir:          true,
@@ -91,6 +101,7 @@ func (*strataFamilyDriver) Capabilities() Capabilities {
 		SupportsFormalExtraArgs:  true,
 		SupportsFormalBenchmark:  true,
 		SupportsParamTuning:      false,
+		SupportsNativeAutoTune:   d.supportsNativeAutoTune,
 		SupportsContextTuning:    true,
 		SupportsGracefulUnload:   true,
 		SupportsModelPreparation: true,
@@ -125,7 +136,11 @@ func (d *strataFamilyDriver) Protocol() ProtocolSpec {
 	}
 }
 
-func (*strataFamilyDriver) DefaultLaunchEnv() map[string]string { return offlineHubEnv() }
+func (*strataFamilyDriver) DefaultLaunchEnv() map[string]string {
+	env := offlineHubEnv()
+	env["STRATA_NO_PRESET"] = "1"
+	return env
+}
 
 func (*strataFamilyDriver) UnloadBeforeStop(ctx context.Context, endpoint string) error {
 	return postJSONBestEffort(ctx, endpoint, "/unload", "{}", strataUnloadTimeout)
@@ -156,7 +171,18 @@ func (d *strataFamilyDriver) UpdateSpec() UpdateSpec {
 }
 
 func (*strataFamilyDriver) TuningSpec() TuningSpec {
-	return TuningSpec{Supported: false, MinReusableContext: 4096}
+	return TuningSpec{
+		Supported:          false,
+		MinReusableContext: 4096,
+		KVQuantRules: []KVQuantRule{
+			{
+				Flags:          []string{"--kv"},
+				ObservedKey:    "kv_cache",
+				ReasonPrefix:   "kv_cache_quantized:",
+				LosslessValues: []string{"f16", "fp16", "bf16", "f32", "fp32"},
+			},
+		},
+	}
 }
 
 func (d *strataFamilyDriver) DetectionSpec() DetectionSpec {
@@ -216,12 +242,34 @@ func extractStrataPayloadParams(payload map[string]any, out map[string]string) {
 	extracted := map[string]string{}
 	if len(innerArgs) > 0 {
 		extractFlagTable(innerArgs, map[string][]string{
-			"context_size": {"--max-context", "--max-ctx"},
-			"parallel":     {"--parallel"},
-			"draft_model":  {"--draft-model"},
-			"mtp":          {"--mtp"},
-			"vision":       {"--vision"},
-		}, nil, map[string]bool{"--vision": true}, extracted)
+			"context_size":       {"--max-context", "--max-ctx"},
+			"parallel":           {"--parallel"},
+			"draft_model":        {"--draft-model"},
+			"mtp":                {"--mtp"},
+			"vision":             {"--vision"},
+			"kv_cache":           {"--kv"},
+			"kv_resident":        {"--kv-resident"},
+			"prefill":            {"--prefill"},
+			"spec":               {"--spec"},
+			"adapt_every":        {"--adapt-every"},
+			"adapt_swaps":        {"--adapt-swaps"},
+			"adapt_decay":        {"--adapt-decay"},
+			"adapt_async":        {"--adapt-async"},
+			"pcie_frac":          {"--pcie-frac"},
+			"pool_workers":       {"--pool-workers"},
+			"hybrid_rows":        {"--hybrid-rows"},
+			"host_core":          {"--host-core"},
+			"kv_grow":            {"--kv-grow"},
+			"trim_stage_weights": {"--trim-stage-weights"},
+			"vram_reserve_mib":   {"--vram-reserve-mib"},
+			"expert_cache":       {"--expert-cache"},
+		}, map[string]bool{
+			"--adapt-async": true,
+		}, map[string]bool{
+			"--vision":             true,
+			"--kv-grow":            true,
+			"--trim-stage-weights": true,
+		}, extracted)
 	}
 
 	if v, ok := parsePositiveIntString(extracted["context_size"]); ok {
@@ -264,6 +312,126 @@ func extractStrataPayloadParams(payload map[string]any, out map[string]string) {
 	} else if vBool, ok := payload["vision"].(bool); ok && vBool {
 		out["vision"] = "on"
 	}
+	if kv := strings.ToLower(strings.TrimSpace(extracted["kv_cache"])); kv != "" {
+		out["kv_cache"] = kv
+	}
+	for _, boolKey := range []string{"kv_grow", "trim_stage_weights"} {
+		if v := strings.TrimSpace(extracted[boolKey]); v != "" {
+			out[boolKey] = NormalizeBoolToggle(v)
+		}
+	}
+	for _, knob := range []string{
+		"kv_resident", "prefill", "spec", "adapt_every", "adapt_swaps", "adapt_decay",
+		"adapt_async", "pcie_frac", "pool_workers", "hybrid_rows", "host_core",
+		"vram_reserve_mib", "expert_cache",
+	} {
+		if v := strings.TrimSpace(extracted[knob]); v != "" {
+			out[knob] = v
+		}
+	}
+	if envMap, ok := asMap(payload["env"]); ok {
+		for k, rawVal := range envMap {
+			if val, ok := formatSafeStrataScalar(rawVal, 128); ok && isSafeStrataEnvKV(k, val) {
+				out["env."+k] = val
+			}
+		}
+	}
+	if sampling, ok := asMap(payload["sampling"]); ok {
+		if st, ok := asMap(sampling["strata_tune"]); ok {
+			for k, rawVal := range st {
+				if !reStrataReqParamKey.MatchString(k) || isSecretStrataKey(k) {
+					continue
+				}
+				if val, ok := formatSafeStrataScalar(rawVal, 64); ok && !hasStrataSecretValue(val) {
+					out["per_request."+k] = val
+				}
+			}
+		}
+	}
+	if tuneMap, ok := asMap(payload["inferyard_tuning"]); ok {
+		if src, ok := tuneMap["source"].(string); ok && strings.TrimSpace(src) != "" {
+			out["tuning_source"] = strings.TrimSpace(src)
+		}
+		if cls, ok := tuneMap["answer_class"].(string); ok && strings.TrimSpace(cls) != "" {
+			out["tuning_answer_class"] = strings.ToLower(strings.TrimSpace(cls))
+		}
+	}
+}
+
+func isSecretStrataKey(key string) bool {
+	up := strings.ToUpper(strings.TrimSpace(key))
+	if up == "" {
+		return true
+	}
+	if strings.HasPrefix(up, "DYLD_") || up == "LD_PRELOAD" || up == "PYTHONINSPECT" || up == "PYTHONSTARTUP" {
+		return true
+	}
+	for _, sub := range strataSecretSubstrings {
+		if strings.Contains(up, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasStrataSecretValue(val string) bool {
+	low := strings.ToLower(strings.TrimSpace(val))
+	if strings.HasPrefix(low, "sk-") {
+		return true
+	}
+	if idx := strings.Index(low, "://"); idx >= 0 {
+		rest := low[idx+3:]
+		if slash := strings.IndexAny(rest, "/?#"); slash >= 0 {
+			rest = rest[:slash]
+		}
+		if strings.Contains(rest, "@") {
+			return true
+		}
+	}
+	return false
+}
+
+func isSafeStrataEnvKV(key, val string) bool {
+	return reStrataEnvKey.MatchString(key) && !isSecretStrataKey(key) && !hasStrataSecretValue(val)
+}
+
+func formatSafeStrataScalar(raw any, maxLen int) (string, bool) {
+	if raw == nil {
+		return "", false
+	}
+	var s string
+	switch v := raw.(type) {
+	case string:
+		s = strings.TrimSpace(v)
+	case bool:
+		s = strconv.FormatBool(v)
+	case int:
+		s = strconv.Itoa(v)
+	case int64:
+		s = strconv.FormatInt(v, 10)
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return "", false
+		}
+		s = strconv.FormatFloat(v, 'f', -1, 64)
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return "", false
+		}
+		s = strings.TrimSpace(v.String())
+	default:
+		return "", false
+	}
+	if s == "" || len(s) > maxLen {
+		return "", false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return "", false
+		}
+	}
+	return s, true
 }
 
 func (*strataFamilyDriver) ExtractHTTPObservedParams(in HTTPObservedInput) map[string]ObservedParam {

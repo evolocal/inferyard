@@ -3,15 +3,20 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"maps"
+	"math"
 	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"inferyard/internal/catalog"
 	"inferyard/internal/community"
+	"inferyard/internal/engine"
 	"inferyard/internal/preparation"
+	"inferyard/internal/tuning"
 	"inferyard/studio/internal/core"
 )
 
@@ -61,6 +66,11 @@ func launchConfigSummaryChips(cfg *community.LaunchConfig, ctxSize *int64) []str
 	if cfg.Formal {
 		chips = append(chips, "formal")
 	}
+	if cfg.Tuning != nil && cfg.Tuning.AnswerClass != "" {
+		if lbl, _ := strataAnswerClassMeta(cfg.Tuning.AnswerClass); lbl != "" {
+			chips = append(chips, lbl)
+		}
+	}
 	if len(cfg.StartupArgs) > 0 {
 		summary := strings.Join(cfg.StartupArgs, " ")
 		if len(summary) > 48 {
@@ -69,6 +79,72 @@ func launchConfigSummaryChips(cfg *community.LaunchConfig, ctxSize *int64) []str
 		chips = append(chips, summary)
 	}
 	return chips
+}
+
+func parseDeepLinkStrataScalar(raw string) any {
+	t := strings.TrimSpace(raw)
+	switch t {
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	if i, err := strconv.ParseInt(t, 10, 64); err == nil {
+		return i
+	}
+	if f, err := strconv.ParseFloat(t, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+		return f
+	}
+	return t
+}
+
+func buildStrataOverlayFromDeepLink(target community.DeepLinkLaunchTarget) *tuning.StrataTuneOverlay {
+	if len(target.ExtraArgs) == 0 && len(target.Env) == 0 && len(target.RequestParams) == 0 && target.Tuning == nil {
+		return nil
+	}
+	var ov tuning.StrataTuneOverlay
+	if target.Tuning != nil {
+		ov.Source = strings.TrimSpace(target.Tuning.Source)
+		ov.AnswerClass = strings.TrimSpace(target.Tuning.AnswerClass)
+		ov.Mode = strings.TrimSpace(target.Tuning.Mode)
+		if target.Tuning.GainPct != nil {
+			v := *target.Tuning.GainPct
+			ov.GainPct = &v
+		}
+	}
+	if len(target.ExtraArgs) > 0 {
+		argsMap := make(map[string]any, len(target.ExtraArgs))
+		for i := 0; i < len(target.ExtraArgs); i++ {
+			tok := strings.TrimSpace(target.ExtraArgs[i])
+			if !strings.HasPrefix(tok, "--") {
+				continue
+			}
+			if k, v, hasEq := strings.Cut(tok, "="); hasEq {
+				argsMap[k] = parseDeepLinkStrataScalar(v)
+				continue
+			}
+			if i+1 < len(target.ExtraArgs) && !strings.HasPrefix(strings.TrimSpace(target.ExtraArgs[i+1]), "-") {
+				argsMap[tok] = parseDeepLinkStrataScalar(target.ExtraArgs[i+1])
+				i++
+			} else {
+				argsMap[tok] = true
+			}
+		}
+		if len(argsMap) > 0 {
+			ov.Args = argsMap
+		}
+	}
+	if len(target.Env) > 0 {
+		ov.Env = maps.Clone(target.Env)
+	}
+	if len(target.RequestParams) > 0 {
+		ov.PerRequest = maps.Clone(target.RequestParams)
+	}
+	sanitized, err := tuning.SanitizeStrataTuneOverlay(ov)
+	if err != nil || sanitized.IsEmpty() {
+		return nil
+	}
+	return &sanitized
 }
 
 func normalizeRecipeMatchToken(s string) string {
@@ -259,27 +335,36 @@ func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunc
 	if formal {
 		extraArgs = preparation.StripFormalMLXStandaloneArgs(extraArgs)
 	}
+	var strataTuning *tuning.StrataTuneOverlay
+	if caps, _ := engine.CapabilitiesOf(family); caps.SupportsNativeAutoTune {
+		if ov := buildStrataOverlayFromDeepLink(target); ov != nil {
+			strataTuning = ov
+			extraArgs = nil
+		}
+	}
 	ctxSize := target.ContextSize
 	if ctxSize <= 0 {
 		ctxSize = cmp.Or(s.recommendedStandaloneContext(modelAsset), int64(8192))
 	}
 	preset := core.ServicePreset{
-		Model:       modelAsset.Name,
-		Engine:      engineName,
-		ContextSize: ctxSize,
-		GPULayers:   cloneIntPtrUI(target.GPULayers),
-		Threads:     cloneIntPtrUI(target.Threads),
-		ExtraArgs:   extraArgs,
-		Formal:      formal,
+		Model:        modelAsset.Name,
+		Engine:       engineName,
+		ContextSize:  ctxSize,
+		GPULayers:    cloneIntPtrUI(target.GPULayers),
+		Threads:      cloneIntPtrUI(target.Threads),
+		ExtraArgs:    extraArgs,
+		Formal:       formal,
+		StrataTuning: cloneStrataOverlayUI(strataTuning),
 	}
 	req := core.StandaloneStartRequest{
-		Model:       preset.Model,
-		Engine:      preset.Engine,
-		ContextSize: preset.ContextSize,
-		GPULayers:   cloneIntPtrUI(preset.GPULayers),
-		Threads:     cloneIntPtrUI(preset.Threads),
-		ExtraArgs:   slices.Clone(preset.ExtraArgs),
-		Formal:      preset.Formal,
+		Model:        preset.Model,
+		Engine:       preset.Engine,
+		ContextSize:  preset.ContextSize,
+		GPULayers:    cloneIntPtrUI(preset.GPULayers),
+		Threads:      cloneIntPtrUI(preset.Threads),
+		ExtraArgs:    slices.Clone(preset.ExtraArgs),
+		Formal:       preset.Formal,
+		StrataTuning: cloneStrataOverlayUI(strataTuning),
 	}
 
 	s.navigateTo("services", "")
@@ -325,6 +410,16 @@ func (s *viewState) launchFromLeaderboardRow(row leaderboardRow) {
 		target.Threads = cloneIntPtrUI(cfg.Threads)
 		target.ExtraArgs = slices.Clone(cfg.StartupArgs)
 		target.Formal = cfg.Formal
+		if len(cfg.Env) > 0 {
+			target.Env = maps.Clone(cfg.Env)
+		}
+		if len(cfg.RequestParams) > 0 {
+			target.RequestParams = maps.Clone(cfg.RequestParams)
+		}
+		if cfg.Tuning != nil {
+			tcp := *cfg.Tuning
+			target.Tuning = &tcp
+		}
 	}
 	s.launchCommunityRecipeWithMode(target, true)
 }

@@ -166,7 +166,10 @@ func TestReportsTabsFiltersCompareAndLeaderboardHeadless(t *testing.T) {
 			lbl, want string
 			tab       int
 		}{{tr("common.context_speed"), tr("reports.speed.empty_description"), reportsTabSpeed}, {tr("sweep.tab"), "Beta-Sweep-Q4.gguf", reportsTabSweeps}, {tr("reports.tab.reports"), "Alpha-Solo-Q4.gguf", reportsTabList}} {
-			t3ClickCheck(t, tt, tc.lbl, func() bool { return s.reportsTab == tc.tab })
+			info := requireRole(t, tt, ui.RoleTab, tc.lbl)
+			tt.ClickAt(info.Bounds.Center())
+			settleFrames(tt)
+			t3Assert(t, s.reportsTab == tc.tab, "after %s", tc.lbl)
 			requireTexts(t, tt, tc.want)
 		}
 		for _, tc := range [][4]string{{tr("reports.list.filter.standalone"), "standalone", "Alpha-Solo-Q4.gguf", "Beta-Sweep-Q4.gguf"}, {tr("sweep.history.badge"), "sweep", "Beta-Sweep-Q4.gguf", "Alpha-Solo-Q4.gguf"}, {tr("dashboard.history.filter.all"), "", "Gamma-Remote-Q8.gguf", ""}} {

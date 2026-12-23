@@ -60,6 +60,7 @@ type Capabilities struct {
 	SupportsFormalMode       bool // e.g. mlx-lm formal wrapper mode
 	SupportsFormalBenchmark  bool // whether formal benchmark runs are supported
 	SupportsParamTuning      bool
+	SupportsNativeAutoTune   bool // engine ships a built-in auto-tuner (e.g. strata tune auto)
 	SupportsContextTuning    bool
 	SupportsMemoryBarKV      bool // show KV-cache memory bar in Studio param drawer
 	SupportsGracefulUnload   bool

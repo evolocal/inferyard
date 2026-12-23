@@ -4,6 +4,7 @@
   "dev.source": "Dev · {label}",
   "nav.overview": "Overview",
   "nav.benchmarks": "Benchmarks",
+  "nav.optimize": "Tune",
   "nav.services": "Services",
   "nav.reports": "Reports",
   "nav.models": "Models",
