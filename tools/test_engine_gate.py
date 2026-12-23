@@ -863,7 +863,7 @@ class TestSplashIntegration(unittest.TestCase):
             self.catalog, plan, inferyard_bin=Path("/bin/inferyard"),
             engine_dir=Path("/tmp/eng"), data_dir=Path("/tmp/data"),
         )
-        self.assertEqual(prep_cmd[:4], ["/bin/inferyard", "engine", "prepare", "--source"])
+        self.assertEqual(prep_cmd[:4], [str(Path("/bin/inferyard")), "engine", "prepare", "--source"])
         self.assertIn(plan.build.artifacts[0].sha256, prep_cmd)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1038,9 +1038,15 @@ def log_event(ev):
 if args[:2] == ["engine", "prepare"]:
     out = pathlib.Path(flag("--out"))
     out.mkdir(parents=True, exist_ok=True)
-    srv = out / "llama-server"
-    shutil.copy2(here / "fake_server.py", srv)
-    srv.chmod(0o755)
+    if sys.platform == "win32":
+        py_srv = out / "llama-server.py"
+        shutil.copy2(here / "fake_server.py", py_srv)
+        srv = out / "llama-server.cmd"
+        srv.write_text(f'@echo off\\r\\n"{sys.executable}" "{py_srv}" %*\\r\\n', encoding="utf-8")
+    else:
+        srv = out / "llama-server"
+        shutil.copy2(here / "fake_server.py", srv)
+        srv.chmod(0o755)
     emit({"status": "prepared", "details": {"engine": str(srv)}})
 elif args[:2] == ["engine", "prepare-venv"]:
     out = pathlib.Path(flag("--out"))
@@ -1455,11 +1461,14 @@ class TestAutoTuneStage(unittest.TestCase):
                 self.catalog, plan, host,
                 ContractOptions(inferyard_bin=fake_cli, cache_dir=root / "cache", with_tune=True, gpu_lock=lock, health_timeout_s=15.0, inference_timeout_s=15.0, stage_artifacts=False),
                 model_resolver=lambda _p, _c, _b, _e: fake_model,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {"FAKE_FAIL_CHAT": "1"}, "smollm2-gate", mdl),
+                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((str(exe), "--port", str(port)), wd, {"FAKE_FAIL_CHAT": "1"}, "smollm2-gate", mdl),
             )
             self.assertFalse(lock.locked())
             self.assertEqual(res_inf_fail.status, STATUS_FAIL)
             assert res_inf_fail.attestation is not None
+            self.assertEqual(res_inf_fail.attestation.stages["start_health"], STATUS_PASS)
+            self.assertEqual(res_inf_fail.attestation.stages["inference"], STATUS_FAIL)
+            self.assertEqual(res_inf_fail.attestation.stages["teardown"], STATUS_PASS)
             self.assertNotIn("auto_tune", res_inf_fail.attestation.stages)
             self.assertEqual([s.stage for s in res_inf_fail.stages].count("teardown"), 1)
             self.assertFalse(events_path.exists())
