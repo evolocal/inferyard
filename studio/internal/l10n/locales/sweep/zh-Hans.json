@@ -203,6 +203,8 @@
   "sweep.strata.plan.select_model": "请在上方选择兼容的 Strata 模型以检查可用调优项。",
   "sweep.strata.plan.skipped": "已跳过（{count}）",
   "sweep.strata.plan.summary": "待测试 {count} 项设置",
+  "sweep.strata.plan.summary_defaults": "将测试默认配置与逐请求参数",
+  "sweep.strata.plan.summary_defaults_eta": "将测试默认配置与逐请求参数 · 约 {minutes} 分钟",
   "sweep.strata.plan.summary_eta": "待测试 {count} 项设置 · 约 {minutes} 分钟",
   "sweep.strata.progress.benchmarking": "正在使用调优配置运行正式测评…",
   "sweep.strata.progress.best_gain": "当前最佳 {gain}",

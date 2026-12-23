@@ -102,9 +102,9 @@ func buildStrataOverlayFromDeepLink(target community.DeepLinkLaunchTarget) *tuni
 	if len(target.ExtraArgs) == 0 && len(target.Env) == 0 && len(target.RequestParams) == 0 && target.Tuning == nil {
 		return nil
 	}
-	ov := tuning.StrataTuneOverlay{Source: "strata_auto"}
+	var ov tuning.StrataTuneOverlay
 	if target.Tuning != nil {
-		ov.Source = cmp.Or(strings.TrimSpace(target.Tuning.Source), "strata_auto")
+		ov.Source = strings.TrimSpace(target.Tuning.Source)
 		ov.AnswerClass = strings.TrimSpace(target.Tuning.AnswerClass)
 		ov.Mode = strings.TrimSpace(target.Tuning.Mode)
 		if target.Tuning.GainPct != nil {

@@ -203,6 +203,8 @@
   "sweep.strata.plan.select_model": "Select a compatible Strata model above to check tuning options.",
   "sweep.strata.plan.skipped": "Skipped ({count})",
   "sweep.strata.plan.summary": "{count, plural, one {{count} setting to test} other {{count} settings to test}}",
+  "sweep.strata.plan.summary_defaults": "Will verify defaults & per-request params",
+  "sweep.strata.plan.summary_defaults_eta": "Will verify defaults & per-request params · ~{minutes} min",
   "sweep.strata.plan.summary_eta": "{count, plural, one {{count} setting to test · ~{minutes} min} other {{count} settings to test · ~{minutes} min}}",
   "sweep.strata.progress.benchmarking": "Running formal benchmark with tuned settings…",
   "sweep.strata.progress.best_gain": "Best {gain}",

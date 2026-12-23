@@ -195,7 +195,7 @@ func handleTuneStrata(args []string) int {
 			"installation":  strPtrIf(instPath),
 		})
 	}
-	printStrataTuneResultHuman(os.Stdout, resolved.ServedModel, resolved.ContextSize, res, writtenPath, cmp.Or(instPath, stringField(inst, "working_directory")), baseCfgPath)
+	printStrataTuneResultHuman(os.Stdout, resolved.ServedModel, resolved.ContextSize, res, writtenPath, cmp.Or(instPath, stringField(inst, "working_directory")), cmp.Or(resolved.ConfigPath, a.s("model")))
 	return exitOK
 }
 
@@ -318,7 +318,7 @@ func printStrataTunePlanHuman(w io.Writer, modelArg, modelName string, plan tuni
 	}
 	_, _ = fmt.Fprintln(w)
 	if len(plan.Try) == 0 {
-		_, _ = fmt.Fprintln(w, "No tuning arms are applicable for this model/hardware.")
+		_, _ = fmt.Fprintln(w, "No extra engine knobs to try; tuning will still verify defaults and per-request parameters.")
 	} else {
 		_, _ = fmt.Fprintf(w, "\nPlanned arms (%d):\n", len(plan.Try))
 		for _, arm := range plan.Try {
@@ -338,13 +338,11 @@ func printStrataTunePlanHuman(w io.Writer, modelArg, modelName string, plan tuni
 			_, _ = fmt.Fprintf(w, "  - %s: %s\n", sk.Name, cmp.Or(sk.Reason, "skipped"))
 		}
 	}
-	if len(plan.Try) > 0 {
-		cmdLine := fmt.Sprintf("inferyard tune strata --model %q", modelArg)
-		if engineDir != "" {
-			cmdLine += fmt.Sprintf(" --engine-dir %q", engineDir)
-		}
-		_, _ = fmt.Fprintf(w, "\nRun tuning:\n  %s\n", cmdLine)
+	cmdLine := fmt.Sprintf("inferyard tune strata --model %q", modelArg)
+	if engineDir != "" {
+		cmdLine += fmt.Sprintf(" --engine-dir %q", engineDir)
 	}
+	_, _ = fmt.Fprintf(w, "\nRun tuning:\n  %s\n", cmdLine)
 }
 
 func printStrataTuneResultHuman(w io.Writer, modelName string, ctxSize int, res tuning.StrataTuneResult, writtenPath, engineRef, baseCfg string) {
@@ -412,7 +410,7 @@ func printStrataTuneResultHuman(w io.Writer, modelName string, ctxSize int, res 
 		_, _ = fmt.Fprintln(w, "\nDefault config already performed best; no tuned override written.")
 	}
 	_, _ = fmt.Fprintf(w, "\nNext steps (formal benchmark & community submission):\n")
-	_, _ = fmt.Fprintf(w, "  1. Prepare formal benchmark:\n     inferyard config create --installation %q --model %q --context-size %d --bundle zh-core --out ./bench-cand\n", engineRef, targetCfg, max(ctxSize, 8192))
+	_, _ = fmt.Fprintf(w, "  1. Prepare formal benchmark:\n     inferyard config create --installation %q --model %q --context-size %d --bundle zh-core --results ./results --out ./bench-cand\n", engineRef, targetCfg, max(ctxSize, 8192))
 	_, _ = fmt.Fprintf(w, "  2. Run benchmark:\n     inferyard run --config ./bench-cand/candidate.toml\n")
 	_, _ = fmt.Fprintf(w, "  3. Preview & submit to Evolocal community:\n     inferyard submit --run <run_dir> --dry-run\n     inferyard submit --run <run_dir>\n")
 }

@@ -34,7 +34,7 @@ func makeFakeStrataEnv(t *testing.T, stubBody string) (map[string]any, string) {
 	termDir := filepath.Join(root, "terminal", "0.2.30")
 	writeExecutableFile(t, filepath.Join(termDir, "serve", "server.py"), "# stub\n")
 	writeExecutableFile(t, filepath.Join(termDir, "setup.py"), "# stub\n")
-	writeExecutableFile(t, filepath.Join(termDir, "strata_cli", "cli.py"), "# stub\n")
+	writeExecutableFile(t, filepath.Join(termDir, "strata.py"), "# stub\n")
 	if err := os.MkdirAll(filepath.Join(root, "components"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestResolveStrataCLICommandAndKVClassify(t *testing.T) {
 	termDir := filepath.Join(root, "terminal", "0.2.30")
 	writeExecutableFile(t, filepath.Join(termDir, "serve", "server.py"), "#")
 	writeExecutableFile(t, filepath.Join(termDir, "setup.py"), "#")
-	writeExecutableFile(t, filepath.Join(termDir, "strata_cli", "__init__.py"), "#")
+	strataPy := writeExecutableFile(t, filepath.Join(termDir, "strata.py"), "#")
 	if err := os.MkdirAll(filepath.Join(root, "components"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestResolveStrataCLICommandAndKVClassify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveStrataCLICommand: %v", err)
 	}
-	if cmd.Executable != py || !slices.Equal(cmd.PrefixArgs, []string{"-m", "strata_cli.cli"}) || cmd.TermDir != termDir || cmd.Components != filepath.Join(root, "components") {
+	if cmd.Executable != py || !slices.Equal(cmd.PrefixArgs, []string{strataPy}) || cmd.TermDir != termDir || cmd.Components != filepath.Join(root, "components") {
 		t.Fatalf("unexpected CLI command: %+v", cmd)
 	}
 
@@ -200,6 +200,7 @@ printf 'boot noise\n{"ok":true,"result":{"gain_pct":14.2,"pairs":6,"faster_pairs
 func TestSanitizeStrataTuneOverlayRejectsSecretsAndForbiddenFlags(t *testing.T) {
 	gain := 12.5
 	good, err := SanitizeStrataTuneOverlay(StrataTuneOverlay{
+		Source:      "strata_auto",
 		AnswerClass: "exact",
 		Mode:        "quick",
 		Use:         "chat",
@@ -211,6 +212,12 @@ func TestSanitizeStrataTuneOverlayRejectsSecretsAndForbiddenFlags(t *testing.T) 
 	})
 	if err != nil || good.Source != "strata_auto" || good.Env["STRATA_CUDA_GRAPHS"] != "1" {
 		t.Fatalf("valid overlay rejected: %+v err=%v", good, err)
+	}
+	plain, err := SanitizeStrataTuneOverlay(StrataTuneOverlay{
+		Args: map[string]any{"--prefill": 4096},
+	})
+	if err != nil || plain.Source != "" || plain.Args["--prefill"] != int64(4096) {
+		t.Fatalf("plain overlay should keep empty source: %+v err=%v", plain, err)
 	}
 
 	badCases := []struct {
@@ -249,5 +256,36 @@ func TestReadStrataStatusFileParsesUpstreamProgressAndETA(t *testing.T) {
 	}
 	if prog.Step != 3 || prog.TotalSteps != 4 || prog.ElapsedSeconds != 210 || prog.ETASeconds != 240 || prog.BestGainPct == nil || *prog.BestGainPct != 9.4 {
 		t.Fatalf("unexpected parsed progress: %+v", prog)
+	}
+}
+
+func TestStrataTuneUpstreamFailureCancelAndUnsupportedOutcomes(t *testing.T) {
+	// Plan exit 5 (engine missing) must fail, not masquerade as unsupported.
+	instMiss, cfgMiss := makeFakeStrataEnv(t, `printf '{"ok":false,"error":{"code":5,"message":"no engine was found"}}\n'; exit 5`)
+	if _, err := PlanStrataTune(context.Background(), instMiss, cfgMiss, StrataTuneOptions{Mode: "quick"}); err == nil {
+		t.Fatal("expected error for missing engine plan (exit 5)")
+	}
+	// Plan exit 2 explicit HY4/Inkling message maps cleanly to Supported=false.
+	instHY4, cfgHY4 := makeFakeStrataEnv(t, `printf '{"ok":false,"error":{"code":2,"message":"Tencent Hy4-Flash needs no tuning"}}\n'; exit 2`)
+	if plan, err := PlanStrataTune(context.Background(), instHY4, cfgHY4, StrataTuneOptions{Mode: "quick"}); err != nil || plan.Supported {
+		t.Fatalf("expected Supported=false err=nil for HY4, got plan=%+v err=%v", plan, err)
+	}
+	// Upstream base_failed / inconclusive / runtime error must fail; cancelled (130) must map to cancelled.
+	for _, tc := range []struct {
+		name, script, wantOutcome string
+		wantErr                   bool
+	}{
+		{"base_failed", `printf '{"ok":true,"result":{"outcome":"base_failed","code":"failed","message":"Start failed","settings":{}}}\n'; exit 6`, "failed", true},
+		{"inconclusive", `printf '{"ok":true,"result":{"outcome":"inconclusive","code":"busy_pc","message":"Noisy","settings":{}}}\n'; exit 6`, "failed", true},
+		{"runtime_error", `printf '{"ok":false,"error":{"code":6,"message":"The tune stopped on an error"}}\n'; exit 6`, "failed", true},
+		{"cancelled", `printf '{"ok":true,"result":{"outcome":"cancelled","code":"stopped","message":"Stopped.","settings":{}}}\n'; exit 130`, "cancelled", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst, cfg := makeFakeStrataEnv(t, tc.script)
+			res, err := RunStrataTune(context.Background(), inst, cfg, StrataTuneOptions{Mode: "quick"}, nil)
+			if (err != nil) != tc.wantErr || res.Outcome != tc.wantOutcome {
+				t.Fatalf("%s: got outcome=%q err=%v, want outcome=%q wantErr=%v", tc.name, res.Outcome, err, tc.wantOutcome, tc.wantErr)
+			}
+		})
 	}
 }

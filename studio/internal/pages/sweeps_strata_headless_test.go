@@ -243,4 +243,20 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		t3Assert(t, !hasTextContaining(tt, "local_engine_installation_rejected"),
 			"expected known benchmark error code to be humanized instead of leaking raw code")
 	})
+
+	t.Run("metal_supported_plan_with_empty_try_keeps_start_enabled", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		s, _, _ := newStrataSweepTestState()
+		est := 2.0
+		s.strataTuneState().planFn = func(context.Context, string, string, int64, tuning.StrataTuneOptions) (tuning.StrataTunePlan, *core.ApiError) {
+			return tuning.StrataTunePlan{
+				Supported: true, EstimatedMinutes: &est,
+				Skipped: []tuning.StrataTunePlanSkipped{{Name: "kv_grow", Reason: "not a metal setting"}},
+			}, nil
+		}
+		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1400)
+		requireTexts(t, tt, trf("sweep.strata.plan.summary_defaults_eta", "minutes", "2"))
+		t3Assert(t, !requireRole(t, tt, ui.RoleButton, tr("sweep.strata.action.start")).Disabled,
+			"expected Start button enabled when Metal plan is supported even with empty try list")
+	})
 }

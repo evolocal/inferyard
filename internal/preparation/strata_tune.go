@@ -70,7 +70,11 @@ func ApplyStrataTuneOverlay(payload map[string]any, overlay tuning.StrataTuneOve
 		sampling["strata_tune"] = stMap
 		out["sampling"] = sampling
 	}
-	out["inferyard_tuning"] = buildStrataProvenanceDoc(sanitized)
+	if sanitized.Source != "" {
+		out["inferyard_tuning"] = buildStrataProvenanceDoc(sanitized)
+	} else {
+		delete(out, "inferyard_tuning")
+	}
 	return out, nil
 }
 
@@ -298,7 +302,7 @@ func filterStrataLaunchArgs(args []string) []string {
 }
 
 func buildStrataProvenanceDoc(ov tuning.StrataTuneOverlay) map[string]any {
-	doc := map[string]any{"source": firstNonEmpty(ov.Source, "strata_auto")}
+	doc := map[string]any{"source": ov.Source}
 	for k, v := range map[string]string{
 		"answer_class": ov.AnswerClass, "mode": ov.Mode, "use": ov.Use, "goal": ov.Goal,
 	} {
@@ -326,8 +330,12 @@ func buildStrataProvenanceDoc(ov tuning.StrataTuneOverlay) map[string]any {
 }
 
 func parseStrataProvenance(raw map[string]any) *tuning.StrataTuneOverlay {
+	src := strings.TrimSpace(strVal(raw["source"]))
+	if src == "" {
+		return nil
+	}
 	ov := tuning.StrataTuneOverlay{
-		Source: strVal(raw["source"]), AnswerClass: strVal(raw["answer_class"]),
+		Source: src, AnswerClass: strVal(raw["answer_class"]),
 		Mode: strVal(raw["mode"]), Use: strVal(raw["use"]), Goal: strVal(raw["goal"]),
 	}
 	if g, ok := asFloat64(raw["gain_pct"]); ok {

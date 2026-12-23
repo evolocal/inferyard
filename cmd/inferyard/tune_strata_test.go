@@ -19,7 +19,7 @@ func makeFakeStrataCLILayout(t *testing.T, stubBody string) (instFile, modelCfg 
 	termDir := filepath.Join(root, "terminal", "0.2.30")
 	writeTestFile(t, filepath.Join(termDir, "serve", "server.py"), []byte("# stub\n"), 0o644)
 	writeTestFile(t, filepath.Join(termDir, "setup.py"), []byte("# stub\n"), 0o644)
-	writeTestFile(t, filepath.Join(termDir, "strata_cli", "cli.py"), []byte("# stub\n"), 0o644)
+	writeTestFile(t, filepath.Join(termDir, "strata.py"), []byte("# stub\n"), 0o644)
 	writeTestFile(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
 	strataBin := filepath.Join(root, "terminal", "engine", "strata")
 	writeTestFile(t, strataBin, []byte("#!/bin/sh\nexit 0\n"), 0o755)
@@ -121,7 +121,7 @@ printf '{"ok":true,"result":{"gain_pct":15.4,"pairs":4,"faster_pairs":4,"base":{
 		return run([]string{"tune", "strata", "--engine-dir", inst, "--model", modelCfg, "--out", outCfg})
 	})
 	want(t, code == 0, "tune run failed: code=%d err=%s out=%s", code, errOut, runOut)
-	want(t, strings.Contains(runOut, "30.00 -> 34.62 tok/s") && strings.Contains(runOut, outCfg) && strings.Contains(runOut, "inferyard submit --run"),
+	want(t, strings.Contains(runOut, "30.00 -> 34.62 tok/s") && strings.Contains(runOut, outCfg) && strings.Contains(runOut, "--results ./results") && strings.Contains(runOut, "inferyard submit --run"),
 		"human summary missing key details:\n%s", runOut)
 
 	raw, err := os.ReadFile(outCfg)

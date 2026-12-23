@@ -93,6 +93,7 @@ func TestWriteTunedStrataConfigAndExtractLaunchArtifacts(t *testing.T) {
 	gain := 22.5
 	outPath := filepath.Join(tmp, "nested", "strata-tuned.json")
 	written, err := WriteTunedStrataConfig(context.Background(), basePath, outPath, tuning.StrataTuneOverlay{
+		Source:      "strata_auto",
 		AnswerClass: "exact",
 		Mode:        "thorough",
 		GainPct:     &gain,
@@ -123,6 +124,25 @@ func TestWriteTunedStrataConfigAndExtractLaunchArtifacts(t *testing.T) {
 	if tune == nil || tune.Source != "strata_auto" || tune.AnswerClass != "exact" || tune.Mode != "thorough" || *tune.GainPct != 22.5 {
 		t.Fatalf("unexpected tune provenance: %+v", tune)
 	}
+
+	plainOut, err := WriteTunedStrataConfig(context.Background(), basePath, filepath.Join(tmp, "plain.json"), tuning.StrataTuneOverlay{
+		Args: map[string]any{"--prefill": 8192},
+	})
+	if err != nil {
+		t.Fatalf("WriteTunedStrataConfig plain: %v", err)
+	}
+	plainRaw, err := os.ReadFile(plainOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainParsed, err := canonicaljson.ParseStrict(plainRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainArgs, _, _, plainTune := ExtractStrataLaunchArtifacts(plainParsed.(map[string]any))
+	if !slices.Contains(plainArgs, "8192") || plainTune != nil {
+		t.Fatalf("expected plain overlay to preserve args with nil provenance, got args=%v tune=%+v", plainArgs, plainTune)
+	}
 }
 
 func TestResolveStrataModelAppliesStrataTuneOverlay(t *testing.T) {
@@ -150,6 +170,7 @@ func TestResolveStrataModelAppliesStrataTuneOverlay(t *testing.T) {
 	res, err := ResolveStrataModel(PolystrataResolveOptions{
 		Installation: inst, ModelInput: cfgPath, OutDir: outDir, System: "Darwin",
 		StrataTune: &tuning.StrataTuneOverlay{
+			Source:      "strata_auto",
 			AnswerClass: "exact",
 			GainPct:     &gain,
 			Args:        map[string]any{"--kv-grow": true, "--prefill": 8192},

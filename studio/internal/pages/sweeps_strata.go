@@ -165,7 +165,7 @@ func (v *viewState) strataTuneStartBlockReason(eng, mod string) string {
 	if st.planErr != "" {
 		return st.planErr
 	}
-	if st.plan == nil || !st.plan.Supported || len(st.plan.Try) == 0 {
+	if st.plan == nil || !st.plan.Supported {
 		return cmp.Or(swpMap(st.plan, func(p *tuning.StrataTunePlan) string { return p.UnsupportedReason }), l10n.TR("sweep.strata.plan.ineligible"))
 	}
 	return ""
@@ -429,35 +429,44 @@ func (v *viewState) renderStrataAutoTunePlanPreview(eng, mod string) {
 	if plan == nil {
 		return
 	}
-	if !plan.Supported || len(plan.Try) == 0 {
+	if !plan.Supported {
 		noticeBanner(noticeBannerOptions{
 			Key: "strata-plan-ineligible", Kind: swpSI, Size: bannerCompact, NoTransition: true,
 			Title: tr("sweep.strata.plan.ineligible"), Message: plan.UnsupportedReason,
 		})
 		return
 	}
+	hasETA := plan.EstimatedMinutes != nil && *plan.EstimatedMinutes > 0
+	etaMins := pick(hasETA, func() string { return strconv.Itoa(max(1, int(math.Round(*plan.EstimatedMinutes)))) }, func() string { return "" })()
 	summary := trf("sweep.strata.plan.summary", "count", len(plan.Try))
-	if plan.EstimatedMinutes != nil && *plan.EstimatedMinutes > 0 {
-		summary = trf("sweep.strata.plan.summary_eta", "count", len(plan.Try), "minutes", strconv.Itoa(max(1, int(math.Round(*plan.EstimatedMinutes)))))
+	switch {
+	case len(plan.Try) == 0 && hasETA:
+		summary = trf("sweep.strata.plan.summary_defaults_eta", "minutes", etaMins)
+	case len(plan.Try) == 0:
+		summary = tr("sweep.strata.plan.summary_defaults")
+	case hasETA:
+		summary = trf("sweep.strata.plan.summary_eta", "count", len(plan.Try), "minutes", etaMins)
 	}
 	cardInsetWell(ui.Column().Key("strata-plan-ready").Style(fillMin0, s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedX))).Children(func() {
 		hWrapCenter(rel.Tight, func() { smBadge(summary, swpSA, badgeSoft) })
-		hWrap(rel.Atomic, func() {
-			for _, arm := range plan.Try {
-				lbl := cmp.Or(arm.Description, arm.Name, arm.Knob)
-				if lbl == "" {
-					continue
-				}
-				badgeKind := swpSN
-				if arm.AnswerClass != "" && arm.AnswerClass != "exact" {
-					if clsLbl, kind := strataAnswerClassMeta(arm.AnswerClass); clsLbl != "" {
-						lbl += " · " + clsLbl
-						badgeKind = kind
+		if len(plan.Try) > 0 {
+			hWrap(rel.Atomic, func() {
+				for _, arm := range plan.Try {
+					lbl := cmp.Or(arm.Description, arm.Name, arm.Knob)
+					if lbl == "" {
+						continue
 					}
+					badgeKind := swpSN
+					if arm.AnswerClass != "" && arm.AnswerClass != "exact" {
+						if clsLbl, kind := strataAnswerClassMeta(arm.AnswerClass); clsLbl != "" {
+							lbl += " · " + clsLbl
+							badgeKind = kind
+						}
+					}
+					smBadge(lbl, badgeKind, pick(badgeKind == swpSN, badgeOutline, badgeSoft))
 				}
-				smBadge(lbl, badgeKind, pick(badgeKind == swpSN, badgeOutline, badgeSoft))
-			}
-		})
+			})
+		}
 		if len(plan.Skipped) > 0 {
 			design.FoldKeyed("strata-plan-skipped", trf("sweep.strata.plan.skipped", "count", len(plan.Skipped)), func() {
 				vStack(rel.Atomic, func() {

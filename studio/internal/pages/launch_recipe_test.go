@@ -86,4 +86,11 @@ func TestDeepLinkLaunchStrataOverlayAndDrawerClear(t *testing.T) {
 	if s.serviceParams.strataTuning != nil {
 		t.Fatalf("expected Clear Tuning to clear serviceParams.strataTuning, got %+v", s.serviceParams.strataTuning)
 	}
+
+	// Plain Strata deep link without tune_source preserves args without forging strata_auto provenance.
+	s.handleLaunchDeepLink("inferyard://launch?artifact_id=qwen4-35b-a3b-strata&engine=strata&context_size=32768&arg=--prefill&arg=4096")
+	plain := s.serviceParams.strataTuning
+	if plain == nil || plain.Source != "" || plain.Args["--prefill"] != int64(4096) {
+		t.Fatalf("expected untuned Strata deep link to keep empty Source and --prefill=4096, got %+v", plain)
+	}
 }

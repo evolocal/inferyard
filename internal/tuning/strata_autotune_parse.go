@@ -2,13 +2,14 @@ package tuning
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -69,10 +70,7 @@ func SanitizeStrataTuneOverlay(in StrataTuneOverlay) (StrataTuneOverlay, error) 
 		Pairs:        max(in.Pairs, 0),
 		FasterPairs:  max(in.FasterPairs, 0),
 	}
-	if out.Source == "" {
-		out.Source = "strata_auto"
-	}
-	if !validStrataTuneSources[out.Source] {
+	if out.Source != "" && !validStrataTuneSources[out.Source] {
 		return StrataTuneOverlay{}, fmt.Errorf("invalid strata tune source %q", out.Source)
 	}
 	if out.AnswerClass != "" && !validStrataAnswerClasses[out.AnswerClass] {
@@ -202,12 +200,24 @@ func decodeFirstJSONObject(raw []byte) (map[string]any, error) {
 
 func extractStrataError(doc map[string]any) (string, string) {
 	if errObj, ok := doc["error"].(map[string]any); ok {
-		return firstStr(errObj, "code"), redaction.RedactSensitiveText(firstStr(errObj, "message", "detail"))
+		return firstStrOrNum(errObj, "code"), redaction.RedactSensitiveText(firstStr(errObj, "message", "detail"))
 	}
 	if errStr, ok := doc["error"].(string); ok && strings.TrimSpace(errStr) != "" {
 		return "", redaction.RedactSensitiveText(strings.TrimSpace(errStr))
 	}
-	return firstStr(doc, "code"), redaction.RedactSensitiveText(firstStr(doc, "message", "reason"))
+	return firstStrOrNum(doc, "code"), redaction.RedactSensitiveText(firstStr(doc, "message", "reason"))
+}
+
+func isStrataExplicitUnsupported(code, msg string, exitCode int) bool {
+	c := strings.ToLower(strings.TrimSpace(code))
+	if c == "no_tuning_needed" || c == "unsupported" || c == "not_supported" {
+		return true
+	}
+	if exitCode != 0 && exitCode != 2 {
+		return false
+	}
+	m := strings.ToLower(strings.TrimSpace(msg))
+	return strings.Contains(m, "needs no tuning") || strings.Contains(m, "no tuning needed") || strings.Contains(m, "not supported") || strings.Contains(m, "not applicable")
 }
 
 func parseStrataPlanObj(planObj map[string]any, opts StrataTuneOptions) StrataTunePlan {
@@ -268,21 +278,29 @@ func parseStrataPlanObj(planObj map[string]any, opts StrataTuneOptions) StrataTu
 	return plan
 }
 
-func parseStrataTuneResultObj(resObj map[string]any, opts StrataTuneOptions) (StrataTuneResult, error) {
+func parseStrataTuneResultObj(resObj map[string]any, opts StrataTuneOptions, exitCode int) (StrataTuneResult, error) {
+	rawOutcome := strings.ToLower(firstStr(resObj, "outcome"))
+	errCode, msg := firstStrOrNum(resObj, "code", "reason_code"), redaction.RedactSensitiveText(firstStr(resObj, "message"))
+	if rawOutcome == "cancelled" || exitCode == 130 {
+		return StrataTuneResult{Outcome: "cancelled", Supported: true, ErrorCode: errCode, Message: firstNonEmptyStr(msg, "cancelled"), RawResult: maps.Clone(resObj)}, nil
+	}
+	if rawOutcome == "unsupported" {
+		return StrataTuneResult{Outcome: "unsupported", Supported: false, ErrorCode: errCode, Message: msg, RawResult: maps.Clone(resObj)}, nil
+	}
+	isKnownOK := rawOutcome == "" || rawOutcome == "improved" || rawOutcome == "tuned" || rawOutcome == "default_confirmed" || rawOutcome == "no_gain"
+	if !isKnownOK || exitCode != 0 {
+		errMsg := firstNonEmptyStr(msg, rawOutcome, fmt.Sprintf("strata tune exited with code %d", exitCode))
+		return StrataTuneResult{Outcome: "failed", Supported: true, ErrorCode: firstNonEmptyStr(errCode, rawOutcome), Message: errMsg, RawResult: maps.Clone(resObj)}, errors.New(errMsg)
+	}
 	settings, _ := resObj["settings"].(map[string]any)
 	answers, _ := resObj["answers"].(map[string]any)
 	baseObj, _ := resObj["base"].(map[string]any)
 	chosenObj, _ := resObj["chosen"].(map[string]any)
-
 	ov := StrataTuneOverlay{
-		Source:       "strata_auto",
-		AnswerClass:  strings.ToLower(firstStr(answers, "class")),
-		AnswerNotice: firstStr(answers, "notice", "message"),
-		Mode:         firstNonEmptyStr(firstStr(resObj, "mode"), opts.Mode),
-		Use:          firstNonEmptyStr(firstStr(resObj, "use"), opts.Use),
-		Goal:         firstNonEmptyStr(firstStr(resObj, "goal"), opts.Goal),
-		Pairs:        int(firstInt(resObj, "pairs")),
-		FasterPairs:  int(firstInt(resObj, "faster_pairs")),
+		Source: "strata_auto", AnswerClass: strings.ToLower(firstStr(answers, "class")),
+		AnswerNotice: firstStr(answers, "notice", "message"), Mode: firstNonEmptyStr(firstStr(resObj, "mode"), opts.Mode),
+		Use: firstNonEmptyStr(firstStr(resObj, "use"), opts.Use), Goal: firstNonEmptyStr(firstStr(resObj, "goal"), opts.Goal),
+		Pairs: int(firstInt(resObj, "pairs")), FasterPairs: int(firstInt(resObj, "faster_pairs")),
 	}
 	if g, ok := firstFloat(resObj, "gain_pct"); ok {
 		ov.GainPct = &g
@@ -299,9 +317,7 @@ func parseStrataTuneResultObj(resObj map[string]any, opts StrataTuneOptions) (St
 	if rawEnv, ok := settings["env"].(map[string]any); ok && len(rawEnv) > 0 {
 		ov.Env = make(map[string]string, len(rawEnv))
 		for k, v := range rawEnv {
-			if s, ok := v.(string); ok {
-				ov.Env[k] = s
-			} else if v != nil {
+			if v != nil {
 				ov.Env[k] = fmt.Sprint(v)
 			}
 		}
@@ -314,7 +330,7 @@ func parseStrataTuneResultObj(resObj map[string]any, opts StrataTuneOptions) (St
 		return StrataTuneResult{Outcome: "failed", Supported: true, Message: err.Error()}, err
 	}
 	outcome := "no_gain"
-	if sanitized.HasChanges() || (sanitized.GainPct != nil && *sanitized.GainPct > 0) {
+	if rawOutcome == "improved" || rawOutcome == "tuned" || (rawOutcome == "" && (sanitized.HasChanges() || (sanitized.GainPct != nil && *sanitized.GainPct > 0))) {
 		outcome = "tuned"
 	}
 	return StrataTuneResult{
@@ -373,40 +389,33 @@ func hasSecretValue(s string) bool {
 	return strings.HasPrefix(low, "sk-") || proctree.HasEmbeddedURLCredentials(s)
 }
 
-func sanitizeOverlayArgVal(raw any) (any, error) {
+func sanitizeScalarValue(raw any, allowNil, allowEmpty bool, maxLen int) (any, error) {
 	switch v := raw.(type) {
 	case nil:
-		return nil, nil
-	case bool:
-		return v, nil
-	case string:
-		t := strings.TrimSpace(v)
-		if len(t) > strataTuneMaxArgValLen || hasControlChars(t) || hasSecretValue(t) {
-			return nil, errors.New("invalid string arg value")
+		if allowNil {
+			return nil, nil
 		}
-		return t, nil
-	case int, int64, float64, float32, json.Number:
-		return normalizeJSONScalarNumber(v)
-	default:
-		return nil, errors.New("unsupported arg value type")
-	}
-}
-
-func sanitizeReqScalar(raw any) (any, error) {
-	switch v := raw.(type) {
+		return nil, errors.New("nil scalar value")
 	case bool:
 		return v, nil
 	case string:
 		t := strings.TrimSpace(v)
-		if t == "" || len(t) > strataTuneMaxReqValLen || hasControlChars(t) || hasSecretValue(t) {
+		if (!allowEmpty && t == "") || len(t) > maxLen || hasControlChars(t) || hasSecretValue(t) {
 			return nil, errors.New("invalid string value")
 		}
 		return t, nil
 	case int, int64, float64, float32, json.Number:
 		return normalizeJSONScalarNumber(v)
 	default:
-		return nil, errors.New("unsupported scalar type")
+		return nil, errors.New("unsupported value type")
 	}
+}
+
+func sanitizeOverlayArgVal(raw any) (any, error) {
+	return sanitizeScalarValue(raw, true, true, strataTuneMaxArgValLen)
+}
+func sanitizeReqScalar(raw any) (any, error) {
+	return sanitizeScalarValue(raw, false, false, strataTuneMaxReqValLen)
 }
 
 func normalizeJSONScalarNumber(raw any) (any, error) {
@@ -433,19 +442,30 @@ func normalizeJSONScalarNumber(raw any) (any, error) {
 	return f, nil
 }
 
-func sortedMapKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
+func sortedMapKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
 
 func firstStr(m map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
 			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+func firstStrOrNum(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case string:
+			if t := strings.TrimSpace(v); t != "" {
+				return t
+			}
+		case json.Number:
+			if t := strings.TrimSpace(v.String()); t != "" {
+				return t
+			}
+		case int, int64, float64:
+			return fmt.Sprint(v)
 		}
 	}
 	return ""
@@ -461,12 +481,8 @@ func firstFloat(m map[string]any, keys ...string) (float64, bool) {
 }
 
 func firstInt(m map[string]any, keys ...string) int64 {
-	for _, k := range keys {
-		if f, ok := asFiniteFloat64(m[k]); ok {
-			return int64(f)
-		}
-	}
-	return 0
+	f, _ := firstFloat(m, keys...)
+	return int64(f)
 }
 
 func firstNonEmptyStr(vals ...string) string {
@@ -478,9 +494,4 @@ func firstNonEmptyStr(vals ...string) string {
 	return ""
 }
 
-func cmpErr(a, b error) error {
-	if a != nil {
-		return a
-	}
-	return b
-}
+func cmpErr(a, b error) error { return cmp.Or(a, b) }

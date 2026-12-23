@@ -2,16 +2,17 @@ package tuning
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +25,7 @@ import (
 
 const strataTuneStatusPollInterval = 300 * time.Millisecond
 
-// StrataCLICommand describes how to invoke Strata's built-in CLI (`strata_cli.cli` or binary fallback).
+// StrataCLICommand describes how to invoke Strata's built-in CLI (`strata.py` or binary fallback).
 type StrataCLICommand struct {
 	Executable string
 	PrefixArgs []string
@@ -138,7 +139,7 @@ type StrataTuneResult struct {
 	RawResult        map[string]any    `json:"raw_result,omitempty"`
 }
 
-// ResolveStrataCLICommand resolves `python -m strata_cli.cli` (or `bin/strata` fallback) for a Strata installation.
+// ResolveStrataCLICommand resolves `python <termDir>/strata.py` (or `bin/strata` fallback) for a Strata installation.
 func ResolveStrataCLICommand(workingDir, pythonExe string) (StrataCLICommand, error) {
 	root := strings.TrimSpace(workingDir)
 	if root == "" || !fileio.IsDir(root) {
@@ -159,9 +160,10 @@ func ResolveStrataCLICommand(workingDir, pythonExe string) (StrataCLICommand, er
 		components = compDir
 	}
 	for _, termDir := range cands {
-		if fileio.IsDir(filepath.Join(termDir, "strata_cli")) && py != "" && isUsableExecutable(py) {
+		strataPy := filepath.Join(termDir, "strata.py")
+		if fileio.IsRegularFile(strataPy) && py != "" && isUsableExecutable(py) {
 			return StrataCLICommand{
-				Executable: py, PrefixArgs: []string{"-m", "strata_cli.cli"},
+				Executable: py, PrefixArgs: []string{strataPy},
 				TermDir: termDir, WorkingDir: root, Components: components,
 			}, nil
 		}
@@ -206,14 +208,18 @@ func PlanStrataTune(ctx context.Context, inst map[string]any, configPath string,
 		doc, parseErr = decodeFirstJSONObject(stderr)
 	}
 	if parseErr != nil {
-		if runErr != nil {
-			return StrataTunePlan{}, fmt.Errorf("strata tune plan failed: %w", runErr)
-		}
-		return StrataTunePlan{}, fmt.Errorf("strata tune plan invalid json: %w", parseErr)
+		return StrataTunePlan{}, fmt.Errorf("strata tune plan failed: %w", cmp.Or(runErr, parseErr))
 	}
+	exitCode := strataExitCode(runErr)
 	if okVal, _ := doc["ok"].(bool); !okVal {
 		code, msg := extractStrataError(doc)
-		return StrataTunePlan{Supported: false, ErrorCode: code, UnsupportedReason: msg}, nil
+		if isStrataExplicitUnsupported(code, msg, exitCode) {
+			return StrataTunePlan{Supported: false, ErrorCode: code, UnsupportedReason: msg}, nil
+		}
+		return StrataTunePlan{}, fmt.Errorf("strata tune plan failed: %s", cmp.Or(msg, code, fmt.Sprint(runErr)))
+	}
+	if runErr != nil {
+		return StrataTunePlan{}, fmt.Errorf("strata tune plan failed: %w", runErr)
 	}
 	planObj, _ := doc["plan"].(map[string]any)
 	if planObj == nil {
@@ -251,20 +257,37 @@ func RunStrataTune(ctx context.Context, inst map[string]any, configPath string, 
 		doc, parseErr = decodeFirstJSONObject(stderr)
 	}
 	if parseErr != nil {
-		if runErr != nil {
-			return StrataTuneResult{Outcome: "failed", Message: redaction.RedactSensitiveText(strings.TrimSpace(string(stderr)))}, fmt.Errorf("strata tune auto failed: %w", runErr)
-		}
-		return StrataTuneResult{Outcome: "failed"}, fmt.Errorf("strata tune auto invalid json: %w", parseErr)
+		return StrataTuneResult{Outcome: "failed", Message: redaction.RedactSensitiveText(strings.TrimSpace(string(stderr)))}, fmt.Errorf("strata tune auto failed: %w", cmp.Or(runErr, parseErr))
 	}
+	exitCode := strataExitCode(runErr)
 	if okVal, _ := doc["ok"].(bool); !okVal {
 		code, msg := extractStrataError(doc)
-		return StrataTuneResult{Outcome: "unsupported", Supported: false, ErrorCode: code, Message: msg}, nil
+		if isStrataExplicitUnsupported(code, msg, exitCode) {
+			return StrataTuneResult{Outcome: "unsupported", Supported: false, ErrorCode: code, Message: msg}, nil
+		}
+		errMsg := cmp.Or(msg, func() string {
+			if runErr != nil {
+				return runErr.Error()
+			}
+			return "strata tune auto failed"
+		}())
+		return StrataTuneResult{Outcome: "failed", Supported: true, ErrorCode: code, Message: errMsg}, errors.New(errMsg)
 	}
 	resObj, _ := doc["result"].(map[string]any)
 	if resObj == nil {
 		resObj = doc
 	}
-	return parseStrataTuneResultObj(resObj, opts)
+	return parseStrataTuneResultObj(resObj, opts, exitCode)
+}
+
+func strataExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee != nil {
+		return ee.ExitCode()
+	}
+	return -1
 }
 
 func prepareStrataCLI(inst map[string]any, configPath string) (StrataCLICommand, string, error) {
@@ -353,15 +376,11 @@ func buildStrataTuneEnv(cliCmd StrataCLICommand, inst map[string]any, workDir st
 			}
 		}
 	}
-	sep := string(os.PathListSeparator)
 	pyPath := cliCmd.TermDir
 	if cur := strings.TrimSpace(envMap["PYTHONPATH"]); cur != "" {
-		pyPath += sep + cur
+		pyPath += string(os.PathListSeparator) + cur
 	}
-	envMap["PYTHONPATH"] = pyPath
-	envMap["STRATA_NO_PRESET"] = "1"
-	envMap["STRATA_PRESET_DIR"] = presetsDir
-	envMap["PYTHONUNBUFFERED"] = "1"
+	envMap["PYTHONPATH"], envMap["STRATA_NO_PRESET"], envMap["STRATA_PRESET_DIR"], envMap["PYTHONUNBUFFERED"] = pyPath, "1", presetsDir, "1"
 	if cliCmd.Components != "" {
 		envMap["STRATA_COMPONENTS_DIR"] = cliCmd.Components
 	}
@@ -370,13 +389,8 @@ func buildStrataTuneEnv(cliCmd StrataCLICommand, inst map[string]any, workDir st
 			envMap[k] = v
 		}
 	}
-	keys := make([]string, 0, len(envMap))
-	for k := range envMap {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make([]string, 0, len(keys))
-	for _, k := range keys {
+	out := make([]string, 0, len(envMap))
+	for _, k := range slices.Sorted(maps.Keys(envMap)) {
 		out = append(out, k+"="+envMap[k])
 	}
 	return out
@@ -459,15 +473,14 @@ func readStrataStatusFile(path string) (StrataTuneProgress, string, bool) {
 	if eta, ok := firstFloat(doc, "eta_seconds", "eta_s", "remaining_seconds", "remaining_s"); ok && eta > 0 {
 		prog.ETASeconds = eta
 	}
-	if g, ok := firstFloat(doc, "best_gain_pct", "gain_pct"); ok {
-		prog.BestGainPct = &g
+	setFloatPtr := func(dst **float64, keys ...string) {
+		if v, ok := firstFloat(doc, keys...); ok {
+			*dst = &v
+		}
 	}
-	if b, ok := firstFloat(doc, "base_tok_s", "base_decode_tok_s"); ok {
-		prog.BaseTokS = &b
-	}
-	if bt, ok := firstFloat(doc, "best_tok_s", "best_decode_tok_s"); ok {
-		prog.BestTokS = &bt
-	}
+	setFloatPtr(&prog.BestGainPct, "best_gain_pct", "gain_pct")
+	setFloatPtr(&prog.BaseTokS, "base_tok_s", "base_decode_tok_s")
+	setFloatPtr(&prog.BestTokS, "best_tok_s", "best_decode_tok_s")
 	sigBytes, _ := json.Marshal(prog)
 	return prog, string(sigBytes), true
 }
