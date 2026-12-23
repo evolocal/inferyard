@@ -1017,7 +1017,6 @@ func modelCardPaginationBar(key string, page *int, totalPages, totalCount int) {
 func isEngineDownloadKind(k string) bool              { return core.IsEngineDownloadKind(k) }
 func downloadDisplayName(t core.DownloadTask) string  { return cmp.Or(t.DisplayName, t.OutName) }
 func downloadStateKind(state string) design.StateKind { return downloadStateKinds[state] }
-func measuredMDButtonWidth(l string) float32          { return mdlBtnW(mdlBO, mdlMD, l) }
 func formatDownloadBytes(v int64) string {
 	return pick(v >= 1<<30, mdlFmt("%.2f GiB", float64(v)/(1<<30)), pick(v >= 1<<20, mdlFmt("%.2f MiB", float64(v)/(1<<20)), pick(v >= 1<<10, mdlFmt("%.1f KiB", float64(v)/(1<<10)), mdlFmt("%d B", v))))
 }
@@ -1065,21 +1064,16 @@ func (s *viewState) downloadTaskCard(tk core.DownloadTask) {
 	mdlWhen(terminal(tk.State), func() { cStore.set(tk.TaskId, false) })
 	cancelling := !terminal(tk.State) && cStore.has(tk.TaskId)
 	bState, sMinW := pick(cancelling, "cancelling", tk.State), dotBadgeMinWidth(mdlDetailSz(), 2*g.Tight+2, stateLabelFor(loc, "downloading"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
-	disW, slotW := squareIconButtonSize(), max(measuredMDButtonWidth(tr("common.action.cancel_download")), squareIconButtonSize())
-	slotW = max(slotW, pick(tk.Kind != "engine_update", max(measuredMDButtonWidth(tr("downloads.action.resume")), measuredMDButtonWidth(tr("downloads.action.recreate")), downloadCompletionSlotWidth(tk.Kind))+g.Tight+disW, 0))
 	fromHF, hfOnly, _ := modelDownloadSourceState(tk)
 	directHF, name, pVal, pLbl := tk.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff, downloadDisplayName(tk), progressValue(tk.DownloadedBytes, tk.TotalBytes), tr("downloads.progress.download_label")
 	hint, prog := pick(tk.Kind != "engine" && tk.Kind != "engine_update", name+" "+tk.OutName, name), pick(!indet && tk.TotalBytes != nil, pVal, -1.0)
 	mdlCol(g.Tight, func() {
-		hWrap(g.Tight, func() {
-			renderDownloadIconAndDot("dl-dots-"+tk.TaskId, tk.Kind, hint, tk.Stage, tk.State, tk.State == "downloading", prog)
-			truncTextMiddle(name, ty.Caption, 700, c.FgPrimary, false).Style(mdlFullW)
+		downloadTaskHeaderRow("dl-hdr-"+tk.TaskId, downloadTaskStackWidth, func() {
+			downloadTaskLead("dl-dots-"+tk.TaskId, tk.Kind, hint, tk.Stage, tk.State, tk.State == "downloading", prog, name, ty.Caption)
 			smBadge(kind, mdlSN, badgeOutline)
 			mdlWhen(hfOnly, renderHuggingFaceOnlyBadge)
 			smBadge(stateLabel(bState), downloadStateKind(bState), badgeSoft).Style(sy.MinWidth(sMinW))
-			mdlGrow()
-			mdlEndRow(g.Tight, t.Control.MD, func() { s.downloadActions(tk, cancelling, cStore) }).Style(sy.MinWidth(slotW), mdlFullW)
-		}).Style(mdlMin0)
+		}, func() { s.downloadActions(tk, cancelling, cStore) })
 		mS := sy.Of(mdlTnum, mdlOneLine)
 		hRow(0, mdlDo(mdlFn(meta != "", func() { mdlIfTip(mdlTxt(meta, ty.ShellLabel, 400, c.FgSecondary, mS), meta, ty.ShellLabel) }))).Style(mdlMin0, sy.MinHeight(shellLabelLineHeight()))
 		mdlRev("dl-progress-"+tk.TaskId, tk.State == "downloading" && tk.TotalBytes != nil, func() { progressBar(pVal, pLbl).Style(sy.Height(4)) })

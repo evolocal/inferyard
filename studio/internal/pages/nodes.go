@@ -716,26 +716,23 @@ func (v *viewState) renderRemoteDownloadRow(node core.NodeSnapshot, dl core.Remo
 	ratio, dlP := pick(hasP, r0, 0.0), pick(hasP, r0, -1.0)
 	pTxt := formatDownloadBytes(dl.DownloadedBytes) + pick(dl.TotalBytes > 0, " / "+formatDownloadBytes(dl.TotalBytes), "") + pick(dlAct(dl.State) && dl.BytesPerSecond > 0, "  "+formatRate(dl.BytesPerSecond), "")
 	setIf(&pTxt, dl.TotalBytes <= 0 && dl.DownloadedBytes <= 0 && !terminal(dl.State), cmp.Or(downloadStageLabel(dl.Stage), pTxt))
-	srcL, failL, ti, at, cap, dirMir := remoteDownloadSourceLabel(dl.Source), tr("common.state.failed"), t.Space.Rel.Tight, t.Space.Rel.Atomic, t.Type.Caption, dl.Kind == "model" && (dl.Source == core.DownloadSourceHuggingFace || isHuggingFaceURL(dl.SourceURL)) && effectiveHFMirrorMode(v.settings) == hfMirrorBySetting
-	failW, progW, slotW, cOpt := dotBadgeMinWidth(currentTheme().Rem(.86), 2*ti+2, failL), tabularSampleWidth("999.99 MiB / 9.99 GiB  999.9 MiB/s", cap, 400), max(measuredMDButtonWidth(tr("common.action.cancel_download")), squareIconButtonSize()), destructiveOption{kind: destructiveCancelDownload, id: nid + ":" + id, label: tr("common.action.cancel_download"), confirmLabel: tr("downloads.action.cancel_confirm"), prompt: tr("downloads.action.cancel_prompt"), disabled: !node.Online || v.busy}
+	srcL, failL, ti, cap, dirMir := remoteDownloadSourceLabel(dl.Source), tr("common.state.failed"), t.Space.Rel.Tight, t.Type.Caption, dl.Kind == "model" && (dl.Source == core.DownloadSourceHuggingFace || isHuggingFaceURL(dl.SourceURL)) && effectiveHFMirrorMode(v.settings) == hfMirrorBySetting
+	failW, cOpt := dotBadgeMinWidth(currentTheme().Rem(.86), 2*ti+2, failL), destructiveOption{kind: destructiveCancelDownload, id: nid + ":" + id, label: tr("common.action.cancel_download"), confirmLabel: tr("downloads.action.cancel_confirm"), prompt: tr("downloads.action.cancel_prompt"), disabled: !node.Online || v.busy}
 	ndCol("remote-dl-row-"+id, ti, func() {
-		hWrap(ti, func() {
-			renderDownloadIconAndDot("remote-dl-dots-"+id, dl.Kind, dl.Title, dl.Stage, dl.State, node.Online && dlAct(dl.State), dlP)
-			truncTextMiddle(dl.Title, t.Type.Body, 700, t.Color.FgPrimary, false).Style(dlMaxW)
+		downloadTaskHeaderRow("remote-dl-hdr-"+id, downloadTaskStackWidth, func() {
+			downloadTaskLead("remote-dl-dots-"+id, dl.Kind, dl.Title, dl.Stage, dl.State, node.Online && dlAct(dl.State), dlP, dl.Title, t.Type.Body)
 			ndSoftIf(srcL != "", srcL, dlSN)
 			dlSoft(tr("nodes.lib.dl_direct_badge"), dlSI)
-			ndBox(func() { callIf(dl.State == "failed", func() { dlSoft(failL, dlSD).Style(s.MinWidth(failW)) }) }, s.MinWidth(failW), s.MinHeight(badgeRowMinHeight()), dlNoSh, s.Align(s.Start), s.Justify(s.Center)).Key("remote-dl-failed-slot-" + id)
-			ui.Box().Style(dlGrow)
-			ndBox(func() { ndTip(captionNum(pTxt).Style(dlMin0, dlSingle), pTxt, pTxt, cap, false) }, dlMaxW, s.MinWidth(progW), s.MinHeight(captionLineHeight()), s.Align(s.End), s.Justify(s.Center))
-			ndTipGrp(func() {
-				ndIf(dl.State == "failed", func() {
-					updEng := v.nodes.engineUpdateTargets[nid][id]
-					req, canR := v.nodeDownloadRetryRequest(node, dl)
-					goR, goU := func() { v.requestNodeDownloadWithTarget(node, req, updEng, nil) }, func() { callIf(updEng != "", func() { v.startRemoteEngineUpdateByName(node, updEng) }) }
-					ndOIB(remixicon.RefreshCw, tr("nodes.lib.dl_retry"), (updEng == "" && !canR) || !node.Online || v.busy, v.act(func() { ndIf(canR, goR, goU) }))
-				}, func() { v.destructiveAction(cOpt, func() { v.cancelRemoteDownload(node, id) }) })
-			}, dlNoSh, s.MinWidth(slotW), dlMaxW, s.MinHeight(t.Control.MD), s.Justify(s.End), s.Align(s.Center), s.Gap(at))
-		}).Style(dlMin0)
+			callIf(dl.State == "failed", func() { dlSoft(failL, dlSD).Style(s.MinWidth(failW)) })
+		}, func() {
+			ndBox(func() { ndTip(captionNum(pTxt).Style(dlMin0, dlSingle), pTxt, pTxt, cap, false) }, dlMaxW, dlNoSh, s.MinHeight(captionLineHeight()), s.Align(s.End), s.Justify(s.Center))
+			ndIf(dl.State == "failed", func() {
+				updEng := v.nodes.engineUpdateTargets[nid][id]
+				req, canR := v.nodeDownloadRetryRequest(node, dl)
+				goR, goU := func() { v.requestNodeDownloadWithTarget(node, req, updEng, nil) }, func() { callIf(updEng != "", func() { v.startRemoteEngineUpdateByName(node, updEng) }) }
+				ndOIB(remixicon.RefreshCw, tr("nodes.lib.dl_retry"), (updEng == "" && !canR) || !node.Online || v.busy, v.act(func() { ndIf(canR, goR, goU) }))
+			}, func() { v.destructiveAction(cOpt, func() { v.cancelRemoteDownload(node, id) }) })
+		})
 		dlRev("remote-dl-err-"+id, dl.State == "failed" && dl.Error != nil, func() {
 			errText, dCol := remoteDownloadErrorText(dl.Error, dirMir), stateCol(dlSD)
 			verticalFadeScroll("remote-dl-err-scroll-"+id, 160, tr("common.error.details"), func() { ui.Text(errText).Style(s.FontSize(cap), s.TextColor(dCol), dlMin0).Selectable() })
