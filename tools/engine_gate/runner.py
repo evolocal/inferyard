@@ -11,6 +11,7 @@ import tempfile
 import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 if __package__ in (None, ""):
@@ -328,7 +329,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     results: list[EngineRunResult] = []
     try:
         inferyard_bin = resolve_cached_binary(args.inferyard_bin, bin_work_dir, cache_dir, repo_root=REPO_ROOT)
-        load_driver_manifest(inferyard_bin)
+        live_drivers = load_driver_manifest(inferyard_bin)
+        plans = [replace(plan, driver=live_drivers.get(plan.family, plan.driver)) for plan in plans]
         opts = ContractOptions(
             inferyard_bin=inferyard_bin, cache_dir=cache_dir,
             skip_benchmark=bool(args.skip_benchmark), with_vlm=bool(args.with_vlm),

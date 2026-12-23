@@ -1626,6 +1626,52 @@ class TestAutoTuneStage(unittest.TestCase):
         self.assertEqual(promoted_rel.verification.attestations[0].stages["auto_tune"], STATUS_PASS)
         self.assertEqual(verify_manifest_upgrade(self.catalog, report.merged_catalog, now=now), [])
 
+    def test_runner_refreshes_plan_driver_from_live_cli_manifest(self) -> None:
+        import os
+        from unittest.mock import patch
+        from engine_gate import manifest as manifest_mod
+        from engine_gate import runner
+
+        drivers = [dict(row) for row in manifest_mod._FALLBACK_DRIVER_MANIFEST_RAW]
+        for row in drivers:
+            if row["id"] == "llama-cpp":
+                row.pop("supports_native_auto_tune", None)
+                break
+        prefix = (
+            "import sys\n"
+            "if sys.argv[1:] == ['engine', 'list', '--json']:\n"
+            f"    print({json.dumps(drivers)!r})\n"
+            "    sys.exit(0)\n"
+            "if sys.argv[1:2] == ['tune']:\n"
+            "    sys.exit('unknown command tune')\n"
+        )
+        prev_active = manifest_mod._ACTIVE_DRIVER_MANIFEST
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cli = _write_exec_script(root / "inferyard", prefix + _FAKE_TUNE_CLI_BODY)
+                _write_exec_script(root / "fake_server.py", _FAKE_SERVER_BODY)
+                model = root / "tiny.gguf"
+                model.write_bytes(b"GGUF")
+                summary = root / "summary.json"
+                with (
+                    patch.object(runner, "detect_host_capabilities", return_value=_host("linux", "amd64")),
+                    patch.dict(os.environ, {"INFERYARD_GATE_GGUF_MODEL": str(model)}),
+                ):
+                    rc = runner.main([
+                        "--inferyard-bin", str(cli),
+                        "--track", "llama-cpp-upstream",
+                        "--with-tune",
+                        "--cache-dir", str(root / "cache"),
+                        "--no-artifact-cache",
+                        "--summary-json", str(summary),
+                    ])
+                self.assertEqual(rc, EXIT_PASS)
+                doc = json.loads(summary.read_text(encoding="utf-8"))
+                self.assertEqual(doc["results"][0]["attestation"]["stages"]["auto_tune"], "SKIPPED")
+        finally:
+            manifest_mod._ACTIVE_DRIVER_MANIFEST = prev_active
+
 
 if __name__ == "__main__":
     unittest.main()
