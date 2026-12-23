@@ -316,6 +316,21 @@ func TestRemoteDownloadRowResponsiveLayout(t *testing.T) {
 		t2Assert(t, activeTxt.W >= 100 && activeTxt.X+activeTxt.W < cancelBtn.X, "remote active title crushed/overlapped: title=%+v btn=%+v", activeTxt, cancelBtn)
 	})
 
+	t.Run("full_window_880_with_sidebar", func(t *testing.T) {
+		s := seedHeadlessNodesState("models", false)
+		s.nodes.snapshots[1].Downloads = dls
+		tt := renderThemed(s.view, 880, 960)
+		settleFrames(tt)
+
+		activeTxt := requireTextNode(t, tt, activeTitle).Bounds
+		cancelBtn := requireRole(t, tt, ui.RoleButton, tr("common.action.cancel_download")).Bounds
+		retryBtn := requireRole(t, tt, ui.RoleButton, tr("nodes.lib.dl_retry")).Bounds
+
+		assertSameLine(t, "880px full-window remote active row", activeTxt, cancelBtn)
+		assertRightAligned(t, "880px full-window remote right edge", cancelBtn, retryBtn)
+		t2Assert(t, activeTxt.W >= 80 && activeTxt.X+activeTxt.W < cancelBtn.X, "880px full-window remote title invalid: title=%+v btn=%+v", activeTxt, cancelBtn)
+	})
+
 	t.Run("narrow_640", func(t *testing.T) {
 		s := readyState("models")
 		tt := renderThemed(func() { s.renderRemoteDownloadsCard(node, dls) }, 640, 720)

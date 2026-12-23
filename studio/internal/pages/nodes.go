@@ -725,7 +725,6 @@ func (v *viewState) renderRemoteDownloadRow(node core.NodeSnapshot, dl core.Remo
 			dlSoft(tr("nodes.lib.dl_direct_badge"), dlSI)
 			callIf(dl.State == "failed", func() { dlSoft(failL, dlSD).Style(s.MinWidth(failW)) })
 		}, func() {
-			ndBox(func() { ndTip(captionNum(pTxt).Style(dlMin0, dlSingle), pTxt, pTxt, cap, false) }, dlMaxW, dlNoSh, s.MinHeight(captionLineHeight()), s.Align(s.End), s.Justify(s.Center))
 			ndIf(dl.State == "failed", func() {
 				updEng := v.nodes.engineUpdateTargets[nid][id]
 				req, canR := v.nodeDownloadRetryRequest(node, dl)
@@ -733,6 +732,9 @@ func (v *viewState) renderRemoteDownloadRow(node core.NodeSnapshot, dl core.Remo
 				ndOIB(remixicon.RefreshCw, tr("nodes.lib.dl_retry"), (updEng == "" && !canR) || !node.Online || v.busy, v.act(func() { ndIf(canR, goR, goU) }))
 			}, func() { v.destructiveAction(cOpt, func() { v.cancelRemoteDownload(node, id) }) })
 		})
+		hRow(0, func() {
+			callIf(pTxt != "", func() { ndTip(captionNum(pTxt).Style(dlMin0, dlSingle), pTxt, pTxt, cap, false) })
+		}).Style(dlMin0, s.MinHeight(captionLineHeight()))
 		dlRev("remote-dl-err-"+id, dl.State == "failed" && dl.Error != nil, func() {
 			errText, sc := remoteDownloadErrorText(dl.Error, dirMir), design.StateScale(dlSD)
 			e, ok := lookupCatalogModelEntry(dl.SourceURL)
