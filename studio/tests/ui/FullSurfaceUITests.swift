@@ -30,6 +30,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         verifyOverviewServicesAndChat()
         verifyModelsAndEngines()
         verifyBenchmarksAndReports()
+        verifyOptimizeAutoTunePage()
         verifyLeaderboardSpaceFeedbackSettingsAndUpdate()
     }
 

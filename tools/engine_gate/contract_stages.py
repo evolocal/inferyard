@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
 import subprocess
@@ -21,7 +22,9 @@ from ._util import (
 )
 from .engines import DEFAULT_SERVED_MODEL, VLM_MODEL_SOURCE, EnginePlan, LaunchSpec, expected_mlx_versions
 from .manifest import get_driver_manifest
-from .models import STATUS_PASS, JsonData
+from .models import STATUS_FAIL, STATUS_PASS, JsonData, StageOutcome
+
+_VALID_AUTO_TUNE_OUTCOMES: frozenset[str] = frozenset({"tuned", "no_gain"})
 
 _MLX_JOINT_CHECK_PY = """
 import importlib.metadata as md, json
@@ -539,3 +542,287 @@ def run_mini_benchmark(
         bench_ops, cand_toml, inferyard_bin=inferyard_bin, server_pid=server_pid,
         base_url=base_url, iso_env=iso_env, timeout_s=timeout_s,
     )
+
+
+def expected_auto_tune_source(family: str) -> str:
+    """Return canonical auto-tune provenance source ID (e.g. 'llama-cpp' -> 'llama_cpp_auto')."""
+    return f"{family.strip().lower().replace('-', '_')}_auto"
+
+
+def _format_minutes_arg(minutes: float) -> str:
+    if not math.isfinite(minutes) or minutes <= 0:
+        raise ValueError(f"tune_minutes must be a positive finite number (got {minutes!r})")
+    formatted = f"{minutes:.6f}".rstrip("0").rstrip(".")
+    return formatted or "2"
+
+
+def _run_cli_process_group(
+    cmd: list[str], *, env: dict[str, str], timeout_s: float, cwd: Path | None = None
+) -> tuple[int, dict[str, JsonData], str]:
+    """Run a CLI command in an isolated process group so timeouts terminate child engine trees cleanly."""
+    creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if platform.system() == "Windows" else 0
+    proc = subprocess.Popen(
+        cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        start_new_session=(platform.system() != "Windows"), creationflags=creationflags,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        terminate_process_tree(proc, timeout_s=10.0)
+        try:
+            proc.communicate(timeout=2.0)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        raise TimeoutError(f"CLI command '{_summarize_cli_cmd(cmd)}' timed out after {timeout_s:.1f}s") from exc
+    except BaseException:
+        terminate_process_tree(proc, timeout_s=10.0)
+        raise
+    rc = 0 if proc.returncode is None else int(proc.returncode)
+    return rc, parse_json_stdout(stdout or ""), (stderr or stdout or "").strip()
+
+
+def build_auto_tune_commands(
+    plan: EnginePlan,
+    *,
+    inferyard_bin: Path,
+    executable: Path,
+    inst_path: Path | None,
+    engine_dir: Path,
+    model_path: Path,
+    work_dir: Path,
+    tune_minutes: float = 2.0,
+    boot_timeout_s: float = 180.0,
+    context_size: int = 2048,
+) -> tuple[list[str], list[str], Path]:
+    """Construct verified `inferyard tune <family>` plan and run commands plus output artifact path."""
+    minutes_str = _format_minutes_arg(tune_minutes)
+    driver = plan.driver or get_driver_manifest().get(plan.family)
+    uses_overlay_config = driver is not None and driver.requires_runtime_config
+    has_canonical_inst = (
+        inst_path is not None and inst_path.is_file() and inst_path.name.lower() == "installation.json"
+    )
+    out_path = work_dir / "auto-tune.json"
+
+    base: list[str] = [str(inferyard_bin), "tune", plan.family]
+    if uses_overlay_config:
+        engine_ref = inst_path if has_canonical_inst else engine_dir
+        base.extend(["--engine-dir", str(engine_ref)])
+    elif has_canonical_inst:
+        base.extend(["--installation", str(inst_path)])
+    else:
+        base.extend(["--engine", str(executable)])
+
+    base.extend(["--model", str(model_path)])
+    if not uses_overlay_config and plan.family == "splash":
+        if draft_raw := os.environ.get("INFERYARD_GATE_SPLASH_DRAFT_MODEL", "").strip():
+            draft_val = str(Path(draft_raw).expanduser()) if draft_raw.startswith("~") else draft_raw
+            base.extend(["--draft-model", draft_val])
+
+    base.extend([
+        "--context", str(max(1, int(context_size))),
+        "--mode", "quick",
+        "--goal", "speed",
+        "--use", "chat",
+        "--minutes", minutes_str,
+    ])
+    plan_cmd = [*base, "--plan", "--json"]
+    run_cmd = list(base)
+    if uses_overlay_config:
+        run_cmd.append("--no-quiet-check")
+    else:
+        boot_sec = max(30, min(600, int(round(boot_timeout_s))))
+        run_cmd.extend(["--boot-timeout", str(boot_sec)])
+    run_cmd.extend(["--out", str(out_path), "--json"])
+    return plan_cmd, run_cmd, out_path
+
+
+def run_auto_tune(
+    plan: EnginePlan,
+    *,
+    inferyard_bin: Path,
+    executable: Path,
+    inst_path: Path | None,
+    engine_dir: Path,
+    model_path: Path,
+    work_dir: Path,
+    iso_env: dict[str, str],
+    tune_minutes: float = 2.0,
+    boot_timeout_s: float = 180.0,
+    context_size: int = 2048,
+) -> StageOutcome:
+    """Execute opt-in `auto_tune` verification stage (--plan --json followed by bounded quick run)."""
+    driver = plan.driver or get_driver_manifest().get(plan.family)
+    if driver is None or not driver.supports_native_auto_tune:
+        return StageOutcome(
+            "auto_tune",
+            "SKIPPED",
+            0.0,
+            f"{plan.family} driver does not support native auto-tune",
+            {"supported": False},
+        )
+
+    t0 = time.perf_counter()
+    uses_overlay_config = driver.requires_runtime_config
+    plan_cmd, run_cmd, out_path = build_auto_tune_commands(
+        plan,
+        inferyard_bin=inferyard_bin,
+        executable=executable,
+        inst_path=inst_path,
+        engine_dir=engine_dir,
+        model_path=model_path,
+        work_dir=work_dir,
+        tune_minutes=tune_minutes,
+        boot_timeout_s=boot_timeout_s,
+        context_size=context_size,
+    )
+    tune_env = dict(iso_env)
+    if platform.system() == "Linux" and driver.update_strategy == "direct_binary":
+        bin_dir = str(executable.parent)
+        existing_ld = tune_env.get("LD_LIBRARY_PATH", "")
+        parts = [p for p in existing_ld.split(":") if p]
+        if bin_dir not in parts:
+            tune_env["LD_LIBRARY_PATH"] = f"{bin_dir}:{existing_ld}" if existing_ld else bin_dir
+
+    rc, plan_doc, err = _run_cli_process_group(plan_cmd, env=tune_env, timeout_s=60.0)
+    if rc != 0:
+        return StageOutcome("auto_tune", STATUS_FAIL, time.perf_counter() - t0, f"tune plan failed (exit {rc}): {err}")
+    if not plan_doc:
+        return StageOutcome("auto_tune", STATUS_FAIL, time.perf_counter() - t0, f"tune plan returned malformed JSON: {err}")
+
+    plan_status = str(plan_doc.get("status") or "").strip().lower()
+    plan_details = extract_details(plan_doc)
+    raw_plan = plan_details.get("plan")
+    plan_obj = raw_plan if isinstance(raw_plan, dict) else {}
+
+    if plan_status == "unsupported" or plan_obj.get("supported") is False:
+        reason = (
+            str(plan_obj.get("unsupported_reason") or "").strip()
+            or str(plan_obj.get("error_code") or "").strip()
+            or str(plan_details.get("reason") or "").strip()
+            or "auto-tune unsupported on this host/model"
+        )
+        return StageOutcome(
+            "auto_tune",
+            "SKIPPED",
+            time.perf_counter() - t0,
+            reason,
+            {"supported": False, "plan_status": plan_status or "unsupported"},
+        )
+
+    if plan_status != "planned" or plan_obj.get("supported") is not True:
+        return StageOutcome(
+            "auto_tune",
+            STATUS_FAIL,
+            time.perf_counter() - t0,
+            f"unexpected tune plan response (status={plan_status!r}, supported={plan_obj.get('supported')!r})",
+        )
+
+    run_timeout_s = float(max(180, int(math.ceil(tune_minutes * 60.0)) + 180))
+    rc, run_doc, err = _run_cli_process_group(run_cmd, env=tune_env, timeout_s=run_timeout_s)
+    if rc != 0:
+        return StageOutcome("auto_tune", STATUS_FAIL, time.perf_counter() - t0, f"tune run failed (exit {rc}): {err}")
+    if not run_doc:
+        return StageOutcome("auto_tune", STATUS_FAIL, time.perf_counter() - t0, f"tune run returned malformed JSON: {err}")
+
+    run_status = str(run_doc.get("status") or "").strip().lower()
+    if run_status not in _VALID_AUTO_TUNE_OUTCOMES:
+        return StageOutcome(
+            "auto_tune",
+            STATUS_FAIL,
+            time.perf_counter() - t0,
+            f"tune run returned invalid status {run_status!r} (expected one of {sorted(_VALID_AUTO_TUNE_OUTCOMES)})",
+        )
+
+    run_details = extract_details(run_doc)
+    raw_result = run_details.get("result")
+    result_obj = raw_result if isinstance(raw_result, dict) else {}
+    if "outcome" in result_obj:
+        stdout_outcome = str(result_obj.get("outcome") or "").strip().lower()
+        if stdout_outcome != run_status:
+            return StageOutcome(
+                "auto_tune",
+                STATUS_FAIL,
+                time.perf_counter() - t0,
+                f"tune stdout result.outcome {stdout_outcome!r} mismatches status {run_status!r}",
+            )
+
+    if not out_path.is_file():
+        return StageOutcome(
+            "auto_tune",
+            STATUS_FAIL,
+            time.perf_counter() - t0,
+            f"auto-tune artifact missing: {out_path.name}",
+        )
+    try:
+        artifact = json.loads(out_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return StageOutcome(
+            "auto_tune",
+            STATUS_FAIL,
+            time.perf_counter() - t0,
+            f"auto-tune artifact invalid JSON: {exc}",
+        )
+    if not isinstance(artifact, dict):
+        return StageOutcome(
+            "auto_tune",
+            STATUS_FAIL,
+            time.perf_counter() - t0,
+            "auto-tune artifact must contain a JSON object",
+        )
+
+    expected_source = expected_auto_tune_source(plan.family)
+    if uses_overlay_config:
+        prov = artifact.get("inferyard_tuning")
+        if not isinstance(prov, dict):
+            return StageOutcome(
+                "auto_tune",
+                STATUS_FAIL,
+                time.perf_counter() - t0,
+                "auto-tune artifact missing inferyard_tuning provenance object",
+            )
+        actual_source = str(prov.get("source") or "").strip()
+        if actual_source != expected_source:
+            return StageOutcome(
+                "auto_tune",
+                STATUS_FAIL,
+                time.perf_counter() - t0,
+                f"auto-tune provenance source mismatch: got {actual_source!r}, expected {expected_source!r}",
+            )
+    else:
+        art_outcome = str(artifact.get("outcome") or "").strip().lower()
+        if art_outcome not in _VALID_AUTO_TUNE_OUTCOMES or art_outcome != run_status:
+            return StageOutcome(
+                "auto_tune",
+                STATUS_FAIL,
+                time.perf_counter() - t0,
+                f"auto-tune artifact outcome {art_outcome!r} invalid or mismatches stdout status {run_status!r}",
+            )
+        art_engine = str(artifact.get("engine") or "").strip().lower()
+        if art_engine != plan.family:
+            return StageOutcome(
+                "auto_tune",
+                STATUS_FAIL,
+                time.perf_counter() - t0,
+                f"auto-tune artifact engine mismatch: got {art_engine!r}, expected {plan.family!r}",
+            )
+        actual_source = str(artifact.get("source") or "").strip()
+        if actual_source != expected_source:
+            return StageOutcome(
+                "auto_tune",
+                STATUS_FAIL,
+                time.perf_counter() - t0,
+                f"auto-tune provenance source mismatch: got {actual_source!r}, expected {expected_source!r}",
+            )
+
+    metrics: dict[str, JsonData] = {
+        "outcome": run_status,
+        "source": expected_source,
+        "artifact": out_path.name,
+    }
+    gain_pct = result_obj.get("gain_pct")
+    if isinstance(gain_pct, (int, float)) and not isinstance(gain_pct, bool):
+        metrics["gain_pct"] = round(float(gain_pct), 2)
+    detail = f"outcome={run_status} source={expected_source}"
+    if "gain_pct" in metrics:
+        detail += f" gain_pct={metrics['gain_pct']:+.2f}%"
+    return StageOutcome("auto_tune", STATUS_PASS, time.perf_counter() - t0, detail, metrics)

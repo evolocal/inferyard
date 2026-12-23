@@ -18,6 +18,7 @@ CLASS_ENGINE_CHECK_PARSE = "engine_check_or_version_parse"
 CLASS_CLI_OR_STARTUP = "cli_flag_or_startup_incompatible"
 CLASS_API_CONTRACT = "api_contract_or_metrics_changed"
 CLASS_BENCHMARK_VERIFY = "benchmark_or_verify_failed"
+CLASS_AUTO_TUNE = "auto_tune_failed"
 CLASS_UPSTREAM_CRASH = "upstream_runtime_crash"
 
 ACTION_RETRY_TRANSIENT = "RETRY_TRANSIENT"
@@ -130,6 +131,12 @@ _STAGE_EXTRA_FILES: dict[str, tuple[str, ...]] = {
     "start_health": ("internal/preparation/", "tools/engine_gate/contract_stages.py"),
     "inference": ("internal/adapters/", "tools/engine_gate/contract.py"),
     "mini_benchmark": ("internal/runtime/", "internal/evidence/", "tools/engine_gate/contract_stages.py"),
+    "auto_tune": (
+        "internal/tuning/",
+        "cmd/inferyard/tune_cli.go",
+        "cmd/inferyard/tune_strata.go",
+        "tools/engine_gate/contract_stages.py",
+    ),
 }
 
 
@@ -147,6 +154,7 @@ class FailureDiagnosis:
     suspect_files: tuple[str, ...]
     server_log_tail: str = ""
     candidate_toml: str = ""
+    auto_tune_json: str = ""
     repro_command: str = ""
     verify_command: str = ""
     diagnostic_dir: str = ""
@@ -171,6 +179,8 @@ class FailureDiagnosis:
             out["server_log_tail"] = self.server_log_tail
         if self.candidate_toml:
             out["candidate_toml"] = self.candidate_toml
+        if self.auto_tune_json:
+            out["auto_tune_json"] = self.auto_tune_json
         if self.diagnostic_dir:
             out["diagnostic_dir"] = self.diagnostic_dir
         return out
@@ -192,6 +202,7 @@ class FailureDiagnosis:
             suspect_files=files,
             server_log_tail=str(doc.get("server_log_tail") or ""),
             candidate_toml=str(doc.get("candidate_toml") or ""),
+            auto_tune_json=str(doc.get("auto_tune_json") or ""),
             repro_command=str(doc.get("repro_command") or ""),
             verify_command=str(doc.get("verify_command") or ""),
             diagnostic_dir=str(doc.get("diagnostic_dir") or ""),
@@ -239,6 +250,11 @@ def classify_failure(failed_stage: str, reason: str, server_log_tail: str = "") 
             return CLASS_CLI_OR_STARTUP, ACTION_AUTO_HEAL
         return CLASS_BENCHMARK_VERIFY, ACTION_AUTO_HEAL
 
+    if failed_stage == "auto_tune":
+        if any(h in hay for h in _CLI_FLAG_HINTS):
+            return CLASS_CLI_OR_STARTUP, ACTION_AUTO_HEAL
+        return CLASS_AUTO_TUNE, ACTION_AUTO_HEAL
+
     return CLASS_BENCHMARK_VERIFY, ACTION_AUTO_HEAL
 
 
@@ -279,13 +295,16 @@ def capture_failure_diagnostics(
     log_tail = _read_tail_redacted(log_path, max_lines=120)
     cand_path = work_dir / "bench-ops" / "candidate" / "candidate.toml"
     cand_text = _read_tail_redacted(cand_path, max_lines=160) if cand_path.is_file() else ""
+    auto_tune_path = work_dir / "auto-tune.json"
+    auto_tune_text = _read_tail_redacted(auto_tune_path, max_lines=200) if auto_tune_path.is_file() else ""
     clean_reason = redact_text(reason)
     fclass, action = classify_failure(failed_stage, clean_reason, log_tail)
     suspects = suspect_files_for(family, failed_stage)
     clean_manifest_hint = redact_text(manifest_hint)
+    tune_flag = " --with-tune" if failed_stage == "auto_tune" else ""
     repro = redact_text(
         f"mise exec -- python tools/engine_gate/runner.py --manifest {clean_manifest_hint} "
-        f"--track {track} --diagnostics-dir /tmp/engine-gate-diag"
+        f"--track {track}{tune_flag} --diagnostics-dir /tmp/engine-gate-diag"
     )
     verify = redact_text(f"mise run regress:fast && {repro}")
 
@@ -299,6 +318,8 @@ def capture_failure_diagnostics(
             (bundle_dir / "server.log").write_text(log_tail + "\n", encoding="utf-8")
         if cand_text:
             (bundle_dir / "candidate.toml").write_text(cand_text + "\n", encoding="utf-8")
+        if auto_tune_text:
+            (bundle_dir / "auto-tune.json").write_text(auto_tune_text + "\n", encoding="utf-8")
 
     diag = FailureDiagnosis(
         track=track,
@@ -313,6 +334,7 @@ def capture_failure_diagnostics(
         suspect_files=suspects,
         server_log_tail=log_tail,
         candidate_toml=cand_text,
+        auto_tune_json=auto_tune_text,
         repro_command=repro,
         verify_command=verify,
         diagnostic_dir=out_dir_str,

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import sys
 import tempfile
 import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 if __package__ in (None, ""):
@@ -200,7 +202,9 @@ def execute_plans_pipelined(
     stop_event = threading.Event()
     pipe_opts = ContractOptions(
         inferyard_bin=opts.inferyard_bin, cache_dir=opts.cache_dir,
-        skip_benchmark=opts.skip_benchmark, with_vlm=opts.with_vlm, keep_workdir=opts.keep_workdir,
+        skip_benchmark=opts.skip_benchmark, with_vlm=opts.with_vlm,
+        with_tune=opts.with_tune, tune_minutes=opts.tune_minutes,
+        keep_workdir=opts.keep_workdir,
         stage_artifacts=opts.stage_artifacts, gpu_lock=gpu_lock, diagnostics_dir=opts.diagnostics_dir,
         manifest_hint=opts.manifest_hint, retries=opts.retries,
         prepare_timeout_s=opts.prepare_timeout_s, health_timeout_s=opts.health_timeout_s,
@@ -228,6 +232,16 @@ def execute_plans_pipelined(
         return [res for fut in futures if (res := fut.result()) is not None]
 
 
+def _positive_float(raw: str) -> float:
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid float value: {raw!r}") from exc
+    if not math.isfinite(val) or val <= 0:
+        raise argparse.ArgumentTypeError(f"must be a positive finite number (got {raw!r})")
+    return val
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Run InferYard isolated engine integration gate tests.")
     p.add_argument("--list", action="store_true", help="List all tracks and host compatibility then exit")
@@ -250,6 +264,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--strict-hardware", action="store_true", help="Fail instead of exit 76 if no track is supported")
     p.add_argument("--skip-benchmark", action="store_true", help="Skip mini_benchmark stage (dev fast-test only)")
     p.add_argument("--with-vlm", action="store_true", help="Download tiny VLM model for real mlx-vlm inference")
+    p.add_argument("--with-tune", action="store_true", help="Run opt-in auto_tune verification stage after mini_benchmark")
+    p.add_argument("--tune-minutes", type=_positive_float, default=2.0, help="Bounded quick-tune budget in minutes for --with-tune (default 2.0)")
     p.add_argument("--os", dest="os_override", default=None, help="Override host OS for planning/--list")
     p.add_argument("--arch", dest="arch_override", default=None, help="Override host arch for planning/--list")
     return p
@@ -313,10 +329,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     results: list[EngineRunResult] = []
     try:
         inferyard_bin = resolve_cached_binary(args.inferyard_bin, bin_work_dir, cache_dir, repo_root=REPO_ROOT)
-        load_driver_manifest(inferyard_bin)
+        live_drivers = load_driver_manifest(inferyard_bin)
+        plans = [replace(plan, driver=live_drivers.get(plan.family, plan.driver)) for plan in plans]
         opts = ContractOptions(
             inferyard_bin=inferyard_bin, cache_dir=cache_dir,
             skip_benchmark=bool(args.skip_benchmark), with_vlm=bool(args.with_vlm),
+            with_tune=bool(args.with_tune), tune_minutes=float(args.tune_minutes),
             stage_artifacts=not bool(args.no_artifact_cache),
             diagnostics_dir=args.diagnostics_dir.resolve() if args.diagnostics_dir is not None else None,
             manifest_hint=_display_manifest_path(manifest_path), retries=max(0, int(args.retries)),

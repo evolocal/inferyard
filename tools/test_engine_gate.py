@@ -33,6 +33,7 @@ from engine_gate.contract_stages import _prepare_vlm_launch, _verify_vlm_apc
 from engine_gate.discover import discover_candidates
 from engine_gate.discover import main as discover_main
 from engine_gate.engines import (
+    EnginePlan,
     LaunchSpec,
     build_launch_spec,
     build_prepare_command,
@@ -58,6 +59,7 @@ from engine_gate.models import (
     HostCapabilities,
     JsonData,
     ReleaseSpec,
+    StageOutcome,
     VerificationSpec,
     VerifiedCatalog,
 )
@@ -1012,6 +1014,663 @@ class TestSplashIntegration(unittest.TestCase):
         report = evaluate_promotion(self.catalog, cand_cat, [att], now=now)
         self.assertEqual([p.track for p in report.promoted], ["splash"])
         self.assertEqual(verify_manifest_upgrade(self.catalog, report.merged_catalog, now=now), [])
+
+
+_FAKE_TUNE_CLI_BODY = """
+import json, pathlib, shutil, socket, sys
+
+args = sys.argv[1:]
+here = pathlib.Path(__file__).parent
+ctrl_path = here / "tune_control.json"
+ctrl = json.loads(ctrl_path.read_text(encoding="utf-8")) if ctrl_path.is_file() else {}
+events_path = here / "tune_events.jsonl"
+
+def flag(n):
+    return args[args.index(n) + 1] if n in args else ""
+
+def emit(d):
+    print(json.dumps(d))
+
+def log_event(ev):
+    with events_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(ev) + "\\n")
+
+if args[:2] == ["engine", "prepare"]:
+    out = pathlib.Path(flag("--out"))
+    out.mkdir(parents=True, exist_ok=True)
+    srv = out / "llama-server"
+    shutil.copy2(here / "fake_server.py", srv)
+    srv.chmod(0o755)
+    emit({"status": "prepared", "details": {"engine": str(srv)}})
+elif args[:2] == ["engine", "prepare-venv"]:
+    out = pathlib.Path(flag("--out"))
+    py_dir = out / "venv" / "bin"
+    py_dir.mkdir(parents=True, exist_ok=True)
+    srv = py_dir / "python3"
+    shutil.copy2(here / "fake_server.py", srv)
+    srv.chmod(0o755)
+    inst = out / "installation.json"
+    inst.write_text(json.dumps({"family": flag("--family"), "executable": str(srv), "working_directory": str(out)}), encoding="utf-8")
+    emit({"status": "prepared", "details": {"engine": str(srv), "installation_path": str(inst)}})
+elif args[:2] == ["engine", "check"]:
+    emit({"status": "checked", "details": {"eligible": True}})
+elif args[:2] == ["engine", "init-installation"]:
+    out = pathlib.Path(flag("--out"))
+    out.write_text(json.dumps({"family": flag("--family"), "executable": flag("--executable")}), encoding="utf-8")
+    emit({"status": "prepared", "details": {"installation_path": str(out)}})
+elif args[:1] == ["init"]:
+    b = pathlib.Path(flag("--out")) / "bundles"
+    b.mkdir(parents=True, exist_ok=True)
+    (b / "zh-svg-pelican.json").write_text("{}", encoding="utf-8")
+    emit({"status": "prepared"})
+elif args[:2] == ["config", "create"]:
+    out = pathlib.Path(flag("--out"))
+    out.mkdir(parents=True, exist_ok=True)
+    inst_p = flag("--installation")
+    port_v = flag("--port") or "18080"
+    (here / "stage2_port.txt").write_text(port_v, encoding="utf-8")
+    toml_txt = (
+        f'[conditions]\\n[engine]\\ninstallation_path = {json.dumps(inst_p)}\\n'
+        f'served_model = "smollm2-gate"\\nstartup_args = ["--port", {json.dumps(port_v)}]\\n'
+    )
+    (out / "candidate.toml").write_text(toml_txt, encoding="utf-8")
+    emit({"status": "prepared"})
+elif args[:2] == ["config", "bind"]:
+    out = pathlib.Path(flag("--out"))
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "config.toml").write_text("bound = true\\n", encoding="utf-8")
+    emit({"status": "prepared"})
+elif args[:1] == ["run"]:
+    ev = pathlib.Path(flag("--config")).parent / "evidence"
+    ev.mkdir(parents=True, exist_ok=True)
+    emit({"status": "finished", "completeness": "complete", "evidence_dir": str(ev)})
+elif args[:1] == ["verify"]:
+    emit({"status": "verified", "completeness": "complete"})
+elif args[:1] == ["tune"]:
+    fam = args[1] if len(args) > 1 else ""
+    is_plan = "--plan" in args
+    port_open_at_tune = None
+    port_file = here / "stage2_port.txt"
+    if port_file.is_file():
+        stage2_port = int(port_file.read_text(encoding="utf-8").strip())
+        try:
+            with socket.create_connection(("127.0.0.1", stage2_port), timeout=0.2):
+                port_open_at_tune = True
+        except OSError:
+            port_open_at_tune = False
+    log_event({"phase": "plan" if is_plan else "run", "family": fam, "args": args, "stage2_port_open": port_open_at_tune})
+    mode = ctrl.get("mode", "tuned")
+    source_id = ctrl.get("source", f"{fam.replace('-', '_')}_auto")
+
+    if is_plan:
+        if mode == "plan_exit_error":
+            print("plan exploded", file=sys.stderr)
+            sys.exit(4)
+        if mode == "plan_bad_json":
+            print("not-json-output")
+            sys.exit(0)
+        if mode == "plan_unsupported":
+            emit({
+                "command": f"tune {fam}",
+                "status": "unsupported",
+                "completeness": "complete",
+                "details": {
+                    "engine": fam,
+                    "plan": {"supported": False, "unsupported_reason": "model needs no tuning on this host"},
+                },
+            })
+            sys.exit(0)
+        emit({
+            "command": f"tune {fam}",
+            "status": "planned",
+            "completeness": "complete",
+            "details": {
+                "engine": fam,
+                "plan": {"supported": True, "mode": "quick", "goal": "speed", "use": "chat", "try": [{"name": "flash_attn_on"}]},
+            },
+        })
+        sys.exit(0)
+
+    if mode == "run_exit_error":
+        print("all arms failed: /Users/alice/secret token=ghp_1234567890abcdef", file=sys.stderr)
+        sys.exit(4)
+
+    out_file = pathlib.Path(flag("--out")) if "--out" in args else None
+    outcome = "no_gain" if mode == "no_gain" else "tuned"
+    if out_file is not None:
+        if mode == "missing_artifact":
+            pass
+        elif mode == "corrupt_artifact":
+            out_file.write_text("{corrupt json", encoding="utf-8")
+        elif mode == "bad_source":
+            out_file.write_text(json.dumps({
+                "schema_version": 1,
+                "engine": fam,
+                "source": "manual",
+                "outcome": outcome,
+                "model_path": "/Users/alice/private/model.gguf",
+            }), encoding="utf-8")
+        elif fam == "strata":
+            prov = {"source": source_id, "mode": "quick", "goal": "speed", "use": "chat"}
+            doc = {"model_name": "Qwen4-35B", "args": ["--kv-grow"]}
+            if mode != "missing_strata_prov":
+                doc["inferyard_tuning"] = prov
+            out_file.write_text(json.dumps(doc), encoding="utf-8")
+        else:
+            out_file.write_text(json.dumps({
+                "schema_version": 1,
+                "engine": fam,
+                "source": source_id,
+                "outcome": outcome,
+                "cli_args": ["-fa", "on"] if outcome == "tuned" else [],
+                "overlay": {"source": source_id},
+                "result": {"outcome": outcome, "supported": True},
+            }), encoding="utf-8")
+
+    emit({
+        "command": f"tune {fam}",
+        "status": outcome,
+        "completeness": "complete",
+        "details": {
+            "engine": fam,
+            "result": {"outcome": outcome, "supported": True, "gain_pct": 12.5 if outcome == "tuned" else 0.0},
+            "overlay": {"source": source_id},
+        },
+    })
+else:
+    sys.exit(2)
+"""
+
+
+class TestAutoTuneStage(unittest.TestCase):
+    def setUp(self) -> None:
+        self.catalog = load_catalog(DEFAULT_MANIFEST_PATH)
+
+    def test_driver_manifest_supports_native_auto_tune_fallback_and_cli_parsing(self) -> None:
+        from engine_gate.manifest import get_driver_manifest, load_driver_manifest
+
+        self.assertEqual(
+            REQUIRED_STAGES,
+            ("prepare", "start_health", "inference", "mini_benchmark", "teardown"),
+        )
+        manifest = get_driver_manifest()
+        for fam in ("strata", "splash", "llama-cpp", "mlx-lm", "vllm"):
+            self.assertTrue(manifest[fam].supports_native_auto_tune, f"{fam} must support native auto-tune")
+        for fam in ("omlx", "polystrata", "ninfer"):
+            self.assertFalse(manifest[fam].supports_native_auto_tune, f"{fam} must not support native auto-tune")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_list_cli = _write_exec_script(
+                Path(tmp) / "fake_list_cli.py",
+                """
+                import json, sys
+                if sys.argv[1:4] == ["engine", "list", "--json"]:
+                    print(json.dumps([
+                        {"id": "llama-cpp", "display_name": "llama.cpp", "supports_native_auto_tune": True},
+                        {"id": "omlx", "display_name": "oMLX"},
+                    ]))
+                    sys.exit(0)
+                sys.exit(2)
+                """,
+            )
+            loaded = load_driver_manifest(fake_list_cli, strict=True, activate=False)
+            self.assertTrue(loaded["llama-cpp"].supports_native_auto_tune)
+            self.assertFalse(loaded["omlx"].supports_native_auto_tune)
+
+    def test_auto_tune_command_construction_for_all_five_families(self) -> None:
+        from unittest.mock import patch
+        from engine_gate.contract_stages import build_auto_tune_commands, expected_auto_tune_source
+
+        mac_host = _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=4)
+        mac_plans, _ = plan_track_runs(self.catalog, mac_host)
+        by_family = {p.family: p for p in mac_plans}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cli_bin = root / "inferyard"
+            work_dir = root / "work"
+            work_dir.mkdir()
+            eng_dir = root / "engine"
+            eng_dir.mkdir()
+            inst_canonical = eng_dir / "installation.json"
+            inst_canonical.write_text("{}", encoding="utf-8")
+            inst_gate = work_dir / "gate-installation.json"
+            inst_gate.write_text("{}", encoding="utf-8")
+
+            # 1) llama-cpp with non-canonical gate-installation.json -> uses --engine <llama-server>
+            llama_bin = eng_dir / "llama-server"
+            llama_plan_cmd, llama_run_cmd, llama_out = build_auto_tune_commands(
+                by_family["llama-cpp"], inferyard_bin=cli_bin, executable=llama_bin,
+                inst_path=inst_gate, engine_dir=eng_dir, model_path=root / "m.gguf",
+                work_dir=work_dir, tune_minutes=1.5, boot_timeout_s=120.0,
+            )
+            self.assertEqual(llama_out, work_dir / "auto-tune.json")
+            self.assertEqual(llama_plan_cmd[:5], [str(cli_bin), "tune", "llama-cpp", "--engine", str(llama_bin)])
+            self.assertNotIn("--installation", llama_plan_cmd)
+            self.assertEqual(llama_plan_cmd[-2:], ["--plan", "--json"])
+            self.assertIn("--minutes", llama_run_cmd)
+            self.assertEqual(llama_run_cmd[llama_run_cmd.index("--minutes") + 1], "1.5")
+            self.assertEqual(llama_run_cmd[llama_run_cmd.index("--boot-timeout") + 1], "120")
+            self.assertEqual(llama_run_cmd[llama_run_cmd.index("--out") + 1], str(llama_out))
+            self.assertEqual(expected_auto_tune_source("llama-cpp"), "llama_cpp_auto")
+
+            # 2) splash with canonical installation.json + optional INFERYARD_GATE_SPLASH_DRAFT_MODEL
+            draft_path = str(root / "draft.gguf")
+            with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_DRAFT_MODEL": draft_path}, clear=False):
+                sp_plan, sp_run, _ = build_auto_tune_commands(
+                    by_family["splash"], inferyard_bin=cli_bin, executable=eng_dir / "splash",
+                    inst_path=inst_canonical, engine_dir=eng_dir, model_path=root / "qwen.gguf",
+                    work_dir=work_dir, tune_minutes=2.0,
+                )
+            self.assertEqual(sp_plan[:5], [str(cli_bin), "tune", "splash", "--installation", str(inst_canonical)])
+            self.assertEqual(sp_plan[sp_plan.index("--draft-model") + 1], draft_path)
+            self.assertEqual(sp_run[sp_run.index("--draft-model") + 1], draft_path)
+            self.assertEqual(expected_auto_tune_source("splash"), "splash_auto")
+
+            # 3) mlx-lm & vllm with canonical installation.json -> --installation
+            for fam, want_src in (("mlx-lm", "mlx_lm_auto"), ("vllm", "vllm_auto")):
+                p_cmd, r_cmd, _ = build_auto_tune_commands(
+                    by_family[fam], inferyard_bin=cli_bin, executable=eng_dir / "venv" / "bin" / "python3",
+                    inst_path=inst_canonical, engine_dir=eng_dir, model_path=root / "hf-dir",
+                    work_dir=work_dir, tune_minutes=2.0,
+                )
+                self.assertEqual(p_cmd[:5], [str(cli_bin), "tune", fam, "--installation", str(inst_canonical)])
+                self.assertIn("--boot-timeout", r_cmd)
+                self.assertEqual(expected_auto_tune_source(fam), want_src)
+
+            # 4) strata uses --engine-dir (never --installation/--engine/--boot-timeout) and --no-quiet-check on run
+            st_plan, st_run, _ = build_auto_tune_commands(
+                by_family["strata"], inferyard_bin=cli_bin, executable=eng_dir / ".venv" / "bin" / "python",
+                inst_path=inst_canonical, engine_dir=eng_dir, model_path=root / "strata-qwen.json",
+                work_dir=work_dir, tune_minutes=2.0,
+            )
+            self.assertEqual(st_plan[:5], [str(cli_bin), "tune", "strata", "--engine-dir", str(inst_canonical)])
+            for forbidden in ("--installation", "--engine", "--boot-timeout"):
+                self.assertNotIn(forbidden, st_plan)
+                self.assertNotIn(forbidden, st_run)
+            self.assertNotIn("--no-quiet-check", st_plan)
+            self.assertIn("--no-quiet-check", st_run)
+            self.assertEqual(st_run[st_run.index("--out") + 1], str(work_dir / "auto-tune.json"))
+            self.assertEqual(expected_auto_tune_source("strata"), "strata_auto")
+
+            # Strata falls back to engine_dir when inst_path is not canonical installation.json
+            st_plan_fb, _, _ = build_auto_tune_commands(
+                by_family["strata"], inferyard_bin=cli_bin, executable=eng_dir / ".venv" / "bin" / "python",
+                inst_path=inst_gate, engine_dir=eng_dir, model_path=root / "strata-qwen.json",
+                work_dir=work_dir, tune_minutes=2.0,
+            )
+            self.assertEqual(st_plan_fb[:5], [str(cli_bin), "tune", "strata", "--engine-dir", str(eng_dir)])
+
+    def test_auto_tune_contract_pass_fail_skip_ordering_and_lock_hygiene(self) -> None:
+        from unittest.mock import patch
+        from engine_gate import contract as contract_mod
+        from engine_gate.diagnose import CLASS_AUTO_TUNE, CLASS_INFRA_TRANSIENT
+        from engine_gate.models import EngineRunResult
+
+        host = _host("linux", "amd64")
+        plan = plan_track_runs(self.catalog, host, tracks=("llama-cpp-upstream",))[0][0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_exec_script(root / "fake_server.py", _FAKE_SERVER_BODY)
+            fake_cli = _write_exec_script(root / "fake_inferyard.py", _FAKE_TUNE_CLI_BODY)
+            fake_model = root / "tiny.gguf"
+            fake_model.write_bytes(b"GGUF")
+            ctrl_path = root / "tune_control.json"
+            events_path = root / "tune_events.jsonl"
+            diag_dir = root / "diagnostics"
+
+            def _run_case(mode: str, *, gpu_lock: threading.Lock | None = None) -> tuple[EngineRunResult, list[dict[str, JsonData]]]:
+                ctrl_path.write_text(json.dumps({"mode": mode}), encoding="utf-8")
+                events_path.unlink(missing_ok=True)
+                (root / "stage2_port.txt").unlink(missing_ok=True)
+                opts = ContractOptions(
+                    inferyard_bin=fake_cli,
+                    cache_dir=root / "cache",
+                    with_tune=True,
+                    tune_minutes=0.5,
+                    gpu_lock=gpu_lock,
+                    diagnostics_dir=diag_dir,
+                    health_timeout_s=15.0,
+                    inference_timeout_s=15.0,
+                    stage_artifacts=False,
+                )
+                res = run_engine_contract(
+                    self.catalog, plan, host, opts,
+                    model_resolver=lambda _p, _c, _b, _e: fake_model,
+                )
+                evs = (
+                    [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+                    if events_path.is_file()
+                    else []
+                )
+                return res, evs
+
+            # 1) PASS on `tuned` + proof Stage 2 server stopped BEFORE tune ran + gpu_lock held + teardown ONCE
+            lock = threading.Lock()
+            lock_held_during_tune: list[bool] = []
+            orig_run_auto_tune = contract_mod.run_auto_tune
+
+            def _spy_run_auto_tune(
+                plan_arg: EnginePlan,
+                *,
+                inferyard_bin: Path,
+                executable: Path,
+                inst_path: Path | None,
+                engine_dir: Path,
+                model_path: Path,
+                work_dir: Path,
+                iso_env: dict[str, str],
+                tune_minutes: float = 2.0,
+                boot_timeout_s: float = 180.0,
+                context_size: int = 2048,
+            ) -> StageOutcome:
+                lock_held_during_tune.append(lock.locked())
+                return orig_run_auto_tune(
+                    plan_arg,
+                    inferyard_bin=inferyard_bin,
+                    executable=executable,
+                    inst_path=inst_path,
+                    engine_dir=engine_dir,
+                    model_path=model_path,
+                    work_dir=work_dir,
+                    iso_env=iso_env,
+                    tune_minutes=tune_minutes,
+                    boot_timeout_s=boot_timeout_s,
+                    context_size=context_size,
+                )
+
+            with patch.object(contract_mod, "run_auto_tune", side_effect=_spy_run_auto_tune):
+                res_tuned, evs_tuned = _run_case("tuned", gpu_lock=lock)
+            self.assertEqual(lock_held_during_tune, [True])
+            self.assertFalse(lock.locked())
+            self.assertEqual(res_tuned.status, STATUS_PASS, res_tuned.reason)
+            assert res_tuned.attestation is not None
+            self.assertEqual(res_tuned.attestation.stages["auto_tune"], STATUS_PASS)
+            stage_names = [s.stage for s in res_tuned.stages]
+            self.assertEqual(stage_names.count("teardown"), 1)
+            self.assertLess(stage_names.index("teardown"), stage_names.index("auto_tune"))
+            self.assertEqual([e["phase"] for e in evs_tuned], ["plan", "run"])
+            self.assertTrue(all(e["stage2_port_open"] is False for e in evs_tuned))
+
+            # 2) PASS on `no_gain`
+            res_nogain, _ = _run_case("no_gain")
+            self.assertEqual(res_nogain.status, STATUS_PASS, res_nogain.reason)
+            assert res_nogain.attestation is not None
+            self.assertEqual(res_nogain.attestation.stages["auto_tune"], STATUS_PASS)
+            self.assertEqual([s.stage for s in res_nogain.stages].count("teardown"), 1)
+
+            # 3) SKIPPED when --plan --json reports supported: false (run never called, track still passes)
+            res_unsup, evs_unsup = _run_case("plan_unsupported")
+            self.assertEqual(res_unsup.status, STATUS_PASS, res_unsup.reason)
+            assert res_unsup.attestation is not None
+            self.assertEqual(res_unsup.attestation.stages["auto_tune"], "SKIPPED")
+            self.assertEqual([e["phase"] for e in evs_unsup], ["plan"])
+            self.assertEqual([s.stage for s in res_unsup.stages].count("teardown"), 1)
+
+            # 4) FAIL cases: non-zero exit, missing artifact, corrupt artifact, mismatched provenance source
+            for bad_mode, expected_substr in (
+                ("plan_exit_error", "tune plan failed"),
+                ("plan_bad_json", "malformed JSON"),
+                ("run_exit_error", "tune run failed"),
+                ("missing_artifact", "artifact missing"),
+                ("corrupt_artifact", "invalid JSON"),
+                ("bad_source", "provenance source mismatch"),
+            ):
+                res_bad, _ = _run_case(bad_mode, gpu_lock=lock)
+                self.assertFalse(lock.locked())
+                self.assertEqual(res_bad.status, STATUS_FAIL, f"expected FAIL for {bad_mode}")
+                self.assertEqual(res_bad.exit_code, EXIT_FAIL)
+                assert res_bad.attestation is not None
+                self.assertEqual(res_bad.attestation.stages["auto_tune"], STATUS_FAIL)
+                self.assertEqual(res_bad.attestation.stages["teardown"], STATUS_PASS)
+                self.assertEqual([s.stage for s in res_bad.stages].count("teardown"), 1)
+                self.assertIn(expected_substr, res_bad.reason)
+                assert res_bad.diagnosis is not None
+                self.assertEqual(res_bad.diagnosis["failed_stage"], "auto_tune")
+                self.assertEqual(res_bad.diagnosis["failure_class"], CLASS_AUTO_TUNE)
+                self.assertIn("--with-tune", str(res_bad.diagnosis["repro_command"]))
+
+            # On bad_source (last case above), diagnostics captured redacted auto-tune.json!
+            saved_tune = diag_dir / "llama-cpp-upstream__linux_amd64_cpu" / "auto-tune.json"
+            self.assertTrue(saved_tune.is_file())
+            saved_tune_text = saved_tune.read_text(encoding="utf-8")
+            self.assertIn('"source": "manual"', saved_tune_text)
+            self.assertNotIn("alice", saved_tune_text)
+
+            # 5) Exception raised by run_auto_tune -> still records teardown ONCE and releases gpu_lock
+            with patch.object(contract_mod, "run_auto_tune", side_effect=TimeoutError("CLI command 'inferyard tune llama-cpp' timed out after 300.0s")):
+                res_exc, _ = _run_case("tuned", gpu_lock=lock)
+            self.assertFalse(lock.locked())
+            self.assertEqual(res_exc.status, STATUS_FAIL)
+            assert res_exc.attestation is not None
+            self.assertEqual(res_exc.attestation.stages["auto_tune"], STATUS_FAIL)
+            self.assertEqual([s.stage for s in res_exc.stages].count("teardown"), 1)
+            assert res_exc.diagnosis is not None
+            self.assertEqual(res_exc.diagnosis["failure_class"], CLASS_INFRA_TRANSIENT)
+
+            # 6) Stage 3 failure with with_tune=True -> auto_tune MUST NOT run, teardown recorded ONCE
+            events_path.unlink(missing_ok=True)
+            res_inf_fail = run_engine_contract(
+                self.catalog, plan, host,
+                ContractOptions(inferyard_bin=fake_cli, cache_dir=root / "cache", with_tune=True, gpu_lock=lock, health_timeout_s=15.0, inference_timeout_s=15.0, stage_artifacts=False),
+                model_resolver=lambda _p, _c, _b, _e: fake_model,
+                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {"FAKE_FAIL_CHAT": "1"}, "smollm2-gate", mdl),
+            )
+            self.assertFalse(lock.locked())
+            self.assertEqual(res_inf_fail.status, STATUS_FAIL)
+            assert res_inf_fail.attestation is not None
+            self.assertNotIn("auto_tune", res_inf_fail.attestation.stages)
+            self.assertEqual([s.stage for s in res_inf_fail.stages].count("teardown"), 1)
+            self.assertFalse(events_path.exists())
+
+    def test_auto_tune_skipped_for_unsupported_driver_and_strata_overlay_validation(self) -> None:
+        from engine_gate.contract_stages import run_auto_tune
+
+        mac_host = _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=4)
+        omlx_plan = plan_track_runs(self.catalog, mac_host, tracks=("omlx",))[0][0]
+        strata_plan = plan_track_runs(self.catalog, mac_host, tracks=("strata",))[0][0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_exec_script(root / "fake_server.py", _FAKE_SERVER_BODY)
+            fake_cli = _write_exec_script(root / "fake_inferyard.py", _FAKE_TUNE_CLI_BODY)
+            model_dir = root / "mlx-model"
+            model_dir.mkdir()
+            events_path = root / "tune_events.jsonl"
+            ctrl_path = root / "tune_control.json"
+
+            # omlx has supports_native_auto_tune=False -> SKIPPED without ever calling `inferyard tune`
+            opts = ContractOptions(
+                inferyard_bin=fake_cli, cache_dir=root / "cache",
+                skip_benchmark=True, with_tune=True, health_timeout_s=15.0, inference_timeout_s=15.0,
+                stage_artifacts=False,
+            )
+            res_omlx = run_engine_contract(
+                self.catalog, omlx_plan, mac_host, opts,
+                model_resolver=lambda _p, _c, _b, _e: model_dir,
+                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec(
+                    (sys.executable, str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl,
+                ),
+            )
+            self.assertEqual(res_omlx.status, STATUS_PASS, res_omlx.reason)
+            assert res_omlx.attestation is not None
+            self.assertEqual(res_omlx.attestation.stages["auto_tune"], "SKIPPED")
+            self.assertEqual([s.stage for s in res_omlx.stages].count("teardown"), 1)
+            self.assertFalse(events_path.exists())
+
+            # Strata overlay config artifact validation: inferyard_tuning.source == "strata_auto"
+            eng_dir = root / "strata-eng"
+            eng_dir.mkdir()
+            inst_file = eng_dir / "installation.json"
+            inst_file.write_text("{}", encoding="utf-8")
+            work_dir = root / "strata-work"
+            work_dir.mkdir()
+            cfg_file = root / "strata-qwen.json"
+            cfg_file.write_text("{}", encoding="utf-8")
+
+            ctrl_path.write_text(json.dumps({"mode": "tuned", "source": "strata_auto"}), encoding="utf-8")
+            ok_out = run_auto_tune(
+                strata_plan, inferyard_bin=fake_cli, executable=eng_dir / "python",
+                inst_path=inst_file, engine_dir=eng_dir, model_path=cfg_file,
+                work_dir=work_dir, iso_env={"PATH": "/usr/bin"}, tune_minutes=1.0,
+            )
+            self.assertEqual(ok_out.status, STATUS_PASS, ok_out.detail)
+            self.assertEqual(ok_out.metrics.get("source"), "strata_auto")
+
+            ctrl_path.write_text(json.dumps({"mode": "tuned", "source": "wrong_auto"}), encoding="utf-8")
+            bad_src_out = run_auto_tune(
+                strata_plan, inferyard_bin=fake_cli, executable=eng_dir / "python",
+                inst_path=inst_file, engine_dir=eng_dir, model_path=cfg_file,
+                work_dir=work_dir, iso_env={"PATH": "/usr/bin"}, tune_minutes=1.0,
+            )
+            self.assertEqual(bad_src_out.status, STATUS_FAIL)
+            self.assertIn("provenance source mismatch", bad_src_out.detail)
+
+            ctrl_path.write_text(json.dumps({"mode": "missing_strata_prov"}), encoding="utf-8")
+            missing_prov_out = run_auto_tune(
+                strata_plan, inferyard_bin=fake_cli, executable=eng_dir / "python",
+                inst_path=inst_file, engine_dir=eng_dir, model_path=cfg_file,
+                work_dir=work_dir, iso_env={"PATH": "/usr/bin"}, tune_minutes=1.0,
+            )
+            self.assertEqual(missing_prov_out.status, STATUS_FAIL)
+            self.assertIn("inferyard_tuning", missing_prov_out.detail)
+
+    def test_runner_cli_flags_pipelined_forwarding_diagnose_and_promote_compat(self) -> None:
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from engine_gate import runner
+        from engine_gate.diagnose import (
+            ACTION_AUTO_HEAL,
+            ACTION_RETRY_TRANSIENT,
+            CLASS_AUTO_TUNE,
+            CLASS_CLI_OR_STARTUP,
+            CLASS_INFRA_TRANSIENT,
+            classify_failure,
+            suspect_files_for,
+        )
+        from engine_gate.models import EngineRunResult
+
+        # 1) runner CLI flag parsing + non-positive --tune-minutes rejection
+        parser = runner.build_parser()
+        parsed = parser.parse_args(["--with-tune", "--tune-minutes", "1.5"])
+        self.assertTrue(parsed.with_tune)
+        self.assertAlmostEqual(parsed.tune_minutes, 1.5)
+        for bad_val in ("0", "-1", "-0.25", "nan", "inf"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args(["--tune-minutes", bad_val])
+
+        # 2) execute_plans_pipelined forwards with_tune and tune_minutes across parallel workers
+        host = _host("linux", "amd64")
+        plans, _ = plan_track_runs(self.catalog, host, tracks=("llama-cpp-upstream", "llama-cpp-prism"))
+        seen_opts: list[tuple[bool, float]] = []
+
+        def fake_contract(_cat: VerifiedCatalog, plan: EnginePlan, _host: HostCapabilities, opts: ContractOptions) -> EngineRunResult:
+            seen_opts.append((opts.with_tune, opts.tune_minutes))
+            return EngineRunResult(
+                track=plan.track,
+                family=plan.family,
+                version=plan.version,
+                target=plan.target,
+                status=STATUS_PASS,
+                exit_code=EXIT_PASS,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(runner, "run_engine_contract", side_effect=fake_contract):
+            opts = ContractOptions(
+                inferyard_bin=Path("/bin/true"),
+                cache_dir=Path(tmp),
+                with_tune=True,
+                tune_minutes=1.25,
+            )
+            runner.execute_plans_pipelined(self.catalog, plans, host, opts, prepare_workers=2, keep_going=True)
+        self.assertEqual(seen_opts, [(True, 1.25), (True, 1.25)])
+
+        # 3) diagnose classification and suspect files for auto_tune
+        self.assertEqual(
+            classify_failure("auto_tune", "auto_tune: tune run failed (exit 4)"),
+            (CLASS_AUTO_TUNE, ACTION_AUTO_HEAL),
+        )
+        self.assertEqual(
+            classify_failure("auto_tune", "auto_tune: unrecognized arguments --bogus"),
+            (CLASS_CLI_OR_STARTUP, ACTION_AUTO_HEAL),
+        )
+        self.assertEqual(
+            classify_failure("auto_tune", "auto_tune: CLI command 'inferyard tune llama-cpp' timed out after 300.0s"),
+            (CLASS_INFRA_TRANSIENT, ACTION_RETRY_TRANSIENT),
+        )
+        suspects = suspect_files_for("llama-cpp", "auto_tune")
+        self.assertIn("internal/tuning/", suspects)
+        self.assertIn("cmd/inferyard/tune_cli.go", suspects)
+        self.assertIn("tools/engine_gate/contract_stages.py", suspects)
+
+        # 4) promote.py accepts attestations containing extra_stages["auto_tune"] = "PASS"
+        now = datetime(2026, 12, 23, 12, 0, 0, tzinfo=UTC)
+        now_iso = "2026-12-23T12:00:00Z"
+        omlx_base = self.catalog.get_track("omlx")
+        omlx_cand = replace(
+            omlx_base, id="omlx-0.9.1", version="0.9.1", revision="0.9.1",
+            verification=VerificationSpec("pending", now_iso, ("darwin/arm64",), (), ()),
+            builds=(replace(omlx_base.builds[0], artifacts=(replace(omlx_base.builds[0].artifacts[0], version="0.9.1", sha256=_SHA_A),)),),
+        )
+        cand_cat = replace(
+            self.catalog,
+            engines={**self.catalog.engines, "omlx": replace(self.catalog.engines["omlx"], releases=(omlx_cand,))},
+        )
+        tune_stages = {s: STATUS_PASS for s in REQUIRED_STAGES} | {"auto_tune": STATUS_PASS}
+        att = _pass_attestation(omlx_cand, "darwin/arm64", _SHA_A, now_iso, stages=tune_stages)
+        report = evaluate_promotion(self.catalog, cand_cat, [att], now=now)
+        self.assertEqual([p.track for p in report.promoted], ["omlx"])
+        promoted_rel = report.merged_catalog.get_track("omlx")
+        self.assertEqual(promoted_rel.verification.attestations[0].stages["auto_tune"], STATUS_PASS)
+        self.assertEqual(verify_manifest_upgrade(self.catalog, report.merged_catalog, now=now), [])
+
+    def test_runner_refreshes_plan_driver_from_live_cli_manifest(self) -> None:
+        import os
+        from unittest.mock import patch
+        from engine_gate import manifest as manifest_mod
+        from engine_gate import runner
+
+        drivers = [dict(row) for row in manifest_mod._FALLBACK_DRIVER_MANIFEST_RAW]
+        for row in drivers:
+            if row["id"] == "llama-cpp":
+                row.pop("supports_native_auto_tune", None)
+                break
+        prefix = (
+            "import sys\n"
+            "if sys.argv[1:] == ['engine', 'list', '--json']:\n"
+            f"    print({json.dumps(drivers)!r})\n"
+            "    sys.exit(0)\n"
+            "if sys.argv[1:2] == ['tune']:\n"
+            "    sys.exit('unknown command tune')\n"
+        )
+        prev_active = manifest_mod._ACTIVE_DRIVER_MANIFEST
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cli = _write_exec_script(root / "inferyard", prefix + _FAKE_TUNE_CLI_BODY)
+                _write_exec_script(root / "fake_server.py", _FAKE_SERVER_BODY)
+                model = root / "tiny.gguf"
+                model.write_bytes(b"GGUF")
+                summary = root / "summary.json"
+                with (
+                    patch.object(runner, "detect_host_capabilities", return_value=_host("linux", "amd64")),
+                    patch.dict(os.environ, {"INFERYARD_GATE_GGUF_MODEL": str(model)}),
+                ):
+                    rc = runner.main([
+                        "--inferyard-bin", str(cli),
+                        "--track", "llama-cpp-upstream",
+                        "--with-tune",
+                        "--cache-dir", str(root / "cache"),
+                        "--no-artifact-cache",
+                        "--summary-json", str(summary),
+                    ])
+                self.assertEqual(rc, EXIT_PASS)
+                doc = json.loads(summary.read_text(encoding="utf-8"))
+                self.assertEqual(doc["results"][0]["attestation"]["stages"]["auto_tune"], "SKIPPED")
+        finally:
+            manifest_mod._ACTIVE_DRIVER_MANIFEST = prev_active
 
 
 if __name__ == "__main__":

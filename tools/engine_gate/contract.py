@@ -10,7 +10,7 @@ import threading
 import time
 import urllib.error
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ._util import (
@@ -30,6 +30,7 @@ from .contract_stages import (
     http_post_json,
     poll_server_ready,
     prepare_benchmark_candidate,
+    run_auto_tune,
     run_cli,
     run_mini_benchmark,
     run_vlm_check,
@@ -43,6 +44,7 @@ from .engines import (
     build_prepare_command,
     resolve_model_fixture,
 )
+from .manifest import get_driver_manifest
 from .models import (
     EXIT_FAIL,
     EXIT_PASS,
@@ -71,6 +73,8 @@ class ContractOptions:
     cache_dir: Path
     skip_benchmark: bool = False
     with_vlm: bool = False
+    with_tune: bool = False
+    tune_minutes: float = 2.0
     keep_workdir: bool = False
     stage_artifacts: bool = True
     gpu_lock: threading.Lock | None = None
@@ -150,6 +154,35 @@ def _run_engine_contract_once(
     failed_stage = ""
     diagnosis_dict: dict[str, JsonData] | None = None
     gpu_locked = False
+    teardown_recorded = False
+
+    def _run_teardown_once() -> bool:
+        nonlocal server_proc, port, teardown_recorded, failed_stage, failure_reason
+        if teardown_recorded:
+            return True
+        teardown_recorded = True
+        td_t0 = time.perf_counter()
+        teardown_errors: list[str] = []
+        proc_to_stop, port_to_check = server_proc, port
+        server_proc, port = None, None
+        if proc_to_stop is not None:
+            if not terminate_process_tree(proc_to_stop, timeout_s=10.0):
+                teardown_errors.append(f"process group pid={proc_to_stop.pid} still alive after force kill")
+        if port_to_check is not None:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and port_is_open("127.0.0.1", port_to_check):
+                time.sleep(0.1)
+            if port_is_open("127.0.0.1", port_to_check):
+                teardown_errors.append(f"port {port_to_check} still open after server teardown")
+        if teardown_errors:
+            td_msg = "; ".join(teardown_errors)
+            stages.append(StageOutcome("teardown", STATUS_FAIL, time.perf_counter() - td_t0, td_msg))
+            if not failed_stage:
+                failed_stage = "teardown"
+            failure_reason = failure_reason or f"teardown: {td_msg}"
+            return False
+        stages.append(StageOutcome("teardown", STATUS_PASS, time.perf_counter() - td_t0, "clean"))
+        return True
 
     try:
         # Stage 1: prepare (runs outside gpu_lock for pipelined multi-track parallelism)
@@ -312,29 +345,59 @@ def _run_engine_contract_once(
                 failed_stage, failure_reason = "mini_benchmark", f"mini_benchmark: {clean_msg}"
                 stages.append(StageOutcome("mini_benchmark", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
                 raise _StageFailed(failure_reason) from exc
+
+        # Optional Stage: auto_tune (runs only after Stages 1-4 succeed; stops Stage 2 server while holding gpu_lock)
+        if options.with_tune:
+            driver = plan.driver or get_driver_manifest().get(plan.family)
+            if driver is None or not driver.supports_native_auto_tune:
+                skip_outcome = StageOutcome(
+                    "auto_tune",
+                    "SKIPPED",
+                    0.0,
+                    f"{plan.family} driver does not support native auto-tune",
+                    {"supported": False},
+                )
+                extra_stages["auto_tune"] = "SKIPPED"
+                stages.append(skip_outcome)
+            else:
+                if not _run_teardown_once():
+                    raise _StageFailed(failure_reason)
+                t0 = time.perf_counter()
+                try:
+                    tune_outcome = run_auto_tune(
+                        plan,
+                        inferyard_bin=options.inferyard_bin,
+                        executable=executable,
+                        inst_path=inst_path,
+                        engine_dir=engine_dir,
+                        model_path=model_path,
+                        work_dir=work_dir,
+                        iso_env=iso_env,
+                        tune_minutes=options.tune_minutes,
+                        boot_timeout_s=options.health_timeout_s,
+                    )
+                    clean_detail = redact_text(tune_outcome.detail)
+                    if clean_detail != tune_outcome.detail:
+                        tune_outcome = replace(tune_outcome, detail=clean_detail)
+                    extra_stages["auto_tune"] = tune_outcome.status
+                    stages.append(tune_outcome)
+                    if tune_outcome.status == STATUS_FAIL:
+                        failed_stage = "auto_tune"
+                        failure_reason = f"auto_tune: {tune_outcome.detail}"
+                        raise _StageFailed(failure_reason)
+                except _StageFailed:
+                    raise
+                except _STAGE_ERRORS as exc:
+                    clean_msg = redact_text(str(exc))
+                    failed_stage, failure_reason = "auto_tune", f"auto_tune: {clean_msg}"
+                    extra_stages["auto_tune"] = STATUS_FAIL
+                    stages.append(StageOutcome("auto_tune", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
+                    raise _StageFailed(failure_reason) from exc
     except _StageFailed as exc:
         failure_reason = failure_reason or redact_text(str(exc))
     finally:
-        # Stage 5: teardown (always runs; capture failure diagnostics BEFORE deleting work_dir)
-        t0 = time.perf_counter()
-        teardown_errors: list[str] = []
-        if server_proc is not None:
-            if not terminate_process_tree(server_proc, timeout_s=10.0):
-                teardown_errors.append(f"process group pid={server_proc.pid} still alive after force kill")
-        if port is not None:
-            deadline = time.monotonic() + 5.0
-            while time.monotonic() < deadline and port_is_open("127.0.0.1", port):
-                time.sleep(0.1)
-            if port_is_open("127.0.0.1", port):
-                teardown_errors.append(f"port {port} still open after server teardown")
-        if teardown_errors:
-            td_msg = "; ".join(teardown_errors)
-            stages.append(StageOutcome("teardown", STATUS_FAIL, time.perf_counter() - t0, td_msg))
-            if not failed_stage:
-                failed_stage = "teardown"
-            failure_reason = failure_reason or f"teardown: {td_msg}"
-        else:
-            stages.append(StageOutcome("teardown", STATUS_PASS, time.perf_counter() - t0, "clean"))
+        # Stage 5: teardown (always runs once; capture failure diagnostics BEFORE deleting work_dir)
+        _run_teardown_once()
         if gpu_locked and options.gpu_lock is not None:
             options.gpu_lock.release()
             gpu_locked = False
@@ -360,6 +423,7 @@ def _run_engine_contract_once(
         not failure_reason
         and all(stage_map[s] == STATUS_PASS for s in ("prepare", "start_health", "inference", "teardown"))
         and (stage_map["mini_benchmark"] == STATUS_PASS or (options.skip_benchmark and stage_map["mini_benchmark"] == "SKIPPED"))
+        and stage_map.get("auto_tune") != STATUS_FAIL
     )
     overall_status = STATUS_PASS if passed_all else STATUS_FAIL
     attestation = Attestation(

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TextIO
 from unittest.mock import Mock, patch
 
+import fake_llama_stage
 import full_surface_stage
 import full_surface_stub
 import run_full_surface
@@ -184,6 +185,70 @@ class TestFullSurfaceUI(unittest.TestCase):
 
             self.assertEqual(invoke(["--app", str(app), "--out-dir", str(root / "o1")], log_text="")[0], 65)
             self.assertEqual(invoke(["--app", str(app), "--out-dir", str(root / "o2")], hit_stubs=False)[0], 67)
+
+    def test_fake_llama_server_autotune_flash_attn_speedup(self) -> None:
+        def probe_server(engine_bin: Path, model_path: Path, extra_args: list[str]) -> tuple[dict[str, JsonData], dict[str, JsonData]]:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            cmd = [
+                str(engine_bin), "-m", str(model_path), "--alias", "demo-model",
+                "--host", "127.0.0.1", "--port", str(port), "-c", "2048", *extra_args,
+            ]
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                base = f"http://127.0.0.1:{port}"
+                ready = False
+                for _ in range(100):
+                    try:
+                        if _http(f"{base}/health")[0] == 200:
+                            ready = True
+                            break
+                    except OSError:
+                        time.sleep(0.05)
+                self.assertTrue(ready, f"fake llama-server did not become ready for {extra_args}")
+                self.assertEqual(_http(f"{base}/v1/models")[0], 200)
+                self.assertEqual(_http(f"{base}/props")[0], 200)
+                self.assertEqual(_http(f"{base}/metrics")[0], 200)
+
+                st, raw = _http(
+                    f"{base}/v1/chat/completions", method="POST",
+                    payload={"model": "demo-model", "messages": [{"role": "user", "content": "hi"}], "stream": False},
+                )
+                self.assertEqual(st, 200)
+                non_stream = json.loads(raw)
+
+                st_sse, raw_sse = _http(
+                    f"{base}/v1/chat/completions", method="POST",
+                    payload={"model": "demo-model", "messages": [{"role": "user", "content": "hi"}], "stream": True},
+                )
+                self.assertEqual(st_sse, 200)
+                sse_lines = [line for line in raw_sse.decode("utf-8").splitlines() if line.startswith("data: ")]
+                self.assertEqual(sse_lines[-1], "data: [DONE]")
+                sse_final = json.loads(sse_lines[-2].removeprefix("data: "))
+                return non_stream["timings"], sse_final["timings"]
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eng = fake_llama_stage.build_fake_llama_server(root / "engine")
+            mod = fake_llama_stage.write_synthetic_gguf(root / "Demo-Small-Q4_K_M.gguf", name="Demo Small", context_length=8192)
+
+            base_json, base_sse = probe_server(eng, mod, [])
+            fa_json, fa_sse = probe_server(eng, mod, ["-fa", "on"])
+            fa_off_json, _ = probe_server(eng, mod, ["-fa", "off"])
+
+            self.assertEqual(base_json["predicted_per_second"], base_sse["predicted_per_second"])
+            self.assertEqual(fa_json["predicted_per_second"], fa_sse["predicted_per_second"])
+            self.assertEqual(fa_off_json["predicted_per_second"], base_json["predicted_per_second"])
+
+            base_tps = float(base_json["predicted_per_second"])
+            fa_tps = float(fa_json["predicted_per_second"])
+            gain_pct = (fa_tps / base_tps - 1.0) * 100.0
+            self.assertGreater(gain_pct, 15.0)
+            self.assertGreater(float(fa_json["prompt_per_second"]), float(base_json["prompt_per_second"]))
 
 
 if __name__ == "__main__":
