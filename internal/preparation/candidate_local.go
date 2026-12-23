@@ -541,6 +541,9 @@ func candAdoptBundledServeRuntime(
 	if info.Port > 0 && bctx.port > 0 && info.Port != bctx.port {
 		return nil, provisioning.NewPrepError("local_engine_startup_mismatch", 2, nil)
 	}
+	if !engines.BundledServePreparedDirMatchesModel(info.PreparedDir, spec.model) {
+		return nil, provisioning.NewPrepError("local_engine_model_argument_mismatch", 2, nil)
+	}
 	adoptedCtx := spec.context
 	if info.HasMaxContext {
 		parsed, pErr := strconv.Atoi(strings.TrimSpace(info.MaxContext))

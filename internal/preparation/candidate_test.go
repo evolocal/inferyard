@@ -257,6 +257,9 @@ func TestCandidateCreateLocalAdoptionAndStrataQwen4Effort(t *testing.T) {
 }
 
 func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
+	if _, _, err := config.CheckFamilyPlatform("splash"); err != nil {
+		t.Skipf("splash host platform guard: %v", err)
+	}
 	tmp := t.TempDir()
 	root := filepath.Join(tmp, "splash-runtime")
 	mkBin := func(rel string) string { return writeBytes(t, filepath.Join(root, rel), []byte("#!/bin/sh\n"), 0o755) }
@@ -271,14 +274,33 @@ func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	otherGGUF := candTestGGUFWithTemplate(t, filepath.Join(tmp, "other.gguf"), "Qwen3-Other", 32768)
+	otherGGUFReal, err := evidence.ResolvePathStrict(otherGGUF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preparedDir := filepath.Join(tmp, "prepared")
+	if err := os.MkdirAll(filepath.Join(preparedDir, "target"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(ggufReal, filepath.Join(preparedDir, "target", filepath.Base(ggufReal))); err != nil {
+		t.Fatal(err)
+	}
+	otherPreparedDir := filepath.Join(tmp, "prepared-other")
+	if err := os.MkdirAll(filepath.Join(otherPreparedDir, "target"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(otherGGUFReal, filepath.Join(otherPreparedDir, "target", filepath.Base(otherGGUFReal))); err != nil {
+		t.Fatal(err)
+	}
 	results := filepath.Join(tmp, "results")
 
 	// 1. Valid stage-2 adoption with alias, --max-context, and tuning flags.
 	liveArgv := []string{
-		py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"),
+		py, "-B", "-s", "-P", "-m", "server.server", preparedDir,
 		"--model", "local/qwen", "--served-model-name", "qwen-alias", "--announce-served-name",
 		"--binary", core, "--host", "127.0.0.1", "--port", "48857", "--max-context", "16384",
-		"--no-webui", "--kv-format", "q8_0", "--weights", "bf16", "--max-concurrent-requests", "2",
+		"--no-webui", "--kv-format", "int8", "--weights", "original", "--max-concurrent-requests", "2",
 	}
 	outDir := filepath.Join(tmp, "cand-splash-adopt")
 	if _, err := CreateLocalCandidates(context.Background(), CreateCandidateOptions{
@@ -306,7 +328,7 @@ func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
 	if cond["context_size"] != int64(16384) || eng["served_model"] != "qwen-alias" {
 		t.Fatalf("unexpected adopted context/served: ctx=%v served=%v", cond["context_size"], eng["served_model"])
 	}
-	for _, want := range []string{"--model", "local/qwen", "--model-dir", ggufReal, "--served-model-name", "qwen-alias", "--announce-served-name", "--max-context", "16384", "--kv-format", "q8_0", "--weights", "bf16", "--max-concurrent-requests", "2"} {
+	for _, want := range []string{"--model", "local/qwen", "--model-dir", ggufReal, "--served-model-name", "qwen-alias", "--announce-served-name", "--max-context", "16384", "--kv-format", "int8", "--weights", "original", "--max-concurrent-requests", "2"} {
 		if !slices.Contains(gotArgs, want) {
 			t.Fatalf("adopted startup_args %v missing %q", gotArgs, want)
 		}
@@ -327,7 +349,7 @@ func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
 
 	// 2. Valid stage-2 adoption where --served-model-name is a valid owner/repo alias distinct from --model.
 	aliasArgv := []string{
-		py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"),
+		py, "-B", "-s", "-P", "-m", "server.server", preparedDir,
 		"--model", "local/qwen", "--served-model-name", "org/custom-qwen", "--binary", core, "--port", "48857",
 	}
 	aliasOut := filepath.Join(tmp, "cand-splash-repo-alias")
@@ -350,7 +372,8 @@ func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
 		t.Fatalf("expected repo alias flags preserved, got eng=%+v", aliasEng)
 	}
 
-	// 3. Tamper guards: outside-root --binary, mismatched --port, embedded --api-key, invalid --max-context.
+	// 3. Tamper guards: outside-root --binary, mismatched --port, embedded --api-key,
+	// invalid --max-context, missing prepared dir, and prepared dir pointing to another GGUF.
 	for _, tc := range []struct {
 		name   string
 		argv   []string
@@ -358,23 +381,33 @@ func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
 	}{
 		{
 			name:   "outside_root_binary",
-			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"), "--model", "local/qwen", "--binary", outsideBin, "--port", "48857"},
+			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", preparedDir, "--model", "local/qwen", "--binary", outsideBin, "--port", "48857"},
 			reason: "local_engine_startup_mismatch",
 		},
 		{
 			name:   "mismatched_port",
-			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"), "--model", "local/qwen", "--binary", core, "--port", "49999"},
+			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", preparedDir, "--model", "local/qwen", "--binary", core, "--port", "49999"},
 			reason: "local_engine_startup_mismatch",
 		},
 		{
 			name:   "embedded_api_key",
-			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"), "--model", "local/qwen", "--binary", core, "--port", "48857", "--api-key", "secret"},
+			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", preparedDir, "--model", "local/qwen", "--binary", core, "--port", "48857", "--api-key", "secret"},
 			reason: "engine_credentials_forbidden",
 		},
 		{
 			name:   "invalid_max_context",
-			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "prepared"), "--model", "local/qwen", "--binary", core, "--port", "48857", "--max-context", "0"},
+			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", preparedDir, "--model", "local/qwen", "--binary", core, "--port", "48857", "--max-context", "0"},
 			reason: "invalid_input",
+		},
+		{
+			name:   "missing_prepared_dir",
+			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", filepath.Join(tmp, "missing-prepared"), "--model", "local/qwen", "--binary", core, "--port", "48857"},
+			reason: "local_engine_model_argument_mismatch",
+		},
+		{
+			name:   "different_gguf_prepared_dir",
+			argv:   []string{py, "-B", "-s", "-P", "-m", "server.server", otherPreparedDir, "--model", "local/qwen", "--binary", core, "--port", "48857"},
+			reason: "local_engine_model_argument_mismatch",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

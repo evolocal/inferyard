@@ -3,7 +3,9 @@ package engines
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -184,6 +186,7 @@ func bundledServeRuntimeRoot(declared, declaredRes string) string {
 // (python3 -m server.server <prepared_dir> --binary <root>/engine/<bin> ...).
 type BundledServeRuntimeInfo struct {
 	RootDir         string
+	PreparedDir     string
 	BinaryPath      string
 	Model           string
 	HasModel        bool
@@ -196,6 +199,7 @@ type BundledServeRuntimeInfo struct {
 }
 
 var (
+	splitGGUFNameRe               = regexp.MustCompile(`(?i)^(.+)-(\d{5})-of-(\d{5})\.gguf$`)
 	bundledServeSkippedValueFlags = map[string]bool{
 		"--binary":            true,
 		"--host":              true,
@@ -242,6 +246,10 @@ func InspectBundledServeRuntimeExec(family, expectedExecutable string, argv []st
 		return BundledServeRuntimeInfo{}, false, mismatch
 	}
 	tail := rest[2:]
+	if len(tail) == 0 || strings.HasPrefix(tail[0], "-") || !filepath.IsAbs(tail[0]) {
+		return BundledServeRuntimeInfo{}, false, mismatch
+	}
+	preparedDir := tail[0]
 	obsBin, hasBin, err := OptionalStartupArgValue(tail, []string{"--binary"})
 	if err != nil {
 		return BundledServeRuntimeInfo{}, false, err
@@ -292,6 +300,7 @@ func InspectBundledServeRuntimeExec(family, expectedExecutable string, argv []st
 	}
 	return BundledServeRuntimeInfo{
 		RootDir:         rootDir,
+		PreparedDir:     preparedDir,
 		BinaryPath:      obsBinRes,
 		Model:           model,
 		HasModel:        hasModel,
@@ -302,6 +311,89 @@ func InspectBundledServeRuntimeExec(family, expectedExecutable string, argv []st
 		HasMaxContext:   hasMaxCtx,
 		ExtraArgs:       extractBundledServeExtraArgs(tail),
 	}, true, nil
+}
+
+func parseSplitGGUFName(name string) (prefix string, index, total int, ok bool) {
+	m := splitGGUFNameRe.FindStringSubmatch(name)
+	if len(m) != 4 {
+		return "", 0, 0, false
+	}
+	idx, err1 := strconv.Atoi(m[2])
+	tot, err2 := strconv.Atoi(m[3])
+	if err1 != nil || err2 != nil || tot < 2 || idx < 1 || idx > tot {
+		return "", 0, 0, false
+	}
+	return m[1], idx, tot, true
+}
+
+// BundledServePreparedDirMatchesModel verifies that a stage-2 bundled serve
+// prepared assembly directory corresponds exclusively to modelPath.
+func BundledServePreparedDirMatchesModel(preparedDir, modelPath string) bool {
+	if preparedDir == "" || !filepath.IsAbs(preparedDir) || modelPath == "" {
+		return false
+	}
+	modelRes, err := evidence.ResolvePathStrict(modelPath)
+	if err != nil {
+		return false
+	}
+	prepRes, err := evidence.ResolvePathStrict(preparedDir)
+	if err != nil || !fileio.IsDir(prepRes) {
+		return false
+	}
+	targetDir := filepath.Join(prepRes, "target")
+	entries, err := os.ReadDir(targetDir)
+	if err == nil {
+		if len(entries) == 0 {
+			return false
+		}
+		switch {
+		case fileio.IsRegularFile(modelRes):
+			modelDir := filepath.Dir(modelRes)
+			matchedExact := false
+			var modelPrefix string
+			var modelTotal int
+			if len(entries) > 1 {
+				var ok bool
+				modelPrefix, _, modelTotal, ok = parseSplitGGUFName(filepath.Base(modelRes))
+				if !ok {
+					return false
+				}
+			}
+			for _, e := range entries {
+				entryRes, err := evidence.ResolvePathStrict(filepath.Join(targetDir, e.Name()))
+				if err != nil || !fileio.IsRegularFile(entryRes) || !sameResolvedPath(filepath.Dir(entryRes), modelDir) {
+					return false
+				}
+				if len(entries) > 1 {
+					ePrefix, _, eTotal, ok := parseSplitGGUFName(filepath.Base(entryRes))
+					if !ok || !sameResolvedPath(ePrefix, modelPrefix) || eTotal != modelTotal {
+						return false
+					}
+				}
+				if sameResolvedPath(entryRes, modelRes) {
+					matchedExact = true
+				}
+			}
+			return matchedExact
+		case fileio.IsDir(modelRes):
+			for _, e := range entries {
+				entryRes, err := evidence.ResolvePathStrict(filepath.Join(targetDir, e.Name()))
+				if err != nil || !fileio.IsRegularFile(entryRes) {
+					return false
+				}
+				if !fileio.IsWithinRoot(entryRes, modelRes) || sameResolvedPath(entryRes, modelRes) {
+					return false
+				}
+			}
+			return true
+		default:
+			return false
+		}
+	}
+	if !fileio.ExistsLstat(targetDir) && fileio.IsDir(modelRes) {
+		return sameResolvedPath(prepRes, modelRes)
+	}
+	return false
 }
 
 func extractBundledServeExtraArgs(tail []string) []string {
@@ -352,6 +444,19 @@ func isBundledServeRuntimeExec(in StartupValidationInput) (bool, error) {
 	}
 	if info.HasMaxContext && info.MaxContext != strconv.Itoa(in.ContextSize) {
 		return false, nil
+	}
+	expectedModel := in.ModelPath
+	if expectedModel == "" {
+		declModelDir, hasDeclModelDir, err := OptionalStartupArgValue(in.StartupArgs, []string{"--model-dir"})
+		if err != nil {
+			return false, err
+		}
+		if hasDeclModelDir {
+			expectedModel = declModelDir
+		}
+	}
+	if expectedModel == "" || !BundledServePreparedDirMatchesModel(info.PreparedDir, expectedModel) {
+		return false, &evidence.PreflightError{Code: "local_engine_model_argument_mismatch"}
 	}
 	return true, nil
 }
