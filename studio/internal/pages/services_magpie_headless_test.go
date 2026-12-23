@@ -181,7 +181,12 @@ func TestMagpiePluginModelSwitchHeadless(t *testing.T) {
 	requireTexts(t, f.tt, trf("services.magpie.text.plugin_ready", "models", "qwen3-8b"), tr("services.magpie.connected"))
 	requireNoTexts(t, f.tt, stopped)
 
-	f.routes = nil
+	f.status.ShownModels, f.status.ProviderCurrentExposed = []string{"current", "smollm2"}, true
+	f.focus(t, "a plugin offering current needs no refresh")
+	requireTexts(t, f.tt, trf("services.magpie.text.ready", "model", "Qwen3 8B"), stopped)
+	dumpVisualPNG(t, f.tt, "plugin-current.png")
+
+	f.status.ShownModels, f.status.ProviderCurrentExposed, f.routes = []string{"qwen3-8b"}, false, nil
 	f.focus(t, "model stopped")
 	requireTexts(t, f.tt, tr("services.magpie.text.no_model"), trf("services.magpie.stopped_models", "models", "qwen3-8b"))
 	dumpVisualPNG(t, f.tt, "plugin-stopped.png")
@@ -249,11 +254,12 @@ func TestMagpieQuitHintHeadless(t *testing.T) {
 	requireNoTexts(t, f.tt, tr("services.magpie.quit_hint"))
 	f.focus(t, "connected")
 	requireTexts(t, f.tt, tr("services.magpie.quit_hint"))
-	f.status.ViaPlugin = true
+	f.status.ViaPlugin, f.status.ProviderCurrentExposed = true, false
 	f.focus(t, "plugin calls services directly")
 	requireNoTexts(t, f.tt, tr("services.magpie.quit_hint"))
-	f.status.ViaPlugin = false
-	f.focus(t, "gateway again")
+	f.status.ProviderCurrentExposed = true
+	f.focus(t, "the plugin's current needs the gateway")
+	requireTexts(t, f.tt, tr("services.magpie.quit_hint"))
 	dumpVisualPNG(t, f.tt, "quit.png")
 }
 

@@ -36,7 +36,8 @@ const (
 type (
 	// MagpieStatus describes how the local Magpie app reaches InferYard. A provider
 	// is either imported from the gateway link or supplied by the community plugin
-	// (ViaPlugin), which finds running services itself and never uses the gateway.
+	// (ViaPlugin), which finds running services itself and uses the gateway only for
+	// "current", which plugin versions before 0.1.2 do not offer.
 	// ShownModels are the plugin's models Magpie offers. Magpie lists them again
 	// about hourly, so they can lag behind the services running here.
 	MagpieStatus struct {
@@ -193,6 +194,7 @@ func (st *MagpieStatus) readPlugin(read func(string) []byte, provider magpieProv
 			st.PluginOff, st.PluginSignedIn = p.Off, served.SignedIn
 			st.ProviderEnabled = !p.Off && !provider.Off && !provider.Hidden
 			st.ShownModels = magpieShownModels(provider, served)
+			st.ProviderCurrentExposed = st.GatewayError == "" && slices.Contains(st.ShownModels, LocalGatewayCurrentModel)
 			return
 		}
 	}
@@ -230,7 +232,7 @@ func (st MagpieStatus) PluginModels(routes []GatewayRoute) MagpieModels {
 		}
 	}
 	for _, id := range st.ShownModels {
-		if !slices.ContainsFunc(routes, func(r GatewayRoute) bool { return magpieServes(id, r) }) {
+		if id != LocalGatewayCurrentModel && !slices.ContainsFunc(routes, func(r GatewayRoute) bool { return magpieServes(id, r) }) {
 			out.Stopped = append(out.Stopped, id)
 		}
 	}

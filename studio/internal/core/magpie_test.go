@@ -43,6 +43,7 @@ func TestDetectMagpiePlugin(t *testing.T) {
 		viaPlugin, configured, enabled, signedIn, urlMatches bool
 	}{
 		{"plugin in use", map[string]string{"providers.json": picks, "plugin-providers.json": signedIn, "plugins.json": added}, true, true, true, true, false},
+		{"plugin offering current", map[string]string{"plugin-providers.json": `[{"id":"inferyard","spec":"@magpie-community/inferyard@latest","signedIn":true,"models":[{"id":"current"}]}]`, "plugins.json": added}, true, true, true, true, false},
 		{"plugin without picks", map[string]string{"plugin-providers.json": signedIn, "plugins.json": added}, true, true, true, true, false},
 		{"plugin not signed in", map[string]string{"plugins.json": added}, true, true, true, false, false},
 		{"plugin turned off", map[string]string{"plugin-providers.json": signedIn, "plugins.json": `{"plugins":[{"spec":"@magpie-community/inferyard@latest","off":true}]}`}, true, true, false, true, false},
@@ -56,6 +57,9 @@ func TestDetectMagpiePlugin(t *testing.T) {
 			st := detectMagpieFiles(t, tc.files)
 			if st.Installed {
 				t.Error("settings alone must not count as an installed app")
+			}
+			if want := tc.name == "plugin offering current" || tc.urlMatches; st.ProviderCurrentExposed != want {
+				t.Errorf("current exposed = %v, want %v", st.ProviderCurrentExposed, want)
 			}
 			if st.ViaPlugin != tc.viaPlugin || st.ProviderConfigured != tc.configured || st.ProviderEnabled != tc.enabled || st.PluginSignedIn != tc.signedIn || st.ProviderURLMatches != tc.urlMatches {
 				t.Fatalf("status = %+v", st)
@@ -98,7 +102,7 @@ func TestMagpieShownModels(t *testing.T) {
 }
 
 func TestMagpiePluginModels(t *testing.T) {
-	st := MagpieStatus{ShownModels: []string{"qwen@llama-cpp", "studio-mac/org/gemma", "old"}}
+	st := MagpieStatus{ShownModels: []string{"current", "qwen@llama-cpp", "studio-mac/org/gemma", "old"}}
 	got := st.PluginModels([]GatewayRoute{
 		{Scope: "local", UpstreamModel: "qwen"}, {Scope: "remote", NodeName: "Studio Mac", UpstreamModel: "org/gemma"}, {Scope: "remote", NodeName: "Mac B", UpstreamModel: "org/gemma"}, {Scope: "local", UpstreamModel: "org/gemma"},
 	})

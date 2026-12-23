@@ -11,7 +11,7 @@ import (
 
 func serviceAndNodeTools() []Tool {
 	return []Tool{
-		toolDef("services_list", "List managed model services, exit notices, and memory summary on this machine or a remote node. Optionally include discovered external local OpenAI-compatible services and processes.", annRO("List Services", false),
+		toolDef("services_list", "List managed model services, exit notices, and memory summary on this machine or a remote node. Locally, gateway is the OpenAI-compatible endpoint whose current model follows the one selected in Studio. Optionally include discovered external local OpenAI-compatible services and processes.", annRO("List Services", false),
 			func(ctx context.Context, svc *core.Service, a struct {
 				NodeID           string `json:"node_id"`
 				IncludeDiscovery bool   `json:"include_discovery" desc:"Local only: also probe external local services and running processes."`
@@ -32,6 +32,9 @@ func serviceAndNodeTools() []Tool {
 					}
 				}
 				out := M{"node_id": core.LocalNodeID, "services": services, "primary_engine": svc.Engine(), "exit_notices": svc.ExitedServiceNotices(), "memory_summary": svc.CurrentServiceMemorySummary()}
+				if gw := svc.GatewayStatus(); gw.Running {
+					out["gateway"] = M{"base_url": gw.BaseURL, "current_model": gw.CurrentModel, "current_target": gw.CurrentTarget}
+				}
 				if a.IncludeDiscovery {
 					if d, err := svc.Discover(ctx); err != nil {
 						out["discovery_error"] = err

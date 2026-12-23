@@ -378,6 +378,23 @@ func TestRunStdioDirectShutdownAndErrors(t *testing.T) {
 	}
 }
 
+func TestServicesListReportsRunningGateway(t *testing.T) {
+	svc := newTestCoreService(t)
+	h := NewHandler(svc)
+	if out, _ := callTool(t, h, "services_list", M{}); out["gateway"] != nil {
+		t.Fatalf("gateway reported before it runs: %v", out["gateway"])
+	}
+	gw, err := core.StartLocalGateway(svc, core.LocalGatewayOptions{ListenAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = gw.Close(context.Background()) })
+	out, _ := callTool(t, h, "services_list", M{})
+	if got, _ := out["gateway"].(M); got["base_url"] != gw.BaseURL() || got["current_model"] != core.LocalGatewayCurrentModel {
+		t.Fatalf("gateway = %v", out["gateway"])
+	}
+}
+
 func TestCoreToolsPresetsSettingsGuardsAndSweeps(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
 	dir := t.TempDir()

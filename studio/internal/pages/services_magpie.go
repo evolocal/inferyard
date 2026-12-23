@@ -91,7 +91,7 @@ func magpiePhaseOf(st core.MagpieStatus, routes []core.GatewayRoute) magpiePhase
 		return magpieNotRunning
 	case len(routes) == 0:
 		return magpieNoModel
-	case !st.ViaPlugin:
+	case st.ProviderCurrentExposed:
 		return magpieReady
 	case len(st.PluginModels(routes).Missing) > 0:
 		return magpiePluginStale
@@ -104,7 +104,7 @@ func (s *viewState) magpiePhase() magpiePhase {
 }
 
 // magpieText names the models involved, since what Magpie shows depends on what is
-// running: the gateway always shows "current", the plugin shows real model names.
+// running: "current" always works, while a plugin without it shows real model names.
 func (s *viewState) magpieText(phase magpiePhase) string {
 	key, routes := magpiePhaseViews[phase].text, s.gatewayStatusSnapshot().Routes
 	models := s.magpie.lastStatus.PluginModels(routes)
@@ -125,10 +125,10 @@ func gatewayRouteName(r core.GatewayRoute) string {
 }
 
 // magpieUsesGateway reports whether tools may be calling local models through Magpie
-// and Studio's gateway. The plugin calls the services directly.
+// and Studio's gateway. The plugin does so only for "current".
 func (s *viewState) magpieUsesGateway() bool {
 	st := s.magpie.lastStatus
-	return st.ProviderConfigured && st.ProviderEnabled && !st.ViaPlugin
+	return st.ProviderConfigured && st.ProviderEnabled && (!st.ViaPlugin || st.ProviderCurrentExposed)
 }
 
 // setGatewayStatus is the one way a refresh replaces the gateway state, so a switch is
