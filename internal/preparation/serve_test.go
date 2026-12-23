@@ -386,6 +386,9 @@ func TestServePlanMLXFormalVLMAndTiktoken(t *testing.T) {
 	if !slices.Contains(vlmPlan.Argv, "mlx_vlm.server") {
 		t.Fatalf("expected mlx_vlm.server, got %v", vlmPlan.Argv)
 	}
+	if vlmPlan.Environment["APC_ENABLED"] != "1" || vlmPlan.Environment["APC_DISK_ENABLED"] != "0" {
+		t.Fatalf("expected standalone mlx_vlm.server default memory APC env, got %v", vlmPlan.Environment)
+	}
 	writeBytes(t, filepath.Join(qwen4Dir, "tokenization_qwen4.py"), []byte("import tiktoken\n"), 0o644)
 	_, err = PrepareServePlanTyped(context.Background(), ServePrepareOptions{ModelPath: qwen4Dir, InstallationPath: vlmInst, ContextSize: 4096, Port: IntPtr(48913), OutDir: filepath.Join(tmp, "tik-miss"), System: sys})
 	assertPrepReason(t, err, "tiktoken_required")
@@ -510,5 +513,74 @@ func TestOllamaGGUFBlobServePlanAndCandidateTemplate(t *testing.T) {
 	}
 	if name, tpl, err := candReadModelTemplate(blob, ""); err != nil || name != "Qwen3-8B" || string(tpl) != "{{ prompt }}" {
 		t.Fatalf("candReadModelTemplate(ollama blob) = (%q, %q, %v)", name, string(tpl), err)
+	}
+}
+
+func TestMLXVLMStandaloneAPCEnvDefaults(t *testing.T) {
+	tmp, sys := t.TempDir(), "Darwin"
+	t.Setenv("APC_ENABLED", "")
+	t.Setenv("APC_DISK_ENABLED", "")
+
+	qwen3Dir := writeTestDirModel(t, filepath.Join(tmp, "qwen3"), map[string]any{
+		"model_type": "qwen3", "max_position_embeddings": 16384, "quantization": map[string]any{"bits": 4, "group_size": 64},
+	}, nil)
+	qwen4Dir := writeTestDirModel(t, filepath.Join(tmp, "qwen4"), map[string]any{
+		"model_type": "qwen4_moe", "text_config": map[string]any{"model_type": "qwen4_moe", "max_position_embeddings": 16384},
+		"quantization": map[string]any{"bits": 4, "group_size": 64},
+	}, nil)
+	instDir := filepath.Join(tmp, "inst-vlm")
+	py := makeTestMLXVenv(t, filepath.Join(instDir, "venv"), sys, "0.8.4")
+	inst := writeTestInstallation(t, filepath.Join(instDir, "installation.json"), "mlx-lm", py, instDir, []string{instDir}, "", nil)
+
+	// 1. Standalone mlx_lm.server (text model) must not receive APC defaults.
+	lmPlan, err := PrepareServePlanTyped(context.Background(), ServePrepareOptions{
+		ModelPath: qwen3Dir, InstallationPath: inst, ContextSize: 4096, Port: IntPtr(48920), OutDir: filepath.Join(tmp, "lm"), System: sys,
+	})
+	if err != nil {
+		t.Fatalf("PrepareServePlanTyped(mlx_lm): %v", err)
+	}
+	if _, has := lmPlan.Environment["APC_ENABLED"]; has {
+		t.Fatalf("mlx_lm.server should not set APC_ENABLED, got %v", lmPlan.Environment)
+	}
+
+	// 2. Formal mode must stay cold-cache even for qwen4_moe.
+	formalPlan, err := PrepareServePlanTyped(context.Background(), ServePrepareOptions{
+		ModelPath: qwen4Dir, InstallationPath: inst, ContextSize: 4096, Port: IntPtr(48921), OutDir: filepath.Join(tmp, "formal"), System: sys, StateDir: filepath.Join(tmp, "state"), Formal: true,
+	})
+	if err != nil {
+		t.Fatalf("PrepareServePlanTyped(formal): %v", err)
+	}
+	if _, has := formalPlan.Environment["APC_ENABLED"]; has {
+		t.Fatalf("formal mlx mode should not set APC_ENABLED, got %v", formalPlan.Environment)
+	}
+
+	// 3. Explicit installation.json environment overrides must win.
+	overrideDir := filepath.Join(tmp, "inst-override")
+	overridePy := makeTestMLXVenv(t, filepath.Join(overrideDir, "venv"), sys, "0.8.4")
+	overrideInst := writeTestInstallation(t, filepath.Join(overrideDir, "installation.json"), "mlx-lm", overridePy, overrideDir, []string{overrideDir}, "", map[string]string{"APC_ENABLED": "0", "APC_DISK_ENABLED": "1"})
+	overridePlan, err := PrepareServePlanTyped(context.Background(), ServePrepareOptions{
+		ModelPath: qwen4Dir, InstallationPath: overrideInst, ContextSize: 4096, Port: IntPtr(48922), OutDir: filepath.Join(tmp, "vlm-inst-override"), System: sys,
+	})
+	if err != nil {
+		t.Fatalf("PrepareServePlanTyped(inst override): %v", err)
+	}
+	if overridePlan.Environment["APC_ENABLED"] != "0" || overridePlan.Environment["APC_DISK_ENABLED"] != "1" {
+		t.Fatalf("installation environment overrides were clobbered: %v", overridePlan.Environment)
+	}
+
+	// 4. Explicit host process env vars must not be overwritten by ServePlan defaults.
+	t.Setenv("APC_ENABLED", "0")
+	t.Setenv("APC_DISK_ENABLED", "1")
+	hostEnvPlan, err := PrepareServePlanTyped(context.Background(), ServePrepareOptions{
+		ModelPath: qwen4Dir, InstallationPath: inst, ContextSize: 4096, Port: IntPtr(48923), OutDir: filepath.Join(tmp, "vlm-host-override"), System: sys,
+	})
+	if err != nil {
+		t.Fatalf("PrepareServePlanTyped(host env override): %v", err)
+	}
+	if _, has := hostEnvPlan.Environment["APC_ENABLED"]; has {
+		t.Fatalf("host APC_ENABLED=0 should not be overwritten in plan env: %v", hostEnvPlan.Environment)
+	}
+	if _, has := hostEnvPlan.Environment["APC_DISK_ENABLED"]; has {
+		t.Fatalf("host APC_DISK_ENABLED=1 should not be overwritten in plan env: %v", hostEnvPlan.Environment)
 	}
 }

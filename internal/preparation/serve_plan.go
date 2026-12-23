@@ -464,6 +464,34 @@ func prepareStrataModel(
 	return resolved.ModelAsset, cfgPath, resolved.ServedModel, modelKind, nil
 }
 
+func applyMLXVLMStandaloneEnvDefaults(env map[string]string) map[string]string {
+	defaults := [][2]string{
+		{"APC_ENABLED", "1"},
+		{"APC_DISK_ENABLED", "0"},
+	}
+	var out map[string]string
+	for _, kv := range defaults {
+		k, v := kv[0], kv[1]
+		if strings.TrimSpace(env[k]) != "" {
+			continue
+		}
+		if cur, ok := os.LookupEnv(k); ok && strings.TrimSpace(cur) != "" {
+			continue
+		}
+		if out == nil {
+			out = maps.Clone(env)
+			if out == nil {
+				out = make(map[string]string, len(defaults))
+			}
+		}
+		out[k] = v
+	}
+	if out == nil {
+		return env
+	}
+	return out
+}
+
 func ensureMLXHubCacheEnv(env map[string]string, outDir string) (map[string]string, error) {
 	cands := []string{env["HF_HUB_CACHE"], os.Getenv("HF_HUB_CACHE")}
 	for _, raw := range []string{env["HF_HOME"], os.Getenv("HF_HOME")} {
@@ -601,6 +629,9 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 	argv, envMap := spec.Argv, envMapFromInstallation(installation)
 	if len(formalExtra) > 0 {
 		argv = MergeExtraServiceFlags(family, argv, formalExtra)
+	}
+	if !formalMLX && family == "mlx-lm" && engines.MLXArgsUseVLMServer(argv) {
+		envMap = applyMLXVLMStandaloneEnvDefaults(envMap)
 	}
 	if hw, ok := engine.HardwareOf(family); ok && hw.AppleSiliconOnly {
 		if envMap, err = ensureMLXHubCacheEnv(envMap, outDir); err != nil {

@@ -10,9 +10,11 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import ModuleType
 
@@ -27,6 +29,7 @@ else:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from engine_gate._util import DEFAULT_MANIFEST_PATH, port_is_open, tiny_png_data_uri
 from engine_gate.contract import ContractOptions, run_engine_contract
+from engine_gate.contract_stages import _prepare_vlm_launch, _verify_vlm_apc
 from engine_gate.discover import discover_candidates
 from engine_gate.discover import main as discover_main
 from engine_gate.engines import (
@@ -598,6 +601,78 @@ class TestDiscoverAndPromote(unittest.TestCase):
                 srv.write_text("#!/bin/sh\n", encoding="utf-8")
                 exe, _, _ = discover_executable(plan, {}, eng_dir)
                 self.assertEqual(exe, srv)
+
+    def test_vlm_apc_launch_and_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake_cli = _write_exec_script(
+                root / "fake_inferyard.py",
+                """
+                import json, pathlib, sys
+                out = pathlib.Path(sys.argv[sys.argv.index("--out") + 1])
+                out.mkdir(parents=True, exist_ok=True)
+                (out / "serve-plan.json").write_text(json.dumps({
+                    "argv": ["/venv/bin/python3", "-m", "mlx_vlm.server", "--model", "/m", "--host", "127.0.0.1", "--port", "49123"],
+                    "environment": {"APC_ENABLED": "1", "APC_DISK_ENABLED": "0"},
+                    "working_directory": str(out),
+                }), encoding="utf-8")
+                """,
+            )
+            inst_path = root / "installation.json"
+            inst_path.write_text("{}", encoding="utf-8")
+            argv, env, cwd = _prepare_vlm_launch(
+                Path("/venv/bin/python3"), root / "model", 49123, root,
+                inferyard_bin=fake_cli, inst_path=inst_path, iso_env={"PATH": "/usr/bin"},
+            )
+            self.assertIn("mlx_vlm.server", argv)
+            self.assertEqual(env["APC_ENABLED"], "1")
+            self.assertEqual(env["APC_DISK_ENABLED"], "0")
+            self.assertEqual(cwd, root / "mlx-vlm-serve")
+
+        def run_fake_server(apc_enabled: bool, cached_turn2: int) -> None:
+            turns = [0]
+
+            class Handler(BaseHTTPRequestHandler):
+                def log_message(self, _fmt: str, *_args: str | int) -> None:
+                    return
+
+                def do_GET(self) -> None:
+                    body = json.dumps({"status": "healthy", "apc_enabled": apc_enabled}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def do_POST(self) -> None:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    self.rfile.read(length)
+                    turns[0] += 1
+                    cached = cached_turn2 if turns[0] >= 2 else 0
+                    resp = {
+                        "choices": [{"message": {"role": "assistant", "content": "OK"}}],
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": cached}},
+                    }
+                    body = json.dumps(resp).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            srv = HTTPServer(("127.0.0.1", 0), Handler)
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            try:
+                _verify_vlm_apc(f"http://127.0.0.1:{srv.server_port}", "/m", 5.0)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                thread.join(timeout=2.0)
+
+        run_fake_server(apc_enabled=True, cached_turn2=80)
+        with self.assertRaisesRegex(RuntimeError, "apc_enabled=true"):
+            run_fake_server(apc_enabled=False, cached_turn2=80)
+        with self.assertRaisesRegex(RuntimeError, "did not reuse shared prefix"):
+            run_fake_server(apc_enabled=True, cached_turn2=0)
 
 
 if __name__ == "__main__":

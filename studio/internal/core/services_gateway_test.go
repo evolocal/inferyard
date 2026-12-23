@@ -153,3 +153,51 @@ func TestServicePresetsExtraArgsAndMemoryBudget(t *testing.T) {
 		t.Fatalf("unexpected hardware memory pool: %+v", hw)
 	}
 }
+
+func TestLocalGatewayToolCallsPassthrough(t *testing.T) {
+	var seenReq map[string]json.RawMessage
+	const upstreamResp = `{"id":"chatcmpl-1","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Beijing\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":42,"completion_tokens":11,"total_tokens":53,"prompt_tokens_details":{"cached_tokens":32}}}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &seenReq)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, upstreamResp)
+	}))
+	defer upstream.Close()
+
+	s := newTestService(t, initTestWorkspace(t))
+	svcID := ServiceIDFor("qwen-vlm", "mlx-lm")
+	s.mu.Lock()
+	s.services[svcID] = &engineEntry{
+		state: EngineState{
+			ServiceID: svcID, State: "running", Endpoint: upstream.URL,
+			ModelName: "qwen-vlm", ServedModel: "/models/qwen-vlm", EngineName: "mlx-lm", StartedAt: now(),
+		},
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
+	}
+	close(s.services[svcID].done)
+	s.mu.Unlock()
+
+	gw, err := StartLocalGateway(s, LocalGatewayOptions{ListenAddr: "127.0.0.1:0"})
+	must(t, err)
+	defer func() { _ = gw.Close(t.Context()) }()
+
+	const reqBody = `{"model":"current","tool_choice":"auto","tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}}],"messages":[{"role":"user","content":"weather"},{"role":"assistant","content":"","tool_calls":[{"id":"call_0","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Beijing\"}"}}]},{"role":"tool","tool_call_id":"call_0","content":"{\"temp\":22}"}]}`
+	resp, err := http.Post(fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", gw.Port()), "application/json", bytes.NewBufferString(reqBody))
+	must(t, err)
+	gotBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("gateway status=%d body=%s", resp.StatusCode, string(gotBody))
+	}
+	if string(seenReq["model"]) != `"/models/qwen-vlm"` {
+		t.Fatalf("model rewrite mismatch: %s", string(seenReq["model"]))
+	}
+	if string(seenReq["tool_choice"]) != `"auto"` || !strings.Contains(string(seenReq["tools"]), `"get_weather"`) || !strings.Contains(string(seenReq["messages"]), `"tool_call_id":"call_0"`) {
+		t.Fatalf("gateway mutated tools/messages payload: %v", seenReq)
+	}
+	if string(gotBody) != upstreamResp {
+		t.Fatalf("gateway mutated tool_calls response:\ngot:  %s\nwant: %s", string(gotBody), upstreamResp)
+	}
+}
