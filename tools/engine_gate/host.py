@@ -23,6 +23,7 @@ except ImportError:
     _FCNTL = None
 
 _RTX_SERIES_RE = re.compile(r"\bRTX\s*(20|30|40|50)\d{2}\b", re.IGNORECASE)
+_APPLE_SILICON_GEN_RE = re.compile(r"\bApple\s+M(\d+)\b", re.IGNORECASE)
 _PUBLIC_RUNNER_RE = re.compile(
     r"^(?:[0-9]+|(?:gha|github-actions)-[0-9]+|local-(?:darwin|linux|windows)-(?:arm64|amd64)|local)$"
 )
@@ -59,8 +60,39 @@ def parse_rtx_series(gpu_name: str) -> str:
     return match.group(1) if match else ""
 
 
+def parse_apple_silicon_gen(brand: str) -> int:
+    """Extract Apple Silicon M-series generation number (e.g. 'Apple M5 Pro' -> 5), or 0 if unknown."""
+    match = _APPLE_SILICON_GEN_RE.search(brand.strip())
+    if not match:
+        return 0
+    gen = int(match.group(1))
+    return gen if gen > 0 else 0
+
+
 def _default_cmd_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
+
+
+def probe_darwin_hardware(runner: CommandRunner = _default_cmd_runner) -> tuple[str, int]:
+    """Query macOS product version and Apple Silicon generation on Darwin hosts."""
+    macos_version = ""
+    try:
+        res = runner(["sw_vers", "-productVersion"])
+        if res.returncode == 0 and res.stdout.strip():
+            macos_version = res.stdout.strip().splitlines()[0].strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if not macos_version and runner is _default_cmd_runner:
+        macos_version = platform.mac_ver()[0].strip()
+
+    apple_gen = 0
+    try:
+        res = runner(["sysctl", "-n", "machdep.cpu.brand_string"])
+        if res.returncode == 0 and res.stdout.strip():
+            apple_gen = parse_apple_silicon_gen(res.stdout)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return macos_version, apple_gen
 
 
 def probe_nvidia_gpu(runner: CommandRunner = _default_cmd_runner) -> tuple[str, int, str]:
@@ -158,6 +190,7 @@ def detect_host_capabilities(
     lock_dir: Path | None = None,
     check_lock: bool = True,
     gpu_probe: Callable[[], tuple[str, int, str]] | None = None,
+    darwin_probe: Callable[[], tuple[str, int]] | None = None,
 ) -> HostCapabilities:
     """Detect current host OS, architecture, Metal/CUDA GPU, and host lock status."""
     host_os = normalize_os(os_override)
@@ -169,6 +202,11 @@ def detect_host_capabilities(
         gpu_name, gpu_vram, rtx_series = gpu_probe()
     elif host_os in {"linux", "windows"} and os_override is None:
         gpu_name, gpu_vram, rtx_series = probe_nvidia_gpu()
+    macos_version, apple_silicon_gen = ("", 0)
+    if darwin_probe is not None:
+        macos_version, apple_silicon_gen = darwin_probe()
+    elif host_os == "darwin" and os_override is None and platform.system() == "Darwin":
+        macos_version, apple_silicon_gen = probe_darwin_hardware()
     has_cuda = bool(gpu_name and gpu_vram > 0)
     busy = check_host_lock(lock_dir) if check_lock else None
     raw_runner = (
@@ -187,4 +225,6 @@ def detect_host_capabilities(
         rtx_series=rtx_series,
         host_busy_reason=busy,
         runner_name=runner_name,
+        macos_version=macos_version,
+        apple_silicon_gen=apple_silicon_gen,
     )

@@ -191,6 +191,8 @@
   "models.catalog.reason.hybrid_offload": "CPU+GPU hybrid offloading",
   "models.catalog.reason.cpu_runs": "Runs on CPU memory",
   "models.catalog.reason.smaller_tier_available": "Fits comfortably",
+  "models.catalog.reason.apple_silicon_gen_unsupported": "Requires {val}",
+  "models.catalog.reason.macos_version_unsupported": "Requires {val}",
   "models.catalog.reason.platform_unsupported": "Only on {val}",
   "models.catalog.reason.backend_unsupported": "Requires {val}",
   "models.catalog.reason.insufficient_vram": "Needs {val} VRAM/Unified",

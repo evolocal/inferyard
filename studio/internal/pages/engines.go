@@ -84,7 +84,19 @@ func webUIInfoForURL(st core.EngineState, u string, ok bool) (string, bool, stri
 func compatibleBenchmarkEngine(m core.ModelAsset, e core.EngineAsset) bool {
 	g := m.Format != "directory" && m.Format != "strata_pack" && m.Format != "ninfer"
 	caps, known := engine.CapabilitiesOf(e.Family)
-	return pick(core.IsPrismOnlyGGUF(m), g && (e.Family == "" || e.Family == "llama-cpp") && !core.IsNonPrismLlamaEngine(e), pick(core.IsQwen4GGUF(m), pick(e.Family == inferyard.StrataFamily, core.CompatibleStrataQwen4GGUF(m, e), g && (e == (svcEA{}) || core.SupportsQwen4LlamaEngine(e))), pick(e.Family == "" || e.Family == "llama-cpp", g, (!known || caps.SupportsFormalBenchmark) && core.CompatibleStandaloneEngine(m, e))))
+	if core.IsPrismOnlyGGUF(m) {
+		return g && (e.Family == "" || e.Family == "llama-cpp") && !core.IsNonPrismLlamaEngine(e)
+	}
+	if core.IsQwen4GGUF(m) {
+		if e.Family == inferyard.StrataFamily {
+			return core.CompatibleStrataQwen4GGUF(m, e)
+		}
+		if e == (svcEA{}) || e.Family == "" || e.Family == "llama-cpp" {
+			return g && (e == (svcEA{}) || core.SupportsQwen4LlamaEngine(e))
+		}
+		return (!known || caps.SupportsFormalBenchmark) && core.CompatibleStandaloneEngine(m, e)
+	}
+	return pick(e.Family == "" || e.Family == "llama-cpp", g, (!known || caps.SupportsFormalBenchmark) && core.CompatibleStandaloneEngine(m, e))
 }
 func (s *viewState) findEngineAsset(n string) (core.EngineAsset, bool) {
 	if s != nil && n != "" {
@@ -143,7 +155,14 @@ func (s *viewState) isBenchmarkEngineUsable(n string) bool {
 	return pick(s.remoteView(), ok, pick(s.checks.Supported, el.State == core.EngineCheckEligible, el.State != core.EngineCheckIneligible))
 }
 func (s *viewState) compatibleStandaloneEngine(m svcMA, e svcEA) bool {
-	return core.CompatibleStandaloneEngine(m, s.engineAssetForCompat(e))
+	eng := s.engineAssetForCompat(e)
+	if s.remoteView() {
+		return core.CompatibleStandaloneEngineForSnapshot(m, eng, s.activeNode().DeviceSnapshot.Snapshot)
+	}
+	if len(s.device.Snapshot) > 0 && !core.CompatibleStandaloneEngineForSnapshot(m, eng, s.device.Snapshot) {
+		return false
+	}
+	return core.CompatibleStandaloneEngine(m, eng)
 }
 func (s *viewState) compatibleBenchmarkEngineForView(m core.ModelAsset, e core.EngineAsset) bool {
 	return compatibleBenchmarkEngine(m, s.engineAssetForCompat(e))

@@ -1495,6 +1495,14 @@ func defaultServedModelForFamily(family, modelPath string, args []string) string
 			return pickStr(slices.Contains([]string{"", ".", "..", "/", `\`, string(filepath.Separator)}, b), "", b)
 		}
 		return cmp.Or(baseOf(dir), baseOf(modelPath))
+	case "splash":
+		modelID := ""
+		scanArgFlags(args, func(k, v string, ok bool) {
+			if ok && k == "--model" {
+				modelID = cmp.Or(strings.TrimSpace(v), modelID)
+			}
+		})
+		return modelID
 	}
 	return ""
 }

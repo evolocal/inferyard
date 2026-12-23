@@ -19,6 +19,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import zlib
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -323,6 +324,19 @@ def patch_linux_env_admission(candidate_toml: Path) -> None:
     lines: list[str] = []
     _render_toml_table(parsed, [], lines)
     candidate_toml.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def append_candidate_startup_args(candidate_toml: Path, extra_args: Sequence[str]) -> None:
+    """Append extra startup flags into [engine].startup_args of an unsealed candidate.toml."""
+    if not extra_args:
+        return
+    parsed = tomllib.loads(candidate_toml.read_text(encoding="utf-8"))
+    eng = parsed.get("engine")
+    if isinstance(eng, dict) and isinstance(eng.get("startup_args"), list):
+        eng["startup_args"] = [*eng["startup_args"], *extra_args]
+        lines: list[str] = []
+        _render_toml_table(parsed, [], lines)
+        candidate_toml.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def resolve_inferyard_binary(

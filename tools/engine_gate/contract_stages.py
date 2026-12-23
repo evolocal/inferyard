@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 
 from ._util import (
+    append_candidate_startup_args,
     patch_linux_env_admission,
     pick_free_port,
     terminate_process_tree,
@@ -105,6 +106,14 @@ def discover_executable(
         if isinstance(raw_exe, str) and raw_exe.strip():
             exe_path = Path(raw_exe)
 
+    if exe_path is None and (prep_json := engine_dir / "engine-prepare.json").is_file():
+        prep_doc = parse_json_stdout(prep_json.read_text(encoding="utf-8"))
+        raw_eng = prep_doc.get("engine")
+        if isinstance(raw_eng, str) and raw_eng.strip():
+            cand_eng = Path(raw_eng)
+            if cand_eng.is_file():
+                exe_path = cand_eng
+
     if exe_path is None:
         driver = plan.driver or get_driver_manifest().get(plan.family)
         if driver is not None and driver.update_strategy == "managed_venv":
@@ -113,9 +122,19 @@ def discover_executable(
                     exe_path = cand
                     break
         elif driver is not None and driver.serve_binary_names:
+            is_splash_layout = (engine_dir / "install" / "launcher.py").is_file()
             for name in driver.serve_binary_names:
-                if (cand := next((c for c in sorted(engine_dir.rglob(name)) if c.is_file()), None)) is not None:
-                    exe_path = cand
+                if (direct := engine_dir / name).is_file():
+                    exe_path = direct
+                    break
+                if is_splash_layout:
+                    continue
+                matches = sorted(
+                    (c for c in engine_dir.rglob(name) if c.is_file()),
+                    key=lambda c: (len(c.relative_to(engine_dir).parts), c.as_posix()),
+                )
+                if matches:
+                    exe_path = matches[0]
                     break
     if exe_path is None or not exe_path.is_file():
         raise RuntimeError(f"could not locate prepared executable for {plan.track} under {engine_dir}")
@@ -172,26 +191,61 @@ def _tail_log(path: Path, lines: int = 20) -> str:
     return "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]) if path.is_file() else ""
 
 
+def _http_get_probe(url: str, timeout_s: float = 3.0) -> tuple[int, JsonData]:
+    req = urllib.request.Request(url, method="GET", headers={"User-Agent": "inferyard-engine-gate/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            body = resp.read().decode("utf-8", errors="replace").strip()
+            if not body:
+                return int(resp.status), None
+            try:
+                parsed: JsonData = json.loads(body)
+            except ValueError:
+                parsed = None
+            return int(resp.status), parsed
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        exc.close()
+        return code, None
+
+
 def poll_server_ready(
-    base_url: str, proc: subprocess.Popen[str], log_path: Path, timeout_s: float, default_model: str
+    base_url: str,
+    proc: subprocess.Popen[str],
+    log_path: Path,
+    timeout_s: float,
+    default_model: str,
+    *,
+    health_paths: tuple[str, ...] = ("/health", "/v1/models"),
 ) -> str:
+    probe_paths = tuple(p for p in health_paths if p != "/v1/models") or ("/health",)
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"server exited early (code {proc.returncode}):\n{_tail_log(log_path)}")
         health_ok = True
-        try:
-            h_status, h_doc = http_get_json(f"{base_url}/health", timeout_s=3.0)
-            if h_status not in (200, 404):
-                health_ok = False
-            elif h_status == 200 and isinstance(h_doc, dict):
-                failures = h_doc.get("preload_failures")
-                if isinstance(failures, dict) and failures:
-                    raise RuntimeError(f"server preload failed: {failures!r}")
-                if h_doc.get("model_ready") is False or h_doc.get("preload_in_progress") is True:
+        for path in probe_paths:
+            try:
+                h_status, h_doc = _http_get_probe(f"{base_url}{path}", timeout_s=3.0)
+                if h_status == 404:
+                    continue
+                if h_status != 200:
                     health_ok = False
-        except (OSError, ValueError):
-            health_ok = False
+                    break
+                if isinstance(h_doc, dict):
+                    failures = h_doc.get("preload_failures")
+                    if isinstance(failures, dict) and failures:
+                        raise RuntimeError(f"server preload failed: {failures!r}")
+                    if (
+                        h_doc.get("model_ready") is False
+                        or h_doc.get("preload_in_progress") is True
+                        or h_doc.get("ready") is False
+                    ):
+                        health_ok = False
+                break
+            except (OSError, ValueError):
+                health_ok = False
+                break
         if health_ok:
             try:
                 m_status, m_doc = http_get_json(f"{base_url}/v1/models", timeout_s=3.0)
@@ -413,6 +467,10 @@ def prepare_benchmark_candidate(
     cand_toml = cand_dir / "candidate.toml"
     if platform.system() == "Linux" and cand_toml.is_file():
         patch_linux_env_admission(cand_toml)
+    if plan.family == "splash" and cand_toml.is_file():
+        if draft_raw := os.environ.get("INFERYARD_GATE_SPLASH_DRAFT_MODEL", "").strip():
+            draft_val = str(Path(draft_raw).expanduser()) if draft_raw.startswith("~") else draft_raw
+            append_candidate_startup_args(cand_toml, ("--draft-model", draft_val))
 
     parsed = tomllib.loads(cand_toml.read_text(encoding="utf-8"))
     eng = parsed.get("engine")

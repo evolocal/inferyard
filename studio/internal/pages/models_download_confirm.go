@@ -354,7 +354,7 @@ func inferEngineAssetFromText(kind, name, sourceURL string) core.EngineAsset {
 	if eng.Family != "" {
 		return eng
 	}
-	for _, r := range [][2]string{{"polystrata", inferyard.PolystrataFamily}, {"strata", inferyard.StrataFamily}, {"mlx-lm", "mlx-lm"}, {"mlx-vlm", "mlx-lm"}, {"omlx", "omlx"}, {"vllm", "vllm"}, {"ninfer", "ninfer"}, {"llama", "llama-cpp"}} {
+	for _, r := range [][2]string{{"polystrata", inferyard.PolystrataFamily}, {"strata", inferyard.StrataFamily}, {"mlx-lm", "mlx-lm"}, {"mlx-vlm", "mlx-lm"}, {"omlx", "omlx"}, {"splash", "splash"}, {"vllm", "vllm"}, {"ninfer", "ninfer"}, {"llama", "llama-cpp"}} {
 		if strings.Contains(hay, r[0]) {
 			eng.Family, eng.Distribution = r[1], pick(r[1] == "llama-cpp" && strings.Contains(hay, "prism"), "PrismML", "")
 			return eng
@@ -403,7 +403,16 @@ func (s *viewState) resolveModelDownloadPlan(intent modelDownloadIntent) modelDo
 	all := append(slices.Clone(ready), pending...)
 	compatAll := pick(!qwen4Dir, all, slices.DeleteFunc(slices.Clone(all), func(e core.EngineAsset) bool { return isMLX(e) && !core.EngineHasMLXVLM(e) }))
 	sibling := s.findInstalledFamilySiblings(intent)
-	hasExisting := pick(needsMLXVLM, slices.ContainsFunc(all, func(e core.EngineAsset) bool { return isMLX(e) && core.EngineHasMLXVLM(e) }), slices.ContainsFunc(compatAll, func(e core.EngineAsset) bool { return core.CompatibleStandaloneEngine(model, e) }))
+	compatEngine := func(m core.ModelAsset, e core.EngineAsset) bool {
+		if intent.Remote {
+			return core.CompatibleStandaloneEngineForSnapshot(m, e, intent.Node.DeviceSnapshot.Snapshot)
+		}
+		if len(s.device.Snapshot) > 0 && !core.CompatibleStandaloneEngineForSnapshot(m, e, s.device.Snapshot) {
+			return false
+		}
+		return core.CompatibleStandaloneEngine(m, e)
+	}
+	hasExisting := pick(needsMLXVLM, slices.ContainsFunc(all, func(e core.EngineAsset) bool { return isMLX(e) && core.EngineHasMLXVLM(e) }), slices.ContainsFunc(compatAll, func(e core.EngineAsset) bool { return compatEngine(model, e) }))
 	if hasExisting || s.hasInFlightCompatibleEngine(intent, model, needsMLXVLM, families) {
 		if sibling != nil {
 			return modelDownloadPlan{Kind: modelDownloadSiblingExists, ModelTitle: title, NeedsMLXVLM: needsMLXVLM, Sibling: sibling}
@@ -440,7 +449,7 @@ func (s *viewState) resolveModelDownloadPlan(intent modelDownloadIntent) modelDo
 				b := pickEngineBuildForIDPref(wantNinferID, builds, preferCUDA)
 				asset := engineForBuild(fam.ID, rel, b)
 				asset.Name = fam.ID + ":" + rel.ID + ":" + b.ID
-				mdlAddIf(pick(len(autoB) > 0, &autoList, &manualList), core.CompatibleStandaloneEngine(model, asset), candItem{modelDownloadPlan{Family: fam, Release: rel, Build: b}, asset})
+				mdlAddIf(pick(len(autoB) > 0, &autoList, &manualList), compatEngine(model, asset), candItem{modelDownloadPlan{Family: fam, Release: rel, Build: b}, asset})
 			}
 		}
 	}

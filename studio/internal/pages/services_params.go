@@ -36,6 +36,9 @@ type (
 		portText, contextPreset, customContext, gpuOffloadMode, gpuLayersText, threadsText, extraArgsText, saveError string
 		kvCacheType, parallelSlots, vllmMemUtil, vllmTP, vllmKVDtype, vllmMaxSeqs, mlxMaxTokens                      string
 		omlxMaxConc, omlxMemGuard, omlxHotCache, omlxSSDCache                                                        string
+		splashKVFormat, splashStateFormat, splashWeights, splashActivations, splashVerifyRows                        string
+		splashMaxConc, splashMaxMemory                                                                               string
+		splashDisableANE, splashLanguageOnly                                                                         bool
 		strataTuning                                                                                                 *tuning.StrataTuneOverlay
 	}
 	previewTokenArgs struct {
@@ -53,7 +56,7 @@ type (
 )
 
 var (
-	engineFamilySubstrings, engineFamilyFormatKeys, engineFamilyPriority = [][2]string{{"vllm", "vllm"}, {"omlx", "omlx"}, {"mlx", "mlx-lm"}, {"polystrata", "polystrata"}, {"strata", "strata"}, {"ninfer", "ninfer"}}, map[string]string{"mlx-lm": "services.params.format.mlx", "omlx": "services.params.format.mlx", "vllm": "services.params.format.hf", "polystrata": "services.params.format.polystrata", "strata": "services.params.format.strata", "ninfer": "services.params.format.ninfer"}, map[string]int{"": 1, "llama-cpp": 1, "mlx-lm": 2, "omlx": 2, "vllm": 3, "ninfer": 4, "polystrata": 5, "strata": 6}
+	engineFamilySubstrings, engineFamilyFormatKeys, engineFamilyPriority = [][2]string{{"vllm", "vllm"}, {"omlx", "omlx"}, {"mlx", "mlx-lm"}, {"splash", "splash"}, {"polystrata", "polystrata"}, {"strata", "strata"}, {"ninfer", "ninfer"}}, map[string]string{"mlx-lm": "services.params.format.mlx", "omlx": "services.params.format.mlx", "splash": "services.params.format.splash", "vllm": "services.params.format.hf", "polystrata": "services.params.format.polystrata", "strata": "services.params.format.strata", "ninfer": "services.params.format.ninfer"}, map[string]int{"": 1, "llama-cpp": 1, "mlx-lm": 2, "omlx": 2, "splash": 2, "vllm": 3, "ninfer": 4, "polystrata": 5, "strata": 6}
 	gpuOffloadToLayers, gpuLayersToOffload                               = map[string]string{"default": "", "all": "-1", "cpu": "0"}, map[string]string{"": "default", "-1": "all", "0": "cpu"}
 	previewPlaceholders, cmdMetaEscaper                                  = map[string]string{previewAutoPortSentinel: "<auto-port>", previewModelSentinel: "<model>", previewStrataConfigSentinel: "<strata-serve-config.json>"}, strings.NewReplacer("&", "^&", "|", "^|", "<", "^<", ">", "^>", "(", "^(", ")", "^)", "^", "^^", "%", "^%", "!", "^!", `"`, `^"`)
 	reWinQuote, rePosixSafe, reArgChunk                                  = regexp.MustCompile(`(\\*)"|(\\+)$`), regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`), regexp.MustCompile(`'[^']*'|"([^"\\]|\\+[^"\\]|(?:\\\\)*\\")*(?:\\\\)*"|[^ \t\n\r'"]+|[ \t\n\r]+`)
@@ -78,10 +81,20 @@ func (s *viewState) clampTierContext(m core.ModelAsset, hm bool, t int64) int64 
 	return defaultServiceContextSize(pick(hm && derefOr(m.ContextLength) > 0 && t > derefOr(m.ContextLength), derefOr(m.ContextLength), t))
 }
 func svcRunParams(st *serviceParamsDrawerState, ex []string) core.RunParams {
-	return core.RunParams{FlashAttn: pick(st.flashAttn, "on", ""), KVCacheType: st.kvCacheType, ParallelSlots: st.parallelSlots, GPUMemoryUtil: st.vllmMemUtil, TensorParallel: st.vllmTP, KVCacheDtype: st.vllmKVDtype, MaxNumSeqs: st.vllmMaxSeqs, MaxTokens: st.mlxMaxTokens, OMLXMaxConc: st.omlxMaxConc, OMLXMemGuard: st.omlxMemGuard, OMLXHotCache: st.omlxHotCache, OMLXSSDCache: st.omlxSSDCache, OMLXNoCache: pick(st.omlxNoCache, "on", ""), ExtraArgs: ex}
+	return core.RunParams{
+		FlashAttn: pick(st.flashAttn, "on", ""), KVCacheType: st.kvCacheType, ParallelSlots: st.parallelSlots,
+		GPUMemoryUtil: st.vllmMemUtil, TensorParallel: st.vllmTP, KVCacheDtype: st.vllmKVDtype, MaxNumSeqs: st.vllmMaxSeqs,
+		MaxTokens: st.mlxMaxTokens, OMLXMaxConc: st.omlxMaxConc, OMLXMemGuard: st.omlxMemGuard, OMLXHotCache: st.omlxHotCache,
+		OMLXSSDCache: st.omlxSSDCache, OMLXNoCache: pick(st.omlxNoCache, "on", ""),
+		SplashKVFormat: st.splashKVFormat, SplashStateFormat: st.splashStateFormat, SplashWeights: st.splashWeights,
+		SplashActivations: st.splashActivations, SplashVerifyRows: st.splashVerifyRows, SplashMaxConc: st.splashMaxConc,
+		SplashMaxMemory: st.splashMaxMemory, SplashDisableANE: pick(st.splashDisableANE, "on", ""),
+		SplashLanguageOnly: pick(st.splashLanguageOnly, "on", ""), ExtraArgs: ex,
+	}
 }
 func svcSetTun(st *serviceParamsDrawerState, p core.RunParams) {
 	st.flashAttn, st.kvCacheType, st.parallelSlots, st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs, st.mlxMaxTokens, st.omlxMaxConc, st.omlxMemGuard, st.omlxHotCache, st.omlxSSDCache, st.omlxNoCache = p.FlashAttn == "on", p.KVCacheType, p.ParallelSlots, p.GPUMemoryUtil, p.TensorParallel, p.KVCacheDtype, p.MaxNumSeqs, p.MaxTokens, p.OMLXMaxConc, p.OMLXMemGuard, p.OMLXHotCache, p.OMLXSSDCache, p.OMLXNoCache == "on"
+	st.splashKVFormat, st.splashStateFormat, st.splashWeights, st.splashActivations, st.splashVerifyRows, st.splashMaxConc, st.splashMaxMemory, st.splashDisableANE, st.splashLanguageOnly = p.SplashKVFormat, p.SplashStateFormat, p.SplashWeights, p.SplashActivations, p.SplashVerifyRows, p.SplashMaxConc, p.SplashMaxMemory, p.SplashDisableANE == "on", p.SplashLanguageOnly == "on"
 }
 func (s *viewState) svcCompatModels(en string) []svcMA {
 	eng, ok := s.findEngineAsset(en)
@@ -346,6 +359,15 @@ func (s *viewState) serviceParamsDrawer() {
 				{"llama-cpp", "services.params.kv_cache_label", "", "-ctk -ctv --cache-type-k --cache-type-v --kv-cache-dtype", "$f16=@services.params.kv_f16|q8_0=@services.params.kv_q8|q4_0=@services.params.kv_q4", &st.kvCacheType, nil}, {"llama-cpp", "services.params.gpu_layers_label", "", "-ngl --gpu-layers --n-gpu-layers", "default=$def|all=@services.params.gpu_all|cpu=@services.params.gpu_cpu|custom=@services.params.gpu_custom", &st.gpuOffloadMode, nil}, {"llama-cpp", "common.max_concurrency", "", "-np --parallel --max-num-seqs --max-concurrent-requests", "=@services.params.parallel_1|2=2|4=@services.params.parallel_4", &st.parallelSlots, nil}, {"llama-cpp", "common.flash_attn", "services.params.flash_attn_desc", "-fa --flash-attn", "", nil, &st.flashAttn}, {"llama-cpp", "services.params.threads_label", "", "-t --threads", "", nil, nil},
 				{"vllm", "services.params.vllm_mem_label", "", "--gpu-memory-utilization", "=$def|0.85=85%|0.90=90%|0.95=95%", &st.vllmMemUtil, nil}, {"vllm", "services.params.vllm_tp_label", "", "-tp --tensor-parallel-size", "=@services.params.vllm_tp_1|2=@services.params.vllm_tp_2|4=@services.params.vllm_tp_4", &st.vllmTP, nil}, {"vllm", "services.params.kv_cache_label", "", "", "=$def|fp8=@services.params.kv_fp8", &st.vllmKVDtype, nil}, {"vllm", "common.max_concurrency", "", "", "=$def|16=16|64=64|256=256", &st.vllmMaxSeqs, nil}, {"mlx-lm", "services.params.mlx_max_tokens_label", "", "--max-tokens", "=$def|4096=4K|8192=8K|16384=16K", &st.mlxMaxTokens, nil},
 				{"omlx", "common.max_concurrency", "", "", "=$def|1=1|4=4|8=8|16=16", &st.omlxMaxConc, nil}, {"omlx", "services.params.omlx_mem_guard_label", "", "--memory-guard", "=$def|safe=@services.params.omlx_mem_guard_safe|balanced=@services.params.omlx_mem_guard_balanced|aggressive=@services.params.omlx_mem_guard_aggressive", &st.omlxMemGuard, nil}, {"omlx", "services.params.omlx_hot_cache_label", "", "--hot-cache-max-size", "=$def|2GB=2GB|4GB=4GB|8GB=8GB|16GB=16GB", &st.omlxHotCache, nil}, {"omlx", "services.params.omlx_ssd_cache_label", "", "--paged-ssd-cache-max-size", "=$def|0=@services.params.omlx_ssd_cache_off|10GB=10GB|20GB=20GB|50GB=50GB", &st.omlxSSDCache, nil}, {"omlx", "services.params.omlx_no_cache_label", "services.params.omlx_no_cache_desc", "--no-cache", "", nil, &st.omlxNoCache},
+				{"splash", "services.params.splash_kv_format_label", "", "--kv-format", "=$def|int8=INT8|bf16=BF16|nvfp4=NVFP4 (4-bit)|q4_gs32_zpf16=Q4 (Muse)", &st.splashKVFormat, nil},
+				{"splash", "services.params.splash_state_format_label", "", "--state-format", "=$def|fp32=FP32|bf16=BF16", &st.splashStateFormat, nil},
+				{"splash", "services.params.splash_weights_label", "", "--weights", "=$def|original=@services.params.splash_opt_original|auto=@services.params.splash_opt_auto", &st.splashWeights, nil},
+				{"splash", "services.params.splash_activations_label", "", "--activations", "=$def|auto=@services.params.splash_opt_auto|bf16=BF16", &st.splashActivations, nil},
+				{"splash", "services.params.splash_verify_rows_label", "", "--verify-rows", "=$def|auto=@services.params.splash_opt_auto|all=@services.params.splash_opt_all", &st.splashVerifyRows, nil},
+				{"splash", "common.max_concurrency", "", "", "=$def|1=1|2=2|4=4|8=8|16=16|32=32|64=64", &st.splashMaxConc, nil},
+				{"splash", "services.params.splash_max_memory_label", "", "--max-memory", "=$def|16G=16 GiB|24G=24 GiB|32G=32 GiB|48G=48 GiB|64G=64 GiB|96G=96 GiB|128G=128 GiB", &st.splashMaxMemory, nil},
+				{"splash", "services.params.splash_disable_ane_label", "services.params.splash_disable_ane_desc", "--disable-ane", "", nil, &st.splashDisableANE},
+				{"splash", "services.params.splash_language_only_label", "services.params.splash_language_only_desc", "--language-only", "", nil, &st.splashLanguageOnly},
 			}
 			ux, _ := splitExtraArgs(st.extraArgsText)
 			b, wGB, kvGB := s.estimateLocalMemoryBudgetWithFactor(st.model, st.engine, defaultServiceContextSize(req.ContextSize), req.GPULayers, core.ExtraArgsKVFactor(fam, svcRunParams(st, ux).ComposeExtraArgs(fam)))
@@ -373,9 +395,9 @@ func (s *viewState) serviceParamsDrawer() {
 				cardDivider()
 				svcCol("service-engine-tuning-card", g.Tight, func() {
 					balancedText(tr(cmp.Or(tuningSpec.SectionTitleKey, "services.params.tuning.llama_title"))).Style(sy.FontWeight(sy.Bold), sy.FontSize(ty.Section), sy.TextColor(c.FgPrimary))
-					tf, def, off, gl, gd := pick(fam == "vllm" || fam == "omlx" || fam == "mlx-lm", fam, "llama-cpp"), tr("services.params.opt.engine_default"), cmp.Or(gpuLayersToOffload[trim(st.gpuLayersText)], "custom"), tr("services.params.gpu_custom_layers_label"), tr("services.params.gpu_layers_desc")
+					tf, def, off, gl, gd := pick(fam == "vllm" || fam == "omlx" || fam == "mlx-lm" || fam == "splash", fam, "llama-cpp"), tr("services.params.opt.engine_default"), cmp.Or(gpuLayersToOffload[trim(st.gpuLayersText)], "custom"), tr("services.params.gpu_custom_layers_label"), tr("services.params.gpu_layers_desc")
 					setIf(&st.gpuOffloadMode, tf == "llama-cpp" && (st.gpuOffloadMode != "custom" || off != "default"), off)
-					setCus, setCusB, mkSel, gF := func(string) { st.tier = serviceParamsTierCustom }, func(bool) { st.tier = serviceParamsTierCustom }, pick(tf == "llama-cpp", selectField[string], segmentedField[string]), func() { field(gl, &st.gpuLayersText).Description(gd) }
+					setCus, setCusB, mkSel, gF := func(string) { st.tier = serviceParamsTierCustom }, func(bool) { st.tier = serviceParamsTierCustom }, pick(tf == "llama-cpp" || tf == "splash", selectField[string], segmentedField[string]), func() { field(gl, &st.gpuLayersText).Description(gd) }
 					onOff := func(nx string) {
 						st.tier, st.gpuOffloadMode, st.gpuLayersText = serviceParamsTierCustom, nx, pick(nx != "custom", gpuOffloadToLayers[nx], pick(gpuLayersToOffload[st.gpuLayersText] != "", "32", st.gpuLayersText))
 					}
@@ -388,7 +410,7 @@ func (s *viewState) serviceParamsDrawer() {
 							})
 						}
 					}
-					svcIf(tf == "llama-cpp", svcDo(func() { twoCol(func() { emit(1) }) }, func() { emit(2) }, func() { svcRev("service-params-gpu-custom", st.gpuOffloadMode == "custom", gF) }), func() { vStack(g.Tight, func() { emit(0) }) })
+					svcIf(tf == "llama-cpp" || tf == "splash", svcDo(func() { twoCol(func() { emit(1) }) }, func() { emit(2) }, func() { svcRev("service-params-gpu-custom", tf == "llama-cpp" && st.gpuOffloadMode == "custom", gF) }), func() { vStack(g.Tight, func() { emit(0) }) })
 				}, sizeHeightTransition())
 			})
 			cardDivider()
@@ -503,6 +525,14 @@ func (s *viewState) buildServiceParamsCommandTokens(m core.ModelAsset, hm bool, 
 		toks = append(expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, ""), "--max-model-len", p.ctxVal, "--gpu-memory-utilization", "0.40", "--served-model-name", p.servedName)
 	case fam == "omlx":
 		toks = expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, "")
+	case fam == "splash":
+		exe := pick(he && ea.Kind != "local_installation" && trim(ea.Path) != "", ea.Path, "")
+		modelID, needAlias := engine.ResolveSplashModelArgs(p.servedName)
+		toks = append(expandCommandPreviewPrefix(fam, modelID, previewStrataConfigSentinel, exe), "--model-dir", p.modelArg)
+		if needAlias {
+			toks = append(toks, "--served-model-name", p.servedName, "--announce-served-name")
+		}
+		toks = append(toks, "--max-context", p.ctxVal)
 	case fam == "ninfer":
 		exe := pick(he && ea.Kind != "local_installation" && trim(ea.Path) != "", ea.Path, "")
 		toks = append(expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, exe), "--max-context", p.ctxVal, "--model-id", p.servedName, "--kv-dtype", "int8")

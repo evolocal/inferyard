@@ -427,21 +427,36 @@ func strataEngineRequestForBuild(rel core.EngineRelease, b core.EnginePlatformBu
 	})
 	return req
 }
+func (v *viewState) engineHardwareIncompat(isRem bool, node ndSnap, famID, plat string) (string, string) {
+	if plat != "" && !strings.HasPrefix(plat, "darwin/") {
+		return "", ""
+	}
+	if isRem {
+		return core.SnapshotEngineHardwareIncompatReason(famID, node.DeviceSnapshot.Snapshot)
+	}
+	if len(v.device.Snapshot) > 0 {
+		if code, detail := core.SnapshotEngineHardwareIncompatReason(famID, v.device.Snapshot); code != "" {
+			return code, detail
+		}
+	}
+	return core.HostEngineHardwareIncompatReason(famID)
+}
 func (v *viewState) startLocalEngineDownload(fam dlFam, rel dlRel, b dlBld, host string) (string, bool, func()) {
 	q := func(k string, fn func() (dlTask, *core.ApiError)) func() { return func() { v.dlTaskToast(k, fn) } }
-	if b.AcquireMode == core.EngineAcquireManagedSetup && (b.Platform == host || b.Platform == "any") {
+	_, hwDetail := v.engineHardwareIncompat(false, ndSnap{}, fam.ID, host)
+	if b.AcquireMode == core.EngineAcquireManagedSetup && (b.Platform == host || b.Platform == "any") && hwDetail == "" {
 		sm := core.ManagedStrataInstallMode
 		isB := func(t dlTask) bool { return dlAct(t.State) && (t.Kind == "polystrata" || t.Kind == sm) }
 		sR, pR := strataEngineRequestForBuild(rel, b), polystrataEngineRequestForBuild(rel, b)
 		onS, onP := q("downloads.toast.queued", func() (dlTask, *core.ApiError) { return v.service.CreateStrataSetup(sR, nil) }), q("downloads.toast.polystrata_started", func() (dlTask, *core.ApiError) { return v.service.CreatePolystrataSetup(pR) })
 		return "install", dlAny(v.downloads, isB), pick(fam.ID == inferyard.StrataFamily, onS, onP)
 	}
-	if b.CanManagedVenvInstallOn(host) {
+	if b.CanManagedVenvInstallOn(host) && hwDetail == "" {
 		req := core.ManagedEngineInstallRequest{Family: fam.ID, ReleaseID: rel.ID, BuildID: b.ID}
 		return "install", v.isEngineFamilyDownloading(fam), q("downloads.toast.queued", func() (dlTask, *core.ApiError) { return v.service.CreateManagedEngineInstall(v.ctx, req) })
 	}
 	src := b.PrimaryURL()
-	if b.CanDirectDownloadOn(host) {
+	if b.CanDirectDownloadOn(host) && hwDetail == "" {
 		inW := v.downloadTaskInCurrentWorkspace
 		isD := func(t dlTask) bool { return t.Kind == "engine" && dlAct(t.State) && t.SourceUrl == src && inW(t) }
 		goD := q("downloads.toast.queued", func() (dlTask, *core.ApiError) { return v.service.CreateEngineDownload(src, "") })
@@ -476,12 +491,13 @@ func (v *viewState) renderCatalogEngineRow(sp catalogEngineRowSpec) {
 func (v *viewState) renderManagedCatalogEngineRow(isRem bool, node ndSnap, assets inferyard.AssetScan, st *downloadsUIState, fam dlFam, plat string, prefCUDA, showRec bool) {
 	rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], pick(isRem, fam.Releases, fam.ReleasesForPlatform(plat, false)), plat)
 	b, nd := pickEngineBuildForPlatformPref(st, fam.ID, rel, plat, prefCUDA), &v.nodes
+	_, hwDetail := v.engineHardwareIncompat(isRem, node, fam.ID, plat)
 	installed, installing, installable, exactInst, isUpg, locAct, req, targetName, locKind, locRun := false, false, false, false, false, false, core.NodeDownloadStartRequest{}, "", "", (func())(nil)
 	if isRem {
 		req, targetName, isUpg = remoteEngineRequestForTarget(node, fam, rel, b, false, "")
 		alt := pick(fam.ID == "llama-cpp", "llama-server", fam.ID)
 		hasFam := dlAny(assets.Engines, func(e inferyard.ScannedEngine) bool { return hasAnySubstring(dlLow(e.Path), fam.ID, alt) })
-		exactInst, installable, installing = remoteEngineExactBuildInstalled(node, fam, rel, b), remoteEngineBuildInstallable(b, plat), remoteDownloadInFlight(node, req.Title, req.SourceURL)
+		exactInst, installable, installing = remoteEngineExactBuildInstalled(node, fam, rel, b), remoteEngineBuildInstallable(b, plat) && hwDetail == "", remoteDownloadInFlight(node, req.Title, req.SourceURL)
 		installed = exactInst || (hasFam && !isUpg && len(rel.BuildsForPlatform(plat)) <= 1)
 	} else {
 		installed, installing = v.isCatalogEngineBuildInstalled(fam.ID, rel, b, plat), v.isEngineFamilyDownloading(fam)
@@ -496,7 +512,8 @@ func (v *viewState) renderManagedCatalogEngineRow(isRem bool, node ndSnap, asset
 		k, bw := pick(isRem, "remote-cat-eng-status-", "cat-eng-status-")+fam.ID, dlEngBadgeW()
 		dlCatBadge(isRem && installing, k, tr("downloads.badge.installing"), dlSA, bw)
 		dlCatBadge(!(isRem && installing) && (installed || (!isRem && installing)), k, tr(pick(installed, "downloads.badge.installed", "downloads.badge.installing")), pick(installed, dlSS, dlSA), bw)
-		dlCatBadge(isRem && !installing && !installed && !installable, k, pick(b.AcquireMode == core.EngineAcquireManagedSetup, tr("nodes.lib.cli_setup_badge"), core.AcquireModeLabel(b.AcquireMode)), dlSN, 0)
+		dlCatBadge(hwDetail != "" && !installed && !installing, k+"-hw", trf("downloads.engine_drawer.hardware_badge", "requirement", hwDetail), dlSW, 0)
+		dlCatBadge(isRem && hwDetail == "" && !installing && !installed && !installable, k, pick(b.AcquireMode == core.EngineAcquireManagedSetup, tr("nodes.lib.cli_setup_badge"), core.AcquireModeLabel(b.AcquireMode)), dlSN, 0)
 	}
 	v.renderCatalogEngineRow(catalogEngineRowSpec{key: pick(isRem, "remote-cat-eng-", "downloads-engine-") + fam.ID, selected: pick(isRem, nd.remoteEngineDetails == fam.ID, st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID), showRec: showRec, fam: fam, openLabel: trf("downloads.engines.versions_urls_label", "id", fam.ID), onOpen: v.act(func() { ndIf(isRem, onRemO, func() { st.openEngineDrawer(fam.ID, rel.ID, b.Platform, b.ID) }) }), metaLine: func() { captionNum(meta).Style(dlMin0) }, actions: dlDo(func() { v.catalogHomepageBtn(fam, rel) }, pick(isRem, remA, locA)), statusBadges: stB})
 }
@@ -649,6 +666,7 @@ func (v *viewState) renderEngineDetailDrawer(isRem bool, node ndSnap) {
 			})
 		})
 		hpURL, relURL, priURL := core.EngineFamilyHomepageURL(fam.ID, "", rel.Version, rel.Distribution), cmp.Or(rel.ReleaseURL, fam.ReleasesURL, fam.HomepageURL), b.PrimaryURL()
+		_, hwDetail := v.engineHardwareIncompat(isRem, node, fam.ID, host)
 		opts := drawerOptions{Key: pick(isRem, "remote-engine-detail-drawer", "downloads-engine-detail-drawer"), Label: dTitle, Title: fam.Name, Subtitle: joinParts(nonEmptyStrings(core.ModelFormatLabel(fam.ModelFormat), rel.Version, pick(isRem, core.PlatformLabel(host), ""))), ID: fam.ID, CopyableID: true, ScrollKey: pick(isRem, "remote-engine-drawer-scroll", "downloads-engine-drawer-scroll"), Width: currentTheme().Space(145)}
 		callIf(fam.ID != "", func() {
 			rTip, cTip, rOn := tr("downloads.engine_drawer.open_release_page"), tr("common.copy_url"), !isRem && relURL != "" && relURL != priURL && relURL != hpURL
@@ -657,7 +675,7 @@ func (v *viewState) renderEngineDetailDrawer(isRem bool, node ndSnap) {
 			opts.Footer = pick(isRem, func() {
 				button(tr("common.close")).OnClick(v.act(clearRem))
 				ui.Box().Style(dlGrow)
-				inst := remoteEngineBuildInstallable(b, host)
+				inst := remoteEngineBuildInstallable(b, host) && hwDetail == ""
 				req, tgt, isUpg := remoteEngineRequestForTarget(node, fam, rel, b, nd.remoteEngineUpgradeExplicit, nd.remoteEngineUpgradePath)
 				morphingLabelButton("remote-engine-drawer-cta", design.ButtonPrimary, design.SizeMD, pick(inst, remoteEngineActionLabel(isUpg), pick(b.AcquireMode == core.EngineAcquireManagedSetup, tr("nodes.lib.cli_setup_badge"), core.AcquireModeLabel(b.AcquireMode)))).Disabled(!inst || !node.Online || v.busy || remoteEngineExactBuildInstalled(node, fam, rel, b) || remoteDownloadInFlight(node, req.Title, req.SourceURL)).OnClick(v.act(func() { callIf(inst, func() { v.requestNodeDownloadWithTarget(node, req, tgt, nil) }) }))
 			}, func() {
@@ -711,6 +729,7 @@ func (v *viewState) renderEngineDetailDrawer(isRem bool, node ndSnap) {
 				svg, _ := resolveBrandBackendIcon(b.Variant)
 				factGridWell(dlFacts(dlFG{Label: tr("downloads.engine_drawer.field.channel"), ValueNode: func() { dlSoft(core.ChannelLabel(rel.Channel), chSt) }}, dlFG{Label: tr("downloads.engine_drawer.field.distribution"), Value: core.DistributionLabel(rel.Distribution)}, dlFG{Label: tr("downloads.engine_drawer.field.platform"), Value: core.PlatformLabel(b.Platform), Leading: func() { renderBrandOSIcon(b.Platform, 14, t.Color.FgPrimary) }, Subtext: pick(len(rel.Platforms()) > 1, enginePlatformSummary(rel), "")}, dlF(b.Variant != "", dlFG{Label: tr("downloads.engine_drawer.field.variant"), Value: b.Variant, Leading: pick(svg != nil, func() { renderBrandBackendIcon(b.Variant, 14, t.Color.FgPrimary) }, (func())(nil))}), dlFG{Label: tr("downloads.engine_drawer.field.acquire_mode"), Value: core.AcquireModeLabel(b.AcquireMode)}, dlF(b.TotalBytes() > 0, dlFG{Label: tr("downloads.engine_drawer.field.total_size"), Value: catalogHumanSize(b.TotalBytes()), Monospace: true})), factGridOptions{MaxCols: 3, MinColWidth: 152})
 				compactNoticeReveal("engine-drawer-platform-mismatch-"+fid, b.Platform != "any" && b.Platform != host, 0, dlSW, trf("downloads.engine_drawer.platform_mismatch", "platform", core.PlatformLabel(host)))
+				compactNoticeReveal("engine-drawer-hardware-mismatch-"+fid, hwDetail != "" && (b.Platform == "any" || b.Platform == host), 0, dlSW, trf("downloads.engine_drawer.hardware_mismatch", "requirement", hwDetail))
 			})
 			artGrid := func() {
 				for i, art := range b.Artifacts {

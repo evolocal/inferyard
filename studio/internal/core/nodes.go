@@ -2245,7 +2245,7 @@ func (s *Service) BuildNodeEngineUpdateRequest(nodeID, engineName string) (NodeD
 			req.Packages = provisioning.ManagedVenvUpgradePackages(info.Family, ver)
 		}
 	case EngineUpdateActionDownload:
-		req.InstallMode, req.Source, req.SourceURL, req.TotalBytes = "binary", "github", info.DownloadURL, info.AssetBytes
+		req.InstallMode, req.Source, req.SourceURL, req.TotalBytes, req.ExpectedSHA256 = "binary", "github", info.DownloadURL, info.AssetBytes, info.ArchiveSHA256
 		wantCUDA := strings.Contains(strings.ToLower(target.Distribution), "cuda")
 		rel, build, matched := findCatalogReleaseBuild(info.Family, platform, func(_ EngineRelease, b EnginePlatformBuild) bool {
 			return info.DownloadURL != "" && slices.ContainsFunc(b.Artifacts, func(a EngineArtifact) bool { return a.URL == info.DownloadURL })

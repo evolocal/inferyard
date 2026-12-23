@@ -788,13 +788,104 @@ func SupportsQwen4LlamaEngine(eng EngineAsset) bool {
 func engineUsesMetalBackend(eng EngineAsset) bool {
 	return cmp.Or(NormalizeComputeBackend(eng.Backend), DetectEngineBackend(EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution})) == "metal"
 }
-func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
+var (
+	hostDarwinHardwareMu     sync.RWMutex
+	hostDarwinHardwareInfoFn = hostDarwinHardwareInfo
+)
+
+func SetTestHostDarwinHardware(fn func() (osVersion, cpuBrand string)) func() {
+	hostDarwinHardwareMu.Lock()
+	prev := hostDarwinHardwareInfoFn
+	if fn == nil {
+		hostDarwinHardwareInfoFn = hostDarwinHardwareInfo
+	} else {
+		hostDarwinHardwareInfoFn = fn
+	}
+	hostDarwinHardwareMu.Unlock()
+	return func() {
+		hostDarwinHardwareMu.Lock()
+		hostDarwinHardwareInfoFn = prev
+		hostDarwinHardwareMu.Unlock()
+	}
+}
+func currentHostDarwinHardwareInfo() (string, string) {
+	hostDarwinHardwareMu.RLock()
+	fn := hostDarwinHardwareInfoFn
+	hostDarwinHardwareMu.RUnlock()
+	return fn()
+}
+func EngineHardwareIncompatReason(family, osVersion, cpuBrand string) (string, string) {
+	hw, ok := engine.HardwareOf(engine.CanonicalID(family))
+	if !ok {
+		return "", ""
+	}
+	return hw.DarwinHardwareIncompatReason(osVersion, cpuBrand, false)
+}
+func HostEngineHardwareIncompatReason(family string) (string, string) {
+	osVer, cpuBrand := currentHostDarwinHardwareInfo()
+	return EngineHardwareIncompatReason(family, osVer, cpuBrand)
+}
+func snapshotDarwinHardwareInfo(snapshot json.RawMessage) (osVersion, cpuBrand string, isDarwin bool) {
+	raw := bytes.TrimSpace(snapshot)
+	if len(raw) == 0 || raw[0] != '{' {
+		return "", "", false
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil || doc == nil {
+		return "", "", false
+	}
+	hw := doc
+	if nested, ok := doc["hardware"].(map[string]any); ok && nested != nil {
+		hw = nested
+	}
+	plat, _ := hw["platform"].(string)
+	isDarwin = strings.Contains(strings.ToLower(plat), "darwin") || strings.Contains(strings.ToLower(plat), "macos")
+	if v, ok := hw["os_version"].(string); ok {
+		osVersion = strings.TrimSpace(v)
+	}
+	if b, ok := hw["cpu_model"].(string); ok {
+		cpuBrand = strings.TrimSpace(b)
+	}
+	if cpuBrand == "" {
+		if gpuObj, ok := hw["gpu"].(map[string]any); ok {
+			if devs, ok := gpuObj["devices"].([]any); ok {
+				for _, item := range devs {
+					if m, ok := item.(map[string]any); ok {
+						if name, ok := m["name"].(string); ok && strings.TrimSpace(name) != "" {
+							cpuBrand = strings.TrimSpace(name)
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+	return osVersion, cpuBrand, isDarwin
+}
+func SnapshotEngineHardwareIncompatReason(family string, snapshot json.RawMessage) (string, string) {
+	osVer, cpuBrand, _ := snapshotDarwinHardwareInfo(snapshot)
+	if osVer == "" && cpuBrand == "" {
+		return "", ""
+	}
+	return EngineHardwareIncompatReason(family, osVer, cpuBrand)
+}
+func compatibleStandaloneEngineWithHW(model ModelAsset, eng EngineAsset, osVer, cpuBrand string) bool {
 	fam := cmp.Or(engine.CanonicalID(eng.Family), "llama-cpp")
+	if code, _ := EngineHardwareIncompatReason(fam, osVer, cpuBrand); code != "" {
+		return false
+	}
 	if IsPrismOnlyGGUF(model) {
 		return model.Format == string(engine.ModelFormatGGUF) && fam == "llama-cpp" && !IsNonPrismLlamaEngine(eng)
 	}
 	if IsQwen4GGUF(model) {
-		return pick(fam == inferyard.StrataFamily, CompatibleStrataQwen4GGUF(model, eng), model.Format == string(engine.ModelFormatGGUF) && SupportsQwen4LlamaEngine(eng))
+		if fam == inferyard.StrataFamily {
+			return CompatibleStrataQwen4GGUF(model, eng)
+		}
+		if isLlamaFamily(fam) {
+			return model.Format == string(engine.ModelFormatGGUF) && SupportsQwen4LlamaEngine(eng)
+		}
+		caps, _ := engine.CapabilitiesOf(fam)
+		return model.Format == string(engine.ModelFormatGGUF) && engine.SupportsFormat(fam, engine.ModelFormatGGUF) && !caps.RequiresRuntimeConfig
 	}
 	mf := engine.ModelFormat(model.Format)
 	if !engine.SupportsFormat(fam, mf) {
@@ -803,7 +894,7 @@ func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 	caps, _ := engine.CapabilitiesOf(fam)
 	switch mf {
 	case engine.ModelFormatDirectory:
-		return caps.DirectoryModel && catalog.DirectoryEngineCompatible(model.QuantFormat, fam, engineUsesMetalBackend(eng))
+		return catalog.DirectoryEngineCompatible(model.QuantFormat, fam, engineUsesMetalBackend(eng))
 	case engine.ModelFormatStrataPack:
 		return model.PackFamily == "" || model.PackFamily == fam
 	case engine.ModelFormatGGUF:
@@ -814,6 +905,14 @@ func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 	default:
 		return true
 	}
+}
+func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
+	osVer, cpuBrand := currentHostDarwinHardwareInfo()
+	return compatibleStandaloneEngineWithHW(model, eng, osVer, cpuBrand)
+}
+func CompatibleStandaloneEngineForSnapshot(model ModelAsset, eng EngineAsset, snapshot json.RawMessage) bool {
+	osVer, cpuBrand, _ := snapshotDarwinHardwareInfo(snapshot)
+	return compatibleStandaloneEngineWithHW(model, eng, osVer, cpuBrand)
 }
 
 func ParseStarterRecommendation(snapshot json.RawMessage) (StarterRecommendation, bool) {

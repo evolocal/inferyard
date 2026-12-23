@@ -209,6 +209,7 @@ var sweepFamilyAxesTable = map[string][]RunParamField{
 	"vllm":      {SweepAxisContextSize, RunParamGPUMemoryUtil, RunParamKVCacheDtype},
 	"mlx-lm":    {SweepAxisContextSize, RunParamMLXKVBits, RunParamMLXKVGroupSize, RunParamMLXQuantizedKVStart, RunParamMLXPrefillStepSize, RunParamMLXMaxKVSize},
 	"omlx":      {SweepAxisContextSize, RunParamOMLXMaxConc, RunParamOMLXMemGuard},
+	"splash":    {SweepAxisContextSize, RunParamSplashKVFormat, RunParamSplashWeights, RunParamSplashActivations, RunParamSplashMaxConc},
 }
 
 func SweepAxesForFamily(family string) []RunParamField {
@@ -240,10 +241,22 @@ func ValidSweepValue(field RunParamField, v string) bool {
 		return inRange(0, math.MaxInt)
 	case RunParamOMLXMaxConc:
 		return inRange(1, 128)
+	case RunParamSplashMaxConc:
+		return inRange(1, 64)
 	case RunParamFlashAttn:
 		return v == "on" || v == "off"
 	case RunParamKVCacheType:
 		return v == "f16" || v == "q8_0" || v == "q4_0"
+	case RunParamSplashKVFormat:
+		return slices.Contains([]string{"int8", "bf16", "nvfp4", "q4_gs32_zpf16"}, v)
+	case RunParamSplashStateFormat:
+		return slices.Contains([]string{"fp32", "bf16"}, v)
+	case RunParamSplashWeights:
+		return slices.Contains([]string{"original", "auto"}, v)
+	case RunParamSplashActivations:
+		return slices.Contains([]string{"auto", "bf16"}, v)
+	case RunParamSplashVerifyRows:
+		return slices.Contains([]string{"auto", "all"}, v)
 	case RunParamGPUMemoryUtil:
 		f, err := strconv.ParseFloat(v, 64)
 		return v != "" && strings.TrimSpace(v) == v && !strings.ContainsFunc(v, func(r rune) bool { return !strings.ContainsRune("0123456789.+-eE", r) }) && err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 && f <= 1
@@ -302,6 +315,9 @@ func setSweepValue(p *RunParams, field RunParamField, v string) {
 			RunParamUBatchSize: &p.UBatchSize, RunParamSpecDraftMax: &p.SpecDraftMax, RunParamGPUMemoryUtil: &p.GPUMemoryUtil,
 			RunParamKVCacheDtype: &p.KVCacheDtype, RunParamMLXKVGroupSize: &p.MLXKVGroupSize, RunParamMLXQuantizedKVStart: &p.MLXQuantizedKVStart,
 			RunParamMLXPrefillStepSize: &p.MLXPrefillStepSize, RunParamMLXMaxKVSize: &p.MLXMaxKVSize, RunParamOMLXMaxConc: &p.OMLXMaxConc, RunParamOMLXMemGuard: &p.OMLXMemGuard,
+			RunParamSplashKVFormat: &p.SplashKVFormat, RunParamSplashStateFormat: &p.SplashStateFormat, RunParamSplashWeights: &p.SplashWeights,
+			RunParamSplashActivations: &p.SplashActivations, RunParamSplashVerifyRows: &p.SplashVerifyRows, RunParamSplashMaxConc: &p.SplashMaxConc,
+			RunParamSplashMaxMemory: &p.SplashMaxMemory, RunParamSplashDisableANE: &p.SplashDisableANE, RunParamSplashLanguageOnly: &p.SplashLanguageOnly,
 		}[field]; dst != nil {
 			*dst = v
 		}
@@ -437,6 +453,12 @@ func excludeSweepItems(items []SweepPlanItem, platform string, famOf func(SweepP
 		if platform != "" && platform != "darwin/arm64" && (!okUpd || !slices.Contains(upd.UpgradePlatforms, platform)) {
 			items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludePlatform
 			continue
+		}
+		if platform == "darwin/arm64" && platform == CurrentPlatform() {
+			if code, _ := HostEngineHardwareIncompatReason(fam); code != "" {
+				items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludePlatform
+				continue
+			}
 		}
 		if b := budgetFor(items[i].Request); b.Known {
 			items[i].EstimatedGB, items[i].AvailableGB = ptr(b.EstimatedGB), ptr(b.AvailableGB)

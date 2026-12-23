@@ -10,6 +10,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"inferyard/internal/analysis"
 	iyconfig "inferyard/internal/config"
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
@@ -1178,6 +1179,15 @@ type RunParams struct {
 	OMLXHotCache        string   `json:"omlx_hot_cache_max_size,omitempty"`
 	OMLXSSDCache        string   `json:"omlx_paged_ssd_cache_max_size,omitempty"`
 	OMLXNoCache         string   `json:"omlx_no_cache,omitempty"`
+	SplashKVFormat      string   `json:"splash_kv_format,omitempty"`
+	SplashStateFormat   string   `json:"splash_state_format,omitempty"`
+	SplashWeights       string   `json:"splash_weights,omitempty"`
+	SplashActivations   string   `json:"splash_activations,omitempty"`
+	SplashVerifyRows    string   `json:"splash_verify_rows,omitempty"`
+	SplashMaxConc       string   `json:"splash_max_concurrent_requests,omitempty"`
+	SplashMaxMemory     string   `json:"splash_max_memory,omitempty"`
+	SplashDisableANE    string   `json:"splash_disable_ane,omitempty"`
+	SplashLanguageOnly  string   `json:"splash_language_only,omitempty"`
 	ExtraArgs           []string `json:"extra_args,omitempty"`
 }
 
@@ -1191,6 +1201,9 @@ const (
 	RunParamMLXQuantizedKVStart, RunParamMLXPrefillStepSize, RunParamMLXMaxKVSize           RunParamField = "mlx_quantized_kv_start", "mlx_prefill_step_size", "mlx_max_kv_size"
 	RunParamOMLXMaxConc, RunParamOMLXMemGuard, RunParamOMLXHotCache                         RunParamField = "omlx_max_concurrent_requests", "omlx_memory_guard", "omlx_hot_cache_max_size"
 	RunParamOMLXSSDCache, RunParamOMLXNoCache                                               RunParamField = "omlx_paged_ssd_cache_max_size", "omlx_no_cache"
+	RunParamSplashKVFormat, RunParamSplashStateFormat, RunParamSplashWeights                RunParamField = "splash_kv_format", "splash_state_format", "splash_weights"
+	RunParamSplashActivations, RunParamSplashVerifyRows, RunParamSplashMaxConc              RunParamField = "splash_activations", "splash_verify_rows", "splash_max_concurrent_requests"
+	RunParamSplashMaxMemory, RunParamSplashDisableANE, RunParamSplashLanguageOnly           RunParamField = "splash_max_memory", "splash_disable_ane", "splash_language_only"
 )
 
 type runParamSpec struct {
@@ -1233,12 +1246,27 @@ var (
 		{"--paged-ssd-cache-max-size", []string{"--paged-ssd-cache-max-size"}, false, false, func(p *RunParams) *string { return &p.OMLXSSDCache }},
 		{"--no-cache", []string{"--no-cache"}, false, true, func(p *RunParams) *string { return &p.OMLXNoCache }},
 	}
+	splashSpecs = []runParamSpec{
+		{"--kv-format", []string{"--kv-format"}, false, false, func(p *RunParams) *string { return &p.SplashKVFormat }},
+		{"--state-format", []string{"--state-format"}, false, false, func(p *RunParams) *string { return &p.SplashStateFormat }},
+		{"--weights", []string{"--weights"}, false, false, func(p *RunParams) *string { return &p.SplashWeights }},
+		{"--activations", []string{"--activations"}, false, false, func(p *RunParams) *string { return &p.SplashActivations }},
+		{"--verify-rows", []string{"--verify-rows"}, false, false, func(p *RunParams) *string { return &p.SplashVerifyRows }},
+		{"--max-concurrent-requests", []string{"--max-concurrent-requests"}, false, false, func(p *RunParams) *string { return &p.SplashMaxConc }},
+		{"--max-memory", []string{"--max-memory"}, false, false, func(p *RunParams) *string { return &p.SplashMaxMemory }},
+		{"--disable-ane", []string{"--disable-ane"}, false, true, func(p *RunParams) *string { return &p.SplashDisableANE }},
+		{"--language-only", []string{"--language-only"}, false, true, func(p *RunParams) *string { return &p.SplashLanguageOnly }},
+	}
 	drawerRunParamValues = map[string][]string{
 		"-np": {"2", "4"}, "--gpu-memory-utilization": {"0.85", "0.90", "0.95"}, "--tensor-parallel-size": {"2", "4"},
 		"--kv-cache-dtype": {"fp8"}, "--max-num-seqs": {"16", "64", "256"}, "--max-tokens": {"4096", "8192", "16384"},
-		"-ctk": {"f16", "q8_0", "q4_0"}, "-fa": {"on"}, "--max-concurrent-requests": {"1", "4", "8", "16"},
+		"-ctk": {"f16", "q8_0", "q4_0"}, "-fa": {"on"}, "--max-concurrent-requests": {"1", "2", "4", "8", "16", "32", "64"},
 		"--memory-guard": {"safe", "balanced", "aggressive"}, "--hot-cache-max-size": {"2GB", "4GB", "8GB", "16GB"},
 		"--paged-ssd-cache-max-size": {"0", "10GB", "20GB", "50GB"}, "--no-cache": {"on"},
+		"--kv-format": {"int8", "bf16", "nvfp4", "q4_gs32_zpf16"}, "--state-format": {"fp32", "bf16"},
+		"--weights": {"original", "auto"}, "--activations": {"auto", "bf16"},
+		"--verify-rows": {"auto", "all"}, "--max-memory": {"16G", "24G", "32G", "48G", "64G", "96G", "128G"},
+		"--disable-ane": {"on"}, "--language-only": {"on"},
 	}
 	llamaFieldKeys = map[RunParamField][]string{
 		RunParamGPULayers: {"-ngl"}, RunParamThreads: {"-t"}, RunParamFlashAttn: {"-fa"}, RunParamKVCacheType: {"-ctk", "-ctv"},
@@ -1253,12 +1281,14 @@ var (
 		{"mlx-lm", RunParamsTierThroughput}:    {MaxTokens: "8192"},
 		{"omlx", RunParamsTierMemory}:          {OMLXMemGuard: "safe", OMLXHotCache: "2GB", OMLXMaxConc: "1"},
 		{"omlx", RunParamsTierThroughput}:      {OMLXMemGuard: "balanced", OMLXHotCache: "8GB", OMLXMaxConc: "8"},
+		{"splash", RunParamsTierMemory}:        {SplashKVFormat: "int8", SplashStateFormat: "bf16", SplashMaxConc: "1"},
+		{"splash", RunParamsTierThroughput}:    {SplashKVFormat: "int8", SplashMaxConc: "4"},
 	}
 )
 
 func isLlamaFamily(family string) bool { return family == "" || family == "llama-cpp" }
 func runParamSpecsForFamily(family string) []runParamSpec {
-	return map[string][]runParamSpec{"": llamaSpecs, "llama-cpp": llamaSpecs, "vllm": vllmSpecs, "mlx-lm": mlxSpecs, "omlx": omlxSpecs}[family]
+	return map[string][]runParamSpec{"": llamaSpecs, "llama-cpp": llamaSpecs, "vllm": vllmSpecs, "mlx-lm": mlxSpecs, "omlx": omlxSpecs, "splash": splashSpecs}[family]
 }
 func selectSpecsByKeys(specs []runParamSpec, keys ...string) (out []runParamSpec) {
 	for _, s := range specs {
@@ -1404,6 +1434,8 @@ func StripTierManagedArgs(family, tier string, args []string) []string {
 		specs = selectSpecsByKeys(mlxSpecs, "--max-tokens")
 	case family == "omlx":
 		specs = omlxSpecs
+	case family == "splash":
+		specs = splashSpecs
 	}
 	return dropSpecFlags(args, specs)
 }
@@ -1413,7 +1445,7 @@ func (p RunParams) DropShadowedFlags(family string, changed ...RunParamField) Ru
 		if isLlamaFamily(family) {
 			keys = append(keys, llamaFieldKeys[f]...)
 		} else {
-			keys = append(keys, "--"+strings.ReplaceAll(strings.TrimPrefix(strings.TrimPrefix(string(f), "mlx_"), "omlx_"), "_", "-"))
+			keys = append(keys, "--"+strings.ReplaceAll(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(string(f), "mlx_"), "omlx_"), "splash_"), "_", "-"))
 		}
 	}
 	p.ExtraArgs = dropSpecFlags(p.ExtraArgs, selectSpecsByKeys(runParamSpecsForFamily(family), keys...))
@@ -1554,7 +1586,8 @@ func (s *Service) DescribeCandidate(ctx context.Context, candidate string) (infe
 }
 func (s *Service) resolveEngineFamilyFast(selected *registryEntry) string {
 	if selected.installation == "" {
-		return "llama-cpp"
+		inferred, _ := engine.InferFamilyFromBinary(selected.path)
+		return cmp.Or(selected.family, selected.engine.Family, inferred, "llama-cpp")
 	}
 	key := installationKey(selected.installation)
 	if fam := withMu(&s.checkMu, func() string {

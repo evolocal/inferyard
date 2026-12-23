@@ -97,9 +97,20 @@ def _asset_pattern(track: str, build: BuildSpec) -> str:
             "linux/amd64": "strata-poly-linux-x64-cuda*.tar.gz",
             "windows/amd64": "strata-poly-windows-x64-*.zip",
         }.get(plat, "")
+    if track == "splash":
+        return {"darwin/arm64": "splash-*-arm64-macos*.tar.gz"}.get(plat, "")
     if track == "ninfer" and build.gpu_series:
         return f"kvmem-*-windows-x64-nvidia-{build.gpu_series}-unified.zip"
     return ""
+
+
+def _matches_asset_pattern(name: str, pattern: str) -> bool:
+    if not pattern:
+        return False
+    lower = name.lower()
+    if lower.endswith((".sha256", ".bottle.tar.gz", ".dmg")):
+        return False
+    return fnmatch.fnmatchcase(name, pattern)
 
 
 def _pick_github_release(releases: JsonData, *, allow_prerelease: bool, require_assets: bool = True) -> dict[str, JsonData] | None:
@@ -146,7 +157,7 @@ def discover_github_release(
 
     for build in rel.builds:
         pattern = _asset_pattern(rel.track, build)
-        matched = next((a for a in assets if isinstance(a.get("name"), str) and fnmatch.fnmatch(a["name"], pattern)), None)
+        matched = next((a for a in assets if isinstance(a.get("name"), str) and _matches_asset_pattern(a["name"], pattern)), None)
         if matched is None:
             if not build.auto_install:
                 continue

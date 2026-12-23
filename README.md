@@ -91,7 +91,7 @@ See [benchmarks/README.md](benchmarks/README.md) for details and custom task set
 
 | Platform | Distribution | Supported engines |
 | --- | --- | --- |
-| macOS (Apple Silicon) | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`mlx-lm`](https://github.com/ml-explore/mlx-lm) *(incl. `mlx-vlm`)*, [`oMLX`](https://github.com/jundot/omlx), [`vllm-metal`](https://github.com/vllm-project/vllm-metal), [`PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Strata`](https://github.com/Niko1221/Strata) |
+| macOS (Apple Silicon) | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`mlx-lm`](https://github.com/ml-explore/mlx-lm) *(incl. `mlx-vlm`)*, [`oMLX`](https://github.com/jundot/omlx), [`Splash`](https://github.com/incoai/splash) *(Apple M3+, macOS 26.4+)*, [`vllm-metal`](https://github.com/vllm-project/vllm-metal), [`PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Strata`](https://github.com/Niko1221/Strata) |
 | Windows (x64) | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Strata`](https://github.com/Niko1221/Strata), [`NInfer`](https://github.com/kvmem/kvmem) |
 | Linux (x64) | Studio + CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`vLLM`](https://github.com/vllm-project/vllm), [`PolyStrata`](https://github.com/simplexai-labs/PolyStrata), [`Strata`](https://github.com/Niko1221/Strata) |
 | macOS (Intel) / Linux (ARM64) | Standalone CLI / `inferyardd` | [`llama.cpp`](https://github.com/ggml-org/llama.cpp) *(CPU builds)* |
@@ -115,6 +115,7 @@ See [benchmarks/README.md](benchmarks/README.md) for details and custom task set
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) / [PrismML-Eng/llama.cpp](https://github.com/PrismML-Eng/llama.cpp)
 - [mlx-lm](https://github.com/ml-explore/mlx-lm)
 - [oMLX](https://github.com/jundot/omlx)
+- [Splash](https://github.com/incoai/splash) *(Apache-2.0)*
 - [vLLM](https://github.com/vllm-project/vllm) / [vllm-metal](https://github.com/vllm-project/vllm-metal)
 - [KVMem / NInfer](https://github.com/kvmem/kvmem)
 - [MyGo](https://github.com/egoist/mygo)

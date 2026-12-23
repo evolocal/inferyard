@@ -2084,11 +2084,13 @@ func launchSummaryLine(w *viewState) string {
 	if e := w.localEngine(); e != nil {
 		backend = cmp.Or(map[string]string{
 			"llama-cpp": pick(runtime.GOOS == "darwin", l10n.TR("dashboard.exec.backend_llamacpp_metal"), "llama.cpp"),
-			"mlx-lm":    l10n.TR("dashboard.exec.backend_mlx_metal"), "omlx": l10n.TR("dashboard.exec.backend_omlx_metal"), "": l10n.TR("core.registry.source.local_engine"),
+			"mlx-lm":    l10n.TR("dashboard.exec.backend_mlx_metal"), "omlx": l10n.TR("dashboard.exec.backend_omlx_metal"), "splash": l10n.TR("dashboard.exec.backend_splash_metal"), "": l10n.TR("core.registry.source.local_engine"),
 		}[e.Family], engineFamilyTitle(e.Family, ""), e.Family)
 		if caps, _ := engine.CapabilitiesOf(e.Family); caps.RequiresRuntimeConfig {
 			return l10n.TRf("dashboard.exec.summary_polystrata_thinking", "backend", backend, "thinking", thinking)
 		}
+	} else if sel := w.selectedEngineAsset(); sel != nil && sel.Family == "splash" {
+		backend = l10n.TR("dashboard.exec.backend_splash_metal")
 	} else {
 		if el, ok := w.checks.Engines[w.engine]; ok {
 			if el.Mode == "cpu" {

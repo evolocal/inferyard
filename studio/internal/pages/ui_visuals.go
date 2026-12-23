@@ -136,6 +136,7 @@ var (
 	}
 	brandEngineIconRules = []brandIconRule{
 		bRule("polystrata-color.svg", false, "polystrata", ""), bRule("vllm-color.svg", false, "vllm", ""),
+		bRule("splash.svg", false, "splash", ""),
 		bRule("ollama.svg", true, "ollama", ""), bRule("omlx.svg", true, "omlx", ""),
 		bRule("mlx.svg", true, "mlx", ""), bRule("llamacpp.svg", true, "llama", ""),
 	}
@@ -329,7 +330,7 @@ func (s *viewState) enginePill(name string) {
 	lower, kind := strings.ToLower(hint), design.StateNeutral
 	emitIf(hasAnySubstring(lower, "polystrata", "strata"), func() { kind = design.StateSuccess })
 	emitIf(kind == design.StateNeutral && strings.Contains(lower, "mlx"), func() { kind = design.StateActive })
-	emitIf(kind == design.StateNeutral && strings.Contains(lower, "llama"), func() { kind = design.StateInfo })
+	emitIf(kind == design.StateNeutral && hasAnySubstring(lower, "llama", "splash"), func() { kind = design.StateInfo })
 	engineBadge(name, hint, kind, 400)
 }
 func chevronBox(expanded bool) {

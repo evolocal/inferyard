@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ebitengine/purego"
+	"golang.org/x/sys/unix"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -136,4 +137,14 @@ func renamexSwapDarwin(pathA, pathB string) error {
 		return eno
 	}
 	return syscall.EIO
+}
+
+func hostDarwinHardwareInfo() (osVersion, cpuBrand string) {
+	if v, err := unix.Sysctl("kern.osproductversion"); err == nil {
+		osVersion = strings.TrimSpace(v)
+	}
+	if b, err := unix.Sysctl("machdep.cpu.brand_string"); err == nil {
+		cpuBrand = strings.TrimSpace(b)
+	}
+	return osVersion, cpuBrand
 }
