@@ -155,6 +155,16 @@ func TestDeviceRecommendAndNVIDIAParser(t *testing.T) {
 	if rec := Recommend(hw8G(45*GIB/100), []map[string]any{smol}, false); rec["status"] != "blocked" {
 		t.Fatalf("expected block at 0.45 GiB free: %+v", rec)
 	}
+	// 16 GiB Windows RTX 4060 with ~6.55 GiB free: reserve must leave >= 2 GiB headroom for server + CUDA runtime.
+	win16G := testHW("Windows", 16, 100, map[string]any{
+		"index": int64(0), "name": "NVIDIA GeForce RTX 4060 Laptop GPU", "vendor": "nvidia",
+		"memory_total_bytes": 8 * GIB, "memory_free_bytes": 6 * GIB,
+	}, "x64", map[string]any{"logical_cpus": int64(16), "memory_available_bytes": int64(655 * GIB / 100)})
+	if rec := Recommend(win16G, []map[string]any{smol}, false); rec["status"] != "recommended" || asString(asMap(rec["selected"])["mode"]) != "cuda" {
+		t.Fatalf("expected cuda recommendation on 16GB Windows laptop: %+v", rec)
+	} else if reserve := asInt64Default(asMap(rec["selected"])["min_available_memory_bytes"], 0); reserve < 4*GIB || (655*GIB/100)-reserve < 2*GIB {
+		t.Fatalf("unexpected 16GB Windows memory reserve=%d (avail=%d)", reserve, 655*GIB/100)
+	}
 	rows, err := ParseNVIDIARows("0, NVIDIA GeForce RTX 4060, 595.79, 8188, 7500, 12, 42, [N/A], 8.9\n", true)
 	if err != nil || len(rows) != 1 || rows[0]["compute_capability"] != "8.9" || asMap(rows[0]["missing"])["power_w"] != "not_reported" {
 		t.Fatalf("unexpected nvidia parse err=%v rows=%+v", err, rows)

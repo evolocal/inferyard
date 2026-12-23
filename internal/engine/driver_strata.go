@@ -25,6 +25,7 @@ type strataFamilyDriver struct {
 	meta            Metadata
 	serveBinaryHint string
 	githubRepo      string
+	minVRAMMiB      int
 }
 
 var (
@@ -49,6 +50,7 @@ var (
 		},
 		serveBinaryHint: "strata",
 		githubRepo:      "Niko1221/Strata",
+		minVRAMMiB:      12288,
 	}
 
 	polystrataDriver = &strataFamilyDriver{
@@ -165,8 +167,8 @@ func (d *strataFamilyDriver) DetectionSpec() DetectionSpec {
 	}
 }
 
-func (*strataFamilyDriver) HardwareSpec() HardwareSpec {
-	return HardwareSpec{}
+func (d *strataFamilyDriver) HardwareSpec() HardwareSpec {
+	return HardwareSpec{MinVRAMMiB: d.minVRAMMiB}
 }
 
 func (*strataFamilyDriver) ExtractRequestedParams(in RequestedParamsInput) map[string]string {

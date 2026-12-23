@@ -180,6 +180,7 @@ _FALLBACK_DRIVER_MANIFEST_RAW: tuple[dict[str, JsonData], ...] = (
         "requires_runtime_config": True,
         "timing_contract": "strata.server.timings.v1",
         "version_path": "/v1/status",
+        "min_vram_mib": 12288,
     },
     {
         "id": "polystrata",
@@ -620,7 +621,7 @@ def resolve_builds_for_host(
             continue
         if apple_only and not (host.os == "darwin" and host.arch == "arm64" and host.has_metal):
             continue
-        if min_vram > 0 and host.gpu_vram_mib < min_vram:
+        if min_vram > 0 and backend == "cuda" and host.gpu_vram_mib < min_vram:
             continue
         if allowed_rtx and host.rtx_series not in allowed_rtx:
             continue
