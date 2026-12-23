@@ -413,3 +413,240 @@ func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testin
 		requireTexts(t, tt, "状态缓存格式", "推测验证行数", "禁用 ANE")
 	})
 }
+
+func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+
+	t.Run("llama_cpp_panel_toggle_preset_and_drawer_hydration", func(t *testing.T) {
+		eng := core.EngineAsset{Name: "llama.cpp · b5000", Family: "llama-cpp", Backend: "metal", Path: "/engines/llama/llama-server"}
+		mod := core.ModelAsset{Name: "Qwen3-8B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(5 << 30)), ContextLength: ptr(int64(32768)), Path: "/models/Qwen3-8B-Q4_K_M.gguf"}
+		s := t3SweepState(eng, mod)
+		s.ready.Workspace.Initialized = true
+		s.progress = &inferyard.WorkspaceProgress{}
+
+		est := 3.0
+		var seenOpts tuning.AutoTuneOptions
+		st := s.strataTuneState()
+		// Even if allowSmallDiffs was previously true, llama-cpp must not pass it through or render the checkbox.
+		st.allowSmallDiffs = true
+		st.planFn = func(_ context.Context, _, _ string, _ int64, opts tuning.AutoTuneOptions) (tuning.AutoTunePlan, *core.ApiError) {
+			seenOpts = opts
+			return tuning.AutoTunePlan{
+				Supported: true, EstimatedMinutes: &est,
+				Try: []tuning.AutoTunePlanArm{{Name: "flash_attn_on", Knob: "-fa", Value: "on", AnswerClass: "exact"}},
+			}, nil
+		}
+
+		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1600)
+		requireTexts(t, tt,
+			tr("sweep.autotune.toggle.auto"), tr("sweep.autotune.toggle.manual"),
+			trf("sweep.strata.section.options", "engine", "llama.cpp"),
+			tr("sweep.strata.allow_lossy"),
+			trf("sweep.strata.action.start", "engine", "llama.cpp"),
+			"flash_attn_on",
+		)
+		requireNoTexts(t, tt, tr("sweep.strata.allow_small_diffs"))
+		t3Assert(t, !seenOpts.AllowSmallDifferences, "expected AllowSmallDifferences=false for llama-cpp, got %+v", seenOpts)
+
+		// Toggle Manual Sweep -> shows llama-cpp axes -> toggle back to Auto-Tune.
+		click(t, tt, tr("sweep.autotune.toggle.manual"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, st.useManualSweep, "expected llama-cpp Manual Sweep toggle to activate")
+		requireTexts(t, tt, tr("sweep.axis.batch_size"), tr("sweep.axis.ubatch_size"))
+		click(t, tt, tr("sweep.autotune.toggle.auto"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, !st.useManualSweep, "expected llama-cpp Auto-Tune toggle to restore Auto-Tune")
+
+		// Completed result -> Save Preset + Launch Service hydrates GPULayers, Threads, FlashAttn, KVCacheType, ExtraArgs.
+		gain, baseTok, tunedTok := 18.0, 50.0, 59.0
+		st.job = &core.StrataAutoTuneJob{
+			ID: "llama-done", Family: "llama-cpp", State: core.StrataTuneStateDone, Engine: eng.Name, Model: mod.Name, ContextSize: 16384,
+			Result: &tuning.AutoTuneResult{
+				Outcome: "tuned", Supported: true, GainPct: &gain, BaseDecodeTokS: &baseTok, ChosenDecodeTokS: &tunedTok,
+				AnswerClass: "quality",
+				Overlay: tuning.AutoTuneOverlay{
+					Source: "llama_cpp_auto", AnswerClass: "quality", Mode: "quick", GainPct: &gain,
+					Args: map[string]any{"-ngl": 99, "-t": 8, "-fa": "on", "-ctk": "q8_0", "-ctv": "q8_0", "-b": "2048"},
+				},
+			},
+		}
+		bumpTestTester(tt)
+		settleFrames(tt)
+		click(t, tt, tr("sweep.action.save_preset"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		click(t, tt, tr("sweep.preset.save_button"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, len(s.recentServices) == 1 && s.recentServices[0].PresetName == "llama-cpp-tuned" &&
+			s.recentServices[0].GPULayers != nil && *s.recentServices[0].GPULayers == 99 &&
+			s.recentServices[0].Threads != nil && *s.recentServices[0].Threads == 8 &&
+			s.recentServices[0].StrataTuning == nil,
+			"expected saved llama-cpp preset with split GPULayers/Threads, got %+v", s.recentServices)
+
+		click(t, tt, tr("sweep.strata.action.launch"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, s.selected == "services" && s.serviceParams.open && s.serviceParams.strataTuning == nil &&
+			s.serviceParams.gpuLayersText == "99" && s.serviceParams.threadsText == "8" &&
+			s.serviceParams.flashAttn && s.serviceParams.kvCacheType == "q8_0" && s.serviceParams.extraArgsText == "-b 2048",
+			"expected llama-cpp Launch Service drawer hydration, got page=%q open=%v ngl=%q thr=%q fa=%v kv=%q extra=%q tuning=%+v",
+			s.selected, s.serviceParams.open, s.serviceParams.gpuLayersText, s.serviceParams.threadsText,
+			s.serviceParams.flashAttn, s.serviceParams.kvCacheType, s.serviceParams.extraArgsText, s.serviceParams.strataTuning)
+	})
+
+	t.Run("mlx_lm_panel_toggle_formal_clamp_and_drawer_hydration", func(t *testing.T) {
+		eng := core.EngineAsset{Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Kind: "local_installation", Backend: "metal", Path: "/engines/mlx-lm/installation.json"}
+		mod := core.ModelAsset{Name: "Qwen3-8B-MLX", Format: "directory", QuantFormat: "mlx", Available: true, SizeBytes: ptr(int64(5 << 30)), ContextLength: ptr(int64(131072)), Path: "/models/Qwen3-8B-MLX"}
+		s := t3SweepState(eng, mod)
+		s.ready.Workspace.Initialized = true
+		s.progress = &inferyard.WorkspaceProgress{}
+
+		est := 4.0
+		var seenCtx int64
+		var seenOpts tuning.AutoTuneOptions
+		st := s.strataTuneState()
+		st.allowSmallDiffs = true
+		st.planFn = func(_ context.Context, _, _ string, ctxSize int64, opts tuning.AutoTuneOptions) (tuning.AutoTunePlan, *core.ApiError) {
+			seenCtx, seenOpts = ctxSize, opts
+			return tuning.AutoTunePlan{
+				Supported: true, EstimatedMinutes: &est,
+				Try: []tuning.AutoTunePlanArm{{Name: "prefill_step_2048", Knob: "--prefill-step-size", Value: "2048", AnswerClass: "exact"}},
+			}, nil
+		}
+
+		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1600)
+		requireTexts(t, tt,
+			tr("sweep.autotune.toggle.auto"), tr("sweep.autotune.toggle.manual"),
+			trf("sweep.strata.section.options", "engine", "mlx-lm"),
+			tr("sweep.strata.allow_lossy"),
+			trf("sweep.strata.action.start", "engine", "mlx-lm"),
+			"prefill_step_2048",
+		)
+		requireNoTexts(t, tt, tr("sweep.strata.allow_small_diffs"))
+		t3Assert(t, !seenOpts.AllowSmallDifferences && seenCtx <= 32768, "expected AllowSmallDifferences=false and ctx<=32768 for mlx-lm, got ctx=%d opts=%+v", seenCtx, seenOpts)
+
+		// Toggle Manual Sweep -> shows mlx-lm axes -> toggle back to Auto-Tune.
+		click(t, tt, tr("sweep.autotune.toggle.manual"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		requireTexts(t, tt, tr("sweep.axis.mlx_kv_bits"), tr("sweep.axis.mlx_prefill_step_size"))
+		click(t, tt, tr("sweep.autotune.toggle.auto"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, !st.useManualSweep, "expected mlx-lm Auto-Tune toggle to restore Auto-Tune")
+
+		// Completed result with oversized ContextSize (65536) clamps to 32768 and sets Formal=true in preset & drawer.
+		gain, baseTok, tunedTok := 10.5, 48.0, 53.04
+		st.job = &core.StrataAutoTuneJob{
+			ID: "mlx-done", Family: "mlx-lm", State: core.StrataTuneStateDone, Engine: eng.Name, Model: mod.Name, ContextSize: 65536,
+			Result: &tuning.AutoTuneResult{
+				Outcome: "tuned", Supported: true, GainPct: &gain, BaseDecodeTokS: &baseTok, ChosenDecodeTokS: &tunedTok,
+				AnswerClass: "exact",
+				Overlay: tuning.AutoTuneOverlay{
+					Source: "mlx_lm_auto", AnswerClass: "exact", Mode: "quick", GainPct: &gain,
+					Args: map[string]any{"--prefill-step-size": "2048"},
+				},
+			},
+		}
+		bumpTestTester(tt)
+		settleFrames(tt)
+		click(t, tt, tr("sweep.action.save_preset"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		click(t, tt, tr("sweep.preset.save_button"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, len(s.recentServices) == 1 && s.recentServices[0].PresetName == "mlx-lm-tuned" &&
+			s.recentServices[0].Formal && s.recentServices[0].ContextSize == 32768 && s.recentServices[0].StrataTuning == nil,
+			"expected saved mlx-lm preset with Formal=true & ContextSize=32768, got %+v", s.recentServices)
+
+		click(t, tt, tr("sweep.strata.action.launch"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, s.selected == "services" && s.serviceParams.open && s.serviceParams.strataTuning == nil &&
+			s.serviceParams.formal && (s.serviceParams.contextPreset == "32768" || s.serviceParams.customContext == "32768") &&
+			s.serviceParams.extraArgsText == "--prefill-step-size 2048",
+			"expected mlx-lm Launch Service drawer hydration, got page=%q open=%v formal=%v ctx=%q/%q extra=%q tuning=%+v",
+			s.selected, s.serviceParams.open, s.serviceParams.formal, s.serviceParams.contextPreset, s.serviceParams.customContext,
+			s.serviceParams.extraArgsText, s.serviceParams.strataTuning)
+	})
+
+	t.Run("vllm_panel_toggle_preset_and_drawer_hydration", func(t *testing.T) {
+		eng := core.EngineAsset{Name: "vLLM · 0.8.5", Family: "vllm", Kind: "local_installation", Backend: "cuda", Path: "/engines/vllm/installation.json"}
+		mod := core.ModelAsset{Name: "Qwen3-8B-HF", Format: "directory", Available: true, SizeBytes: ptr(int64(16 << 30)), ContextLength: ptr(int64(32768)), Path: "/models/Qwen3-8B-HF"}
+		s := t3SweepState(eng, mod)
+		s.ready.Workspace.Initialized = true
+		s.progress = &inferyard.WorkspaceProgress{}
+
+		est := 5.0
+		var seenOpts tuning.AutoTuneOptions
+		st := s.strataTuneState()
+		st.allowSmallDiffs = true
+		st.planFn = func(_ context.Context, _, _ string, _ int64, opts tuning.AutoTuneOptions) (tuning.AutoTunePlan, *core.ApiError) {
+			seenOpts = opts
+			return tuning.AutoTunePlan{
+				Supported: true, EstimatedMinutes: &est,
+				Try: []tuning.AutoTunePlanArm{
+					{Name: "gpu_mem_90", Knob: "--gpu-memory-utilization", Value: "0.90", AnswerClass: "exact"},
+				},
+			}, nil
+		}
+
+		tt := t3Render(t, func() { _ = s.sweepSelection() }, 1200, 1600)
+		requireTexts(t, tt,
+			tr("sweep.autotune.toggle.auto"), tr("sweep.autotune.toggle.manual"),
+			trf("sweep.strata.section.options", "engine", "vLLM"),
+			tr("sweep.strata.allow_lossy"),
+			trf("sweep.strata.action.start", "engine", "vLLM"),
+			"gpu_mem_90",
+		)
+		requireNoTexts(t, tt, tr("sweep.strata.allow_small_diffs"))
+		t3Assert(t, !seenOpts.AllowSmallDifferences, "expected AllowSmallDifferences=false for vLLM, got %+v", seenOpts)
+
+		// Toggle Manual Sweep -> shows vLLM axes -> toggle back to Auto-Tune.
+		click(t, tt, tr("sweep.autotune.toggle.manual"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		requireTexts(t, tt, tr("sweep.axis.gpu_memory_utilization"), tr("sweep.axis.kv_cache_dtype"))
+		click(t, tt, tr("sweep.autotune.toggle.auto"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, !st.useManualSweep, "expected vLLM Auto-Tune toggle to restore Auto-Tune")
+
+		// Completed result -> Save Preset + Launch Service hydrates vllmMemUtil and vllmKVDtype.
+		gain, baseTok, tunedTok := 22.0, 70.0, 85.4
+		st.job = &core.StrataAutoTuneJob{
+			ID: "vllm-done", Family: "vllm", State: core.StrataTuneStateDone, Engine: eng.Name, Model: mod.Name, ContextSize: 16384,
+			Result: &tuning.AutoTuneResult{
+				Outcome: "tuned", Supported: true, GainPct: &gain, BaseDecodeTokS: &baseTok, ChosenDecodeTokS: &tunedTok,
+				AnswerClass: "quality",
+				Overlay: tuning.AutoTuneOverlay{
+					Source: "vllm_auto", AnswerClass: "quality", Mode: "thorough", GainPct: &gain,
+					Args: map[string]any{"--gpu-memory-utilization": "0.90", "--kv-cache-dtype": "fp8"},
+				},
+			},
+		}
+		bumpTestTester(tt)
+		settleFrames(tt)
+		click(t, tt, tr("sweep.action.save_preset"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		click(t, tt, tr("sweep.preset.save_button"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, len(s.recentServices) == 1 && s.recentServices[0].PresetName == "vllm-tuned" && s.recentServices[0].StrataTuning == nil,
+			"expected saved vLLM preset, got %+v", s.recentServices)
+
+		click(t, tt, tr("sweep.strata.action.launch"))
+		bumpTestTester(tt)
+		settleFrames(tt)
+		t3Assert(t, s.selected == "services" && s.serviceParams.open && s.serviceParams.strataTuning == nil &&
+			s.serviceParams.vllmMemUtil == "0.90" && s.serviceParams.vllmKVDtype == "fp8" && s.serviceParams.extraArgsText == "",
+			"expected vLLM Launch Service drawer hydration, got page=%q open=%v mem=%q kv=%q extra=%q tuning=%+v",
+			s.selected, s.serviceParams.open, s.serviceParams.vllmMemUtil, s.serviceParams.vllmKVDtype,
+			s.serviceParams.extraArgsText, s.serviceParams.strataTuning)
+	})
+}

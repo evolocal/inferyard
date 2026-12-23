@@ -456,6 +456,7 @@ func TestSweepsLauncherAxesAndSmokeHeadless(t *testing.T) {
 			lm := sMLX.sweepState()
 			lm.values = map[core.RunParamField]map[string]bool{core.SweepAxisContextSize: {"65536": true}, core.RunParamMLXKVBits: {"off": true, "8": true}, core.RunParamMLXKVGroupSize: {"64": true}, core.RunParamMLXMaxKVSize: {"4096": true}}
 			ttMLX := t3Render(t, func() { _ = sMLX.sweepSelection() }, 1280, 1800)
+			overlayClickSettle(t, ttMLX, tr("sweep.autotune.toggle.manual"))
 			requireTexts(t, ttMLX, tr("sweep.axis.mlx_kv_bits"), tr("sweep.axis.mlx_kv_group_size"), tr("sweep.axis.mlx_quantized_kv_start"), tr("sweep.axis.mlx_prefill_step_size"), tr("sweep.axis.mlx_max_kv_size"), tr("sweep.value.off")+" (FP16)", "8-bit", "4-bit", tr("sweep.exclude.mlx_kv_requires_bits"), tr("sweep.exclude.mlx_kv_max_conflict"))
 			lm.values, lm.planKey = map[core.RunParamField]map[string]bool{core.SweepAxisContextSize: {"65536": true}}, ""
 			t3Notify(sMLX, ttMLX)
@@ -467,6 +468,7 @@ func TestSweepsLauncherAxesAndSmokeHeadless(t *testing.T) {
 			l := s.sweepState()
 			l.values = map[core.RunParamField]map[string]bool{core.RunParamBatchSize: {"512": true}, core.RunParamUBatchSize: {"1024": true}, core.RunParamSpecDraftMax: {"4": true}}
 			tt := t3Render(t, s.candidateFields, 1280, 2200)
+			overlayClickSettle(t, tt, tr("sweep.autotune.toggle.manual"))
 			requireTexts(t, tt, tr("sweep.axis.batch_size"), tr("sweep.axis.ubatch_size"), tr("sweep.axis.spec_draft_n_max"), tr("sweep.exclude.ubatch_exceeds_batch"), tr("sweep.smoke.label"))
 			requireNoTexts(t, tt, tr("sweep.smoke.min_pass_rate"))
 
