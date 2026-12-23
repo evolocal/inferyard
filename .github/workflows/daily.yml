@@ -197,6 +197,7 @@ jobs:
         if: steps.engine.outputs.run_windows == 'true' || (steps.nightly.outputs.nightly_should_run == 'true' && steps.runners.outputs.windows_is_self_hosted == 'true')
         shell: bash
         env:
+          INPUT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -209,7 +210,7 @@ jobs:
           sha="$(sha256sum /tmp/daily-source/repo-source.tar.gz | awk '{print $1}')"
           echo "source_sha256=${sha}" >> "$GITHUB_OUTPUT"
           r2_url=""
-          if [ "${GITHUB_REF}" = "refs/heads/main" ] && [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
+          if [ "${INPUT_DRY_RUN}" != "true" ] && [ "${GITHUB_REF}" = "refs/heads/main" ] && [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
             key="engines/staging/${sha}/repo-source.tar.gz"
             if AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
               aws s3 cp /tmp/daily-source/repo-source.tar.gz "s3://${R2_BUCKET}/${key}" \
@@ -679,6 +680,7 @@ jobs:
             }
           }
           "ready=$($ok.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          exit 0
       - name: Download source archive artifact (fallback)
         if: steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -1097,6 +1099,7 @@ jobs:
             }
           }
           "ready=$($ok.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          exit 0
       - name: Download source archive artifact (no-proxy Windows fallback)
         if: needs.plan.outputs.windows_self_hosted_online == 'true' && steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -1597,6 +1600,7 @@ jobs:
             }
           }
           "ready=$($ok.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          exit 0
       - name: Download source archive artifact (fallback)
         if: steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
