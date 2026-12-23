@@ -55,6 +55,7 @@ func TestTuneSplashHelpAndFlagValidation(t *testing.T) {
 	_, _, modelDir := makeFakeSplashCLILayout(t)
 	for _, bad := range [][]string{
 		{"tune", "splash", "--model", modelDir, "--goal", "bogus"},
+		{"tune", "splash", "--model", modelDir, "--goal", "room:10240"},
 		{"tune", "splash", "--model", modelDir, "--mode", "ultra"},
 		{"tune", "splash", "--model", modelDir, "--use", "image"},
 		{"tune", "splash", "--model", modelDir, "--context", "0"},
@@ -182,6 +183,20 @@ func TestTuneSplashPlanJSONAndRunWithStub(t *testing.T) {
 	var artifact map[string]any
 	noErr(t, json.Unmarshal(raw, &artifact))
 	want(t, artifact["source"] == "splash_auto" && artifact["outcome"] == "tuned", "artifact = %+v", artifact)
+
+	// 4. Full run human output prints summary and valid flags without invalid `inferyard config create --extra-arg`.
+	code, humanRun, errOut := captureStdio(t, func() int {
+		return run([]string{
+			"tune", "splash",
+			"--installation", instFile,
+			"--model", modelDir,
+		})
+	})
+	want(t, code == 0, "human run failed: code=%d err=%s out=%s", code, errOut, humanRun)
+	want(t, strings.Contains(humanRun, "Splash Auto-Tune Summary") && strings.Contains(humanRun, "--kv-format bf16"),
+		"human run missing summary/flags: %q", humanRun)
+	want(t, !strings.Contains(humanRun, "--extra-arg") && !strings.Contains(humanRun, "inferyard config create"),
+		"human run emitted invalid config create command: %q", humanRun)
 
 	// Verify --engine-dir directory resolution (including through a symlink) and --draft-model forwarding.
 	draftDir := t.TempDir()

@@ -37,7 +37,7 @@ func handleTuneSplash(args []string) int {
 	if c := checkArgs(cmd,
 		argCheck{a.has("engine") && a.has("installation"), "specify only one of --engine/--engine-dir or --installation"},
 		argCheck{a.has("context") && a.i("context") <= 0, "--context must be a positive integer"},
-		argCheck{goal != "speed" && goal != "room" && !tuneGoalRoomRe.MatchString(goal), "invalid --goal: use speed, room, or room:<MiB>"},
+		argCheck{goal != "speed" && goal != "room", "invalid --goal: use speed or room"},
 		argCheck{math.IsNaN(a.f("minutes")) || math.IsInf(a.f("minutes"), 0) || a.f("minutes") < 0, "--minutes must be a non-negative finite number"},
 		argCheck{a.i("boot-timeout") < 0, "--boot-timeout must be a non-negative integer"},
 	); c >= 0 {
@@ -132,7 +132,7 @@ func handleTuneSplash(args []string) int {
 	res, rErr := splashTuneRunFn(ctx, tuneReq, onProgress)
 	if rErr != nil {
 		if a.b("json") {
-			return emitFailure(cmd, exitError, "error", "splash_tune_failed", rErr.Error(), map[string]any{"detail": rErr.Error()})
+			return emitFailure(cmd, exitError, "error", cmp.Or(res.ErrorCode, "splash_tune_failed"), rErr.Error(), map[string]any{"detail": rErr.Error()})
 		}
 		_, _ = fmt.Fprintf(os.Stderr, "Splash auto-tune failed: %v\n", rErr)
 		return exitError
@@ -198,7 +198,7 @@ func handleTuneSplash(args []string) int {
 			"installation": strPtrIf(instPath),
 		})
 	}
-	printSplashTuneResultHuman(os.Stdout, servedModel, modelPath, ctxSize, res, cliArgs, baseExtraArgs, writtenPath, instPath, stringField(inst, "executable"))
+	printSplashTuneResultHuman(os.Stdout, servedModel, res, cliArgs, baseExtraArgs, writtenPath)
 	return exitOK
 }
 
@@ -329,7 +329,7 @@ func printSplashTunePlanHuman(w io.Writer, modelArg, modelName string, plan tuni
 	_, _ = fmt.Fprintf(w, "\nRun tuning:\n  %s\n", cmdLine)
 }
 
-func printSplashTuneResultHuman(w io.Writer, modelName, modelPath string, ctxSize int, res tuning.AutoTuneResult, cliArgs, baseExtraArgs []string, writtenPath, instPath, exePath string) {
+func printSplashTuneResultHuman(w io.Writer, modelName string, res tuning.AutoTuneResult, cliArgs, baseExtraArgs []string, writtenPath string) {
 	_, _ = fmt.Fprintf(w, "\nSplash Auto-Tune Summary (%s): %s\n", cmp.Or(modelName, "model"), res.Outcome)
 	if res.BaseDecodeTokS != nil && res.ChosenDecodeTokS != nil {
 		_, _ = fmt.Fprintf(w, "  Decode speed: %.2f -> %.2f tok/s", *res.BaseDecodeTokS, *res.ChosenDecodeTokS)
@@ -368,16 +368,8 @@ func printSplashTuneResultHuman(w io.Writer, modelName, modelPath string, ctxSiz
 	if writtenPath != "" {
 		_, _ = fmt.Fprintf(w, "\nWrote Splash tune result:\n  %s\n", writtenPath)
 	}
-	engineFlag, engineTarget := "--engine", exePath
-	if instPath != "" {
-		engineFlag, engineTarget = "--installation", instPath
-	}
-	if len(cliArgs) > 0 && engineTarget != "" {
-		var extraFlags []string
-		for _, tok := range append(append([]string(nil), baseExtraArgs...), cliArgs...) {
-			extraFlags = append(extraFlags, fmt.Sprintf("--extra-arg %q", tok))
-		}
-		_, _ = fmt.Fprintf(w, "\nNext steps (formal benchmark):\n  inferyard config create %s %q --model %q --context-size %d %s --bundle zh-core --results ./results --out ./bench-cand\n",
-			engineFlag, engineTarget, modelPath, max(ctxSize, 8192), strings.Join(extraFlags, " "))
+	if len(cliArgs) > 0 {
+		allArgs := append(append([]string(nil), baseExtraArgs...), cliArgs...)
+		_, _ = fmt.Fprintf(w, "\nNext steps:\n  Pass these flags to `splash serve`: %s\n", strings.Join(allArgs, " "))
 	}
 }

@@ -398,23 +398,24 @@ func inspectSplashMLXDirectory(facts *SplashModelFacts, dirPath string) error {
 		}
 	}
 
-	// Sum safetensors weights in directory.
+	// Sum safetensors weights in directory (following symlinks such as HF Hub snapshots).
 	entries, err := os.ReadDir(dirPath)
 	if err == nil {
 		var sfTotal, fallbackTotal int64
 		for _, ent := range entries {
-			if ent.IsDir() {
-				continue
-			}
 			low := strings.ToLower(ent.Name())
-			info, sErr := ent.Info()
-			if sErr != nil {
+			isSF := strings.HasSuffix(low, ".safetensors")
+			isFallback := strings.HasSuffix(low, ".npz") || strings.HasSuffix(low, ".bin")
+			if !isSF && !isFallback {
 				continue
 			}
-			switch {
-			case strings.HasSuffix(low, ".safetensors"):
+			info, sErr := os.Stat(filepath.Join(dirPath, ent.Name()))
+			if sErr != nil || info.IsDir() {
+				continue
+			}
+			if isSF {
 				sfTotal += info.Size()
-			case strings.HasSuffix(low, ".npz"), strings.HasSuffix(low, ".bin"):
+			} else {
 				fallbackTotal += info.Size()
 			}
 		}
@@ -509,12 +510,9 @@ func sumGGUFSplitSize(modelPath string, fallback int64) int64 {
 	}
 	var sum int64
 	for _, ent := range entries {
-		if ent.IsDir() {
-			continue
-		}
 		sm := reGGUFSplitPart.FindStringSubmatch(ent.Name())
 		if len(sm) == 4 && strings.ToLower(sm[1]) == prefix && sm[3] == totalTag {
-			if info, iErr := ent.Info(); iErr == nil {
+			if info, iErr := os.Stat(filepath.Join(dir, ent.Name())); iErr == nil && !info.IsDir() {
 				sum += info.Size()
 			}
 		}
@@ -573,9 +571,16 @@ func normalizeSplashGoal(raw string) string {
 	return g
 }
 
+func validateSplashGoal(raw string) (string, error) {
+	g := normalizeSplashGoal(raw)
+	if g != "speed" && g != "room" {
+		return "", errors.New("unsupported Splash tune goal: use speed or room")
+	}
+	return g, nil
+}
+
 func isRoomGoal(goal string) bool {
-	g := normalizeSplashGoal(goal)
-	return g == "room" || strings.HasPrefix(g, "room:")
+	return normalizeSplashGoal(goal) == "room"
 }
 
 type splashArmCandidate struct {
@@ -590,7 +595,10 @@ func PlanSplashTune(ctx context.Context, req SplashTuneRequest) (AutoTunePlan, e
 	}
 
 	mode := normalizeSplashMode(req.Options.Mode)
-	goal := normalizeSplashGoal(req.Options.Goal)
+	goal, err := validateSplashGoal(req.Options.Goal)
+	if err != nil {
+		return AutoTunePlan{}, err
+	}
 	use := normalizeSplashUse(req.Options.Use)
 	roomGoal := isRoomGoal(goal)
 
@@ -1056,6 +1064,8 @@ func RunSplashTune(ctx context.Context, req SplashTuneRequest, onProgress func(A
 	// Step 2: Evaluate each candidate arm.
 	var evaluated []splashEvaluatedArm
 	armErrors := map[string]string{}
+	armsAttempted := 0
+	armsFailed := 0
 	budgetExhausted := false
 
 	for _, arm := range plan.Try {
@@ -1066,20 +1076,23 @@ func RunSplashTune(ctx context.Context, req SplashTuneRequest, onProgress func(A
 			budgetExhausted = true
 			break
 		}
+		armsAttempted++
 		emit("evaluating", arm.Name, "testing "+arm.Name)
 		armFlags := map[string]any{arm.Knob: arm.Value}
 		candRes, candErr := probe(ctx, req, arm.Name, armFlags, pairsPerProbe)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(candErr, context.Canceled) {
 			return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
 		}
 		completedSteps++
 		if candErr != nil {
+			armsFailed++
 			armErrors[arm.Name] = redaction.RedactSensitiveText(candErr.Error())
 			emit("evaluating", arm.Name, "arm skipped (probe failed)")
 			continue
 		}
 		candRes = normalizeSplashProbeResult(candRes, pairsPerProbe)
 		if !isFinite(candRes.DecodeTokS) || candRes.DecodeTokS <= 0 {
+			armsFailed++
 			armErrors[arm.Name] = "non-positive decode throughput"
 			emit("evaluating", arm.Name, "arm skipped (invalid throughput)")
 			continue
@@ -1097,6 +1110,31 @@ func RunSplashTune(ctx context.Context, req SplashTuneRequest, onProgress func(A
 		emit("evaluating", arm.Name, fmt.Sprintf("%s: %.2f tok/s (%+.1f%%)", arm.Name, candRes.DecodeTokS, ev.scoreGainPct))
 	}
 
+	if len(plan.Try) > 0 && armsAttempted > 0 && len(evaluated) == 0 && armsFailed > 0 {
+		allErr := fmt.Errorf("all %d candidate Splash tune arms failed", armsFailed)
+		rawSummary := map[string]any{
+			"mode":             mode,
+			"goal":             goal,
+			"use":              use,
+			"arms_attempted":   armsAttempted,
+			"arms_evaluated":   0,
+			"arms_failed":      armsFailed,
+			"budget_exhausted": budgetExhausted,
+			"arm_errors":       armErrors,
+		}
+		if baseRes.PeakMemoryMiB > 0 {
+			rawSummary["base_peak_memory_mib"] = baseRes.PeakMemoryMiB
+		}
+		emit("done", "", allErr.Error())
+		return AutoTuneResult{
+			Outcome:   "failed",
+			Supported: true,
+			ErrorCode: "splash_tune_all_arms_failed",
+			Message:   allErr.Error(),
+			RawResult: rawSummary,
+		}, allErr
+	}
+
 	winner, hasWinner := selectBestSplashArm(evaluated, roomGoal)
 
 	// Thorough mode: test combination of >=2 non-conflicting winning arms.
@@ -1108,7 +1146,7 @@ func RunSplashTune(ctx context.Context, req SplashTuneRequest, onProgress func(A
 			totalSteps++
 			emit("combining", "combination", fmt.Sprintf("testing combination of %d winning flags", comboCount))
 			comboRes, comboErr := probe(ctx, req, "combination", comboArgs, pairsPerProbe)
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || errors.Is(comboErr, context.Canceled) {
 				return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
 			}
 			completedSteps++
@@ -1196,50 +1234,58 @@ func RunSplashTune(ctx context.Context, req SplashTuneRequest, onProgress func(A
 		abbaOK, abbaBaseDecode, abbaCandDecode, abbaGainPct, abbaMemSaved, abbaCandMem, abbaPairs, abbaFaster, abbaRes, abbaErr := runSplashABBA(
 			ctx, req, probe, winner, baseRes, use, roomGoal, pairsPerProbe,
 		)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(abbaErr, context.Canceled) {
 			return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
 		}
 		completedSteps++
 		if abbaErr != nil {
-			armErrors["abba"] = redaction.RedactSensitiveText(abbaErr.Error())
+			msg := redaction.RedactSensitiveText(abbaErr.Error())
+			armErrors["abba"] = msg
 			rawSummary["arm_errors"] = armErrors
-		} else {
-			rawSummary["abba"] = abbaRes
-			finalBaseDecode = abbaBaseDecode
-			finalChosenDecode = abbaCandDecode
-			finalGainPct = abbaGainPct
-			finalMemSavedPct = abbaMemSaved
-			finalChosenMem = abbaCandMem
-			pairsCount = abbaPairs
-			fasterPairs = abbaFaster
-			if !abbaOK {
-				emit("done", "", "ABBA confirmation did not confirm improvement")
-				ov := AutoTuneOverlay{
-					Source:           splashAutoTuneSourceID,
-					AnswerClass:      "exact",
-					Mode:             mode,
-					Use:              use,
-					Goal:             goal,
-					GainPct:          &finalGainPct,
-					BaseDecodeTokS:   &finalBaseDecode,
-					ChosenDecodeTokS: &finalBaseDecode,
-					Pairs:            pairsCount,
-					FasterPairs:      fasterPairs,
-				}
-				return AutoTuneResult{
-					Outcome:          "no_gain",
-					Supported:        true,
-					Message:          "ABBA confirmation did not confirm a gain over default settings",
-					Overlay:          ov,
-					GainPct:          &finalGainPct,
-					BaseDecodeTokS:   &finalBaseDecode,
-					ChosenDecodeTokS: &finalBaseDecode,
-					Pairs:            pairsCount,
-					FasterPairs:      fasterPairs,
-					AnswerClass:      "exact",
-					RawResult:        rawSummary,
-				}, nil
+			emit("done", winner.name, "ABBA confirmation failed")
+			return AutoTuneResult{
+				Outcome:   "failed",
+				Supported: true,
+				ErrorCode: "splash_tune_confirmation_failed",
+				Message:   msg,
+				RawResult: rawSummary,
+			}, abbaErr
+		}
+		rawSummary["abba"] = abbaRes
+		finalBaseDecode = abbaBaseDecode
+		finalChosenDecode = abbaCandDecode
+		finalGainPct = abbaGainPct
+		finalMemSavedPct = abbaMemSaved
+		finalChosenMem = abbaCandMem
+		pairsCount = abbaPairs
+		fasterPairs = abbaFaster
+		if !abbaOK {
+			emit("done", "", "ABBA confirmation did not confirm improvement")
+			ov := AutoTuneOverlay{
+				Source:           splashAutoTuneSourceID,
+				AnswerClass:      "exact",
+				Mode:             mode,
+				Use:              use,
+				Goal:             goal,
+				GainPct:          &finalGainPct,
+				BaseDecodeTokS:   &finalBaseDecode,
+				ChosenDecodeTokS: &finalBaseDecode,
+				Pairs:            pairsCount,
+				FasterPairs:      fasterPairs,
 			}
+			return AutoTuneResult{
+				Outcome:          "no_gain",
+				Supported:        true,
+				Message:          "ABBA confirmation did not confirm a gain over default settings",
+				Overlay:          ov,
+				GainPct:          &finalGainPct,
+				BaseDecodeTokS:   &finalBaseDecode,
+				ChosenDecodeTokS: &finalBaseDecode,
+				Pairs:            pairsCount,
+				FasterPairs:      fasterPairs,
+				AnswerClass:      "exact",
+				RawResult:        rawSummary,
+			}, nil
 		}
 	}
 

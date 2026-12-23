@@ -689,3 +689,215 @@ func TestParseSplashRealMemoryEndpoints(t *testing.T) {
 		t.Fatalf("parseSplashMetricsMemoryMiB = %v, want 20480 MiB", got)
 	}
 }
+
+func TestSplashGoalValidationRejectsNumericRoom(t *testing.T) {
+	const GiB = int64(1024 * 1024 * 1024)
+	facts := SplashModelFacts{
+		ModelPath:       "/models/dense.gguf",
+		Format:          "gguf",
+		ModelName:       "Dense-8B",
+		AppleSiliconGen: 4,
+		TotalRAMBytes:   32 * GiB,
+	}
+
+	for _, badGoal := range []string{"room:10240", "room:2048", "balanced"} {
+		if _, err := PlanSplashTune(context.Background(), SplashTuneRequest{
+			ModelPath:     facts.ModelPath,
+			FactsOverride: &facts,
+			Options:       AutoTuneOptions{Goal: badGoal},
+		}); err == nil {
+			t.Errorf("PlanSplashTune(%q): expected error, got nil", badGoal)
+		}
+		res, err := RunSplashTune(context.Background(), SplashTuneRequest{
+			ModelPath:     facts.ModelPath,
+			FactsOverride: &facts,
+			Options:       AutoTuneOptions{Goal: badGoal},
+			ProbeFn: func(_ context.Context, _ SplashTuneRequest, _ string, _ map[string]any, _ int) (SplashProbeResult, error) {
+				t.Fatalf("ProbeFn must not run for invalid goal %q", badGoal)
+				return SplashProbeResult{}, nil
+			},
+		}, nil)
+		if err == nil || res.Outcome != "failed" {
+			t.Errorf("RunSplashTune(%q): expected failed+err, got res=%+v err=%v", badGoal, res, err)
+		}
+	}
+
+	for _, okGoal := range []string{"", "speed", "room", "ROOM"} {
+		plan, err := PlanSplashTune(context.Background(), SplashTuneRequest{
+			ModelPath:     facts.ModelPath,
+			FactsOverride: &facts,
+			Options:       AutoTuneOptions{Goal: okGoal},
+		})
+		if err != nil || !plan.Supported {
+			t.Errorf("PlanSplashTune(%q): unexpected plan=%+v err=%v", okGoal, plan, err)
+		}
+	}
+}
+
+func TestRunSplashTunePropagatesABBAAndAllArmsFailure(t *testing.T) {
+	const GiB = int64(1024 * 1024 * 1024)
+	facts := SplashModelFacts{
+		ModelPath:       "/models/Qwen4-35B-A3B.gguf",
+		Format:          "gguf",
+		ModelName:       "Qwen4-35B-A3B",
+		Arch:            "qwen4",
+		ModelSizeBytes:  18 * GiB,
+		IsMoE:           true,
+		HasPLETable:     true,
+		IsQwen4:         true,
+		DefaultActBF16:  true,
+		AppleSiliconGen: 5,
+		TotalRAMBytes:   64 * GiB,
+	}
+
+	// 1. All candidate arms fail -> Outcome="failed" + splash_tune_all_arms_failed + non-nil error.
+	allFailRes, allFailErr := RunSplashTune(context.Background(), SplashTuneRequest{
+		ModelPath:     facts.ModelPath,
+		FactsOverride: &facts,
+		Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"},
+		ProbeFn: func(_ context.Context, _ SplashTuneRequest, armName string, _ map[string]any, _ int) (SplashProbeResult, error) {
+			if armName == "baseline" {
+				return SplashProbeResult{DecodeTokS: 50.0, PeakMemoryMiB: 20000}, nil
+			}
+			return SplashProbeResult{}, errors.New("probe timeout")
+		},
+	}, nil)
+	if allFailErr == nil || allFailRes.Outcome != "failed" || allFailRes.ErrorCode != "splash_tune_all_arms_failed" {
+		t.Fatalf("all-arms-failed: got res=%+v err=%v", allFailRes, allFailErr)
+	}
+
+	// 2. Partial arm failure with remaining arms returning no gain -> still tolerates single-arm failure and returns no_gain.
+	partialRes, partialErr := RunSplashTune(context.Background(), SplashTuneRequest{
+		ModelPath:     facts.ModelPath,
+		FactsOverride: &facts,
+		Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"},
+		ProbeFn: func(_ context.Context, _ SplashTuneRequest, armName string, _ map[string]any, _ int) (SplashProbeResult, error) {
+			if armName == "ple_memory_off" {
+				return SplashProbeResult{}, errors.New("arm crash")
+			}
+			return SplashProbeResult{DecodeTokS: 50.0, PeakMemoryMiB: 20000}, nil
+		},
+	}, nil)
+	if partialErr != nil || partialRes.Outcome != "no_gain" {
+		t.Fatalf("partial-arm-failure no_gain: got res=%+v err=%v", partialRes, partialErr)
+	}
+
+	// 3. Thorough ABBA confirmation probe error -> Outcome="failed" + splash_tune_confirmation_failed + non-nil error (NOT tuned!).
+	abbaFailRes, abbaFailErr := RunSplashTune(context.Background(), SplashTuneRequest{
+		ModelPath:     facts.ModelPath,
+		FactsOverride: &facts,
+		Options:       AutoTuneOptions{Mode: "thorough", Goal: "speed", Use: "chat"},
+		ProbeFn: func(_ context.Context, _ SplashTuneRequest, armName string, armArgs map[string]any, _ int) (SplashProbeResult, error) {
+			if armName == "abba_cand_2" {
+				return SplashProbeResult{}, errors.New("abba probe timeout")
+			}
+			if len(armArgs) == 0 {
+				return SplashProbeResult{DecodeTokS: 50.0, PeakMemoryMiB: 20000}, nil
+			}
+			return SplashProbeResult{DecodeTokS: 58.0, PeakMemoryMiB: 20000}, nil
+		},
+	}, nil)
+	if abbaFailErr == nil || abbaFailRes.Outcome != "failed" || abbaFailRes.ErrorCode != "splash_tune_confirmation_failed" {
+		t.Fatalf("abba-failure: got res=%+v err=%v", abbaFailRes, abbaFailErr)
+	}
+
+	// 4. Context cancellation during ABBA still returns Outcome="cancelled" and err=nil.
+	ctx, cancel := context.WithCancel(context.Background())
+	abbaCancelRes, abbaCancelErr := RunSplashTune(ctx, SplashTuneRequest{
+		ModelPath:     facts.ModelPath,
+		FactsOverride: &facts,
+		Options:       AutoTuneOptions{Mode: "thorough", Goal: "speed", Use: "chat"},
+		ProbeFn: func(_ context.Context, _ SplashTuneRequest, armName string, armArgs map[string]any, _ int) (SplashProbeResult, error) {
+			if armName == "abba_cand_1" {
+				cancel()
+				return SplashProbeResult{}, context.Canceled
+			}
+			if len(armArgs) == 0 {
+				return SplashProbeResult{DecodeTokS: 50.0, PeakMemoryMiB: 20000}, nil
+			}
+			return SplashProbeResult{DecodeTokS: 58.0, PeakMemoryMiB: 20000}, nil
+		},
+	}, nil)
+	if abbaCancelErr != nil || abbaCancelRes.Outcome != "cancelled" {
+		t.Fatalf("abba-cancel: got res=%+v err=%v", abbaCancelRes, abbaCancelErr)
+	}
+}
+
+func TestInspectSplashModelFactsFollowsSymlinks(t *testing.T) {
+	withFakeSplashHardware(t, 4, 16*1024*1024*1024)
+	tmp := t.TempDir()
+	blobsDir := filepath.Join(tmp, "blobs")
+	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Symlinked safetensors blob inside MLX snapshot directory (HF Hub layout).
+	mlxDir := filepath.Join(tmp, "snapshot-moe")
+	if err := os.MkdirAll(mlxDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mlxDir, "config.json"), []byte(`{"model_type":"qwen3_moe","num_local_experts":64}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sfBlob := filepath.Join(blobsDir, "sha256-weight")
+	const sfTargetSize = int64(6) << 30 // 6 GiB sparse file
+	sfFile, err := os.Create(sfBlob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sfFile.Truncate(sfTargetSize); err != nil {
+		_ = sfFile.Close()
+		t.Fatal(err)
+	}
+	_ = sfFile.Close()
+	if err := os.Symlink(sfBlob, filepath.Join(mlxDir, "model.safetensors")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink creation unavailable on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+
+	mlxFacts, err := InspectSplashModelFacts(mlxDir, nil)
+	if err != nil {
+		t.Fatalf("InspectSplashModelFacts(symlinked mlx): %v", err)
+	}
+	if mlxFacts.ModelSizeBytes != sfTargetSize {
+		t.Fatalf("symlinked MLX ModelSizeBytes = %d, want %d", mlxFacts.ModelSizeBytes, sfTargetSize)
+	}
+
+	// 2. Symlinked split GGUF parts.
+	ggufDir := filepath.Join(tmp, "gguf-links")
+	if err := os.MkdirAll(ggufDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw1 := buildTestGGUF(t, []testGGUFKV{
+		{"general.name", 8, "Symlink-Split"},
+		{"general.architecture", 8, "llama"},
+	})
+	part1Blob := filepath.Join(blobsDir, "part1.bin")
+	part2Blob := filepath.Join(blobsDir, "part2.bin")
+	if err := os.WriteFile(part1Blob, raw1, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const part2Size = int64(8192)
+	if err := os.WriteFile(part2Blob, make([]byte, part2Size), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link1 := filepath.Join(ggufDir, "Model-Q4-00001-of-00002.gguf")
+	link2 := filepath.Join(ggufDir, "Model-Q4-00002-of-00002.gguf")
+	if err := os.Symlink(part1Blob, link1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(part2Blob, link2); err != nil {
+		t.Fatal(err)
+	}
+
+	ggufFacts, err := InspectSplashModelFacts(link1, nil)
+	if err != nil {
+		t.Fatalf("InspectSplashModelFacts(symlinked split gguf): %v", err)
+	}
+	wantGGUFSize := int64(len(raw1)) + part2Size
+	if ggufFacts.ModelSizeBytes != wantGGUFSize {
+		t.Fatalf("symlinked split GGUF ModelSizeBytes = %d, want %d", ggufFacts.ModelSizeBytes, wantGGUFSize)
+	}
+}

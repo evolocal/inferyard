@@ -365,11 +365,9 @@ func setupSplashTestWorkspace(t *testing.T) (ws string, s *Service, engName, mod
 	engDir := filepath.Join(ws, "engines", "splash-1.9.1")
 	must(t, os.MkdirAll(engDir, 0o755))
 	splashBin = filepath.Join(engDir, "splash")
-	if runtime.GOOS == "windows" {
-		splashBin += ".exe"
-	}
 	mustWriteFile(t, splashBin, []byte("#!/bin/sh\necho 'Splash 1.9.1'\n"), 0o755)
 	mustWriteFile(t, filepath.Join(engDir, "release.json"), []byte(`{"version":"1.9.1"}`), 0o600)
+	mustWriteFile(t, filepath.Join(engDir, "runtime-receipt.json"), []byte(`{"engine_binary":"splash"}`), 0o600)
 
 	modelDir := filepath.Join(ws, "models")
 	must(t, os.MkdirAll(modelDir, 0o755))
