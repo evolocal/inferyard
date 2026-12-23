@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -232,6 +233,29 @@ class TestPromotionAutoMerge(unittest.TestCase):
             pub_mock.assert_not_called()
             self.assertEqual(manifest.read_text(encoding="utf-8"), orig_text)
 
+            # 2b. Rebased post-checkout verification failure also restores manifest and aborts cleanly.
+            def _invoke_rebased(
+                manifest_p: Path, _body: Path, *, promoted_summary: str, branch: str, repo: str,
+                on_rebased: Callable[[Path], None] | None = None,
+            ) -> None:
+                assert on_rebased is not None and promoted_summary and branch and repo == ""
+                on_rebased(manifest_p)
+
+            with (
+                mock.patch.object(pipeline, "DEFAULT_MANIFEST_PATH", manifest),
+                mock.patch.object(pipeline, "evaluate_promotion", return_value=fake_report),
+                mock.patch.object(pipeline, "verify_manifest_upgrade", return_value=[]),
+                mock.patch.object(pipeline, "verify_promoted_manifest_local", side_effect=[None, RuntimeError("rebased check failed")]),
+                mock.patch.object(pipeline, "publish_promotion_pr", side_effect=_invoke_rebased),
+            ):
+                rc_rb = pipeline.main([
+                    "finalize", "--base", str(manifest), "--candidate", str(cand),
+                    "--out-dir", str(root / "out-rb"), "--write-manifest", str(manifest),
+                    "--open-pr", "--auto-merge", "--github-output", str(gh_out),
+                ])
+            self.assertEqual(rc_rb, EXIT_FAIL)
+            self.assertEqual(manifest.read_text(encoding="utf-8"), orig_text)
+
             # 3. When local verify + publish + auto-merge succeed, pr_merged=true is flushed immediately
             #    even if a subsequent issue-reporting step raises.
             pr_obj = self._pr()
@@ -403,37 +427,33 @@ class TestPromotionAutoMerge(unittest.TestCase):
             bare, peer, work = root / "origin.git", root / "peer", root / "work"
 
             def run_git(cwd: Path, *args: str) -> str:
-                res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
-                return res.stdout.strip()
+                return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+            def commit_push(repo_dir: Path, rel: str, content: str, msg: str) -> str:
+                p = repo_dir / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+                run_git(repo_dir, "add", rel)
+                run_git(repo_dir, "commit", "-m", msg)
+                run_git(repo_dir, "push", "-u", "origin", "main")
+                return run_git(repo_dir, "rev-parse", "HEAD")
 
             run_git(root, "init", "--bare", "--initial-branch=main", str(bare))
             run_git(root, "clone", str(bare), str(peer))
-            for repo_dir in (peer,):
-                run_git(repo_dir, "config", "user.name", "Test Bot")
-                run_git(repo_dir, "config", "user.email", "bot@example.com")
-            (peer / "engines").mkdir()
+            run_git(peer, "config", "user.name", "Test Bot")
+            run_git(peer, "config", "user.email", "bot@example.com")
             (peer / ".github" / "workflows").mkdir(parents=True)
-            (peer / "engines" / "verified.json").write_text('{"version": 1}\n', encoding="utf-8")
             (peer / ".github" / "workflows" / "release.yml").write_text("name: release-v1\n", encoding="utf-8")
-            run_git(peer, "add", ".")
-            run_git(peer, "commit", "-m", "initial")
-            run_git(peer, "push", "-u", "origin", "main")
-
+            run_git(peer, "add", ".github/workflows/release.yml")
+            commit_push(peer, "engines/verified.json", '{"version": 1}\n', "initial")
             run_git(root, "clone", str(bare), str(work))
             run_git(work, "config", "user.name", "Test Bot")
             run_git(work, "config", "user.email", "bot@example.com")
 
             # Mid-run: another PR updates .github/workflows/release.yml on origin/main.
-            (peer / ".github" / "workflows" / "release.yml").write_text("name: release-v2\n", encoding="utf-8")
-            run_git(peer, "add", ".github/workflows/release.yml")
-            run_git(peer, "commit", "-m", "update workflow")
-            run_git(peer, "push", "origin", "main")
-            latest_main = run_git(peer, "rev-parse", "HEAD")
-
-            # Runner writes promoted engines/verified.json on stale checkout HEAD.
-            manifest = work / "engines" / "verified.json"
+            latest_main = commit_push(peer, ".github/workflows/release.yml", "name: release-v2\n", "update workflow")
+            manifest, pr_body = work / "engines" / "verified.json", root / "pr.md"
             manifest.write_text('{"version": 2}\n', encoding="utf-8")
-            pr_body = root / "pr.md"
             pr_body.write_text("promote strata\n", encoding="utf-8")
             rebased_paths: list[Path] = []
 
@@ -448,35 +468,21 @@ class TestPromotionAutoMerge(unittest.TestCase):
 
             pr = pr_publish.publish_promotion_pr(
                 manifest, pr_body, promoted_summary="strata v0.2.40",
-                repo="evolocal/inferyard", runner=hybrid_runner,
-                on_rebased=rebased_paths.append,
+                repo="evolocal/inferyard", runner=hybrid_runner, on_rebased=rebased_paths.append,
             )
-            self.assertIsNotNone(pr)
             assert pr is not None
-            self.assertEqual(pr.number, 901)
-            self.assertEqual(rebased_paths, [manifest])
-            self.assertEqual(run_git(work, "rev-parse", "HEAD^"), latest_main)
+            self.assertEqual((pr.number, rebased_paths, run_git(work, "rev-parse", "HEAD^")), (901, [manifest], latest_main))
             changed = run_git(work, "diff", "--name-only", f"{latest_main}..origin/{pr_publish.DEFAULT_PR_BRANCH}")
             self.assertEqual(changed.splitlines(), ["engines/verified.json"])
-            self.assertEqual(
-                (work / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"),
-                "name: release-v2\n",
-            )
+            self.assertEqual((work / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"), "name: release-v2\n")
 
             # Mid-run manifest drift on origin/main must fail closed without committing or pushing.
             run_git(work, "checkout", latest_main)
-            (peer / "engines" / "verified.json").write_text('{"version": 99}\n', encoding="utf-8")
-            run_git(peer, "add", "engines/verified.json")
-            run_git(peer, "commit", "-m", "concurrent manifest edit")
-            run_git(peer, "push", "origin", "main")
+            commit_push(peer, "engines/verified.json", '{"version": 99}\n', "concurrent manifest edit")
             manifest.write_text('{"version": 3}\n', encoding="utf-8")
             prev_remote = run_git(bare, "rev-parse", f"refs/heads/{pr_publish.DEFAULT_PR_BRANCH}")
-
             with self.assertRaisesRegex(RuntimeError, "changed on origin/main"):
-                pr_publish.publish_promotion_pr(
-                    manifest, pr_body, promoted_summary="strata v0.2.41",
-                    repo="evolocal/inferyard", runner=hybrid_runner,
-                )
+                pr_publish.publish_promotion_pr(manifest, pr_body, promoted_summary="strata v0.2.41", repo="evolocal/inferyard", runner=hybrid_runner)
             self.assertEqual(run_git(bare, "rev-parse", f"refs/heads/{pr_publish.DEFAULT_PR_BRANCH}"), prev_remote)
 
 
