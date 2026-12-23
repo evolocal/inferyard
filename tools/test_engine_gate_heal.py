@@ -412,19 +412,26 @@ class TestReviewHardeningRegressions(unittest.TestCase):
             summary = runner._build_summary(host=host, manifest_path=DEFAULT_MANIFEST_PATH, results=[res], exit_code=1)
             self.assertNotIn(marker, json.dumps(summary))
 
-            # 3) Parent exiting early after spawning child in its process group still reaps orphan.
+            # 3) POSIX: parent exiting early after spawning child in its process group still reaps orphan.
+            # Windows: live parent spawning child has its full process tree reaped on teardown (early-exit
+            # parent fail-closed behavior when taskkill returns 128 is verified separately below).
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 sock.listen()
                 sock.settimeout(3.0)
                 child_code = f"import socket; s=socket.create_connection({sock.getsockname()!r}, timeout=10); s.recv(1)"
-                server_code = f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-B', '-c', {child_code!r}])\nsys.exit(1)\n"
+                if sys.platform == "win32":
+                    server_code = f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-B', '-c', {child_code!r}])\ntime.sleep(30)\n"
+                    teardown_health_timeout = 2.0
+                else:
+                    server_code = f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-B', '-c', {child_code!r}])\nsys.exit(1)\n"
+                    teardown_health_timeout = 4.0
                 _write_exec(root / "flaky_server.py", server_code)
                 cli = _write_exec(root / "fake_cli.py", _MINI_CLI_BODY)
                 model = root / "m.gguf"
                 model.write_bytes(b"GGUF")
                 res_tree = run_engine_contract(
-                    catalog, plan, host, ContractOptions(cli, root / "cache", health_timeout_s=4.0, skip_benchmark=True),
+                    catalog, plan, host, ContractOptions(cli, root / "cache", health_timeout_s=teardown_health_timeout, skip_benchmark=True),
                     model_resolver=lambda *_a: model,
                     launch_builder=lambda _p, exe, eng, mdl, port, _w: LaunchSpec(
                         (sys.executable, str(exe), "--port", str(port)), eng, {}, "smollm2-gate", mdl,

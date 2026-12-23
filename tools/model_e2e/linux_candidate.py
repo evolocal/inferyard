@@ -11,6 +11,7 @@ from pathlib import Path
 
 _BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _PRISM_VERSION_RE = re.compile(r"\bversion:\s*(\d+)\s*\(([0-9a-f]{7,40})\)")
+_PRISM_BUILD_COMMIT_RE = re.compile(r"\(\s*build\s+(\d+)\s*,\s*commit\s+([0-9a-f]{7,40})\s*\)")
 _PRISM_RELEASE_RE = re.compile(r"\b(?:prism-)?b(\d+)-([0-9a-f]{7,40})\b")
 
 type TomlValue = bool | int | float | str | list[TomlValue] | dict[str, TomlValue]
@@ -104,10 +105,9 @@ def _detect_prism_release(engine_binary: Path) -> str | None:
     except OSError:
         return None
     combined = f"{res.stdout}\n{res.stderr}"
-    if match := _PRISM_VERSION_RE.search(combined):
-        return f"prism-b{match.group(1)}-{match.group(2)}"
-    if match := _PRISM_RELEASE_RE.search(combined):
-        return f"prism-b{match.group(1)}-{match.group(2)}"
+    for pattern in (_PRISM_VERSION_RE, _PRISM_BUILD_COMMIT_RE, _PRISM_RELEASE_RE):
+        if match := pattern.search(combined):
+            return f"prism-b{match.group(1)}-{match.group(2)}"
     return None
 
 
