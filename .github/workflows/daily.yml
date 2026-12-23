@@ -924,8 +924,8 @@ jobs:
           if [ ! -f "e2e-assets/model.gguf" ]; then
             download_atomic "e2e-assets/model.gguf" "$MODEL_URL"
           fi
-          if [ ! -f "e2e-assets/engine.tar.gz" ]; then
-            download_atomic "e2e-assets/engine.tar.gz" "$ENGINE_BASE/$ENGINE_NAME"
+          if [ ! -f "e2e-assets/${ENGINE_NAME}" ]; then
+            download_atomic "e2e-assets/${ENGINE_NAME}" "$ENGINE_BASE/$ENGINE_NAME"
           fi
           cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
           rm -rf "$RUNNER_TEMP/inferyard-e2e"
@@ -934,7 +934,7 @@ jobs:
           mise exec -- python tools/model_e2e/ci_model_e2e.py \
             --cli "$cli_bin" \
             --model e2e-assets/model.gguf \
-            --engine-archive e2e-assets/engine.tar.gz \
+            --engine-archive "e2e-assets/${ENGINE_NAME}" \
             --smoke-cases "${SMOKE_CASES}" \
             --out "$RUNNER_TEMP/inferyard-e2e"
       - name: Collect E2E output
@@ -1127,8 +1127,16 @@ jobs:
           cache: ${{ needs.plan.outputs.darwin_is_self_hosted != 'true' }}
       - name: Install mise tools (self-hosted macOS)
         if: needs.plan.outputs.darwin_is_self_hosted == 'true'
+        timeout-minutes: 5
         shell: bash
-        run: mise install
+        run: |
+          set -euo pipefail
+          missing="$(mise ls --current --missing --json)"
+          if [ "$missing" = "{}" ] || [ "$missing" = "[]" ]; then
+            echo "All mise tools already installed; skipping mise install."
+          else
+            mise install
+          fi
       - name: Cache Go modules (hosted macOS)
         if: needs.plan.outputs.darwin_is_self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

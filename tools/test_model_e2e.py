@@ -145,12 +145,28 @@ class ModelE2ETests(unittest.TestCase):
                     details=details,
                     results=out_dir / "results",
                     port=54321,
+                    engine_release="prism-b12232-f702476",
                 )
             doc = tomllib.loads(candidate.read_text(encoding="utf-8"))
             self.assertEqual(doc["endpoint"]["url"], "http://127.0.0.1:54321")
+            self.assertEqual(doc["engine"]["release"], "prism-b12232-f702476")
             self.assertEqual(doc["output"]["min_available_memory_bytes"], 268435456)
             startup_args = doc["engine"]["startup_args"]
             self.assertEqual(startup_args[startup_args.index("--port") + 1], "54321")
+
+    def test_detect_prism_release_parses_llama_server_version(self) -> None:
+        cases = [
+            ("version: 0.7.0-dev (build 12232, commit f702476)\n", "prism-b12232-f702476"),
+            ("version: 12232 (f702476a1)\nbuilt with gcc\n", "prism-b12232-f702476a1"),
+            ("prism-b12232-f702476\n", "prism-b12232-f702476"),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            fake_bin = Path(td) / "llama-server"
+            fake_bin.write_text("", encoding="utf-8")
+            for stderr_text, expected in cases:
+                completed = mock.Mock(stdout="", stderr=stderr_text)
+                with mock.patch.object(linux_candidate.subprocess, "run", return_value=completed):
+                    self.assertEqual(linux_candidate._detect_prism_release(fake_bin), expected)
 
     def test_prepare_linux_candidate_vm_forwards_explicit_port(self) -> None:
         recorded: list[list[str]] = []

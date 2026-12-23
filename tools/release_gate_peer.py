@@ -148,7 +148,15 @@ class _LocalProbeServer:
 
 def _stop_process(proc: subprocess.Popen[str]) -> str:
     if proc.poll() is None:
-        proc.terminate()
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        else:
+            proc.terminate()
         try:
             _, stderr = proc.communicate(timeout=5.0)
             return stderr or ""

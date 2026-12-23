@@ -20,6 +20,10 @@ def _write_fake_daemon(path: Path, body: str) -> Path:
     script = f"#!{sys.executable}\n" + textwrap.dedent(body)
     path.write_text(script, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    if sys.platform == "win32":
+        cmd = path.with_suffix(".cmd")
+        cmd.write_text(f'@echo off\r\n"{sys.executable}" "{path}" %*\r\n', encoding="utf-8")
+        return cmd
     return path
 
 
