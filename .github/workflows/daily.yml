@@ -1,9 +1,8 @@
 name: Daily Big CI & Engine Gate
 
 on:
-  schedule:
-    # 01:37 Asia/Shanghai daily (Saturday 17:37 UTC = Sunday 01:37 BJT triggers weekly sweep)
-    - cron: "37 17 * * *"
+  # Scheduled daily/weekly trigger is owned by Lody (evolocal-daily-ops-v2 at 01:35 BJT)
+  # via workflow_dispatch to prevent GitHub Actions cron drift into daytime hardware hours.
   workflow_dispatch:
     inputs:
       force_all:
