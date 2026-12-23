@@ -315,6 +315,8 @@ func TestServePlanEdgeCasesSplitPLEAndDirectoryCompat(t *testing.T) {
 func TestServePlanMLXFormalVLMAndTiktoken(t *testing.T) {
 	tmp := t.TempDir()
 	sys := hostTestSystem()
+	t.Setenv("APC_ENABLED", "")
+	t.Setenv("APC_DISK_ENABLED", "")
 	stateDir := filepath.Join(tmp, "state")
 	qwen3Dir := writeTestDirModel(t, filepath.Join(tmp, "qwen3"), map[string]any{
 		"model_type": "qwen3", "max_position_embeddings": 131072, "quantization": map[string]any{"bits": 4, "group_size": 64},

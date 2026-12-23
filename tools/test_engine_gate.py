@@ -609,6 +609,8 @@ class TestDiscoverAndPromote(unittest.TestCase):
                 root / "fake_inferyard.py",
                 """
                 import json, pathlib, sys
+                if "--context-size" not in sys.argv:
+                    sys.exit("missing --context-size")
                 out = pathlib.Path(sys.argv[sys.argv.index("--out") + 1])
                 out.mkdir(parents=True, exist_ok=True)
                 (out / "serve-plan.json").write_text(json.dumps({

@@ -254,6 +254,7 @@ def _prepare_vlm_launch(
                 str(inferyard_bin), "serve", "prepare",
                 "--model", str(vlm_model),
                 "--installation", str(inst_path),
+                "--context-size", "2048",
                 "--port", str(vlm_port),
                 "--out", str(serve_dir),
             ],
