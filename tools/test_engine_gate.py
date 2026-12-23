@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import fcntl
 import hashlib
 import json
 import stat
@@ -15,6 +14,15 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import ModuleType
+
+_FCNTL: ModuleType | None
+try:
+    import fcntl as _fcntl_mod
+except ImportError:
+    _FCNTL = None
+else:
+    _FCNTL = _fcntl_mod
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from engine_gate._util import DEFAULT_MANIFEST_PATH, port_is_open, tiny_png_data_uri
@@ -82,6 +90,10 @@ def _pass_attestation(
 def _write_exec_script(path: Path, body: str) -> Path:
     path.write_text(f"#!{sys.executable}\n{textwrap.dedent(body)}", encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    if sys.platform == "win32":
+        cmd = path.with_suffix(".cmd")
+        cmd.write_text(f'@echo off\r\n"{sys.executable}" "{path}" %*\r\n', encoding="utf-8")
+        return cmd
     return path
 
 
@@ -202,14 +214,15 @@ class TestManifestAndHost(unittest.TestCase):
             lock_file = lock_dir / "inferyard-host.lock"
             lock_file.write_text("", encoding="utf-8")
             self.assertIsNone(check_host_lock(lock_dir))
-            with lock_file.open("r+b") as fh:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                try:
-                    busy = check_host_lock(lock_dir)
-                    self.assertIsNotNone(busy)
-                    self.assertIn("host lock held", str(busy))
-                finally:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            if _FCNTL is not None:
+                with lock_file.open("r+b") as fh:
+                    _FCNTL.flock(fh.fileno(), _FCNTL.LOCK_EX | _FCNTL.LOCK_NB)
+                    try:
+                        busy = check_host_lock(lock_dir)
+                        self.assertIsNotNone(busy)
+                        self.assertIn("host lock held", str(busy))
+                    finally:
+                        _FCNTL.flock(fh.fileno(), _FCNTL.LOCK_UN)
 
 
 class TestEnginePlanning(unittest.TestCase):
@@ -287,7 +300,7 @@ class TestContractExecution(unittest.TestCase):
             res = run_engine_contract(
                 catalog, plan, host, opts,
                 model_resolver=lambda _p, _c, _b, _e: fake_model,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl),
+                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl),
             )
             self.assertEqual(res.status, STATUS_PASS, res.reason)
             self.assertEqual(res.exit_code, EXIT_PASS)
@@ -303,7 +316,7 @@ class TestContractExecution(unittest.TestCase):
             fail_res = run_engine_contract(
                 catalog, plan, host, opts,
                 model_resolver=lambda _p, _c, _b, _e: fake_model,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((str(exe), "--port", str(port)), wd, {"FAKE_FAIL_CHAT": "1"}, "smollm2-gate", mdl),
+                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {"FAKE_FAIL_CHAT": "1"}, "smollm2-gate", mdl),
             )
             self.assertEqual(fail_res.status, STATUS_FAIL)
             self.assertEqual(fail_res.exit_code, EXIT_FAIL)
@@ -317,7 +330,7 @@ class TestContractExecution(unittest.TestCase):
             skip_res = run_engine_contract(
                 catalog, plan, host, replace(opts, skip_benchmark=True),
                 model_resolver=lambda _p, _c, _b, _e: fake_model,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl),
+                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl),
             )
             assert skip_res.attestation is not None
             self.assertEqual(skip_res.attestation.stages["mini_benchmark"], "SKIPPED")

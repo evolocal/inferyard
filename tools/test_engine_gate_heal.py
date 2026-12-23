@@ -107,6 +107,10 @@ else:
 def _write_exec(path: Path, body: str) -> Path:
     path.write_text("#!/usr/bin/env python3\n" + body.lstrip(), encoding="utf-8")
     path.chmod(0o755)
+    if sys.platform == "win32":
+        cmd = path.with_suffix(".cmd")
+        cmd.write_text(f'@echo off\r\n"{sys.executable}" "{path}" %*\r\n', encoding="utf-8")
+        return cmd
     return path
 
 
@@ -422,6 +426,9 @@ class TestReviewHardeningRegressions(unittest.TestCase):
                 res_tree = run_engine_contract(
                     catalog, plan, host, ContractOptions(cli, root / "cache", health_timeout_s=4.0, skip_benchmark=True),
                     model_resolver=lambda *_a: model,
+                    launch_builder=lambda _p, exe, eng, mdl, port, _w: LaunchSpec(
+                        (sys.executable, str(exe), "--port", str(port)), eng, {}, "smollm2-gate", mdl,
+                    ),
                 )
                 self.assertEqual(res_tree.status, STATUS_FAIL)
                 assert res_tree.attestation is not None

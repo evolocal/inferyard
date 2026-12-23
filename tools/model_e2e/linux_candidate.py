@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import tomllib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 _BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_PRISM_VERSION_RE = re.compile(r"\bversion:\s*(\d+)\s*\(([0-9a-f]{7,40})\)")
+_PRISM_RELEASE_RE = re.compile(r"\b(?:prism-)?b(\d+)-([0-9a-f]{7,40})\b")
 
 type TomlValue = bool | int | float | str | list[TomlValue] | dict[str, TomlValue]
 type CliPayload = str | int | float | bool | None | list[CliPayload] | dict[str, CliPayload]
@@ -85,6 +88,29 @@ def _render_toml(doc: dict[str, TomlValue]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _detect_prism_release(engine_binary: Path) -> str | None:
+    """Detect the Prism/llama.cpp build release (`prism-b<num>-<hash>`) from `--version`."""
+    try:
+        res = subprocess.run(
+            [str(engine_binary), "--version"],
+            cwd=engine_binary.parent,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+    except OSError:
+        return None
+    combined = f"{res.stdout}\n{res.stderr}"
+    if match := _PRISM_VERSION_RE.search(combined):
+        return f"prism-b{match.group(1)}-{match.group(2)}"
+    if match := _PRISM_RELEASE_RE.search(combined):
+        return f"prism-b{match.group(1)}-{match.group(2)}"
+    return None
+
+
 def fill_linux_template(
     template: Path,
     out_dir: Path,
@@ -94,6 +120,7 @@ def fill_linux_template(
     details: dict[str, CliPayload],
     results: Path,
     port: int = 48857,
+    engine_release: str | None = None,
 ) -> Path:
     model_info = details["model"]
     template_info = details["template"]
@@ -173,6 +200,16 @@ def fill_linux_template(
         'seed_support = "unknown"': 'seed_support = "supported"',
     }
     text = template.read_text(encoding="utf-8")
+    if engine_release:
+        updated, count = re.subn(
+            r'(?m)^release\s*=\s*"[^"]*"',
+            f"release = {json.dumps(engine_release)}",
+            text,
+            count=1,
+        )
+        if count != 1:
+            raise SystemExit("linux template lost engine release field")
+        text = updated
     for old, new in replacements.items():
         if old not in text:
             raise SystemExit(f"linux template lost placeholder {old}")
@@ -268,4 +305,5 @@ def prepare_linux_candidate(
         details=details,
         results=results,
         port=port,
+        engine_release=_detect_prism_release(engine_binary),
     )
