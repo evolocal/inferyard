@@ -19,6 +19,7 @@ if str(TOOLS_DIR) not in sys.path:
 from engine_gate import r2_staging
 from engine_gate._util import DEFAULT_MANIFEST_PATH
 from engine_gate.manifest import load_catalog
+from engine_gate.models import JsonData, ReleaseSpec
 
 
 class TestR2EphemeralStaging(unittest.TestCase):
@@ -201,6 +202,139 @@ class TestR2EphemeralStaging(unittest.TestCase):
         # llama-cpp-upstream windows build is ~26.5 MB (fits), linux cuda is ~248 MB (exceeds 40 MB cap -> not downloaded).
         self.assertTrue(any("win" in u for u in downloaded))
         self.assertFalse(any("cuda" in u for u in downloaded))
+
+    def test_stage_budget_guard_admits_large_ninfer_with_headroom_and_skips_when_tight(self) -> None:
+        base = load_catalog(DEFAULT_MANIFEST_PATH)
+        cand = load_catalog(DEFAULT_MANIFEST_PATH)
+        small_bytes, big_bytes = b"small-llama-win", b"big-ninfer-7z"
+        small_sha = hashlib.sha256(small_bytes).hexdigest()
+        big_sha = hashlib.sha256(big_bytes).hexdigest()
+
+        def _patch_rel(rel: ReleaseSpec) -> ReleaseSpec:
+            if rel.track == "llama-cpp-upstream":
+                builds = tuple(
+                    replace(b, artifacts=(replace(b.artifacts[0], sha256=small_sha, filename="llama-new-win.zip", bytes=28 * 1024 * 1024),))
+                    if b.platform.startswith("windows/") else b
+                    for b in rel.builds
+                )
+                return replace(rel, version="b99999", builds=builds)
+            if rel.track == "ninfer":
+                builds = tuple(
+                    replace(b, artifacts=(replace(b.artifacts[0], sha256=big_sha, filename="ninfer-new-rtx40.7z.001", bytes=1133 * 1024 * 1024),))
+                    if b.id == "engine-ninfer-win-cuda-rtx40-x64" else b
+                    for b in rel.builds
+                )
+                return replace(rel, version="2026-12-25.1", builds=builds)
+            return rel
+
+        cand = replace(
+            cand,
+            engines={
+                fam: replace(fobj, releases=tuple(_patch_rel(r) for r in fobj.releases))
+                for fam, fobj in cand.engines.items()
+            },
+        )
+
+        def fake_aws(cmd: list[str], _env: dict[str, str], _timeout: float) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["aws", "s3api", "head-object"]:
+                return subprocess.CompletedProcess(cmd, 1, "", "NotFound")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        def run_with_measurer(
+            measurer: r2_staging.BudgetMeasurer,
+        ) -> tuple[list[dict[str, JsonData]], list[str]]:
+            downloaded: list[str] = []
+
+            def fake_dl(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+                del url
+                downloaded.append(dest.name)
+                dest.write_bytes(big_bytes if "ninfer" in dest.name else small_bytes)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                items = r2_staging.stage_candidates_to_r2(
+                    base, cand,
+                    platform_prefixes=("windows/",),
+                    changed_tracks=["llama-cpp-upstream", "ninfer"],
+                    out_manifest=Path(tmp) / "staged.json",
+                    bucket="inferyard-updates",
+                    endpoint_url="https://acct.r2.cloudflarestorage.com",
+                    max_file_bytes=r2_staging.DEFAULT_BUDGETED_FILE_MAX_BYTES,
+                    max_total_bytes=r2_staging.DEFAULT_BUDGETED_TOTAL_MAX_BYTES,
+                    account_id="acct123",
+                    soft_limit_gb=7.5,
+                    hard_limit_gb=9.0,
+                    downloader=fake_dl,
+                    aws_runner=fake_aws,
+                    budget_measurer=measurer,
+                )
+            return items, downloaded
+
+        # Plenty of headroom (3.4 GB / 7.5 GB): both small llama-cpp and 1.13 GB ninfer are staged (smaller first).
+        items_ok, dl_ok = run_with_measurer(lambda *_a: (3_400_000_000, 7_500_000_000))
+        self.assertEqual([it["filename"] for it in items_ok], ["llama-new-win.zip", "ninfer-new-rtx40.7z.001"])
+        self.assertEqual(len(dl_ok), 2)
+
+        # Tight headroom (7.0 GB / 7.5 GB): small llama-cpp fits, 1.13 GB ninfer skipped before downloading.
+        items_tight, dl_tight = run_with_measurer(lambda *_a: (7_000_000_000, 7_500_000_000))
+        self.assertEqual([it["filename"] for it in items_tight], ["llama-new-win.zip"])
+        self.assertFalse(any("ninfer" in name for name in dl_tight))
+
+        # Budget audit failure: fail-safe downgrade to legacy 260 MiB/file cap keeps small artifacts, skips 1.13 GB ninfer.
+        def fail_measurer(
+            _bucket: str, _ep: str, _acct: str | None, _soft: float, _hard: float
+        ) -> tuple[int, int]:
+            raise RuntimeError("API unavailable")
+
+        items_fallback, dl_fallback = run_with_measurer(fail_measurer)
+        self.assertEqual([it["filename"] for it in items_fallback], ["llama-new-win.zip"])
+        self.assertFalse(any("ninfer" in name for name in dl_fallback))
+
+        # Unaudited caller (no account_id and no budget_measurer) cannot bypass conservative 260 MiB / 512 MiB caps.
+        unaudited_dl: list[str] = []
+
+        def fake_unaudited_dl(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+            del url
+            unaudited_dl.append(dest.name)
+            dest.write_bytes(big_bytes if "ninfer" in dest.name else small_bytes)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            items_unaudited = r2_staging.stage_candidates_to_r2(
+                base, cand,
+                platform_prefixes=("windows/",),
+                changed_tracks=["llama-cpp-upstream", "ninfer"],
+                out_manifest=Path(tmp) / "staged.json",
+                bucket="inferyard-updates",
+                endpoint_url="https://acct.r2.cloudflarestorage.com",
+                max_file_bytes=r2_staging.DEFAULT_BUDGETED_FILE_MAX_BYTES,
+                max_total_bytes=r2_staging.DEFAULT_BUDGETED_TOTAL_MAX_BYTES,
+                account_id=None,
+                downloader=fake_unaudited_dl,
+                aws_runner=fake_aws,
+            )
+        self.assertEqual([it["filename"] for it in items_unaudited], ["llama-new-win.zip"])
+        self.assertFalse(any("ninfer" in name for name in unaudited_dl))
+
+    def test_cleanup_extra_keys_deletes_valid_source_archive_only(self) -> None:
+        src_key = f"engines/staging/{'e' * 64}/repo-source.tar.gz"
+        deleted_keys: list[str] = []
+
+        def fake_aws(cmd: list[str], _env: dict[str, str], _timeout: float) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"Contents": []}), "")
+            if cmd[:3] == ["aws", "s3api", "delete-object"]:
+                deleted_keys.append(cmd[cmd.index("--key") + 1])
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        count = r2_staging.cleanup_r2_staging(
+            None,
+            bucket="inferyard-updates",
+            endpoint_url="https://acct.r2.cloudflarestorage.com",
+            extra_keys=[src_key, f"engines/blobs/{'f' * 64}/prod.zip", "engines/staging/../escape.tar.gz"],
+            aws_runner=fake_aws,
+        )
+        self.assertEqual(count, 1)
+        self.assertEqual(deleted_keys, [src_key])
 
     def test_default_download_enforces_wall_clock_deadline_on_trickle_stream(self) -> None:
         import http.server

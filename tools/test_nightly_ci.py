@@ -264,6 +264,23 @@ class NightlyCITests(unittest.TestCase):
         self.assertNotIn("schedule:", sync_text)
         self.assertNotIn("\n  push:", sync_text)
 
+        # Drift guards: CI workflows use self-trained tiny models (ModelScope primary), dynamic verified.json engines,
+        # budget-guarded Windows R2 staging, adequate Windows timeout for ninfer calibration, and source-archive cleanup.
+        xcui_text = (REPO_ROOT / ".github/actions/macos-xcuitest/action.yml").read_text(encoding="utf-8")
+        eg_text = (wf_dir / "engine-gate.yml").read_text(encoding="utf-8")
+        for label, text in (("daily.yml", daily_text), ("engine-gate.yml", eg_text), ("macos-xcuitest", xcui_text)):
+            self.assertNotIn("SmolLM2-135M", text, msg=f"stale SmolLM2-135M reference in {label}")
+            self.assertNotIn("hf-mirror.com", text, msg=f"stale hf-mirror.com reference in {label}")
+        self.assertNotIn("updates.evolocal.ai/engines/blobs/", daily_text)
+        self.assertIn("tools/model_e2e/fetch_assets.py", daily_text)
+        self.assertIn("--account-id \"${R2_ACCOUNT_ID}\"", daily_text)
+        self.assertIn("--soft-gb 7.5", daily_text)
+        self.assertIn("cleanup-source-staging:", daily_text)
+        self.assertIn("--extra-key \"engines/staging/${SOURCE_SHA256}/repo-source.tar.gz\"", daily_text)
+        win_block = daily_text.split("  engine-gate-windows:", 1)[1].split("  engine-gate-finalize:", 1)[0]
+        self.assertIn("timeout-minutes: 30", win_block)
+        self.assertIn('"--prepare-timeout", "600"', win_block)
+
 
 if __name__ == "__main__":
     unittest.main()

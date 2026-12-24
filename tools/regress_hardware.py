@@ -38,7 +38,7 @@ class HardwareSuite:
 
 SUITES: tuple[HardwareSuite, ...] = (
     HardwareSuite("lan-e2e", "test:studio:e2e:lan", PLATFORMS, ("cross-os", "all"), ("INV-NODE-05",), "Cross-host LAN zero-IP broadcast and Hyper-V interface E2E"),
-    HardwareSuite("ui-engines-ci", "test:studio-ui:engines:ci", ("darwin",), ("fast", "macos-ui", "release-gate", "all"), ("INV-ENG-01", "INV-DL-02"), "Lightweight 3-engine (llama-cpp, mlx-lm, vllm) real macOS UI E2E with SmolLM2-135M"),
+    HardwareSuite("ui-engines-ci", "test:studio-ui:engines:ci", ("darwin",), ("fast", "macos-ui", "release-gate", "all"), ("INV-ENG-01", "INV-DL-02"), "Lightweight 3-engine (llama-cpp, mlx-lm, vllm) real macOS UI E2E with EvoLocal tiny Qwen3 models"),
     HardwareSuite("ui-full-surface", "test:studio-ui:full-surface", ("darwin",), ("fast", "macos-ui", "release-gate", "all"), ("INV-UI-01",), "Full-surface 10-page real macOS UI E2E using local stubs (zero external downloads)"),
     HardwareSuite("ui-remote-node", "test:studio-ui:remote-node", ("darwin",), ("fast", "macos-ui", "release-gate", "all"), ("INV-NODE-01", "INV-NODE-02"), "Loopback remote-machine real macOS UI E2E (pairing, services, chat, rename, unpair)"),
     HardwareSuite("ui-smoke-windows", "test:studio-ui:smoke:windows", ("windows",), ("fast", "release-gate", "all"), ("INV-UI-02",), "Real Windows Studio UI smoke test"),

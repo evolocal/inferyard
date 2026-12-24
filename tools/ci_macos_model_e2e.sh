@@ -1,27 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Download cached model e2e assets (when missing), run ci_model_e2e.py, and collect outputs.
-# Expects MODEL_URL, ENGINE_BASE, ENGINE_NAME, and RUNNER_TEMP in env.
-: "${MODEL_URL:?MODEL_URL is required}"
-: "${ENGINE_BASE:?ENGINE_BASE is required}"
-: "${ENGINE_NAME:?ENGINE_NAME is required}"
+# Download SHA-256 verified model E2E assets via fetch_assets.py, run ci_model_e2e.py, and collect outputs.
+# Expects RUNNER_TEMP in env; optionally honors IS_SELF_HOSTED and PREBUILT_CLI_BIN.
 : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
 
-download_atomic() {
-  local dest="$1" url="$2"
-  rm -f "${dest}.part"
-  curl -sSL --fail -o "${dest}.part" "$url"
-  mv -f "${dest}.part" "$dest"
-}
-
 mkdir -p e2e-assets
-if [ ! -f "e2e-assets/model.gguf" ]; then
-  download_atomic "e2e-assets/model.gguf" "$MODEL_URL"
+model_file="$(mise exec -- python tools/model_e2e/fetch_assets.py fetch-model --dest-dir e2e-assets)"
+engine_args=(
+  tools/model_e2e/fetch_assets.py fetch-engine
+  --manifest engines/verified.json
+  --track llama-cpp-prism
+  --platform darwin/arm64
+  --backend metal
+  --dest-dir e2e-assets
+)
+if [ "${IS_SELF_HOSTED:-false}" = "true" ]; then
+  engine_args+=(--prefer-mirror)
 fi
-if [ ! -f "e2e-assets/engine.tar.gz" ]; then
-  download_atomic "e2e-assets/engine.tar.gz" "$ENGINE_BASE/$ENGINE_NAME"
-fi
+engine_json="$(mise exec -- python "${engine_args[@]}")"
+engine_archive="$(ENGINE_JSON="$engine_json" mise exec -- python -c 'import json, os; print(json.loads(os.environ["ENGINE_JSON"])["engine_archive"])')"
 
 collect_output() {
   rm -rf e2e-output
@@ -45,10 +43,10 @@ if [ -n "${PREBUILT_CLI_BIN:-}" ] && [ -x "$PREBUILT_CLI_BIN" ]; then
 else
   mise exec -- go build -o "$cli_bin" ./cmd/inferyard
 fi
-echo "Repro: mise exec -- python tools/model_e2e/ci_model_e2e.py --cli $cli_bin --model e2e-assets/model.gguf --engine-archive e2e-assets/engine.tar.gz --smoke-cases 6 --out /tmp/inferyard-e2e"
+echo "Repro: mise exec -- python tools/model_e2e/ci_model_e2e.py --cli $cli_bin --model $model_file --engine-archive $engine_archive --smoke-cases 6 --out /tmp/inferyard-e2e"
 mise exec -- python tools/model_e2e/ci_model_e2e.py \
   --cli "$cli_bin" \
-  --model e2e-assets/model.gguf \
-  --engine-archive "e2e-assets/engine.tar.gz" \
+  --model "$model_file" \
+  --engine-archive "$engine_archive" \
   --smoke-cases 6 \
   --out "$RUNNER_TEMP/inferyard-e2e"

@@ -46,10 +46,61 @@ else:
 STAGING_PREFIX = "engines/staging"
 DEFAULT_PUBLIC_STAGING_BASE = "https://updates.evolocal.ai/engines/staging"
 DEFAULT_STAGING_TOTAL_MAX_BYTES = 512 * 1024 * 1024
+DEFAULT_BUDGETED_FILE_MAX_BYTES = 1500 * 1024 * 1024
+DEFAULT_BUDGETED_TOTAL_MAX_BYTES = 2400 * 1024 * 1024
 _STAGING_KEY_RE = re.compile(r"^engines/staging/([0-9a-f]{64})/([^/\\\x00]+)$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 type AwsRunner = Callable[[list[str], dict[str, str], float], subprocess.CompletedProcess[str]]
+type BudgetMeasurer = Callable[[str, str, str | None, float, float], tuple[int, int]]
+
+
+def _default_budget_measurer(
+    bucket: str, endpoint_url: str, account_id: str | None, soft_limit_gb: float, hard_limit_gb: float
+) -> tuple[int, int]:
+    tools_dir = str(Path(__file__).resolve().parents[1])
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import r2_account_budget as budget
+
+    usage, verdict = budget.measure_and_evaluate_budget(
+        bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=0,
+        account_id=account_id, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+    )
+    return usage.total_bytes, verdict.soft_limit_bytes
+
+
+def _resolve_staging_caps(
+    *,
+    bucket: str,
+    endpoint_url: str,
+    account_id: str | None,
+    soft_limit_gb: float,
+    hard_limit_gb: float,
+    max_file_bytes: int,
+    max_total_bytes: int,
+    budget_measurer: BudgetMeasurer | None,
+) -> tuple[int, int]:
+    if not account_id and budget_measurer is None:
+        return min(max_file_bytes, DEFAULT_PREFETCH_MAX_BYTES), min(max_total_bytes, DEFAULT_STAGING_TOTAL_MAX_BYTES)
+    measurer = budget_measurer or _default_budget_measurer
+    try:
+        used_bytes, soft_bytes = measurer(bucket, endpoint_url, account_id, soft_limit_gb, hard_limit_gb)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        print(
+            f"[r2-stage] warning: R2 account budget check unavailable ({exc}); "
+            "falling back to conservative staging caps",
+            file=sys.stderr,
+        )
+        return min(max_file_bytes, DEFAULT_PREFETCH_MAX_BYTES), min(max_total_bytes, DEFAULT_STAGING_TOTAL_MAX_BYTES)
+    headroom = max(0, int(soft_bytes) - int(used_bytes))
+    eff_total = min(max_total_bytes, headroom)
+    print(
+        f"[r2-stage] budget guard: used={used_bytes / 1e9:.3f} GB, soft={soft_bytes / 1e9:.3f} GB, "
+        f"headroom={headroom / 1e9:.3f} GB, effective_cap={eff_total / 1e9:.3f} GB",
+        file=sys.stderr,
+    )
+    return max_file_bytes, eff_total
 
 
 def _default_aws_runner(cmd: list[str], env: dict[str, str], timeout_s: float) -> subprocess.CompletedProcess[str]:
@@ -152,7 +203,7 @@ def _s3_upload_file(
         if rem <= 2.0:
             return False
         try:
-            res = aws_runner(cmd, env, min(90.0, rem))
+            res = aws_runner(cmd, env, min(180.0, rem))
             if res.returncode == 0:
                 return True
             err = (res.stderr or res.stdout).strip()[:200]
@@ -189,26 +240,35 @@ def stage_candidates_to_r2(
     force_all: bool = False,
     max_file_bytes: int = DEFAULT_PREFETCH_MAX_BYTES,
     max_total_bytes: int = DEFAULT_STAGING_TOTAL_MAX_BYTES,
-    download_timeout_s: float = 120.0,
-    upload_timeout_s: float = 180.0,
+    account_id: str | None = None,
+    soft_limit_gb: float = 7.5,
+    hard_limit_gb: float = 9.0,
+    download_timeout_s: float = 300.0,
+    upload_timeout_s: float = 300.0,
     workers: int = 4,
     downloader: ArtifactDownloader = _default_download,
     aws_runner: AwsRunner = _default_aws_runner,
+    budget_measurer: BudgetMeasurer | None = None,
 ) -> list[dict[str, JsonData]]:
     """Fetch bounded candidate artifacts on GitHub-hosted runner and upload to ephemeral R2 staging."""
     staging_base = _validated_staging_base(public_staging_base, candidate_catalog.mirror_base)
     env = _aws_env()
+    eff_file_cap, eff_total_cap = _resolve_staging_caps(
+        bucket=bucket, endpoint_url=endpoint_url, account_id=account_id,
+        soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+        max_file_bytes=max_file_bytes, max_total_bytes=max_total_bytes,
+        budget_measurer=budget_measurer,
+    )
     staged_items: list[dict[str, JsonData]] = []
-    planned_specs: list[tuple[str, ArtifactSpec]] = []
+    candidates: dict[str, tuple[int, ArtifactSpec]] = {}
     key_oses: dict[str, list[str]] = {}
-    planned_bytes = 0
 
-    for prefix in platform_prefixes:
+    for prefix_idx, prefix in enumerate(platform_prefixes):
         host_os = prefix.rstrip("/").lower()
         specs = collect_platform_prefetch_specs(
             base_catalog, candidate_catalog,
             platform_prefix=prefix, tracks=tracks, changed_tracks=changed_tracks,
-            force_all=force_all, max_bytes=max_file_bytes,
+            force_all=force_all, max_bytes=eff_file_cap,
         )
         for art in specs:
             sha = art.sha256.strip().lower()
@@ -216,17 +276,23 @@ def stage_candidates_to_r2(
             key = f"{STAGING_PREFIX}/{sha}/{fname}"
             if not is_valid_staging_key(key):
                 continue
-            if key in key_oses:
-                if host_os not in key_oses[key]:
-                    key_oses[key].append(host_os)
-                continue
-            est_size = max(0, int(art.bytes))
-            if est_size > max_file_bytes or (planned_bytes + est_size) > max_total_bytes:
-                print(f"[r2-stage] skipping {fname} ({est_size} B): exceeds total staging cap", file=sys.stderr)
-                continue
-            planned_bytes += est_size
-            key_oses[key] = [host_os]
-            planned_specs.append((key, art))
+            key_oses.setdefault(key, [])
+            if host_os not in key_oses[key]:
+                key_oses[key].append(host_os)
+            candidates.setdefault(key, (prefix_idx, art))
+
+    planned_specs: list[tuple[str, ArtifactSpec]] = []
+    planned_bytes = 0
+    ordered_candidates = sorted(
+        candidates.items(), key=lambda pair: (pair[1][0], max(0, int(pair[1][1].bytes)), pair[0])
+    )
+    for key, (_prefix_idx, art) in ordered_candidates:
+        est_size = max(0, int(art.bytes))
+        if est_size > eff_file_cap or (planned_bytes + est_size) > eff_total_cap:
+            print(f"[r2-stage] skipping {Path(art.filename).name} ({est_size} B): exceeds total staging cap ({eff_total_cap} B)", file=sys.stderr)
+            continue
+        planned_bytes += est_size
+        planned_specs.append((key, art))
 
     dl_budget = max(1.0, float(download_timeout_s))
     dl_deadline = time.monotonic() + dl_budget
@@ -237,7 +303,7 @@ def stage_candidates_to_r2(
         with tempfile.TemporaryDirectory(prefix="inferyard-r2-stage-") as tmp:
             tmp_root = Path(tmp)
             pool_size = max(1, min(int(workers), len(planned_specs)))
-            per_dl_timeout = min(60.0, dl_budget)
+            per_dl_timeout = min(180.0, dl_budget)
 
             def _fetch_one(pair: tuple[str, ArtifactSpec]) -> tuple[str, Path] | None:
                 key, art = pair
@@ -257,14 +323,17 @@ def stage_candidates_to_r2(
 
             for key, local_path in fetched:
                 size = local_path.stat().st_size
-                if size > max_file_bytes or (total_uploaded_bytes + size) > max_total_bytes:
+                if size > eff_file_cap or (total_uploaded_bytes + size) > eff_total_cap:
                     print(f"[r2-stage] skipping {local_path.name} ({size} B): actual size exceeds cap", file=sys.stderr)
+                    local_path.unlink(missing_ok=True)
                     continue
                 if not _s3_upload_file(
                     local_path, bucket=bucket, key=key, endpoint_url=endpoint_url,
                     env=env, deadline=ul_deadline, aws_runner=aws_runner,
                 ):
+                    local_path.unlink(missing_ok=True)
                     continue
+                local_path.unlink(missing_ok=True)
                 total_uploaded_bytes += size
                 sha, fname = local_path.parent.name.lower(), local_path.name
                 for host_os in key_oses[key]:
@@ -290,7 +359,7 @@ def warm_host_from_r2_staging(
     cache_dir: Path,
     *,
     host_os: str | None = None,
-    timeout_s: float = 240.0,
+    timeout_s: float = 480.0,
     downloader: ArtifactDownloader = _default_download,
 ) -> int:
     """Download SHA256-verified candidate artifacts for this OS from R2 staging into persistent cache."""
@@ -328,7 +397,7 @@ def warm_host_from_r2_staging(
         try:
             ensure_cached_artifact(
                 url, sha256=sha, filename=fname, cache_dir=cache_dir,
-                tier2_mirror=False, timeout_s=min(120.0, rem), deadline=deadline,
+                tier2_mirror=False, timeout_s=min(240.0, rem), deadline=deadline,
                 downloader=downloader,
             )
             warmed += 1
@@ -342,13 +411,14 @@ def cleanup_r2_staging(
     *,
     bucket: str,
     endpoint_url: str,
+    extra_keys: Sequence[str] = (),
     max_age_hours: int = 24,
     now: datetime | None = None,
     aws_runner: AwsRunner = _default_aws_runner,
 ) -> int:
     """Delete staged objects from this run plus orphaned staging objects older than max_age_hours."""
     env = _aws_env()
-    keys_to_delete: set[str] = set()
+    keys_to_delete: set[str] = {k.strip() for k in extra_keys if is_valid_staging_key(k)}
     if staged_manifest is not None and staged_manifest.is_file():
         raw = json.loads(staged_manifest.read_text(encoding="utf-8"))
         items = raw.get("items") if isinstance(raw, dict) else []
@@ -415,6 +485,11 @@ def _build_parser() -> argparse.ArgumentParser:
     s.add_argument("--bucket", required=True)
     s.add_argument("--endpoint-url", required=True)
     s.add_argument("--public-base", default=DEFAULT_PUBLIC_STAGING_BASE)
+    s.add_argument("--account-id", default=None)
+    s.add_argument("--soft-gb", type=float, default=7.5)
+    s.add_argument("--hard-gb", type=float, default=9.0)
+    s.add_argument("--max-file-mb", type=int, default=0)
+    s.add_argument("--max-total-mb", type=int, default=0)
     s.add_argument("--track", action="append", default=[])
     s.add_argument("--workers", type=int, default=4)
 
@@ -423,10 +498,11 @@ def _build_parser() -> argparse.ArgumentParser:
     w.add_argument("--staged-manifest", type=Path, required=True)
     w.add_argument("--cache-dir", type=Path, default=None)
     w.add_argument("--os", dest="os_override", default=None)
-    w.add_argument("--timeout", type=float, default=240.0)
+    w.add_argument("--timeout", type=float, default=480.0)
 
     c = sub.add_parser("cleanup", help="Delete staged keys from this run and expired staging orphans.")
     c.add_argument("--staged-manifest", type=Path, default=None)
+    c.add_argument("--extra-key", action="append", default=[])
     c.add_argument("--bucket", required=True)
     c.add_argument("--endpoint-url", required=True)
     c.add_argument("--max-age-hours", type=int, default=24)
@@ -445,12 +521,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("[r2-stage] no self-hosted Windows/Linux targets scheduled; skipping R2 staging")
             return 0
         changed = [str(t) for t in diff_doc.get("changed_tracks", []) if isinstance(t, str)]
+        default_file = DEFAULT_BUDGETED_FILE_MAX_BYTES if args.account_id else DEFAULT_PREFETCH_MAX_BYTES
+        default_total = DEFAULT_BUDGETED_TOTAL_MAX_BYTES if args.account_id else DEFAULT_STAGING_TOTAL_MAX_BYTES
+        max_file_b = int(args.max_file_mb) * 1024 * 1024 if int(args.max_file_mb) > 0 else default_file
+        max_total_b = int(args.max_total_mb) * 1024 * 1024 if int(args.max_total_mb) > 0 else default_total
         items = stage_candidates_to_r2(
             base_cat, cand_cat,
             platform_prefixes=prefixes, changed_tracks=changed,
             out_manifest=args.out_manifest.resolve(),
             bucket=args.bucket, endpoint_url=args.endpoint_url, public_staging_base=args.public_base,
             tracks=args.track, force_all=(dispatch_doc.get("run_mode") == "full"),
+            max_file_bytes=max_file_b, max_total_bytes=max_total_b,
+            account_id=args.account_id, soft_limit_gb=float(args.soft_gb), hard_limit_gb=float(args.hard_gb),
             workers=max(1, int(args.workers)),
         )
         print(f"[r2-stage] staged {len(items)} artifact(s) to {STAGING_PREFIX}/")
@@ -469,7 +551,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "cleanup":
         deleted = cleanup_r2_staging(
             args.staged_manifest.resolve() if args.staged_manifest is not None else None,
-            bucket=args.bucket, endpoint_url=args.endpoint_url, max_age_hours=int(args.max_age_hours),
+            bucket=args.bucket, endpoint_url=args.endpoint_url, extra_keys=args.extra_key,
+            max_age_hours=int(args.max_age_hours),
         )
         print(f"[r2-cleanup] deleted {deleted} staged object(s) under {STAGING_PREFIX}/")
         return 0

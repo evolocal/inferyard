@@ -20,6 +20,7 @@ REPO_ROOT = TOOLS_DIR.parent
 sys.path.insert(0, str(MODEL_E2E_DIR))
 
 import ci_model_e2e
+import fetch_assets
 import linux_candidate
 
 
@@ -150,6 +151,7 @@ class ModelE2ETests(unittest.TestCase):
             doc = tomllib.loads(candidate.read_text(encoding="utf-8"))
             self.assertEqual(doc["endpoint"]["url"], "http://127.0.0.1:54321")
             self.assertEqual(doc["engine"]["release"], "prism-b12232-f702476")
+            self.assertEqual(doc["model"]["display_name"], "InferYard Tiny Qwen3")
             self.assertEqual(doc["generation"]["reasoning_mode"], "off")
             self.assertEqual(doc["output"]["min_available_memory_bytes"], 268435456)
             startup_args = doc["engine"]["startup_args"]
@@ -208,6 +210,90 @@ class ModelE2ETests(unittest.TestCase):
         self.assertEqual(len(create_cmds), 1)
         cmd = create_cmds[0]
         self.assertEqual(cmd[cmd.index("--port") + 1], "52345")
+
+    def test_fetch_tiny_gguf_uses_modelscope_primary_and_hf_fallback_with_sha256(self) -> None:
+        calls: list[tuple[str, Path, str, tuple[str, ...]]] = []
+
+        def fake_fetch(
+            url: str, dest: Path, *, timeout_s: float = 300.0, expected_sha256: str = "", fallback_urls: tuple[str, ...] = ()
+        ) -> Path:
+            del timeout_s
+            calls.append((url, dest, expected_sha256, tuple(fallback_urls)))
+            return dest
+
+        with tempfile.TemporaryDirectory() as td:
+            out = fetch_assets.fetch_tiny_gguf(Path(td), fetcher=fake_fetch)
+            self.assertEqual(out, Path(td) / fetch_assets.GGUF_MODEL_FILENAME)
+        self.assertEqual(len(calls), 1)
+        url, _dest, sha, fallbacks = calls[0]
+        self.assertIn("modelscope.cn/models/EvoLocal/inferyard-tiny-qwen3-GGUF", url)
+        self.assertEqual(sha, fetch_assets.GGUF_MODEL_SHA256)
+        self.assertEqual(fallbacks, (fetch_assets.GGUF_MODEL_FALLBACK_URL,))
+
+    def test_fetch_verified_engine_resolves_windows_cuda_and_mirror_priority(self) -> None:
+        manifest = REPO_ROOT / "engines" / "verified.json"
+
+        def _make_fake_fetch(
+            sink: list[tuple[str, str, str, tuple[str, ...]]],
+        ) -> fetch_assets.FileFetcher:
+            def _fetch(
+                url: str,
+                dest: Path,
+                *,
+                timeout_s: float = 300.0,
+                expected_sha256: str = "",
+                fallback_urls: tuple[str, ...] = (),
+            ) -> Path:
+                del timeout_s
+                sink.append((url, dest.name, expected_sha256, tuple(fallback_urls)))
+                return dest
+
+            return _fetch
+
+        for prefer_mirror in (True, False):
+            recorded: list[tuple[str, str, str, tuple[str, ...]]] = []
+            with tempfile.TemporaryDirectory() as td:
+                res = fetch_assets.fetch_verified_engine(
+                    manifest,
+                    track="llama-cpp-prism-win",
+                    platform="windows/amd64",
+                    backend="cuda",
+                    dest_dir=Path(td),
+                    prefer_mirror=prefer_mirror,
+                    fetcher=_make_fake_fetch(recorded),
+                )
+            self.assertEqual(res["track"], "llama-cpp-prism-win")
+            self.assertEqual(len(recorded), 2)
+            self.assertEqual(len(res["runtime_archives"]), 1)
+            eng_url, eng_name, eng_sha, eng_fb = recorded[0]
+            rt_url, rt_name, rt_sha, rt_fb = recorded[1]
+            self.assertIn("win-cuda", eng_name)
+            self.assertIn("cudart", rt_name)
+            self.assertEqual(len(eng_sha), 64)
+            self.assertEqual(len(rt_sha), 64)
+            if prefer_mirror:
+                self.assertTrue(eng_url.startswith("https://updates.evolocal.ai/engines/blobs/"))
+                self.assertTrue(rt_url.startswith("https://updates.evolocal.ai/engines/blobs/"))
+                self.assertTrue(eng_fb[0].startswith("https://github.com/"))
+            else:
+                self.assertTrue(eng_url.startswith("https://github.com/"))
+                self.assertTrue(eng_fb[0].startswith("https://updates.evolocal.ai/engines/blobs/"))
+
+    def test_fetch_verified_engine_resolves_linux_and_darwin_prism(self) -> None:
+        manifest = REPO_ROOT / "engines" / "verified.json"
+        for plat, backend in (("linux/amd64", "cpu"), ("darwin/arm64", "metal")):
+            with tempfile.TemporaryDirectory() as td:
+                res = fetch_assets.fetch_verified_engine(
+                    manifest,
+                    track="llama-cpp-prism",
+                    platform=plat,
+                    backend=backend,
+                    dest_dir=Path(td),
+                    fetcher=lambda _u, dest, **_kw: dest,
+                )
+            self.assertEqual(res["track"], "llama-cpp-prism")
+            self.assertTrue(str(res["engine_archive"]).endswith(".tar.gz"))
+            self.assertEqual(res["runtime_archives"], [])
 
 
 if __name__ == "__main__":

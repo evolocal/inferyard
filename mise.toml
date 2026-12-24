@@ -280,7 +280,7 @@ dir = "studio"
 run = "python tests/ui/run_engines.py"
 
 [tasks."test:studio-ui:engines:ci"]
-description = "Run lightweight 3-engine (llama-cpp, mlx-lm, vllm) real macOS window UI e2e with SmolLM2-135M"
+description = "Run lightweight 3-engine (llama-cpp, mlx-lm, vllm) real macOS window UI e2e with EvoLocal tiny Qwen3 models"
 dir = "studio"
 run = "python tests/ui/run_engines.py --lightweight"
 

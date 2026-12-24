@@ -11,7 +11,7 @@ description: "Orchestrate real-machine cross-platform multi-node E2E testing acr
 
 - **零污染隔离**：控制端使用独立临时 `HOME` 与工作区，绝不读写宿主 `~/.inferyard`；远端节点使用独立测试根目录（如 Windows `%TEMP%\inferyard-e2e\` 或自定义隔离目录、Linux/macOS `/tmp/inferyard-e2e/`）与独立测试二进制目录，严禁覆盖全局 `inferyard` / `inferyardd` 安装。
 - **正式构建验证**：真机 E2E 必须驱动正式包（禁用 `--debug-ui`），确保覆盖真实网络、真实下载、真实进程绑定与真实报告渲染。
-- **单轮最小代价**：优先使用最小模型（如 `SmolLM2-135M-Instruct-Q4_K_M.gguf`，~101 MiB）与单题集（`zh-svg-pelican`），一轮完整联调控制在 3–5 分钟内。
+- **单轮最小代价**：优先使用自训最小模型（如 `EvoLocal/inferyard-tiny-qwen3-GGUF` 的 `inferyard-tiny-qwen3-q4km.gguf`，25.66 MB，ModelScope 主源 + HF 兜底）与单题集（`zh-svg-pelican`），一轮完整联调控制在 3–5 分钟内。
 - **真机发现即沉淀回归**：每修一个真机阻塞项，必须补齐对应单测/集成测试，并避免为低概率假设堆砌防御代码。
 
 ---
