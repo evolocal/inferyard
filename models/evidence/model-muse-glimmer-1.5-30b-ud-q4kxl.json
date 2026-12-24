@@ -1,0 +1,160 @@
+{
+  "artifact_id": "model-muse-glimmer-1.5-30b-ud-q4kxl",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "category_scores": {
+        "classification": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "extraction": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "instruction": {
+          "pass_rate": 0.9,
+          "passed": 18,
+          "total": 20
+        },
+        "math": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "qa": {
+          "pass_rate": 0.95,
+          "passed": 19,
+          "total": 20
+        },
+        "structured": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        }
+      },
+      "context_size": 8192,
+      "decode_tps": 16.37,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 33187.53,
+      "latency_p95_ms": 126844.07,
+      "measured_at": "2026-12-24T10:24:43.630821+00:00",
+      "output_tps": 16.01,
+      "pass_rate": 0.975,
+      "passed": 117,
+      "peak_mem_bytes": 24745558016,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "muse-glimmer-1.5-30b-20261224-mac-core",
+      "speed_metric": "decode_tps",
+      "speed_tps": 16.37,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "category_scores": {
+        "classification": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "extraction": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "instruction": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "math": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "qa": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "structured": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        }
+      },
+      "context_size": 8192,
+      "decode_tps": 100.31,
+      "engine": "splash",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 4858.54,
+      "latency_p95_ms": 16444.83,
+      "measured_at": "2026-12-24T10:24:43.672794+00:00",
+      "output_tps": 83.15,
+      "pass_rate": 1,
+      "passed": 120,
+      "peak_mem_bytes": 8236351488,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "muse-glimmer-1.5-30b-20261224-mac-core-splash",
+      "speed_metric": "decode_tps",
+      "speed_tps": 100.31,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "passed": 10,
+          "total": 10,
+          "pass_rate": 1
+        },
+        "os_macos": {
+          "passed": 10,
+          "total": 10,
+          "pass_rate": 1
+        },
+        "os_windows": {
+          "passed": 10,
+          "total": 10,
+          "pass_rate": 1
+        }
+      },
+      "context_size": 32768,
+      "decode_tps": 77.7,
+      "engine": "splash",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 32917.92,
+      "latency_p95_ms": 84073.96,
+      "measured_at": "2026-12-24T10:24:43.704123+00:00",
+      "output_tps": 58.35,
+      "pass_rate": 1,
+      "passed": 30,
+      "peak_mem_bytes": 10038624256,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "muse-glimmer-1.5-30b-20261224-mac-os-ops-splash",
+      "speed_metric": "decode_tps",
+      "speed_tps": 77.7,
+      "suite": "zh-os-ops",
+      "total": 30
+    }
+  ],
+  "schema_version": 1
+}
