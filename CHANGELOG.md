@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.0.71
+
+- fix(platforms): stabilize worker tree observation on macOS (#778)
+- fix(engine-gate): unblock Windows mise env and ninfer formal path (#777)
+- fix(studio-ui): click tabs and segments at their verified frame (#776)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13666, strata v0.2.41) (#774)
+- fix(engine-gate): place work_dir under cache_dir and preserve Windows system env (#773)
+- fix(ci,engines): fix Windows engine-gate tests and extend cold engine check timeout (#766)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13665, omlx 0.8.9, polystrata v0.2.20-poly.17) (#765)
+- test: add auto-tune engine gate stage, Linux CPU CI gate, and Studio Optimize XCUITest (#764)
+- feat(tuning,studio): bring native-grade Auto-Tune to llama.cpp, mlx-lm, and vLLM (#763)
+- feat(splash,studio): add native-grade Splash auto-tuning, CLI, provenance, and top-level Tune flow (#762)
+- feat(splash): integrate Splash inference engine across core, Studio, and engine-gate (#761)
+- style(studio): declutter UI chrome, catalog cards, and table selection (#760)
+- fix(studio-ui): switch to ASCII keyboard layout before XCUITest keystrokes (#759)
+- feat(strata,studio): integrate Strata auto-tuning, tuned community upload, and top-level Tune flow (#758)
+- fix(mlx): enable in-memory APC by default for standalone mlx_vlm.server (#756)
+- fix(strata): record the selected release for default installs (#757)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13642, strata v0.2.40) (#755)
+- fix(engine-gate): base promotion PR branch on latest origin/main (#754)
+
 ## 0.0.70
 
 - fix(engine-gate,platforms): gate strata CUDA by 12 GiB VRAM and widen unloaded 16 GiB RAM headroom (#751)
