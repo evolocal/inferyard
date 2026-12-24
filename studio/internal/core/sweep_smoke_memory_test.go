@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -87,7 +88,14 @@ func TestSweepEnsureSmokeBundleMaterializesOnDemand(t *testing.T) {
 		t.Fatalf("materialized smoke bundle mismatch: err=%v len(got)=%d len(want)=%d", err, len(got), len(want))
 	}
 	info, err := os.Stat(target)
-	if err != nil || info.Mode().Perm() != 0o644 {
+	if err != nil {
+		t.Fatalf("stat materialized smoke bundle: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if info.Mode().Perm()&0o200 == 0 {
+			t.Fatalf("expected writable file mode on windows, got info=%+v", info)
+		}
+	} else if info.Mode().Perm() != 0o644 {
 		t.Fatalf("expected mode 0644, got info=%+v err=%v", info, err)
 	}
 
@@ -181,6 +189,30 @@ func TestSweepRunItemWaitsForMemoryReclaim(t *testing.T) {
 		defer cancel()
 		if out := s.runSweepItem(ctx, tgt, rec, 0); out != sweepItemNext || rec.Items[0].Status != SweepItemDone || tgt.calls != 3 {
 			t.Fatalf("expected candidate done after retry, out=%v item=%+v calls=%d", out, rec.Items[0], tgt.calls)
+		}
+	})
+
+	t.Run("cancellation during memory wait is not recorded as failed", func(t *testing.T) {
+		stubSweepMemoryReclaimClock(t, 30*time.Second, 500*time.Millisecond)
+		ctx, cancel := context.WithCancel(context.Background())
+		sweepMemoryReclaimWait = func(context.Context, time.Duration) bool {
+			cancel()
+			return false
+		}
+		rec := &SweepRecord{
+			SchemaVersion: sweepSchemaVersion, ID: "sweep-memory-cancel", NodeID: LocalNodeID, State: SweepStateRunning,
+			CreatedAt: now(), UpdatedAt: now(), Family: "llama-cpp", Bundle: "zh-core",
+			Base: baseReq, Hardware: SweepHardware{Hardware: json.RawMessage(`{"cpu":"test"}`)},
+			Items: []SweepItem{{SweepPlanItem: SweepPlanItem{Index: 0, Status: SweepItemPending, Request: baseReq}}},
+		}
+		saveTestSweep(t, s, rec)
+		tgt := &scriptedStartSweepTarget{fakeSweepTarget: &fakeSweepTarget{online: true}, errs: []*ApiError{insufficientMemoryErr()}}
+		if out := s.runSweepItem(ctx, tgt, rec, 0); out != sweepItemCancelled || rec.Items[0].Status == SweepItemFailed || rec.Items[0].Error != nil || tgt.calls != 1 {
+			t.Fatalf("expected cancelled without failed item, out=%v item=%+v calls=%d", out, rec.Items[0], tgt.calls)
+		}
+		saved, apiErr := s.readSweepByID(rec.ID)
+		if apiErr != nil || saved.Items[0].Status == SweepItemFailed || saved.Items[0].Error != nil {
+			t.Fatalf("persisted item must remain resumable, saved=%+v err=%+v", saved.Items[0], apiErr)
 		}
 	})
 

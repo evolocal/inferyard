@@ -1561,7 +1561,10 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 	}
 	svc, command, err := s.startSweepServiceWithMemoryWait(ctx, t, rec.ID, it.Request)
 	if err != nil {
-		return pick(ctx.Err() != nil, sweepItemCancelled, fail(err))
+		if ctx.Err() != nil {
+			return sweepItemCancelled
+		}
+		return fail(err)
 	}
 	it.Command, it.ServiceID = command, svc.ServiceID
 	defer func() {
