@@ -12,16 +12,16 @@ on:
         type: boolean
         default: true
       keep_releases:
-        description: Number of recent Studio/CLI release versions to keep when pruning
+        description: Number of recent Studio/CLI release versions to keep when pruning (default 1 = latest only)
         type: string
-        default: "5"
+        default: "1"
       grace_days:
         description: Grace period in days before pruning retired engine blobs
         type: string
         default: "14"
 
 concurrency:
-  group: sync-r2-engines
+  group: r2-updates-publish
   cancel-in-progress: false
 
 permissions:
@@ -98,7 +98,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
           PRUNE: ${{ github.event_name != 'workflow_dispatch' || inputs.prune == true }}
-          KEEP_RELEASES: ${{ inputs.keep_releases || '5' }}
+          KEEP_RELEASES: ${{ inputs.keep_releases || '1' }}
           GRACE_DAYS: ${{ inputs.grace_days || '14' }}
         run: |
           case "$KEEP_RELEASES" in ''|*[!0-9]*) echo "Invalid keep_releases: $KEEP_RELEASES" >&2; exit 1 ;; esac

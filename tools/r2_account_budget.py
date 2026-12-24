@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib import error as url_error, parse as url_parse, request as url_request
 
 BYTES_PER_GB = 1_000_000_000
-DEFAULT_SOFT_LIMIT_GB, DEFAULT_HARD_LIMIT_GB, DEFAULT_KEEP_RELEASES = 7.5, 9.0, 5
+DEFAULT_SOFT_LIMIT_GB, DEFAULT_HARD_LIMIT_GB, DEFAULT_KEEP_RELEASES = 7.5, 9.0, 1
 STATUS_OK, STATUS_WARN, STATUS_BLOCKED = "OK", "WARN", "BLOCKED"
 SOURCE_CLOUDFLARE_API, SOURCE_S3_LIST_BUCKETS = "cloudflare_api", "s3_list_buckets"
 SOURCE_CLOUDFLARE_API_RECONCILED = "cloudflare_api+s3_bucket_reconcile"

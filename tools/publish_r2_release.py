@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 _SAFE_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _DEFAULT_SOFT_LIMIT_GB = 7.5
 _DEFAULT_HARD_LIMIT_GB = 9.0
+_DEFAULT_KEEP_RELEASES = 1
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
@@ -163,13 +164,12 @@ def _check_account_budget(
     *, tag: str, bucket: str, endpoint_url: str, upload_bytes: int, account_id: str | None,
     soft_limit_gb: float, hard_limit_gb: float, keep_releases: int, dry_run: bool,
     runner: Runner, api_token: str | None, api_fetcher: r2_account_budget.ApiFetcher | None,
-) -> tuple[bool, bool]:
-    """Enforce account-wide R2 budget before uploading; return (allowed, pruned_pre_upload)."""
+) -> bool:
+    """Enforce account-wide R2 budget before uploading; return whether upload is allowed."""
     _ensure_tools_path()
     import r2_account_budget as budget
 
     fetcher = api_fetcher if api_fetcher is not None else budget._default_cf_api_fetcher
-    pruned_pre_upload = False
     try:
         _, verdict = budget.measure_and_evaluate_budget(
             bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=upload_bytes,
@@ -180,7 +180,6 @@ def _check_account_budget(
             plan, freed = budget.prune_old_releases(
                 bucket, endpoint_url, keep_releases=keep_releases, keep_tags=(tag,), dry_run=False, runner=runner,
             )
-            pruned_pre_upload = True
             print(f"Pre-upload release prune ({plan.bucket}): pruned={list(plan.pruned_tags)}, freed={budget.format_gb(freed)}")
             _, verdict = budget.measure_and_evaluate_budget(
                 bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=upload_bytes,
@@ -189,15 +188,15 @@ def _check_account_budget(
             )
     except (budget.AccountBudgetError, ValueError) as exc:
         print(f"R2 account budget check failed (fail-closed): {exc}", file=sys.stderr)
-        return False, pruned_pre_upload
+        return False
     if verdict.status == budget.STATUS_BLOCKED:
         print(budget.format_budget_report(verdict), file=sys.stderr)
-        return False, pruned_pre_upload
+        return False
     if verdict.status == budget.STATUS_WARN:
         print(f"WARNING: {budget.format_budget_report(verdict)}", file=sys.stderr)
     else:
         print(f"R2 account budget OK: projected {budget.format_gb(verdict.projected_bytes)} <= {budget.format_gb(verdict.hard_limit_bytes)}")
-    return True, pruned_pre_upload
+    return True
 
 
 def publish_r2_release(
@@ -247,16 +246,14 @@ def publish_r2_release(
         install_ps1=install_ps1,
     )
 
-    pruned_pre_upload = False
     if enforce_account_budget:
         upload_bytes = sum(spec.source.stat().st_size for spec in plan)
-        allowed, pruned_pre_upload = _check_account_budget(
+        if not _check_account_budget(
             tag=tag, bucket=clean_bucket, endpoint_url=clean_endpoint, upload_bytes=upload_bytes,
             account_id=account_id, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
             keep_releases=keep_releases, dry_run=dry_run, runner=runner,
             api_token=api_token, api_fetcher=api_fetcher,
-        )
-        if not allowed:
+        ):
             return 1
 
     for spec in plan:
@@ -272,13 +269,13 @@ def publish_r2_release(
             return res.returncode or 1
         print(f"Uploaded {spec.source.name} -> {target} ({spec.content_type}; {spec.cache_control})")
 
-    if keep_releases > 0 and not pruned_pre_upload:
+    if keep_releases > 0 and not dry_run:
         _ensure_tools_path()
         import r2_account_budget as budget
 
         try:
             prune_plan, freed = budget.prune_old_releases(
-                clean_bucket, clean_endpoint, keep_releases=keep_releases, keep_tags=(tag,), dry_run=dry_run, runner=runner,
+                clean_bucket, clean_endpoint, keep_releases=keep_releases, keep_tags=(tag,), dry_run=False, runner=runner,
             )
             print(f"Release prune ({prune_plan.bucket}): kept={list(prune_plan.kept_tags)}, pruned={list(prune_plan.pruned_tags)}, freed={budget.format_gb(freed)}")
         except (budget.AccountBudgetError, ValueError) as exc:
@@ -301,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--enforce-account-budget", action="store_true", help="Enforce account-wide R2 budget before upload")
     parser.add_argument("--soft-gb", type=float, default=_DEFAULT_SOFT_LIMIT_GB)
     parser.add_argument("--hard-gb", type=float, default=_DEFAULT_HARD_LIMIT_GB)
-    parser.add_argument("--keep-releases", type=int, default=0, help="Keep newest N releases/v* tags (0 disables pruning)")
+    parser.add_argument("--keep-releases", type=int, default=_DEFAULT_KEEP_RELEASES, help="Keep newest N releases/v* tags (default 1 = latest only; 0 disables pruning)")
     args = parser.parse_args(argv)
     return publish_r2_release(
         tag=args.tag, bucket=args.bucket, endpoint_url=args.endpoint_url,

@@ -370,6 +370,25 @@ class R2AccountBudgetTests(unittest.TestCase):
         self.assertEqual(verdict.status, budget.STATUS_BLOCKED)
         self.assertEqual(verdict.projected_bytes, 9_050_000_000)
 
+    def test_latest_only_release_retention_mechanism_enforced_across_workflows(self) -> None:
+        self.assertEqual(budget.DEFAULT_KEEP_RELEASES, 1)
+        repo_root = Path(__file__).resolve().parent.parent
+        release_yml = (repo_root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        daily_yml = (repo_root / ".github/workflows/daily.yml").read_text(encoding="utf-8")
+        sync_yml = (repo_root / ".github/workflows/sync-r2-engines.yml").read_text(encoding="utf-8")
+
+        self.assertIn("tools/r2_account_budget.py", release_yml)
+        self.assertIn("--enforce-account-budget", release_yml)
+        self.assertIn("--keep-releases 1", release_yml)
+        self.assertIn("CLOUDFLARE_API_TOKEN", release_yml)
+        self.assertNotIn("--keep-releases 5", daily_yml)
+        self.assertEqual(daily_yml.count("--keep-releases 1"), 2)
+        self.assertIn('default: "1"', sync_yml)
+        self.assertIn("inputs.keep_releases || '1'", sync_yml)
+        for name, text in (("release.yml", release_yml), ("daily.yml", daily_yml), ("sync-r2-engines.yml", sync_yml)):
+            self.assertIn("group: r2-updates-publish", text, msg=f"{name} must serialize R2 updates")
+            self.assertIn("cancel-in-progress: false", text, msg=f"{name} must not cancel running R2 updates")
+
 
 if __name__ == "__main__":
     unittest.main()
