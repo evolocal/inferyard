@@ -24,7 +24,9 @@ const (
 	defaultMinHeavyVRAMMiB       = int64(7680) // 7.5 GiB avoids false low-VRAM trips on nominal 8 GiB cards
 	defaultWindowsIsolatedPrefix = `%TEMP%\inferyard-e2e\`
 	bytesPerMiB                  = int64(1024 * 1024)
-	remoteE2EModelURL            = "https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/blob/9e6855bc4be717fca1ef21360a1db4b29d5c559a/SmolLM2-135M-Instruct-Q4_K_M.gguf"
+	remoteE2EModelURL            = "https://modelscope.cn/EvoLocal/inferyard-tiny-qwen3-GGUF/blob/41f8005b404b6f630cf8b905bd9eee800aff0dbf/inferyard-tiny-qwen3-q4km.gguf"
+	remoteE2EModelFallbackURL    = "https://huggingface.co/evolocal/inferyard-tiny-qwen3-GGUF/blob/00771731a8aecf5918cc079ce861d78cb0856396/inferyard-tiny-qwen3-q4km.gguf"
+	remoteE2EModelMatchToken     = "inferyard-tiny-qwen3"
 	defaultRemoteMissingVer      = "0.0.99"
 	remoteCleanupTimeout         = 30 * time.Second
 )
@@ -325,7 +327,7 @@ func TestRemoteNodeWindowsIsolatedPaths(t *testing.T) {
 	}{
 		{`C:\Users\Alice\AppData\Local\Temp\inferyard-e2e\node-state\workspace\models`, "", true},
 		{`c:/Users/ALICE~1/AppData/Local/Temp/INFERYARD-E2E/engines/llama-cpp`, `%TEMP%\inferyard-e2e\`, true},
-		{`D:\work\inferyard-e2e\models\SmolLM2.gguf`, `d:\WORK\inferyard-e2e\`, true},
+		{`D:\work\inferyard-e2e\models\inferyard-tiny-qwen3-q4km.gguf`, `d:\WORK\inferyard-e2e\`, true},
 		{`E:\scratch\inferyard-e2e\engines`, `inferyard-e2e`, true},
 		{`C:\Users\Alice\.inferyard\models`, "", false},
 		{`C:\Users\Alice\AppData\Local\InferYard\models`, `C:\Users\Alice\AppData\Local\InferYard`, false},
@@ -1001,27 +1003,53 @@ func (r *remoteRealRun) lifecycle() {
 }
 
 func (r *remoteRealRun) downloadModel() string {
-	task, apiErr := r.svc.StartNodeDownload(context.Background(), r.nodeID, core.NodeDownloadStartRequest{Kind: "model", Title: path.Base(remoteE2EModelURL), Format: "gguf", Source: "huggingface", SourceURL: remoteE2EModelURL})
-	if !r.check(apiErr == nil, "model download: %+v", apiErr) {
-		return ""
+	candidates := []struct{ source, url string }{
+		{core.DownloadSourceModelScope, remoteE2EModelURL},
+		{core.DownloadSourceHuggingFace, remoteE2EModelFallbackURL},
 	}
-	dl, ok := r.waitDownload(task.TaskID, 20*time.Minute)
-	if !ok {
-		cancelled, cancelErr := r.cancelDownload(task.TaskID)
-		r.record("download_timeout_cleanup_"+task.TaskID, map[string]any{"task_id": task.TaskID, "cancel": cancelled, "error": cancelErr})
-		r.fail("download %s timed out (cleanup=%+v)", task.TaskID, cancelErr)
-		return ""
-	}
-	r.record("download_"+task.TaskID, dl)
-	if !r.check(dl.State == "done", "download %s ended %s: %+v", task.TaskID, dl.State, dl.Error) {
-		return ""
-	}
-	for _, m := range r.recordAssets("assets_after_model").Models {
-		if m.Available && strings.Contains(m.Name, "SmolLM2") {
-			return m.Name
+	var lastErr string
+	for idx, cand := range candidates {
+		task, apiErr := r.svc.StartNodeDownload(context.Background(), r.nodeID, core.NodeDownloadStartRequest{
+			Kind: "model", Title: path.Base(cand.url), Format: "gguf", Source: cand.source, SourceURL: cand.url,
+		})
+		if apiErr != nil {
+			lastErr = fmt.Sprintf("%s start failed: %+v", cand.source, apiErr)
+			if idx+1 < len(candidates) {
+				r.record("download_fallback_"+cand.source, map[string]any{"source": cand.source, "error": lastErr})
+				continue
+			}
+			r.fail("model download: %s", lastErr)
+			return ""
 		}
+		dl, ok := r.waitDownload(task.TaskID, 20*time.Minute)
+		if !ok {
+			cancelled, cancelErr := r.cancelDownload(task.TaskID)
+			r.record("download_timeout_cleanup_"+task.TaskID, map[string]any{"task_id": task.TaskID, "cancel": cancelled, "error": cancelErr})
+			lastErr = fmt.Sprintf("download %s (%s) timed out (cleanup=%+v)", task.TaskID, cand.source, cancelErr)
+			if idx+1 < len(candidates) {
+				continue
+			}
+			r.fail("%s", lastErr)
+			return ""
+		}
+		r.record("download_"+task.TaskID, dl)
+		if dl.State == "done" {
+			for _, m := range r.recordAssets("assets_after_model").Models {
+				if m.Available && strings.Contains(strings.ToLower(m.Name), remoteE2EModelMatchToken) {
+					return m.Name
+				}
+			}
+			r.fail("downloaded model missing from node models")
+			return ""
+		}
+		lastErr = fmt.Sprintf("download %s (%s) ended %s: %+v", task.TaskID, cand.source, dl.State, dl.Error)
+		if idx+1 < len(candidates) {
+			r.record("download_fallback_"+cand.source, map[string]any{"source": cand.source, "error": lastErr})
+			continue
+		}
+		r.fail("%s", lastErr)
+		return ""
 	}
-	r.fail("downloaded model missing from node models")
 	return ""
 }
 

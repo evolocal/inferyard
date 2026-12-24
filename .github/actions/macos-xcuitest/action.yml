@@ -35,7 +35,7 @@ runs:
         ln -s "${cache_root}/engines-ui-cache" studio/build/engines-ui-cache
         ln -s "${cache_root}/ui-derived-data" studio/build/ui-derived-data
 
-    - name: Cache baseline engines and SmolLM2-135M models
+    - name: Cache baseline engines and EvoLocal tiny Qwen3 models
       if: inputs.is_self_hosted != 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:

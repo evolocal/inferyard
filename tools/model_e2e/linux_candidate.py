@@ -171,7 +171,7 @@ def fill_linux_template(
     epp = observed.get("epp")
     replacements = {
         "REPLACE_DEVICE_ID": "ci-linux-x64",
-        "REPLACE_MODEL_NAME": "SmolLM2 135M Instruct",
+        "REPLACE_MODEL_NAME": "InferYard Tiny Qwen3",
         "REPLACE_MODEL_REVISION": "local",
         "REPLACE_MODEL_PATH": str(model_info["path"]),
         "REPLACE_ASSET_DIR": assets.name,

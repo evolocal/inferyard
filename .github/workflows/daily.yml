@@ -40,7 +40,7 @@ jobs:
   plan:
     name: Plan daily CI, runner availability, and engine candidates
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: github-release
     outputs:
       is_weekly: ${{ steps.nightly.outputs.is_weekly }}
@@ -164,6 +164,7 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
         run: |
           set -euo pipefail
@@ -179,7 +180,12 @@ jobs:
             --dispatch /tmp/engine-gate-plan/dispatch.json
             --out-manifest /tmp/engine-gate-plan/r2-staged-keys.json
             --bucket "${R2_BUCKET}"
+            --account-id "${R2_ACCOUNT_ID}"
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            --soft-gb 7.5
+            --hard-gb 9.0
+            --max-file-mb 1500
+            --max-total-mb 2400
             --workers 4
           )
           if [ -n "${INPUT_TRACKS}" ]; then
@@ -609,7 +615,7 @@ jobs:
             mise exec -- python tools/engine_gate/r2_staging.py warm \
               --candidate "${WORK_ROOT}/plan/candidate.json" \
               --staged-manifest "${WORK_ROOT}/plan/r2-staged-keys.json" \
-              --timeout 240
+              --timeout 480
           fi
       - name: Run pipelined Linux integration gate
         shell: bash
@@ -651,7 +657,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.engine_should_run == 'true' && needs.plan.outputs.run_windows == 'true'
     runs-on: ${{ fromJSON(needs.plan.outputs.windows_runner_json) }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Fetch verified source archive from R2 staging (no-proxy Windows)
         id: source_r2
@@ -728,7 +734,7 @@ jobs:
             mise exec -- python tools/engine_gate/r2_staging.py warm `
               --candidate "$env:WORK_ROOT\plan\candidate.json" `
               --staged-manifest "$env:WORK_ROOT\plan\r2-staged-keys.json" `
-              --timeout 240
+              --timeout 480
           }
       - name: Run pipelined Windows integration gate
         shell: pwsh
@@ -743,7 +749,7 @@ jobs:
             "--candidate", "$env:WORK_ROOT\plan\candidate.json",
             "--out-dir", "$env:WORK_ROOT\out",
             "--prepare-workers", "3",
-            "--prepare-timeout", "300",
+            "--prepare-timeout", "600",
             "--retries", "1",
             "--allow-partial-exit"
           )
@@ -964,9 +970,6 @@ jobs:
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
-      MODEL_URL: https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf
-      ENGINE_BASE: https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476
-      ENGINE_NAME: llama-prism-b12232-f702476-bin-ubuntu-x64.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -996,7 +999,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
-          key: model-e2e-ubuntu-24.04-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
+          key: model-e2e-ubuntu-24.04-tiny-qwen3-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py') }}
       - name: Prepare local persistent assets dir (self-hosted)
         if: needs.plan.outputs.linux_self_hosted_online == 'true'
         shell: bash
@@ -1008,30 +1011,33 @@ jobs:
       - name: Download assets and run Linux model E2E
         shell: bash
         env:
+          IS_SELF_HOSTED: ${{ needs.plan.outputs.linux_self_hosted_online }}
           SMOKE_CASES: ${{ needs.plan.outputs.linux_self_hosted_online == 'true' && '6' || '2' }}
         run: |
           set -euo pipefail
-          download_atomic() {
-            local dest="$1" url="$2"
-            rm -f "${dest}.part"
-            curl -sSL --fail -o "${dest}.part" "$url"
-            mv -f "${dest}.part" "$dest"
-          }
           mkdir -p e2e-assets
-          if [ ! -f "e2e-assets/model.gguf" ]; then
-            download_atomic "e2e-assets/model.gguf" "$MODEL_URL"
+          model_file="$(mise exec -- python tools/model_e2e/fetch_assets.py fetch-model --dest-dir e2e-assets)"
+          engine_args=(
+            tools/model_e2e/fetch_assets.py fetch-engine
+            --manifest engines/verified.json
+            --track llama-cpp-prism
+            --platform linux/amd64
+            --backend cpu
+            --dest-dir e2e-assets
+          )
+          if [ "${IS_SELF_HOSTED}" = "true" ]; then
+            engine_args+=(--prefer-mirror)
           fi
-          if [ ! -f "e2e-assets/${ENGINE_NAME}" ]; then
-            download_atomic "e2e-assets/${ENGINE_NAME}" "$ENGINE_BASE/$ENGINE_NAME"
-          fi
+          engine_json="$(mise exec -- python "${engine_args[@]}")"
+          engine_archive="$(ENGINE_JSON="$engine_json" mise exec -- python -c 'import json, os; print(json.loads(os.environ["ENGINE_JSON"])["engine_archive"])')"
           cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
           rm -rf "$RUNNER_TEMP/inferyard-e2e"
           mkdir -p "$(dirname "$cli_bin")"
           mise exec -- go build -o "$cli_bin" ./cmd/inferyard
           mise exec -- python tools/model_e2e/ci_model_e2e.py \
             --cli "$cli_bin" \
-            --model e2e-assets/model.gguf \
-            --engine-archive "e2e-assets/${ENGINE_NAME}" \
+            --model "$model_file" \
+            --engine-archive "$engine_archive" \
             --smoke-cases "${SMOKE_CASES}" \
             --out "$RUNNER_TEMP/inferyard-e2e"
       - name: Collect E2E output
@@ -1067,9 +1073,6 @@ jobs:
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
-      MODEL_URL: https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf
-      ENGINE_BASE: https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe
-      ENGINE_NAME: llama-prism-b10743-adfffbe-bin-win-cpu-x64.zip
     steps:
       - name: Exclude CI workspace and Go caches from Windows Defender (cloud fallback)
         if: needs.plan.outputs.windows_self_hosted_online != 'true'
@@ -1149,18 +1152,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
-          key: model-e2e-windows-2025-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
+          key: model-e2e-windows-2025-tiny-qwen3-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py') }}
       - name: Download assets and run Windows model E2E
         shell: pwsh
         env:
           IS_SELF_HOSTED: ${{ needs.plan.outputs.windows_self_hosted_online }}
           SMOKE_CASES: ${{ needs.plan.outputs.windows_self_hosted_online == 'true' && '6' || '2' }}
-          MODEL_MIRROR_URL: https://hf-mirror.com/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf
-          ENGINE_CPU_MIRROR_URL: https://updates.evolocal.ai/engines/blobs/d0b3016c9cc4bc1385de68be034adee570277ba952dd94292ba3888b7f18cc44/llama-prism-b10743-adfffbe-bin-win-cpu-x64.zip
-          ENGINE_CUDA_NAME: llama-prism-b10743-adfffbe-bin-win-cuda-12.4-x64.zip
-          ENGINE_CUDA_MIRROR_URL: https://updates.evolocal.ai/engines/blobs/1b849f713bee42fda258de83770cd422e8f48dd631ce370eb0641f6458c69d87/llama-prism-b10743-adfffbe-bin-win-cuda-12.4-x64.zip
-          CUDART_NAME: cudart-llama-bin-win-cuda-12.4-x64.zip
-          CUDART_MIRROR_URL: https://updates.evolocal.ai/engines/blobs/8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6/cudart-llama-bin-win-cuda-12.4-x64.zip
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:IS_SELF_HOSTED -eq 'true') {
@@ -1169,23 +1166,8 @@ jobs:
             $assetDir = Join-Path $PWD 'e2e-assets'
           }
           New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
-          $modelFile = Join-Path $assetDir 'model.gguf'
-          function Download-WithFallback([string]$Dest, [string[]]$Urls) {
-            foreach ($u in $Urls) {
-              Remove-Item -Force "$Dest.part" -ErrorAction SilentlyContinue
-              & curl.exe -sSL --fail --connect-timeout 20 --max-time 300 -o "$Dest.part" $u
-              if ($LASTEXITCODE -eq 0 -and (Test-Path "$Dest.part") -and ((Get-Item "$Dest.part").Length -gt 0)) {
-                Move-Item -Force "$Dest.part" $Dest
-                return
-              }
-            }
-            Remove-Item -Force "$Dest.part" -ErrorAction SilentlyContinue
-            throw "Failed to download $Dest from all candidate URLs"
-          }
-          if (-not (Test-Path $modelFile)) {
-            $modelUrls = if ($env:IS_SELF_HOSTED -eq 'true') { @($env:MODEL_MIRROR_URL, $env:MODEL_URL) } else { @($env:MODEL_URL, $env:MODEL_MIRROR_URL) }
-            Download-WithFallback $modelFile $modelUrls
-          }
+          $modelFile = (mise exec -- python tools/model_e2e/fetch_assets.py fetch-model --dest-dir $assetDir).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $modelFile)) { throw "Failed to fetch verified tiny Qwen3 GGUF model" }
           $cliDir = Join-Path $env:RUNNER_TEMP 'inferyard-e2e-bin'
           $cliBin = Join-Path $cliDir 'inferyard.exe'
           $outDir = Join-Path $env:RUNNER_TEMP 'inferyard-e2e'
@@ -1198,35 +1180,29 @@ jobs:
           $preflightDoc = Get-Content (Join-Path $probeDir 'device-preflight.json') -Raw | ConvertFrom-Json
           $selectedMode = [string]$preflightDoc.recommendation.selected.mode
           Remove-Item -Recurse -Force $probeDir -ErrorAction SilentlyContinue
+          $backend = if ($selectedMode -eq 'cuda') { 'cuda' } else { 'cpu' }
+          $fetchArgs = @(
+            'tools/model_e2e/fetch_assets.py', 'fetch-engine',
+            '--manifest', 'engines/verified.json',
+            '--track', 'llama-cpp-prism-win',
+            '--platform', 'windows/amd64',
+            '--backend', $backend,
+            '--dest-dir', $assetDir
+          )
+          if ($env:IS_SELF_HOSTED -eq 'true') { $fetchArgs += '--prefer-mirror' }
+          $engineJson = mise exec -- python @fetchArgs
+          if ($LASTEXITCODE -ne 0) { throw "Failed to fetch verified Windows engine from engines/verified.json" }
+          $engineInfo = $engineJson | ConvertFrom-Json
           $e2eArgs = @(
             'tools/model_e2e/ci_model_e2e.py',
             '--cli', $cliBin,
             '--model', $modelFile,
+            '--engine-archive', [string]$engineInfo.engine_archive,
             '--smoke-cases', $env:SMOKE_CASES,
             '--out', $outDir
           )
-          if ($selectedMode -eq 'cuda') {
-            $engineFile = Join-Path $assetDir 'engine-cuda-12.4.zip'
-            $runtimeFile = Join-Path $assetDir 'cudart-cuda-12.4.zip'
-            if (-not (Test-Path $engineFile)) {
-              $cudaUpstream = "$($env:ENGINE_BASE)/$($env:ENGINE_CUDA_NAME)"
-              $cudaUrls = if ($env:IS_SELF_HOSTED -eq 'true') { @($env:ENGINE_CUDA_MIRROR_URL, $cudaUpstream) } else { @($cudaUpstream, $env:ENGINE_CUDA_MIRROR_URL) }
-              Download-WithFallback $engineFile $cudaUrls
-            }
-            if (-not (Test-Path $runtimeFile)) {
-              $cudartUpstream = "$($env:ENGINE_BASE)/$($env:CUDART_NAME)"
-              $cudartUrls = if ($env:IS_SELF_HOSTED -eq 'true') { @($env:CUDART_MIRROR_URL, $cudartUpstream) } else { @($cudartUpstream, $env:CUDART_MIRROR_URL) }
-              Download-WithFallback $runtimeFile $cudartUrls
-            }
-            $e2eArgs += @('--engine-archive', $engineFile, '--runtime-archive', $runtimeFile)
-          } else {
-            $engineFile = Join-Path $assetDir 'engine.zip'
-            if (-not (Test-Path $engineFile)) {
-              $engineUpstream = "$($env:ENGINE_BASE)/$($env:ENGINE_NAME)"
-              $engineUrls = if ($env:IS_SELF_HOSTED -eq 'true') { @($env:ENGINE_CPU_MIRROR_URL, $engineUpstream) } else { @($engineUpstream, $env:ENGINE_CPU_MIRROR_URL) }
-              Download-WithFallback $engineFile $engineUrls
-            }
-            $e2eArgs += @('--engine-archive', $engineFile)
+          if ($engineInfo.runtime_archives -and $engineInfo.runtime_archives.Count -gt 0) {
+            $e2eArgs += @('--runtime-archive', [string]$engineInfo.runtime_archives[0])
           }
           mise exec -- python @e2eArgs
       - name: Collect E2E output
@@ -1265,9 +1241,6 @@ jobs:
     env:
       CGO_ENABLED: "0"
       GOPROXY: "https://proxy.golang.org,direct"
-      MODEL_URL: https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf
-      ENGINE_BASE: https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476
-      ENGINE_NAME: llama-prism-b12232-f702476-bin-macos-arm64.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1420,12 +1393,13 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
-          key: model-e2e-macos-15-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
+          key: model-e2e-macos-15-tiny-qwen3-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py') }}
       - name: Run Metal model E2E
         if: ${{ !cancelled() && steps.host_lock.outputs.run_model_here == 'true' }}
         shell: bash
         env:
           PREBUILT_CLI_BIN: ${{ runner.temp }}/nightly-prebuilt/inferyard
+          IS_SELF_HOSTED: ${{ needs.plan.outputs.darwin_is_self_hosted }}
         run: bash tools/ci_macos_model_e2e.sh
       - name: Upload model E2E results
         if: ${{ always() && steps.host_lock.outputs.run_model_here == 'true' }}
@@ -1483,9 +1457,6 @@ jobs:
     env:
       CGO_ENABLED: "0"
       GOPROXY: "https://proxy.golang.org,direct"
-      MODEL_URL: https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf
-      ENGINE_BASE: https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476
-      ENGINE_NAME: llama-prism-b12232-f702476-bin-macos-arm64.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1512,7 +1483,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
-          key: model-e2e-macos-15-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
+          key: model-e2e-macos-15-tiny-qwen3-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py') }}
       - name: Run model E2E
         if: ${{ !cancelled() && needs.macos-suite.outputs.need_model_fallback == 'true' }}
         shell: bash
@@ -1659,3 +1630,43 @@ jobs:
         run: |
           Remove-Item -Recurse -Force "$env:RUNNER_TEMP\weekly-windows-ui" -ErrorAction SilentlyContinue
           mise exec -- go clean -testcache
+
+  cleanup-source-staging:
+    name: Clean up ephemeral R2 source archive
+    needs: [plan, engine-gate-windows, model-e2e-windows, weekly-windows-ui]
+    if: always() && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) && needs.plan.outputs.source_r2_url != '' && needs.plan.outputs.source_sha256 != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: github-release
+    env:
+      MISE_DISABLE_TOOLS: go,uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            mise.toml
+            tools/engine_gate
+            tools/r2_account_budget.py
+          sparse-checkout-cone-mode: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: true
+      - name: Delete staged repo-source archive and expired staging orphans
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
+            exit 0
+          fi
+          mise exec -- python tools/engine_gate/r2_staging.py cleanup \
+            --bucket "${R2_BUCKET}" \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --extra-key "engines/staging/${SOURCE_SHA256}/repo-source.tar.gz" \
+            --max-age-hours 24
