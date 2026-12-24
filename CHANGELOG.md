@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.72
+
+- fix(catalog): allow splash engine in model evidence schema (#788)
+- fix(studio): animate sidebar toggle button smoothly during collapse and expand (#787)
+- fix(splash): preflight PLE/draft and detect cached DFlash2 draft (#785)
+- fix(studio): stage sweep smoke bundle and wait for memory reclaim (#784)
+
 ## 0.0.71
 
 - fix(platforms): stabilize worker tree observation on macOS (#778)
