@@ -131,6 +131,62 @@
       "speed_tps": 80.33,
       "suite": "zh-os-ops",
       "total": 30
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "category_scores": {
+        "classification": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "extraction": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "instruction": {
+          "passed": 19,
+          "total": 20,
+          "pass_rate": 0.95
+        },
+        "math": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "qa": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "structured": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        }
+      },
+      "context_size": 8192,
+      "decode_tps": 196.7,
+      "engine": "splash",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 703.28,
+      "latency_p95_ms": 11174.81,
+      "measured_at": "2026-12-24T07:36:49.731316+00:00",
+      "output_tps": 167.61,
+      "pass_rate": 0.9917,
+      "passed": 119,
+      "peak_mem_bytes": 3619258368,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261224T064713Z-bc18c283c8136ed59b4a3130bdd866fd",
+      "speed_metric": "decode_tps",
+      "speed_tps": 196.7,
+      "suite": "zh-core",
+      "total": 120
     }
   ],
   "schema_version": 1
