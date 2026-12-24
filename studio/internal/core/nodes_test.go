@@ -235,8 +235,18 @@ func TestNodeLifecyclePairingProbeTunnelRegistryUpgradeAndGuard(t *testing.T) {
 		return nil, &remote.RPCError{Code: "cli_upgrade_unsupported", Message: "manual upgrade required"}
 	}
 	peer.mu.Unlock()
-	if _, apiErr := s.UpgradeNode(t.Context(), "node-1"); apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" {
-		t.Fatalf("expected cli_upgrade_unsupported, got %+v", apiErr)
+	if _, apiErr := s.UpgradeNode(t.Context(), "node-1"); apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" ||
+		apiErr.Details["remote_cli_version"] != "0.0.99" || apiErr.Details["target_version"] != "0.0.100" {
+		t.Fatalf("expected cli_upgrade_unsupported with remote version context, got %+v", apiErr)
+	}
+	peer.mu.Lock()
+	peer.handlers[remote.MethodNodeCLIUpgrade] = func(any) (any, error) {
+		return nil, &remote.RPCError{Code: "cli_upgrade_failed", Message: "primary mirror: timeout; fallback: dial error"}
+	}
+	peer.mu.Unlock()
+	if _, apiErr := s.UpgradeNode(t.Context(), "node-1"); apiErr == nil || apiErr.Code != "cli_upgrade_failed" ||
+		apiErr.Details["remote_cli_version"] != "0.0.99" || apiErr.Details["target_version"] != "0.0.100" {
+		t.Fatalf("expected cli_upgrade_failed with remote version context, got %+v", apiErr)
 	}
 
 	// NodeRuntimeGuard generation & monotonic cursor invariants.

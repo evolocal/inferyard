@@ -389,3 +389,30 @@ func TestNodeCLIUpgradeVerificationGuardsAndHandoff(t *testing.T) {
 		t.Fatalf("expected fallback to GitHub release URL: %v", fetchedURLs)
 	}
 }
+
+func TestAgentSelfUpgradePreservesPrimaryAndFallbackErrors(t *testing.T) {
+	hub := startTestHub(t)
+	stateDir := t.TempDir()
+	pairTestNode(t, hub, stateDir)
+	agent, err := NewAgent(AgentOptions{
+		StateDir: stateDir, CLIVersion: "1.0.0", UpgradeSkipHostRefresh: true,
+		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
+			if strings.HasPrefix(rawURL, officialPrimaryReleaseBaseURL) {
+				return nil, errors.New("r2 tls handshake timeout")
+			}
+			return nil, errors.New("github dial tcp timeout")
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+	defer agent.Close()
+
+	_, rpcErr := agent.handleNodeCLIUpgrade(context.Background(), json.RawMessage(`{"version":"2.0.0"}`))
+	if rpcErr == nil || rpcErr.Code != "cli_upgrade_failed" {
+		t.Fatalf("expected cli_upgrade_failed, got %+v", rpcErr)
+	}
+	if !strings.Contains(rpcErr.Message, "r2 tls handshake timeout") || !strings.Contains(rpcErr.Message, "github dial tcp timeout") {
+		t.Fatalf("expected both primary and fallback error causes in message, got %q", rpcErr.Message)
+	}
+}
