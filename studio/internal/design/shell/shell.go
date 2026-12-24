@@ -36,12 +36,13 @@ type shellCaptionWindow interface {
 }
 
 type Shell struct {
-	window    *mygo.Window
-	host      shellCaptionWindow
-	options   ShellOptions
-	leftOpen  *ui.Signal[bool]
-	leftWidth *ui.Signal[float32]
-	maximized *ui.Signal[bool]
+	window       *mygo.Window
+	host         shellCaptionWindow
+	options      ShellOptions
+	leftOpen     *ui.Signal[bool]
+	leftWidth    *ui.Signal[float32]
+	leftProgress *ui.Animated
+	maximized    *ui.Signal[bool]
 }
 
 var (
@@ -103,6 +104,15 @@ func (s *Shell) Window() *mygo.Window      { return s.window }
 func (s *Shell) LeftWidth() float32        { return s.leftWidth.Get() }
 func (s *Shell) LeftExpanded() bool        { return s.leftOpen.Get() }
 func (s *Shell) SetLeftExpanded(open bool) { s.leftOpen.Set(open) }
+func (s *Shell) LeftProgress() float32 {
+	if s.leftProgress != nil {
+		return s.leftProgress.Get()
+	}
+	if s.leftOpen.Get() {
+		return 1
+	}
+	return 0
+}
 func (s *Shell) SetLeftWidth(w float32) {
 	if math.IsNaN(float64(w)) || math.IsInf(float64(w), 0) {
 		return
@@ -151,6 +161,7 @@ func (s *Shell) build() {
 		}
 		return 0
 	}, ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut})
+	s.leftProgress = leftProgress
 	maxLeftW := func() float32 {
 		m := max(float32(0), size.Get().Width-3)
 		if s.options.LeftMaxWidth > 0 {
@@ -211,39 +222,43 @@ func (s *Shell) build() {
 		ui.Row().Key("header").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(HeaderHeight), style.Align(style.Center), style.Padding(func() style.Edges {
 			return style.Pad(c.Theme().Space(2), rightInset(), c.Theme().Space(2), leftInset())
 		})).DragWindow().Children(func() {
-			toggleLeft := func() {
-				IconButton(panelLeftSVG, l10n.T(c.Locale(), "common.shell.toggle_sidebar")).OnClick(func() { s.SetLeftExpanded(!s.leftOpen.Peek()) })
-			}
 			toggleSz := func() float32 { return max(32, c.Theme().Rem(2)) }
-			leftRoom := func() float32 { return leftW() - 8 - leftInset() }
-			contentInset := func() float32 { return max(8, leftW()*leftProgress.Get()+16-leftInset()-toggleSz()) }
-			trailingToggle := ui.NewMemo(func() bool {
-				return s.options.LeftToggleTrailing && s.leftOpen.Get() && leftProgress.Get() == 1 && leftRoom() >= toggleSz()
-			})
-			inlineHeader := ui.NewMemo(func() bool {
-				return !trailingToggle.Get() && s.options.LeftHeader != nil && s.leftOpen.Get() && leftProgress.Get() == 1 && contentInset() > 24
-			})
-			ui.Show(trailingToggle, func() {
-				ui.Row().Key("left-header").Style(style.Width(leftRoom), style.NoShrink(true), style.Height(style.Fill), style.Align(style.Center), style.Overflow(style.Clip)).Children(func() {
-					ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Align(style.Center), style.Overflow(style.Clip)).Children(func() {
-						ui.Spacer()
-						if s.options.LeftHeader != nil {
-							s.options.LeftHeader()
-						}
-					})
-					toggleLeft()
+			curLeftW := func() float32 { return leftW() * leftProgress.Get() }
+			trailingLeadW := func() float32 {
+				if !s.options.LeftToggleTrailing {
+					return 0
+				}
+				return max(float32(0), curLeftW()-8-leftInset()-toggleSz())
+			}
+			contentInset := func() float32 {
+				return max(float32(8), curLeftW()+16-leftInset()-trailingLeadW()-toggleSz())
+			}
+			if s.options.LeftToggleTrailing {
+				ui.Row().Key("left-header").Style(style.Width(trailingLeadW), style.NoShrink(true), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.End), style.Overflow(style.Clip)).Children(func() {
+					if s.options.LeftHeader != nil {
+						showLeadingHeader := ui.NewMemo(func() bool {
+							return s.leftOpen.Get() && trailingLeadW() > 0
+						})
+						ui.Show(showLeadingHeader, func() {
+							ui.Row().Style(style.NoShrink(true), style.Height(style.Fill), style.Align(style.Center)).Children(s.options.LeftHeader)
+						})
+					}
 				})
-			}, func() {
-				toggleLeft()
+			}
+			IconButton(panelLeftSVG, l10n.T(c.Locale(), "common.shell.toggle_sidebar")).OnClick(func() { s.SetLeftExpanded(!s.leftOpen.Peek()) })
+			var inlineHeader *ui.Memo[bool]
+			if !s.options.LeftToggleTrailing && s.options.LeftHeader != nil {
+				inlineHeader = ui.NewMemo(func() bool {
+					return s.leftOpen.Get() && contentInset() > 24
+				})
 				ui.Show(inlineHeader, func() {
-					ui.Row().Key("left-header").Style(style.Width(func() float32 { return max(0, contentInset()-24) }), style.NoShrink(true), style.Height(style.Fill), style.Align(style.Center), style.Overflow(style.Clip)).Children(func() {
-						ui.Spacer()
-						s.options.LeftHeader()
+					ui.Row().Key("left-header").Style(style.Width(func() float32 { return max(0, contentInset()-24) }), style.NoShrink(true), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.End), style.Overflow(style.Clip)).Children(func() {
+						ui.Row().Style(style.NoShrink(true), style.Height(style.Fill), style.Align(style.Center)).Children(s.options.LeftHeader)
 					})
 				})
-			})
+			}
 			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Overflow(style.Clip), style.Padding(func() style.Edges {
-				if trailingToggle.Get() || inlineHeader.Get() {
+				if inlineHeader != nil && inlineHeader.Get() {
 					return style.Pad(0, 8, 0, 24)
 				}
 				return style.Pad(0, 8, 0, contentInset())
