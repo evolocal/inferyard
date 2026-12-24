@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,10 +9,9 @@ import (
 type ninferDriver struct{}
 
 var (
-	errNInferFormalUnsupported = errors.New("local_engine_family_unsupported")
-	reNInferKVDtype            = regexp.MustCompile(`(?i)\bkv[_-]dtype\s*[=:]\s*([A-Za-z0-9_.-]+)`)
-	reNInferMaxCtx             = regexp.MustCompile(`(?i)\bmax[_-]context\s*[=:]\s*(\d+)`)
-	reNInferDraft              = regexp.MustCompile(`(?i)\bdraft[_-]tokens\s*[=:]\s*(\d+)`)
+	reNInferKVDtype = regexp.MustCompile(`(?i)\bkv[_-]dtype\s*[=:]\s*([A-Za-z0-9_.-]+)`)
+	reNInferMaxCtx  = regexp.MustCompile(`(?i)\bmax[_-]context\s*[=:]\s*(\d+)`)
+	reNInferDraft   = regexp.MustCompile(`(?i)\bdraft[_-]tokens\s*[=:]\s*(\d+)`)
 )
 
 func (*ninferDriver) ID() string        { return "ninfer" }
@@ -35,9 +33,10 @@ func (*ninferDriver) Meta() Metadata {
 
 func (*ninferDriver) Capabilities() Capabilities {
 	return Capabilities{
+		SupportsLiveQueue:       true,
 		SupportsExtraArgs:       true,
 		SupportsFormalExtraArgs: true,
-		SupportsFormalBenchmark: false,
+		SupportsFormalBenchmark: true,
 		SupportsContextTuning:   true,
 		SupportsServiceReuse:    false,
 		SupportsWebUI:           true,
@@ -47,18 +46,16 @@ func (*ninferDriver) Capabilities() Capabilities {
 func (*ninferDriver) Protocol() ProtocolSpec {
 	return ProtocolSpec{
 		DefaultAdapterID: "local_openai_v1",
-		FormalAdapterID:  "ninfer",
+		FormalAdapterID:  "local_openai_v1",
 		Health:           HealthProbeSpec{Path: "/health", AllowModelsFallback: true},
-		VersionPath:      "/lab/v1/info",
+		VersionPath:      "/health",
+		Queue:            QueueMetricsSpec{PrometheusPath: "/metrics", MetricPrefixes: []string{"llamacpp:"}},
 		Reasoning:        ReasoningStyleChatTemplateThinking,
 		ServeBinaryHint:  "ninfer-serve",
 	}
 }
 
 func (*ninferDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
-	if !req.Standalone {
-		return nil, errNInferFormalUnsupported
-	}
 	args := []string{
 		req.ModelPath,
 		"--max-context", strconv.Itoa(req.ContextSize),

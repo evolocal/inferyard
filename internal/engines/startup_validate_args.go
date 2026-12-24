@@ -21,8 +21,8 @@ var (
 		"--api-key": true, "--api-key-file": true, "--password": true,
 		"--token": true, "-hft": true, "--hf-token": true,
 	}
-	winDriveAbsRe      = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-	winUNCAbsRe        = regexp.MustCompile(`^\\\\[^\\/]+[\\/][^\\/]+`)
+	winDriveAbsRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	winUNCAbsRe   = regexp.MustCompile(`^\\\\[^\\/]+[\\/][^\\/]+`)
 )
 
 // ValidateLocalArguments verifies startup args, model path, and context size for family.
@@ -38,6 +38,11 @@ func validateLocalArguments(family string, startupArgs []string, modelPath strin
 	var err error
 	if isDirectoryFamily(family) {
 		observedModel, err = extractDirectoryModel(family, startupArgs, bootstrapPath)
+	} else if det, ok := engine.DetectionOf(family); ok && det.AllowsPositionalModel && len(startupArgs) > 0 && !strings.HasPrefix(startupArgs[0], "-") {
+		if err := RejectCredentialArguments(startupArgs[1:]); err != nil {
+			return err
+		}
+		observedModel = startupArgs[0]
 	} else {
 		opts := driverModelOptionSet(family)
 		if len(opts) == 0 {

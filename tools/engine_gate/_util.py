@@ -70,6 +70,10 @@ _PRESERVED_ENV_KEYS: tuple[str, ...] = (
     "GOMODCACHE",
     "GOCACHE",
     "GOPROXY",
+    "MISE_DATA_DIR",
+    "MISE_CACHE_DIR",
+    "MISE_CONFIG_DIR",
+    "MISE_TRUSTED_CONFIG_PATHS",
 )
 
 
@@ -95,10 +99,10 @@ def format_target_slug(target: str) -> str:
 
 
 def _resolve_real_tool_dirs() -> list[str]:
-    """Resolve real binary directories for uv/python so isolated HOME never hits mise shims."""
+    """Resolve real binary directories for uv/python/go so isolated HOME never hits mise shims."""
     dirs: list[str] = []
     seen: set[str] = set()
-    for tool in ("uv", "python3"):
+    for tool in ("uv", "python3", "python", "go"):
         resolved = ""
         if shutil.which("mise"):
             proc = subprocess.run(["mise", "which", tool], capture_output=True, text=True, check=False)
@@ -114,9 +118,39 @@ def _resolve_real_tool_dirs() -> list[str]:
     return dirs
 
 
+def _normalize_path_entry(raw: str) -> str:
+    """Normalize a PATH entry to lower-case forward-slash form for comparison."""
+    return raw.replace("\\", "/").rstrip("/").lower() or "/"
+
+
+def _mise_shims_dirs() -> set[str]:
+    dirs = {"mise/shims", "mise-data/shims"}
+    data_dir = os.environ.get("MISE_DATA_DIR", "").strip()
+    if data_dir:
+        dirs.add(_normalize_path_entry(f"{data_dir}/shims"))
+    return dirs
+
+
+def _is_mise_shims_entry(norm: str, data_shims: set[str]) -> bool:
+    if any(norm.endswith(f"/{suffix}") or norm == suffix for suffix in ("mise/shims", "mise-data/shims")):
+        return True
+    return norm in data_shims
+
+
 def _sanitize_isolated_path(raw_path: str) -> str:
     prefix = _resolve_real_tool_dirs()
-    kept = [p for p in raw_path.split(os.pathsep) if p and "mise/shims" not in p.replace("\\", "/") and p not in prefix]
+    prefix_norm = {_normalize_path_entry(p) for p in prefix}
+    data_shims = _mise_shims_dirs()
+    kept: list[str] = []
+    seen = set(prefix_norm)
+    for entry in raw_path.split(os.pathsep):
+        if not entry:
+            continue
+        norm = _normalize_path_entry(entry)
+        if _is_mise_shims_entry(norm, data_shims) or norm in seen:
+            continue
+        seen.add(norm)
+        kept.append(entry)
     return os.pathsep.join([*prefix, *kept])
 
 

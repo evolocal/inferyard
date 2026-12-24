@@ -275,7 +275,7 @@ func (d CandidateDescription) validate() error {
 	if local {
 		if !slices.Contains(localDescFamilies, d.Family) || d.Launch.WorkingDirectory == nil || !descPath(*d.Launch.WorkingDirectory) || d.Launch.Environment == nil ||
 			d.Assets.Installation == nil || !descPath(d.Assets.Installation.Path) || !hex64Re.MatchString(d.Assets.Installation.SHA256) || !hex64Re.MatchString(d.Assets.Installation.DeclarationSHA256) ||
-			!slices.Contains([]string{"gguf", "directory", "strata"}, d.Assets.Model.Kind) {
+			!slices.Contains([]string{"gguf", "directory", "strata", "ninfer"}, d.Assets.Model.Kind) {
 			return errInvalidCandidateDesc
 		}
 		for k, v := range d.Launch.Environment {

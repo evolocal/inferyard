@@ -403,6 +403,17 @@ func candReadModelTemplate(modelPath, fallbackTokenizer string) (string, []byte,
 		}
 		return firstNonEmpty(strVal(md["general.name"]), pathStem(modelPath)), raw, nil
 	}
+	if fileio.IsRegularFile(modelPath) && lowerSuffix(modelPath) == ".ninfer" {
+		info := platforms.InspectNinferFile(modelPath, "")
+		if strVal(info["status"]) != "available" {
+			return "", nil, provisioning.NewPrepError("invalid_or_unreadable_ninfer", 2, nil)
+		}
+		raw, ok := platforms.ReadNinferChatTemplate(modelPath)
+		if !ok {
+			return "", nil, provisioning.NewPrepError("local_engine_chat_template_unavailable", 2, nil)
+		}
+		return firstNonEmpty(strVal(info["name"]), pathStem(modelPath)), raw, nil
+	}
 	tryDir := func(dir string, files ...string) ([]byte, error) {
 		var tokObj map[string]any
 		for _, p := range files {
@@ -702,6 +713,9 @@ func candResolveTargetLaunch(ctx context.Context, bctx *candBatchContext, out st
 	} else {
 		served := firstNonEmpty(bctx.opts.ServedModel, map[bool]string{true: pathBaseRaw(bctx.modelInput), false: "inferyard-local-model"}[bctx.family == "omlx"])
 		backend := "cpu"
+		if hw, ok := engine.HardwareOf(bctx.family); ok && hw.DefaultBackend != "" {
+			backend = hw.DefaultBackend
+		}
 		switch {
 		case bctx.family == "llama-cpp":
 			if bctx.inferredMode != "" {
