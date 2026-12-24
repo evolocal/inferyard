@@ -367,7 +367,7 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		settleFrames(ttNode)
 		t2Assert(t, sNode.modelsTab == modelsTabInstalled, "first switch to remote node with models must land on Installed, got %d", sNode.modelsTab)
 
-		// 4. Focusing a model on a later page consumes the one-shot jump so pagination still works.
+		// 4. Installed tab tiles all models without pagination; the focused 8th model stays highlighted in place.
 		var ms []core.ModelAsset
 		for i := 0; i < 8; i++ {
 			n := fmt.Sprintf("Demo-%d-Q4.gguf", i)
@@ -378,11 +378,13 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		ttPage := renderThemed(sPage.view, 1280, 3000)
 		defer ttPage.Close()
 		overlayClickSettle(t, ttPage, tr("downloads.action.view_installed"))
-		requireTexts(t, ttPage, ms[7].Name)
-		prev := sPage.modelLibrary.installedPage
-		t2Assert(t, prev > 0, "focused model should land on later page")
-		overlayClickSettle(t, ttPage, tr("models.pagination.prev")+" · "+tr("models.section.installed_models"))
-		t2Assert(t, sPage.modelLibrary.installedPage == prev-1, "pagination prev must work after one-shot focus")
+		for _, m := range ms {
+			requireTexts(t, ttPage, m.Name)
+		}
+		t2Assert(t, sPage.installedFocusModel == installedModelKey(ms[7]), "focused model should stay highlighted on installed tab")
+		if _, ok := ttPage.AccessNamed(tr("models.pagination.prev") + " · " + tr("models.section.installed_models")); ok {
+			t.Fatalf("installed tab must not render pagination")
+		}
 	})
 
 	t.Run("installed_card_engine_scoped_remote_and_checking_chat", func(t *testing.T) {

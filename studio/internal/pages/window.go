@@ -167,7 +167,6 @@ type assetsViewState struct {
 	modelsTabManual                                                                    map[string]bool
 	modelsTabInitialized                                                               map[string]bool
 	installedFocusModel                                                                string
-	installedFocusPending                                                              bool
 	modelLibrary                                                                       modelLibraryUIState
 	modelCatalog                                                                       modelCatalogUIState
 	modelEvidence                                                                      map[string]core.ModelEvidenceSummary

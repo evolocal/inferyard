@@ -165,7 +165,7 @@ func (s *viewState) renderInstalledSourceSelect(models []core.ModelAsset) {
 		Rich:      true,
 	}
 	boxOf(mdlDo(func() {
-		bindSignal(&ml.installedSourceFilter, true, func(string) { ml.installedPage = 0 })
+		bindSignal(&ml.installedSourceFilter, true)
 	}, func() {
 		renderStudioSelect(spec)
 	}), sy.Width(w), mdlFullW, mdlNoShr).Key("installed-source-select-wrap")

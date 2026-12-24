@@ -59,10 +59,10 @@ func (v *viewState) activeStarterRecommendation() core.StarterRecommendation {
 }
 func (v *viewState) resetTargetTransientSelections() {
 	v.clearModelsReturn()
-	v.installedFocusModel, v.installedFocusPending = "", false
+	v.installedFocusModel = ""
 	v.restoreOrDefaultModelsTab()
 	mc, ml, nd := &v.modelCatalog, &v.modelLibrary, &v.nodes
-	mc.engineFilter, mc.engineName, mc.drawerOpen, ml.catalogPage, ml.installedEngineFilter, ml.installedEngineName, ml.installedSourceFilter, ml.installedPage, nd.catalog, nd.catalogNodeID, nd.remoteCustomURL, nd.remoteModelDetails, nd.remoteEngineDetails, nd.remoteEngineUpgradePath = "all", "", false, 0, "all", "", installedSourceAll, 0, nil, "", "", "", "", ""
+	mc.engineFilter, mc.engineName, mc.drawerOpen, ml.catalogPage, ml.installedEngineFilter, ml.installedEngineName, ml.installedSourceFilter, nd.catalog, nd.catalogNodeID, nd.remoteCustomURL, nd.remoteModelDetails, nd.remoteEngineDetails, nd.remoteEngineUpgradePath = "all", "", false, 0, "all", "", installedSourceAll, nil, "", "", "", "", ""
 	nd.remoteEngineUpgradeExplicit, nd.remoteEngineSelection, nd.cleanNodeConfirm, nd.logOpen, nd.compareOpen, nd.logReqSeq = false, downloadsUIState{}, false, false, false, nd.logReqSeq+1
 	v.cleanArtifactsConfirm, v.serviceParams.open, v.serviceUsage.open, v.standalone.drawerOpen, v.overviewHwExpanded, v.failure, v.failurePage, v.benchFlowOpen, v.detailID, v.extCheckDialog, v.pendingDeletePreset, v.pendingDestructive, v.pendingModelDownload, v.pendingProcessClose, v.resumeSource, v.pendingTaskSelection, v.skipAutoModelAdopt, v.probingReuse, v.probeReuseSeq = false, false, false, false, false, nil, "", false, "", extConnCheckDialogState{}, nil, destructiveRequest{}, nil, pendingProcessCloseState{}, nil, nil, false, false, v.probeReuseSeq+1
 	v.standalone.resetNodeScopedState()
