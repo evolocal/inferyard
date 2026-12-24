@@ -266,6 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="Print planned commands without executing")
     p.add_argument("--keep-going", action="store_true", help="Continue running remaining plans after a failure")
     p.add_argument("--strict-hardware", action="store_true", help="Fail instead of exit 76 if no track is supported")
+    p.add_argument("--keep-workdir", action="store_true", help="Keep the per-track work directory after the run (diagnostics only)")
     p.add_argument("--skip-benchmark", action="store_true", help="Skip mini_benchmark stage (dev fast-test only)")
     p.add_argument("--with-vlm", action="store_true", help="Download tiny VLM model for real mlx-vlm inference")
     p.add_argument("--with-tune", action="store_true", help="Run opt-in auto_tune verification stage after mini_benchmark")
@@ -339,6 +340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             inferyard_bin=inferyard_bin, cache_dir=cache_dir,
             skip_benchmark=bool(args.skip_benchmark), with_vlm=bool(args.with_vlm),
             with_tune=bool(args.with_tune), tune_minutes=float(args.tune_minutes),
+            keep_workdir=bool(args.keep_workdir),
             stage_artifacts=not bool(args.no_artifact_cache),
             diagnostics_dir=args.diagnostics_dir.resolve() if args.diagnostics_dir is not None else None,
             manifest_hint=_display_manifest_path(manifest_path), retries=max(0, int(args.retries)),

@@ -109,7 +109,7 @@ func VerifyBoundService(
 		Family: family, ExpectedExecutable: declExe, ExpectedCWD: expectedCWD, DeclarationCWD: declCWD,
 		StartupArgs: startupArgs, ModelPath: stringVal(modelCfg["local_path"]), ContextSize: int(ctxSize),
 		PolystrataConfigPath: stringVal(eng["polystrata_config_path"]),
-		Executable: snapBefore.Executable, Argv: snapBefore.Argv, CWD: snapBefore.CWD,
+		Executable:           snapBefore.Executable, Argv: snapBefore.Argv, CWD: snapBefore.CWD,
 		MaterializedMLX: opts.MaterializedMLX, PlatformSystem: opts.PlatformSystem,
 	}); err != nil {
 		return nil, err
@@ -136,6 +136,10 @@ func VerifyBoundService(
 		return nil, &evidence.PreflightError{Code: "local_engine_service_unavailable"}
 	}
 	modelDev, modelIno, _ := platforms.FileDeviceInode(modelRes)
+	workers, err := workersFn(pid)
+	if err != nil {
+		return nil, mapBindErr(err)
+	}
 	snapAfter, err := inspectFn(pid)
 	if err != nil {
 		return nil, mapBindErr(err)
@@ -147,10 +151,6 @@ func VerifyBoundService(
 		snapAfter.CWD != snapBefore.CWD || snapAfter.SameUser != snapBefore.SameUser ||
 		!slices.Equal(snapAfter.Argv, snapBefore.Argv) {
 		return nil, &evidence.PreflightError{Code: "local_engine_service_changed"}
-	}
-	workers, err := workersFn(pid)
-	if err != nil {
-		return nil, mapBindErr(err)
 	}
 	workersAny := make([]any, len(workers))
 	for i, w := range workers {

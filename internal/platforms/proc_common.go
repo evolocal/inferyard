@@ -17,16 +17,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf16"
 
 	"inferyard/internal/config"
 	"inferyard/internal/evidence"
-)
-
-const (
-	maxWorkerTreeNodes, workerTreeRetryAttempts = 10000, 3
-	workerTreeRetrySleep                        = 50 * time.Millisecond
 )
 
 type (
@@ -51,11 +45,6 @@ type (
 		PID    int
 		HasPID bool
 	}
-	observedWorkerState struct {
-		parent   int
-		snap     LiveProcessSnapshot
-		children map[int]struct{}
-	}
 	parsedProcStat struct {
 		comm, state                        string
 		ppid                               int
@@ -63,8 +52,6 @@ type (
 		hasCPU, hasRSS                     bool
 	}
 )
-
-var workerTreeRetryCodes = stringSet("local_engine_worker_tree_changed", "service_process_unavailable", "service_identity_unreadable", "service_process_identity_changed")
 
 func preflightErr(code string) error { return &evidence.PreflightError{Code: code} }
 func sha256Hex(raw []byte) string    { sum := sha256.Sum256(raw); return hex.EncodeToString(sum[:]) }
@@ -214,22 +201,6 @@ func VerifyTCPListenerOwner(host string, port, rootPID int, allowChildren bool) 
 	}
 	return ownerPID, fmt.Sprintf("tcp://%s:%d/pid:%d", targetAddr.String(), port, ownerPID), nil
 }
-func ObserveWorkerTree(rootPID int) ([]map[string]any, error) {
-	if rootPID <= 0 {
-		return nil, os.ErrNotExist
-	}
-	for attempt := 0; ; attempt++ {
-		rows, err := observeWorkerTreeOnce(rootPID)
-		var pe *evidence.PreflightError
-		if err == nil || attempt+1 >= workerTreeRetryAttempts || (!errors.Is(err, os.ErrNotExist) && !(errors.As(err, &pe) && workerTreeRetryCodes[pe.Code])) {
-			return rows, err
-		}
-		if _, aliveErr := ProcessStartTicks(rootPID); aliveErr != nil {
-			return nil, err
-		}
-		time.Sleep(workerTreeRetrySleep)
-	}
-}
 func parseListenerTargetAddr(host string) (netip.Addr, error) {
 	cleaned := strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	if !strings.EqualFold(cleaned, "localhost") {
@@ -284,95 +255,6 @@ func selectTCPListenerOwner(rootPID int, allowed map[int]struct{}, matched []tcp
 		}
 	}
 	return pick(rootMatched, rootPID, minPID), nil
-}
-func readWorkerNode(pid int, treeSnap *procTreeSnapshot) (observedWorkerState, error) {
-	snap, err := InspectLiveProcess(pid)
-	if err != nil {
-		return observedWorkerState{}, err
-	}
-	ppid, pErr := treeSnap.parentPID(pid)
-	kids, kErr := treeSnap.directChildren(pid)
-	if cmp.Or(pErr, kErr) != nil {
-		return observedWorkerState{}, preflightErr("local_engine_worker_tree_changed")
-	}
-	return observedWorkerState{ppid, snap, kids}, nil
-}
-func observeWorkerTreeOnce(rootPID int) ([]map[string]any, error) {
-	changedErr, err := preflightErr("local_engine_worker_tree_changed"), error(nil)
-	rootTicks := tryGet(&err, func() (int64, error) { return ProcessStartTicks(rootPID) })
-	treeSnap := tryGet(&err, snapshotProcTreePlatform)
-	first := tryGet(&err, func() (map[int]struct{}, error) { return treeSnap.directChildren(rootPID) })
-	if err != nil {
-		return nil, err
-	}
-	pending := make([][2]int, 0, len(first))
-	for child := range first {
-		pending = append(pending, [2]int{child, rootPID})
-	}
-	states, ignored, rows := map[int]observedWorkerState{}, map[int]struct{}{}, []map[string]any{}
-	for len(pending) > 0 {
-		child, parent := pending[len(pending)-1][0], pending[len(pending)-1][1]
-		pending = pending[:len(pending)-1]
-		_, dup := states[child]
-		_, skip := ignored[child]
-		if child == rootPID || dup || skip || len(states) >= maxWorkerTreeNodes {
-			return nil, changedErr
-		}
-		if node, err := readWorkerNode(child, treeSnap); err != nil {
-			return nil, err
-		} else if !node.snap.SameUser {
-			return nil, preflightErr("local_engine_service_user_mismatch")
-		} else if node.parent != parent {
-			return nil, changedErr
-		} else if isEphemeralTelemetryProbePlatform(parent, rootPID, node.snap, node.children) {
-			ignored[child] = struct{}{}
-		} else if exeSHA, err := HashFileCached(context.Background(), node.snap.Executable); err != nil {
-			return nil, err
-		} else {
-			states[child] = node
-			for grand := range node.children {
-				pending = append(pending, [2]int{grand, child})
-			}
-			rows = append(rows, map[string]any{"pid": child, "parent_pid": parent, "start_ticks": node.snap.StartTicks, "executable_sha256": exeSHA, "argv_sha256": sha256Hex([]byte(strings.Join(node.snap.Argv, "\x00") + "\x00")), "cwd_sha256": sha256Hex([]byte(node.snap.CWD))})
-		}
-	}
-	afterTicks, tErr := ProcessStartTicks(rootPID)
-	verifySnap, vErr := snapshotProcTreePlatform()
-	curKids, cErr := verifySnap.directChildren(rootPID)
-	if cmp.Or(tErr, vErr, cErr) != nil || afterTicks != rootTicks {
-		return nil, changedErr
-	}
-	for extra := range curKids {
-		if _, existed := first[extra]; !existed {
-			if node, nErr := readWorkerNode(extra, verifySnap); nErr == nil && isEphemeralTelemetryProbePlatform(node.parent, rootPID, node.snap, node.children) {
-				ignored[extra] = struct{}{}
-			}
-		}
-	}
-	if !intSetEqualIgnoring(curKids, first, ignored) {
-		return nil, changedErr
-	}
-	for child, st := range states {
-		if cur, err := readWorkerNode(child, verifySnap); err != nil || cur.parent != st.parent ||
-			cur.snap.PID != st.snap.PID || cur.snap.StartTicks != st.snap.StartTicks || cur.snap.Executable != st.snap.Executable ||
-			cur.snap.CWD != st.snap.CWD || cur.snap.SameUser != st.snap.SameUser || !slices.Equal(cur.snap.Argv, st.snap.Argv) ||
-			!intSetEqualIgnoring(cur.children, st.children, nil) {
-			return nil, changedErr
-		}
-	}
-	slices.SortFunc(rows, func(a, b map[string]any) int { return cmp.Compare(a["pid"].(int), b["pid"].(int)) })
-	return rows, nil
-}
-func intSetEqualIgnoring(a, b, ignore map[int]struct{}) bool {
-	for _, pair := range [2][2]map[int]struct{}{{a, b}, {b, a}} {
-		for k := range pair[0] {
-			_, skip := ignore[k]
-			if _, ok := pair[1][k]; !skip && !ok {
-				return false
-			}
-		}
-	}
-	return true
 }
 func finishLiveProcessSnapshot(pid int, before int64, rawExe, rawCWD string, argv []string, ticksFn func(int) (int64, error)) (string, string, error) {
 	if len(argv) == 0 || !filepath.IsAbs(rawExe) || !filepath.IsAbs(rawCWD) || slices.ContainsFunc(argv, func(s string) bool { return strings.IndexByte(s, 0) >= 0 }) {
