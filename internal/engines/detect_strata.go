@@ -416,7 +416,7 @@ func (f strataFlavor) probeRoot(
 	return true
 }
 
-func (f strataFlavor) collectTargets(ctx context.Context, extraPaths []string, home, cwd, envRoot, sys string) []strataTarget {
+func (f strataFlavor) collectMatchedTargets(ctx context.Context, extraPaths []string, sys string) []strataTarget {
 	if sys == "" {
 		sys, _ = currentPlatform()
 	}
@@ -465,6 +465,20 @@ func (f strataFlavor) collectTargets(ctx context.Context, extraPaths []string, h
 				}
 			}
 		}
+	}
+	return targets
+}
+
+func (f strataFlavor) collectTargets(ctx context.Context, extraPaths []string, home, cwd, envRoot, sys string) []strataTarget {
+	if sys == "" {
+		sys, _ = currentPlatform()
+	}
+	if ctxCancelled(ctx) {
+		return nil
+	}
+	targets := f.collectMatchedTargets(ctx, extraPaths, sys)
+	if ctxCancelled(ctx) {
+		return nil
 	}
 	if envRoot != "" {
 		targets = append(targets, strataTarget{root: envRoot})

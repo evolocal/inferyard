@@ -258,3 +258,63 @@ func TestDetectStudioManagedWorkspaceEngineRoots(t *testing.T) {
 		t.Fatalf("expected splash from custom workspace_root %q, got %v", wantCustom, customRes.Result.Candidates)
 	}
 }
+
+func TestDetectWorkspaceEnginePriority(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	cwd := filepath.Join(tmp, "cwd")
+	cfgDir := filepath.Join(tmp, "cfg")
+	_ = os.MkdirAll(home, 0o755)
+	_ = os.MkdirAll(cwd, 0o755)
+	_ = os.MkdirAll(cfgDir, 0o755)
+
+	createWorkspaceSplash := func(workspaceRoot string) string {
+		p := writeTestFile(t, filepath.Join(workspaceRoot, "engines", "splash", "splash"), []byte("#!/bin/sh\n"), 0o755)
+		writeTestFile(t, filepath.Join(workspaceRoot, "engines", "splash", "install", "launcher.py"), []byte("# launcher\n"), 0o644)
+		resolved, _ := safeResolve(p)
+		return resolved
+	}
+
+	defaultSplash := createWorkspaceSplash(filepath.Join(home, ".inferyard"))
+	// Name custom/default dirs so the lexicographic path sort would put default first if
+	// workspace engines were mixed directly into extraPaths.
+	customWS := filepath.Join(tmp, "zz-custom-workspace")
+	customSplash := createWorkspaceSplash(customWS)
+	writeTestFile(t, filepath.Join(cfgDir, "InferYard Studio", "settings.json"),
+		[]byte(`{"workspace_root":`+strconv.Quote(customWS)+`}`), 0o644)
+
+	pathDir := filepath.Join(tmp, "zzz-path-bin")
+	pathSplash := writeTestFile(t, filepath.Join(pathDir, "splash"), []byte("#!/bin/sh\n"), 0o755)
+	wantPath, _ := safeResolve(pathSplash)
+
+	env := detectEnv{
+		home: home, cwd: cwd, system: "Darwin",
+		getenv: func(string) string { return "" },
+		lookPath: func(name string) string {
+			if name == "splash" {
+				return pathSplash
+			}
+			return ""
+		},
+		workspaceEngineLayers: defaultWorkspaceEngineLayers(home, cfgDir),
+	}
+	res, err := detectLocalEngines(context.Background(), nil, env)
+	if err != nil {
+		t.Fatalf("detectLocalEngines: %v", err)
+	}
+	var gotOrder []string
+	for _, c := range res.Candidates {
+		if c.Family == "splash" {
+			gotOrder = append(gotOrder, c.Executable)
+		}
+	}
+	wantOrder := []string{wantPath, customSplash, defaultSplash}
+	if len(gotOrder) != len(wantOrder) {
+		t.Fatalf("splash candidate order = %v, want %v", gotOrder, wantOrder)
+	}
+	for i := range wantOrder {
+		if gotOrder[i] != wantOrder[i] {
+			t.Fatalf("splash candidate order = %v, want PATH > custom workspace_root > default: %v", gotOrder, wantOrder)
+		}
+	}
+}

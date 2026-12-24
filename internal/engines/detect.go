@@ -31,15 +31,15 @@ type DetectExecution struct {
 }
 
 type detectEnv struct {
-	home                 string
-	cwd                  string
-	system               string
-	getenv               func(string) string
-	lookPath             func(string) string
-	stdLlama             []string
-	stdOMLX              []string
-	stdSplash            []string
-	workspaceEngineRoots []string
+	home                  string
+	cwd                   string
+	system                string
+	getenv                func(string) string
+	lookPath              func(string) string
+	stdLlama              []string
+	stdOMLX               []string
+	stdSplash             []string
+	workspaceEngineLayers [][]string
 }
 
 type venvTarget struct {
@@ -97,8 +97,8 @@ func Detect(ctx context.Context, opts DetectOptions) (*DetectExecution, error) {
 		home: home, cwd: cwd, system: sys,
 		getenv: os.Getenv, lookPath: defaultLookPath,
 		stdLlama: defaultStandardLlamaPaths, stdOMLX: defaultStandardOMLXPaths,
-		stdSplash:            defaultStandardSplashPaths,
-		workspaceEngineRoots: defaultWorkspaceEngineRoots(home, configDir),
+		stdSplash:             defaultStandardSplashPaths,
+		workspaceEngineLayers: defaultWorkspaceEngineLayers(home, configDir),
 	}
 	res, err := detectLocalEngines(ctx, opts.ExtraPaths, env)
 	if err != nil || ctxCancelled(ctx) {
@@ -128,42 +128,49 @@ func defaultLookPath(name string) string {
 	return p
 }
 
-// defaultWorkspaceEngineRoots resolves Studio-managed engine directories from the
-// Studio settings workspace_root plus the standard ~/.inferyard workspace roots.
-func defaultWorkspaceEngineRoots(home, configDir string) []string {
-	var roots []string
-	addWorkspace := func(ws string) {
+// defaultWorkspaceEngineLayers resolves Studio-managed engine directories in priority
+// order: Studio settings workspace_root first, then the standard ~/.inferyard roots.
+func defaultWorkspaceEngineLayers(home, configDir string) [][]string {
+	var layers [][]string
+	seen := map[string]bool{}
+	expandWorkspace := func(ws string) string {
 		ws = strings.TrimSpace(ws)
 		if ws == "" {
-			return
+			return ""
 		}
 		if ws == "~" || strings.HasPrefix(ws, "~/") || strings.HasPrefix(ws, `~\`) {
 			if home == "" {
-				return
+				return ""
 			}
 			ws = filepath.Join(home, ws[1:])
 		}
-		root := filepath.Clean(filepath.Join(ws, "engines"))
-		for _, existing := range roots {
-			if existing == root {
-				return
+		return filepath.Clean(filepath.Join(ws, "engines"))
+	}
+	addLayer := func(roots ...string) {
+		var layer []string
+		for _, root := range roots {
+			if root == "" || seen[root] {
+				continue
 			}
+			seen[root] = true
+			layer = append(layer, root)
 		}
-		roots = append(roots, root)
+		if len(layer) > 0 {
+			layers = append(layers, layer)
+		}
 	}
 	if cfg := strings.TrimSpace(configDir); cfg != "" {
 		var settings struct {
 			WorkspaceRoot string `json:"workspace_root"`
 		}
 		if raw, err := os.ReadFile(filepath.Join(cfg, "InferYard Studio", "settings.json")); err == nil && json.Unmarshal(raw, &settings) == nil {
-			addWorkspace(settings.WorkspaceRoot)
+			addLayer(expandWorkspace(settings.WorkspaceRoot))
 		}
 	}
 	if home != "" {
-		addWorkspace(filepath.Join(home, ".inferyard"))
-		addWorkspace(filepath.Join(home, ".inferyard", "workspace"))
+		addLayer(expandWorkspace(filepath.Join(home, ".inferyard")), expandWorkspace(filepath.Join(home, ".inferyard", "workspace")))
 	}
-	return roots
+	return layers
 }
 
 func workspaceEngineExtraPaths(ctx context.Context, roots []string) []string {
@@ -194,23 +201,71 @@ func workspaceEngineExtraPaths(ctx context.Context, roots []string) []string {
 	return extra
 }
 
+type detectEngineLayer struct {
+	extraPaths []string
+	base       bool
+}
+
+type detectSeen struct {
+	binaries map[dedupeKey]bool
+	venvs    map[dedupeKey]bool
+	strata   map[string]map[dedupeKey]bool
+}
+
 func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv) (EngineDetectResult, error) {
 	if ctxCancelled(ctx) {
 		return EngineDetectResult{}, ctx.Err()
 	}
-	extraPaths = append(append([]string(nil), extraPaths...), workspaceEngineExtraPaths(ctx, env.workspaceEngineRoots)...)
-	standaloneByFamily, extraVenvs := collectExtraTargets(ctx, extraPaths)
+	layers := []detectEngineLayer{{extraPaths: append([]string(nil), extraPaths...), base: true}}
+	for _, roots := range env.workspaceEngineLayers {
+		if extra := workspaceEngineExtraPaths(ctx, roots); len(extra) > 0 {
+			layers = append(layers, detectEngineLayer{extraPaths: extra})
+		}
+	}
+	seen := &detectSeen{
+		binaries: map[dedupeKey]bool{},
+		venvs:    map[dedupeKey]bool{},
+		strata:   map[string]map[dedupeKey]bool{},
+	}
+	candidates := make([]DetectedEngine, 0)
+	for _, layer := range layers {
+		layerCandidates, err := detectEngineLayerEngines(ctx, layer, env, seen)
+		if err != nil {
+			return EngineDetectResult{}, err
+		}
+		sort.Slice(layerCandidates, func(i, j int) bool {
+			if layerCandidates[i].Family != layerCandidates[j].Family {
+				return layerCandidates[i].Family < layerCandidates[j].Family
+			}
+			return layerCandidates[i].Executable < layerCandidates[j].Executable
+		})
+		candidates = append(candidates, layerCandidates...)
+	}
+	if ctxCancelled(ctx) {
+		return EngineDetectResult{}, ctx.Err()
+	}
+	return EngineDetectResult{
+		Definition:        detectDefinition,
+		Candidates:        candidates,
+		ModelRequestsSent: 0,
+	}, nil
+}
+
+func detectEngineLayerEngines(ctx context.Context, layer detectEngineLayer, env detectEnv, seen *detectSeen) ([]DetectedEngine, error) {
+	standaloneByFamily, extraVenvs := collectExtraTargets(ctx, layer.extraPaths)
 	extraLlama := standaloneByFamily["llama-cpp"]
 	extraOMLX := standaloneByFamily["omlx"]
 	candidates := make([]DetectedEngine, 0)
-	seenBinaries := map[dedupeKey]bool{}
 
-	llamaList := append(append([]string(nil), env.stdLlama...), extraLlama...)
+	llamaList := append([]string(nil), extraLlama...)
 	llamaWhich := ""
-	if proto, ok := engine.ProtocolOf("llama-cpp"); ok {
-		llamaWhich = proto.ServeBinaryHint
+	if layer.base {
+		llamaList = append(append([]string(nil), env.stdLlama...), extraLlama...)
+		if proto, ok := engine.ProtocolOf("llama-cpp"); ok {
+			llamaWhich = proto.ServeBinaryHint
+		}
 	}
-	scanStandaloneFamily(ctx, "llama-cpp", llamaList, llamaWhich, env, seenBinaries, &candidates)
+	scanStandaloneFamily(ctx, "llama-cpp", llamaList, llamaWhich, env, seen.binaries, &candidates)
 
 	for _, drv := range engine.All() {
 		fam := drv.ID()
@@ -220,72 +275,75 @@ func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv)
 		}
 		paths := append([]string(nil), standaloneByFamily[fam]...)
 		whichName := ""
-		if engine.SupportsPlatform(fam, strings.ToLower(env.system), "") {
+		if layer.base && engine.SupportsPlatform(fam, strings.ToLower(env.system), "") {
 			if hw, ok := engine.HardwareOf(fam); ok && hw.AppleSiliconOnly {
 				paths = append(append([]string(nil), env.stdSplash...), paths...)
 			}
 			whichName = drv.Protocol().ServeBinaryHint
 		}
-		scanStandaloneFamily(ctx, fam, paths, whichName, env, seenBinaries, &candidates)
+		scanStandaloneFamily(ctx, fam, paths, whichName, env, seen.binaries, &candidates)
 	}
 
 	venvTargets := append(make([]venvTarget, 0, len(extraVenvs)+16), extraVenvs...)
-	for _, k := range []string{"VIRTUAL_ENV", "CONDA_PREFIX"} {
-		if v := env.getenv(k); v != "" {
-			venvTargets = append(venvTargets, venvTarget{dir: v})
+	var standaloneOMLX []string
+	var deferred []deferredOMLX
+	if layer.base {
+		for _, k := range []string{"VIRTUAL_ENV", "CONDA_PREFIX"} {
+			if v := env.getenv(k); v != "" {
+				venvTargets = append(venvTargets, venvTarget{dir: v})
+			}
 		}
-	}
-	venvTargets = append(venvTargets,
-		venvTarget{dir: filepath.Join(env.cwd, ".venv")},
-		venvTarget{dir: filepath.Join(env.cwd, "venv")},
-	)
-	for _, parts := range toolVenvRoots {
-		parent := filepath.Join(append([]string{env.home}, parts...)...)
-		for _, child := range childDirs(ctx, parent, "", true) {
-			venvTargets = append(venvTargets, venvTarget{dir: child})
+		venvTargets = append(venvTargets,
+			venvTarget{dir: filepath.Join(env.cwd, ".venv")},
+			venvTarget{dir: filepath.Join(env.cwd, "venv")},
+		)
+		for _, parts := range toolVenvRoots {
+			parent := filepath.Join(append([]string{env.home}, parts...)...)
+			for _, child := range childDirs(ctx, parent, "", true) {
+				venvTargets = append(venvTargets, venvTarget{dir: child})
+			}
 		}
+		venvTargets = append(venvTargets, collectWhichVenvTargets(ctx, env)...)
+		standaloneOMLX, deferred = partitionOMLXCandidates(ctx, env, extraOMLX, &venvTargets)
+	} else {
+		standaloneOMLX, deferred = partitionOMLXPaths(ctx, extraOMLX, &venvTargets)
 	}
-	venvTargets = append(venvTargets, collectWhichVenvTargets(ctx, env)...)
-
-	standaloneOMLX, deferred := partitionOMLXCandidates(ctx, env, extraOMLX, &venvTargets)
-	seenVenvs := map[dedupeKey]bool{}
 	for _, vt := range venvTargets {
 		if ctxCancelled(ctx) {
-			return EngineDetectResult{}, ctx.Err()
+			return nil, ctx.Err()
 		}
-		probePythonVenv(vt.dir, vt.preferred, env.system, seenVenvs, &candidates)
+		probePythonVenv(vt.dir, vt.preferred, env.system, seen.venvs, &candidates)
 	}
 	for _, item := range deferred {
-		if res, ok := safeResolve(item.venvRoot); !ok || !seenVenvs[dedupeKey{family: "omlx", target: res}] {
+		if res, ok := safeResolve(item.venvRoot); !ok || !seen.venvs[dedupeKey{family: "omlx", target: res}] {
 			standaloneOMLX = append(standaloneOMLX, item.omlxPath)
 		}
 	}
-	scanStandaloneFamily(ctx, "omlx", standaloneOMLX, "", env, seenBinaries, &candidates)
+	scanStandaloneFamily(ctx, "omlx", standaloneOMLX, "", env, seen.binaries, &candidates)
 
 	for _, fl := range []strataFlavor{strataFlavorOfficial, strataFlavorPoly} {
-		seen := map[dedupeKey]bool{}
-		for _, target := range fl.collectTargets(ctx, extraPaths, env.home, env.cwd, env.getenv(fl.envVar), env.system) {
+		seenFlavor := seen.strata[fl.family]
+		if seenFlavor == nil {
+			seenFlavor = map[dedupeKey]bool{}
+			seen.strata[fl.family] = seenFlavor
+		}
+		var targets []strataTarget
+		if layer.base {
+			targets = fl.collectTargets(ctx, layer.extraPaths, env.home, env.cwd, env.getenv(fl.envVar), env.system)
+		} else {
+			targets = fl.collectMatchedTargets(ctx, layer.extraPaths, env.system)
+		}
+		for _, target := range targets {
 			if ctxCancelled(ctx) {
-				return EngineDetectResult{}, ctx.Err()
+				return nil, ctx.Err()
 			}
-			fl.probeRoot(target.root, target.preferred, env.system, env.getenv, seen, &candidates)
+			fl.probeRoot(target.root, target.preferred, env.system, env.getenv, seenFlavor, &candidates)
 		}
 	}
 	if ctxCancelled(ctx) {
-		return EngineDetectResult{}, ctx.Err()
+		return nil, ctx.Err()
 	}
-
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].Family != candidates[j].Family {
-			return candidates[i].Family < candidates[j].Family
-		}
-		return candidates[i].Executable < candidates[j].Executable
-	})
-	return EngineDetectResult{
-		Definition:        detectDefinition,
-		Candidates:        candidates,
-		ModelRequestsSent: 0,
-	}, nil
+	return candidates, nil
 }
 
 func isStandaloneExecutable(p string) (string, bool) {
@@ -353,6 +411,13 @@ func partitionOMLXCandidates(
 				rawPaths = append(rawPaths, wp)
 			}
 		}
+	}
+	return partitionOMLXPaths(ctx, rawPaths, venvTargets)
+}
+
+func partitionOMLXPaths(ctx context.Context, rawPaths []string, venvTargets *[]venvTarget) ([]string, []deferredOMLX) {
+	if ctxCancelled(ctx) {
+		return nil, nil
 	}
 	var standalone []string
 	var deferred []deferredOMLX
