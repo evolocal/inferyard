@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"inferyard/internal/config"
@@ -181,8 +180,32 @@ func TestNInferCreateCandidateAndBindOnWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	ep, _ := asMap(boundCfg["endpoint"])
-	if !strings.HasPrefix(strVal(ep["binding_path"]), filepath.Clean(boundOut)) || len(strVal(ep["binding_sha256"])) != 64 {
-		t.Fatalf("bound endpoint missing binding: %#v", ep)
+	bindingPath, bindingSHA := strVal(ep["binding_path"]), strVal(ep["binding_sha256"])
+	gotBindingPath, err := evidence.ResolvePathStrict(bindingPath)
+	if err != nil {
+		t.Fatalf("resolve bound binding_path %q: %v", bindingPath, err)
+	}
+	wantBindingPath, err := evidence.ResolvePathStrict(filepath.Join(boundOut, "binding.json"))
+	if err != nil {
+		t.Fatalf("resolve expected binding path: %v", err)
+	}
+	rawBinding, err := os.ReadFile(gotBindingPath)
+	if err != nil {
+		t.Fatalf("read bound binding.json: %v", err)
+	}
+	gotInfo, err := os.Stat(gotBindingPath)
+	if err != nil {
+		t.Fatalf("stat bound binding.json: %v", err)
+	}
+	wantInfo, err := os.Stat(wantBindingPath)
+	if err != nil {
+		t.Fatalf("stat expected binding.json: %v", err)
+	}
+	pid, pidOK := strictInt(ep["server_pid"])
+	ticks, ticksOK := strictInt(ep["process_start_ticks"])
+	if strVal(ep["url"]) != epURL || !pidOK || pid != fakePID || !ticksOK || ticks != fakeTicks ||
+		!os.SameFile(gotInfo, wantInfo) || len(bindingSHA) != 64 || evidence.SHA256Bytes(rawBinding) != bindingSHA {
+		t.Fatalf("bound endpoint mismatch: %#v wantPath=%q gotPath=%q wantSHA=%s", ep, wantBindingPath, gotBindingPath, bindingSHA)
 	}
 	if _, err := config.DescribeCandidateTyped(ctx, filepath.Join(boundOut, "config.toml"), config.DescribeOptions{}); err != nil {
 		t.Fatalf("DescribeCandidateTyped(bound): %v", err)

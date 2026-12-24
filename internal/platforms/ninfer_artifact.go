@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -60,72 +61,84 @@ func openNinferContainer(path string) (byte, map[string]any, int64, int64, *os.F
 	return version, dir, payloadStart, st.Size(), f, true
 }
 
-func ninferChatTemplateResourceID(dir map[string]any) string {
-	text := asMap(asMap(dir["components"])["text"])
-	res := asMap(text["resources"])
-	for _, key := range []string{"chat_template.jinja", "tokenizer_config.json"} {
-		if id := strings.TrimSpace(asString(res[key])); id != "" {
-			return id
-		}
-	}
-	return ""
+func ninferTextResources(dir map[string]any) map[string]any {
+	return asMap(asMap(asMap(dir["components"])["text"])["resources"])
 }
 
-func ninferChatTemplateResourceKey(dir map[string]any, resourceID string) string {
-	if resourceID == "" {
-		return ""
+func ninferJinjaResource(dir map[string]any) (id, key string) {
+	res := ninferTextResources(dir)
+	if id = strings.TrimSpace(asString(res["chat_template.jinja"])); id != "" {
+		return id, "chat_template.jinja"
 	}
-	text := asMap(asMap(dir["components"])["text"])
-	res := asMap(text["resources"])
-	for _, key := range []string{"chat_template.jinja", "tokenizer_config.json"} {
-		if strings.TrimSpace(asString(res[key])) == resourceID {
-			return key
+	keys := make([]string, 0, len(res))
+	for key, raw := range res {
+		if strings.HasSuffix(strings.ToLower(strings.TrimSpace(key)), ".jinja") && strings.TrimSpace(asString(raw)) != "" {
+			keys = append(keys, key)
 		}
 	}
-	return ""
+	slices.Sort(keys)
+	if len(keys) > 0 {
+		return strings.TrimSpace(asString(res[keys[0]])), keys[0]
+	}
+	return "", ""
 }
 
-func ninferFindChatTemplateObject(dir map[string]any, resourceID string) map[string]any {
+func ninferFindResourceObjectByID(dir map[string]any, id string) map[string]any {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
 	for _, rawObj := range asMapSlice(dir["objects"]) {
 		obj := asMap(rawObj)
 		if obj == nil || asString(obj["kind"]) != "resource" {
 			continue
 		}
-		id := strings.TrimSpace(firstNonBlankText(asString(obj["id"]), asString(obj["name"])))
-		low := strings.ToLower(id)
-		if (resourceID != "" && id == resourceID) || strings.HasSuffix(low, "chat_template.jinja") ||
-			strings.HasSuffix(low, "tokenizer_config.json") || strings.HasSuffix(low, ".chat_template") ||
-			strings.HasSuffix(low, "/chat_template") || low == "chat_template" {
+		if strings.TrimSpace(asString(obj["id"])) == id || strings.TrimSpace(asString(obj["name"])) == id {
 			return obj
 		}
 	}
 	return nil
 }
 
-func ninferChatTemplateAvailable(dir map[string]any) bool {
-	if strings.TrimSpace(asString(dir["chat_template"])) != "" {
-		return true
-	}
-	resourceID := ninferChatTemplateResourceID(dir)
-	if resourceID != "" {
-		if obj := ninferFindChatTemplateObject(dir, resourceID); obj != nil {
-			if b, ok := strictInt(obj["bytes"]); ok && b > 0 {
-				return true
-			}
+func ninferSelectChatTemplateObject(dir map[string]any) (map[string]any, bool) {
+	if id, _ := ninferJinjaResource(dir); id != "" {
+		if obj := ninferFindResourceObjectByID(dir, id); obj != nil {
+			return obj, false
 		}
 	}
+	if id := strings.TrimSpace(asString(ninferTextResources(dir)["tokenizer_config.json"])); id != "" {
+		if obj := ninferFindResourceObjectByID(dir, id); obj != nil {
+			return obj, true
+		}
+	}
+	var tokenizerObj map[string]any
 	for _, rawObj := range asMapSlice(dir["objects"]) {
 		obj := asMap(rawObj)
 		if obj == nil || asString(obj["kind"]) != "resource" {
 			continue
 		}
-		low := strings.ToLower(firstNonBlankText(asString(obj["id"]), asString(obj["name"])))
-		if b, ok := strictInt(obj["bytes"]); ok && b > 0 &&
-			(strings.HasSuffix(low, "chat_template.jinja") || strings.HasSuffix(low, "tokenizer_config.json")) {
-			return true
+		id := strings.ToLower(strings.TrimSpace(firstNonBlankText(asString(obj["id"]), asString(obj["name"]))))
+		if strings.HasSuffix(id, "chat_template.jinja") || strings.HasSuffix(id, ".jinja") ||
+			strings.HasSuffix(id, ".chat_template") || strings.HasSuffix(id, "/chat_template") || id == "chat_template" {
+			return obj, false
+		}
+		if tokenizerObj == nil && strings.HasSuffix(id, "tokenizer_config.json") {
+			tokenizerObj = obj
 		}
 	}
-	return false
+	return tokenizerObj, tokenizerObj != nil
+}
+
+func ninferChatTemplateAvailable(dir map[string]any) bool {
+	if strings.TrimSpace(asString(dir["chat_template"])) != "" {
+		return true
+	}
+	obj, _ := ninferSelectChatTemplateObject(dir)
+	if obj == nil {
+		return false
+	}
+	b, ok := strictInt(obj["bytes"])
+	return ok && b > 0
 }
 
 // ReadNinferChatTemplate extracts the embedded chat template from a .ninfer v2/v3 container.
@@ -141,8 +154,7 @@ func ReadNinferChatTemplate(path string) ([]byte, bool) {
 	if version != 3 {
 		return nil, false
 	}
-	resourceID := ninferChatTemplateResourceID(dir)
-	obj := ninferFindChatTemplateObject(dir, resourceID)
+	obj, tokenizer := ninferSelectChatTemplateObject(dir)
 	if obj == nil {
 		return nil, false
 	}
@@ -159,7 +171,7 @@ func ReadNinferChatTemplate(path string) ([]byte, bool) {
 		return nil, false
 	}
 	objID := firstNonBlankText(asString(obj["id"]), asString(obj["name"]))
-	if strings.HasSuffix(strings.ToLower(objID), "tokenizer_config.json") || ninferChatTemplateResourceKey(dir, resourceID) == "tokenizer_config.json" {
+	if tokenizer || strings.HasSuffix(strings.ToLower(objID), "tokenizer_config.json") {
 		cfg, okCfg := decodeJSONObjectBytes(buf)
 		if !okCfg {
 			return nil, false

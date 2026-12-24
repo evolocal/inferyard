@@ -311,36 +311,39 @@ class TestEnginePlanning(unittest.TestCase):
             def __init__(self, stdout: str) -> None:
                 self.stdout = stdout
 
-        mapping = {
-            "uv": "/opt/mise/installs/uv/bin/uv",
-            "python3": "/opt/mise/installs/python/bin/python3",
-            "python": "/opt/mise/installs/python/bin/python",
-            "go": "/opt/mise/installs/go/bin/go",
-        }
-
-        def _fake_run(cmd: list[str], *, capture_output: bool = False, text: bool = False, check: bool = False) -> _Completed:
-            del capture_output, text, check
-            calls.append(cmd)
-            return _Completed(mapping.get(cmd[-1], ""))
-
-        with patch.object(_util.shutil, "which", side_effect=lambda n: "/usr/bin/mise" if n == "mise" else None):
-            with patch.object(_util.subprocess, "run", side_effect=_fake_run):
-                dirs = _util._resolve_real_tool_dirs()
-        self.assertEqual(calls, [["mise", "which", t] for t in ("uv", "python3", "python", "go")])
-        self.assertEqual(dirs, ["/opt/mise/installs/uv/bin", "/opt/mise/installs/python/bin", "/opt/mise/installs/go/bin"])
-
-        entries = [
-            "/opt/mise/shims",
-            "/opt/tools/mise-data/shims",
-            "/opt/custom/mise-data/shims",
-            "/opt/real/bin",
-            "/usr/bin",
-            "/opt/mise/shims-extra",
-        ]
-        raw_path = os.pathsep.join(entries)
-        self.assertTrue(_util._is_mise_shims_entry(_util._normalize_path_entry(r"D:\inferyard\.tools\mise-data\shims"), set()))
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
+            uv_dir, py_dir, go_dir = root / "uv" / "bin", root / "py" / "bin", root / "go" / "bin"
+            for directory in (uv_dir, py_dir, go_dir):
+                directory.mkdir(parents=True)
+            mapping = {
+                "uv": str(uv_dir / "uv"),
+                "python3": str(py_dir / "python3"),
+                "python": str(py_dir / "python"),
+                "go": str(go_dir / "go"),
+            }
+
+            def _fake_run(cmd: list[str], *, capture_output: bool = False, text: bool = False, check: bool = False) -> _Completed:
+                del capture_output, text, check
+                calls.append(cmd)
+                return _Completed(mapping.get(cmd[-1], ""))
+
+            with patch.object(_util.shutil, "which", side_effect=lambda n: "mise" if n == "mise" else None):
+                with patch.object(_util.subprocess, "run", side_effect=_fake_run):
+                    dirs = _util._resolve_real_tool_dirs()
+            self.assertEqual(calls, [["mise", "which", t] for t in ("uv", "python3", "python", "go")])
+            self.assertEqual(dirs, [str(uv_dir.resolve()), str(py_dir.resolve()), str(go_dir.resolve())])
+
+            entries = [
+                "/opt/mise/shims",
+                "/opt/tools/mise-data/shims",
+                "/opt/custom/mise-data/shims",
+                "/opt/real/bin",
+                "/usr/bin",
+                "/opt/mise/shims-extra",
+            ]
+            raw_path = os.pathsep.join(entries)
+            self.assertTrue(_util._is_mise_shims_entry(_util._normalize_path_entry(r"D:\inferyard\.tools\mise-data\shims"), set()))
             with patch.dict(
                 "os.environ",
                 {
@@ -359,6 +362,41 @@ class TestEnginePlanning(unittest.TestCase):
             self.assertIn(key, _util._PRESERVED_ENV_KEYS)
         self.assertEqual(env.get("MISE_DATA_DIR"), "/opt/custom/mise-data")
         self.assertEqual(env.get("MISE_TRUSTED_CONFIG_PATHS"), "/opt/repo/mise.toml")
+
+    def test_isolated_env_fallback_shims_and_posix_case_dedup(self) -> None:
+        import os
+        from unittest.mock import patch
+        from engine_gate import _util
+        from engine_gate._util import isolated_env
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shims, tools = root / "mise-data" / "shims", root / "tools"
+            cuda_upper, cuda_lower = root / "CUDA", root / "cuda"
+            for directory in (shims, tools, cuda_upper, cuda_lower):
+                directory.mkdir(parents=True, exist_ok=True)
+            for executable in (shims / "python", tools / "python", tools / "go"):
+                executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                executable.chmod(0o755)
+            paths = [shims, tools, cuda_upper, cuda_lower]
+            with patch.dict(
+                os.environ,
+                {"HOME": str(root / "original-home"), "PATH": os.pathsep.join(map(str, paths)), "MISE_DATA_DIR": str(shims.parent)},
+                clear=True,
+            ):
+                env = isolated_env(root / "work")
+            result = env["PATH"].split(os.pathsep)
+            self.assertEqual(env["HOME"], str(root / "work" / "home"))
+            self.assertNotIn(str(shims), result)
+            self.assertIn(str(tools), result)
+            self.assertLess(result.index(str(tools)), result.index(str(cuda_upper)))
+            if os.name == "nt":
+                self.assertEqual(len(result), len({entry.lower() for entry in result}))
+            else:
+                self.assertIn(str(cuda_upper), result)
+                self.assertIn(str(cuda_lower), result)
+        with patch.object(_util.os, "name", "nt"):
+            self.assertEqual(_util._normalize_path_entry(r"C:\CUDA"), _util._normalize_path_entry(r"c:\cuda"))
 
     def test_ninfer_default_health_timeout_headroom(self) -> None:
         from engine_gate.contract import (
