@@ -53,6 +53,27 @@
       "hardware_label": "Apple M5 Pro 64GB",
       "latency_p50_ms": 28912.85,
       "latency_p95_ms": 92901,
+      "launch_config": {
+        "command": [
+          "omlx",
+          "serve",
+          "--model-dir",
+          "<model>",
+          "--no-hf-cache",
+          "--headless",
+          "--max-concurrent-requests",
+          "1",
+          "--no-cache"
+        ],
+        "startup_args": [
+          "--no-hf-cache",
+          "--headless",
+          "--max-concurrent-requests",
+          "1",
+          "--no-cache"
+        ],
+        "context_size": 32768
+      },
       "measured_at": "2026-12-17T23:39:09.247149+00:00",
       "output_tps": 49.47,
       "pass_rate": 0.8333,

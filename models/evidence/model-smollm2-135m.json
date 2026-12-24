@@ -30,6 +30,33 @@
       "hardware_label": "Apple M5 Pro 64GB",
       "latency_p50_ms": 23462.69,
       "latency_p95_ms": 41751.73,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "8192",
+          "--n-gpu-layers",
+          "99",
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "SmolLM2 135M Instruct",
+          "-fa",
+          "on"
+        ],
+        "startup_args": [
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "SmolLM2 135M Instruct",
+          "-fa",
+          "on"
+        ],
+        "context_size": 8192,
+        "gpu_layers": 99
+      },
       "measured_at": "2026-12-17T23:39:07.446746+00:00",
       "output_tps": 281.6,
       "pass_rate": 0,

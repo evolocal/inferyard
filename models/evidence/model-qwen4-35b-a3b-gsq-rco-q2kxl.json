@@ -78,6 +78,33 @@
       "hardware_label": "Apple M5 Pro 64GB",
       "latency_p50_ms": 30969.87,
       "latency_p95_ms": 100303.12,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "32768",
+          "--n-gpu-layers",
+          "99",
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Qwen4 35B A3B GSQ-RCO",
+          "-fa",
+          "on"
+        ],
+        "startup_args": [
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Qwen4 35B A3B GSQ-RCO",
+          "-fa",
+          "on"
+        ],
+        "context_size": 32768,
+        "gpu_layers": 99
+      },
       "measured_at": "2026-12-17T23:39:09.176619+00:00",
       "output_tps": 58.02,
       "pass_rate": 0.8,
