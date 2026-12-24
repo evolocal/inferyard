@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type splashDriver struct{}
@@ -145,12 +146,66 @@ func resolveSplashModelArgs(servedRaw string) (modelID string, needAlias bool) {
 	return ResolveSplashModelArgs(servedRaw)
 }
 
+func isValidSplashServedModelName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if !unicode.IsPrint(r) || unicode.IsSpace(r) || r == '\\' || r == '%' || r == '?' || r == '#' {
+			return false
+		}
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// SanitizeSplashServedModelName normalizes raw into an alias accepted by
+// Splash's --served-model-name parser: non-empty, printable, no whitespace,
+// no URL delimiters (\, %, ?, #), and no empty or dot path segments.
+func SanitizeSplashServedModelName(raw string) string {
+	served := strings.TrimSpace(raw)
+	if isValidSplashServedModelName(served) {
+		return served
+	}
+	var b strings.Builder
+	b.Grow(len(served))
+	for _, r := range served {
+		if r == '/' {
+			b.WriteRune(r)
+		} else if unicode.IsPrint(r) && !unicode.IsSpace(r) && r != '\\' && r != '%' && r != '?' && r != '#' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	parts := strings.Split(b.String(), "/")
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		for strings.Contains(part, "--") {
+			part = strings.ReplaceAll(part, "--", "-")
+		}
+		if part == "" || part == "." || part == ".." {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	s := strings.Join(kept, "/")
+	if isValidSplashServedModelName(s) {
+		return s
+	}
+	return sanitizeSplashRepoSegment(served)
+}
+
 func (*splashDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 	served := strings.TrimSpace(req.ServedModel)
 	modelID, needAlias := ResolveSplashModelArgs(served)
 	args := []string{"serve", "--model", modelID, "--model-dir", req.ModelPath}
 	if needAlias {
-		args = append(args, "--served-model-name", served, "--announce-served-name")
+		args = append(args, "--served-model-name", SanitizeSplashServedModelName(served), "--announce-served-name")
 	}
 	if req.ContextSize > 0 {
 		args = append(args, "--max-context", strconv.Itoa(req.ContextSize))

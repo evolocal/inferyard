@@ -128,6 +128,38 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 		t.Fatalf("Splash HF repo command preview %q should not emit redundant alias flags", hfPreview)
 	}
 
+	// Served names with whitespace or URL delimiters are sanitized in the preview alias.
+	sParams.managedServices = []core.EngineState{{
+		ServiceID:   "svc-splash-spaced",
+		State:       "running",
+		ModelName:   qwen4Model.Name,
+		ServedModel: "Qwen4 35B A3B GSQ-RCO?Q2#X",
+		EngineName:  splashEng.Name,
+		Family:      "splash",
+		Port:        8002,
+	}}
+	sParams.serviceParams = serviceParamsDrawerState{
+		open:           true,
+		mode:           serviceParamsModeRunning,
+		serviceID:      "svc-splash-spaced",
+		engine:         splashEng.Name,
+		model:          qwen4Model.Name,
+		lastLookupKey:  splashEng.Name + "\x00" + qwen4Model.Name,
+		contextPreset:  "8192",
+		customContext:  "8192",
+		portText:       "8002",
+		splashKVFormat: "int8",
+		splashMaxConc:  "4",
+	}
+	spacedPreview := sParams.buildServiceParamsCommandPreview(qwen4Model, true, core.StandaloneStartRequest{ContextSize: 8192, Port: 8002})
+	wantSpaced := "/engines/splash-1.9.1/splash serve --model local/Qwen4-35B-A3B-GSQ-RCO-Q2-X --model-dir /models/Qwen4-35B-A3B-UD-Q4_K_M.gguf --served-model-name Qwen4-35B-A3B-GSQ-RCO-Q2-X --announce-served-name --max-context 8192 --host 127.0.0.1 --port 8002"
+	if !strings.Contains(spacedPreview, wantSpaced) {
+		t.Fatalf("Splash spaced alias command preview %q missing %q", spacedPreview, wantSpaced)
+	}
+	if strings.Contains(spacedPreview, "Qwen4 35B") || strings.Contains(spacedPreview, "?Q2#X") {
+		t.Fatalf("Splash spaced alias command preview %q still contains unsanitized alias", spacedPreview)
+	}
+
 	// 4. Engines/Downloads catalog drawer renders Splash cleanly on compatible M4/macOS 26.4 and warns on M2.
 	sComp := readyState("engines")
 	sComp.device.Snapshot = json.RawMessage(`{"hardware":{"platform":"Darwin","os_version":"26.4","cpu_model":"Apple M4 Pro","apple_silicon":true,"unified_memory":true,"memory_total_bytes":51539607552}}`)

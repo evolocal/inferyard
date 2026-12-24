@@ -146,6 +146,63 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 			t.Fatalf("resolveSplashModelArgs(%q) = (%q, %v), want valid sanitized repo ID with alias", raw, modelID, needAlias)
 		}
 	}
+
+	// 4. GGUF names with whitespace or URL delimiters must use a Splash-valid alias.
+	argsSpaced, err := builder.BuildLaunchArgs(LaunchArgRequest{
+		ModelPath:   "/models/Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.gguf",
+		ServedModel: "Qwen4 35B A3B GSQ-RCO",
+		ContextSize: 8192,
+		NetworkArgs: []string{"--host", "127.0.0.1", "--port", "8000"},
+		Standalone:  true,
+	})
+	if err != nil {
+		t.Fatalf("BuildLaunchArgs(spaced): %v", err)
+	}
+	wantSpaced := []string{
+		"serve", "--model", "local/Qwen4-35B-A3B-GSQ-RCO",
+		"--model-dir", "/models/Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.gguf",
+		"--served-model-name", "Qwen4-35B-A3B-GSQ-RCO", "--announce-served-name",
+		"--max-context", "8192", "--host", "127.0.0.1", "--port", "8000",
+	}
+	if !slices.Equal(argsSpaced, wantSpaced) {
+		t.Fatalf("BuildLaunchArgs(spaced) = %v, want %v", argsSpaced, wantSpaced)
+	}
+
+	argsDelimited, err := builder.BuildLaunchArgs(LaunchArgRequest{
+		ModelPath:   "/models/demo.gguf",
+		ServedModel: "Qwen4 35B\\A3B%GSQ?RCO#Q2",
+		ContextSize: 4096,
+		Standalone:  true,
+	})
+	if err != nil {
+		t.Fatalf("BuildLaunchArgs(delimited): %v", err)
+	}
+	wantDelimited := []string{
+		"serve", "--model", "local/Qwen4-35B-A3B-GSQ-RCO-Q2",
+		"--model-dir", "/models/demo.gguf",
+		"--served-model-name", "Qwen4-35B-A3B-GSQ-RCO-Q2", "--announce-served-name",
+		"--max-context", "4096",
+	}
+	if !slices.Equal(argsDelimited, wantDelimited) {
+		t.Fatalf("BuildLaunchArgs(delimited) = %v, want %v", argsDelimited, wantDelimited)
+	}
+
+	// 5. Valid aliases stay unchanged; invalid ones are sanitized per Splash's parser contract.
+	for _, tc := range []struct{ raw, want string }{
+		{"smollm2-gate", "smollm2-gate"},
+		{"Qwen3-8B-Q4_K_M", "Qwen3-8B-Q4_K_M"},
+		{"org/custom-qwen", "org/custom-qwen"},
+		{"Qwen4 35B A3B GSQ-RCO", "Qwen4-35B-A3B-GSQ-RCO"},
+		{"Qwen4\t35B\\A3B%GSQ?RCO#Q2", "Qwen4-35B-A3B-GSQ-RCO-Q2"},
+		{"a//b", "a/b"},
+		{"a/../b", "a/b"},
+		{" / ", "model"},
+	} {
+		got := SanitizeSplashServedModelName(tc.raw)
+		if got != tc.want || !isValidSplashServedModelName(got) {
+			t.Fatalf("SanitizeSplashServedModelName(%q) = %q (valid=%v), want %q", tc.raw, got, isValidSplashServedModelName(got), tc.want)
+		}
+	}
 }
 
 func drvAsLaunchArgBuilder(id string) (LaunchArgBuilder, bool) {
