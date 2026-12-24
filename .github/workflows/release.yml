@@ -344,6 +344,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: github-release
+    concurrency:
+      group: r2-updates-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:

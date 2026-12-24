@@ -385,6 +385,9 @@ class R2AccountBudgetTests(unittest.TestCase):
         self.assertEqual(daily_yml.count("--keep-releases 1"), 2)
         self.assertIn('default: "1"', sync_yml)
         self.assertIn("inputs.keep_releases || '1'", sync_yml)
+        for name, text in (("release.yml", release_yml), ("daily.yml", daily_yml), ("sync-r2-engines.yml", sync_yml)):
+            self.assertIn("group: r2-updates-publish", text, msg=f"{name} must serialize R2 updates")
+            self.assertIn("cancel-in-progress: false", text, msg=f"{name} must not cancel running R2 updates")
 
 
 if __name__ == "__main__":

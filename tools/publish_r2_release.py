@@ -269,13 +269,13 @@ def publish_r2_release(
             return res.returncode or 1
         print(f"Uploaded {spec.source.name} -> {target} ({spec.content_type}; {spec.cache_control})")
 
-    if keep_releases > 0:
+    if keep_releases > 0 and not dry_run:
         _ensure_tools_path()
         import r2_account_budget as budget
 
         try:
             prune_plan, freed = budget.prune_old_releases(
-                clean_bucket, clean_endpoint, keep_releases=keep_releases, keep_tags=(tag,), dry_run=dry_run, runner=runner,
+                clean_bucket, clean_endpoint, keep_releases=keep_releases, keep_tags=(tag,), dry_run=False, runner=runner,
             )
             print(f"Release prune ({prune_plan.bucket}): kept={list(prune_plan.kept_tags)}, pruned={list(prune_plan.pruned_tags)}, freed={budget.format_gb(freed)}")
         except (budget.AccountBudgetError, ValueError) as exc:

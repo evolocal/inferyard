@@ -21,7 +21,7 @@ on:
         default: "14"
 
 concurrency:
-  group: sync-r2-engines
+  group: r2-updates-publish
   cancel-in-progress: false
 
 permissions:
