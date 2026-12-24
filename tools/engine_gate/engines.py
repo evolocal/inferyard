@@ -12,21 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ._util import REPO_ROOT, ensure_cached_file
-from .manifest import (
-    get_driver_manifest,
-    load_driver_manifest,
-    resolve_builds_for_host,
-    unsupported_reason,
-)
+from .manifest import get_driver_manifest, load_driver_manifest, resolve_builds_for_host, unsupported_reason
 from .models import (
-    EXIT_SKIPPED_UNSUPPORTED,
-    STATUS_SKIPPED_UNSUPPORTED,
-    BuildSpec,
-    DriverManifest,
-    EngineRunResult,
-    HostCapabilities,
-    ReleaseSpec,
-    VerifiedCatalog,
+    EXIT_SKIPPED_UNSUPPORTED, STATUS_SKIPPED_UNSUPPORTED,
+    BuildSpec, DriverManifest, EngineRunResult, HostCapabilities, ReleaseSpec, VerifiedCatalog,
 )
 
 _MS_RESOLVE = "https://modelscope.cn/models/EvoLocal"
@@ -72,11 +61,7 @@ _MODEL_LOCKS: dict[str, threading.Lock] = {}
 
 def _model_cache_lock(key: str) -> threading.Lock:
     with _MODEL_LOCKS_GUARD:
-        lock = _MODEL_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _MODEL_LOCKS[key] = lock
-        return lock
+        return _MODEL_LOCKS.get(key) or _MODEL_LOCKS.setdefault(key, threading.Lock())
 _HEALTH_PATHS: tuple[str, ...] = ("/health", "/v1/models")
 _SPLASH_HEALTH_PATHS: tuple[str, ...] = ("/ready", "/health", "/v1/models")
 
@@ -265,6 +250,24 @@ def expected_mlx_versions(build: BuildSpec) -> dict[str, str]:
     }
 
 
+def _default_fixture_path(model_kind: str, cache_dir: Path) -> Path | None:
+    rel = {
+        "gguf": f"gguf/{GGUF_MODEL_FILENAME}",
+        "mlx_dir": "mlx/inferyard-tiny-qwen3-mlx-4bit",
+        "hf_dir": "hf/inferyard-tiny-qwen3",
+        "polystrata": f"polystrata/inferyard-tiny-gemma4/{POLYSTRATA_MODEL_FILENAME}",
+        "ninfer": f"ninfer/{NINFER_MODEL_FILENAME}",
+    }.get(model_kind)
+    return cache_dir / rel if rel is not None else None
+
+
+def attested_model_id(plan: EnginePlan, model_path: Path | None, cache_dir: Path) -> str:
+    """Return plan.model_id for auto-managed tiny fixtures, or a redacted local id for overrides."""
+    if model_path is None or (default_path := _default_fixture_path(plan.model_kind, cache_dir)) is None:
+        return plan.model_id
+    return plan.model_id if model_path.resolve() == default_path.resolve() else f"local-{plan.family}-fixture"
+
+
 def resolve_model_fixture(
     plan: EnginePlan,
     *,
@@ -282,21 +285,20 @@ def resolve_model_fixture(
             raise FileNotFoundError(f"{plan.model_env_var} path does not exist: {candidate}")
         return candidate
 
-    if plan.model_kind == "gguf":
-        dst = cache_dir / "gguf" / GGUF_MODEL_FILENAME
-        with _model_cache_lock(f"gguf:{dst}"):
-            return ensure_cached_file(GGUF_MODEL_URL, dst, expected_sha256=GGUF_MODEL_SHA256, fallback_urls=(GGUF_MODEL_FALLBACK_URL,))
+    default_dst = _default_fixture_path(plan.model_kind, cache_dir)
+    if plan.model_kind == "gguf" and default_dst is not None:
+        with _model_cache_lock(f"gguf:{default_dst}"):
+            return ensure_cached_file(GGUF_MODEL_URL, default_dst, expected_sha256=GGUF_MODEL_SHA256, fallback_urls=(GGUF_MODEL_FALLBACK_URL,))
 
-    if plan.model_kind == "mlx_dir":
-        dst = cache_dir / "mlx" / "inferyard-tiny-qwen3-mlx-4bit"
-        with _model_cache_lock(f"mlx:{dst}"):
-            if not ((dst / "config.json").is_file() and (dst / "model.safetensors").is_file()):
+    if plan.model_kind == "mlx_dir" and default_dst is not None:
+        with _model_cache_lock(f"mlx:{default_dst}"):
+            if not ((default_dst / "config.json").is_file() and (default_dst / "model.safetensors").is_file()):
                 acquired, last_err = False, ""
                 for src in (MLX_MODEL_SOURCE, MLX_MODEL_FALLBACK_SOURCE):
-                    shutil.rmtree(dst, ignore_errors=True)
-                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.rmtree(default_dst, ignore_errors=True)
+                    default_dst.parent.mkdir(parents=True, exist_ok=True)
                     res = subprocess.run(
-                        [str(inferyard_bin), "model", "acquire", "--kind", "directory", "--source", src, "--out", str(dst)],
+                        [str(inferyard_bin), "model", "acquire", "--kind", "directory", "--source", src, "--out", str(default_dst)],
                         env=env, capture_output=True, text=True, check=False,
                     )
                     if res.returncode == 0:
@@ -305,20 +307,17 @@ def resolve_model_fixture(
                     last_err = (res.stderr or res.stdout).strip()
                 if not acquired:
                     raise RuntimeError(f"failed to acquire MLX test model: {last_err}")
-        return dst
+        return default_dst
 
-    if plan.model_kind == "hf_dir":
-        dst = cache_dir / "hf" / "inferyard-tiny-qwen3"
-        with _model_cache_lock(f"hf:{dst}"):
+    if plan.model_kind == "hf_dir" and default_dst is not None:
+        with _model_cache_lock(f"hf:{default_dst}"):
             for name in HF_MODEL_FILES:
                 sha = HF_MODEL_WEIGHTS_SHA256 if name == "model.safetensors" else ""
-                ensure_cached_file(f"{HF_MODEL_BASE}/{name}", dst / name, expected_sha256=sha, fallback_urls=(f"{HF_MODEL_FALLBACK_BASE}/{name}",))
-        return dst
+                ensure_cached_file(f"{HF_MODEL_BASE}/{name}", default_dst / name, expected_sha256=sha, fallback_urls=(f"{HF_MODEL_FALLBACK_BASE}/{name}",))
+        return default_dst
 
-    if plan.model_kind == "polystrata":
-        fam_cache = cache_dir / "polystrata"
-        auto_dir = fam_cache / "inferyard-tiny-gemma4"
-        auto_gguf = auto_dir / POLYSTRATA_MODEL_FILENAME
+    if plan.model_kind == "polystrata" and default_dst is not None:
+        fam_cache, auto_dir, auto_gguf = cache_dir / "polystrata", default_dst.parent, default_dst
         if fam_cache.is_dir():
             for cfg in sorted(fam_cache.rglob("strata-*.json")):
                 if cfg.is_file():
@@ -372,18 +371,17 @@ def resolve_model_fixture(
             "or place a .gguf / MLX directory under --cache-dir/splash/)"
         )
 
-    if plan.model_kind == "ninfer":
-        auto_dst = cache_dir / "ninfer" / NINFER_MODEL_FILENAME
+    if plan.model_kind == "ninfer" and default_dst is not None:
         ninfer_cache = cache_dir / "ninfer"
         if ninfer_cache.is_dir():
             for nf in sorted(ninfer_cache.rglob("*.ninfer")):
-                if nf.is_file() and nf != auto_dst:
+                if nf.is_file() and nf != default_dst:
                     return nf
         for nf in sorted(cache_dir.rglob("*.ninfer")):
-            if nf.is_file() and nf != auto_dst:
+            if nf.is_file() and nf != default_dst:
                 return nf
-        with _model_cache_lock(f"ninfer:{auto_dst}"):
-            return ensure_cached_file(NINFER_MODEL_URL, auto_dst, expected_sha256=NINFER_MODEL_SHA256, fallback_urls=(NINFER_MODEL_FALLBACK_URL,))
+        with _model_cache_lock(f"ninfer:{default_dst}"):
+            return ensure_cached_file(NINFER_MODEL_URL, default_dst, expected_sha256=NINFER_MODEL_SHA256, fallback_urls=(NINFER_MODEL_FALLBACK_URL,))
 
     raise ValueError(f"unsupported model_kind: {plan.model_kind!r}")
 

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -37,6 +39,7 @@ from engine_gate.engines import (
     POLYSTRATA_MODEL_ID,
     POLYSTRATA_MODEL_SHA256,
     POLYSTRATA_TOKENIZER_FILES,
+    attested_model_id,
     plan_track_runs,
     resolve_model_fixture,
 )
@@ -139,6 +142,35 @@ class TestEnsureCachedFileSha256(unittest.TestCase):
             self.assertEqual(dest.read_bytes(), payload)
             self.assertEqual(seen[:3], ["https://primary.invalid/model.gguf"] * 3)
             self.assertEqual(seen[-1], "https://fallback.invalid/model.gguf")
+
+    def test_short_read_on_declared_content_length_retries_and_falls_back(self) -> None:
+        full_body = b'{"version":"1.0","vocab":24576}'
+        seen_hosts: list[str] = []
+
+        def fake_urlopen(req: urllib.request.Request, timeout: float = 300.0) -> http.client.HTTPResponse:
+            del timeout
+            seen_hosts.append(req.host)
+            body = full_body[:5] if req.host == "primary.invalid" else full_body
+            raw = f"HTTP/1.1 200 OK\r\nContent-Length: {len(full_body)}\r\n\r\n".encode() + body
+            client_sock, server_sock = socket.socketpair()
+            self.addCleanup(client_sock.close)
+            with server_sock:
+                server_sock.sendall(raw)
+            resp = http.client.HTTPResponse(client_sock)
+            resp.begin()
+            return resp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "tokenizer.json"
+            with patch.object(_util.urllib.request, "urlopen", side_effect=fake_urlopen), patch.object(_util.time, "sleep"):
+                got = ensure_cached_file(
+                    "https://primary.invalid/tokenizer.json",
+                    dest,
+                    fallback_urls=("https://fallback.invalid/tokenizer.json",),
+                )
+            self.assertEqual(got, dest)
+            self.assertEqual(dest.read_bytes(), full_body)
+            self.assertEqual(seen_hosts, ["primary.invalid"] * 3 + ["fallback.invalid"])
 
 
 class TestTinyModelFixtureResolution(unittest.TestCase):
@@ -325,6 +357,29 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             self.assertEqual(got, cache / "mlx" / "inferyard-tiny-qwen3-mlx-4bit")
             self.assertEqual(seen_sources, [MLX_MODEL_SOURCE, MLX_MODEL_FALLBACK_SOURCE])
             self.assertTrue(MLX_MODEL_SOURCE.startswith("https://modelscope.cn/EvoLocal/"))
+
+    def test_attested_model_id_distinguishes_auto_tiny_from_local_overrides(self) -> None:
+        mac_host = _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=4)
+        win_host = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        poly_plan = plan_track_runs(self.catalog, mac_host, tracks=("polystrata",))[0][0]
+        ninfer_plan = plan_track_runs(self.catalog, win_host, tracks=("ninfer",))[0][0]
+        gguf_plan = plan_track_runs(self.catalog, mac_host, tracks=("llama-cpp-upstream",))[0][0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            auto_poly = cache / "polystrata" / "inferyard-tiny-gemma4" / POLYSTRATA_MODEL_FILENAME
+            local_poly = cache / "polystrata" / "LFM2-8B-A1B.gguf"
+            auto_nf = cache / "ninfer" / NINFER_MODEL_FILENAME
+            local_nf = cache / "ninfer" / "custom.ninfer"
+            auto_gguf = cache / "gguf" / GGUF_MODEL_FILENAME
+            override_gguf = Path(tmp) / "my-private-model.gguf"
+
+            self.assertEqual(attested_model_id(poly_plan, auto_poly, cache), POLYSTRATA_MODEL_ID)
+            self.assertEqual(attested_model_id(poly_plan, local_poly, cache), "local-polystrata-fixture")
+            self.assertEqual(attested_model_id(ninfer_plan, auto_nf, cache), NINFER_MODEL_ID)
+            self.assertEqual(attested_model_id(ninfer_plan, local_nf, cache), "local-ninfer-fixture")
+            self.assertEqual(attested_model_id(gguf_plan, auto_gguf, cache), GGUF_MODEL_ID)
+            self.assertEqual(attested_model_id(gguf_plan, override_gguf, cache), "local-llama-cpp-fixture")
 
 
 if __name__ == "__main__":

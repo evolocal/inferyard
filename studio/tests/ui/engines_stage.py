@@ -90,10 +90,18 @@ def _download_file(url: str, dst: Path, *, fallback_urls: Sequence[str] = (), ex
             try:
                 digest = hashlib.sha256()
                 with urllib.request.urlopen(urllib.request.Request(candidate, headers={"User-Agent": "inferyard-ui-e2e/1.0"}), timeout=180) as resp, tmp.open("wb") as out:
+                    hdrs = getattr(resp, "headers", None)
+                    enc = (hdrs.get("Content-Encoding") or "").strip().lower() if hdrs is not None else ""
+                    cl = (hdrs.get("Content-Length") or "").strip() if hdrs is not None and enc in ("", "identity") else ""
+                    want_len = int(cl) if cl.isdigit() else None
+                    written = 0
                     while chunk := resp.read(1 << 20):
                         out.write(chunk)
+                        written += len(chunk)
                         if want_sha:
                             digest.update(chunk)
+                if want_len is not None and written != want_len:
+                    raise http.client.IncompleteRead(b"", want_len - written if written < want_len else None)
                 if want_sha and digest.hexdigest() != want_sha:
                     tmp.unlink(missing_ok=True)
                     raise ValueError(f"SHA256 mismatch for {dst.name}: expected {want_sha}, got {digest.hexdigest()}")

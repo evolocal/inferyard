@@ -41,6 +41,7 @@ from .diagnose import capture_failure_diagnostics, is_retryable_failure, redact_
 from .engines import (
     EnginePlan,
     LaunchSpec,
+    attested_model_id,
     build_launch_spec,
     build_prepare_command,
     resolve_model_fixture,
@@ -177,6 +178,7 @@ def _run_engine_contract_once(
     server_proc: subprocess.Popen[str] | None = None
     port: int | None = None
     tok_per_sec: float | None = None
+    attested_model = plan.model_id
     failure_reason = ""
     failed_stage = ""
     diagnosis_dict: dict[str, JsonData] | None = None
@@ -268,6 +270,8 @@ def _run_engine_contract_once(
                 if model_resolver is not None
                 else resolve_model_fixture(plan, cache_dir=options.cache_dir, inferyard_bin=options.inferyard_bin, env=iso_env)
             )
+            if model_resolver is None:
+                attested_model = attested_model_id(plan, model_path, options.cache_dir)
             stages.append(StageOutcome("prepare", STATUS_PASS, time.perf_counter() - t0, "prepared", prep_metrics))
         except _STAGE_ERRORS as exc:
             clean_msg = redact_text(str(exc))
@@ -457,7 +461,7 @@ def _run_engine_contract_once(
     overall_status = STATUS_PASS if passed_all else STATUS_FAIL
     attestation = Attestation(
         track=plan.track, family=plan.family, version=plan.version, target=plan.target, status=overall_status,
-        os=host.os, arch=host.arch, gpu=host.gpu_summary(), model=plan.model_id,
+        os=host.os, arch=host.arch, gpu=host.gpu_summary(), model=attested_model,
         artifact_sha256=catalog.build_verification_digest(plan.release, plan.build), tok_per_sec=tok_per_sec,
         elapsed_s=time.perf_counter() - total_started, tested_at=utc_now_iso(),
         runner=host.runner_name or "local", stages=stage_map,
