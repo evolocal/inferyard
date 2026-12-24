@@ -74,15 +74,18 @@ func sanitizeEvidenceCommand(argv []string) []string {
 	if len(argv) == 0 {
 		return nil
 	}
-	for _, a := range argv {
-		if evIsCredToken(a) {
-			return nil
-		}
-	}
 	out := make([]string, 0, min(len(argv), evMaxLaunchCommandTokens))
 	for i := 0; i < len(argv) && len(out) < evMaxLaunchCommandTokens; i++ {
 		tok := strings.TrimSpace(argv[i])
 		if tok == "" || len(tok) > evMaxLaunchTokenLen || evHasControlRunes(tok) {
+			continue
+		}
+		key, val, hasEq := strings.Cut(tok, "=")
+		lowKey := strings.ToLower(key)
+		if evIsCredToken(tok) {
+			if !hasEq && evIsCredFlag(key) && i+1 < len(argv) && !strings.HasPrefix(strings.TrimSpace(argv[i+1]), "-") {
+				i++
+			}
 			continue
 		}
 		if i == 0 {
@@ -96,9 +99,7 @@ func sanitizeEvidenceCommand(argv []string) []string {
 			}
 			continue
 		}
-		key, val, hasEq := strings.Cut(tok, "=")
-		lowKey := strings.ToLower(key)
-		if evDropLocalPathFlags[lowKey] || evIsPortOrHostFlag(key) {
+		if evIsDropLocalPathFlag(key) || evIsPortOrHostFlag(key) {
 			if !hasEq && i+1 < len(argv) {
 				i++
 			}
@@ -158,7 +159,7 @@ func sanitizeEvidenceStartupArgs(args []string) []string {
 		key, val, hasEq := strings.Cut(tok, "=")
 		lowKey := strings.ToLower(key)
 		if evIsCredToken(tok) {
-			if !hasEq && evCredFlags[lowKey] && i+1 < len(args) && !strings.HasPrefix(strings.TrimSpace(args[i+1]), "-") {
+			if !hasEq && evIsCredFlag(key) && i+1 < len(args) && !strings.HasPrefix(strings.TrimSpace(args[i+1]), "-") {
 				i++
 			}
 			continue
@@ -177,7 +178,7 @@ func sanitizeEvidenceStartupArgs(args []string) []string {
 			}
 			continue
 		}
-		if evDropLocalPathFlags[lowKey] || evIsPortOrHostFlag(key) || evModelPathFlags[lowKey] || evConfigPathFlags[lowKey] || evCtxFlags[lowKey] {
+		if evIsDropLocalPathFlag(key) || evIsPortOrHostFlag(key) || evModelPathFlags[lowKey] || evConfigPathFlags[lowKey] || evCtxFlags[lowKey] {
 			if !hasEq && i+1 < len(args) {
 				i++
 			}
@@ -468,16 +469,14 @@ func extractLooseStringSlice(raw any) []string {
 }
 
 func evIsPortOrHostFlag(key string) bool { return key == "-H" || evPortOrHostFlags[strings.ToLower(key)] }
-
-func evHasControlRunes(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
-}
-
+func evHasControlRunes(s string) bool    { return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) }
+func evNormFlag(key string) string       { return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(key)), "_", "-") }
+func evIsCredFlag(key string) bool       { return evCredFlagsNorm[evNormFlag(key)] }
+func evIsDropLocalPathFlag(key string) bool { return evDropLocalPathFlagsNorm[evNormFlag(key)] }
 func evIsServerPyToken(tok string) bool {
 	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(tok), `\`, "/"))
 	return norm == "serve/server.py" || strings.HasSuffix(norm, "/serve/server.py")
 }
-
 func evLooksLikeLocalPath(s string) bool {
 	t := strings.TrimSpace(s)
 	if t == "" || t == "<model>" || t == "<config>" {
@@ -491,8 +490,7 @@ func evLooksLikeLocalPath(s string) bool {
 	return slices.ContainsFunc(evModelFileExts, func(ext string) bool { return strings.HasSuffix(lower, ext) }) ||
 		strings.Contains(t, `\`) || strings.Count(t, "/") >= 2
 }
-
 func evIsCredToken(val string) bool {
 	key, eqVal, _ := strings.Cut(strings.ToLower(strings.TrimSpace(val)), "=")
-	return evCredFlags[key] || strings.HasPrefix(key, "sk-") || strings.HasPrefix(eqVal, "sk-") || config.HasEmbeddedURLCredentials(val)
+	return evIsCredFlag(key) || strings.HasPrefix(key, "sk-") || strings.HasPrefix(eqVal, "sk-") || config.HasEmbeddedURLCredentials(val)
 }

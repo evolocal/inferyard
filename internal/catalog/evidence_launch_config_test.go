@@ -313,6 +313,9 @@ func TestImportEvidenceStudioRunExtractsLaunchConfigAndRejectsDirtySchema(t *tes
 		"port_changed_arg":   map[string]any{"tuning": map[string]any{"source": "llama_cpp_auto", "changed_args": []string{"--port"}}},
 		"zero_base_tps":      map[string]any{"tuning": map[string]any{"source": "llama_cpp_auto", "base_tps": 0}},
 		"secret_env":         map[string]any{"env": map[string]string{"OPENAI_API_KEY": "abc"}},
+		"cred_cmd_flag":      map[string]any{"command": []string{"vllm", "serve", "<model>", "--hf_token", "tok"}},
+		"template_arg_flag":  map[string]any{"startup_args": []string{"--chat-template", "templates/local.jinja"}},
+		"jinja_path_arg":     map[string]any{"startup_args": []string{"templates/local.jinja"}},
 	} {
 		raw, _ := json.Marshal(map[string]any{
 			"catalog": catDoc,
@@ -326,5 +329,16 @@ func TestImportEvidenceStudioRunExtractsLaunchConfigAndRejectsDirtySchema(t *tes
 		if _, _, err := ParseBundle(raw); err == nil {
 			t.Errorf("ParseBundle(%s) succeeded, want validation error", name)
 		}
+	}
+
+	// Sanitizer strips underscore credential aliases and chat-template paths in both explicit and inputs paths.
+	san := sanitizeRawEvidenceLaunchConfig(map[string]any{
+		"command":      []string{"vllm", "serve", "<model>", "--hf_token", "SECRET_VAL", "--chat-template", "templates/local.jinja", "--enable-chunked-prefill"},
+		"startup_args": []string{"--hf_token", "SECRET_VAL", "--chat-template", "templates/local.jinja", "--enable-chunked-prefill"},
+	})
+	if san == nil ||
+		!slices.Equal(san.Command, []string{"vllm", "serve", "<model>", "--enable-chunked-prefill"}) ||
+		!slices.Equal(san.StartupArgs, []string{"--enable-chunked-prefill"}) {
+		t.Fatalf("credential/template sanitization leaked tokens: %+v", san)
 	}
 }

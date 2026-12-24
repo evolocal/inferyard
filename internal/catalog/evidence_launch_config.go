@@ -31,9 +31,9 @@ var (
 	evConfigPathFlags = map[string]bool{
 		"--config": true,
 	}
-	evDropLocalPathFlags = map[string]bool{
+	evDropLocalPathFlagsNorm = map[string]bool{
 		"--paged-ssd-cache-dir": true, "--base-path": true, "--log-file": true, "--mmproj": true, "--lora": true,
-		"--cache-dir": true, "--chat-template-file": true,
+		"--cache-dir": true, "--chat-template": true, "--chat-template-file": true,
 	}
 	evPortOrHostFlags = map[string]bool{
 		"--port": true, "-p": true, "--host": true,
@@ -48,20 +48,22 @@ var (
 	evThreadFlags = map[string]bool{
 		"--threads": true, "-t": true,
 	}
-	evCredFlags = map[string]bool{
-		"--api-key": true, "--api_key": true, "--api-key-file": true, "-k": true,
-		"--password": true, "--token": true, "--auth-token": true, "--bearer-token": true, "-hft": true, "--hf-token": true,
+	evCredFlagsNorm = map[string]bool{
+		"--api-key": true, "--api-key-file": true, "-k": true,
+		"--password": true, "--passwd": true, "--secret": true,
+		"--token": true, "--auth-token": true, "--access-token": true, "--bearer-token": true,
+		"-hft": true, "--hf-token": true, "--openai-api-key": true, "--client-secret": true,
 	}
 	evStrataDropPathFlags = map[string]bool{
 		"--pack": true, "--native": true, "--native-dense-gguf": true, "--ple-gguf": true, "--embd-gguf": true,
 		"--expert-profile": true, "--loop-adapter": true, "--draft-model": true, "--mmproj": true, "--model": true,
-		"--log": true, "--log-file": true,
+		"--log": true, "--log-file": true, "--chat-template": true, "--chat-template-file": true,
 	}
 	evStrataDropMetaFlags = map[string]bool{
 		"--max-context": true, "--max-ctx": true, "--engine": true, "--config": true,
 		"--host": true, "--port": true, "-p": true,
 	}
-	evModelFileExts = []string{".gguf", ".strata", ".safetensors", ".bin", ".mlx"}
+	evModelFileExts = []string{".gguf", ".strata", ".safetensors", ".bin", ".mlx", ".jinja", ".jinja2", ".j2"}
 	evValidSources  = map[string]bool{
 		"strata_auto": true, "splash_auto": true, "llama_cpp_auto": true,
 		"mlx_lm_auto": true, "vllm_auto": true, "inferyard_sweep": true, "manual": true,
@@ -71,6 +73,8 @@ var (
 )
 
 func validateEvidenceLaunchConfigSemantics(prefix string, lc map[string]any, errs *errList) {
+	validateEvidenceLaunchTokens(prefix, "command", lc["command"], errs)
+	validateEvidenceLaunchTokens(prefix, "startup_args", lc["startup_args"], errs)
 	if env := asMap(lc["env"]); len(env) > 0 {
 		for _, k := range slices.Sorted(maps.Keys(env)) {
 			errs.checkf(config.IsSecretTuningKey(k), "%s.env.%s: secret or blocked env key not allowed", prefix, k)
@@ -99,6 +103,21 @@ func validateEvidenceLaunchConfigSemantics(prefix string, lc map[string]any, err
 		}
 		for idx, item := range items {
 			errs.checkf(!spec.valid(item), "%s.tuning.%s[%d]: disallowed identifier %q", prefix, spec.key, idx, item)
+		}
+	}
+}
+
+func validateEvidenceLaunchTokens(prefix, field string, raw any, errs *errList) {
+	items, ok := toStringSlice(raw)
+	if !ok {
+		return
+	}
+	for idx, tok := range items {
+		key, val, hasEq := strings.Cut(strings.TrimSpace(tok), "=")
+		errs.checkf(evIsCredToken(tok), "%s.%s[%d]: credential token not allowed", prefix, field, idx)
+		errs.checkf(evIsDropLocalPathFlag(key) || evIsPortOrHostFlag(key), "%s.%s[%d]: disallowed flag %q", prefix, field, idx, key)
+		if !(field == "command" && idx == 0) && !evIsServerPyToken(tok) {
+			errs.checkf(evLooksLikeLocalPath(tok) || (hasEq && evLooksLikeLocalPath(val)), "%s.%s[%d]: local path not allowed", prefix, field, idx)
 		}
 	}
 }
@@ -165,7 +184,7 @@ func buildCLIEvidenceLaunchConfig(
 		}
 		switch {
 		case evIsCredToken(tok):
-			if !hasEq && evCredFlags[lowKey] {
+			if !hasEq && evIsCredFlag(key) {
 				_, _ = nextVal()
 			}
 		case evCtxFlags[lowKey]:
@@ -198,7 +217,7 @@ func buildCLIEvidenceLaunchConfig(
 					extra = append(extra, tok, next)
 				}
 			}
-		case evModelPathFlags[lowKey], evConfigPathFlags[lowKey], evIsPortOrHostFlag(key), evDropLocalPathFlags[lowKey]:
+		case evModelPathFlags[lowKey], evConfigPathFlags[lowKey], evIsPortOrHostFlag(key), evIsDropLocalPathFlag(key):
 			if !hasEq && i+1 < len(source) {
 				i++
 			}
@@ -257,7 +276,7 @@ func buildRuntimeEvidenceLaunchConfig(
 		}
 		switch {
 		case evIsCredToken(tok):
-			if !hasEq && evCredFlags[lowKey] {
+			if !hasEq && evIsCredFlag(key) {
 				_, _ = nextVal()
 			}
 		case evConfigPathFlags[lowKey]:
@@ -272,7 +291,7 @@ func buildRuntimeEvidenceLaunchConfig(
 					parsedCtx = &n
 				}
 			}
-		case evIsPortOrHostFlag(key), evModelPathFlags[lowKey], evDropLocalPathFlags[lowKey]:
+		case evIsPortOrHostFlag(key), evModelPathFlags[lowKey], evIsDropLocalPathFlag(key):
 			_, _ = nextVal()
 		default:
 			if !evLooksLikeLocalPath(tok) {
@@ -397,7 +416,7 @@ func filterEvidenceStrataArgs(args []string) []string {
 			}
 			continue
 		}
-		if evStrataDropPathFlags[lowKey] || evStrataDropMetaFlags[lowKey] || key == "-H" {
+		if evStrataDropPathFlags[lowKey] || evStrataDropMetaFlags[lowKey] || evIsDropLocalPathFlag(key) || key == "-H" {
 			if !hasEq && i+1 < len(args) {
 				i++
 			}
