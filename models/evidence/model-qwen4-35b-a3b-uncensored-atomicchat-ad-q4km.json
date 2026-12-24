@@ -57,7 +57,6 @@
           "--jinja",
           "--alias",
           "Qwen4-35B-A3B-Uncensored",
-          "-md",
           "--spec-type",
           "draft-mtp",
           "--spec-draft-n-max",
@@ -70,7 +69,6 @@
           "--jinja",
           "--alias",
           "Qwen4-35B-A3B-Uncensored",
-          "-md",
           "--spec-type",
           "draft-mtp",
           "--spec-draft-n-max",
@@ -229,7 +227,6 @@
           "--served-model-name",
           "Qwen4-35B-A3B-Uncensored",
           "--announce-served-name",
-          "--serve-record",
           "--kv-format=bf16",
           "--verify-rows=all"
         ],
@@ -238,7 +235,6 @@
           "--served-model-name",
           "Qwen4-35B-A3B-Uncensored",
           "--announce-served-name",
-          "--serve-record",
           "--kv-format=bf16",
           "--verify-rows=all"
         ]

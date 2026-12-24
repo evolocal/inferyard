@@ -148,7 +148,6 @@
           "--served-model-name",
           "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata",
           "--announce-served-name",
-          "--serve-record",
           "--kv-format=bf16",
           "--verify-rows=all"
         ],
@@ -157,7 +156,6 @@
           "--served-model-name",
           "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata",
           "--announce-served-name",
-          "--serve-record",
           "--kv-format=bf16",
           "--verify-rows=all"
         ]

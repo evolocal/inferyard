@@ -331,10 +331,10 @@ func TestImportEvidenceStudioRunExtractsLaunchConfigAndRejectsDirtySchema(t *tes
 		}
 	}
 
-	// Sanitizer strips underscore credential aliases and chat-template paths in both explicit and inputs paths.
+	// Sanitizer strips underscore credential aliases, chat-template paths, and companion local-path flags without leaving dangling tokens.
 	san := sanitizeRawEvidenceLaunchConfig(map[string]any{
-		"command":      []string{"vllm", "serve", "<model>", "--hf_token", "SECRET_VAL", "--chat-template", "templates/local.jinja", "--enable-chunked-prefill"},
-		"startup_args": []string{"--hf_token", "SECRET_VAL", "--chat-template", "templates/local.jinja", "--enable-chunked-prefill"},
+		"command":      []string{"vllm", "serve", "<model>", "--hf_token", "SECRET_VAL", "--chat-template", "templates/local.jinja", "--serve-record", "/tmp/serve.json", "-md", "/tmp/draft.gguf", "--ple", "/tmp/ple.gguf", "--enable-chunked-prefill"},
+		"startup_args": []string{"--hf_token", "SECRET_VAL", "--chat-template", "templates/local.jinja", "--serve-record", "/tmp/serve.json", "-md", "/tmp/draft.gguf", "--ple", "/tmp/ple.gguf", "--enable-chunked-prefill"},
 	})
 	if san == nil ||
 		!slices.Equal(san.Command, []string{"vllm", "serve", "<model>", "--enable-chunked-prefill"}) ||

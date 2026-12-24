@@ -172,7 +172,6 @@
           "--served-model-name",
           "Qwen4-35B-A3B",
           "--announce-served-name",
-          "--serve-record",
           "--kv-format=bf16",
           "--verify-rows=all"
         ],
@@ -181,7 +180,6 @@
           "--served-model-name",
           "Qwen4-35B-A3B",
           "--announce-served-name",
-          "--serve-record",
           "--kv-format=bf16",
           "--verify-rows=all"
         ]

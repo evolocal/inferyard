@@ -27,8 +27,7 @@
           "--alias",
           "Merged_Bf16",
           "-fa",
-          "on",
-          "--ple"
+          "on"
         ],
         "context_size": 32768,
         "gpu_layers": 99,
@@ -38,8 +37,7 @@
           "--alias",
           "Merged_Bf16",
           "-fa",
-          "on",
-          "--ple"
+          "on"
         ]
       },
       "measured_at": "2026-12-16T11:45:33.369323+00:00",
@@ -97,8 +95,7 @@
           "--alias",
           "Merged_Bf16",
           "-fa",
-          "on",
-          "--ple"
+          "on"
         ],
         "startup_args": [
           "--metrics",
@@ -106,8 +103,7 @@
           "--alias",
           "Merged_Bf16",
           "-fa",
-          "on",
-          "--ple"
+          "on"
         ],
         "context_size": 32768,
         "gpu_layers": 99

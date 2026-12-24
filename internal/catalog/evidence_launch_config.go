@@ -34,6 +34,7 @@ var (
 	evDropLocalPathFlagsNorm = map[string]bool{
 		"--paged-ssd-cache-dir": true, "--base-path": true, "--log-file": true, "--mmproj": true, "--lora": true,
 		"--cache-dir": true, "--chat-template": true, "--chat-template-file": true,
+		"--serve-record": true, "-md": true, "--model-draft": true, "--draft-model": true, "--ple": true, "--ple-gguf": true,
 	}
 	evPortOrHostFlags = map[string]bool{
 		"--port": true, "-p": true, "--host": true,
