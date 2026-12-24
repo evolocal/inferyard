@@ -160,7 +160,7 @@ func (s *viewState) restoreOrDefaultModelsTab() {
 func (s *viewState) openInstalledModel(m core.ModelAsset) {
 	s.browseInstalledModels("all", "")
 	if key := installedModelKey(m); key != "|" {
-		s.installedFocusModel = key
+		s.installedFocusModel, s.installedFocusScroll = key, true
 	}
 }
 
@@ -168,7 +168,7 @@ func (s *viewState) openInstalledModelForTask(t core.DownloadTask) {
 	m, ok := s.matchRegisteredModelForTask(t)
 	s.browseInstalledModels("all", "")
 	if ok {
-		s.installedFocusModel = installedModelKey(m)
+		s.installedFocusModel, s.installedFocusScroll = installedModelKey(m), true
 		return
 	}
 	if s.service != nil {
@@ -394,7 +394,7 @@ func (s *viewState) launchModelWithBudgetFallback(m core.ModelAsset, engineName 
 		return
 	}
 	if s.isModelEngineServiceRunning(nm, eng) {
-		s.installedFocusModel = ""
+		s.installedFocusModel, s.installedFocusScroll = "", false
 		s.navigateTo("services", "")
 		return
 	}
@@ -409,7 +409,7 @@ func (s *viewState) launchModelWithBudgetFallback(m core.ModelAsset, engineName 
 		s.openServiceParamsDrawerForModelEngine(m, eng)
 		return
 	}
-	s.installedFocusModel = ""
+	s.installedFocusModel, s.installedFocusScroll = "", false
 	s.launchOrRestartService(req, "")
 }
 

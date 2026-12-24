@@ -310,7 +310,6 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 	t := design.TokensOf()
 	keyCol("library-installed-models", t.Space.Rel.Group, func() {
 		s.modelLibrary.normalizeInstalledEngineFilter()
-		s.modelLibrary.syncInstalledQuery()
 		if s.modelLibrary.installedEngineName != "" {
 			if _, matched := s.resolveFilterEngines(s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName); !matched {
 				s.modelLibrary.installedEngineName = ""
@@ -370,7 +369,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 					return
 				}
 				name, clearAll := cmp.Or(s.modelLibrary.installedEngineName, engineFamilyTitle(filter, filter)), s.withNotify(func() {
-					s.modelLibrary.installedQuery, s.modelLibrary.installedLastQuery, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter = "", "", "all", "", installedSourceAll
+					s.modelLibrary.installedQuery, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter = "", "all", "", installedSourceAll
 				})
 				emptyTitle := pick(filter != "all", trf("models.installed.engine.no_matches", "name", name), tr("models.source.no_matches"))
 				emptyGuideCard(emptyGuideOptions{
@@ -379,7 +378,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 						hWrapCenter(t.Space.Rel.Tight, func() {
 							emitIf(hasQuery, func() {
 								ghostButton(tr("models.search.clear")).OnClick(s.withNotify(func() {
-									s.modelLibrary.installedQuery, s.modelLibrary.installedLastQuery = "", ""
+									s.modelLibrary.installedQuery = ""
 								}))
 							})
 							ghostButton(tr("models.installed.show_all")).OnClick(clearAll)

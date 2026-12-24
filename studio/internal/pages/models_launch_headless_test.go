@@ -367,24 +367,30 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		settleFrames(ttNode)
 		t2Assert(t, sNode.modelsTab == modelsTabInstalled, "first switch to remote node with models must land on Installed, got %d", sNode.modelsTab)
 
-		// 4. Installed tab tiles all models without pagination; the focused 8th model stays highlighted in place.
+		// 4. Installed tab tiles all models without pagination; focusing the 16th model scrolls it into the 900px viewport once without hijacking subsequent manual scroll.
 		var ms []core.ModelAsset
-		for i := 0; i < 8; i++ {
-			n := fmt.Sprintf("Demo-%d-Q4.gguf", i)
+		for i := 0; i < 16; i++ {
+			n := fmt.Sprintf("Demo-%02d-Q4.gguf", i)
 			ms = append(ms, core.ModelAsset{Name: n, Format: "gguf", Path: "/models/" + n, Available: true, SizeBytes: ptr(int64(2 << 30))})
 		}
+		target := ms[len(ms)-1]
 		sPage := newLOCA24TestState("overview", nil, ms, testAppleSiliconSnapshot)
-		sPage.downloads = []core.DownloadTask{{TaskId: "d-page", State: "done", Kind: "model", OutName: ms[7].Name}}
-		ttPage := renderThemed(sPage.view, 1280, 3000)
+		sPage.downloads = []core.DownloadTask{{TaskId: "d-page", State: "done", Kind: "model", OutName: target.Name}}
+		ttPage := renderThemed(sPage.view, 1280, 900)
 		defer ttPage.Close()
 		overlayClickSettle(t, ttPage, tr("downloads.action.view_installed"))
-		for _, m := range ms {
-			requireTexts(t, ttPage, m.Name)
-		}
-		t2Assert(t, sPage.installedFocusModel == installedModelKey(ms[7]), "focused model should stay highlighted on installed tab")
+		t2Assert(t, sPage.installedFocusModel == installedModelKey(target), "focused model should stay highlighted on installed tab")
+		t2Assert(t, !sPage.installedFocusScroll, "one-shot focus scroll must be consumed after mount")
+		tb := requireRole(t, ttPage, ui.RoleGroup, target.Name).Bounds
+		t2Assert(t, tb.H > 0 && tb.Y >= 0 && tb.Y+tb.H <= 900, "focused model must scroll into 900px viewport, got %+v", tb)
 		if _, ok := ttPage.AccessNamed(tr("models.pagination.prev") + " · " + tr("models.section.installed_models")); ok {
 			t.Fatalf("installed tab must not render pagination")
 		}
+		// Manual scroll back to top must stick across subsequent frames while highlight remains.
+		ttPage.Scroll(ui.Point{X: 760, Y: 500}, 0, -2000)
+		settleFrames(ttPage)
+		fb := requireRole(t, ttPage, ui.RoleGroup, ms[0].Name).Bounds
+		t2Assert(t, fb.H > 0 && fb.Y >= 0 && fb.Y < 450, "manual scroll back to top must not be hijacked, first card bounds=%+v", fb)
 	})
 
 	t.Run("installed_card_engine_scoped_remote_and_checking_chat", func(t *testing.T) {

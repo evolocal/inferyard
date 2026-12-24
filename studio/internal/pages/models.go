@@ -83,7 +83,7 @@ type (
 		compareOpen                                                                                           bool
 		recommendedPage, catalogPage                                                                          int
 		suggestedDirsGen                                                                                      int
-		installedQuery, installedLastQuery, installedEngineFilter, installedEngineName, installedSourceFilter string
+		installedQuery, installedEngineFilter, installedEngineName, installedSourceFilter string
 		catalogQuery, catalogLastQuery                                                                        string
 	}
 	paginatedGridHeightState struct {
@@ -861,7 +861,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 		wURL, wOK, _ := serviceWebUIInfo(svc)
 		sub = modelStandaloneSubrow{rowState: rs, svc: svc, endpoint: ep, logPath: lp, webURL: pick(rs != "failed" && web && mdlActStates[rs], wURL, ""), webOK: rs != "failed" && web && mdlActStates[rs] && wOK, hasLastErr: rs == "failed" && le != nil, apiErr: ae, errSummary: mdlCond(ae != nil, func() string { return apiErrorSummary(ae) })}
 	}
-	installedModelCardShell(cardKey, title, sel, func() {
+	card := installedModelCardShell(cardKey, title, sel, func() {
 		ih, bs := pick(isRem, title, title+" "+s.modelIconHint(m.Name)), pick(isRem, pick(remRun, "running", ""), sub.rowState)
 		// 1. Identity block (tight 8px Gestalt grouping: top title row + single quiet spec line)
 		mdlFillCol(g.Tight, func() {
@@ -897,6 +897,10 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 				s.installedModelCardActions(isRem, node, m, title, engines, homepages, sub, runSvc, remRun, pending)
 			}).Style(sy.MinHeight(t.Control.MD))
 		}, wFill, mdlGrow1, mdlJustEnd).Key("installed-card-footer-" + cardKey)
+	})
+	mdlWhen(s.installedFocusScroll && s.installedFocusModel == mk, func() {
+		card.ScrollIntoView(ui.ScrollIntoViewOptions{})
+		s.installedFocusScroll = false
 	})
 }
 func (s *viewState) installedModelMoreItemsUnified(isRem bool, node core.NodeSnapshot, m mdlModel, title string, engines modelEngineChoices, homepages []modelHomepageLink, sub modelStandaloneSubrow, pending *pendingAssetDelete) (items []moreMenuItem) {
@@ -1035,9 +1039,6 @@ func (st *modelLibraryUIState) normalizeInstalledEngineFilter() string {
 		mdlWhen(st.installedEngineFilter == "all", func() { st.installedEngineName = "" })
 		return st.installedEngineFilter
 	}))
-}
-func (st *modelLibraryUIState) syncInstalledQuery() {
-	mdlWhen(st.installedQuery != st.installedLastQuery, func() { st.installedLastQuery = st.installedQuery })
 }
 func modelCardPageSize(cols int) int { return pick(cols >= 3, 6, 4) }
 func paginateModelSlice[T any](items []T, page *int, pageSize int) ([]T, int, int) {

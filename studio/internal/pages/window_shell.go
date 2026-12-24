@@ -212,7 +212,7 @@ func (s *viewState) navigateToNow(page, detail string) {
 	resolved := s.resolvePageRedirect(page)
 	emitIf(resolved != "reports" && s.openedReport != nil, func() { s.openedReport.releaseSVGStage() })
 	emitIf(resolved != "leaderboard", s.releasePelicanSVGStage)
-	emitIf(resolved != "models", func() { s.clearModelsReturn(); s.installedFocusModel = "" })
+	emitIf(resolved != "models", func() { s.clearModelsReturn(); s.installedFocusModel, s.installedFocusScroll = "", false })
 	emitIf(resolved == "models", s.ensureDefaultModelsTab)
 	s.pendingDestructive, s.pendingModelDownload, s.selected, s.detailID, s.promptPage = destructiveRequest{}, nil, resolved, detail, resolved
 	s.recordFeedbackEventForNode(s.requestedNodeID(), "nav", resolved)
@@ -279,7 +279,7 @@ func (s *viewState) resetActivePage(resolved string) {
 		return
 	case "models":
 		s.clearModelsReturn()
-		s.installedFocusModel = ""
+		s.installedFocusModel, s.installedFocusScroll = "", false
 		s.ensureDefaultModelsTab()
 		s.resetInferenceAssetPage()
 	case "overview", "engines":
@@ -514,7 +514,7 @@ func (s *viewState) resetWorkspace() {
 	s.reportChoices.Clear()
 	s.reportDialogOpen, s.reportDiscardConfirm, s.resumeDiscardConfirm, s.settingsLeaveConfirm, s.pendingNavAction = false, false, false, false, nil
 	s.clearModelsReturn()
-	s.installedFocusModel = ""
+	s.installedFocusModel, s.installedFocusScroll = "", false
 	s.benchmarksTab, s.reportsTab, s.settingsTab = benchmarksTabTasks, reportsTabList, settingsTabGeneral
 	s.restoreOrDefaultModelsTab()
 	s.historyQuery, s.historyStatusFilter, s.historyDetailPath = "", "", ""

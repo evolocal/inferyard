@@ -228,11 +228,11 @@ func (s *viewState) catalogEngineFilterActive() bool {
 func (s *viewState) resetModelSearch() {
 	st, ml := s.ensureModelCatalogUI(), &s.modelLibrary
 	st.curationFilter, st.intentFilter, st.engineFilter, st.engineName, st.onlyCompatible, st.batchPlanOpen, st.drawerOpen = "all", "all", "all", "", false, false, false
-	ml.catalogQuery, ml.catalogLastQuery, ml.catalogPage, ml.installedEngineFilter, ml.installedEngineName, ml.installedSourceFilter, ml.installedQuery, ml.installedLastQuery = "", "", 0, "all", "", installedSourceAll, "", ""
+	ml.catalogQuery, ml.catalogLastQuery, ml.catalogPage, ml.installedEngineFilter, ml.installedEngineName, ml.installedSourceFilter, ml.installedQuery = "", "", 0, "all", "", installedSourceAll, ""
 }
 func (s *viewState) browseModelsTab(dl bool, fam, eng string) {
 	mdlDo(s.clearModelsReturn, s.resetInferenceAssetPage, s.resetModelSearch)()
-	s.installedFocusModel = ""
+	s.installedFocusModel, s.installedFocusScroll = "", false
 	fam = normalizeCatalogEngineFamily(fam)
 	mdlWhen(fam == "", func() { fam, eng = "all", "" })
 	c, l := &s.modelCatalog, &s.modelLibrary
