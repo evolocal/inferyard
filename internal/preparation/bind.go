@@ -375,6 +375,10 @@ func bindLocalServiceDoc(ctx context.Context, cfg map[string]any, opts BindServi
 	if info.IsDir() {
 		mbSource = "verified_startup_directory_identity"
 	}
+	workerRows, err := bindObserveWorkersFn(opts.PID)
+	if err != nil {
+		return nil, bindMapLocalServiceErr(err)
+	}
 	snapAfter, err := bindInspectLiveFn(opts.PID)
 	if err != nil {
 		return nil, bindMapLocalServiceErr(err)
@@ -385,10 +389,6 @@ func bindLocalServiceDoc(ctx context.Context, cfg map[string]any, opts BindServi
 	if snapAfter.PID != snapBefore.PID || snapAfter.SameUser != snapBefore.SameUser ||
 		snapAfter.Executable != snapBefore.Executable || snapAfter.CWD != snapBefore.CWD || !slices.Equal(snapAfter.Argv, snapBefore.Argv) {
 		return nil, &evidence.PreflightError{Code: "local_engine_service_changed"}
-	}
-	workerRows, err := bindObserveWorkersFn(opts.PID)
-	if err != nil {
-		return nil, bindMapLocalServiceErr(err)
 	}
 	workersAny := make([]any, len(workerRows))
 	for i, row := range workerRows {
