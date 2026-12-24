@@ -22,19 +22,24 @@ ALL_UPGRADABLE_ENGINES: tuple[str, ...] = ("llama-cpp", "mlx-lm", "vllm", "polys
 LIGHTWEIGHT_ENGINES: tuple[str, ...] = ("llama-cpp", "mlx-lm", "vllm")
 LLAMA_BASE_URL = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/llama-prism-b10743-adfffbe-bin-macos-arm64.tar.gz"
 LLAMA_BASE_SHA256 = "596d257973080ca5011a4be50477c5f93ed1d231fcccfc2afb44bb573bb9629a"
-GGUF_MODEL_FILE = "SmolLM2-135M-Instruct-Q4_K_M.gguf"
-GGUF_MODEL_URL = f"https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/blob/9e6855bc4be717fca1ef21360a1db4b29d5c559a/{GGUF_MODEL_FILE}"
+GGUF_MODEL_FILE = "inferyard-tiny-qwen3-q4km.gguf"
+GGUF_MODEL_DIR = "tiny-qwen3-gguf"
+GGUF_MODEL_URL = f"https://huggingface.co/evolocal/inferyard-tiny-qwen3-GGUF/blob/00771731a8aecf5918cc079ce861d78cb0856396/{GGUF_MODEL_FILE}"
 MLX_BASE_VERSION = "0.31.1"
-MLX_MODEL_URL = "https://huggingface.co/mlx-community/SmolLM2-135M-Instruct-8bit/tree/0f0d9b8218915bc34d401e1a340b8c049d300d5e"
-MLX_MODEL_NAME = "smollm2-mlx"
+MLX_MODEL_URL = "https://huggingface.co/evolocal/inferyard-tiny-qwen3-MLX-4bit/tree/13cd2a1932e1255d341b12e98ac5f963e72d33d2"
+MLX_MODEL_NAME = "tiny-qwen3-mlx"
 VLLM_BASE_VERSION = "0.31.0"
 VLLM_BASE_WHEELS: tuple[str, ...] = (
     "https://github.com/vllm-project/vllm/releases/download/v0.31.0/vllm-0.31.0%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl",
     "https://github.com/vllm-project/vllm-metal/releases/download/v0.31.0/vllm_metal-0.31.0-cp312-cp312-macosx_15_0_arm64.whl",
 )
-HF_MODEL_BASE = "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/12fd25f77366fa6b3b4b768ec3050bf629380bac"
-HF_MODEL_NAME = "smollm2-hf"
-HF_MODEL_FILES = ("config.json", "generation_config.json", "model.safetensors", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json")
+HF_MODEL_BASE = "https://huggingface.co/evolocal/inferyard-tiny-qwen3/resolve/5f345220ad570d036f727c6fe832b6e45908cd36"
+HF_MODEL_NAME = "tiny-qwen3-hf"
+HF_MODEL_FILES = (
+    "added_tokens.json", "config.json", "generation_config.json", "merges.txt",
+    "model.safetensors", "special_tokens_map.json", "tokenizer.json",
+    "tokenizer_config.json", "vocab.json",
+)
 POLYSTRATA_DOWNGRADED_VERSION = "v0.2.20-poly.4"
 
 
@@ -152,9 +157,9 @@ def stage_engines_environment(
         if not any(eng_dir.rglob("llama-server")):
             shutil.rmtree(eng_dir, ignore_errors=True); eng_dir.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run([str(cli), "engine", "prepare", "--source", LLAMA_BASE_URL, "--expected-sha256", LLAMA_BASE_SHA256, "--out", str(eng_dir)], env=cli_env, check=True)
-        gguf_dir = _ensure_cli_model(cache_dir / "models/smollm2-gguf", cache_dir / f"models/smollm2-gguf/{GGUF_MODEL_FILE}", cli, cli_env, "gguf", GGUF_MODEL_URL)
+        gguf_dir = _ensure_cli_model(cache_dir / f"models/{GGUF_MODEL_DIR}", cache_dir / f"models/{GGUF_MODEL_DIR}/{GGUF_MODEL_FILE}", cli, cli_env, "gguf", GGUF_MODEL_URL)
         clone_tree_cow(eng_dir, workspace / "engines/llama-prism-b10743")
-        clone_tree_cow(gguf_dir, workspace / "models/smollm2-gguf")
+        clone_tree_cow(gguf_dir, workspace / f"models/{GGUF_MODEL_DIR}")
     if "mlx-lm" in engines:
         mlx_venv = _ensure_cached_venv(cache_dir / "engines/mlx-lm-base", "mlx_lm", (f"mlx-lm=={MLX_BASE_VERSION}",))
         mlx_mod = _ensure_cli_model(cache_dir / f"models/{MLX_MODEL_NAME}", cache_dir / f"models/{MLX_MODEL_NAME}/config.json", cli, cli_env, "directory", MLX_MODEL_URL)

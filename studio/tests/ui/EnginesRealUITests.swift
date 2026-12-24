@@ -26,13 +26,13 @@ final class EnginesRealUITests: StudioUITestCase {
         selectTab("已安装", timeout: 15)
         expectText("已安装的模型", timeout: 25)
         if enabled.contains("llama-cpp") {
-            expectInstalledModelCard(title: "SmolLM2-135M-Instruct-Q4_K_M.gguf", format: "GGUF", timeout: 20)
+            expectInstalledModelCard(title: "inferyard-tiny-qwen3-q4km.gguf", format: "GGUF", timeout: 20)
         }
         if enabled.contains("mlx-lm") {
-            expectInstalledModelCard(title: "smollm2-mlx", format: "目录模型", timeout: 20)
+            expectInstalledModelCard(title: "tiny-qwen3-mlx", format: "目录模型", timeout: 20)
         }
         if enabled.contains("vllm") {
-            expectInstalledModelCard(title: "smollm2-hf", format: "目录模型", timeout: 20)
+            expectInstalledModelCard(title: "tiny-qwen3-hf", format: "目录模型", timeout: 20)
         }
         if enabled.contains("polystrata") && !polystrataModel.isEmpty {
             expectInstalledModelCard(title: polystrataModel, format: "PolyStrata 模型包", timeout: 20)
@@ -54,9 +54,9 @@ final class EnginesRealUITests: StudioUITestCase {
         // llama-cpp is the benchmark engine on Metal-less VM runners, where the single
         // pelican case can decode the full ~8k-token budget in ~720s on 3 vCPUs.
         let targets: [(family: String, engineName: String, prefix: String, modelOption: String, upgradeTimeout: TimeInterval, startTimeout: TimeInterval, benchTimeout: TimeInterval)] = [
-            ("llama-cpp", "llama.cpp · PrismML · b10743", "llama.cpp · PrismML · ", "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", 300, 120, 1200),
-            ("mlx-lm", "mlx-lm · 0.31.1", "mlx-lm · ", "smollm2-mlx · 目录模型", 300, 180, 720),
-            ("vllm", "vLLM · 0.31.0+cpu", "vLLM · ", "smollm2-hf · 目录模型", 600, 240, 720),
+            ("llama-cpp", "llama.cpp · PrismML · b10743", "llama.cpp · PrismML · ", "inferyard-tiny-qwen3-q4km.gguf · GGUF", 300, 120, 1200),
+            ("mlx-lm", "mlx-lm · 0.31.1", "mlx-lm · ", "tiny-qwen3-mlx · 目录模型", 300, 180, 720),
+            ("vllm", "vLLM · 0.31.0+cpu", "vLLM · ", "tiny-qwen3-hf · 目录模型", 600, 240, 720),
             ("polystrata", "PolyStrata · v0.2.20-poly.4", "PolyStrata · ", "\(polystrataModel) · PolyStrata", 900, 360, 1200),
         ]
         for target in targets where enabled.contains(target.family) {

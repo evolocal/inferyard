@@ -135,11 +135,11 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-engine-gate-
 
-      - name: Cache SmolLM2-135M GGUF test model
+      - name: Cache inferyard-tiny-qwen3 GGUF test model
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: /tmp/inferyard-gate-cache/gguf
-          key: engine-gate-gguf-smollm2-135m-q4km-v1
+          key: engine-gate-gguf-tiny-qwen3-q4km-v1
 
       - name: Discover upstream candidates (optional dispatch)
         if: github.event_name == 'workflow_dispatch' && inputs.run_discover == true

@@ -1,0 +1,248 @@
+"""Offline unit tests for tiny E2E model fixture resolution and SHA256 verification."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import sys
+import tempfile
+import unittest
+import urllib.request
+from pathlib import Path
+from types import TracebackType
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from engine_gate import _util, engines
+from engine_gate._util import DEFAULT_MANIFEST_PATH, ensure_cached_file
+from engine_gate.engines import (
+    GGUF_MODEL_FILENAME,
+    GGUF_MODEL_ID,
+    GGUF_MODEL_SHA256,
+    HF_MODEL_FILES,
+    HF_MODEL_ID,
+    HF_MODEL_WEIGHTS_SHA256,
+    MLX_MODEL_ID,
+    NINFER_MODEL_FILENAME,
+    NINFER_MODEL_ID,
+    NINFER_MODEL_SHA256,
+    POLYSTRATA_MODEL_FILENAME,
+    POLYSTRATA_MODEL_ID,
+    POLYSTRATA_MODEL_SHA256,
+    POLYSTRATA_TOKENIZER_FILES,
+    plan_track_runs,
+    resolve_model_fixture,
+)
+from engine_gate.manifest import load_catalog
+from engine_gate.models import HostCapabilities
+
+
+class _FakeHTTPResponse(io.BytesIO):
+    def __enter__(self) -> _FakeHTTPResponse:
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+
+def _host(
+    os_name: str,
+    arch: str,
+    *,
+    metal: bool = False,
+    cuda: bool = False,
+    gpu: str = "",
+    vram: int = 0,
+    rtx: str = "",
+    macos_version: str = "",
+    apple_silicon_gen: int = 0,
+) -> HostCapabilities:
+    return HostCapabilities(
+        os_name, arch, f"{os_name}/{arch}", metal, cuda, gpu, vram, rtx, None, "test-runner",
+        macos_version, apple_silicon_gen,
+    )
+
+
+class TestEnsureCachedFileSha256(unittest.TestCase):
+    def test_download_verifies_sha256_reuses_valid_cache_and_repairs_corrupt_cache(self) -> None:
+        payload = b"inferyard-tiny-model-bytes"
+        good_sha = hashlib.sha256(payload).hexdigest()
+        bad_sha = "0" * 64
+        calls: list[str] = []
+
+        def fake_urlopen(req: urllib.request.Request, timeout: float = 300.0) -> _FakeHTTPResponse:
+            del timeout
+            calls.append(req.full_url)
+            return _FakeHTTPResponse(payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "model.gguf"
+            with patch.object(_util.urllib.request, "urlopen", side_effect=fake_urlopen):
+                got = ensure_cached_file("https://example.invalid/model.gguf", dest, expected_sha256=good_sha)
+                self.assertEqual(got, dest)
+                self.assertEqual(dest.read_bytes(), payload)
+                self.assertEqual(len(calls), 1)
+
+                # Valid cached file returns immediately without hitting network.
+                got2 = ensure_cached_file("https://example.invalid/model.gguf", dest, expected_sha256=good_sha)
+                self.assertEqual(got2, dest)
+                self.assertEqual(len(calls), 1)
+
+                # Corrupt cached file is deleted and re-downloaded cleanly.
+                dest.write_bytes(b"corrupted")
+                got3 = ensure_cached_file("https://example.invalid/model.gguf", dest, expected_sha256=good_sha)
+                self.assertEqual(got3, dest)
+                self.assertEqual(dest.read_bytes(), payload)
+                self.assertEqual(len(calls), 2)
+
+                # Tampered remote payload raises ValueError and leaves no file behind.
+                bad_dest = Path(tmp) / "tampered.gguf"
+                with self.assertRaisesRegex(ValueError, "SHA256 mismatch"):
+                    ensure_cached_file("https://example.invalid/bad.gguf", bad_dest, expected_sha256=bad_sha)
+                self.assertFalse(bad_dest.exists())
+                self.assertEqual(list(Path(tmp).glob("*.part")), [])
+
+
+class TestTinyModelFixtureResolution(unittest.TestCase):
+    def setUp(self) -> None:
+        self.catalog = load_catalog(DEFAULT_MANIFEST_PATH)
+
+    def test_plan_model_ids_cover_all_published_tiny_models_and_strict_local_engines(self) -> None:
+        mac_host = _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=4)
+        mac_plans = {p.track: p for p in plan_track_runs(self.catalog, mac_host)[0]}
+        self.assertEqual((mac_plans["llama-cpp-upstream"].model_id, mac_plans["llama-cpp-upstream"].model_kind), (GGUF_MODEL_ID, "gguf"))
+        self.assertEqual((mac_plans["mlx-lm"].model_id, mac_plans["mlx-lm"].model_kind), (MLX_MODEL_ID, "mlx_dir"))
+        self.assertEqual((mac_plans["omlx"].model_id, mac_plans["omlx"].model_kind), (MLX_MODEL_ID, "mlx_dir"))
+        self.assertEqual((mac_plans["vllm"].model_id, mac_plans["vllm"].model_kind), (HF_MODEL_ID, "hf_dir"))
+        self.assertEqual((mac_plans["polystrata"].model_id, mac_plans["polystrata"].model_kind), (POLYSTRATA_MODEL_ID, "polystrata"))
+        self.assertEqual((mac_plans["strata"].model_id, mac_plans["strata"].model_kind), ("local-strata-fixture", "strata_pack"))
+        self.assertEqual((mac_plans["splash"].model_id, mac_plans["splash"].model_kind), ("local-splash-fixture", "splash"))
+
+        win_host = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        ninfer_plan = plan_track_runs(self.catalog, win_host, tracks=("ninfer",))[0][0]
+        self.assertEqual((ninfer_plan.model_id, ninfer_plan.model_kind), (NINFER_MODEL_ID, "ninfer"))
+
+    def test_polystrata_auto_downloads_gguf_and_sibling_tokenizer_and_respects_overrides(self) -> None:
+        mac_host = _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=4)
+        poly_plan = plan_track_runs(self.catalog, mac_host, tracks=("polystrata",))[0][0]
+        strata_plan = plan_track_runs(self.catalog, mac_host, tracks=("strata",))[0][0]
+        splash_plan = plan_track_runs(self.catalog, mac_host, tracks=("splash",))[0][0]
+
+        downloads: list[tuple[str, Path, str]] = []
+
+        def fake_ensure(url: str, dest: Path, *, timeout_s: float = 300.0, expected_sha256: str = "") -> Path:
+            del timeout_s
+            downloads.append((url, dest, expected_sha256))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"DATA")
+            return dest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / "cache"
+            (cache / "gguf").mkdir(parents=True)
+            (cache / "gguf" / GGUF_MODEL_FILENAME).write_bytes(b"GGUF")
+
+            clean_env = {
+                "INFERYARD_GATE_POLYSTRATA_MODEL": "",
+                "INFERYARD_GATE_STRATA_MODEL": "",
+                "INFERYARD_GATE_SPLASH_MODEL": "",
+            }
+            with patch.dict(os.environ, clean_env, clear=False), patch.object(engines, "ensure_cached_file", side_effect=fake_ensure):
+                got = resolve_model_fixture(poly_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+
+            expected_gguf = cache / "polystrata" / "inferyard-tiny-gemma4" / POLYSTRATA_MODEL_FILENAME
+            self.assertEqual(got, expected_gguf)
+            self.assertEqual(downloads[0][1], expected_gguf)
+            self.assertEqual(downloads[0][2], POLYSTRATA_MODEL_SHA256)
+            downloaded_rels = [str(d[1].relative_to(expected_gguf.parent)).replace("\\", "/") for d in downloads[1:]]
+            self.assertEqual(tuple(downloaded_rels), POLYSTRATA_TOKENIZER_FILES)
+            self.assertTrue((expected_gguf.parent / "tokenizer" / "vocab.json").is_file())
+
+            # Second call with existing auto-downloaded file still runs SHA256-checked ensure_cached_file.
+            downloads.clear()
+            with patch.dict(os.environ, clean_env, clear=False), patch.object(engines, "ensure_cached_file", side_effect=fake_ensure):
+                got_again = resolve_model_fixture(poly_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+            self.assertEqual(got_again, expected_gguf)
+            self.assertEqual(downloads[0][2], POLYSTRATA_MODEL_SHA256)
+
+            # Strata and Splash must NEVER fall back to generic GGUF or PolyStrata GGUF.
+            with patch.dict(os.environ, clean_env, clear=False):
+                with self.assertRaises(FileNotFoundError):
+                    resolve_model_fixture(strata_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+                with self.assertRaises(FileNotFoundError):
+                    resolve_model_fixture(splash_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+
+            # Explicit env override wins over everything without calling ensure_cached_file.
+            override_gguf = root / "override.gguf"
+            override_gguf.write_bytes(b"OVR")
+            downloads.clear()
+            with patch.dict(os.environ, {"INFERYARD_GATE_POLYSTRATA_MODEL": str(override_gguf)}, clear=False), patch.object(
+                engines, "ensure_cached_file", side_effect=fake_ensure
+            ):
+                self.assertEqual(
+                    resolve_model_fixture(poly_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={}),
+                    override_gguf.resolve(),
+                )
+            self.assertEqual(downloads, [])
+
+    def test_ninfer_gguf_and_hf_auto_downloads_forward_sha256_and_respect_prestaged(self) -> None:
+        win_host = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        ninfer_plan = plan_track_runs(self.catalog, win_host, tracks=("ninfer",))[0][0]
+        linux_host = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        gguf_plan = plan_track_runs(self.catalog, linux_host, tracks=("llama-cpp-upstream",))[0][0]
+        vllm_plan = plan_track_runs(self.catalog, linux_host, tracks=("vllm",))[0][0]
+
+        calls: list[tuple[str, Path, str]] = []
+
+        def fake_ensure(url: str, dest: Path, *, timeout_s: float = 300.0, expected_sha256: str = "") -> Path:
+            del timeout_s
+            calls.append((url, dest, expected_sha256))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"BIN")
+            return dest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            clean_env = {
+                "INFERYARD_GATE_NINFER_MODEL": "",
+                "INFERYARD_GATE_GGUF_MODEL": "",
+                "INFERYARD_GATE_VLLM_MODEL": "",
+            }
+            with patch.dict(os.environ, clean_env, clear=False), patch.object(engines, "ensure_cached_file", side_effect=fake_ensure):
+                nf_got = resolve_model_fixture(ninfer_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+                gg_got = resolve_model_fixture(gguf_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+                hf_got = resolve_model_fixture(vllm_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+
+            self.assertEqual(nf_got, cache / "ninfer" / NINFER_MODEL_FILENAME)
+            self.assertEqual(gg_got, cache / "gguf" / GGUF_MODEL_FILENAME)
+            self.assertEqual(hf_got, cache / "hf" / "inferyard-tiny-qwen3")
+
+            sha_by_name = {dest.name: sha for _, dest, sha in calls}
+            self.assertEqual(sha_by_name[NINFER_MODEL_FILENAME], NINFER_MODEL_SHA256)
+            self.assertEqual(sha_by_name[GGUF_MODEL_FILENAME], GGUF_MODEL_SHA256)
+            self.assertEqual(sha_by_name["model.safetensors"], HF_MODEL_WEIGHTS_SHA256)
+            hf_names = tuple(dest.name for _, dest, _ in calls if dest.parent == hf_got)
+            self.assertEqual(hf_names, HF_MODEL_FILES)
+
+            # Pre-staged custom .ninfer takes precedence without calling ensure_cached_file.
+            custom_nf = cache / "ninfer" / "custom-user.ninfer"
+            custom_nf.write_bytes(b"USER")
+            calls.clear()
+            with patch.dict(os.environ, clean_env, clear=False), patch.object(engines, "ensure_cached_file", side_effect=fake_ensure):
+                self.assertEqual(
+                    resolve_model_fixture(ninfer_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={}),
+                    custom_nf,
+                )
+            self.assertEqual(calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

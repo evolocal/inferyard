@@ -41,16 +41,16 @@ To verify that all Studio-managed engine families on Apple Silicon detect upstre
 
 ```sh
 mise run test:studio-ui:engines     # Full local suite: llama-cpp, mlx-lm, vllm, polystrata
-mise run test:studio-ui:engines:ci  # Lightweight CI tier: llama-cpp, mlx-lm, vllm (~500 MiB total models)
+mise run test:studio-ui:engines:ci  # Lightweight CI tier: llama-cpp, mlx-lm, vllm (~122 MB total models)
 ```
 
 `tests/ui/run_engines.py` (`EnginesRealUITests`) caches small baseline engines and models under `studio/build/engines-ui-cache` and stages an isolated CoW workspace and `HOME`:
 
 | Engine Family | Staged Baseline | One-Click Upgrade Path | Smallest Verification Model | UI Execution Path |
 | --- | --- | --- | --- | --- |
-| `llama-cpp` | `prism-b10743-adfffbe` | Direct archive download + replaced binary cleanup | `SmolLM2-135M-Instruct-Q4_K_M.gguf` (~101 MiB) | **Services** (`/v1/chat/completions` HTTP 200) + **Benchmarks** fallback on no-Metal VMs (`zh-svg-pelican` -> `studio.json`) |
-| `mlx-lm` | `0.31.1` (managed venv) | In-place `uv pip install --upgrade` (`EngineUpdateActionVenv`) | `mlx-community/SmolLM2-135M-Instruct-8bit` (~141 MiB) | **Services** (`/v1/chat/completions` HTTP 200) + **Benchmarks** on Metal Macs (`zh-svg-pelican` -> `studio.json`) |
-| `vllm` | `0.31.0+cpu` + `vllm-metal 0.31.0` | Paired macOS arm64 GitHub Release wheels (`EngineUpdateActionVenv`) | `HuggingFaceTB/SmolLM2-135M-Instruct` (~260 MiB) | **Services** (`/v1/chat/completions` HTTP 200) |
+| `llama-cpp` | `prism-b10743-adfffbe` | Direct archive download + replaced binary cleanup | `evolocal/inferyard-tiny-qwen3-GGUF` (`inferyard-tiny-qwen3-q4km.gguf`, 25.66 MB) | **Services** (`/v1/chat/completions` HTTP 200) + **Benchmarks** fallback on no-Metal VMs (`zh-svg-pelican` -> `studio.json`) |
+| `mlx-lm` | `0.31.1` (managed venv) | In-place `uv pip install --upgrade` (`EngineUpdateActionVenv`) | `evolocal/inferyard-tiny-qwen3-MLX-4bit` (22.43 MB) | **Services** (`/v1/chat/completions` HTTP 200) + **Benchmarks** on Metal Macs (`zh-svg-pelican` -> `studio.json`) |
+| `vllm` | `0.31.0+cpu` + `vllm-metal 0.31.0` | Paired macOS arm64 GitHub Release wheels (`EngineUpdateActionVenv`) | `evolocal/inferyard-tiny-qwen3` (75.8 MB) | **Services** (`/v1/chat/completions` HTTP 200) |
 | `polystrata` | Local install downgraded to `v0.2.20-poly.4` | Managed 4-stage `prepare-polystrata` reusing CoW `polystrata-data` | Smallest existing local PolyStrata Pack (`strata-*.json`) | **Services** (`/v1/chat/completions` HTTP 200) |
 
 Additional catalog entries (`oMLX`) are verified in the **Engines** catalog view. [daily.yml](../../../.github/workflows/daily.yml) runs `--engines llama-cpp` on weekdays and full `test:studio-ui:engines:ci` (`--lightweight`, 3 engines) on the Sunday weekly sweep via [macos-xcuitest](../../../.github/actions/macos-xcuitest/action.yml), preferring the online and idle self-hosted macOS ARM64 runner when its desktop is unlocked (and falling back blocked `model e2e` or native UI suites to a single `macos-15` VM when the self-hosted host lock is busy or the desktop is locked), while full `test:studio-ui:engines` (`polystrata` included) stays local-only due to unified memory requirements.

@@ -134,13 +134,26 @@ class TestBuildTitleAndRunnerPrivacy(unittest.TestCase):
             strata_dir = cache / "strata"
             strata_dir.mkdir(parents=True)
             (strata_dir / "strata-qwen4.json").write_text("{}", encoding="utf-8")
-            with self.assertRaises(FileNotFoundError):
-                engines.resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+            fetched: list[Path] = []
+
+            def _fake_ensure(url: str, dest: Path, *, timeout_s: float = 300.0, expected_sha256: str = "") -> Path:
+                del url, timeout_s, expected_sha256
+                fetched.append(dest)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(b"FAKE")
+                return dest
+
+            with patch.object(engines, "ensure_cached_file", side_effect=_fake_ensure):
+                auto_got = engines.resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+            self.assertEqual(auto_got.name, engines.POLYSTRATA_MODEL_FILENAME)
+            self.assertNotEqual(auto_got.parent, strata_dir)
+            self.assertTrue((auto_got.parent / "tokenizer" / "vocab.json").is_file())
+            self.assertGreaterEqual(len(fetched), 2)
             shared = cache / "strata-shared.json"
             shared.write_text("{}", encoding="utf-8")
             self.assertEqual(engines.resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={}), shared)
             poly_dir = cache / "polystrata"
-            poly_dir.mkdir(parents=True)
+            poly_dir.mkdir(parents=True, exist_ok=True)
             model = poly_dir / "LFM2-8B-A1B.gguf"
             model.write_bytes(b"GGUF")
             got = engines.resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})

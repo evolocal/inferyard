@@ -730,9 +730,13 @@ class TestDiscoverAndPromote(unittest.TestCase):
 
     def test_isolated_env_preserves_lody_git_and_strata_rejects_smollm_fallback(self) -> None:
         from unittest.mock import patch
-        from engine_gate import contract_stages
+        from engine_gate import contract_stages, engines
         from engine_gate._util import isolated_env
-        from engine_gate.engines import GGUF_MODEL_FILENAME, resolve_model_fixture
+        from engine_gate.engines import (
+            GGUF_MODEL_FILENAME,
+            POLYSTRATA_MODEL_FILENAME,
+            resolve_model_fixture,
+        )
         with tempfile.TemporaryDirectory() as tmp:
             root, cache = Path(tmp), Path(tmp) / "cache"
             with patch.dict(
@@ -756,9 +760,24 @@ class TestDiscoverAndPromote(unittest.TestCase):
             (cache / "gguf" / GGUF_MODEL_FILENAME).write_bytes(b"GGUF")
             mac_plans, _ = plan_track_runs(self.base_catalog, _host("darwin", "arm64", metal=True), tracks=("strata", "polystrata", "omlx"))
             by_t = {p.track: p for p in mac_plans}
-            for t in ("strata", "polystrata"):
-                with self.assertRaises(FileNotFoundError):
-                    resolve_model_fixture(by_t[t], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
+            with self.assertRaises(FileNotFoundError):
+                resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
+            poly_urls: list[str] = []
+
+            def _fake_ensure(url: str, dest: Path, *, timeout_s: float = 300.0, expected_sha256: str = "") -> Path:
+                del timeout_s, expected_sha256
+                poly_urls.append(url)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(b"FAKE")
+                return dest
+
+            with patch.object(engines, "ensure_cached_file", side_effect=_fake_ensure):
+                poly_got = resolve_model_fixture(by_t["polystrata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
+            self.assertEqual(poly_got.name, POLYSTRATA_MODEL_FILENAME)
+            self.assertNotEqual(poly_got.parent, cache / "gguf")
+            self.assertTrue(any(u.endswith(POLYSTRATA_MODEL_FILENAME) for u in poly_urls))
+            with self.assertRaises(FileNotFoundError):
+                resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
             cfg = cache / "strata-qwen4.json"
             cfg.write_text("{}", encoding="utf-8")
             self.assertEqual(resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env), cfg)
@@ -1074,7 +1093,7 @@ class TestSplashIntegration(unittest.TestCase):
         from unittest.mock import patch
         from engine_gate.contract_stages import discover_executable, poll_server_ready
         from engine_gate.diagnose import ACTION_FIX_ENV_FIXTURE, CLASS_MISSING_FIXTURE, classify_failure
-        from engine_gate.engines import GGUF_MODEL_FILENAME, resolve_model_fixture
+        from engine_gate.engines import DEFAULT_SERVED_MODEL, GGUF_MODEL_FILENAME, resolve_model_fixture
 
         m5_host = _host("darwin", "arm64", metal=True, macos_version="27.2.1", apple_silicon_gen=5)
         plans, skipped = plan_track_runs(self.catalog, m5_host, tracks=("splash",))
@@ -1147,7 +1166,7 @@ class TestSplashIntegration(unittest.TestCase):
                 launch_no_draft.argv,
                 (
                     str(wrapper), "serve", "--model", "local/splash-gate", "--model-dir", str(gguf_file),
-                    "--served-model-name", "smollm2-gate", "--announce-served-name",
+                    "--served-model-name", DEFAULT_SERVED_MODEL, "--announce-served-name",
                     "--max-context", "2048", "--max-concurrent-requests", "1", "--no-webui",
                     "--host", "127.0.0.1", "--port", "19123",
                 ),

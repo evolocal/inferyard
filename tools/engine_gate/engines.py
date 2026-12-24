@@ -29,29 +29,51 @@ from .models import (
     VerifiedCatalog,
 )
 
-GGUF_MODEL_ID = "unsloth/SmolLM2-135M-Instruct-GGUF"
-GGUF_MODEL_FILENAME = "SmolLM2-135M-Instruct-Q4_K_M.gguf"
+GGUF_MODEL_ID = "evolocal/inferyard-tiny-qwen3-GGUF"
+GGUF_MODEL_FILENAME = "inferyard-tiny-qwen3-q4km.gguf"
 GGUF_MODEL_URL = (
-    "https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/"
-    "9e6855bc4be717fca1ef21360a1db4b29d5c559a/SmolLM2-135M-Instruct-Q4_K_M.gguf"
+    "https://huggingface.co/evolocal/inferyard-tiny-qwen3-GGUF/resolve/"
+    "00771731a8aecf5918cc079ce861d78cb0856396/inferyard-tiny-qwen3-q4km.gguf"
 )
-MLX_MODEL_ID = "mlx-community/SmolLM2-135M-Instruct-8bit"
+GGUF_MODEL_SHA256 = "4eaee3fc06768749a72d83339f66361c0f903973f4bd4b1afc20b809c522171e"
+MLX_MODEL_ID = "evolocal/inferyard-tiny-qwen3-MLX-4bit"
 MLX_MODEL_SOURCE = (
-    "https://huggingface.co/mlx-community/SmolLM2-135M-Instruct-8bit/tree/"
-    "0f0d9b8218915bc34d401e1a340b8c049d300d5e"
+    "https://huggingface.co/evolocal/inferyard-tiny-qwen3-MLX-4bit/tree/"
+    "13cd2a1932e1255d341b12e98ac5f963e72d33d2"
 )
 VLM_MODEL_ID = "mlx-community/SmolVLM-256M-Instruct-bf16"
 VLM_MODEL_SOURCE = "https://huggingface.co/mlx-community/SmolVLM-256M-Instruct-bf16"
-HF_MODEL_ID = "HuggingFaceTB/SmolLM2-135M-Instruct"
+HF_MODEL_ID = "evolocal/inferyard-tiny-qwen3"
 HF_MODEL_BASE = (
-    "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/"
-    "12fd25f77366fa6b3b4b768ec3050bf629380bac"
+    "https://huggingface.co/evolocal/inferyard-tiny-qwen3/resolve/"
+    "5f345220ad570d036f727c6fe832b6e45908cd36"
 )
+HF_MODEL_WEIGHTS_SHA256 = "7510a05f0022cf18f3f48a0b92a797ca4c5322f361a560ac1d8006a027b2f177"
 HF_MODEL_FILES: tuple[str, ...] = (
-    "config.json", "generation_config.json", "model.safetensors",
-    "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json",
+    "added_tokens.json", "config.json", "generation_config.json", "merges.txt",
+    "model.safetensors", "special_tokens_map.json", "tokenizer.json",
+    "tokenizer_config.json", "vocab.json",
 )
-DEFAULT_SERVED_MODEL = "smollm2-gate"
+POLYSTRATA_MODEL_ID = "evolocal/inferyard-tiny-gemma4-GGUF"
+POLYSTRATA_MODEL_BASE = (
+    "https://huggingface.co/evolocal/inferyard-tiny-gemma4-GGUF/resolve/"
+    "ea4660b36f82de202dbd790523a20134520d8cfd"
+)
+POLYSTRATA_MODEL_FILENAME = "inferyard-tiny-gemma4-q8_0.gguf"
+POLYSTRATA_MODEL_SHA256 = "4b52b78413afd1a718dcbaa4d78c9757eb1ad49c8ff249e12134658a721fb3ac"
+POLYSTRATA_TOKENIZER_FILES: tuple[str, ...] = (
+    "tokenizer/chat_template.jinja", "tokenizer/merges.json", "tokenizer/merges.txt",
+    "tokenizer/token_type.json", "tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json",
+    "tokenizer/vocab.json",
+)
+NINFER_MODEL_ID = "evolocal/inferyard-tiny-muse-glimmer-ninfer"
+NINFER_MODEL_FILENAME = "inferyard-tiny-muse-glimmer.ninfer"
+NINFER_MODEL_URL = (
+    "https://huggingface.co/evolocal/inferyard-tiny-muse-glimmer-ninfer/resolve/"
+    "43a05d2e1df64d3c5901b0695c36c817f3985d2a/inferyard-tiny-muse-glimmer.ninfer"
+)
+NINFER_MODEL_SHA256 = "f6d2d80005c0f40cddc413cf73ec79e9c3fdf76c9682bedcc4972dd898c67209"
+DEFAULT_SERVED_MODEL = "inferyard-tiny-gate"
 _MODEL_LOCKS_GUARD = threading.Lock()
 _MODEL_LOCKS: dict[str, threading.Lock] = {}
 
@@ -71,6 +93,8 @@ def _resolve_model_spec(family: str, driver: DriverManifest) -> tuple[str, str, 
     """Derive test fixture model_id, model_kind, env_var, cleanup_large, supports_vlm from DriverManifest."""
     if family == "splash":
         return "local-splash-fixture", "splash", "INFERYARD_GATE_SPLASH_MODEL", False, False
+    if family == "polystrata":
+        return POLYSTRATA_MODEL_ID, "polystrata", "INFERYARD_GATE_POLYSTRATA_MODEL", False, False
 
     primary = driver.primary_format
     has_mlx_vlm = "mlx-vlm" in driver.companion_packages
@@ -86,7 +110,7 @@ def _resolve_model_spec(family: str, driver: DriverManifest) -> tuple[str, str, 
     if primary == "strata_pack" or driver.requires_runtime_config:
         return f"local-{family}-fixture", "strata_pack", env_var, False, False
     if primary == "ninfer":
-        return f"local-{family}-fixture", "ninfer", env_var, True, False
+        return NINFER_MODEL_ID, "ninfer", env_var, True, False
     raise ValueError(f"unsupported primary_format {primary!r} for engine family {family!r}")
 
 
@@ -269,12 +293,12 @@ def resolve_model_fixture(
     if plan.model_kind == "gguf":
         dst = cache_dir / "gguf" / GGUF_MODEL_FILENAME
         with _model_cache_lock(f"gguf:{dst}"):
-            return ensure_cached_file(GGUF_MODEL_URL, dst)
+            return ensure_cached_file(GGUF_MODEL_URL, dst, expected_sha256=GGUF_MODEL_SHA256)
 
     if plan.model_kind == "mlx_dir":
-        dst = cache_dir / "mlx" / "smollm2-135m-8bit"
+        dst = cache_dir / "mlx" / "inferyard-tiny-qwen3-mlx-4bit"
         with _model_cache_lock(f"mlx:{dst}"):
-            if not (dst / "config.json").is_file():
+            if not ((dst / "config.json").is_file() and (dst / "model.safetensors").is_file()):
                 shutil.rmtree(dst, ignore_errors=True)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 res = subprocess.run(
@@ -286,13 +310,38 @@ def resolve_model_fixture(
         return dst
 
     if plan.model_kind == "hf_dir":
-        dst = cache_dir / "hf" / "smollm2-135m-instruct"
+        dst = cache_dir / "hf" / "inferyard-tiny-qwen3"
         with _model_cache_lock(f"hf:{dst}"):
             for name in HF_MODEL_FILES:
-                ensure_cached_file(f"{HF_MODEL_BASE}/{name}", dst / name)
+                sha = HF_MODEL_WEIGHTS_SHA256 if name == "model.safetensors" else ""
+                ensure_cached_file(f"{HF_MODEL_BASE}/{name}", dst / name, expected_sha256=sha)
         return dst
 
-    if plan.model_kind in {"strata_pack", "strata", "polystrata"}:
+    if plan.model_kind == "polystrata":
+        fam_cache = cache_dir / "polystrata"
+        auto_dir = fam_cache / "inferyard-tiny-gemma4"
+        auto_gguf = auto_dir / POLYSTRATA_MODEL_FILENAME
+        if fam_cache.is_dir():
+            for cfg in sorted(fam_cache.rglob("strata-*.json")):
+                if cfg.is_file():
+                    return cfg
+            for gguf in sorted(fam_cache.rglob("*.gguf")):
+                if gguf.is_file() and gguf != auto_gguf:
+                    return gguf
+        for cfg in sorted(cache_dir.glob("strata-*.json")):
+            if cfg.is_file():
+                return cfg
+        with _model_cache_lock(f"polystrata:{auto_dir}"):
+            ensure_cached_file(
+                f"{POLYSTRATA_MODEL_BASE}/{POLYSTRATA_MODEL_FILENAME}",
+                auto_gguf,
+                expected_sha256=POLYSTRATA_MODEL_SHA256,
+            )
+            for rel in POLYSTRATA_TOKENIZER_FILES:
+                ensure_cached_file(f"{POLYSTRATA_MODEL_BASE}/{rel}", auto_dir / rel)
+        return auto_gguf
+
+    if plan.model_kind in {"strata_pack", "strata"}:
         fam_cache = cache_dir / plan.family
         if fam_cache.is_dir():
             for cfg in sorted(fam_cache.rglob("strata-*.json")):
@@ -326,13 +375,17 @@ def resolve_model_fixture(
         )
 
     if plan.model_kind == "ninfer":
+        auto_dst = cache_dir / "ninfer" / NINFER_MODEL_FILENAME
+        ninfer_cache = cache_dir / "ninfer"
+        if ninfer_cache.is_dir():
+            for nf in sorted(ninfer_cache.rglob("*.ninfer")):
+                if nf.is_file() and nf != auto_dst:
+                    return nf
         for nf in sorted(cache_dir.rglob("*.ninfer")):
-            if nf.is_file():
+            if nf.is_file() and nf != auto_dst:
                 return nf
-        raise FileNotFoundError(
-            "ninfer requires a .ninfer model fixture: set INFERYARD_GATE_NINFER_MODEL "
-            "or place a .ninfer file under --cache-dir"
-        )
+        with _model_cache_lock(f"ninfer:{auto_dst}"):
+            return ensure_cached_file(NINFER_MODEL_URL, auto_dst, expected_sha256=NINFER_MODEL_SHA256)
 
     raise ValueError(f"unsupported model_kind: {plan.model_kind!r}")
 
