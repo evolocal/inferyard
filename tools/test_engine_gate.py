@@ -764,8 +764,15 @@ class TestDiscoverAndPromote(unittest.TestCase):
                 resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
             poly_urls: list[str] = []
 
-            def _fake_ensure(url: str, dest: Path, *, timeout_s: float = 300.0, expected_sha256: str = "") -> Path:
-                del timeout_s, expected_sha256
+            def _fake_ensure(
+                url: str,
+                dest: Path,
+                *,
+                timeout_s: float = 300.0,
+                expected_sha256: str = "",
+                fallback_urls: tuple[str, ...] = (),
+            ) -> Path:
+                del timeout_s, expected_sha256, fallback_urls
                 poly_urls.append(url)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(b"FAKE")

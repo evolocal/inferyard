@@ -5,10 +5,13 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 from types import TracebackType
 from unittest.mock import patch
@@ -24,7 +27,9 @@ from engine_gate.engines import (
     HF_MODEL_FILES,
     HF_MODEL_ID,
     HF_MODEL_WEIGHTS_SHA256,
+    MLX_MODEL_FALLBACK_SOURCE,
     MLX_MODEL_ID,
+    MLX_MODEL_SOURCE,
     NINFER_MODEL_FILENAME,
     NINFER_MODEL_ID,
     NINFER_MODEL_SHA256,
@@ -109,6 +114,32 @@ class TestEnsureCachedFileSha256(unittest.TestCase):
                 self.assertFalse(bad_dest.exists())
                 self.assertEqual(list(Path(tmp).glob("*.part")), [])
 
+    def test_download_prefers_primary_and_falls_back_on_network_error(self) -> None:
+        payload = b"fallback-tiny-model-bytes"
+        good_sha = hashlib.sha256(payload).hexdigest()
+        seen: list[str] = []
+
+        def fake_urlopen(req: urllib.request.Request, timeout: float = 300.0) -> _FakeHTTPResponse:
+            del timeout
+            seen.append(req.full_url)
+            if "primary.invalid" in req.full_url:
+                raise urllib.error.URLError("primary unreachable")
+            return _FakeHTTPResponse(payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "model.gguf"
+            with patch.object(_util.urllib.request, "urlopen", side_effect=fake_urlopen), patch.object(_util.time, "sleep"):
+                got = ensure_cached_file(
+                    "https://primary.invalid/model.gguf",
+                    dest,
+                    expected_sha256=good_sha,
+                    fallback_urls=("https://fallback.invalid/model.gguf",),
+                )
+            self.assertEqual(got, dest)
+            self.assertEqual(dest.read_bytes(), payload)
+            self.assertEqual(seen[:3], ["https://primary.invalid/model.gguf"] * 3)
+            self.assertEqual(seen[-1], "https://fallback.invalid/model.gguf")
+
 
 class TestTinyModelFixtureResolution(unittest.TestCase):
     def setUp(self) -> None:
@@ -135,11 +166,18 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
         strata_plan = plan_track_runs(self.catalog, mac_host, tracks=("strata",))[0][0]
         splash_plan = plan_track_runs(self.catalog, mac_host, tracks=("splash",))[0][0]
 
-        downloads: list[tuple[str, Path, str]] = []
+        downloads: list[tuple[str, Path, str, tuple[str, ...]]] = []
 
-        def fake_ensure(url: str, dest: Path, *, timeout_s: float = 300.0, expected_sha256: str = "") -> Path:
+        def fake_ensure(
+            url: str,
+            dest: Path,
+            *,
+            timeout_s: float = 300.0,
+            expected_sha256: str = "",
+            fallback_urls: Sequence[str] = (),
+        ) -> Path:
             del timeout_s
-            downloads.append((url, dest, expected_sha256))
+            downloads.append((url, dest, expected_sha256, tuple(fallback_urls)))
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(b"DATA")
             return dest
@@ -162,6 +200,8 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             self.assertEqual(got, expected_gguf)
             self.assertEqual(downloads[0][1], expected_gguf)
             self.assertEqual(downloads[0][2], POLYSTRATA_MODEL_SHA256)
+            self.assertTrue(all(d[0].startswith("https://modelscope.cn/models/EvoLocal/") for d in downloads))
+            self.assertTrue(all(d[3] and d[3][0].startswith("https://huggingface.co/evolocal/") for d in downloads))
             downloaded_rels = [str(d[1].relative_to(expected_gguf.parent)).replace("\\", "/") for d in downloads[1:]]
             self.assertEqual(tuple(downloaded_rels), POLYSTRATA_TOKENIZER_FILES)
             self.assertTrue((expected_gguf.parent / "tokenizer" / "vocab.json").is_file())
@@ -200,11 +240,18 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
         gguf_plan = plan_track_runs(self.catalog, linux_host, tracks=("llama-cpp-upstream",))[0][0]
         vllm_plan = plan_track_runs(self.catalog, linux_host, tracks=("vllm",))[0][0]
 
-        calls: list[tuple[str, Path, str]] = []
+        calls: list[tuple[str, Path, str, tuple[str, ...]]] = []
 
-        def fake_ensure(url: str, dest: Path, *, timeout_s: float = 300.0, expected_sha256: str = "") -> Path:
+        def fake_ensure(
+            url: str,
+            dest: Path,
+            *,
+            timeout_s: float = 300.0,
+            expected_sha256: str = "",
+            fallback_urls: Sequence[str] = (),
+        ) -> Path:
             del timeout_s
-            calls.append((url, dest, expected_sha256))
+            calls.append((url, dest, expected_sha256, tuple(fallback_urls)))
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(b"BIN")
             return dest
@@ -224,12 +271,14 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             self.assertEqual(nf_got, cache / "ninfer" / NINFER_MODEL_FILENAME)
             self.assertEqual(gg_got, cache / "gguf" / GGUF_MODEL_FILENAME)
             self.assertEqual(hf_got, cache / "hf" / "inferyard-tiny-qwen3")
+            self.assertTrue(all(url.startswith("https://modelscope.cn/models/EvoLocal/") for url, _, _, _ in calls))
+            self.assertTrue(all(fbs and fbs[0].startswith("https://huggingface.co/evolocal/") for _, _, _, fbs in calls))
 
-            sha_by_name = {dest.name: sha for _, dest, sha in calls}
+            sha_by_name = {dest.name: sha for _, dest, sha, _ in calls}
             self.assertEqual(sha_by_name[NINFER_MODEL_FILENAME], NINFER_MODEL_SHA256)
             self.assertEqual(sha_by_name[GGUF_MODEL_FILENAME], GGUF_MODEL_SHA256)
             self.assertEqual(sha_by_name["model.safetensors"], HF_MODEL_WEIGHTS_SHA256)
-            hf_names = tuple(dest.name for _, dest, _ in calls if dest.parent == hf_got)
+            hf_names = tuple(dest.name for _, dest, _, _ in calls if dest.parent == hf_got)
             self.assertEqual(hf_names, HF_MODEL_FILES)
 
             # Pre-staged custom .ninfer takes precedence without calling ensure_cached_file.
@@ -242,6 +291,40 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
                     custom_nf,
                 )
             self.assertEqual(calls, [])
+
+    def test_mlx_acquire_uses_modelscope_primary_and_falls_back_to_hf(self) -> None:
+        mac_host = _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=4)
+        mlx_plan = plan_track_runs(self.catalog, mac_host, tracks=("mlx-lm",))[0][0]
+        seen_sources: list[str] = []
+
+        def fake_run(
+            cmd: list[str],
+            *,
+            env: dict[str, str],
+            capture_output: bool = True,
+            text: bool = True,
+            check: bool = False,
+        ) -> subprocess.CompletedProcess[str]:
+            del env, capture_output, text, check
+            src = cmd[cmd.index("--source") + 1]
+            out = Path(cmd[cmd.index("--out") + 1])
+            seen_sources.append(src)
+            if src == MLX_MODEL_SOURCE:
+                return subprocess.CompletedProcess(cmd, 1, "", "modelscope transient error")
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "config.json").write_text("{}", encoding="utf-8")
+            (out / "model.safetensors").write_bytes(b"W")
+            return subprocess.CompletedProcess(cmd, 0, "ok", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            with patch.dict(os.environ, {"INFERYARD_GATE_MLX_MODEL": ""}, clear=False), patch.object(
+                engines.subprocess, "run", side_effect=fake_run
+            ):
+                got = resolve_model_fixture(mlx_plan, cache_dir=cache, inferyard_bin=Path("/bin/inferyard"), env={})
+            self.assertEqual(got, cache / "mlx" / "inferyard-tiny-qwen3-mlx-4bit")
+            self.assertEqual(seen_sources, [MLX_MODEL_SOURCE, MLX_MODEL_FALLBACK_SOURCE])
+            self.assertTrue(MLX_MODEL_SOURCE.startswith("https://modelscope.cn/EvoLocal/"))
 
 
 if __name__ == "__main__":

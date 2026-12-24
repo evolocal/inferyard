@@ -29,36 +29,30 @@ from .models import (
     VerifiedCatalog,
 )
 
-GGUF_MODEL_ID = "evolocal/inferyard-tiny-qwen3-GGUF"
+_MS_RESOLVE = "https://modelscope.cn/models/EvoLocal"
+_HF_RESOLVE = "https://huggingface.co/evolocal"
+GGUF_MODEL_ID = "EvoLocal/inferyard-tiny-qwen3-GGUF"
 GGUF_MODEL_FILENAME = "inferyard-tiny-qwen3-q4km.gguf"
-GGUF_MODEL_URL = (
-    "https://huggingface.co/evolocal/inferyard-tiny-qwen3-GGUF/resolve/"
-    "00771731a8aecf5918cc079ce861d78cb0856396/inferyard-tiny-qwen3-q4km.gguf"
-)
+GGUF_MODEL_URL = f"{_MS_RESOLVE}/inferyard-tiny-qwen3-GGUF/resolve/41f8005b404b6f630cf8b905bd9eee800aff0dbf/{GGUF_MODEL_FILENAME}"
+GGUF_MODEL_FALLBACK_URL = f"{_HF_RESOLVE}/inferyard-tiny-qwen3-GGUF/resolve/00771731a8aecf5918cc079ce861d78cb0856396/{GGUF_MODEL_FILENAME}"
 GGUF_MODEL_SHA256 = "4eaee3fc06768749a72d83339f66361c0f903973f4bd4b1afc20b809c522171e"
-MLX_MODEL_ID = "evolocal/inferyard-tiny-qwen3-MLX-4bit"
-MLX_MODEL_SOURCE = (
-    "https://huggingface.co/evolocal/inferyard-tiny-qwen3-MLX-4bit/tree/"
-    "13cd2a1932e1255d341b12e98ac5f963e72d33d2"
-)
+MLX_MODEL_ID = "EvoLocal/inferyard-tiny-qwen3-MLX-4bit"
+MLX_MODEL_SOURCE = "https://modelscope.cn/EvoLocal/inferyard-tiny-qwen3-MLX-4bit/tree/262163480162685ee4a468d7b610c5c9baada1da"
+MLX_MODEL_FALLBACK_SOURCE = f"{_HF_RESOLVE}/inferyard-tiny-qwen3-MLX-4bit/tree/13cd2a1932e1255d341b12e98ac5f963e72d33d2"
 VLM_MODEL_ID = "mlx-community/SmolVLM-256M-Instruct-bf16"
 VLM_MODEL_SOURCE = "https://huggingface.co/mlx-community/SmolVLM-256M-Instruct-bf16"
-HF_MODEL_ID = "evolocal/inferyard-tiny-qwen3"
-HF_MODEL_BASE = (
-    "https://huggingface.co/evolocal/inferyard-tiny-qwen3/resolve/"
-    "5f345220ad570d036f727c6fe832b6e45908cd36"
-)
+HF_MODEL_ID = "EvoLocal/inferyard-tiny-qwen3"
+HF_MODEL_BASE = f"{_MS_RESOLVE}/inferyard-tiny-qwen3/resolve/b2c335ca90addb5e853be84540e6ad6e1e8a3d87"
+HF_MODEL_FALLBACK_BASE = f"{_HF_RESOLVE}/inferyard-tiny-qwen3/resolve/5f345220ad570d036f727c6fe832b6e45908cd36"
 HF_MODEL_WEIGHTS_SHA256 = "7510a05f0022cf18f3f48a0b92a797ca4c5322f361a560ac1d8006a027b2f177"
 HF_MODEL_FILES: tuple[str, ...] = (
     "added_tokens.json", "config.json", "generation_config.json", "merges.txt",
     "model.safetensors", "special_tokens_map.json", "tokenizer.json",
     "tokenizer_config.json", "vocab.json",
 )
-POLYSTRATA_MODEL_ID = "evolocal/inferyard-tiny-gemma4-GGUF"
-POLYSTRATA_MODEL_BASE = (
-    "https://huggingface.co/evolocal/inferyard-tiny-gemma4-GGUF/resolve/"
-    "ea4660b36f82de202dbd790523a20134520d8cfd"
-)
+POLYSTRATA_MODEL_ID = "EvoLocal/inferyard-tiny-gemma4-GGUF"
+POLYSTRATA_MODEL_BASE = f"{_MS_RESOLVE}/inferyard-tiny-gemma4-GGUF/resolve/997eeace6caecdc391eedc556d66520c33e2af6e"
+POLYSTRATA_MODEL_FALLBACK_BASE = f"{_HF_RESOLVE}/inferyard-tiny-gemma4-GGUF/resolve/ea4660b36f82de202dbd790523a20134520d8cfd"
 POLYSTRATA_MODEL_FILENAME = "inferyard-tiny-gemma4-q8_0.gguf"
 POLYSTRATA_MODEL_SHA256 = "4b52b78413afd1a718dcbaa4d78c9757eb1ad49c8ff249e12134658a721fb3ac"
 POLYSTRATA_TOKENIZER_FILES: tuple[str, ...] = (
@@ -66,12 +60,10 @@ POLYSTRATA_TOKENIZER_FILES: tuple[str, ...] = (
     "tokenizer/token_type.json", "tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json",
     "tokenizer/vocab.json",
 )
-NINFER_MODEL_ID = "evolocal/inferyard-tiny-muse-glimmer-ninfer"
+NINFER_MODEL_ID = "EvoLocal/inferyard-tiny-muse-glimmer-ninfer"
 NINFER_MODEL_FILENAME = "inferyard-tiny-muse-glimmer.ninfer"
-NINFER_MODEL_URL = (
-    "https://huggingface.co/evolocal/inferyard-tiny-muse-glimmer-ninfer/resolve/"
-    "43a05d2e1df64d3c5901b0695c36c817f3985d2a/inferyard-tiny-muse-glimmer.ninfer"
-)
+NINFER_MODEL_URL = f"{_MS_RESOLVE}/inferyard-tiny-muse-glimmer-ninfer/resolve/47f407d3c178b1aaba155a140b92505cb5b1d0ba/{NINFER_MODEL_FILENAME}"
+NINFER_MODEL_FALLBACK_URL = f"{_HF_RESOLVE}/inferyard-tiny-muse-glimmer-ninfer/resolve/43a05d2e1df64d3c5901b0695c36c817f3985d2a/{NINFER_MODEL_FILENAME}"
 NINFER_MODEL_SHA256 = "f6d2d80005c0f40cddc413cf73ec79e9c3fdf76c9682bedcc4972dd898c67209"
 DEFAULT_SERVED_MODEL = "inferyard-tiny-gate"
 _MODEL_LOCKS_GUARD = threading.Lock()
@@ -293,20 +285,26 @@ def resolve_model_fixture(
     if plan.model_kind == "gguf":
         dst = cache_dir / "gguf" / GGUF_MODEL_FILENAME
         with _model_cache_lock(f"gguf:{dst}"):
-            return ensure_cached_file(GGUF_MODEL_URL, dst, expected_sha256=GGUF_MODEL_SHA256)
+            return ensure_cached_file(GGUF_MODEL_URL, dst, expected_sha256=GGUF_MODEL_SHA256, fallback_urls=(GGUF_MODEL_FALLBACK_URL,))
 
     if plan.model_kind == "mlx_dir":
         dst = cache_dir / "mlx" / "inferyard-tiny-qwen3-mlx-4bit"
         with _model_cache_lock(f"mlx:{dst}"):
             if not ((dst / "config.json").is_file() and (dst / "model.safetensors").is_file()):
-                shutil.rmtree(dst, ignore_errors=True)
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                res = subprocess.run(
-                    [str(inferyard_bin), "model", "acquire", "--kind", "directory", "--source", MLX_MODEL_SOURCE, "--out", str(dst)],
-                    env=env, capture_output=True, text=True, check=False,
-                )
-                if res.returncode != 0:
-                    raise RuntimeError(f"failed to acquire MLX test model: {(res.stderr or res.stdout).strip()}")
+                acquired, last_err = False, ""
+                for src in (MLX_MODEL_SOURCE, MLX_MODEL_FALLBACK_SOURCE):
+                    shutil.rmtree(dst, ignore_errors=True)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    res = subprocess.run(
+                        [str(inferyard_bin), "model", "acquire", "--kind", "directory", "--source", src, "--out", str(dst)],
+                        env=env, capture_output=True, text=True, check=False,
+                    )
+                    if res.returncode == 0:
+                        acquired = True
+                        break
+                    last_err = (res.stderr or res.stdout).strip()
+                if not acquired:
+                    raise RuntimeError(f"failed to acquire MLX test model: {last_err}")
         return dst
 
     if plan.model_kind == "hf_dir":
@@ -314,7 +312,7 @@ def resolve_model_fixture(
         with _model_cache_lock(f"hf:{dst}"):
             for name in HF_MODEL_FILES:
                 sha = HF_MODEL_WEIGHTS_SHA256 if name == "model.safetensors" else ""
-                ensure_cached_file(f"{HF_MODEL_BASE}/{name}", dst / name, expected_sha256=sha)
+                ensure_cached_file(f"{HF_MODEL_BASE}/{name}", dst / name, expected_sha256=sha, fallback_urls=(f"{HF_MODEL_FALLBACK_BASE}/{name}",))
         return dst
 
     if plan.model_kind == "polystrata":
@@ -333,12 +331,12 @@ def resolve_model_fixture(
                 return cfg
         with _model_cache_lock(f"polystrata:{auto_dir}"):
             ensure_cached_file(
-                f"{POLYSTRATA_MODEL_BASE}/{POLYSTRATA_MODEL_FILENAME}",
-                auto_gguf,
+                f"{POLYSTRATA_MODEL_BASE}/{POLYSTRATA_MODEL_FILENAME}", auto_gguf,
                 expected_sha256=POLYSTRATA_MODEL_SHA256,
+                fallback_urls=(f"{POLYSTRATA_MODEL_FALLBACK_BASE}/{POLYSTRATA_MODEL_FILENAME}",),
             )
             for rel in POLYSTRATA_TOKENIZER_FILES:
-                ensure_cached_file(f"{POLYSTRATA_MODEL_BASE}/{rel}", auto_dir / rel)
+                ensure_cached_file(f"{POLYSTRATA_MODEL_BASE}/{rel}", auto_dir / rel, fallback_urls=(f"{POLYSTRATA_MODEL_FALLBACK_BASE}/{rel}",))
         return auto_gguf
 
     if plan.model_kind in {"strata_pack", "strata"}:
@@ -385,7 +383,7 @@ def resolve_model_fixture(
             if nf.is_file() and nf != auto_dst:
                 return nf
         with _model_cache_lock(f"ninfer:{auto_dst}"):
-            return ensure_cached_file(NINFER_MODEL_URL, auto_dst, expected_sha256=NINFER_MODEL_SHA256)
+            return ensure_cached_file(NINFER_MODEL_URL, auto_dst, expected_sha256=NINFER_MODEL_SHA256, fallback_urls=(NINFER_MODEL_FALLBACK_URL,))
 
     raise ValueError(f"unsupported model_kind: {plan.model_kind!r}")
 

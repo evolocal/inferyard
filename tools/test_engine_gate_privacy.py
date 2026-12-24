@@ -136,8 +136,15 @@ class TestBuildTitleAndRunnerPrivacy(unittest.TestCase):
             (strata_dir / "strata-qwen4.json").write_text("{}", encoding="utf-8")
             fetched: list[Path] = []
 
-            def _fake_ensure(url: str, dest: Path, *, timeout_s: float = 300.0, expected_sha256: str = "") -> Path:
-                del url, timeout_s, expected_sha256
+            def _fake_ensure(
+                url: str,
+                dest: Path,
+                *,
+                timeout_s: float = 300.0,
+                expected_sha256: str = "",
+                fallback_urls: tuple[str, ...] = (),
+            ) -> Path:
+                del url, timeout_s, expected_sha256, fallback_urls
                 fetched.append(dest)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(b"FAKE")

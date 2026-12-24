@@ -458,8 +458,9 @@ def ensure_cached_file(
     *,
     timeout_s: float = 300.0,
     expected_sha256: str = "",
+    fallback_urls: Sequence[str] = (),
 ) -> Path:
-    """Download a file atomically into dest if missing, retrying transient failures."""
+    """Download a file atomically into dest if missing, retrying transient failures and fallbacks."""
     want_sha = expected_sha256.strip().lower()
     if dest.is_file() and dest.stat().st_size > 0:
         if not want_sha or _file_sha256(dest) == want_sha:
@@ -467,27 +468,33 @@ def ensure_cached_file(
         dest.unlink(missing_ok=True)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}.part")
-    req = urllib.request.Request(url, headers={"User-Agent": "inferyard-engine-gate/1.0"})
-    for attempt in range(4):
-        try:
-            digest = hashlib.sha256()
-            with urllib.request.urlopen(req, timeout=timeout_s) as resp, tmp.open("wb") as out:
-                while chunk := resp.read(1 << 20):
-                    out.write(chunk)
-                    if want_sha:
-                        digest.update(chunk)
-            if want_sha:
-                actual = digest.hexdigest()
-                if actual != want_sha:
-                    tmp.unlink(missing_ok=True)
-                    raise ValueError(
-                        f"SHA256 mismatch for {dest.name}: expected {want_sha}, got {actual}"
-                    )
-            tmp.replace(dest)
-            return dest
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
-            tmp.unlink(missing_ok=True)
-            if attempt == 3:
-                raise
-            time.sleep(min(2**attempt, 8))
-    return dest
+    candidates = tuple(dict.fromkeys(u for u in (url, *fallback_urls) if u))
+    last_exc: Exception | None = None
+    for idx, candidate_url in enumerate(candidates):
+        req = urllib.request.Request(candidate_url, headers={"User-Agent": "inferyard-engine-gate/1.0"})
+        attempts = 3 if idx < len(candidates) - 1 else 4
+        for attempt in range(attempts):
+            try:
+                digest = hashlib.sha256()
+                with urllib.request.urlopen(req, timeout=timeout_s) as resp, tmp.open("wb") as out:
+                    while chunk := resp.read(1 << 20):
+                        out.write(chunk)
+                        if want_sha:
+                            digest.update(chunk)
+                if want_sha:
+                    actual = digest.hexdigest()
+                    if actual != want_sha:
+                        tmp.unlink(missing_ok=True)
+                        raise ValueError(
+                            f"SHA256 mismatch for {dest.name}: expected {want_sha}, got {actual}"
+                        )
+                tmp.replace(dest)
+                return dest
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+                tmp.unlink(missing_ok=True)
+                last_exc = exc
+                if attempt + 1 < attempts:
+                    time.sleep(min(2**attempt, 8))
+    if last_exc is not None:
+        raise last_exc
+    raise ValueError(f"no download URL provided for {dest.name}")
