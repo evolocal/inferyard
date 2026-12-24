@@ -51,7 +51,7 @@ const (
       "type": "object", "additionalProperties": false,
       "required": ["engine", "backends", "suite", "bundle_version", "scorer_version", "passed", "total", "pass_rate", "speed_tps", "speed_metric", "peak_mem_bytes", "hardware_label"],
       "properties": {
-        "engine": {"type": "string", "enum": ["llama-cpp", "mlx-lm", "vllm", "omlx", "ninfer", "strata", "strata-poly"]},
+        "engine": {"type": "string", "enum": ["llama-cpp", "mlx-lm", "vllm", "omlx", "ninfer", "strata", "strata-poly", "splash"]},
         "backends": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["metal", "cuda", "hip", "cpu"]}},
         "suite": {"type": "string", "minLength": 1}, "reasoning_mode": {"type": "string", "enum": ["off", "on"]},
         "bundle_version": {"type": "string", "minLength": 1}, "scorer_version": {"type": "string", "minLength": 1},

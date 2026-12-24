@@ -155,6 +155,71 @@ func TestImportEvidenceMatrixStudioAndCategoryScores(t *testing.T) {
 	}
 }
 
+func TestImportEvidenceSplashStudioRun(t *testing.T) {
+	repoModelsDir := FindRepoModelsDir()
+	if repoModelsDir == "" {
+		t.Skip("repo models/ directory not found")
+	}
+	tmp := t.TempDir()
+	runDir := filepath.Join(tmp, "run")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestJSON(t, filepath.Join(runDir, "inputs.json"), map[string]any{
+		"documents": map[string]any{
+			"config": map[string]any{"payload": map[string]any{
+				"engine":     map[string]any{"adapter": "local_openai_v1", "backend": "metal", "family": "splash"},
+				"generation": map[string]any{"reasoning_mode": "on"},
+				"conditions": map[string]any{"context_size": 8192},
+			}},
+			"bundle": map[string]any{"payload": map[string]any{"bundle_id": "zh-core-v3", "version": "3.1.0"}},
+		},
+	})
+	studioPath := filepath.Join(tmp, "studio.json")
+	writeTestJSON(t, studioPath, map[string]any{
+		"runs": []any{map[string]any{
+			"source":       map[string]any{"run_id": "splash-run-01", "path": runDir},
+			"model":        "Qwen4-35B-A3B",
+			"context_size": 8192,
+			"facets":       map[string]any{"bundle_label": "zh-core-v3 · 3.1.0"},
+			"profile": map[string]any{
+				"title":  "Qwen4-35B-A3B",
+				"engine": map[string]any{"family": "splash", "adapter": "local_openai_v1", "backend": "metal"},
+			},
+			"dashboard": map[string]any{
+				"quality":                map[string]any{"numerator": 118, "denominator": 120, "complete": true},
+				"throughput":             map[string]any{"decode_tokens_per_second": 217.46889278817514, "output_tokens_per_second": 189.59349862327008},
+				"latency":                map[string]any{"p50": 665.084916, "p95": 6020.8935},
+				"sampled_peak_rss_bytes": 3490283520,
+			},
+		}},
+	})
+	goModels := copyRepoCatalogToTemp(t, repoModelsDir, filepath.Join(tmp, "go"))
+	fixedNow := func() time.Time { return time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC) }
+	res, err := ImportEvidence(studioPath, ImportEvidenceOptions{ModelsDir: goModels, ArtifactID: "model-qwen4-35b-a3b-ud-iq4xs", Now: fixedNow})
+	if err != nil || !reflect.DeepEqual(res.Imported, []string{"model-qwen4-35b-a3b-ud-iq4xs"}) || len(res.Rejected) != 0 {
+		t.Fatalf("ImportEvidence splash: res=%+v err=%v", res, err)
+	}
+	rawDoc, _ := os.ReadFile(filepath.Join(goModels, "evidence", "model-qwen4-35b-a3b-ud-iq4xs.json"))
+	doc, _ := decodeJSONObjectUseNumber(rawDoc)
+	var splash map[string]any
+	for _, entry := range mapSlice(doc["entries"]) {
+		if asString(entry["engine"]) == "splash" {
+			splash = entry
+		}
+	}
+	if splash == nil {
+		t.Fatal("imported evidence missing splash entry")
+	}
+	assertReportMetrics(t, splash, map[string]string{
+		"engine": "splash", "reasoning_mode": "on", "source_run_id": "splash-run-01",
+		"peak_mem_bytes": "3490283520", "context_size": "8192",
+	})
+	if ver, err := VerifyModelsDir(goModels); err != nil || len(ver.Errors) != 0 {
+		t.Fatalf("VerifyModelsDir after splash import: err=%v errors=%v", err, ver.Errors)
+	}
+}
+
 func TestEvidenceSuiteVersionAndCategoryScoreValidation(t *testing.T) {
 	for _, tc := range []struct{ label, suite, ver string }{
 		{"zh-core · 3.1.0", "zh-core", "3.1.0"},

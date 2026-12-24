@@ -273,6 +273,27 @@ func TestParseBundleAcceptsAllBenchmarkCatalogSuites(t *testing.T) {
 	}
 }
 
+func TestParseBundleAcceptsSplashEngineEvidence(t *testing.T) {
+	catDoc, _, err := LoadEmbedded()
+	if err != nil {
+		t.Fatalf("LoadEmbedded: %v", err)
+	}
+	artID := catDoc.Models[0].Artifacts[0].ID
+	raw, _ := json.Marshal(map[string]any{
+		"catalog": catDoc,
+		"evidence": map[string]any{artID: []any{map[string]any{
+			"engine": "splash", "backends": []string{"metal"}, "suite": "zh-core",
+			"bundle_version": "3.1.0", "scorer_version": "phase2.v3",
+			"passed": 118, "total": 120, "pass_rate": 0.9833,
+			"speed_tps": 217.47, "speed_metric": "decode_tps", "reasoning_mode": "on",
+			"peak_mem_bytes": 3490283520, "hardware_label": "Apple M5 Pro 64GB",
+		}}},
+	})
+	if _, evMap, err := ParseBundle(raw); err != nil || len(evMap[artID]) != 1 {
+		t.Fatalf("ParseBundle rejected splash evidence: err=%v entries=%d", err, len(evMap[artID]))
+	}
+}
+
 func mustMarshal(t *testing.T, v any) []byte {
 	t.Helper()
 	b, err := json.Marshal(v)
