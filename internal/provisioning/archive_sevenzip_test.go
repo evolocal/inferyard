@@ -1,6 +1,7 @@
 package provisioning
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -87,5 +88,30 @@ func TestExtractSevenZipRejectsReservedAndCorruptArchives(t *testing.T) {
 	err = extractArchive(context.Background(), corruptPath, filepath.Join(tmp, "out-corrupt"), "sevenzip", archiveExtractOpts{})
 	if !errors.As(err, &prep) || prep.Reason != "engine_unpack_failed" {
 		t.Fatalf("corrupt 7z error = %v, want engine_unpack_failed", err)
+	}
+}
+
+func TestPrepareEngineSevenZipRejectsMemberCRCMismatch(t *testing.T) {
+	raw := decodeTest7z(t, testValidNInferSevenZipB64)
+	off := bytes.Index(raw, []byte("MZ-FAKE-NINFER"))
+	if off < 0 {
+		t.Fatal("missing fixture payload")
+	}
+	raw[off] ^= 1
+	hc := newMockClient(t, func(r *http.Request) (*http.Response, error) {
+		return httpResp(r, http.StatusOK, string(raw), map[string]string{"Content-Length": fmt.Sprint(len(raw))}), nil
+	})
+	outDir := filepath.Join(t.TempDir(), "ninfer-corrupt")
+	_, err := PrepareEngine(context.Background(), EnginePrepareOptions{
+		Source: "https://dl.example/ninfer-windows-x64-cuda12.9-corrupt.7z.001",
+		OutDir: outDir,
+		Client: hc,
+	})
+	var prep *PreparationError
+	if !errors.As(err, &prep) || prep.Reason != "engine_unpack_failed" {
+		t.Fatalf("PrepareEngine(corrupt member CRC) error = %v, want engine_unpack_failed", err)
+	}
+	if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
+		t.Fatalf("expected corrupt 7z not to be published, statErr=%v", statErr)
 	}
 }

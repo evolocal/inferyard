@@ -1275,7 +1275,7 @@
           "channel": "stable",
           "recommended": true,
           "release_url": "https://github.com/iamwavecut/ninfer-all/releases/tag/2026-12-24.4",
-          "min_inferyard_version": "0.0.1",
+          "min_inferyard_version": "0.0.73",
           "upstream": {
             "kind": "github_release",
             "repo": "iamwavecut/ninfer-all",

@@ -3,6 +3,9 @@ package provisioning
 import (
 	"cmp"
 	"context"
+	"hash"
+	"hash/crc32"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -51,13 +54,22 @@ func extractSevenZipFile(ctx context.Context, item sevenZipFileEntry, root *os.R
 	if err != nil {
 		return prepErr("engine_unpack_failed")
 	}
-	dst, wErr := rootWriteStream(root, rawDir, item.rel, ctxReader{ctx, rc})
+	var src io.Reader = ctxReader{ctx, rc}
+	var crcHash hash.Hash32
+	if item.file.CRC32 != 0 {
+		crcHash = crc32.NewIEEE()
+		src = io.TeeReader(src, crcHash)
+	}
+	dst, wErr := rootWriteStream(root, rawDir, item.rel, src)
 	cErr := rc.Close()
 	if wErr != nil {
 		return mapArchiveErr(wErr)
 	}
 	if cErr != nil {
 		return mapArchiveErr(cErr)
+	}
+	if crcHash != nil && crcHash.Sum32() != item.file.CRC32 {
+		return prepErr("engine_unpack_failed")
 	}
 	if (item.mode&0o111) != 0 || forceExec[strings.ToLower(path.Base(item.rel))] {
 		chmodPosix(dst, 0o755)
