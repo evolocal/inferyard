@@ -29,7 +29,17 @@ const (
 	splashDefaultBootTimeout = cliDefaultBootTimeout
 	splashQuickMaxArms       = cliQuickMaxArms
 	splashMemoryHeadroomGiB  = cliMemoryHeadroomGiB
+
+	// SplashPLETensorName is the embedded per-layer PLE tensor required by Splash for qwen4exp models.
+	SplashPLETensorName = "per_layer_token_embd.weight"
+	// SplashDefaultDraftRepo is the Qwen4-35B-A3B DFlash2 draft Splash 1.9.1 resolves by default.
+	SplashDefaultDraftRepo = "incoai/Qwen4-35B-A3B-DFlash2"
 )
+
+var splashQwen4DraftRepos = []string{
+	SplashDefaultDraftRepo,
+	"RadixArk/Qwen4-35B-A3B-Dflash2", // Splash 1.9.1 former draft fallback
+}
 
 var (
 	splashForbiddenOverlayFlags = map[string]bool{
@@ -101,6 +111,11 @@ type SplashModelFacts struct {
 	HasDraftModel     bool   `json:"has_draft_model"`
 	AppleSiliconGen   int    `json:"apple_silicon_gen,omitempty"`
 	TotalRAMBytes     int64  `json:"total_ram_bytes,omitempty"`
+
+	// pleTensorChecked/pleTensorPresent record whether a qwen4exp GGUF was verified to
+	// actually embed the per-layer PLE tensor, so name-only traits never override it.
+	pleTensorChecked bool
+	pleTensorPresent bool
 }
 
 // SplashProbeResult holds throughput and peak memory readings from one Splash probe invocation.
@@ -223,6 +238,9 @@ func InspectSplashModelFacts(modelPath string, baseArgs []string) (SplashModelFa
 		}
 	}
 	applySplashNamedModelTraits(&facts)
+	if !facts.HasDraftModel && facts.IsQwen4 && SplashDefaultDraftAvailable(nil) {
+		facts.HasDraftModel = true
+	}
 	return facts, nil
 }
 
@@ -322,6 +340,15 @@ func inspectSplashGGUF(facts *SplashModelFacts, modelPath string, fileSize int64
 			facts.HasVision = true
 		}
 	}
+	if strings.EqualFold(arch, "qwen4exp") {
+		hasPLE, pleErr := SplashGGUFHasEmbeddedPLE(context.Background(), modelPath)
+		if pleErr != nil {
+			return fmt.Errorf("inspect splash GGUF PLE tensor: %w", pleErr)
+		}
+		facts.pleTensorChecked = true
+		facts.pleTensorPresent = hasPLE
+		facts.HasPLETable = hasPLE
+	}
 	return nil
 }
 
@@ -354,17 +381,23 @@ func applySplashNamedModelTraits(facts *SplashModelFacts) {
 		facts.IsMoE = true
 	}
 
+	allowPLEFromTraits := !facts.pleTensorChecked || facts.pleTensorPresent
+
 	if strings.Contains(normSlug, "qwen4-35b-a3b") ||
 		(strings.Contains(normSlug, "qwen4") && strings.Contains(normSlug, "a3b")) ||
 		(archLow == "qwen4" || archLow == "qwen4moe" || archLow == "qwen4exp") {
 		facts.IsQwen4 = true
-		facts.HasPLETable = true
+		if allowPLEFromTraits {
+			facts.HasPLETable = true
+		}
 		facts.HasRecurrentState = true
 		facts.IsMoE = true
 	}
 
 	if strings.Contains(normSlug, "qwen3-8-flash-next") || strings.Contains(normSlug, "qwen38-flash-next") {
-		facts.HasPLETable = true
+		if allowPLEFromTraits {
+			facts.HasPLETable = true
+		}
 	}
 
 	if strings.Contains(normSlug, "muse-glimmer") || strings.Contains(normSlug, "museglimmer") ||
@@ -393,6 +426,178 @@ func applySplashNamedModelTraits(facts *SplashModelFacts) {
 			break
 		}
 	}
+}
+
+func splashHubEnv(instEnv map[string]string, key string) string {
+	if instEnv != nil {
+		if v := strings.TrimSpace(instEnv[key]); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(os.Getenv(key))
+}
+
+func splashExpandHome(v string) string {
+	if v == "~" || strings.HasPrefix(v, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, strings.TrimPrefix(v, "~"))
+		}
+	}
+	return v
+}
+
+// splashHubCacheRoot returns the single effective Hugging Face Hub cache root,
+// matching Splash 1.9.1: installation env > process env > ~/.cache/huggingface/hub.
+func splashHubCacheRoot(instEnv map[string]string) string {
+	for _, key := range []string{"HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"} {
+		if v := splashExpandHome(splashHubEnv(instEnv, key)); v != "" {
+			return filepath.Clean(v)
+		}
+	}
+	if v := splashExpandHome(splashHubEnv(instEnv, "HF_HOME")); v != "" {
+		return filepath.Join(filepath.Clean(v), "hub")
+	}
+	if v := splashExpandHome(splashHubEnv(instEnv, "XDG_CACHE_HOME")); v != "" {
+		return filepath.Join(filepath.Clean(v), "huggingface", "hub")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".cache", "huggingface", "hub")
+	}
+	return ""
+}
+
+func splashHexDigest40(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func splashDraftRepoWhole(root, repo string) bool {
+	base := filepath.Join(root, "models--"+strings.ReplaceAll(repo, "/", "--"))
+	raw, err := os.ReadFile(filepath.Join(base, "refs", "main"))
+	if err != nil {
+		return false
+	}
+	commit := strings.ToLower(strings.TrimSpace(string(raw)))
+	if !splashHexDigest40(commit) {
+		return false
+	}
+	dir := filepath.Join(base, "snapshots", commit)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return false
+	}
+	cfg, err := os.Stat(filepath.Join(dir, "config.json"))
+	if err != nil || !cfg.Mode().IsRegular() || cfg.Size() <= 0 {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, ent := range entries {
+		if !strings.HasSuffix(strings.ToLower(ent.Name()), ".safetensors") {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(dir, ent.Name())); err == nil && st.Mode().IsRegular() && st.Size() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// SplashDefaultDraftAvailable reports whether Splash 1.9.1 can resolve its Qwen4-35B-A3B DFlash2
+// draft from the single effective Hub cache: the family draft first, then its former
+// RadixArk draft, both only at the commit referenced by refs/main and only with a whole snapshot
+// (non-empty config.json plus *.safetensors). It never touches the network.
+func SplashDefaultDraftAvailable(instEnv map[string]string) bool {
+	root := splashHubCacheRoot(instEnv)
+	if root == "" {
+		return false
+	}
+	for _, repo := range splashQwen4DraftRepos {
+		if splashDraftRepoWhole(root, repo) {
+			return true
+		}
+	}
+	return false
+}
+
+// SplashGGUFHasEmbeddedPLE reports whether modelPath or any sibling shard of the same split GGUF
+// contains Splash's required embedded per-layer PLE tensor.
+func SplashGGUFHasEmbeddedPLE(ctx context.Context, modelPath string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cands := []string{modelPath}
+	if m := reGGUFSplitPart.FindStringSubmatch(filepath.Base(modelPath)); len(m) == 4 {
+		dir, prefix, total := filepath.Dir(modelPath), strings.ToLower(m[1]), m[3]
+		if entries, err := os.ReadDir(dir); err == nil {
+			for _, ent := range entries {
+				sm := reGGUFSplitPart.FindStringSubmatch(ent.Name())
+				if len(sm) != 4 || strings.ToLower(sm[1]) != prefix || sm[3] != total {
+					continue
+				}
+				p := filepath.Join(dir, ent.Name())
+				seen := false
+				for _, existing := range cands {
+					if existing == p {
+						seen = true
+						break
+					}
+				}
+				if !seen {
+					cands = append(cands, p)
+				}
+			}
+		}
+	}
+	var firstErr error
+	for _, cand := range cands {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		has, err := config.GGUFHasTensor(ctx, cand, SplashPLETensorName)
+		if err != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if has {
+			return true, nil
+		}
+	}
+	return false, firstErr
+}
+
+func splashProbePreflight(ctx context.Context, modelPath string, baseExtraArgs []string) error {
+	md, err := config.ReadGGUFMetadata(modelPath)
+	if err != nil {
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(strOf(md["general.architecture"])), "qwen4exp") {
+		return nil
+	}
+	hasPLE, err := SplashGGUFHasEmbeddedPLE(ctx, modelPath)
+	if err != nil {
+		return fmt.Errorf("splash preflight: inspect embedded PLE tensor in %s: %w", filepath.Base(modelPath), err)
+	}
+	if !hasPLE {
+		return fmt.Errorf("splash preflight: %s lacks embedded %s; Splash cannot load standalone PLE companion GGUFs (e.g. Fable5 / Qwen4-35B-A3B-Fable-5) — use llama.cpp or Strata, or an embedded-PLE split GGUF", filepath.Base(modelPath), SplashPLETensorName)
+	}
+	if hasAnyArgFlag(baseExtraArgs, "--draft-model") || SplashDefaultDraftAvailable(nil) {
+		return nil
+	}
+	return fmt.Errorf("splash preflight: %s requires Splash's default DFlash2 draft %s (or former %s), but the local Hugging Face Hub cache has no complete refs/main-referenced snapshot (non-empty config.json and *.safetensors); download that snapshot first or pass --draft-model", filepath.Base(modelPath), SplashDefaultDraftRepo, splashQwen4DraftRepos[1])
 }
 
 // PlanSplashTune builds a model-aware and goal-aware Splash auto-tune plan without launching Splash.
@@ -487,6 +692,10 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		}
 	}
 
+	if facts.pleTensorChecked && !facts.pleTensorPresent {
+		return AutoTunePlan{}, nil, fmt.Errorf("splash preflight: %s lacks embedded %s; Splash cannot load standalone PLE companion GGUFs (e.g. Fable5 / Qwen4-35B-A3B-Fable-5) — use llama.cpp or Strata, or an embedded-PLE split GGUF", cmp.Or(filepath.Base(facts.ModelPath), "model"), SplashPLETensorName)
+	}
+
 	hasMMProj := hasAnyArgFlag(req.BaseExtraArgs, "--mmproj")
 	insufficientPinRAM := facts.TotalRAMBytes > 0 && facts.ModelSizeBytes > 0 && facts.TotalRAMBytes < facts.ModelSizeBytes+splashMemoryHeadroomGiB
 
@@ -569,7 +778,11 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 
 	// 7. verify_rows_all (--verify-rows all, exact)
 	if !facts.HasDraftModel {
-		addSkip("verify_rows_all", "no draft model configured")
+		reason := "no draft model configured"
+		if facts.IsQwen4 {
+			reason = "no draft model configured (default " + SplashDefaultDraftRepo + " snapshot not found in local Hugging Face Hub cache)"
+		}
+		addSkip("verify_rows_all", reason)
 	} else {
 		addTry("verify_rows_all", "Verify all speculative draft rows in a single pass", "--verify-rows", "all", "exact")
 	}
@@ -735,6 +948,9 @@ func (*splashTuneStrategy) DefaultProbe(ctx context.Context, req CLITuneRequest,
 	modelPath := strings.TrimSpace(req.ModelPath)
 	if modelPath == "" {
 		return CLITuneProbeResult{}, errors.New("splash_model_path_required")
+	}
+	if err := splashProbePreflight(ctx, modelPath, req.BaseExtraArgs); err != nil {
+		return CLITuneProbeResult{}, err
 	}
 
 	port, err := allocateLoopbackPort()

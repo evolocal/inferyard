@@ -351,6 +351,16 @@ func directoryContextLimit(modelDir string) *int {
 	return nil
 }
 
+func splashPreflightExtraArgs(opts ServePrepareOptions) []string {
+	if len(opts.PreflightExtraArgs) == 0 {
+		return opts.ExtraArgs
+	}
+	if len(opts.ExtraArgs) == 0 {
+		return opts.PreflightExtraArgs
+	}
+	return append(append([]string(nil), opts.ExtraArgs...), opts.PreflightExtraArgs...)
+}
+
 func prepareCommunityDirectFamily(ctx context.Context, opts ServePrepareOptions, family, exe, model string, port int, system string) (ServePlan, error) {
 	var served, modelKind string
 	var err error
@@ -370,6 +380,9 @@ func prepareCommunityDirectFamily(ctx context.Context, opts ServePrepareOptions,
 			return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 		}
 		served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+		if err == nil && family == "splash" {
+			err = preflightSplashModel(ctx, model, splashPreflightExtraArgs(opts), nil)
+		}
 		if err != nil {
 			return ServePlan{}, err
 		}
@@ -663,6 +676,9 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 		}
 	default:
 		err = provisioning.NewPrepError("serve_family_unsupported", 2, nil)
+	}
+	if err == nil && family == "splash" && modelKind == "gguf" {
+		err = preflightSplashModel(ctx, model, splashPreflightExtraArgs(opts), envMapFromInstallation(installation))
 	}
 	if err != nil {
 		return ServePlan{}, err

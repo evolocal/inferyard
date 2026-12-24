@@ -154,6 +154,8 @@
   "err.auxiliary_gguf_not_standalone": "所选 GGUF 为 MTP 辅助权重文件，不能作为独立模型启动。",
   "err.split_gguf_incomplete": "分片 GGUF 模型文件不完整或分片信息不一致，请补齐全部分片后再启动。",
   "err.ple_companion_missing": "缺少必需的配套 PLE 词表文件，请重新下载该模型或恢复配套文件后再启动。",
+  "err.splash_ple_embedded_missing": "该 GGUF 缺少 Splash 所需的内嵌逐层 PLE 张量。Fable5 这类独立 PLE companion 模型请改用 llama.cpp 或 Strata，或换用内嵌 per_layer_token_embd.weight 的分片 GGUF。",
+  "err.splash_draft_snapshot_missing": "Splash 需要默认 DFlash2 draft（incoai/Qwen4-35B-A3B-DFlash2），但本地 Hugging Face Hub 缓存缺少完整快照。请先下载该 draft 快照，或显式传入 --draft-model。",
   "err.directory_quant_incompatible": "所选目录模型的量化格式与当前引擎不兼容。",
   "err.python_runtime_unavailable": "此操作需要目标机器安装 inferyard Python CLI，请在该机器安装后重试。",
   "err.mlx_vlm_required": "该模型架构需要在 mlx-lm 虚拟环境中安装 mlx-vlm（>= 0.8.4）。请修复或更新 mlx-lm 引擎后重试。",

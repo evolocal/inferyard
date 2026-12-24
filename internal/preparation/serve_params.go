@@ -542,10 +542,18 @@ func PrepareServicePlanTyped(ctx context.Context, params map[string]any, service
 	if installation != "" {
 		enginePath = ""
 	}
+	var preflightExtra []string
+	if raw, exists := params["extra_args"]; exists && raw != nil {
+		if list, ok := stringSliceFromAny(raw); ok {
+			if cleaned, err := SanitizeExtraArgs(list); err == nil {
+				preflightExtra = cleaned
+			}
+		}
+	}
 	return PrepareServePlanTyped(ctx, ServePrepareOptions{
 		ModelPath: modelPath, ContextSize: ctxSize, Port: IntPtr(port), OutDir: serviceDir,
 		InstallationPath: installation, EnginePath: enginePath, RuntimeReceiptPath: runtimeReceipt,
-		Formal: formal, SkipWritePlan: true,
+		Formal: formal, SkipWritePlan: true, PreflightExtraArgs: preflightExtra,
 	})
 }
 
