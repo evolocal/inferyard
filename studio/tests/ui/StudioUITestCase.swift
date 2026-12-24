@@ -142,7 +142,13 @@ class StudioUITestCase: XCTestCase {
     func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {
         let card = app.groups.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
         let titleEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch
-        let formatEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", format, format)).firstMatch
+        let formatPrefix = "\(format) · "
+        let formatEl = card.staticTexts.matching(
+            NSPredicate(
+                format: "label == %@ OR value == %@ OR label BEGINSWITH %@ OR value BEGINSWITH %@",
+                format, format, formatPrefix, formatPrefix
+            )
+        ).firstMatch
         wait("Missing installed model card: \(title) (\(format))", timeout: timeout) { card.exists && titleEl.exists && formatEl.exists }
     }
 
