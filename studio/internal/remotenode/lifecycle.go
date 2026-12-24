@@ -1349,7 +1349,7 @@ func (a *Agent) reqVerifiedUpgradeBinary(ctx context.Context, ver, proxyOrigin s
 			if re, ok := errors.AsType[*remote.RPCError](err); ok {
 				return nil, re
 			}
-			return nil, pick(ctx != nil && ctx.Err() != nil, cancelledRPCError(), rpcErr("cli_upgrade_failed", err.Error()))
+			return nil, pick(ctx != nil && ctx.Err() != nil, cancelledRPCError(), rpcErr("cli_upgrade_failed", sanitizeUpgradeFetchError(err)))
 		}
 		return data, pick[*remote.RPCError](int64(len(data)) > maxUpgradeBinaryBytes, rpcErr("cli_upgrade_failed", "downloaded runtime exceeds maximum allowed size"), nil)
 	}
@@ -1381,6 +1381,20 @@ func (a *Agent) reqVerifiedUpgradeBinary(ctx context.Context, ver, proxyOrigin s
 	}
 	checkRPC(lastErr)
 	return nil
+}
+
+func sanitizeUpgradeFetchError(err error) string {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		host := "<url>"
+		if parsed, perr := url.Parse(strings.TrimSpace(ue.URL)); perr == nil && parsed.Host != "" {
+			host = parsed.Host
+		}
+		if ue.Err != nil {
+			return fmt.Sprintf("%s %s: %s", cmp.Or(ue.Op, "Get"), host, sanitizeUpgradeFetchError(ue.Err))
+		}
+		return fmt.Sprintf("%s %s", cmp.Or(ue.Op, "Get"), host)
+	}
+	return err.Error()
 }
 
 func validateTrustedUpgradeURL(rawURL string) *remote.RPCError {
