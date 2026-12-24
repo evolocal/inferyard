@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"inferyard/internal/analysis"
+	"inferyard/internal/bundles"
 	"inferyard/internal/catalog"
 	"inferyard/internal/engine"
 	"inferyard/internal/store"
@@ -1422,6 +1423,104 @@ func cleanSweepLogTail(t sweepTarget, serviceID string) []string {
 	lines := t.LogTail(serviceID)
 	return extractCleanTailLines(strings.Join(lines, "\n"), len(lines))
 }
+
+const (
+	sweepMemoryReclaimDefaultTimeout, sweepMemoryReclaimDefaultPoll = 30 * time.Second, 500 * time.Millisecond
+)
+
+var (
+	sweepMemoryReclaimTimeout = sweepMemoryReclaimDefaultTimeout
+	sweepMemoryReclaimPoll    = sweepMemoryReclaimDefaultPoll
+	sweepMemoryReclaimNow     = time.Now
+	sweepMemoryReclaimWait    = waitSweepMemoryReclaimPoll
+)
+
+func waitSweepMemoryReclaimPoll(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// sweepTargetIsLocal reports whether t runs against this Studio's workspace.
+func sweepTargetIsLocal(t sweepTarget) bool {
+	l, ok := t.(interface{ sweepTargetLocal() bool })
+	return ok && l.sweepTargetLocal()
+}
+
+func (t nodeSweepTarget) sweepTargetLocal() bool { return t.local() }
+
+// ensureSweepSmokeBundle lazily stages the embedded smoke bundle when a local
+// sweep enables smoke. WorkspaceBundles intentionally excludes smoke bundles,
+// and an existing user-managed file is preserved as-is.
+func (s *Service) ensureSweepSmokeBundle() *ApiError {
+	ws := workspaceRoot(s.userSettings())
+	if ws == nil || strings.TrimSpace(*ws) == "" {
+		return Conflict("settings_incomplete")
+	}
+	root, err := canonical(*ws)
+	if err != nil {
+		return Err("invalid_input")
+	}
+	bundlesDir := filepath.Join(root, "bundles")
+	if info, statErr := os.Lstat(bundlesDir); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return Err("invalid_input")
+		}
+	} else if os.IsNotExist(statErr) {
+		if os.MkdirAll(bundlesDir, 0o755) != nil {
+			return Err("internal_error")
+		}
+	} else {
+		return Err("internal_error")
+	}
+	target := filepath.Join(bundlesDir, SweepSmokeBundle+".json")
+	if info, statErr := os.Lstat(target); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return Err("invalid_input")
+		}
+		return nil
+	} else if !os.IsNotExist(statErr) {
+		return Err("internal_error")
+	}
+	raw, err := bundles.BundleBytes(SweepSmokeBundle)
+	if err != nil {
+		return Err("internal_error")
+	}
+	if writeFileAtomic(bundlesDir, target, raw, 0o644) != nil {
+		return Err("internal_error")
+	}
+	return nil
+}
+
+// startSweepServiceWithMemoryWait retries sweep candidate starts while the host
+// reports insufficient_memory, giving the OS bounded time to reclaim memory
+// after a previous candidate was stopped. Non-sweep starts still fail fast.
+func (s *Service) startSweepServiceWithMemoryWait(ctx context.Context, t sweepTarget, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
+	deadline := sweepMemoryReclaimNow().Add(sweepMemoryReclaimTimeout)
+	for {
+		svc, command, err := t.StartService(ctx, sweepID, req)
+		if err == nil || err.Code != "insufficient_memory" {
+			return svc, command, err
+		}
+		if ctx.Err() != nil {
+			return EngineState{}, nil, Err("cancelled")
+		}
+		current := sweepMemoryReclaimNow()
+		if !current.Before(deadline) {
+			return svc, command, err
+		}
+		wait := min(sweepMemoryReclaimPoll, deadline.Sub(current))
+		if !sweepMemoryReclaimWait(ctx, wait) || ctx.Err() != nil {
+			return EngineState{}, nil, Err("cancelled")
+		}
+	}
+}
+
 func (s *Service) execSweepRunStage(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem, ready EngineState, bundle string, smoke bool) (RunTask, *ApiError, sweepItemOutcome) {
 	taskIDDst, runIDDst, runPathDst := &it.TaskID, &it.RunID, &it.RunPath
 	if smoke {
@@ -1460,9 +1559,12 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 	if !s.persistSweep(rec) {
 		return sweepItemAbort
 	}
-	svc, command, err := t.StartService(ctx, rec.ID, it.Request)
+	svc, command, err := s.startSweepServiceWithMemoryWait(ctx, t, rec.ID, it.Request)
 	if err != nil {
-		return pick(ctx.Err() != nil, sweepItemCancelled, fail(err))
+		if ctx.Err() != nil {
+			return sweepItemCancelled
+		}
+		return fail(err)
 	}
 	it.Command, it.ServiceID = command, svc.ServiceID
 	defer func() {
@@ -1485,6 +1587,12 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 		return fail(err)
 	}
 	if rec.SmokeEnabled && !it.SmokePassed {
+		if sweepTargetIsLocal(t) {
+			if ensureErr := s.ensureSweepSmokeBundle(); ensureErr != nil {
+				it.LogTail = cleanSweepLogTail(t, ready.ServiceID)
+				return fail(ensureErr)
+			}
+		}
 		if _, stageErr, res := s.execSweepRunStage(ctx, t, rec, it, ready, SweepSmokeBundle, true); res != sweepItemNext {
 			return res
 		} else if stageErr != nil {
