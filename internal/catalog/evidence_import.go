@@ -18,9 +18,9 @@ import (
 )
 
 var (
-	categoryScoreKeyRE     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
-	evidenceReasoningModes = map[string]string{"off": "off", "on": "on"}
-	evidenceBackends       = map[string]string{"metal": "metal", "cuda": "cuda", "hip": "hip", "rocm": "hip", "cpu": "cpu"}
+	categoryScoreKeyRE          = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	evidenceReasoningModes      = map[string]string{"off": "off", "on": "on"}
+	evidenceBackends            = map[string]string{"metal": "metal", "cuda": "cuda", "hip": "hip", "rocm": "hip", "cpu": "cpu"}
 	legacyEvidenceEngineAliases = map[string]string{
 		"prism_llama_server_v1": "llama-cpp",
 		"llama_cpp_b11146_v1":   "llama-cpp",
@@ -467,6 +467,20 @@ func extractMatrixTrial(trial map[string]any, meta reportImportMeta, artifactID 
 	})
 }
 
+// studioHardwareLabel derives the evidence hardware label from the machine snapshot in a studio run,
+// falling back to the legacy profile title only when no machine identity is available.
+func studioHardwareLabel(profile map[string]any) string {
+	machine := asMap(profile["machine"])
+	base := firstTrimmedStr(machine["cpu"], machine["gpu"], profile["title"])
+	if base == "" {
+		return ""
+	}
+	if memBytes := optInt64(machine["memory_total_bytes"]); memBytes != nil && *memBytes > 0 {
+		return fmt.Sprintf("%s %dGB", base, (*memBytes+(1<<29))/(1<<30))
+	}
+	return base
+}
+
 func extractStudioRun(run map[string]any, baseDir, artifactID string, nowFn func() time.Time) (*extractedEvidenceRecord, *EvidenceRejection) {
 	tid, dashboard := firstTrimmedStr(artifactID, run["model"]), asMap(run["dashboard"])
 	quality, tp, lat := asMap(dashboard["quality"]), asMap(dashboard["throughput"]), asMap(dashboard["latency"])
@@ -490,7 +504,7 @@ func extractStudioRun(run map[string]any, baseDir, artifactID string, nowFn func
 		tid: tid, passed: *passed, total: *total, speed: *speedVal, speedMetric: speedMetric,
 		engineCands: []any{engObj["family"], engObj["adapter"]}, backendRaw: engObj["backend"],
 		suiteLabel: firstTrimmedStr(facets["bundle_label"]), bundleVerCands: []any{facets["bundle_version"]},
-		scorerVerCands: []any{facets["scorer_version"]}, hwLabel: firstTrimmedStr(profile["title"], asMap(profile["machine"])["cpu"]),
+		scorerVerCands: []any{facets["scorer_version"]}, hwLabel: studioHardwareLabel(profile),
 		sourceRunID: cmp.Or(firstTrimmedStr(source["run_id"]), "studio-import"),
 		peakMem:     peakMem, runPathRaw: source["path"], explicitLaunchConfig: run["launch_config"],
 		engineDoc: launchEngDoc, baseDir: baseDir, dashboard: dashboard, nowFn: nowFn,

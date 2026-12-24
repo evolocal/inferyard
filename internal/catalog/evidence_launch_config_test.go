@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -284,8 +285,12 @@ func TestImportEvidenceStudioRunExtractsLaunchConfigAndRejectsDirtySchema(t *tes
 		"runs": []any{map[string]any{
 			"source": map[string]any{"run_id": "splash-lc-01", "path": runDir},
 			"model":  "Qwen4-35B-A3B", "context_size": 8192,
-			"facets":  map[string]any{"bundle_label": "zh-core-v3 · 3.1.0"},
-			"profile": map[string]any{"title": "M4 Max", "engine": map[string]any{"family": "splash", "adapter": "local_openai_v1", "backend": "metal"}},
+			"facets": map[string]any{"bundle_label": "zh-core-v3 · 3.1.0"},
+			"profile": map[string]any{
+				"title":   "Qwen4-35B-A3B",
+				"engine":  map[string]any{"family": "splash", "adapter": "local_openai_v1", "backend": "metal"},
+				"machine": map[string]any{"cpu": "Apple M5 Pro", "gpu": "Apple M5 Pro", "memory_total_bytes": int64(68719476736)},
+			},
 			"dashboard": map[string]any{
 				"quality":                map[string]any{"numerator": 118, "denominator": 120, "complete": true},
 				"throughput":             map[string]any{"decode_tokens_per_second": 217.5},
@@ -300,6 +305,20 @@ func TestImportEvidenceStudioRunExtractsLaunchConfigAndRejectsDirtySchema(t *tes
 	}
 	if ver, err := VerifyModelsDir(goModels); err != nil || len(ver.Errors) != 0 {
 		t.Fatalf("VerifyModelsDir: err=%v errors=%v", err, ver.Errors)
+	}
+	rawImported, _ := os.ReadFile(filepath.Join(goModels, "evidence", "model-qwen4-35b-a3b-ud-iq4xs.json"))
+	importedDoc, _ := decodeJSONObjectUseNumber(rawImported)
+	if len(mapSlice(importedDoc["entries"])) != 1 {
+		t.Fatalf("expected one imported entry, got %s", string(rawImported))
+	}
+	importedEntry := mapSlice(importedDoc["entries"])[0]
+	if got := asString(importedEntry["hardware_label"]); got != "Apple M5 Pro 64GB" {
+		t.Fatalf("hardware_label = %q, want Apple M5 Pro 64GB", got)
+	}
+	importedTune := asMap(asMap(importedEntry["launch_config"])["tuning"])
+	if asString(importedTune["source"]) != "splash_auto" || asString(importedTune["answer_class"]) != "placement" ||
+		fmt.Sprint(importedTune["base_tps"]) != "187.5" || fmt.Sprint(importedTune["tuned_tps"]) != "217.5" {
+		t.Fatalf("unexpected imported studio tuning provenance: %#v", importedTune)
 	}
 
 	// ParseBundle rejects disallowed identifiers in launch_config.tuning / env.

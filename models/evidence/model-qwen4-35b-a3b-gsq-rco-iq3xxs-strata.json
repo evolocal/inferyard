@@ -70,6 +70,8 @@
           "-fa",
           "on"
         ],
+        "context_size": 32768,
+        "gpu_layers": 99,
         "startup_args": [
           "--metrics",
           "--jinja",
@@ -77,9 +79,7 @@
           "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata",
           "-fa",
           "on"
-        ],
-        "context_size": 32768,
-        "gpu_layers": 99
+        ]
       },
       "measured_at": "2026-12-17T23:39:09.100953+00:00",
       "output_tps": 56.14,
@@ -132,11 +132,11 @@
         }
       },
       "context_size": 8192,
-      "decode_tps": 217.35,
+      "decode_tps": 212.19,
       "engine": "splash",
       "hardware_label": "Apple M5 Pro 64GB",
-      "latency_p50_ms": 621.35,
-      "latency_p95_ms": 8905.91,
+      "latency_p50_ms": 633.45,
+      "latency_p95_ms": 6366.55,
       "launch_config": {
         "command": [
           "splash",
@@ -148,28 +148,45 @@
           "--served-model-name",
           "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata",
           "--announce-served-name",
-          "--kv-format=bf16",
-          "--verify-rows=all"
+          "--no-webui",
+          "--max-concurrent-requests",
+          "1",
+          "--kv-format",
+          "bf16"
         ],
-        "context_size": 8192,
         "startup_args": [
           "--served-model-name",
           "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata",
           "--announce-served-name",
-          "--kv-format=bf16",
-          "--verify-rows=all"
-        ]
+          "--no-webui",
+          "--max-concurrent-requests",
+          "1",
+          "--kv-format",
+          "bf16"
+        ],
+        "context_size": 8192,
+        "tuning": {
+          "source": "splash_auto",
+          "answer_class": "exact",
+          "mode": "quick",
+          "gain_pct": 7.300856671252687,
+          "base_tps": 119.85097691727378,
+          "tuned_tps": 128.60112496110008,
+          "changed_args": [
+            "--kv-format"
+          ]
+        }
       },
-      "measured_at": "2026-12-24T05:14:16.973397+00:00",
-      "output_tps": 191.85,
+      "measured_at": "2026-12-24T11:53:17.127508+00:00",
+      "output_tps": 186.13,
       "pass_rate": 0.9917,
       "passed": 119,
-      "peak_mem_bytes": 4397924352,
+      "peak_mem_bytes": 4197105664,
       "reasoning_mode": "on",
       "scorer_version": "phase2.v3",
-      "source_run_id": "20261224T044911Z-168c762758c6e8254364c2f4e4493bd8",
+      "source_run_id": "20261224T111154Z-0914eee452ff47cb64f7fcf50636cd56",
       "speed_metric": "decode_tps",
-      "speed_tps": 217.35,
+      "speed_tps": 212.19,
       "suite": "zh-core",
       "total": 120
     }
