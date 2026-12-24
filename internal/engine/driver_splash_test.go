@@ -146,6 +146,89 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 			t.Fatalf("resolveSplashModelArgs(%q) = (%q, %v), want valid sanitized repo ID with alias", raw, modelID, needAlias)
 		}
 	}
+
+	// 4. GGUF names with whitespace or URL delimiters must use a Splash-valid alias.
+	argsSpaced, err := builder.BuildLaunchArgs(LaunchArgRequest{
+		ModelPath:   "/models/Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.gguf",
+		ServedModel: "Qwen4 35B A3B GSQ-RCO",
+		ContextSize: 8192,
+		NetworkArgs: []string{"--host", "127.0.0.1", "--port", "8000"},
+		Standalone:  true,
+	})
+	if err != nil {
+		t.Fatalf("BuildLaunchArgs(spaced): %v", err)
+	}
+	wantSpaced := []string{
+		"serve", "--model", "local/Qwen4-35B-A3B-GSQ-RCO",
+		"--model-dir", "/models/Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.gguf",
+		"--served-model-name", "Qwen4-35B-A3B-GSQ-RCO", "--announce-served-name",
+		"--max-context", "8192", "--host", "127.0.0.1", "--port", "8000",
+	}
+	if !slices.Equal(argsSpaced, wantSpaced) {
+		t.Fatalf("BuildLaunchArgs(spaced) = %v, want %v", argsSpaced, wantSpaced)
+	}
+
+	argsDelimited, err := builder.BuildLaunchArgs(LaunchArgRequest{
+		ModelPath:   "/models/demo.gguf",
+		ServedModel: "Qwen4 35B\\A3B%GSQ?RCO#Q2",
+		ContextSize: 4096,
+		Standalone:  true,
+	})
+	if err != nil {
+		t.Fatalf("BuildLaunchArgs(delimited): %v", err)
+	}
+	wantDelimited := []string{
+		"serve", "--model", "local/Qwen4-35B-A3B-GSQ-RCO-Q2",
+		"--model-dir", "/models/demo.gguf",
+		"--served-model-name", "Qwen4-35B-A3B-GSQ-RCO-Q2", "--announce-served-name",
+		"--max-context", "4096",
+	}
+	if !slices.Equal(argsDelimited, wantDelimited) {
+		t.Fatalf("BuildLaunchArgs(delimited) = %v, want %v", argsDelimited, wantDelimited)
+	}
+
+	// 5. Valid aliases stay unchanged; invalid ones are sanitized per Splash's parser contract.
+	for _, tc := range []struct{ raw, want string }{
+		{"smollm2-gate", "smollm2-gate"},
+		{"Qwen3-8B-Q4_K_M", "Qwen3-8B-Q4_K_M"},
+		{"org/custom-qwen", "org/custom-qwen"},
+		{"Qwen4 35B A3B GSQ-RCO", "Qwen4-35B-A3B-GSQ-RCO"},
+		{"Qwen4\t35B\\A3B%GSQ?RCO#Q2", "Qwen4-35B-A3B-GSQ-RCO-Q2"},
+		{"#Qwen4 35B", "-Qwen4-35B"},
+		{"-Qwen4-35B", "-Qwen4-35B"},
+		{"a//b", "a/b"},
+		{"a/../b", "a/b"},
+		{" / ", "model"},
+	} {
+		got := SanitizeSplashServedModelName(tc.raw)
+		if got != tc.want || !isValidSplashServedModelName(got) {
+			t.Fatalf("SanitizeSplashServedModelName(%q) = %q (valid=%v), want %q", tc.raw, got, isValidSplashServedModelName(got), tc.want)
+		}
+	}
+
+	// 6. Aliases starting with '-' use the attached flag form so argparse cannot treat them as options.
+	argsLeadingDelimiter, err := builder.BuildLaunchArgs(LaunchArgRequest{
+		ModelPath:   "/models/Qwen4.gguf",
+		ServedModel: "#Qwen4 35B",
+		ContextSize: 8192,
+		Standalone:  true,
+	})
+	if err != nil {
+		t.Fatalf("BuildLaunchArgs(leading delimiter): %v", err)
+	}
+	wantLeadingDelimiter := []string{
+		"serve", "--model", "local/Qwen4-35B", "--model-dir", "/models/Qwen4.gguf",
+		"--served-model-name=-Qwen4-35B", "--announce-served-name", "--max-context", "8192",
+	}
+	if !slices.Equal(argsLeadingDelimiter, wantLeadingDelimiter) {
+		t.Fatalf("BuildLaunchArgs(leading delimiter) = %v, want %v", argsLeadingDelimiter, wantLeadingDelimiter)
+	}
+	if got := SplashServedModelNameArgs("-Qwen4-35B"); !slices.Equal(got, []string{"--served-model-name=-Qwen4-35B"}) {
+		t.Fatalf("SplashServedModelNameArgs(-Qwen4-35B) = %v", got)
+	}
+	if got := SplashServedModelNameArgs("Qwen3-8B-Q4_K_M"); !slices.Equal(got, []string{"--served-model-name", "Qwen3-8B-Q4_K_M"}) {
+		t.Fatalf("SplashServedModelNameArgs(Qwen3-8B-Q4_K_M) = %v", got)
+	}
 }
 
 func drvAsLaunchArgBuilder(id string) (LaunchArgBuilder, bool) {

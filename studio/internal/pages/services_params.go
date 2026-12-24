@@ -526,7 +526,8 @@ func (s *viewState) buildServiceParamsCommandTokens(m core.ModelAsset, hm bool, 
 		modelID, needAlias := engine.ResolveSplashModelArgs(p.servedName)
 		toks = append(expandCommandPreviewPrefix(fam, modelID, previewStrataConfigSentinel, exe), "--model-dir", p.modelArg)
 		if needAlias {
-			toks = append(toks, "--served-model-name", p.servedName, "--announce-served-name")
+			toks = append(toks, engine.SplashServedModelNameArgs(engine.SanitizeSplashServedModelName(p.servedName))...)
+			toks = append(toks, "--announce-served-name")
 		}
 		toks = append(toks, "--max-context", p.ctxVal)
 	case fam == "ninfer":
