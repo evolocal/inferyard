@@ -370,6 +370,9 @@ func prepareCommunityDirectFamily(ctx context.Context, opts ServePrepareOptions,
 			return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 		}
 		served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+		if err == nil && family == "splash" {
+			err = preflightSplashModel(ctx, model, opts.ExtraArgs, nil)
+		}
 		if err != nil {
 			return ServePlan{}, err
 		}
@@ -663,6 +666,9 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 		}
 	default:
 		err = provisioning.NewPrepError("serve_family_unsupported", 2, nil)
+	}
+	if err == nil && family == "splash" && modelKind == "gguf" {
+		err = preflightSplashModel(ctx, model, opts.ExtraArgs, envMapFromInstallation(installation))
 	}
 	if err != nil {
 		return ServePlan{}, err

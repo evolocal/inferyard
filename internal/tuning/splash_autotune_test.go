@@ -133,9 +133,9 @@ func TestInspectSplashModelFactsGGUFAndMLX(t *testing.T) {
 		"model_type":    "qwen3_5_vl",
 		"vision_config": map[string]any{"depth": 24},
 		"text_config": map[string]any{
-			"model_type":            "qwen3_5_text",
-			"linear_num_key_heads":  16,
-			"layer_types":           []string{"linear_attention", "full_attention"},
+			"model_type":           "qwen3_5_text",
+			"linear_num_key_heads": 16,
+			"layer_types":          []string{"linear_attention", "full_attention"},
 		},
 	}
 	cfgBytes, _ := json.Marshal(cfgDoc)
@@ -899,5 +899,178 @@ func TestInspectSplashModelFactsFollowsSymlinks(t *testing.T) {
 	wantGGUFSize := int64(len(raw1)) + part2Size
 	if ggufFacts.ModelSizeBytes != wantGGUFSize {
 		t.Fatalf("symlinked split GGUF ModelSizeBytes = %d, want %d", ggufFacts.ModelSizeBytes, wantGGUFSize)
+	}
+}
+
+func buildTestGGUFWithTensors(t *testing.T, kvs []testGGUFKV, tensorNames []string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	buf.WriteString("GGUF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(3))
+	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(tensorNames)))
+	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(kvs)))
+	writeStr := func(s string) {
+		_ = binary.Write(&buf, binary.LittleEndian, uint64(len(s)))
+		buf.WriteString(s)
+	}
+	for _, kv := range kvs {
+		writeStr(kv.key)
+		_ = binary.Write(&buf, binary.LittleEndian, kv.kind)
+		switch kv.kind {
+		case 4:
+			_ = binary.Write(&buf, binary.LittleEndian, kv.val.(uint32))
+		case 7:
+			b := uint8(0)
+			if kv.val.(bool) {
+				b = 1
+			}
+			_ = binary.Write(&buf, binary.LittleEndian, b)
+		case 8:
+			writeStr(kv.val.(string))
+		default:
+			t.Fatalf("unsupported kind %d", kv.kind)
+		}
+	}
+	for i, name := range tensorNames {
+		writeStr(name)
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(1))
+		_ = binary.Write(&buf, binary.LittleEndian, uint64(4))
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(0))
+		_ = binary.Write(&buf, binary.LittleEndian, uint64(i*16))
+	}
+	return buf.Bytes()
+}
+
+func TestInspectSplashModelFactsDefaultDraftCache(t *testing.T) {
+	withFakeSplashHardware(t, 5, 64*1024*1024*1024)
+	tmp := t.TempDir()
+	shard1 := filepath.Join(tmp, "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
+	shard2 := filepath.Join(tmp, "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf")
+	raw1 := buildTestGGUFWithTensors(t, []testGGUFKV{
+		{"general.name", 8, "Qwen4-35B-A3B"},
+		{"general.architecture", 8, "qwen4exp"},
+		{"split.no", 4, uint32(0)},
+		{"split.count", 4, uint32(2)},
+		{"qwen4exp.expert_count", 4, uint32(256)},
+		{"qwen4exp.ssm.state_size", 4, uint32(16)},
+		{"qwen4exp.ple.embedding_length", 4, uint32(256)},
+	}, []string{"token_embd.weight"})
+	raw2 := buildTestGGUFWithTensors(t, []testGGUFKV{
+		{"general.architecture", 8, "qwen4exp"},
+		{"split.no", 4, uint32(1)},
+		{"split.count", 4, uint32(2)},
+	}, []string{SplashPLETensorName})
+	if err := os.WriteFile(shard1, raw1, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shard2, raw2, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cacheRoot := t.TempDir()
+	origRoots := splashHubCacheRoots
+	splashHubCacheRoots = func() []string { return []string{cacheRoot} }
+	t.Cleanup(func() { splashHubCacheRoots = origRoots })
+
+	planFor := func(extraArgs []string) (SplashModelFacts, AutoTunePlan) {
+		t.Helper()
+		facts, err := InspectSplashModelFacts(shard1, extraArgs)
+		if err != nil {
+			t.Fatalf("InspectSplashModelFacts: %v", err)
+		}
+		if facts.Arch != "qwen4exp" || !facts.IsQwen4 || !facts.HasPLETable {
+			t.Fatalf("unexpected qwen4exp facts: %+v", facts)
+		}
+		plan, err := PlanSplashTune(context.Background(), SplashTuneRequest{
+			ModelPath: shard1, BaseExtraArgs: extraArgs, FactsOverride: &facts,
+			Options: AutoTuneOptions{Mode: "thorough", Goal: "speed", Use: "chat"},
+		})
+		if err != nil {
+			t.Fatalf("PlanSplashTune: %v", err)
+		}
+		return facts, plan
+	}
+	hasArm := func(plan AutoTunePlan, name string) bool {
+		for _, arm := range plan.Try {
+			if arm.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	// (a) No --draft-model and no cache: verify_rows_all must be skipped.
+	facts, plan := planFor(nil)
+	if facts.HasDraftModel || hasArm(plan, "verify_rows_all") {
+		t.Fatalf("expected verify_rows_all skipped without cached draft: facts=%+v plan=%+v", facts, plan)
+	}
+
+	// (b) Only refs/main with no snapshot directory: still skipped.
+	draftRoot := filepath.Join(cacheRoot, "models--incoai--Qwen4-35B-A3B-DFlash2")
+	if err := os.MkdirAll(filepath.Join(draftRoot, "refs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(draftRoot, "refs", "main"), []byte(SplashDefaultDraftRevision), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	facts, plan = planFor(nil)
+	if facts.HasDraftModel || hasArm(plan, "verify_rows_all") {
+		t.Fatalf("expected verify_rows_all skipped with only refs/main: facts=%+v plan=%+v", facts, plan)
+	}
+
+	// (d) Explicit --draft-model enters try even without any cache.
+	facts, plan = planFor([]string{"--draft-model", "/models/draft.gguf"})
+	if !facts.HasDraftModel || !hasArm(plan, "verify_rows_all") {
+		t.Fatalf("expected verify_rows_all with explicit draft: facts=%+v plan=%+v", facts, plan)
+	}
+
+	// (c) Complete snapshot (config.json + model.safetensors) enters try without explicit flag.
+	snapDir := filepath.Join(draftRoot, "snapshots", SplashDefaultDraftRevision)
+	if err := os.MkdirAll(snapDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(snapDir, "config.json"), []byte(`{"model_type":"qwen4"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(snapDir, "model.safetensors"), []byte("weights"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	facts, plan = planFor(nil)
+	if !facts.HasDraftModel || !hasArm(plan, "verify_rows_all") {
+		t.Fatalf("expected verify_rows_all with cached draft snapshot: facts=%+v plan=%+v", facts, plan)
+	}
+}
+
+func TestSplashNamedTraitsDoNotClaimMissingPLEAndPlanRejects(t *testing.T) {
+	withFakeSplashHardware(t, 5, 64*1024*1024*1024)
+	tmp := t.TempDir()
+	model := filepath.Join(tmp, "Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF-Q4_K_M.gguf")
+	raw := buildTestGGUFWithTensors(t, []testGGUFKV{
+		{"general.name", 8, "Qwen4-35B-A3B-Fable-5"},
+		{"general.architecture", 8, "qwen4exp"},
+		{"qwen4exp.expert_count", 4, uint32(256)},
+		{"qwen4exp.ple.embedding_length", 4, uint32(256)},
+	}, []string{"token_embd.weight"})
+	if err := os.WriteFile(model, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := InspectSplashModelFacts(model, nil)
+	if err != nil {
+		t.Fatalf("InspectSplashModelFacts: %v", err)
+	}
+	if facts.HasPLETable {
+		t.Fatalf("expected missing PLE tensor to keep HasPLETable=false, got %+v", facts)
+	}
+	direct := SplashModelFacts{ModelPath: model, ModelName: "Qwen4-35B-A3B-Fable-5", Arch: "qwen4exp", pleTensorChecked: true, pleTensorPresent: false}
+	applySplashNamedModelTraits(&direct)
+	if direct.HasPLETable || !direct.IsQwen4 || !direct.HasRecurrentState || !direct.IsMoE {
+		t.Fatalf("applySplashNamedModelTraits overrode verified missing PLE: %+v", direct)
+	}
+	_, err = PlanSplashTune(context.Background(), SplashTuneRequest{
+		ModelPath: model, FactsOverride: &facts,
+		Options: AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"},
+	})
+	if err == nil || !strings.Contains(err.Error(), SplashPLETensorName) || !strings.Contains(err.Error(), "llama.cpp") {
+		t.Fatalf("expected actionable missing-PLE preflight error, got %v", err)
 	}
 }
