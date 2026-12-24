@@ -2,6 +2,7 @@ package engines
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -30,14 +31,15 @@ type DetectExecution struct {
 }
 
 type detectEnv struct {
-	home      string
-	cwd       string
-	system    string
-	getenv    func(string) string
-	lookPath  func(string) string
-	stdLlama  []string
-	stdOMLX   []string
-	stdSplash []string
+	home                 string
+	cwd                  string
+	system               string
+	getenv               func(string) string
+	lookPath             func(string) string
+	stdLlama             []string
+	stdOMLX              []string
+	stdSplash            []string
+	workspaceEngineRoots []string
 }
 
 type venvTarget struct {
@@ -62,8 +64,8 @@ var (
 	}
 	defaultStandardOMLXPaths   = standardPathsForDriver("omlx", "darwin")
 	defaultStandardSplashPaths = standardPathsForDriver("splash", "darwin")
-	pythonPackageFamilies    = engine.IDsByStrategy(engine.UpdateStrategyManagedVenv)
-	toolVenvRoots            = [][]string{
+	pythonPackageFamilies      = engine.IDsByStrategy(engine.UpdateStrategyManagedVenv)
+	toolVenvRoots              = [][]string{
 		{".local", "share", "uv", "tools"},
 		{".local", "pipx", "venvs"},
 		{"Library", "Application Support", "pipx", "venvs"},
@@ -90,11 +92,13 @@ func Detect(ctx context.Context, opts DetectOptions) (*DetectExecution, error) {
 		return detectIncomplete(4, "error", "io_error"), nil
 	}
 	sys, _ := currentPlatform()
+	configDir, _ := os.UserConfigDir()
 	env := detectEnv{
 		home: home, cwd: cwd, system: sys,
 		getenv: os.Getenv, lookPath: defaultLookPath,
 		stdLlama: defaultStandardLlamaPaths, stdOMLX: defaultStandardOMLXPaths,
-		stdSplash: defaultStandardSplashPaths,
+		stdSplash:            defaultStandardSplashPaths,
+		workspaceEngineRoots: defaultWorkspaceEngineRoots(home, configDir),
 	}
 	res, err := detectLocalEngines(ctx, opts.ExtraPaths, env)
 	if err != nil || ctxCancelled(ctx) {
@@ -124,10 +128,77 @@ func defaultLookPath(name string) string {
 	return p
 }
 
+// defaultWorkspaceEngineRoots resolves Studio-managed engine directories from the
+// Studio settings workspace_root plus the standard ~/.inferyard workspace roots.
+func defaultWorkspaceEngineRoots(home, configDir string) []string {
+	var roots []string
+	addWorkspace := func(ws string) {
+		ws = strings.TrimSpace(ws)
+		if ws == "" {
+			return
+		}
+		if ws == "~" || strings.HasPrefix(ws, "~/") || strings.HasPrefix(ws, `~\`) {
+			if home == "" {
+				return
+			}
+			ws = filepath.Join(home, ws[1:])
+		}
+		root := filepath.Clean(filepath.Join(ws, "engines"))
+		for _, existing := range roots {
+			if existing == root {
+				return
+			}
+		}
+		roots = append(roots, root)
+	}
+	if cfg := strings.TrimSpace(configDir); cfg != "" {
+		var settings struct {
+			WorkspaceRoot string `json:"workspace_root"`
+		}
+		if raw, err := os.ReadFile(filepath.Join(cfg, "InferYard Studio", "settings.json")); err == nil && json.Unmarshal(raw, &settings) == nil {
+			addWorkspace(settings.WorkspaceRoot)
+		}
+	}
+	if home != "" {
+		addWorkspace(filepath.Join(home, ".inferyard"))
+		addWorkspace(filepath.Join(home, ".inferyard", "workspace"))
+	}
+	return roots
+}
+
+func workspaceEngineExtraPaths(ctx context.Context, roots []string) []string {
+	if len(roots) == 0 {
+		return nil
+	}
+	var extra []string
+	add := func(p string) {
+		for _, existing := range extra {
+			if existing == p {
+				return
+			}
+		}
+		extra = append(extra, p)
+	}
+	for _, root := range roots {
+		if ctxCancelled(ctx) {
+			return extra
+		}
+		if !fileio.IsDir(root) {
+			continue
+		}
+		add(root)
+		for _, child := range childDirs(ctx, root, "", true) {
+			add(child)
+		}
+	}
+	return extra
+}
+
 func detectLocalEngines(ctx context.Context, extraPaths []string, env detectEnv) (EngineDetectResult, error) {
 	if ctxCancelled(ctx) {
 		return EngineDetectResult{}, ctx.Err()
 	}
+	extraPaths = append(append([]string(nil), extraPaths...), workspaceEngineExtraPaths(ctx, env.workspaceEngineRoots)...)
 	standaloneByFamily, extraVenvs := collectExtraTargets(ctx, extraPaths)
 	extraLlama := standaloneByFamily["llama-cpp"]
 	extraOMLX := standaloneByFamily["omlx"]

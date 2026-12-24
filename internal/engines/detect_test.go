@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 )
 
@@ -185,5 +186,75 @@ func TestDetectSplashAndSkipInternalEngineBinary(t *testing.T) {
 	if !gotSet[wantWrapper] || !gotSet[wantBrew] || gotSet[wantInternal] {
 		t.Fatalf("unexpected splash candidates: got=%v wantWrapper=%q wantBrew=%q mustExclude=%q",
 			splashExes, wantWrapper, wantBrew, wantInternal)
+	}
+}
+
+func TestDetectStudioManagedWorkspaceEngineRoots(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	cwd := filepath.Join(tmp, "cwd")
+	_ = os.MkdirAll(home, 0o755)
+	_ = os.MkdirAll(cwd, 0o755)
+	if wd, err := os.Getwd(); err == nil {
+		t.Cleanup(func() { _ = os.Chdir(wd) })
+	}
+	if err := os.Chdir(cwd); err != nil {
+		t.Fatalf("chdir cwd: %v", err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "xdg-config"))
+	t.Setenv("AppData", filepath.Join(tmp, "appdata"))
+	t.Setenv("PATH", "")
+
+	// 1. Studio-managed engine under ~/.inferyard/engines (configured workspace_root=~/.inferyard).
+	defaultRoot := filepath.Join(home, ".inferyard", "engines")
+	defaultSplash := writeTestFile(t, filepath.Join(defaultRoot, "splash-1.9.1", "splash"), []byte("#!/bin/sh\n"), 0o755)
+	writeTestFile(t, filepath.Join(defaultRoot, "splash-1.9.1", "install", "launcher.py"), []byte("# launcher\n"), 0o644)
+	writeTestFile(t, filepath.Join(defaultRoot, "splash-1.9.1", ".inferyard-managed-engine.json"), []byte(`{"definition":"inferyard-managed-engine.v1","family":"splash"}`), 0o644)
+	internalBin := writeTestFile(t, filepath.Join(defaultRoot, "splash-1.9.1", "engine", "splash"), []byte("macho"), 0o755)
+
+	res, err := Detect(context.Background(), DetectOptions{})
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	wantDefault, _ := safeResolve(defaultSplash)
+	wantInternal, _ := safeResolve(internalBin)
+	gotExes := map[string]bool{}
+	for _, c := range res.Result.Candidates {
+		if c.Family == "splash" {
+			gotExes[c.Executable] = true
+		}
+	}
+	if !gotExes[wantDefault] {
+		t.Fatalf("expected Studio-managed splash %q, got %v", wantDefault, res.Result.Candidates)
+	}
+	if gotExes[wantInternal] {
+		t.Fatalf("internal splash helper %q must not be detected", wantInternal)
+	}
+
+	// 2. Studio settings workspace_root points to a custom workspace root.
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatalf("UserConfigDir: %v", err)
+	}
+	customWS := filepath.Join(tmp, "custom-workspace")
+	customSplash := writeTestFile(t, filepath.Join(customWS, "engines", "splash", "splash"), []byte("#!/bin/sh\n"), 0o755)
+	settingsPath := filepath.Join(cfgDir, "InferYard Studio", "settings.json")
+	writeTestFile(t, settingsPath, []byte(`{"workspace_root":`+strconv.Quote(customWS)+`}`), 0o644)
+
+	customRes, err := Detect(context.Background(), DetectOptions{})
+	if err != nil {
+		t.Fatalf("Detect(custom workspace): %v", err)
+	}
+	wantCustom, _ := safeResolve(customSplash)
+	foundCustom := false
+	for _, c := range customRes.Result.Candidates {
+		if c.Family == "splash" && c.Executable == wantCustom {
+			foundCustom = true
+		}
+	}
+	if !foundCustom {
+		t.Fatalf("expected splash from custom workspace_root %q, got %v", wantCustom, customRes.Result.Candidates)
 	}
 }

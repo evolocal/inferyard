@@ -223,3 +223,62 @@ func TestTuneSplashPlanJSONAndRunWithStub(t *testing.T) {
 	want(t, filepath.Base(gotExe) == "splash", "gotExe = %q, want splash wrapper", gotExe)
 	want(t, slices.Equal(gotDraftArgs, []string{"--draft-model", draftDir}), "gotDraftArgs = %v", gotDraftArgs)
 }
+
+func TestTuneSplashAutoDetectsStudioManagedWorkspaceEngine(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	workspaceRoot := filepath.Join(home, ".inferyard")
+	splashRoot := filepath.Join(workspaceRoot, "engines", "splash")
+	splashBin := filepath.Join(splashRoot, "splash")
+	writeTestFile(t, splashBin, []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	writeTestFile(t, filepath.Join(splashRoot, "install", "launcher.py"), []byte("# stub\n"), 0o644)
+	writeJSONFile(t, filepath.Join(splashRoot, ".inferyard-managed-engine.json"), map[string]any{
+		"definition":   "inferyard-managed-engine.v1",
+		"family":       "splash",
+		"version":      "1.9.1",
+		"install_mode": "binary",
+	})
+	modelDir := filepath.Join(tmp, "Qwen4-35B-A3B-4bit")
+	writeJSONFile(t, filepath.Join(modelDir, "config.json"), map[string]any{"model_type": "qwen4", "num_local_experts": 128})
+	writeTestFile(t, filepath.Join(modelDir, "model.safetensors"), make([]byte, 4096), 0o644)
+
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "xdg-config"))
+	t.Setenv("AppData", filepath.Join(tmp, "appdata"))
+	t.Setenv("PATH", "")
+
+	origPlan, origRun := splashTunePlanFn, splashTuneRunFn
+	t.Cleanup(func() {
+		splashTunePlanFn = origPlan
+		splashTuneRunFn = origRun
+	})
+
+	var planExe, runExe string
+	splashTunePlanFn = func(_ context.Context, req tuning.SplashTuneRequest) (tuning.AutoTunePlan, error) {
+		planExe = req.Executable
+		return tuning.AutoTunePlan{Supported: true, Mode: req.Options.Mode, Goal: req.Options.Goal, Use: req.Options.Use}, nil
+	}
+	splashTuneRunFn = func(_ context.Context, req tuning.SplashTuneRequest, _ func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
+		runExe = req.Executable
+		return tuning.AutoTuneResult{Outcome: "no_gain", Supported: true, Overlay: tuning.AutoTuneOverlay{Source: "splash_auto"}}, nil
+	}
+
+	// --plan without explicit engine flags should resolve the Studio-managed engine.
+	code, planOut, errOut := captureStdio(t, func() int {
+		return run([]string{"tune", "splash", "--model", modelDir, "--plan", "--json"})
+	})
+	want(t, code == 0, "auto-detect plan failed: code=%d out=%s err=%s", code, planOut, errOut)
+	// --mode quick without explicit engine flags previously failed with splash_engine_not_found.
+	code, runOut, errOut := captureStdio(t, func() int {
+		return run([]string{"tune", "splash", "--mode", "quick", "--model", modelDir, "--context", "8192", "--json"})
+	})
+	want(t, code == 0, "auto-detect run failed: code=%d out=%s err=%s", code, runOut, errOut)
+
+	wantBin, err := filepath.EvalSymlinks(splashBin)
+	if err != nil {
+		wantBin = splashBin
+	}
+	want(t, planExe == wantBin, "plan executable = %q, want %q", planExe, wantBin)
+	want(t, runExe == wantBin, "run executable = %q, want %q", runExe, wantBin)
+}
