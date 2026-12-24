@@ -435,7 +435,10 @@ def build_launch_spec(
         return LaunchSpec(tuple(args), engine_dir, extra_env, served, model_path)
 
     if plan.family == "ninfer":
-        argv = (str(executable), str(model_path), "--max-context", "2048", "--model-id", served, "--kv-dtype", "int8", *host_args)
+        argv = (
+            str(executable), str(model_path), "--max-context", "2048", "--model-id", served,
+            "--kv-dtype", "int8", "--host-cache-mib", "1024", *host_args,
+        )
         return LaunchSpec(argv, executable.parent, extra_env, served, model_path)
 
     raise ValueError(f"unsupported launch family: {plan.family!r}")

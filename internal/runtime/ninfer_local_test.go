@@ -69,7 +69,8 @@ func TestNInferLocalFormalRunAndVerifyWithMockServer(t *testing.T) {
 
 	startupArgs := []string{
 		modelPath, "--max-context", "4096", "--model-id", served, "--kv-dtype", "int8",
-		"--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp", "--host", parsed.Hostname(), "--port", parsed.Port(),
+		"--host-cache-mib", "1024", "--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp",
+		"--host", parsed.Hostname(), "--port", parsed.Port(),
 	}
 	const fakePID, fakeTicks = 55501, int64(555001)
 	listenerSrc, listenerID := evidence.FormatLocalListenerIdentity(platforms.PlatformName(), "ninfer", parsed.Hostname(), portInt, fakePID, fmt.Sprintf("tcp://%s:%d/pid:%d", parsed.Hostname(), portInt, fakePID))

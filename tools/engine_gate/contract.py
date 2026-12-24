@@ -100,8 +100,8 @@ class _StageFailed(RuntimeError):
 def effective_health_timeout_s(plan: EnginePlan, options: ContractOptions) -> float:
     """Return the Stage 2 health timeout, giving ninfer headroom for first-run GPU calibration."""
     timeout = float(options.health_timeout_s)
-    if plan.family == "ninfer" and timeout >= DEFAULT_HEALTH_TIMEOUT_S:
-        return max(timeout, NINFER_HEALTH_TIMEOUT_S)
+    if plan.family == "ninfer" and timeout == DEFAULT_HEALTH_TIMEOUT_S:
+        return NINFER_HEALTH_TIMEOUT_S
     return timeout
 
 

@@ -85,7 +85,8 @@ func TestNInferFormalCandidateTemplateAndLaunch(t *testing.T) {
 	}
 	wantArgs := []string{
 		model, "--max-context", "4096", "--model-id", "smollm2-gate", "--kv-dtype", "int8",
-		"--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp", "--host", "127.0.0.1", "--port", "48857",
+		"--host-cache-mib", "1024", "--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp",
+		"--host", "127.0.0.1", "--port", "48857",
 	}
 	if !slices.Equal(spec.args, wantArgs) {
 		t.Fatalf("ninfer args = %#v, want %#v", spec.args, wantArgs)

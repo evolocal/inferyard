@@ -351,6 +351,11 @@ class TestEnginePlanning(unittest.TestCase):
                     "MISE_CACHE_DIR": "/opt/custom/mise-cache",
                     "MISE_CONFIG_DIR": "/opt/custom/mise-config",
                     "MISE_TRUSTED_CONFIG_PATHS": "/opt/repo/mise.toml",
+                    "UV_DEFAULT_INDEX": "https://mirror.example/uv-default",
+                    "UV_INDEX_URL": "https://mirror.example/uv-index",
+                    "UV_EXTRA_INDEX_URL": "https://mirror.example/uv-extra",
+                    "PIP_INDEX_URL": "https://mirror.example/pip-index",
+                    "PIP_EXTRA_INDEX_URL": "https://mirror.example/pip-extra",
                 },
                 clear=False,
             ):
@@ -358,10 +363,26 @@ class TestEnginePlanning(unittest.TestCase):
                     cleaned = _util._sanitize_isolated_path(raw_path)
                     env = isolated_env(root / "work", cache_dir=root / "cache")
         self.assertEqual(cleaned.split(os.pathsep), ["/opt/real/bin", "/usr/bin", "/opt/mise/shims-extra"])
-        for key in ("MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_CONFIG_DIR", "MISE_TRUSTED_CONFIG_PATHS"):
+        preserved = (
+            "MISE_DATA_DIR",
+            "MISE_CACHE_DIR",
+            "MISE_CONFIG_DIR",
+            "MISE_TRUSTED_CONFIG_PATHS",
+            "UV_DEFAULT_INDEX",
+            "UV_INDEX_URL",
+            "UV_EXTRA_INDEX_URL",
+            "PIP_INDEX_URL",
+            "PIP_EXTRA_INDEX_URL",
+        )
+        for key in preserved:
             self.assertIn(key, _util._PRESERVED_ENV_KEYS)
         self.assertEqual(env.get("MISE_DATA_DIR"), "/opt/custom/mise-data")
         self.assertEqual(env.get("MISE_TRUSTED_CONFIG_PATHS"), "/opt/repo/mise.toml")
+        self.assertEqual(env.get("UV_DEFAULT_INDEX"), "https://mirror.example/uv-default")
+        self.assertEqual(env.get("UV_INDEX_URL"), "https://mirror.example/uv-index")
+        self.assertEqual(env.get("UV_EXTRA_INDEX_URL"), "https://mirror.example/uv-extra")
+        self.assertEqual(env.get("PIP_INDEX_URL"), "https://mirror.example/pip-index")
+        self.assertEqual(env.get("PIP_EXTRA_INDEX_URL"), "https://mirror.example/pip-extra")
 
     def test_isolated_env_fallback_shims_and_posix_case_dedup(self) -> None:
         import os
@@ -405,6 +426,7 @@ class TestEnginePlanning(unittest.TestCase):
             ContractOptions,
             effective_health_timeout_s,
         )
+        from engine_gate.runner import build_parser
 
         win_host = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4060 Laptop GPU", vram=8188, rtx="40")
         plans, skipped = plan_track_runs(self.catalog, win_host, tracks=("ninfer",))
@@ -414,10 +436,19 @@ class TestEnginePlanning(unittest.TestCase):
         self.assertEqual(opts.health_timeout_s, DEFAULT_HEALTH_TIMEOUT_S)
         self.assertEqual(effective_health_timeout_s(plan, opts), NINFER_HEALTH_TIMEOUT_S)
         self.assertEqual(NINFER_HEALTH_TIMEOUT_S, 360.0)
+        self.assertEqual(effective_health_timeout_s(plan, replace(opts, health_timeout_s=240.0)), 240.0)
         self.assertEqual(effective_health_timeout_s(plan, replace(opts, health_timeout_s=5.0)), 5.0)
         self.assertEqual(effective_health_timeout_s(plan, replace(opts, health_timeout_s=420.0)), 420.0)
         llama_plan = plan_track_runs(self.catalog, _host("linux", "amd64"), tracks=("llama-cpp-upstream",))[0][0]
         self.assertEqual(effective_health_timeout_s(llama_plan, opts), DEFAULT_HEALTH_TIMEOUT_S)
+        self.assertEqual(build_parser().parse_args([]).health_timeout, DEFAULT_HEALTH_TIMEOUT_S)
+        self.assertEqual(build_parser().parse_args(["--health-timeout", "240"]).health_timeout, 240.0)
+        launch = build_launch_spec(
+            plan, executable=Path("C:/eng/ninfer-serve.exe"), engine_dir=Path("C:/eng"),
+            model_path=Path("C:/models/qwen3.ninfer"), port=19001, work_dir=Path("C:/tmp"),
+        )
+        argv = list(launch.argv)
+        self.assertEqual(argv[argv.index("--host-cache-mib") + 1], "1024")
 
     def test_prepare_and_launch_commands_across_all_families(self) -> None:
         cli_bin, eng_dir, data_dir = Path("/bin/inferyard"), Path("/tmp/eng"), Path("/tmp/data")

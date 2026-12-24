@@ -62,6 +62,9 @@ func (*ninferDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 		"--model-id", req.ServedModel,
 		"--kv-dtype", "int8",
 	}
+	if !req.Standalone && req.ContextSize <= 4096 {
+		args = append(args, "--host-cache-mib", "1024")
+	}
 	if req.HasMTP {
 		args = append(args, "--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp")
 	}

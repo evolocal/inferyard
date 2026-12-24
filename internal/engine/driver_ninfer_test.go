@@ -33,7 +33,7 @@ func TestNInferFormalCapabilitiesProtocolAndLaunchArgs(t *testing.T) {
 	}
 	want := []string{
 		`C:\models\qwen3.ninfer`, "--max-context", "2048", "--model-id", "smollm2-gate", "--kv-dtype", "int8",
-		"--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp", "--host", "127.0.0.1", "--port", "48999",
+		"--host-cache-mib", "1024", "--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp", "--host", "127.0.0.1", "--port", "48999",
 	}
 	if !slices.Equal(args, want) {
 		t.Fatalf("formal args = %#v, want %#v", args, want)
@@ -42,7 +42,14 @@ func TestNInferFormalCapabilitiesProtocolAndLaunchArgs(t *testing.T) {
 		ModelPath: `/models/qwen.ninfer`, ContextSize: 4096, ServedModel: "qwen", Standalone: true,
 		NetworkArgs: []string{"--host", "127.0.0.1", "--port", "18080"},
 	})
-	if err != nil || slices.Contains(standalone, "--spec") {
+	if err != nil || slices.Contains(standalone, "--spec") || slices.Contains(standalone, "--host-cache-mib") {
 		t.Fatalf("standalone without MTP = (%#v, %v)", standalone, err)
+	}
+	largeContext, err := builder.BuildLaunchArgs(LaunchArgRequest{
+		ModelPath: `/models/qwen.ninfer`, ContextSize: 8192, ServedModel: "qwen", Standalone: false,
+		NetworkArgs: []string{"--host", "127.0.0.1", "--port", "18080"},
+	})
+	if err != nil || slices.Contains(largeContext, "--host-cache-mib") {
+		t.Fatalf("large-context formal args = (%#v, %v)", largeContext, err)
 	}
 }
