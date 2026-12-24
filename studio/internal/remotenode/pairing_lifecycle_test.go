@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -387,5 +388,64 @@ func TestNodeCLIUpgradeVerificationGuardsAndHandoff(t *testing.T) {
 	}
 	if !slices.ContainsFunc(fetchedURLs, func(u string) bool { return strings.HasPrefix(u, officialReleaseBaseURL) }) {
 		t.Fatalf("expected fallback to GitHub release URL: %v", fetchedURLs)
+	}
+}
+
+func TestAgentSelfUpgradePreservesPrimaryAndFallbackErrors(t *testing.T) {
+	hub := startTestHub(t)
+	stateDir := t.TempDir()
+	pairTestNode(t, hub, stateDir)
+	agent, err := NewAgent(AgentOptions{
+		StateDir: stateDir, CLIVersion: "1.0.0", UpgradeSkipHostRefresh: true,
+		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
+			if strings.HasPrefix(rawURL, officialPrimaryReleaseBaseURL) {
+				return nil, errors.New("r2 tls handshake timeout")
+			}
+			return nil, errors.New("github dial tcp timeout")
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewAgent: %v", err)
+	}
+	defer agent.Close()
+
+	_, rpcErr := agent.handleNodeCLIUpgrade(context.Background(), json.RawMessage(`{"version":"2.0.0"}`))
+	if rpcErr == nil || rpcErr.Code != "cli_upgrade_failed" {
+		t.Fatalf("expected cli_upgrade_failed, got %+v", rpcErr)
+	}
+	if !strings.Contains(rpcErr.Message, "r2 tls handshake timeout") || !strings.Contains(rpcErr.Message, "github dial tcp timeout") {
+		t.Fatalf("expected both primary and fallback error causes in message, got %q", rpcErr.Message)
+	}
+
+	// Signed CDN redirect query parameters must be stripped from *url.Error before returning RPC messages.
+	agentSigned, err := NewAgent(AgentOptions{
+		StateDir: stateDir, CLIVersion: "1.0.0", UpgradeSkipHostRefresh: true,
+		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
+			if strings.HasPrefix(rawURL, officialPrimaryReleaseBaseURL) {
+				return nil, &url.Error{Op: "Get", URL: rawURL + "?token=primary-secret", Err: errors.New("primary 503")}
+			}
+			return nil, &url.Error{
+				Op:  "Get",
+				URL: "https://release-assets.githubusercontent.com/download?sig=SECRET&jwt=" + strings.Repeat("X", 600),
+				Err: errors.New("cdn connection failed"),
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewAgent(signed): %v", err)
+	}
+	defer agentSigned.Close()
+
+	_, signedErr := agentSigned.handleNodeCLIUpgrade(context.Background(), json.RawMessage(`{"version":"2.0.0"}`))
+	if signedErr == nil || signedErr.Code != "cli_upgrade_failed" {
+		t.Fatalf("expected cli_upgrade_failed, got %+v", signedErr)
+	}
+	for _, secret := range []string{"primary-secret", "sig=SECRET", "jwt=XXX"} {
+		if strings.Contains(signedErr.Message, secret) {
+			t.Fatalf("upgrade error leaked query parameter %q in %q", secret, signedErr.Message)
+		}
+	}
+	if !strings.Contains(signedErr.Message, "primary 503") || !strings.Contains(signedErr.Message, "cdn connection failed") || !strings.Contains(signedErr.Message, "release-assets.githubusercontent.com") {
+		t.Fatalf("expected sanitized host and both error causes, got %q", signedErr.Message)
 	}
 }
