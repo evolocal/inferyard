@@ -480,7 +480,7 @@ func (s *viewState) installedModelCardEngineTrigger(isRem bool, m mdlModel, ch m
 	if len(ch.ready)+len(ch.install) == 0 {
 		if isLocalRun && sub.endpoint != "" {
 			shortEp := strings.TrimPrefix(strings.TrimPrefix(sub.endpoint, "http://"), "https://")
-			epEl := mdlTxt(shortEp, ty.Caption, 400, c.FgTertiary, sy.Font("monospace"), mdlTnum, growMin0, mdlOneLn).TruncateMiddle().Selectable()
+			epEl := mdlTxt(shortEp, ty.Caption, 400, c.FgTertiary, sy.Font("monospace"), mdlTnum, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle().Selectable()
 			mdlTipVis(epEl, sub.endpoint)
 			return
 		}
@@ -540,12 +540,13 @@ func (s *viewState) installedModelCardActions(isRem bool, node core.NodeSnapshot
 	e, _ := s.cardEngine(m, ch)
 	inst, engLbl, rs := len(ch.ready) > 0, modelEngineLabel(e), pick(isRem, "", sub.rowState)
 	isLocalRun := !isRem && mdlActStates[rs]
+	remEngRunning := isRem && inst && s.isModelEngineServiceRunning(m.Name, e.Name)
 	rsn := pick(isRem, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), "")))
 	startDis := rsn != "" || s.busy || !s.activeNodeOnline()
 
 	cfgBtn := mdlFn(m.Available && inst && (isRem || rs == ""), func() {
 		cfgLbl := tr("models.card.configure")
-		dis := pick(isRem && remRun, s.busy || !s.activeNodeOnline(), startDis)
+		dis := pick(remEngRunning, s.busy || !s.activeNodeOnline(), startDis)
 		cardGhostIconButton(remixicon.SlidersHorizontal, cfgLbl).Style(mdlSelfC).Label(cfgLbl + " · " + m.Name).Disabled(dis).OnClick(s.withNotify(func() {
 			s.openServiceParamsDrawerForModelEngine(m, e.Name)
 		}))
@@ -571,13 +572,15 @@ func (s *viewState) installedModelCardActions(isRem bool, node core.NodeSnapshot
 		}
 	}
 
+	remChatBtn := func() {
+		cLbl, tid := tr("models.serve.action.chat"), chatRemoteTargetID(node.Record.NodeID, runSvc.ServiceID)
+		dis := !node.Online || s.busy || s.chatTargetSwitchBlocked(tid)
+		mdlChatBtn(cLbl, cLbl+" · "+title, dis, s.withNotify(func() { s.openChatForTargetID(tid) }))
+	}
+
 	ui.Row().Key("model-engine-action-"+mk).Style(sy.Align(sy.Center), sy.Gap(g.Tight), noShrink).Children(func() {
 		tipRow(g.Atomic, mdlDo(cfgBtn, benchBtn, func() { moreMenuButton(mOpt) }), quietAttrs...)
 		if !m.Available {
-			return
-		}
-		if !hasEng {
-			mdlWhen(!isRem, func() { s.renderModelStandalonePrimaryAction(m, ch.checking) })
 			return
 		}
 		if !isRem && rs != "" && (inst || rs != "failed") {
@@ -589,6 +592,11 @@ func (s *viewState) installedModelCardActions(isRem bool, node core.NodeSnapshot
 			})
 			return
 		}
+		if !hasEng {
+			mdlWhen(!isRem, func() { s.renderModelStandalonePrimaryAction(m, ch.checking) })
+			mdlWhen(isRem && remRun, remChatBtn)
+			return
+		}
 		if !inst {
 			mdlTipVis(
 				sizedIconLabelButton(mdlBS, mdlMD, buttonIconLeading, remixicon.Download, tr("library.hw.go_engines")).
@@ -598,16 +606,15 @@ func (s *viewState) installedModelCardActions(isRem bool, node core.NodeSnapshot
 					OnClick(s.withNotify(func() { s.openModelEngineInstall(e, ch.releases[e.Name]) })),
 				computeBackendChoiceLabel(engLbl+" "+core.EngineDisplayVersion(e), e.Backend),
 			)
+			mdlWhen(isRem && remRun, remChatBtn)
 			return
 		}
-		if isRem && remRun {
+		if remEngRunning {
 			sizedIconLabelButton(mdlBS, mdlMD, buttonIconLeading, remixicon.Server, tr("overview.rec.action.view_service")).
 				Style(mdlSelfC).
 				Label(tr("overview.rec.action.view_service") + " · " + m.Name).
 				OnClick(s.withNotify(func() { s.navigateTo("services", "") }))
-			cLbl, tid := tr("models.serve.action.chat"), chatRemoteTargetID(node.Record.NodeID, runSvc.ServiceID)
-			dis := !node.Online || s.busy || s.chatTargetSwitchBlocked(tid)
-			mdlChatBtn(cLbl, cLbl+" · "+title, dis, s.withNotify(func() { s.openChatForTargetID(tid) }))
+			mdlWhen(remRun, remChatBtn)
 			return
 		}
 		launchDesc := trf("models.card.launch", "engine", engLbl)
@@ -620,6 +627,7 @@ func (s *viewState) installedModelCardActions(isRem bool, node core.NodeSnapshot
 				OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, e.Name) })),
 			cmp.Or(rsn, launchDesc),
 		)
+		mdlWhen(isRem && remRun, remChatBtn)
 	})
 }
 func (s *viewState) modelEngineDialog() {

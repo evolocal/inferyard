@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 )
 
 const testLowMemorySnapshot = `{"hardware":{"os":"darwin","arch":"arm64","cpu_model":"Apple M2","logical_cpus":8,"memory_total_bytes":8589934592,"memory_available_bytes":4294967296,"apple_silicon":true,"unified_memory":true,"gpu":{"vendor":"apple","backend":"metal","devices":[{"name":"Apple M2","memory_total_bytes":8589934592}]}}}`
@@ -382,5 +383,45 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		t2Assert(t, prev > 0, "focused model should land on later page")
 		overlayClickSettle(t, ttPage, tr("models.pagination.prev")+" · "+tr("models.section.installed_models"))
 		t2Assert(t, sPage.modelLibrary.installedPage == prev-1, "pagination prev must work after one-shot focus")
+	})
+
+	t.Run("installed_card_engine_scoped_remote_and_checking_chat", func(t *testing.T) {
+		// 1. Remote card scopes View Service to the selected engine (running/starting) and keeps Launch when switching engines.
+		sRem := seedHeadlessNodesState("models", false)
+		node := &sRem.nodes.snapshots[1]
+		node.AssetsSnapshot.Snapshot = testNodeAssetsJSON(`D:\models`,
+			[]inferyard.ScannedModel{{Name: "Gemma-4-26B-Q4_K_M", Format: "gguf", Architecture: ptr("gemma4"), Path: `D:\models\Gemma-4-26B-Q4_K_M.gguf`, SizeBytes: ptr(int64(14 << 30)), Available: true}},
+			[]inferyard.ScannedEngine{
+				{Path: `D:\engines\llama\llama-server.exe`, Family: "llama-cpp", Version: "b12973", Distribution: "b12973-cuda", InstallMode: "binary", Managed: ptr(true)},
+				{Path: `D:\engines\polystrata\polystrata.exe`, Family: "polystrata", Version: "1.0", Distribution: "1.0-cuda", InstallMode: "binary", Managed: ptr(true)},
+			},
+		)
+		reg := sRem.activeRegistry()
+		rm := reg.Models[0]
+		ch := sRem.modelEngineChoices(rm, sRem.modelEngineInventory(reg.Engines))
+		t2Assert(t, len(ch.ready) == 2, "expected 2 ready remote engines, got %d", len(ch.ready))
+		engA, engB := ch.ready[0], ch.ready[1]
+		startingSvc := runningStandaloneSvc("", rm.Name, engA.Name, engA.Family, 8192, 48857)
+		startingSvc.State = "starting"
+		node.Services = []core.EngineState{startingSvc}
+		ttRem := renderThemed(sRem.view, 1400, 1400)
+		defer ttRem.Close()
+		requireRole(t, ttRem, ui.RoleButton, tr("overview.rec.action.view_service")+" · "+rm.Name)
+
+		node.Services = []core.EngineState{runningStandaloneSvc("", rm.Name, engA.Name, engA.Family, 8192, 48857)}
+		settleFrames(ttRem)
+		overlayClickSettle(t, ttRem, tr("models.card.compare")+" · "+rm.Name)
+		overlayClickSettle(t, ttRem, trf("models.card.select_engine", "engine", modelEngineLabel(engB)))
+		requireRole(t, ttRem, ui.RoleButton, tr("nodes.lib.serve_on_node")+" · "+rm.Name)
+		requireRole(t, ttRem, ui.RoleButton, tr("models.serve.action.chat")+" · "+rm.Name)
+
+		// 2. Local running card retains Stop and Chat while the sole engine is re-checking.
+		sChk := newLOCA24TestState("models", []core.EngineAsset{eng}, []core.ModelAsset{smallMod}, testAppleSiliconSnapshot)
+		sChk.managedServices = []core.EngineState{runningStandaloneSvc("", smallMod.Name, eng.Name, eng.Family, 8192, 48857)}
+		sChk.checks.Engines[eng.Name] = core.EngineEligibility{State: core.EngineCheckChecking}
+		ttChk := renderThemed(sChk.view, 1280, 1400)
+		defer ttChk.Close()
+		requireRole(t, ttChk, ui.RoleButton, tr("common.stop")+" · "+smallMod.Name)
+		requireRole(t, ttChk, ui.RoleButton, tr("models.serve.action.chat")+" · "+smallMod.Name)
 	})
 }
