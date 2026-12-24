@@ -20,7 +20,7 @@ var (
 	credentialFlags    = wordSet("--api-key --api-key-file --password --token -hft --hf-token")
 	powerPolicySources = wordSet("macos.iokit.power-policy.v1 macos.pmset.power-policy.v1")
 	llamaTuningKeys      = wordSet("flash_attention batch_size ubatch_size kv_cache_type_k kv_cache_type_v gpu_layers")
-	tuningProvenanceKeys = wordSet("source answer_class mode gain_pct")
+	tuningProvenanceKeys = wordSet("source answer_class mode gain_pct base_tps tuned_tps changed_args changed_env changed_request_params")
 	tuningSources        = wordSet("strata_auto splash_auto llama_cpp_auto mlx_lm_auto vllm_auto inferyard_sweep manual")
 	tuningAnswerClasses  = wordSet("exact placement nonrepeatable quality")
 	tuningModes          = wordSet("quick thorough")
@@ -203,6 +203,44 @@ func validateTuningProvenanceValue(key string, val any) error {
 		if f > 10000 {
 			return planContractErr("config.engine.tuning.gain_pct", "violates maximum")
 		}
+	case "base_tps", "tuned_tps":
+		f, ok := asFloat64(val)
+		if !ok {
+			return planContractErr("config.engine.tuning."+key, "invalid type or non-finite number")
+		}
+		if f <= 0 {
+			return planContractErr("config.engine.tuning."+key, "violates exclusiveMinimum")
+		}
+		if f > MaxTuningSpeedTPS {
+			return planContractErr("config.engine.tuning."+key, "violates maximum")
+		}
+	case "changed_args":
+		return validateTuningKeyList("config.engine.tuning.changed_args", val, MaxTuningChangedArgs, IsValidTuningChangedArg)
+	case "changed_env":
+		return validateTuningKeyList("config.engine.tuning.changed_env", val, MaxTuningChangedEnv, IsValidTuningChangedEnv)
+	case "changed_request_params":
+		return validateTuningKeyList("config.engine.tuning.changed_request_params", val, MaxTuningChangedRequestParams, IsValidTuningChangedRequestParam)
+	}
+	return nil
+}
+
+func validateTuningKeyList(field string, val any, maxItems int, valid func(string) bool) error {
+	items, ok := stringSlice(val)
+	if !ok {
+		return planContractErr(field, "invalid type or non-finite number")
+	}
+	if len(items) > maxItems {
+		return planContractErr(field, "too many items")
+	}
+	seen := make(map[string]struct{}, len(items))
+	for i, item := range items {
+		if item != strings.TrimSpace(item) || !valid(item) {
+			return planContractErr(fmt.Sprintf("%s[%d]", field, i), "invalid tuning identifier")
+		}
+		if _, dup := seen[item]; dup {
+			return planContractErr(field, "duplicate identifier")
+		}
+		seen[item] = struct{}{}
 	}
 	return nil
 }

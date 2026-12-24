@@ -369,7 +369,8 @@ type rawEvidenceSpec struct {
 	passed, total                                                                             int64
 	speed                                                                                     float64
 	engineCands, bundleVerCands, scorerVerCands, reasoningCands                               []any
-	backendRaw, peakMem, runPathRaw                                                           any
+	backendRaw, peakMem, runPathRaw, explicitLaunchConfig                                     any
+	engineDoc                                                                                 map[string]any
 	dashboard                                                                                 map[string]any
 	metrics                                                                                   reportMetricCandidates
 	nowFn                                                                                     func() time.Time
@@ -401,6 +402,11 @@ func finalizeEvidenceRecord(s rawEvidenceSpec) (*extractedEvidenceRecord, *Evide
 	if mode := normalizeReasoningMode(s.reasoningCands...); mode != "" {
 		fields["reasoning_mode"] = mode
 	}
+	ctxPtr := optInt64(fields["context_size"])
+	runDir := resolveCompanionPath(s.runPathRaw, s.baseDir)
+	if lc := extractEvidenceLaunchConfig(engine, s.explicitLaunchConfig, s.engineDoc, ctxPtr, runDir, s.baseDir); lc != nil {
+		fields["launch_config"] = lc
+	}
 	return &extractedEvidenceRecord{artifactID: s.tid, entry: fields}, nil
 }
 
@@ -424,7 +430,7 @@ func extractMatrixTrial(trial map[string]any, meta reportImportMeta, artifactID 
 		}
 	}
 	var inputsDoc map[string]any
-	if len(runView) == 0 || meta.reasoningMode == "" {
+	if len(runView) == 0 || meta.reasoningMode == "" || trial["launch_config"] == nil {
 		inputsDoc = readRunInputsMeta(trial["run_path"], meta.baseDir)
 	}
 	rvEng, inEng := asMap(asMap(runView["profile"])["engine"]), asMap(asMap(inputsDoc["config"])["engine"])
@@ -436,6 +442,10 @@ func extractMatrixTrial(trial map[string]any, meta reportImportMeta, artifactID 
 	} else if b := optInt64(trial["peak_mem_bytes"]); b != nil {
 		peakMem = *b
 	}
+	launchEngDoc := inEng
+	if len(launchEngDoc) == 0 {
+		launchEngDoc = rvEng
+	}
 	return finalizeEvidenceRecord(rawEvidenceSpec{
 		tid: tid, passed: *passed, total: *total, speed: *speedVal, speedMetric: speedMetric,
 		engineCands:    []any{trial["engine_family"], rvEng["family"], rvEng["adapter"], inEng["family"], inEng["adapter"], trial["engine"]},
@@ -444,13 +454,14 @@ func extractMatrixTrial(trial map[string]any, meta reportImportMeta, artifactID 
 		bundleVerCands: []any{trial["bundle_version"], inBnd["version"]}, metaBundleVer: meta.bundleVersion,
 		scorerVerCands: []any{trial["scorer_version"], facets["scorer_version"]}, metaScorerVer: meta.scorerVersion,
 		hwLabel: firstTrimmedStr(trial["hardware_label"], meta.hwLabel), sourceRunID: cmp.Or(meta.runID, "matrix-import"),
-		peakMem: peakMem, runPathRaw: trial["run_path"], baseDir: meta.baseDir, dashboard: rvDash, nowFn: meta.nowFn,
+		peakMem: peakMem, runPathRaw: trial["run_path"], explicitLaunchConfig: firstTruthy(trial["launch_config"], runView["launch_config"]),
+		engineDoc: launchEngDoc, baseDir: meta.baseDir, dashboard: rvDash, nowFn: meta.nowFn,
 		metrics: reportMetricCandidates{
 			gpuBytes:   []any{trial["peak_gpu_mem_bytes"], rvDash["sampled_peak_gpu_memory_bytes"]},
 			decodeTPS:  []any{trial["decode_tokens_per_second"], trial["decode_tps"], rvTP["decode_tokens_per_second"]},
 			outputTPS:  []any{trial["output_tokens_per_second"], trial["output_tps"], rvTP["output_tokens_per_second"]},
 			latencyP50: []any{trial["latency_p50_ms"], rvLat["p50"]}, latencyP95: []any{trial["latency_p95_ms"], rvLat["p95"]},
-			contextSize: []any{trial["context_size"], runView["context_size"]},
+			contextSize: []any{trial["context_size"], runView["context_size"], asMap(asMap(inputsDoc["config"])["conditions"])["context_size"]},
 		},
 		reasoningCands: []any{asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"], trial["reasoning_mode"], meta.reasoningMode},
 	})
@@ -466,6 +477,11 @@ func extractStudioRun(run map[string]any, baseDir, artifactID string, nowFn func
 	}
 	profile, facets, source := asMap(run["profile"]), asMap(run["facets"]), asMap(run["source"])
 	engObj, inputsDoc := asMap(profile["engine"]), readRunInputsMeta(source["path"], baseDir)
+	inEng := asMap(asMap(inputsDoc["config"])["engine"])
+	launchEngDoc := inEng
+	if len(launchEngDoc) == 0 {
+		launchEngDoc = engObj
+	}
 	var peakMem any
 	if p := optInt64(dashboard["sampled_peak_rss_bytes"]); p != nil {
 		peakMem = *p
@@ -476,7 +492,8 @@ func extractStudioRun(run map[string]any, baseDir, artifactID string, nowFn func
 		suiteLabel: firstTrimmedStr(facets["bundle_label"]), bundleVerCands: []any{facets["bundle_version"]},
 		scorerVerCands: []any{facets["scorer_version"]}, hwLabel: firstTrimmedStr(profile["title"], asMap(profile["machine"])["cpu"]),
 		sourceRunID: cmp.Or(firstTrimmedStr(source["run_id"]), "studio-import"),
-		peakMem:     peakMem, runPathRaw: source["path"], baseDir: baseDir, dashboard: dashboard, nowFn: nowFn,
+		peakMem:     peakMem, runPathRaw: source["path"], explicitLaunchConfig: run["launch_config"],
+		engineDoc: launchEngDoc, baseDir: baseDir, dashboard: dashboard, nowFn: nowFn,
 		metrics: reportMetricCandidates{
 			gpuBytes: []any{dashboard["sampled_peak_gpu_memory_bytes"]}, decodeTPS: []any{tp["decode_tokens_per_second"]},
 			outputTPS: []any{tp["output_tokens_per_second"]}, latencyP50: []any{lat["p50"]}, latencyP95: []any{lat["p95"]},

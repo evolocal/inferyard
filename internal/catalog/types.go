@@ -169,6 +169,28 @@ type CategoryScore struct {
 	Total    int     `json:"total"`
 	PassRate float64 `json:"pass_rate"`
 }
+type EvidenceLaunchTuning struct {
+	Source               string   `json:"source"`
+	AnswerClass          string   `json:"answer_class,omitempty"`
+	Mode                 string   `json:"mode,omitempty"`
+	GainPct              *float64 `json:"gain_pct,omitempty"`
+	BaseTPS              *float64 `json:"base_tps,omitempty"`
+	TunedTPS             *float64 `json:"tuned_tps,omitempty"`
+	ChangedArgs          []string `json:"changed_args,omitempty"`
+	ChangedEnv           []string `json:"changed_env,omitempty"`
+	ChangedRequestParams []string `json:"changed_request_params,omitempty"`
+}
+type EvidenceLaunchConfig struct {
+	Command       []string              `json:"command,omitempty"`
+	StartupArgs   []string              `json:"startup_args,omitempty"`
+	ContextSize   *int64                `json:"context_size,omitempty"`
+	GPULayers     *int                  `json:"gpu_layers,omitempty"`
+	Threads       *int                  `json:"threads,omitempty"`
+	Formal        bool                  `json:"formal,omitempty"`
+	Env           map[string]string     `json:"env,omitempty"`
+	RequestParams map[string]any        `json:"request_params,omitempty"`
+	Tuning        *EvidenceLaunchTuning `json:"tuning,omitempty"`
+}
 type RawEvidence struct {
 	Engine          string                   `json:"engine"`
 	Backends        []string                 `json:"backends"`
@@ -194,6 +216,7 @@ type RawEvidence struct {
 	HardwareLabel   string                   `json:"hardware_label"`
 	SourceRunID     string                   `json:"source_run_id,omitempty"`
 	MeasuredAt      string                   `json:"measured_at,omitempty"`
+	LaunchConfig    *EvidenceLaunchConfig    `json:"launch_config,omitempty"`
 }
 type FitResult struct {
 	Level        FitTier `json:"level"`

@@ -1,8 +1,6 @@
 package community
 
 import (
-	"errors"
-	"net/url"
 	"path"
 	"path/filepath"
 	"slices"
@@ -20,10 +18,15 @@ const (
 )
 
 type LaunchTuning struct {
-	Source      string   `json:"source"`                 // "strata_auto" | "splash_auto" | "llama_cpp_auto" | "mlx_lm_auto" | "vllm_auto" | "inferyard_sweep" | "manual"
-	AnswerClass string   `json:"answer_class,omitempty"` // "exact" | "placement" | "nonrepeatable" | "quality"
-	Mode        string   `json:"mode,omitempty"`         // "quick" | "thorough"
-	GainPct     *float64 `json:"gain_pct,omitempty"`     // finite in [-100, 10000]
+	Source               string   `json:"source"`                           // "strata_auto" | "splash_auto" | "llama_cpp_auto" | "mlx_lm_auto" | "vllm_auto" | "inferyard_sweep" | "manual"
+	AnswerClass          string   `json:"answer_class,omitempty"`           // "exact" | "placement" | "nonrepeatable" | "quality"
+	Mode                 string   `json:"mode,omitempty"`                   // "quick" | "thorough"
+	GainPct              *float64 `json:"gain_pct,omitempty"`               // finite in [-100, 10000]
+	BaseTPS              *float64 `json:"base_tps,omitempty"`               // finite in (0, 100000]
+	TunedTPS             *float64 `json:"tuned_tps,omitempty"`              // finite in (0, 100000]
+	ChangedArgs          []string `json:"changed_args,omitempty"`           // up to 16 unique safe flag names
+	ChangedEnv           []string `json:"changed_env,omitempty"`            // up to 8 unique safe env keys
+	ChangedRequestParams []string `json:"changed_request_params,omitempty"` // up to 8 unique safe request param keys
 }
 
 type LaunchConfig struct {
@@ -438,95 +441,4 @@ func synthesizeLaunchCommand(family string, cfg *LaunchConfig) []string {
 	}
 	cmd = append(cmd, cfg.StartupArgs...)
 	return cmd
-}
-
-// ParseLaunchDeepLink validates and parses an `inferyard://launch?...` URL safely.
-func ParseLaunchDeepLink(rawURL string) (DeepLinkLaunchTarget, error) {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return DeepLinkLaunchTarget{}, errors.New("invalid_deeplink_url")
-	}
-	if !strings.EqualFold(u.Scheme, "inferyard") {
-		return DeepLinkLaunchTarget{}, errors.New("unsupported_deeplink_scheme")
-	}
-	action := strings.ToLower(strings.Trim(strings.TrimSpace(u.Host)+strings.TrimSpace(u.Path), "/"))
-	if action != "launch" {
-		return DeepLinkLaunchTarget{}, errors.New("unsupported_deeplink_action")
-	}
-	q := u.Query()
-	artifactID := strings.TrimSpace(q.Get("artifact_id"))
-	title := strings.TrimSpace(q.Get("title"))
-	if artifactID == "" && title == "" {
-		return DeepLinkLaunchTarget{}, errors.New("missing_deeplink_model")
-	}
-	target := DeepLinkLaunchTarget{
-		ArtifactID: truncateRunes(artifactID, 160),
-		Title:      truncateRunes(title, 160),
-		Engine:     truncateRunes(strings.ToLower(strings.TrimSpace(q.Get("engine"))), 64),
-		Formal:     q.Get("formal") == "1" || strings.EqualFold(q.Get("formal"), "true"),
-	}
-	if rawCtx := strings.TrimSpace(q.Get("context_size")); rawCtx != "" {
-		n, err := strconv.ParseInt(rawCtx, 10, 64)
-		if err != nil || n < 1 || n > 10_000_000 {
-			return DeepLinkLaunchTarget{}, errors.New("invalid_deeplink_context_size")
-		}
-		target.ContextSize = n
-	}
-	if rawGPU := strings.TrimSpace(q.Get("gpu_layers")); rawGPU != "" {
-		n, err := strconv.Atoi(rawGPU)
-		if err != nil || n < -1 || n > 9999 {
-			return DeepLinkLaunchTarget{}, errors.New("invalid_deeplink_gpu_layers")
-		}
-		target.GPULayers = &n
-	}
-	if rawThreads := strings.TrimSpace(q.Get("threads")); rawThreads != "" {
-		n, err := strconv.Atoi(rawThreads)
-		if err != nil || n < 1 || n > 4096 {
-			return DeepLinkLaunchTarget{}, errors.New("invalid_deeplink_threads")
-		}
-		target.Threads = &n
-	}
-	if rawArgs := q["arg"]; len(rawArgs) > 0 {
-		cleaned, err := preparation.SanitizeExtraArgs(rawArgs)
-		if err != nil {
-			return DeepLinkLaunchTarget{}, errors.New("invalid_deeplink_args")
-		}
-		target.ExtraArgs = cleaned
-	}
-	if err := parseDeepLinkTuningFields(q, &target); err != nil {
-		return DeepLinkLaunchTarget{}, err
-	}
-	return target, nil
-}
-
-func BuildLaunchDeepLink(target DeepLinkLaunchTarget) string {
-	q := url.Values{}
-	if id := strings.TrimSpace(target.ArtifactID); id != "" {
-		q.Set("artifact_id", id)
-	}
-	if title := strings.TrimSpace(target.Title); title != "" {
-		q.Set("title", title)
-	}
-	if eng := strings.ToLower(strings.TrimSpace(target.Engine)); eng != "" {
-		q.Set("engine", eng)
-	}
-	if target.ContextSize > 0 {
-		q.Set("context_size", strconv.FormatInt(target.ContextSize, 10))
-	}
-	if target.GPULayers != nil {
-		q.Set("gpu_layers", strconv.Itoa(*target.GPULayers))
-	}
-	if target.Threads != nil {
-		q.Set("threads", strconv.Itoa(*target.Threads))
-	}
-	if target.Formal {
-		q.Set("formal", "1")
-	}
-	for _, arg := range target.ExtraArgs {
-		if trimmed := strings.TrimSpace(arg); trimmed != "" {
-			q.Add("arg", trimmed)
-		}
-	}
-	appendDeepLinkTuningFields(q, target)
-	return "inferyard://launch?" + q.Encode()
 }

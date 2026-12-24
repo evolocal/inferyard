@@ -313,6 +313,12 @@ func buildStrataProvenanceDoc(ov tuning.StrataTuneOverlay) map[string]any {
 	if ov.GainPct != nil {
 		doc["gain_pct"] = *ov.GainPct
 	}
+	if ov.BaseDecodeTokS != nil && config.IsValidTuningSpeedTPS(*ov.BaseDecodeTokS) {
+		doc["base_decode_tok_s"] = *ov.BaseDecodeTokS
+	}
+	if ov.ChosenDecodeTokS != nil && config.IsValidTuningSpeedTPS(*ov.ChosenDecodeTokS) {
+		doc["chosen_decode_tok_s"] = *ov.ChosenDecodeTokS
+	}
 	if len(ov.Args) > 0 {
 		doc["args"] = deepCopyMap(ov.Args)
 	}
@@ -340,6 +346,12 @@ func parseStrataProvenance(raw map[string]any) *tuning.StrataTuneOverlay {
 	}
 	if g, ok := asFloat64(raw["gain_pct"]); ok {
 		ov.GainPct = &g
+	}
+	if b, ok := firstValidPositiveFloat(raw, "base_decode_tok_s", "base_tps"); ok {
+		ov.BaseDecodeTokS = &b
+	}
+	if c, ok := firstValidPositiveFloat(raw, "chosen_decode_tok_s", "tuned_tps"); ok {
+		ov.ChosenDecodeTokS = &c
 	}
 	if argsM, ok := asMap(raw["args"]); ok && len(argsM) > 0 {
 		ov.Args = deepCopyMap(argsM)
@@ -375,6 +387,15 @@ func formatOverlayScalar(v any) string {
 	default:
 		return strings.TrimSpace(fmt.Sprint(v))
 	}
+}
+
+func firstValidPositiveFloat(raw map[string]any, keys ...string) (float64, bool) {
+	for _, k := range keys {
+		if f, ok := asFloat64(raw[k]); ok && config.IsValidTuningSpeedTPS(f) {
+			return f, true
+		}
+	}
+	return 0, false
 }
 
 func asFloat64(v any) (float64, bool) {
