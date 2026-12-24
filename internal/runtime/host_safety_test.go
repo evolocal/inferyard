@@ -410,3 +410,32 @@ func TestSafetyGuardAdmissionEnvConstsTraceAndMonitorRace(t *testing.T) {
 	gCancel.Stop()
 	assertT(t, trips.Load() == 1 && cancelTrips.Load() == 0, "trips=%d cancelTrips=%d", trips.Load(), cancelTrips.Load())
 }
+
+func TestLocalSafetyPolicySplashContextSpeed(t *testing.T) {
+	mkPlan := func(profile, outputMode string) M {
+		return M{"experiment": M{
+			"profile": profile,
+			"safety":  M{"interval_seconds": 1.0, "check_environment": false},
+			"workloads": []any{M{
+				"protocol": M{"kind": "fixed"}, "output_mode": outputMode,
+			}},
+		}}
+	}
+	mkCfg := func(family string) M {
+		return M{
+			"engine": M{"family": family},
+			"safety": M{"interval_seconds": 1.0, "check_environment": false},
+		}
+	}
+	if _, err := localSafetyPolicy(mkPlan(config.ContextSpeedProfile, config.FixedOutputMode), mkCfg("splash")); err != nil {
+		t.Fatalf("splash context-speed strict_fixed_length should be allowed: %v", err)
+	}
+	assertPreflightCode(t, func() error {
+		_, err := localSafetyPolicy(mkPlan(config.ContextSpeedProfile, config.FixedOutputMode), mkCfg("mlx-lm"))
+		return err
+	}(), "local_engine_protocol_not_supported")
+	assertPreflightCode(t, func() error {
+		_, err := localSafetyPolicy(mkPlan("", config.FixedOutputMode), mkCfg("splash"))
+		return err
+	}(), "local_engine_protocol_not_supported")
+}

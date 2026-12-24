@@ -94,7 +94,8 @@
                 "adapter": {
                   "type": "string",
                   "enum": [
-                    "prism_llama_server_v1"
+                    "prism_llama_server_v1",
+                    "local_openai_v1"
                   ]
                 },
                 "release": {

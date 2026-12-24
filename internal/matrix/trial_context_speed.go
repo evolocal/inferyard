@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"inferyard/internal/analysis"
+	"inferyard/internal/bundles"
 	"inferyard/internal/config"
 	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
@@ -36,30 +37,14 @@ func (e *NodeTrialExecutor) runContextSpeedTrial(ctx context.Context, jobDir str
 	}
 	batchDir := filepath.Join(resultsRoot, "context-speed-batch")
 	extraArgs, _ := asStringSlice(params["extra_args"])
-	candOpts := preparation.ContextSpeedCandidateOptions{
-		EnginePath: asString(params["engine_path"]), RuntimeReceipt: asString(params["runtime_receipt"]),
-		ModelPath: asString(params["model_path"]), ContextSize: *ctxPtr, Port: port,
-		OutDir: filepath.Join(opsDir, "candidates", "zh-context-speed"), ResultsDir: batchDir,
-		GPULayers: optionalInt(params["gpu_layers"]), ExtraArgs: extraArgs,
+	family := resolveContextSpeedEngineFamily(params)
+	if caps, ok := engine.CapabilitiesOf(family); !ok || !caps.SupportsContextSpeed {
+		return TrialOutcome{State: "failed", Reason: "context_speed_engine_unsupported"}, nil
 	}
-	if e.ContextSpeedCandidateOptionsHook != nil {
-		e.ContextSpeedCandidateOptionsHook(&candOpts)
-	}
-	candRes, err := preparation.CreateContextSpeedCandidate(ctx, candOpts)
+	candPath, tempPlan, err := prepareContextSpeedCandidateAndPlan(ctx, opsDir, batchDir, port, *ctxPtr, family, params, extraArgs, e.ContextSpeedCandidateOptionsHook)
 	if err != nil {
 		return mapJobFailure(ctx, err)
 	}
-	tempPlan, err := buildTempServicePlan(ctx, candRes.CandidatePath)
-	if err != nil {
-		return mapJobFailure(ctx, err)
-	}
-	family := resolveEngineFamily(params)
-	if family == "" {
-		if ids := engine.IDsByCapability(func(c engine.Capabilities) bool { return c.SupportsContextSpeed }); len(ids) > 0 {
-			family = ids[0]
-		}
-	}
-	tempPlan["family"], tempPlan["adapter"] = family, preparation.PrismLlamaServerAdapter
 	ep, err := e.Supervisor.StartAndWait(ctx, map[string]any{
 		"plan": tempPlan, "port": port, "model_name": asString(params["model_name"]),
 		"engine_name": asString(params["engine_name"]), "engine_family": family,
@@ -80,7 +65,7 @@ func (e *NodeTrialExecutor) runContextSpeedTrial(ctx context.Context, jobDir str
 	}
 	boundDir, planDir := filepath.Join(opsDir, "bound", "zh-context-speed"), filepath.Join(opsDir, "plans", "zh-context-speed")
 	if _, err := preparation.BindService(ctx, preparation.BindServiceOptions{
-		CandidatePath: candRes.CandidatePath, PID: ep.ServerPID, Endpoint: ep.URL, OutDir: boundDir,
+		CandidatePath: candPath, PID: ep.ServerPID, Endpoint: ep.URL, OutDir: boundDir,
 	}); err != nil {
 		return mapJobFailure(ctx, err)
 	}
@@ -145,6 +130,77 @@ func finalizeContextSpeedTrial(ctx context.Context, family, batchDir, reportDir,
 		return fail(failReason)
 	}
 	return TrialOutcome{State: "done", RunPath: batchDir, Metrics: metrics, Tuning: collectTrialTuningEvidence(family, extraArgs, batchDir, nil)}, nil
+}
+
+func resolveContextSpeedEngineFamily(params map[string]any) string {
+	if family := resolveEngineFamily(params); family != "" {
+		return engine.CanonicalID(family)
+	}
+	if engPath := strings.TrimSpace(asString(params["engine_path"])); engPath != "" {
+		if inferred, ok := engine.InferFamilyFromBinary(engPath); ok {
+			return inferred
+		}
+	}
+	if ids := engine.IDsByCapability(func(c engine.Capabilities) bool { return c.SupportsContextSpeed }); len(ids) > 0 {
+		return ids[0]
+	}
+	return ""
+}
+
+func prepareContextSpeedCandidateAndPlan(
+	ctx context.Context,
+	opsDir, batchDir string,
+	port, ctxSize int,
+	family string,
+	params map[string]any,
+	extraArgs []string,
+	hook func(*preparation.ContextSpeedCandidateOptions),
+) (string, map[string]any, error) {
+	caps, ok := engine.CapabilitiesOf(family)
+	if !ok || !caps.SupportsContextSpeed {
+		return "", nil, fmt.Errorf("context_speed_engine_unsupported")
+	}
+	candOut := filepath.Join(opsDir, "candidates", bundles.ContextSpeedBundleID)
+	if !caps.UsesLocalContextSpeed {
+		candOpts := preparation.ContextSpeedCandidateOptions{
+			EnginePath: asString(params["engine_path"]), RuntimeReceipt: asString(params["runtime_receipt"]),
+			ModelPath: asString(params["model_path"]), ContextSize: ctxSize, Port: port,
+			OutDir: candOut, ResultsDir: batchDir,
+			GPULayers: optionalInt(params["gpu_layers"]), ExtraArgs: extraArgs,
+		}
+		if hook != nil {
+			hook(&candOpts)
+		}
+		candRes, err := preparation.CreateContextSpeedCandidate(ctx, candOpts)
+		if err != nil {
+			return "", nil, err
+		}
+		tempPlan, err := buildTempServicePlan(ctx, candRes.CandidatePath)
+		if err != nil {
+			return "", nil, err
+		}
+		tempPlan["family"], tempPlan["adapter"] = family, preparation.PrismLlamaServerAdapter
+		return candRes.CandidatePath, tempPlan, nil
+	}
+	instFile, err := resolveInstallationForCandidate(ctx, params, opsDir)
+	if err != nil {
+		return "", nil, err
+	}
+	if _, err := preparation.CreateCandidate(ctx, preparation.CreateCandidateOptions{
+		Installation: instFile, Model: asString(params["model_path"]), Bundle: bundles.ContextSpeedBundleID,
+		Out: candOut, Results: batchDir, Port: preparation.IntPtr(port), ContextSize: &ctxSize,
+		Profile: "context-speed", ReasoningMode: "off", ServedModel: asString(params["model_name"]),
+		ExtraArgs: extraArgs,
+	}); err != nil {
+		return "", nil, err
+	}
+	candPath := filepath.Join(candOut, "candidate.toml")
+	tempPlan, err := buildTempServicePlan(ctx, candPath)
+	if err != nil {
+		return "", nil, err
+	}
+	tempPlan["family"], tempPlan["adapter"] = family, preparation.LocalAdapter
+	return candPath, tempPlan, nil
 }
 
 // ExtractContextSpeedMetrics maps a projected context_speed_result.v1 doc into matrix_summary trial metrics.

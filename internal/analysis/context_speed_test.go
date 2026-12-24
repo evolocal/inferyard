@@ -154,3 +154,88 @@ func TestContextSpeedReasonsSchemaAndNullPreservation(t *testing.T) {
 		t.Fatalf("expected empty cohort on unknown cpu_model, got %q", d)
 	}
 }
+
+func TestSplashContextSpeedReasonsIdentityContextAndSchema(t *testing.T) {
+	sha := strings.Repeat("b", 64)
+	splashSample := sampleFixture(0, sha, true)
+	splashSample.Proof.TokenBudget = nil
+	splashSample.Proof.FinalTiming.Record.Definition = timing.SplashDefinition
+	splashSample.Proof.FinalTiming.Record.Speculative = true
+	if got := speedSampleReasonsForEngine(splashSample, 65536, true); len(got) != 0 {
+		t.Fatalf("valid splash sample reasons = %v, want empty", got)
+	}
+	if got := speedSampleReasons(splashSample, 65536); !slices.Contains(got, "final_timing_unqualified") || !slices.Contains(got, "token_budget_evidence_missing") {
+		t.Fatalf("prism validator must still reject speculative/missing budget: %v", got)
+	}
+	nonzeroCache := int64(32)
+	splashSample.Proof.FinalTiming.Record.CacheN = &nonzeroCache
+	if got := speedSampleReasonsForEngine(splashSample, 65536, true); !slices.Contains(got, "cold_cache_unproven") {
+		t.Fatalf("splash non-zero cache_n must fail cold_cache_unproven: %v", got)
+	}
+
+	splashCfg := map[string]any{
+		"device": map[string]any{"id": "LAB-MACOS-001"},
+		"model":  map[string]any{"local_path": "/m/model.gguf", "template_path": "/m/chat.jinja", "template_sha256": sha},
+		"engine": map[string]any{
+			"adapter": "local_openai_v1", "family": "splash", "backend": "metal",
+			"installation_sha256": sha, "startup_args": []string{"serve", "--max-context", "65536"},
+		},
+		"conditions": map[string]any{"context_size": int64(65536)},
+		"generation": map[string]any{"max_tokens": int64(256)},
+	}
+	goodStatus := `{"ready":true,"maximum_context_tokens":65536,"memory_plan":{"model":{"model_name":"/m/model.gguf"},"budget":{"maximum_batch_width":1}}}`
+	props := map[string]any{
+		"service":     map[string]any{"engine": "splash", "version": "status-v8"},
+		"observation": map[string]any{"endpoints": map[string]any{"/status": map[string]any{"available": true, "body": goodStatus}}},
+	}
+	ident := map[string]any{"files": []any{map[string]any{"path": "/m/chat.jinja", "sha256": sha}}}
+	if !verifySplashSampleIdentity(splashCfg, ident, props) {
+		t.Fatal("expected valid splash identity")
+	}
+	if !verifySplashSampleContext(splashCfg, props, 65536) {
+		t.Fatal("expected valid splash context")
+	}
+	if verifySplashSampleContext(splashCfg, props, 131072) {
+		t.Fatal("expected splash context mismatch to fail")
+	}
+	badBatch := `{"ready":true,"maximum_context_tokens":65536,"memory_plan":{"model":{"model_name":"/m/model.gguf"},"budget":{"maximum_batch_width":4}}}`
+	badProps := map[string]any{"observation": map[string]any{"endpoints": map[string]any{"/status": map[string]any{"body": badBatch}}}}
+	if verifySplashSampleContext(splashCfg, badProps, 65536) {
+		t.Fatal("expected splash maximum_batch_width != 1 to fail")
+	}
+	if pt, ok := splashConsistentUsagePromptTokens([]dict{
+		{"source": "endpoint.usage", "prompt_tokens": int64(20128)},
+		{"source": "endpoint.usage", "prompt_tokens": int64(20128)},
+	}); !ok || pt != 20128 {
+		t.Fatalf("duplicate identical splash usage should succeed: pt=%d ok=%v", pt, ok)
+	}
+	if _, ok := splashConsistentUsagePromptTokens([]dict{
+		{"source": "endpoint.usage", "prompt_tokens": int64(20128)},
+		{"source": "endpoint.usage", "prompt_tokens": int64(20129)},
+	}); ok {
+		t.Fatal("conflicting splash usage prompt_tokens must fail")
+	}
+
+	// Schema accepts local_openai_v1 adapter.
+	ref := SpeedRef{Path: "frozen-plan/plan.json", SHA256: sha}
+	stopR := "plan_finished"
+	samples := make([]SpeedSample, ContextSpeedSampleCount)
+	for i := range samples {
+		samples[i] = sampleFixture(i, sha, true)
+		samples[i].Proof.TokenBudget = nil
+		samples[i].Proof.FinalTiming.Record.Definition = timing.SplashDefinition
+		samples[i].Proof.FinalTiming.Record.Speculative = true
+	}
+	res := &ContextSpeedResult{
+		SchemaVersion: SchemaVersion, Kind: ContextSpeedResultKind, ReadState: "readable", Profile: ContextSpeedProfile,
+		Source:  SpeedSource{BatchMetadata: ref, Plan: ref, Config: ref, Bundle: ref, PlanSHA256: sha, ExperimentID: "exp-cs-splash", WorkloadID: "wl-cs"},
+		Samples: samples, Summary: buildSpeedSummary(samples),
+		Measurement: SpeedMeasurement{Status: "complete", ValidCount: 5, Reasons: []string{}},
+	}
+	res.Metadata.Model.DisplayName, res.Metadata.Model.TemplateSHA256 = "Muse-Glimmer", sha
+	res.Metadata.Engine.Adapter, res.Metadata.Engine.Release, res.Metadata.Engine.BinarySHA256 = "local_openai_v1", "status-v8", sha
+	res.Metadata.Bundle.BundleID, res.Metadata.Bundle.Version, res.Metadata.SelectedContextTokens = ContextSpeedBundleID, ContextSpeedBundleVersion, 65536
+	res.Execution.Counts.Planned, res.Execution.Counts.Completed = 5, 5
+	res.Execution.StopReason = speedVal(&stopR, "", []SpeedRef{ref})
+	validateContextSpeedSchema(t, res)
+}

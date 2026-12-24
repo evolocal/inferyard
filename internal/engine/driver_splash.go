@@ -46,6 +46,7 @@ func (*splashDriver) Capabilities() Capabilities {
 		RequiresRuntimeConfig:   false,
 		SupportsLiveQueue:       true,
 		SupportsContextSpeed:    true,
+		UsesLocalContextSpeed:   true,
 		SupportsExtraArgs:       true,
 		SupportsFormalExtraArgs: true,
 		SupportsFormalBenchmark: true,

@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 )
 
 const (
@@ -452,7 +453,7 @@ func collectStartAndFinish(events []map[string]any) ([]map[string]any, map[strin
 	return starts, ends
 }
 
-func VerifyFixedOutputExecution(trial *TrialEvidence, workload, _, _ map[string]any, events []map[string]any, caps *EngineCapabilities, _ map[string]map[string]any) error {
+func VerifyFixedOutputExecution(trial *TrialEvidence, workload, config, _ map[string]any, events []map[string]any, caps *EngineCapabilities, _ map[string]map[string]any) error {
 	strict := FixedOutputEnabled(workload)
 	starts, ends := collectStartAndFinish(events)
 	hasFormal, probeID, probeCount := false, map[bool]string{}, map[bool]int{}
@@ -472,6 +473,11 @@ func VerifyFixedOutputExecution(trial *TrialEvidence, workload, _, _ map[string]
 	}
 	if !strict || !hasFormal {
 		return nil
+	}
+	if eng := mapAt(config, "engine"); eng["adapter"] == LocalAdapter && (probeCount[false]+probeCount[true]) == 0 {
+		if engCaps, ok := engine.CapabilitiesOf(strAt(eng, "family")); ok && engCaps.UsesLocalContextSpeed {
+			return requireSealedObs(trial, "service_properties", "pre_idle", "", "strict_output_engine_evidence_unsealed")
+		}
 	}
 	if err := requirePrismEngine(trial, caps, "strict_output_engine_evidence_unsealed", "strict_output_engine_unverified"); err != nil || (probeCount[false]+probeCount[true]) == 0 {
 		return err

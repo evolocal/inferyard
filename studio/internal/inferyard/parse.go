@@ -214,7 +214,7 @@ func ParseContextSpeed(raw []byte, exitCode int) (out ContextSpeedResult, err er
 
 func validSpeedDoc(v ContextSpeedResult) bool {
 	return v.SchemaVersion == 3 && v.Kind == "context_speed_result.v1" && v.ReadState == "readable" && v.Profile == "context-speed.v1" &&
-		v.Metadata.Engine.Adapter == "prism_llama_server_v1" && v.Metadata.Bundle.BundleID == ContextSpeedBundleID && v.Metadata.Bundle.Version == "2026.10.1" &&
+		(v.Metadata.Engine.Adapter == "prism_llama_server_v1" || v.Metadata.Engine.Adapter == "local_openai_v1") && v.Metadata.Bundle.BundleID == ContextSpeedBundleID && v.Metadata.Bundle.Version == "2026.10.1" &&
 		ValidContextSpeedContext(v.Metadata.SelectedContextTokens) && len(v.Samples) == ContextSpeedSamples
 }
 

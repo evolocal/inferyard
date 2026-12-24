@@ -55,6 +55,7 @@ type Capabilities struct {
 	SupportsDataDir          bool
 	SupportsLiveQueue        bool
 	SupportsContextSpeed     bool
+	UsesLocalContextSpeed    bool // context-speed uses local_openai_v1 + per-request cache_salt instead of legacy prism_llama_server_v1
 	SupportsExtraArgs        bool
 	SupportsFormalExtraArgs  bool // whether formal benchmark runs accept extra_args
 	SupportsFormalMode       bool // e.g. mlx-lm formal wrapper mode
