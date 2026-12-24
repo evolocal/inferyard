@@ -688,7 +688,11 @@ func (s *viewState) shellContentTitle(trailingMeta func()) {
 	defer s.bindFrameViewState()()
 	spec, t, collapsed := s.activePageHeader(), design.TokensOf(), s.shell != nil && !s.shell.LeftExpanded()
 	sidePad := max(float32(0), t.Space.Inset.Page-t.Space.Inset.Surface)
-	row := ui.Row().Key("content-title-bar").Lang(uiLang()).Style(wFill, style.Height(style.Fill), style.Align(style.Center), style.Padding(0, sidePad, 0, pick(collapsed, float32(0), sidePad)), style.Gap(t.Space.Rel.Tight))
+	padAttr := style.Padding(0, sidePad, 0, sidePad)
+	if s.shell != nil {
+		padAttr = style.Padding(func() style.Edges { return style.Pad(0, sidePad, 0, sidePad*s.shell.LeftProgress()) })
+	}
+	row := ui.Row().Key("content-title-bar").Lang(uiLang()).Style(wFill, style.Height(style.Fill), style.Align(style.Center), padAttr, style.Gap(t.Space.Rel.Tight))
 	compactHeader := compactForWidth(containerWidth(row, max(float32(280), s.shellContentAreaWidth()-sidePad-pick(collapsed, float32(0), sidePad))), 560)
 	design.TooltipGroup(row, func() {
 		rowOf(t.Space.Rel.Tight, func() {
