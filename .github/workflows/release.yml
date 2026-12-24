@@ -356,6 +356,7 @@ jobs:
             scripts/install.ps1
             tools/ensure_r2_cors.py
             tools/publish_r2_release.py
+            tools/r2_account_budget.py
             tools/release_ci.py
             tools/release_manifest.py
             tools/release_notes.py
@@ -430,6 +431,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
             if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
@@ -440,6 +444,9 @@ jobs:
             --tag "$TAG" \
             --bucket "$R2_BUCKET" \
             --endpoint-url "$ENDPOINT" \
+            --account-id "$R2_ACCOUNT_ID" \
+            --enforce-account-budget \
+            --keep-releases 1 \
             --assets-dir release-assets \
             --manifest latest.json \
             --install-sh scripts/install.sh \
