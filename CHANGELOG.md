@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.73
+
+- feat(catalog): import 64GB native auto-tune zh-core evidence (#804)
+- fix(context-speed): dispatch Splash via local_openai_v1 capability (#803)
+- feat(catalog): onboard Muse-Glimmer-1.5-30B with macOS splash and llama.cpp core results (#802)
+- chore(r2): enforce latest-only Studio release retention across workflows and tools (#801)
+- fix(r2): reconcile target bucket via S3 when Cloudflare usage API lags (#800)
+- feat(ninfer): upgrade Windows NInfer track to ninfer-all 2026-12-24.4 with pure-Go 7z extraction (#798)
+- data(evidence): backfill launch configs and Qwen4 MTP tuning evidence (#799)
+- feat(tuning): propagate baseline speed, changed keys, and evidence launch configs (#797)
+- feat(e2e): switch engine-gate and Studio UI tests to <100MB EvoLocal tiny models (#796)
+- fix(tuning): detect Studio-managed workspace engines for tune splash (#794)
+- fix(splash): sanitize --served-model-name alias when GGUF name contains whitespace or URL delimiters (#793)
+- data(evidence): import Splash zh-core Qwen4 lossless results (#795)
+- refactor(studio): refine installed model card layout (#790)
+- data(evidence): import Splash zh-core Qwen4 results and allow splash engine (#786)
+
 ## 0.0.72
 
 - fix(catalog): allow splash engine in model evidence schema (#788)
