@@ -504,14 +504,19 @@ class StudioUITestCase: XCTestCase {
         return elapsed
     }
 
-    private func waitStableHittable(
+    /// Click the center of `element` once it is hittable with a stable frame.
+    /// Clicks the verified frame through the window instead of calling `element.click()`, which
+    /// re-resolves the element during interruption handling and aborts the test if its AX node is
+    /// momentarily invalid. Callers must still assert the effect so swallowed clicks keep failing.
+    /// Returns the system uptime just before the click, for latency assertions.
+    private func clickWhenStable(
         _ element: XCUIElement,
         label: String,
         reveal: Bool,
         timeout: TimeInterval,
         file: StaticString = #filePath,
         line: UInt = #line
-    ) {
+    ) -> TimeInterval {
         var lastFrame: CGRect?
         wait("\(label) is hittable with stable frame", timeout: timeout, pollInterval: 0.03, file: file, line: line) {
             if self.dismissSystemLocalNetworkPromptIfPresent() { lastFrame = nil; return false }
@@ -528,6 +533,14 @@ class StudioUITestCase: XCTestCase {
             return abs(prev.minX - current.minX) < 0.5 && abs(prev.minY - current.minY) < 0.5
                 && abs(prev.width - current.width) < 0.5 && abs(prev.height - current.height) < 0.5
         }
+        let clickStartedAt = ProcessInfo.processInfo.systemUptime
+        guard let target = lastFrame else { return clickStartedAt }
+        let window = mainWindow
+        let origin = window.frame.origin
+        window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: target.midX - origin.x, dy: target.midY - origin.y))
+            .click()
+        return clickStartedAt
     }
 
     @discardableResult
@@ -555,9 +568,7 @@ class StudioUITestCase: XCTestCase {
         line: UInt = #line
     ) {
         let tab = waitForTab(name, timeout: timeout)
-        waitStableHittable(tab, label: "Tab \(name)", reveal: true, timeout: timeout, file: file, line: line)
-        let clickStartedAt = ProcessInfo.processInfo.systemUptime
-        tab.click()
+        let clickStartedAt = clickWhenStable(tab, label: "Tab \(name)", reveal: true, timeout: timeout, file: file, line: line)
         if verifySelected {
             expectResponsive(
                 "Tab '\(name)' selection after click (swallowed click or UI stall; value=\(String(describing: tab.value)), selected=\(tab.isSelected))",
@@ -596,9 +607,7 @@ class StudioUITestCase: XCTestCase {
             }
             return false
         }
-        waitStableHittable(found, label: "Segment \(name)", reveal: reveal, timeout: timeout, file: file, line: line)
-        let clickStartedAt = ProcessInfo.processInfo.systemUptime
-        found.click()
+        let clickStartedAt = clickWhenStable(found, label: "Segment \(name)", reveal: reveal, timeout: timeout, file: file, line: line)
         if verifySelected && isSelectableRole {
             expectResponsive(
                 "Segment '\(name)' selection after click (swallowed click or UI stall; value=\(String(describing: found.value)), selected=\(found.isSelected))",
