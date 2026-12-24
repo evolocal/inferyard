@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import os
 import shutil
@@ -9,6 +10,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,19 +24,28 @@ ALL_UPGRADABLE_ENGINES: tuple[str, ...] = ("llama-cpp", "mlx-lm", "vllm", "polys
 LIGHTWEIGHT_ENGINES: tuple[str, ...] = ("llama-cpp", "mlx-lm", "vllm")
 LLAMA_BASE_URL = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/llama-prism-b10743-adfffbe-bin-macos-arm64.tar.gz"
 LLAMA_BASE_SHA256 = "596d257973080ca5011a4be50477c5f93ed1d231fcccfc2afb44bb573bb9629a"
-GGUF_MODEL_FILE = "SmolLM2-135M-Instruct-Q4_K_M.gguf"
-GGUF_MODEL_URL = f"https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/blob/9e6855bc4be717fca1ef21360a1db4b29d5c559a/{GGUF_MODEL_FILE}"
+GGUF_MODEL_FILE = "inferyard-tiny-qwen3-q4km.gguf"
+GGUF_MODEL_DIR = "tiny-qwen3-gguf"
+GGUF_MODEL_URL = f"https://modelscope.cn/EvoLocal/inferyard-tiny-qwen3-GGUF/blob/41f8005b404b6f630cf8b905bd9eee800aff0dbf/{GGUF_MODEL_FILE}"
+GGUF_MODEL_FALLBACK_URL = f"https://huggingface.co/evolocal/inferyard-tiny-qwen3-GGUF/blob/00771731a8aecf5918cc079ce861d78cb0856396/{GGUF_MODEL_FILE}"
 MLX_BASE_VERSION = "0.31.1"
-MLX_MODEL_URL = "https://huggingface.co/mlx-community/SmolLM2-135M-Instruct-8bit/tree/0f0d9b8218915bc34d401e1a340b8c049d300d5e"
-MLX_MODEL_NAME = "smollm2-mlx"
+MLX_MODEL_URL = "https://modelscope.cn/EvoLocal/inferyard-tiny-qwen3-MLX-4bit/tree/262163480162685ee4a468d7b610c5c9baada1da"
+MLX_MODEL_FALLBACK_URL = "https://huggingface.co/evolocal/inferyard-tiny-qwen3-MLX-4bit/tree/13cd2a1932e1255d341b12e98ac5f963e72d33d2"
+MLX_MODEL_NAME = "tiny-qwen3-mlx"
 VLLM_BASE_VERSION = "0.31.0"
 VLLM_BASE_WHEELS: tuple[str, ...] = (
     "https://github.com/vllm-project/vllm/releases/download/v0.31.0/vllm-0.31.0%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl",
     "https://github.com/vllm-project/vllm-metal/releases/download/v0.31.0/vllm_metal-0.31.0-cp312-cp312-macosx_15_0_arm64.whl",
 )
-HF_MODEL_BASE = "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/12fd25f77366fa6b3b4b768ec3050bf629380bac"
-HF_MODEL_NAME = "smollm2-hf"
-HF_MODEL_FILES = ("config.json", "generation_config.json", "model.safetensors", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json")
+HF_MODEL_BASE = "https://modelscope.cn/models/EvoLocal/inferyard-tiny-qwen3/resolve/b2c335ca90addb5e853be84540e6ad6e1e8a3d87"
+HF_MODEL_FALLBACK_BASE = "https://huggingface.co/evolocal/inferyard-tiny-qwen3/resolve/5f345220ad570d036f727c6fe832b6e45908cd36"
+HF_MODEL_WEIGHTS_SHA256 = "7510a05f0022cf18f3f48a0b92a797ca4c5322f361a560ac1d8006a027b2f177"
+HF_MODEL_NAME = "tiny-qwen3-hf"
+HF_MODEL_FILES = (
+    "added_tokens.json", "config.json", "generation_config.json", "merges.txt",
+    "model.safetensors", "special_tokens_map.json", "tokenizer.json",
+    "tokenizer_config.json", "vocab.json",
+)
 POLYSTRATA_DOWNGRADED_VERSION = "v0.2.20-poly.4"
 
 
@@ -67,20 +78,42 @@ def parse_engines_arg(raw: str, *, lightweight: bool = False) -> tuple[str, ...]
     return tuple(picked)
 
 
-def _download_file(url: str, dst: Path) -> None:
+def _download_file(url: str, dst: Path, *, fallback_urls: Sequence[str] = (), expected_sha256: str = "") -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(f".{dst.name}.tmp")
-    for attempt in range(5):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "inferyard-ui-e2e/1.0"}), timeout=180) as resp, tmp.open("wb") as out:
-                shutil.copyfileobj(resp, out)
-            tmp.replace(dst)
-            return
-        except (urllib.error.URLError, http.client.HTTPException, OSError):
-            tmp.unlink(missing_ok=True)
-            if attempt == 4:
-                raise
-            time.sleep(min(2**attempt, 8))
+    want_sha = expected_sha256.strip().lower()
+    candidates = tuple(dict.fromkeys(u for u in (url, *fallback_urls) if u))
+    last_exc: Exception | None = None
+    for idx, candidate in enumerate(candidates):
+        attempts = 3 if idx < len(candidates) - 1 else 5
+        for attempt in range(attempts):
+            try:
+                digest = hashlib.sha256()
+                with urllib.request.urlopen(urllib.request.Request(candidate, headers={"User-Agent": "inferyard-ui-e2e/1.0"}), timeout=180) as resp, tmp.open("wb") as out:
+                    hdrs = getattr(resp, "headers", None)
+                    enc = (hdrs.get("Content-Encoding") or "").strip().lower() if hdrs is not None else ""
+                    cl = (hdrs.get("Content-Length") or "").strip() if hdrs is not None and enc in ("", "identity") else ""
+                    want_len = int(cl) if cl.isdigit() else None
+                    written = 0
+                    while chunk := resp.read(1 << 20):
+                        out.write(chunk)
+                        written += len(chunk)
+                        if want_sha:
+                            digest.update(chunk)
+                if want_len is not None and written != want_len:
+                    raise http.client.IncompleteRead(b"", want_len - written if written < want_len else None)
+                if want_sha and digest.hexdigest() != want_sha:
+                    tmp.unlink(missing_ok=True)
+                    raise ValueError(f"SHA256 mismatch for {dst.name}: expected {want_sha}, got {digest.hexdigest()}")
+                tmp.replace(dst)
+                return
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+                tmp.unlink(missing_ok=True)
+                last_exc = exc
+                if attempt + 1 < attempts:
+                    time.sleep(min(2**attempt, 8))
+    if last_exc is not None:
+        raise last_exc
 
 
 def _ensure_cached_venv(venv_dir: Path, dist_glob: str, packages: tuple[str, ...]) -> Path:
@@ -95,11 +128,17 @@ def _ensure_cached_venv(venv_dir: Path, dist_glob: str, packages: tuple[str, ...
     return venv_dir
 
 
-def _ensure_cli_model(model_dir: Path, marker: Path, cli: Path, cli_env: dict[str, str], kind: str, source: str) -> Path:
+def _ensure_cli_model(model_dir: Path, marker: Path, cli: Path, cli_env: dict[str, str], kind: str, source: str, *, fallback_source: str = "") -> Path:
     if not marker.is_file():
-        shutil.rmtree(model_dir, ignore_errors=True)
-        model_dir.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(cli), "model", "acquire", "--kind", kind, "--source", source, "--out", str(model_dir)], env=cli_env, check=True)
+        sources = tuple(s for s in (source, fallback_source) if s)
+        for idx, src in enumerate(sources):
+            shutil.rmtree(model_dir, ignore_errors=True)
+            model_dir.parent.mkdir(parents=True, exist_ok=True)
+            res = subprocess.run([str(cli), "model", "acquire", "--kind", kind, "--source", src, "--out", str(model_dir)], env=cli_env, check=False)
+            if res.returncode == 0:
+                break
+            if idx == len(sources) - 1:
+                raise subprocess.CalledProcessError(res.returncode, res.args)
     return model_dir
 
 
@@ -152,12 +191,12 @@ def stage_engines_environment(
         if not any(eng_dir.rglob("llama-server")):
             shutil.rmtree(eng_dir, ignore_errors=True); eng_dir.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run([str(cli), "engine", "prepare", "--source", LLAMA_BASE_URL, "--expected-sha256", LLAMA_BASE_SHA256, "--out", str(eng_dir)], env=cli_env, check=True)
-        gguf_dir = _ensure_cli_model(cache_dir / "models/smollm2-gguf", cache_dir / f"models/smollm2-gguf/{GGUF_MODEL_FILE}", cli, cli_env, "gguf", GGUF_MODEL_URL)
+        gguf_dir = _ensure_cli_model(cache_dir / f"models/{GGUF_MODEL_DIR}", cache_dir / f"models/{GGUF_MODEL_DIR}/{GGUF_MODEL_FILE}", cli, cli_env, "gguf", GGUF_MODEL_URL, fallback_source=GGUF_MODEL_FALLBACK_URL)
         clone_tree_cow(eng_dir, workspace / "engines/llama-prism-b10743")
-        clone_tree_cow(gguf_dir, workspace / "models/smollm2-gguf")
+        clone_tree_cow(gguf_dir, workspace / f"models/{GGUF_MODEL_DIR}")
     if "mlx-lm" in engines:
         mlx_venv = _ensure_cached_venv(cache_dir / "engines/mlx-lm-base", "mlx_lm", (f"mlx-lm=={MLX_BASE_VERSION}",))
-        mlx_mod = _ensure_cli_model(cache_dir / f"models/{MLX_MODEL_NAME}", cache_dir / f"models/{MLX_MODEL_NAME}/config.json", cli, cli_env, "directory", MLX_MODEL_URL)
+        mlx_mod = _ensure_cli_model(cache_dir / f"models/{MLX_MODEL_NAME}", cache_dir / f"models/{MLX_MODEL_NAME}/config.json", cli, cli_env, "directory", MLX_MODEL_URL, fallback_source=MLX_MODEL_FALLBACK_URL)
         installations.append(str(_init_managed_venv_engine(cli, cli_env, mlx_venv, workspace / "engines/mlx-lm-managed", family="mlx-lm", version=MLX_BASE_VERSION, release_id="mlx-lm-0.31.1", build_id="mlx-lm-darwin-arm64", source_url="https://pypi.org/project/mlx-lm/")))
         clone_tree_cow(mlx_mod, workspace / f"models/{MLX_MODEL_NAME}")
     if "vllm" in engines:
@@ -166,7 +205,8 @@ def stage_engines_environment(
         if not (hf_mod / "model.safetensors").is_file():
             shutil.rmtree(hf_mod, ignore_errors=True); hf_mod.mkdir(parents=True, exist_ok=True)
             for fn in HF_MODEL_FILES:
-                _download_file(f"{HF_MODEL_BASE}/{fn}", hf_mod / fn)
+                sha = HF_MODEL_WEIGHTS_SHA256 if fn == "model.safetensors" else ""
+                _download_file(f"{HF_MODEL_BASE}/{fn}", hf_mod / fn, fallback_urls=(f"{HF_MODEL_FALLBACK_BASE}/{fn}",), expected_sha256=sha)
         installations.append(str(_init_managed_venv_engine(cli, cli_env, vllm_venv, workspace / "engines/vllm-managed", family="vllm", version=f"v{VLLM_BASE_VERSION}", release_id="vllm-metal-v0.31.0", build_id="vllm-darwin-arm64", source_url=VLLM_BASE_WHEELS[0])))
         clone_tree_cow(hf_mod, workspace / f"models/{HF_MODEL_NAME}")
     staged_ps: StagedPolystrata | None = None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.client
 import json
 import os
@@ -29,56 +30,16 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST_PATH = REPO_ROOT / "engines" / "verified.json"
 _BARE_TOML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _PRESERVED_ENV_KEYS: tuple[str, ...] = (
-    "PATH",
-    "SYSTEMROOT",
-    "SYSTEMDRIVE",
-    "COMSPEC",
-    "WINDIR",
-    "PATHEXT",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "PROGRAMDATA",
-    "COMMONPROGRAMFILES",
-    "ALLUSERSPROFILE",
-    "OS",
-    "PROCESSOR_ARCHITECTURE",
-    "NUMBER_OF_PROCESSORS",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "USER",
-    "USERNAME",
-    "LANG",
-    "LC_ALL",
-    "TERM",
-    "CUDA_PATH",
-    "CUDA_HOME",
-    "CUDA_VISIBLE_DEVICES",
-    "LD_LIBRARY_PATH",
-    "DYLD_LIBRARY_PATH",
-    "HF_TOKEN",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "UV_CACHE_DIR",
-    "UV_PYTHON_INSTALL_DIR",
-    "GOTOOLCHAIN",
-    "GOPATH",
-    "GOMODCACHE",
-    "GOCACHE",
-    "GOPROXY",
-    "UV_DEFAULT_INDEX",
-    "UV_INDEX_URL",
-    "UV_EXTRA_INDEX_URL",
-    "PIP_INDEX_URL",
-    "PIP_EXTRA_INDEX_URL",
-    "MISE_DATA_DIR",
-    "MISE_CACHE_DIR",
-    "MISE_CONFIG_DIR",
-    "MISE_TRUSTED_CONFIG_PATHS",
+    "PATH", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "WINDIR", "PATHEXT",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "COMMONPROGRAMFILES", "ALLUSERSPROFILE",
+    "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "TEMP", "TMP", "TMPDIR",
+    "USER", "USERNAME", "LANG", "LC_ALL", "TERM",
+    "CUDA_PATH", "CUDA_HOME", "CUDA_VISIBLE_DEVICES", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
+    "HF_TOKEN", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+    "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR",
+    "GOTOOLCHAIN", "GOPATH", "GOMODCACHE", "GOCACHE", "GOPROXY",
+    "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL",
+    "MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_CONFIG_DIR", "MISE_TRUSTED_CONFIG_PATHS",
 )
 
 
@@ -443,22 +404,65 @@ def resolve_inferyard_binary(
     return built.resolve()
 
 
-def ensure_cached_file(url: str, dest: Path, *, timeout_s: float = 300.0) -> Path:
-    """Download a file atomically into dest if missing, retrying transient failures."""
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def ensure_cached_file(
+    url: str,
+    dest: Path,
+    *,
+    timeout_s: float = 300.0,
+    expected_sha256: str = "",
+    fallback_urls: Sequence[str] = (),
+) -> Path:
+    """Download a file atomically into dest if missing, retrying transient failures and fallbacks."""
+    want_sha = expected_sha256.strip().lower()
     if dest.is_file() and dest.stat().st_size > 0:
-        return dest
+        if not want_sha or _file_sha256(dest) == want_sha:
+            return dest
+        dest.unlink(missing_ok=True)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}.part")
-    req = urllib.request.Request(url, headers={"User-Agent": "inferyard-engine-gate/1.0"})
-    for attempt in range(4):
-        try:
-            with urllib.request.urlopen(req, timeout=timeout_s) as resp, tmp.open("wb") as out:
-                shutil.copyfileobj(resp, out)
-            tmp.replace(dest)
-            return dest
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
-            tmp.unlink(missing_ok=True)
-            if attempt == 3:
-                raise
-            time.sleep(min(2**attempt, 8))
-    return dest
+    candidates = tuple(dict.fromkeys(u for u in (url, *fallback_urls) if u))
+    last_exc: Exception | None = None
+    for idx, candidate_url in enumerate(candidates):
+        req = urllib.request.Request(candidate_url, headers={"User-Agent": "inferyard-engine-gate/1.0"})
+        attempts = 3 if idx < len(candidates) - 1 else 4
+        for attempt in range(attempts):
+            try:
+                digest = hashlib.sha256()
+                with urllib.request.urlopen(req, timeout=timeout_s) as resp, tmp.open("wb") as out:
+                    hdrs = getattr(resp, "headers", None)
+                    enc = (hdrs.get("Content-Encoding") or "").strip().lower() if hdrs is not None else ""
+                    cl = (hdrs.get("Content-Length") or "").strip() if hdrs is not None and enc in ("", "identity") else ""
+                    want_len = int(cl) if cl.isdigit() else None
+                    written = 0
+                    while chunk := resp.read(1 << 20):
+                        out.write(chunk)
+                        written += len(chunk)
+                        if want_sha:
+                            digest.update(chunk)
+                if want_len is not None and written != want_len:
+                    raise http.client.IncompleteRead(b"", want_len - written if written < want_len else None)
+                if want_sha:
+                    actual = digest.hexdigest()
+                    if actual != want_sha:
+                        tmp.unlink(missing_ok=True)
+                        raise ValueError(
+                            f"SHA256 mismatch for {dest.name}: expected {want_sha}, got {actual}"
+                        )
+                tmp.replace(dest)
+                return dest
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+                tmp.unlink(missing_ok=True)
+                last_exc = exc
+                if attempt + 1 < attempts:
+                    time.sleep(min(2**attempt, 8))
+    if last_exc is not None:
+        raise last_exc
+    raise ValueError(f"no download URL provided for {dest.name}")

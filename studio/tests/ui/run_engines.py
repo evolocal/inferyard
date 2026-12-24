@@ -25,7 +25,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     add_real_ui_args(p, Path("build/engines-ui-e2e"), allow_test_without_building=True)
     p.add_argument("--engines", type=str, default="all", help="comma-separated engines, 'lightweight', or 'all'")
-    p.add_argument("--lightweight", action="store_true", help="3-engine lightweight tier with SmolLM2-135M")
+    p.add_argument("--lightweight", action="store_true", help="3-engine lightweight tier with inferyard-tiny-qwen3")
     p.add_argument("--installation", type=Path, default=None, help="local PolyStrata installation.json")
     p.add_argument("--cache-dir", type=Path, default=Path("build/engines-ui-cache"))
     args = p.parse_args()
