@@ -103,8 +103,7 @@
                   "minLength": 1
                 },
                 "binary_sha256": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
+                  "$ref": "#/$defs/nullable_sha256"
                 }
               },
               "required": [

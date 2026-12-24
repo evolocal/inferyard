@@ -111,7 +111,7 @@ func TestContextSpeedReasonsSchemaAndNullPreservation(t *testing.T) {
 		Measurement: SpeedMeasurement{Status: "complete", ValidCount: 5, Reasons: []string{}},
 	}
 	res.Metadata.Model.DisplayName, res.Metadata.Model.TemplateSHA256 = "qwen", sha
-	res.Metadata.Engine.Adapter, res.Metadata.Engine.Release, res.Metadata.Engine.BinarySHA256 = "prism_llama_server_v1", "b1", sha
+	res.Metadata.Engine.Adapter, res.Metadata.Engine.Release, res.Metadata.Engine.BinarySHA256 = "prism_llama_server_v1", "b1", &sha
 	res.Metadata.Bundle.BundleID, res.Metadata.Bundle.Version, res.Metadata.SelectedContextTokens = ContextSpeedBundleID, ContextSpeedBundleVersion, 65536
 	res.Execution.Counts.Planned, res.Execution.Counts.Completed = 5, 5
 	res.Execution.StopReason = speedVal(&stopR, "", []SpeedRef{ref})
@@ -233,9 +233,16 @@ func TestSplashContextSpeedReasonsIdentityContextAndSchema(t *testing.T) {
 		Measurement: SpeedMeasurement{Status: "complete", ValidCount: 5, Reasons: []string{}},
 	}
 	res.Metadata.Model.DisplayName, res.Metadata.Model.TemplateSHA256 = "Muse-Glimmer", sha
-	res.Metadata.Engine.Adapter, res.Metadata.Engine.Release, res.Metadata.Engine.BinarySHA256 = "local_openai_v1", "status-v8", sha
+	res.Metadata.Engine.Adapter, res.Metadata.Engine.Release, res.Metadata.Engine.BinarySHA256 = "local_openai_v1", "status-v8", &sha
 	res.Metadata.Bundle.BundleID, res.Metadata.Bundle.Version, res.Metadata.SelectedContextTokens = ContextSpeedBundleID, ContextSpeedBundleVersion, 65536
 	res.Execution.Counts.Planned, res.Execution.Counts.Completed = 5, 5
 	res.Execution.StopReason = speedVal(&stopR, "", []SpeedRef{ref})
+	validateContextSpeedSchema(t, res)
+
+	// Missing executable digest must serialize as explicit null (never fabricated from installation_sha256).
+	if got := splashContextSpeedBinarySHA256(nil); got != nil {
+		t.Fatalf("expected nil binary_sha256 without sealed identity, got %q", *got)
+	}
+	res.Metadata.Engine.BinarySHA256 = nil
 	validateContextSpeedSchema(t, res)
 }

@@ -218,4 +218,24 @@ func TestClassifySplashContextSpeedStartupValidation(t *testing.T) {
 			t.Fatalf("%s: err=%v want %s", name, err, tc.want)
 		}
 	}
+
+	// Ordinary local configs must reject ignored context-speed sampling fields or mismatched recipes.
+	if err := validateLocalContextSpeedFields("splash", map[string]any{"cache_policy": "disabled", "slots": int64(1)}, ContextSpeedGeneration()); err != nil {
+		t.Fatalf("valid splash context-speed fields rejected: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		family string
+		cond   map[string]any
+		gen    map[string]any
+	}{
+		"splash_normal_seed_stop": {"splash", map[string]any{"cache_policy": "unknown"}, map[string]any{"temperature": int64(0), "max_tokens": int64(512), "seed": int64(7), "stop": []any{"END"}}},
+		"splash_normal_slots":     {"splash", map[string]any{"cache_policy": "unknown", "slots": int64(1)}, map[string]any{"temperature": int64(0), "max_tokens": int64(512)}},
+		"splash_cs_wrong_seed":    {"splash", map[string]any{"cache_policy": "disabled", "slots": int64(1)}, func() map[string]any { g := ContextSpeedGeneration(); g["seed"] = int64(7); return g }()},
+		"mlx_normal_seed":         {"mlx-lm", map[string]any{"cache_policy": "unknown"}, map[string]any{"temperature": int64(0), "max_tokens": int64(512), "seed": int64(7)}},
+		"mlx_disabled_cache":      {"mlx-lm", map[string]any{"cache_policy": "disabled", "slots": int64(1)}, ContextSpeedGeneration()},
+	} {
+		if err := validateLocalContextSpeedFields(tc.family, tc.cond, tc.gen); !errors.As(err, &ce) {
+			t.Fatalf("%s: expected ContractError, got %v", name, err)
+		}
+	}
 }

@@ -77,9 +77,9 @@ type SpeedMetadata struct {
 		TemplateSHA256 string `json:"template_sha256"`
 	} `json:"model"`
 	Engine struct {
-		Adapter      string `json:"adapter"`
-		Release      string `json:"release"`
-		BinarySHA256 string `json:"binary_sha256"`
+		Adapter      string  `json:"adapter"`
+		Release      string  `json:"release"`
+		BinarySHA256 *string `json:"binary_sha256"`
 	} `json:"engine"`
 	Bundle struct {
 		BundleID string `json:"bundle_id"`
@@ -345,10 +345,10 @@ func projectContextSpeedTyped(ctx context.Context, inputs *ContextSpeedInputs) (
 	modelCfg, engCfg := asMap(cfg["model"]), asMap(cfg["engine"])
 	var meta SpeedMetadata
 	meta.Model.DisplayName, meta.Model.TemplateSHA256 = asString(modelCfg["display_name"]), asString(modelCfg["template_sha256"])
-	meta.Engine.Adapter, meta.Engine.Release, meta.Engine.BinarySHA256 = asString(engCfg["adapter"]), asString(engCfg["release"]), asString(engCfg["binary_sha256"])
+	meta.Engine.Adapter, meta.Engine.Release, meta.Engine.BinarySHA256 = asString(engCfg["adapter"]), asString(engCfg["release"]), strPtr(engCfg["binary_sha256"])
 	if isSplashContextSpeedConfig(cfg) {
 		meta.Engine.Release = splashContextSpeedRelease(inputs.Runs)
-		meta.Engine.BinarySHA256 = asString(engCfg["installation_sha256"])
+		meta.Engine.BinarySHA256 = splashContextSpeedBinarySHA256(inputs.Runs)
 	}
 	meta.Bundle.BundleID, meta.Bundle.Version, meta.SelectedContextTokens = asString(bundle["bundle_id"]), asString(bundle["version"]), int(contextSize)
 	return &ContextSpeedResult{
@@ -705,6 +705,27 @@ func splashContextSpeedRelease(runs []*BatchRun) string {
 		}
 	}
 	return "splash"
+}
+
+func splashContextSpeedBinarySHA256(runs []*BatchRun) *string {
+	for _, r := range runs {
+		if r == nil || r.Trial == nil || r.Trial.Evidence == nil {
+			continue
+		}
+		ident, err := r.Trial.Evidence.Observation("identity", "", "")
+		if err != nil {
+			continue
+		}
+		for _, cand := range []any{
+			asMap(asMap(asMap(ident["local_engine"])["binding"])["service"])["executable_sha256"],
+			asMap(ident["process"])["executable_sha256"],
+		} {
+			if sha := asString(cand); IsHex(sha, 64) {
+				return &sha
+			}
+		}
+	}
+	return nil
 }
 
 func parseSplashStatusFromProperties(properties dict) dict {
