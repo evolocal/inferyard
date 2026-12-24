@@ -146,7 +146,7 @@ func CheckPlan(raw any) (map[string]any, error) {
 			engines, _ := asSliceOfMaps(group["engines"])
 			for ei, eng := range engines {
 				if caps, ok := engine.CapabilitiesOf(strings.TrimSpace(asString(eng["family"]))); !ok || !caps.SupportsContextSpeed {
-					return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].engines[%d].family", gi, ei), Reason: "context_speed_requires_llama_cpp"}
+					return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].engines[%d].family", gi, ei), Reason: "context_speed_engine_unsupported"}
 				}
 			}
 			for ci, ctxSize := range contexts {
@@ -155,6 +155,7 @@ func CheckPlan(raw any) (map[string]any, error) {
 				}
 			}
 		}
+		engines, _ := asSliceOfMaps(group["engines"])
 		variants, _ := asSliceOfMaps(group["variants"])
 		seenLabels := make(map[string]bool, len(variants))
 		for _, variant := range variants {
@@ -171,8 +172,16 @@ func CheckPlan(raw any) (map[string]any, error) {
 				return nil, &evidence.ContractError{Field: "matrix_plan.groups.variants.args", Reason: err.Error()}
 			}
 			if isCtxSpeed {
-				if err := preparation.ValidateContextSpeedVariantArgs(args); err != nil {
-					return nil, &evidence.ContractError{Field: "matrix_plan.groups.variants.args", Reason: err.Error()}
+				for _, eng := range engines {
+					var vErr error
+					if caps, ok := engine.CapabilitiesOf(strings.TrimSpace(asString(eng["family"]))); ok && caps.UsesLocalContextSpeed {
+						vErr = preparation.ValidateSplashContextSpeedVariantArgs(args)
+					} else {
+						vErr = preparation.ValidateContextSpeedVariantArgs(args)
+					}
+					if vErr != nil {
+						return nil, &evidence.ContractError{Field: "matrix_plan.groups.variants.args", Reason: vErr.Error()}
+					}
 				}
 			}
 		}

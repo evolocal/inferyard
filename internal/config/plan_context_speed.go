@@ -11,6 +11,7 @@ import (
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
 
@@ -133,7 +134,7 @@ func ClassifyWorkloadInputs(workload, cfg, bundle map[string]any, expProfile str
 		{hashErr == nil && contentHash == ContextSpeedContentSHA256, "bundle_content_mismatch"},
 		{supported, "context_unsupported"},
 		{len(caseIDs) == 1 && caseIDs[0] == expectedCase, "case_context_mismatch"},
-		{mapAt(cfg, "engine")["adapter"] == "prism_llama_server_v1", "engine_unsupported"},
+		{isSupportedContextSpeedEngine(mapAt(cfg, "engine")), "engine_unsupported"},
 		{genMatch, "generation_recipe_mismatch"},
 		{intAt(ex, "repeats") == 1 && intAt(ex, "concurrency") == 1 && (warmup == 0 || warmup == 1) && ex["order"] == "fixed" && ex["require_fresh_process"] != true, "execution_recipe_mismatch"},
 		{intAt(cond, "slots") == 1 && cond["cache_policy"] == "disabled", "cold_serial_required"},
@@ -163,8 +164,86 @@ func ClassifyVerifiedInputs(plan, cfg, bundle map[string]any) (string, error) {
 	return result, nil
 }
 
+func isSplashContextSpeedEngine(eng map[string]any) bool {
+	if eng["adapter"] != LocalAdapter {
+		return false
+	}
+	caps, ok := engine.CapabilitiesOf(strAt(eng, "family"))
+	return ok && caps.SupportsContextSpeed && caps.UsesLocalContextSpeed
+}
+
+func isSupportedContextSpeedEngine(eng map[string]any) bool {
+	return eng["adapter"] == "prism_llama_server_v1" || isSplashContextSpeedEngine(eng)
+}
+
+func validateSplashContextSpeedStartup(cfg map[string]any) error {
+	eng, cond := mapAt(cfg, "engine"), mapAt(cfg, "conditions")
+	args, _ := stringSlice(eng["startup_args"])
+	if len(args) == 0 || args[0] != "serve" {
+		return profileErr("startup_recipe_mismatch")
+	}
+	type match struct {
+		val    string
+		hasVal bool
+	}
+	counts := map[string][]match{}
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		opt, inline, hasEq := strings.Cut(arg, "=")
+		switch opt {
+		case "--persistent-cache", "--cache-dir":
+			return profileErr("cold_cache_startup_required")
+		case "--api-key":
+			return profileErr("startup_option_unsupported")
+		case "--model", "--model-dir", "--max-context", "--max-concurrent-requests", "--max-cache-disk", "--reasoning-effort", "--default-reasoning-effort", "--host":
+			m := match{val: inline, hasVal: hasEq}
+			if !hasEq && i+1 < len(args) {
+				i++
+				m.val, m.hasVal = args[i], true
+			}
+			if !m.hasVal || m.val == "" || strings.HasPrefix(m.val, "-") {
+				return profileErr("startup_value_missing")
+			}
+			counts[opt] = append(counts[opt], m)
+		}
+	}
+	if m := counts["--model-dir"]; len(m) != 1 || m[0].val == "" {
+		return profileErr("startup_model_ambiguous")
+	}
+	if m := counts["--model"]; len(m) != 1 || m[0].val == "" {
+		return profileErr("startup_model_ambiguous")
+	}
+	if m := counts["--max-cache-disk"]; len(m) != 1 || m[0].val != "0" {
+		return profileErr("cold_cache_startup_required")
+	}
+	for _, req := range []struct{ opt, want string }{
+		{"--max-context", strconv.FormatInt(intAt(cond, "context_size"), 10)},
+		{"--max-concurrent-requests", "1"},
+	} {
+		if m := counts[req.opt]; len(m) != 1 || m[0].val != req.want {
+			return profileErr("startup_recipe_mismatch")
+		}
+	}
+	for _, opt := range []string{"--reasoning-effort", "--default-reasoning-effort"} {
+		for _, m := range counts[opt] {
+			if low := strings.ToLower(strings.TrimSpace(m.val)); low != "none" && low != "off" {
+				return profileErr("startup_recipe_mismatch")
+			}
+		}
+	}
+	for _, m := range counts["--host"] {
+		if h := strings.Trim(strings.ToLower(strings.TrimSpace(m.val)), "[]"); h != "127.0.0.1" && h != "localhost" && h != "::1" {
+			return profileErr("startup_recipe_mismatch")
+		}
+	}
+	return nil
+}
+
 func validateContextSpeedStartup(cfg map[string]any) error {
 	eng, cond := mapAt(cfg, "engine"), mapAt(cfg, "conditions")
+	if isSplashContextSpeedEngine(eng) {
+		return validateSplashContextSpeedStartup(cfg)
+	}
 	args, _ := stringSlice(eng["startup_args"])
 	if !evidence.DisabledStartup(args) {
 		return profileErr("cold_cache_startup_required")

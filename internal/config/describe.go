@@ -301,6 +301,8 @@ func (d CandidateDescription) validate() error {
 		maxCtx := int64(32768)
 		if isStrataFamily(d.Family) {
 			maxCtx = 524288
+		} else if caps, ok := engine.CapabilitiesOf(d.Family); ok && caps.SupportsContextSpeed {
+			maxCtx = 524288
 		}
 		if d.Generation.Temperature != 0 || d.Generation.MaxTokens > 32768 || d.Conditions.ContextSize > maxCtx ||
 			(d.Generation.ReasoningMode != "" && d.Generation.ReasoningMode != "off" && d.Generation.ReasoningMode != "on") {

@@ -2634,6 +2634,11 @@ func (r *trialRequests) startPreparedRequest(ctx context.Context, phase string, 
 	if applyStrict && r.StrictOutput {
 		rawBody["ignore_eos"] = true
 	}
+	if eng := asMap(r.Config["engine"]); asString(asMap(r.Config["conditions"])["cache_policy"]) == "disabled" {
+		if caps, ok := engine.CapabilitiesOf(asString(eng["family"])); ok && caps.UsesLocalContextSpeed {
+			rawBody["cache_salt"] = "inferyard-" + pr.key
+		}
+	}
 	var err error
 	var g errGate
 	g.do(func() error { pr.body, err = r.Adapter.PrepareRequest(rawBody); return err })

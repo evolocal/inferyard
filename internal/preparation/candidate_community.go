@@ -1067,6 +1067,53 @@ func ValidateContextSpeedVariantArgs(args []string) error {
 	return ValidateContextSpeedStartupArgs(merged, 65536, backend)
 }
 
+var splashCSFixedVariantOpts = map[string]bool{
+	"--model": true, "--model-dir": true, "--served-model-name": true, "--announce-served-name": true,
+	"--max-context": true, "--host": true, "--port": true, "--no-webui": true,
+	"--max-concurrent-requests": true, "--max-cache-disk": true, "--persistent-cache": true, "--cache-dir": true,
+	"--reasoning-effort": true, "--default-reasoning-effort": true,
+	"--api-key": true, "--allowed-host": true, "--allowed-origin": true,
+}
+
+var splashCSTunableBoolOpts = map[string]bool{
+	"--disable-ane": true, "--recalibrate-ane": true, "--language-only": true, "--offline": true, "--allow-idle-sleep": true,
+}
+
+// ValidateSplashContextSpeedVariantArgs verifies that Splash matrix variant args do not override fixed context-speed invariants.
+func ValidateSplashContextSpeedVariantArgs(args []string) error {
+	cleaned, err := SanitizeExtraArgsWithLAN(args, false)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(cleaned))
+	for i := 0; i < len(cleaned); i++ {
+		opt, _, hasEq := strings.Cut(cleaned[i], "=")
+		if !strings.HasPrefix(opt, "--") {
+			return errors.New("startup_option_unsupported: " + cleaned[i])
+		}
+		if splashCSFixedVariantOpts[opt] {
+			return errors.New("context_speed_startup_option_forbidden: " + opt)
+		}
+		if seen[opt] {
+			return errors.New("startup_option_ambiguous: " + opt)
+		}
+		seen[opt] = true
+		if splashCSTunableBoolOpts[opt] {
+			if hasEq {
+				return errors.New("startup_option_unsupported: " + cleaned[i])
+			}
+			continue
+		}
+		if !hasEq {
+			if i+1 >= len(cleaned) || !isValueToken(cleaned[i+1]) {
+				return errors.New("startup_value_missing: " + opt)
+			}
+			i++
+		}
+	}
+	return nil
+}
+
 func resolveContextSpeedEngineBinary(enginePath, runtimeReceipt string) (string, error) {
 	fromJSON := func(p, errReason, key string, checkFamily bool) (string, error) {
 		parsed, err := readStrictJSON(p, errReason)

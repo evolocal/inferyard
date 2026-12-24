@@ -13,6 +13,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/timing"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 )
 
@@ -76,9 +77,9 @@ type SpeedMetadata struct {
 		TemplateSHA256 string `json:"template_sha256"`
 	} `json:"model"`
 	Engine struct {
-		Adapter      string `json:"adapter"`
-		Release      string `json:"release"`
-		BinarySHA256 string `json:"binary_sha256"`
+		Adapter      string  `json:"adapter"`
+		Release      string  `json:"release"`
+		BinarySHA256 *string `json:"binary_sha256"`
 	} `json:"engine"`
 	Bundle struct {
 		BundleID string `json:"bundle_id"`
@@ -319,7 +320,7 @@ func projectContextSpeedTyped(ctx context.Context, inputs *ContextSpeedInputs) (
 		if g.err != nil {
 			return nil, g.err
 		}
-		reasons := nonNilSlice(dedupeStrings(append(sample.Measurement.Reasons, speedSampleReasons(sample, contextSize)...)))
+		reasons := nonNilSlice(dedupeStrings(append(sample.Measurement.Reasons, speedSampleReasonsForEngine(sample, contextSize, isSplashContextSpeedConfig(cfg))...)))
 		sample.Measurement.Reasons, sample.Measurement.Valid = reasons, len(reasons) == 0
 		if sample.Measurement.Valid {
 			validCount++
@@ -344,7 +345,11 @@ func projectContextSpeedTyped(ctx context.Context, inputs *ContextSpeedInputs) (
 	modelCfg, engCfg := asMap(cfg["model"]), asMap(cfg["engine"])
 	var meta SpeedMetadata
 	meta.Model.DisplayName, meta.Model.TemplateSHA256 = asString(modelCfg["display_name"]), asString(modelCfg["template_sha256"])
-	meta.Engine.Adapter, meta.Engine.Release, meta.Engine.BinarySHA256 = asString(engCfg["adapter"]), asString(engCfg["release"]), asString(engCfg["binary_sha256"])
+	meta.Engine.Adapter, meta.Engine.Release, meta.Engine.BinarySHA256 = asString(engCfg["adapter"]), asString(engCfg["release"]), strPtr(engCfg["binary_sha256"])
+	if isSplashContextSpeedConfig(cfg) {
+		meta.Engine.Release = splashContextSpeedRelease(inputs.Runs)
+		meta.Engine.BinarySHA256 = splashContextSpeedBinarySHA256(inputs.Runs)
+	}
 	meta.Bundle.BundleID, meta.Bundle.Version, meta.SelectedContextTokens = asString(bundle["bundle_id"]), asString(bundle["version"]), int(contextSize)
 	return &ContextSpeedResult{
 		SchemaVersion: SchemaVersion, Kind: ContextSpeedResultKind, ReadState: "readable", Profile: ContextSpeedProfile,
@@ -397,32 +402,43 @@ func buildContextSpeedSample(root string, trial dict, run *BatchRun) (SpeedSampl
 	obs := func(kind, stage string) dict {
 		return guard(&g, func() (dict, error) { return reads.Observation(kind, stage, "") })
 	}
+	isSplash := isSplashContextSpeedConfig(cfg)
+	propsStage := pick(isSplash, "pre_idle", "")
 	logRef, runInputRef, tokenRef := toRef(reads.LogRef("events.jsonl")), toRef(reads.InputDocumentRef("run")), obsRef("token_budgets", "")
-	identityRefs := appendOptRefs(obsRef("identity", ""), obsRef("service_properties", ""))
-	identity, properties := obs("identity", ""), obs("service_properties", "")
+	identityRefs := appendOptRefs(obsRef("identity", ""), obsRef("service_properties", propsStage))
+	identity, properties := obs("identity", ""), obs("service_properties", propsStage)
 	if g.err != nil {
 		return SpeedSample{}, g.err
 	}
 	ct, okCT := validCompletionTokens(row)
-	identityVerified, contextSize := verifySampleIdentity(cfg, identity), intOf(asMap(cfg["conditions"])["context_size"])
-	contextVerified := verifySampleContext(cfg, row, properties, identity, contextSize)
+	contextSize := intOf(asMap(cfg["conditions"])["context_size"])
+	var identityVerified, contextVerified bool
+	if isSplash {
+		identityVerified = verifySplashSampleIdentity(cfg, identity, properties)
+		contextVerified = verifySplashSampleContext(cfg, properties, contextSize)
+	} else {
+		identityVerified = verifySampleIdentity(cfg, identity)
+		contextVerified = verifySampleContext(cfg, row, properties, identity, contextSize)
+	}
 	reasons := appendConds(nil,
-		condTag{!asBool(row["engine_build_verified"]), "engine_build_unverified"},
+		condTag{!isSplash && !asBool(row["engine_build_verified"]), "engine_build_unverified"},
 		condTag{asBool(run.Trial.Run["diagnostic"]), "diagnostic_not_formal_measurement"},
 		condTag{!okCT || ct != ContextSpeedFixedOutputTokens || asString(row["raw_finish_reason"]) != "length", "fixed_output_unverified"},
 		condTag{!identityVerified, "identity_unverified"},
 	)
 	fixedRefs, gen := []SpeedRef{}, asMap(cfg["generation"])
-	for _, stage := range []string{"ordinary", "stream"} {
-		if !guard(&g, func() (bool, error) { return reads.HasObservation("effective_parameters", stage, "") }) {
-			continue
-		}
-		params := asMap(obs("effective_parameters", stage)["parameters"])
-		fixedRefs = append(fixedRefs, appendOptRefs(obsRef("effective_parameters", stage))...)
-		for _, key := range csGenKeys {
-			rec := asMap(params[key])
-			if _, okNum := strictFiniteFloat(rec["effective"]); asString(rec["verification"]) != "verified" || !okNum || !deepEqualJSON(rec["effective"], gen[key]) || !deepEqualJSON(rec["requested"], gen[key]) {
-				reasons = append(reasons, pick(key == "seed", "seed_support_unverified", "generation_parameters_unverified"))
+	if !isSplash {
+		for _, stage := range []string{"ordinary", "stream"} {
+			if !guard(&g, func() (bool, error) { return reads.HasObservation("effective_parameters", stage, "") }) {
+				continue
+			}
+			params := asMap(obs("effective_parameters", stage)["parameters"])
+			fixedRefs = append(fixedRefs, appendOptRefs(obsRef("effective_parameters", stage))...)
+			for _, key := range csGenKeys {
+				rec := asMap(params[key])
+				if _, okNum := strictFiniteFloat(rec["effective"]); asString(rec["verification"]) != "verified" || !okNum || !deepEqualJSON(rec["effective"], gen[key]) || !deepEqualJSON(rec["requested"], gen[key]) {
+					reasons = append(reasons, pick(key == "seed", "seed_support_unverified", "generation_parameters_unverified"))
+				}
 			}
 		}
 	}
@@ -493,13 +509,20 @@ func buildContextSpeedSample(root string, trial dict, run *BatchRun) (SpeedSampl
 	if len(usage) == 1 {
 		u0 = usage[0]
 	}
-	if pt, ok := strictInt(u0["prompt_tokens"]); len(usage) != 1 || asString(u0["source"]) != "endpoint.usage" || actualPtr == nil || !ok || pt != *actualPtr {
+	if isSplash {
+		if pt, ok := splashConsistentUsagePromptTokens(usage); ok {
+			actualPtr = &pt
+			token = dict{"actual_input_tokens": pt}
+		} else {
+			reasons = append(reasons, "input_token_mismatch")
+		}
+	} else if pt, ok := strictInt(u0["prompt_tokens"]); len(usage) != 1 || asString(u0["source"]) != "endpoint.usage" || actualPtr == nil || !ok || pt != *actualPtr {
 		reasons = append(reasons, "input_token_mismatch")
 	}
 	logRefs := appendOptRefs(logRef)
 	var timePtr *float64
-	if finalTiming != nil && asBool(row["engine_build_verified"]) && asString(row["execution_state"]) == "completed" &&
-		finalTiming.Record.MissingReason == nil && !finalTiming.Record.Speculative && finalTiming.Record.PromptMS != nil && *finalTiming.Record.PromptMS > 0 {
+	if finalTiming != nil && (isSplash || asBool(row["engine_build_verified"])) && asString(row["execution_state"]) == "completed" &&
+		finalTiming.Record.MissingReason == nil && (isSplash || !finalTiming.Record.Speculative) && finalTiming.Record.PromptMS != nil && *finalTiming.Record.PromptMS > 0 {
 		timePtr = ptr(*finalTiming.Record.PromptMS / 1000.0)
 	}
 	rates := timing.EngineRates(row)
@@ -512,9 +535,13 @@ func buildContextSpeedSample(root string, trial dict, run *BatchRun) (SpeedSampl
 	}
 	var cohortPtr *string
 	if identityVerified && contextVerified && len(token) > 0 && len(reasons) == 0 {
-		cohortPtr = strPtr(contextSpeedCohort(cfg, asMap(identity["environment"]), token))
+		cohortPtr = strPtr(contextSpeedCohortForEngine(cfg, asMap(identity["environment"]), token, properties))
 	}
 	sha, hasManifest := reads.Reads().Hashes()["manifest.json"]
+	promptRefs := appendOptRefs(tokenRef)
+	if isSplash {
+		promptRefs = logRefs
+	}
 	s := SpeedSample{
 		TrialID: asString(trial["trial_id"]), RepeatIndex: int(intOf(trial["repeat_index"])), CaseID: asString(row["case_id"]),
 		Run:       &SpeedRunRef{Path: prefix, RunID: asString(run.Trial.Run["run_id"]), Inputs: deref(runInputRef), ManifestSHA256: valPtr(sha, hasManifest), Integrity: pick(reads.Manifest() != nil, "sealed", "unsealed")},
@@ -522,7 +549,7 @@ func buildContextSpeedSample(root string, trial dict, run *BatchRun) (SpeedSampl
 		ErrorCategory: strPtr(row["error_category"]), StopReason: speedVal(strPtr(run.Trial.Summary["stop_reason"]), "unknown", logRefs),
 		Columns: SpeedColumns{
 			Context:      speedVal(valPtr(contextSize, contextVerified), "context_unverified", pick(contextVerified, identityRefs, nil)),
-			PromptLength: speedVal(actualPtr, "actual_input_unknown", pick(actualPtr != nil, appendOptRefs(tokenRef), nil)),
+			PromptLength: speedVal(actualPtr, "actual_input_unknown", pick(actualPtr != nil, promptRefs, nil)),
 			Time:         speedVal(timePtr, "final_timing_unqualified", pick(timePtr != nil, logRefs, nil)),
 			Prefill:      rateCol("L06"), Decode: rateCol("L07"),
 		},
@@ -553,13 +580,17 @@ func speedVal[T any](val *T, reason string, refs []SpeedRef) SpeedValue[T] {
 }
 
 func speedSampleReasons(s SpeedSample, selectedContext int64) []string {
+	return speedSampleReasonsForEngine(s, selectedContext, false)
+}
+
+func speedSampleReasonsForEngine(s SpeedSample, selectedContext int64, isSplash bool) []string {
 	actual := s.Columns.PromptLength.Value
 	reasons := appendConds(nil,
 		condTag{s.ExecutionState != "completed", "request_not_completed"},
 		condTag{s.Run == nil || s.Run.Integrity != "sealed", "sealed_run_required"},
 		condTag{s.RequestID == nil, "request_missing"},
 		condTag{len(s.Proof.Identity) == 0, "identity_evidence_missing"},
-		condTag{s.Proof.TokenBudget == nil, "token_budget_evidence_missing"},
+		condTag{!isSplash && s.Proof.TokenBudget == nil, "token_budget_evidence_missing"},
 		condTag{s.Proof.Request == nil, "request_evidence_missing"},
 		condTag{len(s.Proof.FixedOutput) == 0, "fixed_output_evidence_missing"},
 		condTag{s.Columns.Context.Value == nil || *s.Columns.Context.Value != selectedContext, "context_unverified"},
@@ -570,8 +601,9 @@ func speedSampleReasons(s SpeedSample, selectedContext int64) []string {
 		reasons = append(reasons, "final_timing_missing")
 	} else {
 		rec := ft.Record
+		allowSpec := isSplash && rec.Definition == timing.SplashDefinition
 		reasons = appendConds(reasons,
-			condTag{!rec.Final || rec.Speculative || rec.MissingReason != nil, "final_timing_unqualified"},
+			condTag{!rec.Final || (!allowSpec && rec.Speculative) || rec.MissingReason != nil, "final_timing_unqualified"},
 			condTag{rec.CacheN == nil || *rec.CacheN != 0, "cold_cache_unproven"},
 			condTag{actual == nil || rec.PromptN == nil || rec.CacheN == nil || *rec.PromptN > math.MaxInt64-*rec.CacheN || *rec.PromptN+*rec.CacheN != *actual, "input_token_mismatch"},
 			condTag{rec.PredictedN == nil || *rec.PredictedN != ContextSpeedFixedOutputTokens, "fixed_output_not_reached"},
@@ -633,6 +665,119 @@ func buildSpeedSource(root string, plan, workload dict) (SpeedSource, error) {
 	}, nil
 }
 
+func isSplashContextSpeedConfig(cfg dict) bool {
+	eng := asMap(cfg["engine"])
+	if asString(eng["adapter"]) != evidence.LocalAdapter {
+		return false
+	}
+	caps, ok := engine.CapabilitiesOf(asString(eng["family"]))
+	return ok && caps.UsesLocalContextSpeed
+}
+
+func splashConsistentUsagePromptTokens(usage []dict) (int64, bool) {
+	if len(usage) == 0 {
+		return 0, false
+	}
+	var want int64
+	for i, u := range usage {
+		pt, ok := strictInt(u["prompt_tokens"])
+		if asString(u["source"]) != "endpoint.usage" || !ok || pt <= 0 {
+			return 0, false
+		}
+		if i == 0 {
+			want = pt
+		} else if pt != want {
+			return 0, false
+		}
+	}
+	return want, true
+}
+
+func splashContextSpeedRelease(runs []*BatchRun) string {
+	for _, r := range runs {
+		if r == nil || r.Trial == nil || r.Trial.Evidence == nil {
+			continue
+		}
+		if props, err := r.Trial.Evidence.Observation("service_properties", "pre_idle", ""); err == nil {
+			if ver := asString(asMap(props["service"])["version"]); ver != "" {
+				return ver
+			}
+		}
+	}
+	return "splash"
+}
+
+func splashContextSpeedBinarySHA256(runs []*BatchRun) *string {
+	for _, r := range runs {
+		if r == nil || r.Trial == nil || r.Trial.Evidence == nil {
+			continue
+		}
+		ident, err := r.Trial.Evidence.Observation("identity", "", "")
+		if err != nil {
+			continue
+		}
+		for _, cand := range []any{
+			asMap(asMap(asMap(ident["local_engine"])["binding"])["service"])["executable_sha256"],
+			asMap(ident["process"])["executable_sha256"],
+		} {
+			if sha := asString(cand); IsHex(sha, 64) {
+				return &sha
+			}
+		}
+	}
+	return nil
+}
+
+func parseSplashStatusFromProperties(properties dict) dict {
+	raw, ok := asMap(asMap(asMap(properties["observation"])["endpoints"])["/status"])["body"].(string)
+	if !ok || raw == "" {
+		return nil
+	}
+	parsed, err := canonicaljson.ParseStrict([]byte(raw))
+	if err != nil {
+		return nil
+	}
+	return asMap(parsed)
+}
+
+func verifySplashSampleIdentity(cfg, identity, properties dict) bool {
+	if identity == nil || properties == nil {
+		return false
+	}
+	svc := asMap(properties["service"])
+	svcCaps, okSvc := engine.CapabilitiesOf(asString(svc["engine"]))
+	if !okSvc || !svcCaps.UsesLocalContextSpeed || asString(svc["version"]) == "" {
+		return false
+	}
+	files, model, eng := indexMapsBy(asMapSlice(identity["files"]), "path"), asMap(cfg["model"]), asMap(cfg["engine"])
+	tplPath, okTP := model["template_path"].(string)
+	tplSHA, okTH := model["template_sha256"].(string)
+	return okTP && okTH && asMap(files[tplPath])["sha256"] == tplSHA && IsHex(eng["installation_sha256"], 64)
+}
+
+func verifySplashSampleContext(cfg, properties dict, contextSize int64) bool {
+	status := parseSplashStatusFromProperties(properties)
+	if status == nil || !asBool(status["ready"]) {
+		return false
+	}
+	maxCtx, okCtx := strictInt(status["maximum_context_tokens"])
+	if !okCtx {
+		maxCtx, okCtx = strictInt(asMap(status["capabilities"])["max_context_tokens"])
+	}
+	if !okCtx || maxCtx != contextSize {
+		return false
+	}
+	mp := asMap(status["memory_plan"])
+	localPath, okLP := asMap(cfg["model"])["local_path"].(string)
+	if !okLP || asString(asMap(mp["model"])["model_name"]) != localPath {
+		return false
+	}
+	if bw, okBW := strictInt(asMap(mp["budget"])["maximum_batch_width"]); okBW && bw != 1 {
+		return false
+	}
+	return true
+}
+
 func verifySampleIdentity(cfg, identity dict) bool {
 	if asString(identity["verification"]) != "verified" {
 		return false
@@ -656,6 +801,10 @@ func verifySampleContext(cfg, row, properties, identity dict, contextSize int64)
 }
 
 func contextSpeedCohort(cfg, environment, token dict) string {
+	return contextSpeedCohortForEngine(cfg, environment, token, nil)
+}
+
+func contextSpeedCohortForEngine(cfg, environment, token, properties dict) string {
 	pickKnown := func(src dict, keys []string) (dict, bool) {
 		out := make(dict, len(keys))
 		for _, k := range keys {
@@ -693,10 +842,16 @@ func contextSpeedCohort(cfg, environment, token dict) string {
 		hw["gpu"] = dict{"backend": backend, "devices": devices}
 	}
 	modelCfg := asMap(cfg["model"])
+	timingDef := timing.Definition
+	engID := dict{"adapter": engCfg["adapter"], "release": engCfg["release"], "binary_sha256": engCfg["binary_sha256"], "backend": engCfg["backend"], "startup_args": engCfg["startup_args"]}
+	if isSplashContextSpeedConfig(cfg) {
+		timingDef = timing.SplashDefinition
+		engID = dict{"adapter": engCfg["adapter"], "family": engCfg["family"], "release": asString(asMap(properties["service"])["version"]), "installation_sha256": engCfg["installation_sha256"], "backend": engCfg["backend"], "startup_args": engCfg["startup_args"]}
+	}
 	dig, _ := canonicaljson.Digest(dict{
-		"definition": timing.Definition, "hardware": hw, "device": cfg["device"],
+		"definition": timingDef, "hardware": hw, "device": cfg["device"],
 		"model":      dict{"local_path": modelCfg["local_path"], "template_sha256": modelCfg["template_sha256"]},
-		"engine":     dict{"adapter": engCfg["adapter"], "release": engCfg["release"], "binary_sha256": engCfg["binary_sha256"], "backend": engCfg["backend"], "startup_args": engCfg["startup_args"]},
+		"engine":     engID,
 		"conditions": cfg["conditions"], "generation": cfg["generation"], "input": token, "output_mode": "strict_fixed_length",
 	}, true)
 	return dig

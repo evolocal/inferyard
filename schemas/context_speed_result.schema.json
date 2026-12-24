@@ -94,7 +94,8 @@
                 "adapter": {
                   "type": "string",
                   "enum": [
-                    "prism_llama_server_v1"
+                    "prism_llama_server_v1",
+                    "local_openai_v1"
                   ]
                 },
                 "release": {
@@ -102,8 +103,7 @@
                   "minLength": 1
                 },
                 "binary_sha256": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
+                  "$ref": "#/$defs/nullable_sha256"
                 }
               },
               "required": [

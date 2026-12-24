@@ -1,15 +1,21 @@
 package matrix
 
 import (
+	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"inferyard/internal/config"
 	"inferyard/internal/evidence"
+	"inferyard/internal/preparation"
 )
 
 func sampleContextSpeedPlan(overrides map[string]any) map[string]any {
@@ -118,5 +124,156 @@ func TestContextSpeedMetricsReportAndStartupAggregation(t *testing.T) {
 		ev.StartupParamsMismatchCount == nil || *ev.StartupParamsMismatchCount != 2 ||
 		ev.Lossy == nil || !*ev.Lossy || !slices.Equal(ev.LossyReasons, []string{"kv_cache_quantized:k=q4_0"}) {
 		t.Fatalf("unexpected aggregated batch tuning evidence: %+v", ev)
+	}
+}
+
+func writeMinimalContextSpeedGGUF(t *testing.T, p, name string, ctxLen uint32) string {
+	t.Helper()
+	var buf []byte
+	putStr := func(s string) {
+		buf = binary.LittleEndian.AppendUint64(buf, uint64(len(s)))
+		buf = append(buf, s...)
+	}
+	buf = append(buf, "GGUF"...)
+	buf = binary.LittleEndian.AppendUint32(buf, 3)
+	buf = binary.LittleEndian.AppendUint64(buf, 12)
+	buf = binary.LittleEndian.AppendUint64(buf, 6)
+	for _, kv := range []struct {
+		k, s string
+		u32  uint32
+		isU  bool
+	}{
+		{k: "general.name", s: name},
+		{k: "general.architecture", s: "llama"},
+		{k: "general.file_type", u32: 15, isU: true},
+		{k: "llama.context_length", u32: ctxLen, isU: true},
+		{k: "llama.block_count", u32: 8, isU: true},
+		{k: "tokenizer.chat_template", s: "{{ messages }}"},
+	} {
+		putStr(kv.k)
+		if kv.isU {
+			buf = binary.LittleEndian.AppendUint32(buf, 4)
+			buf = binary.LittleEndian.AppendUint32(buf, kv.u32)
+		} else {
+			buf = binary.LittleEndian.AppendUint32(buf, 8)
+			putStr(kv.s)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, buf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestContextSpeedSplashPlanValidationAndCandidateDispatch(t *testing.T) {
+	// 1. CheckPlan accepts Splash with valid tuning flags and rejects fixed-invariant overrides.
+	splashPlan := sampleContextSpeedPlan(nil)
+	grp := splashPlan["groups"].([]any)[0].(map[string]any)
+	grp["engines"] = []any{map[string]any{"name": "Splash", "path": "/e/splash", "family": "splash"}}
+	grp["context_sizes"] = []any{65536, 131072, 262144}
+	grp["variants"] = []any{
+		map[string]any{"label": "default", "args": []any{}},
+		map[string]any{"label": "bf16-no-ane", "args": []any{"--kv-format", "bf16", "--disable-ane"}},
+	}
+	if _, err := CheckPlan(splashPlan); err != nil {
+		t.Fatalf("valid splash context-speed plan rejected: %v", err)
+	}
+	for _, badArgs := range [][]any{
+		{"--max-context", "131072"},
+		{"--max-cache-disk", "1G"},
+		{"--persistent-cache"},
+		{"--model-dir", "/other.gguf"},
+		{"--reasoning-effort", "high"},
+	} {
+		bad := sampleContextSpeedPlan(nil)
+		bg := bad["groups"].([]any)[0].(map[string]any)
+		bg["engines"] = []any{map[string]any{"name": "Splash", "path": "/e/splash", "family": "splash"}}
+		bg["variants"] = []any{map[string]any{"label": "bad", "args": badArgs}}
+		var ce *evidence.ContractError
+		if _, err := CheckPlan(bad); !errors.As(err, &ce) {
+			t.Fatalf("splash bad args %v: expected ContractError, got %v", badArgs, err)
+		}
+	}
+
+	// 2. Unsupported engine family fails fast before creating candidates.
+	tmp := t.TempDir()
+	if _, _, err := prepareContextSpeedCandidateAndPlan(context.Background(), filepath.Join(tmp, "u"), filepath.Join(tmp, "rb"), 48857, 65536, "mlx-lm", map[string]any{}, nil, nil); err == nil || !strings.Contains(err.Error(), "context_speed_engine_unsupported") {
+		t.Fatalf("unsupported family err = %v", err)
+	}
+
+	// 3. llama-cpp keeps prism_llama_server_v1 without serve subcommand.
+	gguf := writeMinimalContextSpeedGGUF(t, filepath.Join(tmp, "models", "Muse-Glimmer.gguf"), "Muse-Glimmer", 131072)
+	fakeLlama := filepath.Join(tmp, "engines", "llama-server")
+	if err := os.MkdirAll(filepath.Dir(fakeLlama), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fakeLlama, []byte("#!/bin/sh\necho 'version: b10743 (adfffbe41)'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	llamaOps := filepath.Join(tmp, "llama-ops")
+	if err := os.MkdirAll(filepath.Join(llamaOps, "candidates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, llamaPlan, err := prepareContextSpeedCandidateAndPlan(
+		context.Background(), llamaOps, filepath.Join(tmp, "llama-res"), 48857, 65536, "llama-cpp",
+		map[string]any{"engine_path": fakeLlama, "model_path": gguf, "model_name": "muse-glimmer"},
+		nil,
+		func(o *preparation.ContextSpeedCandidateOptions) {
+			o.VersionProbe = func(context.Context, string, time.Duration) (string, string, error) {
+				return "version: b10743 (adfffbe41)", "", nil
+			}
+			o.EnvSnapshot = func(context.Context) (map[string]any, error) { return map[string]any{"platform": "Darwin"}, nil }
+		},
+	)
+	if err != nil {
+		t.Fatalf("llama-cpp prepareContextSpeedCandidateAndPlan: %v", err)
+	}
+	llamaArgv := llamaPlan["argv"].([]string)
+	if llamaPlan["adapter"] != preparation.PrismLlamaServerAdapter || llamaPlan["family"] != "llama-cpp" || (len(llamaArgv) > 1 && llamaArgv[1] == "serve") || !slices.Contains(llamaArgv, "--no-cache-prompt") {
+		t.Fatalf("unexpected llama-cpp plan: adapter=%v family=%v argv=%v", llamaPlan["adapter"], llamaPlan["family"], llamaArgv)
+	}
+
+	// 4. splash uses local_openai_v1, serve subcommand, served-model alias, --max-cache-disk 0, and HF_HUB_OFFLINE=1.
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		return
+	}
+	fakeSplash := filepath.Join(tmp, "engines", "splash")
+	if err := os.WriteFile(fakeSplash, []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	splashOps := filepath.Join(tmp, "splash-ops")
+	if err := os.MkdirAll(filepath.Join(splashOps, "candidates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	splashCand, splashPlan, err := prepareContextSpeedCandidateAndPlan(
+		context.Background(), splashOps, filepath.Join(tmp, "splash-res"), 48858, 65536, "splash",
+		map[string]any{"engine_path": fakeSplash, "model_path": gguf, "model_name": "model-muse-glimmer-1.5-30b-ud-q4kxl"},
+		[]string{"--kv-format", "bf16"},
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("splash prepareContextSpeedCandidateAndPlan: %v", err)
+	}
+	splashArgv := splashPlan["argv"].([]string)
+	splashEnv := splashPlan["environment"].(map[string]any)
+	if splashPlan["adapter"] != preparation.LocalAdapter || splashPlan["family"] != "splash" {
+		t.Fatalf("unexpected splash plan identity: adapter=%v family=%v", splashPlan["adapter"], splashPlan["family"])
+	}
+	if len(splashArgv) < 6 || splashArgv[1] != "serve" || !slices.Contains(splashArgv, "--model-dir") || !slices.Contains(splashArgv, "--served-model-name") || !slices.Contains(splashArgv, "--announce-served-name") || !slices.Contains(splashArgv, "--max-cache-disk") || !slices.Contains(splashArgv, "0") || !slices.Contains(splashArgv, "--kv-format") || !slices.Contains(splashArgv, "bf16") {
+		t.Fatalf("unexpected splash argv: %v", splashArgv)
+	}
+	if !slices.Contains(mergeProcessEnv("splash", splashEnv), "HF_HUB_OFFLINE=1") {
+		t.Fatalf("expected HF_HUB_OFFLINE=1 in merged splash process env, got %+v", mergeProcessEnv("splash", splashEnv))
+	}
+	if _, err := config.WriteContextSpeedPlan(config.ContextSpeedPlanOptions{
+		ConfigPath: splashCand, OutDir: filepath.Join(tmp, "splash-plan-out"),
+	}); err != nil {
+		t.Fatalf("WriteContextSpeedPlan(splash candidate): %v", err)
+	}
+	if got := resolveContextSpeedEngineFamily(map[string]any{"engine_path": fakeSplash}); got != "splash" {
+		t.Fatalf("resolveContextSpeedEngineFamily(fakeSplash) = %q, want splash", got)
 	}
 }

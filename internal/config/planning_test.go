@@ -174,3 +174,68 @@ func TestClassifyContextSpeedProfileAndStartupValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClassifySplashContextSpeedStartupValidation(t *testing.T) {
+	rawBundle, err := bundles.BundleBytes("zh-context-speed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundleDoc, err := bundles.ValidateBundleBytes(rawBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	splashBase := []any{"serve", "--model", "local/muse", "--model-dir", "/m/muse.gguf", "--max-context", "65536", "--no-webui", "--max-concurrent-requests", "1", "--host", "127.0.0.1", "--port", "48857", "--max-cache-disk", "0"}
+	mkCfg := func(family, adapter string, args []any) map[string]any {
+		return map[string]any{
+			"bundle":     map[string]any{"version": ContextSpeedBundleVersion},
+			"engine":     map[string]any{"adapter": adapter, "family": family, "backend": "metal", "startup_args": args},
+			"conditions": map[string]any{"context_size": int64(65536), "slots": int64(1), "cache_policy": "disabled"},
+			"generation": ContextSpeedGeneration(),
+			"execution":  map[string]any{"repeats": int64(1), "concurrency": int64(1), "warmup_count": int64(0), "order": "fixed", "require_fresh_process": false},
+		}
+	}
+	wl := map[string]any{
+		"workload_id": "context-speed", "purpose": "performance", "repeats": int64(5),
+		"output_mode": FixedOutputMode, "protocol": map[string]any{"kind": "fixed", "case_ids": []any{"context-speed-64k"}},
+		"input_target_tokens": nil, "output_budget_tokens": int64(256),
+	}
+	if got, err := ClassifyWorkloadInputs(wl, mkCfg("splash", LocalAdapter, splashBase), bundleDoc, ContextSpeedProfile); err != nil || got != ContextSpeedProfile {
+		t.Fatalf("valid splash context-speed failed: got=%q err=%v", got, err)
+	}
+	var ce *evidence.ContractError
+	for name, tc := range map[string]struct {
+		family, adapter, want string
+		args                  []any
+	}{
+		"mlx_rejected":         {"mlx-lm", LocalAdapter, "engine_unsupported", splashBase},
+		"missing_serve":        {"splash", LocalAdapter, "startup_recipe_mismatch", splashBase[1:]},
+		"missing_cache_disk_0": {"splash", LocalAdapter, "cold_cache_startup_required", splashBase[:len(splashBase)-2]},
+		"persistent_cache":     {"splash", LocalAdapter, "cold_cache_startup_required", append(append([]any(nil), splashBase...), "--persistent-cache")},
+		"wrong_max_context":    {"splash", LocalAdapter, "startup_recipe_mismatch", append(append([]any(nil), splashBase[:6]...), append([]any{"131072"}, splashBase[7:]...)...)},
+		"reasoning_on_flag":    {"splash", LocalAdapter, "startup_recipe_mismatch", append(append([]any(nil), splashBase...), "--reasoning-effort", "high")},
+	} {
+		if _, err := ClassifyWorkloadInputs(wl, mkCfg(tc.family, tc.adapter, tc.args), bundleDoc, ContextSpeedProfile); !errors.As(err, &ce) || ce.Reason != tc.want {
+			t.Fatalf("%s: err=%v want %s", name, err, tc.want)
+		}
+	}
+
+	// Ordinary local configs must reject ignored context-speed sampling fields or mismatched recipes.
+	if err := validateLocalContextSpeedFields("splash", map[string]any{"cache_policy": "disabled", "slots": int64(1)}, ContextSpeedGeneration()); err != nil {
+		t.Fatalf("valid splash context-speed fields rejected: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		family string
+		cond   map[string]any
+		gen    map[string]any
+	}{
+		"splash_normal_seed_stop": {"splash", map[string]any{"cache_policy": "unknown"}, map[string]any{"temperature": int64(0), "max_tokens": int64(512), "seed": int64(7), "stop": []any{"END"}}},
+		"splash_normal_slots":     {"splash", map[string]any{"cache_policy": "unknown", "slots": int64(1)}, map[string]any{"temperature": int64(0), "max_tokens": int64(512)}},
+		"splash_cs_wrong_seed":    {"splash", map[string]any{"cache_policy": "disabled", "slots": int64(1)}, func() map[string]any { g := ContextSpeedGeneration(); g["seed"] = int64(7); return g }()},
+		"mlx_normal_seed":         {"mlx-lm", map[string]any{"cache_policy": "unknown"}, map[string]any{"temperature": int64(0), "max_tokens": int64(512), "seed": int64(7)}},
+		"mlx_disabled_cache":      {"mlx-lm", map[string]any{"cache_policy": "disabled", "slots": int64(1)}, ContextSpeedGeneration()},
+	} {
+		if err := validateLocalContextSpeedFields(tc.family, tc.cond, tc.gen); !errors.As(err, &ce) {
+			t.Fatalf("%s: expected ContractError, got %v", name, err)
+		}
+	}
+}
