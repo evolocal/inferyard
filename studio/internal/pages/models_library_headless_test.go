@@ -419,7 +419,7 @@ func TestCatalogEngineFilterBehavior(t *testing.T) {
 
 		snap, ok := core.EvaluateBundledModelCatalog(json.RawMessage(`{"hardware":{"platform":"Darwin","architecture":"arm64","memory_total_bytes":68719476736}}`))
 		t2Assert(t, ok && len(snap.Families) > 0, "bundled catalog")
-		engs := []core.EngineAsset{{Name: "upstream", Family: "llama-cpp", Version: "b12973", Distribution: "ggml-org"}, {Name: "fork", Family: "llama-cpp", Version: "b12232", Distribution: "PrismML"}, {Name: "mlx", Family: "mlx-lm", Backend: "metal"}, {Name: "server", Family: "omlx", Backend: "metal"}, {Name: "metal", Family: "vllm", Backend: "metal"}, {Name: "cuda", Family: "vllm", Backend: "cuda"}, {Name: "poly", Family: "polystrata"}, {Name: "strata", Family: "strata"}, {Name: "ninfer", Family: "ninfer"}}
+		engs := []core.EngineAsset{{Name: "upstream", Family: "llama-cpp", Version: "b12973", Distribution: "ggml-org"}, {Name: "fork", Family: "llama-cpp", Version: "b12232", Distribution: "PrismML"}, {Name: "mlx", Family: "mlx-lm", Backend: "metal"}, {Name: "server", Family: "omlx", Backend: "metal"}, {Name: "metal", Family: "vllm", Backend: "metal"}, {Name: "cuda", Family: "vllm", Backend: "cuda"}, {Name: "poly", Family: "polystrata"}, {Name: "strata", Family: "strata"}, {Name: "ninfer", Family: "ninfer"}, {Name: "splash", Family: "splash", Backend: "metal"}}
 		sb, covered, total := newRegistryState("models", engs, nil), map[string]bool{}, 0
 		for _, fam := range snap.Families {
 			total += len(fam.Variants)
@@ -430,7 +430,7 @@ func TestCatalogEngineFilterBehavior(t *testing.T) {
 					proj, found := catalogFamilyForEngineOnPlatform(t2CatalogFamily(fam.Title, fam.Architecture, bv), eng.Family, []core.EngineAsset{eng}, false)
 					t2Assert(t, found == hasSelectOption(opts, eng.Name), "%s/%s mismatch", bv.ID, eng.Name)
 					if found && proj.BestVariant.Engine == core.CatalogVariantEngineFamily(bv) {
-						covered[bv.ID] = true
+						covered[bv.ID+"@"+core.CatalogVariantEngineFamily(bv)] = true
 					}
 				}
 			}

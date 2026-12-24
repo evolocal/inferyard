@@ -4289,6 +4289,98 @@
         "zh-Hans": "基于 Qwen4-35B-A3B 的 Fable-5 编程与调试蒸馏微调 MoE（自动配对 Q8_0 --ple 词表）：Q4_K_M 在 64 GiB Apple Silicon 上取得 zh-core 115/120、zh-os-ops 23/30、68.1 tok/s 解码与 35.1 GiB 内存。"
       },
       "title": "Qwen4-35B-A3B-Fable-5-Coding-Distilled"
+    },
+    {
+      "id": "muse-glimmer-1.5-30b",
+      "title": "Muse-Glimmer-1.5-30B",
+      "publisher": "Meta",
+      "architecture": "MuseGlimmer",
+      "params": "30B",
+      "license": "Apache-2.0",
+      "homepage_url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B",
+      "max_context": 1048576,
+      "intents": [
+        "balanced",
+        "coding",
+        "quality",
+        "long_context"
+      ],
+      "capabilities": [
+        "reasoning",
+        "coding",
+        "tool_use",
+        "long_context",
+        "multilingual"
+      ],
+      "featured_rank": 94,
+      "status": "active",
+      "summary": {
+        "en": "Meta Muse Glimmer 1.5 30B dense multimodal model (1M context length, sliding-window hybrid attention, Apache-2.0). On 64 GiB Apple Silicon (thinking mode on), Splash 1.9.1 with the DFlash-2 assistant and default int8 KV cache reaches 120/120 on zh-core (100.31 tok/s decode) and 30/30 on zh-os-ops (77.70 tok/s decode); official llama.cpp b13526 reaches 117/120 on zh-core (16.37 tok/s decode, 23.05 GiB process memory).",
+        "zh-Hans": "Meta Muse Glimmer 1.5 30B 全参数多模态模型（1M 上下文长度、滑动窗口混合注意力、Apache-2.0）。在 64 GiB Apple Silicon 开启思考模式实测：Splash 1.9.1（配对 DFlash-2 草稿模型、默认 INT8 KV 缓存）取得 zh-core 120/120（解码 100.31 tok/s）与 zh-os-ops 30/30（解码 77.70 tok/s）；官方 llama.cpp b13526 取得 zh-core 117/120（解码 16.37 tok/s、进程内存 23.05 GiB）。"
+      },
+      "artifacts": [
+        {
+          "id": "model-muse-glimmer-1.5-30b-ud-q4kxl",
+          "title": {
+            "en": "Muse-Glimmer-1.5-30B-UD-Q4_K_XL (GGUF)",
+            "zh-Hans": "Muse-Glimmer-1.5-30B-UD-Q4_K_XL（GGUF）"
+          },
+          "summary": {
+            "en": "Unsloth Dynamic v3.1 UD-Q4_K_XL GGUF (14.61 GiB) of Meta Muse Glimmer 1.5 30B: Splash 1.9.1 scores 120/120 on zh-core (100.31 tok/s decode, 18.62 GiB Splash memory account) and 30/30 on zh-os-ops (77.70 tok/s decode); llama.cpp b13526 scores 117/120 on zh-core (16.37 tok/s decode, 23.05 GiB process memory).",
+            "zh-Hans": "Unsloth Dynamic v3.1 UD-Q4_K_XL GGUF（14.61 GiB）：Splash 1.9.1 取得 zh-core 120/120（解码 100.31 tok/s、托管内存账本 18.62 GiB）与 zh-os-ops 30/30（解码 77.70 tok/s）；官方 llama.cpp b13526 取得 zh-core 117/120（解码 16.37 tok/s、进程内存 23.05 GiB）。"
+          },
+          "note": {
+            "en": "Text-only llama.cpp benchmarks do not require companion mmproj (needed only for image/video input). Splash (Apple Silicon M3+, macOS 26.4+) runs with default int8 KV cache (lossy) and bf16 activations, and requires the DFlash-2 assistant model meta-models/Muse-Glimmer-1.5-30B-assistant (~5.2 GiB) pre-cached in the local Hugging Face hub cache under HF_HUB_OFFLINE=1.",
+            "zh-Hans": "纯文本 llama.cpp 测评无需配对 mmproj（仅图片/视频输入需要）。Splash（Apple Silicon M3+、macOS 26.4+）默认启用 INT8 KV 缓存（有损档）与 bf16 激活，且在 HF_HUB_OFFLINE=1 离线运行下需提前将 DFlash-2 草稿模型 meta-models/Muse-Glimmer-1.5-30B-assistant（约 5.2 GiB）缓存至本地 Hugging Face Hub 缓存目录。"
+          },
+          "platform": "any",
+          "format": "gguf",
+          "publisher": "Unsloth",
+          "quantization": "UD-Q4_K_XL",
+          "download_bytes": 15686273120,
+          "sources": {
+            "hf": {
+              "repo": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+              "revision": "3fd47b689ebdc2e160b537717cae869a85e1811a",
+              "path": "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"
+            },
+            "modelscope": {
+              "repo": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+              "revision": "afba51a96f513f59c84d66bd49b84067def68975",
+              "path": "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 24745558016,
+              "min_disk_bytes": 19327352832,
+              "min_ram_bytes": 34359738368,
+              "quality_rank": 91,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "recommended_context": 8192
+            },
+            {
+              "engine": "splash",
+              "estimated_mem_bytes": 19998263300,
+              "min_disk_bytes": 25769803776,
+              "min_ram_bytes": 30064771072,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "quality_rank": 96,
+              "recommended_args": [],
+              "recommended_context": 32768
+            }
+          ],
+          "sha256": "638bff03d01a73b9a6efb869f8044e629f42664e947d1fc41956cdc192d584fa"
+        }
+      ]
     }
   ],
   "schema_version": 1
