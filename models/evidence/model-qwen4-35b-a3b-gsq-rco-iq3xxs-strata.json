@@ -33,19 +33,19 @@
       "bundle_version": "1.0.0",
       "category_scores": {
         "os_linux": {
+          "pass_rate": 0.9,
           "passed": 9,
-          "total": 10,
-          "pass_rate": 0.9
+          "total": 10
         },
         "os_macos": {
+          "pass_rate": 0.9,
           "passed": 9,
-          "total": 10,
-          "pass_rate": 0.9
+          "total": 10
         },
         "os_windows": {
+          "pass_rate": 0.8,
           "passed": 8,
-          "total": 10,
-          "pass_rate": 0.8
+          "total": 10
         }
       },
       "context_size": 32768,
@@ -66,6 +66,62 @@
       "speed_tps": 61.64,
       "suite": "zh-os-ops",
       "total": 30
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "category_scores": {
+        "classification": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "extraction": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "instruction": {
+          "passed": 19,
+          "total": 20,
+          "pass_rate": 0.95
+        },
+        "math": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "qa": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "structured": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        }
+      },
+      "context_size": 8192,
+      "decode_tps": 217.35,
+      "engine": "splash",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 621.35,
+      "latency_p95_ms": 8905.91,
+      "measured_at": "2026-12-24T05:14:16.973397+00:00",
+      "output_tps": 191.85,
+      "pass_rate": 0.9917,
+      "passed": 119,
+      "peak_mem_bytes": 4397924352,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261224T044911Z-168c762758c6e8254364c2f4e4493bd8",
+      "speed_metric": "decode_tps",
+      "speed_tps": 217.35,
+      "suite": "zh-core",
+      "total": 120
     }
   ],
   "schema_version": 1
