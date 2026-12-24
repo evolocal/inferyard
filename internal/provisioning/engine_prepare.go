@@ -310,6 +310,8 @@ func PrepareEngine(ctx context.Context, opts EnginePrepareOptions) (map[string]a
 			kind = "tar_gz"
 		case strings.HasSuffix(low, ".zip"):
 			kind = "zip"
+		case strings.HasSuffix(low, ".7z") || strings.HasSuffix(low, ".7z.001"):
+			kind = "sevenzip"
 		case platforms.EngineBinaryNames[strings.ToLower(source.Filename)]:
 			kind = "binary"
 		default:
@@ -458,7 +460,7 @@ func PrepareEngine(ctx context.Context, opts EnginePrepareOptions) (map[string]a
 		return nil, err
 	}
 	_ = root.Close()
-	releaseVer := readReleaseJSONVersion(stagedOut)
+	releaseVer := cmp.Or(readReleaseJSONVersion(stagedOut), readBuildInfoJSONVersion(filepath.Dir(stagedEngine)))
 	if _, err = writeManagedEngineReceipt(stagedOut, managedEngineReceiptOpts{Family: family, InstallMode: ManagedBinaryInstallMode, Version: inferManagedVersion(family, releaseVer, source.URL, nil, nil, filepath.Base(outPath)), SourceURL: source.URL}); err == nil {
 		if err = proctree.ContextErr(ctx); err == nil {
 			err = publishStagedDirectory(stagedOut, outPath)
@@ -468,6 +470,13 @@ func PrepareEngine(ctx context.Context, opts EnginePrepareOptions) (map[string]a
 }
 func readReleaseJSONVersion(dir string) string {
 	doc := readJSONMap(filepath.Join(dir, "release.json"), false)
+	if doc == nil {
+		return ""
+	}
+	return trimVal(doc, "version")
+}
+func readBuildInfoJSONVersion(dir string) string {
+	doc := readJSONMap(filepath.Join(dir, "BUILD-INFO.json"), false)
 	if doc == nil {
 		return ""
 	}

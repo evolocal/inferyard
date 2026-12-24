@@ -15,6 +15,7 @@ var (
 	buildVersionPattern           = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{3,})(?:[^0-9]|$)`)
 	semverVersionPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+))?(?:\.post(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
 	ninferVersionPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)\.ninfer(\d+)$`)
+	calverVersionPattern          = regexp.MustCompile(`(?i)^(?:ninfer-serve\s+)?v?(\d{4})-(\d{2})-(\d{2})(?:\.(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
 	llamaServerVersionLinePattern = regexp.MustCompile(`(?i)\bversion:\s*(\d{3,})\b`)
 	llamaServerBuildNumberPattern = regexp.MustCompile(`(?i)\bbuild\s+(\d{3,})\b`)
 	urlReleaseTagPattern          = regexp.MustCompile(`/releases/download/([^/]+)/`)
@@ -103,6 +104,18 @@ func ParseBuildVersion(raw string) (int, bool) {
 
 func ParseSemverVersion(raw string) (Semver, bool) {
 	trimmed := strings.TrimSpace(raw)
+	if cm := calverVersionPattern.FindStringSubmatch(trimmed); len(cm) == 5 {
+		yr, e1 := strconv.Atoi(cm[1])
+		mo, e2 := strconv.Atoi(cm[2])
+		dy, e3 := strconv.Atoi(cm[3])
+		rev, e4 := 0, error(nil)
+		if cm[4] != "" {
+			rev, e4 = strconv.Atoi(cm[4])
+		}
+		if e1 == nil && e2 == nil && e3 == nil && e4 == nil && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && rev >= 0 {
+			return Semver{Major: yr*10000 + mo*100 + dy, Minor: rev, Patch: 0}, true
+		}
+	}
 	if nm := ninferVersionPattern.FindStringSubmatch(trimmed); len(nm) == 4 {
 		maj, e1 := strconv.Atoi(nm[1])
 		minV, e2 := strconv.Atoi(nm[2])

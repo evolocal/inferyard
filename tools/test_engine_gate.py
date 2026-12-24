@@ -435,7 +435,7 @@ class TestEnginePlanning(unittest.TestCase):
         opts = ContractOptions(inferyard_bin=Path("/bin/true"), cache_dir=Path("/tmp/cache"))
         self.assertEqual(opts.health_timeout_s, DEFAULT_HEALTH_TIMEOUT_S)
         self.assertEqual(effective_health_timeout_s(plan, opts), NINFER_HEALTH_TIMEOUT_S)
-        self.assertEqual(NINFER_HEALTH_TIMEOUT_S, 360.0)
+        self.assertEqual(NINFER_HEALTH_TIMEOUT_S, 600.0)
         self.assertEqual(effective_health_timeout_s(plan, replace(opts, health_timeout_s=240.0)), 240.0)
         self.assertEqual(effective_health_timeout_s(plan, replace(opts, health_timeout_s=5.0)), 5.0)
         self.assertEqual(effective_health_timeout_s(plan, replace(opts, health_timeout_s=420.0)), 420.0)
@@ -449,6 +449,15 @@ class TestEnginePlanning(unittest.TestCase):
         )
         argv = list(launch.argv)
         self.assertEqual(argv[argv.index("--host-cache-mib") + 1], "1024")
+        from engine_gate._util import isolated_env
+        from engine_gate.discover_sources import _asset_pattern
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            env = isolated_env(Path(tmp) / "work", cache_dir=cache)
+            self.assertEqual(env.get("NINFER_DEVICE_PROFILES"), str(cache / "ninfer" / "device-profiles.json"))
+        by_series = {b.gpu_series: _asset_pattern("ninfer", b) for b in self.catalog.get_track("ninfer").builds}
+        self.assertIn("cuda12.9-sm", by_series["40"])
+        self.assertIn("cuda13.4-sm", by_series["50"])
 
     def test_prepare_and_launch_commands_across_all_families(self) -> None:
         cli_bin, eng_dir, data_dir = Path("/bin/inferyard"), Path("/tmp/eng"), Path("/tmp/data")

@@ -1263,55 +1263,76 @@
       "id": "ninfer",
       "name": "NInfer",
       "model_format": "ninfer",
-      "homepage_url": "https://github.com/kvmem/kvmem",
-      "releases_url": "https://github.com/kvmem/kvmem/releases",
+      "homepage_url": "https://github.com/iamwavecut/ninfer-all",
+      "releases_url": "https://github.com/iamwavecut/ninfer-all/releases",
       "releases": [
         {
           "track": "ninfer",
-          "id": "ninfer-0.19.ninfer1",
-          "version": "0.19.ninfer1",
-          "revision": "v0.19.1",
-          "distribution": "KVMem",
+          "id": "ninfer-2026-12-24.4",
+          "version": "2026-12-24.4",
+          "revision": "2026-12-24.4",
+          "distribution": "iamwavecut",
           "channel": "stable",
           "recommended": true,
-          "release_url": "https://github.com/kvmem/kvmem/releases/tag/v0.19.1",
+          "release_url": "https://github.com/iamwavecut/ninfer-all/releases/tag/2026-12-24.4",
           "min_inferyard_version": "0.0.1",
           "upstream": {
             "kind": "github_release",
-            "repo": "kvmem/kvmem",
-            "allow_prerelease": true
+            "repo": "iamwavecut/ninfer-all",
+            "allow_prerelease": false
           },
           "verification": {
-            "status": "baseline_pinned",
-            "verified_at": "2026-12-22T03:00:00Z",
+            "status": "verified",
+            "verified_at": "2026-12-24T09:29:50Z",
             "required_targets": [
               "windows/amd64:cuda"
             ],
-            "attestations": []
+            "attestations": [
+              {
+                "target": "windows/amd64:cuda",
+                "status": "PASS",
+                "os": "windows",
+                "arch": "amd64",
+                "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU (8188 MiB)",
+                "model": "EvoLocal/inferyard-tiny-muse-glimmer-ninfer",
+                "artifact_sha256": "2eaaefc3059a1415c493dd7ee7f20adc1b59aaffa522eae8fe5d6e0fefaa136b",
+                "tok_per_sec": 2487.237,
+                "elapsed_s": 452.109,
+                "tested_at": "2026-12-24T09:29:50Z",
+                "runner": "local-windows-amd64",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              }
+            ]
           },
           "builds": [
             {
               "id": "engine-ninfer-win-cuda-rtx40-x64",
               "platform": "windows/amd64",
-              "variant": "CUDA 13.2 · RTX 40 (sm_89)",
+              "variant": "CUDA 12.9 · RTX 40 (sm_89)",
               "backend": "cuda",
               "gpu_series": "40",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 0.19.ninfer1 · RTX 40 (CUDA 13.2)",
+              "title": "NInfer 2026-12-24.4 · RTX 40 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx40-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-0.19.ninfer1",
+                  "release_id": "ninfer-2026-12-24.4",
                   "platform": "windows/amd64",
                   "role": "engine",
-                  "label": "ninfer-kvmem-server (RTX 40)",
-                  "version": "0.19.ninfer1",
-                  "filename": "kvmem-v0.19.1-windows-x64-nvidia-40-unified.zip",
-                  "url": "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-40-unified.zip",
-                  "sha256": "9af7f0e7c51a77c452b66e176d9ae50a7a5c13f1bafc3dd242fb86395a796ecd",
-                  "bytes": 1163191191,
+                  "label": "ninfer-serve (CUDA 12.9 · RTX 40)",
+                  "version": "2026-12-24.4",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-a6d1d222c949.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-24.4/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-a6d1d222c949.7z.001",
+                  "sha256": "2eaaefc3059a1415c493dd7ee7f20adc1b59aaffa522eae8fe5d6e0fefaa136b",
+                  "bytes": 1133549743,
                   "tier2_mirror": false
                 }
               ]
@@ -1319,25 +1340,25 @@
             {
               "id": "engine-ninfer-win-cuda-rtx50-x64",
               "platform": "windows/amd64",
-              "variant": "CUDA 13.2 · RTX 50 (sm_120)",
+              "variant": "CUDA 13.4 · RTX 50 (sm_120a)",
               "backend": "cuda",
               "gpu_series": "50",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 0.19.ninfer1 · RTX 50 (CUDA 13.2)",
+              "title": "NInfer 2026-12-24.4 · RTX 50 (CUDA 13.4)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx50-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-0.19.ninfer1",
+                  "release_id": "ninfer-2026-12-24.4",
                   "platform": "windows/amd64",
                   "role": "engine",
-                  "label": "ninfer-kvmem-server (RTX 50)",
-                  "version": "0.19.ninfer1",
-                  "filename": "kvmem-v0.19.1-windows-x64-nvidia-50-unified.zip",
-                  "url": "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-50-unified.zip",
-                  "sha256": "822b18bd904e3b04a015c56cc0ca4aaef04499e3e801548dd9cd9e2656528854",
-                  "bytes": 1069379363,
+                  "label": "ninfer-serve (CUDA 13.4 · RTX 50)",
+                  "version": "2026-12-24.4",
+                  "filename": "ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-a6d1d222c949.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-24.4/ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-a6d1d222c949.7z.001",
+                  "sha256": "46701d41245c98f0a65407cb87be5e70bbf1398c8c3f6179c9ae098a9c34ab5e",
+                  "bytes": 843586041,
                   "tier2_mirror": false
                 }
               ]
@@ -1345,25 +1366,25 @@
             {
               "id": "engine-ninfer-win-cuda-rtx30-x64",
               "platform": "windows/amd64",
-              "variant": "CUDA 13.2 · RTX 30 (sm_86)",
+              "variant": "CUDA 12.9 · RTX 30 (sm_86)",
               "backend": "cuda",
               "gpu_series": "30",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 0.19.ninfer1 · RTX 30 (CUDA 13.2)",
+              "title": "NInfer 2026-12-24.4 · RTX 30 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx30-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-0.19.ninfer1",
+                  "release_id": "ninfer-2026-12-24.4",
                   "platform": "windows/amd64",
                   "role": "engine",
-                  "label": "ninfer-kvmem-server (RTX 30)",
-                  "version": "0.19.ninfer1",
-                  "filename": "kvmem-v0.19.1-windows-x64-nvidia-30-unified.zip",
-                  "url": "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-30-unified.zip",
-                  "sha256": "9dbfdcf1e893cd60ba05a7f8b5a60522a472c1a2a5772bcbcfcf6a2650c0ea9c",
-                  "bytes": 1169737483,
+                  "label": "ninfer-serve (CUDA 12.9 · RTX 30)",
+                  "version": "2026-12-24.4",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-a6d1d222c949.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-24.4/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-a6d1d222c949.7z.001",
+                  "sha256": "2eaaefc3059a1415c493dd7ee7f20adc1b59aaffa522eae8fe5d6e0fefaa136b",
+                  "bytes": 1133549743,
                   "tier2_mirror": false
                 }
               ]
@@ -1371,25 +1392,25 @@
             {
               "id": "engine-ninfer-win-cuda-rtx20-x64",
               "platform": "windows/amd64",
-              "variant": "CUDA 13.2 · RTX 20 (sm_75)",
+              "variant": "CUDA 12.9 · RTX 20 (sm_75)",
               "backend": "cuda",
               "gpu_series": "20",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 0.19.ninfer1 · RTX 20 (CUDA 13.2)",
+              "title": "NInfer 2026-12-24.4 · RTX 20 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx20-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-0.19.ninfer1",
+                  "release_id": "ninfer-2026-12-24.4",
                   "platform": "windows/amd64",
                   "role": "engine",
-                  "label": "ninfer-kvmem-server (RTX 20)",
-                  "version": "0.19.ninfer1",
-                  "filename": "kvmem-v0.19.1-windows-x64-nvidia-20-unified.zip",
-                  "url": "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-20-unified.zip",
-                  "sha256": "98afb7e9d851cda935b440a9d2a9bbf74cdedc5754ce01aee358187447f46f20",
-                  "bytes": 1359916065,
+                  "label": "ninfer-serve (CUDA 12.9 · RTX 20)",
+                  "version": "2026-12-24.4",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-a6d1d222c949.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-24.4/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-a6d1d222c949.7z.001",
+                  "sha256": "2eaaefc3059a1415c493dd7ee7f20adc1b59aaffa522eae8fe5d6e0fefaa136b",
+                  "bytes": 1133549743,
                   "tier2_mirror": false
                 }
               ]

@@ -103,17 +103,48 @@ func matchNInferReleaseAsset(assets []remoteReleaseAsset, entry registryEntry) (
 	if len(assets) == 0 {
 		return remoteReleaseAsset{}, false
 	}
+	winArchives := make([]remoteReleaseAsset, 0, len(assets))
+	for _, a := range assets {
+		low := strings.ToLower(strings.TrimSpace(a.Name))
+		if strings.HasSuffix(low, ".sha256") || strings.HasSuffix(low, ".txt") || strings.Contains(low, "linux") {
+			continue
+		}
+		if strings.HasSuffix(low, ".7z.001") || strings.HasSuffix(low, ".7z") || strings.HasSuffix(low, ".zip") {
+			winArchives = append(winArchives, a)
+		}
+	}
+	if len(winArchives) == 0 {
+		return remoteReleaseAsset{}, false
+	}
 	hay := strings.ToLower(strings.Join([]string{entry.displayName, entry.engine.Name, entry.path, entry.receipt}, " "))
-	for _, series := range []string{"50", "40", "30", "20"} {
+	wantRTX50 := containsAnySub(hay, "rtx50", "rtx 50", "rtx-50", "nvidia-50", "cuda13.4", "sm120", "120a")
+	findSub := func(sub string) (remoteReleaseAsset, bool) {
+		for _, a := range winArchives {
+			if strings.Contains(strings.ToLower(a.Name), sub) {
+				return a, true
+			}
+		}
+		return remoteReleaseAsset{}, false
+	}
+	if wantRTX50 {
+		if a, ok := findSub("cuda13.4-sm"); ok {
+			return a, true
+		}
+		if a, ok := findSub("nvidia-50"); ok {
+			return a, true
+		}
+	}
+	if a, ok := findSub("cuda12.9-sm"); ok {
+		return a, true
+	}
+	for _, series := range []string{"40", "30", "20", "50"} {
 		if containsAnySub(hay, "rtx"+series, "rtx "+series, "rtx-"+series, "nvidia-"+series) {
-			for _, a := range assets {
-				if strings.Contains(strings.ToLower(a.Name), "nvidia-"+series) {
-					return a, true
-				}
+			if a, ok := findSub("nvidia-" + series); ok {
+				return a, true
 			}
 		}
 	}
-	return assets[0], true
+	return winArchives[0], true
 }
 
 func artifactToRemote(art enginecatalog.Artifact) remoteReleaseAsset {
@@ -230,7 +261,7 @@ func verifiedCatalogToRemoteReleases(cat *enginecatalog.VerifiedCatalog, platfor
 		out["strata"] = mkRel("strata", "strata", "Niko1221", rel, "", nil, nil, primaryBuildAssets(rel))
 	}
 	if _, rel, ok := cat.Track("ninfer"); ok && compat(rel) {
-		out["ninfer"] = mkRel("ninfer", "ninfer", "KVMem", rel, "", nil, nil, primaryBuildAssets(rel))
+		out["ninfer"] = mkRel("ninfer", "ninfer", "iamwavecut", rel, "", nil, nil, primaryBuildAssets(rel))
 	}
 	if _, rel, ok := cat.Track("splash"); ok && compat(rel) {
 		out["splash"] = mkRel("splash", "splash", "incoai", rel, "", nil, nil, primaryBuildAssets(rel))

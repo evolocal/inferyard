@@ -100,7 +100,9 @@ def _asset_pattern(track: str, build: BuildSpec) -> str:
     if track == "splash":
         return {"darwin/arm64": "splash-*-arm64-macos*.tar.gz"}.get(plat, "")
     if track == "ninfer" and build.gpu_series:
-        return f"kvmem-*-windows-x64-nvidia-{build.gpu_series}-unified.zip"
+        if build.gpu_series == "50":
+            return "ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-*.7z.001"
+        return "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-*.7z.001"
     return ""
 
 

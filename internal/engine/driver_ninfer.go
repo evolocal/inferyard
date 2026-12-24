@@ -24,8 +24,8 @@ func (*ninferDriver) Meta() Metadata {
 		Description:      "Native Windows CUDA .ninfer container inference engine",
 		ModelFormats:     []ModelFormat{ModelFormatNInfer},
 		PrimaryFormat:    ModelFormatNInfer,
-		HomepageURL:      "https://github.com/kvmem/kvmem",
-		ReleasesURL:      "https://github.com/kvmem/kvmem/releases",
+		HomepageURL:      "https://github.com/iamwavecut/ninfer-all",
+		ReleasesURL:      "https://github.com/iamwavecut/ninfer-all/releases",
 		CatalogSortOrder: 70,
 		Platforms:        map[string][]string{"windows": {"cuda"}},
 	}
@@ -78,8 +78,7 @@ func (*ninferDriver) UpdateSpec() UpdateSpec {
 	return UpdateSpec{
 		Strategy:           UpdateStrategyDirectBinary,
 		UpgradePlatforms:   []string{"windows/amd64"},
-		GitHubRepos:        []string{"kvmem/kvmem"},
-		VersionTagPrefix:   "v",
+		GitHubRepos:        []string{"iamwavecut/ninfer-all"},
 		RequiresInUseGuard: true,
 	}
 }

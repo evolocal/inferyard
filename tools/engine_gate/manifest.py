@@ -248,8 +248,7 @@ _FALLBACK_DRIVER_MANIFEST_RAW: tuple[dict[str, JsonData], ...] = (
         "platforms": {"windows": ["cuda"]},
         "update_strategy": "direct_binary",
         "upgrade_platforms": ["windows/amd64"],
-        "github_repos": ["kvmem/kvmem"],
-        "version_tag_prefix": "v",
+        "github_repos": ["iamwavecut/ninfer-all"],
         "serve_binary_names": [
             "ninfer-serve",
             "ninfer-serve.exe",
