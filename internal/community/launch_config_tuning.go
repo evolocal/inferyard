@@ -2,11 +2,9 @@ package community
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
+	"maps"
 	"math"
-	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -14,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"inferyard/internal/config"
 	"inferyard/internal/engine"
 	"inferyard/internal/preparation"
 	"inferyard/internal/supervisor/proctree"
@@ -198,8 +197,22 @@ func sanitizeLaunchTuning(in *LaunchTuning) *LaunchTuning {
 	}
 	if in.GainPct != nil && !math.IsNaN(*in.GainPct) && !math.IsInf(*in.GainPct, 0) && *in.GainPct >= -100 && *in.GainPct <= 10000 {
 		v := *in.GainPct
+		if v == 0 {
+			v = 0
+		}
 		out.GainPct = &v
 	}
+	if in.BaseTPS != nil && config.IsValidTuningSpeedTPS(*in.BaseTPS) {
+		v := *in.BaseTPS
+		out.BaseTPS = &v
+	}
+	if in.TunedTPS != nil && config.IsValidTuningSpeedTPS(*in.TunedTPS) {
+		v := *in.TunedTPS
+		out.TunedTPS = &v
+	}
+	out.ChangedArgs = config.SanitizeTuningChangedArgs(in.ChangedArgs)
+	out.ChangedEnv = config.SanitizeTuningChangedEnv(in.ChangedEnv)
+	out.ChangedRequestParams = config.SanitizeTuningChangedRequestParams(in.ChangedRequestParams)
 	return out
 }
 
@@ -222,7 +235,33 @@ func extractLaunchTuningFromMap(raw map[string]any) *LaunchTuning {
 	if g, ok := parseLaunchTuningFloat(raw["gain_pct"]); ok {
 		tune.GainPct = &g
 	}
+	if b, ok := parseLaunchTuningFloat(raw["base_tps"]); ok {
+		tune.BaseTPS = &b
+	}
+	if t, ok := parseLaunchTuningFloat(raw["tuned_tps"]); ok {
+		tune.TunedTPS = &t
+	}
+	tune.ChangedArgs = extractStringListFromAny(raw["changed_args"])
+	tune.ChangedEnv = extractStringListFromAny(raw["changed_env"])
+	tune.ChangedRequestParams = extractStringListFromAny(raw["changed_request_params"])
 	return sanitizeLaunchTuning(tune)
+}
+
+func extractStringListFromAny(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return slices.Clone(v)
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func parseLaunchTuningFloat(raw any) (float64, bool) {
@@ -329,7 +368,15 @@ func buildRuntimeConfigLaunchConfig(engineName string, command, startupArgs []st
 		cfg.RequestParams = reqParams
 		if tune != nil {
 			cfg.Tuning = &LaunchTuning{
-				Source: tune.Source, AnswerClass: tune.AnswerClass, Mode: tune.Mode, GainPct: tune.GainPct,
+				Source:               tune.Source,
+				AnswerClass:          tune.AnswerClass,
+				Mode:                 tune.Mode,
+				GainPct:              tune.GainPct,
+				BaseTPS:              tune.BaseDecodeTokS,
+				TunedTPS:             tune.ChosenDecodeTokS,
+				ChangedArgs:          slices.Sorted(maps.Keys(tune.Args)),
+				ChangedEnv:           slices.Sorted(maps.Keys(tune.Env)),
+				ChangedRequestParams: slices.Sorted(maps.Keys(tune.PerRequest)),
 			}
 		}
 	} else if len(cleanServerFlags) > 0 {
@@ -412,109 +459,4 @@ func prioritizeTunedFlags(args []string, tunedArgs map[string]any, limit int) []
 		out = append(out, group...)
 	}
 	return out
-}
-
-func parseDeepLinkTuningFields(q url.Values, target *DeepLinkLaunchTarget) error {
-	if rawEnvs := q["env"]; len(rawEnvs) > 0 {
-		if len(rawEnvs) > MaxLaunchEnvEntries {
-			return errors.New("invalid_deeplink_env")
-		}
-		env := make(map[string]string, len(rawEnvs))
-		for _, pair := range rawEnvs {
-			k, v, ok := strings.Cut(pair, "=")
-			k, v = strings.TrimSpace(k), strings.TrimSpace(v)
-			if !ok || !isSafeLaunchEnvPair(k, v) {
-				return errors.New("invalid_deeplink_env")
-			}
-			env[k] = v
-		}
-		target.Env = env
-	}
-	if rawReqs := q["req_param"]; len(rawReqs) > 0 {
-		if len(rawReqs) > MaxLaunchRequestParams {
-			return errors.New("invalid_deeplink_req_params")
-		}
-		reqs := make(map[string]any, len(rawReqs))
-		for _, pair := range rawReqs {
-			k, rawV, ok := strings.Cut(pair, "=")
-			k = strings.TrimSpace(k)
-			if !ok || !launchReqParamKeyRe.MatchString(k) || isSecretLaunchKey(k) {
-				return errors.New("invalid_deeplink_req_params")
-			}
-			val, valid := parseDeepLinkScalar(rawV)
-			if !valid {
-				return errors.New("invalid_deeplink_req_params")
-			}
-			reqs[k] = val
-		}
-		target.RequestParams = reqs
-	}
-	src := strings.TrimSpace(q.Get("tune_source"))
-	cls := strings.ToLower(strings.TrimSpace(q.Get("tune_class")))
-	mode := strings.ToLower(strings.TrimSpace(q.Get("tune_mode")))
-	if src != "" || cls != "" || mode != "" {
-		if !validLaunchTuningSources[src] {
-			return errors.New("invalid_deeplink_tuning")
-		}
-		if cls != "" && !validLaunchAnswerClasses[cls] {
-			return errors.New("invalid_deeplink_tuning")
-		}
-		if mode != "" && !validLaunchTuningModes[mode] {
-			return errors.New("invalid_deeplink_tuning")
-		}
-		target.Tuning = &LaunchTuning{Source: src, AnswerClass: cls, Mode: mode}
-	}
-	return nil
-}
-
-func parseDeepLinkScalar(raw string) (any, bool) {
-	t := strings.TrimSpace(raw)
-	if t == "" {
-		return nil, false
-	}
-	switch t {
-	case "true":
-		return true, true
-	case "false":
-		return false, true
-	}
-	if i, err := strconv.ParseInt(t, 10, 64); err == nil {
-		return i, true
-	}
-	if f, err := strconv.ParseFloat(t, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-		return f, true
-	}
-	return sanitizeLaunchReqValue(t)
-}
-
-func appendDeepLinkTuningFields(q url.Values, target DeepLinkLaunchTarget) {
-	if env := sanitizeLaunchEnv(target.Env); len(env) > 0 {
-		keys := make([]string, 0, len(env))
-		for k := range env {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			q.Add("env", k+"="+env[k])
-		}
-	}
-	if reqs := sanitizeLaunchRequestParams(target.RequestParams); len(reqs) > 0 {
-		keys := make([]string, 0, len(reqs))
-		for k := range reqs {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			q.Add("req_param", k+"="+fmt.Sprint(reqs[k]))
-		}
-	}
-	if tune := sanitizeLaunchTuning(target.Tuning); tune != nil {
-		q.Set("tune_source", tune.Source)
-		if tune.AnswerClass != "" {
-			q.Set("tune_class", tune.AnswerClass)
-		}
-		if tune.Mode != "" {
-			q.Set("tune_mode", tune.Mode)
-		}
-	}
 }

@@ -914,6 +914,21 @@ func applyAutoTuneProvenance(engineSection map[string]any, ov *tuning.AutoTuneOv
 		}
 		tuningMap["gain_pct"] = v
 	}
+	if ov.BaseDecodeTokS != nil && config.IsValidTuningSpeedTPS(*ov.BaseDecodeTokS) {
+		tuningMap["base_tps"] = *ov.BaseDecodeTokS
+	}
+	if ov.ChosenDecodeTokS != nil && config.IsValidTuningSpeedTPS(*ov.ChosenDecodeTokS) {
+		tuningMap["tuned_tps"] = *ov.ChosenDecodeTokS
+	}
+	if changedArgs := config.SanitizeTuningChangedArgs(sortedAnyKeys(ov.Args)); len(changedArgs) > 0 {
+		tuningMap["changed_args"] = stringsToAny(changedArgs)
+	}
+	if changedEnv := config.SanitizeTuningChangedEnv(sortedStrKeys(ov.Env)); len(changedEnv) > 0 {
+		tuningMap["changed_env"] = stringsToAny(changedEnv)
+	}
+	if changedReq := config.SanitizeTuningChangedRequestParams(sortedAnyKeys(ov.PerRequest)); len(changedReq) > 0 {
+		tuningMap["changed_request_params"] = stringsToAny(changedReq)
+	}
 	if len(tuningMap) > 0 {
 		engineSection["tuning"] = tuningMap
 	}

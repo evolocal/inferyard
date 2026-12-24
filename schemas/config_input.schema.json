@@ -570,6 +570,43 @@
                   "type": "number",
                   "minimum": -100,
                   "maximum": 10000
+                },
+                "base_tps": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000
+                },
+                "tuned_tps": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000
+                },
+                "changed_args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^--?[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                  },
+                  "maxItems": 16,
+                  "uniqueItems": true
+                },
+                "changed_env": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+                  },
+                  "maxItems": 8,
+                  "uniqueItems": true
+                },
+                "changed_request_params": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  },
+                  "maxItems": 8,
+                  "uniqueItems": true
                 }
               },
               "required": [],

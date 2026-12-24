@@ -190,3 +190,55 @@ func TestResolveStrataModelAppliesStrataTuneOverlay(t *testing.T) {
 		t.Fatalf("missing inferyard_tuning provenance: %+v", res.DerivedConfig["inferyard_tuning"])
 	}
 }
+
+func TestStrataProvenanceBaseAndChosenDecodeSpeedRoundTrip(t *testing.T) {
+	gain, baseTok, chosenTok := 25.0, 48.25, 60.31
+	got, err := ApplyStrataTuneOverlay(map[string]any{
+		"exe":  "/opt/strata/strata",
+		"args": []any{"--pack", "/data/pack", "--prefill", "4096"},
+	}, tuning.StrataTuneOverlay{
+		Source:           "strata_auto",
+		AnswerClass:      "exact",
+		Mode:             "thorough",
+		GainPct:          &gain,
+		BaseDecodeTokS:   &baseTok,
+		ChosenDecodeTokS: &chosenTok,
+		Args:             map[string]any{"--kv-grow": true, "--prefill": 8192},
+		Env:              map[string]string{"STRATA_CUDA_GRAPHS": "1"},
+		PerRequest:       map[string]any{"draft_len": 4},
+	})
+	if err != nil {
+		t.Fatalf("ApplyStrataTuneOverlay: %v", err)
+	}
+	prov, _ := got["inferyard_tuning"].(map[string]any)
+	if prov["base_decode_tok_s"] != baseTok || prov["chosen_decode_tok_s"] != chosenTok {
+		t.Fatalf("expected decode speeds in provenance, got %+v", prov)
+	}
+
+	_, _, _, parsed := ExtractStrataLaunchArtifacts(got)
+	if parsed == nil || parsed.BaseDecodeTokS == nil || *parsed.BaseDecodeTokS != baseTok ||
+		parsed.ChosenDecodeTokS == nil || *parsed.ChosenDecodeTokS != chosenTok {
+		t.Fatalf("ExtractStrataLaunchArtifacts lost decode speeds: %+v", parsed)
+	}
+
+	// Compatible fallback reading base_tps / tuned_tps keys.
+	compat := parseStrataProvenance(map[string]any{
+		"source":    "strata_auto",
+		"base_tps":  51.5,
+		"tuned_tps": 64.25,
+	})
+	if compat == nil || compat.BaseDecodeTokS == nil || *compat.BaseDecodeTokS != 51.5 ||
+		compat.ChosenDecodeTokS == nil || *compat.ChosenDecodeTokS != 64.25 {
+		t.Fatalf("parseStrataProvenance base_tps/tuned_tps compat failed: %+v", compat)
+	}
+
+	// Out-of-range / zero speeds are omitted cleanly while preserving legacy fields.
+	bad := parseStrataProvenance(map[string]any{
+		"source":            "strata_auto",
+		"base_decode_tok_s": 0.0,
+		"chosen_decode_tok_s": 100001.0,
+	})
+	if bad == nil || bad.BaseDecodeTokS != nil || bad.ChosenDecodeTokS != nil {
+		t.Fatalf("expected invalid speeds to be omitted, got %+v", bad)
+	}
+}
