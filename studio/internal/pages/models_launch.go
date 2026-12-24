@@ -2,7 +2,6 @@ package pages
 
 import (
 	"cmp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -161,8 +160,7 @@ func (s *viewState) restoreOrDefaultModelsTab() {
 func (s *viewState) openInstalledModel(m core.ModelAsset) {
 	s.browseInstalledModels("all", "")
 	if key := installedModelKey(m); key != "|" {
-		s.installedFocusModel = key
-		s.installedFocusPending = true
+		s.installedFocusModel, s.installedFocusScroll = key, true
 	}
 }
 
@@ -170,23 +168,11 @@ func (s *viewState) openInstalledModelForTask(t core.DownloadTask) {
 	m, ok := s.matchRegisteredModelForTask(t)
 	s.browseInstalledModels("all", "")
 	if ok {
-		s.installedFocusModel = installedModelKey(m)
-		s.installedFocusPending = true
+		s.installedFocusModel, s.installedFocusScroll = installedModelKey(m), true
 		return
 	}
 	if s.service != nil {
 		go s.refresh(true)
-	}
-}
-
-func (s *viewState) focusInstalledModelPage(filtered []core.ModelAsset, pageSize int) {
-	if !s.installedFocusPending || s.installedFocusModel == "" || pageSize <= 0 {
-		return
-	}
-	idx := slices.IndexFunc(filtered, func(m core.ModelAsset) bool { return installedModelKey(m) == s.installedFocusModel })
-	if idx >= 0 {
-		s.modelLibrary.installedPage = idx / pageSize
-		s.installedFocusPending = false
 	}
 }
 
@@ -408,7 +394,7 @@ func (s *viewState) launchModelWithBudgetFallback(m core.ModelAsset, engineName 
 		return
 	}
 	if s.isModelEngineServiceRunning(nm, eng) {
-		s.installedFocusModel, s.installedFocusPending = "", false
+		s.installedFocusModel, s.installedFocusScroll = "", false
 		s.navigateTo("services", "")
 		return
 	}
@@ -423,7 +409,7 @@ func (s *viewState) launchModelWithBudgetFallback(m core.ModelAsset, engineName 
 		s.openServiceParamsDrawerForModelEngine(m, eng)
 		return
 	}
-	s.installedFocusModel, s.installedFocusPending = "", false
+	s.installedFocusModel, s.installedFocusScroll = "", false
 	s.launchOrRestartService(req, "")
 }
 

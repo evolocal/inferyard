@@ -228,18 +228,17 @@ func (s *viewState) catalogEngineFilterActive() bool {
 func (s *viewState) resetModelSearch() {
 	st, ml := s.ensureModelCatalogUI(), &s.modelLibrary
 	st.curationFilter, st.intentFilter, st.engineFilter, st.engineName, st.onlyCompatible, st.batchPlanOpen, st.drawerOpen = "all", "all", "all", "", false, false, false
-	ml.catalogQuery, ml.catalogLastQuery, ml.catalogPage, ml.installedEngineFilter, ml.installedEngineName, ml.installedSourceFilter, ml.installedPage, ml.installedQuery, ml.installedLastQuery = "", "", 0, "all", "", installedSourceAll, 0, "", ""
+	ml.catalogQuery, ml.catalogLastQuery, ml.catalogPage, ml.installedEngineFilter, ml.installedEngineName, ml.installedSourceFilter, ml.installedQuery = "", "", 0, "all", "", installedSourceAll, ""
 }
 func (s *viewState) browseModelsTab(dl bool, fam, eng string) {
 	mdlDo(s.clearModelsReturn, s.resetInferenceAssetPage, s.resetModelSearch)()
-	s.installedFocusModel, s.installedFocusPending = "", false
+	s.installedFocusModel, s.installedFocusScroll = "", false
 	fam = normalizeCatalogEngineFamily(fam)
 	mdlWhen(fam == "", func() { fam, eng = "all", "" })
 	c, l := &s.modelCatalog, &s.modelLibrary
 	targetTab := pick(dl, modelsTabDownloadable, modelsTabInstalled)
 	mdlIf(dl, func() { c.engineFilter, c.engineName = fam, eng }, func() {
 		l.installedEngineFilter, l.installedEngineName = fam, eng
-		l.installedPage = 0
 	})
 	s.recordProgrammaticModelsTab(targetTab)
 	mdlDo(func() { s.navigateTo("models", "") }, func() { s.recordProgrammaticModelsTab(targetTab); s.pageScroll().ScrollTo(0, 0, ui.Animation{}) })()

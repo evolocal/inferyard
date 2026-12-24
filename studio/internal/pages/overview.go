@@ -310,7 +310,6 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 	t := design.TokensOf()
 	keyCol("library-installed-models", t.Space.Rel.Group, func() {
 		s.modelLibrary.normalizeInstalledEngineFilter()
-		s.modelLibrary.syncInstalledQuery()
 		if s.modelLibrary.installedEngineName != "" {
 			if _, matched := s.resolveFilterEngines(s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName); !matched {
 				s.modelLibrary.installedEngineName = ""
@@ -324,7 +323,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 					modelCardSearchControl("installed-models-search", &s.modelLibrary.installedQuery, tr("models.search.installed_placeholder"))
 					emitIf(!isRemote, func() { s.renderInstalledSourceSelect(reg.Models) })
 					s.renderInstalledEngineSelect(reg.Models)
-					s.renderEngineVersionFilterPill(s.modelLibrary.installedEngineName, s.withNotify(func() { s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = "", 0 }))
+					s.renderEngineVersionFilterPill(s.modelLibrary.installedEngineName, s.withNotify(func() { s.modelLibrary.installedEngineName = "" }))
 				}, noShrink, maxFill, style.Wrap(true), collapseTransition())
 			})
 			siblingSlot("installed-models-add-dir", func() {
@@ -359,7 +358,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 			filtered := s.filterInstalledModels(reg.Models, s.modelLibrary.installedQuery)
 			collapseReveal("installed-versions-wrap-"+node.Record.NodeID, s.modelLibrary.installedEngineFilter != "all", 0, func() {
 				s.renderEngineVersionSwitcherRow(s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, len(filtered), func(name string) {
-					s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = name, 0
+					s.modelLibrary.installedEngineName = name
 					s.notify()
 				})
 			})
@@ -370,7 +369,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 					return
 				}
 				name, clearAll := cmp.Or(s.modelLibrary.installedEngineName, engineFamilyTitle(filter, filter)), s.withNotify(func() {
-					s.modelLibrary.installedQuery, s.modelLibrary.installedLastQuery, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter, s.modelLibrary.installedPage = "", "", "all", "", installedSourceAll, 0
+					s.modelLibrary.installedQuery, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter = "", "all", "", installedSourceAll
 				})
 				emptyTitle := pick(filter != "all", trf("models.installed.engine.no_matches", "name", name), tr("models.source.no_matches"))
 				emptyGuideCard(emptyGuideOptions{
@@ -379,7 +378,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 						hWrapCenter(t.Space.Rel.Tight, func() {
 							emitIf(hasQuery, func() {
 								ghostButton(tr("models.search.clear")).OnClick(s.withNotify(func() {
-									s.modelLibrary.installedQuery, s.modelLibrary.installedLastQuery, s.modelLibrary.installedPage = "", "", 0
+									s.modelLibrary.installedQuery = ""
 								}))
 							})
 							ghostButton(tr("models.installed.show_all")).OnClick(clearAll)
@@ -388,17 +387,23 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 				})
 				return
 			}
-			cols := modelCardGridColumns(len(filtered))
-			pageSize := modelCardPageSize(cols)
-			s.focusInstalledModelPage(filtered, pageSize)
-			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, pageSize)
-			engines, scopeKey := s.modelEngineInventory(reg.Engines), fmt.Sprintf("%s|%s|%s|%s|%s", node.Record.NodeID, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter, strings.TrimSpace(s.modelLibrary.installedQuery))
-			renderPaginatedModelGrid(paginatedModelGridOpts{key: "library-installed-models-grid", scopeKey: scopeKey, cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages}, func() {
-				for _, m := range pageItems {
-					pick(isRemote, func() { s.remoteInstalledModelCard(node, engines, m, pending) }, func() { s.installedModelCard(m, engines, pending) })()
-				}
-			})
-			modelCardPaginationBar("installed-models-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
+			engines, usable, unavailable := s.modelEngineInventory(reg.Engines), retainSlice(filtered, func(m core.ModelAsset) bool { return m.Available }), retainSlice(filtered, func(m core.ModelAsset) bool { return !m.Available })
+			renderCard := func(m core.ModelAsset) {
+				pick(isRemote, func() { s.remoteInstalledModelCard(node, engines, m, pending) }, func() { s.installedModelCard(m, engines, pending) })()
+			}
+			grid := func(key string, items []core.ModelAsset) {
+				renderModelCardGrid(key, modelCardGridColumns(len(items)), func() { mdlEach(items, renderCard) })
+			}
+			if len(usable) > 0 {
+				grid("library-installed-models-grid", usable)
+				mdlWhen(len(unavailable) > 0, func() {
+					design.FoldKeyedWith("installed-unavailable-fold-"+node.Record.NodeID, trf("models.installed.fold.unavailable", "count", len(unavailable)), true, false, func() {
+						grid("library-installed-models-unavailable-grid", unavailable)
+					})
+				})
+			} else if len(unavailable) > 0 {
+				grid("library-installed-models-grid", unavailable)
+			}
 		}, style.MinHeight(220), siblingPositionTransition())
 	})
 }

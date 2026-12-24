@@ -375,6 +375,15 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		ds.ctx, ds.service, ds.settings, ds.modelsTab = t.Context(), dSvc, dSvc.Settings(), modelsTabInstalled
 		dtt := renderThemed(ds.view, 1280, 2200)
 		defer dtt.Close()
+		foldCount := 0
+		for _, m := range reg.Models {
+			if !m.Available {
+				foldCount++
+			}
+		}
+		if foldCount > 0 {
+			overlayClickSettle(t, dtt, trf("models.installed.fold.unavailable", "count", foldCount))
+		}
 		for _, tc := range []struct {
 			m     core.ModelAsset
 			scope string
@@ -500,9 +509,9 @@ func TestCatalogEngineFilterBehavior(t *testing.T) {
 		settleFrames(tt)
 		overlayClickSettle(t, tt, tr("models.installed.show_all"))
 		t2Assert(t, s.modelLibrary.installedEngineFilter == "all" && tt.HasText(qwen4.Name) && tt.HasText(gemma.Name), "show all")
-		s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = inferyard.StrataFamily, strataEng.Name, 2
+		s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName = inferyard.StrataFamily, strataEng.Name
 		s.resetTargetTransientSelections()
-		t2Assert(t, s.modelLibrary.installedEngineFilter == "all" && s.modelLibrary.installedEngineName == "" && s.modelLibrary.installedPage == 0, "reset transient")
+		t2Assert(t, s.modelLibrary.installedEngineFilter == "all" && s.modelLibrary.installedEngineName == "", "reset transient")
 
 		// Uninstalled Darwin excludes Metal-unsupported GSQ; Linux retains GSQ.
 		gsq, ud, broken := core.ModelAsset{Name: "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata-00001-of-00002.gguf", Format: "gguf", Architecture: "qwen4exp", Path: "/m/gsq.gguf", Available: true}, core.ModelAsset{Name: "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", Format: "gguf", Architecture: "qwen4exp", Path: "/m/ud.gguf", Available: true}, core.ModelAsset{Name: "qwen4-broken", Format: "strata_pack", PackFamily: inferyard.StrataFamily, Path: "/m/b.json", Available: false, Reason: "polystrata_config_model_missing"}
@@ -815,4 +824,113 @@ func TestDownloadSourceGuidanceAndHFMirror(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInstalledModelCardsRouteBHeadless(t *testing.T) {
+	eng := core.EngineAsset{Name: "llama.cpp · b12973", Family: "llama-cpp", Backend: "metal", Version: "b12973", Path: "/engines/llama"}
+	mlxEng := core.EngineAsset{Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Backend: "metal", Version: "0.32.2", Path: "/opt/mlx-lm", InstallMode: "managed_venv", Managed: true}
+	mkModel := func(name string) core.ModelAsset {
+		return core.ModelAsset{Name: name, Format: "gguf", Path: "/models/" + name, Available: true, SizeBytes: ptr(int64(2 << 30))}
+	}
+	newInstalled := func(engines []core.EngineAsset, models []core.ModelAsset) *viewState {
+		s := newLOCA24TestState("models", engines, models, testAppleSiliconSnapshot)
+		s.modelsTab = modelsTabInstalled
+		return s
+	}
+	cardHeight := func(t *testing.T, s *viewState, title string) float32 {
+		t.Helper()
+		tt := renderThemed(s.view, 1280, 1400)
+		defer tt.Close()
+		info := requireRole(t, tt, ui.RoleGroup, title)
+		t2Assert(t, info.Bounds.H > 0, "card %q has no rendered height: %+v", title, info.Bounds)
+		return info.Bounds.H
+	}
+
+	t.Run("flat_tiling_without_pagination", func(t *testing.T) {
+		var ms []core.ModelAsset
+		for i := 0; i < 8; i++ {
+			ms = append(ms, mkModel(fmt.Sprintf("Tile-%d-Q4_K_M.gguf", i)))
+		}
+		s := newInstalled([]core.EngineAsset{eng}, ms)
+		tt := renderThemed(s.view, 1280, 3000)
+		defer tt.Close()
+		for _, m := range ms {
+			requireTexts(t, tt, m.Name)
+		}
+		for _, key := range []string{"models.pagination.prev", "models.pagination.next"} {
+			if _, ok := tt.AccessNamed(tr(key) + " · " + tr("models.section.installed_models")); ok {
+				t.Fatalf("installed tab must not render pagination control %s", key)
+			}
+		}
+	})
+
+	t.Run("unavailable_folded_then_search_flattens", func(t *testing.T) {
+		avail := mkModel("Qwen3-8B-Q4_K_M.gguf")
+		aux := core.ModelAsset{Name: "Qwen3-8B-MTP-BF16.gguf", Format: "gguf", Path: "/models/Qwen3-8B-MTP-BF16.gguf", Available: false, Reason: "auxiliary_gguf_not_standalone", SizeBytes: ptr(int64(1 << 30))}
+		s := newInstalled([]core.EngineAsset{eng}, []core.ModelAsset{avail, aux})
+		tt := renderThemed(s.view, 1280, 2200)
+		defer tt.Close()
+		foldLbl, reasonLbl := trf("models.installed.fold.unavailable", "count", 1), tr("device.label.auxiliary_gguf_not_standalone")
+		requireTexts(t, tt, avail.Name, foldLbl)
+		requireNoTexts(t, tt, aux.Name)
+		overlayClickSettle(t, tt, foldLbl)
+		requireTexts(t, tt, aux.Name, reasonLbl)
+		availCard := requireRole(t, tt, ui.RoleGroup, avail.Name)
+		auxCard := requireRole(t, tt, ui.RoleGroup, aux.Name)
+		if dx := availCard.Bounds.X - auxCard.Bounds.X; dx < -1 || dx > 1 {
+			t.Fatalf("unfolded unavailable card must align horizontally with main grid: mainX=%.1f foldX=%.1f", availCard.Bounds.X, auxCard.Bounds.X)
+		}
+		replaceTextBoxInput(t, tt, tr("models.search.installed_placeholder"), "mtp", false)
+		requireTexts(t, tt, aux.Name, reasonLbl)
+		requireNoTexts(t, tt, avail.Name, foldLbl)
+	})
+
+	t.Run("failed_card_footer_actions_and_dismiss", func(t *testing.T) {
+		m := mkModel("Mlx-Fail-4B-Q4_K_M.gguf")
+		s := newInstalled([]core.EngineAsset{eng, mlxEng}, []core.ModelAsset{m})
+		apiErr := &core.ApiError{Code: "mlx_vlm_required", Message: "mlx-vlm components missing"}
+		s.standalone.lastErrors = map[string]*core.ApiError{m.Name: apiErr}
+		s.standalone.lastErrorTargets = map[string]standaloneRepairTarget{m.Name: {nodeID: core.LocalNodeID, model: m.Name, engine: mlxEng.Name}}
+		tt := renderThemed(s.view, 1280, 1400)
+		defer tt.Close()
+		sum := apiErrorSummary(apiErr)
+		t2Assert(t, sum != "", "expected non-empty error summary")
+		requireTexts(t, tt, sum)
+		requireRole(t, tt, ui.RoleButton, tr("models.engine.action.repair_mlx")+" · "+mlxEng.Name)
+		requireRole(t, tt, ui.RoleButton, tr("common.retry")+" · "+m.Name)
+		requireRole(t, tt, ui.RoleButton, tr("common.more")+" · "+m.Name)
+		if _, ok := tt.AccessNamed(tr("models.action.benchmark_with_model") + " · " + m.Name); ok {
+			t.Fatalf("failed card must hide benchmark utility icon")
+		}
+		chosen, _ := s.cardEngine(m, s.modelEngineChoices(m, s.modelEngineInventory(s.activeRegistry().Engines)))
+		overlayClickSettle(t, tt, tr("models.serve.action.dismiss_error")+" · "+m.Name)
+		t2Assert(t, s.standalone.lastErrors[m.Name] == nil, "dismiss must clear last error")
+		requireNoTexts(t, tt, sum)
+		requireTexts(t, tt, modelEngineLabel(chosen))
+
+		// Generic (non-MLX-repair) failure shows labeled Retry CTA and dismiss without benchmark icon.
+		sGen := newInstalled([]core.EngineAsset{eng}, []core.ModelAsset{m})
+		sGen.standalone.lastErrors = map[string]*core.ApiError{m.Name: {Code: "custom_failure", Message: "out of unified memory"}}
+		ttGen := renderThemed(sGen.view, 1280, 1400)
+		defer ttGen.Close()
+		requireRole(t, ttGen, ui.RoleButton, tr("common.retry")+" · "+m.Name)
+		requireRole(t, ttGen, ui.RoleButton, tr("models.serve.action.dismiss_error")+" · "+m.Name)
+		if _, ok := ttGen.AccessNamed(tr("models.action.benchmark_with_model") + " · " + m.Name); ok {
+			t.Fatalf("generic failed card must hide benchmark utility icon")
+		}
+	})
+
+	t.Run("equal_card_heights_across_states", func(t *testing.T) {
+		normal, failed := mkModel("Normal-4B-Q4_K_M.gguf"), mkModel("Failed-4B-Q4_K_M.gguf")
+		unavail := core.ModelAsset{Name: "Aux-Weight.gguf", Format: "gguf", Path: "/models/Aux-Weight.gguf", Available: false, Reason: "auxiliary_gguf_not_standalone", SizeBytes: ptr(int64(1 << 30))}
+		hNormal := cardHeight(t, newInstalled([]core.EngineAsset{eng}, []core.ModelAsset{normal}), normal.Name)
+		sFailed := newInstalled([]core.EngineAsset{eng}, []core.ModelAsset{failed})
+		sFailed.standalone.lastErrors = map[string]*core.ApiError{failed.Name: {Code: "custom_failure", Message: "mixed precision boot failed"}}
+		hFailed := cardHeight(t, sFailed, failed.Name)
+		hUnavail := cardHeight(t, newInstalled([]core.EngineAsset{eng}, []core.ModelAsset{unavail}), unavail.Name)
+		abs := func(v float32) float32 {
+			return pick(v < 0, -v, v)
+		}
+		t2Assert(t, abs(hNormal-hFailed) <= 1 && abs(hNormal-hUnavail) <= 1, "card heights must match within 1px: normal=%.1f failed=%.1f unavailable=%.1f", hNormal, hFailed, hUnavail)
+	})
 }

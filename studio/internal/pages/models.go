@@ -81,9 +81,9 @@ type (
 		enginePicks                                                                                           map[modelEngineKey]string
 		compareKey                                                                                            modelEngineKey
 		compareOpen                                                                                           bool
-		recommendedPage, installedPage, catalogPage                                                           int
+		recommendedPage, catalogPage                                                                          int
 		suggestedDirsGen                                                                                      int
-		installedQuery, installedLastQuery, installedEngineFilter, installedEngineName, installedSourceFilter string
+		installedQuery, installedEngineFilter, installedEngineName, installedSourceFilter string
 		catalogQuery, catalogLastQuery                                                                        string
 	}
 	paginatedGridHeightState struct {
@@ -471,11 +471,31 @@ func (s *viewState) cardEngine(m mdlModel, ch modelEngineChoices) (mdlEng, bool)
 	return mdlFirst(pick(len(ch.ready) > 0, ch.ready, ch.install)), false
 }
 func (s *viewState) installedModelCardEngineTrigger(isRem bool, m mdlModel, ch modelEngineChoices, catM *core.CatalogEntry, sub modelStandaloneSubrow) {
-	if !m.Available {
-		return
-	}
 	t, mk := design.TokensOf(), installedModelKey(m)
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
+	triggerRow := func(body func()) ui.Element {
+		return ui.Row().Key("model-engine-trigger-"+mk).Style(mdlMin0, mdlFullW, sy.Align(sy.Center), sy.Gap(g.Atomic), sy.Padding(in.MicroY, 0)).Children(body)
+	}
+	if !m.Available {
+		r := cmp.Or(mdlTrim(deviceLabel(m.Reason)), mdlTrim(m.Reason))
+		mdlWhen(r == "", func() { r = tr("common.unavailable") })
+		triggerRow(func() {
+			mdlIcon(remixicon.CircleAlert, 13, mdlStateCol(mdlSW)).Role(ui.RoleNone)
+			el := mdlTxt(r, ty.Caption, 400, mdlStateFg(mdlSW), mdlMin0, sy.Shrink(1), mdlOneLn)
+			mdlIfTip(el, r, ty.Caption)
+		})
+		return
+	}
+	if !isRem && sub.rowState == "failed" && sub.visible() {
+		triggerRow(func() {
+			mdlIcon(remixicon.CircleAlert, 13, mdlStateCol(mdlSD)).Role(ui.RoleNone)
+			mdlWhen(sub.errSummary != "", func() {
+				el := mdlTxt(sub.errSummary, ty.Caption, 400, mdlStateFg(mdlSD), mdlMin0, sy.Shrink(1), mdlOneLn)
+				mdlIfTip(el, sub.errSummary, ty.Caption)
+			})
+		})
+		return
+	}
 	isLocalRun := !isRem && mdlActStates[sub.rowState]
 	if len(ch.ready)+len(ch.install) == 0 {
 		if isLocalRun && sub.endpoint != "" {
@@ -551,7 +571,7 @@ func (s *viewState) installedModelCardActions(isRem bool, node core.NodeSnapshot
 			s.openServiceParamsDrawerForModelEngine(m, e.Name)
 		}))
 	})
-	benchBtn := mdlFn(!isRem && m.Available && !isLocalRun, func() {
+	benchBtn := mdlFn(!isRem && m.Available && !isLocalRun && rs != "failed", func() {
 		bRsn := pick(s.environmentMissing(), tr("shell.nav.new_task_hint.env_missing"), pick(s.busy, tr("models.action.blocked.busy"), pick(s.roundWorkActive(), tr("models.action.benchmark_blocked_hint"), "")))
 		modelRowButton(cardGhostIconButton, remixicon.Gauge, tr("models.action.benchmark_with_model"), m.Name, bRsn, s.withNotify(func() {
 			eng := s.resolveCompatibleEngineForModel(m.Name)
@@ -581,6 +601,29 @@ func (s *viewState) installedModelCardActions(isRem bool, node core.NodeSnapshot
 	ui.Row().Key("model-engine-action-"+mk).Style(sy.Align(sy.Center), sy.Gap(g.Tight), noShrink).Children(func() {
 		tipRow(g.Atomic, mdlDo(cfgBtn, benchBtn, func() { moreMenuButton(mOpt) }), quietAttrs...)
 		if !m.Available {
+			return
+		}
+		if !isRem && rs == "failed" && sub.visible() {
+			lbl := tr("models.serve.action.dismiss_error")
+			cardGhostIconButton(remixicon.X, lbl).Label(lbl + " · " + m.Name).OnClick(s.withNotify(func() {
+				s.standalone.setLastError(m.Name, nil)
+				mdlWhen(sub.svc.State == "failed", func() { setMap(&s.standalone.dismissedSvcErrors, m.Name, standaloneSvcErrorSig(sub.svc)) })
+			}))
+			repaired := sub.apiErr != nil && s.renderMLXRepairAction(m.Name, sub.apiErr, true)
+			if inst {
+				if repaired {
+					s.renderModelStandalonePrimaryAction(m, inst || ch.checking)
+				} else {
+					retryLbl := tr("common.retry")
+					retryRsn := cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), ""))
+					btn := sizedIconLabelButton(mdlBS, mdlMD, buttonIconLeading, remixicon.RotateCw, retryLbl).
+						Style(mdlSelfC).
+						Label(retryLbl + " · " + m.Name).
+						Disabled(retryRsn != "").
+						OnClick(s.withNotify(func() { s.requestStandaloneStart(m, true) }))
+					mdlTipVis(btn, retryRsn)
+				}
+			}
 			return
 		}
 		if !isRem && rs != "" && (inst || rs != "failed") {
@@ -798,13 +841,11 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	title := pick(isRem, cmp.Or(m.Name, remotePathBase(m.Path)), cmp.Or(mdlTrim(m.Name), modelLabel(m)))
 	homepages, catM := s.installedModelHomepagesFor(isRem, node, m, pick(isRem, s.nodes.remoteModelSource, s.effectiveDownloadSource()))
-	sumTxt, sumWarn, params, quant, archVal, cl := "", false, "", "", formatModelBrandArch(m.Architecture), mdlPosInt64(m.ContextLength)
+	sumTxt, params, quant, archVal, cl := "", "", "", formatModelBrandArch(m.Architecture), mdlPosInt64(m.ContextLength)
 	mdlWhen(catM != nil, func() {
 		sumTxt, params, quant = pick(isRem || m.Available, catM.Summary, ""), catM.Parameters, catM.Quantization
 		archVal, cl = pick(archVal == "" && !isRem, formatModelBrandArch(catM.Architecture), archVal), pick(cl == 0 && !isRem && catM.RecommendedContext > 0, catM.RecommendedContext, cl)
 	})
-	r := mdlCond(!isRem && !m.Available, func() string { return cmp.Or(mdlTrim(deviceLabel(m.Reason)), mdlTrim(m.Reason)) })
-	mdlWhen(r != "", func() { sumTxt, sumWarn = trf("common.unavailable_reason", "reason", r), true })
 	pm := modelParamSizeRe.FindStringSubmatch(title)
 	params, quant = cmp.Or(params, mdlCond(len(pm) >= 2, func() string { return strings.ToUpper(pm[1]) })), cmp.Or(quant, inferModelQuantBadge(title))
 	sizeVal, ctxVal := mdlCond(mdlPosInt64(m.SizeBytes) > 0, func() string { return pick(isRem, formatDownloadBytes(*m.SizeBytes), compactAssetBytes(*m.SizeBytes)) }), mdlCond(cl > 0, func() string { return starterContextShort(cl) })
@@ -820,7 +861,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 		wURL, wOK, _ := serviceWebUIInfo(svc)
 		sub = modelStandaloneSubrow{rowState: rs, svc: svc, endpoint: ep, logPath: lp, webURL: pick(rs != "failed" && web && mdlActStates[rs], wURL, ""), webOK: rs != "failed" && web && mdlActStates[rs] && wOK, hasLastErr: rs == "failed" && le != nil, apiErr: ae, errSummary: mdlCond(ae != nil, func() string { return apiErrorSummary(ae) })}
 	}
-	installedModelCardShell(cardKey, title, sel, func() {
+	card := installedModelCardShell(cardKey, title, sel, func() {
 		ih, bs := pick(isRem, title, title+" "+s.modelIconHint(m.Name)), pick(isRem, pick(remRun, "running", ""), sub.rowState)
 		// 1. Identity block (tight 8px Gestalt grouping: top title row + single quiet spec line)
 		mdlFillCol(g.Tight, func() {
@@ -828,7 +869,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 				rowOf(g.Tight, func() {
 					modelIconBox(ih, 26, t.Radius.SM)
 					te := mdlTxt(title, ty.Body*1.04, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
-					mdlIf(sumTxt != "" && !sumWarn && m.Available, func() { design.TooltipVisual(te, title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, title, title, ty.Body*1.04, true) })
+					mdlIf(sumTxt != "" && m.Available, func() { design.TooltipVisual(te, title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, title, title, ty.Body*1.04, true) })
 					mdlIf(!m.Available, func() { mdlBadge("common.unavailable", mdlSW, badgeDot) }, mdlFn(bs != "", func() {
 						smBadge(tr("models.serve.badge."+bs), pick(bs == "running", mdlSS, pick(bs == "failed", mdlSD, mdlSA)), badgeDot)
 					}))
@@ -839,18 +880,12 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 			fl := mdlCond(isRem || m.Format != "", func() string { return core.ModelFormatLabel(m.Format) })
 			srcLbl, roLbl := installedModelSourceParts(isRem, m)
 			specLine := joinParts(nonEmptyStrings(fl, params, quant, archVal, ctxVal, srcLbl, roLbl))
-			mdlWhen(specLine != "", func() {
-				spEl := mdlTxt(specLine, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
-				mdlIfTip(spEl, specLine, ty.Caption)
-			})
-		})
-
-		if sumTxt != "" && (sumWarn || !m.Available) {
-			sc := pick(sumWarn, mdlStateCol(mdlSW), c.FgSecondary)
-			mdlMinRow(max(18, ty.Caption*1.55), 0, func() { mdlIfTip(mdlTxt(sumTxt, ty.Caption, 400, sc, mdlGrow0, sy.MaxLines(2)), sumTxt, ty.Caption) })
-		}
-		mdlWhen(!isRem, func() {
-			collapseRevealPadded("installed-model-standalone-subrow-"+mk, sub.rowState == "failed" && sub.visible(), collapseSpacing{Top: 0}, func() { s.renderModelStandaloneSubrow(m, sub) })
+			fillRow(g.Tight, func() {
+				mdlWhen(specLine != "", func() {
+					spEl := mdlTxt(specLine, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
+					mdlIfTip(spEl, specLine, ty.Caption)
+				})
+			}).Style(sy.MinHeight(captionLineHeight()))
 		})
 
 		// 2. Quiet bottom bar: left inline engine trigger | right softened utility icons + crisp CTA
@@ -860,8 +895,12 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 					s.installedModelCardEngineTrigger(isRem, m, engines, catM, sub)
 				})
 				s.installedModelCardActions(isRem, node, m, title, engines, homepages, sub, runSvc, remRun, pending)
-			}).Style(sy.MinHeight(t.Control.SM))
+			}).Style(sy.MinHeight(t.Control.MD))
 		}, wFill, mdlGrow1, mdlJustEnd).Key("installed-card-footer-" + cardKey)
+	})
+	mdlWhen(s.installedFocusScroll && s.installedFocusModel == mk, func() {
+		card.ScrollIntoView(ui.ScrollIntoViewOptions{})
+		s.installedFocusScroll = false
 	})
 }
 func (s *viewState) installedModelMoreItemsUnified(isRem bool, node core.NodeSnapshot, m mdlModel, title string, engines modelEngineChoices, homepages []modelHomepageLink, sub modelStandaloneSubrow, pending *pendingAssetDelete) (items []moreMenuItem) {
@@ -1001,9 +1040,6 @@ func (st *modelLibraryUIState) normalizeInstalledEngineFilter() string {
 		return st.installedEngineFilter
 	}))
 }
-func (st *modelLibraryUIState) syncInstalledQuery() {
-	mdlWhen(st.installedQuery != st.installedLastQuery, func() { st.installedLastQuery, st.installedPage = st.installedQuery, 0 })
-}
 func modelCardPageSize(cols int) int { return pick(cols >= 3, 6, 4) }
 func paginateModelSlice[T any](items []T, page *int, pageSize int) ([]T, int, int) {
 	return paginateSlice(items, page, pick(pageSize <= 0, 4, pageSize))
@@ -1018,7 +1054,7 @@ func (s *viewState) renderInstalledEngineSelect(models []core.ModelAsset) {
 		def := uninstalledEngineBackend(f, "", dw)
 		return f == act || slices.ContainsFunc(models, func(m mdlModel) bool { return installedModelMatchesEngine(m, f, def, engs) })
 	})
-	renderEngineFilterSelect("installed-engine-select", fams, &ml.installedEngineFilter, func(string) { ml.installedEngineName, ml.installedPage = "", 0 })
+	renderEngineFilterSelect("installed-engine-select", fams, &ml.installedEngineFilter, func(string) { ml.installedEngineName = "" })
 }
 func (s *viewState) filterInstalledModelsWithEngine(models []core.ModelAsset, query, fam, engName string) []core.ModelAsset {
 	fam, src, q := cmp.Or(mdlTrim(fam), "all"), s.modelLibrary.normalizeInstalledSourceFilter(), strings.ToLower(mdlTrim(query))
@@ -1043,6 +1079,13 @@ func (s *viewState) filterInstalledModelsWithEngine(models []core.ModelAsset, qu
 }
 func (s *viewState) filterInstalledModels(models []core.ModelAsset, q string) []core.ModelAsset {
 	return s.filterInstalledModelsWithEngine(models, q, s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.installedEngineName)
+}
+func renderModelCardGrid(key string, cols int, buildCards func()) {
+	t, slot := design.TokensOf(), mdlFillCol(0, nil).Key(key+"-slot")
+	perW := max(float32(220), (containerWidth(slot, 0)-t.Space.Rel.Group*float32(max(0, cols-1)))/float32(max(1, cols)))
+	slot.Children(func() {
+		gridCols(cols, t.Space.Rel.Group).Key(key).Children(func() { withContainerWidthHint(perW, buildCards) })
+	})
 }
 func renderPaginatedModelGrid(o paginatedModelGridOpts, buildCards func()) {
 	t, slot := design.TokensOf(), mdlFillCol(0, nil).Key(o.key+"-slot")
@@ -1745,7 +1788,8 @@ func (s *viewState) startMLXComponentRepair(tgt standaloneRepairTarget, eng mdlE
 		s.workDownload(func() (string, *mdlErr) { e := run(); return pick(e != nil, "", toast), e })
 	})
 }
-func (s *viewState) renderMLXRepairAction(modelName string, e *mdlErr, cardStyle bool) {
+func (s *viewState) renderMLXRepairAction(modelName string, e *mdlErr, cardStyle bool) bool {
+	rendered := false
 	mdlWhen(e != nil && (e.Code == "mlx_vlm_required" || e.Code == "tiktoken_required"), func() {
 		tgt, ok, nid := s.standalone.bannerRepairTarget, true, mdlTrim(s.activeNodeID())
 		mdlWhen(mdlTrim(modelName) != "", func() { tgt, ok = s.standalone.lastErrorTargets[mdlTrim(modelName)] })
@@ -1755,14 +1799,16 @@ func (s *viewState) renderMLXRepairAction(modelName string, e *mdlErr, cardStyle
 			return ok && tgt.nodeID != "" && tgt.nodeID == nid && tgt.engine != "" && x.Name == tgt.engine && s.isMLXLMRepairable(rem, x) && (!rem || e.Code != "tiktoken_required" || core.EngineNeedsMLXVLMRepair(x) || (has && u.CanOneClickUpdate()))
 		})
 		mdlWhen(found, func() {
+			rendered = true
 			u, hasU := uMap[eng.Name]
 			act := (hasU && s.activeEngineUpdateTaskActive(eng, u)) || (!s.remoteView() && slices.ContainsFunc(s.downloads, func(d core.DownloadTask) bool {
 				return !terminal(d.State) && d.Kind == "engine_update" && d.OutName == eng.Name
 			}))
 			lbl := tr(pick(act, "models.engine.action.repairing", "models.engine.action.repair_mlx"))
-			pick(cardStyle, func() ui.Element { return outlineButton(lbl).Style(mdlNoShr).Label(lbl + " · " + eng.Name) }, func() ui.Element { return primaryButton(lbl) })().Disabled(s.busy || act || !s.activeNodeOnline()).OnClick(s.withNotify(func() { s.startMLXComponentRepair(tgt, eng, e.Code) }))
+			pick(cardStyle, func() ui.Element { return outlineButton(lbl).Style(mdlNoShr, mdlSelfC).Label(lbl + " · " + eng.Name) }, func() ui.Element { return primaryButton(lbl) })().Disabled(s.busy || act || !s.activeNodeOnline()).OnClick(s.withNotify(func() { s.startMLXComponentRepair(tgt, eng, e.Code) }))
 		})
 	})
+	return rendered
 }
 func (s *viewState) mlxRepairErrorBannerAction(e *mdlErr) { s.renderMLXRepairAction("", e, false) }
 func (s *viewState) standaloneDrawer() {
@@ -1836,29 +1882,6 @@ func (s *viewState) standaloneDialogs() {
 }
 func (sub modelStandaloneSubrow) visible() bool {
 	return pick(sub.rowState == "failed", sub.errSummary != "" || sub.logPath != "" || sub.hasLastErr, mdlActStates[sub.rowState] && (sub.endpoint != "" || sub.rowState == "running"))
-}
-func (s *viewState) renderModelStandaloneSubrow(m mdlModel, sub modelStandaloneSubrow) {
-	mdlWhen(sub.visible(), func() {
-		g, ty := design.TokensOf().Space.Rel, design.TokensOf().Type
-		mdlFillCol(0, func() {
-			if sub.rowState == "failed" {
-				dC, lbl, es := mdlStateCol(mdlSD), tr("models.serve.action.dismiss_error"), sub.errSummary
-				dis := s.withNotify(func() {
-					s.standalone.setLastError(m.Name, nil)
-					mdlWhen(sub.svc.State == "failed", func() { setMap(&s.standalone.dismissedSvcErrors, m.Name, standaloneSvcErrorSig(sub.svc)) })
-				})
-				eL := mdlDo(func() { mdlIcon(remixicon.CircleAlert, 14, dC).Role(ui.RoleNone) }, func() { mdlIfTip(mdlTxt(es, ty.Caption, 400, dC, growMin0, mdlOneLn), es, ty.Caption) })
-				eR := mdlFn(sub.apiErr != nil, mdlDo(func() { s.renderMLXRepairAction(m.Name, sub.apiErr, true) }, func() { cardGhostIconButton(remixicon.X, lbl).Label(lbl + " · " + m.Name).OnClick(dis) }))
-				tipRow(g.Atomic, mdlDo(pick(es != "", eL, func() { mdlGrow() }), eR), wFill)
-			} else {
-				ep, lbl, dis, eS, goC := sub.endpoint, tr("models.serve.action.chat"), s.busy || s.chatTargetSwitchBlocked(s.chatServiceTargetID(sub.svc)), sy.Of(growMin0, mdlOneLn), s.withNotify(func() { s.openChatForService(sub.svc) })
-				tipRow(g.Tight, func() {
-					mdlIf(ep != "", func() { mdlIfTip(captionNum(ep).Style(eS).TruncateMiddle().Selectable(), ep, ty.Caption) }, func() { mdlGrow() })
-					mdlWhen(sub.rowState == "running", func() { mdlChatBtn(lbl, lbl+" · "+m.Name, dis, goC) })
-				}, fillMin0, mdlWrap)
-			}
-		}).Key("standalone-subrow-inner-" + installedModelKey(m))
-	})
 }
 func (s *viewState) renderModelStandalonePrimaryAction(m mdlModel, canCfg bool) {
 	mdlWhen(m.Available, func() {
