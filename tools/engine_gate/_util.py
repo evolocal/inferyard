@@ -70,6 +70,15 @@ _PRESERVED_ENV_KEYS: tuple[str, ...] = (
     "GOMODCACHE",
     "GOCACHE",
     "GOPROXY",
+    "UV_DEFAULT_INDEX",
+    "UV_INDEX_URL",
+    "UV_EXTRA_INDEX_URL",
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "MISE_DATA_DIR",
+    "MISE_CACHE_DIR",
+    "MISE_CONFIG_DIR",
+    "MISE_TRUSTED_CONFIG_PATHS",
 )
 
 
@@ -95,10 +104,11 @@ def format_target_slug(target: str) -> str:
 
 
 def _resolve_real_tool_dirs() -> list[str]:
-    """Resolve real binary directories for uv/python so isolated HOME never hits mise shims."""
+    """Resolve real binary directories for uv/python/go so isolated HOME never hits mise shims."""
     dirs: list[str] = []
     seen: set[str] = set()
-    for tool in ("uv", "python3"):
+    data_shims = _mise_shims_dirs()
+    for tool in ("uv", "python3", "python", "go"):
         resolved = ""
         if shutil.which("mise"):
             proc = subprocess.run(["mise", "which", tool], capture_output=True, text=True, check=False)
@@ -108,16 +118,60 @@ def _resolve_real_tool_dirs() -> list[str]:
             resolved = shutil.which(tool) or ""
         if resolved:
             parent = str(Path(resolved).resolve().parent)
-            if parent not in seen:
-                seen.add(parent)
+            if _is_mise_shims_entry(parent, data_shims):
+                continue
+            key = _normalize_path_entry(parent)
+            if key not in seen:
+                seen.add(key)
                 dirs.append(parent)
     return dirs
 
 
+def _shim_lookup_key(raw: str) -> str:
+    return raw.replace("\\", "/").rstrip("/").lower() or "/"
+
+
+def _normalize_path_entry(raw: str) -> str:
+    """Normalize a PATH entry for dedupe; only Windows paths are case-insensitive."""
+    norm = raw.replace("\\", "/").rstrip("/") or "/"
+    return norm.lower() if os.name == "nt" else norm
+
+
+def _mise_shims_dirs() -> set[str]:
+    dirs = {"mise/shims", "mise-data/shims"}
+    data_dir = os.environ.get("MISE_DATA_DIR", "").strip()
+    if data_dir:
+        dirs.add(_shim_lookup_key(f"{data_dir}/shims"))
+    return dirs
+
+
+def _is_mise_shims_entry(raw: str, data_shims: set[str]) -> bool:
+    key = _shim_lookup_key(raw)
+    if any(key.endswith(f"/{suffix}") or key == suffix for suffix in ("mise/shims", "mise-data/shims")):
+        return True
+    return key in data_shims
+
+
 def _sanitize_isolated_path(raw_path: str) -> str:
     prefix = _resolve_real_tool_dirs()
-    kept = [p for p in raw_path.split(os.pathsep) if p and "mise/shims" not in p.replace("\\", "/") and p not in prefix]
-    return os.pathsep.join([*prefix, *kept])
+    data_shims = _mise_shims_dirs()
+    kept: list[str] = []
+    seen: set[str] = set()
+
+    def add(entry: str) -> None:
+        if not entry or _is_mise_shims_entry(entry, data_shims):
+            return
+        norm = _normalize_path_entry(entry)
+        if norm in seen:
+            return
+        seen.add(norm)
+        kept.append(entry)
+
+    for entry in prefix:
+        add(entry)
+    for entry in raw_path.split(os.pathsep):
+        add(entry)
+    return os.pathsep.join(kept)
 
 
 def isolated_env(

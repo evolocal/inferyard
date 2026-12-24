@@ -219,6 +219,14 @@ class TestManifestAndHost(unittest.TestCase):
         with self.assertRaisesRegex(ManifestError, "schema_version"):
             parse_catalog(bad_ver)
 
+    def test_fallback_ninfer_driver_declares_formal_and_live_queue_contract(self) -> None:
+        from engine_gate.manifest import get_driver_manifest
+
+        dm = get_driver_manifest()["ninfer"]
+        self.assertTrue(dm.supports_formal_benchmark)
+        self.assertTrue(dm.supports_live_queue)
+        self.assertEqual(dm.version_path, "/health")
+
     def test_rtx_series_and_host_lock_detection(self) -> None:
         self.assertEqual(parse_rtx_series("NVIDIA GeForce RTX 4090"), "40")
         self.assertEqual(parse_rtx_series("NVIDIA GeForce RTX 5080"), "50")
@@ -288,6 +296,159 @@ class TestEnginePlanning(unittest.TestCase):
         low_plans, low_skipped = plan_track_runs(self.catalog, _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 3060", vram=6144, rtx="30"), tracks=("ninfer",))
         self.assertEqual(low_plans, [])
         self.assertEqual(low_skipped[0].status, STATUS_SKIPPED_UNSUPPORTED)
+
+    def test_isolated_env_filters_mise_shims_and_preserves_mise_dirs(self) -> None:
+        import os
+        from unittest.mock import patch
+        from engine_gate import _util
+        from engine_gate._util import isolated_env
+
+        calls: list[list[str]] = []
+
+        class _Completed:
+            returncode = 0
+
+            def __init__(self, stdout: str) -> None:
+                self.stdout = stdout
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            uv_dir, py_dir, go_dir = root / "uv" / "bin", root / "py" / "bin", root / "go" / "bin"
+            for directory in (uv_dir, py_dir, go_dir):
+                directory.mkdir(parents=True)
+            mapping = {
+                "uv": str(uv_dir / "uv"),
+                "python3": str(py_dir / "python3"),
+                "python": str(py_dir / "python"),
+                "go": str(go_dir / "go"),
+            }
+
+            def _fake_run(cmd: list[str], *, capture_output: bool = False, text: bool = False, check: bool = False) -> _Completed:
+                del capture_output, text, check
+                calls.append(cmd)
+                return _Completed(mapping.get(cmd[-1], ""))
+
+            with patch.object(_util.shutil, "which", side_effect=lambda n: "mise" if n == "mise" else None):
+                with patch.object(_util.subprocess, "run", side_effect=_fake_run):
+                    dirs = _util._resolve_real_tool_dirs()
+            self.assertEqual(calls, [["mise", "which", t] for t in ("uv", "python3", "python", "go")])
+            self.assertEqual(dirs, [str(uv_dir.resolve()), str(py_dir.resolve()), str(go_dir.resolve())])
+
+            entries = [
+                "/opt/mise/shims",
+                "/opt/tools/mise-data/shims",
+                "/opt/custom/mise-data/shims",
+                "/opt/real/bin",
+                "/usr/bin",
+                "/opt/mise/shims-extra",
+            ]
+            raw_path = os.pathsep.join(entries)
+            self.assertTrue(_util._is_mise_shims_entry(_util._normalize_path_entry(r"D:\inferyard\.tools\mise-data\shims"), set()))
+            with patch.dict(
+                "os.environ",
+                {
+                    "MISE_DATA_DIR": "/opt/custom/mise-data",
+                    "MISE_CACHE_DIR": "/opt/custom/mise-cache",
+                    "MISE_CONFIG_DIR": "/opt/custom/mise-config",
+                    "MISE_TRUSTED_CONFIG_PATHS": "/opt/repo/mise.toml",
+                    "UV_DEFAULT_INDEX": "https://mirror.example/uv-default",
+                    "UV_INDEX_URL": "https://mirror.example/uv-index",
+                    "UV_EXTRA_INDEX_URL": "https://mirror.example/uv-extra",
+                    "PIP_INDEX_URL": "https://mirror.example/pip-index",
+                    "PIP_EXTRA_INDEX_URL": "https://mirror.example/pip-extra",
+                },
+                clear=False,
+            ):
+                with patch.object(_util, "_resolve_real_tool_dirs", return_value=["/opt/real/bin"]):
+                    cleaned = _util._sanitize_isolated_path(raw_path)
+                    env = isolated_env(root / "work", cache_dir=root / "cache")
+        self.assertEqual(cleaned.split(os.pathsep), ["/opt/real/bin", "/usr/bin", "/opt/mise/shims-extra"])
+        preserved = (
+            "MISE_DATA_DIR",
+            "MISE_CACHE_DIR",
+            "MISE_CONFIG_DIR",
+            "MISE_TRUSTED_CONFIG_PATHS",
+            "UV_DEFAULT_INDEX",
+            "UV_INDEX_URL",
+            "UV_EXTRA_INDEX_URL",
+            "PIP_INDEX_URL",
+            "PIP_EXTRA_INDEX_URL",
+        )
+        for key in preserved:
+            self.assertIn(key, _util._PRESERVED_ENV_KEYS)
+        self.assertEqual(env.get("MISE_DATA_DIR"), "/opt/custom/mise-data")
+        self.assertEqual(env.get("MISE_TRUSTED_CONFIG_PATHS"), "/opt/repo/mise.toml")
+        self.assertEqual(env.get("UV_DEFAULT_INDEX"), "https://mirror.example/uv-default")
+        self.assertEqual(env.get("UV_INDEX_URL"), "https://mirror.example/uv-index")
+        self.assertEqual(env.get("UV_EXTRA_INDEX_URL"), "https://mirror.example/uv-extra")
+        self.assertEqual(env.get("PIP_INDEX_URL"), "https://mirror.example/pip-index")
+        self.assertEqual(env.get("PIP_EXTRA_INDEX_URL"), "https://mirror.example/pip-extra")
+
+    def test_isolated_env_fallback_shims_and_posix_case_dedup(self) -> None:
+        import os
+        from unittest.mock import patch
+        from engine_gate import _util
+        from engine_gate._util import isolated_env
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shims, tools = root / "mise-data" / "shims", root / "tools"
+            cuda_upper, cuda_lower = root / "CUDA", root / "cuda"
+            for directory in (shims, tools, cuda_upper, cuda_lower):
+                directory.mkdir(parents=True, exist_ok=True)
+            for executable in (shims / "python", tools / "python", tools / "go"):
+                executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                executable.chmod(0o755)
+            paths = [shims, tools, cuda_upper, cuda_lower]
+            with patch.dict(
+                os.environ,
+                {"HOME": str(root / "original-home"), "PATH": os.pathsep.join(map(str, paths)), "MISE_DATA_DIR": str(shims.parent)},
+                clear=True,
+            ):
+                env = isolated_env(root / "work")
+            result = env["PATH"].split(os.pathsep)
+            self.assertEqual(env["HOME"], str(root / "work" / "home"))
+            self.assertNotIn(str(shims), result)
+            self.assertIn(str(tools), result)
+            self.assertLess(result.index(str(tools)), result.index(str(cuda_upper)))
+            if os.name == "nt":
+                self.assertEqual(len(result), len({entry.lower() for entry in result}))
+            else:
+                self.assertIn(str(cuda_upper), result)
+                self.assertIn(str(cuda_lower), result)
+        with patch.object(_util.os, "name", "nt"):
+            self.assertEqual(_util._normalize_path_entry(r"C:\CUDA"), _util._normalize_path_entry(r"c:\cuda"))
+
+    def test_ninfer_default_health_timeout_headroom(self) -> None:
+        from engine_gate.contract import (
+            DEFAULT_HEALTH_TIMEOUT_S,
+            NINFER_HEALTH_TIMEOUT_S,
+            ContractOptions,
+            effective_health_timeout_s,
+        )
+        from engine_gate.runner import build_parser
+
+        win_host = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4060 Laptop GPU", vram=8188, rtx="40")
+        plans, skipped = plan_track_runs(self.catalog, win_host, tracks=("ninfer",))
+        self.assertEqual(skipped, [])
+        plan = next(p for p in plans if p.target == "windows/amd64:cuda")
+        opts = ContractOptions(inferyard_bin=Path("/bin/true"), cache_dir=Path("/tmp/cache"))
+        self.assertEqual(opts.health_timeout_s, DEFAULT_HEALTH_TIMEOUT_S)
+        self.assertEqual(effective_health_timeout_s(plan, opts), NINFER_HEALTH_TIMEOUT_S)
+        self.assertEqual(NINFER_HEALTH_TIMEOUT_S, 360.0)
+        self.assertEqual(effective_health_timeout_s(plan, replace(opts, health_timeout_s=240.0)), 240.0)
+        self.assertEqual(effective_health_timeout_s(plan, replace(opts, health_timeout_s=5.0)), 5.0)
+        self.assertEqual(effective_health_timeout_s(plan, replace(opts, health_timeout_s=420.0)), 420.0)
+        llama_plan = plan_track_runs(self.catalog, _host("linux", "amd64"), tracks=("llama-cpp-upstream",))[0][0]
+        self.assertEqual(effective_health_timeout_s(llama_plan, opts), DEFAULT_HEALTH_TIMEOUT_S)
+        self.assertEqual(build_parser().parse_args([]).health_timeout, DEFAULT_HEALTH_TIMEOUT_S)
+        self.assertEqual(build_parser().parse_args(["--health-timeout", "240"]).health_timeout, 240.0)
+        launch = build_launch_spec(
+            plan, executable=Path("C:/eng/ninfer-serve.exe"), engine_dir=Path("C:/eng"),
+            model_path=Path("C:/models/qwen3.ninfer"), port=19001, work_dir=Path("C:/tmp"),
+        )
+        argv = list(launch.argv)
+        self.assertEqual(argv[argv.index("--host-cache-mib") + 1], "1024")
 
     def test_prepare_and_launch_commands_across_all_families(self) -> None:
         cli_bin, eng_dir, data_dir = Path("/bin/inferyard"), Path("/tmp/eng"), Path("/tmp/data")

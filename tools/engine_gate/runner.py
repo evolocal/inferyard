@@ -252,6 +252,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--changed-only", action="store_true", help="Skip tracks unchanged vs --base verified catalog")
     p.add_argument("--prepare-workers", type=int, default=4, help="Parallel Stage 1 prepare workers (default 4)")
     p.add_argument("--prepare-timeout", type=float, default=1800.0, help="Stage 1 prepare timeout in seconds (default 1800)")
+    p.add_argument(
+        "--health-timeout", type=_positive_float, default=180.0,
+        help="Stage 2 health timeout in seconds (default 180; ninfer default floor 360)",
+    )
     p.add_argument("--no-artifact-cache", action="store_true", help="Disable pre-staging local SHA256 artifact cache")
     p.add_argument("--attestation-dir", type=Path, default=None, help="Directory to write attestation JSONs")
     p.add_argument("--diagnostics-dir", type=Path, default=None, help="Directory to persist redacted failure diagnostic bundles")
@@ -338,7 +342,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             stage_artifacts=not bool(args.no_artifact_cache),
             diagnostics_dir=args.diagnostics_dir.resolve() if args.diagnostics_dir is not None else None,
             manifest_hint=_display_manifest_path(manifest_path), retries=max(0, int(args.retries)),
-            prepare_timeout_s=max(1.0, float(args.prepare_timeout)),
+            prepare_timeout_s=max(1.0, float(args.prepare_timeout)), health_timeout_s=float(args.health_timeout),
             repo_root=REPO_ROOT,
         )
         results = execute_plans_pipelined(

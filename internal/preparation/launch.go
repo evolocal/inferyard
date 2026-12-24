@@ -187,9 +187,7 @@ func BuildLocalLaunchSpec(opts LocalLaunchOptions) (LocalLaunchSpec, error) {
 	case "polystrata":
 		req.ServerScriptPath = config.ResolvePolystrataServerScript(cwd)
 	case "ninfer":
-		if opts.Standalone {
-			req.HasMTP, _ = platforms.InspectNinferFile(opts.ModelPath, "")["has_mtp"].(bool)
-		}
+		req.HasMTP, _ = platforms.InspectNinferFile(opts.ModelPath, "")["has_mtp"].(bool)
 	case "mlx-lm":
 		if err := prepareMLXLaunchRequest(&req, exe, opts); err != nil {
 			return LocalLaunchSpec{}, err

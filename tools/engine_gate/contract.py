@@ -89,8 +89,20 @@ class ContractOptions:
     repo_root: Path = REPO_ROOT
 
 
+DEFAULT_HEALTH_TIMEOUT_S = 180.0
+NINFER_HEALTH_TIMEOUT_S = 360.0
+
+
 class _StageFailed(RuntimeError):
     """Sentinel raised to abort remaining stages cleanly and trigger finally teardown."""
+
+
+def effective_health_timeout_s(plan: EnginePlan, options: ContractOptions) -> float:
+    """Return the Stage 2 health timeout, giving ninfer headroom for first-run GPU calibration."""
+    timeout = float(options.health_timeout_s)
+    if plan.family == "ninfer" and timeout == DEFAULT_HEALTH_TIMEOUT_S:
+        return NINFER_HEALTH_TIMEOUT_S
+    return timeout
 
 
 def run_engine_contract(
@@ -159,6 +171,7 @@ def _run_engine_contract_once(
         vllm_rpc_dir = Path(tempfile.mkdtemp(prefix="iy-rpc-", dir=rpc_parent))
         extra_env = {"VLLM_RPC_BASE_PATH": str(vllm_rpc_dir)}
     iso_env = isolated_env(work_dir, extra=extra_env, cache_dir=options.cache_dir)
+    health_timeout_s = effective_health_timeout_s(plan, options)
     stages: list[StageOutcome] = []
     extra_stages: dict[str, str] = {}
     server_proc: subprocess.Popen[str] | None = None
@@ -294,7 +307,7 @@ def _run_engine_contract_once(
                 )
             base_url = f"http://127.0.0.1:{port}"
             served_model = poll_server_ready(
-                base_url, server_proc, log_path, options.health_timeout_s, launch.served_model,
+                base_url, server_proc, log_path, health_timeout_s, launch.served_model,
                 health_paths=plan.health_paths,
             )
             stages.append(StageOutcome("start_health", STATUS_PASS, time.perf_counter() - t0, f"healthy on {base_url}", {"port": port, "served_model": served_model}))
@@ -388,7 +401,7 @@ def _run_engine_contract_once(
                         work_dir=work_dir,
                         iso_env=iso_env,
                         tune_minutes=options.tune_minutes,
-                        boot_timeout_s=options.health_timeout_s,
+                        boot_timeout_s=health_timeout_s,
                     )
                     clean_detail = redact_text(tune_outcome.detail)
                     if clean_detail != tune_outcome.detail:

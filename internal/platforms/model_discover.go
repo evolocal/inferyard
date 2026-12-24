@@ -820,14 +820,11 @@ func InspectNinferFile(path, fallbackName string) map[string]any {
 	if arch == nil {
 		arch = nonEmptyAny(firstNonBlankText(identity["architecture"], identity["model_type"], meta["architecture"]))
 	}
-	chatOK := strings.TrimSpace(asString(dir["chat_template"])) != ""
 	for _, rawObj := range asMapSlice(dir["objects"]) {
 		low := strings.ToLower(firstNonBlankText(truthyStringField(rawObj["name"]), truthyStringField(rawObj["id"])))
 		hasMTP = hasMTP || strings.HasPrefix(low, "mtp.") || strings.HasPrefix(low, "mtp/") || strings.HasPrefix(low, "component/mtp")
-		b, okB := strictInt(rawObj["bytes"])
-		chatOK = chatOK || (rawObj["kind"] == "resource" && okB && b > 0 && (strings.HasSuffix(low, "chat_template.jinja") || strings.HasSuffix(low, "tokenizer_config.json")))
 	}
-	out := map[string]any{"path": resolved, "name": nonEmptyAny(firstNonBlankText(meta["name"], meta["model_id"], identity["model_id"], fallbackName, pathStem(path))), "version": int(ver), "size_bytes": st.Size(), "architecture": arch, "context_length": ctxLen, "has_mtp": hasMTP, "status": "available", "chat_template_available": chatOK}
+	out := map[string]any{"path": resolved, "name": nonEmptyAny(firstNonBlankText(meta["name"], meta["model_id"], identity["model_id"], fallbackName, pathStem(path))), "version": int(ver), "size_bytes": st.Size(), "architecture": arch, "context_length": ctxLen, "has_mtp": hasMTP, "status": "available", "chat_template_available": ninferChatTemplateAvailable(dir)}
 	applyKVArchFields(out, extractConfigKVArch(textCfg))
 	return out
 }
