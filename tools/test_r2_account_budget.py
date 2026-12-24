@@ -288,6 +288,64 @@ class R2AccountBudgetTests(unittest.TestCase):
             with mock.patch.object(budget, "measure_account_usage", side_effect=budget.AccountBudgetError("denied")):
                 self.assertEqual(budget.main(["--endpoint-url", "https://acct.r2.cloudflarestorage.com"]), 1)
 
+    def test_reconcile_bucket_usage_replaces_only_target_and_fails_closed(self) -> None:
+        stale = budget.AccountUsage(
+            buckets=(
+                budget.BucketUsage("evolocal-updates", int(10.0 * GB), 16_000, 188, 0),
+                budget.BucketUsage("other-bucket", int(0.5 * GB), 4_000, 10, 0),
+            ),
+            total_bytes=int(10.5 * GB) + 20_000,
+            source=budget.SOURCE_CLOUDFLARE_API,
+        )
+        reconciled = budget.reconcile_bucket_usage(
+            stale,
+            "evolocal-updates",
+            "https://acct.r2.cloudflarestorage.com",
+            runner=lambda cmd: _cp(
+                0,
+                json.dumps({
+                    "Contents": [
+                        {"Key": "engines/blobs/a/file1.tar.gz", "Size": int(2.5 * GB)},
+                        {"Key": "releases/v0.0.72/app.dmg", "Size": int(3.5 * GB)},
+                    ],
+                    "IsTruncated": False,
+                }),
+            ),
+        )
+        self.assertEqual(reconciled.source, budget.SOURCE_CLOUDFLARE_API_RECONCILED)
+        self.assertEqual(reconciled.total_bytes, int(6.5 * GB) + 20_000)
+        by_name = {b.name: b for b in reconciled.buckets}
+        self.assertEqual((by_name["evolocal-updates"].payload_bytes, by_name["evolocal-updates"].object_count), (int(6.0 * GB), 2))
+        self.assertEqual(by_name["evolocal-updates"].metadata_bytes, 16_000)
+        self.assertEqual(by_name["other-bucket"].total_bytes, int(0.5 * GB) + 4_000)
+
+        # Already strongly consistent S3 source is a no-op (must not re-invoke runner).
+        s3_usage = budget.AccountUsage(stale.buckets, stale.total_bytes, budget.SOURCE_S3_LIST_BUCKETS)
+        self.assertIs(
+            budget.reconcile_bucket_usage(
+                s3_usage, "evolocal-updates", "https://acct.r2.cloudflarestorage.com",
+                runner=lambda cmd: (_ for _ in ()).throw(AssertionError(f"unexpected call: {cmd}")),
+            ),
+            s3_usage,
+        )
+
+        # Live growth above stale CF API figure must still stay BLOCKED (never min-clamped).
+        grown = budget.reconcile_bucket_usage(
+            stale,
+            "evolocal-updates",
+            "https://acct.r2.cloudflarestorage.com",
+            runner=lambda cmd: _cp(0, json.dumps({"Contents": [{"Key": "big.bin", "Size": int(11.0 * GB)}], "IsTruncated": False})),
+        )
+        self.assertEqual(budget.evaluate_budget(grown).status, budget.STATUS_BLOCKED)
+        self.assertEqual(grown.total_bytes, int(11.5 * GB) + 20_000)
+
+        # S3 listing failure fails closed.
+        with self.assertRaises(budget.AccountBudgetError):
+            budget.reconcile_bucket_usage(
+                stale, "evolocal-updates", "https://acct.r2.cloudflarestorage.com",
+                runner=lambda cmd: _cp(1, stderr="AccessDenied"),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -175,6 +175,44 @@ class PublishR2ReleaseTests(unittest.TestCase):
             rc_post = publish_r2_release.publish_r2_release(tag="v0.0.45", bucket=_BUCKET, endpoint_url=_EP, assets_dir=assets, manifest_path=manifest, install_sh=sh, install_ps1=ps1, keep_releases=2, runner=post_prune)
             self.assertEqual((rc_post, post_ev[-2:]), (0, ["cp:latest.json", "rm:releases/v0.0.42/a.dmg"]))
 
+            # Stale Cloudflare /usage API after pre-upload release prune reconciles target bucket via S3 while keeping other buckets.
+            stale_objs: dict[str, int] = {
+                "releases/v0.0.40/old.dmg": int(3.0 * gb),
+                "releases/v0.0.43/a.dmg": int(1.0 * gb),
+                "releases/v0.0.44/a.dmg": int(1.0 * gb),
+            }
+            stale_ev: list[str] = []
+
+            def stale_cf(url: str, token: str) -> dict[str, r2_account_budget.JsonData]:
+                if url.endswith("/r2/buckets"):
+                    return {"success": True, "result": {"buckets": [{"name": _BUCKET}, {"name": "other"}]}}
+                if url.endswith(f"/r2/buckets/{_BUCKET}/usage"):
+                    return {"success": True, "result": {"payloadSize": int(5.0 * gb), "metadataSize": 0, "objectCount": 3}}
+                if url.endswith("/r2/buckets/other/usage"):
+                    return {"success": True, "result": {"payloadSize": int(4.5 * gb), "metadataSize": 0, "objectCount": 5}}
+                raise AssertionError(f"unexpected cf url: {url}")
+
+            def stale_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                    pfx = _flag_value(cmd, "--prefix") if "--prefix" in cmd else ""
+                    return _cp(0, json.dumps({"Contents": [{"Key": k, "Size": s} for k, s in stale_objs.items() if k.startswith(pfx)], "IsTruncated": False}))
+                if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
+                    return _cp(0, json.dumps({"tag_name": "v0.0.44"}))
+                if cmd[:3] == ["aws", "s3", "rm"]:
+                    k = cmd[3].removeprefix(f"s3://{_BUCKET}/")
+                    stale_ev.append(f"rm:{k}")
+                    stale_objs.pop(k, None)
+                    return _cp(0)
+                stale_ev.append(f"cp:{cmd[4].removeprefix(f's3://{_BUCKET}/')}")
+                return _cp(0)
+
+            rc_stale = publish_r2_release.publish_r2_release(
+                tag="v0.0.45", bucket=_BUCKET, endpoint_url=_EP, assets_dir=assets, manifest_path=manifest,
+                install_sh=sh, install_ps1=ps1, account_id="acct1", api_token="tok",
+                enforce_account_budget=True, keep_releases=2, runner=stale_runner, api_fetcher=stale_cf,
+            )
+            self.assertEqual((rc_stale, stale_ev[0], stale_ev[-1]), (0, "rm:releases/v0.0.40/old.dmg", "cp:latest.json"))
+
 
 if __name__ == "__main__":
     unittest.main()

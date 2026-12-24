@@ -641,6 +641,87 @@ class SyncR2EnginesTests(unittest.TestCase):
             summary = json.loads(spath.read_text(encoding="utf-8"))
             self.assertIs(summary["verified_uploaded"], False)
 
+    def test_stale_cloudflare_api_usage_reconciles_target_bucket_after_prune_and_prior_delete(self) -> None:
+        now = datetime(2026, 12, 24, 10, 0, 0, tzinfo=timezone.utc)
+        active_payload = b"active-engine"
+        active_asset = _make_asset("a-eng", "llama.tar.gz", active_payload)
+        expired_key = f"engines/blobs/{'b' * 64}/expired.tar.gz"
+
+        # Bucket actually holds 6.0 GB active + 3.5 GB expired; Cloudflare /usage API stays stuck at 9.5 GB + 0.5 GB other.
+        live_objs: dict[str, int] = {
+            str(active_asset["r2_key"]): len(active_payload),
+            expired_key: int(3.5 * GB),
+            "releases/v0.0.72/studio.dmg": int(6.0 * GB),
+        }
+        prev_manifest = {
+            "schema_version": 1, "tier": "tier2", "mirror_base": "https://updates.evolocal.ai",
+            "total_bytes": len(active_payload), "assets": [],
+            "retired": [{"r2_key": expired_key, "sha256": "b" * 64, "bytes": int(3.5 * GB), "retired_at": "2026-12-23T00:00:00Z"}],
+        }
+        uploaded: list[str] = []
+        deleted: list[str] = []
+
+        def stale_cf_fetcher(url: str, token: str) -> dict[str, budget.JsonData]:
+            if url.endswith("/r2/buckets"):
+                return {"success": True, "result": {"buckets": [{"name": BUCKET}, {"name": "other"}]}}
+            if url.endswith(f"/r2/buckets/{BUCKET}/usage"):
+                return {"success": True, "result": {"payloadSize": int(9.5 * GB), "metadataSize": 1000, "objectCount": 188}}
+            if url.endswith("/r2/buckets/other/usage"):
+                return {"success": True, "result": {"payloadSize": int(0.5 * GB), "metadataSize": 500, "objectCount": 10}}
+            raise AssertionError(f"unexpected cf url: {url}")
+
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                prefix = _flag_value(cmd, "--prefix") if "--prefix" in cmd else ""
+                items = [{"Key": k, "Size": s} for k, s in live_objs.items() if k.startswith(prefix)]
+                return _cp(0, json.dumps({"Contents": items, "IsTruncated": False}))
+            if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
+                if cmd[3].endswith("/engines/manifest.json"):
+                    return _cp(0, json.dumps(prev_manifest))
+                return _cp(1, stderr="404 Not Found")
+            if cmd[:3] == ["aws", "s3", "rm"]:
+                key = cmd[3].removeprefix(f"s3://{BUCKET}/")
+                deleted.append(key)
+                live_objs.pop(key, None)
+                return _cp(0)
+            if cmd[:3] == ["aws", "s3", "cp"]:
+                uploaded.append(cmd[4].removeprefix(f"s3://{BUCKET}/"))
+                return _cp(0)
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mpath = Path(tmp) / "manifest.json"
+            vpath = Path(tmp) / "verified.json"
+            spath = Path(tmp) / "summary.json"
+            mpath.write_text(json.dumps(_manifest_doc([active_asset])), encoding="utf-8")
+            vpath.write_text(json.dumps(_verified_doc(tier2_asset=active_asset)), encoding="utf-8")
+
+            # 1) Prune deletes 3.5 GB expired blob; CF API still reports 10.0 GB, S3 reconcile unblocks -> 6.5 GB OK.
+            rc1 = sync_mod.sync_r2_engines(
+                bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath, verified_json=vpath,
+                account_id="acct1", api_token="tok", prune=True, grace_days=0, keep_releases=5,
+                now=now, summary_json=spath, runner=fake_runner, api_fetcher=stale_cf_fetcher,
+            )
+            self.assertEqual(rc1, 0)
+            self.assertEqual(deleted, [expired_key])
+            self.assertEqual(uploaded, ["engines/manifest.json", "engines/verified.json"])
+            s1 = json.loads(spath.read_text(encoding="utf-8"))
+            self.assertEqual(s1["budget"]["source"], budget.SOURCE_CLOUDFLARE_API_RECONCILED)
+            self.assertEqual(s1["status"], budget.STATUS_OK)
+            self.assertEqual(s1["final_account_bytes"], int(6.5 * GB) + len(active_payload) + 1500)
+
+            # 2) Subsequent run while CF API is STILL stuck at 10.0 GB reconciles on initial BLOCKED with zero deletes.
+            uploaded.clear()
+            deleted.clear()
+            rc2 = sync_mod.sync_r2_engines(
+                bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath, verified_json=vpath,
+                account_id="acct1", api_token="tok", prune=True, grace_days=14, keep_releases=5,
+                now=now, summary_json=spath, runner=fake_runner, api_fetcher=stale_cf_fetcher,
+            )
+            self.assertEqual(rc2, 0)
+            self.assertEqual(deleted, [])
+            self.assertEqual(uploaded, ["engines/manifest.json", "engines/verified.json"])
+
 
 if __name__ == "__main__":
     unittest.main()

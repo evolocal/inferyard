@@ -18,6 +18,7 @@ BYTES_PER_GB = 1_000_000_000
 DEFAULT_SOFT_LIMIT_GB, DEFAULT_HARD_LIMIT_GB, DEFAULT_KEEP_RELEASES = 7.5, 9.0, 5
 STATUS_OK, STATUS_WARN, STATUS_BLOCKED = "OK", "WARN", "BLOCKED"
 SOURCE_CLOUDFLARE_API, SOURCE_S3_LIST_BUCKETS = "cloudflare_api", "s3_list_buckets"
+SOURCE_CLOUDFLARE_API_RECONCILED = "cloudflare_api+s3_bucket_reconcile"
 CLOUDFLARE_API_BASE, _USER_AGENT = "https://api.cloudflare.com/client/v4", "inferyard-r2-budget"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -236,6 +237,51 @@ def measure_account_usage(
         failures.append("s3_list_buckets: endpoint_url / R2_ENDPOINT_URL is required")
     raise AccountBudgetError("Fail-closed account-wide R2 budget audit failed (refusing single-bucket fallback): " + "; ".join(failures))
 
+def reconcile_bucket_usage(
+    usage: AccountUsage, bucket: str, endpoint_url: str, *, runner: Runner = _default_runner
+) -> AccountUsage:
+    """Replace target bucket payload/count with strongly-consistent S3 listing when usage came from Cloudflare API."""
+    if usage.source != SOURCE_CLOUDFLARE_API:
+        return usage
+    clean_bucket, clean_ep = validate_bucket(bucket), validate_endpoint_url(endpoint_url)
+    objs = list_bucket_objects(clean_bucket, clean_ep, runner=runner)
+    live_payload, live_count = sum(o.size for o in objs), len(objs)
+    updated: list[BucketUsage] = []
+    matched = False
+    for b in usage.buckets:
+        if b.name == clean_bucket:
+            updated.append(BucketUsage(b.name, live_payload, b.metadata_bytes, live_count, b.upload_count))
+            matched = True
+        else:
+            updated.append(b)
+    if not matched:
+        updated.append(BucketUsage(clean_bucket, live_payload, 0, live_count, 0))
+        updated.sort(key=lambda item: item.name)
+    return AccountUsage(tuple(updated), sum(b.total_bytes for b in updated), SOURCE_CLOUDFLARE_API_RECONCILED)
+
+def measure_and_evaluate_budget(
+    *, bucket: str, endpoint_url: str, net_delta_bytes: int = 0,
+    account_id: str | None = None, api_token: str | None = None,
+    soft_limit_gb: float = DEFAULT_SOFT_LIMIT_GB, hard_limit_gb: float = DEFAULT_HARD_LIMIT_GB,
+    reconcile_on_blocked: bool = True, force_reconcile: bool = False,
+    runner: Runner = _default_runner, api_fetcher: ApiFetcher = _default_cf_api_fetcher,
+) -> tuple[AccountUsage, BudgetVerdict]:
+    """Measure account usage, reconciling target bucket via S3 when Cloudflare API usage metrics lag."""
+    usage = measure_account_usage(
+        account_id=account_id, endpoint_url=endpoint_url, api_token=api_token, runner=runner, api_fetcher=api_fetcher,
+    )
+    if force_reconcile and usage.source == SOURCE_CLOUDFLARE_API:
+        usage = reconcile_bucket_usage(usage, bucket, endpoint_url, runner=runner)
+    verdict = evaluate_budget(
+        usage, net_delta_bytes=net_delta_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+    )
+    if reconcile_on_blocked and not force_reconcile and verdict.status == STATUS_BLOCKED and usage.source == SOURCE_CLOUDFLARE_API:
+        usage = reconcile_bucket_usage(usage, bucket, endpoint_url, runner=runner)
+        verdict = evaluate_budget(
+            usage, net_delta_bytes=net_delta_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+        )
+    return usage, verdict
+
 def evaluate_budget(
     usage: AccountUsage, *, net_delta_bytes: int = 0,
     soft_limit_gb: float = DEFAULT_SOFT_LIMIT_GB, hard_limit_gb: float = DEFAULT_HARD_LIMIT_GB,
@@ -361,11 +407,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
     try:
+        ep = (args.endpoint_url or os.environ.get("R2_ENDPOINT_URL", "")).strip()
         if args.prune_releases_bucket:
-            ep = (args.endpoint_url or os.environ.get("R2_ENDPOINT_URL", "")).strip()
             plan, freed = prune_old_releases(args.prune_releases_bucket, ep, keep_releases=args.keep_releases, keep_tags=args.keep_tag, dry_run=args.dry_run)
             print(f"Release prune ({plan.bucket}): kept={list(plan.kept_tags)}, pruned={list(plan.pruned_tags)}, freed={format_gb(freed)}")
-        verdict = evaluate_budget(measure_account_usage(account_id=args.account_id, endpoint_url=args.endpoint_url), net_delta_bytes=args.delta_bytes, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb)
+            _, verdict = measure_and_evaluate_budget(
+                bucket=args.prune_releases_bucket, endpoint_url=ep, net_delta_bytes=args.delta_bytes,
+                account_id=args.account_id, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb,
+                force_reconcile=not args.dry_run,
+            )
+        else:
+            verdict = evaluate_budget(measure_account_usage(account_id=args.account_id, endpoint_url=args.endpoint_url), net_delta_bytes=args.delta_bytes, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb)
     except (AccountBudgetError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

@@ -359,10 +359,11 @@ def sync_r2_engines(
         ).objects_to_delete
 
     upload_bytes = sum(a.bytes for a in missing)
-    usage = budget.measure_account_usage(
-        account_id=account_id, endpoint_url=clean_ep, api_token=api_token, runner=runner, api_fetcher=api_fetcher
+    usage, verdict = budget.measure_and_evaluate_budget(
+        bucket=clean_bucket, endpoint_url=clean_ep, net_delta_bytes=upload_bytes,
+        account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+        runner=runner, api_fetcher=api_fetcher,
     )
-    verdict = budget.evaluate_budget(usage, net_delta_bytes=upload_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb)
 
     pruned_pre_upload, freed_bytes = False, 0
     deleted_orphans: list[str] = []
@@ -372,10 +373,11 @@ def sync_r2_engines(
             clean_bucket, clean_ep, expired_objs, old_release_objs, dry_run=False, runner=runner
         )
         pruned_pre_upload = True
-        usage = budget.measure_account_usage(
-            account_id=account_id, endpoint_url=clean_ep, api_token=api_token, runner=runner, api_fetcher=api_fetcher
+        usage, verdict = budget.measure_and_evaluate_budget(
+            bucket=clean_bucket, endpoint_url=clean_ep, net_delta_bytes=upload_bytes,
+            account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+            force_reconcile=True, runner=runner, api_fetcher=api_fetcher,
         )
-        verdict = budget.evaluate_budget(usage, net_delta_bytes=upload_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb)
 
     published_retired = tuple(active_retired if (prune and not dry_run) else all_retired)
     verified_uploaded = False
