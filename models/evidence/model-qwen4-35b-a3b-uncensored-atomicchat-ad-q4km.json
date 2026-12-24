@@ -7,22 +7,103 @@
         "metal"
       ],
       "bundle_version": "3.1.0",
-      "context_size": 8192,
-      "decode_tps": 53.89,
+      "category_scores": {
+        "classification": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "extraction": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "instruction": {
+          "passed": 19,
+          "total": 20,
+          "pass_rate": 0.95
+        },
+        "math": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        },
+        "qa": {
+          "passed": 19,
+          "total": 20,
+          "pass_rate": 0.95
+        },
+        "structured": {
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
+        }
+      },
+      "context_size": 32768,
       "engine": "llama-cpp",
       "hardware_label": "Apple M5 Pro 64GB",
-      "latency_p50_ms": 2628.07,
-      "latency_p95_ms": 42800.7,
-      "measured_at": "2026-12-15T04:04:54.119734+00:00",
-      "output_tps": 50.98,
-      "pass_rate": 1.0,
-      "passed": 120,
-      "peak_mem_bytes": 38959579136,
+      "latency_p50_ms": 1958.08,
+      "latency_p95_ms": 30870.59,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "32768",
+          "--n-gpu-layers",
+          "99",
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Qwen4-35B-A3B-Uncensored",
+          "-md",
+          "--spec-type",
+          "draft-mtp",
+          "--spec-draft-n-max",
+          "2",
+          "-lv",
+          "4"
+        ],
+        "startup_args": [
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Qwen4-35B-A3B-Uncensored",
+          "-md",
+          "--spec-type",
+          "draft-mtp",
+          "--spec-draft-n-max",
+          "2",
+          "-lv",
+          "4"
+        ],
+        "context_size": 32768,
+        "gpu_layers": 99,
+        "tuning": {
+          "source": "inferyard_sweep",
+          "answer_class": "placement",
+          "mode": "thorough",
+          "gain_pct": 31.8,
+          "base_tps": 52.25,
+          "tuned_tps": 68.84,
+          "changed_args": [
+            "--spec-type",
+            "--spec-draft-n-max",
+            "-lv"
+          ]
+        }
+      },
+      "measured_at": "2026-12-17T06:57:37.114183+00:00",
+      "output_tps": 68.84,
+      "pass_rate": 0.9833,
+      "passed": 118,
+      "peak_mem_bytes": 43375673344,
       "reasoning_mode": "on",
       "scorer_version": "phase2.v3",
-      "source_run_id": "20261215T034835Z-dd5ed6dacc8492c9c2e3a5feaea782e9",
-      "speed_metric": "decode_tps",
-      "speed_tps": 53.89,
+      "source_run_id": "20261217T064620Z-2ccef04fa67df9dd4fb3118835e71de9",
+      "speed_metric": "output_tps",
+      "speed_tps": 68.84,
       "suite": "zh-core",
       "total": 120
     },
@@ -54,6 +135,33 @@
       "hardware_label": "Apple M5 Pro 64GB",
       "latency_p50_ms": 36495.43,
       "latency_p95_ms": 90433.42,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "32768",
+          "--n-gpu-layers",
+          "99",
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Qwen4-35B-A3B-Uncensored",
+          "-fa",
+          "on"
+        ],
+        "context_size": 32768,
+        "gpu_layers": 99,
+        "startup_args": [
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Qwen4-35B-A3B-Uncensored",
+          "-fa",
+          "on"
+        ]
+      },
       "measured_at": "2026-12-17T23:39:09.231813+00:00",
       "output_tps": 48.12,
       "pass_rate": 0.5667,
@@ -110,6 +218,31 @@
       "hardware_label": "Apple M5 Pro 64GB",
       "latency_p50_ms": 837.2,
       "latency_p95_ms": 9515.56,
+      "launch_config": {
+        "command": [
+          "splash",
+          "serve",
+          "--model",
+          "<model>",
+          "--max-context",
+          "8192",
+          "--served-model-name",
+          "Qwen4-35B-A3B-Uncensored",
+          "--announce-served-name",
+          "--serve-record",
+          "--kv-format=bf16",
+          "--verify-rows=all"
+        ],
+        "context_size": 8192,
+        "startup_args": [
+          "--served-model-name",
+          "Qwen4-35B-A3B-Uncensored",
+          "--announce-served-name",
+          "--serve-record",
+          "--kv-format=bf16",
+          "--verify-rows=all"
+        ]
+      },
       "measured_at": "2026-12-24T07:36:49.928917+00:00",
       "output_tps": 171.45,
       "pass_rate": 0.9833,

@@ -13,6 +13,35 @@
       "hardware_label": "Apple M5 Pro 64GB",
       "latency_p50_ms": 1703.93,
       "latency_p95_ms": 22616.08,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "32768",
+          "--n-gpu-layers",
+          "99",
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Merged_Bf16",
+          "-fa",
+          "on",
+          "--ple"
+        ],
+        "context_size": 32768,
+        "gpu_layers": 99,
+        "startup_args": [
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Merged_Bf16",
+          "-fa",
+          "on",
+          "--ple"
+        ]
+      },
       "measured_at": "2026-12-16T11:45:33.369323+00:00",
       "output_tps": 63.08,
       "pass_rate": 0.9583,
@@ -54,6 +83,35 @@
       "hardware_label": "Apple M5 Pro 64GB",
       "latency_p50_ms": 17742.41,
       "latency_p95_ms": 42484.19,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "32768",
+          "--n-gpu-layers",
+          "99",
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Merged_Bf16",
+          "-fa",
+          "on",
+          "--ple"
+        ],
+        "startup_args": [
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Merged_Bf16",
+          "-fa",
+          "on",
+          "--ple"
+        ],
+        "context_size": 32768,
+        "gpu_layers": 99
+      },
       "measured_at": "2026-12-16T11:45:33.426865+00:00",
       "output_tps": 56.56,
       "pass_rate": 0.7667,

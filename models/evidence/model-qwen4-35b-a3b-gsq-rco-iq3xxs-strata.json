@@ -54,6 +54,33 @@
       "hardware_label": "Apple M5 Pro 64GB",
       "latency_p50_ms": 30195.45,
       "latency_p95_ms": 83419.82,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "32768",
+          "--n-gpu-layers",
+          "99",
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata",
+          "-fa",
+          "on"
+        ],
+        "startup_args": [
+          "--metrics",
+          "--jinja",
+          "--alias",
+          "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata",
+          "-fa",
+          "on"
+        ],
+        "context_size": 32768,
+        "gpu_layers": 99
+      },
       "measured_at": "2026-12-17T23:39:09.100953+00:00",
       "output_tps": 56.14,
       "pass_rate": 0.8667,
@@ -110,6 +137,31 @@
       "hardware_label": "Apple M5 Pro 64GB",
       "latency_p50_ms": 621.35,
       "latency_p95_ms": 8905.91,
+      "launch_config": {
+        "command": [
+          "splash",
+          "serve",
+          "--model",
+          "<model>",
+          "--max-context",
+          "8192",
+          "--served-model-name",
+          "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata",
+          "--announce-served-name",
+          "--serve-record",
+          "--kv-format=bf16",
+          "--verify-rows=all"
+        ],
+        "context_size": 8192,
+        "startup_args": [
+          "--served-model-name",
+          "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata",
+          "--announce-served-name",
+          "--serve-record",
+          "--kv-format=bf16",
+          "--verify-rows=all"
+        ]
+      },
       "measured_at": "2026-12-24T05:14:16.973397+00:00",
       "output_tps": 191.85,
       "pass_rate": 0.9917,
