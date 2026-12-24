@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	sy "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -172,29 +171,16 @@ func (s *viewState) renderInstalledSourceSelect(models []core.ModelAsset) {
 	}), sy.Width(w), mdlFullW, mdlNoShr).Key("installed-source-select-wrap")
 }
 
-func (s *viewState) renderInstalledModelSourceFooter(isRem bool, m core.ModelAsset) {
-	t := design.TokensOf()
-	g, c, ty := t.Space.Rel, t.Color, t.Type
+func installedModelSourceParts(isRem bool, m core.ModelAsset) (sourceLabel, readonlyLabel string) {
 	if isRem || strings.TrimSpace(m.SourceKind) == "" {
 		d := path.Dir(strings.TrimRight(strings.ReplaceAll(mdlTrim(m.Path), `\`, "/"), "/"))
 		b := path.Base(d)
 		lbl := pick(d != "" && d != "." && d != "/" && b != "" && b != "." && b != "/", trf("models.card.local_badge_dir", "dir", b), tr("models.card.local_file"))
-		var el ui.Element
-		row := rowOf(g.Atomic, mdlDo(func() { mdlIcon(remixicon.HardDrive, 13, c.FgTertiary) }, func() { el = secondaryCaption(lbl).Style(mdlOneLine).TruncateMiddle() }), mdlMin0, mdlFullW, sy.MinHeight(t.Control.SM))
-		tooltipOnParentIfCut(row, el, lbl, cmp.Or(mdlTrim(m.Path), lbl), ty.Caption)
-		return
+		return lbl, ""
 	}
 	lbl := modelSourceDisplayLabel(m)
-	ext := modelIsExternalSource(m)
-	icon := pick(ext, remixicon.Folder, remixicon.HardDrive)
-	var el ui.Element
-	row := rowOf(g.Atomic, mdlDo(
-		func() { mdlIcon(icon, 13, c.FgTertiary) },
-		func() { el = secondaryCaption(lbl).Style(mdlOneLine).TruncateMiddle() },
-		mdlFn(ext && !m.Deletable, func() { tertiaryCaption(tr("models.source.readonly_badge")).Style(noShrink) }),
-	), mdlMin0, mdlFullW, sy.MinHeight(t.Control.SM))
-	tip := cmp.Or(mdlTrim(m.Path), lbl)
-	tooltipOnParentIfCut(row, el, lbl, tip, ty.Caption)
+	ro := pick(modelIsExternalSource(m) && !m.Deletable, tr("models.source.readonly_badge"), "")
+	return lbl, ro
 }
 
 func (s *viewState) suggestedDirsForView() []core.SuggestedModelDir {
