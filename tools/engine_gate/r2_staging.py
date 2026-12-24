@@ -82,7 +82,7 @@ def _resolve_staging_caps(
     budget_measurer: BudgetMeasurer | None,
 ) -> tuple[int, int]:
     if not account_id and budget_measurer is None:
-        return max_file_bytes, max_total_bytes
+        return min(max_file_bytes, DEFAULT_PREFETCH_MAX_BYTES), min(max_total_bytes, DEFAULT_STAGING_TOTAL_MAX_BYTES)
     measurer = budget_measurer or _default_budget_measurer
     try:
         used_bytes, soft_bytes = measurer(bucket, endpoint_url, account_id, soft_limit_gb, hard_limit_gb)

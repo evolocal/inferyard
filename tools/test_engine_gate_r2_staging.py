@@ -289,6 +289,31 @@ class TestR2EphemeralStaging(unittest.TestCase):
         self.assertEqual([it["filename"] for it in items_fallback], ["llama-new-win.zip"])
         self.assertFalse(any("ninfer" in name for name in dl_fallback))
 
+        # Unaudited caller (no account_id and no budget_measurer) cannot bypass conservative 260 MiB / 512 MiB caps.
+        unaudited_dl: list[str] = []
+
+        def fake_unaudited_dl(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+            del url
+            unaudited_dl.append(dest.name)
+            dest.write_bytes(big_bytes if "ninfer" in dest.name else small_bytes)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            items_unaudited = r2_staging.stage_candidates_to_r2(
+                base, cand,
+                platform_prefixes=("windows/",),
+                changed_tracks=["llama-cpp-upstream", "ninfer"],
+                out_manifest=Path(tmp) / "staged.json",
+                bucket="inferyard-updates",
+                endpoint_url="https://acct.r2.cloudflarestorage.com",
+                max_file_bytes=r2_staging.DEFAULT_BUDGETED_FILE_MAX_BYTES,
+                max_total_bytes=r2_staging.DEFAULT_BUDGETED_TOTAL_MAX_BYTES,
+                account_id=None,
+                downloader=fake_unaudited_dl,
+                aws_runner=fake_aws,
+            )
+        self.assertEqual([it["filename"] for it in items_unaudited], ["llama-new-win.zip"])
+        self.assertFalse(any("ninfer" in name for name in unaudited_dl))
+
     def test_cleanup_extra_keys_deletes_valid_source_archive_only(self) -> None:
         src_key = f"engines/staging/{'e' * 64}/repo-source.tar.gz"
         deleted_keys: list[str] = []

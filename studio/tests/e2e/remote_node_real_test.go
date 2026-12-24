@@ -26,6 +26,7 @@ const (
 	bytesPerMiB                  = int64(1024 * 1024)
 	remoteE2EModelURL            = "https://modelscope.cn/EvoLocal/inferyard-tiny-qwen3-GGUF/blob/41f8005b404b6f630cf8b905bd9eee800aff0dbf/inferyard-tiny-qwen3-q4km.gguf"
 	remoteE2EModelFallbackURL    = "https://huggingface.co/evolocal/inferyard-tiny-qwen3-GGUF/blob/00771731a8aecf5918cc079ce861d78cb0856396/inferyard-tiny-qwen3-q4km.gguf"
+	remoteE2EModelSHA256         = "4eaee3fc06768749a72d83339f66361c0f903973f4bd4b1afc20b809c522171e"
 	remoteE2EModelMatchToken     = "inferyard-tiny-qwen3"
 	defaultRemoteMissingVer      = "0.0.99"
 	remoteCleanupTimeout         = 30 * time.Second
@@ -1010,7 +1011,7 @@ func (r *remoteRealRun) downloadModel() string {
 	var lastErr string
 	for idx, cand := range candidates {
 		task, apiErr := r.svc.StartNodeDownload(context.Background(), r.nodeID, core.NodeDownloadStartRequest{
-			Kind: "model", Title: path.Base(cand.url), Format: "gguf", Source: cand.source, SourceURL: cand.url,
+			Kind: "model", Title: path.Base(cand.url), Format: "gguf", Source: cand.source, SourceURL: cand.url, ExpectedSHA256: remoteE2EModelSHA256,
 		})
 		if apiErr != nil {
 			lastErr = fmt.Sprintf("%s start failed: %+v", cand.source, apiErr)
