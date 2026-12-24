@@ -69,12 +69,12 @@ func TestPreflightSplashModelRequiresCachedDefaultDraft(t *testing.T) {
 		{"qwen4exp.context_length", uint32(131072)},
 	}, []string{"token_embd.weight", "per_layer_token_embd.weight"})
 
-	// Missing local snapshot -> clear actionable error with repo/revision.
-	splashDefaultDraftAvailable = func(string, string) bool { return false }
+	// Missing local snapshot -> clear actionable error with repo and reason.
+	splashDefaultDraftAvailable = func(map[string]string) bool { return false }
 	err := preflightSplashModel(context.Background(), model, nil, nil)
 	assertPrepReason(t, err, "splash_draft_snapshot_missing")
 	detail := prepErrDetail(t, err)
-	for _, want := range []string{"incoai/Qwen4-35B-A3B-DFlash2", "c5a9152602aa9af9165e518f1df3aa09688217fe", "--draft-model"} {
+	for _, want := range []string{"incoai/Qwen4-35B-A3B-DFlash2", "RadixArk/Qwen4-35B-A3B-Dflash2", "refs/main", "--draft-model"} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("draft-missing detail %q does not mention %q", detail, want)
 		}
@@ -85,15 +85,14 @@ func TestPreflightSplashModelRequiresCachedDefaultDraft(t *testing.T) {
 		t.Fatalf("explicit --draft-model should pass: %v", err)
 	}
 	// Cached default snapshot passes.
-	splashDefaultDraftAvailable = func(string, string) bool { return true }
+	splashDefaultDraftAvailable = func(map[string]string) bool { return true }
 	if err := preflightSplashModel(context.Background(), model, nil, nil); err != nil {
 		t.Fatalf("cached default draft should pass: %v", err)
 	}
-	// Explicitly online Hub env allows Splash to download the draft itself.
-	splashDefaultDraftAvailable = func(string, string) bool { return false }
-	if err := preflightSplashModel(context.Background(), model, nil, map[string]string{"HF_HUB_OFFLINE": "0"}); err != nil {
-		t.Fatalf("HF_HUB_OFFLINE=0 should allow online draft resolution: %v", err)
-	}
+	// Online Hub env still requires the cached draft: Splash local model-dir preparation asks no Hub.
+	splashDefaultDraftAvailable = func(map[string]string) bool { return false }
+	err = preflightSplashModel(context.Background(), model, nil, map[string]string{"HF_HUB_OFFLINE": "0"})
+	assertPrepReason(t, err, "splash_draft_snapshot_missing")
 }
 
 func TestPrepareServePlanTypedSplashPreflightWiring(t *testing.T) {

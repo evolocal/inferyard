@@ -1616,7 +1616,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 	opts := preparation.ServePrepareOptions{ModelPath: mod.path, ContextSize: int(req.ContextSize), Port: &reservedPort, OutDir: serveDir, Formal: req.Formal, SkipWritePlan: true, InstallationPath: eng.installation, StrataTune: cloneStrataTuneOverlay(req.StrataTuning)}
 	if strings.EqualFold(eng.family, "splash") || strings.EqualFold(eng.engine.Family, "splash") {
 		// Splash preflight needs explicit model flags such as --draft-model before planning.
-		opts.ExtraArgs = slices.Clone(req.ExtraArgs)
+		opts.PreflightExtraArgs = slices.Clone(req.ExtraArgs)
 	}
 	if eng.installation == "" {
 		if runtime.GOOS == "windows" {

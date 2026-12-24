@@ -967,12 +967,8 @@ func TestInspectSplashModelFactsDefaultDraftCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cacheRoot := t.TempDir()
-	origRoots := splashHubCacheRoots
-	splashHubCacheRoots = func() []string { return []string{cacheRoot} }
-	t.Cleanup(func() { splashHubCacheRoots = origRoots })
-
-	planFor := func(extraArgs []string) (SplashModelFacts, AutoTunePlan) {
+	const rev = "c5a9152602aa9af9165e518f1df3aa09688217fe"
+	checkPlan := func(t *testing.T, extraArgs []string, want bool) {
 		t.Helper()
 		facts, err := InspectSplashModelFacts(shard1, extraArgs)
 		if err != nil {
@@ -988,61 +984,94 @@ func TestInspectSplashModelFactsDefaultDraftCache(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PlanSplashTune: %v", err)
 		}
-		return facts, plan
-	}
-	hasArm := func(plan AutoTunePlan, name string) bool {
+		hasArm := false
 		for _, arm := range plan.Try {
-			if arm.Name == name {
-				return true
+			if arm.Name == "verify_rows_all" {
+				hasArm = true
 			}
 		}
-		return false
+		if facts.HasDraftModel != want || hasArm != want {
+			t.Fatalf("draft detection mismatch: HasDraftModel=%t verify_rows_all=%t want=%t facts=%+v", facts.HasDraftModel, hasArm, want, facts)
+		}
 	}
 
-	// (a) No --draft-model and no cache: verify_rows_all must be skipped.
-	facts, plan := planFor(nil)
-	if facts.HasDraftModel || hasArm(plan, "verify_rows_all") {
-		t.Fatalf("expected verify_rows_all skipped without cached draft: facts=%+v plan=%+v", facts, plan)
+	for _, tc := range []struct {
+		name      string
+		setup     func(t *testing.T)
+		extraArgs []string
+		want      bool
+	}{
+		{"normal", func(t *testing.T) {
+			writeTestDraftSnapshot(t, os.Getenv("HF_HUB_CACHE"), SplashDefaultDraftRepo, rev, true)
+		}, nil, true},
+		{"unreferenced", func(t *testing.T) {
+			writeTestDraftSnapshot(t, os.Getenv("HF_HUB_CACHE"), SplashDefaultDraftRepo, rev, false)
+		}, nil, false},
+		{"override", func(t *testing.T) {
+			writeTestDraftSnapshot(t, filepath.Join(os.Getenv("HF_HOME"), "hub"), SplashDefaultDraftRepo, rev, true)
+		}, nil, false},
+		{"former", func(t *testing.T) {
+			writeTestDraftSnapshot(t, os.Getenv("HF_HUB_CACHE"), splashQwen4DraftRepos[1], rev, true)
+		}, nil, true},
+		{"online", func(t *testing.T) {
+			t.Setenv("HF_HUB_OFFLINE", "0")
+		}, nil, false},
+		{"explicit", func(t *testing.T) {}, []string{"--draft-model", "/models/draft.gguf"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateSplashHubEnv(t)
+			tc.setup(t)
+			checkPlan(t, tc.extraArgs, tc.want)
+		})
 	}
+}
 
-	// (b) Only refs/main with no snapshot directory: still skipped.
-	draftRoot := filepath.Join(cacheRoot, "models--incoai--Qwen4-35B-A3B-DFlash2")
-	if err := os.MkdirAll(filepath.Join(draftRoot, "refs"), 0o755); err != nil {
-		t.Fatal(err)
+func isolateSplashHubEnv(t *testing.T) {
+	t.Helper()
+	envRoot := t.TempDir()
+	for _, key := range []string{"HOME", "HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "XDG_CACHE_HOME"} {
+		t.Setenv(key, filepath.Join(envRoot, key))
 	}
-	if err := os.WriteFile(filepath.Join(draftRoot, "refs", "main"), []byte(SplashDefaultDraftRevision), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	facts, plan = planFor(nil)
-	if facts.HasDraftModel || hasArm(plan, "verify_rows_all") {
-		t.Fatalf("expected verify_rows_all skipped with only refs/main: facts=%+v plan=%+v", facts, plan)
-	}
+	t.Setenv("HF_HUB_OFFLINE", "1")
+}
 
-	// (d) Explicit --draft-model enters try even without any cache.
-	facts, plan = planFor([]string{"--draft-model", "/models/draft.gguf"})
-	if !facts.HasDraftModel || !hasArm(plan, "verify_rows_all") {
-		t.Fatalf("expected verify_rows_all with explicit draft: facts=%+v plan=%+v", facts, plan)
+func writeTestDraftSnapshot(t *testing.T, root, repo, rev string, ref bool) {
+	t.Helper()
+	base := filepath.Join(root, "models--"+strings.ReplaceAll(repo, "/", "--"))
+	snap := filepath.Join(base, "snapshots", rev)
+	if err := os.MkdirAll(snap, 0o755); err != nil {
+		t.Fatal(err)
 	}
+	for name, body := range map[string]string{"config.json": `{"model_type":"qwen4"}`, "model.safetensors": "weights"} {
+		if err := os.WriteFile(filepath.Join(snap, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ref {
+		if err := os.MkdirAll(filepath.Join(base, "refs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(base, "refs", "main"), []byte(rev), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
-	// (c) Complete snapshot (config.json + model.safetensors) enters try without explicit flag.
-	snapDir := filepath.Join(draftRoot, "snapshots", SplashDefaultDraftRevision)
-	if err := os.MkdirAll(snapDir, 0o755); err != nil {
-		t.Fatal(err)
+func TestSplashDefaultDraftAvailableInstallationEnv(t *testing.T) {
+	isolateSplashHubEnv(t)
+	installRoot := filepath.Join(t.TempDir(), "installed-hub")
+	writeTestDraftSnapshot(t, installRoot, SplashDefaultDraftRepo, "c5a9152602aa9af9165e518f1df3aa09688217fe", true)
+	if SplashDefaultDraftAvailable(nil) {
+		t.Fatal("process env cache root is empty; installation env should be required")
 	}
-	if err := os.WriteFile(filepath.Join(snapDir, "config.json"), []byte(`{"model_type":"qwen4"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(snapDir, "model.safetensors"), []byte("weights"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	facts, plan = planFor(nil)
-	if !facts.HasDraftModel || !hasArm(plan, "verify_rows_all") {
-		t.Fatalf("expected verify_rows_all with cached draft snapshot: facts=%+v plan=%+v", facts, plan)
+	if !SplashDefaultDraftAvailable(map[string]string{"HF_HUB_CACHE": installRoot}) {
+		t.Fatal("installation env HF_HUB_CACHE snapshot should be detected")
 	}
 }
 
 func TestSplashNamedTraitsDoNotClaimMissingPLEAndPlanRejects(t *testing.T) {
 	withFakeSplashHardware(t, 5, 64*1024*1024*1024)
+	isolateSplashHubEnv(t)
 	tmp := t.TempDir()
 	model := filepath.Join(tmp, "Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF-Q4_K_M.gguf")
 	raw := buildTestGGUFWithTensors(t, []testGGUFKV{

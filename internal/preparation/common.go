@@ -47,6 +47,7 @@ type ServePrepareOptions struct {
 	Port                                                                                  *int
 	Formal, SkipWritePlan                                                                 bool
 	ExtraArgs                                                                             []string
+	PreflightExtraArgs                                                                    []string
 	StrataTune                                                                            *tuning.StrataTuneOverlay
 	DarwinNoMetal                                                                         *bool
 	GPUProbe                                                                              func(ctx context.Context, system string) map[string]any

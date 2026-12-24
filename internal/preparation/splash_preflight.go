@@ -3,7 +3,6 @@ package preparation
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -58,12 +57,12 @@ func preflightSplashModel(ctx context.Context, modelPath string, extraArgs []str
 			"detail": fmt.Sprintf("%s does not embed %s; Splash cannot use a standalone PLE companion GGUF (e.g. Fable5, Qwen4-35B-A3B-Fable-5). Use llama.cpp or Strata instead, or provide an embedded-PLE split GGUF whose last shard carries %s.", splashModelLabel(modelPath), tuning.SplashPLETensorName, tuning.SplashPLETensorName),
 		})
 	}
-	if splashHasExplicitDraftFlag(extraArgs) || splashHubOnlineAllowed(instEnv) {
+	if splashHasExplicitDraftFlag(extraArgs) {
 		return nil
 	}
-	if !splashDefaultDraftAvailable(tuning.SplashDefaultDraftRepo, tuning.SplashDefaultDraftRevision) {
+	if !splashDefaultDraftAvailable(instEnv) {
 		return provisioning.NewPrepError(splashDraftSnapshotMissingReason, 2, map[string]any{
-			"detail": fmt.Sprintf("%s requires the default DFlash2 draft %s@%s, but the local Hugging Face Hub cache has no complete snapshot (models--incoai--Qwen4-35B-A3B-DFlash2/snapshots/%s with non-empty config.json and *.safetensors). Download that snapshot first or pass --draft-model.", splashModelLabel(modelPath), tuning.SplashDefaultDraftRepo, tuning.SplashDefaultDraftRevision, tuning.SplashDefaultDraftRevision),
+			"detail": fmt.Sprintf("%s requires Splash's default DFlash2 draft %s (or former RadixArk/Qwen4-35B-A3B-Dflash2), but the effective local Hugging Face Hub cache has no complete refs/main-referenced snapshot (non-empty config.json and *.safetensors). Download that snapshot first or pass --draft-model.", splashModelLabel(modelPath), tuning.SplashDefaultDraftRepo),
 		})
 	}
 	return nil
@@ -82,23 +81,6 @@ func splashHasExplicitDraftFlag(extraArgs []string) bool {
 		if t == "--draft-model" || strings.HasPrefix(t, "--draft-model=") {
 			return true
 		}
-	}
-	return false
-}
-
-// splashHubOnlineAllowed reports whether the effective environment explicitly disables the
-// offline Hub guard, allowing Splash to resolve/download the default draft instead of failing.
-func splashHubOnlineAllowed(instEnv map[string]string) bool {
-	raw := ""
-	if instEnv != nil {
-		raw = strings.TrimSpace(instEnv["HF_HUB_OFFLINE"])
-	}
-	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("HF_HUB_OFFLINE"))
-	}
-	switch strings.ToLower(raw) {
-	case "0", "false", "no", "off":
-		return true
 	}
 	return false
 }

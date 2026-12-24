@@ -32,10 +32,14 @@ const (
 
 	// SplashPLETensorName is the embedded per-layer PLE tensor required by Splash for qwen4exp models.
 	SplashPLETensorName = "per_layer_token_embd.weight"
-	// Splash default speculative-decoding draft for Qwen4-35B-A3B models, resolved from the local HF Hub cache.
-	SplashDefaultDraftRepo     = "incoai/Qwen4-35B-A3B-DFlash2"
-	SplashDefaultDraftRevision = "c5a9152602aa9af9165e518f1df3aa09688217fe"
+	// SplashDefaultDraftRepo is the Qwen4-35B-A3B DFlash2 draft Splash 1.9.1 resolves by default.
+	SplashDefaultDraftRepo = "incoai/Qwen4-35B-A3B-DFlash2"
 )
+
+var splashQwen4DraftRepos = []string{
+	SplashDefaultDraftRepo,
+	"RadixArk/Qwen4-35B-A3B-Dflash2", // Splash 1.9.1 former draft fallback
+}
 
 var (
 	splashForbiddenOverlayFlags = map[string]bool{
@@ -84,9 +88,6 @@ var (
 
 	// detectSplashHostHardware is a test-injectable hook for reading Apple Silicon generation and total RAM.
 	detectSplashHostHardware = defaultDetectSplashHostHardware
-
-	// splashHubCacheRoots is a test-injectable resolver for local Hugging Face Hub cache roots.
-	splashHubCacheRoots = defaultSplashHubCacheRoots
 )
 
 func init() {
@@ -237,7 +238,7 @@ func InspectSplashModelFacts(modelPath string, baseArgs []string) (SplashModelFa
 		}
 	}
 	applySplashNamedModelTraits(&facts)
-	if !facts.HasDraftModel && facts.IsQwen4 && SplashDefaultDraftAvailable(SplashDefaultDraftRepo, SplashDefaultDraftRevision) {
+	if !facts.HasDraftModel && facts.IsQwen4 && SplashDefaultDraftAvailable(nil) {
 		facts.HasDraftModel = true
 	}
 	return facts, nil
@@ -427,38 +428,67 @@ func applySplashNamedModelTraits(facts *SplashModelFacts) {
 	}
 }
 
-func defaultSplashHubCacheRoots() []string {
-	var roots []string
-	add := func(raw string) {
-		clean := filepath.Clean(strings.TrimSpace(raw))
-		if clean == "" || clean == "." {
-			return
+func splashHubEnv(instEnv map[string]string, key string) string {
+	if instEnv != nil {
+		if v := strings.TrimSpace(instEnv[key]); v != "" {
+			return v
 		}
-		for _, existing := range roots {
-			if existing == clean {
-				return
-			}
-		}
-		roots = append(roots, clean)
 	}
-	if v := os.Getenv("HF_HUB_CACHE"); v != "" {
-		add(v)
-	}
-	if v := os.Getenv("HF_HOME"); v != "" {
-		add(filepath.Join(v, "hub"))
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		add(filepath.Join(home, ".cache", "huggingface", "hub"))
-	}
-	return roots
+	return strings.TrimSpace(os.Getenv(key))
 }
 
-func splashDraftSnapshotAvailable(cacheRoot, repo, revision string) bool {
-	cacheRoot, repo, revision = strings.TrimSpace(cacheRoot), strings.TrimSpace(repo), strings.TrimSpace(revision)
-	if cacheRoot == "" || repo == "" || revision == "" {
+func splashExpandHome(v string) string {
+	if v == "~" || strings.HasPrefix(v, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, strings.TrimPrefix(v, "~"))
+		}
+	}
+	return v
+}
+
+// splashHubCacheRoot returns the single effective Hugging Face Hub cache root,
+// matching Splash 1.9.1: installation env > process env > ~/.cache/huggingface/hub.
+func splashHubCacheRoot(instEnv map[string]string) string {
+	for _, key := range []string{"HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"} {
+		if v := splashExpandHome(splashHubEnv(instEnv, key)); v != "" {
+			return filepath.Clean(v)
+		}
+	}
+	if v := splashExpandHome(splashHubEnv(instEnv, "HF_HOME")); v != "" {
+		return filepath.Join(filepath.Clean(v), "hub")
+	}
+	if v := splashExpandHome(splashHubEnv(instEnv, "XDG_CACHE_HOME")); v != "" {
+		return filepath.Join(filepath.Clean(v), "huggingface", "hub")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".cache", "huggingface", "hub")
+	}
+	return ""
+}
+
+func splashHexDigest40(s string) bool {
+	if len(s) != 40 {
 		return false
 	}
-	dir := filepath.Join(cacheRoot, "models--"+strings.ReplaceAll(repo, "/", "--"), "snapshots", revision)
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func splashDraftRepoWhole(root, repo string) bool {
+	base := filepath.Join(root, "models--"+strings.ReplaceAll(repo, "/", "--"))
+	raw, err := os.ReadFile(filepath.Join(base, "refs", "main"))
+	if err != nil {
+		return false
+	}
+	commit := strings.ToLower(strings.TrimSpace(string(raw)))
+	if !splashHexDigest40(commit) {
+		return false
+	}
+	dir := filepath.Join(base, "snapshots", commit)
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return false
 	}
@@ -481,11 +511,17 @@ func splashDraftSnapshotAvailable(cacheRoot, repo, revision string) bool {
 	return false
 }
 
-// SplashDefaultDraftAvailable reports whether the local Hugging Face Hub cache contains a complete
-// snapshot of the given default draft repo at revision. It never performs network access.
-func SplashDefaultDraftAvailable(repo, revision string) bool {
-	for _, root := range splashHubCacheRoots() {
-		if splashDraftSnapshotAvailable(root, repo, revision) {
+// SplashDefaultDraftAvailable reports whether Splash 1.9.1 can resolve its Qwen4-35B-A3B DFlash2
+// draft from the single effective Hub cache: the family draft first, then its former
+// RadixArk draft, both only at the commit referenced by refs/main and only with a whole snapshot
+// (non-empty config.json plus *.safetensors). It never touches the network.
+func SplashDefaultDraftAvailable(instEnv map[string]string) bool {
+	root := splashHubCacheRoot(instEnv)
+	if root == "" {
+		return false
+	}
+	for _, repo := range splashQwen4DraftRepos {
+		if splashDraftRepoWhole(root, repo) {
 			return true
 		}
 	}
@@ -558,10 +594,10 @@ func splashProbePreflight(ctx context.Context, modelPath string, baseExtraArgs [
 	if !hasPLE {
 		return fmt.Errorf("splash preflight: %s lacks embedded %s; Splash cannot load standalone PLE companion GGUFs (e.g. Fable5 / Qwen4-35B-A3B-Fable-5) — use llama.cpp or Strata, or an embedded-PLE split GGUF", filepath.Base(modelPath), SplashPLETensorName)
 	}
-	if hasAnyArgFlag(baseExtraArgs, "--draft-model") || SplashDefaultDraftAvailable(SplashDefaultDraftRepo, SplashDefaultDraftRevision) {
+	if hasAnyArgFlag(baseExtraArgs, "--draft-model") || SplashDefaultDraftAvailable(nil) {
 		return nil
 	}
-	return fmt.Errorf("splash preflight: %s requires the default DFlash2 draft %s@%s, but the local Hugging Face Hub cache has no complete snapshot (models--incoai--Qwen4-35B-A3B-DFlash2/snapshots/%s with config.json and model.safetensors); download that snapshot first or pass --draft-model", filepath.Base(modelPath), SplashDefaultDraftRepo, SplashDefaultDraftRevision, SplashDefaultDraftRevision)
+	return fmt.Errorf("splash preflight: %s requires Splash's default DFlash2 draft %s (or former %s), but the local Hugging Face Hub cache has no complete refs/main-referenced snapshot (non-empty config.json and *.safetensors); download that snapshot first or pass --draft-model", filepath.Base(modelPath), SplashDefaultDraftRepo, splashQwen4DraftRepos[1])
 }
 
 // PlanSplashTune builds a model-aware and goal-aware Splash auto-tune plan without launching Splash.
