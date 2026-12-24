@@ -346,6 +346,30 @@ class R2AccountBudgetTests(unittest.TestCase):
                 runner=lambda cmd: _cp(1, stderr="AccessDenied"),
             )
 
+    def test_measure_and_evaluate_budget_reconciles_stale_low_warn_to_blocked(self) -> None:
+        # Stale Cloudflare /usage reports 8.7 GB (WARN with +0.1 GB delta -> 8.8 GB), while live S3 is 8.95 GB (+0.1 GB -> 9.05 GB BLOCKED).
+        def stale_low_cf(url: str, token: str) -> dict[str, budget.JsonData]:
+            if url.endswith("/r2/buckets"):
+                return {"success": True, "result": {"buckets": [{"name": "evolocal-updates"}, {"name": "other"}]}}
+            if url.endswith("/r2/buckets/evolocal-updates/usage"):
+                return {"success": True, "result": {"payloadSize": 8_200_000_000, "metadataSize": 0, "objectCount": 10}}
+            if url.endswith("/r2/buckets/other/usage"):
+                return {"success": True, "result": {"payloadSize": 500_000_000, "metadataSize": 0, "objectCount": 5}}
+            raise AssertionError(f"unexpected url: {url}")
+
+        usage, verdict = budget.measure_and_evaluate_budget(
+            bucket="evolocal-updates",
+            endpoint_url="https://acct.r2.cloudflarestorage.com",
+            net_delta_bytes=100_000_000,
+            account_id="acct1",
+            api_token="tok",
+            api_fetcher=stale_low_cf,
+            runner=lambda cmd: _cp(0, json.dumps({"Contents": [{"Key": "a.bin", "Size": 8_450_000_000}], "IsTruncated": False})),
+        )
+        self.assertEqual(usage.source, budget.SOURCE_CLOUDFLARE_API_RECONCILED)
+        self.assertEqual(verdict.status, budget.STATUS_BLOCKED)
+        self.assertEqual(verdict.projected_bytes, 9_050_000_000)
+
 
 if __name__ == "__main__":
     unittest.main()

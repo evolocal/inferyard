@@ -185,7 +185,7 @@ def _check_account_budget(
             _, verdict = budget.measure_and_evaluate_budget(
                 bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=upload_bytes,
                 account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
-                force_reconcile=True, runner=runner, api_fetcher=fetcher,
+                runner=runner, api_fetcher=fetcher,
             )
     except (budget.AccountBudgetError, ValueError) as exc:
         print(f"R2 account budget check failed (fail-closed): {exc}", file=sys.stderr)

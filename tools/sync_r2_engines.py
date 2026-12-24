@@ -376,7 +376,7 @@ def sync_r2_engines(
         usage, verdict = budget.measure_and_evaluate_budget(
             bucket=clean_bucket, endpoint_url=clean_ep, net_delta_bytes=upload_bytes,
             account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
-            force_reconcile=True, runner=runner, api_fetcher=api_fetcher,
+            runner=runner, api_fetcher=api_fetcher,
         )
 
     published_retired = tuple(active_retired if (prune and not dry_run) else all_retired)

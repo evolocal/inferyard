@@ -263,23 +263,17 @@ def measure_and_evaluate_budget(
     *, bucket: str, endpoint_url: str, net_delta_bytes: int = 0,
     account_id: str | None = None, api_token: str | None = None,
     soft_limit_gb: float = DEFAULT_SOFT_LIMIT_GB, hard_limit_gb: float = DEFAULT_HARD_LIMIT_GB,
-    reconcile_on_blocked: bool = True, force_reconcile: bool = False,
     runner: Runner = _default_runner, api_fetcher: ApiFetcher = _default_cf_api_fetcher,
 ) -> tuple[AccountUsage, BudgetVerdict]:
-    """Measure account usage, reconciling target bucket via S3 when Cloudflare API usage metrics lag."""
+    """Measure account usage and reconcile target bucket via S3 when usage came from Cloudflare API."""
     usage = measure_account_usage(
         account_id=account_id, endpoint_url=endpoint_url, api_token=api_token, runner=runner, api_fetcher=api_fetcher,
     )
-    if force_reconcile and usage.source == SOURCE_CLOUDFLARE_API:
+    if usage.source == SOURCE_CLOUDFLARE_API:
         usage = reconcile_bucket_usage(usage, bucket, endpoint_url, runner=runner)
     verdict = evaluate_budget(
         usage, net_delta_bytes=net_delta_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
     )
-    if reconcile_on_blocked and not force_reconcile and verdict.status == STATUS_BLOCKED and usage.source == SOURCE_CLOUDFLARE_API:
-        usage = reconcile_bucket_usage(usage, bucket, endpoint_url, runner=runner)
-        verdict = evaluate_budget(
-            usage, net_delta_bytes=net_delta_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
-        )
     return usage, verdict
 
 def evaluate_budget(
@@ -414,7 +408,6 @@ def main(argv: list[str] | None = None) -> int:
             _, verdict = measure_and_evaluate_budget(
                 bucket=args.prune_releases_bucket, endpoint_url=ep, net_delta_bytes=args.delta_bytes,
                 account_id=args.account_id, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb,
-                force_reconcile=not args.dry_run,
             )
         else:
             verdict = evaluate_budget(measure_account_usage(account_id=args.account_id, endpoint_url=args.endpoint_url), net_delta_bytes=args.delta_bytes, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb)
