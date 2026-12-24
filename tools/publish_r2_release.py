@@ -171,11 +171,10 @@ def _check_account_budget(
     fetcher = api_fetcher if api_fetcher is not None else budget._default_cf_api_fetcher
     pruned_pre_upload = False
     try:
-        usage = budget.measure_account_usage(
-            account_id=account_id, endpoint_url=endpoint_url, api_token=api_token, runner=runner, api_fetcher=fetcher,
-        )
-        verdict = budget.evaluate_budget(
-            usage, net_delta_bytes=upload_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+        _, verdict = budget.measure_and_evaluate_budget(
+            bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=upload_bytes,
+            account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+            runner=runner, api_fetcher=fetcher,
         )
         if verdict.status == budget.STATUS_BLOCKED and keep_releases > 0 and not dry_run:
             plan, freed = budget.prune_old_releases(
@@ -183,11 +182,10 @@ def _check_account_budget(
             )
             pruned_pre_upload = True
             print(f"Pre-upload release prune ({plan.bucket}): pruned={list(plan.pruned_tags)}, freed={budget.format_gb(freed)}")
-            usage = budget.measure_account_usage(
-                account_id=account_id, endpoint_url=endpoint_url, api_token=api_token, runner=runner, api_fetcher=fetcher,
-            )
-            verdict = budget.evaluate_budget(
-                usage, net_delta_bytes=upload_bytes, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+            _, verdict = budget.measure_and_evaluate_budget(
+                bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=upload_bytes,
+                account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+                runner=runner, api_fetcher=fetcher,
             )
     except (budget.AccountBudgetError, ValueError) as exc:
         print(f"R2 account budget check failed (fail-closed): {exc}", file=sys.stderr)
