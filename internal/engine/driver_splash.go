@@ -200,12 +200,23 @@ func SanitizeSplashServedModelName(raw string) string {
 	return sanitizeSplashRepoSegment(served)
 }
 
+// SplashServedModelNameArgs builds the --served-model-name flag tokens for alias.
+// A leading '-' would be parsed as an option by Splash's argparse, so those
+// aliases use the attached --served-model-name=<alias> form instead.
+func SplashServedModelNameArgs(alias string) []string {
+	if strings.HasPrefix(alias, "-") {
+		return []string{"--served-model-name=" + alias}
+	}
+	return []string{"--served-model-name", alias}
+}
+
 func (*splashDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 	served := strings.TrimSpace(req.ServedModel)
 	modelID, needAlias := ResolveSplashModelArgs(served)
 	args := []string{"serve", "--model", modelID, "--model-dir", req.ModelPath}
 	if needAlias {
-		args = append(args, "--served-model-name", SanitizeSplashServedModelName(served), "--announce-served-name")
+		args = append(args, SplashServedModelNameArgs(SanitizeSplashServedModelName(served))...)
+		args = append(args, "--announce-served-name")
 	}
 	if req.ContextSize > 0 {
 		args = append(args, "--max-context", strconv.Itoa(req.ContextSize))

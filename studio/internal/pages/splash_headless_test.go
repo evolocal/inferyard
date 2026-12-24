@@ -160,6 +160,38 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 		t.Fatalf("Splash spaced alias command preview %q still contains unsanitized alias", spacedPreview)
 	}
 
+	// Leading URL delimiters sanitize to a leading '-' alias, emitted with the attached flag form.
+	sParams.managedServices = []core.EngineState{{
+		ServiceID:   "svc-splash-leading-delim",
+		State:       "running",
+		ModelName:   qwen4Model.Name,
+		ServedModel: "#Qwen4 35B",
+		EngineName:  splashEng.Name,
+		Family:      "splash",
+		Port:        8003,
+	}}
+	sParams.serviceParams = serviceParamsDrawerState{
+		open:           true,
+		mode:           serviceParamsModeRunning,
+		serviceID:      "svc-splash-leading-delim",
+		engine:         splashEng.Name,
+		model:          qwen4Model.Name,
+		lastLookupKey:  splashEng.Name + "\x00" + qwen4Model.Name,
+		contextPreset:  "8192",
+		customContext:  "8192",
+		portText:       "8003",
+		splashKVFormat: "int8",
+		splashMaxConc:  "4",
+	}
+	leadingPreview := sParams.buildServiceParamsCommandPreview(qwen4Model, true, core.StandaloneStartRequest{ContextSize: 8192, Port: 8003})
+	wantLeading := "/engines/splash-1.9.1/splash serve --model local/Qwen4-35B --model-dir /models/Qwen4-35B-A3B-UD-Q4_K_M.gguf --served-model-name=-Qwen4-35B --announce-served-name --max-context 8192 --host 127.0.0.1 --port 8003"
+	if !strings.Contains(leadingPreview, wantLeading) {
+		t.Fatalf("Splash leading delimiter command preview %q missing %q", leadingPreview, wantLeading)
+	}
+	if strings.Contains(leadingPreview, "--served-model-name -Qwen4-35B") || strings.Contains(leadingPreview, "#Qwen4") {
+		t.Fatalf("Splash leading delimiter command preview %q contains unsafe alias flag", leadingPreview)
+	}
+
 	// 4. Engines/Downloads catalog drawer renders Splash cleanly on compatible M4/macOS 26.4 and warns on M2.
 	sComp := readyState("engines")
 	sComp.device.Snapshot = json.RawMessage(`{"hardware":{"platform":"Darwin","os_version":"26.4","cpu_model":"Apple M4 Pro","apple_silicon":true,"unified_memory":true,"memory_total_bytes":51539607552}}`)
