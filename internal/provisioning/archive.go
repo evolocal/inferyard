@@ -309,9 +309,12 @@ func extractArchive(ctx context.Context, archivePath, outDir, kind string, opts 
 	}
 	defer root.Close()
 	publishDir := rawDir
-	if kind == "zip" {
+	switch kind {
+	case "zip":
 		err = extractZipInto(ctx, archivePath, root, rawDir, opts)
-	} else {
+	case "sevenzip":
+		err = extractSevenZipInto(ctx, archivePath, root, rawDir, opts)
+	default:
 		publishDir, err = extractTarInto(ctx, archivePath, root, rawDir, opts)
 	}
 	if err == nil && opts.postStage != nil {

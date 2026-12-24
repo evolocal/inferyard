@@ -489,8 +489,6 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 					break
 				}
 			}
-		} else if target.family == "ninfer" {
-			dist = "KVMem"
 		}
 		rel, err := m.fetchGitHubRelease(ctx, client, target.key, target.family, dist, repo, len(spec.ReleaseDistributions) == 0)
 		if tag := strings.TrimSpace(rel.Version); err == nil && target.family == "polystrata" && tag != "" && !strings.ContainsAny(tag, "/\\ \t\r\n?#") && tag != "." && tag != ".." {

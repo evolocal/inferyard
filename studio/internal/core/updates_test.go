@@ -463,7 +463,7 @@ func TestVerifiedFeedMinInferYardVersionFilterAndAllEngineMapping(t *testing.T) 
 	// 1) Verify all 7 families & platform variants map with Source="verified_feed".
 	emb := enginecatalog.Embedded()
 	now := time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC)
-	macRem := verifiedCatalogToRemoteReleases(emb, "darwin/arm64", "0.0.69", now)
+	macRem := verifiedCatalogToRemoteReleases(emb, "darwin/arm64", "0.0.73", now)
 	for _, key := range []string{"llama-cpp:ggml-org", "llama-cpp:PrismML", "mlx-lm", "vllm:darwin/arm64:cp312", "vllm:pypi", "omlx:darwin/arm64:cp312", "polystrata", "strata", "ninfer"} {
 		rel, ok := macRem[key]
 		if !ok || rel.Source != verifiedFeedSource || rel.Version == "" {
@@ -480,10 +480,13 @@ func TestVerifiedFeedMinInferYardVersionFilterAndAllEngineMapping(t *testing.T) 
 	if len(macRem["omlx:darwin/arm64:cp312"].WheelURLs) != 1 || macRem["polystrata"].DownloadURL == "" || len(macRem["strata"].Assets) < 3 || len(macRem["ninfer"].Assets) < 4 {
 		t.Fatalf("unexpected omlx/polystrata/strata/ninfer verified mappings")
 	}
-	winRem := verifiedCatalogToRemoteReleases(emb, "windows/amd64", "0.0.69", now)
+	winRem := verifiedCatalogToRemoteReleases(emb, "windows/amd64", "0.0.73", now)
 	_, winPrism := emb.MustTrack("llama-cpp-prism-win")
 	if winRem["llama-cpp:PrismML"].Version != winPrism.Version {
 		t.Fatalf("expected windows prism track %q on windows/amd64, got %+v", winPrism.Version, winRem["llama-cpp:PrismML"])
+	}
+	if oldRem := verifiedCatalogToRemoteReleases(emb, "windows/amd64", "0.0.72", now); hasKey(oldRem, "ninfer") {
+		t.Fatalf("expected ninfer (.7z.001) gated above 0.0.72, got %+v", oldRem["ninfer"])
 	}
 
 	// 2) Release with min_inferyard_version > CurrentAppVersion must be filtered out and never prompted.

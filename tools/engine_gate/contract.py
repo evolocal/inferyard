@@ -91,7 +91,7 @@ class ContractOptions:
 
 
 DEFAULT_HEALTH_TIMEOUT_S = 180.0
-NINFER_HEALTH_TIMEOUT_S = 360.0
+NINFER_HEALTH_TIMEOUT_S = 600.0
 
 
 class _StageFailed(RuntimeError):
