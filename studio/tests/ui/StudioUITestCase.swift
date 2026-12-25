@@ -529,7 +529,9 @@ class StudioUITestCase: XCTestCase {
             guard element.exists else { lastFrame = nil; return false }
             let frame = element.frame
             guard !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite else { lastFrame = nil; return false }
-            if reveal && !element.isHittable { self.revealBeforeClick(element) }
+            let winFrame = self.mainWindow.frame
+            let inWindow = !winFrame.isEmpty && winFrame.intersects(frame)
+            if reveal && (!inWindow || !element.isHittable) { self.revealBeforeClick(element) }
             if !element.isHittable { self.dismissFloatingNotificationsIfPresent() }
             guard element.exists && element.isHittable else { lastFrame = nil; return false }
             let current = element.frame

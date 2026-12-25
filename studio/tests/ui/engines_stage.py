@@ -32,10 +32,10 @@ MLX_BASE_VERSION = "0.31.1"
 MLX_MODEL_URL = "https://modelscope.cn/EvoLocal/inferyard-tiny-qwen3-MLX-4bit/tree/262163480162685ee4a468d7b610c5c9baada1da"
 MLX_MODEL_FALLBACK_URL = "https://huggingface.co/evolocal/inferyard-tiny-qwen3-MLX-4bit/tree/13cd2a1932e1255d341b12e98ac5f963e72d33d2"
 MLX_MODEL_NAME = "tiny-qwen3-mlx"
-VLLM_BASE_VERSION = "0.31.0"
+VLLM_BASE_VERSION = "0.30.0"
 VLLM_BASE_WHEELS: tuple[str, ...] = (
-    "https://github.com/vllm-project/vllm/releases/download/v0.31.0/vllm-0.31.0%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl",
-    "https://github.com/vllm-project/vllm-metal/releases/download/v0.31.0/vllm_metal-0.31.0-cp312-cp312-macosx_15_0_arm64.whl",
+    f"https://github.com/vllm-project/vllm/releases/download/v{VLLM_BASE_VERSION}/vllm-{VLLM_BASE_VERSION}%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl",
+    f"https://github.com/vllm-project/vllm-metal/releases/download/v{VLLM_BASE_VERSION}/vllm_metal-{VLLM_BASE_VERSION}-cp312-cp312-macosx_15_0_arm64.whl",
 )
 HF_MODEL_BASE = "https://modelscope.cn/models/EvoLocal/inferyard-tiny-qwen3/resolve/b2c335ca90addb5e853be84540e6ad6e1e8a3d87"
 HF_MODEL_FALLBACK_BASE = "https://huggingface.co/evolocal/inferyard-tiny-qwen3/resolve/5f345220ad570d036f727c6fe832b6e45908cd36"
@@ -200,14 +200,14 @@ def stage_engines_environment(
         installations.append(str(_init_managed_venv_engine(cli, cli_env, mlx_venv, workspace / "engines/mlx-lm-managed", family="mlx-lm", version=MLX_BASE_VERSION, release_id="mlx-lm-0.31.1", build_id="mlx-lm-darwin-arm64", source_url="https://pypi.org/project/mlx-lm/")))
         clone_tree_cow(mlx_mod, workspace / f"models/{MLX_MODEL_NAME}")
     if "vllm" in engines:
-        vllm_venv = _ensure_cached_venv(cache_dir / "engines/vllm-base", "vllm_metal", VLLM_BASE_WHEELS)
+        vllm_venv = _ensure_cached_venv(cache_dir / f"engines/vllm-base-{VLLM_BASE_VERSION}", "vllm_metal", VLLM_BASE_WHEELS)
         hf_mod = cache_dir / f"models/{HF_MODEL_NAME}"
         if not (hf_mod / "model.safetensors").is_file():
             shutil.rmtree(hf_mod, ignore_errors=True); hf_mod.mkdir(parents=True, exist_ok=True)
             for fn in HF_MODEL_FILES:
                 sha = HF_MODEL_WEIGHTS_SHA256 if fn == "model.safetensors" else ""
                 _download_file(f"{HF_MODEL_BASE}/{fn}", hf_mod / fn, fallback_urls=(f"{HF_MODEL_FALLBACK_BASE}/{fn}",), expected_sha256=sha)
-        installations.append(str(_init_managed_venv_engine(cli, cli_env, vllm_venv, workspace / "engines/vllm-managed", family="vllm", version=f"v{VLLM_BASE_VERSION}", release_id="vllm-metal-v0.31.0", build_id="vllm-darwin-arm64", source_url=VLLM_BASE_WHEELS[0])))
+        installations.append(str(_init_managed_venv_engine(cli, cli_env, vllm_venv, workspace / "engines/vllm-managed", family="vllm", version=f"v{VLLM_BASE_VERSION}", release_id=f"vllm-metal-v{VLLM_BASE_VERSION}", build_id="vllm-darwin-arm64", source_url=VLLM_BASE_WHEELS[0])))
         clone_tree_cow(hf_mod, workspace / f"models/{HF_MODEL_NAME}")
     staged_ps: StagedPolystrata | None = None
     if "polystrata" in engines:

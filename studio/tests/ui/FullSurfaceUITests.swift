@@ -57,7 +57,9 @@ final class FullSurfaceUITests: StudioUITestCase {
             || initialFrame.maxX <= initialViewport.minX || initialFrame.minX >= initialViewport.maxX {
             return
         }
-        if element.isHittable && (initialFrame.minY >= initialViewport.maxY || initialFrame.maxY <= initialViewport.minY) {
+        let winFrame = mainWindow.frame
+        let outsideViewport = initialFrame.minY >= initialViewport.maxY || initialFrame.maxY <= initialViewport.minY
+        if outsideViewport && !winFrame.isEmpty && winFrame.intersects(initialFrame) && element.isHittable {
             return
         }
         for _ in 0..<8 {
