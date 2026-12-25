@@ -553,7 +553,16 @@ func (v *viewState) swpComboSelection() {
 		return swpPickItem{m.Name, modelLabel(m), func() { modelIconBox(v.modelIconHint(m.Name), 22, t.Radius.SM) }, func() { swpBadges(swpBadgeSpec{tag != "", tag, swpSN, badgeOutline}) }}
 	})
 	pickedEng, pickedMdl, eT, mT := 0, 0, tr("sweep.combo.engines"), tr("sweep.combo.models")
-	gridCols(contentColumns(320, 2), rel.Group).Key("sweep-combo-pick-grid").Children(swpDo(func() { pickedEng = swpPick("engines", "eng", eT, remixicon.Server, engItems, cl.engines) }, func() { pickedMdl = swpPick("models", "mdl", mT, remixicon.Box, mdlItems, cl.models) }))
+	pickCols := contentColumns(320, 2)
+	titleW := max(cachedMeasureTextWidth(eT, t.Type.Caption, 700, false), cachedMeasureTextWidth(mT, t.Type.Caption, 700, false))
+	actW := cachedMeasureTextWidth(tr("common.select_all"), t.Type.Caption, 500, false) + cachedMeasureTextWidth(tr("common.clear_selection"), t.Type.Caption, 500, false) + in.ControlCompact*4 + rel.Atomic
+	need1Row := titleW + actW + 14 + rel.Tight*3 + 48 + in.NestedX*2 + 16
+	availCardW := (max(float32(200), estimatedContentWidth()-t.Card.Padding*2) - pick(pickCols > 1, rel.Group, float32(0))) / float32(pickCols)
+	stackHdr, anyMulti := availCardW < need1Row, len(engItems) > 1 || len(mdlItems) > 1
+	gridCols(pickCols, rel.Group).Key("sweep-combo-pick-grid").Children(swpDo(
+		func() { pickedEng = swpPick("engines", "eng", eT, remixicon.Server, engItems, cl.engines, stackHdr, anyMulti) },
+		func() { pickedMdl = swpPick("models", "mdl", mT, remixicon.Box, mdlItems, cl.models, stackHdr, anyMulti) },
+	))
 	thinking, cols, sp := v.effectiveReasoningMode() == core.ReasoningModeOn, contentColumns(220, 3), collapseSpacing{Top: in.NestedX}
 	cL, cPh, sL, pL, pPh := tr("sweep.combo.context"), strconv.FormatInt(core.SweepDefaultComboContext, 10), tr("sweep.speed_floor.label"), tr("sweep.combo.promote_k"), strconv.Itoa(core.SweepDefaultPromoteK)
 	prom := func() { swpMono(pL, pPh, &cl.promoteK) }
@@ -644,7 +653,7 @@ func (v *viewState) swpRenderPlanPreview(combo bool, pickedEng, pickedMdl int) {
 	stBtn := func() { leadingIconButton(bP, remixicon.Play, stL).Disabled(reason != "").OnClick(onSt) }
 	collapseReveal("sweep-start-submit", !showAct && !showConf, rel.Group, swpDo(swpDiv, func() { swpRow("", stBtn, swpWFill, s.Justify(s.End), s.Align(s.Center)) }))
 }
-func swpPick(kind, short, title string, icon func() *ui.SVG, items []swpPickItem, sel map[string]bool) int {
+func swpPick(kind, short, title string, icon func() *ui.SVG, items []swpPickItem, sel map[string]bool, stackHdr, anyMulti bool) int {
 	t, clr, in, rel := swpTok()
 	cardKey, picked := "sweep-combo-"+kind, 0
 	swpEach(items, func(it swpPickItem) { picked += pick(sel[it.name], 1, 0) })
@@ -659,20 +668,37 @@ func swpPick(kind, short, title string, icon func() *ui.SVG, items []swpPickItem
 	hasSearch := len(items) >= selectSearchThreshold
 	panelR := t.Radius.Control
 	rowR := design.ConcentricRadius(panelR, in.ControlY)
+	actions := func() {
+		hShrink(rel.Atomic, func() {
+			inlineButton(design.ButtonGhost, tr("common.select_all")).Disabled(allOn).OnClick(selAll)
+			inlineButton(design.ButtonGhost, tr("common.clear_selection")).Disabled(noneOn).OnClick(clrAll)
+		})
+	}
 	hdr := func() {
-		swpRow(barK, func() {
-			hCenter(rel.Tight, func() {
-				svgGlyph(icon, 14, clr.FgSecondary)
-				swpTxt(title, t.Type.Caption, s.Bold, clr.FgPrimary, false, swp1LMin0)
-				smBadge(cnt, pick(picked > 0, swpSA, swpSN), badgeSoft).Style(s.MinWidth(minW))
-			}).Style(swpGrow0)
-			emitIf(len(items) > 1, func() {
-				hShrink(rel.Atomic, func() {
-					inlineButton(design.ButtonGhost, tr("common.select_all")).Disabled(allOn).OnClick(selAll)
-					inlineButton(design.ButtonGhost, tr("common.clear_selection")).Disabled(noneOn).OnClick(clrAll)
-				})
+		if !stackHdr {
+			swpRow(barK, func() {
+				hCenter(rel.Tight, func() {
+					svgGlyph(icon, 14, clr.FgSecondary)
+					swpTxt(title, t.Type.Caption, s.Bold, clr.FgPrimary, false, swp1LMin0)
+					smBadge(cnt, pick(picked > 0, swpSA, swpSN), badgeSoft).Style(s.MinWidth(minW))
+				}).Style(swpGrow0)
+				emitIf(len(items) > 1, actions)
+			}, fillMin0, s.MinHeight(40), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(in.ControlY, in.NestedX), s.Background(clr.Sunken))
+			return
+		}
+		actRowH := singleLineTextHeight(t.Type.Caption) + in.ControlY*2
+		swpCol(barK, func() {
+			swpRow("", func() {
+				hCenter(rel.Tight, func() {
+					svgGlyph(icon, 14, clr.FgSecondary)
+					swpTxt(title, t.Type.Caption, s.Bold, clr.FgPrimary, false, swp1LMin0)
+				}).Style(swpGrow0)
+				smBadge(cnt, pick(picked > 0, swpSA, swpSN), badgeSoft).Style(s.MinWidth(minW), swpNoShr)
+			}, fillMin0, s.Align(s.Center), s.Gap(rel.Tight))
+			emitIf(anyMulti, func() {
+				swpRow("", func() { emitIf(len(items) > 1, actions) }, fillMin0, s.MinHeight(actRowH), s.Align(s.Center), s.Justify(s.End))
 			})
-		}, fillMin0, s.Height(40), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(0, in.NestedX), s.Background(clr.Sunken))
+		}, fillMin0, s.MinHeight(40), s.Gap(rel.Atomic), s.Padding(in.NestedY, in.NestedX), s.Background(clr.Sunken))
 	}
 	searchBar := func() {
 		emitIf(hasSearch, func() {

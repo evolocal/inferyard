@@ -226,8 +226,39 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		requireNoRole(t, tt, ui.RoleButton, tr("common.scroll_right"))
 		dumpVisualPNG(t, tt, "06_optimize_tuning_depth_zh.png")
 
-		// Verify English locale also fits without horizontal scroll arrow.
+		// Verify English locale Pick Combo titles never truncate to ambiguous "Candidat..." at 960px or 360px,
+		// while preserving exact top/bottom card alignment in 2-column desktop layouts.
 		t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+		for _, tc := range []struct {
+			w          float32
+			twoCol     bool
+			png        string
+		}{
+			{960, true, "16_optimize_combo_en_960.png"},
+			{360, false, "17_optimize_combo_en_360.png"},
+		} {
+			sEnC := seedOpt(false)
+			var viewEnC func()
+			sEnC.shell, viewEnC = sidebar.NewHeadless(sEnC.shellOptions("InferYard Studio"))
+			ttEnC := ui.NewTesterWith(viewEnC, tc.w, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			ttEnC.Frame()
+			advanceSettle(ttEnC, time.Second)
+			for _, key := range []string{"sweep.combo.engines", "sweep.combo.models"} {
+				lbl := tr(key)
+				acc := requireRole(t, ttEnC, ui.RoleText, lbl)
+				t1Must(t, acc.Bounds.W >= 95, "EN %.0fpx %q truncated: got W=%.1f want >= 95", tc.w, lbl, acc.Bounds.W)
+			}
+			if tc.twoCol {
+				eg := requireRole(t, ttEnC, ui.RoleGroup, tr("sweep.combo.engines"))
+				mg := requireRole(t, ttEnC, ui.RoleGroup, tr("sweep.combo.models"))
+				t1Must(t, math.Abs(float64(eg.Bounds.Y-mg.Bounds.Y)) <= 0.5 && math.Abs(float64((eg.Bounds.Y+eg.Bounds.H)-(mg.Bounds.Y+mg.Bounds.H))) <= 0.5,
+					"EN %.0fpx combo cards misaligned: engines=%+v models=%+v", tc.w, eg.Bounds, mg.Bounds)
+			}
+			dumpVisualPNG(t, ttEnC, tc.png)
+			ttEnC.Close()
+		}
+
+		// Verify English locale also fits without horizontal scroll arrow.
 		sEn := seedOpt(false)
 		sEn.sweepState().mode = sweepModeParams
 		var viewEn func()
