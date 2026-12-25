@@ -153,7 +153,7 @@ func clampReportRunIndex(idx *core.ReportIndex, run int) int {
 }
 func (v *viewState) openReport(ref string) { v.openReportAtRun(ref, 0) }
 func (v *viewState) openReportAtRun(ref string, runIndex int) {
-	rptWhen(v.speed != nil, func() { v.speed.opened = nil })
+	rptWhen(v.agentBench != nil, func() { v.agentBench.opened = nil })
 	v.nodes.compareOpen, v.nodes.comparePickerOpen, v.reportReturnSweepID, v.historyDetailPath, v.selected = false, false, "", "", "reports"
 	v.closeOpenedReport()
 	nid, rid, remRef := remoteReportReferenceParts(ref)

@@ -38,6 +38,8 @@ func (*vllmDriver) Capabilities() Capabilities {
 	return Capabilities{
 		DirectoryModel:          true,
 		SupportsLiveQueue:       true,
+		SupportsAgentBench:      true,
+		ReportsCachedTokens:     true,
 		SupportsExtraArgs:       true,
 		SupportsFormalExtraArgs: true,
 		SupportsFormalBenchmark: true,

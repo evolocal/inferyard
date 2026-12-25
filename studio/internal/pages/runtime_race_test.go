@@ -341,12 +341,12 @@ func TestProcessInterferenceExtractDisplayAndClose(t *testing.T) {
 		requireTexts(t, tt, title, "Google Chrome")
 		requireNoTexts(t, tt, "Ollama")
 		s.managedServices = nil
-		for _, mode := range []string{"speed", "sweep"} {
-			s.ensureSpeedWorkspace().selected, s.speed.sweep = mode == "speed", mode == "sweep"
+		for _, mode := range []string{"agent", "sweep"} {
+			s.ensureAgentBenchWorkspace().selected, s.agentBench.sweep = mode == "agent", mode == "sweep"
 			settleFrames(tt)
 			requireTexts(t, tt, title, "Ollama", "Google Chrome")
 		}
-		s.device.Snapshot, s.speed.sweep = t4InterferenceSnapshot(t), false
+		s.device.Snapshot, s.agentBench.sweep = t4InterferenceSnapshot(t), false
 		settleFrames(tt)
 		requireNoTexts(t, tt, title)
 	})

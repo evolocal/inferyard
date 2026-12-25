@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -342,19 +341,6 @@ type inputsDocHeader struct {
 	RunID         string                                       `json:"run_id"`
 	Documents     map[string]struct{ Payload json.RawMessage } `json:"documents"`
 }
-type planDocHeader struct {
-	Version    int    `json:"schema_version"`
-	Hash       string `json:"plan_sha256"`
-	Experiment struct {
-		Profile   *string           `json:"profile"`
-		Workloads []json.RawMessage `json:"workloads"`
-	} `json:"experiment"`
-	Trials []json.RawMessage `json:"trials"`
-}
-
-func (p planDocHeader) isSpeed() bool {
-	return p.Experiment.Profile != nil && *p.Experiment.Profile == "context-speed.v1"
-}
 
 func Index(root string) ResultIndex {
 	var index ResultIndex
@@ -448,88 +434,4 @@ func ReadRun(dir, batch string) (Run, error) {
 		run.State = Sealed
 	}
 	return run, nil
-}
-
-func readContainedPlan(batchDir, boundRoot string) (planDocHeader, bool) {
-	planPath := filepath.Join(batchDir, "frozen-plan", "plan.json")
-	resolved, e1 := filepath.EvalSymlinks(planPath)
-	raw, e2 := ReadRegularJSONObject(planPath)
-	var p planDocHeader
-	return p, firstErr(e1, e2) == nil && fileio.IsWithinRoot(resolved, boundRoot) && json.Unmarshal(raw, &p) == nil
-}
-
-func ContextSpeedBatchPaths(root string) ([]string, error) {
-	paths := []string{}
-	resolvedRoot, err := filepath.EvalSymlinks(filepath.Clean(root))
-	if err != nil {
-		return paths, map[bool]error{false: err}[os.IsNotExist(err)]
-	}
-	resolvedRoot = filepath.Clean(resolvedRoot)
-	err = filepath.WalkDir(resolvedRoot, func(path string, d fs.DirEntry, err error) error {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil || !d.IsDir() {
-			return err
-		}
-		if path != resolvedRoot {
-			if slices.ContainsFunc([]string{"inputs.json", "run.json", "events.jsonl", "events.jsonl.gz"}, func(m string) bool { return fileio.ExistsLstat(filepath.Join(path, m)) }) {
-				return filepath.SkipDir
-			}
-			if rel, rErr := filepath.Rel(resolvedRoot, path); rErr == nil && strings.Count(rel, string(filepath.Separator)) >= 2 && !fileio.ExistsLstat(filepath.Join(path, "batch.json")) {
-				return filepath.SkipDir
-			}
-		}
-		if !fileio.ExistsLstat(filepath.Join(path, "batch.json")) {
-			return nil
-		}
-		p, ok := readContainedPlan(path, resolvedRoot)
-		if !ok || p.isSpeed() || p.Version != 3 || len(p.Hash) != 64 || p.Experiment.Profile != nil || len(p.Experiment.Workloads) == 0 || len(p.Trials) == 0 {
-			paths = append(paths, path)
-		}
-		return filepath.SkipDir
-	})
-	return paths, err
-}
-
-func IsContextSpeedRun(raw []byte) bool {
-	var in inputsDocHeader
-	var p planDocHeader
-	return json.Unmarshal(raw, &in) == nil && json.Unmarshal(in.Documents["plan"].Payload, &p) == nil && p.isSpeed()
-}
-
-func IsContextSpeedBatch(path string) bool {
-	root, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return false
-	}
-	p, ok := readContainedPlan(path, root)
-	return ok && p.isSpeed()
-}
-
-func ContextSpeedRuns(root, planHash string, trials []string) ([]Run, error) {
-	index := Index(root)
-	if index.Error != nil {
-		return nil, index.Error
-	}
-	allowed, seen, selected := make(map[string]bool, len(trials)), map[string]bool{}, []Run{}
-	for _, id := range trials {
-		allowed[id] = true
-	}
-	for _, run := range index.Runs {
-		var in inputsDocHeader
-		var p planDocHeader
-		var id struct {
-			ID    string `json:"run_id"`
-			Trial string `json:"trial_id"`
-			Plan  string `json:"plan_sha256"`
-		}
-		if json.Unmarshal(run.Inputs, &in) != nil || json.Unmarshal(in.Documents["run"].Payload, &id) != nil ||
-			json.Unmarshal(in.Documents["plan"].Payload, &p) != nil || !p.isSpeed() ||
-			id.ID != run.ID || id.Plan != planHash || !allowed[id.Trial] || seen[id.Trial] {
-			return nil, errors.New("context_speed_run_ownership_mismatch")
-		}
-		seen[id.Trial], selected = true, append(selected, run)
-	}
-	return selected, nil
 }

@@ -1,7 +1,6 @@
 package matrix
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -133,25 +132,6 @@ func readTrialEvidenceForTuning(runPath string) (map[string]any, string, []strin
 }
 
 func readBatchEvidenceForTuning(batchDir string) (map[string]any, string, []string, string) {
-	ctx := context.Background()
-	var runs []*analysis.BatchRun
-	if inputs, err := analysis.ReadContextSpeedInputs(ctx, batchDir); err == nil && inputs != nil && len(inputs.Runs) > 0 {
-		runs = inputs.Runs
-		if projected, pErr := analysis.ProjectContextSpeed(ctx, inputs); pErr == nil {
-			if validIDs := validContextSpeedTrialIDs(projected); len(validIDs) > 0 {
-				var filtered []*analysis.BatchRun
-				for _, run := range inputs.Runs {
-					if run != nil && run.Trial != nil && validIDs[asString(run.Trial.Run["trial_id"])] {
-						filtered = append(filtered, run)
-					}
-				}
-				if len(filtered) > 0 {
-					runs = filtered
-				}
-			}
-		}
-	}
-
 	var noiseStatuses []string
 	noiseReasonSet := map[string]struct{}{}
 	var totalMismatch, totalUnverified, totalVerified int64
@@ -190,7 +170,7 @@ func readBatchEvidenceForTuning(batchDir string) (map[string]any, string, []stri
 				if eng := asMap(td.Config["engine"]); eng != nil {
 					observedFamily = strings.TrimSpace(asString(eng["family"]))
 					if observedFamily == "" && asString(eng["adapter"]) == preparation.PrismLlamaServerAdapter {
-						if ids := engine.IDsByCapability(func(c engine.Capabilities) bool { return c.SupportsContextSpeed }); len(ids) > 0 {
+						if ids := engine.IDsByCapability(func(c engine.Capabilities) bool { return c.SupportsMemoryBarKV }); len(ids) > 0 {
 							observedFamily = ids[0]
 						}
 					}
@@ -208,13 +188,7 @@ func readBatchEvidenceForTuning(batchDir string) (map[string]any, string, []stri
 		}
 	}
 
-	if len(runs) > 0 {
-		for _, run := range runs {
-			if run != nil {
-				recordTrial(run.Trial, run.Path)
-			}
-		}
-	} else if entries, err := os.ReadDir(filepath.Join(batchDir, "runs")); err == nil {
+	if entries, err := os.ReadDir(filepath.Join(batchDir, "runs")); err == nil {
 		for _, ent := range entries {
 			if ent.IsDir() {
 				subPath := filepath.Join(batchDir, "runs", ent.Name())

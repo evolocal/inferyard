@@ -923,15 +923,15 @@ func segmentedFieldStableHint[T comparable](name, description string, selected *
 		fieldWithOptionalStableHint(name, description, true, func() { segmentedControl(name, selected, options).Style(s.AlignSelf(s.Start)) })
 	})
 }
-func contextSpeedTierField(selected *int, maxContext *int64) {
+func agentContextTierField(selected *int, maxContext *int64) {
 	limit := int64(0)
 	emitIf(maxContext != nil && *maxContext > 0, func() { limit = *maxContext })
 	opts := []design.NativeSelectOption[int]{
-		{Value: inferyard.ContextSpeed64K, Label: "64K", Disabled: limit > 0 && int64(inferyard.ContextSpeed64K) > limit},
-		{Value: inferyard.ContextSpeed128K, Label: "128K", Disabled: limit > 0 && int64(inferyard.ContextSpeed128K) > limit},
-		{Value: inferyard.ContextSpeed256K, Label: "256K", Disabled: limit > 0 && int64(inferyard.ContextSpeed256K) > limit},
+		{Value: inferyard.AgentInteractionTier128K, Label: "128K", Disabled: limit > 0 && int64(inferyard.AgentInteractionTier128K) > limit},
+		{Value: inferyard.AgentInteractionTier200K, Label: tr("agent_bench.select.tier_200k_default"), Disabled: limit > 0 && int64(inferyard.AgentInteractionTier200K) > limit},
+		{Value: inferyard.AgentInteractionTier256K, Label: "256K", Disabled: limit > 0 && int64(inferyard.AgentInteractionTier256K) > limit},
 	}
-	segmentedFieldStableHint(tr("speed.select.context_tier"), pick(limit > 0 && int64(inferyard.ContextSpeed256K) > limit, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(limit)), ""), selected, opts)
+	segmentedFieldStableHint(tr("agent_bench.select.context_tier"), pick(limit > 0 && int64(inferyard.AgentInteractionTier256K) > limit, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(limit)), ""), selected, opts)
 }
 func multiSelectFilterToolbar(key, label string, query *string, total int, allSelected, noneSelected bool, onSelectAll, onClear func()) {
 	if total <= 1 {

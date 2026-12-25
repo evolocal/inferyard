@@ -1,6 +1,7 @@
 package remotenode
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -25,7 +26,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"inferyard/internal/analysis"
+	"inferyard/internal/agentbench"
 	"inferyard/internal/bundles"
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
@@ -37,6 +38,7 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
 	"inferyard/internal/provisioning"
+	"inferyard/internal/proxy"
 	"inferyard/internal/redaction"
 	rt "inferyard/internal/runtime"
 	"inferyard/internal/supervisor"
@@ -996,7 +998,7 @@ func resolveServiceEndpoint(rec ServiceRecord) string {
 }
 func validServiceID(id string) bool { return id != "." && id != ".." && safeIDPattern.MatchString(id) }
 
-// --- JobManager, FIFO queue, candidate/context-speed runs & live tailer ---
+// --- JobManager, FIFO queue, candidate/agent-bench runs & live tailer ---
 
 type preparedJobItem struct {
 	jobID          string
@@ -1032,7 +1034,8 @@ type JobManager struct {
 	services        *ServiceManager
 	tunnels         *tunnelTracker
 	onEvent         func(remote.ControlV2Frame)
-	execStandardFn  func(ctx context.Context, req preparedCommandRequest, emitter *evidence.LiveEventEmitter) rt.RunResult
+	execStandardFn   func(ctx context.Context, req preparedCommandRequest, emitter *evidence.LiveEventEmitter) rt.RunResult
+	execAgentBenchFn func(ctx context.Context, opts agentbench.RunOptions) (*agentbench.Result, error)
 	assetOpMu       *sync.RWMutex
 	prepareMu, mu   sync.Mutex
 	closed, running bool
@@ -1092,15 +1095,46 @@ func (m *JobManager) Progress(jobID string) (map[string]any, *remote.RPCError) {
 	return rec, nil
 }
 
-func (m *JobManager) SpeedResult(jobID string) (map[string]any, *remote.RPCError) {
+func (m *JobManager) AgentBenchResult(jobID string) (map[string]any, *remote.RPCError) {
 	return catchRPC(func() map[string]any {
 		row, ok := m.getJobRow(jobID)
 		assertRPC(ok, "", "unknown job_id")
-		assertRPC(strings.TrimSpace(row.ContextSpeedResultJSON) != "", "", "context_speed_result_not_ready")
-		doc, err := decodeJSONObject([]byte(row.ContextSpeedResultJSON))
-		assertRPC(err == nil, "operation_failed", "failed to read context_speed_result")
-		return doc
+		assertRPC(strings.TrimSpace(row.AgentBenchResultJSON) != "", "", "agent_bench_result_not_ready")
+		doc, err := decodeJSONObject([]byte(row.AgentBenchResultJSON))
+		assertRPC(err == nil, "operation_failed", "failed to read agent_bench_result")
+		out := map[string]any{"result": doc}
+		runDir := filepath.Join(m.stateDir, jobsDirName, jobID, "results", "agent-bench-run")
+		if turns := readRemoteAgentTurns(runDir); len(turns) > 0 {
+			out["turns"] = turns
+		}
+		return out
 	})
+}
+
+func readRemoteAgentTurns(runDir string) []proxy.TurnRecord {
+	p, err := evidence.LocalFile(runDir, "turns.jsonl")
+	if err != nil {
+		return nil
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []proxy.TurnRecord
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var rec proxy.TurnRecord
+		if json.Unmarshal([]byte(line), &rec) == nil {
+			out = append(out, rec)
+		}
+	}
+	return out
 }
 
 func (m *JobManager) Start(ctx context.Context, params map[string]any) (any, *remote.RPCError) {
@@ -1333,8 +1367,8 @@ func (m *JobManager) executeSingleJob(entry *activeJobEntry) {
 	switch strings.ToLower(trimField(entry.params, "action")) {
 	case "candidate_run":
 		m.runCandidateJob(jobCtx, jobDir, entry.params, rec)
-	case "context_speed":
-		m.runContextSpeedJob(jobCtx, jobDir, entry.params, rec)
+	case "agent_bench":
+		m.runAgentBenchJob(jobCtx, jobDir, entry.params, rec)
 	default:
 		m.runStandardJob(jobCtx, entry, rec)
 	}
@@ -1382,7 +1416,7 @@ func (m *JobManager) reqPrepareJobs(ctx context.Context, params map[string]any) 
 		prepared = append(prepared, preparedJobItem{jobID: jobID, record: rec, params: effParams, req: req})
 		rows = append(rows, remoteJobRow{JobID: jobID, State: state, JobJSON: string(must(json.Marshal(rec)))})
 	}
-	if action == "candidate_run" || action == "context_speed" {
+	if action == "candidate_run" || action == "agent_bench" {
 		extra := map[string]any{"preparation_stage": "preparing", "started_at": nil}
 		var jobID, jobDir string
 		if action == "candidate_run" {
@@ -1395,13 +1429,26 @@ func (m *JobManager) reqPrepareJobs(ctx context.Context, params map[string]any) 
 				"exclusivity": spec.InitialExclusivity, "run_id": nil, "remote_report_id": nil,
 			})
 		} else {
-			spec := mustRPC(validateContextSpeedParams(params))
+			spec := mustRPC(validateAgentBenchParams(params))
 			jobID, jobDir = m.reqAllocateJobDir(jobsRoot, params, reserved)
-			extra["kind"] = "context_speed"
-			extra["context_speed"] = map[string]any{
-				"display_model": spec.ModelName, "display_engine": spec.EngineName, "completed": 0,
-				"model": spec.ModelPath, "engine": spec.EnginePath, "context": spec.ContextSize,
-				"stage": "preparing", "operations": filepath.Join(jobDir, "ops"),
+			runDir := filepath.Join(jobDir, "results", "agent-bench-run")
+			extra["kind"] = "agent_bench"
+			extra["model_name"] = spec.ModelName
+			extra["engine_name"] = spec.EngineName
+			extra["engine_family"] = spec.EngineFamily
+			extra["reasoning_mode"] = spec.ReasoningMode
+			extra["agent_bench"] = map[string]any{
+				"display_model":  spec.ModelName,
+				"display_engine": spec.EngineName,
+				"model":          spec.ModelPath,
+				"engine":         spec.EnginePath,
+				"agent_id":       spec.AgentID,
+				"scenario":       spec.ScenarioID,
+				"context":        spec.ContextTier,
+				"reasoning_mode": spec.ReasoningMode,
+				"repeats":        spec.Repeats,
+				"stage":          "queued",
+				"run_dir":        runDir,
 			}
 		}
 		addItem(jobID, jobDir, "starting", queued, extra, cloneMapShallow(params), nil)
@@ -2179,109 +2226,293 @@ func filePathStem(raw string) string {
 	return base
 }
 
-// --- Context speed execution ---
+// --- Agent Interaction benchmark execution ---
 
-type contextSpeedSpec struct {
-	ModelPath, ModelName, EnginePath, EngineName, RuntimeReceipt string
-	ContextSize                                                  int
+type agentBenchSpec struct {
+	ModelPath, ModelName, EnginePath, EngineName, EngineFamily, Installation, RuntimeReceipt string
+	AgentID, ScenarioID, ReasoningMode                                                       string
+	ContextTier, Repeats                                                                     int
 }
 
-func validateContextSpeedParams(params map[string]any) (contextSpeedSpec, *remote.RPCError) {
-	return catchRPC(func() contextSpeedSpec {
+func validateAgentBenchParams(params map[string]any) (agentBenchSpec, *remote.RPCError) {
+	return catchRPC(func() agentBenchSpec {
 		modelRaw := firstTrimmed(params["model_path"], params["model"])
 		assertRPC(modelRaw != "", "", "model_path is required")
-		engineRaw := firstTrimmed(params["engine_path"], params["engine"], params["runtime_receipt"])
-		assertRPC(stringField(params, "installation") == "" && !(engineRaw != "" && (filepath.Base(engineRaw) == "installation.json" || (isExistingDir(engineRaw) && isPlainRegularFile(filepath.Join(engineRaw, "installation.json"))))), "", "local_engine_context_speed_unsupported")
+		instRaw := trimField(params, "installation")
+		engineRaw := firstTrimmed(params["engine_path"], params["engine"], instRaw, params["runtime_receipt"])
 		assertRPC(engineRaw != "", "", "engine_path is required")
-		ctxPtr := extractOptionalInt(pick[any](params["context_size"] != nil, params["context_size"], params["context"]))
-		assertRPC(ctxPtr != nil && bundles.ContextSpeedCases()[*ctxPtr] != "", "", "context_unsupported")
-		return contextSpeedSpec{
-			ModelPath: modelRaw, ModelName: cmp.Or(trimField(params, "model_name"), filePathStem(modelRaw)),
-			EnginePath: engineRaw, EngineName: cmp.Or(trimField(params, "engine_name"), filepath.Base(engineRaw)),
-			RuntimeReceipt: trimField(params, "runtime_receipt"), ContextSize: *ctxPtr,
+		agentID := strings.ToLower(trimField(params, "agent_id"))
+		assertRPC(agentID != "", "", "agent_id is required")
+		_, drvErr := agentbench.LookupDriver(agentID)
+		assertRPC(drvErr == nil, "", "agent_driver_unsupported")
+
+		ctxPtr := extractOptionalInt(pick[any](params["context_tier"] != nil, params["context_tier"], pick[any](params["context_size"] != nil, params["context_size"], params["context"])))
+		ctxTier := int(agentbench.Tier200K)
+		if ctxPtr != nil {
+			ctxTier = *ctxPtr
+		}
+		assertRPC(agentbench.ValidContextTier(int64(ctxTier)), "", "context_unsupported")
+
+		scenarioRaw := cmp.Or(trimField(params, "scenario"), trimField(params, "scenario_id"), agentbench.DefaultScenarioID)
+		scenarioID, scErr := agentbench.ValidateScenarioID(scenarioRaw)
+		assertRPC(scErr == nil, "", "invalid_scenario")
+
+		reasoningMode := strings.ToLower(cmp.Or(trimField(params, "reasoning_mode"), "off"))
+		assertRPC(reasoningMode == "off" || reasoningMode == "on", "", "invalid_reasoning_mode")
+
+		repeats := 1
+		if repPtr := extractOptionalInt(params["repeats"]); repPtr != nil && *repPtr > 0 {
+			repeats = *repPtr
+		}
+		fam := iyengine.CanonicalID(cmp.Or(trimField(params, "engine_family"), pick(instRaw == "", "llama-cpp", "")))
+		if fam != "" {
+			if caps, ok := iyengine.CapabilitiesOf(fam); ok {
+				assertRPC(caps.SupportsAgentBench, "", "engine_agent_bench_unsupported")
+			}
+		}
+		return agentBenchSpec{
+			ModelPath:      modelRaw,
+			ModelName:      cmp.Or(trimField(params, "model_name"), filePathStem(modelRaw)),
+			EnginePath:     engineRaw,
+			EngineName:     cmp.Or(trimField(params, "engine_name"), filepath.Base(engineRaw)),
+			EngineFamily:   fam,
+			Installation:   instRaw,
+			RuntimeReceipt: trimField(params, "runtime_receipt"),
+			AgentID:        agentID,
+			ScenarioID:     scenarioID,
+			ReasoningMode:  reasoningMode,
+			ContextTier:    ctxTier,
+			Repeats:        repeats,
 		}
 	})
 }
 
-func (m *JobManager) runContextSpeedJob(ctx context.Context, jobDir string, params, record map[string]any) {
-	spec, rpcErr := validateContextSpeedParams(params)
+func (m *JobManager) reqLaunchTempServiceFromPlan(ctx context.Context, st *tempJobState, plan servicePlanResult, port int, modelName, engineName string) jobServiceEndpoint {
+	parsed := parsedServiceStart{serviceID: randomHexID(), requestedPort: port, readyTimeout: defaultReadyTimeout}
+	serviceDir, actualPort, rpcErr := st.svcMgr.reserveServiceSlot(parsed)
+	checkRPCMsg(rpcErr)
+	rec, rpcErr := st.svcMgr.launchPreparedService(parsed, map[string]any{"model_name": modelName, "engine_name": engineName}, serviceDir, actualPort, plan)
+	checkRPCMsg(rpcErr)
+	settledCh := withLockVal(&st.svcMgr.mu, func() <-chan struct{} {
+		if ms := st.svcMgr.managed[rec.ServiceID]; ms != nil {
+			return ms.settled
+		}
+		return nil
+	})
+	abort := func(err error) { _ = cleanupTempService(st.svcMgr, rec.ServiceID, false); check(err) }
+	for {
+		if ctx.Err() != nil || m.isJobCancelRequested(st.jobID) {
+			abort(context.Canceled)
+		}
+		cur, err := st.svcMgr.receipts.GetService(rec.ServiceID)
+		if err != nil {
+			abort(&serviceStartupError{code: "engine_start_failed"})
+		}
+		if cur.Status == "running" {
+			st.tempServiceID = rec.ServiceID
+			return serviceRecordToEndpoint(cur)
+		}
+		if cur.Status != "starting" {
+			tail := strings.Join(cur.LogTail, "\n")
+			abort(&serviceStartupError{code: cmp.Or(strings.TrimSpace(cur.Error), "engine_start_failed"), exitCode: cur.ExitCode, logTail: tail[:min(len(tail), 2048)]})
+		}
+		t := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			abort(context.Canceled)
+		case <-settledCh:
+			t.Stop()
+		case <-t.C:
+		}
+	}
+}
+
+func mapRemoteAgentStage(evStage string) string {
+	switch strings.TrimSpace(evStage) {
+	case "starting_proxy", "calibrating", "materializing_workspace":
+		return "calibrating"
+	case "running_agent":
+		return "running"
+	case "verifying", "sealing", "analyzing":
+		return "verifying"
+	default:
+		return ""
+	}
+}
+
+func (m *JobManager) runAgentBenchJob(ctx context.Context, jobDir string, params, record map[string]any) {
+	spec, rpcErr := validateAgentBenchParams(params)
 	if rpcErr != nil {
 		failJobSetup(m, record, false, errors.New(rpcErr.Message))
 		return
 	}
-	batchDir := filepath.Join(jobDir, "results", "context-speed-batch")
+	runDir := filepath.Join(jobDir, "results", "agent-bench-run")
 	m.runTempServiceJob(ctx, jobDir, record, func(st *tempJobState) error {
 		return catchErr(func() {
-			m.setSpeedStage(st, "preparing", "starting", new(0), map[string]any{"queued": false, "started_at": cmp.Or(stringField(st.record, "started_at"), nowRFC3339())})
-			for _, dir := range []string{filepath.Join(st.opsDir, "candidates"), filepath.Join(st.opsDir, "bound"), filepath.Join(st.opsDir, "plans"), filepath.Dir(batchDir)} {
-				check(os.MkdirAll(dir, 0o700))
-			}
+			m.setAgentBenchStage(st, "preparing", "starting", nil, map[string]any{"queued": false, "started_at": cmp.Or(stringField(st.record, "started_at"), nowRFC3339())})
+			serveDir := filepath.Join(st.opsDir, "serve")
+			check(os.MkdirAll(serveDir, 0o700))
+			check(os.MkdirAll(filepath.Dir(runDir), 0o700))
+
+			m.setAgentBenchStage(st, "starting_service", "starting", nil, nil)
 			port := must(allocateServicePort(map[int]struct{}{}, false))
-			candRes := must(preparation.CreateContextSpeedCandidate(ctx, preparation.ContextSpeedCandidateOptions{
-				EnginePath: spec.EnginePath, RuntimeReceipt: spec.RuntimeReceipt, ModelPath: spec.ModelPath,
-				ContextSize: spec.ContextSize, Port: port, OutDir: filepath.Join(st.opsDir, "candidates", "selected"), ResultsDir: batchDir,
-			}))
-			m.setSpeedStage(st, "binding", "", nil, nil)
-			ep := m.reqLaunchTempServiceFromCandidate(ctx, st, candRes.CandidatePath, "llama-cpp", "prism_llama_server_v1", port, spec.ModelName, spec.EngineName)
+			planParams := map[string]any{
+				"model_path":   spec.ModelPath,
+				"engine_path":  spec.EnginePath,
+				"context_size": spec.ContextTier,
+			}
+			if spec.Installation != "" {
+				planParams["installation"] = spec.Installation
+			}
+			if spec.RuntimeReceipt != "" {
+				planParams["runtime_receipt"] = spec.RuntimeReceipt
+			}
+			if spec.EngineFamily != "" {
+				planParams["engine_family"] = spec.EngineFamily
+			}
+			plan := reqServicePlanDirect(ctx, planParams, parsedServiceStart{readyTimeout: defaultReadyTimeout, extraArgs: []string{}}, serveDir, port)
+			ep := m.reqLaunchTempServiceFromPlan(ctx, st, plan, port, spec.ModelName, spec.EngineName)
 			check(verifyJobServiceIdentity(ep))
-			m.setSpeedStage(st, "planning", "", nil, nil)
-			boundDir, planDir := filepath.Join(st.opsDir, "bound", "selected"), filepath.Join(st.opsDir, "plans", "selected")
-			must(preparation.BindService(ctx, preparation.BindServiceOptions{CandidatePath: candRes.CandidatePath, PID: *ep.ServerPID, Endpoint: ep.URL, OutDir: boundDir}))
-			must(config.WriteContextSpeedPlan(config.ContextSpeedPlanOptions{ConfigPath: filepath.Join(boundDir, "config.toml"), OutDir: planDir}))
-			m.setSpeedStage(st, "measuring", "running", new(0), nil)
-			var doneMu sync.Mutex
-			doneCount := 0
-			emitter := evidence.NewLiveEventEmitter(func(eventType string, payload map[string]any) {
-				if n, ok := jsonNumberInt(payload["completed"]); eventType == "batch_trial_sealed" && ok {
-					if n = min(n, 5); withLockVal(&doneMu, func() bool { old := doneCount; doneCount = max(doneCount, n); return doneCount > old }) {
-						m.setSpeedStage(st, "measuring", "", &n, nil)
-					}
-				}
+
+			st.stopWatch = startExclusivityWatch(ctx, st.record, &st.recordMu, m.tunnels, ep, func() { m.updateTempJob(st, nil) })
+			family := iyengine.CanonicalID(cmp.Or(plan.Family, spec.EngineFamily))
+			caps, _ := iyengine.CapabilitiesOf(family)
+			supportsResp := caps.SupportsNativeResponsesAPI
+			m.setAgentBenchStage(st, "calibrating", "running", nil, nil)
+
+			runFn := m.execAgentBenchFn
+			if runFn == nil {
+				runFn = agentbench.Run
+			}
+			var serverPID int
+			if ep.ServerPID != nil {
+				serverPID = *ep.ServerPID
+			}
+			res, runErr := runFn(ctx, agentbench.RunOptions{
+				RunID:                     st.jobID,
+				RunDir:                    runDir,
+				UpstreamBaseURL:           ep.URL,
+				ServedModel:               cmp.Or(ep.ServedModel, spec.ModelName),
+				ModelDisplayName:          spec.ModelName,
+				EngineAdapter:             cmp.Or(family, plan.Adapter),
+				EngineRelease:             spec.EngineName,
+				AgentID:                   spec.AgentID,
+				ScenarioID:                spec.ScenarioID,
+				ContextTier:               int64(spec.ContextTier),
+				UpstreamSupportsResponses: &supportsResp,
+				ServerPID:                 serverPID,
+				OnProgress: func(ev agentbench.ProgressEvent) {
+					mapped := mapRemoteAgentStage(ev.Stage)
+					m.setAgentBenchStage(st, mapped, "", func(ab map[string]any) {
+						if ev.Turn == nil {
+							return
+						}
+						turn := ev.Turn
+						if prev, _ := jsonNumberInt(ab["current_turn"]); turn.TurnIndex > prev {
+							ab["current_turn"] = turn.TurnIndex
+						}
+						if turn.Role == proxy.TurnRolePrimary {
+							prev, _ := jsonNumberInt(ab["primary_turns"])
+							if turn.PrimaryIndex > prev {
+								ab["primary_turns"] = turn.PrimaryIndex
+							} else {
+								ab["primary_turns"] = prev + 1
+							}
+						}
+						if turn.PromptTokens != nil && *turn.PromptTokens > 0 {
+							ab["current_prompt_tokens"] = *turn.PromptTokens
+							if turn.CachedTokens != nil && *turn.CachedTokens >= 0 {
+								ab["last_cache_hit_rate"] = min(1.0, max(0.0, float64(*turn.CachedTokens)/float64(*turn.PromptTokens)))
+							}
+						}
+						if turn.TTFTMS != nil {
+							ab["last_ttft_ms"] = *turn.TTFTMS
+						}
+						if turn.EngineTimings != nil && turn.EngineTimings.PredictedPerSecond != nil {
+							ab["last_decode_tps"] = *turn.EngineTimings.PredictedPerSecond
+						} else if turn.ClientDecodeTPS != nil {
+							ab["last_decode_tps"] = *turn.ClientDecodeTPS
+						}
+						if turn.ToolCallsCount > 0 {
+							prev, _ := jsonNumberInt(ab["tool_calls_count"])
+							ab["tool_calls_count"] = prev + turn.ToolCallsCount
+						}
+					}, nil)
+				},
 			})
-			emitter.SetWorkerMode(true)
-			res := rt.ExecuteBatchRun(ctx, rt.BatchRunOptions{PlanDir: filepath.Join(planDir, "plan.json"), OutputRoot: batchDir, LiveEvents: emitter})
-			m.setSpeedStage(st, "reading", "", nil, map[string]any{"code": res.ExitCode, "evidence_dir": batchDir, "run_path": batchDir, "result": formatRunResultMap("run", res)})
-			speedExec, _ := analysis.ExecuteContextSpeed(ctx, batchDir)
-			details := speedExec.Details
-			if details != nil && stringField(details, "read_state") == "readable" {
-				if raw, mErr := json.Marshal(details); mErr == nil {
-					_ = execDBWrite(m.dbRef, m.stateDir, true, `UPDATE remote_jobs SET context_speed_result_json = ?, updated_at = ? WHERE job_id = ?;`, string(raw), agentDBNowUTC(), st.jobID)
-				}
-				if samples := extractAnyMapSlice(details["samples"]); len(samples) > 0 {
-					doneCount = len(samples)
+
+			nowTS := nowRFC3339()
+			cancelled := ctx.Err() != nil || m.isJobCancelRequested(st.jobID) || (res != nil && res.Execution != nil && res.Execution.Cancelled)
+			if res != nil && res.ReadState == agentbench.ReadStateReadable {
+				if raw, mErr := json.Marshal(res); mErr == nil {
+					_ = execDBWrite(m.dbRef, m.stateDir, true, `UPDATE remote_jobs SET agent_bench_result_json = ?, updated_at = ? WHERE job_id = ?;`, string(raw), agentDBNowUTC(), st.jobID)
 				}
 			}
-			now, cancelled := nowRFC3339(), res.ExitCode == 130 || ctx.Err() != nil || m.isJobCancelRequested(st.jobID)
-			succeeded := res.ExitCode == 0 && speedExec.ExitCode == 0 && !cancelled
+			succeeded := runErr == nil && res != nil && res.ReadState == agentbench.ReadStateReadable && !cancelled
 			st.cleanupEphemeral(succeeded)
+			extra := map[string]any{"evidence_dir": runDir, "run_path": runDir, "finished_at": nowTS}
+			if res != nil && res.RunID != "" {
+				extra["run_id"] = res.RunID
+			}
 			if cancelled || succeeded {
 				s := pick(cancelled, "cancelled", "done")
-				m.setSpeedStage(st, s, s, &doneCount, map[string]any{"finished_at": now})
+				extra["code"] = pick(cancelled, 130, 0)
+				m.setAgentBenchStage(st, s, s, func(ab map[string]any) {
+					if res != nil && res.Agent != nil && res.Agent.Version != "" {
+						ab["agent_version"] = res.Agent.Version
+					}
+					if res != nil && res.Metrics != nil {
+						ab["primary_turns"] = res.Metrics.PrimaryTurns
+						ab["tool_calls_count"] = res.Metrics.TotalToolCalls
+						if res.Metrics.ActualContextMaxTokens != nil {
+							ab["current_prompt_tokens"] = *res.Metrics.ActualContextMaxTokens
+						}
+						if res.Metrics.CacheHitRate != nil {
+							ab["last_cache_hit_rate"] = *res.Metrics.CacheHitRate
+						}
+						if res.Metrics.WarmTTFTP50MS != nil {
+							ab["last_ttft_ms"] = *res.Metrics.WarmTTFTP50MS
+						}
+						if res.Metrics.DecodeTPSMedian != nil {
+							ab["last_decode_tps"] = *res.Metrics.DecodeTPSMedian
+						}
+					}
+				}, extra)
 				return
 			}
-			errCode := cmp.Or(firstOr(res.Limitations, ""), stringField(subMap(details, "error"), "code"), "context_speed_failed")
-			m.setSpeedStage(st, "failed", "failed", &doneCount, map[string]any{"finished_at": now, "error": jobErrMap(errCode, errCode, []string{errCode})})
+			errMsg := "agent_bench_failed"
+			if runErr != nil {
+				errMsg = sanitizeOrFallback(runErr.Error(), "agent_bench_failed")
+			}
+			extra["code"] = 4
+			extra["error"] = jobErrMap("agent_bench_failed", errMsg, nil)
+			m.setAgentBenchStage(st, "failed", "failed", nil, extra)
 		})
 	}, func(st *tempJobState, cancelled bool, err error) {
 		s, extra := pick(cancelled, "cancelled", "failed"), map[string]any{"code": pick(cancelled, 130, 4), "finished_at": nowRFC3339()}
 		if !cancelled {
 			extra["error"] = formatJobError(err)
 		}
-		m.setSpeedStage(st, s, s, nil, extra)
+		m.setAgentBenchStage(st, s, s, nil, extra)
 	})
 }
 
-func (m *JobManager) setSpeedStage(st *tempJobState, stage, state string, completed *int, extra map[string]any) {
+func (m *JobManager) setAgentBenchStage(st *tempJobState, stage, state string, mutate func(map[string]any), extra map[string]any) {
 	m.updateTempJob(st, func(rec map[string]any) {
-		if existingCS, hasCS := rec["context_speed"].(map[string]any); hasCS || (stage != "cancelled" && stage != "failed") {
-			speedInfo := cloneMapShallow(existingCS)
-			speedInfo["stage"] = stage
-			if completed != nil {
-				speedInfo["completed"] = *completed
+		if existingAB, hasAB := rec["agent_bench"].(map[string]any); hasAB || (stage != "cancelled" && stage != "failed") {
+			abInfo := cloneMapShallow(existingAB)
+			if stage != "" {
+				abInfo["stage"] = stage
 			}
-			rec["context_speed"] = speedInfo
+			if mutate != nil {
+				mutate(abInfo)
+			}
+			rec["agent_bench"] = abInfo
 		}
-		rec["preparation_stage"] = pick(stage == "measuring" || stage == "done", "", stage)
+		if stage != "" {
+			rec["preparation_stage"] = pick(stage == "running" || stage == "done", "", stage)
+		}
 		if state != "" {
 			rec["state"], rec["status"] = state, state
 		}

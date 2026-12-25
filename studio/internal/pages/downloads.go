@@ -1402,7 +1402,7 @@ func (v *viewState) openLocalBenchmarkForTask(t core.DownloadTask, k taskSelecti
 		v.switchToLocalNode()
 		callIf(!v.roundWorkActive() && v.running() == nil, func() {
 			v.clearBenchmark()
-			callIf(v.speed != nil, dlDo(func() { v.speed.current, v.speed.opened, v.speed.selected = nil, nil, false }, func() { v.speed.sweep, v.speed.typeTab, v.speed.typeTabSeen = false, 0, 0 }))
+			callIf(v.agentBench != nil, dlDo(func() { v.agentBench.current, v.agentBench.opened, v.agentBench.selected = nil, nil, false }, func() { v.agentBench.sweep, v.agentBench.typeTab, v.agentBench.typeTabSeen = false, 0, 0 }))
 			v.task.stage, v.focusedRun, v.resumeSource, v.failure = "prepare_candidate", "", nil, nil
 			v.detailMu.Lock()
 			v.requestedDetail = ""

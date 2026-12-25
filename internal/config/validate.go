@@ -11,7 +11,6 @@ import (
 	"unicode"
 
 	"inferyard/internal/engine"
-	"inferyard/internal/evidence"
 )
 
 var (
@@ -358,35 +357,12 @@ func validateLocalConfig(cfg map[string]any) error {
 			{hasBindPath == hasBindSHA, "config.endpoint", "binding path and hash must occur together"},
 		}),
 		validateTuning(eng),
-		validateLocalContextSpeedFields(family, cond, gen),
 		validateEnvMap(eng["environment"]),
 		runChecks([]contractCheck{
 			{cond["model_loaded"] == true, "config.conditions.model_loaded", "formal binding requires a loaded local model"},
 			{intAt(gen, "max_tokens") <= intAt(cond, "context_size"), "config.generation.max_tokens", "exceeds total context size"},
 		}),
 	)
-}
-
-func validateLocalContextSpeedFields(family string, cond, gen map[string]any) error {
-	extraKeys := []string{"top_p", "top_k", "min_p", "presence_penalty", "repeat_penalty", "seed", "seed_support", "stop"}
-	_, hasSlots := cond["slots"]
-	hasExtraGen := slices.ContainsFunc(extraKeys, func(k string) bool { _, ok := gen[k]; return ok })
-	disabledCache := cond["cache_policy"] == "disabled"
-	if !hasSlots && !hasExtraGen && !disabledCache {
-		return nil
-	}
-	if caps, ok := engine.CapabilitiesOf(family); !ok || !caps.SupportsContextSpeed || !caps.UsesLocalContextSpeed {
-		return planContractErr("config.generation", "context-speed sampling fields are only supported for local context-speed engines")
-	}
-	if !disabledCache || !hasSlots || intAt(cond, "slots") != 1 {
-		return planContractErr("config.conditions", "context-speed sampling fields require slots=1 and cache_policy=disabled")
-	}
-	for k, want := range ContextSpeedGeneration() {
-		if got, ok := gen[k]; !ok || !evidence.ValuesEqual(got, want) {
-			return planContractErr("config.generation."+k, "does not match local context-speed recipe")
-		}
-	}
-	return nil
 }
 
 func validateFixedOutput(workload, cfg, bundle map[string]any) error {

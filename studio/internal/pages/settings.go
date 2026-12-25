@@ -928,7 +928,7 @@ func (s *viewState) cleanWorkspaceArtifacts() {
 		s.bumpSettingsEpoch()
 		s.updateView(func() {
 			s.clearBenchmark()
-			s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
+			s.agentBench = &agentBenchWorkspace{context: inferyard.DefaultAgentInteractionTier, agentID: "dima"}
 			s.failure, s.failurePage, s.refreshFailure, s.progress, s.candidate, s.candidateInvalid, s.bindingStale = nil, "", nil, nil, "", false, false
 			s.history, s.historyError, s.tasks, s.reports, s.reportsError = core.RunHistoryResponse{}, nil, nil, nil, nil
 			s.dropLocalUnifiedReports()

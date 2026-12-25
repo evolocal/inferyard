@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"inferyard/internal/analysis"
+	"inferyard/internal/agentbench"
 	"inferyard/internal/catalog"
 	"inferyard/internal/config"
 	"inferyard/internal/engine"
@@ -28,8 +28,15 @@ const (
 	ExitComplete, ExitBlocked, ExitIncomplete, ExitToolError, ExitCancelled            = 0, 2, 3, 4, 130
 	LiveEventRunCreated, LiveEventTrialEvent                                           = "run_created", "trial_event"
 	LiveEventMemorySample, LiveEventBatchTrialSealed                                   = "memory_sample", "batch_trial_sealed"
-	ContextSpeed64K, ContextSpeed128K, ContextSpeed256K                                = 65536, 131072, 262144
-	ContextSpeedBundleID, ContextSpeedSamples                                          = "zh-context-speed", 5
+	AgentInteractionSuiteID                                                            = agentbench.SuiteID
+	AgentInteractionProfileID                                                          = agentbench.ProfileID
+	AgentInteractionResultKind                                                         = agentbench.ResultKind
+	AgentInteractionBundleVersion                                                      = agentbench.BundleVersion
+	AgentInteractionDefaultScenario                                                    = agentbench.DefaultScenarioID
+	AgentInteractionTier128K                                                           = int(agentbench.Tier128K)
+	AgentInteractionTier200K                                                           = int(agentbench.Tier200K)
+	AgentInteractionTier256K                                                           = int(agentbench.Tier256K)
+	DefaultAgentInteractionTier                                                        = AgentInteractionTier200K
 	PolystrataFamily, StrataFamily                                                     = "polystrata", "strata"
 	DefaultBundleCore, DefaultBundlePelican, DefaultBundleOSOps                        = "zh-core", "zh-svg-pelican", "zh-os-ops"
 )
@@ -53,9 +60,15 @@ type (
 	ModelCatalogSpotlightPick  = catalog.SpotlightPick
 	ModelCatalogPendingItem    = catalog.PendingItem
 	ModelCatalogSnapshot       = catalog.RecommendationSnapshot
-	ContextSpeedResult         = analysis.ContextSpeedResult
-	SpeedRunRef                = analysis.SpeedRunRef
-	SpeedColumns               = analysis.SpeedColumns
+	AgentInteractionResult     = agentbench.Result
+	AgentDriverInfo            = agentbench.DriverInfo
+	AgentCommunityMetrics      = agentbench.CommunityAgentMetrics
+	AgentDecodeCurvePoint      = agentbench.DecodeCurvePoint
+	AgentAssertionResult       = agentbench.AssertionResult
+	AgentVerificationResult    = agentbench.VerificationResult
+	AgentTurnsSummary          = agentbench.TurnsSummary
+	AgentResourceSummary       = agentbench.ResourceSummary
+	AgentExecutionSummary      = agentbench.ExecutionSummary
 	EngineCheck                = engines.EngineCheck
 	DetectedEngine             = engines.DetectedEngine
 	EngineDetectResult         = engines.EngineDetectResult
@@ -96,13 +109,14 @@ type (
 )
 
 var (
-	DefaultBundles = []string{DefaultBundleCore}
-	exitStatusMap  = map[int]ExitStatus{ExitComplete: Complete, ExitBlocked: Blocked, ExitIncomplete: Incomplete, ExitToolError: Error, ExitCancelled: Cancelled}
-	bundleAliases  = map[string]string{"zh-core-v3": DefaultBundleCore, "zh-svg-pelican-v1": DefaultBundlePelican, "zh-os-ops-v1": DefaultBundleOSOps}
+	DefaultBundles        = []string{DefaultBundleCore}
+	AgentInteractionTiers = []int{AgentInteractionTier128K, AgentInteractionTier200K, AgentInteractionTier256K}
+	exitStatusMap         = map[int]ExitStatus{ExitComplete: Complete, ExitBlocked: Blocked, ExitIncomplete: Incomplete, ExitToolError: Error, ExitCancelled: Cancelled}
+	bundleAliases         = map[string]string{"zh-core-v3": DefaultBundleCore, "zh-svg-pelican-v1": DefaultBundlePelican, "zh-os-ops-v1": DefaultBundleOSOps, "agent-interaction-v1": AgentInteractionSuiteID}
 )
 
-func ValidContextSpeedContext(c int) bool {
-	return c == ContextSpeed64K || c == ContextSpeed128K || c == ContextSpeed256K
+func ValidAgentContextTier(c int) bool {
+	return agentbench.ValidContextTier(int64(c))
 }
 func MapExitCode(code int) ExitStatus {
 	if s, ok := exitStatusMap[code]; ok {

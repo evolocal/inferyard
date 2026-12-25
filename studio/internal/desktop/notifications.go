@@ -85,8 +85,8 @@ func messageFor(event core.Event) (Message, bool) {
 			return Message{}, false
 		}
 		name := l10n.TR("desktop.notif.run.name_default")
-		if t.Kind == "context_speed" {
-			name = l10n.TR("desktop.notif.run.name_context_speed")
+		if t.Kind == "agent_bench" {
+			name = l10n.TR("desktop.notif.run.name_agent_bench")
 		} else if t.Bundle != nil && strings.TrimSpace(*t.Bundle) != "" {
 			name = l10n.TRf("desktop.notif.run.name_bundle", "bundle", *t.Bundle)
 		}

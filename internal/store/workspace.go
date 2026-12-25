@@ -14,7 +14,7 @@ import (
 
 const (
 	WorkspaceDBFileName      = "workspace.db"
-	WorkspaceSchemaVersion   = 4
+	WorkspaceSchemaVersion   = 5
 	maxDecompressedBlobBytes = 128 << 20
 )
 
@@ -144,7 +144,7 @@ func (w *WorkspaceDB) ClearArtifacts(ctx context.Context) error {
 	tables := []string{
 		"report_runs", "reports", "run_cases", "run_telemetry", "runs", "batches",
 		"exclusivity_records", "sweep_items", "sweeps", "tuning_ledger",
-		"context_speed_tasks", "matrix_trials", "matrix_runs",
+		"agent_bench_tasks", "matrix_trials", "matrix_runs",
 	}
 	if err := w.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		for _, tbl := range tables {
@@ -182,7 +182,7 @@ CREATE INDEX IF NOT EXISTS idx_models_stat ON models(model_path, size_bytes, mti
 CREATE INDEX IF NOT EXISTS idx_models_arch ON models(architecture);
 CREATE TABLE IF NOT EXISTS batches (batch_id TEXT PRIMARY KEY, batch_path TEXT NOT NULL UNIQUE, kind TEXT NOT NULL DEFAULT 'benchmark', plan_sha256 TEXT NOT NULL DEFAULT '', model_name TEXT NOT NULL DEFAULT '', engine_name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, finished_at TEXT NOT NULL DEFAULT '', metadata_json TEXT NOT NULL DEFAULT '{}');
 CREATE INDEX IF NOT EXISTS idx_batches_created_at ON batches(created_at DESC);
-CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL DEFAULT '', run_path TEXT NOT NULL UNIQUE, run_digest TEXT NOT NULL DEFAULT '', bundle_id TEXT NOT NULL DEFAULT '', bundle_version TEXT NOT NULL DEFAULT '', bundle_sha256 TEXT NOT NULL DEFAULT '', model_name TEXT NOT NULL DEFAULT '', model_path TEXT NOT NULL DEFAULT '', served_model TEXT NOT NULL DEFAULT '', engine_name TEXT NOT NULL DEFAULT '', engine_family TEXT NOT NULL DEFAULT '', backend TEXT NOT NULL DEFAULT '', context_size INTEGER NOT NULL DEFAULT 0, reasoning_mode TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'run', relation TEXT NOT NULL DEFAULT '', parent_run_id TEXT NOT NULL DEFAULT '', trial_id TEXT NOT NULL DEFAULT '', plan_sha256 TEXT NOT NULL DEFAULT '', execution_mode TEXT NOT NULL DEFAULT '', diagnostic INTEGER NOT NULL DEFAULT 0, scorer_version TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', completeness TEXT NOT NULL DEFAULT '', stop_reason TEXT NOT NULL DEFAULT '', sealed INTEGER NOT NULL DEFAULT 0, telemetry_indexed INTEGER NOT NULL DEFAULT 0, resumable_by_events INTEGER NOT NULL DEFAULT 0, is_context_speed INTEGER NOT NULL DEFAULT 0, passed_cases INTEGER NOT NULL DEFAULT 0, valid_cases INTEGER NOT NULL DEFAULT 0, total_cases INTEGER NOT NULL DEFAULT 0, pass_rate REAL, decode_tps REAL, output_tps REAL, prefill_tps REAL, latency_p50_ms REAL, latency_p95_ms REAL, peak_memory_bytes INTEGER, peak_gpu_memory_bytes INTEGER, started_at TEXT NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT '', l05_stats_json TEXT NOT NULL DEFAULT '{}', startup_params_json TEXT NOT NULL DEFAULT '{}', env_snapshot_json TEXT NOT NULL DEFAULT '{}', config_snapshot_json TEXT NOT NULL DEFAULT '{}', limitations_json TEXT NOT NULL DEFAULT '[]', category_scores_json TEXT NOT NULL DEFAULT '{}', plan_trials_json TEXT NOT NULL DEFAULT '[]', summary_json TEXT NOT NULL DEFAULT '{}', source_mtime_ns INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL DEFAULT '', run_path TEXT NOT NULL UNIQUE, run_digest TEXT NOT NULL DEFAULT '', bundle_id TEXT NOT NULL DEFAULT '', bundle_version TEXT NOT NULL DEFAULT '', bundle_sha256 TEXT NOT NULL DEFAULT '', model_name TEXT NOT NULL DEFAULT '', model_path TEXT NOT NULL DEFAULT '', served_model TEXT NOT NULL DEFAULT '', engine_name TEXT NOT NULL DEFAULT '', engine_family TEXT NOT NULL DEFAULT '', backend TEXT NOT NULL DEFAULT '', context_size INTEGER NOT NULL DEFAULT 0, reasoning_mode TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'run', relation TEXT NOT NULL DEFAULT '', parent_run_id TEXT NOT NULL DEFAULT '', trial_id TEXT NOT NULL DEFAULT '', plan_sha256 TEXT NOT NULL DEFAULT '', execution_mode TEXT NOT NULL DEFAULT '', diagnostic INTEGER NOT NULL DEFAULT 0, scorer_version TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', completeness TEXT NOT NULL DEFAULT '', stop_reason TEXT NOT NULL DEFAULT '', sealed INTEGER NOT NULL DEFAULT 0, telemetry_indexed INTEGER NOT NULL DEFAULT 0, resumable_by_events INTEGER NOT NULL DEFAULT 0, is_agent_bench INTEGER NOT NULL DEFAULT 0, agent_id TEXT NOT NULL DEFAULT '', agent_metrics_json TEXT NOT NULL DEFAULT '{}', passed_cases INTEGER NOT NULL DEFAULT 0, valid_cases INTEGER NOT NULL DEFAULT 0, total_cases INTEGER NOT NULL DEFAULT 0, pass_rate REAL, decode_tps REAL, output_tps REAL, prefill_tps REAL, latency_p50_ms REAL, latency_p95_ms REAL, peak_memory_bytes INTEGER, peak_gpu_memory_bytes INTEGER, started_at TEXT NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT '', l05_stats_json TEXT NOT NULL DEFAULT '{}', startup_params_json TEXT NOT NULL DEFAULT '{}', env_snapshot_json TEXT NOT NULL DEFAULT '{}', config_snapshot_json TEXT NOT NULL DEFAULT '{}', limitations_json TEXT NOT NULL DEFAULT '[]', category_scores_json TEXT NOT NULL DEFAULT '{}', plan_trials_json TEXT NOT NULL DEFAULT '[]', summary_json TEXT NOT NULL DEFAULT '{}', source_mtime_ns INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_runs_finished_at ON runs(finished_at DESC);
 CREATE INDEX IF NOT EXISTS idx_runs_batch_id ON runs(batch_id);
 CREATE INDEX IF NOT EXISTS idx_runs_model_engine ON runs(model_name, engine_name);
@@ -208,10 +208,10 @@ CREATE INDEX IF NOT EXISTS idx_sweep_items_sweep_status ON sweep_items(sweep_id,
 CREATE TABLE IF NOT EXISTS tuning_ledger (source TEXT NOT NULL, run_id TEXT NOT NULL, variant TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT '', engine TEXT NOT NULL DEFAULT '', family TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', verdict TEXT NOT NULL DEFAULT '', entry_json TEXT NOT NULL, PRIMARY KEY (source, run_id, variant));
 CREATE INDEX IF NOT EXISTS idx_tuning_ledger_run ON tuning_ledger(source, run_id);
 CREATE INDEX IF NOT EXISTS idx_tuning_ledger_model_engine ON tuning_ledger(model, engine);
-CREATE TABLE IF NOT EXISTS context_speed_tasks (task_id TEXT PRIMARY KEY, state TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '', batch_path TEXT NOT NULL DEFAULT '', plan_path TEXT NOT NULL DEFAULT '', plan_sha256 TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, task_json TEXT NOT NULL, result_json TEXT NOT NULL DEFAULT '');
-CREATE INDEX IF NOT EXISTS idx_context_speed_tasks_updated_at ON context_speed_tasks(updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_context_speed_tasks_created_at ON context_speed_tasks(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_context_speed_tasks_batch_path ON context_speed_tasks(batch_path);
+CREATE TABLE IF NOT EXISTS agent_bench_tasks (task_id TEXT PRIMARY KEY, state TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '', agent_id TEXT NOT NULL DEFAULT '', scenario_id TEXT NOT NULL DEFAULT '', context_tier INTEGER NOT NULL DEFAULT 0, run_path TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, task_json TEXT NOT NULL, result_json TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS idx_agent_bench_tasks_updated_at ON agent_bench_tasks(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_bench_tasks_created_at ON agent_bench_tasks(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_bench_tasks_run_path ON agent_bench_tasks(run_path);
 CREATE TABLE IF NOT EXISTS service_owners (service_id TEXT PRIMARY KEY, is_primary INTEGER NOT NULL DEFAULT 0, owner_json TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_service_owners_primary ON service_owners(is_primary);
 `
@@ -226,7 +226,8 @@ var legacyColumnAdditions = map[string][]string{
 		"plan_sha256 TEXT NOT NULL DEFAULT ''", "execution_mode TEXT NOT NULL DEFAULT ''",
 		"diagnostic INTEGER NOT NULL DEFAULT 0", "scorer_version TEXT NOT NULL DEFAULT ''",
 		"bundle_version TEXT NOT NULL DEFAULT ''", "served_model TEXT NOT NULL DEFAULT ''",
-		"resumable_by_events INTEGER NOT NULL DEFAULT 0", "is_context_speed INTEGER NOT NULL DEFAULT 0",
+		"resumable_by_events INTEGER NOT NULL DEFAULT 0", "is_agent_bench INTEGER NOT NULL DEFAULT 0",
+		"agent_id TEXT NOT NULL DEFAULT ''", "agent_metrics_json TEXT NOT NULL DEFAULT '{}'",
 		"l05_stats_json TEXT NOT NULL DEFAULT '{}'", "startup_params_json TEXT NOT NULL DEFAULT '{}'",
 		"env_snapshot_json TEXT NOT NULL DEFAULT '{}'", "config_snapshot_json TEXT NOT NULL DEFAULT '{}'",
 		"limitations_json TEXT NOT NULL DEFAULT '[]'", "category_scores_json TEXT NOT NULL DEFAULT '{}'",
@@ -282,6 +283,7 @@ func migrateWorkspaceDB(ctx context.Context, db *DB) error {
 				}
 			}
 			_, _ = tx.ExecContext(ctx, `DROP TABLE IF EXISTS diagnostics;`)
+			_, _ = tx.ExecContext(ctx, `DROP TABLE IF EXISTS context_speed_tasks;`)
 		}
 		if _, err := tx.ExecContext(ctx, workspaceBaselineDDL); err != nil {
 			return fmt.Errorf("store: apply workspace schema: %w", err)

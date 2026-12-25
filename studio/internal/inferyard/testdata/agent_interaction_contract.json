@@ -1,0 +1,317 @@
+{
+  "cases": [
+    {
+      "name": "readable_complete_200k",
+      "valid": true,
+      "document": {
+        "schema_version": 3,
+        "kind": "agent_interaction_result.v1",
+        "read_state": "readable",
+        "profile": "agent-interaction.v1",
+        "suite": "agent-interaction",
+        "run_id": "agent-dima-20261225T010000Z-a1b2c3d4",
+        "started_at": "2026-12-25T01:00:00Z",
+        "finished_at": "2026-12-25T01:02:15Z",
+        "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sealed": true,
+        "model": {
+          "display_name": "Qwen3.5-35B-A3B-Q4_K_M",
+          "served_model": "qwen3.5-35b-a3b"
+        },
+        "engine": {
+          "adapter": "llama-cpp",
+          "release": "b5120",
+          "base_url": "http://127.0.0.1:48857"
+        },
+        "agent": {
+          "id": "dima",
+          "display_name": "Dima",
+          "version": "0.14.2",
+          "binary_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "protocol_mode": "native_chat",
+          "protocol_modes_observed": [
+            "native_chat"
+          ]
+        },
+        "scenario": {
+          "id": "agent-repo-debug-v1",
+          "version": "1.0.0",
+          "context_tier": 204800,
+          "target_start_tokens": 131072,
+          "target_max_tokens": 196608,
+          "sweet_spot_min_peak_tokens": 155648
+        },
+        "calibration": {
+          "source": "tokenize_endpoint",
+          "sample_bytes": 16384,
+          "sample_tokens": 4120,
+          "bytes_per_token": 3.9767,
+          "driver_base_overhead_bytes": 4096,
+          "seed_prompt_bytes": 518000
+        },
+        "metrics": {
+          "agent_id": "dima",
+          "agent_version": "0.14.2",
+          "protocol_mode": "native_chat",
+          "scenario_id": "agent-repo-debug-v1",
+          "context_tier": 204800,
+          "actual_context_min_tokens": 132100,
+          "actual_context_median_tokens": 158400,
+          "actual_context_max_tokens": 182900,
+          "sweet_spot_reached": true,
+          "cold_prefill_tps": 1185.4,
+          "cold_ttft_s": 111.4,
+          "prefill_source": "engine",
+          "warm_ttft_p50_ms": 420.5,
+          "warm_ttft_p95_ms": 815.2,
+          "incremental_prefill_tps": 980.2,
+          "cache_hit_rate": 0.942,
+          "agent_prefix_stability": 0.985,
+          "decode_tps_median": 54.8,
+          "decode_curve": [
+            {
+              "bucket": "128K-160K",
+              "min_tokens": 131072,
+              "max_tokens": 163840,
+              "turns": 4,
+              "decode_tps_median": 58.2,
+              "warm_ttft_median_ms": 385.0
+            },
+            {
+              "bucket": "160K-200K",
+              "min_tokens": 163840,
+              "max_tokens": 204800,
+              "turns": 4,
+              "decode_tps_median": 51.4,
+              "warm_ttft_median_ms": 468.0
+            }
+          ],
+          "primary_turns": 8,
+          "total_tool_calls": 14,
+          "valid_tool_call_rate": 1.0,
+          "protocol_errors": 0,
+          "compaction_count": 0,
+          "completion_status": "completed",
+          "wall_time_s": 135.2,
+          "model_time_s": 124.8,
+          "agent_overhead_s": 10.4
+        },
+        "turns_summary": {
+          "total_requests": 9,
+          "primary_turns": 8,
+          "auxiliary_turns": 1,
+          "compaction_turns": 0,
+          "http_errors": 0,
+          "total_prompt_tokens": 1265000,
+          "total_cached_tokens": 1118000,
+          "total_completion_tokens": 2140,
+          "total_reasoning_tokens": 410,
+          "decode_tps_p50": 54.8,
+          "decode_tps_p95": 48.9,
+          "decode_tps_min": 47.2,
+          "decode_tps_max": 61.1,
+          "first_answer_ttft_p50_ms": 445.0
+        },
+        "verification": {
+          "passed": true,
+          "passed_count": 3,
+          "total_count": 3,
+          "score": 1.0,
+          "assertions": [
+            {
+              "id": "go-test-pass",
+              "passed": true,
+              "message": "all unit tests pass"
+            },
+            {
+              "id": "diff-nonempty",
+              "passed": true,
+              "message": "workspace patch applied"
+            },
+            {
+              "id": "target-bug-fixed",
+              "passed": true,
+              "message": "regression check verified"
+            }
+          ],
+          "diff_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "diff_bytes": 612
+        },
+        "resources": {
+          "samples_count": 268,
+          "peak_rss_bytes": 24696061952,
+          "peak_vram_bytes": 22548578304,
+          "min_mem_available_bytes": 38654705664
+        },
+        "execution": {
+          "driver_exit_code": 0,
+          "timed_out": false,
+          "cancelled": false,
+          "stop_reason": null,
+          "error_message": null,
+          "session_id": "sess-001"
+        }
+      }
+    },
+    {
+      "name": "readable_nullable_metrics_bridge",
+      "valid": true,
+      "document": {
+        "schema_version": 3,
+        "kind": "agent_interaction_result.v1",
+        "read_state": "readable",
+        "profile": "agent-interaction.v1",
+        "suite": "agent-interaction",
+        "run_id": "agent-codex-20261225T010500Z-deadbeef",
+        "started_at": "2026-12-25T01:05:00Z",
+        "finished_at": "2026-12-25T01:06:00Z",
+        "manifest_sha256": null,
+        "sealed": false,
+        "model": {
+          "display_name": "Qwen3-32B-MLX-4bit",
+          "served_model": "qwen3-32b"
+        },
+        "engine": {
+          "adapter": "mlx-lm",
+          "release": "0.24.0",
+          "base_url": "http://127.0.0.1:48858"
+        },
+        "agent": {
+          "id": "codex",
+          "display_name": "Codex",
+          "version": "0.19.0",
+          "binary_sha256": null,
+          "protocol_mode": "responses_to_chat_bridge",
+          "protocol_modes_observed": [
+            "responses_to_chat_bridge"
+          ]
+        },
+        "scenario": {
+          "id": "agent-repo-debug-v1",
+          "version": "1.0.0",
+          "context_tier": 131072,
+          "target_start_tokens": 98304,
+          "target_max_tokens": 124928,
+          "sweet_spot_min_peak_tokens": 110592
+        },
+        "calibration": {
+          "source": "fallback_heuristic",
+          "sample_bytes": 0,
+          "sample_tokens": null,
+          "bytes_per_token": 4.0,
+          "driver_base_overhead_bytes": 4096,
+          "seed_prompt_bytes": 389120
+        },
+        "metrics": {
+          "agent_id": "codex",
+          "agent_version": "0.19.0",
+          "protocol_mode": "responses_to_chat_bridge",
+          "scenario_id": "agent-repo-debug-v1",
+          "context_tier": 131072,
+          "actual_context_min_tokens": null,
+          "actual_context_median_tokens": null,
+          "actual_context_max_tokens": null,
+          "sweet_spot_reached": false,
+          "cold_prefill_tps": null,
+          "cold_ttft_s": null,
+          "prefill_source": null,
+          "warm_ttft_p50_ms": null,
+          "warm_ttft_p95_ms": null,
+          "incremental_prefill_tps": null,
+          "cache_hit_rate": null,
+          "agent_prefix_stability": null,
+          "decode_tps_median": null,
+          "decode_curve": [],
+          "primary_turns": 0,
+          "total_tool_calls": 0,
+          "valid_tool_call_rate": null,
+          "protocol_errors": 1,
+          "compaction_count": 0,
+          "completion_status": "cancelled",
+          "wall_time_s": 60.0,
+          "model_time_s": null,
+          "agent_overhead_s": null
+        },
+        "turns_summary": {
+          "total_requests": 0,
+          "primary_turns": 0,
+          "auxiliary_turns": 0,
+          "compaction_turns": 0,
+          "http_errors": 0,
+          "total_prompt_tokens": null,
+          "total_cached_tokens": null,
+          "total_completion_tokens": null,
+          "total_reasoning_tokens": null,
+          "decode_tps_p50": null,
+          "decode_tps_p95": null,
+          "decode_tps_min": null,
+          "decode_tps_max": null,
+          "first_answer_ttft_p50_ms": null
+        },
+        "verification": {
+          "passed": false,
+          "passed_count": 0,
+          "total_count": 3,
+          "score": 0.0,
+          "assertions": [],
+          "diff_sha256": null,
+          "diff_bytes": 0
+        },
+        "resources": {
+          "samples_count": 0,
+          "peak_rss_bytes": null,
+          "peak_vram_bytes": null,
+          "min_mem_available_bytes": null
+        },
+        "execution": {
+          "driver_exit_code": 130,
+          "timed_out": false,
+          "cancelled": true,
+          "stop_reason": "user_cancelled",
+          "error_message": null,
+          "session_id": null
+        }
+      }
+    },
+    {
+      "name": "error_branch",
+      "valid": true,
+      "document": {
+        "schema_version": 3,
+        "kind": "agent_interaction_result.v1",
+        "read_state": "error",
+        "error": {
+          "code": "manifest_integrity_mismatch",
+          "source_path": "turns.jsonl"
+        }
+      }
+    },
+    {
+      "name": "reject_unknown_kind",
+      "valid": false,
+      "document": {
+        "schema_version": 3,
+        "kind": "legacy_result.v1",
+        "read_state": "error",
+        "error": {
+          "code": "bad",
+          "source_path": null
+        }
+      }
+    },
+    {
+      "name": "reject_extra_error_field",
+      "valid": false,
+      "document": {
+        "schema_version": 3,
+        "kind": "agent_interaction_result.v1",
+        "read_state": "error",
+        "error": {
+          "code": "bad",
+          "source_path": null
+        },
+        "extra": 1
+      }
+    }
+  ]
+}

@@ -43,8 +43,11 @@ type MatrixTrialRow struct {
 	Status, RunID, UpdatedAt, PayloadJSON string
 }
 
-type ContextSpeedTaskRow struct {
-	TaskID, State, Stage, BatchPath, PlanPath, PlanSHA256, CreatedAt, UpdatedAt, TaskJSON, ResultJSON string
+type AgentBenchTaskRow struct {
+	TaskID, State, Stage, AgentID, ScenarioID string
+	ContextTier                               int64
+	RunPath, CreatedAt, UpdatedAt             string
+	TaskJSON, ResultJSON                      string
 }
 
 type ServiceOwnerRow struct {
@@ -62,9 +65,9 @@ var (
 	upsertItemSQL  = buildUpsertSQL("sweep_items", []string{"sweep_id", "item_index", "round", "status", "run_id", "item_json", "updated_at"}, []string{"sweep_id", "item_index"}, nil, "")
 	upsertMxRunSQL = buildUpsertSQL("matrix_runs", matrixRunCols, []string{"matrix_id"}, map[string]string{"created_at": "matrix_runs.created_at"}, "")
 	upsertMxTrSQL  = buildUpsertSQL("matrix_trials", []string{"matrix_id", "trial_id", "attempt", "status", "run_id", "updated_at", "payload_json"}, []string{"matrix_id", "trial_id", "attempt"}, nil, "")
-	upsertSpeedSQL = buildUpsertSQL("context_speed_tasks",
-		[]string{"task_id", "state", "stage", "batch_path", "plan_path", "plan_sha256", "created_at", "updated_at", "task_json", "result_json"},
-		[]string{"task_id"}, map[string]string{"result_json": "CASE WHEN excluded.result_json <> '' THEN excluded.result_json ELSE context_speed_tasks.result_json END"}, "")
+	upsertAgentSQL = buildUpsertSQL("agent_bench_tasks",
+		[]string{"task_id", "state", "stage", "agent_id", "scenario_id", "context_tier", "run_path", "created_at", "updated_at", "task_json", "result_json"},
+		[]string{"task_id"}, map[string]string{"result_json": "CASE WHEN excluded.result_json <> '' THEN excluded.result_json ELSE agent_bench_tasks.result_json END"}, "")
 	upsertOwnerSQL = buildUpsertSQL("service_owners", []string{"service_id", "is_primary", "owner_json", "updated_at"}, []string{"service_id"}, nil, "")
 )
 
@@ -343,49 +346,49 @@ func (w *WorkspaceDB) ListMatrixTrials(ctx context.Context, matrixID string) ([]
 		}, matrixID)
 }
 
-// --- Context Speed Tasks ---
+// --- Agent Bench Tasks ---
 
-func (w *WorkspaceDB) UpsertContextSpeedTask(ctx context.Context, rec ContextSpeedTaskRow) error {
-	return w.execWrite(ctx, upsertSpeedSQL, rec.TaskID, rec.State, rec.Stage, rec.BatchPath, rec.PlanPath, rec.PlanSHA256, rec.CreatedAt, defStr(rec.UpdatedAt, nowUTC()), rec.TaskJSON, rec.ResultJSON)
+func (w *WorkspaceDB) UpsertAgentBenchTask(ctx context.Context, rec AgentBenchTaskRow) error {
+	return w.execWrite(ctx, upsertAgentSQL, rec.TaskID, rec.State, rec.Stage, rec.AgentID, rec.ScenarioID, rec.ContextTier, rec.RunPath, rec.CreatedAt, defStr(rec.UpdatedAt, nowUTC()), rec.TaskJSON, rec.ResultJSON)
 }
 
-func (w *WorkspaceDB) SaveContextSpeedResult(ctx context.Context, taskID, resultJSON string) error {
+func (w *WorkspaceDB) SaveAgentBenchResult(ctx context.Context, taskID, resultJSON string) error {
 	if err := w.checkOpen(); err != nil {
 		return err
 	}
 	now := nowUTC()
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE context_speed_tasks SET result_json = ?, updated_at = ? WHERE task_id = ?;`, resultJSON, now, taskID)
+		res, err := tx.ExecContext(ctx, `UPDATE agent_bench_tasks SET result_json = ?, updated_at = ? WHERE task_id = ?;`, resultJSON, now, taskID)
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			return nil
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO context_speed_tasks (task_id, state, stage, batch_path, plan_path, plan_sha256, created_at, updated_at, task_json, result_json) VALUES (?, 'done', 'done', '', '', '', ?, ?, '', ?);`, taskID, now, now, resultJSON)
+		_, err = tx.ExecContext(ctx, `INSERT INTO agent_bench_tasks (task_id, state, stage, agent_id, scenario_id, context_tier, run_path, created_at, updated_at, task_json, result_json) VALUES (?, 'done', 'done', '', '', 0, '', ?, ?, '', ?);`, taskID, now, now, resultJSON)
 		return err
 	})
 }
 
-func (w *WorkspaceDB) GetContextSpeedResult(ctx context.Context, taskID string) (string, bool, error) {
+func (w *WorkspaceDB) GetAgentBenchResult(ctx context.Context, taskID string) (string, bool, error) {
 	if err := w.checkOpen(); err != nil {
 		return "", false, err
 	}
-	raw, ok, err := queryOne(ctx, w.db.Reader, `SELECT result_json FROM context_speed_tasks WHERE task_id = ?;`, func(r *sql.Row) (string, error) {
+	raw, ok, err := queryOne(ctx, w.db.Reader, `SELECT result_json FROM agent_bench_tasks WHERE task_id = ?;`, func(r *sql.Row) (string, error) {
 		var s string
 		return s, r.Scan(&s)
 	}, taskID)
 	return raw, ok && raw != "", err
 }
 
-func (w *WorkspaceDB) ListContextSpeedTasks(ctx context.Context, budget Budget) ([]ContextSpeedTaskRow, error) {
+func (w *WorkspaceDB) ListAgentBenchTasks(ctx context.Context, budget Budget) ([]AgentBenchTaskRow, error) {
 	if err := w.checkOpen(); err != nil {
 		return nil, err
 	}
-	return queryList(ctx, w.db.Reader, budget, `SELECT task_id, state, stage, batch_path, plan_path, plan_sha256, created_at, updated_at, task_json FROM context_speed_tasks WHERE task_json <> '' ORDER BY created_at DESC, task_id ASC;`,
-		func(rows *sql.Rows) (ContextSpeedTaskRow, int64, error) {
-			var r ContextSpeedTaskRow
-			err := rows.Scan(&r.TaskID, &r.State, &r.Stage, &r.BatchPath, &r.PlanPath, &r.PlanSHA256, &r.CreatedAt, &r.UpdatedAt, &r.TaskJSON)
+	return queryList(ctx, w.db.Reader, budget, `SELECT task_id, state, stage, agent_id, scenario_id, context_tier, run_path, created_at, updated_at, task_json FROM agent_bench_tasks WHERE task_json <> '' ORDER BY created_at DESC, task_id ASC;`,
+		func(rows *sql.Rows) (AgentBenchTaskRow, int64, error) {
+			var r AgentBenchTaskRow
+			err := rows.Scan(&r.TaskID, &r.State, &r.Stage, &r.AgentID, &r.ScenarioID, &r.ContextTier, &r.RunPath, &r.CreatedAt, &r.UpdatedAt, &r.TaskJSON)
 			return r, int64(len(r.TaskJSON) + 128), err
 		})
 }

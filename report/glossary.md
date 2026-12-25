@@ -4,7 +4,7 @@
 
 - 新增或修改 Studio `l10n`（`en.json` / `zh-Hans.json`）、CLI 文案、项目文档与测评报告时，严格采用本表标准译名，禁止自造同义词或使用口语黑话。
 - `report/` 下的各篇测评报告直接引用本表术语，不在报告正文内重复展开概念解释。
-- **符号与单位规范**：上下文千位后缀统一用大写 `K`（如 `8K / 32K / 64K / 128K / 256K`，CLI 内部 ID 如 `context-speed-64k` 除外）；中文正文使用单数 `token`（不写复数 `tokens`）；实测内存与文件体积统一用二进制 `GiB`（不写 `G`），仅硬件厂商标称规格使用十进制 `GB`。
+- **符号与单位规范**：上下文千位后缀统一用大写 `K`（如 `8K / 32K / 64K / 128K / 200K / 256K`）；中文正文使用单数 `token`（不写复数 `tokens`）；实测内存与文件体积统一用二进制 `GiB`（不写 `G`），仅硬件厂商标称规格使用十进制 `GB`。
 
 ---
 
@@ -16,7 +16,7 @@
 | **常规测评** | **Standard Benchmark** | 按固定测评题集执行的常规质量与性能测评（默认运行 `zh-core`，可选附加 `zh-svg-pelican`）。 |
 | **测评题集** | **Task Set** | 人工审核并冻结的测试题目集合（仅 CLI 命令、文件名与 Schema 字段名保留 `bundle`；不称“题库”“题包”“套题”）。 |
 | **测评配置** | **Benchmark Config** | 声明目标引擎、模型、启动参数与生成条件的配置文件（`config.toml`）。 |
-| **长上下文速度** | **Long-Context Speed** | 固定 `64K / 128K / 256K` 档位测量预填充速度、解码速度与输入耗时的测试模式（题集标识 `zh-context-speed`；界面不简称“专项”或“专项测评”）。 |
+| **Agent 交互** | **Agent Interaction** | 在 `128K / 200K / 256K` 长上下文档位驱动真实本地编码 Agent CLI（`dima` / `codex`）经观测代理完成多轮工具调用、测量冷启动预填充、热轮次 TTFT、KV 缓存命中率、前缀稳定性与任务通过率的测评模式（套件标识 `agent-interaction`；界面不简称“专项”或“专项测评”）。 |
 | **调优** | **Tune** | Studio 中自动对比多套候选组合或启动参数并推荐最优配置的模式，包含 **选组合**（**Pick Combo**）与 **调参数**（**Tune Parameters**）两种方式；运行历史归属徽章称 **优选批次**（**Config Batch**），结果状态含 **速度下限**（**Speed Floor**）、**低于下限**（**Below Floor**）、**第一轮晋级**（**Promoted**）、**未参与排名**（**Unranked**）与 **硬件已变化**（**Hardware Changed**）。 |
 | **矩阵测评** | **Matrix Run** | CLI 无人值守批量执行「引擎 × 模型 × 上下文长度 × 启动参数变体」的自动化命令（`inferyard matrix run`），与 Studio 的 **调优** 定位对应。 |
 | **`zh-core`**（**中文综合能力**） | **`zh-core`** (**Chinese Core**) | 内置 120 题中文综合测评题集，含以下 6 个固定类别（每类 20 题）：<br>• **指令遵循** ↔ **Instruction Following** (`instruction`)<br>• **信息提取** ↔ **Information Extraction** (`extraction`)<br>• **知识问答** ↔ **Grounded Q&A** (`qa`)<br>• **数学计算** ↔ **Math & Logic** (`math`)<br>• **文本分类** ↔ **Text Classification** (`classification`)<br>• **结构化输出** ↔ **Structured Output** (`structured`) |
@@ -38,7 +38,7 @@
 | **`token`** | **`token`** | 模型分词与计速的基本单位（1 个 `token` 约合 0.6–0.8 个汉字或 0.75 个英文单词；中文统一用单数 `token`，API 密钥请称 **凭据**，设计变量称 **动效参数 / 颜色变量**，不与 `token` 撞词）。 |
 | **`tok/s`** | **`tok/s`** | 界面、文档与报告统一使用的速率单位（每秒 `token` 数；仅 CLI 底层观测 Schema 枚举保留 `token/s`，正文不写 `tokens/s` 或 `t/s`）。 |
 | **预填充速度** *(表头简称：**预填充**)* | **Prefill Speed** *(short: **Prefill**)* | 模型读取并处理输入提示词的速率（单位：`tok/s`）。 |
-| **输入耗时** | **Input Time** | 长上下文速度测评中，模型处理完整输入提示词所消耗的时间（单位：`s`）。 |
+| **冷启动 TTFT** / **输入耗时** | **Cold TTFT** / **Input Time** | 长上下文首轮请求中，模型处理完整初始提示词所消耗的时间（单位：`s`）。 |
 | **首字延迟** | **Time to First Token (`TTFT`)** | 从发出请求到收到模型首个输出 `token` 的等待时间（单位：`s` 或 `ms`；CLI 流式分块指标细分为 **首内容延迟** `First Content Latency`、**首答案延迟** `First Answer Latency` 与 **首正文延迟** `First Body Text Latency`）。 |
 | **解码速度** *(表头简称：**解码**)* | **Decode Speed** *(short: **Decode**)* | 扣除预填充与网络往返耗时后，引擎连续生成文本的逐题中位数速率（单位：`tok/s`，对应 CLI 底层指标 `L07`）。 |
 | **输出吞吐** | **Output Throughput** | 客户端侧从发出请求到接收完毕的端到端输出速率（包含预填充与请求转发耗时，单位：`tok/s`；CLI 底层细分逐请求 `L04` 与整批合计 `N04`）。 |

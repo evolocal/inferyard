@@ -6,7 +6,6 @@ import (
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/engine"
 )
 
 const (
@@ -473,11 +472,6 @@ func VerifyFixedOutputExecution(trial *TrialEvidence, workload, config, _ map[st
 	}
 	if !strict || !hasFormal {
 		return nil
-	}
-	if eng := mapAt(config, "engine"); eng["adapter"] == LocalAdapter && (probeCount[false]+probeCount[true]) == 0 {
-		if engCaps, ok := engine.CapabilitiesOf(strAt(eng, "family")); ok && engCaps.UsesLocalContextSpeed {
-			return requireSealedObs(trial, "service_properties", "pre_idle", "", "strict_output_engine_evidence_unsealed")
-		}
 	}
 	if err := requirePrismEngine(trial, caps, "strict_output_engine_evidence_unsealed", "strict_output_engine_unverified"); err != nil || (probeCount[false]+probeCount[true]) == 0 {
 		return err

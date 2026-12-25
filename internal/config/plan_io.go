@@ -200,8 +200,8 @@ func ValidateWorkloadInputs(workload, cfg, bundle map[string]any, expProfile str
 }
 
 func validateWorkloadWithFamilies(workload, cfg, bundle map[string]any, expProfile string, across map[string][]byte) error {
-	if _, err := ClassifyWorkloadInputs(workload, cfg, bundle, expProfile); err != nil {
-		return err
+	if expProfile != "" {
+		return planContractErr("experiment.profile", "unknown_profile")
 	}
 	proto := mapAt(workload, "protocol")
 	if isLabAdapter(strAt(mapAt(cfg, "engine"), "adapter")) && (workload["purpose"] != "quality" || proto["kind"] != "fixed") {

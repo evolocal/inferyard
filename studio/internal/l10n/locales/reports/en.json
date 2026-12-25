@@ -126,7 +126,7 @@
   "reports.quality.not_scored": "Not Scored",
   "reports.quality.pass": "Pass",
   "reports.quality.unscorable": "Unscorable",
-  "reports.speed.empty_description": "No long-context speed history yet. Select Long-Context Speed on Benchmarks to start a benchmark.",
+  "reports.agent_bench.empty_description": "No Agent Interaction history yet. Select Agent Interaction on Benchmarks to start a run.",
   "reports.stop_reason.check_only_no_formal_cases": "Check only (no formal cases)",
   "reports.stop_reason.diagnostic_run_not_formal": "Diagnostic run",
   "reports.stop_reason.interrupted_checkpoint": "Resumed after interruption",

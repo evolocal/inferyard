@@ -93,8 +93,8 @@ func callTool(t *testing.T, h *Handler, name string, args M) (M, bool) {
 func TestToolCatalogSchemasAndBatchLimits(t *testing.T) {
 	h := NewOfflineHandler("offline")
 	tools := h.Tools()
-	if len(tools) != 54 {
-		t.Fatalf("expected 54 registered tools, got %d", len(tools))
+	if len(tools) != 55 {
+		t.Fatalf("expected 55 registered tools, got %d", len(tools))
 	}
 	seen := make(map[string]ToolMeta, len(tools))
 	for _, tm := range tools {

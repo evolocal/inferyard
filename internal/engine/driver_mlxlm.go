@@ -36,6 +36,7 @@ func (*mlxLMDriver) Capabilities() Capabilities {
 	return Capabilities{
 		DirectoryModel:          true,
 		SupportsLiveQueue:       true,
+		SupportsAgentBench:      true,
 		SupportsExtraArgs:       true,
 		SupportsFormalExtraArgs: false,
 		SupportsFormalMode:      true,

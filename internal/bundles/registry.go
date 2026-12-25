@@ -202,7 +202,7 @@ func isWorkspaceBundleEntry(e map[string]any) bool {
 		return true
 	}
 	tags, _ := optionalStringSlice(e, "tags", "catalog.tags")
-	if slices.Contains(tags, "smoke") || slices.Contains(tags, "performance") || slices.Contains(tags, "context-speed") {
+	if slices.Contains(tags, "smoke") || slices.Contains(tags, "performance") {
 		return false
 	}
 	return slices.Contains(tags, "visual") || slices.Contains(tags, "agent") || slices.Contains(tags, "quality")
@@ -406,32 +406,6 @@ func EffectiveMetadata(bundle map[string]any, name string) map[string]any {
 		}
 	}
 	return meta
-}
-
-// IsContextSpeedBundle reports whether bundle declares or contains the frozen context-speed.v1 suite.
-func IsContextSpeedBundle(bundle map[string]any, name string) bool {
-	if profile, _ := EffectiveExecutionHints(bundle, name)["profile"].(string); profile == ContextSpeedProfile {
-		return true
-	}
-	if bundle == nil {
-		return false
-	}
-	cases, ok := asSlice(bundle["cases"])
-	if !ok {
-		return false
-	}
-	for _, rawCase := range cases {
-		cm, ok := rawCase.(map[string]any)
-		if !ok {
-			continue
-		}
-		if cid, ok := cm["case_id"].(string); ok {
-			if _, hit := contextSpeedCaseIDs[cid]; hit {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // SuiteMajorVersions returns a map of registered bundle name -> parsed integer major version.

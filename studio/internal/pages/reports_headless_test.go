@@ -165,7 +165,7 @@ func TestReportsTabsFiltersCompareAndLeaderboardHeadless(t *testing.T) {
 		for _, tc := range []struct {
 			lbl, want string
 			tab       int
-		}{{tr("common.context_speed"), tr("reports.speed.empty_description"), reportsTabSpeed}, {tr("sweep.tab"), "Beta-Sweep-Q4.gguf", reportsTabSweeps}, {tr("reports.tab.reports"), "Alpha-Solo-Q4.gguf", reportsTabList}} {
+		}{{tr("common.agent_interaction"), tr("reports.agent_bench.empty_description"), reportsTabAgentBench}, {tr("sweep.tab"), "Beta-Sweep-Q4.gguf", reportsTabSweeps}, {tr("reports.tab.reports"), "Alpha-Solo-Q4.gguf", reportsTabList}} {
 			info := requireRole(t, tt, ui.RoleTab, tc.lbl)
 			tt.ClickAt(info.Bounds.Center())
 			settleFrames(tt)

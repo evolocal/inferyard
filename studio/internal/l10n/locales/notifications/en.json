@@ -3,7 +3,7 @@
   "desktop.notif.report_created.body_id": "Benchmark report {id} is ready. Open Studio to view it.",
   "desktop.notif.report_created.body": "The benchmark report is ready. Open Studio to view it.",
   "desktop.notif.run.name_default": "Benchmark task",
-  "desktop.notif.run.name_context_speed": "Long-Context Speed",
+  "desktop.notif.run.name_agent_bench": "Agent Interaction",
   "desktop.notif.run.name_bundle": "Task set {bundle}",
   "desktop.notif.run.done.title": "{name} completed",
   "desktop.notif.run.done.body": "Results have been saved. Open Studio to view details or reports.",

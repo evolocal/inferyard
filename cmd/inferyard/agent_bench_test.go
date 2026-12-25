@@ -1,0 +1,151 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"inferyard/internal/agentbench"
+	"inferyard/internal/evidence"
+	"inferyard/internal/proxy"
+)
+
+func writeCLIAgentRunFixture(t *testing.T, runDir string) {
+	t.Helper()
+	noErr(t, os.MkdirAll(runDir, 0o700))
+	f64 := func(v float64) *float64 { return &v }
+	i64 := func(v int64) *int64 { return &v }
+	runDoc := M{
+		"schema_version": agentbench.SchemaVersion,
+		"run_id":         "cli-ab-01",
+		"suite":          agentbench.SuiteID,
+		"profile":        agentbench.ProfileID,
+		"started_at":     "2026-04-01T00:00:00Z",
+		"finished_at":    "2026-04-01T00:01:00Z",
+		"wall_time_s":    60.0,
+		"model":          M{"display_name": "Qwen3-32B", "served_model": "qwen3-32b"},
+		"engine":         M{"adapter": "splash", "release": "0.1.0", "base_url": "http://127.0.0.1:18080/v1"},
+		"agent":          M{"id": "dima", "display_name": "Dima", "version": "0.1.0", "protocol_mode": "native_responses", "protocol_modes_observed": []string{"native_responses"}},
+		"scenario": M{
+			"id":                         agentbench.DefaultScenarioID,
+			"version":                    "1.0.0",
+			"context_tier":               agentbench.Tier200K,
+			"target_start_tokens":        131072,
+			"target_max_tokens":          196608,
+			"sweet_spot_min_peak_tokens": 155648,
+		},
+		"calibration": M{
+			"source":                     agentbench.CalibrationSourceTokenize,
+			"sample_bytes":               4096,
+			"sample_tokens":              1024,
+			"bytes_per_token":            4.0,
+			"driver_base_overhead_bytes": 1024,
+			"seed_prompt_bytes":          524288,
+		},
+		"execution": M{"driver_exit_code": 0, "timed_out": false, "cancelled": false},
+	}
+	turns := []proxy.TurnRecord{
+		{
+			TurnIndex: 0, PrimaryIndex: 0, Role: proxy.TurnRolePrimary,
+			APIEndpoint: "/v1/responses", ProtocolMode: proxy.ProtocolModeNativeResponses,
+			HTTPStatus: 200, TTFTMS: f64(9000), TotalMS: f64(14000),
+			PromptTokens: i64(136000), CompletionTokens: i64(250), ClientDecodeTPS: f64(45.0),
+			ToolCallsCount: 1, ToolCallsValidJSON: 1,
+		},
+		{
+			TurnIndex: 1, PrimaryIndex: 1, Role: proxy.TurnRolePrimary,
+			APIEndpoint: "/v1/responses", ProtocolMode: proxy.ProtocolModeNativeResponses,
+			HTTPStatus: 200, TTFTMS: f64(200), TotalMS: f64(5000),
+			PromptTokens: i64(158000), CachedTokens: i64(136000), CompletionTokens: i64(200), ClientDecodeTPS: f64(41.0),
+			CommonPrefixRatio: f64(0.95), ToolCallsCount: 1, ToolCallsValidJSON: 1,
+		},
+	}
+	verif := agentbench.VerificationResult{
+		Passed: true, PassedCount: 2, TotalCount: 2, Score: 1.0,
+		Assertions: []agentbench.AssertionResult{
+			{ID: "a1", Passed: true, Message: "ok"},
+			{ID: "a2", Passed: true, Message: "ok"},
+		},
+	}
+	writeJ := func(name string, v any) {
+		raw, err := json.Marshal(v)
+		noErr(t, err)
+		noErr(t, os.WriteFile(filepath.Join(runDir, name), raw, 0o600))
+	}
+	writeJ("run.json", runDoc)
+	var buf []byte
+	for _, tr := range turns {
+		b, err := json.Marshal(tr)
+		noErr(t, err)
+		buf = append(buf, b...)
+		buf = append(buf, '\n')
+	}
+	noErr(t, os.WriteFile(filepath.Join(runDir, "turns.jsonl"), buf, 0o600))
+	writeJ("verification.json", verif)
+	files := M{}
+	for _, name := range []string{"run.json", "turns.jsonl", "verification.json"} {
+		sha, sz, err := evidence.SHA256File(filepath.Join(runDir, name))
+		noErr(t, err)
+		files[name] = M{"sha256": sha, "bytes": sz}
+	}
+	writeJ("manifest.json", M{
+		"schema_version":          agentbench.SchemaVersion,
+		"evidence_layout_version": 1,
+		"kind":                    agentbench.ManifestKind,
+		"run_id":                  "cli-ab-01",
+		"sealed":                  true,
+		"sealed_at":               "2026-04-01T00:01:01Z",
+		"files":                   files,
+	})
+}
+
+func TestAgentBenchCLICommandsAndLegacyRemovals(t *testing.T) {
+	bin := sharedInferyardBin(t)
+
+	// 1. Legacy speed-results command is removed.
+	code, _, _ := runCLICmd(t, bin, nil, "speed-results", "--batch", "/tmp/none")
+	want(t, code == exitBlocked, "expected exitBlocked for removed speed-results, got %d", code)
+
+	// 2. Legacy plan --preset context-speed and config create --profile context-speed are removed.
+	code, _, _ = runCLICmd(t, bin, nil, "plan", "--preset", "context-speed", "--dry-run")
+	want(t, code == exitBlocked, "expected exitBlocked for removed plan --preset, got %d", code)
+	code, _, _ = runCLICmd(t, bin, nil, "config", "create", "--profile", "context-speed")
+	want(t, code == exitBlocked, "expected exitBlocked for removed config create --profile, got %d", code)
+
+	// 3. --schema agent_interaction_result succeeds and --schema context_speed_result is rejected.
+	code, out, _ := runCLICmd(t, bin, nil, "--schema", "agent_interaction_result")
+	want(t, code == exitOK && strings.Contains(out, "agent_interaction_result"), "schema agent_interaction_result failed: code=%d", code)
+	code, _, _ = runCLICmd(t, bin, nil, "--schema", "context_speed_result")
+	want(t, code == exitBlocked, "expected exitBlocked for removed context_speed_result schema, got %d", code)
+
+	// 4. agent-bench drivers lists supported drivers in standard command envelope.
+	code, out, _ = runCLICmd(t, bin, nil, "agent-bench", "drivers")
+	want(t, code == exitOK, "agent-bench drivers failed: code=%d out=%s", code, out)
+	env := decodeJSONEnv(t, out)
+	want(t, env["command"] == "agent-bench drivers" && env["status"] == "listed", "unexpected drivers envelope: %+v", env)
+	det, _ := env["details"].(M)
+	drivers, _ := det["drivers"].(S)
+	want(t, len(drivers) >= 2, "expected at least dima & codex in drivers: %+v", drivers)
+
+	// 5. agent-bench run validates unsupported context tier and unknown engine family.
+	code, _, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536")
+	want(t, code == exitBlocked, "expected exitBlocked for 65536 tier, got %d", code)
+	code, _, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--engine-family", "unknown-eng")
+	want(t, code == exitBlocked, "expected exitBlocked for unknown engine family, got %d", code)
+
+	// 6. agent-bench results projects sealed run and fails closed when tampered.
+	runDir := filepath.Join(t.TempDir(), "sealed-run")
+	writeCLIAgentRunFixture(t, runDir)
+	code, out, _ = runCLICmd(t, bin, nil, "agent-bench", "results", "--run", runDir)
+	want(t, code == exitOK, "agent-bench results failed: code=%d out=%s", code, out)
+	resEnv := decodeJSONEnv(t, out)
+	want(t, resEnv["kind"] == agentbench.ResultKind && resEnv["read_state"] == agentbench.ReadStateReadable && resEnv["run_id"] == "cli-ab-01", "unexpected results output: %+v", resEnv)
+
+	noErr(t, os.WriteFile(filepath.Join(runDir, "verification.json"), []byte(`{"passed":false}`), 0o600))
+	code, out, _ = runCLICmd(t, bin, nil, "agent-bench", "results", "--run", runDir)
+	want(t, code == exitBlocked, "expected exitBlocked for tampered run, got %d", code)
+	errEnv := decodeJSONEnv(t, out)
+	want(t, errEnv["kind"] == agentbench.ResultKind && errEnv["read_state"] == agentbench.ReadStateError, "expected schema-valid error result: %+v", errEnv)
+}

@@ -73,7 +73,7 @@ func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (i
 			return ExitInterrupted, nil, context.Canceled
 		}
 		nextFP := ""
-		if !isContextSpeedSuite(suite) {
+		if !isAgentBenchSuite(suite) {
 			for j := i + 1; j < len(trials); j++ {
 				if terminalStatuses[asString(records[j]["status"])] {
 					continue
@@ -149,8 +149,8 @@ func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (i
 func runSingleMatrixTrial(ctx context.Context, plan map[string]any, trial Trial, nextTrialFP, outDir string, st *matrixState, ms *matrixStateStore, deps MatrixDeps, record map[string]any) error {
 	suite := asString(plan["suite"])
 	params := buildTrialParams(plan, trial, suite)
-	if isContextSpeedSuite(suite) {
-		params["context_speed_report_dir"] = filepath.Join(outDir, "report", "context-speed", trial.TrialID)
+	if isAgentBenchSuite(suite) {
+		params["agent_bench_report_dir"] = filepath.Join(outDir, "report", "agent-interaction", trial.TrialID)
 	}
 	if reason := UnsupportedTrialReason(params); reason != "" {
 		record["status"], record["reason"] = "failed", reason
@@ -187,7 +187,7 @@ func runSingleMatrixTrial(ctx context.Context, plan map[string]any, trial Trial,
 
 	exec := deps.Executor
 	formalFP := ""
-	if !isContextSpeedSuite(suite) {
+	if !isAgentBenchSuite(suite) {
 		formalFP = engineStartupFingerprint(params)
 	}
 	reusingKept := exec != nil && formalFP != "" && exec.HasHealthyKeptService(ctx, formalFP)
@@ -264,10 +264,10 @@ func runSingleMatrixTrial(ctx context.Context, plan map[string]any, trial Trial,
 		for _, k := range []string{"passed", "total", "decode_tokens_per_second", "output_tokens_per_second", "peak_rss_bytes"} {
 			record[k] = outcome.Metrics[k]
 		}
-		for _, k := range []string{"prefill_tokens_per_second", "prefill_time_seconds", "prompt_tokens", "valid_samples"} {
+		for _, k := range []string{"prefill_tokens_per_second", "prefill_time_seconds", "prompt_tokens", "valid_samples", "agent_id", "scenario_id", "context_tier", "agent_metrics"} {
 			if v, exists := outcome.Metrics[k]; exists {
 				record[k] = v
-			} else if isContextSpeedSuite(suite) {
+			} else if isAgentBenchSuite(suite) {
 				record[k] = nil
 			}
 		}
@@ -366,8 +366,8 @@ func orderedSmokeEntries(trials []Trial, smoke map[string]map[string]any) []map[
 }
 
 func exportMatrixReport(ctx context.Context, suite string, records []map[string]any, outDir string, deps MatrixDeps) (string, string) {
-	if isContextSpeedSuite(suite) || allDoneRecordsContextSpeed(records) {
-		exportContextSpeedTrialReports(ctx, records, outDir, deps.Stderr)
+	if isAgentBenchSuite(suite) || allDoneRecordsAgentBench(records) {
+		exportAgentBenchTrialReports(ctx, records, outDir, deps.Stderr)
 		return "", ""
 	}
 	var runs []string

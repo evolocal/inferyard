@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	workspaceIntermediateDirs = []string{"candidates", "bound", "context-speed-operations"}
+	workspaceIntermediateDirs = []string{"candidates", "bound", "agent-bench-operations"}
 	workspaceAllExtraDirs     = []string{"results", "reports", "sweeps"}
 )
 
@@ -238,12 +238,12 @@ func collectWorkspaceLogItems(canonWS, scope string, protected []string, ticksFn
 	}
 	var out []plannedTarget
 	if scope == ScopeAll {
-		csTasks := filepath.Join(logsDir, "context-speed-tasks")
-		if _, statErr := os.Lstat(csTasks); statErr == nil {
-			if overlapsAny(csTasks, protected) {
+		abTasks := filepath.Join(logsDir, "agent-bench-tasks")
+		if _, statErr := os.Lstat(abTasks); statErr == nil {
+			if overlapsAny(abTasks, protected) {
 				return nil, &BlockedError{Code: "protected_path", Message: "refusing to clean protected path"}
 			}
-			item, err := inspectAndMeasure(csTasks, true)
+			item, err := inspectAndMeasure(abTasks, true)
 			if err != nil {
 				return nil, err
 			}

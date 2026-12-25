@@ -95,8 +95,8 @@ type ServiceApplyParams struct {
 }
 
 type CreateCandidateOptions struct {
-	Workspace, Preflight, Model, Engine, RuntimeReceipt, Installation, Profile string
-	Bundle, Out, Results, ServedModel, ReasoningMode, ReasoningEffort          string
+	Workspace, Preflight, Model, Engine, RuntimeReceipt, Installation string
+	Bundle, Out, Results, ServedModel, ReasoningMode, ReasoningEffort string
 	PromptCache, Endpoint, ModelRepo, ModelRevision, ModelSourceRecord         string
 	MLXStateDir, System, Arch                                                  string
 	Bundles, Outs, ExtraArgs                                                   []string
@@ -111,24 +111,6 @@ type CreateCandidateOptions struct {
 	AMDProbe                                                                   func(ctx context.Context, system string) map[string]any
 	ProcessProbe                                                               func(pid int) (platforms.LiveProcessSnapshot, error)
 	VersionProbe                                                               func(ctx context.Context, exe string, timeout time.Duration) (string, string, error)
-}
-
-type ContextSpeedCandidateOptions struct {
-	EnginePath, RuntimeReceipt, ModelPath, OutDir, ResultsDir, System, Arch string
-	ContextSize, Port                                                       int
-	GPULayers                                                               *int
-	ExtraArgs                                                               []string
-	DarwinNoMetal                                                           *bool
-	EnvSnapshot                                                             func(ctx context.Context) (map[string]any, error)
-	HardwareProbe                                                           func(ctx context.Context, diskPath string) (map[string]any, error)
-	NVIDIAProbe                                                             func(ctx context.Context) map[string]any
-	VersionProbe                                                            func(ctx context.Context, exe string, timeout time.Duration) (string, string, error)
-}
-
-type ContextSpeedCandidateResult struct {
-	CandidatePath, OutDir, EnginePath, Backend string
-	StartupArgs                                []string
-	Details                                    map[string]any
 }
 
 type BindServiceOptions struct {

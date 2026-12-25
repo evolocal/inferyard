@@ -20,7 +20,7 @@
   "err.engine_version_query_failed": "Engine version query failed or timed out.",
   "err.local.absolute_path_required": "Paths in the local engine installation manifest must be absolute.",
   "err.local.apple_silicon_gen_unsupported": "This engine requires a newer Apple Silicon generation (Apple M3 or later).",
-  "err.local.context_speed_unsupported": "This registered local engine must use the standard benchmark workflow.",
+  "err.local.explicit_candidate_required": "This registered local engine requires an explicit candidate configuration.",
   "err.local.cwd_invalid": "Invalid local engine working directory. Check the path in the installation manifest.",
   "err.local.data_dir_invalid": "Invalid engine data directory. Please check the path.",
   "err.local.data_dir_polystrata_only": "Only PolyStrata engines support configuring a data directory.",

@@ -35,6 +35,9 @@ var (
 	selectionRequiredKeys    = []string{"schema_version", "run_id", "trial_id", "case_ids", "scorer_sha256", "config_sha256", "bundle_sha256", "parent_events_sha256"}
 	rejectionClassifications = map[string]bool{ComparisonHistoryIdentityError: true, ComparisonUnplannedTrial: true, ComparisonRunPlanMismatch: true, ComparisonDuplicateAttempt: true}
 	immutableDropFlags       = map[string]bool{"--host": true, "--port": true, "-p": true}
+	effectiveGenKeys         = []string{"seed", "temperature", "top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty", "max_tokens"}
+	runIdentifierRe          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
+	runRelations             = map[string]bool{"initial": true, "repeat": true, "resume": true, "rerun": true, "derived": true}
 )
 
 type validatedInputs struct {
@@ -957,7 +960,7 @@ func isRegularDirNoSymlink(path string) bool {
 }
 
 func validRunAndSelection(run, sel dict) bool {
-	if validateCSRunCore(run) != nil || checkSchemaV3(sel, "selection") != nil || !hasExactMapKeys(sel, selectionRequiredKeys...) {
+	if validateRunCore(run) != nil || checkSchemaV3(sel, "selection") != nil || !hasExactMapKeys(sel, selectionRequiredKeys...) {
 		return false
 	}
 	for k := range run {
@@ -975,9 +978,41 @@ func validRunAndSelection(run, sel dict) bool {
 	implVal, hasImpl := run["implementation_identity"]
 	rawIDs, okIDs := toAnySlice(sel["case_ids"])
 	return okEM && strIn(em, "single", "experiment") && okTV && tv != "" && okDiag && hasRel && hasPar && okRes &&
-		!slices.ContainsFunc(resumed, func(v any) bool { return !isCSID(v) }) && (run["parent_run_id"] == nil || isCSID(run["parent_run_id"])) &&
+		!slices.ContainsFunc(resumed, func(v any) bool { return !isRunIdentifier(v) }) && (run["parent_run_id"] == nil || isRunIdentifier(run["parent_run_id"])) &&
 		(hasSrc || hasImpl) && (!hasSrc || IsHex(srcVal, 64)) && (!hasImpl || asMap(implVal) != nil) &&
-		isCSID(sel["run_id"]) && isCSID(sel["trial_id"]) && IsHex(sel["scorer_sha256"], 64) && IsHex(sel["config_sha256"], 64) && IsHex(sel["bundle_sha256"], 64) &&
+		isRunIdentifier(sel["run_id"]) && isRunIdentifier(sel["trial_id"]) && IsHex(sel["scorer_sha256"], 64) && IsHex(sel["config_sha256"], 64) && IsHex(sel["bundle_sha256"], 64) &&
 		(sel["parent_events_sha256"] == nil || IsHex(sel["parent_events_sha256"], 64)) && okIDs && len(rawIDs) > 0 &&
-		!slices.ContainsFunc(rawIDs, func(v any) bool { return !isCSID(v) }) && !hasDupStrings(stringSlice(rawIDs))
+		!slices.ContainsFunc(rawIDs, func(v any) bool { return !isRunIdentifier(v) }) && !hasDupStrings(stringSlice(rawIDs))
+}
+
+func checkSchemaV3(doc dict, kind string) error {
+	if sv, ok := strictInt(asMap(doc)["schema_version"]); doc == nil || !ok || sv != SchemaVersion {
+		return &ContractError{Field: kind + ".schema_version", Reason: "unsupported schema version; explicit migration required"}
+	}
+	return nil
+}
+
+func validateRunCore(run dict) error {
+	if err := checkSchemaV3(run, "run"); err != nil {
+		return err
+	}
+	if !isRunIdentifier(run["run_id"]) || !isRunIdentifier(run["trial_id"]) || !isRunIdentifier(run["experiment_id"]) || !IsHex(run["plan_sha256"], 64) ||
+		!validDefVersions(run["definition_versions"]) || !strIn(asString(run["origin"]), "measured", "migrated") || !strIn(asString(run["kind"]), "run", "check") {
+		return &ContractError{Field: "run", Reason: "invalid run identity"}
+	}
+	if rawRel, ok := run["relation"]; ok {
+		rel, isStr := rawRel.(string)
+		parent, resumed := run["parent_run_id"], stringSlice(run["resumed_case_ids"])
+		if !isStr || !runRelations[rel] || (rel != "initial") != (parent != nil) || parent == run["run_id"] || (len(resumed) > 0) != (rel == "resume") || hasDupStrings(resumed) {
+			return &ContractError{Field: "run", Reason: "invalid run lineage"}
+		}
+	}
+	return nil
+}
+
+func isRunIdentifier(v any) bool { s, ok := v.(string); return ok && runIdentifierRe.MatchString(s) }
+
+func validDefVersions(v any) bool {
+	m := asMap(v)
+	return len(m) == 3 && !anyEmptyStr(m, "measurement", "scoring", "comparison")
 }

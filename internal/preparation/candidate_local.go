@@ -32,12 +32,12 @@ var (
 	validAutoTuneModes         = map[string]bool{"quick": true, "thorough": true}
 )
 
-// CreateCandidate routes `inferyard config create` between local-engine batch creation and community/context-speed creation.
+// CreateCandidate routes `inferyard config create` between local-engine batch creation and community creation.
 func CreateCandidate(ctx context.Context, opts CreateCandidateOptions) (map[string]any, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}
-	if opts.Installation != "" || (opts.Model != "" && opts.Profile == "" && opts.Preflight == "" && opts.Workspace == "") {
+	if opts.Installation != "" || (opts.Model != "" && opts.Preflight == "" && opts.Workspace == "") {
 		return CreateLocalCandidates(ctx, opts)
 	}
 	if opts.PromptCache != "" {
@@ -778,20 +778,10 @@ func candResolveTargetLaunch(ctx context.Context, bctx *candBatchContext, out st
 		return candPreparedLaunch{}, cachedAdopted, err
 	}
 	spec.args, spec.cwd = launch.StartupArgs, launch.WorkingDirectory
-	csCaps, hasCSCaps := engine.CapabilitiesOf(bctx.family)
-	isLocalCS := bctx.opts.Profile == "context-speed" && hasCSCaps && csCaps.UsesLocalContextSpeed
-	if isLocalCS {
-		spec.args = append(spec.args, "--max-cache-disk", "0")
-	}
 	if len(bctx.opts.ExtraArgs) > 0 {
 		cleaned, cleanErr := SanitizeExtraArgsWithLAN(bctx.opts.ExtraArgs, false)
 		if cleanErr != nil {
 			return candPreparedLaunch{}, cachedAdopted, provisioning.NewPrepError(cleanErr.Error(), 2, nil)
-		}
-		if isLocalCS {
-			if vErr := ValidateSplashContextSpeedVariantArgs(cleaned); vErr != nil {
-				return candPreparedLaunch{}, cachedAdopted, provisioning.NewPrepError(vErr.Error(), 2, nil)
-			}
 		}
 		if caps, ok := engine.CapabilitiesOf(bctx.family); ok && caps.SupportsFormalMode && !caps.SupportsFormalExtraArgs && evidence.ValidateFormalMLXExtraArgs(cleaned) != nil {
 			return candPreparedLaunch{}, cachedAdopted, provisioning.NewPrepError("mlx_lm_extra_args_unsupported", 2, nil)
@@ -864,7 +854,6 @@ func candBuildLocalConfig(
 	if bctx.opts.Temperature != nil {
 		tempVal = *bctx.opts.Temperature
 	}
-	isCS := bctx.opts.Profile == "context-speed"
 	generation := map[string]any{"temperature": tempVal, "max_tokens": int64(candResolveBundleMaxTokens(target.bundle, spec.context, bctx.opts.MaxTokens, bctx.budgetMode))}
 	if bctx.resolvedMode != "" {
 		generation["reasoning_mode"] = bctx.resolvedMode
@@ -873,13 +862,6 @@ func candBuildLocalConfig(
 	outputSec, execSec, telSec := deepCopyMap(defaults["output"]), deepCopyMap(defaults["execution"]), deepCopyMap(defaults["telemetry"])
 	outputSec["root"], outputSec["min_available_memory_bytes"] = bctx.results, platforms.MinAvailableMemoryBytes
 	execSec["timeout_seconds"], execSec["idle_wait_seconds"], telSec["service_rss_required"] = int64(candDefaultBundleTimeoutSeconds(target.bundle, bctx.budgetMode)), int64(30), true
-	if isCS {
-		conditions["slots"], conditions["cache_policy"] = int64(1), "disabled"
-		generation = config.ContextSpeedGeneration()
-		for k, v := range candContextSpeedExecOverrides() {
-			execSec[k] = v
-		}
-	}
 	if bctx.opts.TimeoutSeconds != nil {
 		execSec["timeout_seconds"] = *bctx.opts.TimeoutSeconds
 	}
@@ -964,7 +946,7 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 	if err != nil {
 		return nil, err
 	}
-	if (opts.Profile != "" && opts.Profile != "context-speed") || opts.Preflight != "" || opts.ModelSourceRecord != "" ||
+	if opts.Preflight != "" || opts.ModelSourceRecord != "" ||
 		(opts.ModelRepo != "" && strings.TrimSpace(opts.ModelRepo) == "") || (opts.ModelRevision != "" && strings.TrimSpace(opts.ModelRevision) == "") ||
 		(opts.ContextSize != nil && (*opts.ContextSize < 1 || *opts.ContextSize > 524288)) ||
 		(opts.MaxTokens != nil && (*opts.MaxTokens < 1 || *opts.MaxTokens > 32768)) ||
@@ -974,24 +956,11 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 		(rawMode != "" && rawMode != "off" && rawMode != "on") {
 		return nil, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
-	isCS := opts.Profile == "context-speed"
-	if isCS && (rawMode == "on" || opts.ContextSize == nil || config.ContextSpeedCases()[*opts.ContextSize] == "") {
-		reason := "context_unsupported"
-		if rawMode == "on" {
-			reason = "invalid_input"
-		}
-		return nil, provisioning.NewPrepError(reason, 2, nil)
-	}
 	inst, rt, inferredMode, engineLocator, err := candResolveEngineSource(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
 	family := strVal(inst["family"])
-	if isCS {
-		if caps, ok := engine.CapabilitiesOf(family); !ok || !caps.SupportsContextSpeed || !caps.UsesLocalContextSpeed {
-			return nil, provisioning.NewPrepError("context_speed_engine_unsupported", 2, nil)
-		}
-	}
 	allowed := allowedCandidatePlatforms(family)
 	plat, err := candRequirePlatform(opts.System, opts.Arch, allowed...)
 	if err != nil {
@@ -1014,10 +983,7 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 		return nil, err
 	}
 	reusingManaged := opts.ServicePID != nil
-	defaultMode := "on"
-	if isCS {
-		defaultMode = "off"
-	}
+	const defaultMode = "on"
 	resolvedMode, budgetMode := firstNonEmpty(rawMode, defaultMode), firstNonEmpty(rawMode, defaultMode)
 	if isStrataFamily(family) {
 		resolvedMode = rawMode
@@ -1055,9 +1021,6 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 		preparedList                = make([]any, 0, len(targets))
 	)
 	for _, target := range targets {
-		if isCS && !bundles.IsContextSpeedBundle(target.bundle, "") {
-			return nil, provisioning.NewPrepError("invalid_input", 2, nil)
-		}
 		if err := checkCtx(ctx); err != nil {
 			return nil, err
 		}

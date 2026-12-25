@@ -80,7 +80,7 @@ Prebuilt standalone binaries (5 targets: macOS Apple Silicon/Intel, Linux x64/AR
 | Task set | Focus |
 | --- | --- |
 | `zh-core` *(default)* | 120 Chinese tasks across 6 categories: instruction following, information extraction, grounded Q&A, math & logic, text classification, and structured output |
-| `zh-context-speed` | Long-context prefill and decode speed at `64K`, `128K`, and `256K` |
+| `agent-interaction` | Real coding-agent interaction (`dima` / `codex`) at `128K`, `200K`, and `256K` measuring cold prefill, warm TTFT, KV cache hit rate, decode curve, and task verification |
 | `zh-smoke` | 24-task quick check across all 6 quality categories |
 | `zh-svg-pelican` | Animated SVG drawing preview in Studio (unscored) |
 | `zh-os-ops` | 30 multi-turn tool-calling system operations and safety-defense tasks across simulated Windows, Linux, and macOS |

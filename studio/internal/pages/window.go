@@ -174,7 +174,7 @@ type assetsViewState struct {
 	pendingTaskSelection                                                               *pendingTaskBenchmarkSelection
 }
 type benchmarksViewState struct {
-	speed                                                                                                             *speedWorkspace
+	agentBench                                                                                                        *agentBenchWorkspace
 	benchmarksTab, casesTablePage, resourceTablePage                                                                  int
 	benchFlowOpen, historyFromFlow, newTaskPending, binding, bindingStale, candidateInvalid, lastCandidateInit        bool
 	bindingBundle, failedBundle, installationPath, initDir, engine, process, bindEndpoint, candidate                  string
@@ -424,7 +424,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 	s := &viewState{
 		ctx: ctx, service: service,
 		navigationViewState: navigationViewState{selected: pick(strings.TrimPrefix(page, "/") != "", canonicalPageID(page), "overview"), windowTitle: title},
-		benchmarksViewState: benchmarksViewState{denied: map[string]bool{}, speed: &speedWorkspace{context: inferyard.ContextSpeed64K}},
+		benchmarksViewState: benchmarksViewState{denied: map[string]bool{}, agentBench: &agentBenchWorkspace{context: inferyard.DefaultAgentInteractionTier, agentID: "dima"}},
 		settingsViewState: settingsViewState{
 			downloadSource: initSource, useHFMirror: initHFMirror, themeMode: initTheme, appliedThemeMode: initTheme,
 			accentMode: initAccent, fontSizeMode: initFont, languageMode: initLang, appliedLanguageMode: initLang,
@@ -792,10 +792,10 @@ func (s *viewState) pageScroll() *ui.ScrollState {
 			key = "reports/compare"
 		case s.openedReport != nil:
 			key = "report/" + s.openedReport.reference
-		case s.speed != nil && s.speed.opened != nil:
-			key = "reports/speed-detail"
-		case s.reportsTab == reportsTabSpeed:
-			key = "reports/speed"
+		case s.agentBench != nil && s.agentBench.opened != nil:
+			key = "reports/agent-detail"
+		case s.reportsTab == reportsTabAgentBench:
+			key = "reports/agent"
 		case s.reportsTab == reportsTabSweeps:
 			key = "reports/sweeps"
 		}
@@ -965,9 +965,9 @@ func (s *viewState) activeBackAction() (string, func()) {
 		if s.nodes.compareOpen {
 			return tr("reports.detail.back"), func() { s.nodes.compareOpen = false }
 		}
-		if s.speed != nil && s.speed.opened != nil {
-			return tr("speed.action.back_history"), func() {
-				s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading, s.reportsTab = nil, "", nil, false, reportsTabSpeed
+		if s.agentBench != nil && s.agentBench.opened != nil {
+			return tr("agent_bench.action.back_history"), func() {
+				s.agentBench.opened, s.agentBench.readError, s.agentBench.readErr, s.agentBench.reading, s.reportsTab = nil, "", nil, false, reportsTabAgentBench
 			}
 		}
 		if s.openedReport != nil {
@@ -1007,10 +1007,10 @@ type refreshBatch struct {
 	full, sweepsPartial, openedSweepFetched, hasChecks, serveSupported, hasEvidence                        bool
 	mask                                                                                                   refreshMask
 	device                                                                                                 core.DeviceResponse
-	tasks, speedTasks                                                                                      []core.RunTask
-	downloads                                                                                              []core.DownloadTask
-	sweeps                                                                                                 []core.SweepRecord
-	sweepsError, openedSweepErr, speedHistoryError, detailError, historyError, reportsError, progressError *core.ApiError
+	tasks, agentBenchTasks                                                                                      []core.RunTask
+	downloads                                                                                                   []core.DownloadTask
+	sweeps                                                                                                      []core.SweepRecord
+	sweepsError, openedSweepErr, agentBenchHistoryError, detailError, historyError, reportsError, progressError *core.ApiError
 	openedSweepID, id, selectionNode                                                                       string
 	openedSweep                                                                                            core.SweepRecord
 	runProgress                                                                                            *core.RunProgress
@@ -1149,7 +1149,7 @@ func (s *viewState) hydrateAfterBootstrap() {
 	batch := refreshBatch{epoch: epoch, mask: refreshHistory | refreshReports | refreshProgress, ready: ready, tasks: tasks, id: reqID, openedSweepID: reqSweep}
 	needProgress := activeRunTask(tasks) == nil
 	jobs := []func(){
-		func() { batch.speedTasks, batch.speedHistoryError = s.service.ContextSpeedHistory() },
+		func() { batch.agentBenchTasks, batch.agentBenchHistoryError = s.service.AgentBenchHistory() },
 		func() { batch.history, batch.historyError = s.service.History() },
 		func() { s.collectRefreshReportsStage(&batch) },
 	}
@@ -1230,7 +1230,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 		})
 	})
 	emitIf(mask&refreshHistory != 0, func() {
-		jobs = append(jobs, func() { batch.speedTasks, batch.speedHistoryError = s.service.ContextSpeedHistory() }, func() { batch.history, batch.historyError = s.service.History() })
+		jobs = append(jobs, func() { batch.agentBenchTasks, batch.agentBenchHistoryError = s.service.AgentBenchHistory() }, func() { batch.history, batch.historyError = s.service.History() })
 	})
 	emitIf(mask&refreshReports != 0, func() { jobs = append(jobs, func() { s.collectRefreshReportsStage(&batch) }) })
 	runBatch(jobs...)
@@ -1426,11 +1426,11 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 }
 func (s *viewState) applyRefreshHistoryAndReports(b refreshBatch, mask refreshMask) {
 	if mask&refreshHistory != 0 {
-		emitIf(b.speedHistoryError == nil, func() { s.syncSpeedTasks(b.speedTasks) })
+		emitIf(b.agentBenchHistoryError == nil, func() { s.syncAgentBenchTasks(b.agentBenchTasks) })
 		emitIf(b.historyError == nil, func() { s.history = b.history })
 		s.historyError = b.historyError
 	} else {
-		s.syncLiveSpeedCurrent(b.tasks)
+		s.syncLiveAgentBenchCurrent(b.tasks)
 	}
 	emitIf(mask&refreshReports != 0, func() {
 		emitIf(b.reportsError == nil, func() { s.reports, s.nodes.unifiedReports, s.nodes.reportsLoaded = b.reports, b.unifiedReports, true })

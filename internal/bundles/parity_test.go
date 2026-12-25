@@ -24,8 +24,8 @@ func TestBundlesVerifyBuiltinAndPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify(\"\") failed: %v", err)
 	}
-	if gotAll["verified"] != true || len(gotAll["items"].([]map[string]any)) != 5 {
-		t.Fatalf("Verify(\"\") = %#v, want verified=true and 5 items", gotAll)
+	if gotAll["verified"] != true || len(gotAll["items"].([]map[string]any)) != 4 {
+		t.Fatalf("Verify(\"\") = %#v, want verified=true and 4 items", gotAll)
 	}
 
 	singlePath := filepath.Join(repoRoot(t), "benchmarks", "bundles", "zh-smoke.json")
@@ -42,14 +42,14 @@ func TestBundlesVerifyBuiltinAndPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify(%s) failed: %v", dirPath, err)
 	}
-	if gotDir["verified"] != true || len(gotDir["items"].([]map[string]any)) != 5 {
-		t.Fatalf("Verify(dir) = %#v, want verified=true and 5 items", gotDir)
+	if gotDir["verified"] != true || len(gotDir["items"].([]map[string]any)) != 4 {
+		t.Fatalf("Verify(dir) = %#v, want verified=true and 4 items", gotDir)
 	}
 }
 
 func TestBundlesVerifyCustomLocalFileDoesNotInheritBuiltinHints(t *testing.T) {
 	tmp := t.TempDir()
-	// Custom bundle named zh-context-speed.json with custom bundle_id must NOT inherit context-speed hints.
+	// Custom bundle named zh-core.json with custom bundle_id must NOT inherit builtin catalog hints.
 	rawSmoke, err := BundleBytes("zh-smoke")
 	if err != nil {
 		t.Fatalf("BundleBytes(zh-smoke): %v", err)
@@ -68,7 +68,7 @@ func TestBundlesVerifyCustomLocalFileDoesNotInheritBuiltinHints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal custom: %v", err)
 	}
-	target := filepath.Join(tmp, "zh-context-speed.json")
+	target := filepath.Join(tmp, "zh-core.json")
 	if err := os.WriteFile(target, customBytes, 0o644); err != nil {
 		t.Fatalf("write custom: %v", err)
 	}
@@ -80,12 +80,9 @@ func TestBundlesVerifyCustomLocalFileDoesNotInheritBuiltinHints(t *testing.T) {
 	if got["verified"] != true || len(got["items"].([]map[string]any)) != 1 {
 		t.Fatalf("Verify(custom) = %#v, want verified=true and 1 item", got)
 	}
-	if IsContextSpeedBundle(doc, "") {
-		t.Fatalf("custom bundle must not be classified as context-speed")
-	}
 }
 
-func TestWorkspaceBundlesIncludesOSOpsAndExcludesSmokeAndContextSpeed(t *testing.T) {
+func TestWorkspaceBundlesIncludesOSOpsAndExcludesSmoke(t *testing.T) {
 	ws, err := WorkspaceBundles()
 	if err != nil {
 		t.Fatalf("WorkspaceBundles: %v", err)

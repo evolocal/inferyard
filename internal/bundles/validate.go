@@ -106,38 +106,6 @@ func validateBundleSemantics(doc map[string]any, name string) error {
 			return &ContractError{Field: "bundle.task_protocol", Reason: "mixed quality and performance tasks"}
 		}
 	}
-	return checkContextSpeedProfile(doc, name, "")
-}
-
-func checkContextSpeedProfile(doc map[string]any, name, precomputedDigest string) error {
-	hints := EffectiveExecutionHints(doc, name)
-	if profile, _ := hints["profile"].(string); profile != ContextSpeedProfile {
-		return nil
-	}
-	digest := precomputedDigest
-	if digest == "" {
-		var err error
-		digest, err = ContentHash(doc)
-		if err != nil {
-			return err
-		}
-	}
-	protocol, _ := doc["task_protocol"].(string)
-	bundleID, _ := doc["bundle_id"].(string)
-	version, _ := doc["version"].(string)
-	if protocol != "performance" ||
-		bundleID != ContextSpeedBundleID ||
-		version != ContextSpeedBundleVersion ||
-		digest != ContextSpeedContentSHA256 {
-		field := "bundle.execution_hints.profile"
-		if name != "" {
-			field = fmt.Sprintf("bundle.%s.execution_hints.profile", name)
-		}
-		return &ContractError{
-			Field:  field,
-			Reason: "context-speed.v1 profile requires the frozen zh-context-speed bundle identity",
-		}
-	}
 	return nil
 }
 

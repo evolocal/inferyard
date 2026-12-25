@@ -13,17 +13,16 @@ inferyard progress --workspace "{{WORKSPACE}}"
 需要引擎、运行时校验文件、PID 或服务地址的命令使用显式 shell 变量占位；
 执行前请将其替换为真实的本地资产路径和已手动启动的服务信息。
 
-## 长上下文速度（`zh-context-speed`）专用流程
+## Agent 交互（`agent-interaction`）流程
 
-若本工作区仅选择了 `zh-context-speed` 测评题集，请按以下专用流程执行（无需执行常规 `zh-core` / `zh-svg-pelican` 报告汇总步骤）：
+若需要测量 128K / 200K / 256K 真实多轮 Agent 会话下的冷预填充速度、热首字延迟、KV 缓存命中率、前缀稳定性与工具调用稳定性，可使用内置 `agent-bench` 命令：
 
-1. 使用 `config create --profile context-speed --context-size 65536` 与对应平台引擎参数创建测评配置（支持的上下文长度档位为 `65536`、`131072`、`262144`）。
-2. 在独立终端启动所声明的模型服务，并用实际 PID 执行 `config bind` 绑定。
-3. 执行 `plan --preset context-speed --config BOUND_CONFIG --out NEW_PLAN` 冻结测试计划。
-4. 执行 `run --plan NEW_PLAN/plan.json --output-root NEW_BATCH` 运行批次。
-5. 执行 `speed-results --batch NEW_BATCH` 读取 JSON 汇总结果。
+1. 检查本机已安装的编码 Agent CLI（`dima` / `codex`）：`inferyard agent-bench drivers`。
+2. 在独立终端启动本地模型服务（支持所有 7 个本地推理引擎：`llama-cpp`、`splash`、`omlx`、`polystrata`/`strata`、`vllm`、`ninfer`、`mlx-lm`），确认监听地址与上下文窗口（推荐 `204800`，支持 `131072` / `204800` / `262144`）。
+3. 执行 `inferyard agent-bench run --agent dima --endpoint http://127.0.0.1:48857 --model MODEL_NAME --context-size 204800 --out NEW_RUN_DIR`。
+4. 执行 `inferyard agent-bench results --run NEW_RUN_DIR` 离线核验并输出 `agent_interaction_result.v1` JSON 投影。
 
-每次重新测量请使用新的计划目录与批次目录。
+每次重新测量请使用新的输出目录。
 
 ## 1. 检查设备与已有模型
 

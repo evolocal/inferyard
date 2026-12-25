@@ -192,9 +192,9 @@ func (v *viewState) strataTuneStartBlockReason(eng, mod string) string {
 		return l10n.TRf("sweep.strata.err.local_only", "engine", engDisplay)
 	}
 	if k := cmp.Or(
-		pick(v.environmentMissing() || !v.preflightReady(), "speed.block.preflight", ""),
+		pick(v.environmentMissing() || !v.preflightReady(), "agent_bench.block.preflight", ""),
 		pick(hasO(v.engineState, v.managedServices) || (v.service != nil && hasO(v.service.Engine(), v.service.ManagedServices())), "sweep.block.orphaned", ""),
-		pick(v.busy, "speed.block.busy", ""),
+		pick(v.busy, "agent_bench.block.busy", ""),
 		pick(v.activeSweepID() != "", "sweep.conflict.active", ""),
 	); k != "" {
 		return l10n.TR(k)

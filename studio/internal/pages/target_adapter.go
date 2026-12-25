@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/bundles"
 	"inferyard/internal/engine"
+	"inferyard/internal/proxy"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -52,7 +53,7 @@ func (v *viewState) runRemoteSnap(act, nid string, rep bool, call func() (string
 		return pick(e != nil, "", t), e
 	})
 }
-func ndSpd(n string, t core.RunTask) *speedTask { r := speedFromTask(t); r.nodeID = n; return r }
+func ndAgent(n string, t core.RunTask) *agentTask { r := agentBenchFromTask(t); r.nodeID = n; return r }
 func (v *viewState) activeStarterRecommendation() core.StarterRecommendation {
 	rec, ok := core.ParseStarterRecommendation(v.activeDevice().Snapshot)
 	return pick(ok, func() core.StarterRecommendation { return rec }, pick(v.remoteView(), func() core.StarterRecommendation { return core.StarterRecommendation{} }, pick(v.service != nil, func() core.StarterRecommendation { return v.service.RecommendedStarter() }, core.StaticFallbackStarterRecommendation)))()
@@ -68,7 +69,7 @@ func (v *viewState) resetTargetTransientSelections() {
 	v.standalone.resetNodeScopedState()
 	v.standalone.syncPreparingView(v.activeNodeID())
 	callIf(v.sweep != nil, func() { v.sweep.confirmServices = nil })
-	callIf(v.speed != nil && v.speed.current != nil && !v.speed.current.active(), func() { v.speed.current = nil })
+	callIf(v.agentBench != nil && v.agentBench.current != nil && !v.agentBench.current.active(), func() { v.agentBench.current = nil })
 	v.closeOpenedReport()
 }
 func (v *viewState) ndCB(a, n, j, k string, f func()) {
@@ -76,20 +77,35 @@ func (v *viewState) ndCB(a, n, j, k string, f func()) {
 	run := func() (string, *core.ApiError, func()) { _, e := fn(ctx, n, j); return t, e, f }
 	callIf(n != "" && j != "" && fn != nil, func() { v.runRemoteSnap(a, "", false, run) })
 }
-func (v *viewState) cancelRemoteSpeed(id, j string) {
-	v.ndCB("cancel-remote-speed", id, j, "speed.toast.cancel_requested", nil)
+func (v *viewState) cancelRemoteAgentBench(id, j string) {
+	v.ndCB("cancel-remote-agent-bench", id, j, "agent_bench.toast.cancel_requested", nil)
 }
 func (v *viewState) cancelRemoteTaskByID(j string) {
 	v.ndCB("cancel-remote-job", v.activeNodeID(), j, "dashboard.toast.cancel_requested", v.refreshRemoteViewedDetail)
 }
-func (v *viewState) openRemoteSpeed(n string, t core.RunTask) { v.openRemoteSpeedTask(ndSpd(n, t)) }
-func (v *viewState) openRemoteSpeedTask(sel *speedTask) {
+func (v *viewState) openRemoteAgentBench(n string, t core.RunTask) {
+	v.openRemoteAgentBenchTask(ndAgent(n, t))
+}
+func (v *viewState) openRemoteAgentBenchTask(sel *agentTask) {
 	callIf(sel != nil && sel.nodeID != "", func() {
-		w, fn, ctx := v.ensureSpeedWorkspace(), ndFn3E(v, v.nodes.readContextSpeedFn, (*core.Service).ReadNodeContextSpeed), v.nodeContext()
+		w := v.ensureAgentBenchWorkspace()
+		fn := ndFn3E(v, v.nodes.readAgentBenchFn, (*core.Service).ReadNodeAgentBench)
+		turnsFn := ndFn3E(v, v.nodes.readAgentBenchTurnsFn, (*core.Service).ReadNodeAgentBenchTurns)
+		ctx := v.nodeContext()
 		v.closeOpenedReport()
-		v.selected, v.reportsTab = "reports", reportsTabSpeed
-		ld := func() (inferyard.ContextSpeedResult, *core.ApiError) { return fn(ctx, sel.nodeID, sel.id) }
-		ndIf(fn == nil, func() { c := *sel; c.samples, c.summary, c.result, w.opened = nil, nil, nil, &c }, func() { v.loadSpeedTaskAsync(sel, ld) })
+		v.selected, v.reportsTab = "reports", reportsTabAgentBench
+		ld := func() (inferyard.AgentInteractionResult, []proxy.TurnRecord, *core.ApiError) {
+			res, err := fn(ctx, sel.nodeID, sel.id)
+			if err != nil {
+				return inferyard.AgentInteractionResult{}, nil, err
+			}
+			var turns []proxy.TurnRecord
+			if turnsFn != nil {
+				turns, _ = turnsFn(ctx, sel.nodeID, sel.id)
+			}
+			return res, turns, nil
+		}
+		ndIf(fn == nil, func() { c := *sel; c.result, c.turns, w.opened = nil, nil, &c }, func() { v.loadAgentBenchTaskAsync(sel, ld) })
 	})
 }
 func (v *viewState) selectRemoteTask(id string) {
@@ -114,10 +130,13 @@ func (v *viewState) activeTaskProgress(t core.RunTask) *core.RunProgress {
 	j, _ := findOne(pick(v.remoteView(), v.activeNode().Jobs, ([]core.RemoteNodeJob)(nil)), func(j core.RemoteNodeJob) bool { return j.Task.TaskId == t.TaskId })
 	return pick(v.remoteView(), j.Progress, pick(v.running() != nil && v.running().TaskId == t.TaskId, v.runProgress, (*core.RunProgress)(nil)))
 }
-func (v *viewState) ensureSpeedWorkspace() *speedWorkspace {
-	callIf(v.speed == nil, func() { v.speed = &speedWorkspace{context: inferyard.ContextSpeed64K} })
-	v.speed.context = cmp.Or(v.speed.context, inferyard.ContextSpeed64K)
-	return v.speed
+func (v *viewState) ensureAgentBenchWorkspace() *agentBenchWorkspace {
+	callIf(v.agentBench == nil, func() {
+		v.agentBench = &agentBenchWorkspace{context: inferyard.DefaultAgentInteractionTier, agentID: "dima"}
+	})
+	v.agentBench.context = cmp.Or(v.agentBench.context, inferyard.DefaultAgentInteractionTier)
+	v.agentBench.agentID = cmp.Or(v.agentBench.agentID, "dima")
+	return v.agentBench
 }
 func remoteWorkspaceBundles() []inferyard.BundleProgress {
 	ns, err := bundles.WorkspaceBundles()
@@ -133,7 +152,7 @@ func (v *viewState) remoteSelectedBundleIDs() []string {
 	return mapTo(keepWhere(avail, func(b inferyard.BundleProgress) bool { return v.selectedBundles[b.Bundle] }), func(b inferyard.BundleProgress) string { return b.Bundle })
 }
 func (v *viewState) openRemoteNewBenchmark() {
-	w, reg := v.ensureSpeedWorkspace(), v.activeRegistry()
+	w, reg := v.ensureAgentBenchWorkspace(), v.activeRegistry()
 	w.current, w.opened, w.selected, w.sweep, w.typeTab, w.typeTabSeen, v.task.failure, v.detailID, v.benchFlowOpen, v.benchmarksTab = nil, nil, false, false, 0, 0, nil, "", true, benchmarksTabTasks
 	v.remoteSelectedBundleIDs()
 	m, ok := v.findModelAsset(v.model)
@@ -149,14 +168,14 @@ func formatGiB(bytes int64) string {
 	return strings.TrimRight(strings.TrimRight(dlFmt("%d.%d", n/10, max(n%10, -(n%10))), "0"), ".")
 }
 func (v *viewState) remoteBenchmarkFlowView() {
-	node, w := v.activeNode(), v.ensureSpeedWorkspace()
+	node, w := v.activeNode(), v.ensureAgentBenchWorkspace()
 	id := node.Record.NodeID
 	v.remoteSelectedBundleIDs()
 	dlRev("remote-bench-offline-"+id, !node.Online, func() { v.libraryRemoteOfflineStrip(node) })
 	if w.current != nil && w.current.nodeID == id {
-		j, ok := findOne(node.Jobs, func(j core.RemoteNodeJob) bool { return j.Task.TaskId == w.current.id && j.Task.ContextSpeed != nil })
-		callIf(ok, func() { u := ndSpd(id, j.Task); preserveSpeedResult(w.current, u); w.current = u })
-		v.speedTaskView()
+		j, ok := findOne(node.Jobs, func(j core.RemoteNodeJob) bool { return j.Task.TaskId == w.current.id && j.Task.AgentBench != nil })
+		callIf(ok, func() { u := ndAgent(id, j.Task); preserveAgentBenchResult(w.current, u); w.current = u })
+		v.agentBenchTaskView()
 		return
 	}
 	reg := v.activeRegistry()
@@ -168,13 +187,13 @@ func (v *viewState) remoteBenchmarkFlowView() {
 	setIf(&v.model, !hasSelectOption(mOpts, v.model), mOpts[0].Value)
 	selM, hasM := v.findModelAsset(v.model)
 	eOpts := mapTo(keepWhere(reg.Engines, func(e core.EngineAsset) bool { return !hasM || v.compatibleBenchmarkEngineForView(selM, e) }), func(e core.EngineAsset) ndOpt {
-		u := w.selected && e.Kind == "local_installation"
+		u := w.selected && !v.engineSupportsAgentBench(e.Name)
 		return ndOpt{Value: e.Name, Label: computeBackendChoiceLabel(e.Name, v.engineComputeBackend(e)) + pick(u, " · "+tr("common.unavailable"), ""), Disabled: u}
 	})
 	firstEn, _ := findOne(eOpts, func(o ndOpt) bool { return !o.Disabled })
 	v.engine = pick(len(eOpts) == 0, "", pick(hasSelectOption(eOpts, v.engine), v.engine, pick(w.selected && firstEn.Value != "", firstEn.Value, orDefault(eOpts, nil).Value)))
 	steps, stepCount, stepKind, eL := ([]design.WorkflowStepItem)(nil), "", design.StateKind(0), tr("common.engine")
-	callIf(!w.sweep && w.selected, func() { steps, stepCount, stepKind = speedWorkflowSteps(0, false, nil) })
+	callIf(!w.sweep && w.selected, func() { steps, stepCount, stepKind = agentWorkflowSteps(0, false, nil) })
 	callIf(!w.sweep && !w.selected, func() { steps, _, _, stepCount, stepKind = v.benchmarkWorkflowSteps() })
 	eFld := func() { v.engineSelectField("remote-benchmark-engine-select", eL, "", &v.engine, eOpts) }
 	renderSel := func() {
@@ -182,7 +201,7 @@ func (v *viewState) remoteBenchmarkFlowView() {
 		v.modelSelectField("remote-benchmark-model-select", tr("common.model"), meta, &v.model, mOpts)
 		ndCol("remote-benchmark-engine-slot", 0, dlDo(func() { dlWarn(len(eOpts) == 0, tr("models.serve.drawer.no_engine")) }, func() { callIf(len(eOpts) > 0, eFld) }), s.MinHeight(60), sizeHeightTransition())
 	}
-	spSpec := speedConfigPanelSpec{noticeKey: "remote-speed-block-reason", maxCtx: pick(hasM, selM.ContextLength, (*int64)(nil)), reason: v.remoteSpeedBlockReason(node, selM, hasM), busy: v.actionBusy("start-remote-speed"), onStart: v.act(func() { v.startRemoteBenchmark(true) })}
+	abSpec := agentConfigPanelSpec{noticeKey: "remote-agent-block-reason", maxCtx: pick(hasM, selM.ContextLength, (*int64)(nil)), reason: v.remoteAgentBenchBlockReason(node, selM, hasM), busy: v.actionBusy("start-remote-agent-bench"), onStart: v.act(func() { v.startRemoteBenchmark(true) })}
 	candBody := func() {
 		avail, selB := remoteWorkspaceBundles(), v.remoteSelectedBundleIDs()
 		v.renderBundlePicker("remote-bundle-", "remote-bundle-required-slot", avail, false, len(selB))
@@ -192,26 +211,45 @@ func (v *viewState) remoteBenchmarkFlowView() {
 	}
 	bd := func(_ bool) {
 		callIf(v.task.failure != nil && !w.sweep, func() { errorView(v.task.failure) })
-		callIf(!v.sweepModeSwitchWithParams(dlDo(renderSel, func() { v.sweepSelection() })), dlDo(renderSel, func() { ndIf(w.selected, func() { v.renderSpeedConfigPanel(spSpec) }, candBody) }))
+		callIf(!v.sweepModeSwitchWithParams(dlDo(renderSel, func() { v.sweepSelection() })), dlDo(renderSel, func() { ndIf(w.selected, func() { v.renderAgentBenchConfigPanel(abSpec) }, candBody) }))
 	}
-	pipelineCard(design.PipelineCardOptions{Key: "remote-benchmark-wizard-" + id, ModeSwitch: func() { v.speedTypeSwitch() }, Steps: steps, Current: 2, Failed: v.task.failure != nil, StepCount: stepCount, StepKind: stepKind, RowLabel: tr(pick(w.sweep, "sweep.tab", pick(w.selected, "speed.task.progress_card", "dashboard.progress.row_label"))), Body: bd})
+	pipelineCard(design.PipelineCardOptions{Key: "remote-benchmark-wizard-" + id, ModeSwitch: func() { v.agentBenchTypeSwitch() }, Steps: steps, Current: 2, Failed: v.task.failure != nil, StepCount: stepCount, StepKind: stepKind, RowLabel: tr(pick(w.sweep, "sweep.tab", pick(w.selected, "agent_bench.task.progress_card", "dashboard.progress.row_label"))), Body: bd})
 }
-func (v *viewState) remoteSpeedBlockReason(node core.NodeSnapshot, model core.ModelAsset, hasModel bool) string {
-	eng, hasEng := v.findEngineAsset(v.engine)
-	k := cmp.Or(pick(!node.Online, "nodes.remote.offline", ""), pick(v.busy, "speed.block.busy", ""), pick(remoteNodeHasActiveJob(node), "speed.block.running", ""), pick(v.engine == "" || !hasEng, "speed.block.no_engine", ""), pick(eng.Kind == "local_installation", "speed.block.local_engine", ""), pick(!hasModel || !model.Available, "speed.error.model_missing", ""), pick(derefOr(model.ContextLength) > 0 && int64(v.speed.context) > derefOr(model.ContextLength), "core.context_speed.err.context_unsupported", ""))
+func (v *viewState) remoteAgentBenchBlockReason(node core.NodeSnapshot, model core.ModelAsset, hasModel bool) string {
+	_, hasEng := v.findEngineAsset(v.engine)
+	w := v.ensureAgentBenchWorkspace()
+	k := cmp.Or(
+		pick(!node.Online, "nodes.remote.offline", ""),
+		pick(v.busy, "agent_bench.block.busy", ""),
+		pick(remoteNodeHasActiveJob(node), "agent_bench.block.running", ""),
+		pick(v.engine == "" || !hasEng, "agent_bench.block.no_engine", ""),
+		pick(!v.engineSupportsAgentBench(v.engine), "agent_bench.block.engine_unsupported", ""),
+		pick(!hasModel || !model.Available, "agent_bench.error.model_missing", ""),
+		pick(derefOr(model.ContextLength) > 0 && int64(w.context) > derefOr(model.ContextLength), "core.agent_bench.err.context_unsupported", ""),
+		pick(!v.agentDriverAvailable(w.agentID), "agent_bench.block.agent_missing", ""),
+	)
 	return pick(k != "", dlTR(k), "")
 }
-func (v *viewState) startRemoteBenchmark(isSpeed bool) {
+func (v *viewState) startRemoteBenchmark(isAgent bool) {
 	node, ctx := v.activeNode(), v.nodeContext()
 	id := node.Record.NodeID
 	callIf(node.Online && !v.busy && id != "" && v.model != "" && v.engine != "", func() {
-		if isSpeed {
-			w := v.ensureSpeedWorkspace()
-			fn, req := ndFn3E(v, v.nodes.startContextSpeedFn, (*core.Service).StartNodeContextSpeed), core.StartContextSpeedRequest{Model: v.model, Engine: v.engine, Context: w.context}
+		if isAgent {
+			w := v.ensureAgentBenchWorkspace()
+			fn := ndFn3E(v, v.nodes.startAgentBenchFn, (*core.Service).StartNodeAgentBench)
+			req := core.StartAgentBenchRequest{
+				Model:         v.model,
+				Engine:        v.engine,
+				AgentID:       cmp.Or(w.agentID, "dima"),
+				Context:       w.context,
+				Scenario:      inferyard.AgentInteractionDefaultScenario,
+				ReasoningMode: v.effectiveReasoningMode(),
+				Repeats:       1,
+			}
 			callIf(fn != nil, func() {
-				v.runRemoteSnap("start-remote-speed", id, false, func() (string, *core.ApiError, func()) {
+				v.runRemoteSnap("start-remote-agent-bench", id, false, func() (string, *core.ApiError, func()) {
 					t, err := fn(ctx, id, req)
-					ok := func() { w.current, w.opened, v.benchFlowOpen = ndSpd(id, t), nil, true }
+					ok := func() { w.current, w.opened, v.benchFlowOpen = ndAgent(id, t), nil, true }
 					return "", err, func() { v.onActiveNode(id, ok) }
 				})
 			})
@@ -267,10 +305,10 @@ func (v *viewState) renderBenchmarkRecentSection(isRem bool, tasks []core.RunTas
 			appendCapped(v.sweeps, 5, func(rc core.SweepRecord) bool {
 				return add((rc.State == core.SweepStateCompleted || rc.State == core.SweepStateCancelled) && v.sweepOnActiveNode(rc), "recent-sweep-"+rc.ID, func() { v.renderSweepListRow(rc) })
 			})
-			var spH []*speedTask
-			callIf(!isRem && v.speed != nil, func() { spH = v.speed.history })
-			appendCapped(spH, 5, func(r *speedTask) bool {
-				return add(r != nil && r.nodeID == "" && !r.active() && !seen[r.id], "recent-speed-"+r.id, func() { v.renderBenchmarkTaskRowWithLookup(r.toRunTask(), lk) }, r.id)
+			var abH []*agentTask
+			callIf(!isRem && v.agentBench != nil, func() { abH = v.agentBench.history })
+			appendCapped(abH, 5, func(r *agentTask) bool {
+				return add(r != nil && r.nodeID == "" && !r.active() && !seen[r.id], "recent-agent-"+r.id, func() { v.renderBenchmarkTaskRowWithLookup(r.toRunTask(), lk) }, r.id)
 			})
 			ic, repB, uSt := func() { decorIcon(remixicon.FileText, 16, t.Color.FgSecondary) }, func() { dlSoft(tr("common.report"), dlSS) }, s.Of(s.AlignSelf(s.Center), s.Background(t.Color.Sunken), s.BorderWidth(1), s.BorderColor(t.Color.BorderSubtle))
 			callIf(isRem, func() {

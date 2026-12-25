@@ -15,6 +15,9 @@ import (
 //go:embed testdata/studio-report.json
 var studioReportFixture []byte
 
+//go:embed testdata/agent_interaction_contract.json
+var agentInteractionContractFixture []byte
+
 func studioDoc(t *testing.T, raw []byte) map[string]any {
 	t.Helper()
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -178,5 +181,62 @@ func TestParseAssetScanAndContracts(t *testing.T) {
 	}
 	if got := ResolveLocalizedText(json.RawMessage(`{"zh":"中文","en":"English"}`), "zh"); got != "中文" {
 		t.Fatalf("ResolveLocalizedText got %q", got)
+	}
+	if !ValidAgentContextTier(AgentInteractionTier128K) || !ValidAgentContextTier(AgentInteractionTier200K) || !ValidAgentContextTier(AgentInteractionTier256K) || ValidAgentContextTier(65536) {
+		t.Fatal("ValidAgentContextTier mismatch")
+	}
+}
+
+func TestParseAgentInteractionResultAndSchemaParity(t *testing.T) {
+	var fixture struct {
+		Cases []struct {
+			Name     string          `json:"name"`
+			Valid    bool            `json:"valid"`
+			Document json.RawMessage `json:"document"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(agentInteractionContractFixture, &fixture); err != nil {
+		t.Fatalf("unmarshal contract fixture: %v", err)
+	}
+	if len(fixture.Cases) < 3 {
+		t.Fatalf("expected contract cases, got %d", len(fixture.Cases))
+	}
+
+	var schema *jsonschema.Schema
+	if rawSchema, err := os.ReadFile("../../../schemas/agent_interaction_result.schema.json"); err == nil {
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(rawSchema))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := jsonschema.NewCompiler()
+		if err := c.AddResource("agent_interaction_result.schema.json", doc); err != nil {
+			t.Fatal(err)
+		}
+		schema, err = c.Compile("agent_interaction_result.schema.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range fixture.Cases {
+		res, pErr := ParseAgentInteractionResult(tc.Document)
+		if (pErr == nil) != tc.Valid {
+			t.Fatalf("case %s: ParseAgentInteractionResult err=%v wantValid=%v", tc.Name, pErr, tc.Valid)
+		}
+		if schema != nil {
+			sErr := schema.Validate(studioDoc(t, tc.Document))
+			if (sErr == nil) != tc.Valid {
+				t.Fatalf("case %s: schema validate err=%v wantValid=%v", tc.Name, sErr, tc.Valid)
+			}
+			if tc.Valid {
+				roundtrip, mErr := json.Marshal(res)
+				if mErr != nil {
+					t.Fatalf("case %s: marshal roundtrip: %v", tc.Name, mErr)
+				}
+				if rtErr := schema.Validate(studioDoc(t, roundtrip)); rtErr != nil {
+					t.Fatalf("case %s: roundtrip schema failed: %v", tc.Name, rtErr)
+				}
+			}
+		}
 	}
 }

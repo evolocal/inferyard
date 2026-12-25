@@ -28,8 +28,10 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 	"inferyard/studio/internal/remotenode"
 )
@@ -124,7 +126,10 @@ func setupLoopbackHub(t *testing.T, cliVersion string) (*Env, *core.Service, rem
 func startLoopbackNodeAgent(t *testing.T, stateDir, hubAddr, agentHostDir string) *managedSubproc {
 	t.Helper()
 	portStart := 52100 + (int(loopbackAgentPortCounter.Add(1)-1)%90)*100
-	env := withEnv(os.Environ(), "INFERYARD_HOST_LOCK_DIR", agentHostDir, "INFERYARD_E2E_NODE_FAKE", "1", "INFERYARD_SERVICE_PORT_START", strconv.Itoa(portStart))
+	agentBinDir := filepath.Join(t.TempDir(), "agent-bin")
+	stageFakeDimaBinary(t, agentBinDir)
+	agentPath := agentBinDir + string(os.PathListSeparator) + os.Getenv("PATH")
+	env := withEnv(os.Environ(), "PATH", agentPath, "INFERYARD_HOST_LOCK_DIR", agentHostDir, "INFERYARD_E2E_NODE_FAKE", "1", "INFERYARD_SERVICE_PORT_START", strconv.Itoa(portStart))
 	return startManagedSubprocess(t, env, true, sharedInferyarddBinary(t), "node", "connect", "--state-dir", stateDir, "--hub", hubAddr)
 }
 
@@ -834,16 +839,27 @@ func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
 	doc, rErr := svc.RemoteReportIndex(nodeID, syncedReport.ReportId)
 	require(t, rErr == nil && doc != nil && len(doc.Runs) == 1, "RemoteReportIndex: %+v err=%+v", doc, rErr)
 
-	speedTask, apiErr := svc.StartNodeContextSpeed(ctx, nodeID, core.StartContextSpeedRequest{Model: DisplayName, Engine: "llama-cpp · b9000", Context: 65536})
-	mustAPI(t, apiErr, "StartNodeContextSpeed\nagent:\n%s", agentOut.String())
-	waitRemoteJobDone(t, svc, nodeID, speedTask.TaskId, agentOut)
-	speedRes, sErr := svc.ReadNodeContextSpeed(ctx, nodeID, speedTask.TaskId)
-	require(t, sErr == nil && len(speedRes.Samples) == 5 && speedRes.Summary != nil, "ReadNodeContextSpeed online: %+v err=%+v", speedRes, sErr)
+	remDrivers, dErr := svc.DetectNodeAgentDrivers(ctx, nodeID)
+	mustAPI(t, dErr, "DetectNodeAgentDrivers\nagent:\n%s", agentOut.String())
+	hasDima := false
+	for _, d := range remDrivers {
+		if d.ID == "dima" && d.Available {
+			hasDima = true
+			break
+		}
+	}
+	require(t, hasDima, "expected remote dima driver available: %+v", remDrivers)
+
+	abTask, apiErr := svc.StartNodeAgentBench(ctx, nodeID, core.StartAgentBenchRequest{Model: DisplayName, Engine: "llama-cpp · b9000", AgentID: "dima", Context: inferyard.AgentInteractionTier128K})
+	mustAPI(t, apiErr, "StartNodeAgentBench\nagent:\n%s", agentOut.String())
+	waitRemoteJobDone(t, svc, nodeID, abTask.TaskId, agentOut)
+	abRes, abErr := svc.ReadNodeAgentBench(ctx, nodeID, abTask.TaskId)
+	require(t, abErr == nil && abRes.ReadState == agentbench.ReadStateReadable && abRes.Metrics != nil && abRes.Metrics.PrimaryTurns >= 1, "ReadNodeAgentBench online: %+v err=%+v", abRes, abErr)
 
 	re.stopAgent()
 	waitNodeOffline(t, svc, nodeID)
-	offlineSpeed, sErr := svc.ReadNodeContextSpeed(ctx, nodeID, speedTask.TaskId)
-	require(t, sErr == nil && len(offlineSpeed.Samples) == 5 && offlineSpeed.Summary != nil, "ReadNodeContextSpeed offline: %+v err=%+v", offlineSpeed, sErr)
+	offlineAB, abErr := svc.ReadNodeAgentBench(ctx, nodeID, abTask.TaskId)
+	require(t, abErr == nil && offlineAB.ReadState == agentbench.ReadStateReadable && offlineAB.Metrics != nil && offlineAB.Metrics.PrimaryTurns >= 1, "ReadNodeAgentBench offline: %+v err=%+v", offlineAB, abErr)
 	offlineDoc, rErr := svc.RemoteReportIndex(nodeID, syncedReport.ReportId)
 	require(t, rErr == nil && offlineDoc != nil, "RemoteReportIndex offline: %+v err=%+v", offlineDoc, rErr)
 }
