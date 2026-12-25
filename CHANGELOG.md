@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.75
+
+- fix(studio): ignore agent-bench result sidecars and stabilize L4 UI tests (#827)
+- fix(studio): polish Inset UI, restore icon/button motion, and fix docked-pane UI tests (#826)
+- feat(extensions): add pure-stdlib external engine, eval, and tuner support (#825)
+- feat(studio): rework sidebar to Inset shell with docked second pane and mobile drawer (#823)
+- feat(studio): display official Dima/Codex logos and dedicated agent share card (#824)
+- feat(agent-bench): upgrade context-speed to 128K-200K agent interaction benchmark for dima and codex (#821)
+- feat(studio,tools): sync and render static Hugging Face org avatars (#822)
+- feat(catalog,studio): display publishing org logos and derived base model origin (#820)
+- refactor(studio): unify catalog and installed model card style and flat scroll (#819)
+- chore(deps): upgrade mygo to v1.0.0-beta.16 and fix L4 macOS UI suites (#818)
+
 ## 0.0.74
 
 - fix(engine-gate): classify model geometry/architecture errors as upstream block and fix stale driver paths (#816)
