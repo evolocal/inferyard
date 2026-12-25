@@ -22,7 +22,6 @@ import (
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -268,11 +267,15 @@ func buildAgentBenchShareCard(loc string, task *agentTask, hw string) shareCardS
 		return shareCardSpec{}
 	}
 	ctx, mdl := int64(task.context), scCleanLabel(task.model)
+	eng := core.FormatAgentBenchEngineDisplay(task.selectionEngine, task.engine)
+	if task.result != nil && task.result.Engine != nil {
+		eng = cmp.Or(eng, core.FormatAgentBenchEngineDisplay(task.result.Engine.Adapter, task.result.Engine.Release))
+	}
 	e := shareCardEntry{
 		Name:        mdl,
-		Subtitle:    joinNonEmptyParts(rptTrim(task.engine), agentDriverLabel(task.agentID), agentContextLabel(task.context)),
+		Subtitle:    joinNonEmptyParts(eng, agentDriverLabel(task.agentID), agentContextLabel(task.context)),
 		BrandHint:   mdl,
-		Engine:      task.engine,
+		Engine:      eng,
 		Backend:     task.backend,
 		ContextSize: &ctx,
 		Hero:        true,
@@ -289,7 +292,7 @@ func buildAgentBenchShareCard(loc string, task *agentTask, hw string) shareCardS
 				e.CacheHitPct = &pct
 			}
 			for _, pt := range m.DecodeCurve {
-				e.DecodeCurve = rptPushIf(e.DecodeCurve, pt.DecodeTPSMedian != nil, shareCardCurvePoint{Label: pt.Bucket, Decode: scNum(pt.DecodeTPSMedian, 1)})
+				e.DecodeCurve = rptPushIf(e.DecodeCurve, pt.DecodeTPSMedian != nil, shareCardCurvePoint{Label: strings.ToUpper(pt.Bucket), Decode: scNum(pt.DecodeTPSMedian, 1)})
 			}
 		}
 		if res.Verification != nil && res.Verification.TotalCount > 0 {
@@ -305,7 +308,7 @@ func buildAgentBenchShareCard(loc string, task *agentTask, hw string) shareCardS
 		Kicker:            l10n.T(loc, "common.agent_interaction"),
 		Title:             mdl,
 		Subtitle:          e.Subtitle,
-		BundleLabel:       inferyard.AgentInteractionSuiteID,
+		BundleLabel:       l10n.T(loc, "common.agent_interaction"),
 		Hardware:          rptTrim(hw),
 		DateLabel:         scDate(false, task.startedAt),
 		DefaultTemplate:   shareTemplateSingle,
@@ -475,7 +478,8 @@ func (pal shareCardPalette) paintBars(p *ui.Painter, r ui.Rect, c scVBarChart) {
 		rptWhen(val <= 0 && !(hasX && c.showAxis), func() { p.Line(bx, baseY, bx+barW, baseY, 2, pal.rule) })
 		if val > 0 {
 			hPx, col := max(float32(1), float32(math.Round(float64(scF(val/c.maxVal))*float64(bh)))), pick(len(c.entries) > 0 && i < len(pal.bars), pal.bars[min(i, len(pal.bars)-1)], pal.accent)
-			topY, rad, lr := baseY-hPx, max(float32(0), min(colRad, barW/2, hPx)), scRect(bx+(barW-20)/2, baseY-hPx+4, 20, 20)
+			topY = baseY - hPx
+			rad, lr := max(float32(0), min(colRad, barW/2, hPx)), scRect(bx+(barW-20)/2, topY+4, 20, 20)
 			p.FillPath((&ui.Path{}).MoveTo(bx, baseY).LineTo(bx, topY+rad).QuadTo(bx, topY, bx+rad, topY).LineTo(bx+barW-rad, topY).QuadTo(bx+barW, topY, bx+barW, topY+rad).LineTo(bx+barW, baseY).Close(), col)
 			rptWhen(!hasX && !c.compact && i < len(c.entries) && barW >= 24 && hPx >= 28, func() { p.Fill(lr, pal.logoBg, 5); scDrawBrandIcon(p, lr, 14, c.entries[i].BrandHint, bk) })
 		}

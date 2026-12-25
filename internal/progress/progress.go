@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/analysis"
 	"inferyard/internal/bundles"
 	"inferyard/internal/config"
@@ -649,6 +650,35 @@ func runRecordFromTrialData(rawPath, resolved string, data *analysis.TrialData, 
 	}, nil
 }
 
+func isAgentInteractionRunDir(dir string) bool {
+	readHeader := func(name string, dst any) bool {
+		p := filepath.Join(dir, name)
+		info, err := os.Stat(p)
+		if err != nil || info.IsDir() || info.Size() > maxPreparationBytes {
+			return false
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return false
+		}
+		return json.Unmarshal(raw, dst) == nil
+	}
+	var manifest struct {
+		Kind string `json:"kind"`
+	}
+	if readHeader("manifest.json", &manifest) && manifest.Kind == agentbench.ManifestKind {
+		return true
+	}
+	var runMeta struct {
+		Suite string `json:"suite"`
+		Kind  string `json:"kind"`
+	}
+	if readHeader("run.json", &runMeta) && (runMeta.Suite == agentbench.SuiteID || runMeta.Kind == agentbench.ManifestKind) {
+		return true
+	}
+	return false
+}
+
 func loadRunRecords(ctx context.Context, workspace, resultsRoot string, wdb *store.WorkspaceDB) ([]runRecord, error) {
 	resultsRoot = cmp.Or(resultsRoot, filepath.Join(workspace, "results"))
 	entries, err := readOptionalDir(resultsRoot, "results root is not a directory")
@@ -662,7 +692,7 @@ func loadRunRecords(ctx context.Context, workspace, resultsRoot string, wdb *sto
 			return nil, err
 		}
 		child := filepath.Join(resultsRoot, entry.Name())
-		if !fileio.IsDir(child) {
+		if !fileio.IsDir(child) || isAgentInteractionRunDir(child) {
 			continue
 		}
 		if runsDir := filepath.Join(child, "runs"); fileio.IsDir(runsDir) {

@@ -431,17 +431,33 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 		t3Assert(t, len(s.checkedBundles()) == 0 && requireRole(t, tt, ui.RoleButton, tr("dashboard.candidate.start")).Disabled, "start should be disabled")
 		requireTexts(t, tt, tr("dashboard.candidate.select_bundle_required"))
 		overlayClickSettle(t, tt, tr("common.agent_interaction"))
+		requireTexts(t, tt, tr("agent_bench.select.agent_driver"))
 		overlayClickSettle(t, tt, tr("agent_bench.agent.codex"))
 		t3Assert(t, s.agentBench.agentID == "codex", "agentID = %q", s.agentBench.agentID)
 		overlayClickSettle(t, tt, tr("agent_bench.agent.dima"))
 		t3Assert(t, s.agentBench.agentID == "dima", "agentID = %q", s.agentBench.agentID)
 		for _, tc := range []struct {
-			lbl  string
-			want int
-		}{{"128K", inferyard.AgentInteractionTier128K}, {"256K", inferyard.AgentInteractionTier256K}, {tr("agent_bench.select.tier_200k_default"), inferyard.AgentInteractionTier200K}} {
+			lbl       string
+			want      int
+			wantRange string
+		}{
+			{"128K", inferyard.AgentInteractionTier128K, "96K→122K"},
+			{"256K", inferyard.AgentInteractionTier256K, "192K→244K"},
+			{tr("agent_bench.select.tier_200k_default"), inferyard.AgentInteractionTier200K, "128K→192K"},
+		} {
 			overlayClickSettle(t, tt, tc.lbl)
 			t3Assert(t, s.agentBench.context == tc.want, "tier %s -> %d", tc.lbl, s.agentBench.context)
+			requireTexts(t, tt, trf("agent_bench.select.spec_summary", "range", tc.wantRange))
 		}
+
+		// Quiet UX when only missing engine/model selection: start button disabled, no warning notice banner.
+		savedModel := s.model
+		s.model = ""
+		t3Notify(s, tt)
+		t3Assert(t, requireRole(t, tt, ui.RoleButton, tr("agent_bench.action.start")).Disabled, "start should be disabled without model")
+		requireNoTexts(t, tt, tr("agent_bench.block.no_model"))
+		s.model = savedModel
+		t3Notify(s, tt)
 
 		res := &agentbench.Result{
 			Kind:             inferyard.AgentInteractionResultKind,
@@ -449,6 +465,7 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 			RunID:            "ab-done-1",
 			Sealed:           true,
 			Suite:            inferyard.AgentInteractionSuiteID,
+			Engine:           &agentbench.EngineInfo{Adapter: "llama-cpp", Release: "unknown"},
 			Agent:            &agentbench.AgentInfo{ID: "dima", Version: "0.4.2"},
 			Scenario:         &agentbench.ScenarioInfo{ID: inferyard.AgentInteractionDefaultScenario, ContextTier: 204800},
 			Metrics: &agentbench.CommunityAgentMetrics{
@@ -472,8 +489,8 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 				ModelTimeS:             ptr(110.2),
 				AgentOverheadS:         ptr(14.3),
 				DecodeCurve: []agentbench.DecodeCurvePoint{
-					{Bucket: "128K-160K", MinTokens: 131072, MaxTokens: 163840, Turns: 3, DecodeTPSMedian: ptr(46.2), WarmTTFTMedianMS: ptr(170.0)},
-					{Bucket: "160K-200K", MinTokens: 163840, MaxTokens: 204800, Turns: 3, DecodeTPSMedian: ptr(42.5), WarmTTFTMedianMS: ptr(205.0)},
+					{Bucket: "128k-160k", MinTokens: 131072, MaxTokens: 163840, Turns: 3, DecodeTPSMedian: ptr(46.2), WarmTTFTMedianMS: ptr(170.0)},
+					{Bucket: "160k-200k", MinTokens: 163840, MaxTokens: 204800, Turns: 3, DecodeTPSMedian: ptr(42.5), WarmTTFTMedianMS: ptr(205.0)},
 				},
 			},
 			Verification: &agentbench.VerificationResult{
@@ -481,25 +498,50 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 				PassedCount: 3,
 				TotalCount:  3,
 				Assertions: []agentbench.AssertionResult{
+					{ID: "bug01_limits_fixed", Passed: true, Message: "config/limits.json sets max_retries=3 and retry_backoff_ms=250"},
 					{ID: "go-test-pass", Passed: true, Message: "all tests passed"},
 				},
 			},
 			Resources: &agentbench.ResourceSummary{PeakRSSBytes: ptr(int64(24 << 30))},
 		}
 		turns := []proxy.TurnRecord{
-			{TurnIndex: 1, Role: proxy.TurnRolePrimary, PromptTokens: ptr(int64(142000)), CachedTokens: ptr(int64(128000)), TTFTMS: ptr(185.0), ClientDecodeTPS: ptr(44.8), ToolCallsCount: 2, ToolCallsValidJSON: 2},
+			{TurnIndex: 1, Role: proxy.TurnRolePrimary, PromptTokens: ptr(int64(142000)), CachedTokens: ptr(int64(128000)), TTFTMS: ptr(173900.0), ClientDecodeTPS: ptr(44.8), ToolCallsCount: 2, ToolCallsValidJSON: 2},
+			{TurnIndex: 2, Role: proxy.TurnRoleAuxiliary, PromptTokens: ptr(int64(139270)), CachedTokens: ptr(int64(130000)), TTFTMS: ptr(1090.0), ClientDecodeTPS: ptr(45.1)},
+			{TurnIndex: 3, Role: proxy.TurnRoleCompaction, PromptTokens: ptr(int64(98000)), CachedTokens: ptr(int64(80000)), TTFTMS: ptr(870.0), ClientDecodeTPS: ptr(46.0)},
 		}
-		s.agentBench.opened = &agentTask{
-			id: "ab-done-1", model: model.Name, engine: t3LlamaEng.Name, agentID: "dima", agentVersion: "0.4.2",
-			context: inferyard.AgentInteractionTier200K, stage: agentDone, result: res, turns: turns,
+
+		// Loading a result whose Engine.Release is "unknown" must never overwrite a known engine label.
+		seedTask := &agentTask{
+			id: "ab-done-1", model: model.Name, engine: t3LlamaEng.Name, selectionEngine: "llama-cpp",
+			agentID: "dima", agentVersion: "0.4.2", context: inferyard.AgentInteractionTier200K, stage: agentDone,
 		}
+		s.loadAgentBenchTaskAsync(seedTask, func() (agentRes, []proxy.TurnRecord, *bmErr) {
+			return *res, turns, nil
+		})
+		t3Assert(t, s.agentBench.opened != nil && s.agentBench.opened.engine == t3LlamaEng.Name, "opened engine = %q", s.agentBench.opened.engine)
+
 		ttRes := t3Render(t, s.agentBenchResultView, 1120, 1200)
-		requireTexts(t, ttRes, tr("agent_bench.kpi.cold_prefill"), "3120.5", "44.8", "3 / 3", "128K-160K")
+		requireTexts(t, ttRes, tr("agent_bench.kpi.cold_prefill"), "3120.5", "44.8", "3 / 3", "128K-160K", trf("agent_bench.kpi.primary_turns_sub", "count", 6))
 		requireRole(t, ttRes, ui.RoleTable, tr("agent_bench.curve.table_label"))
-		overlayClickSettle(t, ttRes, trf("agent_bench.turns.fold", "count", 1))
+		overlayClickSettle(t, ttRes, trf("agent_bench.turns.fold", "count", 3))
 		requireRole(t, ttRes, ui.RoleTable, tr("agent_bench.turns.table_label"))
+		requireTexts(t, ttRes, tr("agent_bench.turns.role.primary"), tr("agent_bench.turns.role.auxiliary"), tr("agent_bench.turns.role.compaction"), "142,000", "139,270", "173.9 s", "1.09 s", "870 ms")
 		overlayClickSettle(t, ttRes, trf("agent_bench.assertions.fold", "passed", 3, "total", 3))
 		requireRole(t, ttRes, ui.RoleTable, tr("agent_bench.assertions.table_label"))
+		requireTexts(t, ttRes, tr("agent_bench.assertion.bug01_limits_fixed"), "go-test-pass")
+
+		// History table column order, metrics summary, and labeled View Results button.
+		s.agentBench.history = []*agentTask{s.agentBench.opened}
+		ttHist := t3Render(t, s.agentBenchHistoryView, 1120, 600)
+		requireTexts(t, ttHist, tr("agent_bench.history.col_metrics"), "3/3 · 44.8 tok/s", tr("agent_bench.action.view_result"))
+
+		// Recent task subtitle must not duplicate agent driver name and must normalize "unknown" engine.
+		recentTk := core.RunTask{
+			TaskId: "ab-recent-1", Kind: "agent_bench", State: "done", FinishedAt: ptr("2026-12-25T02:00:00Z"),
+			AgentBench: &core.AgentBenchTask{DisplayModel: model.Name, Engine: "llama-cpp", DisplayEngine: "unknown", AgentID: "dima", Context: inferyard.AgentInteractionTier200K, Stage: "done"},
+		}
+		_, recentSub := s.benchmarkTaskSubtitleLive(recentTk)
+		t3Assert(t, strings.Contains(recentSub, "llama.cpp") && !strings.Contains(recentSub, "unknown") && !strings.Contains(recentSub, tr("agent_bench.agent.dima")), "recentSub = %q", recentSub)
 
 		s2 := readyState("benchmarks")
 		live := core.RunTask{TaskId: "run-live-1", State: "running", Bundle: ptr("zh-core")}

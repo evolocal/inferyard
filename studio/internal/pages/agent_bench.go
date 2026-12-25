@@ -32,6 +32,7 @@ type (
 		nodeID, selectionModel, selectionEngine, id, model, engine, backend, startedAt, reason string
 		agentID, agentVersion, scenario, reasoningMode, runDir                                 string
 		context, currentTurn, primaryTurns, toolCallsCount, stoppedPhase                       int
+		passedAssertions, totalAssertions                                                      int
 		currentPromptTokens                                                                    int64
 		lastCacheHitRate, lastTTFTMS, lastDecodeTPS                                            *float64
 		stage                                                                                  agentStage
@@ -107,6 +108,66 @@ func agentContextLabel(n int) string {
 	return pick(n > 0, lbFmt("%gK", float64(n)/1024), "—")
 }
 
+func agentContextTierRampRange(tier int) string {
+	switch tier {
+	case inferyard.AgentInteractionTier128K:
+		return "96K→122K"
+	case inferyard.AgentInteractionTier256K:
+		return "192K→244K"
+	default:
+		return "128K→192K"
+	}
+}
+
+func isQuietAgentBenchSelectionReason(reason string) bool {
+	return reason == l10n.TR("agent_bench.block.no_engine") || reason == l10n.TR("agent_bench.block.no_model")
+}
+
+func agentTurnRoleLabel(role proxy.TurnRole) string {
+	switch strings.ToLower(strings.TrimSpace(string(role))) {
+	case string(proxy.TurnRolePrimary):
+		return tr("agent_bench.turns.role.primary")
+	case string(proxy.TurnRoleAuxiliary):
+		return tr("agent_bench.turns.role.auxiliary")
+	case string(proxy.TurnRoleCompaction):
+		return tr("agent_bench.turns.role.compaction")
+	default:
+		return cmp.Or(strings.TrimSpace(string(role)), "—")
+	}
+}
+
+func formatAgentTTFTMS(ms *float64) string {
+	if ms == nil {
+		return "—"
+	}
+	v := *ms
+	switch {
+	case v >= 10000:
+		return lbFmt("%.1f s", v/1000)
+	case v >= 1000:
+		return lbFmt("%.2f s", v/1000)
+	default:
+		return lbFmt("%.0f ms", v)
+	}
+}
+
+func agentAssertionLabel(id string) string {
+	switch strings.TrimSpace(id) {
+	case "bug01_limits_fixed":
+		return tr("agent_bench.assertion.bug01_limits_fixed")
+	case "bug02_cache_key_stable":
+		return tr("agent_bench.assertion.bug02_cache_key_stable")
+	case "bug03_quota_guard_fixed":
+		return tr("agent_bench.assertion.bug03_quota_guard_fixed")
+	case "fix_summary_recorded":
+		return tr("agent_bench.assertion.fix_summary_recorded")
+	case "workspace_integrity":
+		return tr("agent_bench.assertion.workspace_integrity")
+	default:
+		return cmp.Or(strings.TrimSpace(id), "—")
+	}
+}
+
 func agentTokensKLabel(n int64) string {
 	if n <= 0 {
 		return "0K"
@@ -180,6 +241,8 @@ func (r *agentTask) toRunTask() bmTask {
 			LastTTFTMS:          r.lastTTFTMS,
 			LastDecodeTPS:       r.lastDecodeTPS,
 			ToolCallsCount:      r.toolCallsCount,
+			PassedAssertions:    r.passedAssertions,
+			TotalAssertions:     r.totalAssertions,
 			RunDir:              r.runDir,
 			Result:              r.result,
 		},
@@ -312,21 +375,23 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 		{Value: "dima", Label: tr("agent_bench.agent.dima")},
 		{Value: "codex", Label: tr("agent_bench.agent.codex")},
 	}
-	vStack(rel.Atomic, func() {
-		hWrapCenter(rel.Tight, func() {
-			segmentedControl(tr("agent_bench.select.agent_driver"), &w.agentID, agentOpts)
-			if info, ok := w.driverInfo(w.agentID); ok {
-				if info.Available {
-					smBadge(trf("agent_bench.agent.installed", "version", cmp.Or(info.Version, "ok")), lbSSuc, badgeSoft)
-				} else {
-					smBadge(tr("agent_bench.agent.missing"), lbSWarn, badgeSoft)
+	fieldWithOptionalStableHint(tr("agent_bench.select.agent_driver"), "", false, func() {
+		vStack(rel.Atomic, func() {
+			hWrapCenter(rel.Tight, func() {
+				segmentedControl(tr("agent_bench.select.agent_driver"), &w.agentID, agentOpts)
+				if info, ok := w.driverInfo(w.agentID); ok {
+					if info.Available {
+						smBadge(trf("agent_bench.agent.installed", "version", cmp.Or(info.Version, "ok")), lbSSuc, badgeSoft)
+					} else {
+						smBadge(tr("agent_bench.agent.missing"), lbSWarn, badgeSoft)
+					}
 				}
+				refreshIconButton(tr("agent_bench.agent.refresh"), w.driversLoading).Disabled(w.driversLoading).OnClick(s.lbN(func() { s.refreshAgentDrivers(true) }))
+			})
+			if info, ok := w.driverInfo(w.agentID); w.driversLoaded && (!ok || !info.Available) {
+				compactNotice(lbSWarn, trf("agent_bench.agent.missing_hint", "agent", agentDriverLabel(w.agentID)))
 			}
-			refreshIconButton(tr("agent_bench.agent.refresh"), w.driversLoading).Disabled(w.driversLoading).OnClick(s.lbN(func() { s.refreshAgentDrivers(true) }))
 		})
-		if info, ok := w.driverInfo(w.agentID); w.driversLoaded && (!ok || !info.Available) {
-			compactNotice(lbSWarn, trf("agent_bench.agent.missing_hint", "agent", agentDriverLabel(w.agentID)))
-		}
 	})
 
 	// Context tier selector: 128K / 200K (Default) / 256K.
@@ -335,10 +400,11 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 	// Thinking Mode toggle (off / on).
 	s.benchmarkReasoningView()
 
-	spTxt := trf("agent_bench.select.spec_summary", "suite", inferyard.AgentInteractionSuiteID, "scenario", inferyard.AgentInteractionDefaultScenario, "tier", agentContextLabel(w.context))
+	spTxt := trf("agent_bench.select.spec_summary", "range", agentContextTierRampRange(w.context))
 	hWrap(rel.Tight, func() { svgGlyph(remixicon.Code, 14, col.FgSecondary); lbPre(spTxt, cs, col.FgSecondary) })
 
-	collapseReveal(spec.noticeKey, spec.reason != "" || spec.stopAction != nil, 0, func() { lbNotice(spec.noticeKey+"-notice", lbSWarn, spec.reason, spec.stopAction) })
+	showNotice := spec.stopAction != nil || (spec.reason != "" && !isQuietAgentBenchSelectionReason(spec.reason))
+	collapseReveal(spec.noticeKey, showNotice, 0, func() { lbNotice(spec.noticeKey+"-notice", lbSWarn, spec.reason, spec.stopAction) })
 	s.renderBenchmarkProcessInterference(spec.noticeKey+"-process-interference", true)
 	stLbl := tr("agent_bench.action.start")
 	lbRow(func() { primaryActionButton(stLbl, spec.busy).Disabled(spec.reason != "").OnClick(spec.onStart) }, lbFill, st.Justify(st.End), st.Align(st.Center))
@@ -483,7 +549,7 @@ func (s *viewState) agentBenchTaskView() {
 					smBadge(tr(agentStageKeys[r.stage]), stKind, pick(r.active(), badgeDot, badgeSoft)).Style(st.MinWidth(stMinW))
 				})
 				hWrapCenter(rel.Tight, func() {
-					captionNum(joinNonEmptyParts(inferyard.AgentInteractionSuiteID, r.scenario, r.id))
+					captionNum(joinNonEmptyParts(tr("common.agent_interaction"), r.scenario, r.id))
 				})
 			})
 			smB, act := badgeOptions{Size: design.SizeSM}, s.dangerIconDestructiveAction
@@ -572,6 +638,27 @@ func (s *viewState) newAgentBenchTask(r *agentTask) {
 	}
 }
 
+func (s *viewState) openNewAgentBench() {
+	if s.remoteView() {
+		if !s.activeNode().Online || s.busy {
+			return
+		}
+		s.closeOpenedReport()
+		s.openRemoteNewBenchmark()
+		w := s.ensureAgentBenchWorkspace()
+		w.selected, w.sweep, w.typeTab, w.typeTabSeen = true, false, 1, 1
+		s.navigateTo("benchmarks", "")
+		return
+	}
+	if s.newTaskEntryHint() != "" {
+		return
+	}
+	s.closeOpenedReport()
+	s.newBenchmark()
+	w := s.ensureAgentBenchWorkspace()
+	w.selected, w.sweep, w.typeTab, w.typeTabSeen = true, false, 1, 1
+}
+
 func (s *viewState) openAgentBench(id string) {
 	if w := s.agentBench; w != nil {
 		i := lbIdx(w.history, func(r *agentTask) bool { return r != nil && r.id == id })
@@ -617,8 +704,15 @@ func (s *viewState) loadAgentBenchTaskAsync(sel *agentTask, fetch func() (agentR
 		if res.Model != nil && res.Model.DisplayName != "" {
 			cp.model = res.Model.DisplayName
 		}
-		if res.Engine != nil && res.Engine.Release != "" {
-			cp.engine = res.Engine.Release
+		if res.Engine != nil {
+			if disp := core.FormatAgentBenchEngineDisplay(res.Engine.Adapter, res.Engine.Release); disp != "" {
+				rel := strings.TrimSpace(res.Engine.Release)
+				if rel != "" && !strings.EqualFold(rel, "unknown") {
+					cp.engine = disp
+				} else if strings.TrimSpace(cp.engine) == "" || strings.EqualFold(strings.TrimSpace(cp.engine), "unknown") {
+					cp.engine = disp
+				}
+			}
 		}
 		if res.Agent != nil {
 			cp.agentID = cmp.Or(res.Agent.ID, cp.agentID)
@@ -629,6 +723,10 @@ func (s *viewState) loadAgentBenchTaskAsync(sel *agentTask, fetch func() (agentR
 			if res.Scenario.ContextTier > 0 {
 				cp.context = int(res.Scenario.ContextTier)
 			}
+		}
+		if res.Verification != nil && res.Verification.TotalCount > 0 {
+			cp.passedAssertions = res.Verification.PassedCount
+			cp.totalAssertions = res.Verification.TotalCount
 		}
 		w.opened = &cp
 	}
@@ -671,7 +769,7 @@ func agentBenchFromTask(t bmTask) *agentTask {
 	} else {
 		r.selectionModel, r.selectionEngine = v.Model, v.Engine
 		r.model = cmp.Or(v.DisplayModel, v.Model, t.ModelName, l10n.TR("agent_bench.error.model_missing"))
-		r.engine = cmp.Or(v.DisplayEngine, v.Engine, t.EngineName, l10n.TR("agent_bench.error.engine_missing"))
+		r.engine = cmp.Or(core.FormatAgentBenchEngineDisplay(v.Engine, v.DisplayEngine), core.FormatAgentBenchEngineDisplay(t.EngineFamily, t.EngineName), l10n.TR("agent_bench.error.engine_missing"))
 		r.backend = core.NormalizeComputeBackend(t.Backend)
 		r.startedAt = emptyText(t.StartedAt)
 		r.agentID = cmp.Or(v.AgentID, "dima")
@@ -687,6 +785,8 @@ func agentBenchFromTask(t bmTask) *agentTask {
 		r.lastTTFTMS = v.LastTTFTMS
 		r.lastDecodeTPS = v.LastDecodeTPS
 		r.toolCallsCount = v.ToolCallsCount
+		r.passedAssertions = v.PassedAssertions
+		r.totalAssertions = v.TotalAssertions
 		r.result = v.Result
 		idx := slices.Index(agentStageWireNames[:], v.Stage)
 		emitIf(idx >= 0, func() { r.stage = agentStage(idx) })
@@ -737,33 +837,80 @@ func agentIdentity(tk *agentTask) {
 	}).Style(lbMin0)
 }
 
+func agentDriverCell(tk *agentTask) {
+	t := lbTok()
+	vStack(t.Space.Rel.Atomic, func() {
+		truncTextMiddle(agentDriverLabel(tk.agentID), t.Type.Body, 600, t.Color.FgPrimary, false)
+		if ver := strings.TrimSpace(tk.agentVersion); ver != "" {
+			truncTextMiddle(ver, t.Type.Caption, 400, t.Color.FgSecondary, true)
+		}
+	}).Style(lbMin0)
+}
+
+func agentHistoryMetricsSummary(r *agentTask) string {
+	if r == nil {
+		return "—"
+	}
+	var passStr string
+	var decPtr *float64
+	if r.result != nil {
+		if vf := r.result.Verification; vf != nil && vf.TotalCount > 0 {
+			passStr = lbFmt("%d/%d", vf.PassedCount, vf.TotalCount)
+		}
+		if r.result.Metrics != nil && r.result.Metrics.DecodeTPSMedian != nil {
+			decPtr = r.result.Metrics.DecodeTPSMedian
+		}
+	}
+	if passStr == "" && r.totalAssertions > 0 {
+		passStr = lbFmt("%d/%d", r.passedAssertions, r.totalAssertions)
+	}
+	if decPtr == nil {
+		decPtr = r.lastDecodeTPS
+	}
+	var decStr string
+	if decPtr != nil {
+		decStr = lbFmt("%.1f tok/s", *decPtr)
+	}
+	return cmp.Or(joinNonEmptyParts(passStr, decStr), "—")
+}
+
 func (s *viewState) agentBenchHistoryView() {
 	if s.agentBench != nil && len(s.agentBench.history) > 0 {
 		w, t, rem := s.agentBench, lbTok(), ui.Current().Theme().Rem
 		sel, selID := selectedRow(&w.historyTable, len(w.history)), ""
 		cols := []ui.TableColumn{
-			{Title: tr("agent_bench.history.col_task"), MinWidth: rem(14)},
-			{Title: tr("common.col.model_engine"), MinWidth: rem(19)},
-			{Title: tr("agent_bench.history.col_agent"), MinWidth: rem(9)},
+			{Title: tr("common.col.model_engine"), MinWidth: rem(20)},
+			{Title: tr("agent_bench.history.col_agent"), MinWidth: rem(11)},
 			numericColumnOf(ui.TableColumn{Title: tr("common.context"), MinWidth: rem(6.5)}),
-			{Title: tr("common.status"), MinWidth: rem(12)},
+			numericColumnOf(ui.TableColumn{Title: tr("agent_bench.history.col_metrics"), MinWidth: rem(13)}),
+			{Title: tr("common.status"), MinWidth: rem(10)},
 		}
 		emitIf(sel >= 0, func() { selID = w.history[sel].id })
-		openLbl, onOpen := tr("agent_bench.history.open_result"), s.lbN(func() { emitIf(selID != "", func() { s.openAgentBench(selID) }) })
-		reportSectionCard(remixicon.Code, tr("agent_bench.history.card_title"), func() { primaryIconButton(remixicon.Eye, openLbl).Disabled(sel < 0).OnClick(onOpen) }, func() {
+		canNew := (!s.remoteView() && s.newTaskEntryHint() == "") || (s.remoteView() && s.activeNode().Online && !s.busy)
+		onOpen := s.lbN(func() { emitIf(selID != "", func() { s.openAgentBench(selID) }) })
+		headerActs := func() {
+			hCenter(t.Space.Rel.Tight, func() {
+				emitIf(canNew, func() {
+					leadingIconButton(design.ButtonOutline, remixicon.Plus, tr("benchmarks.action.new")).OnClick(s.lbN(s.openNewAgentBench))
+				})
+				leadingIconButton(lbBPrim, remixicon.Eye, tr("agent_bench.action.view_result")).Disabled(sel < 0).OnClick(onOpen)
+			})
+		}
+		reportSectionCard(remixicon.Code, tr("agent_bench.history.card_title"), headerActs, func() {
 			selectableTable(&w.historyTable, func(i int) any { return w.history[i].id }, func(i int) string { return w.history[i].id })
 			insetClipBox(func() {
 				pageTable(&w.historyTable, tr("agent_bench.history.table_label"), cols, len(w.history), func(row, col int) {
 					r := w.history[row]
 					switch col {
 					case 0:
-						truncTextMiddle(r.id, t.Type.Body, 400, t.Color.FgPrimary, true)
-					case 1:
 						agentIdentity(r)
+					case 1:
+						agentDriverCell(r)
 					case 2:
-						lbT(joinNonEmptyParts(agentDriverLabel(r.agentID), r.agentVersion), lbTnum, lb1Line)
-					case 3:
 						lbT(agentContextLabel(r.context), lbTnum, lb1Line)
+					case 3:
+						metrics := agentHistoryMetricsSummary(r)
+						lbT(metrics, lbTnum, lb1Line, styleIf(metrics == "—", st.TextColor(t.Color.FgTertiary)))
 					case 4:
 						lbl, k := tr(agentStageKeys[r.stage]), agentBadgeKind(r.stage)
 						if r.stage == agentDone {
@@ -840,8 +987,8 @@ func (s *viewState) agentBenchResultView() {
 	hWrap(rel.Group, func() {
 		modelIconBox(s.modelIconHint(r.model), 32, t.Radius.SM)
 		vGrow(rel.Atomic, func() {
-			truncTextMiddle(r.model+" · "+r.engine+" · "+inferyard.AgentInteractionSuiteID, t.Type.Body, 700, col.FgPrimary, false).Selectable()
-			truncText(joinNonEmptyParts(joinNonEmptyParts(agentDriverLabel(r.agentID), r.agentVersion), r.id, stageLbl), t.Type.Caption, 400, col.FgSecondary, true)
+			truncTextMiddle(joinNonEmptyParts(r.model, r.engine, tr("common.agent_interaction")), t.Type.Body, 700, col.FgPrimary, false).Selectable()
+			truncText(joinNonEmptyParts(joinNonEmptyParts(agentDriverLabel(r.agentID), r.agentVersion), r.id), t.Type.Caption, 400, col.FgSecondary, true)
 		})
 		computeBackendBadge(s.agentBenchTaskBackend(r))
 		lbSoft(stageLbl, stageKind)
@@ -878,7 +1025,7 @@ func (s *viewState) agentBenchResultView() {
 		if m.CacheHitRate != nil {
 			warmSub = trf("agent_bench.kpi.warm_cache_sub", "pct", lbFmt("%.1f", *m.CacheHitRate*100))
 		}
-		decodeSub := trf("agent_bench.live.turns", "turn", m.PrimaryTurns, "primary", m.PrimaryTurns)
+		decodeSub := trf("agent_bench.kpi.primary_turns_sub", "count", m.PrimaryTurns)
 		taskVal := "—"
 		if res.Verification != nil && res.Verification.TotalCount > 0 {
 			taskVal = lbFmt("%d / %d", res.Verification.PassedCount, res.Verification.TotalCount)
@@ -932,7 +1079,7 @@ func (s *viewState) agentBenchResultView() {
 			s.renderAgentBenchCommunityShare(r)
 		})
 
-		// 3. 128K-200K Context Depth Curve table.
+		// 3. Context Depth Curve table.
 		if len(m.DecodeCurve) > 0 {
 			rem := ui.Current().Theme().Rem
 			reportSectionCard(remixicon.Gauge, tr("agent_bench.curve.title"), nil, func() {
@@ -949,7 +1096,7 @@ func (s *viewState) agentBenchResultView() {
 					pageTable(&w.curveTable, tr("agent_bench.curve.table_label"), cols, len(m.DecodeCurve), func(row, col int) {
 						pt := m.DecodeCurve[row]
 						val := [5]string{
-							pt.Bucket,
+							strings.ToUpper(pt.Bucket),
 							lbFmt("%s–%s", agentTokensKLabel(pt.MinTokens), agentTokensKLabel(pt.MaxTokens)),
 							fmt.Sprint(pt.Turns),
 							fmtFloatPtr(pt.DecodeTPSMedian, "%.1f"),
@@ -981,7 +1128,7 @@ func (s *viewState) agentBenchResultView() {
 						trRec := r.turns[row]
 						promptStr, cacheStr := "—", "—"
 						if trRec.PromptTokens != nil {
-							promptStr = fmt.Sprint(*trRec.PromptTokens)
+							promptStr = groupedInt(*trRec.PromptTokens)
 							if *trRec.PromptTokens > 0 && trRec.CachedTokens != nil {
 								cacheStr = lbFmt("%.0f%%", float64(*trRec.CachedTokens)/float64(*trRec.PromptTokens)*100)
 							}
@@ -998,10 +1145,10 @@ func (s *viewState) agentBenchResultView() {
 						}
 						val := [7]string{
 							lbFmt("#%d", trRec.TurnIndex),
-							string(trRec.Role),
+							agentTurnRoleLabel(trRec.Role),
 							promptStr,
 							cacheStr,
-							fmtFloatPtr(trRec.TTFTMS, "%.0f"),
+							formatAgentTTFTMS(trRec.TTFTMS),
 							fmtFloatPtr(decPtr, "%.1f"),
 							toolsStr,
 						}[col]
@@ -1017,7 +1164,7 @@ func (s *viewState) agentBenchResultView() {
 			rem := ui.Current().Theme().Rem
 			design.FoldKeyed("agent-assertions", trf("agent_bench.assertions.fold", "passed", vf.PassedCount, "total", vf.TotalCount), func() {
 				cols := []ui.TableColumn{
-					{Title: tr("agent_bench.assertions.col_id"), MinWidth: rem(14)},
+					{Title: tr("agent_bench.assertions.col_id"), MinWidth: rem(16)},
 					{Title: tr("agent_bench.assertions.col_status"), Width: rem(8)},
 					{Title: tr("agent_bench.assertions.col_message"), MinWidth: rem(20)},
 				}
@@ -1028,11 +1175,15 @@ func (s *viewState) agentBenchResultView() {
 						a := vf.Assertions[row]
 						switch col {
 						case 0:
-							lbT(a.ID, lbTnum, lb1Line)
+							truncText(agentAssertionLabel(a.ID), t.Type.Body, 400, t.Color.FgPrimary, false)
 						case 1:
 							smBadge(tr(pick(a.Passed, "reports.quality.pass", "reports.quality.fail")), pick(a.Passed, lbSSuc, lbSDng), badgeSoft)
 						case 2:
-							lbT(cmp.Or(a.Message, "—"), lb1Line, styleIf(a.Message == "", st.TextColor(t.Color.FgTertiary)))
+							if msg := strings.TrimSpace(a.Message); msg == "" {
+								lbT("—", lb1Line, st.TextColor(t.Color.FgTertiary))
+							} else {
+								truncText(msg, t.Type.Body, 400, t.Color.FgPrimary, false)
+							}
 						}
 					}).Style(lbNoShr)
 				})

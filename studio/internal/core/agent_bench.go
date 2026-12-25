@@ -47,8 +47,54 @@ type AgentBenchTask struct {
 	LastTTFTMS          *float64           `json:"last_ttft_ms,omitempty"`
 	LastDecodeTPS       *float64           `json:"last_decode_tps,omitempty"`
 	ToolCallsCount      int                `json:"tool_calls_count"`
+	PassedAssertions    int                `json:"passed_assertions,omitempty"`
+	TotalAssertions     int                `json:"total_assertions,omitempty"`
 	RunDir              string             `json:"run_dir,omitempty"`
 	Result              *agentbench.Result `json:"result,omitempty"`
+}
+
+func isUnknownEngineToken(s string) bool {
+	v := strings.TrimSpace(s)
+	return v == "" || strings.EqualFold(v, "unknown")
+}
+
+// FormatAgentBenchEngineDisplay formats an engine display name from adapter and release
+// without ever emitting "unknown".
+func FormatAgentBenchEngineDisplay(adapter, release string) string {
+	rawAd := strings.TrimSpace(adapter)
+	ad := rawAd
+	if isUnknownEngineToken(ad) {
+		ad = ""
+	}
+	if ad != "" {
+		if d, ok := engine.Lookup(ad); ok {
+			ad = d.Meta().DisplayName
+		}
+	}
+	rel := strings.TrimSpace(release)
+	if isUnknownEngineToken(rel) {
+		rel = ""
+	}
+	if rel == "" {
+		return ad
+	}
+	if ad == "" {
+		if d, ok := engine.Lookup(rel); ok {
+			return d.Meta().DisplayName
+		}
+		return rel
+	}
+	lowRel, lowAd, lowRawAd := strings.ToLower(rel), strings.ToLower(ad), strings.ToLower(rawAd)
+	if lowRel == lowAd || lowRel == lowRawAd || strings.Contains(lowRel, lowAd) || (lowRawAd != "" && strings.Contains(lowRel, lowRawAd)) {
+		if d, ok := engine.Lookup(rel); ok {
+			return d.Meta().DisplayName
+		}
+		return rel
+	}
+	if strings.Contains(lowAd, lowRel) {
+		return ad
+	}
+	return ad + " · " + rel
 }
 
 type StartAgentBenchRequest struct {
@@ -226,7 +272,7 @@ func (s *Service) StartAgentBench(req StartAgentBenchRequest) (RunTask, *ApiErro
 				Model:         norm.Model,
 				DisplayModel:  mod.model.Name,
 				Engine:        norm.Engine,
-				DisplayEngine: cmp.Or(eng.engine.Name, fam),
+				DisplayEngine: cmp.Or(FormatAgentBenchEngineDisplay(fam, eng.engine.Name), eng.engine.Name, fam),
 				AgentID:       norm.AgentID,
 				AgentVersion:  drvInfo.Version,
 				Scenario:      norm.Scenario,
@@ -546,8 +592,10 @@ func (s *Service) executeAgentBench(t *runEntry) {
 				if res.Model != nil && res.Model.DisplayName != "" {
 					ab.DisplayModel = res.Model.DisplayName
 				}
-				if res.Engine != nil && res.Engine.Release != "" {
-					ab.DisplayEngine = res.Engine.Release
+				if res.Engine != nil {
+					if disp := FormatAgentBenchEngineDisplay(res.Engine.Adapter, res.Engine.Release); disp != "" && (isUnknownEngineToken(ab.DisplayEngine) || !isUnknownEngineToken(res.Engine.Release)) {
+						ab.DisplayEngine = disp
+					}
 				}
 				if res.Agent != nil && res.Agent.Version != "" {
 					ab.AgentVersion = res.Agent.Version
@@ -561,6 +609,10 @@ func (s *Service) executeAgentBench(t *runEntry) {
 					ab.LastCacheHitRate = cloneValPtr(res.Metrics.CacheHitRate)
 					ab.LastTTFTMS = cloneValPtr(res.Metrics.WarmTTFTP50MS)
 					ab.LastDecodeTPS = cloneValPtr(res.Metrics.DecodeTPSMedian)
+				}
+				if res.Verification != nil && res.Verification.TotalCount > 0 {
+					ab.PassedAssertions = res.Verification.PassedCount
+					ab.TotalAssertions = res.Verification.TotalCount
 				}
 				resCopy := clone(*res)
 				ab.Result = &resCopy
@@ -741,7 +793,8 @@ func (s *Service) AgentBenchHistory() ([]RunTask, *ApiError) {
 				ab.DisplayModel, ab.Model = res.Model.DisplayName, res.Model.DisplayName
 			}
 			if res.Engine != nil {
-				ab.DisplayEngine, ab.Engine = res.Engine.Release, res.Engine.Adapter
+				ab.Engine = strings.TrimSpace(res.Engine.Adapter)
+				ab.DisplayEngine = FormatAgentBenchEngineDisplay(res.Engine.Adapter, res.Engine.Release)
 			}
 			if res.Agent != nil {
 				ab.AgentID, ab.AgentVersion = res.Agent.ID, res.Agent.Version
@@ -755,6 +808,10 @@ func (s *Service) AgentBenchHistory() ([]RunTask, *ApiError) {
 				ab.LastCacheHitRate = cloneValPtr(res.Metrics.CacheHitRate)
 				ab.LastTTFTMS = cloneValPtr(res.Metrics.WarmTTFTP50MS)
 				ab.LastDecodeTPS = cloneValPtr(res.Metrics.DecodeTPSMedian)
+			}
+			if res.Verification != nil && res.Verification.TotalCount > 0 {
+				ab.PassedAssertions = res.Verification.PassedCount
+				ab.TotalAssertions = res.Verification.TotalCount
 			}
 			addRow(RunTask{
 				TaskId:       tid,

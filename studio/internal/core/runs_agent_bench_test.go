@@ -204,4 +204,39 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 	if readErr != nil || loaded.RunID != "db-agent-1" || loaded.Metrics == nil || loaded.Metrics.AgentID != "dima" {
 		t.Fatalf("ReadAgentBench mismatch: res=%+v err=%+v", loaded, readErr)
 	}
+
+	// Engine display normalization must never surface "unknown".
+	for _, tc := range []struct {
+		adapter, release, want string
+	}{
+		{"llama-cpp", "unknown", "llama.cpp"},
+		{"llama-cpp", "UNKNOWN", "llama.cpp"},
+		{"llama-cpp", "", "llama.cpp"},
+		{"llama-cpp", "b8512", "llama.cpp · b8512"},
+		{"llama-cpp", "llama.cpp · b8512", "llama.cpp · b8512"},
+		{"llama.cpp · b8512", "b8512", "llama.cpp · b8512"},
+		{"mlx-lm", "0.24.0", "mlx-lm · 0.24.0"},
+		{"unknown", "unknown", ""},
+	} {
+		if got := FormatAgentBenchEngineDisplay(tc.adapter, tc.release); got != tc.want {
+			t.Fatalf("FormatAgentBenchEngineDisplay(%q, %q) = %q, want %q", tc.adapter, tc.release, got, tc.want)
+		}
+	}
+
+	// Auto-discovery of sealed agent-interaction run on disk with Release="unknown".
+	sealedDir := filepath.Join(ws, "results", "agent-bench-discovered")
+	mustWriteFile(t, filepath.Join(sealedDir, "manifest.json"), []byte(`{"kind":"`+agentbench.ManifestKind+`","sealed":true}`), 0o600)
+	t.Cleanup(SetTestAnalyzeAgentBench(func(dir string) (*agentbench.Result, error) {
+		r := sampleReadableAgentResult("discovered-1", agentbench.Tier200K)
+		r.Engine = &agentbench.EngineInfo{Adapter: "llama-cpp", Release: "unknown"}
+		return &r, nil
+	}))
+	hist2, apiErr := s.AgentBenchHistory()
+	if apiErr != nil {
+		t.Fatalf("AgentBenchHistory after discovery: %+v", apiErr)
+	}
+	idx := slices.IndexFunc(hist2, func(r RunTask) bool { return r.TaskId == "discovered-1" })
+	if idx < 0 || hist2[idx].AgentBench == nil || hist2[idx].AgentBench.DisplayEngine != "llama.cpp" || hist2[idx].EngineName != "llama.cpp" || hist2[idx].AgentBench.PassedAssertions != 2 || hist2[idx].AgentBench.TotalAssertions != 2 {
+		t.Fatalf("discovered agent bench row mismatch: %+v", hist2)
+	}
 }

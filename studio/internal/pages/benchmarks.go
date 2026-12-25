@@ -202,9 +202,10 @@ func (s *viewState) benchmarkLiveProgressSignal(tk bmTask) (*ui.Signal[string], 
 }
 func (s *viewState) benchmarkTaskSubtitleLive(tk bmTask) (*ui.Signal[string], string) {
 	eng := lbTrim(tk.EngineName)
-	emitIf(tk.Kind == "agent_bench" && tk.AgentBench != nil, func() { eng = cmp.Or(lbTrim(tk.AgentBench.DisplayEngine), lbTrim(tk.AgentBench.Engine)) })
+	emitIf(tk.Kind == "agent_bench" && tk.AgentBench != nil, func() {
+		eng = cmp.Or(core.FormatAgentBenchEngineDisplay(tk.AgentBench.Engine, tk.AgentBench.DisplayEngine), core.FormatAgentBenchEngineDisplay(tk.EngineFamily, tk.EngineName))
+	})
 	parts := appendNonEmpty(nil, eng)
-	emitIf(tk.Kind == "agent_bench" && tk.AgentBench != nil && tk.AgentBench.AgentID != "", func() { parts = append(parts, agentDriverLabel(tk.AgentBench.AgentID)) })
 	if terminal(tk.State) || tk.Queued || tk.State == "queued" {
 		ts := pick(terminal(tk.State), cmp.Or(emptyText(tk.FinishedAt), emptyText(tk.StartedAt), tk.CreatedAt), cmp.Or(emptyText(tk.StartedAt), tk.CreatedAt))
 		return nil, cmp.Or(strings.Join(lbPush(parts, ts != "", formatTimestamp(ts)), " · "), taskLabelFor(design.ContextLocale(), tk))
