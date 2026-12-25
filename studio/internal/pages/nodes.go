@@ -720,7 +720,7 @@ func (v *viewState) renderRemoteDownloadRow(node core.NodeSnapshot, dl core.Remo
 	failW, cOpt := dotBadgeMinWidth(currentTheme().Rem(.86), 2*ti+2, failL), destructiveOption{kind: destructiveCancelDownload, id: nid + ":" + id, label: tr("common.action.cancel_download"), confirmLabel: tr("downloads.action.cancel_confirm"), prompt: tr("downloads.action.cancel_prompt"), disabled: !node.Online || v.busy}
 	ndCol("remote-dl-row-"+id, ti, func() {
 		downloadTaskHeaderRow("remote-dl-hdr-"+id, downloadTaskStackWidth, func() {
-			downloadTaskLead("remote-dl-dots-"+id, dl.Kind, dl.Title, dl.Stage, dl.State, node.Online && dlAct(dl.State), dlP, dl.Title, t.Type.Body)
+			downloadTaskLead("remote-dl-dots-"+id, dl.Kind, resolveDownloadTaskOrgHint(dl.Kind, dl.Title, dl.SourceURL, ""), dl.Stage, dl.State, node.Online && dlAct(dl.State), dlP, dl.Title, t.Type.Body)
 			ndSoftIf(srcL != "", srcL, dlSN)
 			dlSoft(tr("nodes.lib.dl_direct_badge"), dlSI)
 			callIf(dl.State == "failed", func() { dlSoft(failL, dlSD).Style(s.MinWidth(failW)) })

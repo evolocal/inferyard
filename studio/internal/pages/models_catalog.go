@@ -579,7 +579,10 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	unm := tr("models.catalog.unmeasured")
 	engS, szS, hf := starterEngineLabel(core.CatalogVariantEngineFamily(v)), catalogHumanSize(v.DownloadBytes), isHuggingFaceOnlyVariant(v)
-	specLine := joinNonEmptyParts(fam.Publisher, fam.Params, v.Quantization, engS)
+	ident := resolveCatalogVariantIdentity(fam, v)
+	orgLbl := cmp.Or(ident.Org, fam.Publisher)
+	specTail := joinNonEmptyParts(fam.Params, v.Quantization, engS)
+	specLine := joinNonEmptyParts(orgLbl, specTail)
 	varLbl := joinNonEmptyParts(pick(v.DownloadBytes > 0, szS, ""), trf("models.catalog.variants_count", "count", len(fam.Variants)))
 	sumTxt := cmp.Or(mdlTrim(v.Summary.ForLocale(loc)), mdlTrim(fam.Summary.ForLocale(loc)))
 	score, okEv := mdlEvScore(v)
@@ -615,7 +618,7 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 		mdlFillCol(g.Tight, func() {
 			fillRow(g.Tight, func() {
 				rowOf(g.Tight, func() {
-					modelIconBox(fam.Title, 26, t.Radius.SM)
+					modelIconBox(ident.Org, 26, t.Radius.SM)
 					te := mdlTxt(fam.Title, ty.Body*1.04, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
 					mdlIf(sumTxt != "", func() { design.TooltipVisual(te, fam.Title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, fam.Title, fam.Title, ty.Body*1.04, true) })
 				}, growMin0, sy.Align(sy.Center))
@@ -627,11 +630,24 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 			}).Style(sy.MinHeight(26))
 
 			fillRow(g.Tight, func() {
-				ui.Row().Style(growMin0, sy.Align(sy.Center)).Children(func() {
-					mdlWhen(specLine != "", func() {
-						spEl := mdlTxt(specLine, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
-						mdlIfTip(spEl, specLine, ty.Caption)
-					})
+				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
+					if ident.Derived != nil {
+						mdlWhen(orgLbl != "", func() {
+							mdlTxt(orgLbl, ty.Caption, 400, c.FgSecondary, mdlNoShr, mdlOneLn)
+							mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr)
+						})
+						renderDerivedFromInline(ident.Derived, c.FgSecondary)
+						mdlWhen(specTail != "", func() {
+							mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr)
+							spEl := mdlTxt(specTail, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
+							mdlIfTip(spEl, specTail, ty.Caption)
+						})
+					} else {
+						mdlWhen(specLine != "", func() {
+							spEl := mdlTxt(specLine, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
+							mdlIfTip(spEl, specLine, ty.Caption)
+						})
+					}
 				})
 				if okEv {
 					if catalogSpeedAtContext(v) {
@@ -811,9 +827,10 @@ func (s *viewState) renderModelFamilyDrawer() {
 	t, loc, dSz := design.TokensOf(), design.ContextLocale(), mdlDetailSz()
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	links, cls := modelCatalogHomepages(core.CatalogEntryFromVariant(fam, sel, loc), catalogSourcePref(opts)), s.withNotify(func() { st.drawerOpen = false })
+	selIdent := resolveCatalogVariantIdentity(fam, sel)
 	cta := func() { s.renderCatalogVariantCTAWithKey(fam, sel, opts, false, "family-drawer-cta") }
 	drawer(&st.drawerOpen, drawerOptions{
-		Label: fam.Title, Title: fam.Title, Subtitle: joinNonEmptyParts(fam.Publisher, fam.Params, fam.Architecture), ID: sel.ID, CopyableID: true, ScrollKey: "unified-family-drawer-scroll", Width: 460,
+		Label: fam.Title, Title: fam.Title, Subtitle: joinNonEmptyParts(cmp.Or(selIdent.Org, fam.Publisher), fam.Params, fam.Architecture), ID: sel.ID, CopyableID: true, ScrollKey: "unified-family-drawer-scroll", Width: 460,
 		HeaderTools: func() { s.modelCardHomepageButtons(fam.Title, links) }, Footer: mdlDo(func() { button(tr("common.close")).Style(mdlSelfC).OnClick(cls) }, func() { mdlGrow(); cta() }),
 	}, func(ui.Element) {
 		hfMsg, argsTxt, aH3 := tr("downloads.model_drawer.hf_only_notice"), sel.Engine+" "+strings.Join(sel.RecommendedArgs, " "), tr("models.catalog.drawer.args_heading")
@@ -823,7 +840,7 @@ func (s *viewState) renderModelFamilyDrawer() {
 			renderCatalogComparisonStrip(computeCatalogVariantDelta(*famInst.best, fam, sel, selPlan), false)
 		})
 		s1, s2, s3, s4 := func() {
-			hRow(g.Atomic, mdlDo(func() { mdlCurBadge(sel.CurationTier) }, mdlFn(selPlan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) })))
+			hWrapCenter(g.Tight, mdlDo(func() { modelIconBox(selIdent.Org, 22, t.Radius.XS) }, mdlFn(selIdent.Derived != nil, func() { renderDerivedFromInline(selIdent.Derived, c.FgSecondary) }), func() { mdlCurBadge(sel.CurationTier) }, mdlFn(selPlan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) })))
 		}, func() { prettyText(fam.Summary.ForLocale(loc)) }, func() { renderCatalogMemoryBar(selPlan.fit) }, func() { mdlRev("catalog-drawer-hf-only", isHuggingFaceOnlyVariant(sel), hfFn) }
 		vStack(g.Section, func() {
 			vStack(g.Atomic, mdlDo(s1, s2, s3, cmpFn, func() { renderLiveMemoryBudgetHint(selPlan) }, s4))
@@ -844,9 +861,10 @@ func (s *viewState) renderModelFamilyDrawer() {
 						}
 						var quantEl, detailEl ui.Element
 						szS, engS, hf := catalogHumanSize(v.DownloadBytes), starterEngineLabel(core.CatalogVariantEngineFamily(v)), isHuggingFaceOnlyVariant(v)
+						vIdent := resolveCatalogVariantIdentity(fam, v)
 						qEl, recB := func() { quantEl = mdlT(v.Quantization, ty.Body, 600, c.FgPrimary, false, true, mdlFullW) }, func() { mdlBadge("models.catalog.drawer.recommended", mdlSI, badgeSoft) }
 						instRowB := func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }
-						tKids, bKids := mdlDo(qEl, func() { mdlTag(engS) }, mdlFn(plan.installed, instRowB), mdlFn(rec, recB), mdlFn(hf, renderHuggingFaceOnlyBadge)), mdlDo(func() { mdlDetailNum(szS) }, mdlFn(ctxS != "", func() { mdlDetailNum(ctxS) }))
+						tKids, bKids := mdlDo(func() { modelIconBox(vIdent.Org, 18, t.Radius.XS) }, qEl, func() { mdlTag(engS) }, mdlFn(plan.installed, instRowB), mdlFn(rec, recB), mdlFn(hf, renderHuggingFaceOnlyBadge)), mdlDo(mdlFn(vIdent.Org != "", func() { secondaryCaption(vIdent.Org).Style(mdlNoShr, mdlOneLn) }), func() { mdlDetailNum(szS) }, mdlFn(ctxS != "", func() { mdlDetailNum(ctxS) }))
 						topL, topR := func() { hWrapCenter(g.Atomic, tKids).Style(mdlGrow0) }, func() { mdlNoShrink(func() { mdlFitBadge(v.Fit.Level) }) }
 						dC, botL := pick(hasEv, c.FgSecondary, c.FgTertiary), func() { hShrink(g.Tight, bKids) }
 						botR := func() { mdlGrow(); detailEl = mdlT(dTxt, dSz, 400, dC, hasEv, false, mdlFullW) }
@@ -995,9 +1013,9 @@ func (s *viewState) filterCatalogFamilies(families []inferyard.ModelCatalogFamil
 		}
 		proj.BestVariant = proj.Variants[0]
 		matchV := func(v mdlCatVar) bool {
-			return strings.Contains(strings.ToLower(v.ID+" "+v.Title.ForLocale(locale)+" "+v.Engine+" "+starterEngineLabel(core.CatalogVariantEngineFamily(v))+" "+v.Quantization), query)
+			return strings.Contains(strings.ToLower(v.ID+" "+v.Title.ForLocale(locale)+" "+v.Publisher+" "+v.Engine+" "+starterEngineLabel(core.CatalogVariantEngineFamily(v))+" "+v.Quantization), query)
 		}
-		return proj, query == "" || strings.Contains(strings.ToLower(proj.Title+" "+proj.Publisher+" "+proj.Architecture+" "+proj.Params+" "+proj.Summary.ForLocale(locale)), query) || slices.ContainsFunc(proj.Variants, matchV)
+		return proj, query == "" || strings.Contains(strings.ToLower(proj.Title+" "+proj.Publisher+" "+proj.BaseModel+" "+proj.Architecture+" "+proj.Params+" "+proj.Summary.ForLocale(locale)), query) || slices.ContainsFunc(proj.Variants, matchV)
 	})
 	for _, f := range catalog.RankModels(cands, st.intentFilter) {
 		mdlAddIf(pick(f.BestVariant.Fit.Level == catalog.FitIncompatible, &excluded, &compatible), true, f)
@@ -1130,7 +1148,8 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam mdlCatFam, opts unifiedCat
 	}
 	badgeTxt, vCnt, vAria := tr(badgeKey), trf("models.catalog.variants_count", "count", len(fam.Variants)), trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))
 	openD, showFit := func() { s.mdlOpenDrawer(opts.nodeKey, fam.ID, fam.BestVariant.ID) }, plan.fit.Level == "tight" || plan.fit.Level == "hybrid" || plan.fit.Level == "incompatible"
-	subMeta := mdlDo(func() { secondaryCaption(fam.BestVariant.Quantization) }, func() { renderBrandEngineIcon(plan.opt.Engine, 16, c.FgSecondary) }, func() { mdlTxt(engLbl, ty.Caption, 600, c.FgSecondary) }, func() { tertiaryCaption("·") }, func() { tertiaryCaption(badgeTxt) }, mdlFn(plan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }), mdlFn(showFit, func() { mdlFitBadge(plan.fit.Level) }))
+	spotIdent := resolveCatalogVariantIdentity(fam, v)
+	subMeta := mdlDo(mdlFn(spotIdent.Org != "", func() { secondaryCaption(spotIdent.Org) }), mdlFn(spotIdent.Derived != nil, func() { renderDerivedFromInline(spotIdent.Derived, c.FgSecondary) }), func() { secondaryCaption(fam.BestVariant.Quantization) }, func() { renderBrandEngineIcon(plan.opt.Engine, 16, c.FgSecondary) }, func() { mdlTxt(engLbl, ty.Caption, 600, c.FgSecondary) }, func() { tertiaryCaption("·") }, func() { tertiaryCaption(badgeTxt) }, mdlFn(plan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }), mdlFn(showFit, func() { mdlFitBadge(plan.fit.Level) }))
 	chv, chk, gb, sm, trl := remixicon.ChevronRight, func() { mdlIcon(remixicon.Check, 13, c.Success.Solid) }, design.ButtonGhost, design.SizeSM, buttonIconTrailing
 	vBtn := func() { sizedIconLabelButton(gb, sm, trl, chv, vCnt).Label(vAria).OnClick(openD) }
 	titB := mdlDo(func() {
@@ -1144,7 +1163,7 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam mdlCatFam, opts unifiedCat
 	engSt := pick(plan.checking, tr("engine.badge.checking"), trf("models.card.install_engine", "engine", starterEngineLabel(plan.opt.Engine)))
 	stepsFn := mdlDo(func() { drawStep(false, plan.installed, !plan.installed, tr("models.catalog.spot.download")) }, mdlFn(!plan.ready, func() { drawStep(true, false, plan.installed, engSt) }), func() { drawStep(true, false, plan.installed && plan.ready, tr("models.catalog.spot.confirm")) })
 	modelCardShellLabeled("spot-primary-card-"+opts.nodeKey, fam.Title, false, func() {
-		mdlIconGrow(g.Group, sy.Center, func() { modelIconBox(fam.Title, 42, t.Radius.Control) }, titB)
+		mdlIconGrow(g.Group, sy.Center, func() { modelIconBox(spotIdent.Org, 42, t.Radius.Control) }, titB)
 		mdlDo(
 			func() { captionNum(reason) },
 			mdlFn(cmpDelta != nil, func() { renderCatalogComparisonStrip(*cmpDelta, !cmpDelta.sameFamily) }),
@@ -1206,8 +1225,9 @@ func (s *viewState) renderCatalogSpotlightSidePicks(snap mdlCatSnap, opts unifie
 				}
 			}
 			spd, spdFg, szLbl := pick(hasSpd, compactCatalogSpeed(v), "—"), pick(hasSpd, c.FgSecondary, c.FgTertiary), catalogHumanSize(v.DownloadBytes)
-			subRow := mdlDo(func() { secondaryCaption(role).Style(mdlNoShr) }, mdlFn(plan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }), func() { mdlT(sub, ty.Caption, 400, c.FgTertiary, false, false, mdlGrow1) })
-			ico, body := func() { modelIconBox(fam.Title, 28, t.Radius.Control) }, mdlDo(func() { mdlT(fam.Title, ty.Body, 600, c.FgPrimary, false, true, mdlFill) }, func() { fillRow(g.Tight, subRow) })
+			sideIdent := resolveCatalogVariantIdentity(fam, v)
+			subRow := mdlDo(func() { secondaryCaption(role).Style(mdlNoShr) }, mdlFn(plan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }), mdlFn(sideIdent.Derived != nil, func() { renderDerivedFromInline(sideIdent.Derived, c.FgTertiary) }), func() { mdlT(sub, ty.Caption, 400, c.FgTertiary, false, false, mdlGrow1) })
+			ico, body := func() { modelIconBox(sideIdent.Org, 28, t.Radius.Control) }, mdlDo(func() { mdlT(fam.Title, ty.Body, 600, c.FgPrimary, false, true, mdlFill) }, func() { fillRow(g.Tight, subRow) })
 			nums := mdlDo(func() { mdlEndNum(speedW, spd, ty.Caption, spdFg) }, func() { mdlEndNum(sizeW, szLbl, ty.Caption, c.FgSecondary) })
 			row := mdlDo(func() { mdlIconGrow(g.Tight, sy.Center, ico, body).Style(mdlGrow1) }, func() { hShrink(g.Tight, nums); mdlChev(14, c.FgSecondary) })
 			fillRow(g.Tight, row).Key("spot-side-" + opts.nodeKey + "-" + fam.ID).Style(rStyle).Role(ui.RoleButton).Focusable().Label(role + " " + fam.Title).OnClick(func() { s.mdlOpenDrawer(opts.nodeKey, fam.ID, v.ID) })

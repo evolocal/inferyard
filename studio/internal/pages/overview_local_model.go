@@ -93,7 +93,8 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 		"recent_used":     "overview.local_ready.badge.recent_used",
 		"installed":       "overview.local_ready.badge.installed",
 	}[cand.sourceKind]
-	specs := nonEmptyStrings(core.ModelFormatLabel(m.Format), quant, sizeVal, tr(sourceBadgeKey))
+	ident := s.modelIdentityForAsset(m, nil)
+	specs := nonEmptyStrings(ident.Org, core.ModelFormatLabel(m.Format), quant, sizeVal, tr(sourceBadgeKey))
 
 	var chosenEng core.EngineAsset
 	hasReady := len(ch.ready) > 0
@@ -119,16 +120,17 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 		card := design.ApplyMaterial(ui.Column().Key("overview-local-model-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
 		card.Children(func() {
 			rowOf(g.Group, func() {
-				modelIconBox(title+" "+s.modelIconHint(m.Name), installedModelIconSize, t.Radius.Control)
+				modelIconBox(ident.Org, installedModelIconSize, t.Radius.Control)
 				vStack(g.Atomic, func() {
 					hWrap(g.Tight, func() {
 						truncTextMiddle(title, ty.CardTitle, 700, c.FgPrimary, false).Style(style.Shrink(1))
 					})
-					if len(specs) > 0 {
-						hWrap(g.Tight, func() {
+					if len(specs) > 0 || ident.Derived != nil {
+						hWrapCenter(g.Tight, func() {
 							for _, sp := range specs {
 								captionNum(sp).Style(singleMin0)
 							}
+							renderDerivedFromInline(ident.Derived, c.FgSecondary)
 						})
 					}
 					if chosenEng.Name != "" {

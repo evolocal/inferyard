@@ -128,6 +128,7 @@
   "downloads.model_drawer.field.parameters": "参数规模",
   "downloads.model_drawer.field.platform": "支持平台",
   "downloads.model_drawer.field.publisher": "发布方",
+  "downloads.model_drawer.field.base_model": "衍生自",
   "downloads.model_drawer.field.quantization": "量化精度",
   "downloads.model_drawer.field.recommended_context": "推荐上下文",
   "downloads.model_drawer.field.recommended_ram": "建议内存",

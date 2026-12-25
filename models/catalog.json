@@ -40,7 +40,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "Qwen",
+          "publisher": "PolyStrata",
           "quantization": "IQ3_S",
           "sources": {
             "polystrata": {
@@ -94,7 +94,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "Qwen",
+          "publisher": "PolyStrata",
           "quantization": "IQ3_XXS",
           "sources": {
             "polystrata": {
@@ -149,7 +149,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "Qwen",
+          "publisher": "PolyStrata",
           "quantization": "Q2_0",
           "sources": {
             "polystrata": {
@@ -341,7 +341,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "Google",
+          "publisher": "Unsloth",
           "quantization": "UD-Q3_K_M",
           "sha256": "811882f6df81c8ea204a5d382f196d6bd601245091786912d4c70df41cdfa052",
           "sources": {
@@ -1380,7 +1380,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "Qwen",
+          "publisher": "Unsloth",
           "quantization": "UD-Q4_K_M",
           "sha256": "0b21525e972670ed59e1812e170b27c26355381f0656ecc4e25617ece7dac58b",
           "sources": {
@@ -1440,7 +1440,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "Qwen",
+          "publisher": "Unsloth",
           "quantization": "UD-Q3_K_M",
           "sha256": "8966dd0cd8c543c4228490a2a8b0e0814fc4f1e6a8e199ceed4de6754ae7b8e1",
           "sources": {
@@ -1500,7 +1500,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "Qwen",
+          "publisher": "Unsloth",
           "quantization": "UD-Q2_K_XL",
           "sha256": "ed7cda7e38985b4fcff76475865135039641d2bfbac3c169df15ca770f37fb0c",
           "sources": {
@@ -2180,7 +2180,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "Qwen",
+          "publisher": "PolyStrata",
           "quantization": "IQ1_M",
           "sources": {
             "polystrata": {
@@ -2285,7 +2285,8 @@
       ],
       "max_context": 131072,
       "params": "152E",
-      "publisher": "Zhipu",
+      "publisher": "lapadatbogdan",
+      "base_model": "GLM-5.3-Flash",
       "status": "active",
       "summary": {
         "en": "152-expert MoE coder GGUF quantized to IQ2_XXS for 64 GiB+ unified-memory workstations.",
@@ -2535,6 +2536,7 @@
       "max_context": 32768,
       "params": "27B",
       "publisher": "PrismML",
+      "base_model": "Qwen3.8-27B",
       "status": "active",
       "summary": {
         "en": "PTQ1_0 27B ternary NInfer v3 container with embedded MTP weights for 12 GiB+ CUDA GPUs.",
@@ -2988,7 +2990,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "LiquidAI",
+          "publisher": "Unsloth",
           "quantization": "UD-Q4_K_XL",
           "sha256": "a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8",
           "sources": {
@@ -3046,7 +3048,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "LiquidAI",
+          "publisher": "Unsloth",
           "quantization": "UD-Q3_K_XL",
           "sha256": "d54834c785c7e265f1cb7375e47aa6f55a0b7cfab75816254c4d2e0c82fd5efc",
           "sources": {
@@ -3125,7 +3127,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "PolyStrata",
+          "publisher": "Unsloth",
           "quantization": "UD-Q4_K_XL",
           "sha256": "63c2ecc461ca545134b670c660e76fa20f47240f8d39b6510bfd21c4dd6e072f",
           "sources": {
@@ -3180,7 +3182,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "PolyStrata",
+          "publisher": "Unsloth",
           "quantization": "UD-Q3_K_XL",
           "sha256": "91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c",
           "sources": {
@@ -3218,7 +3220,8 @@
       ],
       "max_context": 32768,
       "params": "MoE",
-      "publisher": "PolyStrata",
+      "publisher": "Recursive Superintelligence",
+      "base_model": "Flint",
       "status": "active",
       "summary": {
         "en": "Flint (PolyStrata) (UD-Q4_K_XL) for local inference.",
@@ -3949,6 +3952,7 @@
       "max_context": 131072,
       "params": "35B-A3B",
       "publisher": "Community",
+      "base_model": "Qwen4-35B-A3B",
       "status": "active",
       "summary": {
         "en": "Community refusal-ablated Qwen4-35B-A3B MoE builds (thinking mode on): AtomicChat MLX-AD-6bit (49.0 tok/s) and GGUF AD-Q4_K_M (54.9 tok/s) both hit 120/120, MLX-AD-4bit scores 119/120 in 21.0 GiB RSS, and Kitani Q4_K_M reaches 69.1 tok/s.",
@@ -3982,7 +3986,7 @@
               "recommended_context": 8192
             }
           ],
-          "publisher": "unsloth",
+          "publisher": "Unsloth",
           "quantization": "UD-Q4_K_XL",
           "sha256": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3",
           "sources": {
@@ -4183,6 +4187,7 @@
       "max_context": 1048576,
       "params": "27B (3B active, REAP pruned)",
       "publisher": "Yanauto",
+      "base_model": "Qwen4-35B-A3B",
       "status": "active",
       "summary": {
         "en": "REAP expert-pruned 27B-A3B derivative of Qwen4-35B-A3B (Heretic, single-file IQ4_XS): 114/120 at 5.98 tok/s and 23.5 GiB RSS on 39 GiB Linux CPU (thinking mode on).",
@@ -4283,6 +4288,7 @@
       "max_context": 1048576,
       "params": "35B-A3B",
       "publisher": "banyohavlusu23",
+      "base_model": "Qwen4-35B-A3B",
       "status": "active",
       "summary": {
         "en": "Fable-5 coding & debugging distilled LoRA fine-tune of Qwen4-35B-A3B MoE (paired with Q8_0 --ple engram table): Q4_K_M reaches 115/120 on zh-core and 23/30 on zh-os-ops at 68.1 tok/s decode and 35.1 GiB RSS on 64 GiB Apple Silicon.",

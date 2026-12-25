@@ -253,8 +253,9 @@ func (v *viewState) reportHeaderCard(rep *reportViewState, facets reportBatchFac
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	cardColumn(g.Group, func() {
 		header := ui.Row().Style(rptWFill, s.Wrap(true), s.Align(s.Center), s.Gap(g.Group))
+		ident := v.modelIdentityForName(reportModel(run))
 		header.Children(func() {
-			modelIconBox(v.modelIconHint(reportModel(run)), 38, design.ConcentricRadius(t.Radius.Surface, t.Card.Padding))
+			modelIconBox(ident.Org, 38, design.ConcentricRadius(t.Radius.Surface, t.Card.Padding))
 			ui.Column().Style(rptG1, s.MinWidth(220), s.Gap(g.Atomic)).Children(func() {
 				bs, ls, sib := []func(){}, []string(nil), siblingPositionTransition()
 				addB := func(ok bool, l, k string, fn func()) {
@@ -275,7 +276,7 @@ func (v *viewState) reportHeaderCard(rep *reportViewState, facets reportBatchFac
 				}
 				engI := func() { renderBrandEngineIcon(eng, 12, fg2) }
 				engP := func() { hCenter(g.Atomic, rptDo(engI, capP(eng))).Style(rptM0) }
-				parts := rptPushIf(rptPushIf(rptPushIf(nil, bundle != "", capP(reportText(bundle))), eng != "", engP), backend != "", capP(backend))
+				parts := rptPushIf(rptPushIf(rptPushIf(rptPushIf(rptPushIf(nil, ident.Org != "", capP(ident.Org)), ident.Derived != nil, func() { renderDerivedFromInline(ident.Derived, fg2) }), bundle != "", capP(reportText(bundle))), eng != "", engP), backend != "", capP(backend))
 				metaItems := rptPushIf(rptPushIf(append(parts, emitID(id)), rid != "", emitID(rid)), cpu != "", func() { captionNum(cpu).Style(rptM0).Selectable() })
 				hWrapCenter(g.Tight, func() {
 					dot := func() { tertiaryCaption("·").Style(rptNS) }
@@ -403,7 +404,7 @@ func (r *reportViewState) runPicker(facets reportBatchFacets) {
 	curTitle, curMetric := strings.Join(pick(facets.comboCounts[reportRunComboKey(cur)] > 1, appendNonEmpty(tParts, shortRunIDTime(cur.Source.RunID)), tParts), " · "), reportRunCompactMetricFor(cur, facets.allDecodeSpeed)
 	leadRun := func(run core.ReportRun, idx int, iconSz float32) {
 		mutedNum(rptFmt("#%d", idx+1)).Style(s.MinWidth(currentTheme().Rem(2.4)), rpt1L, rptNS)
-		rptBox(iconSz+1, iconSz+1, func() { renderBrandModelIcon(reportModel(run), iconSz) })
+		rptBox(iconSz+1, iconSz+1, func() { renderBrandModelIcon(resolveModelIdentityByText(reportModel(run), "").Org, iconSz) })
 	}
 	design.TooltipGroup(ui.Row().Style(s.Wrap(true), rptM0, rptMaxW, s.Align(s.Center), s.Gap(g.Tight)), func() {
 		secondaryCaption(pickerLabel).Style(rpt1L, rptNS).Role(ui.RoleNone)
@@ -491,7 +492,7 @@ func (r *reportViewState) batchOverviewView(facets reportBatchFacets) {
 					case col == 1:
 						base := reportModel(run)
 						name := base + pick(facets.comboCounts[reportRunComboKey(run)] > 1 && shortRunIDTime(run.Source.RunID) != "", " · "+shortRunIDTime(run.Source.RunID), "")
-						fillRow(g.Tight, rptDo(func() { rptBox(15, 15, func() { renderBrandModelIcon(base, 14) }) }, func() { rptCell(name, 0, s.Color{}, idx == r.run, true, true, false, name).Style(rptG1) }))
+						fillRow(g.Tight, rptDo(func() { rptBox(15, 15, func() { renderBrandModelIcon(resolveModelIdentityByText(base, "").Org, 14) }) }, func() { rptCell(name, 0, s.Color{}, idx == r.run, true, true, false, name).Style(rptG1) }))
 					case col == 2:
 						rawE := reportRunEngine(run)
 						eng := joinNonEmptyParts(cmp.Or(rawE, core.ComputeBackendLabel(run.Profile.Engine.Backend)), pick(rptPtr(run.ContextSize) > 0 && facets.multiContext, formatContextTokens(rptPtr(run.ContextSize)), ""))

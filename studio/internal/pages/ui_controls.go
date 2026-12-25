@@ -615,7 +615,7 @@ func (v *viewState) modelSelectField(key, name, description string, selected *st
 	for i, opt := range options {
 		item := richSelectOption[string]{Value: opt.Value, Label: opt.Label, Display: opt.Label, Disabled: opt.Disabled}
 		if strings.TrimSpace(opt.Value) != "" {
-			hint := strings.TrimSpace(v.modelIconHint(opt.Value) + " " + opt.Label)
+			hint := cmp.Or(v.modelIconHint(opt.Value), v.modelIconHint(opt.Label))
 			item.Leading = func() { centeredSlot(16, 16, func() { renderBrandModelIcon(hint, 15) }) }
 		}
 		rich[i] = item

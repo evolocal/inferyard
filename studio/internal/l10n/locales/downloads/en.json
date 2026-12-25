@@ -128,6 +128,7 @@
   "downloads.model_drawer.field.parameters": "Parameters",
   "downloads.model_drawer.field.platform": "Supported Platform",
   "downloads.model_drawer.field.publisher": "Publisher",
+  "downloads.model_drawer.field.base_model": "Derived from",
   "downloads.model_drawer.field.quantization": "Quantization",
   "downloads.model_drawer.field.recommended_context": "Recommended Context",
   "downloads.model_drawer.field.recommended_ram": "Recommended RAM",

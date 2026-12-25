@@ -278,5 +278,6 @@
   "models.source.no_matches": "当前来源筛选下没有已安装模型",
   "models.external_services.summary": "检测到本机运行中的外部服务：{summary}",
   "models.external_services.item": "{name}（{count} 个模型）",
-  "models.external_services.view": "前往服务"
+  "models.external_services.view": "前往服务",
+  "models.derived_from": "基于 {model}"
 }
