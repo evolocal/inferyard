@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/BurntSushi/toml"
+	"inferyard/internal/toml"
 )
 
 func testDeclarativeDeps(home string, found bool) declarativeDeps {
@@ -439,16 +439,20 @@ func TestRestoreFileTemplatePreservesUnmanagedUserFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(home, "acme.json")
-	const orig = `{"provider":"local","theme":"dark"}`
-	if err := os.WriteFile(cfgPath, []byte(orig), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	res, err := Restore(context.Background(), conn, GatewayInfo{})
-	if err != nil || res.Removed {
-		t.Fatalf("Restore on unmanaged file = %+v, err=%v; want Removed=false", res, err)
-	}
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil || string(raw) != orig {
-		t.Fatalf("unmanaged user file altered/deleted: raw=%q err=%v", string(raw), err)
+	for _, orig := range []string{
+		`{"provider":"local","theme":"dark"}`,
+		`{"provider":"inferyard","theme":"dark"}`,
+	} {
+		if err := os.WriteFile(cfgPath, []byte(orig), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := Restore(context.Background(), conn, GatewayInfo{})
+		if err != nil || res.Removed {
+			t.Fatalf("Restore on unmanaged file (%s) = %+v, err=%v; want Removed=false", orig, res, err)
+		}
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil || string(raw) != orig {
+			t.Fatalf("unmanaged user file altered/deleted: raw=%q err=%v", string(raw), err)
+		}
 	}
 }

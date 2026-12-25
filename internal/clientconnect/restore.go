@@ -7,9 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
-	"github.com/BurntSushi/toml"
+	"inferyard/internal/toml"
 )
 
 var _ Restorer = (*DeclarativeConnector)(nil)
@@ -135,22 +136,29 @@ func (c *DeclarativeConnector) Restore(_ context.Context, _ GatewayInfo) (Restor
 }
 
 func (c *DeclarativeConnector) matchesFileTemplateOwnership(text, cfgPath string) bool {
-	vars := buildTemplateVars(GatewayInfo{}, cfgPath)
-	subs := c.spec.Detect.ConfiguredSubstrings
-	if len(subs) == 0 {
-		pid := strings.TrimSpace(c.spec.ConfigWrite.ProviderID)
-		if pid == "" {
-			pid = "inferyard"
-		}
-		subs = []string{pid}
+	tmpl := strings.TrimSpace(strings.ReplaceAll(c.spec.ConfigWrite.Template, "\r\n", "\n"))
+	if tmpl == "" {
+		return false
 	}
-	for _, sub := range subs {
-		needle := renderTemplate(sub, vars, false)
-		if needle != "" && !strings.Contains(text, needle) {
-			return false
-		}
+	normText := strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if normText == "" {
+		return false
 	}
-	return true
+	// Match exact template structure with placeholder wildcards so any file containing
+	// extra user-authored keys/settings (e.g. "theme":"dark") is never deleted.
+	quoted := regexp.QuoteMeta(tmpl)
+	repl := strings.NewReplacer(
+		regexp.QuoteMeta("{{gateway_base_url}}"), `[^\r\n"]+`,
+		regexp.QuoteMeta("{{current_model}}"), `[^\r\n"]+`,
+		regexp.QuoteMeta("{{api_key}}"), `[^\r\n"]+`,
+		regexp.QuoteMeta("{{config_path}}"), `[^\r\n"]+`,
+	)
+	pattern := `^` + repl.Replace(quoted) + `$`
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return false
+	}
+	return re.MatchString(normText)
 }
 
 func restoreJSONMerge(existing []byte, jsonPath []string) ([]byte, bool, bool, error) {

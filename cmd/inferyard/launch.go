@@ -254,10 +254,10 @@ func runLaunchConnect(ctx context.Context, opts launchOptions, deps launchDeps) 
 
 	ephemeralCodex := resolved.ProxyToken != "" && meta.ID == "codex"
 	if !ephemeralCodex && connectorSupportsConfigWrite(conn) {
-		var restoreTempConfig func()
-		if resolved.ProxyToken != "" {
-			restoreTempConfig = snapshotClientConfigForRollback(conn, targetGW)
-			defer restoreTempConfig()
+		if resolved.ProxyToken != "" && clientconnect.SupportsRestore(conn) {
+			if !conn.Detect(ctx, targetGW).Configured {
+				defer func() { _, _ = clientconnect.Restore(context.Background(), conn, targetGW) }()
+			}
 		}
 		if _, err := conn.Apply(ctx, targetGW); err != nil {
 			if errors.Is(err, context.Canceled) {
@@ -436,29 +436,5 @@ func ephemeralCodexProviderArgs(baseURL string) []string {
 		"-c", "model_providers.inferyard.base_url=" + strconv.Quote(strings.TrimSpace(baseURL)),
 		"-c", `model_providers.inferyard.wire_api="responses"`,
 		"-c", `model_providers.inferyard.env_key="INFERYARD_API_KEY"`,
-	}
-}
-
-func snapshotClientConfigForRollback(conn clientconnect.Connector, gw clientconnect.GatewayInfo) func() {
-	cfgPath := strings.TrimSpace(conn.Detect(context.Background(), gw).ConfigPath)
-	if cfgPath == "" {
-		return func() {}
-	}
-	orig, err := os.ReadFile(cfgPath)
-	existed := err == nil
-	var perm os.FileMode = 0o600
-	if existed {
-		if info, sErr := os.Stat(cfgPath); sErr == nil {
-			perm = info.Mode().Perm()
-		}
-	} else if !os.IsNotExist(err) {
-		return func() {}
-	}
-	return func() {
-		if existed {
-			_ = os.WriteFile(cfgPath, orig, perm)
-			return
-		}
-		_ = os.Remove(cfgPath)
 	}
 }
