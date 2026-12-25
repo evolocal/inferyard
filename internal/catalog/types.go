@@ -61,6 +61,7 @@ type RawModel struct {
 	ID           string        `json:"id"`
 	Title        string        `json:"title"`
 	Publisher    string        `json:"publisher"`
+	BaseModel    string        `json:"base_model,omitempty"`
 	Architecture string        `json:"architecture"`
 	Params       string        `json:"params"`
 	License      string        `json:"license,omitempty"`
@@ -266,6 +267,7 @@ type RecommendedModel struct {
 	ID           string               `json:"id"`
 	Title        string               `json:"title"`
 	Publisher    string               `json:"publisher"`
+	BaseModel    string               `json:"base_model,omitempty"`
 	Architecture string               `json:"architecture"`
 	Params       string               `json:"params"`
 	License      string               `json:"license"`

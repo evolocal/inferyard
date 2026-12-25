@@ -64,6 +64,8 @@ const (
 	officialPrimaryReleaseBaseURL       = "https://updates.evolocal.ai/releases"
 	officialReleaseBaseURL              = "https://github.com/evolocal/inferyard/releases/download"
 	maxUpgradeBinaryBytes         int64 = 256 * 1024 * 1024
+	upgradeDownloadTimeout              = 8 * time.Minute
+	upgradeResponseHeaderTimeout        = 30 * time.Second
 )
 
 // SupportedInferyarddTargets lists all release (GOOS, GOARCH) pairs published for inferyardd.
@@ -1347,12 +1349,12 @@ func (a *Agent) reqVerifiedUpgradeBinary(ctx context.Context, ver, proxyOrigin s
 			if re, ok := errors.AsType[*remote.RPCError](err); ok {
 				return nil, re
 			}
-			return nil, pick(ctx != nil && ctx.Err() != nil, cancelledRPCError(), rpcErr("cli_upgrade_failed", err.Error()))
+			return nil, pick(ctx != nil && ctx.Err() != nil, cancelledRPCError(), rpcErr("cli_upgrade_failed", sanitizeUpgradeFetchError(err)))
 		}
 		return data, pick[*remote.RPCError](int64(len(data)) > maxUpgradeBinaryBytes, rpcErr("cli_upgrade_failed", "downloaded runtime exceeds maximum allowed size"), nil)
 	}
-	var lastErr *remote.RPCError
-	for _, baseURL := range []string{officialPrimaryReleaseBaseURL, officialReleaseBaseURL} {
+	var primaryErr, lastErr *remote.RPCError
+	for i, baseURL := range []string{officialPrimaryReleaseBaseURL, officialReleaseBaseURL} {
 		checkCtxRPC(ctx)
 		base := fmt.Sprintf("%s/v%s", baseURL, ver)
 		if sumsBytes, err := fetch(base + "/SHA256SUMS"); err != nil {
@@ -1366,12 +1368,33 @@ func (a *Agent) reqVerifiedUpgradeBinary(ctx context.Context, ver, proxyOrigin s
 		} else {
 			return binBytes
 		}
+		if i == 0 {
+			primaryErr = lastErr
+		}
 		if lastErr.Code == "cancelled" || (ctx != nil && ctx.Err() != nil) {
 			break
 		}
 	}
+	if primaryErr != nil && lastErr != nil && primaryErr != lastErr && lastErr.Code != "cancelled" {
+		code := pick(lastErr.Code != "runtime_checksum_mismatch" && primaryErr.Code == "runtime_checksum_mismatch", primaryErr.Code, lastErr.Code)
+		lastErr = rpcErr(code, fmt.Sprintf("primary mirror: %s; fallback: %s", primaryErr.Message, lastErr.Message))
+	}
 	checkRPC(lastErr)
 	return nil
+}
+
+func sanitizeUpgradeFetchError(err error) string {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		host := "<url>"
+		if parsed, perr := url.Parse(strings.TrimSpace(ue.URL)); perr == nil && parsed.Host != "" {
+			host = parsed.Host
+		}
+		if ue.Err != nil {
+			return fmt.Sprintf("%s %s: %s", cmp.Or(ue.Op, "Get"), host, sanitizeUpgradeFetchError(ue.Err))
+		}
+		return fmt.Sprintf("%s %s", cmp.Or(ue.Op, "Get"), host)
+	}
+	return err.Error()
 }
 
 func validateTrustedUpgradeURL(rawURL string) *remote.RPCError {
@@ -1391,13 +1414,14 @@ func fetchTrustedUpgradeBytes(ctx context.Context, rawURL, proxyOrigin string) (
 		checkRPC(validateTrustedUpgradeURL(rawURL))
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = http.ProxyFromEnvironment
+		transport.ResponseHeaderTimeout = upgradeResponseHeaderTimeout
 		if proxyOrigin != "" {
 			proxyURL, err := url.Parse(proxyOrigin)
 			assertRPC(err == nil, "", "invalid proxy_origin")
 			transport.Proxy = http.ProxyURL(proxyURL)
 		}
 		client := &http.Client{
-			Transport: transport, Timeout: 120 * time.Second,
+			Transport: transport, Timeout: upgradeDownloadTimeout,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 10 {
 					return rpcErr("cli_upgrade_failed", "too many redirects")

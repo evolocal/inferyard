@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/catalog"
 	"inferyard/internal/engines"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
@@ -257,7 +258,11 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		t2PickSelect(t, tt, engTrig, tr("models.catalog.engine.all"))
 		t2Assert(t, s.modelCatalog.engineFilter == "all", "engine reset")
 
+		s.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+		settleFrames(tt)
 		overlayClickSettle(t, tt, tr("downloads.models.custom_url_fold"))
+		s.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+		settleFrames(tt)
 		urlLbl, resLbl, dlLbl := tr("downloads.models.custom_url_label"), tr("downloads.models.resolve_url"), tr("downloads.models.download_custom_label")
 		for _, bad := range [][2]string{{"http://example.com/bad.gguf", "downloads.validation.https_url"}, {"https://example.com/not-a-model.txt", "downloads.validation.model_url"}} {
 			replaceTextBoxInput(t, tt, urlLbl, bad[0], true)
@@ -270,6 +275,8 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		click(t, tt, resLbl)
 		resSt := s.ensureDownloadsUI().customModelResolve
 		drainNodeUpdates(t, updates, "resolve", func() bool { tt.Frame(); return !resSt.resolving && resSt.resolved != nil })
+		settleFrames(tt)
+		s.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
 		settleFrames(tt)
 		requireTexts(t, tt, trf("downloads.models.resolved_revision", "revision", resSt.resolved.Revision))
 		overlayClickSettle(t, tt, tr("downloads.models.copy_pinned_url"))
@@ -707,7 +714,11 @@ func TestModelDownloadConfirmLocalAndRemote(t *testing.T) {
 
 		started, rs.modelsTab, rs.nodes.remoteCustomURL = nil, modelsTabDownloadable, "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
 		settleFrames(rtt)
+		rs.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+		settleFrames(rtt)
 		overlayClickSettle(t, rtt, trf("nodes.lib.custom_url_fold", "node", "Linux GPU"))
+		rs.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+		settleFrames(rtt)
 		overlayClickSettle(t, rtt, trf("nodes.lib.custom_url_submit", "node", "Linux GPU"))
 		confirmRemote("downloads.confirm.action.install_and_download")
 		t2Assert(t, len(started) == 2 && rs.nodes.remoteCustomURL == "", "remote custom")
@@ -724,6 +735,8 @@ func TestModelDownloadConfirmLocalAndRemote(t *testing.T) {
 		t2Assert(t, len(started) == 2 && started[0].Upgrade && started[0].ReplacePath == localInst && slices.Equal(started[0].WheelURLs, provisioning.MLXVLMRepairWheelURLs()) && slices.Equal(started[0].Packages, provisioning.MLXVLMRepairPackages()), "remote repair")
 
 		started, rs.nodes.engineUpdateTargets, rs.nodes.remoteCustomURL = nil, nil, "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M.gguf"
+		settleFrames(rtt)
+		rs.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
 		settleFrames(rtt)
 		overlayClickSettle(t, rtt, trf("nodes.lib.custom_url_submit", "node", "Mac Studio"))
 		confirmRemote("downloads.confirm.action.install_and_download")
@@ -856,11 +869,7 @@ func TestInstalledModelCardsRouteBHeadless(t *testing.T) {
 		defer tt.Close()
 		for _, m := range ms {
 			requireTexts(t, tt, m.Name)
-		}
-		for _, key := range []string{"models.pagination.prev", "models.pagination.next"} {
-			if _, ok := tt.AccessNamed(tr(key) + " · " + tr("models.section.installed_models")); ok {
-				t.Fatalf("installed tab must not render pagination control %s", key)
-			}
+			requireRole(t, tt, ui.RoleGroup, m.Name)
 		}
 	})
 
@@ -932,5 +941,104 @@ func TestInstalledModelCardsRouteBHeadless(t *testing.T) {
 			return pick(v < 0, -v, v)
 		}
 		t2Assert(t, abs(hNormal-hFailed) <= 1 && abs(hNormal-hUnavail) <= 1, "card heights must match within 1px: normal=%.1f failed=%.1f unavailable=%.1f", hNormal, hFailed, hUnavail)
+	})
+
+	t.Run("catalog_and_recommended_unified_cards_and_flat_scroll", func(t *testing.T) {
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+		abs := func(v float32) float32 { return pick(v < 0, -v, v) }
+		mkVar := func(id, quant string, bytes int64, fit inferyard.ModelCatalogFit, ev *inferyard.ModelCatalogEvidence, mirror string) inferyard.ModelCatalogVariant {
+			return inferyard.ModelCatalogVariant{
+				ID: id, Engine: "llama-cpp", Format: "gguf", Quantization: quant,
+				URL: "https://huggingface.co/example/" + id + "/resolve/main/" + id + ".gguf", MirrorURL: mirror,
+				DownloadBytes: bytes, Fit: fit, Evidence: ev,
+			}
+		}
+		mkFam := func(id, title, tier, summary string, v inferyard.ModelCatalogVariant) inferyard.ModelCatalogFamily {
+			v.CurationTier = tier
+			return inferyard.ModelCatalogFamily{
+				ID: id, Title: title, Publisher: "DemoOrg", Params: "7B", Architecture: "Qwen3",
+				CurationTier: tier, Summary: catalog.LocalizedText{En: summary, ZhHans: summary},
+				BestVariant: v, Variants: []inferyard.ModelCatalogVariant{v},
+			}
+		}
+		fitMem := inferyard.ModelCatalogFit{Level: "optimal", Backend: "metal", MemUsedBytes: 5 << 30, MemCapBytes: 12 << 30, MemRatio: 0.42}
+		fitNoMem := inferyard.ModelCatalogFit{Level: "fits", Backend: "metal"}
+		evScoreSpeed := &inferyard.ModelCatalogEvidence{ReasoningMode: "on", Engine: "llama-cpp", Passed: ptr(112), Total: ptr(120), SpeedTPS: ptr(48.5)}
+		evScoreOnly := &inferyard.ModelCatalogEvidence{ReasoningMode: "on", Engine: "llama-cpp", Passed: ptr(96), Total: ptr(120)}
+		fams := []inferyard.ModelCatalogFamily{
+			mkFam("fam-scored-speed", "Scored-Speed-7B", "verified", "Hidden summary alpha for hover tooltip only", mkVar("v-ss", "Q4_K_M", 4<<30, fitMem, evScoreSpeed, "https://modelscope.cn/models/example/v-ss/resolve/master/v-ss.gguf")),
+			mkFam("fam-scored-only", "Scored-Only-7B", "verified", "Hidden summary beta for hover tooltip only", mkVar("v-so", "Q4_K_M", 4<<30, fitMem, evScoreOnly, "")),
+			mkFam("fam-unmeasured", "Unmeasured-7B", "verified", "Hidden summary gamma for hover tooltip only", mkVar("v-un", "Q8_0", 6<<30, fitNoMem, nil, "https://modelscope.cn/models/example/v-un/resolve/master/v-un.gguf")),
+			mkFam("fam-pending", "Pending-L1-7B", "pending", "Hidden summary delta for hover tooltip only", mkVar("v-pe", "Q4_K_M", 4<<30, fitMem, nil, "")),
+		}
+		for i := 0; i < 10; i++ {
+			id := fmt.Sprintf("fam-extra-%d", i)
+			fams = append(fams, mkFam(id, fmt.Sprintf("Extra-Tile-%d", i), "verified", "Extra summary", mkVar("v-"+id, "Q4_K_M", 4<<30, fitMem, evScoreSpeed, "https://modelscope.cn/models/example/"+id+"/resolve/master/"+id+".gguf")))
+		}
+		installedDemo := mkModel("v-ss.gguf")
+		installedDemo.SourceURL = fams[0].BestVariant.URL
+		s := newInstalled([]core.EngineAsset{eng}, []core.ModelAsset{installedDemo})
+		s.ensureDownloadsUI().modelSource = core.DownloadSourceModelScope
+		snap := inferyard.ModelCatalogSnapshot{
+			Families: fams,
+			Spotlight: catalog.Spotlight{
+				Primary: &inferyard.ModelCatalogSpotlightPick{FamilyID: fams[0].ID, Role: "primary"},
+			},
+		}
+		s.ensureModelCatalogUI().snapshots["local"] = snap
+		s.ensureModelCatalogUI().snapshotHashes["local"] = ""
+
+		// Capture installed CTA height on Installed tab first for visual parity check.
+		ttInst := renderThemed(s.view, 1280, 1400)
+		instStartBtn := requireRole(t, ttInst, ui.RoleButton, tr("common.start")+" · "+installedDemo.Name)
+		ttInst.Close()
+
+		// 1. Downloadable tab tiles all 10 families without pagination, hides inline summary body, and keeps equal card & CTA heights.
+		s.markModelsTabManual(modelsTabDownloadable)
+		tt := renderThemed(s.view, 1280, 3600)
+		defer tt.Close()
+		var heights []float32
+		for _, fam := range fams {
+			aria := trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))
+			card := requireRole(t, tt, ui.RoleGroup, aria)
+			t2Assert(t, card.Bounds.H > 0, "downloadable card %q missing height", fam.Title)
+			heights = append(heights, card.Bounds.H)
+		}
+		for i := 1; i < len(heights); i++ {
+			t2Assert(t, abs(heights[i]-heights[0]) <= 1, "downloadable card heights must match within 1px: card[0]=%.1f card[%d]=%.1f", heights[0], i, heights[i])
+		}
+		requireNoTexts(t, tt, "Hidden summary alpha for hover tooltip only", "Hidden summary beta for hover tooltip only")
+		catStartBtn := requireRole(t, tt, ui.RoleButton, tr("common.start")+" · "+fams[0].Title)
+		catDlBtn := requireRole(t, tt, ui.RoleButton, trf("downloads.model_drawer.download_this_label", "id", fams[1].BestVariant.ID))
+		t2Assert(t, abs(catStartBtn.Bounds.H-instStartBtn.Bounds.H) <= 1 && abs(catDlBtn.Bounds.H-instStartBtn.Bounds.H) <= 1, "catalog CTA heights must match installed CTA: inst=%.1f catStart=%.1f catDownload=%.1f", instStartBtn.Bounds.H, catStartBtn.Bounds.H, catDlBtn.Bounds.H)
+
+		// 2. Recommended tab "more" section tiles all remaining verified families (>6, past old 2/3-col page sizes) without pagination and keeps equal card heights.
+		s.markModelsTabManual(modelsTabRecommended)
+		live := s.launchableSpotlight(snap)
+		used := map[string]bool{}
+		if live.Spotlight.Primary != nil {
+			used[live.Spotlight.Primary.FamilyID] = true
+		}
+		for _, sp := range live.Spotlight.SidePicks {
+			used[sp.FamilyID] = true
+		}
+		var moreFams []inferyard.ModelCatalogFamily
+		for _, fam := range live.Families {
+			if !used[fam.ID] && fam.BestVariant.Fit.Level != "incompatible" && fam.CurationTier == "verified" {
+				moreFams = append(moreFams, fam)
+			}
+		}
+		t2Assert(t, len(moreFams) >= 7, "expected >=7 recommended more families tiled without pagination, got %d", len(moreFams))
+		ttRec := renderThemed(s.view, 1280, 4800)
+		defer ttRec.Close()
+		var recHeights []float32
+		for _, fam := range moreFams {
+			card := requireRole(t, ttRec, ui.RoleGroup, trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants)))
+			t2Assert(t, card.Bounds.H > 0, "recommended more card %q missing height", fam.Title)
+			recHeights = append(recHeights, card.Bounds.H)
+		}
+		for i := 1; i < len(recHeights); i++ {
+			t2Assert(t, abs(recHeights[i]-recHeights[0]) <= 1, "recommended more card heights must match within 1px: card[0]=%.1f card[%d]=%.1f", recHeights[0], i, recHeights[i])
+		}
 	})
 }

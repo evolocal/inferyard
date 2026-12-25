@@ -615,7 +615,7 @@ func (v *viewState) modelSelectField(key, name, description string, selected *st
 	for i, opt := range options {
 		item := richSelectOption[string]{Value: opt.Value, Label: opt.Label, Display: opt.Label, Disabled: opt.Disabled}
 		if strings.TrimSpace(opt.Value) != "" {
-			hint := strings.TrimSpace(v.modelIconHint(opt.Value) + " " + opt.Label)
+			hint := cmp.Or(v.modelIconHint(opt.Value), v.modelIconHint(opt.Label))
 			item.Leading = func() { centeredSlot(16, 16, func() { renderBrandModelIcon(hint, 15) }) }
 		}
 		rich[i] = item
@@ -1228,10 +1228,6 @@ func cardActiveDangerIconButton(icon func() *ui.SVG, label string) ui.Element {
 	c, danger := ui.Current(), design.TokensOf().State.Danger
 	prsBg := danger.Mix(c.Theme().Text, .14)
 	return cardSquareIconButton(icon, label, cardSquareButtonStyle{0, 0, 13, c.Theme().Surface.Mix(danger, .10), danger, prsBg, danger.Alpha(.34), danger, prsBg, danger, solidContrastFg(danger)})
-}
-func compactPaginationIconButton(icon func() *ui.SVG, label string) ui.Element {
-	t := design.TokensOf()
-	return cardSquareIconButton(icon, label, cardSquareButtonStyle{0, 0, 14, t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed, t.Color.BorderDefault, t.Color.BorderStrong, t.Color.BorderStrong, t.Color.FgPrimary, t.Color.FgPrimary})
 }
 func renderRefreshGlyph(size float32, fg s.Color, active bool) {
 	if !active {

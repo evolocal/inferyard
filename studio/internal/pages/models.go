@@ -78,24 +78,12 @@ type (
 		evidence       core.ModelEvidenceSummary
 	}
 	modelLibraryUIState struct {
-		enginePicks                                                                                           map[modelEngineKey]string
-		compareKey                                                                                            modelEngineKey
-		compareOpen                                                                                           bool
-		recommendedPage, catalogPage                                                                          int
-		suggestedDirsGen                                                                                      int
+		enginePicks                                                                       map[modelEngineKey]string
+		compareKey                                                                        modelEngineKey
+		compareOpen                                                                       bool
+		suggestedDirsGen                                                                  int
 		installedQuery, installedEngineFilter, installedEngineName, installedSourceFilter string
-		catalogQuery, catalogLastQuery                                                                        string
-	}
-	paginatedGridHeightState struct {
-		fullPageH, lastMeasuredW float32
-		lastScopeKey             string
-		lastCols                 int
-		lastPageWasFull          bool
-	}
-	paginatedModelGridOpts struct {
-		key, scopeKey                              string
-		cols, pageItemsCount, pageSize, totalPages int
-		header                                     func()
+		catalogQuery                                                                      string
 	}
 	pendingAssetDelete struct {
 		open, inspecting, preservedShared, preservedExternal, keepsModelData bool
@@ -664,7 +652,7 @@ func (s *viewState) installedModelCardActions(isRem bool, node core.NodeSnapshot
 		mdlTipVis(
 			sizedIconLabelButton(mdlBS, mdlMD, buttonIconLeading, remixicon.Play, tr("common.start")).
 				Style(mdlSelfC).
-				Label(tr(pick(isRem, "nodes.lib.serve_on_node", "common.start")) + " · " + m.Name).
+				Label(tr(pick(isRem, "nodes.lib.serve_on_node", "common.start"))+" · "+m.Name).
 				Description(cmp.Or(rsn, launchDesc)).
 				Disabled(startDis).
 				OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, e.Name) })),
@@ -800,7 +788,7 @@ func modelCardShellLabeled(key, ariaLabel string, sel bool, body func()) ui.Elem
 	mdlWhen(ariaLabel != "", func() { box.Role(ui.RoleGroup).Label(ariaLabel) })
 	return withCardInnerWidth(box, t.Card.PaddingX, body)
 }
-func installedModelCardShell(key, ariaLabel string, sel bool, body func()) ui.Element {
+func modelGridCardShell(key, ariaLabel string, sel bool, body func()) ui.Element {
 	dk, t := ui.Current().Theme().Dark, design.TokensOf()
 	c, in, sc := t.Color, t.Space.Inset, t.Space.Scale
 	box := ui.Column().Key(key).Group().Style(
@@ -861,13 +849,14 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 		wURL, wOK, _ := serviceWebUIInfo(svc)
 		sub = modelStandaloneSubrow{rowState: rs, svc: svc, endpoint: ep, logPath: lp, webURL: pick(rs != "failed" && web && mdlActStates[rs], wURL, ""), webOK: rs != "failed" && web && mdlActStates[rs] && wOK, hasLastErr: rs == "failed" && le != nil, apiErr: ae, errSummary: mdlCond(ae != nil, func() string { return apiErrorSummary(ae) })}
 	}
-	card := installedModelCardShell(cardKey, title, sel, func() {
-		ih, bs := pick(isRem, title, title+" "+s.modelIconHint(m.Name)), pick(isRem, pick(remRun, "running", ""), sub.rowState)
+	card := modelGridCardShell(cardKey, title, sel, func() {
+		ident := s.modelIdentityForAsset(m, catM)
+		bs := pick(isRem, pick(remRun, "running", ""), sub.rowState)
 		// 1. Identity block (tight 8px Gestalt grouping: top title row + single quiet spec line)
 		mdlFillCol(g.Tight, func() {
 			fillRow(g.Tight, func() {
 				rowOf(g.Tight, func() {
-					modelIconBox(ih, 26, t.Radius.SM)
+					modelIconBox(ident.Org, 26, t.Radius.SM)
 					te := mdlTxt(title, ty.Body*1.04, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
 					mdlIf(sumTxt != "" && m.Available, func() { design.TooltipVisual(te, title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, title, title, ty.Body*1.04, true) })
 					mdlIf(!m.Available, func() { mdlBadge("common.unavailable", mdlSW, badgeDot) }, mdlFn(bs != "", func() {
@@ -879,11 +868,26 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 
 			fl := mdlCond(isRem || m.Format != "", func() string { return core.ModelFormatLabel(m.Format) })
 			srcLbl, roLbl := installedModelSourceParts(isRem, m)
-			specLine := joinParts(nonEmptyStrings(fl, params, quant, archVal, ctxVal, srcLbl, roLbl))
+			specTail := joinParts(nonEmptyStrings(fl, params, quant, archVal, ctxVal, srcLbl, roLbl))
 			fillRow(g.Tight, func() {
-				mdlWhen(specLine != "", func() {
-					spEl := mdlTxt(specLine, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
-					mdlIfTip(spEl, specLine, ty.Caption)
+				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
+					mdlWhen(ident.Org != "", func() {
+						mdlTxt(ident.Org, ty.Caption, 500, c.FgSecondary, mdlNoShr, mdlOneLn)
+					})
+					mdlWhen(ident.Derived != nil, func() {
+						mdlWhen(ident.Org != "", func() { mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr) })
+						renderDerivedFromInline(ident.Derived, c.FgSecondary)
+					})
+					mdlWhen(ident.Org == "" && ident.Derived == nil && srcLbl != "", func() {
+						mdlTxt(srcLbl, ty.Caption, 400, c.FgSecondary, mdlNoShr, mdlOneLn)
+					})
+				})
+			}).Style(sy.MinHeight(captionLineHeight()))
+
+			fillRow(g.Tight, func() {
+				mdlWhen(specTail != "", func() {
+					spEl := mdlTxt(specTail, ty.Caption, 400, c.FgTertiary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
+					mdlIfTip(spEl, specTail, ty.Caption)
 				})
 			}).Style(sy.MinHeight(captionLineHeight()))
 		})
@@ -1040,10 +1044,6 @@ func (st *modelLibraryUIState) normalizeInstalledEngineFilter() string {
 		return st.installedEngineFilter
 	}))
 }
-func modelCardPageSize(cols int) int { return pick(cols >= 3, 6, 4) }
-func paginateModelSlice[T any](items []T, page *int, pageSize int) ([]T, int, int) {
-	return paginateSlice(items, page, pick(pageSize <= 0, 4, pageSize))
-}
 func installedModelMatchesEngine(m mdlModel, fam, def string, engs []mdlEng) bool {
 	return fam == "" || fam == "all" || (m.Available && pick(len(engs) > 0, slices.ContainsFunc(engs, func(e mdlEng) bool { return core.CompatibleStandaloneEngine(m, e) }), pick(fam == "llama-cpp", m.Format == "gguf", core.CompatibleStandaloneEngine(m, mdlEng{Family: fam, Backend: def}))))
 }
@@ -1087,24 +1087,6 @@ func renderModelCardGrid(key string, cols int, buildCards func()) {
 		gridCols(cols, t.Space.Rel.Group).Key(key).Children(func() { withContainerWidthHint(perW, buildCards) })
 	})
 }
-func renderPaginatedModelGrid(o paginatedModelGridOpts, buildCards func()) {
-	t, slot := design.TokensOf(), mdlFillCol(0, nil).Key(o.key+"-slot")
-	st, mw := pageWindowState("paginated-grid-h-"+o.key, func() paginatedGridHeightState { return paginatedGridHeightState{} }), slot.LayoutBounds().W
-	mdlDo(mdlFn(st.lastScopeKey != o.scopeKey || st.lastCols != o.cols || (st.lastMeasuredW > 0 && mw > 0 && math.Abs(float64(mw-st.lastMeasuredW)) > 16), func() { st.fullPageH, st.lastPageWasFull = 0, false }), mdlFn(mw > 0, func() { st.lastMeasuredW = mw }))()
-	st.lastScopeKey, st.lastCols = o.scopeKey, o.cols
-	perW := max(float32(220), (containerWidth(slot, 0)-t.Space.Rel.Group*float32(max(0, o.cols-1)))/float32(max(1, o.cols)))
-	slot.Children(func() {
-		body := mdlFillCol(0, nil).Key(o.key + "-body")
-		mdlIf(o.totalPages > 1, func() {
-			mdlWhen(st.lastPageWasFull && body.LayoutBounds().H > st.fullPageH, func() { st.fullPageH = body.LayoutBounds().H })
-			mdlStyle(slot, st.fullPageH > 0, sy.MinHeight(st.fullPageH))
-			st.lastPageWasFull = o.pageItemsCount == o.pageSize
-		}, func() { st.fullPageH, st.lastPageWasFull = 0, false })
-		body.Children(mdlDo(o.header, func() {
-			gridCols(o.cols, t.Space.Rel.Group).Key(o.key).Children(func() { withContainerWidthHint(perW, buildCards) })
-		}))
-	})
-}
 func modelCardSearchControl(key string, query *string, ph string) ui.Element {
 	t, availW := design.TokensOf(), estimatedContentWidth()
 	in, c, phW := t.Space.Inset, t.Color, cachedMeasureTextWidth(ph, t.Type.Body, 0, false)
@@ -1121,40 +1103,6 @@ func modelCardSearchControl(key string, query *string, ph string) ui.Element {
 }
 func modelCardSearchNoMatch(onClear func()) {
 	emptyGuideCard(emptyGuideOptions{Icon: remixicon.FileSearch, Title: tr("models.search.no_match_title"), Description: tr("models.search.no_match_desc"), Surface: emptySunken, Action: func() { mdlWhen(onClear != nil, func() { ghostButton(tr("models.search.clear")).OnClick(onClear) }) }})
-}
-func modelCardPaginationBar(key string, page *int, totalPages, totalCount int) {
-	mdlRev(key+"-wrap", totalPages > 1, func() {
-		t, cur := design.TokensOf(), min(max(0, *page), totalPages-1)
-		g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
-		*page = cur
-		scope, status := tr(pick(strings.Contains(key, "catalog"), "library.section.catalog_models", pick(strings.Contains(key, "recommended"), "models.recommended.more_heading", "models.section.installed_models"))), trf("models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount)
-		baseS, ellS := sy.Of(sy.MinWidth(t.Control.SM), sy.MinHeight(t.Control.SM), sy.Padding(0, in.ControlCompact), sy.Radius(t.Radius.SM), mdlCtrAll), sy.Of(sy.MinWidth(18), sy.MinHeight(t.Control.SM), mdlCtrAll)
-		actTS, idlTS := sy.Of(sy.FontSize(ty.Caption), mdlTnum, mdlOneLn, sy.TextColor(c.FgPrimary), sy.FontWeight(sy.Bold)), sy.Of(sy.FontSize(ty.Caption), mdlTnum, mdlOneLn, sy.TextColor(c.FgSecondary), sy.GroupHover(sy.TextColor(c.FgPrimary)), sy.GroupPressed(sy.TextColor(c.FgPrimary)))
-		hWrap(g.Tight, func() {
-			mdlDo(func() { captionNum(status) }, func() { mdlGrow() })()
-			tipRow(g.Atomic, func() {
-				compactPaginationIconButton(remixicon.ArrowLeft, tr("models.pagination.prev")).Label(tr("models.pagination.prev") + " · " + scope).Disabled(cur == 0).OnClick(notifyClick(func() { *page = cur - 1 }))
-				pages, st, en := []int{0}, pick(totalPages <= 7, 1, min(max(1, cur-1), max(1, totalPages-4))), pick(totalPages <= 7, totalPages-2, max(min(totalPages-2, cur+1), min(3, totalPages-2)))
-				mdlAddIf(&pages, st > 1, -1)
-				for i := st; i <= en; i++ {
-					pages = append(pages, i)
-				}
-				mdlAddIf(&pages, en < totalPages-2, -1)
-				for si, idx := range append(pages, totalPages-1) {
-					if idx < 0 {
-						boxOf(func() { tertiaryCaption("…").Style(mdlOneLn) }, ellS).Key(key + "-ell-" + strconv.Itoa(si))
-						continue
-					}
-					act, ps, tgt := idx == cur, strconv.Itoa(idx+1), idx
-					btn := ui.Box().Style(baseS, styleIf(act, border1(c.Accent), sy.Background(c.AccentSubtleBg))).Key(key + "-p-" + strconv.Itoa(idx)).Role(ui.RoleButton).Focusable().AccessSelected(act).Label(trf("models.pagination.page_btn_label", "page", idx+1) + " · " + scope)
-					mdlWhen(!act, func() { mdlHoverBg(btn.Group(), sy.Transparent) })
-					ta, bw := pick(act, actTS, idlTS), sy.MinWidth(boldStableWidth(ps, ty.Caption))
-					btn.Children(func() { boxOf(func() { ui.Text(ps).Style(ta) }, bw, centerXY) }).OnClick(notifyClick(func() { *page = tgt }))
-				}
-				compactPaginationIconButton(remixicon.ArrowRight, tr("models.pagination.next")).Label(tr("models.pagination.next") + " · " + scope).Disabled(cur >= totalPages-1).OnClick(notifyClick(func() { *page = cur + 1 }))
-			}, mdlWrap)
-		}).Key(key).Style(sy.Padding(in.ControlY, 0, 0, 0))
-	})
 }
 func isEngineDownloadKind(k string) bool              { return core.IsEngineDownloadKind(k) }
 func downloadDisplayName(t core.DownloadTask) string  { return cmp.Or(t.DisplayName, t.OutName) }
@@ -1210,7 +1158,7 @@ func (s *viewState) downloadTaskCard(tk core.DownloadTask) {
 	bState, sMinW := pick(cancelling, "cancelling", tk.State), dotBadgeMinWidth(mdlDetailSz(), 2*g.Tight+2, stateLabelFor(loc, "downloading"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
 	fromHF, hfOnly, _ := modelDownloadSourceState(tk)
 	directHF, name, pVal, pLbl := tk.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff, downloadDisplayName(tk), progressValue(tk.DownloadedBytes, tk.TotalBytes), tr("downloads.progress.download_label")
-	hint, prog := pick(tk.Kind != "engine" && tk.Kind != "engine_update", name+" "+tk.OutName, name), pick(!indet && tk.TotalBytes != nil, pVal, -1.0)
+	hint, prog := resolveDownloadTaskOrgHint(tk.Kind, cmp.Or(name, tk.OutName), tk.SourceUrl, tk.RequestedSourceUrl), pick(!indet && tk.TotalBytes != nil, pVal, -1.0)
 	mdlCol(g.Tight, func() {
 		downloadTaskHeaderRow("dl-hdr-"+tk.TaskId, downloadTaskStackWidth, func() {
 			downloadTaskLead("dl-dots-"+tk.TaskId, tk.Kind, hint, tk.Stage, tk.State, tk.State == "downloading", prog, name, ty.Caption)
@@ -1839,7 +1787,7 @@ func (s *viewState) standaloneDrawer() {
 				})
 			}
 			drawerScrollScaffold("standalone-drawer-scroll", func() {
-				keyValueRowWithIcon(tr("common.model"), modelLabel(m), false, func() { renderBrandModelIcon(modelLabel(m)+" "+s.modelIconHint(m.Name), 15) })
+				keyValueRowWithIcon(tr("common.model"), modelLabel(m), false, func() { renderBrandModelIcon(s.modelIdentityForAsset(m, nil).Org, 15) })
 				mdlCol(0, func() {
 					if len(eOpts) > 0 {
 						s.engineSelectField("standalone-drawer-engine-select", tr("common.engine"), "", &st.engineName, eOpts)

@@ -137,10 +137,6 @@
   "models.card.metric.ram": "Rec. RAM",
   "models.card.open_dir_action": "Open Containing Folder",
   "models.card.path_title": "Absolute Path",
-  "models.pagination.next": "Next page",
-  "models.pagination.page_btn_label": "Page {page}",
-  "models.pagination.prev": "Previous page",
-  "models.pagination.status": "Page {page} / {totalPages}, {count} models",
   "models.search.catalog_placeholder": "Search catalog models, arch, or engine…",
   "models.search.clear": "Clear search",
   "models.search.installed_placeholder": "Search installed models, arch, or quant…",
@@ -282,5 +278,6 @@
   "models.source.no_matches": "No installed models match the selected source",
   "models.external_services.summary": "Running external services detected: {summary}",
   "models.external_services.item": "{name} ({count} models)",
-  "models.external_services.view": "Open Services"
+  "models.external_services.view": "Open Services",
+  "models.derived_from": "Based on {model}"
 }

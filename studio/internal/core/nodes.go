@@ -2296,6 +2296,28 @@ func NodeCLIOutdated(nv, hv string) bool {
 	b, okB := version.ParseSemver(strings.TrimSpace(hv))
 	return okA && okB && version.CompareSemver(a, b) < 0
 }
+func withNodeUpgradeContext(err *ApiError, snap NodeSnapshot, target string) *ApiError {
+	if err == nil {
+		return nil
+	}
+	out := *err
+	if out.Details = maps.Clone(err.Details); out.Details == nil {
+		out.Details = map[string]any{}
+	}
+	if v := strings.TrimPrefix(strings.TrimSpace(snap.Record.CLIVersion), "v"); v != "" {
+		out.Details["remote_cli_version"] = v
+	}
+	if osName := strings.TrimSpace(snap.Record.OS); osName != "" {
+		out.Details["remote_os"] = osName
+	}
+	if plat := strings.TrimSpace(snap.Record.Platform); plat != "" {
+		out.Details["remote_platform"] = plat
+	}
+	if target != "" {
+		out.Details["target_version"] = target
+	}
+	return &out
+}
 func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *ApiError) {
 	ctx = cmp.Or[context.Context](ctx, context.Background())
 	if s.nodes == nil || !validNodeID(nodeID) {
@@ -2320,10 +2342,10 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 		switch failure.Code {
 		case "cancelled":
 			if ctx.Err() == nil {
-				return NodeRecord{}, Err("node_upgrade_timeout")
+				return NodeRecord{}, withNodeUpgradeContext(Err("node_upgrade_timeout"), snap, target)
 			}
 		case "method_not_found":
-			return NodeRecord{}, &ApiError{Code: "cli_upgrade_unsupported", Message: failure.Message, Limitations: []string{}, Details: map[string]any{"manual_command": NodeManualInstallOnlyCommandForOS(target, nodeOS), "state_dir_unknown": true, "reason": "legacy_agent"}}
+			return NodeRecord{}, withNodeUpgradeContext(&ApiError{Code: "cli_upgrade_unsupported", Message: failure.Message, Limitations: []string{}, Details: map[string]any{"manual_command": NodeManualInstallOnlyCommandForOS(target, nodeOS), "state_dir_unknown": true, "reason": "legacy_agent"}}, snap, target)
 		case "cli_upgrade_unsupported":
 			out := *failure
 			if out.Details = maps.Clone(failure.Details); out.Details == nil {
@@ -2339,9 +2361,9 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 			default:
 				out.Details["manual_command"], out.Details["state_dir_unknown"] = NodeManualInstallOnlyCommandForOS(target, nodeOS), true
 			}
-			return NodeRecord{}, &out
+			return NodeRecord{}, withNodeUpgradeContext(&out, snap, target)
 		}
-		return NodeRecord{}, failure
+		return NodeRecord{}, withNodeUpgradeContext(failure, snap, target)
 	}
 	answered, confirmed := "", ""
 	var confirmedPeer remote.NodePeer
@@ -2384,7 +2406,7 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 		}
 		s.nodes.pubNode("node.updated", nodeID)
 	}
-	return NodeRecord{}, Err(pickStr(answered != "", "node_upgrade_version_mismatch", "node_upgrade_timeout"))
+	return NodeRecord{}, withNodeUpgradeContext(Err(pickStr(answered != "", "node_upgrade_version_mismatch", "node_upgrade_timeout")), snap, target)
 }
 
 type NodeRuntimeSlice struct {

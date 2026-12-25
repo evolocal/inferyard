@@ -315,8 +315,6 @@ func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunc
 		s.browseModels("all", "")
 		if query != "" {
 			s.modelLibrary.catalogQuery = query
-			s.modelLibrary.catalogLastQuery = query
-			s.modelLibrary.catalogPage = 0
 		}
 		s.enqueueStatusToast(trf("community.leaderboard.launch.missing_model", "model", cmp.Or(query, "model")))
 		return

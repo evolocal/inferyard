@@ -597,6 +597,9 @@ func LoadBestCatalog() (*RawCatalog, map[string][]RawEvidence, string, error) {
 	} {
 		if cand.path != "" {
 			if doc, ev, err := cand.load(cand.path); err == nil {
+				if cand.kind == "cache" {
+					backfillEmbeddedMetadata(doc)
+				}
 				doc.SourceKind = cand.kind
 				return doc, ev, cand.kind, nil
 			}
@@ -607,6 +610,67 @@ func LoadBestCatalog() (*RawCatalog, map[string][]RawEvidence, string, error) {
 		return doc, ev, "bundled", nil
 	}
 	return nil, nil, "", fmt.Errorf("no valid model catalog found")
+}
+
+func backfillEmbeddedMetadata(doc *RawCatalog) {
+	if doc == nil {
+		return
+	}
+	emb, _, err := LoadFromFS(embeddedmodels.FS())
+	if err != nil || emb == nil {
+		return
+	}
+	embModels := make(map[string]RawModel, len(emb.Models))
+	embArtPub := make(map[string]string)
+	for _, em := range emb.Models {
+		embModels[em.ID] = em
+		for _, ea := range em.Artifacts {
+			if pub := strings.TrimSpace(ea.Publisher); pub != "" {
+				embArtPub[ea.ID] = pub
+			}
+		}
+	}
+	if len(embModels) == 0 && len(embArtPub) == 0 {
+		return
+	}
+	models := slices.Clone(doc.Models)
+	for i := range models {
+		origModelPub := strings.TrimSpace(models[i].Publisher)
+		if em, ok := embModels[models[i].ID]; ok {
+			if strings.TrimSpace(models[i].BaseModel) == "" && strings.TrimSpace(em.BaseModel) != "" {
+				models[i].BaseModel = strings.TrimSpace(em.BaseModel)
+				if embPub := strings.TrimSpace(em.Publisher); embPub != "" && !strings.EqualFold(origModelPub, embPub) {
+					models[i].Publisher = embPub
+				}
+			} else if origModelPub == "" && strings.TrimSpace(em.Publisher) != "" {
+				models[i].Publisher = strings.TrimSpace(em.Publisher)
+			}
+		}
+		var clonedArts []RawArtifact
+		for j := range models[i].Artifacts {
+			a := models[i].Artifacts[j]
+			embPub, ok := embArtPub[a.ID]
+			if !ok {
+				continue
+			}
+			curPub := strings.TrimSpace(a.Publisher)
+			if curPub == embPub {
+				continue
+			}
+			// Sync stale cached artifact publishers that were empty, case-only mismatches
+			// (e.g. "unsloth" -> "Unsloth"), or carried the legacy base-model org placeholder.
+			if curPub == "" || strings.EqualFold(curPub, embPub) || (origModelPub != "" && strings.EqualFold(curPub, origModelPub)) {
+				if clonedArts == nil {
+					clonedArts = slices.Clone(models[i].Artifacts)
+				}
+				clonedArts[j].Publisher = embPub
+			}
+		}
+		if clonedArts != nil {
+			models[i].Artifacts = clonedArts
+		}
+	}
+	doc.Models = models
 }
 
 func readValidCachedETag(cacheDir, targetURL string) (string, bool) {
