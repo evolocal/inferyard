@@ -850,12 +850,13 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 		sub = modelStandaloneSubrow{rowState: rs, svc: svc, endpoint: ep, logPath: lp, webURL: pick(rs != "failed" && web && mdlActStates[rs], wURL, ""), webOK: rs != "failed" && web && mdlActStates[rs] && wOK, hasLastErr: rs == "failed" && le != nil, apiErr: ae, errSummary: mdlCond(ae != nil, func() string { return apiErrorSummary(ae) })}
 	}
 	card := modelGridCardShell(cardKey, title, sel, func() {
-		ih, bs := pick(isRem, title, title+" "+s.modelIconHint(m.Name)), pick(isRem, pick(remRun, "running", ""), sub.rowState)
+		ident := s.modelIdentityForAsset(m, catM)
+		bs := pick(isRem, pick(remRun, "running", ""), sub.rowState)
 		// 1. Identity block (tight 8px Gestalt grouping: top title row + single quiet spec line)
 		mdlFillCol(g.Tight, func() {
 			fillRow(g.Tight, func() {
 				rowOf(g.Tight, func() {
-					modelIconBox(ih, 26, t.Radius.SM)
+					modelIconBox(ident.Org, 26, t.Radius.SM)
 					te := mdlTxt(title, ty.Body*1.04, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
 					mdlIf(sumTxt != "" && m.Available, func() { design.TooltipVisual(te, title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, title, title, ty.Body*1.04, true) })
 					mdlIf(!m.Available, func() { mdlBadge("common.unavailable", mdlSW, badgeDot) }, mdlFn(bs != "", func() {
@@ -867,11 +868,26 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 
 			fl := mdlCond(isRem || m.Format != "", func() string { return core.ModelFormatLabel(m.Format) })
 			srcLbl, roLbl := installedModelSourceParts(isRem, m)
-			specLine := joinParts(nonEmptyStrings(fl, params, quant, archVal, ctxVal, srcLbl, roLbl))
+			specTail := joinParts(nonEmptyStrings(fl, params, quant, archVal, ctxVal, srcLbl, roLbl))
 			fillRow(g.Tight, func() {
-				mdlWhen(specLine != "", func() {
-					spEl := mdlTxt(specLine, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
-					mdlIfTip(spEl, specLine, ty.Caption)
+				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
+					mdlWhen(ident.Org != "", func() {
+						mdlTxt(ident.Org, ty.Caption, 500, c.FgSecondary, mdlNoShr, mdlOneLn)
+					})
+					mdlWhen(ident.Derived != nil, func() {
+						mdlWhen(ident.Org != "", func() { mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr) })
+						renderDerivedFromInline(ident.Derived, c.FgSecondary)
+					})
+					mdlWhen(ident.Org == "" && ident.Derived == nil && srcLbl != "", func() {
+						mdlTxt(srcLbl, ty.Caption, 400, c.FgSecondary, mdlNoShr, mdlOneLn)
+					})
+				})
+			}).Style(sy.MinHeight(captionLineHeight()))
+
+			fillRow(g.Tight, func() {
+				mdlWhen(specTail != "", func() {
+					spEl := mdlTxt(specTail, ty.Caption, 400, c.FgTertiary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
+					mdlIfTip(spEl, specTail, ty.Caption)
 				})
 			}).Style(sy.MinHeight(captionLineHeight()))
 		})
@@ -1142,7 +1158,7 @@ func (s *viewState) downloadTaskCard(tk core.DownloadTask) {
 	bState, sMinW := pick(cancelling, "cancelling", tk.State), dotBadgeMinWidth(mdlDetailSz(), 2*g.Tight+2, stateLabelFor(loc, "downloading"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
 	fromHF, hfOnly, _ := modelDownloadSourceState(tk)
 	directHF, name, pVal, pLbl := tk.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff, downloadDisplayName(tk), progressValue(tk.DownloadedBytes, tk.TotalBytes), tr("downloads.progress.download_label")
-	hint, prog := pick(tk.Kind != "engine" && tk.Kind != "engine_update", name+" "+tk.OutName, name), pick(!indet && tk.TotalBytes != nil, pVal, -1.0)
+	hint, prog := resolveDownloadTaskOrgHint(tk.Kind, cmp.Or(name, tk.OutName), tk.SourceUrl, tk.RequestedSourceUrl), pick(!indet && tk.TotalBytes != nil, pVal, -1.0)
 	mdlCol(g.Tight, func() {
 		downloadTaskHeaderRow("dl-hdr-"+tk.TaskId, downloadTaskStackWidth, func() {
 			downloadTaskLead("dl-dots-"+tk.TaskId, tk.Kind, hint, tk.Stage, tk.State, tk.State == "downloading", prog, name, ty.Caption)
@@ -1771,7 +1787,7 @@ func (s *viewState) standaloneDrawer() {
 				})
 			}
 			drawerScrollScaffold("standalone-drawer-scroll", func() {
-				keyValueRowWithIcon(tr("common.model"), modelLabel(m), false, func() { renderBrandModelIcon(modelLabel(m)+" "+s.modelIconHint(m.Name), 15) })
+				keyValueRowWithIcon(tr("common.model"), modelLabel(m), false, func() { renderBrandModelIcon(s.modelIdentityForAsset(m, nil).Org, 15) })
 				mdlCol(0, func() {
 					if len(eOpts) > 0 {
 						s.engineSelectField("standalone-drawer-engine-select", tr("common.engine"), "", &st.engineName, eOpts)

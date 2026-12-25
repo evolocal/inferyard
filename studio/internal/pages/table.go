@@ -656,8 +656,7 @@ func (s *viewState) renderUnifiedReportRow(rep core.UnifiedReportSummary, multiS
 	canToggle, exclusivity := !report.Unreadable && totalRuns > 1, pick(rep.IsRemote, rep.Exclusivity, s.reportExclusivity(report.ReportId))
 	modelHint := ""
 	emitIf(!report.Unreadable, func() {
-		modelHint = s.modelIconHint(headingText)
-		emitIf(totalRuns > 0, func() { modelHint += " " + s.modelIconHint(reportText(report.RunSummaries[0].Model)) })
+		modelHint = cmp.Or(pick(totalRuns > 0, s.modelIconHint(reportText(report.RunSummaries[0].Model)), ""), s.modelIconHint(headingText))
 	})
 	allDecode := totalRuns > 0 && !slices.ContainsFunc(report.RunSummaries, func(r core.ReportListRun) bool { return r.DecodeTPS == nil })
 	speedLabel, engines, firstEng, backend, ctxText := tr(pick(allDecode, "speed.metric.decode", "common.metric.output_throughput")), map[string]bool{}, "", "", ""

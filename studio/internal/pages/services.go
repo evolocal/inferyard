@@ -241,7 +241,7 @@ func (s *viewState) renderRunningServiceCard(st core.EngineState, idx int, multi
 			be := trim(core.ComputeBackendLabel(s.serviceComputeBackend(st)))
 			ps, tips := strings.Split(be, "·"), []string(nil)
 			mp := appendNonEmpty(nil, pick(be != "" && et != "" && trim(ps[len(ps)-1]) != "" && strings.Contains(strings.ToLower(et), lowerTrim(ps[len(ps)-1])), "", be), pick(st.Adopted, tr("services.card.badge.adopted"), ""), pick(isCur && st.LANAccess, tr("services.card.badge.lan"), ""))
-			ml, eHint, mHint, ch, m55 := pick(len(mp) > 0, pick(et != "", "· ", "")+strings.Join(mp, " · "), ""), st.Family+" "+st.Adapter+" "+s.engineIconHint(et)+" "+st.Executable, s.modelIconHint(mn)+" "+st.Model, sy.MinHeight(captionLineHeight()), sy.MaxWidth(sy.Percent(55))
+			ml, eHint, mHint, ch, m55 := pick(len(mp) > 0, pick(et != "", "· ", "")+strings.Join(mp, " · "), ""), st.Family+" "+st.Adapter+" "+s.engineIconHint(et)+" "+st.Executable, cmp.Or(s.modelIconHint(mn), s.modelIconHint(st.Model)), sy.MinHeight(captionLineHeight()), sy.MaxWidth(sy.Percent(55))
 			eRow := svcDo(func() { renderBrandEngineIcon(eHint, 12, c.FgSecondary) }, func() { engEl = secondaryCaption(et).Style(svcNoShr, svcOneLine, m55).TruncateMiddle() })
 			mRow, nRow := func() { metaEl = captionNum(ml).Style(svcGrow0, sy.Shrink(1), svc1L).TruncateMiddle() }, func() { nameEl = truncTextMiddleNoFocus(mn, ty.CardTitle, 700, c.FgPrimary, false).Style(svcMax100) }
 			sr := svcDo(svcFn(et != "", eRow), svcFn(ml != "", mRow))

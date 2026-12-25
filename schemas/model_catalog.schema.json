@@ -29,6 +29,10 @@
             "type": "string",
             "minLength": 1
           },
+          "base_model": {
+            "type": "string",
+            "minLength": 1
+          },
           "architecture": {
             "type": "string",
             "minLength": 1

@@ -119,21 +119,6 @@ func matchBrandRules(lower string, rules []brandIconRule) (*ui.SVG, bool, bool) 
 }
 
 var (
-	brandModelIconRules = []brandIconRule{
-		bRule("deepseek-color.svg", false, "deepseek|janus|dsv3|dsv4", ""), bRule("nvidia-color.svg", false, "nemotron|nvidia", ""),
-		bRule("openbmb-color.svg", false, "minicpm|openbmb", ""), bRule("liquid.svg", true, "lfm|liquid", ""),
-		bRule("zai.svg", true, "glm|chatglm|zhipu|codegeex|cogvlm", "zai"), bRule("hunyuan-color.svg", false, "hunyuan|hy4-flash", "hy4"),
-		bRule("kimi-color.svg", false, "kimi|moonshot|moonlight", ""), bRule("minimax-color.svg", false, "minimax", ""),
-		bRule("mistral-color.svg", false, "mistral|mixtral|ministral|codestral|devstral|pixtral|mathstral|magistral", ""), bRule("gemma-color.svg", false, "gemma", ""),
-		bRule("openai.svg", true, "gpt-oss|openai|gpt-4|gpt-3|gpt4", "gpt"), bRule("microsoft-color.svg", false, "phi-|phi2|phi3|phi4|bitnet|wizardlm|orca-2|microsoft", "phi"),
-		bRule("internlm-color.svg", false, "internlm|internvl", ""), bRule("cohere-color.svg", false, "command-r|command_r|c4ai|aya-|aya_|cohere", "aya"),
-		bRule("doubao-color.svg", false, "doubao|seed-oss|seed-coder|bytedance|ui-tars", ""), bRule("baidu-color.svg", false, "ernie|paddleocr|baidu", ""),
-		bRule("stepfun-color.svg", false, "stepfun|step-1|step-2|step-3|step1|step2|step3|step-audio", ""), bRule("baichuan-color.svg", false, "baichuan", ""),
-		bRule("ibm.svg", true, "granite", "ibm"), bRule("tii-color.svg", false, "falcon|tiiuae", ""),
-		bRule("xiaomimimo.svg", true, "mimo|xiaomi", ""), bRule("longcat-color.svg", false, "longcat|meituan", ""),
-		bRule("ling-color.svg", false, "bailing|inclusionai|ling-|ring-", "ling"), bRule("yi-color.svg", false, "01-ai", "yi"),
-		bRule("qwen-color.svg", false, "qwen|qwq|tongyi|marco-o1", ""), bRule("huggingface-color.svg", false, "smollm|smolvlm|starcoder|zephyr|huggingface", ""),
-	}
 	brandEngineIconRules = []brandIconRule{
 		bRule("polystrata-color.svg", false, "polystrata", ""), bRule("vllm-color.svg", false, "vllm", ""),
 		bRule("splash.svg", false, "splash", ""),
@@ -161,25 +146,6 @@ var (
 	}
 )
 
-func resolveBrandModelIcon(modelName string) (*ui.SVG, bool) {
-	lower := strings.ToLower(strings.TrimSpace(modelName))
-	if svg, mono, ok := matchBrandRules(lower, brandModelIconRules); ok {
-		return svg, mono
-	}
-	if hasAnySubstring(strings.ReplaceAll(lower, "ollama", ""), "llama", "codellama", "vicuna") {
-		return svgBrandMeta.get(), false
-	}
-	return remixicon.Cpu(), true
-}
-func renderBrandModelIcon(modelName string, size float32) {
-	svg, mono := resolveBrandModelIcon(modelName)
-	sz := style.Of(style.Width(size), style.Height(size), noShrink, style.TextColor(func() style.Color { return design.TokensOf().Color.FgPrimary }))
-	if mono {
-		ui.Icon(svg).Style(sz)
-	} else {
-		ui.Image(svg).Style(sz)
-	}
-}
 func renderBrandEngineIcon(engineName string, size float32, tint style.Color) {
 	c, lower := ui.Current(), strings.ToLower(strings.TrimSpace(engineName))
 	if !strings.Contains(lower, "polystrata") && strings.Contains(lower, "strata") {
@@ -281,9 +247,6 @@ func brandIconTileBg() style.Color {
 func brandIconBox(size, _ float32, render func()) {
 	centeredSlot(size, size, render)
 }
-func modelIconBox(modelName string, size, radius float32) {
-	brandIconBox(size, radius, func() { renderBrandModelIcon(modelName, size*0.72) })
-}
 func engineIconBox(name string, size, radius float32) {
 	brandIconBox(size, radius, func() { renderBrandEngineIcon(name, size*0.72, design.TokensOf().Color.FgPrimary) })
 }
@@ -300,19 +263,6 @@ func engineBadge(label, hint string, kind design.StateKind, weight int) ui.Eleme
 		})).Label(label)
 	tooltipOnParentIfTruncated(pill, txtEl, label, ui.Untrack(c.Theme).Rem(.86), weight)
 	return pill
-}
-func (s *viewState) modelIconHint(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
-		return ""
-	}
-	base := displayName(trimmed)
-	for _, m := range s.activeRegistry().Models {
-		if m.Name == trimmed || modelLabel(m) == trimmed || (base != "" && m.Name == base) {
-			return trimmed + " " + m.Name + " " + displayName(m.Path) + " " + m.Architecture
-		}
-	}
-	return trimmed
 }
 func (s *viewState) engineIconHint(name string) string {
 	trimmed := strings.TrimSpace(name)

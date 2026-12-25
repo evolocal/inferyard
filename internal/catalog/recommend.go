@@ -258,7 +258,7 @@ func RecommendCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, hw Har
 		}
 		snap.Families = append(snap.Families, RecommendedModel{
 			baseGroup: resolveBaseModelGroup(fam.ID, allIDs),
-			ID:        fam.ID, Title: fam.Title, Publisher: fam.Publisher, Architecture: fam.Architecture,
+			ID:        fam.ID, Title: fam.Title, Publisher: fam.Publisher, BaseModel: fam.BaseModel, Architecture: fam.Architecture,
 			Params: fam.Params, License: fam.License, MaxContext: fam.MaxContext,
 			Intents: copyStringsOrEmpty(fam.Intents), Capabilities: copyStringsOrEmpty(fam.Capabilities),
 			FeaturedRank: fam.FeaturedRank, Summary: fam.Summary, Variants: variants,
