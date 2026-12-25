@@ -70,9 +70,7 @@ final class ReleaseUITests: StudioUITestCase {
     }
 
     private func openAndCloseEngineStatus() {
-        let engineStatus = app.buttons.matching(
-            NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "引擎 · ", "引擎 · ")
-        ).firstMatch
+        let engineStatus = buttonMatching("引擎 · 已停止")
         waitForHittableStable(engineStatus, description: "Engine status button is enabled", requireEnabled: true, reveal: false, timeout: 10)
         engineStatus.click()
         expectText("模型引擎", timeout: 10)

@@ -137,18 +137,8 @@ final class EnginesRealUITests: StudioUITestCase {
             let unlinkLabel = "移除引擎关联 · \(engineName)"
             if buttonMatching(moreLabel).exists {
                 click(moreLabel, timeout: 15)
-                if clickOptionalPopoverMenuItem(unlinkLabel, timeout: 5.0) {
-                    wait("Pre-upgrade PolyStrata installation is unlinked", timeout: 15) {
-                        !self.buttonMatching(moreLabel).exists
-                    }
-                } else {
-                    sendKey(app, .escape)
-                }
-            } else if buttonMatching(unlinkLabel).exists {
-                click(unlinkLabel, timeout: 15)
-                wait("Pre-upgrade PolyStrata installation is unlinked", timeout: 15) {
-                    !self.buttonMatching(unlinkLabel).exists
-                }
+                clickPopoverMenuItem(unlinkLabel, timeout: 10)
+                expectText("已移除引擎注册", timeout: 15)
             }
         }
     }
