@@ -87,7 +87,7 @@
   "agent_bench.select.agent_driver": "编码 Agent",
   "agent_bench.select.context_tier": "上下文档位",
   "agent_bench.select.spec_summary": "多模块仓库排障 · {range} 真实多轮爬坡 · 5 项确定性核验",
-  "agent_bench.select.tier_200k_default": "200K（默认甜点）",
+  "agent_bench.select.tier_200k_default": "200K（默认）",
   "agent_bench.stage.calibrating": "校准",
   "agent_bench.stage.cancelled": "已取消",
   "agent_bench.stage.cancelling": "取消中",

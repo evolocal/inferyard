@@ -39,7 +39,7 @@ extension FullSurfaceUITests {
 
         selectTab("Agent 交互", timeout: 15)
         chooseMenuOption(menuLabel: "测评模型", exactItem: Self.longCtxModelOption, timeout: 20)
-        for tier in ["128K", "200K（默认甜点）", "256K"] {
+        for tier in ["128K", "200K（默认）", "256K"] {
             _ = selectSegment(tier, reveal: true, timeout: 10)
         }
 
