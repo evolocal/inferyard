@@ -387,6 +387,11 @@ func scDrawBrandIcon(p *ui.Painter, r ui.Rect, sz float32, hint string, mono s.C
 		pick(m, func() { p.Icon(svg, dst, mono) }, func() { p.Image(svg, dst, ui.Contain) })()
 		return
 	}
+	if bmp, ok := resolveBrandOrgAvatar(hint); ok {
+		dst := scRect(r.X+(r.W-sz)/2, r.Y+(r.H-sz)/2, sz, sz)
+		p.Clip(dst, max(float32(3), sz*0.22), func() { p.Image(bmp, dst, ui.Cover) })
+		return
+	}
 	if label := orgMonogram(hint); label != "" {
 		scPaintText(p, r.X+r.W/2, r.Y+r.H/2, 0.5, 0.5, label, scFont(max(float32(8), float32(math.Round(float64(sz*0.56)))), 700, mono, false))
 	}

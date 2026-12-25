@@ -24,8 +24,43 @@ import (
 
 // --- Brand SVGs & Icon Boxes ---
 
-//go:embed brand_icons/*.svg
+//go:embed brand_icons/*.svg brand_icons/org_avatars/*.png brand_icons/org_avatars/manifest.json
 var brandIconsFS embed.FS
+
+type lazyBrandBitmap struct {
+	file   string
+	once   sync.Once
+	loaded atomic.Bool
+	bmp    *ui.Bitmap
+}
+
+func (l *lazyBrandBitmap) get() *ui.Bitmap {
+	if l == nil {
+		return nil
+	}
+	l.once.Do(func() {
+		b, err := brandIconsFS.ReadFile("brand_icons/org_avatars/" + l.file)
+		if err != nil {
+			return
+		}
+		if bmp, err := ui.DecodeBitmap(b); err == nil {
+			l.bmp = bmp
+		}
+		l.loaded.Store(true)
+	})
+	return l.bmp
+}
+
+var brandBitmapIndex = map[string]*lazyBrandBitmap{}
+
+func brandBitmap(file string) *lazyBrandBitmap {
+	if e, ok := brandBitmapIndex[file]; ok {
+		return e
+	}
+	e := &lazyBrandBitmap{file: file}
+	brandBitmapIndex[file] = e
+	return e
+}
 
 type lazyBrandSVG struct {
 	file   string

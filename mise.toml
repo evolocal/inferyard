@@ -132,6 +132,10 @@ run = "go run ./cmd/inferyard bundles verify"
 description = "Verify root models/ catalog schema, pinned revisions, and evidence refs"
 run = "go run ./cmd/inferyard catalog verify"
 
+[tasks."sync:org-avatars"]
+description = "Sync missing catalog publisher org avatars from Hugging Face / ModelScope"
+run = "python tools/sync_org_avatars.py"
+
 [tasks."check:engines"]
 description = "Verify root engines/verified.json schema, references, and Tier 2 asset integrity"
 run = "go run ./cmd/inferyard engine verify-catalog --file engines/verified.json"
