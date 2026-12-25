@@ -234,6 +234,28 @@ final class FullSurfaceUITests: StudioUITestCase {
                     || self.anyTextContains("尚未启动模型")
                     || self.anyTextContains("本地网关")
             }
+            waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+            keepScreenshot("2b-Clients-Page")
+
+            if clickOptionalButton("详情 · Codex", timeout: 5) || clickOptionalButton("Codex", timeout: 5) {
+                expectText("客户端详情", timeout: 10)
+                waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+                let drawerClose = buttonMatching("关闭").exists ? buttonMatching("关闭") : buttonMatching("完成")
+                if drawerClose.exists { waitForElementFrameToSettle(drawerClose, timeout: 1.5) }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+                keepScreenshot("2c-Clients-Detail")
+
+                if app.disclosureTriangles["高级"].exists || buttonMatching("高级").exists || textExists("高级") {
+                    toggleDisclosure("高级", timeout: 8)
+                    _ = poll(timeout: 3.0) { self.anyTextContains("本地网关地址") || self.anyTextContains("配置文件") }
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+                    keepScreenshot("2d-Clients-Detail-Advanced")
+                }
+                let closeLabel = buttonMatching("完成").exists ? "完成" : "关闭"
+                closeDrawer(closeLabel: closeLabel, markerText: "客户端详情")
+            }
+
             navigateSidebar("服务", workspace: "推理工作区")
         }
     }

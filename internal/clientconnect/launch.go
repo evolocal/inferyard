@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -54,7 +53,7 @@ func (c *DeclarativeConnector) PrepareLaunch(_ context.Context, gw GatewayInfo, 
 	}
 	lookPath := c.deps.lookPath
 	if lookPath == nil {
-		lookPath = exec.LookPath
+		lookPath = resolveClientBinary
 	}
 	binPath, err := lookPath(c.spec.Detect.Binary)
 	if err != nil || strings.TrimSpace(binPath) == "" {

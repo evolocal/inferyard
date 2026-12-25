@@ -50,6 +50,8 @@
   "services.clients.row.copy_command": "复制",
   "services.clients.row.download": "下载",
   "services.clients.row.launch": "启动",
+  "services.clients.row.launch_auto_tip": "自动写入配置并启动 {client}",
+  "services.clients.row.need_model_tip": "请先启动一个模型，再一键启动客户端",
   "services.clients.row.open": "打开",
   "services.clients.row.open_plugin": "打开插件",
   "services.clients.row.update": "更新",

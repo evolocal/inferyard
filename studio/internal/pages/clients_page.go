@@ -25,8 +25,19 @@ func hasLocalizedMessage(key string) bool {
 
 func formatClientVersion(clientID, raw string) string {
 	v := trim(raw)
+	if v == "" {
+		return ""
+	}
+	// Strip leading binary/product token (e.g. "codex-cli 0.180.0", "dimcode 0.1.0-alpha.40")
+	// when followed by a semantic version token.
+	if parts := strings.Fields(v); len(parts) >= 2 {
+		next := strings.TrimPrefix(strings.TrimPrefix(parts[1], "v"), "V")
+		if len(next) > 0 && next[0] >= '0' && next[0] <= '9' {
+			return strings.Join(parts[1:], " ")
+		}
+	}
 	id := clientconnect.NormalizeID(clientID)
-	if v == "" || id == "" {
+	if id == "" {
 		return v
 	}
 	lower := strings.ToLower(v)
@@ -162,9 +173,9 @@ func (s *viewState) clientsPageView() {
 
 	if len(installed) > 0 {
 		groupedSection(tr("services.clients.section.installed"), nil, func() {
-			ui.Column().Key("clients-installed-list").Style(svcFill0, sy.Gap(0)).Children(func() {
+			ui.Column().Key("clients-installed-list").Style(svcFill0, sy.Gap(g.Atomic)).Children(func() {
 				for i, item := range installed {
-					if i > 0 {
+					if i > 0 && !s.isClientRowSelected(installed[i-1].ClientID) && !s.isClientRowSelected(item.ClientID) {
 						cardDivider()
 					}
 					s.renderInstalledClientRow(item, gw)
@@ -175,9 +186,9 @@ func (s *viewState) clientsPageView() {
 
 	if len(available) > 0 {
 		groupedSection(tr("services.clients.section.available"), nil, func() {
-			ui.Column().Key("clients-available-list").Style(svcFill0, sy.Gap(0)).Children(func() {
+			ui.Column().Key("clients-available-list").Style(svcFill0, sy.Gap(g.Atomic)).Children(func() {
 				for i, item := range available {
-					if i > 0 {
+					if i > 0 && !s.isClientRowSelected(available[i-1].ClientID) && !s.isClientRowSelected(item.ClientID) {
 						cardDivider()
 					}
 					s.renderAvailableClientRow(item)
@@ -220,11 +231,6 @@ func (s *viewState) renderClientsModelGatewayBar(gw core.GatewayStatus) {
 			}
 			colorDot(8, c.FgTertiary)
 			ui.Text(tr("services.clients.model.none_running")).Key("clients-no-model-label").Style(sy.FontSize(ty.Body), sy.TextColor(c.FgSecondary), svc1L)
-			canOpen, tipKey := s.activeLauncherStatus()
-			design.WithDisabledTooltip(pick(tipKey != "", tr(tipKey), ""), func() ui.Element {
-				return leadingIconButton(design.ButtonOutline, remixicon.Plus, tr("common.action.start_model")).
-					Key("clients-bar-start-model").Disabled(!canOpen || s.busy)
-			}).OnClick(s.act(s.openServiceParamsDrawerForNew))
 		})
 
 		// Right: compact local gateway status badge + copy URL icon.
@@ -249,6 +255,10 @@ func (s *viewState) renderClientsModelGatewayBar(gw core.GatewayStatus) {
 	})
 }
 
+func (s *viewState) isClientRowSelected(clientID string) bool {
+	return s.clients.detailOpen && sameClientID(s.clients.detailID, clientID)
+}
+
 func (s *viewState) renderInstalledClientRow(cs core.ClientStatus, gw core.GatewayStatus) {
 	t := design.TokensOf()
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
@@ -259,19 +269,21 @@ func (s *viewState) renderInstalledClientRow(cs core.ClientStatus, gw core.Gatew
 	badgeText := tr(clientPhaseBadgeKey(cs, routes))
 	kind := clientStateKind(cs, routes)
 	hasErr := trim(s.clients.actionErr) != "" && sameClientID(s.clients.actionErrID, cs.ClientID)
+	selected := s.isClientRowSelected(cs.ClientID)
 
 	ui.Row().Key("client-row-"+cs.ClientID).Style(
-		svcFill0, sy.Align(sy.Center), sy.Gap(g.Group), sy.Padding(in.NestedY, 0),
+		svcFill0, sy.Align(sy.Center), sy.Gap(g.Group),
+		sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control),
+		pick(selected, sy.Background(c.SurfaceHover), sy.Background(sy.Transparent)),
 	).Children(func() {
 		// Left clickable area opens client detail drawer.
 		rowBtn := ui.ButtonBase().Key("client-row-open-"+cs.ClientID).
-			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).Label(name).
+			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).AccessSelected(selected).Label(name).
 			Style(
 				svcGrow0, sy.Align(sy.Center), sy.Gap(g.Group),
-				sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Control),
+				sy.Padding(in.ControlY, in.ControlY), sy.Radius(t.Radius.SM),
 				sy.Background(sy.Transparent),
-				sy.Hover(sy.Background(c.SurfaceHover)),
-				sy.Pressed(sy.Background(c.SurfacePressed)),
+				styleIf(!selected, sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed))),
 				design.ButtonTransition(false),
 			).OnClick(s.act(func() { s.openClientDetail(cs.ClientID) }))
 		guardElementPress(rowBtn)
@@ -303,6 +315,8 @@ func (s *viewState) renderInstalledClientRow(cs core.ClientStatus, gw core.Gatew
 	})
 }
 
+const clientRowActionMinW = float32(76)
+
 func (s *viewState) renderClientRowAction(cs core.ClientStatus, gw core.GatewayStatus) {
 	cl := &s.clients
 	routes := gw.Routes
@@ -316,21 +330,17 @@ func (s *viewState) renderClientRowAction(cs core.ClientStatus, gw core.GatewayS
 		switch phase {
 		case magpieConnect:
 			clientActionBtn(design.ButtonSecondary, magpieBrandIcon, tr("services.clients.row.connect"), tr("services.magpie.action.connect"), false).
-				Key("client-row-action-" + cs.ClientID).OnClick(func() { s.launchClientFromUI(cs) })
+				Key("client-row-action-" + cs.ClientID).Style(sy.MinWidth(clientRowActionMinW)).OnClick(func() { s.launchClientFromUI(cs) })
 		case magpieUpdate:
 			clientActionBtn(design.ButtonSecondary, magpieBrandIcon, tr("services.clients.row.update"), tr("services.magpie.action.update"), false).
-				Key("client-row-action-" + cs.ClientID).OnClick(func() { s.launchClientFromUI(cs) })
+				Key("client-row-action-" + cs.ClientID).Style(sy.MinWidth(clientRowActionMinW)).OnClick(func() { s.launchClientFromUI(cs) })
 		case magpiePluginDisabled, magpiePluginSignIn:
 			clientActionBtn(design.ButtonSecondary, remixicon.ExternalLink, tr("services.clients.row.open_plugin"), tr("services.magpie.action.open_plugin"), false).
-				Key("client-row-action-" + cs.ClientID).OnClick(func() { s.launchClientFromUI(cs) })
-		case magpieNoModel:
-			canOpen, _ := s.activeLauncherStatus()
-			clientActionBtn(design.ButtonOutline, remixicon.Plus, tr("common.action.start_model"), tr("common.action.start_model")+" · "+name, false).
-				Key("client-row-action-" + cs.ClientID).Disabled(!canOpen || s.busy).OnClick(s.act(s.openServiceParamsDrawerForNew))
-		case magpieReady, magpiePluginReady, magpieNotRunning, magpieDisabled, magpiePluginStale:
+				Key("client-row-action-" + cs.ClientID).Style(sy.MinWidth(clientRowActionMinW)).OnClick(func() { s.launchClientFromUI(cs) })
+		case magpieNoModel, magpieReady, magpiePluginReady, magpieNotRunning, magpieDisabled, magpiePluginStale:
 			if cs.CanLaunch || len(mst.LaunchCommand) > 0 || len(cs.PrimaryAction.LaunchCommand) > 0 {
 				clientActionBtn(design.ButtonSecondary, remixicon.ExternalLink, tr("services.clients.row.open"), tr("services.magpie.action.open"), launching).
-					Key("client-row-action-" + cs.ClientID).Disabled(busy || cl.detecting).OnClick(s.act(func() { s.launchClientFromUI(cs) }))
+					Key("client-row-action-" + cs.ClientID).Style(sy.MinWidth(clientRowActionMinW)).Disabled(busy || cl.detecting).OnClick(s.act(func() { s.launchClientFromUI(cs) }))
 			}
 		}
 		return
@@ -341,21 +351,28 @@ func (s *viewState) renderClientRowAction(cs core.ClientStatus, gw core.GatewayS
 	}
 
 	if len(routes) > 0 && cs.CanLaunch {
-		clientActionBtn(design.ButtonSecondary, remixicon.Play, tr("services.clients.row.launch"), trf("services.clients.action.launch", "client", name), launching).
-			Key("client-row-action-" + cs.ClientID).Disabled(busy || cl.detecting).OnClick(s.act(func() { s.launchClientFromUI(cs) }))
-		return
-	}
-
-	if len(routes) == 0 && !cs.Configured && cs.CanConfigure {
-		clientActionBtn(design.ButtonSecondary, nil, tr("services.clients.row.configure"), trf("services.clients.action.configure", "client", name), applying).
-			Key("client-row-action-" + cs.ClientID).Disabled(busy || cl.detecting).OnClick(s.act(func() { s.configureClientFromUI(cs) }))
+		btn := clientActionBtn(design.ButtonSecondary, remixicon.Play, tr("services.clients.row.launch"), trf("services.clients.action.launch", "client", name), launching).
+			Key("client-row-action-" + cs.ClientID).Style(sy.MinWidth(clientRowActionMinW)).Disabled(busy || cl.detecting).OnClick(s.act(func() { s.launchClientFromUI(cs) }))
+		if !cs.Configured || cs.Phase == clientconnect.PhaseNeedsUpdate {
+			design.Tooltip(btn, trf("services.clients.row.launch_auto_tip", "client", name))
+		}
 		return
 	}
 
 	if len(routes) == 0 {
-		canOpen, _ := s.activeLauncherStatus()
-		clientActionBtn(design.ButtonOutline, remixicon.Plus, tr("common.action.start_model"), tr("common.action.start_model")+" · "+name, false).
-			Key("client-row-action-" + cs.ClientID).Disabled(!canOpen || s.busy).OnClick(s.act(s.openServiceParamsDrawerForNew))
+		if cs.CanConfigure && (!cs.Configured || cs.Phase == clientconnect.PhaseNeedsUpdate) {
+			rowKey := pick(cs.Phase == clientconnect.PhaseNeedsUpdate, "services.clients.row.update", "services.clients.row.configure")
+			ariaKey := pick(cs.Phase == clientconnect.PhaseNeedsUpdate, "services.clients.action.update", "services.clients.action.configure")
+			clientActionBtn(design.ButtonSecondary, nil, tr(rowKey), trf(ariaKey, "client", name), applying).
+				Key("client-row-action-" + cs.ClientID).Style(sy.MinWidth(clientRowActionMinW)).Disabled(busy || cl.detecting).OnClick(s.act(func() { s.configureClientFromUI(cs) }))
+			return
+		}
+		if cs.CanLaunch {
+			design.WithDisabledTooltip(tr("services.clients.row.need_model_tip"), func() ui.Element {
+				return clientActionBtn(design.ButtonOutline, remixicon.Play, tr("services.clients.row.launch"), trf("services.clients.action.launch", "client", name), false).
+					Key("client-row-action-" + cs.ClientID).Style(sy.MinWidth(clientRowActionMinW)).Disabled(true)
+			})
+		}
 		return
 	}
 
@@ -364,12 +381,12 @@ func (s *viewState) renderClientRowAction(cs core.ClientStatus, gw core.GatewayS
 		rowKey := pick(cs.Phase == clientconnect.PhaseNeedsUpdate, "services.clients.row.update", "services.clients.row.configure")
 		ariaKey := pick(cs.Phase == clientconnect.PhaseNeedsUpdate, "services.clients.action.update", "services.clients.action.configure")
 		clientActionBtn(design.ButtonSecondary, nil, tr(rowKey), trf(ariaKey, "client", name), applying).
-			Key("client-row-action-" + cs.ClientID).Disabled(busy || cl.detecting).OnClick(s.act(func() { s.configureClientFromUI(cs) }))
+			Key("client-row-action-" + cs.ClientID).Style(sy.MinWidth(clientRowActionMinW)).Disabled(busy || cl.detecting).OnClick(s.act(func() { s.configureClientFromUI(cs) }))
 		return
 	}
 	if snip := cmp.Or(trim(cs.PrimaryAction.Snippet), trim(cs.CommandSnippet)); snip != "" {
 		clientActionBtn(design.ButtonOutline, remixicon.Copy, tr("services.clients.row.copy_command"), tr("services.clients.action.copy_command")+" · "+name, false).
-			Key("client-row-action-" + cs.ClientID).OnClick(s.svcCp(snip, "services.clients.toast.command_copied"))
+			Key("client-row-action-" + cs.ClientID).Style(sy.MinWidth(clientRowActionMinW)).OnClick(s.svcCp(snip, "services.clients.toast.command_copied"))
 	}
 }
 
@@ -379,18 +396,20 @@ func (s *viewState) renderAvailableClientRow(cs core.ClientStatus) {
 	name := clientDisplayName(cs)
 	desc := clientShortDesc(cs)
 	downloadURL := clientWebsiteURL(cs)
+	selected := s.isClientRowSelected(cs.ClientID)
 
 	ui.Row().Key("client-row-"+cs.ClientID).Style(
-		svcFill0, sy.Align(sy.Center), sy.Gap(g.Group), sy.Padding(in.NestedY, 0),
+		svcFill0, sy.Align(sy.Center), sy.Gap(g.Group),
+		sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control),
+		pick(selected, sy.Background(c.SurfaceHover), sy.Background(sy.Transparent)),
 	).Children(func() {
 		rowBtn := ui.ButtonBase().Key("client-row-open-"+cs.ClientID).
-			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).Label(name).
+			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).AccessSelected(selected).Label(name).
 			Style(
 				svcGrow0, sy.Align(sy.Center), sy.Gap(g.Group),
-				sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Control),
+				sy.Padding(in.ControlY, in.ControlY), sy.Radius(t.Radius.SM),
 				sy.Background(sy.Transparent),
-				sy.Hover(sy.Background(c.SurfaceHover)),
-				sy.Pressed(sy.Background(c.SurfacePressed)),
+				styleIf(!selected, sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed))),
 				design.ButtonTransition(false),
 			).OnClick(s.act(func() { s.openClientDetail(cs.ClientID) }))
 		guardElementPress(rowBtn)
@@ -412,6 +431,7 @@ func (s *viewState) renderAvailableClientRow(cs core.ClientStatus) {
 			if downloadURL != "" {
 				trailingIconButton(design.ButtonOutline, tr("services.clients.row.download"), remixicon.ArrowUpRight).
 					Key("client-row-download-" + cs.ClientID).
+					Style(sy.MinWidth(clientRowActionMinW)).
 					Label(trf("services.clients.action.download", "client", name)).
 					OnClick(func() { s.openClientURL(cs, downloadURL) })
 			}

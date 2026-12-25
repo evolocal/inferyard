@@ -50,6 +50,8 @@
   "services.clients.row.copy_command": "Copy",
   "services.clients.row.download": "Download",
   "services.clients.row.launch": "Launch",
+  "services.clients.row.launch_auto_tip": "Auto-configure and launch {client}",
+  "services.clients.row.need_model_tip": "Start a model first to launch this client",
   "services.clients.row.open": "Open",
   "services.clients.row.open_plugin": "Open Plugin",
   "services.clients.row.update": "Update",

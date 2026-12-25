@@ -334,6 +334,7 @@ func (s *viewState) renderClientAdvanced(cs core.ClientStatus, isMagpie bool) {
 				MinHeight: 110,
 				MaxHeight: 220,
 				Compact:   true,
+				Wrap:      true,
 			})
 		}
 	})

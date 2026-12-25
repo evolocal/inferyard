@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -170,7 +169,7 @@ type declarativeDeps struct {
 
 func defaultDeclarativeDeps() declarativeDeps {
 	return declarativeDeps{
-		lookPath:     exec.LookPath,
+		lookPath:     resolveClientBinary,
 		userHomeDir:  os.UserHomeDir,
 		getenv:       os.Getenv,
 		readFile:     os.ReadFile,
@@ -178,36 +177,6 @@ func defaultDeclarativeDeps() declarativeDeps {
 		removeFile:   os.Remove,
 		probeVersion: defaultProbeVersion,
 	}
-}
-
-func defaultProbeVersion(ctx context.Context, binPath string, args []string) string {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if len(args) == 0 {
-		args = []string{"--version"}
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, versionProbeTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(probeCtx, binPath, args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	_ = cmd.Run()
-	raw := strings.TrimSpace(stdout.String())
-	if raw == "" {
-		raw = strings.TrimSpace(stderr.String())
-	}
-	for _, line := range strings.Split(raw, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" {
-			if len(trimmed) > 64 {
-				return trimmed[:64]
-			}
-			return trimmed
-		}
-	}
-	return ""
 }
 
 // DeclarativeConnector implements Connector from a validated ClientSpec.

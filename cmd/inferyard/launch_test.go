@@ -403,9 +403,26 @@ func TestLaunchErrorHandling(t *testing.T) {
 
 	t.Run("missing_binary", func(t *testing.T) {
 		srv := newMockStudioGateway(t, []string{"qwen3-8b"}, "current")
+		missingConn, err := clientconnect.NewDeclarativeConnector(&clientconnect.ClientSpec{
+			SchemaVersion: clientconnect.ClientSpecSchemaVersion,
+			ID:            "missing-cli",
+			DisplayName:   "Missing CLI",
+			WireAPI:       clientconnect.WireAPIChatCompletions,
+			Detect:        clientconnect.ClientDetectSpec{Binary: "inferyard-definitely-missing-cli-xyz"},
+			Launch:        &clientconnect.ClientLaunchSpec{Interactive: true},
+		}, false)
+		noErr(t, err)
 		var outBuf, errBuf bytes.Buffer
-		code := runLaunchWithDeps(context.Background(), []string{"codex", "--yes", "--gateway", srv.URL, "--json"}, launchDeps{
-			stdout: &outBuf, stderr: &errBuf, discoverServices: offlineDiscoverStub,
+		code := runLaunchWithDeps(context.Background(), []string{"missing-cli", "--yes", "--gateway", srv.URL, "--json"}, launchDeps{
+			stdout:           &outBuf,
+			stderr:           &errBuf,
+			discoverServices: offlineDiscoverStub,
+			lookupConnector: func(id string) (clientconnect.Connector, bool) {
+				if id == "missing-cli" {
+					return missingConn, true
+				}
+				return nil, false
+			},
 		})
 		env := decodeJSONEnv(t, outBuf.String())
 		want(t, code == exitBlocked && env["details"].(M)["reason"] == "binary_not_found" && strings.Contains(errBuf.String(), "not found on PATH"),
