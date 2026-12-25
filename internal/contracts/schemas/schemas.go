@@ -21,9 +21,9 @@ const Draft202012SchemaURI = "https://json-schema.org/draft/2020-12/schema"
 
 // ExportedSchemas lists the external JSON Schema contracts in canonical sorted order.
 var ExportedSchemas = []string{
+	"agent_interaction_result",
 	"bundle",
 	"config_input",
-	"context_speed_result",
 	"engine_check",
 	"engine_verified",
 	"manifest",

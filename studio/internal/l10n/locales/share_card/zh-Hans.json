@@ -52,7 +52,7 @@
   "share_card.kpi.completed_sub": "完成 {done}/{total}",
   "share_card.section.categories": "分项得分",
   "share_card.section.categories_max": "每类满分 {max}",
-  "share_card.section.speed_samples": "逐次采样{metric}（tok/s）",
+  "share_card.section.decode_curve": "上下文深度{metric}（tok/s）",
   "share_card.axis.score": "↑ 得分（%）",
   "share_card.axis.speed": "{metric}（tok/s）→",
   "share_card.category.instruction": "指令遵循",

@@ -42,12 +42,13 @@ func (*splashDriver) Meta() Metadata {
 
 func (*splashDriver) Capabilities() Capabilities {
 	return Capabilities{
-		DirectoryModel:          false,
-		RequiresRuntimeConfig:   false,
-		SupportsLiveQueue:       true,
-		SupportsContextSpeed:    true,
-		UsesLocalContextSpeed:   true,
-		SupportsExtraArgs:       true,
+		DirectoryModel:             false,
+		RequiresRuntimeConfig:      false,
+		SupportsLiveQueue:          true,
+		SupportsAgentBench:         true,
+		SupportsNativeResponsesAPI: true,
+		ReportsCachedTokens:        true,
+		SupportsExtraArgs:          true,
 		SupportsFormalExtraArgs: true,
 		SupportsFormalBenchmark: true,
 		SupportsParamTuning:     true,

@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/agentbench"
 	"inferyard/internal/catalog"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/core"
@@ -165,12 +166,15 @@ func TestReportsTabsFiltersCompareAndLeaderboardHeadless(t *testing.T) {
 		for _, tc := range []struct {
 			lbl, want string
 			tab       int
-		}{{tr("common.context_speed"), tr("reports.speed.empty_description"), reportsTabSpeed}, {tr("sweep.tab"), "Beta-Sweep-Q4.gguf", reportsTabSweeps}, {tr("reports.tab.reports"), "Alpha-Solo-Q4.gguf", reportsTabList}} {
+		}{{tr("common.agent_interaction"), tr("reports.agent_bench.empty_title"), reportsTabAgentBench}, {tr("sweep.tab"), "Beta-Sweep-Q4.gguf", reportsTabSweeps}, {tr("reports.tab.reports"), "Alpha-Solo-Q4.gguf", reportsTabList}} {
 			info := requireRole(t, tt, ui.RoleTab, tc.lbl)
 			tt.ClickAt(info.Bounds.Center())
 			settleFrames(tt)
 			t3Assert(t, s.reportsTab == tc.tab, "after %s", tc.lbl)
 			requireTexts(t, tt, tc.want)
+			if tc.tab == reportsTabAgentBench {
+				requireTexts(t, tt, tr("reports.agent_bench.empty_description"), tr("agent_bench.action.new"))
+			}
 		}
 		for _, tc := range [][4]string{{tr("reports.list.filter.standalone"), "standalone", "Alpha-Solo-Q4.gguf", "Beta-Sweep-Q4.gguf"}, {tr("sweep.history.badge"), "sweep", "Beta-Sweep-Q4.gguf", "Alpha-Solo-Q4.gguf"}, {tr("dashboard.history.filter.all"), "", "Gamma-Remote-Q8.gguf", ""}} {
 			t3ClickCheck(t, tt, tc[0], func() bool { return s.reportsUI.sourceFilter == tc[1] })
@@ -231,6 +235,13 @@ func TestReportsTabsFiltersCompareAndLeaderboardHeadless(t *testing.T) {
 		settleFrames(tt)
 		t3Assert(t, !s.nodes.comparePickerOpen && s.nodes.compareOpen && gotL == remRef && gotR == "local-solo", "compare: %q/%q", gotL, gotR)
 		requireTexts(t, tt, "48.5 tok/s", "31.2 tok/s", "Gamma-Remote-Q8.gguf", "Alpha-Solo-Q4.gguf")
+
+		// Empty Agent Interaction tab CTA opens Benchmark flow directly on Agent Interaction tab.
+		s.nodes.compareOpen, s.reportsTab = false, reportsTabAgentBench
+		t3Notify(s, tt)
+		t3ClickCheck(t, tt, tr("agent_bench.action.new"), func() bool {
+			return s.selected == "benchmarks" && s.benchFlowOpen && s.agentBench != nil && s.agentBench.selected
+		})
 	})
 
 	t.Run("leaderboard_filters_sort_secondary_and_reset", func(t *testing.T) {
@@ -576,6 +587,20 @@ func TestShareCardRenderingDialogAndInteractionsHeadless(t *testing.T) {
 		allText := strings.Join([]string{cspec.Title, cspec.Subtitle, cspec.Hardware, cspec.SuggestedFilename, cspec.Entries[0].Name, cspec.Entries[0].Subtitle, cspec.Entries[1].Name, cspec.Entries[1].Subtitle}, " ")
 		t3Assert(t, !slices.ContainsFunc([]string{"secret-host", "alice", "bob", "/Users/", `C:\Users`}, func(b string) bool { return strings.Contains(allText, b) }), "compare leaked: %q", allText)
 		t3Assert(t, cspec.Hardware == "" && cspec.Entries[0].Name != cspec.Entries[1].Name && len(cspec.Entries[0].Categories) == 1 && cspec.Entries[0].Categories[0].Passed == 1 && cspec.Entries[0].Categories[0].Total == 2 && len(cspec.Entries[1].Categories) == 1 && cspec.Entries[1].Categories[0].Passed == 1 && cspec.Entries[1].Categories[0].Total == 2, "compare entries = %+v", cspec.Entries)
+
+		abSpec := buildAgentBenchShareCard(l10n.LanguageZhHans, &agentTask{
+			model: "Qwen4-35B.gguf", engine: "unknown", selectionEngine: "llama-cpp", agentID: "dima", context: 204800, startedAt: "2026-12-25T01:00:00Z",
+			result: &agentRes{
+				Metrics: &agentbench.CommunityAgentMetrics{
+					ColdPrefillTPS: ptr(1200.0), ColdTTFTS: ptr(32.5), WarmTTFTP50MS: ptr(210.0), CacheHitRate: ptr(0.92), DecodeTPSMedian: ptr(49.9),
+					DecodeCurve: []agentbench.DecodeCurvePoint{{Bucket: "128k", DecodeTPSMedian: ptr(51.2)}, {Bucket: "160k", DecodeTPSMedian: ptr(49.9)}},
+				},
+				Verification: &agentbench.VerificationResult{PassedCount: 5, TotalCount: 5},
+			},
+		}, "Apple M4 Max 64GB")
+		t3Assert(t, abSpec.BundleLabel == l10n.T(l10n.LanguageZhHans, "common.agent_interaction") && strings.Contains(abSpec.Subtitle, "llama.cpp") && !strings.Contains(abSpec.Subtitle, "unknown") && len(abSpec.Entries) == 1 && len(abSpec.Entries[0].DecodeCurve) == 2 && abSpec.Entries[0].DecodeCurve[0].Label == "128K" && abSpec.Entries[0].DecodeCurve[1].Label == "160K", "agent share card spec = %+v", abSpec)
+		abPNG, _, abErr := renderShareCardPNG(abSpec, opts)
+		t3Assert(t, abErr == nil && len(abPNG) > 0, "render agent share card: %v", abErr)
 	})
 	t.Run("dialog_controls_export_two_step_esc_and_stale_retry", func(t *testing.T) {
 		sink, s := &t3ShareCardSink{}, readyState("reports")

@@ -154,7 +154,7 @@ func (s *matrixStateStore) loadState(ctx context.Context) (*matrixState, bool, e
 		if rec == nil {
 			rec = obj
 		}
-		normalizeContextSpeedTrialFields(rec)
+		normalizeAgentBenchTrialFields(rec)
 		st.Trials[tr.TrialID] = rec
 		if cqMap := asMap(obj["case_qualities"]); len(cqMap) > 0 {
 			qual := make(map[string]string, len(cqMap))
@@ -316,7 +316,7 @@ func readLegacyStateFile(path string) (*matrixState, error) {
 	st := newMatrixState(asString(doc["started_at"]))
 	for k, v := range asMap(doc["trials"]) {
 		if m := asMap(v); m != nil {
-			normalizeContextSpeedTrialFields(m)
+			normalizeAgentBenchTrialFields(m)
 			st.Trials[k] = m
 		}
 	}
@@ -427,11 +427,11 @@ func nullableNonEmpty(s string) any {
 	return s
 }
 
-func normalizeContextSpeedTrialFields(m map[string]any) {
-	if !isContextSpeedSuite(asString(m["suite"])) {
+func normalizeAgentBenchTrialFields(m map[string]any) {
+	if !isAgentBenchSuite(asString(m["suite"])) {
 		return
 	}
-	for _, ck := range []string{"prefill_tokens_per_second", "prefill_time_seconds", "prompt_tokens", "valid_samples"} {
+	for _, ck := range []string{"prefill_tokens_per_second", "prefill_time_seconds", "prompt_tokens", "valid_samples", "agent_id", "scenario_id", "context_tier", "agent_metrics"} {
 		if _, exists := m[ck]; !exists {
 			m[ck] = nil
 		}
@@ -453,6 +453,15 @@ func buildTrialParams(plan map[string]any, trial Trial, suite string) map[string
 	}
 	if len(trial.ExtraArgs) > 0 {
 		params["extra_args"] = cloneStrings(trial.ExtraArgs)
+	}
+	if trial.AgentID != "" {
+		params["agent_id"] = trial.AgentID
+	}
+	if trial.ScenarioID != "" {
+		params["scenario_id"] = trial.ScenarioID
+	}
+	if trial.Repeats > 0 {
+		params["repeats"] = trial.Repeats
 	}
 	return params
 }
@@ -534,6 +543,6 @@ func initialTrialRecord(plan map[string]any, trial Trial) map[string]any {
 		"passed": nil, "total": nil, "decode_tokens_per_second": nil, "output_tokens_per_second": nil,
 		"speed_metric": nil, "below_speed_floor": nil, "peak_rss_bytes": nil, "run_path": nil,
 	}
-	normalizeContextSpeedTrialFields(rec)
+	normalizeAgentBenchTrialFields(rec)
 	return rec
 }

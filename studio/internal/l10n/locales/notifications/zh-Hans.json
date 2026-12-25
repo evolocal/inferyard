@@ -3,7 +3,7 @@
   "desktop.notif.report_created.body_id": "测评报告 {id} 已就绪，可打开 Studio 查看。",
   "desktop.notif.report_created.body": "测评报告已就绪，可打开 Studio 查看。",
   "desktop.notif.run.name_default": "测评任务",
-  "desktop.notif.run.name_context_speed": "长上下文速度",
+  "desktop.notif.run.name_agent_bench": "Agent 交互",
   "desktop.notif.run.name_bundle": "测评题集 {bundle}",
   "desktop.notif.run.done.title": "{name}已完成",
   "desktop.notif.run.done.body": "结果已保存，可打开 Studio 查看详情或报告。",

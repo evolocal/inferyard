@@ -29,11 +29,11 @@ DISABLE_UPDATE_URL = "http://127.0.0.1:1/disabled"
 
 # Exact top-level i18n key namespaces from studio/internal/l10n/locales/*/*.json.
 I18N_KEY_PREFIXES: frozenset[str] = frozenset({
-    "app", "benchmarks", "browse", "chart", "chat", "common", "community",
-    "core", "dashboard", "desktop", "detail", "dev", "device", "downloads",
-    "engine", "engines", "env", "err", "feedback", "library", "models",
-    "nav", "nodes", "notif", "onboarding", "overview", "reports", "services",
-    "settings", "share_card", "shell", "sidebar", "speed", "sweep", "tray",
+    "agent_bench", "app", "benchmarks", "browse", "chart", "chat", "common",
+    "community", "core", "dashboard", "desktop", "detail", "dev", "device",
+    "downloads", "engine", "engines", "env", "err", "feedback", "library",
+    "models", "nav", "nodes", "notif", "onboarding", "overview", "reports",
+    "services", "settings", "share_card", "shell", "sidebar", "sweep", "tray",
     "update", "workspace",
 })
 

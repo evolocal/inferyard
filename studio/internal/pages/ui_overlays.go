@@ -300,7 +300,7 @@ func (s *viewState) destructiveTargetValid(req destructiveRequest) bool {
 	idle := !s.busy && !s.newTaskPending && s.running() == nil
 	switch destructiveKind(req.kind) {
 	case destructiveCancelRun:
-		return s.taskStillRunning(req.id) || (s.speed != nil && s.speed.current != nil && s.speed.current.id == req.id && s.speed.current.active())
+		return s.taskStillRunning(req.id) || (s.agentBench != nil && s.agentBench.current != nil && s.agentBench.current.id == req.id && s.agentBench.current.active())
 	case destructiveStopEngine:
 		return (s.engineState.State == "starting" || s.engineState.State == "running") && idle && req.pid == s.engineState.Pid && req.startTicks == s.engineState.StartTicks
 	case destructiveStopService:
@@ -388,7 +388,7 @@ var knownErrorKeyAliases = map[string]string{
 	"engine_working_directory_invalid": "err.engine_isolation_invalid", "install_failed": "core.install.err.auto_install_failed", "insufficient_disk_space": "err.polystrata.disk_insufficient",
 	"invalid_model_source": "err.invalid_request", "local_engine_chat_template_unavailable": "err.chat_template_unavailable", "local_engine_installation_ineligible": "err.local.installation_invalid",
 	"local_engine_installation_rejected": "err.local.installation_invalid", "local_engine_installation_unreadable": "err.local.installation_invalid", "local_engine_polystrata_engine_missing": "err.polystrata.runtime_invalid",
-	"local_engine_requires_explicit_candidate": "err.local.context_speed_unsupported", "native_dirty_requires_bound_recovery": "err.dirty_service_recovery_required", "node_offline": "core.err.node_offline",
+	"local_engine_requires_explicit_candidate": "err.local.explicit_candidate_required", "native_dirty_requires_bound_recovery": "err.dirty_service_recovery_required", "node_offline": "core.err.node_offline",
 	"node_platform_unknown": "core.err.node_platform_unknown", "not_resumable": "common.conflict.not_resumable", "output_exists": "common.conflict.output_exists",
 	"output_name_exhausted": "core.err.output_name_exhausted", "polystrata_config_required": "err.polystrata.config_missing", "polystrata_credentialed_env_url": "err.polystrata.plaintext_credential_rejected",
 	"polystrata_gguf_architecture_unsupported": "err.polystrata.model_unsupported", "preflight_missing": "err.blocked", "previous_local_process_still_alive": "err.old_service_still_alive",
@@ -515,7 +515,7 @@ func resolveErrorBannerCopy(e *core.ApiError) (string, []string) {
 	emitIf(strings.TrimSpace(stringDetail(e.Details, "detail")) == "" && detailText != "", func() { extraLines = append(extraLines, detailText) })
 	return headline, extraLines
 }
-func formatSpeedErrorText(e *core.ApiError) string {
+func formatAgentBenchErrorText(e *core.ApiError) string {
 	if e == nil {
 		return ""
 	}

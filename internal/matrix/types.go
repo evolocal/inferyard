@@ -82,6 +82,9 @@ type Trial struct {
 	ExtraArgs               []string
 	GPULayers               *int
 	MinSpeedTPS             *float64
+	AgentID                 string
+	ScenarioID              string
+	Repeats                 int
 	Preflight               PreflightPolicy
 }
 

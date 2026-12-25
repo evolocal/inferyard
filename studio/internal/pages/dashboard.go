@@ -350,7 +350,7 @@ func (s *viewState) dashboardTaskNotices() (notices []core.RunTask) {
 	active, cause, failed := s.running() != nil || s.isPreparingBenchmark(), (*core.ApiError)(nil), false
 	emitIf(canonicalPageID(s.selected) == "benchmarks" && s.detailID == "", func() { cause, failed = s.stepDiagnosis() })
 	for _, task := range s.tasks {
-		if task.Kind == "context_speed" || emptyText(task.RunPath) != "" || (task.Queued && task.Bundle != nil && task.Error == nil) {
+		if task.Kind == "agent_bench" || emptyText(task.RunPath) != "" || (task.Queued && task.Bundle != nil && task.Error == nil) {
 			continue
 		}
 		superseded := false
@@ -360,7 +360,7 @@ func (s *viewState) dashboardTaskNotices() (notices []core.RunTask) {
 			} else if created, err := time.Parse(time.RFC3339Nano, task.CreatedAt); err == nil {
 				superseded = slices.ContainsFunc(s.tasks, func(o core.RunTask) bool {
 					stamp, err := time.Parse(time.RFC3339Nano, o.CreatedAt)
-					return o.Kind != "context_speed" && emptyText(o.Bundle) == bundle && err == nil && stamp.After(created)
+					return o.Kind != "agent_bench" && emptyText(o.Bundle) == bundle && err == nil && stamp.After(created)
 				})
 			}
 		}
@@ -372,8 +372,8 @@ func (s *viewState) dashboardTaskNotices() (notices []core.RunTask) {
 	return
 }
 func (s *viewState) dashboardView() {
-	if s.activeSpeedCurrent() != nil {
-		s.speedTaskView()
+	if s.activeAgentBenchCurrent() != nil {
+		s.agentBenchTaskView()
 		return
 	}
 	if s.newTaskPending {
@@ -421,18 +421,6 @@ func (s *viewState) benchmarkWorkflowSteps() ([]design.WorkflowStepItem, int, bo
 		{Label: tr("common.stage.bind"), Summary: bindSummary}, {Label: tr("common.stage.run")}, {Label: tr("common.report")},
 	}, step, failed, stepText, stepKind
 }
-func speedWorkflowSteps(current int, failed bool, r *speedTask) ([]design.WorkflowStepItem, string, design.StateKind) {
-	stepText, stepKind := workflowStepMeta(current, 5, failed)
-	var cfg, meas string
-	if r != nil {
-		cfg = fmt.Sprintf("%s · %s", r.model, speedContext(r.context))
-		emitIf(r.completed > 0, func() { meas = trf("speed.task.completed_count", "completed", r.completed) })
-	}
-	return []design.WorkflowStepItem{
-		{Label: tr("common.stage.prepare"), Summary: cfg}, {Label: tr("common.stage.bind")},
-		{Label: tr("speed.step.plan")}, {Label: tr("speed.step.measure"), Summary: meas}, {Label: tr("speed.step.read")},
-	}, stepText, stepKind
-}
 func (s *viewState) workflowView() {
 	action := ""
 	emitIf(s.progress != nil, func() { action = pick(s.progress.DefaultScopeComplete, "done", s.progress.NextAction) })
@@ -443,8 +431,8 @@ func (s *viewState) workflowView() {
 	})
 	action = pick(action == "device_check" && s.skipsLegacyDevicePreflight(), "prepare_candidate", action)
 	configuring := action == "prepare_candidate" && !s.isPreparingBenchmark()
-	speedTab, sweepTab := configuring && s.speed != nil && s.speed.selected, configuring && s.speed != nil && s.speed.sweep
-	altMode, rowLabel, stepCount := speedTab || sweepTab, tr("dashboard.progress.row_label"), ""
+	agentTab, sweepTab := configuring && s.agentBench != nil && s.agentBench.selected, configuring && s.agentBench != nil && s.agentBench.sweep
+	altMode, rowLabel, stepCount := agentTab || sweepTab, tr("dashboard.progress.row_label"), ""
 	var (
 		steps              []design.WorkflowStepItem
 		current            int
@@ -454,15 +442,15 @@ func (s *viewState) workflowView() {
 		prog               design.WorkflowProgressInfo
 	)
 	switch {
-	case speedTab:
-		steps, stepCount, stepKind = speedWorkflowSteps(0, false, nil)
-		rowLabel = tr("speed.task.progress_card")
+	case agentTab:
+		steps, stepCount, stepKind = agentWorkflowSteps(0, false, nil)
+		rowLabel = tr("agent_bench.task.progress_card")
 	case sweepTab:
 		rowLabel = tr("sweep.tab")
 	case s.progress != nil:
 		steps, current, failed, stepCount, stepKind = s.benchmarkWorkflowSteps()
 	}
-	emitIf(configuring && s.speed != nil, func() { modeSwitch = func() { s.speedTypeSwitch() } })
+	emitIf(configuring && s.agentBench != nil, func() { modeSwitch = func() { s.agentBenchTypeSwitch() } })
 	if !altMode {
 		if bundles := s.taskBundles(); !configuring && s.progress != nil && (len(bundles) > 1 || (len(bundles) == 1 && (s.running() == nil || action != "run"))) {
 			subHdr = func() {
@@ -601,7 +589,7 @@ func (s *viewState) renderStageBody(action string, embedBar bool) {
 			})
 			return
 		}
-		collapseReveal("dashboard-configure-failure", s.task.failure != nil && (s.speed == nil || (!s.speed.selected && !s.speed.sweep)), t.Space.Rel.Atomic, func() {
+		collapseReveal("dashboard-configure-failure", s.task.failure != nil && (s.agentBench == nil || (!s.agentBench.selected && !s.agentBench.sweep)), t.Space.Rel.Atomic, func() {
 			failureView(tr("dashboard.stage.configure_failed"), s.task.failure, tr("dashboard.retry.completed_kept"))
 		})
 		s.candidateFields()
@@ -718,7 +706,7 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 		})
 		meta = joinNonEmptyParts(pick(m.Architecture != "", l10n.TRf("dashboard.model_meta.arch", "arch", m.Architecture), ""), sizePart)
 	}
-	summary := pick(w.speed == nil || (!w.speed.selected && !w.speed.sweep), launchSummaryLine(w), "")
+	summary := pick(w.agentBench == nil || (!w.agentBench.selected && !w.agentBench.sweep), launchSummaryLine(w), "")
 	candidateHintStrip("candidate-meta-strip", meta != "" || summary != "", func() {
 		emitIf(w.model != "", func() { modelIconBox(w.modelIconHint(w.model), 28, t.Radius.SM) })
 		emitIf(meta != "", func() { capTxt(meta, t.Color.FgPrimary, style.FontFeatures("tnum")) })
@@ -738,7 +726,7 @@ func (w *viewState) candidateFields() {
 		return
 	}
 	revoked, hasEligible, engineReady, compatModels := w.renderCandidateEngineModelPicker()
-	if w.speedSelection() {
+	if w.agentBenchSelection() {
 		return
 	}
 	emitIf(w.progress != nil, func() {
@@ -1945,7 +1933,7 @@ func (s *viewState) downloadResolved(failed core.DownloadTask, failedIndex int) 
 }
 func (s *viewState) liveBundleTask(bundle string) *core.RunTask {
 	for i := range s.tasks {
-		if t := &s.tasks[i]; t.Kind != "context_speed" && !terminal(t.State) && emptyText(t.Bundle) == bundle {
+		if t := &s.tasks[i]; t.Kind != "agent_bench" && !terminal(t.State) && emptyText(t.Bundle) == bundle {
 			return t
 		}
 	}
@@ -2049,9 +2037,9 @@ func runScore(r core.RunSummary) string {
 	return fmt.Sprintf("%d/%d · %s", r.Score.Passed, r.Score.Valid, rate)
 }
 func benchmarkTaskTitle(task core.RunTask) string {
-	label := tr("common.context_speed")
-	if sp := task.ContextSpeed; task.Kind == "context_speed" && sp != nil {
-		return joinNonEmptyParts(cmp.Or(strings.TrimSpace(sp.DisplayModel), strings.TrimSpace(sp.Model)), pick(sp.Context > 0, speedContext(sp.Context), ""), label)
+	label := tr("common.agent_interaction")
+	if ab := task.AgentBench; task.Kind == "agent_bench" && ab != nil {
+		return joinNonEmptyParts(cmp.Or(strings.TrimSpace(ab.DisplayModel), strings.TrimSpace(ab.Model)), pick(ab.AgentID != "", agentDriverLabel(ab.AgentID), ""), pick(ab.Context > 0, agentContextLabel(ab.Context), ""), label)
 	}
 	bundle, model, eng, base := strings.TrimSpace(emptyText(task.Bundle)), strings.TrimSpace(task.ModelName), strings.TrimSpace(task.EngineName), displayName(emptyText(task.RunPath))
 	if model != "" {

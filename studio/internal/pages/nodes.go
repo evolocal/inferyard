@@ -14,6 +14,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/proxy"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -86,10 +87,12 @@ type (
 		startTargetServiceFn                                                                                                                                                func(context.Context, string, core.StandaloneStartRequest) (ndSvc, *core.ApiError)
 		stopTargetServiceFn                                                                                                                                                 func(context.Context, string, string) (ndSvc, *core.ApiError)
 		startCandidateBenchmarkFn                                                                                                                                           func(context.Context, string, core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError)
-		startContextSpeedFn                                                                                                                                                 func(context.Context, string, core.StartContextSpeedRequest) (core.RunTask, *core.ApiError)
+		detectAgentDriversFn                                                                                                                                                func(context.Context, string) ([]inferyard.AgentDriverInfo, *core.ApiError)
+		startAgentBenchFn                                                                                                                                                   func(context.Context, string, core.StartAgentBenchRequest) (core.RunTask, *core.ApiError)
 		cancelBenchmarkFn                                                                                                                                                   func(context.Context, string, string) (core.RunTask, *core.ApiError)
 		nodeRunDetailFn                                                                                                                                                     func(string, string) (core.RunTaskDetail, *core.ApiError)
-		readContextSpeedFn                                                                                                                                                  func(context.Context, string, string) (inferyard.ContextSpeedResult, *core.ApiError)
+		readAgentBenchFn                                                                                                                                                    func(context.Context, string, string) (inferyard.AgentInteractionResult, *core.ApiError)
+		readAgentBenchTurnsFn                                                                                                                                               func(context.Context, string, string) ([]proxy.TurnRecord, *core.ApiError)
 		fetchRemoteServiceLogs                                                                                                                                              func(string, string) (string, *core.ApiError)
 		openTunnelFn                                                                                                                                                        func(context.Context, remote.OpenTunnelRequest) (ndTun, *core.ApiError)
 		compareReportsFn                                                                                                                                                    func(string, string) (*core.ReportComparison, *core.ApiError)
@@ -303,13 +306,13 @@ func (v *viewState) applyNodeStateSnapshot(snap nodeStateSnapshot) {
 				}
 			}
 		})
-		w := v.ensureSpeedWorkspace()
-		w.history = keepWhere(w.history, func(it *speedTask) bool { return it != nil && it.nodeID == "" })
+		w := v.ensureAgentBenchWorkspace()
+		w.history = keepWhere(w.history, func(it *agentTask) bool { return it != nil && it.nodeID == "" })
 		for _, sn := range nd.snapshots {
 			for _, j := range pick(sn.Record.NodeID != "" && sn.Record.NodeID != loc, sn.Jobs, nil) {
-				if j.Task.Kind == "context_speed" && j.Task.ContextSpeed != nil {
-					r := ndSpd(sn.Record.NodeID, j.Task)
-					callIf(w.current != nil && w.current.nodeID == r.nodeID && w.current.id == r.id, func() { preserveSpeedResult(w.current, r); w.current = r })
+				if j.Task.Kind == "agent_bench" && j.Task.AgentBench != nil {
+					r := ndAgent(sn.Record.NodeID, j.Task)
+					callIf(w.current != nil && w.current.nodeID == r.nodeID && w.current.id == r.id, func() { preserveAgentBenchResult(w.current, r); w.current = r })
 					w.history = append(w.history, r)
 				}
 			}

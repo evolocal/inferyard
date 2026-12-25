@@ -97,6 +97,8 @@ func (d *strataFamilyDriver) Capabilities() Capabilities {
 		RequiresRuntimeConfig:    true,
 		SupportsDataDir:          true,
 		SupportsLiveQueue:        true,
+		SupportsAgentBench:       true,
+		ReportsCachedTokens:      true,
 		SupportsExtraArgs:        true,
 		SupportsFormalExtraArgs:  true,
 		SupportsFormalBenchmark:  true,

@@ -32,7 +32,7 @@ mise run regress:local               # L2+L3：本地跨栈全量回归
 mise run regress:hardware -- --list  # L4：按需本机真机与 macOS 原生 UI（test:studio-ui:*）
 ```
 
-修改 `schemas/*.schema.json` 中的对外契约（`bundle`、`config_input`、`context_speed_result`、`engine_check`、`manifest`、`matrix_plan`、`matrix_summary`、`model_catalog`、`serve_plan`、`studio_report`）后，在仓库根目录运行 `mise run schemas`（即 `go run ./cmd/export-schemas --check`）校验文件集合、JSON 格式、Draft 2020-12 编译与内嵌一致性。
+修改 `schemas/*.schema.json` 中的对外契约（`agent_interaction_result`、`bundle`、`config_input`、`engine_check`、`manifest`、`matrix_plan`、`matrix_summary`、`model_catalog`、`serve_plan`、`studio_report`）后，在仓库根目录运行 `mise run schemas`（即 `go run ./cmd/export-schemas --check`）校验文件集合、JSON 格式、Draft 2020-12 编译与内嵌一致性。
 
 ## 工程原则
 

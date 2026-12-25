@@ -34,6 +34,7 @@ func (*ninferDriver) Meta() Metadata {
 func (*ninferDriver) Capabilities() Capabilities {
 	return Capabilities{
 		SupportsLiveQueue:       true,
+		SupportsAgentBench:      true,
 		SupportsExtraArgs:       true,
 		SupportsFormalExtraArgs: true,
 		SupportsFormalBenchmark: true,

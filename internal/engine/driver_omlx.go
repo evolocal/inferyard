@@ -40,6 +40,8 @@ func (*omlxDriver) Capabilities() Capabilities {
 	return Capabilities{
 		DirectoryModel:          true,
 		SupportsLiveQueue:       true,
+		SupportsAgentBench:      true,
+		ReportsCachedTokens:     true,
 		SupportsExtraArgs:       false,
 		SupportsFormalExtraArgs: false,
 		SupportsFormalBenchmark: true,

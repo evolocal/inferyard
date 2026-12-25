@@ -232,8 +232,8 @@ func TestShellOverlaysEnvFooterWorkspaceAndBackHeadless(t *testing.T) {
 		checkBack("report_detail", tr("reports.detail.back"), func() bool { return bs.openedReport == nil && bs.reportsTab == reportsTabList })
 		bs.nodes.compareOpen = true
 		checkBack("report_compare", tr("reports.detail.back"), func() bool { return !bs.nodes.compareOpen })
-		bs.speed = &speedWorkspace{opened: &speedTask{id: "sp1", stage: speedDone}}
-		checkBack("speed_result", tr("speed.action.back_history"), func() bool { return bs.speed.opened == nil && bs.reportsTab == reportsTabSpeed })
+		bs.agentBench = &agentBenchWorkspace{opened: &agentTask{id: "ab1", stage: agentDone}}
+		checkBack("agent_result", tr("agent_bench.action.back_history"), func() bool { return bs.agentBench.opened == nil && bs.reportsTab == reportsTabAgentBench })
 		bs.openSweep("sw1")
 		checkBack("sweep_result", tr("benchmarks.action.back_list"), func() bool { return bs.openedSweepID() == "" })
 		bs.selected, bs.reportsTab = "reports", reportsTabSweeps
@@ -307,7 +307,7 @@ func TestShellOverlaysNotificationsHeadless(t *testing.T) {
 
 	t.Run("suppression_dedupe_policy_settings_and_regressions", func(t *testing.T) {
 		s := readyState("benchmarks")
-		t1IngestRaw(s, "run.state", `{"task":{"task_id":"t1","kind":"context_speed","state":"done"}}`, "sweep.updated", `{"id":"sw1","state":"completed","label":"Qwen3"}`, "report.created", `{"source":"benchmark","report":{"report_id":"r1"}}`)
+		t1IngestRaw(s, "run.state", `{"task":{"task_id":"t1","kind":"agent_bench","state":"done"}}`, "sweep.updated", `{"id":"sw1","state":"completed","label":"Qwen3"}`, "report.created", `{"source":"benchmark","report":{"report_id":"r1"}}`)
 		s.selected = "chat"
 		t1IngestRaw(s,
 			"run.state", `{"task":{"task_id":"t2","state":"done","sweep_id":"sw1"}}`, "run.state", `{"task":{"task_id":"t3","state":"done","auto_report":true,"bundle":"core"}}`,

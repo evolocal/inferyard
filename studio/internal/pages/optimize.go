@@ -114,7 +114,7 @@ func (s *viewState) openOptimizePage(engineName, modelName string, preferParams 
 	})
 	s.closeSweep()
 	s.detailID, s.benchFlowOpen = "", false
-	w := s.ensureSpeedWorkspace()
+	w := s.ensureAgentBenchWorkspace()
 	w.selected, w.sweep, w.typeTab, w.typeTabSeen = false, true, 2, 2
 	if !s.remoteView() {
 		s.verifyTaskEngines()
@@ -152,7 +152,7 @@ func (s *viewState) optimizeView() {
 		return
 	}
 	t, isRemote, node := design.TokensOf(), s.remoteView(), s.activeNode()
-	w := s.ensureSpeedWorkspace()
+	w := s.ensureAgentBenchWorkspace()
 	w.selected, w.sweep, w.typeTab, w.typeTabSeen = false, true, 2, 2
 	if !isRemote {
 		s.verifyTaskEngines()

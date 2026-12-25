@@ -27,7 +27,6 @@ import (
 
 	"inferyard/internal/adapters"
 	"inferyard/internal/analysis"
-	"inferyard/internal/bundles"
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/timing"
@@ -221,9 +220,6 @@ func runSingle(ctx context.Context, opts SingleRunOptions) (trialOutcome, error)
 		return trialOutcome{}, err
 	}
 	cfg, bundle := compactCopyMap(loaded.Config), compactCopyMap(loaded.Bundle)
-	if opts.Kind == "run" && bundles.IsContextSpeedBundle(bundle, "") {
-		return trialOutcome{}, preflightErr("context_speed_requires_new_plan_and_batch")
-	}
 	plan, err := config.CompileSinglePlan(cfg, bundle, "")
 	if err != nil {
 		return trialOutcome{}, err
@@ -391,7 +387,7 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (batchOutcome, error) {
 		r, rErr := filepath.EvalSymlinks(state.Root)
 		rec := store.BatchRecord{
 			BatchID: batchID, BatchPath: pick(rErr == nil, filepath.Clean(r), state.Root),
-			Kind:       pick(asString(asMap(state.Plan["experiment"])["profile"]) == "context-speed.v1", "context_speed", "benchmark"),
+			Kind:       "benchmark",
 			PlanSHA256: planDigestOrHash(state.Plan), ModelName: asString(asMap(bound.Config["model"])["display_name"]), EngineName: asString(asMap(bound.Config["engine"])["adapter"]),
 		}
 		updateBatch := func(status string) {
@@ -503,9 +499,7 @@ func formatBatchRunResult(o batchOutcome) (RunResult, error) {
 	complete := len(progress) > 0 && !slices.ContainsFunc(progress, func(t M) bool { return asString(t["status"]) != "complete" })
 	code := pick(o.code == 0 && slices.ContainsFunc(trials, func(td *analysis.TrialData) bool { return hasUnscorableRequest(td.Requests) }), 3, o.code)
 	details := M{"plan_sha256": o.plan["plan_sha256"], "trials": progress, "remaining_wall_budget_seconds": rem, "next_trial": o.nextTrial, "runs": runPaths, "last_stop_reason": nil}
-	if asString(asMap(o.plan["experiment"])["profile"]) == "context-speed.v1" {
-		details["next_results_command"] = []string{"inferyard", "speed-results", "--batch", o.root}
-	} else if rep, rErr := analysis.ComputeRepetitionMetrics(o.plan, trials); rErr != nil {
+	if rep, rErr := analysis.ComputeRepetitionMetrics(o.plan, trials); rErr != nil {
 		return RunResult{}, rErr
 	} else {
 		details["repetition_metrics"] = rep
@@ -575,13 +569,6 @@ func OpenOrCreateBatchStateWithOptions(opts BatchOpenOptions) (*BatchState, erro
 		frozen, err := config.ReadFrozenPlan(fp)
 		if err != nil {
 			return nil, err
-		}
-		for _, item := range frozen.Workloads {
-			if cls, cErr := config.ClassifyVerifiedInputs(frozen.Plan, item.Config, item.Bundle); cErr != nil {
-				return nil, cErr
-			} else if cls != "" {
-				return nil, preflightErr("context_speed_requires_new_plan_and_batch")
-			}
 		}
 		planSHA := asString(frozen.Plan["plan_sha256"])
 		if sv, ok := strictInt64(meta["schema_version"]); !ok || sv != evidence.SchemaVersion || asString(meta["plan_sha256"]) != planSHA || asBool(meta["diagnostic"]) != diag {
@@ -2400,7 +2387,7 @@ func (tr *trialRun) beginWorkspaceRun(ctx context.Context) {
 		ParentRunID: tr.parentRunID, TrialID: tr.trialID, PlanSHA256: planDigestOrHash(tr.plan), ExecutionMode: pick(tr.single, "single", "experiment"),
 		Diagnostic: tr.diagnostic, ScorerVersion: scoring.ScorerVersion, Status: "running", TotalCases: int64(len(tr.selected)),
 		StartedAt: tr.startedAt.UTC().Format(time.RFC3339Nano), ConfigSnapshotJSON: marshalCompactOr(tr.cfg, "{}"),
-		PlanTrialsJSON: analysis.MarshalCompactPlanMeta(tr.plan), IsContextSpeed: asString(asMap(tr.plan["experiment"])["profile"]) == "context-speed.v1",
+		PlanTrialsJSON: analysis.MarshalCompactPlanMeta(tr.plan),
 	})
 }
 
@@ -2633,11 +2620,6 @@ func (r *trialRequests) startPreparedRequest(ctx context.Context, phase string, 
 	}
 	if applyStrict && r.StrictOutput {
 		rawBody["ignore_eos"] = true
-	}
-	if eng := asMap(r.Config["engine"]); asString(asMap(r.Config["conditions"])["cache_policy"]) == "disabled" {
-		if caps, ok := engine.CapabilitiesOf(asString(eng["family"])); ok && caps.UsesLocalContextSpeed {
-			rawBody["cache_salt"] = "inferyard-" + pr.key
-		}
 	}
 	var err error
 	var g errGate

@@ -36,7 +36,7 @@ import (
 )
 
 const (
-	EngineOriginBenchmark, EngineOriginContextSpeed, EngineOriginStandalone   = "benchmark", "context_speed", "standalone"
+	EngineOriginBenchmark, EngineOriginAgentBench, EngineOriginStandalone     = "benchmark", "agent_bench", "standalone"
 	defaultGracefulStopTimeout, maxKillStopTimeout, treeStopPollInterval      = 4 * time.Second, 2 * time.Second, 10 * time.Millisecond
 	maxEngineLogTailBytes, defaultEngineLogTailLines                          = 64 * 1024, 20
 	engineInitialProbeInterval, engineMinStartProbeTick                       = 50 * time.Millisecond, 25 * time.Millisecond
@@ -51,7 +51,7 @@ func mapPut[K comparable, V any](m *map[K]V, k K, v V) {
 	(*m)[k] = v
 }
 func validEngineOrigin(o string) bool {
-	return o == EngineOriginBenchmark || o == EngineOriginContextSpeed || o == EngineOriginStandalone
+	return o == EngineOriginBenchmark || o == EngineOriginAgentBench || o == EngineOriginStandalone
 }
 func normalizeEngineOrigin(o string) string {
 	return pickStr(validEngineOrigin(o), o, EngineOriginBenchmark)

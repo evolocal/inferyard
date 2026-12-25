@@ -20,7 +20,7 @@
   "err.engine_version_query_failed": "引擎版本查询失败或超时",
   "err.local.absolute_path_required": "本地引擎配置文件中的路径必须为绝对路径。",
   "err.local.apple_silicon_gen_unsupported": "当前引擎需要更新一代 Apple Silicon 芯片（Apple M3 及以上）。",
-  "err.local.context_speed_unsupported": "此本地引擎需要使用常规测评流程。",
+  "err.local.explicit_candidate_required": "此已关联本地引擎需要使用显式候选配置。",
   "err.local.cwd_invalid": "本地引擎工作目录无效，请检查配置中的工作目录路径。",
   "err.local.data_dir_invalid": "引擎数据目录无效，请检查路径。",
   "err.local.data_dir_polystrata_only": "仅 PolyStrata 引擎支持设置数据目录。",

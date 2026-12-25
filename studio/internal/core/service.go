@@ -397,7 +397,7 @@ type Service struct {
 	runs                                                                                                                                                                         []*runEntry
 	downloads                                                                                                                                                                    []*downloadEntry
 	deletingAssets, batchDeleteRefreshDepth                                                                                                                                      int
-	execWG, speedPreparing, postSetupWG                                                                                                                                          sync.WaitGroup
+	execWG, agentBenchPreparing, postSetupWG                                                                                                                                     sync.WaitGroup
 	caches                                                                                                                                                                       serviceCaches
 	dbs                                                                                                                                                                          serviceDBs
 	updater                                                                                                                                                                      *updateManager
@@ -563,7 +563,7 @@ func (s *Service) beginShutdown() {
 }
 
 func (s *Service) finishShutdown() {
-	s.speedPreparing.Wait()
+	s.agentBenchPreparing.Wait()
 	<-s.queueDone
 	for _, c := range []chan struct{}{withMu(&s.mu, func() chan struct{} { return s.sweepDone }), withMu(&s.mu, func() chan struct{} { return s.strataTuneDone }), withMu(&s.envMu, func() chan struct{} { return s.envDone })} {
 		if c != nil {
@@ -654,8 +654,8 @@ func (s *Service) admitRunForLocked(sweepID string) *ApiError {
 		return d != nil && d.Task.Kind == "engine_update" && d.Task.State == "downloading"
 	}):
 		return engineUpdatingError()
-	case slices.ContainsFunc(s.runs, func(t *runEntry) bool { return t.Task.ContextSpeed != nil && !terminal(t.Task.State) }):
-		return Conflict("context_speed_preparing")
+	case slices.ContainsFunc(s.runs, func(t *runEntry) bool { return t.Task.AgentBench != nil && !terminal(t.Task.State) }):
+		return Conflict("agent_bench_preparing")
 	case (s.primaryEngineLocked() != nil && s.primaryEngineLocked().state.State == "stopping") || (s.primaryOrphanLocked() != nil && s.primaryOrphanLocked().state.State == "stopping"):
 		return Err("engine_stopping")
 	}
@@ -1930,7 +1930,7 @@ func readEnginePrepareMetaCached(preparePath string) (enginePrepareMeta, bool) {
 	return enginePrepareMeta{doc.SourceURL, doc.Out, strings.Contains(strings.ToLower(string(raw)), "prismml")}, true
 }
 
-var workspaceArtifactDirs = []string{"candidates", "bound", "results", "reports", "context-speed-operations", "sweeps"}
+var workspaceArtifactDirs = []string{"candidates", "bound", "results", "reports", "agent-bench-operations", "sweeps"}
 
 func (s *Service) withCleanupLock(fn func() ([]string, *ApiError)) (WorkspaceCleanupResult, *ApiError) {
 	if err := withMu(&s.mu, func() *ApiError {
@@ -1994,7 +1994,7 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 					return nil, Err(pickStr(cErr != nil || !filepath.IsAbs(cWS), "io_error", "settings_incomplete"))
 				}
 				canonWS, wsPresent = cWS, true
-				for _, sub := range append(slices.Clone(workspaceArtifactDirs), filepath.Join("logs", "context-speed-tasks")) {
+				for _, sub := range append(slices.Clone(workspaceArtifactDirs), filepath.Join("logs", "agent-bench-tasks")) {
 					if p := filepath.Join(wsPath, sub); fileio.ExistsLstat(p) {
 						if cP, err := canonical(p); err != nil || overlapsProt(cP) {
 							return nil, Err("io_error")

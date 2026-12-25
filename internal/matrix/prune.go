@@ -28,7 +28,7 @@ func isRealDir(path string) bool {
 	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir()
 }
 
-func isContextSpeedMatrixSummary(summary map[string]any) bool {
+func isAgentBenchMatrixSummary(summary map[string]any) bool {
 	rows, ok := asSliceOfMaps(summary["trials"])
 	if !ok || len(rows) == 0 {
 		return false
@@ -37,7 +37,7 @@ func isContextSpeedMatrixSummary(summary map[string]any) bool {
 	for _, row := range rows {
 		if asString(row["status"]) == "done" {
 			hasDone = true
-			if !isContextSpeedSuite(asString(row["suite"])) {
+			if !isAgentBenchSuite(asString(row["suite"])) {
 				return false
 			}
 		}
@@ -46,7 +46,7 @@ func isContextSpeedMatrixSummary(summary map[string]any) bool {
 		return true
 	}
 	for _, row := range rows {
-		if !isContextSpeedSuite(asString(row["suite"])) {
+		if !isAgentBenchSuite(asString(row["suite"])) {
 			return false
 		}
 	}
@@ -67,7 +67,7 @@ func pruneMatrixRawArtifacts(outDir string, summary map[string]any) pruneRawOutc
 	if !isRegularNoSymlinkFile(summaryPath) {
 		return skip("summary_missing")
 	}
-	if isContextSpeedMatrixSummary(summary) {
+	if isAgentBenchMatrixSummary(summary) {
 		if onDisk, err := evidence.ReadJSONObject(summaryPath); err != nil || ValidateSummaryDocument(onDisk) != nil {
 			return skip("summary_missing")
 		}
@@ -147,7 +147,7 @@ func loadPreservedCompleteSummary(outDir, runID string) (map[string]any, bool) {
 	if runID != "" && asString(summary["run_id"]) != runID {
 		return nil, false
 	}
-	if isContextSpeedMatrixSummary(summary) {
+	if isAgentBenchMatrixSummary(summary) {
 		return summary, true
 	}
 	reportPath := filepath.Join(outDir, "report", "studio.json")

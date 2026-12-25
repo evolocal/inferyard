@@ -161,9 +161,6 @@ func verifyOne(name string, raw []byte, source string, entry, doc map[string]any
 	if err != nil {
 		return nil, err
 	}
-	if err := checkContextSpeedProfile(doc, name, digest); err != nil {
-		return nil, err
-	}
 	cases, _ := asSlice(doc["cases"])
 	catSet := make(map[string]struct{})
 	for _, rawCase := range cases {

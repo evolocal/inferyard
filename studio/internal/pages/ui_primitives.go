@@ -1513,7 +1513,7 @@ func reportSummaryBackends(report core.ReportSummary) (out []string) {
 	}
 	return
 }
-func (s *viewState) speedTaskBackend(r *speedTask) string {
+func (s *viewState) agentBenchTaskBackend(r *agentTask) string {
 	if r == nil {
 		return ""
 	}

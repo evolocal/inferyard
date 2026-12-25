@@ -43,7 +43,7 @@ The default and **Balanced** favor combinations that answer at least half the qu
 | **Max Quality** | Highest pass rate across all compatible models |
 | **Fast** | Fastest comparable result across all compatible models with at least half the questions correct |
 | **Coding** | Coding score when available, otherwise overall accuracy among models tagged for coding |
-| **64K context** | Model support and memory for 64K tokens, then speed measured at that length. Shorter runs supply no 64K speed. |
+| **Agent Interaction** | Model support and memory for 128K–256K long-context coding-agent sessions (`dima` / `codex`). |
 
 A **Verified (L2)** result belongs to the selected model version, engine and backend. Combinations without a matching result remain **Pending (L1)**. When no measurements match, the catalog’s quality preference helps choose a compatible version.
 

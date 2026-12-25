@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/analysis"
 	"inferyard/internal/cleanup"
 	"inferyard/internal/contracts/canonicaljson"
@@ -49,7 +50,7 @@ import (
 
 const (
 	AgentDBFileName             = "remote-agent.db"
-	agentDBSchemaVersion        = 1
+	agentDBSchemaVersion        = 2
 	kvKeyWorkspace              = "workspace"
 	kvKeyModelRoots             = "model_roots"
 	kvKeyAutostart              = "autostart"
@@ -62,19 +63,19 @@ const (
 	defaultCLIVersion           = "dev"
 	defaultServiceLogLimitBytes = 65536
 	maxServiceLogLimitBytes     = 1024 * 1024
-	agentDBSchemaV1DDL          = `
+	agentDBSchemaDDL            = `
 CREATE TABLE IF NOT EXISTS agent_config_kv (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS remote_services (service_id TEXT PRIMARY KEY, receipt_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_remote_services_status ON remote_services(status);
 CREATE INDEX IF NOT EXISTS idx_remote_services_port ON remote_services(port);
-CREATE TABLE IF NOT EXISTS remote_jobs (job_id TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT '', cancel_requested INTEGER NOT NULL DEFAULT 0, job_json TEXT NOT NULL, context_speed_result_json TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS remote_jobs (job_id TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT '', cancel_requested INTEGER NOT NULL DEFAULT 0, job_json TEXT NOT NULL, agent_bench_result_json TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_remote_jobs_state ON remote_jobs(state);
-PRAGMA user_version = 1;`
+PRAGMA user_version = 2;`
 )
 
 var (
 	sealedEvidenceMarkers       = map[string]struct{}{"manifest.json": {}, "events.jsonl": {}, "events.jsonl.gz": {}, "studio.json": {}, "run-result.json": {}}
-	remoteWorkspaceArtifactDirs = []string{"candidates", "bound", "results", "reports", "context-speed-operations", "sweeps"}
+	remoteWorkspaceArtifactDirs = []string{"candidates", "bound", "results", "reports", "agent-bench-operations", "sweeps"}
 	validReportIDPattern        = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$`)
 	errRawVerificationFailed    = errors.New("raw evidence verification failed")
 )
@@ -603,7 +604,15 @@ func (a *Agent) invokeRPC(ctx context.Context, method string, rawParams json.Raw
 			remote.MethodJobCancel:      func(p map[string]any) any { return mustRPC(a.jobs.Cancel(p)) },
 			remote.MethodReportList:     func(map[string]any) any { return a.handleReportList() },
 			remote.MethodJobProgress:    func(p map[string]any) any { return mustRPC(a.jobs.Progress(reqJobID(p))) },
-			remote.MethodJobSpeedResult: func(p map[string]any) any { return mustRPC(a.jobs.SpeedResult(reqJobID(p))) },
+			remote.MethodAgentBenchDrivers: func(map[string]any) any {
+				return map[string]any{"drivers": agentbench.DetectDrivers(ctx)}
+			},
+			remote.MethodAgentBenchStart: func(p map[string]any) any {
+				params := cloneMapShallow(p)
+				params["action"] = "agent_bench"
+				return a.reqPrepGuard(&a.jobsPreparing, func() any { return mustRPC(a.jobs.Start(ctx, params)) })
+			},
+			remote.MethodAgentBenchRead: func(p map[string]any) any { return mustRPC(a.jobs.AgentBenchResult(reqJobID(p))) },
 		}[method]; ok {
 			return fn(mustRPC(decodeRPCParamsObject(rawParams)))
 		}
@@ -1094,7 +1103,7 @@ func (a *Agent) cleanManagedStateAndWorkspacesLocked() any {
 			stoppedSvcs = append(stoppedSvcs, [2]string{rec.ServiceID, filepath.Join(servicesRoot, rec.ServiceID)})
 		}
 	}
-	seenWS, validWS, protSubdirs := map[string]struct{}{}, []string{}, append(slices.Clone(remoteWorkspaceArtifactDirs), filepath.Join("logs", "context-speed-tasks"))
+	seenWS, validWS, protSubdirs := map[string]struct{}{}, []string{}, append(slices.Clone(remoteWorkspaceArtifactDirs), filepath.Join("logs", "agent-bench-tasks"))
 	for _, ws := range workspaces {
 		rws := resolvePathLikePython(ws)
 		if _, dup := seenWS[rws]; dup || !checkRealDir(ws) {
@@ -1134,8 +1143,8 @@ func (a *Agent) cleanManagedStateAndWorkspacesLocked() any {
 		}
 		if logsDir := filepath.Join(ws, "logs"); isExistingDir(logsDir) {
 			assertRPC(!isSymlinkPath(logsDir), "", "workspace_cleanup_symlink_refused")
-			if cs := filepath.Join(logsDir, "context-speed-tasks"); isExistingDir(cs) {
-				rm(cs, ws)
+			if ab := filepath.Join(logsDir, "agent-bench-tasks"); isExistingDir(ab) {
+				rm(ab, ws)
 			}
 			rmEntries(logsDir, ws, func(name string) bool {
 				_, active := activeLogs[resolvePathLikePython(filepath.Join(logsDir, name))]
@@ -1310,9 +1319,11 @@ func classifyReportRunPaths(paths []string) ([]string, []string) {
 			continue
 		}
 		if isPlainRegularFile(filepath.Join(raw, "manifest.json")) {
+			if mDoc, _ := readExistingJSONMap(filepath.Join(raw, "manifest.json")); stringField(mDoc, "kind") == agentbench.ManifestKind {
+				continue
+			}
 			if trial, err := analysis.ReadTrial(raw, analysis.ReadTrialOptions{}); err == nil && trial != nil &&
-				stringField(trial.Run, "execution_mode") == "single" && stringField(trial.Run, "kind") == "run" &&
-				stringField(subMap(trial.Config, "experiment"), "profile") != "context-speed.v1" {
+				stringField(trial.Run, "execution_mode") == "single" && stringField(trial.Run, "kind") == "run" {
 				rerunnable = append(rerunnable, raw)
 			}
 		}
@@ -1921,8 +1932,8 @@ func parseTimeoutSeconds(raw any) time.Duration {
 // --- SQLite state store & shared package helpers ---
 
 type remoteJobRow struct {
-	JobID, State, JobJSON, ContextSpeedResultJSON, UpdatedAt string
-	CancelRequested                                          bool
+	JobID, State, JobJSON, AgentBenchResultJSON, UpdatedAt string
+	CancelRequested                                        bool
 }
 
 type agentDB struct{ db *store.DB }
@@ -1951,7 +1962,13 @@ func openAgentDB(stateDir string) (*agentDB, error) {
 		check(db.Writer.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&ver))
 		mustErr(ver <= agentDBSchemaVersion, fmt.Sprintf("remotenode: unsupported remote-agent.db schema version %d > %d", ver, agentDBSchemaVersion))
 		if ver < agentDBSchemaVersion {
-			check(db.WriteTx(ctx, func(tx *sql.Tx) error { _, e := tx.ExecContext(ctx, agentDBSchemaV1DDL); return e }))
+			check(db.WriteTx(ctx, func(tx *sql.Tx) error {
+				if ver == 1 {
+					_, _ = tx.ExecContext(ctx, `ALTER TABLE remote_jobs ADD COLUMN agent_bench_result_json TEXT NOT NULL DEFAULT '';`)
+				}
+				_, e := tx.ExecContext(ctx, agentDBSchemaDDL)
+				return e
+			}))
 		}
 		ok = true
 		return &agentDB{db: db}
@@ -2108,10 +2125,10 @@ func (d *agentDB) UpsertRemoteJobsBatch(ctx context.Context, rows []remoteJobRow
 }
 
 func (d *agentDB) queryJobs(ctx context.Context, where string, args ...any) ([]remoteJobRow, error) {
-	return queryDBRows(ctx, d.db.Reader, `SELECT job_id, state, cancel_requested, job_json, context_speed_result_json, updated_at FROM remote_jobs `+where+`;`, args, func(rows *sql.Rows) (remoteJobRow, bool, error) {
+	return queryDBRows(ctx, d.db.Reader, `SELECT job_id, state, cancel_requested, job_json, agent_bench_result_json, updated_at FROM remote_jobs `+where+`;`, args, func(rows *sql.Rows) (remoteJobRow, bool, error) {
 		var r remoteJobRow
 		var c int
-		err := rows.Scan(&r.JobID, &r.State, &c, &r.JobJSON, &r.ContextSpeedResultJSON, &r.UpdatedAt)
+		err := rows.Scan(&r.JobID, &r.State, &c, &r.JobJSON, &r.AgentBenchResultJSON, &r.UpdatedAt)
 		r.CancelRequested = c != 0
 		return r, true, err
 	})

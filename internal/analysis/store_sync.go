@@ -36,7 +36,7 @@ type RunSummaryMetrics struct {
 
 func RunDirSignatureMTime(dir string) int64 {
 	var maxMT int64
-	for _, name := range []string{"inputs.json", "manifest.json", "events.jsonl", "events.jsonl.gz"} {
+	for _, name := range []string{"inputs.json", "manifest.json", "run.json", "events.jsonl", "events.jsonl.gz"} {
 		if info, err := os.Lstat(filepath.Join(dir, name)); err == nil && info.Mode().IsRegular() {
 			maxMT = max(maxMT, info.ModTime().UnixNano())
 		}
@@ -317,7 +317,7 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 		PassedCases: sp.PassedCases, ValidCases: sp.ValidCases, TotalCases: sp.TotalCases, PassRate: sp.PassRate,
 		DecodeTPS: sp.DecodeTPS, OutputTPS: sp.OutputTPS, PrefillTPS: sp.PrefillTPS, LatencyP50MS: sp.LatencyP50MS, LatencyP95MS: sp.LatencyP95MS,
 		PeakMemoryBytes: sp.PeakMemoryBytes, PeakGPUMemoryBytes: sp.PeakGPUMemoryBytes, StartedAt: asString(td.FirstEventUTC), FinishedAt: sp.FinishedAt,
-		ResumableByEvents: sp.ResumableByEvents, IsContextSpeed: asString(asMap(td.Plan["experiment"])["profile"]) == "context-speed.v1",
+		ResumableByEvents: sp.ResumableByEvents,
 		L05StatsJSON: sp.L05StatsJSON, StartupParamsJSON: sp.StartupParamsJSON, EnvSnapshotJSON: sp.EnvSnapshotJSON,
 		ConfigSnapshotJSON: sp.ConfigSnapshotJSON, LimitationsJSON: sp.LimitationsJSON, CategoryScoresJSON: sp.CategoryScoresJSON,
 		PlanTrialsJSON: MarshalCompactPlanMeta(td.Plan), SummaryJSON: sp.SummaryJSON, SourceMTimeNS: sp.SourceMTimeNS,

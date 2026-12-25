@@ -35,23 +35,24 @@ type (
 		ID, Label     string
 		Passed, Total int64
 	}
-	shareCardSpeedSample struct {
-		Label           string
-		Prefill, Decode *float64
+	shareCardCurvePoint struct {
+		Label  string
+		Decode *float64
 	}
 	shareCardEntry struct {
 		Name, Subtitle, BrandHint, Engine, Backend, BundleLabel, SpeedMetric                              string
 		ContextSize, Passed, Total, CompletionNum, CompletionDen                                          *int64
 		Hero, QualityComplete                                                                             bool
 		ScorePct, DecodeTPS, OutputTPS, PrefillTPS, PeakMemGiB, MinAvailGiB, LatencyP50Sec, LatencyP95Sec *float64
+		WarmTTFTMS, CacheHitPct                                                                           *float64
 		Categories                                                                                        []shareCardCategory
-		SpeedSamples                                                                                      []shareCardSpeedSample
+		DecodeCurve                                                                                       []shareCardCurvePoint
 	}
 	shareCardSpec struct {
 		Kicker, Title, Subtitle, BundleLabel, Hardware, DateLabel, SuggestedFilename string
 		DefaultTemplate                                                              shareCardTemplate
 		AllowedTemplates                                                             []shareCardTemplate
-		IsSpeedCard                                                                  bool
+		IsAgentCard                                                                  bool
 		SelectedRun                                                                  *shareCardEntry
 		Entries                                                                      []shareCardEntry
 	}
@@ -267,16 +268,61 @@ func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
 	allowed, title := scAllowedTemplates(es, true, true, false), pick(rec.IsCombo(), l10n.T(loc, "share_card.title.sweep_combo"), cmp.Or(scCleanLabel(rec.Base.Model), l10n.T(loc, "sweep.tab")))
 	return shareCardSpec{Kicker: l10n.T(loc, "share_card.kicker.sweep"), Title: title, Subtitle: l10n.Tf(loc, "share_card.subtitle.sweep", "count", len(es)), BundleLabel: rptTrim(rec.Bundle), Hardware: strings.Join(sweepMachineHardwareParts(loc, rec.Hardware), " · "), DateLabel: scDate(false, rec.UpdatedAt, rec.CreatedAt), DefaultTemplate: allowed[0], AllowedTemplates: allowed, Entries: es, SuggestedFilename: scFilename("inferyard-best-config", title)}
 }
-func buildSpeedShareCard(loc string, task *speedTask, hw string) shareCardSpec {
+func buildAgentBenchShareCard(loc string, task *agentTask, hw string) shareCardSpec {
 	if task == nil {
 		return shareCardSpec{}
 	}
-	ctx, mdl, sm := int64(task.context), scCleanLabel(task.model), task.summary
-	e := shareCardEntry{Name: mdl, Subtitle: rptFmt("%s · %s", rptTrim(task.engine), speedContext(task.context)), BrandHint: scResolveBrandOrg(task.model), Engine: task.engine, Backend: task.backend, ContextSize: &ctx, Hero: true, SpeedMetric: "decode", PrefillTPS: pick(sm != nil, scNum(rptPtr(sm).prefill, 1), (*float64)(nil)), DecodeTPS: pick(sm != nil, scNum(rptPtr(sm).decode, 1), (*float64)(nil)), LatencyP50Sec: pick(sm != nil, scNum(rptPtr(sm).seconds, 1), (*float64)(nil))}
-	for i, smp := range task.samples {
-		e.SpeedSamples = rptPushIf(e.SpeedSamples, smp.decode != nil || smp.prefill != nil, shareCardSpeedSample{rptFmt("#%d", i+1), scNum(smp.prefill, 1), scNum(smp.decode, 1)})
+	ctx, mdl := int64(task.context), scCleanLabel(task.model)
+	eng := core.FormatAgentBenchEngineDisplay(task.selectionEngine, task.engine)
+	if task.result != nil && task.result.Engine != nil {
+		eng = cmp.Or(eng, core.FormatAgentBenchEngineDisplay(task.result.Engine.Adapter, task.result.Engine.Release))
 	}
-	return shareCardSpec{Kicker: l10n.T(loc, "common.context_speed"), Title: mdl, Subtitle: e.Subtitle, BundleLabel: "zh-context-speed", Hardware: rptTrim(hw), DateLabel: scDate(false, task.startedAt), DefaultTemplate: shareTemplateSingle, AllowedTemplates: []shareCardTemplate{shareTemplateSingle}, IsSpeedCard: true, Entries: []shareCardEntry{e}, SuggestedFilename: scFilename("inferyard-speed", mdl)}
+	e := shareCardEntry{
+		Name:        mdl,
+		Subtitle:    joinNonEmptyParts(eng, agentDriverLabel(task.agentID), agentContextLabel(task.context)),
+		BrandHint:   scResolveBrandOrg(task.model),
+		Engine:      eng,
+		Backend:     task.backend,
+		ContextSize: &ctx,
+		Hero:        true,
+		SpeedMetric: "decode",
+	}
+	if res := task.result; res != nil {
+		if m := res.Metrics; m != nil {
+			e.PrefillTPS = scNum(m.ColdPrefillTPS, 1)
+			e.DecodeTPS = scNum(m.DecodeTPSMedian, 1)
+			e.LatencyP50Sec = scNum(m.ColdTTFTS, 1)
+			e.WarmTTFTMS = scNum(m.WarmTTFTP50MS, 1)
+			if m.CacheHitRate != nil {
+				pct := *m.CacheHitRate * 100
+				e.CacheHitPct = &pct
+			}
+			for _, pt := range m.DecodeCurve {
+				e.DecodeCurve = rptPushIf(e.DecodeCurve, pt.DecodeTPSMedian != nil, shareCardCurvePoint{Label: strings.ToUpper(pt.Bucket), Decode: scNum(pt.DecodeTPSMedian, 1)})
+			}
+		}
+		if res.Verification != nil && res.Verification.TotalCount > 0 {
+			p, tot := int64(res.Verification.PassedCount), int64(res.Verification.TotalCount)
+			e.Passed, e.Total = &p, &tot
+		}
+		if res.Resources != nil && res.Resources.PeakRSSBytes != nil && *res.Resources.PeakRSSBytes > 0 {
+			gb := float64(*res.Resources.PeakRSSBytes) / (1 << 30)
+			e.PeakMemGiB = &gb
+		}
+	}
+	return shareCardSpec{
+		Kicker:            l10n.T(loc, "common.agent_interaction"),
+		Title:             mdl,
+		Subtitle:          e.Subtitle,
+		BundleLabel:       l10n.T(loc, "common.agent_interaction"),
+		Hardware:          rptTrim(hw),
+		DateLabel:         scDate(false, task.startedAt),
+		DefaultTemplate:   shareTemplateSingle,
+		AllowedTemplates:  []shareCardTemplate{shareTemplateSingle},
+		IsAgentCard:       true,
+		Entries:           []shareCardEntry{e},
+		SuggestedFilename: scFilename("inferyard-agent", mdl),
+	}
 }
 func shareCardRankMetrics(entries []shareCardEntry) []string {
 	dec, out, sc := 0, 0, 0
@@ -448,7 +494,8 @@ func (pal shareCardPalette) paintBars(p *ui.Painter, r ui.Rect, c scVBarChart) {
 		rptWhen(val <= 0 && !(hasX && c.showAxis), func() { p.Line(bx, baseY, bx+barW, baseY, 2, pal.rule) })
 		if val > 0 {
 			hPx, col := max(float32(1), float32(math.Round(float64(scF(val/c.maxVal))*float64(bh)))), pick(len(c.entries) > 0 && i < len(pal.bars), pal.bars[min(i, len(pal.bars)-1)], pal.accent)
-			topY, rad, lr := baseY-hPx, max(float32(0), min(colRad, barW/2, hPx)), scRect(bx+(barW-20)/2, baseY-hPx+4, 20, 20)
+			topY = baseY - hPx
+			rad, lr := max(float32(0), min(colRad, barW/2, hPx)), scRect(bx+(barW-20)/2, topY+4, 20, 20)
 			p.FillPath((&ui.Path{}).MoveTo(bx, baseY).LineTo(bx, topY+rad).QuadTo(bx, topY, bx+rad, topY).LineTo(bx+barW-rad, topY).QuadTo(bx+barW, topY, bx+barW, topY+rad).LineTo(bx+barW, baseY).Close(), col)
 			rptWhen(!hasX && !c.compact && i < len(c.entries) && c.entries[i].BrandHint != "" && barW >= 24 && hPx >= 28, func() { p.Fill(lr, pal.logoBg, 5); scDrawBrandIcon(p, lr, 14, c.entries[i].BrandHint, bk) })
 		}
@@ -529,22 +576,26 @@ func renderShareCardQwenGrid(pal shareCardPalette, spec shareCardSpec, loc strin
 func renderShareCardSingle(pal shareCardPalette, spec shareCardSpec, loc string, portrait bool) {
 	t, e, tl, tlf := design.TokensOf(), spec.Entries[0], func(k string) string { return l10n.T(loc, k) }, func(k string, kv ...any) string { return l10n.Tf(loc, k, kv...) }
 	g, in, useOut, hasCnt := t.Space.Rel, t.Space.Inset, (e.SpeedMetric == "output" && e.OutputTPS != nil) || e.DecodeTPS == nil, e.Passed != nil && rptPtr(e.Total) > 0
-	kpis := pick(spec.IsSpeedCard, [][4]string{{tl("share_card.metric.prefill_speed"), scFmtPtr(e.PrefillTPS, "%.1f", "—"), "tok/s", tl("share_card.unit.median")}, {tl("common.metric.decode_speed"), scFmtPtr(e.DecodeTPS, "%.1f", "—"), "tok/s", tl("share_card.unit.median")}, {tl("common.metric.input_time"), scFmtPtr(e.LatencyP50Sec, "%.2f", "—"), "s", scCtxLabel(e.ContextSize)}}, [][4]string{{tl("common.metric.score"), pick(e.ScorePct == nil && hasCnt, rptFmt("%d/%d", rptPtr(e.Passed), rptPtr(e.Total)), scFmtPtr(e.ScorePct, "%.1f", "—")), pick(e.ScorePct != nil, "%", ""), pick(e.ScorePct != nil && hasCnt, tlf("share_card.kpi.passed_of", "passed", rptPtr(e.Passed), "total", rptPtr(e.Total)), "")}, {tl(pick(!useOut, "common.metric.decode_speed", "common.metric.output_throughput")), scFmtPtr(pick(useOut, e.OutputTPS, e.DecodeTPS), "%.1f", "—"), "tok/s", pick(!useOut && e.OutputTPS != nil, tlf("share_card.kpi.output_sub", "value", scFmtPtr(e.OutputTPS, "%.1f", "")), "")}, {tl("common.metric.process_memory"), scFmtPtr(e.PeakMemGiB, "%.2f", "—"), "GiB", pick(e.MinAvailGiB != nil, tlf("share_card.kpi.min_avail_sub", "value", scFmtPtr(e.MinAvailGiB, "%.1f", "")), "")}, {tl("common.metric.median_latency"), scFmtPtr(e.LatencyP50Sec, "%.2f", "—"), "s", cmp.Or(scFmtPtr(e.LatencyP95Sec, "P95 %.2f s", ""), pick(e.CompletionNum != nil && e.CompletionDen != nil, tlf("share_card.kpi.completed_sub", "done", rptPtr(e.CompletionNum), "total", rptPtr(e.CompletionDen)), ""))}})
+	kpis := pick(spec.IsAgentCard, [][4]string{
+		{tl("agent_bench.kpi.cold_prefill"), scFmtPtr(e.PrefillTPS, "%.1f", "—"), "tok/s", pick(e.LatencyP50Sec != nil, tlf("agent_bench.kpi.cold_ttft_sub", "seconds", scFmtPtr(e.LatencyP50Sec, "%.1f", "")), "")},
+		{tl("agent_bench.kpi.warm_feel"), scFmtPtr(e.WarmTTFTMS, "%.0f", "—"), "ms", pick(e.CacheHitPct != nil, tlf("agent_bench.kpi.warm_cache_sub", "pct", scFmtPtr(e.CacheHitPct, "%.1f", "")), "")},
+		{tl("agent_bench.kpi.long_decode"), scFmtPtr(e.DecodeTPS, "%.1f", "—"), "tok/s", scCtxLabel(e.ContextSize)},
+		{tl("agent_bench.kpi.task_tools"), pick(hasCnt, rptFmt("%d / %d", rptPtr(e.Passed), rptPtr(e.Total)), "—"), "", scFmtPtr(e.PeakMemGiB, "%.1f GiB", "")},
+	}, [][4]string{{tl("common.metric.score"), pick(e.ScorePct == nil && hasCnt, rptFmt("%d/%d", rptPtr(e.Passed), rptPtr(e.Total)), scFmtPtr(e.ScorePct, "%.1f", "—")), pick(e.ScorePct != nil, "%", ""), pick(e.ScorePct != nil && hasCnt, tlf("share_card.kpi.passed_of", "passed", rptPtr(e.Passed), "total", rptPtr(e.Total)), "")}, {tl(pick(!useOut, "common.metric.decode_speed", "common.metric.output_throughput")), scFmtPtr(pick(useOut, e.OutputTPS, e.DecodeTPS), "%.1f", "—"), "tok/s", pick(!useOut && e.OutputTPS != nil, tlf("share_card.kpi.output_sub", "value", scFmtPtr(e.OutputTPS, "%.1f", "")), "")}, {tl("common.metric.process_memory"), scFmtPtr(e.PeakMemGiB, "%.2f", "—"), "GiB", pick(e.MinAvailGiB != nil, tlf("share_card.kpi.min_avail_sub", "value", scFmtPtr(e.MinAvailGiB, "%.1f", "")), "")}, {tl("common.metric.median_latency"), scFmtPtr(e.LatencyP50Sec, "%.2f", "—"), "s", cmp.Or(scFmtPtr(e.LatencyP95Sec, "P95 %.2f s", ""), pick(e.CompletionNum != nil && e.CompletionDen != nil, tlf("share_card.kpi.completed_sub", "done", rptPtr(e.CompletionNum), "total", rptPtr(e.CompletionDen)), ""))}})
 	valSz, kCols := pick(portrait, pick(len(kpis) == 3, float32(23), float32(27)), float32(34)), pick(portrait && len(kpis) == 4, 2, len(kpis))
 	kpiCell := func(i int) {
 		k, col, u := kpis[i], pick(kpis[i][1] == "—", pal.faint, pick(i == 0, pal.accent, pal.ink)), pick(kpis[i][1] != "—", kpis[i][2], "")
 		scLay(vStack, g.Atomic, rptM0, func() { scLine(k[0], 13, 500, pal.muted, false) }, scLay(hCenter, g.Atomic, s.Align(s.End), func() { scLine(k[1], valSz, 800, col, true) }, scOpt(u, 13, 600, pal.muted, false, rpt1L, s.Padding(0, 0, in.ControlY, 0), rptNS)), scOpt(k[3], 12, 400, pal.muted, true, rpt1L))()
 	}
 	vStack(0, rptDo(func() { scRule(pal.rule) }, func() { scColGrid(kCols, g.Section, len(kpis), kpiCell, s.Padding(in.Surface, 0)) }, func() { scRule(pal.rule) }))
-	if spec.IsSpeedCard && len(e.SpeedSamples) > 0 {
-		useDec, maxV, ptrs, xLbl := slices.ContainsFunc(e.SpeedSamples, func(smp shareCardSpeedSample) bool { return smp.Decode != nil }), 0.0, make([]*float64, len(e.SpeedSamples)), make([]string, len(e.SpeedSamples))
-		for i, smp := range e.SpeedSamples {
-			v := pick(useDec, smp.Decode, smp.Prefill)
-			xLbl[i], ptrs[i], maxV = smp.Label, v, pick(v != nil, max(maxV, rptPtr(v)), maxV)
+	if spec.IsAgentCard && len(e.DecodeCurve) > 0 {
+		maxV, ptrs, xLbl := 0.0, make([]*float64, len(e.DecodeCurve)), make([]string, len(e.DecodeCurve))
+		for i, pt := range e.DecodeCurve {
+			xLbl[i], ptrs[i], maxV = pt.Label, pt.Decode, pick(pt.Decode != nil, max(maxV, rptPtr(pt.Decode)), maxV)
 		}
 		ceil, ticks := niceAxisScale(maxV, 10)
 		cfg := scVBarChart{ptrs: ptrs, maxVal: ceil, ticks: append(ticks, 0), fmtFn: func(_ int, v float64) string { return rptFmt("%.1f", v) }, xLabels: xLbl, showAxis: true, checkCrowd: true, portrait: portrait}
-		vStack(g.Tight, rptDo(scBal(tlf("share_card.section.speed_samples", "metric", tl(pick(useDec, "common.metric.decode_speed", "share_card.metric.prefill_speed"))), 14, 700, pal.ink, 0, false), func() { pal.barBox(pick(portrait, float32(232), float32(274)), cfg) }))
+		vStack(g.Tight, rptDo(scBal(tlf("share_card.section.decode_curve", "metric", tl("common.metric.decode_speed")), 14, 700, pal.ink, 0, false), func() { pal.barBox(pick(portrait, float32(232), float32(274)), cfg) }))
 	} else if len(e.Categories) > 0 {
 		cats, total := e.Categories, e.Categories[0].Total
 		mixed := slices.ContainsFunc(cats, func(c shareCardCategory) bool { return c.Total != total })

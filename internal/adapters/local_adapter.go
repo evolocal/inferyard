@@ -71,15 +71,6 @@ func LocalRequestBody(cfg map[string]any, prompt string, stream bool) map[string
 		body["cache_prompt"] = false
 	}
 	family := stringVal(eng["family"])
-	if cond, ok := asMap(cfg["conditions"]); ok && cond["cache_policy"] == "disabled" {
-		if caps, okC := engine.CapabilitiesOf(family); okC && caps.UsesLocalContextSpeed {
-			for _, k := range []string{"top_p", "top_k", "min_p", "presence_penalty", "repeat_penalty", "seed"} {
-				if v, exists := gen[k]; exists && v != nil {
-					body[k] = v
-				}
-			}
-		}
-	}
 	if proto, ok := engine.ProtocolOf(family); ok && proto.Reasoning == engine.ReasoningStyleReasoningEffort {
 		if mode, exists := gen["reasoning_mode"]; exists && mode != nil {
 			if mode == "on" {

@@ -20,7 +20,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-const reportsTabList, reportsTabSpeed, reportsTabSweeps, compareMissing, shareIconWidth = 0, 1, 2, "—", 38
+const reportsTabList, reportsTabAgentBench, reportsTabSweeps, compareMissing, shareIconWidth = 0, 1, 2, "—", 38
 
 type (
 	reportsListUIState struct{ query, sourceFilter string }
@@ -73,15 +73,23 @@ func (v *viewState) reportsView() {
 	switch {
 	case v.nodes.compareOpen:
 		v.reportCompareView()
-	case v.speed != nil && v.speed.opened != nil:
-		v.speedResultView()
+	case v.agentBench != nil && v.agentBench.opened != nil:
+		v.agentBenchResultView()
 	case v.openedReport != nil:
 		v.reportView()
 	default:
 		v.reportsTab = pick(v.reportsTab < reportsTabList || v.reportsTab > reportsTabSweeps, reportsTabList, v.reportsTab)
-		gap, opt := design.TokensOf().Space.Rel.Group, emptyGuideOptions{Icon: remixicon.Gauge, Title: tr("common.context_speed"), Description: tr("reports.speed.empty_description"), Surface: emptyCard}
-		tabs := [3]func(){v.reportsTableView, pick(v.speed == nil || len(v.speed.history) == 0, func() { emptyGuideCard(opt) }, v.speedHistoryView), v.sweepsReportsTabView}
-		t0, t1, t2 := tr("reports.tab.reports"), tr("common.context_speed"), tr("sweep.tab")
+		gap := design.TokensOf().Space.Rel.Group
+		canNewAgent := (!v.remoteView() && v.newTaskEntryHint() == "") || (v.remoteView() && v.activeNode().Online && !v.busy)
+		opt := emptyGuideOptions{
+			Icon:        remixicon.Code,
+			Title:       tr("reports.agent_bench.empty_title"),
+			Description: tr("reports.agent_bench.empty_description"),
+			Surface:     emptyCard,
+			Action:      rptFn(canNewAgent, func() { rptClick(primaryButton(tr("agent_bench.action.new")), v.openNewAgentBench) }),
+		}
+		tabs := [3]func(){v.reportsTableView, pick(v.agentBench == nil || len(v.agentBench.history) == 0, func() { emptyGuideCard(opt) }, v.agentBenchHistoryView), v.sweepsReportsTabView}
+		t0, t1, t2 := tr("reports.tab.reports"), tr("common.agent_interaction"), tr("sweep.tab")
 		vStack(gap, rptDo(func() { v.pageUnderlineTabs(&v.reportsTab, t0, t1, t2) }, func() { design.TabPanel("reports", v.reportsTab, gap, tabs[v.reportsTab]) })).Key("reports-tabs")
 		v.reportSourcesDialog()
 		v.reportComparePicker()

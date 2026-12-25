@@ -595,10 +595,10 @@ func (s *viewState) applyServiceBenchmarkTarget(mn, en string) {
 	unm := mn != "" && (!hm || !m.Available)
 	rm, hasE := pick(mn != "" && !unm, m.Name, ""), en != "" && slices.ContainsFunc(s.activeRegistry().Engines, func(e svcEA) bool { return e.Name == en && s.isBenchmarkEngineUsable(e.Name) })
 	re := pick(hasE, en, pick(en == "" && !unm && rm != "", func() string { return s.resolveCompatibleEngineForModel(rm) }, func() string { return "" })())
-	callIf(s.speed != nil, func() { s.speed.selected, s.speed.sweep = false, false })
+	callIf(s.agentBench != nil, func() { s.agentBench.selected, s.agentBench.sweep = false, false })
 	callIf(!s.roundWorkActive() && s.running() == nil, func() {
 		s.clearBenchmark()
-		callIf(s.speed != nil, func() { s.speed.current, s.speed.opened = nil, nil })
+		callIf(s.agentBench != nil, func() { s.agentBench.current, s.agentBench.opened = nil, nil })
 		s.task.stage, s.resumeSource, s.failure = "prepare_candidate", nil, nil
 		s.detailMu.Lock()
 		s.requestedDetail = ""

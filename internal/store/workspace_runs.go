@@ -26,7 +26,8 @@ type RunRecord struct {
 	ExecutionMode                                                          string
 	Diagnostic                                                             bool
 	ScorerVersion, Status, Completeness, StopReason                        string
-	Sealed, TelemetryIndexed, ResumableByEvents, IsContextSpeed            bool
+	Sealed, TelemetryIndexed, ResumableByEvents, IsAgentBench              bool
+	AgentID, AgentMetricsJSON                                              string
 	PassedCases, ValidCases, TotalCases                                    int64
 	PassRate, DecodeTPS, OutputTPS, PrefillTPS, LatencyP50MS, LatencyP95MS *float64
 	PeakMemoryBytes, PeakGPUMemoryBytes                                    *int64
@@ -71,15 +72,16 @@ type RunSealParams struct {
 	TelemetryIndexed, ResumableByEvents                                    bool
 	L05StatsJSON, StartupParamsJSON, EnvSnapshotJSON, ConfigSnapshotJSON   string
 	LimitationsJSON, CategoryScoresJSON, SummaryJSON                       string
+	AgentID, AgentMetricsJSON                                              string
 	SourceMTimeNS                                                          int64
 	RunDigest                                                              string
 }
 
 type RunListOptions struct {
-	Budget                                          Budget
-	Offset, Limit                                   int
-	BatchID                                         string
-	OnlyStandalone, SealedOnly, ExcludeContextSpeed bool
+	Budget                                                       Budget
+	Offset, Limit                                                int
+	BatchID                                                      string
+	OnlyStandalone, SealedOnly, ExcludeAgentBench, OnlyAgentBench bool
 }
 
 var (
@@ -88,7 +90,7 @@ var (
 		"model_name", "model_path", "served_model", "engine_name", "engine_family", "backend",
 		"context_size", "reasoning_mode", "kind", "relation", "parent_run_id", "trial_id", "plan_sha256",
 		"execution_mode", "diagnostic", "scorer_version", "status", "completeness", "stop_reason",
-		"sealed", "telemetry_indexed", "resumable_by_events", "is_context_speed",
+		"sealed", "telemetry_indexed", "resumable_by_events", "is_agent_bench", "agent_id", "agent_metrics_json",
 		"passed_cases", "valid_cases", "total_cases", "pass_rate", "decode_tps", "output_tps", "prefill_tps",
 		"latency_p50_ms", "latency_p95_ms", "peak_memory_bytes", "peak_gpu_memory_bytes",
 		"started_at", "finished_at", "l05_stats_json", "startup_params_json", "env_snapshot_json",
@@ -126,7 +128,7 @@ func (r *RunRecord) fieldPtrs() []any {
 		&r.ModelName, &r.ModelPath, &r.ServedModel, &r.EngineName, &r.EngineFamily, &r.Backend,
 		&r.ContextSize, &r.ReasoningMode, &r.Kind, &r.Relation, &r.ParentRunID, &r.TrialID, &r.PlanSHA256,
 		&r.ExecutionMode, &r.Diagnostic, &r.ScorerVersion, &r.Status, &r.Completeness, &r.StopReason,
-		&r.Sealed, &r.TelemetryIndexed, &r.ResumableByEvents, &r.IsContextSpeed,
+		&r.Sealed, &r.TelemetryIndexed, &r.ResumableByEvents, &r.IsAgentBench, &r.AgentID, &r.AgentMetricsJSON,
 		&r.PassedCases, &r.ValidCases, &r.TotalCases, &r.PassRate, &r.DecodeTPS, &r.OutputTPS, &r.PrefillTPS,
 		&r.LatencyP50MS, &r.LatencyP95MS, &r.PeakMemoryBytes, &r.PeakGPUMemoryBytes,
 		&r.StartedAt, &r.FinishedAt, &r.L05StatsJSON, &r.StartupParamsJSON, &r.EnvSnapshotJSON,
@@ -157,6 +159,7 @@ func normalizeRunDefaults(r *RunRecord) {
 		r.RunPath = "db://runs/" + r.RunID
 	}
 	r.Kind = defStr(r.Kind, "run")
+	r.AgentMetricsJSON = defStr(r.AgentMetricsJSON, "{}")
 	r.L05StatsJSON, r.StartupParamsJSON = defStr(r.L05StatsJSON, "{}"), defStr(r.StartupParamsJSON, "{}")
 	r.EnvSnapshotJSON, r.ConfigSnapshotJSON = defStr(r.EnvSnapshotJSON, "{}"), defStr(r.ConfigSnapshotJSON, "{}")
 	r.LimitationsJSON, r.CategoryScoresJSON = defStr(r.LimitationsJSON, "[]"), defStr(r.CategoryScoresJSON, "{}")
@@ -437,6 +440,7 @@ func applyRunSealParams(m RunRecord, p RunSealParams) RunRecord {
 	m.L05StatsJSON, m.StartupParamsJSON = defStr(p.L05StatsJSON, m.L05StatsJSON), defStr(p.StartupParamsJSON, m.StartupParamsJSON)
 	m.EnvSnapshotJSON, m.ConfigSnapshotJSON = defStr(p.EnvSnapshotJSON, m.EnvSnapshotJSON), defStr(p.ConfigSnapshotJSON, m.ConfigSnapshotJSON)
 	m.LimitationsJSON, m.CategoryScoresJSON, m.SummaryJSON = defStr(p.LimitationsJSON, m.LimitationsJSON), defStr(p.CategoryScoresJSON, m.CategoryScoresJSON), defStr(p.SummaryJSON, m.SummaryJSON)
+	m.AgentID, m.AgentMetricsJSON = defStr(p.AgentID, m.AgentID), defStr(p.AgentMetricsJSON, m.AgentMetricsJSON)
 	if p.SourceMTimeNS > 0 {
 		m.SourceMTimeNS = p.SourceMTimeNS
 	}
@@ -482,8 +486,10 @@ func (w *WorkspaceDB) ListRuns(ctx context.Context, opts RunListOptions) ([]RunR
 	if opts.SealedOnly {
 		conds = append(conds, "sealed = 1")
 	}
-	if opts.ExcludeContextSpeed {
-		conds = append(conds, "is_context_speed = 0")
+	if opts.ExcludeAgentBench {
+		conds = append(conds, "is_agent_bench = 0")
+	} else if opts.OnlyAgentBench {
+		conds = append(conds, "is_agent_bench = 1")
 	}
 	q := `SELECT ` + runSelectCols + ` FROM runs`
 	if len(conds) > 0 {

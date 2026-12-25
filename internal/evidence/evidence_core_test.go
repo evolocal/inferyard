@@ -448,7 +448,7 @@ func TestIntegrityLayoutSymlinkAndReferenceNegatives(t *testing.T) {
 		t.Fatal("expected presentation_bytes_changed")
 	}
 
-	// Studio pinned fixture, ContextSpeedBatchPaths symlinked root, DirtyState future schema & RunStatus precedence.
+	// Studio pinned fixture, DirtyState future schema & RunStatus precedence.
 	fixtureRun := filepath.Join(repoRootDir(t), "internal", "evidence", "testdata", "run")
 	if _, err := LoadTrialEvidence(fixtureRun, LoadOptions{}); !IsEvidenceCode(err, "incomplete_layout_manifest") {
 		t.Fatalf("testdata/run strict got %v", err)
@@ -463,20 +463,6 @@ func TestIntegrityLayoutSymlinkAndReferenceNegatives(t *testing.T) {
 		t.Fatalf("Tail(testdata/run) = (%d, %+v, %v)", len(recs), cur, err)
 	}
 
-	realDir := t.TempDir()
-	h64 := strings.Repeat("a", 64)
-	for _, b := range []struct{ name, exp string }{{"batch-ord", `"workloads":[{}]`}, {"batch-spd", `"profile":"context-speed.v1","workloads":[{}]`}} {
-		d := filepath.Join(realDir, b.name)
-		_ = os.MkdirAll(filepath.Join(d, "frozen-plan"), 0o755)
-		_ = os.WriteFile(filepath.Join(d, "batch.json"), []byte(`{"schema_version":3}`), 0o600)
-		_ = os.WriteFile(filepath.Join(d, "frozen-plan", "plan.json"), []byte(`{"schema_version":3,"plan_sha256":"`+h64+`","experiment":{`+b.exp+`},"trials":[{}]}`), 0o600)
-	}
-	symRoot := filepath.Join(t.TempDir(), "res-link")
-	if err := os.Symlink(realDir, symRoot); err == nil {
-		if sp, err := ContextSpeedBatchPaths(symRoot); err != nil || len(sp) != 1 || filepath.Base(sp[0]) != "batch-spd" {
-			t.Fatalf("ContextSpeedBatchPaths = (%v, %v)", sp, err)
-		}
-	}
 	hostPath := filepath.Join(tmp, "host.json")
 	_ = os.WriteFile(hostPath, []byte(`{"schema_version":99,"dirty":true,"run_id":"r1","kind":"run"}`), 0o600)
 	if st, err := ReadDirtyState(hostPath); err == nil || st != nil {

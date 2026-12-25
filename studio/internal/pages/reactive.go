@@ -46,7 +46,7 @@ var (
 	fixedScrollKeys  = map[string]bool{
 		"overview": true, "chat": true, "services": true, "models": true, "models/installed": true, "models/downloadable": true,
 		"engines": true, "benchmarks": true, "benchmarks/history": true, "detail": true, "reports": true,
-		"reports/speed": true, "reports/speed-detail": true, "reports/sweeps": true, "reports/compare": true,
+		"reports/agent": true, "reports/agent-detail": true, "reports/sweeps": true, "reports/compare": true,
 		"leaderboard": true, "space": true, "settings": true, "settings/about": true,
 	}
 )

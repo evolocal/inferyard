@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"maps"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,11 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/internal/bundles"
-	"inferyard/internal/config"
+	"inferyard/internal/agentbench"
 	"inferyard/internal/evidence"
-	"inferyard/internal/platforms"
-	iyruntime "inferyard/internal/runtime"
 	"inferyard/internal/tuning"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -618,76 +614,103 @@ func TestRemoteNodeSweepLifecycle(t *testing.T) {
 	require(t, synced.IsRemote && synced.VerifiedFromRaw, "expected VerifiedFromRaw remote report, got %+v", synced)
 }
 
-// --- Context Speed E2E ---
+// --- Agent Interaction E2E ---
 
-func TestContextSpeedPublicCLI(t *testing.T) {
-	if strings.TrimSpace(os.Getenv("STUDIO_SPEED_E2E_ROOT")) == "" {
+func TestAgentBenchPublicCLI(t *testing.T) {
+	if strings.TrimSpace(os.Getenv("STUDIO_AGENT_E2E_ROOT")) == "" {
 		allowParallel(t)
 	}
 	env := NewEnv(t, ResolveCLI(t))
-	root := evalPath(envOr("STUDIO_SPEED_E2E_ROOT", t.TempDir()))
-	output, work := filepath.Join(root, "output"), filepath.Join(root, "fixture")
+	root := evalPath(envOr("STUDIO_AGENT_E2E_ROOT", t.TempDir()))
+	output, work, binDir := filepath.Join(root, "output"), filepath.Join(root, "fixture"), filepath.Join(root, "bin")
 	mustOK(t, os.MkdirAll(output, 0o700), "mkdir output")
 	mustOK(t, os.MkdirAll(work, 0o700), "mkdir work")
+	stageFakeDimaBinary(t, binDir)
+	extraPath := binDir + string(os.PathListSeparator) + os.Getenv("PATH")
 
-	accepted := filepath.Join(work, "draft-accepted")
-	code, _, initResp, initErr := runGoCLICommand(t, env, "init", "--bundle", "zh-context-speed", "--out", accepted)
-	require(t, code == 0 && initResp["status"] == "prepared", "init accepted failed: code=%d resp=%+v stderr=%s", code, initResp, initErr)
-	bundlePath := filepath.Join(accepted, "bundles", "zh-context-speed.json")
-	_, err := os.Stat(bundlePath)
-	mustOK(t, err, "expected exported bundle at %s", bundlePath)
+	runWithPath := func(args ...string) (int, []byte, map[string]any, string) {
+		cmd := env.CommandContext(t.Context(), env.CLIPath, args...)
+		cmd.Env = withEnv(cmd.Env, "PATH", extraPath)
+		var stderrBuf syncBuffer
+		cmd.Stderr = &stderrBuf
+		stdout, err := cmd.Output()
+		exitCode := 0
+		if err != nil {
+			var exitErr *exec.ExitError
+			require(t, errors.As(err, &exitErr), "exec %v failed: %v", args, err)
+			exitCode = exitErr.ExitCode()
+		}
+		var parsed map[string]any
+		mustOK(t, json.Unmarshal(stdout, &parsed), "CLI %v non-JSON stdout (exit=%d stderr=%s):\n%s", args, exitCode, stderrBuf.String(), string(stdout))
+		return exitCode, stdout, parsed, stderrBuf.String()
+	}
 
-	rawBundle, err := bundles.BundleBytes("zh-context-speed")
-	mustOK(t, err, "BundleBytes")
-	var broken map[string]any
-	mustOK(t, json.Unmarshal(rawBundle, &broken), "unmarshal bundle")
-	broken["cases"] = []any{}
-	brokenPath, refused := filepath.Join(work, "broken-bundle.json"), filepath.Join(work, "invalid-refused")
-	writeJSONFile(t, brokenPath, broken)
-	badCode, _, badResp, _ := runGoCLICommand(t, env, "init", "--bundle", brokenPath, "--out", refused)
-	writeJSONFile(t, filepath.Join(output, "validation-rejection.json"), map[string]any{"exit_code": badCode, "response": badResp})
-	require(t, badCode == 2 && badResp["status"] == "blocked" && badResp["details"] == nil, "invalid bundle rejection mismatch: code=%d resp=%+v", badCode, badResp)
-	_, statErr := os.Stat(refused)
-	require(t, os.IsNotExist(statErr), "refused output dir must not be created: %v", statErr)
+	drvCode, _, drvResp, drvErr := runWithPath("agent-bench", "drivers")
+	require(t, drvCode == 0 && drvResp["status"] == "listed", "agent-bench drivers failed: code=%d resp=%+v stderr=%s", drvCode, drvResp, drvErr)
+	drvDetails, _ := drvResp["details"].(map[string]any)
+	drvList, _ := drvDetails["drivers"].([]any)
+	require(t, len(drvList) >= 2, "expected dima and codex in drivers: %+v", drvResp)
 
-	const nCtx = 65536
-	server := newFakeSpeedPrism(t, filepath.Join(work, "fixture-model.gguf"), nCtx)
-	cfgPath := writeSpeedFixtureConfig(t, work, bundlePath, server.srv.URL, nCtx)
-	planDir, batchDir := filepath.Join(work, "plan"), filepath.Join(work, "batch")
-	planCode, _, planResp, planErr := runGoCLICommand(t, env, "plan", "--preset", "context-speed", "--config", cfgPath, "--out", planDir)
-	require(t, planCode == 0 && planResp["status"] == "frozen", "plan failed: code=%d resp=%+v stderr=%s", planCode, planResp, planErr)
+	// Reject unsupported 64K tier.
+	badCode, _, _, _ := runWithPath("agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536")
+	require(t, badCode == 2, "expected exit 2 for unsupported 64K tier, got %d", badCode)
 
-	runRes := iyruntime.ExecuteBatchRun(t.Context(), iyruntime.BatchRunOptions{
-		PlanDir: filepath.Join(planDir, "plan.json"), OutputRoot: batchDir,
-		LockPath: filepath.Join(env.HostLockDir, "host.lock"), StatePath: filepath.Join(env.HostLockDir, "host-state.json"),
-		PreflightFn: syntheticSpeedPreflight(server.srv.URL), EnvironmentFn: syntheticSpeedEnvSnapshot, SamplerFactory: syntheticSpeedSampler,
-	})
-	require(t, runRes.ExitCode == 0 && runRes.Status == "finished" && runRes.Completeness == "complete" && server.RequestCount() == 5, "batch run failed: res=%+v reqs=%d", runRes, server.RequestCount())
+	const nCtx = 131072
+	server := newFakeAgentEngine(t, filepath.Join(work, "fixture-model.gguf"), nCtx)
+	runOut := filepath.Join(work, "agent-runs")
+	runCode, _, runResp, runErr := runWithPath(
+		"agent-bench", "run",
+		"--agent", "dima",
+		"--endpoint", server.srv.URL,
+		"--model", "synthetic-agent-model",
+		"--context-size", strconv.Itoa(nCtx),
+		"--engine-family", "llama-cpp",
+		"--out", runOut,
+	)
+	require(t, runCode == 0 || runCode == 3, "agent-bench run failed: code=%d resp=%+v stderr=%s", runCode, runResp, runErr)
+	runDir := ""
+	if det, ok := runResp["details"].(map[string]any); ok {
+		if rd, _ := det["run_dir"].(string); rd != "" {
+			runDir = rd
+		}
+	}
+	if runDir == "" {
+		entries, err := os.ReadDir(runOut)
+		mustOK(t, err, "readdir %s", runOut)
+		for _, ent := range entries {
+			if ent.IsDir() {
+				runDir = filepath.Join(runOut, ent.Name())
+				break
+			}
+		}
+	}
+	require(t, runDir != "" && server.RequestCount() >= 2, "expected sealed runDir and >=2 turns: dir=%q reqs=%d", runDir, server.RequestCount())
 
-	beforeHashes, htmlCount := walkTreeStats(t, batchDir)
+	beforeHashes, htmlCount := walkTreeStats(t, runDir)
 	beforeCalls := server.CallsSnapshot()
-	resCode, raw, _, resErr := runGoCLICommand(t, env, "speed-results", "--batch", batchDir)
-	require(t, resCode == 0, "speed-results failed: code=%d stderr=%s stdout=%s", resCode, resErr, string(raw))
-	afterHashes, _ := walkTreeStats(t, batchDir)
-	require(t, maps.Equal(beforeHashes, afterHashes) && slices.Equal(beforeCalls, server.CallsSnapshot()) && htmlCount == 0, "speed-results invariant failed")
+	resCode, raw, _, resErr := runWithPath("agent-bench", "results", "--run", runDir)
+	require(t, resCode == 0, "agent-bench results failed: code=%d stderr=%s stdout=%s", resCode, resErr, string(raw))
+	afterHashes, _ := walkTreeStats(t, runDir)
+	require(t, maps.Equal(beforeHashes, afterHashes) && slices.Equal(beforeCalls, server.CallsSnapshot()) && htmlCount == 0, "agent-bench results invariant failed")
 	writeFile(t, filepath.Join(output, "result.json"), raw, 0o600)
-	writeJSONFile(t, filepath.Join(output, "evidence.json"), map[string]any{
-		"batch": batchDir, "exit_code": resCode, "request_count": 5, "read_added_requests": 0,
-		"before": beforeHashes, "after": afterHashes, "html_count": 0, "fixture_boundary": "synthetic host and localhost httptest Prism engine",
-	})
-	result, err := inferyard.ParseContextSpeed(raw, 0)
-	mustOK(t, err, "Studio rejected real CLI")
-	require(t, len(result.Samples) == 5 && result.Summary != nil && result.Measurement.ValidCount == 5 &&
-		result.Summary.Columns.Time.Median == 0.4 && result.Summary.Columns.Prefill.Median == 250 && result.Summary.Columns.Decode.Median == 510, "wrong projection: %+v", result)
+
+	result, err := inferyard.ParseAgentInteractionResult(raw)
+	mustOK(t, err, "Studio rejected real CLI agent_interaction_result.v1")
+	require(t, result.ReadState == agentbench.ReadStateReadable && result.Sealed && result.Metrics != nil &&
+		result.Metrics.AgentID == "dima" && result.Metrics.ContextTier == nCtx && result.Metrics.PrimaryTurns >= 1,
+		"unexpected agent-bench projection: %+v", result)
 }
 
-func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
-	allowParallel(t)
+func TestStartAgentBenchFreshWorkspace(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Skip("context-speed community candidate requires darwin/arm64 or windows/x64")
+		t.Skip("agent-bench local engine fixture requires darwin or windows")
 	}
 	env := NewEnv(t, "")
-	writeFile(t, filepath.Join(env.Models, "fake-speed-262k.gguf"), append(fakeGGUFWithContext(262144), make([]byte, 4096)...), 0o600)
+	binDir := filepath.Join(t.TempDir(), "agent-bin")
+	stageFakeDimaBinary(t, binDir)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	writeFile(t, filepath.Join(env.Models, "fake-agent-262k.gguf"), append(fakeGGUFWithContext(262144), make([]byte, 4096)...), 0o600)
 	if runtime.GOOS == "windows" {
 		setupWindowsCommunityFake(t, env.Workspace)
 	} else {
@@ -698,111 +721,45 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 	svc := newTestService(t, env, 30*time.Second, false)
 	updateSettings(t, svc, map[string]any{"workspace_root": env.Workspace})
 	_ = svc.RefreshAssets()
-	modelName, engineName := discoverFakeAssets(t, svc, func(m core.ModelAsset) bool { return m.Name == "fake-speed-262k.gguf" })
+	modelName, engineName := discoverFakeAssets(t, svc, func(m core.ModelAsset) bool { return m.Name == "fake-agent-262k.gguf" })
 	waitUntil(t, 30*time.Second, 25*time.Millisecond, "device/registry idle", func() bool { return !svc.Device().Refreshing && !svc.Registry().Refreshing })
-	require(t, svc.Settings().Effective.InferyardStatus == "ok", "expected builtin InferyardStatus ok: %+v", svc.Settings().Effective)
 
-	started, apiErr := svc.StartContextSpeed(core.StartContextSpeedRequest{Model: modelName, Engine: engineName, Context: 65536})
-	mustAPI(t, apiErr, "StartContextSpeed")
-	var opsDir string
-	waitUntil(t, 45*time.Second, 50*time.Millisecond, "context-speed queued/running", func() bool {
+	drivers := svc.DetectAgentDrivers(t.Context())
+	require(t, slices.ContainsFunc(drivers, func(d inferyard.AgentDriverInfo) bool { return d.ID == "dima" && d.Available }), "expected dima driver available: %+v", drivers)
+
+	started, apiErr := svc.StartAgentBench(core.StartAgentBenchRequest{
+		Model:   modelName,
+		Engine:  engineName,
+		AgentID: "dima",
+		Context: inferyard.AgentInteractionTier128K,
+	})
+	mustAPI(t, apiErr, "StartAgentBench")
+	waitUntil(t, 60*time.Second, 50*time.Millisecond, "agent-bench done", func() bool {
 		for _, task := range svc.RunTasks() {
 			if task.TaskId != started.TaskId {
 				continue
 			}
-			require(t, task.State != "failed", "context-speed failed: err=%+v exit=%+v", task.Error, task.Exit)
-			if task.ContextSpeed != nil {
-				opsDir = task.ContextSpeed.Operations
-				if s := task.ContextSpeed.Stage; s == "queued" || s == "running" || task.State == "running" || task.ContextSpeed.Plan != nil {
-					return true
-				}
+			require(t, task.State != "failed", "agent-bench failed: err=%+v exit=%+v", task.Error, task.Exit)
+			if task.State == "done" {
+				return true
 			}
 		}
 		return false
 	})
-	_, _ = svc.CancelRun(started.TaskId)
-	for _, rel := range []string{"candidates/selected/candidate.toml", "bound/selected/config.toml", "plans/selected/plan.json"} {
-		_, err := os.Stat(filepath.Join(opsDir, filepath.FromSlash(rel)))
-		mustOK(t, err, "expected %s", rel)
-	}
+
+	res, rErr := svc.ReadAgentBench(t.Context(), started.TaskId)
+	mustAPI(t, rErr, "ReadAgentBench")
+	require(t, res.ReadState == agentbench.ReadStateReadable && res.Sealed && res.Metrics != nil && res.Metrics.PrimaryTurns >= 1, "unexpected ReadAgentBench result: %+v", res)
+
+	turns, tErr := svc.ReadAgentBenchTurns(t.Context(), started.TaskId)
+	mustAPI(t, tErr, "ReadAgentBenchTurns")
+	require(t, len(turns) >= 1, "expected at least 1 recorded turn, got %d", len(turns))
+
+	hist, hErr := svc.AgentBenchHistory()
+	mustAPI(t, hErr, "AgentBenchHistory")
+	require(t, slices.ContainsFunc(hist, func(row core.RunTask) bool { return row.TaskId == started.TaskId && row.Kind == "agent_bench" }), "task missing from history: %+v", hist)
 }
 
-func runGoCLICommand(t *testing.T, env *Env, args ...string) (int, []byte, map[string]any, string) {
-	t.Helper()
-	cmd := env.CommandContext(t.Context(), env.CLIPath, args...)
-	var stderrBuf syncBuffer
-	cmd.Stderr = &stderrBuf
-	stdout, err := cmd.Output()
-	exitCode := 0
-	if err != nil {
-		var exitErr *exec.ExitError
-		require(t, errors.As(err, &exitErr), "exec %v failed: %v", args, err)
-		exitCode = exitErr.ExitCode()
-	}
-	var parsed map[string]any
-	mustOK(t, json.Unmarshal(stdout, &parsed), "CLI %v non-JSON stdout (exit=%d stderr=%s):\n%s", args, exitCode, stderrBuf.String(), string(stdout))
-	return exitCode, stdout, parsed, stderrBuf.String()
-}
-
-func writeSpeedFixtureConfig(t *testing.T, dir, bundlePath, endpointURL string, nCtx int) string {
-	t.Helper()
-	modelPath, tmplPath, binPath := filepath.Join(dir, "fixture-model.gguf"), filepath.Join(dir, "chat-template.jinja"), filepath.Join(dir, exeName("llama-server"))
-	writeFile(t, modelPath, fakeGGUFWithContext(uint32(nCtx)), 0o600)
-	writeFile(t, tmplPath, []byte(speedFixtureTemplate), 0o600)
-	writeFile(t, binPath, []byte("synthetic-prism-binary"), 0o700)
-	binSHA, tmplSHA, manifestPath := sha256File(t, binPath), sha256File(t, tmplPath), filepath.Join(dir, "engine-sha256.json")
-	writeJSONFile(t, manifestPath, map[string]string{filepath.Base(binPath): binSHA})
-	u, err := url.Parse(endpointURL)
-	mustOK(t, err, "parse endpointURL")
-	args := []string{"--no-cache-prompt", "--no-cache-idle-slots", "--cache-ram", "0", "-m", modelPath, "--host", u.Hostname(), "--port", u.Port(), "-ngl", "0", "-t", "6", "-tb", "6", "-c", fmt.Sprint(nCtx), "-np", "1", "--reasoning", "off"}
-	cfgPath := filepath.Join(dir, "speed.toml")
-	writeFile(t, cfgPath, []byte(formatSchemaV3TOML(schemaV3TOMLParams{
-		DeviceID: "LAB-LOCAL-001", ModelDisplayName: "synthetic-speed-model", ModelRepo: "fixture/local", ModelRev: "fixture-v1",
-		ModelPath: modelPath, TemplatePath: tmplPath, TemplateSHA: tmplSHA, EngineRelease: "prism-" + evidence.PrismBuild,
-		BinaryPath: binPath, BinarySHA: binSHA, ManifestPath: manifestPath, StartupArgsJSON: string(mustJSON(args)),
-		EndpointURL: endpointURL, ServerPID: int64(os.Getpid()), StartTicks: 67890, BundlePath: bundlePath, BundleVersion: config.ContextSpeedBundleVersion,
-		OutputRoot: filepath.Join(dir, "results"), BackgroundLoad: "synthetic", ContextSize: int64(nCtx), Threads: 6, MaxTokens: 256, Seed: 0,
-		Temperature: 0, TopP: 1, TopK: 1, MinAvailMem: 1073741824,
-		ExtraSections: "[execution]\nrepeats = 1\nconcurrency = 1\nwarmup_count = 0\norder = \"fixed\"\ntimeout_seconds = 3\n[telemetry]\nservice_rss_required = false\n",
-	})), 0o600)
-	return cfgPath
-}
-
-func syntheticSpeedEnvSnapshot(_ context.Context) (map[string]any, error) {
-	return map[string]any{
-		"platform": "Linux", "architecture": "fixture", "kernel": "fixture", "cpu_model": "synthetic", "logical_cpus": int64(1),
-		"memory_total_bytes": int64(16) << 30, "mem_available_bytes": int64(8) << 30, "ac_online": true,
-		"profile": "balanced", "governor": "powersave", "epp": "balance_performance", "gpu": map[string]any{"backend": "not_used", "reason": "cpu_only_scope"},
-	}, nil
-}
-func syntheticSpeedPreflight(origin string) iyruntime.PreflightFunc {
-	return func(ctx context.Context, cfg map[string]any, _ iyruntime.PreflightOptions) (iyruntime.PreflightResult, error) {
-		ep, model, engine := cfg["endpoint"].(map[string]any), cfg["model"].(map[string]any), cfg["engine"].(map[string]any)
-		tmplID, err := config.HashFile(ctx, model["template_path"].(string), model["template_sha256"].(string))
-		if err != nil {
-			return iyruntime.PreflightResult{}, err
-		}
-		binID, err := config.HashFile(ctx, engine["binary_path"].(string), engine["binary_sha256"].(string))
-		if err != nil {
-			return iyruntime.PreflightResult{}, err
-		}
-		envSnap, _ := syntheticSpeedEnvSnapshot(ctx)
-		proc := map[string]any{"pid": ep["server_pid"], "start_ticks": ep["process_start_ticks"], "binary": "verified", "endpoint": "verified"}
-		fileRecs := []any{map[string]any{"path": tmplID.Path, "sha256": tmplID.SHA256}, map[string]any{"path": binID.Path, "sha256": binID.SHA256}}
-		return iyruntime.PreflightResult{
-			Identity: map[string]any{"origin": origin, "process": proc, "environment": envSnap, "verification": "verified", "files": fileRecs},
-			Files:    []config.FileIdentity{tmplID, binID}, Origin: origin, Process: proc, Environment: envSnap, RuntimeLibraryHashes: map[string]any{},
-		}, nil
-	}
-}
-func syntheticSpeedSampler(sink platforms.TrialSamplerSink, cfg, startEnv map[string]any, _ bool) platforms.LiveSampler {
-	return platforms.NewMemorySampler(platforms.LiveSamplerOptions{
-		Sink: sink, Config: cfg, StartEnvironment: startEnv, DisableGPU: true, DisableSensors: true,
-		EnvironmentFn: func(_ context.Context, _ map[string]any) (map[string]any, error) {
-			return syntheticSpeedEnvSnapshot(context.Background())
-		},
-	})
-}
 func walkTreeStats(t *testing.T, root string) (map[string]string, int) {
 	t.Helper()
 	hashes, htmlCount := map[string]string{}, 0

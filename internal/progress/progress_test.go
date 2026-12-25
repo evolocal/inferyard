@@ -10,6 +10,7 @@ import (
 
 	"pgregory.net/rapid"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/provisioning"
@@ -185,5 +186,69 @@ func TestPropGroupCompleteAndWorkspaceIsolation(t *testing.T) {
 	}
 	if !runMetaBelongsToWorkspace(ws, wsBundle, nil, wsBundle) || runMetaBelongsToWorkspace(ws, wsBundle, nil, filepath.Join(ws+"-copy", "bundles", "zh-core.json")) {
 		t.Fatal("runMetaBelongsToWorkspace isolation mismatch")
+	}
+}
+
+func TestInspectWorkspaceSkipsAgentInteractionRuns(t *testing.T) {
+	ws := filepath.Join(t.TempDir(), "ws")
+	initTestWorkspace(t, ws, "zh-smoke")
+
+	writeJSONFile(t, filepath.Join(ws, "preflight", "device-1", "device-preflight.json"), map[string]any{
+		"kind": "device_preflight.v1", "hardware": map[string]any{"platform": "Darwin"}, "recommendation": map[string]any{"status": "recommended"},
+	})
+	candPath := filepath.Join(ws, "candidates", "zh-smoke-1", "candidate.toml")
+	writeTextFile(t, candPath, "# candidate\n")
+	writeJSONFile(t, filepath.Join(ws, "candidates", "zh-smoke-1", "preparation.json"), map[string]any{
+		"kind": "config_candidate.v1", "schema_version": 3, "bundle": filepath.Join(ws, "bundles", "zh-smoke.json"), "candidate": candPath,
+	})
+	cfgPath := filepath.Join(ws, "bound", "zh-smoke-1", "config.toml")
+	writeTextFile(t, cfgPath, "# bound\n")
+	writeJSONFile(t, filepath.Join(ws, "bound", "zh-smoke-1", "preparation.json"), map[string]any{
+		"kind": "config_binding.v1", "schema_version": 3, "candidate": candPath, "config": cfgPath,
+	})
+
+	runDir := filepath.Join(ws, "results", "sealed-run-1")
+	copySealedRunFixtureForProgress(t, runDir)
+	if rawB, err := os.ReadFile(filepath.Join(runDir, "inputs.json")); err == nil {
+		if parsed, pErr := canonicaljson.ParseStrict(rawB); pErr == nil {
+			writeJSONFile(t, filepath.Join(ws, "bundles", "zh-smoke.json"), parsed.(map[string]any)["documents"].(map[string]any)["bundle"].(map[string]any)["payload"])
+		}
+	}
+
+	// Sealed Agent Interaction run directory alongside standard trial runs.
+	sealedAgentDir := filepath.Join(ws, "results", "agent-bench-sealed-1")
+	writeJSONFile(t, filepath.Join(sealedAgentDir, "manifest.json"), map[string]any{
+		"schema_version": agentbench.SchemaVersion,
+		"kind":           agentbench.ManifestKind,
+		"run_id":         "agent-sealed-1",
+		"sealed":         true,
+	})
+	writeJSONFile(t, filepath.Join(sealedAgentDir, "run.json"), map[string]any{
+		"schema_version": agentbench.SchemaVersion,
+		"run_id":         "agent-sealed-1",
+		"suite":          agentbench.SuiteID,
+		"profile":        agentbench.ProfileID,
+	})
+	writeJSONFile(t, filepath.Join(sealedAgentDir, "result.json"), map[string]any{
+		"schema_version": agentbench.SchemaVersion,
+		"kind":           agentbench.ResultKind,
+		"read_state":     agentbench.ReadStateReadable,
+		"run_id":         "agent-sealed-1",
+	})
+
+	// Unsealed Agent Interaction run directory (no manifest.json yet).
+	unsealedAgentDir := filepath.Join(ws, "results", "agent-bench-unsealed-2")
+	writeJSONFile(t, filepath.Join(unsealedAgentDir, "run.json"), map[string]any{
+		"schema_version": agentbench.SchemaVersion,
+		"run_id":         "agent-unsealed-2",
+		"suite":          agentbench.SuiteID,
+	})
+
+	wp, err := InspectWorkspaceTyped(t.Context(), InspectOptions{Workspace: ws})
+	if err != nil {
+		t.Fatalf("InspectWorkspaceTyped failed with agent-interaction dirs in results: %v", err)
+	}
+	if len(wp.Bundles) != 1 || wp.Bundles[0].Phase != "run_complete" || len(wp.Bundles[0].Runs) != 1 {
+		t.Fatalf("unexpected bundle progress: %+v", wp.Bundles)
 	}
 }

@@ -2,7 +2,6 @@ package pages
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -12,68 +11,27 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
-	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
 const (
-	benchmarksTabTasks, benchmarksTabHistory                                                        = 0, 1
-	speedPreparing, speedBinding, speedPlanning, speedMeasuring, speedReading, speedDone speedStage = 0, 1, 2, 3, 4, 5
-	speedCancelling, speedCancelled, speedFailed, speedPartial, speedQueued              speedStage = 6, 7, 8, 9, 10
+	benchmarksTabTasks, benchmarksTabHistory = 0, 1
 )
 
 type (
-	bmTask      = core.RunTask
-	bmRun       = core.RunSummary
-	bmErr       = core.ApiError
-	bmSw        = core.SweepRecord
-	bmRes       = inferyard.ContextSpeedResult
-	bmList      = design.StaggerList
-	bmKind      = design.StateKind
-	speedStage  uint8
-	speedSample struct {
-		context, prompt          *int
-		seconds, prefill, decode *float64
-		reason, missing          string
-	}
-	speedTask struct {
-		nodeID, selectionModel, selectionEngine, id, model, engine, backend, startedAt, reason string
-		result                                                                                 *bmRes
-		completed, context, stoppedPhase                                                       int
-		budget                                                                                 float64
-		stage                                                                                  speedStage
-		samples                                                                                []speedSample
-		summary                                                                                *speedSample
-		apiErr                                                                                 *bmErr
-	}
-	speedWorkspace struct {
-		selected, sweep, reading      bool
-		typeTab, typeTabSeen, context int
-		readSeq                       uint64
-		current, opened               *speedTask
-		history                       []*speedTask
-		readError                     string
-		readErr                       *bmErr
-		table, samples, historyTable  pageTableState
-	}
-	speedConfigPanelSpec struct {
-		noticeKey, reason   string
-		maxCtx              *int64
-		stopAction, onStart func()
-		busy                bool
-	}
+	bmTask = core.RunTask
+	bmRun  = core.RunSummary
+	bmErr  = core.ApiError
+	bmSw   = core.SweepRecord
+	bmList = design.StaggerList
+	bmKind = design.StateKind
 	historyRunDrawerOpenKey struct{}
 )
 
 var (
-	speedStageKeys      = [...]string{"speed.stage.preparing", "common.stage.bind", "speed.stage.planning", "speed.stage.measuring", "speed.stage.reading", "speed.stage.done", "speed.stage.cancelling", "common.state.cancelled", "common.state.incomplete", "speed.stage.partial", "speed.stage.queued"}
-	speedStageWireNames = [...]string{"preparing", "binding", "planning", "measuring", "reading", "done", "cancelling", "cancelled", "failed", "partial", "queued"}
-	speedRunStates      = [...]string{"starting", "starting", "starting", "running", "running", "done", "cancelling", "cancelled", "failed", "done", "starting"}
-	speedPhaseIdx       = [...]int{0, 1, 2, 3, 4, 5, 3, 3, 3, 5, 0}
-	bmStageK            = [...]bmKind{lbSAct, lbSAct, lbSAct, lbSAct, lbSAct, lbSSuc, lbSWarn, lbSWarn, lbSDng, lbSWarn, lbSNeut}
-	historyStatusKinds  = map[string]bmKind{"complete": lbSSuc, "completed": lbSSuc, "partial": lbSWarn, "dirty": lbSWarn, "run_incomplete": lbSWarn, "failed": lbSDng, "invalid": lbSDng}
+	historyStatusKinds = map[string]bmKind{"complete": lbSSuc, "completed": lbSSuc, "partial": lbSWarn, "dirty": lbSWarn, "run_incomplete": lbSWarn, "failed": lbSDng, "invalid": lbSDng}
 )
 
 func bmBadgeMinW(l ...string) float32 {
@@ -124,7 +82,7 @@ func (s *viewState) benchmarksTasksTabView() {
 	t, isRemote, tasks := lbTok(), s.remoteView(), s.activeBenchmarkTasks()
 	rel, col, lookup, ren := t.Space.Rel, t.Color, s.buildSweepRunLookup(), s.renderBenchmarkTaskRowWithLookup
 	if !isRemote {
-		cur := s.localSpeedCurrent()
+		cur := s.localAgentBenchCurrent()
 		emitIf(cur != nil && cur.active() && !lbAny(s.tasks, func(rt bmTask) bool { return rt.TaskId == cur.id }), func() { tasks = append(slices.Clone(tasks), cur.toRunTask()) })
 		errorView(s.sweepsError)
 	}
@@ -135,7 +93,7 @@ func (s *viewState) benchmarksTasksTabView() {
 			for _, tk := range tasks {
 				emitIf(!terminal(tk.State) && !tk.Queued && tk.State != "queued" && !absorbed[tk.TaskId], func() { found = true; addTk(items, tk) })
 			}
-			if !found && !isRemote && s.localSpeedCurrent() == nil && (s.binding || (s.task.stage != "" && s.task.stage != "done" && !lbAny(s.tasks, func(rt bmTask) bool { return !terminal(rt.State) }))) {
+			if !found && !isRemote && s.localAgentBenchCurrent() == nil && (s.binding || (s.task.stage != "" && s.task.stage != "done" && !lbAny(s.tasks, func(rt bmTask) bool { return !terminal(rt.State) }))) {
 				afLbl, be := tr("benchmarks.badge.active_flow"), s.engineComputeBackendByName(s.engine)
 				items.Item("active-flow", func() {
 					compactListRowCard("bench-active-flow", func(r float32) listRowOptions {
@@ -156,18 +114,8 @@ func (s *viewState) benchmarksTasksTabView() {
 	bmStagger("benchmarks-queued-section", "benchmarks-queued-list", "common.task.queued", retainSlice(tasks, func(tk bmTask) bool { return !terminal(tk.State) && (tk.Queued || tk.State == "queued") }), addTk)
 	s.renderBenchmarkRecentSection(isRemote, tasks, lookup)
 }
-func (s *viewState) speedCurrentFor(nid string) *speedTask {
-	if s != nil && s.speed != nil && s.speed.current != nil && s.speed.current.nodeID == nid {
-		return s.speed.current
-	}
-	return nil
-}
-func (s *viewState) localSpeedCurrent() *speedTask { return s.speedCurrentFor("") }
-func (s *viewState) activeSpeedCurrent() *speedTask {
-	return s.speedCurrentFor(pick(s.remoteView(), s.activeNodeID(), ""))
-}
 func (s *viewState) hasActiveBenchmarkFlow() bool {
-	return (s.remoteView() && s.activeSpeedCurrent() != nil) || (!s.remoteView() && (s.localSpeedCurrent() != nil || s.binding || s.running() != nil || (s.task.stage != "" && s.task.stage != "done")))
+	return (s.remoteView() && s.activeAgentBenchCurrent() != nil) || (!s.remoteView() && (s.localAgentBenchCurrent() != nil || s.binding || s.running() != nil || (s.task.stage != "" && s.task.stage != "done")))
 }
 func (s *viewState) effectiveLiveTask(tk bmTask) bmTask {
 	if !terminal(tk.State) && !tk.Queued && tk.State == "starting" && tk.PreparationStage == "" {
@@ -179,12 +127,12 @@ func (s *viewState) effectiveLiveTask(tk bmTask) bmTask {
 func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunLookup) {
 	t := lbTok()
 	tk = s.effectiveLiveTask(lookup.enrichTaskForDisplay(tk))
-	title, engName, isLive := benchmarkTaskTitle(tk), cmp.Or(lbPtr(tk.ContextSpeed).Engine, lbTrim(tk.EngineName)), !terminal(tk.State) && !tk.Queued && tk.State != "queued"
+	title, engName, isLive := benchmarkTaskTitle(tk), cmp.Or(lbPtr(tk.AgentBench).Engine, lbTrim(tk.EngineName)), !terminal(tk.State) && !tk.Queued && tk.State != "queued"
 	subSig, sub := s.benchmarkTaskSubtitleLive(tk)
-	iconEng, liveProg, sweepID, openedSweep, be := cmp.Or(engName, lbTrim(tk.EngineFamily), pick(isLive && !s.remoteView(), s.engine, "")), -1.0, lookup.sweepIDForTask(tk), false, pick(tk.Backend == "" && engName != "" && (!s.remoteView() || tk.Kind == "context_speed"), s.engineComputeBackendByName(engName), tk.Backend)
+	iconEng, liveProg, sweepID, openedSweep, be := cmp.Or(engName, lbTrim(tk.EngineFamily), pick(isLive && !s.remoteView(), s.engine, "")), -1.0, lookup.sweepIDForTask(tk), false, pick(tk.Backend == "" && engName != "" && (!s.remoteView() || tk.Kind == "agent_bench"), s.engineComputeBackendByName(engName), tk.Backend)
 	if isLive {
-		if tk.ContextSpeed != nil && tk.ContextSpeed.Stage == "measuring" {
-			liveProg = float64(tk.ContextSpeed.Completed) / 5
+		if tk.AgentBench != nil && tk.AgentBench.Context > 0 && tk.AgentBench.CurrentPromptTokens > 0 {
+			liveProg = min(1.0, max(0.0, float64(tk.AgentBench.CurrentPromptTokens)/float64(tk.AgentBench.Context)))
 		} else if prog := s.activeTaskProgress(tk); prog != nil && lbPtr(prog.Total) > 0 && (prog.Done > 0 || prog.CurrentCaseId != nil) {
 			liveProg = progressValue(prog.Done, prog.Total)
 		}
@@ -192,13 +140,13 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunL
 	swClick, stLbl, stKind, stW, pPad := s.lbN(func() { openedSweep = true; s.openSweepFromHistory(sweepID, false) }), taskLabelFor(design.ContextLocale(), tk), runTaskStateKind(tk), taskStatusBadgeMinWidth(), st.Padding(0, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX)
 	onClick := s.lbN(func() {
 		if !openedSweep && (s.remoteView() || s.openedSweepID() == "") {
-			if tk.Kind != "context_speed" {
+			if tk.Kind != "agent_bench" {
 				s.selectTask(tk.TaskId)
 			} else if terminal(tk.State) {
-				lbDo(s.remoteView(), func() { s.openRemoteSpeed(s.activeNodeID(), tk) }, func() { s.openSpeed(tk.TaskId) })
+				lbDo(s.remoteView(), func() { s.openRemoteAgentBench(s.activeNodeID(), tk) }, func() { s.openAgentBench(tk.TaskId) })
 			} else {
-				w, nid := s.ensureSpeedWorkspace(), pick(s.remoteView(), s.activeNodeID(), "")
-				emitIf(w.current == nil || w.current.id != tk.TaskId, func() { c := speedFromTask(tk); c.nodeID = nid; w.current = c })
+				w, nid := s.ensureAgentBenchWorkspace(), pick(s.remoteView(), s.activeNodeID(), "")
+				emitIf(w.current == nil || w.current.id != tk.TaskId, func() { c := agentBenchFromTask(tk); c.nodeID = nid; w.current = c })
 				s.benchFlowOpen = true
 			}
 		}
@@ -224,8 +172,15 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunL
 	}, func(float32) { collapseReveal("bench-task-progress-"+tk.TaskId, isLive, 0, pFn) })
 }
 func (s *viewState) benchmarkLivePrefix(tk bmTask) []string {
-	if tk.ContextSpeed != nil && tk.ContextSpeed.Stage == "measuring" {
-		return []string{trf("speed.task.completed_count", "completed", tk.ContextSpeed.Completed)}
+	if ab := tk.AgentBench; ab != nil && (ab.CurrentTurn > 0 || ab.CurrentPromptTokens > 0) {
+		var parts []string
+		if ab.CurrentTurn > 0 || ab.PrimaryTurns > 0 {
+			parts = append(parts, trf("agent_bench.live.turns", "turn", max(ab.CurrentTurn, ab.PrimaryTurns), "primary", ab.PrimaryTurns))
+		}
+		if ab.CurrentPromptTokens > 0 && ab.Context > 0 {
+			parts = append(parts, trf("agent_bench.live.depth", "current", agentTokensKLabel(ab.CurrentPromptTokens), "target", agentContextLabel(ab.Context)))
+		}
+		return parts
 	} else if prog := s.activeTaskProgress(tk); prog != nil && lbPtr(prog.Total) > 0 {
 		return []string{trf("dashboard.run.cases_progress", "done", prog.Done, "total", *prog.Total)}
 	}
@@ -247,7 +202,9 @@ func (s *viewState) benchmarkLiveProgressSignal(tk bmTask) (*ui.Signal[string], 
 }
 func (s *viewState) benchmarkTaskSubtitleLive(tk bmTask) (*ui.Signal[string], string) {
 	eng := lbTrim(tk.EngineName)
-	emitIf(tk.Kind == "context_speed" && tk.ContextSpeed != nil, func() { eng = cmp.Or(lbTrim(tk.ContextSpeed.DisplayEngine), lbTrim(tk.ContextSpeed.Engine)) })
+	emitIf(tk.Kind == "agent_bench" && tk.AgentBench != nil, func() {
+		eng = cmp.Or(core.FormatAgentBenchEngineDisplay(tk.AgentBench.Engine, tk.AgentBench.DisplayEngine), core.FormatAgentBenchEngineDisplay(tk.EngineFamily, tk.EngineName))
+	})
 	parts := appendNonEmpty(nil, eng)
 	if terminal(tk.State) || tk.Queued || tk.State == "queued" {
 		ts := pick(terminal(tk.State), cmp.Or(emptyText(tk.FinishedAt), emptyText(tk.StartedAt), tk.CreatedAt), cmp.Or(emptyText(tk.StartedAt), tk.CreatedAt))
@@ -270,384 +227,6 @@ func taskStatusBadgeMinWidth() float32 {
 }
 func sweepStateBadgeMinWidth() float32 {
 	return bmBadgeMinW(lbMap([]string{core.SweepStateRunning, core.SweepStateCompleted, core.SweepStateInterrupted, core.SweepStateCancelled, "preparing"}, sweepStateLabelFor)...)
-}
-func (r *speedTask) active() bool {
-	return r.stage <= speedReading || r.stage == speedCancelling || r.stage == speedQueued
-}
-func (r *speedTask) label() string       { return l10n.TR(speedStageKeys[r.stage]) }
-func speedBadgeKind(s speedStage) bmKind { return pick(s == speedCancelling, lbSAct, bmStageK[s]) }
-func (r *speedTask) toRunTask() bmTask {
-	st, state, wire := r.startedAt, "running", ""
-	emitIf(int(r.stage) < len(speedStageWireNames), func() { state, wire = speedRunStates[r.stage], speedStageWireNames[r.stage] })
-	return bmTask{TaskId: r.id, Kind: "context_speed", State: state, Queued: r.stage == speedQueued, Backend: r.backend, StartedAt: pick(st != "", &st, (*string)(nil)), ContextSpeed: &core.ContextSpeedTask{Model: r.model, Engine: r.engine, Context: r.context, Stage: wire, Completed: r.completed}}
-}
-func (s *viewState) speedTypeSwitch() bool {
-	if s.speed == nil {
-		return false
-	}
-	w, want := s.speed, pick(s.speed.sweep, 2, pick(s.speed.selected, 1, 0))
-	upd := func() { w.selected, w.sweep, w.typeTabSeen = w.typeTab == 1, w.typeTab == 2, w.typeTab }
-	lbDo(w.typeTabSeen != want, func() {
-		w.typeTab, w.typeTabSeen = want, want
-		emitIf(ui.Current() != nil, func() { ui.Current().Post(notifyActiveView) })
-	}, func() { emitIf(w.typeTab != w.typeTabSeen, upd) })
-	studioUnderlineTabs(&w.typeTab, tr("speed.tab.standard"), tr("common.context_speed"), tr("sweep.tab"))
-	return w.selected
-}
-func (s *viewState) renderSpeedConfigPanel(spec speedConfigPanelSpec) {
-	t, w, spTxt, stLbl := lbTok(), s.ensureSpeedWorkspace(), trf("speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples), tr("speed.action.start")
-	col, cs := t.Color, t.Type.Caption
-	contextSpeedTierField(&w.context, spec.maxCtx)
-	hWrap(t.Space.Rel.Tight, func() { svgGlyph(remixicon.Gauge, 14, col.FgSecondary); lbPre(spTxt, cs, col.FgSecondary) })
-	collapseReveal(spec.noticeKey, spec.reason != "" || spec.stopAction != nil, 0, func() { lbNotice(spec.noticeKey+"-notice", lbSWarn, spec.reason, spec.stopAction) })
-	s.renderBenchmarkProcessInterference(spec.noticeKey+"-process-interference", true)
-	lbRow(func() { primaryActionButton(stLbl, spec.busy).Disabled(spec.reason != "").OnClick(spec.onStart) }, lbFill, st.Justify(st.End), st.Align(st.Center))
-}
-func (s *viewState) speedSelection() bool {
-	if s.speed != nil && s.speed.selected {
-		m, _ := s.findModelAsset(s.model)
-		reason := s.speedStartBlockReason()
-		s.renderSpeedConfigPanel(speedConfigPanelSpec{noticeKey: "speed-select-notice", maxCtx: m.ContextLength, reason: reason, stopAction: s.speedConfigNoticeAction(reason), onStart: s.lbN(s.startSpeed)})
-		return true
-	}
-	return false
-}
-func (s *viewState) speedStartBlockReason() string {
-	checks := [9]bool{s.localEngine() != nil, s.environmentMissing(), !s.preflightReady(), s.newTaskPending, s.busy, s.running() != nil, s.engine == "", s.engineState.State == "orphaned", engineLocked(s.engineState.State) && !s.standaloneRunningForBenchmarkConflict()}
-	keys := [9]string{"speed.block.local_engine", "speed.block.env_missing", "speed.block.preflight", "speed.block.prev_task", "speed.block.busy", "speed.block.running", "speed.block.no_engine", "speed.block.orphaned", "speed.block.engine_locked"}
-	if i := slices.Index(checks[:], true); i >= 0 {
-		return l10n.TR(keys[i])
-	} else if e := s.eligibility(s.engine); e.State != core.EngineCheckEligible {
-		return pick(e.State == core.EngineCheckChecking, l10n.TR("speed.block.checking"), pick(e.State == core.EngineCheckIneligible, l10n.TRf("speed.block.ineligible", "reason", human(e.Reason)), l10n.TR(pick(e.Reason == "cli_outdated", "speed.block.cli_outdated", "speed.block.unverified"))))
-	} else if len(s.compatibleModelsForSelectedEngine()) == 0 || s.model == "" {
-		return l10n.TR(pick(s.model == "" && len(s.compatibleModelsForSelectedEngine()) > 0, "speed.block.no_model", "dashboard.candidate.no_compatible_models_hint"))
-	} else if m, ok := s.findModelAsset(s.model); !ok || !m.Available || !s.compatibleModel(m) {
-		return l10n.TR("engine.local.error.format_mismatch")
-	} else if m.ContextLength != nil && s.speed != nil && *m.ContextLength < int64(s.speed.context) {
-		return l10n.TRf("speed.block.model_context_short", "max", lbFmt("%g", float64(*m.ContextLength)/1024), "target", s.speed.context/1024)
-	}
-	return ""
-}
-func (s *viewState) speedTaskView() {
-	t, r := lbTok(), s.speed.current
-	rel, col, cur := t.Space.Rel, t.Color, pick((r.stage == speedFailed || r.stage == speedCancelled) && r.stoppedPhase > 0, r.stoppedPhase-1, speedPhaseIdx[r.stage])
-	steps, stepCnt, stepKind := speedWorkflowSteps(cur, r.stage == speedFailed, r)
-	stepKind, pct, barVal, stKind, stMinW := pick(r.stage == speedCancelled || r.stage == speedPartial, lbSWarn, stepKind), min(100, max(0, r.completed*20)), pick(r.stage == speedMeasuring || r.stage == speedDone || r.stage == speedPartial || r.stage == speedFailed || r.stage == speedCancelled, float64(r.completed)/5, -1.0), bmStageK[r.stage], bmBadgeMinW(lbMap(speedStageKeys[:], tr)...)
-	elapsedSig, elapsedStatic, cancelOpt := (*ui.Signal[string])(nil), "", destructiveOption{kind: destructiveCancelRun, id: r.id, label: tr("speed.cancel.label"), confirmLabel: tr("speed.cancel.confirm"), prompt: tr("speed.cancel.prompt"), disabled: !r.active() || r.stage == speedCancelling}
-	emitIf(r.stage == speedMeasuring, func() { elapsedSig, elapsedStatic = s.taskElapsedSignal(r.startedAt, "· ") })
-	onCancel := s.lbN(func() {
-		if w := s.speed; w != nil && w.current != nil {
-			id, nid, msg := w.current.id, w.current.nodeID, l10n.TR("speed.toast.cancel_requested")
-			lbDo(nid != "", func() { s.cancelRemoteSpeed(nid, id) }, func() { s.work(func() (string, *bmErr) { _, e := s.service.CancelRun(id); return msg, e }) })
-		}
-	})
-	hdr := func() {
-		hWrapCenter(rel.Group, func() {
-			modelIconBox(s.modelIconHint(r.model), 36, t.Radius.Control)
-			vGrow(rel.Atomic, func() {
-				hWrapCenter(rel.Tight, func() {
-					balancedText(lbFmt("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Style(st.FontWeight(st.Bold), st.FontSize(t.Type.Body), lbTnum, st.TextColor(col.FgPrimary), lbMin0)
-					computeBackendBadge(s.speedTaskBackend(r))
-					smBadge(tr(speedStageKeys[r.stage]), stKind, pick(r.active(), badgeDot, badgeSoft)).Style(st.MinWidth(stMinW))
-				})
-				hWrapCenter(rel.Tight, func() {
-					captionNum(inferyard.ContextSpeedBundleID + " · " + r.id)
-					if r.budget > 0 {
-						bTxt := trf("speed.task.time_budget", "seconds", lbFmt("%.0f", r.budget))
-						bFn := func() { tertiaryCaption("·").Style(lbNoShr, lb1Line); captionNum(bTxt).Style(lbNoShr, lb1Line) }
-						lbRow(bFn, st.Align(st.Center), st.Gap(rel.Tight), lbNoShr, collapseTransition()).Key("speed-time-budget-" + r.id)
-					}
-				})
-			})
-			smB, act := badgeOptions{Size: design.SizeSM}, s.dangerIconDestructiveAction
-			hShrink(rel.Tight, func() { inlineBadge(stepCnt, stepKind, smB); act(remixicon.Square, cancelOpt, onCancel) })
-		}).Key("speed-target-card")
-	}
-	body := func(embedBar bool) {
-		stFg, dotPat, pSt, pW := t.State.ForKind(stKind), pick(r.stage == speedMeasuring, dots.PatternEqualizer, dots.PatternOrbit), st.Of(st.FontWeight(st.Bold), st.FontSize(t.Type.Section), lbTnum, st.TextColor(t.State.ForKind(stKind)), lb1Line), tabularSampleWidth("100%", t.Type.Section, 700)
-		hWrapCenter(rel.Tight, func() {
-			centeredSlot(14, 14, pick(r.active() && r.stage != speedQueued && r.stage != speedCancelling, func() { design.DotLoader(dotPat, 14, col.Active.Solid, "") }, func() { design.StaticStatusDot(stFg) }))
-			lbT(trf("speed.task.completed_count", "completed", r.completed), st.FontWeight(st.Bold), lbTnum, lbNoShr, lb1Line)
-			elBox := pick(elapsedSig != nil, func() { captionNumSignal(elapsedSig).Style(lb1Line) }, func() { emitIf(elapsedStatic != "", func() { captionNum(elapsedStatic).Style(lb1Line) }) })
-			lbBox(elBox, st.MinWidth(elapsedPillMinWidth()+tabularSampleWidth("· ", t.Type.Caption, 400)))
-			emitIf(embedBar, func() { ui.Spacer(); lbEndCell(pW, func() { ui.Textf("%d%%", pct).Style(pSt) }) })
-		}).Key("speed-elapsed-" + r.id)
-		emitIf(embedBar, func() { progressBar(barVal, tr("speed.task.progress_bar_label")) })
-		hc, pal := currentPreferences().HighContrast, [3][3]st.Color{{st.Transparent, col.BorderSubtle, col.FgTertiary}, {st.Transparent, col.Active.Border, col.Active.Fg}, {st.Transparent, col.Success.Border, col.Success.Fg}}
-		gridCols(5, rel.Tight).Children(func() {
-			for idx := range 5 {
-				lbl, done, act := lbFmt("#%d", idx+1), idx < r.completed, idx == r.completed && r.stage == speedMeasuring
-				c, sk, pat, fg := pal[pick(done, 2, pick(act, 1, 0))], lbFmt("speed-slot-%s-%d", r.id, idx), pick(done, dots.PatternCheck, dots.PatternEqualizer), pick(done, pal[2][2], col.Active.Solid)
-				lbRow(func() {
-					centeredSlot(14, 14, func() { emitIf(done || act, func() { design.DotStatusMorph(sk, pat, 14, fg, "") }) })
-					lbBox(func() { capTxt(lbl, c[2], lbTnum, lb1Line, styleIf(done || act, st.FontWeight(st.Bold))) }, st.MinWidth(boldStableWidth(lbl, t.Type.Caption)), centerXY)
-				}, lbFill, centerXY, st.Gap(rel.Atomic), st.Padding(t.Space.Inset.MicroY, t.Space.Inset.NestedY), styleIf(hc, border1(c[1])))
-			}
-		})
-		rsnSpec := errorRecoveryBannerSpec{customHeadline: r.reason, targetNodeID: r.nodeID, err: r.apiErr}
-		collapseReveal("speed-reason-"+r.id, r.apiErr != nil || r.reason != "", 0, pick(r.apiErr != nil, func() { renderErrorRecoveryBanner(rsnSpec) }, func() { lbNotice("speed-reason-notice-"+r.id, lbSWarn, r.reason, nil) }))
-		collapseReveal("speed-actions-"+r.id, !r.active(), rel.Group, func() {
-			design.TooltipGroup(ui.Row().Style(lbFill, st.Justify(st.End), st.Wrap(true), st.Align(st.Center), st.Gap(rel.Tight)), func() {
-				outlineIconButton(remixicon.RotateCw, tr("speed.action.new_with_combo")).Disabled(s.busy).OnClick(s.lbN(func() { s.newSpeedTask(r) }))
-				primaryIconButton(remixicon.Eye, tr("speed.action.view_result")).OnClick(s.lbN(func() { s.openSpeed(r.id) }))
-			})
-		})
-	}
-	pipelineCard(design.PipelineCardOptions{Key: "speed-task-card", Steps: steps, Current: cur, Failed: r.stage == speedFailed, RowLabel: tr("speed.task.progress_card"), StepCount: stepCnt, StepKind: stepKind, Progress: design.WorkflowProgressInfo{Active: true, Static: !r.active() || r.stage == speedCancelling, Value: pick(r.stage == speedDone, 1.0, barVal), PercentLabel: pick(r.stage == speedMeasuring || r.stage == speedDone || r.stage == speedPartial, lbFmt("%d%%", pct), ""), AriaLabel: tr("speed.task.progress_bar_label")}, Header: hdr, Body: body})
-}
-func (s *viewState) newSpeedTask(r *speedTask) {
-	eng, engOK := s.findEngineAsset(r.selectionEngine)
-	mod, modOK := s.findModelAsset(r.selectionModel)
-	if r.selectionModel == "" || r.selectionEngine == "" || !engOK || !s.isBenchmarkEngineUsable(eng.Name) || !modOK || !mod.Available || !s.compatibleBenchmarkEngineForView(mod, eng) {
-		s.failure = &bmErr{Code: "context_speed_assets_unavailable", Message: l10n.TR("speed.error.assets_unavailable")}
-	} else {
-		s.newBenchmarkWithSelection(eng.Name, mod.Name)
-		s.speed.selected, s.speed.sweep, s.speed.context, s.speed.typeTab, s.speed.typeTabSeen = true, false, r.context, 1, 1
-	}
-}
-func (s *viewState) openSpeed(id string) {
-	if w := s.speed; w != nil {
-		i := lbIdx(w.history, func(r *speedTask) bool { return r != nil && r.id == id })
-		sel := pick(i >= 0, func() *speedTask { return w.history[i] }, func() *speedTask {
-			return pick(w.current != nil && w.current.id == id && w.current.nodeID != "", w.current, (*speedTask)(nil))
-		})()
-		if sel != nil && sel.nodeID != "" {
-			s.openRemoteSpeedTask(sel)
-		} else if sel != nil && s.service != nil {
-			s.closeOpenedReport()
-			s.selected, s.reportsTab = "reports", reportsTabSpeed
-			ctx, svc, tid := s.ctx, s.service, sel.id
-			s.loadSpeedTaskAsync(sel, func() (bmRes, *bmErr) { return svc.ReadContextSpeed(ctx, tid) })
-		}
-	}
-}
-func preserveSpeedResult(prev, next *speedTask) {
-	if prev != nil && next != nil {
-		emitIf(prev.result != nil && next.result == nil, func() { next.result, next.samples, next.summary = prev.result, prev.samples, prev.summary })
-		emitIf(prev.id == next.id && prev.stage == speedPartial && next.stage == speedDone, func() { next.stage = speedPartial })
-	}
-}
-func (s *viewState) loadSpeedTaskAsync(sel *speedTask, fetch func() (bmRes, *bmErr)) {
-	w, cp := s.ensureSpeedWorkspace(), *sel
-	cp.samples, cp.summary, cp.result, w.opened, w.readError, w.readErr = nil, nil, nil, &cp, "", nil
-	apply := func(res bmRes, e *bmErr) {
-		w.reading = false
-		if e != nil {
-			ec := *e
-			w.readErr, w.readError = &ec, formatSpeedErrorText(e)
-			return
-		}
-		loc := l10n.CurrentLocale()
-		cp.result, cp.model, cp.engine, cp.context, cp.summary, cp.completed, cp.reason, w.readErr = &res, res.Metadata.Model.DisplayName, res.Metadata.Engine.Release, res.Metadata.SelectedContextTokens, nil, res.Execution.Counts.Completed, speedReasonsLabel(loc, res.Measurement.Reasons), nil
-		emitIf(cp.stage != speedCancelled && res.Execution.Counts.NotExecuted+res.Execution.Counts.Cancelled+res.Execution.Counts.Invalid > 0, func() { cp.stage = speedPartial })
-		cp.samples = make([]speedSample, len(res.Samples))
-		for i, sm := range res.Samples {
-			c := sm.Columns
-			cp.samples[i] = speedSample{bmIntPtr(c.Context.Value), bmIntPtr(c.PromptLength.Value), c.Time.Value, c.Prefill.Value, c.Decode.Value, speedReasonsLabel(loc, sm.Measurement.Reasons), speedMissingLabels(loc, c)}
-		}
-		emitIf(res.Summary != nil, func() {
-			c := res.Summary.Columns
-			cp.summary = &speedSample{context: bmIntPtr(c.Context.Value), prompt: bmIntPtr(c.PromptLength.Value), seconds: &c.Time.Median, prefill: &c.Prefill.Median, decode: &c.Decode.Median}
-		})
-		w.opened = &cp
-	}
-	if s.win == nil && s.updateWindow == nil {
-		apply(fetch())
-	} else {
-		w.readSeq, w.reading = w.readSeq+1, true
-		seq := w.readSeq
-		go func() {
-			res, e := fetch()
-			s.updateView(func() { emitIf(w.opened != nil && w.opened.id == cp.id && w.readSeq == seq, func() { apply(res, e) }) })
-		}()
-	}
-}
-func (s *viewState) startSpeed() {
-	if w := s.speed; !s.remoteView() && w != nil && s.speedStartBlockReason() == "" && inferyard.ValidContextSpeedContext(w.context) && s.guardStandaloneForBenchmark(s.startSpeed) {
-		req, set := core.StartContextSpeedRequest{Model: s.model, Engine: s.engine, Context: w.context}, func(st *speedTask) { s.speed.current, s.speed.opened, s.benchFlowOpen = st, nil, true }
-		s.work(func() (string, *bmErr) {
-			tk, e := s.service.StartContextSpeed(req)
-			emitIf(e == nil, func() { st := speedFromTask(tk); s.updateViewIfActive(func() { set(st) }) })
-			return "", e
-		})
-	}
-}
-func speedFromTask(t bmTask) *speedTask {
-	r := &speedTask{id: t.TaskId, stage: speedFailed}
-	if v := t.ContextSpeed; v == nil {
-		r.reason = l10n.TR("speed.error.record_corrupted")
-	} else {
-		r.selectionModel, r.selectionEngine, r.context, r.backend, r.startedAt = v.Model, v.Engine, v.Context, core.NormalizeComputeBackend(t.Backend), emptyText(t.StartedAt)
-		r.model, r.engine = cmp.Or(v.DisplayModel, v.Model, l10n.TR("speed.error.model_missing")), cmp.Or(v.DisplayEngine, v.Engine, l10n.TR("speed.error.engine_missing"))
-		idx := slices.Index(speedStageWireNames[:], v.Stage)
-		emitIf(idx >= 0 && speedStage(idx) != speedCancelling && speedStage(idx) != speedPartial, func() { r.stage = speedStage(idx) })
-		if t.State == "cancelling" {
-			r.stage = speedCancelling
-		} else if t.State == "failed" || t.State == "cancelled" {
-			emitIf(r.stage <= speedReading || r.stage == speedQueued, func() { r.stoppedPhase = speedPhaseIdx[r.stage] + 1 })
-			r.stage = pick(t.State == "failed", speedFailed, speedCancelled)
-		}
-		emitIf(v.Plan != nil, func() { r.budget = v.Plan.MaxWallSeconds })
-		emitIf(v.Completed > 0 || v.Batch != nil, func() { r.completed = v.Completed })
-		emitIf(t.Error != nil, func() { ec := *t.Error; r.apiErr, r.reason = &ec, formatSpeedErrorText(t.Error) })
-	}
-	return r
-}
-func updateLocalSpeedCurrent(w *speedWorkspace, next *speedTask) {
-	emitIf(w.current != nil && w.current.nodeID == "" && w.current.id == next.id, func() { preserveSpeedResult(w.current, next); w.current = next })
-}
-func (s *viewState) syncSpeedTasks(tasks []bmTask) {
-	w, local := s.ensureSpeedWorkspace(), []*speedTask(nil)
-	for _, tk := range tasks {
-		emitIf(tk.ContextSpeed != nil, func() { r := speedFromTask(tk); updateLocalSpeedCurrent(w, r); local = append(local, r) })
-	}
-	w.history = append(local, retainSlice(w.history, func(ex *speedTask) bool { return ex != nil && ex.nodeID != "" })...)
-}
-func (s *viewState) syncLiveSpeedCurrent(tasks []bmTask) {
-	if cur := s.localSpeedCurrent(); cur != nil {
-		i := lbIdx(tasks, func(t bmTask) bool { return t.ContextSpeed != nil && t.TaskId == cur.id })
-		emitIf(i >= 0, func() { updateLocalSpeedCurrent(s.speed, speedFromTask(tasks[i])) })
-	}
-}
-func speedReasonText(loc, code string) string {
-	k := "speed.reason." + code
-	return pick(l10n.T(loc, k) != k, l10n.T(loc, k), code)
-}
-func speedReasonsLabel(loc string, codes []string) string {
-	return strings.Join(lbMap(codes, func(c string) string { return speedReasonText(loc, c) }), l10n.T(loc, "common.list_separator"))
-}
-func speedMissingLabels(loc string, c inferyard.SpeedColumns) string {
-	ks, rs := [5]string{"common.context", "speed.metric.prompt_length", "common.metric.input_time", "speed.metric.prefill", "speed.metric.decode"}, [5]*string{c.Context.MissingReason, c.PromptLength.MissingReason, c.Time.MissingReason, c.Prefill.MissingReason, c.Decode.MissingReason}
-	var out []string
-	for i, r := range rs {
-		emitIf(r != nil, func() {
-			out = append(out, l10n.Tf(loc, "speed.result.missing_item", "metric", l10n.T(loc, ks[i]), "reason", speedReasonText(loc, *r)))
-		})
-	}
-	return strings.Join(out, l10n.T(loc, "common.semicolon_separator"))
-}
-func speedContext(n int) string     { return pick(n > 0, lbFmt("%gK", float64(n)/1024), "—") }
-func speedNumber(v *float64) string { return pick(v != nil, lbFmt("%.2f", lbPtr(v)), "—") }
-func speedIdentity(tk *speedTask) {
-	t := lbTok()
-	vStack(t.Space.Rel.Atomic, func() {
-		truncTextMiddle(tk.model, t.Type.Body, 700, t.Color.FgPrimary, false)
-		truncTextMiddle(tk.engine, t.Type.Caption, 400, t.Color.FgSecondary, false)
-	}).Style(lbMin0)
-}
-func speedTable(state *pageTableState, label string, summaryTask *speedTask, rows []speedSample) {
-	rem, loc := ui.Current().Theme().Rem, design.ContextLocale()
-	cols := []ui.TableColumn{
-		pick(summaryTask != nil, ui.TableColumn{Title: tr("common.col.model_engine"), MinWidth: rem(18)}, numericColumnOf(ui.TableColumn{Title: tr("speed.col.sample"), Width: rem(6.5)})),
-		numericColumnOf(ui.TableColumn{Title: tr("speed.col.context_tokens"), MinWidth: rem(11)}), numericColumnOf(ui.TableColumn{Title: tr("speed.col.prompt_tokens"), MinWidth: rem(13.5)}),
-		numericColumnOf(ui.TableColumn{Title: tr("speed.col.input_time"), MinWidth: rem(10.5)}), numericColumnOf(ui.TableColumn{Title: tr("speed.col.prefill"), MinWidth: rem(11)}), numericColumnOf(ui.TableColumn{Title: tr("common.col.decode_tps"), MinWidth: rem(11)}),
-	}
-	state.unboundedVertical = true
-	selectableTable(state, func(i int) any { return i }, func(i int) string { return l10n.Tf(loc, "speed.table.row_label", "index", i+1) })
-	insetClipBox(func() {
-		pageTable(state, label, cols, len(rows), func(row, col int) {
-			if col == 0 {
-				lbDo(summaryTask != nil, func() { speedIdentity(summaryTask) }, func() { ui.Textf("#%d", row+1).Style(lbTnum, lb1Line) })
-			} else {
-				v := rows[row]
-				val := [6]string{"", pick(v.context != nil, speedContext(lbPtr(v.context)), "—"), pick(v.prompt != nil, fmt.Sprint(lbPtr(v.prompt)), "—"), speedNumber(v.seconds), speedNumber(v.prefill), speedNumber(v.decode)}[col]
-				lbT(val, lbTnum, lb1Line, styleIf(val == "—", st.TextColor(lbTok().Color.FgTertiary)))
-			}
-		}).Style(lbNoShr)
-	})
-}
-func (s *viewState) speedHistoryView() {
-	if s.speed != nil && len(s.speed.history) > 0 {
-		w, t, rem := s.speed, lbTok(), ui.Current().Theme().Rem
-		sel, selID, cols := selectedRow(&w.historyTable, len(w.history)), "", []ui.TableColumn{{Title: tr("speed.history.col_task"), MinWidth: rem(15)}, {Title: tr("common.col.model_engine"), MinWidth: rem(20)}, numericColumnOf(ui.TableColumn{Title: tr("common.context"), MinWidth: rem(6.5)}), {Title: tr("common.status"), MinWidth: rem(15)}}
-		emitIf(sel >= 0, func() { selID = w.history[sel].id })
-		openLbl, onOpen := tr("speed.history.open_result"), s.lbN(func() { emitIf(selID != "", func() { s.openSpeed(selID) }) })
-		reportSectionCard(remixicon.Gauge, tr("speed.history.card_title"), func() { primaryIconButton(remixicon.Eye, openLbl).Disabled(sel < 0).OnClick(onOpen) }, func() {
-			selectableTable(&w.historyTable, func(i int) any { return w.history[i].id }, func(i int) string { return w.history[i].id })
-			insetClipBox(func() {
-				pageTable(&w.historyTable, tr("speed.history.table_label"), cols, len(w.history), func(row, col int) {
-					r := w.history[row]
-					[4]func(){func() { truncTextMiddle(r.id, t.Type.Body, 400, t.Color.FgPrimary, true) }, func() { speedIdentity(r) }, func() { lbT(speedContext(r.context), lbTnum, lb1Line) }, func() {
-						lbl, k := tr(speedStageKeys[r.stage]), speedBadgeKind(r.stage)
-						if r.stage == speedDone {
-							capTxt(lbl, t.Color.Success.Fg, lb1Line).Label(lbl)
-						} else {
-							smBadge(lbl, k, pick(r.active(), badgeDot, badgeSoft))
-						}
-					}}[col]()
-				}).Style(st.MaxHeight(rem(4) * 6))
-			})
-			i := selectedRow(&w.historyTable, len(w.history))
-			emitIf(i >= 0 && w.historyTable.submitted, func() { s.openSpeed(w.history[i].id) })
-		})
-	}
-}
-func (s *viewState) speedResultView() {
-	t, w, r := lbTok(), s.speed, s.speed.opened
-	rel, col, stageLbl := t.Space.Rel, t.Color, tr(speedStageKeys[r.stage])
-	hWrap(rel.Group, func() {
-		modelIconBox(s.modelIconHint(r.model), 32, t.Radius.SM)
-		vGrow(rel.Atomic, func() {
-			truncTextMiddle(r.model+" · "+r.engine+" · "+inferyard.ContextSpeedBundleID, t.Type.Body, 700, col.FgPrimary, false).Selectable()
-			truncText(r.id+" · "+stageLbl, t.Type.Caption, 400, col.FgSecondary, true)
-		})
-		computeBackendBadge(s.speedTaskBackend(r))
-		lbSoft(stageLbl, speedBadgeKind(r.stage))
-	}).Style(lbFill, st.Align(st.Center), st.Padding(t.Space.Inset.NestedY, 0))
-	lbCol(func() {
-		if w.reading {
-			host, ct, lt := ui.Column().Key("speed-result-loading-"+r.id).Style(lbFill, st.MinHeight(260)), tr("speed.result.card_title"), tr("speed.result.loading_label")
-			emitIf(delayedVisible(host, "speed-read", true), func() { host.Children(func() { skeletonCard(ct, 3, lt) }) })
-		} else if w.readError != "" || w.readErr != nil {
-			rLbl, cLbl := tr("speed.action.retry_read"), tr("dashboard.feedback.close")
-			acts := func() {
-				emitIf(r != nil && r.id != "", func() { refreshIconButton(rLbl, false).OnClick(s.lbN(func() { s.openSpeed(r.id) })) })
-				outlineIconButton(remixicon.X, cLbl).OnClick(s.lbN(func() { w.readError, w.readErr = "", nil }))
-			}
-			lbDo(w.readErr != nil, func() { errorRecoveryBanner(w.readErr, acts) }, func() { noticeBanner(noticeBannerOptions{Kind: lbSDng, Message: w.readError, Actions: acts}) })
-		} else {
-			emitIf(r.stage == speedCancelled, func() { infoBanner(tr("speed.result.cancelled_notice")) })
-			emitIf(r.stage != speedCancelled && r.summary == nil, func() { compactNotice(lbSWarn, tr("speed.result.incomplete_notice")) })
-			reportSectionCard(remixicon.Gauge, tr("speed.result.card_title"), nil, func() {
-				if r.summary != nil {
-					lbPre(tr("speed.result.valid_median"), t.Type.Caption, col.FgSecondary)
-					if r.result != nil && r.result.Summary != nil {
-						v := r.result.Summary.Columns
-						rng, rSt := trf("speed.result.range", "time_min", lbFmt("%.2f", v.Time.Min), "time_max", lbFmt("%.2f", v.Time.Max), "prefill_min", lbFmt("%.2f", v.Prefill.Min), "prefill_max", lbFmt("%.2f", v.Prefill.Max), "decode_min", lbFmt("%.2f", v.Decode.Min), "decode_max", lbFmt("%.2f", v.Decode.Max)), st.Of(st.FontSize(t.Type.Caption), lbTnum, st.TextColor(col.FgSecondary), st.Grow(1), lbMin0)
-						hRow(rel.Tight, func() { prettyText(rng).Style(rSt).Selectable() })
-					}
-					speedTable(&w.table, tr("speed.table.summary_label"), r, []speedSample{*r.summary})
-				} else {
-					valid := pick(r.result != nil, lbPtr(r.result).Measurement.ValidCount, len(retainSlice(r.samples, func(v speedSample) bool {
-						return v.prompt != nil && v.seconds != nil && v.prefill != nil && v.decode != nil && v.reason == ""
-					})))
-					lbPre(trf("speed.result.valid_partial", "valid", valid), t.Type.Caption, col.FgSecondary)
-					pLbl := tr("speed.table.partial_label")
-					emitIf(len(r.samples) > 0, func() { speedTable(&w.table, pLbl, nil, r.samples) })
-				}
-			})
-			if r.summary == nil || r.reason != "" {
-				design.FoldKeyed("diagnostics", tr("speed.result.diagnostics_fold"), func() {
-					loc, reason, warnFg := design.ContextLocale(), r.reason, t.State.ForKind(lbSWarn)
-					emitIf(r.result != nil, func() { reason = speedReasonsLabel(loc, r.result.Measurement.Reasons) })
-					warnLine := func(s string, tn bool) {
-						emitIf(s != "", func() { prettyText(s).Style(styleIf(tn, lbTnum), st.TextColor(warnFg)) })
-					}
-					warnLine(reason, false)
-					for i, sm := range r.samples {
-						emitIf(r.result != nil, func() {
-							raw := r.result.Samples[i]
-							sm.reason, sm.missing = speedReasonsLabel(loc, raw.Measurement.Reasons), speedMissingLabels(loc, raw.Columns)
-						})
-						emitIf(sm.missing != "", func() { warnLine(trf("speed.result.sample_missing", "index", i+1, "detail", sm.missing), true) })
-						emitIf(sm.reason != "", func() { warnLine(trf("speed.result.sample_reason", "index", i+1, "reason", sm.reason), true) })
-					}
-				})
-			}
-			sLbl, fLbl := tr("speed.table.samples_label"), tr("speed.result.samples_fold")
-			emitIf(r.summary != nil, func() { design.Fold(fLbl, func() { speedTable(&w.samples, sLbl, nil, r.samples) }) })
-		}
-	}, fillMin0, st.MinHeight(260), st.Gap(rel.Section), sizeHeightTransition()).Key("speed-result-body-" + r.id)
 }
 func historyStatusKind(s string) bmKind { return cmp.Or(historyStatusKinds[s], lbSNeut) }
 func (s *viewState) canResumeHistoryRun(r bmRun) bool {

@@ -78,7 +78,7 @@ var (
 		"comparison":          reqF(objOf(fMap{"mode": reqF(strIn("model", "config", "side-by-side", "engine")), "factor": reqN(isNonEmpty)})),
 		"budget":              reqF(objOf(fMap{"max_requests": reqPosInt, "max_wall_seconds": reqPosNum, "min_disk_bytes": reqPosInt, "min_available_memory_bytes": reqPosInt})),
 		"workloads":           reqF(sliceOf(isAnyMap, true)),
-		"profile":             optF(strIn(ContextSpeedProfile)), "capacity_stop": optF(strIn("first_failed_request")),
+		"capacity_stop":       optF(strIn("first_failed_request")),
 		"environment_admission":   optF(objOf(fMap{"definition": reqF(strIn("environment-admission.v2")), "required_fields": reqF(sliceOf(strIn("ac_online", "profile", "governor", "epp", "macos_power_policy"), false))})),
 		"performance_environment": optF(objOf(fMap{"max_external_cpu_percent": reqF(numRange(0, 100, false)), "max_external_interval_seconds": reqF(numRange(0.1, 60, false))})),
 		"goodput_thresholds":      optF(objOf(fMap{"quality_state": reqF(strIn("pass")), "e2e_latency_ms_max": reqPosNum})),
@@ -142,13 +142,6 @@ func validatePlanDocument(data map[string]any) error {
 		return err
 	}
 	trials, _ := asSlice(data["trials"])
-	if exp["profile"] == ContextSpeedProfile {
-		for i, rt := range trials {
-			if len(trials) != 5 || intAt(asMapOrEmpty(rt), "repeat_index") != int64(i) {
-				return planContractErr("plan.trials", "context speed requires frozen repeat order")
-			}
-		}
-	}
 	rawWLs, _ := asSlice(exp["workloads"])
 	workloads, repeats := make(map[string]map[string]any, len(rawWLs)), make(map[string][]int64, len(rawWLs))
 	for _, rw := range rawWLs {
@@ -247,7 +240,6 @@ func checkExperiment(raw map[string]any) error {
 	}
 	ex, comp := mapAt(raw, "execution"), mapAt(raw, "comparison")
 	return firstErr(
-		ValidateExperimentProfile(raw),
 		validateEnvironmentAdmission(raw, "experiment.environment_admission"),
 		runChecks([]contractCheck{
 			{(ex["order"] == "seeded") == (ex["seed"] != nil), "experiment.execution.seed", "required exactly for seeded order"},

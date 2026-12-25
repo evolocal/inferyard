@@ -27,9 +27,9 @@ func initFixtureWorkspace(t *testing.T, ws string) {
 	t.Helper()
 	writeCleanupFixture(t, filepath.Join(ws, "preparation.json"), []byte(`{"kind":"community_init.v1","schema_version":3}`))
 	for _, rel := range []string{
-		"candidates/c1/prep.json", "bound/b1/config.toml", "context-speed-operations/t1/plan.json",
+		"candidates/c1/prep.json", "bound/b1/config.toml", "agent-bench-operations/t1/plan.json",
 		"results/run-1/inputs.json", "reports/rep-1/studio.json", "sweeps/sw-1/sweep.json",
-		"logs/context-speed-tasks/cs-1.json", "logs/engine-old-1.log", "logs/engine-active-main.log",
+		"logs/agent-bench-tasks/ab-1.json", "logs/engine-old-1.log", "logs/engine-active-main.log",
 		"logs/engine-active-svc.log", "logs/other/keep.log", "models/qwen/model.gguf",
 		"engines/llama/llama-server", exclusivitySidecarName,
 	} {
@@ -78,8 +78,8 @@ func TestCleanWorkspaceIntermediatesDryRunAndAll(t *testing.T) {
 	if err != nil || inter.RemovedCount != 4 || inter.ReclaimedBytes != 256 {
 		t.Fatalf("intermediates mismatch: %+v err=%v", inter, err)
 	}
-	assertExists(t, ws, []string{"candidates/c1", "bound/b1", "context-speed-operations/t1", "logs/engine-old-1.log"}, false)
-	assertExists(t, ws, []string{"results/run-1/inputs.json", "reports/rep-1/studio.json", "sweeps/sw-1/sweep.json", "logs/context-speed-tasks/cs-1.json", "logs/engine-active-main.log", "logs/engine-active-svc.log", "logs/other/keep.log", "models/qwen/model.gguf", "engines/llama/llama-server", exclusivitySidecarName}, true)
+	assertExists(t, ws, []string{"candidates/c1", "bound/b1", "agent-bench-operations/t1", "logs/engine-old-1.log"}, false)
+	assertExists(t, ws, []string{"results/run-1/inputs.json", "reports/rep-1/studio.json", "sweeps/sw-1/sweep.json", "logs/agent-bench-tasks/ab-1.json", "logs/engine-active-main.log", "logs/engine-active-svc.log", "logs/other/keep.log", "models/qwen/model.gguf", "engines/llama/llama-server", exclusivitySidecarName}, true)
 
 	if _, err := Run(Options{Workspace: ws, Scope: ScopeAll, HostLockPath: lockPath, ProcessStartTicks: ticks}); err == nil {
 		t.Fatal("expected confirmation_required")
@@ -96,7 +96,7 @@ func TestCleanWorkspaceIntermediatesDryRunAndAll(t *testing.T) {
 	if err != nil || allRes.RemovedCount != 5 || allRes.ReclaimedBytes != 320 {
 		t.Fatalf("all with --yes: %+v err=%v", allRes, err)
 	}
-	assertExists(t, ws, []string{"results/run-1", "reports/rep-1", "sweeps/sw-1", "logs/context-speed-tasks", exclusivitySidecarName}, false)
+	assertExists(t, ws, []string{"results/run-1", "reports/rep-1", "sweeps/sw-1", "logs/agent-bench-tasks", exclusivitySidecarName}, false)
 	assertExists(t, ws, []string{"preparation.json", "models/qwen/model.gguf", "engines/llama/llama-server", "logs/engine-active-main.log", "logs/engine-active-svc.log", "logs/other/keep.log"}, true)
 }
 

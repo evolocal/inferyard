@@ -27,6 +27,22 @@
         "on"
       ]
     },
+    "agent_id": {
+      "type": "string",
+      "enum": [
+        "dima",
+        "codex"
+      ]
+    },
+    "scenario_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+    },
+    "repeats": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
     "smoke": {
       "type": "object",
       "properties": {
@@ -156,6 +172,22 @@
           "min_speed_tps": {
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "agent_id": {
+            "type": "string",
+            "enum": [
+              "dima",
+              "codex"
+            ]
+          },
+          "scenario_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
           },
           "preflight": {
             "$ref": "#/$defs/preflight"

@@ -13,8 +13,7 @@ import (
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 
-	"inferyard/internal/bundles"
-	"inferyard/internal/config"
+	"inferyard/internal/agentbench"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/schemas"
 	"inferyard/internal/engine"
@@ -71,15 +70,14 @@ func LoadPlan(path string) (map[string]any, error) {
 	return CheckPlan(parsed)
 }
 
-func isContextSpeedSuite(suite string) bool {
-	trimmed := strings.TrimSpace(suite)
-	return trimmed != "" && bundles.IsContextSpeedBundle(nil, trimmed)
+func isAgentBenchSuite(suite string) bool {
+	return strings.TrimSpace(suite) == agentbench.SuiteID
 }
 
-func isContextSpeedTrialParams(params map[string]any) bool {
+func isAgentBenchTrialParams(params map[string]any) bool {
 	suiteList, _ := asStringSlice(params["bundles"])
 	for _, s := range suiteList {
-		if isContextSpeedSuite(s) {
+		if isAgentBenchSuite(s) {
 			return true
 		}
 	}
@@ -90,7 +88,7 @@ func effectiveReasoningMode(plan map[string]any) string {
 	if r := asString(plan["reasoning_mode"]); r != "" {
 		return r
 	}
-	if isContextSpeedSuite(asString(plan["suite"])) {
+	if isAgentBenchSuite(asString(plan["suite"])) {
 		return "off"
 	}
 	return "on"
@@ -118,14 +116,22 @@ func CheckPlan(raw any) (map[string]any, error) {
 	if !ok {
 		return nil, &evidence.ContractError{Field: "matrix_plan.groups", Reason: "must be an array of objects"}
 	}
-	if smoke := asMap(plan["smoke"]); smoke != nil && isContextSpeedSuite(asString(smoke["suite"])) {
-		return nil, &evidence.ContractError{Field: "matrix_plan.smoke.suite", Reason: "smoke_context_speed_unsupported"}
+	if smoke := asMap(plan["smoke"]); smoke != nil && isAgentBenchSuite(asString(smoke["suite"])) {
+		return nil, &evidence.ContractError{Field: "matrix_plan.smoke.suite", Reason: "smoke_agent_bench_unsupported"}
 	}
-	isCtxSpeed := isContextSpeedSuite(asString(plan["suite"]))
-	if isCtxSpeed && asString(plan["reasoning_mode"]) == "on" {
-		return nil, &evidence.ContractError{Field: "matrix_plan.reasoning_mode", Reason: "context_speed_requires_reasoning_off"}
+	isAgentBench := isAgentBenchSuite(asString(plan["suite"]))
+	if isAgentBench {
+		if aid := strings.TrimSpace(asString(plan["agent_id"])); aid != "" {
+			if _, err := agentbench.LookupDriver(aid); err != nil {
+				return nil, &evidence.ContractError{Field: "matrix_plan.agent_id", Reason: "agent_id_unsupported"}
+			}
+		}
+		if sid := strings.TrimSpace(asString(plan["scenario_id"])); sid != "" {
+			if _, err := agentbench.ValidateScenarioID(sid); err != nil {
+				return nil, &evidence.ContractError{Field: "matrix_plan.scenario_id", Reason: "scenario_id_unsupported"}
+			}
+		}
 	}
-	allowedCtx := config.ContextSpeedCases()
 	seenGroups := make(map[string]bool, len(groups))
 	for gi, group := range groups {
 		gid := asString(group["id"])
@@ -142,20 +148,33 @@ func CheckPlan(raw any) (map[string]any, error) {
 				return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].gpu_layers", gi), Reason: "invalid type or non-finite number"}
 			}
 		}
-		if isCtxSpeed {
-			engines, _ := asSliceOfMaps(group["engines"])
+		engines, _ := asSliceOfMaps(group["engines"])
+		if isAgentBench {
+			if aid := strings.TrimSpace(asString(group["agent_id"])); aid != "" {
+				if _, err := agentbench.LookupDriver(aid); err != nil {
+					return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].agent_id", gi), Reason: "agent_id_unsupported"}
+				}
+			}
+			if sid := strings.TrimSpace(asString(group["scenario_id"])); sid != "" {
+				if _, err := agentbench.ValidateScenarioID(sid); err != nil {
+					return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].scenario_id", gi), Reason: "scenario_id_unsupported"}
+				}
+			}
 			for ei, eng := range engines {
-				if caps, ok := engine.CapabilitiesOf(strings.TrimSpace(asString(eng["family"]))); !ok || !caps.SupportsContextSpeed {
-					return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].engines[%d].family", gi, ei), Reason: "context_speed_engine_unsupported"}
+				fam := strings.TrimSpace(asString(eng["family"]))
+				if fam == "" {
+					fam, _ = engine.InferFamilyFromBinary(asString(eng["path"]))
+				}
+				if caps, ok := engine.CapabilitiesOf(fam); !ok || !caps.SupportsAgentBench {
+					return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].engines[%d].family", gi, ei), Reason: "agent_bench_engine_unsupported"}
 				}
 			}
 			for ci, ctxSize := range contexts {
-				if _, ok := allowedCtx[ctxSize]; !ok {
+				if !agentbench.ValidContextTier(int64(ctxSize)) {
 					return nil, &evidence.ContractError{Field: fmt.Sprintf("matrix_plan.groups[%d].context_sizes[%d]", gi, ci), Reason: "context_unsupported"}
 				}
 			}
 		}
-		engines, _ := asSliceOfMaps(group["engines"])
 		variants, _ := asSliceOfMaps(group["variants"])
 		seenLabels := make(map[string]bool, len(variants))
 		for _, variant := range variants {
@@ -170,19 +189,6 @@ func CheckPlan(raw any) (map[string]any, error) {
 			}
 			if _, err := preparation.SanitizeExtraArgsWithLAN(args, false); err != nil {
 				return nil, &evidence.ContractError{Field: "matrix_plan.groups.variants.args", Reason: err.Error()}
-			}
-			if isCtxSpeed {
-				for _, eng := range engines {
-					var vErr error
-					if caps, ok := engine.CapabilitiesOf(strings.TrimSpace(asString(eng["family"]))); ok && caps.UsesLocalContextSpeed {
-						vErr = preparation.ValidateSplashContextSpeedVariantArgs(args)
-					} else {
-						vErr = preparation.ValidateContextSpeedVariantArgs(args)
-					}
-					if vErr != nil {
-						return nil, &evidence.ContractError{Field: "matrix_plan.groups.variants.args", Reason: vErr.Error()}
-					}
-				}
 			}
 		}
 	}
@@ -222,6 +228,20 @@ func Expand(plan map[string]any) ([]Trial, error) {
 			ForbidProcesses:    forbid,
 		}
 		gpuLayers, minSpeed := optionalInt(group["gpu_layers"]), optionalFloat(group["min_speed_tps"])
+		agentID := strings.TrimSpace(asString(group["agent_id"]))
+		if agentID == "" {
+			agentID = strings.TrimSpace(asString(plan["agent_id"]))
+		}
+		scenarioID := strings.TrimSpace(asString(group["scenario_id"]))
+		if scenarioID == "" {
+			scenarioID = strings.TrimSpace(asString(plan["scenario_id"]))
+		}
+		repeats := 1
+		if r := optionalInt(group["repeats"]); r != nil && *r > 0 {
+			repeats = *r
+		} else if r := optionalInt(plan["repeats"]); r != nil && *r > 0 {
+			repeats = *r
+		}
 		engines, _ := asSliceOfMaps(group["engines"])
 		models, _ := asSliceOfMaps(group["models"])
 		contexts, err := extractIntSlice(group["context_sizes"], fmt.Sprintf("matrix_plan.groups[%d].context_sizes", gi))
@@ -242,7 +262,9 @@ func Expand(plan map[string]any) ([]Trial, error) {
 						trials = append(trials, Trial{
 							TrialID: tid, Group: gid, Engine: engSpec, Model: modSpec, ContextSize: ctxSize,
 							Variant: variant.Label, ExtraArgs: append([]string{}, variant.Args...),
-							GPULayers: gpuLayers, MinSpeedTPS: minSpeed, Preflight: policy,
+							GPULayers: gpuLayers, MinSpeedTPS: minSpeed,
+							AgentID: agentID, ScenarioID: scenarioID, Repeats: repeats,
+							Preflight: policy,
 						})
 					}
 				}

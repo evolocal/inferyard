@@ -662,8 +662,8 @@ func TestFeedbackDialogContextSourcesAndAttachments(t *testing.T) {
 		s.ready.CLI.Status, s.settings.Effective.DownloadSource, s.settings.Effective.DownloadProxy, s.settings.Effective.UseHFMirror, s.settings.Effective.HFEndpointSource = "ok", core.DownloadSourceModelScope, ptr("http://127.0.0.1:7890"), true, core.HFEndpointSourceMirrorSetting
 		s.registry = core.Registry{Engines: []core.EngineAsset{{Name: "omlx-0.8.5", Family: "omlx", Kind: "local_installation", InstallMode: "managed_venv", Version: "0.8.5"}}, Models: []core.ModelAsset{{Name: "Qwen3-32B-Q4_K_M.gguf", Format: "gguf", ContextLength: ptr(int64(131072)), Available: true}}}
 		s.engine, s.model, s.engineState = "omlx-0.8.5", "Qwen3-32B-Q4_K_M.gguf", core.EngineState{State: "running", Family: "omlx"}
-		w := s.ensureSpeedWorkspace()
-		w.selected, w.context, w.current = true, 65536, &speedTask{id: "s1", stage: speedFailed, reason: "fork/exec /Volumes/TeamArea/llama: denied", apiErr: &core.ApiError{Code: "engine_start_failed"}}
+		w := s.ensureAgentBenchWorkspace()
+		w.selected, w.context, w.current = true, inferyard.AgentInteractionTier200K, &agentTask{id: "s1", stage: agentFailed, reason: "fork/exec /Volumes/TeamArea/llama: denied", apiErr: &core.ApiError{Code: "engine_start_failed"}}
 		s.openFeedbackDialogGeneral()
 		s.feedbackDialog.category = community.FeedbackCategoryFeature
 		pf := s.feedbackDialog.buildPayload()
@@ -675,7 +675,7 @@ func TestFeedbackDialogContextSourcesAndAttachments(t *testing.T) {
 		dlEv := ev("download.state", map[string]any{"task": core.DownloadTask{Kind: "engine_update", State: "downloading", Stage: "installing_packages"}})
 		s.recordBusEventsForFeedback([]core.Event{
 			ev("chat.updated", map[string]any{"text": "private prompt"}), ev("device.memory", map[string]any{"used": 123}), dlEv, dlEv,
-			ev("engine.state", map[string]any{"engine": core.EngineState{Family: "omlx", State: "running"}}), ev("run.state", map[string]any{"task": core.RunTask{Kind: "context_speed", State: "running", ContextSpeed: &core.ContextSpeedTask{Stage: "binding"}}}),
+			ev("engine.state", map[string]any{"engine": core.EngineState{Family: "omlx", State: "running"}}), ev("run.state", map[string]any{"task": core.RunTask{Kind: "agent_bench", State: "running", AgentBench: &core.AgentBenchTask{Stage: "starting_service"}}}),
 			ev("service.exited", map[string]any{"notice": core.ServiceExitNotice{Hint: core.ExitHintOOM, ExitCode: ptr(137)}}),
 		})
 		logFile := filepath.Join(t.TempDir(), "install.log")
@@ -685,17 +685,17 @@ func TestFeedbackDialogContextSourcesAndAttachments(t *testing.T) {
 		queued := make(chan func(), 4)
 		s.downloads, s.updateWindow = []core.DownloadTask{dlTask}, func(fn func()) { queued <- fn }
 		s.storeLogTail(downloadLogTailKey("dl-1", logFile), "", nil, time.Now().Add(-2*logTailRefreshInterval))
-		oldSpeed := core.RunTask{TaskId: "sp-old", Kind: "context_speed", State: "failed", StartedAt: ptr("2026-12-19T01:00:00Z"), FinishedAt: ptr("2026-12-19T01:01:00Z"), ContextSpeed: &core.ContextSpeedTask{Model: "m.gguf", Engine: "llama.cpp", Context: 32768, Stage: "failed"}, Error: &core.ApiError{Code: "engine_start_failed"}}
-		s.tasks, w.current = []core.RunTask{oldSpeed}, speedFromTask(oldSpeed)
+		oldAgent := core.RunTask{TaskId: "ab-old", Kind: "agent_bench", State: "failed", StartedAt: ptr("2026-12-19T01:00:00Z"), FinishedAt: ptr("2026-12-19T01:01:00Z"), AgentBench: &core.AgentBenchTask{Model: "m.gguf", Engine: "llama.cpp", AgentID: "dima", Context: 131072, Stage: "failed"}, Error: &core.ApiError{Code: "engine_start_failed"}}
+		s.tasks, w.current = []core.RunTask{oldAgent}, agentBenchFromTask(oldAgent)
 		s.openFeedbackDialogGeneral()
 		drainUpdates(t, queued, 1)
 		pBack := s.feedbackDialog.buildPayload()
 		joined := strings.Join(pBack.Diagnostics.RecentEvents, "\n")
-		missingBC := slices.ContainsFunc([]string{"nav: engines", "toast.error", "download: engine_update downloading installing_packages", "engine: omlx running", "run: context_speed running binding", "service.exited: oom exit=137"}, func(x string) bool { return !strings.Contains(joined, x) })
+		missingBC := slices.ContainsFunc([]string{"nav: engines", "toast.error", "download: engine_update downloading installing_packages", "engine: omlx running", "run: agent_bench running starting_service", "service.exited: oom exit=137"}, func(x string) bool { return !strings.Contains(joined, x) })
 		s.downloads = append([]core.DownloadTask{{TaskId: "dl-ok", Kind: "engine_update", State: "done", SourceUrl: "https://example.com/omlx", StartedAt: "2026-12-19T14:14:00Z", FinishedAt: ptr("2026-12-19T14:15:00Z")}}, s.downloads...)
 		s.tasks, w.current = nil, nil
 		s.openFeedbackDialogGeneral()
-		if missingBC || pf.ErrorCode != "" || pf.Diagnostics.Context["subtab"] != "context_speed" || pf.Diagnostics.Context["speed_block_reason"] == "" || pf.Diagnostics.Context["speed_task_reason"] != nil || strings.Contains(string(pfRaw), "/Volumes/TeamArea") ||
+		if missingBC || pf.ErrorCode != "" || pf.Diagnostics.Context["subtab"] != "agent_bench" || pf.Diagnostics.Context["agent_block_reason"] == "" || pf.Diagnostics.Context["agent_task_reason"] != nil || strings.Contains(string(pfRaw), "/Volumes/TeamArea") ||
 			enr == nil || key != "" || !strings.Contains(stringDetail(enr.Details, "log_tail"), "uv pip failed") || dlTask.Error.Details != nil ||
 			strings.Contains(joined, "private-lab-687") || strings.Contains(joined, "/Volumes/TeamArea") || strings.Contains(joined, "private prompt") ||
 			pBack.ErrorCode != "engine_upgrade_failed" || !strings.Contains(pBack.Diagnostics.LogTail, "uv pip failed") || strings.Contains(pBack.Diagnostics.LogTail, "alice") || s.feedbackDialog.buildPayload().ErrorCode != "" {
@@ -712,7 +712,7 @@ func TestFeedbackDialogContextSourcesAndAttachments(t *testing.T) {
 			{Record: core.NodeRecord{NodeID: testCloudNodeID, DisplayName: "Lab-H100", OS: "linux", Arch: "amd64", Platform: "linux/amd64", CLIVersion: "0.9.1", Transport: core.NodeTransportMTLS}, Online: false, LastProbeErr: &core.ApiError{Code: "remote_probe_failed", Message: "Failed reaching Linux H100 agent"}, DeviceSnapshot: core.DeviceResponse{Snapshot: testNodeDeviceJSON("linux", "amd64", "AMD EPYC 9354", 256, "NVIDIA H100 PCIe", 80, 2)}, Services: []core.EngineState{{State: "running", Family: "vllm"}}},
 			{Record: core.NodeRecord{NodeID: "node-remote-unknown", DisplayName: "Unprobed-Node", Transport: core.NodeTransportMTLS}, Online: false, LastProbeErr: &core.ApiError{Code: "remote_unreachable", Message: "Agent handshake timed out"}},
 		}
-		sr.recordBusEventsForFeedback([]core.Event{ev("node.job.updated", map[string]any{"node_id": testWinNodeID, "job": core.RunTask{Kind: "context_speed", State: "running", ContextSpeed: &core.ContextSpeedTask{Stage: "measuring"}}})})
+		sr.recordBusEventsForFeedback([]core.Event{ev("node.job.updated", map[string]any{"node_id": testWinNodeID, "job": core.RunTask{Kind: "agent_bench", State: "running", AgentBench: &core.AgentBenchTask{Stage: "running"}}})})
 		ttr := renderThemed(sr.view, 1120, 820)
 		defer ttr.Close()
 		settleFrames(ttr)
@@ -736,20 +736,20 @@ func TestFeedbackDialogContextSourcesAndAttachments(t *testing.T) {
 		sr.closeFeedbackDialog()
 		sr.selectViewNode(core.LocalNodeID)
 		sr.recordBusEventsForFeedback([]core.Event{ev("node.service.exited", map[string]any{"node_id": testWinNodeID, "notice": core.ServiceExitNotice{Hint: core.ExitHintOOM}})})
-		wr := sr.ensureSpeedWorkspace()
-		wr.opened, wr.readErr = &speedTask{id: "rs1", nodeID: testWinNodeID}, &core.ApiError{Code: "remote_rpc_failed"}
+		wr := sr.ensureAgentBenchWorkspace()
+		wr.opened, wr.readErr = &agentTask{id: "rs1", nodeID: testWinNodeID}, &core.ApiError{Code: "remote_rpc_failed"}
 		sr.openFeedbackDialogGeneral()
 		lp := sr.feedbackDialog.buildPayload()
 		sr.selectViewNode(testWinNodeID)
 		reg := sr.activeRegistry()
-		sr.selected, sr.engine, sr.model, wr.selected, wr.context = "benchmarks", reg.Engines[0].Name, reg.Models[0].Name, true, 65536
+		sr.selected, sr.engine, sr.model, wr.selected, wr.context = "benchmarks", reg.Engines[0].Name, reg.Models[0].Name, true, inferyard.AgentInteractionTier200K
 		sr.openFeedbackDialogGeneral()
 		wp := sr.feedbackDialog.buildPayload()
 		sr.nodes.snapshots[1].Downloads = []core.RemoteDownloadTask{winDL, {TaskID: "rd2", Kind: "engine_update", Title: "vLLM", SourceURL: "https://example.com/vllm", State: "done", StartedAt: "2026-12-19T14:21:00Z", FinishedAt: ptr("2026-12-19T14:22:00Z")}}
 		sr.selected, wr.readErr = "settings", nil
 		sr.openFeedbackDialogGeneral()
 		if lp.ErrorCode != "" || strings.Contains(strings.Join(lp.Diagnostics.RecentEvents, "\n"), "node.job") ||
-			wp.Diagnostics.Context["selected_engine_family"] != "llama-cpp" || wp.Diagnostics.Context["speed_block_reason"] == "" || !strings.Contains(strings.Join(wp.Diagnostics.RecentEvents, "\n"), "node.service.exited: oom") ||
+			wp.Diagnostics.Context["selected_engine_family"] != "llama-cpp" || wp.Diagnostics.Context["agent_block_reason"] == "" || !strings.Contains(strings.Join(wp.Diagnostics.RecentEvents, "\n"), "node.service.exited: oom") ||
 			pr.OSPlatform != "linux/amd64" || pr.Diagnostics.CLIVersion != "0.9.1" || !strings.Contains(pr.HardwareLabel, "NVIDIA H100 PCIe") || len(pr.Diagnostics.RecentEvents) != 0 || pr.Diagnostics.Context["page"] != nil || pr.Diagnostics.Context["remote_online"] != false ||
 			!toggledOff || pu.OSPlatform != "" || pu.HardwareLabel != "" || pu.Diagnostics.CLIVersion != "" ||
 			prd.OSPlatform != "windows/amd64" || prd.ErrorCode != "engine_upgrade_failed" || !strings.Contains(prd.Diagnostics.LogTail, "connection reset") || strings.Contains(prd.Diagnostics.LogTail, "bob") || sr.feedbackDialog.buildPayload().ErrorCode != "" {

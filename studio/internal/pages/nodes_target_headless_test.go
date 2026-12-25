@@ -316,7 +316,7 @@ func TestNodesHeadlessRemoteDownloadRetryAndUnifiedActions(t *testing.T) {
 	requireNoRole(t, tt, ui.RoleButton, trf("models.engine.action.update_label", "name", "llama-cpp · b8500-cuda"))
 	t2Assert(t, countText(tt, "llama-cpp · b8500-cuda") == 0, "b8500 row still present")
 
-	// 3. Remote service start, remote benchmark start -> detailView, remote Context Speed -> 5 trials.
+	// 3. Remote service start, remote benchmark start -> detailView, remote Agent Interaction -> 6 primary turns.
 	s.nodes.startTargetServiceFn = func(_ context.Context, _ string, r core.StandaloneStartRequest) (core.EngineState, *core.ApiError) {
 		st := core.EngineState{ServiceID: "svc-rem-2", State: "running", ModelName: r.Model, EngineName: r.Engine, Port: 48858}
 		s.updateViewIfActive(func() { s.nodes.snapshots[1].Services = append(s.nodes.snapshots[1].Services, st) })
@@ -337,8 +337,16 @@ func TestNodesHeadlessRemoteDownloadRetryAndUnifiedActions(t *testing.T) {
 		})
 		return task, nil
 	}
-	s.nodes.startContextSpeedFn = func(_ context.Context, _ string, r core.StartContextSpeedRequest) (core.RunTask, *core.ApiError) {
-		return core.RunTask{TaskId: "rem-spd-1", Kind: "context_speed", State: "done", ContextSpeed: &core.ContextSpeedTask{DisplayModel: r.Model, DisplayEngine: r.Engine, Model: r.Model, Engine: r.Engine, Context: r.Context, Stage: "done", Completed: 5}}, nil
+	s.nodes.detectAgentDriversFn = func(_ context.Context, _ string) ([]inferyard.AgentDriverInfo, *core.ApiError) {
+		return []inferyard.AgentDriverInfo{
+			{ID: "dima", DisplayName: "dima", Available: true, Version: "0.4.2"},
+			{ID: "codex", DisplayName: "codex", Available: true, Version: "0.9.1"},
+		}, nil
+	}
+	var capturedAgentReq core.StartAgentBenchRequest
+	s.nodes.startAgentBenchFn = func(_ context.Context, _ string, r core.StartAgentBenchRequest) (core.RunTask, *core.ApiError) {
+		capturedAgentReq = r
+		return core.RunTask{TaskId: "rem-ab-1", Kind: "agent_bench", State: "done", AgentBench: &core.AgentBenchTask{DisplayModel: r.Model, DisplayEngine: r.Engine, Model: r.Model, Engine: r.Engine, AgentID: r.AgentID, Context: r.Context, Stage: "done", PrimaryTurns: 6}}, nil
 	}
 	s.selected = "benchmarks"
 	settleFrames(tt)
@@ -349,12 +357,17 @@ func TestNodesHeadlessRemoteDownloadRetryAndUnifiedActions(t *testing.T) {
 	requireTexts(t, tt, "rem-bench-1")
 
 	s.nodes.snapshots[1].Jobs = nil
+	s.reasoningMode = core.ReasoningModeOn
 	s.openRemoteNewBenchmark()
-	s.speed.selected, s.speed.typeTab, s.speed.typeTabSeen, s.engine = true, 1, 1, "llama-cpp · b9000-cuda"
+	w := s.ensureAgentBenchWorkspace()
+	w.selected, w.typeTab, w.typeTabSeen, w.context, w.agentID, s.engine = true, 1, 1, inferyard.AgentInteractionTier128K, "dima", "llama-cpp · b9000-cuda"
 	settleFrames(tt)
-	click(t, tt, tr("speed.action.start"))
-	drainNodeUpdates(t, updates, "remote speed", func() bool { return !s.busy && s.speed.current != nil })
-	t2Assert(t, !s.speed.current.active() && s.speed.current.completed == 5, "remote speed mismatch: %+v", s.speed.current)
+	drainNodeUpdates(t, updates, "remote drivers", func() bool { return w.driversLoaded })
+	settleFrames(tt)
+	click(t, tt, tr("agent_bench.action.start"))
+	drainNodeUpdates(t, updates, "remote agent bench", func() bool { return !s.busy && s.agentBench.current != nil })
+	t2Assert(t, !s.agentBench.current.active() && s.agentBench.current.primaryTurns == 6, "remote agent bench mismatch: %+v", s.agentBench.current)
+	t2Assert(t, capturedAgentReq.ReasoningMode == "off" && capturedAgentReq.Repeats == 1, "remote agent bench must send reasoning_mode=off repeats=1, got %+v", capturedAgentReq)
 }
 
 func TestTargetAdapterNodeSwitchAndServiceIsolation(t *testing.T) {

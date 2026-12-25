@@ -627,7 +627,7 @@ func loadTrialDataFromStore(ctx context.Context, wsDB *store.WorkspaceDB, key st
 	}
 	stale := rec.SourceMTimeNS > 0 && rec.RunPath != "" && !strings.HasPrefix(rec.RunPath, "db://") && analysis.RunDirSignatureMTime(rec.RunPath) > rec.SourceMTimeNS
 	summaryDoc, configDoc := parseStrictJSONMap(rec.SummaryJSON), parseStrictJSONMap(rec.ConfigSnapshotJSON)
-	if !found || !rec.Sealed || rec.IsContextSpeed || !rec.TelemetryIndexed || stale ||
+	if !found || !rec.Sealed || rec.IsAgentBench || !rec.TelemetryIndexed || stale ||
 		len(summaryDoc) == 0 || summaryDoc["completion_rate"] == nil || summaryDoc["stop_reason"] == nil || len(configDoc) == 0 {
 		return nil, TrialTuningSnapshot{}, ErrStoreRunIncomplete
 	}

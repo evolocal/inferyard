@@ -11,8 +11,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"inferyard/internal/analysis"
+	"inferyard/internal/agentbench"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/proxy"
 )
 
 type strictField struct {
@@ -22,16 +23,23 @@ type strictField struct {
 }
 
 var (
-	rawMsgType       = reflect.TypeOf(json.RawMessage{})
-	errInvalidShape  = errors.New("invalid JSON shape")
-	errSpeedResult   = errors.New("invalid context speed result")
-	errStudioReport  = errors.New("invalid studio report")
-	fieldCache       sync.Map
-	studioBackends   = []string{"cpu", "cuda", "hip", "metal"}
-	studioStates     = []string{"completed", "failed", "cancelled", "invalid", "not_executed"}
-	studioQualities  = []string{"pass", "fail", "unscorable", "not_applicable", "not_scored"}
-	studioSVGStatus  = []string{"ok", "not_found", "malformed", "too_large"}
-	studioCategories = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "os_windows", "os_linux", "os_macos"}
+	rawMsgType          = reflect.TypeOf(json.RawMessage{})
+	errInvalidShape     = errors.New("invalid JSON shape")
+	errAgentResult      = errors.New("invalid agent interaction result")
+	errStudioReport     = errors.New("invalid studio report")
+	fieldCache          sync.Map
+	studioBackends      = []string{"cpu", "cuda", "hip", "metal"}
+	studioStates        = []string{"completed", "failed", "cancelled", "invalid", "not_executed"}
+	studioQualities     = []string{"pass", "fail", "unscorable", "not_applicable", "not_scored"}
+	studioSVGStatus     = []string{"ok", "not_found", "malformed", "too_large"}
+	studioCategories    = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "os_windows", "os_linux", "os_macos"}
+	agentProtocolModes  = []proxy.ProtocolMode{proxy.ProtocolModeNativeChat, proxy.ProtocolModeNativeResponses, proxy.ProtocolModeResponsesToChatBridge}
+	agentPrefillSources = []string{agentbench.PrefillSourceEngine, agentbench.PrefillSourceClientTTFT}
+	agentCalSources     = []string{agentbench.CalibrationSourceTokenize, agentbench.CalibrationSourceChatProbe, agentbench.CalibrationSourceHeuristic}
+	agentCompStatuses   = []string{
+		agentbench.CompletionStatusCompleted, agentbench.CompletionStatusTaskFailed, agentbench.CompletionStatusToolProtocolError,
+		agentbench.CompletionStatusContextOverflow, agentbench.CompletionStatusTimeout, agentbench.CompletionStatusCancelled, agentbench.CompletionStatusEngineError,
+	}
 )
 
 func hasTag(tag, flag string) bool { return strings.Contains(","+tag+",", ","+flag+",") }
@@ -179,43 +187,284 @@ func ParseServePlan(raw []byte) (plan ServePlan, err error) {
 	return plan, plan.Validate()
 }
 
-func ParseContextSpeedDocument(raw []byte) (out ContextSpeedResult, err error) {
-	if data, obj, e := parseStrictObj(raw); e != nil || decodeStrictParsed(data, obj, &out) != nil || !validSpeedDoc(out) {
-		return ContextSpeedResult{}, errSpeedResult
+var (
+	agentReadableTopKeys = []string{
+		"schema_version", "kind", "read_state", "profile", "suite", "run_id", "started_at", "finished_at",
+		"manifest_sha256", "sealed", "model", "engine", "agent", "scenario", "calibration",
+		"metrics", "turns_summary", "verification", "resources", "execution",
 	}
-	return out, nil
+	agentErrorTopKeys = []string{"schema_version", "kind", "read_state", "error"}
+)
+
+func exactKeys(obj map[string]any, want []string) bool {
+	if len(obj) != len(want) {
+		return false
+	}
+	for _, k := range want {
+		if _, ok := obj[k]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
-func ParseContextSpeed(raw []byte, exitCode int) (out ContextSpeedResult, err error) {
+func isLowerHexSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := range 64 {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func validNullableSHA256(p *string) bool {
+	return p == nil || isLowerHexSHA256(*p)
+}
+
+func isAgentID(s string) bool {
+	if len(s) == 0 || len(s) > 32 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) && (i == 0 || (c != '.' && c != '_' && c != '-')) {
+			return false
+		}
+	}
+	return true
+}
+
+func validNullIntRange(p *int64, lo, hi int64) bool {
+	return p == nil || (*p >= lo && (hi < 0 || *p <= hi))
+}
+
+func validNullFloatRange(p *float64, lo float64, strictLo bool, hi float64) bool {
+	if p == nil {
+		return true
+	}
+	v := *p
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return false
+	}
+	if strictLo {
+		return v > lo && v <= hi
+	}
+	return v >= lo && v <= hi
+}
+
+func validNullNonEmptyString(p *string) bool {
+	return p == nil || *p != ""
+}
+
+func ParseAgentInteractionResult(raw []byte) (out AgentInteractionResult, err error) {
 	data, obj, err := parseStrictObj(raw)
-	var env struct{ Details json.RawMessage }
-	dObj, ok := obj["details"].(map[string]any)
-	_, hasLim := obj["limitations"].([]any)
-	if err != nil || !ok || !hasLim || len(obj) != 7 || obj["run_id"] != nil || obj["command"] != "speed-results" || json.Unmarshal(data, &env) != nil {
-		return out, errSpeedResult
+	if err != nil {
+		return AgentInteractionResult{}, errAgentResult
 	}
-	if dObj["read_state"] == "error" {
-		var w struct {
-			SchemaVersion int                     `json:"schema_version"`
-			Error         analysis.SpeedReadError `json:"error"`
+	rs, _ := obj["read_state"].(string)
+	switch rs {
+	case agentbench.ReadStateError:
+		if !exactKeys(obj, agentErrorTopKeys) {
+			return AgentInteractionResult{}, errAgentResult
 		}
-		if dObj["kind"] != "context_speed_result.v1" || (exitCode != 2 && exitCode != 4) || obj["status"] != "error" || obj["completeness"] != "incomplete" || json.Unmarshal(env.Details, &w) != nil || w.SchemaVersion != 3 {
-			return out, errSpeedResult
+		errObj, ok := obj["error"].(map[string]any)
+		if !ok || !exactKeys(errObj, []string{"code", "source_path"}) {
+			return AgentInteractionResult{}, errAgentResult
 		}
-		return ContextSpeedResult{SchemaVersion: 3, Kind: "context_speed_result.v1", ReadState: "error", ReadError: &w.Error}, nil
+		if json.Unmarshal(data, &out) != nil || out.SchemaVersion != agentbench.SchemaVersion ||
+			out.Kind != AgentInteractionResultKind || out.ReadState != agentbench.ReadStateError ||
+			out.Error == nil || out.Error.Code == "" || !validNullNonEmptyString(out.Error.SourcePath) {
+			return AgentInteractionResult{}, errAgentResult
+		}
+		return out, nil
+	case agentbench.ReadStateReadable:
+		if !exactKeys(obj, agentReadableTopKeys) {
+			return AgentInteractionResult{}, errAgentResult
+		}
+		if !validAgentReadableShapes(obj) || json.Unmarshal(data, &out) != nil || !validAgentReadableSemantics(out) {
+			return AgentInteractionResult{}, errAgentResult
+		}
+		return out, nil
+	default:
+		return AgentInteractionResult{}, errAgentResult
 	}
-	if evDir, _ := obj["evidence_dir"].(string); evDir == "" || decodeStrictParsed(env.Details, dObj, &out) != nil || !validSpeedDoc(out) ||
-		(exitCode == 0 && (obj["status"] != "finished" || obj["completeness"] != "complete" || out.Execution.StopReason.Value == nil || *out.Execution.StopReason.Value != "plan_finished")) ||
-		(exitCode == 3 && (obj["status"] != "partial" || obj["completeness"] != "incomplete")) || (exitCode != 0 && exitCode != 3) {
-		return ContextSpeedResult{}, errSpeedResult
-	}
-	return out, nil
 }
 
-func validSpeedDoc(v ContextSpeedResult) bool {
-	return v.SchemaVersion == 3 && v.Kind == "context_speed_result.v1" && v.ReadState == "readable" && v.Profile == "context-speed.v1" &&
-		(v.Metadata.Engine.Adapter == "prism_llama_server_v1" || v.Metadata.Engine.Adapter == "local_openai_v1") && v.Metadata.Bundle.BundleID == ContextSpeedBundleID && v.Metadata.Bundle.Version == "2026.10.1" &&
-		ValidContextSpeedContext(v.Metadata.SelectedContextTokens) && len(v.Samples) == ContextSpeedSamples
+func validAgentReadableShapes(obj map[string]any) bool {
+	sub := func(key string, keys []string) (map[string]any, bool) {
+		m, ok := obj[key].(map[string]any)
+		return m, ok && exactKeys(m, keys)
+	}
+	if _, ok := sub("model", []string{"display_name", "served_model"}); !ok {
+		return false
+	}
+	if _, ok := sub("engine", []string{"adapter", "release", "base_url"}); !ok {
+		return false
+	}
+	if _, ok := sub("agent", []string{"id", "display_name", "version", "binary_sha256", "protocol_mode", "protocol_modes_observed"}); !ok {
+		return false
+	}
+	if _, ok := sub("scenario", []string{"id", "version", "context_tier", "target_start_tokens", "target_max_tokens", "sweet_spot_min_peak_tokens"}); !ok {
+		return false
+	}
+	if _, ok := sub("calibration", []string{"source", "sample_bytes", "sample_tokens", "bytes_per_token", "driver_base_overhead_bytes", "seed_prompt_bytes"}); !ok {
+		return false
+	}
+	metricsObj, ok := sub("metrics", []string{
+		"agent_id", "agent_version", "protocol_mode", "scenario_id", "context_tier",
+		"actual_context_min_tokens", "actual_context_median_tokens", "actual_context_max_tokens",
+		"sweet_spot_reached", "cold_prefill_tps", "cold_ttft_s", "prefill_source",
+		"warm_ttft_p50_ms", "warm_ttft_p95_ms", "incremental_prefill_tps",
+		"cache_hit_rate", "agent_prefix_stability", "decode_tps_median", "decode_curve",
+		"primary_turns", "total_tool_calls", "valid_tool_call_rate", "protocol_errors",
+		"compaction_count", "completion_status", "wall_time_s", "model_time_s", "agent_overhead_s",
+	})
+	if !ok {
+		return false
+	}
+	curveRaw, ok := metricsObj["decode_curve"].([]any)
+	if !ok || len(curveRaw) > 12 {
+		return false
+	}
+	for _, pt := range curveRaw {
+		pm, ok := pt.(map[string]any)
+		if !ok || !exactKeys(pm, []string{"bucket", "min_tokens", "max_tokens", "turns", "decode_tps_median", "warm_ttft_median_ms"}) {
+			return false
+		}
+	}
+	if _, ok := sub("turns_summary", []string{
+		"total_requests", "primary_turns", "auxiliary_turns", "compaction_turns", "http_errors",
+		"total_prompt_tokens", "total_cached_tokens", "total_completion_tokens", "total_reasoning_tokens",
+		"decode_tps_p50", "decode_tps_p95", "decode_tps_min", "decode_tps_max", "first_answer_ttft_p50_ms",
+	}); !ok {
+		return false
+	}
+	verifObj, ok := sub("verification", []string{"passed", "passed_count", "total_count", "score", "assertions", "diff_sha256", "diff_bytes"})
+	if !ok {
+		return false
+	}
+	assertRaw, ok := verifObj["assertions"].([]any)
+	if !ok {
+		return false
+	}
+	for _, a := range assertRaw {
+		am, ok := a.(map[string]any)
+		if !ok || !exactKeys(am, []string{"id", "passed", "message"}) {
+			return false
+		}
+	}
+	if _, ok := sub("resources", []string{"samples_count", "peak_rss_bytes", "peak_vram_bytes", "min_mem_available_bytes"}); !ok {
+		return false
+	}
+	if _, ok := sub("execution", []string{"driver_exit_code", "timed_out", "cancelled", "stop_reason", "error_message", "session_id"}); !ok {
+		return false
+	}
+	return true
+}
+
+func validAgentReadableSemantics(v AgentInteractionResult) bool {
+	if v.SchemaVersion != agentbench.SchemaVersion || v.Kind != AgentInteractionResultKind || v.ReadState != agentbench.ReadStateReadable ||
+		v.Profile != AgentInteractionProfileID || v.Suite != AgentInteractionSuiteID || !isStudioID(v.RunID) ||
+		v.StartedAt == "" || v.FinishedAt == "" || !validNullableSHA256(v.ManifestSHA256) ||
+		v.Model == nil || v.Engine == nil || v.Agent == nil || v.Scenario == nil || v.Calibration == nil ||
+		v.Metrics == nil || v.TurnsSummary == nil || v.Verification == nil || v.Resources == nil || v.Execution == nil {
+		return false
+	}
+	if v.Model.DisplayName == "" || v.Model.ServedModel == "" ||
+		v.Engine.Adapter == "" || v.Engine.Release == "" || v.Engine.BaseURL == "" {
+		return false
+	}
+	if !isAgentID(v.Agent.ID) || v.Agent.DisplayName == "" || v.Agent.Version == "" || len(v.Agent.Version) > 64 ||
+		!validNullableSHA256(v.Agent.BinarySHA256) || !slices.Contains(agentProtocolModes, v.Agent.ProtocolMode) {
+		return false
+	}
+	for _, pm := range v.Agent.ProtocolModesObserved {
+		if !slices.Contains(agentProtocolModes, pm) {
+			return false
+		}
+	}
+	sc := v.Scenario
+	if sc.ID == "" || len(sc.ID) > 128 || sc.Version == "" ||
+		sc.ContextTier < 1 || sc.ContextTier > 10_000_000 ||
+		sc.TargetStartTokens < 1 || sc.TargetStartTokens > 10_000_000 ||
+		sc.TargetMaxTokens < 1 || sc.TargetMaxTokens > 10_000_000 ||
+		sc.SweetSpotMinPeakTokens < 1 || sc.SweetSpotMinPeakTokens > 10_000_000 {
+		return false
+	}
+	cal := v.Calibration
+	if !slices.Contains(agentCalSources, cal.Source) || cal.SampleBytes < 0 || !validNullIntRange(cal.SampleTokens, 0, -1) ||
+		math.IsNaN(cal.BytesPerToken) || math.IsInf(cal.BytesPerToken, 0) || cal.BytesPerToken <= 0 ||
+		cal.DriverBaseOverheadBytes < 0 || cal.SeedPromptBytes < 0 {
+		return false
+	}
+	m := v.Metrics
+	if !isAgentID(m.AgentID) || m.AgentVersion == "" || len(m.AgentVersion) > 64 ||
+		!slices.Contains(agentProtocolModes, m.ProtocolMode) ||
+		m.ScenarioID == "" || len(m.ScenarioID) > 128 || m.ContextTier < 1 || m.ContextTier > 10_000_000 ||
+		!validNullIntRange(m.ActualContextMinTokens, 0, 10_000_000) ||
+		!validNullIntRange(m.ActualContextMedianTokens, 0, 10_000_000) ||
+		!validNullIntRange(m.ActualContextMaxTokens, 0, 10_000_000) ||
+		!validNullFloatRange(m.ColdPrefillTPS, 0, true, 10_000_000) ||
+		!validNullFloatRange(m.ColdTTFTS, 0, false, 604_800) ||
+		(m.PrefillSource != nil && !slices.Contains(agentPrefillSources, *m.PrefillSource)) ||
+		!validNullFloatRange(m.WarmTTFTP50MS, 0, false, 86_400_000) ||
+		!validNullFloatRange(m.WarmTTFTP95MS, 0, false, 86_400_000) ||
+		!validNullFloatRange(m.IncrementalPrefillTPS, 0, true, 10_000_000) ||
+		!validNullFloatRange(m.CacheHitRate, 0, false, 1) ||
+		!validNullFloatRange(m.AgentPrefixStability, 0, false, 1) ||
+		!validNullFloatRange(m.DecodeTPSMedian, 0, true, 100_000) ||
+		m.PrimaryTurns < 0 || m.PrimaryTurns > 100_000 ||
+		m.TotalToolCalls < 0 || m.TotalToolCalls > 1_000_000 ||
+		!validNullFloatRange(m.ValidToolCallRate, 0, false, 1) ||
+		m.ProtocolErrors < 0 || m.ProtocolErrors > 1_000_000 ||
+		m.CompactionCount < 0 || m.CompactionCount > 100_000 ||
+		!slices.Contains(agentCompStatuses, m.CompletionStatus) ||
+		!validNullFloatRange(m.WallTimeS, 0, false, 604_800) ||
+		!validNullFloatRange(m.ModelTimeS, 0, false, 604_800) ||
+		!validNullFloatRange(m.AgentOverheadS, 0, false, 604_800) ||
+		len(m.DecodeCurve) > 12 {
+		return false
+	}
+	for _, pt := range m.DecodeCurve {
+		if pt.Bucket == "" || len(pt.Bucket) > 32 ||
+			pt.MinTokens < 0 || pt.MinTokens > 10_000_000 ||
+			pt.MaxTokens < 0 || pt.MaxTokens > 10_000_000 ||
+			pt.Turns < 1 || pt.Turns > 100_000 ||
+			!validNullFloatRange(pt.DecodeTPSMedian, 0, true, 100_000) ||
+			!validNullFloatRange(pt.WarmTTFTMedianMS, 0, false, 86_400_000) {
+			return false
+		}
+	}
+	ts := v.TurnsSummary
+	if ts.TotalRequests < 0 || ts.PrimaryTurns < 0 || ts.AuxiliaryTurns < 0 || ts.CompactionTurns < 0 || ts.HTTPErrors < 0 ||
+		!validNullIntRange(ts.TotalPromptTokens, 0, -1) || !validNullIntRange(ts.TotalCachedTokens, 0, -1) ||
+		!validNullIntRange(ts.TotalCompletionTokens, 0, -1) || !validNullIntRange(ts.TotalReasoningTokens, 0, -1) ||
+		!validNullFloatRange(ts.DecodeTPSP50, 0, true, 100_000) || !validNullFloatRange(ts.DecodeTPSP95, 0, true, 100_000) ||
+		!validNullFloatRange(ts.DecodeTPSMin, 0, true, 100_000) || !validNullFloatRange(ts.DecodeTPSMax, 0, true, 100_000) ||
+		!validNullFloatRange(ts.FirstAnswerTTFTP50MS, 0, false, 86_400_000) {
+		return false
+	}
+	vf := v.Verification
+	if vf.PassedCount < 0 || vf.TotalCount < 0 || vf.Score < 0 || vf.Score > 1 || math.IsNaN(vf.Score) ||
+		!validNullableSHA256(vf.DiffSHA256) || vf.DiffBytes < 0 {
+		return false
+	}
+	for _, a := range vf.Assertions {
+		if a.ID == "" {
+			return false
+		}
+	}
+	res := v.Resources
+	if res.SamplesCount < 0 || !validNullIntRange(res.PeakRSSBytes, 0, -1) ||
+		!validNullIntRange(res.PeakVRAMBytes, 0, -1) || !validNullIntRange(res.MinMemAvailableBytes, 0, -1) {
+		return false
+	}
+	ex := v.Execution
+	return validNullNonEmptyString(ex.StopReason) && validNullNonEmptyString(ex.ErrorMessage) && validNullNonEmptyString(ex.SessionID)
 }
 
 func isStudioID(s string) bool {

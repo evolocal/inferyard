@@ -127,13 +127,11 @@ func localSafetyPolicy(plan, cfg M) (M, error) {
 	policy, required := asMap(exp["safety"]), asMap(cfg["safety"])
 	polInt, polOK := asFloat64(policy["interval_seconds"])
 	reqInt, reqOK := asFloat64(required["interval_seconds"])
-	engCaps, hasEngCaps := engine.CapabilitiesOf(asString(asMap(cfg["engine"])["family"]))
-	allowFixedOutput := asString(exp["profile"]) == config.ContextSpeedProfile && hasEngCaps && engCaps.UsesLocalContextSpeed
 	switch {
 	case policy == nil || required == nil || !polOK || !reqOK || polInt > reqInt || (asBool(required["check_environment"]) && !asBool(policy["check_environment"])):
 		return nil, preflightErr("local_engine_safety_policy_required")
 	case slices.ContainsFunc(asMapSlice(exp["workloads"]), func(w M) bool {
-		return asString(asMap(w["protocol"])["kind"]) != "fixed" || w["input_target_tokens"] != nil || w["cache_protocol"] != nil || (!allowFixedOutput && asString(w["output_mode"]) == config.FixedOutputMode)
+		return asString(asMap(w["protocol"])["kind"]) != "fixed" || w["input_target_tokens"] != nil || w["cache_protocol"] != nil || asString(w["output_mode"]) == config.FixedOutputMode
 	}):
 		return nil, preflightErr("local_engine_protocol_not_supported")
 	}
@@ -203,13 +201,7 @@ func validateRerunParent(parentRunDir string) (string, *analysis.TrialData, erro
 	if err != nil {
 		return "", nil, err
 	}
-	cls, err := config.ClassifyVerifiedInputs(parent.Plan, parent.Config, parent.Bundle)
-	switch {
-	case err != nil:
-		return "", nil, err
-	case cls != "":
-		return "", nil, preflightErr("context_speed_requires_new_plan_and_batch")
-	case asString(parent.Run["execution_mode"]) != "single" || asString(parent.Run["kind"]) != "run":
+	if asString(parent.Run["execution_mode"]) != "single" || asString(parent.Run["kind"]) != "run" {
 		return "", nil, preflightErr("rerun_requires_single_run_source")
 	}
 	return resolvedRoot, parent, nil

@@ -429,7 +429,7 @@ func buildRuntimeOSOpsCase(t *testing.T, id string, maxTurns int) M {
 	return c
 }
 
-func TestRunnerProbeSingleRerunCancelDirtyAndContextSpeed(t *testing.T) {
+func TestRunnerProbeSingleRerunCancelDirty(t *testing.T) {
 	ctx := context.Background()
 	env := setupPrismTestEnv(t, 0)
 	probe := ExecuteProbe(ctx, env.singleOpts())
@@ -451,13 +451,6 @@ func TestRunnerProbeSingleRerunCancelDirtyAndContextSpeed(t *testing.T) {
 	dEv, _ := evidence.LoadTrialEvidence(*rec.EvidenceDir, evidence.LoadOptions{})
 	rObs, rErr := dEv.Observation("recovery", "post_idle", "")
 	assertT(t, rec.ExitCode == 0 && rec.Status == "finished" && rErr == nil && asString(rObs["dirty_token"]) == tok, "recovery: %+v %v", rec, rErr)
-	wd, _ := os.Getwd()
-	rawCS, _ := os.ReadFile(env.configPath)
-	parsedCS, _ := canonicaljson.ParseStrict(rawCS)
-	asMap(asMap(parsedCS)["bundle"])["path"], asMap(asMap(parsedCS)["bundle"])["version"] = filepath.Join(filepath.Dir(filepath.Dir(wd)), "benchmarks", "bundles", "zh-context-speed.json"), "2026.10.1"
-	writeJSONFile(t, env.configPath, parsedCS)
-	rCS := ExecuteSingleRun(ctx, env.singleOpts())
-	assertT(t, rCS.ExitCode == 2 && slices.Contains(rCS.Limitations, "context_speed_requires_new_plan_and_batch"), "context_speed reject: %+v", rCS)
 
 	env1 := setupPrismTestEnv(t, 1)
 	res := ExecuteSingleRun(ctx, env1.singleOpts())

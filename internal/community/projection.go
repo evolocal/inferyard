@@ -16,10 +16,12 @@ import (
 	"strings"
 	"unicode"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/analysis"
 	"inferyard/internal/bundles"
 	"inferyard/internal/catalog"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
 	"inferyard/internal/reporting"
@@ -37,7 +39,7 @@ const (
 var (
 	suiteAliases = map[string]string{
 		"zh-core-v3": "zh-core", "zh-smoke-v3": "zh-smoke", "zh-svg-pelican-v1": "zh-svg-pelican",
-		"zh-os-ops-v1": "zh-os-ops", "zh-context-speed-2026": "zh-context-speed",
+		"zh-os-ops-v1": "zh-os-ops", "agent-interaction-v1": "agent-interaction",
 	}
 	scoredCategories = map[string]bool{
 		"instruction": true, "extraction": true, "qa": true, "math": true,
@@ -52,6 +54,7 @@ var (
 
 type ProjectOptions struct {
 	Visibility, Note, ArtifactID, ModelsDir, RunID string
+	Engine, Backend, HardwareLabel, ReasoningMode  string
 	TruncateNote                                   bool
 	WorkspaceDB                                    *store.WorkspaceDB
 }
@@ -101,8 +104,9 @@ type frozenConfigPayload struct {
 }
 
 type manifestDoc struct {
-	SchemaVersion *int `json:"schema_version"`
-	Sealed        bool `json:"sealed"`
+	SchemaVersion *int   `json:"schema_version"`
+	Kind          string `json:"kind"`
+	Sealed        bool   `json:"sealed"`
 	Files         map[string]struct {
 		SHA256  string `json:"sha256"`
 		Bytes   int64  `json:"bytes"`
@@ -794,9 +798,138 @@ func loadStudioRunFromDisk(runDir string) (StudioRunInput, error) {
 	return StudioRunInputFromReportRun(rep.Runs[0]), nil
 }
 
+// ProjectAgentInteractionRun verifies a sealed agent-interaction run directory via
+// agentbench.AnalyzeRun (fail-closed) and builds a SubmissionPayload matching website-2's contract.
+func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionPayload, error) {
+	visibility, note, err := validateVisibilityAndNote(opts)
+	if err != nil {
+		return SubmissionPayload{}, err
+	}
+	res, err := agentbench.AnalyzeRun(runDir)
+	if err != nil {
+		return SubmissionPayload{}, err
+	}
+	if res == nil || res.ReadState != agentbench.ReadStateReadable || !res.Sealed || res.ManifestSHA256 == nil || !store.IsValidHexSHA256(*res.ManifestSHA256) {
+		return SubmissionPayload{}, fmt.Errorf("run_not_sealed")
+	}
+	metrics := res.ToCommunityMetrics()
+	if metrics == nil || res.Agent == nil || strings.TrimSpace(res.Agent.ID) == "" {
+		return SubmissionPayload{}, fmt.Errorf("agent_metrics_missing")
+	}
+	agentID := strings.TrimSpace(res.Agent.ID)
+	metrics.AgentID = agentID
+
+	var modelDisplay, servedModel string
+	if res.Model != nil {
+		modelDisplay = strings.TrimSpace(res.Model.DisplayName)
+		servedModel = strings.TrimSpace(res.Model.ServedModel)
+	}
+	modelCandidates := collectNonEmpty(opts.ArtifactID, modelDisplay, servedModel)
+	boundID, confidence, err := ResolveCatalogBinding(modelCandidates, opts.ArtifactID, opts.ModelsDir)
+	if err != nil {
+		return SubmissionPayload{}, err
+	}
+	desc := describeModel(modelCandidates)
+
+	var engAdapter string
+	if res.Engine != nil {
+		engAdapter = strings.TrimSpace(res.Engine.Adapter)
+	}
+	engName := strings.TrimSpace(opts.Engine)
+	if engName == "" {
+		engName = engine.CanonicalID(engAdapter)
+	}
+	if engName == "" {
+		engName = cmp.Or(engAdapter, "unknown")
+	}
+	engName = truncateRunes(engName, 64)
+	backend := truncateRunes(cmp.Or(strings.TrimSpace(opts.Backend), "unknown"), 64)
+
+	reasoning := "off"
+	if m := strings.ToLower(strings.TrimSpace(opts.ReasoningMode)); m == "on" || m == "off" {
+		reasoning = m
+	}
+
+	var passed, total *int
+	var passRate *float64
+	if res.Verification != nil && res.Verification.TotalCount > 0 && res.Verification.PassedCount >= 0 && res.Verification.PassedCount <= res.Verification.TotalCount {
+		p, t := res.Verification.PassedCount, res.Verification.TotalCount
+		r := math.RoundToEven(float64(p)/float64(t)*1e6) / 1e6
+		passed, total, passRate = &p, &t, &r
+	}
+
+	decodeTPS := finiteFloat(metrics.DecodeTPSMedian, true)
+	latP50 := finiteFloat(metrics.WarmTTFTP50MS, false)
+	latP95 := finiteFloat(metrics.WarmTTFTP95MS, false)
+	if latP50 != nil && latP95 != nil && *latP95 < *latP50 {
+		v := *latP50
+		latP95 = &v
+	}
+
+	var ctxSize *int64
+	if res.Scenario != nil && res.Scenario.ContextTier >= 1 {
+		c := res.Scenario.ContextTier
+		ctxSize = &c
+	} else if metrics.ContextTier >= 1 {
+		c := metrics.ContextTier
+		ctxSize = &c
+	}
+
+	var peakMem, peakGPU *int64
+	if res.Resources != nil {
+		peakMem = nonNegInt64Ptr(res.Resources.PeakRSSBytes)
+		peakGPU = nonNegInt64Ptr(res.Resources.PeakVRAMBytes)
+	}
+
+	hwLabel := formatHardwareLabel("", "", "", nil, opts.HardwareLabel)
+	agentIDCopy := agentID
+	return SubmissionPayload{
+		SchemaVersion:        SubmissionSchemaVersion,
+		SourceManifestSHA256: strings.ToLower(strings.TrimSpace(*res.ManifestSHA256)),
+		ArtifactID:           boundID,
+		ModelSourceRef:       safeModelSourceRef(modelCandidates),
+		ModelTitle:           desc.title,
+		ModelQuantization:    desc.quantization,
+		ModelPublisher:       desc.publisher,
+		BindingConfidence:    confidence,
+		Engine:               engName,
+		Backend:              backend,
+		Suite:                agentbench.SuiteID,
+		BundleVersion:        agentbench.BundleVersion,
+		ScorerVersion:        "phase2.v3",
+		ReasoningMode:        reasoning,
+		SpeedMetric:          "decode_tps",
+		SpeedTPS:             decodeTPS,
+		Passed:               passed,
+		Total:                total,
+		PassRate:             passRate,
+		PeakMemBytes:         peakMem,
+		PeakGPUMemBytes:      peakGPU,
+		DecodeTPS:            decodeTPS,
+		OutputTPS:            nil,
+		LatencyP50Ms:         latP50,
+		LatencyP95Ms:         latP95,
+		ContextSize:          ctxSize,
+		HardwareLabel:        hwLabel,
+		HardwareClass:        NormalizeHardwareClass(hwLabel),
+		Visibility:           visibility,
+		Note:                 note,
+		AgentID:              &agentIDCopy,
+		AgentMetrics:         metrics,
+	}, nil
+}
+
+func isAgentInteractionRunDir(runDir string) bool {
+	_, _, m, err := readAndParseManifest(runDir)
+	return err == nil && m.Kind == agentbench.ManifestKind
+}
+
 func projectVerifiedRun(runDir string, preloaded *StudioRunInput, opts ProjectOptions) (SubmissionPayload, error) {
 	if preloaded != nil && preloaded.Diagnostic {
 		return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
+	}
+	if preloaded == nil && isAgentInteractionRunDir(runDir) {
+		return ProjectAgentInteractionRun(runDir, opts)
 	}
 	visibility, note, err := validateVisibilityAndNote(opts)
 	if err != nil {
@@ -995,7 +1128,7 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 	}
 	unmarshalNonEmptyJSON(run.EnvSnapshotJSON, &envSnap)
 	memTotal := cmp.Or(envSnap.MemoryTotalBytes, envSnap.MemTotalBytes)
-	qualityComplete := run.Completeness == "complete" && !run.Diagnostic && (run.Kind == "" || run.Kind == "run") && run.Relation != "resume" && run.ValidCases > 0
+	qualityComplete := run.Completeness == "complete" && !run.Diagnostic && (run.Kind == "" || run.Kind == "run" || run.Kind == "agent_interaction") && run.Relation != "resume" && run.ValidCases > 0
 	var qNum, qDen *int64
 	if qualityComplete {
 		n, d := run.PassedCases, run.ValidCases
@@ -1034,16 +1167,44 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 		ReasoningMode: cmp.Or(run.ReasoningMode, cfg.Generation.ReasoningMode),
 		EngineFamily:  cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family)),
 		EngineAdapter: cmp.Or(strings.TrimSpace(run.EngineName), strings.TrimSpace(cfg.Engine.Adapter)),
-		EngineBackend: cmp.Or(strings.TrimSpace(run.Backend), strings.TrimSpace(cfg.Engine.Backend)),
+		EngineBackend: cmp.Or(strings.TrimSpace(run.Backend), strings.TrimSpace(cfg.Engine.Backend), strings.TrimSpace(opts.Backend)),
 		MachineGPU:    cmp.Or(extractEnvironmentGPU(envSnap.GPU), strings.TrimSpace(envSnap.GPUModel), strings.TrimSpace(envSnap.GPUName)),
 		MachineCPU:    envSnap.CPUModel, MachineRAMLabel: envSnap.RAMLabel, MachineMemoryTotalBytes: memTotal,
+		ProfileHardwareLabel:  opts.HardwareLabel,
 		DecodeTokensPerSecond: run.DecodeTPS, OutputTokensPerSecond: run.OutputTPS,
 		QualityComplete: qualityComplete, QualityNumerator: qNum, QualityDenominator: qDen, CategoryScores: cats,
 		LatencyP50Ms: latP50, LatencyP95Ms: latP95, ContextSize: ctxSize,
 		LaunchConfig: BuildLaunchConfigFromRunEngineWithTuning(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, cfg.Engine.PolystrataConfigPath, ctxSize, cfg.Engine.Tuning),
 	}
 	extraCands := collectNonEmpty(cfg.Model.ArtifactID, cfg.Model.LocalPath, cfg.Model.Path, cfg.Model.Repo, run.ModelPath, run.ModelName, cfg.Model.DisplayName)
-	return buildSubmission(run.RunDigest, "", in, extraCands, nonNegInt64Ptr(run.PeakMemoryBytes), nonNegInt64Ptr(run.PeakGPUMemoryBytes), svgs, visibility, note, opts)
+	sub, err := buildSubmission(run.RunDigest, "", in, extraCands, nonNegInt64Ptr(run.PeakMemoryBytes), nonNegInt64Ptr(run.PeakGPUMemoryBytes), svgs, visibility, note, opts)
+	if err != nil {
+		return SubmissionPayload{}, err
+	}
+	if suite == agentbench.SuiteID || run.IsAgentBench {
+		aid := strings.TrimSpace(run.AgentID)
+		var am agentbench.CommunityAgentMetrics
+		if strings.TrimSpace(run.AgentMetricsJSON) != "" && strings.TrimSpace(run.AgentMetricsJSON) != "{}" {
+			if err := json.Unmarshal([]byte(run.AgentMetricsJSON), &am); err != nil {
+				return SubmissionPayload{}, fmt.Errorf("agent_metrics_invalid: %w", err)
+			}
+		} else {
+			return SubmissionPayload{}, fmt.Errorf("agent_metrics_missing")
+		}
+		if aid == "" {
+			aid = strings.TrimSpace(am.AgentID)
+		}
+		if aid == "" {
+			return SubmissionPayload{}, fmt.Errorf("agent_id_missing")
+		}
+		am.AgentID = aid
+		sub.AgentID = &aid
+		sub.AgentMetrics = &am
+	} else {
+		sub.AgentID = nil
+		sub.AgentMetrics = nil
+	}
+	return sub, nil
 }
 
 func extractStoreCategoryScores(cases []store.RunCaseRecord) map[string]CategoryScore {

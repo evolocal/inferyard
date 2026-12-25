@@ -38,24 +38,6 @@
       }
     },
     {
-      "name": "zh-context-speed",
-      "file": "bundles/zh-context-speed.json",
-      "default": false,
-      "display_name": {
-        "zh-Hans": "长上下文速度",
-        "en": "Long-Context Speed"
-      },
-      "description": {
-        "zh-Hans": "64K / 128K / 256K 固定档位的预填充与解码速度测评",
-        "en": "Prefill and decode speed benchmark at fixed 64K / 128K / 256K contexts"
-      },
-      "tags": ["performance", "context-speed"],
-      "execution_hints": {
-        "profile": "context-speed.v1",
-        "default_max_tokens": 256
-      }
-    },
-    {
       "name": "zh-smoke",
       "file": "bundles/zh-smoke.json",
       "default": false,

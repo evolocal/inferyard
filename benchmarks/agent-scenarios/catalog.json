@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "id": "agent-repo-debug-v1",
+      "file": "agent-scenarios/agent-repo-debug-v1.json",
+      "version": "1.0.0",
+      "default": true,
+      "display_name": {
+        "zh-Hans": "多模块仓库排障",
+        "en": "Multi-Module Repo Debug"
+      },
+      "description": {
+        "zh-Hans": "在 128K–200K 上下文下通过多轮工具调用排查并修复跨模块配置与逻辑缺陷",
+        "en": "Multi-turn tool-calling codebase debugging and verification inside a 128K–200K context window"
+      },
+      "default_context_tier": 204800,
+      "supported_context_tiers": [131072, 204800, 262144]
+    }
+  ]
+}

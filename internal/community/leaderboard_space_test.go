@@ -74,7 +74,7 @@ func TestFetchPublicBenchmarksCategoryScoresFallbacksAndSVGs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchPublicBenchmarks: %v", err)
 	}
-	if aggCalls.Load() != 4 || pubCalls.Load() != 3 || len(res.Aggregates) != 1 || res.AggregateTotal != 1 || len(res.Submissions) != 1 || res.Submissions[0].SubmitterLogin != "alice" {
+	if aggCalls.Load() != 5 || pubCalls.Load() != 4 || len(res.Aggregates) != 1 || res.AggregateTotal != 1 || len(res.Submissions) != 1 || res.Submissions[0].SubmitterLogin != "alice" {
 		t.Fatalf("unexpected benchmarks/fallbacks: aggCalls=%d pubCalls=%d res=%+v", aggCalls.Load(), pubCalls.Load(), res)
 	}
 	if svgs, err := FetchPublicBenchmarkSVGs(context.Background(), 0, 23, srv.Client()); err != nil || len(svgs.Rows) != 1 || !svgs.HasTotal || svgs.Total != 7 {

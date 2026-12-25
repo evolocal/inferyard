@@ -368,7 +368,7 @@ func (v *viewState) activeSweepID() string {
 func (v *viewState) swpBlockReason(combo bool) string {
 	l, isO := v.sweepState(), func(x swpES) bool { return x.State == "orphaned" }
 	hasO, errS := func(e swpES, ss []swpES) bool { return isO(e) || swpAny(ss, isO) }, func(e *swpAE) string { return swpMap(e, func(x *swpAE) string { return human(x.Code) }) }
-	if k := cmp.Or(pick(v.remoteView() && !v.activeNode().Online, "sweep.block.node_offline", ""), pick(!v.remoteView() && (v.environmentMissing() || !v.preflightReady()), "speed.block.preflight", ""), pick(!v.remoteView() && (hasO(v.engineState, v.managedServices) || (v.service != nil && hasO(v.service.Engine(), v.service.ManagedServices()))), "sweep.block.orphaned", ""), pick(v.busy, "speed.block.busy", "")); k != "" {
+	if k := cmp.Or(pick(v.remoteView() && !v.activeNode().Online, "sweep.block.node_offline", ""), pick(!v.remoteView() && (v.environmentMissing() || !v.preflightReady()), "agent_bench.block.preflight", ""), pick(!v.remoteView() && (hasO(v.engineState, v.managedServices) || (v.service != nil && hasO(v.service.Engine(), v.service.ManagedServices()))), "sweep.block.orphaned", ""), pick(v.busy, "agent_bench.block.busy", "")); k != "" {
 		return l10n.TR(k)
 	}
 	modeErr := pick(combo, func() string {
@@ -380,7 +380,7 @@ func (v *viewState) swpBlockReason(combo bool) string {
 		axes, axisErr := v.swpAxesAndErr()
 		eligErr := swpIf(!v.remoteView() && !v.hasSelectedUsableEngine(), func() string {
 			el := v.eligibility(v.engine)
-			return pick(el.State == core.EngineCheckChecking, l10n.TR("speed.block.checking"), pick(el.State == core.EngineCheckIneligible, human(el.Reason), l10n.TR("sweep.block.select_model")))
+			return pick(el.State == core.EngineCheckChecking, l10n.TR("agent_bench.block.checking"), pick(el.State == core.EngineCheckIneligible, human(el.Reason), l10n.TR("sweep.block.select_model")))
 		})
 		noPend := l.planErr != nil || l.plan == nil || !swpAny(l.plan.Items, func(it swpPI) bool { return it.Status == core.SweepItemPending })
 		return cmp.Or(pick(v.engine == "", l10n.TR("sweep.block.select_model"), ""), eligErr, pick(len(core.SweepAxesForFamily(v.serviceParamsEngineFamily(v.engine))) == 0, l10n.TR("sweep.block.engine_unsupported"), ""), pick(len(v.compatibleModelsForSelectedEngine()) == 0, l10n.TR("dashboard.candidate.no_compatible_models_hint"), ""), pick(v.model == "" || !mOK || !m.Available || !v.compatibleModel(m), l10n.TR("sweep.block.select_model"), ""), swpIf(baseErr != "", func() string { return l10n.TR(baseErr) }), axisErr, pick(len(axes) == 0, l10n.TR("sweep.block.no_axis"), ""), pick(noPend, cmp.Or(errS(l.planErr), l10n.TR("sweep.block.nothing_to_run")), ""))
@@ -441,7 +441,7 @@ func swpSectionHeader(title string, leading, trailing func()) {
 }
 func (v *viewState) sweepModeSwitch() bool { return v.sweepModeSwitchWithParams(nil) }
 func (v *viewState) sweepModeSwitchWithParams(paramsBody func()) bool {
-	if v.speed == nil || !v.speed.sweep {
+	if v.agentBench == nil || !v.agentBench.sweep {
 		return false
 	}
 	l, ml := v.sweepState(), tr("sweep.mode.label")
@@ -470,7 +470,7 @@ func (v *viewState) swpRenderSmokeAndReasoning() {
 	swpCol("sweep-reasoning-mode", swpDo(v.reasoningModeView, func() { collapseRevealPadded("sweep-reasoning-measure-only", mo, sp2, moF) }), swpWFill, s.Gap(0))
 }
 func (v *viewState) sweepSelection() bool {
-	if v.speed == nil || !v.speed.sweep || v.sweepState().mode == sweepModeCombo {
+	if v.agentBench == nil || !v.agentBench.sweep || v.sweepState().mode == sweepModeCombo {
 		return false
 	}
 	v.swpSyncSelection()
