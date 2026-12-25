@@ -583,3 +583,79 @@ func TestSidebarEngineUpdateIndicatorVisible(t *testing.T) {
 	}
 	t1Must(t, diff > 0, "sidebar engines nav row rendered 0 changed pixels when engine update became available")
 }
+
+func TestSidebarEnginePopoverLayoutAndActionsHeadless(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+	const longModel = "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+
+	t.Run("idle_need_candidate_single_line_meta_and_aligned_footer", func(t *testing.T) {
+		s := readyState("benchmarks")
+		s.engine = "Splash · 1.9.1"
+		s.model = longModel
+		s.engineState = core.EngineState{State: "stopped", Family: "splash"}
+		s.sidebarServiceOpen = true
+		tt := t1Render(t, s.view, 980, 720)
+		requireTexts(t, tt, tr("engine.card.title"), stateLabel("stopped"), "Splash", tr("engine.notice.need_candidate"))
+		openSvc := requireRole(t, tt, ui.RoleButton, tr("sidebar.status.open_services"))
+		goBench := requireRole(t, tt, ui.RoleButton, tr("services.empty.go_benchmarks"))
+		dy := openSvc.Bounds.Y - goBench.Bounds.Y
+		if dy < 0 {
+			dy = -dy
+		}
+		t1Must(t, dy <= 4, "footer buttons must share one row: openServices=%+v goBenchmarks=%+v", openSvc.Bounds, goBench.Bounds)
+		t1Must(t, openSvc.Bounds.X < goBench.Bounds.X, "open services should sit left of primary CTA")
+
+		overlayClickSettle(t, tt, tr("services.empty.go_benchmarks"))
+		t1Must(t, !s.sidebarServiceOpen && s.benchFlowOpen, "go benchmarks CTA closes popover and opens flow")
+
+		s.benchFlowOpen, s.sidebarServiceOpen = false, true
+		s.notify()
+		settleFrames(tt)
+		overlayClickSettle(t, tt, tr("sidebar.status.open_services"))
+		t1Must(t, !s.sidebarServiceOpen && s.selected == "services", "open services navigates to services")
+	})
+
+	t.Run("running_failed_log_and_orphaned_footer_states", func(t *testing.T) {
+		s := readyState("benchmarks")
+		s.engineState = core.EngineState{
+			State:       "running",
+			Family:      "splash",
+			Model:       "/models/" + longModel,
+			ContextSize: 32768,
+			Pid:         42001,
+			Candidate:   "/ws/candidates/zh-core-default.toml",
+			Endpoint:    "http://127.0.0.1:8080",
+		}
+		s.sidebarServiceOpen = true
+		tt := t1Render(t, s.view, 980, 720)
+		requireTexts(t, tt, stateLabel("running"), "http://127.0.0.1:8080", "zh-core-default.toml")
+		requireRole(t, tt, ui.RoleButton, tr("shell.header.stop_engine.label"))
+		requireRole(t, tt, ui.RoleButton, tr("sidebar.status.open_services"))
+
+		s.candidate = "/ws/candidates/zh-core-default.toml"
+		s.engineState = core.EngineState{
+			State:   "failed",
+			Family:  "splash",
+			Model:   "/models/" + longModel,
+			LogPath: "/tmp/splash.log",
+			Error:   &core.ApiError{Code: "engine_crashed", Message: "exit status 1"},
+		}
+		s.notify()
+		settleFrames(tt)
+		logBtn := requireRole(t, tt, ui.RoleButton, tr("common.action.open_log"))
+		svcBtn := requireRole(t, tt, ui.RoleButton, tr("sidebar.status.open_services"))
+		dy := logBtn.Bounds.Y - svcBtn.Bounds.Y
+		if dy < 0 {
+			dy = -dy
+		}
+		t1Must(t, dy <= 4, "failed footer log and services buttons must align: log=%+v svc=%+v", logBtn.Bounds, svcBtn.Bounds)
+
+		s.engineState = core.EngineState{State: "orphaned", Family: "splash", Model: "/models/" + longModel, Pid: 41990}
+		s.notify()
+		settleFrames(tt)
+		requireRole(t, tt, ui.RoleButton, tr("notif.action.resolve"))
+		requireNoRole(t, tt, ui.RoleButton, tr("sidebar.status.open_services"))
+		overlayClickSettle(t, tt, tr("notif.action.resolve"))
+		t1Must(t, !s.sidebarServiceOpen && s.selected == "services", "resolve orphan closes popover and opens services")
+	})
+}

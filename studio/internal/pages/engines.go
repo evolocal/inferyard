@@ -16,7 +16,6 @@ import (
 	"inferyard/internal/engine"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
-	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -692,47 +691,14 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 		})
 	})
 }
-func engPillMinW() float32 {
-	t, loc := design.TokensOf(), design.ContextLocale()
-	mw := svcMaxSampleW(0, t.Type.Caption, 700, false, stateLabelFor(loc, "stopped"), stateLabelFor(loc, "starting"), stateLabelFor(loc, "running"), stateLabelFor(loc, "stopping"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "orphaned"), tr("common.start"), tr("common.stop"), tr("common.retry"))
-	return max(float32(86), float32(math.Ceil(float64(mw+12+t.Space.Rel.Atomic+t.Space.Inset.ControlX+t.Space.Inset.ControlCompact+4))))
+type engineStatusMetaItem struct {
+	label, value string
+	mono         bool
+	leading      func()
 }
-func engHeaderActBtn(o engineHeaderActionOptions) ui.Element {
-	return design.WithDisabledTooltip(o.tooltip, func() ui.Element {
-		t, cur, sc := design.TokensOf(), ui.Current(), design.StateScale(o.kind)
-		g, in, c, ty, at, hs, ps := t.Space.Rel, t.Space.Inset, t.Color, t.Type, tr(pick(o.action == "stop", "common.stop", pick(o.kind == svcSD, "common.retry", "common.start"))), ui.NewSignal(false), ui.NewSignal(false)
-		b := ui.ButtonBase().Group().Style(sy.MinWidth(engPillMinW()), sy.MinHeight(t.Control.SM), sy.Padding(0, in.ControlX, 0, in.ControlCompact), sy.Radius(t.Radius.Full)).Label(o.actionLabel).Disabled(o.disabled)
-		callIf(!o.disabled, func() { b.OnHover(hs.Set); b.OnPress(ps.Set) })
-		spin, fg, icFg, hFg := pick(o.action == "start", delayedVisible(b, "engine-start-spinner", o.busy), o.busy), sy.Color{}, sy.Color{}, sy.Color{}
-		if o.disabled {
-			hc, stStop := cur.Preferences().HighContrast, o.action == "stop" && !cur.Preferences().HighContrast
-			fg, icFg, hFg = pick(stStop, sc.Fg.Alpha(.58), c.FgDisabled), pick(stStop, sc.Solid.Alpha(.55), c.FgDisabled), pick(stStop, sc.Fg.Alpha(.58), c.FgDisabled)
-			b.Style(sy.Background(pick(stStop, sc.SubtleBg, c.Sunken)), sy.TextColor(fg), svcAttr(stStop || !hc, sy.Of(sy.BorderWidth(1), sy.BorderColor(pick(stStop, sc.Solid.Alpha(.16), c.BorderSubtle)))))
-			callIf(!stStop && hc, func() { design.ApplyBorderOverlay(b, 1.5, c.BorderSubtle, t.Radius.Full) })
-		} else {
-			dark, bp := cur.Theme().Dark, design.PaletteFor(cur.Theme().Dark).Buttons
-			sTok := func(k design.StateKind) design.TactileVariantTokens {
-				rest := pick(k == svcSD, firstColor(bp.DangerSolid, c.Danger.Solid), pick(k == svcSA, c.Active.Solid, firstColor(bp.EngineRunning, c.Success.Solid)))
-				return design.TactileSolidVariantTokens(rest, pick(k == svcSD, firstColor(bp.DangerSolidHover, rest), pick(k == svcSA, rest.Mix(c.FgPrimary, .08), rest)), pick(k == svcSD, firstColor(bp.DangerSolidPressed, rest), pick(k == svcSA, rest.Mix(sy.RGB(0, 0, 0), .12), firstColor(bp.EngineRunningPressed, rest.Mix(sy.RGB(0, 0, 0), .14)))), solidContrastFg(rest), dark)
-			}
-			hTok, vt := sTok(pick(o.action == "stop", svcSD, svcSS)), pick(o.action == "stop", sTok(o.kind), pick(o.kind == svcSD, design.TactileLightTintedTokens(sc.SubtleBg, sc.SubtleBg, sc.SubtleBg, sc.Border, sc.Border, sc.Border, sc.Fg, dark), design.TactileSecondaryTokens(dark)))
-			vt.Hover, vt.Pressed = hTok.Hover, hTok.Pressed
-			fg, _, _, _ = applyTactileButtonMaterial(b, vt, design.TactileButtonMetricsFor(design.SizeMD))
-			b.Style(sy.Radius(t.Radius.Full), sy.FocusVisible(sy.Background(vt.Hover.FaceFrom), sy.TextColor(vt.Hover.Label)))
-			icFg, hFg = pick(o.action != "stop" && o.kind != svcSD, c.Success.Fg, fg), vt.Hover.Label
-		}
-		hp, sz, rad := svcAttr(!o.disabled, sy.Of(hoverPressFg(hFg)...)), pick(o.disabled, float32(6), float32(8)), pick(o.disabled, t.Radius.Full, float32(2))
-		bg, spL, plS := svcAttr(!o.disabled, sy.Of(sy.GroupHover(sy.Background(hFg)), sy.GroupPressed(sy.Background(hFg)))), trf("engine.action.in_progress", "action", o.actionLabel), sy.Of(sy.Width(11), sy.Height(11), sy.TextColor(icFg), hp)
-		ico := pick(spin, func() { design.DotLoader(dots.PatternSpinner, 12, icFg, spL) }, pick(o.action == "stop", func() { svcBox("", nil, sy.Width(sz), sy.Height(sz), sy.Radius(rad), sy.Background(icFg), bg) }, func() { design.Icon(remixicon.Play).Style(plS) }))
-		hov, tA := func() bool { return hs.Get() || ps.Get() || b.FocusVisible() }, sy.Of(sy.FontWeight(sy.Bold), sy.FontSize(ty.Caption), sy.TextColor(fg), svc1L, hp)
-		txt := func() string { return pick(!o.disabled && hov(), at, o.statusText) }
-		inFn := svcDo(func() { centerBox(12, 12, ico) }, func() { ui.Text(txt).Style(tA) })
-		b.Children(func() { hCenter(g.Atomic, inFn).Style(sy.Justify(sy.Center)) })
-		return b
-	})
-}
+
 func (s *viewState) engineStatusPanel(runActive bool, close func()) {
-	t, st := design.TokensOf(), s.engineState
+	t, st, dark := design.TokensOf(), s.engineState, ui.Current().Theme().Dark
 	g, in, c, ty, isAct := t.Space.Rel, t.Space.Inset, t.Color, t.Type, engineLocked(st.State)
 	fam, adp, execN, modR, ctxSz, candR, isIdle := st.Family, st.Adapter, displayName(st.Executable), st.Model, st.ContextSize, st.Candidate, !isAct && st.State != "orphaned"
 	if isIdle {
@@ -743,14 +709,17 @@ func (s *viewState) engineStatusPanel(runActive bool, close func()) {
 		}
 		fam, modR = cmp.Or(fam, derefOr(s.selectedEngineAsset()).Family), cmp.Or(modR, s.model)
 	}
-	ft, cs := engineFamilyTitle(fam, adp), formatContextTokens(ctxSz)
-	ep, items := nonEmptyStrings(ft, pick(execN != "" && execN != ft, execN, "")), []factGridItem(nil)
+	ft, cs, modDisp := engineFamilyTitle(fam, adp), formatContextTokens(ctxSz), displayName(modR)
+	ep, items := nonEmptyStrings(ft, pick(execN != "" && execN != ft, execN, "")), []engineStatusMetaItem(nil)
 	pushIf(&ep, len(ep) == 0 && isIdle && s.engine != "", s.engine)
-	addF := func(on bool, l, v string, m bool) { pushIf(&items, on, factGridItem{Label: l, Value: v, Monospace: m}) }
-	addF(len(ep) > 0, l10n.TR("common.engine"), strings.Join(ep, " · "), false)
-	addF(displayName(modR) != "", l10n.TR("common.model"), displayName(modR), false)
-	addF(cs != "" || st.Pid > 0, pick(cs != "" && st.Pid > 0, l10n.TR("common.params"), pick(cs != "", l10n.TR("common.context"), l10n.TR("engine.info.process"))), pick(cs != "" && st.Pid > 0, l10n.TRf("engine.info.context_pid", "context", cs, "pid", svcFmt("%d", st.Pid)), pick(cs != "", cs, svcFmt("PID %d", st.Pid))), true)
-	addF(st.Origin == core.EngineOriginStandalone || candR != "", pick(st.Origin == core.EngineOriginStandalone, l10n.TR("common.source"), l10n.TR("engine.info.config")), pick(st.Origin == core.EngineOriginStandalone, engineOriginLabel(st.Origin), displayName(candR)), false)
+	engHint, modHint := cmp.Or(fam, adp, execN, s.engine), cmp.Or(s.modelIconHint(modR), s.modelIconHint(modDisp))
+	addM := func(on bool, l, v string, m bool, lead func()) {
+		pushIf(&items, on, engineStatusMetaItem{label: l, value: v, mono: m, leading: lead})
+	}
+	addM(len(ep) > 0, l10n.TR("common.engine"), strings.Join(ep, " · "), false, func() { renderBrandEngineIcon(engHint, 14, c.FgPrimary) })
+	addM(modDisp != "", l10n.TR("common.model"), modDisp, false, func() { renderBrandModelIcon(modHint, 14) })
+	addM(cs != "" || st.Pid > 0, pick(cs != "" && st.Pid > 0, l10n.TR("common.params"), pick(cs != "", l10n.TR("common.context"), l10n.TR("engine.info.process"))), pick(cs != "" && st.Pid > 0, l10n.TRf("engine.info.context_pid", "context", cs, "pid", svcFmt("%d", st.Pid)), pick(cs != "", cs, svcFmt("PID %d", st.Pid))), true, nil)
+	addM(st.Origin == core.EngineOriginStandalone || candR != "", pick(st.Origin == core.EngineOriginStandalone, l10n.TR("common.source"), l10n.TR("engine.info.config")), pick(st.Origin == core.EngineOriginStandalone, engineOriginLabel(st.Origin), displayName(candR)), false, nil)
 	lbl := cmp.Or(st.State, "stopped")
 	kind, sTxt, hc, act, onClick := engineStateKind(lbl), stateLabel(lbl), currentPreferences().HighContrast, (*engineHeaderActionOptions)(nil), (func())(nil)
 	sc, stopOpt, sd := design.StateScale(kind), destructiveOption{kind: destructiveStopEngine, id: "header"}, !pick(isAct, s.stopEnabled(true, runActive), s.canStartManagedEngine())
@@ -764,39 +733,123 @@ func (s *viewState) engineStatusPanel(runActive bool, close func()) {
 		act, onClick = &engineHeaderActionOptions{sTxt, tr("engine.action.start"), "start", tr(pick(s.managedEngineCandidate() == "", "engine.tooltip.need_candidate", pick(sd, "engine.tooltip.cannot_start", "engine.tooltip.click_start"))), kind, s.actionBusy("start-engine"), sd}, s.act(s.startManagedEngine)
 	}
 	olL, olF, hdrT := tr("common.action.open_log"), func() { s.openEngineCardLog(st.LogPath) }, tr("engine.card.title")
-	logBtn := func() { outlineIconButton(remixicon.FileText, olL).OnClick(olF) }
-	ui.Column().Key("engine-status-panel").Style(svcWFill, sy.Gap(g.Group), sizeHeightTransition()).Children(func() {
-		pS, pC := []sy.Attr{sy.MinWidth(engPillMinW()), sy.MinHeight(t.Control.SM), sy.Justify(sy.Center), sy.Padding(0, in.ControlCompact), sy.Radius(t.Radius.Full), sy.Background(sc.SubtleBg), sy.BorderWidth(1), sy.BorderColor(pick(hc, sc.Border, sc.Solid.Alpha(.18)))}, svcDo(func() { statusDot(6, kind) }, func() { svcTxt(sTxt, ty.Caption, sc.Fg, svc1L) })
-		actF, pillF := func() { btn := engHeaderActBtn(*act); callIf(onClick != nil, func() { btn.OnClick(onClick) }) }, func() { hCenter(g.Atomic, pC).Style(pS...).Label(sTxt) }
-		hCenter(g.Tight, svcDo(func() { decorIcon(remixicon.Server, 15, sc.Fg) }, func() { heading(hdrT, 3).Style(svcGrow0) }, func() { svcIf(act != nil, actF, pillF) })).Key("engine-card-header").Style(svcWFill, siblingPositionTransition())
-		svcRev("engine-status-kv", len(items) > 0, func() {
-			k, fg := design.MotionAccordion, func() { factGrid(items, factGridOptions{MaxCols: 2, MinColWidth: 132}) }
-			well := ui.Column().Key("engine-status-kv-box").Style(svcFill0, svcAttr(design.MotionAnimated(), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: max(k.Dur(k.Tokens().Duration), time.Millisecond), Ease: design.MotionEaseOut}, Height: true, Position: true})))
-			well.Children(func() { withContainerWidthHint(max(float32(160), containerWidth(well, 0)), fg) })
+	openSvc := s.withNotify(func() { s.navigateTo("services", ""); close() })
+	isOrphan := st.State == "orphaned"
+	needCand := isIdle && s.managedEngineCandidate() == "" && st.Origin != core.EngineOriginStandalone
+	hasLog := st.LogPath != "" && ((isAct && st.Origin == core.EngineOriginStandalone) || (isIdle && st.State == "failed"))
+	hasBody := len(items) > 0 || st.Endpoint != "" || st.State == "starting" || st.State == "stopping" || (isAct && runActive) || isOrphan || (isIdle && st.Error != nil) || needCand
+	wellBg, wellBdr := pick(dark, c.Surface, c.Canvas), pick(hc, c.BorderStrong, c.BorderSubtle)
+	orOpt, orL, orA := noticeBannerOptions{Key: "engine-status-orphan-notice", Kind: svcSW, Size: bannerCompact, Message: tr("engine.notice.orphan_unconfirmed"), NoTransition: true}, tr("notif.action.resolve"), s.act(func() { s.navigateTo("services", ""); close() })
+	ncL, bmL, bmA := tr("engine.notice.need_candidate"), tr("services.empty.go_benchmarks"), s.act(func() { s.openBenchmarksFlow(); close() })
+
+	ui.Column().Key("engine-status-panel").Style(svcWFill, sy.Gap(0), sizeHeightTransition()).Children(func() {
+		live := st.State == "starting" || st.State == "stopping" || (act != nil && act.busy)
+		canAct := act != nil && !act.disabled && onClick != nil
+		statusEl := func() {
+			el := inlineBadge(sTxt, kind, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: live})
+			callIf(act != nil && act.disabled, func() { svcTip(el, act.tooltip) })
+		}
+		actEl := func() {
+			isStop, isRetry := act.action == "stop", act.kind == svcSD
+			tone := pick(isStop, labeledActionQuietDanger, labeledActionSecondary)
+			ico := pick(isStop, remixicon.Square, pick(isRetry, remixicon.RotateCw, remixicon.Play))
+			txt := tr(pick(isStop, "common.stop", pick(isRetry, "common.retry", "common.start")))
+			btn := tactileLabeledButton(tone, ico, txt).Label(act.actionLabel).OnClick(onClick)
+			svcTip(btn, act.tooltip)
+		}
+		hdrIconCol := pick(isAct || st.State == "failed" || isOrphan, sc.Fg, c.FgSecondary)
+		hCenter(g.Tight, svcDo(
+			func() { decorIcon(remixicon.Server, 15, hdrIconCol) },
+			func() { heading(hdrT, 3).Style(svcAttr(!canAct, svcGrow0)) },
+			statusEl,
+			svcFn(canAct, func() { ui.Box().Style(svcG1) }),
+			svcFn(canAct, actEl),
+		)).Key("engine-card-header").Style(svcWFill, sy.MinHeight(t.Control.SM+in.NestedX*2), sy.Padding(in.NestedX, t.Card.Padding), siblingPositionTransition())
+		cardDivider()
+		emitIf(hasBody, func() {
+			ui.Column().Style(svcWFill, sy.Padding(in.NestedX, t.Card.Padding), sy.Gap(g.Group)).Children(func() {
+				svcRev("engine-status-kv", len(items) > 0, func() {
+					labels := make([]string, len(items))
+					for i, it := range items {
+						labels[i] = it.label
+					}
+					labelMaxW := max(float32(72), currentTheme().Space(22))
+					labelW := max(float32(38), min(labelMaxW, float32(math.Ceil(float64(svcMaxSampleW(0, ty.Caption, 400, false, labels...))))+4))
+					k := design.MotionAccordion
+					well := ui.Column().Key("engine-status-kv-box").Style(svcFill0, sy.Background(wellBg), sy.Radius(t.Radius.Control), border1(wellBdr), sy.Padding(0, in.NestedX),
+						svcAttr(design.MotionAnimated(), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: max(k.Dur(k.Tokens().Duration), time.Millisecond), Ease: design.MotionEaseOut}, Height: true, Position: true})))
+					well.Children(func() {
+						for idx, item := range items {
+							idx, item := idx, item
+							emitIf(idx > 0, func() { cardDivider() })
+							fillRow(g.Group, func() {
+								capTxt(item.label, c.FgSecondary, sy.Width(labelW), svcNoShr, svc1L)
+								fillRow(g.Tight, func() {
+									emitIf(item.leading != nil, func() { centeredSlot(15, 15, item.leading) })
+									valEl := txtOf(item.value, ty.Caption, c.FgPrimary, sy.FontWeight(500), svcGrow0, svc1L, styleIf(item.mono || hasDigit(item.value), svcTNum)).Selectable()
+									valEl.TruncateMiddle()
+									design.TooltipIfTruncated(valEl, item.value, item.value, ty.Caption, false)
+								})
+							}).Style(sy.Padding(in.NestedY, 0))
+						}
+					})
+				})
+				svcRev("engine-status-endpoint", st.Endpoint != "", func() {
+					vURL, hasL := validLoopbackURL(st.Endpoint)
+					uiURL, canO, disR := webUIInfoForURL(st, vURL, hasL)
+					rmh, cpL, cpA := max(t.Control.SM, max(captionLineHeight(), shellLabelLineHeight()+g.Atomic)+in.NestedY), tr("engine.action.copy_endpoint"), func() { s.copyEngineEndpoint(vURL) }
+					epPad, openL, pA, ep, plG := sy.Of(svcGrow0, sy.MinHeight(rmh), sy.Align(sy.Center), sy.Padding(in.ControlY, in.NestedY)), tr("common.action.open_web_ui"), []sy.Attr{sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.XS), sy.Background(c.Info.SubtleBg), collapseTransition()}, loopbackEndpoint(st.Endpoint), sy.Gap(g.Tight)
+					pIn, plTip := svcDo(func() { svcTxt(openL, ty.ShellLabel, c.Info.Fg, sy.FontWeight(sy.Bold), svc1L) }, func() { decorIcon(remixicon.ArrowUpRight, 12, c.Info.Fg) }), ep+pick(disR != "", "\n"+disR, "")
+					rIn := svcDo(func() { decorIcon(remixicon.Globe, 14, c.Info.Fg) }, func() { svcTxt(uiURL, ty.Caption, c.Info.Fg, svcTNum, svcGrow0, svc1L).TruncateMiddle() }, func() { hShrink(g.Atomic, pIn).Key("engine-ep-webui-pill").Style(pA...) })
+					plIn := svcDo(func() { decorIcon(remixicon.Globe, 14, c.FgTertiary) }, func() { captionNum(ep).Style(svcGrow0, svc1L).TruncateMiddle().Selectable() }, svcFn(disR != "", func() { svcTxt(disR, ty.ShellLabel, c.FgTertiary, svc1L, svcNoShr) }))
+					hRow(g.Atomic, func() {
+						svcIf(canO, func() {
+							lb := applyHoverPressBg(ui.ButtonBase().Key("engine-ep-link").Style(epPad, sy.Radius(design.ConcentricRadius(t.Radius.Control, in.ControlY)), sy.Cursor(sy.CursorPointer)).Label(openL).OnClick(func() { s.openEngineWebUI(uiURL) }), sy.Transparent, c.Info.SubtleBg, c.SurfacePressed, false).Children(func() { hRow(g.Tight, rIn) })
+							design.Tooltip(lb, tr("engine.tooltip.open_webui")+"\n"+uiURL)
+						}, func() { design.Tooltip(ui.Row().Key("engine-ep-plain").Style(epPad, plG).Children(plIn), plTip) })
+						callIf(hasL, svcDo(func() { svcBox("", nil, sy.Width(1), sy.Height(16), sy.Background(c.BorderSubtle)) }, func() { iconButton(remixicon.Copy, cpL, design.IconButtonCompact).OnClick(cpA) }))
+					}).Key("engine-endpoint-bar").Style(sy.MinHeight(rmh+in.NestedY), sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Control), sy.Background(wellBg), border1(wellBdr))
+				})
+				svcRev("engine-status-progress", st.State == "starting" || st.State == "stopping", func() { progressBar(-1, tr("engine.status.transitioning")) })
+				svcRev("engine-status-run-active", isAct && runActive, func() {
+					hRow(g.Tight, func() {
+						centerBox(14, captionLineHeight(), func() { decorIcon(remixicon.Info, 13, c.FgTertiary) })
+						secondaryCaption(tr("engine.notice.stop_after_run")).Style(svcGrow0)
+					}).Style(svcFill0, sy.Align(sy.Start))
+				})
+				collapseReveal("engine-status-orphaned", isOrphan, g.Tight, func() { noticeBanner(orOpt) })
+				svcRev("engine-status-error", isIdle && st.Error != nil, func() { errorRecoveryBannerInReveal(st.Error, nil) })
+				collapseReveal("engine-status-need-candidate", needCand, g.Tight, func() {
+					hRow(g.Tight, func() {
+						centerBox(14, captionLineHeight(), func() { decorIcon(remixicon.Info, 13, c.FgTertiary) })
+						secondaryCaption(ncL).Style(svcGrow0)
+					}).Style(svcFill0, sy.Align(sy.Start))
+				})
+			})
+			cardDivider()
 		})
-		svcRev("engine-status-endpoint", st.Endpoint != "", func() {
-			vURL, hasL := validLoopbackURL(st.Endpoint)
-			uiURL, canO, disR := webUIInfoForURL(st, vURL, hasL)
-			rmh, cpL, cpA := max(t.Control.SM, max(captionLineHeight(), shellLabelLineHeight()+g.Atomic)+in.NestedY), tr("engine.action.copy_endpoint"), func() { s.copyEngineEndpoint(vURL) }
-			epPad, openL, pA, ep, plG := sy.Of(svcGrow0, sy.MinHeight(rmh), sy.Align(sy.Center), sy.Padding(in.ControlY, in.NestedY)), tr("common.action.open_web_ui"), []sy.Attr{sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.XS), sy.Background(c.Info.SubtleBg), collapseTransition()}, loopbackEndpoint(st.Endpoint), sy.Gap(g.Tight)
-			pIn, plTip := svcDo(func() { svcTxt(openL, ty.ShellLabel, c.Info.Fg, sy.FontWeight(sy.Bold), svc1L) }, func() { decorIcon(remixicon.ArrowUpRight, 12, c.Info.Fg) }), ep+pick(disR != "", "\n"+disR, "")
-			rIn := svcDo(func() { decorIcon(remixicon.Globe, 14, c.Info.Fg) }, func() { svcTxt(uiURL, ty.Caption, c.Info.Fg, svcTNum, svcGrow0, svc1L).TruncateMiddle() }, func() { hShrink(g.Atomic, pIn).Key("engine-ep-webui-pill").Style(pA...) })
-			plIn := svcDo(func() { decorIcon(remixicon.Globe, 14, c.FgTertiary) }, func() { captionNum(ep).Style(svcGrow0, svc1L).TruncateMiddle().Selectable() }, svcFn(disR != "", func() { svcTxt(disR, ty.ShellLabel, c.FgTertiary, svc1L, svcNoShr) }))
-			hRow(g.Atomic, func() {
-				svcIf(canO, func() {
-					lb := applyHoverPressBg(ui.ButtonBase().Key("engine-ep-link").Style(epPad, sy.Radius(design.ConcentricRadius(t.Radius.Inset, in.ControlY)), sy.Cursor(sy.CursorPointer)).Label(openL).OnClick(func() { s.openEngineWebUI(uiURL) }), sy.Transparent, c.Info.SubtleBg, c.SurfacePressed, false).Children(func() { hRow(g.Tight, rIn) })
-					design.Tooltip(lb, tr("engine.tooltip.open_webui")+"\n"+uiURL)
-				}, func() { design.Tooltip(ui.Row().Key("engine-ep-plain").Style(epPad, plG).Children(plIn), plTip) })
-				callIf(hasL, svcDo(func() { svcBox("", nil, sy.Width(1), sy.Height(16), sy.Background(c.BorderSubtle)) }, func() { iconButton(remixicon.Copy, cpL, design.IconButtonCompact).OnClick(cpA) }))
-			}).Key("engine-endpoint-bar").Style(sy.MinHeight(rmh+in.NestedY+2), sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Inset), sy.Background(c.Surface))
-		})
-		svcRev("engine-status-progress", st.State == "starting" || st.State == "stopping", func() { progressBar(-1, tr("engine.status.transitioning")) })
-		svcRev("engine-status-active-log", isAct && st.Origin == core.EngineOriginStandalone && st.LogPath != "", logBtn)
-		svcRev("engine-status-run-active", isAct && runActive, func() { secondaryCaption(tr("engine.notice.stop_after_run")) })
-		orOpt, orL, orA, ncL, bmL, bmA := noticeBannerOptions{Key: "engine-status-orphan-notice", Kind: svcSW, Size: bannerCompact, Message: tr("engine.notice.orphan_unconfirmed"), NoTransition: true}, tr("notif.action.resolve"), s.act(func() { s.navigateTo("services", ""); close() }), tr("engine.notice.need_candidate"), tr("services.empty.go_benchmarks"), s.act(func() { s.openBenchmarksFlow(); close() })
-		collapseReveal("engine-status-orphaned", st.State == "orphaned", g.Group, svcDo(func() { noticeBanner(orOpt) }, func() { button(orL).Style(svcWFill).OnClick(orA) }))
-		svcRev("engine-status-error", isIdle && st.Error != nil, func() { errorRecoveryBannerInReveal(st.Error, nil) })
-		svcRev("engine-status-failed-log", isIdle && st.State == "failed" && st.LogPath != "", logBtn)
-		collapseReveal("engine-status-need-candidate", isIdle && s.managedEngineCandidate() == "" && st.Origin != core.EngineOriginStandalone, g.Tight, svcDo(func() { secondaryCaption(ncL) }, func() { button(bmL).Style(svcWFill).OnClick(bmA) }))
+		switch {
+		case needCand:
+			ghostPadL := pick(hc, t.Card.Padding, max(float32(0), t.Card.Padding-in.ControlX))
+			fillRow(g.Tight, func() {
+				ghostButton(tr("sidebar.status.open_services")).OnClick(openSvc)
+				ui.Box().Style(svcG1)
+				primaryButton(bmL).OnClick(bmA)
+			}).Key("sidebar-service-open-btn").Style(sy.Padding(in.NestedY, t.Card.Padding, in.NestedY, ghostPadL), sy.Align(sy.Center), siblingPositionTransition())
+		case isOrphan:
+			fillRow(g.Tight, func() {
+				ui.Box().Style(svcG1)
+				primaryButton(orL).OnClick(orA)
+			}).Key("sidebar-service-open-btn").Style(sy.Padding(in.NestedY, t.Card.Padding), sy.Align(sy.Center), siblingPositionTransition())
+		case hasLog:
+			iconGhostPadX := pick(hc, t.Card.Padding, max(float32(0), t.Card.Padding-in.ControlCompact))
+			fillRow(g.Tight, func() {
+				sizedIconLabelButton(design.ButtonGhost, design.SizeMD, buttonIconLeading, remixicon.FileText, olL).OnClick(olF)
+				ui.Box().Style(svcG1)
+				sizedIconLabelButton(design.ButtonGhost, design.SizeMD, buttonIconTrailing, remixicon.ChevronRight, tr("sidebar.status.open_services")).OnClick(openSvc)
+			}).Key("sidebar-service-open-btn").Style(sy.Padding(in.NestedY, iconGhostPadX), sy.Align(sy.Center), siblingPositionTransition())
+		default:
+			sidebarPopoverFooterLink("sidebar-service-open-btn", tr("sidebar.status.open_services"), openSvc)
+		}
 	})
 }
