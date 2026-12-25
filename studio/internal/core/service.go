@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/BurntSushi/toml"
+	"inferyard/internal/toml"
 	"inferyard/internal/cleanup"
 	"inferyard/internal/clientconnect"
 	"inferyard/internal/contracts/canonicaljson"

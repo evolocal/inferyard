@@ -65,6 +65,59 @@ func TestRedactSensitiveText(t *testing.T) {
 	}
 }
 
+func TestRedactBoundaryAndLinearTimeEdgeCases(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{
+			"adjacent_quoted_flags",
+			`--token="abc"--password='def'-k="ghi"`,
+			`--token=***--password=***-k=***`,
+		},
+		{
+			"unicode_word_lookbehind_blocks_flag_and_apikey_and_auth",
+			`密钥--token=keep 密钥X-API-Key: keep 密钥Authorization: Token keep 密钥Authorization: rawkeep 密钥Bearer keep foo-X-API-Key: keep _apikey: keep`,
+			`密钥--token=keep 密钥X-API-Key: keep 密钥Authorization: Token keep 密钥Authorization: rawkeep 密钥Bearer keep foo-X-API-Key: keep _apikey: keep`,
+		},
+		{
+			"non_word_delimiters_allow_redaction",
+			`foo=--token=sec1 X-API-Key:"sec2"apikey:'sec3' foo-Authorization: rawsec;Authorization: Bearer tok1 Authorization: rawtok2`,
+			`foo=--token=*** X-API-Key:***apikey:*** foo-Authorization: ***;Authorization: Bearer *** Authorization: ***`,
+		},
+		{
+			"auth_fallback_unclosed_quote_and_empty_value",
+			`Authorization: "unclosed` + "\n" + `Authorization: , next=ok; Authorization: Bearer`,
+			`Authorization: "unclosed` + "\n" + `Authorization: , next=ok; Authorization: ***`,
+		},
+		{
+			"hf_and_gh_suffix_digit_upper_positions",
+			"hf_lowercaseonly hf_1abcdefg hf_a1bcdefg hf_ab1cdefg hf_abc1defg hf_abcd1efg hf_abcde1fg hf_abcdef1g hf_abcdefg1 hf_abcdefghA hf_foo_bar_sk-12345678 hf_12345678-sk-87654321",
+			"hf_lowercaseonly *** *** *** *** *** *** *** *** *** hf_foo_bar_*** ***-***",
+		},
+		{
+			"token_alnum_boundaries",
+			"1hf_12345678 ahf_12345678 _hf_12345678 密钥sk-12345678 !ghp_12345678!gho_87654321",
+			"1hf_12345678 ahf_12345678 _*** 密钥*** !***!***",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := RedactSensitiveText(tc.in); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// Adversarial inputs that would trigger catastrophic backtracking or O(n^2) scanning.
+	adversarial := strings.Repeat("a-k=", 10000) +
+		" " + strings.Repeat("Authorization: Bearer x ", 5000) +
+		" " + strings.Repeat("hf_aaaaaaaa", 5000) +
+		" " + strings.Repeat("https://u@", 5000) +
+		" --token=final_secret"
+	got := RedactSensitiveText(adversarial)
+	if strings.Contains(got, "final_secret") || !strings.HasSuffix(got, " --token=***") {
+		t.Fatalf("adversarial input failed redaction (len=%d)", len(got))
+	}
+}
+
 func TestSanitizeTextAndBytes(t *testing.T) {
 	raw := "\x1b[31merr\x1b[0m\r\nline\x00\x0b\x7f\u0085\t2\rline 3"
 	if got := SanitizeText(raw, 512, false); got != "err\nline\t2\nline 3" {

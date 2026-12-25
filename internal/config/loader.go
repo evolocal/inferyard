@@ -13,12 +13,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/BurntSushi/toml"
-
 	"inferyard/internal/bundles"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
+	"inferyard/internal/toml"
 )
 
 const (

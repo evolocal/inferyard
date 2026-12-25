@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/BurntSushi/toml"
+	"inferyard/internal/toml"
 	iyconfig "inferyard/internal/config"
 	"inferyard/internal/engine"
 	"inferyard/internal/engines"

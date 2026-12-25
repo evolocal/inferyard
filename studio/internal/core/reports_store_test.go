@@ -75,7 +75,7 @@ func TestWorkspaceCleanupBindingRedactionAndEventBus(t *testing.T) {
 		t.Fatalf("models must be preserved by cleanup: %v (res=%+v)", err, res)
 	}
 
-	// BindingAlive via BurntSushi/toml parses current process PID & rejects mismatched ticks.
+	// BindingAlive via internal/toml parses current process PID & rejects mismatched ticks.
 	ticks, err := s.processTicks(int64(os.Getpid()))
 	if err == nil && ticks > 0 {
 		bindDir := filepath.Join(ws, "candidates", "b1")

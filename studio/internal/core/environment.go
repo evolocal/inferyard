@@ -10,7 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/BurntSushi/toml"
+	"inferyard/internal/toml"
 	"inferyard/internal/catalog"
 	"inferyard/internal/engine"
 	"inferyard/internal/platforms"

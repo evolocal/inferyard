@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BurntSushi/toml"
+	"inferyard/internal/toml"
 )
 
 // ClientSpecSchemaVersion is the only supported declarative ClientSpec schema version.
