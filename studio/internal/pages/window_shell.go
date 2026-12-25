@@ -966,8 +966,12 @@ func (s *viewState) reportsPageHeader() pageHeaderSpec {
 	case reportsTabSweeps:
 		spec.actions = func() {
 			headerRefreshIconButton(tr("dashboard.history.refresh"), s.refreshing).Disabled(s.busy).OnClick(s.withNotify(s.refreshAction))
-			headerActionDivider()
-			s.headerNewBenchmarkCTA(tr("sweep.action.start"), s.openNewSweepBenchmark, s.openNewSweepBenchmark)
+			emitIf(len(s.sweeps) > 0, func() {
+				keyRow("reports-sweeps-start-action", design.TokensOf().Space.Rel.Atomic, func() {
+					headerActionDivider()
+					s.headerNewBenchmarkCTA(tr("sweep.action.start"), s.openNewSweepBenchmark, s.openNewSweepBenchmark)
+				}, collapseTransition())
+			})
 		}
 	}
 	return spec

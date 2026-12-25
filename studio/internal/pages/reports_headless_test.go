@@ -244,6 +244,38 @@ func TestReportsTabsFiltersCompareAndLeaderboardHeadless(t *testing.T) {
 		})
 	})
 
+	t.Run("sweeps_tab_renders_single_start_cta_in_empty_and_populated_states", func(t *testing.T) {
+		s := readyState("reports")
+		s.reportsTab = reportsTabSweeps
+		startLbl := tr("sweep.action.start")
+		tt := t3Render(t, s.view, 1280, 900)
+
+		requireTexts(t, tt, tr("reports.sweeps.empty_title"), tr("reports.sweeps.empty_description"), startLbl)
+		t3Assert(t, countText(tt, startLbl) == 1, "empty sweeps tab should render 1 start CTA, got %d", countText(tt, startLbl))
+		emptyBtn := requireRole(t, tt, ui.RoleButton, startLbl)
+		t3Assert(t, !emptyBtn.Disabled && emptyBtn.Bounds.Y > 120, "empty CTA should be enabled in empty state card: %+v", emptyBtn)
+		t3ClickCheck(t, tt, startLbl, func() bool { return s.selected == "optimize" })
+
+		// When task creation is blocked, the single empty-state CTA stays visible and disabled with tooltip feedback.
+		s.selected, s.reportsTab = "reports", reportsTabSweeps
+		s.tasks = []core.RunTask{{TaskId: "task-running", State: "running"}}
+		t3Notify(s, tt)
+		t3Assert(t, countText(tt, startLbl) == 1, "blocked empty sweeps tab should render 1 start CTA, got %d", countText(tt, startLbl))
+		blockedBtn := requireRole(t, tt, ui.RoleButton, startLbl)
+		t3Assert(t, blockedBtn.Disabled && blockedBtn.Bounds.Y > 120, "blocked empty CTA should be disabled in card: %+v", blockedBtn)
+
+		// Once sweep batches exist, header exposes the single start CTA.
+		s.tasks = nil
+		sweepReq := core.StandaloneStartRequest{Model: "Beta-Sweep-Q4.gguf", Engine: "llama.cpp", ContextSize: 8192}
+		s.sweeps = []core.SweepRecord{{ID: "sweep-202", NodeID: core.LocalNodeID, State: "done", Family: "llama-cpp", Base: sweepReq, Items: []core.SweepItem{{SweepPlanItem: core.SweepPlanItem{Index: 0, Status: "done", Request: sweepReq}}}}}
+		t3Notify(s, tt)
+		requireTexts(t, tt, "Beta-Sweep-Q4.gguf", startLbl)
+		t3Assert(t, countText(tt, startLbl) == 1, "populated sweeps tab should render 1 header start CTA, got %d", countText(tt, startLbl))
+		hdrBtn := requireRole(t, tt, ui.RoleButton, startLbl)
+		t3Assert(t, !hdrBtn.Disabled && hdrBtn.Bounds.Y < 100, "populated CTA should be enabled in header: %+v", hdrBtn)
+		t3ClickCheck(t, tt, startLbl, func() bool { return s.selected == "optimize" })
+	})
+
 	t.Run("leaderboard_filters_sort_secondary_and_reset", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", t.TempDir())
 		t.Setenv("INFERYARD_AUTH_PATH", filepath.Join(t.TempDir(), "auth.json"))
