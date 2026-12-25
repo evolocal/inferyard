@@ -150,6 +150,24 @@ func TestBundledCatalogModelIdentities(t *testing.T) {
 			t.Fatalf("model %q base_model = %q, want %q", id, m.BaseModel, wantBase)
 		}
 	}
+	// Verify exact org alias matching rejects community handles containing org substrings.
+	for _, handle := range []string{"LiquidYurii", "qwen-fan", "unsloth-mirror", "Qwen4-35B-A3B"} {
+		if _, _, ok := resolveBrandOrgIcon(handle); ok {
+			t.Fatalf("expected community/model string %q not to match an official org SVG", handle)
+		}
+	}
+	if got := orgMonogram("LiquidYurii"); got != "LY" {
+		t.Fatalf("expected LiquidYurii monogram LY, got %q", got)
+	}
+	// Verify explicit source URL repo owner wins over same-filename catalog entry while keeping derived base model.
+	unslothURL := "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
+	sameFileID := resolveModelIdentityByText("Qwen3-4B-Q4_K_M.gguf", unslothURL)
+	if sameFileID.Org != "Unsloth" {
+		t.Fatalf("expected explicit repo owner Unsloth, got %q", sameFileID.Org)
+	}
+	if sameFileID.Derived == nil || sameFileID.Derived.ModelName != "Qwen3-4B" {
+		t.Fatalf("expected derived Qwen3-4B, got %+v", sameFileID.Derived)
+	}
 	// Verify lowercase "unsloth" publisher / repo owner normalizes to "Unsloth".
 	unslothID := resolveModelIdentityFromMeta("Inkling-2-Mini", "Thinking Machines Lab", "unsloth", "", "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF")
 	if unslothID.Org != "Unsloth" {
@@ -158,8 +176,12 @@ func TestBundledCatalogModelIdentities(t *testing.T) {
 	if unslothID.Derived == nil || unslothID.Derived.ModelName != "Inkling-2-Mini" {
 		t.Fatalf("expected derived Inkling-2-Mini, got %+v", unslothID.Derived)
 	}
+	// Verify share card resolves publishing org rather than model name.
+	if got := scResolveBrandOrg("Qwen4-35B-A3B-Q4_K_M"); got != "ggml-org" {
+		t.Fatalf("expected share card brand org ggml-org, got %q", got)
+	}
 	// Verify new org SVGs parse cleanly.
-	for _, org := range []string{"Google", "Unsloth", "lmstudio-community", "mlx-community", "ggml-org", "Meta", "PolyStrata", "Anthropic", "xAI"} {
+	for _, org := range []string{"Google", "Unsloth", "lmstudio-community", "mlx-community", "ggml-org", "Meta", "PolyStrata", "Anthropic", "xAI", "LiquidAI"} {
 		if svg, _, ok := resolveBrandOrgIcon(org); !ok || svg == nil {
 			t.Fatalf("expected org %q to resolve a valid SVG", org)
 		}

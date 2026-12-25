@@ -181,10 +181,14 @@ func scFilename(prefix, raw string) string {
 	}
 	return pick(slug != "", prefix+"-"+slug+".png", prefix+".png")
 }
+func scResolveBrandOrg(raw string) string {
+	return resolveModelIdentityByText(raw, "").Org
+}
 func scEntryFromRun(loc string, run core.ReportRun, hero bool) shareCardEntry {
-	name, eng, bk, tp, q := scCleanLabel(reportModel(run)), reportRunEngine(run), rptTrim(run.Profile.Engine.Backend), run.Dashboard.Throughput, run.Dashboard.Quality
+	rawModel := reportModel(run)
+	name, eng, bk, tp, q := scCleanLabel(rawModel), reportRunEngine(run), rptTrim(run.Profile.Engine.Backend), run.Dashboard.Throughput, run.Dashboard.Quality
 	scV := float64(rptPtr(q.Numerator)) * 100 / float64(max(1, rptPtr(q.Denominator)))
-	e := shareCardEntry{Name: name, Subtitle: joinNonEmptyParts(eng, strings.ToUpper(bk), scCtxLabel(run.ContextSize)), BrandHint: name, Engine: eng, Backend: bk, BundleLabel: rptTrim(run.Facets.BundleLabel), ContextSize: cloneBytesPtr(run.ContextSize), Hero: hero, Passed: cloneBytesPtr(q.Numerator), Total: cloneBytesPtr(q.Denominator), QualityComplete: q.Complete, PeakMemGiB: scNum(run.Dashboard.SampledPeakRSSBytes, 1<<30), MinAvailGiB: scNum(run.Dashboard.SampledMinimumAvailableBytes, 1<<30), LatencyP50Sec: scNum(run.Dashboard.Latency.P50, 1000), LatencyP95Sec: scNum(run.Dashboard.Latency.P95, 1000), CompletionNum: cloneBytesPtr(run.Summary.CompletionRate.Numerator), CompletionDen: cloneBytesPtr(run.Summary.CompletionRate.Denominator), ScorePct: pick(q.Complete && q.Numerator != nil && rptPtr(q.Denominator) > 0, &scV, (*float64)(nil)), DecodeTPS: pick(tp != nil, scNum(rptPtr(tp).DecodeTokensPerSecond, 1), (*float64)(nil)), OutputTPS: pick(tp != nil, scNum(rptPtr(tp).OutputTokensPerSecond, 1), (*float64)(nil))}
+	e := shareCardEntry{Name: name, Subtitle: joinNonEmptyParts(eng, strings.ToUpper(bk), scCtxLabel(run.ContextSize)), BrandHint: scResolveBrandOrg(rawModel), Engine: eng, Backend: bk, BundleLabel: rptTrim(run.Facets.BundleLabel), ContextSize: cloneBytesPtr(run.ContextSize), Hero: hero, Passed: cloneBytesPtr(q.Numerator), Total: cloneBytesPtr(q.Denominator), QualityComplete: q.Complete, PeakMemGiB: scNum(run.Dashboard.SampledPeakRSSBytes, 1<<30), MinAvailGiB: scNum(run.Dashboard.SampledMinimumAvailableBytes, 1<<30), LatencyP50Sec: scNum(run.Dashboard.Latency.P50, 1000), LatencyP95Sec: scNum(run.Dashboard.Latency.P95, 1000), CompletionNum: cloneBytesPtr(run.Summary.CompletionRate.Numerator), CompletionDen: cloneBytesPtr(run.Summary.CompletionRate.Denominator), ScorePct: pick(q.Complete && q.Numerator != nil && rptPtr(q.Denominator) > 0, &scV, (*float64)(nil)), DecodeTPS: pick(tp != nil, scNum(rptPtr(tp).DecodeTokensPerSecond, 1), (*float64)(nil)), OutputTPS: pick(tp != nil, scNum(rptPtr(tp).OutputTokensPerSecond, 1), (*float64)(nil))}
 	for _, c := range run.Dashboard.Categories {
 		e.Categories = rptPushIf(e.Categories, c.Rate.Numerator != nil && rptPtr(c.Rate.Denominator) > 0, shareCardCategory{c.ID, scCatLabel(loc, c.ID, c.Label), rptPtr(c.Rate.Numerator), rptPtr(c.Rate.Denominator)})
 	}
@@ -192,7 +196,7 @@ func scEntryFromRun(loc string, run core.ReportRun, hero bool) shareCardEntry {
 }
 func scEntryFromCompare(name, brand, sub, eng, backend, spM string, m core.ReportCompareMetrics, hero bool) shareCardEntry {
 	n, bk, ok, scV := rptTrim(name), rptTrim(backend), m.QualityComplete == nil || *m.QualityComplete, float64(rptPtr(m.Passed))*100/float64(max(1, rptPtr(m.Valid)))
-	return shareCardEntry{Name: n, BrandHint: cmp.Or(brand, n), Subtitle: cmp.Or(sub, strings.ToUpper(bk)), Engine: eng, Backend: bk, SpeedMetric: spM, Hero: hero, Passed: cloneBytesPtr(m.Passed), Total: cloneBytesPtr(m.Valid), QualityComplete: ok, ScorePct: pick(!ok, (*float64)(nil), cmp.Or(scNum(m.Rate, 0.01), pick(m.Passed != nil && rptPtr(m.Valid) > 0, &scV, (*float64)(nil)))), DecodeTPS: scNum(m.DecodeTokensPerSecond, 1), OutputTPS: scNum(m.OutputTokensPerSecond, 1), PeakMemGiB: scNum(m.PeakMemoryBytes, 1<<30), LatencyP50Sec: scNum(m.LatencyP50Ms, 1000), LatencyP95Sec: scNum(m.LatencyP95Ms, 1000)}
+	return shareCardEntry{Name: n, BrandHint: rptTrim(brand), Subtitle: cmp.Or(sub, strings.ToUpper(bk)), Engine: eng, Backend: bk, SpeedMetric: spM, Hero: hero, Passed: cloneBytesPtr(m.Passed), Total: cloneBytesPtr(m.Valid), QualityComplete: ok, ScorePct: pick(!ok, (*float64)(nil), cmp.Or(scNum(m.Rate, 0.01), pick(m.Passed != nil && rptPtr(m.Valid) > 0, &scV, (*float64)(nil)))), DecodeTPS: scNum(m.DecodeTokensPerSecond, 1), OutputTPS: scNum(m.OutputTokensPerSecond, 1), PeakMemGiB: scNum(m.PeakMemoryBytes, 1<<30), LatencyP50Sec: scNum(m.LatencyP50Ms, 1000), LatencyP95Sec: scNum(m.LatencyP95Ms, 1000)}
 }
 func scAllowedTemplates(entries []shareCardEntry, preferRank, addPareto, addSingle bool) []shareCardTemplate {
 	hasRank, pts := len(shareCardRankMetrics(entries)) > 0, ([]shareCardEntry)(nil)
@@ -230,8 +234,9 @@ func buildCompareShareCard(loc string, cmpData *core.ReportComparison) shareCard
 		r, catIdx := cmpData.Runs[0], [2]map[string]int{{}, {}}
 		mdls, bks := [2]string{r.LeftModel, r.RightModel}, [2]string{cmp.Or(rptTrim(r.LeftBackend), rptTrim(cmpData.LeftBackend)), cmp.Or(rptTrim(r.RightBackend), rptTrim(cmpData.RightBackend))}
 		for i, m := range [2]*core.ReportCompareMetrics{r.Left, r.Right} {
-			nm := scCleanLabel(cmp.Or(rptTrim(mdls[i]), rptTrim(r.Model), sides[i]))
-			rptWhen(m != nil, func() { es[i] = scEntryFromCompare(nm, "", sides[i], "", bks[i], r.SpeedMetric, *m, i == 0) })
+			rawMdl := cmp.Or(rptTrim(mdls[i]), rptTrim(r.Model))
+			nm := scCleanLabel(cmp.Or(rawMdl, sides[i]))
+			rptWhen(m != nil, func() { es[i] = scEntryFromCompare(nm, scResolveBrandOrg(rawMdl), sides[i], "", bks[i], r.SpeedMetric, *m, i == 0) })
 		}
 		for _, cs := range cmpData.Cases {
 			for i, req := range [2]*core.ReportRequest{cs.Left, cs.Right} {
@@ -249,8 +254,9 @@ func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
 	m, es := core.SweepDisplayMetric(rec), []shareCardEntry(nil)
 	for _, it := range rec.Items {
 		if it.Status == core.SweepItemDone && it.Metrics != nil {
-			mdl, pSum, eng := scCleanLabel(cmp.Or(rptTrim(it.Request.Model), rptTrim(rec.Base.Model))), rptTrim(sweepItemParamSummary(rec, it)), cmp.Or(rptTrim(it.Request.Engine), rptTrim(it.Family), rptTrim(rec.Family))
-			es = append(es, scEntryFromCompare(pick(!rec.IsCombo() && pSum != "", pSum, mdl), mdl, pick(rec.IsCombo() && pSum != "" && eng != "" && !strings.Contains(strings.ToLower(pSum), strings.ToLower(eng)), eng+" · "+pSum, pick(!rec.IsCombo() && pSum != "", mdl, cmp.Or(pSum, eng))), eng, "", m, *it.Metrics, sweepIsRecommendedItem(rec, it.Index)))
+			rawMdl := cmp.Or(rptTrim(it.Request.Model), rptTrim(rec.Base.Model))
+			mdl, pSum, eng := scCleanLabel(rawMdl), rptTrim(sweepItemParamSummary(rec, it)), cmp.Or(rptTrim(it.Request.Engine), rptTrim(it.Family), rptTrim(rec.Family))
+			es = append(es, scEntryFromCompare(pick(!rec.IsCombo() && pSum != "", pSum, mdl), scResolveBrandOrg(rawMdl), pick(rec.IsCombo() && pSum != "" && eng != "" && !strings.Contains(strings.ToLower(pSum), strings.ToLower(eng)), eng+" · "+pSum, pick(!rec.IsCombo() && pSum != "", mdl, cmp.Or(pSum, eng))), eng, "", m, *it.Metrics, sweepIsRecommendedItem(rec, it.Index)))
 		}
 	}
 	scDisambiguate(es)
@@ -266,7 +272,7 @@ func buildSpeedShareCard(loc string, task *speedTask, hw string) shareCardSpec {
 		return shareCardSpec{}
 	}
 	ctx, mdl, sm := int64(task.context), scCleanLabel(task.model), task.summary
-	e := shareCardEntry{Name: mdl, Subtitle: rptFmt("%s · %s", rptTrim(task.engine), speedContext(task.context)), BrandHint: mdl, Engine: task.engine, Backend: task.backend, ContextSize: &ctx, Hero: true, SpeedMetric: "decode", PrefillTPS: pick(sm != nil, scNum(rptPtr(sm).prefill, 1), (*float64)(nil)), DecodeTPS: pick(sm != nil, scNum(rptPtr(sm).decode, 1), (*float64)(nil)), LatencyP50Sec: pick(sm != nil, scNum(rptPtr(sm).seconds, 1), (*float64)(nil))}
+	e := shareCardEntry{Name: mdl, Subtitle: rptFmt("%s · %s", rptTrim(task.engine), speedContext(task.context)), BrandHint: scResolveBrandOrg(task.model), Engine: task.engine, Backend: task.backend, ContextSize: &ctx, Hero: true, SpeedMetric: "decode", PrefillTPS: pick(sm != nil, scNum(rptPtr(sm).prefill, 1), (*float64)(nil)), DecodeTPS: pick(sm != nil, scNum(rptPtr(sm).decode, 1), (*float64)(nil)), LatencyP50Sec: pick(sm != nil, scNum(rptPtr(sm).seconds, 1), (*float64)(nil))}
 	for i, smp := range task.samples {
 		e.SpeedSamples = rptPushIf(e.SpeedSamples, smp.decode != nil || smp.prefill != nil, shareCardSpeedSample{rptFmt("#%d", i+1), scNum(smp.prefill, 1), scNum(smp.decode, 1)})
 	}
@@ -376,9 +382,14 @@ func scHGrid(p *ui.Painter, x0, x1, y, lx float32, txt string, c s.Color, st s.A
 	scPaintText(p, lx, y, 1, 0.5, txt, st)
 }
 func scDrawBrandIcon(p *ui.Painter, r ui.Rect, sz float32, hint string, mono s.Color) {
-	svg, m := resolveBrandModelIcon(hint)
-	dst := scRect(r.X+(r.W-sz)/2, r.Y+(r.H-sz)/2, sz, sz)
-	rptWhen(svg != nil, pick(m, func() { p.Icon(svg, dst, mono) }, func() { p.Image(svg, dst, ui.Contain) }))
+	if svg, m := resolveBrandModelIcon(hint); svg != nil {
+		dst := scRect(r.X+(r.W-sz)/2, r.Y+(r.H-sz)/2, sz, sz)
+		pick(m, func() { p.Icon(svg, dst, mono) }, func() { p.Image(svg, dst, ui.Contain) })()
+		return
+	}
+	if label := orgMonogram(hint); label != "" {
+		scPaintText(p, r.X+r.W/2, r.Y+r.H/2, 0.5, 0.5, label, scFont(max(float32(8), float32(math.Round(float64(sz*0.56)))), 700, mono, false))
+	}
 }
 func (pal shareCardPalette) brandBox(sz, rad, iSz float32, hint string) {
 	scBox(sz, sz, rad, pal.soft).Draw(func(p *ui.Painter, r ui.Rect) { scDrawBrandIcon(p, r, iSz, hint, pal.ink) })
@@ -434,7 +445,7 @@ func (pal shareCardPalette) paintBars(p *ui.Painter, r ui.Rect, c scVBarChart) {
 			hPx, col := max(float32(1), float32(math.Round(float64(scF(val/c.maxVal))*float64(bh)))), pick(len(c.entries) > 0 && i < len(pal.bars), pal.bars[min(i, len(pal.bars)-1)], pal.accent)
 			topY, rad, lr := baseY-hPx, max(float32(0), min(colRad, barW/2, hPx)), scRect(bx+(barW-20)/2, baseY-hPx+4, 20, 20)
 			p.FillPath((&ui.Path{}).MoveTo(bx, baseY).LineTo(bx, topY+rad).QuadTo(bx, topY, bx+rad, topY).LineTo(bx+barW-rad, topY).QuadTo(bx+barW, topY, bx+barW, topY+rad).LineTo(bx+barW, baseY).Close(), col)
-			rptWhen(!hasX && !c.compact && i < len(c.entries) && barW >= 24 && hPx >= 28, func() { p.Fill(lr, pal.logoBg, 5); scDrawBrandIcon(p, lr, 14, c.entries[i].BrandHint, bk) })
+			rptWhen(!hasX && !c.compact && i < len(c.entries) && c.entries[i].BrandHint != "" && barW >= 24 && hPx >= 28, func() { p.Fill(lr, pal.logoBg, 5); scDrawBrandIcon(p, lr, 14, c.entries[i].BrandHint, bk) })
 		}
 		rptWhen(!c.checkCrowd || vx >= lastR+4, func() { p.RichText(vx, topY-vh-4, 0, ui.Span{Text: txt, Style: st}); lastR = vx + vw })
 	}
@@ -455,7 +466,7 @@ func renderShareCardView(spec shareCardSpec, opts shareCardOptions, onM func(flo
 		padH, hdrSt, showB := pick(portrait, in.Page, sc.S9), s.Of(rptWFill, pick(portrait, s.Gap(g.Tight), s.Of(s.Align(s.End), s.Justify(s.SpaceBetween), s.Gap(g.Section)))), opts.Template == shareTemplateSingle && len(spec.Entries) > 0
 		titleTxt, subTxt := pick(showB, func() string { return spec.Entries[0].Name }, func() string { return spec.Title })(), pick(showB, func() string { return cmp.Or(spec.Entries[0].Subtitle, spec.Subtitle) }, func() string { return spec.Subtitle })()
 		tplFns := [4]func(){func() { renderShareCardQwenGrid(pal, spec, loc, portrait) }, func() { drawParetoScatterChart(pal, spec.Entries, loc, metric, portrait) }, func() { renderShareCardSingle(pal, spec, loc, portrait) }, func() { renderShareCardLeaderboard(pal, spec, metric, portrait) }}
-		hdrBody := rptDo(scLay(hCenter, g.Group, s.Of(rptM0, pick(!portrait, rptG1, s.Of())), rptFn(showB, func() { pal.brandBox(44, 11, 26, spec.Entries[0].BrandHint) }), scLay(vStack, g.Atomic, rptM0, scBal(titleTxt, pick(portrait, float32(22), float32(26)), 750, pal.ink, 2, true), scOpt(subTxt, 13, 400, pal.muted, true, rpt1L))), scOpt(shareCardHardwareText(spec, opts), pick(portrait, float32(12), float32(12.5)), 500, pal.muted, true, s.MaxWidth(pick(portrait, float32(9999), float32(360))), rptM0, rpt1L))
+		hdrBody := rptDo(scLay(hCenter, g.Group, s.Of(rptM0, pick(!portrait, rptG1, s.Of())), rptFn(showB && spec.Entries[0].BrandHint != "", func() { pal.brandBox(44, 11, 26, spec.Entries[0].BrandHint) }), scLay(vStack, g.Atomic, rptM0, scBal(titleTxt, pick(portrait, float32(22), float32(26)), 750, pal.ink, 2, true), scOpt(subTxt, 13, 400, pal.muted, true, rpt1L))), scOpt(shareCardHardwareText(spec, opts), pick(portrait, float32(12), float32(12.5)), 500, pal.muted, true, s.MaxWidth(pick(portrait, float32(9999), float32(360))), rptM0, rpt1L))
 		foot := scLay(vStack, g.Group, s.Of(), func() { scRule(pal.rule) }, scLay(fillRow, g.Group, s.Justify(s.SpaceBetween), scLay(hCenter, g.Tight, s.Of(rptM0, s.Shrink(1)), func() { scBox(18, 18, 5, pal.ink).Children(func() { scLine("IY", 9, 800, pal.bg, false) }) }, scOpt(joinNonEmptyParts(l10n.T(loc, "share_card.footer.brand"), spec.BundleLabel), 12.5, 600, pal.muted, false, rptM0, s.Shrink(1), rpt1L)), scOpt(spec.DateLabel, 12.5, 400, pal.faint, true, rptM0, s.Shrink(1), rpt1L)))
 		ui.Column().Lang(loc).Style(rptWFill, s.Background(pal.bg), s.TextColor(pal.ink), s.Padding(pick(portrait, sc.S7, sc.S8), padH, pick(portrait, in.Page, sc.S7), padH), s.Gap(g.Chapter), pick(portrait, s.Of(s.MinHeight(636), s.Justify(s.SpaceBetween)), s.Of())).Draw(func(_ *ui.Painter, r ui.Rect) { rptWhen(onM != nil && r.H > 0, func() { onM(r.Y + r.H) }) }).Children(rptDo(func() { pick(portrait, ui.Column, ui.Row)().Style(hdrSt).Children(hdrBody) }, rptFn(len(spec.Entries) > 0, tplFns[pick(int(opts.Template) < 4, int(opts.Template), 0)]), foot))
 	})

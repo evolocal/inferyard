@@ -26,46 +26,63 @@ type modelDisplayIdentity struct {
 	Derived *modelBaseOrigin
 }
 
-var (
-	// Strict publishing-organization icon rules: matched ONLY against an org/publisher
-	// identifier, never against arbitrary model names or base-model architectures.
-	brandOrgIconRules = []brandIconRule{
-		bRule("unsloth-color.svg", false, "unsloth", ""),
-		bRule("google-color.svg", false, "google", ""),
-		bRule("qwen-color.svg", false, "qwen|alibaba|tongyi", ""),
-		bRule("meta-color.svg", false, "meta-models|meta-llama|facebook", "meta"),
-		bRule("openai.svg", true, "openai", ""),
-		bRule("zai.svg", true, "zhipu|zai-org|z.ai", "zai"),
-		bRule("liquid.svg", true, "liquidai|liquid-ai|liquid", ""),
-		bRule("huggingface-color.svg", false, "huggingface|huggingfacetb", "hf"),
-		bRule("polystrata-color.svg", false, "polystrata|simplexai", ""),
-		bRule("mlx.svg", true, "mlx-community|ml-explore", "mlx"),
-		bRule("llamacpp.svg", true, "ggml-org|ggerganov|llama.cpp|llama-cpp", "ggml"),
-		bRule("lmstudio.svg", true, "lmstudio-community|lmstudio|lm studio", ""),
-		bRule("deepseek-color.svg", false, "deepseek|deepseek-ai", ""),
-		bRule("nvidia-color.svg", false, "nvidia", ""),
-		bRule("microsoft-color.svg", false, "microsoft", ""),
-		bRule("mistral-color.svg", false, "mistral|mistralai", ""),
-		bRule("openbmb-color.svg", false, "openbmb|modelbest", ""),
-		bRule("kimi-color.svg", false, "moonshot|moonshotai|kimi", ""),
-		bRule("minimax-color.svg", false, "minimax", ""),
-		bRule("hunyuan-color.svg", false, "tencent|hunyuan", ""),
-		bRule("doubao-color.svg", false, "bytedance|doubao", ""),
-		bRule("baidu-color.svg", false, "baidu", ""),
-		bRule("stepfun-color.svg", false, "stepfun", ""),
-		bRule("baichuan-color.svg", false, "baichuan", ""),
-		bRule("internlm-color.svg", false, "internlm|opencompass|shanghai ai", ""),
-		bRule("cohere-color.svg", false, "cohere|cohereforai|c4ai", ""),
-		bRule("ibm.svg", true, "ibm-granite", "ibm"),
-		bRule("tii-color.svg", false, "tiiuae", "tii"),
-		bRule("xiaomimimo.svg", true, "xiaomi", ""),
-		bRule("longcat-color.svg", false, "meituan", ""),
-		bRule("ling-color.svg", false, "inclusionai", ""),
-		bRule("yi-color.svg", false, "01-ai|01ai", ""),
-		bRule("anthropic.svg", true, "anthropic", ""),
-		bRule("xai.svg", true, "xai-org|x.ai", "xai"),
-		bRule("ollama.svg", true, "ollama", ""),
+type brandOrgIconSpec struct {
+	icon       *lazyBrandSVG
+	monochrome bool
+}
+
+func buildBrandOrgIconMap() map[string]brandOrgIconSpec {
+	m := map[string]brandOrgIconSpec{}
+	add := func(file string, mono bool, aliases string) {
+		spec := brandOrgIconSpec{icon: brandSVG(file), monochrome: mono}
+		for _, alias := range strings.Split(aliases, "|") {
+			if alias != "" {
+				m[alias] = spec
+			}
+		}
 	}
+	add("unsloth-color.svg", false, "unsloth|unsloth ai|unslothai")
+	add("google-color.svg", false, "google|google deepmind|deepmind")
+	add("qwen-color.svg", false, "qwen|alibaba|alibaba cloud|alibaba-nlp|tongyi|tongyi lab")
+	add("meta-color.svg", false, "meta|meta ai|meta-models|meta-llama|facebook|facebookresearch")
+	add("openai.svg", true, "openai")
+	add("zai.svg", true, "zhipu|zhipu ai|zhipuai|zai|zai-org|z.ai|thudm")
+	add("liquid.svg", true, "liquidai|liquid-ai|liquid ai")
+	add("huggingface-color.svg", false, "huggingface|hugging face|huggingfacetb|huggingfaceh4|hf")
+	add("polystrata-color.svg", false, "polystrata|simplexai")
+	add("mlx.svg", true, "mlx|mlx-community|ml-explore")
+	add("llamacpp.svg", true, "ggml|ggml-org|ggerganov|llama.cpp|llama-cpp")
+	add("lmstudio.svg", true, "lmstudio|lmstudio-community|lm studio")
+	add("deepseek-color.svg", false, "deepseek|deepseek-ai")
+	add("nvidia-color.svg", false, "nvidia")
+	add("microsoft-color.svg", false, "microsoft")
+	add("mistral-color.svg", false, "mistral|mistralai|mistral ai")
+	add("openbmb-color.svg", false, "openbmb|modelbest")
+	add("kimi-color.svg", false, "moonshot|moonshotai|moonshot ai|kimi")
+	add("minimax-color.svg", false, "minimax|minimaxai")
+	add("hunyuan-color.svg", false, "tencent|hunyuan|tencent-hunyuan")
+	add("doubao-color.svg", false, "bytedance|bytedance-seed|doubao")
+	add("baidu-color.svg", false, "baidu")
+	add("stepfun-color.svg", false, "stepfun|stepfun-ai")
+	add("baichuan-color.svg", false, "baichuan|baichuan-inc")
+	add("internlm-color.svg", false, "internlm|opencompass|shanghai ai laboratory|shanghai ai lab")
+	add("cohere-color.svg", false, "cohere|cohereforai|coherelabs|cohere labs|c4ai")
+	add("ibm.svg", true, "ibm|ibm-granite")
+	add("tii-color.svg", false, "tii|tiiuae")
+	add("xiaomimimo.svg", true, "xiaomi|xiaomimimo")
+	add("longcat-color.svg", false, "meituan|meituan-longcat")
+	add("ling-color.svg", false, "inclusionai")
+	add("yi-color.svg", false, "01-ai|01ai")
+	add("anthropic.svg", true, "anthropic")
+	add("xai.svg", true, "xai|xai-org|x.ai")
+	add("ollama.svg", true, "ollama")
+	return m
+}
+
+var (
+	// Strict publishing-organization icon lookup: exact normalized org/publisher aliases only,
+	// preventing community handles (e.g. LiquidYurii) from substring-matching official org logos.
+	brandOrgIconByAlias = buildBrandOrgIconMap()
 
 	// Base-model icon rules: used exclusively for the small secondary "Based on <model>"
 	// indicator, never for the primary publishing-org logo slot.
@@ -180,7 +197,11 @@ func resolveBrandOrgIcon(org string) (*ui.SVG, bool, bool) {
 	if clean == "" {
 		return nil, false, false
 	}
-	return matchBrandRules(strings.ToLower(clean), brandOrgIconRules)
+	spec, ok := brandOrgIconByAlias[strings.ToLower(clean)]
+	if !ok {
+		return nil, false, false
+	}
+	return spec.icon.get(), spec.monochrome, true
 }
 
 func resolveBrandModelIcon(orgHint string) (*ui.SVG, bool) {
@@ -438,6 +459,21 @@ func catalogEntryMatchesLookupKey(e core.CatalogEntry, key string) bool {
 	return false
 }
 
+func resolveCatalogEntryWithExplicitOrg(e core.CatalogEntry, explicitOrg string) modelDisplayIdentity {
+	id := resolveCatalogEntryIdentity(e)
+	if explicitOrg == "" || strings.EqualFold(id.Org, explicitOrg) {
+		return id
+	}
+	derived := id.Derived
+	if derived == nil {
+		baseTitle := cmp.Or(strings.TrimSpace(e.ModelTitle), strings.TrimSpace(e.Title))
+		if baseTitle != "" && !strings.EqualFold(explicitOrg, strings.TrimSpace(e.ModelPublisher)) {
+			derived = &modelBaseOrigin{ModelName: baseTitle, Publisher: strings.TrimSpace(e.ModelPublisher)}
+		}
+	}
+	return modelDisplayIdentity{Org: explicitOrg, Derived: derived}
+}
+
 func resolveModelIdentityByText(name, sourceURL string) modelDisplayIdentity {
 	if u := strings.TrimSpace(sourceURL); u != "" {
 		if e, ok := core.CatalogEntryByURL(u); ok {
@@ -445,19 +481,25 @@ func resolveModelIdentityByText(name, sourceURL string) modelDisplayIdentity {
 		}
 	}
 	trimmed := strings.TrimSpace(name)
+	explicitOrg := canonicalOrgDisplayName(cmp.Or(
+		extractRepoOwnerFromURL(sourceURL),
+		extractRepoOwnerFromURL(trimmed),
+		extractRepoOwnerFromSlug(trimmed),
+		extractRepoOwnerFromPath(trimmed),
+	))
 	if trimmed != "" {
 		if e, ok := core.CatalogEntryByID(trimmed); ok && e.Kind == core.CatalogModel {
-			return resolveCatalogEntryIdentity(e)
+			return resolveCatalogEntryWithExplicitOrg(e, explicitOrg)
 		}
 		key := normalizeModelCatalogLookupKey(trimmed)
 		baseKey := normalizeModelCatalogLookupKey(displayName(trimmed))
 		catalog := core.Catalog()
 		for _, e := range catalog {
 			if catalogEntryMatchesLookupKey(e, key) || (baseKey != "" && baseKey != key && catalogEntryMatchesLookupKey(e, baseKey)) {
-				return resolveCatalogEntryIdentity(e)
+				return resolveCatalogEntryWithExplicitOrg(e, explicitOrg)
 			}
 		}
-		// Match by family title only when all catalog variants share a single org.
+		// Match by family title only when all catalog variants share a single org (or an explicit org is known).
 		var familyMatches []core.CatalogEntry
 		for _, e := range catalog {
 			if e.Kind == core.CatalogModel && e.ModelTitle != "" && strings.EqualFold(e.ModelTitle, trimmed) {
@@ -465,6 +507,9 @@ func resolveModelIdentityByText(name, sourceURL string) modelDisplayIdentity {
 			}
 		}
 		if len(familyMatches) > 0 {
+			if explicitOrg != "" {
+				return resolveCatalogEntryWithExplicitOrg(familyMatches[0], explicitOrg)
+			}
 			first := resolveCatalogEntryIdentity(familyMatches[0])
 			sameOrg := true
 			for _, other := range familyMatches[1:] {
@@ -478,35 +523,30 @@ func resolveModelIdentityByText(name, sourceURL string) modelDisplayIdentity {
 			}
 		}
 	}
-	org := canonicalOrgDisplayName(cmp.Or(
-		extractRepoOwnerFromURL(sourceURL),
-		extractRepoOwnerFromURL(trimmed),
-		extractRepoOwnerFromSlug(trimmed),
-		extractRepoOwnerFromPath(trimmed),
-	))
-	return modelDisplayIdentity{Org: org}
+	return modelDisplayIdentity{Org: explicitOrg}
 }
 
 func (s *viewState) modelIdentityForAsset(m core.ModelAsset, catM *core.CatalogEntry) modelDisplayIdentity {
-	if catM != nil {
-		id := resolveCatalogEntryIdentity(*catM)
-		if id.Org == "" {
-			id.Org = canonicalOrgDisplayName(cmp.Or(extractRepoOwnerFromURL(m.SourceURL), extractRepoOwnerFromSlug(m.Name), extractRepoOwnerFromPath(m.Path)))
-		}
-		return id
-	}
+	explicitOrg := canonicalOrgDisplayName(cmp.Or(
+		extractRepoOwnerFromURL(m.SourceURL),
+		extractRepoOwnerFromSlug(m.Name),
+		extractRepoOwnerFromPath(m.Path),
+	))
 	if m.SourceURL != "" {
 		if e, ok := core.CatalogEntryByURL(m.SourceURL); ok {
 			return resolveCatalogEntryIdentity(e)
 		}
 	}
+	if catM != nil {
+		return resolveCatalogEntryWithExplicitOrg(*catM, explicitOrg)
+	}
 	if e, ok := s.matchCatalogEntryForModel(m); ok {
-		return resolveCatalogEntryIdentity(e)
+		return resolveCatalogEntryWithExplicitOrg(e, explicitOrg)
 	}
 	if id := resolveModelIdentityByText(cmp.Or(strings.TrimSpace(m.Name), displayName(m.Path)), m.SourceURL); id.Org != "" || id.Derived != nil {
 		return id
 	}
-	return modelDisplayIdentity{Org: canonicalOrgDisplayName(cmp.Or(extractRepoOwnerFromURL(m.SourceURL), extractRepoOwnerFromSlug(m.Name), extractRepoOwnerFromPath(m.Path)))}
+	return modelDisplayIdentity{Org: explicitOrg}
 }
 
 func (s *viewState) modelIdentityForName(name string) modelDisplayIdentity {
