@@ -887,26 +887,32 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 	if len(options) == 0 {
 		return ui.Element{}
 	}
-	selSig := bindSignal(selected, true)
-	_, _, itemRadius, segHeight, trackAttr := segmentedTrackMetrics()
-	var stateHost, activeEl ui.Element
+	selSig, t := bindSignal(selected, true), design.TokensOf()
+	trackPad, trackRadius, itemRadius, segHeight, _ := segmentedTrackMetrics()
 	curVal := selSig.Peek()
-	stripHost := horizontalFadeStrip("segnc-"+key+"-"+name, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
-		stateHost = ui.Box().Style(noShrink)
-		emitIf(key != "", func() { stateHost.Key(key) })
-		stateHost.Children(func() {
-			ui.RadioGroup(func() {
-				for _, o := range options {
-					item, active := ui.RadioBase(selSig, o.Value), curVal == o.Value
-					guardElementPress(item)
-					styleSegmentedItem(item, o.Label, active, o.Disabled, segHeight, itemRadius)
-					emitIf(active, func() { activeEl = item })
-				}
-			}).Style(s.Direction(s.Horizontal), trackAttr).Label(name)
-		})
+	host := ui.Box().Style(maxFill, s.MinWidth(0))
+	emitIf(key != "", func() { host.Key(key) })
+	host.Children(func() {
+		ui.RadioGroup(func() {
+			for _, o := range options {
+				item, active := ui.RadioBase(selSig, o.Value), curVal == o.Value
+				guardElementPress(item)
+				numOpt := hasDigit(o.Label)
+				boldW := cachedMeasureTextWidth(o.Label, t.Type.Caption, 600, numOpt)
+				item.Style(noShrink, centerXY, s.MinWidth(float32(math.Ceil(float64(boldW)))+t.Space.Inset.ControlCompact*2+2), s.MinHeight(segHeight),
+					s.Padding(0, t.Space.Inset.ControlCompact), s.Radius(itemRadius), s.FontSize(t.Type.Caption), s.FontWeight(500), s.TextColor(t.Color.FgSecondary), s.Checked(s.FontWeight(600), s.TextColor(t.Color.FgPrimary))).
+					Label(o.Label).Disabled(o.Disabled)
+				applySegmentedItemBg(item, active, o.Disabled)
+				item.Children(func() { ui.Text(o.Label).Style(s.SingleLine(true), styleIf(numOpt, s.FontFeatures("tnum"))) })
+			}
+		}).Style(
+			s.Direction(s.Horizontal), s.Wrap(true), maxFill, s.MinWidth(0),
+			s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.MinHeight(t.Control.MD),
+			s.Padding(trackPad), s.Radius(trackRadius), s.Background(t.Color.Sunken),
+			border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, s.Transparent)),
+		).Label(name)
 	})
-	ensureSelectedVisible(stripHost, stateHost, activeEl, "segnc-last", curVal)
-	return stripHost
+	return host
 }
 func segmentedField[T comparable](name, description string, selected *T, options []design.NativeSelectOption[T]) {
 	emitIf(len(options) > 0, func() {

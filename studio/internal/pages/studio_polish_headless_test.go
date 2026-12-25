@@ -250,4 +250,97 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		advanceSettle(ttDark, time.Second)
 		dumpVisualPNG(t, ttDark, "08_optimize_combo_dark_zh.png")
 	})
+
+	t.Run("service_params_docked_second_pane_no_tier_clipping", func(t *testing.T) {
+		for _, tc := range []struct {
+			lang string
+			png  string
+		}{
+			{l10n.LanguageZhHans, "09_service_params_docked_zh.png"},
+			{l10n.LanguageEn, "10_service_params_docked_en.png"},
+		} {
+			t.Cleanup(l10n.SetTestLocale(tc.lang))
+			s := readyState("services")
+			s.device = core.DeviceResponse{Snapshot: json.RawMessage(polishM4Snapshot)}
+			s.registry = core.Registry{
+				Engines: []core.EngineAsset{
+					{Name: "llama.cpp · PrismML · b12397", Family: "llama-cpp", Backend: "metal", Path: "/engines/llama"},
+				},
+				Models: []core.ModelAsset{
+					{Name: "Qwen3-0.6B-Q8_0.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(640 << 20))},
+				},
+			}
+			s.checks = core.EngineCheckOverview{
+				Engines: map[string]core.EngineEligibility{
+					"llama.cpp · PrismML · b12397": {State: core.EngineCheckEligible},
+				},
+			}
+			s.engine = "llama.cpp · PrismML · b12397"
+			s.model = "Qwen3-0.6B-Q8_0.gguf"
+			s.openServiceParamsDrawerForNew()
+
+			var view func()
+			s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+			tt := ui.NewTesterWith(view, 1120, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			defer tt.Close()
+			tt.Frame()
+			advanceSettle(tt, time.Second)
+
+			// Docked second pane (328px on the right edge) must show all 3 tier options without clipping or scroll arrow.
+			title := requireRole(t, tt, ui.RoleHeading, tr("common.action.start_model_service"))
+			t1Must(t, title.Bounds.X > 700, "expected docked second pane on right column, got title.X=%.1f", title.Bounds.X)
+			requireNoRole(t, tt, ui.RoleButton, tr("common.scroll_right"))
+
+			for _, tierKey := range []string{"services.params.tier.balanced", "services.params.tier.memory", "services.params.tier.throughput"} {
+				lbl := tr(tierKey)
+				acc := requireRole(t, tt, ui.RoleRadio, lbl)
+				t1Must(t, acc.Bounds.W > 0 && acc.Bounds.H > 0, "tier %q has empty bounds: %+v", lbl, acc.Bounds)
+				t1Must(t, acc.Bounds.X >= 760 && acc.Bounds.X+acc.Bounds.W <= 1120-8,
+					"tier %q (%s) clips docked second pane horizontal bounds: %+v", lbl, tc.lang, acc.Bounds)
+			}
+			advR := requireFind(t, tt, tr("services.params.advanced_fold"))
+			t1Must(t, advR.X >= 760 && advR.W > 0, "expected advanced fold inside docked pane, got %+v", advR)
+			dumpVisualPNG(t, tt, tc.png)
+		}
+	})
+
+	t.Run("models_and_engines_header_cleanup_and_no_pending_queue", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		s := readyState("models")
+		s.device = core.DeviceResponse{Snapshot: json.RawMessage(polishM4Snapshot)}
+		s.registry = core.Registry{
+			Engines: []core.EngineAsset{
+				{Name: "llama.cpp · PrismML · b12397", Family: "llama-cpp", Backend: "metal"},
+			},
+			Models: []core.ModelAsset{
+				{Name: "Qwen3-0.6B-Q8_0.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(640 << 20))},
+			},
+		}
+		s.markModelsTabManual(modelsTabDownloadable)
+
+		var view func()
+		s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+		tt := ui.NewTesterWith(view, 1120, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		defer tt.Close()
+		tt.Frame()
+		advanceSettle(tt, time.Second)
+
+		// Models header keeps Rescan and drops duplicate Settings button; downloadable catalog drops Pending Queue.
+		requireRole(t, tt, ui.RoleButton, tr("models.action.rescan"))
+		requireNoRole(t, tt, ui.RoleButton, "下载设置")
+		requireNoRole(t, tt, ui.RoleButton, "Download Settings")
+		requireNoTexts(t, tt, "待测队列", "Pending Queue")
+		requireTexts(t, tt, tr("models.catalog.curation.all"), tr("models.catalog.curation.verified"), tr("models.catalog.curation.pending"))
+		dumpVisualPNG(t, tt, "11_models_catalog_clean_zh.png")
+
+		// Engines header likewise keeps Rescan and drops duplicate Settings button.
+		s.selected = "engines"
+		s.notify()
+		advanceSettle(tt, time.Second)
+		requireRole(t, tt, ui.RoleHeading, tr("nav.engines"))
+		requireRole(t, tt, ui.RoleButton, tr("models.action.rescan"))
+		requireNoRole(t, tt, ui.RoleButton, "下载设置")
+		requireNoRole(t, tt, ui.RoleButton, "Download Settings")
+		dumpVisualPNG(t, tt, "12_engines_header_clean_zh.png")
+	})
 }

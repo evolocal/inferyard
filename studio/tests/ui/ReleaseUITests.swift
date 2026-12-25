@@ -30,7 +30,7 @@ final class ReleaseUITests: StudioUITestCase {
         expectText("已安装的模型")
         selectTab("可下载", timeout: 10)
         expectText("可下载模型")
-        expectExists(app.buttons["下载设置"], timeout: 10)
+        expectExists(app.buttons["重新扫描"], timeout: 10)
         openAndCloseHardwareStatus()
         click("引擎")
         expectExists(app.buttons["检查引擎更新"], timeout: 10)
@@ -57,8 +57,7 @@ final class ReleaseUITests: StudioUITestCase {
         let hardware = app.buttons.matching(
             NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "本机硬件 · ", "本机硬件 · ")
         ).firstMatch
-        expectExists(hardware, timeout: 10)
-        wait("Hardware status button is enabled", timeout: 10) { hardware.isEnabled && hardware.isHittable }
+        waitForHittableStable(hardware, description: "Hardware status button is enabled", requireEnabled: true, reveal: false, timeout: 10)
         hardware.click()
         expectExists(app.buttons["刷新设备"], timeout: 10)
         hardware.click()
@@ -67,8 +66,7 @@ final class ReleaseUITests: StudioUITestCase {
 
     private func openAndEscapePairingDialog() {
         let addBtn = app.buttons["添加远端机器"].firstMatch
-        expectExists(addBtn, timeout: 10)
-        wait("Add remote node button is enabled", timeout: 10) { addBtn.isEnabled && addBtn.isHittable }
+        waitForHittableStable(addBtn, description: "Add remote node button is enabled", requireEnabled: true, reveal: false, timeout: 10)
         addBtn.click()
         let closeBtn = app.buttons["关闭"].firstMatch
         expectExists(closeBtn, timeout: 10)
@@ -83,12 +81,7 @@ final class ReleaseUITests: StudioUITestCase {
                 "打开报告 · ", "打开报告 · ", "Fake E2E Model", "Fake E2E Model", "Fake E2E Model", "Fake E2E Model"
             )
         ).firstMatch
-        wait("Real report row button exists and becomes hittable", timeout: 20) {
-            guard open.exists && open.isEnabled else { return false }
-            self.revealIfNeeded(open)
-            if !open.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return open.isHittable
-        }
+        waitForHittableStable(open, description: "Real report row button exists and becomes hittable", requireEnabled: true, reveal: true, timeout: 20)
         open.click()
         expectText("各类任务表现", timeout: 20)
         expectExists(app.buttons["返回报告列表"], timeout: 10)

@@ -53,7 +53,7 @@ type (
 		drawerNodeKey, drawerFamilyID, drawerVariantID                            string
 		baselineModelKey                                                          string
 		fingerprintCheckedAt                                                      time.Time
-		remoteRefreshStarted, onlyCompatible, batchPlanOpen, drawerOpen           bool
+		remoteRefreshStarted, onlyCompatible, drawerOpen                          bool
 	}
 	modelsReturnTarget struct {
 		page, labelKey, nodeID string
@@ -227,7 +227,7 @@ func (s *viewState) catalogEngineFilterActive() bool {
 }
 func (s *viewState) resetModelSearch() {
 	st, ml := s.ensureModelCatalogUI(), &s.modelLibrary
-	st.curationFilter, st.intentFilter, st.engineFilter, st.engineName, st.onlyCompatible, st.batchPlanOpen, st.drawerOpen = "all", "all", "all", "", false, false, false
+	st.curationFilter, st.intentFilter, st.engineFilter, st.engineName, st.onlyCompatible, st.drawerOpen = "all", "all", "all", "", false, false
 	ml.catalogQuery, ml.installedEngineFilter, ml.installedEngineName, ml.installedSourceFilter, ml.installedQuery = "", "all", "", installedSourceAll, ""
 }
 func (s *viewState) browseModelsTab(dl bool, fam, eng string) {
@@ -450,21 +450,20 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 	}
 	t, q, querySig := design.TokensOf(), &ml.catalogQuery, bindSignal(&ml.catalogQuery, false)
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
-	orderState, srcLbl, h2, bLbl := pageWindowState("catalog-display-order-"+nk, func() []string { return nil }), tr("downloads.models.source_label"), tr("library.section.catalog_models"), trf("models.catalog.batch.action", "count", len(snap.PendingForHardware))
-	togBatch, mdH, srcS := s.withNotify(func() { st.batchPlanOpen = !st.batchPlanOpen }), sy.MinHeight(t.Control.MD), sy.Of(mdlFullW, sy.MinHeight(t.Control.MD))
-	hEl, curEl, batEl := func() { hCenter(0, func() { heading(h2, 2) }).Style(mdH) }, func() { s.renderCatalogChipGroup("cat-cur-", mdlCatCurations, &st.curationFilter, true, false) }, mdlFn(st.engineFilter == "all" && len(snap.PendingForHardware) > 0, func() { inlineButton(design.ButtonOutline, bLbl).Style(mdlTnum).OnClick(togBatch) })
+	orderState, srcLbl, h2 := pageWindowState("catalog-display-order-"+nk, func() []string { return nil }), tr("downloads.models.source_label"), tr("library.section.catalog_models")
+	mdH, srcS := sy.MinHeight(t.Control.MD), sy.Of(mdlFullW, sy.MinHeight(t.Control.MD))
+	hEl, curEl := func() { hCenter(0, func() { heading(h2, 2) }).Style(mdH) }, func() { s.renderCatalogChipGroup("cat-cur-", mdlCatCurations, &st.curationFilter, true, false) }
 	seg := func() { modelSourceSegmented(srcLbl, opts.source, "ModelScope", opts.onSourceChange) }
 	srcEl := func() { hShrink(0, seg).Key("catalog-source-slot-" + nk).Style(srcS) }
 	mdlFillCol(0, func() {
-		mdlStartRow(g.Tight, mdlDo(func() { hWrapCenter(g.Tight, mdlDo(hEl, curEl, batEl)).Style(mdlGrow1, sy.MinWidth(240), mdlFullW) }, srcEl)).Style(mdlSpBet, mdlWrap)
-		mdlRevTop("catalog-batch-panel", st.engineFilter == "all" && st.batchPlanOpen, func() { s.renderCatalogPendingBatchPanel(snap, opts) })
+		mdlStartRow(g.Tight, mdlDo(func() { hWrapCenter(g.Tight, mdlDo(hEl, curEl)).Style(mdlGrow1, sy.MinWidth(240), mdlFullW) }, srcEl)).Style(mdlSpBet, mdlWrap)
 		mdlFillCol(0, func() {
 			bar, resW, m := ui.Row().Key("catalog-filter-bar").Style(wFill, sy.Align(sy.Center), sy.Gap(g.Tight), mdlWrap, mdlMin0, mdlSpBet), catalogEngineSelectWidth()+g.Tight, design.TactileButtonMetricsFor(design.SizeSM)
 			mdlWhen(st.engineName != "", func() {
 				resW += min(currentTheme().Rem(16), mdlBtnW(design.ButtonSecondary, design.SizeSM, s.engineVersionFilterLabel(st.engineName))+m.IconSize+m.IconGap+2) + g.Tight
 			})
 			availW, ph, ocLbl, fams := max(float32(120), containerWidth(bar, 0)-resW), tr("models.search.catalog_placeholder"), tr("models.catalog.only_compatible"), s.catalogEngineFilterFamilies(nk, snap, st.engineFilter)
-			clearVer, onEng := s.withNotify(func() { st.engineName = "" }), func(string) { st.engineName, st.batchPlanOpen = "", false }
+			clearVer, onEng := s.withNotify(func() { st.engineName = "" }), func(string) { st.engineName = "" }
 			sIn := func() { modelCardSearchControl("catalog-models-search", q, ph).Style(mdlMin0, sy.Shrink(1)) }
 			sBox, eSel, vPill := func() { withContainerWidthHint(availW, sIn) }, func() { renderEngineFilterSelect("catalog-engine-select", fams, &st.engineFilter, onEng) }, func() { s.renderEngineVersionFilterPill(st.engineName, clearVer) }
 			iChips, ocChip := func() { s.renderCatalogChipGroup("cat-intent-", mdlCatIntents, &st.intentFilter, false, true) }, func() { sweepOptionChip("catalog-only-compat", ocLbl, &st.onlyCompatible) }
@@ -780,26 +779,6 @@ func (s *viewState) renderCatalogVariantCTAWithKey(fam mdlCatFam, v mdlCatVar, o
 			}
 		})
 		mdlWhen(!dl, func() { btn.OnClick(goDL) })
-	})
-}
-func (s *viewState) renderCatalogPendingBatchPanel(snap mdlCatSnap, opts unifiedCatalogOpts) {
-	t, pend := design.TokensOf(), snap.PendingForHardware
-	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
-	h3, sub, lbl, cmd := trf("models.catalog.batch.heading", "target", opts.targetLabel), tr("models.catalog.batch.sub"), tr("models.catalog.batch.copy_cmd"), mdlFmt("inferyard catalog plan-matrix --node %s --out pending-matrix.json", opts.nodeKey)
-	cp, hd := s.withNotify(func() { s.copyDownloadText(lbl, cmd) }), mdlDo(func() { heading(h3, 3) }, func() { secondaryCaption(sub) })
-	sunkenColumn(in.NestedX, in.NestedX, g.Tight, func() {
-		toolbarRow(mdlDo(func() { vGrow(g.Atomic, hd).Style(sy.MinWidth(220)) }, mdlFn(len(pend) > 0, func() { primaryButton(lbl).Style(mdlSelfC).OnClick(cp) })))
-		mdlIf(len(pend) == 0, func() { tertiaryCaption(tr("models.catalog.batch.empty")) }, func() {
-			sizeW, rowS := tabularSampleWidth("999.99 MiB", ty.ShellDetail, 400), sy.Of(mdlMin0, sy.Padding(in.NestedY, in.ControlY))
-			vStack(0, func() {
-				mdlDivList(pend, func(it mdlCatPend) {
-					mw, sz, ft := sy.Of(sy.MinWidth(min(float32(120), cachedMeasureTextWidth(it.FamilyTitle, ty.Caption, 600, false)+2)), mdlFullW), catalogHumanSize(it.DownloadBytes), it.FamilyTitle
-					rL := func() { truncTextMiddle(ft, ty.Caption, 600, c.FgPrimary, false).Style(mw) }
-					rR := mdlDo(func() { mdlTag(it.Quantization); mdlTag(it.Engine); mdlGrow() }, func() { mdlFitBadge(it.Fit.Level); mdlEndNum(sizeW, sz, ty.ShellDetail, c.FgTertiary) })
-					toolbarRow(mdlDo(rL, rR)).Key("batch-item-" + it.ArtifactID).Style(rowS)
-				})
-			})
-		})
 	})
 }
 func (s *viewState) renderModelFamilyDrawer() {

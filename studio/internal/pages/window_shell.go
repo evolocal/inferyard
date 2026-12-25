@@ -800,7 +800,6 @@ func (s *viewState) assetPageHeader(titleKey string) pageHeaderSpec {
 	}
 	return pageHeaderSpec{title: tr(titleKey), actions: func() {
 		headerRefreshIconButton(tr("models.action.rescan"), reg.Refreshing || s.refreshing).Disabled(s.busy || reg.Refreshing || s.refreshing).OnClick(s.withNotify(s.refreshAssetsAction))
-		headerPlainIconButton(remixicon.Settings, tr("downloads.page.settings")).OnClick(s.withNotify(s.openGeneralSettings))
 	}}
 }
 func (s *viewState) benchmarksPageHeader() pageHeaderSpec {

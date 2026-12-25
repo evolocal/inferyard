@@ -224,7 +224,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
             self.anyTextContains("http://127.0.0.1:") && self.sidebarTunnelButton().exists
         }
         let tunnelFooterBtn = sidebarTunnelButton()
-        wait("Footer Port Tunnels button hittable", timeout: 10) { tunnelFooterBtn.exists && tunnelFooterBtn.isHittable }
+        waitForHittableStable(tunnelFooterBtn, description: "Footer Port Tunnels button hittable", requireEnabled: true, reveal: false, timeout: 10)
         tunnelFooterBtn.click()
         expectText("本地映射端口", timeout: 10)
         wait("Port Tunnels popover lists active tunnel", timeout: 10) {
@@ -241,9 +241,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
             NSPredicate(format: "label == %@ OR title == %@ OR label BEGINSWITH %@ OR title BEGINSWITH %@",
                         "更多", "更多", "更多 · ", "更多 · ")
         ).firstMatch
-        expectExists(moreBtn, timeout: 10)
-        revealIfNeeded(moreBtn)
-        wait("Service More button hittable", timeout: 10) { moreBtn.isHittable }
+        waitForHittableStable(moreBtn, description: "Service More button hittable", requireEnabled: true, reveal: true, timeout: 10)
         moreBtn.click()
         clickPopoverMenuItem("日志", timeout: 10)
 
@@ -429,31 +427,5 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         guard let range = raw.range(of: #"http://[^/\s]+:(\d{1,5})/"#, options: .regularExpression) else { return nil }
         let matched = String(raw[range]).dropLast()
         return matched.lastIndex(of: ":").flatMap { Int(matched[matched.index(after: $0)...]) }
-    }
-
-    private func activeScrollContainer() -> XCUIElement {
-        if let dialog = app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) {
-            let scrolls = dialog.descendants(matching: .scrollView).allElementsBoundByIndex.filter { $0.exists && $0.frame.height > 100 }
-            if let mainScroll = scrolls.max(by: { $0.frame.height < $1.frame.height }) { return mainScroll }
-        }
-        return contentScrollView
-    }
-
-    override func revealIfNeeded(_ element: XCUIElement) {
-        let scroll = activeScrollContainer()
-        guard scroll.exists else { return }
-        let iv = scroll.frame, initialFrame = element.frame
-        if initialFrame.isEmpty || iv.isEmpty || initialFrame.maxX <= iv.minX || initialFrame.minX >= iv.maxX { return }
-        if element.isHittable && (initialFrame.minY >= iv.maxY || initialFrame.maxY <= iv.minY) { return }
-        for _ in 0..<8 {
-            let vp = scroll.frame, f = element.frame
-            if f.isEmpty || vp.isEmpty || f.maxX <= vp.minX || f.minX >= vp.maxX { return }
-            if f.minY >= vp.minY && f.maxY <= vp.maxY { return }
-            let m = min(24.0, max(0.0, (vp.height - f.height) / 2))
-            let delta = f.maxY > vp.maxY ? (vp.maxY - f.maxY - m) : (vp.minY - f.minY + m)
-            scroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-            if abs(element.frame.minY - f.minY) < 0.5 { return }
-        }
     }
 }

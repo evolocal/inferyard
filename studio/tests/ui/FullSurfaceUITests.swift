@@ -36,53 +36,8 @@ final class FullSurfaceUITests: StudioUITestCase {
 
     // MARK: - Shared UI Helpers
 
-    func activeScrollContainer() -> XCUIElement {
-        let openDialogs = app.dialogs.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
-        if let dialog = openDialogs.last {
-            let tallScrolls = dialog.descendants(matching: .scrollView).allElementsBoundByIndex.filter {
-                $0.exists && $0.frame.height > 100
-            }
-            if let mainScroll = tallScrolls.max(by: { $0.frame.height < $1.frame.height }) {
-                return mainScroll
-            }
-        }
-        return contentScrollView
-    }
-
-    override func revealIfNeeded(_ element: XCUIElement) {
-        let scroll = activeScrollContainer()
-        guard scroll.exists else { return }
-        let initialViewport = scroll.frame, initialFrame = element.frame
-        if initialFrame.isEmpty || initialViewport.isEmpty
-            || initialFrame.maxX <= initialViewport.minX || initialFrame.minX >= initialViewport.maxX {
-            return
-        }
-        let winFrame = mainWindow.frame
-        let outsideViewport = initialFrame.minY >= initialViewport.maxY || initialFrame.maxY <= initialViewport.minY
-        if outsideViewport && !winFrame.isEmpty && winFrame.intersects(initialFrame) && element.isHittable {
-            return
-        }
-        for _ in 0..<8 {
-            let viewport = scroll.frame, frame = element.frame
-            if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
-            if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
-            let margin = min(24.0, max(0.0, (viewport.height - frame.height) / 2))
-            let delta = frame.maxY > viewport.maxY
-                ? (viewport.maxY - frame.maxY - margin)
-                : (viewport.minY - frame.minY + margin)
-            scroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-            if abs(element.frame.minY - frame.minY) < 0.5 { return }
-        }
-    }
-
     func focusAndType(_ element: XCUIElement, _ value: String, clearFirst: Bool = false) {
-        wait("Input element exists and is hittable", timeout: 15) {
-            guard element.exists && element.isEnabled else { return false }
-            self.revealIfNeeded(element)
-            if !element.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return element.isHittable
-        }
+        waitForHittableStable(element, description: "Input element exists and is hittable", requireEnabled: true, reveal: true, timeout: 15)
         element.click()
         if clearFirst {
             sendKey(element, "a", modifierFlags: .command)
@@ -148,6 +103,7 @@ final class FullSurfaceUITests: StudioUITestCase {
             }
             return false
         }
+        waitForElementFrameToSettle(target)
         target.click()
     }
 
@@ -156,12 +112,7 @@ final class FullSurfaceUITests: StudioUITestCase {
             NSPredicate(format: "title == %@ OR label == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@",
                         "更多", "更多", "更多 · ", "更多 · ")
         ).firstMatch
-        wait("Managed service overflow button exists and becomes hittable", timeout: 15) {
-            guard moreBtn.exists && moreBtn.isEnabled else { return false }
-            self.revealIfNeeded(moreBtn)
-            if !moreBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return moreBtn.isHittable
-        }
+        waitForHittableStable(moreBtn, description: "Managed service overflow button exists and becomes hittable", requireEnabled: true, reveal: true, timeout: 15)
         moreBtn.click()
         clickPopoverMenuItem("调用示例", timeout: 10)
         expectText("连通性测试", timeout: 10)
@@ -183,24 +134,14 @@ final class FullSurfaceUITests: StudioUITestCase {
     func clickFirstMatching(prefix: String, timeout: TimeInterval = 15) {
         let pred = NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", prefix, prefix)
         let btn = app.buttons.matching(pred).firstMatch
-        wait("Button starting with \(prefix) exists and becomes hittable", timeout: timeout) {
-            guard btn.exists && btn.isEnabled else { return false }
-            self.revealIfNeeded(btn)
-            if !btn.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return btn.isHittable
-        }
+        waitForHittableStable(btn, description: "Button starting with \(prefix) exists and becomes hittable", requireEnabled: true, reveal: true, timeout: timeout)
         btn.click()
     }
 
     func clickFirstMatchingGroup(prefix: String, timeout: TimeInterval = 15) {
         let pred = NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", prefix, prefix)
         let grp = app.groups.matching(pred).firstMatch
-        wait("Group starting with \(prefix) exists and becomes hittable", timeout: timeout) {
-            guard grp.exists && grp.isEnabled else { return false }
-            self.revealIfNeeded(grp)
-            if !grp.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return grp.isHittable
-        }
+        waitForHittableStable(grp, description: "Group starting with \(prefix) exists and becomes hittable", requireEnabled: true, reveal: true, timeout: timeout)
         grp.click()
     }
 

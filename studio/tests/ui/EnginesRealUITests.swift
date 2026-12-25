@@ -166,12 +166,13 @@ final class EnginesRealUITests: StudioUITestCase {
             NSPredicate(format: "title == %@ OR label == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@",
                         "更多", "更多", "更多 · ", "更多 · ")
         ).firstMatch
-        wait("Managed service overflow button exists and is hittable", timeout: 15) {
-            guard moreBtn.exists && moreBtn.isEnabled else { return false }
-            self.revealIfNeeded(moreBtn)
-            if !moreBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return moreBtn.isHittable
-        }
+        waitForHittableStable(
+            moreBtn,
+            description: "Managed service overflow button exists and is hittable",
+            requireEnabled: true,
+            reveal: true,
+            timeout: 15
+        )
         moreBtn.click()
         clickPopoverMenuItem("调用示例", timeout: 10)
         expectText("连通性测试", timeout: 10)
@@ -279,43 +280,5 @@ final class EnginesRealUITests: StudioUITestCase {
             return (foundHasMetal == true) ? "GPU · Metal" : "CPU"
         }
         return "GPU · Metal"
-    }
-
-    private func activeScrollContainer() -> XCUIElement {
-        let openDialogs = app.dialogs.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
-        if let dialog = openDialogs.last {
-            let tallScrolls = dialog.descendants(matching: .scrollView).allElementsBoundByIndex.filter {
-                $0.exists && $0.frame.height > 100
-            }
-            if let mainScroll = tallScrolls.max(by: { $0.frame.height < $1.frame.height }) {
-                return mainScroll
-            }
-        }
-        return contentScrollView
-    }
-
-    override func revealIfNeeded(_ element: XCUIElement) {
-        let scroll = activeScrollContainer()
-        guard scroll.exists else { return }
-        let initialViewport = scroll.frame, initialFrame = element.frame
-        if initialFrame.isEmpty || initialViewport.isEmpty
-            || initialFrame.maxX <= initialViewport.minX || initialFrame.minX >= initialViewport.maxX {
-            return
-        }
-        if element.isHittable && (initialFrame.minY >= initialViewport.maxY || initialFrame.maxY <= initialViewport.minY) {
-            return
-        }
-        for _ in 0..<8 {
-            let viewport = scroll.frame, frame = element.frame
-            if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
-            if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
-            let margin = min(24.0, max(0.0, (viewport.height - frame.height) / 2))
-            let delta = frame.maxY > viewport.maxY
-                ? (viewport.maxY - frame.maxY - margin)
-                : (viewport.minY - frame.minY + margin)
-            scroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-            if abs(element.frame.minY - frame.minY) < 0.5 { return }
-        }
     }
 }

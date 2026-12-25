@@ -159,7 +159,6 @@
   "downloads.models.source_label": "下载源",
   "downloads.models.token_env_desc": "仅填写变量名，不填写凭据值。",
   "downloads.models.token_env_label": "凭据环境变量名",
-  "downloads.page.settings": "下载设置",
   "downloads.platform.supported_line": "支持平台：{platforms}",
   "downloads.polystrata.cancel_install": "取消安装",
   "downloads.polystrata.cancel_install_confirm": "确认取消安装",
