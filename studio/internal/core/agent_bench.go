@@ -165,6 +165,10 @@ func (s *Service) DetectNodeAgentDrivers(ctx context.Context, nodeID string) ([]
 }
 
 func normalizeAgentBenchRequest(req StartAgentBenchRequest) (StartAgentBenchRequest, *ApiError) {
+	return normalizeAgentBenchRequestWithScope(req, true)
+}
+
+func normalizeAgentBenchRequestWithScope(req StartAgentBenchRequest, checkLocalDriver bool) (StartAgentBenchRequest, *ApiError) {
 	req.Model = strings.TrimSpace(req.Model)
 	req.Engine = strings.TrimSpace(req.Engine)
 	req.AgentID = strings.ToLower(strings.TrimSpace(req.AgentID))
@@ -184,8 +188,13 @@ func normalizeAgentBenchRequest(req StartAgentBenchRequest) (StartAgentBenchRequ
 	if req.Model == "" || req.Engine == "" || req.AgentID == "" {
 		return req, Err("invalid_request")
 	}
-	if _, err := agentbench.LookupDriver(req.AgentID); err != nil {
+	if !agentbench.ValidDriverID(req.AgentID) {
 		return req, Err("agent_driver_unsupported")
+	}
+	if checkLocalDriver {
+		if _, err := agentbench.LookupDriver(req.AgentID); err != nil {
+			return req, Err("agent_driver_unsupported")
+		}
 	}
 	if !inferyard.ValidAgentContextTier(req.Context) {
 		return req, Err("context_unsupported")
@@ -962,7 +971,7 @@ func (s *Service) StartNodeAgentBench(ctx context.Context, nodeID string, req St
 	if isLocalNode(nodeID) {
 		return s.StartAgentBench(req)
 	}
-	norm, apiErr := normalizeAgentBenchRequest(req)
+	norm, apiErr := normalizeAgentBenchRequestWithScope(req, false)
 	if apiErr != nil {
 		return RunTask{}, apiErr
 	}

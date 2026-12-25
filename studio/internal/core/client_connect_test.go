@@ -380,3 +380,21 @@ func TestStudioStartupLoadsAgentAndClientExtensions(t *testing.T) {
 		t.Fatal("IsExcludedProcess did not exclude loaded external client process")
 	}
 }
+
+func TestNormalizeAgentBenchRequestRemoteScopeAllowsExternalDriver(t *testing.T) {
+	t.Cleanup(func() { extensions.ApplyToCore(nil) })
+	extensions.ApplyToCore(nil)
+
+	req := StartAgentBenchRequest{Model: "m1", Engine: "llama-cpp", AgentID: "pi"}
+	if _, err := normalizeAgentBenchRequest(req); err == nil || err.Code != "agent_driver_unsupported" {
+		t.Fatalf("local scope must reject unregistered driver pi, got %+v", err)
+	}
+	norm, err := normalizeAgentBenchRequestWithScope(req, false)
+	if err != nil || norm.AgentID != "pi" {
+		t.Fatalf("remote scope must accept valid remote driver id pi, got norm=%+v err=%+v", norm, err)
+	}
+	bad := StartAgentBenchRequest{Model: "m1", Engine: "llama-cpp", AgentID: "bad driver!"}
+	if _, err := normalizeAgentBenchRequestWithScope(bad, false); err == nil || err.Code != "agent_driver_unsupported" {
+		t.Fatalf("remote scope must reject invalid driver id format, got %+v", err)
+	}
+}

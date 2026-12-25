@@ -36,6 +36,7 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
+	"inferyard/internal/extensions"
 	"inferyard/internal/fileio"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
@@ -139,8 +140,20 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		a.services = &ServiceManager{stateDir: creds.StateDir, receipts: receipts, onEvent: a.enqueueEvent, assetOpMu: &a.assetOpMu, reservedPorts: map[int]struct{}{}, managed: map[string]*managedService{}, adopted: map[string]context.CancelFunc{}}
 		a.jobs = &JobManager{stateDir: creds.StateDir, dbRef: dbRef, services: a.services, tunnels: a.tunnels, onEvent: a.enqueueEvent, assetOpMu: &a.assetOpMu, active: map[string]*activeJobEntry{}}
 		a.downloads = &DownloadManager{stateDir: creds.StateDir, receipts: receipts, hasActiveJobs: a.hasActiveJobs, onEvent: a.enqueueEvent, uvPath: strings.TrimSpace(creds.Config.UVPath), workspaceMu: &a.workspaceMu, assetOpMu: &a.assetOpMu, downloads: map[string]*downloadTask{}}
+		a.reloadExtensions()
 		return a
 	})
+}
+
+func (a *Agent) reloadExtensions() {
+	if a == nil {
+		return
+	}
+	extDir := ""
+	if strings.TrimSpace(os.Getenv(extensions.EnvExtDir)) == "" && a.creds != nil && strings.TrimSpace(a.creds.StateDir) != "" {
+		extDir = filepath.Join(a.creds.StateDir, "extensions")
+	}
+	_, _ = extensions.Reload(extDir)
 }
 
 func (a *Agent) Close() error {
@@ -605,9 +618,11 @@ func (a *Agent) invokeRPC(ctx context.Context, method string, rawParams json.Raw
 			remote.MethodReportList:     func(map[string]any) any { return a.handleReportList() },
 			remote.MethodJobProgress:    func(p map[string]any) any { return mustRPC(a.jobs.Progress(reqJobID(p))) },
 			remote.MethodAgentBenchDrivers: func(map[string]any) any {
+				a.reloadExtensions()
 				return map[string]any{"drivers": agentbench.DetectDrivers(ctx)}
 			},
 			remote.MethodAgentBenchStart: func(p map[string]any) any {
+				a.reloadExtensions()
 				params := cloneMapShallow(p)
 				params["action"] = "agent_bench"
 				return a.reqPrepGuard(&a.jobsPreparing, func() any { return mustRPC(a.jobs.Start(ctx, params)) })

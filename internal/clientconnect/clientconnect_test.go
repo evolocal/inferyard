@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BurntSushi/toml"
 )
 
 type stubConnector struct {
@@ -428,5 +430,65 @@ func TestCustomYAMLProviderBlockConnector(t *testing.T) {
 	updated, _ := os.ReadFile(cfgPath)
 	if strings.Count(string(updated), "# inferyard:begin") != 1 || !strings.Contains(string(updated), gw2.BaseURL) || !strings.Contains(string(updated), "deepseek:") {
 		t.Fatalf("yaml_provider_block update unexpected:\n%s", updated)
+	}
+}
+
+func TestTOMLSectionQuotedHeaderAndValidation(t *testing.T) {
+	home := t.TempDir()
+	codexPath := filepath.Join(home, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(codexPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initial := "[model_providers.\"inferyard\"]\nname = \"InferYard\"\nbase_url = \"http://127.0.0.1:11435/v1\"\nwire_api = \"responses\"\n\n[features]\nshell_tool = true\n"
+	if err := os.WriteFile(codexPath, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deps := declarativeDeps{
+		lookPath:     func(string) (string, error) { return "/usr/local/bin/codex", nil },
+		userHomeDir:  func() (string, error) { return home, nil },
+		getenv:       func(string) string { return "" },
+		readFile:     os.ReadFile,
+		writeFile:    atomicWriteFile,
+		probeVersion: func(context.Context, string, []string) string { return "0.180.0" },
+	}
+	codex, err := newDeclarativeConnectorWithDeps(&builtinDeclarativeSpecs[1], false, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gwOld := GatewayInfo{Running: true, BaseURL: "http://127.0.0.1:11435/v1", Routes: []GatewayRoute{{ModelID: "demo"}}}
+	if st := codex.Detect(context.Background(), gwOld); st.Phase != PhaseReady {
+		t.Fatalf("quoted matching TOML should detect ready, got %+v", st)
+	}
+	gwNew := GatewayInfo{Running: true, BaseURL: "http://127.0.0.1:11436/v1", Routes: []GatewayRoute{{ModelID: "demo"}}}
+	if st := codex.Detect(context.Background(), gwNew); st.Phase != PhaseNeedsUpdate || st.PrimaryAction.Kind != ActionWriteConfig {
+		t.Fatalf("quoted stale TOML should need update, got %+v", st)
+	}
+	if _, err := codex.Apply(context.Background(), gwNew); err != nil {
+		t.Fatalf("Apply onto quoted TOML: %v", err)
+	}
+	var parsed map[string]any
+	if _, err := toml.DecodeFile(codexPath, &parsed); err != nil {
+		t.Fatalf("resulting TOML invalid: %v", err)
+	}
+	if parsed["features"] == nil {
+		t.Fatalf("sibling [features] table lost: %+v", parsed)
+	}
+	if st := codex.Detect(context.Background(), gwNew); st.Phase != PhaseReady {
+		t.Fatalf("Detect after Apply = %+v, want ready", st)
+	}
+
+	// Corrupt TOML must fail Apply without overwriting and must not detect ready.
+	corrupt := "[model_providers.inferyard]\nbase_url = \"http://127.0.0.1:11436/v1\"\n[broken\n"
+	if err := os.WriteFile(codexPath, []byte(corrupt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := codex.Detect(context.Background(), gwNew); st.Phase == PhaseReady {
+		t.Fatalf("corrupt TOML must not report ready: %+v", st)
+	}
+	if _, err := codex.Apply(context.Background(), gwNew); err == nil {
+		t.Fatal("expected error applying toml_section onto corrupt TOML")
+	}
+	if raw, _ := os.ReadFile(codexPath); string(raw) != corrupt {
+		t.Fatalf("corrupt TOML was clobbered:\n%s", raw)
 	}
 }

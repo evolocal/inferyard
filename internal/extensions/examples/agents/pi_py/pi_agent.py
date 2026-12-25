@@ -1,5 +1,7 @@
 """Zero-dependency InferYard Agent Bench driver for the Pi coding agent (NDJSON JSON-RPC 2.0)."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os

@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 const (
@@ -170,65 +174,213 @@ func applyJSONMerge(existing []byte, jsonPath []string, renderedFragment string)
 
 func applyTOMLSection(existing []byte, section, renderedBody string) ([]byte, error) {
 	sec := strings.TrimSpace(section)
-	if sec == "" {
-		return nil, errors.New("clientconnect: toml_section requires non-empty toml_section")
+	wantPath, ok := parseTOMLTablePath(sec)
+	if !ok {
+		return nil, errors.New("clientconnect: toml_section requires valid non-empty toml_section")
 	}
 	header := "[" + sec + "]"
 	bodyLines := splitNonEmptyTrimmedBlock(renderedBody)
-	if len(bodyLines) == 0 || !isTOMLSectionHeader(bodyLines[0], header) {
+	if len(bodyLines) == 0 || !isTOMLSectionHeader(bodyLines[0], wantPath) {
 		bodyLines = append([]string{header}, bodyLines...)
 	}
 
 	src := strings.ReplaceAll(string(existing), "\r\n", "\n")
-	if strings.TrimSpace(src) == "" {
-		return []byte(strings.Join(bodyLines, "\n") + "\n"), nil
-	}
-
-	lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
-	start := -1
-	for i, line := range lines {
-		if isTOMLSectionHeader(line, header) {
-			start = i
-			break
-		}
-	}
-
 	var out []string
-	if start >= 0 {
-		end := len(lines)
-		for i := start + 1; i < len(lines); i++ {
-			if strings.HasPrefix(strings.TrimSpace(lines[i]), "[") {
-				end = i
+	if strings.TrimSpace(src) == "" {
+		out = bodyLines
+	} else {
+		var existingDoc map[string]any
+		if _, err := toml.Decode(src, &existingDoc); err != nil {
+			return nil, fmt.Errorf("clientconnect: existing TOML config is invalid: %w", err)
+		}
+		lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
+		start := -1
+		for i, line := range lines {
+			if isTOMLSectionHeader(line, wantPath) {
+				start = i
 				break
 			}
 		}
-		// Preserve trailing blank separator before the following section.
-		trailingBlank := end < len(lines)
-		out = append(out, lines[:start]...)
-		out = append(out, bodyLines...)
-		if trailingBlank {
+		if start >= 0 {
+			end := len(lines)
+			for i := start + 1; i < len(lines); i++ {
+				if isTOMLHeaderLine(lines[i]) {
+					end = i
+					break
+				}
+			}
+			// Preserve trailing blank separator before the following section.
+			trailingBlank := end < len(lines)
+			out = append(out, lines[:start]...)
+			out = append(out, bodyLines...)
+			if trailingBlank {
+				out = append(out, "")
+			}
+			out = append(out, lines[end:]...)
+		} else {
+			// Trim trailing blank lines and append cleanly with one blank separator.
+			lastNonBlank := len(lines) - 1
+			for lastNonBlank >= 0 && strings.TrimSpace(lines[lastNonBlank]) == "" {
+				lastNonBlank--
+			}
+			out = append(out, lines[:lastNonBlank+1]...)
 			out = append(out, "")
+			out = append(out, bodyLines...)
 		}
-		out = append(out, lines[end:]...)
-	} else {
-		// Trim trailing blank lines and append cleanly with one blank separator.
-		lastNonBlank := len(lines) - 1
-		for lastNonBlank >= 0 && strings.TrimSpace(lines[lastNonBlank]) == "" {
-			lastNonBlank--
-		}
-		out = append(out, lines[:lastNonBlank+1]...)
-		out = append(out, "")
-		out = append(out, bodyLines...)
 	}
-	return []byte(strings.Join(out, "\n") + "\n"), nil
+
+	result := []byte(strings.Join(out, "\n") + "\n")
+	var parsed map[string]any
+	if _, err := toml.Decode(string(result), &parsed); err != nil {
+		return nil, fmt.Errorf("clientconnect: resulting TOML config is invalid: %w", err)
+	}
+	return result, nil
 }
 
-func isTOMLSectionHeader(line, wantHeader string) bool {
-	trimmed := strings.TrimSpace(line)
-	if idx := strings.IndexByte(trimmed, '#'); idx >= 0 {
-		trimmed = strings.TrimSpace(trimmed[:idx])
+func stripTOMLComment(line string) string {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if quote != 0 {
+			if quote == '"' && ch == '\\' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '#' {
+			return strings.TrimSpace(line[:i])
+		}
 	}
-	return trimmed == wantHeader
+	return strings.TrimSpace(line)
+}
+
+func parseTOMLTablePath(raw string) ([]string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, false
+	}
+	var parts []string
+	i := 0
+	for {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) {
+			return nil, false
+		}
+		switch s[i] {
+		case '"':
+			end := i + 1
+			for end < len(s) {
+				if s[end] == '\\' && end+1 < len(s) {
+					end += 2
+					continue
+				}
+				if s[end] == '"' {
+					break
+				}
+				end++
+			}
+			if end >= len(s) || s[end] != '"' {
+				return nil, false
+			}
+			unquoted, err := strconv.Unquote(s[i : end+1])
+			if err != nil {
+				return nil, false
+			}
+			parts = append(parts, unquoted)
+			i = end + 1
+		case '\'':
+			end := strings.IndexByte(s[i+1:], '\'')
+			if end < 0 {
+				return nil, false
+			}
+			parts = append(parts, s[i+1:i+1+end])
+			i += end + 2
+		default:
+			start := i
+			for i < len(s) && ((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '_' || s[i] == '-') {
+				i++
+			}
+			if i == start {
+				return nil, false
+			}
+			parts = append(parts, s[start:i])
+		}
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i == len(s) {
+			return parts, len(parts) > 0
+		}
+		if s[i] != '.' {
+			return nil, false
+		}
+		i++
+	}
+}
+
+func parseTOMLTableHeader(line string) ([]string, bool) {
+	trimmed := stripTOMLComment(line)
+	if !strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "[[") || !strings.HasSuffix(trimmed, "]") {
+		return nil, false
+	}
+	return parseTOMLTablePath(trimmed[1 : len(trimmed)-1])
+}
+
+func isTOMLHeaderLine(line string) bool {
+	trimmed := stripTOMLComment(line)
+	if strings.HasPrefix(trimmed, "[[") && strings.HasSuffix(trimmed, "]]") {
+		_, ok := parseTOMLTablePath(trimmed[2 : len(trimmed)-2])
+		return ok
+	}
+	_, ok := parseTOMLTableHeader(trimmed)
+	return ok
+}
+
+func isTOMLSectionHeader(line string, wantPath []string) bool {
+	got, ok := parseTOMLTableHeader(line)
+	return ok && slices.Equal(got, wantPath)
+}
+
+func lookupTOMLTable(doc map[string]any, path []string) (map[string]any, bool) {
+	cur := doc
+	for _, seg := range path {
+		next, ok := cur[seg].(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		cur = next
+	}
+	return cur, true
+}
+
+func mapContainsString(v any, needle string) bool {
+	switch x := v.(type) {
+	case string:
+		return strings.Contains(x, needle)
+	case map[string]any:
+		for _, child := range x {
+			if mapContainsString(child, needle) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range x {
+			if mapContainsString(child, needle) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func splitNonEmptyTrimmedBlock(raw string) []string {

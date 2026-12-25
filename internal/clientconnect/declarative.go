@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 // ClientSpecSchemaVersion is the only supported declarative ClientSpec schema version.
@@ -356,13 +358,35 @@ func (c *DeclarativeConnector) inspectConfig(cfgPath string, vars templateVars) 
 	}
 	text := string(raw)
 
+	var tomlSec map[string]any
+	var tomlPath []string
+	if c.spec.ConfigWrite.Mode == "toml_section" {
+		var doc map[string]any
+		if _, err := toml.Decode(text, &doc); err != nil {
+			return false, false
+		}
+		if p, ok := parseTOMLTablePath(c.spec.ConfigWrite.TOMLSection); ok {
+			tomlPath = p
+			tomlSec, _ = lookupTOMLTable(doc, p)
+		}
+	}
+
 	subs := c.spec.Detect.ConfiguredSubstrings
 	if len(subs) == 0 {
 		subs = []string{cmp.Or(strings.TrimSpace(c.spec.ConfigWrite.ProviderID), "inferyard")}
 	}
 	for _, sub := range subs {
 		needle := renderTemplate(sub, vars, false)
-		if needle != "" && !strings.Contains(text, needle) {
+		if needle == "" {
+			continue
+		}
+		if len(tomlPath) > 0 && isTOMLSectionHeader(needle, tomlPath) {
+			if tomlSec == nil {
+				return false, false
+			}
+			continue
+		}
+		if !strings.Contains(text, needle) {
 			return false, false
 		}
 	}
@@ -372,6 +396,9 @@ func (c *DeclarativeConnector) inspectConfig(cfgPath string, vars templateVars) 
 	}
 	if expectedURL == "" {
 		return true, true
+	}
+	if tomlSec != nil {
+		return true, mapContainsString(tomlSec, expectedURL)
 	}
 	return true, strings.Contains(text, expectedURL)
 }
