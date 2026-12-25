@@ -11,8 +11,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/dlclark/regexp2"
 )
 
 const (
@@ -21,11 +19,56 @@ const (
 	defaultErrorMaxChars = 512
 	extractSanitizeLimit = 8192
 	redactedPlaceholder  = "[REDACTED]"
+
+	reWordChar         = `\p{L}\p{Nd}\p{Pc}\p{Mn}\x{200C}\x{200D}`
+	reNotWord          = `[^` + reWordChar + `]`
+	reNotWordOrHyphen  = `[^` + reWordChar + `-]`
+	reSpace            = `[\s\v\p{Z}\x{0085}]`
+	reNotSpaceClass    = `\s\v\p{Z}\x{0085}`
+	reTokenSuffix8Plus = `(?:[0-9A-Z][A-Za-z0-9_]{7,}|[a-z_][0-9A-Z][A-Za-z0-9_]{6,}|[a-z_]{2}[0-9A-Z][A-Za-z0-9_]{5,}|[a-z_]{3}[0-9A-Z][A-Za-z0-9_]{4,}|[a-z_]{4}[0-9A-Z][A-Za-z0-9_]{3,}|[a-z_]{5}[0-9A-Z][A-Za-z0-9_]{2,}|[a-z_]{6}[0-9A-Z][A-Za-z0-9_]+|[a-z_]{7,}[0-9A-Z][A-Za-z0-9_]*)`
 )
 
-type redactRule struct {
-	re   *regexp2.Regexp
-	repl string
+type boundaryRule struct {
+	reStart    *regexp.Regexp
+	reDelim    *regexp.Regexp
+	forbidPrev func(rune) bool
+	replace    func(seg string, loc []int, out *strings.Builder)
+}
+
+func compileBoundaryRule(flags, delimClass, body string, forbidPrev func(rune) bool, replace func(seg string, loc []int, out *strings.Builder)) boundaryRule {
+	return boundaryRule{
+		reStart:    regexp.MustCompile(flags + `(?:^|(` + delimClass + `))` + body),
+		reDelim:    regexp.MustCompile(flags + `(` + delimClass + `)` + body),
+		forbidPrev: forbidPrev,
+		replace:    replace,
+	}
+}
+
+func isUnicodeWord(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.Pc, r) || unicode.Is(unicode.Mn, r) || r == '\u200C' || r == '\u200D'
+}
+
+func isUnicodeWordOrHyphen(r rune) bool {
+	return r == '-' || isUnicodeWord(r)
+}
+
+func isASCIIAlnum(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+}
+
+func keepGroup23Stars(seg string, loc []int, out *strings.Builder) {
+	out.WriteString(seg[loc[4]:loc[5]])
+	out.WriteString(seg[loc[6]:loc[7]])
+	out.WriteString("***")
+}
+
+func keepGroup2Stars(seg string, loc []int, out *strings.Builder) {
+	out.WriteString(seg[loc[4]:loc[5]])
+	out.WriteString("***")
+}
+
+func onlyStars(_ string, _ []int, out *strings.Builder) {
+	out.WriteString("***")
 }
 
 var (
@@ -35,23 +78,54 @@ var (
 		"resolving", "resolved ", "using cpython ", "using python ",
 		"creating virtual environment", "prepared ", "downloaded ", "installed ", "audited ",
 	}
-	errorAnchors = []string{"error:", "× ", "x ", "traceback (most recent call last):"}
-
-	redactRules = []redactRule{
-		{regexp2.MustCompile(`(?i)(?<![\w-])(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft|-k)(=|\s+)(?:"[^"\n]*"|'[^'\n]*'|[^\s'"]+)`, regexp2.Unicode), "${1}${2}***"},
-		{regexp2.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s?#'"]+@)`, regexp2.Unicode), "${1}***@"},
-		{regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Digest|AWS4-HMAC-SHA256)[ \t]+)([^\r\n;]+)`, regexp2.Unicode), "${1}***"},
-		{regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t]+)([^\s,'";]+)`, regexp2.Unicode), "${1}***"},
-		{regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*)(?!(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t])(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;'"]+[^\r\n,;'"]*)`, regexp2.Unicode), "${1}***"},
-		{regexp2.MustCompile(`(?i)(?<![\w-])(X-API-Key|apikey)([ \t]*:[ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,'";]+)`, regexp2.Unicode), "${1}${2}***"},
-		{regexp2.MustCompile(`(?i)([?&](?:access_token|api_key|token)=)([^&#\s'",;)]+)`, regexp2.Unicode), "${1}***"},
-		{regexp2.MustCompile(`(?i)\b(Bearer|Basic)(\s+)([^\s,'";]+)`, regexp2.Unicode), "${1}${2}***"},
-		{regexp2.MustCompile(`(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|(?:hf_|gh[pousr]_|github_pat_)(?=[A-Za-z0-9_]*[0-9A-Z])[A-Za-z0-9_]{8,})(?![A-Za-z0-9])`, regexp2.Unicode), "***"},
+	errorAnchors       = []string{"error:", "× ", "x ", "traceback (most recent call last):"}
+	authSchemePrefixes = []string{
+		"bearer", "basic", "token", "apikey", "negotiate", "digest", "aws4-hmac-sha256",
 	}
 
-	secretFlagNameRe = regexp2.MustCompile(
+	ruleSecretFlag = compileBoundaryRule(
+		`(?i)`, reNotWordOrHyphen,
+		`(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft|-k)(=|`+reSpace+`+)(?:"[^"\n]*"|'[^'\n]*'|[^`+reNotSpaceClass+`'"]+)`,
+		isUnicodeWordOrHyphen,
+		keepGroup23Stars,
+	)
+	ruleURLCredsRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/` + reNotSpaceClass + `?#'"]+@)`)
+	ruleAuthDigest = compileBoundaryRule(
+		`(?i)`, reNotWord,
+		`((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Digest|AWS4-HMAC-SHA256)[ \t]+)([^\r\n;]+)`,
+		isUnicodeWord,
+		keepGroup2Stars,
+	)
+	ruleAuthScheme = compileBoundaryRule(
+		`(?i)`, reNotWord,
+		`((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t]+)([^`+reNotSpaceClass+`,'";]+)`,
+		isUnicodeWord,
+		keepGroup2Stars,
+	)
+	ruleAuthHeaderStartRe = regexp.MustCompile(`(?i)(?:^|(` + reNotWord + `))((?:Proxy-)?Authorization[ \t]*:[ \t]*)`)
+	ruleAuthHeaderDelimRe = regexp.MustCompile(`(?i)(` + reNotWord + `)((?:Proxy-)?Authorization[ \t]*:[ \t]*)`)
+	ruleAPIKeyHeader      = compileBoundaryRule(
+		`(?i)`, reNotWordOrHyphen,
+		`(X-API-Key|apikey)([ \t]*:[ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^`+reNotSpaceClass+`,'";]+)`,
+		isUnicodeWordOrHyphen,
+		keepGroup23Stars,
+	)
+	ruleQuerySecretRe = regexp.MustCompile(`(?i)([?&](?:access_token|api_key|token)=)([^&#` + reNotSpaceClass + `'",;)]+)`)
+	ruleBearerBasic   = compileBoundaryRule(
+		`(?i)`, reNotWord,
+		`(Bearer|Basic)(`+reSpace+`+)([^`+reNotSpaceClass+`,'";]+)`,
+		isUnicodeWord,
+		keepGroup23Stars,
+	)
+	ruleKnownToken = compileBoundaryRule(
+		``, `[^A-Za-z0-9]`,
+		`(?:sk-[A-Za-z0-9_-]{8,}|(?:hf_|gh[pousr]_|github_pat_)`+reTokenSuffix8Plus+`)`,
+		isASCIIAlnum,
+		onlyStars,
+	)
+
+	secretFlagNameRe = regexp.MustCompile(
 		`(?i)^(?:--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft|-k)$`,
-		regexp2.Unicode,
 	)
 )
 
@@ -61,12 +135,145 @@ func RedactSensitiveText(text string) string {
 	if text == "" {
 		return ""
 	}
-	for _, rule := range redactRules {
-		if replaced, err := rule.re.Replace(text, rule.repl, -1, -1); err == nil {
-			text = replaced
+	text = applyBoundaryRule(text, ruleSecretFlag)
+	text = ruleURLCredsRe.ReplaceAllString(text, "${1}***@")
+	text = applyBoundaryRule(text, ruleAuthDigest)
+	text = applyBoundaryRule(text, ruleAuthScheme)
+	text = applyAuthHeaderFallback(text)
+	text = applyBoundaryRule(text, ruleAPIKeyHeader)
+	text = ruleQuerySecretRe.ReplaceAllString(text, "${1}***")
+	text = applyBoundaryRule(text, ruleBearerBasic)
+	text = applyBoundaryRule(text, ruleKnownToken)
+	return text
+}
+
+func applyBoundaryRule(text string, r boundaryRule) string {
+	var out strings.Builder
+	pos := 0
+	for pos < len(text) {
+		re := r.reStart
+		if pos > 0 {
+			prev, _ := utf8.DecodeLastRuneInString(text[:pos])
+			if r.forbidPrev(prev) {
+				re = r.reDelim
+			}
+		}
+		loc := re.FindStringSubmatchIndex(text[pos:])
+		if loc == nil {
+			if pos == 0 {
+				return text
+			}
+			out.WriteString(text[pos:])
+			return out.String()
+		}
+		if pos == 0 {
+			out.Grow(len(text))
+		}
+		seg := text[pos:]
+		out.WriteString(seg[:loc[0]])
+		if loc[2] >= 0 {
+			out.WriteString(seg[loc[2]:loc[3]])
+		}
+		r.replace(seg, loc, &out)
+		pos += loc[1]
+	}
+	if pos == 0 {
+		return text
+	}
+	return out.String()
+}
+
+func applyAuthHeaderFallback(text string) string {
+	var out strings.Builder
+	pos := 0
+	changed := false
+	for pos < len(text) {
+		re := ruleAuthHeaderStartRe
+		if pos > 0 {
+			prev, _ := utf8.DecodeLastRuneInString(text[:pos])
+			if isUnicodeWord(prev) {
+				re = ruleAuthHeaderDelimRe
+			}
+		}
+		loc := re.FindStringSubmatchIndex(text[pos:])
+		if loc == nil {
+			if !changed {
+				return text
+			}
+			out.WriteString(text[pos:])
+			return out.String()
+		}
+		hdrEnd := pos + loc[1]
+		rest := text[hdrEnd:]
+		if hasKnownAuthSchemePrefix(rest) {
+			if changed {
+				out.WriteString(text[pos:hdrEnd])
+			}
+			pos = hdrEnd
+			continue
+		}
+		valLen := scanAuthFallbackValue(rest)
+		if valLen == 0 {
+			if changed {
+				out.WriteString(text[pos:hdrEnd])
+			}
+			pos = hdrEnd
+			continue
+		}
+		if !changed {
+			changed = true
+			out.Grow(len(text))
+			out.WriteString(text[:hdrEnd])
+		} else {
+			out.WriteString(text[pos:hdrEnd])
+		}
+		out.WriteString("***")
+		pos = hdrEnd + valLen
+	}
+	if !changed {
+		return text
+	}
+	return out.String()
+}
+
+func hasKnownAuthSchemePrefix(s string) bool {
+	for _, p := range authSchemePrefixes {
+		if len(s) > len(p) && (s[len(p)] == ' ' || s[len(p)] == '\t') && strings.EqualFold(s[:len(p)], p) {
+			return true
 		}
 	}
-	return text
+	return false
+}
+
+func scanAuthFallbackValue(s string) int {
+	if s == "" {
+		return 0
+	}
+	if s[0] == '"' || s[0] == '\'' {
+		quote := s[0]
+		for i := 1; i < len(s); i++ {
+			if s[i] == '\r' || s[i] == '\n' {
+				return 0
+			}
+			if s[i] == quote {
+				return i + 1
+			}
+		}
+		return 0
+	}
+	r, size := utf8.DecodeRuneInString(s)
+	if r == ',' || r == ';' || r == '\'' || r == '"' || unicode.IsSpace(r) {
+		return 0
+	}
+	i := size
+	for i < len(s) {
+		ch := s[i]
+		if ch == '\r' || ch == '\n' || ch == ',' || ch == ';' || ch == '\'' || ch == '"' {
+			break
+		}
+		i++
+	}
+	return i
 }
 
 // SanitizeText normalizes line endings, strips ANSI/control runes, redacts sensitive
@@ -239,8 +446,7 @@ func RedactArgvSecrets(text string, argv []string) string {
 }
 
 func isSecretFlagName(flag string) bool {
-	matched, err := secretFlagNameRe.MatchString(flag)
-	return err == nil && matched
+	return secretFlagNameRe.MatchString(flag)
 }
 
 func hasAnyPrefix(s string, prefixes []string) bool {

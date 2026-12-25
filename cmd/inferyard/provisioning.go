@@ -22,8 +22,6 @@ import (
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/provisioning"
-
-	"github.com/mattn/go-isatty"
 )
 
 const polystrataSpec = "data-dir@ context:i backend{auto|cuda|hip|metal} model-source{auto|huggingface|modelscope} gguf-path@ proxy-origin* progress-stream:b+ timeout-seconds:f=3600"
@@ -294,9 +292,6 @@ var (
 	modelAcquirePromptReader       io.Reader = os.Stdin
 )
 
-func isTerminalFile(f *os.File) bool {
-	return f != nil && (isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd()))
-}
 func defaultModelAcquireIsTTY() bool { return isTerminalFile(os.Stdin) }
 func defaultModelAcquireHardware(diskPath string) modelAcquireHardware {
 	hw := catalog.DetectLocalHardware(diskPath)

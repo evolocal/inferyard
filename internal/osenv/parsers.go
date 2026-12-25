@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/BurntSushi/toml"
+	"inferyard/internal/toml"
 )
 
 type PlistFileCheck struct {

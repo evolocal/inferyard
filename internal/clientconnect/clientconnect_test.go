@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/BurntSushi/toml"
+	"inferyard/internal/toml"
 )
 
 type stubConnector struct {
