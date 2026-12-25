@@ -32,6 +32,7 @@ final class ReleaseUITests: StudioUITestCase {
         expectText("可下载模型")
         expectExists(app.buttons["重新扫描"], timeout: 10)
         openAndCloseHardwareStatus()
+        openAndCloseEngineStatus()
         click("引擎")
         expectExists(app.buttons["检查引擎更新"], timeout: 10)
         click("服务")
@@ -39,6 +40,10 @@ final class ReleaseUITests: StudioUITestCase {
         openAndEscapePairingDialog()
 
         click("设置")
+        for tab in ["通用", "下载与网络", "桌面与后台", "工作区", "关于"] {
+            expectTab(tab, timeout: 10)
+        }
+        keepScreenshot("Production settings")
         selectTab("工作区", timeout: 10)
         expectText("工作区目录")
         guard let workspace = ProcessInfo.processInfo.environment["INFERYARD_RELEASE_WORKSPACE"], !workspace.isEmpty else {
@@ -46,7 +51,6 @@ final class ReleaseUITests: StudioUITestCase {
             return
         }
         expectText(workspace)
-        keepScreenshot("Production settings")
         verifyAppearanceLiveLanguageAndAbout()
 
         switchWorkspace("测评工作区", timeout: 10)
@@ -63,6 +67,18 @@ final class ReleaseUITests: StudioUITestCase {
         expectExists(app.buttons["刷新设备"], timeout: 10)
         hardware.click()
         wait("Hardware popover closes", timeout: 10) { !self.app.buttons["刷新设备"].exists }
+    }
+
+    private func openAndCloseEngineStatus() {
+        let engineStatus = app.buttons.matching(
+            NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "引擎 · ", "引擎 · ")
+        ).firstMatch
+        waitForHittableStable(engineStatus, description: "Engine status button is enabled", requireEnabled: true, reveal: false, timeout: 10)
+        engineStatus.click()
+        expectText("模型引擎", timeout: 10)
+        expectExists(app.buttons["打开服务页"], timeout: 10)
+        sendKey(app, XCUIKeyboardKey.escape)
+        wait("Engine status popover closes on Escape", timeout: 10) { !self.app.buttons["打开服务页"].exists }
     }
 
     private func openAndEscapePairingDialog() {
@@ -116,6 +132,11 @@ final class ReleaseUITests: StudioUITestCase {
             lightSeg.isSelected || String(describing: lightSeg.value ?? "") == "1"
         }
 
+        selectTab("下载与网络")
+        expectText("模型默认下载源", timeout: 10)
+        selectTab("桌面与后台")
+        expectText("软件更新", timeout: 10)
+
         selectTab("关于")
         expectText("关于 InferYard Studio")
         click("复制版本信息")
@@ -129,7 +150,10 @@ final class ReleaseUITests: StudioUITestCase {
         expectExists(buttonMatching("Models"), timeout: 10)
         expectExists(buttonMatching("Engines"), timeout: 10)
         expectExists(buttonMatching("Settings"), timeout: 10)
-        for leaked in ["nav.benchmarks", "settings.language.", "settings.appearance.", "workspace.inference"] {
+        for tab in ["General", "Downloads & Network", "Desktop & Background", "Workspace", "About"] {
+            expectTab(tab, timeout: 10)
+        }
+        for leaked in ["nav.benchmarks", "settings.language.", "settings.appearance.", "settings.tab.", "workspace.inference", "client."] {
             let raw = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", leaked, leaked)
             ).firstMatch

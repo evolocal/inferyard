@@ -133,8 +133,18 @@ final class EnginesRealUITests: StudioUITestCase {
             if buttonMatching(expandLabel).exists {
                 click(expandLabel, timeout: 10)
             }
+            let moreLabel = "更多 · \(engineName)"
             let unlinkLabel = "移除引擎关联 · \(engineName)"
-            if buttonMatching(unlinkLabel).exists {
+            if buttonMatching(moreLabel).exists {
+                click(moreLabel, timeout: 15)
+                if clickOptionalPopoverMenuItem(unlinkLabel, timeout: 5.0) {
+                    wait("Pre-upgrade PolyStrata installation is unlinked", timeout: 15) {
+                        !self.buttonMatching(moreLabel).exists
+                    }
+                } else {
+                    sendKey(app, .escape)
+                }
+            } else if buttonMatching(unlinkLabel).exists {
                 click(unlinkLabel, timeout: 15)
                 wait("Pre-upgrade PolyStrata installation is unlinked", timeout: 15) {
                     !self.buttonMatching(unlinkLabel).exists
@@ -157,37 +167,8 @@ final class EnginesRealUITests: StudioUITestCase {
         click("启动服务", timeout: 15)
         waitForManagedServiceRunning(label: label, timeout: startTimeout)
         keepScreenshot("3-Services-\(label)-Running")
-        verifyManagedServiceConnectivity(label: label)
+        verifyServiceConnectivity(label: label)
         stopManagedService(label: label)
-    }
-
-    private func verifyManagedServiceConnectivity(label: String, timeout: TimeInterval = 120) {
-        let moreBtn = app.buttons.matching(
-            NSPredicate(format: "title == %@ OR label == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@",
-                        "更多", "更多", "更多 · ", "更多 · ")
-        ).firstMatch
-        waitForHittableStable(
-            moreBtn,
-            description: "Managed service overflow button exists and is hittable",
-            requireEnabled: true,
-            reveal: true,
-            timeout: 15
-        )
-        moreBtn.click()
-        clickPopoverMenuItem("调用示例", timeout: 10)
-        expectText("连通性测试", timeout: 10)
-        click("发一条测试请求", timeout: 15)
-        let okLine = descendantStartingWith("HTTP 200 · 延迟 "), replyLine = descendantStartingWith("回复：")
-        wait("Connectivity test on \(label) returns HTTP 200 and non-empty reply", timeout: timeout) {
-            if self.anyTextContains("请求失败：") || self.anyTextContains("HTTP 4") || self.anyTextContains("HTTP 5") {
-                XCTFail("Connectivity test failed on running \(label) service")
-                return true
-            }
-            guard okLine.exists && replyLine.exists else { return false }
-            let raw = replyLine.label.isEmpty ? replyLine.title : replyLine.label
-            return !raw.replacingOccurrences(of: "回复：", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        closeDrawer(closeLabel: "关闭调用示例", markerText: "连通性测试")
     }
 
     private func cleanWorkspaceArtifactsFromSettings() {

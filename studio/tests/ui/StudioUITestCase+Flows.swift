@@ -2,12 +2,26 @@ import XCTest
 
 extension StudioUITestCase {
     func verifyServiceConnectivity(label: String, screenshotName: String? = nil, timeout: TimeInterval = 120) {
-        click("调用示例", timeout: 15)
+        let moreBtn = app.buttons.matching(
+            NSPredicate(
+                format: "title == %@ OR label == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@",
+                "更多", "更多", "更多 · ", "更多 · "
+            )
+        ).firstMatch
+        waitForHittableStable(
+            moreBtn,
+            description: "Managed service overflow button exists and becomes hittable",
+            requireEnabled: true,
+            reveal: true,
+            timeout: 15
+        )
+        moreBtn.click()
+        clickPopoverMenuItem("调用示例", timeout: 10)
         expectText("连通性测试", timeout: 10)
         click("发一条测试请求", timeout: 15)
         let okLine = descendantStartingWith("HTTP 200 · 延迟 "), replyLine = descendantStartingWith("回复：")
         wait("Connectivity test on \(label) returns HTTP 200 and non-empty reply", timeout: timeout) {
-            if self.anyTextContains("请求失败：") {
+            if self.anyTextContains("请求失败：") || self.anyTextContains("HTTP 4") || self.anyTextContains("HTTP 5") {
                 XCTFail("Connectivity test failed on running \(label) service")
                 return true
             }
