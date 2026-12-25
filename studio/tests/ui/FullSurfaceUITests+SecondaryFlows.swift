@@ -68,7 +68,7 @@ extension FullSurfaceUITests {
         if poll(timeout: 10.0, condition: { agentRow.exists }) {
             revealIfNeeded(agentRow)
             agentRow.click()
-            click("打开 Agent 交互结果", timeout: 15)
+            click("查看结果", timeout: 15)
             expectExists(buttonMatching("返回历史任务"), timeout: 15)
             click("返回历史任务", timeout: 15)
         }
@@ -97,6 +97,7 @@ extension FullSurfaceUITests {
             if cb.exists && cb.isEnabled { targetCheck = cb; return true }
             return false
         }), let anyCheck = targetCheck {
+            waitForElementFrameToSettle(anyCheck)
             revealIfNeeded(anyCheck)
             anyCheck.click()
             if !clickOptionalButton("关闭", timeout: 5) && !clickOptionalButton("取消", timeout: 3) {

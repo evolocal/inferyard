@@ -14,8 +14,12 @@ class StudioUITestCase: XCTestCase {
     var screenshotWindow: XCUIElement { mainWindow }
     var contentScrollView: XCUIElement {
         let scrollViews = screenshotWindow.children(matching: .scrollView)
-        let candidates = scrollViews.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
-        return candidates.max(by: { $0.frame.width < $1.frame.width }) ?? scrollViews.firstMatch
+        let candidates: [(XCUIElement, CGRect)] = scrollViews.allElementsBoundByIndex.compactMap { s in
+            guard s.exists else { return nil }
+            let f = s.frame
+            return f.isEmpty ? nil : (s, f)
+        }
+        return candidates.max(by: { $0.1.width < $1.1.width })?.0 ?? scrollViews.firstMatch
     }
     var failureScreenshotName: String { "Failed Studio window" }
     var defaultPollInterval: TimeInterval { 0.2 }
@@ -364,7 +368,17 @@ class StudioUITestCase: XCTestCase {
         waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
     }
 
+    private func stabilizeScrollView(_ scroll: XCUIElement, in root: XCUIElement) -> XCUIElement {
+        guard scroll.exists else { return scroll }
+        let lbl = scroll.label
+        guard !lbl.isEmpty else { return scroll }
+        let byLabel = root.descendants(matching: .scrollView)
+            .matching(NSPredicate(format: "label == %@", lbl)).firstMatch
+        return byLabel.exists ? byLabel : scroll
+    }
+
     func scrollContainer(for element: XCUIElement) -> XCUIElement? {
+        guard element.exists else { return nil }
         let frame = element.frame
         let winFrame = screenshotWindow.frame
         let overlapsX: (CGRect) -> Bool = { vp in
@@ -375,35 +389,45 @@ class StudioUITestCase: XCTestCase {
             }
             return true
         }
-        let openDialogs = app.dialogs.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
-        if let dialog = openDialogs.last(where: { overlapsX($0.frame) }) {
-            let dialogScrolls = dialog.descendants(matching: .scrollView).allElementsBoundByIndex.filter {
-                $0.exists && $0.frame.height > 80 && overlapsX($0.frame)
+        let openDialogs: [(XCUIElement, CGRect)] = app.dialogs.allElementsBoundByIndex.compactMap { d in
+            guard d.exists else { return nil }
+            let r = d.frame
+            return r.isEmpty ? nil : (d, r)
+        }
+        if let (dialog, _) = openDialogs.last(where: { overlapsX($0.1) }) {
+            let dialogScrolls: [(XCUIElement, CGRect)] = dialog.descendants(matching: .scrollView).allElementsBoundByIndex.compactMap { s in
+                guard s.exists else { return nil }
+                let r = s.frame
+                guard r.height > 80 && overlapsX(r) else { return nil }
+                return (s, r)
             }
-            if let mainScroll = dialogScrolls.max(by: { $0.frame.height < $1.frame.height }) {
-                return mainScroll
+            if let (mainScroll, _) = dialogScrolls.max(by: { $0.1.height < $1.1.height }) {
+                return stabilizeScrollView(mainScroll, in: dialog)
             }
         }
-        let windowScrolls = screenshotWindow.descendants(matching: .scrollView).allElementsBoundByIndex.filter {
-            $0.exists && !$0.frame.isEmpty && $0.frame.height > 80 && $0.frame.width > 80
-                && (winFrame.isEmpty || winFrame.intersects($0.frame))
+        let windowScrolls: [(XCUIElement, CGRect)] = screenshotWindow.descendants(matching: .scrollView).allElementsBoundByIndex.compactMap { s in
+            guard s.exists else { return nil }
+            let r = s.frame
+            guard !r.isEmpty && r.height > 80 && r.width > 80
+                && (winFrame.isEmpty || winFrame.intersects(r)) else { return nil }
+            return (s, r)
         }
         let columnExact = windowScrolls.filter {
-            !frame.isEmpty && $0.frame.minX <= frame.midX && frame.midX <= $0.frame.maxX
+            !frame.isEmpty && $0.1.minX <= frame.midX && frame.midX <= $0.1.maxX
         }
-        if let best = columnExact.max(by: { $0.frame.height < $1.frame.height }) {
-            return best
+        if let (best, _) = columnExact.max(by: { $0.1.height < $1.1.height }) {
+            return stabilizeScrollView(best, in: screenshotWindow)
         }
-        let columnOverlap = windowScrolls.filter { overlapsX($0.frame) }
-        if let best = columnOverlap.max(by: { $0.frame.height < $1.frame.height }) {
-            return best
+        let columnOverlap = windowScrolls.filter { overlapsX($0.1) }
+        if let (best, _) = columnOverlap.max(by: { $0.1.height < $1.1.height }) {
+            return stabilizeScrollView(best, in: screenshotWindow)
         }
         let fallback = contentScrollView
         return fallback.exists ? fallback : nil
     }
 
     func revealIfNeeded(_ element: XCUIElement) {
-        guard let scroll = scrollContainer(for: element), scroll.exists else { return }
+        guard let scroll = scrollContainer(for: element), scroll.exists, element.exists else { return }
         let initialViewport = scroll.frame, initialFrame = element.frame
         if initialFrame.isEmpty || initialViewport.isEmpty
             || initialFrame.maxX <= initialViewport.minX || initialFrame.minX >= initialViewport.maxX {
@@ -415,6 +439,7 @@ class StudioUITestCase: XCTestCase {
             return
         }
         for _ in 0..<10 {
+            guard scroll.exists && element.exists else { return }
             let viewport = scroll.frame, frame = element.frame
             if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
             if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }

@@ -145,21 +145,40 @@ def extract_atspi_tree(
     return AtspiTreeSnapshot(True, window_title or fallback_title, dedupe_nonempty_texts(texts), visited)
 
 
+def _ancestor_pids(start_pid: int, ppid_by_pid: Mapping[int, int]) -> set[int]:
+    ancestors: set[int] = set()
+    cur = start_pid
+    while cur > 1 and cur not in ancestors:
+        ancestors.add(cur)
+        nxt = ppid_by_pid.get(cur)
+        if nxt is None or nxt <= 1:
+            break
+        cur = nxt
+    return ancestors
+
+
 def parse_ps_leftovers(
     stdout: str, target_pid: int, run_dir: Path, *, self_pid: int | None = None
 ) -> tuple[int, ...]:
-    needle, own_pid, found = str(run_dir.resolve()), os.getpid() if self_pid is None else self_pid, set()
+    needle, own_pid = str(run_dir.resolve()), os.getpid() if self_pid is None else self_pid
+    rows: list[tuple[int, str]] = []
+    ppid_by_pid: dict[int, int] = {}
     for line in stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) == 2 and parts[0].isdigit():
-            pid = int(parts[0])
-            if pid != own_pid and (pid == target_pid or needle in parts[1]):
-                found.add(pid)
+        parts = line.strip().split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            pid, ppid, args = int(parts[0]), int(parts[1]), parts[2]
+            ppid_by_pid[pid] = ppid
+            rows.append((pid, args))
+    excluded = _ancestor_pids(own_pid, ppid_by_pid)
+    found = {
+        pid for pid, args in rows
+        if pid not in excluded and (pid == target_pid or needle in args)
+    }
     return tuple(sorted(found))
 
 
 def _query_leftovers(target_pid: int, run_dir: Path) -> tuple[int, ...]:
-    proc = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True, check=False)
+    proc = subprocess.run(["ps", "-eo", "pid=,ppid=,args="], capture_output=True, text=True, check=False)
     return parse_ps_leftovers(proc.stdout, target_pid, run_dir) if proc.returncode == 0 else ()
 
 

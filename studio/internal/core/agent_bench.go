@@ -754,8 +754,12 @@ func (s *Service) AgentBenchHistory() ([]RunTask, *ApiError) {
 	})
 	if entries, err := os.ReadDir(filepath.Join(canonW, "logs", "agent-bench-tasks")); err == nil {
 		for _, ent := range entries {
-			if id, ok := strings.CutSuffix(ent.Name(), ".json"); !ent.IsDir() && ok && !seenIDs[id] {
-				if raw, err := os.ReadFile(filepath.Join(canonW, "logs", "agent-bench-tasks", ent.Name())); err == nil {
+			name := ent.Name()
+			if ent.IsDir() || strings.HasSuffix(name, ".result.json") {
+				continue
+			}
+			if id, ok := strings.CutSuffix(name, ".json"); ok && !seenIDs[id] {
+				if raw, err := os.ReadFile(filepath.Join(canonW, "logs", "agent-bench-tasks", name)); err == nil {
 					addRow(parseAgentBenchTaskRecord(id, raw, canonResults))
 				}
 			}
