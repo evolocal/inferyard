@@ -105,6 +105,9 @@ type navigationViewState struct {
 	windowTitle, selected, uiWorkspace, lastInferencePage, lastBenchmarkPage, announcedPage, promptPage string
 	initSidebarCollapsed                                                                                bool
 	initSidebarWidth                                                                                    int
+	sidebarSaveMu                                                                                       sync.Mutex
+	sidebarSavePending                                                                                  core.SidebarPrefs
+	sidebarSaveDirty, sidebarSaveRunning                                                                bool
 	announcedErrors                                                                                     map[string]bool
 	scrolls                                                                                             map[string]*ui.ScrollState
 	scrollOrder                                                                                         []string
@@ -677,7 +680,7 @@ func (s *viewState) selectTask(id string) {
 type reactiveSectionKey struct {
 	rev, hubRev, streamTick, delayedTick uint64
 	leftExpanded, isMobile, paneDocked   bool
-	paneWidth                            float32
+	paneWidth, pageWidth                 float32
 	theme                                *ui.Theme
 	prefs                                ui.Preferences
 	size                                 ui.Size
@@ -700,6 +703,7 @@ func (s *viewState) reactiveSectionWith(opts reactiveSectionOpts, fn func()) fun
 				k.leftExpanded = s.shell.LeftExpanded()
 				k.isMobile = s.shell.IsMobile()
 				k.paneDocked = s.shell.SecondPaneDocked()
+				k.pageWidth = s.shell.PageWidth()
 				if k.paneDocked {
 					k.paneWidth = s.shell.SecondPaneWidth()
 				}
@@ -721,7 +725,7 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 		initW = sidebar.DefaultLeftWidth
 	}
 	return sidebar.ShellOptions{
-		Title: title, Width: 1120, Height: 800, MinWidth: 800, MinHeight: 600,
+		Title: title, Width: 1120, Height: 800, MinWidth: 360, MinHeight: 600,
 		StateKey: "inferyard-studio-main",
 		LeftCollapsed: s.initSidebarCollapsed,
 		LeftWidth: initW, LeftMinWidth: sidebar.DefaultLeftMinWidth, LeftMaxWidth: sidebar.DefaultLeftMaxWidth, LeftToggleTrailing: true,
@@ -744,8 +748,18 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 				s.service.SaveSidebarPrefs(prefs)
 				return
 			}
-			svc := s.service
-			go svc.SaveSidebarPrefs(prefs)
+			s.sidebarSaveMu.Lock()
+			s.sidebarSavePending = prefs
+			s.sidebarSaveDirty = true
+			startWorker := !s.sidebarSaveRunning
+			if startWorker {
+				s.sidebarSaveRunning = true
+			}
+			s.sidebarSaveMu.Unlock()
+			if startWorker {
+				svc := s.service
+				go s.drainSidebarPrefsSave(svc)
+			}
 		},
 		Theme: func() *ui.Theme {
 			s.revSig().Get()
@@ -754,6 +768,20 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 			}
 			return s.themeFor()
 		},
+	}
+}
+func (s *viewState) drainSidebarPrefsSave(svc *core.Service) {
+	for {
+		s.sidebarSaveMu.Lock()
+		if !s.sidebarSaveDirty {
+			s.sidebarSaveRunning = false
+			s.sidebarSaveMu.Unlock()
+			return
+		}
+		next := s.sidebarSavePending
+		s.sidebarSaveDirty = false
+		s.sidebarSaveMu.Unlock()
+		svc.SaveSidebarPrefs(next)
 	}
 }
 func (s *viewState) shellLeftBrand() {

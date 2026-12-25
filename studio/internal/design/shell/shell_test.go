@@ -475,6 +475,29 @@ func TestShellNarrowAutoFoldMobileDrawerAndRTL(t *testing.T) {
 	if toggleRTL.X < 1100 || !approxEq(bodyRTL.X, 9, 0.5) {
 		t.Fatalf("RTL mirroring broken: toggle.X=%.1f (want >1100), body.X=%.1f (want 9)", toggleRTL.X, bodyRTL.X)
 	}
+
+	// Manually folded desktop shrunk to narrow auto-fold (800px): first toggle must open overlay drawer while preserving user preference.
+	tt.SetDirection(ui.LeftToRight)
+	sh.SetLeftExpanded(false)
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	tt.Resize(800, 800)
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("Toggle sidebar"); err != nil {
+		t.Fatalf("click narrow toggle after manual fold: %v", err)
+	}
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if !sh.MobileDrawerOpen() || sh.UserLeftExpanded() {
+		t.Fatalf("narrow toggle after manual fold = (drawer=%v, userExpanded=%v), want (true, false)", sh.MobileDrawerOpen(), sh.UserLeftExpanded())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if sh.MobileDrawerOpen() {
+		t.Fatalf("expected Esc to close narrow overlay drawer")
+	}
 	assertCleanReactivity(t, tt)
 }
 

@@ -76,6 +76,7 @@ type Shell struct {
 	leftOpen         *ui.Signal[bool]
 	mobileOpen       *ui.Signal[bool]
 	isMobile         *ui.Signal[bool]
+	autoNarrow       *ui.Signal[bool]
 	paneDocked       *ui.Signal[bool]
 	paneOpen         *ui.Signal[bool]
 	paneWidth        *ui.Signal[float32]
@@ -133,7 +134,7 @@ func newShell(o ShellOptions) *Shell {
 		}
 		return v
 	}
-	o.MinWidth, o.MinHeight = pos(o.MinWidth, 800), pos(o.MinHeight, 600)
+	o.MinWidth, o.MinHeight = pos(o.MinWidth, 360), pos(o.MinHeight, 600)
 	o.Width, o.Height = max(pos(o.Width, 1120), o.MinWidth), max(pos(o.Height, 800), o.MinHeight)
 	o.LeftMinWidth = pos(o.LeftMinWidth, DefaultLeftMinWidth)
 	o.LeftWidth = max(pos(o.LeftWidth, DefaultLeftWidth), o.LeftMinWidth)
@@ -148,6 +149,7 @@ func newShell(o ShellOptions) *Shell {
 		leftOpen:         ui.NewSignal(open).OwnedWrite(),
 		mobileOpen:       ui.NewSignal(false).OwnedWrite(),
 		isMobile:         ui.NewSignal(false).OwnedWrite(),
+		autoNarrow:       ui.NewSignal(false).OwnedWrite(),
 		paneDocked:       ui.NewSignal(false).OwnedWrite(),
 		paneOpen:         ui.NewSignal(false).OwnedWrite(),
 		paneWidth:        ui.NewSignal(design.SecondPaneDefaultWidth).OwnedWrite(),
@@ -204,7 +206,7 @@ func (s *Shell) ToggleLeft() {
 			s.notifyLeftState(false, s.leftWidth.Peek())
 			return
 		}
-		if s.userLeftOpen.Peek() {
+		if s.autoNarrow.Peek() {
 			// Window is in narrow desktop auto-fold: open overlay drawer without squeezing page.
 			s.mobileOpen.Set(!s.mobileOpen.Peek())
 			return
@@ -378,6 +380,7 @@ func (s *Shell) build() {
 
 	// Seed initial state synchronously before first frame (zero flash, zero load animation).
 	s.isMobile.Set(ui.Untrack(isMobile.Get))
+	s.autoNarrow.Set(ui.Untrack(autoFoldForNarrow.Get))
 	s.leftOpen.Set(ui.Untrack(desktopExpanded.Get))
 	s.paneOpen.Set(ui.Untrack(hasPane.Get))
 	s.paneDocked.Set(ui.Untrack(paneDocked.Get))
@@ -394,6 +397,12 @@ func (s *Shell) build() {
 	ui.Watch(isMobile.Get, func(mob, _ bool) {
 		s.isMobile.Set(mob)
 		if !mob && s.mobileOpen.Peek() {
+			s.mobileOpen.Set(false)
+		}
+	})
+	ui.Watch(autoFoldForNarrow.Get, func(narrow, _ bool) {
+		s.autoNarrow.Set(narrow)
+		if !narrow && !isMobile.Peek() && s.mobileOpen.Peek() {
 			s.mobileOpen.Set(false)
 		}
 	})
@@ -747,7 +756,7 @@ func (s *Shell) build() {
 				}),
 			).
 			OnClick(func() {
-				if isMobile.Peek() || (!desktopExpanded.Peek() && s.userLeftOpen.Peek() && !paneDocked.Peek()) {
+				if isMobile.Peek() || (!desktopExpanded.Peek() && s.autoNarrow.Peek() && !paneDocked.Peek()) {
 					// Ensure Modal() captures the toggle button so focus returns to it on close.
 					toggleBtn.Focus()
 				}

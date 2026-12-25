@@ -165,6 +165,24 @@ func TestSidebarInsetSection8AuditHeadless(t *testing.T) {
 		settingsR := requireFind(t, tt2, tr("nav.settings"))
 		t1Must(t, toggleR.Y < 40, "toggle button should stay pinned at top, got Y=%.1f", toggleR.Y)
 		t1Must(t, settingsR.Y+settingsR.H <= 320, "footer settings button should stay pinned within bottom of 320px window, got bottom=%.1f", settingsR.Y+settingsR.H)
+
+		// Verify native MinWidth allows shrinking to 390px phone breakpoint, and rapid async saves preserve final state.
+		opts := s2.shellOptions("InferYard Studio")
+		t1Must(t, opts.MinWidth > 0 && opts.MinWidth <= 390, "shell MinWidth=%d must allow reaching 390px phone breakpoint", opts.MinWidth)
+		s2.updateWindow = func(f func()) { f() }
+		s2.shell.SetLeftExpanded(false)
+		s2.shell.SetLeftExpanded(true)
+		for deadline := time.Now().Add(3 * time.Second); ; {
+			s2.sidebarSaveMu.Lock()
+			done := !s2.sidebarSaveRunning && !s2.sidebarSaveDirty
+			s2.sidebarSaveMu.Unlock()
+			if done {
+				break
+			}
+			t1Must(t, time.Now().Before(deadline), "timed out waiting for ordered sidebar prefs save")
+			time.Sleep(time.Millisecond)
+		}
+		t1Must(t, !svc.SidebarPrefs().Collapsed, "rapid fold-then-expand must persist collapsed=false")
 	})
 
 	t.Run("visual_audit_snapshots", func(t *testing.T) {
