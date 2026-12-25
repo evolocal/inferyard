@@ -70,7 +70,8 @@ func (d *DeclarativeDriver) Capabilities() engine.Capabilities {
 	c := d.spec.Capabilities
 	return engine.Capabilities{
 		DirectoryModel: c.DirectoryModel, RequiresRuntimeConfig: c.RequiresRuntimeConfig, SupportsDataDir: c.SupportsDataDir,
-		SupportsLiveQueue: c.SupportsLiveQueue, SupportsContextSpeed: c.SupportsContextSpeed, UsesLocalContextSpeed: c.UsesLocalContextSpeed,
+		SupportsLiveQueue: c.SupportsLiveQueue, SupportsAgentBench: c.SupportsAgentBench,
+		SupportsNativeResponsesAPI: c.SupportsNativeResponsesAPI, ReportsCachedTokens: c.ReportsCachedTokens,
 		SupportsExtraArgs: c.SupportsExtraArgs, SupportsFormalExtraArgs: c.SupportsFormalExtraArgs, SupportsFormalBenchmark: c.SupportsFormalBenchmark,
 		SupportsParamTuning: c.SupportsParamTuning, SupportsContextTuning: c.SupportsContextTuning, SupportsServiceReuse: c.SupportsServiceReuse,
 		OfflineHubEnv: c.OfflineHubEnv,
@@ -87,9 +88,10 @@ func (d *DeclarativeDriver) Protocol() engine.ProtocolSpec {
 		},
 		Queue: engine.QueueMetricsSpec{
 			PrometheusPath: p.Queue.PrometheusPath, StatusFallback: p.Queue.StatusFallback,
-			MetricPrefixes: slices.Clone(p.Queue.MetricPrefixes), LoadedGaugeName: p.Queue.LoadedGaugeName, UsesJSONStatus: p.Queue.UsesJSONStatus,
+			MetricPrefixes: slices.Clone(p.Queue.MetricPrefixes), RequiredMetrics: slices.Clone(p.Queue.RequiredMetrics),
+			OptionalMetrics: slices.Clone(p.Queue.OptionalMetrics), LoadedGaugeName: p.Queue.LoadedGaugeName, UsesJSONStatus: p.Queue.UsesJSONStatus,
 		},
-		Reasoning: engine.ReasoningStyle(p.Reasoning), ServeBinaryHint: p.ServeBinaryHint,
+		Reasoning: engine.ReasoningStyle(p.Reasoning), TimingContract: p.TimingContract, ServeBinaryHint: p.ServeBinaryHint,
 	}
 }
 

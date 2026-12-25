@@ -20,8 +20,8 @@
   "capabilities": {
     "directory_model": true,
     "supports_live_queue": true,
-    "supports_context_speed": true,
-    "uses_local_context_speed": true,
+    "supports_agent_bench": true,
+    "reports_cached_tokens": true,
     "supports_extra_args": true,
     "supports_formal_extra_args": true,
     "supports_formal_benchmark": true,
@@ -44,6 +44,10 @@
       "prometheus_path": "/metrics",
       "metric_prefixes": [
         "sglang:"
+      ],
+      "required_metrics": [
+        "sglang:num_running_reqs",
+        "sglang:num_queue_reqs"
       ]
     },
     "reasoning": "chat_template_thinking",

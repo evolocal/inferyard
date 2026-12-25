@@ -16,7 +16,9 @@ var (
 	// commandsUsingExtensions lists commands that consume engine, bundle, or tuner registries.
 	// Metadata/help/version/schema/_internal commands intentionally never touch disk for extensions.
 	commandsUsingExtensions = map[string]bool{
+		"agent-bench":     true,
 		"bundles":         true,
+		"community":       true,
 		"compare":         true,
 		"compare-engines": true,
 		"compare-plan":    true,
@@ -24,13 +26,17 @@ var (
 		"doctor":          true,
 		"engine":          true,
 		"matrix":          true,
+		"mcp":             true,
 		"plan":            true,
 		"probe":           true,
+		"progress":        true,
+		"report":          true,
 		"resume":          true,
 		"run":             true,
 		"serve":           true,
 		"service":         true,
 		"tune":            true,
+		"verify":          true,
 	}
 )
 

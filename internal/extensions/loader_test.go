@@ -199,3 +199,183 @@ func TestLoaderWithRealExamplesAndDiagnostics(t *testing.T) {
 		t.Fatalf("expected planned arms from tuner_py, got %+v", plan)
 	}
 }
+
+func TestEngineSpecQueueMetricsAndTimingContract(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("examples", "sglang.engine.json"))
+	if err != nil {
+		t.Fatalf("read sglang example: %v", err)
+	}
+	spec, err := ParseEngineSpec(raw)
+	if err != nil {
+		t.Fatalf("ParseEngineSpec(sglang): %v", err)
+	}
+	drv, err := NewDeclarativeDriver(spec)
+	if err != nil {
+		t.Fatalf("NewDeclarativeDriver(sglang): %v", err)
+	}
+	proto := drv.Protocol()
+	wantReq := []string{"sglang:num_running_reqs", "sglang:num_queue_reqs"}
+	if !slices.Equal(proto.Queue.RequiredMetrics, wantReq) {
+		t.Fatalf("RequiredMetrics = %v, want %v", proto.Queue.RequiredMetrics, wantReq)
+	}
+
+	valid := `{
+		"schema_version": 1,
+		"id": "custom-rt",
+		"display_name": "Custom RT",
+		"launch_args": ["--model", "{model_path}"],
+		"protocol": {
+			"version_path": "/props",
+			"timing_contract": "llama_cpp.server.timings.v1",
+			"queue": {
+				"prometheus_path": "/v1/metrics",
+				"required_metrics": ["custom:running", "custom:queued"],
+				"optional_metrics": ["custom:swapped"]
+			}
+		}
+	}`
+	spec2, err := ParseEngineSpec([]byte(valid))
+	if err != nil {
+		t.Fatalf("ParseEngineSpec(valid): %v", err)
+	}
+	drv2, err := NewDeclarativeDriver(spec2)
+	if err != nil {
+		t.Fatalf("NewDeclarativeDriver(valid): %v", err)
+	}
+	p2 := drv2.Protocol()
+	if p2.TimingContract != "llama_cpp.server.timings.v1" || p2.Queue.PrometheusPath != "/v1/metrics" ||
+		!slices.Equal(p2.Queue.RequiredMetrics, []string{"custom:running", "custom:queued"}) ||
+		!slices.Equal(p2.Queue.OptionalMetrics, []string{"custom:swapped"}) {
+		t.Fatalf("unexpected Protocol: %+v", p2)
+	}
+
+	badMetric := strings.Replace(valid, `"custom:running"`, `"bad metric!"`, 1)
+	if _, err := ParseEngineSpec([]byte(badMetric)); err == nil {
+		t.Fatal("expected ParseEngineSpec to reject invalid Prometheus metric name")
+	}
+}
+
+// TestLiveMetalJudgeProxyAndAdaptiveTuner runs only when INFERYARD_LIVE_METAL_URL points to
+// a live OpenAI-compatible Metal llama-server serving EvoLocal/inferyard-tiny-qwen3-GGUF.
+func TestLiveMetalJudgeProxyAndAdaptiveTuner(t *testing.T) {
+	upstream := strings.TrimSpace(os.Getenv("INFERYARD_LIVE_METAL_URL"))
+	if upstream == "" {
+		t.Skip("set INFERYARD_LIVE_METAL_URL to run live Apple Metal JudgeProxy + Tuner E2E")
+	}
+	modelID := strings.TrimSpace(os.Getenv("INFERYARD_LIVE_METAL_MODEL"))
+	if modelID == "" {
+		modelID = "Inferyard Tiny Qwen3"
+	}
+	t.Cleanup(func() { ApplyToCore(nil) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// 1. Live JudgeProxy bound to real Apple Metal llama-server + real Python eval extension.
+	extDir := t.TempDir()
+	evalDir := filepath.Join(extDir, "evals", "live_judge")
+	if err := os.MkdirAll(evalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const pyJudgeEval = `import json, sys, urllib.error, urllib.request
+def post(url, body, headers):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status, json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+def get(url, headers):
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    m, p, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
+    if m == "manifest":
+        res = {"id": "ext:live-metal-judge", "version": "1.0.0", "display_name": "Live Metal Judge", "needs_judge": True}
+    elif m == "list_cases":
+        res = {"cases": [{"case_id": "metal-1", "prompt": "Say hello"}]}
+    elif m == "score_case":
+        judge = p["judge"]
+        base, jtok, jmod = judge["base_url"].rstrip("/"), judge["token"], judge["model"]
+        root = base[:-3] if base.endswith("/v1") else base
+        jurl = root + "/v1/chat/completions"
+        unauth_code, _ = post(jurl, {"model": jmod, "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4}, {"Content-Type": "application/json"})
+        ssrf_code, _ = get(root + "/props", {"Authorization": "Bearer " + jtok})
+        ok_code, data = post(jurl, {"model": jmod, "messages": [{"role": "user", "content": "Reply OK"}], "max_tokens": 8, "temperature": 0}, {"Content-Type": "application/json", "Authorization": "Bearer " + jtok})
+        content = ""
+        if isinstance(data, dict) and data.get("choices"):
+            msg_obj = data["choices"][0].get("message") or {}
+            content = (msg_obj.get("content") or msg_obj.get("reasoning_content") or "").strip()
+        passed = (unauth_code == 401 and ssrf_code == 404 and ok_code == 200 and len(content) > 0)
+        res = {"passed": passed, "score": 1.0 if passed else 0.0, "reason": f"unauth={unauth_code} ssrf={ssrf_code} ok={ok_code} len={len(content)}"}
+    else:
+        res = {}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}) + "\n")
+    sys.stdout.flush()
+`
+	if err := os.WriteFile(filepath.Join(evalDir, "eval_judge.py"), []byte(pyJudgeEval), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	evalManifest := `{"schema_version":1,"id":"ext:live-metal-judge","version":"1.0.0","display_name":"Live Metal Judge","needs_judge":true,"command":"python3","args":["eval_judge.py"]}`
+	if err := os.WriteFile(filepath.Join(evalDir, "extension.json"), []byte(evalManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	copyFileForTest(t, filepath.Join("examples", "tuner_py", "extension.json"), filepath.Join(extDir, "tuners", "demo", "extension.json"))
+	copyFileForTest(t, filepath.Join("examples", "tuner_py", "tuner.py"), filepath.Join(extDir, "tuners", "demo", "tuner.py"))
+
+	if _, err := Reload(extDir); err != nil {
+		t.Fatalf("Reload(extDir): %v", err)
+	}
+	evalExt, ok := LookupEval("ext:live-metal-judge")
+	if !ok {
+		t.Fatal("LookupEval(ext:live-metal-judge) failed")
+	}
+	sess, err := evalExt.OpenSession(ctx, &JudgeProxyConfig{UpstreamURL: upstream, Model: modelID})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+	scored, err := sess.ScoreCase(ctx, EvalScoreRequest{CaseID: "metal-1", Prompt: "Say hello", Answer: "hello"})
+	if err != nil {
+		t.Fatalf("ScoreCase(live metal judge): %v", err)
+	}
+	if !scored.Passed {
+		t.Fatalf("live metal judge checks failed: %+v", scored)
+	}
+	t.Logf("LIVE METAL JUDGE PROXY PASSED: %s", scored.Reason)
+
+	// 2. Live Python adaptive tuner RunCLITune closed loop.
+	var probeCount int
+	res, err := tuning.RunCLITune(ctx, tuning.CLITuneRequest{
+		Family:      "sglang",
+		ModelPath:   "/models/inferyard-tiny-qwen3",
+		ServedModel: modelID,
+		ContextSize: 2048,
+		Backend:     "metal",
+		System:      "Darwin",
+		Options:     tuning.AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"},
+		ProbeFn: func(_ context.Context, _ tuning.CLITuneRequest, armName string, armArgs map[string]any, _ int) (tuning.CLITuneProbeResult, error) {
+			probeCount++
+			tps := 800.0 + float64(probeCount)*45.0
+			if armName == "baseline" {
+				tps = 760.0
+			}
+			return tuning.CLITuneProbeResult{DecodeTokS: tps, PeakMemoryMiB: 120}, nil
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("RunCLITune(live python adaptive tuner): %v", err)
+	}
+	if res.Outcome != "tuned" || probeCount < 2 {
+		t.Fatalf("unexpected RunCLITune result: outcome=%q probes=%d res=%+v", res.Outcome, probeCount, res)
+	}
+	t.Logf("LIVE PYTHON ADAPTIVE TUNER PASSED: outcome=%s probes=%d overlay=%v", res.Outcome, probeCount, res.Overlay.Args)
+}

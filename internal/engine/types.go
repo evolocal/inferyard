@@ -90,6 +90,8 @@ type QueueMetricsSpec struct {
 	PrometheusPath  string   // e.g. "/metrics" or "/metrics/prometheus"
 	StatusFallback  string   // e.g. "/status" or "/api/status"
 	MetricPrefixes  []string // e.g. ["llamacpp:"], ["vllm:"], ["strata:"]
+	RequiredMetrics []string // optional explicit Prometheus idle gauges for external engines
+	OptionalMetrics []string // optional secondary Prometheus gauges for external engines
 	LoadedGaugeName string   // e.g. "strata:model_loaded"
 	UsesJSONStatus  bool
 }

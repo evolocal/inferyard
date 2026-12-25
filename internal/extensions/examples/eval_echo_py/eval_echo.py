@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Zero-dependency InferYard eval extension speaking NDJSON JSON-RPC 2.0 over stdio."""
 
 import json
@@ -279,7 +278,7 @@ def main() -> int:
             write_response({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"parse error: {exc}"}})
         except RPCError as exc:
             write_response({"jsonrpc": "2.0", "id": req_id, "error": {"code": exc.code, "message": exc.message}})
-        except Exception as exc:
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
             write_response({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"internal error: {exc}"}})
     return 0
 

@@ -533,7 +533,12 @@ func (a *LocalEngineAdapter) discoverStandard(ctx context.Context, cfg map[strin
 	eng, _ := asMap(cfg["engine"])
 	family, served := stringVal(eng["family"]), stringVal(eng["served_model"])
 	verPath := localVersionPath(family)
-	recs := a.inspectParallel(ctx, []string{"/v1/models", verPath, "/metrics"}, deadline)
+	proto, _ := engine.ProtocolOf(family)
+	promPath := proto.Queue.PrometheusPath
+	if promPath == "" {
+		promPath = "/metrics"
+	}
+	recs := a.inspectParallel(ctx, []string{"/v1/models", verPath, promPath}, deadline)
 	modelsBody, err := recordLocalBody("/v1/models", recs[0], matrix)
 	if err != nil {
 		return nil, err
@@ -549,7 +554,7 @@ func (a *LocalEngineAdapter) discoverStandard(ctx context.Context, cfg map[strin
 	if err != nil {
 		return nil, err
 	}
-	if _, err := recordLocalBody("/metrics", recs[2], matrix); err != nil {
+	if _, err := recordLocalBody(promPath, recs[2], matrix); err != nil {
 		return nil, err
 	}
 	return props, nil

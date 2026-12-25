@@ -24,6 +24,7 @@ var (
 	engineSpecAllowedReasoning    = map[string]bool{"none": true, "chat_template_thinking": true, "reasoning_effort": true}
 	engineSpecAllowedPlaceholders = map[string]bool{"{model_path}": true, "{served_model}": true, "{context_size}": true, "{host}": true, "{port}": true, "{runtime_config}": true, "{working_dir}": true}
 	engineSpecEnvKeyPattern       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	engineSpecPromMetricPattern   = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
 )
 
 // EngineSpec defines a declarative local inference engine driver specification.
@@ -53,19 +54,20 @@ type EngineSpec struct {
 }
 
 type EngineSpecCapabilities struct {
-	DirectoryModel          bool `json:"directory_model,omitempty"`
-	RequiresRuntimeConfig   bool `json:"requires_runtime_config,omitempty"`
-	SupportsDataDir         bool `json:"supports_data_dir,omitempty"`
-	SupportsLiveQueue       bool `json:"supports_live_queue,omitempty"`
-	SupportsContextSpeed    bool `json:"supports_context_speed,omitempty"`
-	UsesLocalContextSpeed   bool `json:"uses_local_context_speed,omitempty"`
-	SupportsExtraArgs       bool `json:"supports_extra_args,omitempty"`
-	SupportsFormalExtraArgs bool `json:"supports_formal_extra_args,omitempty"`
-	SupportsFormalBenchmark bool `json:"supports_formal_benchmark,omitempty"`
-	SupportsParamTuning     bool `json:"supports_param_tuning,omitempty"`
-	SupportsContextTuning   bool `json:"supports_context_tuning,omitempty"`
-	SupportsServiceReuse    bool `json:"supports_service_reuse,omitempty"`
-	OfflineHubEnv           bool `json:"offline_hub_env,omitempty"`
+	DirectoryModel             bool `json:"directory_model,omitempty"`
+	RequiresRuntimeConfig      bool `json:"requires_runtime_config,omitempty"`
+	SupportsDataDir            bool `json:"supports_data_dir,omitempty"`
+	SupportsLiveQueue          bool `json:"supports_live_queue,omitempty"`
+	SupportsAgentBench         bool `json:"supports_agent_bench,omitempty"`
+	SupportsNativeResponsesAPI bool `json:"supports_native_responses_api,omitempty"`
+	ReportsCachedTokens        bool `json:"reports_cached_tokens,omitempty"`
+	SupportsExtraArgs          bool `json:"supports_extra_args,omitempty"`
+	SupportsFormalExtraArgs    bool `json:"supports_formal_extra_args,omitempty"`
+	SupportsFormalBenchmark    bool `json:"supports_formal_benchmark,omitempty"`
+	SupportsParamTuning        bool `json:"supports_param_tuning,omitempty"`
+	SupportsContextTuning      bool `json:"supports_context_tuning,omitempty"`
+	SupportsServiceReuse       bool `json:"supports_service_reuse,omitempty"`
+	OfflineHubEnv              bool `json:"offline_hub_env,omitempty"`
 }
 
 type EngineSpecProtocol struct {
@@ -75,6 +77,7 @@ type EngineSpecProtocol struct {
 	VersionPath      string           `json:"version_path,omitempty"`
 	Queue            EngineSpecQueue  `json:"queue"`
 	Reasoning        string           `json:"reasoning,omitempty"`
+	TimingContract   string           `json:"timing_contract,omitempty"`
 	ServeBinaryHint  string           `json:"serve_binary_hint,omitempty"`
 }
 
@@ -90,6 +93,8 @@ type EngineSpecQueue struct {
 	PrometheusPath  string   `json:"prometheus_path,omitempty"`
 	StatusFallback  string   `json:"status_fallback,omitempty"`
 	MetricPrefixes  []string `json:"metric_prefixes,omitempty"`
+	RequiredMetrics []string `json:"required_metrics,omitempty"`
+	OptionalMetrics []string `json:"optional_metrics,omitempty"`
 	LoadedGaugeName string   `json:"loaded_gauge_name,omitempty"`
 	UsesJSONStatus  bool     `json:"uses_json_status,omitempty"`
 }
@@ -187,6 +192,11 @@ func (s *EngineSpec) Validate() error {
 	}
 	if s.Hardware.MinVRAMMiB < 0 || s.Protocol.Health.UnloadTimeoutMS < 0 {
 		return fmt.Errorf("engine spec: min_vram_mib and unload_timeout_ms must be >= 0")
+	}
+	for _, m := range append(slices.Clone(s.Protocol.Queue.RequiredMetrics), s.Protocol.Queue.OptionalMetrics...) {
+		if !engineSpecPromMetricPattern.MatchString(m) {
+			return fmt.Errorf("engine spec: invalid Prometheus metric name %q", m)
+		}
 	}
 	if len(s.LaunchArgs) == 0 {
 		return fmt.Errorf("engine spec: launch_args must be non-empty")

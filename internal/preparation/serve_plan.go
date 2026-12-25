@@ -661,6 +661,14 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 				backend = hw.DefaultBackend
 			}
 		}
+	case engine.SupportsFormat(family, engine.ModelFormatGGUF):
+		served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+		modelKind = "gguf"
+		if err == nil {
+			if hw, ok := engine.HardwareOf(family); ok && hw.DefaultBackend != "" {
+				backend = hw.DefaultBackend
+			}
+		}
 	case isDirectoryFamily(family):
 		if !fileio.IsDir(model) {
 			err = provisioning.NewPrepError("invalid_input", 2, nil)

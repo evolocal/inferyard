@@ -25,8 +25,8 @@ const testSGLangSpecJSON = `{
 	"capabilities": {
 		"directory_model": true,
 		"supports_live_queue": true,
-		"supports_context_speed": true,
-		"uses_local_context_speed": true,
+		"supports_agent_bench": true,
+		"reports_cached_tokens": true,
 		"supports_extra_args": true,
 		"supports_formal_extra_args": true,
 		"supports_formal_benchmark": true,
@@ -149,7 +149,7 @@ func TestEngineSpecParseAndDeclarativeDriverFullSGLang(t *testing.T) {
 		t.Fatalf("unexpected Platforms: %+v", meta.Platforms)
 	}
 	caps := drv.Capabilities()
-	if !caps.DirectoryModel || !caps.SupportsFormalBenchmark || !caps.OfflineHubEnv || !caps.UsesLocalContextSpeed {
+	if !caps.DirectoryModel || !caps.SupportsFormalBenchmark || !caps.OfflineHubEnv || !caps.SupportsAgentBench || !caps.ReportsCachedTokens {
 		t.Fatalf("unexpected Capabilities: %+v", caps)
 	}
 	proto := drv.Protocol()

@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engine"
 )
 
 const (
@@ -567,7 +568,7 @@ func observationEvidence(trial *TrialEvidence, config map[string]any) (map[strin
 	}
 	for k, raw := range eps {
 		ep, ok := asMap(raw)
-		if (isLocal && !slices.Contains(localEndpoints, k)) || !ok || (ep["available"] != nil && ep["available"] != true) || (ep["status_code"] != nil && !isNonNeg(ep["status_code"])) {
+		if (isLocal && !isAllowedLocalEndpoint(family, k)) || !ok || (ep["available"] != nil && ep["available"] != true) || (ep["status_code"] != nil && !isNonNeg(ep["status_code"])) {
 			return nil, NewEvidenceError("engine_observation_invalid")
 		}
 		if ep["available"] == true {
@@ -579,6 +580,23 @@ func observationEvidence(trial *TrialEvidence, config map[string]any) (map[strin
 		}
 	}
 	return val, nil
+}
+
+func isAllowedLocalEndpoint(family, ep string) bool {
+	if slices.Contains(localEndpoints, ep) {
+		return true
+	}
+	if proto, ok := engine.ProtocolOf(family); ok {
+		for _, declared := range []string{
+			proto.VersionPath, proto.Health.Path, proto.Health.StatusEndpoint,
+			proto.Queue.PrometheusPath, proto.Queue.StatusFallback,
+		} {
+			if declared != "" && declared == ep {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func verifyNative(trial *TrialEvidence, config map[string]any, events []map[string]any) error {

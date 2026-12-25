@@ -164,7 +164,7 @@ func probePythonVenv(venvDir, preferred, system string, seen map[dedupeKey]bool,
 	if len(sites) == 0 {
 		return
 	}
-	for _, family := range pythonPackageFamilies {
+	for _, family := range engine.IDsByStrategy(engine.UpdateStrategyManagedVenv) {
 		hasPkg := false
 		for _, site := range sites {
 			if hasPackageInSite(site, family) {
@@ -362,7 +362,7 @@ func omlxScriptVenv(p, resolved string) (venvTarget, bool) {
 
 func collectWhichVenvTargets(ctx context.Context, env detectEnv) []venvTarget {
 	var targets []venvTarget
-	for _, fam := range pythonPackageFamilies {
+	for _, fam := range engine.IDsByStrategy(engine.UpdateStrategyManagedVenv) {
 		if ctxCancelled(ctx) {
 			return nil
 		}

@@ -37,9 +37,13 @@ var (
 		b, okB := asInt64(rv.Index(1).Interface())
 		return okA && okB && a >= 1 && b >= 1
 	}
+	isRegisteredFamily = func(v any) bool {
+		s, ok := v.(string)
+		return ok && engine.Has(s)
+	}
 	installationRules = fMap{
 		"schema_version": reqF(intIn(SchemaVersion)), "definition": reqF(strIn(LocalInstallationDefinition)),
-		"family": reqF(strIn(localDescFamilies...)), "executable": reqStr, "working_directory": reqStr,
+		"family": reqF(isRegisteredFamily), "executable": reqStr, "working_directory": reqStr,
 		"runtime_roots": optF(sliceOf(isNonEmpty, false)), "environment": reqF(isEnvNameMap),
 		"data_dir": optF(isNonEmpty), "worker_environment": optF(isEnvNameMap), "version": optF(isNonEmpty),
 	}
