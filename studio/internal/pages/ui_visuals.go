@@ -114,6 +114,8 @@ var (
 	svgBrandModelScope  = brandSVG("modelscope-color.svg")
 	svgBrandDima        = brandSVG("dima-color.svg")
 	svgBrandCodex       = brandSVG("codex-color.svg")
+	svgBrandPi          = brandSVG("pi-color.svg")
+	svgBrandDSH         = brandSVG("dsh-color.svg")
 )
 
 func magpieBrandIcon() *ui.SVG { return svgBrandMagpie.get() }
@@ -295,6 +297,10 @@ func resolveClientBrandIcon(clientID string) (*ui.SVG, bool) {
 		return svgBrandDima.get(), false
 	case "codex":
 		return svgBrandCodex.get(), false
+	case "pi":
+		return svgBrandPi.get(), false
+	case "dsh":
+		return svgBrandDSH.get(), false
 	default:
 		return nil, false
 	}
@@ -309,6 +315,10 @@ func resolveAgentBrandIcon(agentID string) (*ui.SVG, bool) {
 		return svgBrandDima.get(), false
 	case "codex":
 		return svgBrandCodex.get(), false
+	case "pi":
+		return svgBrandPi.get(), false
+	case "dsh":
+		return svgBrandDSH.get(), false
 	default:
 		return nil, false
 	}
