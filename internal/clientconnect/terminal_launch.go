@@ -60,8 +60,15 @@ func defaultTerminalLaunchDeps() terminalLaunchDeps {
 		lookPath:    exec.LookPath,
 		now:         time.Now,
 		environ:     os.Environ,
-		runCmd:      func(n string, a, e []string, d string) error { return makeExecCmd(n, a, e, d).Run() },
-		startCmd:    func(n string, a, e []string, d string) error { return makeExecCmd(n, a, e, d).Start() },
+		runCmd: func(n string, a, e []string, d string) error { return makeExecCmd(n, a, e, d).Run() },
+		startCmd: func(n string, a, e []string, d string) error {
+			cmd := makeExecCmd(n, a, e, d)
+			if err := cmd.Start(); err != nil {
+				return err
+			}
+			go func() { _ = cmd.Wait() }()
+			return nil
+		},
 	}
 }
 

@@ -43,8 +43,25 @@ func (c *DeclarativeConnector) Restore(_ context.Context, _ GatewayInfo) (Restor
 	}
 
 	if mode == "file_template" {
-		err := removeFn(cfgPath)
+		existing, err := readFn(cfgPath)
 		if err != nil {
+			if os.IsNotExist(err) {
+				return RestoreResult{
+					ConfigPath: cfgPath,
+					Removed:    false,
+					Message:    fmt.Sprintf("%s configuration is already absent at %s", c.spec.DisplayName, cfgPath),
+				}, nil
+			}
+			return RestoreResult{}, fmt.Errorf("clientconnect: read %s config %q: %w", c.spec.ID, cfgPath, err)
+		}
+		if !c.matchesFileTemplateOwnership(string(existing), cfgPath) {
+			return RestoreResult{
+				ConfigPath: cfgPath,
+				Removed:    false,
+				Message:    fmt.Sprintf("%s file at %s is not managed by InferYard; left untouched", c.spec.DisplayName, cfgPath),
+			}, nil
+		}
+		if err := removeFn(cfgPath); err != nil {
 			if os.IsNotExist(err) {
 				return RestoreResult{
 					ConfigPath: cfgPath,
@@ -115,6 +132,25 @@ func (c *DeclarativeConnector) Restore(_ context.Context, _ GatewayInfo) (Restor
 		Removed:    true,
 		Message:    fmt.Sprintf("Removed InferYard entry from %s configuration at %s", c.spec.DisplayName, cfgPath),
 	}, nil
+}
+
+func (c *DeclarativeConnector) matchesFileTemplateOwnership(text, cfgPath string) bool {
+	vars := buildTemplateVars(GatewayInfo{}, cfgPath)
+	subs := c.spec.Detect.ConfiguredSubstrings
+	if len(subs) == 0 {
+		pid := strings.TrimSpace(c.spec.ConfigWrite.ProviderID)
+		if pid == "" {
+			pid = "inferyard"
+		}
+		subs = []string{pid}
+	}
+	for _, sub := range subs {
+		needle := renderTemplate(sub, vars, false)
+		if needle != "" && !strings.Contains(text, needle) {
+			return false
+		}
+	}
+	return true
 }
 
 func restoreJSONMerge(existing []byte, jsonPath []string) ([]byte, bool, bool, error) {

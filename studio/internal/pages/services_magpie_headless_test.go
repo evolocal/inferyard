@@ -239,6 +239,15 @@ func TestMagpieMissingAndNoModelHeadless(t *testing.T) {
 	requireNoTexts(t, f.tt, tr("services.clients.advanced"), tr("services.magpie.action.connect"))
 }
 
+func TestMagpieFirstClickWaitsForOneCheckHeadless(t *testing.T) {
+	f := newClientsFixture(t)
+	f.s.openServiceUsageDrawer("http://127.0.0.1:8080", "Qwen3-8B-Q4.gguf", "llama.cpp · Metal")
+	settleFrames(f.tt)
+	click(t, f.tt, tr("services.clients.connect"))
+	f.drain(t, "first click triggers single client check and switches to clients tab")
+	t1Must(t, f.calls.Load() == 1 && f.s.selected == "services" && f.s.servicesTab == servicesTabClients, "calls=%d selected=%q tab=%d", f.calls.Load(), f.s.selected, f.s.servicesTab)
+}
+
 func TestMagpieDrawerEntryHeadless(t *testing.T) {
 	f := newClientsFixture(t)
 	f.focus(t, "initial check")

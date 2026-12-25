@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -190,4 +192,46 @@ func TestDefaultExecClientPropagatesExitCodeAndSignalInterrupt(t *testing.T) {
 		Args:   []string{"-c", "kill -INT $$"},
 	}, nil, strings.NewReader(""), &outBuf, &errBuf)
 	want(t, runErr == nil && code == exitInterrupted, "signaled child: code=%d err=%v", code, runErr)
+}
+
+func TestLaunchEphemeralBridgePreservesPersistentCodexConfig(t *testing.T) {
+	home := setTempHome(t)
+	binDir := t.TempDir()
+	stageFakeClientBinary(t, binDir, "codex")
+	t.Setenv("PATH", binDir)
+
+	studioGW := newMockStudioGateway(t, []string{"qwen3-8b"}, "current")
+	want(t, runLaunchWithDeps(context.Background(), []string{"codex", "--config", "--gateway", studioGW.URL}, launchDeps{stdout: io.Discard, stderr: io.Discard}) == exitOK, "seed persistent codex config")
+	cfgPath := filepath.Join(home, ".codex", "config.toml")
+	before, err := os.ReadFile(cfgPath)
+	noErr(t, err)
+
+	upstream := newMockChatOnlyServer(t, "qwen3-8b")
+	var gotPlan clientconnect.LaunchPlan
+	code := runLaunchWithDeps(context.Background(), []string{"codex", "--yes"}, launchDeps{
+		stdout: io.Discard, stderr: io.Discard,
+		probeGateway: func(context.Context, string) (clientconnect.GatewayInfo, error) {
+			return clientconnect.GatewayInfo{}, errors.New("offline")
+		},
+		discoverServices: func(context.Context) (*platforms.ServiceDiscoveryExecution, error) {
+			return &platforms.ServiceDiscoveryExecution{
+				Status: "discovered", Completeness: "complete",
+				Result: &platforms.ServiceDiscovery{
+					Status: "discovered",
+					Services: []platforms.DiscoveredService{{
+						PID: 12345, ProcessName: "llama-server", ProcessStartTicks: 99,
+						Endpoints: []platforms.DiscoveredEndpoint{{URL: upstream.URL, Models: []string{"qwen3-8b"}}},
+					}},
+				},
+			}, nil
+		},
+		execClient: func(_ context.Context, plan clientconnect.LaunchPlan, _ []string, _ io.Reader, _, _ io.Writer) (int, error) {
+			gotPlan = plan
+			return exitOK, nil
+		},
+	})
+	want(t, code == exitOK && strings.Contains(strings.Join(gotPlan.Args, " "), "model_providers.inferyard.base_url="), "ephemeral codex args missing override: code=%d args=%v", code, gotPlan.Args)
+	after, err := os.ReadFile(cfgPath)
+	noErr(t, err)
+	want(t, string(after) == string(before), "ephemeral bridge overwrote persistent codex config:\nbefore:\n%s\nafter:\n%s", before, after)
 }

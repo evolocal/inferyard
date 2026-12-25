@@ -423,3 +423,32 @@ func TestPrepareLaunchAllBuiltins(t *testing.T) {
 		t.Fatal("expected PrepareLaunch error when binary is missing")
 	}
 }
+
+func TestRestoreFileTemplatePreservesUnmanagedUserFile(t *testing.T) {
+	home := t.TempDir()
+	spec := ClientSpec{
+		SchemaVersion: ClientSpecSchemaVersion,
+		ID:            "acme",
+		DisplayName:   "Acme",
+		WireAPI:       WireAPIChatCompletions,
+		Detect:        ClientDetectSpec{Binary: "acme", ConfiguredSubstrings: []string{"inferyard"}},
+		ConfigWrite:   ClientWriteSpec{Mode: "file_template", Path: "~/acme.json", Template: `{"provider":"inferyard"}`},
+	}
+	conn, err := newDeclarativeConnectorWithDeps(&spec, false, testDeclarativeDeps(home, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(home, "acme.json")
+	const orig = `{"provider":"local","theme":"dark"}`
+	if err := os.WriteFile(cfgPath, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Restore(context.Background(), conn, GatewayInfo{})
+	if err != nil || res.Removed {
+		t.Fatalf("Restore on unmanaged file = %+v, err=%v; want Removed=false", res, err)
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil || string(raw) != orig {
+		t.Fatalf("unmanaged user file altered/deleted: raw=%q err=%v", string(raw), err)
+	}
+}

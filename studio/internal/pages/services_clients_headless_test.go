@@ -213,7 +213,7 @@ func (f *clientsFixture) focus(t *testing.T, desc string) {
 	f.drain(t, desc)
 }
 
-func TestClientsPageNavigationLaunchModelPickerAndDetailDrawerHeadless(t *testing.T) {
+func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
 	f := newClientsFixture(t)
 	f.magpie.ProviderConfigured = false

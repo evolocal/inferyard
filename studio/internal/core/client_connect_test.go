@@ -581,4 +581,16 @@ func TestServiceApplyWithModelRestoreAndLaunchClient(t *testing.T) {
 	if _, apiErr := svc.LaunchClient(t.Context(), "magpie", clientconnect.LaunchOptions{}); apiErr == nil || apiErr.Code != "client_launch_failed" || !strings.Contains(apiErr.Message, "Magpie") {
 		t.Fatalf("expected actionable Magpie not installed error, got %+v", apiErr)
 	}
+
+	// Legacy v1 RPC/custom connectors omitting CanConfigure derive it from PrimaryAction.Kind.
+	legacy := normalizeClientStatus(stubClientConnector{
+		meta: clientconnect.ClientMeta{ID: "legacy-rpc", DisplayName: "Legacy RPC", WireAPI: clientconnect.WireAPIChatCompletions},
+	}, clientconnect.ClientStatus{
+		Installed:     true,
+		Phase:         clientconnect.PhaseNeedsConnect,
+		PrimaryAction: clientconnect.ConnectAction{Kind: clientconnect.ActionWriteConfig},
+	})
+	if !legacy.CanConfigure {
+		t.Fatalf("expected CanConfigure=true derived from ActionWriteConfig, got %+v", legacy)
+	}
 }

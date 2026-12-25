@@ -192,6 +192,12 @@ func (c *ClientExtension) Detect(ctx context.Context, gw clientconnect.GatewayIn
 	if strings.TrimSpace(st.DisplayName) == "" {
 		st.DisplayName = c.manifest.DisplayName
 	}
+	if !st.CanConfigure && st.PrimaryAction.Kind == clientconnect.ActionWriteConfig {
+		st.CanConfigure = true
+	}
+	if !st.CanLaunch && st.PrimaryAction.Kind == clientconnect.ActionLaunch && len(st.PrimaryAction.LaunchCommand) > 0 {
+		st.CanLaunch = true
+	}
 	return st
 }
 

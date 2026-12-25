@@ -252,6 +252,12 @@ func normalizeClientStatus(c clientconnect.Connector, st clientconnect.ClientSta
 	st.ClientID = cmp.Or(strings.TrimSpace(st.ClientID), meta.ID)
 	st.DisplayName = cmp.Or(strings.TrimSpace(st.DisplayName), meta.DisplayName)
 	st.Kind = cmp.Or(strings.TrimSpace(st.Kind), meta.Kind)
+	if !st.CanConfigure && st.PrimaryAction.Kind == clientconnect.ActionWriteConfig {
+		st.CanConfigure = true
+	}
+	if !st.CanLaunch && st.PrimaryAction.Kind == clientconnect.ActionLaunch && len(st.PrimaryAction.LaunchCommand) > 0 {
+		st.CanLaunch = true
+	}
 	return st
 }
 

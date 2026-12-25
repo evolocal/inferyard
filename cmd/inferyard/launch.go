@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"inferyard/internal/clientconnect"
@@ -251,7 +252,13 @@ func runLaunchConnect(ctx context.Context, opts launchOptions, deps launchDeps) 
 		return runLaunchConfigure(ctx, opts, deps, conn, resolved, targetGW, selectedModel)
 	}
 
-	if connectorSupportsConfigWrite(conn) {
+	ephemeralCodex := resolved.ProxyToken != "" && meta.ID == "codex"
+	if !ephemeralCodex && connectorSupportsConfigWrite(conn) {
+		var restoreTempConfig func()
+		if resolved.ProxyToken != "" {
+			restoreTempConfig = snapshotClientConfigForRollback(conn, targetGW)
+			defer restoreTempConfig()
+		}
 		if _, err := conn.Apply(ctx, targetGW); err != nil {
 			if errors.Is(err, context.Canceled) {
 				return emitLaunchCancelled(deps, opts.JSON)
@@ -285,6 +292,10 @@ func runLaunchConnect(ctx context.Context, opts launchOptions, deps launchDeps) 
 			}
 		}
 		return emitLaunchErr(deps, opts.JSON, exitBlocked, reason, msg, map[string]any{"client_id": meta.ID})
+	}
+
+	if ephemeralCodex {
+		plan.Args = append(ephemeralCodexProviderArgs(resolved.Info.BaseURL), plan.Args...)
 	}
 
 	if resolved.ProxyToken != "" {
@@ -417,4 +428,37 @@ func connectorSupportsConfigWrite(conn clientconnect.Connector) bool {
 		return clientconnect.SupportsRestore(conn)
 	}
 	return true
+}
+
+func ephemeralCodexProviderArgs(baseURL string) []string {
+	return []string{
+		"-c", `model_providers.inferyard.name="InferYard"`,
+		"-c", "model_providers.inferyard.base_url=" + strconv.Quote(strings.TrimSpace(baseURL)),
+		"-c", `model_providers.inferyard.wire_api="responses"`,
+		"-c", `model_providers.inferyard.env_key="INFERYARD_API_KEY"`,
+	}
+}
+
+func snapshotClientConfigForRollback(conn clientconnect.Connector, gw clientconnect.GatewayInfo) func() {
+	cfgPath := strings.TrimSpace(conn.Detect(context.Background(), gw).ConfigPath)
+	if cfgPath == "" {
+		return func() {}
+	}
+	orig, err := os.ReadFile(cfgPath)
+	existed := err == nil
+	var perm os.FileMode = 0o600
+	if existed {
+		if info, sErr := os.Stat(cfgPath); sErr == nil {
+			perm = info.Mode().Perm()
+		}
+	} else if !os.IsNotExist(err) {
+		return func() {}
+	}
+	return func() {
+		if existed {
+			_ = os.WriteFile(cfgPath, orig, perm)
+			return
+		}
+		_ = os.Remove(cfgPath)
+	}
 }
