@@ -112,6 +112,8 @@ var (
 	svgBrandMeta        = brandSVG("meta-color.svg")
 	svgBrandHuggingFace = brandSVG("huggingface-color.svg")
 	svgBrandModelScope  = brandSVG("modelscope-color.svg")
+	svgBrandDima        = brandSVG("dima-color.svg")
+	svgBrandCodex       = brandSVG("codex-color.svg")
 )
 
 func magpieBrandIcon() *ui.SVG { return svgBrandMagpie.get() }
@@ -284,6 +286,37 @@ func brandIconBox(size, _ float32, render func()) {
 }
 func engineIconBox(name string, size, radius float32) {
 	brandIconBox(size, radius, func() { renderBrandEngineIcon(name, size*0.72, design.TokensOf().Color.FgPrimary) })
+}
+func resolveAgentBrandIcon(agentID string) (*ui.SVG, bool) {
+	switch strings.ToLower(strings.TrimSpace(agentID)) {
+	case "dima":
+		return svgBrandDima.get(), false
+	case "codex":
+		return svgBrandCodex.get(), false
+	default:
+		return nil, false
+	}
+}
+func renderAgentBrandIcon(agentID string, size float32, tint style.Color) {
+	svg, mono := resolveAgentBrandIcon(agentID)
+	renderBrandIconWithFallback(svg, mono, size, remixicon.Code, tint)
+}
+func agentBrandIconBox(agentID string, size, radius float32) {
+	brandIconBox(size, radius, func() { renderAgentBrandIcon(agentID, size*0.72, design.TokensOf().Color.FgPrimary) })
+}
+func agentDriverBadge(agentID, label string, kind design.StateKind) ui.Element {
+	c, t, scale, txtEl := ui.Current(), design.TokensOf(), design.StateScale(kind), ui.Element{}
+	pill := rowOf(t.Space.Rel.Atomic, func() {
+		renderAgentBrandIcon(agentID, 12, scale.Fg)
+		txtEl = ui.Text(label).Style(style.FontSize(func() float32 { return c.Theme().Rem(.86) }), style.FontWeight(style.Weight(500)),
+			tnumSingle, style.MinWidth(0), style.TextColor(func() style.Color { return design.StateScale(kind).Fg })).TruncateMiddle()
+	}, noShrink, maxFill, style.MinWidth(0), style.AlignSelf(style.Center), style.MinHeight(22), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Full),
+		style.Background(func() style.Color { return design.StateScale(kind).SubtleBg }), style.BorderWidth(1),
+		style.BorderColor(func() style.Color {
+			return pick(c != nil && c.Preferences().HighContrast, design.StateScale(kind).Border, style.Transparent)
+		})).Label(label)
+	tooltipOnParentIfTruncated(pill, txtEl, label, ui.Untrack(c.Theme).Rem(.86), 500)
+	return pill
 }
 func engineBadge(label, hint string, kind design.StateKind, weight int) ui.Element {
 	c, t, scale, txtEl := ui.Current(), design.TokensOf(), design.StateScale(kind), ui.Element{}

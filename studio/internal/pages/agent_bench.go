@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -365,6 +366,56 @@ func (s *viewState) agentDriverAvailable(id string) bool {
 	return false
 }
 
+func agentDriverSegmentedControl(name string, selected *string, options []design.NativeSelectOption[string]) ui.Element {
+	if len(options) == 0 {
+		return ui.Element{}
+	}
+	selSig := bindSignal(selected, true)
+	indexFor := func(val string) int {
+		return max(0, slices.IndexFunc(options, func(o design.NativeSelectOption[string]) bool { return o.Value == val }))
+	}
+	idx := indexFor(selSig.Peek())
+	idxSig := ui.NewSignal(idx)
+	watchChanges(selSig.Get, func(val, _ string) {
+		if next := indexFor(val); idxSig.Peek() != next {
+			idxSig.Set(next)
+		}
+	})
+	watchChanges(idxSig.Get, func(i, _ int) {
+		emitIf(i >= 0 && i < len(options) && !options[i].Disabled && selSig.Peek() != options[i].Value, func() { selSig.Set(options[i].Value) })
+	})
+	t := design.TokensOf()
+	var trackEl, activeEl ui.Element
+	_, _, itemRadius, segHeight, trackAttr := segmentedTrackMetrics()
+	stripHost := horizontalFadeStrip("seg-agent-"+name, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+		seg := ui.SegmentedBase(idxSig)
+		trackEl = seg.Group
+		seg.Group.Style(trackAttr).Label(name).Children(func() {
+			for i, o := range options {
+				segEl := seg.Segment()
+				guardElementPress(segEl)
+				numOpt := hasDigit(o.Label)
+				boldW := cachedMeasureTextWidth(o.Label, t.Type.Body, 600, numOpt)
+				minW := float32(math.Ceil(float64(boldW))) + 14 + t.Space.Rel.Atomic + t.Space.Inset.ControlX*2 + 2
+				segEl.Style(noShrink, centerXY, st.MinWidth(minW), st.MinHeight(segHeight),
+					st.Padding(0, t.Space.Inset.ControlX), st.Radius(itemRadius), st.FontWeight(500), st.TextColor(t.Color.FgSecondary), st.Checked(st.FontWeight(600), st.TextColor(t.Color.FgPrimary))).
+					Label(o.Label).Disabled(o.Disabled)
+				applySegmentedItemBg(segEl, i == idx, o.Disabled)
+				opt := o
+				segEl.Children(func() {
+					hCenter(t.Space.Rel.Atomic, func() {
+						renderAgentBrandIcon(opt.Value, 14, t.Color.FgPrimary)
+						ui.Text(opt.Label).Style(st.SingleLine(true), styleIf(numOpt, st.FontFeatures("tnum")))
+					})
+				})
+				emitIf(i == idx, func() { activeEl = segEl })
+			}
+		})
+	})
+	ensureSelectedVisible(stripHost, trackEl, activeEl, "seg-agent-last", idx)
+	return stripHost
+}
+
 func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 	t, w := lbTok(), s.ensureAgentBenchWorkspace()
 	s.refreshAgentDrivers(false)
@@ -378,7 +429,7 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 	fieldWithOptionalStableHint(tr("agent_bench.select.agent_driver"), "", false, func() {
 		vStack(rel.Atomic, func() {
 			hWrapCenter(rel.Tight, func() {
-				segmentedControl(tr("agent_bench.select.agent_driver"), &w.agentID, agentOpts)
+				agentDriverSegmentedControl(tr("agent_bench.select.agent_driver"), &w.agentID, agentOpts)
 				if info, ok := w.driverInfo(w.agentID); ok {
 					if info.Available {
 						smBadge(trf("agent_bench.agent.installed", "version", cmp.Or(info.Version, "ok")), lbSSuc, badgeSoft)
@@ -541,7 +592,7 @@ func (s *viewState) agentBenchTaskView() {
 			vGrow(rel.Atomic, func() {
 				hWrapCenter(rel.Tight, func() {
 					balancedText(lbFmt("%s · %s · %s", r.model, r.engine, agentContextLabel(r.context))).Style(st.FontWeight(st.Bold), st.FontSize(t.Type.Body), lbTnum, st.TextColor(col.FgPrimary), lbMin0)
-					smBadge(agentDriverLabel(r.agentID), lbSInfo, badgeSoft)
+					agentDriverBadge(r.agentID, agentDriverLabel(r.agentID), lbSInfo)
 					computeBackendBadge(s.agentBenchTaskBackend(r))
 					smBadge(tr(agentStageKeys[r.stage]), stKind, pick(r.active(), badgeDot, badgeSoft)).Style(st.MinWidth(stMinW))
 				})
@@ -836,11 +887,14 @@ func agentIdentity(tk *agentTask) {
 
 func agentDriverCell(tk *agentTask) {
 	t := lbTok()
-	vStack(t.Space.Rel.Atomic, func() {
-		truncTextMiddle(agentDriverLabel(tk.agentID), t.Type.Body, 600, t.Color.FgPrimary, false)
-		if ver := strings.TrimSpace(tk.agentVersion); ver != "" {
-			truncTextMiddle(ver, t.Type.Caption, 400, t.Color.FgSecondary, true)
-		}
+	hCenter(t.Space.Rel.Tight, func() {
+		centeredSlot(22, 22, func() { renderAgentBrandIcon(tk.agentID, 22, t.Color.FgPrimary) })
+		vStack(t.Space.Rel.Atomic, func() {
+			truncTextMiddle(agentDriverLabel(tk.agentID), t.Type.Body, 600, t.Color.FgPrimary, false)
+			if ver := strings.TrimSpace(tk.agentVersion); ver != "" {
+				truncTextMiddle(ver, t.Type.Caption, 400, t.Color.FgSecondary, true)
+			}
+		}).Style(lbMin0, st.Grow(1))
 	}).Style(lbMin0)
 }
 
@@ -877,7 +931,7 @@ func (s *viewState) agentBenchHistoryView() {
 		sel, selID := selectedRow(&w.historyTable, len(w.history)), ""
 		cols := []ui.TableColumn{
 			{Title: tr("common.col.model_engine"), MinWidth: rem(20)},
-			{Title: tr("agent_bench.history.col_agent"), MinWidth: rem(11)},
+			{Title: tr("agent_bench.history.col_agent"), MinWidth: rem(15)},
 			numericColumnOf(ui.TableColumn{Title: tr("common.context"), MinWidth: rem(6.5)}),
 			numericColumnOf(ui.TableColumn{Title: tr("agent_bench.history.col_metrics"), MinWidth: rem(13)}),
 			{Title: tr("common.status"), MinWidth: rem(10)},
@@ -985,7 +1039,10 @@ func (s *viewState) agentBenchResultView() {
 		modelIconBox(s.modelIconHint(r.model), 32, t.Radius.SM)
 		vGrow(rel.Atomic, func() {
 			truncTextMiddle(joinNonEmptyParts(r.model, r.engine, tr("common.agent_interaction")), t.Type.Body, 700, col.FgPrimary, false).Selectable()
-			truncText(joinNonEmptyParts(joinNonEmptyParts(agentDriverLabel(r.agentID), r.agentVersion), r.id), t.Type.Caption, 400, col.FgSecondary, true)
+			hCenter(rel.Atomic, func() {
+				centeredSlot(14, 14, func() { renderAgentBrandIcon(r.agentID, 14, col.FgSecondary) })
+				truncText(joinNonEmptyParts(joinNonEmptyParts(agentDriverLabel(r.agentID), r.agentVersion), r.id), t.Type.Caption, 400, col.FgSecondary, true)
+			}).Style(lbMin0)
 		})
 		computeBackendBadge(s.agentBenchTaskBackend(r))
 		lbSoft(stageLbl, stageKind)
@@ -1066,7 +1123,7 @@ func (s *viewState) agentBenchResultView() {
 					"overhead", fmtFloatPtr(m.AgentOverheadS, "%.1f"))
 			}
 			factGrid([]factGridItem{
-				{Label: tr("agent_bench.meta.agent"), Value: joinNonEmptyParts(agentDriverLabel(m.AgentID), m.AgentVersion)},
+				{Label: tr("agent_bench.meta.agent"), Value: joinNonEmptyParts(agentDriverLabel(m.AgentID), m.AgentVersion), Leading: func() { renderAgentBrandIcon(m.AgentID, 14, col.FgPrimary) }},
 				{Label: tr("agent_bench.meta.protocol"), Value: agentProtocolModeLabel(m.ProtocolMode)},
 				{Label: tr("agent_bench.meta.context_depth"), Value: depthStr, Monospace: true},
 				{Label: tr("agent_bench.meta.prefix_stability"), Value: prefixStr, Monospace: true},

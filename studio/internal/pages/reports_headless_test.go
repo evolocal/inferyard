@@ -598,7 +598,7 @@ func TestShareCardRenderingDialogAndInteractionsHeadless(t *testing.T) {
 				Verification: &agentbench.VerificationResult{PassedCount: 5, TotalCount: 5},
 			},
 		}, "Apple M4 Max 64GB")
-		t3Assert(t, abSpec.BundleLabel == l10n.T(l10n.LanguageZhHans, "common.agent_interaction") && strings.Contains(abSpec.Subtitle, "llama.cpp") && !strings.Contains(abSpec.Subtitle, "unknown") && len(abSpec.Entries) == 1 && len(abSpec.Entries[0].DecodeCurve) == 2 && abSpec.Entries[0].DecodeCurve[0].Label == "128K" && abSpec.Entries[0].DecodeCurve[1].Label == "160K", "agent share card spec = %+v", abSpec)
+		t3Assert(t, abSpec.BundleLabel == l10n.T(l10n.LanguageZhHans, "common.agent_interaction") && strings.Contains(abSpec.Subtitle, "llama.cpp") && !strings.Contains(abSpec.Subtitle, "unknown") && abSpec.Agent != nil && len(abSpec.Entries) == 0 && len(abSpec.Agent.DecodeCurve) == 2 && abSpec.Agent.DecodeCurve[0].Bucket == "128K" && abSpec.Agent.DecodeCurve[1].Bucket == "160K", "agent share card spec = %+v", abSpec)
 		abPNG, _, abErr := renderShareCardPNG(abSpec, opts)
 		t3Assert(t, abErr == nil && len(abPNG) > 0, "render agent share card: %v", abErr)
 	})
