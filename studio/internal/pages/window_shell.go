@@ -1008,7 +1008,7 @@ func (s *viewState) queueActivity() queueActivity {
 
 type sidebarStatusSpec struct {
 	key, label, ariaLabel, badgeText string
-	dot, dotPulse, highlight         bool
+	dot, dotPulse, highlight, popNoPadding bool
 	kind                             design.StateKind
 	progress                         float64
 	popWidth                         float32
@@ -1072,7 +1072,7 @@ func (s *viewState) sidebarServiceRow() {
 	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-engine-status", label: label, ariaLabel: aria, badgeText: badgeText,
 		dot: !exitedAlert && badgeText == "" && runningLike, dotPulse: !exitedAlert && runningLike,
-		kind: kind, highlight: highlight, progress: -1, popWidth: currentTheme().Space(92), onClick: onClick,
+		kind: kind, highlight: highlight, popNoPadding: true, progress: -1, popWidth: currentTheme().Space(92), onClick: onClick,
 		leadingWith: func(hovered bool) {
 			t := design.TokensOf()
 			if exitedAlert || state == "failed" || state == "orphaned" {
@@ -1083,60 +1083,84 @@ func (s *viewState) sidebarServiceRow() {
 		},
 		open: &s.sidebarServiceOpen,
 		pop: func(close func()) {
-			t := design.TokensOf()
-			keyCol("sidebar-service-pop-body", t.Space.Rel.Group, func() {
+			keyCol("sidebar-service-pop-body", 0, func() {
 				if len(active) > 1 || (len(active) == 1 && active[0].Origin == core.EngineOriginStandalone) {
 					s.sidebarManagedServicesPopover(active, q.active(), close)
 				} else {
 					s.engineStatusPanel(q.active(), close)
 				}
-				ui.Box().Key("sidebar-service-open-btn").Style(style.AlignSelf(style.Start), siblingPositionTransition()).Children(func() {
-					button(tr("sidebar.status.open_services")).Style(style.AlignSelf(style.Start)).OnClick(s.withNotify(func() { s.navigateTo("services", ""); close() }))
-				})
 			}, sizeHeightTransition())
 		},
 	})
 }
-func (s *viewState) sidebarManagedServicesPopover(active []core.EngineState, runActive bool, close func()) {
-	t, title := design.TokensOf(), trf("sidebar.popover.title", "count", len(active))
-	vStack(t.Space.Rel.Tight, func() {
-		heading(title, 3)
-		verticalFadeScrollBleed("sidebar-svc-list", 320, title, t.Card.Padding, func() {
-			staggerColumn("sidebar-status-services-list", 0, func(items *design.StaggerList) {
-				for idx, svc := range active {
-					idx, svc := idx, svc
-					items.Item("sidebar-svc-"+serviceKey(svc), func() {
-						modelName := s.serviceModelTitle(svc)
-						uiURL, canOpen, _ := serviceWebUIInfo(svc)
-						_, hasEndpoint := serviceEndpointDisplay(svc)
-						vStack(0, func() {
-							emitIf(idx > 0, func() { cardDivider() })
-							ui.Column().Style(wFill, style.Padding(t.Space.Inset.NestedY, 0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-								hRow(t.Space.Rel.Atomic, func() {
-									truncTextMiddle(modelName, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.Grow(1))
-									emitIf(svc.LANAccess, func() { smBadge(tr("services.card.badge.lan"), design.StateWarning, badgeSoft) })
-									emitIf(svc.Port > 0, func() { captionNum(fmt.Sprintf(":%d", svc.Port)).Style(singleEnd) })
-								}).Style(style.MinWidth(0))
-								tipRow(t.Space.Rel.Atomic, func() {
-									emitIf(canOpen, func() {
-										outlineIconButton(remixicon.ExternalLink, tr("common.web_ui")).Label(tr("common.web_ui") + " · " + modelName).OnClick(s.withNotify(func() { s.openEngineWebUI(uiURL) }))
-									})
-									emitIf(hasEndpoint, func() {
-										outlineIconButton(remixicon.Copy, tr("common.copy")).Label(tr("common.copy") + " · " + modelName).OnClick(s.withNotify(func() { s.copyServiceEndpoint(svc) }))
-									})
-									ui.Box().Style(style.Grow(1))
-									dangerIconButton(remixicon.Square, tr("common.stop")).Label(tr("common.stop") + " · " + modelName).Disabled(!s.serviceStopEnabled(svc, runActive)).
-										OnClick(s.withNotify(func() {
-											s.pendingDestructive = s.destructiveRequestFor(pick(svc.ServiceID != "", destructiveOption{kind: destructiveStopService, id: svc.ServiceID}, destructiveOption{kind: destructiveStopEngine, id: "header"}))
-											close()
-										}))
-								}, wFill, style.Wrap(true))
-							})
-						})
-					})
-				}
+func sidebarPopoverFooterLink(key, label string, onClick func()) {
+	t := design.TokensOf()
+	innerR := design.ConcentricRadius(t.Radius.Surface, t.Space.Inset.ControlY)
+	ui.Box().Key(key).Style(wFill, style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), siblingPositionTransition()).Children(func() {
+		btn := applyHoverPressBg(
+			ui.ButtonBase().Group().FocusRing(true).FocusRingOffset(-2).Style(
+				wFill, style.MinHeight(t.Control.MD), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY),
+				style.Radius(innerR), style.Cursor(style.CursorPointer),
+			).Label(label).OnClick(onClick),
+			style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false,
+		)
+		btn.Children(func() {
+			fillRow(t.Space.Rel.Tight, func() {
+				txtOf(label, t.Type.Caption, t.Color.FgSecondary, style.FontWeight(500), growMin0, style.SingleLine(true), style.Of(hoverPressFg(t.Color.FgPrimary)...))
+				design.Icon(remixicon.ChevronRight).Style(style.Width(14), style.Height(14), noShrink, style.TextColor(t.Color.FgTertiary), style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary))).Role(ui.RoleNone)
 			})
 		})
+	})
+}
+func (s *viewState) sidebarManagedServicesPopover(active []core.EngineState, runActive bool, close func()) {
+	t, title := design.TokensOf(), trf("sidebar.popover.title", "count", len(active))
+	vStack(0, func() {
+		hCenter(t.Space.Rel.Tight, func() {
+			decorIcon(remixicon.Server, 15, t.Color.Success.Fg)
+			heading(title, 3).Style(growMin0)
+		}).Style(wFill, style.Padding(t.Space.Inset.NestedX, t.Card.Padding))
+		cardDivider()
+		ui.Column().Style(wFill, style.Padding(0, t.Card.Padding)).Children(func() {
+			verticalFadeScrollBleed("sidebar-svc-list", 320, title, t.Card.Padding, func() {
+				staggerColumn("sidebar-status-services-list", 0, func(items *design.StaggerList) {
+					for idx, svc := range active {
+						idx, svc := idx, svc
+						items.Item("sidebar-svc-"+serviceKey(svc), func() {
+							modelName := s.serviceModelTitle(svc)
+							uiURL, canOpen, _ := serviceWebUIInfo(svc)
+							_, hasEndpoint := serviceEndpointDisplay(svc)
+							vStack(0, func() {
+								emitIf(idx > 0, func() { cardDivider() })
+								ui.Column().Style(wFill, style.Padding(t.Space.Inset.NestedX, 0), style.Gap(t.Space.Rel.Tight)).Children(func() {
+									hRow(t.Space.Rel.Tight, func() {
+										centeredSlot(15, 15, func() { renderBrandModelIcon(s.modelIconHint(modelName), 14) })
+										truncTextMiddle(modelName, t.Type.Caption, 600, t.Color.FgPrimary, false).Style(style.Grow(1))
+										emitIf(svc.LANAccess, func() { smBadge(tr("services.card.badge.lan"), design.StateWarning, badgeSoft) })
+										emitIf(svc.Port > 0, func() { captionNum(fmt.Sprintf(":%d", svc.Port)).Style(singleEnd) })
+									}).Style(style.MinWidth(0))
+									tipRow(t.Space.Rel.Atomic, func() {
+										emitIf(canOpen, func() {
+											outlineIconButton(remixicon.ExternalLink, tr("common.web_ui")).Label(tr("common.web_ui") + " · " + modelName).OnClick(s.withNotify(func() { s.openEngineWebUI(uiURL) }))
+										})
+										emitIf(hasEndpoint, func() {
+											outlineIconButton(remixicon.Copy, tr("common.copy")).Label(tr("common.copy") + " · " + modelName).OnClick(s.withNotify(func() { s.copyServiceEndpoint(svc) }))
+										})
+										ui.Box().Style(style.Grow(1))
+										dangerIconButton(remixicon.Square, tr("common.stop")).Label(tr("common.stop") + " · " + modelName).Disabled(!s.serviceStopEnabled(svc, runActive)).
+											OnClick(s.withNotify(func() {
+												s.pendingDestructive = s.destructiveRequestFor(pick(svc.ServiceID != "", destructiveOption{kind: destructiveStopService, id: svc.ServiceID}, destructiveOption{kind: destructiveStopEngine, id: "header"}))
+												close()
+											}))
+									}, wFill, style.Wrap(true))
+								})
+							})
+						})
+					}
+				})
+			})
+		})
+		cardDivider()
+		sidebarPopoverFooterLink("sidebar-service-open-btn", tr("sidebar.status.open_services"), s.withNotify(func() { s.navigateTo("services", ""); close() }))
 	})
 }
 func (s *viewState) sidebarQueueRow() {
@@ -1267,7 +1291,9 @@ func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
 			width = min(width, max(float32(220), winW-t.Space.Rel.Chapter))
 		}
 		studioPopover(anchor, sp.open, popoverMotion{kind: design.MotionSubmenu, width: width}, func(panel ui.Element) {
-			panel.Style(style.Margin(0, 0, 0, t.Space.Rel.Group), style.Width(width), maxFill).Label(trf("shell.header.status_panel_label", "label", aria))
+			panel.Style(style.Margin(0, 0, 0, t.Space.Rel.Group), style.Width(width), maxFill,
+				styleIf(sp.popNoPadding, style.Of(style.Padding(0), style.Gap(0))),
+			).Label(trf("shell.header.status_panel_label", "label", aria))
 			popoverBody(panel, func() { sp.pop(func() { *sp.open = false; notifyActiveView() }) })
 		})
 	})
