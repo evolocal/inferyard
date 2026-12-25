@@ -1,5 +1,7 @@
+import importlib.util
 import json
 import pathlib
+import shutil
 import struct
 import tempfile
 import unittest
@@ -141,7 +143,17 @@ class SyncOrgAvatarsTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            aliases, skipped = mod.sync_org_avatars(root, web, size=48, fetch_fn=fake_fetch)
+            has_pillow_runtime = (
+                importlib.util.find_spec("PIL") is not None or shutil.which("uv") is not None
+            )
+            normalize_fn = (
+                mod.normalize_png_bytes
+                if has_pillow_runtime
+                else (lambda _raw, sz: _make_png(sz, sz, b"\x14\x1e\x32\xff"))
+            )
+            aliases, skipped = mod.sync_org_avatars(
+                root, web, size=48, fetch_fn=fake_fetch, normalize_fn=normalize_fn
+            )
             self.assertEqual(aliases, {"prism-ml": "prismml.png", "prismml": "prismml.png"})
             self.assertEqual(skipped, ["defaultuser"])
             studio_out = root / "studio" / "internal" / "pages" / "brand_icons" / "org_avatars"

@@ -355,6 +355,7 @@ def sync_org_avatars(
     website_dir: pathlib.Path | None,
     size: int = DEFAULT_AVATAR_SIZE,
     fetch_fn: Callable[[str], bytes] = http_get_bytes,
+    normalize_fn: Callable[[bytes, int], bytes] = normalize_png_bytes,
 ) -> tuple[dict[str, str], list[str]]:
     catalog_path = repo_root / "models" / "catalog.json"
     identity_path = repo_root / "studio" / "internal" / "pages" / "model_identity.go"
@@ -385,7 +386,7 @@ def sync_org_avatars(
         except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
             failures.append(f"{pub} ({avatar_url}: {exc})")
             continue
-        png = normalize_png_bytes(raw, size=size)
+        png = normalize_fn(raw, size)
         filename = f"{slugify_org(pub)}.png"
         files[filename] = png
         for alias in [pub, *owners["hf"], *owners["ms"]]:
