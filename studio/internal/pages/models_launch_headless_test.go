@@ -383,8 +383,8 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		t2Assert(t, !sPage.installedFocusScroll, "one-shot focus scroll must be consumed after mount")
 		tb := requireRole(t, ttPage, ui.RoleGroup, target.Name).Bounds
 		t2Assert(t, tb.H > 0 && tb.Y >= 0 && tb.Y+tb.H <= 900, "focused model must scroll into 900px viewport, got %+v", tb)
-		if _, ok := ttPage.AccessNamed(tr("models.pagination.prev") + " · " + tr("models.section.installed_models")); ok {
-			t.Fatalf("installed tab must not render pagination")
+		for _, m := range ms {
+			requireRole(t, ttPage, ui.RoleGroup, m.Name)
 		}
 		// Manual scroll back to top must stick across subsequent frames while highlight remains.
 		ttPage.Scroll(ui.Point{X: 760, Y: 500}, 0, -2000)

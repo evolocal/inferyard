@@ -294,15 +294,11 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 				}).Style(style.MinWidth(0))
 				inlineButton(design.ButtonGhost, tr("models.catalog.browse_all")+" →").Style(noShrink).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
 			}, fillMin0, style.Wrap(true), style.Justify(style.SpaceBetween))
-			cols := modelCardGridColumns(len(more))
-			pageSize := modelCardPageSize(cols)
-			pageItems, _, totalPages := paginateModelSlice(more, &s.modelLibrary.recommendedPage, pageSize)
-			renderPaginatedModelGrid(paginatedModelGridOpts{key: "models-recommended-grid-" + opts.nodeKey, cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages}, func() {
-				for _, fam := range pageItems {
+			renderModelCardGrid("models-recommended-grid-"+opts.nodeKey, modelCardGridColumns(len(more)), func() {
+				for _, fam := range more {
 					s.renderCatalogFamilyCard(fam, opts)
 				}
 			})
-			modelCardPaginationBar("models-recommended-pager-"+opts.nodeKey, &s.modelLibrary.recommendedPage, totalPages, len(more))
 		}).Key("models-recommended-more-" + opts.nodeKey)
 	})
 }
