@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -189,10 +190,16 @@ func (c *RPCClient) Call(ctx context.Context, method string, params any, result 
 		_ = c.Close()
 		return fmt.Errorf("rpc response id mismatch for %q: version=%q want=%d", method, resp.JSONRPC, reqID)
 	}
-	if resp.Error != nil {
+	hasResult := len(bytes.TrimSpace(resp.Result)) > 0
+	hasError := resp.Error != nil
+	if hasResult == hasError {
+		_ = c.Close()
+		return fmt.Errorf("rpc invalid response for %q: must contain exactly one of result or error", method)
+	}
+	if hasError {
 		return resp.Error
 	}
-	if result != nil && len(resp.Result) > 0 {
+	if result != nil {
 		if err := json.Unmarshal(resp.Result, result); err != nil {
 			return fmt.Errorf("rpc decode result %q: %w", method, err)
 		}
@@ -227,13 +234,14 @@ func (c *RPCClient) Close() error {
 	c.closeOnce.Do(func() {
 		close(c.closed)
 		c.stopWatch()
+		_ = c.stdin.Close()
+		_ = c.stdout.Close()
 		select {
 		case <-c.waitDone:
-			_ = c.stdin.Close()
-			_ = c.stdout.Close()
+			if runtime.GOOS != "windows" {
+				proctree.TerminateGroup(c.cmd, c.pgid)
+			}
 		default:
-			_ = c.stdin.Close()
-			_ = c.stdout.Close()
 			proctree.TerminateGroup(c.cmd, c.pgid)
 			<-c.waitDone
 		}

@@ -175,3 +175,40 @@ func TestVerifyAndReportCommandsLoadExtensionsAndSchemasAcceptExternalIDs(t *tes
 		}
 	}
 }
+
+func TestCLITuneDispatchesExternalTunerStrategy(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not on PATH")
+	}
+	t.Cleanup(func() {
+		extensions.ApplyToCore(nil)
+		resetExtensionsLoadOnceForTest()
+	})
+	extensions.ApplyToCore(nil)
+	resetExtensionsLoadOnceForTest()
+
+	extDir := stageExampleExtensions(t)
+	t.Setenv(extensions.EnvExtDir, extDir)
+
+	modelDir := t.TempDir()
+	code, out := captureStdoutRun(t, "tune", "sglang", "--model", modelDir, "--plan", "--json")
+	if code != exitOK {
+		t.Fatalf("inferyard tune sglang --plan --json exit=%d out=%s", code, out)
+	}
+	var doc struct {
+		Status  string `json:"status"`
+		Details struct {
+			Engine string `json:"engine"`
+			Plan   struct {
+				Supported bool  `json:"supported"`
+				Try       []any `json:"try"`
+			} `json:"plan"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("unmarshal tune output: %v (%s)", err, out)
+	}
+	if doc.Status != "planned" || doc.Details.Engine != "sglang" || !doc.Details.Plan.Supported || len(doc.Details.Plan.Try) == 0 {
+		t.Fatalf("expected external sglang plan with arms, got %+v (raw=%s)", doc, out)
+	}
+}

@@ -130,6 +130,25 @@ func SetExternalTuneStrategies(strategies []ExternalTuneStrategy) []error {
 	return errs
 }
 
+// AutoTuneSpecFor returns the AutoTuneSpec for family from either the built-in
+// engine driver or a registered external CLI tune strategy (built-in wins).
+func AutoTuneSpecFor(family string) (engine.AutoTuneSpec, bool) {
+	fam := engine.CanonicalID(family)
+	if spec, ok := engine.AutoTuneSpecOf(fam); ok && spec.Supported {
+		return spec, true
+	}
+	if tbl := externalTuneStrategies.Load(); tbl != nil {
+		if strat, ok := tbl.byFamily[fam]; ok {
+			return engine.AutoTuneSpec{
+				Supported:         true,
+				SourceID:          strat.SourceID(),
+				DefaultPresetName: fam + "-tuned",
+			}, true
+		}
+	}
+	return engine.AutoTuneSpec{}, false
+}
+
 // ExternalTuneStrategyFamilies returns a sorted copy of canonical engine IDs
 // currently registered in the external CLI auto-tune table.
 func ExternalTuneStrategyFamilies() []string {

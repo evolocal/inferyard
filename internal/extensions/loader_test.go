@@ -379,3 +379,45 @@ for line in sys.stdin:
 	}
 	t.Logf("LIVE PYTHON ADAPTIVE TUNER PASSED: outcome=%s probes=%d overlay=%v", res.Outcome, probeCount, res.Overlay.Args)
 }
+
+func TestCheckAllRejectsInvalidManifestHandshakes(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not on PATH")
+	}
+	t.Cleanup(func() { ApplyToCore(nil) })
+
+	extDir := t.TempDir()
+	// Eval returning neither result nor error.
+	evalDir := filepath.Join(extDir, "evals", "bad_eval")
+	if err := os.MkdirAll(evalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(evalDir, "bad.py"), []byte("import json,sys\nr=json.loads(sys.stdin.readline())\nsys.stdout.write(json.dumps({'jsonrpc':'2.0','id':r['id']})+'\\n')\nsys.stdout.flush()\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(evalDir, "extension.json"), []byte(`{"schema_version":1,"id":"ext:bad-eval","version":"1.0.0","display_name":"Bad Eval","command":"python3","args":["bad.py"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Tuner returning empty result object missing id.
+	tunerDir := filepath.Join(extDir, "tuners", "bad_tuner")
+	if err := os.MkdirAll(tunerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tunerDir, "bad.py"), []byte("import json,sys\nr=json.loads(sys.stdin.readline())\nsys.stdout.write(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':{}})+'\\n')\nsys.stdout.flush()\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tunerDir, "extension.json"), []byte(`{"schema_version":1,"id":"bad-tuner","source_id":"bad_tuner","version":"1.0.0","display_name":"Bad Tuner","engines":["sglang"],"command":"python3","args":["bad.py"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg, err := LoadAll(extDir)
+	if err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	diags := CheckAll(ctx, reg)
+	if len(diags) < 2 {
+		t.Fatalf("expected >= 2 handshake failure diagnostics, got %+v", diags)
+	}
+}

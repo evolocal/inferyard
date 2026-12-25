@@ -559,7 +559,7 @@ func readManagedEngineReceipt(installDir string) (managedEngineReceipt, bool) {
 func isSelfContainedEngineInstallation(dir, instPath string) bool {
 	decl, ok := readInstallationDecl(instPath)
 	exe := strings.TrimSpace(decl.Executable)
-	if !ok || !slices.Contains(validLocalEngineFamilies, decl.Family) || exe == "" {
+	if !ok || !engine.Has(decl.Family) || exe == "" {
 		return false
 	}
 	cDir, e1 := canonical(dir)

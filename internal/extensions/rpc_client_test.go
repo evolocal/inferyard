@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
@@ -380,6 +381,44 @@ func TestRPCCredentialArgumentRejected(t *testing.T) {
 			}
 			if !errors.Is(err, supervisor.ErrCredentialArgumentForbidden) {
 				t.Fatalf("expected ErrCredentialArgumentForbidden, got %v", err)
+			}
+		})
+	}
+}
+
+func TestRPCClientRejectsMalformedResultErrorAndAllowsNull(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not on PATH")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	for _, tc := range []struct {
+		name    string
+		payload string
+		wantErr bool
+	}{
+		{name: "neither_result_nor_error", payload: `{"jsonrpc":"2.0","id":1}`, wantErr: true},
+		{name: "both_result_and_error", payload: `{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":-32000,"message":"boom"}}`, wantErr: true},
+		{name: "valid_null_result", payload: `{"jsonrpc":"2.0","id":1,"result":null}`, wantErr: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := "import sys; sys.stdin.readline(); sys.stdout.write(" + `'` + tc.payload + `\n'` + "); sys.stdout.flush()"
+			client, err := SpawnRPCClient(ctx, RPCSpawnOptions{
+				Command: "python3",
+				Args:    []string{"-u", "-c", script},
+			})
+			if err != nil {
+				t.Fatalf("SpawnRPCClient: %v", err)
+			}
+			defer func() { _ = client.Close() }()
+			var out map[string]any
+			err = client.Call(ctx, "ping", nil, &out)
+			if tc.wantErr && err == nil {
+				t.Fatalf("%s: expected error, got nil (out=%v)", tc.name, out)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("%s: unexpected error: %v", tc.name, err)
 			}
 		})
 	}

@@ -341,7 +341,10 @@ func checkEvalHandshake(ctx context.Context, ext *EvalExtension) error {
 	if err := client.Call(ctx, "manifest", map[string]any{}, &resp); err != nil {
 		return fmt.Errorf("eval %q manifest handshake: %w", m.ID, err)
 	}
-	if respID, _ := resp["id"].(string); strings.TrimSpace(respID) != "" && strings.TrimSpace(respID) != m.ID {
+	if resp == nil {
+		return fmt.Errorf("eval %q manifest handshake: empty result", m.ID)
+	}
+	if respID, _ := resp["id"].(string); strings.TrimSpace(respID) != m.ID {
 		return fmt.Errorf("eval %q manifest id mismatch: got %q", m.ID, respID)
 	}
 	return nil

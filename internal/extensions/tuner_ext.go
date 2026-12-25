@@ -147,7 +147,10 @@ func (t *TunerExtension) Check(ctx context.Context) error {
 	if err := t.tunerCall(ctx, "manifest", nil, &resp); err != nil {
 		return err
 	}
-	if id, _ := resp["id"].(string); strings.TrimSpace(id) != "" && strings.TrimSpace(id) != t.manifest.ID {
+	if resp == nil {
+		return fmt.Errorf("tuner %q: empty manifest handshake result", t.manifest.ID)
+	}
+	if id, _ := resp["id"].(string); strings.TrimSpace(id) != t.manifest.ID {
 		return fmt.Errorf("tuner %q: manifest check id mismatch %q", t.manifest.ID, strings.TrimSpace(id))
 	}
 	return nil

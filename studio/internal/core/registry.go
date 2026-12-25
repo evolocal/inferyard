@@ -126,9 +126,8 @@ type (
 var (
 	scanAssets               = platforms.ScanAssets
 	scanAssetsStubbed        bool
-	llamaCppBuildPattern     = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?(?:-\d+)?$`)
-	validLocalEngineFamilies = engine.IDs()
-	errUnsafeAssetTree       = errors.New("unsafe asset tree")
+	llamaCppBuildPattern = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?(?:-\d+)?$`)
+	errUnsafeAssetTree   = errors.New("unsafe asset tree")
 )
 
 func hasKey[K comparable, V any](m map[K]V, k K) bool { _, ok := m[k]; return ok }
@@ -1040,7 +1039,7 @@ func installationEntries(paths []string) []registryEntry {
 		}
 		seen[key] = true
 		family, displayName := "local", ""
-		if decl, ok := readInstallationDecl(p); ok && slices.Contains(validLocalEngineFamilies, decl.Family) {
+		if decl, ok := readInstallationDecl(p); ok && engine.Has(decl.Family) {
 			family = decl.Family
 			if family == "polystrata" || family == "llama-cpp" || filepath.Base(p) == "installation.json" {
 				displayName = installationDisplayName(p, decl)
@@ -1191,7 +1190,7 @@ func nextInstallationFilePath(workspace, family, executable string) (string, *Ap
 }
 func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalEngineRequest) (SettingsResponse, *ApiError) {
 	ctx, family, exe, wd, dataDir := normalizeProgressCtx(ctx), strings.TrimSpace(req.Family), strings.TrimSpace(req.Executable), strings.TrimSpace(req.WorkingDirectory), strings.TrimSpace(req.DataDir)
-	if !slices.Contains(validLocalEngineFamilies, family) || !isValidAbsCleanPath(exe) || (wd != "" && !isValidAbsCleanPath(wd)) {
+	if !engine.Has(family) || !isValidAbsCleanPath(exe) || (wd != "" && !isValidAbsCleanPath(wd)) {
 		return SettingsResponse{}, Err("invalid_request")
 	}
 	if dataDir != "" {
